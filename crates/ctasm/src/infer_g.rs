@@ -1612,7 +1612,12 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
                     let rr = r.r % m;
                     let rr = if rr < 0 { rr + m } else { rr };
                     let (ts, rr) = canon_c(ts, rr, m);
-                    if ts.len() > 0 && !has_cong(&cs, &GC { ts: clone_vt(&ts), t: r.t, r: rr }) { cs.push(GC { ts, t: r.t, r: rr }); }
+                    if ts.len() > 0 && !has_cong(&cs, &GC { ts: clone_vt(&ts), t: r.t, r: rr }) {
+                        // one on three terms or more that the ones before give is no news: a loop would gather their sums
+                        let g = GC { ts, t: r.t, r: rr };
+                        let mut fuel: u64 = 2_000;
+                        if g.ts.len() <= 2 || !cent(&cs, &g, &mut fuel) { cs.push(g); }
+                    }
                 },
                 None => {},
             }
@@ -2600,7 +2605,7 @@ fn stepped(x: AbsVal, y: AbsVal) -> Option<(i128, i128)> {
     if same && x.range.hi == p && y.range.hi == q && p != q && -LIM < p && p < LIM && -LIM < q && q < LIM { Some((p, q)) } else { None }
 }
 
-/// The equalities `y = s*x + o`, `2 <= s < 2^16`, of a counter `x` and a value `y` (a pointer stepping by an element's size)
+/// The equalities `y = s*x + o`, `2 <= |s| < 2^16`, of a counter `x` and a value `y` (a pointer stepping by an element's size)
 /// that the points at a loop head's first two visits lie on: `classes` keep only the slope 1. A later join keeps the
 /// equality as a fact while the loop's back edge entails it.
 fn line_links(c: &AbsState, b: &AbsState, j: &AbsState, lcap: usize, out: &mut GRel) {
@@ -2640,7 +2645,7 @@ fn line_links(c: &AbsState, b: &AbsState, j: &AbsState, lcap: usize, out: &mut G
             let (vy, q1, q2) = xs[y];
             let d = if p2 > p1 { q2.checked_sub(q1) } else { q1.checked_sub(q2) };
             if let Some(s) = d {
-                if 2 <= s && s < 0x1_0000 && -LIM < p1 && p1 < LIM && -LIM < q1 && q1 < LIM && out.fs.len() < lcap {
+                if ((2 <= s && s < 0x1_0000) || (-0x1_0000 < s && s <= -2)) && -LIM < p1 && p1 < LIM && -LIM < q1 && q1 < LIM && out.fs.len() < lcap {
                     if let Some(sx) = s.checked_mul(p1) {
                         if let Some(o) = q1.checked_sub(sx) {
                             if sm(o) && o != i128::MIN {
@@ -2665,9 +2670,10 @@ fn line_links(c: &AbsState, b: &AbsState, j: &AbsState, lcap: usize, out: &mut G
     }
 }
 
-/// `x`'s point, where `x` and `y` are number windows that hold one each, not the same.
+/// `x`'s point, where `x` and `y` are number windows that hold one each, `y`'s the larger (a counter that runs down
+/// comes no nearer a length).
 fn moved(x: AbsVal, y: AbsVal) -> Option<i128> {
-    if matches!(x.kind, Kind::Num) && matches!(y.kind, Kind::Num) && x.range.lo == x.range.hi && y.range.lo == y.range.hi && x.range.lo != y.range.lo { Some(x.range.lo) } else { None }
+    if matches!(x.kind, Kind::Num) && matches!(y.kind, Kind::Num) && x.range.lo == x.range.hi && y.range.lo == y.range.hi && x.range.lo < y.range.lo { Some(x.range.lo) } else { None }
 }
 
 /// `v`'s residues `x1` (entry `c`) and `x2` (successor `b`) joined to their common power of two, added to `out`.
@@ -3443,11 +3449,14 @@ fn ubound2(rows: &Vec<Row>, x: EV, len: bool, up: bool) -> Option<(i128, Vec<(u6
         let a = &rows[k];
         if a.ts.len() == 2 && coef(&a.ts, x) == sg && -LIM < a.c && a.c < LIM {
             let y = if eq_ev(a.ts[0].0, x) { a.ts[1] } else { a.ts[0] };
-            if (if up { y.1 == -1 } else { y.1 == 1 }) && (!len || matches!(y.0, EV::Post(Var::L(_)))) {
+            // `x + y + c <= 0` reads the other end of `y`, negated
+            let opp = if up { y.1 == 1 } else { y.1 == -1 };
+            if (opp || (if up { y.1 == -1 } else { y.1 == 1 })) && (!len || matches!(y.0, EV::Post(Var::L(_)))) {
                 let mut yt: Vec<(EV, i128)> = Vec::new();
                 yt.push((y.0, 1));
-                match bound_of(rows, &yt, up) {
+                match bound_of(rows, &yt, up != opp) {
                     Some((h2, l2, e2)) => if -LIM < h2 && h2 < LIM {
+                        let h2 = if opp { -h2 } else { h2 };
                         let h = if up { h2 - a.c } else { h2 + a.c };
                         let better = match &best { Some((b0, _, _)) => if up { h < *b0 } else { h > *b0 }, None => true };
                         if better {
