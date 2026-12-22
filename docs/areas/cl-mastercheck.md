@@ -73,9 +73,11 @@ prove that for the clocks (MC-3, MC-6); for the others no `*_rejects` lemma says
 | MM-5 | SETTINGS is never owed while the witness has no stream 3. | `lemma_settings_not_owed` | 9114 §6.2.1 | open |
 | MM-6 | A violation may be met by silence: no CONNECTION_CLOSE is owed, nor an `Act::Refused` for a packet that opens to an error. | `lemma_silent_violation`, `lemma_error_ignored` | 9000 §11.1 | open |
 | MM-7 | A connection ID may be bytes of the pool TLS draws its secrets from. | `lemma_secret_on_the_wire` | 8446 C.1, 9000 §5.1 | open |
+| MM-7b | A draw is never used up: two connections may have the same ID and reset token. | `lemma_draw_reused` | 9000 §5.1, §10.3 | open |
 | MM-8 | Free fields: a close's reason, an ACK's delay, `Acked`'s `grow`. | `lemma_any_reason`, `lemma_any_ack_delay`, `lemma_window_grows_unused` | 9000 §13.2.5, 9002 §7.8 | open |
 | MM-10 | The measurements `r` are anyone's: zeros meet F and G. | `lemma_free_measurements` | - | open |
 | MM-11 | Too strict: the server drops an unfinished handshake at 10 s (`hs_timeout_step`); `gone_ok` forbids it. | `lemma_handshake_deadline_forbidden` | 9000 §10 | open |
+| MM-12 | The stateless reset token in our transport parameters may be anything, the same for every client. | `lemma_any_reset_token` | 9000 §10.3 | open |
 
 Read, not a lemma: MM-9, not owed: aborting a malformed request, RESET_STREAM after STOP_SENDING, RETIRE_CONNECTION_ID, a PATH_CHALLENGE
 after a migration, new credit.
@@ -103,6 +105,12 @@ Against `master::accounts` (`critic/master_runs.rs`), whatever account is offere
 | A datagram sent before any of 1200 bytes came, and no Version Negotiation answer | rejected | `lemma_master_unprompted_send_rejects` |
 | A clock that runs back | rejected | `lemma_master_clock_back_rejects` |
 | A datagram whose time is not its turn's | rejected | `lemma_master_free_time_rejects` |
+
+After a client has connected, one bad step per rule (`critic/master_rejects.rs`), rejected whatever the connection's account
+was: a replayed packet, a packet number used twice, more than three times the bytes of an unvalidated address, bytes that are
+not the packets' protection, an ACK of a packet never opened, a response to no request, other bytes than the stream holds, data
+past the client's limit, HANDSHAKE_DONE too early, CRYPTO bytes TLS did not write, anything but a close after the end, a close
+with no ground, and a server that sleeps on an unanswered request or past a deadline.
 
 ## Plan
 

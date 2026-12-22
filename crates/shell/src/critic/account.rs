@@ -16,6 +16,8 @@ use quic::datagram::SpecOutPacket;
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::tp::{rfc_transport_params, SpecTp};
 
 verus! {
 
@@ -238,6 +240,36 @@ pub proof fn lemma_secret_on_the_wire(h: Seq<Ev>, r: int, at: int, o: int, p: Sp
     assert(b.subrange(q, q + p.scid.len()) =~= p.scid);
 }
 
+/// MM-7: a draw is never used up: IDs, reset tokens and challenges that were fresh once are fresh in any later packet, of
+/// this connection or another, so two connections may have the same ID and the same token.
+pub proof fn lemma_draw_reused(h: Seq<Ev>, at: int, later: int, p: SpecOutPacket)
+    requires
+        fresh_ok(h, at, p),
+        at <= later,
+    ensures
+        fresh_ok(h, later, p),
+{
+    assert forall|x: Seq<u8>| was_drawn(h, at, x) implies #[trigger] was_drawn(h, later, x) by {
+        let (q, o) = choose|q: int, o: int| #![trigger ev_rand(h[q]).subrange(o, o + x.len())]
+            0 <= q < at && 0 <= o && o + x.len() <= ev_rand(h[q]).len() && ev_rand(h[q]).subrange(o, o + x.len()) == x;
+        assert(ev_rand(h[q]).subrange(o, o + x.len()) == x);
+    }
+}
+
+/// MM-12: the stateless reset token in our transport parameters may be anything, the same for every client: `tp_ok` leaves
+/// it out and `fresh_ok` asks only for NEW_CONNECTION_ID's. A client that knows its own token could then reset every
+/// other connection (RFC 9000 §10.3: "a 16-byte value that is hard to guess").
+pub proof fn lemma_any_reset_token(cfg: SpecConfig, l: Life, scid: Seq<u8>, tp: Seq<u8>, token: Option<Seq<u8>>)
+    requires
+        tp_ok(cfg, l, scid),
+        rfc_transport_params(tp, false) == Ok::<SpecTp, _>(
+            SpecTp { stateless_reset_token: token, ..rfc_transport_params(l.tp, false)->Ok_0 },
+        ),
+    ensures
+        tp_ok(cfg, Life { tp, ..l }, scid),
+{
+}
+
 /// MM-8: a CONNECTION_CLOSE's reason may hold any bytes, the server's private key or another client's data among them.
 pub proof fn lemma_any_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, app: bool,
     error_code: u64, frame_type: u64, reason: Seq<u8>, f2: u64, r2: Seq<u8>)
@@ -343,6 +375,14 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         lemma_window_grows_unused(h, cfg, l, a, p.kind, p.pn);
     }
     lemma_free_measurements(h);
+    if fresh_ok(h, at.1, p) && at.1 <= at.0 {
+        lemma_draw_reused(h, at.1, at.0, p);
+    }
+    if tp_ok(cfg, l, r.0) && rfc_transport_params(r.1, false) == Ok::<SpecTp, _>(
+        SpecTp { stateless_reset_token: Some(r.0), ..rfc_transport_params(l.tp, false)->Ok_0 },
+    ) {
+        lemma_any_reset_token(cfg, l, r.0, r.1, Some(r.0));
+    }
     if a.len() > 0 && end_at(h, cfg, l, a) is None && (idle_at(h, cfg, l, a) matches Some(t) ==> time_of(h, a) < t) {
         lemma_handshake_deadline_forbidden(h, cfg, l, a);
     }

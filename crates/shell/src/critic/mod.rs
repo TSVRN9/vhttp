@@ -9,6 +9,7 @@ pub mod cost;
 pub mod frames;
 pub mod http;
 pub mod keys;
+pub mod master_rejects;
 pub mod master_runs;
 pub mod random;
 pub mod runs;
