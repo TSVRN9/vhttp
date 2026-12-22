@@ -7,8 +7,12 @@
 //! e9=<manifest> <dump> <out> <dump>..                   E9 over one run's dumps: exit 0 if it holds, 3 if the report holds a failure
 //! taint=<taint file>,<manifest>,.. <dump> <out> <dump>..  the secret-reach check: exit codes as e9's
 //! fwd=<reviewed file> <dump> <out> <dump>..             what the adapters' bodies do (`fwd`): exit 0 if the report is the reviewed file, 3 if not
+//! cover=<reviewed file> <dump> <out> <manifest>..       what of the binary is outside the model (`cover`): exit codes as `fwd`'s
 //! claim <repo root> <CT_OUT>                            the shipped build's CT, cost, E9 and secret-reach claims (`ctmir::claim`)
 //! ```
+#[cfg(verus_keep_ghost)]
+use crate::cover::cover_ok;
+use crate::cover::cover_pipeline;
 use crate::e9_run::e9_pipeline;
 #[cfg(verus_keep_ghost)]
 use crate::e9::e9_report_sound;
@@ -34,7 +38,7 @@ verus! {
 
 /// What a call does.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Cmd { Check, Cost, CostRel, Selftest, E9, Taint, Fwd, Claim, Usage }
+pub enum Cmd { Check, Cost, CostRel, Selftest, E9, Taint, Fwd, Cover, Claim, Usage }
 
 /// The command `args` (without the program's name) names.
 pub open spec fn cmd_of(args: Seq<Seq<u8>>) -> Cmd {
@@ -42,6 +46,7 @@ pub open spec fn cmd_of(args: Seq<Seq<u8>>) -> Cmd {
     else if starts(args[0], b"e9="@) { Cmd::E9 }
     else if starts(args[0], b"taint="@) { Cmd::Taint }
     else if starts(args[0], b"fwd="@) { Cmd::Fwd }
+    else if starts(args[0], b"cover="@) { Cmd::Cover }
     else if args.len() == 3 { if args[0] == b"claim"@ { Cmd::Claim } else { Cmd::Usage } }
     else if args[0] == b"check"@ { Cmd::Check }
     else if args[0] == b"cost"@ { Cmd::Cost }
@@ -63,6 +68,7 @@ pub open spec fn reads_spec(args: Seq<Seq<u8>>) -> Seq<Seq<u8>> {
         Cmd::E9 => seq![after(args[0], 3)] + rest_files(args),
         Cmd::Taint => split(after(args[0], 6), 44u8) + rest_files(args),
         Cmd::Fwd => seq![after(args[0], 4)] + rest_files(args),
+        Cmd::Cover => seq![after(args[0], 6)] + rest_files(args),
         Cmd::Claim => crate::claim::reads_spec(args[1], args[2]),
         Cmd::Usage => seq![],
     }
@@ -94,14 +100,14 @@ pub open spec fn listed(args: Seq<Seq<u8>>) -> int { split(after(args[0], 6), 44
 
 /// **What a call's outcome means**, `fs` the bytes of `reads_spec(args)` in order. The code is 0, 1 or 3. Code 1: no
 /// report is written (the `claim` call writes the reports it had, for the reader). Code 0 or 3: the out-file holds one
-/// report, sound for the files read; 0 for `e9=` and `taint=` only when the report holds no failure, for `fwd=` only
-/// when it is the reviewed file; 3 only for those three. Code 0 for `claim`: every claim of `claim_ok` holds, and the reports
+/// report, sound for the files read; 0 for `e9=` and `taint=` only when the report holds no failure, for `fwd=` and `cover=`
+/// only when it is the reviewed file; 3 only for those four. Code 0 for `claim`: every claim of `claim_ok` holds, and the reports
 /// written are the ones it speaks of.
 pub open spec fn run_ok(args: Seq<Seq<u8>>, fs: Seq<Seq<u8>>, o: Outcome) -> bool {
     &&& o.code == 0 || o.code == 1 || o.code == 3
     &&& o.code != 1 ==> fs.len() == reads_spec(args).len()
     &&& o.code == 1 && cmd_of(args) != Cmd::Claim ==> o.writes@.len() == 0
-    &&& o.code == 3 ==> cmd_of(args) == Cmd::E9 || cmd_of(args) == Cmd::Taint || cmd_of(args) == Cmd::Fwd
+    &&& o.code == 3 ==> cmd_of(args) == Cmd::E9 || cmd_of(args) == Cmd::Taint || cmd_of(args) == Cmd::Fwd || cmd_of(args) == Cmd::Cover
     &&& o.code != 1 ==> mode_ok(cmd_of(args), args, fs, o)
 }
 
@@ -115,6 +121,7 @@ pub open spec fn mode_ok(c: Cmd, args: Seq<Seq<u8>>, fs: Seq<Seq<u8>>, o: Outcom
         Cmd::Taint => (exists|r: Seq<u8>| #[trigger] wrote(args, o, r))
             && taint_sound(cut(fs, listed(args), n), fs[0], cut(fs, 1, listed(args)), o.code == 0),
         Cmd::Fwd => exists|r: Seq<u8>| #[trigger] wrote(args, o, r) && forwards(cut(fs, 1, n), fs[0], r, o.code == 0),
+        Cmd::Cover => exists|r: Seq<u8>| #[trigger] wrote(args, o, r) && cover_ok(fs[1], cut(fs, 2, n), fs[0], r, o.code == 0),
         Cmd::Claim => crate::claim::claimed(args[2], fs, o.writes@),
         Cmd::Usage => false,
     }
@@ -130,6 +137,7 @@ fn cmd(args: &Vec<Vec<u8>>) -> (r: Cmd)
     if starts_pub(a, b"e9=") { Cmd::E9 }
     else if starts_pub(a, b"taint=") { Cmd::Taint }
     else if starts_pub(a, b"fwd=") { Cmd::Fwd }
+    else if starts_pub(a, b"cover=") { Cmd::Cover }
     else if n == 3 { if bytes_eq(a.as_slice(), b"claim") { Cmd::Claim } else { Cmd::Usage } }
     else if bytes_eq(a.as_slice(), b"check") { Cmd::Check }
     else if bytes_eq(a.as_slice(), b"cost") { Cmd::Cost }
@@ -196,6 +204,11 @@ pub fn reads(args: &Vec<Vec<u8>>) -> (r: Vec<Vec<u8>>)
         Cmd::Fwd => {
             out.push(sub(w.as_slice(), 4, w.len()));
             proof { assert(views(out@) =~= seq![after(a[0], 4)]); }
+            add_rest(args, &mut out);
+        },
+        Cmd::Cover => {
+            out.push(sub(w.as_slice(), 6, w.len()));
+            proof { assert(views(out@) =~= seq![after(a[0], 6)]); }
             add_rest(args, &mut out);
         },
         Cmd::Claim => { out = crate::claim::reads(&args[1], &args[2]); },
@@ -285,6 +298,32 @@ fn run_e9(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
         Ok((r, all)) => {
             let ghost rv = r@;
             let o = report(args, r, if all { 0 } else { 3 });
+            proof { assert(wrote(views(args@), o, rv)); }
+            o
+        },
+        Err(e) => failed(e.as_slice()),
+    }
+}
+
+/// `cover=`: `fs` is `reviewed file, dump, manifests..`.
+fn run_cover(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
+    requires cmd_of(views(args@)) == Cmd::Cover, fs@.len() == reads_spec(views(args@)).len(),
+    ensures run_ok(views(args@), views(fs@), o),
+{
+    let ghost f = views(fs@);
+    let (pin, r) = cut_at(fs, 1);
+    let (d, ms) = cut_at(r, 1);
+    proof {
+        assert(pin@[0]@ == views(pin@)[0]);
+        assert(pin@[0]@ == f[0]);
+        assert(d@[0]@ == views(d@)[0]);
+        assert(d@[0]@ == f[1]);
+        assert(views(ms@) =~= cut(f, 2, f.len() as int));
+    }
+    match cover_pipeline(d[0].as_slice(), &ms, pin[0].as_slice()) {
+        Ok((r, ok)) => {
+            let ghost rv = r@;
+            let o = report(args, r, if ok { 0 } else { 3 });
             proof { assert(wrote(views(args@), o, rv)); }
             o
         },
@@ -386,7 +425,7 @@ pub fn run(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
     hide(run_ok);
     let c = cmd(args);
     if matches!(c, Cmd::Usage) {
-        return refuse(args, Ghost(views(fs@)), b"usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>... | taint=<taint-file>,<manifest>,... <dump.json> <out-file> <dump.json>... | fwd=<reviewed file> <dump.json> <out-file> <dump.json>... | claim <repo root> <CT_OUT>");
+        return refuse(args, Ghost(views(fs@)), b"usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>... | taint=<taint-file>,<manifest>,... <dump.json> <out-file> <dump.json>... | fwd=<reviewed file> <dump.json> <out-file> <dump.json>... | cover=<reviewed file> <dump.json> <out-file> <manifest>... | claim <repo root> <CT_OUT>");
     }
     let want = reads(args);
     proof { assert(views(want@).len() == want@.len()); }
@@ -395,6 +434,7 @@ pub fn run(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
         Cmd::E9 => run_e9(args, fs),
         Cmd::Taint => run_taint(args, fs),
         Cmd::Fwd => run_fwd(args, fs),
+        Cmd::Cover => run_cover(args, fs),
         Cmd::Claim => run_claim(args, fs),
         _ => run_pipe(args, fs, c),
     }

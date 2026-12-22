@@ -696,7 +696,7 @@ fn no_gap(ms: &Vec<MirCrate>, at: &Vec<(usize, usize)>, Ghost(ss): Ghost<Seq<Sec
 
 // ------------------------------------------------------------------ the reviewed file
 
-fn x_bare(ls: &Vec<Vec<u8>>) -> (r: Vec<Vec<u8>>)
+pub fn x_bare(ls: &Vec<Vec<u8>>) -> (r: Vec<Vec<u8>>)
     ensures views(r@) == bare(views(ls@)),
 {
     let ghost v = views(ls@);
@@ -717,7 +717,7 @@ fn x_bare(ls: &Vec<Vec<u8>>) -> (r: Vec<Vec<u8>>)
     r
 }
 
-fn same(a: &Vec<Vec<u8>>, b: &Vec<Vec<u8>>) -> (r: bool)
+pub fn same(a: &Vec<Vec<u8>>, b: &Vec<Vec<u8>>) -> (r: bool)
     ensures r ==> views(a@) == views(b@),
 {
     if a.len() != b.len() { return false; }

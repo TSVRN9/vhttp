@@ -2183,7 +2183,7 @@ fn lt_bytes(a: &Vec<u8>, b: &Vec<u8>) -> bool {
 }
 
 /// Inserts `x` into the sorted `v` unless it is there.
-fn insert_sorted(v: &mut Vec<Vec<u8>>, x: Vec<u8>)
+pub fn insert_sorted(v: &mut Vec<Vec<u8>>, x: Vec<u8>)
     ensures forall|y: Seq<u8>| views(final(v)@).contains(y) <==> (views(old(v)@).contains(y) || y == x@),
 {
     let mut k: usize = 0;
