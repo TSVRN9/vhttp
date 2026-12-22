@@ -500,7 +500,7 @@ pub fn token_validates(_token: &[u8]) -> (r: bool)
 //
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7
 //= type=exception
-//= reason=Handshake properties are provided by TLS 1.3, which crates/tls implements.
+//= reason=Binds the choice of handshake protocol: QUIC version 1 uses TLS 1.3 (RFC 9001 Section 3), whose key exchange has these properties (RFC 8446 Appendix E.1); no proof here covers its cryptography.
 //# The cryptographic handshake MUST
 //# provide the following properties:
 /// The ALPN protocol TLS negotiated must be "h3"; anything else is CRYPTO_ERROR with TLS

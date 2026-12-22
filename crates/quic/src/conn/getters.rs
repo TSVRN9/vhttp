@@ -144,9 +144,6 @@ impl Connection {
         }
     }
 
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-17.2
-    //# Endpoints that receive a version 1 long header
-    //# with a value larger than 20 MUST drop the packet.
     /// The length of the client's first Initial SCID, at most 20 (`HandshakeIds::wf`).
     pub fn client_scid_len(&self) -> (r: usize)
         requires
