@@ -1,4 +1,4 @@
-//! Parameters in memory by a shape (docs/x86/design.md §8.3): what a `&T` refers to, and a by-value one that psABI passes as the address of a
+//! Parameters in memory by a shape (docs/x86/design.md §8.5): what a `&T` refers to, and a by-value one that psABI passes as the address of a
 //! copy the caller made. The bytes are a region of `z` bytes the call only reads: a row that writes to its copy is refused.
 #[cfg(verus_keep_ghost)]
 use crate::abi::{arg_rep, entry_rel, owned_ok, shared_ok, stack_ok, World};

@@ -2,8 +2,10 @@
 //! `TV_DUMPS=<mir-a.json,mir-b.json> TV_OS=<binary> TV_SYMS=<nm -S --demangle's text symbols, "addr size t name">
 //! cargo test --release -p x86 --test tv_survey -- --nocapture`; skipped when unset. It asserts nothing.
 //! `TV_TRACE=<hex address>` also runs that symbol's code under the facts of every end of its MIR tree and prints where each run stops.
+//! `TV_IMAGE=<image.txt of scripts/static-build.sh dump>` finds each symbol's instance by its number there instead of by name; it names one dump, the static executable's.
+//! `TV_OWNS=1` only counts, by signature, by locals and with all they call, the functions whose types hold heap memory or a raw pointer, one line `OWNS` each.
+//! `TV_ONLY=<hex,...>` runs those symbols only, `TV_SKIP=<hex,...>` leaves them out.
 //! `TV_SHAPES=1` also prints the parameters and results of every signature refused, one line `SHAPE address shape` each.
-//! `TV_IMAGE=<target/static/mir/image.txt>`, which names each symbol's MIR body, goes before the names. `TV_JOBS`: threads, 4 if unset.
 //! One line per symbol, `reason: name`, then the tally. A symbol in several dumps counts by the furthest it gets in one.
 use ctmir::eval_tab::{t_adt_row, t_inst_body, t_int_ty, t_layout, t_rigid, tabs, Tabs};
 use ctmir::json::parse;
@@ -42,60 +44,55 @@ fn ms(pc: u64) -> MS {
 fn survey() { std::thread::Builder::new().stack_size(4 << 30).spawn(all).unwrap().join().unwrap() }
 
 fn all() {
+    // address -> the `id` of its instance in the one dump (scripts/static-build.sh dump writes the file); without it, by name
+    let ids: Option<BTreeMap<u64, usize>> = std::env::var("TV_IMAGE").ok().map(|f| std::fs::read_to_string(f).unwrap().lines().filter_map(|l| {
+        let p: Vec<&str> = l.split(' ').collect();
+        Some((u64::from_str_radix(p[0], 16).unwrap(), p[3].parse().ok()?))
+    }).collect());
     let (Ok(ds), Ok(os), Ok(sy)) = (std::env::var("TV_DUMPS"), std::env::var("TV_OS"), std::env::var("TV_SYMS")) else { return };
     let mut img = read_elf(&std::fs::read(os).unwrap()).expect("elf");
     // no row's head is made of an executable that imports from libc
     img.rels.retain(|r| r.kind == RelKind::Relative);
     let mut syms: BTreeMap<String, Vec<(u64, u64)>> = BTreeMap::new();
-    let sy = std::fs::read_to_string(sy).unwrap();
     // address -> (how far it got, reason, line)
     let mut best: BTreeMap<u64, (usize, String, String)> = BTreeMap::new();
-    for l in sy.lines() {
+    for l in std::fs::read_to_string(sy).unwrap().lines() {
         let p: Vec<&str> = l.splitn(4, ' ').collect();
         if p.len() < 4 || !p[2].eq_ignore_ascii_case("t") { continue; }
         let (at, size) = (u64::from_str_radix(p[0], 16).unwrap(), u64::from_str_radix(p[1], 16).unwrap());
-        best.entry(at).or_insert((0, "no MIR body".into(), format!("{} ({size:#x} bytes)", p[3])));
+        best.entry(at).or_insert((0, "no MIR body of that name".into(), format!("{} ({size:#x} bytes)", p[3])));
         syms.entry(canon(p[3])).or_default().push((at, size));
     }
     let outs0: BTreeMap<u64, (Vec<u64>, u64)> = syms.values().flatten().map(|&(at, size)| (at, outs(&img, at, size))).collect();
     let mut memo = BTreeMap::new();
     let stk0: BTreeMap<u64, u64> = outs0.keys().map(|at| (*at, stack(&outs0, *at, &mut vec![], &mut memo))).collect();
     let man = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/ct-driver/manifest.txt");
-    let pol = parse_manifests(&vec![std::fs::read(man).unwrap()]).ok().expect("policy");
-    // instance (its `id` in the dump) -> its symbols
-    let image: Option<BTreeMap<usize, Vec<u64>>> = std::env::var("TV_IMAGE").ok().map(|p| {
-        let mut r: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
-        for l in std::fs::read_to_string(p).unwrap().lines() {
-            let f: Vec<&str> = l.split(' ').collect();
-            if let Ok(i) = f[3].parse() { r.entry(i).or_default().push(u64::from_str_radix(f[0], 16).unwrap()); }
-        }
-        r
-    });
-    let sizes: BTreeMap<u64, u64> = syms.values().flatten().copied().collect();
-    let jobs = std::env::var("TV_JOBS").ok().and_then(|n| n.parse().ok()).unwrap_or(4);
     // TV_SKIP: addresses left out, separated by commas
     let skip: Vec<u64> = std::env::var("TV_SKIP").unwrap_or_default().split(',').filter_map(|x| u64::from_str_radix(x, 16).ok()).collect();
     for d in ds.split(',') {
         let Some(j) = parse(&std::fs::read(d).unwrap()) else { continue };
         let Some(m) = decode(j) else { println!("{d}: no decode"); continue };
+        // a dump of the whole program: the translator behind the witness check may go into every crate (`translate-crate`; `cpol` does not hold it)
+        let mut pol = parse_manifests(&vec![std::fs::read(man).unwrap()]).ok().expect("policy");
+        for x in &m.insts { if !pol.translate_crates.contains(&x.krate) { pol.translate_crates.push(x.krate.clone()); } }
         let Some(tb) = tabs(&m) else { println!("{d}: no tabs"); continue };
         let mut work: Vec<(usize, String, &Body, u64, u64)> = vec![];
+        let mut by: BTreeMap<usize, Vec<(u64, u64)>> = BTreeMap::new();
+        if let Some(ids) = &ids { for &(at, size) in syms.values().flatten() { if let Some(i) = ids.get(&at) { by.entry(*i).or_default().push((at, size)); } } }
         for (i, inst) in m.insts.iter().enumerate() {
             let name = String::from_utf8_lossy(&inst.name).into_owned();
-            let ats: Vec<(u64, u64)> = match &image {
-                Some(im) => im.get(&(inst.id as usize)).into_iter().flatten().filter_map(|at| Some((*at, *sizes.get(at)?))).collect(),
-                None => syms.get(&canon(&name)).cloned().unwrap_or_default(),
-            };
+            let Some(ats) = (if ids.is_some() { by.get(&(inst.id as usize)) } else { syms.get(&canon(&name)) }) else { continue };
             let Some(b) = t_inst_body(&m, &tb, i) else { continue };
-            for (at, size) in ats { if skip.contains(&at) { best.insert(at, (9, "skipped".into(), name.clone())); continue; } work.push((i, name.clone(), b, at, size)); }
+            for &(at, size) in ats { if skip.contains(&at) { best.insert(at, (9, "skipped".into(), name.clone())); continue; } work.push((i, name.clone(), b, at, size)); }
         }
         let mut rs = Rows { rows: BTreeMap::new(), outs: outs0.clone(), stk: stk0.clone() };
         for w in &work { rs.rows.entry(w.3).or_insert((vec![], w.4)).0.push(w.0); }
+        if std::env::var("TV_OWNS").is_ok() { owners(&m, &tb, &rs, &work.iter().map(|w| (w.3, w.0)).collect()); return; }
         // TV_ONLY: the addresses to look at, separated by commas; the others still give heads
         if let Ok(x) = std::env::var("TV_ONLY") { let x: Vec<u64> = x.split(',').filter_map(|x| u64::from_str_radix(x, 16).ok()).collect(); work.retain(|w| x.contains(&w.3)); }
         let next = std::sync::atomic::AtomicUsize::new(0);
         let got = std::sync::Mutex::new(vec![]);
-        std::thread::scope(|s| for _ in 0..jobs {
+        std::thread::scope(|s| for _ in 0..3 {
             std::thread::Builder::new().stack_size(4 << 30).spawn_scoped(s, || while let Some((i, name, b, at, size)) = work.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                 let t0 = std::time::Instant::now();
                 let (rank, why, more) = one(&img, &m, &tb, &pol, &rs, *i, b, *at, *size);
@@ -165,6 +162,40 @@ fn loops(b: &Body) -> bool {
         r
     }
     go(b, 0, &mut vec![0; b.blocks.len()])
+}
+
+/// What a type holds that a `Val` of a plain row does not: a box or another raw pointer, a function or trait object, a reference inside a value.
+fn owns(m: &MirCrate, tb: &Tabs, t: Ty, seen: &mut std::collections::BTreeSet<Ty>) -> bool {
+    if !seen.insert(t) { return false; }
+    match t_rigid(m, tb, t) {
+        Some(RigidTy::Ref(_, p, _)) => owns(m, tb, *p, seen),
+        Some(RigidTy::Tuple(ts)) => ts.iter().any(|t| owns(m, tb, *t, seen)),
+        Some(RigidTy::Slice(e)) | Some(RigidTy::Array(e, _)) => owns(m, tb, *e, seen),
+        Some(RigidTy::Adt(_, _)) => match t_adt_row(m, tb, t) {
+            Some(r) => r.is_box || r.variants.iter().any(|v| v.fields.iter().any(|t| owns(m, tb, *t, seen))),
+            None => true,
+        },
+        Some(RigidTy::RawPtr(..) | RigidTy::FnPtr(..) | RigidTy::Dynamic(..)) => true,
+        _ => false,
+    }
+}
+
+fn owners(m: &MirCrate, tb: &Tabs, rs: &Rows, work: &BTreeMap<u64, usize>) {
+    // 2: in the signature; 1: in a local; 0: not at all
+    let of: BTreeMap<u64, u8> = work.iter().map(|(at, i)| {
+        let b = t_inst_body(m, tb, *i).unwrap();
+        let h = |n: usize| (0..n).any(|k| owns(m, tb, b.locals[k].ty, &mut Default::default()));
+        (*at, if h(b.arg_count + 1) { 2 } else if h(b.locals.len()) { 1 } else { 0 })
+    }).collect();
+    let mut plain: std::collections::BTreeSet<u64> = of.iter().filter(|x| *x.1 == 0).map(|x| *x.0).collect();
+    loop {
+        let n = plain.len();
+        plain = plain.iter().copied().filter(|at| rs.outs[at].0.iter().all(|t| plain.contains(t))).collect();
+        if plain.len() == n { break; }
+    }
+    for (at, k) in &of { println!("OWNS {at:#x} {k} {} {}", plain.contains(at), String::from_utf8_lossy(&m.insts[work[at]].name)); }
+    println!("TALLY of {}: {} in the signature, {} in a local only, {} nowhere, {} nowhere with all they call", of.len(), of.values().filter(|k| **k == 2).count(),
+        of.values().filter(|k| **k == 1).count(), of.values().filter(|k| **k == 0).count(), plain.len());
 }
 
 fn bytes(img: &Image, at: u64, n: u64) -> &[u8] {
@@ -269,69 +300,16 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
         why.sort();
         why.dedup();
     }
-    let (mut a4, f4) = (Arena { ns: c.a.ns.clone() }, x86::tv_mt::sf_clone(&c.f));
     let c = vec![c];
-    if segment(&cx, &c, 0).is_some() { return (9, "accepted".into(), more) }
-    if loops(b) { return (3, "loop, needs the producer's cuts".into(), more) }
-    if !mir {
-        let mut why = None;
-        let mut left = 3000;
-        why_mir(&mx, b, &mut a4, f4, 0, 0, &mut left, &mut why);
-        return (3, "MIR side".into(), format!("{more} WHY {}", why.unwrap_or("fuel".into())));
+    if segment(&cx, &c, 0).is_some() {
+        // the row also needs a call that MIR completes, with every body in this dump
+        if head(img, m, tb, pol, &Row { inst: i, sym: at, stk: rs.stk[&at], eff: false }, Cert { cuts: vec![], len: size + 15 }).is_none() { return (6, "no witness call".into(), more) }
+        return (9, "accepted".into(), more)
     }
+    if loops(b) { return (3, "loop, needs the producer's cuts".into(), more) }
+    if !mir { return (3, "MIR side".into(), more) }
     if !why.is_empty() { return (4, why.join(", "), more) }
     (5, "both sides run, no match".into(), more)
-}
-
-/// Runs the MIR along every branch, without the facts, and says what is refused first. The frames at the returns.
-fn why_mir(x: &Mx, b: &Body, a: &mut Arena, f: x86::tv_sym::SF, bb: usize, depth: usize, left: &mut usize, why: &mut Option<String>) -> Vec<x86::tv_sym::SF> {
-    use x86::tv_mir::{sym_ret, sym_term, ST};
-    let (mut work, mut out) = (vec![(bb, f)], vec![]);
-    let short = |s: String| s.replace("projection: ", "").chars().take(230).collect::<String>();
-    while let Some((bb, mut f)) = work.pop() {
-        if *left == 0 || why.is_some() || depth > 30 { return out; }
-        *left -= 1;
-        let mut es = vec![];
-        for s in &b.blocks[bb].statements {
-            match x86::tv_mir_rv::e_stmt(x.m, x.tb, b, a, &mut f, s) {
-                Some(_) => {},
-                None => {
-                    let t = match &s.kind { StatementKind::Assign(p, _) => ctmir::eval_tab::t_place_ty(x.m, x.tb, b, p).map_or("?".into(), |t| ty(x.m, x.tb, t, 3)), _ => String::new() };
-                    *why = Some(short(format!("stmt {t} <- {:?}", s.kind)));
-                    return out;
-                },
-            }
-        }
-        let t = &b.blocks[bb].terminator.kind;
-        match sym_term(x.m, x.tb, x.pol, b, a, &mut f, t, &mut es) {
-            None => {
-                let s = match t {
-                    TerminatorKind::Call { func, args, .. } => format!("call {} ({})",
-                        ctmir::eval_tab::t_callee_of(x.m, x.tb, func).map_or("?".into(), |(j, _)| String::from_utf8_lossy(&x.m.insts[j].name).into_owned()),
-                        args.iter().map(|o| ctmir::eval_tab::t_op_ty(x.m, x.tb, b, o).map_or("?".into(), |t| ty(x.m, x.tb, t, 3))).collect::<Vec<_>>().join(", ")),
-                    t => format!("term {t:?}"),
-                };
-                *why = Some(short(s));
-                return out;
-            },
-            Some(ST::To { to, .. }) => work.push((to, f)),
-            Some(ST::Sw { br, other, .. }) => {
-                for (_, t) in &br { work.push((*t, x86::tv_mt::sf_clone(&f))); }
-                work.push((other, f));
-            },
-            Some(ST::Ret) => out.push(f),
-            Some(ST::Dead) => {},
-            Some(ST::Call { j, cf, to }) => {
-                let Some(cb) = t_inst_body(x.m, x.tb, j) else { *why = Some("callee without a body".into()); return out };
-                for g in why_mir(x, cb, a, cf, 0, depth + 1, left, why).into_iter().take(4) {
-                    let mut f2 = x86::tv_mt::sf_clone(&f);
-                    if !sym_ret(x.m, x.tb, a, &mut f2, t, &g, &mut es) { *why = Some(short(format!("return into {t:?}"))); return out; }
-                    work.push((to, f2));
-                }
-            },
-        }
-    }
-    out
 }
 
 /// Every end of the MIR tree with the facts on the way.
@@ -401,8 +379,7 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
                 let x = x86::tv_mx::simp(a, fs, m.g[0], 32);
                 let ML::Ret(g) = l0 else { why.push("returns before the MIR run".into()); return say(a, &m, "returns early".into()) };
                 let w = match &g.locals[0] {
-                    x86::tv_sym::SV::Int(t) => { let lo = x86::tv_term::low(a, 8, x); let x = x86::tv_mx::simp(a, fs, lo, 32); let y = x86::tv_mx::simp(a, fs, *t, 32); if x == y { if loud { println!("  TRACE same"); } return; } if loud { differ(a, x, y); } show(a, y, 6) },
-                    x86::tv_sym::SV::Adt(_, fs1) | x86::tv_sym::SV::Tup(fs1) => fs1.iter().filter_map(|v| if let x86::tv_sym::SV::Int(t) = v { Some(*t) } else { None }).map(|t| { let y = x86::tv_mx::simp(a, fs, t, 32); let xl = x86::tv_mx::simp(a, fs, x, 32); let xl = x86::tv_simp::low_in(a, fs, 1, xl); if loud { differ(a, xl, y); } show(a, y, 6) }).collect::<Vec<_>>().join(", "),
+                    x86::tv_sym::SV::Int(t) => { let lo = x86::tv_term::low(a, 8, x); let x = x86::tv_mx::simp(a, fs, lo, 32); let y = x86::tv_mx::simp(a, fs, *t, 32); if x == y { if loud { println!("  TRACE same"); } return; } show(a, y, 6) },
                     _ => "no int".into(),
                 };
                 if let Some((t, ks)) = x86::tv_case::a_byte(a, fs) {
@@ -422,25 +399,6 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
                     return;
                 },
             },
-        }
-    }
-}
-
-/// Every term in `x`.
-fn below(a: &Arena, x: usize, r: &mut std::collections::BTreeSet<usize>) {
-    if !r.insert(x) { return; }
-    match a.ns[x] { Node::Bin(_, u, v) => { below(a, u, r); below(a, v, r) }, Node::Low(_, u) | Node::Load(_, u) => below(a, u, r), _ => {} }
-}
-
-/// Prints where two different terms begin to differ: the terms of one side only whose operands both sides have.
-fn differ(a: &Arena, x: usize, y: usize) {
-    let (mut l, mut r) = Default::default();
-    below(a, x, &mut l);
-    below(a, y, &mut r);
-    for (n, p, q) in [("left", &l, &r), ("right", &r, &l)] {
-        for t in p.difference(q) {
-            let new = match a.ns[*t] { Node::Bin(_, u, v) => q.contains(&u) && q.contains(&v), Node::Low(_, u) | Node::Load(_, u) => q.contains(&u), _ => true };
-            if new { println!("  DIFFER {n} {t}: {}", show(a, *t, 6)); }
         }
     }
 }

@@ -1,4 +1,4 @@
-//! The other direction of `tv_layout` (docs/x86/design.md §8.3): a shape is **exact** when every representation of a value is one the
+//! The other direction of `tv_layout` (docs/x86/design.md §8.5): a shape is **exact** when every representation of a value is one the
 //! shape describes (`sh_exact`), so that a parameter's bytes determine its value. `x_exact` checks a shape against the type and
 //! the dump's layout again; it says no whenever a part is not known (`Sh::No`).
 #[cfg(verus_keep_ghost)]

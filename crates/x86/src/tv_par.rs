@@ -1,4 +1,4 @@
-//! A parameter by its shape (docs/x86/design.md §8.3): the symbolic value of what registers or memory hold by a shape of `tv_layout`
+//! A parameter by its shape (docs/x86/design.md §8.5): the symbolic value of what registers or memory hold by a shape of `tv_layout`
 //! (`x_sv`), and a concrete one from chosen registers (`x_read`, for the witness entry). An enum becomes a choice on its tag (`SV::Sel`),
 //! which `tv_fork` settles. Refused: a zero-sized part (its value is not in the bytes), and tags that do not tell the variants apart.
 #[cfg(verus_keep_ghost)]

@@ -1,4 +1,4 @@
-//! The bytes of a type's values as `tv` checks them (docs/x86/design.md §8.3): a **shape** is a type with its layout read
+//! The bytes of a type's values as `tv` checks them (docs/x86/design.md §8.5): a **shape** is a type with its layout read
 //! off, so that a value can be compared with bytes without the crate. `x_shape` is right when `holds` implies
 //! `abi_val::repr` (`sh_right`). What it does not know it calls `No`, which holds nothing: so an enum is usable through its
 //! other variants, and nothing outside `repr` is accepted.

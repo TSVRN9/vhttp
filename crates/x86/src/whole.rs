@@ -10,12 +10,16 @@
 //! (`runs_exactly`). After a panic the machine may only write to stderr and exit with 101, as the panic handler does (`rt::sys::die`): so a run that goes on
 //! to serve is not excused by a panic, nor by an allocation the placement lets fail.
 #[cfg(verus_keep_ghost)]
-use crate::abi::off_image;
+use crate::abi::{off_image, World};
 #[cfg(verus_keep_ghost)]
 use crate::decode::dec;
 #[cfg(verus_keep_ghost)]
 use crate::eff::{call_in, io_in, io_of};
 use crate::eff::{Io, MirEnv};
+#[cfg(verus_keep_ghost)]
+use crate::eff_abi::{EffRow, Known};
+#[cfg(verus_keep_ghost)]
+use crate::eff_whole::{main_row, theorem_main};
 use crate::elf::Image;
 #[cfg(verus_keep_ghost)]
 use crate::elf::{code_of, loaded};
@@ -440,12 +444,15 @@ pub fn check_start(img: &Image, t: &Boot) -> (ok: bool)
     ensures
         ok ==> forall|m: MirCrate, i: nat, stk: nat| #[trigger] main_refines(*img, m, *t, i, stk) ==>
             runs_as_mir(*img, m, *t, i, stk) && (defined(m, i) ==> runs_exactly(*img, m, *t, i, stk)),
+        ok ==> forall|w: World, kn: spec_fn(u64) -> Known, r: EffRow, stk: nat| w.img == *img && #[trigger] main_row(w, *t, kn, r, stk) ==>
+            runs_as_mir(*img, w.m, *t, r.inst as nat, stk),
         ok ==> forall|stk: nat| stk + 8 <= STK_WIT() ==> #[trigger] can_start(*img, *t, stk),
 {
     hide(runs_exactly);
     hide(defined);
     hide(started);
     hide(start_sat);
+    hide(main_row);
     hide(runs_as_mir);
     hide(main_refines);
     hide(boot_ok);
@@ -456,6 +463,10 @@ pub fn check_start(img: &Image, t: &Boot) -> (ok: bool)
                 runs_as_mir(*img, m, *t, i, stk) && (defined(m, i) ==> runs_exactly(*img, m, *t, i, stk)) by {
                 theorem_whole(*img, m, *t, i, stk);
                 if defined(m, i) { theorem_exact(*img, m, *t, i, stk); }
+            }
+            assert forall|w: World, kn: spec_fn(u64) -> Known, r: EffRow, stk: nat| w.img == *img && #[trigger] main_row(w, *t, kn, r, stk) implies
+                runs_as_mir(*img, w.m, *t, r.inst as nat, stk) by {
+                theorem_main(w, *t, kn, r, stk);
             }
             assert forall|stk: nat| stk + 8 <= STK_WIT() implies #[trigger] can_start(*img, *t, stk) by { lemma_started_sat(*img, *t, stk); }
         }
