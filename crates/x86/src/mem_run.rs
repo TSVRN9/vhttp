@@ -84,6 +84,44 @@ pub proof fn lemma_goes_trans(z: Fix, a: MState, b: MState, c: MState, t1: Seq<L
     }
 }
 
+/// `goes` whichever return the run stops at, if that is not in the routine: what a routine does is the same for every caller of its caller.
+#[verifier::opaque]
+pub open spec fn goesa(z: Fix, s: MState, s2: MState, tr: Seq<Leak>, m: nat) -> bool {
+    forall|ret: u64, sp: u64| #[trigger] away(Fix { ret, rsp0: sp, ..z }) ==> goes(Fix { ret, rsp0: sp, ..z }, s, s2, tr, m)
+}
+
+pub proof fn lemma_goesa_at(z: Fix, s: MState, s2: MState, tr: Seq<Leak>, m: nat, ret: u64, sp: u64)
+    requires goesa(z, s, s2, tr, m), away(Fix { ret, rsp0: sp, ..z }),
+    ensures goes(Fix { ret, rsp0: sp, ..z }, s, s2, tr, m),
+{
+    reveal(goesa);
+}
+
+pub proof fn lemma_goesa_goes(z: Fix, s: MState, s2: MState, tr: Seq<Leak>, m: nat)
+    requires goesa(z, s, s2, tr, m), away(z),
+    ensures goes(z, s, s2, tr, m),
+{
+    assert(Fix { ret: z.ret, rsp0: z.rsp0, ..z } == z);
+    lemma_goesa_at(z, s, s2, tr, m, z.ret, z.rsp0);
+}
+
+pub proof fn lemma_goesa_refl(z: Fix, s: MState)
+    ensures goesa(z, s, s, seq![], 0),
+{
+    reveal(goesa);
+    assert forall|ret: u64, sp: u64| #[trigger] away(Fix { ret, rsp0: sp, ..z }) implies goes(Fix { ret, rsp0: sp, ..z }, s, s, seq![], 0) by { lemma_goes_refl(Fix { ret, rsp0: sp, ..z }, s); }
+}
+
+pub proof fn lemma_goesa_trans(z: Fix, a: MState, b: MState, c: MState, t1: Seq<Leak>, m1: nat, t2: Seq<Leak>, m2: nat)
+    requires goesa(z, a, b, t1, m1), goesa(z, b, c, t2, m2),
+    ensures goesa(z, a, c, t1 + t2, m1 + m2),
+{
+    reveal(goesa);
+    assert forall|ret: u64, sp: u64| #[trigger] away(Fix { ret, rsp0: sp, ..z }) implies goes(Fix { ret, rsp0: sp, ..z }, a, c, t1 + t2, m1 + m2) by {
+        lemma_goes_trans(Fix { ret, rsp0: sp, ..z }, a, b, c, t1, m1, t2, m2);
+    }
+}
+
 proof fn lemma_avail(z: Fix, s: MState, o: int, n: nat)
     requires code_in(z, s.mem, s.wr), 0 <= o, o + n <= z.bs.len(),
     ensures avail(z.ctx, s, pc(z, o), n) == n,
@@ -131,6 +169,26 @@ pub proof fn lemma_one(z: Fix, s: MState, o: int, i0: Instr, l: nat, s2: MState,
     } by {
         assert(!(s.rip == z.ret && s.gpr[4] == wrap(z.rsp0 + 8)));
         assert((n + 1 - 1) as nat == n);
+    }
+}
+
+/// `lemma_one`, whichever return the run stops at.
+pub proof fn lemma_one_a(z: Fix, s: MState, o: int, i0: Instr, l: nat, s2: MState, ev: Seq<Leak>)
+    requires
+        inside(z, s), 0 <= o, o + 15 <= z.bs.len(), s.rip == pc(z, o),
+        dec0(at15(z.bs, o)) == Some((i0, l)), 1 <= l <= 15,
+        !(i0 is Syscall),
+        step_instr(z.ctx.fs, abs_target(i0, pc(z, o + l)), l, s) == Some((s2, ev)),
+    ensures goesa(z, s, s2, ev, 1),
+{
+    hide(step_instr);
+    hide(dec0);
+    hide(code_in);
+    reveal(goesa);
+    assert forall|ret: u64, sp: u64| #[trigger] away(Fix { ret, rsp0: sp, ..z }) implies goes(Fix { ret, rsp0: sp, ..z }, s, s2, ev, 1) by {
+        let y = Fix { ret, rsp0: sp, ..z };
+        assert(code_in(y, s.mem, s.wr)) by { reveal(code_in); assert forall|o: int| 0 <= o < y.bs.len() implies ({ let a = #[trigger] pc(y, o); s.mem.dom().contains(a) && y.ctx.code.contains(a) && !s.wr.contains(a) && s.mem[a] == y.bs[o] }) by { assert(pc(y, o) == pc(z, o)); } }
+        lemma_one(y, s, o, i0, l, s2, ev);
     }
 }
 
@@ -739,7 +797,7 @@ pub proof fn lemma_rip(z: Fix, o: int, l: nat, t: u64, to: int)
 
 /// A store to writable bytes leaves the code, and everything outside `[a, a + n)`, as it was.
 pub proof fn lemma_put_frame(m: Map<u64, u8>, a: u64, n: nat, v: nat)
-    requires a + n <= u64::MAX, forall|k: int| 0 <= k < n ==> m.dom().contains(#[trigger] wrap(a + k)),
+    requires a + n <= 0x1_0000_0000_0000_0000, forall|k: int| 0 <= k < n ==> m.dom().contains(#[trigger] wrap(a + k)),
     ensures
         put_bytes(m, a, n, v).dom() == m.dom(),
         forall|x: u64| !(a <= x < a + n) ==> #[trigger] put_bytes(m, a, n, v)[x] == m[x],
@@ -757,7 +815,7 @@ pub proof fn lemma_put_frame(m: Map<u64, u8>, a: u64, n: nat, v: nat)
 }
 
 pub proof fn lemma_code_store(z: Fix, s: MState, a: u64, n: nat, v: nat)
-    requires code_in(z, s.mem, s.wr), a + n <= u64::MAX, mapped(s, a, n), writable(s, a, n),
+    requires code_in(z, s.mem, s.wr), a + n <= 0x1_0000_0000_0000_0000, mapped(s, a, n), writable(s, a, n),
     ensures code_in(z, put_bytes(s.mem, a, n, v), s.wr),
 {
     lemma_put_frame(s.mem, a, n, v);
@@ -775,12 +833,12 @@ pub proof fn lemma_code_store(z: Fix, s: MState, a: u64, n: nat, v: nat)
 
 /// A part of a mapped or writable range.
 pub proof fn lemma_part(s: MState, a: u64, n: nat, i: nat, k: nat)
-    requires i + k <= n, a + n <= u64::MAX,
+    requires i + k <= n, a + n <= 0x1_0000_0000_0000_0000,
     ensures
-        mapped(s, a, n) ==> mapped(s, (a + i) as u64, k),
-        writable(s, a, n) ==> writable(s, (a + i) as u64, k),
+        mapped(s, a, n) ==> mapped(s, wrap(a + i), k),
+        writable(s, a, n) ==> writable(s, wrap(a + i), k),
 {
-    assert forall|j: int| 0 <= j < k implies #[trigger] wrap((a + i) as u64 + j) == wrap(a + (i + j)) by {}
+    assert forall|j: int| 0 <= j < k implies #[trigger] wrap(wrap(a + i) + j) == wrap(a + (i + j)) by {}
 }
 
 /// The little-endian value of bytes that are equal in two memories.

@@ -76,7 +76,7 @@ fn check(x: &In, i: usize, code: &[u8]) -> Option<(Arena, PT)> {
 }
 
 fn leaves(t: &PT) -> usize {
-    match t { PT::Ev(_, w) | PT::Lk(_, w) | PT::Call(_, w) => leaves(w), PT::If(_, a, b) => leaves(a) + leaves(b), PT::End | PT::Goto(_, _) => 1, PT::Dead => 0 }
+    match t { PT::Ev(_, w) | PT::Lk(_, w) | PT::Call(_, w) | PT::Mem(_, w) => leaves(w), PT::If(_, a, b) => leaves(a) + leaves(b), PT::End | PT::Goto(_, _) => 1, PT::Dead => 0 }
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn varint_len_cut() {
     };
     // both segments check, and the cut is used: the entry's tree has a `Goto`
     fn goes(t: &PT) -> bool {
-        match t { PT::Ev(_, w) | PT::Lk(_, w) | PT::Call(_, w) => goes(w), PT::If(_, a, b) => goes(a) || goes(b), PT::Goto(_, _) => true, PT::End | PT::Dead => false }
+        match t { PT::Ev(_, w) | PT::Lk(_, w) | PT::Call(_, w) | PT::Mem(_, w) => goes(w), PT::If(_, a, b) => goes(a) || goes(b), PT::Goto(_, _) => true, PT::End | PT::Dead => false }
     }
     let run = |bb: usize, change: u8| -> Option<bool> {
         let cuts = vec![cut0(&x, inst), mk(bb, change)?];

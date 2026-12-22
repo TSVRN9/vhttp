@@ -20,7 +20,7 @@ pub struct Tr { pub z: Fix, pub s0: MState, pub s: MState, pub tr: Seq<Leak>, pu
 
 /// The run is a real one, and it is still inside the routine.
 #[verifier::opaque]
-pub open spec fn ok(t: Tr) -> bool { goes(t.z, t.s0, t.s, t.tr, t.m) && inside(t.z, t.s) }
+pub open spec fn ok(t: Tr) -> bool { goes(t.z, t.s0, t.s, t.tr, t.m) && inside(t.z, t.s) && goesa(t.z, t.s0, t.s, t.tr, t.m) }
 
 pub open spec fn p(at: u64, o: int) -> Leak { Leak::Pc((at + o) as u64) }
 
@@ -34,12 +34,13 @@ pub proof fn x_start(z: Fix, s: MState) -> (u: Tr)
 {
     reveal(ok);
     lemma_goes_refl(z, s);
+    lemma_goesa_refl(z, s);
     Tr { z, s0: s, s, tr: seq![], m: 0 }
 }
 
 pub proof fn x_done(t: Tr)
     requires ok(t),
-    ensures goes(t.z, t.s0, t.s, t.tr, t.m), inside(t.z, t.s),
+    ensures goes(t.z, t.s0, t.s, t.tr, t.m), inside(t.z, t.s), goesa(t.z, t.s0, t.s, t.tr, t.m),
 {
     reveal(ok);
 }
@@ -65,6 +66,8 @@ pub proof fn x_one(t: Tr, o: int, i0: Instr, l: nat, b: MState, ev: Seq<Leak>)
     hide(dec0);
     reveal(ok);
     lemma_next(t.z, t.s0, t.s, t.tr, t.m, o, i0, l, b, ev);
+    lemma_one_a(t.z, t.s, o, i0, l, b, ev);
+    lemma_goesa_trans(t.z, t.s0, t.s, b, t.tr, t.m, ev, 1);
 }
 
 pub proof fn lemma_push(a: Seq<Leak>, x: Leak, y: Leak)
@@ -203,6 +206,7 @@ pub proof fn x_ret(t: Tr, o: int, l: nat)
     requires ok(t), next_is(t, o, Instr::Ret, l), mapped(t.s, t.s.gpr[4], 8),
     ensures
         goes(t.z, t.s0, after_ret(t.s), t.tr + seq![p(t.z.at, o), vt0(), Leak::Rd(t.s.gpr[4], 8)], t.m + 1),
+        goesa(t.z, t.s0, after_ret(t.s), t.tr + seq![p(t.z.at, o), vt0(), Leak::Rd(t.s.gpr[4], 8)], t.m + 1),
 {
     hide(step_instr);
     hide(dec0);
@@ -210,6 +214,8 @@ pub proof fn x_ret(t: Tr, o: int, l: nat)
     let ev = pc1(t.s) + seq![vt0(), Leak::Rd(t.s.gpr[4], 8)];
     f_ret(t.z.ctx.fs, t.s, l);
     lemma_next(t.z, t.s0, t.s, t.tr, t.m, o, Instr::Ret, l, after_ret(t.s), ev);
+    lemma_one_a(t.z, t.s, o, Instr::Ret, l, after_ret(t.s), ev);
+    lemma_goesa_trans(t.z, t.s0, t.s, after_ret(t.s), t.tr, t.m, ev, 1);
     assert(ev =~= seq![p(t.z.at, o), vt0(), Leak::Rd(t.s.gpr[4], 8)]);
 }
 
@@ -266,7 +272,7 @@ pub open spec fn set_m(t: Tr, to: int, a: u64, n: nat, v: nat) -> MState {
 /// MOVUPS [r], xmm0.
 pub proof fn x_st16(t: Tr, o: int, r: Gpr, l: nat) -> (u: Tr)
     requires
-        ok(t), next_is(t, o, ups(md(r), Opnd::Xmm(0)), l), gv(t.s, r) + 16 <= u64::MAX,
+        ok(t), next_is(t, o, ups(md(r), Opnd::Xmm(0)), l), gv(t.s, r) + 16 <= 0x1_0000_0000_0000_0000,
         mapped(t.s, gv(t.s, r), 16), writable(t.s, gv(t.s, r), 16),
     ensures
         ok(u), u.z == t.z, u.s0 == t.s0, u.m == t.m + 1,
@@ -293,7 +299,7 @@ pub proof fn x_st16(t: Tr, o: int, r: Gpr, l: nat) -> (u: Tr)
 pub proof fn x_st(t: Tr, o: int, w: Width, q: Gpr, r: Gpr, l: nat) -> (u: Tr)
     requires
         ok(t), next_is(t, o, Instr::Mov { w, dst: md(q), src: rg(r) }, l), w is W1 || w is W8,
-        gv(t.s, q) + width_bytes(w) <= u64::MAX,
+        gv(t.s, q) + width_bytes(w) <= 0x1_0000_0000_0000_0000,
         mapped(t.s, gv(t.s, q), width_bytes(w)), writable(t.s, gv(t.s, q), width_bytes(w)),
     ensures
         ok(u), u.z == t.z, u.s0 == t.s0, u.m == t.m + 1,
