@@ -95,7 +95,6 @@ pub open spec fn linked(bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame) 
     &&& f.slots.len() == sg.len() && good(bs, sg)
     &&& n.locals == rsq(r, f.locals)
     &&& n.slots == lay(bs, sg, rsq(r, f.slots), sg.len())
-    &&& forall|t: int| 0 <= t < bs.len() ==> ren(Ren::Back(bs.len()), ren(Ren::Out(bs.len(), f.locals.len()), #[trigger] bs[t])) == bs[t]
 }
 
 pub open spec fn sub(sg: Seq<Option<Loc>>, f: Frame) -> Ren { Ren::Sub(sg, f.locals.len()) }
@@ -107,12 +106,6 @@ pub open spec fn pr_rel(r: Ren, p: PRes, q: PRes) -> bool {
         (PRes::Snap(v), PRes::Snap(w)) => w == ren(r, v),
         _ => false,
     }
-}
-
-proof fn lemma_in_slots(bs: Seq<Val>, sg: Seq<Option<Loc>>)
-    requires good(bs, sg),
-    ensures in_slots(sg, bs.len()),
-{
 }
 
 /// A place read in the two frames.
@@ -672,40 +665,32 @@ proof fn lemma_enter(m: MirCrate, j: nat, cb: Body, bs: Seq<Val>, sg: Seq<Option
     }
     lemma_lay_id(bs2, sg2, ss, sg2.len());
     assert(en.slots =~= bs2);
-    assert forall|t: int| 0 <= t < bs2.len() implies ren(Ren::Back(bs2.len()), ren(Ren::Out(bs2.len(), fe.locals.len()), #[trigger] bs2[t])) == bs2[t] by {
-        lemma_back_out2(n.slots.len(), n.locals.len(), fe.locals.len(), cells(n)[t]);
-    }
 }
 
 // ------------------------------------------------------------------ a call's return
+
+/// The way back into frame `n`.
+pub open spec fn bak(n: Frame) -> Ren { Ren::Back(n.slots.len(), n.locals.len()) }
 
 /// The frame of `k` slots whose cells are `c`.
 pub open spec fn split(k: nat, c: Seq<Val>) -> Frame { Frame { locals: c.skip(k as int), slots: c.take(k as int) } }
 
 /// The caller's cells after a callee that wrote nothing.
-proof fn lemma_split0(bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame)
-    requires linked(bs, sg, f, n),
-    ensures split(n.slots.len(), rsq(Ren::Back(n.slots.len()), rsq(out(n), cells(n)))) == n, n.slots.len() == bs.len(),
+proof fn lemma_split0(n: Frame)
+    ensures split(n.slots.len(), rsq(bak(n), rsq(out(n), cells(n)))) == n,
 {
-    let (r, o, b) = (sub(sg, f), out(n), Ren::Back(n.slots.len()));
-    let vs = rsq(r, f.slots);
-    lemma_lay(bs, sg, vs, sg.len());
-    lemma_in_slots(bs, sg);
-    lemma_lay_ren(o, bs, sg, vs, sg.len());
-    lemma_good_ren(o, bs, sg);
-    lemma_lay_ren(b, rsq(o, bs), sg, rsq(o, vs), sg.len());
-    assert(rsq(b, rsq(o, bs)) =~= bs);
-    assert forall|t: int| 0 <= t < vs.len() implies #[trigger] rsq(b, rsq(o, vs))[t] == vs[t] by { lemma_back_out(sg, bs.len(), f.locals.len(), f.slots[t]); }
-    assert(rsq(b, rsq(o, vs)) =~= vs);
-    let g = split(n.slots.len(), rsq(b, rsq(o, cells(n))));
-    assert(g.slots =~= rsq(b, rsq(o, n.slots)));
-    assert forall|t: int| 0 <= t < n.locals.len() implies #[trigger] g.locals[t] == n.locals[t] by { lemma_back_out(sg, bs.len(), f.locals.len(), f.locals[t]); }
+    let g = split(n.slots.len(), rsq(bak(n), rsq(out(n), cells(n))));
+    assert forall|t: int| 0 <= t < cells(n).len() implies #[trigger] rsq(bak(n), rsq(out(n), cells(n)))[t] == cells(n)[t] by {
+        lemma_back_out(n.slots.len(), n.locals.len(), cells(n)[t]);
+    }
+    assert(rsq(bak(n), rsq(out(n), cells(n))) =~= cells(n));
     assert(g.locals =~= n.locals);
+    assert(g.slots =~= n.slots);
 }
 
 /// A write to a cell is a `store`.
 proof fn lemma_split_put(k: nat, nl: nat, c: Seq<Val>, l: Loc, l2: Loc, v: Val)
-    requires c.len() == k + nl, mv(Ren::Out(k, nl), l) == Val::Mut(l2),
+    requires c.len() == k + nl, mv(Ren::Out(k, nl), l) == Val::Mut(l2), l2.root->Slot_0 < c.len(),
     ensures store(split(k, c), l, v) == Some(split(k, put1(c, Some(l2), v))),
 {
     let g = split(k, put1(c, Some(l2), v));
@@ -719,13 +704,13 @@ proof fn lemma_wb(m: MirCrate, cb: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: 
     requires linked(bs, sg, f, n), ws == rsq(sub(sg, f), vs), forall|x: int| 0 <= x < ws.len() ==> mut_sol(n, #[trigger] ws[x]),
         good(rsq(out(n), cells(n)), csg(m, cb, n, ws)), cs.len() == ws.len(), i <= ws.len(),
     ensures write_back(m, cb, f, vs, cs, i) matches Some(fi) ==> fi.locals.len() == f.locals.len() && linked(bs, sg, fi, split(n.slots.len(),
-        rsq(Ren::Back(n.slots.len()), lay(rsq(out(n), cells(n)), csg(m, cb, n, ws), rsq(Ren::Sub(csg(m, cb, n, ws), nl), cs), i)))),
+        rsq(bak(n), lay(rsq(out(n), cells(n)), csg(m, cb, n, ws), rsq(Ren::Sub(csg(m, cb, n, ws), nl), cs), i)))),
     decreases i,
 {
     let k = n.slots.len();
-    let (sg2, bs2, b) = (csg(m, cb, n, ws), rsq(out(n), cells(n)), Ren::Back(k));
+    let (sg2, bs2, b) = (csg(m, cb, n, ws), rsq(out(n), cells(n)), bak(n));
     let ds = rsq(Ren::Sub(sg2, nl), cs);
-    if i == 0 { lemma_split0(bs, sg, f, n); } else {
+    if i == 0 { lemma_split0(n); } else {
         let p = (i - 1) as nat;
         lemma_wb(m, cb, bs, sg, f, n, vs, ws, cs, nl, p);
         lemma_lay(bs2, sg2, ds, p);
@@ -754,18 +739,19 @@ proof fn lemma_leave(m: MirCrate, cb: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, 
     requires linked(bs, sg, f, n), ws == rsq(sub(sg, f), vs), forall|x: int| 0 <= x < ws.len() ==> mut_sol(n, #[trigger] ws[x]),
         good(rsq(out(n), cells(n)), csg(m, cb, n, ws)), linked(rsq(out(n), cells(n)), csg(m, cb, n, ws), cf, cn),
     ensures return_to(m, cb, f, vs, cf) matches Some((v, f2)) ==> linked(bs, sg, f2, leave(n.slots.len(), cn)) && f2.locals.len() == f.locals.len()
-        && ren(Ren::Back(n.slots.len()), cn.locals[0]) == ren(sub(sg, f), v),
+        && ren(bak(n), cn.locals[0]) == ren(sub(sg, f), v) && cn.slots.len() == n.slots.len() + n.locals.len(),
 {
     if let Some((v, _)) = return_to(m, cb, f, vs, cf) {
         let k = n.slots.len();
         let sg2 = csg(m, cb, n, ws);
         lemma_wb(m, cb, bs, sg, f, n, vs, ws, cf.slots, cf.locals.len(), ws.len());
         lemma_lay(rsq(out(n), cells(n)), sg2, rsq(sub(sg2, cf), cf.slots), sg2.len());
-        let (g, h) = (leave(k, cn), split(k, rsq(Ren::Back(k), cn.slots)));
+        assert(cn.slots.len() == k + n.locals.len());
+        let (g, h) = (leave(k, cn), split(k, rsq(bak(n), cn.slots)));
         assert(g.locals =~= h.locals);
         assert(g.slots =~= h.slots);
         lemma_ren_mf(sub(sg2, cf), v);
-        lemma_ren_mf(Ren::Back(k), v);
+        lemma_ren_mf(bak(n), v);
         lemma_ren_mf(sub(sg, f), v);
     }
 }
@@ -821,6 +807,7 @@ proof fn lemma_lk_body(m: MirCrate, pol: Policy, tp: TPol, j: nat, cb: Body, bs:
         let (cf, cn) = (mir_run(m, cpol(pol), j, fe, q)->Done_0, nrun(bare(), m, pol, tp, j, en, q)->Some_0.0);
         lemma_leave(m, cb, bs, sg, f, n, vs, ws, cf, cn);
         lemma_mark(key_mark(m.insts@[j as int]), sub(sg, f), vs);
+        assert((cn.slots.len() - n.slots.len()) as nat == n.locals.len());
     }
 }
 

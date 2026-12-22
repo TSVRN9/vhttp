@@ -198,18 +198,20 @@ pub open spec fn fits(m: MirCrate, b: Body, fr: Frame) -> bool {
 // ------------------------------------------------------------------ one memory: calls rename locations
 
 /// A renaming of locations. `Out(k, n)`: from a frame of `k` slots and `n` locals into the frame a call enters, whose slots
-/// are the caller's slots, then its locals. `Back(k)`: the way back; a callee's own local has no place in the caller's frame.
+/// are the caller's slots, then its locals; a location of no cell of the frame goes to one past the callee's slots, so
+/// `Back(k, n)`, the way back, undoes it; a callee's own local has no place in the caller's frame.
 /// `Sub(sg, n)`: from a frame of `n` locals of `sem`'s, which holds copies in its slots, to one of `nrun`'s, where slot `j` is
 /// at `sg[j]` (`taint_lk`); a slot that stands for no `&mut` is nowhere.
-pub ghost enum Ren { Out(nat, nat), Back(nat), Sub(Seq<Option<Loc>>, nat) }
+pub ghost enum Ren { Out(nat, nat), Back(nat, nat), Sub(Seq<Option<Loc>>, nat) }
 
-/// Location `l` renamed, as a value (`Unit`: it is gone, or never was a cell of the frame).
+/// Location `l` renamed, as a value (`Unit`: it is gone).
 pub open spec fn mv(r: Ren, l: Loc) -> Val {
     match (r, l.root) {
-        (Ren::Out(k, n), Root::Local(x)) => if x < n { Val::Mut(Loc { root: Root::Slot(k + x), path: l.path }) } else { Val::Unit },
-        (Ren::Out(k, _), Root::Slot(j)) => if j < k { Val::Mut(l) } else { Val::Unit },
-        (Ren::Back(k), Root::Slot(n)) => Val::Mut(if n < k { l } else { Loc { root: Root::Local((n - k) as nat), path: l.path } }),
-        (Ren::Back(_), Root::Local(_)) => Val::Unit,
+        (Ren::Out(k, n), Root::Local(x)) => Val::Mut(Loc { root: Root::Slot(if x < n { k + x } else { (k + n + 2 * (x - n) + 1) as nat }), path: l.path }),
+        (Ren::Out(k, n), Root::Slot(j)) => Val::Mut(Loc { root: Root::Slot(if j < k { j } else { (k + n + 2 * (j - k)) as nat }), path: l.path }),
+        (Ren::Back(k, n), Root::Slot(j)) => Val::Mut(Loc { root: if j < k { Root::Slot(j) } else if j < k + n { Root::Local((j - k) as nat) }
+            else if (j - k - n) % 2 == 0 { Root::Slot((k + (j - k - n) / 2) as nat) } else { Root::Local((n + (j - k - n) / 2) as nat) }, path: l.path }),
+        (Ren::Back(_, _), Root::Local(_)) => Val::Unit,
         (Ren::Sub(_, n), Root::Local(x)) => if x < n { Val::Mut(l) } else { Val::Unit },
         (Ren::Sub(sg, _), Root::Slot(j)) => if j < sg.len() && sg[j as int] is Some {
             Val::Mut(Loc { root: sg[j as int]->Some_0.root, path: sg[j as int]->Some_0.path + l.path })
@@ -245,8 +247,8 @@ pub open spec fn enter(m: MirCrate, cb: Body, fr: Frame, vs: Seq<Val>) -> Frame 
 /// The caller's frame, of `k` slots, when its callee ends in `cf`.
 pub open spec fn leave(k: nat, cf: Frame) -> Frame {
     Frame {
-        locals: Seq::new((cf.slots.len() - k) as nat, |x: int| ren(Ren::Back(k), cf.slots[k + x])),
-        slots: Seq::new(k, |n: int| ren(Ren::Back(k), cf.slots[n])),
+        locals: Seq::new((cf.slots.len() - k) as nat, |x: int| ren(Ren::Back(k, (cf.slots.len() - k) as nat), cf.slots[k + x])),
+        slots: Seq::new(k, |n: int| ren(Ren::Back(k, (cf.slots.len() - k) as nat), cf.slots[n])),
     }
 }
 
@@ -439,7 +441,7 @@ pub open spec fn nbody(w: World, m: MirCrate, pol: Policy, tp: TPol, j: nat, cb:
     let en = enter(m, cb, fr, vs);
     if fuel == 0 || vs.len() != cb.arg_count || cb.arg_count >= cb.locals@.len() { None } else {
         match nrun(w, m, pol, tp, j, en, (fuel - 1) as nat) {
-            Some((cf, e)) => Some((ren(Ren::Back(fr.slots.len()), cf.locals[0]), leave(fr.slots.len(), cf),
+            Some((cf, e)) => Some((ren(Ren::Back(fr.slots.len(), (cf.slots.len() - fr.slots.len()) as nat), cf.locals[0]), leave(fr.slots.len(), cf),
                 if !w.obs || follows(m, pol, tp, j) { mark_ev(key_mark(m.insts@[j as int]), vs) + e } else {
                     pubs(m, tp, j, src_entry(w, m, tp, j, en, cb.arg_count as nat), cb.locals@.len()) + outs(m, pol, tp, j, en, cf)
                 })),

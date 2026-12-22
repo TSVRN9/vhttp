@@ -310,59 +310,23 @@ proof fn lemma_ren_agg2(a: Ren, b: Ren, vs: Seq<Val>)
     lemma_ren_agg(b, rsq(a, vs));
 }
 
-/// Every place `sg` names is in one of `k` slots.
-pub open spec fn in_slots(sg: Seq<Option<Loc>>, k: nat) -> bool {
-    forall|j: int| 0 <= j < sg.len() ==> (#[trigger] sg[j] matches Some(l) ==> (l.root matches Root::Slot(n) && n < k))
-}
-
-/// Into a callee's frame and back: a value of the caller's.
-pub proof fn lemma_back_out(sg: Seq<Option<Loc>>, k: nat, nl: nat, v: Val)
-    requires in_slots(sg, k),
-    ensures ren(Ren::Back(k), ren(Ren::Out(k, nl), ren(Ren::Sub(sg, nl), v))) == ren(Ren::Sub(sg, nl), v),
+/// Into a callee's frame and back changes nothing.
+pub proof fn lemma_back_out(k: nat, n: nat, v: Val)
+    ensures ren(Ren::Back(k, n), ren(Ren::Out(k, n), v)) == v,
     decreases v,
 {
-    let (s, o, b) = (Ren::Sub(sg, nl), Ren::Out(k, nl), Ren::Back(k));
+    let (o, b) = (Ren::Out(k, n), Ren::Back(k, n));
     match v {
-        Val::Tup(vs) => { lemma_ren_agg(s, vs); lemma_ren_agg2(o, b, rsq(s, vs));
-            assert forall|j: int| 0 <= j < vs.len() implies #[trigger] rsq(b, rsq(o, rsq(s, vs)))[j] == rsq(s, vs)[j] by { lemma_back_out(sg, k, nl, vs[j]); }
-            assert(rsq(b, rsq(o, rsq(s, vs))) =~= rsq(s, vs)); },
-        Val::Adt(_, vs) => { lemma_ren_agg(s, vs); lemma_ren_agg2(o, b, rsq(s, vs));
-            assert forall|j: int| 0 <= j < vs.len() implies #[trigger] rsq(b, rsq(o, rsq(s, vs)))[j] == rsq(s, vs)[j] by { lemma_back_out(sg, k, nl, vs[j]); }
-            assert(rsq(b, rsq(o, rsq(s, vs))) =~= rsq(s, vs)); },
-        Val::Arr(vs) => { lemma_ren_agg(s, vs); lemma_ren_agg2(o, b, rsq(s, vs));
-            assert forall|j: int| 0 <= j < vs.len() implies #[trigger] rsq(b, rsq(o, rsq(s, vs)))[j] == rsq(s, vs)[j] by { lemma_back_out(sg, k, nl, vs[j]); }
-            assert(rsq(b, rsq(o, rsq(s, vs))) =~= rsq(s, vs)); },
-        Val::Shr(x) => lemma_back_out(sg, k, nl, *x),
-        Val::Mut(l) => if mv(s, l) is Mut {
-            let l1 = mv(s, l)->Mut_0;
-            let l2 = mv(o, l1)->Mut_0;
-            assert(l2.path == l1.path);
-            match l1.root {
-                Root::Local(x) => { assert(l2.root == Root::Slot(k + x)); },
-                Root::Slot(n) => { assert(sg[l.root->Slot_0 as int] is Some); assert(n < k && l2 == l1); },
-            }
-        },
-        _ => {},
-    }
-}
-
-/// Into a callee's frame and back: a cell the caller itself was given (`Out(k0, n0)` made it one of its `k0 + n0` slots).
-pub proof fn lemma_back_out2(k0: nat, n0: nat, nl: nat, v: Val)
-    ensures ren(Ren::Back(k0 + n0), ren(Ren::Out(k0 + n0, nl), ren(Ren::Out(k0, n0), v))) == ren(Ren::Out(k0, n0), v),
-    decreases v,
-{
-    let (s, o, b) = (Ren::Out(k0, n0), Ren::Out(k0 + n0, nl), Ren::Back(k0 + n0));
-    match v {
-        Val::Tup(vs) => { lemma_ren_agg(s, vs); lemma_ren_agg2(o, b, rsq(s, vs));
-            assert forall|j: int| 0 <= j < vs.len() implies #[trigger] rsq(b, rsq(o, rsq(s, vs)))[j] == rsq(s, vs)[j] by { lemma_back_out2(k0, n0, nl, vs[j]); }
-            assert(rsq(b, rsq(o, rsq(s, vs))) =~= rsq(s, vs)); },
-        Val::Adt(_, vs) => { lemma_ren_agg(s, vs); lemma_ren_agg2(o, b, rsq(s, vs));
-            assert forall|j: int| 0 <= j < vs.len() implies #[trigger] rsq(b, rsq(o, rsq(s, vs)))[j] == rsq(s, vs)[j] by { lemma_back_out2(k0, n0, nl, vs[j]); }
-            assert(rsq(b, rsq(o, rsq(s, vs))) =~= rsq(s, vs)); },
-        Val::Arr(vs) => { lemma_ren_agg(s, vs); lemma_ren_agg2(o, b, rsq(s, vs));
-            assert forall|j: int| 0 <= j < vs.len() implies #[trigger] rsq(b, rsq(o, rsq(s, vs)))[j] == rsq(s, vs)[j] by { lemma_back_out2(k0, n0, nl, vs[j]); }
-            assert(rsq(b, rsq(o, rsq(s, vs))) =~= rsq(s, vs)); },
-        Val::Shr(x) => lemma_back_out2(k0, n0, nl, *x),
+        Val::Tup(vs) => { lemma_ren_agg2(o, b, vs);
+            assert forall|j: int| 0 <= j < vs.len() implies #[trigger] rsq(b, rsq(o, vs))[j] == vs[j] by { lemma_back_out(k, n, vs[j]); }
+            assert(rsq(b, rsq(o, vs)) =~= vs); },
+        Val::Adt(_, vs) => { lemma_ren_agg2(o, b, vs);
+            assert forall|j: int| 0 <= j < vs.len() implies #[trigger] rsq(b, rsq(o, vs))[j] == vs[j] by { lemma_back_out(k, n, vs[j]); }
+            assert(rsq(b, rsq(o, vs)) =~= vs); },
+        Val::Arr(vs) => { lemma_ren_agg2(o, b, vs);
+            assert forall|j: int| 0 <= j < vs.len() implies #[trigger] rsq(b, rsq(o, vs))[j] == vs[j] by { lemma_back_out(k, n, vs[j]); }
+            assert(rsq(b, rsq(o, vs)) =~= vs); },
+        Val::Shr(x) => lemma_back_out(k, n, *x),
         _ => {},
     }
 }
