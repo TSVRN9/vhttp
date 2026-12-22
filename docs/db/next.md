@@ -14,7 +14,7 @@ Each task is written out in `architecture.md` under its name; that section is wh
 | done | `shell-and-bench`, the stress run | `phase-db-shell` | `db/cli` | the outside; run `db-stress` after a change to anything below it |
 | now | `ORDER BY 1` and chains of comparisons refused (`stress.md`, F2, F3) | `phase-db-sql2` | `db/query` but `store.rs`, `map.rs` | |
 | done | `adversary` | `phase-db-adversary` | `docs/db/reviews/` | none |
-| now | rows without a descent each, `DROP TABLE` in one walk, search in a page's bytes, one lookup less in `Mvcc::before` (`bench.md`, 1 and 2) | `phase-db-cursor` | `db/btree`, `db/spec`, the read path of `db/txn/src/mvcc.rs`, `db/query/src/{store,map}.rs` | `OrderedMap::chunk` |
+| done | rows without a descent each, `DROP TABLE` in one walk, search in a page's bytes, no lookup in `Mvcc` before a write (`bench.md`) | `phase-db-cursor` | `db/btree`, `db/spec`, `db/txn`, `db/query` | `OrderedMap::chunk`, `cursor::Cursor`, `Kv::append` returns `Appended` |
 | next | `block-loss-premise` | | `db/pager/src/*`, `db/disk/src/*` | contracts kept |
 
 Done: `sql-executor`, `secondary-indexes` (`phase-db-exec`), `checked-api`, `threads` (`phase-db-api`), `one-file`, `page-table`,
@@ -27,5 +27,9 @@ Recovery writes back what the log covers and needs no two reads to agree (`Media
 New for whoever merges: `Kv::append` and `Kv::sync` instead of `apply`, `TxnDb::waiting`, `Sql::torn`; every `Err` of `Kv` and `TxnDb` has a cause
 (`faulty()`, `fits()`, `has_room(t)`); `Kv::chunk`, the entries one descent finds; `Pager::room`, how full the log is.
 
-The lead has `phase-db-sql2` up to `ca8f7fce` (work bounds, `UNIQUE`, index entries of any length). `phase-db-cursor` (`2973536a`) conflicts with it in `change`, `entries`,
-`index`, `ixscan`, `lib`, `scan` and `store` of `db/query`: merge the lead before naming a sha; `cost.rs` and `meter.rs` then have to count what `chunk` reads.
+`phase-db-cursor` has the lead up to `95db10c5` in it, so the lead merges it without a conflict. For whoever builds on it: `Kv` has `chunk` for `seek` (`Outline`: a long value is only
+marked), and `append` gives `Appended { flushed, olds }`; an `OrderedMap` needs `chunk`; `store::next_row` takes a `Cursor`. A step of a `Cursor` counts as one read
+in `Meter`, searched or not, so the bounds of `cost.rs` stand as they were and now are above the searches made. `seek` of `OrderedMap` is used once, in `uniq.rs`.
+
+Left by it: the contracts of `TxnDb` and `OrderedMap` bound the calls and not the pages of a walk. The entries that a `Cursor` read ahead (256 at most, and at most 4 more than were asked for) are read as
+far as conflicts go, also when the statement stops before them.

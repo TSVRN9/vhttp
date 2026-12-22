@@ -207,7 +207,7 @@ that it gives (`layout::stores`); a statement that fails for a reason of its own
 ### secondary-indexes
 
 **Done** (`db/query`; `query/semantics.md`, "Indexes"). `CREATE INDEX` and `DROP INDEX`; every statement keeps the entries exactly those of
-the rows (part of `stores`); predicates on a prefix of an index or of the primary key become a range of `seek`s, in joins too. Results
+the rows (part of `stores`); predicates on a prefix of an index or of the primary key become a walk of a range by `cursor::Cursor`, in joins too. Results
 are equal to `sem`, and `blind::lemma_indexes_do_not_show` says that `sem` does not depend on the indexes. Left: `UNIQUE` indexes, statistics.
 
 ### costs

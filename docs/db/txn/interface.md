@@ -31,6 +31,7 @@ All calls need `inv()`, all but `abort` need `!dead()`, and those on `t` need `a
 | `begin()` | a new id; `snapshot(t)` is the committed state | `Begin` |
 | `get(t, k)` | `lookup(seen(t), k)` | `Call Get` |
 | `scan(t, lo, hi)` | `is_scan(.., seen(t), lo, hi)` | `Call Scan` |
+| `chunk(t, from, to, most)` | the next entries of `[from, to)` in `seen(t)`, at most `most`, and where to go on | `Call Scan`, up to there |
 | `seek(t, from)` | `is_seek(.., seen(t), from)`: the first entry at or after `from` | `Call Scan`, up to that entry |
 | `write(t, k, v)` | nothing; `seen(t)` changes | `Call Write` |
 | `commit(t)` | `Ok`: committed and durable. `Conflict`: only if a transaction that committed since `t` began wrote a key `t` observed (`history::overtaken`) | `Commit, Sync` or `Abort` |

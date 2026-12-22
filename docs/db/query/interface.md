@@ -38,7 +38,7 @@ the database it stores, and `stores` carries over because it speaks of the view 
 
 One open transaction, seen as a `Map<Seq<u8>, Seq<u8>>` ordered lexicographically by byte (`val::bytes_cmp`: a proper
 prefix comes first). Operations: `get`, `chunk` (the next entries of a range, at most so many), `put`, `delete`, and `seek`
-(first entry at or after a key), which nothing here uses any more and which goes. The exact contract is the trait in `map.rs`; the points an implementer must know:
+(first entry at or after a key), used only to look for a clash in a short UNIQUE key. The exact contract is the trait in `map.rs`; the points an implementer must know:
 
 - `view` includes the transaction's own writes.
 - A failed operation is final: `failed()` holds afterwards, the view is unspecified, and the transaction must be aborted.

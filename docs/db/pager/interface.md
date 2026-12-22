@@ -9,8 +9,8 @@ Everything below is implemented and proved; the contracts are in the source.
 | `create(dev, log)` | an empty map on a fresh device, `log` blocks of which, at least 5, are the log; a crash before it returns can leave anything |
 | `open(dev)` | no precondition. A database, or an error with the device (`NotOpened`); see below. Reads every page in use |
 | `open_known(dev)` | needs `!recovers_to(m).contains(None)` for the device's present state `m`; returns one of the maps in `recovers_to(m)`; an error only if the device failed, with the device, in no state worse than `m` since. Reads the header, the log and page 0 |
-| `get`, `scan`, `seek` | `Kv`'s; `Err(Read)` or `Err(Corrupt)` when a page cannot be read, with nothing changed |
-| `append(batch)` | all or nothing, visible at once. A crash returns to `synced()` as before; only when the log has no room for the batch are those before it made durable first (`Ok(true)`). `Err(Io)`: the handle is dead; other errors changed nothing: `TooBig` (a key over 511 bytes, a value over 2^30, or a batch the log cannot hold: each page it changes takes 4100 bytes there, and a value of `n` bytes changes `n / 4084` of them), `Full` (no free page), `Read`, `Corrupt` |
+| `get`, `scan`, `chunk` | `Kv`'s; `Err(Read)` or `Err(Corrupt)` when a page cannot be read, with nothing changed |
+| `append(batch)` | all or nothing, visible at once. A crash returns to `synced()` as before; only when the log has no room for the batch are those before it made durable first (`flushed`). `olds` are the values it replaced, one for each write. `Err(Io)`: the handle is dead; other errors changed nothing: `TooBig` (a key over 511 bytes, a value over 2^30, or a batch the log cannot hold: each page it changes takes 4100 bytes there, and a value of `n` bytes changes `n / 4084` of them), `Full` (no free page), `Read`, `Corrupt` |
 | `sync()` | makes every batch durable at once: a crash inside it returns to `synced()` or `view()`. Costs nothing when nothing waits. `Err(Io)`: the handle is dead |
 
 `dev()` is the device; `hist()` is `recovers_to` of each state in its `trace`. `lemma_restart`: a second
