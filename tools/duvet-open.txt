@@ -117,6 +117,7 @@ rfc9110#section-2.4	1
 rfc9110#section-4.2.1	2
 rfc9110#section-4.2.2	2
 rfc9110#section-5.4	1
+rfc9110#section-6.6.1	1
 rfc9110#section-7.4	2
 rfc9110#section-10.1.1	5
 rfc9110#section-13.1.1	1,2,3

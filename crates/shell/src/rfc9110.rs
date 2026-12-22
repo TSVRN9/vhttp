@@ -755,9 +755,3 @@
 //= reason=Vacuous: Range is not supported and is ignored unparsed (section 14.2), so no range numeral is converted.
 //# Since there is no predefined limit to the length of content, recipients MUST anticipate potentially large
 //# decimal numerals and prevent parsing errors due to integer conversion overflows.
-//= https://www.rfc-editor.org/rfc/rfc9110#section-6.6.1
-//= type=exception
-//= reason=Vacuous: the server's one time source is `Io::clock`, microseconds on an arbitrary scale (the adapter counts from its start), which gives no UTC instant, so it has no clock in the sense of section 5.6.7.
-//# An origin server with a clock (as defined in Section 5.6.7) MUST generate a Date header field in all 2xx
-//# (Successful), 3xx (Redirection), and 4xx (Client Error) responses, and MAY generate a Date header field in
-//# 1xx (Informational) and 5xx (Server Error) responses.
