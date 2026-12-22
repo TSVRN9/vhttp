@@ -4,7 +4,7 @@ What was read: `store.rs`, the public contracts and `rooted`/`holds`/`step`/`kep
 the tests, both design documents. Method: each claim marked *checked* was run through Verus or the tests in a scratch copy.
 
 **Can the log and the pages provide `store::PageStore`? Yes, checked.** The adapter at the end implements the trait over `dbpager::vol::Vol`
-(which is `db_disk::{wal, page}`), 5 functions, 0 errors, no escape hatch. No soundness bug was found in the tree. The findings
+(which is `db_disk::{wal, page}`): its 4 functions verify, no escape hatch. No soundness bug was found in the tree. The findings
 are about what its statements leave out.
 
 ## Findings
