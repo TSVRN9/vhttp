@@ -142,4 +142,19 @@ impl RecoveryApi for Recovery {
     }
 }
 
+impl Recovery {
+    /// Every state `RecSpaces` holds (`wf_r`) is one the interface's `wf` admits, so `RecoveryApi::lemma_wf` is no
+    /// vacuous promise: `RecSpaces::lemma_wf` takes the invariant from here (C30).
+    pub proof fn lemma_api_wf(&self)
+        requires
+            self.wf_r(),
+        ensures
+            <Recovery as RecoveryApi>::wf(self),
+            <Recovery as RecoveryApi>::view(self) == self.v(),
+            rec_inv(self.v()),
+    {
+        <Recovery as RecoveryApi>::lemma_wf(self);
+    }
+}
+
 } // verus!

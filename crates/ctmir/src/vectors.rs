@@ -788,13 +788,6 @@ pub open spec fn otys(b: ctcore::syntax::Body, args: Seq<(bool, Val)>, n: nat) -
     if n == 0 { seq![] } else { otys(b, args, (n - 1) as nat) + if args[n - 1].0 { seq![arg_ty(b, n - 1)] } else { Seq::<Ty>::empty() } }
 }
 
-proof fn lemma_otys_len(b: ctcore::syntax::Body, args: Seq<(bool, Val)>, n: nat)
-    ensures otys(b, args, n).len() <= n,
-    decreases n,
-{
-    if n > 0 { lemma_otys_len(b, args, (n - 1) as nat); }
-}
-
 /// Every width suffix fits: an argument's its parameter's type, a wanted value's the return
 /// local's or its `mut:` parameter's pointee type.
 pub open spec fn widths_ok(b: ctcore::syntax::Body, v: VSpec) -> bool {

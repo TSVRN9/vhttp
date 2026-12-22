@@ -914,17 +914,6 @@ pub(crate) proof fn lemma_skipping_zero(st: CtrlState, b: Seq<u8>, f: bool)
     assert(b.skip(0) =~= b);
 }
 
-proof fn lemma_views_push(s: Seq<UniEvent>, k: int, x: UniEvent)
-    requires
-        0 <= k <= s.len(),
-    ensures
-        views(s.push(x).skip(k)) == views(s.skip(k)) + seq![x@],
-        s.push(x).take(k) == s.take(k),
-{
-    assert(views(s.push(x).skip(k)) =~= views(s.skip(k)) + seq![x@]);
-    assert(s.push(x).take(k) =~= s.take(k));
-}
-
 proof fn lemma_views_split(s1: Seq<UniEvent>, s2: Seq<UniEvent>, a: int)
     requires
         0 <= a <= s1.len() <= s2.len(),

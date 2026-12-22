@@ -7,6 +7,7 @@
 // A plain build erases spec code, so imports only the specs use go unused there.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use vstd::slice::slice_to_vec;
 
 use super::cost::*;
 #[cfg(verus_keep_ghost)]
@@ -265,9 +266,9 @@ pub trait ConnApi: Sized {
     ;
 
     /// A connection for this client's first Initial (`first`, from a datagram of `datagram_len` bytes on `path`).
-    /// Nothing is processed or counted: the caller next hands the whole datagram to `on_datagram`. A Retry's
-    /// parameters (RFC 9000 §7.3: original_destination_connection_id, retry_source_connection_id) arrive in `local_tp`
-    /// (§9.11, fill SH-9).
+    /// Nothing is processed or counted: the caller next hands the whole datagram to `on_datagram`. After a Retry the
+    /// original_destination_connection_id its token names arrives in `local_tp`, and retry_source_connection_id is
+    /// `first`'s DCID (RFC 9000 §7.3; `conn_accept_tp`; §9.11, fill SH-9).
     fn accept(
         first: &PlainPacket,
         datagram_len: usize,
@@ -865,6 +866,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         disable_active_migration: true,
         active_connection_id_limit: 2,
         initial_source_connection_id: Some(Vec::new()),
+        retry_source_connection_id: Some(slice_to_vec(&dcid)),
     };
     let tp_peer = TransportParams {
         original_destination_connection_id: None,
@@ -882,6 +884,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         disable_active_migration: true,
         active_connection_id_limit: 2,
         initial_source_connection_id: None,
+        retry_source_connection_id: None,
     };
     let ghost z = SpecConn {
         now: 0,
@@ -1157,7 +1160,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         assert(crate::amp::recv_sum(t) == 1200);
         assert(crate::amp::sent_sum(t) == 0);
         assert(!crate::amp::validated_in(t));
-        paths.lemma_budget_open(0);
+        Paths::lemma_budget_open(&paths, 0);
     }
     let lc = Lifecycle::new();
     let reason: Vec<u8> = Vec::new();
@@ -1201,6 +1204,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         disable_active_migration: true,
         active_connection_id_limit: 2,
         initial_source_connection_id: Some(Vec::new()),
+        retry_source_connection_id: Some(slice_to_vec(&dcid)),
     };
     let tp_peer = TransportParams {
         original_destination_connection_id: None,
@@ -1218,6 +1222,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         disable_active_migration: true,
         active_connection_id_limit: 2,
         initial_source_connection_id: Some(Vec::new()),
+        retry_source_connection_id: None,
     };
     proof {
         crate::ring::lemma_local_windows_ok(1024, 0, 1024, 0);

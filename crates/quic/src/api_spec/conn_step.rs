@@ -109,6 +109,7 @@ pub open spec fn conn_step_accept(
     &&& r matches Some(c) ==> c.v_hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.v_live(PacketKind::OneRtt)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_accept_paths(r, path)
+    &&& conn_accept_tp(r, first.dcid, local_tp)
 }
 
 /// `backlog_step` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

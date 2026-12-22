@@ -989,24 +989,6 @@ pub open spec fn spec_atom_lt(a: Atom, b: Atom) -> bool
     }
 }
 
-/// `spec_atom_lt` is total and irreflexive.
-pub proof fn lemma_atom_lt_total(a: Atom, b: Atom)
-    ensures a == b || spec_atom_lt(a, b) || spec_atom_lt(b, a), !spec_atom_lt(a, a),
-    decreases a,
-{
-    match (a, b) {
-        (Atom::Gap(a1, b1), Atom::Gap(a2, b2)) => {
-            lemma_atom_lt_total(*a1, *a2);
-            lemma_atom_lt_total(*b1, *b2);
-        },
-        (Atom::Gap(a1, b1), _) => {
-            lemma_atom_lt_total(*a1, *a1);
-            lemma_atom_lt_total(*b1, *b1);
-        },
-        _ => {},
-    }
-}
-
 pub fn atom_lt(a: &Atom, b: &Atom) -> (r: bool)
     ensures r == spec_atom_lt(*a, *b),
     decreases a,

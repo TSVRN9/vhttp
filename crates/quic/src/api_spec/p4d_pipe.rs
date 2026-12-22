@@ -59,6 +59,11 @@ pub open spec fn kp_rx_next(
                         None => pn,
                     },
                 ),
+                prev_until: if old.first_rx is None {
+                    pto3_after(now, pto)
+                } else {
+                    old.prev_until
+                },
                 ..old
             },
             KeySel::Prev => old,

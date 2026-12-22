@@ -216,6 +216,7 @@ impl Connection {
             old(self).may_drop(q),
             d matches Some(c) ==> old(self).may_take(q, c@),
         ensures
+            final(self).paths.hist_spec() == old(self).paths.hist_spec(),
             Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
@@ -277,6 +278,7 @@ impl Connection {
                     ) ==> old(self).paths.path(r).peer_used == old(self).paths.path(q).peer_used
             },
         ensures
+            final(self).paths.hist_spec() == old(self).paths.hist_spec(),
             Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
@@ -424,6 +426,7 @@ impl Connection {
             old(self).paths.has(q),
             old(self).may_drop(q),
         ensures
+            final(self).paths.hist_spec() == old(self).paths.hist_spec(),
             Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),

@@ -53,12 +53,19 @@ pub open spec fn sat_ctx(s: SendStream) -> bool {
     &&& s.all_written().len() == 0
 }
 
+/// Our parameters are those of a connection accepted after a Retry (`conn_accept_tp`).
+pub open spec fn sat_tp_retry(z: SpecConn) -> bool {
+    &&& z.hs.local_tp@.original_destination_connection_id is Some
+    &&& z.hs.local_tp@.retry_source_connection_id == Some(z.hs.ids@.odcid)
+}
+
 /// What `sat_ConnApi`'s constructors give of its view `z` (Closing, as `enter_closing` leaves a new `Lifecycle`) and
 /// of `zc` (`z`, Closed by `close_silently`).
 pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams) -> bool {
     &&& z.now == 0
     &&& z.hs.hs_dl == hs_deadline(0)
     &&& z.hs.local_tp == tp
+    &&& sat_tp_retry(z)
     &&& z.hs.peer_tp is None
     &&& z.hs.ids@.odcid.len() == 8
     &&& z.hs.ids@.client_scid.len() == 0
@@ -380,6 +387,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.hs.hs_path == 0
     &&& z.hs.hs_dl == hs_deadline(0)
     &&& z.hs.local_tp == w.tp
+    &&& sat_tp_retry(z)
     &&& z.hs.peer_tp is None
     &&& z.hs.ids@.odcid.len() == 8
     &&& z.hs.ids@.client_scid.len() == 0

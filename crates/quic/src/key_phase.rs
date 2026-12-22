@@ -49,6 +49,14 @@ pub open spec fn sat_u64(n: nat) -> u64 {
     }
 }
 
+/// `pto3_after`.
+fn pto3(now: u64, pto: u64) -> (r: u64)
+    ensures
+        r == pto3_after(now, pto),
+{
+    sadd(now, sadd(pto, sadd(pto, pto)))
+}
+
 fn sadd(a: u64, b: u64) -> (r: u64)
     ensures
         r == crate::recovery::sat_add(a, b),
@@ -370,7 +378,7 @@ impl KeyPhase {
         self.cur = self.next;
         self.next = *nn;
         self.phase = !self.phase;
-        self.prev_until = sadd(now, sadd(pto, sadd(pto, pto)));
+        self.prev_until = pto3(now, pto);
         self.first_tx = None;
         self.first_rx = None;
         self.sent = 0;
@@ -388,6 +396,9 @@ impl KeyPhase {
     {
         match sel {
             KeySel::Cur => {
+                if self.first_rx.is_none() {
+                    self.prev_until = pto3(now, pto);
+                }
                 self.first_rx = Some(
                     match self.first_rx {
                         Some(f) => if pn < f {
@@ -431,7 +442,8 @@ impl KeyPhase {
             (Some(f), Some(a)) => a >= f,
             _ => false,
         };
-        confirmed && ok && (self.prev_rx.is_none() || now >= self.prev_until)
+        confirmed && ok && (self.prev_rx.is_none() || (self.first_rx.is_some() && (now >= self.prev_until || self.sent
+            >= 0x7F_FC00)))
     }
 }
 
@@ -574,13 +586,13 @@ impl KeyPhaseApi for KeyPhase {
     }
 
     fn on_timeout(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) {
-        if self.prev_rx.is_some() && now >= self.prev_until {
+        if self.prev_rx.is_some() && self.first_rx.is_some() && now >= self.prev_until {
             self.prev_rx = None;
         }
     }
 
     fn deadline(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
-        if self.prev_rx.is_some() {
+        if self.prev_rx.is_some() && self.first_rx.is_some() {
             Some(self.prev_until)
         } else {
             None

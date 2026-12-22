@@ -285,19 +285,6 @@ impl UniTok {
         &&& !self.done ==> wf_live(*self)
     }
 
-    /// The stream's memory is a constant while it takes data (`uni_bytes_max()`).
-    pub proof fn lemma_bytes(&self)
-        requires
-            self.wf(),
-            !self.done(),
-        ensures
-            self.bytes() <= uni_bytes_max(),
-    {
-        self.buf.lemma_wf();
-        lemma_wf_unfold(*self);
-        self.sets.lemma_bytes();
-    }
-
     /// The memory facts every call keeps, an error included (F-H3 cutover: a connection keeps a failed stream until
     /// its teardown, and drops a finished one).
     pub closed spec fn mem_ok(&self) -> bool {

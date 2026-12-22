@@ -1190,13 +1190,6 @@ spec fn sum(s: Seq<Entry>, q: int) -> int
     }
 }
 
-proof fn lemma_sum_push(s: Seq<Entry>, e: Entry, q: int)
-    ensures
-        sum(s.push(e), q) == sum(s, q) + val(e, q),
-{
-    assert(s.push(e).drop_last() =~= s);
-}
-
 /// Where `a.insert(r, e)`'s entries sit: `e` at `r`, those of `a` below `r` in place, the rest one up.
 proof fn lemma_ins_idx(a: Seq<Entry>, r: int, e: Entry)
     requires

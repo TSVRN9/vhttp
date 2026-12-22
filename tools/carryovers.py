@@ -22,6 +22,9 @@ Reads ROOT/docs/roadmap.md (the table `| id | title | status | order | plan / me
   phase-9b4 merge brought row ct-drop-capvec), so an unknown token of theirs fails only after the cue `carryover`,
   `carryovers` or `carryover:`, directly or later in a list (`carryovers a, b and x-c`).
   This is a docs-integrity check, not a cost guarantee.
+- every `mutant:ID` in a tracked docs/**/*.md, TRUSTED.md or the tsv (how a plan or a ruling names a mutation: docs/conventions.md, "Planned
+  mutations") is `<roadmap id>-<name>`, and is a row of tools/mutants.tsv or named by an open tsv row; a closed row's must be a row of
+  the registry. So a planned mutation left out of the registry keeps its row open, and no phase merges with an open row.
 A missing file, an empty table or tsv, or a git error fails. Row deletion and un-merging are checked by scripts/carryovers.sh."""
 import os, re, subprocess, sys
 
@@ -31,6 +34,7 @@ UNTRACKED = re.compile(r'\.worktrees/|\.superpowers/|/tmp/|vt-[^/\s`]*-evidence'
 EVIDENCE_LINE = re.compile(r'^\s*- \*\*Evidence(:\*\*|\*\*:)')
 NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 PROSE = {'x', 'cost', 'ct'}
+MUTANT = re.compile(r'\bmutant:([A-Za-z0-9][A-Za-z0-9_.-]*[A-Za-z0-9])')
 # the cue before a PROSE-prefixed id: `carryover`, `carryovers` or `carryover:`, then ids in a list (`a, b and c`)
 CUE = re.compile(r'carryovers?\s*:?\s*(?:`?[A-Za-z0-9-]+`?\s*(?:,|\band\b|\bor\b)\s*)*`?$')
 
@@ -94,7 +98,7 @@ def rs_text(root, tracked):
 
 def fn_found(text, kind, name):
     """`fn NAME` in text; for kind `test`, with `#[test]` (and other attributes) above it."""
-    pat = r'\bfn %s\b' % re.escape(name)
+    pat = r'fn %s\b(?<=\bfn %s)' % (re.escape(name), re.escape(name))  # a literal first, so `re` can skip to it: 25x faster
     if kind == 'test':
         pat = r'#\[test\]\s*(?:#\[[^\]\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?' + pat
     return re.search(pat, text) is not None
@@ -175,6 +179,17 @@ def check(root):
                 raise Fail('docs/carryovers.tsv:%d: %s: evidence %s is not a commit in HEAD\'s history' % (i, rid, ev))
         else:
             raise Fail('docs/carryovers.tsv:%d: %s: evidence %r is not test:, fn:, doc: or commit:' % (i, rid, ev))
+
+    named = [(rid, f'docs/carryovers.tsv: {rid}', m) for rid, l in ((l.split('\t')[0], l) for l in rows[1:]) for m in MUTANT.findall(l)]
+    owed = {m for rid, _, m in named if status_of[rid] == 'open'}
+    named += [(None, '%s:%d' % (f, i), m) for f in sorted(tracked) if f == 'TRUSTED.md' or (f.startswith('docs/') and f.endswith('.md'))
+              for i, l in enumerate(read(root, f).splitlines(), 1) for m in MUTANT.findall(l)]
+    have = {l.split('\t')[0] for l in read(root, 'tools/mutants.tsv').split('\n') if l and l[0] != '#'} if named else set()
+    for rid, where, m in named:
+        if not any(m.startswith(p + '-') for p in phases):
+            raise Fail('%s: mutant:%s does not start with a roadmap id and `-`' % (where, m))
+        if m not in have and (status_of.get(rid) == 'closed' or m not in owed):
+            raise Fail('%s: mutant:%s is no row of tools/mutants.tsv%s' % (where, m, '' if rid else ', nor named by an open row of docs/carryovers.tsv'))
 
     trows, head = 0, None
     for i, l in enumerate(read(root, 'TRUSTED.md').splitlines(), 1):
