@@ -751,12 +751,13 @@ fn methods_and_preconditions() {
 #[test]
 fn authority_outside_the_certificate_is_misdirected() {
     let long = "a".repeat(600);
-    let cases: [(&str, &str, &str); 10] = [
+    let cases: [(&str, &str, &str); 11] = [
         ("GET", "localhost", "200"),
+        ("GET", "localhost.", "200"),
         ("GET", "LocalHost:4433", "200"),
         ("GET", "127.0.0.1:4433", "200"),
         ("GET", "example.com", "421"),
-        ("GET", "localhost.", "421"),
+        ("GET", "localhost..", "421"),
         ("GET", "127.0.0.2", "421"),
         ("GET", "[::1]", "421"),
         ("PUT", "example.com", "421"),

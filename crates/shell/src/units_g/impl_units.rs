@@ -24,6 +24,8 @@ use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]
 use loader::load::config_of;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use loader::load::c_load;
 use loader::load::load;
 use loader::load::LoadErr;
 #[allow(unused_imports)]
@@ -1173,7 +1175,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         Self,
         LoadErr,
     >) {
-        let (res, _) = load(args, files);
+        let Tracked(mut lb) = mint(Ghost(c_load(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@))));
+        let (res, _) = load(args, files, Tracked(&mut lb));
         let l = match res {
             Ok(l) => l,
             Err(e) => {

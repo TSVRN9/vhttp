@@ -9,11 +9,12 @@ use crate::sockaddr::*;
 use crate::sys::*;
 use crate::theorem::{Addr, MAX_RECV};
 use crate::units_g::qsg_needs::ShippedUnits;
+use byteq::budget::mint;
 use loader::load::args::args;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::args::{lemma_args_in, spec_args};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::spec_listen;
+use loader::load::{spec_listen, tot};
 use loader::load::{listen, LoadErr};
 
 verus! {
@@ -577,7 +578,8 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
             return Err(Refusal::Load(LoadErr::Usage));
         },
     };
-    let at = match listen(argv.as_slice()).0 {
+    let Tracked(mut lb) = mint(Ghost(6 * tot(sa) + 4));
+    let at = match listen(argv.as_slice(), Tracked(&mut lb)).0 {
         Some(at) => at,
         None => {
             return Err(Refusal::Load(LoadErr::Address));
