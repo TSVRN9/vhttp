@@ -104,7 +104,8 @@ impl Sys for Os {
     }
 
     fn wait(&mut self, fd: i32, sig: i32, timeout: Option<(i64, i64)>) -> (i64, i16, i16) {
-        let mut p = [fd, sig].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+        let q = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        let mut p = [q, libc::pollfd { fd: sig, ..q }];
         let t = timeout.map(|(s, ns)| libc::timespec { tv_sec: s, tv_nsec: ns });
         let t = t.as_ref().map_or(std::ptr::null(), |t| &raw const *t);
         // SAFETY: two live pollfds, a null or live timespec, and no signal mask.

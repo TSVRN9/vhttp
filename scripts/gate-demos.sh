@@ -242,6 +242,8 @@ awk '/^\[profile.release.package.wire\]/ { w = 1 } w && /-Aunused/ { sub(/"-Aunu
 expect_fail "shipped_check: a package copy that dropped a profile flag" "package.wire] rustflags are not the profile's" sck "$tmp/sck-drift.toml" "$root/tools/ct-driver/manifest-parsers.txt"
 sed 's/^rustflags = \["--cfg", "verus_keep_ghost", "-Zinline-mir=no"\]$/rustflags = ["--cfg", "verus_keep_ghost"]/' "$root/.cargo/shipped.toml" > "$tmp/sck-vb.toml"
 expect_fail "shipped_check: verus_builtin without -Zinline-mir=no" "package.verus_builtin] rustflags" sck "$tmp/sck-vb.toml" "$root/tools/ct-driver/manifest-parsers.txt"
+sed '/^panic = "abort"$/d' "$root/.cargo/shipped.toml" > "$tmp/sck-panic.toml"
+expect_fail "shipped_check: a panic that unwinds" 'does not set panic = "abort"' sck "$tmp/sck-panic.toml" "$root/tools/ct-driver/manifest-parsers.txt"
 bg() { bash --posix -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; budget "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 printf 'wire\t60\nh3\t7400\n' > "$tmp/bud.txt"
 printf 'pass a steps=40\npass b panic\npass c steps=20\n' > "$tmp/rep.txt"

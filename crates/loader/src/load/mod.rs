@@ -1947,6 +1947,7 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
 {
     hide(c_key);
     hide(c_load);
+    hide(cfg_cand);
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
     let ghost sf = files@.map_values(|v: Vec<u8>| v@);
     let ghost mut work: nat = w0 + w2;
@@ -2149,6 +2150,7 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
     }
     let cs = match cs_r {
         Err(e) => {
+            // a refused key is not used: its secret parts are wiped (tr-43)
             let Ghost(wz) = key_drop(key, Tracked(bu));
             return (Err(e), Ghost(work + wz));
         },

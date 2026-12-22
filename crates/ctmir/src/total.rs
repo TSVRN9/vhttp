@@ -290,6 +290,7 @@ proof fn lemma_callee(m: MirCrate, pol: Policy, ord: Seq<usize>, p: c::Program, 
 }
 
 /// A call that runs out of fuel does so in its callee, whose image core calls at the same point.
+#[verifier::spinoff_prover]
 proof fn lemma_call_callee(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, func: Operand, args: Seq<Operand>, dest: Place, tb: BasicBlockIdx,
     pre: Seq<c::Stmt>, base: nat, ct: c::Term, f1: Frame, fcs: Frame, fuel: nat, p: c::Program) -> (x: Callee)
     requires prog_ok(m, pol, ord, p), lowers_call(m, pol, ord, b, func, args, dest, tb, pre, base, ct), fr_rel(f1, fcs), f1.locals.len() <= base,
@@ -410,6 +411,7 @@ pub open spec fn at_parts(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: 
 }
 
 /// A reached block runs out of fuel only at its terminator or after its jump.
+#[verifier::spinoff_prover]
 proof fn lemma_block_fuel(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: c::Program, g: nat, r: Seq<bool>, bb: nat, fm: Frame, fc: Frame, fuel: nat)
     requires at_parts(m, pol, ord, j, p, g, r, bb, fm, fc), fuel > 0,
         run_block(m, cpol(pol), inst_body(m, j)->Some_0, bb, fm, fuel) is Fuel,
@@ -575,6 +577,7 @@ proof fn lemma_in_subset(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program,
 }
 
 /// The root's entry meets the induction's hypotheses for some marks.
+#[verifier::spinoff_prover]
 proof fn lemma_root_at(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, infos: Seq<FnInfo>, ls: Seq<FnLab>, certs: Seq<Cert>,
     sums: Seq<Option<Poly>>, args: Seq<Val>, slots: Seq<Val>, fuel: nat) -> (r: Seq<bool>)
     requires lowers(m, pol, root, p, infos), certified(p, ls, certs, sums), sums[0] is Some, wt_args(m, infos[0].inst as nat, args, slots),

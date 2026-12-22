@@ -2420,6 +2420,7 @@ impl RecvStream {
     /// reaches the final size (D12's `Deliver`); returns the bytes delivered. Nothing while an event of the stream is
     /// queued (EVCAP-R4); the bytes return their credit when the application takes them (`take`). No error path. Costs the buffer's pop, `O(max +
     /// max/PAGE)`, and one event.
+    #[verifier::spinoff_prover]
     pub fn deliver(&mut self, max: u64, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
         requires
             old(self).wf(),

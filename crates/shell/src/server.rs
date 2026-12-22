@@ -13,7 +13,7 @@ use vstd::slice::slice_subrange;
 use crate::compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::rand_of;
-use crate::io::{Io, RAND_POOL};
+use crate::io::{Io, RAND_POOL, X_RANDOM, X_RECV};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::{allowed_load_err, config_of};
 use loader::load::LoadErr;
@@ -195,7 +195,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             return Err(None);
         }
         let mut pool = [0u8; RAND_POOL];
-        io.random(&mut pool);
+        let Tracked(mut pb) = mint(Ghost(X_RANDOM as nat));
+        io.random(&mut pool, Tracked(&mut pb));
         let mut key: [u8; 16] = [
             pool[0], pool[1], pool[2], pool[3], pool[4], pool[5], pool[6], pool[7],
             pool[8], pool[9], pool[10], pool[11], pool[12], pool[13], pool[14], pool[15],
@@ -675,10 +676,10 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
                 waiting(r, final(rx)@),
             ),
         r matches Some((len, _)) ==> len <= MAX_RECV,
-        old(b).n() - final(b).n() == WAIT_OPS,
+        old(b).n() - final(b).n() <= WAIT_OPS,
 {
     // The held check, the two getters and the `recv` call; the OS writes the bytes it received (`Io`, not ours).
-    tick(Tracked(b), WAIT_OPS);
+    tick(Tracked(b), WAIT_OPS - X_RECV);
     if held.is_some() {
         return held;
     }
@@ -690,7 +691,7 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
     if due || u.has_backlog() {
         return None;
     }
-    let r = io.recv(rx, dl);
+    let r = io.recv(rx, dl, Tracked(b));
     proof {
         reveal(tallies);
         assert forall|h: Seq<Ev>| #[trigger]
@@ -784,7 +785,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
                 w,
             ),
         final(u).wf(),
-        old(b).n() - final(b).n() == OBSERVE_OPS,
+        old(b).n() - final(b).n() <= OBSERVE_OPS,
         explained(final(u).view(), r.2@, r.3@),
         r.4@ matches Ev::Clock { read, now } && now == r.0 && now == if read > last_now {
             read
@@ -800,7 +801,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
         }),
 {
     // The clock, the pool zeroed, filled and handed to the turn by value (its bytes, three times), and the records.
-    tick(Tracked(b), OBSERVE_OPS);
+    tick(Tracked(b), OBSERVE_OPS - X_RANDOM);
     let ghost v0 = u.view();
     let read = io.clock();
     let now = if read > last_now {
@@ -815,7 +816,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
         lemma_unit_preserves_observe(v0, run@, units@, e1, v1);
     }
     let mut pool = [0u8; RAND_POOL];
-    io.random(&mut pool);
+    io.random(&mut pool, Tracked(b));
     let ghost e2 = Ev::Rand { bytes: pool@ };
     u.record(Ghost(e2));
     let ghost v2 = u.view();

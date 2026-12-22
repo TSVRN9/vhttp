@@ -9,7 +9,10 @@ profile-rustflags = true
 
 # Every crate but verus_builtin: the cfg and the crate attributes Verus's own driver gives its Erase-mode compile, and
 # -Zinline-mir=no, so a callee stays a call in the MIR ctmir reads (LLVM still inlines: P-CPU).
+# A panic ends the process: nothing runs after one, so the MIR has no cleanup path and ctmir::cost_ctl, which follows no
+# unwind edge, leaves none out.
 [profile.release]
+panic = "abort"
 rustflags = [
     "--cfg", "verus_keep_ghost", "-Zinline-mir=no",
     "-Zcrate-attr=feature(register_tool)", "-Zcrate-attr=register_tool(verus)", "-Zcrate-attr=register_tool(verifier)",

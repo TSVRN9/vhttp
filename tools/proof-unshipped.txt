@@ -185,6 +185,7 @@ quic::lemma_sat_open_inv_b
 quic::lemma_sat_open_limits
 quic::lemma_sat_open_send
 quic::lemma_sat_open_timers
+quic::lemma_sat_open_trace
 quic::lemma_sat_open_tx
 quic::lemma_sat_rec_amended
 quic::lemma_sat_rec_chain

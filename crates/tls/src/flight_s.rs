@@ -914,38 +914,6 @@ fn flight_kx_b(
         }),
         old(b).n() - final(b).n() <= x_kx(),
 {
-    if is_hrr_random_at(rand, Tracked(b)) {
-        return Err(ALERT_INTERNAL_ERROR);
-    }
-    let d = slice_subrange(rand.as_slice(), 32, 64);
-    proof {
-        assert(c_p256_public_key() <= K_P256) by (compute);
-        assert(c_p256_ecdh() <= K_P256) by (compute);
-    }
-    let (pk, Ghost(w1)) = p256_public_key(d, Tracked(b));
-    let pk = match pk {
-        Some(pk) => pk,
-        None => return Err(ALERT_INTERNAL_ERROR),
-    };
-    assert(pk.deep_view() =~= pk@);
-    proof {
-        lemma_peer_ecdh(d@, rpeer, peer@);
-    }
-    // §4.2.8.2 "peers MUST validate": p256_ecdh is None for an invalid peer point.
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
-    //# Note that this octet string ("Z" in IEEE 1363 terminology) as output
-    //# by FE2OSP (the Field Element to Octet String Conversion Primitive) has
-    //# constant length for any given field; leading zeros found in this octet
-    //# string MUST NOT be truncated.
-    // The shared secret is the full 32-octet x-coordinate, a [u8; 32].
-    let (z, Ghost(w2)) = p256_ecdh(d, peer, Tracked(b));
-    let z = match z {
-        Some(z) => z,
-        None => return Err(ALERT_ILLEGAL_PARAMETER),
-    };
-    assert(z.deep_view() =~= z@);
-    // No all-zero check: RFC 8446 §7.4.2's is for X25519 and X448 only (rfc_dh_zero_abort), and this
-    // server negotiates only secp256r1, whose zero x-coordinate is a valid secret.
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
     //= type=exception
     //= reason=client-only
@@ -965,7 +933,7 @@ fn flight_kx_b(
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
     //# The last 8 bytes MUST be overwritten as described below if negotiating
     //# TLS 1.2 or TLS 1.1, but the remaining bytes MUST be random.
-    // The ServerHello random is rand[0..32]; this fn is given nothing of the ClientHello but the peer's share.
+    // The ServerHello random is rand[0..32]; the ClientHello's random is not among this fn's inputs.
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
     //= type=exception
     //= reason=Vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
@@ -983,6 +951,41 @@ fn flight_kx_b(
     //# If negotiating TLS 1.1 or below, TLS 1.3 servers MUST, and TLS 1.2
     //# servers SHOULD, set the last 8 bytes of their ServerHello.Random
     //# value to the bytes:
+    if is_hrr_random_at(rand, Tracked(b)) {
+        return Err(ALERT_INTERNAL_ERROR);
+    }
+    let d = slice_subrange(rand.as_slice(), 32, 64);
+    proof {
+        assert(c_p256_public_key() <= K_P256) by (compute);
+        assert(c_p256_ecdh() <= K_P256) by (compute);
+    }
+    let (pk, Ghost(w1)) = p256_public_key(d, Tracked(b));
+    let pk = match pk {
+        Some(pk) => pk,
+        None => return Err(ALERT_INTERNAL_ERROR),
+    };
+    assert(pk.deep_view() =~= pk@);
+    proof {
+        lemma_peer_ecdh(d@, rpeer, peer@);
+    }
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
+    //# Note that this octet string ("Z" in IEEE 1363 terminology) as output
+    //# by FE2OSP (the Field Element to Octet String Conversion Primitive) has
+    //# constant length for any given field; leading zeros found in this octet
+    //# string MUST NOT be truncated.
+    // The shared secret is the full 32-octet x-coordinate, a [u8; 32].
+    let (z, Ghost(w2)) = p256_ecdh(d, peer, Tracked(b));
+    let z = match z {
+        Some(z) => z,
+        None => return Err(ALERT_ILLEGAL_PARAMETER),
+    };
+    assert(z.deep_view() =~= z@);
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-2
+    //# If (EC)DHE key establishment is in use, then the ServerHello contains
+    //# a "key_share" extension with the server's ephemeral Diffie-Hellman
+    //# share; the server's share MUST be in the same group as one of the
+    //# client's shares.
+    // `peer` is the client's secp256r1 share (`ch_peer`, `flight_ch_ok`), and ours is secp256r1.
     let random = slice_subrange(rand.as_slice(), 0, 32);
     let sh = ser_server_hello_b(random, pk.as_slice(), Tracked(b));
     Ok((sh, z, Ghost(pk@)))
@@ -1037,12 +1040,32 @@ fn flight_mid_b(
     let _ = hash.absorb_b(sh.as_slice(), Tracked(b));
     let th1 = snap_b(hash, Tracked(b));
     let hs = handshake_secrets(z, &th1, Tracked(b));
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
+    //# In all handshakes, the server MUST send the EncryptedExtensions
+    //# message immediately after the ServerHello message.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
+    //= type=exception
+    //= reason=client-only
+    //# The client MUST check EncryptedExtensions for the
+    //# presence of any forbidden extensions and if any are found MUST abort
+    //# the handshake with an "illegal_parameter" alert.
     let ee = ser_ee_b(local_tp, Tracked(b));
     proof {
         reveal(spec_encrypted_extensions_bytes);
         lemma_ee_bytes_len(local_tp@);
     }
     let _ = hash.absorb_b(ee.as_slice(), Tracked(b));
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+    //# The server MUST send a Certificate message whenever the agreed-upon
+    //# key exchange method uses certificates for authentication (this
+    //# includes all key exchange methods defined in this document except
+    //# PSK).
+    //= https://www.rfc-editor.org/rfc/rfc8446#appendix-C.5
+    //# If no such mechanism is used, then the connection has no protection
+    //# against active man-in-the-middle attack; applications MUST NOT use TLS
+    //# in such a way absent explicit configuration or a specific application
+    //# profile.
+    // Every flight carries Certificate and CertificateVerify.
     let cert = cfg.cert_msg(chain);
     let _ = hash.absorb_b(cert, Tracked(b));
     let th2 = snap_b(hash, Tracked(b));
@@ -1111,32 +1134,11 @@ fn flight_tail_b(
     let ghost master_v = master@;
     let (c_ap, s_ap) = app_secrets(&master, &th4, Tracked(b));
     let cfin = verify_data(&hs.client, &th4, Tracked(b));
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
-    //# In all handshakes, the server MUST send the EncryptedExtensions
-    //# message immediately after the ServerHello message.
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
-    //= type=exception
-    //= reason=client-only
-    //# The client MUST check EncryptedExtensions for the
-    //# presence of any forbidden extensions and if any are found MUST abort
-    //# the handshake with an "illegal_parameter" alert.
-    // `data` starts with EncryptedExtensions, and flight_events_b sends it right after the ServerHello.
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
-    //# The server MUST send a Certificate message whenever the agreed-upon
-    //# key exchange method uses certificates for authentication (this
-    //# includes all key exchange methods defined in this document except
-    //# PSK).
-    //= https://www.rfc-editor.org/rfc/rfc8446#appendix-C.5
-    //# If no such mechanism is used, then the connection has no protection
-    //# against active man-in-the-middle attack; applications MUST NOT use TLS
-    //# in such a way absent explicit configuration or a specific application
-    //# profile.
-    // Every flight carries Certificate and CertificateVerify.
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
     //# When sent, this message MUST appear immediately after
     //# the Certificate message and immediately prior to the Finished
     //# message.
-    // by construction: CertificateVerify lies right after the Certificate and right before the Finished
+    // by construction: CV goes into `data` right after the Certificate and right before the Finished
     let data = concat4_b(ee.as_slice(), cert, cv.as_slice(), fin.as_slice(), Tracked(b));
     wipe32(&mut master);
     assert(master@ == zeroed(32));

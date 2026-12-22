@@ -409,49 +409,29 @@ impl Recovery {
         }
     }
 
+    /// `lemma_discard_done`'s maps: slot by slot, space `k`'s bytes leave each path's count and its own map.
     #[verifier::spinoff_prover]
-    pub(in crate::recovery::state) proof fn lemma_discard_done(old: &Recovery, new: &Recovery, k: PacketKind, nodes: nat)
+    proof fn lemma_discard_maps(old: &Recovery, new: &Recovery, k: PacketKind)
         requires
             old.wf_r(),
-            old.v().space_gen[sp(k)] == 0,
-            nodes + bl_count(old.v(), k) <= old.v().space_count[sp(k)],
             new.n == old.n,
             forall|m: int| 0 <= m < old.n ==> Self::disc_slot(#[trigger] new.slots@[m], old.slots@[m], sp(k)),
-            new.pto_count == 0,
-            new.loss_time@ == old.loss_time@.update(sp(k), None),
-            new.last_sent@ == old.last_sent@.update(sp(k), 0),
-            new.probes_owed@ == old.probes_owed@.update(sp(k), 0),
-            new.probe_first == if old.probe_first == Some(k) {
-                None
-            } else {
-                old.probe_first
-            },
-            new.burst_sent == 0,
-            new.ack_only_last@ == old.ack_only_last@.update(sp(k), None),
-            new.mark_next@ == old.mark_next@.update(sp(k), false),
-            new.acked_at == old.acked_at,
-            new.space_count@ == old.space_count@.update(sp(k), 0),
-            new.space_gen@ == old.space_gen@.update(sp(k), (old.space_gen[sp(k)] + 1) as u32),
-            new.records_total == old.records_total,
-            new.lost_n@ == old.lost_n@.update(sp(k), 0),
-            new.fifo == old.fifo,
-            new.head == old.head,
-            new.len == old.len,
-            sp(k) == 0 ==> new.td1 == old.td1 && new.td2 == old.td2 && tree_ok(new.td0) && seq(new.td0).len() == nodes,
-            sp(k) == 1 ==> new.td0 == old.td0 && new.td2 == old.td2 && tree_ok(new.td1) && seq(new.td1).len() == nodes,
-            sp(k) == 2 ==> new.td0 == old.td0 && new.td1 == old.td1 && tree_ok(new.td2) && seq(new.td2).len() == nodes,
         ensures
-            new.wf_r(),
-            rec_step_discard(old.v(), new.v(), k, nodes),
+            distinct(new.slots@, old.n as nat),
+            smap(new.slots@, old.n as nat, f_rtt()) == smap(old.slots@, old.n as nat, f_rtt()),
+            new.v().cc == Map::new(
+                old.v().cc.dom(),
+                |q: PathId| SpecPathCc {
+                    bytes_in_flight: sub0(old.v().cc[q].bytes_in_flight, sb(old.v(), sp(k), q)),
+                    ..old.v().cc[q]
+                },
+            ),
+            new.v().space_bytes == old.v().space_bytes.update(sp(k), Map::empty()),
     {
         let o = old.v();
         let v = new.v();
         let i = sp(k);
         let n = old.n as nat;
-        assert(old.td0 is None || i != 0);
-        assert(old.td1 is None || i != 1);
-        assert(old.td2 is None || i != 2);
-        assert(seq::<SentRecord>(None) =~= Seq::empty());
         // The slots' maps.
         assert(distinct(new.slots@, n)) by {
             assert forall|a: int, c: int| 0 <= a < c < n implies (#[trigger] new.slots@[a]).id != (
@@ -509,6 +489,52 @@ impl Recovery {
             }
         }
         assert(v.space_bytes =~= o.space_bytes.update(i, Map::empty()));
+    }
+
+    #[verifier::spinoff_prover]
+    pub(in crate::recovery::state) proof fn lemma_discard_done(old: &Recovery, new: &Recovery, k: PacketKind, nodes: nat)
+        requires
+            old.wf_r(),
+            old.v().space_gen[sp(k)] == 0,
+            nodes + bl_count(old.v(), k) <= old.v().space_count[sp(k)],
+            new.n == old.n,
+            forall|m: int| 0 <= m < old.n ==> Self::disc_slot(#[trigger] new.slots@[m], old.slots@[m], sp(k)),
+            new.pto_count == 0,
+            new.loss_time@ == old.loss_time@.update(sp(k), None),
+            new.last_sent@ == old.last_sent@.update(sp(k), 0),
+            new.probes_owed@ == old.probes_owed@.update(sp(k), 0),
+            new.probe_first == if old.probe_first == Some(k) {
+                None
+            } else {
+                old.probe_first
+            },
+            new.burst_sent == 0,
+            new.ack_only_last@ == old.ack_only_last@.update(sp(k), None),
+            new.mark_next@ == old.mark_next@.update(sp(k), false),
+            new.acked_at == old.acked_at,
+            new.space_count@ == old.space_count@.update(sp(k), 0),
+            new.space_gen@ == old.space_gen@.update(sp(k), (old.space_gen[sp(k)] + 1) as u32),
+            new.records_total == old.records_total,
+            new.lost_n@ == old.lost_n@.update(sp(k), 0),
+            new.fifo == old.fifo,
+            new.head == old.head,
+            new.len == old.len,
+            sp(k) == 0 ==> new.td1 == old.td1 && new.td2 == old.td2 && tree_ok(new.td0) && seq(new.td0).len() == nodes,
+            sp(k) == 1 ==> new.td0 == old.td0 && new.td2 == old.td2 && tree_ok(new.td1) && seq(new.td1).len() == nodes,
+            sp(k) == 2 ==> new.td0 == old.td0 && new.td1 == old.td1 && tree_ok(new.td2) && seq(new.td2).len() == nodes,
+        ensures
+            new.wf_r(),
+            rec_step_discard(old.v(), new.v(), k, nodes),
+    {
+        let o = old.v();
+        let v = new.v();
+        let i = sp(k);
+        let n = old.n as nat;
+        assert(old.td0 is None || i != 0);
+        assert(old.td1 is None || i != 1);
+        assert(old.td2 is None || i != 2);
+        assert(seq::<SentRecord>(None) =~= Seq::empty());
+        Self::lemma_discard_maps(old, new, k);
         assert(v.loss_time =~= o.loss_time.update(i, None));
         assert(v.last_sent =~= o.last_sent.update(i, 0));
         assert(v.probes_owed =~= o.probes_owed.update(i, 0));
