@@ -1,6 +1,7 @@
 //! Reading and writing schemas and rows in an `OrderedMap` that `stores` a database.
 use crate::ast::*;
 use crate::codec::*;
+use crate::cursor::*;
 use crate::entries::*;
 #[cfg(verus_only)]
 use crate::layout::*;
@@ -652,6 +653,7 @@ pub fn has_key_exec<M: OrderedMap>(m: &mut Meter<M>, key: &Vec<u8>, Ghost(n): Gh
     ensures
         final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match r {
             Ok(b) => ready(*final(m), db) && final(m).view() == old(m).view() && b == has_key(db[n].schema, db[n].rows, k),
             Err(_) => broken(*final(m)),
@@ -728,6 +730,7 @@ pub fn put_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &R
     ensures
         spent(old(m).work(), final(m).work(), row_cost(sc@), 0, x is Ok),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match x {
             Ok(_) => ready(*final(m), with_rows(db, n, insert_key(sc@, db[n].rows, vals(r@)))),
             Err(_) => broken(*final(m)),
@@ -766,6 +769,7 @@ pub fn del_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &R
     ensures
         spent(old(m).work(), final(m).work(), row_cost(sc@), 0, x is Ok),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match x {
             Ok(_) => ready(*final(m), db),
             Err(_) => broken(*final(m)),
@@ -901,52 +905,79 @@ proof fn lemma_scan_part(m: Map<Bytes, Bytes>, db: SDb, n: Name, from: Bytes)
     }
 }
 
-/// The next row of a scan, with its key; `None` after the last.
-pub fn next_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, from: &Vec<u8>, Ghost(n): Ghost<Name>, Ghost(i): Ghost<int>, Ghost(db): Ghost<
+/// The next row of a scan, with its key; `None` when no more are before `cur.to()`. The scan is of the whole rest of the table
+/// when that is `cap` of the table's head.
+pub fn next_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, cur: &mut Cursor, Ghost(n): Ghost<Name>, Ghost(i): Ghost<int>, Ghost(db): Ghost<
     SDb,
 >) -> (r: Result<Option<(Vec<u8>, Row)>, M::Error>)
     requires
         ready(*old(m), db),
         db.dom().contains(n),
         hd@ == head(true, n),
-        scan_at(db, n, from@, i),
+        old(cur).good(old(m).view()),
+        scan_at(db, n, old(cur).at(), i),
     ensures
         final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
         final(m).base() == old(m).base(),
+        final(cur).to() == old(cur).to(),
         match r {
-            Ok(o) => ready(*final(m), db) && final(m).view() == old(m).view() && match o {
-                Some((k, x)) => row_at(db, n, i) && k@ == key_at(db, n, i) && vals(x@) == db[n].rows[i] && x@.len()
-                    == db[n].schema.cols.len(),
-                None => i == db[n].rows.len(),
+            Ok(o) => {
+                &&& ready(*final(m), db)
+                &&& final(m).view() == old(m).view()
+                &&& final(cur).good(final(m).view())
+                &&& match o {
+                    Some((k, x)) => {
+                        &&& row_at(db, n, i)
+                        &&& k@ == key_at(db, n, i)
+                        &&& vals(x@) == db[n].rows[i]
+                        &&& x@.len() == db[n].schema.cols.len()
+                        &&& final(cur).at() == k@ + seq![0u8]
+                        &&& scan_at(db, n, final(cur).at(), i + 1)
+                    },
+                    None => {
+                        ||| i == db[n].rows.len()
+                        ||| {
+                            &&& row_at(db, n, i)
+                            &&& final(cur).to() matches Some(t) && !bytes_lt(key_at(db, n, i), t)
+                            &&& final(cur).to() != cap(head(true, n))
+                        }
+                    },
+                }
             },
             Err(_) => broken(*final(m)),
         },
 {
+    let ghost from = cur.at();
     proof {
-        lemma_scan_part(m.view(), db, n, from@);
+        lemma_scan_part(m.view(), db, n, from);
         lemma_parts(m.view());
     }
     let ghost mr = part(m.view(), 2);
-    match m.seek(from.as_slice()) {
+    match cur.next(m) {
         Err(e) => Err(e),
         Ok(None) => {
             proof {
                 if i < db[n].rows.len() {
                     assert(row_at(db, n, i));
-                    assert(mr.dom().contains(key_at(db, n, i)));
+                    let k = key_at(db, n, i);
+                    assert(mr.dom().contains(k));
+                    assert(m.view().dom().contains(k));
+                    lemma_cap(head(true, n), k);
+                    assert(k == head(true, n) + enc_vals(key_of(db[n].schema, db[n].rows[i])));
                 }
             }
             Ok(None)
         },
         Ok(Some((k, v))) => {
             proof {
-                lemma_scan_found(mr, db, n, from@, i, k@);
+                lemma_scan_found(mr, db, n, from, i, k@);
             }
             if starts_with(&k, hd) {
                 proof {
                     assert(row_at(db, n, i));
                     assert(table_wf(db[n]));
                     assert(row_ok(db[n].schema, db[n].rows[i]));
+                    lemma_scan_next(db, n, i);
                 }
                 let r = decode(v.as_slice(), Ghost(db[n].rows[i]));
                 Ok(Some((k, r)))

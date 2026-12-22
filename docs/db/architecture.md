@@ -38,7 +38,7 @@ other crate depends only on the ones above it in this table.
 `db-disk` states what a crash inside an operation does with `steps(pre, post, p)`. From the pager up, the same fact is a
 `dbspec::seams::History<S>`: for each moment, the set of abstract states a crash then recovers to (`None`: unreadable).
 
-- `durable(h, s)`: a crash now recovers `s`, and can. The invariant of every layer between calls.
+- `durable(h, s)`: a crash now recovers `s`, and can. The invariant of every layer between calls, `s` being the state last synced.
 - `atomic(h0, h1, old, new)`: every moment added between `h0` and `h1` has an outcome, and each is `old` or `new`. The postcondition of every
   mutating call.
 
@@ -59,7 +59,7 @@ statement in the public `ensures`, where a reader can check it; its price is the
 2. **Redo log, no-steal, whole-batch commit**, as SQLite's WAL. A transaction's pages stay in memory until commit; commit
    is one log record and one sync; the page file is written only from the log's committed pages, at a checkpoint.
 3. **Single writer below, many transactions above.** The pager runs one batch at a time; `db-txn` keeps open transactions'
-   writes and versions in memory. Group commit later merges batches without changing a seam.
+   writes and versions in memory. Many `commit_lazy` and one `sync` are one log write (group commit).
 4. **Free pages are a linked list through the page file, its head and the high-water mark in page 0** (SQLite's
    freelist). They commit with the tree's pages, so no page leaks across a crash.
 5. **One file: header, log, pages.** SQLite keeps its log in a second file and has to bind the two by salts and naming; a backup or a rename
@@ -98,17 +98,19 @@ For every device that satisfies `Disk`, with `kv` the committed map:
 - **T3 Recovery.** `open` on a device whose every crash outcome is a database returns, if `Ok`, one of those outcomes. A crash
   while it runs, or after it returned `Err`, is no worse than the one before (`harmless`), so it can be repeated; on `Err` the device comes
   back. The device's trace only grows. `theorem` says that a device this database wrote is such, `lives::theorem_lives` that so it
-  goes on over any number of lives. On any other bytes `open` returns a whole database or an error. It fails only if the device can, the
-  bytes are no database, or the log has under 3 blocks. *Proved:* `dbkv::db::open`, `lemma_reopened`.
+  goes on over any number of lives. On any other bytes `open` returns a whole database or an error. It fails only if the device can, or the
+  bytes are no database. *Proved:* `dbkv::db::open`, `lemma_reopened`.
 - **T4 SQL.** Each statement's result and effect are `sem(stmt)` on the relational reading of the transaction's view. *Proved*
   over any `OrderedMap` (`db_query::exec::execute`) and over the whole stack (`dbkv::session::Sql::theorem`): the committed transactions,
   one at a time in commit order through `sem`, explain every answer and lead to the tables there are; a crash leaves those tables, or
-  those with the transaction whose COMMIT was under way.
+  those with the transaction whose COMMIT was under way, or, when its flush failed, those without the last one (`Sql::torn`). A COMMIT after others is refused only if, run now, a
+  statement of the transaction would get another answer (`dbkv::again`): validation by running again, by answers and not by keys, which asks
+  nothing new of the executor. A read set in the executor's contract would validate faster, but refuse more.
 - **T5 Termination.** Every call returns (Verus' `decreases`), so T1 covers a crash inside a call. *Proved* by construction.
 
-Not claimed: a bound on running time or space, progress under contention (a transaction may conflict for ever), or that a
-healthy disk never returns `Err` (`DbError` other than `Conflict` is always allowed, and says what did not happen). Limits that a write
-meets only at commit: a key over 511 bytes or an entry over 1018 is `TooBig`, and so is a batch larger than the log.
+Not claimed: progress under contention (a transaction may conflict for ever), or a bound on the time spent in memory. Every `Err` but `Conflict` has a cause that
+the contract names: the device may fail, a key is over 511 bytes or a value over 2^30, all transaction numbers are used, or the writes of the
+transaction do not fit the log or the file, which is found at COMMIT.
 
 ## Premises
 
@@ -135,10 +137,16 @@ that it gives (`layout::stores`); a statement that fails for a reason of its own
   PostgreSQL: `sem` gives the statement's effect whole, so there is nothing half done to protect the client from.
 - *When the store fails in a statement the transaction is rolled back*, and the connection refuses all but ROLLBACK and COMMIT (which answers
   that it was rolled back). Else the client's next statement would run by itself, outside the transaction it was meant for.
-- *A transaction that wrote commits only if none other has committed since it began.* The key-value layer would let more pass. But that the
+- *A transaction that others overtook is run again* (`dbkv::again`, T4). The key-value layer would let more pass without that. But that the
   tables stay tables (`is_rel`) when two transactions that read apart are put one after the other is a fact about what the executor
   reads, which its contract does not state. Stating it (the executor's result depends on the map only at the keys it read) would lift this.
 - *Every COMMIT is synced.* `commit_lazy` then `sync`, so an answer `done` is on disk.
+- *What is kept for running again has a limit* (`Sql::set_limit`, 64 MiB at first), counted by `weight` from the statements and their answers, and proved to be what is kept. A transaction that
+  wrote nothing is never run again, so past the limit it drops what it kept and reads on; if it then writes it gets `Limit`. `BEGIN READ ONLY` would say the same in the
+  grammar; the limit needs no new statement and bounds writers too. Conflicting at COMMIT instead would tell the client late, and make `Conflict` mean two things.
+- *It is run again once.* The database is one caller's during COMMIT, so nothing can overtake the second run, and there is no third. `priced` has the work.
+- *An entry too long is found at the end of the statement* (`SqlMap::finish`): it is then one of the database that the statement makes by `sem`, so the error has a cause that can be said without the
+  executor (`rel::too_long`), and the executor's contract stays as it is.
 
 ### checked-api
 
@@ -172,26 +180,24 @@ that it gives (`layout::stores`); a statement that fails for a reason of its own
 - **Crate:** `db/disk` (`disk.rs`, `log.rs`, `wal.rs`, `page.rs`), `db/pager` (`vol.rs`), `docs/db/TRUSTED.md`.
 - **Deliverable:** the crash rule weakened from "each byte in flight is old or new" to "a 4096-byte block in flight holds anything", as
   `docs/db/disk/design.md` shows to be enough: the commit flag alone in its block.
+- **Since then:** reads after a crash need not agree (`Media::loose`), which the older proof assumed.
 - **Proofs:** all that stand now, on the weaker `Media`. The page file needs nothing new: a page in flight is still in the log.
 - **Depends on:** after `one-file`, which rewrites the same files.
 
-### page-table
+### page-table (done)
 
-- **Crate:** `db/pager` (`vol.rs`, `pager.rs`).
-- **Deliverable:** `Vol::over` and `Pager::dirty` are vectors with one entry per page of the file: 24 bytes a page and `O(pages)` at open.
-  Replace them by a map of the pages present (sorted vector or hash map in verified code), add a bounded cache of clean pages
-  (`read` goes to the device and checks the CRC each time), and let the page file grow with use.
-- **Proofs:** contracts unchanged; memory at most log blocks + cache + pages of the transaction.
-- **Depends on:** after `one-file`.
+- `dbpager::table` (pages by number, a hash table) for the pages the log holds and those a transaction changed, and `dbpager::cache`, a bounded
+  cache of pages read. `TreeKv::lemma_held`: between calls no more pages are in memory than the log has blocks, whatever the size of the file,
+  and the cache's 2048 at most. `dbpager::grow`: the file can be made longer between two lives. How and why: `pager/interface.md`.
 
-### group-commit
+### group-commit (done)
 
-- **Crate:** `db/spec` (`seams.rs`, by the lead), `db/pager` (`kv.rs`, `vol.rs`), `db/txn` (`mvcc.rs`).
-- **Deliverable:** `Kv::apply` split in `append` (visible, not durable) and `sync`, as `VersionedStore` already has them, so that
-  `commit_lazy` costs no flush. `Wal::append` and `Wal::sync` already differ.
-- **Proofs:** the crash set after `append` is the durable state or any later whole batch (a prefix); `Mvcc` tracks `durable` below
-  `latest`; `theorem` unchanged.
-- **Depends on:** after `page-table`.
+- `Kv::append` is visible at once, `Kv::sync` makes all of it durable. `commit_lazy` touches the device only when the log is full. A crash then returns to
+  `Kv::synced()`, exactly, and one inside `sync` to that or to `view()`. `TxnDb::waiting()` counts the commits a crash can take back.
+- `theorem`'s last clause, "exactly the committed state", was true of every live database only because each commit was synced by itself. It
+  now has the condition `waiting() == 0`, which `sync` and `commit` establish and which a history shows (`all_synced`, `lemma_none_waits`). The
+  other clauses are as they were.
+- *Open:* a flush outside the lock of `dbkv::shared` (`kvdb/threads.md`): readers wait while one runs.
 
 ### large-values
 
@@ -207,7 +213,7 @@ that it gives (`layout::stores`); a statement that fails for a reason of its own
 ### secondary-indexes
 
 **Done** (`db/query`; `query/semantics.md`, "Indexes"). `CREATE INDEX` and `DROP INDEX`; every statement keeps the entries exactly those of
-the rows (part of `stores`); predicates on a prefix of an index or of the primary key become a range of `seek`s, in joins too. Results
+the rows (part of `stores`); predicates on a prefix of an index or of the primary key become a walk of a range by `cursor::Cursor`, in joins too. Results
 are equal to `sem`, and `blind::lemma_indexes_do_not_show` says that `sem` does not depend on the indexes. Left: `UNIQUE` indexes, statistics.
 
 ### costs

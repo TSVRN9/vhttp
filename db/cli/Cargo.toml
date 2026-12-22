@@ -1,0 +1,30 @@
+[package]
+name = "db-cli"
+version = "0.1.0"
+edition = "2021"
+
+# Plain Rust, never processed by Verus. `sqlite` links the system's libsqlite3, only for the two programs that compare with it.
+[features]
+sqlite = []
+
+[dependencies]
+db-disk = { path = "../disk" }
+db-disk-file = { path = "../disk-file" }
+db-query = { path = "../query" }
+dbkv = { path = "../kvdb" }
+dbspec = { path = "../spec" }
+
+[[bin]]
+name = "dbsh"
+path = "src/bin/dbsh.rs"
+
+[[bin]]
+name = "db-bench"
+path = "src/bin/bench.rs"
+required-features = ["sqlite"]
+
+
+[[bin]]
+name = "db-stress"
+path = "src/bin/stress.rs"
+required-features = ["sqlite"]

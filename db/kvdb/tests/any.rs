@@ -206,3 +206,24 @@ fn blocks_moved() {
     }
     assert!(opened > 0);
 }
+
+/// A block of the same file in the place of another: refused, or it was a place that nothing is read from.
+#[test]
+fn misplaced_is_refused() {
+    let mut rng = Rng(78);
+    let mut refused = 0;
+    for _ in 0..4 {
+        let (f, states) = sample(&mut rng);
+        let n = f.len() as u64;
+        for _ in 0..120 {
+            let (b, c) = (rng.below(n) as usize, rng.below(n) as usize);
+            let mut f1 = f.clone();
+            f1[c] = f[b].clone();
+            match tries(&f1) {
+                Some(m) => assert_eq!(Some(&m), states.last(), "block {b} at {c}"),
+                None => refused += 1,
+            }
+        }
+    }
+    assert!(refused > 0);
+}

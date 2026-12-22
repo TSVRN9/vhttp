@@ -483,22 +483,8 @@ pub fn read_chain<S: PageStore>(store: &mut S, at: u64, len: usize, Ghost(ids): 
             lemma_cpage(next, piece(v, i));
         }
         cur = next_of(&b, Ghost(next), Ghost(piece(v, i)));
-        let mut j: usize = 0;
-        while j < n
-            invariant
-                j <= n <= DATA,
-                b@.len() == PAGE,
-                b@.subrange(8, 8 + n) == v.subrange(have as int, have + n),
-                have + n <= len == v.len(),
-                out@.len() == have + j,
-                out@ == v.take(have + j),
-            decreases n - j,
-        {
-            assert(b@.subrange(8, 8 + n)[j as int] == v.subrange(have as int, have + n)[j as int]);
-            out.push(b[8 + j]);
-            j += 1;
-            assert(out@ =~= v.take(have + j));
-        }
+        add_slice(&mut out, &b, 8, n);
+        assert(out@ =~= v.take(have + n));
         proof {
             i = i + 1;
         }
@@ -507,8 +493,8 @@ pub fn read_chain<S: PageStore>(store: &mut S, at: u64, len: usize, Ghost(ids): 
     Ok(out)
 }
 
-/// Frees the pages of the value of `len` bytes that starts at page `at`.
-pub fn free_chain<S: PageStore>(store: &mut S, at: u64, len: usize, Ghost(ids): Ghost<Seq<u64>>, Ghost(v): Ghost<Bytes>) -> (r: Result<(), S::Err>)
+/// Frees the pages of the value of `len` bytes that starts at page `at`, and gives back the value: each page is read once.
+pub fn free_chain<S: PageStore>(store: &mut S, at: u64, len: usize, Ghost(ids): Ghost<Seq<u64>>, Ghost(v): Ghost<Bytes>) -> (r: Result<Vec<u8>, S::Err>)
     requires
         old(store).wf(),
         chain(old(store).pages(), ids, v),
@@ -520,13 +506,14 @@ pub fn free_chain<S: PageStore>(store: &mut S, at: u64, len: usize, Ghost(ids): 
         final(store).reads() <= old(store).reads() + pages_for(len as nat),
         final(store).writes() <= old(store).writes() + pages_for(len as nat),
         kept(old(store).pages(), final(store).pages(), among(ids)),
-        r is Ok ==> step(old(store).pages(), final(store).pages(), among(ids), nothing()),
+        r matches Ok(b) ==> b@ == v && step(old(store).pages(), final(store).pages(), among(ids), nothing()),
         r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     let ghost p0 = store.pages();
     let ghost (r0, w0) = (store.reads(), store.writes());
     let mut cur = at;
     let mut left = len;
+    let mut out: Vec<u8> = Vec::new();
     let ghost mut i: int = 0;
     proof {
         lemma_chain_owned(p0, ids, v);
@@ -538,6 +525,8 @@ pub fn free_chain<S: PageStore>(store: &mut S, at: u64, len: usize, Ghost(ids): 
         invariant
             left == if i * DATA <= len { len - i * DATA } else { 0 },
             0 <= i <= ids.len(),
+            out@.len() == len - left,
+            out@ == v.take(out@.len() as int),
             i < ids.len() ==> cur == ids[i],
             v.len() == len,
             chain(p0, ids, v),
@@ -562,7 +551,20 @@ pub fn free_chain<S: PageStore>(store: &mut S, at: u64, len: usize, Ghost(ids): 
             assert(ids.contains(cur));
         }
         let b = store.read(cur)?;
+        let ghost follows = next;
         let next = next_of(&b, Ghost(next), Ghost(piece(v, i)));
+        let n = if left < DATA {
+            left
+        } else {
+            DATA
+        };
+        let ghost have = out@.len() as int;
+        proof {
+            assert(piece(v, i) =~= v.subrange(have, have + n));
+            lemma_cpage(follows, piece(v, i));
+        }
+        add_slice(&mut out, &b, 8, n);
+        assert(out@ =~= v.take(have + n));
         let f = store.free(cur);
         let ghost p2 = store.pages();
         proof {
@@ -599,7 +601,8 @@ pub fn free_chain<S: PageStore>(store: &mut S, at: u64, len: usize, Ghost(ids): 
             }
         }
     }
-    Ok(())
+    assert(v.take(len as int) =~= v);
+    Ok(out)
 }
 
 /// The first pages of a chain, found on pages `a` offered; `cur` is next.

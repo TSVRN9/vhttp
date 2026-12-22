@@ -10,7 +10,7 @@ use dbkv::db::{create, open, Db};
 use dbkv::sql::SqlMap;
 use dbkv::session::{Fail, Sql};
 use dbspec::seams::DbError;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -27,11 +27,18 @@ impl Rng {
     }
 }
 
+/// A block: what is durable and the writes since, the last being what it reads as. Once a crash came among them (`loose`) each
+/// read may find any of them, or a mix, and the next something else, until the block is written again.
+struct Block {
+    may: Vec<Vec<u8>>,
+    loose: bool,
+}
+
 /// A machine with one device.
 struct Machine {
-    /// What is durable, and the writes since.
-    solid: Vec<Vec<u8>>,
-    since: Vec<(usize, Vec<u8>)>,
+    disk: Vec<Block>,
+    /// Blocks written since the last flush.
+    since: Vec<usize>,
     /// Device operations until the power goes.
     fuse: Option<u64>,
     ops: u64,
@@ -40,8 +47,8 @@ struct Machine {
 
 impl Machine {
     fn new(blocks: usize, seed: u64) -> Rc<RefCell<Machine>> {
-        let solid = vec![vec![0; BLOCK]; blocks];
-        Rc::new(RefCell::new(Machine { solid, since: vec![], fuse: None, ops: 0, rng: Rng(seed) }))
+        let disk = (0..blocks).map(|_| Block { may: vec![vec![0; BLOCK]], loose: false }).collect();
+        Rc::new(RefCell::new(Machine { disk, since: vec![], fuse: None, ops: 0, rng: Rng(seed) }))
     }
 
     fn tick(&mut self) -> Result<(), IoError> {
@@ -56,22 +63,27 @@ impl Machine {
         }
     }
 
-    /// Power back on: each unflushed write reached the medium wholly, not at all, or in a random subset of its bytes.
+    /// Power back on: of each unflushed write it stays open what reached the medium.
     fn crash(&mut self) {
-        for (b, data) in std::mem::take(&mut self.since) {
-            match self.rng.below(3) {
-                0 => self.solid[b] = data,
-                1 => (),
-                _ => {
-                    for i in 0..BLOCK {
-                        if self.rng.below(2) == 0 {
-                            self.solid[b][i] = data[i];
-                        }
-                    }
-                }
-            }
+        for b in std::mem::take(&mut self.since) {
+            self.disk[b].loose = true;
         }
         self.fuse = None;
+    }
+
+    fn read(&mut self, b: usize) -> Vec<u8> {
+        let Block { may, loose } = &self.disk[b];
+        if !loose {
+            return may.last().unwrap().clone();
+        }
+        let n = may.len() as u64;
+        let mut x = may[self.rng.below(n) as usize].clone();
+        if self.rng.below(3) == 0 {
+            for i in 0..BLOCK {
+                x[i] = may[self.rng.below(n) as usize][i];
+            }
+        }
+        x
     }
 }
 
@@ -80,31 +92,34 @@ struct Sim(Rc<RefCell<Machine>>);
 
 impl Disk for Sim {
     fn blocks(&self) -> u64 {
-        self.0.borrow().solid.len() as u64
+        self.0.borrow().disk.len() as u64
     }
 
     fn read(&self, b: u64) -> Result<Vec<u8>, IoError> {
-        let m = self.0.borrow();
+        let mut m = self.0.borrow_mut();
         if m.fuse == Some(0) {
             return Err(IoError);
         }
-        let last = m.since.iter().rev().find(|w| w.0 == b as usize);
-        Ok(last.map_or_else(|| m.solid[b as usize].clone(), |w| w.1.clone()))
+        Ok(m.read(b as usize))
     }
 
     fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
         let mut m = self.0.borrow_mut();
         let r = m.tick();
         // the write that fails may still land
-        m.since.push((b as usize, data.to_vec()));
+        m.since.push(b as usize);
+        let x = &mut m.disk[b as usize];
+        x.may.push(data.to_vec());
+        x.loose = false;
         r
     }
 
     fn flush(&mut self) -> Result<(), IoError> {
         let mut m = self.0.borrow_mut();
         m.tick()?;
-        for (b, data) in std::mem::take(&mut m.since) {
-            m.solid[b] = data;
+        for b in std::mem::take(&mut m.since) {
+            let may = &mut m.disk[b].may;
+            may.drain(..may.len() - 1);
         }
         Ok(())
     }
@@ -240,6 +255,28 @@ fn a_file() {
         db = open(FileDisk::open(&p).unwrap()).unwrap_or_else(|e| panic!("{:?}", e.why));
         assert_eq!(contents(&mut db).unwrap(), now);
     }
+    // until it is full; then the file is made longer
+    let mut blocks = 301;
+    for i in 0..600u32 {
+        let (k, v) = (i.to_be_bytes().to_vec(), vec![i as u8; 900]);
+        loop {
+            let t = db.begin().unwrap();
+            db.write(t, k.clone(), Some(v.clone()));
+            match db.commit(t) {
+                Ok(()) => break,
+                Err(DbError::Full) => {
+                    drop(db);
+                    blocks += 50;
+                    FileDisk::grow(&p, blocks).unwrap();
+                    db = open(FileDisk::open(&p).unwrap()).unwrap_or_else(|e| panic!("{:?}", e.why));
+                }
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+        now.insert(k, v);
+    }
+    assert!(blocks > 301);
+    assert_eq!(contents(&mut db).unwrap(), now);
     drop(db);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -261,6 +298,7 @@ fn ask<D: Disk>(db: &mut Sql<D>, c: usize, sql: &str) -> String {
         Err(Fail::Sql(_)) => "sql error".into(),
         Err(Fail::Store(e)) => format!("{e:?}"),
         Err(Fail::RolledBack) => "rolled back".into(),
+        Err(Fail::Limit) => "limit".into(),
         Err(Fail::Closed) => "closed".into(),
         Err(Fail::NoConn) => "no connection".into(),
     }
@@ -299,10 +337,138 @@ fn sql_transactions() {
     say(a, "UPDATE t SET v = 'eins' WHERE id = 1", "1");
     say(a, "COMMIT", "Conflict");
     say(a, "SELECT v FROM t WHERE id = 1", "uno");
+    // two writers of different rows, and two of one row that did not look at it: both commit
+    say(a, "BEGIN", "done");
+    say(b, "BEGIN", "done");
+    say(a, "UPDATE t SET v = 'zwei' WHERE id = 2", "1");
+    say(b, "UPDATE t SET v = 'drei' WHERE id = 3", "1");
+    say(b, "UPDATE t SET v = v WHERE id = 2", "1");
+    say(b, "COMMIT", "done");
+    say(a, "COMMIT", "done");
+    say(a, "SELECT id, v FROM t ORDER BY id", "1,uno;2,zwei;3,drei");
+    // the answer of a statement counts, also when it is an error
+    say(a, "BEGIN", "done");
+    say(a, "INSERT INTO t VALUES (1, 'x')", "sql error");
+    say(a, "INSERT INTO t VALUES (4, 'vier')", "1");
+    say(b, "DELETE FROM t WHERE id = 1", "1");
+    say(a, "COMMIT", "Conflict");
+    say(b, "INSERT INTO t VALUES (1, 'uno')", "1");
+    // a transaction whose every write was undone is one that only read
+    say(a, "BEGIN", "done");
+    say(b, "BEGIN", "done");
+    say(a, "INSERT INTO t VALUES (5, 'five'), (1, 'x')", "sql error");
+    say(b, "INSERT INTO t VALUES (6, 'six')", "1");
+    say(b, "DELETE FROM t WHERE id = 1", "1");
+    say(b, "INSERT INTO t VALUES (1, 'uno')", "1");
+    say(b, "DELETE FROM t WHERE id = 6", "1");
+    say(b, "COMMIT", "done");
+    say(a, "COMMIT", "done");
     drop(db);
     let mut db = Sql::open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.why));
     let c = db.connect();
-    assert_eq!(ask(&mut db, c, "SELECT id, v FROM t ORDER BY id"), "1,uno;2,two;3,three");
+    assert_eq!(ask(&mut db, c, "SELECT id, v FROM t ORDER BY id"), "1,uno;2,zwei;3,drei");
+}
+
+/// Who only read never conflicts, whatever the others did meanwhile, also when a statement of it failed.
+#[test]
+fn a_reader_never_conflicts() {
+    let mut db = Sql::create(Sim(Machine::new(301, 6)), 100).unwrap_or_else(|e| panic!("{e:?}"));
+    let (a, b) = (db.connect(), db.connect());
+    let mut say = |c, sql, want: &str| assert_eq!(ask(&mut db, c, sql), want, "{sql}");
+    say(a, "CREATE TABLE t (id INT PRIMARY KEY, n INT)", "done");
+    say(a, "INSERT INTO t VALUES (1, 1)", "1");
+    say(a, "BEGIN", "done");
+    say(a, "SELECT n FROM t", "1");
+    say(a, "INSERT INTO t VALUES (1, 2)", "sql error");
+    say(b, "UPDATE t SET n = 2", "1");
+    say(b, "UPDATE t SET id = 5", "1");
+    say(a, "SELECT n FROM t", "1");
+    say(a, "COMMIT", "done");
+    say(a, "SELECT n FROM t", "2");
+}
+
+/// `dbkv::weight` is at least what the lists of a transaction take, and the limit is reached exactly there.
+#[test]
+fn what_a_transaction_keeps_is_limited() {
+    use dbkv::weight::{CELL, HEAD};
+    use std::mem::size_of;
+    assert!(size_of::<Value>() <= CELL && size_of::<Vec<Value>>() <= CELL && size_of::<Vec<u8>>() <= CELL);
+    // four times: a list that grows by doubling holds the old and the new one while it does
+    assert!(4 * size_of::<dbkv::again::Again>() <= HEAD);
+
+    let mut db = Sql::create(Sim(Machine::new(301, 7)), 100).unwrap_or_else(|e| panic!("{e:?}"));
+    let (a, b) = (db.connect(), db.connect());
+    assert_eq!(ask(&mut db, a, "CREATE TABLE t (id INT PRIMARY KEY, v TEXT)"), "done");
+    assert_eq!(ask(&mut db, a, "INSERT INTO t VALUES (1, 'one'), (2, 'three')"), "2");
+    let text = "SELECT id, v FROM t";
+    // the text, no parameters, two names, two rows of an integer and a string
+    let one = HEAD + text.len() + CELL + (CELL + 2) + (CELL + 1) + 2 * 3 * CELL + 3 + 5;
+    let write = "UPDATE t SET v = v WHERE id = 1";
+    let two = 2 * one + HEAD + write.len() + CELL;
+    for (limit, last) in [(two, "1"), (two - 1, "limit")] {
+        assert!(db.set_limit(a, limit));
+        assert_eq!(ask(&mut db, a, "BEGIN"), "done");
+        assert_eq!(ask(&mut db, a, text), "1,one;2,three");
+        assert_eq!(ask(&mut db, a, text), "1,one;2,three");
+        // not below what is kept already
+        assert!(!db.set_limit(a, 2 * one - 1));
+        assert_eq!(ask(&mut db, a, write), last);
+        if last == "limit" {
+            assert_eq!(ask(&mut db, a, text), "rolled back");
+        }
+        assert_eq!(ask(&mut db, a, "ROLLBACK"), "done");
+        // one that only reads goes on past the limit and keeps nothing from then on; what others commit does not disturb it
+        assert_eq!(ask(&mut db, a, "BEGIN"), "done");
+        for _ in 0..9 {
+            assert_eq!(ask(&mut db, a, text), "1,one;2,three");
+        }
+        assert_eq!(ask(&mut db, b, write), "1");
+        assert_eq!(ask(&mut db, a, "COMMIT"), "done");
+        // but then it cannot write any more
+        assert_eq!(ask(&mut db, a, "BEGIN"), "done");
+        for _ in 0..3 {
+            assert_eq!(ask(&mut db, a, text), "1,one;2,three");
+        }
+        assert_eq!(ask(&mut db, a, write), "limit");
+        assert_eq!(ask(&mut db, a, text), "rolled back");
+        assert_eq!(ask(&mut db, a, "ROLLBACK"), "done");
+        // nothing is kept outside a transaction, and each connection has its own limit
+        assert!(db.set_limit(a, 0));
+        assert_eq!(ask(&mut db, a, text), "1,one;2,three");
+        assert_eq!(ask(&mut db, a, write), "1");
+        assert_eq!(ask(&mut db, a, "BEGIN"), "done");
+        assert_eq!(ask(&mut db, a, text), "1,one;2,three");
+        assert_eq!(ask(&mut db, a, "COMMIT"), "done");
+        assert_eq!(ask(&mut db, b, "BEGIN"), "done");
+        for _ in 0..9 {
+            assert_eq!(ask(&mut db, b, text), "1,one;2,three");
+        }
+        assert_eq!(ask(&mut db, b, "COMMIT"), "done");
+    }
+    assert!(!db.set_limit(2, 1000));
+}
+
+/// The statement that would make an entry too long is refused, alone, in a transaction, and when a COMMIT runs it again; what
+/// was too long for a moment inside a statement is no reason.
+#[test]
+fn too_big_is_said_of_the_statement() {
+    let mut db = Sql::create(Sim(Machine::new(401, 7)), 200).unwrap_or_else(|e| panic!("{e:?}"));
+    let (a, b) = (db.connect(), db.connect());
+    let long = "x".repeat(600);
+    assert_eq!(ask(&mut db, a, "CREATE TABLE t (k TEXT PRIMARY KEY, v TEXT)"), "done");
+    assert_eq!(ask(&mut db, a, "INSERT INTO t VALUES ('a', 'x')"), "1");
+    let put = format!("INSERT INTO t VALUES ('{long}', 'y')");
+    assert_eq!(ask(&mut db, a, &put), "TooBig");
+    assert_eq!(ask(&mut db, a, "SELECT COUNT(*) FROM t"), "1");
+    assert_eq!(ask(&mut db, a, "BEGIN"), "done");
+    assert_eq!(ask(&mut db, a, &put), "TooBig");
+    assert_eq!(ask(&mut db, a, "COMMIT"), "rolled back");
+    // the review's case (U1): the COMMIT meets it
+    assert_eq!(ask(&mut db, a, "BEGIN"), "done");
+    assert_eq!(ask(&mut db, a, "UPDATE t SET k = v WHERE k = 'a'"), "1");
+    assert_eq!(ask(&mut db, b, &format!("UPDATE t SET v = '{long}' WHERE k = 'a'")), "1");
+    assert_eq!(ask(&mut db, a, "COMMIT"), "TooBig");
+    assert_eq!(ask(&mut db, a, "SELECT k FROM t"), "a");
 }
 
 #[test]
@@ -361,4 +527,71 @@ fn sql_under_power_cuts() {
         assert_eq!(ask(&mut db, c, "SELECT SUM(bal) FROM acct"), "800");
     }
     assert!(commits > 50, "{commits}");
+}
+
+/// Counts the flushes.
+struct Counted(Sim, Rc<Cell<u32>>);
+
+impl Disk for Counted {
+    fn blocks(&self) -> u64 {
+        self.0.blocks()
+    }
+
+    fn read(&self, b: u64) -> Result<Vec<u8>, IoError> {
+        self.0.read(b)
+    }
+
+    fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
+        self.0.write(b, data)
+    }
+
+    fn flush(&mut self) -> Result<(), IoError> {
+        self.1.set(self.1.get() + 1);
+        self.0.flush()
+    }
+}
+
+#[test]
+fn lazy_commits_share_a_flush() {
+    let m = Machine::new(301, 3);
+    let n = Rc::new(Cell::new(0));
+    let mut db = create(Counted(Sim(m.clone()), n.clone()), 100).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut put = |db: &mut Db<_>, i: u8, sync: bool| {
+        let t = db.begin().unwrap();
+        db.write(t, vec![i], Some(vec![i; 10]));
+        if sync { db.commit(t) } else { db.commit_lazy(t) }.unwrap();
+    };
+    put(&mut db, 0, true);
+    let one = n.replace(0);
+    for i in 1..=8 {
+        put(&mut db, i, false);
+    }
+    assert_eq!((n.get(), db.count_waiting()), (0, 8));
+    assert_eq!(contents(&mut db).unwrap().len(), 9);
+    db.sync().unwrap();
+    assert!(n.get() <= one, "{} {one}", n.get());
+    assert_eq!(db.count_waiting(), 0);
+    n.set(0);
+    db.sync().unwrap();
+    assert_eq!(n.get(), 0);
+    // what waits is lost together
+    put(&mut db, 20, false);
+    put(&mut db, 21, false);
+    drop(db);
+    m.borrow_mut().crash();
+    let mut db = open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.why));
+    assert_eq!(contents(&mut db).unwrap().len(), 9);
+    // more than the log takes: it syncs by itself, and keeps an order
+    for i in 0..200u8 {
+        let t = db.begin().unwrap();
+        db.write(t, vec![100, i], Some(vec![i; 900]));
+        db.commit_lazy(t).unwrap();
+        assert!(db.count_waiting() < 100);
+    }
+    drop(db);
+    m.borrow_mut().crash();
+    let mut db = open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.why));
+    let left = contents(&mut db).unwrap().len() - 9;
+    assert!(100 < left && left < 200, "{left}");
+    assert!((0..left as u8).all(|i| contents(&mut db).unwrap().contains_key(&vec![100, i])));
 }

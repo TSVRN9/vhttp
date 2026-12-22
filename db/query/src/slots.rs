@@ -835,6 +835,7 @@ pub fn set_spot<M: OrderedMap>(m: &mut Meter<M>, s: &(Vec<u8>, Vec<u8>), put: bo
     ensures
         final(m).inv(),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         final(m).failed() <==> r is Err,
         spent(old(m).work(), final(m).work(), spot_cost(), 0, r is Ok),
         r is Ok ==> {
@@ -925,6 +926,7 @@ pub fn set_spots<M: OrderedMap>(m: &mut Meter<M>, ss: &Vec<(Vec<u8>, Vec<u8>)>, 
     ensures
         final(m).inv(),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         final(m).failed() <==> r is Err,
         spent(old(m).work(), final(m).work(), Cost { reads: ss@.len(), writes: ss@.len(), ..free_of_charge() }, 0, r is Ok),
         r is Ok ==> {
@@ -946,6 +948,7 @@ pub fn set_spots<M: OrderedMap>(m: &mut Meter<M>, ss: &Vec<(Vec<u8>, Vec<u8>)>, 
             m.inv(),
             !m.failed(),
             m.base() == old(m).base(),
+            m.asks() == old(m).asks(),
             two_parts(m.view()),
             crate::layout::part(m.view(), 2) == crate::layout::part(old(m).view(), 2),
             holds_spots(ones(m.view()), changed(has, w.take(i as int), put)),

@@ -17,6 +17,14 @@ verus! {
 pub ghost struct Act {
     pub reads: ISet<Bytes>,
     pub writes: Writes,
+    /// The last savepoint, if there is one.
+    pub mark: Option<Mark>,
+}
+
+/// A savepoint: what the first `n` calls had written.
+pub ghost struct Mark {
+    pub n: nat,
+    pub writes: Writes,
 }
 
 pub ghost struct Model {
@@ -31,9 +39,16 @@ pub ghost struct Model {
     pub doubt: Option<nat>,
 }
 
-/// The calls `c` read only `a.reads`: on any contents that agree with `s` there they are legal and do `a.writes`.
+/// The calls `c` read only `a.reads`: on any contents that agree with `s` there they are legal and do `a.writes`, and those
+/// before the savepoint did what it says.
 pub open spec fn footprint(c: Seq<TxEv>, s: KvMap, a: Act) -> bool {
-    forall|x: KvMap| #[trigger] agree(x, s, a.reads) ==> legal(x, c) && after(x, c) == over(x, a.writes)
+    &&& forall|x: KvMap| #[trigger] agree(x, s, a.reads) ==> legal(x, c) && after(x, c) == over(x, a.writes)
+    &&& marked(c, s, a)
+}
+
+pub open spec fn marked(c: Seq<TxEv>, s: KvMap, a: Act) -> bool {
+    a.mark matches Some(b) ==> b.n <= c.len() && forall|x: KvMap| #[trigger]
+        agree(x, s, a.reads) ==> after(x, c.take(b.n as int)) == over(x, b.writes)
 }
 
 impl Model {
@@ -301,13 +316,19 @@ impl Model {
         Model {
             h: self.h.push(Event::Begin { t }),
             snap: self.snap.insert(t, self.last()),
-            acts: self.acts.insert(t, Act { reads: ISet::empty(), writes: Map::empty() }),
+            acts: self.acts.insert(t, Act { reads: ISet::empty(), writes: Map::empty(), mark: None }),
             ..self
         }
     }
 
     pub open spec fn call(self, t: nat, ev: TxEv, a: Act) -> Model {
         Model { h: self.h.push(Event::Call { t, ev }), acts: self.acts.insert(t, a), ..self }
+    }
+
+    /// `t` sets a savepoint here.
+    pub open spec fn save(self, t: nat) -> Model {
+        let a = self.acts[t];
+        Model { acts: self.acts.insert(t, Act { mark: Some(Mark { n: calls(self.h, t).len(), writes: a.writes }), ..a }), ..self }
     }
 
     pub open spec fn abort(self, t: nat) -> Model {
@@ -1003,10 +1024,11 @@ pub proof fn lemma_calls_push(m: KvMap, c: Seq<TxEv>, ev: TxEv)
         legal(m, c.push(ev)) <==> legal(m, c) && match ev {
             TxEv::Get(k, r) => r == lookup(after(m, c), k),
             TxEv::Scan(lo, hi, s) => is_scan(s, after(m, c), lo, hi),
-            TxEv::Write(_) => true,
+            TxEv::Write(_) | TxEv::Undo(_) => true,
         },
         after(m, c.push(ev)) == (match ev {
             TxEv::Write(w) => apply1(after(m, c), w),
+            TxEv::Undo(n) => after(m, undone(c, n)),
             _ => after(m, c),
         }),
 {
@@ -1018,6 +1040,7 @@ pub proof fn lemma_foot_get(c: Seq<TxEv>, s: KvMap, a: Act, b: Act, k: Bytes, ou
     requires
         footprint(c, s, a),
         b.writes == a.writes,
+        b.mark == a.mark,
         forall|x: Bytes| #[trigger] a.reads.contains(x) ==> b.reads.contains(x),
         !a.writes.dom().contains(k) ==> b.reads.contains(k),
         out == lookup(over(s, a.writes), k),
@@ -1032,6 +1055,69 @@ pub proof fn lemma_foot_get(c: Seq<TxEv>, s: KvMap, a: Act, b: Act, k: Bytes, ou
         lemma_calls_push(x, c, TxEv::Get(k, out));
         lemma_over(x, a.writes, k);
         lemma_over(s, a.writes, k);
+    }
+    lemma_marked(c, s, a, b, TxEv::Get(k, out));
+}
+
+/// The savepoint is where it was, whatever is read since.
+proof fn lemma_marked(c: Seq<TxEv>, s: KvMap, a: Act, b: Act, ev: TxEv)
+    requires
+        marked(c, s, a),
+        b.mark == a.mark,
+        forall|x: Bytes| #[trigger] a.reads.contains(x) ==> b.reads.contains(x),
+    ensures
+        marked(c.push(ev), s, b),
+{
+    if let Some(q) = a.mark {
+        assert(c.push(ev).take(q.n as int) =~= c.take(q.n as int));
+        assert forall|x: KvMap| #[trigger] agree(x, s, b.reads) implies after(x, c.push(ev).take(q.n as int)) == over(x, q.writes) by {
+            assert(agree(x, s, a.reads));
+        }
+    }
+}
+
+/// Back to the savepoint. What was read since stays read: the answers were given.
+pub proof fn lemma_foot_undo(c: Seq<TxEv>, s: KvMap, a: Act, q: Mark)
+    requires
+        footprint(c, s, a),
+        a.mark == Some(q),
+    ensures
+        footprint(c.push(TxEv::Undo(q.n)), s, Act { writes: q.writes, ..a }),
+{
+    let ev = TxEv::Undo(q.n);
+    assert(undone(c, q.n) =~= c.take(q.n as int));
+    assert forall|x: KvMap| #[trigger] agree(x, s, a.reads) implies legal(x, c.push(ev)) && after(x, c.push(ev)) == over(
+        x,
+        q.writes,
+    ) by {
+        lemma_calls_push(x, c, ev);
+    }
+    lemma_marked(c, s, a, Act { writes: q.writes, ..a }, ev);
+}
+
+/// A savepoint is nothing to anyone.
+pub proof fn lemma_save(m: Model, t: nat)
+    requires
+        m.inv(),
+        m.acts.contains_key(t),
+    ensures
+        m.save(t).inv(),
+{
+    let n = m.save(t);
+    let c = calls(m.h, t);
+    assert(c.take(c.len() as int) =~= c);
+    assert(m.snap.contains_key(t)) by {
+        assert(status(m.h, t) is Active);
+    }
+    assert forall|u: nat| #[trigger] n.acts.contains_key(u) implies footprint(
+        calls(n.h, u),
+        n.vers[n.snap[u] as int],
+        n.acts[u],
+    ) by {
+        assert(m.acts.contains_key(u));
+    }
+    assert forall|k: int| #[trigger] n.upto(k) == m.upto(k) by {
+        lemma_same_upto(m, n, k);
     }
 }
 
@@ -1048,6 +1134,7 @@ pub proof fn lemma_foot_scan(
     requires
         footprint(c, s, a),
         b.writes == a.writes,
+        b.mark == a.mark,
         forall|x: Bytes|
             #![trigger a.reads.contains(x)]
             #![trigger b.reads.contains(x)]
@@ -1071,6 +1158,7 @@ pub proof fn lemma_foot_scan(
         }
         lemma_scan_agree(out, over(s, a.writes), over(x, a.writes), lo, hi);
     }
+    lemma_marked(c, s, a, b, ev);
 }
 
 pub proof fn lemma_foot_write(c: Seq<TxEv>, s: KvMap, a: Act, b: Act, k: Bytes, v: Option<Bytes>)
@@ -1078,6 +1166,7 @@ pub proof fn lemma_foot_write(c: Seq<TxEv>, s: KvMap, a: Act, b: Act, k: Bytes, 
         footprint(c, s, a),
         b.reads == a.reads,
         b.writes == a.writes.insert(k, v),
+        b.mark == a.mark,
     ensures
         footprint(c.push(TxEv::Write((k, v))), s, b),
 {
@@ -1088,6 +1177,7 @@ pub proof fn lemma_foot_write(c: Seq<TxEv>, s: KvMap, a: Act, b: Act, k: Bytes, 
         lemma_calls_push(x, c, ev);
         lemma_over_insert(x, a.writes, k, v);
     }
+    lemma_marked(c, s, a, b, ev);
 }
 
 // ---- the theorems

@@ -232,44 +232,27 @@ fn free_list<D: Disk>(vol: &Vol<D>, m: &Meta) -> (r: Result<Option<(Ghost<Seq<u6
     Ok(Some((Ghost(fl), av)))
 }
 
-/// In a committed state every page below the high-water mark was stored.
-proof fn lemma_formed_some(s: Pgs, m: Meta, fl: Seq<u64>)
-    requires
-        formed(s, m, fl),
-    ensures
-        some_to(s, m.hwm as int),
-{
-    assert forall|b: int| 0 <= b < m.hwm implies #[trigger] s[b] is Some by {
-        let x = b as u64;
-        if b > 0 {
-            if fl.contains(x) {
-                let i = choose|i: int| 0 <= i < fl.len() && fl[i] == x;
-                assert(free_at(s, m, fl, i));
-            } else {
-                assert(used(m, fl, x));
-            }
-        }
-    }
-}
-
 /// Checks that the volume is a committed state, all but what the pages in use hold; also which pages those are.
 pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>, Vec<bool>), DbError>)
     requires
         old(vol).inv(),
         !old(vol).dead(),
+        old(vol).idle(),
     ensures
         final(vol).inv(),
         final(vol).faulty() == old(vol).faulty(),
         steps(old(vol).dev(), final(vol).dev(), any()),
         r matches Ok((m, fl, av)) ==> {
             &&& !final(vol).dead()
+            &&& final(vol).idle()
             &&& formed(final(vol).pgs(), m, fl@)
             &&& av@.len() == m.hwm
             &&& forall|x: u64| #[trigger] yes(av@, x) <==> used(m, fl@, x)
-            &&& !old(vol).faulty() ==> final(vol).pgs() == old(vol).pgs()
+            &&& !old(vol).faulty() || is_formed(old(vol).pgs()) ==> forall|m: Media| #[trigger]
+                old(vol).came_from(m) ==> final(vol).came_from(m)
         },
         is_formed(old(vol).pgs()) ==> {
-            &&& atomic(old(vol).hist(), final(vol).hist(), old(vol).pgs(), old(vol).pgs())
+            &&& atomic(old(vol).hist(), final(vol).hist(), trim(old(vol).pgs()), trim(old(vol).pgs()))
             &&& r is Ok ==> final(vol).pgs() == old(vol).pgs()
         },
         r is Err ==> old(vol).faulty() || !is_formed(old(vol).pgs()) || old(vol).cap() < 2,
@@ -278,7 +261,7 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
     let ghost (m0, f0) = choose|m: Meta, fl: Seq<u64>| #[trigger] formed(s, m, fl);
     proof {
         if is_formed(s) {
-            lemma_formed_some(s, m0, f0);
+            lemma_formed_whole(s, m0, f0);
         }
     }
     proof {
@@ -310,7 +293,7 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
     proof {
         lemma_steps_trans(old(vol).dev(), v1.dev(), vol.dev(), any());
         if is_formed(s) {
-            dbspec::lift::lemma_atomic_trans(old(vol).hist(), v1.hist(), vol.hist(), s, s, s);
+            dbspec::lift::lemma_atomic_trans(old(vol).hist(), v1.hist(), vol.hist(), trim(s), trim(s), trim(s));
         }
     }
     r?;

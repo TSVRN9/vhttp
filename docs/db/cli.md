@@ -1,0 +1,26 @@
+# The shell (`db/cli`, `dbsh`)
+
+`cargo build --release -p db-cli`, then `target/release/dbsh FILE`. Plain Rust on `dbkv::session::Sql`; nothing proved rests on it.
+The SQL is that of `query/semantics.md`; statements end with a semicolon.
+
+- `dbsh FILE 'SQL; SQL' ..` runs texts; without them it reads standard input, with a prompt at a terminal. The database is made if it
+  is not there, under the name `FILE-new` until it is whole.
+- `--log-mib N`, `--pages-mib N`: sizes of a new database (4 and 64), written out in full. The log's is fixed for ever and bounds one
+  transaction, about 250 changed pages a MiB. `--grow-mib N` adds room for pages when a commit has said `Full`.
+- `--mode list|quote|table`: `list` is the `sqlite3` shell's default (`|` between values, NULL as nothing), `quote` writes SQL literals, `table`
+  has names and is the default at a terminal.
+- `--stats` or `.stats on`: after each statement its time and the calls on the device, by part of the file.
+- `.conn N`: another connection, with a transaction of its own, so conflicts can be tried by hand. `.open` closes and opens again, which
+  is what an `Io` error asks for.
+- Answers go to standard output, errors to standard error. The status is 0, or 1 if a statement failed (`--bail` stops at the first), or 2 if
+  the database could not be opened.
+
+Decisions:
+
+- **It decides nothing about SQL.** It finds where a statement ends, by the lexer's rules for quotes and comments, and hands the text to
+  `Sql::run`.
+- **A file that does not begin as a database does is refused before `Sql::open` sees it.** `open` takes any bytes but may write to them
+  (`pager/interface.md`, "Opening any file"), and the name may be of somebody's notes. A key-value database made with `dbkv::api` begins
+  the same, and is not told apart: `Sql::open` has the precondition that the file holds tables.
+- **`Shell` is generic in the devices**, so the stress run drives the same code on devices that lose power.
+- Not there: `.tables` and `.schema`, because no statement reads the catalogue.

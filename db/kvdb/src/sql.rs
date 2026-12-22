@@ -1,21 +1,40 @@
 //! An open transaction as `db_query::map::OrderedMap`, the map SQL runs on.
-use db_query::map::*;
+//!
+//! An entry too long for the store goes into the write set like any other, and `SqlMap` remembers its key. Whether the statement is refused for it is
+//! seen at its end: if the entry is still there, it is one of the database that the statement makes, which is then the cause that `dbkv::session` names.
+use dbtree::big::MAX_VALUE;
+use dbtree::node::MAX_KEY;
+use db_query::map::{OrderedMap, Rows};
 #[cfg(verus_only)]
-use db_query::val::bytes_cmp;
+use db_query::map::{between, is_least_from, is_run};
+#[allow(unused_imports)] // most of it is for proofs
+use db_query::val::*;
 use db_query::val::copy_bytes as copy;
+#[cfg(verus_only)]
+use crate::rel::long_at;
+use db_txn::batch::Batch;
+#[cfg(verus_only)]
+use db_txn::model::Writes;
+#[cfg(verus_only)]
+use dbspec::bytes::apply1;
 use db_txn::db::TxnDb;
 #[cfg(verus_only)]
-use db_txn::db::{born, frame};
+use db_txn::db::{born, frame, same_room};
 #[allow(unused_imports)] // most of it is for proofs
 use db_txn::history::*;
 #[cfg(verus_only)]
 use db_txn::serial::lemma_push;
 use db_txn::store::VersionedStore;
 #[cfg(verus_only)]
-use dbspec::bytes::{lex_le, lex_lt};
+use dbspec::bytes::{in_range, is_scan, lex_le, lex_lt};
 use dbspec::seams::DbError;
-use dbspec::bytes::KvMap;
+use dbspec::bytes::{Bytes, KvMap};
+#[cfg(verus_only)]
+use dbspec::seams::{ends, opt_view, pairs_view};
+#[allow(unused_imports)]
 use dbspec::seams::History;
+#[allow(unused_imports)]
+use dbspec::bytes::Write;
 #[cfg(verus_only)]
 use dbspec::serial::TxEv;
 #[cfg(verus_only)]
@@ -54,6 +73,34 @@ proof fn lemma_orders()
     }
 }
 
+/// A scan of the store is a run of the map.
+proof fn lemma_run(rows: Seq<(Vec<u8>, Vec<u8>)>, m: KvMap, lo: Seq<u8>, hi: Option<Seq<u8>>)
+    requires
+        is_scan(pairs_view(rows), m, lo, hi),
+    ensures
+        is_run(rows, m, lo, hi),
+{
+    let s = pairs_view(rows);
+    assert forall|k: Seq<u8>| #[trigger] between(k, lo, hi) <==> in_range(k, lo, hi) by {
+        lemma_same_order(lo, k);
+        if let Some(h) = hi {
+            lemma_same_order(k, h);
+        }
+    }
+    assert forall|i: int| 0 <= i < rows.len() implies s[i] == ((#[trigger] rows[i]).0@, rows[i].1@) && m.contains_pair(s[i].0, s[i].1)
+        && in_range(s[i].0, lo, hi) by {}
+    assert forall|i: int, j: int| 0 <= i < j < rows.len() implies bytes_lt((#[trigger] rows[i]).0@, (#[trigger] rows[j]).0@) by {
+        assert(lex_lt(s[i].0, s[j].0));
+        lemma_same_order(s[i].0, s[j].0);
+    }
+    assert forall|k: Seq<u8>| #[trigger] m.dom().contains(k) && between(k, lo, hi) implies exists|i: int|
+        0 <= i < rows.len() && (#[trigger] rows[i]).0@ == k by {
+        assert(m.contains_key(k) && in_range(k, lo, hi));
+        let i = choose|i: int| 0 <= i < s.len() && (#[trigger] s[i]).0 == k;
+        assert(rows[i].0@ == k);
+    }
+}
+
 /// `h` without what `t` read and wrote.
 pub open spec fn others(h: Seq<Event>, t: nat) -> Seq<Event>
     decreases h.len(),
@@ -74,6 +121,16 @@ pub ghost struct Rest {
     pub init: KvMap,
     pub state: KvMap,
     pub hist: History<KvMap>,
+    /// How much of `state` a crash can still take back.
+    pub waiting: nat,
+    pub faulty: bool,
+    /// The writes there is room for.
+    pub takes: ISet<Seq<Write>>,
+    /// The pages left, and whether a number is left for one more version.
+    pub spare: int,
+    pub worn: bool,
+    /// Nothing was committed since `t` began.
+    pub newest: bool,
     pub others: Seq<Event>,
     pub snaps: IMap<nat, KvMap>,
 }
@@ -81,6 +138,9 @@ pub ghost struct Rest {
 /// The same for a map that borrows the database, with what the database is when the borrow ends.
 pub ghost struct Base<S: VersionedStore> {
     pub rest: Rest,
+    pub saved: Option<KvMap>,
+    /// What `t` saw when the statement began.
+    pub was: KvMap,
     pub end: TxnDb<S>,
 }
 
@@ -90,6 +150,12 @@ pub open spec fn rest<S: VersionedStore>(db: &TxnDb<S>, t: nat) -> Rest {
         init: db.init(),
         state: db.state(),
         hist: db.hist(),
+        waiting: db.waiting(),
+        faulty: db.faulty(),
+        takes: ISet::new(|ws: Seq<Write>| db.takes(ws)),
+        spare: db.spare(),
+        worn: db.worn(),
+        newest: db.newest(t),
         others: others(db.history(), t),
         snaps: IMap::new(|u: nat| born(db.history(), u), |u: nat| db.snapshot(u)),
     }
@@ -122,12 +188,20 @@ pub proof fn lemma_rest_same<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: n
         b.init() == a.init(),
         b.state() == a.state(),
         b.hist() == a.hist(),
+        b.waiting() == a.waiting(),
+        b.faulty() == a.faulty(),
+        b.newest(t) == a.newest(t),
+        same_room(a, b),
         b.snapshot(u) == a.snapshot(u),
         u != t ==> b.active(u) && calls(b.history(), u) == calls(a.history(), u),
 {
     let (x, y) = (rest(a, t).snaps, rest(b, t).snaps);
     assert(x.dom().contains(u));
     assert(x[u] == a.snapshot(u) && y[u] == b.snapshot(u));
+    let (p, q) = (rest(a, t).takes, rest(b, t).takes);
+    assert forall|ws: Seq<Write>| #[trigger] b.takes(ws) == a.takes(ws) by {
+        assert(p.contains(ws) == a.takes(ws) && q.contains(ws) == b.takes(ws));
+    }
     if u != t {
         lemma_others(a.history(), t, u);
         lemma_others(b.history(), t, u);
@@ -135,12 +209,15 @@ pub proof fn lemma_rest_same<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: n
 }
 
 /// A call of `t` keeps the rest.
-proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
+pub proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
     requires
         a.active(t),
         frame(a, b),
         a.hist() == b.hist(),
+        a.waiting() == b.waiting(),
         a.state() == b.state(),
+        same_room(a, b),
+        b.newest(t) == a.newest(t),
         b.history() == a.history() || exists|ev: TxEv| b.history() == a.history().push(Event::Call { t, ev }),
     ensures
         rest(a, t) == rest(b, t),
@@ -156,9 +233,51 @@ proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
             lemma_push(h, e, u);
         }
     }
+    assert(rest(a, t).takes =~= rest(b, t).takes);
     assert(rest(a, t).snaps =~= rest(b, t).snaps) by {
         assert forall|u: nat| born(h, u) implies #[trigger] born(g, u) && b.snapshot(u) == a.snapshot(u) by {}
         assert forall|u: nat| born(g, u) implies #[trigger] born(h, u) by {}
+    }
+}
+
+/// A read fails for the device, whatever the store below calls it.
+fn why_not(e: DbError) -> (r: DbError)
+    ensures
+        r is Read || r is Corrupt,
+{
+    match e {
+        DbError::Corrupt => DbError::Corrupt,
+        _ => DbError::Read,
+    }
+}
+
+/// `l` has the keys of the entries of `m` that are too long, but perhaps those that were so in `was`.
+spec fn marks(l: Writes, m: KvMap, was: KvMap) -> bool {
+    &&& forall|k: Bytes| #[trigger] l.dom().contains(k) ==> long_at(m, k)
+    &&& forall|k: Bytes| #[trigger] long_at(m, k) ==> l.dom().contains(k) || long_at(was, k)
+}
+
+proof fn lemma_marks(l: Writes, m: KvMap, was: KvMap, n: Writes, k: Bytes, v: Option<Bytes>)
+    requires
+        marks(l, m, was),
+        forall|j: Bytes| #[trigger] n.dom().contains(j) <==> if j == k {
+            v is Some && (k.len() > MAX_KEY || v->0.len() > MAX_VALUE)
+        } else {
+            l.dom().contains(j)
+        },
+    ensures
+        marks(n, apply1(m, (k, v)), was),
+{
+    let w = apply1(m, (k, v));
+    assert forall|j: Bytes| #[trigger] n.dom().contains(j) implies long_at(w, j) by {
+        if j != k {
+            assert(long_at(m, j));
+        }
+    }
+    assert forall|j: Bytes| #[trigger] long_at(w, j) implies n.dom().contains(j) || long_at(was, j) by {
+        if j != k {
+            assert(long_at(m, j));
+        }
     }
 }
 
@@ -166,7 +285,13 @@ proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
 pub struct SqlMap<'a, S: VersionedStore> {
     db: &'a mut TxnDb<S>,
     t: u64,
-    failed: Ghost<bool>,
+    /// The first failure.
+    why: Option<DbError>,
+    /// The keys of the entries that are too long for the store.
+    long: Batch,
+    /// What `t` saw when the statement began.
+    #[allow(dead_code)]
+    was: Ghost<KvMap>,
 }
 
 impl<'a, S: VersionedStore> SqlMap<'a, S> {
@@ -181,6 +306,7 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
     pub proof fn lemma_base(&self)
         ensures
             self.base().rest == rest(&self.db(), self.txn()),
+            self.base().saved == self.db().saved(self.txn()),
             self.view() == self.db().seen(self.txn()),
             self.inv() ==> self.db().inv() && !self.db().dead() && self.db().active(self.txn()),
     {
@@ -198,16 +324,57 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
             r.db() == *old(db),
             r.txn() == t,
             r.base().rest == rest(old(db), t as nat),
+            r.base().saved == old(db).saved(t as nat),
+            r.base().was == old(db).seen(t as nat),
             r.base().end == *final(db),
     {
-        SqlMap { db, t, failed: Ghost(false) }
+        let ghost m = db.seen(t as nat);
+        SqlMap { db, t, why: None, long: Batch::new(), was: Ghost(m) }
     }
 
-    /// Gives the database back.
-    pub fn finish(self)
+    /// Gives the database back, why the map failed if it did, and whether there is an entry in it that is too long.
+    pub fn finish(self) -> (r: (Option<DbError>, bool))
+        requires
+            self.inv(),
         ensures
             self.base().end == self.db(),
+            r.0 is Some == self.failed(),
+            r.0 matches Some(e) ==> (e is Read || e is Corrupt) && self.db().faulty(),
+            r.1 ==> exists|k: Bytes| #[trigger] long_at(self.view(), k),
+            !r.1 ==> forall|k: Bytes| #[trigger] long_at(self.view(), k) ==> long_at(self.base().was, k),
     {
+        proof {
+            if self.long@ != Map::<Bytes, Option<Bytes>>::empty() {
+                assert(exists|k: Bytes| #[trigger] self.long@.dom().contains(k)) by {
+                    if forall|k: Bytes| !#[trigger] self.long@.dom().contains(k) {
+                        assert(self.long@ =~= Map::<Bytes, Option<Bytes>>::empty());
+                    }
+                }
+                let k = choose|k: Bytes| #[trigger] self.long@.dom().contains(k);
+                assert(long_at(self.view(), k));
+            }
+        }
+        (self.why, !self.long.is_empty())
+    }
+
+    /// `key` is written, with a value too long or not.
+    fn mark(&mut self, key: &[u8], long: bool)
+        requires
+            old(self).long.inv(),
+        ensures
+            *final(self) == (SqlMap { long: final(self).long, ..*old(self) }),
+            final(self).long.inv(),
+            forall|k: Bytes| #[trigger] final(self).long@.dom().contains(k) <==> if k == key@ {
+                long
+            } else {
+                old(self).long@.dom().contains(k)
+            },
+    {
+        if long {
+            self.long.put(copy(key), None);
+        } else if !self.long.is_empty() {
+            let _ = self.long.take(key);
+        }
     }
 }
 
@@ -218,7 +385,7 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
 
     #[verifier::prophetic]
     closed spec fn base(&self) -> Base<S> {
-        Base { rest: rest(self.db, self.t as nat), end: *final(self.db) }
+        Base { rest: rest(self.db, self.t as nat), saved: self.db.saved(self.t as nat), was: self.was@, end: *final(self.db) }
     }
 
     closed spec fn view(&self) -> Map<Bytes, Bytes> {
@@ -226,11 +393,14 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
     }
 
     closed spec fn inv(&self) -> bool {
-        self.db.inv() && !self.db.dead() && self.db.active(self.t as nat)
+        &&& self.db.inv() && !self.db.dead() && self.db.active(self.t as nat)
+        &&& self.why matches Some(e) ==> (e is Read || e is Corrupt) && self.db.faulty()
+        &&& self.long.inv()
+        &&& marks(self.long@, self.db.seen(self.t as nat), self.was@)
     }
 
     closed spec fn failed(&self) -> bool {
-        self.failed@
+        self.why is Some
     }
 
     fn get(&mut self, key: &[u8]) -> (r: Result<Option<Vec<u8>>, DbError>) {
@@ -238,7 +408,9 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
         proof {
             lemma_rest(old(self).db, self.db, self.t as nat);
         }
-        self.failed = Ghost(r is Err);
+        if let Err(e) = &r {
+            self.why = Some(why_not(*e));
+        }
         r
     }
 
@@ -247,24 +419,52 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
         proof {
             lemma_rest(old(self).db, self.db, self.t as nat);
         }
-        self.failed = Ghost(r is Err);
+        if let Err(e) = &r {
+            self.why = Some(why_not(*e));
+        }
         proof {
             lemma_orders();
         }
         r
     }
 
+    fn chunk(&mut self, from: &[u8], to: Option<&[u8]>, most: usize) -> (r: Result<Rows, DbError>) {
+        let ghost v = self.view();
+        let r = self.db.chunk(self.t, from, to, most);
+        proof {
+            lemma_rest(old(self).db, self.db, self.t as nat);
+        }
+        if let Err(e) = &r {
+            self.why = Some(why_not(*e));
+        }
+        let c = r?;
+        proof {
+            lemma_run(c.rows@, v, from@, ends(c.next, opt_view(to)));
+            if c.next is Some {
+                lemma_same_order(from@, c.next->0@);
+                if let Some(t) = to {
+                    lemma_same_order(c.next->0@, t@);
+                }
+            }
+        }
+        Ok(Rows { rows: c.rows, next: c.next })
+    }
+
     fn put(&mut self, key: &[u8], val: &[u8]) -> (r: Result<(), DbError>) {
+        self.mark(key, key.len() > MAX_KEY || val.len() > MAX_VALUE);
         self.db.write(self.t, copy(key), Some(copy(val)));
         proof {
+            lemma_marks(old(self).long@, old(self).db.seen(self.t as nat), self.was@, self.long@, key@, Some(val@));
             lemma_rest(old(self).db, self.db, self.t as nat);
         }
         Ok(())
     }
 
     fn delete(&mut self, key: &[u8]) -> (r: Result<(), DbError>) {
+        self.mark(key, false);
         self.db.write(self.t, copy(key), None);
         proof {
+            lemma_marks(old(self).long@, old(self).db.seen(self.t as nat), self.was@, self.long@, key@, None);
             lemma_rest(old(self).db, self.db, self.t as nat);
         }
         Ok(())

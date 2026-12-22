@@ -6,11 +6,12 @@ Everything below is implemented and proved; the contracts are in the source.
 
 | call | what |
 |---|---|
-| `create(dev, log)` | an empty map on a fresh device, `log` blocks of which are the log; a crash before it returns can leave anything |
+| `create(dev, log)` | an empty map on a fresh device, `log` blocks of which, at least 5, are the log; a crash before it returns can leave anything |
 | `open(dev)` | no precondition. A database, or an error with the device (`NotOpened`); see below. Reads every page in use |
-| `open_known(dev)` | needs `!recovers_to(m).contains(None)` for the device's present state `m`; returns one of the maps in `recovers_to(m)`. Reads the header, the log and page 0 |
-| `get`, `scan`, `seek` | `Kv`'s; `Err(Read)` or `Err(Corrupt)` when a page cannot be read, with nothing changed |
-| `apply(batch)` | all or nothing, also across a crash. `Err(Io)`: the handle is dead; other errors changed nothing: `TooBig` (a key over 511 bytes, a value over 2^30, or a batch the log cannot hold: each page it changes takes 4100 bytes there, and a value of `n` bytes changes `n / 4084` of them), `Full` (no free page), `Read`, `Corrupt` |
+| `open_known(dev)` | needs `!recovers_to(m).contains(None)` for the device's present state `m`; returns one of the maps in `recovers_to(m)`; an error only if the device failed, with the device, in no state worse than `m` since. Reads the header, the log and page 0 |
+| `get`, `scan`, `chunk` | `Kv`'s; `Err(Read)` or `Err(Corrupt)` when a page cannot be read, with nothing changed |
+| `append(batch)` | all or nothing, visible at once. A crash returns to `synced()` as before; only when the log has no room for the batch are those before it made durable first (`flushed`). `olds` are the values it replaced, one for each write. `Err(Io)`: the handle is dead; other errors changed nothing: `TooBig` (a key over 511 bytes, a value over 2^30, or a batch the log cannot hold: each page it changes takes 4100 bytes there, and a value of `n` bytes changes `n / 4084` of them), `Full` (no free page), `Read`, `Corrupt` |
+| `sync()` | makes every batch durable at once: a crash inside it returns to `synced()` or `view()`. Costs nothing when nothing waits. `Err(Io)`: the handle is dead |
 
 `dev()` is the device; `hist()` is `recovers_to` of each state in its `trace`. `lemma_restart`: a second
 crash before anything was written leads nowhere new.
@@ -21,13 +22,14 @@ Write `m` for the state the device is in, `s = recovers_to(m)`: what a crash now
 
 - `Ok(k)`: `k.wf()`, so everything proved of a database holds of it from here on, whatever the bytes were. If the device does not fail, or if
   it held a database for certain (`None` not in `s`), `k`'s map is in `s`. In the second case no crash while it ran could add an outcome.
-- `Err`: the device may fail, or `None` is in `s` (the bytes are not a database this code left), or the log has under 3 blocks, or the file
+- `Err`: the device may fail, or `None` is in `s` (the bytes are not a database this code left), or the file
   has more pages than memory has addresses. So a database is never refused, except by a failing device.
 - After an `Err` on bytes that were not a database nothing is said of what is on the device: the check may have written pages back (next point).
 
 How: page 0 and the free list (`check::allocator`), then the tree and its long values (`dbtree::big::check`), each page taken once out of the set in use; at the
-end none may be left over. Before a page of the file is looked at it is **written back through the log** (`Vol::settle`). The reason is the
-disk premise: a block that this code did not seal may read as valid now, by damage of 4 bytes, and differently later; once
+end none may be left over. Before a page not in the log is looked at it is **written back through the log** (`Vol::settle`). The reason is the
+disk premise: a block that was in flight at a crash may be read differently each time, and one that this code did not seal may read as valid
+now, by damage of 4 bytes, and not later; once
 written by us and flushed, what it reads as is proved. On a database it changes no byte of any page. It costs a write per page in use that
 is not in the log, which is why `open_known` exists.
 
@@ -45,15 +47,43 @@ Alternatives not taken: a flag "closed properly" to skip the check (trusts the f
 | `duo` | the file: block 0 a header, then the log, then the pages. The only code that touches the device. Each call says what a crash inside it leaves of the three |
 | `redo` | the log record: pages by number; what replaying records does |
 | `check` | page 0 and the free list of a file of unknown content |
-| `vol` | atomic batches of whole pages: a commit is one log record and a sync; the page file is written only at a checkpoint, from the log |
+| `vol` | atomic batches of whole pages: each is one log record, a sync writes those that wait; the page file is written only at a checkpoint, from the log |
+| `table` | pages by number: a hash table |
+| `cache` | the pages read last, 256 sets of 8, behind a lock |
+| `grow` | a longer file is the same database |
 | `pager` | one transaction's write buffer, page allocator, commit, rollback; the tree's `PageStore`. `Reader`: the same, read only |
 | `kv` | the tree on it; `is_db`: the pages are a database and none is lost |
 
-Block 0 is a sealed page: `vdbfile1`, the log's length in blocks (8 bytes, little endian), zeros. It is written once, last thing in `create`; `open`
+Block 0 is a sealed page: `vdbfile2`, the log's length in blocks (8 bytes, little endian), zeros. It is written once, last thing in `create`; `open`
 writes the same bytes back. Page numbers count from the first block after the log.
+
+Pages from the high-water mark on mean nothing: `redo::trim` leaves them out of what a crash can leave.
 
 Page 0: head of the free list, high-water mark, tree root (8 bytes each, little endian), zeros. A free page: number of the next free
 page (0: none), zeros. Log record: for each page, its number (8) and contents (4092).
 
-Costs now: memory for every page number of the file (`Vol::over`, `Pager::dirty`) and for every page in the log; a read of a page not in the
-log goes to the device each time. See `page-table` in `../architecture.md`.
+## Memory
+
+- **Writes and flushes** are counted in the `ensures` of `append` and `sync` (`Room::append_calls`, `sync_calls`; `disk::calls`). An `append` makes none
+  while the log has room for it. A `sync` makes one for each 4076 bytes that wait, and three to end them; each batch waits as 4 bytes and 4100 for
+  each page it changes and the root's. When the log is full, `append` does that `sync` and then a checkpoint: at most one write for each block of
+  the log, and three. `Room::appended` and `Room::synced` say what is free after each, so the sum over many calls can be taken.
+- **What the log holds and what a transaction changed** are hash tables on the page number (`table`), not one entry per page of the file. A page in the
+  log's table took 4100 bytes in the log, so there are at most as many as the log has blocks (`Vol::lemma_held`, `TreeKv::lemma_held`). Batches that wait
+  for a `sync` count: they fit in the log too. Opening costs what the log holds, `open_known` nothing per page of the file.
+- **The cache** (`cache`) keeps 2048 pages read from the file, 8 MiB, the least recently used of a set of 8 going first. It is right about the *committed*
+  pages (`Clean`), so a checkpoint, which moves pages from the log to the file, changes nothing in it, and a commit takes out the pages it wrote.
+  `get` has `&self`, so the cache needs a cell: `vstd`'s `RwLock`, because `InvCell` is not `Sync` and `dbkv::shared` lends the database to
+  threads. Reads through `shared` come one at a time, so nobody waits for it.
+
+## A longer file
+
+`create` allocates the whole file; its size is a limit until somebody raises it. `db_disk_file::FileDisk::grow(path, blocks)` does, on a closed file: zeros
+at the end, then a sync. Nothing in the database has to know: the pages are the file's last part and those from the high-water mark on are
+unused, so `open` takes the new length and allocates from it. `grow::lemma_grown`: whatever the added blocks hold, the longer device recovers to
+nothing the shorter one could not. `lives::theorem_lives` allows it between any two lives (`grows_to`). So a crash in the middle of `grow`
+is harmless, and it can be called again.
+
+Not taken: a sparse file (`TRUSTED.md` has "fully allocated", and a drive without space would then fail in a checkpoint, killing the database, not
+refuse a commit with `Full`), and a size in the header (one more thing to change atomically). Growing an open database would need `Disk` to change size, a new
+premise.

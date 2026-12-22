@@ -5,11 +5,18 @@ use crate::rel::*;
 use crate::text::*;
 use crate::sql::*;
 #[allow(unused_imports)]
+use crate::script::*;
+#[allow(unused_imports)]
 use db_query::ast::*;
 use db_query::change::DbErr;
 use db_query::exec::*;
 #[cfg(verus_only)]
+use db_query::store::ready;
+#[cfg(verus_only)]
+use db_query::cost::cost;
+#[allow(unused_imports)]
 use db_query::map::OrderedMap;
+use db_query::meter::Meter;
 use db_query::parse_stmt::parse;
 #[allow(unused_imports)]
 use db_query::sem::*;
@@ -52,13 +59,42 @@ pub fn read(sql: &[u8]) -> (r: (Kind, Option<Stmt>))
     (k, q)
 }
 
-/// Runs a statement in the open transaction `t`, which holds a SQL database.
+/// Runs a statement on a map that counts, and adds what it counted to the toll.
+fn counted<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Ghost(db): Ghost<SDb>, toll: &mut Ghost<Toll>) -> (r: Result<
+    Out,
+    DbErr<M::Error>,
+>)
+    requires
+        ready(*old(m), db),
+    ensures
+        final(m).base() == old(m).base(),
+        ran(*old(m), *final(m), db, sem(q@, vals(params@), db), r),
+        within(old(toll)@, final(toll)@, 1, cost(q@, vals(params@), db)),
+{
+    let mut c = Meter::new(m);
+    proof {
+        c.lemma_map();
+    }
+    let r = execute_on(&mut c, q, params, Ghost(db));
+    proof {
+        c.lemma_map();
+        let (a, w) = (toll@, c.work());
+        toll@ = Toll { runs: a.runs + 1, reads: a.reads + w.reads, writes: a.writes + w.writes, cmps: a.cmps + w.cmps };
+    }
+    c.finish();
+    r
+}
+
+/// Runs a statement in the open transaction `t`, which holds a SQL database. With `goes_on` the transaction goes on after an
+/// error of SQL: then the store forgets what the statement wrote, and a transaction that only failed is one that only read.
 pub fn statement<S: VersionedStore>(
     db: &mut TxnDb<S>,
     t: u64,
     q: &Option<Stmt>,
     params: &Vec<Value>,
+    goes_on: bool,
     Ghost(sql): Ghost<Seq<u8>>,
+    toll: &mut Ghost<Toll>,
 ) -> (r: Result<Out, DbErr<dbspec::seams::DbError>>)
     requires
         old(db).inv(),
@@ -71,13 +107,15 @@ pub fn statement<S: VersionedStore>(
         !final(db).dead(),
         final(db).active(t as nat),
         rest(final(db), t as nat) == rest(old(db), t as nat),
+        within(old(toll)@, final(toll)@, 1, costs(sql, vals(params@), rel(old(db).seen(t as nat)))),
         ({
             let d = rel(old(db).seen(t as nat));
             let e = final(db).seen(t as nat);
             match r {
-                Ok(o) => is_rel(e) && means(sql, vals(params@), d) == Ok::<(SDb, SOut), SqlErr>((rel(e), o@)),
-                Err(DbErr::Sql(x)) => is_rel(e) && rel(e) == d && means(sql, vals(params@), d) == Err::<(SDb, SOut), SqlErr>(x),
-                Err(DbErr::Store(_)) => true,
+                Ok(o) => is_rel(e) && means(sql, vals(params@), d) == Ok::<(SDb, SOut), SqlErr>((rel(e), o@)) && (over_long(rel(e))
+                    ==> over_long(d)),
+                Err(DbErr::Sql(x)) => is_rel(e) && rel(e) == d && (goes_on ==> e == old(db).seen(t as nat)) && means(sql, vals(params@), d) == Err::<(SDb, SOut), SqlErr>(x),
+                Err(DbErr::Store(e)) => e is TooBig && too_long(sql, vals(params@), d) || (e is Read || e is Corrupt) && old(db).faulty(),
             }
         }),
 {
@@ -91,14 +129,22 @@ pub fn statement<S: VersionedStore>(
         None => return Err(DbErr::Sql(SqlErr::Syntax)),
         Some(q) => q,
     };
+    if goes_on {
+        db.savepoint(t);
+        proof {
+            lemma_rest(old(db), db, t as nat);
+        }
+    }
+    let ghost a = *db;
     let mut m = SqlMap::new(db, t);
     proof {
         m.lemma_base();
     }
-    let r = execute_stmt(&mut m, q, params, Ghost(d));
+    let r = counted(&mut m, q, params, Ghost(d), toll);
     proof {
         m.lemma_base();
         assert(m.base().rest == rest(old(db), t as nat));
+        assert(m.base().saved == a.saved(t as nat));
         assert(m.base().rest.t == t as nat);
         assert(m.txn() == t as nat);
         match r {
@@ -107,7 +153,28 @@ pub fn statement<S: VersionedStore>(
             Err(DbErr::Store(_)) => {},
         }
     }
-    m.finish();
+    let ghost v = m.view();
+    let (why, long) = m.finish();
+    if let Some(e) = why {
+        return Err(DbErr::Store(e));
+    }
+    if r.is_ok() {
+        proof {
+            lemma_over_long(v);
+            lemma_over_long(old(db).seen(t as nat));
+        }
+        // the statement is refused, not the COMMIT after it
+        if long {
+            return Err(DbErr::Store(dbspec::seams::DbError::TooBig));
+        }
+    }
+    if goes_on && matches!(r, Err(DbErr::Sql(_))) {
+        let ghost b = *db;
+        db.undo(t);
+        proof {
+            lemma_rest(&b, db, t as nat);
+        }
+    }
     r
 }
 

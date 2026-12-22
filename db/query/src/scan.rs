@@ -2,6 +2,7 @@
 //! primary key, ended early once LIMIT is reached.
 use crate::ast::Name;
 use crate::codec::*;
+use crate::cursor::*;
 #[cfg(verus_only)]
 use crate::cost::*;
 use crate::ixscan::*;
@@ -580,6 +581,9 @@ fn scan_pk<M: OrderedMap>(
     }
     let mut from = copy_bytes(t.head.as_slice());
     push_vals(&mut from, &p.lo);
+    let mut to = copy_bytes(t.head.as_slice());
+    push_vals(&mut to, &p.hi);
+    let mut cur = Cursor::new(from, cap_exec(to.as_slice()));
     let ghost sel = wanted(p@, sc, rs);
     let ghost want = steps(q@, acc0, cross_rows(w, sel, rt));
     let ghost all = rows_cost(q@, acc0, w, sel, ts);
@@ -597,6 +601,7 @@ fn scan_pk<M: OrderedMap>(
     }
     loop
         invariant_except_break
+            scan_at(db, n, cur.at(), i),
             on_way(b0, m.work(), more, rows_cost(q@, s.acc(), w, wanted(p@, sc, rs.skip(i)), ts), all, n0, s.rows@.len()),
         invariant
             ready(*m, db),
@@ -620,7 +625,8 @@ fn scan_pk<M: OrderedMap>(
             w == vals(row0),
             p.hi@.len() <= sc.pk.len(),
             wide(s.rows@, q.out@.len()),
-            scan_at(db, n, from@, i),
+            cur.good(view0),
+            cur.to() == cap(head(true, n) + enc_vals(vals(p.hi@))),
             from_there(p@, sc, rs, i),
             steps(q@, s.acc(), cross_rows(w, wanted(p@, sc, rs.skip(i)), rt)) == want,
             more == (Cost { peak: 1, ..free_of_charge() }),
@@ -661,16 +667,19 @@ fn scan_pk<M: OrderedMap>(
             lemma_way_ends(b0, b, more, all, n0, s.rows@.len());
             lemma_way_fails(b0, b, more, rows_cost(q@, s.acc(), w, sel_i, ts), all, n0, s.rows@.len());
         }
-        match next_row(m, &t.head, &from, Ghost(n), Ghost(i), Ghost(db)) {
+        match next_row(m, &t.head, &mut cur, Ghost(n), Ghost(i), Ghost(db)) {
             Err(e) => return Err(e),
             Ok(None) => {
                 proof {
+                    if i < rs.len() {
+                        lemma_cap_past(head(true, n), vals(p.hi@), key_of(sc, rs[i]));
+                    }
                     lemma_no_rows(q@, s.acc(), w, sel_i, rt);
                     lemma_no_cost(q@, s.acc(), w, sel_i, ts);
                 }
                 break;
             },
-            Ok(Some((k, x))) => {
+            Ok(Some((_, x))) => {
                 if past_key(&p.hi, &t.schema, &x) {
                     proof {
                         lemma_no_rows(q@, s.acc(), w, sel_i, rt);
@@ -687,7 +696,6 @@ fn scan_pk<M: OrderedMap>(
                     assert(sel_i.skip(0) =~= sel_i);
                     lemma_scan_step(q@, a, w, sel_i, 0, rt);
                     lemma_row_cost(q@, a, w, sel_i, 0, ts);
-                    lemma_scan_next(db, n, i);
                 }
                 let r = scan_row(m, q, s, tabs, d + 1, row, x, Ghost(db));
                 proof {
@@ -700,11 +708,7 @@ fn scan_pk<M: OrderedMap>(
                     Ok(_) => {},
                     Err(e) => return Err(e),
                 }
-                from = k;
-                let ghost k0 = from@;
-                from.push(0);
                 proof {
-                    assert(from@ =~= k0 + seq![0u8]);
                     i = i + 1;
                 }
             },

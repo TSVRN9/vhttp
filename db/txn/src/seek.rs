@@ -1,8 +1,10 @@
-//! `seek` through write sets: the first entry at or after a key, without reading the rest of the range.
+//! Reading a range through a write set, a batch at a time: past what is hidden without a look at its values, and with the
+//! long values that are asked for.
 use crate::batch::*;
 use crate::key::*;
 use crate::merge::*;
 use crate::model::*;
+use crate::range::copy_opt;
 use crate::store::*;
 use dbspec::bytes::*;
 use dbspec::seams::*;
@@ -14,44 +16,6 @@ verus! {
 /// Nothing of `m` lies in `[from, cur)`, so a seek may go on at `cur`.
 pub open spec fn skipped(m: KvMap, from: Bytes, cur: Bytes) -> bool {
     lex_le(from, cur) && forall|k: Bytes| #[trigger] m.contains_key(k) && lex_le(from, k) ==> lex_le(cur, k)
-}
-
-/// The key of a seek's answer is `k` or above it, if there is one.
-pub open spec fn at_least(r: Option<(Bytes, Bytes)>, k: Bytes) -> bool {
-    r matches Some(e) ==> lex_le(k, e.0)
-}
-
-/// Going on after `k`, which `m` does not hold.
-pub proof fn lemma_skip(m: KvMap, from: Bytes, cur: Bytes, k: Bytes)
-    requires
-        skipped(m, from, cur),
-        lex_le(cur, k),
-        !m.contains_key(k),
-        forall|j: Bytes| #[trigger] m.contains_key(j) && lex_le(cur, j) ==> lex_le(k, j),
-    ensures
-        skipped(m, from, succ(k)),
-{
-    broadcast use group_key;
-
-    lemma_succ(k, k);
-    assert forall|j: Bytes| #[trigger] m.contains_key(j) && lex_le(from, j) implies lex_le(succ(k), j) by {
-        assert(lex_le(k, j) && j != k);
-        lemma_succ(j, k);
-        lemma_lex_total(j, succ(k));
-    }
-}
-
-/// An answer from `cur` is the answer from any later point up to it.
-pub proof fn lemma_seek_on(r: Option<(Bytes, Bytes)>, m: KvMap, cur: Bytes, next: Bytes)
-    requires
-        is_seek(r, m, cur),
-        lex_le(cur, next),
-        at_least(r, next),
-    ensures
-        is_seek(r, m, next),
-{
-    broadcast use group_key;
-
 }
 
 /// What a scan that stops right after the first entry returns.
@@ -93,7 +57,7 @@ proof fn lemma_skip_to(m: KvMap, from: Bytes, cur: Bytes, next: Bytes)
 }
 
 /// The first row of a scan is what a seek finds, from wherever nothing was skipped.
-proof fn lemma_first(s: Seq<(Bytes, Bytes)>, m: KvMap, from: Bytes, cur: Bytes, hi: Option<Bytes>)
+pub proof fn lemma_first(s: Seq<(Bytes, Bytes)>, m: KvMap, from: Bytes, cur: Bytes, hi: Option<Bytes>)
     requires
         skipped(m, from, cur),
         is_scan(s, m, cur, hi),
@@ -116,197 +80,236 @@ proof fn lemma_first(s: Seq<(Bytes, Bytes)>, m: KvMap, from: Bytes, cur: Bytes, 
     }
 }
 
-/// `seek_over` by walking: a descent for each leaf that has nothing to show, not for each entry.
-fn walk<S: VersionedStore>(s: &S, ver: u64, w: &Batch, from: Vec<u8>) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
+/// The rows from `cur` on are those from `from` on.
+proof fn lemma_rows_from<V: Shown>(rows: Seq<(Vec<u8>, V)>, m: KvMap, from: Bytes, cur: Bytes, hi: Option<Bytes>)
     requires
-        s.inv(),
-        !s.view().dead,
-        s.view().holds(ver as int),
-        w.inv(),
+        skipped(m, from, cur),
+        is_rows(rows, m, cur, hi),
     ensures
-        r matches Ok(o) ==> is_seek(pair_view(o), over(s.view().at(ver as int), w@), from@),
-        r is Err ==> s.faulty(),
+        is_rows(rows, m, from, hi),
 {
-    let ghost b = s.view().at(ver as int);
-    let ghost m = over(b, w@);
-    let ghost f = from@;
-    let mut cur = from;
-    loop
-        invariant
-            s.inv(),
-            !s.view().dead,
-            s.view().holds(ver as int),
-            w.inv(),
-            f == from@,
-            b == s.view().at(ver as int),
-            m == over(b, w@),
-            skipped(m, f, cur@),
-        decreases s.left(cur@),
-    {
-        let c = s.chunk(&cur, ver)?;
-        let next = c.next;
-        let hi = match &next {
-            Some(n) => Some(n.as_slice()),
-            None => None,
-        };
-        let mut rows = merge(c.rows, w, &cur, hi, Ghost(b));
-        let ghost v = pairs_view(rows@);
-        if rows.len() > 0 {
-            proof {
-                lemma_first(v, m, f, cur@, val_view(next));
-            }
-            let e = rows.remove(0);
-            assert(v[0] == (e.0@, e.1@));
-            return Ok(Some(e));
-        }
-        assert(v =~= Seq::empty());
-        match next {
-            Some(n) => {
-                proof {
-                    lemma_skip_to(m, f, cur@, n@);
-                }
-                cur = n;
-            },
-            None => {
-                proof {
-                    lemma_first(v, m, f, cur@, None);
-                }
-                return Ok(None);
-            },
-        }
+    broadcast use group_key;
+
+    let s = filled(rows, m);
+    assert forall|k: Bytes| #[trigger] m.contains_key(k) && in_range(k, from, hi) implies in_range(k, cur, hi) by {}
+    assert forall|i: int| 0 <= i < s.len() implies in_range((#[trigger] s[i]).0, from, hi) by {
+        assert(in_range(s[i].0, cur, hi));
     }
 }
 
-/// The first entry at or after `from` of version `ver` of `s` under the writes `w`. One descent, or, if `w` hides what that
-/// finds, a walk from there on (`walk`).
-pub fn seek_over<S: VersionedStore>(s: &S, ver: u64, w: &Batch, from: &[u8]) -> (r: Result<
-    Option<(Vec<u8>, Vec<u8>)>,
+/// The most rows asked for at once while all that is found is hidden.
+const LARGEST: usize = 1024;
+
+/// The first entries of `[from, to)` in version `ver` of `s` under the writes `w`, at most `most`: at least one if there is one.
+/// One search of the store, and one more for as long as it finds only what is hidden.
+pub fn read_over<S: VersionedStore>(s: &S, ver: u64, w: &Batch, from: &[u8], to: Option<&[u8]>, most: usize) -> (r: Result<
+    Outline,
     DbError,
 >)
     requires
         s.inv(),
         !s.view().dead,
-        s.view().holds(ver as int),
+        s.vers().contains(ver as nat),
         w.inv(),
+        most > 0,
     ensures
-        r matches Ok(o) ==> is_seek(pair_view(o), over(s.view().at(ver as int), w@), from@),
+        r matches Ok(c) ==> {
+            &&& is_rows(c.rows@, over(s.view().at(ver as int), w@), from@, ends(c.next, opt_view(to)))
+            &&& goes_on(c.next, from@, opt_view(to))
+            &&& c.next is Some ==> c.rows@.len() > 0
+            &&& c.rows@.len() <= most
+            &&& c.pages@ <= s.deep() * (1 + s.left(from@))
+            &&& w.ents@.len() == 0 && ver == s.view().latest() ==> c.pages@ <= s.deep()
+        },
         r is Err ==> s.faulty(),
 {
     let ghost b = s.view().at(ver as int);
     let ghost m = over(b, w@);
-    let ghost e = w.ents@;
     let mut cur = copy(from);
-    let mut j = w.lower(from);
-    let mut a = match s.seek(from, ver) {
-        Ok(a) => a,
-        Err(x) => return Err(x),
-    };
-    proof {
-        lemma_set_of(e);
-    }
-    while j < w.ents.len()
+    let mut ask = most;
+    let ghost mut pages: nat = 0;
+    let ghost mut n: nat = 0;
+    loop
         invariant
             s.inv(),
             !s.view().dead,
-            s.view().holds(ver as int),
+            s.vers().contains(ver as nat),
+            w.inv(),
             b == s.view().at(ver as int),
             m == over(b, w@),
-            w.inv(),
-            e == w.ents@,
-            j <= e.len(),
             skipped(m, from@, cur@),
-            is_seek(pair_view(a), b, cur@),
-            forall|i: int| 0 <= i < j ==> lex_lt(#[trigger] e[i].0@, cur@),
-            forall|i: int| j <= i < e.len() ==> lex_le(cur@, #[trigger] e[i].0@),
-        ensures
-            j < e.len() ==> (pair_view(a) matches Some(y) && lex_lt(y.0, e[j as int].0@)),
-        decreases e.len() - j,
+            cur@ == from@ || goes_on(Some(cur), from@, opt_view(to)),
+            ask > 0,
+            most > 0,
+            n + s.left(cur@) <= s.left(from@),
+            pages <= s.deep() * n,
+            w.ents@.len() == 0 && ver == s.view().latest() ==> n == 0,
+        decreases s.left(cur@),
     {
         broadcast use group_key;
 
-        let ghost k = e[j as int].0@;
-        let side = match &a {
-            Some(x) => cmp(&w.ents[j].0, &x.0),
-            None => Ord3::Less,
+        let c = s.chunk(&cur, to, ask, ver)?;
+        let next = c.next;
+        let hi = match &next {
+            Some(n) => Some(n.as_slice()),
+            None => to,
         };
+        let ghost found = c.rows@;
+        let mut rows = merge(c.rows, w, &cur, hi, Ghost(b));
         proof {
-            lemma_set_of(e);
-        }
-        if matches!(side, Ord3::More) {
-            break;
-        }
-        // the write is the first candidate, and it hides an entry of the store with its key
-        proof {
-            assert forall|x: Bytes| #[trigger] m.contains_key(x) && lex_le(cur@, x) implies lex_le(k, x) by {
-                if w@.dom().contains(x) {
-                    let i = choose|i: int| 0 <= i < e.len() && #[trigger] e[i].0@ == x;
-                    assert(i > j ==> lex_lt(e[j as int].0@, e[i].0@));
-                } else {
-                    assert(b.contains_key(x));
-                }
+            assert(s.deep() * (n + 1) == s.deep() * n + s.deep()) by (nonlinear_arith);
+            n = n + 1;
+            pages = pages + c.pages@;
+            if let Some(x) = val_view(next) {
+                assert(goes_on(next, from@, opt_view(to)));
             }
         }
-        if let Some(v) = &w.ents[j].1 {
-            return Ok(Some((copy(&w.ents[j].0), copy(v))));
-        }
-        let next = succ_of(&w.ents[j].0);
-        proof {
-            assert(!m.contains_key(k));
-            lemma_skip(m, from@, cur@, k);
-            lemma_succ(k, k);
-            assert forall|i: int| 0 <= i < j + 1 implies lex_lt(#[trigger] e[i].0@, next@) by {
-                assert(i < j ==> lex_lt(e[i].0@, e[j as int].0@));
-            }
-            assert forall|i: int| j + 1 <= i < e.len() implies lex_le(next@, #[trigger] e[i].0@) by {
-                assert(lex_lt(e[j as int].0@, e[i].0@));
-                lemma_succ(e[i].0@, k);
-                lemma_lex_total(e[i].0@, next@);
-            }
-        }
-        if matches!(side, Ord3::Same) {
-            let ghost n = next@;
-            let r = walk(s, ver, w, next)?;
-            proof {
-                if let Some(x) = pair_view(r) {
-                    assert forall|y: Bytes| #[trigger] m.contains_key(y) && lex_le(from@, y) implies lex_le(x.0, y) by {
-                        assert(lex_le(n, y));
+        match next {
+            Some(x) if rows.len() == 0 => {
+                proof {
+                    assert(filled(rows@, m) =~= Seq::empty());
+                    lemma_skip_to(m, from@, cur@, x@);
+                    if w.ents@.len() == 0 && ver == s.view().latest() {
+                        lemma_nothing(b, w);
+                        let k = filled(found, b)[0].0;
+                        assert(m.contains_key(k) && in_range(k, cur@, Some(x@)));
+                        assert(false);
                     }
                 }
-            }
-            return Ok(r);
-        } else {
-            proof {
-                if let Some(x) = pair_view(a) {
-                    lemma_succ(x.0, k);
-                    lemma_lex_total(x.0, next@);
+                cur = x;
+                if ask <= LARGEST / 2 {
+                    ask = ask * 2;
                 }
-                lemma_seek_on(pair_view(a), b, cur@, next@);
-            }
+            },
+            _ => {
+                proof {
+                    lemma_rows_from(rows@, m, from@, cur@, ends(next, opt_view(to)));
+                    assert(s.deep() * n <= s.deep() * (1 + s.left(from@))) by (nonlinear_arith)
+                        requires
+                            n <= 1 + s.left(from@),
+                    ;
+                }
+                let next = cut(&mut rows, next, most, from, to, Ghost(m));
+                return Ok(Outline { rows, next, pages: Ghost(pages) });
+            },
         }
-        cur = next;
-        j += 1;
     }
+}
+
+/// An empty write set hides nothing.
+proof fn lemma_nothing(b: KvMap, w: &Batch)
+    requires
+        w.ents@.len() == 0,
+        w.inv(),
+    ensures
+        over(b, w@) == b,
+{
+    lemma_set_of(w.ents@);
+    assert(w@ =~= Map::empty());
+    lemma_over_empty(b);
+}
+
+/// What `k` holds in version `ver` of `s` under the writes `w`.
+pub fn get_over<S: VersionedStore>(s: &S, ver: u64, w: &Batch, k: &[u8]) -> (r: Result<Option<Vec<u8>>, DbError>)
+    requires
+        s.inv(),
+        !s.view().dead,
+        s.vers().contains(ver as nat),
+        w.inv(),
+    ensures
+        r matches Ok(o) ==> val_view(o) == lookup(over(s.view().at(ver as int), w@), k@),
+        r is Err ==> s.faulty(),
+{
+    proof {
+        lemma_over(s.view().at(ver as int), w@, k@);
+    }
+    match w.find(k) {
+        Some(e) => Ok(copy_opt(&e.1)),
+        None => s.get(k, ver),
+    }
+}
+
+/// The entries `c` of `read_over` with their values. It reads one long value at most and ends after it.
+pub fn with_values<S: VersionedStore>(s: &S, ver: u64, w: &Batch, c: Outline, Ghost(from): Ghost<Bytes>, Ghost(to): Ghost<Option<Bytes>>) -> (r: Result<Chunk, DbError>)
+    requires
+        s.inv(),
+        !s.view().dead,
+        s.vers().contains(ver as nat),
+        w.inv(),
+        is_rows(c.rows@, over(s.view().at(ver as int), w@), from, ends(c.next, to)),
+        goes_on(c.next, from, to),
+        c.next is Some ==> c.rows@.len() > 0,
+    ensures
+        r matches Ok(d) ==> {
+            &&& is_scan(pairs_view(d.rows@), over(s.view().at(ver as int), w@), from, ends(d.next, to))
+            &&& goes_on(d.next, from, to)
+            &&& d.next is Some ==> d.rows@.len() > 0
+            &&& d.rows@.len() <= c.rows@.len()
+            &&& c.rows@.len() > 0 ==> d.rows@.len() > 0
+            &&& d.pages@ == c.pages@
+        },
+        r is Err ==> s.faulty(),
+{
+    let ghost m = over(s.view().at(ver as int), w@);
+    let ghost all = c.rows@;
+    let ghost e = ends(c.next, to);
+    let n = c.rows.len();
+    let ghost pages = c.pages@;
+    let mut left = reversed(c.rows);
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::with_capacity(n);
+    let mut long = false;
+    while left.len() > 0 && !long
+        invariant
+            s.inv(),
+            !s.view().dead,
+            s.vers().contains(ver as nat),
+            w.inv(),
+            m == over(s.view().at(ver as int), w@),
+            is_rows(all, m, from, e),
+            n == all.len(),
+            out@.len() + left@.len() == n,
+            long ==> out@.len() > 0,
+            forall|i: int| 0 <= i < left@.len() ==> #[trigger] left@[i] == all[n - 1 - i],
+            forall|i: int| 0 <= i < out@.len() ==> #[trigger] pairs_view(out@)[i] == filled(all, m)[i],
+        decreases left@.len(),
+    {
+        let ghost j = out@.len() as int;
+        let ghost o = pairs_view(out@);
+        if let Some((k, v)) = left.pop() {
+            assert((k, v) == all[j]);
+            assert(all[j].1.shows(m[k@]));
+            assert(m.contains_pair(filled(all, m)[j].0, filled(all, m)[j].1));
+            let v = match v {
+                Slot::Here(v) => v,
+                Slot::Long => {
+                    long = true;
+                    match get_over(s, ver, w, &k)? {
+                        Some(v) => v,
+                        None => {
+                            assert(false);
+                            Vec::new()
+                        },
+                    }
+                },
+            };
+            out.push((k, v));
+            assert(pairs_view(out@) =~= o.push((k@, m[k@])));
+        }
+    }
+    let ghost l = out@.len() as int;
+    if left.len() == 0 {
+        assert(pairs_view(out@) =~= filled(all, m));
+        return Ok(Chunk { rows: out, next: c.next, pages: Ghost(pages) });
+    }
+    let next = copy(&left[left.len() - 1].0);
     proof {
         broadcast use group_key;
 
-        lemma_set_of(e);
-        // no write is at or below the store's answer
-        assert forall|x: Bytes| w@.dom().contains(x) && lex_le(cur@, x) implies (pair_view(a) matches Some(y) && lex_lt(
-            y.0,
-            x,
-        )) by {
-            let i = choose|i: int| 0 <= i < e.len() && #[trigger] e[i].0@ == x;
-            assert(i > j ==> lex_lt(e[j as int].0@, e[i].0@));
-        }
-        assert forall|x: Bytes| #[trigger] m.contains_key(x) && lex_le(cur@, x) && !w@.dom().contains(x) implies b.contains_key(
-            x,
-        ) by {}
-        if let Some(y) = pair_view(a) {
-            assert(!w@.dom().contains(y.0));
-            assert(m.contains_pair(y.0, y.1));
-        }
+        lemma_rows_cut(all, m, from, e, l);
+        assert(next@ == all[l].0@);
+        assert(filled(all.take(l), m) =~= pairs_view(out@));
     }
-    Ok(a)
+    Ok(Chunk { rows: out, next: Some(next), pages: Ghost(pages) })
 }
 
 } // verus!

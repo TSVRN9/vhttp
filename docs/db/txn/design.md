@@ -41,7 +41,9 @@ Decisions:
 2. **Crash contract as a record that only grows** (`hist`, as in `dbspec`). A call cannot leave a moment out, so nothing about
    crashes is taken on trust here; the premise about disks is `docs/db/TRUSTED.md`'s, and this crate adds none.
 3. **Undo in memory** (InnoDB's scheme, without its undo log). The `Kv` holds only the newest version, so old versions cost
-   nothing on disk and nothing at recovery. They are dropped as soon as no open transaction reads them.
+   nothing on disk and nothing at recovery. They are dropped as soon as no open transaction reads them
+   and a `sync` (or a full log) has made a later version durable. The records of two neighbouring versions become one when nobody reads
+   the version between them, the smaller put into the larger (`batch::fold`), so a snapshot that stays open for long costs a read one record and not one for each commit since.
 4. **In doubt.** When the store dies in a commit, the client is told `Io` and the history says `InDoubt`: after a reopen the
    transaction is there whole or not at all. Claiming either would be false.
 5. **One caller at a time** (`&mut self`). Transactions interleave call by call. A program with threads puts the database
@@ -61,12 +63,16 @@ its key, when versions are dropped too early, and when a read uses the wrong und
 
 - Several lives: `init()` of a database is what recovery returned, and `crash_consistent` says how that relates to the life
   before; the chain over many crashes is `kvdb`'s theorem to state.
-- Progress: a writer can conflict for ever. Time and memory have no proved bound. A long-open transaction keeps every
-  version since its snapshot in memory, and its commit costs (disjoint ranges read) x (commits since) x log(writes).
-- Reads at an old snapshot: `get` looks in the undo record of every commit since, `seek` in each at every step, and `scan`
-  merges each with the whole range. An index from key to versions would replace the list without changing a statement.
-- `append` reads the old value of every key it writes, whether a snapshot is open or not.
+- Progress: a writer can conflict for ever. Time has no proved bound. A long-open transaction keeps in memory what was changed since its snapshot, each
+  key once, and its commit costs (disjoint ranges read) x (commits since) x log(writes).
+- Reads at an old snapshot look in at most (open transactions + 2) undo records (`lemma_layers`). An index from key to versions would replace the list without changing a statement.
+- The pages a `chunk` reads are a ghost number that the store fills in from its `Reader`. That nothing else was read is seen by reading `TreeKv::chunk`, not proved: `&self` has no
+  counter that a caller could compare.
+- `append` makes no lookup of its own: the undo record is made of what `Kv::append` gives back. A long value that is replaced is therefore read, though
+  its pages have to be read to be freed anyway.
 - The read set keeps disjoint ranges in key order (`range::spread`), so it is as large as what was read, not as the number of
   calls; a read that adds a range in the middle moves the ranges after it.
 - `put` into a write set is a sorted-vector insert: linear in the transaction's size unless keys arrive in order.
-- `scan` returns the whole range at once; use `seek` for a cursor.
+- `scan` returns the whole range at once; `chunk` returns the next entries, at most so many, and where to go on.
+- The pages read are bounded for a call of `Kv::chunk` (`deep`), for a walk of them (`dbspec::walk::lemma_walk`) and for `seek::read_over`. The
+  contracts of `TxnDb` and `OrderedMap` do not carry pages, only calls.

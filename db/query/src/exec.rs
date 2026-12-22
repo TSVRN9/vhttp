@@ -637,6 +637,8 @@ fn replace_rows<M: OrderedMap>(
             !(r matches Err(DbErr::Store(_))),
         ),
         final(m).base() == old(m).base(),
+        // every search is for a clash of a new row, and ends with the entries that have its columns
+        probed(old(m).asks(), final(m).asks(), n, sc@, sc@.idx.len() as int, rows(new@)),
         match r {
             Ok(_) => insert_all(sc@, kept(pred, db[n].rows), rows(new@)) matches Ok(rs) && ready(*final(m), with_rows(db, n, rs)),
             Err(DbErr::Sql(e)) => insert_all(sc@, kept(pred, db[n].rows), rows(new@)) == Err::<Seq<SRow>, SqlErr>(e) && ready(

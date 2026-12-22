@@ -6,6 +6,7 @@ use crate::change::at_table;
 use crate::codec::*;
 #[cfg(verus_only)]
 use crate::cost::*;
+use crate::cursor::*;
 use crate::entries::*;
 #[cfg(verus_only)]
 use crate::layout::*;
@@ -48,7 +49,7 @@ fn all_spots<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Ind
     let ghost b0 = m.work();
     let ghost w = rows_spots(n, sc@, x@, rs);
     let ih = ix_head_exec(hd, &x.name, Ghost(n));
-    let mut from = copy_bytes(hd.as_slice());
+    let mut cur = Cursor::new(copy_bytes(hd.as_slice()), cap_exec(hd.as_slice()));
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     proof {
         lemma_scan_all(db, n);
@@ -56,6 +57,7 @@ fn all_spots<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Ind
     loop
         invariant_except_break
             m.work().reads == b0.reads + out@.len(),
+            scan_at(db, n, cur.at(), out@.len() as int),
         invariant
             b0 == old(m).work(),
             m.work().writes == b0.writes,
@@ -72,7 +74,8 @@ fn all_spots<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Ind
             rs == db[n].rows,
             w == rows_spots(n, sc@, x@, rs),
             out@.len() <= rs.len(),
-            scan_at(db, n, from@, out@.len() as int),
+            cur.good(view0),
+            cur.to() == cap(hd@),
             forall|i: int| 0 <= i < out@.len() ==> spotv(#[trigger] out@[i]) == w[i],
         ensures
             ready(*m, db),
@@ -84,19 +87,12 @@ fn all_spots<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Ind
         decreases rs.len() - out@.len(),
     {
         let ghost i = out@.len() as int;
-        match next_row(m, hd, &from, Ghost(n), Ghost(i), Ghost(db)) {
+        match next_row(m, hd, &mut cur, Ghost(n), Ghost(i), Ghost(db)) {
             Err(e) => return Err(e),
             Ok(None) => break,
-            Ok(Some((k, r))) => {
-                proof {
-                    lemma_scan_next(db, n, i);
-                }
+            Ok(Some((_, r))) => {
                 out.push(ix_spot_exec(&ih, sc, x, &r, Ghost(n)));
                 m.hold(Ghost(1));
-                from = k;
-                let ghost k0 = from@;
-                from.push(0);
-                assert(from@ =~= k0 + seq![0u8]);
             },
         }
     }

@@ -11,6 +11,7 @@ pub mod change;
 pub mod codec;
 #[cfg(verus_only)]
 pub mod cost;
+pub mod cursor;
 pub mod dml;
 pub mod entries;
 pub mod eval;

@@ -219,14 +219,14 @@ proof fn lemma_merge_step(
     }
 }
 
-fn reversed(v: Vec<(Vec<u8>, Vec<u8>)>) -> (r: Vec<(Vec<u8>, Vec<u8>)>)
+pub fn reversed<T>(v: Vec<T>) -> (r: Vec<T>)
     ensures
         r@.len() == v@.len(),
         forall|i: int| 0 <= i < r@.len() ==> #[trigger] r@[i] == v@[v@.len() - 1 - i],
 {
     let mut v = v;
     let ghost v0 = v@;
-    let mut r: Vec<(Vec<u8>, Vec<u8>)> = Vec::with_capacity(v.len());
+    let mut r: Vec<T> = Vec::with_capacity(v.len());
     while v.len() > 0
         invariant
             r@.len() + v@.len() == v0.len(),
@@ -241,14 +241,14 @@ fn reversed(v: Vec<(Vec<u8>, Vec<u8>)>) -> (r: Vec<(Vec<u8>, Vec<u8>)>)
     r
 }
 
-/// The entries of `m` in `[lo, hi)`, turned into those of `over(m, w)`.
-pub fn merge(rows: Vec<(Vec<u8>, Vec<u8>)>, w: &Batch, lo: &[u8], hi: Option<&[u8]>, Ghost(m): Ghost<KvMap>) -> (out:
-    Vec<(Vec<u8>, Vec<u8>)>)
+/// The entries of `m` in `[lo, hi)`, turned into those of `over(m, w)`. A value that is left out stays so.
+pub fn merge<V: Shown>(rows: Vec<(Vec<u8>, V)>, w: &Batch, lo: &[u8], hi: Option<&[u8]>, Ghost(m): Ghost<KvMap>) -> (out:
+    Vec<(Vec<u8>, V)>)
     requires
         w.inv(),
-        is_scan(pairs_view(rows@), m, lo@, opt_view(hi)),
+        is_rows(rows@, m, lo@, opt_view(hi)),
     ensures
-        is_scan(pairs_view(out@), over(m, w@), lo@, opt_view(hi)),
+        is_rows(out@, over(m, w@), lo@, opt_view(hi)),
 {
     broadcast use group_key;
 
@@ -260,45 +260,44 @@ pub fn merge(rows: Vec<(Vec<u8>, Vec<u8>)>, w: &Batch, lo: &[u8], hi: Option<&[u
     if j1 < j0 {
         j1 = j0;
     }
-    let ghost r = pairs_view(rows@);
+    let ghost r = filled(rows@, m);
     let ghost e = w.ents@;
+    let ghost t = over(m, set_of(e));
     let ghost (l, h) = (lo@, opt_view(hi));
     let mut rows = rows;
     let mut j = j1;
-    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut out: Vec<(Vec<u8>, V)> = Vec::new();
+    let ghost mut o: Seq<(Bytes, Bytes)> = Seq::empty();
     proof {
         lemma_merge_start(r, m, e, l, h, j0 as int, j1 as int);
-        assert(pairs_view(out@) =~= Seq::empty());
     }
     while rows.len() > 0 || j > j0
         invariant
+            w.ents.wf(),
             w.ents@ == e,
             rows@.len() <= r.len(),
-            forall|x: int| 0 <= x < rows@.len() ==> row(#[trigger] rows@[x]) == r[x],
-            merging(r, m, e, l, h, j0 as int, j1 as int, rows@.len() as int, j as int, pairs_view(out@)),
+            forall|x: int| 0 <= x < rows@.len() ==> (#[trigger] rows@[x]).0@ == r[x].0 && rows@[x].1.shows(r[x].1),
+            merging(r, m, e, l, h, j0 as int, j1 as int, rows@.len() as int, j as int, o),
+            out@.len() == o.len(),
+            forall|x: int| 0 <= x < o.len() ==> (#[trigger] out@[x]).0@ == o[x].0 && out@[x].1.shows(o[x].1),
         decreases rows@.len() + j,
     {
         let n = rows.len();
-        let ghost o = pairs_view(out@);
+        let ghost o0 = o;
         let side = if n == 0 {
             Ord3::Less
         } else if j == j0 {
             Ord3::More
         } else {
-            cmp(&rows[n - 1].0, &w.ents[j - 1].0)
+            cmp(&rows[n - 1].0, &w.ents.at(j - 1).0)
         };
-        proof {
-            if n > 0 {
-                assert(row(rows@[n - 1]) == r[n - 1]);
-            }
-        }
         match side {
             Ord3::More => {
                 if let Some(x) = rows.pop() {
                     out.push(x);
                     proof {
-                        assert(pairs_view(out@) =~= o.push(r[n - 1]));
-                        lemma_merge_step(r, m, e, l, h, j0 as int, j1 as int, n as int, j as int, o, true, false, pairs_view(out@));
+                        o = o0.push(r[n - 1]);
+                        lemma_merge_step(r, m, e, l, h, j0 as int, j1 as int, n as int, j as int, o0, true, false, o);
                     }
                 }
             },
@@ -307,27 +306,85 @@ pub fn merge(rows: Vec<(Vec<u8>, Vec<u8>)>, w: &Batch, lo: &[u8], hi: Option<&[u
                 if tie {
                     let _ = rows.pop();
                 }
-                if let Some(v) = &w.ents[j - 1].1 {
-                    out.push((copy(&w.ents[j - 1].0), copy(v)));
+                if let Some(v) = &w.ents.at(j - 1).1 {
+                    out.push((copy(&w.ents.at(j - 1).0), V::of(copy(v))));
                     proof {
-                        assert(pairs_view(out@) =~= o.push((e[j - 1].0@, v@)));
+                        o = o0.push((e[j - 1].0@, v@));
                     }
                 }
                 proof {
-                    lemma_merge_step(r, m, e, l, h, j0 as int, j1 as int, n as int, j as int, o, tie, true, pairs_view(out@));
+                    lemma_merge_step(r, m, e, l, h, j0 as int, j1 as int, n as int, j as int, o0, tie, true, o);
                 }
                 j -= 1;
             },
         }
     }
-    let ghost o = pairs_view(out@);
+    let ghost up = out@;
     let out = reversed(out);
     proof {
-        let p = pairs_view(out@);
-        assert forall|i: int| 0 <= i < p.len() implies #[trigger] p[i] == o[o.len() - 1 - i] by {}
+        let p = filled(out@, t);
+        assert forall|i: int| 0 <= i < p.len() implies #[trigger] p[i] == o[o.len() - 1 - i] && out@[i].1.shows(t[out@[i].0@]) by {
+            assert(out@[i] == up[o.len() - 1 - i]);
+            assert(t.contains_pair(o[o.len() - 1 - i].0, o[o.len() - 1 - i].1));
+        }
         lemma_merge_end(r, m, e, l, h, j0 as int, j1 as int, o, p);
     }
     out
+}
+
+/// `merge` where all values are there.
+pub fn merge_scan(rows: Vec<(Vec<u8>, Vec<u8>)>, w: &Batch, lo: &[u8], hi: Option<&[u8]>, Ghost(m): Ghost<KvMap>) -> (out:
+    Vec<(Vec<u8>, Vec<u8>)>)
+    requires
+        w.inv(),
+        is_scan(pairs_view(rows@), m, lo@, opt_view(hi)),
+    ensures
+        is_scan(pairs_view(out@), over(m, w@), lo@, opt_view(hi)),
+{
+    proof {
+        lemma_rows_scan(rows@, m, lo@, opt_view(hi));
+    }
+    let out = merge(rows, w, lo, hi, Ghost(m));
+    proof {
+        lemma_rows_scan(out@, over(m, w@), lo@, opt_view(hi));
+    }
+    out
+}
+
+/// Keeps `most` rows; the key where the others began.
+pub fn cut<V: Shown>(rows: &mut Vec<(Vec<u8>, V)>, next: Option<Vec<u8>>, most: usize, from: &[u8], to: Option<&[u8]>, Ghost(m): Ghost<
+    KvMap,
+>) -> (r: Option<Vec<u8>>)
+    requires
+        most > 0,
+        is_rows(old(rows)@, m, from@, ends(next, opt_view(to))),
+        goes_on(next, from@, opt_view(to)),
+        next is Some ==> old(rows)@.len() > 0,
+    ensures
+        is_rows(final(rows)@, m, from@, ends(r, opt_view(to))),
+        goes_on(r, from@, opt_view(to)),
+        r is Some ==> final(rows)@.len() > 0,
+        final(rows)@.len() <= most,
+        final(rows)@.len() == if old(rows)@.len() > most { most as nat } else { old(rows)@.len() },
+        old(rows)@.len() <= most ==> r == next,
+        old(rows)@.len() > most ==> val_view(r) == Some(old(rows)@[most as int].0@),
+{
+    if rows.len() <= most {
+        return next;
+    }
+    let n = copy(&rows[most].0);
+    proof {
+        broadcast use group_key;
+
+        lemma_rows_cut(rows@, m, from@, ends(next, opt_view(to)), most as int);
+        assert(goes_on(Some(n), from@, opt_view(to))) by {
+            if let (Some(x), Some(t)) = (val_view(next), opt_view(to)) {
+                lemma_lex_trans(n@, x, t);
+            }
+        }
+    }
+    rows.truncate(most);
+    Some(n)
 }
 
 proof fn lemma_merge_start(r: Seq<(Bytes, Bytes)>, m: KvMap, e: Seq<WriteV>, lo: Bytes, hi: Option<Bytes>, j0: int, j1: int)

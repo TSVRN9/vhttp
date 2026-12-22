@@ -1,6 +1,6 @@
 //! Runs the engine. The proofs are the guarantee; these check that the specification describes the thing one wants.
 use db_txn::{db::TxnDb, mem::MemKv, mvcc::Mvcc};
-use dbspec::seams::{Chunk, DbError, Kv, WriteV};
+use dbspec::seams::{Appended, DbError, Kv, Outline, WriteV};
 use std::collections::BTreeMap;
 
 type Rows = Vec<(Vec<u8>, Vec<u8>)>;
@@ -86,18 +86,18 @@ impl Kv for Failing {
     fn scan(&self, lo: &[u8], hi: Option<&[u8]>) -> Result<Rows, DbError> {
         self.0.scan(lo, hi)
     }
-    fn seek(&self, from: &[u8]) -> Result<Option<(Vec<u8>, Vec<u8>)>, DbError> {
-        self.0.seek(from)
+    fn chunk(&self, from: &[u8], to: Option<&[u8]>, most: usize) -> Result<Outline, DbError> {
+        self.0.chunk(from, to, most)
     }
-    fn chunk(&self, from: &[u8]) -> Result<Chunk, DbError> {
-        self.0.chunk(from)
-    }
-    fn apply(&mut self, ws: &Vec<WriteV>) -> Result<(), DbError> {
+    fn append(&mut self, ws: &Vec<WriteV>) -> Result<Appended, DbError> {
         if self.1 == 0 {
             return Err((self.2)());
         }
         self.1 -= 1;
-        self.0.apply(ws)
+        self.0.append(ws)
+    }
+    fn sync(&mut self) -> Result<(), DbError> {
+        self.0.sync()
     }
 }
 
@@ -235,6 +235,33 @@ fn random_schedules_are_serial_in_commit_order() {
 
 /// The read set is as large as what was read, however often and in whatever order.
 #[test]
+fn a_list_of_runs_is_a_list() {
+    let (mut a, mut b) = (db_txn::runs::Runs::new(), Vec::new());
+    let mut x = 1u32;
+    let mut rand = |n: usize| {
+        x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        (x >> 8) as usize % n
+    };
+    for v in 0..20000 {
+        // grows, then shrinks to nothing
+        if b.is_empty() || rand(10) < if v < 10000 { 8 } else { 2 } {
+            let i = rand(b.len() + 1);
+            a.insert(i, v);
+            b.insert(i, v);
+        } else {
+            let i = rand(b.len());
+            a.remove(i);
+            b.remove(i);
+        }
+        assert_eq!(a.len(), b.len());
+        if v % 1000 == 0 {
+            assert!((0..b.len()).all(|i| *a.at(i) == b[i]));
+        }
+    }
+    assert_eq!(a.into_vec(), b);
+}
+
+#[test]
 fn a_read_set_holds_ranges_once() {
     use db_txn::range::{KeyRange, ReadSet};
     let mut s = ReadSet::new();
@@ -250,7 +277,7 @@ fn a_read_set_holds_ranges_once() {
         }
         let runs = (0..256).filter(|&k| seen[k] && (k == 0 || !seen[k - 1])).count();
         assert_eq!(s.spans.len(), runs);
-        for sp in &s.spans {
+        for sp in (0..runs).map(|i| s.spans.at(i)) {
             assert!((sp.lo[0]..sp.hi.as_ref().unwrap()[0]).all(|k| seen[k as usize]));
         }
         if x % 97 == 0 {

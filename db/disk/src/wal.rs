@@ -55,11 +55,6 @@ pub open spec fn recovers(img: Image, rs: Records) -> bool {
     exists|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && stores(ps, rs)
 }
 
-/// The same, from a log that leaves `room` blocks of `img` free.
-pub open spec fn recovers_with(img: Image, rs: Records, room: int) -> bool {
-    exists|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && stores(ps, rs) && room == img.len() - 1 - ps.len()
-}
-
 /// Recovery of `img` succeeds.
 pub open spec fn wal_good(img: Image) -> bool {
     &&& good(img)
@@ -83,14 +78,39 @@ pub open spec fn wal_yields(img: Image, a: Records, b: Records) -> bool {
     &&& forall|r: Records| #[trigger] recovers(img, r) ==> r == a || r == b
 }
 
-/// What a crash during recovery of `m` leaves: what the first crash could have left, or an image recovery succeeds on
-/// with nothing the contents of `m` would not yield.
+/// Whatever a crash at `m` leaves, recovery succeeds.
+pub open spec fn wal_sure(m: Media) -> bool {
+    forall|img: Image| #[trigger] m.crash_image(img) ==> wal_good(img)
+}
+
+/// After a crash at `m` recovery may yield `rs`.
+pub open spec fn wal_could(m: Media, rs: Records) -> bool {
+    exists|base: Image| #[trigger] m.crash_image(base) && recovers(base, rs)
+}
+
+/// What a crash during recovery of `m` leaves: recovery succeeds on it, with nothing it could not yield before.
 pub open spec fn wal_reopens(m: Media) -> spec_fn(Image) -> bool {
-    |img: Image|
-        m.crash_image(img) || (wal_good(img) && forall|r: Records| #[trigger] recovers(img, r) ==> recovers(m.cur, r))
+    |img: Image| wal_good(img) && forall|r: Records| #[trigger] recovers(img, r) ==> wal_could(m, r)
 }
 
 // --- format lemmas ---
+
+proof fn lemma_flat_len(ps: Seq<Seq<u8>>)
+    requires
+        forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).len() <= DATA,
+    ensures
+        flat(ps).len() <= DATA * ps.len(),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        let t = ps.drop_last();
+        assert forall|i: int| 0 <= i < t.len() implies (#[trigger] t[i]).len() <= DATA by {
+            assert(t[i] == ps[i]);
+        }
+        lemma_flat_len(t);
+        assert(ps[ps.len() - 1].len() <= DATA);
+    }
+}
 
 proof fn lemma_flat_add(a: Seq<Seq<u8>>, b: Seq<Seq<u8>>)
     ensures
@@ -104,32 +124,6 @@ proof fn lemma_flat_add(a: Seq<Seq<u8>>, b: Seq<Seq<u8>>)
         assert((a + b).drop_last() =~= a + b.drop_last());
         lemma_flat_add(a, b.drop_last());
         assert(flat(a) + flat(b) =~= flat(a) + flat(b.drop_last()) + b.last());
-    }
-}
-
-/// What one record takes.
-pub proof fn lemma_encode_one(r: Seq<u8>)
-    ensures
-        encode(seq![r]).len() == 4 + r.len(),
-{
-    assert(seq![r].drop_last() =~= Seq::empty());
-    reveal_with_fuel(encode, 2);
-}
-
-proof fn lemma_flat_len(ps: Seq<Seq<u8>>)
-    requires
-        forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).len() <= DATA,
-    ensures
-        flat(ps).len() <= ps.len() * DATA,
-    decreases ps.len(),
-{
-    if ps.len() > 0 {
-        let p = ps.drop_last();
-        assert forall|i: int| 0 <= i < p.len() implies (#[trigger] p[i]).len() <= DATA by {
-            assert(p[i] == ps[i]);
-        }
-        lemma_flat_len(p);
-        assert(ps[ps.len() - 1].len() <= DATA);
     }
 }
 
@@ -259,19 +253,21 @@ proof fn lemma_yields(img: Image, pa: Seq<Seq<u8>>, pb: Seq<Seq<u8>>, a: Records
 
 proof fn lemma_reopens(m: Media, img: Image)
     requires
-        wal_good(m.cur),
+        wal_sure(m),
         reopens(m)(img),
     ensures
         wal_reopens(m)(img),
 {
-    if !m.crash_image(img) {
-        assert forall|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) implies exists|rs: Records| stores(ps, rs) by {
-            assert(holds(m.cur, ps));
-        }
-        assert forall|r: Records| #[trigger] recovers(img, r) implies recovers(m.cur, r) by {
-            let ps = choose|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && stores(ps, r);
-            assert(holds(m.cur, ps));
-        }
+    assert forall|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) implies exists|rs: Records| stores(ps, rs) by {
+        assert(could(m, ps));
+        let base = choose|base: Image| #[trigger] m.crash_image(base) && holds(base, ps);
+        assert(wal_good(base));
+    }
+    assert forall|r: Records| #[trigger] recovers(img, r) implies wal_could(m, r) by {
+        let ps = choose|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && stores(ps, r);
+        assert(could(m, ps));
+        let base = choose|base: Image| #[trigger] m.crash_image(base) && holds(base, ps);
+        assert(recovers(base, r));
     }
 }
 
@@ -502,24 +498,34 @@ impl Wal {
         self.log.lemma_calm(a, b);
     }
 
-    /// The synced records fill no more than the blocks used.
-    pub proof fn lemma_used(&self, d: DiskState)
-        requires
-            self.inv(d),
-            !d.dead,
-        ensures
-            0 <= self.room() < self.part().n,
-            encode(self@.synced).len() <= (self.part().n - 1 - self.room()) * DATA,
-    {
-        self.log.lemma_short(d);
-        lemma_flat_len(self.log@);
-    }
-
     /// A record of `n` bytes can be appended.
     pub open spec fn fits(&self, n: nat) -> bool {
         &&& n <= u32::MAX
         &&& encode(self@.buffered).len() + 4 + n + DATA <= usize::MAX
         &&& chunks_len(encode(self@.buffered).len() + 4 + n) <= self.room()
+    }
+
+    /// All records, synced and buffered, fit in the blocks of the log.
+    pub proof fn lemma_size(&self, d: DiskState)
+        requires
+            self.inv(d),
+            !d.dead,
+        ensures
+            encode(self@.synced + self@.buffered).len() == encode(self@.synced).len() + encode(self@.buffered).len(),
+            encode(self@.synced + self@.buffered).len() <= DATA * (self.part().n - 1),
+    {
+        self.log.lemma_sizes(d);
+        lemma_flat_len(self.log@);
+        lemma_encode_add(self.synced@, self.buffered@);
+        let (n, a, r) = (self.buf@.len() as int, self.log@.len() as int, self.room());
+        assert(r == self.part().n - 1 - a);
+        if n > 0 {
+            assert(n <= 4076 * r) by (nonlinear_arith)
+                requires
+                    (n + 4075) / 4076 <= r,
+            ;
+        }
+        assert(4076 * a + 4076 * r == 4076 * (a + r)) by (nonlinear_arith);
     }
 
     /// Between operations a crash loses the buffered records and nothing else.
@@ -571,7 +577,7 @@ impl Wal {
             part.ready(old(dev)@),
         ensures
             part.steps(old(dev)@, final(dev)@, any()),
-            wal_good(part.on(old(dev)@).cur) ==> part.steps(old(dev)@, final(dev)@, wal_reopens(part.on(old(dev)@))),
+            wal_sure(part.on(old(dev)@)) ==> part.steps(old(dev)@, final(dev)@, wal_reopens(part.on(old(dev)@))),
             r matches Ok((w, recs)) ==> {
                 &&& w.inv(final(dev)@)
                 &&& !final(dev)@.dead
@@ -579,20 +585,28 @@ impl Wal {
                 &&& w@.synced == recs@.map_values(|x: Vec<u8>| x@)
                 &&& w@.buffered.len() == 0
                 &&& 0 <= w.room() < part.n
-                &&& wal_good(part.on(old(dev)@).cur) ==> recovers_with(part.on(old(dev)@).cur, w@.synced, w.room())
-                &&& wal_good(part.on(old(dev)@).cur) || !old(dev)@.faulty ==> recovers(part.on(old(dev)@).cur, w@.synced)
+                &&& wal_sure(part.on(old(dev)@)) || !old(dev)@.faulty ==> wal_could(part.on(old(dev)@), w@.synced)
             },
             r matches Err(e) ==> {
                 &&& !(e is Full)
                 &&& e is Io ==> old(dev)@.faulty
-                &&& e is Corrupt ==> old(dev)@.faulty || !wal_good(part.on(old(dev)@).cur)
+                &&& e is Corrupt ==> old(dev)@.faulty || !wal_sure(part.on(old(dev)@))
             },
     {
         let ghost d0 = dev@;
         let ghost m0 = part.on(d0);
+        proof {
+            if wal_sure(m0) {
+                assert(sure(m0)) by {
+                    assert forall|img: Image| #[trigger] m0.crash_image(img) implies good(img) by {
+                        assert(wal_good(img));
+                    }
+                }
+            }
+        }
         let r = Log::open(part, dev);
         proof {
-            if wal_good(m0.cur) {
+            if wal_sure(m0) {
                 assert forall|img: Image| #[trigger] reopens(m0)(img) implies wal_reopens(m0)(img) by {
                     lemma_reopens(m0, img);
                 }
@@ -609,15 +623,18 @@ impl Wal {
                             assert(stores(log@, rs));
                             log.lemma_quiet(dev@);
                             part.lemma_wf(d0);
-                            if wal_good(m0.cur) || !d0.faulty {
-                                assert(holds(m0.cur, log@));
+                            if wal_sure(m0) || !d0.faulty {
+                                let base = choose|base: Image| #[trigger] m0.crash_image(base) && holds(base, log@);
+                                assert(recovers(base, rs));
                             }
                         }
                         Ok((Wal { log, buf: Vec::new(), synced: Ghost(rs), buffered: Ghost(Seq::empty()) }, recs))
                     },
                     None => {
                         proof {
-                            if wal_good(m0.cur) {
+                            if wal_sure(m0) {
+                                let base = choose|base: Image| #[trigger] m0.crash_image(base) && holds(base, log@);
+                                assert(wal_good(base));
                                 let rs = choose|rs: Records| stores(log@, rs);
                                 assert(stores_bytes(d@, rs));
                             }
@@ -629,6 +646,21 @@ impl Wal {
             Err(LogError::Io) => Err(WalError::Io),
             Err(LogError::Corrupt) => Err(WalError::Corrupt),
         }
+    }
+
+    /// Whether every record is durable.
+    pub fn idle(&self) -> (r: bool)
+        requires
+            exists|d: DiskState| #[trigger] self.inv(d),
+        ensures
+            r == (self@.buffered.len() == 0),
+    {
+        proof {
+            if self.buffered@.len() > 0 {
+                lemma_encode_front(self.buffered@);
+            }
+        }
+        self.buf.len() == 0
     }
 
     /// Adds a record to the next batch. Nothing reaches the device.

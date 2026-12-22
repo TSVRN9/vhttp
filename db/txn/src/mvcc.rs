@@ -1,12 +1,14 @@
-//! `VersionedStore` on `dbspec::seams::Kv`. The `Kv` holds the newest version and its atomic batch is the commit log, so
-//! every version is durable as soon as it exists. The older versions that open snapshots still read are kept in memory
-//! as undo records, one per commit: what each key it wrote held before (as InnoDB does; a crash needs none of them).
+//! `VersionedStore` on `dbspec::seams::Kv`. The `Kv` holds the newest version and its atomic batch is the commit log, and a version
+//! is durable when the `Kv` has synced its batch (`dur`). The older versions that open snapshots still read are kept in memory
+//! as undo records: what each key that was written since such a version held then (as InnoDB does; a crash needs none of them).
+//! There is one record from a version that is read to the next one that is; the versions between them are gone (`merge`). So
+//! an old snapshot costs a read one search for each version still open, however many commits there were.
 use crate::batch::*;
 use crate::key::*;
 use crate::merge::*;
 use crate::model::*;
 use crate::range::*;
-use crate::seek::*;
+use crate::runs::*;
 use crate::store::*;
 use dbspec::bytes::*;
 use dbspec::seams::*;
@@ -18,9 +20,15 @@ verus! {
 pub struct Mvcc<K: Kv> {
     kv: K,
     base: u64,
-    /// `undo[i]` leads from version `base + i + 1` back to `base + i`.
+    /// The versions before the newest that can still be read, oldest first.
+    marks: Vec<u64>,
+    /// `undo[i]` leads back to version `marks[i]` from the one after it, `marks[i + 1]` or `top`.
     undo: Vec<Batch>,
+    /// The newest version.
+    top: u64,
     dead: bool,
+    /// The newest durable version, at most: exactly, while the store is in use.
+    dur: u64,
     v: Ghost<StoreView>,
 }
 
@@ -87,163 +95,61 @@ proof fn lemma_undo(s: KvMap, e: Seq<WriteV>, u: Seq<WriteV>)
     lemma_map_ext(t, s);
 }
 
-/// The keys of the undo records from `i` on.
-spec fn undo_keys(u: Seq<Batch>, i: int) -> Set<Bytes>
-    decreases u.len() - i,
+/// Some version from `a` up to `b` changed `k`.
+spec fn written(v: StoreView, a: int, b: int, k: Bytes) -> bool {
+    exists|j: int| a <= j < b && #[trigger] v.writes[j - v.base].dom().contains(k)
+}
+
+proof fn lemma_written(v: StoreView, w: StoreView, a: int, b: int, k: Bytes)
+    requires
+        v.base <= a,
+        w.base <= a,
+        forall|j: int| a <= j < b ==> #[trigger] v.writes[j - v.base] == w.writes[j - w.base],
+    ensures
+        written(v, a, b, k) == written(w, a, b, k),
 {
-    if i < 0 || i >= u.len() {
-        Set::empty()
-    } else {
-        u[i]@.dom().union(undo_keys(u, i + 1))
+    if written(v, a, b, k) {
+        let j = choose|j: int| a <= j < b && #[trigger] v.writes[j - v.base].dom().contains(k);
+        assert(w.writes[j - w.base].dom().contains(k));
+    }
+    if written(w, a, b, k) {
+        let j = choose|j: int| a <= j < b && #[trigger] w.writes[j - w.base].dom().contains(k);
+        assert(v.writes[j - v.base] == w.writes[j - w.base]);
     }
 }
 
-proof fn lemma_undo_keys(u: Seq<Batch>, i: int, k: Bytes)
+/// Back from `s` by `b` and then by `a` is back by both as one.
+proof fn lemma_fold(s: KvMap, a: Writes, b: Writes, u: Writes)
     requires
-        0 <= i,
+        is_fold(u, a, b),
     ensures
-        undo_keys(u, i).contains(k) <==> exists|j: int| i <= j < u.len() && (#[trigger] u[j])@.dom().contains(k),
-    decreases u.len() - i,
+        over(s, u) == over(over(s, b), a),
 {
-    if i < u.len() {
-        lemma_undo_keys(u, i + 1, k);
-        if exists|j: int| i <= j < u.len() && (#[trigger] u[j])@.dom().contains(k) {
-            let j = choose|j: int| i <= j < u.len() && (#[trigger] u[j])@.dom().contains(k);
-            assert(j == i || i + 1 <= j);
-        }
+    let (x, y) = (over(s, u), over(over(s, b), a));
+    assert forall|k: Bytes| #[trigger] lookup(x, k) == lookup(y, k) by {
+        lemma_over(s, u, k);
+        lemma_over(s, b, k);
+        lemma_over(over(s, b), a, k);
+        assert(u.dom().contains(k) <==> a.dom().contains(k) || b.dom().contains(k));
     }
-}
-
-/// The keys of `d` at or after `cur`: what a seek still has to look at.
-spec fn ahead(d: Set<Bytes>, cur: Bytes) -> Set<Bytes> {
-    d.filter(|k: Bytes| lex_le(cur, k))
-}
-
-/// Passing `k` leaves fewer.
-proof fn lemma_ahead(d: Set<Bytes>, cur: Bytes, k: Bytes)
-    requires
-        d.contains(k),
-        lex_le(cur, k),
-    ensures
-        ahead(d, succ(k)).len() < ahead(d, cur).len(),
-{
-    broadcast use group_key;
-
-    let (a, b) = (ahead(d, cur), ahead(d, succ(k)));
-    lemma_succ(k, k);
-    assert forall|x: Bytes| b.contains(x) implies #[trigger] a.remove(k).contains(x) by {}
-    vstd::set_lib::lemma_len_subset(b, a.remove(k));
+    lemma_map_ext(x, y);
 }
 
 impl<K: Kv> Mvcc<K> {
-    /// A key no undo record from `i` on mentions reads the same at version `base + i` as now.
-    proof fn lemma_no_undo(&self, i: int, k: Bytes)
-        requires
-            self.ok(),
-            !self.v@.dead,
-            0 <= i <= self.undo@.len(),
-            !undo_keys(self.undo@, i).contains(k),
-        ensures
-            lookup(self.v@.at(self.v@.base + i), k) == lookup(self.kv.view(), k),
-        decreases self.undo@.len() - i,
-    {
-        if i < self.undo@.len() {
-            self.lemma_no_undo(i + 1, k);
-            assert(self.undoes(i));
-            lemma_over(self.v@.at(self.v@.base + i + 1), self.undo@[i]@, k);
+    /// The version with the number `i` of those that can be read.
+    spec fn mark(&self, i: int) -> int {
+        if i < self.marks@.len() {
+            self.marks@[i] as int
+        } else {
+            self.top as int
         }
-    }
-
-    /// The least key at or after `cur` of `a` and of the undo records from `i0` on.
-    fn candidate(&self, i0: usize, cur: &[u8], a: &Option<(Vec<u8>, Vec<u8>)>) -> (c: Option<Vec<u8>>)
-        requires
-            self.ok(),
-            i0 <= self.undo@.len(),
-            at_least(pair_view(*a), cur@),
-        ensures
-            c matches Some(k) ==> {
-                &&& lex_le(cur@, k@)
-                &&& at_least(pair_view(*a), k@)
-                &&& (a is Some && (a->0).0@ == k@) || undo_keys(self.undo@, i0 as int).contains(k@)
-                &&& forall|x: Bytes| #[trigger] undo_keys(self.undo@, i0 as int).contains(x) && lex_le(cur@, x) ==> lex_le(k@, x)
-            },
-            c is None ==> a is None && forall|x: Bytes| #[trigger]
-                undo_keys(self.undo@, i0 as int).contains(x) ==> !lex_le(cur@, x),
-    {
-        broadcast use group_key;
-
-        let n = self.undo.len();
-        let mut c: Option<Vec<u8>> = match a {
-            Some(e) => Some(copy(&e.0)),
-            None => None,
-        };
-        let mut i = i0;
-        while i < n
-            invariant
-                self.ok(),
-                n == self.undo@.len(),
-                i0 <= i <= n,
-                at_least(pair_view(*a), cur@),
-                c matches Some(k) ==> {
-                    &&& lex_le(cur@, k@)
-                    &&& at_least(pair_view(*a), k@)
-                    &&& (a is Some && (a->0).0@ == k@) || exists|j: int| i0 <= j < i && (#[trigger] self.undo@[j])@.dom().contains(k@)
-                    &&& forall|j: int, x: Bytes|
-                        i0 <= j < i && #[trigger] self.undo@[j]@.dom().contains(x) && lex_le(cur@, x) ==> lex_le(k@, x)
-                },
-                c is None ==> a is None && forall|j: int, x: Bytes|
-                    i0 <= j < i && #[trigger] self.undo@[j]@.dom().contains(x) ==> !lex_le(cur@, x),
-            decreases n - i,
-        {
-            broadcast use group_key;
-
-            assert(self.undoes(i as int));
-            let b = &self.undo[i];
-            let j = b.lower(cur);
-            let ghost e = b.ents@;
-            proof {
-                lemma_set_of(e);
-                assert forall|x: Bytes| #[trigger] b@.dom().contains(x) && lex_le(cur@, x) implies j < e.len() && lex_le(
-                    e[j as int].0@,
-                    x,
-                ) by {
-                    let y = choose|y: int| 0 <= y < e.len() && #[trigger] e[y].0@ == x;
-                    assert(y > j ==> lex_lt(e[j as int].0@, e[y].0@));
-                }
-            }
-            if j < b.ents.len() {
-                let better = match &c {
-                    Some(k) => matches!(cmp(&b.ents[j].0, k), Ord3::Less),
-                    None => true,
-                };
-                if better {
-                    c = Some(copy(&b.ents[j].0));
-                    assert(self.undo@[i as int]@.dom().contains(e[j as int].0@));
-                } else {
-                    proof {
-                        lemma_lex_total(e[j as int].0@, c->0@);
-                    }
-                }
-            }
-            i += 1;
-        }
-        proof {
-            assert forall|x: Bytes| #[trigger] undo_keys(self.undo@, i0 as int).contains(x) implies exists|j: int|
-                i0 <= j < n && (#[trigger] self.undo@[j])@.dom().contains(x) by {
-                lemma_undo_keys(self.undo@, i0 as int, x);
-            }
-            if c is Some {
-                lemma_undo_keys(self.undo@, i0 as int, c->0@);
-            }
-        }
-        c
     }
 
     spec fn undoes(&self, i: int) -> bool {
         let v = self.v@;
         &&& self.undo@[i].inv()
-        &&& self.undo@[i]@.dom() == v.writes[i].dom()
-        &&& over(v.at(v.base + i + 1), self.undo@[i]@) == v.at(v.base + i)
+        &&& over(v.at(self.mark(i + 1)), self.undo@[i]@) == v.at(self.mark(i))
+        &&& forall|k: Bytes| #[trigger] self.undo@[i]@.dom().contains(k) <==> written(v, self.mark(i), self.mark(i + 1), k)
     }
 
     spec fn ok(&self) -> bool {
@@ -252,11 +158,338 @@ impl<K: Kv> Mvcc<K> {
         &&& v.ok()
         &&& v.base == self.base
         &&& v.dead == self.dead
-        &&& v.durable == v.latest()
-        &&& self.undo@.len() == v.writes.len()
+        &&& v.durable == self.dur
+        &&& v.latest() == self.top
+        &&& self.marked()
         &&& settled(self.kv.hist(), v)
-        &&& !v.dead ==> !self.kv.dead() && v.at(v.latest() as int) == self.kv.view()
+        &&& !v.dead ==> !self.kv.dead() && v.at(v.latest() as int) == self.kv.view() && v.at(v.durable as int) == self.kv.synced()
         &&& forall|i: int| 0 <= i < self.undo@.len() ==> #[trigger] self.undoes(i)
+    }
+
+    spec fn marked(&self) -> bool {
+        &&& self.undo@.len() == self.marks@.len()
+        &&& self.mark(0) == self.base
+        &&& forall|i: int, j: int| 0 <= i < j <= self.marks@.len() ==> #[trigger] self.mark(i) < #[trigger] self.mark(j)
+    }
+
+    /// The newest version that can be read and is not above `ver`.
+    fn place(&self, ver: u64) -> (i: usize)
+        requires
+            self.marked(),
+            self.base <= ver,
+        ensures
+            i <= self.marks@.len(),
+            self.mark(i as int) <= ver,
+            i < self.marks@.len() ==> ver < self.mark(i + 1),
+            self.vers().contains(ver as nat) ==> self.mark(i as int) == ver,
+    {
+        let n = self.marks.len();
+        let i = if ver >= self.top {
+            n
+        } else {
+            let (mut lo, mut hi) = (0, n);
+            assert(self.mark(n as int) == self.top);
+            while hi - lo > 1
+                invariant
+                    self.marked(),
+                    n == self.marks@.len(),
+                    lo < hi <= n,
+                    self.mark(lo as int) <= ver < self.mark(hi as int),
+                decreases hi - lo,
+            {
+                let mid = lo + (hi - lo) / 2;
+                assert(self.mark(mid as int) == self.marks@[mid as int]);
+                if self.marks[mid] <= ver {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            lo
+        };
+        proof {
+            if self.vers().contains(ver as nat) {
+                let j = choose|j: int| 0 <= j < self.vers().len() && self.vers()[j] == ver;
+                assert(self.mark(j) == ver);
+                if j < i {
+                    assert(self.mark(j) < self.mark(i as int));
+                } else if j > i {
+                    assert(j == i + 1 || self.mark(i + 1) < self.mark(j));
+                }
+            }
+        }
+        i
+    }
+
+    proof fn lemma_kept(&self, ver: nat)
+        requires
+            self.ok(),
+            self.vers().contains(ver),
+        ensures
+            self.v@.holds(ver as int),
+    {
+        let j = choose|j: int| 0 <= j < self.vers().len() && self.vers()[j] == ver;
+        assert(self.mark(j) == ver);
+        assert(j > 0 ==> self.mark(0) < self.mark(j));
+        assert(j < self.marks@.len() ==> self.mark(j) < self.mark(self.marks@.len() as int));
+    }
+
+    /// The same versions.
+    proof fn lemma_marked_as(&self, b: &Self)
+        requires
+            self.marked(),
+            b.undo == self.undo,
+            b.marks == self.marks,
+            b.top == self.top,
+            b.base == self.base,
+        ensures
+            b.marked(),
+            b.vers() == self.vers(),
+    {
+        assert forall|i: int| #[trigger] b.mark(i) == self.mark(i) by {}
+        assert(b.vers() =~= self.vers());
+    }
+
+    /// Record `i` is as good for `b`, with the same versions and records.
+    proof fn lemma_undoes_as(&self, b: &Self, i: int)
+        requires
+            self.undoes(i),
+            0 <= i < self.undo@.len(),
+            b.undo == self.undo,
+            b.marks == self.marks,
+            b.top == self.top,
+            b.v@.base == self.v@.base,
+            b.v@.state == self.v@.state,
+            b.v@.writes == self.v@.writes,
+        ensures
+            b.undoes(i),
+    {
+        assert forall|k: Bytes| #[trigger] b.undo@[i]@.dom().contains(k) <==> written(b.v@, b.mark(i), b.mark(i + 1), k) by {
+            assert(self.undo@[i]@.dom().contains(k) <==> written(self.v@, self.mark(i), self.mark(i + 1), k));
+            assert(written(b.v@, b.mark(i), b.mark(i + 1), k) == written(self.v@, self.mark(i), self.mark(i + 1), k));
+        }
+    }
+
+    /// One more version, and the record that leads back from it.
+    proof fn lemma_grown(&self, a: &Self, w: Writes)
+        requires
+            a.ok(),
+            self.undo@.len() == a.undo@.len() + 1,
+            forall|i: int| 0 <= i < a.undo@.len() ==> self.undo@[i] == a.undo@[i],
+            self.marks@ == a.marks@.push(a.top),
+            self.top == a.top + 1,
+            self.base == a.base,
+            self.v@ == (StoreView { durable: self.v@.durable, ..a.v@.appended(w) }),
+            self.undo@.last().inv(),
+            self.undo@.last()@.dom() == w.dom(),
+            over(self.v@.at(self.top as int), self.undo@.last()@) == a.v@.at(a.top as int),
+        ensures
+            self.marked(),
+            forall|i: int| 0 <= i < self.undo@.len() ==> #[trigger] self.undoes(i),
+            forall|v: nat| #[trigger] self.vers().contains(v) <==> a.vers().contains(v) || v == a.v@.latest() + 1,
+    {
+        let (v, n) = (a.v@, self.v@);
+        let l = a.undo@.len() as int;
+        lemma_at_appended(v, w);
+        assert forall|x: int| #[trigger] n.at(x) == v.appended(w).at(x) by {}
+        assert forall|i: int| 0 <= i <= l implies #[trigger] self.mark(i) == a.mark(i) by {}
+        assert(self.mark(l + 1) == a.top + 1);
+        assert forall|i: int, j: int| 0 <= i < j <= self.marks@.len() implies #[trigger] self.mark(i) < #[trigger] self.mark(j) by {
+            assert(i < l ==> a.mark(i) < a.mark(l));
+            assert(j <= l ==> a.mark(i) < a.mark(j));
+        }
+        assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
+            let (p, q) = (self.mark(i), self.mark(i + 1));
+            assert(i > 0 ==> a.mark(0) < a.mark(i));
+            assert(v.holds(p));
+            assert(n.at(p) == v.at(p));
+            if i < l {
+                assert(a.undoes(i));
+                assert(a.mark(i) < a.mark(i + 1));
+                assert(i + 1 < l ==> a.mark(i + 1) < a.mark(l));
+                assert(v.holds(q));
+                assert(n.at(q) == v.at(q));
+                assert forall|k: Bytes| #[trigger] self.undo@[i]@.dom().contains(k) <==> written(n, p, q, k) by {
+                    assert(a.undo@[i]@.dom().contains(k) <==> written(v, p, q, k));
+                    lemma_written(v, n, p, q, k);
+                }
+            } else {
+                assert(n.writes[a.top - n.base] == w);
+                assert forall|k: Bytes| #[trigger] self.undo@[i]@.dom().contains(k) <==> written(n, p, q, k) by {
+                    if w.dom().contains(k) {
+                        assert(n.writes[p - n.base].dom().contains(k));
+                    }
+                }
+            }
+        }
+        assert forall|x: nat| #[trigger] self.vers().contains(x) <==> a.vers().contains(x) || x == v.latest() + 1 by {
+            if a.vers().contains(x) {
+                let j = choose|j: int| 0 <= j < a.vers().len() && a.vers()[j] == x;
+                assert(self.mark(j) == a.mark(j));
+                assert(self.vers()[j] == x);
+            }
+            assert(self.vers()[l + 1] == a.top + 1);
+            if self.vers().contains(x) {
+                let j = choose|j: int| 0 <= j < self.vers().len() && self.vers()[j] == x;
+                if j <= l {
+                    assert(self.mark(j) == a.mark(j));
+                    assert(a.vers()[j] == x);
+                }
+            }
+        }
+    }
+
+    /// Version `mark(i)` is gone, and records `i - 1` and `i` are one.
+    proof fn lemma_merged(&self, a: &Self, i: int, x: Writes, y: Writes)
+        requires
+            a.ok(),
+            0 < i < a.marks@.len(),
+            x == a.undo@[i - 1]@,
+            y == a.undo@[i]@,
+            self.marks@ == a.marks@.remove(i),
+            self.undo@.len() == a.undo@.len() - 1,
+            forall|j: int| 0 <= j < i - 1 ==> self.undo@[j] == a.undo@[j],
+            forall|j: int| i <= j < self.undo@.len() ==> self.undo@[j] == a.undo@[j + 1],
+            self.undo@[i - 1].inv(),
+            is_fold(self.undo@[i - 1]@, x, y),
+            over(a.v@.at(a.mark(i + 1)), self.undo@[i - 1]@) == over(over(a.v@.at(a.mark(i + 1)), y), x),
+            self.top == a.top,
+            self.base == a.base,
+            self.v == a.v,
+        ensures
+            self.marked(),
+            forall|j: int| 0 <= j < self.undo@.len() ==> #[trigger] self.undoes(j),
+            forall|v: nat| #[trigger] self.vers().contains(v) <==> a.vers().contains(v) && v != a.mark(i),
+    {
+        let v = a.v@;
+        let l = self.marks@.len() as int;
+        assert forall|j: int| 0 <= j <= l implies #[trigger] self.mark(j) == a.mark(if j < i { j } else { j + 1 }) by {}
+        assert forall|j: int, k: int| 0 <= j < k <= l implies #[trigger] self.mark(j) < #[trigger] self.mark(k) by {
+            assert(a.mark(if j < i { j } else { j + 1 }) < a.mark(if k < i { k } else { k + 1 }));
+        }
+        assert forall|j: int| 0 <= j < self.undo@.len() implies #[trigger] self.undoes(j) by {
+            if j == i - 1 {
+                assert(a.undoes(i - 1));
+                assert(a.undoes(i));
+                assert(a.mark(i - 1) < a.mark(i) && a.mark(i) < a.mark(i + 1));
+                let (p, q, z) = (a.mark(i - 1), a.mark(i), a.mark(i + 1));
+                let u = self.undo@[j]@;
+                assert forall|k: Bytes| #[trigger] u.dom().contains(k) <==> written(v, p, z, k) by {
+                    assert(x.dom().contains(k) <==> written(v, p, q, k));
+                    assert(y.dom().contains(k) <==> written(v, q, z, k));
+                    if written(v, p, z, k) {
+                        let w = choose|w: int| p <= w < z && #[trigger] v.writes[w - v.base].dom().contains(k);
+                        assert(w < q ==> written(v, p, q, k));
+                        assert(w >= q ==> written(v, q, z, k));
+                    }
+                }
+            } else {
+                let o = if j < i {
+                    j
+                } else {
+                    j + 1
+                };
+                assert(a.undoes(o));
+                assert(self.mark(j) == a.mark(o) && self.mark(j + 1) == a.mark(o + 1));
+                assert(self.undo@[j] == a.undo@[o]);
+                assert forall|k: Bytes| #[trigger] self.undo@[j]@.dom().contains(k) <==> written(v, self.mark(j), self.mark(j + 1), k) by {
+                    assert(a.undo@[o]@.dom().contains(k) <==> written(v, a.mark(o), a.mark(o + 1), k));
+                }
+            }
+        }
+        assert forall|x: nat| #[trigger] self.vers().contains(x) <==> a.vers().contains(x) && x != a.mark(i) by {
+            if self.vers().contains(x) {
+                let j = choose|j: int| 0 <= j < self.vers().len() && self.vers()[j] == x;
+                let o = if j < i {
+                    j
+                } else {
+                    j + 1
+                };
+                assert(self.mark(j) == a.mark(o));
+                assert(a.vers()[o] == x);
+                assert(o < i ==> a.mark(o) < a.mark(i));
+                assert(o > i ==> a.mark(i) < a.mark(o));
+            }
+            if a.vers().contains(x) && x != a.mark(i) {
+                let o = choose|o: int| 0 <= o < a.vers().len() && a.vers()[o] == x;
+                let j = if o < i {
+                    o
+                } else {
+                    o - 1
+                };
+                assert(self.mark(j) == a.mark(o));
+                assert(self.vers()[j] == x);
+            }
+        }
+    }
+
+    /// The first `n` versions are gone.
+    proof fn lemma_forgot(&self, a: &Self, n: int)
+        requires
+            a.ok(),
+            self.marked(),
+            0 <= n <= a.marks@.len(),
+            self.marks@ == a.marks@.skip(n),
+            self.undo@ == a.undo@.skip(n),
+            self.top == a.top,
+            self.base == a.mark(n),
+            self.v@ == a.v@.forgot(a.mark(n)),
+        ensures
+            forall|j: int| 0 <= j < self.undo@.len() ==> #[trigger] self.undoes(j),
+    {
+        let (v, f) = (a.v@, self.v@);
+        let m = a.mark(n);
+        assert(n > 0 ==> a.mark(0) < a.mark(n));
+        assert(n < a.marks@.len() ==> a.mark(n) < a.mark(a.marks@.len() as int));
+        lemma_at_forgot(v, m);
+        assert forall|j: int| 0 <= j <= self.marks@.len() implies #[trigger] self.mark(j) == a.mark(n + j) by {}
+        assert forall|j: int| 0 <= j < self.undo@.len() implies #[trigger] self.undoes(j) by {
+            assert(a.undoes(n + j));
+            let (p, q) = (a.mark(n + j), a.mark(n + j + 1));
+            assert(self.mark(j) == p && self.mark(j + 1) == q);
+            assert(p < q);
+            assert(j > 0 ==> a.mark(n) < p);
+            assert(n + j + 1 < a.marks@.len() ==> q < a.mark(a.marks@.len() as int));
+            assert(f.at(p) == v.at(p) && f.at(q) == v.at(q));
+            assert(self.undo@[j] == a.undo@[n + j]);
+            assert forall|k: Bytes| #[trigger] self.undo@[j]@.dom().contains(k) <==> written(f, p, q, k) by {
+                assert(a.undo@[n + j]@.dom().contains(k) <==> written(v, p, q, k));
+                lemma_written(v, f, p, q, k);
+            }
+        }
+    }
+
+    proof fn lemma_forgot_vers(&self, a: &Self, n: int)
+        requires
+            a.marked(),
+            0 <= n <= a.marks@.len(),
+            self.marks@ == a.marks@.skip(n),
+            self.undo@ == a.undo@.skip(n),
+            self.top == a.top,
+            self.base == a.mark(n),
+        ensures
+            self.marked(),
+            forall|v: nat| #[trigger] self.vers().contains(v) <==> a.vers().contains(v) && a.mark(n) <= v,
+    {
+        let m = a.mark(n);
+        assert forall|j: int| 0 <= j <= self.marks@.len() implies #[trigger] self.mark(j) == a.mark(n + j) by {}
+        assert forall|j: int, k: int| 0 <= j < k <= self.marks@.len() implies #[trigger] self.mark(j) < #[trigger] self.mark(k) by {
+            assert(a.mark(n + j) < a.mark(n + k));
+        }
+        assert forall|x: nat| #[trigger] self.vers().contains(x) <==> a.vers().contains(x) && m <= x by {
+            if self.vers().contains(x) {
+                let j = choose|j: int| 0 <= j < self.vers().len() && self.vers()[j] == x;
+                assert(self.mark(j) == a.mark(n + j));
+                assert(a.vers()[n + j] == x);
+                assert(j > 0 ==> a.mark(n) < a.mark(n + j));
+            }
+            if a.vers().contains(x) && m <= x {
+                let o = choose|o: int| 0 <= o < a.vers().len() && a.vers()[o] == x;
+                assert(o < n ==> a.mark(o) < a.mark(n));
+                assert(self.mark(o - n) == a.mark(o));
+                assert(self.vers()[o - n] == x);
+            }
+        }
     }
 
     /// The layer below, for whoever must tie `hist` to the devices.
@@ -271,8 +504,11 @@ impl<K: Kv> Mvcc<K> {
         ensures
             self.kv().wf(),
             self.kv().hist() == self.hist(),
-            !self.view().dead ==> !self.kv().dead() && self.kv().view() == self.view().at(self.view().latest() as int),
-            self.view().durable == self.view().latest(),
+            !self.view().dead ==> {
+                &&& !self.kv().dead()
+                &&& self.kv().view() == self.view().at(self.view().latest() as int)
+                &&& self.kv().synced() == self.view().at(self.view().durable as int)
+            },
     {
     }
 
@@ -281,6 +517,7 @@ impl<K: Kv> Mvcc<K> {
         requires
             kv.wf(),
             !kv.dead(),
+            kv.synced() == kv.view(),
         ensures
             r.inv(),
             !r.view().dead,
@@ -304,64 +541,119 @@ impl<K: Kv> Mvcc<K> {
             assert(v.at(0) == kv.view());
             lemma_settled(kv.hist(), v);
         }
-        Mvcc { kv, base: 0, undo: Vec::new(), dead: false, v: Ghost(v) }
-    }
-
-    /// What the keys of `w` hold now.
-    fn before(&self, w: &Batch) -> (r: Result<Batch, DbError>)
-        requires
-            self.ok(),
-            !self.dead,
-            w.inv(),
-        ensures
-            r is Err ==> self.kv.faulty(),
-            r matches Ok(u) ==> u.ents@.len() == w.ents@.len() && forall|i: int|
-                0 <= i < w.ents@.len() ==> (#[trigger] u.ents@[i]).0@ == w.ents@[i].0@ && val_view(u.ents@[i].1) == lookup(
-                    self.kv.view(),
-                    w.ents@[i].0@,
-                ),
-    {
-        let n = w.ents.len();
-        let mut ents: Vec<WriteV> = Vec::with_capacity(n);
-        let mut j = 0;
-        while j < n
-            invariant
-                self.ok(),
-                !self.dead,
-                n == w.ents@.len(),
-                j <= n,
-                ents@.len() == j,
-                forall|i: int|
-                    0 <= i < j ==> (#[trigger] ents@[i]).0@ == w.ents@[i].0@ && val_view(ents@[i].1) == lookup(
-                        self.kv.view(),
-                        w.ents@[i].0@,
-                    ),
-            decreases n - j,
-        {
-            match self.kv.get(&w.ents[j].0) {
-                Ok(o) => ents.push((copy(&w.ents[j].0), o)),
-                Err(e) => return Err(e),
-            }
-            j += 1;
-        }
-        Ok(Batch { ents })
+        Mvcc { kv, base: 0, marks: Vec::new(), undo: Vec::new(), top: 0, dead: false, dur: 0, v: Ghost(v) }
     }
 }
 
-/// A `Kv` between calls recovers its newest version.
+/// The keys of `ws`, each with what it held before.
+fn undo_of(ws: Vec<WriteV>, olds: Vec<Option<Vec<u8>>>) -> (u: Batch)
+    requires
+        olds@.len() == ws@.len(),
+    ensures
+        u.ents.wf(),
+        u.ents@.len() == ws@.len(),
+        forall|i: int| 0 <= i < ws@.len() ==> (#[trigger] u.ents@[i]).0 == ws@[i].0 && u.ents@[i].1 == olds@[i],
+{
+    let ghost (w0, o0) = (ws@, olds@);
+    let n = ws.len();
+    let mut ws = reversed(ws);
+    let mut olds = reversed(olds);
+    let mut ents: Runs<WriteV> = Runs::new();
+    let mut j: usize = 0;
+    while ws.len() > 0
+        invariant
+            ents.wf(),
+            ents@.len() == j,
+            j + ws@.len() == w0.len(),
+            olds@.len() == ws@.len(),
+            o0.len() == w0.len(),
+            w0.len() == n,
+            forall|i: int| 0 <= i < ws@.len() ==> #[trigger] ws@[i] == w0[w0.len() - 1 - i],
+            forall|i: int| 0 <= i < olds@.len() ==> #[trigger] olds@[i] == o0[w0.len() - 1 - i],
+            forall|i: int| 0 <= i < j ==> (#[trigger] ents@[i]).0 == w0[i].0 && ents@[i].1 == o0[i],
+        decreases ws@.len(),
+    {
+        if let (Some(w), Some(o)) = (ws.pop(), olds.pop()) {
+            ents.insert(j, (w.0, o));
+            j += 1;
+        }
+    }
+    Batch { ents }
+}
+
+/// The keys of a sorted batch differ, so what a write replaced is what was there before the batch.
+proof fn lemma_olds(s: KvMap, e: Seq<WriteV>, olds: Seq<Option<Vec<u8>>>, u: Seq<WriteV>)
+    requires
+        sorted(e),
+        replaced(olds, s, writes_view(e)),
+        u.len() == e.len(),
+        forall|i: int| 0 <= i < e.len() ==> (#[trigger] u[i]).0 == e[i].0 && u[i].1 == olds[i],
+    ensures
+        forall|i: int| 0 <= i < e.len() ==> (#[trigger] u[i]).0@ == e[i].0@ && val_view(u[i].1) == lookup(s, e[i].0@),
+{
+    let ws = writes_view(e);
+    assert forall|i: int| 0 <= i < e.len() implies (#[trigger] u[i]).0@ == e[i].0@ && val_view(u[i].1) == lookup(s, e[i].0@) by {
+        assert(was(olds[i]) == lookup(apply(s, ws.take(i)), ws[i].0));
+        assert forall|j: int| 0 <= j < i implies (#[trigger] ws.take(i)[j]).0 != e[i].0@ by {
+            assert(lex_lt(e[j].0@, e[i].0@));
+            lemma_lex_irrefl(e[i].0@);
+        }
+        lemma_apart(s, ws.take(i), e[i].0@);
+    }
+}
+
+/// Writes of other keys leave `k` alone.
+proof fn lemma_apart(s: KvMap, ws: Seq<Write>, k: Bytes)
+    requires
+        forall|j: int| 0 <= j < ws.len() ==> (#[trigger] ws[j]).0 != k,
+    ensures
+        lookup(apply(s, ws), k) == lookup(s, k),
+    decreases ws.len(),
+{
+    if ws.len() > 0 {
+        let t = ws.drop_last();
+        assert forall|j: int| 0 <= j < t.len() implies (#[trigger] t[j]).0 != k by {
+            assert(t[j] == ws[j]);
+        }
+        lemma_apart(s, t, k);
+        assert(ws[ws.len() - 1].0 != k);
+    }
+}
+
+/// A `Kv` between calls recovers its newest durable version.
 proof fn lemma_settled(h: History<KvMap>, v: StoreView)
     requires
-        durable(h, v.at(v.latest() as int)),
-        v.durable == v.latest(),
+        durable(h, v.at(v.durable as int)),
+        v.durable <= v.latest(),
     ensures
         settled(h, v),
 {
     assert forall|r: Option<KvMap>| #[trigger] h.last().contains(r) implies r is Some && v.may_leave(r->0) by {
-        assert(iset![Some(v.at(v.latest() as int))].contains(r));
+        assert(iset![Some(v.at(v.durable as int))].contains(r));
     }
 }
 
-/// An atomic batch is covered by the versions before and after it.
+/// Forgetting versions that are durable takes nothing from what a crash can leave.
+proof fn lemma_settled_forgot(h: History<KvMap>, v: StoreView, ver: int)
+    requires
+        settled(h, v),
+        v.ok(),
+        v.base <= ver <= v.durable,
+    ensures
+        settled(h, v.forgot(ver)),
+{
+    let f = v.forgot(ver);
+    lemma_at_forgot(v, ver);
+    assert forall|r: Option<KvMap>| #[trigger] h.last().contains(r) implies r is Some && f.may_leave(r->0) by {
+        assert(v.may_leave(r->0));
+        if exists|u: int| v.durable <= u <= v.latest() && r->0 == #[trigger] v.at(u) {
+            let u = choose|u: int| v.durable <= u <= v.latest() && r->0 == #[trigger] v.at(u);
+            assert(f.at(u) == v.at(u));
+        }
+    }
+}
+
+/// An atomic flush is covered by the versions before and after it.
 proof fn lemma_covered(h0: History<KvMap>, h1: History<KvMap>, a: StoreView, b: StoreView, s: KvMap, t: KvMap)
     requires
         atomic(h0, h1, s, t),
@@ -416,7 +708,24 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
         self.kv().fits(ws)
     }
 
+    open spec fn spare(&self) -> int {
+        self.kv().spare()
+    }
+
+    open spec fn needs(m: KvMap, ws: Seq<Write>) -> nat {
+        K::needs(m, ws)
+    }
+
+    closed spec fn vers(&self) -> Seq<nat> {
+        Seq::new(self.marks@.len() + 1, |i: int| self.mark(i) as nat)
+    }
+
     proof fn lemma_ok(&self) {
+        assert(self.vers()[0] == self.mark(0));
+        assert(self.vers().last() == self.mark(self.marks@.len() as int));
+        assert forall|i: int, j: int| 0 <= i < j < self.vers().len() implies #[trigger] self.vers()[i] < #[trigger] self.vers()[j] by {
+            assert(self.mark(i) < self.mark(j));
+        }
     }
 
     fn base(&self) -> (r: u64) {
@@ -424,11 +733,11 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
     }
 
     fn latest(&self) -> (r: u64) {
-        self.base + self.undo.len() as u64
+        self.top
     }
 
     fn durable(&self) -> (r: u64) {
-        self.base + self.undo.len() as u64
+        self.dur
     }
 
     fn is_dead(&self) -> (r: bool) {
@@ -438,19 +747,22 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
     fn get(&self, key: &[u8], ver: u64) -> (r: Result<Option<Vec<u8>>, DbError>) {
         let ghost v = self.v@;
         let n = self.undo.len();
-        let mut i = (ver - self.base) as usize;
+        proof {
+            self.lemma_kept(ver as nat);
+        }
+        let mut i = self.place(ver);
         while i < n
             invariant
                 self.ok(),
                 v == self.v@,
                 n == self.undo@.len(),
                 i <= n,
-                lookup(v.at(ver as int), key@) == lookup(v.at(v.base + i), key@),
+                lookup(v.at(ver as int), key@) == lookup(v.at(self.mark(i as int)), key@),
             decreases n - i,
         {
             proof {
                 assert(self.undoes(i as int));
-                lemma_over(v.at(v.base + i + 1), self.undo@[i as int]@, key@);
+                lemma_over(v.at(self.mark(i + 1)), self.undo@[i as int]@, key@);
             }
             if let Some(e) = self.undo[i].find(key) {
                 return Ok(copy_opt(&e.1));
@@ -466,128 +778,61 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
             Ok(r) => r,
             Err(e) => return Err(e),
         };
-        let i0 = (ver - self.base) as usize;
+        proof {
+            self.lemma_kept(ver as nat);
+        }
+        let i0 = self.place(ver);
         let mut i = self.undo.len();
         while i > i0
             invariant
                 self.ok(),
                 v == self.v@,
                 i0 <= i <= self.undo@.len(),
-                is_scan(pairs_view(rows@), v.at(v.base + i), lo@, opt_view(hi)),
+                is_scan(pairs_view(rows@), v.at(self.mark(i as int)), lo@, opt_view(hi)),
             decreases i,
         {
             i -= 1;
             proof {
                 assert(self.undoes(i as int));
             }
-            rows = merge(rows, &self.undo[i], lo, hi, Ghost(v.at(v.base + i + 1)));
+            rows = merge_scan(rows, &self.undo[i], lo, hi, Ghost(v.at(self.mark(i + 1))));
         }
         Ok(rows)
     }
 
-    fn seek(&self, from: &[u8], ver: u64) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>) {
-        let ghost m = self.v@.at(ver as int);
-        let _len = self.undo.len();
-        assert(ver - self.base <= _len);
-        let i0 = (ver - self.base) as usize;
-        let ghost d = undo_keys(self.undo@, i0 as int);
-        let mut cur = copy(from);
-        let mut a = match self.kv.seek(from) {
-            Ok(a) => a,
-            Err(e) => return Err(e),
-        };
-        loop
-            invariant
-                self.ok(),
-                !self.dead,
-                self.v@.holds(ver as int),
-                i0 == ver - self.v@.base,
-                m == self.v@.at(ver as int),
-                d == undo_keys(self.undo@, i0 as int),
-                skipped(m, from@, cur@),
-                is_seek(pair_view(a), self.kv.view(), cur@),
-            decreases ahead(d, cur@).len(),
-        {
-            broadcast use group_key;
-
-            let c = self.candidate(i0, &cur, &a);
-            proof {
-                assert forall|x: Bytes| #[trigger] m.contains_key(x) implies self.kv.view().contains_key(x) || d.contains(x) by {
-                    if !d.contains(x) {
-                        self.lemma_no_undo(i0 as int, x);
-                        assert(lookup(m, x) == lookup(self.kv.view(), x));
-                    }
-                }
-            }
-            let k = match c {
-                None => return Ok(None),
-                Some(k) => k,
-            };
-            match self.get(&k, ver) {
-                Err(e) => return Err(e),
-                Ok(Some(v)) => {
-                    assert(m.contains_pair(k@, v@));
-                    return Ok(Some((k, v)));
-                },
-                Ok(None) => {},
-            }
-            // `k` is newer than `ver`
-            let next = succ_of(&k);
-            proof {
-                assert(!m.contains_key(k@));
-                if !d.contains(k@) {
-                    self.lemma_no_undo(i0 as int, k@);
-                    assert(self.kv.view().contains_key(k@));
-                }
-                lemma_skip(m, from@, cur@, k@);
-                lemma_ahead(d, cur@, k@);
-                lemma_succ(k@, k@);
-            }
-            let same = match &a {
-                Some(e) => matches!(cmp(&e.0, &k), Ord3::Same),
-                None => false,
-            };
-            if same {
-                a = match self.kv.seek(&next) {
-                    Ok(a) => a,
-                    Err(e) => return Err(e),
-                };
-            } else {
-                proof {
-                    if let Some(x) = pair_view(a) {
-                        lemma_succ(x.0, k@);
-                        lemma_lex_total(x.0, next@);
-                    }
-                    lemma_seek_on(pair_view(a), self.kv.view(), cur@, next@);
-                }
-            }
-            cur = next;
-        }
+    closed spec fn deep(&self) -> nat {
+        self.kv.deep()
     }
 
     closed spec fn left(&self, from: Bytes) -> nat {
         from_on(self.kv.view(), from).len()
     }
 
-    fn chunk(&self, from: &[u8], ver: u64) -> (r: Result<Chunk, DbError>) {
+    fn chunk(&self, from: &[u8], to: Option<&[u8]>, most: usize, ver: u64) -> (r: Result<Outline, DbError>) {
         let ghost v = self.v@;
-        let c = self.kv.chunk(from)?;
+        let c = self.kv.chunk(from, to, most)?;
         let next = c.next;
         let mut rows = c.rows;
+        let ghost e = ends(next, opt_view(to));
         proof {
             if let Some(n) = val_view(next) {
-                assert(rows@[0].0@ == pairs_view(rows@)[0].0);
-                lemma_from_on(self.kv.view(), from@, rows@[0].0@, n);
+                let k = filled(rows@, self.kv.view())[0].0;
+                lemma_from_on(self.kv.view(), from@, k, n);
             }
         }
-        let i0 = (ver - self.base) as usize;
+        proof {
+            self.lemma_kept(ver as nat);
+        }
+        let i0 = self.place(ver);
         let mut i = self.undo.len();
         while i > i0
             invariant
                 self.ok(),
                 v == self.v@,
                 i0 <= i <= self.undo@.len(),
-                is_scan(pairs_view(rows@), v.at(v.base + i), from@, val_view(next)),
+                e == ends(next, opt_view(to)),
+                is_rows(rows@, v.at(self.mark(i as int)), from@, e),
+                i == self.undo@.len() && next is Some ==> rows@.len() > 0,
             decreases i,
         {
             i -= 1;
@@ -596,39 +841,65 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
             }
             let hi = match &next {
                 Some(n) => Some(n.as_slice()),
-                None => None,
+                None => to,
             };
-            rows = merge(rows, &self.undo[i], from, hi, Ghost(v.at(v.base + i + 1)));
+            rows = merge(rows, &self.undo[i], from, hi, Ghost(v.at(self.mark(i + 1))));
         }
-        Ok(Chunk { rows, next })
+        Ok(Outline { rows, next, pages: c.pages })
     }
 
     fn touched(&self, r: &KeyRange, since: u64) -> (b: bool) {
         let ghost v = self.v@;
+        proof {
+            self.lemma_kept(since as nat);
+        }
         let n = self.undo.len();
-        let mut i = (since - self.base) as usize;
-        let ghost i0 = i as int;
+        let mut i = self.place(since);
         while i < n
             invariant
                 self.ok(),
                 v == self.v@,
                 n == self.undo@.len(),
-                i0 <= i <= n,
-                i0 == since - v.base,
-                forall|j: int, k: Bytes|
-                    i0 <= j < i && #[trigger] v.writes[j].dom().contains(k) ==> !#[trigger] in_range(k, r.lo@, val_view(r.hi)),
+                i <= n,
+                since <= self.mark(i as int),
+                forall|w: int, k: Bytes|
+                    since <= w < self.mark(i as int) && #[trigger] v.writes[w - v.base].dom().contains(k) ==> !#[trigger] in_range(
+                        k,
+                        r.lo@,
+                        val_view(r.hi),
+                    ),
             decreases n - i,
         {
             proof {
                 assert(self.undoes(i as int));
+                assert(self.mark(i as int) < self.mark(i + 1));
             }
             if self.undo[i].touches(r) {
                 proof {
                     let k = choose|k: Bytes| #[trigger] self.undo@[i as int]@.dom().contains(k) && r.has(k);
-                    let w = v.base + i;
+                    assert(written(v, self.mark(i as int), self.mark(i + 1), k));
+                    let w = choose|w: int|
+                        self.mark(i as int) <= w < self.mark(i + 1) && #[trigger] v.writes[w - v.base].dom().contains(k);
+                    assert(self.mark(i + 1) <= self.mark(n as int)) by {
+                        assert(i + 1 < n ==> self.mark(i + 1) < self.mark(n as int));
+                    }
                     assert(v.writes[w - v.base].dom().contains(k) && in_range(k, r.lo@, val_view(r.hi)));
                 }
                 return true;
+            }
+            proof {
+                assert forall|w: int, k: Bytes|
+                    since <= w < self.mark(i + 1) && #[trigger] v.writes[w - v.base].dom().contains(k) implies !#[trigger] in_range(
+                    k,
+                    r.lo@,
+                    val_view(r.hi),
+                ) by {
+                    if w >= self.mark(i as int) {
+                        assert(written(v, self.mark(i as int), self.mark(i + 1), k));
+                        assert(self.undo@[i as int]@.dom().contains(k));
+                        assert(!r.has(k));
+                    }
+                }
             }
             i += 1;
         }
@@ -638,87 +909,79 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
     fn append(&mut self, w: Batch) -> (r: Result<(), DbError>) {
         let ghost v = self.v@;
         let ghost s = self.kv.view();
+        let ghost s0 = self.kv.synced();
         let ghost dead = StoreView { dead: true, doubt: Some(w@), ..v };
         proof {
             self.kv.lemma_wf();
             assert(v.at(v.latest() as int) == s);
             assert(v.may_leave(s));
+            assert(v.at(v.durable as int) == s0);
+            assert(v.may_leave(s0));
             assert forall|x: KvMap| #[trigger] v.may_leave(x) implies dead.may_leave(x) by {
                 let u = choose|u: int| v.durable <= u <= v.latest() && x == #[trigger] v.at(u);
                 assert(dead.at(u) == v.at(u));
             }
             assert(dead.at(v.latest() as int) == s);
+            assert(dead.at(v.durable as int) == s0);
         }
-        let u = match self.before(&w) {
-            Ok(u) => u,
-            Err(e) => {
-                if matches!(e, DbError::Io) {
-                    // the first failure of the device ends the use of it, a read too
-                    self.dead = true;
-                    self.v = Ghost(dead);
-                    proof {
-                        lemma_still_settled(self.kv.hist(), self.kv.hist(), v, dead);
-                        assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
-                            assert(old(self).undoes(i));
-                            assert(dead.at(v.base + i + 1) == v.at(v.base + i + 1));
-                            assert(dead.at(v.base + i) == v.at(v.base + i));
-                        }
-                    }
-                }
-                return Err(e);
-            },
-        };
         let ghost t = over(s, w@);
-        let ghost next = StoreView { durable: v.latest() + 1, ..v.appended(w@) };
+        let ghost next = v.appended(w@);
         proof {
             lemma_last_writes(w.ents@);
             lemma_apply_last(s, writes_view(w.ents@));
-            lemma_undo(s, w.ents@, u.ents@);
             lemma_at_appended(v, w@);
-            assert forall|x: int| #[trigger] next.at(x) == v.appended(w@).at(x) by {}
             assert(next.at(v.latest() as int + 1) == t);
-            assert(next.may_leave(t));
+            assert(v.holds(v.latest() as int) && v.holds(v.durable as int));
+            assert(next.at(v.latest() as int) == s && next.at(v.durable as int) == s0);
         }
-        match self.kv.apply(&w.ents) {
-            Ok(()) => {
+        let ws = w.ents.into_vec();
+        match self.kv.append(&ws) {
+            Ok(a) => {
+                let ghost olds = a.olds@;
+                let u = undo_of(ws, a.olds);
+                proof {
+                    lemma_olds(s, w.ents@, olds, u.ents@);
+                    lemma_undo(s, w.ents@, u.ents@);
+                }
+                if a.flushed {
+                    self.dur = self.top;
+                }
+                let ghost next = StoreView { durable: self.dur as nat, ..next };
                 self.undo.push(u);
+                self.marks.push(self.top);
+                self.top = self.top + 1;
                 self.v = Ghost(next);
                 proof {
                     self.kv.lemma_wf();
+                    assert forall|x: int| #[trigger] next.at(x) == v.appended(w@).at(x) by {}
                     lemma_settled(self.kv.hist(), next);
-                    lemma_covered(old(self).kv.hist(), self.kv.hist(), v, next, s, t);
-                    assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
-                        if i < v.writes.len() {
-                            assert(old(self).undoes(i));
-                            assert(v.holds(v.base + i) && v.holds(v.base + i + 1));
-                            assert(next.at(v.base + i) == v.at(v.base + i));
-                            assert(next.at(v.base + i + 1) == v.at(v.base + i + 1));
-                        } else {
-                            assert(v.holds(v.latest() as int));
-                            assert(next.at(v.latest() as int) == s);
-                        }
-                    }
+                    lemma_covered(old(self).kv.hist(), self.kv.hist(), v, next, s0, s);
+                    self.lemma_grown(old(self), w@);
                 }
                 Ok(())
             },
             Err(e) => {
+                proof {
+                    old(self).lemma_marked_as(self);
+                }
                 if matches!(e, DbError::Io) {
                     self.dead = true;
                     self.v = Ghost(dead);
                     proof {
-                        assert(dead.may_leave(t));
-                        lemma_covered(old(self).kv.hist(), self.kv.hist(), v, dead, s, t);
+                        old(self).lemma_marked_as(self);
+                        lemma_covered(old(self).kv.hist(), self.kv.hist(), v, dead, s0, s);
                         lemma_still_settled(old(self).kv.hist(), self.kv.hist(), v, dead);
                         assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
                             assert(old(self).undoes(i));
-                            assert(dead.at(v.base + i + 1) == v.at(v.base + i + 1));
-                            assert(dead.at(v.base + i) == v.at(v.base + i));
+                            assert forall|x: int| #[trigger] dead.at(x) == v.at(x) by {}
+                            old(self).lemma_undoes_as(self, i);
                         }
                     }
                 } else {
                     proof {
                         assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
                             assert(old(self).undoes(i));
+                            old(self).lemma_undoes_as(self, i);
                         }
                     }
                 }
@@ -727,42 +990,91 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
         }
     }
 
-    /// Nothing to do: `Kv::apply` returned only once its batch was durable.
     fn sync(&mut self) -> (r: Result<(), DbError>) {
-        Ok(())
-    }
-
-    fn forget(&mut self, ver: u64) {
         let ghost v = self.v@;
-        let _len = self.undo.len();
-        assert(ver - self.base <= _len);
-        let n = (ver - self.base) as usize;
-        self.undo = self.undo.split_off(n);
-        self.base = ver;
-        self.v = Ghost(v.forgot(ver as int));
+        let ghost (s0, s) = (self.kv.synced(), self.kv.view());
+        let r = self.kv.sync();
+        if r.is_ok() {
+            self.dur = self.top;
+        } else {
+            self.dead = true;
+        }
+        let ghost n = StoreView { durable: self.dur as nat, dead: self.dead, ..v };
+        self.v = Ghost(n);
         proof {
-            let f = self.v@;
-            lemma_at_forgot(v, ver as int);
-            assert(self.undo@ =~= old(self).undo@.skip(n as int));
-            assert(f.writes =~= v.writes.skip(n as int));
-            assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
-                assert(old(self).undoes(n + i));
-                assert(f.base + i + 1 <= f.latest());
-                assert(f.at(f.base + i) == v.at(v.base + (n + i)));
-                assert(f.at(f.base + i + 1) == v.at(v.base + (n + i) + 1));
-                assert(f.writes[i] == v.writes[n + i]);
+            old(self).lemma_marked_as(self);
+            assert forall|x: int| #[trigger] n.at(x) == v.at(x) by {}
+            assert(v.may_leave(s0) && v.may_leave(s)) by {
+                assert(v.at(v.durable as int) == s0 && v.at(v.latest() as int) == s);
             }
-            assert(f.at(f.latest() as int) == v.at(v.latest() as int));
-            assert forall|r: Option<KvMap>| #[trigger] self.kv.hist().last().contains(r) implies r is Some && f.may_leave(
-                r->0,
-            ) by {
-                assert(v.may_leave(r->0));
-                if exists|u: int| v.durable <= u <= v.latest() && r->0 == #[trigger] v.at(u) {
-                    let u = choose|u: int| v.durable <= u <= v.latest() && r->0 == #[trigger] v.at(u);
-                    assert(f.at(u) == v.at(u));
+            lemma_covered(old(self).kv.hist(), self.kv.hist(), v, n, s0, s);
+            if r is Ok {
+                self.kv.lemma_wf();
+                lemma_settled(self.kv.hist(), n);
+            } else {
+                assert forall|x: KvMap| #[trigger] v.may_leave(x) implies n.may_leave(x) by {
+                    let u = choose|u: int| v.durable <= u <= v.latest() && x == #[trigger] v.at(u);
+                    assert(n.at(u) == v.at(u));
                 }
+                lemma_still_settled(old(self).kv.hist(), self.kv.hist(), v, n);
+            }
+            assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
+                assert(old(self).undoes(i));
+                old(self).lemma_undoes_as(self, i);
             }
         }
+        match r {
+            Ok(()) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn merge(&mut self, ver: u64) {
+        let ghost v = self.v@;
+        proof {
+            self.lemma_kept(ver as nat);
+        }
+        let i = self.place(ver);
+        assert(0 < i < self.marks@.len());
+        let b = self.undo.remove(i);
+        let _gone = self.marks.remove(i);
+        let mut a = Batch::new();
+        self.undo.set_and_swap(i - 1, &mut a);
+        proof {
+            assert(old(self).undoes(i - 1));
+            assert(old(self).undoes(i as int));
+        }
+        let u = fold(a, b);
+        self.undo.set(i - 1, u);
+        proof {
+            lemma_fold(v.at(old(self).mark(i + 1)), a@, b@, u@);
+            self.lemma_merged(old(self), i as int, a@, b@);
+        }
+    }
+
+    fn forget(&mut self, ver: u64) -> (b: Ghost<nat>) {
+        let ghost v = self.v@;
+        let n = self.place(ver);
+        let ghost to = self.mark(n as int);
+        self.base = if n < self.marks.len() {
+            self.marks[n]
+        } else {
+            self.top
+        };
+        self.undo = self.undo.split_off(n);
+        self.marks = self.marks.split_off(n);
+        self.v = Ghost(v.forgot(to));
+        proof {
+            old(self).lemma_ok();
+            assert(old(self).vers()[n as int] == to);
+            assert(n > 0 ==> old(self).mark(0) < old(self).mark(n as int));
+            self.lemma_forgot_vers(old(self), n as int);
+            self.lemma_forgot(old(self), n as int);
+            let f = self.v@;
+            lemma_at_forgot(v, to);
+            lemma_settled_forgot(self.kv.hist(), v, to);
+        }
+        Ghost(to as nat)
     }
 }
 

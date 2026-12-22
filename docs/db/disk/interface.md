@@ -6,8 +6,9 @@ Crate `db/disk` (`db_disk`). Specs quoted here in short; the source is authorita
 
 - `trait Disk { view() -> DiskState; blocks(); read(&self, b); write(&mut self, b, &[u8]); flush(&mut self) }`, blocks of
   `BLOCK = 4096` bytes. Implementations: `mem::MemDisk` (verified, volatile), `db_disk_file::FileDisk` (unverified adapter).
-- `DiskState { media: Media, dead, faulty, trace: Seq<Media> }`, `Media { cur, may }`. `media.crash_image(img)`: `img` can be
-  on the medium after a crash now. Every byte written since the last flush falls on its own.
+- `DiskState { media: Media, dead, faulty, trace: Seq<Media> }`, `Media { cur, may, loose }`. `media.crash_image(img)`: `img` can be
+  on the medium after a crash now. Every byte written since the last flush falls on its own. `loose[b]`: `b` was not written since a crash, and
+  each read of it may find another of its crash images (`shows`); `firm(b)`: all reads find the same.
 - `steps(pre, post, p)`: a crash anywhere between `pre` and `post` leaves an image satisfying `p`. **Every operation below
   says what a crash in its middle does this way**, on `Err` too. Compose with `lemma_steps_trans` and `lemma_steps_weaken`.
 - `faulty` is a ghost constant: every `Err(Io)` and every failed checksum of good data implies it, so on a device that is not
@@ -26,9 +27,10 @@ Blocks `lo .. lo + n` of a device. The log and the page store hold a `Part`, not
 
 ## Pages: `db_disk::page`, `PAGE = 4092` usable bytes
 
-`PageStore`; `on(d)` is `PagesView { pages: Seq<Option<Seq<u8>>>, settled: Seq<bool> }`; `None`: no valid page there.
+`PageStore`; `on(d)` is `PagesView { pages: Seq<Option<Seq<u8>>>, settled: Seq<bool>, gives }`; `None`: no valid page there, or none that
+every read finds. `gives[p]`: what a read of `p` can find.
 
-- `new(part)`: the pages as they are; those a crash can still change are not settled, so flush first.
+- `new(part)`: the pages as they are; those a crash can still change are not settled. After a crash a flush does not settle them; a write does.
 - `read(&self, &dev, p) -> Result<Vec<u8>, PageError>`: `Ok(d)` and `pages[p] == Some(x)` give `d == x`.
 - `write(&self, &mut dev, p, d)` (`d.len() == PAGE`): page `p` is unsettled until the next flush.
 - `flush(&self, &mut dev)`: all settled.
@@ -68,6 +70,9 @@ To use the log under your own invariant, take the `steps` clause of the operatio
 
 `open` flushes, then has the kernel drop the file's cached pages, so a page whose write-back failed earlier is read from the drive,
 not from the cache. After a failed write or flush the device refuses every call, reads too.
+
+`FileDisk::grow(path, blocks)` makes a closed file longer, durably; the blocks it had are not touched. That it is so is trusted as the rest of the adapter is,
+and matters only to who calls it. A part of a block at the end, from a `grow` cut short, is ignored by `open`.
 
 `FileDisk::publish(from, to)` gives a finished file its name, atomically, and never replaces a file. To make a database:
 remove a leftover of the temporary name, create and format the file under it, publish it. On opening, a missing file means that

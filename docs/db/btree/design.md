@@ -8,6 +8,7 @@ crate is in `TRUSTED.md`. To trust it, read `store.rs` (what it asks for), `BTre
 | `store` | the trait `PageStore` (read, write, alloc, free, with ghost counters) |
 | `order` | `dbspec`'s key order as broadcasts, `less`, `copy` |
 | `node` | cells, sizes, the page codec (`enc`, `encode`, `decode`, `lemma_enc_inj`), search, the split point |
+| `page` | a page read where it lies: `Node` finds a key by its offsets, `lemma_one_place` says it is the place `node::find` finds in the decoded page |
 | `tree` | the ghost tree: `wf`, `stored`, `has_kv`, `step`; splice, join, cut and height lemmas |
 | `update` | one put or delete: `emit`, `rebalance`, `update` |
 | `btree` | the public API, `holds`, `lemma_unique`, `lemma_frame` |
@@ -49,6 +50,14 @@ crate is in `TRUSTED.md`. To trust it, read `store.rs` (what it asks for), `BTre
 11. **Chains are followed by length**, not up to a 0: the last page's link must be 0, but a reader never follows more pages than the length asks
    for, so a made-up file cannot send it in circles.
 
+12. **A page is searched where it lies.** `Node` reads the length of each cell (one pass, two bytes a cell) and then searches by halves in
+   the bytes; only what is returned is copied. What a page means is still said by `enc` and `decode` alone: `Node` promises the
+   cells of the decoded page, and the proofs above it did not change. A slot table in the page would save the pass over the lengths, but it is
+   another format; the pass costs less than the read of the page. An inner page is decoded only when it is rewritten.
+13. **A write gives back what it replaced.** The path is walked anyway, so whoever needs the old value (`Mvcc`) looks nothing up before.
+14. **No cursor that keeps its path.** A scan goes on by key, with a descent for each leaf (`span`), so a write between two steps needs no rule
+   and a step holds no page. The inner pages of a descent are in the pager's cache.
+
 ## Bounds
 
 Height `h <= lg(n)`: a non-root node of height `h` has at least `2^h` keys below it (`lemma_many`). `get` reads `h + 1`
@@ -62,8 +71,7 @@ the counters count page operations only.
 
 * A value over 2^30 bytes returns `TooBig`. The limit is ours, about SQLite's default; the format has 8 bytes for the length.
 * A key over 511 bytes returns `TooBig`. Longer keys need the same treatment in both kinds of node, and a comparison then reads pages.
-* `decode` copies the whole page into vectors on each visit. Searching in the page's bytes needs a slot table in the format, and only
-  `node.rs` changes.
+* A leaf that is changed is decoded and encoded again as a whole.
 * `scan` goes forward only. A backward scan is the mirror image of `descend`'s neighbour.
 * A full-range read costs a descent per leaf; a cursor that keeps its path would cost one read per leaf.
 

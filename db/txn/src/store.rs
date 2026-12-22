@@ -145,6 +145,16 @@ pub trait VersionedStore: Sized {
     /// There is room for the batch `ws` now.
     spec fn fits(&self, ws: Seq<Write>) -> bool;
 
+    /// Pages that nothing committed uses.
+    spec fn spare(&self) -> int;
+
+    /// The most pages that the batch `ws` changes in the map `m`.
+    spec fn needs(m: KvMap, ws: Seq<Write>) -> nat;
+
+    /// The versions that can be read, from `base` to `latest`, rising. A read of one goes through a list of old values for each version
+    /// here that is newer, so what a read costs grows with this and not with the commits in between.
+    spec fn vers(&self) -> Seq<nat>;
+
     /// What a crash recovers, for every moment so far (`dbspec::seams::History`).
     spec fn hist(&self) -> History<KvMap>;
 
@@ -154,6 +164,10 @@ pub trait VersionedStore: Sized {
         ensures
             self.view().ok(),
             settled(self.hist(), self.view()),
+            self.vers().len() > 0,
+            self.vers()[0] == self.view().base,
+            self.vers().last() == self.view().latest(),
+            forall|i: int, j: int| 0 <= i < j < self.vers().len() ==> #[trigger] self.vers()[i] < #[trigger] self.vers()[j],
     ;
 
     fn base(&self) -> (r: u64)
@@ -188,7 +202,7 @@ pub trait VersionedStore: Sized {
         requires
             self.inv(),
             !self.view().dead,
-            self.view().holds(ver as int),
+            self.vers().contains(ver as nat),
         ensures
             r matches Ok(o) ==> val_view(o) == lookup(self.view().at(ver as int), key@),
             r is Err ==> self.faulty(),
@@ -198,36 +212,33 @@ pub trait VersionedStore: Sized {
         requires
             self.inv(),
             !self.view().dead,
-            self.view().holds(ver as int),
+            self.vers().contains(ver as nat),
         ensures
             r matches Ok(s) ==> is_scan(pairs_view(s@), self.view().at(ver as int), lo@, opt_view(hi)),
             r is Err ==> self.faulty(),
     ;
 
-    /// The first entry at or after `from`.
-    fn seek(&self, from: &[u8], ver: u64) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
-        requires
-            self.inv(),
-            !self.view().dead,
-            self.view().holds(ver as int),
-        ensures
-            r matches Ok(o) ==> is_seek(pair_view(o), self.view().at(ver as int), from@),
-            r is Err ==> self.faulty(),
-    ;
+    /// The most pages that a `chunk` reads.
+    spec fn deep(&self) -> nat;
 
     /// What a walk by `chunk` from `from` on has still before it.
     spec fn left(&self, from: Bytes) -> nat;
 
-    /// The entries at and after `from`, as many as come at once; there may be none though more follow.
-    fn chunk(&self, from: &[u8], ver: u64) -> (r: Result<Chunk, DbError>)
+    /// The entries from `from` up to `to`, as many as one search for `most` finds, and what was deleted since `ver` with them; so
+    /// there may be more than `most`, or none though more follow. No page is read for a long value.
+    fn chunk(&self, from: &[u8], to: Option<&[u8]>, most: usize, ver: u64) -> (r: Result<Outline, DbError>)
         requires
             self.inv(),
             !self.view().dead,
-            self.view().holds(ver as int),
+            self.vers().contains(ver as nat),
+            most > 0,
         ensures
             r matches Ok(c) ==> {
-                &&& is_scan(pairs_view(c.rows@), self.view().at(ver as int), from@, c.end())
-                &&& c.end() matches Some(n) ==> lex_lt(from@, n) && self.left(n) < self.left(from@)
+                &&& is_rows(c.rows@, self.view().at(ver as int), from@, ends(c.next, opt_view(to)))
+                &&& goes_on(c.next, from@, opt_view(to))
+                &&& c.next matches Some(n) ==> self.left(n@) < self.left(from@)
+                &&& c.next is Some && ver == self.view().latest() ==> c.rows@.len() > 0
+                &&& c.pages@ <= self.deep()
             },
             r is Err ==> self.faulty(),
     ;
@@ -236,7 +247,7 @@ pub trait VersionedStore: Sized {
     fn touched(&self, r: &KeyRange, since: u64) -> (b: bool)
         requires
             self.inv(),
-            self.view().holds(since as int),
+            self.vers().contains(since as nat),
         ensures
             b == self.view().touched(r.lo@, val_view(r.hi), since as int),
     ;
@@ -255,12 +266,26 @@ pub trait VersionedStore: Sized {
             r is Ok ==> final(self).view().durable >= old(self).view().durable && final(self).view() == (StoreView {
                 durable: final(self).view().durable,
                 ..old(self).view().appended(w@)
-            }),
-            r is Err ==> old(self).faulty() || !old(self).fits(writes_view(w.ents@)),
-            r matches Err(DbError::Io) ==> old(self).faulty(),
+            }) && forall|v: nat| #[trigger] final(self).vers().contains(v) <==> old(self).vers().contains(v) || v
+                == old(self).view().latest() + 1,
+            r is Err ==> final(self).vers() == old(self).vers(),
+            // `Full` and `TooBig` are true whatever the device does, and every other error is the device's
+            r matches Err(e) ==> {
+                &&& e is Full ==> old(self).spare() <= Self::needs(
+                    old(self).view().at(old(self).view().latest() as int),
+                    writes_view(w.ents@),
+                )
+                &&& if e is Full || e is TooBig {
+                    !old(self).fits(writes_view(w.ents@))
+                } else {
+                    old(self).faulty()
+                }
+            },
             r matches Err(e) ==> {
                 ||| e is Io && final(self).view() == (StoreView { dead: true, doubt: Some(w@), ..old(self).view() })
                 ||| !(e is Io) && final(self).view() == old(self).view() && final(self).hist() == old(self).hist()
+                    && final(self).spare() == old(self).spare() && forall|ws: Seq<Write>| #[trigger]
+                    final(self).fits(ws) == old(self).fits(ws)
             },
     ;
 
@@ -272,14 +297,34 @@ pub trait VersionedStore: Sized {
         ensures
             final(self).inv(),
             final(self).faulty() == old(self).faulty(),
+            forall|b: Seq<Write>| #[trigger] final(self).fits(b) == old(self).fits(b),
+            final(self).spare() == old(self).spare(),
             covered(old(self).hist(), final(self).hist(), old(self).view(), final(self).view()),
             r is Ok ==> final(self).view() == (StoreView { durable: old(self).view().latest(), ..old(self).view() }),
+            final(self).vers() == old(self).vers(),
             r is Err ==> old(self).faulty(),
             r is Err ==> final(self).view() == (StoreView { dead: true, ..old(self).view() }),
     ;
 
-    /// Frees what only the versions below `ver` need.
-    fn forget(&mut self, ver: u64)
+    /// Nobody will read version `ver` again, though older ones are still read: what leads back to it and what leads back from it
+    /// become one list.
+    fn merge(&mut self, ver: u64)
+        requires
+            old(self).inv(),
+            old(self).vers().contains(ver as nat),
+            old(self).view().base < ver < old(self).view().latest(),
+        ensures
+            final(self).inv(),
+            final(self).faulty() == old(self).faulty(),
+            final(self).hist() == old(self).hist(),
+            final(self).view() == old(self).view(),
+            forall|v: nat| #[trigger] final(self).vers().contains(v) <==> old(self).vers().contains(v) && v != ver,
+            forall|ws: Seq<Write>| #[trigger] final(self).fits(ws) == old(self).fits(ws),
+            final(self).spare() == old(self).spare(),
+    ;
+
+    /// Frees what only the versions below `b` need, the newest that can be read and is not above `ver`.
+    fn forget(&mut self, ver: u64) -> (b: Ghost<nat>)
         requires
             old(self).inv(),
             !old(self).view().dead,
@@ -288,7 +333,13 @@ pub trait VersionedStore: Sized {
             final(self).inv(),
             final(self).faulty() == old(self).faulty(),
             final(self).hist() == old(self).hist(),
-            final(self).view() == old(self).view().forgot(ver as int),
+            old(self).view().base <= b@ <= ver,
+            old(self).vers().contains(b@),
+            old(self).vers().contains(ver as nat) ==> b@ == ver,
+            final(self).view() == old(self).view().forgot(b@ as int),
+            forall|v: nat| #[trigger] final(self).vers().contains(v) <==> old(self).vers().contains(v) && b@ <= v,
+            forall|ws: Seq<Write>| #[trigger] final(self).fits(ws) == old(self).fits(ws),
+            final(self).spare() == old(self).spare(),
     ;
 }
 

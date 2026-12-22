@@ -3,8 +3,6 @@
 use db_disk::crc::*;
 #[allow(unused_imports)]
 use db_disk::page::PAGE;
-#[cfg(verus_only)]
-use db_disk::wal::encode;
 #[allow(unused_imports)]
 use db_disk::wal::Records;
 use vstd::prelude::*;
@@ -76,6 +74,92 @@ pub open spec fn or(a: Option<Seq<u8>>, b: Option<Seq<u8>>) -> Option<Seq<u8>> {
 
 pub open spec fn redo(s: Pgs, rs: Records) -> Pgs {
     Seq::new(s.len(), |b: int| or(top(rs, b), s[b]))
+}
+
+// --- the pages that count ---
+
+/// The high-water mark page 0 names (bytes 8 to 16; see `pager`): pages from there on were never used, so what lies in them, or
+/// that a crash left them undecided, means nothing. Page 0 always counts.
+pub open spec fn mark(s: Pgs) -> int {
+    if s.len() > 0 && s[0] is Some && s[0]->0.len() == PAGE {
+        let n = num(word(s[0]->0.subrange(8, 12)), word(s[0]->0.subrange(12, 16)));
+        if n == 0 {
+            1
+        } else {
+            n as int
+        }
+    } else {
+        1
+    }
+}
+
+/// `s` without the pages that do not count.
+pub open spec fn trim(s: Pgs) -> Pgs {
+    Seq::new(
+        s.len(),
+        |b: int|
+            if b < mark(s) {
+                s[b]
+            } else {
+                None
+            },
+    )
+}
+
+/// Every page that counts holds something.
+pub open spec fn whole(s: Pgs) -> bool {
+    forall|b: int| 0 <= b < s.len() && b < mark(s) ==> #[trigger] s[b] is Some
+}
+
+pub proof fn lemma_mark(s: Pgs, d: Seq<u8>, x: u64)
+    requires
+        s.len() > 0,
+        s[0] == Some(d),
+        d.len() == PAGE,
+        d.subrange(8, 16) == le32((x % 0x1_0000_0000) as u32) + le32((x / 0x1_0000_0000) as u32),
+    ensures
+        x > 0 ==> mark(s) == x,
+{
+    let (lo, hi) = ((x % 0x1_0000_0000) as u32, (x / 0x1_0000_0000) as u32);
+    let e = d.subrange(8, 16);
+    assert(d.subrange(8, 12) =~= e.subrange(0, 4));
+    assert(d.subrange(12, 16) =~= e.subrange(4, 8));
+    assert(e.subrange(0, 4) =~= le32(lo));
+    assert(e.subrange(4, 8) =~= le32(hi));
+    lemma_word(lo);
+    lemma_word(hi);
+}
+
+pub proof fn lemma_trim(s: Pgs)
+    ensures
+        trim(s).len() == s.len(),
+        mark(trim(s)) == mark(s),
+        trim(trim(s)) == trim(s),
+        whole(trim(s)) == whole(s),
+{
+    let t = trim(s);
+    assert(s.len() > 0 ==> t[0] == s[0]);
+    assert(trim(t) =~= t);
+    assert forall|b: int| 0 <= b < s.len() && b < mark(s) implies t[b] == s[b] by {}
+    if whole(t) {
+        assert forall|b: int| 0 <= b < s.len() && b < mark(s) implies #[trigger] s[b] is Some by {
+            assert(t[b] is Some);
+        }
+    }
+}
+
+/// Only the pages that count make a difference.
+pub proof fn lemma_trim_same(s: Pgs, t: Pgs)
+    requires
+        s.len() == t.len(),
+        forall|b: int| 0 <= b < s.len() && b < mark(s) ==> #[trigger] t[b] == s[b],
+    ensures
+        trim(t) == trim(s),
+{
+    if s.len() > 0 {
+        assert(t[0] == s[0]);
+    }
+    assert(trim(t) =~= trim(s));
 }
 
 pub proof fn lemma_word(w: u32)
@@ -166,108 +250,6 @@ pub proof fn lemma_redo_covered(s: Pgs, t: Pgs, rs: Records)
         }
     }
     assert(redo(t, rs) =~= redo(s, rs));
-}
-
-// --- how many pages the records cover ---
-
-/// How many numbers below `n` satisfy `f`.
-pub open spec fn many(f: spec_fn(int) -> bool, n: nat) -> nat
-    decreases n,
-{
-    if n == 0 {
-        0
-    } else {
-        many(f, (n - 1) as nat) + if f(n - 1) { 1nat } else { 0 }
-    }
-}
-
-pub proof fn lemma_many_le(f: spec_fn(int) -> bool, n: nat, m: nat)
-    requires
-        n <= m,
-    ensures
-        many(f, n) <= many(f, m),
-    decreases m,
-{
-    if n < m {
-        lemma_many_le(f, n, (m - 1) as nat);
-    }
-}
-
-proof fn lemma_many_or(h: spec_fn(int) -> bool, f: spec_fn(int) -> bool, g: spec_fn(int) -> bool, n: nat)
-    requires
-        forall|b: int| 0 <= b < n && #[trigger] h(b) ==> f(b) || g(b),
-    ensures
-        many(h, n) <= many(f, n) + many(g, n),
-    decreases n,
-{
-    if n > 0 {
-        lemma_many_or(h, f, g, (n - 1) as nat);
-    }
-}
-
-proof fn lemma_many_one(f: spec_fn(int) -> bool, k: int, n: nat)
-    requires
-        forall|b: int| #[trigger] f(b) ==> b == k,
-    ensures
-        many(f, n) <= if k < n { 1nat } else { 0 },
-    decreases n,
-{
-    if n > 0 {
-        lemma_many_one(f, k, (n - 1) as nat);
-    }
-}
-
-/// The pages record `r` covers.
-spec fn in_rec(r: Seq<u8>) -> spec_fn(int) -> bool {
-    |b: int| rec_top(r, b) is Some
-}
-
-/// The pages the records cover.
-pub open spec fn covered(rs: Records) -> spec_fn(int) -> bool {
-    |b: int| top(rs, b) is Some
-}
-
-proof fn lemma_in_rec(r: Seq<u8>, n: nat)
-    ensures
-        many(in_rec(r), n) * ENTRY <= r.len(),
-    decreases r.len(),
-{
-    if r.len() < ENTRY {
-        lemma_many_none(in_rec(r), n);
-    } else {
-        let t = r.skip(ENTRY as int);
-        lemma_in_rec(t, n);
-        let one = |b: int| ent_id(r) == b;
-        lemma_many_one(one, ent_id(r) as int, n);
-        lemma_many_or(in_rec(r), in_rec(t), one, n);
-    }
-}
-
-proof fn lemma_many_none(f: spec_fn(int) -> bool, n: nat)
-    requires
-        forall|b: int| !#[trigger] f(b),
-    ensures
-        many(f, n) == 0,
-    decreases n,
-{
-    if n > 0 {
-        lemma_many_none(f, (n - 1) as nat);
-    }
-}
-
-/// Each page covered takes an entry in the log.
-pub proof fn lemma_covered_len(rs: Records, n: nat)
-    ensures
-        many(covered(rs), n) * ENTRY <= encode(rs).len(),
-    decreases rs.len(),
-{
-    if rs.len() == 0 {
-        lemma_many_none(covered(rs), n);
-    } else {
-        lemma_covered_len(rs.drop_last(), n);
-        lemma_in_rec(rs.last(), n);
-        lemma_many_or(covered(rs), covered(rs.drop_last()), in_rec(rs.last()), n);
-    }
 }
 
 /// Appends the entry for page `id`.

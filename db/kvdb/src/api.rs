@@ -13,7 +13,7 @@ use db_disk::disk::{steps, Media};
 #[cfg(verus_only)]
 use db_disk::part::*;
 #[cfg(verus_only)]
-use db_txn::db::{born, crash_safe, crash_safe_commit, frame, seek_event};
+use db_txn::db::{born, crash_safe, crash_safe_commit, frame, same_room, seek_event};
 #[allow(unused_imports)]
 use db_txn::history::*;
 #[cfg(verus_only)]
@@ -21,8 +21,6 @@ use db_txn::batch::val_view;
 use db_txn::key::copy;
 #[cfg(verus_only)]
 use dbpager::kv::{harmless, recovers_to};
-#[cfg(verus_only)]
-use dbpager::vol::cramped;
 #[cfg(verus_only)]
 use dbpager::pager::too_small;
 use dbpager::vol::NotOpened;
@@ -48,7 +46,7 @@ pub enum Error {
     NoTxn,
     /// A transaction that committed since this one began wrote a key this one read. It is gone; run it again.
     Conflict,
-    /// From `put`: the key is longer than `MAX_KEY` bytes, or key and value together than `MAX_ENTRY`. From a commit: the
+    /// From `put`: the key is longer than `MAX_KEY` bytes, or the value than `MAX_VALUE`. From a commit: the
     /// transaction does not fit in the log.
     TooBig,
     /// No room for more pages, or 2^64 transactions.
@@ -115,6 +113,8 @@ pub open spec fn quiet<D: Disk>(a: &Db<D>, b: &Db<D>) -> bool {
     &&& b.hist() == a.hist()
     &&& b.state() == a.state()
     &&& b.dead() == a.dead()
+    &&& b.waiting() == a.waiting()
+    &&& same_room(a, b)
 }
 
 /// `quiet`, and `t` goes on seeing what it saw.
@@ -147,7 +147,10 @@ pub open spec fn committed_lazy<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, r: Result
         &&& e is Io <==> b.dead()
         &&& e is Conflict ==> overtaken(a.history(), t)
         &&& e is Io ==> a.faulty()
-        &&& !(e is Conflict) ==> a.faulty() || !a.has_room(t)
+        &&& !(e is Conflict || e is Full || e is TooBig) ==> a.faulty()
+        &&& e is Full ==> a.crowded(t)
+        &&& e is Full || e is TooBig ==> !a.has_room(t)
+        &&& !(e is Io) ==> same_room(a, b)
         &&& b.history() == a.history().push(
             if e is Io {
                 Event::InDoubt { t }
@@ -174,7 +177,10 @@ pub open spec fn committed_now<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, r: Result<
         &&& e is Io <==> b.dead()
         &&& e is Conflict ==> overtaken(a.history(), t)
         &&& e is Io ==> a.faulty()
-        &&& !(e is Conflict) ==> a.faulty() || !a.has_room(t)
+        &&& !(e is Conflict || e is Full || e is TooBig) ==> a.faulty()
+        &&& e is Full ==> a.crowded(t)
+        &&& e is Full || e is TooBig ==> !a.has_room(t)
+        &&& !(e is Io) ==> same_room(a, b)
         &&& e is Io ==> {
             ||| b.state() == a.state() && b.history() == a.history().push(Event::InDoubt { t })
             ||| b.history() == h && took_effect(c, a.snapshot(t), a.state(), b.state())
@@ -183,7 +189,7 @@ pub open spec fn committed_now<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, r: Result<
     }
 }
 
-/// The database on the log device `L` and the page device `P`.
+/// The database on the device `D`.
 pub struct Database<D: Disk> {
     /// `None`: a call panicked.
     db: Option<Box<Db<D>>>,
@@ -245,11 +251,12 @@ impl<D: Disk> Database<D> {
                     n,
                     |s: KvMap| crash_consistent(self.db().history(), self.db().init(), self.db().state(), s),
                 ),
-            !self.db().dead() ==> forall|n: Media| #[trigger]
+            !self.db().dead() && self.db().waiting() == 0 ==> forall|n: Media| #[trigger]
                 past(&self.db()).last().crashes_to(n) ==> reopens(n, |s: KvMap| s == self.db().state()),
     {
         use_type_invariant(self);
         crate::db::theorem(&self.db());
+        crate::db::lemma_past(&self.db());
     }
 
     pub(crate) fn of(db: Box<Db<D>>) -> (r: Self)
@@ -319,7 +326,6 @@ impl<D: Disk> Database<D> {
                 &&& {
                     ||| dev@.faulty
                     ||| recovers_to(dev@.media).contains(None)
-                    ||| cramped(dev@.media.cur)
                     ||| dev@.blocks() > usize::MAX
                 }
             },
@@ -572,6 +578,7 @@ impl<D: Disk> Database<D> {
 
     /// Commits `t`, visible at once and durable from the next `sync` that returns `Ok`. After any error `t` has ended; only
     /// after `Io` may a crash keep it.
+    /// Until then it is in this process's memory, and lost when that ends or the database is dropped, however orderly.
     pub fn commit_lazy(&mut self, t: u64) -> (r: Result<(), Error>)
         ensures
             old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
@@ -602,6 +609,7 @@ impl<D: Disk> Database<D> {
                 &&& frame(&a, &b)
                 &&& crash_safe(&a, &b)
                 &&& b.state() == a.state()
+                &&& same_room(&a, &b)
                 &&& r is Ok ==> !b.dead() && b.history() == a.history().push(Event::Sync)
                 &&& r matches Err(e) ==> e is Io && b.dead() && b.history() == a.history()
             },

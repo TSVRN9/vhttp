@@ -1,7 +1,8 @@
-//! A write set as a vector sorted by key: what a transaction buffers and what one commit hands to the store.
+//! A write set as a list sorted by key: what a transaction buffers and what one commit hands to the store.
 use crate::key::*;
 use crate::model::*;
 use crate::range::*;
+use crate::runs::*;
 use dbspec::bytes::*;
 use dbspec::seams::*;
 use vstd::prelude::*;
@@ -9,7 +10,7 @@ use vstd::prelude::*;
 verus! {
 
 pub struct Batch {
-    pub ents: Vec<WriteV>,
+    pub ents: Runs<WriteV>,
 }
 
 pub open spec fn val_view(o: Option<Vec<u8>>) -> Option<Bytes> {
@@ -95,7 +96,8 @@ impl View for Batch {
 
 impl Batch {
     pub open spec fn inv(&self) -> bool {
-        sorted(self.ents@)
+        &&& self.ents.wf()
+        &&& sorted(self.ents@)
     }
 
     pub fn new() -> (r: Batch)
@@ -103,7 +105,7 @@ impl Batch {
             r.inv(),
             r@ == Map::<Bytes, Option<Bytes>>::empty(),
     {
-        Batch { ents: Vec::new() }
+        Batch { ents: Runs::new() }
     }
 
     pub fn is_empty(&self) -> (b: bool)
@@ -134,7 +136,7 @@ impl Batch {
 
         let n = self.ents.len();
         // appending in key order is the common case
-        if n == 0 || matches!(cmp(&self.ents[n - 1].0, k), Ord3::Less) {
+        if n == 0 || matches!(cmp(&self.ents.at(n - 1).0, k), Ord3::Less) {
             return n;
         }
         let mut lo = 0usize;
@@ -150,7 +152,7 @@ impl Batch {
             broadcast use group_key;
 
             let mid = lo + (hi - lo) / 2;
-            match cmp(&self.ents[mid].0, k) {
+            match cmp(&self.ents.at(mid).0, k) {
                 Ord3::Less => {
                     assert forall|i: int| 0 <= i < mid + 1 implies lex_lt(#[trigger] self.ents@[i].0@, k@) by {
                         assert(i < mid ==> lex_lt(self.ents@[i].0@, self.ents@[mid as int].0@));
@@ -185,8 +187,8 @@ impl Batch {
         proof {
             lemma_set_of(self.ents@);
         }
-        if n < self.ents.len() && matches!(cmp(&self.ents[n].0, k), Ord3::Same) {
-            Some(&self.ents[n])
+        if n < self.ents.len() && matches!(cmp(&self.ents.at(n).0, k), Ord3::Same) {
+            Some(self.ents.at(n))
         } else {
             proof {
                 if self@.dom().contains(k@) {
@@ -211,7 +213,7 @@ impl Batch {
         proof {
             lemma_set_of(self.ents@);
         }
-        if n < self.ents.len() && r.below(&self.ents[n].0) {
+        if n < self.ents.len() && r.below(&self.ents.at(n).0) {
             proof {
                 assert(self@.dom().contains(self.ents@[n as int].0@));
                 assert(r.has(self.ents@[n as int].0@));
@@ -242,7 +244,7 @@ impl Batch {
         let ghost s0 = self.ents@;
         let ghost k = key@;
         let ghost v = val_view(val);
-        if n < self.ents.len() && matches!(cmp(&self.ents[n].0, &key), Ord3::Same) {
+        if n < self.ents.len() && matches!(cmp(&self.ents.at(n).0, &key), Ord3::Same) {
             self.ents.set(n, (key, val));
             proof {
                 let s1 = self.ents@;
@@ -269,6 +271,154 @@ impl Batch {
             }
         }
     }
+}
+
+/// What there was at a key before a write to it: no write, or this one.
+pub type Before = (Vec<u8>, Option<Option<Vec<u8>>>);
+
+/// `w` with one key as it was.
+pub open spec fn undo1(w: Writes, b: Before) -> Writes {
+    match b.1 {
+        None => w.remove(b.0@),
+        Some(v) => w.insert(b.0@, val_view(v)),
+    }
+}
+
+/// `w` with every key of `u` as it was, the newest first.
+pub open spec fn undo(w: Writes, u: Seq<Before>) -> Writes
+    decreases u.len(),
+{
+    if u.len() == 0 {
+        w
+    } else {
+        undo(undo1(w, u.last()), u.drop_last())
+    }
+}
+
+impl Batch {
+    /// Takes the write to `key` out, if there is one.
+    pub fn take(&mut self, key: &[u8]) -> (r: Option<WriteV>)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self)@ == old(self)@.remove(key@),
+            r is Some == old(self)@.dom().contains(key@),
+            r matches Some(e) ==> e.0@ == key@ && val_view(e.1) == old(self)@[key@],
+    {
+        broadcast use group_key;
+
+        let n = self.lower(key);
+        let ghost s0 = self.ents@;
+        proof {
+            lemma_set_of(s0);
+        }
+        if n < self.ents.len() && matches!(cmp(&self.ents.at(n).0, key), Ord3::Same) {
+            let e = self.ents.remove(n);
+            proof {
+                let s1 = self.ents@;
+                assert(forall|i: int| 0 <= i < n ==> s1[i] == s0[i]);
+                assert(forall|i: int| n <= i < s1.len() ==> s1[i] == s0[i + 1]);
+                lemma_taken(s0, s1, key@, n as int);
+            }
+            Some(e)
+        } else {
+            proof {
+                if self@.dom().contains(key@) {
+                    let i = choose|i: int| 0 <= i < self.ents@.len() && #[trigger] self.ents@[i].0@ == key@;
+                    assert(i > n ==> lex_lt(self.ents@[n as int].0@, self.ents@[i].0@));
+                }
+                assert(self@.remove(key@) =~= self@);
+            }
+            None
+        }
+    }
+
+    /// `put` that notes in `u` what it replaced.
+    pub fn put_noting(&mut self, key: Vec<u8>, val: Option<Vec<u8>>, u: &mut Vec<Before>)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self)@ == old(self)@.insert(key@, val_view(val)),
+            undo(final(self)@, final(u)@) == undo(old(self)@, old(u)@),
+    {
+        let ghost w = self@;
+        let was = match self.take(&key) {
+            Some(e) => (e.0, Some(e.1)),
+            None => (copy(&key), None),
+        };
+        u.push(was);
+        self.put(key, val);
+        proof {
+            assert(self@ =~= w.insert(key@, val_view(val)));
+            assert(u@.drop_last() =~= old(u)@);
+            assert(undo1(self@, was) =~= w);
+        }
+    }
+
+    /// Back to where `u` starts.
+    pub fn restore(&mut self, u: Vec<Before>)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self)@ == undo(old(self)@, u@),
+    {
+        let mut u = u;
+        let ghost end = undo(self@, u@);
+        while u.len() > 0
+            invariant
+                self.inv(),
+                undo(self@, u@) == end,
+            decreases u.len(),
+        {
+            let ghost (w, s) = (self@, u@);
+            let b = u.pop();
+            assert(u@ =~= s.drop_last());
+            if let Some((k, v)) = b {
+                match v {
+                    None => {
+                        let _x = self.take(&k);
+                    },
+                    Some(v) => self.put(k, v),
+                }
+            }
+        }
+    }
+}
+
+proof fn lemma_taken(s0: Seq<WriteV>, s1: Seq<WriteV>, k: Bytes, n: int)
+    requires
+        sorted(s0),
+        0 <= n < s0.len(),
+        s0[n].0@ == k,
+        s1.len() == s0.len() - 1,
+        forall|i: int| 0 <= i < n ==> s1[i] == s0[i],
+        forall|i: int| n <= i < s1.len() ==> s1[i] == s0[i + 1],
+    ensures
+        sorted(s1),
+        set_of(s1) == set_of(s0).remove(k),
+{
+    broadcast use group_key;
+
+    lemma_set_of(s0);
+    lemma_set_of(s1);
+    let a = set_of(s1);
+    let b = set_of(s0).remove(k);
+    assert forall|x: Bytes| a.dom().contains(x) implies b.dom().contains(x) && #[trigger] a[x] == b[x] by {
+        let i = choose|i: int| 0 <= i < s1.len() && #[trigger] s1[i].0@ == x;
+        let j = if i < n { i } else { i + 1 };
+        assert(s0[j].0@ == x);
+        assert(if j < n { lex_lt(s0[j].0@, s0[n].0@) } else { lex_lt(s0[n].0@, s0[j].0@) });
+    }
+    assert forall|x: Bytes| b.dom().contains(x) implies a.dom().contains(x) by {
+        let i = choose|i: int| 0 <= i < s0.len() && #[trigger] s0[i].0@ == x;
+        let j = if i < n { i } else { i - 1 };
+        assert(s1[j] == s0[i]);
+        assert(s1[j].0@ == x);
+    }
+    assert(a =~= b);
 }
 
 proof fn lemma_put(s0: Seq<WriteV>, s1: Seq<WriteV>, k: Bytes, v: Option<Bytes>, n: int, grew: bool)
@@ -310,6 +460,112 @@ proof fn lemma_put(s0: Seq<WriteV>, s1: Seq<WriteV>, k: Bytes, v: Option<Bytes>,
         }
     }
     assert(a =~= b);
+}
+
+// ---- two lists of old values as one ----
+
+/// `a` and `b` as one: where both have a key, `a` has the say.
+pub open spec fn is_fold(u: Writes, a: Writes, b: Writes) -> bool {
+    forall|k: Bytes| #![trigger u.dom().contains(k)]
+        (u.dom().contains(k) <==> a.dom().contains(k) || b.dom().contains(k)) && (u.dom().contains(k) ==> u[k] == (
+        if a.dom().contains(k) {
+            a[k]
+        } else {
+            b[k]
+        }))
+}
+
+/// The shorter one is put into the longer one, so an entry moves only into a list of at least twice the length it was in.
+pub fn fold(a: Batch, b: Batch) -> (u: Batch)
+    requires
+        a.inv(),
+        b.inv(),
+    ensures
+        u.inv(),
+        is_fold(u@, a@, b@),
+{
+    if a.ents.len() <= b.ents.len() {
+        let ghost e = a.ents@;
+        let ghost n = e.len();
+        let mut xs = a.ents.into_vec();
+        let mut u = b;
+        proof {
+            lemma_set_of(e);
+        }
+        while xs.len() > 0
+            invariant
+                u.inv(),
+                a@ == set_of(e),
+                n == e.len(),
+                xs@.len() <= n,
+                xs@ == e.take(xs@.len() as int),
+                forall|i: int| 0 <= i < n ==> a@.dom().contains(#[trigger] e[i].0@) && a@[e[i].0@] == val_view(e[i].1),
+                forall|k: Bytes| #![trigger u@.dom().contains(k)]
+                    (u@.dom().contains(k) <==> b@.dom().contains(k) || exists|i: int| xs@.len() <= i < n && #[trigger] e[i].0@ == k)
+                        && ((exists|i: int| xs@.len() <= i < n && #[trigger] e[i].0@ == k) ==> u@[k] == a@[k]) && (!(exists|
+                        i: int,
+                    |
+                        xs@.len() <= i < n && #[trigger] e[i].0@ == k) ==> u@[k] == b@[k]),
+            decreases xs@.len(),
+        {
+            let ghost u0 = u@;
+            let ghost m = xs@.len() as int;
+            if let Some((k, v)) = xs.pop() {
+                assert(e[m - 1] == (k, v));
+                u.put(k, v);
+                proof {
+                    assert forall|x: Bytes| #![trigger u@.dom().contains(x)]
+                        (exists|i: int| m - 1 <= i < n && #[trigger] e[i].0@ == x) == (x == k@ || exists|i: int|
+                            m <= i < n && #[trigger] e[i].0@ == x) by {
+                        assert(e[m - 1].0@ == k@);
+                    }
+                    assert forall|x: Bytes| #[trigger] u@.dom().contains(x) == (x == k@ || u0.dom().contains(x)) by {}
+                }
+            }
+        }
+        u
+    } else {
+        let ghost e = b.ents@;
+        let ghost n = e.len();
+        let mut xs = b.ents.into_vec();
+        let mut u = a;
+        proof {
+            lemma_set_of(e);
+        }
+        while xs.len() > 0
+            invariant
+                u.inv(),
+                b@ == set_of(e),
+                n == e.len(),
+                xs@.len() <= n,
+                xs@ == e.take(xs@.len() as int),
+                forall|i: int| 0 <= i < n ==> b@.dom().contains(#[trigger] e[i].0@) && b@[e[i].0@] == val_view(e[i].1),
+                forall|k: Bytes| #![trigger u@.dom().contains(k)]
+                    (u@.dom().contains(k) <==> a@.dom().contains(k) || exists|i: int| xs@.len() <= i < n && #[trigger] e[i].0@ == k)
+                        && (a@.dom().contains(k) ==> u@[k] == a@[k]) && (!a@.dom().contains(k) && u@.dom().contains(k) ==> u@[k]
+                        == b@[k]),
+            decreases xs@.len(),
+        {
+            let ghost u0 = u@;
+            let ghost m = xs@.len() as int;
+            if let Some((k, v)) = xs.pop() {
+                assert(e[m - 1] == (k, v));
+                let new = u.find(&k).is_none();
+                if new {
+                    u.put(k, v);
+                }
+                proof {
+                    assert forall|x: Bytes| #![trigger u@.dom().contains(x)]
+                        (exists|i: int| m - 1 <= i < n && #[trigger] e[i].0@ == x) == (x == k@ || exists|i: int|
+                            m <= i < n && #[trigger] e[i].0@ == x) by {
+                        assert(e[m - 1].0@ == k@);
+                    }
+                    assert forall|x: Bytes| #[trigger] u@.dom().contains(x) == (x == k@ || u0.dom().contains(x)) by {}
+                }
+            }
+        }
+        u
+    }
 }
 
 } // verus!

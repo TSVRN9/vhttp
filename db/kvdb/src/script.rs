@@ -2,6 +2,8 @@
 //! Only `db_query`'s `sem` gives statements their meaning here; no key, version or transaction number occurs.
 #[cfg(verus_only)]
 use crate::text::*;
+#[cfg(verus_only)]
+use db_query::meter::{free_of_charge, then, Cost};
 #[allow(unused_imports)]
 use db_query::sem::*;
 #[allow(unused_imports)]
@@ -50,6 +52,100 @@ pub open spec fn run(db: SDb, s: Script) -> Option<SDb>
     }
 }
 
+/// Some statement of `s` was one that can write, and was not refused: any but a SELECT.
+pub open spec fn did_write(s: Script) -> bool {
+    exists|i: int| 0 <= i < s.len() && can_write(#[trigger] s[i])
+}
+
+pub open spec fn can_write(x: Said) -> bool {
+    x.out matches Ok(o) && !(o is Rows)
+}
+
+pub proof fn lemma_wrote(s: Script, x: Said)
+    ensures
+        did_write(s.push(x)) == (did_write(s) || can_write(x)),
+{
+    let r = s.push(x);
+    if did_write(s) {
+        let i = choose|i: int| 0 <= i < s.len() && can_write(#[trigger] s[i]);
+        assert(can_write(r[i]));
+    }
+    if can_write(x) {
+        assert(can_write(r[s.len() as int]));
+    }
+    if did_write(r) {
+        let i = choose|i: int| 0 <= i < r.len() && can_write(#[trigger] r[i]);
+        assert(i < s.len() ==> can_write(s[i]));
+    }
+}
+
+/// Who only read leaves the database as it was.
+pub proof fn lemma_only_read(db: SDb, s: Script)
+    requires
+        run(db, s) is Some,
+        !did_write(s),
+    ensures
+        run(db, s) == Some(db),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let x = s.last();
+        assert(s.drop_last().push(x) =~= s);
+        lemma_wrote(s.drop_last(), x);
+        lemma_only_read(db, s.drop_last());
+        lemma_rows_only(x.sql, x.params, db);
+    }
+}
+
+/// What the statements that ran have cost, over the life of the database handle: how many there were, and what they asked of the
+/// store below (`db_query::meter`). A count only grows where a statement is run (`stmt::statement`).
+pub ghost struct Toll {
+    pub runs: nat,
+    pub reads: nat,
+    pub writes: nat,
+    pub cmps: nat,
+}
+
+/// From `a` to `b` at most `n` statements ran, for no more than `c`.
+pub open spec fn within(a: Toll, b: Toll, n: nat, c: Cost) -> bool {
+    &&& a.runs <= b.runs <= a.runs + n
+    &&& a.reads <= b.reads <= a.reads + c.reads
+    &&& a.writes <= b.writes <= a.writes + c.writes
+    &&& a.cmps <= b.cmps <= a.cmps + c.cmps
+}
+
+/// The most that running `s` once on `db` costs, each statement on what the ones before it lead to; none runs after one whose
+/// answer is another.
+pub open spec fn run_cost(db: SDb, s: Script) -> Cost
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        free_of_charge()
+    } else {
+        let c = run_cost(db, s.drop_last());
+        match run(db, s.drop_last()) {
+            Some(d) => then(c, costs(s.last().sql, s.last().params, d)),
+            None => c,
+        }
+    }
+}
+
+pub proof fn lemma_run_cost(db: SDb, s: Script, n: int, a: Toll, b: Toll)
+    requires
+        0 <= n <= s.len(),
+        within(a, b, n as nat, run_cost(db, s.take(n))),
+    ensures
+        within(a, b, s.len(), run_cost(db, s)),
+    decreases s.len() - n,
+{
+    if n < s.len() {
+        assert(s.take(n + 1).drop_last() =~= s.take(n));
+        lemma_run_cost(db, s, n + 1, a, b);
+    } else {
+        assert(s.take(n) =~= s);
+    }
+}
+
 /// Whole transactions, one after the other.
 pub open spec fn run_all(db: SDb, ss: Seq<Script>) -> Option<SDb>
     decreases ss.len(),
@@ -84,6 +180,11 @@ pub open spec fn saw(l: Log, n: nat, s: Script) -> bool {
 pub open spec fn accounts(l: Log, now: SDb) -> bool {
     &&& run_all(l.first, l.done) == Some(now)
     &&& forall|i: int| 0 <= i < l.others.len() ==> saw(l, (#[trigger] l.others[i]).0, l.others[i].1)
+}
+
+/// `d` is what all transactions of the log but the last lead to.
+pub open spec fn without_last(l: Log, d: SDb) -> bool {
+    l.done.len() > 0 && run_all(l.first, l.done.drop_last()) == Some(d)
 }
 
 /// `b` is `a` with more transactions.

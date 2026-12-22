@@ -2,9 +2,9 @@
 
 `db::Db<D>` is `TxnDb<Mvcc<TreeKv<D>>>`: the calls are those of `docs/db/txn/interface.md`. `D` is the device, one file.
 
-- `db::create(dev, log)`: an empty database on a fresh device, with a log of `log` blocks. A few blocks must be left for pages; the log's size
-  bounds a commit (one 4100-byte entry a page). A crash before it returns can leave anything: create under a temporary name, then
-  `FileDisk::publish`.
+- `db::create(dev, log)`: an empty database on a fresh device, with a log of `log` blocks, at least 5. A few blocks must be left for pages; the
+  log's size bounds a commit (one 4100-byte entry a page). A crash before it returns can leave anything, which `open` would refuse: create
+  under a temporary name, then `FileDisk::publish` the file. Where the file has its name, there is a database.
 - `db::open(dev)`: the database a crash or an orderly end left; of any other bytes an error, or the database they happen to be
   (`../pager/interface.md`, "Opening any file"). No precondition. Reads every page in use, and writes back what came from the page file.
 - `db::open_known(dev)`: the same for a caller that has proved the device holds a database; reads the header, the log and page 0.
@@ -14,6 +14,13 @@
   either `open` returns.
 - `lives::theorem_lives`: the claim over any number of lives; `example.rs` is a program over three.
 - `session::Sql`: the SQL database. `create`, `open`, `connect`, `run(connection, text, parameters)`; `Sql::theorem` is the claim.
+  How to use it, with a program: `../README.md`.
+  - `set_limit(connection, bytes)`: how much a transaction may keep for its COMMIT (`weight`), 64 MiB at first. One that only read passes it freely and then keeps nothing; one that wrote gets
+    `Fail::Limit` exactly when statement and answer would pass it. `false`, and no change, if the open transaction keeps more already.
+  - What an error means is `Sql::because`: `Full` (no page or no number left), `TooBig` (`rel::too_long`: the statement as `sem` has it makes a database with an entry too long for the store;
+    for a COMMIT `rel::some_too_long`; or `refused`: the writes do not fit), all others the device. `Conflict` only if the transaction wrote (`script::did_write`) and an answer changed.
+  - What a call costs is `priced`: each statement at most `text::costs`, a COMMIT each of its statements once more and nothing if it only read.
+- When a commit returns `Full`: close the database, `FileDisk::grow`, open again (`../pager/interface.md`, "A longer file").
 - `sql::SqlMap::new(&mut db, t)`: transaction `t` as `db_query::map::OrderedMap`.
 
 After `Err(Io)` the database is dead: drop it and `open` again, on a file handle that reads the drive (`docs/db/TRUSTED.md`, the adapter).

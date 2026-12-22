@@ -1,0 +1,148 @@
+# The database
+
+An embedded database in one file: keys and values with serializable transactions, and a subset of SQL on top, written in Rust and
+verified with [Verus](https://github.com/verus-lang/verus). There is no server, and no `unsafe` but one call of the operating system in the file layer. It is young: nobody has run it in production,
+and its limits are listed below.
+
+## From Rust
+
+`dbkv` (`db/kvdb`) is the database, `db-disk-file` (`db/disk-file`) the file under it, `db-query` (`db/query`) has the values. `cargo test -p dbkv` compiles
+and runs the program below as it stands here.
+
+```rust
+use db_disk_file::FileDisk;
+use db_query::exec::Out;
+use db_query::val::{Val, Value};
+use dbkv::session::{Fail, Sql};
+use dbspec::seams::DbError;
+
+fn text(s: &str) -> Value {
+    Val::Text(s.as_bytes().to_vec())
+}
+
+/// Runs one statement on connection `c`.
+fn run(db: &mut Sql<FileDisk>, c: usize, sql: &str, params: Vec<Value>) -> Result<Out, String> {
+    db.run(c, sql.as_bytes(), &params).map_err(|e| match e {
+        Fail::Sql(_) => "the statement is wrong, or its data refuses it".into(),
+        Fail::Store(DbError::Conflict) => "conflict".into(),
+        Fail::Store(DbError::Full) => "no room: close the database, make the file longer, open it again".into(),
+        Fail::Store(e) => format!("the store: {e:?}"),
+        Fail::Limit => "the transaction would keep more than it may".into(),
+        Fail::RolledBack => "an earlier error ended this transaction: send ROLLBACK".into(),
+        Fail::Closed => "the device failed earlier: open the database again".into(),
+        Fail::NoConn => "no such connection".into(),
+    })
+}
+
+/// Moves `n` from one account to another. `false`: there is not enough.
+fn pay(db: &mut Sql<FileDisk>, c: usize, from: &str, to: &str, n: i64) -> Result<bool, String> {
+    loop {
+        run(db, c, "BEGIN", vec![])?;
+        let found = run(db, c, "SELECT balance FROM account WHERE name = $1", vec![text(from)])?;
+        let enough = matches!(&found, Out::Rows(_, rows) if matches!(rows[..], [ref r] if matches!(r[0], Val::Int(b) if b >= n)));
+        if !enough {
+            run(db, c, "ROLLBACK", vec![])?;
+            return Ok(false);
+        }
+        run(db, c, "UPDATE account SET balance = balance - $1 WHERE name = $2", vec![Val::Int(n), text(from)])?;
+        run(db, c, "UPDATE account SET balance = balance + $1 WHERE name = $2", vec![Val::Int(n), text(to)])?;
+        match run(db, c, "COMMIT", vec![]) {
+            // on the drive, whole
+            Ok(_) => return Ok(true),
+            // somebody else changed what this transaction was told: nothing of it happened, so do it again
+            Err(e) if e == "conflict" => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn main() -> Result<(), String> {
+    let dir = std::env::temp_dir().join(format!("dbkv-readme-{}", std::process::id()));
+    std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let (new, path) = (dir.join("bank.new"), dir.join("bank.db"));
+
+    // A file of 2000 blocks of 4 KiB, 200 of them for the log. It gets its name when it is whole.
+    let file = FileDisk::create(&new, 2000).map_err(|e| e.to_string())?;
+    let mut db = Sql::create(file, 200).map_err(|e| format!("{e:?}"))?;
+    FileDisk::publish(&new, &path).map_err(|e| e.to_string())?;
+
+    let c = db.connect();
+    run(&mut db, c, "CREATE TABLE account (name TEXT PRIMARY KEY, balance INT NOT NULL)", vec![])?;
+    run(&mut db, c, "INSERT INTO account VALUES ('ann', 100), ('bob', 20)", vec![])?;
+    assert!(pay(&mut db, c, "ann", "bob", 70)?);
+    assert!(!pay(&mut db, c, "ann", "bob", 70)?);
+    drop(db);
+
+    // Later, or after a crash.
+    let file = FileDisk::open(&path).map_err(|e| e.to_string())?;
+    let mut db = Sql::open(file).map_err(|e| format!("{:?}", e.why))?;
+    let c = db.connect();
+    let Out::Rows(_, rows) = run(&mut db, c, "SELECT name, balance FROM account", vec![])? else { panic!() };
+    let rows: Vec<_> = rows.iter().map(|r| match &r[..] {
+        [Val::Text(n), Val::Int(b)] => (String::from_utf8_lossy(n).into_owned(), *b),
+        _ => panic!(),
+    }).collect();
+    assert_eq!(rows, [("ann".to_string(), 30), ("bob".to_string(), 90)]);
+
+    drop(db);
+    std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())
+}
+```
+
+- **Connections** are numbers. Each has at most one transaction open, and all of them are used by one thread.
+- **A statement outside BEGIN and COMMIT** is a transaction by itself, on the drive when `run` returns.
+- **An error of SQL** changes nothing, and an open transaction goes on. An error of the store ends the transaction.
+- **A conflict** is met by running the transaction again, as `pay` does. A transaction that wrote nothing never has one.
+- **What a transaction keeps.** It holds its statements and a copy of their answers in memory until it ends, 64 MiB at most; `Sql::set_limit` sets another
+  limit. A transaction that only read may go on reading past the limit and then keeps nothing. One that has written, or writes after that, gets
+  `Fail::Limit` and is rolled back. A limit of 0 is for a transaction that only reads. Send ROLLBACK or COMMIT when done.
+- **A longer file.** After `Full`: drop the database, `FileDisk::grow(&path, blocks)`, open again.
+- **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.
+- **Keys and values without SQL:** `dbkv::api`. **From many threads:** `db_guard::Db`, keys and values only.
+- **By hand:** `cargo run --release -p db-cli --bin dbsh -- FILE` (`cli.md`). The SQL itself: `query/semantics.md`.
+
+## What is guaranteed
+
+Proved for the code that runs, by Verus, from the premises below:
+
+- **Serializable.** The transactions that committed give the answers and the final contents that they would give one after the other, each after those that had
+  committed before it began. No anomaly is left to the application.
+- **Durable and whole.** What a COMMIT that returned `Ok` wrote is there after any crash, also after a crash while recovering from a crash. A transaction
+  that had not committed leaves nothing. One whose COMMIT was cut short is there whole or not at all.
+- **The right answer.** Each statement does what `query/semantics.md` and `db/query/src/sem.rs` say, on the data its transaction sees: the same
+  rows in the same order, or the same error. The indexes and the plan show in no answer.
+- **Errors mean what they say.** `Conflict`: the transaction wrote, and one of its answers would now be another. `Full`: there were no more free pages than the
+  transaction may need, or 2^64 transactions were made. `TooBig`: a statement, which is one of
+  the transaction's, would make an entry (a row, a schema, a key of an index) longer than the store takes, or the whole transaction does not fit the log. `Limit`: it has written
+  and would keep more than the limit. `Io`, `Read` and `Corrupt`: only if the device may fail.
+- **Known work.** How many entries a statement reads and writes and how many rows it compares is bounded by a formula of its text and the data (`dbkv::text::costs`).
+  A COMMIT runs each statement once more at most, only if the transaction wrote, and never a third time.
+- **No panic, no endless loop** (memory that runs out ends the process, which counts as a crash), and any file at all can be given to `dbkv::db::open` or `dbkv::api::open`: the answer is a whole database or an error.
+
+## On which premises
+
+`TRUSTED.md` has them in full. In short:
+
+- **The drive.** What was flushed stays. A crash leaves of each byte written since the last flush an old or a new value, in any mixture, and all other bytes alone. A read
+  gives back what is there or fails, except for damage of up to 4 bytes in a row in a block, which is noticed. Not assumed: that a block is written in one piece, or in order.
+- **Nobody else writes the file** while it is open.
+- **`db-disk-file`** does with the file what its contract says. It is plain Rust, about reading, writing and flushing.
+- **Verus, the Rust compiler, the processor and the memory** work, and the specifications say what you want. `TRUSTED.md` lists which to read.
+
+What else the owner may have to add to that list is in `open-questions.md`.
+
+## What is not guaranteed
+
+- **An old block that comes back**, or a flush that a drive acknowledged and lost: not always noticed (`open-questions.md`, 4).
+- **`Sql::open` on a file that another program made** or that holds keys and values without tables: its pages are checked, its tables are not. Use it on files that
+  `Sql::create` made.
+- **Time.** The bounds count entries, not pages or seconds. One case known to be slow is a check of UNIQUE that passes many entries deleted in the same transaction (U2). A
+  transaction can conflict again and again.
+- **Memory** besides what a transaction keeps for its COMMIT: the rows of one answer and of a sort are held in memory, and so is what was changed since the oldest open
+  transaction began.
+- **`db-guard`** and `dbsh` are plain Rust around the verified calls.
+
+## More
+
+`architecture.md`: the layers, the decisions and their reasons. `reviews/`: what others found when they tried to break it, with `reviews/answers.md`. `bench.md`: how
+fast it is. `stress.md`: the comparison with SQLite under power cuts.

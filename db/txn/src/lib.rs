@@ -12,6 +12,7 @@ pub mod merge;
 pub mod model;
 pub mod mvcc;
 pub mod range;
+pub mod runs;
 pub mod seek;
 pub mod serial;
 pub mod store;

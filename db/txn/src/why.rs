@@ -24,6 +24,8 @@ pub open spec fn why(m: Model, who: Seq<nat>) -> bool {
 pub open spec fn traced(c: Seq<TxEv>, a: Act) -> bool {
     &&& forall|k: Bytes| #[trigger] a.reads.contains(k) ==> observes(c, k)
     &&& forall|k: Bytes| #[trigger] a.writes.dom().contains(k) ==> wrote(c, k)
+    &&& a.mark matches Some(b) ==> b.n <= c.len() && forall|k: Bytes| #[trigger]
+        b.writes.dom().contains(k) ==> wrote(c.take(b.n as int), k)
 }
 
 proof fn lemma_overlaps_push(h: Seq<Event>, e: Event, t: nat, u: nat)
@@ -155,10 +157,14 @@ pub proof fn lemma_traced(c: Seq<TxEv>, a: Act, b: Act, ev: TxEv)
         forall|k: Bytes| #[trigger] b.reads.contains(k) ==> a.reads.contains(k) || match ev {
             TxEv::Get(j, _) => j == k,
             TxEv::Scan(lo, hi, _) => in_range(k, lo, hi),
-            TxEv::Write(_) => false,
+            TxEv::Write(_) | TxEv::Undo(_) => false,
         },
-        forall|k: Bytes| #[trigger] b.writes.dom().contains(k) ==> a.writes.dom().contains(k) || (ev matches TxEv::Write(w)
-            && w.0 == k),
+        forall|k: Bytes| #[trigger] b.writes.dom().contains(k) ==> (ev matches TxEv::Write(w) && w.0 == k) || if ev is Undo {
+            a.mark matches Some(q) && ev == TxEv::Undo(q.n) && q.writes.dom().contains(k)
+        } else {
+            a.writes.dom().contains(k)
+        },
+        b.mark == a.mark,
     ensures
         traced(c.push(ev), b),
 {
@@ -172,17 +178,19 @@ pub proof fn lemma_traced(c: Seq<TxEv>, a: Act, b: Act, ev: TxEv)
                 0 <= i < c.len() && match #[trigger] c[i] {
                     TxEv::Get(j, _) => j == k,
                     TxEv::Scan(lo, hi, _) => in_range(k, lo, hi),
-                    TxEv::Write(_) => false,
+                    TxEv::Write(_) | TxEv::Undo(_) => false,
                 };
             assert(d[i] == c[i]);
         }
     }
     assert forall|k: Bytes| #[trigger] b.writes.dom().contains(k) implies wrote(d, k) by {
-        if a.writes.dom().contains(k) {
-            assert(wrote(c, k));
-            let i = choose|i: int| 0 <= i < c.len() && (#[trigger] c[i] matches TxEv::Write(w) && w.0 == k);
-            assert(d[i] == c[i]);
+        assert(d.last() == ev && d.drop_last() =~= c);
+        if let TxEv::Undo(q) = ev {
+            assert(undone(c, q) =~= c.take(q as int));
         }
+    }
+    if let Some(q) = b.mark {
+        assert(d.take(q.n as int) =~= c.take(q.n as int));
     }
 }
 

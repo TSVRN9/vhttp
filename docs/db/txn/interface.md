@@ -18,8 +18,9 @@ A history is the list of what clients asked and were answered: `Begin`, `Call` (
 ## Below: `store::VersionedStore`, and `mvcc::Mvcc<K: dbspec::seams::Kv>` which implements it
 
 `Mvcc::open(kv)` needs nothing but the lead's `Kv` seam: `kv` holds the newest version and commits batches atomically, and
-`Mvcc` keeps in memory what open snapshots need of older versions. So the composition is
-`TxnDb::open(Mvcc::open(btree_kv))`. The trait keeps `append` and `sync` apart, so a store with group commit fits.
+`Mvcc` keeps in memory what open snapshots need of older versions: one undo record between two neighbours that somebody reads
+(`vers()`, `merge(ver)`), so at most as many as there are open transactions, and two (`TxnDb::lemma_layers`). So the composition is
+`TxnDb::start(Mvcc::open(btree_kv))`. The trait keeps `append` and `sync` apart, as `Kv` does.
 
 ## Above: `db::TxnDb<S: VersionedStore>`
 
@@ -31,14 +32,25 @@ All calls need `inv()`, all but `abort` need `!dead()`, and those on `t` need `a
 | `begin()` | a new id; `snapshot(t)` is the committed state | `Begin` |
 | `get(t, k)` | `lookup(seen(t), k)` | `Call Get` |
 | `scan(t, lo, hi)` | `is_scan(.., seen(t), lo, hi)` | `Call Scan` |
+| `chunk(t, from, to, most)` | the next entries of `[from, to)` in `seen(t)`, at most `most`, and where to go on. It reads at most `deep()` pages for one search, and one search more for each entry that is hidden; none is hidden from a transaction that wrote nothing and has the newest snapshot | `Call Scan`, up to there |
 | `seek(t, from)` | `is_seek(.., seen(t), from)`: the first entry at or after `from` | `Call Scan`, up to that entry |
 | `write(t, k, v)` | nothing; `seen(t)` changes | `Call Write` |
 | `commit(t)` | `Ok`: committed and durable. `Conflict`: only if a transaction that committed since `t` began wrote a key `t` observed (`history::overtaken`) | `Commit, Sync` or `Abort` |
-| `commit_lazy(t)`, `sync()` | the two halves: many commits, one flush | |
+| `commit_lazy(t)`, `sync()` | the two halves: many commits, one flush. Until the `sync` a crash takes back the `waiting()` newest commits, or some of them if the log filled up | `Commit`; `Sync` |
+| `savepoint(t)` | nothing; `saved(t)` is what `t` sees now, in place of the savepoint before | none |
+| `undo(t)` | nothing; `seen(t)` is `saved(t)` again. What was read since stays read, as an answer was given | `Call Undo` |
 | `abort(t)` | nothing; also after a failure | `Abort` |
 
 `Err(Io)` from `commit`, `commit_lazy` or `sync` leaves the database `dead()`: abort what is open, drop it, open again.
 Any other error from a commit left no trace of `t`, which has ended. A failed read ends nothing.
+
+Every error has a cause. A read fails only if the store may (`faulty()`); `begin` only when all ids are used (`Full`); a commit only for `Conflict`, or if the
+store may fail, or if the writes do not fit it (`Full` or `TooBig`: `!has_room(t)`, by `VersionedStore::fits` of `buffer(t)`, and `Full` only if `crowded(t)`: the pages
+left are no more than those writes can change, or no number is left). Every other error only if it may fail.
+
+`seek` makes one descent, and past what `t` itself deleted one for each leaf (`VersionedStore::chunk`). The write set and the read set are lists in
+runs (`runs`): a key goes in at any place in O(log n) comparisons and at most 512 moves. `TxnDb` does not know the limits of an entry; `api` and SQL's map
+check them before they write.
 
 `TxnDb::theorem(&self)`: `strictly_serializable(history(), init(), state())`, and every state a crash now recovers is
 `crash_consistent` with the history. `hist()` is by definition `store().hist()`, and `Mvcc`'s is `kv().hist()`; `store()`, `kv()`

@@ -4,6 +4,7 @@ use crate::ast::*;
 #[cfg(verus_only)]
 use crate::change::at_table;
 use crate::codec::*;
+use crate::cursor::*;
 #[cfg(verus_only)]
 use crate::cost::*;
 #[cfg(verus_only)]
@@ -401,7 +402,7 @@ fn read_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, Ghost(sc): Ghost<SSc
     let ghost rs = db[n].rows;
     let ghost view0 = m.view();
     let ghost b0 = m.work();
-    let mut from = copy_bytes(hd.as_slice());
+    let mut cur = Cursor::new(copy_bytes(hd.as_slice()), cap_exec(hd.as_slice()));
     let mut out: Vec<Row> = Vec::new();
     proof {
         lemma_scan_all(db, n);
@@ -409,6 +410,7 @@ fn read_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, Ghost(sc): Ghost<SSc
     loop
         invariant_except_break
             m.work().reads == b0.reads + out@.len(),
+            scan_at(db, n, cur.at(), out@.len() as int),
         invariant
             b0 == old(m).work(),
             m.work().writes == b0.writes,
@@ -423,7 +425,8 @@ fn read_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, Ghost(sc): Ghost<SSc
             rs == db[n].rows,
             out@.len() <= rs.len(),
             wide(out@, sc.cols.len()),
-            scan_at(db, n, from@, out@.len() as int),
+            cur.good(view0),
+            cur.to() == cap(hd@),
             forall|i: int| 0 <= i < out@.len() ==> vals((#[trigger] out@[i])@) == rs[i],
         ensures
             ready(*m, db),
@@ -435,19 +438,12 @@ fn read_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, Ghost(sc): Ghost<SSc
         decreases rs.len() - out@.len(),
     {
         let ghost i = out@.len() as int;
-        match next_row(m, hd, &from, Ghost(n), Ghost(i), Ghost(db)) {
+        match next_row(m, hd, &mut cur, Ghost(n), Ghost(i), Ghost(db)) {
             Err(e) => return Err(e),
             Ok(None) => break,
-            Ok(Some((k, r))) => {
-                proof {
-                    lemma_scan_next(db, n, i);
-                }
+            Ok(Some((_, r))) => {
                 out.push(r);
                 m.hold(Ghost(1));
-                from = k;
-                let ghost k0 = from@;
-                from.push(0);
-                assert(from@ =~= k0 + seq![0u8]);
             },
         }
     }

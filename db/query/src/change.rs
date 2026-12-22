@@ -2,6 +2,9 @@
 use crate::ast::Name;
 #[cfg(verus_only)]
 use crate::cost::*;
+use crate::cursor::*;
+#[cfg(verus_only)]
+use crate::entries::*;
 #[cfg(verus_only)]
 use crate::layout::*;
 use crate::map::*;
@@ -410,6 +413,7 @@ fn put_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Row, 
     ensures
         spent(old(m).work(), final(m).work(), row_cost(sc@), 0, x is Ok),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match x {
             Ok(_) => ready(*final(m), with_rows(db, n, insert_key(sc@, cur, vals(r@)))),
             Err(_) => broken(*final(m)),
@@ -433,6 +437,7 @@ fn del_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Row, 
     ensures
         spent(old(m).work(), final(m).work(), row_cost(sc@), 0, x is Ok),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match x {
             Ok(_) => ready(*final(m), with_rows(db, n, cur)),
             Err(_) => broken(*final(m)),
@@ -480,6 +485,7 @@ pub fn del_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
     ensures
         spent(old(m).work(), final(m).work(), move_cost(sc@, k as nat), 0, r is Ok),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match r {
             Ok(_) => ready(*final(m), with_rows(db, n, base)),
             Err(_) => broken(*final(m)),
@@ -510,6 +516,7 @@ pub fn del_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
             fresh(sc@, base, w.take(i as int)),
             ready(*m, with_rows(db, n, grow(sc@, base, w.take(i as int)))),
             m.base() == old(m).base(),
+            m.asks() == old(m).asks(),
         decreases i,
     {
         i -= 1;
@@ -537,6 +544,7 @@ pub fn put_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
     ensures
         spent(old(m).work(), final(m).work(), move_cost(sc@, hs@.len()), 0, r is Ok),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match r {
             Ok(_) => ready(*final(m), with_rows(db, n, grow(sc@, base, rows(hs@)))),
             Err(_) => broken(*final(m)),
@@ -565,6 +573,7 @@ pub fn put_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
             fresh(sc@, base, w),
             ready(*m, with_rows(db, n, grow(sc@, base, w.take(i as int)))),
             m.base() == old(m).base(),
+            m.asks() == old(m).asks(),
         decreases hs@.len() - i,
     {
         proof {
@@ -594,6 +603,7 @@ fn insert_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Ro
         spent(old(m).work(), final(m).work(), Cost { reads: 1 + 2 * sc@.idx.len(), ..row_cost(sc@) }, 0, !(x matches Err(DbErr::Store(_)))),
         x matches Err(DbErr::Sql(_)) ==> final(m).work().writes == old(m).work().writes,
         final(m).base() == old(m).base(),
+        probed(old(m).asks(), final(m).asks(), n, sc@, sc@.idx.len() as int, seq![vals(r@)]),
         match x {
             Ok(_) => {
                 &&& row_ok(sc@, vals(r@))
@@ -627,6 +637,26 @@ fn insert_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Ro
     }
 }
 
+/// The searches for the `i`-th row are searches for the rows.
+proof fn lemma_probed_more(a: Seq<Ask>, b: Seq<Ask>, c: Seq<Ask>, n: Name, sc: SSchema, w: Seq<SRow>, i: int)
+    requires
+        0 <= i < w.len(),
+        probed(a, b, n, sc, sc.idx.len() as int, w),
+        probed(b, c, n, sc, sc.idx.len() as int, seq![w[i]]),
+    ensures
+        probed(a, c, n, sc, sc.idx.len() as int, w),
+{
+    let g = sc.idx.len() as int;
+    assert(seq![w[i]][0] == w[i]);
+    assert(forall|j: int| 0 <= j < 1 ==> w.contains(#[trigger] seq![w[i]][j]));
+    assert forall|t: int| b.len() <= t < c.len() implies is_probe(#[trigger] c[t], n, sc, g, w) by {
+        let (j, k) = choose|j: int, k: int| 0 <= j < g && 0 <= k < 1 && c[t] == #[trigger] probe(n, sc.idx[j], seq![w[i]][k]);
+        assert(c[t] == probe(n, sc.idx[j], w[i]));
+    }
+    assert(rows_in(w, w));
+    lemma_probed_then(a, b, c, n, sc, g, w, g, w);
+}
+
 /// `sem::insert_all`; after an error of the statement the table is as before.
 pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, new: &Vec<Row>, Ghost(n): Ghost<Name>, Ghost(db): Ghost<
     SDb,
@@ -639,6 +669,8 @@ pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, n
     ensures
         spent(old(m).work(), final(m).work(), insert_cost(sc@, new@.len()), 0, !(r matches Err(DbErr::Store(_)))),
         final(m).base() == old(m).base(),
+        // one search for each row and index, and never past the entries with the columns of that row
+        probed(old(m).asks(), final(m).asks(), n, sc@, sc@.idx.len() as int, rows(new@)),
         match r {
             Ok(_) => insert_all(sc@, base, rows(new@)) matches Ok(rs) && ready(*final(m), with_rows(db, n, rs)),
             Err(DbErr::Sql(e)) => insert_all(sc@, base, rows(new@)) == Err::<Seq<SRow>, SqlErr>(e) && ready(
@@ -652,7 +684,11 @@ pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, n
     hide(row_ok);
     hide(taken);
     hide(insert_key);
+    hide(probed);
     let ghost w = rows(new@);
+    assert(probed(m.asks(), m.asks(), n, sc@, sc@.idx.len() as int, w)) by {
+        reveal(probed);
+    }
     let mut i = 0;
     let ghost b0 = m.work();
     let ghost e = 1 + sc@.idx.len();
@@ -677,6 +713,7 @@ pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, n
             fresh(sc@, base, w.take(i as int)),
             ready(*m, with_rows(db, n, grow(sc@, base, w.take(i as int)))),
             m.base() == old(m).base(),
+            probed(old(m).asks(), m.asks(), n, sc@, sc@.idx.len() as int, w),
             insert_all(sc@, base, w) == insert_all(sc@, grow(sc@, base, w.take(i as int)), w.skip(i as int)),
         decreases new@.len() - i,
     {
@@ -689,7 +726,13 @@ pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, n
             lemma_mul_step(i as nat, g);
             lemma_mul_up((i + 1) as nat, new@.len(), g);
         }
-        match insert_one(m, hd, sc, &new[i], Ghost(n), Ghost(db), Ghost(cur)) {
+        let ghost a = m.asks();
+        let x = insert_one(m, hd, sc, &new[i], Ghost(n), Ghost(db), Ghost(cur));
+        proof {
+            assert(w[i as int] == vals(new@[i as int]@));
+            lemma_probed_more(old(m).asks(), a, m.asks(), n, sc@, w, i as int);
+        }
+        match x {
             Ok(_) => {},
             Err(DbErr::Store(e)) => return Err(DbErr::Store(e)),
             Err(DbErr::Sql(e)) => {
@@ -739,7 +782,71 @@ proof fn lemma_drop_cost(t: STable)
 {
 }
 
-/// Takes out every row, then the table itself.
+/// Taking the first row out changes nothing after its key.
+proof fn lemma_first_out(m: Map<Bytes, Bytes>, w: Map<Bytes, Bytes>, db: SDb, n: Name, rs: Seq<SRow>, at: Bytes)
+    requires
+        db.dom().contains(n),
+        rs.len() > 0,
+        stores(m, with_rows(db, n, rs)),
+        stores(w, with_rows(db, n, rs.skip(1))),
+        at == key_at(with_rows(db, n, rs), n, 0) + seq![0u8],
+        scan_at(with_rows(db, n, rs), n, at, 1),
+    ensures
+        scan_at(with_rows(db, n, rs.skip(1)), n, at, 0),
+        forall|k: Bytes| bytes_cmp(at, k) != Ordering::Greater ==> (#[trigger] m.dom().contains(k) <==> w.dom().contains(k)),
+        forall|k: Bytes| bytes_cmp(at, k) != Ordering::Greater && #[trigger] w.dom().contains(k) ==> m.dom().contains(k) && m[k] == w[k],
+{
+    let (a, b) = (with_rows(db, n, rs), with_rows(db, n, rs.skip(1)));
+    let (ma, mb) = (part(m, 2), part(w, 2));
+    lemma_parts(m);
+    lemma_parts(w);
+    lemma_with_rows_again(db, n, rs, rs);
+    lemma_with_rows_again(db, n, rs.skip(1), rs);
+    assert(a.dom() =~= b.dom());
+    assert forall|j: int| #[trigger] row_at(b, n, j) implies row_at(a, n, j + 1) && key_at(b, n, j) == key_at(a, n, j + 1) by {}
+    lemma_tags(n, crate::codec::enc_vals(key_of(a[n].schema, a[n].rows[0])));
+    assert(at[0] == 2);
+    assert forall|k: Bytes| bytes_cmp(at, k) != Ordering::Greater && #[trigger] m.dom().contains(k) implies w.dom().contains(k) && m[k]
+        == w[k] by {
+        assert(ma.dom().contains(k));
+        assert(known_key(a, k));
+        if exists|x: Name| #[trigger] a.dom().contains(x) && k == cat_key(x) {
+            let x = choose|x: Name| #[trigger] a.dom().contains(x) && k == cat_key(x);
+            assert(b.dom().contains(x));
+            assert(has_entry(mb, k, ma[k]));
+        } else {
+            let (x, i) = choose|x: Name, i: int| #[trigger] row_at(a, x, i) && k == key_at(a, x, i);
+            if x == n {
+                lemma_next_key(key_at(a, n, 0), k);
+                lemma_bytes_eq(k, k);
+                assert(row_at(b, n, i - 1));
+                assert(has_entry(mb, k, ma[k]));
+            } else {
+                assert(row_at(b, x, i));
+                assert(has_entry(mb, k, ma[k]));
+            }
+        }
+        assert(mb.dom().contains(k));
+    }
+    assert forall|k: Bytes| bytes_cmp(at, k) != Ordering::Greater && #[trigger] w.dom().contains(k) implies m.dom().contains(k) by {
+        assert(mb.dom().contains(k));
+        assert(known_key(b, k));
+        if exists|x: Name| #[trigger] b.dom().contains(x) && k == cat_key(x) {
+            let x = choose|x: Name| #[trigger] b.dom().contains(x) && k == cat_key(x);
+            assert(a.dom().contains(x));
+        } else {
+            let (x, i) = choose|x: Name, i: int| #[trigger] row_at(b, x, i) && k == key_at(b, x, i);
+            if x == n {
+                assert(row_at(a, n, i + 1));
+            } else {
+                assert(row_at(a, x, i));
+            }
+        }
+        assert(ma.dom().contains(k));
+    }
+}
+
+/// Takes out every row, then the table itself. One walk: the cursor goes on behind each row it has given out.
 #[verifier::spinoff_prover]
 pub fn drop_rows<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
     requires
@@ -759,6 +866,7 @@ pub fn drop_rows<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema, G
     let hd = head_exec(true, name);
     let ghost n = name@;
     let ghost mut cur = db[n].rows;
+    let mut at = Cursor::new(copy_bytes(hd.as_slice()), cap_exec(hd.as_slice()));
     let ghost b0 = m.work();
     let ghost e = 1 + sc@.idx.len();
     let ghost all = db[n].rows.len();
@@ -772,11 +880,13 @@ pub fn drop_rows<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema, G
         assert(table_wf(db[n])) by {
             reveal(db_wf);
         }
+        crate::scan::lemma_scan_all(db, n);
     }
     m.hold(Ghost(1));  // the row at hand
     loop
         invariant_except_break
             m.work().reads + cur.len() * e <= b0.reads + total,
+            scan_at(with_rows(db, n, cur), n, at.at(), 0),
         invariant
             b0 == old(m).work(),
             e == 1 + sc@.idx.len(),
@@ -795,6 +905,8 @@ pub fn drop_rows<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema, G
             table_wf(tbl(sc@, cur)),
             ready(*m, with_rows(db, n, cur)),
             m.base() == old(m).base(),
+            at.good(m.view()),
+            at.to() == cap(hd@),
         ensures
             cur.len() == 0,
             m.work().reads <= b0.reads + total + 1,
@@ -807,14 +919,9 @@ pub fn drop_rows<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema, G
             lemma_with_rows_again(db, n, cur, cur);
             lemma_ready_db(*m, d2);
             assert(cur.len() * e >= 0) by (nonlinear_arith);
-            let i = crate::scan::lemma_scan_start(d2, n, Seq::empty(), cur.len() as int);
-            assert(crate::codec::enc_vals(Seq::<SVal>::empty()) =~= Seq::<u8>::empty());
-            assert(row_key(n, Seq::empty()) =~= hd@);
-            if i > 0 {
-                assert(row_cmp(Seq::empty(), key_of(sc@, cur[0])) != Ordering::Greater);
-            }
         }
-        match next_row(m, &hd, &hd, Ghost(n), Ghost(0), Ghost(d2)) {
+        let ghost m0 = m.view();
+        match next_row(m, &hd, &mut at, Ghost(n), Ghost(0), Ghost(d2)) {
             Err(e) => return Err(e),
             Ok(None) => break,
             Ok(Some((_, r))) => {
@@ -824,6 +931,8 @@ pub fn drop_rows<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema, G
                 }
                 del_one(m, &hd, sc, &r, Ghost(n), Ghost(db), Ghost(cur.skip(1)))?;
                 proof {
+                    lemma_first_out(m0, m.view(), db, n, cur, at.at());
+                    at.lemma_written(m0, m.view());
                     cur = cur.skip(1);
                 }
             },
