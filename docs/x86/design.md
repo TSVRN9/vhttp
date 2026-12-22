@@ -209,6 +209,8 @@ a type it cannot place is refused. The Rust ABI is not stable, and it need not b
 - **A wrong mode cannot make a false row pass.** The mode is part of the row's hypothesis, `entry_rel`, and of its
   conclusion, `exit_rel`. A row under a wrong mode is a true statement about calls that do not happen, and the code will
   normally not meet it, since it reads its arguments elsewhere.
+- **Extension is the caller's obligation.** rustc marks `bool`-like scalars `zeroext`, on which LLVM relies and which the psABI does not promise. `abi_pass::extended`, a clause of `entry_rel`, says that bits 8 to 31
+  of such a word are clear: a fact at the callee's entry, and what `tv_zext` checks at each CALL. A caller that does not extend is refused.
 - **A caller cannot use such a row.** `tv` must prove `entry_rel` of the callee from the caller's machine state at each
   CALL, by the same `pass_mode`. `tv_callee::enter_row` checks it, register by register. LLVM changes the convention
   of some internal functions (it drops dead arguments, passes `&u64` by value); their rows then fail.
@@ -369,7 +371,7 @@ As built for `fn_refines` rows. `eff` rows are refused.
   (`tests/tv_data.rs`, `table_of_the_static_executable`); 7 have a leakage function. The policy must let the translator into every crate of the
   dump (`translate-crate`), as the witness check goes through it; `cpol`, which the semantics reads, does not hold that list.
 - **CALL** to a function that has no row, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
-- **Instructions**, by table (§8.4): IDIV, DIV of one byte, with a divisor that may be 0 or a high half not known to be 0, SHLD, SHRD, ROL and ROR by CL below 8 bytes, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
+- **Instructions**, by table (§8.4): IDIV; DIV of one byte, with a divisor that may be 0, or with a high half not known to be 0; SHLD, SHRD, ROL and ROR by CL below 8 bytes; BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
 - **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, writes to an element at an index only bounded. Arguments past the sixth register, and the types §8.5 refuses.
 - Very large bodies need stack: the checker recurses along paths (`reset_scan`, 6 KB of code, overflows 2 MB).
 
@@ -451,6 +453,17 @@ Flags not listed become unknown, and an instruction that reads an unknown one is
 - An aligned SSE access is accepted at `rsp + c` for a constant `c` with `c % 16 == 8`, `rsp` the one at entry (the psABI's alignment,
   `mem_rel`); at any other address it is refused, since the access would fault if it were not aligned.
 - MIR's `u128`: `+ - * & | ^`, comparisons, checked `+` and `-`, `!`, casts, shifts by a constant or a word, constants, checked `*`.
+- **Rewrites.** Each file states the equation it uses and proves it for all values; a rule that does not match leaves the term as it is.
+
+| File | What it makes one term |
+|---|---|
+| `tv_rule_or`, `tv_rule_low`, `tv_rule_part` | an OR of disjoint parts and their sum; a truncated chain and the chain of the truncations; bytes cut out of a wider load and the load of those bytes |
+| `tv_rule_msk`, `tv_rule_bool`, `tv_rule_brw` | the masks of constant-time code, from a bit of a byte, from a `bool`, from a borrow |
+| `tv_rule_eq`, `tv_zbit`, `tv_facts` | `x - y == 0` and `x == y`; `x & 1` of a `bool`; what a fact says of the parts of its term |
+| `tv_canon`, `tv_lin`, `tv_carry` | any order and grouping of a chain; comparisons of sums modulo 2^64; the carries of a column added in any order. Tried only where two terms still differ |
+| `tv_ord` | a comparison that the path's facts decide, by a search of bounded depth |
+
+- MIR calls of `slice_subrange` and of `declassify` keys are events of their own (`tv_mir_leaf`).
 - The carry of `x + y` is `sum < x` whichever operand it is compared with (`tv_rule_carry`), and chains of ADD and of XOR have one order
   (`r_chain`), so LLVM's choice of operand does not show.
 

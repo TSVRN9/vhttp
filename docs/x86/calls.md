@@ -5,6 +5,9 @@ composed into `whole::main_refines`. The checker itself is `design.md` §8. The 
 
 ## 1. The census (static executable, 851 function symbols)
 
+This is the count from which the decision of §2 was made. Of 2026-12-22, with the rules of `design.md` §8.4: 21 accepted with all they call and 21 more but for a callee, 645 stopped at the signature, 84 on the MIR side,
+49 loops without cuts, 11 at the return, 11 without a MIR body, 9 at a callee's entry. Giving `core::intrinsics::cold_path` a meaning in `ctmir::sem` moves none of the 84: each stops at the next reason (`TV_COLD=1`).
+
 | Functions | Refused at |
 |---|---|
 | 645 | the signature: `abi_val::repr` gives it no meaning in registers and memory |
@@ -93,7 +96,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_frame.rs`, `ef_term.rs` | proved, on memory: a call that MIR may make puts the callee's activation on the stack, its locals private and in free stretches (`thm_call`); a return (`thm_ret`); `StorageLive`, `StorageDead` (`thm_live`, `thm_dead`); all else keeps the layout (`thm_laid`), which the start has (`ef_begin::thm_first_laid`). Open: the same on terms (`ef_term.rs`), after E3's state |
 | E5 permission facts in the machine's steps, and frame bytes that others may reach | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs`, `tv_words.rs` | proved for permissions of constant length; `tests/tv_can.rs`. Refused: a load after a write that may meet it, and a length that is a term |
 | E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_go.rs`, `ef_seg.rs`, .. | x86-tvcall. `ef_go.rs` is proved: `goal`, what is left to show from a pair, and its rules from the end of a piece backwards (machine steps, a step of MIR, undefined, a panic, the related pair; `lemma_closed` gives `theorem_main` its premise). `ef_seg.rs`, the same on terms (§2.3), is proved. `ef_act.rs`, `ef_cut.rs`: the relation at a cut with the activations that wait (§2.4), what a piece leaves of them, and arrival, are proved. Open: a call, a return, and the walk itself |
-| E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs`, `ef_sys.rs`, `rt_mid.rs`, `rt_re.rs`, `ef_re.rs` | x86-tvdiv, with the cuts. Proved: a request granted, refused, a block given back (`thm_alloc`, `thm_refused`, `thm_free`); any writes to seen objects (`ef_wrote::thm_wrote`); every system call that returns (`ef_sys::thm_sys`, `thm_mmap`), if the bytes sent are no part of a pointer. `__rust_realloc` and `__rust_alloc_zeroed`, the image's code and MIR's step in one theorem each (`ef_re::thm_realloc_run`, `thm_zeroed_run`), if the frame is no part of the heap or of an object. Open: exit; the pieces of `ef_sim` made from these |
+| E7 leaves: the allocator, `sys6`, exit (§2.5) | `ef_leaf.rs`, `ef_sys.rs`, `ef_out.rs`, `rt_mid.rs`, `rt_re.rs`, `rt_al.rs`, `ef_re.rs`, `ef_al.rs`, `ef_piece.rs`, `ef_piece_heap.rs`, `ef_piece_sys.rs` | x86-tvdiv. Proved, each from the call to the return with MIR's step: `__rust_alloc`, `__rust_alloc_zeroed`, `__rust_dealloc`, `__rust_realloc`, every system call that returns, `mmap`, and `exit`, which ends both runs. No caller yet: the walk of E6 is to apply them |
 | E8 after a panic: `check_dies` runs the panic code of the image on known, `rsp`-relative and unknown words, both sides of a branch it cannot decide; what it passes is `panics`: a piece that leads to such an entry shows `dies`. `rust_begin_unwind` first, whose pass ends the runs of the others | `ef_die_fx.rs`, `ef_die.rs` | proved; passes on the shipped file from 12 entries (`tests/image.rs`) |
 
 ### 2.2 The inside of a piece
@@ -133,6 +136,23 @@ a call of its code (`Site`, `Act`). No function gets a claim of its own, so recu
 Proved: `thm_chain`, a piece leaves all that wait as they were; `thm_arrive`, a node that `joins` the cut is at it, with the hypothesis `begun` for the next piece. `begun` is the
 `hy` that `ef_seg::seg` carries. Open: a call puts the caller into the chain; a return takes it out; the walk.
 
+### 2.5 The leaves
+
+A leaf is a call whose callee MIR does not run (`sem_eff_leaf::leaf`). `ef_piece::Mid` is where both sides are around one: placement, memory, exchanges, machine state. `served(w, a, t, l, rt, b, bs, h)`:
+the machine goes from `a` to `b` in `h`, and under every environment that follows `b`'s choices the leaf `l`, called with `t`, leaves `b`'s memory and exchanges and gives the bytes `bs`.
+
+| Theorem | For | Gives |
+|---|---|---|
+| `thm_piece_alloc` | `__rust_alloc`, `__rust_alloc_zeroed` | `served` and the new relation (`granted_at`), null included; or undefined, for 0 bytes |
+| `thm_piece_dealloc`, `thm_piece_realloc` | the other two | the same; or undefined, where the pointer, size or alignment is not that of a live block |
+| `thm_piece_sys`, `thm_piece_mmap` | `rt_sys6` | `served` and `answered_at`; or undefined, where the call has no meaning in MIR (`sem_eff_sys::scall`, `named`) |
+| `thm_piece_exit` | `rt_exit` | `ending` with `EOut::Exit` |
+| `thm_leaf_piece`, `thm_leaf_ub` | a block that comes to the call (`comes_to`) | from `served` the `piece` of `ef_sim`; from an undefined leaf its `ending` |
+
+**What the walk has to show at such a call**, the hypotheses that are not about the image: the arguments are MIR's (`num_at`, `args_ok`); the alignment is a power of two up to 2^40; the bytes from `rsp` up to the
+return address, and the frame of `__rust_realloc` and `__rust_alloc_zeroed`, are part of no object and not of the heap (`clear`, `enters_ef`); the bytes sent to the kernel are no part of a pointer. No theorem here says anything
+of the leaks: `main_refines` has no leakage clause.
+
 ## 3. Calls of the byte routines
 
 LLVM writes `memcpy` and `memset` where MIR copies or fills, so the MIR path has no call there. `tv_memcall` takes one as a step of the machine alone, with any MIR leaf: from
@@ -158,6 +178,6 @@ Open: a length that is not constant (65 of the 212 calls of `memcpy`), which nee
 | A caller of a row with `&mut` parameters | done (`tv_back`), for pointees of a size the shape gives; `&mut [T]` is refused |
 | Calls of `memcpy`, `memmove`, `memset` | done (`tv_memcall`, `tv_words`) for a constant length up to 4096, and for `memset` a constant byte; no shipped function is accepted by it alone, since those that call them are refused before (89 of 111 at the signature) |
 | Tail jumps: a JMP to a row's address with the stack as at entry | open |
-| Eff rows, stages E1 to E7 above | begun |
-| The producer of cuts for loops, unverified | open |
+| Eff rows, stages E1 to E7 above | E0, E1, E2, E5, E7, E8 proved; E3, E4, E6 under way |
+| The producer of cuts for loops, unverified | done for `fn_refines` rows with one cut per loop, calls in the loop included (`tests/cuts/mod.rs`); 49 loops are left. The eff side needs its own |
 | `main_refines` from the table | with E1 |
