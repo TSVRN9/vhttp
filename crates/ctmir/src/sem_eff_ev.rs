@@ -183,6 +183,12 @@ pub open spec fn dsz(m: MirCrate, mem: Mem, t: Ty, meta: Option<PV>, fuel: nat) 
 
 pub open spec fn is_enum(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt && (adt_row(m, t) matches Some(a) && a.kind is Enum) }
 
+/// A type whose fields are reached without a variant: a tuple, a closure or a struct.
+pub open spec fn one_var(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && (rigid(m, t)->Some_0 is Adt ==> adt_row(m, t) is Some && adt_row(m, t)->Some_0.kind is Struct) }
+
+/// A place without metadata is of a sized type.
+pub open spec fn thin_ok(m: MirCrate, pl: Pl) -> bool { pl.meta is None ==> szal(m, pl.ty) is Some }
+
 /// Where field `i` of `pl` is. The tail of an unsized struct keeps the metadata; its offset is the layout's, rounded up
 /// to the alignment a vtable gives it.
 pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result<Pl, Er> {
@@ -193,12 +199,12 @@ pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result
                 None => match l.fields {
                     FieldsShape::Union(_) => Some(0nat),
                     // an enum's fields are reached through a variant
-                    FieldsShape::Arbitrary { .. } => if is_enum(m, pl.ty) { None } else { match var_offs(l, 0) { Some(os) => off_at(os, i), None => None } },
+                    FieldsShape::Arbitrary { .. } => if !one_var(m, pl.ty) || !(l.variants is Single) { None } else { match var_offs(l, 0) { Some(os) => off_at(os, i), None => None } },
                     _ => None,
                 },
             };
             match (off, layout(m, ft)) {
-                (Some(o), Some(fl)) => if !fld_is(m, pl, i, ft) { Err(Er::Unsup) } else { match if unsz_lay(fl) { dsz(m, mem, ft, pl.meta, tfuel(m)) } else { Ok((0, 1)) } {
+                (Some(o), Some(fl)) => if !fld_is(m, pl, i, ft) || !thin_ok(m, pl) { Err(Er::Unsup) } else { match if unsz_lay(fl) { dsz(m, mem, ft, pl.meta, tfuel(m)) } else { Ok((0, 1)) } {
                     Ok((_, al)) => match shift(mem, match pl.var { Some(k) => guard(mem, pl.p, pl.ty, k), None => pl.p }, round(o, al) as int) {
                         Ok(p) => Ok(Pl { p, meta: if unsz_lay(fl) { pl.meta } else { None }, ty: ft, var: None }),
                         Err(r) => Err(r),
@@ -224,7 +230,7 @@ pub open spec fn pl_len(m: MirCrate, pl: Pl) -> Result<nat, Er> {
 
 pub open spec fn elem_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat) -> Result<Pl, Er> {
     match (elem(m, pl.ty), pl_len(m, pl)) {
-        (Some((e, z)), Ok(n)) => if i < n {
+        (Some((e, z)), Ok(n)) => if !thin_ok(m, pl) { Err(Er::Unsup) } else if i < n {
             match shift(mem, pl.p, (i * z) as int) { Ok(p) => Ok(Pl { p, meta: None, ty: e, var: None }), Err(r) => Err(r) }
         } else { Err(Er::Ub(Uk::Index)) },
         (_, Err(r)) => Err(r),
@@ -281,7 +287,7 @@ pub open spec fn proj(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, pl: Pl, 
         },
         ProjectionElem::Downcast(k) => {
             let q = Pl { var: Some(k as nat), ..pl };
-            if !is_enum(m, pl.ty) { Err(Er::Unsup) } else if e.strict {
+            if !is_enum(m, pl.ty) || pl.var is Some { Err(Er::Unsup) } else if e.strict {
                 match pl_active(m, e, mem, pl) { Ok(j) => if j == k { Ok(q) } else { Err(Er::Ub(Uk::Inactive)) }, Err(r) => Err(r) }
             } else { Ok(q) }
         },
@@ -294,7 +300,13 @@ pub open spec fn projs(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, base: P
     decreases n,
 {
     if n == 0 { Ok(base) } else if n > ps.len() { Err(Er::Unsup) } else {
-        match projs(m, e, b, mem, fr, base, ps, (n - 1) as nat) { Ok(pl) => proj(m, e, b, mem, fr, pl, ps[n - 1]), Err(r) => Err(r) }
+        match projs(m, e, b, mem, fr, base, ps, (n - 1) as nat) {
+            Ok(pl) => match proj(m, e, b, mem, fr, pl, ps[n - 1]) {
+                Ok(q) => if e.strict && !gd_ok(m, mem, q.p) { Err(Er::Ub(Uk::Inactive)) } else { Ok(q) },
+                Err(r) => Err(r),
+            },
+            Err(r) => Err(r),
+        }
     }
 }
 

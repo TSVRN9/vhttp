@@ -76,3 +76,5 @@ pub mod sem_eff_val;
 pub mod sem_eff_agree;
 pub mod sem_eff_agree_b;
 pub mod sem_eff_agree_r;
+pub mod sem_eff_agree_n;
+pub mod sem_eff_agree_p;
