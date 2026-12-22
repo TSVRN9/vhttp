@@ -5,7 +5,7 @@
 
 use shell::sys::{self, Sys, CHUNK, CTL_MAX, RAND_CHUNK, SA_MAX};
 use shell::theorem::MAX_RECV;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::OsStringExt;
 
 pub struct Os;
 
@@ -42,7 +42,7 @@ fn res(r: i64) -> i64 {
 #[allow(unsafe_code)]
 impl Sys for Os {
     fn args(&mut self) -> Vec<Vec<u8>> {
-        std::env::args_os().skip(1).map(|a| a.as_bytes().to_vec()).collect()
+        std::env::args_os().skip(1).map(std::ffi::OsString::into_vec).collect()
     }
 
     fn open(&mut self, path: &Vec<u8>) -> i64 {
