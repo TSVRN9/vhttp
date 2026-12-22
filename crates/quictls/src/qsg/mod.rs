@@ -41,6 +41,7 @@ pub mod inv;
 pub mod keychg;
 pub mod keys;
 pub mod kp;
+pub mod logrx;
 pub mod ops;
 /// N7 (COORD-R3).
 pub mod paths;

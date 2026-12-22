@@ -11,6 +11,7 @@ use crate::api_spec::qs_gen::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
+use crate::api_spec::qs_link::*;
 use crate::api_spec::qs_view::*;
 use crate::glue::TlsCall;
 use byteq::wipe::*;
@@ -53,7 +54,7 @@ verus! {
 
 /// `qs_kp_inv`'s structural part: the key phase with the 1-RTT keys, its header protection keys theirs, its next phase
 /// from `sec`.
-pub open spec fn kp_ok(v: SpecQuicServer) -> bool {
+pub open spec fn kp_held(v: SpecQuicServer) -> bool {
     &&& v.kp is Some <==> v.keys[2] is Some
     &&& v.kp is Some <==> v.sec is Some
     &&& v.kp matches Some(k) ==> kp_inv(k) && hp_same(k.cur, v.keys[2]->Some_0) && k.next == keys_of_sec(
@@ -63,6 +64,12 @@ pub open spec fn kp_ok(v: SpecQuicServer) -> bool {
     &&& held_ok(v.log, v.keys, v.tls.cfg, v.tls.tp)
     &&& gen_ok(v.log, v.kp, v.sec)
     &&& v.v_conn_spec().v_phase_spec() is Open && v.kp is None ==> !installed(v.log, Level::OneRtt)
+}
+
+/// And its packets and keys are the log's (`link_ok`).
+pub open spec fn kp_ok(v: SpecQuicServer) -> bool {
+    &&& kp_held(v)
+    &&& link_ok(v)
 }
 
 /// What a connection keeps of the key phase between two calls, and AEAD_LIMIT_REACHED's converse.
