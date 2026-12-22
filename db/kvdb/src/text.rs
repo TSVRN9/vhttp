@@ -70,6 +70,8 @@ proof fn lemma_one_rows(q: SStmt, args: SArgs, db: SDb)
     hide(insert_sem);
     hide(select_sem);
     hide(update_sem);
+    hide(insert_select_sem);
+    hide(upsert_sem);
 }
 
 /// The most that running the text `sql` on the database `db` costs (`db_query::cost`).
