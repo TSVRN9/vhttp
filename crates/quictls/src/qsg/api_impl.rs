@@ -111,6 +111,18 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
         QuicServerG::<'a, C, T, H, S>::next_timeout(self, Tracked(b))
     }
 
+    fn goaway(&mut self, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<AppEvent>) {
+        QuicServerG::<'a, C, T, H, S>::goaway(self, Tracked(b))
+    }
+
+    fn end(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        QuicServerG::<'a, C, T, H, S>::end(self, now, Tracked(b))
+    }
+
+    fn h3_started(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        QuicServerG::<'a, C, T, H, S>::h3_started(self, Tracked(b))
+    }
+
     fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         QuicServerG::<'a, C, T, H, S>::is_closed(self, Tracked(b))
     }
