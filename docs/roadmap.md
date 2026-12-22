@@ -93,6 +93,9 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-streamfc | STREAM flow control and final size both ways at RecvStream, Streams and Connection (RFC 9000 §4, §4.5; closes `mem-stream-fc`) | merged | 8 | `a16f359b` |
 | cl-decodecrate | tr-45: `decode_crate` is functional and the dump's bytes determine the crate (`theorem_dump_crate`) | merged | 8 | `db3fbc42` |
 | cl-fuelmono | tr-49-fuel: `mir_run` fuel monotonicity; `ct_mir` over two independent fuels | merged | 8 | `2323cb33` |
+| cl-unc-quic | sc-proof-uncalled for `crates/quic` | merged | 8 | `753ab744` |
+| cl-unc-tls | sc-proof-uncalled for `crates/tls`, quictls and shell | merged | 8 | `b8546607` |
+| cl-unc-ctmir | sc-proof-uncalled for ctmir and loader (19 relabelled `fact_*` rows kept parked until each is instantiated) | merged | 8 | `f3a136ae` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.
