@@ -24,6 +24,15 @@ pub open spec fn conn_left_ok(v: SpecConn) -> bool {
     v.v_phase_spec() is Closed && v.v_closed_retired() ==> (conn_left(v) == 0 <==> !v.v_td_pending() && !v_rec_backlog(v))
 }
 
+/// A retired connection has no stream event left to hand up (N8, RFC 9000 §10.2).
+pub proof fn lemma_retired_events(v: SpecConn)
+    ensures
+        v.v_closed_retired() ==> v.v_events_spec().len() == 0,
+{
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_closed_retired(v);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(v);
+}
+
 /// The recovery's weight is zero exactly when it has no batch, no teardown node and no record in flight.
 proof fn lemma_weight_zero(r: SpecRecovery)
     requires

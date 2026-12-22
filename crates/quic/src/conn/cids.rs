@@ -1092,6 +1092,7 @@ impl Connection {
             &&& c.rx_measure() <= o.rx_measure()
             &&& c.crypto_backlog() <= o.crypto_backlog()
             &&& c.rec_w() <= o.rec_w()
+            &&& o.closed_retired() ==> c.closed_retired()
         }
     }
 
@@ -1111,7 +1112,6 @@ impl Connection {
     pub(super) open(super) spec fn tx_ended(o: Connection, c: Connection) -> bool {
         &&& Connection::tx_ground(o, c)
         &&& Connection::ended_less(o, c)
-        &&& o.phase_spec() is Closed && o.closed_retired() ==> c.closed_retired()
     }
 
     pub(super) proof fn lemma_spent_ground(&self, k: PacketKind)
@@ -1125,19 +1125,30 @@ impl Connection {
         assert(self.live(k) && self.pn_spent(k));
     }
 
+    /// What `closed_retired` reads is as it was, or emptier.
+    pub(super) open(super) spec fn retired_same(o: Connection, c: Connection) -> bool {
+        &&& c.streams == o.streams || c.streams is None
+        &&& forall|k: PacketKind| #[trigger] c.crypto_held(k) <= o.crypto_held(k)
+        // a well-formed connection's discarded spaces hold no send ranges
+        &&& c.wf() || c.ctx_i.ranges_held() <= o.ctx_i.ranges_held() && c.ctx_h.ranges_held() <= o.ctx_h.ranges_held()
+        &&& c.live_i ==> o.live_i
+        &&& c.live_h ==> o.live_h
+        &&& c.recv_1.range_count() <= o.recv_1.range_count()
+        &&& c.events@.len() <= o.events@.len()
+    }
+
     /// An op that keeps what `closed_retired` reads, or drops the streams, keeps a retired connection retired.
     pub(super) proof fn lemma_retired_same(o: Connection, c: Connection)
-        requires
-            c.streams == o.streams || c.streams is None,
-            c.crx_i == o.crx_i && c.crx_h == o.crx_h && c.crx_1 == o.crx_1,
-            c.ctx_i == o.ctx_i && c.ctx_h == o.ctx_h,
-            c.live_i == o.live_i && c.live_h == o.live_h,
-            c.recv_1 == o.recv_1,
-            c.events == o.events,
         ensures
-            o.closed_retired() ==> c.closed_retired(),
+            Connection::retired_same(o, c) && o.closed_retired() ==> c.closed_retired(),
     {
-        assert(forall|k: PacketKind| #[trigger] c.crypto_held(k) == o.crypto_held(k));
+        if Connection::retired_same(o, c) && o.closed_retired() {
+            assert(forall|k: PacketKind| #[trigger] c.crypto_held(k) <= o.crypto_held(k));
+            if c.wf() {
+                reveal(super::parts::wf_parts);
+                super::helpers::lemma_ctx_both(c);
+            }
+        }
     }
 
     /// An op that keeps the phase, and what the grounds read, ends nothing.
@@ -1152,8 +1163,7 @@ impl Connection {
             c.complete == o.complete,
         ensures
             Connection::ended_less(o, c) ==> Connection::rx_ended(o, c),
-            Connection::ended_less(o, c) && (o.phase_spec() is Closed && o.closed_retired() ==> c.closed_retired())
-                ==> Connection::tx_ended(o, c),
+            Connection::ended_less(o, c) ==> Connection::tx_ended(o, c),
             Connection::tx_ground(o, c),
     {
         reveal(Connection::pn_out);

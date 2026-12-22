@@ -50,6 +50,8 @@ impl H3Conn {
             ReqState { resp_open: true, no_content: status_no_content(resp@.status), ..old.req_state(stream_id)->0 },
         ))
         &&& r is Err ==> new_out == Seq::<Output>::empty() && new.req_state(stream_id) == old.req_state(stream_id)
+        // A refusal changes nothing.
+        &&& r is Err ==> new == old
         &&& old.closed() || !old.req_answerable(stream_id) || !valid_response_f(
             resp@,
             old.req_state(stream_id)->0.is_head,
@@ -85,6 +87,8 @@ impl H3Conn {
             ReqState { send_open: false, ..old.req_state(stream_id)->0 },
         ))) && (!fin ==> new.req_state(stream_id) == old.req_state(stream_id))
         &&& r is Err ==> new_out == Seq::<Output>::empty() && new.req_state(stream_id) == old.req_state(stream_id)
+        // A refusal changes nothing.
+        &&& r is Err ==> new == old
         &&& old.closed() || !old.req_body_open(stream_id) || ((old.req_state(stream_id)->0.is_head
             || old.req_state(stream_id)->0.no_content) && data.len() > 0)
             ==> r is Err

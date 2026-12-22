@@ -186,6 +186,8 @@ pub open spec fn h3_step_send_response(old: SpecH3, new: SpecH3, stream_id: u64,
             ReqState { resp_open: true, no_content: status_no_content(resp.status), ..old.v_req_state(stream_id)->0 },
         ))
     &&& r is Err ==> o1 == o0 && new.v_req_state(stream_id) == old.v_req_state(stream_id)
+    // A refusal changes nothing.
+    &&& r is Err ==> new == old
     &&& old.v_closed() || !old.v_req_answerable(stream_id) || !valid_response_f(
             resp,
             old.v_req_state(stream_id)->0.is_head,
@@ -218,6 +220,8 @@ pub open spec fn h3_step_send_body(old: SpecH3, new: SpecH3, stream_id: u64, dat
             ReqState { send_open: false, ..old.v_req_state(stream_id)->0 },
         ))) && (!fin ==> new.v_req_state(stream_id) == old.v_req_state(stream_id))
     &&& r is Err ==> o1 == o0 && new.v_req_state(stream_id) == old.v_req_state(stream_id)
+    // A refusal changes nothing.
+    &&& r is Err ==> new == old
     &&& old.v_closed() || !old.v_req_body_open(stream_id) || ((old.v_req_state(stream_id)->0.is_head
             || old.v_req_state(stream_id)->0.no_content) && data.len() > 0)
             ==> r is Err

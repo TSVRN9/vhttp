@@ -14,14 +14,18 @@ use crate::api_spec::qs_view::*;
 use crate::qsg::pump::{crypto_post, drain_post, step_post};
 use h3::message::SpecResponse;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::api::h3_droppable;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::h3s_ensures::{h3s_h3_grew, lemma_h3s_fed_grew};
+use quic::api_spec::h3s_ensures::{h3s_h3_idle, lemma_h3s_fed_grew};
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{conn_ended_less, conn_left, conn_left_ok, conn_tx_ended};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api::conn::conn_inv;
 use quic::datagram::PathId;
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
@@ -48,11 +52,19 @@ pub proof fn lemma_left_pump(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>
     requires
         h3s_step_pump(o, n, a0, a1),
     ensures
-        o.conn.v_phase_spec() is Closed ==> h3s_left_kept(o.h3, n.h3),
+        o.conn.v_phase_spec() is Closed ==> h3s_left_kept(o, n),
 {
     reveal(h3s_step_pump);
     if o.conn.v_phase_spec() is Closed && o.started {
-        lemma_h3s_fed_grew(o.h3, event_views(o.conn.v_events_spec()), n.h3);
+        let es = event_views(o.conn.v_events_spec());
+        lemma_h3s_fed_grew(o.h3, es, n.h3);
+        if o.conn.v_closed_retired() {
+            quic::conn::lemma_retired_events(o.conn);
+            assert(es.len() == 0);
+            assert(n.h3 == o.h3) by {
+                reveal(quic::api_spec::h3s_ensures::v_fed);
+            }
+        }
     }
 }
 
@@ -61,7 +73,7 @@ proof fn lemma_left_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEven
     requires
         qs_ensures_settle(o, n, a0, a1),
     ensures
-        o.h3s.conn.v_phase_spec() is Closed ==> h3s_left_kept(o.h3s.h3, n.h3s.h3),
+        o.h3s.conn.v_phase_spec() is Closed ==> h3s_left_kept(o.h3s, n.h3s),
 {
     let m = choose|m: SpecH3Server| #[trigger] h3s_step_pump(o.h3s, m, a0, a1) && quic::h3_server_api::h3s_start_ok(o.h3s, m) && (n.h3s == m
         || !(m.conn.v_phase_spec() is Open) && quic::api::conn::conn_step_crypto_drop(m.conn, n.h3s.conn) && h3s_conn_only(m, n.h3s));
@@ -196,32 +208,50 @@ pub proof fn lemma_left(old: SpecQuicServer, new: SpecQuicServer)
     }
 }
 
-/// `qs_left_kept` over the measure: with no stash it does not rise.
+/// `qs_left_kept` over the measure: it does not rise.
 pub proof fn lemma_left_measure(a: SpecQuicServer, b: SpecQuicServer)
     requires
         qs_left_kept(a, b),
         qs_inv(b),
         a.h3s.conn.v_phase_spec() is Closed,
-        a.stash is None,
     ensures
         b.h3s.conn.v_phase_spec() is Closed,
-        b.stash is None,
         b.v_backlog_measure() <= a.v_backlog_measure(),
 {
     reveal(qs_left_kept);
 }
 
-/// An ended, retired connection whose h3 is closed or tracks nothing: its measure's connection part is nothing exactly
-/// when the connection has no backlog.
-pub proof fn lemma_left_none(v: SpecQuicServer)
+/// An ended, retired connection: it has no backlog exactly when nothing is left to free of it.
+proof fn lemma_left_none(v: SpecQuicServer)
     requires
-        quic::api::conn::conn_inv(v.h3s.conn),
+        conn_inv(v.h3s.conn),
+        qs_inv(v),
         v.h3s.conn.v_phase_spec() is Closed,
         v.h3s.conn.v_closed_retired(),
     ensures
-        v.v_has_backlog_spec() <==> conn_left(v.h3s.conn) > 0 || !h3::api::h3_droppable(v.h3s.h3),
+        v.v_has_backlog_spec() <==> conn_left(v.h3s.conn) > 0 || !h3s_h3_idle(v.h3s.h3),
 {
     reveal(conn_left_ok);
+    if h3_droppable(v.h3s.h3) {
+        assert(v.h3s.h3.rstate.dom() =~= Set::<u64>::empty());
+    }
+}
+
+/// A retired connection stays retired, and one without a backlog gets none back: the next pump drops it.
+pub proof fn lemma_left_idle(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        qs_left_kept(a, b),
+        conn_inv(a.h3s.conn) && qs_inv(a),
+        conn_inv(b.h3s.conn) && qs_inv(b),
+        a.h3s.conn.v_phase_spec() is Closed,
+        a.h3s.conn.v_closed_retired(),
+    ensures
+        b.h3s.conn.v_closed_retired(),
+        !a.v_has_backlog_spec() ==> !b.v_has_backlog_spec(),
+{
+    reveal(qs_left_kept);
+    lemma_left_none(a);
+    lemma_left_none(b);
 }
 
 } // verus!

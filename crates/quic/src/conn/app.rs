@@ -173,6 +173,9 @@ impl Connection {
                 Connection::lemma_streams_conn(cs, *self);
             }
         }
+        proof {
+            Connection::lemma_retired_same(*old(self), *self);
+        }
     }
 }
 

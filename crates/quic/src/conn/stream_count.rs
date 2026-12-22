@@ -115,6 +115,8 @@ pub open spec fn conn_ended_less(old: SpecConn, new: SpecConn) -> bool {
         &&& new.v_rx_measure() <= old.v_rx_measure()
         &&& new.v_crypto_backlog() <= old.v_crypto_backlog()
         &&& v_rec_measure(new) <= v_rec_measure(old)
+        // A retired one stays retired: no stream, CRYPTO byte or undelivered event comes back.
+        &&& old.v_closed_retired() ==> new.v_closed_retired()
     }
 }
 
@@ -128,8 +130,6 @@ pub open spec fn conn_rx_ended(old: SpecConn, new: SpecConn) -> bool {
 /// The same for `poll_transmit`: a connection it Closed had a live space that can number no packet.
 pub open spec fn conn_tx_ended(old: SpecConn, new: SpecConn) -> bool {
     &&& conn_ended_less(old, new)
-    // A retired one stays retired (`tail` retires before the unit's polls).
-    &&& old.v_phase_spec() is Closed && old.v_closed_retired() ==> new.v_closed_retired()
     &&& new.v_phase_spec() is Closed && !(old.v_phase_spec() is Closed) ==> exists|k: PacketKind| #[trigger] conn_pn_spent(new, k)
 }
 
@@ -523,6 +523,7 @@ impl Connection {
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_rx_measure();
         super::bridge::lemma_bridge_crypto_backlog();
+        super::bridge::lemma_bridge_closed_retired();
         o.lemma_rec_view();
         c.lemma_rec_view();
     }

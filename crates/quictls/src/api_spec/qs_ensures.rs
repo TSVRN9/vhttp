@@ -37,7 +37,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_pump};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::h3s_ensures::{h3s_h3_told, h3s_talked};
+use quic::api_spec::h3s_ensures::{h3s_h3_idle, h3s_h3_told, h3s_talked};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::h3s_start_ok;
@@ -350,14 +350,16 @@ pub open spec fn qs_told_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
 pub open spec fn qs_left_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     a.h3s.conn.v_phase_spec() is Closed ==> {
         &&& quic::conn::conn_ended_less(a.h3s.conn, b.h3s.conn)
-        &&& h3s_left_kept(a.h3s.h3, b.h3s.h3)
+        &&& h3s_left_kept(a.h3s, b.h3s)
         &&& a.stash is None ==> b.stash is None
     }
 }
 
-/// h3's part: a closed h3 stays closed and tracks no stream more.
-pub open spec fn h3s_left_kept(a: h3::api_spec::h3_view::SpecH3, b: h3::api_spec::h3_view::SpecH3) -> bool {
-    a.closed ==> b.closed && h3::api::h3_load(b) <= h3::api::h3_load(a)
+/// h3's part: a closed h3 stays closed and tracks no stream more; one that tracks none starts none, once the connection
+/// is retired (it has no event left to hand up).
+pub open spec fn h3s_left_kept(a: SpecH3Server, b: SpecH3Server) -> bool {
+    &&& a.h3.closed ==> b.h3.closed && h3::api::h3_load(b.h3) <= h3::api::h3_load(a.h3)
+    &&& a.conn.v_closed_retired() && h3s_h3_idle(a.h3) ==> h3s_h3_idle(b.h3)
 }
 
 /// `QuicServer::accept`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

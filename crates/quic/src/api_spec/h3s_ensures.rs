@@ -58,6 +58,37 @@ pub open spec fn h3s_h3_grew(a: SpecH3, b: SpecH3) -> bool {
     &&& a.v_highest_accepted() matches Some(x) ==> (b.v_highest_accepted() matches Some(y) && x <= y)
 }
 
+/// h3 tracks no stream.
+pub open spec fn h3s_h3_idle(a: SpecH3) -> bool {
+    a.rstate.dom() == Set::<u64>::empty() && a.uset.len() == 0
+}
+
+/// The same for a call of ours (a response, a body, a GOAWAY): what h3 said grows, and an h3 that tracks no stream starts
+/// none, as only the peer's bytes do.
+pub open spec fn h3s_h3_called(a: SpecH3, b: SpecH3) -> bool {
+    &&& h3s_h3_grew(a, b)
+    &&& h3s_h3_idle(a) ==> h3s_h3_idle(b)
+}
+
+/// `h3s_h3_idle` from h3's stream-level frame.
+pub proof fn lemma_h3s_idle_frame(a: SpecH3, b: SpecH3)
+    requires
+        v_frame(a, b, None),
+    ensures
+        h3s_h3_idle(a) ==> h3s_h3_idle(b),
+{
+    if h3s_h3_idle(a) {
+        assert forall|y: u64| !b.rstate.dom().contains(y) by {
+            assert(b.v_req_state(y) == a.v_req_state(y));
+        }
+        assert forall|y: u64| b.uset.contains(y) == a.uset.contains(y) by {
+            assert(b.v_uni_known(y) == a.v_uni_known(y));
+        }
+        assert(b.rstate.dom() =~= Set::<u64>::empty());
+        assert(b.uset =~= a.uset);
+    }
+}
+
 /// Every request stream ID the client can open is accepted (RFC 9000 §2.1: a stream ID is a 62-bit integer): the ID one
 /// past the highest accepted, which a GOAWAY would carry, does not exist, and there is no later request to refuse.
 pub open spec fn h3s_ids_spent(h: SpecH3) -> bool {
