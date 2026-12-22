@@ -3286,6 +3286,15 @@ tf() {
 }
 mkdir -p "$tmp/noclaim"
 expect_fail "ct-check coverage stage: a claim with no dumps" "ct-front: $tmp/noclaim/shipped/" "$ctf_dir/release/ct-front" claim "$root" "$tmp/noclaim"
+# The forwarder check (ct-lib.sh forward_stage, ct-front fwd=, crates/ctmir/src/fwd.rs) over the dumps of ctmir's own tests
+# (crates/ctmir/tests/fwd.rs has every case): the adapter as reviewed, a swapped argument, a body the model does not read, no dump.
+fwx=$root/crates/ctmir/tests/data
+# shellcheck disable=SC2329 # invoked by expect_pass and expect_fail
+fws() { stg forward_stage "$ctf_dir/release/ct-front" "$fwx/fwd-expected.txt" "$tmp/stg/fwd.txt" "$fwx/fwd-$1.json"; }
+expect_pass "ct-check forward stage" fws base
+expect_fail "ct-check forward stage: a swapped argument" "forward: the adapters do not do what fwd-expected.txt says" fws swapped
+expect_fail "ct-check forward stage: a body outside the model" "a body the forwarding model does not read" fws closure
+expect_fail "ct-check forward stage: no dump" "forward: ct-front fwd= failed" fws nosuch
 fresh taint
 expect_pass "taint" tf
 sed -i '/^exclude ct_taint::decode /d' "$tmp/taint/taint.txt"

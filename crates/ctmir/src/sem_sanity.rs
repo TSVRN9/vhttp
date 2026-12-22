@@ -154,7 +154,7 @@ pub open spec fn tiny_bb1(blk: BasicBlock) -> bool {
 
 pub open spec fn tiny_ok(m: MirCrate) -> bool {
     m.insts@.len() == 1 && m.insts@[0].kind is Item && m.insts@[0].body is Some && m.allocs@.len() == 0
-    && m.consts@.len() == 0 && m.tys@.len() == 6
+    && m.consts@.len() == 0 && m.adts@.len() == 0 && m.tys@.len() == 6
     && m.tys@[0].id == 2 && (m.tys@[0].kind matches TyKind::RigidTy(RigidTy::Uint(UintTy::U8)))
     && m.tys@[1].id == 1 && (m.tys@[1].kind matches TyKind::RigidTy(RigidTy::Uint(UintTy::Usize)))
     && m.tys@[2].id == 3 && (m.tys@[2].kind matches TyKind::RigidTy(RigidTy::Ref(_, p, mu)) && p == 11 && mu is Not)
@@ -238,7 +238,7 @@ proof fn tiny_tys(m: MirCrate)
         rigid(m, 11) matches Some(RigidTy::Array(e, _)) && e == 2,
         rigid(m, 9) matches Some(RigidTy::Array(e, _)) && e == 2,
         unit_like(m, 1, 7, false) is None, unit_like(m, 2, 7, false) is None, unit_like(m, 7, 7, false) is None,
-        unit_like(m, 9, 7, false) is None,
+        unit_like(m, 9, 7, false) is None, adt_row(m, 2) is None,
 {
     reveal_with_fuel(find_from, 7);
     assert(unit_like(m, 2, 6, false) is None);
@@ -305,6 +305,7 @@ proof fn tiny_bb1_ok(m: MirCrate, pol: CallPolicy)
     assert(path_ok(m, b, 3, q.projection@, 0, false));
     assert(path_ok(m, b, 3, q.projection@, 1, false));
     assert(path_ok(m, b, 3, q.projection@, 2, false));
+    assert(tys_along(m, 3, q.projection@, 2) == place_ty(m, b, q));
     assert(stmt_ok(m, b, ss1[0]));
     assert(stmt_ok(m, b, ss1[1]));
     assert forall|k: int| 0 <= k < ss1.len() implies stmt_ok(m, b, #[trigger] ss1[k]) by {
@@ -929,15 +930,13 @@ proof fn call_callee(m: MirCrate, pol: CallPolicy, x: u128, fuel: nat)
     assert(run_block(m, pol, f, 0, cfr_in(x), fuel) == Out::Done(cfr_out(), e, 2nat));
 }
 
-/// A u8 constant in a crate whose `tys` has `u8` (id 2) first.
+/// A u8 constant in a crate where type 2 is `u8`.
 proof fn tiny_const_any(m: MirCrate, fr: Frame, op: Operand, x: u8)
-    requires cint(op, 2, b1(x)), m.tys@.len() >= 1, m.tys@[0].id == 2,
-        m.tys@[0].kind matches TyKind::RigidTy(RigidTy::Uint(UintTy::U8)),
+    requires cint(op, 2, b1(x)), rigid(m, 2) matches Some(RigidTy::Uint(UintTy::U8)),
     ensures eval_op(m, fr, op) == Some((Val::Int(x as u128), Seq::<Event>::empty(), 0nat)),
 {
     reveal_with_fuel(le, 2);
     let a = op->Constant_0.const_.kind->Allocated_0;
-    assert(rigid(m, 2) matches Some(RigidTy::Uint(UintTy::U8)));
     assert(le(a, 0, 1) == Some(x as nat));
     assert(dfuel(m) > 0) by (nonlinear_arith) requires dfuel(m) == (m.tys@.len() + 1) * (m.allocs@.len() + 1);
 }
@@ -949,6 +948,8 @@ pub open spec fn call_fr2() -> Frame { mk_frame(seq![unit_val(), Val::Int(7), Va
 proof fn call_not_std(m: MirCrate, g: GenericArgs)
     ensures std_model(m, Seq::<u8>::empty(), g) is None,
 {
+    assert(!box_drop_key(Seq::<u8>::empty())) by { reveal(box_drop_key); }
+    assert(b"std::boxed::Box::new"@.len() > 0);
     assert(b"std::vec::Vec::new"@.len() > 0);
     assert(b"std::vec::Vec::with_capacity"@.len() > 0);
     assert(b"std::vec::from_elem"@.len() > 0);
@@ -992,8 +993,8 @@ proof fn callee_sig_ok(m: MirCrate)
     ensures sig_ok(m, m.insts@[1].body->Some_0),
 {
     reveal_with_fuel(find_from, 4);
-    assert(ty_free(m, 10, 4, false));
-    assert(ty_free(m, 2, 3, false));
+    assert(ty_in(m, good_boxes(m), 10, 4, false));
+    assert(ty_in(m, good_boxes(m), 2, 3, false));
 }
 
 /// f's block passes the static subset gate.
@@ -1475,8 +1476,8 @@ pub proof fn fact_str(m: MirCrate, a: Allocation)
     assert(ty_kind(m, 21) == Some(m.tys@[1].kind));
     assert(rigid(m, 21) matches Some(RigidTy::Str));
     assert(rigid(m, 20) matches Some(RigidTy::Ref(_, p, mu)) && p == 21 && mu is Not);
-    assert(ty_free(m, 21, 2, false));
-    assert(ty_free(m, 20, 3, true));
+    assert(ty_in(m, good_boxes(m), 21, 2, false));
+    assert(ty_in(m, good_boxes(m), 20, 3, true));
 }
 
 /// **Fact 3e.** A `&str` constant with provenance into a `GlobalAlloc::Memory` (alloc 12) is the
@@ -1867,6 +1868,12 @@ pub proof fn fact_ghost(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128, x: u
     hide(is_leaf);
     hide(body_call);
     hide(std_model);
+    hide(eval_place);
+    hide(store);
+    hide(place_ty);
+    hide(callee_of);
+    hide(tys_along);
+    hide(diverge_step);
     let b = m.insts@[0].body->Some_0;
     let t = b.blocks@[1].terminator.kind;
     let fr = order_fr(a, i, x, g);
@@ -1896,17 +1903,20 @@ proof fn tiny_types_ok(m: MirCrate)
     ensures sig_ok(m, tb(m)), locals_ok(m, tb(m)),
 {
     tiny_tys(m);
+    assert forall|t: Ty| adt_row(m, t) is None by {};
+    assert forall|p: Place| !thru_box(m, tb(m), p) by {};
+    assert(names_ok(m, tb(m)));
     reveal_with_fuel(find_from, 7);
     let b = tb(m);
-    assert(ty_free(m, 2, 5, false));
-    assert(ty_free(m, 11, 6, false));
-    assert(ty_free(m, 3, 7, false));
-    assert(ty_free(m, 3, 7, true));
-    assert(ty_free(m, 2, 7, true) && ty_free(m, 1, 7, true) && ty_free(m, 7, 7, true));
-    assert(ty_free(m, 2, 6, true));
-    assert(ty_free(m, 9, 7, true));
-    assert(ty_free(m, 2, 7, false) && ty_free(m, 1, 7, false));
-    assert forall|k: int| 0 <= k < b.locals@.len() implies ty_free(m, #[trigger] b.locals@[k].ty, tfuel(m), true) by {
+    assert(ty_in(m, good_boxes(m), 2, 5, false));
+    assert(ty_in(m, good_boxes(m), 11, 6, false));
+    assert(ty_in(m, good_boxes(m), 3, 7, false));
+    assert(ty_in(m, good_boxes(m), 3, 7, true));
+    assert(ty_in(m, good_boxes(m), 2, 7, true) && ty_in(m, good_boxes(m), 1, 7, true) && ty_in(m, good_boxes(m), 7, 7, true));
+    assert(ty_in(m, good_boxes(m), 2, 6, true));
+    assert(ty_in(m, good_boxes(m), 9, 7, true));
+    assert(ty_in(m, good_boxes(m), 2, 7, false) && ty_in(m, good_boxes(m), 1, 7, false));
+    assert forall|k: int| 0 <= k < b.locals@.len() implies ty_in(m, good_boxes(m), #[trigger] b.locals@[k].ty, tfuel(m), true) by {
         if k == 0 {} else if k == 1 {} else if k == 2 {} else if k == 3 {} else if k == 4 {} else if k == 5 {} else {}
     };
 }
@@ -2503,10 +2513,10 @@ proof fn root_blocks_ok(m: MirCrate, pol: CallPolicy)
     call_not_std(m, m.calls@[1].args);
     assert(m.insts@[2].key@ =~= Seq::<u8>::empty());
     assert(callee_of(m, t->Call_func) == Some((2nat, m.calls@[1].args)));
-    assert(ty_free(m, 10, 9, false));
-    assert(ty_free(m, 2, 8, false));
-    assert(ty_free(m, 22, 9, false));
-    assert(ty_free(m, 20, 9, false));
+    assert(ty_in(m, good_boxes(m), 10, 9, false));
+    assert(ty_in(m, good_boxes(m), 2, 8, false));
+    assert(ty_in(m, good_boxes(m), 22, 9, false));
+    assert(ty_in(m, good_boxes(m), 20, 9, false));
     assert(sig_ok(m, h));
     let args = t->Call_args@;
     assert(op_ty(m, c, args[0]) == Some(22usize));

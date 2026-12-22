@@ -156,6 +156,13 @@ mod crates/ctmir/src/lib.rs pub guard_x ;
 mod crates/ctmir/src/lib.rs pub fmain ;
 mod crates/ctmir/src/lib.rs pub budget_cover ;
 mod crates/ctmir/src/lib.rs pub paid_loops ;
+mod crates/ctmir/src/lib.rs pub unbox ;
+mod crates/ctmir/src/lib.rs pub boxes ;
+mod crates/ctmir/src/lib.rs pub names ;
+mod crates/ctmir/src/lib.rs pub entry ;
+mod crates/ctmir/src/lib.rs pub fwd ;
+mod crates/ctmir/src/lib.rs pub fwd_x ;
+mod crates/ctmir/src/lib.rs pub fwd_run ;
 macro crates/ctmir/src/schema.rs macro_rules
 mod crates/h3/src/api_spec/mod.rs pub h3_codes ;
 mod crates/h3/src/api_spec/mod.rs pub h3_glue ;
@@ -555,6 +562,7 @@ attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature
 mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub compose ;
 mod crates/shell/src/lib.rs pub cost ;
+mod crates/shell/src/lib.rs pub entry ;
 mod crates/shell/src/lib.rs pub handler ;
 mod crates/shell/src/lib.rs pub io ;
 mod crates/shell/src/lib.rs rfc9110 ;

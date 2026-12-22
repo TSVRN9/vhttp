@@ -3,6 +3,7 @@
 //! lowered (`lower_fn::closure_order`), so a callee's core fn is a lookup in it.
 use crate::json::bytes_eq;
 use crate::look::*;
+use crate::boxes::*;
 use crate::lower::*;
 use crate::lower_const::*;
 use crate::mir::*;
@@ -17,32 +18,74 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The keys bound so far: key, def, the instance for an internal fn or root (`None` for a leaf), and whether a bind
-/// of it was named (a root, or a policy or manifest line).
-pub type Keys = Vec<(Vec<u8>, DefId, Option<usize>, bool)>;
+/// The keys bound so far, one entry per thing a key names: key, def, the instance for an internal fn or root (`None`
+/// for a leaf), and whether a bind of it was named (a root, or a policy or manifest line).
+/// Beside them, what each instance lowered so far was refused for, so that no root's lowering repeats another's refusal.
+pub struct Keys { pub v: Vec<(Vec<u8>, DefId, Option<usize>, bool)>, pub refused: Vec<Option<Vec<Reject>>> }
 
-/// Binds `key` to `(def, inst)`; `false` when it names something else already (`ct_key` drops
-/// generic args, so distinct fns can share one). Several internal instances of one generic def may share a key that no
-/// policy or manifest line names (`named`; controller ruling, Task 16 F7: `Ghost::assume_new_fallback` at several
-/// `T`): each is translated like any fn, and no claim reads a key (a root's is named, so it stays unique). Distinct
-/// defs, a leaf beside an instance, and a second instance of a key any bind named (before or now) stay refused.
-pub fn bind(keys: &mut Keys, key: &[u8], def: DefId, inst: Option<usize>, named: bool) -> bool {
-    let mut k: usize = 0;
-    while k < keys.len()
-        invariant k <= keys@.len(),
-        decreases keys.len() - k,
+pub fn no_keys() -> Keys { Keys { v: Vec::new(), refused: Vec::new() } }
+
+fn reject_copy(e: &Reject) -> Reject {
+    match e {
+        Reject::Unsupported { path, what, site } => Reject::Unsupported { path: copy_bytes(path), what: copy_bytes(what), site: copy_bytes(site) },
+        Reject::Unresolved { path, callee, site } => Reject::Unresolved { path: copy_bytes(path), callee: copy_bytes(callee), site: copy_bytes(site) },
+        Reject::Attr { path, msg } => Reject::Attr { path: copy_bytes(path), msg: copy_bytes(msg) },
+        Reject::Root { path, msg } => Reject::Root { path: copy_bytes(path), msg: copy_bytes(msg) },
+    }
+}
+
+/// Appends the rejects `from[k0..]` to `to`.
+pub fn rejects_copy(from: &Vec<Reject>, k0: usize, to: &mut Vec<Reject>) {
+    let mut k = k0;
+    while k < from.len()
+        decreases from.len() - k,
     {
-        if bytes_eq(keys[k].0.as_slice(), key) {
-            if keys[k].1 != def { return false; }
-            if keys[k].2 == inst {
-                if named { keys.set(k, (msg(key), def, inst, true)); }
-                return true;
-            }
-            return !named && !keys[k].3 && keys[k].2.is_some() && inst.is_some();
+        to.push(reject_copy(&from[k]));
+        k += 1;
+    }
+}
+
+/// Instance `j` was lowered with the rejects `errs[k0..]`.
+pub fn note_refused(keys: &mut Keys, j: usize, errs: &Vec<Reject>, k0: usize) {
+    while keys.refused.len() <= j
+        decreases j + 1 - keys.refused.len(),
+    {
+        keys.refused.push(None);
+    }
+    let mut es: Vec<Reject> = Vec::new();
+    rejects_copy(errs, k0, &mut es);
+    keys.refused.set(j, Some(es));
+}
+
+/// The rejects instance `j` was lowered with before, if it was.
+pub fn refused_before(keys: &Keys, j: usize) -> Option<&Vec<Reject>> {
+    if j < keys.refused.len() { keys.refused[j].as_ref() } else { None }
+}
+
+/// Binds `key` to `(def, inst)`; `false` when it names something else already (`ct_key` drops generic args, so distinct
+/// fns can share one). What a call becomes never reads a key alone: `lowers_call` takes the callee's instance and its
+/// generic args. The refusal is for the reader of a line that names a key (a root, a label, a policy call): it must
+/// mean one thing. So a key no such line names (`named`; controller ruling, Task 16 F7: `Ghost::assume_new_fallback` at
+/// several `T`) may stand for several instances of one generic def, and for a std row beside them (`Vec::len` at `u8`
+/// is a row, at another element its body). Distinct defs stay refused, and so does a second meaning of a key that any
+/// bind named, before or now.
+pub fn bind(keys: &mut Keys, key: &[u8], def: DefId, inst: Option<usize>, named: bool) -> bool {
+    let mut hit: Option<usize> = None;
+    let mut k: usize = 0;
+    while k < keys.v.len()
+        invariant k <= keys.v@.len(), hit matches Some(h) ==> h < k,
+        decreases keys.v.len() - k,
+    {
+        if bytes_eq(keys.v[k].0.as_slice(), key) {
+            if keys.v[k].1 != def { return false; }
+            if keys.v[k].2 == inst { hit = Some(k); } else if named || keys.v[k].3 { return false; }
         }
         k += 1;
     }
-    keys.push((msg(key), def, inst, named));
+    match hit {
+        Some(h) => if named { keys.v.set(h, (msg(key), def, inst, true)); },
+        None => keys.v.push((msg(key), def, inst, named)),
+    }
     true
 }
 
@@ -119,6 +162,8 @@ pub fn x_intr_of(m: &MirCrate, pol: &Policy, key: &[u8], g: &GenericArgs) -> (r:
             StdFn::SliceSubrange => c::Intrinsic::SliceSubrange,
             StdFn::SliceToVec => c::Intrinsic::SliceToVec,
             StdFn::Wrapping(op, it) => c::Intrinsic::Wrapping(op, it),
+            StdFn::BoxNew => c::Intrinsic::BoxNew,
+            StdFn::BoxDrop => c::Intrinsic::BoxDrop,
         }),
         None => None,
     }
@@ -135,7 +180,7 @@ pub fn x_leaf_ok(m: &MirCrate, pol: &Policy, key: &[u8], g: &GenericArgs, n: usi
     match x_std_model(m, key, g) {
         Some(f) => match f {
             StdFn::VecNew => n == 0,
-            StdFn::VecWithCapacity | StdFn::VecAsSlice | StdFn::ArrayAsSlice | StdFn::VecLen | StdFn::SliceToVec => n == 1,
+            StdFn::VecWithCapacity | StdFn::VecAsSlice | StdFn::ArrayAsSlice | StdFn::VecLen | StdFn::SliceToVec | StdFn::BoxNew | StdFn::BoxDrop => n == 1,
             StdFn::VecFromElem | StdFn::VecTruncate | StdFn::VecPush | StdFn::VecExtendFromSlice | StdFn::VecIndex
             | StdFn::Wrapping(_, _) => n == 2,
             StdFn::VecSet | StdFn::SliceSubrange => n == 3,
@@ -168,10 +213,10 @@ pub fn uns(s: &Site, what: Vec<u8>) -> Reject {
 }
 
 /// A terminator, and whether it is a declassify call.
-pub fn lower_term(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Keys, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator)
+pub fn lower_term(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Keys, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator, w: &mut TyMemo)
     -> (r: Result<(c::Term, bool), Reject>)
-    requires old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0,
-    ensures r matches Ok((ct, _)) ==> term_post(*m, *pol, order@, *b, t.kind, ct, *old(tmp), *final(tmp)),
+    requires memo_ok(*m, *old(w)), old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0,
+    ensures memo_ok(*m, *final(w)), r matches Ok((ct, _)) ==> term_post(*m, *pol, order@, *b, t.kind, ct, *old(tmp), *final(tmp)),
 {
     proof { lemma_no_temps(*tmp); }
     let ghost t0 = *tmp;
@@ -221,10 +266,10 @@ pub fn lower_term(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
             proof { assert(lowers_term_at(*m, *pol, order@, *b, nloc, tbase(*tmp), t.kind, tmp.pre@, ct, tbase(t0))); }
             Ok((ct, false))
         },
-        TerminatorKind::Drop { place: _, target: _, unwind: _ } => lower_drop(m, pol, order, b, tmp, s, t),
+        TerminatorKind::Drop { place: _, target: _, unwind: _ } => lower_drop(m, pol, order, b, tmp, s, t, w),
         TerminatorKind::Call { func: _, args: _, destination: _, target, unwind: _ } => {
             if target.is_none() { return Err(uns(s, msg(b"a diverging call"))); }
-            lower_call(m, pol, order, keys, b, tmp, s, t)
+            lower_call(m, pol, order, keys, b, tmp, s, t, w)
         },
         _ => Err(uns(s, msg(b"terminator outside the subset (Resume, Abort, InlineAsm, ..)"))),
     }
@@ -233,16 +278,16 @@ pub fn lower_term(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
 /// `Drop` through its `drops` row: an empty shim or the `Vec<int>` leaf is a `Goto`; any other
 /// glue is a `Call` of the glue fn on a fresh `&mut place` temp, into a fresh `Unit` temp.
 #[allow(unused_variables)] // `pol` is the relation's
-pub fn lower_drop(m: &MirCrate, pol: &Policy, order: &Vec<usize>, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator) -> (r: Result<(c::Term, bool), Reject>)
-    requires old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0, t.kind is Drop,
-    ensures r matches Ok((ct, _)) ==> term_post(*m, *pol, order@, *b, t.kind, ct, *old(tmp), *final(tmp)),
+pub fn lower_drop(m: &MirCrate, pol: &Policy, order: &Vec<usize>, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator, w: &mut TyMemo) -> (r: Result<(c::Term, bool), Reject>)
+    requires memo_ok(*m, *old(w)), old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0, t.kind is Drop,
+    ensures memo_ok(*m, *final(w)), r matches Ok((ct, _)) ==> term_post(*m, *pol, order@, *b, t.kind, ct, *old(tmp), *final(tmp)),
 {
     let (place, target) = match &t.kind { TerminatorKind::Drop { place, target, unwind: _ } => (place, *target), _ => return Err(uns(s, msg(b"?"))) };
     let ty = match x_place_ty(m, b, place) { Some(t) => t, None => return Err(uns(s, msg(b"drop place type"))) };
     let cp = match lower_place(m, b, place, true) { Ok(p) => p, Err(e) => return Err(uns(s, e)) };
     let mut k: usize = 0;
     while k < place.projection.len()
-        invariant k <= place.projection@.len(), forall|i: int| 0 <= i < k ==> !(#[trigger] place.projection@[i] is Index),
+        invariant memo_ok(*m, *w), k <= place.projection@.len(), forall|i: int| 0 <= i < k ==> !(#[trigger] place.projection@[i] is Index),
         decreases place.projection.len() - k,
     {
         if matches!(place.projection[k], ProjectionElem::Index(_)) { return Err(uns(s, msg(b"a drop of an indexed place"))); }
@@ -255,7 +300,7 @@ pub fn lower_drop(m: &MirCrate, pol: &Policy, order: &Vec<usize>, b: &Body, tmp:
     }
     let j = match x_inst_idx(m, d.glue) { Some(j) => j, None => return Err(uns(s, msg(b"drop glue with no insts row"))) };
     let gb = match x_inst_body(m, j) { Some(gb) => gb, None => return Err(uns(s, msg(b"drop glue without a body"))) };
-    if !glue_ok(m, gb, ty) { return Err(uns(s, msg(b"drop glue without a body of one &mut parameter"))); }
+    if !glue_ok(m, gb, ty, w) { return Err(uns(s, msg(b"drop glue without a body of one &mut parameter"))); }
     let h = match fn_index(order, j) { Some(h) => h, None => return Err(uns(s, msg(b"drop glue outside the closure"))) };
     let ct = match lower_ty(m, ty, TYF) { Ok(ct) => ct, Err(e) => return Err(uns(s, e)) };
     let ghost t0 = *tmp;
@@ -301,10 +346,10 @@ proof fn lemma_drop_glue(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, t: 
     assert(lowers_term_at(m, pol, ord, b, b.locals@.len(), tbase(t2), t, t2.pre@, ct, tbase(t0)));
 }
 
-pub fn lower_call(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Keys, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator)
+pub fn lower_call(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Keys, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator, w: &mut TyMemo)
     -> (r: Result<(c::Term, bool), Reject>)
-    requires old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0, t.kind is Call, t.kind->Call_target is Some,
-    ensures r matches Ok((ct, _)) ==> term_post(*m, *pol, order@, *b, t.kind, ct, *old(tmp), *final(tmp)),
+    requires memo_ok(*m, *old(w)), old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0, t.kind is Call, t.kind->Call_target is Some,
+    ensures memo_ok(*m, *final(w)), r matches Ok((ct, _)) ==> term_post(*m, *pol, order@, *b, t.kind, ct, *old(tmp), *final(tmp)),
 {
     let (func, args, dest, tb) = match &t.kind {
         TerminatorKind::Call { func, args, destination, target: Some(tb), unwind: _ } => (func, args, destination, *tb),
@@ -340,7 +385,7 @@ pub fn lower_call(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
     }
     let mut q: usize = 0;
     while q < dest.projection.len()
-        invariant q <= dest.projection@.len(),
+        invariant memo_ok(*m, *w), q <= dest.projection@.len(),
             forall|i: int| 0 <= i < q ==> !(#[trigger] dest.projection@[i] is Index) && !(dest.projection@[i] is Deref),
         decreases dest.projection.len() - q,
     {
@@ -376,7 +421,7 @@ pub fn lower_call(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
         return Ok((ct, declass));
     }
     if internal {
-        match callee_ok(m, b, args, j) {
+        match callee_ok(m, b, args, j, w) {
             0 => {},
             1 => return Err(uns(s, msg(b"a call to a closure (rust-call body)"))),
             // a closure called through `Fn::call` takes its arguments tupled (rust-call)
@@ -423,21 +468,23 @@ proof fn lemma_call_post(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, t: 
 }
 
 /// Drop glue the translator calls: one `&mut T` parameter, `T` the dropped type.
-pub fn glue_ok(m: &MirCrate, gb: &Body, ty: Ty) -> (r: bool)
-    ensures r ==> gb.arg_count == 1 && gb.locals@.len() > 1 && sig_ok(*m, *gb) && is_mut_ref(*m, gb.locals@[1].ty) && glue_param_is(*m, *gb, ty),
+pub fn glue_ok(m: &MirCrate, gb: &Body, ty: Ty, w: &mut TyMemo) -> (r: bool)
+    requires memo_ok(*m, *old(w)),
+    ensures memo_ok(*m, *final(w)), r ==> gb.arg_count == 1 && gb.locals@.len() > 1 && sig_ok(*m, *gb) && is_mut_ref(*m, gb.locals@[1].ty) && glue_param_is(*m, *gb, ty),
 {
-    gb.arg_count == 1 && gb.locals.len() > 1 && x_sig_ok(m, gb) && x_is_mut_ref(m, gb.locals[1].ty)
+    gb.arg_count == 1 && gb.locals.len() > 1 && crate::boxes::x_sig_ok(m, gb, w) && x_is_mut_ref(m, gb.locals[1].ty)
         && matches!(x_rigid(m, gb.locals[1].ty), Some(RigidTy::Ref(_, pt, _)) if *pt == ty)
 }
 
 /// A body call the translator makes: 0 when the callee's body takes these arguments (1: a
 /// rust-call body, 2: argument types differ from the parameters', 3: no body or signature).
-pub fn callee_ok(m: &MirCrate, b: &Body, args: &Vec<Operand>, j: usize) -> (r: u8)
-    ensures r == 0 ==> (inst_body(*m, j as nat) matches Some(cb) && args@.len() == cb.arg_count && sig_ok(*m, cb) && cb.spread_arg is None
+pub fn callee_ok(m: &MirCrate, b: &Body, args: &Vec<Operand>, j: usize, w: &mut TyMemo) -> (r: u8)
+    requires memo_ok(*m, *old(w)),
+    ensures memo_ok(*m, *final(w)), r == 0 ==> (inst_body(*m, j as nat) matches Some(cb) && args@.len() == cb.arg_count && sig_ok(*m, cb) && cb.spread_arg is None
         && args_typed(*m, *b, args@, cb)),
 {
     match x_inst_body(m, j) {
-        Some(cb) => if cb.spread_arg.is_some() { 1 } else if !(args.len() == cb.arg_count && x_sig_ok(m, cb)) { 3 }
+        Some(cb) => if cb.spread_arg.is_some() { 1 } else if !(args.len() == cb.arg_count && crate::boxes::x_sig_ok(m, cb, w)) { 3 }
             else if !args_match(m, b, args, cb) { 2 } else { 0 },
         None => 3,
     }

@@ -215,7 +215,7 @@ fn x_unit_ty(m: &MirCrate, t: Ty) -> (r: bool)
         Some(RigidTy::Tuple(ts)) => ts.len() == 0,
         Some(RigidTy::Str) => true,
         Some(RigidTy::Ref(_, q, _)) => matches!(x_rigid(m, *q), Some(RigidTy::Str)),
-        Some(RigidTy::FnDef(_, _)) | Some(RigidTy::Closure(_, _)) | Some(RigidTy::FnPtr(_)) => true,
+        Some(RigidTy::FnDef(_, _)) | Some(RigidTy::Closure(_, _)) | Some(RigidTy::FnPtr(_)) | Some(RigidTy::Never) => true,
         Some(RigidTy::Adt(_, _)) => match x_adt_row(m, t) {
             Some(a) => {
                 let n = a.name.as_slice();

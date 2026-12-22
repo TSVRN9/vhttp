@@ -2,8 +2,12 @@ cost-rel byteq::budget::tick k1=1 k0=1
 cost-rel byteq::capvec::CapVec::<u8>::push_slice_b k1=32 k0=10
 cost-rel byteq::capvec::CapVec::<u8>::with_slots_b k1=1 k0=120
 cost-rel ct_rel::rel_alloc k1=1 k0=125
+cost-rel ct_rel::rel_box_new k1=1 k0=80
+cost-rel ct_rel::rel_box_path k1=16 k0=3
+cost-rel ct_rel::rel_box_two k1=64 k0=3
 cost-rel ct_rel::rel_copy k1=32 k0=15
 cost-rel ct_rel::rel_extend k1=1 k0=9
+cost-rel ct_rel::rel_ghost_const k1=1 k0=8
 cost-rel ct_rel::rel_held_field k1=1 k0=2
 cost-rel ct_rel::rel_held_ref k1=1 k0=2
 cost-rel ct_rel::rel_held_tuple k1=1 k0=2
@@ -13,11 +17,11 @@ cost-rel ct_rel::rel_rec_path k1=16 k0=3
 cost-rel ct_rel::rel_rec_two k1=32 k0=3
 cost-rel ct_rel::rel_tick_once k1=1 k0=6
 cost-rel ct_rel::rel_tracked_args k1=1 k0=26
+cost-rel ct_rel::rel_tuple_const k1=1 k0=4
+cost-rel ct_rel::rel_tuple_in_adt k1=1 k0=6
+cost-rel ct_rel::rel_tuple_of_adt k1=1 k0=4
 none ct_rel::rel_alloc_beside UnpaidLinear
-none ct_rel::rel_box_drop Unsupported ct_rel/src/lib.rs:159 ct_rel::rel_box_drop: a local type outside the subset
-none ct_rel::rel_box_new Unsupported ct_rel/src/lib.rs:164 ct_rel::rel_box_new: a local type outside the subset
-none ct_rel::rel_box_path Unsupported ct_rel/src/lib.rs:127 ct_rel::rel_box_path: a local type outside the subset
-none ct_rel::rel_box_two Unsupported ct_rel/src/lib.rs:141 ct_rel::rel_box_two: a local type outside the subset
+none ct_rel::rel_box_drop UnpaidCycle
 none ct_rel::rel_loop_counted UnpaidCycle
 none ct_rel::rel_loop_no_tick UnpaidCycle
 none ct_rel::rel_mint_in_callee MintOutsideRoot
@@ -25,3 +29,5 @@ none ct_rel::rel_mint_loop MintInCycle
 none ct_rel::rel_mint_root MintOutsideTurn
 none ct_rel::rel_mint_twice MintTwice
 none ct_rel::rel_rec_two_unpaid UnpaidCycle
+none ct_rel::rel_ref_const Unsupported ct_rel/src/lib.rs:320 ct_rel::rel_ref_const: a constant reference to a non-zero-sized value
+none ct_rel::rel_tuple_two_adts Unsupported ct_rel/src/lib.rs:301 ct_rel::rel_tuple_two_adts: a constant tuple or array of several ADTs or references inside an ADT constant

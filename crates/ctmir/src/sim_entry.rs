@@ -41,13 +41,13 @@ pub open spec fn wt_args(m: MirCrate, i: nat, args: Seq<Val>, slots: Seq<Val>) -
 
 /// A well-typed value of a type free of `&mut` holds no `Mut`.
 pub proof fn lemma_wt_mf(m: MirCrate, ty: Ty, v: Val, fuel: nat)
-    requires wt_rec(m, ty, v), ty_free(m, ty, fuel, false),
+    requires wt_rec(m, ty, v), ty_sub(m, ty, fuel, false),
     ensures mut_free(v),
     decreases v,
 {
     let (t, fu) = match rigid(m, ty) { Some(RigidTy::Pat(base, _)) => (base, (fuel - 1) as nat), _ => (ty, fuel) };
     assert(t == strip_pat(m, ty));
-    assert(ty_free(m, t, fu, false));
+    assert(ty_sub(m, t, fu, false));
     let f = (fu - 1) as nat;
     match v {
         Val::Tup(vs) => {
@@ -58,10 +58,13 @@ pub proof fn lemma_wt_mf(m: MirCrate, ty: Ty, v: Val, fuel: nat)
             let e = match rigid(m, t)->Some_0 { RigidTy::Array(e, _) => e, RigidTy::Slice(e) => e, _ => vec_elem(m, t)->Some_0 };
             assert forall|i: int| 0 <= i < vs.len() implies mut_free(#[trigger] vs[i]) by { lemma_wt_mf(m, e, vs[i], f); }
         },
-        Val::Adt(k, vs) => {
+        Val::Adt(k, vs) => if adt_row(m, t)->Some_0.is_box {
+            crate::boxes::lemma_box_elem(m, t);
+            lemma_wt_mf(m, box_elem(m, t)->Some_0, vs[0], tfuel(m));
+        } else {
             let a = adt_row(m, t)->Some_0;
             assert forall|i: int| 0 <= i < vs.len() implies mut_free(#[trigger] vs[i]) by {
-                assert(ty_free(m, a.variants@[k as int].fields@[i], f, false));
+                assert(ty_sub(m, a.variants@[k as int].fields@[i], f, false));
                 lemma_wt_mf(m, a.variants@[k as int].fields@[i], vs[i], f);
             }
         },
@@ -86,7 +89,9 @@ pub proof fn lemma_wt_len(m: MirCrate, ty: Ty, v: Val)
             let e = match rigid(m, t)->Some_0 { RigidTy::Array(e, _) => e, RigidTy::Slice(e) => e, _ => vec_elem(m, t)->Some_0 };
             assert forall|i: int| 0 <= i < vs.len() implies ctcore::sem::len_ok(#[trigger] vs[i]) by { lemma_wt_len(m, e, vs[i]); }
         },
-        Val::Adt(k, vs) => {
+        Val::Adt(k, vs) => if adt_row(m, t)->Some_0.is_box {
+            lemma_wt_len(m, box_elem(m, t)->Some_0, vs[0]);
+        } else {
             let a = adt_row(m, t)->Some_0;
             assert forall|i: int| 0 <= i < vs.len() implies ctcore::sem::len_ok(#[trigger] vs[i]) by { lemma_wt_len(m, a.variants@[k as int].fields@[i], vs[i]); }
         },

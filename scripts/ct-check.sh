@@ -7,7 +7,8 @@
 # the fixtures' verdicts against tools/ct-fixtures/expected.txt; E9's fixtures against tools/ct-fixtures/e9/expected-erase.txt;
 # the shipped build's claims (`ct-front claim`, decided in verified code, ctmir::claim: the selftests, the step bounds, the CT
 # roots of crypto and of the glue crates, E9 over the real tree, the secret-reach check, their pins under tools/ct-driver and
-# the coverage join); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
+# the coverage join); what every fn of the unverified adapters (crates/os, tools/ct-front) does against
+# tools/ct-driver/expected-forward.txt (ctmir::fwd); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
 # (tools/ct-fixtures/rel) against expected-cost-rel.txt; every shipped fn that takes the Budget against
 # tools/ct-driver/expected-budget.txt; the negative control (--cfg ct_negative; exactly its one reject); and
 # the semconf conformance check: its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against
@@ -30,9 +31,8 @@ fail() { echo "ct-check: $*" >&2; exit 1; }
 
 . "$root/scripts/ct-lib.sh"
 driver=$(ct_driver "$CT_TARGET_DIR/driver") || exit 1
-cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" --target-dir "$CT_TARGET_DIR/front" \
-    || fail "ct-front build failed"
-front_bin=$CT_TARGET_DIR/front/release/ct-front
+ct_front "$driver" "$CT_TARGET_DIR/front" "$CT_OUT/front" # the binary that checks, and its own dump
+front_bin=$CT_OUT/front/ct-front
 
 # dump <run> <crates> <cargo args..>: a fresh dump build (ct-lib.sh `shipped`) of each of the
 # comma-separated <crates> (cargo skips fresh crates, and CT_* are not cargo inputs, so clean them first); empties
@@ -263,6 +263,10 @@ ct_labels "$shp/mir-byteq.json" "$shp/mir-crypto.json" > "$CT_OUT/glue/labels-cr
 ct_labels "$shp/mir-byteq.json" "$shp/mir-crypto.json" "$shp/mir-tls.json" > "$CT_OUT/glue/labels-crypto-tls.txt"
 hang $cg "$front_bin" claim "$root" "$CT_OUT" || fail "the shipped build's claims do not hold (above; or ct-front hit its $cg s CPU hang guard)"
 
+# What the unverified adapters do, os's two crates and ct-front itself, against tools/ct-driver/expected-forward.txt.
+forward_stage "$front_bin" "$ct/expected-forward.txt" "$CT_OUT/forward.txt" "$shp/mir-os.json" "$shp/mir-os-bin.json" \
+    "$CT_OUT/front/mir-ct_front-bin.json"
+
 # The fixtures' step bounds.
 r=$CT_OUT/fixtures/cost-ct_fixtures.txt
 front $t cost "$CT_OUT/fixtures/mir-ct_fixtures.json" "$r" "$fx/manifest.txt" "$fx/cost-manifest.txt"
@@ -454,6 +458,8 @@ got=$CT_OUT/semconf/selftest-semconf.txt
 # are budgeted.
 front 60 "selftest=$sc/vectors.txt" "$CT_OUT/semconf/mir-semconf.json" "$got" "$sc/manifest.txt"
 semconf_stage "$sc/vectors.txt" "$ct/step-budget.txt" "$got"
+# and random fns of the subset, two fixed seeds (scripts/sem-fuzz.sh; a sanity check of P-MIR, no guarantee)
+CT_TARGET_DIR=$CT_TARGET_DIR "$root/scripts/sem-fuzz.sh" 2> "$CT_OUT/sem-fuzz.log" || { cat "$CT_OUT/sem-fuzz.log" >&2; fail "sem-fuzz: ctmir::sem and native differ (above)"; }
 
 # The evaluator's and the selftest's own tests (tiny.json fixtures; not part of verify.sh's proofs),
 # then eval_probe over the crypto dump: sha256 and p256_public_key on mir_eval must take the step

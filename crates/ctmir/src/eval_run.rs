@@ -549,6 +549,20 @@ pub fn e_std_apply(m: &MirCrate, tb: &Tabs, f: &StdFn, dty: Option<Ty>, vs: Vec<
                 _ => Err(Halt::Panic),
             }
         },
+        StdFn::BoxNew => {
+            if vs.len() != 1 || !x_mut_free(&vs[0]) { return Err(Halt::Panic); }
+            let ghost v0 = vs@;
+            let v = CVal::Adt(0, vs);
+            proof { lemma_cv(v); assert(cvs(v0) =~= seq![cv(v0[0])]); }
+            Ok((v, 42))
+        },
+        StdFn::BoxDrop => {
+            if vs.len() != 1 { return Err(Halt::Panic); }
+            proof { lemma_cv(vs@[0]); }
+            if !matches!(vs[0], CVal::Mut(_)) { return Err(Halt::Panic); }
+            proof { lemma_cv(CVal::Unit); }
+            Ok((CVal::Unit, 23))
+        },
         _ => std_slices(m, f, dty, vs, fr),
     }
 }

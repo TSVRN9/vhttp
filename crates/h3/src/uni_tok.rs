@@ -318,7 +318,7 @@ impl UniTok {
     }
 
     /// Drops the stream, charged (R8: frees where values are dropped): its two token queues' buffers and its set's
-    /// nodes, at most 512 (`lemma_mem`: `2 * 24 + 2 * 16 + 40` per node within `uni_bytes_max()`). A constant.
+    /// nodes, one unit each where it is freed, at most 512 (`SetsExec::discard_b`), and what is left of the 512. A constant.
     pub fn discard(self, Tracked(bud): Tracked<&mut Budget>)
         requires
             self.mem_ok(),
@@ -326,7 +326,12 @@ impl UniTok {
         ensures
             old(bud).n() - final(bud).n() == c_uni_drop(),
     {
-        tick(Tracked(bud), 2 + 512);
+        tick(Tracked(bud), 2);
+        let UniTok { sets, .. } = self;
+        let c = sets.discard_b(Tracked(bud));
+        if c < 512 {
+            tick(Tracked(bud), 512 - c);
+        }
     }
 
     /// Two allocations (the token queues, `2 * 24 + 2 * 16` zero-filled bytes) and `UniTok`'s own fields: `c_uni_new()`.
@@ -348,7 +353,7 @@ impl UniTok {
         tick(Tracked(bud), 18);
         let r = UniTok {
             kind: UniKind::Undetermined,
-            buf: ByteQueue::new_b(UNI_TOK_CAP, Tracked(bud)),
+            buf: ByteQueue::with_slots_b(UNI_TOK_CAP, Tracked(bud)),
             ctrl: CtrlState { settings: false, max_push_id: None, goaway: None },
             skip: 0,
             rem: 0,

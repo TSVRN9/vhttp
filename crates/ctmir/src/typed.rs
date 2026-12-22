@@ -39,7 +39,8 @@ pub open spec fn field_ty(m: MirCrate, t: Ty, var: Option<nat>, i: nat) -> Optio
         Some(RigidTy::Adt(_, _)) => match adt_row(m, t) {
             Some(a) => {
                 let k = match var { Some(k) => k, None => 0 };
-                if vec_elem(m, t) is None && (var is Some || a.variants@.len() == 1) && k < a.variants@.len() && i < a.variants@[k as int].fields@.len() {
+                if a.is_box { None }
+                else if vec_elem(m, t) is None && (var is Some || a.variants@.len() == 1) && k < a.variants@.len() && i < a.variants@[k as int].fields@.len() {
                     Some(a.variants@[k as int].fields@[i as int])
                 } else { None }
             },
@@ -139,7 +140,7 @@ pub open spec fn seq_ref(m: MirCrate, t: Ty) -> Option<Ty> {
 /// `q` is an enum whose discriminants fit `it`.
 pub open spec fn discr_t(m: MirCrate, q: Ty, it: CTy) -> bool {
     (rigid(m, q) matches Some(RigidTy::Adt(_, _))) && vec_elem(m, q) is None && match adt_row(m, q) {
-        Some(a) => a.kind is Enum && forall|k: int| 0 <= k < a.variants@.len()
+        Some(a) => a.kind is Enum && !a.is_box && forall|k: int| 0 <= k < a.variants@.len()
             ==> ((#[trigger] a.variants@[k]).discr matches Some(d) && (d as nat) < pow2(bits(it))),
         None => false,
     }
@@ -213,7 +214,12 @@ pub open spec fn leaf_t(m: MirCrate, pol: CallPolicy, key: Seq<u8>, g: GenericAr
 }
 
 pub open spec fn stmt_t(m: MirCrate, b: Body, ini: Set<nat>, s: Statement) -> bool {
-    match s.kind { StatementKind::Assign(p, rv) => dest_t(m, b, p) matches Some(t) && rv_t(m, b, ini, rv, t), _ => true }
+    match s.kind {
+        StatementKind::Assign(p, rv) => dest_t(m, b, p) matches Some(t) && rv_t(m, b, ini, rv, t),
+        // no rule shows that what an `Assume` promises holds, so a root with one is not `bounded`
+        StatementKind::Intrinsic(_) => false,
+        _ => true,
+    }
 }
 
 /// The locals initialized after a write to `p`.
@@ -697,34 +703,81 @@ pub proof fn lemma_rv(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, rv: Rvalue
     ensures eval_rv(m, b, fr, rv) matches Some((v, _, _)) && vt(m, t, v),
 {
     match rv {
+        Rvalue::Repeat(..) | Rvalue::Ref(..) | Rvalue::Discriminant(_) => lemma_rv_rest(m, b, fr, ini, rv, t),
+        _ => lemma_rv_ops(m, b, fr, ini, rv, t),
+    }
+}
+
+proof fn lemma_rv_ops(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, rv: Rvalue, t: Ty)
+    requires fr_ok(m, b, fr, ini), rv_t(m, b, ini, rv, t), rv_ok(m, b, rv), !rv_ub(m, b, fr, rv),
+        !(rv is Repeat || rv is Ref || rv is Discriminant),
+    ensures eval_rv(m, b, fr, rv) matches Some((v, _, _)) && vt(m, t, v),
+{
+    match rv {
         Rvalue::Use(x, _) => lemma_op(m, b, fr, ini, x),
         Rvalue::CopyForDeref(p) => lemma_place(m, b, fr, ini, p),
         Rvalue::BinaryOp(op, x, y) => lemma_rv_bin(m, b, fr, ini, op, x, y, t),
         Rvalue::UnaryOp(op, x) => lemma_rv_un(m, b, fr, ini, op, x, t),
         Rvalue::Cast(ck, x, _) => lemma_cast(m, b, fr, ini, ck, x, t),
         Rvalue::Aggregate(ak, xs) => lemma_agg(m, b, fr, ini, ak, xs, t),
-        Rvalue::Repeat(x, c) => {
-            lemma_op(m, b, fr, ini, x);
-            let v = eval_op(m, fr, x)->Some_0.0;
-            let n = const_usize(m, c.id)->Some_0;
-            lemma_arr_vt(m, t, Seq::new(n as nat, |_i: int| v), rigid(m, t)->Some_0->Array_0);
-        },
-        Rvalue::Ref(_, _, p) => {
+        _ => {},
+    }
+}
+
+proof fn lemma_rv_rest(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, rv: Rvalue, t: Ty)
+    requires fr_ok(m, b, fr, ini), rv_t(m, b, ini, rv, t), rv_ok(m, b, rv), !rv_ub(m, b, fr, rv),
+        rv is Repeat || rv is Ref || rv is Discriminant,
+    ensures eval_rv(m, b, fr, rv) matches Some((v, _, _)) && vt(m, t, v),
+{
+    hide(fr_ok);
+    hide(vt);
+    match rv {
+        Rvalue::Repeat(x, c) => lemma_rv_repeat(m, b, fr, ini, x, c, t),
+        Rvalue::Ref(r, k, p) => {
             lemma_place(m, b, fr, ini, p);
             lemma_shr_vt(m, t, read_place(fr, p)->Some_0.0);
         },
-        Rvalue::Discriminant(p) => {
-            lemma_place(m, b, fr, ini, p);
-            let q = place_t(m, b, ini, p)->Some_0;
-            let a = adt_row(m, q)->Some_0;
-            assert(strip_pat(m, q) == q);
-            let v = read_place(fr, p)->Some_0.0;
-            let k = match v { Val::Adt(k, _) => k as int, _ => 0 };
-            assert(a.variants@[k].discr is Some);
-            lemma_int_vt(m, t, a.variants@[k].discr->Some_0);
-        },
+        Rvalue::Discriminant(p) => lemma_rv_discr(m, b, fr, ini, p, t),
         _ => {},
     }
+}
+
+proof fn lemma_rv_repeat(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, x: Operand, c: TyConst, t: Ty)
+    requires fr_ok(m, b, fr, ini), rv_t(m, b, ini, Rvalue::Repeat(x, c), t), rv_ok(m, b, Rvalue::Repeat(x, c)), !rv_ub(m, b, fr, Rvalue::Repeat(x, c)),
+    ensures eval_rv(m, b, fr, Rvalue::Repeat(x, c)) matches Some((v, _, _)) && vt(m, t, v),
+{
+    hide(fr_ok);
+    hide(vt);
+    lemma_op(m, b, fr, ini, x);
+    let v = eval_op(m, fr, x)->Some_0.0;
+    let n = const_usize(m, c.id)->Some_0;
+    lemma_arr_vt(m, t, Seq::new(n as nat, |_i: int| v), rigid(m, t)->Some_0->Array_0);
+}
+
+/// A value of an enum type is a variant of it, or the `Unit` of a unit-like one (which has a single variant).
+proof fn lemma_enum_val(m: MirCrate, q: Ty, it: CTy, v: Val)
+    requires vt(m, q, v), discr_t(m, q, it),
+    ensures v is Adt ==> v->Adt_0 < adt_row(m, q)->Some_0.variants@.len(), v is Adt || v is Unit,
+        v is Unit ==> adt_row(m, q)->Some_0.variants@.len() == 1 && unit_like(m, q, tfuel(m), true) is Some,
+{
+    assert(strip_pat(m, q) == q);
+}
+
+proof fn lemma_rv_discr(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place, t: Ty)
+    requires fr_ok(m, b, fr, ini), rv_t(m, b, ini, Rvalue::Discriminant(p), t), rv_ok(m, b, Rvalue::Discriminant(p)),
+        !rv_ub(m, b, fr, Rvalue::Discriminant(p)),
+    ensures eval_rv(m, b, fr, Rvalue::Discriminant(p)) matches Some((v, _, _)) && vt(m, t, v),
+{
+    hide(fr_ok);
+    hide(vt);
+    lemma_place(m, b, fr, ini, p);
+    let q = place_t(m, b, ini, p)->Some_0;
+    let a = adt_row(m, q)->Some_0;
+    let v = read_place(fr, p)->Some_0.0;
+    lemma_enum_val(m, q, int_ty(m, t)->Some_0, v);
+    let k = match v { Val::Adt(k, _) => k as int, _ => 0 };
+    assert(a.variants@[k].discr is Some);
+    lemma_int_vt(m, t, a.variants@[k].discr->Some_0);
 }
 
 // ------------------------------------------------------------------ statements

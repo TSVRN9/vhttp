@@ -58,6 +58,6 @@ counted std::intrinsics::typed_swap_nonoverlapping
 # own length in the same fn.
 counted byteq::capvec::filled std::vec::from_elem
 counted byteq::list::copied vstd::slice::slice_to_vec
-counted byteq::queue::ByteQueue::new_b std::vec::from_elem
+counted byteq::queue::ByteQueue::with_slots_b std::vec::from_elem
 # One value of a size its type fixes: a node or an entry moved to the heap.
 counted std::boxed::Box::new

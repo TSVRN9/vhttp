@@ -42,7 +42,7 @@ budgeted fn runs, itself or through what it calls without the Budget, no drop gl
 copies a run of elements or has no body in the dump, unless a line names the pair with its reason
 (`tools/ct-driver/dropped-budget.txt`, `counted-budget.txt`). A `dropped` line for a fn alone covers its drops and no library
 fn: the first draft let it cover both, and `CapVec::new`'s fill passed under it. In the source, a fill ticks itself
-(`CapVec::with_slots_b`, `ByteQueue::new_b`), and a slot known to be empty is written by `byteq::drops::refill`, whose requires
+(`CapVec::with_slots_b`, `ByteQueue::with_slots_b`), and a slot known to be empty is written by `byteq::drops::refill`, whose requires
 says so.
 
 ## What it does not say

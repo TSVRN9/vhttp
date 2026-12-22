@@ -2157,9 +2157,8 @@ impl SendStream {
         }
         if data.len() > 0 && self.peak == 0 {
             let ghost v0 = self.buf@;
-            // The queue's allocation: `2·cap` zero-filled bytes and the allocation (ruling R8), charged here.
-            tick(Tracked(bud), 2 * self.cap as u64 + 1);
-            self.buf = ByteQueue::new(self.cap);
+            // The queue's allocation: `2·cap` zero-filled bytes and the allocation (ruling R8).
+            self.buf = ByteQueue::with_slots_b(self.cap, Tracked(bud));
             self.peak = self.cap as u64;
             assert(self.buf@ =~= v0);
         }

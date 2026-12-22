@@ -4,8 +4,8 @@
 //!
 //! `Os` is the file-system and process boundary, the way `shell::io::Io` is the server's: no method has a requires or an
 //! ensures, so any value the OS returns is consistent with it, and `Rec` records every call with its result. What is left
-//! outside is `tools/ct-front`'s impl of `Os`, each method one std operation, and the exit with `main_x`'s code: that a
-//! read's bytes are the file's and a write's bytes reach it is that forwarding, neither proved nor assumed here.
+//! outside is `tools/ct-front`'s impl of `Os` and the exit with `main_x`'s code. Which std calls those make is checked on
+//! their MIR (`fwd`); that a read's bytes are the file's and a write's bytes reach it is std's, neither proved nor assumed here.
 use crate::front::{reads, run, Outcome};
 #[cfg(verus_keep_ghost)]
 use crate::front::{reads_spec, run_ok};

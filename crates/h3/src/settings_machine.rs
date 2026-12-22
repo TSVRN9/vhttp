@@ -435,7 +435,21 @@ impl SetsExec {
         self.stok.lemma_wf();
     }
 
-    /// The token queue's buffer, ticked by `new_b`.
+    /// Drops the set, a unit per identifier held; the count is returned.
+    pub fn discard_b(self, Tracked(bud): Tracked<&mut Budget>) -> (c: u64)
+        requires
+            self.wf(),
+            self.used() <= MAX_SETTINGS_FRAME,
+            old(bud).n() >= 512,
+        ensures
+            c <= 512,
+            old(bud).n() - final(bud).n() == c,
+    {
+        let SetsExec { ids, fold: _, flags: _, stok: _, s: _, used: _ } = self;
+        avl::free_nodes_b(ids, Tracked(bud))
+    }
+
+    /// The token queue's buffer, ticked by `with_slots_b`.
     pub fn new(Tracked(bud): Tracked<&mut Budget>) -> (r: Self)
         requires
             old(bud).n() >= 2 * SETS_TOK_CAP + 1,
@@ -450,7 +464,7 @@ impl SetsExec {
             ids: None,
             fold: None,
             flags: 0,
-            stok: ByteQueue::new_b(SETS_TOK_CAP, Tracked(bud)),
+            stok: ByteQueue::with_slots_b(SETS_TOK_CAP, Tracked(bud)),
             s: Ghost(set_init()),
             used: Ghost(0),
         };

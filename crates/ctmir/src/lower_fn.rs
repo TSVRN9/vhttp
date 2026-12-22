@@ -5,6 +5,7 @@ use crate::json::bytes_eq;
 use crate::look::*;
 use crate::lower::*;
 use crate::lower_const::*;
+use crate::boxes::*;
 use crate::lower_term::*;
 use crate::mir::*;
 use crate::policy::*;
@@ -30,7 +31,18 @@ fn push_dec(v: &mut Vec<u8>, n: usize)
 
 /// `<file>:<line>` of a span, or `?`.
 pub fn site(m: &MirCrate, sp: Span) -> Vec<u8> {
-    match x_span(m, sp) {
+    // the dumper sorts the spans by id; in a table that is not sorted the search below may miss
+    let mut lo: usize = 0;
+    let mut hi: usize = m.spans.len();
+    while lo < hi
+        invariant hi <= m.spans@.len(),
+        decreases hi - lo,
+    {
+        let mid = lo + (hi - lo) / 2;
+        if m.spans[mid].id < sp { lo = mid + 1; } else { hi = mid; }
+    }
+    let at = if lo < m.spans.len() && m.spans[lo].id == sp { Some(&m.spans[lo]) } else { x_span(m, sp) };
+    match at {
         Some(r) => {
             let mut v = copy_bytes(&r.file);
             v.push(b':');
@@ -514,9 +526,9 @@ pub fn lower_stmts(m: &MirCrate, b: &Body, tmp: &mut Tmp, path: &Vec<u8>, bb: us
 /// One reachable block: its statements' images, then the terminator's temps and image. The
 /// declassify site is the terminator's, when it is a declassify call.
 pub fn lower_block(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Keys, b: &Body, tmp: &mut Tmp, path: &Vec<u8>, bb: usize,
-    errs: &mut Vec<Reject>) -> (r: Option<(c::Block, Vec<Vec<u8>>, Option<Vec<u8>>)>)
-    requires bb < b.blocks@.len(), old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0,
-    ensures final(tmp).nloc == b.locals@.len(), final(tmp).pre@.len() == 0,
+    errs: &mut Vec<Reject>, w: &mut TyMemo) -> (r: Option<(c::Block, Vec<Vec<u8>>, Option<Vec<u8>>)>)
+    requires memo_ok(*m, *old(w)), bb < b.blocks@.len(), old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0,
+    ensures memo_ok(*m, *final(w)), final(tmp).nloc == b.locals@.len(), final(tmp).pre@.len() == 0,
         r matches Some((cb, _, _)) ==> {
             let blk = b.blocks@[bb as int];
             &&& tbase(*final(tmp)) >= tbase(*old(tmp))
@@ -531,7 +543,7 @@ pub fn lower_block(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Ke
     let s = Site { path: copy_bytes(path), site: site(m, blk.terminator.span) };
     let ghost t2 = *tmp;
     let ghost st0 = stmts@;
-    match lower_term(m, pol, order, keys, b, tmp, &s, &blk.terminator) {
+    match lower_term(m, pol, order, keys, b, tmp, &s, &blk.terminator, w) {
         Ok((ct, declass)) => {
             let ghost pre = tmp.pre@;
             let n0 = tmp.pre.len();
@@ -754,10 +766,10 @@ fn err_at(path: &Vec<u8>, what: &[u8], site: Vec<u8>) -> Reject {
 }
 
 /// One fn of the closure: `insts[j]`'s body, with its reachable-block marks.
-pub fn lower_body(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Keys, j: usize, is_root: bool, errs: &mut Vec<Reject>)
+pub fn lower_body(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Keys, j: usize, is_root: bool, errs: &mut Vec<Reject>, w: &mut TyMemo)
     -> (r: Option<(c::Body, FnInfo, Ghost<Seq<bool>>)>)
-    requires j < m.insts@.len(),
-    ensures r matches Some((cb, info, rr)) ==> lowers_body(*m, *pol, order@, j as nat, cb, rr@) && info.inst == j && info.is_root == is_root
+    requires memo_ok(*m, *old(w)), j < m.insts@.len(),
+    ensures memo_ok(*m, *final(w)), r matches Some((cb, info, rr)) ==> lowers_body(*m, *pol, order@, j as nat, cb, rr@) && info.inst == j && info.is_root == is_root
         && info.path@ == fn_path(*m, j as nat) && views(info.attrs@) == item_attrs(*m, m.insts@[j as int].def)
         && inst_body(*m, j as nat) is Some && views(info.param_names@) == pnames(inst_body(*m, j as nat)->Some_0),
 {
@@ -773,14 +785,15 @@ pub fn lower_body(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
     let bsite = site(m, b.span);
     let mut bad = false;
     if b.spread_arg.is_some() { errs.push(err_at(&path, b"a rust-call (closure) body", copy_bytes(&bsite))); bad = true; }
-    if !x_sig_ok(m, b) || !x_locals_ok(m, b) { errs.push(err_at(&path, b"a local type outside the subset", copy_bytes(&bsite))); bad = true; }
+    if !x_sig_ok(m, b, w) || !x_locals_ok(m, b, w) { errs.push(err_at(&path, b"a local type outside the subset", copy_bytes(&bsite))); bad = true; }
+    if !crate::names::x_names_ok(m, b) { errs.push(err_at(&path, b"a write through a box beside a copy of what may hold one", copy_bytes(&bsite))); bad = true; }
     let tf = match x_tfuel(m) { Some(tf) => tf, None => { errs.push(err_at(&path, b"too many types", copy_bytes(&bsite))); return None; } };
     let mut locals: Vec<c::Ty> = Vec::new();
     let mut k: usize = 0;
     while k < b.locals.len()
         invariant k <= b.locals@.len(), tf as nat == tfuel(*m),
             !bad ==> locals@.len() == k && forall|i: int| 0 <= i < k ==> lowers_ty(*m, #[trigger] b.locals@[i].ty, locals@[i], tyf()) && !ul_arr(*m, b.locals@[i].ty),
-            !bad ==> b.spread_arg is None && sig_ok(*m, *b) && locals_ok(*m, *b),
+            !bad ==> b.spread_arg is None && sig_ok(*m, *b) && locals_ok(*m, *b), memo_ok(*m, *w),
         decreases b.locals.len() - k,
     {
         match lower_ty(m, b.locals[k].ty, TYF) {
@@ -810,7 +823,7 @@ pub fn lower_body(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
             seen@.len() > 0, seen@[0], forall|k: int| 0 <= k < seen@.len() && #[trigger] seen@[k] ==> succs_in(b.blocks@[k].terminator.kind, marks(seen@)),
             !bad ==> blocks_rel(*m, *pol, order@, *b, nloc, tbase(tmp), seen@, blocks@, bb as nat) && blocks@.len() == bb,
             !bad ==> locals@.len() == nloc && forall|i: int| 0 <= i < nloc ==> lowers_ty(*m, #[trigger] b.locals@[i].ty, locals@[i], tyf()) && !ul_arr(*m, b.locals@[i].ty),
-            !bad ==> b.spread_arg is None && sig_ok(*m, *b) && locals_ok(*m, *b),
+            !bad ==> b.spread_arg is None && sig_ok(*m, *b) && locals_ok(*m, *b), memo_ok(*m, *w),
         decreases b.blocks.len() - bb,
     {
         block_sites.push(site(m, b.blocks[bb].terminator.span));
@@ -822,7 +835,7 @@ pub fn lower_body(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
             blocks.push(cb);
             stmt_sites.push(Vec::new());
         } else {
-            match lower_block(m, pol, order, keys, b, &mut tmp, &path, bb, errs) {
+            match lower_block(m, pol, order, keys, b, &mut tmp, &path, bb, errs, w) {
                 Some((cb, sites, ds)) => {
                     proof { if !bad { lemma_blocks_step(*m, *pol, order@, *b, nloc, tbase(t1), tbase(tmp), seen@, bs0, bb as nat, cb); } }
                     blocks.push(cb);
@@ -907,9 +920,10 @@ pub fn closure_order(m: &MirCrate, pol: &Policy, j0: usize) -> (r: Vec<usize>)
 {
     let mut order: Vec<usize> = Vec::new();
     order.push(j0);
+    let mut w = no_types();
     let mut i: usize = 0;
     while i < order.len() && i <= m.insts.len()
-        invariant
+        invariant memo_ok(*m, w),
             order@.len() >= 1, order@[0] == j0, forall|g: int| 0 <= g < order@.len() ==> (#[trigger] order@[g]) < m.insts@.len(),
             forall|k1: int, k2: int| 0 <= k1 < k2 < order@.len() ==> order@[k1] != order@[k2],
         decreases m.insts@.len() + 1 - i,
@@ -919,7 +933,7 @@ pub fn closure_order(m: &MirCrate, pol: &Policy, j0: usize) -> (r: Vec<usize>)
             if let Some(seen) = reach(b) {
                 let mut bb: usize = 0;
                 while bb < b.blocks.len()
-                    invariant
+                    invariant memo_ok(*m, w),
                         bb <= b.blocks@.len(), seen@.len() == b.blocks@.len(),
                         order@.len() >= 1, order@[0] == j0, forall|g: int| 0 <= g < order@.len() ==> (#[trigger] order@[g]) < m.insts@.len(),
                         forall|k1: int, k2: int| 0 <= k1 < k2 < order@.len() ==> order@[k1] != order@[k2],
@@ -930,7 +944,7 @@ pub fn closure_order(m: &MirCrate, pol: &Policy, j0: usize) -> (r: Vec<usize>)
                             TerminatorKind::Call { func, args, target: Some(_), .. } => {
                                 if let Some((jj, k)) = x_callee_of(m, func) {
                                     if jj < m.insts.len() && !x_is_leaf(m, pol, m.insts[jj].key.as_slice(), &m.calls[k].args) && is_internal(m, pol, jj)
-                                        && callee_ok(m, b, args, jj) == 0 {
+                                        && callee_ok(m, b, args, jj, &mut w) == 0 {
                                         add(&mut order, jj);
                                         proof { assert(order@[0] == j0); }
                                     }
@@ -942,7 +956,7 @@ pub fn closure_order(m: &MirCrate, pol: &Policy, j0: usize) -> (r: Vec<usize>)
                                         if !(d.empty || x_vec_int(m, t)) {
                                             if let Some(jj) = x_inst_idx(m, d.glue) {
                                                 if let Some(gb) = x_inst_body(m, jj) {
-                                                    if glue_ok(m, gb, t) {
+                                                    if glue_ok(m, gb, t, &mut w) {
                                                         add(&mut order, jj);
                                                         proof { assert(order@[0] == j0); }
                                                     }
@@ -1189,17 +1203,34 @@ fn lower_order(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, order: 
     let mut fns: Vec<c::Body> = Vec::new();
     let mut infos: Vec<FnInfo> = Vec::new();
     let ghost mut rs: Seq<Seq<bool>> = Seq::empty();
+    // a fn refused under an earlier root is refused here: then only the fns not lowered before are, for their rejects
     let mut bad = false;
+    let mut g: usize = 1;
+    while g < order.len()
+        decreases order.len() - g,
+    {
+        if let Some(es) = refused_before(keys, order[g]) { if es.len() > 0 { bad = true; } }
+        g += 1;
+    }
+    let mut w = no_types();
     let mut g: usize = 0;
     while g < order.len()
-        invariant
+        invariant memo_ok(*m, w),
             g <= order@.len(), forall|h: int| 0 <= h < order@.len() ==> (#[trigger] order@[h]) < m.insts@.len(),
             !bad ==> fns@.len() == g && infos@.len() == g && rs.len() == g
                 && forall|h: int| 0 <= h < g ==> (#[trigger] infos@[h]).inst == order@[h] && info_ok(*m, infos@[h], h)
                     && lowers_body(*m, *pol, order@, order@[h] as nat, fns@[h], rs[h]),
         decreases order.len() - g,
     {
-        match lower_body(m, pol, order, keys, order[g], g == 0, &mut errs) {
+        if bad && g > 0 {
+            if let Some(es) = refused_before(keys, order[g]) {
+                rejects_copy(es, 0, &mut errs);
+                g += 1;
+                continue;
+            }
+        }
+        let n0 = errs.len();
+        match lower_body(m, pol, order, keys, order[g], g == 0, &mut errs, &mut w) {
             Some((cb, info, _r)) => {
                 fns.push(cb);
                 infos.push(info);
@@ -1207,6 +1238,7 @@ fn lower_order(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, order: 
             },
             None => { bad = true; },
         }
+        if g > 0 { note_refused(keys, order[g], &errs, n0); }
         g += 1;
     }
     if bad || errs.len() > 0 { return Err(errs); }

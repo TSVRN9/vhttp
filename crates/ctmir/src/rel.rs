@@ -56,7 +56,8 @@ pub open spec fn lowers_ty(m: MirCrate, t: Ty, ct: c::Ty, fuel: nat) -> bool
                         _ => false,
                     }
                 },
-                RigidTy::FnDef(_, _) | RigidTy::Closure(_, _) | RigidTy::FnPtr(_) => ct is Unit,
+                // `!` has no value: a local of it is the destination of a call that does not return
+                RigidTy::FnDef(_, _) | RigidTy::Closure(_, _) | RigidTy::FnPtr(_) | RigidTy::Never => ct is Unit,
                 _ => false,
             },
             None => false,
@@ -72,8 +73,11 @@ pub open spec fn lowers_adt_ty(m: MirCrate, t: Ty, ct: c::Ty, f: nat) -> bool
     match adt_row(m, t) {
         Some(a) => if ghost_adt(a.name@) { ct is Unit }
             else if vec_elem(m, t) is Some { ct is Vec && lowers_ty(m, vec_elem(m, t)->Some_0, *ct->Vec_0, f) }
-            else {
-                !a.is_box && (a.kind is Struct || a.kind is Enum) && ct is Adt && ct->Adt_0@.len() == a.variants@.len()
+            else if a.is_box {
+                // one field, opaque: core reads no type inside, and a type may hold itself through a box
+                box_elem(m, t) is Some && ct is Adt && ct->Adt_0@.len() == 1 && ct->Adt_0@[0]@.len() == 1 && ct->Adt_0@[0]@[0] is Unit
+            } else {
+                (a.kind is Struct || a.kind is Enum) && ct is Adt && ct->Adt_0@.len() == a.variants@.len()
                 && forall|k: int| 0 <= k < a.variants@.len() ==> {
                     &&& (#[trigger] ct->Adt_0@[k])@.len() == a.variants@[k].fields@.len()
                     &&& forall|i: int| 0 <= i < a.variants@[k].fields@.len() ==> lowers_ty(m, #[trigger] a.variants@[k].fields@[i], ct->Adt_0@[k]@[i], f)
@@ -341,6 +345,7 @@ pub open spec fn lowers_stmt(m: MirCrate, b: Body, nloc: nat, ncore: nat, s: Sta
         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop | StatementKind::FakeRead(_, _)
         | StatementKind::PlaceMention(_) | StatementKind::AscribeUserType { .. } | StatementKind::Coverage(_)
         | StatementKind::ConstEvalCounter => cs.len() == 0,
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => cs.len() == 0 && whole_local(b, x),
         _ => false,
     }
 }
@@ -390,6 +395,8 @@ pub open spec fn intr_of(m: MirCrate, pol: CallPolicy, key: Seq<u8>, g: GenericA
                 StdFn::SliceSubrange => c::Intrinsic::SliceSubrange,
                 StdFn::SliceToVec => c::Intrinsic::SliceToVec,
                 StdFn::Wrapping(op, it) => c::Intrinsic::Wrapping(op, it),
+                StdFn::BoxNew => c::Intrinsic::BoxNew,
+                StdFn::BoxDrop => c::Intrinsic::BoxDrop,
             }),
             None => None,
         }

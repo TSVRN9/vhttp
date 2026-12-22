@@ -1,8 +1,8 @@
 diff --git a/crates/h3/src/uni_tok.rs b/crates/h3/src/uni_tok.rs
-index 48c8e019..a7931391 100644
+index 41020ffb..f5fea3e5 100644
 --- a/crates/h3/src/uni_tok.rs
 +++ b/crates/h3/src/uni_tok.rs
-@@ -978,7 +978,7 @@ spec fn grew(s0: UniTok, s1: UniTok, e0: Seq<UniTokEvent>, e1: Seq<UniTokEvent>)
+@@ -983,7 +983,7 @@ spec fn grew(s0: UniTok, s1: UniTok, e0: Seq<UniTokEvent>, e1: Seq<UniTokEvent>)
  /// the bytes `all` a peer unidirectional stream has delivered (`fin`: they are all of it), the stream type being
  /// registered against `seen`. A stricter refusal than the RFC's fails the proof.
  pub open spec fn allowed_uni_err(all: Seq<u8>, fin: bool, seen: SeenUni, e: u64) -> bool {

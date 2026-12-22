@@ -268,6 +268,28 @@ pub proof fn ni_i_ghost_unit(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, a
     lemma_eff_ghost_unit(fr2, op_vals(fr2, args));
 }
 
+/// The dropped value's contents are dropped by the glue before; the call itself reads nothing.
+pub proof fn ni_i_box_drop(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq<Operand>, dst: Place, fr1: Frame, fr2: Frame)
+    requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is BoxDrop,
+    ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
+{
+    lemma_eff_ghost_unit(fr1, op_vals(fr1, args));
+    lemma_eff_ghost_unit(fr2, op_vals(fr2, args));
+}
+
+pub proof fn ni_i_box_new(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq<Operand>, dst: Place, fr1: Frame, fr2: Frame)
+    requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is BoxNew,
+    ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
+{
+    lemma_eff_box_new(fr1, op_vals(fr1, args));
+    lemma_eff_box_new(fr2, op_vals(fr2, args));
+    lemma_iarg(p, ls, f, fr1, fr2, args, 0);
+    // rule: Call(Intr) | BoxNew result ⊒ contents
+    assert(sa(p.fns@[f as int], ls[f as int], args, 0) ==> lab(ls[f as int], dst.local as nat));
+    let (x1, x2) = (seq![nth(op_vals(fr1, args), 0)], seq![nth(op_vals(fr2, args), 0)]);
+    assert forall|i: int| 0 <= i < x1.len() implies shape_eq(#[trigger] x1[i], x2[i]) by {}
+}
+
 pub proof fn ni_i_vec_new(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq<Operand>, dst: Place, fr1: Frame, fr2: Frame)
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is VecNew,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
@@ -506,6 +528,8 @@ pub proof fn ni_intr_eff(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args:
     match k {
         Intrinsic::Declassify => ni_i_declassify(p, ls, f, k, args, dst, fr1, fr2),
         Intrinsic::GhostUnit => ni_i_ghost_unit(p, ls, f, k, args, dst, fr1, fr2),
+        Intrinsic::BoxNew => ni_i_box_new(p, ls, f, k, args, dst, fr1, fr2),
+        Intrinsic::BoxDrop => ni_i_box_drop(p, ls, f, k, args, dst, fr1, fr2),
         Intrinsic::VecNew => ni_i_vec_new(p, ls, f, k, args, dst, fr1, fr2),
         Intrinsic::VecWithCapacity => ni_i_with_capacity(p, ls, f, k, args, dst, fr1, fr2),
         Intrinsic::VecFromElem => ni_i_from_elem(p, ls, f, k, args, dst, fr1, fr2),
