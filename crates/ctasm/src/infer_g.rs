@@ -2928,6 +2928,7 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
     if js.len() == 0 {
         let mut ws: Vec<Narrow> = Vec::new();
         sig_narrows(&s.ri, b, &mut ws);
+    top_narrows(&s.ri, b, &mut ws);
         let nb = if ws.len() == 0 { nb0 } else { wnar_x(b, &ws) };
         return (p, js, ws, nb);
     }
@@ -2982,8 +2983,34 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
         x += 1;
     }
     sig_narrows(&s.ri, b, &mut ws);
+    top_narrows(&s.ri, b, &mut ws);
     let nb = wnar_x(b, &ws);
     (q, js, ws, nb)
+}
+
+/// `0 <= v` as two rows of `rows`, `-v + r + c <= 0` and `-r + d <= 0` with `c + d >= 0`.
+fn two_low(rows: &Vec<Row>, v: EV) -> Option<(Vec<(u64, i128)>, Vec<(u64, i128)>)> {
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(),
+        decreases rows.len() - k,
+    {
+        let x = &rows[k];
+        if x.ts.len() >= 2 && smc(x.c) && coef(&x.ts, v) == -1 {
+            let mut t: Vec<(EV, i128)> = Vec::new();
+            t.push((v, -1));
+            // `-v - (-v + r) = -r`
+            if let Some(y) = ev_comb(&t, 1, &x.ts, -1) {
+                if let Some((h, li, le)) = row_top(rows, &y) {
+                    if h <= x.c {
+                        if let (Some(a), Some(b)) = (ix_comb(&li, 1, &x.li, 1), ix_comb(&le, 1, &x.le, 1)) { return Some((a, b)); }
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    None
 }
 
 /// NUMB2: each signed window of `b` (narrower than 2^64) that `rows` bound to `[lo, hi]` with `lo >= 0` narrows to it,
@@ -3021,13 +3048,52 @@ fn sig_narrows(rows: &Vec<Row>, b: &AbsState, ws: &mut Vec<Narrow>) {
                     },
                     None => {},
                 }
-                // no row bounds it below: 0 by a few of them through a variable the step keeps (`n = s - 1`, `k <= s - 1`)
+                // no row bounds it below: 0 by two of them through a variable the step keeps (`n = s - 1`, `k <= s - 1`)
                 if !got && 0 <= hi {
-                    let mut nt: Vec<(EV, i128)> = Vec::new();
-                    nt.push((EV::Post(Var::G(r)), -1));
-                    let mut fuel: u64 = CFUEL;
-                    if let Some((li, le)) = chain(rows, &nt, 0, 3, &mut fuel) {
+                    if let Some((li, le)) = two_low(rows, EV::Post(Var::G(r))) {
                         if let Some(fl) = fwit_of(&li, &le, 1) { ws.push(Narrow { r, lo: 0, hi, fl, fh }); }
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+}
+
+/// Each register whose window reaches past 2^62 and that `rows` bound, by one row or two, under 2^62 narrows to
+/// `[lo, 2^z - 1]`, unless `ws` already narrows it: a length loaded from a slot has the slot's window, and an AND's mask or a
+/// 32-bit move keep a fact only under one (`gdom_prem::mcov`). A power of two, so a bound that creeps in a loop does
+/// not move the window at each visit.
+fn top_narrows(rows: &Vec<Row>, b: &AbsState, ws: &mut Vec<Narrow>) {
+    let mut k: usize = 0;
+    while k < 16 && k < b.gpr.len()
+        invariant k <= 16,
+        decreases 16 - k,
+    {
+        let v = b.gpr[k];
+        if matches!(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.hi >= LIM {
+            let r = crate::decode_core::gpr_of_x(k as u8);
+            let mut seen = false;
+            let mut z: usize = 0;
+            while z < ws.len()
+                invariant z <= ws.len(),
+                decreases ws.len() - z,
+            {
+                if gi(ws[z].r) == gi(r) { seen = true; }
+                z += 1;
+            }
+            if !seen {
+                if let Some((h, li, le)) = ubound2(rows, EV::Post(Var::G(r)), false, true) {
+                    let mut hi: i128 = 255;
+                    let mut n: u8 = 0;
+                    while n < 54 && hi < h
+                        invariant n <= 54, 0 <= hi,
+                        decreases 54 - n,
+                    { hi = 2 * hi + 1; n += 1; }
+                    if h <= hi && hi < LIM && v.range.lo <= hi {
+                        if let Some(fh) = fwit_of(&li, &le, 1) {
+                            ws.push(Narrow { r, lo: v.range.lo, hi, fl: FWit { li: Vec::new(), le: Vec::new(), mu: 1 }, fh });
+                        }
                     }
                 }
             }

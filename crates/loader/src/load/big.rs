@@ -1230,7 +1230,10 @@ pub fn sub1_into(s: &[u8], o: &mut [u8], out: &mut [u8]) -> (r: Ghost<nat>)
 
 /// `a` if `c`, else `b` (of `a`'s length), into `r[..a.len()]` by masks: every octet of both is read. The rest of `r`
 /// is unchanged (no allocation, CTASM-R17).
+/// Out of line: inlined where the length is at most 512, the loop's trip count becomes 32-bit arithmetic with a 10-bit
+/// mask, forms CT-ASM does not bound.
 #[ct::secret(c, a, b, r)]
+#[inline(never)]
 pub fn sel_into(c: bool, a: &[u8], b: &[u8], r: &mut [u8]) -> (res: Ghost<nat>)
     requires
         a@.len() == b@.len(),
@@ -1243,6 +1246,11 @@ pub fn sel_into(c: bool, a: &[u8], b: &[u8], r: &mut [u8]) -> (res: Ghost<nat>)
     let ghost mut work: nat = 0;
     let m = mask8(c);
     let n = a.len();
+    // never taken: the loop's bounds checks, once
+    if b.len() < n || r.len() < n {
+        proof { assert(false); }
+        return Ghost(work);
+    }
     // the zeroed vector of when this allocated, charged as before (c_sel unchanged)
     proof { work = work + n as nat; }
     let mut k: usize = 0;
