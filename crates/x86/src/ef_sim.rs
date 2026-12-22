@@ -315,7 +315,7 @@ proof fn lemma_follows_less(fx: Fx, e: EEnv, ch: Ch, io: EIo, ch2: Ch, io2: EIo)
 #[verifier::opaque]
 pub open spec fn mio(w: Side, p0: Pt) -> MachIo { |n: nat| io_of(run(w.z.ctx, w.z.e, p0.s, w.z.ret, w.z.rsp0, p0.k, n).calls) }
 
-proof fn lemma_run_more(w: Side, s: MState, k: nat, n: nat, m: nat)
+pub proof fn lemma_run_more(w: Side, s: MState, k: nat, n: nat, m: nat)
     requires n <= m,
     ensures prefix(io_of(run(w.z.ctx, w.z.e, s, w.z.ret, w.z.rsp0, k, n).calls), io_of(run(w.z.ctx, w.z.e, s, w.z.ret, w.z.rsp0, k, m).calls)),
 {

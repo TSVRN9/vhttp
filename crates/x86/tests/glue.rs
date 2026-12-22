@@ -7,6 +7,7 @@ use x86::rt_boot_main::check_main;
 use x86::rt_glue::check_tails;
 use x86::rt_glue6::check_sys6;
 use x86::rt_glue_end::{check_gone, check_start};
+use x86::rt_re::{check_realloc, check_zeroed, ReTab};
 
 fn image() -> Option<(Image, BTreeMap<String, u64>)> {
     let Some(path) = std::env::var_os("X86_STATIC") else {
@@ -50,6 +51,40 @@ fn the_runtimes_calls_are_rows() {
     assert!(!check_sys6(&img, s["rt_exit"], sys6));
     assert!(!check_sys6(&img, s["rt_sys6"], s["rt_start"]));
     assert!(!check_start(&img, s["rt_exit"], s["rt_start"]));
+}
+
+/// `__rust_realloc` and `__rust_alloc_zeroed`; not with a routine in another's place, and not from another address.
+#[test]
+fn the_alloc_crates_calls_are_rows() {
+    let Some((mut img, s)) = image() else { return };
+    let (re, ze) = (named(&s, &["14___rust_realloc"]), named(&s, &["19___rust_alloc_zeroed"]));
+    let t = ReTab { alloc: s["rt_alloc"], free: s["rt_free"], cpy: s["memcpy"], set: s["memset"], recs: s["rt_recs"] };
+    assert!(check_realloc(&img, &t, re), "__rust_realloc");
+    assert!(check_zeroed(&img, &t, ze), "__rust_alloc_zeroed");
+    assert!(!check_realloc(&img, &t, ze) && !check_zeroed(&img, &t, re));
+    assert!(!check_realloc(&img, &ReTab { recs: t.recs + 8, ..t }, re) && !check_zeroed(&img, &ReTab { recs: t.recs + 8, ..t }, ze));
+    assert!(!check_realloc(&img, &ReTab { free: t.alloc, alloc: t.free, ..t }, re));
+    assert!(!check_zeroed(&img, &ReTab { set: t.cpy, cpy: t.set, ..t }, ze));
+    for (sym, n) in [(re, 0x67usize), (ze, 0x2d)] {
+        let k = img.segs.iter().position(|g| g.x && g.vaddr <= sym && sym - g.vaddr < g.data.len() as u64).unwrap();
+        let at = (sym - img.segs[k].vaddr) as usize;
+        let mut passed = Vec::new();
+        for o in 0..n {
+            for x in [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80] {
+                img.segs[k].data[at + o] ^= x;
+                if if sym == re { check_realloc(&img, &t, sym) } else { check_zeroed(&img, &t, sym) } { passed.push((o, x)); }
+                img.segs[k].data[at + o] ^= x;
+            }
+        }
+        // Changes without a meaning: in a REX prefix (a bit the instruction has no use for, and W where the word loaded is below 2^32), which register the
+        // slot that aligns the stack is filled from, XOR esi, esi written the other way round, and JE as JBE
+        // after TEST, which clears CF.
+        passed.retain(|(o, x)| {
+            let b = img.segs[k].data[at + o];
+            !(b & 0xf0 == 0x40 || b == 0x50 && *o == 7 || b == 0x31 && *x == 2 || b == 0x74 && *x == 2)
+        });
+        assert_eq!(passed, []);
+    }
 }
 
 /// `Asm::sys6` with a byte changed.

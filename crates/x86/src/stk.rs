@@ -761,34 +761,54 @@ proof fn lemma_jne(fs: u64, a: u64, s: MState, z: bool)
 {
 }
 
-/// The next point's `b` and `z`, for an instruction that goes on.
+/// `q`'s `b` holds after a MOV or an ALU instruction that writes its register.
 #[verifier::spinoff_prover]
+proof fn lemma_b_new(fs: u64, p: Pt, i: Instr, q: Pt, s: MState, t: MState, sp: u64)
+    requires did(fs, i, s, t), i is Alu || i is Mov, state_ok(s), has_b(p, s, sp), s.gpr[4] + p.d == sp, keeps_b(p, i, q), q.b matches Some((r, n)) && (kills(i, r as int) || p.b != q.b),
+    ensures q.b matches Some((r, n)) ==> t.gpr[r as int] == wrap(sp - n),
+{
+    hide(exec_instr);
+    match i {
+        Instr::Mov { dst: Opnd::Reg(g), src, .. } => { lemma_mov_reg(fs, g, src, s); },
+        Instr::Alu { dst: Opnd::Reg(g), src: Opnd::Imm(m), .. } => {
+            lemma_sub_imm(fs, g, m, s);
+            let n0 = p.b->Some_0.1;
+            crate::tv_step_opnd::lemma_add_wrap_l(sp - n0, -m as int);
+        },
+        _ => {},
+    }
+}
+
+/// `q` has what it says of the point's `b` and `z`, for an instruction that goes on.
+#[verifier::spinoff_prover]
+proof fn lemma_b_one(fs: u64, p: Pt, i: Instr, q: Pt, s: MState, t: MState, sp: u64)
+    requires
+        did(fs, i, s, t) || !(i is Alu || i is Mov), rest(i, s, t), state_ok(s), has_b(p, s, sp), s.gpr[4] + p.d == sp, keeps_b(p, i, q),
+        i matches Instr::Alu { op: Alu::Cmp, .. } ==> q.d == p.d,
+    ensures has_b(q, t, sp),
+{
+    hide(exec_instr);
+    hide(kills);
+    if let Some((r, n)) = q.b {
+        if !kills(i, r as int) && p.b == q.b { assert(t.gpr[r as int] == s.gpr[r as int]); } else { lemma_b_new(fs, p, i, q, s, t, sp); }
+    }
+    if q.z {
+        if let Instr::Alu { src: Opnd::Reg(g), .. } = i { lemma_cmp(fs, g, s); assert(!kills(i, q.b->Some_0.0 as int)) by { reveal(kills); } }
+    }
+}
+
 proof fn lemma_b(fs: u64, p: Pt, i: Instr, d: int, s: MState, t: MState, sp: u64)
     requires
         did(fs, i, s, t) || !(i is Alu || i is Mov), rest(i, s, t), state_ok(s), has_b(p, s, sp), s.gpr[4] + p.d == sp,
         i matches Instr::Alu { op: Alu::Cmp, .. } ==> d == p.d,
     ensures b_ok(p, i, d, t, sp),
 {
-    hide(exec_instr);
+    hide(did);
+    hide(rest);
     hide(kills);
-    assert forall|q: Pt| #[trigger] keeps_b(p, i, q) && q.d == d implies has_b(q, t, sp) by {
-        if let Some((r, n)) = q.b {
-            if !kills(i, r as int) && p.b == q.b { assert(t.gpr[r as int] == s.gpr[r as int]); } else {
-                match i {
-                    Instr::Mov { dst: Opnd::Reg(g), src, .. } => { lemma_mov_reg(fs, g, src, s); },
-                    Instr::Alu { dst: Opnd::Reg(g), src: Opnd::Imm(m), .. } => {
-                        lemma_sub_imm(fs, g, m, s);
-                        let n0 = p.b->Some_0.1;
-                        crate::tv_step_opnd::lemma_add_wrap_l(sp - n0, -m as int);
-                    },
-                    _ => {},
-                }
-            }
-        }
-        if q.z {
-            if let Instr::Alu { src: Opnd::Reg(g), .. } = i { lemma_cmp(fs, g, s); assert(!kills(i, q.b->Some_0.0 as int)) by { reveal(kills); } }
-        }
-    }
+    hide(keeps_b);
+    hide(has_b);
+    assert forall|q: Pt| #[trigger] keeps_b(p, i, q) && q.d == d implies has_b(q, t, sp) by { lemma_b_one(fs, p, i, q, s, t, sp); }
 }
 
 /// The step lemmas' common ground: `x` is right, `p` is its point, and `i` took it to `t`.

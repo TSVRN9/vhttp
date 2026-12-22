@@ -126,6 +126,10 @@ impl Runs<'_, '_> {
             first = false;
             if self.steps == 0 { return self.fail("steps".into()); }
             self.steps -= 1;
+            if let Some(f) = x86::tv_memcall::routine(self.cx.mt, m.pc) {
+                match x86::tv_memcall::after_mem(self.cx, a, fs, &m, f) { Some((m2, _)) => m = m2, None => return self.fail("a byte routine's arguments".into()) }
+                continue;
+            }
             if let Some((t, ks)) = x86::tv_case::cases(self.cx, a, fs, &m) {
                 for v in ks { let g = with(a, t, v); self.run(a, &g, ms_clone(&m, m.pc), l, false); }
                 return;
@@ -158,7 +162,7 @@ pub fn past(cx: &Cx, a: &mut Arena, fs: &Vec<Fact>, m: &MS, c: &x86::tv_kont::CL
     let v = x86::tv_call::fresh_var(a).ok_or("no variable")?;
     let mw = x86::tv_wrote::put_all(a, &cx.gs, cx.stk, proof_off(), m, &sg.gs, &s.ps, v + 16, proof_off()).ok_or("what the callee wrote")?;
     let (ar, r0) = x86::tv_res::area_x(&sg.rk, &sg.gs, &s.ps, v + 16, &mw.g, proof_off()).ok_or("the result's area")?;
-    let m2 = x86::tv_call::state_x(a, cx.stk, &mw, &s, v, r0);
+    let m2 = x86::tv_call::state_x(a, cx.stk, &mw, s.off, s.ra, v, r0);
     let sl = x86::tv_back::back_slots(cx.x, &c.ks, a, sg, &s.ps, v + 16).ok_or("what `&mut` arguments hold after it")?;
     let cg = x86::tv_res::result(a, &sg.rk, m2.g[0], m2.g[2], ar).ok_or("the result")?;
     let cg = x86::tv_sym::SF { locals: cg.locals, slots: sl };

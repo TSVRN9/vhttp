@@ -3,6 +3,9 @@
 //! function against a MIR trace: it reads events, whose payloads give values to terms, and emits the machine's leaks of a
 //! segment once the segment's events have been read. It never sees a register or memory, only the layout words, so it
 //! is a `LeakFn` by construction. `pt_pub` checks that every term it needs is one it can evaluate.
+use crate::mem::MemFn;
+#[cfg(verus_keep_ghost)]
+use crate::mem::mem_leak;
 #[cfg(verus_keep_ghost)]
 use crate::refine::prefix;
 use crate::state::Leak;
@@ -16,11 +19,18 @@ use vstd::prelude::*;
 verus! {
 
 /// A segment: a MIR event; a split on a term (nonzero: left); leaks of the machine; a call to row `j`, the values of the callee's first
-/// variables, `fl` the public ones among them (`None`: the callee has no leakage function), `v` its first variable; the return; cut `c` with
-/// the terms of its variables; no run. The MIR events of a path come before the machine's leaks but for a call, which has both.
-pub enum PT { Ev(SE, Box<PT>), If(usize, Box<PT>, Box<PT>), Lk(Vec<SL>, Box<PT>), Call(CT, Box<PT>), End, Goto(usize, Vec<usize>), Dead }
+/// variables, `fl` the public ones among them (`None`: the callee has no leakage function), `v` its first variable; a run of a byte routine; the return; cut
+/// `c` with the terms of its variables; no run. The MIR events of a path come before the machine's leaks but for a call, which has both.
+pub enum PT { Ev(SE, Box<PT>), If(usize, Box<PT>, Box<PT>), Lk(Vec<SL>, Box<PT>), Call(CT, Box<PT>), Mem(MC, Box<PT>), End, Goto(usize, Vec<usize>), Dead }
 
 pub struct CT { pub v: usize, pub j: usize, pub ids: Vec<usize>, pub fl: Option<Vec<bool>> }
+
+/// A run of a byte routine at image offset `at`; `ids`: `rsp`, the pointers and the length (a store of one byte everywhere has no second pointer: any term).
+pub struct MC { pub f: MemFn, pub at: u64, pub ids: Vec<usize> }
+
+/// What the routine at `at` leaks with these four.
+#[verifier::opaque]
+pub open spec fn mem_ls(f: MemFn, at: u64, xs: Seq<u64>) -> Seq<Leak> { mem_leak(f, at, xs[0], xs[1], xs[2], xs[3]) }
 
 /// A cut's tree over its own arena.
 pub struct PCut { pub a: Arena, pub t: PT }
@@ -161,6 +171,7 @@ pub open spec fn walk(ps: Seq<Prog>, k: nat, n0: nat, w: PT, ns: Seq<Node>, vars
             let r = li(ps, c.j as nat, 0, pvs(ns, vars, bs, c.ids@), t);
             match r.1 { Some(t2) => first(r.0, walk(ps, k, n0, *x, ns, vars, bs, t2)), None => r }
         } else { (seq![], None) },
+        PT::Mem(c, x) => first(mem_ls(c.f, wrap(vars[0] + c.at), pvs(ns, vars, bs, c.ids@)), walk(ps, k, n0, *x, ns, vars, bs, t)),
         PT::End => (seq![], Some(t)),
         PT::Goto(c, ids) => if t.len() < n0 { li(ps, k, c as nat, new_vars(ns, vars, bs, ids@), t) } else { (seq![], None) },
         PT::Dead => (seq![], None),
@@ -245,6 +256,10 @@ proof fn lemma_walk_mono(ps: Seq<Prog>, k: nat, m0: nat, n0: nat, w: PT, ns: Seq
                 assert((b.0 + z).take(a.0.len() as int) =~= b.0.take(a.0.len() as int));
             }
         },
+        PT::Mem(c, x) => {
+            lemma_walk_mono(ps, k, m0, n0, *x, ns, vars, bs, s, t, d);
+            lemma_first_mono(mem_ls(c.f, wrap(vars[0] + c.at), pvs(ns, vars, bs, c.ids@)), walk(ps, k, m0, *x, ns, vars, bs, s), walk(ps, k, n0, *x, ns, vars, bs, t), d);
+        },
         PT::End => { reveal(lo_mono); },
         PT::Goto(c, ids) => if s.len() < m0 { lemma_li_mono(ps, k, c as nat, new_vars(ns, vars, bs, ids@), s, t, d); },
         PT::Dead => {},
@@ -279,7 +294,7 @@ proof fn lemma_walk_take(ps: Seq<Prog>, qs: Seq<Prog>, k: nat, n0: nat, w: PT, n
     match w {
         PT::Ev(e, x) => if t.len() > 0 { if let Some(b) = binds(e, t[0]) { lemma_walk_take(ps, qs, k, n0, *x, ns, vars, bs + b, t.drop_first()); } },
         PT::If(i, x, y) => { if pv(ns, vars, bs, i) != 0 { lemma_walk_take(ps, qs, k, n0, *x, ns, vars, bs, t); } else { lemma_walk_take(ps, qs, k, n0, *y, ns, vars, bs, t); } },
-        PT::Lk(ls, x) => lemma_walk_take(ps, qs, k, n0, *x, ns, vars, bs, t),
+        PT::Lk(_, x) | PT::Mem(_, x) => lemma_walk_take(ps, qs, k, n0, *x, ns, vars, bs, t),
         PT::Call(c, x) => if c.j < k {
             let nv = pvs(ns, vars, bs, c.ids@);
             lemma_li_take(ps, qs, c.j as nat, 0, nv, t);
@@ -304,6 +319,7 @@ pub open spec fn pend(ns: Seq<Node>, q: Rho, w: PT) -> (Seq<Event>, Seq<Leak>, X
         PT::If(i, x, y) => if val(ns, q, i) != 0 { pend(ns, q, *x) } else { pend(ns, q, *y) },
         PT::Lk(ls, x) => { let r = pend(ns, q, *x); (r.0, sl_vals(ns, q, ls@) + r.1, r.2) },
         PT::Call(c, x) => { let r = pend(ns, q, *x); (q.cs[c.v].0 + r.0, q.cs[c.v].1 + r.1, r.2) },
+        PT::Mem(c, x) => { let r = pend(ns, q, *x); (r.0, mem_ls(c.f, wrap(q.vars[0] + c.at), valn(ns, q, c.ids@)) + r.1, r.2) },
         PT::End => (seq![], seq![], XE::End),
         PT::Goto(c, ids) => (seq![], seq![], XE::Goto(c, ids@)),
         PT::Dead => (seq![], seq![], XE::Dead),
@@ -344,7 +360,7 @@ pub proof fn lemma_cs_take(ps: Seq<Prog>, qs: Seq<Prog>, k: nat, ns: Seq<Node>, 
     hide(leaks_as);
     match w {
         PT::Ev(e, x) => lemma_cs_take(ps, qs, k, ns, fls, q, fl, bd + bds(e), true, *x),
-        PT::Lk(_, x) => lemma_cs_take(ps, qs, k, ns, fls, q, fl, bd, got, *x),
+        PT::Lk(_, x) | PT::Mem(_, x) => lemma_cs_take(ps, qs, k, ns, fls, q, fl, bd, got, *x),
         PT::If(i, x, y) => if val(ns, q, i) != 0 { lemma_cs_take(ps, qs, k, ns, fls, q, fl, bd, got, *x) } else { lemma_cs_take(ps, qs, k, ns, fls, q, fl, bd, got, *y) },
         PT::Call(c, x) => {
             lemma_cs_take(ps, qs, k, ns, fls, q, fl, bd, got, *x);
@@ -359,7 +375,7 @@ pub open spec fn cs_ok(ps: Seq<Prog>, ns: Seq<Node>, q: Rho, w: PT) -> bool
     decreases w,
 {
     match w {
-        PT::Ev(_, x) | PT::Lk(_, x) => cs_ok(ps, ns, q, *x),
+        PT::Ev(_, x) | PT::Lk(_, x) | PT::Mem(_, x) => cs_ok(ps, ns, q, *x),
         PT::If(i, x, y) => if val(ns, q, i) != 0 { cs_ok(ps, ns, q, *x) } else { cs_ok(ps, ns, q, *y) },
         PT::Call(c, x) => (c.fl matches Some(fl) ==> leaks_as(ps, c.j as nat, valn(ns, q, c.ids@), fl@, q.cs[c.v].0, q.cs[c.v].1)) && cs_ok(ps, ns, q, *x),
         _ => true,
@@ -376,6 +392,7 @@ pub open spec fn pt_in(ns: Seq<Node>, w: PT) -> bool
         PT::If(i, x, y) => i < ns.len() && pt_in(ns, *x) && pt_in(ns, *y),
         PT::Lk(ls, x) => sls_in(ns, ls@) && pt_in(ns, *x),
         PT::Call(c, x) => in_ids(ns, c.ids@) && pt_in(ns, *x),
+        PT::Mem(c, x) => in_ids(ns, c.ids@) && pt_in(ns, *x),
         PT::Goto(_, ids) => in_ids(ns, ids@),
         PT::End | PT::Dead => true,
     }
@@ -436,6 +453,7 @@ proof fn lemma_pt_ext1(a: Arena, b: Arena, ps: Seq<Prog>, q: Rho, w: PT)
         PT::If(i, x, y) => { lemma_ext_val(a, b, q, i); lemma_pt_ext1(a, b, ps, q, *x); lemma_pt_ext1(a, b, ps, q, *y); },
         PT::Lk(ls, x) => { lemma_sls_ext(a, b, ls@); lemma_pt_ext1(a, b, ps, q, *x); assert(sl_vals(b.ns@, q, ls@) == sl_vals(a.ns@, q, ls@)); },
         PT::Call(c, x) => { lemma_valn_ext(a, b, c.ids@); lemma_pt_ext1(a, b, ps, q, *x); assert(valn(b.ns@, q, c.ids@) == valn(a.ns@, q, c.ids@)); },
+        PT::Mem(c, x) => { lemma_valn_ext(a, b, c.ids@); lemma_pt_ext1(a, b, ps, q, *x); assert(valn(b.ns@, q, c.ids@) == valn(a.ns@, q, c.ids@)); },
         PT::Goto(_, ids) => lemma_valn_ext(a, b, ids@),
         PT::End | PT::Dead => {},
     }
@@ -452,6 +470,7 @@ pub open spec fn pt_pub(k: nat, ns: Seq<Node>, fls: Seq<Seq<bool>>, fl: Seq<bool
         PT::Lk(ls, x) => (forall|i: int| 0 <= i < ls@.len() ==> sl_pub(ns, fl, bd, #[trigger] ls@[i])) && pt_pub(k, ns, fls, fl, bd, got, *x),
         PT::Call(c, x) => c.j < k && c.fl is Some && c.fl->Some_0@.len() == c.ids@.len()
             && (forall|i: int| 0 <= i < c.ids@.len() && c.fl->Some_0@[i] ==> ispub(ns, fl, bd, #[trigger] c.ids@[i])) && pt_pub(k, ns, fls, fl, bd, got, *x),
+        PT::Mem(c, x) => (forall|i: int| 0 <= i < c.ids@.len() ==> ispub(ns, fl, bd, #[trigger] c.ids@[i])) && pt_pub(k, ns, fls, fl, bd, got, *x),
         PT::End | PT::Dead => true,
         PT::Goto(c, ids) => got && c < fls.len() && fls[c as int].len() == V_CUT + ids@.len()
             && (forall|k: int| 0 <= k < V_CUT ==> #[trigger] fls[c as int][k] ==> fl[k])
@@ -567,6 +586,14 @@ pub proof fn lemma_walk(ps: Seq<Prog>, k: nat, fls: Seq<Seq<bool>>, n0: nat, w: 
             let nv = lemma_walk(ps, k, fls, n0, *x, ns, q, vars, fl, bs, bd, got, t2);
             lemma_first_two(u.1, r.1, rest(ps, k, r.2, nv, t2));
             lemma_walk_call(ps, k, n0, c, x, ns, vars, bs, t);
+            assert(walk(ps, k, n0, w, ns, vars, bs, t) == first(pend(ns, q, w).1, rest(ps, k, pend(ns, q, w).2, nv, t2)));
+            nv
+        },
+        PT::Mem(c, x) => {
+            let nv = lemma_walk(ps, k, fls, n0, *x, ns, q, vars, fl, bs, bd, got, t2);
+            assert forall|i: int| 0 <= i < c.ids@.len() implies pv(ns, vars, bs, c.ids@[i]) == val(ns, q, #[trigger] c.ids@[i]) by { lemma_pv(ns, q, vars, fl, bs, bd, c.ids@[i]); }
+            assert(pvs(ns, vars, bs, c.ids@) =~= valn(ns, q, c.ids@));
+            lemma_first_two(mem_ls(c.f, wrap(q.vars[0] + c.at), valn(ns, q, c.ids@)), pend(ns, q, *x).1, rest(ps, k, pend(ns, q, *x).2, nv, t2));
             assert(walk(ps, k, n0, w, ns, vars, bs, t) == first(pend(ns, q, w).1, rest(ps, k, pend(ns, q, w).2, nv, t2)));
             nv
         },
@@ -741,6 +768,7 @@ pub fn pt_pub_x(k: usize, a: &Arena, fls: &Vec<Vec<bool>>, fl: &Vec<bool>, bd: &
         PT::If(i, x, y) => is_pub(a, fl, bd, *i, PDEPTH) && pt_pub_x(k, a, fls, fl, bd, got, x) && pt_pub_x(k, a, fls, fl, bd, got, y),
         PT::Lk(ls, x) => sls_pub(a, fl, bd, ls) && pt_pub_x(k, a, fls, fl, bd, got, x),
         PT::Call(c, x) => call_pub(a, k, c, fl, bd) && pt_pub_x(k, a, fls, fl, bd, got, x),
+        PT::Mem(c, x) => all_pub(a, fl, bd, &c.ids) && pt_pub_x(k, a, fls, fl, bd, got, x),
         PT::End | PT::Dead => true,
         PT::Goto(c, ids) => got && *c < fls.len() && goto_pub(a, &fls[*c], fl, bd, ids),
     }

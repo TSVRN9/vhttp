@@ -12,6 +12,7 @@ use x86::mem::{check_mem, MemTab};
 use x86::rt_boot::Boot;
 use x86::rt_boot_x::check_boot;
 use x86::whole::check_start;
+use x86::ef_die::check_dies;
 use x86::rt_sys::check_sys;
 
 fn image() -> Option<(Image, BTreeMap<String, u64>)> {
@@ -114,4 +115,22 @@ fn only_the_wrappers_enter_the_kernel() {
     found.sort();
     let names: Vec<_> = found.iter().map(|f| f.0.as_str()).collect();
     assert_eq!(names, ["rt_exit", "rt_sys6"], "{found:x?}");
+}
+
+/// The entries of the panic code below only writes to stderr and exits with 101 (`ef_die`): the handler first, whose pass ends the others' runs.
+#[test]
+fn a_panic_only_reports_and_exits() {
+    let Some((img, s)) = image() else { return };
+    let heads = ["rust_begin_unwind", "9panicking9panic_fmt", "handle_alloc_error", "13unwrap_failed", "18panic_bounds_check", "18panic_nounwind_fmt", "9panicking5panic",
+        "16slice_index_fail", "24panic_const_add_overflow", "24panic_const_shl_overflow", "17capacity_overflow", "12handle_error"];
+    let mut es = Vec::new();
+    for h in heads {
+        let v: Vec<u64> = s.iter().filter(|(n, _)| n.ends_with(h)).map(|(_, a)| *a).collect();
+        assert_eq!(v.len(), 1, "{h}: {v:x?}");
+        es.push(v[0]);
+    }
+    let bad: Vec<&str> = (0..es.len()).filter(|&j| !check_dies(&img, &es[..=j].to_vec(), 200_000)).map(|j| heads[j]).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+    // the program's own entry is no such place
+    assert!(!check_dies(&img, &vec![s["_start"]], 200_000));
 }

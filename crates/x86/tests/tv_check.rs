@@ -20,6 +20,9 @@ use x86::tv_seg::segment;
 use x86::tv_sym::{RLen, Rg, MS, SFl, SF, SV};
 use x86::tv_term::{Arena, Fact, Node};
 
+/// No byte routine is at these addresses.
+static NOMEM: x86::mem::MemTab = x86::mem::MemTab { memcpy: u64::MAX, memmove: u64::MAX, memset: u64::MAX, bcmp: u64::MAX };
+
 const SYM: u64 = 0xd1500;
 const VARINT_LEN: [u8; 46] = [
     0xb8, 0x01, 0x00, 0x00, 0x00, // mov $0x1,%eax
@@ -45,7 +48,7 @@ static NONE: (Vec<Sig>, Vec<bool>, Vec<usize>) = (vec![], vec![], vec![]);
 
 /// The function `code` at `sym`, alone, one word or less in rax.
 fn cx_of<'a>(x: &'a Mx<'a>, bi: usize, stops: &'a Vec<usize>, code: Vec<u8>, sym: u64, slots: usize, gs: Vec<Rg>) -> Cx<'a> {
-    Cx { code, sym, stk: 64, rk: &WORD[slots], en: &ENDS, gs, x, bi, b: t_inst_body(x.m, x.tb, bi).expect("body"), stops, sigs: &NONE.0, pbs: &NONE.1, gh: no_gh() }
+    Cx { code, sym, stk: 64, rk: &WORD[slots], en: &ENDS, gs, x, bi, b: t_inst_body(x.m, x.tb, bi).expect("body"), stops, sigs: &NONE.0, pbs: &NONE.1, mt: &NOMEM, gh: no_gh() }
 }
 
 fn load() -> Option<In> { Some(load_from(&std::env::var("TV_MIR_DUMP").ok()?)) }
@@ -76,7 +79,7 @@ fn check(x: &In, i: usize, code: &[u8]) -> Option<(Arena, PT)> {
 }
 
 fn leaves(t: &PT) -> usize {
-    match t { PT::Ev(_, w) | PT::Lk(_, w) | PT::Call(_, w) => leaves(w), PT::If(_, a, b) => leaves(a) + leaves(b), PT::End | PT::Goto(_, _) => 1, PT::Dead => 0 }
+    match t { PT::Ev(_, w) | PT::Lk(_, w) | PT::Call(_, w) | PT::Mem(_, w) => leaves(w), PT::If(_, a, b) => leaves(a) + leaves(b), PT::End | PT::Goto(_, _) => 1, PT::Dead => 0 }
 }
 
 #[test]
@@ -118,10 +121,10 @@ fn varint_len_table() {
     let r = Row { inst, sym, stk: 0, eff: false };
     // as linked it imports from glibc, so no state is `loaded` and no row can be accepted (`mem_img::img_ok`); task cl-x86-rt
     if img.rels.iter().any(|r| r.kind != RelKind::Relative) {
-        assert!(check_cert(&img, &x.m, &x.tb, &x.pol, &vec![r], vec![Cert { cuts: vec![], len: 61 }], &vec![]).is_none());
+        assert!(check_cert(&img, &NOMEM, &x.m, &x.tb, &x.pol, &vec![r], vec![Cert { cuts: vec![], len: 61 }], &vec![]).is_none());
         img.rels.retain(|r| r.kind == RelKind::Relative);
     }
-    let go = |r: Row, len: u64, cuts: Vec<Cut>| check_cert(&img, &x.m, &x.tb, &x.pol, &vec![r], vec![Cert { cuts, len }], &vec![]);
+    let go = |r: Row, len: u64, cuts: Vec<Cut>| check_cert(&img, &NOMEM, &x.m, &x.tb, &x.pol, &vec![r], vec![Cert { cuts, len }], &vec![]);
     assert_eq!(go(r, 61, vec![]), Some(true));
     assert_eq!(go(Row { sym: sym + 5, ..r }, 61, vec![]), None);
     assert_eq!(go(Row { eff: true, ..r }, 61, vec![]), None);
@@ -175,7 +178,7 @@ fn varint_len_cut() {
     };
     // both segments check, and the cut is used: the entry's tree has a `Goto`
     fn goes(t: &PT) -> bool {
-        match t { PT::Ev(_, w) | PT::Lk(_, w) | PT::Call(_, w) => goes(w), PT::If(_, a, b) => goes(a) || goes(b), PT::Goto(_, _) => true, PT::End | PT::Dead => false }
+        match t { PT::Ev(_, w) | PT::Lk(_, w) | PT::Call(_, w) | PT::Mem(_, w) => goes(w), PT::If(_, a, b) => goes(a) || goes(b), PT::Goto(_, _) => true, PT::End | PT::Dead => false }
     }
     let run = |bb: usize, change: u8| -> Option<bool> {
         let cuts = vec![cut0(&x, inst), mk(bb, change)?];
@@ -307,7 +310,7 @@ fn load_be64_row() {
     let inst = x.m.insts.iter().position(|x| x.name == b"crypto::mont::load_be64").expect("load_be64");
     let has = |n: &[u8], p: &[u8]| n.windows(p.len()).any(|w| w == p);
     let sym = img.syms.iter().find(|s| has(&s.name, b"4mont9load_be64")).expect("symbol").value;
-    let go = |stk: u64| check_cert(&img, &x.m, &x.tb, &x.pol, &vec![Row { inst, sym, stk, eff: false }], vec![Cert { cuts: vec![], len: 0x141 }], &vec![]);
+    let go = |stk: u64| check_cert(&img, &NOMEM, &x.m, &x.tb, &x.pol, &vec![Row { inst, sym, stk, eff: false }], vec![Cert { cuts: vec![], len: 0x141 }], &vec![]);
     assert_eq!(go(8), Some(true));
     assert_eq!(go(0), None, "it pushes one word");
 }
@@ -324,6 +327,6 @@ fn siphash_row() {
     let inst = x.m.insts.iter().position(|x| x.name == b"crypto::siphash::siphash24_16").expect("siphash24_16");
     let has = |n: &[u8], p: &[u8]| n.windows(p.len()).any(|w| w == p);
     let sym = img.syms.iter().find(|s| has(&s.name, b"7siphash12siphash24_16")).expect("symbol").value;
-    let got = check_cert(&img, &x.m, &x.tb, &x.pol, &vec![Row { inst, sym, stk: 0, eff: false }], vec![Cert { cuts: vec![], len: 0x245 + 15 }], &vec![]);
+    let got = check_cert(&img, &NOMEM, &x.m, &x.tb, &x.pol, &vec![Row { inst, sym, stk: 0, eff: false }], vec![Cert { cuts: vec![], len: 0x245 + 15 }], &vec![]);
     assert_eq!(got, Some(true));
 }

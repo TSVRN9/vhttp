@@ -7,6 +7,8 @@ use crate::abi::World;
 use crate::elf::Image;
 #[cfg(verus_keep_ghost)]
 use crate::mem::mem_ok;
+#[cfg(verus_keep_ghost)]
+use crate::mem::mem_in;
 use crate::mem::{check_mem, MemTab};
 #[cfg(verus_keep_ghost)]
 use crate::refine::*;
@@ -140,8 +142,8 @@ fn heads(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, tab: &Vec<Row>, cs:
 }
 
 /// The rows in their order, each with those before it.
-fn check_rows(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<Sig>, lens: &Vec<u64>) -> (r: Option<(Vec<bool>, Ghost<Seq<Prog>>)>)
-    requires tabs_ok(*m, *tb), sigs@.len() == lens@.len(), forall|j: int| 0 <= j < sigs@.len() ==> sig_in(#[trigger] sigs@[j]),
+fn check_rows(img: &Image, mt: &MemTab, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<Sig>, lens: &Vec<u64>) -> (r: Option<(Vec<bool>, Ghost<Seq<Prog>>)>)
+    requires tabs_ok(*m, *tb), mem_in(*img, *mt), sigs@.len() == lens@.len(), forall|j: int| 0 <= j < sigs@.len() ==> sig_in(#[trigger] sigs@[j]),
     ensures
         r matches Some((ct, ps)) ==> ct@.len() == ps@.len() == sigs@.len() && forall|j: int| 0 <= j < sigs@.len() ==> #[trigger] stepped(*img, *m, *pol, sigs@, ps@, ct@, j),
 {
@@ -151,11 +153,11 @@ fn check_rows(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<Sig
     let mut k: usize = 0;
     while k < sigs.len()
         invariant
-            k <= sigs@.len(), sigs@.len() == lens@.len(), tabs_ok(*m, *tb), ct@.len() == ps.len() == k, forall|j: int| 0 <= j < sigs@.len() ==> sig_in(#[trigger] sigs@[j]),
+            k <= sigs@.len(), sigs@.len() == lens@.len(), tabs_ok(*m, *tb), mem_in(*img, *mt), ct@.len() == ps.len() == k, forall|j: int| 0 <= j < sigs@.len() ==> sig_in(#[trigger] sigs@[j]),
             forall|j: int| 0 <= j < k ==> #[trigger] stepped(*img, *m, *pol, sigs@, ps, ct@, j),
         decreases sigs@.len() - k,
     {
-        let (pb, p) = match check_fn(img, m, tb, pol, sigs, k, lens[k], &ct, Ghost(ps)) { Some(x) => x, None => return None };
+        let (pb, p) = match check_fn(img, mt, m, tb, pol, sigs, k, lens[k], &ct, Ghost(ps)) { Some(x) => x, None => return None };
         let ghost (ps0, ct0) = (ps, ct@);
         ct.push(pb);
         proof {
@@ -174,19 +176,20 @@ fn check_rows(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<Sig
 
 /// Row `k` of `tab` alone, for producers and tests: `Some(pb)` if its check passes when the rows before have leakage functions as `before` says.
 /// It claims nothing: the row holds only in a table whose every row passes (`check_table`).
-pub fn check_cert(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, tab: &Vec<Row>, cs: Vec<Cert>, before: &Vec<bool>) -> (r: Option<bool>)
-    requires tabs_ok(*m, *tb),
+pub fn check_cert(img: &Image, mt: &MemTab, m: &MirCrate, tb: &Tabs, pol: &Policy, tab: &Vec<Row>, cs: Vec<Cert>, before: &Vec<bool>) -> (r: Option<bool>)
+    requires tabs_ok(*m, *tb), mem_in(*img, *mt),
 {
     hide(sig_ok);
     let (sigs, lens) = match heads(img, m, tb, pol, tab, cs) { Some(x) => x, None => return None };
     proof { assert forall|j: int| 0 <= j < sigs@.len() implies sig_in(#[trigger] sigs@[j]) by { reveal(sig_ok); assert(sig_ok(*img, *m, *pol, tab@[j], sigs@[j])); } }
     let k = before.len();
     if k >= sigs.len() { return None; }
-    match check_fn(img, m, tb, pol, &sigs, k, lens[k], before, Ghost(Seq::new(k as nat, |i: int| arbitrary()))) { Some((pb, _)) => Some(pb), None => None }
+    match check_fn(img, mt, m, tb, pol, &sigs, k, lens[k], before, Ghost(Seq::new(k as nat, |i: int| arbitrary()))) { Some((pb, _)) => Some(pb), None => None }
 }
 
 /// The heads and the trees of a whole table.
-fn table_parts(img: &Image, m: &MirCrate, pol: &Policy, tab: &Vec<Row>, cs: Vec<Cert>) -> (r: Option<(Ghost<Seq<Sig>>, Vec<bool>, Ghost<Seq<Prog>>)>)
+fn table_parts(img: &Image, mt: &MemTab, m: &MirCrate, pol: &Policy, tab: &Vec<Row>, cs: Vec<Cert>) -> (r: Option<(Ghost<Seq<Sig>>, Vec<bool>, Ghost<Seq<Prog>>)>)
+    requires mem_in(*img, *mt),
     ensures
         r matches Some((sigs, ct, ps)) ==> tab@.len() == cs@.len() == ct@.len() == ps@.len() == sigs@.len()
             && (forall|j: int| 0 <= j < tab@.len() ==> #[trigger] stepped(*img, *m, *pol, sigs@, ps@, ct@, j))
@@ -198,7 +201,7 @@ fn table_parts(img: &Image, m: &MirCrate, pol: &Policy, tab: &Vec<Row>, cs: Vec<
     let tb = match tabs(m) { Some(tb) => tb, None => return None };
     let (sigs, lens) = match heads(img, m, &tb, pol, tab, cs) { Some(x) => x, None => return None };
     proof { assert forall|j: int| 0 <= j < sigs@.len() implies sig_in(#[trigger] sigs@[j]) by { reveal(sig_ok); assert(sig_ok(*img, *m, *pol, tab@[j], sigs@[j])); } }
-    let (ct, ps) = match check_rows(img, m, &tb, pol, &sigs, &lens) { Some(x) => x, None => return None };
+    let (ct, ps) = match check_rows(img, mt, m, &tb, pol, &sigs, &lens) { Some(x) => x, None => return None };
     Some((Ghost(sigs@), ct, ps))
 }
 
@@ -211,7 +214,7 @@ pub fn check_table(img: &Image, mt: &MemTab, m: &MirCrate, pol: &Policy, tab: &V
             #[trigger] row_sound(World { img: *img, mem: *mt, m: *m, cp: cpol(*pol) }, tab@[k], leak_o(ps@, k as nat, ct@[k]), labs[k]),
 {
     if !check_mem(img, mt) { return None; }
-    let (Ghost(sigs), ct, got) = match table_parts(img, m, pol, tab, cs) { Some(x) => x, None => return None };
+    let (Ghost(sigs), ct, got) = match table_parts(img, mt, m, pol, tab, cs) { Some(x) => x, None => return None };
     let ghost ps = got@;
     proof {
         let w = World { img: *img, mem: *mt, m: *m, cp: cpol(*pol) };

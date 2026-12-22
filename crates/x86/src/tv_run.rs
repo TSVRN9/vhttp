@@ -8,6 +8,11 @@ use crate::elf::loaded;
 use crate::elf::Image;
 #[cfg(verus_keep_ghost)]
 use crate::mem_run::*;
+use crate::mem::MemTab;
+#[cfg(verus_keep_ghost)]
+use crate::mem::mem_in;
+#[cfg(verus_keep_ghost)]
+use crate::state::wrap;
 use crate::state::{Leak, MState};
 #[cfg(verus_keep_ghost)]
 use crate::step::{run, Env, RunOut};
@@ -91,14 +96,15 @@ pub ghost struct CG { pub img: Image, pub ps: Seq<Prog> }
 pub fn no_gh() -> Ghost<CG> { Ghost(arbitrary()) }
 
 /// The function: its code bytes, from image offset `sym` on, its stack bound and its result, the regions and image words it may read; its MIR
-/// body `b`, instance `bi`, and the blocks that have cuts; every row's `Sig`, and for the rows before, whether it has a leakage function.
+/// body `b`, instance `bi`, and the blocks that have cuts; every row's `Sig`, and for the rows before, whether it has a leakage function; the byte
+/// routines' addresses.
 pub struct Cx<'a> {
     pub code: Vec<u8>, pub sym: u64, pub stk: u64, pub rk: &'a RK, pub en: &'a Ends, pub gs: Vec<Rg>,
-    pub x: &'a Mx<'a>, pub bi: usize, pub b: &'a Body, pub stops: &'a Vec<usize>, pub sigs: &'a Vec<Sig>, pub pbs: &'a Vec<bool>, pub gh: Ghost<CG>,
+    pub x: &'a Mx<'a>, pub bi: usize, pub b: &'a Body, pub stops: &'a Vec<usize>, pub sigs: &'a Vec<Sig>, pub pbs: &'a Vec<bool>, pub mt: &'a MemTab, pub gh: Ghost<CG>,
 }
 
 pub open spec fn cx_ok(cx: Cx) -> bool {
-    tabs_ok(*cx.x.m, *cx.x.tb) && inst_body(*cx.x.m, cx.bi as nat) == Some(*cx.b) && forall|k: int| 0 <= k < cx.sigs@.len() ==> sig_in(#[trigger] cx.sigs@[k])
+    tabs_ok(*cx.x.m, *cx.x.tb) && inst_body(*cx.x.m, cx.bi as nat) == Some(*cx.b) && mem_in(cx.gh@.img, *cx.mt) && forall|k: int| 0 <= k < cx.sigs@.len() ==> sig_in(#[trigger] cx.sigs@[k])
 }
 
 /// Row `k` has a leakage function, and is one of those before.
@@ -201,7 +207,7 @@ pub proof fn lemma_gos_up(z: Fix, y: Fix, a: MState, b: MState, t: Seq<Leak>, n:
     }
 }
 
-proof fn lemma_goes_at(z: Fix, y: Fix, a: MState, b: MState, t: Seq<Leak>, n: nat)
+pub proof fn lemma_goes_at(z: Fix, y: Fix, a: MState, b: MState, t: Seq<Leak>, n: nat)
     requires goes(z, a, b, t, n), y.ctx == z.ctx, y.e == z.e, z.rsp0 == y.rsp0, z.ret == y.ret,
     ensures goes(y, a, b, t, n),
 {
@@ -284,6 +290,17 @@ pub proof fn lemma_ends_call(cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, z: F
     lemma_ends_past(cx, cuts, ns, q, z, lay, s0, s, s1, n1, r, r1, q.cs[c.v].0, q.cs[c.v].1, *w, PT::Call(c, w));
 }
 
+/// A byte routine in front.
+pub proof fn lemma_ends_mem(cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, s1: MState, n1: nat, r: Rem, c: MC, w: Box<PT>)
+    requires ends(cx, cuts, ns, q, z, lay, s0, s1, r, *w), gos(z, s, s1, mem_ls(c.f, wrap(q.vars[0] + c.at), valn(ns, q, c.ids@)), n1),
+    ensures ends(cx, cuts, ns, q, z, lay, s0, s, r, PT::Mem(c, w)),
+{
+    let ls = mem_ls(c.f, wrap(q.vars[0] + c.at), valn(ns, q, c.ids@));
+    assert(Seq::<Event>::empty() + pend(ns, q, *w).0 =~= pend(ns, q, *w).0);
+    assert(Seq::<Event>::empty() + r.tr =~= r.tr);
+    lemma_ends_past(cx, cuts, ns, q, z, lay, s0, s, s1, n1, r, r, seq![], ls, *w, PT::Mem(c, w));
+}
+
 pub proof fn lemma_ends_ret(cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, r: Rem)
     requires r.tr.len() == 0, at_ret(*cx.rk, *cx.en, cx.gs@, r.fr, lay, s0, s), unit0(*cx.rk, r.fr),
     ensures ends(cx, cuts, ns, q, z, lay, s0, s, r, PT::End),
@@ -338,7 +355,7 @@ proof fn lemma_goto_in(ns: Seq<Node>, q: Rho, w: PT)
     decreases w,
 {
     match w {
-        PT::Lk(_, x) | PT::Ev(_, x) | PT::Call(_, x) => lemma_goto_in(ns, q, *x),
+        PT::Lk(_, x) | PT::Ev(_, x) | PT::Call(_, x) | PT::Mem(_, x) => lemma_goto_in(ns, q, *x),
         PT::If(_, x, y) => { lemma_goto_in(ns, q, *x); lemma_goto_in(ns, q, *y); },
         _ => {},
     }
