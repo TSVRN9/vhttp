@@ -406,6 +406,86 @@ impl<T: Elem> View for CapVec<T> {
     }
 }
 
+/// A `CapVec` being taken apart from its front.
+pub struct Items<T: Elem> {
+    s: Rest<T>,
+}
+
+/// The elements `i .. n` are left.
+struct Rest<T: Elem> {
+    v: Vec<T::S>,
+    i: usize,
+    n: usize,
+}
+
+impl<T: Elem> View for Items<T> {
+    type V = Seq<T>;
+
+    closed spec fn view(&self) -> Seq<T> {
+        Seq::new((self.s.n - self.s.i) as nat, |k: int| T::get(self.s.v@[self.s.i + k])->Some_0)
+    }
+}
+
+impl<T: Elem> Items<T> {
+    #[verifier::type_invariant]
+    closed spec fn inv(self) -> bool {
+        &&& self.s.i <= self.s.n <= self.s.v@.len()
+        &&& forall|k: int| self.s.i <= k < self.s.n ==> #[trigger] T::get(self.s.v@[k]) is Some
+    }
+
+    /// How many are left.
+    pub fn left(&self) -> (r: usize)
+        ensures
+            r == self@.len(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        self.s.n - self.s.i
+    }
+
+    /// The next one.
+    pub fn next(&mut self) -> (r: T)
+        requires
+            old(self)@.len() > 0,
+        ensures
+            r == old(self)@[0],
+            final(self)@ == old(self)@.skip(1),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        let mut y = T::blank();
+        let mut s = Rest { v: Vec::new(), i: 0, n: 0 };
+        core::mem::swap(&mut self.s, &mut s);
+        s.v.set_and_swap(s.i, &mut y);
+        s.i = s.i + 1;
+        core::mem::swap(&mut self.s, &mut s);
+        assert(self@ =~= old(self)@.skip(1));
+        T::take(&mut y)
+    }
+
+    /// Drops an exhausted one: one free.
+    pub fn gone(self)
+        requires
+            self@.len() == 0,
+    {
+        let mut f = self;
+        let mut s = Rest { v: Vec::new(), i: 0, n: 0 };
+        core::mem::swap(&mut f.s, &mut s);
+        let _ = ManuallyDrop::new(f);
+    }
+}
+
+impl<T: Elem> Drop for Items<T> {
+    fn drop(&mut self)
+        opens_invariants none
+        no_unwind
+    {
+        T::dropped()
+    }
+}
+
 impl<T: Elem> CapVec<T> {
     /// The length `new` was given: the buffer's length.
     pub closed spec fn cap(&self) -> nat {
@@ -601,6 +681,38 @@ impl<T: Elem> CapVec<T> {
             self@.len() == 0,
     {
         let _ = self.parts();
+    }
+
+    /// The only element; the buffer is freed.
+    pub fn only(self) -> (r: T)
+        requires
+            self.wf(),
+            self@.len() == 1,
+        ensures
+            r == self@[0],
+    {
+        let mut v = self;
+        match v.pop() {
+            Some(x) => {
+                v.gone();
+                x
+            },
+            None => vstd::pervasive::unreached(),
+        }
+    }
+
+    /// The elements one by one, from the first.
+    pub fn items(self) -> (r: Items<T>)
+        requires
+            self.wf(),
+        ensures
+            r@ == self@,
+    {
+        let ghost s0 = self@;
+        let (v, n) = self.parts();
+        let r = Items { s: Rest { v, i: 0, n } };
+        assert(r@ =~= s0);
+        r
     }
 
     /// Drops the elements, one tick each, then the buffer.

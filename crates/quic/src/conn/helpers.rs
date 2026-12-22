@@ -650,6 +650,26 @@ pub fn free_packets(packets: List<PlainPacket>, Tracked(bud): Tracked<&mut Budge
     ps.gone();
 }
 
+impl crate::protect::Rx {
+    /// Frees what `on_datagram` was not given: the packets with their frames, and an error's header, which has none.
+    pub fn free(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            self@.error matches Some((_, h)) ==> h.frames.len() == 0,
+            old(bud).n() >= 4 * plains_load(self@.packets),
+        ensures
+            old(bud).n() - final(bud).n() <= 4 * plains_load(self@.packets),
+    {
+        let crate::protect::Rx { packets, error, .. } = self;
+        proof {
+            super::lemma_pdrop(crate::protect::plains_view(packets@));
+        }
+        free_packets(packets, Tracked(bud));
+        if let Some((_, h)) = error {
+            h.frames.gone();
+        }
+    }
+}
+
 // ---- The transmit twins' budget (FD-7 lane conn).
 
 /// One CRYPTO chunk's poll: `next_off` and `poll_data` at height under `part_ht1()`, its copy within a datagram.

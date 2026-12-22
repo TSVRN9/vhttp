@@ -261,10 +261,8 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     }
     g.started = true;
     g.emitted = Ghost(|j: u64| e0(j) + writes_on(outs_view(outs@), j));
-    let mut outs = outs;
-    let o = outs.replace(0, Output::CloseConnection { code: 0 });
-    match o {
-        Output::StreamWrite { stream_id, data, fin } => {
+    let (stream_id, data, fin) = outs.only().into_write();
+    {
             let e = PEntry { id: stream_id, data, off: 0, fin };
             proof {
                 let pe = pq_pv(e);
@@ -291,12 +289,6 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
             proof {
                 lemma_path_one(p0, g.pend.view());
             }
-        },
-        _ => {
-            proof {
-                assert(false);
-            }
-        },
     }
     false
 }

@@ -100,7 +100,7 @@ pub open spec fn x_pre() -> nat {
 
 /// `seal`'s charge: `H3ServerApi::transmit`, the protection and the key sync.
 pub open spec fn x_seal() -> nat {
-    k_tx() + x_protect_copy() + 4 * k_h3s() + 4 + MAX_DATAGRAM as nat
+    k_tx() + x_protect_copy() + 4 * k_h3s() + 4 + quic::datagram::MAX_DATAGRAM as nat
 }
 
 /// `transmit`: `H3ServerApi::transmit`, the sync, and the datagram's copy into its `CapVec` (`new` and `push_slice_b`).

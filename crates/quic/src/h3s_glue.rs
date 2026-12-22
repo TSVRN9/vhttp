@@ -794,6 +794,23 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 }
 
+/// The first packet that opened, else the error's header.
+fn first_packet(rx: &Rx) -> (p: &crate::datagram::PlainPacket)
+    requires
+        rx.packets@.len() > 0 || rx.error is Some,
+    ensures
+        *p == if rx.packets@.len() > 0 { rx.packets@[0] } else { rx.error->Some_0.1 },
+{
+    if rx.packets.len() > 0 {
+        &rx.packets[0]
+    } else {
+        match &rx.error {
+            Some((_, h)) => h,
+            None => vstd::pervasive::unreached(),
+        }
+    }
+}
+
 /// `pipeline::accept_datagram_b` over `ConnApi`: the connection a client Initial makes, after its datagram (the pure
 /// half of `accept`).
 #[verifier::spinoff_prover]
@@ -825,25 +842,27 @@ pub fn accept_conn<C: ConnApi>(
         return None;
     }
     let (rx, failed) = open_accept(d, keys, Tracked(b));
-    let p = if rx.packets.len() > 0 {
-        &rx.packets[0]
-    } else {
-        match &rx.error {
-            Some((_, h)) => h,
-            None => return None,
-        }
-    };
-    if !eq_bytes(p.dcid.as_slice(), dcid.as_slice()) {
-        return None;
-    }
     proof {
         lemma_open_datagram_load(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]);
         lemma_open_datagram_crypto(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]);
         assert(plains_load(plains_view(rx.packets@)) <= d@.len());
+        lemma_conn_cost_values();
+    }
+    if rx.packets.len() == 0 && rx.error.is_none() {
+        rx.free(Tracked(b));
+        return None;
+    }
+    let p = first_packet(&rx);
+    if !eq_bytes(p.dcid.as_slice(), dcid.as_slice()) {
+        rx.free(Tracked(b));
+        return None;
     }
     let conn0 = match C::accept(p, d.len(), path, now, rand, tp, Tracked(b)) {
         Some(c) => c,
-        None => return None,
+        None => {
+            rx.free(Tracked(b));
+            return None;
+        },
     };
     let ghost c0v = conn0.view();
     let mut conn = conn0;

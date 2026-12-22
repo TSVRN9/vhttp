@@ -488,31 +488,23 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() - final(b).n() <= S_STEP,
     {
         tick(Tracked(b), S_STEP);
-        match o {
-            Output::StreamWrite { stream_id, data, fin } => {
-                let ghost v0 = self.pend.view();
-                proof {
-                    assert(h3s_pending_bytes(v0) == 0);
-                    lemma_h3s_cost_values();
-                }
-                self.pend.push_new(PEntry { id: stream_id, data, off: 0, fin });
-                proof {
-                    let v1 = self.pend.view();
-                    assert(v1 =~= seq![h3s_out_entry(o@)]);
-                    assert(pq_ids_distinct(v1));
-                    assert(h3s_pend_ok(self.conn.view(), self.h3.view(), self.es@, v1));
-                    assert(h3s_qsize(v1, self.goaways as nat));
-                    lemma_ra_push(self.conn.view(), self.h3.view(), self.es@, v0, v1[0], Seq::empty(), Some(stream_id));
-                    assert(v0.push(v1[0]) =~= v1);
-                    assert(v1[0].id == stream_id);
-                    lemma_ra_queued(self.conn.view(), self.h3.view(), self.es@, v1, Seq::empty(), stream_id);
-                }
-            },
-            _ => {
-                proof {
-                    assert(false);
-                }
-            },
+        let (stream_id, data, fin) = o.into_write();
+        let ghost v0 = self.pend.view();
+        proof {
+            assert(h3s_pending_bytes(v0) == 0);
+            lemma_h3s_cost_values();
+        }
+        self.pend.push_new(PEntry { id: stream_id, data, off: 0, fin });
+        proof {
+            let v1 = self.pend.view();
+            assert(v1 =~= seq![h3s_out_entry(o@)]);
+            assert(pq_ids_distinct(v1));
+            assert(h3s_pend_ok(self.conn.view(), self.h3.view(), self.es@, v1));
+            assert(h3s_qsize(v1, self.goaways as nat));
+            lemma_ra_push(self.conn.view(), self.h3.view(), self.es@, v0, v1[0], Seq::empty(), Some(stream_id));
+            assert(v0.push(v1[0]) =~= v1);
+            assert(v1[0].id == stream_id);
+            lemma_ra_queued(self.conn.view(), self.h3.view(), self.es@, v1, Seq::empty(), stream_id);
         }
     }
 
@@ -546,7 +538,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).pend == old(self).pend,
             final(self).es == old(self).es,
             final(self).emitted == old(self).emitted,
-            r.0 is Err ==> allowed_h3_response_err(old(self).h3.view(), id, resp@, fin),
+            r.0 is Err ==> allowed_h3_response_err(old(self).h3.view(), id, resp@, fin) && r.1@.len() == 0,
             r.0 is Ok ==> one_response_f(outs_view(r.1@), id, resp@, fin) && r.1@.len() == 1 && r.1@[0] is StreamWrite
                 && r.1@[0]->StreamWrite_stream_id == id && r.1@[0]->StreamWrite_data@.len() <= H3S_PIECE_CAP
                 && h3s_req_entry(final(self).conn.view(), final(self).h3.view(), final(self).es@, id),
@@ -626,11 +618,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
         let (res, outs) = self.call_response(id, resp, fin, Tracked(b));
         match res {
-            Err(()) => Err(()),
+            Err(()) => {
+                outs.gone();
+                Err(())
+            },
             Ok(()) => {
                 let ghost a = outs_view(outs@);
-                let mut outs = outs;
-                let o = outs.replace(0, Output::CloseConnection { code: 0 });
+                let o = outs.only();
                 proof {
                     assert(a =~= seq![o@]);
                 }
@@ -826,6 +820,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_ra_ex(c0, h0, self.es@, self.pend.view(), Seq::empty(), id);
             lemma_ra_frame(c0, h0, h1, self.es@, self.pend.view(), Seq::empty(), id);
         }
+        outs.gone();
         self.held_sync(id, Tracked(b));
         proof {
             lemma_held_send(h0, h1, hv0, held_view(self.held), id);
@@ -885,7 +880,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).pend == old(self).pend,
             final(self).es == old(self).es,
             final(self).emitted == old(self).emitted,
-            r.0 is Err ==> allowed_h3_body_err(old(self).h3.view(), id, data@),
+            r.0 is Err ==> allowed_h3_body_err(old(self).h3.view(), id, data@) && r.1@.len() == 0,
             r.0 is Ok ==> body_piece_outs(outs_view(r.1@), id, data@, fin) && r.1@.len() <= 1,
             r.0 is Ok && r.1@.len() == 1 ==> r.1@[0] is StreamWrite && r.1@[0]->StreamWrite_stream_id == id
                 && r.1@[0]->StreamWrite_data@.len() <= H3S_PIECE_CAP
@@ -956,10 +951,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
         let (res, outs) = self.call_body(id, data, fin, Tracked(b));
         match res {
-            Err(()) => Err(()),
+            Err(()) => {
+                outs.gone();
+                Err(())
+            },
             Ok(()) => {
                 let ghost a = outs_view(outs@);
                 if outs.len() == 0 {
+                    outs.gone();
                     proof {
                         assert(a =~= Seq::<SpecOutput>::empty());
                         assert forall|j: u64| #[trigger] e0(j) == e0(j) + writes_on(a, j) by {
@@ -967,8 +966,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         }
                     }
                 } else {
-                    let mut outs = outs;
-                    let o = outs.replace(0, Output::CloseConnection { code: 0 });
+                    let o = outs.only();
                     proof {
                         assert(a =~= seq![o@]);
                     }
@@ -1105,74 +1103,66 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.goaways = self.goaways + 1;
         self.emitted = Ghost(|j: u64| e0(j) + writes_on(outs_view(outs@), j));
         if outs.len() == 1 {
-            let mut outs = outs;
-            let o = outs.replace(0, Output::CloseConnection { code: 0 });
-            match o {
-                Output::StreamWrite { stream_id, data, fin } => {
+            let (stream_id, data, fin) = outs.only().into_write();
+            proof {
+                assert(outs_view(outs@).len() == 1);
+                assert(data@.len() <= 64);
+                assert(stream_id == 3);
+            }
+            match self.pend.find(3, Tracked(b)) {
+                Some(i) => {
+                    let ghost q = self.pend.view();
+                    let cur = self.pend.at(i);
+                    let mut nd: Vec<u8> = Vec::with_capacity(cur.data.len() + data.len());
+                    nd.extend_from_slice(cur.data.as_slice());
+                    nd.extend_from_slice(data.as_slice());
                     proof {
-                        assert(outs_view(outs@).len() == 1);
-                        assert(data@.len() <= 64);
-                        assert(stream_id == 3);
+                        let e = SpecPending { data: nd@, ..q[i as int] };
+                        assert(q[i as int].data.len() <= h3s_ctrl_cap(g0));
+                        lemma_qsize_set(q, i as int, e, g0 + 1);
+                        lemma_pend_set(c0, h1, self.es@, q, i as int, e);
+                        lemma_order_set(q, i as int, e);
+                        lemma_ra_set(c0, h1, self.es@, q, i as int, e, Seq::empty(), None);
+                        lemma_qsize_bytes(q.update(i as int, e), g0 + 1);
+                        lemma_bytes_update(q, i as int, e);
+                        lemma_h3s_cost_values();
                     }
-                    match self.pend.find(3, Tracked(b)) {
-                        Some(i) => {
-                            let ghost q = self.pend.view();
-                            let cur = self.pend.at(i);
-                            let mut nd: Vec<u8> = Vec::with_capacity(cur.data.len() + data.len());
-                            nd.extend_from_slice(cur.data.as_slice());
-                            nd.extend_from_slice(data.as_slice());
-                            proof {
-                                let e = SpecPending { data: nd@, ..q[i as int] };
-                                assert(q[i as int].data.len() <= h3s_ctrl_cap(g0));
-                                lemma_qsize_set(q, i as int, e, g0 + 1);
-                                lemma_pend_set(c0, h1, self.es@, q, i as int, e);
-                                lemma_order_set(q, i as int, e);
-                                lemma_ra_set(c0, h1, self.es@, q, i as int, e, Seq::empty(), None);
-                                lemma_qsize_bytes(q.update(i as int, e), g0 + 1);
-                                lemma_bytes_update(q, i as int, e);
-                                lemma_h3s_cost_values();
-                            }
-                            self.pend.set_data(i, nd);
-                            proof {
-                                lemma_path_one(q, self.pend.view());
-                            }
-                        },
-                        None => {
-                            let ghost q = self.pend.view();
-                            let e = PEntry { id: 3, data, off: 0, fin };
-                            proof {
-                                let pe = pq_pv(e);
-                                let w = q.push(pe);
-                                assert forall|k: int| 0 <= k < w.len() implies h3s_entry_ok(
-                                    c0,
-                                    h1,
-                                    self.es@,
-                                    #[trigger] w[k].id,
-                                    w[k].data.len(),
-                                ) by {
-                                    if k < q.len() {
-                                        assert(w[k] == q[k]);
-                                        assert(h3s_entry_ok(c0, h1, self.es@, q[k].id, q[k].data.len()));
-                                    }
-                                }
-                                lemma_qsize_push(q, pe, g0 + 1);
-                                lemma_pend_fits(c0, h1, self.es@, q, pe, g0 + 1);
-                                lemma_order_push(q, pe);
-                                lemma_ra_push(c0, h1, self.es@, q, pe, Seq::empty(), None);
-                            }
-                            self.pend.push_new(e);
-                            proof {
-                                lemma_path_one(q, self.pend.view());
-                            }
-                        },
+                    self.pend.set_data(i, nd);
+                    proof {
+                        lemma_path_one(q, self.pend.view());
                     }
                 },
-                _ => {
+                None => {
+                    let ghost q = self.pend.view();
+                    let e = PEntry { id: 3, data, off: 0, fin };
                     proof {
-                        assert(false);
+                        let pe = pq_pv(e);
+                        let w = q.push(pe);
+                        assert forall|k: int| 0 <= k < w.len() implies h3s_entry_ok(
+                            c0,
+                            h1,
+                            self.es@,
+                            #[trigger] w[k].id,
+                            w[k].data.len(),
+                        ) by {
+                            if k < q.len() {
+                                assert(w[k] == q[k]);
+                                assert(h3s_entry_ok(c0, h1, self.es@, q[k].id, q[k].data.len()));
+                            }
+                        }
+                        lemma_qsize_push(q, pe, g0 + 1);
+                        lemma_pend_fits(c0, h1, self.es@, q, pe, g0 + 1);
+                        lemma_order_push(q, pe);
+                        lemma_ra_push(c0, h1, self.es@, q, pe, Seq::empty(), None);
+                    }
+                    self.pend.push_new(e);
+                    proof {
+                        lemma_path_one(q, self.pend.view());
                     }
                 },
             }
+        } else {
+            outs.gone();
         }
     }
 

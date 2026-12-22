@@ -468,17 +468,17 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost qf = g.q.view();
         let ghost mf = g.q.mem_len();
         let ghost td = self.route.view();
-        let mut x: Option<SlotG<S>> = None;
-        if kept {
+        let x: Option<SlotG<S>> = if kept {
             proof {
                 a.timers.lemma_count_cap();
                 lemma_hs_cap(a.v@);
             }
             settle(&mut g, &mut self.timers, &mut self.backlog, &mut self.hs, c as u32, Tracked(b));
-            x = Some(g);
+            Some(g)
         } else {
             self.drop_slot(c, g, Ghost(base0), Tracked(b));
-        }
+            None
+        };
         let ghost td = self.route.view();
         let ghost sl = SpecSlot { q: qf, mem: mf, ..base0.slots[cc] };
         let ghost base = SpecServer {
