@@ -894,6 +894,8 @@ F crypto::sha256::compress insns=294 jcc=9
 F crypto::sha256::sha256_cat insns=245 jcc=9
 ```
 
+- **2026-12-22, batch 8 on phase-cl-batch8 (cl-retry, cl-declassreq and cl-quicct merged after the cl-zeroise record), rustc 1.98.1, GNU objdump 2.47.20260726.** Dependent extended: quic (`quic::admission`, the Retry token's MAC), 1 `U` line (`U quic crypto::hmac::hmac_sha256_work`), no `D` line, digests and shapes unchanged: cl-declassreq's `ct::declassify` requirements are proof code. Protocol step 2: the line is `U`, a call (the dependents' `D` check passes, so no `crypto::` symbol is defined in libquic and nothing was inlined); no crypto symbol changed, so no symbol read is due.
+
 ## Method notes
 
 - Worktree at 8519022, plain build, `ar x`, `objdump -dr --no-show-raw-insn -C`, split per function. Nothing committed; fixes were built in a throwaway copy under the session scratchpad.

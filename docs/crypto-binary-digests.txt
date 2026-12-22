@@ -239,6 +239,7 @@ U quic crypto::gcm::aes128_gcm_open
 U quic crypto::gcm::aes128_gcm_seal
 U quic crypto::gcm_sel::aes128_gcm_open_sel
 U quic crypto::gcm_sel::aes128_gcm_seal_sel
+U quic crypto::hmac::hmac_sha256_work
 U quic crypto::siphash::token_key
 U quictls crypto::hkdf::hkdf_extract_work
 U tls crypto::bytes::copy_at
