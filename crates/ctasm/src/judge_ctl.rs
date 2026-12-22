@@ -232,21 +232,27 @@ pub open spec fn refine_slot(a: AbsSt, x: Gpr, o: i128, swap: bool, rel: Rel) ->
         Some(v) => {
             let (vx, vy) = (nvw(a.lens, gpr(a, x), Width::W8), nvw(a.lens, v, Width::W8));
             if fits(Width::W8, vx) && fits(Width::W8, vy) {
-                put(a, x, if swap { cut2(vy.range, vx.range, rel).1 } else { cut2(vx.range, vy.range, rel).0 })
+                putk(a, x, vx.range, if swap { cut2(vy.range, vx.range, rel).1 } else { cut2(vx.range, vy.range, rel).0 })
             } else { a }
         },
         None => a,
     }
 }
 
-/// `refine` after `cmp x, k`. A compare that cuts nothing off the unsigned reading of a number whose window starts
-/// below 0 leaves the window (CMP-KEEP: a counter run down from 0, `[-8, 0]`, against a `$-0x200` it is not at).
+/// `put` of the cut `c` of `x`'s unsigned reading `u`, but a compare that cuts nothing off the reading of a number whose
+/// window starts below 0 leaves the window (CMP-KEEP: a counter run down from 0, `[-8, 0]`, against a `$-0x200` it is not
+/// at; a bound `n - 3` in `[-3, 64]` against a counter).
+pub open spec fn putk(a: AbsSt, x: Gpr, u: Range, c: Range) -> AbsSt {
+    if gpr(a, x).kind is Num && gpr(a, x).range.lo < 0 && c.lo == u.lo && c.hi == u.hi { a } else { put(a, x, c) }
+}
+
+/// `refine` after `cmp x, k`.
 #[verifier::opaque]
 pub open spec fn refine_imm(a: AbsSt, w: Width, x: Gpr, k: i64, rel: Rel) -> AbsSt {
     let vx = nvw(a.lens, gpr(a, x), w);
     if fits(w, vx) {
         let c = cut_imm(vx.range, rel, k as int % wmod(w) as int);
-        if gpr(a, x).kind is Num && gpr(a, x).range.lo < 0 && c.lo == vx.range.lo && c.hi == vx.range.hi { a } else { put(a, x, c) }
+        putk(a, x, vx.range, c)
     } else { a }
 }
 
@@ -256,7 +262,7 @@ pub open spec fn refine_reg(a: AbsSt, w: Width, x: Gpr, y: Gpr, rel: Rel) -> Abs
     let (vx, vy) = (nvw(a.lens, gpr(a, x), w), nvw(a.lens, gpr(a, y), w));
     if fits(w, vx) && fits(w, vy) && x != y {
         let (rx, ry) = cut2(vx.range, vy.range, rel);
-        put(put(a, x, rx), y, ry)
+        putk(putk(a, x, vx.range, rx), y, vy.range, ry)
     } else { a }
 }
 
