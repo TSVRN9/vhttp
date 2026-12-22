@@ -306,7 +306,9 @@ impl Sha256Stream {
         assert(self.buf@.take(n + 1) =~= m2.skip(base));
         if n + 1 == 64 {
             let ghost h0 = self.h@;
-            sha256_block(&mut self.h, &self.buf);
+            // the block in an object of its own: what is sliced holds no pointer (leak_xd::x_secrets)
+            let block = self.buf;
+            sha256_block(&mut self.h, &block);
             self.n = 0;
             proof {
                 assert(self.buf@ =~= m2.skip(base));
@@ -522,7 +524,9 @@ impl Sha256Stream {
         if n + 1 == 64 {
             let ghost h0 = self.h@;
             tick(Tracked(bud), 64);
-            sha256_block(&mut self.h, &self.buf);
+            // the block in an object of its own: what is sliced holds no pointer (leak_xd::x_secrets)
+            let block = self.buf;
+            sha256_block(&mut self.h, &block);
             self.n = 0;
             proof {
                 assert(self.buf@ =~= m2.skip(base));
