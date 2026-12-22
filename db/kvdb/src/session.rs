@@ -47,8 +47,6 @@ use db_txn::db::{born, frame, same_room};
 use db_txn::history::*;
 #[cfg(verus_only)]
 use db_txn::serial::lemma_push;
-#[cfg(verus_only)]
-use dbpager::vol::cramped;
 use dbpager::kv::*;
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
@@ -1316,7 +1314,7 @@ impl<D: Disk> Sql<D> {
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& harmless(dev@, e.dev@)
-                &&& dev@.faulty || cramped(dev@.media.cur) || dev@.blocks() > usize::MAX
+                &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
     {
         let ghost m = dev@.media;

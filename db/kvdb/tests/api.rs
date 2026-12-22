@@ -44,7 +44,7 @@ impl Disk for Dev {
 fn fresh() -> (Database<Dev>, Rc<Cell<Mood>>) {
     let mood = Rc::new(Cell::new(Mood::Fine));
     let dev = |n| Dev(vec![vec![0; BLOCK]; n], mood.clone());
-    let Ok(db) = Database::create(dev(121), 60) else { panic!() };
+    let Ok(db) = Database::create(dev(120), 60) else { panic!() };
     (db, mood)
 }
 

@@ -19,7 +19,7 @@ A history is the list of what clients asked and were answered: `Begin`, `Call` (
 
 `Mvcc::open(kv)` needs nothing but the lead's `Kv` seam: `kv` holds the newest version and commits batches atomically, and
 `Mvcc` keeps in memory what open snapshots need of older versions. So the composition is
-`TxnDb::open(Mvcc::open(btree_kv))`. The trait keeps `append` and `sync` apart, as `Kv` does.
+`TxnDb::start(Mvcc::open(btree_kv))`. The trait keeps `append` and `sync` apart, as `Kv` does.
 
 ## Above: `db::TxnDb<S: VersionedStore>`
 

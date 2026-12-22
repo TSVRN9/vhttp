@@ -3,8 +3,8 @@
 `db::Db<D>` is `TxnDb<Mvcc<TreeKv<D>>>`: the calls are those of `docs/db/txn/interface.md`. `D` is the device, one file.
 
 - `db::create(dev, log)`: an empty database on a fresh device, with a log of `log` blocks, at least 5. A few blocks must be left for pages; the
-  log's size bounds a commit (one 4100-byte entry a page). A crash before it returns can leave anything: create under a temporary
-  name, then `FileDisk::publish` the file. Where the file has its name, there is a database.
+  log's size bounds a commit (one 4100-byte entry a page). A crash before it returns can leave anything, which `open` would refuse: create
+  under a temporary name, then `FileDisk::publish` the file. Where the file has its name, there is a database.
 - `db::open(dev)`: the database a crash or an orderly end left; of any other bytes an error, or the database they happen to be
   (`../pager/interface.md`, "Opening any file"). No precondition. Reads every page in use, and writes back what came from the page file.
 - `db::open_known(dev)`: the same for a caller that has proved the device holds a database; reads the header, the log and page 0.

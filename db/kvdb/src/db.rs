@@ -14,8 +14,6 @@ use db_txn::store::VersionedStore;
 use dbpager::kv::*;
 #[cfg(verus_only)]
 use dbpager::pager::too_small;
-#[cfg(verus_only)]
-use dbpager::vol::cramped;
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -53,8 +51,8 @@ pub fn create<D: Disk>(dev: D, log: u64) -> (r: Result<Db<D>, DbError>)
             &&& d.history() == Seq::<Event>::empty()
             &&& d.init() == KvMap::empty()
             &&& d.state() == d.init()
-            &&& steps(dev@, device(&d), any())
             &&& d.waiting() == 0
+            &&& steps(dev@, device(&d), any())
         },
         r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
 {
@@ -88,11 +86,13 @@ pub fn open<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
             &&& {
                 ||| dev@.faulty
                 ||| recovers_to(dev@.media).contains(None)
-                ||| cramped(dev@.media.cur)
                 ||| dev@.blocks() > usize::MAX
             }
         },
 {
+    hide(steps);
+    hide(harmless);
+    hide(recovers_to);
     let kv = TreeKv::open(dev)?;
     Ok(TxnDb::start(Mvcc::open(kv)))
 }
@@ -119,6 +119,9 @@ pub fn open_known<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
             &&& dev@.faulty || dev@.blocks() > usize::MAX
         },
 {
+    hide(steps);
+    hide(harmless);
+    hide(recovers_to);
     let kv = TreeKv::open_known(dev)?;
     Ok(TxnDb::start(Mvcc::open(kv)))
 }
@@ -186,8 +189,7 @@ pub proof fn theorem<D: Disk>(d: &Db<D>)
         past(d).last() == device(d).media,
         forall|n: Media| #[trigger]
             past(d).last().crashes_to(n) ==> reopens(n, |s: KvMap| crash_consistent(d.history(), d.init(), d.state(), s)),
-        !d.dead() && d.waiting() == 0 ==> forall|n: Media| #[trigger]
-            past(d).last().crashes_to(n) ==> reopens(n, |s: KvMap| s == d.state()),
+        !d.dead() && d.waiting() == 0 ==> forall|n: Media| #[trigger] past(d).last().crashes_to(n) ==> reopens(n, |s: KvMap| s == d.state()),
 {
     d.theorem();
     lemma_past(d);

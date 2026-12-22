@@ -27,11 +27,18 @@ impl Rng {
     }
 }
 
+/// A block: what is durable and the writes since, the last being what it reads as. Once a crash came among them (`loose`) each
+/// read may find any of them, or a mix, and the next something else, until the block is written again.
+struct Block {
+    may: Vec<Vec<u8>>,
+    loose: bool,
+}
+
 /// A machine with one device.
 struct Machine {
-    /// What is durable, and the writes since.
-    solid: Vec<Vec<u8>>,
-    since: Vec<(usize, Vec<u8>)>,
+    disk: Vec<Block>,
+    /// Blocks written since the last flush.
+    since: Vec<usize>,
     /// Device operations until the power goes.
     fuse: Option<u64>,
     ops: u64,
@@ -40,8 +47,8 @@ struct Machine {
 
 impl Machine {
     fn new(blocks: usize, seed: u64) -> Rc<RefCell<Machine>> {
-        let solid = vec![vec![0; BLOCK]; blocks];
-        Rc::new(RefCell::new(Machine { solid, since: vec![], fuse: None, ops: 0, rng: Rng(seed) }))
+        let disk = (0..blocks).map(|_| Block { may: vec![vec![0; BLOCK]], loose: false }).collect();
+        Rc::new(RefCell::new(Machine { disk, since: vec![], fuse: None, ops: 0, rng: Rng(seed) }))
     }
 
     fn tick(&mut self) -> Result<(), IoError> {
@@ -56,22 +63,27 @@ impl Machine {
         }
     }
 
-    /// Power back on: each unflushed write reached the medium wholly, not at all, or in a random subset of its bytes.
+    /// Power back on: of each unflushed write it stays open what reached the medium.
     fn crash(&mut self) {
-        for (b, data) in std::mem::take(&mut self.since) {
-            match self.rng.below(3) {
-                0 => self.solid[b] = data,
-                1 => (),
-                _ => {
-                    for i in 0..BLOCK {
-                        if self.rng.below(2) == 0 {
-                            self.solid[b][i] = data[i];
-                        }
-                    }
-                }
-            }
+        for b in std::mem::take(&mut self.since) {
+            self.disk[b].loose = true;
         }
         self.fuse = None;
+    }
+
+    fn read(&mut self, b: usize) -> Vec<u8> {
+        let Block { may, loose } = &self.disk[b];
+        if !loose {
+            return may.last().unwrap().clone();
+        }
+        let n = may.len() as u64;
+        let mut x = may[self.rng.below(n) as usize].clone();
+        if self.rng.below(3) == 0 {
+            for i in 0..BLOCK {
+                x[i] = may[self.rng.below(n) as usize][i];
+            }
+        }
+        x
     }
 }
 
@@ -80,31 +92,34 @@ struct Sim(Rc<RefCell<Machine>>);
 
 impl Disk for Sim {
     fn blocks(&self) -> u64 {
-        self.0.borrow().solid.len() as u64
+        self.0.borrow().disk.len() as u64
     }
 
     fn read(&self, b: u64) -> Result<Vec<u8>, IoError> {
-        let m = self.0.borrow();
+        let mut m = self.0.borrow_mut();
         if m.fuse == Some(0) {
             return Err(IoError);
         }
-        let last = m.since.iter().rev().find(|w| w.0 == b as usize);
-        Ok(last.map_or_else(|| m.solid[b as usize].clone(), |w| w.1.clone()))
+        Ok(m.read(b as usize))
     }
 
     fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
         let mut m = self.0.borrow_mut();
         let r = m.tick();
         // the write that fails may still land
-        m.since.push((b as usize, data.to_vec()));
+        m.since.push(b as usize);
+        let x = &mut m.disk[b as usize];
+        x.may.push(data.to_vec());
+        x.loose = false;
         r
     }
 
     fn flush(&mut self) -> Result<(), IoError> {
         let mut m = self.0.borrow_mut();
         m.tick()?;
-        for (b, data) in std::mem::take(&mut m.since) {
-            m.solid[b] = data;
+        for b in std::mem::take(&mut m.since) {
+            let may = &mut m.disk[b].may;
+            may.drain(..may.len() - 1);
         }
         Ok(())
     }

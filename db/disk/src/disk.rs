@@ -13,14 +13,20 @@ pub type Image = Seq<Seq<u8>>;
 /// The bytes a device holds: `cur` is what a read returns now, and `may[b][i]` every value byte `i` of block `b` can
 /// have after a crash at this moment. Each byte falls on its own, so a write can be torn anywhere and writes can reach
 /// the medium in any order.
+///
+/// `loose` blocks were not written since a crash. What was in flight then may lie on the medium half programmed: each read
+/// of such a byte gives any of the values the crash could leave, not always the same, and a flush settles nothing. `cur` is
+/// then only one of them.
 pub ghost struct Media {
     pub cur: Image,
     pub may: Seq<Seq<Set<u8>>>,
+    pub loose: Seq<bool>,
 }
 
 impl Media {
     pub open spec fn wf(self) -> bool {
         &&& self.may.len() == self.cur.len()
+        &&& self.loose.len() == self.cur.len()
         &&& forall|b: int| 0 <= b < self.cur.len() ==> (#[trigger] self.cur[b]).len() == BLOCK
         &&& forall|b: int| 0 <= b < self.may.len() ==> (#[trigger] self.may[b]).len() == BLOCK
         &&& forall|b: int, i: int|
@@ -44,24 +50,48 @@ impl Media {
         forall|i: int| 0 <= i < BLOCK ==> #[trigger] self.may[b][i] == set![self.cur[b][i]]
     }
 
+    /// The medium may show `x` when block `b` is read.
+    pub open spec fn shows(self, b: int, x: Seq<u8>) -> bool {
+        if self.loose[b] {
+            block_image(self.may[b], x)
+        } else {
+            x == self.cur[b]
+        }
+    }
+
+    /// Every read of block `b` finds the same.
+    pub open spec fn firm(self, b: int) -> bool {
+        !self.loose[b] || self.solid(b)
+    }
+
     /// After writing `data` to block `b`, with nothing made durable.
     pub open spec fn write(self, b: int, data: Seq<u8>) -> Media {
         Media {
             cur: self.cur.update(b, data),
             may: self.may.update(b, Seq::new(BLOCK as nat, |i: int| self.may[b][i].insert(data[i]))),
+            loose: self.loose.update(b, false),
         }
     }
 
-    /// After a flush: the current contents are durable.
+    /// After a flush: what was written is durable.
     pub open spec fn flushed(self) -> Media {
         Media {
             cur: self.cur,
-            may: Seq::new(self.cur.len(), |b: int| Seq::new(BLOCK as nat, |i: int| set![self.cur[b][i]])),
+            may: Seq::new(
+                self.cur.len(),
+                |b: int|
+                    if self.loose[b] {
+                        self.may[b]
+                    } else {
+                        Seq::new(BLOCK as nat, |i: int| set![self.cur[b][i]])
+                    },
+            ),
+            loose: self.loose,
         }
     }
 
     /// `post` can be the device found after a crash at this moment. It need not be durable yet: after a crash of the
-    /// process alone the OS still holds writes that a later power failure can lose.
+    /// process alone the OS still holds writes that a later power failure can lose. Any block of it may be `loose`.
     pub open spec fn crashes_to(self, post: Media) -> bool {
         &&& post.wf()
         &&& post.may.len() == self.may.len()
@@ -151,8 +181,8 @@ pub trait Disk: Sized {
             self@.ready(),
             b < self@.blocks(),
         ensures
-            r is Ok ==> near(self@.media.cur[b as int], r->Ok_0@),
-            r is Ok && !self@.faulty ==> r->Ok_0@ == self@.media.cur[b as int],
+            r matches Ok(d) ==> exists|x: Seq<u8>| #[trigger] self@.media.shows(b as int, x) && near(x, d@),
+            r matches Ok(d) ==> !self@.faulty ==> self@.media.shows(b as int, d@),
             r is Err ==> self@.faulty,
     ;
 
@@ -172,7 +202,7 @@ pub trait Disk: Sized {
             r is Err ==> old(self)@.faulty,
     ;
 
-    /// Makes every write so far durable.
+    /// Makes every write so far durable. What a crash left in flight and nobody has written since stays as it is.
     fn flush(&mut self) -> (r: Result<(), IoError>)
         requires
             old(self)@.ready(),
@@ -215,8 +245,67 @@ pub proof fn lemma_flushed(m: Media)
         m.wf(),
     ensures
         m.flushed().wf(),
-        forall|b: int| 0 <= b < m.cur.len() ==> #[trigger] m.flushed().solid(b),
+        forall|b: int| 0 <= b < m.cur.len() && m.firm(b) ==> #[trigger] m.flushed().solid(b),
 {
+    let f = m.flushed();
+    assert forall|b: int, i: int| 0 <= b < f.cur.len() && 0 <= i < BLOCK implies (#[trigger] f.may[b][i]).contains(f.cur[b][i]) by {
+        assert(m.may[b][i].contains(m.cur[b][i]));
+    }
+    assert forall|b: int| 0 <= b < f.may.len() implies (#[trigger] f.may[b]).len() == BLOCK by {
+        assert(m.may[b].len() == BLOCK);
+    }
+    assert forall|b: int| 0 <= b < m.cur.len() && m.firm(b) implies #[trigger] f.solid(b) by {
+        assert forall|i: int| 0 <= i < BLOCK implies #[trigger] f.may[b][i] == set![f.cur[b][i]] by {
+            if m.loose[b] {
+                assert(m.may[b][i] == set![m.cur[b][i]]);
+            }
+        }
+    }
+}
+
+/// What a read finds, a crash can leave.
+pub proof fn lemma_shows(m: Media, b: int, x: Seq<u8>)
+    requires
+        m.wf(),
+        0 <= b < m.cur.len(),
+        m.shows(b, x),
+    ensures
+        block_image(m.may[b], x),
+        m.firm(b) ==> x == m.cur[b],
+{
+    if !m.loose[b] {
+        assert forall|i: int| 0 <= i < BLOCK implies (#[trigger] m.may[b][i]).contains(x[i]) by {}
+    } else if m.solid(b) {
+        assert forall|i: int| 0 <= i < BLOCK implies x[i] == m.cur[b][i] by {
+            assert(m.may[b][i].contains(x[i]));
+        }
+        assert(x =~= m.cur[b]);
+    }
+}
+
+/// What a read returned is what the medium showed, but for damage.
+pub proof fn lemma_read(m: Media, b: int, faulty: bool, got: Seq<u8>) -> (x: Seq<u8>)
+    requires
+        m.wf(),
+        0 <= b < m.cur.len(),
+        exists|x: Seq<u8>| #[trigger] m.shows(b, x) && near(x, got),
+        !faulty ==> m.shows(b, got),
+    ensures
+        m.shows(b, x),
+        block_image(m.may[b], x),
+        m.firm(b) ==> x == m.cur[b],
+        near(x, got),
+        !faulty ==> got == x,
+        x.len() == BLOCK,
+{
+    let x = if faulty {
+        choose|x: Seq<u8>| #[trigger] m.shows(b, x) && near(x, got)
+    } else {
+        assert(near_at(got, got, 0));
+        got
+    };
+    lemma_shows(m, b, x);
+    x
 }
 
 /// A crash leaves a solid block as it is.
@@ -236,20 +325,22 @@ pub proof fn lemma_solid(m: Media, b: int, img: Image)
     assert(img[b] =~= m.cur[b]);
 }
 
-/// After a flush a crash changes nothing.
+/// After a flush a crash leaves nothing it could not leave before.
 pub proof fn lemma_flushed_image(m: Media, img: Image)
     requires
         m.wf(),
         m.flushed().crash_image(img),
     ensures
-        img == m.cur,
+        m.crash_image(img),
 {
-    lemma_flushed(m);
-    assert forall|b: int| 0 <= b < img.len() implies img[b] == m.cur[b] by {
-        assert(m.flushed().solid(b));
-        lemma_solid(m.flushed(), b, img);
+    let f = m.flushed();
+    assert forall|b: int| 0 <= b < img.len() implies block_image(m.may[b], #[trigger] img[b]) by {
+        assert(block_image(f.may[b], img[b]));
+        assert forall|i: int| 0 <= i < BLOCK implies (#[trigger] m.may[b][i]).contains(img[b][i]) by {
+            assert(f.may[b][i].contains(img[b][i]));
+            assert(m.may[b][i].contains(m.cur[b][i]));
+        }
     }
-    assert(img =~= m.cur);
 }
 
 /// The contents now are one possible crash image.
@@ -397,7 +488,6 @@ pub proof fn lemma_steps_flush(a: DiskState, b: DiskState, c: DiskState, p: spec
             assert(b.media.crash_image(img));
         } else {
             lemma_flushed_image(b.media, img);
-            lemma_cur_image(b.media);
         }
     }
     lemma_steps_one(b, c, p);

@@ -1476,8 +1476,8 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).m == old(self).m,
             final(self).who == old(self).who,
             final(self).store.hist() == old(self).store.hist(),
-            final(self).faulty() == old(self).faulty(),
             final(self).waiting() == old(self).waiting(),
+            final(self).faulty() == old(self).faulty(),
             same_room(old(self), final(self)),
             forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
     {

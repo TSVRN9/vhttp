@@ -39,7 +39,7 @@ impl MemDisk {
             blocks.push(z);
         }
         let ghost cur = Seq::new(blocks@.len(), |b: int| blocks@[b]@);
-        let ghost m = Media { cur, may: Seq::empty() }.flushed();
+        let ghost m = Media { cur, may: Seq::empty(), loose: Seq::new(cur.len(), |b: int| false) }.flushed();
         MemDisk { blocks, media: Ghost(m), trace: Ghost(Seq::empty()) }
     }
 }
@@ -64,14 +64,18 @@ impl Disk for MemDisk {
         assert(b < _n);
         let r = self.blocks[b as usize].clone();
         assert(r@ =~= self.media@.cur[b as int]);
-        assert(near_at(self.media@.cur[b as int], r@, 0));
+        assert(near_at(r@, r@, 0));
+        proof {
+            lemma_cur_image(self.media@);
+            assert(self.media@.shows(b as int, r@));
+        }
         Ok(r)
     }
 
     fn write(&mut self, b: u64, data: &[u8]) -> (r: Result<(), IoError>) {
         let mut t = MemDisk {
             blocks: Vec::new(),
-            media: Ghost(Media { cur: Seq::empty(), may: Seq::empty() }),
+            media: Ghost(Media { cur: Seq::empty(), may: Seq::empty(), loose: Seq::empty() }),
             trace: Ghost(Seq::empty()),
         };
         core::mem::swap(self, &mut t);
@@ -93,7 +97,7 @@ impl Disk for MemDisk {
     fn flush(&mut self) -> (r: Result<(), IoError>) {
         let mut t = MemDisk {
             blocks: Vec::new(),
-            media: Ghost(Media { cur: Seq::empty(), may: Seq::empty() }),
+            media: Ghost(Media { cur: Seq::empty(), may: Seq::empty(), loose: Seq::empty() }),
             trace: Ghost(Seq::empty()),
         };
         core::mem::swap(self, &mut t);
