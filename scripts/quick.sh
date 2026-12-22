@@ -103,7 +103,7 @@ if [ -n "$crates" ]; then
     # shellcheck disable=SC2086
     step "tests$pk" "$root/scripts/test-gate.sh" "$root" "$out/cargo-test.log" $pk
 fi
-step duvet duvet report
+step duvet "$root/scripts/duvet.sh"
 step deps "$root/scripts/deps-gate.sh" "$root"
 step escape "$root/scripts/escape-gate.sh" "$root"
 step cost-charge "$root/scripts/cost-charge.sh" "$root"

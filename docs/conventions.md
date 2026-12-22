@@ -56,3 +56,8 @@ The reason says which of these holds, and why:
 - vacuous: its premise never holds in this server, and the reason names what rules it out.
 
 A MUST that binds this server and is not proved gets no exception. It stays unannotated and is reported as open.
+Exceptions older than this rule that break it: those in `crates/os/src/lib.rs` and the ECN ones in `crates/quic/src/ack_track.rs`
+rest on the unverified shell and the kernel (TRUSTED.md; carryover `sc-cf-shell-exceptions` closes them).
+
+`scripts/duvet.sh` (run by `quick.sh` and `verify.sh`) fails on a MUST with neither a citation nor an exception, unless
+`tools/duvet-open.txt` lists it. That list only shrinks; `scripts/duvet.sh list` prints it with each MUST's text.

@@ -36,6 +36,6 @@ builds it as `target/ct-binary/release/server`.
 ## Requirements coverage (Duvet)
 
     cargo install duvet --version 0.4.3 --locked
-    duvet report
+    scripts/duvet.sh
 
-The report is written to `.duvet/reports/report.html`.
+It fails on an unannotated MUST that `tools/duvet-open.txt` does not list. The report is written to `.duvet/reports/report.html`.
