@@ -21,22 +21,16 @@ use vstd::prelude::*;
 
 verus! {
 
-/// `e` with the answers, the places and the numbers of `u`.
-pub open spec fn alt(e: EEnv, u: EEnv) -> EEnv { EEnv { io: u.io, map: u.map, heap: u.heap, stack: u.stack, num: u.num, ..e } }
+/// `e` with the answers and the places of `u`.
+pub open spec fn alt(e: EEnv, u: EEnv) -> EEnv { EEnv { io: u.io, map: u.map, heap: u.heap, stack: u.stack, ..e } }
 
 /// `u` puts the objects numbered below `n` where `e` does. It has no room for a later one, and no answer that the kernel may give.
-/// Where it has numbers for the bytes of a pointer, they are those of `e`.
 #[verifier::opaque]
 pub open spec fn up(e: EEnv, u: EEnv, n: nat) -> bool {
     &&& forall|sh: Seq<BShape>, z: nat, al: nat| (#[trigger] (u.heap)(sh, z, al)) == if sh.len() < n { (e.heap)(sh, z, al) } else { Some(0nat) }
     &&& forall|sh: Seq<BShape>, z: nat, al: nat| (#[trigger] (u.stack)(sh, z, al)) == if sh.len() < n { (e.stack)(sh, z, al) } else { None }
     &&& forall|ms: Seq<(nat, nat)>, z: nat| #[trigger] (u.map)(ms, z) > u64::MAX
     &&& forall|io: Io, q: IoCall| #[trigger] (u.io)(io, q) == no_answer()
-    &&& match (e.num, u.num) {
-        (Some(f), Some(g)) => forall|mem: Mem, p: PV| #[trigger] g(mem, p) == f(mem, p) || g(mem, p).len() == 0,
-        (None, None) => true,
-        _ => false,
-    }
 }
 
 /// An error with bytes delivered, which no call gives.
@@ -51,18 +45,10 @@ pub open spec fn up_s(a: St, c: St) -> bool { a == c || (c matches St::Halt(o) &
 
 // ------------------------------------------------------------------ memory and places
 
-proof fn lemma_get(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, pl: Pl, k0: nat)
-    requires up(e, u, k0),
-    ensures upr(get(m, e, mem, pl), get(m, alt(e, u), mem, pl)),
+proof fn lemma_get(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, pl: Pl)
+    ensures get(m, e, mem, pl) == get(m, alt(e, u), mem, pl),
 {
-    hide(norm); hide(gd_ok);
-    reveal(up);
-    if let Some((n, al)) = szal(m, pl.ty) {
-        if let Ok(bs) = load(e.strict, mem, pl.p, n, al) {
-            assert(bs.len() == n);
-            if let Ok(x) = tnorm(m, pl.ty, bs) { if stripped(bs, x) { assert(n > 0); } }
-        }
-    }
+    hide(load); hide(norm); hide(gd_ok);
 }
 
 proof fn lemma_set(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, pl: Pl, bs: Seq<AB>)
@@ -77,34 +63,31 @@ proof fn lemma_active(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, pl: Pl)
     hide(gd_ok);
 }
 
-proof fn lemma_proj(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, pl: Pl, pe: ProjectionElem, k0: nat)
-    requires up(e, u, k0),
-    ensures upr(proj(m, e, b, mem, f, pl, pe), proj(m, alt(e, u), b, mem, f, pl, pe)),
+proof fn lemma_proj(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, pl: Pl, pe: ProjectionElem)
+    ensures proj(m, e, b, mem, f, pl, pe) == proj(m, alt(e, u), b, mem, f, pl, pe),
 {
     hide(get); hide(fld_pl); hide(pl_active); hide(covers); hide(elem_pl); hide(split_ptr); hide(int_val);
-    lemma_get(m, e, u, mem, pl, k0);
+    lemma_get(m, e, u, mem, pl);
     lemma_active(m, e, u, mem, pl);
-    if let ProjectionElem::Index(x) = pe { if let Ok(ip) = loc_pl(b, mem, f, x as nat) { lemma_get(m, e, u, mem, ip, k0); } }
+    if let ProjectionElem::Index(x) = pe { if let Ok(ip) = loc_pl(b, mem, f, x as nat) { lemma_get(m, e, u, mem, ip); } }
 }
 
-proof fn lemma_projs(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, base: Pl, ps: Seq<ProjectionElem>, n: nat, k0: nat)
-    requires up(e, u, k0),
-    ensures upr(projs(m, e, b, mem, f, base, ps, n), projs(m, alt(e, u), b, mem, f, base, ps, n)),
+proof fn lemma_projs(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, base: Pl, ps: Seq<ProjectionElem>, n: nat)
+    ensures projs(m, e, b, mem, f, base, ps, n) == projs(m, alt(e, u), b, mem, f, base, ps, n),
     decreases n,
 {
     hide(proj); hide(gd_ok);
     if 0 < n <= ps.len() {
-        lemma_projs(m, e, u, b, mem, f, base, ps, (n - 1) as nat, k0);
-        if let Ok(pl) = projs(m, e, b, mem, f, base, ps, (n - 1) as nat) { lemma_proj(m, e, u, b, mem, f, pl, ps[n - 1], k0); }
+        lemma_projs(m, e, u, b, mem, f, base, ps, (n - 1) as nat);
+        if let Ok(pl) = projs(m, e, b, mem, f, base, ps, (n - 1) as nat) { lemma_proj(m, e, u, b, mem, f, pl, ps[n - 1]); }
     }
 }
 
-proof fn lemma_place(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, p: Place, k0: nat)
-    requires up(e, u, k0),
-    ensures upr(place(m, e, b, mem, f, p), place(m, alt(e, u), b, mem, f, p)),
+proof fn lemma_place(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, p: Place)
+    ensures place(m, e, b, mem, f, p) == place(m, alt(e, u), b, mem, f, p),
 {
     hide(projs);
-    if let Ok(base) = loc_pl(b, mem, f, p.local as nat) { lemma_projs(m, e, u, b, mem, f, base, p.projection@, p.projection@.len(), k0); }
+    if let Ok(base) = loc_pl(b, mem, f, p.local as nat) { lemma_projs(m, e, u, b, mem, f, base, p.projection@, p.projection@.len()); }
 }
 
 // ------------------------------------------------------------------ operands and rvalues
@@ -121,25 +104,23 @@ proof fn lemma_abytes(m: MirCrate, e: EEnv, u: EEnv, a: Allocation)
     if let (Ok(x), Ok(y)) = (alloc_bytes(m, e, a), alloc_bytes(m, alt(e, u), a)) { assert(x =~= y); }
 }
 
-proof fn lemma_oper(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, x: Operand, k0: nat)
-    requires up(e, u, k0),
-    ensures upr(oper(m, e, b, mem, f, x), oper(m, alt(e, u), b, mem, f, x)),
+proof fn lemma_oper(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, x: Operand)
+    ensures oper(m, e, b, mem, f, x) == oper(m, alt(e, u), b, mem, f, x),
 {
     hide(place); hide(get); hide(norm); hide(alloc_bytes); hide(bool_ty);
     match x {
-        Operand::Copy(p) | Operand::Move(p) => { lemma_place(m, e, u, b, mem, f, p, k0); if let Ok(pl) = place(m, e, b, mem, f, p) { lemma_get(m, e, u, mem, pl, k0); } },
+        Operand::Copy(p) | Operand::Move(p) => { lemma_place(m, e, u, b, mem, f, p); if let Ok(pl) = place(m, e, b, mem, f, p) { lemma_get(m, e, u, mem, pl); } },
         Operand::Constant(c) => { if let ConstantKind::Allocated(a) = c.const_.kind { lemma_abytes(m, e, u, a); } },
         _ => {},
     }
 }
 
-proof fn lemma_opers(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, xs: Seq<Operand>, n: nat, k0: nat)
-    requires up(e, u, k0),
-    ensures upr(opers(m, e, b, mem, f, xs, n), opers(m, alt(e, u), b, mem, f, xs, n)),
+proof fn lemma_opers(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, xs: Seq<Operand>, n: nat)
+    ensures opers(m, e, b, mem, f, xs, n) == opers(m, alt(e, u), b, mem, f, xs, n),
     decreases n,
 {
     hide(oper);
-    if 0 < n <= xs.len() { lemma_opers(m, e, u, b, mem, f, xs, (n - 1) as nat, k0); lemma_oper(m, e, u, b, mem, f, xs[n - 1], k0); }
+    if 0 < n <= xs.len() { lemma_opers(m, e, u, b, mem, f, xs, (n - 1) as nat); lemma_oper(m, e, u, b, mem, f, xs[n - 1]); }
 }
 
 proof fn lemma_rref(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, pl: Pl, shared: bool, dt: Ty)
@@ -162,71 +143,68 @@ proof fn lemma_rcast(m: MirCrate, e: EEnv, u: EEnv, ck: CastKind, x: EV, to: Ty)
     assert forall|p: Ty, q: Ty| #[trigger] unsize_meta(m, e, p, q) == unsize_meta(m, alt(e, u), p, q) by {}
 }
 
-proof fn lemma_rval_bin(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, op: BinOp, x: Operand, y: Operand, dt: Ty, k0: nat)
-    requires up(e, u, k0),
-    ensures upr(rval(m, e, b, mem, f, Rvalue::BinaryOp(op, x, y), dt), rval(m, alt(e, u), b, mem, f, Rvalue::BinaryOp(op, x, y), dt)),
+proof fn lemma_rval_bin(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, op: BinOp, x: Operand, y: Operand, dt: Ty)
+    ensures rval(m, e, b, mem, f, Rvalue::BinaryOp(op, x, y), dt) == rval(m, alt(e, u), b, mem, f, Rvalue::BinaryOp(op, x, y), dt),
 {
     hide(oper); hide(opers); hide(place); hide(ragg); hide(rbin); hide(rchecked); hide(runary); hide(rcast); hide(rref); hide(rdiscr); hide(build_arr); hide(get); hide(gd_ok);
     hide(split_ptr); hide(enc_pv); hide(pl_len); hide(int_res); hide(arr_len); hide(elem);
-    lemma_oper(m, e, u, b, mem, f, x, k0);
-    lemma_oper(m, e, u, b, mem, f, y, k0);
+    lemma_oper(m, e, u, b, mem, f, x);
+    lemma_oper(m, e, u, b, mem, f, y);
 }
 
-proof fn lemma_rval_chk(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, op: BinOp, x: Operand, y: Operand, dt: Ty, k0: nat)
-    requires up(e, u, k0),
-    ensures upr(rval(m, e, b, mem, f, Rvalue::CheckedBinaryOp(op, x, y), dt), rval(m, alt(e, u), b, mem, f, Rvalue::CheckedBinaryOp(op, x, y), dt)),
+proof fn lemma_rval_chk(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, op: BinOp, x: Operand, y: Operand, dt: Ty)
+    ensures rval(m, e, b, mem, f, Rvalue::CheckedBinaryOp(op, x, y), dt) == rval(m, alt(e, u), b, mem, f, Rvalue::CheckedBinaryOp(op, x, y), dt),
 {
     hide(oper); hide(opers); hide(place); hide(ragg); hide(rbin); hide(rchecked); hide(runary); hide(rcast); hide(rref); hide(rdiscr); hide(build_arr); hide(get); hide(gd_ok);
     hide(split_ptr); hide(enc_pv); hide(pl_len); hide(int_res); hide(arr_len); hide(elem);
-    lemma_oper(m, e, u, b, mem, f, x, k0);
-    lemma_oper(m, e, u, b, mem, f, y, k0);
+    lemma_oper(m, e, u, b, mem, f, x);
+    lemma_oper(m, e, u, b, mem, f, y);
 }
 
 /// The other rvalues that read operands.
-proof fn lemma_rval_op(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, rv: Rvalue, dt: Ty, k0: nat)
-    requires up(e, u, k0), rv is Use || rv is UnaryOp || rv is Repeat || rv is Cast || rv is Aggregate,
-    ensures upr(rval(m, e, b, mem, f, rv, dt), rval(m, alt(e, u), b, mem, f, rv, dt)),
+proof fn lemma_rval_op(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, rv: Rvalue, dt: Ty)
+    requires rv is Use || rv is UnaryOp || rv is Repeat || rv is Cast || rv is Aggregate,
+    ensures rval(m, e, b, mem, f, rv, dt) == rval(m, alt(e, u), b, mem, f, rv, dt),
 {
     hide(oper); hide(opers); hide(place); hide(ragg); hide(rbin); hide(rchecked); hide(runary); hide(rcast); hide(rref); hide(rdiscr); hide(build_arr); hide(get); hide(gd_ok);
     hide(split_ptr); hide(enc_pv); hide(pl_len); hide(int_res); hide(arr_len); hide(elem);
     match rv {
-        Rvalue::Use(x, _) | Rvalue::UnaryOp(_, x) | Rvalue::Repeat(x, _) => lemma_oper(m, e, u, b, mem, f, x, k0),
-        Rvalue::Cast(ck, x, to) => { lemma_oper(m, e, u, b, mem, f, x, k0); if let Ok(v) = oper(m, e, b, mem, f, x) { lemma_rcast(m, e, u, ck, v, to); } },
-        Rvalue::Aggregate(_, ops) => lemma_opers(m, e, u, b, mem, f, ops@, ops@.len(), k0),
+        Rvalue::Use(x, _) | Rvalue::UnaryOp(_, x) | Rvalue::Repeat(x, _) => lemma_oper(m, e, u, b, mem, f, x),
+        Rvalue::Cast(ck, x, to) => { lemma_oper(m, e, u, b, mem, f, x); if let Ok(v) = oper(m, e, b, mem, f, x) { lemma_rcast(m, e, u, ck, v, to); } },
+        Rvalue::Aggregate(_, ops) => lemma_opers(m, e, u, b, mem, f, ops@, ops@.len()),
         _ => {},
     }
 }
 
 /// The rvalues of a place.
-proof fn lemma_rval_pl(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, rv: Rvalue, dt: Ty, k0: nat)
-    requires up(e, u, k0), !(rv is Use || rv is UnaryOp || rv is Repeat || rv is BinaryOp || rv is CheckedBinaryOp || rv is Cast || rv is Aggregate),
-    ensures upr(rval(m, e, b, mem, f, rv, dt), rval(m, alt(e, u), b, mem, f, rv, dt)),
+proof fn lemma_rval_pl(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, rv: Rvalue, dt: Ty)
+    requires !(rv is Use || rv is UnaryOp || rv is Repeat || rv is BinaryOp || rv is CheckedBinaryOp || rv is Cast || rv is Aggregate),
+    ensures rval(m, e, b, mem, f, rv, dt) == rval(m, alt(e, u), b, mem, f, rv, dt),
 {
     hide(oper); hide(opers); hide(place); hide(ragg); hide(rbin); hide(rchecked); hide(runary); hide(rcast); hide(rref); hide(rdiscr); hide(build_arr); hide(get); hide(gd_ok);
     hide(split_ptr); hide(enc_pv); hide(pl_len); hide(int_res); hide(arr_len); hide(elem);
     match rv {
         Rvalue::Ref(_, _, p) | Rvalue::Reborrow(_, _, p) => {
-            lemma_place(m, e, u, b, mem, f, p, k0);
+            lemma_place(m, e, u, b, mem, f, p);
             if let Ok(pl) = place(m, e, b, mem, f, p) { lemma_rref(m, e, u, mem, pl, true, dt); lemma_rref(m, e, u, mem, pl, false, dt); }
         },
-        Rvalue::Discriminant(p) => { lemma_place(m, e, u, b, mem, f, p, k0); if let Ok(pl) = place(m, e, b, mem, f, p) { lemma_rdiscr(m, e, u, mem, pl, dt); } },
-        Rvalue::AddressOf(_, p) | Rvalue::Len(p) | Rvalue::CopyForDeref(p) => { lemma_place(m, e, u, b, mem, f, p, k0); if let Ok(pl) = place(m, e, b, mem, f, p) { lemma_get(m, e, u, mem, pl, k0); } },
+        Rvalue::Discriminant(p) => { lemma_place(m, e, u, b, mem, f, p); if let Ok(pl) = place(m, e, b, mem, f, p) { lemma_rdiscr(m, e, u, mem, pl, dt); } },
+        Rvalue::AddressOf(_, p) | Rvalue::Len(p) | Rvalue::CopyForDeref(p) => { lemma_place(m, e, u, b, mem, f, p); if let Ok(pl) = place(m, e, b, mem, f, p) { lemma_get(m, e, u, mem, pl); } },
         _ => {},
     }
 }
 
-proof fn lemma_rval(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, rv: Rvalue, dt: Ty, k0: nat)
-    requires up(e, u, k0),
-    ensures upr(rval(m, e, b, mem, f, rv, dt), rval(m, alt(e, u), b, mem, f, rv, dt)),
+proof fn lemma_rval(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, rv: Rvalue, dt: Ty)
+    ensures rval(m, e, b, mem, f, rv, dt) == rval(m, alt(e, u), b, mem, f, rv, dt),
 {
     hide(rval);
     if rv is Use || rv is UnaryOp || rv is Repeat || rv is BinaryOp || rv is CheckedBinaryOp || rv is Cast || rv is Aggregate {
         match rv {
-            Rvalue::BinaryOp(op, x, y) => lemma_rval_bin(m, e, u, b, mem, f, op, x, y, dt, k0),
-            Rvalue::CheckedBinaryOp(op, x, y) => lemma_rval_chk(m, e, u, b, mem, f, op, x, y, dt, k0),
-            _ => lemma_rval_op(m, e, u, b, mem, f, rv, dt, k0),
+            Rvalue::BinaryOp(op, x, y) => lemma_rval_bin(m, e, u, b, mem, f, op, x, y, dt),
+            Rvalue::CheckedBinaryOp(op, x, y) => lemma_rval_chk(m, e, u, b, mem, f, op, x, y, dt),
+            _ => lemma_rval_op(m, e, u, b, mem, f, rv, dt),
         }
-    } else { lemma_rval_pl(m, e, u, b, mem, f, rv, dt, k0); }
+    } else { lemma_rval_pl(m, e, u, b, mem, f, rv, dt); }
 }
 
 // ------------------------------------------------------------------ statements
@@ -240,12 +218,11 @@ proof fn lemma_copy_mem(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, t: Ty, p: PV, q
     }
 }
 
-proof fn lemma_set_discr(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, p: Place, k: nat, k0: nat)
-    requires up(e, u, k0),
-    ensures upr(set_discr(m, e, b, mem, f, p, k), set_discr(m, alt(e, u), b, mem, f, p, k)),
+proof fn lemma_set_discr(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, p: Place, k: nat)
+    ensures set_discr(m, e, b, mem, f, p, k) == set_discr(m, alt(e, u), b, mem, f, p, k),
 {
     hide(place); hide(load); hide(set); hide(set_tag);
-    lemma_place(m, e, u, b, mem, f, p, k0);
+    lemma_place(m, e, u, b, mem, f, p);
     if let Ok(pl) = place(m, e, b, mem, f, p) {
         if let Some((n, al)) = szal(m, pl.ty) {
                         if let Ok(bs) = load(e.strict, mem, pl.p, n, al) { if let Ok(x) = set_tag(m, pl.ty, k, bs) { lemma_set(m, e, u, mem, pl, x); } }
@@ -253,14 +230,13 @@ proof fn lemma_set_discr(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EF
     }
 }
 
-proof fn lemma_copy_no(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, c: CopyNonOverlapping, k0: nat)
-    requires up(e, u, k0),
-    ensures upr(copy_no(m, e, b, mem, f, c), copy_no(m, alt(e, u), b, mem, f, c)),
+proof fn lemma_copy_no(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, c: CopyNonOverlapping)
+    ensures copy_no(m, e, b, mem, f, c) == copy_no(m, alt(e, u), b, mem, f, c),
 {
     hide(oper); hide(copy_mem); hide(ptr_arg); hide(num_arg);
-    lemma_oper(m, e, u, b, mem, f, c.src, k0);
-    lemma_oper(m, e, u, b, mem, f, c.dst, k0);
-    lemma_oper(m, e, u, b, mem, f, c.count, k0);
+    lemma_oper(m, e, u, b, mem, f, c.src);
+    lemma_oper(m, e, u, b, mem, f, c.dst);
+    lemma_oper(m, e, u, b, mem, f, c.count);
     assert forall|t: Ty, p: PV, q: PV, n: nat| #[trigger] copy_mem(m, e, mem, t, p, q, n, true) == copy_mem(m, alt(e, u), mem, t, p, q, n, true) by { lemma_copy_mem(m, e, u, mem, t, p, q, n, true); }
 }
 
@@ -272,15 +248,15 @@ proof fn lemma_stmt(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, s:
     match s {
         StatementKind::StorageLive(_) => { reveal(up); },
         StatementKind::Assign(p, rv) => {
-            lemma_place(m, e, u, b, mem, f, p, k0);
+            lemma_place(m, e, u, b, mem, f, p);
             if let Ok(pl) = place(m, e, b, mem, f, p) {
-                lemma_rval(m, e, u, b, mem, f, rv, pl.ty, k0);
+                lemma_rval(m, e, u, b, mem, f, rv, pl.ty);
                 if let Ok(bs) = rval(m, e, b, mem, f, rv, pl.ty) { lemma_set(m, e, u, mem, pl, bs); }
             }
         },
-        StatementKind::SetDiscriminant { place, variant_index } => lemma_set_discr(m, e, u, b, mem, f, place, variant_index as nat, k0),
-        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => lemma_oper(m, e, u, b, mem, f, x, k0),
-        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) => lemma_copy_no(m, e, u, b, mem, f, c, k0),
+        StatementKind::SetDiscriminant { place, variant_index } => lemma_set_discr(m, e, u, b, mem, f, place, variant_index as nat),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => lemma_oper(m, e, u, b, mem, f, x),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) => lemma_copy_no(m, e, u, b, mem, f, c),
         _ => {},
     }
 }
@@ -299,25 +275,23 @@ proof fn lemma_stmts(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, s
 
 // ------------------------------------------------------------------ leaves
 
-proof fn lemma_swap(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, t: Ty, p: PV, q: PV, k0: nat)
-    requires up(e, u, k0),
-    ensures upr(swap(m, e, mem, t, p, q), swap(m, alt(e, u), mem, t, p, q)),
+proof fn lemma_swap(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, t: Ty, p: PV, q: PV)
+    ensures swap(m, e, mem, t, p, q) == swap(m, alt(e, u), mem, t, p, q),
 {
     hide(get); hide(set);
-    lemma_get(m, e, u, mem, at_ty(p, t), k0);
-    lemma_get(m, e, u, mem, at_ty(q, t), k0);
+    lemma_get(m, e, u, mem, at_ty(p, t));
+    lemma_get(m, e, u, mem, at_ty(q, t));
     if let (Ok(x), Ok(y)) = (get(m, e, mem, at_ty(p, t)), get(m, e, mem, at_ty(q, t))) {
         lemma_set(m, e, u, mem, at_ty(p, t), y.bs);
         if let Ok(m1) = set(m, e, mem, at_ty(p, t), y.bs) { lemma_set(m, e, u, m1, at_ty(q, t), x.bs); }
     }
 }
 
-proof fn lemma_cxchg(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, t: Ty, p: PV, old: EV, new: EV, rt: Ty, k0: nat)
-    requires up(e, u, k0),
-    ensures upr(cxchg(m, e, mem, t, p, old, new, rt), cxchg(m, alt(e, u), mem, t, p, old, new, rt)),
+proof fn lemma_cxchg(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, t: Ty, p: PV, old: EV, new: EV, rt: Ty)
+    ensures cxchg(m, e, mem, t, p, old, new, rt) == cxchg(m, alt(e, u), mem, t, p, old, new, rt),
 {
     hide(get); hide(set); hide(build); hide(dec);
-    lemma_get(m, e, u, mem, at_ty(p, t), k0);
+    lemma_get(m, e, u, mem, at_ty(p, t));
     lemma_set(m, e, u, mem, at_ty(p, t), new.bs);
 }
 
@@ -338,16 +312,15 @@ proof fn lemma_heap(e: EEnv, u: EEnv, mem: Mem, io: Io, l: Leaf, vs: Seq<EV>, k0
     assert forall|m0: Mem, n: nat, al: nat, fill: Seq<AB>| upr(#[trigger] heap_alloc(e, m0, n, al, fill), heap_alloc(alt(e, u), m0, n, al, fill)) by { reveal(heap_alloc); reveal(up); reveal(new_obj); }
 }
 
-proof fn lemma_ptr_leaf(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, io: Io, l: Leaf, t: Ty, p: PV, vs: Seq<EV>, rt: Ty, k0: nat)
-    requires up(e, u, k0),
-    ensures up_l(ptr_leaf(m, e, mem, io, l, t, p, vs, rt), ptr_leaf(m, alt(e, u), mem, io, l, t, p, vs, rt)),
+proof fn lemma_ptr_leaf(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, io: Io, l: Leaf, t: Ty, p: PV, vs: Seq<EV>, rt: Ty)
+    ensures ptr_leaf(m, e, mem, io, l, t, p, vs, rt) == ptr_leaf(m, alt(e, u), mem, io, l, t, p, vs, rt),
 {
     hide(get); hide(set); hide(load); hide(store); hide(swap); hide(copy_mem); hide(cxchg); hide(ptr_arg); hide(num_arg); hide(int_val); hide(raw_eq); hide(ptr_dist); hide(arith_offset);
-    lemma_get(m, e, u, mem, at_ty(p, t), k0);
+    lemma_get(m, e, u, mem, at_ty(p, t));
     assert forall|bs: Seq<AB>| #[trigger] set(m, e, mem, at_ty(p, t), bs) == set(m, alt(e, u), mem, at_ty(p, t), bs) by { lemma_set(m, e, u, mem, at_ty(p, t), bs); }
-    assert forall|q: PV| upr(#[trigger] swap(m, e, mem, t, p, q), swap(m, alt(e, u), mem, t, p, q)) by { lemma_swap(m, e, u, mem, t, p, q, k0); }
+    assert forall|q: PV| #[trigger] swap(m, e, mem, t, p, q) == swap(m, alt(e, u), mem, t, p, q) by { lemma_swap(m, e, u, mem, t, p, q); }
     assert forall|q: PV, n: nat| #[trigger] copy_mem(m, e, mem, t, p, q, n, false) == copy_mem(m, alt(e, u), mem, t, p, q, n, false) by { lemma_copy_mem(m, e, u, mem, t, p, q, n, false); }
-    if l is Cxchg { lemma_cxchg(m, e, u, mem, t, p, vs[1], vs[2], rt, k0); }
+    if l is Cxchg { lemma_cxchg(m, e, u, mem, t, p, vs[1], vs[2], rt); }
 }
 
 proof fn lemma_total0(ns: Seq<nat>, z: nat)
@@ -376,7 +349,7 @@ proof fn lemma_leaf(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, io: Io, l: Leaf, g:
     if l is Syscall { lemma_sys(e, u, mem, io, vs, k0); }
     lemma_heap(e, u, mem, io, l, vs, k0);
     if l is Cmp { lemma_cmp(m, e, u, mem, vs[0], vs[1], vs[2]); }
-    if let (Some(t), Ok(p)) = (ty_arg(g), ptr_arg(vs[0])) { lemma_ptr_leaf(m, e, u, mem, io, l, t, p, vs, rt, k0); }
+    if let (Some(t), Ok(p)) = (ty_arg(g), ptr_arg(vs[0])) { lemma_ptr_leaf(m, e, u, mem, io, l, t, p, vs, rt); }
 }
 
 // ------------------------------------------------------------------ calls, steps, runs
@@ -411,13 +384,12 @@ proof fn lemma_call(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, mem: Mem, f: EFr, t: 
     }
 }
 
-proof fn lemma_ret(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, b: Body, mem: Mem, f: EFr, k0: nat)
-    requires up(e, u, k0),
-    ensures up_s(ret(m, e, c, b, mem, f), ret(m, alt(e, u), c, b, mem, f)),
+proof fn lemma_ret(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, b: Body, mem: Mem, f: EFr)
+    ensures ret(m, e, c, b, mem, f) == ret(m, alt(e, u), c, b, mem, f),
 {
     hide(get); hide(set); hide(muts_ok); hide(kill_all);
     if let Ok(p0) = loc_pl(b, mem, f, 0) {
-        lemma_get(m, e, u, mem, p0, k0);
+        lemma_get(m, e, u, mem, p0);
         if let Some(x) = f.dest { assert forall|m1: Mem, bs: Seq<AB>| #[trigger] set(m, e, m1, x, bs) == set(m, alt(e, u), m1, x, bs) by { lemma_set(m, e, u, m1, x, bs); } }
     }
 }
@@ -444,19 +416,19 @@ proof fn lemma_term(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, b: Body, mem: Mem, f:
 {
     hide(oper); hide(opers); hide(place); hide(ret); hide(drop); hide(call); hide(target_of); hide(int_val); hide(pick);
     match t {
-        TerminatorKind::SwitchInt { discr, .. } => lemma_oper(m, e, u, b, mem, f, discr, k0),
-        TerminatorKind::Return => lemma_ret(m, e, u, c, b, mem, f, k0),
-        TerminatorKind::Drop { place: p, target, .. } => { lemma_place(m, e, u, b, mem, f, p, k0); if let Ok(pl) = place(m, e, b, mem, f, p) { lemma_drop(m, e, u, c, mem, f, pl, target as nat, k0); } },
+        TerminatorKind::SwitchInt { discr, .. } => lemma_oper(m, e, u, b, mem, f, discr),
+        TerminatorKind::Return => lemma_ret(m, e, u, c, b, mem, f),
+        TerminatorKind::Drop { place: p, target, .. } => { lemma_place(m, e, u, b, mem, f, p); if let Ok(pl) = place(m, e, b, mem, f, p) { lemma_drop(m, e, u, c, mem, f, pl, target as nat, k0); } },
         TerminatorKind::Call { func, args, destination, target, .. } => {
-            lemma_oper(m, e, u, b, mem, f, func, k0);
-            lemma_opers(m, e, u, b, mem, f, args@, args@.len(), k0);
-            lemma_place(m, e, u, b, mem, f, destination, k0);
+            lemma_oper(m, e, u, b, mem, f, func);
+            lemma_opers(m, e, u, b, mem, f, args@, args@.len());
+            lemma_place(m, e, u, b, mem, f, destination);
             if let (Ok(g), Ok(vs), Ok(to)) = (oper(m, e, b, mem, f, func), opers(m, e, b, mem, f, args@, args@.len()), place(m, e, b, mem, f, destination)) {
                 lemma_target(m, e, u, mem, g, vs);
                 if let Ok(j) = target_of(m, e, mem, g, vs) { lemma_call(m, e, u, c, mem, f, j, Some(to), match target { Some(k) => Some(k as nat), None => None }, k0); }
             }
         },
-        TerminatorKind::Assert { cond, .. } => lemma_oper(m, e, u, b, mem, f, cond, k0),
+        TerminatorKind::Assert { cond, .. } => lemma_oper(m, e, u, b, mem, f, cond),
         _ => {},
     }
 }
@@ -480,7 +452,7 @@ proof fn lemma_step(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, k0: nat)
 
 /// **A step under `e` is the step under `u`**, if that finds an address for every object it makes and makes no system call.
 pub proof fn thm_blank(m: MirCrate, e: EEnv, u: EEnv, n: nat, c: Cfg)
-    requires up(e, u, n), u.strict == e.strict, u.glob == e.glob, u.func == e.func, u.cmp == e.cmp,
+    requires up(e, u, n), u.strict == e.strict, u.num == e.num, u.glob == e.glob, u.func == e.func, u.cmp == e.cmp,
     ensures up_s(step(m, e, c), step(m, u, c)),
 {
     assert(alt(e, u) == u);

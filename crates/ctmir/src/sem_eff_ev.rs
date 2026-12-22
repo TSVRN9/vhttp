@@ -121,7 +121,7 @@ pub open spec fn get(m: MirCrate, e: EEnv, mem: Mem, pl: Pl) -> Result<EV, Er> {
         Some((n, al)) => if e.strict && !gd_ok(m, mem, pl.p) { Err(Er::Ub(Uk::Inactive)) } else { match load(e.strict, mem, pl.p, n, al) {
             Ok(bs) => match tnorm(m, pl.ty, bs) {
                 Ok(x) => match e.num {
-                    Some(f) => if stripped(bs, x) { if f(mem, pl.p).len() < n { Err(Er::Env) } else { shown(m, pl.ty, as_nums(bs, x, f(mem, pl.p))) } } else { Ok(EV { ty: pl.ty, bs: x }) },
+                    Some(f) => if stripped(bs, x) { shown(m, pl.ty, as_nums(bs, x, f(mem, pl.p))) } else { Ok(EV { ty: pl.ty, bs: x }) },
                     None => Ok(EV { ty: pl.ty, bs: x }),
                 },
                 Err(r) => Err(r),
