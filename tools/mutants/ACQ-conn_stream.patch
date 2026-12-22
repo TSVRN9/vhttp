@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
-index 6917fce7..cd56251f 100644
+index 7e3069c5..03cbe397 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -87,6 +87,7 @@ pub(super) open(super) spec fn allowed_conn_stream_err(s: Streams, f: SpecFrame,
+@@ -92,6 +92,7 @@ pub(super) open(super) spec fn allowed_conn_stream_err(s: Streams, f: SpecFrame,
          f,
          c,
      )

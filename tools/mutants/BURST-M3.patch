@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index 5d480cb5..c232c106 100644
+index 6461f5ce..d140d23a 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -1836,7 +1836,6 @@ impl Connection {
+@@ -1842,7 +1842,6 @@ impl Connection {
      {
          proof { crate::api::cost::lemma_rec_cost_values(); }
          let ghost cb = *self;
