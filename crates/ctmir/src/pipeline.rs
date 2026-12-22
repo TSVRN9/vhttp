@@ -435,10 +435,12 @@ proof fn lemma_ct_fuels(m: MirCrate, cp: CallPolicy, i: nat, lab: Seq<bool>, e1:
     ensures ct_runs(lab, mir_run_fn(m, cp, i, e1, n1), mir_run_fn(m, cp, i, e2, n2)),
 {
     hide(mir_run_fn);
-    hide(ct_out);
+    hide(ct_runs);
     if mir_run_fn(m, cp, i, e1, n1) is Some && mir_run_fn(m, cp, i, e2, n2) is Some {
         crate::fuel::lemma_mir_run_fn_fuel(m, cp, i, e1, n1, n);
         crate::fuel::lemma_mir_run_fn_fuel(m, cp, i, e2, n2, n);
+    } else {
+        lemma_ct_none(lab, mir_run_fn(m, cp, i, e1, n1), mir_run_fn(m, cp, i, e2, n2));
     }
 }
 
