@@ -22,6 +22,8 @@ use quic::api_spec::h3s_ensures::{h3s_h3_idle, lemma_h3s_fed_grew};
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::*;
+#[cfg(verus_keep_ghost)]  // the lemmas are erased in a plain build
+use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_phase_spec, lemma_unfold_v_tokens_in_sync, lemma_unfold_v_updates_spec};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{conn_ended_less, conn_left, conn_left_ok, conn_tx_ended};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -150,12 +152,29 @@ pub proof fn lemma_left_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     reveal(h3s_step_transmit);
 }
 
-/// Every call on an ended connection but the timers' leaves it ended, with no more left to free. (An ended connection
-/// has no timer: `shell::timers`.)
+/// `on_timeout`: the connection's step, then h3's pump.
+proof fn lemma_left_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+    ensures
+        qs_left_kept(old, new),
+{
+    reveal(qs_left_kept);
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    let m = choose|m: SpecH3Server| #[trigger] quic::api_spec::conn_step::conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    lemma_left_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+}
+
+/// Every call on an ended connection leaves it ended, with no more left to free.
 pub proof fn lemma_left(old: SpecQuicServer, new: SpecQuicServer)
     ensures
         forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
             receive_step(old, d, path, now, r, new, ev) ==> qs_left_kept(old, new),
+        forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+            timeout_step(old, now, rand, new, ev) ==> qs_left_kept(old, new),
         forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
             pump_step(old, now, r, new, ev, p) ==> qs_left_kept(old, new),
         forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
@@ -175,6 +194,10 @@ pub proof fn lemma_left(old: SpecQuicServer, new: SpecQuicServer)
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
         receive_step(old, d, path, now, r, new, ev) implies qs_left_kept(old, new) by {
         lemma_left_receive(old, d, path, now, r, new, ev);
+    }
+    assert forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+        timeout_step(old, now, rand, new, ev) implies qs_left_kept(old, new) by {
+        lemma_left_timeout(old, now, rand, new, ev);
     }
     assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
         pump_step(old, now, r, new, ev, p) implies qs_left_kept(old, new) by {
@@ -206,6 +229,48 @@ pub proof fn lemma_left(old: SpecQuicServer, new: SpecQuicServer)
     assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies qs_left_kept(old, new) by {
         crate::cids::lemma_issues_end(old, new, t);
     }
+}
+
+/// The shell's calls after a unit's main one: a poll sweeps the CID updates, a response adds none, and `retire` retires an
+/// ended connection, adding none to one already retired.
+pub proof fn lemma_left_swept(a: SpecQuicServer, b: SpecQuicServer)
+    ensures
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out) ==> qs_swept(b),
+        forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+            respond_step(a, id, resp, fin, b, e, x) && qs_swept(a) && a.v_conn_spec().v_phase_spec() is Closed ==> qs_swept(b),
+        qs_retire_step(a, b) && a.v_conn_spec().v_phase_spec() is Closed ==> b.v_conn_spec().v_closed_retired(),
+        qs_retire_step(a, b) && a.v_conn_spec().v_phase_spec() is Closed && a.v_conn_spec().v_closed_retired() && qs_swept(a)
+            ==> qs_swept(b),
+{
+    let (c, d) = (a.v_conn_spec(), b.v_conn_spec());
+    lemma_unfold_v_tokens_in_sync(c);
+    lemma_unfold_v_tokens_in_sync(d);
+    lemma_unfold_v_updates_spec(c);
+    lemma_unfold_v_updates_spec(d);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_phase_spec(d);
+    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(a, id, resp, fin, b, e, x) && qs_swept(a) && a.v_conn_spec().v_phase_spec() is Closed implies qs_swept(b) by {
+        crate::cids::lemma_issues_respond(a, id, resp, fin, b, e, x);
+        reveal(respond_step);
+        reveal(h3s_step_send_response);
+    }
+}
+
+/// A connection whose reset tokens and updates are as they were stays swept.
+pub proof fn lemma_swept_same(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        b.h3s.conn.cids.tokens_registered == a.h3s.conn.cids.tokens_registered,
+        b.h3s.conn.cids.peer_cids == a.h3s.conn.cids.peer_cids,
+        b.h3s.conn.v_phase_spec() == a.h3s.conn.v_phase_spec(),
+        b.h3s.conn.v_updates_spec() == a.h3s.conn.v_updates_spec(),
+    ensures
+        qs_swept(a) ==> qs_swept(b),
+{
+    lemma_unfold_v_tokens_in_sync(a.h3s.conn);
+    lemma_unfold_v_tokens_in_sync(b.h3s.conn);
+    lemma_unfold_v_phase_spec(a.h3s.conn);
+    lemma_unfold_v_phase_spec(b.h3s.conn);
 }
 
 /// `qs_left_kept` over the measure: it does not rise.

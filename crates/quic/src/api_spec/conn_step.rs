@@ -390,6 +390,8 @@ pub open spec fn conn_step_discard_closed(old: SpecConn, new: SpecConn) -> bool 
     // received history kept (`retire_one_rtt`).
     &&& old.v_phase_spec() is Closed ==> new.v_streams_view() is None && new.v_events_spec().len() == 0
         && new.v_recv(PacketKind::OneRtt).range_count() == 0
+    // One already retired has no CID left to take out of use.
+    &&& old.v_phase_spec() is Closed && old.v_closed_retired() ==> new.v_updates_spec() == old.v_updates_spec()
     // The frame (design §9.10): every field the op never writes.
     &&& frame_discard_closed(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
@@ -704,6 +706,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& conn_peer_step(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_ended_less(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).

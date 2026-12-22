@@ -560,6 +560,14 @@ pub open spec fn qs_ensures_retire_closed(old: SpecQuicServer, new: SpecQuicServ
     &&& new.v_conn_spec().v_phase_spec() is Closed ==> new.v_conn_spec().v_closed_retired()
     // N9 (SCT-R10): no CID issued, none polled.
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
+    // One already retired takes no CID out of use.
+    &&& old.v_conn_spec().v_phase_spec() is Closed && old.v_conn_spec().v_closed_retired() && qs_swept(old) ==> qs_swept(new)
+}
+
+/// The CID updates are polled and the reset tokens in step (`lemma_drained_droppable`).
+pub open spec fn qs_swept(q: SpecQuicServer) -> bool {
+    &&& q.v_conn_spec().v_updates_spec().len() == 0
+    &&& q.v_conn_spec().v_tokens_in_sync()
 }
 
 /// `QuicServer::on_timeout`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

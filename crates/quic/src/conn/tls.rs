@@ -761,6 +761,7 @@ impl Connection {
             // received history kept (`retire_one_rtt`).
             old(self).phase_spec() is Closed ==> final(self).streams_view() is None && final(self).events_spec().len() == 0
                 && final(self).recv(PacketKind::OneRtt).range_count() == 0,
+            old(self).phase_spec() is Closed && old(self).closed_retired() ==> final(self).cid_updates == old(self).cid_updates,
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::pns_kept(*final(self), *old(self)),

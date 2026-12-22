@@ -831,6 +831,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             proof {
                 lemma_crypto_kept_trans(self.s.view().conn, c1, v0.h3s.conn);
                 quic::conn::lemma_cids_by_trans(v0.h3s.conn, c1, self.s.view().conn, Seq::empty());
+                if v0.h3s.conn.v_closed_retired() {
+                    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(v0.h3s.conn);
+                    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(c1);
+                    crate::ended::lemma_swept_same(v0, SpecQuicServer { h3s: self.s.view(), ..v0 });
+                }
             }
         } else {
             proof {
@@ -847,8 +852,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(c2.v_phase_spec() == v0.h3s.conn.v_phase_spec());
             assert(self.s.view().h3 == v0.h3s.h3);
         }
+        let ghost h2 = self.s.view();
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
+            assert(self.view().h3s == h2);
             assert(qs_ensures_retire_closed(v0, self.view()));
             assert(self.view().h3s.conn.paths == v0.h3s.conn.paths);
         }
