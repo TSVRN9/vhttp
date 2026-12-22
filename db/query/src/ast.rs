@@ -1,0 +1,397 @@
+//! Tokens and syntax trees. A tree keeps everything the text says except spacing, case and optional spellings the lexer
+//! folds, parentheses included, so that `grammar::y_*` can give back its exact tokens. `Tok` and `Expr` are generic in the
+//! byte-string type (`Vec<u8>` in code, `Seq<u8>` in specifications); the other trees have a code type and a view type.
+use vstd::prelude::*;
+
+verus! {
+
+/// Keywords and punctuation.
+#[derive(PartialEq, Eq, Structural, Clone, Copy)]
+pub enum K {
+    And, As, Asc, Begin, Boolean, By, Commit, Count, Create, Delete, Desc, Drop, False, From, Group, Having, Insert, Integer,
+    Into, Is, Join, Key, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Primary, Rollback, Select, Set, Sum, Table, Text,
+    True, Update, Values, Where,
+    LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
+}
+
+pub enum Tok<T> {
+    K(K),
+    Id(T),
+    Str(T),
+    Num(u64),
+    Param(u64),
+}
+
+pub type Token = Tok<Vec<u8>>;
+
+pub type STok = Tok<Seq<u8>>;
+
+pub type Name = Seq<u8>;
+
+impl View for Tok<Vec<u8>> {
+    type V = Tok<Seq<u8>>;
+
+    open spec fn view(&self) -> Tok<Seq<u8>> {
+        match *self {
+            Tok::K(k) => Tok::K(k),
+            Tok::Id(t) => Tok::Id(t@),
+            Tok::Str(t) => Tok::Str(t@),
+            Tok::Num(n) => Tok::Num(n),
+            Tok::Param(n) => Tok::Param(n),
+        }
+    }
+}
+
+pub open spec fn toks(s: Seq<Token>) -> Seq<STok> {
+    s.map_values(|t: Token| t@)
+}
+
+#[derive(PartialEq, Eq, Structural, Clone, Copy)]
+pub enum BinOp {
+    Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Rem,
+}
+
+#[derive(PartialEq, Eq, Structural, Clone, Copy)]
+pub enum AggFn {
+    Count, Sum, Min, Max,
+}
+
+pub enum Expr<T> {
+    Num(u64),
+    Str(T),
+    Null,
+    Bool(bool),
+    /// `$n`, counted from 1.
+    Param(u64),
+    /// `[table.]column`
+    Col(Option<T>, T),
+    Paren(Box<Expr<T>>),
+    Not(Box<Expr<T>>),
+    Neg(Box<Expr<T>>),
+    /// `e IS NULL`, or `e IS NOT NULL` when the flag is set.
+    IsNull(Box<Expr<T>>, bool),
+    Bin(BinOp, Box<Expr<T>>, Box<Expr<T>>),
+    /// `COUNT(*)`
+    CountStar,
+    Agg(AggFn, Box<Expr<T>>),
+}
+
+pub type PExpr = Expr<Vec<u8>>;
+
+pub type SExpr = Expr<Seq<u8>>;
+
+pub open spec fn oname(o: Option<Vec<u8>>) -> Option<Name> {
+    match o {
+        Some(t) => Some(t@),
+        None => None,
+    }
+}
+
+pub open spec fn ev(e: PExpr) -> SExpr
+    decreases e,
+{
+    match e {
+        Expr::Num(n) => Expr::Num(n),
+        Expr::Str(t) => Expr::Str(t@),
+        Expr::Null => Expr::Null,
+        Expr::Bool(b) => Expr::Bool(b),
+        Expr::Param(n) => Expr::Param(n),
+        Expr::Col(q, c) => Expr::Col(oname(q), c@),
+        Expr::Paren(x) => Expr::Paren(Box::new(ev(*x))),
+        Expr::Not(x) => Expr::Not(Box::new(ev(*x))),
+        Expr::Neg(x) => Expr::Neg(Box::new(ev(*x))),
+        Expr::IsNull(x, n) => Expr::IsNull(Box::new(ev(*x)), n),
+        Expr::Bin(o, l, r) => Expr::Bin(o, Box::new(ev(*l)), Box::new(ev(*r))),
+        Expr::CountStar => Expr::CountStar,
+        Expr::Agg(f, x) => Expr::Agg(f, Box::new(ev(*x))),
+    }
+}
+
+/// Column types; also what the lexer makes of INT, INTEGER, BIGINT / TEXT / BOOLEAN, BOOL.
+#[derive(PartialEq, Eq, Structural, Clone, Copy)]
+pub enum Ty {
+    Bool, Int, Text,
+}
+
+#[derive(PartialEq, Eq, Structural, Clone, Copy)]
+pub enum ColCon {
+    NotNull, PrimaryKey,
+}
+
+/// `name type [NOT NULL | PRIMARY KEY]*`
+pub struct ColDef {
+    pub name: Vec<u8>,
+    pub ty: Ty,
+    pub cons: Vec<ColCon>,
+}
+
+pub struct SColDef {
+    pub name: Name,
+    pub ty: Ty,
+    pub cons: Seq<ColCon>,
+}
+
+/// `[table.]column`, in GROUP BY.
+pub struct ColRef {
+    pub table: Option<Vec<u8>>,
+    pub name: Vec<u8>,
+}
+
+pub struct SColRef {
+    pub table: Option<Name>,
+    pub name: Name,
+}
+
+/// `expr [AS alias]`
+pub struct Item {
+    pub e: PExpr,
+    pub alias: Option<Vec<u8>>,
+}
+
+pub struct SItem {
+    pub e: SExpr,
+    pub alias: Option<Name>,
+}
+
+/// `table [[AS] alias]`
+pub struct TableRef {
+    pub table: Vec<u8>,
+    pub alias: Option<Vec<u8>>,
+    pub with_as: bool,
+}
+
+pub struct STableRef {
+    pub table: Name,
+    pub alias: Option<Name>,
+    pub with_as: bool,
+}
+
+/// `, table` or `JOIN table ON expr`
+pub struct JoinItem {
+    pub t: TableRef,
+    pub on: Option<PExpr>,
+}
+
+pub struct SJoinItem {
+    pub t: STableRef,
+    pub on: Option<SExpr>,
+}
+
+/// `expr [ASC | DESC]`: `dir` is `Some(true)` for DESC, `None` when neither is written (ascending).
+pub struct OrderItem {
+    pub e: PExpr,
+    pub dir: Option<bool>,
+}
+
+pub struct SOrderItem {
+    pub e: SExpr,
+    pub dir: Option<bool>,
+}
+
+/// `column = expr`
+pub struct SetItem {
+    pub name: Vec<u8>,
+    pub e: PExpr,
+}
+
+pub struct SSetItem {
+    pub name: Name,
+    pub e: SExpr,
+}
+
+/// `LIMIT n [OFFSET m]`, each a number or a parameter.
+pub struct LimitC {
+    pub n: PExpr,
+    pub off: Option<PExpr>,
+}
+
+pub struct SLimitC {
+    pub n: SExpr,
+    pub off: Option<SExpr>,
+}
+
+/// An empty `items` is `*`; an empty `from` is no FROM clause; `joins` follow the first table.
+pub struct Select {
+    pub items: Vec<Item>,
+    pub from: Option<TableRef>,
+    pub joins: Vec<JoinItem>,
+    pub wher: Option<PExpr>,
+    pub group: Vec<ColRef>,
+    pub having: Option<PExpr>,
+    pub order: Vec<OrderItem>,
+    pub limit: Option<LimitC>,
+}
+
+pub struct SSelect {
+    pub items: Seq<SItem>,
+    pub from: Option<STableRef>,
+    pub joins: Seq<SJoinItem>,
+    pub wher: Option<SExpr>,
+    pub group: Seq<SColRef>,
+    pub having: Option<SExpr>,
+    pub order: Seq<SOrderItem>,
+    pub limit: Option<SLimitC>,
+}
+
+#[allow(inconsistent_fields)]
+/// In `Create`, an empty `pk` is no table-level PRIMARY KEY clause; in `Insert`, an empty `cols` is no column list.
+pub enum Stmt {
+    Create { name: Vec<u8>, cols: Vec<ColDef>, pk: Vec<Vec<u8>> },
+    Drop { name: Vec<u8> },
+    Insert { table: Vec<u8>, cols: Vec<Vec<u8>>, rows: Vec<Vec<PExpr>> },
+    Select(Select),
+    Update { table: Vec<u8>, sets: Vec<SetItem>, wher: Option<PExpr> },
+    Delete { table: Vec<u8>, wher: Option<PExpr> },
+    Begin,
+    Commit,
+    Rollback,
+}
+
+#[allow(inconsistent_fields)]
+pub enum SStmt {
+    Create { name: Name, cols: Seq<SColDef>, pk: Seq<Name> },
+    Drop { name: Name },
+    Insert { table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>> },
+    Select(SSelect),
+    Update { table: Name, sets: Seq<SSetItem>, wher: Option<SExpr> },
+    Delete { table: Name, wher: Option<SExpr> },
+    Begin,
+    Commit,
+    Rollback,
+}
+
+// ---- views ----
+
+pub open spec fn oev(o: Option<PExpr>) -> Option<SExpr> {
+    match o {
+        Some(e) => Some(ev(e)),
+        None => None,
+    }
+}
+
+pub open spec fn names(s: Seq<Vec<u8>>) -> Seq<Name> {
+    s.map_values(|n: Vec<u8>| n@)
+}
+
+pub open spec fn exprs(s: Seq<PExpr>) -> Seq<SExpr> {
+    s.map_values(|e: PExpr| ev(e))
+}
+
+impl View for ColDef {
+    type V = SColDef;
+
+    open spec fn view(&self) -> SColDef {
+        SColDef { name: self.name@, ty: self.ty, cons: self.cons@ }
+    }
+}
+
+impl View for ColRef {
+    type V = SColRef;
+
+    open spec fn view(&self) -> SColRef {
+        SColRef { table: oname(self.table), name: self.name@ }
+    }
+}
+
+impl View for Item {
+    type V = SItem;
+
+    open spec fn view(&self) -> SItem {
+        SItem { e: ev(self.e), alias: oname(self.alias) }
+    }
+}
+
+impl View for TableRef {
+    type V = STableRef;
+
+    open spec fn view(&self) -> STableRef {
+        STableRef { table: self.table@, alias: oname(self.alias), with_as: self.with_as }
+    }
+}
+
+impl View for JoinItem {
+    type V = SJoinItem;
+
+    open spec fn view(&self) -> SJoinItem {
+        SJoinItem { t: self.t@, on: oev(self.on) }
+    }
+}
+
+impl View for OrderItem {
+    type V = SOrderItem;
+
+    open spec fn view(&self) -> SOrderItem {
+        SOrderItem { e: ev(self.e), dir: self.dir }
+    }
+}
+
+impl View for SetItem {
+    type V = SSetItem;
+
+    open spec fn view(&self) -> SSetItem {
+        SSetItem { name: self.name@, e: ev(self.e) }
+    }
+}
+
+impl View for LimitC {
+    type V = SLimitC;
+
+    open spec fn view(&self) -> SLimitC {
+        SLimitC { n: ev(self.n), off: oev(self.off) }
+    }
+}
+
+impl View for Select {
+    type V = SSelect;
+
+    open spec fn view(&self) -> SSelect {
+        SSelect {
+            items: self.items@.map_values(|x: Item| x@),
+            from: match self.from {
+                Some(t) => Some(t@),
+                None => None,
+            },
+            joins: self.joins@.map_values(|x: JoinItem| x@),
+            wher: oev(self.wher),
+            group: self.group@.map_values(|x: ColRef| x@),
+            having: oev(self.having),
+            order: self.order@.map_values(|x: OrderItem| x@),
+            limit: match self.limit {
+                Some(t) => Some(t@),
+                None => None,
+            },
+        }
+    }
+}
+
+impl View for Stmt {
+    type V = SStmt;
+
+    open spec fn view(&self) -> SStmt {
+        match *self {
+            Stmt::Create { name, cols, pk } => SStmt::Create {
+                name: name@,
+                cols: cols@.map_values(|x: ColDef| x@),
+                pk: names(pk@),
+            },
+            Stmt::Drop { name } => SStmt::Drop { name: name@ },
+            Stmt::Insert { table, cols, rows } => SStmt::Insert {
+                table: table@,
+                cols: names(cols@),
+                rows: rows@.map_values(|r: Vec<PExpr>| exprs(r@)),
+            },
+            Stmt::Select(s) => SStmt::Select(s@),
+            Stmt::Update { table, sets, wher } => SStmt::Update {
+                table: table@,
+                sets: sets@.map_values(|x: SetItem| x@),
+                wher: oev(wher),
+            },
+            Stmt::Delete { table, wher } => SStmt::Delete { table: table@, wher: oev(wher) },
+            Stmt::Begin => SStmt::Begin,
+            Stmt::Commit => SStmt::Commit,
+            Stmt::Rollback => SStmt::Rollback,
+        }
+    }
+}
+
+} // verus!

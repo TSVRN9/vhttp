@@ -1,50 +1,50 @@
 # What the database trusts
 
-If rustc, Verus, Z3 and vstd's specifications of std are correct, and the premises below hold, every completed call does
-what its `ensures` says, and a crash at any moment loses no acknowledged commit and exposes no partial one.
+Besides Verus, rustc and the hardware running the code. The formal statement is the contract of `Disk` in
+`db/disk/src/disk.rs`; this is the same in words. Everything else is proved from it.
 
-## P-DISK: the block file
+## The disk
 
-Stated once, as the contract of `dbspec::disk::Disk` (`db/spec/src/disk.rs`). In words, for a file of 4096-byte blocks
-which only this process writes:
+1. **A flush that succeeds makes durable every byte written before it.** So the drive honours cache flushes, and the
+   filesystem's `fdatasync` reaches the drive.
+2. **A crash decides every byte written since the last flush on its own**: it holds the value from before, or any value
+   written to it since. Writes may reach the medium in any order and be torn at any byte.
+3. **A crash leaves every other byte alone.** SQLite calls 2 and 3 together "powersafe overwrite". Sector-atomic writes, which
+   GoTxn and most databases assume, imply both. A drive that can lose a whole sector while rewriting it breaks 2.
+4. **A read returns the block's bytes, or an error, except for damage to at most 4 consecutive bytes per 4096-byte block.**
+   Nothing is assumed about how often that happens. CRC-32C provably notices all such damage (`crc::lemma_burst`), so nothing is
+   assumed about checksums: it is not claimed that a torn or otherwise damaged block always fails its checksum.
+5. **Only the database writes the device**, and it has a fixed size.
 
-1. **Read back.** A successful `read` returns the block last written, whether or not it was synced.
-2. **Sync.** After a successful `sync`, every block written before it survives a crash.
-3. **Damage is confined to blocks in flight.** After a crash, a block not written since the last successful `sync`
-   holds what was last written to it, and the file has the same length.
+Not assumed: that sectors or blocks are written atomically, that writes are ordered, that a failed flush can be retried (the
+device is then dead), or that what is read after a crash is durable (recovery flushes before it reads).
 
-What is deliberately NOT assumed: that a block (or a 512-byte sector, or a byte) is written atomically, that writes
-reach the disk in order, that a torn block is a mix of old and new bytes (it may hold anything), that a checksum
-detects damage, or anything about a file after a call returned an error (a failed `fsync` may drop data and a later one
-report success, so the first error ends the use of the file until it is opened again).
+## The adapter (`db/disk-file`, plain Rust)
 
-4. **Restart.** Opening the file finds the current content if only the process died (the blocks it had not synced are
-   then still in flight, so a later power failure may damage them) and a crash image if the machine did.
+That it does what the contract says with `pread`, `pwrite` and `fdatasync` on a fully allocated file. After an I/O error
+Linux may keep pages in its cache that never reached the drive, and later call them clean; the file must then not be opened again
+before those pages are dropped (a reboot, or `POSIX_FADV_DONTNEED`), or assumption 1 fails for them.
 
-What the premise excludes, so the theorem does not cover it: bit rot of synced data, a device that ignores the flush
-command, a device whose unit of damage is larger than an aligned 4096-byte block, another process writing the file, and
-opening the file again after a failed `write` or `fsync` without a reboot (Linux may then serve, as clean, data it never
-wrote).
+## The argument about time
 
-## P-ADAPTER: the forwarding
+`DiskState::trace` records each state the device enters, and each operation's ensures speaks of all of them (`steps`). That
+ensures holds when the operation returns, and is used for a run cut short by a crash. This is sound because every run cut short
+is the beginning of one that returns: Verus proves that the code neither loops forever nor panics, and a device call that never
+returns leaves the device in a state the contract also allows for one that failed.
 
-`db/os` (`dbos`), plain Rust and not verified: each `Disk` method makes the one system call its name says (`pread`,
-`pwrite`, `fsync`) on a file of fixed length opened exclusively (an advisory lock), and returns `Err` when it fails.
+## The process
 
-## P-OS: the process
+Isolated memory, faithful loading, enough stack, and an allocator that returns disjoint memory or aborts. An abort is a crash,
+which the theorem covers.
 
-Memory isolation, faithful loading, sufficient stack, and an allocator that returns disjoint memory or aborts (items 1
-to 3 of the server's P-OS). An abort is a crash, which the theorem covers.
+## The specifications as the claim
 
-## P-SPEC: the specifications as the claim
+What a reader must check to know what was proved: `db_disk::disk` (the premise), `dbspec::bytes` (key order, scans, batches),
+`dbspec::seams::{History, durable, atomic}`, `dbpager::duo` (which pairs of device states a run passes through),
+`dbspec::serial` and `db_txn::history` (serializability), and the SQL semantics in `db-query`. The traits between layers are not
+trusted: each is implemented by verified code.
 
-What a reader must check to know what was proved: `dbspec::disk` (the premise), `dbspec::bytes` (key order, scans,
-batches), `dbspec::seams::{history, recoveries, durable, atomic}` (crash safety), the end-to-end theorem in `kvdb`, and
-the SQL semantics in `dbquery`. The seam traits themselves are not trusted: each is implemented by verified code.
+## Files this database did not write
 
-## How the crash statement is read
-
-The disk's ghost `trace` holds every state the file has been in. A mutating call's `ensures` speaks of every state it
-added, so it covers a crash in the middle of the call by this argument: every verified function terminates (no
-`exec_allows_no_decreases_clause` in `db/`), so any interrupted run is a prefix of a completed one with the same
-trace up to that point. That step is the only reasoning outside Verus.
+`open` requires that every crash image of the devices it is given recovers, which holds of any file this database wrote
+and nothing else wrote since. On another file it may return `Err`, panic or answer wrongly, but cannot touch memory unsafely.

@@ -128,6 +128,37 @@ pub open spec fn is_scan(s: Seq<(Bytes, Bytes)>, m: KvMap, lo: Bytes, hi: Option
     &&& forall|k: Bytes| #[trigger] m.contains_key(k) && in_range(k, lo, hi) ==> exists|i: int| 0 <= i < s.len() && (#[trigger] s[i]).0 == k
 }
 
+/// `r` is the first entry of `m` at or after `from`; `None` when there is none.
+pub open spec fn is_seek(r: Option<(Bytes, Bytes)>, m: KvMap, from: Bytes) -> bool {
+    match r {
+        Some((k, v)) => {
+            &&& m.contains_pair(k, v)
+            &&& lex_le(from, k)
+            &&& forall|j: Bytes| #[trigger] m.contains_key(j) && lex_le(from, j) ==> lex_le(k, j)
+        },
+        None => forall|j: Bytes| #[trigger] m.contains_key(j) ==> !lex_le(from, j),
+    }
+}
+
+/// The first entry of a scan to the end is what `seek` finds.
+pub proof fn lemma_scan_seek(s: Seq<(Bytes, Bytes)>, m: KvMap, from: Bytes)
+    requires
+        is_scan(s, m, from, None),
+    ensures
+        is_seek(if s.len() > 0 { Some(s[0]) } else { None }, m, from),
+{
+    assert forall|j: Bytes| #[trigger] m.contains_key(j) && lex_le(from, j) implies s.len() > 0 && lex_le(s[0].0, j) by {
+        assert(in_range(j, from, None));
+        let i = choose|i: int| 0 <= i < s.len() && (#[trigger] s[i]).0 == j;
+        if i > 0 {
+            assert(lex_lt(s[0].0, s[i].0));
+        }
+    }
+    if s.len() > 0 {
+        assert(in_range(s[0].0, from, None));
+    }
+}
+
 /// One write: `Some(v)` puts, `None` deletes.
 pub type Write = (Bytes, Option<Bytes>);
 

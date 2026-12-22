@@ -1,0 +1,50 @@
+# Transactions (db/txn): interface
+
+Signatures and contracts: `db/txn/src/{history,store,db,mvcc}.rs`; they win over this file.
+
+## The claim: `history`
+
+A history is the list of what clients asked and were answered: `Begin`, `Call` (a `dbspec::serial::TxEv`, with its answer),
+`Commit`, `Abort`, `InDoubt` (a commit the store failed), `Sync`.
+
+- `strictly_serializable(h, s0, s1)`: some order of exactly the committed transactions, run one by one from `s0`, gives every
+  answer in `h` and ends in `s1`; a transaction that had committed before another began comes first; and every other
+  transaction, open or aborted, also saw one state of that order (opacity).
+- `crash_consistent(h, s0, s1)`: `s1` is what some of the transactions, whole, in such an order, lead to; every synced one is
+  among them, and with each one all that had committed before it began; an uncommitted one only if in doubt.
+
+## Below: `store::VersionedStore`, and `mvcc::Mvcc<K: dbspec::seams::Kv>` which implements it
+
+`Mvcc::open(kv)` needs nothing but the lead's `Kv` seam: `kv` holds the newest version and commits batches atomically, and
+`Mvcc` keeps in memory what open snapshots need of older versions. So the composition is
+`TxnDb::open(Mvcc::open(btree_kv))`. The trait keeps `append` and `sync` apart, so a store with group commit fits.
+
+## Above: `db::TxnDb<S: VersionedStore>`
+
+All calls need `inv()`, all but `abort` need `!dead()`, and those on `t` need `active(t)` (check with `is_active`).
+
+| call | answer | history |
+|---|---|---|
+| `open(store)` | a database whose `init()` is what the store holds | empty |
+| `begin()` | a new id; `snapshot(t)` is the committed state | `Begin` |
+| `get(t, k)` | `lookup(seen(t), k)` | `Call Get` |
+| `scan(t, lo, hi)` | `is_scan(.., seen(t), lo, hi)` | `Call Scan` |
+| `seek(t, from)` | `is_seek(.., seen(t), from)`: the first entry at or after `from` | `Call Scan`, up to that entry |
+| `write(t, k, v)` | nothing; `seen(t)` changes | `Call Write` |
+| `commit(t)` | `Ok`: committed and durable. `Conflict`: only if a transaction that committed since `t` began wrote a key `t` observed (`history::overtaken`) | `Commit, Sync` or `Abort` |
+| `commit_lazy(t)`, `sync()` | the two halves: many commits, one flush | |
+| `abort(t)` | nothing; also after a failure | `Abort` |
+
+`Err(Io)` from `commit`, `commit_lazy` or `sync` leaves the database `dead()`: abort what is open, drop it, open again.
+Any other error from a commit left no trace of `t`, which has ended. A failed read ends nothing.
+
+`TxnDb::theorem(&self)`: `strictly_serializable(history(), init(), state())`, and every state a crash now recovers is
+`crash_consistent` with the history. `crash_safe` in the ensures of a mutating call covers a crash inside it.
+
+## Notes for the other layers
+
+- Lead, T2: a transaction that wrote nothing never conflicts. It is serial at its snapshot, not at its commit, so T2's
+  "`legal(old.kv, evs)` at commit" holds for transactions that wrote; for the others it is `legal(snapshot(t), evs)`.
+  `history::strictly_serializable` is the statement that covers both.
+- The crate was moved from `crates/db-txn` to `db/txn` by the lead (the server's gate fails on an unlisted directory in `crates/`).
+- Why it is built this way, what is proved and what is not: `design.md`.

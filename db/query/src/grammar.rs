@@ -1,0 +1,353 @@
+//! The grammar: `y_*` gives the tokens of a tree and `wf_*` says which trees are in the language, so a token sequence `s`
+//! means the statement `t` when `wf_stmt(t) && s == y_stmt(t)`. `parse` is proved to find the only such tree, or that there
+//! is none. Lexical rules are in `lex`.
+use crate::ast::*;
+use vstd::prelude::*;
+
+verus! {
+
+/// The largest height of an expression tree (SQLite's SQLITE_MAX_EXPR_DEPTH): bounds the recursion of the parser, the
+/// binder and the evaluator.
+pub const MAX_DEPTH: u32 = 200;
+
+pub open spec fn k(x: K) -> Seq<STok> {
+    seq![Tok::K(x)]
+}
+
+pub open spec fn op_tok(o: BinOp) -> K {
+    match o {
+        BinOp::Or => K::Or,
+        BinOp::And => K::And,
+        BinOp::Eq => K::Eq,
+        BinOp::Ne => K::Ne,
+        BinOp::Lt => K::Lt,
+        BinOp::Le => K::Le,
+        BinOp::Gt => K::Gt,
+        BinOp::Ge => K::Ge,
+        BinOp::Add => K::Plus,
+        BinOp::Sub => K::Minus,
+        BinOp::Mul => K::Star,
+        BinOp::Div => K::Slash,
+        BinOp::Rem => K::Percent,
+    }
+}
+
+/// Precedence, loosest first: OR, AND, NOT, comparison and IS, + -, * / %, unary minus.
+pub open spec fn prec(o: BinOp) -> int {
+    match o {
+        BinOp::Or => 1,
+        BinOp::And => 2,
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 4,
+        BinOp::Add | BinOp::Sub => 5,
+        BinOp::Mul | BinOp::Div | BinOp::Rem => 6,
+    }
+}
+
+pub open spec fn level(e: SExpr) -> int {
+    match e {
+        Expr::Bin(o, _, _) => prec(o),
+        Expr::Not(_) => 3,
+        Expr::IsNull(_, _) => 4,
+        Expr::Neg(_) => 7,
+        _ => 8,
+    }
+}
+
+pub open spec fn agg_tok(f: AggFn) -> K {
+    match f {
+        AggFn::Count => K::Count,
+        AggFn::Sum => K::Sum,
+        AggFn::Min => K::Min,
+        AggFn::Max => K::Max,
+    }
+}
+
+pub open spec fn y_col(q: Option<Name>, c: Name) -> Seq<STok> {
+    match q {
+        Some(t) => seq![Tok::Id(t), Tok::K(K::Dot), Tok::Id(c)],
+        None => seq![Tok::Id(c)],
+    }
+}
+
+pub open spec fn y_expr(e: SExpr) -> Seq<STok>
+    decreases e,
+{
+    match e {
+        Expr::Num(n) => seq![Tok::Num(n)],
+        Expr::Str(t) => seq![Tok::Str(t)],
+        Expr::Null => k(K::Null),
+        Expr::Bool(b) => k(if b { K::True } else { K::False }),
+        Expr::Param(n) => seq![Tok::Param(n)],
+        Expr::Col(q, c) => y_col(q, c),
+        Expr::Paren(x) => k(K::LParen) + y_expr(*x) + k(K::RParen),
+        Expr::Not(x) => k(K::Not) + y_expr(*x),
+        Expr::Neg(x) => k(K::Minus) + y_expr(*x),
+        Expr::IsNull(x, n) => y_expr(*x) + if n { seq![Tok::K(K::Is), Tok::K(K::Not), Tok::K(K::Null)] } else {
+            seq![Tok::K(K::Is), Tok::K(K::Null)]
+        },
+        Expr::Bin(o, l, r) => y_expr(*l) + k(op_tok(o)) + y_expr(*r),
+        Expr::CountStar => seq![Tok::K(K::Count), Tok::K(K::LParen), Tok::K(K::Star), Tok::K(K::RParen)],
+        Expr::Agg(f, x) => seq![Tok::K(agg_tok(f)), Tok::K(K::LParen)] + y_expr(*x) + k(K::RParen),
+    }
+}
+
+/// Precedence and left associativity: an operand that binds looser than its place allows must be a `Paren`.
+pub open spec fn prec_ok(e: SExpr) -> bool
+    decreases e,
+{
+    match e {
+        Expr::Paren(x) => prec_ok(*x),
+        Expr::Not(x) => prec_ok(*x) && level(*x) >= 3,
+        Expr::Neg(x) => prec_ok(*x) && level(*x) >= 7,
+        Expr::IsNull(x, _) => prec_ok(*x) && level(*x) >= 4,
+        Expr::Bin(o, l, r) => prec_ok(*l) && prec_ok(*r) && level(*l) >= prec(o) && level(*r) > prec(o),
+        Expr::Agg(_, x) => prec_ok(*x),
+        _ => true,
+    }
+}
+
+pub open spec fn height(e: SExpr) -> nat
+    decreases e,
+{
+    match e {
+        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) | Expr::Agg(_, x) => height(*x) + 1,
+        Expr::Bin(_, l, r) => if height(*l) >= height(*r) { height(*l) + 1 } else { height(*r) + 1 },
+        _ => 1,
+    }
+}
+
+pub open spec fn wf_expr(e: SExpr) -> bool {
+    prec_ok(e) && height(e) <= MAX_DEPTH
+}
+
+/// A comma-separated list.
+pub open spec fn y_list<V>(s: Seq<V>, y: spec_fn(V) -> Seq<STok>) -> Seq<STok>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Seq::empty()
+    } else if s.len() == 1 {
+        y(s[0])
+    } else {
+        y(s[0]) + k(K::Comma) + y_list(s.skip(1), y)
+    }
+}
+
+/// Items one after another, without a separator.
+pub open spec fn y_cat<V>(s: Seq<V>, y: spec_fn(V) -> Seq<STok>) -> Seq<STok>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Seq::empty()
+    } else {
+        y(s[0]) + y_cat(s.skip(1), y)
+    }
+}
+
+/// `kw item`, or nothing.
+pub open spec fn y_opt<V>(kw: Seq<STok>, o: Option<V>, y: spec_fn(V) -> Seq<STok>) -> Seq<STok> {
+    match o {
+        Some(v) => kw + y(v),
+        None => Seq::empty(),
+    }
+}
+
+/// `kw list`, or nothing for the empty list.
+pub open spec fn y_optl<V>(kw: Seq<STok>, s: Seq<V>, y: spec_fn(V) -> Seq<STok>) -> Seq<STok> {
+    if s.len() == 0 {
+        Seq::empty()
+    } else {
+        kw + y_list(s, y)
+    }
+}
+
+pub open spec fn y_name(n: Name) -> Seq<STok> {
+    seq![Tok::Id(n)]
+}
+
+/// `(a, b, ..)`
+pub open spec fn y_names(s: Seq<Name>) -> Seq<STok> {
+    k(K::LParen) + y_list(s, |n: Name| y_name(n)) + k(K::RParen)
+}
+
+pub open spec fn y_tuple(s: Seq<SExpr>) -> Seq<STok> {
+    k(K::LParen) + y_list(s, |e: SExpr| y_expr(e)) + k(K::RParen)
+}
+
+pub open spec fn wf_tuple(s: Seq<SExpr>) -> bool {
+    s.len() > 0 && forall|i: int| 0 <= i < s.len() ==> wf_expr(#[trigger] s[i])
+}
+
+pub open spec fn ty_tok(t: Ty) -> K {
+    match t {
+        Ty::Bool => K::Boolean,
+        Ty::Int => K::Integer,
+        Ty::Text => K::Text,
+    }
+}
+
+pub open spec fn y_con(c: ColCon) -> Seq<STok> {
+    match c {
+        ColCon::NotNull => seq![Tok::K(K::Not), Tok::K(K::Null)],
+        ColCon::PrimaryKey => seq![Tok::K(K::Primary), Tok::K(K::Key)],
+    }
+}
+
+pub open spec fn y_coldef(c: SColDef) -> Seq<STok> {
+    seq![Tok::Id(c.name), Tok::K(ty_tok(c.ty))] + y_cat(c.cons, |x: ColCon| y_con(x))
+}
+
+pub open spec fn y_colref(c: SColRef) -> Seq<STok> {
+    y_col(c.table, c.name)
+}
+
+pub open spec fn y_item(i: SItem) -> Seq<STok> {
+    y_expr(i.e) + y_opt(k(K::As), i.alias, |n: Name| y_name(n))
+}
+
+pub open spec fn wf_item(i: SItem) -> bool {
+    wf_expr(i.e)
+}
+
+pub open spec fn y_tref(t: STableRef) -> Seq<STok> {
+    y_name(t.table) + y_opt(if t.with_as { k(K::As) } else { Seq::empty() }, t.alias, |n: Name| y_name(n))
+}
+
+/// Without an alias there is no AS to record.
+pub open spec fn wf_tref(t: STableRef) -> bool {
+    t.alias is None ==> !t.with_as
+}
+
+pub open spec fn y_join(j: SJoinItem) -> Seq<STok> {
+    match j.on {
+        Some(e) => k(K::Join) + y_tref(j.t) + k(K::On) + y_expr(e),
+        None => k(K::Comma) + y_tref(j.t),
+    }
+}
+
+pub open spec fn wf_opt(o: Option<SExpr>) -> bool {
+    o matches Some(e) ==> wf_expr(e)
+}
+
+pub open spec fn wf_join(j: SJoinItem) -> bool {
+    wf_tref(j.t) && wf_opt(j.on)
+}
+
+pub open spec fn y_order(o: SOrderItem) -> Seq<STok> {
+    y_expr(o.e) + match o.dir {
+        Some(true) => k(K::Desc),
+        Some(false) => k(K::Asc),
+        None => Seq::empty(),
+    }
+}
+
+pub open spec fn wf_order(o: SOrderItem) -> bool {
+    wf_expr(o.e)
+}
+
+pub open spec fn y_set(s: SSetItem) -> Seq<STok> {
+    seq![Tok::Id(s.name), Tok::K(K::Eq)] + y_expr(s.e)
+}
+
+pub open spec fn wf_set(s: SSetItem) -> bool {
+    wf_expr(s.e)
+}
+
+pub open spec fn is_num(e: SExpr) -> bool {
+    e is Num || e is Param
+}
+
+pub open spec fn y_limit(l: SLimitC) -> Seq<STok> {
+    y_expr(l.n) + y_opt(k(K::Offset), l.off, |e: SExpr| y_expr(e))
+}
+
+pub open spec fn wf_limit(l: SLimitC) -> bool {
+    is_num(l.n) && (l.off matches Some(e) ==> is_num(e))
+}
+
+pub open spec fn y_where(w: Option<SExpr>) -> Seq<STok> {
+    y_opt(k(K::Where), w, |e: SExpr| y_expr(e))
+}
+
+pub open spec fn y_items(s: Seq<SItem>) -> Seq<STok> {
+    if s.len() == 0 {
+        k(K::Star)
+    } else {
+        y_list(s, |i: SItem| y_item(i))
+    }
+}
+
+/// `SELECT items [FROM t {, t | JOIN t ON e}] [WHERE e] [GROUP BY cols] [HAVING e] [ORDER BY keys] [LIMIT n [OFFSET m]]`
+pub open spec fn y_select(s: SSelect) -> Seq<STok> {
+    k(K::Select) + (y_items(s.items) + (y_opt(k(K::From), s.from, |t: STableRef| y_tref(t)) + (y_cat(
+        s.joins,
+        |j: SJoinItem| y_join(j),
+    ) + (y_where(s.wher) + (y_optl(seq![Tok::K(K::Group), Tok::K(K::By)], s.group, |c: SColRef| y_colref(c)) + (y_opt(
+        k(K::Having),
+        s.having,
+        |e: SExpr| y_expr(e),
+    ) + (y_optl(seq![Tok::K(K::Order), Tok::K(K::By)], s.order, |o: SOrderItem| y_order(o)) + y_opt(
+        k(K::Limit),
+        s.limit,
+        |l: SLimitC| y_limit(l),
+    ))))))))
+}
+
+pub open spec fn wf_select(s: SSelect) -> bool {
+    &&& forall|i: int| 0 <= i < s.items.len() ==> wf_item(#[trigger] s.items[i])
+    &&& s.from matches Some(t) ==> wf_tref(t)
+    &&& s.from is None ==> s.joins.len() == 0
+    &&& forall|i: int| 0 <= i < s.joins.len() ==> wf_join(#[trigger] s.joins[i])
+    &&& wf_opt(s.wher)
+    &&& wf_opt(s.having)
+    &&& forall|i: int| 0 <= i < s.order.len() ==> wf_order(#[trigger] s.order[i])
+    &&& s.limit matches Some(l) ==> wf_limit(l)
+}
+
+pub open spec fn y_stmt(s: SStmt) -> Seq<STok> {
+    match s {
+        SStmt::Create { name, cols, pk } => seq![Tok::K(K::Create), Tok::K(K::Table), Tok::Id(name), Tok::K(K::LParen)] + (y_list(
+            cols,
+            |c: SColDef| y_coldef(c),
+        ) + ((if pk.len() == 0 {
+            Seq::empty()
+        } else {
+            seq![Tok::K(K::Comma), Tok::K(K::Primary), Tok::K(K::Key)] + y_names(pk)
+        }) + k(K::RParen))),
+        SStmt::Drop { name } => seq![Tok::K(K::Drop), Tok::K(K::Table), Tok::Id(name)],
+        SStmt::Insert { table, cols, rows } => seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)] + ((if cols.len() == 0 {
+            Seq::empty()
+        } else {
+            y_names(cols)
+        }) + (k(K::Values) + y_list(rows, |r: Seq<SExpr>| y_tuple(r)))),
+        SStmt::Select(q) => y_select(q),
+        SStmt::Update { table, sets, wher } => seq![Tok::K(K::Update), Tok::Id(table), Tok::K(K::Set)] + (y_list(
+            sets,
+            |x: SSetItem| y_set(x),
+        ) + y_where(wher)),
+        SStmt::Delete { table, wher } => seq![Tok::K(K::Delete), Tok::K(K::From), Tok::Id(table)] + y_where(wher),
+        SStmt::Begin => k(K::Begin),
+        SStmt::Commit => k(K::Commit),
+        SStmt::Rollback => k(K::Rollback),
+    }
+}
+
+pub open spec fn wf_stmt(s: SStmt) -> bool {
+    match s {
+        SStmt::Create { name, cols, pk } => cols.len() > 0,
+        SStmt::Insert { table, cols, rows } => rows.len() > 0 && forall|i: int|
+            0 <= i < rows.len() ==> wf_tuple(#[trigger] rows[i]),
+        SStmt::Select(q) => wf_select(q),
+        SStmt::Update { table, sets, wher } => sets.len() > 0 && wf_opt(wher) && forall|i: int|
+            0 <= i < sets.len() ==> wf_set(#[trigger] sets[i]),
+        SStmt::Delete { table, wher } => wf_opt(wher),
+        _ => true,
+    }
+}
+
+/// `s` is the text of statement `t`: its tokens, and an optional semicolon.
+pub open spec fn says(s: Seq<STok>, t: SStmt) -> bool {
+    wf_stmt(t) && (s == y_stmt(t) || s == y_stmt(t) + k(K::Semi))
+}
+
+} // verus!
