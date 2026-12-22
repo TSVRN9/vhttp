@@ -192,6 +192,11 @@ pub fn rsa_pss_sign_inner_into(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], bits
         lemma_wf_odd(ks);
         lemma_bitlen_bound(ks.n);
     }
+    // Never taken (`rsa_key_wf`): the bound in the compiled code itself, for CT-ASM. Every length below follows from `bits`.
+    if bits > 4096 {
+        assert(false);
+        return Ghost(0);
+    }
     let em_len: usize = (bits - 1 + 7) / 8;
     let mut em = [0u8; 512];
     let Ghost(w1) = emsa_pss_encode_into(msg, bits - 1, salt, &mut em);

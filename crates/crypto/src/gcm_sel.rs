@@ -384,10 +384,10 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     }
     // SP 800-38D §7.1 steps 4-7 at each candidate split
     let (h, mut ks, Ghost(wk)) = gcm_tag_keys(&rk, Ghost(key@), nonce);
-    let (t0, Ghost(w0)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 1), vstd::slice::slice_subrange(ys, 0, n));
-    let (t1, Ghost(w1)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 2), vstd::slice::slice_subrange(ys, 0, n - 1));
-    let (t2, Ghost(w2)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 3), vstd::slice::slice_subrange(ys, 0, n - 2));
-    let (t3, Ghost(w3)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 4), vstd::slice::slice_subrange(ys, 0, n - 3));
+    let (t0, Ghost(w0)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 1, 0, n, ys);
+    let (t1, Ghost(w1)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 2, 0, n - 1, ys);
+    let (t2, Ghost(w2)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 3, 0, n - 2, ys);
+    let (t3, Ghost(w3)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 4, 0, n - 3, ys);
     // the key schedule holds the key, ks is the tags' mask (tr-43)
     wipe176(&mut rk);
     wipe16(&mut ks);
@@ -398,7 +398,6 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     proof {
         lemma_seal_work(e as int, lo as int, n as int, wr, wx, wg, wk, w0, w1, w2, w3, ws);
         assert(ys@.subrange(0, n - d) =~= ys@.take(pt.len() as int));
-        assert(w@.subrange(0, s as int) =~= w@.take(s as int));
         assert(t@ == gcm_tag(key@, nonce@, w@.take(s as int), c));
     }
     // w[..s], then C, then T
@@ -531,16 +530,15 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     let n = e - lo - 1;
     // SP 800-38D §7.2 steps 2, 3, 5-7 at each candidate split
     let (h, mut ks, Ghost(wh)) = gcm_tag_keys(&rk, Ghost(key@), nonce);
-    let (t0, Ghost(w0)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 1), vstd::slice::slice_subrange(w, lo + 1, e));
-    let (t1, Ghost(w1)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 2), vstd::slice::slice_subrange(w, lo + 2, e));
-    let (t2, Ghost(w2)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 3), vstd::slice::slice_subrange(w, lo + 3, e));
-    let (t3, Ghost(w3)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 4), vstd::slice::slice_subrange(w, lo + 4, e));
+    let (t0, Ghost(w0)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 1, lo + 1, e, w);
+    let (t1, Ghost(w1)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 2, lo + 2, e, w);
+    let (t2, Ghost(w2)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 3, lo + 3, e, w);
+    let (t3, Ghost(w3)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 4, lo + 4, e, w);
     // the tags' mask (tr-43)
     wipe16(&mut ks);
     assert(ks@ == zeroed(16));
     let (t, Ghost(ws)) = sel_block(&m, Ghost(d), &t0, &t1, &t2, &t3);
     proof {
-        assert(w@.subrange(0, s as int) =~= w@.take(s as int));
         assert(ct.subrange(0, ct.len() - 16) =~= w@.subrange(s as int, e as int));
         assert(ct.subrange(ct.len() - 16, ct.len() as int) =~= w@.subrange(e as int, e + 16));
         assert(t@ == gcm_tag(key@, nonce@, w@.take(s as int), ct.subrange(0, ct.len() - 16)));

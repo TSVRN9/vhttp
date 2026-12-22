@@ -11,7 +11,7 @@
 //! payload length, which is the packet length minus the packet number length.
 use crypto::aes::*;
 use vstd::prelude::*;
-use crypto::bytes::copy_at;
+use crypto::bytes::{byte_at, byte_put, copy_at};
 use vstd::slice::slice_subrange;
 
 #[allow(unused_imports)]
@@ -233,7 +233,7 @@ fn sample16(buf: &[u8], s: usize) -> (r: [u8; 16])
         decreases 16 - i,
     {
         assert(s + i < buf.len());
-        r[i] = buf[s + i];
+        r[i] = byte_at(buf, s + i);
         i += 1;
     }
     assert(r@ =~= buf@.subrange(s as int, s + 16));
@@ -290,7 +290,8 @@ fn xor_header(buf: &mut [u8], start: usize, o: usize, m: &[u8; 5], b0: u8, p: u8
 {
     let ghost b = buf@;
     let _len = buf.len();
-    buf[start] = b0;
+    // the packet's octets read and written out of line, each beside its own bounds compare (CT-ASM)
+    byte_put(buf, start, b0);
     let mut i: usize = 0;
     while i < 4
         invariant
@@ -315,12 +316,12 @@ fn xor_header(buf: &mut [u8], start: usize, o: usize, m: &[u8; 5], b0: u8, p: u8
         let sel = (t >> 3) * 255;
         assert(i <= p ==> sel == 0xffu8);
         assert(i > p ==> sel == 0u8);
-        let x = buf[k];
+        let x = byte_at(&*buf, k);
         let y = m[i + 1];
         proof {
             bv_select(x, y);
         }
-        buf[k] = x ^ (y & sel);
+        byte_put(buf, k, x ^ (y & sel));
         i += 1;
     }
     assert(buf@ =~= b.take(start as int) + hp_xor(b.skip(start as int), o as nat, m@, b0, p as nat + 1));
@@ -348,7 +349,7 @@ pub fn apply_hp(buf: &mut [u8], start: usize, pn_offset: usize, hp: &[u8; 16]) -
     let s = start + pn_offset + 4;
     let (m, wm) = hp_mask(hp, &sample16(&*buf, s));
     assert(buf@.subrange(s as int, s + 16) =~= rfc_sample(w, pn_offset as nat));
-    let b = buf[start];
+    let b = byte_at(&*buf, start);
     proof {
         bv_pn_len(b);
     }
@@ -396,7 +397,7 @@ pub fn remove_hp_into(pkt: &[u8], pn_offset: usize, hp: &[u8; 16], u: &mut [u8])
     let _len = pkt.len();
     let s = pn_offset + 4;
     let (m, Ghost(wm)) = hp_mask(hp, &sample16(pkt, s));
-    let b0 = first_byte(pkt[0], m[0]);
+    let b0 = first_byte(byte_at(pkt, 0), m[0]);
     proof {
         bv_pn_len(b0);
     }

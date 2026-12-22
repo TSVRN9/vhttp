@@ -1839,6 +1839,7 @@ fn factor_re<'a>(oct: &'a [u8], es: &[u16], fr: &[(u64, u64)], k: usize, Ghost(f
 /// work depends only on the lengths and the factor count.
 #[ct::secret(oct, es, t)] #[ct::public(fr, f0, f1)]
 #[inline(never)]
+#[verifier::spinoff_prover]
 fn prod_eq(oct: &[u8], es: &[u16], fr: &[(u64, u64)], f0: usize, f1: usize, t: &[u8], Ghost(fc): Ghost<Seq<(u64, u64)>>) -> (r: (
     bool,
     Ghost<nat>,
@@ -1854,6 +1855,8 @@ fn prod_eq(oct: &[u8], es: &[u16], fr: &[(u64, u64)], f0: usize, f1: usize, t: &
         r.0 == (prod_pow(fs_nat(fview(oct@, es@, fr@, fc).subrange(f0 as int, f1 as int))) == os2ip(t@)),
         r.1@ == c_prod_eq(r_lens(fview(oct@, es@, fr@, fc)), t@.len(), f0 as nat, f1 as nat),
 {
+    hide(npow);
+    hide(prod_pow);
     let ghost fv = fview(oct@, es@, fr@, fc);
     let ghost mut work: nat = 0;
     let w = t.len();

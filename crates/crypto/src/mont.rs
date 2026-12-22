@@ -1207,6 +1207,8 @@ proof fn lemma_os2ip_be8(s: Seq<u8>)
 }
 
 // The u64 whose big-endian bytes are b[off..off + 8].
+// Out of line: its bounds compare is then beside its load, not on the counter of the caller's loop (CT-ASM).
+#[inline(never)]
 #[ct::secret(b)] #[ct::public(off)]
 pub(crate) fn load_be64(b: &[u8], off: usize) -> (r: u64)
     requires

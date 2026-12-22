@@ -335,59 +335,71 @@ fn store_be128(x: u128) -> (r: [u8; 16])
     r
 }
 
-// SP 800-38D §6.4 GHASH over data || 0^v, continuing from y = GHASH_H(s[0..off]).
-#[ct::secret(y, h, data)]
+// SP 800-38D §6.4 GHASH over d || 0^v, d = data[from..to], continuing from y = GHASH_H(s[0..off]). The buffer comes whole,
+// with the two ends, all in registers (a constant on the stack is a `push $0`, which CT-ASM does not decode): each octet read is then compared with the buffer's own length, where a slice's pointer and length
+// would leave CT-ASM a relation of three variables to keep.
+#[ct::secret(y, h, data)] #[ct::public(from, to)]
 fn ghash_padded(
-    y: u128,
-    h: u128,
+    y: &u128,
+    h: &u128,
     data: &[u8],
+    from: usize,
+    to: usize,
     Ghost(s): Ghost<Seq<u8>>,
     Ghost(off): Ghost<int>,
 ) -> (r: (u128, Ghost<nat>))
     requires
+        from <= to <= data@.len(),
         0 <= off,
         off % 16 == 0,
-        off + (data@ + zero_pad16(data@)).len() <= s.len(),
-        s.subrange(off, off + (data@ + zero_pad16(data@)).len()) == data@ + zero_pad16(data@),
-        y == ghash(h, s.take(off)),
+        off + (data@.subrange(from as int, to as int) + zero_pad16(data@.subrange(from as int, to as int))).len() <= s.len(),
+        s.subrange(off, off + (data@.subrange(from as int, to as int) + zero_pad16(data@.subrange(from as int, to as int))).len()) == data@.subrange(from as int, to as int) + zero_pad16(data@.subrange(from as int, to as int)),
+        *y == ghash(*h, s.take(off)),
     ensures
-        r.0 == ghash(h, s.take(off + (data@ + zero_pad16(data@)).len())),
+        r.0 == ghash(*h, s.take(off + (data@.subrange(from as int, to as int) + zero_pad16(data@.subrange(from as int, to as int))).len())),
         // a full block's iteration, load and multiply (145), then the padded last block's copy, load and multiply
-        r.1@ <= 10 * data@.len() + 160,
+        r.1@ <= 10 * data@.subrange(from as int, to as int).len() + 160,
 {
     hide(spec_aes128_encrypt);
     hide(gf128_mul);
     let ghost mut work: nat = 0;
-    let ghost p = data@ + zero_pad16(data@);
-    let mut y = y;
+    let ghost d = data@.subrange(from as int, to as int);
+    let len = to - from;
+    let ghost p = d + zero_pad16(d);
+    let h = *h;
+    let mut y = *y;
     let mut i: usize = 0;
     let ghost mut nb: int = 0;
-    while data.len() - i >= 16
+    while len - i >= 16
         invariant
             0 <= off,
             off % 16 == 0,
-            p == data@ + zero_pad16(data@),
+            p == d + zero_pad16(d),
             off + p.len() <= s.len(),
             s.subrange(off, off + p.len()) == p,
-            i <= data.len(),
+            from <= to <= data@.len(),
+            len == to - from,
+            d == data@.subrange(from as int, to as int),
+            i <= len,
             i == 16 * nb,
             y == ghash(h, s.take(off + i)),
             16 * work <= 145 * i,
-        decreases data.len() - i,
+        decreases len - i,
     {
-        let (blk, Ghost(wl)) = load_be128(data, i);
+        let (blk, Ghost(wl)) = load_be128(data, from + i);
         proof {
+            assert(data@.subrange(from + i, from + i + 16) =~= d.subrange(i as int, i + 16));
             let t = s.take(off + i + 16);
             let tb = t.subrange(off + i, off + i + 16);
             assert forall|k: int| 0 <= k < 16 implies #[trigger] tb[k]
-                == data@.subrange(i as int, i + 16)[k] by {
+                == d.subrange(i as int, i + 16)[k] by {
                 assert(s.subrange(off, off + p.len())[i + k] == p[i + k]);
             }
             assert(t.subrange(0, off + i) =~= s.take(off + i));
-            assert(tb =~= data@.subrange(i as int, i + 16));
+            assert(tb =~= d.subrange(i as int, i + 16));
             // SP 800-38D §6.4 step 4: one block of GHASH.
             assert(ghash(h, t) == gf128_mul(ghash(h, s.take(off + i)) ^ (os2ip(
-                data@.subrange(i as int, i + 16),
+                d.subrange(i as int, i + 16),
             ) as u128), h));
         }
         let (y1, Ghost(wm)) = gf128_mul_exec(y ^ blk, h);
@@ -399,24 +411,27 @@ fn ghash_padded(
         }
     }
     // SP 800-38D §7.1 step 4: the last partial block, zero-padded to 16 bytes.
-    let r = data.len() - i;
+    let r = len - i;
     proof {
-        lemma_fundamental_div_mod_converse(data.len() as int, 16, nb, r as int);
+        lemma_fundamental_div_mod_converse(len as int, 16, nb, r as int);
     }
     if r > 0 {
         let mut buf = [0u8; 16];
         let mut j: usize = 0;
-        while j < r
+        // 16 steps whatever r is, as `gctr_write`'s
+        while j < 16
             invariant
-                i + r == data.len(),
+                from <= to <= data@.len(),
+                d == data@.subrange(from as int, to as int),
+                i + r == len == to - from,
                 r < 16,
-                j <= r,
+                j <= 16,
                 16 * work <= 145 * i + 16 * j,
-                forall|k: int| 0 <= k < j ==> buf@[k] == data@[i + k],
-                forall|k: int| j <= k < 16 ==> buf@[k] == 0u8,
-            decreases r - j,
+                forall|k: int| 0 <= k < j && k < r ==> buf@[k] == d[i + k],
+                forall|k: int| 0 <= k < 16 && (j <= k || r <= k) ==> buf@[k] == 0u8,
+            decreases 16 - j,
         {
-            buf[j] = byte_at(data, i + j);
+            buf[j] = if j < r { byte_at(data, from + i + j) } else { 0 };
             j += 1;
             proof {
                 work = work + 1;
@@ -961,33 +976,39 @@ pub(crate) fn gcm_tag_exec(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, nonce: &[
 {
     hide(gcm_tag);
     let (h, mut ks, Ghost(w0)) = gcm_tag_keys(rk, Ghost(key), nonce);
-    let (t, Ghost(w)) = gcm_tag_fin(h, &ks, Ghost(key), Ghost(nonce@), aad, c);
+    assert(aad@.take(aad@.len() as int) =~= aad@ && c@.subrange(0, c@.len() as int) =~= c@);
+    let (t, Ghost(w)) = gcm_tag_fin(&h, &ks, Ghost(key), Ghost(nonce@), aad, aad.len(), 0, c.len(), c);
     // E_K(J0), the tag's mask (tr-43)
     wipe16(&mut ks);
     assert(ks@ == zeroed(16));
     (t, Ghost(w0 + w))
 }
 
-/// The tag from H and E_K(J0) (`gcm_tag_keys`).
-#[ct::secret(h, ks, aad, c)]
+/// The tag from H and E_K(J0) (`gcm_tag_keys`), of the associated data `ab[..al]` and the ciphertext `cb[from..to]`.
+#[ct::secret(h, ks, ab, cb)] #[ct::public(al, from, to)]
 #[inline(never)]
 pub(crate) fn gcm_tag_fin(
-    h: u128,
+    h: &u128,
     ks: &[u8; 16],
     Ghost(key): Ghost<Seq<u8>>,
     Ghost(nonce): Ghost<Seq<u8>>,
-    aad: &[u8],
-    c: &[u8],
+    ab: &[u8],
+    al: usize,
+    from: usize,
+    to: usize,
+    cb: &[u8],
 ) -> (t: ([u8; 16], Ghost<nat>))
     requires
-        tag_keys_ok(h, ks@, key, nonce),
+        tag_keys_ok(*h, ks@, key, nonce),
         nonce.len() == 12,
-        aad@.len() <= MAX_INPUT_LEN,
-        c@.len() <= GCM_MAX_PT_LEN,
+        al <= ab@.len(),
+        from <= to <= cb@.len(),
+        al <= MAX_INPUT_LEN,
+        to - from <= GCM_MAX_PT_LEN,
     ensures
-        t.0@ == gcm_tag(key, nonce, aad@, c@),
+        t.0@ == gcm_tag(key, nonce, ab@.take(al as int), cb@.subrange(from as int, to as int)),
         // two GHASH runs, the lengths block, the xor
-        t.1@ <= c_tag_w(aad@.len() + c@.len() as int),
+        t.1@ <= c_tag_w(al + (to - from)),
 {
     hide(spec_aes128_encrypt);
     hide(gf128_mul);
@@ -995,25 +1016,28 @@ pub(crate) fn gcm_tag_fin(
     hide(ghash);
     hide(gctr);
     reveal(c_tag_w);
-    let ghost pa = aad@ + zero_pad16(aad@);
-    let ghost pc = c@ + zero_pad16(c@);
-    let ghost ls = i2osp(8 * aad@.len(), 8) + i2osp(8 * c@.len(), 8);
-    let ghost s = aad@ + zero_pad16(aad@) + c@ + zero_pad16(c@) + i2osp(8 * aad@.len(), 8) + i2osp(
-        8 * c@.len(),
+    let ghost aad = ab@.take(al as int);
+    let ghost c = cb@.subrange(from as int, to as int);
+    let ghost pa = aad + zero_pad16(aad);
+    let ghost pc = c + zero_pad16(c);
+    let ghost ls = i2osp(8 * aad.len(), 8) + i2osp(8 * c.len(), 8);
+    let ghost s = aad + zero_pad16(aad) + c + zero_pad16(c) + i2osp(8 * aad.len(), 8) + i2osp(
+        8 * c.len(),
         8,
     );
     proof {
-        lemma_tag_layout(aad@, c@);
-        assert(ghash(h, s.take(0)) == 0) by {
+        lemma_tag_layout(aad, c);
+        assert(ghash(*h, s.take(0)) == 0) by {
             reveal_with_fuel(ghash, 1);
         }
     }
+    assert(ab@.subrange(0, al as int) =~= aad);
     // SP 800-38D §7.1 step 5: GHASH over A || 0^v, then C || 0^u.
-    let (y, Ghost(w3)) = ghash_padded(0, h, aad, Ghost(s), Ghost(0));
-    let (y, Ghost(w4)) = ghash_padded(y, h, c, Ghost(s), Ghost(pa.len() as int));
+    let (y, Ghost(w3)) = ghash_padded(&0, h, ab, 0, al, Ghost(s), Ghost(0));
+    let (y, Ghost(w4)) = ghash_padded(&y, h, cb, from, to, Ghost(s), Ghost(pa.len() as int));
     // SP 800-38D §7.1 step 5: the last block, [len(A)]_64 || [len(C)]_64 in bits.
-    let la: u64 = 8 * (aad.len() as u64);
-    let lc: u64 = 8 * (c.len() as u64);
+    let la: u64 = 8 * (al as u64);
+    let lc: u64 = 8 * ((to - from) as u64);
     let mut lb = [0u8; 16];
     lb[0] = (la >> 56) as u8;
     lb[1] = (la >> 48) as u8;
@@ -1039,9 +1063,9 @@ pub(crate) fn gcm_tag_fin(
         let n = (pa.len() + pc.len()) as int;
         assert(lb@.subrange(0, 16) =~= lb@);
         assert(s.take(s.len() as int) =~= s);
-        lemma_ghash_last(h, s, n);
+        lemma_ghash_last(*h, s, n);
     }
-    let (y, Ghost(w6)) = gf128_mul_exec(y ^ lbv, h);
+    let (y, Ghost(w6)) = gf128_mul_exec(y ^ lbv, *h);
     // SP 800-38D §7.1 step 6: T = GCTR_K(J0, S), one full block.
     let yb = store_be128(y);
     let ghost mut work: nat = w3 + w4 + w5 + w6;

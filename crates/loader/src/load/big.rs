@@ -983,12 +983,12 @@ pub fn lt(a: &[u8], b: &[u8]) -> (r: (bool, Ghost<nat>))
         decreases w - k,
     {
         let xi: u16 = if k < la {
-            a[la - 1 - k] as u16
+            crypto::bytes::byte_at(a, la - 1 - k) as u16
         } else {
             0
         };
         let yi: u16 = if k < lb {
-            b[lb - 1 - k] as u16
+            crypto::bytes::byte_at(b, lb - 1 - k) as u16
         } else {
             0
         };
