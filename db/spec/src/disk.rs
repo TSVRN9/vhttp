@@ -34,6 +34,10 @@ pub struct IoError;
 /// moment is a crash in one of these states, so "every state added by this call is safe" is crash safety, stated in an
 /// `ensures`.
 ///
+/// A database that is opened finds one state whose `dirty` it cannot know: empty after a power failure, but after the
+/// death of the process alone the blocks it had not synced are still in flight. So `open` must `sync` before it relies on
+/// anything it read, and must be safe for any `dirty` whose crash images all recover.
+///
 /// After any `Err` the file is `failed` and no method may be called again: what a failed fsync leaves behind is
 /// unknown (a later fsync may report success for data it dropped), so nothing is claimed about it.
 pub trait Disk: Sized {
@@ -41,10 +45,12 @@ pub trait Disk: Sized {
 
     spec fn failed(&self) -> bool;
 
+    /// The fixed length. It also vouches that the file is one of whole blocks and has a state, so `open` needs no
+    /// premise about the disk it is handed.
     fn len(&self) -> (n: u64)
-        requires
-            self.trace().len() > 0,
         ensures
+            self.trace().len() > 0,
+            disk_wf(self.trace().last()),
             n == self.trace().last().blocks.len(),
     ;
 

@@ -213,6 +213,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dbos"
+version = "0.1.0"
+dependencies = [
+ "dbspec",
+]
+
+[[package]]
 name = "dbspec"
 version = "0.1.0"
 dependencies = [
