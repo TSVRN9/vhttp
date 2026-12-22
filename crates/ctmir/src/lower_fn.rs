@@ -953,7 +953,7 @@ pub fn closure_order(m: &MirCrate, pol: &Policy, j0: usize) -> (r: Vec<usize>)
                             TerminatorKind::Drop { place, .. } => {
                                 if let Some(t) = x_place_ty(m, b, place) {
                                     if let Some(d) = x_drop_row(m, t) {
-                                        if !(d.empty || x_vec_int(m, t)) {
+                                        if !(d.empty || x_vec_flat(m, t)) {
                                             if let Some(jj) = x_inst_idx(m, d.glue) {
                                                 if let Some(gb) = x_inst_body(m, jj) {
                                                     if glue_ok(m, gb, t, &mut w) {
@@ -1232,9 +1232,18 @@ fn lower_order(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, order: 
         let n0 = errs.len();
         match lower_body(m, pol, order, keys, order[g], g == 0, &mut errs, &mut w) {
             Some((cb, info, _r)) => {
+                let ghost (f0, i0, r0) = (fns@, infos@, rs);
                 fns.push(cb);
                 infos.push(info);
-                proof { rs = rs.push(_r@); }
+                proof {
+                    rs = rs.push(_r@);
+                    if !bad {
+                        assert forall|h: int| 0 <= h < g + 1 implies (#[trigger] infos@[h]).inst == order@[h] && info_ok(*m, infos@[h], h)
+                            && lowers_body(*m, *pol, order@, order@[h] as nat, fns@[h], rs[h]) by {
+                            if h < g { assert(infos@[h] == i0[h] && fns@[h] == f0[h] && rs[h] == r0[h]); }
+                        }
+                    }
+                }
             },
             None => { bad = true; },
         }

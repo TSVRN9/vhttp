@@ -10,13 +10,20 @@ cl-taintsem's, the cost relation's payments are cl-costtls's.)
 - The model equals native on generated fns (`scripts/sem-fuzz.sh`, a sanity check): seeds 1 to 10 agree on every vector the
   translator takes, 95% or more of each.
 - `Box`, `!` locals and `assume` are in the model; semconf runs box code natively and in the model with equal results.
-- 157 of the 784 budgeted fns of `expected-budget.txt` have a proved MIR cost (86 of 767 before `Box`). With `core`, `alloc` and
-  `vstd` bodies translated it is 186. ct-check does not translate them yet: it would show 7 fns whose work no tick pays, more than
-  its cap of 3 (`RetryKey::{check, decide, retry}`, `RouteTable::lookup`, `initial_keys_b`, `flight_kx_b`, `flight_tail_b`). They
-  belong to cl-costcid and cl-costmaster; then the three `translate-crate` lines go in.
-- Next refusals, by cause: raw pointers in `Vec::index`, `Vec::deref` and `mem::swap`; `Option::unwrap`'s diverging call;
-  signatures outside the subset; drop glue of one `&mut`; constants by reference; `h3::frame::put_varint_c` called from quic (its
-  MIR is not encoded in the shipped build); box pointers used after another statement.
+- 157 of the 784 budgeted fns of `expected-budget.txt` had a proved MIR cost at `f5f3c2f3`. Since then the model also reads calls
+  that do not return, `mem::swap` (`ctmir::swap`, three assignments in place of the compiler's intrinsic), `Vec`'s read-only fns
+  at any element type, and the drop of a `Vec` whose elements need none; the shipped build encodes all MIR of h3, quic and
+  quictls. With `core`, `alloc` and `vstd` translated that makes 235 paid, and 94 read to the end but not paid by their ticks.
+  ct-check does not translate those three yet: its cap on unpaid fns is 3. The unpaid belong to cl-costcid and cl-costmaster.
+- Many of the 94 are `*t = x` where `t` was just `take`n: MIR drops the old value there, though it is always `None`. On
+  phase-cl-costmaster these sites all call `byteq::drops::{refill, spent}`. Left here: write those two so that MIR has no drop in
+  them (to try: `mem::swap`, then `ManuallyDrop` of a `Some` that cannot be), with no new rule in the relation.
+- Who does what (agreed with cl-costmaster, 2026-12-22): it pays the unpaid fns and owns the coverage of roots and
+  `expected-budget.txt`; this area owns the model, the lowering and the std rows. cl-callgraph writes `ct-front budget`, which
+  the coverage report will extend.
+- Next refusals, by cause: `Vec::{push, set, set_and_swap, with_capacity, from_elem}` at other element types than `u8`, whose cost
+  depends on the element; the drop of a `Vec` whose elements need one (18 types, a loop over their glue); `saturating_add`;
+  `vstd::unreached`; constants by reference.
 
 ## The decision on `Box`
 

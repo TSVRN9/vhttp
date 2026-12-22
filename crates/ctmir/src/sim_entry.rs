@@ -264,7 +264,7 @@ proof fn lemma_step_len(m: MirCrate, pol: CallPolicy, b: Body, kind: TerminatorK
             if drop_step(m, pol, b, place, target as nat, f1, fuel) is Jump {
                 let t = place_ty(m, b, place)->Some_0;
                 let d = drop_row(m, t)->Some_0;
-                if !(d.empty || vec_int(m, t)) {
+                if !(d.empty || vec_flat(m, t)) {
                     lemma_drop_parts(m, pol, b, place, target as nat, f1, fuel);
                     let (jg, gb) = glue_of(m, d.glue)->Some_0;
                     lemma_bc_len(m, pol, jg, gb, seq![Val::Mut(eval_place(f1, place)->Some_0.0->At_0)], f1, fuel);

@@ -13,7 +13,10 @@ pub fn refill<T>(slot: &mut Option<T>, x: Option<T>)
     ensures
         *final(slot) == x,
 {
-    *slot = x;
+    // no assignment: MIR would drop the old value there
+    let mut x = x;
+    core::mem::swap(slot, &mut x);
+    spent(x);
 }
 
 /// The end of an empty `o`.
@@ -22,6 +25,10 @@ pub fn spent<T>(o: Option<T>)
     requires
         o is None,
 {
+    // the only arm that could hold something gives it to no drop
+    if let Some(v) = o {
+        let _ = core::mem::ManuallyDrop::new(v);
+    }
 }
 
 } // verus!

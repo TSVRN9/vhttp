@@ -82,7 +82,6 @@ os-bin cost-rel tls::transcript::Sha256Stream::push_byte_b
 os-bin cost-rel tls::transcript::Sha256Stream::snapshot_b
 os-bin none <tls::hs_exec::ServerHandshake<'_> as tls::api::TlsApi<'_>>::new Unsupported
 os-bin none <tls::hs_exec::ServerHandshake<'_> as tls::api::TlsApi<'_>>::on_crypto Unsupported
-os-bin none os::start::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>>::{closure#0} Unsupported
 os-bin none quic::h3s_drain::<impl quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>::drain_h3 Unsupported
 os-bin none quic::h3s_drain::<impl quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>::h3_droppable Unsupported
 os-bin none quic::h3s_drive::<impl quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>::on_timeout Unsupported

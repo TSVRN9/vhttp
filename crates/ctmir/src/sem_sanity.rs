@@ -697,7 +697,7 @@ pub proof fn fact_drop_vec(m: MirCrate, pol: CallPolicy, fr: Frame, fuel: nat)
     assert(block_ok(m, pol, b, b.blocks@[0]) && block_ok(m, pol, b, b.blocks@[1])) by { reveal(block_ok); };
     assert(vec_elem(m, 5) == Some(2usize));
     assert(int_ty(m, 2) == Some(CTy::U8));
-    assert(vec_int(m, 5));
+    assert(vec_flat(m, 5));
     assert(place_ty(m, b, b.blocks@[0].terminator.kind->Drop_place) == Some(5usize));
     tiny_store0(fr, b.blocks@[0].terminator.kind->Drop_place, 1, Val::Unit);
     assert(exec_stmts(m, b, fr, b.blocks@[0].statements@, 0) == Some((fr, e, 0nat)));
@@ -949,6 +949,8 @@ proof fn call_not_std(m: MirCrate, g: GenericArgs)
     ensures std_model(m, Seq::<u8>::empty(), g) is None,
 {
     assert(!box_drop_key(Seq::<u8>::empty())) by { reveal(box_drop_key); }
+    assert(!vec_index_key(Seq::<u8>::empty())) by { reveal(vec_index_key); }
+    assert(!vec_deref_key(Seq::<u8>::empty())) by { reveal(vec_deref_key); }
     assert(b"std::boxed::Box::new"@.len() > 0);
     assert(b"std::vec::Vec::new"@.len() > 0);
     assert(b"std::vec::Vec::with_capacity"@.len() > 0);

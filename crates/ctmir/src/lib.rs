@@ -87,6 +87,7 @@ pub mod cost_ctl;
 pub mod paid_drops;
 pub mod paid_loops;
 // `sem`'s view of box contents, last for the same reason
+pub mod swap;
 pub mod unbox;
 pub mod boxes;
 pub mod names;

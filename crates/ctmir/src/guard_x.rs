@@ -1373,7 +1373,7 @@ proof fn lemma_plain(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: Te
     hide(fr_ok);
     hide(holds);
     hide(unit_like);
-    hide(vec_int);
+    hide(vec_flat);
     hide(body_call);
     assert forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), term_t(m, pol, b, ini, t)]
         fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, fs, fr) implies term_at(m, pol, b, t, es, fr) by {

@@ -178,7 +178,8 @@ pub fn start<'a, U: Units<'a>>(cfg: &'a mut Option<shell::server::ServerConfig>)
     let _ = loader::load::forget_files(&mut files);
     match s {
         Some(s) => Ok((s, io)),
-        None => Err(String::from(if df { "configuration refused" } else { "the kernel refused the DF bit (RFC 9000 section 14)" })),
+        None if df => Err(String::from("configuration refused")),
+        None => Err(String::from("the kernel refused the DF bit (RFC 9000 section 14)")),
     }
 }
 
