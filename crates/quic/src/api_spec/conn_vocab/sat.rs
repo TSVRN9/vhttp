@@ -493,11 +493,11 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
 
 /// What the stream ops' ensures give of the trace's streams.
 pub open spec fn sat_open_streams(w: SatOpen, p: SatOpenParts) -> bool {
-    sat_open_streams_of(w.tp, p)
+    sat_open_streams_of(w.tp, w.tp_peer, p)
 }
 
-/// `sat_open_streams` over the local parameters alone (`sat_open_streams_run`).
-pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bool {
+/// `sat_open_streams` over the two sides' parameters alone (`sat_open_streams_run`).
+pub open spec fn sat_open_streams_of(tp: TransportParams, tp_peer: TransportParams, p: SatOpenParts) -> bool {
     &&& streams_fresh(p.s0)
     &&& p.s0.tx_clear()
     &&& !p.s0.failed_spec()
@@ -505,6 +505,7 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& forall|x: u64| !#[trigger] p.s0.is_released(x)
     &&& p.s0.peer_limit(true) == tp.initial_max_streams_bidi
     &&& p.s0.peer_limit(false) == tp.initial_max_streams_uni
+    &&& grants_from(p.s0.grants_spec(), tp_peer@)
     &&& p.s1.wf() && !p.s1.failed_spec() && p.s1.rx_live(0) && !p.s1.is_released(0)
     &&& peer_limits_kept(p.s0, p.s1)
     &&& peer_step(p.s0, p.s1, ev_pushed(Seq::<StreamEvent>::empty(), p.ev1))
@@ -520,6 +521,7 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     // QS-G (G9): the delivery's events weigh at most the pump's budget plus one.
     &&& h3s_events_load(ev_pushed(Seq::<StreamEvent>::empty(), p.evb)) <= crate::conn::B_PUMP as nat + 1
     &&& peer_limits_kept(p.se, p.s3)
+    &&& grants_kept(p.se, p.s3)
     &&& p.s3.measure() <= p.se.measure()
     &&& p.se.stream_backlog_spec() ==> p.s3.measure() < p.se.measure()
     &&& Streams::flush_ensures(p.s3, p.s4, 0) && peer_quiet(p.s3, p.s4)
@@ -674,6 +676,10 @@ proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
         peer_limits_kept(p.s3, p.s4),
         peer_limits_kept(p.s4, p.s5),
         peer_limits_kept(p.s5, p.s6),
+        grants_kept(p.s3, p.s4),
+        grants_kept(p.s4, p.s5),
+        grants_kept(p.s5, p.s6),
+        grants_from(p.s1.grants_spec(), w.tp_peer@),
 {
     lemma_peer_quiet(p.s3, p.s4);
     lemma_peer_app(p.s4, p.s5, None, Some(0));
@@ -691,7 +697,8 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         server_tp_wf(tp@),
         local_tp_ok(tp@),
         z.streams.streams matches Some(s) ==> s.wf() && s.peer_limit(true) == tp.initial_max_streams_bidi
-            && s.peer_limit(false) == tp.initial_max_streams_uni,
+            && s.peer_limit(false) == tp.initial_max_streams_uni
+            && (z.hs.peer_tp matches Some(q) && grants_from(s.grants_spec(), q@)),
         z.live.complete && z.lc.lc.phase_spec() is Open ==> z.streams.streams is Some,
         z.streams.events.len() <= EV_CAP,
         crate::streams::ev_bytes(z.streams.events) <= crate::streams::EV_DATA_CAP as nat,
@@ -735,9 +742,9 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
 
 /// N4's data bytes for the trace's two event queues: each weighs at most the pump's budget plus one (`h3s_events_load`),
 /// which counts its payload bytes.
-proof fn lemma_sat_ev_data(tp: TransportParams, p: SatOpenParts)
+proof fn lemma_sat_ev_data(tp: TransportParams, tp_peer: TransportParams, p: SatOpenParts)
     requires
-        sat_open_streams_of(tp, p),
+        sat_open_streams_of(tp, tp_peer, p),
     ensures
         crate::streams::ev_bytes(p.ev1) <= crate::streams::EV_DATA_CAP as nat,
         crate::streams::ev_bytes(p.evb) <= crate::streams::EV_DATA_CAP as nat,
@@ -778,7 +785,7 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
         conn_inv(w.zr),
 {
     lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_ev_data(w.tp, w.tp_peer, p);
     let tp = w.tp;
     lemma_sat_open_inv1(w.zp, tp);
     lemma_sat_open_inv1(w.zq, tp);
@@ -803,7 +810,7 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
         conn_inv(w.za),
 {
     lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_ev_data(w.tp, w.tp_peer, p);
     let tp = w.tp;
     lemma_sat_open_inv1(w.ze, tp);
     lemma_sat_open_inv1(w.zb, tp);

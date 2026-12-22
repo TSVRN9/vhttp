@@ -1083,7 +1083,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
         tp_peer.initial_max_streams_bidi == 0,
         tp_peer.initial_max_streams_uni == 3,
     ensures
-        sat_open_streams_of(*tp, r@),
+        sat_open_streams_of(*tp, *tp_peer, r@),
 {
     proof {
         crate::handshake::lemma_local_tp_streams(tp@);
