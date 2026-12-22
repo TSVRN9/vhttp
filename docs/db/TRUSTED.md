@@ -40,11 +40,11 @@ which the theorem covers.
 ## The specifications as the claim
 
 What a reader must check to know what was proved: `db_disk::disk` (the premise), `dbspec::bytes` (key order, scans, batches),
-`dbspec::seams::{History, durable, atomic}`, `dbpager::duo` (which pairs of device states a run passes through),
+`dbspec::seams::{History, durable, atomic}`, `dbkv::db` (the theorem, over the device's own `trace`),
 `dbspec::serial` and `db_txn::history` (serializability), and the SQL semantics in `db-query`. The traits between layers are not
 trusted: each is implemented by verified code.
 
 ## Files this database did not write
 
-`open` requires that every crash image of the devices it is given recovers, which holds of any file this database wrote
+`open` requires that every crash image of the device it is given recovers, which holds of any file this database wrote
 and nothing else wrote since. On another file it may return `Err`, panic or answer wrongly, but cannot touch memory unsafely.

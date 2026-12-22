@@ -18,29 +18,27 @@ verus! {
 
 // --- recovery ---
 
-pub open spec fn pages_of(img: Image) -> Pgs {
-    Seq::new(img.len(), |b: int| page_of(img[b]))
-}
-
-/// Recovery of the pair of images may yield `r`; `None`: the log is unreadable.
-pub open spec fn rec(log: Image, file: Image, r: Option<Pgs>) -> bool {
+/// Recovery of `img` may yield `r`; `None`: it is not a database file.
+pub open spec fn rec(img: Image, r: Option<Pgs>) -> bool {
     match r {
-        None => !wal_good(log),
-        Some(s) => exists|rs: Records| #[trigger] recovers(log, rs) && s == redo(pages_of(file), rs),
+        None => !exists|n: u64| #[trigger] laid(img, n) && wal_good(log_of(n, img)),
+        Some(s) => exists|n: u64, rs: Records| #[trigger]
+            laid(img, n) && #[trigger] recovers(log_of(n, img), rs) && s == redo(pages_of(file_of(n, img)), rs),
     }
 }
 
 /// After a crash at `m` recovery may yield `r`.
-pub open spec fn after_crash(m: Moment, r: Option<Pgs>) -> bool {
-    exists|l: Image, f: Image| #[trigger] m.log.crash_image(l) && #[trigger] m.file.crash_image(f) && rec(l, f, r)
+pub open spec fn after_crash(m: Media, r: Option<Pgs>) -> bool {
+    exists|img: Image| #[trigger] m.crash_image(img) && rec(img, r)
 }
 
-pub open spec fn outcomes(m: Moment) -> ISet<Option<Pgs>> {
+pub open spec fn outcomes(m: Media) -> ISet<Option<Pgs>> {
     ISet::new(|r: Option<Pgs>| after_crash(m, r))
 }
 
-pub open spec fn hist_of(past: Seq<Moment>) -> History<Pgs> {
-    past.map_values(|m: Moment| outcomes(m))
+/// What a crash leads to from each state of a device.
+pub open spec fn hist_of(trace: Seq<Media>) -> History<Pgs> {
+    trace.map_values(|m: Media| outcomes(m))
 }
 
 /// The last thing `ws` writes to page `b`.
@@ -61,232 +59,101 @@ pub open spec fn put_all(s: Pgs, ws: Seq<(u64, Vec<u8>)>) -> Pgs {
     Seq::new(s.len(), |b: int| or(last_write(ws, b), s[b]))
 }
 
-/// Whatever the crash leaves of the file at `m`, `rs` done over it gives `s`.
-pub open spec fn file_gives(m: Media, rs: Records, s: Pgs) -> bool {
-    forall|f: Image| #[trigger] m.crash_image(f) ==> redo(pages_of(f), rs) == s
-}
-
-pub open spec fn log_gives(m: Media, a: Records, b: Records) -> bool {
-    forall|l: Image| #[trigger] m.crash_image(l) ==> wal_yields(l, a, b)
-}
-
-proof fn lemma_moment(m: Moment, a: Records, b: Records, s: Pgs, t: Pgs)
-    requires
-        log_gives(m.log, a, b),
-        file_gives(m.file, a, s),
-        file_gives(m.file, b, t),
-    ensures
-        forall|r: Option<Pgs>| #[trigger] outcomes(m).contains(r) ==> r == Some(s) || r == Some(t),
-{
+/// A page the log says nothing about is settled in the file.
+pub open spec fn covers(v: PagesView, rs: Records) -> bool {
+    &&& v.settled.len() == v.pages.len()
+    &&& forall|b: int| 0 <= b < v.pages.len() && #[trigger] top(rs, b) is None ==> v.settled[b]
 }
 
 /// Pages the log does not cover are settled, so any image of the file will do.
-proof fn lemma_file_gives(m: Media, v: PagesView, skip: int, rs: Records)
+proof fn lemma_file_gives(f: Image, v: PagesView, skip: int, rs: Records)
     requires
-        forall|f: Image| #[trigger] m.crash_image(f) ==> keeps(v, skip, f),
+        keeps(v, skip, f),
         covers(v, rs),
         0 <= skip < v.pages.len() ==> top(rs, skip) is Some,
-        v.settled.len() == v.pages.len(),
     ensures
-        file_gives(m, rs, redo(v.pages, rs)),
+        redo(pages_of(f), rs) == redo(v.pages, rs),
 {
-    assert forall|f: Image| #[trigger] m.crash_image(f) implies redo(pages_of(f), rs) == redo(v.pages, rs) by {
-        assert(keeps(v, skip, f));
-        assert forall|b: int| 0 <= b < v.pages.len() && top(rs, b) is None implies #[trigger] pages_of(f)[b] == v.pages[b] by {
-            assert(v.settled[b]);
-            assert(page_of(f[b]) == v.pages[b]);
-        }
-        lemma_redo_covered(v.pages, pages_of(f), rs);
+    assert forall|b: int| 0 <= b < v.pages.len() && top(rs, b) is None implies #[trigger] pages_of(f)[b] == v.pages[b] by {
+        assert(v.settled[b]);
+        assert(page_of(f[b]) == v.pages[b]);
     }
+    lemma_redo_covered(v.pages, pages_of(f), rs);
 }
 
-/// A page the log says nothing about is settled in the file.
-pub open spec fn covers(v: PagesView, rs: Records) -> bool {
-    forall|b: int| 0 <= b < v.pages.len() && #[trigger] top(rs, b) is None ==> v.settled[b]
-}
-
-proof fn lemma_step_media(a: DiskState, b: DiskState, p: spec_fn(Image) -> bool, j: int)
+/// From the images a call of `duo` can leave, recovery yields the pages under the one log or under the other.
+proof fn lemma_gives(img: Image, n: u64, a: Records, b: Records, v: PagesView, skip: int)
     requires
-        steps(a, b, p),
-        0 <= j < since(a, b).len(),
-        j < b.trace.len() - a.trace.len(),
+        both(n, a, b, v, skip)(img),
+        covers(v, a),
+        covers(v, b),
+        0 <= skip < v.pages.len() ==> top(a, skip) is Some && top(b, skip) is Some,
     ensures
-        forall|img: Image| #[trigger] since(a, b)[j].crash_image(img) ==> p(img),
+        forall|r: Option<Pgs>| #[trigger] rec(img, r) ==> r == Some(redo(v.pages, a)) || r == Some(redo(v.pages, b)),
 {
-    assert(since(a, b)[j] == b.trace[a.trace.len() + j]);
-}
-
-/// The log went from `a` to `b` while the file rested.
-proof fn lemma_log_moved(
-    past: Seq<Moment>,
-    d0: DiskState,
-    d1: DiskState,
-    file: Media,
-    a: Records,
-    b: Records,
-    end: Records,
-    s: Pgs,
-    t: Pgs,
-)
-    requires
-        steps(d0, d1, |img: Image| wal_yields(img, a, b)),
-        !d1.dead ==> log_gives(d1.media, end, end) && (end == a || end == b),
-        file_gives(file, a, s),
-        file_gives(file, b, t),
-    ensures
-        atomic(hist_of(past), hist_of(log_moved(past, d0, d1, file)), s, t),
-{
-    let q = log_moved(past, d0, d1, file);
-    let (h0, h1) = (hist_of(past), hist_of(q));
-    assert forall|k: int, r: Option<Pgs>| h0.len() <= k < h1.len() && #[trigger] h1[k].contains(r) implies r == Some(s) || r
-        == Some(t) by {
-        let j = k - past.len();
-        let m = q[k];
-        assert(m == Moment { log: since(d0, d1)[j], file });
-        if j < d1.trace.len() - d0.trace.len() {
-            lemma_step_media(d0, d1, |img: Image| wal_yields(img, a, b), j);
-            assert(log_gives(m.log, a, b));
-        } else {
-            assert(m.log == d1.media);
-            assert(log_gives(m.log, a, b));
-        }
-        lemma_moment(m, a, b, s, t);
-        assert(outcomes(m).contains(r));
-    }
-}
-
-/// The file moved while the log rested.
-proof fn lemma_file_moved(past: Seq<Moment>, log: Media, d0: DiskState, d1: DiskState, v: PagesView, skip: int, w: PagesView, rs: Records, s: Pgs)
-    requires
-        steps(d0, d1, |img: Image| keeps(v, skip, img)),
-        covers(v, rs),
-        0 <= skip < v.pages.len() ==> top(rs, skip) is Some,
-        v.settled.len() == v.pages.len(),
-        redo(v.pages, rs) == s,
-        !d1.dead ==> file_gives(d1.media, rs, s),
-        log_gives(log, rs, rs),
-    ensures
-        atomic(hist_of(past), hist_of(file_moved(past, log, d0, d1)), s, s),
-{
-    let q = file_moved(past, log, d0, d1);
-    let (h0, h1) = (hist_of(past), hist_of(q));
-    assert forall|k: int, r: Option<Pgs>| h0.len() <= k < h1.len() && #[trigger] h1[k].contains(r) implies r == Some(s) by {
-        let j = k - past.len();
-        let m = q[k];
-        assert(m == Moment { log, file: since(d0, d1)[j] });
-        if j < d1.trace.len() - d0.trace.len() {
-            lemma_step_media(d0, d1, |img: Image| keeps(v, skip, img), j);
-            lemma_file_gives(m.file, v, skip, rs);
-        } else {
-            assert(m.file == d1.media);
-        }
-        lemma_moment(m, rs, rs, s, s);
-        assert(outcomes(m).contains(r));
-    }
-}
-
-/// What recovery makes of the contents now, a crash now can lead to.
-proof fn lemma_now(m: Moment, r: Option<Pgs>)
-    requires
-        m.log.wf(),
-        m.file.wf(),
-    ensures
-        rec(m.log.cur, m.file.cur, r) ==> after_crash(m, r),
-{
-    lemma_cur_image(m.log);
-    lemma_cur_image(m.file);
-}
-
-/// Whatever crash image the log has at `m`, it can be read, and says nothing `base` does not say.
-pub open spec fn log_says(m: Media, base: Image) -> bool {
-    forall|l: Image| #[trigger] m.crash_image(l) ==> wal_good(l) && forall|rs: Records| #[trigger] recovers(l, rs) ==> recovers(base, rs)
-}
-
-/// What a crash at `m` leads to, one at `m0` could.
-pub open spec fn no_new(m: Moment, m0: Moment) -> bool {
-    forall|r: Option<Pgs>| #[trigger] outcomes(m).contains(r) ==> after_crash(m0, r)
-}
-
-/// The log's moments while it was opened.
-proof fn lemma_open_log(m0: Moment, l0: DiskState, l1: DiskState)
-    requires
-        m0.log == l0.media,
-        m0.file.wf(),
-        l0.media.wf(),
-        steps(l0, l1, wal_reopens(l0.media)),
-        !l1.dead ==> log_says(l1.media, l0.media.cur),
-        !after_crash(m0, None),
-    ensures
-        forall|j: int| 0 <= j < since(l0, l1).len() ==> #[trigger] no_new(Moment { log: since(l0, l1)[j], file: m0.file }, m0),
-{
-    lemma_cur_image(l0.media);
-    assert forall|j: int| 0 <= j < since(l0, l1).len() implies #[trigger] no_new(
-        Moment { log: since(l0, l1)[j], file: m0.file },
-        m0,
-    ) by {
-        let m = Moment { log: since(l0, l1)[j], file: m0.file };
-        if j < l1.trace.len() - l0.trace.len() {
-            lemma_step_media(l0, l1, wal_reopens(l0.media), j);
-        }
-        assert forall|r: Option<Pgs>| #[trigger] outcomes(m).contains(r) implies after_crash(m0, r) by {
-            let (l, f) = choose|l: Image, f: Image| #[trigger] m.log.crash_image(l) && #[trigger] m.file.crash_image(f) && rec(l, f, r);
-            if l0.media.crash_image(l) {
-                assert(m0.log.crash_image(l) && m0.file.crash_image(f));
-            } else {
-                assert(wal_good(l));
-                let rs = choose|rs: Records| #[trigger] recovers(l, rs) && r->0 == redo(pages_of(f), rs);
-                assert(recovers(l0.media.cur, rs));
-                assert(rec(l0.media.cur, f, r));
-            }
+    lemma_file_gives(file_of(n, img), v, skip, a);
+    lemma_file_gives(file_of(n, img), v, skip, b);
+    assert forall|r: Option<Pgs>| #[trigger] rec(img, r) implies r == Some(redo(v.pages, a)) || r == Some(redo(v.pages, b)) by {
+        if r is Some {
+            let (m, rs) = choose|m: u64, rs: Records| #[trigger]
+                laid(img, m) && #[trigger] recovers(log_of(m, img), rs) && r->0 == redo(pages_of(file_of(m, img)), rs);
+            lemma_laid(img, n, m);
         }
     }
 }
 
-/// All moments of `open`.
-proof fn lemma_open_hist(m0: Moment, l0: DiskState, l1: DiskState, f0: DiskState, f1: DiskState, rs: Records, s: Pgs)
+/// A call of `duo` as a step of the history.
+proof fn lemma_step(d0: DiskState, d1: DiskState, n: u64, a: Records, b: Records, v: PagesView, skip: int)
     requires
-        m0 == (Moment { log: l0.media, file: f0.media }),
-        l0.media.wf(),
-        f0.media.wf(),
-        !l1.dead,
-        !f1.dead,
-        forall|j: int| 0 <= j < since(l0, l1).len() ==> #[trigger] no_new(Moment { log: since(l0, l1)[j], file: m0.file }, m0),
-        steps(f0, f1, |img: Image| f0.media.crash_image(img)),
-        log_gives(l1.media, rs, rs),
-        recovers(l0.media.cur, rs),
-        file_gives(f1.media, rs, s),
-        after_crash(m0, Some(s)),
+        steps(d0, d1, both(n, a, b, v, skip)),
+        covers(v, a),
+        covers(v, b),
+        0 <= skip < v.pages.len() ==> top(a, skip) is Some && top(b, skip) is Some,
     ensures
-        ({
-            let h = hist_of(file_moved(log_moved(seq![m0], l0, l1, f0.media), l1.media, f0, f1));
-            forall|k: int, x: Option<Pgs>| 0 <= k < h.len() && #[trigger] h[k].contains(x) ==> after_crash(m0, x)
-        }),
+        atomic(hist_of(d0.trace), hist_of(d1.trace), redo(v.pages, a), redo(v.pages, b)),
 {
-    let a = log_moved(seq![m0], l0, l1, f0.media);
-    let q = file_moved(a, l1.media, f0, f1);
-    let h = hist_of(q);
-    assert forall|k: int, x: Option<Pgs>| 0 <= k < h.len() && #[trigger] h[k].contains(x) implies after_crash(m0, x) by {
-        let m = q[k];
-        assert(outcomes(m).contains(x));
-        if k == 0 {
-            assert(m == m0);
-        } else if k < a.len() {
-            assert(m == Moment { log: since(l0, l1)[k - 1], file: m0.file });
-            assert(no_new(m, m0));
-        } else {
-            let j = k - a.len();
-            assert(m == Moment { log: l1.media, file: since(f0, f1)[j] });
-            if j < f1.trace.len() - f0.trace.len() {
-                lemma_step_media(f0, f1, |img: Image| f0.media.crash_image(img), j);
-                let (l, f) = choose|l: Image, f: Image| #[trigger] m.log.crash_image(l) && #[trigger] m.file.crash_image(f) && rec(l, f, x);
-                assert(wal_yields(l, rs, rs));
-                lemma_cur_image(l0.media);
-                assert(f0.media.crash_image(f));
-                assert(rec(l0.media.cur, f, x));
-            } else {
-                assert(m.file == f1.media);
-                lemma_moment(m, rs, rs, s, s);
-            }
+    let (h0, h1) = (hist_of(d0.trace), hist_of(d1.trace));
+    let p = both(n, a, b, v, skip);
+    assert forall|k: int| 0 <= k < h0.len() implies #[trigger] h1[k] == h0[k] by {
+        assert(d1.trace.take(d0.trace.len() as int)[k] == d1.trace[k]);
+    }
+    assert forall|k: int, r: Option<Pgs>| h0.len() <= k < h1.len() && #[trigger] h1[k].contains(r) implies r == Some(
+        redo(v.pages, a),
+    ) || r == Some(redo(v.pages, b)) by {
+        let m = d1.trace[k];
+        assert(after_crash(m, r));
+        let img = choose|img: Image| #[trigger] m.crash_image(img) && rec(img, r);
+        assert(p(img));
+        lemma_gives(img, n, a, b, v, skip);
+    }
+}
+
+/// While a file is opened a crash leads nowhere it could not lead before.
+proof fn lemma_opened(d0: DiskState, d1: DiskState, n: u64)
+    requires
+        d0.media.wf(),
+        steps(d0, d1, opens(d0.media, n)),
+        laid(d0.media.cur, n),
+        wal_good(log_of(n, d0.media.cur)),
+    ensures
+        forall|k: int, r: Option<Pgs>|
+            d0.trace.len() <= k < d1.trace.len() && #[trigger] hist_of(d1.trace)[k].contains(r) ==> after_crash(d0.media, r),
+{
+    let cur = d0.media.cur;
+    lemma_cur_image(d0.media);
+    assert forall|k: int, r: Option<Pgs>|
+        d0.trace.len() <= k < d1.trace.len() && #[trigger] hist_of(d1.trace)[k].contains(r) implies after_crash(d0.media, r) by {
+        let m = d1.trace[k];
+        assert(after_crash(m, r));
+        let img = choose|img: Image| #[trigger] m.crash_image(img) && rec(img, r);
+        assert(opens(d0.media, n)(img));
+        if !d0.media.crash_image(img) {
+            assert(r is Some);
+            let (o, rs) = choose|o: u64, rs: Records| #[trigger]
+                laid(img, o) && #[trigger] recovers(log_of(o, img), rs) && r->0 == redo(pages_of(file_of(o, img)), rs);
+            lemma_laid(img, n, o);
+            assert(recovers(log_of(n, cur), rs));
+            assert(rec(cur, r));
         }
     }
 }
@@ -303,19 +170,19 @@ pub open spec fn opt(o: Option<Vec<u8>>) -> Option<Seq<u8>> {
 /// Bytes of a batch's record, checked not to overflow: a batch of `n` pages is refused beyond this.
 pub const MAX_BATCH: usize = 1_000_000;
 
-pub struct Vol<L: Disk, P: Disk> {
-    duo: Duo<L, P>,
+pub struct Vol<D: Disk> {
+    duo: Duo<D>,
     /// What the log's records leave on each page.
     over: Vec<Option<Vec<u8>>>,
     /// Blocks the empty log has room for.
     cap: u64,
 }
 
-impl<L: Disk, P: Disk> Vol<L, P> {
+impl<D: Disk> Vol<D> {
     pub closed spec fn inv(&self) -> bool {
         &&& self.duo.inv()
-        &&& self.cap + 1 == self.duo.log().disk().blocks()
-        &&& self.over@.len() == self.duo.file()@.pages.len()
+        &&& self.cap + 1 == self.duo.n()
+        &&& self.over@.len() == self.duo.count()
         &&& self.over@.len() <= u64::MAX
         &&& !self.dead() ==> self.ready()
     }
@@ -323,7 +190,7 @@ impl<L: Disk, P: Disk> Vol<L, P> {
     pub closed spec fn ready(&self) -> bool {
         let rs = self.duo.log()@.synced;
         &&& self.duo.log()@.buffered.len() == 0
-        &&& covers(self.duo.file()@, rs)
+        &&& covers(self.duo.file(), rs)
         &&& forall|b: int| 0 <= b < self.over@.len() ==> opt(#[trigger] self.over@[b]) == top(rs, b)
         &&& forall|b: int| 0 <= b < self.over@.len() ==> (#[trigger] self.over@[b] matches Some(d) ==> d@.len() == PAGE)
     }
@@ -334,46 +201,27 @@ impl<L: Disk, P: Disk> Vol<L, P> {
 
     /// The committed pages.
     pub closed spec fn pgs(&self) -> Pgs {
-        redo(self.duo.file()@.pages, self.duo.log()@.synced)
+        redo(self.duo.file().pages, self.duo.log()@.synced)
     }
 
-    pub closed spec fn past(&self) -> Seq<Moment> {
-        self.duo.past()
+    /// The device. Its `trace` is the past: every state it was in.
+    pub closed spec fn dev(&self) -> DiskState {
+        self.duo.dev()
     }
 
-    /// What the two devices are now.
-    pub closed spec fn devices(&self) -> Moment {
-        self.duo.now()
-    }
-
-    pub proof fn lemma_devices(&self)
+    pub proof fn lemma_dev(&self)
         requires
             self.inv(),
-            !self.dead(),
         ensures
-            self.past().len() > 0,
-            self.past().last() == self.devices(),
+            self.dead() == self.dev().dead,
+            self.dev().trace.len() > 0,
+            self.dev().trace.last() == self.dev().media,
     {
-        self.duo.lemma_inv();
+        self.duo.lemma_quiet();
     }
 
     pub open spec fn hist(&self) -> History<Pgs> {
-        hist_of(self.past())
-    }
-
-    proof fn lemma_quiet(&self)
-        requires
-            self.duo.inv(),
-            !self.dead(),
-            covers(self.duo.file()@, self.duo.log()@.synced),
-        ensures
-            log_gives(self.duo.now().log, self.duo.log()@.synced, self.duo.log()@.synced),
-            file_gives(self.duo.now().file, self.duo.log()@.synced, self.pgs()),
-    {
-        self.duo.lemma_inv();
-        self.duo.log().lemma_quiet();
-        self.duo.file().lemma_quiet();
-        lemma_file_gives(self.duo.now().file, self.duo.file()@, -1, self.duo.log()@.synced);
+        hist_of(self.dev().trace)
     }
 
     pub proof fn lemma_durable(&self)
@@ -383,76 +231,85 @@ impl<L: Disk, P: Disk> Vol<L, P> {
         ensures
             durable(self.hist(), self.pgs()),
     {
-        self.lemma_quiet();
-        self.duo.lemma_inv();
-        let rs = self.duo.log()@.synced;
-        lemma_moment(self.duo.now(), rs, rs, self.pgs(), self.pgs());
-        assert(self.hist().last() == outcomes(self.past().last()));
+        self.duo.lemma_quiet();
+        let (n, rs, v) = (self.duo.n(), self.duo.log()@.synced, self.duo.file());
+        assert(self.hist().last() == outcomes(self.dev().media));
+        assert forall|r: Option<Pgs>| #[trigger] self.hist().last().contains(r) implies r == Some(self.pgs()) by {
+            assert(after_crash(self.dev().media, r));
+            let img = choose|img: Image| #[trigger] self.dev().media.crash_image(img) && rec(img, r);
+            assert(both(n, rs, rs, v, -1)(img));
+            lemma_gives(img, n, rs, rs, v, -1);
+        }
     }
 
-    /// A new volume of `file`'s size in which nothing is stored. Nothing is promised about a crash before it returns.
-    pub fn create(log: L, file: P) -> (r: Result<Self, DbError>)
+    /// A new volume on `dev` in which nothing is stored, with a log of `log` blocks; one block is the header and the rest are
+    /// pages. Nothing is promised about a crash before it returns.
+    pub fn create(dev: D, log: u64) -> (r: Result<Self, DbError>)
         requires
-            log@.ready(),
-            file@.ready(),
+            dev@.ready(),
         ensures
             r matches Ok(v) ==> {
                 &&& v.inv()
                 &&& !v.dead()
-                &&& v.pgs().len() == file@.blocks()
+                &&& v.pgs().len() == dev@.blocks() - 1 - log
             },
     {
-        let (n, m) = (file.blocks(), log.blocks());
-        if m == 0 || n > usize::MAX as u64 {
+        let n = dev.blocks();
+        if log == 0 || log >= n || n > usize::MAX as u64 {
             return Err(DbError::Full);
         }
-        let duo = match Duo::create(log, file) {
+        let duo = match Duo::create(dev, log) {
             Ok(d) => d,
             Err(_) => return Err(DbError::Io),
         };
-        Ok(Vol { duo, over: nones(n as usize), cap: m - 1 })
+        proof {
+            duo.lemma_quiet();
+        }
+        Ok(Vol { duo, over: nones((n - 1 - log) as usize), cap: log - 1 })
     }
 
     /// Opens a volume as a crash left it, provided whatever that crash can leave is readable. What it finds is one of the
     /// outcomes the crash could have, and from here on is durable; a crash meanwhile has no outcome the first could not.
-    pub fn open(log: L, file: P) -> (r: Result<Self, DbError>)
+    pub fn open(dev: D) -> (r: Result<Self, DbError>)
         requires
-            log@.ready(),
-            file@.ready(),
-            !after_crash(Moment { log: log@.media, file: file@.media }, None),
+            dev@.ready(),
+            !after_crash(dev@.media, None),
         ensures
             r matches Ok(v) ==> {
-                let m = Moment { log: log@.media, file: file@.media };
                 &&& v.inv()
                 &&& !v.dead()
-                &&& v.pgs().len() == file@.blocks()
-                &&& after_crash(m, Some(v.pgs()))
-                &&& forall|k: int, x: Option<Pgs>| 0 <= k < v.hist().len() && #[trigger] v.hist()[k].contains(x) ==> after_crash(m, x)
+                &&& after_crash(dev@.media, Some(v.pgs()))
+                &&& forall|k: int, x: Option<Pgs>|
+                    dev@.trace.len() <= k < v.hist().len() && #[trigger] v.hist()[k].contains(x) ==> after_crash(dev@.media, x)
             },
     {
-        let (n, m) = (file.blocks(), log.blocks());
-        if m == 0 || n > usize::MAX as u64 {
+        let blocks = dev.blocks();
+        if blocks > usize::MAX as u64 {
             return Err(DbError::Full);
         }
-        let ghost (l0, f0) = (log@, file@);
-        let ghost m0 = Moment { log: l0.media, file: f0.media };
+        let ghost d0 = dev@;
+        let ghost cur = d0.media.cur;
         proof {
-            lemma_now(m0, None);
+            lemma_cur_image(d0.media);
+            assert(!rec(cur, None));
         }
-        let (duo, recs) = match Duo::open(log, file) {
+        let ghost n = choose|n: u64| #[trigger] laid(cur, n) && wal_good(log_of(n, cur));
+        let (duo, recs) = match Duo::open(dev) {
             Ok(x) => x,
-            Err(WalError::Corrupt) => return Err(DbError::Corrupt),
+            Err((WalError::Corrupt, _)) => return Err(DbError::Corrupt),
             Err(_) => return Err(DbError::Io),
         };
-        let over = replay(nones(n as usize), recs);
-        let v = Vol { duo, over, cap: m - 1 };
+        let count = duo.len();
         proof {
-            let rs = duo.log()@.synced;
-            v.lemma_quiet();
-            assert(pages_of(f0.media.cur) =~= duo.file()@.pages);
-            lemma_now(m0, Some(v.pgs()));
-            lemma_open_log(m0, l0, duo.log().disk());
-            lemma_open_hist(m0, l0, duo.log().disk(), f0, duo.file().disk(), rs, v.pgs());
+            duo.lemma_quiet();
+            assert(laid(cur, n));
+        }
+        let over = replay(nones(count as usize), recs);
+        let cap = duo.log_len() - 1;
+        let v = Vol { duo, over, cap };
+        proof {
+            assert(rec(cur, Some(v.pgs())));
+            lemma_opened(d0, duo.dev(), n);
         }
         Ok(v)
     }
@@ -464,6 +321,9 @@ impl<L: Disk, P: Disk> Vol<L, P> {
             n == self.pgs().len(),
             n <= u64::MAX,
     {
+        proof {
+            self.duo.lemma_quiet();
+        }
         self.over.len()
     }
 
@@ -477,9 +337,13 @@ impl<L: Disk, P: Disk> Vol<L, P> {
             r matches Ok(d) ==> d@.len() == PAGE && (self.pgs()[p as int] matches Some(x) ==> d@ == x),
             r matches Err(e) ==> e is Read || e is Corrupt,
     {
-        let n = self.over.len();
-        assert(p < n);
+        let _n = self.over.len();
         proof {
+            self.duo.lemma_quiet();
+        }
+        assert(p < _n);
+        proof {
+            self.duo.lemma_quiet();
             assert(opt(self.over@[p as int]) == top(self.duo.log()@.synced, p as int));
         }
         if let Some(d) = &self.over[p as usize] {
@@ -521,53 +385,44 @@ impl<L: Disk, P: Disk> Vol<L, P> {
                 self.cap == old(self).cap,
                 self.duo.log()@.synced == rs,
                 atomic(old(self).hist(), self.hist(), s, s),
-                forall|b: int| 0 <= b < p ==> #[trigger] self.duo.file()@.pages[b] == s[b],
+                forall|b: int| 0 <= b < p ==> #[trigger] self.duo.file().pages[b] == s[b],
             decreases n - p,
         {
+            proof {
+                self.duo.lemma_quiet();
+                assert(opt(self.over@[p as int]) == top(rs, p as int));
+            }
             if let Some(d) = &self.over[p] {
                 let d = copy(d);
                 let ghost o = *self;
-                proof {
-                    o.lemma_quiet();
-                    assert(opt(o.over@[p as int]) == top(rs, p as int));
-                }
                 let r = self.duo.write(p as u64, d);
                 proof {
-                    let (v, w) = (o.duo.file()@, self.duo.file()@);
-                    assert(w.pages.len() == v.pages.len());
+                    let v = o.duo.file();
+                    self.duo.lemma_quiet();
+                    lemma_step(o.dev(), self.dev(), o.duo.n(), rs, rs, v, p as int);
+                    lemma_atomic(old(self).hist(), o.hist(), self.hist(), s);
                     if r is Ok {
-                        assert(covers(w, rs)) by {
-                            assert forall|b: int| 0 <= b < w.pages.len() && #[trigger] top(rs, b) is None implies w.settled[b] by {
-                                assert(v.settled[b]);
-                            }
+                        let w = self.duo.file();
+                        assert forall|b: int| 0 <= b < w.pages.len() && #[trigger] top(rs, b) is None implies w.settled[b] by {
+                            assert(v.settled[b]);
                         }
                         assert(self.pgs() =~= s);
-                        self.lemma_quiet();
                     }
-                    lemma_file_moved(o.past(), o.duo.now().log, o.duo.file().disk(), self.duo.file().disk(), v, p as int, w, rs, s);
-                    lemma_atomic(old(self).hist(), o.hist(), self.hist(), s);
                 }
                 if r.is_err() {
                     return Err(DbError::Io);
-                }
-            } else {
-                proof {
-                    assert(opt(self.over@[p as int]) == top(rs, p as int));
                 }
             }
             p += 1;
         }
         let ghost o = *self;
         proof {
-            o.lemma_quiet();
+            o.duo.lemma_quiet();
         }
         let r = self.duo.flush();
         proof {
-            if r is Ok {
-                assert(self.pgs() =~= s);
-                self.lemma_quiet();
-            }
-            lemma_file_moved(o.past(), o.duo.now().log, o.duo.file().disk(), self.duo.file().disk(), o.duo.file()@, -1, self.duo.file()@, rs, s);
+            self.duo.lemma_quiet();
+            lemma_step(o.dev(), self.dev(), o.duo.n(), rs, rs, o.duo.file(), -1);
             lemma_atomic(old(self).hist(), o.hist(), self.hist(), s);
         }
         if r.is_err() {
@@ -575,21 +430,20 @@ impl<L: Disk, P: Disk> Vol<L, P> {
         }
         let ghost o = *self;
         proof {
-            assert(o.duo.file()@.pages =~= s);
-            self.duo.lemma_inv();
-            self.duo.file().lemma_quiet();
-            lemma_file_gives(self.duo.now().file, self.duo.file()@, -1, Seq::empty());
+            o.duo.lemma_quiet();
+            assert(o.duo.file().pages =~= s);
             assert(redo(s, Seq::empty()) =~= s);
+            assert(self.pgs() =~= s);
         }
         let r = self.duo.reset();
         self.over = nones(n);
         proof {
+            self.duo.lemma_quiet();
             if r is Ok {
                 assert(self.duo.log()@.synced =~= Seq::empty());
-                self.lemma_quiet();
                 assert(self.pgs() =~= s);
             }
-            lemma_log_moved(o.past(), o.duo.log().disk(), self.duo.log().disk(), o.duo.now().file, Seq::empty(), rs, Seq::empty(), s, s);
+            lemma_step(o.dev(), self.dev(), o.duo.n(), Seq::empty(), rs, o.duo.file(), -1);
             lemma_atomic(old(self).hist(), o.hist(), self.hist(), s);
         }
         if r.is_err() {
@@ -662,19 +516,14 @@ impl<L: Disk, P: Disk> Vol<L, P> {
             assert forall|b: int| #[trigger] top(rs.push(rec@), b) == or(last_write(ws@, b), top(rs, b)) by {
                 lemma_top_push(rs, rec@, b);
             }
-            assert(redo(o.duo.file()@.pages, rs.push(rec@)) =~= t);
-            o.duo.lemma_inv();
-            o.duo.file().lemma_quiet();
-            lemma_file_gives(o.duo.now().file, o.duo.file()@, -1, rs);
-            lemma_file_gives(o.duo.now().file, o.duo.file()@, -1, rs.push(rec@));
+            o.duo.lemma_quiet();
+            assert(redo(o.duo.file().pages, rs.push(rec@)) =~= t);
         }
         let r = self.duo.sync();
         proof {
             let rs = o.duo.log()@.synced;
-            if r is Ok {
-                self.lemma_quiet();
-            }
-            lemma_log_moved(o.past(), o.duo.log().disk(), self.duo.log().disk(), o.duo.now().file, rs, rs.push(rec@), rs.push(rec@), s, t);
+            self.duo.lemma_quiet();
+            lemma_step(o.dev(), self.dev(), o.duo.n(), rs, rs.push(rec@), o.duo.file(), -1);
             lemma_atomic(old(self).hist(), o.hist(), self.hist(), s);
         }
         if r.is_err() {

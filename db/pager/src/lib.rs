@@ -1,3 +1,9 @@
-pub mod fmt;
-pub mod redo;
+//! An ordered map with atomic batches (`kv`, `dbspec`'s `Kv`) in one file. Below it: `duo`, the file: header, log, pages, and
+//! what a crash in each call leaves; `pager`, one page transaction at a time with allocation; `redo`, what a log record does to
+//! the pages; `vol`, atomic batches of page writes with recovery; `fmt`, numbers in pages.
 pub mod duo;
+pub mod fmt;
+pub mod kv;
+pub mod pager;
+pub mod redo;
+pub mod vol;

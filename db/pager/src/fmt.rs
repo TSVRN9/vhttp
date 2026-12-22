@@ -44,8 +44,8 @@ pub fn read_le64(d: &Vec<u8>, i: usize, Ghost(x): Ghost<u64>) -> (r: u64)
     ensures
         r == x,
 {
-    let n = d.len();
-    assert(i + 8 <= n);
+    let _n = d.len();
+    assert(i + 8 <= _n);
     let (lo, hi) = (read_le32(d.as_slice(), i), read_le32(d.as_slice(), i + 4));
     proof {
         let s = d@.subrange(i as int, i + 8);

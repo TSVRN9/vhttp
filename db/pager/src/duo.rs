@@ -428,9 +428,9 @@ impl<D: Disk> Duo<D> {
         ensures
             self.dev().trace.len() > 0,
             self.dev().trace.last() == self.dev().media,
+            self.file().pages.len() == self.count(),
+            self.file().settled.len() == self.count(),
             !self.dead() ==> {
-                &&& self.file().pages.len() == self.count()
-                &&& self.file().settled.len() == self.count()
                 &&& forall|img: Image| #[trigger]
                     self.dev().media.crash_image(img) ==> both(self.n(), self.log()@.synced, self.log()@.synced, self.file(), -1)(img)
             },

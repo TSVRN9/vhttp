@@ -21,10 +21,10 @@ in Verus. This file is the plan of record; the premises are in `TRUSTED.md` besi
 | dir | crate | what it is | sees below | offers above |
 |---|---|---|---|---|
 | `db/spec` | `dbspec` | byte strings and their order, crash histories, serializability, the `Kv` seam; no layer's code | | |
-| `db/disk` | `db-disk` | the disk premise (`Disk`), checksummed pages, a crash-atomic write-ahead log | `Disk` | `PageStore<D>`, `Wal<D>` |
+| `db/disk` | `db-disk` | the disk premise (`Disk`), checksummed pages, a crash-atomic write-ahead log | `Disk` | `PageStore`, `Wal`, each on a `Part` of a device |
 | `db/disk-file` | `db-disk-file` | plain Rust: `Disk` on a file | std | `Disk` |
 | `db/btree` | `dbtree` | B+-tree in fixed pages with alloc and free | its `store::PageStore` | `BTree` |
-| `db/pager` | `dbpager` | log + page file + page allocator = atomic page transactions; with the tree on top, `Kv` | `Wal`, `PageStore<D>`, `BTree` | `Kv` |
+| `db/pager` | `dbpager` | log + page file + page allocator = atomic page transactions; with the tree on top, `Kv` | `Wal`, `PageStore`, `BTree` | `Kv` |
 | `db/txn` | `db-txn` | many open transactions, strictly serializable, crash-consistent | `Kv` | `TxnDb` |
 | `db/query` | `db-query` | SQL subset on one ordered map | its `map::OrderedMap` | statements |
 | `db/kvdb` | `dbkv` | `OrderedMap` on a `TxnDb` transaction; the composition and the end-to-end theorem | all | `Db`, `create`, `open`, `theorem`, `SqlMap` |
@@ -59,8 +59,9 @@ statement in the public `ensures`, where a reader can check it; its price is the
    writes and versions in memory. Group commit later merges batches without changing a seam.
 4. **Free pages are a linked list through the page file, its head and the high-water mark in page 0** (SQLite's
    freelist). They commit with the tree's pages, so no page leaks across a crash.
-5. **Two files, log and pages.** A crash of the pair is any crash image of each at that moment. The pair's order of steps is
-   recorded by one small module (`dbpager::duo`), the only code that touches either.
+5. **One file: header, log, pages.** SQLite keeps its log in a second file and has to bind the two by salts and naming; a backup or a rename
+   can part them. Here they are one device, so a crash finds one of the states in the device's own `trace`, and nothing has to be said of
+   pairs. `dbpager::duo` is the only code that touches the device.
 6. **The first I/O error ends the handle** (`dead`). Retrying a failed fsync is unsound on Linux.
 7. **SQL is a client of a transaction**, never of pages, so it inherits atomicity, isolation and durability.
 
@@ -78,7 +79,7 @@ Merge `phase-db-lead` first; it holds all the branches, in `db/`. Keep working i
 
 ## The end-to-end theorem
 
-For every two devices that satisfy `Disk`, with `kv` the committed map:
+For every device that satisfies `Disk`, with `kv` the committed map:
 
 - **T1 Durability and atomicity.** Between calls, whatever a crash leaves reopens to a state that holds every synced transaction
   and each transaction whole or not at all. During a call the same holds of the history before or after it.
@@ -87,8 +88,8 @@ For every two devices that satisfy `Disk`, with `kv` the committed map:
   asked and were answered: some order of exactly the committed transactions, run one by one, gives every answer and the
   current state, and respects real time; transactions that did not commit also saw one state of that order. `Conflict` is
   returned only when something the transaction read was written since it began. *Proved:* `theorem`.
-- **T3 Recovery.** `open` on devices whose every crash outcome is a database returns, if `Ok`, one of those outcomes, and a
-  crash while it runs is no worse than the one before, so it can be repeated. `theorem` gives `open`'s precondition for devices
+- **T3 Recovery.** `open` on a device whose every crash outcome is a database returns, if `Ok`, one of those outcomes, and a
+  crash while it runs is no worse than the one before, so it can be repeated. `theorem` gives `open`'s precondition for a device
   this database wrote. *Proved:* `dbkv::db::open`, `lemma_reopened`.
 - **T4 SQL.** Each statement's result and effect are `sem(stmt)` on the relational reading of the transaction's view. *Open*
   (`sql-executor`, `sql-session`).
@@ -121,7 +122,7 @@ top of this file; write every specification before its body; no escape hatch; rl
 ### sql-session
 
 - **Crate:** `db/kvdb`, new file `src/session.rs`; `src/sql.rs` already gives `SqlMap`, an open transaction as an `OrderedMap`.
-- **Deliverable:** `Session { txn: Option<u64> }` with `run(&mut self, db: &mut Db<L, P>, sql: &[u8], params)`: BEGIN, COMMIT, ROLLBACK,
+- **Deliverable:** `Session { txn: Option<u64> }` with `run(&mut self, db: &mut Db<D>, sql: &[u8], params)`: BEGIN, COMMIT, ROLLBACK,
   and a statement outside a transaction in one of its own, committed or aborted before the call returns.
 - **Proofs:** T4 over the whole stack: the answer is `sem` of the statement on `rel(db.seen(t))`; the only events added to
   `db.history()` are `t`'s; `init`, other transactions' snapshots and `hist` are kept (set `SqlMap`'s `base()` to what
@@ -132,7 +133,7 @@ top of this file; write every specification before its body; no escape hatch; rl
 
 - **Crate:** `db/kvdb`, new file `src/api.rs`.
 - **Deliverable:** the API a plain-Rust program should call. Verus preconditions are not checked for such a caller: today
-  `get` on an ended transaction or a dead database is out of contract. `Database<L, P>` wraps `Db` with a type invariant (`db.inv()`),
+  `get` on an ended transaction or a dead database is out of contract. `Database<D>` wraps `Db` with a type invariant (`db.inv()`),
   and every call checks `is_dead` and `is_active` and returns `Err(Closed)` or `Err(NoTxn)`. `Drop` needs nothing.
 - **Proofs:** every method has no `requires`; its `ensures` are `TxnDb`'s, or `Err` with nothing changed. `create` and `open` keep one
   precondition each, on the devices (`TRUSTED.md`, "Files this database did not write").
@@ -148,13 +149,10 @@ top of this file; write every specification before its body; no escape hatch; rl
   `Vol::open` and `Wal::open` must drop their preconditions the same way or justify them.
 - **Depends on:** nothing. Removes a paragraph of `TRUSTED.md`.
 
-### one-file
+### one-file (done)
 
-- **Crate:** `db/disk` (a `Disk` that is a range of blocks of another), `db/pager` (`duo.rs`), `db/kvdb`.
-- **Deliverable:** log and pages in one file, so there is one device and its own trace.
-- **Proofs:** `past(db)` is then the device's `trace`, not a ghost list `duo` builds, so a reader no longer checks `duo::Moment`. State
-  `theorem` over `trace`. A flush covers both ranges: use it, or show it costs nothing.
-- **Depends on:** nothing; do it before the format is called stable.
+- `db_disk::part::Part`, a range of blocks: `Log`, `Wal` and `PageStore` hold their part and get the device with each call. `duo` is the file:
+  header, log, pages. `dbkv::db::theorem` speaks of `device(db)`, whose `trace` is the past. How and why: `disk/design.md`, "One file".
 
 ### block-loss-premise
 
@@ -220,7 +218,7 @@ top of this file; write every specification before its body; no escape hatch; rl
 ### shell-and-bench
 
 - **Crate:** `db/cli`, plain Rust, no proofs.
-- **Deliverable:** a command-line shell on two files (SQL when it exists, `get/put/scan` before), and a benchmark: commits per second, point
+- **Deliverable:** a command-line shell on a file (SQL when it exists, `get/put/scan` before), and a benchmark: commits per second, point
   reads, scans, open time against log length, file against SQLite with `synchronous=FULL`. Numbers in `docs/db/bench.md`; the three
   worst costs named.
 - **Depends on:** `checked-api`.
