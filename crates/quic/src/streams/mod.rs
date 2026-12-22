@@ -2151,6 +2151,19 @@ pub open spec fn grants_kept(s0: Streams, s1: Streams) -> bool {
     s1.grants_spec() == s0.grants_spec() && ends_up(s0, s1)
 }
 
+pub proof fn lemma_ends_up_trans(a: Streams, b: Streams, c: Streams)
+    requires
+        ends_up(a, b),
+        ends_up(b, c),
+    ensures
+        ends_up(a, c),
+{
+    assert forall|j: u64| #[trigger] a.ends_spec().contains_key(j) implies c.ends_spec().contains_key(j) && a.ends_spec()[j]
+        <= c.ends_spec()[j] by {
+        assert(b.ends_spec().contains_key(j));
+    }
+}
+
 /// `grants_kept` composes.
 pub proof fn lemma_grants_trans(a: Streams, b: Streams, c: Streams)
     requires
@@ -2159,10 +2172,7 @@ pub proof fn lemma_grants_trans(a: Streams, b: Streams, c: Streams)
     ensures
         grants_kept(a, c),
 {
-    assert forall|j: u64| #[trigger] a.ends_spec().contains_key(j) implies c.ends_spec().contains_key(j) && a.ends_spec()[j]
-        <= c.ends_spec()[j] by {
-        assert(b.ends_spec().contains_key(j));
-    }
+    lemma_ends_up_trans(a, b, c);
 }
 
 /// The send limit a stream of ours starts with (§18.2).

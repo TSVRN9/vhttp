@@ -13,8 +13,6 @@ use crate::datagram::SpecPlain;
 use crate::datagram::PathId;
 use crate::path::PathState;
 #[cfg(verus_keep_ghost)]
-use crate::conn::conn_credit_kept;
-#[cfg(verus_keep_ghost)]
 use crate::path::{MAX_PATHS, MAX_RESPONSES};
 use crate::path::Paths;
 #[cfg(verus_keep_ghost)]
@@ -110,6 +108,11 @@ pub open spec fn none_validated(a: SpecConn, b: SpecConn) -> bool {
         ==> a.paths.paths.has(q) && a.paths.paths.state_spec(q) is Validated
 }
 
+/// The streams are as they were, or gone with a close.
+pub open spec fn streams_still(a: SpecConn, b: SpecConn) -> bool {
+    b.streams.streams == a.streams.streams || b.streams.streams is None
+}
+
 /// Frame `f` of a packet to `dcid` on `path` was processed (`Ok`), taking `a` to `b`.
 #[verifier::opaque]
 pub open spec fn frame_fx(a: SpecConn, b: SpecConn, path: PathId, dcid: Seq<u8>, f: SpecFrame) -> bool {
@@ -122,7 +125,7 @@ pub open spec fn frame_fx(a: SpecConn, b: SpecConn, path: PathId, dcid: Seq<u8>,
     &&& is_stream_layer_frame(f) ==> (a.streams.streams matches Some(s0) && b.streams.streams matches Some(s1)
         && frame_post(s0, s1, f, event_views(a.streams.events), event_views(b.streams.events), Ok(())))
     // §4.1, §4.6: no other frame gives credit.
-    &&& !is_stream_layer_frame(f) ==> conn_credit_kept(a, b)
+    &&& !is_stream_layer_frame(f) ==> streams_still(a, b)
     &&& f matches SpecFrame::NewConnectionId { seq, retire_prior_to, cid, reset_token } ==> exists|m: PeerCids| #[trigger]
         marks_only(m, b.cids.peer_cids) && new_cid_taken(a.cids.peer_cids, m, seq, retire_prior_to, cid, reset_token)
     &&& f matches SpecFrame::RetireConnectionId(s) ==> retire_taken(a.cids.local_cids, b.cids.local_cids, s, dcid)
@@ -339,9 +342,11 @@ pub proof fn lemma_pkts_done(a: SpecConn, b: SpecConn, path: PathId, len: usize,
 /// connection with an error (whose reason `conn_close_refused` gives).
 #[verifier::opaque]
 pub open spec fn dgram_fx(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>) -> bool {
-    old.lc.lc.phase_spec() is Open && packets.len() > 0 ==> {
-        ||| new.lc.lc.phase_spec() is Closing
+    if old.lc.lc.phase_spec() is Open && packets.len() > 0 {
+        ||| new.lc.lc.phase_spec() is Closing && new.streams.streams is None
         ||| exists|a: SpecConn| path_only(old, a) && #[trigger] pkts_done(a, new, path, len, packets)
+    } else {
+        streams_still(old, new)
     }
 }
 

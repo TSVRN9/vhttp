@@ -1273,6 +1273,8 @@ impl Connection {
             Connection::lemma_work_arrive(*old(self), sc, *self, cx);
             assert(dgram_fx(old(self).view_spec(), self.view_spec(), path, datagram_len, pv)) by {
                 reveal(dgram_fx);
+                reveal(parts::wf_streams);
+                assert(old(self).wf_streams() && self.wf_streams());
                 assert forall|q: PathId| #[trigger] sc.paths.has(q) implies old(self).paths.has(q) by {
                     assert(sc.paths.ids().contains(q));
                 }
@@ -1313,6 +1315,8 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
+            // No packet: no frame, so the streams are kept or closed.
+            packets@.len() == 0 ==> final(self).streams == old(self).streams || final(self).streams is None,
             // What the packets did (api_spec/frame_fx.rs).
             old(self).phase_spec() is Open && packets@.len() > 0 ==> final(self).phase_spec() is Closing || pkts_done(old(self).view_spec(),
                 final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@)),
@@ -1425,6 +1429,8 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
+            // No packet: no frame, so the streams are kept or closed.
+            packets@.len() == 0 ==> final(self).streams == old(self).streams || final(self).streams is None,
             // What the packets did (api_spec/frame_fx.rs).
             old(self).phase_spec() is Open && packets@.len() > 0 ==> final(self).phase_spec() is Closing || pkts_done(old(self).view_spec(),
                 final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@)),
