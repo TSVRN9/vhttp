@@ -195,11 +195,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
 
     /// `key_changes`' close on unread bytes: nothing of the batch `dv` is applied (split from it for the rlimit).
     #[verifier::spinoff_prover]
-    fn close_unread(&mut self, Ghost(dv): Ghost<Seq<SpecTlsEvent>>, now: u64, Tracked(b): Tracked<&mut Budget>)
+    fn close_unread(&mut self, code: u64, Ghost(dv): Ghost<Seq<SpecTlsEvent>>, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             crate::api_spec::qs_tls::told_at(old(self).view(), dv, 0),
+            code <= 0x3fff_ffff_ffff_ffff,
             old(b).n() >= k_bytes(0),
         ensures
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
@@ -217,11 +218,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             !(final(self).view().h3s.conn.v_phase_spec() is Open),
             old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_phase_spec() is Closing
-                && final(self).view().h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty())),
+                && final(self).view().h3s.conn.v_close_spec() == Some((false, code, Seq::<u8>::empty())),
             old(b).n() - final(b).n() <= k_bytes(0),
     {
         let ghost v0 = self.view();
-        self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
+        self.shut(code, now, Tracked(b));
         proof {
             lemma_kp_same(v0, self.view());
             lemma_upto_kept(v0, self.view(), crate::api_spec::qs_tls::answers(v0.log).len() - dv.len());
@@ -292,11 +293,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v0 = self.view();
         let (to_hs, done) = key_events(ev);
         if (to_hs || done) && self.unconsumed(Level::Initial, PacketKind::Initial, Tracked(b)) {
-            self.close_unread(Ghost(tls_events(ev@)), now, Tracked(b));
+            self.close_unread(PROTOCOL_VIOLATION, Ghost(tls_events(ev@)), now, Tracked(b));
             return false;
         }
         if done && self.unconsumed(Level::Handshake, PacketKind::Handshake, Tracked(b)) {
-            self.close_unread(Ghost(tls_events(ev@)), now, Tracked(b));
+            self.close_unread(PROTOCOL_VIOLATION, Ghost(tls_events(ev@)), now, Tracked(b));
             return false;
         }
         proof {
