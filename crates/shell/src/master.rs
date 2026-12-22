@@ -131,9 +131,10 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     &&& a.len() > 0 ==> !(a.last() is Gone)
     &&& match x {
         Act::Tick { at } => 0 <= at < h.len() && h[at] is Clock,
-        Act::Opened { at, off, gen, seen, p } => this_turns(h, a, at) && opened_ok(h, cfg, l, a, at, off, gen, seen, p),
+        Act::Opened { at, off, gen, seen, p } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && opened_ok(h, cfg, l, a, at, off, gen, seen, p),
         // one is enough: it ends the connection
-        Act::Refused { at, off, gen, seen, p, code } => this_turns(h, a, at) && !ending(h, cfg, l, a) && refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
+        Act::Refused { at, off, gen, seen, p, code } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && !ending(h, cfg, l, a)
+            && refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
         Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand),
         Act::Read { id, n, fin } => id % 2 == 0 && read_ok(h, a, id, n, fin),
         Act::Acked { k, pn, grow } => find_pkt(pkts(h, a), k, pn) is Some && !is_acked(a, k, pn) && ack_got(h, a, k, pn) && (grow
@@ -153,6 +154,28 @@ pub open spec fn this_turns(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     match last_tick(a) {
         Some(t) => tick_of(h, at) == t,
         None => forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: b, .. } ==> b == at),
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.7
+//# Received
+//# packets protected with 1-RTT keys MAY be stored and later decrypted
+//# and used once the handshake is complete.
+/// `p` is a 1-RTT packet of an earlier turn's datagram `h[at]`, kept until the handshake completed, which it did in this turn.
+pub open spec fn held_back(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p: SpecPlain) -> bool {
+    p.kind is OneRtt && !hs_complete(h, cfg, l, before_tick(a)) && (last_tick(a) matches Some(t) && at < t)
+}
+
+/// The acts of the turns before the one the connection is in.
+pub open spec fn before_tick(a: Seq<Act>) -> Seq<Act>
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        a
+    } else if a.last() is Tick {
+        a.drop_last()
+    } else {
+        before_tick(a.drop_last())
     }
 }
 
@@ -220,10 +243,13 @@ pub open spec fn alive(h: Seq<Ev>, ls: Seq<Life>, at: int) -> Set<int> {
     )
 }
 
-/// The last clock read of a life that is over.
+/// The last clock read of a life that is over, or its first datagram if it saw none.
 pub open spec fn before_gone(l: Life) -> Option<int> {
     if l.acts.len() > 0 && l.acts.last() is Gone {
-        last_tick(l.acts)
+        match last_tick(l.acts) {
+            Some(t) => Some(t),
+            None => Some(born(l)),
+        }
     } else {
         None
     }

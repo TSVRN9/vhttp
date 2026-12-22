@@ -196,6 +196,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | ptoloss: every such pair had to be found | 9002 7.6.2 | `persistent_seen`: one space, declared lost at one event |
 | closes: no ground when 4 bytes cannot encode the next number | 9000 17.1 | `spent` |
 | closes: a NEW_CONNECTION_ID that clashes had to end the connection | 9000 19.15 | a MAY: moved to `may_close` |
+| cl-live: a 1-RTT packet had to be opened in its own turn | 9001 5.7 | `held_back`: kept until the handshake completes, opened in that turn |
 
 | Too weak | RFC | In the statement |
 |---|---|---|
