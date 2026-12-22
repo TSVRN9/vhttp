@@ -984,7 +984,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + MAX_UDP_PAYLOAD,
             old(b).n() - final(b).n() <= x_pump_refeed(),
     {
-        hide(qs_ensures_feed);
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
