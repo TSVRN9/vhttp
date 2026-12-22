@@ -354,6 +354,8 @@ impl PageStore {
                 ==> #[trigger] self.on(final(dev)@).settled[c],
             r is Err ==> old(dev)@.faulty,
             self.part().steps(old(dev)@, final(dev)@, |img: Image| keeps(self.on(old(dev)@), p as int, img)),
+            self.part().moved(old(dev)@, final(dev)@),
+            forall|c: int| 0 <= c < self.part().n && c != p ==> #[trigger] self.part().on(final(dev)@).may[c] == self.part().on(old(dev)@).may[c],
     {
         let ghost part = self.part;
         let ghost d0 = dev@;
@@ -414,6 +416,8 @@ impl PageStore {
             ).settled[c],
             r is Err ==> old(dev)@.faulty,
             self.part().steps(old(dev)@, final(dev)@, |img: Image| keeps(self.on(old(dev)@), -1, img)),
+            self.part().moved(old(dev)@, final(dev)@),
+            forall|img: Image| #[trigger] self.part().on(final(dev)@).crash_image(img) ==> self.part().on(old(dev)@).crash_image(img),
     {
         let ghost part = self.part;
         let ghost d0 = dev@;
@@ -424,7 +428,7 @@ impl PageStore {
         proof {
             part.lemma_wf(d0);
             lemma_flushed(m0);
-            assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies q(img) by {
+            assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies m0.crash_image(img) && q(img) by {
                 if r is Ok {
                     lemma_flushed_image(m0, img);
                 }

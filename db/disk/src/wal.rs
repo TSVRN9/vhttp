@@ -587,6 +587,15 @@ impl Wal {
     {
     }
 
+    pub proof fn lemma_room(&self, d: DiskState)
+        requires
+            self.inv(d),
+            !d.dead,
+        ensures
+            self.room() <= blocks_of(self.part().n as int) - 1,
+    {
+    }
+
     /// Of a log on a dead device nothing is claimed.
     pub proof fn lemma_dead(&self, a: DiskState, b: DiskState)
         requires

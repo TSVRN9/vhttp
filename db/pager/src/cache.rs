@@ -3,7 +3,7 @@
 //! room. Reading fills it, through a shared reference, so it is in a lock (`vstd`'s, proved); what the lock promises of its
 //! contents, `Clean`, is what a read of the device would have answered.
 use crate::redo::*;
-use crate::vol::copy;
+use crate::fmt::copy;
 use db_disk::page::PAGE;
 use vstd::prelude::*;
 use vstd::rwlock::*;

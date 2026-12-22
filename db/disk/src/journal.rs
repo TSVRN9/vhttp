@@ -446,6 +446,13 @@ impl Journal {
         blocks_of((self.part().n / 2) as int) - 1
     }
 
+    pub fn part_exec(&self) -> (r: Part)
+        ensures
+            r == self.part(),
+    {
+        self.part
+    }
+
     pub fn gen_exec(&self) -> (g: u32)
         ensures
             g == self.gen(),
@@ -461,7 +468,24 @@ impl Journal {
             self.settled() ==> self.sure(),
             !d.dead ==> self.part().ready(d),
             !d.dead && self.settled() ==> self@.synced.len() > 0,
+            !d.dead && self.settled() ==> self.room() <= self.cap(),
     {
+        if !d.dead && self.main is Some {
+            self.main->Some_0.lemma_room(d);
+        }
+    }
+
+    /// All records, synced and buffered, fit in the blocks of a log.
+    pub proof fn lemma_size(&self, d: DiskState)
+        requires
+            self.inv(d),
+            !d.dead,
+            self.settled(),
+        ensures
+            encode(self@.synced + self@.buffered).len() == encode(self@.synced).len() + encode(self@.buffered).len(),
+            encode(self@.synced + self@.buffered).len() <= DATA * self.cap(),
+    {
+        self.main->Some_0.lemma_size(d);
     }
 
     /// What is done elsewhere on the device does not touch the journal.
