@@ -40,7 +40,7 @@ SQLite's alone, and between 0.6 and 1.4 times beside writers.
 
 ## One flush a commit
 
-A database made with `Flushes::One` (`dbsh --one-flush`; `pager/interface.md` says what it gives up) beside the default, 2026-12-22, 20000 rows. from the tables at the end,
+A database made with `Flushes::One` (`dbsh --one-flush`; `pager/interface.md` says what it gives up) beside the default, 2026-12-22, 20000 rows, from the tables at the end,
 where it is *ours, one flush*.
 
 | operation | two flushes | one flush | SQLite, WAL |
