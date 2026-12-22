@@ -130,7 +130,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     }
 
     /// What the server measures of itself: the bytes each connection holds, the bytes it holds, the steps of each turn
-    /// (`master::Res`). A stopping server's `part` is no turn: its steps are `last_used`, bounded by `X_TURN`, not listed here.
+    /// (`master::Res`).
     pub closed spec fn res(&self) -> Res {
         Res { conns: slot_bytes(self.u.view().slots), mem: self.u.mem_len(), steps: self.steps@ }
     }
@@ -232,7 +232,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
                     lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty() });
                     lemma_mem_bounded(s2, u.mem_len(), u.tables_mem(), Seq::empty());
-                    lemma_no_dgrams(s2.hist);
+                    lemma_tally_boot(Ev::Start { cfg: s0.cfg }, e, pool0);
                 }
                 Ok(
                     Server {
@@ -277,8 +277,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // timer due moves a due one past the turn's clock.
             timers_armed(r.view()),
             // `crate::requests`: no request is owed an answer once the backlog is empty, and only then the next turn waits
-            rested(r.view()),
-            // `crate::requests`: the next turn sleeps only if no request is owed an answer
             rested(r.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
             // a turn waits only with no timer due and nothing backlogged, and no later than the earliest timer
@@ -363,6 +361,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_mem_bounded(v4, u.mem_len(), u.tables_mem(), steps@.push(used));
             lemma_told_trans(v0, v2, v3);
             lemma_told_trans(v0, v3, v4);
+            lemma_explained_held(v4, run4, units4);
+            lemma_rested(v4);
             if now < u64::MAX && timer_due(v0, now) {
                 let c = choose|c: ConnId| #[trigger] v0.timers.contains_key(c) && v0.timers[c] <= now;
                 assert(v2.timers.contains_key(c) && v2.timers[c] <= now);
@@ -491,6 +491,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         if !u.stopping() || !u.holds(c) {
             proof {
                 lemma_explained_server_ok(v0, run@, units@);
+                lemma_explained_held(v0, run@, units@);
+                lemma_rested(v0);
                 lemma_one_clock(v0, run@, units@);
                 lemma_mem_bounded(v0, u.mem_len(), u.tables_mem(), steps@);
             }
@@ -537,6 +539,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_told_slot(v0, v3, c);
             lemma_told_slot(v3, v4, c);
             lemma_turn_preserves(v0, v2, v3, v4, run4, units4, 0, tout, e1, e2, b3, b.n());
+            lemma_explained_held(v4, run4, units4);
+            lemma_rested(v4);
             lemma_one_clock(v4, run4, units4);
             lemma_x_turn_size(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size);
             let r0 = Res { conns: Seq::empty(), mem: 0, steps: steps@ };
@@ -624,11 +628,10 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
         last_now == u.view().last_now,
         held matches Some((len, _)) ==> len <= MAX_RECV,
     ensures
-        final(io).origin() == old(io).origin(),
+        kept(*old(io), *final(io)),
         forall|h: Seq<Ev>| #[trigger]
-            tallies(old(io).sent(), old(io).got(), h, waiting(held, old(rx)@)) ==> tallies(
-                final(io).sent(),
-                final(io).got(),
+            tallies(old(io).seen(), h, waiting(held, old(rx)@)) ==> tallies(
+                final(io).seen(),
                 h,
                 waiting(r.0, final(rx)@),
             ),

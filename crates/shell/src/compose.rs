@@ -404,9 +404,9 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
 }
 
 /// The 1-RTT keys: a connection moved by one of its relations carries its key history (`lemma_key_step`).
-proof fn lemma_moved_keys(a: SpecQuicServer, b: SpecQuicServer, h: KpHist) -> (n: KpHist)
+proof fn lemma_moved_keys(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer, h: KpHist) -> (n: KpHist)
     requires
-        conn_moved(a, b),
+        conn_moved(names, a, b),
         key_hist_ok(a, h),
     ensures
         key_moved(a, h, b, n),
@@ -459,8 +459,8 @@ proof fn lemma_run_push_keys(run: Seq<SpecServer>, u: Unit, new: SpecServer)
         let n = if !new.slots.contains_key(c) {
             arbitrary()
         } else if old.slots.contains_key(c) {
-            assert(conn_moved(old.slots[c].q, new.slots[c].q));
-            lemma_moved_keys(old.slots[c].q, new.slots[c].q, hs[run.len() - 1])
+            assert(conn_moved(cert_names(old.cfg), old.slots[c].q, new.slots[c].q));
+            lemma_moved_keys(cert_names(old.cfg), old.slots[c].q, new.slots[c].q, hs[run.len() - 1])
         } else {
             lemma_new_slot_keys(old, u, new, c);
             choose|n: KpHist| #[trigger] key_hist_ok(new.slots[c].q, n)

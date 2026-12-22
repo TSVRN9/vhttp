@@ -2114,6 +2114,41 @@ impl Connection {
         }
     }
 
+    /// `poll_transmit_body_b` on a connection draining or closed: nothing moves but the clock. `o` is the connection as
+    /// the poll found it.
+    #[verifier::spinoff_prover]
+    proof fn lemma_poll_ended(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            o.settled(),
+            o.phase_spec() is Draining || o.phase_spec() is Closed,
+            c == (Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }),
+            o.now_spec() <= c.now_spec(),
+        ensures
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..o }, c),
+            c.wf(),
+            c.settled(),
+            c.out_log() == o.out_log(),
+            c.polled().len() == 0,
+            Connection::close_tx(o, None),
+            Connection::burst_kept(o, c),
+            c.probes_out(),
+            c.streams_out(),
+            c.crypto_kept(o),
+            drained_kept(c, o),
+            forall|now: u64| #![trigger c.timers_later(now)] now < u64::MAX && o.timers_later(now) ==> c.timers_later(now),
+            forall|now: u64| #[trigger] c.acks_later(now),
+            Connection::streams_tx(o, c),
+    {
+        reveal(parts::wf_streams);
+        reveal(parts::wf_parts);
+        reveal(Connection::tx_frame);
+        reveal(Connection::path_rules);
+        Connection::lemma_ended_same(o, c);
+        Connection::lemma_stx_cut(o, c);
+        Connection::lemma_probes_out_shut(c);
+    }
+
     /// `poll_transmit_body_b` when a live space has no packet number left (`pns_left`): closed without a word. `o` is
     /// the connection as the poll found it.
     #[verifier::spinoff_prover]
@@ -2231,25 +2266,12 @@ impl Connection {
         }
         self.polled = Ghost(Seq::empty());
         proof { self.lemma_poll_frame(o); }
-        match self.lc.phase() {
-            //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
-            //# While otherwise identical to the closing state, an
-            //# endpoint in the draining state MUST NOT send any packets.
-            Phase::Draining | Phase::Closed => {
-                proof {
-                    Connection::lemma_ended_same(*old(self), *self);
-                    Connection::lemma_stx_cut(*old(self), *self);
-                    Connection::lemma_probes_out_shut(*self);
-                }
-                return None;
-            },
-            Phase::Closing => {
-                proof {
-                    assert(false);
-                }
-                return None;
-            },
-            Phase::Open => {},
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
+        //# While otherwise identical to the closing state, an
+        //# endpoint in the draining state MUST NOT send any packets.
+        if !matches!(self.lc.phase(), Phase::Open) {
+            proof { Connection::lemma_poll_ended(o, *self); }
+            return None;
         }
         //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
         //# If the packet number for sending

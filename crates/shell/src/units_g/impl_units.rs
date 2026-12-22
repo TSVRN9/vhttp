@@ -322,14 +322,6 @@ pub proof fn lemma_hs_cap(v: SpecServer)
     vstd::set_lib::lemma_len_subset(handshakes(v), v.slots.dom());
 }
 
-/// The free ring as a unit on slot `c` leaves it: as before the unit (`base0`), and `c` in it too once dropped.
-#[verifier::opaque]
-pub open spec fn free_back(free: Seq<u32>, base0: SpecServer, c: ConnId, kept: bool) -> bool {
-    &&& free.len() + base0.slots.dom().len() == MAX_CONNS + (if kept { 0int } else { 1int })
-    &&& forall|d: ConnId|
-        d < MAX_CONNS ==> (#[trigger] free.contains(d as u32) <==> (!base0.slots.contains_key(d) || (!kept && d == c)))
-}
-
 /// T6's count: the handshake set moved by `c` alone.
 proof fn lemma_count(v0: SpecServer, w: SpecServer, c: ConnId)
     requires
@@ -451,7 +443,6 @@ proof fn lemma_timer_end(v0: SpecServer, s1: SpecServer, cc: ConnId, now: u64, r
         timeout_step(v0.slots[cc].q, now, rs.conn, s1.slots[cc].q, ev),
         units_frame(v0, s1, Some(cc)),
         s1.slots[cc].started == v0.slots[cc].started,
-        s1.slots[cc].addrs == v0.slots[cc].addrs,
         s1.hist == v0.hist,
         s1.route == v0.route,
     ensures
@@ -489,7 +480,6 @@ proof fn lemma_pump_end(
         pump_step(v0.slots[cc].q, now, rs, s1.slots[cc].q, ev, prog),
         units_frame(v0, s1, Some(cc)),
         s1.slots[cc].started == v0.slots[cc].started,
-        s1.slots[cc].addrs == v0.slots[cc].addrs,
         s1.hist == v0.hist,
         s1.route == v0.route,
     ensures
@@ -640,7 +630,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 &&& v0.slots[c as u64].q == g.q.view()
                 &&& v0.slots[c as u64].addrs == base0.slots[c as u64].addrs
                 &&& v0.slots[c as u64].started == base0.slots[c as u64].started
-                &&& v0.slots[c as u64].addrs == base0.slots[c as u64].addrs
                 &&& v0.route == base0.route
                 &&& v0.hist == base0.hist
                 &&& units_frame(a.v@, v0, Some(c as u64))
@@ -663,9 +652,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let kept = !pumped || !droppable(&g.q, Tracked(b));
         proof {
             lemma_chain_hs(a.names@, qs, ts, cc);
-            assert(free_back(self.free.items(), base0, cc, kept)) by {
-                reveal(free_back);
-            }
         }
         if kept {
             self.finish_kept(c, g, pumped, Ghost(a), Ghost(base0), Ghost(qs), Ghost(ts), Tracked(b))
@@ -917,7 +903,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& !kept ==> self.backlog.items() == i1
         &&& kept && work_due(qs.last()) ==> self.backlog.items().contains(c as u32)
         &&& self.free.wf() && self.free.cap() == MAX_CONNS
-        &&& free_back(self.free.items(), base0, c as u64, kept)
+        &&& kept ==> self.free.items().len() + base0.slots.dom().len() == MAX_CONNS && forall|d: ConnId|
+            d < MAX_CONNS ==> (#[trigger] self.free.items().contains(d as u32) <==> !base0.slots.contains_key(d))
+        &&& !kept ==> self.free.items().len() + base0.slots.dom().len() == MAX_CONNS + 1 && forall|d: ConnId|
+            d < MAX_CONNS ==> (#[trigger] self.free.items().contains(d as u32) <==> (!base0.slots.contains_key(d)
+            || d == c as u64))
         &&& gh0 == handshakes(a.v@).contains(c as u64)
         &&& self.hs as int == a.hs as int - (if gh0 { 1int } else { 0int }) + (if kept && !qs.last().v_conn_spec().v_live(
             PacketKind::OneRtt,
@@ -974,21 +964,107 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         (if kept { Some(c as u64) } else { None }, Ghost(cc), Ghost(vs))
     }
 
-    /// `lemma_finish`'s free ring: slot `c` went back to it exactly when the view (`self.v@`) dropped it.
+    /// The free ring holds the slots the view lacks: `base0`'s, and `c` too once it is dropped.
     proof fn lemma_free_after(&self, base0: SpecServer, c: ConnId, kept: bool)
         requires
+            c < MAX_CONNS,
             base0.slots.contains_key(c),
             base0.slots.dom().finite(),
-            self.v@.slots.dom() == (if kept { base0.slots.dom() } else { base0.slots.dom().remove(c) }),
+            self.v@.slots.dom() =~= if kept {
+                base0.slots.dom()
+            } else {
+                base0.slots.dom().remove(c)
+            },
             self.free.wf() && self.free.cap() == MAX_CONNS,
-            free_back(self.free.items(), base0, c, kept),
+            self.free.items().len() + base0.slots.dom().len() == MAX_CONNS + (if kept { 0int } else { 1int }),
+            forall|d: ConnId|
+                d < MAX_CONNS ==> (#[trigger] self.free.items().contains(d as u32) <==> (!base0.slots.contains_key(d) || (!kept && d
+                    == c))),
         ensures
             self.free_ok(),
     {
-        reveal(free_back);
-        assert forall|d: ConnId| d < MAX_CONNS implies (#[trigger] self.free.items().contains(d as u32)
-            <==> !self.v@.slots.contains_key(d)) by {
+        assert forall|d: ConnId| d < MAX_CONNS implies (#[trigger] self.free.items().contains(d as u32) <==> !self.v@.slots.contains_key(d)) by {
             assert(self.v@.slots.contains_key(d) == self.v@.slots.dom().contains(d));
+            assert(base0.slots.contains_key(d) == base0.slots.dom().contains(d));
+        }
+    }
+
+    /// `lemma_finish`'s template: `base` is `a`'s view but for slot `c`, its timer and its place in the ring.
+    #[verifier::spinoff_prover]
+    proof fn lemma_finish_base(
+        &self,
+        a: Self,
+        c: usize,
+        pumped: bool,
+        kept: bool,
+        base0: SpecServer,
+        base: SpecServer,
+        qs: Seq<SpecQuicServer>,
+        ts: Seq<SpecTable>,
+        td: SpecTable,
+        i1: Seq<u32>,
+    )
+        requires
+            a.inv(),
+            c < MAX_CONNS,
+            base0.slots.contains_key(c as u64),
+            base0.slots.dom() == a.v@.slots.dom().insert(c as u64),
+            base0.cfg == a.v@.cfg && base0.stop == a.v@.stop && base0.last_now == a.v@.last_now,
+            forall|d: ConnId| d != c as u64 && #[trigger] a.v@.slots.contains_key(d) ==> base0.slots[d] == a.v@.slots[d],
+            base0.timers == a.v@.timers && base0.route == a.v@.route && base0.backlog == a.v@.backlog,
+            base0.size == base0.slots.dom().len(),
+            base0.slots.dom().len() <= MAX_CONNS,
+            base == (SpecServer {
+                slots: base0.slots.insert(c as u64, SpecSlot { q: qs.last(), mem: base.slots[c as u64].mem, ..base0.slots[c as u64] }),
+                timers: timers_at(a.v@.timers, self.timers.view(), c as u64),
+                backlog: ring_view(self.backlog.items()),
+                ..base0
+            }),
+            base.slots[c as u64].mem <= mem_qs(),
+            !pumped ==> kept,
+            !kept ==> quic::api::route::route_step_remove_conn(ts.last(), td, c as u64) && slot_droppable(qs.last()),
+            self.timers.wf() && self.timers.cap() == MAX_CONNS,
+            forall|s: u32|
+                s != c as u32 ==> (#[trigger] self.timers.view().contains_key(s) <==> a.timers.view().contains_key(s)),
+            forall|s: u32|
+                s != c as u32 && #[trigger] a.timers.view().contains_key(s) ==> self.timers.view()[s]
+                    == a.timers.view()[s],
+            !kept ==> !self.timers.view().contains_key(c as u32),
+            self.backlog.wf() && self.backlog.cap() == MAX_CONNS,
+            i1 == (if pumped { a.backlog.items().drop_first() } else { a.backlog.items() }),
+            pumped ==> a.backlog.items().len() > 0 && a.backlog.items()[0] == c as u32,
+            kept ==> (self.backlog.items() == i1 || self.backlog.items() == i1.push(c as u32)),
+            !kept ==> self.backlog.items() == i1,
+            kept && work_due(qs.last()) ==> self.backlog.items().contains(c as u32),
+        ensures
+            base_ok(a.v@, base, c as u64),
+            base.slots[c as u64].mem <= mem_conn(),
+            forall|i: int| 0 <= i < base.backlog.len() ==> base.slots.contains_key(#[trigger] base.backlog[i]),
+            forall|d: ConnId| #[trigger]
+                a.v@.slots.contains_key(d) && d != c as u64 && work_due(a.v@.slots[d].q)
+                    ==> base.backlog.contains(d),
+            kept && work_due(qs.last()) ==> base.backlog.contains(c as u64),
+            !kept ==> !base.timers.contains_key(c as u64) && !base.backlog.contains(c as u64) && drop_ok(
+                base,
+                c as u64,
+                qs.last(),
+                ts.last(),
+                td,
+            ),
+    {
+        let cc = c as u64;
+        let v0 = a.v@;
+        a.backlog.lemma_unique();
+        assert(v0.slots.dom().finite());
+        assert(base.slots.dom() =~= base0.slots.dom());
+        lemma_timers_at(a.timers.view(), v0.timers, self.timers.view(), cc);
+        lemma_ring(v0.backlog, a.backlog.items(), self.backlog.items(), c as u32, pumped, base.slots);
+        lemma_theorem_mem_values();
+        assert(base_ok(v0, base, cc));
+        if !kept {
+            assert(!base.timers.contains_key(cc));
+            assert(!base.backlog.contains(cc));
+            assert(drop_ok(base, cc, qs.last(), ts.last(), td));
         }
     }
 
@@ -1060,7 +1136,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             kept && work_due(qs.last()) ==> self.backlog.items().contains(c as u32),
             // the free ring
             self.free.wf() && self.free.cap() == MAX_CONNS,
-            free_back(self.free.items(), base0, c as u64, kept),
+            kept ==> self.free.items().len() + base0.slots.dom().len() == MAX_CONNS && forall|d: ConnId|
+                d < MAX_CONNS ==> (#[trigger] self.free.items().contains(d as u32) <==> !base0.slots.contains_key(d)),
+            !kept ==> self.free.items().len() + base0.slots.dom().len() == MAX_CONNS + 1 && forall|d: ConnId|
+                d < MAX_CONNS ==> (#[trigger] self.free.items().contains(d as u32) <==> (!base0.slots.contains_key(d)
+                || d == c as u64)),
             // T6's count
             gh0 == handshakes(a.v@).contains(c as u64),
             self.hs as int == a.hs as int - (if gh0 { 1int } else { 0int }) + (if kept && !qs.last().v_conn_spec().v_live(
@@ -1089,12 +1169,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         assert(kept ==> in_handshake(w.slots[cc].q) == !qs.last().v_conn_spec().v_live(PacketKind::OneRtt));
         assert(self.hs == handshakes(w).len());
         assert(w.cfg == v0.cfg);
-        if kept {
-            assert(w.slots[cc] == base.slots[cc]);
-            assert(w.slots.dom() =~= base0.slots.dom());
-        } else {
-            assert(w.slots.dom() =~= base0.slots.dom().remove(cc));
-        }
+        assert(kept ==> w.slots[cc] == base.slots[cc]);
         self.lemma_free_after(base0, cc, kept);
         assert(self.tables_ok());
         lemma_routes_after::<S>(v0, cc, qs.last(), ts.last(), kept, w);

@@ -1186,6 +1186,50 @@ impl Connection {
         None
     }
 
+    /// `rewrite_active`'s move (split from it for the rlimit): every CID left is used up, and `v` may be sent on.
+    #[verifier::spinoff_prover]
+    fn move_home(&mut self, a: PathId, v: PathId)
+        requires
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            a == old(self).paths.active_spec(),
+            old(self).paths.has(v),
+            v != a,
+            old(self).is_home(v),
+        ensures
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == v,
+            final(self).not_stale(v),
+            final(self).paths.ids() == old(self).paths.ids(),
+            final(self).lc == old(self).lc,
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::rx_quiet(*old(self), *final(self)),
+    {
+        proof {
+            reveal(parts::wf_streams);
+            reveal(parts::wf_parts);
+            self.paths.lemma_wf();
+        }
+        let ghost s1 = *self;
+        self.paths.set_active(v);
+        proof {
+            self.lemma_active_set_rest(s1, v);
+            assert forall|q1: PathId, q2: PathId| #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) implies self.pair_ok(q1, q2) by {
+                assert(s1.paths.has(q1) && s1.paths.has(q2));
+                assert(s1.pair_ok(q1, q2));
+            }
+            assert forall|q: PathId, i: int| #[trigger] self.paths.has(q) && 0 <= i < self.peer_cids.entries().len()
+                && !(#[trigger] self.peer_cids.entries()[i]).3 implies self.paths.path(q).dcid != Some(self.peer_cids.entries()[i].1@) by {
+                assert(s1.paths.has(q));
+            }
+        }
+    }
+
     /// The active path holds a retired CID: it takes `current()`, unless another path holds that
     /// under another peer CID; then it takes an unused CID. With none left, neither §5.1.2 nor §9.5
     /// can be met by sending on it (only the peer's exact-repeat NEW_CONNECTION_ID with a raised Retire
@@ -1271,19 +1315,7 @@ impl Connection {
             return a;
         }
         if let Some(v) = self.other_home(a, Tracked(bud)) {
-            let ghost s1 = *self;
-            self.paths.set_active(v);
-            proof {
-                self.lemma_active_set_rest(s1, v);
-                assert forall|q1: PathId, q2: PathId| #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) implies self.pair_ok(q1, q2) by {
-                    assert(s1.paths.has(q1) && s1.paths.has(q2));
-                    assert(s1.pair_ok(q1, q2));
-                }
-                assert forall|q: PathId, i: int| #[trigger] self.paths.has(q) && 0 <= i < self.peer_cids.entries().len()
-                    && !(#[trigger] self.peer_cids.entries()[i]).3 implies self.paths.path(q).dcid != Some(self.peer_cids.entries()[i].1@) by {
-                    assert(s1.paths.has(q));
-                }
-            }
+            self.move_home(a, v);
             return v;
         }
         proof {
