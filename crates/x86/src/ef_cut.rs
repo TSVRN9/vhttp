@@ -88,7 +88,7 @@ pub open spec fn stands(t: Tab, we: We, f: nat, lay: Layout, vs: Seq<u64>, lent:
 }
 
 /// Those that wait stand so.
-pub open spec fn stood(t: Tab, we: We, acts: Seq<Act>, i: int) -> bool { stands(t, we, site(t, acts[i]).f as nat, acts[i].lay, acts[i].vs, lent_of(t, acts.take(i)), acts[i].from) }
+pub open spec fn stood(t: Tab, we: We, acts: Seq<Act>, i: int) -> bool { stands(t, we, site(t, acts[i]).f as nat, acts[i].lay, acts[i].vs, acts[i].given, acts[i].from) }
 
 pub open spec fn all_stood(t: Tab, we: We, acts: Seq<Act>) -> bool { forall|i: int| 0 <= i < acts.len() ==> #[trigger] stood(t, we, acts, i) }
 
@@ -97,7 +97,7 @@ pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     let u = t.funs[f as int];
     &&& f < t.funs.len() && b.kn == we.kn && b.f == we.f && b.sees == u.sees
     &&& b.s0.mem == b.q.mem && stands(t, we, f, b.lay, b.q.vars, b.lent, b.since)
-    &&& texts(t, b) && deep(we, b)
+    &&& texts(t, b) && deep(we, b) && we.top <= b.z.rsp0 + 8
     &&& forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
     &&& forall|i: int, x: int| 0 <= i < b.low.len() && 0 <= x < b.low[i].locs.len() ==> #[trigger] b.low[i].locs[x] < b.since
     &&& may_has(b, u.hs@) && b.q.gs.len() == 0
@@ -343,7 +343,7 @@ proof fn lemma_free(we: We, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, s1: MState, y:
 }
 
 /// A block lies in an area of the allocator.
-proof fn lemma_in_area(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, x: int)
+pub proof fn lemma_in_area(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, x: int)
     requires mem_rep(kn, mem, l, s), seen(mem, l, k), mem.objs[k as int].kind is Heap, within(extent(mem, l, k), x),
     ensures l.heap, areas(s, kn.recs, x),
 {

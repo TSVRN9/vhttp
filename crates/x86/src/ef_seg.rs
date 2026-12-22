@@ -189,7 +189,7 @@ proof fn lemma_fr_ext(a: Arena, b: Arena, v: Vw, q: Rho, s: SFr, f: EFr)
 
 /// Both states in a larger arena.
 #[verifier::spinoff_prover]
-proof fn lemma_mac_ext(w: Side, g: Gl, a0: Arena, a1: Arena, m: MS, b: Bk, p: Pt)
+pub proof fn lemma_mac_ext(w: Side, g: Gl, a0: Arena, a1: Arena, m: MS, b: Bk, p: Pt)
     requires ext(a0, a1), ms_in(a0.ns@, g.stk, m), mac_ok(w, g, a0.ns@, m, b, p),
     ensures mac_ok(w, g, a1.ns@, m, b, p),
 {
@@ -197,7 +197,7 @@ proof fn lemma_mac_ext(w: Side, g: Gl, a0: Arena, a1: Arena, m: MS, b: Bk, p: Pt
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_mir_ext(a0: Arena, a1: Arena, st: SSt, b: Bk, v: Vw, p: Pt)
+pub proof fn lemma_mir_ext(a0: Arena, a1: Arena, st: SSt, b: Bk, v: Vw, p: Pt)
     requires ext(a0, a1), st_in(a0.ns@, st), mir_ok(a0.ns@, st, b, v, p),
     ensures mir_ok(a1.ns@, st, b, v, p),
 {
