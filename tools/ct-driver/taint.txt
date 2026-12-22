@@ -89,9 +89,8 @@ exclude loader::load::key_x  # branches on the parse's and the key checks' resul
 exclude tls::config::key_scheme_of  # branches on the key enum's variant, its type (public: the certificate names the algorithm), not its value
 
 # ---- exclusions: tls's config build, which holds the key beside the public chains (field-insensitive reach)
-exclude tls::config::build_config  # reads the chains' DER and chain schemes (public) and the key's type (public), never the key's value: CertChain holds the key beside them
+exclude tls::config::build_config  # reads the chains' DER and chain schemes (public) and the key's type (public), never the key's value: the keys arrive in an array beside the chains
 exclude tls::config::build_table  # builds the scheme table from the scheme flags (public: the certificates' schemes and the key's type)
-exclude tls::config::one_masks  # masks of a chain's schemes and its key's scheme (public: the key's type), never the key's value
 exclude tls::config::SchemeTable::mask_add  # adds a scheme (public) to a mask
 
 # ---- exclusions: std's allocator, its UB checks and element access, where the field-insensitive reach cannot part a

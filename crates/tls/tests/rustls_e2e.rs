@@ -116,11 +116,7 @@ fn h3() -> Vec<Vec<u8>> {
 }
 
 fn cfg(chains: Vec<(Vec<u8>, SigningKey)>) -> ServerConfig {
-    let chains = chains
-        .into_iter()
-        .map(|(der, key)| CertChain { der: vec![der], chain_schemes: vec![], key })
-        .collect();
-    build_config(chains).0.unwrap()
+    config_of(chains.into_iter().map(|(der, key)| (vec![der], vec![], key)).collect()).unwrap()
 }
 
 fn ecdsa_chain() -> (Vec<u8>, SigningKey) {

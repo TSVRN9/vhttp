@@ -1,5 +1,5 @@
 # Pins for scripts/taint-ratchet.sh: the counts of `exclude`, `public`, `length`, `fresh` and `verdict` lines in taint.txt, which may only fall.
-exclude 28
+exclude 27
 public 11
 length 2
 fresh 0

@@ -84,7 +84,9 @@ impl View for SigningKey {
 pub struct CertChain {
     pub der: Vec<Vec<u8>>,
     pub chain_schemes: Vec<u16>,
-    pub key: SigningKey,
+    /// The key that signs for the chain, in ghost: it reaches `build_config` in its own array, so no secret octet lies in a
+    /// chain's buffer.
+    pub key: Ghost<SpecSigningKey>,
 }
 
 pub struct SpecCertChain {
@@ -420,7 +422,9 @@ proof fn lemma_take_last<T>(s: Seq<T>, i: int)
 }
 
 /// Every chain's chain-signature schemes as a flag per SignatureScheme (boot time: O(2^16 + total)).
-fn mark_schemes(chains: &Vec<CertChain>) -> (r: (Vec<bool>, Ghost<nat>))
+fn mark_schemes(chains: &Vec<CertChain>, keys: &[SigningKey; MAX_CHAINS]) -> (r: (Vec<bool>, Ghost<nat>))
+    requires
+        keys_match(chains@, *keys),
     ensures
         r.0@.len() == 0x1_0000,
         forall|x: u16| #[trigger] r.0@[x as int] == cfg_uses(chains.deep_view(), x),
@@ -433,6 +437,7 @@ fn mark_schemes(chains: &Vec<CertChain>) -> (r: (Vec<bool>, Ghost<nat>))
     while i < chains.len()
         invariant
             i <= chains@.len(),
+            keys_match(chains@, *keys),
             cs == chains.deep_view(),
             seen@.len() == 0x1_0000,
             forall|x: u16| #[trigger] seen@[x as int] == cfg_uses(cs.take(i as int), x),
@@ -441,7 +446,7 @@ fn mark_schemes(chains: &Vec<CertChain>) -> (r: (Vec<bool>, Ghost<nat>))
     {
         let c = &chains[i];
         assert(cs[i as int] == c@);
-        let ks = key_scheme_of(&c.key);
+        let ks = key_scheme_of(&keys[i]);
         seen.set(ks as usize, true);
         let mut j: usize = 0;
         while j < c.chain_schemes.len()
@@ -676,9 +681,11 @@ fn build_table(seen: &Vec<bool>) -> (r: (Option<SchemeTable>, Ghost<nat>))
 
 /// Checks every chain's size (`cert_chain_fits`, the `serialize_certificate` precondition, and `MAX_CERT_CHAIN`), the
 /// number of chains and of schemes, and builds the scheme table; the keys arrive well formed from the trusted loader.
-pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<nat>))
+pub fn build_config(chains: Vec<CertChain>, keys: [SigningKey; MAX_CHAINS]) -> (r: (Option<ServerConfig>, Ghost<nat>))
     requires
-        forall|i: int| 0 <= i < chains@.len() ==> key_wf(#[trigger] chains@[i].key@) && chains@[i].key.wf(),
+        chains@.len() <= MAX_CHAINS ==> keys_match(chains@, keys) && keys_blank(keys@, chains@.len()),
+        forall|i: int| 0 <= i < chains@.len() ==> key_wf(#[trigger] chains@[i]@.key),
+        forall|i: int| 0 <= i < MAX_CHAINS ==> (#[trigger] keys@[i]).wf(),
     ensures
         r.0 is Some <==> (1 <= chains@.len() <= MAX_CHAINS && (forall|i: int|
             0 <= i < chains@.len() ==> cert_chain_ok(#[trigger] chains@[i].der.deep_view()) && chain_capped(
@@ -686,7 +693,7 @@ pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<
             )) && n_schemes(chains.deep_view()) <= MAX_SCHEMES),
         r.0 matches Some(c) ==> c@ == chains.deep_view() && c.wf(),
         // T7: one chain of the sizes the loader gives.
-        r.0 matches Some(c) ==> (chains@.len() == 1 && chains@[0].small() ==> c.mem_len() <= CFG_MEM),
+        r.0 matches Some(c) ==> (chains@.len() == 1 && keys@[0].parts_small() ==> c.mem_len() <= CFG_MEM),
         r.1@ <= c_build_config(chains.deep_view()),
         r.0 is Some ==> r.1@ == c_build_config(chains.deep_view()),
 {
@@ -727,7 +734,7 @@ pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<
         assert(cs.take(i as int) =~= cs);
         lemma_c_build_config_parts(cs);
     }
-    let (seen, Ghost(w3)) = mark_schemes(&chains);
+    let (seen, Ghost(w3)) = mark_schemes(&chains, &keys);
     assert(seen@ =~= uses_flags(chains.deep_view()));
     let (tab, Ghost(w4)) = build_table(&seen);
     let tab = match tab {
@@ -739,44 +746,39 @@ pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<
         && chain_capped(chains.deep_view()[j].der) by {
         assert(chains.deep_view()[j] == chains@[j]@);
     }
-    let (cm, sm, kb, Ghost(w5)) = build_masks(&chains, &tab);
+    let (cm, sm, kb, Ghost(w5)) = build_masks(&chains, &keys, &tab);
     let (cert_msgs, Ghost(w6)) = build_cert_msgs(&chains);
     let ghost ch = chains@;
     let n = chains.len();
-    let mut chains = chains;
-    let mut keys = [blank_key(), blank_key(), blank_key(), blank_key(), blank_key(), blank_key(), blank_key(), blank_key()];
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            i <= n <= MAX_CHAINS,
-            n == ch.len(),
-            chains@.len() == n,
-            forall|j: int| i <= j < n ==> #[trigger] chains@[j] == ch[j],
-            forall|j: int| 0 <= j < i ==> #[trigger] keys@[j] == ch[j].key,
-            keys_blank(keys@, i as nat),
-        decreases n - i,
-    {
-        let mut c = CertChain { der: Vec::new(), chain_schemes: Vec::new(), key: blank_key() };
-        chains.set_and_swap(i, &mut c);
-        assert(c == ch[i as int]);
-        keys[i] = c.key;
-        i += 1;
-    }
     let ghost dv = cs;
     proof {
         assert forall|j: int| 0 <= j < n implies #[trigger] keys@[j]@ == dv[j].key && keys@[j].wf() by {
             assert(dv[j] == ch[j]@);
-            assert(key_wf(ch[j].key@));
+            assert(key_wf(ch[j]@.key));
         }
     }
     let c = ServerConfig { cs: Ghost(dv), n, keys, tab, cm, sm, kb, cert_msgs };
     proof {
-        if ch.len() == 1 && ch[0].small() {
-            assert(c.keys@[0] == ch[0].key);
+        if ch.len() == 1 && keys@[0].parts_small() {
             c.lemma_cfg_mem();
         }
     }
-    (Some(c), Ghost(work + w3 + w4 + w5 + w6))
+    // made before `Some(c)`, so that no unwind drops an Option that holds the key
+    let w = Ghost(work + w3 + w4 + w5 + w6);
+    (Some(c), w)
+}
+
+/// `keys` holds each chain's key at the chain's place.
+pub open spec fn keys_match(chains: Seq<CertChain>, keys: [SigningKey; MAX_CHAINS]) -> bool {
+    chains.len() <= MAX_CHAINS && forall|i: int| 0 <= i < chains.len() ==> #[trigger] keys@[i]@ == chains[i]@.key
+}
+
+/// No chain's key anywhere: what the keys are put into for `build_config`.
+pub fn blank_keys() -> (r: [SigningKey; MAX_CHAINS])
+    ensures
+        keys_blank(r@, 0),
+{
+    [blank_key(), blank_key(), blank_key(), blank_key(), blank_key(), blank_key(), blank_key(), blank_key()]
 }
 
 /// The key of an entry no chain has: no buffer.
@@ -811,11 +813,12 @@ proof fn lemma_c_build_config_parts(cs: Seq<SpecCertChain>)
 }
 
 /// One chain's masks (boot time: O(its chain schemes)).
-fn one_masks(c: &CertChain, tab: &SchemeTable) -> (r: (u64, u64, u64, Ghost<nat>))
+fn one_masks(c: &CertChain, key: &SigningKey, tab: &SchemeTable) -> (r: (u64, u64, u64, Ghost<nat>))
     requires
         tab.wf(),
         c@.chain_schemes.len() >= 0,
         tab.d().contains(key_scheme(c@.key)),
+        key@ == c@.key,
     ensures
         chain_masks_ok(tab.d(), c@, r.0, r.1, r.2),
         r.3@ == c@.chain_schemes.len(),
@@ -894,7 +897,7 @@ fn one_masks(c: &CertChain, tab: &SchemeTable) -> (r: (u64, u64, u64, Ghost<nat>
         k += 1;
     }
     assert(l.take(k as int) =~= l);
-    let ks = key_scheme_of(&c.key);
+    let ks = key_scheme_of(key);
     let kb = tab.mask_add(0, ks);
     (cm, sm, kb, Ghost(work))
 }
@@ -909,9 +912,13 @@ proof fn lemma_bit_zero_all_c()
 }
 
 /// Every chain's masks (boot time).
-fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: ([u64; MAX_CHAINS], [u64; MAX_CHAINS], [u64; MAX_CHAINS], Ghost<nat>))
+fn build_masks(chains: &Vec<CertChain>, keys: &[SigningKey; MAX_CHAINS], tab: &SchemeTable) -> (r: ([u64; MAX_CHAINS], [
+    u64;
+    MAX_CHAINS
+], [u64; MAX_CHAINS], Ghost<nat>))
     requires
         tab.wf(),
+        keys_match(chains@, *keys),
         forall|x: u16| #[trigger] tab.d().contains(x) <==> cfg_uses(chains.deep_view(), x),
         chains@.len() <= MAX_CHAINS,
     ensures
@@ -928,6 +935,7 @@ fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: ([u64; MAX_CHA
     while i < chains.len()
         invariant
             tab.wf(),
+            keys_match(chains@, *keys),
             forall|x: u16| #[trigger] tab.d().contains(x) <==> cfg_uses(chains.deep_view(), x),
             i <= chains@.len() <= MAX_CHAINS,
             forall|q: int| 0 <= q < i ==> chain_masks_ok(tab.d(), #[trigger] chains.deep_view()[q], cm@[q], sm@[q],
@@ -938,7 +946,7 @@ fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: ([u64; MAX_CHA
     {
         assert(chains.deep_view()[i as int] == chains@[i as int]@);
         assert(cfg_uses(chains.deep_view(), key_scheme(chains.deep_view()[i as int].key)));
-        let (a, b, k, Ghost(w)) = one_masks(&chains[i], tab);
+        let (a, b, k, Ghost(w)) = one_masks(&chains[i], &keys[i], tab);
         cm[i] = a;
         sm[i] = b;
         kb[i] = k;
@@ -1031,13 +1039,6 @@ impl SigningKey {
     /// Every part within `RSA_PART` octets, as `rsa_arith` has it of a key the loader takes.
     pub open spec fn parts_small(&self) -> bool {
         self matches SigningKey::Rsa(k) ==> k.n@.len() <= RSA_PART && k.d@.len() <= RSA_PART
-    }
-}
-
-impl CertChain {
-    /// What the loader gives: a key of `parts_small`.
-    pub open spec fn small(&self) -> bool {
-        self.key.parts_small()
     }
 }
 

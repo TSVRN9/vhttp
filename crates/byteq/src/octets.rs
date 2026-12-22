@@ -4,6 +4,8 @@
 //! messages and scheme index (docs/rca/2026-12-22-mem-grown-vecs.md).
 use vstd::prelude::*;
 
+use crate::wipe::*;
+
 verus! {
 
 pub struct Octets {
@@ -100,12 +102,14 @@ impl Octets {
         self.buf.as_slice()
     }
 
-    /// The buffer, to be zeroed (`wipe::wipe_prefix`).
-    pub fn into_vec(self) -> (r: Vec<u8>)
+    /// Every octet zeroed in place, before a holder of a secret is dropped: one unit an octet.
+    pub fn wipe(&mut self) -> (w: Ghost<nat>)
         ensures
-            r@ == self@,
+            final(self)@ == zeroed(old(self)@.len()),
+            w@ == old(self)@.len(),
     {
-        self.buf
+        let n = self.buf.len();
+        wipe_prefix(&mut self.buf, n)
     }
 }
 
@@ -123,6 +127,9 @@ mod tests {
             let s: Vec<u8> = (0..n).map(|i| i as u8).collect();
             let r = Octets::of(&s).0;
             assert_eq!((r.as_slice(), r.buf.capacity()), (&s[..], n));
+            let mut r = r;
+            r.wipe();
+            assert_eq!((r.as_slice(), r.buf.capacity()), (&vec![0u8; n][..], n));
         }
     }
 }
