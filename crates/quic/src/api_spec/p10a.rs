@@ -170,6 +170,35 @@ pub open spec fn token_valid(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64
     }
 }
 
+/// A client Initial's Destination and Source Connection IDs and its token (RFC 9000 §17.2.2), from its first packet's
+/// header.
+pub open spec fn initial_of(d: Seq<u8>) -> Option<(Seq<u8>, Seq<u8>, Seq<u8>)> {
+    match crate::header::rfc_long_header(d) {
+        Some(crate::header::SpecHeader::Long { ty: crate::header::LongType::Initial, dcid, scid, token, .. }) => Some(
+            (dcid, scid, token),
+        ),
+        _ => None,
+    }
+}
+
+/// The transport parameters `tp` a connection starts from, out of the server's `params`: after a Retry whose token
+/// carried `od`, with original_destination_connection_id `od` (`tp_odcid`, `tp_retry_scid`); else `params`.
+pub open spec fn tp_for(tp: crate::tp::TransportParams, params: crate::tp::TransportParams, od: Option<Seq<u8>>) -> bool {
+    match od {
+        None => tp == params,
+        Some(o) => tp@ == (crate::tp::SpecTp { original_destination_connection_id: Some(o), ..params@ }),
+    }
+}
+
+/// The time a Retry sent at `now` is stamped with: `now`, or the last time whose expiry a u64 holds.
+pub open spec fn retry_stamp(now: u64) -> u64 {
+    if now <= u64::MAX - retry_ttl_us() {
+        now
+    } else {
+        (u64::MAX - retry_ttl_us()) as u64
+    }
+}
+
 /// A Retry token lives 10 s (ruling CONN-IF2-R7: one handshake attempt, as `hs_timeout_us`).
 pub open spec fn retry_ttl_us() -> u64 {
     10_000_000

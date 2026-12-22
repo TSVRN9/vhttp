@@ -9,7 +9,9 @@ use vstd::prelude::*;
 use crate::api::cost::{lemma_conn_cost_values, x_conn};
 use crate::api::p10a::AdmissionApi;
 use crate::api_spec::p10a::*;
-use crate::header::put_slice;
+use crate::conn::copy_tp;
+use crate::header::{parse_long_header, put_slice, Header, LongType};
+use crate::tp::TransportParams;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use crypto::gcm_sel::aes128_gcm_seal_sel;
@@ -232,6 +234,16 @@ proof fn lemma_token_valid(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64, 
     lemma_mac_input_only(e, addr, o);
 }
 
+/// No token is not a valid one.
+pub proof fn lemma_no_token(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64)
+    requires
+        tok.len() == 0,
+    ensures
+        token_valid(key, tok, addr, now) is None,
+{
+    lemma_token_malformed(key, tok, addr, now);
+}
+
 /// A token too short, or whose length disagrees with its DCID length byte, is not ours.
 proof fn lemma_token_malformed(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64)
     requires
@@ -391,6 +403,38 @@ pub fn integrity_tag(w: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     put_slice(vstd::slice::slice_subrange(s.as_slice(), n, s.len()), &mut tag);
     assert(tag@ =~= spec_gcm_seal(retry_key(), retry_nonce(), w@, Seq::empty()));
     (tag, Ghost(ws + 32))
+}
+
+/// A client Initial's header fields an admission reads (`initial_of`).
+pub struct InitialParts {
+    pub dcid: Vec<u8>,
+    pub scid: Vec<u8>,
+    pub token: Vec<u8>,
+}
+
+/// `initial_of`.
+pub fn initial_parts(d: &[u8]) -> (r: Option<InitialParts>)
+    ensures
+        match r {
+            Some(p) => initial_of(d@) == Some((p.dcid@, p.scid@, p.token@)) && p.dcid@.len() <= 20 && p.scid@.len() <= 20
+                && p.token@.len() <= d@.len(),
+            None => initial_of(d@) is None,
+        },
+{
+    match parse_long_header(d) {
+        Some(Header::Long { ty: LongType::Initial, dcid, scid, token, .. }) => Some(InitialParts { dcid, scid, token }),
+        _ => None,
+    }
+}
+
+/// `tp` for the connection of a client whose Retry token carried the original DCID `od` (`tp_for`).
+pub fn retry_params(tp: &TransportParams, od: Vec<u8>) -> (r: TransportParams)
+    ensures
+        tp_for(r, *tp, Some(od@)),
+{
+    let mut r = copy_tp(tp);
+    r.original_destination_connection_id = Some(od);
+    r
 }
 
 impl RetryKey {

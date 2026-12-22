@@ -88,7 +88,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     }
 
     /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
-    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2). The
+    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2) and whose next
+    /// 32 are the Retry token key (`initial_ok`). The
     /// history records both: `[Start { cfg }, DfRequested { ok: df }, Rand { bytes }]`, a history `server_ok` holds of.
     #[allow(unused_variables)]  // `df` is recorded in the ghost history only
     pub fn boot<I: Io>(
@@ -102,6 +103,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r matches Some(s) ==> {
                 &&& exists|p: Seq<u8>|
                     s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: df }, Ev::Rand { bytes: p }]
+                        && s.cfg_spec().retry_key == p.subrange(16, 48)
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
                 &&& s.last_used() == 0
@@ -119,7 +121,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             pool[0], pool[1], pool[2], pool[3], pool[4], pool[5], pool[6], pool[7],
             pool[8], pool[9], pool[10], pool[11], pool[12], pool[13], pool[14], pool[15],
         ];
-        match U::boot(args, files, &key, cfg) {
+        let rkey = retry_key_of(&pool);
+        match U::boot(args, files, &key, rkey, cfg) {
             None => None,
             Some(u) => {
                 let mut u = u;
@@ -239,6 +242,26 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         Server { u, cfg, last_now: now, used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
 
+}
+
+/// The Retry token key: bytes 16 to 47 of the pool drawn at boot.
+fn retry_key_of(pool: &[u8; RAND_POOL]) -> (k: [u8; 32])
+    ensures
+        k@ == pool@.subrange(16, 48),
+{
+    let mut k = [0u8; 32];
+    let mut i: usize = 0;
+    while i < 32
+        invariant
+            i <= 32,
+            forall|j: int| 0 <= j < i ==> k@[j] == pool@[16 + j],
+        decreases 32 - i,
+    {
+        k[i] = pool[16 + i];
+        i += 1;
+    }
+    assert(k@ =~= pool@.subrange(16, 48));
+    k
 }
 
 /// `turn_events_ok` extends the history.

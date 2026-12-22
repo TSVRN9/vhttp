@@ -14,6 +14,9 @@ use crate::timers::TimerIndex;
 use crate::units::units_inv;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::{armed, timers_armed};
+use quic::admission::RetryKey;
+#[allow(unused_imports)]
+use quic::api::p10a::AdmissionApi;
 use quic::api::route::RouteApi;
 #[allow(unused_imports)]
 use quic::datagram::PathId;
@@ -47,6 +50,8 @@ pub struct UnitsG<'a, S, R> {
     pub backlog: IdRing,
     pub hs: usize,
     pub handler: StaticHandler,
+    /// The Retry token key and the admission decision (`AdmissionApi`).
+    pub adm: RetryKey,
     pub v: Ghost<SpecServer>,
 }
 
@@ -271,6 +276,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.cfg.wf()
         &&& self.cfg@ == self.v@.cfg.chains
         &&& self.tp == self.v@.cfg.params
+        &&& self.adm.key() == self.v@.cfg.retry_key
         &&& self.v@.slots.dom().finite()
         &&& self.hs == handshakes(self.v@).len()
         &&& self.v@.size == self.v@.slots.dom().len()
@@ -303,7 +309,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             x matches Some(g) ==> slot_ok(g, z.v@.slots[c]),
             units_frame(a.v@, z.v@, Some(c)),
             z.cfg == a.cfg,
-            z.tp == a.tp,
+            z.tp == a.tp && z.adm == a.adm,
             z.v@.cfg == a.v@.cfg,
             z.v@.slots.dom().finite(),
             z.v@.size == z.v@.slots.dom().len(),

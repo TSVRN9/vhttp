@@ -96,6 +96,7 @@ mod tx_build;
 mod tx_close;
 mod getters;
 mod helpers;
+pub(crate) use helpers::copy_tp;
 mod rx;
 mod rx_frames;
 mod cids;

@@ -271,7 +271,7 @@ pub(super) fn has_non_probing(frames: &[Frame]) -> (r: bool)
 }
 
 /// `TransportParams` derives no `Clone`.
-pub(super) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
+pub(crate) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
     ensures
         r@ == t@,
 {
