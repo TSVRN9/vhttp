@@ -62,7 +62,7 @@ Read, not yet lemmas:
 
 ## Findings against `master::master` (statement at 3b41c653; `turn` ensures its clauses T1, F and G)
 
-Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `critic/acts.rs`, `critic/timers.rs`, `critic/goaway.rs`, `critic/drops.rs`,
+Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `critic/acks.rs`, `critic/acts.rs`, `critic/timers.rs`, `critic/goaway.rs`, `critic/drops.rs`,
 `critic/paths.rs`):
 
 | id | What the statement allows | Lemma | RFC |
@@ -85,6 +85,10 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-34 | The integrity limit is on the length of the whole history: past it every connection may be closed; a connection past its own count need not be. | `drops::lemma_integrity_by_history` | 9001 §6.6 |
 | MM-35 | A path's validation resets neither the window nor the round trip, a MUST; ours resets both (`rec_step_validated`) and so is held to the old ones. | `paths::lemma_validation_resets_nothing` | 9000 §9.4 |
 | MM-36 | Too strict: a lost packet of PATH_CHALLENGE and PATH_RESPONSE alone halves the window; ours takes it for no congestion signal (`path_datagram`). | `paths::lemma_probe_loss_counts` | 9000 §9.4 |
+| MM-37 | Datagrams that elicit no acknowledgment have no limit and need no cause: ACKs sent again and again, to nothing received. | `acks::lemma_ack_unasked` | 9000 §13.2.1 |
+| MM-38 | A padded packet that elicits nothing is in flight, and goes past the window: the clause looks at `eliciting`, not `counts`. | `acks::lemma_padding_past_window` | 9002 §2, §7 |
+| MM-39 | Too strict: every packet number ever received must be remembered, in bounded memory: a late packet below 32 remembered ranges is owed. Ours drops it (`is_duplicate_spec`), as §12.3 has it. | `acks::lemma_every_number_kept` | 9000 §12.3, §13.2.3 |
+| MM-40 | Too strict: the closing period and the idle timeout are exact, by the current path's PTO; the RFC has "at least", and ours waits by the longest over its paths (`pto_spec`). | `acks::lemma_waits_at_least`, `acks::lemma_due_wakes` | 9000 §10.1, §10.2 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it. MM-17, what is left: one draw may be every challenge to one address, so an
