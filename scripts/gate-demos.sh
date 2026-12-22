@@ -80,6 +80,7 @@ expect_fail "lint-scripts: no scripts" "no *.sh" "$root/scripts/lint-scripts.sh"
 # whose first command fails: each must exit non-zero there, run by path as the gates are (docs/rca/2026-12-22-shellcheck.md).
 for f in "$root"/scripts/*.sh; do
     awk '/^[ \t]*(#|$)/ { print; next } /^set -/ { print; next } { exit }' "$f" > "$tmp/prologue"
+    # shellcheck disable=SC2016 # the script run here expands it
     for body in 'false | cat' 'x=$(false; echo masked)'; do
         { cat "$tmp/prologue"; printf '%s\necho SURVIVED\n' "$body"; } > "$tmp/prologue.sh"
         chmod +x "$tmp/prologue.sh"

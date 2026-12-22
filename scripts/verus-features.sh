@@ -7,8 +7,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # verus-features.sh --check [ROOT]: every `cargo verus focus` line in ROOT/scripts (but gate-demos.sh) passes $vf, the table's flags.
 if [ "${1-}" = --check ]; then
     r=${2:-$root}
-    # one awk, not `grep .. || true`: an unreadable script fails here (docs/rca/2026-12-22-shellcheck.md)
-    bad=$(awk '/cargo verus focus/ && FILENAME !~ /\/gate-demos\.sh$/ && !/^[[:space:]]*#/ && !/cargo verus focus \$vf/ { print FILENAME ":" FNR ":" $0 }' "$r"/scripts/*.sh) || { echo "verus-features: cannot read $r/scripts/*.sh" >&2; exit 1; }
+    # one awk, not `grep .. || true`: an unreadable script fails here (docs/rca/2026-12-22-shellcheck.md). [s]: not this line itself
+    bad=$(awk '/cargo verus focu[s]/ && FILENAME !~ /\/gate-demos\.sh$/ && !/^[[:space:]]*#/ && !/cargo verus focu[s] \$vf/ { print FILENAME ":" FNR ":" $0 }' "$r"/scripts/*.sh) || { echo "verus-features: cannot read $r/scripts/*.sh" >&2; exit 1; }
     [ -z "$bad" ] || { echo "verus-features: a Verus run that ignores tools/verus-features.txt:
 $bad" >&2; exit 1; }
     exit 0
