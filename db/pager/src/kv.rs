@@ -316,59 +316,19 @@ impl<D: Disk> TreeKv<D> {
             }
         }
         let (p, av) = Pager::open_checked(dev)?;
-        let mut av = av;
         let ghost s = p.pgs();
-        let ghost a = av@;
         proof {
-            p.lemma_clean();
-            lemma_used_map(p.now(), p.meta(), p.free_list());
-            assert forall|x: u64| #[trigger] yes(a, x) implies p.live().contains_key(x) by {
-                assert(used(p.meta(), p.free_list(), x));
-            }
             if after_crash(m0, Some(s)) {
                 assert(outcomes(m0).contains(Some(s)));
                 assert(recovers_to(m0).contains(then(Some(s), map_of())));
             }
-            if map_of()(s) is Some {
-                let m = choose|m: KvMap| #[trigger] has_db(s, m);
-                let (b, fl, foot) = choose|b: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, b, fl, foot, m);
-                lemma_meta_inj(b, p.meta());
-                lemma_free_unique(s, b, fl, p.free_list());
-                assert(holds(p.live(), p.meta().root, m, foot));
-                assert forall|x: u64| #[trigger] foot.contains(x) <==> yes(a, x) by {
-                    assert(used(p.meta(), p.free_list(), x) <==> yes(a, x));
-                }
-            }
         }
-        let root = p.root();
-        let found = {
-            let mut rd = Reader::new(&p);
-            dbtree::big::check(&mut rd, root, &mut av)?
-        };
-        let t = match found {
+        let t = match find_tree(&p, av)? {
             Some(t) => t,
             None => return Err(DbError::Corrupt),
         };
-        proof {
-            if map_of()(s) is Some {
-                let m = choose|m: KvMap| #[trigger] has_db(s, m);
-                let (b, fl, foot) = choose|b: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, b, fl, foot, m);
-                lemma_unique(p.live(), root, m, foot, t@, t.foot@);
-                assert forall|x: u64| !yes(av@, x) by {
-                    assert(inset(t.foot@)(x) <==> foot.contains(x));
-                }
-            }
-        }
-        if !dbtree::check::none(&av) {
-            return Err(DbError::Corrupt);
-        }
         let k = TreeKv { p, t };
         proof {
-            assert forall|x: u64| #[trigger] used(k.p.meta(), k.p.free_list(), x) <==> k.t.foot@.contains(x) by {
-                assert(yes(a, x) <==> used(k.p.meta(), k.p.free_list(), x));
-                assert(!yes(av@, x));
-                assert(inset(t.foot@)(x) <==> t.foot@.contains(x));
-            }
             k.lemma_opened(m0, t0);
         }
         Ok(k)
@@ -464,6 +424,101 @@ proof fn lemma_all_formed(m0: Media)
         let (a, fl, foot) = choose|a: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(r->0, a, fl, foot, m);
         assert(formed(r->0, a, fl));
     }
+}
+
+/// The tree in the pages in use, `av`, if it is a whole one and has all of them. `None`: the pages are no database.
+fn find_tree<D: Disk>(p: &Pager<D>, av: Vec<bool>) -> (r: Result<Option<BigTree>, DbError>)
+    requires
+        p.inv(),
+        !p.dead(),
+        p.clean(),
+        av@.len() <= p.pgs().len(),
+        forall|x: u64| #[trigger] yes(av@, x) <==> used(p.meta(), p.free_list(), x),
+    ensures
+        r matches Ok(Some(t)) ==> {
+            &&& t.root() == p.meta().root
+            &&& t.inv(p.live())
+            &&& forall|x: u64| #[trigger] used(p.meta(), p.free_list(), x) <==> t.foot@.contains(x)
+        },
+        r matches Ok(None) ==> map_of()(p.pgs()) is None,
+        r is Err ==> p.faulty(),
+{
+    let mut av = av;
+    let ghost a = av@;
+    let root = p.root();
+    proof {
+        p.lemma_clean();
+        lemma_used_map(p.now(), p.meta(), p.free_list());
+        assert forall|x: u64| #[trigger] yes(a, x) implies p.live().contains_key(x) by {
+            assert(used(p.meta(), p.free_list(), x));
+        }
+    }
+    let ghost some = map_of()(p.pgs()) is Some;
+    let ghost mut m = KvMap::empty();
+    let ghost mut foot = Set::<u64>::empty();
+    proof {
+        let x = lemma_the_tree(p);
+        m = x.0;
+        foot = x.1;
+    }
+    proof {
+        if some {
+            assert forall|x: u64| #[trigger] foot.contains(x) <==> yes(a, x) by {
+                assert(used(p.meta(), p.free_list(), x) <==> yes(a, x));
+            }
+        }
+    }
+    let found = {
+        let mut rd = Reader::new(p);
+        dbtree::big::check(&mut rd, root, &mut av)?
+    };
+    let t = match found {
+        Some(t) => t,
+        None => return Ok(None),
+    };
+    proof {
+        if some {
+            lemma_unique(p.live(), root, m, foot, t@, t.foot@);
+            assert forall|x: u64| !yes(av@, x) by {
+                assert(inset(t.foot@)(x) <==> foot.contains(x));
+            }
+        }
+    }
+    if !dbtree::check::none(&av) {
+        return Ok(None);
+    }
+    proof {
+        assert forall|x: u64| #[trigger] used(p.meta(), p.free_list(), x) <==> t.foot@.contains(x) by {
+            assert(yes(a, x) <==> used(p.meta(), p.free_list(), x));
+            assert(!yes(av@, x));
+            assert(inset(t.foot@)(x) <==> t.foot@.contains(x));
+        }
+    }
+    Ok(Some(t))
+}
+
+/// The map and the pages of its tree, if the pages are a database.
+proof fn lemma_the_tree<D: Disk>(p: &Pager<D>) -> (r: (KvMap, Set<u64>))
+    requires
+        p.inv(),
+        !p.dead(),
+        p.clean(),
+    ensures
+        map_of()(p.pgs()) is Some ==> {
+            &&& holds(p.live(), p.meta().root, r.0, r.1)
+            &&& forall|x: u64| #[trigger] used(p.meta(), p.free_list(), x) <==> r.1.contains(x)
+        },
+{
+    let s = p.pgs();
+    let m = choose|m: KvMap| #[trigger] has_db(s, m);
+    let (b, fl, foot) = choose|b: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, b, fl, foot, m);
+    p.lemma_clean();
+    if map_of()(s) is Some {
+        assert(has_db(s, m));
+        lemma_meta_inj(b, p.meta());
+        lemma_free_unique(s, b, fl, p.free_list());
+    }
+    (m, foot)
 }
 
 /// A step of the tree that owns all pages in use leaves it owning all of them.

@@ -9,13 +9,13 @@ Each task is written out in `architecture.md` under its name; that section is wh
 |---|---|---|---|
 | now | `sql-executor` (runs on `phase-db-query`) | `db/query/src/*` | `execute` on `map::OrderedMap` |
 | now | `checked-api` | `db/kvdb/src/api.rs` | a database plain Rust can call without preconditions |
-| now | `open-any-file` | `db/btree/src/check.rs`, `db/pager/src/{check,kv,vol}.rs` | `open` without a precondition |
 | now | `adversary` | `docs/db/reviews/` | none |
 | after `sql-executor` | `sql-session` | `db/kvdb/src/session.rs` | T4 over the whole stack: SQL text in, `sem` out |
 | after `sql-executor` | `secondary-indexes` | `db/query/src/*` | none new |
 | after `checked-api` | `shell-and-bench`, `threads` | `db/cli`, `db/kvdb/src/shared.rs` | the outside |
 | after `one-file` | `page-table`, then `group-commit`, `costs`; `block-loss-premise` | `db/pager/src/*`, `db/disk/src/*` | contracts kept |
-| any time | `large-values` | `db/btree/src/*` | `BTree` with a larger `fits` |
 
-`open-any-file` and `one-file` both touch `Vol::open`: whoever finishes second merges. A usable SQL database is the first
+Done on `phase-db-open`, on top of `one-file`: `open-any-file` (`dbkv::db::open` has no precondition; `open_known` is the fast one) and
+`large-values` (`dbtree::big`, values up to 2^30 bytes). `db/kvdb/src/api.rs` still has the tree's limit of 1018 bytes an entry
+(`dbtree::node::MAX_ENTRY`): once merged its test for `TooBig` should be `dbtree::big::fits`. A usable SQL database is the first
 three rows of "now" and `sql-session`; the rest is speed, size and less trust.
