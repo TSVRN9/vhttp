@@ -36,7 +36,7 @@ pub open spec fn params_to(m: MirCrate, b: Body, ks: Seq<Seq<Cb>>, ps: Seq<Seq<C
         Some(l) => 0 < l < b.locals@.len() && l <= ks.len() + 1 ==> match (szal(m, b.locals@[l as int].ty), layout(m, b.locals@[l as int].ty)) {
             (Some((n, _)), Some(y)) => offs_of(y.fields) matches Some(os) ==> {
                 let rest = ks.subrange(l - 1, ks.len() as int);
-                ps.len() == l && ps.drop_last() == ks.take(l - 1) && ps.last().len() == n && parts_to(offs(os, rest.len()), rest, ps.last())
+                os.len() == rest.len() ==> ps.len() == l && ps.drop_last() == ks.take(l - 1) && ps.last().len() == n && parts_to(offs(os, rest.len()), rest, ps.last())
             },
             _ => true,
         },
@@ -60,8 +60,8 @@ pub proof fn lemma_params(m: MirCrate, b: Body, us: Seq<EV>, vs: Seq<EV>, ks: Se
                     assert(vls(rk, ru, rv)) by {
                         assert forall|i: int| 0 <= i < rk.len() implies (#[trigger] ru[i]).ty == rv[i].ty && lo(rk[i], ru[i].bs, rv[i].bs) by { assert(us[i + l - 1].ty == vs[i + l - 1].ty); }
                     }
-                    lemma_build(os, rk, ps.last(), ru, rv, ru.len());
-                    if let (Ok(x), Ok(z)) = (build(os, ru, n, ru.len()), build(os, rv, n, rv.len())) {
+                    if os.len() == ru.len() { lemma_build(os, rk, ps.last(), ru, rv, ru.len()); }
+                    if let (true, Ok(x), Ok(z)) = (os.len() == ru.len(), build(os, ru, n, ru.len()), build(os, rv, n, rv.len())) {
                         let (pu, pv) = (us.take(l - 1).push(EV { ty: t, bs: x }), vs.take(l - 1).push(EV { ty: t, bs: z }));
                         assert forall|i: int| 0 <= i < ps.len() implies (#[trigger] pu[i]).ty == pv[i].ty && lo(ps[i], pu[i].bs, pv[i].bs) by {
                             if i < l - 1 { assert(us[i].ty == vs[i].ty); assert(ps[i] == ps.drop_last()[i]); }
@@ -73,10 +73,12 @@ pub proof fn lemma_params(m: MirCrate, b: Body, us: Seq<EV>, vs: Seq<EV>, ks: Se
     }
 }
 
-/// Parameter `i` of classes `ps[i]` is copied into local `i + 1` of classes `ls[i + 1]`.
+/// Parameter `i` of classes `ps[i]`, if it has the local's size, is copied into local `i + 1` of classes `ls[i + 1]`.
 pub open spec fn copies_to(m: MirCrate, b: Body, ps: Seq<Seq<Cb>>, ls: Seq<Seq<Cb>>) -> bool {
-    ps.len() < ls.len() && ls.len() == b.locals@.len() && forall|i: int| 0 <= i < ps.len() ==> nl(m, b.locals@[i + 1].ty, #[trigger] ps[i], ls[i + 1], tfuel(m))
+    ps.len() < ls.len() && ls.len() == b.locals@.len() && forall|i: int| 0 <= i < ps.len() ==> copy_to(m, b.locals@[i + 1].ty, #[trigger] ps[i], ls[i + 1])
 }
+
+pub open spec fn copy_to(m: MirCrate, t: Ty, p: Seq<Cb>, l: Seq<Cb>) -> bool { szal(m, t) matches Some((z, _)) ==> (z == p.len() ==> nl(m, t, p, l, tfuel(m))) }
 
 /// Two lists of byte strings at classes `ls[1..]`.
 pub open spec fn bls(ls: Seq<Seq<Cb>>, xs: Seq<Seq<AB>>, ys: Seq<Seq<AB>>) -> bool {
@@ -99,7 +101,7 @@ pub proof fn lemma_param_bytes(m: MirCrate, b: Body, us: Seq<EV>, vs: Seq<EV>, p
         let i = n - 1;
         lemma_param_bytes(m, b, us, vs, ps, ls, i as nat);
         assert(us[i].ty == vs[i].ty && lo(ps[i], us[i].bs, vs[i].bs));
-        lemma_norm(m, b.locals@[n as int].ty, ps[i], ls[n as int], us[i].bs, vs[i].bs, tfuel(m));
+        if szal(m, b.locals@[n as int].ty) matches Some((z, _)) && z == ps[i].len() { lemma_norm(m, b.locals@[n as int].ty, ps[i], ls[n as int], us[i].bs, vs[i].bs, tfuel(m)); }
     }
 }
 

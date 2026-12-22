@@ -295,7 +295,7 @@ pub open spec fn lay(os: Seq<Option<nat>>, vs: Seq<EV>, n: nat, j: nat) -> Optio
     }
 }
 
-proof fn lemma_lay_build(os: Seq<MachineSize>, vs: Seq<EV>, n: nat, j: nat)
+pub proof fn lemma_lay_build(os: Seq<MachineSize>, vs: Seq<EV>, n: nat, j: nat)
     requires
         j <= vs.len(),
     ensures
@@ -319,7 +319,7 @@ proof fn lemma_lay_arr(z: nat, vs: Seq<EV>, n: nat, j: nat)
     }
 }
 
-proof fn lemma_abuild(c: Cert, rm: Rm, mem: Mem, os: Seq<Option<nat>>, ks: Seq<Cs>, vs: Seq<EV>, n: nat, j: nat)
+pub proof fn lemma_abuild(c: Cert, rm: Rm, mem: Mem, os: Seq<Option<nat>>, ks: Seq<Cs>, vs: Seq<EV>, n: nat, j: nat)
     requires
         vsok(c, rm, mem, ks, vs),
         abuild(os, ks, n, j) is Some,
@@ -376,7 +376,7 @@ proof fn lemma_abuild_nok(os: Seq<Option<nat>>, ks: Seq<Cs>, n: nat, j: nat)
     }
 }
 
-proof fn lemma_abuild_len(os: Seq<Option<nat>>, ks: Seq<Cs>, n: nat, j: nat)
+pub proof fn lemma_abuild_len(os: Seq<Option<nat>>, ks: Seq<Cs>, n: nat, j: nat)
     ensures
         abuild(os, ks, n, j) matches Some(a) ==> a.len() == n,
     decreases j,
@@ -440,6 +440,30 @@ pub proof fn lemma_aagg(c: Cert, rm: Rm, m: MirCrate, mem: Mem, ak: AggregateKin
     }
 }
 
+/// Parts laid out meet the rule for two runs.
+pub proof fn lemma_abuild_parts(os: Seq<Option<nat>>, ks: Seq<Cs>, n: nat)
+    requires
+        abuild(os, ks, n, ks.len()) is Some,
+        os.len() == ks.len(),
+    ensures
+        parts_to(os, clsss(ks), clss(mend(abuild(os, ks, n, ks.len())->Some_0))),
+{
+    let qs = clsss(ks);
+    let a = abuild(os, ks, n, ks.len())->Some_0;
+    let k = mend(a);
+    lemma_abuild_len(os, ks, n, ks.len());
+    assert forall|i: int| 0 <= i < qs.len() implies ((#[trigger] os[i]) matches Some(o) ==> (o + qs[i].len() <= n ==> lle(qs[i], cpart(clss(k), o, qs[i].len())))) by {
+        lemma_abuild_up(os, ks, n, ks.len(), i);
+        let (o, z) = (os[i]->Some_0, ks[i].len());
+        lemma_jup_cls(ks[i], csub(a, o, z));
+        lemma_mend(a);
+        lemma_jup_cls(a, k);
+        lemma_lle_part(clss(a), clss(k), o, z);
+        lemma_part_cls(a, o, z);
+        lemma_lle_trans(clss(ks[i]), clss(csub(a, o, z)), cpart(clss(k), o, z));
+    }
+}
+
 pub proof fn lemma_aagg_to(m: MirCrate, ak: AggregateKind, ks: Seq<Cs>, dt: Ty, n: nat)
     requires
         aagg(m, ak, ks, dt, n) is Some,
@@ -453,20 +477,9 @@ pub proof fn lemma_aagg_to(m: MirCrate, ak: AggregateKind, ks: Seq<Cs>, dt: Ty, 
         assert forall|i: int| 0 <= i < 2 implies pb(#[trigger] qs[i]) by { }
     } else {
         let os = agg_at(m, ak, ks.len(), dt)->Some_0;
-        let a = abuild(os, ks, n, ks.len())->Some_0;
-        let k = mend(a);
+        lemma_abuild_parts(os, ks, n);
         lemma_abuild_len(os, ks, n, ks.len());
-        assert(os.len() == ks.len());
-        assert forall|i: int| 0 <= i < qs.len() implies ((#[trigger] os[i]) matches Some(o) ==> (o + qs[i].len() <= n ==> lle(qs[i], cpart(clss(k), o, qs[i].len())))) by {
-            lemma_abuild_up(os, ks, n, ks.len(), i);
-            let (o, z) = (os[i]->Some_0, ks[i].len());
-            lemma_jup_cls(ks[i], csub(a, o, z));
-            lemma_mend(a);
-            lemma_jup_cls(a, k);
-            lemma_lle_part(clss(a), clss(k), o, z);
-            lemma_part_cls(a, o, z);
-            lemma_lle_trans(clss(ks[i]), clss(csub(a, o, z)), cpart(clss(k), o, z));
-        }
+        lemma_mend(abuild(os, ks, n, ks.len())->Some_0);
     }
 }
 

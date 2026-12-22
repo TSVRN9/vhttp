@@ -163,7 +163,7 @@ pub open spec fn ret_by(dc: Set<nat>, m: MirCrate, e: EEnv, lm: Lm, b: Body, mem
     loc_pl(b, mem, fr, 0) matches Ok(p0) ==> {
         &&& get_to(m, lm, mem, p0, k)
         &&& k2 == k || dc.contains(fr.inst) && (get(m, e, mem, p0) matches Ok(v) ==> lo(k2, v.bs, v.bs))
-        &&& fr.dest matches Some(d) ==> store_to(lm, kill_all(mem, fr.locs, fr.locs.len()), d.p, k2)
+        &&& fr.dest matches Some(d) ==> d.ty == b.locals@[0].ty ==> store_to(lm, kill_all(mem, fr.locs, fr.locs.len()), d.p, k2)
     }
 }
 
@@ -226,7 +226,7 @@ pub proof fn lemma_ret(dc: Set<nat>, se: Set<nat>, m: MirCrate, e: EEnv, f: EEnv
         lemma_get_to(m, e, f, lm, a, a2, p0, k);
         lemma_kill_all(lm, a, a2, fr.locs, fr.locs.len());
         let (m1, n1) = (kill_all(a, fr.locs, fr.locs.len()), kill_all(a2, fr.locs, fr.locs.len()));
-        if let (Ok(u), Ok(v)) = (get(m, e, a, p0), get(m, f, a2, p0)) { if let Some(q) = fr.dest { lemma_store_to(m, e, f, lm, m1, n1, q, k2, u.bs, v.bs); } }
+        if let (Ok(u), Ok(v)) = (get(m, e, a, p0), get(m, f, a2, p0)) { if let Some(q) = fr.dest { if q.ty == b.locals@[0].ty { lemma_store_to(m, e, f, lm, m1, n1, q, k2, u.bs, v.bs); } } }
     }
 }
 
