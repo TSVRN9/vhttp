@@ -16,6 +16,8 @@ use crate::turns::{asked, lemma_asked_more};
 use crate::wire::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::theorem::{server_ok, Ev, SpecConfig};
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::taken::{datagrams_ok, lemma_datagrams};
 use crate::units_g::qsg_needs::ShippedUnits;
 use byteq::budget::mint;
 use loader::load::args::args;
@@ -224,7 +226,8 @@ impl Began {
 /// ended because a stop signal came (`asked`). While it runs, `run`'s loop holds the rest at the end of every turn.
 /// The datagrams `recvmsg` gave and `sendmsg` took, the times `clock_gettime` read and the bytes `getrandom` drew are
 /// (`seen_by`), each in order, those of a history the server theorem holds of (`server_ok`, for a server with that
-/// configuration's certificates); at most one datagram, the last, came too late to be in it.
+/// configuration's certificates); at most one datagram, the last, came too late to be in it. Every one in it was taken up by
+/// the connection it names or has a stated reason that it was not, and every one sent has its cause (`datagrams_ok`).
 pub open spec fn served(l: Seq<Call>) -> bool {
     exists|b: Began, sock: i32, sig: i32, h: Seq<Ev>, cfg: SpecConfig, w: Seq<Came>| #[trigger]
         served_by(l, b, sock, sig, h, cfg, w)
@@ -234,7 +237,7 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
     &&& b.ok(sock, sig) && b.loaded
     &&& turned(b.log(), l, sock) && asked(l, sig)
     &&& config_of(b.argv, b.files) matches Some(c) && cfg.chains == c.chains
-    &&& server_ok(h, cfg)
+    &&& server_ok(h, cfg) && datagrams_ok(h, cfg)
     &&& tallies(seen_by(l), h, w) && w.len() <= 1
 }
 
@@ -1374,6 +1377,7 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
             let l = io.t.history();
             proof {
                 end.lemma_held_one();
+                lemma_datagrams(end.hist(), cfg);
                 assert(served_by(l@, io.t.began(), io.t.sock(), io.t.sig(), end.hist(), cfg, end.held_spec()));
             }
             (0, l)
