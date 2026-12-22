@@ -99,8 +99,9 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 ### 2.2 The inside of a piece
 
 **One environment is enough** (`ctmir/src/sem_eff_blank.rs`). `piece` and `ending` ask for one result under every environment that follows the choices `ch1`.
-A walk looks at the step under `spot(ch1)` alone, which puts the objects of `ch1` where they lie, has no room for a later one, no answer that the kernel may
-give, and no number for a pointer's bytes that `ch1` has not settled (`Ch::nu`; `sem_eff_ev::get` is then `Er::Env`). `thm_blank`: a step that is not `Er::Env` there and makes no exchange is the same step under every environment that agrees on those objects. So a rule may
+A walk looks at the step under `spot(ch1, f)`, which puts the objects of `ch1` where they lie, has no room for a later one and no answer that the kernel may
+give. `thm_blank`: a step that is not `Er::Env` there and makes no exchange is the same step under every environment that agrees on those objects. `f` gives the numbers of a pointer's
+bytes (`EEnv::num`): `ends` asks for one end under every `f` that agrees with those settled in `Ch::nu`, so a read that takes such a number must have its key there. So a rule may
 compute with `step` and needs no statement about all environments.
 
 ### 2.3 A piece on terms

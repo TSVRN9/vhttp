@@ -45,7 +45,7 @@ The rest of the claim is in the definitions, to be read as part of it:
   allocation is one (`source.md` §1).
 - **After undefined behaviour the claim is empty**, which is why `defined` is a hypothesis of its own.
 - **The number that a pointer's bytes show is a choice, like the address itself** (`EEnv::num`, `Places::num`). A program may read an integer from memory that holds a
-  pointer. The file has another address there than MIR, so the claim is that the exchanges are those of MIR for some numbers, at least as many as the read has bytes (fewer count as a placement that breaks its contract, `Er::Env`). It is never silent about such a read, and no hypothesis
+  pointer. The file has another address there than MIR, so the claim is that the exchanges are those of MIR for some numbers. It is never silent about such a read, and no hypothesis
   excludes one. One case is undefined: an enum whose tag is itself read from the bytes of a pointer, if the number changes which fields are pointers (`sem_eff_ev::shown`).
 - **`step::run` is the CPU** (P-CPU), one thread, no signal handler.
 

@@ -65,7 +65,7 @@ pub open spec fn num_at(vs: Seq<EV>, i: int, x: nat) -> bool { 0 <= i < vs.len()
 pub open spec fn ptr_at(vs: Seq<EV>, i: int, p: PV) -> bool { 0 <= i < vs.len() && ptr_arg(vs[i]) == Ok::<PV, Er>(p) }
 
 /// The placement with the answer to one more request.
-pub open spec fn ch_ob(ch: Ch, x: Option<nat>) -> Ch { Ch { ob: ch.ob.push(x), mp: ch.mp } }
+pub open spec fn ch_ob(ch: Ch, x: Option<nat>) -> Ch { Ch { ob: ch.ob.push(x), mp: ch.mp, nu: ch.nu } }
 
 pub proof fn lemma_ch_ob(w: Side, ch: Ch, x: Option<nat>, io: ctmir::sem_eff::Io)
     ensures ch_le(ch, ch_ob(ch, x)), forall|e: EEnv, sh: Seq<ctmir::sem_heap::BShape>, n: nat, al: nat| #[trigger] follows(w.fx, e, ch_ob(ch, x), io) && sh.len() == ch.ob.len() ==> #[trigger] (e.heap)(sh, n, al) == x,
