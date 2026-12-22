@@ -505,6 +505,34 @@ proof fn lemma_sub_chain(
     assert(w * w * w * w * w == 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000);
 }
 
+// The masked select takes the difference when it does not borrow (split from mont_mul for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_mont_sel(t: [u64; 5], m: [u64; 4], d: [u64; 5], e4: u64, r: [u64; 4])
+    requires
+        e4 <= 1,
+        0 < v4(m),
+        v5(t) < 2 * v4(m),
+        v5(d) - e4 * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 == v5(t) - v4(m),
+        r[0] == (if e4 == 1 { t[0] } else { d[0] }),
+        r[1] == (if e4 == 1 { t[1] } else { d[1] }),
+        r[2] == (if e4 == 1 { t[2] } else { d[2] }),
+        r[3] == (if e4 == 1 { t[3] } else { d[3] }),
+    ensures
+        0 <= v4(r) < v4(m),
+        v4(r) == v5(t) || v4(r) == v5(t) - v4(m),
+{
+    lemma_v4_bound(m);
+    lemma_v4_bound(r);
+    if e4 == 1 {
+        assert(v5(t) < v4(m));
+        assert(t[4] == 0);
+        assert(v4(r) == v5(t));
+    } else {
+        assert(d[4] == 0);
+        assert(v4(r) == v5(t) - v4(m));
+    }
+}
+
 // Montgomery product: r < m and r * 2^256 == a * b (mod m).
 #[ct::secret(a, b)] #[ct::public(m, mp)]
 // The row quotients and `d4` are read only by proof code, which a plain `cargo build` erases.
@@ -567,14 +595,7 @@ pub(crate) fn mont_mul(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4], mp: u64) -> (r:
         (t[3] & mask) | (d3 & !mask),
     ];
     proof {
-        if e4 == 1 {
-            assert(v5(t) < v4(*m));
-            assert(t[4] == 0);
-            assert(v4(r) == v5(t));
-        } else {
-            assert(d4 == 0);
-            assert(v4(r) == v5(t) - v4(*m));
-        }
+        lemma_mont_sel(t, *m, [d0, d1, d2, d3, d4], e4, r);
         lemma_mont_final(v5(t), v4(*a) * v4(*b), qq, v4(*m), v4(r));
     }
     r

@@ -1417,8 +1417,14 @@ proof fn lemma_links_order(chain: Seq<Vec<u8>>, v: Seq<CertInfo>)
     ensures
         order_ok(cinfo(chain, v)),
 {
+    hide(link);
+    hide(cinfo);
     let c = cinfo(chain, v);
+    assert(c.len() == v.len()) by {
+        reveal(cinfo);
+    }
     assert forall|j: int| 0 <= j < c.len() - 1 implies (#[trigger] c[j]).issuer == c[j + 1].subject by {
+        assert(link(chain, v, j));
         lemma_link_issuer(chain, v, j);
     }
     reveal(order_ok);

@@ -335,20 +335,13 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     // the plaintext w[s..], then d zeros; its GCTR from inc32(J0) = nonce || [2]_32 (SP 800-38D §7.1 step 3)
     let (x, Ghost(wx)) = shift_sel(w, &m, Ghost(d), lo, e);
     let mut y: Vec<u8> = vec![0u8; n];
-    proof {
-        lemma_j0(nonce@);
-    }
+    let ghost y0 = y@;
     let Ghost(wg) = gctr_write(&rk, Ghost(key@), nonce, 2, x.as_slice(), &mut y);
     let ghost pt = w@.skip(s as int);
     let ghost c = gctr(key@, icb, pt);
     proof {
         assert(w@.subrange(s as int, e as int) =~= pt);
-        lemma_gctr_len(key@, nonce@ + i2osp(2, 4), x@);
-        assert(y@.skip(x@.len() as int) =~= Seq::<u8>::empty());
-        assert(y@ =~= gctr(key@, icb, pt + zeros(d as nat)));
-        lemma_gctr_prefix(key@, icb, pt, zeros(d as nat));
-        lemma_gctr_len(key@, icb, pt);
-        assert(y@.take(pt.len() as int) == c);
+        lemma_gctr_padded(key@, nonce@, pt, d as nat, y0, y@);
     }
     // SP 800-38D §7.1 steps 4-7 at each candidate split
     let ys = y.as_slice();
@@ -421,6 +414,30 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
         assert(out@ =~= want);
     }
     (out, Ghost(work))
+}
+
+/// GCTR over `p` and then `d` zero bytes, written over a buffer of that length: its first bytes are the GCTR of `p` (split
+/// from `aes128_gcm_open_sel` and `aes128_gcm_seal_sel` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_gctr_padded(key: Seq<u8>, nonce: Seq<u8>, p: Seq<u8>, d: nat, y0: Seq<u8>, y: Seq<u8>)
+    requires
+        nonce.len() == 12,
+        y0.len() == p.len() + d,
+        y == gctr(key, nonce + i2osp(2, 4), p + zeros(d)) + y0.skip((p + zeros(d)).len() as int),
+    ensures
+        y.len() == p.len() + d,
+        gctr(key, inc32(gcm_j0(nonce)), p).len() == p.len(),
+        y.take(p.len() as int) == gctr(key, inc32(gcm_j0(nonce)), p),
+{
+    hide(spec_aes128_encrypt);
+    hide(gctr);
+    let icb = inc32(gcm_j0(nonce));
+    lemma_j0(nonce);
+    lemma_gctr_len(key, icb, p + zeros(d));
+    assert(y0.skip((p + zeros(d)).len() as int) =~= Seq::<u8>::empty());
+    assert(y =~= gctr(key, icb, p + zeros(d)));
+    lemma_gctr_prefix(key, icb, p, zeros(d));
+    lemma_gctr_len(key, icb, p);
 }
 
 // The tag verdict of `aes128_gcm_open_sel` is its outcome, so it may be released.
@@ -499,19 +516,13 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     // SP 800-38D §7.2 step 4: P = GCTR_K(inc32(J0), C), only after the tag matched
     let (x, Ghost(wx)) = shift_sel(w, &m, Ghost(d), lo, e);
     let mut y: Vec<u8> = vec![0u8; n];
-    proof {
-        lemma_j0(nonce@);
-    }
+    let ghost y0 = y@;
     let Ghost(wg) = gctr_write(&rk, Ghost(key@), nonce, 2, x.as_slice(), &mut y);
     wipe176(&mut rk);
     assert(rk@ == zeroed(176));
     let ghost c = w@.subrange(s as int, e as int);
     proof {
-        lemma_gctr_len(key@, nonce@ + i2osp(2, 4), x@);
-        assert(y@.skip(x@.len() as int) =~= Seq::<u8>::empty());
-        assert(y@ =~= gctr(key@, icb, c + zeros(d as nat)));
-        lemma_gctr_prefix(key@, icb, c, zeros(d as nat));
-        lemma_gctr_len(key@, icb, c);
+        lemma_gctr_padded(key@, nonce@, c, d as nat, y0, y@);
     }
     let (p, Ghost(wk)) = keep_sel(y.as_slice(), &m, Ghost(d));
     proof {
