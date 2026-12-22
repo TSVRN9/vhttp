@@ -1898,20 +1898,14 @@ pub proof fn fact_snap_mut(fr: Frame, l: Loc)
 // and the rest; both blocks pass `block_ok`. So by `theorem_in_subset_no_unsup` no run of tiny is
 // `Unsup`.
 
-proof fn no_adts_names_ok(m: MirCrate, b: Body)
-    requires m.adts@.len() == 0,
-    ensures names_ok(m, b),
-{
-    assert forall|t: Ty| adt_row(m, t) is None by {};
-    assert forall|p: Place| !thru_box(m, b, p) by {};
-}
-
 proof fn tiny_types_ok(m: MirCrate)
     requires tiny_ok(m),
     ensures sig_ok(m, tb(m)), locals_ok(m, tb(m)),
 {
     tiny_tys(m);
-    no_adts_names_ok(m, tb(m));
+    assert forall|t: Ty| adt_row(m, t) is None by {};
+    assert forall|p: Place| !thru_box(m, tb(m), p) by {};
+    assert(names_ok(m, tb(m)));
     reveal_with_fuel(find_from, 7);
     let b = tb(m);
     assert(ty_in(m, good_boxes(m), 2, 5, false));
