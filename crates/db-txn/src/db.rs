@@ -655,6 +655,90 @@ impl<S: VersionedStore> TxnDb<S> {
         assert(b.init() == a.init());
     }
 
+    /// Entry `i` out of the table: the others stay good.
+    proof fn lemma_ended_ok(a: &Self, b: &Self, i: int)
+        requires
+            a.inv_txns(),
+            0 <= i < a.txns@.len(),
+            b.txns@ == a.txns@.remove(i),
+            b.next == a.next,
+            b.v0 == a.v0,
+            b.m@.snap == a.m@.snap,
+            b.m@.acts == a.m@.acts.remove(a.txns@[i].id as nat),
+            b.m@.vers.len() >= a.m@.vers.len(),
+            forall|v: int| 0 <= v < a.m@.vers.len() ==> #[trigger] b.m@.vers[v] == a.m@.vers[v],
+            b.store.view().base == a.store.view().base,
+            b.store.view().latest() >= a.store.view().latest(),
+        ensures
+            forall|j: int| 0 <= j < b.txns@.len() ==> b.txn_ok(#[trigger] b.txns@[j]),
+    {
+        let t = a.txns@[i].id as nat;
+        let (p, q) = (a.txns@, b.txns@);
+        assert forall|j: int| 0 <= j < q.len() implies b.txn_ok(#[trigger] q[j]) && q[j].id != t by {
+            let k = if j < i {
+                j
+            } else {
+                j + 1
+            };
+            assert(q[j] == p[k]);
+            assert(a.txn_ok(p[k]));
+            if k < i {
+                assert(p[k].id < p[i].id);
+            } else {
+                assert(p[i].id < p[k].id);
+            }
+        }
+    }
+
+    /// They stay in order.
+    proof fn lemma_ended_sorted(a: &Self, b: &Self, i: int)
+        requires
+            a.inv_txns(),
+            0 <= i < a.txns@.len(),
+            b.txns@ == a.txns@.remove(i),
+        ensures
+            forall|j: int, k: int|
+                0 <= j < k < b.txns@.len() ==> (#[trigger] b.txns@[j]).id < (#[trigger] b.txns@[k]).id && b.txns@[j].snap
+                    <= b.txns@[k].snap,
+    {
+        let (p, q) = (a.txns@, b.txns@);
+        assert forall|j: int, k: int| 0 <= j < k < q.len() implies (#[trigger] q[j]).id < (#[trigger] q[k]).id
+            && q[j].snap <= q[k].snap by {
+            let j2 = if j < i {
+                j
+            } else {
+                j + 1
+            };
+            let k2 = if k < i {
+                k
+            } else {
+                k + 1
+            };
+            assert(q[j] == p[j2] && q[k] == p[k2]);
+        }
+    }
+
+    /// And none is missing.
+    proof fn lemma_ended_all(a: &Self, b: &Self, i: int)
+        requires
+            a.inv_txns(),
+            0 <= i < a.txns@.len(),
+            b.txns@ == a.txns@.remove(i),
+            b.m@.acts == a.m@.acts.remove(a.txns@[i].id as nat),
+        ensures
+            forall|u: nat| #[trigger]
+                b.m@.acts.contains_key(u) ==> exists|j: int| 0 <= j < b.txns@.len() && (#[trigger] b.txns@[j]).id == u,
+    {
+        let (p, q) = (a.txns@, b.txns@);
+        assert forall|u: nat| #[trigger] b.m@.acts.contains_key(u) implies exists|j: int|
+            0 <= j < q.len() && (#[trigger] q[j]).id == u by {
+            assert(a.m@.acts.contains_key(u));
+            let j = choose|j: int| 0 <= j < p.len() && (#[trigger] p[j]).id == u;
+            assert(j != i);
+            assert(q[if j < i { j } else { j - 1 }].id == u);
+        }
+    }
+
     /// The table without entry `i`: what every end of a transaction does to it, before old versions are dropped.
     proof fn lemma_ended(a: &Self, b: &Self, i: int)
         requires
@@ -674,45 +758,10 @@ impl<S: VersionedStore> TxnDb<S> {
             b.inv_txns(),
             frame(a, b),
     {
-        let t = a.txns@[i].id as nat;
-        let (p, q) = (a.txns@, b.txns@);
-        assert forall|j: int| 0 <= j < q.len() implies b.txn_ok(#[trigger] q[j]) && q[j].id != t by {
-            let k = if j < i {
-                j
-            } else {
-                j + 1
-            };
-            assert(q[j] == p[k]);
-            assert(a.txn_ok(p[k]));
-            if k < i {
-                assert(p[k].id < p[i].id);
-            } else {
-                assert(p[i].id < p[k].id);
-            }
-        }
-        assert forall|j: int, k: int| 0 <= j < k < q.len() implies (#[trigger] q[j]).id < (#[trigger] q[k]).id
-            && q[j].snap <= q[k].snap by {
-            let j2 = if j < i {
-                j
-            } else {
-                j + 1
-            };
-            let k2 = if k < i {
-                k
-            } else {
-                k + 1
-            };
-            assert(q[j] == p[j2] && q[k] == p[k2]);
-        }
-        assert forall|u: nat| #[trigger] b.m@.acts.contains_key(u) implies exists|j: int|
-            0 <= j < q.len() && (#[trigger] q[j]).id == u by {
-            assert(a.m@.acts.contains_key(u));
-            let j = choose|j: int| 0 <= j < p.len() && (#[trigger] p[j]).id == u;
-            assert(j != i);
-            assert(q[if j < i { j } else { j - 1 }].id == u);
-        }
+        Self::lemma_ended_ok(a, b, i);
+        Self::lemma_ended_sorted(a, b, i);
+        Self::lemma_ended_all(a, b, i);
         Self::lemma_frame(a, b);
-        assert(b.init() == a.init());
     }
 
     /// Drops the versions no open transaction reads.
