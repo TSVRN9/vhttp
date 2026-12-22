@@ -2,7 +2,7 @@
 //! specs, executable codec, and proofs that the two agree.
 use vstd::prelude::*;
 use byteq::budget::{tick, Budget};
-use byteq::capvec::CapVec;
+use byteq::capvec::{filled, CapVec};
 use vstd::slice::slice_subrange;
 pub use wire::varint::*;
 
@@ -2173,11 +2173,7 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
                 c >= 0;
     }
     // an exact buffer filled in place and cut to its prefix: its allocation and its `d / 2` writes
-    tick(Tracked(bud), 1);
-    if payload.len() / 2 > 0 {
-        tick(Tracked(bud), (payload.len() / 2) as u64);
-    }
-    let mut pairs: Vec<(u64, u64)> = vec![(0u64, 0u64); payload.len() / 2];
+    let mut pairs: Vec<(u64, u64)> = filled((0u64, 0u64), payload.len() / 2, Tracked(bud));
     let mut np: usize = 0;
     let mut off: usize = 0;
     proof {

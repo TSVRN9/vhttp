@@ -8,6 +8,7 @@ use crate::ch_ext::*;
 use crate::client_hello::*;
 #[allow(unused_imports)]
 use crate::pl::*;
+use byteq::budget::Budget;
 use byteq::capvec::CapVec;
 use vstd::prelude::*;
 
@@ -92,11 +93,12 @@ impl ChKept {
         }
     }
 
-    pub fn new(cap: usize) -> (r: ChKept)
-        requires cap <= KEPT_CAP,
+    pub fn new(cap: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: ChKept)
+        requires cap <= KEPT_CAP, old(bud).n() >= cap + 1,
         ensures r.wf(), r.blen() == 0, r.cap() == cap, forall|i: int| 0 <= i < NF ==> !r.on(i),
+            old(bud).n() - final(bud).n() == cap + 1,
     {
-        let r = ChKept { buf: CapVec::new(cap), f: [Fld { on: false, off: 0, len: 0 }; NF] };
+        let r = ChKept { buf: CapVec::with_slots_b(cap, Tracked(bud)), f: [Fld { on: false, off: 0, len: 0 }; NF] };
         assert(r.buf@.len() == 0);
         r
     }

@@ -613,8 +613,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(scid@ =~= cand(rnd@, 0));
         }
         let n = 65 + p.scid.len() + 8 + p.dcid.len() + 19;
-        tick(Tracked(b), (n + 1) as u64);
-        let mut out: CapVec<u8> = CapVec::new(n);
+        let mut out: CapVec<u8> = CapVec::with_slots_b(n, Tracked(b));
         // the last time whose expiry a u64 holds (`retry_stamp`)
         let at = if now <= u64::MAX - 10_000_000 {
             now
