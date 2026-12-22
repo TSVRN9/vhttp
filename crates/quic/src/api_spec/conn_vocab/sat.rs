@@ -57,6 +57,7 @@ pub open spec fn sat_ctx(s: SendStream) -> bool {
 pub open spec fn sat_tp_retry(z: SpecConn) -> bool {
     &&& z.hs.local_tp@.original_destination_connection_id is Some
     &&& z.hs.local_tp@.retry_source_connection_id == Some(z.hs.ids@.odcid)
+    &&& z.hs.local_tp@.initial_source_connection_id == Some(z.hs.ids@.local_scid)
 }
 
 /// What `sat_ConnApi`'s constructors give of its view `z` (Closing, as `enter_closing` leaves a new `Lifecycle`) and

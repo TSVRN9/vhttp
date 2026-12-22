@@ -43,6 +43,10 @@ use quic::conn::{
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{lemma_fold_tokens, log_fresh, route_fold, route_valid};
 use quic::datagram::PathId;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::conn_paths::local_tp_of;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::tp::{spec_server_tp_bytes, SpecTp};
 use quic::h3_server_api::SendError;
 use quic::payload::PacketKind;
 use quic::h3s_event::AppEvent;
@@ -207,6 +211,7 @@ pub proof fn lemma_issues_of(a: SpecQuicServer, b: SpecQuicServer, ks: Seq<Seq<u
     requires
         conn_cids_by(a.h3s.conn, b.h3s.conn, ks),
         ks == ks2,
+        tls_params_kept(a, b),
     ensures
         issues_from(qlog(a), qlog(b), ks2),
         routed_kept(a, b),
@@ -366,6 +371,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qs_rand_cids(r) == rand_ranges(r),
         qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
         new.h3s.conn.hs.hs_dl == hs_deadline(now),
+        tp_sent(new, d, tp),
 {
     reveal(accepted_ok);
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
@@ -387,6 +393,11 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     assert(conn_issued_by(c0, cn, ks));
     assert(g[0] == r.conn.subrange(0, 8));
     assert(ks[0] == rand_cids(r.conn)[0]);
+    // The datagram keeps `local_tp`; TLS's step and `settle` keep what TLS sends.
+    assert(tp_sent(new, d, tp)) by {
+        assert(c.hs.local_tp == c0.hs.local_tp);
+        assert(local_tp_of(c0.hs.local_tp@, tp, initial_od(d)->Some_0, c0.hs.ids@.local_scid));
+    }
     assert forall|a: int| 0 <= a < g.len() implies ks.contains(#[trigger] g[a]) by {
         if a == 0 {
             assert(ks[0] == g[0]);
@@ -541,10 +552,12 @@ pub open spec fn qs_clean(v: SpecQuicServer) -> bool {
     v.v_conn_spec().cids.dirty_g == 0
 }
 
-/// N11: a call that polls nothing keeps the routed CIDs and the clean mark. No call moves the handshake deadline.
+/// N11: a call that polls nothing keeps the routed CIDs and the clean mark. No call moves the handshake deadline or
+/// changes the transport parameters TLS sends.
 pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& qs_routed(b) == qs_routed(a) && qs_clean(b) == qs_clean(a)
     &&& b.h3s.conn.hs.hs_dl == a.h3s.conn.hs.hs_dl
+    &&& tls_params_kept(a, b)
 }
 
 /// N11: a poll's updates are the log, then token updates only.
@@ -657,7 +670,8 @@ pub open spec fn hs_open(q: SpecQuicServer) -> bool {
 pub proof fn lemma_hs_dl(old: SpecQuicServer, new: SpecQuicServer)
     ensures
         forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, ev: Seq<AppEvent>| #[trigger]
-            accepted_ok(d, path, now, r, tp, Some(new), ev) ==> new.v_conn_spec().v_hs_dl_spec() == hs_deadline(now),
+            accepted_ok(d, path, now, r, tp, Some(new), ev) ==> new.v_conn_spec().v_hs_dl_spec() == hs_deadline(now)
+                && tp_sent(new, d, tp),
         forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
             receive_step(old, d, path, now, r, new, ev) ==> hs_dl_kept(old, new),
         forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
@@ -678,7 +692,8 @@ pub proof fn lemma_hs_dl(old: SpecQuicServer, new: SpecQuicServer)
     lemma_unfold_v_hs_dl_spec(old.h3s.conn);
     lemma_unfold_v_hs_dl_spec(new.h3s.conn);
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, ev: Seq<AppEvent>| #[trigger]
-        accepted_ok(d, path, now, r, tp, Some(new), ev) implies new.v_conn_spec().v_hs_dl_spec() == hs_deadline(now) by {
+        accepted_ok(d, path, now, r, tp, Some(new), ev) implies new.v_conn_spec().v_hs_dl_spec() == hs_deadline(now)
+            && tp_sent(new, d, tp) by {
         lemma_accept_state(d, path, now, r, tp, new, ev);
     }
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
@@ -715,8 +730,23 @@ pub proof fn lemma_hs_dl(old: SpecQuicServer, new: SpecQuicServer)
     }
 }
 
+/// What `accept` fixes for the whole handshake: its deadline, and what TLS sends (its certificates and our transport
+/// parameters).
 pub open spec fn hs_dl_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
-    b.v_conn_spec().v_hs_dl_spec() == a.v_conn_spec().v_hs_dl_spec()
+    &&& b.v_conn_spec().v_hs_dl_spec() == a.v_conn_spec().v_hs_dl_spec()
+    &&& tls_params_kept(a, b)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+//# Each endpoint includes the value of the Source Connection ID field
+//# from the first Initial packet it sent in the
+//# initial_source_connection_id transport parameter; see Section 18.2.
+/// The transport parameters TLS sends are the ones of the connection accepted from the datagram `d` under the shell's
+/// template `tp`: exactly `local_tp_of`, valid for a server (`server_tp_wf`), written as `spec_server_tp_bytes` writes
+/// them (`theorem_server_tp_roundtrip`: a client reads the same values back).
+pub open spec fn tp_sent(q: SpecQuicServer, d: Seq<u8>, tp: TransportParams) -> bool {
+    initial_od(d) matches Some(od) && exists|p: SpecTp, scid: Seq<u8>| #[trigger] local_tp_of(p, tp, od, scid) && q.tls.tp
+        == spec_server_tp_bytes(p)
 }
 
 /// The timer's step at or past the deadline of an unfinished handshake ends the connection: it is no longer Open

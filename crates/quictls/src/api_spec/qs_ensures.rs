@@ -341,9 +341,16 @@ pub open spec fn qs_ensures_receive(old: SpecQuicServer, new: SpecQuicServer, d:
     &&& v_crypto_held_ok(new.v_conn_spec())
 }
 
+/// TLS's configuration and our transport parameters, as `accept` set them.
+pub open spec fn tls_params_kept(old: SpecQuicServer, new: SpecQuicServer) -> bool {
+    &&& new.tls.cfg == old.tls.cfg
+    &&& new.tls.tp == old.tls.tp
+}
+
 /// `QuicServer::tls_step`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
 /// cost. Stand-in for T12's `tls_step_ensures` (the split's f_ensures replaces it with no change of meaning).
 pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, now: u64, r: SpecRand, max: nat) -> bool {
+    &&& tls_params_kept(old, new)
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& v_fed_kept(new.v_conn_spec(), old.v_conn_spec())
     &&& v_loads_ok(new.v_conn_spec())
@@ -404,6 +411,7 @@ pub open spec fn qs_ensures_refeed(old: SpecQuicServer, new: SpecQuicServer, d: 
 /// cost. Stand-in for T12's `feed_ensures` (the split's f_ensures replaces it with no change of meaning).
 /// The witness `w`, `wb`: the server after the read and the bytes read, which the acceptance clause names (QT-2).
 pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat, ok: bool, w: SpecQuicServer, wb: Seq<u8>) -> bool {
+    &&& tls_params_kept(old, new)
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& ok && !(old.tls.hs.phase is Failed) ==> !(new.tls.hs.phase is Failed)
     &&& new.tls.hs.phase is Failed && !(old.tls.hs.phase is Failed) && !was
@@ -445,6 +453,7 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
 /// `QuicServer::settle`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
 /// cost. Stand-in for T12's `settle_ensures` (the split's f_ensures replaces it with no change of meaning).
 pub open spec fn qs_ensures_settle(old: SpecQuicServer, new: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
+    &&& tls_params_kept(old, new)
     &&& new.v_one_rtt_forgotten()
     &&& app_grew(a0, a1)
     &&& v_crypto_held_ok(new.v_conn_spec())
@@ -460,6 +469,7 @@ pub open spec fn qs_ensures_settle(old: SpecQuicServer, new: SpecQuicServer, a0:
 /// `QuicServer::pump_backlog`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
 /// cost. Stand-in for T12's `pump_backlog_ensures` (the split's f_ensures replaces it with no change of meaning).
 pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServer, now: u64, r: SpecRand, a0: Seq<AppEvent>, a1: Seq<AppEvent>, prog: (nat, nat, nat)) -> bool {
+    &&& tls_params_kept(old, new)
     &&& new.v_one_rtt_forgotten()
     &&& app_grew(a0, a1)
     &&& v_crypto_held_ok(new.v_conn_spec())

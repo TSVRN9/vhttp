@@ -26,6 +26,8 @@ use quic::h3_server_api::SendError;
 use quic::h3_server_api::h3s_held_ok;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::tp::spec_server_tp_bytes;
 use quic::tp::TransportParams;
 use tls::flight::Level;
 
@@ -106,9 +108,14 @@ pub open spec fn transmit_step(
     exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_initiate(old, now), m, now) && qs_tx_kp(m, now, new, r, out)
 }
 
-/// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, nothing fed, no stash, no log.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+//# Endpoints
+//# MUST send the quic_transport_parameters extension;
+/// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start with `c`'s own transport parameters
+/// to send (`spec_on_crypto` puts `tls.tp` in EncryptedExtensions), nothing fed, no stash, no log.
 pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& s.v_conn_spec() == c
+    &&& tls::api::tls_start(s.tls, s.tls.cfg, spec_server_tp_bytes(c.hs.local_tp@))
     &&& s.level is Initial
     &&& s.init_end == 0
     &&& s.fed_i == 0

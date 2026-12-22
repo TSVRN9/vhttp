@@ -8,7 +8,9 @@ use super::conn_view::SpecConn;
 use crate::datagram::{PathId, SpecOutDatagram};
 #[cfg(verus_keep_ghost)]
 use crate::handshake::{tp_odcid, tp_retry_scid};
-use crate::tp::TransportParams;
+#[cfg(verus_keep_ghost)]
+use crate::tp::server_tp_wf;
+use crate::tp::{SpecTp, TransportParams};
 
 verus! {
 
@@ -44,13 +46,23 @@ pub open spec fn conn_sent_held(old: SpecConn, r: Option<SpecOutDatagram>) -> bo
 //# If it sends a Retry packet, a server also includes the
 //# Source Connection ID field from the Retry packet in the
 //# retry_source_connection_id transport parameter.
-/// The connection IDs an accepted connection's transport parameters name, for a client Initial with Destination
-/// Connection ID `dcid`: after a Retry `tp` names the original one, and `dcid` is the Retry's Source Connection ID.
+/// An accepted connection's transport parameters, for a client Initial with Destination Connection ID `dcid`: `tp` with
+/// the connection IDs filled in (after a Retry `tp` names the original one, and `dcid` is the Retry's Source Connection
+/// ID) and a reset token, every value one a server may send.
 pub open spec fn conn_accept_tp(r: Option<SpecConn>, dcid: Seq<u8>, tp: TransportParams) -> bool {
-    r matches Some(c) ==> {
-        &&& c.hs.local_tp@.original_destination_connection_id == Some(tp_odcid(tp@, dcid))
-        &&& c.hs.local_tp@.retry_source_connection_id == tp_retry_scid(tp@, dcid)
-    }
+    r matches Some(c) ==> local_tp_of(c.hs.local_tp@, tp, dcid, c.hs.ids@.local_scid)
+}
+
+/// `p` is what a server given the template `tp` sends a client whose first Initial went to `dcid`, from `scid`.
+pub open spec fn local_tp_of(p: SpecTp, tp: TransportParams, dcid: Seq<u8>, scid: Seq<u8>) -> bool {
+    &&& server_tp_wf(p)
+    &&& p == (SpecTp {
+        original_destination_connection_id: Some(tp_odcid(tp@, dcid)),
+        initial_source_connection_id: Some(scid),
+        stateless_reset_token: p.stateless_reset_token,
+        retry_source_connection_id: tp_retry_scid(tp@, dcid),
+        ..tp@
+    })
 }
 
 /// An accepted connection holds its first path only.

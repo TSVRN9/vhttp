@@ -866,7 +866,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         max_ack_delay: 25,
         disable_active_migration: true,
         active_connection_id_limit: 2,
-        initial_source_connection_id: Some(Vec::new()),
+        initial_source_connection_id: Some(slice_to_vec(&[0u8; 8])),
         retry_source_connection_id: Some(slice_to_vec(&dcid)),
     };
     let tp_peer = TransportParams {
@@ -1206,7 +1206,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         max_ack_delay: 25,
         disable_active_migration: true,
         active_connection_id_limit: 2,
-        initial_source_connection_id: Some(Vec::new()),
+        initial_source_connection_id: Some(slice_to_vec(&[0u8; 8])),
         retry_source_connection_id: Some(slice_to_vec(&dcid)),
     };
     let tp_peer = TransportParams {
