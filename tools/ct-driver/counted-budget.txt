@@ -3,23 +3,6 @@
 # secret-handling code with a fixed or per-byte work that it returns as a ghost count its caller asserts against the tick,
 # or a loop of a constant number of rounds. A fn that can take the Budget takes it; a line here says why this one does not.
 #
-# The work returned (`Ghost<nat>`) and asserted at the call: constant-time crypto, whose loops run off the Budget.
-counted crypto::p256::p256_public_key
-counted crypto::p256::p256_ecdh
-counted tls::sign::sign_cv
-counted tls::schedule::handshake_secrets
-counted tls::schedule::master_secret
-counted tls::schedule::app_secrets
-counted tls::schedule::verify_data
-counted tls::label_block::label_1
-counted quictls::keys::packet_keys_w
-counted quictls::keys::initial_keys_w
-# A constant number of rounds: one SHA-256 block (`c_compress`, 128 rounds, at a unit per byte of the block), the digest's
-# 8 words, the client Finished's 32 bytes (compared without an early exit), the ServerHello random's 32.
-counted crypto::sha256::sha256_block
-counted tls::transcript::words_be
-counted tls::hs_exec::ct_eq32
-counted tls::flight::is_hrr_random_at
 # The adapter's one system call (crates/os), whose datagram the tick of the call that made it covers; `shell::io::Io` is the
 # IO boundary, with no contract to charge.
 counted <os::OsIo as shell::io::Io>::send

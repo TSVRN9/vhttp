@@ -1,6 +1,5 @@
 use vstd::prelude::Tracked;
 use quic::codes::TRANSPORT_PARAMETER_ERROR;
-use vstd::prelude::Tracked;
 use quic::tp::*;
 
 const TPE: u64 = TRANSPORT_PARAMETER_ERROR;
