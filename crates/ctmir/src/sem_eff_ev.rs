@@ -250,13 +250,21 @@ pub open spec fn pl_active(m: MirCrate, e: EEnv, mem: Mem, pl: Pl) -> Result<nat
     }
 }
 
+/// The value of type `q` that `p` points to lies in a live object (checked under `strict` when a pointer is followed).
+pub open spec fn covers(m: MirCrate, mem: Mem, q: Ty, p: PV, meta: Option<PV>) -> bool {
+    dsz(m, mem, q, meta, tfuel(m)) matches Ok((n, _)) && (n > 0 ==> target(mem, p, n) is Some)
+}
+
 /// One projection. Pointer arithmetic is in bounds (`shift`); `Index` past the end is undefined, as rustc's check before
 /// it has failed.
 pub open spec fn proj(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, pl: Pl, pe: ProjectionElem) -> Result<Pl, Er> {
     match pe {
         ProjectionElem::Deref => match pointee(m, pl.ty) {
             Some(q) => match get(m, e, mem, pl) {
-                Ok(v) => match split_ptr(v.bs) { Ok((p, meta)) => Ok(Pl { p, meta, ty: q, var: None }), Err(r) => Err(r) },
+                Ok(v) => match split_ptr(v.bs) {
+                    Ok((p, meta)) => if e.strict && !covers(m, mem, q, p, meta) { Err(Er::Ub(Uk::Pointer)) } else { Ok(Pl { p, meta, ty: q, var: None }) },
+                    Err(r) => Err(r),
+                },
                 Err(r) => Err(r),
             },
             None => Err(Er::Unsup),

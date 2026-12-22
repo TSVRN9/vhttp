@@ -25,7 +25,8 @@ verus! {
 
 /// Why a run is undefined.
 pub enum Uk {
-    /// An access outside a live object that the pointer's provenance allows (null, dangling, freed, out of bounds).
+    /// An access outside a live object that the pointer's provenance allows (null, dangling, freed, out of bounds); under
+    /// `EEnv::strict`, also the following of a pointer to such memory.
     Pointer,
     /// A misaligned access.
     Align,
@@ -232,7 +233,7 @@ pub type Place3 = spec_fn(Seq<BShape>, nat, nat) -> Option<nat>;
 
 /// The choices a run depends on: the kernel's answer to a call after the exchanges so far; the address of a heap block
 /// (`None` fails the allocation) and of a local; the address of the global in row `k` of `allocs`, and of a function.
-/// `strict` adds the checks `Uk::Alias` and `Uk::Inactive`: it only turns outcomes into undefined ones
+/// `strict` adds the checks `Uk::Alias` and `Uk::Inactive`, and one of `Uk::Pointer`: it only turns outcomes into undefined ones
 /// (`sem_eff_agree`), and `eff_run`'s claims are about runs without it.
 pub struct EEnv {
     pub io: spec_fn(Io, IoCall) -> IoRet,
