@@ -64,7 +64,9 @@ pub mod taint_acc;
 pub mod taint_ax;
 pub mod taint_heap;
 pub mod taint_vd;
+pub mod taint_nr;
 pub mod taint_ni;
+pub mod taint_ind;
 pub mod shape;
 pub mod declass;
 // `decode_crate` is functional, last for the same reason
