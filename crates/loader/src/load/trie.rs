@@ -250,6 +250,8 @@ impl Trie {
                 old(bu).n() - bu.n() == i,
                 i <= n == nodes@.len(),
                 v@ == nodes@.take(i as int),
+                old(bu).n() >= n,
+                bu.n() == old(bu).n() - i,
             decreases n - i,
         {
             tick(Tracked(bu), 1);

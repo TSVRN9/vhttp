@@ -1078,7 +1078,6 @@ impl Connection {
             reveal(Connection::tx_frame);
             if r is None {
                 Connection::lemma_marked_tx(m, n, *self, now);
-                Connection::lemma_ended_same(n, *self);
             }
             Connection::lemma_freed_tx(*old(self), m, *self, now, r);
             Connection::lemma_conn_tx(*old(self), *self);
