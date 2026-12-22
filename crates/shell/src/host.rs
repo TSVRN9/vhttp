@@ -26,7 +26,7 @@ use crate::fair::{asks_of, backlog_served, lemma_run_in, placed, run_at, run_in,
 use crate::taken::{datagrams_ok, lemma_datagrams};
 use crate::units_g::qsg_needs::ShippedUnits;
 use byteq::budget::{mint, tick, Budget};
-use loader::load::args::args;
+use loader::load::args::args_x;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::args::{lemma_args_in, spec_args};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -823,7 +823,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
     let ghost sa = strs(argv@);
     // the arguments read once for the files' names and once more by `listen`
     let Tracked(mut lb) = mint(Ghost(24 * argv@.len() + 6 * tot(sa) + 4));
-    let a = match args(argv.as_slice(), Tracked(&mut lb)) {
+    let a = match args_x(argv.as_slice(), Tracked(&mut lb)) {
         Some(a) => a,
         None => {
             return Err(Refusal::Load(LoadErr::Usage));

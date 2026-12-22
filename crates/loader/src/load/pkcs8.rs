@@ -1328,7 +1328,7 @@ pub fn pkcs8(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<KeyDer>)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::load::{addr::addr, args::args, pem::pem};
+    use crate::load::{addr::addr, args::args_x, pem::pem};
 
     #[test]
     fn key_and_cert_files() {
@@ -1346,7 +1346,7 @@ mod tests {
         assert_eq!(addr(b"[::1]:443", Tracked::assume_new()).unwrap().b[16], 1);
         assert!(addr(b"01.0.0.1:1", Tracked::assume_new()).is_none() && addr(b"[1::2::3]:1", Tracked::assume_new()).is_none());
         let a: Vec<Vec<u8>> = ["--key", "k", "--cert", "c", "x"].iter().map(|s| s.as_bytes().to_vec()).collect();
-        let r = args(&a, Tracked::assume_new()).unwrap();
+        let r = args_x(&a, Tracked::assume_new()).unwrap();
         assert_eq!((r.cert, r.key, r.addr), (3, 1, Some(4)));
     }
 }

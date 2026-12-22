@@ -256,6 +256,7 @@ mod crates/loader/src/load/mod.rs pub der ;
 mod crates/loader/src/load/mod.rs pub dershape ;
 mod crates/loader/src/load/mod.rs pub fixw ;
 mod crates/loader/src/load/mod.rs pub names ;
+mod crates/loader/src/load/mod.rs pub octets ;
 mod crates/loader/src/load/mod.rs pub pem ;
 mod crates/loader/src/load/mod.rs pub pemshape ;
 mod crates/loader/src/load/mod.rs pub pkcs8 ;

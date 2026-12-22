@@ -840,7 +840,7 @@ pub fn listen(argv: &[Vec<u8>], Tracked(bu): Tracked<&mut Budget>) -> (r: Option
         },
         0 <= old(bu).n() - final(bu).n() <= 12 * argv@.len() + 6 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
 {
-    let a = args(argv, Tracked(bu));
+    let a = args_x(argv, Tracked(bu));
     match a {
         None => None,
         Some(a) => listen_x(argv, &a, Tracked(bu)),
@@ -1832,7 +1832,7 @@ fn load_front(argv: &[Vec<u8>], files: &[Vec<u8>], Tracked(bu): Tracked<&mut Bud
         },
         0 <= old(bu).n() - final(bu).n() <= 12 * argv@.len() + 6 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
 {
-    let a = match args(argv, Tracked(bu)) {
+    let a = match args_x(argv, Tracked(bu)) {
         None => return Err(LoadErr::Usage),
         Some(a) => a,
     };

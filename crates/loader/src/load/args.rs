@@ -124,7 +124,7 @@ pub proof fn lemma_args_in(a: Seq<Seq<u8>>)
 }
 
 /// `spec_args`: at most 12 units per argument (one per argument read, and each flag compare's octets).
-pub fn args(a: &[Vec<u8>], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Args>)
+pub fn args_x(a: &[Vec<u8>], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Args>)
     requires
         old(bu).n() >= 12 * a@.len(),
     ensures
