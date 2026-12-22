@@ -3,6 +3,8 @@ use crate::count::{Counted, Tallies};
 use db_disk::disk::BLOCK;
 use db_disk_file::FileDisk;
 use dbkv::session::Sql;
+use dbpager::tree::MOST;
+use dbpager::vol::{blocks_for, parts, MAX_LOG};
 use std::fs::{File, TryLockError};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -55,8 +57,11 @@ pub fn create_with<T>(path: &Path, size: Size, format: impl FnOnce(Dev, u64) -> 
     }
     let new = new_name(path);
     clear(&new)?;
-    let disk = FileDisk::create(&new, 1 + size.log + size.pages).map_err(|e| at(&new, e))?;
-    let (dev, t) = Counted::new(disk, size.log);
+    if !(5..=MAX_LOG).contains(&size.log) || size.pages > MOST {
+        return Err(at(path, format!("no database has {} blocks of log and {} of pages", size.log, size.pages)));
+    }
+    let disk = FileDisk::create(&new, blocks_for(size.log, size.pages)).map_err(|e| at(&new, e))?;
+    let (dev, t) = Counted::new(disk, parts(size.log));
     let db = format(dev, size.log).inspect_err(|_| {
         let _ = std::fs::remove_file(&new);
     })?;
@@ -70,13 +75,13 @@ pub fn create(path: &Path, size: Size) -> Result<(FileSql, Tallies), String> {
     })
 }
 
-/// The length of the log that the file's first block names. A file that does not begin as a database does is refused here, before
+/// The blocks of both logs, which the file's first block names. A file that does not begin as a database does is refused here, before
 /// anything can write to it.
 fn log_of(path: &Path) -> Result<u64, String> {
     let mut b = [0; 16];
     match File::open(path).and_then(|mut f| f.read_exact(&mut b)) {
         Err(e) if e.kind() != ErrorKind::UnexpectedEof => Err(at(path, e)),
-        Ok(()) if b.starts_with(b"vdbfile2") => Ok(u64::from_le_bytes(b[8..].try_into().unwrap_or_default())),
+        Ok(()) if b.starts_with(b"vdbfile3") => Ok(u64::from_le_bytes(b[8..].try_into().unwrap_or_default())),
         _ => Err(at(path, "not a database")),
     }
 }

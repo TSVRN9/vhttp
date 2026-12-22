@@ -1,5 +1,8 @@
 //! `db-stress [FIRST_SEED [SEEDS [STEPS]]]`: random SQL on several connections through the shell, on a device that loses power, against
 //! SQLite. `db-stress --show SEED STEPS` prints one run. Every difference is printed; the status is 1 if there was one.
+//! `db-stress --lies [FIRST_SEED [SEEDS [STEPS]]]` is the same on a device that is worse than docs/db/TRUSTED.md takes it to be: it loses one write of the
+//! log, or any number of the others, and does not say so; and now and then a copy with blocks from a while ago is opened. Then an answer
+//! may be an error, but never a wrong one, and what opens is the last state.
 //!
 //! What is compared: every answer, rows in order, with SQLite's on the state the transaction began from; the same again when it
 //! commits, on the state all commits before it lead to (so the run is serializable in commit order); when a commit is refused; and after
@@ -7,7 +10,7 @@
 #![forbid(unsafe_code)]
 use db_cli::random::{chained, table_name, Gen, Profile, Stmt, TABLES};
 use db_cli::shell::{first, show, why, Mode, Shell};
-use db_cli::sim::Sim;
+use db_cli::sim::{Lie, Sim};
 use db_cli::sqlite::{Cel, Error, Got, Sqlite, NOT_NULL, UNIQUE};
 use db_query::exec::Out;
 use db_query::sem::SqlErr;
@@ -18,6 +21,8 @@ use std::collections::BTreeMap;
 
 const LOG: u64 = 300;
 const BLOCKS: usize = 6000;
+/// On a device that lies the log is short, so that most pages are read from the file: only there can one be old.
+const SHORT: u64 = 80;
 
 /// An answer in a form both can have. Errors are classes: which of a row's faults is named first is not compared.
 #[derive(Clone, PartialEq, Debug)]
@@ -136,6 +141,12 @@ fn compare(db: &Sqlite, s: &Stmt, ours: &Result<Out, Fail>, big: bool, tally: &m
             *tally.entry("chained comparisons (F3)".into()).or_default() += 1;
             return must("RELEASE s").map(|_| ());
         }
+        // F4: a name in ON is looked for in the tables joined so far, as the standard has it; SQLite looks in those joined later, too
+        let later = matches!(&l, Answer::Other(e) if e.contains("ambiguous column name"));
+        if later && matches!(o, Answer::Rows(_)) && s.ours.matches("JOIN").count() > 1 {
+            *tally.entry("ON before a later table (F4)".into()).or_default() += 1;
+            return must("RELEASE s").map(|_| ());
+        }
         for a in [&mut o, &mut l] {
             if let Answer::Rows(r) = a {
                 // which of SQLite's numbers are booleans was told by the place of the row
@@ -199,6 +210,12 @@ struct Run {
     commits: u64,
     tally: BTreeMap<String, u64>,
     loud: bool,
+    /// The device lies.
+    lies: bool,
+    /// Blocks of the header and the logs.
+    front: usize,
+    /// It was found out, and the run is over.
+    over: bool,
 }
 
 fn wrote(r: &Result<Out, Fail>) -> bool {
@@ -208,10 +225,11 @@ fn wrote(r: &Result<Out, Fail>) -> bool {
 const CONNS: usize = 3;
 
 impl Run {
-    fn new(seed: u64, loud: bool) -> Run {
+    fn new(seed: u64, loud: bool, lies: bool) -> Run {
+        let log = if lies { SHORT } else { LOG };
         let profile = Profile { big: seed % 4 == 1, long: seed % 4 == 2 };
         let dev = Sim::new(BLOCKS, seed);
-        let db = Sql::create(dev.clone(), LOG).unwrap_or_else(|e| panic!("create: {e:?}"));
+        let db = Sql::create(dev.clone(), log).unwrap_or_else(|e| panic!("create: {e:?}"));
         dev.set_bad_reads((seed % 4 == 3).then_some(300));
         let mut r = Run {
             gen: Gen::new(seed, profile),
@@ -222,6 +240,9 @@ impl Run {
             commits: 0,
             tally: BTreeMap::new(),
             loud,
+            lies,
+            front: 1 + dbpager::vol::parts(log) as usize,
+            over: false,
         };
         r.reset();
         r
@@ -253,6 +274,59 @@ impl Run {
     fn excused(&self, r: &Result<Out, Fail>) -> bool {
         // a key of the tree has at most 511 bytes, and a text already in a table can become one
         self.gen.profile.long && matches!(r, Err(Fail::Store(DbError::TooBig)))
+    }
+
+    /// A write was lost: any error may come of it.
+    fn hurt(&self) -> bool {
+        self.lies && self.dev.lost() > 0
+    }
+
+    /// The end of a run on a device that was found out. What is there now is refused, or it is the last state, or that with `doubt`.
+    fn caught(&mut self, doubt: Vec<Stmt>) -> Result<(), String> {
+        self.over = true;
+        self.count("lost writes found out");
+        self.reset();
+        self.sh = None;
+        if doubt.is_empty() {
+            return self.opens(self.dev.fork(true, 1), &[]);
+        }
+        let with = Sqlite::open(":memory:");
+        with.copy_from(&self.main);
+        _ = doubt.iter().flat_map(|s| &s.lite).try_for_each(|q| with.run(q).map(|_| ()));
+        self.opens(self.dev.fork(true, 1), &[&with])
+    }
+
+    /// `dev` is refused, or has the tables of one of `ok`, or of the last commit.
+    fn opens(&mut self, dev: Sim, ok: &[&Sqlite]) -> Result<(), String> {
+        let Ok(db) = Sql::open(dev) else {
+            self.count("damaged copies refused");
+            return Ok(());
+        };
+        let sh = self.sh.replace(Shell::new(db));
+        let loud = std::mem::replace(&mut self.loud, false);
+        let found = self.found();
+        (self.sh, self.loud) = (sh, loud);
+        let found = found?;
+        self.count("damaged copies opened");
+        let all: Vec<_> = ok.iter().copied().chain([&self.main]).map(|d| self.tables(d)).collect();
+        if all.contains(&found) { Ok(()) } else { Err(format!("a damaged copy opens
+found:     {found:?}
+should be: {all:?}")) }
+    }
+
+    /// Opens a copy in which one block of the log, or any of the others, are from a while ago.
+    fn age(&mut self) -> Result<(), String> {
+        let rng = &mut self.gen.rng;
+        let copy = self.dev.fork(rng.one_in(2), rng.below(1 << 40));
+        let any = if rng.one_in(2) {
+            (0..50).any(|_| copy.age(1 + rng.below(self.front as u64 - 1) as usize))
+        } else {
+            // mostly one: of many some are tables, or page 0, and then the rest is not looked at
+            let mut left = *rng.pick(&[1, 1, 1, 2, 5, 100]);
+            let used = copy.written(self.front);
+            (0..10 * left).filter(|_| left > 0 && !used.is_empty() && copy.age(*rng.pick(&used)) && { left -= 1; true }).count() > 0
+        };
+        if any { self.opens(copy, &[]) } else { Ok(()) }
     }
 
     fn step(&mut self) -> Result<(), String> {
@@ -289,7 +363,7 @@ impl Run {
         let fault = self.dev.read_failed();
         let big = self.gen.profile.big;
         let told = |e: String| format!("{}\n{e}", s.ours);
-        if self.dev.is_off() && matches!(r, Err(Fail::Store(DbError::Io | DbError::Read) | Fail::Closed)) {
+        if self.dev.is_off() && matches!(r, Err(Fail::Store(DbError::Io | DbError::Read) | Fail::Closed)) || ended(fault, &r) {
             let doubt = matches!((&self.conns[c], &r), (State::Idle, Err(Fail::Store(DbError::Io))) if s.changes);
             return self.power_cut(if doubt { vec![s] } else { vec![] });
         }
@@ -298,6 +372,10 @@ impl Run {
                 Err(Fail::RolledBack) => Ok(()),
                 r => Err(told(format!("in a failed transaction: {:?}", of_ours(&r)))),
             };
+        }
+        if matches!(r, Err(Fail::Store(_) | Fail::Closed)) && !self.excused(&r) && self.hurt() {
+            let doubt = matches!((&self.conns[c], &r), (State::Idle, Err(Fail::Store(DbError::Io))) if s.changes);
+            return self.caught(if doubt { vec![s] } else { vec![] });
         }
         if let Err(Fail::Store(e)) = &r {
             // nothing of it may be left: a transaction is gone, a statement by itself did nothing
@@ -329,9 +407,13 @@ impl Run {
             unreachable!("called on an open one")
         };
         let fault = self.dev.read_failed();
-        if self.dev.is_off() && matches!(r, Err(Fail::Store(DbError::Io | DbError::Read))) {
+        if self.dev.is_off() && matches!(r, Err(Fail::Store(DbError::Io | DbError::Read))) || ended(fault, &r) {
             let doubt = matches!(r, Err(Fail::Store(DbError::Io)));
             return self.power_cut(if doubt { said.into_iter().filter(|s| s.1.is_ok()).map(|s| s.0).collect() } else { vec![] });
+        }
+        if matches!(r, Err(Fail::Store(DbError::Io | DbError::Read | DbError::Corrupt | DbError::Full) | Fail::Closed)) && self.hurt() {
+            let doubt = matches!(r, Err(Fail::Store(DbError::Io)));
+            return self.caught(if doubt { said.into_iter().filter(|s| s.1.is_ok()).map(|s| s.0).collect() } else { vec![] });
         }
         // a transaction that wrote commits if its statements, one after the other on what is committed now, are answered as they were
         let overtaken = wrote && self.commits > since;
@@ -386,6 +468,7 @@ impl Run {
                 // the power may go in its last flush, too
                 Err(_) if self.dev.is_off() => self.count("power cuts in recovery"),
                 Err(_) if self.dev.read_failed() => self.count("bad reads in recovery"),
+                Err(_) if self.hurt() => return self.caught(vec![]),
                 Err(_) => return Err("cannot open what a crash left".into()),
             }
         };
@@ -393,7 +476,10 @@ impl Run {
         self.dev.set_bad_reads(None);
         self.sh = Some(Shell::new(db));
         let before = self.tables(&self.main);
-        let found = self.found()?;
+        let found = match self.found() {
+            Err(_) if self.hurt() => return self.caught(vec![]),
+            r => r?,
+        };
         if found != before && !doubt.is_empty() {
             for s in &doubt {
                 s.lite.iter().try_for_each(|q| self.main.run(q).map(|_| ())).map_err(|e| format!("in doubt: {}: {e:?}", s.ours))?;
@@ -473,15 +559,26 @@ impl Run {
         }
         let bad = (self.gen.rng.one_in(4)).then_some(200);
         let mut left = 0;
+        if self.lies {
+            let n = self.gen.rng.below(1500);
+            let lie = if self.gen.rng.one_in(2) { Lie::Log(1 + n) } else { Lie::Pages(5 + n / 5) };
+            self.dev.lie(self.front, lie);
+        }
         for i in 0..steps {
+            if self.lies && self.dev.lost() == 0 && self.gen.rng.one_in(40) {
+                self.age().map_err(|e| format!("step {i}: {e}"))?;
+            }
             if left == 0 {
-                let most = *self.gen.rng.pick(&[20, 150, 900]);
+                let most = if self.lies { *self.gen.rng.pick(&[900, 20_000]) } else { *self.gen.rng.pick(&[20, 150, 900]) };
                 self.dev.set_fuse(Some(1 + self.gen.rng.below(most)));
                 self.dev.set_bad_reads(bad);
                 left = 1;
             }
             let cuts = self.tally.get("power cuts").copied();
             self.step().map_err(|e| format!("step {i}: {e}"))?;
+            if self.over {
+                return Ok(());
+            }
             if self.tally.get("power cuts").copied() != cuts {
                 left = 0;
             }
@@ -491,14 +588,23 @@ impl Run {
         self.dev.set_bad_reads(None);
         self.reset();
         self.sh = None;
+        if self.hurt() {
+            return self.opens(self.dev.fork(true, 1), &[]);
+        }
         self.sh = Some(Shell::new(Sql::open(self.dev.clone()).map_err(|_| "the last open".to_string())?));
         let (a, b) = (self.found()?, self.tables(&self.main));
         if a == b { Ok(()) } else { Err(format!("at the end\nfound: {a:?}\nshould be: {b:?}")) }
     }
 }
 
-fn one(seed: u64, steps: u64, loud: bool) -> (BTreeMap<String, u64>, Result<(), String>) {
-    let mut run = Run::new(seed, loud);
+/// A read that failed where a checkpoint needs a table ends the store's life, as a failed write does (`docs/db/disk/design.md`, "What is not
+/// covered"): then the same is asked of it as of a power cut.
+fn ended(fault: bool, r: &Result<Out, Fail>) -> bool {
+    fault && matches!(r, Err(Fail::Store(DbError::Io)))
+}
+
+fn one(seed: u64, steps: u64, loud: bool, lies: bool) -> (BTreeMap<String, u64>, Result<(), String>) {
+    let mut run = Run::new(seed, loud, lies);
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run.all(steps)));
     let r = r.unwrap_or_else(|e| Err(format!("panic: {:?}", e.downcast_ref::<String>())));
     (run.tally, r)
@@ -613,9 +719,10 @@ fn main() {
             return kill(dbsh, std::path::Path::new(dir), rounds);
         }
     }
-    let num = |i: usize, or: u64| args.get(i + loud as usize).map_or(or, |a| a.parse().expect("a number"));
+    let lies = args.first().is_some_and(|a| a == "--lies");
+    let num = |i: usize, or: u64| args.get(i + (loud || lies) as usize).map_or(or, |a| a.parse().expect("a number"));
     if loud {
-        let (tally, r) = one(num(0, 1), num(1, 2000), true);
+        let (tally, r) = one(num(0, 1), num(1, 2000), true, false);
         println!("{tally:?}\n{r:?}");
         return;
     }
@@ -630,7 +737,7 @@ fn main() {
                 if seed >= from + n {
                     return;
                 }
-                let (tally, r) = one(seed, steps, false);
+                let (tally, r) = one(seed, steps, false, lies);
                 let mut a = all.lock().expect("no panic holds it");
                 tally.into_iter().for_each(|(k, v)| *a.0.entry(k).or_default() += v);
                 if let Err(e) = r {

@@ -35,29 +35,30 @@ every read finds. `gives[p]`: what a read of `p` can find.
 - `write(&self, &mut dev, p, d)` (`d.len() == PAGE`): page `p` is unsettled until the next flush.
 - `flush(&self, &mut dev)`: all settled.
 - Crash: a settled page that is not being written survives (`keeps`). **An unsettled page is lost**: it may read as anything,
-  even with a valid checksum. So never overwrite in place a page whose old or new contents the WAL cannot give back.
+  even with a valid checksum. So never overwrite in place a page whose old or new contents the log cannot give back.
 
-## Write-ahead log: `db_disk::wal`
+## Write-ahead log: `db_disk::journal`
 
-`Wal`, view `WalView { synced: Seq<Seq<u8>>, buffered: Seq<Seq<u8>> }`: records since the last reset.
+`Journal`, view `WalView { synced: Seq<Seq<u8>>, buffered: Seq<Seq<u8>> }`. It has two logs on its part (`even(part)`: an even number of blocks) and uses them in turn. The first record
+of each names its generation, in its first 4 bytes; the rest of it is the user's, and changes in one atomic step with the other records.
 
-- `create(part, &mut dev) -> Result<Wal, IoError>` formats the part.
-- `open(part, &mut dev) -> Result<(Wal, Vec<Vec<u8>>), WalError>`: recovery; the records are `synced`.
-- `append(&mut self, rec: &[u8]) -> Result<(), WalError>`: buffers; `Err(Full)` when it does not fit, nothing changed.
-- `sync(&mut self, &mut dev) -> Result<(), IoError>`: on `Ok` every buffered record is synced. All of a batch or none of it survives a
-  crash (group commit), so one batch is also an atomic unit.
-- `reset(&mut self, &mut dev) -> Result<(), IoError>`: empties the log atomically, after a checkpoint. Keeps `buffered`.
-- `free()` is `room()`, the blocks no synced record uses; `open` says what it is, too.
-- `fits(n)` (spec) says when `append` accepts a record of `n` bytes; `sync` and `reset` say how `room()` changes.
-- Crash: during `sync`, recovery yields `synced` or `synced + buffered`; during `reset`, `synced` or nothing; otherwise
-  `synced` (`lemma_quiet`). These are `wal_yields(img, a, b)` over `steps`.
-- During `open` a crash leaves an image that yields nothing new (`wal_reopens`), so recovery can be repeated.
+- `create(part, &mut dev)` makes two empty logs. A `turn` must follow.
+- `open(part, &mut dev) -> Result<(Journal, Vec<Vec<u8>>), WalError>`: recovery, which returns the records. A `turn` must follow too; until then the journal is not `settled()`.
+- `turn(&mut self, &mut dev, &recs)`: from now on the records are `recs`, all at once. `recs[0]` must begin with `next(gen())`. It empties the log after a checkpoint, and settles it after `open`.
+- `append(&mut self, rec)`: buffers; `Err(Full)` when it does not fit, nothing changed. `sync(&mut self, &mut dev)`: every buffered record is durable. All of them or none survive a crash
+  (group commit), so one batch is also an atomic unit.
+- `free()` is `room()`, the blocks no synced record uses, of `cap()`. `fits(n)` (spec) says when `append` accepts a record of `n` bytes.
+- Crash: during `sync` recovery yields `synced` or `synced + buffered`; during `turn` the old records or the new; otherwise `synced` (`lemma_quiet`). These are
+  `journal_yields(img, a, b)` over `steps`. During `open` it yields nothing new (`journal_reopens`), so recovery can be repeated.
+- `lemma_lost`: if the device did not make the write of the last flag and said nothing, recovery still finds every record.
+
+`db_disk::wal::Wal` is one of the two logs.
 
 ## The theorem: `db_disk::history`
 
-- `run(&mut wal, &mut dev, &ops)`: for any `ops` (append, sync, reset), every state of the device in which operation `k` begins or which it
+- `run(&mut journal, &mut dev, &ops)`: for any `ops` (append, sync, turn), every state of the device in which operation `k` begins or which it
   passes through promises `legal`: recovery succeeds and yields exactly the acknowledged records; if a sync was under way, those
-  or all appended ones; if a reset was, those or none.
+  or all appended ones; if a turn was, those or the new ones.
 - `recover(part, &mut dev, m, l)`: `dev` is the device after a crash in state `m`, from which `l` was promised. It returns records `l` allows, fails
   only if the device is faulty, and keeps the promise at every step, so any number of crashes during recovery are covered.
 

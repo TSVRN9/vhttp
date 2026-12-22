@@ -4,6 +4,7 @@
 //! and that a crash at rest is consistent with it, and `crash_safe` in the ensures of a call says the same of a crash in
 //! the middle of it. Any number of transactions may be open; their calls may come in any order.
 use crate::batch::*;
+use crate::heard::*;
 use crate::history::*;
 use crate::key::*;
 use crate::merge::*;
@@ -1148,6 +1149,209 @@ impl<S: VersionedStore> TxnDb<S> {
             lemma_calls_push(s, c, ev);
         }
         Ok(out)
+    }
+
+    /// What `t` sees under `k`, without telling anybody that it looked: a shared reference is enough, so many can look at once. Whoever
+    /// answers a client with it keeps that in a `Heard` and gives it to `tell`. `own`: `t` wrote it itself.
+    pub fn look(&self, t: u64, k: &[u8]) -> (r: Result<(Option<Vec<u8>>, bool), DbError>)
+        requires
+            self.inv(),
+            !self.dead(),
+            self.active(t as nat),
+        ensures
+            r matches Ok(o) ==> val_view(o.0) == lookup(self.seen(t as nat), k@) && (o.1 ==> wrote(calls(self.history(), t as nat), k@)),
+            r is Err ==> self.faulty(),
+    {
+        let i = self.index(t);
+        proof {
+            self.lemma_seen(i as int);
+            lemma_over(self.snapshot(t as nat), self.txns@[i as int].writes@, k@);
+            assert(traced(calls(self.m@.h, t as nat), self.m@.acts[t as nat]));
+        }
+        match self.txns[i].writes.find(k) {
+            Some(e) => {
+                assert(self.m@.acts[t as nat].writes.dom().contains(k@));
+                Ok((copy_opt(&e.1), true))
+            },
+            None => match self.store.get(k, self.txns[i].snap) {
+                Ok(v) => Ok((v, false)),
+                Err(e) => Err(e),
+            },
+        }
+    }
+
+    /// The same for the entries of `[lo, hi)`.
+    pub fn look_scan(&self, t: u64, lo: &[u8], hi: Option<&[u8]>) -> (r: Result<Vec<(Vec<u8>, Vec<u8>)>, DbError>)
+        requires
+            self.inv(),
+            !self.dead(),
+            self.active(t as nat),
+        ensures
+            r matches Ok(s) ==> is_scan(pairs_view(s@), self.seen(t as nat), lo@, opt_view(hi)),
+            r is Err ==> self.faulty(),
+    {
+        let i = self.index(t);
+        proof {
+            self.lemma_seen(i as int);
+        }
+        let rows = match self.store.scan(lo, hi, self.txns[i].snap) {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        Ok(merge_scan(rows, &self.txns[i].writes, lo, hi, Ghost(self.snapshot(t as nat))))
+    }
+
+    /// The same for the first entry at or after `from`.
+    pub fn look_seek(&self, t: u64, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
+        requires
+            self.inv(),
+            !self.dead(),
+            self.active(t as nat),
+        ensures
+            r matches Ok(o) ==> is_seek(pair_view(o), self.seen(t as nat), from@),
+            r is Err ==> self.faulty(),
+    {
+        let i = self.index(t);
+        proof {
+            self.lemma_seen(i as int);
+        }
+        let ghost m = self.seen(t as nat);
+        let x = &self.txns[i];
+        let c = match read_over(&self.store, x.snap, &x.writes, from, None, 1) {
+            Ok(c) => c,
+            Err(e) => return Err(e),
+        };
+        let mut c = match with_values(&self.store, x.snap, &x.writes, c, Ghost(from@), Ghost(None)) {
+            Ok(c) => c,
+            Err(e) => return Err(e),
+        };
+        let ghost v = pairs_view(c.rows@);
+        proof {
+            broadcast use group_key;
+
+            lemma_first(v, m, from@, from@, val_view(c.next));
+        }
+        if c.rows.len() > 0 {
+            let e = c.rows.remove(0);
+            assert(v[0] == (e.0@, e.1@));
+            Ok(Some(e))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// `t` made the reads `h`: from here on the history has them, and a commit of `t` answers for them.
+    pub fn tell(&mut self, t: u64, h: Heard)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).active(t as nat),
+            h.of(old(self).snapshot(t as nat), calls(old(self).history(), t as nat)),
+        ensures
+            final(self).inv(),
+            !final(self).dead(),
+            frame(old(self), final(self)),
+            final(self).hist() == old(self).hist(),
+            final(self).waiting() == old(self).waiting(),
+            final(self).state() == old(self).state(),
+            same_room(old(self), final(self)),
+            final(self).newest(t as nat) == old(self).newest(t as nat),
+            final(self).active(t as nat),
+            final(self).saved(t as nat) == old(self).saved(t as nat),
+            final(self).seen(t as nat) == old(self).seen(t as nat),
+            final(self).history() == old(self).history() + events(t as nat, h@),
+            calls(final(self).history(), t as nat) == calls(old(self).history(), t as nat) + h@,
+    {
+        let i = self.index(t);
+        let ghost evs = h@;
+        let ghost keys = h.keys();
+        let ghost x0 = self.txns@[i as int];
+        let more = h.into_reads();
+        let mut x = Txn { id: 0, snap: 0, reads: ReadSet::new(), writes: Batch::new(), saved: None };
+        self.txns.set_and_swap(i, &mut x);
+        x.reads.join(more);
+        self.txns.set(i, x);
+        self.m = Ghost(told(self.m@, t as nat, evs, keys));
+        proof {
+            let a = old(self);
+            assert(a.txn_ok(x0));
+            h.lemma_of(a.snapshot(t as nat), calls(a.history(), t as nat));
+            assert(part_of(keys, evs) =~= keys);
+            assert(act_of(self.txns@[i as int]).reads =~= with_reads(act_of(x0), keys).reads);
+            assert(act_of(self.txns@[i as int]) == with_reads(act_of(x0), keys));
+            Self::lemma_told_db(a, self, i as int, evs, keys);
+            lemma_after_reads(a.snapshot(t as nat), calls(a.history(), t as nat), evs);
+        }
+    }
+
+    /// The table after `tell`.
+    proof fn lemma_told_db(a: &Self, b: &Self, i: int, evs: Seq<TxEv>, r: ISet<Bytes>)
+        requires
+            a.inv(),
+            !a.dead(),
+            0 <= i < a.txns@.len(),
+            b.store == a.store,
+            b.v0 == a.v0,
+            b.who == a.who,
+            b.next == a.next,
+            b.txns@.len() == a.txns@.len(),
+            forall|j: int| 0 <= j < a.txns@.len() && j != i ==> b.txns@[j] == a.txns@[j],
+            b.txns@[i].id == a.txns@[i].id,
+            b.txns@[i].snap == a.txns@[i].snap,
+            b.txns@[i].reads.inv(),
+            b.txns@[i].writes.inv(),
+            b.m@ == told(a.m@, a.txns@[i].id as nat, evs, r),
+            act_of(b.txns@[i]) == b.m@.acts[a.txns@[i].id as nat],
+            forall|j: int| #![trigger evs[j]] 0 <= j < evs.len() ==> heard1(
+                after(a.snapshot(a.txns@[i].id as nat), calls(a.history(), a.txns@[i].id as nat)),
+                calls(a.history(), a.txns@[i].id as nat),
+                r,
+                evs[j],
+            ),
+        ensures
+            b.inv(),
+            frame(a, b),
+            b.active(a.txns@[i].id as nat),
+            calls(b.history(), a.txns@[i].id as nat) == calls(a.history(), a.txns@[i].id as nat) + evs,
+    {
+        let t = a.txns@[i].id as nat;
+        assert(a.txn_ok(a.txns@[i]));
+        a.store.lemma_ok();
+        lemma_told(a.m@, a.who@, t, evs, r);
+        assert(status(b.m@.h, t) == status(a.m@.h, t));
+        Self::lemma_frame(a, b);
+        Self::lemma_loose_as(a, b);
+        let s = a.store.view();
+        assert forall|j: int, k: Bytes| 0 <= j < s.writes.len() && #[trigger] s.writes[j].dom().contains(k) implies #[trigger] wrote(
+            calls(b.m@.h, b.who@[s.base + j - b.v0@]),
+            k,
+        ) by {
+            let u = a.who@[s.base + j - a.v0@];
+            assert(committed(a.m@.h, u));
+            assert(status(a.m@.h, u) is Done) by {
+                lemma_born(a.m@.h, u, Event::Commit { t: u });
+            }
+            assert(wrote(calls(a.m@.h, u), k));
+            assert(calls(b.m@.h, u) == calls(a.m@.h, u));
+        }
+        assert forall|j: int| 0 <= j < b.txns@.len() implies b.txn_ok(#[trigger] b.txns@[j]) by {
+            assert(a.txn_ok(a.txns@[j]));
+            if j < i {
+                assert(a.txns@[j].id < a.txns@[i].id);
+            } else if j > i {
+                assert(a.txns@[i].id < a.txns@[j].id);
+            }
+        }
+        assert forall|j: int, k: int| 0 <= j < k < b.txns@.len() implies (#[trigger] b.txns@[j]).id < (
+        #[trigger] b.txns@[k]).id && b.txns@[j].snap <= b.txns@[k].snap by {
+            assert(a.txns@[j].id < a.txns@[k].id && a.txns@[j].snap <= a.txns@[k].snap);
+        }
+        assert forall|u: nat| #[trigger] b.m@.acts.contains_key(u) implies exists|j: int|
+            0 <= j < b.txns@.len() && (#[trigger] b.txns@[j]).id == u by {
+            assert(a.m@.acts.contains_key(u));
+            let j = choose|j: int| 0 <= j < a.txns@.len() && (#[trigger] a.txns@[j]).id == u;
+            assert(b.txns@[j].id == u);
+        }
     }
 
     /// The entries of `[lo, hi)` as `t` sees them, in key order.

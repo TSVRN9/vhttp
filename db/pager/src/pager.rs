@@ -2,6 +2,8 @@
 //! head of the free list, the high-water mark and the root; a free page holds the number of the next one (0: none).
 use crate::fmt::*;
 use crate::redo::*;
+#[allow(unused_imports)]
+use crate::store::*;
 use crate::table::*;
 use crate::vol::*;
 use db_disk::disk::*;
@@ -266,9 +268,9 @@ pub proof fn lemma_used_map(w: Pgs, m: Meta, fl: Seq<u64>)
 
 // --- the pager ---
 
-/// No database fits on `blocks` blocks of which `log` are the log.
+/// No database with a log of `log` blocks fits on `blocks` blocks: there is no room for the log or for four pages (`pages_with`).
 pub open spec fn too_small(blocks: nat, log: u64) -> bool {
-    log < 5 || blocks < log + 5 || blocks > usize::MAX
+    no_room(blocks, log as nat) || pages_with(blocks, log as nat) < 4 || blocks > usize::MAX
 }
 
 pub struct Pager<D: Disk> {
@@ -331,6 +333,16 @@ impl Room {
 /// `s` under the pages `dirty`.
 pub open spec fn working(s: Pgs, dirty: Map<u64, Seq<u8>>) -> Pgs {
     Seq::new(s.len(), |b: int| or(at(dirty, b), s[b]))
+}
+
+proof fn lemma_whole_formed(s: Pgs)
+    requires
+        is_formed(trim(s)),
+    ensures
+        is_formed(s),
+{
+    let (a, gl) = choose|m: Meta, fl: Seq<u64>| #[trigger] formed(trim(s), m, fl);
+    lemma_formed_trim(s, a, gl);
 }
 
 impl<D: Disk> Pager<D> {
@@ -665,7 +677,12 @@ impl<D: Disk> Pager<D> {
                     &&& final(self).safe() == old(self).safe()
                     &&& final(self).hist() == old(self).hist()
                     &&& final(self).room() == (Room { writes: final(self).room().writes, ..old(self).room() })
-                    &&& e is TooBig && !takes(old(self).room().log, old(self).pending() + 1)
+                    // no room in the log, or a checkpoint could not read a table
+                    &&& if e is TooBig {
+                        !takes(old(self).room().log, old(self).pending() + 1)
+                    } else {
+                        (e is Read || e is Corrupt) && old(self).faulty()
+                    }
                 }
             },
     {
@@ -798,7 +815,7 @@ impl<D: Disk> Pager<D> {
                 &&& steps(dev@, p.dev(), any())
                 &&& p.clean()
                 &&& p.faulty() == dev@.faulty
-                &&& p.room().spare == dev@.blocks() - 2 - log
+                &&& p.room().spare == pages_with(dev@.blocks(), log as nat) - 1
                 &&& p.room().log == log - 1
                 &&& log >= 5
             },
@@ -854,6 +871,10 @@ impl<D: Disk> Pager<D> {
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
     {
+        hide(steps);
+        hide(unhurt);
+        hide(atomic);
+        hide(after_crash);
         let ghost m0 = dev@.media;
         proof {
             lemma_readable(m0);
@@ -865,9 +886,7 @@ impl<D: Disk> Pager<D> {
         proof {
             vol.lemma_came_from(m0);
             assert(is_formed(trim(s)));
-            let (a, gl) = choose|m: Meta, fl: Seq<u64>| #[trigger] formed(trim(s), m, fl);
-            lemma_formed_trim(s, a, gl);
-            assert(is_formed(s));
+            lemma_whole_formed(s);
             lemma_meta(m);
         }
         let d = match vol.read(0) {
@@ -924,9 +943,7 @@ impl<D: Disk> Pager<D> {
             if all_formed(d0.media) {
                 v.lemma_came_from(d0.media);
                 assert(is_formed(trim(s)));
-                let (a, gl) = choose|m: Meta, fl: Seq<u64>| #[trigger] formed(trim(s), m, fl);
-                lemma_formed_trim(s, a, gl);
-                assert(is_formed(s));
+                lemma_whole_formed(s);
             }
         }
         let r = crate::check::allocator(&mut vol);

@@ -10,7 +10,7 @@ Each task is written out in `architecture.md` under its name; that section is wh
 | order | task | who | files | interface it fills |
 |---|---|---|---|---|
 | now | integration | `phase-db-lead2` | `db/btree`, `db/spec`, `db/txn`, `db/kvdb`, `db/guard`, `db/cli` | what `reviews/answers.md` calls open and gives to nobody |
-| now | old and lost blocks refused, the last of the log noticed when it is lost (`open-questions.md`, 4 and "Old blocks"); the device's size in the header (2) | `phase-db-onefile` | `db/disk`, `db/pager/src/{duo,vol,table,cache,grow}.rs` | contracts kept, premises used fewer |
+| done | old and lost blocks refused, a lost flag found, the device's size in the root (`disk/design.md`, "Old blocks and lost writes") | `phase-db-onefile` | `db/disk`, `db/pager/src/` but `kv`, `check`, `table`, `cache`, `redo` | contracts kept, premises used fewer |
 | done | `shell-and-bench`, the stress run | `phase-db-shell` | `db/cli` | the outside; run `db-stress` after a change to anything below it |
 | now | `ORDER BY 1` and chains of comparisons refused (`stress.md`, F2, F3) | `phase-db-sql2` | `db/query` but `store.rs`, `map.rs` | |
 | done | `adversary` | `phase-db-adversary` | `docs/db/reviews/` | none |
@@ -22,7 +22,7 @@ Done: `sql-executor`, `secondary-indexes` (`phase-db-exec`), `checked-api`, `thr
 the statements (`reviews/spec.md`) is answered, the others in `reviews/answers.md`; `open-questions.md` has what only the owner can decide.
 
 Recovery writes back what the log covers and needs no two reads to agree (`Media::loose`); a block in the wrong place is refused
-(`dbpager::place`). Both by `phase-db-onefile`. The format is `vdbfile2`, and older files are refused.
+(`dbpager::place`). Both by `phase-db-onefile`. The format is `vdbfile3`, and older files are refused.
 
 New for whoever merges: `Kv::append` and `Kv::sync` instead of `apply`, `TxnDb::waiting`, `Sql::torn`; every `Err` of `Kv` and `TxnDb` has a cause
 (`faulty()`, `fits()`, `has_room(t)`); `Kv::chunk`, the entries one descent finds; `Pager::room`, how full the log is.

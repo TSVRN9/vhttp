@@ -123,7 +123,7 @@ Proved for the code that runs, by Verus, from the premises below:
 
 `TRUSTED.md` has them in full. In short:
 
-- **The drive.** What was flushed stays. A crash leaves of each byte written since the last flush an old or a new value, in any mixture, and all other bytes alone. A read
+- **The drive.** What was flushed stays (if a drive breaks that for one block, an old page is refused rather than returned: `disk/design.md`). A crash leaves of each byte written since the last flush an old or a new value, in any mixture, and all other bytes alone. A read
   gives back what is there or fails, except for damage of up to 4 bytes in a row in a block, which is noticed. Not assumed: that a block is written in one piece, or in order.
 - **Nobody else writes the file** while it is open.
 - **`db-disk-file`** does with the file what its contract says. It is plain Rust, about reading, writing and flushing.
@@ -133,10 +133,12 @@ What else the owner may have to add to that list is in `open-questions.md`.
 
 ## What is not guaranteed
 
-- **An old block that comes back**, or a flush that a drive acknowledged and lost: not always noticed (`open-questions.md`, 4).
+- **Everything old at once.** One old or lost block is noticed, but if the drive returns the whole file as it was some time ago, that is a database, of then
+  (`open-questions.md`, 4).
+- **A quick `open`.** It checks every page in use, and writes each once more (`reviews/answers.md`, O1), so its time grows with the file.
 - **`Sql::open` on a file that another program made** or that holds keys and values without tables: its pages are checked, its tables are not. Use it on files that
   `Sql::create` made.
-- **Time.** The bounds count entries, not pages or seconds. One case known to be slow is a check of UNIQUE that passes many entries deleted in the same transaction (U2). A
+- **Time.** The bounds count entries, not pages or seconds. A
   transaction can conflict again and again.
 - **Memory** besides what a transaction keeps for its COMMIT: the rows of one answer and of a sort are held in memory, and so is what was changed since the oldest open
   transaction began.

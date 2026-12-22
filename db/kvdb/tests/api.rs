@@ -44,7 +44,7 @@ impl Disk for Dev {
 fn fresh() -> (Database<Dev>, Rc<Cell<Mood>>) {
     let mood = Rc::new(Cell::new(Mood::Fine));
     let dev = |n| Dev(vec![vec![0; BLOCK]; n], mood.clone());
-    let Ok(db) = Database::create(dev(120), 60) else { panic!() };
+    let Ok(db) = Database::create(dev(200), 60) else { panic!() };
     (db, mood)
 }
 
@@ -123,8 +123,8 @@ fn a_panic_closes_it() {
 #[test]
 fn what_is_no_database_comes_back() {
     let mood = Rc::new(Cell::new(Mood::Fine));
-    let Err(e) = Database::open(Dev(vec![vec![0; BLOCK]; 50], mood.clone())) else { panic!() };
-    assert!(e.dev.0.len() == 50);
+    let Err(e) = Database::open(Dev(vec![vec![0; BLOCK]; 60], mood.clone())) else { panic!() };
+    assert!(e.dev.0.len() == 60);
     let Ok(db) = Database::create(e.dev, 20) else { panic!() };
     assert!(!db.is_closed());
 }

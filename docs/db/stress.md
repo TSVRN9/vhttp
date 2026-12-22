@@ -14,9 +14,14 @@ run in full, `--kill target/release/dbsh DIR ROUNDS` for kills of the program it
   the answers they got; any other transaction always commits.
 - **Power cuts** (`sim.rs`) after a random number of writes and flushes, in recovery too: each write in flight is there, not there, torn in two or mixed byte by byte with the old,
   as premise 2 of `TRUSTED.md` allows. After it every table and the list of indexes must be what was committed, with or without the one commit under way.
+- **A device that lies** (`db-stress --lies [FIRST_SEED [SEEDS [STEPS]]]`), worse than `TRUSTED.md` has it: it loses one write of the log, or any number of the others, and says nothing. From
+  then on an answer may be an error but not a wrong one, and what opens is the last committed state. Before that, now and then a copy is opened in which one block of the log, or up to a hundred others,
+  are as they were a while ago: it is refused, or it has the last state. The log is short here, or most pages would be read from it and no old one ever looked at.
+  A read that fails where a checkpoint needs a table ends the store with `Io`; then the same is asked as after a power cut.
 - **Kills**: `dbsh` gets 300 transactions through a pipe and SIGKILL after a random answer. The file must hold the state after one of them, not before the last answered.
 
-Does it notice anything? With a drive that ignores 1 flush in 20 it reported 5 of 40 seeds; with the check for conflicts in `Sql::commit` taken out, 8 of 8.
+Does it notice anything? With a drive that ignores 1 flush in 20 it reported 5 of 40 seeds; with the check for conflicts in `Sql::commit` taken out, 8 of 8. With
+the comparison of a page's version taken out, `--lies` reported 10 of 100.
 
 ## Result
 
@@ -41,6 +46,9 @@ Any other difference would be loud; this one gives a wrong order silently, so it
 **F3. `a = b < c` means `(a = b) < c`; in SQLite `a = (b < c)`.** *Cause:* `grammar::prec` gives all comparisons and `IS` one level and lets them chain to the left; SQLite has `=` and `IS`
 below `<`; PostgreSQL has one level and refuses a chain. Only expressions that compare a boolean are concerned, the others fail in the type check. *Fix:* refuse the chain, as
 PostgreSQL does: `prec_ok` with a strict inequality on the left as well. No statement that has parentheses changes.
+
+**F4. In `t JOIN u ON a > 1 JOIN v ON ..` SQLite looks for `a` in `v`, too,** and calls it ambiguous if `v` has one. Ours looks in the tables joined so far, as the standard and PostgreSQL do. No fix is
+needed; the run counts it apart. (Found by `db-stress --lies`, seed 80083.)
 
 **By design**, and set apart by the run (`query/semantics.md`, "Decisions"): overflow and division by zero are errors here, a REAL or NULL there; SQLite's SUM fails when a partial sum
 overflows, ours only when the total does; uniqueness is checked at the end of an UPDATE; index names belong to their table. That an overflow we report is one is checked only as far as

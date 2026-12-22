@@ -1,15 +1,19 @@
 //! A database's file may be made longer between two lives, by blocks of any contents at its end: what `open` finds then is
 //! what it would have found before. The pages are the last part of the file, and those from the high-water mark on were
-//! never used. So the size given to `create` is no limit, and no code has to run on the file to raise it.
+//! never used. So the size given to `create` is no limit, and no code has to run on the file to raise it. The root says how large
+//! the device was; `Store::open` commits one with the new size, as every checkpoint commits its own, and refuses a device that is smaller.
 use crate::duo::*;
 use crate::kv::*;
 use crate::pager::*;
 use crate::redo::*;
+use crate::store::*;
+use crate::tree::*;
 use crate::vol::*;
 use db_disk::disk::*;
 use db_disk::page::*;
 #[allow(unused_imports)]
 use db_disk::wal::*;
+use db_disk::journal::*;
 use dbspec::bytes::KvMap;
 use dbspec::lift::*;
 use dbspec::seams::*;
@@ -75,67 +79,116 @@ proof fn lemma_more_pages(s: Pgs, t: Pgs, a: Meta, fl: Seq<u64>, foot: Set<u64>,
     assert(used_map(s, a, fl) =~= used_map(t, a, fl));
 }
 
-/// The log and the pages of a device and of the one it was cut from.
+/// The log and the blocks of a device and of the one it was cut from.
 proof fn lemma_cuts(img: Image, len: nat, k: u64)
     requires
         1 + k <= len <= img.len() <= u64::MAX,
     ensures
         log_of(k, img) == log_of(k, img.take(len as int)),
-        file_of(k, img).len() == img.len() - 1 - k,
-        file_of(k, img.take(len as int)) == file_of(k, img).take(len - 1 - k),
+        blocks_in(k, img).len() == img.len() - 1 - k,
+        blocks_in(k, img.take(len as int)) == blocks_in(k, img).take(len - 1 - k),
 {
     assert(log_of(k, img) =~= log_of(k, img.take(len as int)));
     assert(file_of(k, img.take(len as int)) =~= file_of(k, img).take(len - 1 - k));
+    assert(blocks_in(k, img.take(len as int)) =~= blocks_in(k, img).take(len - 1 - k));
 }
 
-proof fn lemma_redo_take(f: Image, rs: Records, n: int)
+proof fn lemma_redo_take(t: Pgs, rs: Records, n: int)
     requires
-        0 <= n <= f.len(),
+        0 <= n <= t.len(),
     ensures
-        redo(pages_of(f.take(n)), rs) == redo(pages_of(f), rs).take(n),
-        trim(redo(pages_of(f.take(n)), rs)) == trim(redo(pages_of(f), rs)).take(n),
+        redo(t.take(n), rs) == redo(t, rs).take(n),
+        trim(redo(t.take(n), rs)) == trim(redo(t, rs)).take(n),
 {
-    let (s, t) = (redo(pages_of(f.take(n)), rs), redo(pages_of(f), rs));
-    assert(s =~= t.take(n));
+    let (s, u) = (redo(t.take(n), rs), redo(t, rs));
+    assert(s =~= u.take(n));
     if n > 0 {
-        assert(s[0] == t[0]);
+        assert(s[0] == u[0]);
     }
-    assert(trim(s) =~= trim(t).take(n));
+    assert(trim(s) =~= trim(u).take(n));
 }
 
-/// What `img`, of a longer device, recovers to, if what it was cut from can be recovered.
-proof fn lemma_longer_image(img: Image, len: nat, r: Option<Pgs>)
+/// The tables stay where they are: a root leads to the same ones whatever is behind the blocks it knows of.
+proof fn lemma_longer_tables(rs: Records, m: Maps, r: Pgs, n: int, len: int, k: int)
+    requires
+        rooted(rs, m, r.take(n), k, len),
+        n == len - 1 - k,
+        0 <= n <= r.len(),
+        0 <= k,
+    ensures
+        rooted(rs, m, r, k, 1 + k + r.len()),
+{
+    let c = root_pages(rs[0], k);
+    let q = r.take(n);
+    lemma_inside(n, c);
+    assert forall|s: int| 0 <= s < mid_count(c) implies is_at(r, mid_block(s, m.mid_ver(s) as int), m.mid_ver(s), #[trigger] m.mids[s]) by {
+        assert(is_at(q, mid_block(s, m.mid_ver(s) as int), m.mid_ver(s), m.mids[s]));
+    }
+    assert forall|t: int| 0 <= t < low_count(c) implies is_at(r, low_block(t, m.low_ver(t) as int), m.low_ver(t), #[trigger] m.lows[t]) by {
+        assert(is_at(q, low_block(t, m.low_ver(t) as int), m.low_ver(t), m.lows[t]));
+    }
+}
+
+/// And show the same pages, with others behind that hold nothing.
+proof fn lemma_longer_shown(rs: Records, m: Maps, r: Pgs, n: int, k: u64)
+    requires
+        0 <= n <= r.len(),
+        0 <= root_pages(rs[0], k as int) <= page_count(n),
+    ensures
+        page_count(n) <= page_count(r.len() as int),
+        shown(m, r, rs, k).len() == page_count(r.len() as int),
+        shown(m, r.take(n), rs, k) == shown(m, r, rs, k).take(page_count(n)),
+{
+    let c = root_pages(rs[0], k as int);
+    lemma_more_room(n, r.len() as int);
+    lemma_inside(n, c);
+    let (x, y) = (m.data(r.take(n), c, page_count(n)), m.data(r, c, page_count(r.len() as int)));
+    assert(x =~= y.take(page_count(n)));
+    lemma_redo_take(y, rs.skip(1), page_count(n));
+}
+
+/// What `img`, of a longer device, recovers to, if what it was cut from can be recovered: the first of its pages are `q` pages of that.
+proof fn lemma_longer_image(img: Image, len: nat, r: Option<Pgs>) -> (q: int)
     requires
         len <= img.len() <= u64::MAX,
         !rec(img.take(len as int), None),
         rec(img, r),
     ensures
         r is Some,
-        img.len() - len <= r->0.len() <= img.len(),
-        rec(img.take(len as int), Some(r->0.take(r->0.len() - (img.len() - len)))),
+        0 <= q <= r->0.len() <= img.len(),
+        rec(img.take(len as int), Some(r->0.take(q))),
 {
-    hide(recovers);
-    hide(wal_good);
+    hide(journal_good);
+    hide(journal_reads);
     hide(redo);
     hide(trim);
-    hide(pages_of);
+    hide(blocks_in);
     hide(log_of);
-    hide(file_of);
+    hide(rooted);
+    hide(shown);
     let short = img.take(len as int);
-    let k = choose|n: u64| #[trigger] laid(short, n) && wal_good(log_of(n, short));
+    let k = choose|n: u64| #[trigger]
+        laid(short, n) && journal_good(log_of(n, short)) && forall|rs: Records| #[trigger]
+            journal_reads(log_of(n, short), rs) ==> exists|m: Maps| #[trigger] rooted(rs, m, blocks_in(n, short), n as int, short.len() as int);
     assert(laid(img, k));
     lemma_cuts(img, len, k);
-    assert(!rec(img, None));
-    let (o, rs) = choose|o: u64, rs: Records| #[trigger]
-        laid(img, o) && #[trigger] recovers(log_of(o, img), rs) && r->0 == trim(redo(pages_of(file_of(o, img)), rs));
-    lemma_laid(img, k, o);
-    lemma_redo_take(file_of(k, img), rs, len - 1 - k);
-    assert(r->0.len() == img.len() - 1 - k) by {
-        reveal(redo);
-        reveal(trim);
-        reveal(pages_of);
+    let (a, b) = (blocks_in(k, short), blocks_in(k, img));
+    let n = len - 1 - k;
+    assert forall|rs: Records| #[trigger] journal_reads(log_of(k, img), rs) implies exists|m: Maps| #[trigger]
+        rooted(rs, m, b, k as int, img.len() as int) by {
+        let m = choose|m: Maps| #[trigger] rooted(rs, m, a, k as int, len as int);
+        lemma_longer_tables(rs, m, b, n, len as int, k as int);
     }
-    assert(recovers(log_of(k, short), rs));
+    assert(file_ok(img));
+    let (o, rs, m) = choose|o: u64, rs: Records, m: Maps| #[trigger] finds(img, o, rs, m) && r->0 == shown(m, blocks_in(o, img), rs, o);
+    lemma_laid(img, k, o);
+    let u = lemma_read_so(short, k, rs);
+    lemma_longer_tables(rs, u, b, n, len as int, k as int);
+    lemma_rooted_one(rs, u, m, b, k as int, img.len() as int);
+    lemma_rooted_pages(rs, u, a, k as int, len as int);
+    lemma_longer_shown(rs, m, b, n, k);
+    lemma_inside(b.len() as int, page_count(b.len() as int));
+    page_count(n)
 }
 
 /// A file of no pages is no database.
@@ -211,9 +264,9 @@ proof fn lemma_grown_one(m: Media, n: Media, r: Option<KvMap>)
         assert(then(None::<Pgs>, map_of()) == None::<KvMap>);
         assert(recovers_to(m).contains(None));
     }
-    lemma_longer_image(img, len, x);
+    let q = lemma_longer_image(img, len, x);
     let t = x->0;
-    let s = t.take(t.len() - (img.len() - len));
+    let s = t.take(q);
     assert(outcomes(m).contains(Some(s)));
     assert(recovers_to(m).contains(then(Some(s), map_of())));
     if s.len() == 0 {

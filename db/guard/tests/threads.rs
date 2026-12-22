@@ -35,7 +35,7 @@ impl Disk for Dev {
 fn fresh() -> (Db<Dev>, Arc<AtomicBool>) {
     let bad = Arc::new(AtomicBool::new(false));
     let dev = |n| Dev(vec![vec![0; BLOCK]; n], bad.clone());
-    let Ok(db) = Database::create(dev(120), 60) else { panic!() };
+    let Ok(db) = Database::create(dev(200), 60) else { panic!() };
     (Db::new(db).ok().unwrap(), bad)
 }
 
@@ -163,7 +163,7 @@ fn a_file() {
     let dir = std::env::temp_dir().join(format!("db-guard-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let p = dir.join("db");
-    let Ok(db) = Database::create(FileDisk::create(&p, 201).unwrap(), 100) else { panic!() };
+    let Ok(db) = Database::create(FileDisk::create(&p, 320).unwrap(), 100) else { panic!() };
     let db = Db::new(db).ok().unwrap();
     storm(&db, 25);
     // the last clone takes lazy commits to the drive
