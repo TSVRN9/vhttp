@@ -3,8 +3,8 @@
 //! on switch values, and where it ends: a return, a block that has a cut, or a call that the machine code makes too (`tv_kont`).
 #[cfg(verus_keep_ghost)]
 use crate::tv_cut::lemma_facts_ext;
-pub use crate::tv_fork::mt;
 use crate::tv_kont::*;
+pub use crate::tv_fork::mt;
 use crate::tv_mir::*;
 use crate::tv_mir_val::sv_clone_vec;
 #[cfg(verus_keep_ghost)]
@@ -458,8 +458,6 @@ proof fn lemma_glue_to(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a1
         fronted_if(a2.ns@, st->To_fact, es, t, r), st->To_fact matches Some(x) ==> x.t < a1.ns@.len(),
     ensures mt_right(m, pol, b, bb, a0.ns@, facts, f0, a2.ns@, r, lt),
 {
-    hide(tdone);
-    hide(run_block);
     lemma_facts_ext(a0, a1, facts);
     lemma_sevs_ext(a1, a2, es);
     let to = st->To_to;
@@ -489,8 +487,6 @@ proof fn lemma_glue_sw(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a1
         fronted(a2.ns@, es, t, r),
     ensures mt_right(m, pol, b, bb, a0.ns@, facts, f0, a2.ns@, r, lt),
 {
-    hide(tdone);
-    hide(run_block);
     lemma_facts_ext(a0, a1, facts);
     lemma_sevs_ext(a1, a2, es);
     let (d, br, other) = (st->d, st->br@, st->other);
@@ -533,8 +529,6 @@ proof fn lemma_glue_call(m: MirCrate, pol: Policy, b: Body, bb: usize, cb: Body,
         fronted(a3.ns@, es, t, r),
     ensures mt_right(m, pol, b, bb as nat, a0.ns@, facts, f0, a3.ns@, r, lt),
 {
-    hide(tdone);
-    hide(run_block);
     lemma_facts_ext(a0, a1, facts);
     lemma_facts_ext(a1, a2, facts);
     lemma_ext_trans(a1, a2, a3);
@@ -718,12 +712,13 @@ proof fn lemma_sw_known(m: MirCrate, pol: Policy, b: Body, d: usize, br: Seq<(u6
 
 // ---- grafting ----
 
+#[verifier::spinoff_prover]
 proof fn lemma_graft_ev(m: MirCrate, pol: Policy, cb: Body, k: KF, ns: Seq<Node>, facts: Seq<Fact>, e: SE, y: Box<MT>, n1: Seq<Node>, y1: Box<MT>)
     requires forall|q: Rho| #[trigger] sev(n1, q, e) == sev(ns, q, e), graft_right(m, pol, cb, k, ns, facts, *y, n1, *y1),
     ensures graft_right(m, pol, cb, k, ns, facts, MT::Ev(e, y), n1, MT::Ev(e, y1)),
 {
-    hide(tdone);
-    hide(popped);
+    hide(run_block);
+    hide(pw);
     let b = inst_body(m, k.j as nat)->Some_0;
     let (t, t1) = (MT::Ev(e, y), MT::Ev(e, y1));
     assert forall|q: Rho, w: nat, h: Frame, r1: Seq<Event>, n: nat, fr: Frame, r2: Seq<Event>|
@@ -748,8 +743,6 @@ proof fn lemma_graft_if(m: MirCrate, pol: Policy, cb: Body, k: KF, ns: Seq<Node>
         graft_right(m, pol, cb, k, ns, g2, *z, n1, *z1),
     ensures graft_right(m, pol, cb, k, ns, facts, MT::If(c, y, z), n1, MT::If(c, y1, z1)),
 {
-    hide(todo);
-    hide(popped);
     let b = inst_body(m, k.j as nat)->Some_0;
     let (t, t1) = (MT::If(c, y, z), MT::If(c, y1, z1));
     assert forall|q: Rho, w: nat, h: Frame, r1: Seq<Event>, n: nat, fr: Frame, r2: Seq<Event>|
@@ -783,10 +776,6 @@ proof fn lemma_graft_ret(m: MirCrate, pol: Policy, cb: Body, k: KF, a0: Arena, a
         fronted(a2.ns@, es, t, r),
     ensures graft_right(m, pol, cb, k, a0.ns@, facts, MT::End(ML::Ret(cg)), a2.ns@, r),
 {
-    hide(after_call);
-    hide(sframe);
-    hide(tdone);
-    hide(run_block);
     lemma_facts_ext(a0, a1, facts);
     lemma_sevs_ext(a1, a2, es);
     let b = inst_body(m, k.j as nat)->Some_0;
@@ -815,11 +804,6 @@ proof fn lemma_graft_call(m: MirCrate, pol: Policy, cb: Body, k: KF, ns: Seq<Nod
     requires c1.j == c.j, forall|q: Rho| #[trigger] kvs(m, ns, q, c1.ks@) == seq![kv(m, ns, q, k)] + kvs(m, ns, q, c.ks@), forall|q: Rho| #[trigger] sframe(ns, q, c1.cf) == sframe(ns, q, c.cf),
     ensures graft_right(m, pol, cb, k, ns, facts, MT::End(ML::Call(c)), ns, MT::End(ML::Call(c1))),
 {
-    hide(tdone);
-    hide(popped);
-    hide(calls);
-    hide(sframe);
-    hide(kv);
     let b = inst_body(m, k.j as nat)->Some_0;
     assert forall|q: Rho, w: nat, h: Frame, r1: Seq<Event>, n: nat, fr: Frame, r2: Seq<Event>|
         facts_ok(ns, q, facts) && #[trigger] tdone(m, cpol(pol), cb, ns, q, MT::End(ML::Call(c)), w, h, r1) && #[trigger] popped(m, cpol(pol), kv(m, ns, q, k), h, n, fr, r2)
@@ -867,8 +851,6 @@ proof fn lemma_graft_down(m: MirCrate, pol: Policy, cb: Body, k: KF, a0: Arena, 
     requires ext(a0, a1), facts_in(a0.ns@, facts), sf_in(a0.ns@, k.f), mt_in(a0.ns@, t), graft_right(m, pol, cb, k, a1.ns@, facts, t, a2.ns@, t1),
     ensures graft_right(m, pol, cb, k, a0.ns@, facts, t, a2.ns@, t1),
 {
-    hide(tdone);
-    hide(popped);
     lemma_facts_ext(a0, a1, facts);
     let b = inst_body(m, k.j as nat)->Some_0;
     assert forall|q: Rho, w: nat, h: Frame, r1: Seq<Event>, n: nat, fr: Frame, r2: Seq<Event>|
@@ -888,8 +870,6 @@ proof fn lemma_graft_up(m: MirCrate, pol: Policy, cb: Body, k: KF, a0: Arena, a1
     requires ext(a0, a1), ext(a2, a3), facts_in(a0.ns@, facts), sf_in(a0.ns@, k.f), mt_in(a0.ns@, t), mt_in(a2.ns@, t1), graft_right(m, pol, cb, k, a0.ns@, facts, t, a2.ns@, t1),
     ensures graft_right(m, pol, cb, k, a1.ns@, facts, t, a3.ns@, t1),
 {
-    hide(tdone);
-    hide(popped);
     lemma_facts_ext(a0, a1, facts);
     let b = inst_body(m, k.j as nat)->Some_0;
     assert forall|q: Rho, w: nat, h: Frame, r1: Seq<Event>, n: nat, fr: Frame, r2: Seq<Event>|
@@ -937,12 +917,6 @@ pub fn mt_at(x: &Mx, bi: usize, b: &Body, stops: &Vec<usize>, a: &mut Arena, fac
         },
     decreases fuel, 0nat, MT::End(ML::Dead), 0nat,
 {
-    hide(mt_right);
-    hide(blk_sim);
-    hide(sw_right);
-    hide(graft_right);
-    hide(fronted);
-    hide(mt_in);
     let ghost (a0, f0, fs0) = (*a, f, facts@);
     if fuel == 0 || a.ns.len() > MAX_TERMS { return None; }
     if !first && is_stop(stops, bb) {
@@ -1125,10 +1099,6 @@ fn mt_sw(x: &Mx, bi: usize, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: 
         },
     decreases fuel, 2nat, MT::End(ML::Dead), br@.len() - k,
 {
-    hide(mt_right);
-    hide(sw_right);
-    hide(mt_in);
-    hide(is_cmp);
     let ghost (a0, fs0, rest) = (*a, facts@, br@.skip(k as int));
     if k == br.len() {
         let g = sf_clone(f);
@@ -1281,7 +1251,7 @@ proof fn lemma_sw_split(m: MirCrate, pol: Policy, b: Body, d: usize, br: Seq<(u6
     lemma_sw_right_ext(m, pol, b, d, br, other, a0, a2, a3, a3, facts, f, t);
 }
 
-proof fn lemma_ext_refl(a: Arena)
+pub proof fn lemma_ext_refl(a: Arena)
     ensures ext(a, a),
 {
 }
@@ -1300,10 +1270,6 @@ fn graft(x: &Mx, co: &Co, a: &mut Arena, facts: &mut Vec<Fact>, ct: &MT, Ghost(c
         },
     decreases fuel, 3nat, *ct, 0nat,
 {
-    hide(mt_right);
-    hide(graft_right);
-    hide(fronted);
-    hide(is_cmp);
     let ghost (a0, fs0) = (*a, facts@);
     if a.ns.len() > MAX_TERMS { return None; }
     let k = co.k;
@@ -1415,9 +1381,6 @@ proof fn lemma_back_more(m: MirCrate, pol: Policy, cb: Body, k: KF, ks: Seq<KF>,
         graft_right(m, pol, cb, k, a1.ns@, facts, t, a2.ns@, t1),
     ensures back_right(m, pol, inst_body(m, k.j as nat)->Some_0, seq![k] + ks, a0.ns@, facts, cg, a2.ns@, t1),
 {
-    hide(tdone);
-    hide(popped);
-    hide(back);
     lemma_facts_ext(a0, a1, facts);
     lemma_sframe_ext(a0, a1, k.f);
     let b = inst_body(m, k.j as nat)->Some_0;
@@ -1456,8 +1419,6 @@ pub fn resume(x: &Mx, bi: usize, b: &Body, stops: &Vec<usize>, ks: &Vec<KF>, a: 
             &&& back_right(*x.m, *x.pol, *b, ks@, old(a).ns@, old(facts)@, cg, final(a).ns@, t)
         },
 {
-    hide(back_right);
-    hide(graft_right);
     let ghost (a0, fs0) = (*a, facts@);
     if ks.len() == 0 || ks[0].j != bi { return None; }
     let none: Vec<usize> = Vec::new();

@@ -1,8 +1,10 @@
 //! The census of the shipped `.text`: which function symbols the segment checker accepts without cuts, and what stops the others.
 //! `TV_DUMPS=<mir-a.json,mir-b.json> TV_OS=<binary> TV_SYMS=<nm -S --demangle's text symbols, "addr size t name">
 //! cargo test --release -p x86 --test tv_survey -- --nocapture`; skipped when unset. It asserts nothing.
-//! `TV_SYMS` may also be the static build's `image.txt` (`addr size symbol insts-id`), whose fourth column names the body: then no name is matched.
 //! `TV_TRACE=<hex address>` also runs that symbol's code under the facts of every end of its MIR tree and prints where each run stops.
+//! `TV_IMAGE=<image.txt of scripts/static-build.sh dump>` finds each symbol's instance by its number there instead of by name; it names one dump, the static executable's.
+//! `TV_OWNS=1` only counts, by signature, by locals and with all they call, the functions whose types hold heap memory or a raw pointer, one line `OWNS` each.
+//! `TV_ONLY=<hex,...>` runs those symbols only, `TV_SKIP=<hex,...>` leaves them out.
 //! `TV_SHAPES=1` also prints the parameters and results of every signature refused, one line `SHAPE address shape` each.
 //! One line per symbol, `reason: name`, then the tally. A symbol in several dumps counts by the furthest it gets in one.
 use ctmir::eval_tab::{t_adt_row, t_inst_body, t_int_ty, t_layout, t_rigid, tabs, Tabs};
@@ -26,6 +28,9 @@ use x86::tv_step::{sym_step, Go};
 use x86::tv_sym::{Rg, MS, SFl, SV};
 use x86::tv_term::{intern, Arena, Fact, Node, Op};
 
+/// A ghost argument, of which nothing is left in a plain build.
+fn proof_off<T>() -> vstd::prelude::Ghost<T> { vstd::prelude::Ghost::assume_new() }
+
 fn arena() -> Arena { Arena { ns: (0..20).map(Node::Var).collect() } }
 
 fn ms(pc: u64) -> MS {
@@ -39,6 +44,11 @@ fn ms(pc: u64) -> MS {
 fn survey() { std::thread::Builder::new().stack_size(4 << 30).spawn(all).unwrap().join().unwrap() }
 
 fn all() {
+    // address -> the `id` of its instance in the one dump (scripts/static-build.sh dump writes the file); without it, by name
+    let ids: Option<BTreeMap<u64, usize>> = std::env::var("TV_IMAGE").ok().map(|f| std::fs::read_to_string(f).unwrap().lines().filter_map(|l| {
+        let p: Vec<&str> = l.split(' ').collect();
+        Some((u64::from_str_radix(p[0], 16).unwrap(), p[3].parse().ok()?))
+    }).collect());
     let (Ok(ds), Ok(os), Ok(sy)) = (std::env::var("TV_DUMPS"), std::env::var("TV_OS"), std::env::var("TV_SYMS")) else { return };
     let mut img = read_elf(&std::fs::read(os).unwrap()).expect("elf");
     // no row's head is made of an executable that imports from libc
@@ -48,12 +58,6 @@ fn all() {
     let mut best: BTreeMap<u64, (usize, String, String)> = BTreeMap::new();
     for l in std::fs::read_to_string(sy).unwrap().lines() {
         let p: Vec<&str> = l.splitn(4, ' ').collect();
-        if p.len() == 4 && (p[3] == "-" || p[3].parse::<usize>().is_ok()) {
-            let (at, size) = (u64::from_str_radix(p[0], 16).unwrap(), u64::from_str_radix(p[1], 16).unwrap());
-            best.entry(at).or_insert((0, "no MIR body of that name".into(), format!("{} ({size:#x} bytes)", p[2])));
-            syms.entry(format!("#{}", p[3])).or_default().push((at, size));
-            continue;
-        }
         if p.len() < 4 || !p[2].eq_ignore_ascii_case("t") { continue; }
         let (at, size) = (u64::from_str_radix(p[0], 16).unwrap(), u64::from_str_radix(p[1], 16).unwrap());
         best.entry(at).or_insert((0, "no MIR body of that name".into(), format!("{} ({size:#x} bytes)", p[3])));
@@ -73,14 +77,19 @@ fn all() {
         for x in &m.insts { if !pol.translate_crates.contains(&x.krate) { pol.translate_crates.push(x.krate.clone()); } }
         let Some(tb) = tabs(&m) else { println!("{d}: no tabs"); continue };
         let mut work: Vec<(usize, String, &Body, u64, u64)> = vec![];
+        let mut by: BTreeMap<usize, Vec<(u64, u64)>> = BTreeMap::new();
+        if let Some(ids) = &ids { for &(at, size) in syms.values().flatten() { if let Some(i) = ids.get(&at) { by.entry(*i).or_default().push((at, size)); } } }
         for (i, inst) in m.insts.iter().enumerate() {
             let name = String::from_utf8_lossy(&inst.name).into_owned();
-            let Some(ats) = syms.get(&format!("#{}", inst.id)).or_else(|| syms.get(&canon(&name))) else { continue };
+            let Some(ats) = (if ids.is_some() { by.get(&(inst.id as usize)) } else { syms.get(&canon(&name)) }) else { continue };
             let Some(b) = t_inst_body(&m, &tb, i) else { continue };
             for &(at, size) in ats { if skip.contains(&at) { best.insert(at, (9, "skipped".into(), name.clone())); continue; } work.push((i, name.clone(), b, at, size)); }
         }
         let mut rs = Rows { rows: BTreeMap::new(), outs: outs0.clone(), stk: stk0.clone() };
         for w in &work { rs.rows.entry(w.3).or_insert((vec![], w.4)).0.push(w.0); }
+        if std::env::var("TV_OWNS").is_ok() { owners(&m, &tb, &rs, &work.iter().map(|w| (w.3, w.0)).collect()); return; }
+        // TV_ONLY: the addresses to look at, separated by commas; the others still give heads
+        if let Ok(x) = std::env::var("TV_ONLY") { let x: Vec<u64> = x.split(',').filter_map(|x| u64::from_str_radix(x, 16).ok()).collect(); work.retain(|w| x.contains(&w.3)); }
         let next = std::sync::atomic::AtomicUsize::new(0);
         let got = std::sync::Mutex::new(vec![]);
         std::thread::scope(|s| for _ in 0..3 {
@@ -153,6 +162,40 @@ fn loops(b: &Body) -> bool {
         r
     }
     go(b, 0, &mut vec![0; b.blocks.len()])
+}
+
+/// What a type holds that a `Val` of a plain row does not: a box or another raw pointer, a function or trait object, a reference inside a value.
+fn owns(m: &MirCrate, tb: &Tabs, t: Ty, seen: &mut std::collections::BTreeSet<Ty>) -> bool {
+    if !seen.insert(t) { return false; }
+    match t_rigid(m, tb, t) {
+        Some(RigidTy::Ref(_, p, _)) => owns(m, tb, *p, seen),
+        Some(RigidTy::Tuple(ts)) => ts.iter().any(|t| owns(m, tb, *t, seen)),
+        Some(RigidTy::Slice(e)) | Some(RigidTy::Array(e, _)) => owns(m, tb, *e, seen),
+        Some(RigidTy::Adt(_, _)) => match t_adt_row(m, tb, t) {
+            Some(r) => r.is_box || r.variants.iter().any(|v| v.fields.iter().any(|t| owns(m, tb, *t, seen))),
+            None => true,
+        },
+        Some(RigidTy::RawPtr(..) | RigidTy::FnPtr(..) | RigidTy::Dynamic(..)) => true,
+        _ => false,
+    }
+}
+
+fn owners(m: &MirCrate, tb: &Tabs, rs: &Rows, work: &BTreeMap<u64, usize>) {
+    // 2: in the signature; 1: in a local; 0: not at all
+    let of: BTreeMap<u64, u8> = work.iter().map(|(at, i)| {
+        let b = t_inst_body(m, tb, *i).unwrap();
+        let h = |n: usize| (0..n).any(|k| owns(m, tb, b.locals[k].ty, &mut Default::default()));
+        (*at, if h(b.arg_count + 1) { 2 } else if h(b.locals.len()) { 1 } else { 0 })
+    }).collect();
+    let mut plain: std::collections::BTreeSet<u64> = of.iter().filter(|x| *x.1 == 0).map(|x| *x.0).collect();
+    loop {
+        let n = plain.len();
+        plain = plain.iter().copied().filter(|at| rs.outs[at].0.iter().all(|t| plain.contains(t))).collect();
+        if plain.len() == n { break; }
+    }
+    for (at, k) in &of { println!("OWNS {at:#x} {k} {} {}", plain.contains(at), String::from_utf8_lossy(&m.insts[work[at]].name)); }
+    println!("TALLY of {}: {} in the signature, {} in a local only, {} nowhere, {} nowhere with all they call", of.len(), of.values().filter(|k| **k == 2).count(),
+        of.values().filter(|k| **k == 1).count(), of.values().filter(|k| **k == 0).count(), plain.len());
 }
 
 fn bytes(img: &Image, at: u64, n: u64) -> &[u8] {
@@ -292,7 +335,7 @@ thread_local! { static STEPS: std::cell::Cell<u32> = const { std::cell::Cell::ne
 fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut Vec<String>) {
     // a budget for the row, as paths can be many
     if why.len() >= 200 || STEPS.get() == 0 { return; }
-    let loud = std::env::var("TV_TRACE").ok().and_then(|n| u64::from_str_radix(&n, 16).ok()) == Some(cx.sym);
+    let loud = std::env::var("TV_ONLY").is_ok();
     let (code, at, gs): (&[u8], u64, &Vec<Rg>) = (&cx.code, cx.sym, &cx.gs);
     let with = |t: usize, v: u64| fs.iter().map(|x| Fact { t: x.t, v: x.v }).chain([Fact { t, v }]).collect::<Vec<_>>();
     let say = |a: &Arena, m: &MS, w: String| if loud { println!("  TRACE {:x} {w}; facts {}; regs {}", m.pc, fs.iter().map(|f| format!("{}={:x}", show(a, f.t, 5), f.v)).collect::<Vec<_>>().join(" "),
@@ -301,7 +344,23 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
         if let ML::Call(c) = l0 {
             if let Some(k) = x86::tv_call::callee(cx, c, m.pc) {
                 let s = x86::tv_callee::enter_row(cx, &cx.sigs[k], a, fs, &m, &c.cf);
-                why.push(if s.is_none() { "call: the callee's entry" } else { "after a call" }.into());
+                // past the call as `mx_call` goes, then every end of the MIR run's rest
+                if let Some(s) = s {
+                    say(a, &m, format!("same: enters {:#x}", m.pc));
+                    let v = x86::tv_call::fresh_var(a).unwrap();
+                    let sg = &cx.sigs[k];
+                    let after = x86::tv_wrote::put_all(a, &cx.gs, cx.stk, proof_off(), &m, &sg.gs, &s.ps, v + 16, proof_off())
+                        .and_then(|mw| x86::tv_res::area_x(&sg.rk, &sg.gs, &s.ps, v + 16, &mw.g, proof_off()).map(|p| (mw, p)));
+                    let Some((mw, (ar, r0))) = after else { why.push("call: what the callee wrote".into()); return say(a, &m, "what the callee wrote".into()) };
+                    let m2 = x86::tv_call::state_x(a, cx.stk, &mw, &s, v, r0);
+                    let Some(cg) = x86::tv_res::result(a, &sg.rk, m2.g[0], m2.g[2], ar) else { why.push("call: the result".into()); return say(a, &m, "the result".into()) };
+                    let mut fs2: Vec<Fact> = with(0, 0);
+                    fs2.pop();
+                    let Some(t) = x86::tv_mt::resume(cx.x, cx.bi, cx.b, cx.stops, &c.ks, a, &mut fs2, cg, 400) else { why.push("MIR side after a call".into()); return say(a, &m2, "the MIR run after the call".into()) };
+                    leaves(a, &t, &mut fs2, &mut |a, fs, g| if why.len() < 200 { trace(a, fs, cx, x86::tv_mx::ms_clone(&m2, m2.pc), g, why) });
+                    return;
+                }
+                why.push("call: the callee's entry".into());
                 return say(a, &m, format!("call: {}, {} args {}", s.is_some(), cx.sigs[k].stk, c.cf.locals.iter().map(|v| if let SV::Int(t) = v { show(a, *t, 6) } else { "?".into() }).collect::<Vec<_>>().join(" ")));
             }
         }

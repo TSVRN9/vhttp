@@ -210,7 +210,7 @@ a type it cannot place is refused. The Rust ABI is not stable, and it need not b
   conclusion, `exit_rel`. A row under a wrong mode is a true statement about calls that do not happen, and the code will
   normally not meet it, since it reads its arguments elsewhere.
 - **A caller cannot use such a row.** `tv` must prove `entry_rel` of the callee from the caller's machine state at each
-  CALL, by the same `pass_mode`. This is an obligation of `cert_ok`, which is not written yet. LLVM changes the convention
+  CALL, by the same `pass_mode`. `tv_callee::enter_row` checks it, register by register. LLVM changes the convention
   of some internal functions (it drops dead arguments, passes `&u64` by value); their rows then fail.
 - **No caller is checked for a root.** Exported roots called from C (`main`) follow the psABI itself.
 
@@ -317,7 +317,7 @@ As built for `fn_refines` rows. `eff` rows are refused.
 - **Table** (`tv.rs`). `row_step`: in every table that begins with the rows so far, row `k`'s claim at fuel `n` follows from all rows' at less;
   `lemma_all` closes the circle by induction on the fuel, and `lemma_refines` turns the claims into `fn_refines`. A row may use the leaks of
   the rows before it only: a call to itself or a later one costs it its leakage function, not its claim.
-- **The producer** is not written. It runs LLVM's debug locations, register liveness and search to guess the cuts; nothing it says is trusted.
+- **The producer** (`tests/cuts`) proposes the cuts of loops; nothing it says is trusted. For the rest it is to run LLVM's debug locations, register liveness and search.
 - **Pairs.** A 128-bit integer of MIR is `SV::Wide(lo, hi)` (`tv_wide`, `tv_mir_wide`) and an XMM register is `Some((lo, hi))` or unknown
   (`MS::x`, `tv_xmm`): two 64-bit terms each, so there is no 128-bit term and no rule for one. 16 bytes of memory are two words.
 - **LLVM's vectorisers are to be off** in the shipped build (`-Cno-vectorize-loops -Cno-vectorize-slp`), and the checker refuses every lane
@@ -442,8 +442,8 @@ For `fn_refines` rows, parameters and results that are tuples, structs and enums
   by the path's facts and runs a block that reads an unsettled discriminant once for each side, within the tree's work budget.
 - **Results** (`tv_ret`). In rax and rdx, or in the area behind the hidden pointer, whose address must be in rax at the return. The bytes are
   compared along the shape of the MIR value: the tag's, then the active variant's fields. Padding and inactive bytes are not looked at.
-- **Results of calls** (`tv_res`). `()` or an aggregate in rax and rdx, as fresh terms read by the callee's shape. A callee with a result area
-  is refused, as it writes to its caller's stack.
+- **Results of calls** (`tv_res`). `()`, an aggregate in rax and rdx as fresh terms read by the callee's shape, or what the callee stored in the area
+  the caller gave it on its own stack (`tv_area`, `tv_wrote`).
 - **Refused**: `Box`, `Vec`, raw pointers, `&mut` to anything but ints and arrays of them, references inside aggregates, unions, niches
   whose tag values do not tell the variants apart. `ctcore::sem::Val` has no heap, so the first three can have no `fn_refines` row: they need
   rows on `sem_eff` (`bytes.md`).

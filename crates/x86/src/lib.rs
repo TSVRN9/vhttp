@@ -51,12 +51,6 @@ pub mod alloc_rep;
 pub mod alloc_run;
 pub mod alloc_wit;
 pub mod alloc_heap;
-#[cfg(verus_keep_ghost)]
-pub mod contract;
-#[cfg(verus_keep_ghost)]
-pub mod contract_row;
-#[cfg(verus_keep_ghost)]
-pub mod contract_int;
 pub mod refine;
 pub mod rt_code;
 pub mod rt_run;
@@ -76,7 +70,11 @@ pub mod tv_kont;
 pub mod tv_same;
 pub mod tv_run;
 pub mod tv_call;
+pub mod tv_area;
+pub mod tv_args;
 pub mod tv_callee;
+pub mod tv_wrote;
+pub mod tv_fits;
 pub mod tv_lows;
 pub mod tv_mem;
 pub mod tv_shape;

@@ -659,7 +659,6 @@ proof fn lemma_exec_load(fs: u64, i: Instr, signed: bool, w: Width, src_w: Width
         write_opnd(s, Opnd::Reg(dst), w, y, s.rip) == Some((s2, wl)),
     ensures exec_instr(fs, i, s) == Some((s2, rl + wl)), doit(i),
 {
-    hide(read_opnd);
     hide(write_opnd);
 }
 
@@ -750,11 +749,6 @@ pub proof fn lemma_transfers_rg(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: M
     requires eff_rg(gs, fs, n0, m0, n1, m1, stk, i, l, ev), ls == seq![SL::Pc(m0.pc)] + ev,
     ensures transfers(gs, fs, n0, m0, n1, m1, stk, i, l, Go::On, ls),
 {
-    hide(exec_instr);
-    hide(data_operands);
-    hide(doit);
-    hide(mrel);
-    hide(rebased);
     assert forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && q.gs == gs && facts_ok(n0, q, fs)
         && #[trigger] msim(n0, q, lay, s0, m0, s) implies
         (step_instr(lay.fs, rebased(lay.base, i), l, s) matches Some((s2, tr)) && tr == sl_vals(n1, q, ls)
@@ -919,9 +913,6 @@ pub fn sym_rg(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS,
             &&& transfers(gs@, fs@, old(a).ns@, *old(m), final(a).ns@, *final(m), stk, *i, l as nat, go, ls@)
         },
 {
-    hide(eff_rg);
-    hide(transfers);
-    hide(ms_in);
     let ghost a0 = *a;
     let ghost m0 = *m;
     let pc = m.pc;
