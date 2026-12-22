@@ -149,10 +149,11 @@ pub fn inputs() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
 }
 
 fn contents(a: &OsString) -> Vec<u8> {
-    if Path::new(a).is_file() {
+    let path: &Path = a.as_ref();
+    if path.is_file() {
         std::fs::read(a).unwrap_or_default()
     } else {
-        Vec::new()
+        vec![]
     }
 }
 
