@@ -88,3 +88,4 @@ pub mod sem_eff_agree_e;
 pub mod sem_eff_agree_g;
 pub mod sem_eff_agree_s;
 pub mod sem_eff_agree_k;
+pub mod sem_eff_agree_w;
