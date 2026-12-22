@@ -122,6 +122,7 @@ pub mod tv_div_term;
 pub mod tv_dshv;
 pub mod tv_rule_div;
 pub mod tv_canon;
+pub mod tv_carry;
 pub mod tv_lin;
 pub mod tv_ord;
 pub mod tv_facts;

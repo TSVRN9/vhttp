@@ -4,6 +4,7 @@
 //! `TV_IMAGE=<image.txt of scripts/static-build.sh dump>` finds each symbol's instance by its number there instead of by name; it names one dump, the static executable's.
 //! `TV_OWNS=1` only counts, by signature, by locals and with all they call, the functions whose types hold heap memory or a raw pointer, one line `OWNS` each.
 //! `TV_ONLY=<hex,...>` runs those symbols only, and prints where each run of the code stops under the facts of every end of the MIR tree; `TV_SKIP=<hex,...>` leaves them out.
+//! `TV_NODES=1` also prints both terms of a mismatch node by node, `NODE side id ..`.
 //! `TV_SHAPES=1` also prints the parameters and results of every signature refused, one line `SHAPE address shape` each.
 //! `TV_JOBS`: threads, 4 if unset.
 //! One line per symbol, `reason: name`, then the tally. A symbol in several dumps counts by the furthest it gets in one.
@@ -318,14 +319,14 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
     let c = vec![c];
     if segment(&cx, &c, 0).is_some() {
         // the row also needs a call that MIR completes, with every body in this dump
-        if head(img, m, tb, pol, &Row { inst: i, sym: at, stk: rs.stk[&at], eff: false }, Cert { cuts: vec![], len: size + 15 }).is_none() { return (6, "no witness call".into(), more) }
+        if head(img, m, tb, pol, &Row { inst: i, sym: at, stk: rs.stk[&at], eff: false }, Cert { cuts: vec![], len: size + 15 }).is_none() { if std::env::var("TV_ONLY").is_ok() { println!("  NO HEAD {at:#x}: sat {} subset {}", x86::tv_entry_sat::sat_row(img, m, tb, pol, &Row { inst: i, sym: at, stk: rs.stk[&at], eff: false }), lowered(m, pol, i)); } return (6, "no witness call".into(), more) }
         return (9, "accepted".into(), more)
     }
     if loops(b) {
         return match cuts::find(&cx, &c[0], size) {
             Ok(v) => {
                 let n = v.len();
-                if head(img, m, tb, pol, &Row { inst: i, sym: at, stk: rs.stk[&at], eff: false }, Cert { cuts: v, len: size + 15 }).is_none() { return (6, "no witness call".into(), more) }
+                if head(img, m, tb, pol, &Row { inst: i, sym: at, stk: rs.stk[&at], eff: false }, Cert { cuts: v, len: size + 15 }).is_none() { if std::env::var("TV_ONLY").is_ok() { println!("  NO HEAD {at:#x}: sat {} subset {}", x86::tv_entry_sat::sat_row(img, m, tb, pol, &Row { inst: i, sym: at, stk: rs.stk[&at], eff: false }), lowered(m, pol, i)); } return (6, "no witness call".into(), more) }
                 (9, "accepted".into(), format!("{more} {n} cuts"))
             },
             Err(w) => {
@@ -454,7 +455,7 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
                 let ML::Ret(g) = l0 else { why.push("returns before the MIR run".into()); return say(a, &m, "returns early".into()) };
                 if loud { for w in miss::miss(cx.rk, a, fs, &cx.gs, &m, &g.locals[0]) { println!("  MISS {w}"); } }
                 let w = match &g.locals[0] {
-                    x86::tv_sym::SV::Int(t) => { let lo = x86::tv_term::low(a, 8, x); let x = x86::tv_mx::simp(a, fs, lo, 32); let y = x86::tv_mx::simp(a, fs, *t, 32); if x == y { if loud { println!("  TRACE same"); } return; } let (x, y) = (x86::tv_canon::canon(a, x), x86::tv_canon::canon(a, y)); if x == y { return; } if loud { differ(a, x, y); } show(a, y, 6) },
+                    x86::tv_sym::SV::Int(t) => { let lo = x86::tv_term::low(a, 8, x); let x = x86::tv_mx::simp(a, fs, lo, 32); let y = x86::tv_mx::simp(a, fs, *t, 32); if x == y { if loud { println!("  TRACE same"); } return; } let (x, y) = x86::tv_canon::canon(a, x, y); if x == y { return; } if loud { differ(a, x, y); } show(a, y, 6) },
                     x86::tv_sym::SV::Adt(_, fs1) | x86::tv_sym::SV::Tup(fs1) => fs1.iter().filter_map(|v| if let x86::tv_sym::SV::Int(t) = v { Some(*t) } else { None }).map(|t| { let y = x86::tv_mx::simp(a, fs, t, 32); let xl = x86::tv_mx::simp(a, fs, x, 32); let xl = x86::tv_simp::low_in(a, fs, 1, xl); if loud { differ(a, xl, y); } show(a, y, 6) }).collect::<Vec<_>>().join(", "),
                     _ => "no int".into(),
                 };
@@ -507,6 +508,7 @@ fn differ(a: &Arena, x: usize, y: usize) {
     below(a, x, &mut l);
     below(a, y, &mut r);
     for (n, p, q) in [("left", &l, &r), ("right", &r, &l)] {
+        if std::env::var("TV_NODES").is_ok() { for t in p { println!("  NODE {n} {t} {}", match a.ns[*t] { Node::Var(k) => format!("var {k}"), Node::Const(c) => format!("const {c}"), Node::Low(k, x) => format!("low {k} {x}"), Node::Load(k, x) => format!("load {k} {x}"), Node::Bin(o, x, y) => format!("bin {} {x} {y}", opn(o)) }); } }
         for t in p.difference(q) {
             let new = match a.ns[*t] { Node::Bin(_, u, v) => q.contains(&u) && q.contains(&v), Node::Low(_, u) | Node::Load(_, u) => q.contains(&u), _ => true };
             if new { println!("  DIFFER {n} {t}: {}", show(a, *t, 9)); }
