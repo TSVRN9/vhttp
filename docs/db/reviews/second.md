@@ -6,6 +6,19 @@ crate still passes (rlimit 4, seed 0). Times are release builds of `dbsh` on a f
 **Verdict.** No wrong answer, no anomaly and no lost commit was found: a COMMIT that runs its statements again is serializable, by `run(a.tables(), script)` and in every run below. What is weak is what
 surrounds it: `TooBig` needs no cause, so half of what the first round asked for (Q3, K1, K10) is still not said of SQL, and one check of UNIQUE makes ordinary statements quadratic under a bound that calls them linear.
 
+**Again at `5c0fea41`** (`phase-db-lead2`; its code is that of `phase-db-cursor` at `c707a48c`, only documents differ). Everything below stands:
+
+| | at `5c0fea41` |
+|---|---|
+| U1, both changes; U3 | verify, 181 and 0 errors each |
+| U2 | 2000 rows 0.60 s, 4000 rows 3.3 s |
+| U4, U6, U7, U8 | the code they speak of is unchanged |
+| U5 | the same code as where it was tried |
+| the table at the end; `db-stress`, seeds 920000 to 920039 | the same answers; 0 differences |
+| X3, `DROP TABLE` | closed, by measurement: 4000, 8000, 16000 rows with a UNIQUE index in 0.10, 0.16, 0.36 s |
+
+That merge kept older documents than the code it took: `answers.md` calls X3 open, `next.md` calls the cursor's work unfinished. Merging `c707a48c` brings the right ones.
+
 ## Findings
 
 ### U1. High: `TooBig` needs no cause, so a database that refuses every statement meets the contract
@@ -78,6 +91,7 @@ a limit after which the transaction can no longer be run again and conflicts, wh
 | `TreeKv::chunk` first scans the whole database, then answers | yes, 261 and 0 errors |
 
 The second: `Outline::pages` is a ghost number the implementation fills in, from one `Reader`; nothing ties it to the pager's own count or the device. The sentence at `OrderedMap::chunk`, "searches once for each call, not for each entry", is therefore not a claim.
+`next.md` of `phase-db-cursor` says the first half itself ("bound the calls and not the pages of a walk"); the second is new.
 Do: state the pages against a counter that only the pager can move, as `Meter` does for `reads`; and hand `read_over`'s bound through `TxnDb::chunk`. Owner: `phase-db-cursor`.
 
 ### U6. Medium: the work bounds do not reach SQL
