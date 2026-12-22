@@ -508,6 +508,14 @@ pub open spec fn reads(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m: MS, stk: u6
             read_opnd(s, Opnd::Mem(mm), w, next) == Some((val(n1, q, t), seq![Leak::Rd(val(n1, q, ad), width_bytes(w))]))
 }
 
+/// `base + (to + d)`, each sum cut, is `(base + to) + d`.
+proof fn lemma_rip_sum(base: u64, to: u64, d: int)
+    ensures wrap(base + wrap(to + d)) == wrap(wrap(base + to) + d),
+{
+    lemma_add_wrap_r(base as int, to + d);
+    lemma_add_wrap_l(base + to, d);
+}
+
 /// The address of any operand.
 #[verifier::spinoff_prover]
 fn sym_addr(a: &mut Arena, stk: u64, m: &MS, mm: Mem, to: u64) -> (t: usize)
@@ -519,23 +527,27 @@ fn sym_addr(a: &mut Arena, stk: u64, m: &MS, mm: Mem, to: u64) -> (t: usize)
             rel(old(a).ns@, q, lay, s0, *m, stk, s) && (mm.rip ==> next == wrap(lay.base + to)) ==> val(final(a).ns@, q, t) == ea(s, mm, next),
 {
     hide(op_val);
+    hide(mrel);
+    hide(wrap);
+    hide(ea);
     if !mm.rip { return sym_ea(a, stk, m, mm); }
     let ghost a0 = *a;
     let b = intern(a, Node::Var(V_BASE));
     let ghost a1 = *a;
     let k = to.wrapping_add(i2u(mm.disp));
+    proof { assert(k == wrap(to + mm.disp)) by { reveal(wrap); lemma_add_wrap_r(to as int, mm.disp as int); } }
     let t = bin_c(a, Op::Add, b, k, FUEL);
     proof {
         lemma_ext_trans(a0, a1, *a);
         assert forall|q: Rho, lay: Layout, s0: MState, s: MState, next: u64|
             #![trigger rel(a0.ns@, q, lay, s0, *m, stk, s), ea(s, mm, next)]
             rel(a0.ns@, q, lay, s0, *m, stk, s) && next == wrap(lay.base + to) implies val(a.ns@, q, t) == ea(s, mm, next) by {
-            assert(q.vars[0] == lay.base);
+            assert(q.vars[0] == lay.base && q.vars.len() >= V_CUT) by { reveal(mrel); }
+            assert(a1.ns@[b as int] == Node::Var(V_BASE));
             assert(val(a1.ns@, q, b) == lay.base);
-            reveal(op_val);
-            lemma_add_wrap_r(to as int, mm.disp as int);
-            lemma_add_wrap_r(lay.base as int, to + mm.disp);
-            lemma_add_wrap_l(lay.base + to, mm.disp as int);
+            assert(val(a.ns@, q, t) == wrap(lay.base + k)) by { reveal(op_val); }
+            lemma_rip_sum(lay.base, to, mm.disp as int);
+            assert(ea(s, mm, next) == wrap(next + mm.disp)) by { reveal(ea); }
         }
     }
     t

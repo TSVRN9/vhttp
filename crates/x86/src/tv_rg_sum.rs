@@ -48,16 +48,27 @@ proof fn lemma_wraps(a: int, b: int, c: int)
     vstd::arithmetic::div_mod::lemma_add_mod_noop_right(b, a, 0x1_0000_0000_0000_0000);
 }
 
+/// Two sums, each cut to 64 bits, added.
+proof fn lemma_two_sums(u: int, v: int, c: u64, d: u64)
+    ensures wrap(wrap(u + c) + wrap(v + d)) == wrap(u + v + c.wrapping_add(d)),
+{
+    lemma_wraps(u + c, v + d, 0);
+    lemma_wraps(c + d, u + v, 0);
+}
+
 /// The term as a sum.
+#[verifier::spinoff_prover]
 fn flat(a: &Arena, t: usize, fuel: u8) -> (r: Sum)
     requires a.wf(), a.has(t),
     ensures forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(add_up(a.ns@, q, r.ts@) + r.c),
     decreases fuel,
 {
+    hide(wrap);
+    hide(op_val);
     proof { assert(node_ok(a.ns@[t as int], t as int)); }
     if fuel > 0 {
         match a.ns[t] {
-            Node::Const(c) => return Sum { ts: Vec::new(), c },
+            Node::Const(c) => { proof { reveal(wrap); } return Sum { ts: Vec::new(), c }; },
             Node::Bin(Op::Add, x, y) => {
                 let l = flat(a, x, fuel - 1);
                 let mut k = flat(a, y, fuel - 1);
@@ -71,9 +82,9 @@ fn flat(a: &Arena, t: usize, fuel: u8) -> (r: Sum)
                     assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(add_up(a.ns@, q, ts@) + c) by {
                         lemma_cat(a.ns@, q, t1, t2);
                         let (u, v) = (add_up(a.ns@, q, t1), add_up(a.ns@, q, t2));
-                        lemma_wraps(u + l.c, v + k.c, 0);
                         assert(val(a.ns@, q, x) == wrap(u + l.c) && val(a.ns@, q, y) == wrap(v + k.c));
-                        lemma_wraps(l.c + k.c, u + v, 0);
+                        assert(val(a.ns@, q, t) == wrap(val(a.ns@, q, x) + val(a.ns@, q, y))) by { reveal(op_val); }
+                        lemma_two_sums(u, v, l.c, k.c);
                     }
                 }
                 return Sum { ts, c };
@@ -86,6 +97,7 @@ fn flat(a: &Arena, t: usize, fuel: u8) -> (r: Sum)
     proof {
         assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(add_up(a.ns@, q, ts@) + 0) by {
             reveal_with_fuel(add_up, 2);
+            reveal(wrap);
             assert(ts@.drop_last() =~= seq![]);
             vstd::arithmetic::div_mod::lemma_small_mod(val(a.ns@, q, t) as nat, 0x1_0000_0000_0000_0000);
         }
