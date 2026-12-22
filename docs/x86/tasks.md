@@ -105,7 +105,7 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 | jump tables and constants of the image: done | `tv_rom.rs`, `tv_step_ro.rs`, `tv_case.rs`, `tv_lows.rs` | |
 | ADC, SBB, SAR, 128-bit MIR integers, MUL | done (design §8.4) | |
 | SSE as pairs of terms | done for whole words; lanes stay refused (design §8.3) | the shipped flags, below |
-| DIV: a term operation, the fact that the divisor is not 0, LLVM's multiplication for `/` by other constants; `u128` shifts by a variable | `tv_term.rs`, a `tv_step_div.rs`, `tv_mir_div.rs`, `tv_wide.rs` | |
+| Done (design §8.4): DIV, `/` and `%`, LLVM's multiplications for them, shifts of `u128` by a variable and by CL, checked `u128` `*` | `tv_step_div.rs`, `tv_rule_div.rs`, `tv_mir_div.rs`, `tv_step_shcl.rs`, `tv_wide_sh.rs`, `tv_wide_mul.rs` | |
 | `&mut` parameters and stores outside the stack | interface in `tv_mem.rs`, `tv_shape.rs`; the stores and `ret_ok` | |
 | `eff` rows | `eff.rs`, `tv.rs` | cl-x86-mir |
 | the producer | unverified, outside this crate's proofs | |

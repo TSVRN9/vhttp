@@ -191,8 +191,8 @@ proof fn lemma_ea8(s: MState, mm: Mem, m8: Mem, next: u64)
     lemma_add_wrap_l(next + mm.disp, 8);
 }
 
-/// `x_load` of a RIP-relative operand, two words of the image (`tv_rom`); `to` is the offset in the image of the next instruction. Never for a
-/// form that faults on an address that is no multiple of 16: nothing says that the load base is one.
+/// `x_load` of a RIP-relative operand, two words of the image (`tv_rom`); `to` is the offset in the image of the next instruction. A form that faults on an
+/// address that is no multiple of 16 needs `tv_base0::rip16` besides.
 #[verifier::spinoff_prover]
 pub fn x_load_ro(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm: Mem, to: u64) -> (r: Option<((usize, usize), usize)>)
     requires old(a).wf(), ms_in(old(a).ns@, stk, *m), facts_in(old(a).ns@, fs@),

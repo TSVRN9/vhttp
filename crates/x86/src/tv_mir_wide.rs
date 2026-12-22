@@ -1,6 +1,6 @@
 //! `u128` in `tv_mir`: a value is a pair of terms (`SV::Wide`, `tv_wide`). Accepted: constants, casts from the unsigned types and to every
-//! type up to 64 bits, `+ - * & | ^ !` and the comparisons, `<<` and `>>` by a constant below 128, and the overflow of `+`, of `-`, and of `*`
-//! when both operands are casts of a word. Refused: `i128`, division, a shift by a value not known. Also the overflow of a 64-bit `*`.
+//! type up to 64 bits, `+ - * & | ^ !` and the comparisons, `<<` and `>>` by a constant below 128 or by a word not known (`tv_wide_sh`), and the
+//! overflow of `+`, of `-`, and of `*` (`tv_wide_mul`). Refused: `i128`, division. Also the overflow of a 64-bit `*`.
 use crate::tv_mir_int::*;
 use crate::tv_mir_rv::*;
 use crate::tv_mir_val::*;
@@ -229,8 +229,24 @@ fn w_arith(a: &mut Arena, op: &BinOp, x: (usize, usize), y: (usize, usize)) -> (
         BinOp::BitOr => w_bits(a, Op::Or, x, y),
         BinOp::BitXor => w_bits(a, Op::Xor, x, y),
         BinOp::Shl | BinOp::Shr => {
-            let (t, h) = (as_const(a, y.0)?, as_const(a, y.1)?);
-            if t >= 128 || h != 0 { return None; }
+            let h = as_const(a, y.1)?;
+            if h != 0 { return None; }
+            let t = match as_const(a, y.0) {
+                Some(t) => t,
+                None => {
+                    let left = matches!(op, BinOp::Shl);
+                    let r = crate::tv_wide_sh::w_shv(a, left, x, y.0);
+                    proof {
+                        lemma_node_const(a0, y.1, h);
+                        assert forall|q: Rho| #[trigger] sval(a.ns@, q, SV::Wide(r.0, r.1)) == Val::Int(binop(*op, IntTy::U128, wval(a0.ns@, q, x), wval(a0.ns@, q, y))) by {
+                            assert(sval(a.ns@, q, SV::Wide(r.0, r.1)) == Val::Int(wval(a.ns@, q, r)));
+                            assert(wval(a0.ns@, q, y) == val(a0.ns@, q, y.0) as u128);
+                        }
+                    }
+                    return Some(r);
+                },
+            };
+            if t >= 128 { return None; }
             proof {
                 lemma_node_const(a0, y.0, t);
                 lemma_node_const(a0, y.1, h);
@@ -339,11 +355,11 @@ fn w_over(a: &mut Arena, op: &BinOp, x: (usize, usize), y: (usize, usize)) -> (r
         BinOp::Add => w_add(a, x, y),
         BinOp::Sub => w_sub(a, x, y),
         BinOp::Mul => {
-            if !matches!(as_const(a, x.1), Some(0)) || !matches!(as_const(a, y.1), Some(0)) { return None; }
             let r = w_mul(a, x, y);
             let ghost a1 = *a;
-            let z = konst(a, 0);
-            proof { lemma_ext(a1, *a); lemma_ext_trans(a0, a1, *a); lemma_node_const(a0, x.1, 0); lemma_node_const(a0, y.1, 0); }
+            proof { lemma_ext(a0, a1); }
+            let z = crate::tv_wide_mul::w_mul_over(a, x, y);
+            proof { lemma_ext(a1, *a); lemma_ext_trans(a0, a1, *a); }
             assert(forall|q: Rho| #[trigger] wval(a.ns@, q, r) == wval(a1.ns@, q, r));
             (r.0, r.1, z)
         },
@@ -364,8 +380,7 @@ fn w_over(a: &mut Arena, op: &BinOp, x: (usize, usize), y: (usize, usize)) -> (r
                 BinOp::Sub => lemma_wsub(xl, xh, yl, yh),
                 _ => {
                     lemma_wmul(xl, xh, yl, yh);
-                    assert(xl * yl <= 0xffff_ffff_ffff_ffff * 0xffff_ffff_ffff_ffff && xl * yl >= 0) by (nonlinear_arith)
-                        requires 0 <= xl <= 0xffff_ffff_ffff_ffff, 0 <= yl <= 0xffff_ffff_ffff_ffff;
+                    assert(wide(xl, xh) * wide(yl, yh) >= 0) by (nonlinear_arith);
                 },
             }
         }

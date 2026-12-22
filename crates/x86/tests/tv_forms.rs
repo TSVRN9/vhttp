@@ -114,8 +114,22 @@ fn forms() {
             let (i, nm) = form(i);
             let (mut ar, mut m) = state(at + p as u64);
             cnt += 1;
+            // DIV wants a divisor the path makes other than 0 and a high half of 0
+            let mut fs = vec![];
+            if let Instr::MulDiv { op: MulDiv::Div, .. } = i {
+                ar.ns.push(Node::Const(0));
+                m.g[2] = 60;
+                for t in 0..60 {
+                    for n in [8, 4, 2] {
+                        let mut k = t;
+                        if n < 8 { ar.ns.push(Node::Low(n, t)); k = ar.ns.len() - 1; }
+                        ar.ns.push(Node::Bin(x86::tv_term::Op::Eq, k, 60));
+                        fs.push(x86::tv_term::Fact { t: ar.ns.len() - 1, v: 0 });
+                    }
+                }
+            }
             // RET needs the entry's `rsp`, which this state has
-            if sym_step(&mut ar, 4096, &gs, &vec![], &mut m, &i, l as u64).is_some() { ok += 1 } else { *bad.entry(nm).or_default() += 1 }
+            if sym_step(&mut ar, 4096, &gs, &fs, &mut m, &i, l as u64).is_some() { ok += 1 } else { *bad.entry(nm).or_default() += 1 }
             p += l;
         }
         let k = n.trim_start_matches('<');

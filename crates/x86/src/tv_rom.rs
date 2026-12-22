@@ -304,7 +304,7 @@ fn in_code(img: &Image, a: u64) -> bool {
 /// The word, if the image fixes it.
 pub fn rom_x(img: &Image, at: u64, w: u8) -> (r: Option<Rg>)
     requires segs_apart(*img),
-    ensures r matches Some(g) ==> exists|v: u64, rel: bool| g == #[trigger] rom_rg(at, w, v, rel) && rom_at(*img, at, w, v, rel),
+    ensures r matches Some(g) ==> g.w == w && exists|v: u64, rel: bool| g == #[trigger] rom_rg(at, w, v, rel) && rom_at(*img, at, w, v, rel),
 {
     if !(w == 1 || w == 2 || w == 4 || w == 8) || at >= u64::MAX - 8 { return None; }
     let v = match word_x(img, at, w) { Some(v) => v, None => return None };
@@ -411,6 +411,30 @@ fn add_rom(img: &Image, gs: &mut Vec<Rg>, at: u64, w: u8, Ghost(g0): Ghost<Seq<R
     match g.len { RLen::Rom { v, .. } => Some(v), _ => None }
 }
 
+/// The word at `at` once more, as `base + v`: an executable at fixed addresses has base 0 (`tv_base0`).
+fn add_twin(img: &Image, gs: &mut Vec<Rg>, at: u64, Ghost(g0): Ghost<Seq<Rg>>)
+    requires segs_apart(*img), grown(*img, g0, old(gs)@),
+    ensures grown(*img, g0, final(gs)@),
+{
+    hide(rom_at);
+    if !img.fixed { return; }
+    let Some(g) = rom_x(img, at, 8) else { return };
+    let v = match g.len { RLen::Rom { v, rel: false, .. } => v, _ => return };
+    let ghost g1 = gs@;
+    gs.push(Rg { arg: 0, p: 16, len: RLen::Rom { at, v, rel: true }, w: 8, x: false });
+    proof {
+        reveal(grown);
+        reveal(rom_at);
+        assert(gs@.take(g0.len() as int) =~= g1.take(g0.len() as int));
+        let (v1, r1) = choose|v1: u64, r1: bool| g == #[trigger] rom_rg(at, 8, v1, r1) && rom_at(*img, at, 8, v1, r1);
+        assert(rom_rg(at, 8, v1, r1).len == g.len);
+        assert(rom_at(*img, at, 8, v, true) && gs@.last() == rom_rg(at, 8, v, true));
+        assert forall|k: int| g0.len() <= k < gs@.len() implies exists|at: u64, w: u8, v: u64, rel: bool| #[trigger] gs@[k] == #[trigger] rom_rg(at, w, v, rel) && rom_at(*img, at, w, v, rel) by {
+            if k < g1.len() { assert(g1[k] == gs@[k]); }
+        }
+    }
+}
+
 /// A jump table has at most this many entries read.
 pub const TABLE: u64 = 256;
 
@@ -494,7 +518,7 @@ pub fn roms(img: &Image, code: &Vec<u8>, sym: u64, gs: &mut Vec<Rg>)
                     if tabs.len() < 64 { tabs.push(at); }
                 } else {
                     let _ = add_rom(img, gs, at, if w == 16 { 8 } else { w }, Ghost(g0));
-                    if w == 16 { let _ = add_rom(img, gs, at.wrapping_add(8), 8, Ghost(g0)); }
+                    if w == 16 { let _ = add_rom(img, gs, at.wrapping_add(8), 8, Ghost(g0)); add_twin(img, gs, at, Ghost(g0)); }
                 }
             } else if (w == 1 || w == 2 || w == 4 || w == 8) && mm.base.is_some() && mm.index.is_some() && tabs.len() > 0 {
                 let mut k: u64 = 0;

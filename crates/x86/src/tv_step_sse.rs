@@ -132,7 +132,7 @@ fn sym_into(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, o
     } else {
         match src {
             Opnd::Xmm(y) => { proof { lemma_ext(a0, a0); } (x_get(m, y, Ghost(a0.ns@), Ghost(stk))?, None) },
-            Opnd::Mem(mm) => { let (p, ad) = if mm.rip && !al { x_load_ro(a, stk, gs, fs, m, mm, m.pc + l)? } else { x_load(a, stk, gs, fs, m, mm, al)? }; (p, Some(ad)) },
+            Opnd::Mem(mm) => { let (p, ad) = if mm.rip && (!al || crate::tv_base0::rip16(gs, mm, m.pc + l)) { x_load_ro(a, stk, gs, fs, m, mm, m.pc + l)? } else { x_load(a, stk, gs, fs, m, mm, al)? }; (p, Some(ad)) },
             _ => return None,
         }
     };

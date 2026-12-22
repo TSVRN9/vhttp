@@ -340,8 +340,8 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
   in a dump (std, core, dependencies), 7 are accepted, 3 loop and need the producer's cuts, 3 stop at an instruction (CALL,
   a 16-bit rotate, `|` where MIR adds), 2 on the MIR side, 1 (`loader::load::dershape::mask64`) reads bits of a `bool` argument the ABI model leaves open.
 - **CALL**, direct and through the GOT, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
-- **Instructions**, by table (§8.4): DIV and IDIV, SHLD and SHRD by CL, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
-- **MIR**: `/` and `%` but by a constant power of two on an unsigned type, `i128`, a shift of a `u128` by a variable, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared
+- **Instructions**, by table (§8.4): IDIV, DIV of one byte, with a divisor that may be 0 or a high half not known to be 0, SHLD, SHRD, ROL and ROR by CL below 8 bytes, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
+- **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared
   references to slices and arrays of integers.
 - Very large bodies need stack: the checker recurses along paths (`reset_scan`, 6 KB of code, overflows 2 MB).
 
@@ -405,7 +405,15 @@ Flags not listed become unknown, and an instruction that reads an unknown one is
 | `tv_step_adc` | ADC, SBB at 1, 2, 4, 8 bytes, CF known | all |
 | `tv_step_sh` | SHL, SHR, SAR by a constant, 1 or CL; SAR of 1 or 2 bytes only by a constant below the width | ZF, SF for a constant count other than 0 |
 | `tv_step_rot` | ROL, ROR by a constant below the width | ZF, SF stay |
-| `tv_mir_div` | MIR: unsigned `/` and `%` by a constant power of two | |
+| `tv_step_div` | DIV at 2, 4, 8 bytes, the high half (`rdx`) the constant 0, the divisor not 0 by the facts: its range, an odd value, or a branch's fact on it. Results `x / y`, `x % y` | none; `Vt` is `rax`, `rdx`, the divisor |
+| `tv_div_term` | The terms of `/` and `%` for both sides, and at 4 bytes `Low(4, x)` for `x` when the facts put `x` below 2^32 (LLVM's branch on `(x \| y) >> 32`) | |
+| `tv_rule_div` | Rules of `Div(x, c)`, `c` no power of two: `Mulh(x, m) >> s`, `x * m >> k` that cannot wrap, `(((x - q) >> 1) + q) >> s`, a shift or quotient of either, a quotient masked by `-2^k`. `magic` checks the bound for every `x` the shape allows | |
+| `tv_rule_lin` | `c * z ± d * z`, `x + (-c) * z`, 0 shifted, a mask of a truncation that keeps the mask's bits | |
+| `tv_step_shcl` | SHLD, SHRD, ROL, ROR at 8 bytes by CL, any count (mod 64); `rol -2, cl` is `!(1 << cl)` | double shift: none; rotate: ZF, SF stay; `Vt` is CL |
+| `tv_dshv`, `tv_select` | The double shift by a count not known, right at 0 too; `if t { v } else { o }` as one term for CMOVE and CMOVNE | |
+| `tv_mir_div` | MIR: `/` and `%` of unsigned integers to 64 bits by a constant or a variable; event `DivOps`. A divisor of 0 has no value in MIR | |
+| `tv_wide_sh` | MIR: `u128` `<<`, `>>` by a word not known, mod 128; event `Shamt` | |
+| `tv_wide_mul` | MIR: the overflow flag of a `u128` `*`, any operands, in LLVM's shape | |
 | `tv_step_mul` | MUL at 4, 8 bytes | CF, OF |
 | `tv_step_shd` | SHLD, SHRD at 8 bytes by 1 to 63 | none |
 | `tv_step_bt` | BT, BTS of a register at 4, 8 bytes, the bit a register or an immediate | CF; ZF stays |
@@ -416,7 +424,7 @@ Flags not listed become unknown, and an instruction that reads an unknown one is
   alignment is not known.
 - An aligned SSE access is accepted at `rsp + c` for a constant `c` with `c % 16 == 8`, `rsp` the one at entry (the psABI's alignment,
   `mem_rel`); at any other address it is refused, since the access would fault if it were not aligned.
-- MIR's `u128`: `+ - * & | ^`, comparisons, checked `+` and `-`, `!`, casts, shifts by a constant, constants; checked `*` when both high halves are 0 constants.
+- MIR's `u128`: `+ - * & | ^`, comparisons, checked `+` and `-`, `!`, casts, shifts by a constant or a word, constants, checked `*`.
 - The carry of `x + y` is `sum < x` whichever operand it is compared with (`tv_rule_carry`), and chains of ADD and of XOR have one order
   (`r_chain`), so LLVM's choice of operand does not show.
 

@@ -1,5 +1,5 @@
 //! SHLD and SHRD of 64 bits by a constant from 1 to 63: the word `tv_dsh` builds, which is also what MIR's shift of a 128-bit integer by a
-//! constant builds. No flag is tracked after one. Refused: a count in CL, 32 bits.
+//! constant builds. No flag is tracked after one. Refused: 32 bits. A count in CL is `tv_step_shcl`'s.
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
 use crate::grp_shift::*;
