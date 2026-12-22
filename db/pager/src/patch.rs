@@ -65,6 +65,18 @@ proof fn lemma_on(old: Seq<u8>, r: Seq<u8>, q: Seq<u8>, all: Seq<u8>)
     }
 }
 
+/// With the next piece it is too long, and so is the whole.
+proof fn lemma_long(old: Seq<u8>, r: Seq<u8>, q: Seq<u8>, all: Seq<u8>)
+    requires
+        r + patched(old, q) == all,
+        q.len() >= 4,
+        q.len() >= taken(q),
+        r.len() + first(old, q).len() > PAGE,
+    ensures
+        all.len() > PAGE,
+{
+}
+
 /// `p` has whole pieces only.
 spec fn pieces(p: Seq<u8>) -> bool
     decreases p.len(),
@@ -96,10 +108,14 @@ proof fn lemma_more(old: Seq<u8>, p: Seq<u8>, q: Seq<u8>)
     }
 }
 
-/// The page `p` makes of `old`.
-pub fn apply(old: &Vec<u8>, p: &[u8]) -> (r: Vec<u8>)
+/// The page `p` makes of `old`; `None` if that is no page. It stops once it has too much, so whatever `p` says, it takes at most the room of three pages
+/// and a run of new bytes that `p` itself has.
+pub fn apply(old: &Vec<u8>, p: &[u8]) -> (r: Option<Vec<u8>>)
+    requires
+        old@.len() <= PAGE,
     ensures
-        r@ == patched(old@, p@),
+        r matches Some(d) ==> d@ == patched(old@, p@) && d@.len() == PAGE,
+        r is None ==> patched(old@, p@).len() != PAGE,
 {
     hide(patched);
     let ghost all = patched(old@, p@);
@@ -109,6 +125,8 @@ pub fn apply(old: &Vec<u8>, p: &[u8]) -> (r: Vec<u8>)
     assert(r@ + all =~= all);
     while p.len() - i >= 4
         invariant
+            old@.len() <= PAGE,
+            r@.len() <= PAGE,
             i <= p@.len(),
             all == patched(old@, p@),
             r@ + patched(old@, p@.skip(i as int)) == all,
@@ -126,12 +144,24 @@ pub fn apply(old: &Vec<u8>, p: &[u8]) -> (r: Vec<u8>)
         i += 4;
         if a == NEW as usize {
             if p.len() - i < n {
-                return r;
+                return if r.len() == PAGE { Some(r) } else { None };
+            }
+            if n > PAGE - r.len() {
+                proof {
+                    lemma_long(old@, r0, q, all);
+                }
+                return None;
             }
             r.extend_from_slice(vstd::slice::slice_subrange(p, i, i + n));
             assert(q.subrange(4, 4 + n) =~= p@.subrange(i as int, i + n));
             i += n;
         } else if a + n <= old.len() {
+            if n > PAGE - r.len() {
+                proof {
+                    lemma_long(old@, r0, q, all);
+                }
+                return None;
+            }
             r.extend_from_slice(vstd::slice::slice_subrange(old.as_slice(), a, a + n));
         }
         proof {
@@ -142,7 +172,11 @@ pub fn apply(old: &Vec<u8>, p: &[u8]) -> (r: Vec<u8>)
     proof {
         lemma_on(old@, r@, p@.skip(i as int), all);
     }
-    r
+    if r.len() == PAGE {
+        Some(r)
+    } else {
+        None
+    }
 }
 
 /// How many bytes of `new` from `i` on are those of `old` from `j` on.

@@ -328,11 +328,14 @@ pub struct SSelect {
 pub struct SubQ {
     pub of: Use,
     pub q: Select,
+    /// Those in it.
+    pub subs: Vec<SubQ>,
 }
 
-pub struct SSubQ {
+pub ghost struct SSubQ {
     pub of: Use,
     pub q: SSelect,
+    pub subs: Seq<SSubQ>,
 }
 
 #[allow(inconsistent_fields)]
@@ -345,6 +348,7 @@ pub enum Stmt {
     /// `word`: whether COLUMN is written.
     AddColumn { table: Vec<u8>, word: bool, col: ColDef },
     Insert { table: Vec<u8>, cols: Vec<Vec<u8>>, rows: Vec<Vec<PExpr>> },
+    InsertSelect { table: Vec<u8>, cols: Vec<Vec<u8>>, q: Select },
     Select(Select),
     Update { table: Vec<u8>, sets: Vec<SetItem>, wher: Option<PExpr> },
     Delete { table: Vec<u8>, wher: Option<PExpr> },
@@ -363,6 +367,7 @@ pub enum SStmt {
     DropIndex { name: Name, table: Name },
     AddColumn { table: Name, word: bool, col: SColDef },
     Insert { table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>> },
+    InsertSelect { table: Name, cols: Seq<Name>, q: SSelect },
     Select(SSelect),
     Update { table: Name, sets: Seq<SSetItem>, wher: Option<SExpr> },
     Delete { table: Name, wher: Option<SExpr> },
@@ -508,16 +513,29 @@ impl View for Select {
     }
 }
 
+pub open spec fn subqv(s: SubQ) -> SSubQ
+    decreases s,
+{
+    SSubQ { of: s.of, q: s.q@, subs: Seq::new(s.subs@.len(), |i: int| if 0 <= i < s.subs@.len() { subqv(s.subs[i]) } else { arbitrary() }) }
+}
+
 impl View for SubQ {
     type V = SSubQ;
 
     open spec fn view(&self) -> SSubQ {
-        SSubQ { of: self.of, q: self.q@ }
+        subqv(*self)
     }
 }
 
 pub open spec fn subqs(s: Seq<SubQ>) -> Seq<SSubQ> {
     s.map_values(|x: SubQ| x@)
+}
+
+pub proof fn lemma_subq(s: SubQ)
+    ensures
+        s@ == (SSubQ { of: s.of, q: s.q@, subs: subqs(s.subs@) }),
+{
+    assert(s@.subs =~= subqs(s.subs@));
 }
 
 impl View for Stmt {
@@ -546,6 +564,7 @@ pub open spec fn stmtv(s: Stmt) -> SStmt
             cols: names(cols@),
             rows: rows@.map_values(|r: Vec<PExpr>| exprs(r@)),
         },
+        Stmt::InsertSelect { table, cols, q } => SStmt::InsertSelect { table: table@, cols: names(cols@), q: q@ },
         Stmt::Select(s) => SStmt::Select(s@),
         Stmt::Update { table, sets, wher } => SStmt::Update {
             table: table@,

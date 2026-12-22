@@ -1913,15 +1913,27 @@ pub open spec fn p_values(table: Name, cols: Seq<Name>, s: Seq<STok>) -> Option<
     }
 }
 
+/// From VALUES or SELECT on.
+pub open spec fn p_source(table: Name, cols: Seq<Name>, s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if starts(s, K::Select) {
+        match p_select(s) {
+            Some((q, r)) => Some((SStmt::InsertSelect { table, cols, q }, r)),
+            None => None,
+        }
+    } else {
+        p_values(table, cols, s)
+    }
+}
+
 pub open spec fn p_insert(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     if starts(s, K::Insert) && starts(s.skip(1), K::Into) && s.len() > 2 && s[2] is Id {
         if starts(s.skip(3), K::LParen) {
             match p_paren::<Vec<u8>>(s.skip(3)) {
-                Some((cols, r)) => p_values(s[2]->Id_0, cols, r),
+                Some((cols, r)) => p_source(s[2]->Id_0, cols, r),
                 None => None,
             }
         } else {
-            p_values(s[2]->Id_0, Seq::empty(), s.skip(3))
+            p_source(s[2]->Id_0, Seq::empty(), s.skip(3))
         }
     } else {
         None
@@ -2110,14 +2122,115 @@ proof fn lemma_insert_text(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, 
     }
 }
 
+proof fn lemma_insert_select_text(table: Name, cols: Seq<Name>, q: SSelect, z: Seq<STok>)
+    ensures
+        ({
+            let v = y_select(q) + z;
+            y_stmt(SStmt::InsertSelect { table, cols, q }) + z == seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)] + if cols.len()
+                == 0 {
+                v
+            } else {
+                y_names(cols) + v
+            }
+        }),
+{
+    hide(y_select);
+    hide(y_names);
+    let h: Seq<STok> = seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)];
+    let v = y_select(q);
+    let cs = if cols.len() == 0 {
+        Seq::empty()
+    } else {
+        y_names(cols)
+    };
+    lemma_assoc(cs, v, z);
+    lemma_assoc(h, cs + v, z);
+    if cols.len() == 0 {
+        assert(cs + (v + z) =~= v + z);
+    }
+}
+
+/// `p_source` read the text of `q`, up to `r`.
+spec fn source_text(table: Name, cols: Seq<Name>, s: Seq<STok>, q: SStmt, r: Seq<STok>) -> bool {
+    &&& wf_stmt(q)
+    &&& match q {
+        SStmt::Insert { table: t, cols: c, rows } => t == table && c == cols && s == k(K::Values) + y_list(rows, |r: Seq<SExpr>| y_tuple(r)) + r,
+        SStmt::InsertSelect { table: t, cols: c, q } => t == table && c == cols && s == y_select(q) + r,
+        _ => false,
+    }
+}
+
+proof fn lemma_source_sound(table: Name, cols: Seq<Name>, s: Seq<STok>)
+    ensures
+        p_source(table, cols, s) matches Some((q, r)) ==> source_text(table, cols, s, q, r),
+{
+    hide(p_values);
+    hide(p_select);
+    hide(y_select);
+    hide(wf_select);
+    lemma_values_sound(table, cols, s);
+    lemma_select_sound(s);
+}
+
+/// The text of the whole INSERT, from that of its source.
+proof fn lemma_source_text(table: Name, cols: Seq<Name>, s: Seq<STok>, q: SStmt, r: Seq<STok>)
+    requires
+        source_text(table, cols, s, q, r),
+    ensures
+        wf_stmt(q),
+        y_stmt(q) + r == seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)] + if cols.len() == 0 {
+            s
+        } else {
+            y_names(cols) + s
+        },
+{
+    hide(y_stmt);
+    hide(y_select);
+    hide(wf_stmt);
+    match q {
+        SStmt::Insert { table: _, cols: _, rows } => lemma_insert_text(table, cols, rows, r),
+        SStmt::InsertSelect { table: _, cols: _, q } => lemma_insert_select_text(table, cols, q, r),
+        _ => {},
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_insert_select_complete(table: Name, cols: Seq<Name>, q: SSelect, z: Seq<STok>)
+    requires
+        wf_stmt(SStmt::InsertSelect { table, cols, q }),
+        fol(z, 8),
+    ensures
+        p_insert(y_stmt(SStmt::InsertSelect { table, cols, q }) + z) == Some((SStmt::InsertSelect { table, cols, q }, z)),
+{
+    hide(p_paren);
+    hide(p_select);
+    hide(p_values);
+    hide(y_stmt);
+    hide(y_select);
+    hide(wf_select);
+    let s = y_stmt(SStmt::InsertSelect { table, cols, q }) + z;
+    let v = y_select(q) + z;
+    lemma_insert_select_text(table, cols, q, z);
+    lemma_select_complete(q, z);
+    assert(s.skip(1)[0] == s[1]);
+    if cols.len() == 0 {
+        assert(s.skip(3) =~= v);
+        assert(cols =~= Seq::empty());
+    } else {
+        assert(s.skip(3) =~= y_names(cols) + v);
+        lemma_paren_complete::<Vec<u8>>(cols, v, |n: Name| y_name(n));
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_insert_sound(s: Seq<STok>)
     ensures
         p_insert(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
 {
-    hide(p_values);
+    hide(p_source);
     hide(p_paren);
     hide(y_stmt);
+    hide(source_text);
     if let Some((q, z)) = p_insert(s) {
         let table = s[2]->Id_0;
         let t = s.skip(3);
@@ -2126,11 +2239,12 @@ proof fn lemma_insert_sound(s: Seq<STok>)
         if starts(t, K::LParen) {
             lemma_paren_sound::<Vec<u8>>(t, |n: Name| y_name(n));
             let (cols, r) = p_paren::<Vec<u8>>(t)->0;
-            lemma_values_sound(table, cols, r);
+            lemma_source_sound(table, cols, r);
+            lemma_source_text(table, cols, r, q, z);
         } else {
-            lemma_values_sound(table, Seq::empty(), t);
+            lemma_source_sound(table, Seq::empty(), t);
+            lemma_source_text(table, Seq::empty(), t, q, z);
         }
-        lemma_insert_text(table, q->Insert_cols, q->Insert_rows, z);
     }
 }
 
@@ -2429,6 +2543,9 @@ proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
         SStmt::Insert { table, cols, rows } => {
             lemma_insert_complete(table, cols, rows, z);
         },
+        SStmt::InsertSelect { table, cols, q } => {
+            lemma_insert_select_complete(table, cols, q, z);
+        },
         SStmt::Select(x) => {
             lemma_select_complete(x, z);
         },
@@ -2582,6 +2699,27 @@ fn parse_alter(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
     }
 }
 
+fn parse_source(table: Vec<u8>, cols: Vec<Vec<u8>>, t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_source(table@, names(cols@), rest(t@, i as int)) == Some(
+                (v@, rest(t@, j as int)),
+            ),
+            None => p_source(table@, names(cols@), rest(t@, i as int)) is None,
+        },
+{
+    if at(t, i, K::Select) {
+        match parse_select(t, i) {
+            Some((q, j)) => Some((Stmt::InsertSelect { table, cols, q }, j)),
+            None => None,
+        }
+    } else {
+        parse_values(table, cols, t, i)
+    }
+}
+
 fn parse_insert(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
     requires
         i <= t@.len(),
@@ -2604,14 +2742,14 @@ fn parse_insert(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
         match parse_paren::<Vec<u8>>(t, i + 3) {
             Some((cols, j)) => {
                 assert(vws(cols@) =~= names(cols@));
-                parse_values(table, cols, t, j)
+                parse_source(table, cols, t, j)
             },
             None => None,
         }
     } else {
         let cols: Vec<Vec<u8>> = Vec::new();
         assert(names(cols@) =~= Seq::empty());
-        parse_values(table, cols, t, i + 3)
+        parse_source(table, cols, t, i + 3)
     }
 }
 
@@ -2824,9 +2962,35 @@ pub open spec fn is_text(s: Seq<u8>, q: SStmt) -> bool {
     }
 }
 
-pub open spec fn say_subs(bodies: Seq<(Use, Seq<STok>)>, subs: Seq<SSubQ>) -> bool {
-    subs.len() == bodies.len() && forall|i: int|
-        0 <= i < subs.len() ==> (#[trigger] subs[i]).of == bodies[i].0 && says(bodies[i].1, SStmt::Select(subs[i].q))
+pub open spec fn say_subs(bodies: Seq<SBody>, subs: Seq<SSubQ>) -> bool {
+    subs.len() == bodies.len() && forall|i: int| 0 <= i < bodies.len() ==> says_sub(#[trigger] bodies[i], subs[i])
+}
+
+pub open spec fn says_sub(b: SBody, s: SSubQ) -> bool
+    decreases b,
+{
+    &&& s.of == b.of
+    &&& says(b.toks, SStmt::Select(s.q))
+    &&& s.subs.len() == b.subs.len()
+    &&& forall|i: int| 0 <= i < b.subs.len() ==> says_sub(#[trigger] b.subs[i], s.subs[i])
+}
+
+proof fn lemma_one_sub(b: SBody, p: SSubQ, q: SSubQ)
+    requires
+        says_sub(b, p),
+        says_sub(b, q),
+    ensures
+        p == q,
+    decreases b,
+{
+    hide(says);
+    lemma_unambiguous(b.toks, SStmt::Select(p.q), SStmt::Select(q.q));
+    assert forall|i: int| 0 <= i < b.subs.len() implies p.subs[i] == q.subs[i] by {
+        assert(says_sub(b.subs[i], p.subs[i]));
+        assert(says_sub(b.subs[i], q.subs[i]));
+        lemma_one_sub(b.subs[i], p.subs[i], q.subs[i]);
+    }
+    assert(p.subs =~= q.subs);
 }
 
 /// A text is that of at most one statement.
@@ -2845,21 +3009,69 @@ pub proof fn lemma_one_text(s: Seq<u8>, p: SStmt, q: SStmt)
         lemma_unambiguous(flat, *(p->main), *(q->main));
         let (a, b) = (p->subs, q->subs);
         assert forall|i: int| 0 <= i < a.len() implies a[i] == b[i] by {
-            lemma_unambiguous(bodies[i].1, SStmt::Select(a[i].q), SStmt::Select(b[i].q));
+            assert(says_sub(bodies[i], a[i]));
+            assert(says_sub(bodies[i], b[i]));
+            lemma_one_sub(bodies[i], a[i], b[i]);
         }
         assert(a =~= b);
     }
 }
 
-/// Parses the subqueries.
+/// Parses a subquery, with those in it.
+fn parse_sub(b: &Body) -> (r: Option<SubQ>)
+    ensures
+        match r {
+            Some(s) => says_sub(bodyv(*b), s@),
+            None => forall|s: SSubQ| !says_sub(bodyv(*b), s),
+        },
+    decreases b,
+{
+    hide(says);
+    proof {
+        lemma_body(*b);
+    }
+    match parse_tokens(&b.toks) {
+        Some(Stmt::Select(q)) => match parse_subs(&b.subs) {
+            Some(subs) => {
+                let s = SubQ { of: b.of, q, subs };
+                proof {
+                    lemma_subq(s);
+                    assert(say_subs(bodiesv(b.subs@), subqs(subs@)));
+                }
+                Some(s)
+            },
+            None => {
+                proof {
+                    assert forall|s: SSubQ| !says_sub(bodyv(*b), s) by {
+                        assert(!say_subs(bodiesv(b.subs@), s.subs));
+                    }
+                }
+                None
+            },
+        },
+        _r => {
+            proof {
+                assert forall|s: SSubQ| !says_sub(bodyv(*b), s) by {
+                    if says_sub(bodyv(*b), s) {
+                        if let Some(q) = _r {
+                            lemma_unambiguous(toks(b.toks@), q@, SStmt::Select(s.q));
+                        }
+                    }
+                }
+            }
+            None
+        },
+    }
+}
+
 fn parse_subs(bodies: &Vec<Body>) -> (r: Option<Vec<SubQ>>)
     ensures
         match r {
             Some(v) => say_subs(bodiesv(bodies@), subqs(v@)),
             None => forall|v: Seq<SSubQ>| !say_subs(bodiesv(bodies@), v),
         },
+    decreases bodies,
 {
-    hide(says);
     let ghost w = bodiesv(bodies@);
     let mut out: Vec<SubQ> = Vec::new();
     let mut i = 0;
@@ -2868,22 +3080,17 @@ fn parse_subs(bodies: &Vec<Body>) -> (r: Option<Vec<SubQ>>)
             i <= bodies@.len(),
             w == bodiesv(bodies@),
             out@.len() == i,
-            forall|j: int| 0 <= j < i ==> (#[trigger] out@[j]).of == w[j].0 && says(w[j].1, SStmt::Select(out@[j].q@)),
+            forall|j: int| 0 <= j < i ==> says_sub(w[j], (#[trigger] out@[j])@),
         decreases bodies@.len() - i,
     {
-        assert(w[i as int] == (bodies@[i as int].0, toks(bodies@[i as int].1@)));
-        match parse_tokens(&bodies[i].1) {
-            Some(Stmt::Select(q)) => {
-                out.push(SubQ { of: bodies[i].0, q });
-            },
-            _r => {
+        assert(w[i as int] == bodyv(bodies@[i as int]));
+        match parse_sub(&bodies[i]) {
+            Some(s) => out.push(s),
+            None => {
                 proof {
                     assert forall|v: Seq<SSubQ>| !say_subs(w, v) by {
                         if say_subs(w, v) {
-                            assert(v[i as int].of == w[i as int].0);
-                            if let Some(q) = _r {
-                                lemma_unambiguous(w[i as int].1, q@, SStmt::Select(v[i as int].q));
-                            }
+                            assert(says_sub(w[i as int], v[i as int]));
                         }
                     }
                 }

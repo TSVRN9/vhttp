@@ -38,7 +38,7 @@ is not empty (`TxnDb::is_reader`) for a transaction that wrote. If it does commi
 contract, which speaks of the write set, and safe; common in programs that try an INSERT and go on. *Fix:* a savepoint in `TxnDb` (the write set as it was before the
 statement) in place of undoing by hand, or drop writes that equal the snapshot at commit. About 1 conflict in 8 of the run was of this kind.
 
-**F2. `ORDER BY 1` is accepted and orders by nothing.** SQLite, PostgreSQL and MySQL take a bare number for the first result column. *Cause:* `sem::order_expr`
+**F2. (Fixed: a number is that column of the result.) `ORDER BY 1` is accepted and orders by nothing.** SQLite, PostgreSQL and MySQL take a bare number for the first result column. *Cause:* `sem::order_expr`
 (`sem.rs:989`) knows names of result columns only; `1` is a constant, the same for each row. The rows come in key order and nothing says that the request was ignored.
 `semantics.md` does not mention it. *Fix:* the column's number, or an error for a constant in ORDER BY. An error is one line of `bind_order`, and can become the other later.
 Any other difference would be loud; this one gives a wrong order silently, so it is the first to fix.

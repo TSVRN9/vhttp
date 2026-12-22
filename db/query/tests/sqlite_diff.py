@@ -38,6 +38,38 @@ def one_value(depth):
     return f"(SELECT {num(ints, 1)} {f} ORDER BY a LIMIT 1)"
 
 
+def linked(cols, depth):
+    """FROM and WHERE of a subquery that uses the columns `cols` around it, all with their table's name."""
+    t = rnd.choice("tuv")
+    inner = [f"i{depth}.{c}" for c in COLS[t] if c != "c"]
+    more = f" AND {cond(inner + cols, [f'i{depth}.c'] if 'c' in COLS[t] else [], max(depth, 0))}" if rnd.random() < 0.4 else ""
+    return f"FROM {t} i{depth} WHERE {rnd.choice(inner)} {rnd.choice(['=', '=', '=', '<'])} {rnd.choice(cols)}{more}", inner
+
+
+def one_linked(cols, depth):
+    f, inner = linked(cols, depth)
+    if rnd.random() < 0.6:
+        return f"(SELECT {rnd.choice(['MAX', 'MIN', 'SUM', 'COUNT'])}({rnd.choice(inner)}{rnd.choice(['', ' + ' + rnd.choice(cols)])}) {f})" if rnd.random() < 0.9 else f"(SELECT COUNT(*) {f})"
+    return f"(SELECT {num(inner + cols, 1)} {f} ORDER BY i{depth}.a LIMIT 1)"
+
+
+def per_row():
+    """A SELECT with subqueries that are run for each row."""
+    k = rnd.randrange(4)
+    if k == 3:
+        cols, src = ["x.a", "x.b", "y.d"], f"t x {rnd.choice(['JOIN', 'LEFT JOIN'])} u y ON y.a = x.b"
+    else:
+        n = rnd.choice("tuv")
+        cols, src = [f"x.{c}" for c in COLS[n] if c != "c"], f"{n} x"
+    no = rnd.choice(["", "NOT "])
+    test = f"{no}EXISTS (SELECT * {linked(cols, 1)[0]})" if rnd.random() < 0.5 else f"{one_linked(cols, 1)} {rnd.choice(['=', '<', '>='])} {num(cols, 1)}"
+    also = f"{cond(cols, [], 1)} {rnd.choice(['AND', 'AND', 'OR'])} " if rnd.random() < 0.6 else ""
+    if k == 0:
+        return f"SELECT COUNT(*), SUM({one_linked(cols, 1)}) FROM {src} WHERE {also}{test}", True
+    w = f" WHERE {also}{test}" if rnd.random() < 0.7 else ""
+    return f"SELECT {cols[0]}, {one_linked(cols, 1)} FROM {src}{w} ORDER BY 1, 2", True
+
+
 def many(depth, text=False):
     f, ints, texts = source(depth)
     while text and not texts:
@@ -124,6 +156,8 @@ def value():
 
 
 def select():
+    if rnd.random() < 0.12:
+        return per_row()
     k = rnd.randrange(8)
     lim = f" LIMIT {rnd.randrange(5)}" + (f" OFFSET {rnd.randrange(4)}" if rnd.random() < 0.5 else "")
     if k == 0:  # ordered by the whole key, so that the order is fixed
@@ -181,6 +215,15 @@ def change():
         return f"INSERT INTO v VALUES {rows}"
     if k == 7:
         return f"UPDATE v SET d = {num(['a', 'd'], 1)}, c = '{text()}'{where(['a', 'd'], ['c'])}"
+    if k < 3 and rnd.random() < 0.3:
+        s = rnd.choice(["t", "t", "u", "v"])
+        n = [c for c in COLS[s] if c != "c"]
+        e = [num(n, 1), num(n, 1), "'" + text() + "'" if s == "u" else "c"]
+        w = where(n, [] if s == "u" else ["c"])
+        if rnd.random() < 0.5:
+            return f"INSERT INTO t (c, a, b) SELECT {e[2]}, {e[0]}, {e[1]} FROM {s}{w}"
+        g = rnd.random() < 0.3
+        return f"INSERT INTO {rnd.choice('tv')} SELECT " + (f"{n[1]}, COUNT(*), 'g' FROM {s}{w} GROUP BY {n[1]}" if g else f"{', '.join(e)} FROM {s}{w} ORDER BY a LIMIT {rnd.randrange(1, 4)}")
     if k < 3:
         rows = ", ".join(f"({value()}, {value()}, '{text()}')" for _ in range(rnd.randrange(1, 4)))
         return f"INSERT INTO t VALUES {rows}"

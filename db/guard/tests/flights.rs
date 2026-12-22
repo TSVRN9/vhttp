@@ -20,6 +20,7 @@ struct Ctl {
     panics: AtomicBool,
     dropped: AtomicUsize,
     flushes: AtomicU64,
+    reads: AtomicU64,
     /// Writes between two flushes after which the device waits for a read to be done, up to 10 s; 0 = never.
     waits_at: AtomicU64,
     reads_done: AtomicU64,
@@ -50,7 +51,7 @@ impl Ctl {
 }
 impl Disk for Dev {
     fn blocks(&self) -> u64 { self.cur.len() as u64 }
-    fn read(&self, b: u64) -> Result<Vec<u8>, IoError> { self.c.trip(0)?; Ok((*self.cur[b as usize]).clone()) }
+    fn read(&self, b: u64) -> Result<Vec<u8>, IoError> { self.c.reads.fetch_add(1, SeqCst); self.c.trip(0)?; Ok((*self.cur[b as usize]).clone()) }
     fn write(&mut self, b: u64, d: &[u8]) -> Result<(), IoError> {
         self.c.trip(1)?;
         let d = Arc::new(d.to_vec());
@@ -355,6 +356,7 @@ fn reads_beside_a_checkpoint() {
         }
         // a commit of one row writes fewer
         c.waits_at.store(12, SeqCst);
+        let r0 = c.reads.load(SeqCst);
         let stop = AtomicBool::new(false);
         thread::scope(|s| {
             s.spawn(|| {
@@ -373,6 +375,8 @@ fn reads_beside_a_checkpoint() {
             stop.store(true, SeqCst);
         });
         assert!(c.met.load(SeqCst) > 3, "checkpoints: {}", c.met.load(SeqCst));
+        // the pages the log gives up are still in memory
+        assert!(c.reads.load(SeqCst) - r0 < 20, "{} reads", c.reads.load(SeqCst) - r0);
         let img = c.image();
         for i in 0..200u32 {
             assert_eq!(has(img.clone(), &i.to_be_bytes()), Some(vec![1; 200]));

@@ -358,6 +358,7 @@ impl<D: Disk> Database<D> {
                 &&& d.db().init() == KvMap::empty()
                 &&& d.db().state() == d.db().init()
                 &&& steps(dev@, device(&d.db()), any())
+                &&& d.db().store().kv().log_blocks() == log - 1
             },
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {

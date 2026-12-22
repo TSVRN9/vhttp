@@ -9,6 +9,7 @@ pub mod mem;
 pub mod node;
 pub mod page;
 pub mod order;
+pub mod space;
 pub mod store;
 pub mod tree;
 pub mod update;

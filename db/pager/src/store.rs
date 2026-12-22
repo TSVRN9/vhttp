@@ -424,6 +424,12 @@ pub open spec fn recs_of(rs: Seq<Vec<u8>>) -> Records {
 
 // --- the store ---
 
+/// The device `d` holds a file with room for `log` blocks of batches and with `pages` pages: its header, block 0, says how many blocks the two logs have, and all that is
+/// left is for pages, but for the tables, four blocks in 512 (`page_count`, at most 2 TiB).
+pub open spec fn sized(d: DiskState, log: int, pages: int) -> bool {
+    exists|n: u64| #[trigger] headed(d.media, n) && log == cap_of(n as int) && pages == page_count(d.blocks() - 1 - n)
+}
+
 pub struct Store<D: Disk> {
     duo: Duo<D>,
     tree: Tree,
@@ -468,6 +474,21 @@ impl<D: Disk> Store<D> {
     /// Blocks of the log for batches when there are none.
     pub closed spec fn cap(&self) -> int {
         cap_of(self.duo.n() as int)
+    }
+
+    /// The pages are all of the device but the log, twice, and the tables.
+    pub proof fn lemma_count(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            sized(self.dev(), self.cap(), self.count() as int),
+    {
+        hide(rests);
+        hide(journal_good);
+        hide(journal_reads);
+        self.duo.lemma_quiet();
+        assert(headed(self.dev().media, self.duo.n()));
     }
 
     /// Those not in use.
@@ -705,6 +726,17 @@ impl<D: Disk> Store<D> {
             r is Err ==> self.faulty(),
     {
         self.tree.probe(&self.duo, p / LOW)
+    }
+
+    /// Bytes that wait for a `sync`.
+    pub fn waiting(&self) -> (r: usize)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            r == encode(self.buffered()).len(),
+    {
+        self.duo.waiting()
     }
 
     pub fn idle(&self) -> (r: bool)

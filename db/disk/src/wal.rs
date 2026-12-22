@@ -775,6 +775,16 @@ impl Wal {
         self.buf.len() == 0
     }
 
+    /// Bytes that wait for a `sync`.
+    pub fn waiting(&self) -> (r: usize)
+        requires
+            exists|d: DiskState| #[trigger] self.inv(d),
+        ensures
+            r == encode(self@.buffered).len(),
+    {
+        self.buf.len()
+    }
+
     /// Adds a record to the next batch. Nothing reaches the device.
     pub fn append(&mut self, rec: &[u8]) -> (r: Result<(), WalError>)
         requires

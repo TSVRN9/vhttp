@@ -555,7 +555,7 @@ impl Disk for Counted {
 fn lazy_commits_share_a_flush() {
     let m = Machine::new(450, 3);
     let n = Rc::new(Cell::new(0));
-    let mut db = create(Counted(Sim(m.clone()), n.clone()), 100).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut db = create(Counted(Sim(m.clone()), n.clone()), 40).unwrap_or_else(|e| panic!("{e:?}"));
     let mut put = |db: &mut Db<_>, i: u8, sync: bool| {
         let t = db.begin().unwrap();
         db.write(t, vec![i], Some(vec![i; 10]));

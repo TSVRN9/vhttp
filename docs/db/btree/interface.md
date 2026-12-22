@@ -18,6 +18,8 @@ what was written, or an error.
     pub struct BTree { pub root: u64, pub m: Ghost<Map<Seq<u8>, Seq<u8>>>, pub foot: Ghost<Set<u64>> }
 
 `t.inv(pages)`: the pages `t.foot@`, and no others, hold a B+-tree at `t.root` whose entries are exactly `t.m@`.
+`space::lemma_space`: `foot` has at most one page for each 490 bytes of the entries (`mass`, 5 bytes more for each), and one. It follows from the least fill of a node, 1022 bytes, and
+from values of at most 506 bytes never having pages of their own (`big::LONG`).
 `root` never changes, so a catalog can store it (SQLite's rule).
 
 | call | result | calls of `read` | calls of `write`, `alloc`, `free` |

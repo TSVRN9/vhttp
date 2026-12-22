@@ -8,7 +8,8 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | reads while a commit flushes: the device is lent out of the database for the flush, the rest answers from memory; commits of many threads share flushes (`kvdb/threads.md`) | *done* |
 | commits and loads: whole ranges instead of single bytes, the checksum by eight bytes (`disk/src/crc.rs`); a load takes 10 us an entry, was 18 | *done* |
 | the page cache in 16 parts, as large as `set_cache` says | *done* |
-| online backup, also from many threads beside readers and writers; compaction of a closed file (`kvdb/backup.md`) | *done*; how many pages a copy takes is measured, not bounded |
+| online backup, also from many threads beside readers and writers; compaction of a closed file (`kvdb/backup.md`) | *done* |
+| space: no page is ever lost, and `Full` only when all pages but what the transaction may need hold 490 bytes each (`dbkv::db::lemma_space`, `dbtree::space`) | *done*; that need is a worst case, far above what is taken |
 | opening bounded by the log, not by the file: 11 ms for 20000 rows, was 81 (`disk/design.md`, `Sql::open`) | *done* |
 | an online check in steps, damage named by page and kind, a version number for the user (local branch `eng-recovery`) | in work |
 | log records that hold what changed in a page, not all of it (`pager/interface.md`): a commit of one row writes 15 KiB, was 28; SQLite 9 | *done* |

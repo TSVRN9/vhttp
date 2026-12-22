@@ -6,6 +6,8 @@ use crate::change::kept;
 #[cfg(verus_only)]
 use crate::sem::*;
 #[cfg(verus_only)]
+use crate::sub::*;
+#[cfg(verus_only)]
 use crate::val::*;
 use vstd::prelude::*;
 
@@ -35,6 +37,27 @@ pub proof fn lemma_sem_insert(n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, ar
     hide(bind_cond);
     hide(collect);
     hide(with_rows);
+}
+
+pub proof fn lemma_sem_insert_select(n: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb)
+    ensures
+        sem_one(SStmt::InsertSelect { table: n, cols, q }, args, db) == if !db.dom().contains(n) {
+            Err(SqlErr::NoSuchTable)
+        } else {
+            match plan_select(db[n].schema, n, cols, q, args, db) {
+                Err(e) => Err(e),
+                Ok(new) => match insert_all(db[n].schema, db[n].rows, new) {
+                    Err(e) => Err(e),
+                    Ok(rs) => Ok((with_rows(db, n, rs), SOut::Count(new.len()))),
+                },
+            }
+        },
+{
+    hide(plan_select);
+    hide(insert_all);
+    hide(select_rows);
+    hide(with_rows);
+    hide(collect);
 }
 
 pub proof fn lemma_sem_update(n: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, db: SDb)
@@ -70,7 +93,7 @@ pub proof fn lemma_sem_delete(n: Name, wher: Option<SExpr>, args: SArgs, db: SDb
         sem_one(SStmt::Delete { table: n, wher }, args, db) == if !db.dom().contains(n) {
             Err(SqlErr::NoSuchTable)
         } else {
-            match bind_cond(wher, Cx { scope: scope_of(n, db[n].schema.cols), args, group: None }, Seq::empty()) {
+            match bind_cond(wher, Cx { scope: scope_of(n, db[n].schema.cols), args, group: None, cols: Seq::empty() }, Seq::empty()) {
                 Err(e) => Err(e),
                 Ok(w) => match collect(SStage { pred: w.e, out: Seq::empty(), cap: None }, db[n].rows) {
                     Err(e) => Err(e),
@@ -94,14 +117,12 @@ pub proof fn lemma_sem_delete(n: Name, wher: Option<SExpr>, args: SArgs, db: SDb
 
 pub proof fn lemma_sem_select(q: SSelect, args: SArgs, db: SDb)
     ensures
-        sem_one(SStmt::Select(q), args, db) == match bind_select(q, args, db) {
+        sem_one(SStmt::Select(q), args, db) == match select_rows(q, None, args, db) {
             Err(e) => Err(e),
-            Ok(b) => match run_query(b, db) {
-                Err(e) => Err(e),
-                Ok(rs) => Ok((db, SOut::Rows(b.names, rs))),
-            },
+            Ok((b, rs)) => Ok((db, SOut::Rows(b.names, rs))),
         },
 {
+    hide(select_rows);
     hide(make_schema);
     hide(plan_insert);
     hide(insert_all);
@@ -130,19 +151,6 @@ pub proof fn lemma_sem_txn(args: SArgs, db: SDb)
     hide(bind_cond);
     hide(collect);
     hide(with_rows);
-}
-
-pub proof fn lemma_bind_from_err(q: SSelect, args: SArgs, db: SDb)
-    ensures
-        bind_from(q, args, db) matches Err(e) ==> bind_select(q, args, db) == Err::<SQuery, SqlErr>(e),
-{
-    hide(bind_from);
-    hide(bind_cond);
-    hide(bind_group);
-    hide(bind_order);
-    hide(bind_items);
-    hide(is_grouped);
-    hide(bind_limit);
 }
 
 pub proof fn lemma_no_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool, args: SArgs, db: SDb)

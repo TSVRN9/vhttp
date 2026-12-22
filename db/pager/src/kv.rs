@@ -27,6 +27,8 @@ use dbtree::store::PageStore;
 #[cfg(verus_only)]
 use dbtree::check::yes;
 #[cfg(verus_only)]
+use dbtree::space::{mass, WORTH};
+#[cfg(verus_only)]
 use dbtree::tree::{same, step, Pages};
 #[cfg(verus_only)]
 use dbspec::serial::lookup;
@@ -330,6 +332,26 @@ impl<D: Disk> TreeKv<D> {
         self.p.lemma_pending();
     }
 
+    /// Pages the file has for the map.
+    pub closed spec fn total(&self) -> int {
+        self.p.total()
+    }
+
+    /// No page is lost, and none is half empty for long: of the pages of the file, which are all but page 0, the log, twice, and the tables (`sized`), those that are not
+    /// spare are at most one for each `WORTH` bytes of the entries `s` of the map, and one.
+    pub proof fn lemma_space(&self, s: Seq<(Bytes, Bytes)>)
+        requires
+            self.wf(),
+            !self.dead(),
+            is_scan(s, self.view(), Seq::empty(), None),
+        ensures
+            WORTH * (self.total() - self.room().spare) <= mass(s) + WORTH,
+            sized(self.dev(), self.log_blocks() as int, self.total() + 1),
+    {
+        self.p.lemma_total(self.t.foot@);
+        self.t.lemma_space(self.p.live(), s);
+    }
+
     pub proof fn lemma_hist(&self)
         ensures
             self.hist() == self.dev().trace.map_values(|m: Media| recovers_to(m)),
@@ -594,6 +616,7 @@ impl<D: Disk> TreeKv<D> {
                 &&& k.synced() == k.view()
                 &&& steps(dev@, k.dev(), any())
                 &&& k.faulty() == dev@.faulty
+                &&& k.log_blocks() == log - 1
             },
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
@@ -634,6 +657,9 @@ impl<D: Disk> TreeKv<D> {
                 assert(p.live().contains_key(x) <==> used(p.meta(), p.free_list(), x));
                 assert(p1.live().contains_key(x) <==> used(p1.meta(), p1.free_list(), x));
             }
+        }
+        proof {
+            p.lemma_log();
         }
         let k = TreeKv { p, t, s: Ghost(t@) };
         proof {
