@@ -313,7 +313,7 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
     };
     let none: Vec<ScopeCol> = Vec::new();
     assert(scopev(none@) =~= Seq::empty());
-    let env = Env { scope: &none, args, group: None };
+    let env = Env { scope: &none, args, group: None, cols: None };
     let bound = bind_rows_exec(rws, &cs, &sc.cols, &env)?;
     let ghost rest = |j: int| RExpr::<Seq<u8>, Seq<SVal>>::Lit(sc@.cols[j].default);
     let ghost w = rvss(bound@).map_values(|es: Seq<SRExpr>| place(cs@, es, n as nat, rest));
@@ -433,7 +433,7 @@ pub fn bind_update_exec<'a>(sc: &Schema, name: &Vec<u8>, sets: &Vec<SetItem>, wh
     }
     assert(rnames(ns@) =~= setsv(sets@).map_values(|s: SSetItem| s.name));
     assert(rexprs(es@) =~= setsv(sets@).map_values(|s: SSetItem| s.e));
-    let env = Env { scope: &scope, args, group: None };
+    let env = Env { scope: &scope, args, group: None, cols: None };
     let cs = bind_cols_exec(&scope, &ns)?;
     let vs = bind_vals_exec(&es, &cs, &sc.cols, &env)?;
     let p = bind_plain(wher, &env)?;

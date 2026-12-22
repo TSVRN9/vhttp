@@ -11,6 +11,8 @@ use crate::reach::*;
 #[cfg(verus_only)]
 use crate::sem::*;
 #[cfg(verus_only)]
+use crate::sub::*;
+#[cfg(verus_only)]
 use crate::sort::*;
 #[cfg(verus_only)]
 use crate::stage::*;
@@ -257,13 +259,7 @@ pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
             table,
             |t: STable| Cost { peak: rows.len(), ..insert_cost(t.schema, rows.len()) },
         ),
-        SStmt::Select(q) => after(
-            from_len(q),
-            match bind_select(q, args, db) {
-                Ok(b) => query_cost(b, db),
-                Err(_) => free_of_charge(),
-            },
-        ),
+        SStmt::Select(q) => select_cost(q, None, args, db),
         SStmt::Update { table, sets, wher } => on_table(
             db,
             table,
@@ -277,7 +273,7 @@ pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
             db,
             table,
             |t: STable|
-                match bind_cond(wher, Cx { scope: scope_of(table, t.schema.cols), args, group: None }, Seq::empty()) {
+                match bind_cond(wher, Cx { scope: scope_of(table, t.schema.cols), args, group: None, cols: Seq::empty() }, Seq::empty()) {
                     Ok(w) => delete_cost(t, w.e),
                     Err(_) => free_of_charge(),
                 },
@@ -286,70 +282,14 @@ pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
     }
 }
 
-/// The rows that a subquery gives; 0 on an error.
-pub open spec fn sub_rows(q: SQuery, db: SDb) -> nat {
-    match run_query(q, db) {
-        Ok(rs) => rs.len(),
-        Err(_) => 0,
-    }
-}
-
-/// A subquery is a query, and its values are sorted.
-pub open spec fn sub_cost(s: SSubQ, args: SArgs, db: SDb) -> Cost {
-    after(
-        from_len(s.q),
-        match bind_select(s.q, args, db) {
-            Ok(b) => {
-                let c = query_cost(limited(b, s.of), db);
-                Cost { cmps: c.cmps + sort_cost(sub_rows(limited(b, s.of), db)), ..c }
-            },
-            Err(_) => free_of_charge(),
-        },
-    )
-}
-
-/// The values that are held for the statement.
-pub open spec fn vals_held(v: Seq<SSub>) -> nat
-    decreases v.len(),
-{
-    if v.len() == 0 {
-        0
-    } else {
-        vals_held(v.drop_last()) + v.last().vals.len()
-    }
-}
-
-/// The subqueries, one after the other, each run once. `peak` counts the values of those before.
-pub open spec fn subs_cost(subs: Seq<SSubQ>, params: Seq<SVal>, db: SDb) -> Cost
-    decreases subs.len(),
-{
-    if subs.len() == 0 {
-        free_of_charge()
-    } else {
-        let c = subs_cost(subs.drop_last(), params, db);
-        match subs_sem(subs.drop_last(), params, db) {
-            Err(_) => c,
-            Ok(v) => {
-                let args = SArgs { params, subs: v };
-                let d = sub_cost(subs.last(), args, db);
-                let n = match sub_sem(subs.last(), args, db) {
-                    Ok(s) => s.vals.len(),
-                    Err(_) => 0,
-                };
-                then(c, Cost { peak: vals_held(v) + n + d.peak, ..d })
-            },
-        }
-    }
-}
-
 /// Its subqueries, and then the rest, while their values are held.
 #[verifier::opaque]
 pub open spec fn cost_with(subs: Seq<SSubQ>, main: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
-    let c = subs_cost(subs, params, db);
-    match subs_sem(subs, params, db) {
+    let c = knowns_cost(subs, params, db);
+    match known_subs(subs, params, db) {
         Err(_) => c,
         Ok(v) => {
-            let d = cost_one(main, SArgs { params, subs: v }, db);
+            let d = cost_one(main, top_args(params, v), db);
             then(c, Cost { peak: vals_held(v) + d.peak, ..d })
         },
     }
@@ -404,16 +344,9 @@ pub proof fn lemma_cost_insert(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr
 
 pub proof fn lemma_cost_select(q: SSelect, args: SArgs, db: SDb)
     ensures
-        cost_one(SStmt::Select(q), args, db) == after(
-            from_len(q),
-            match bind_select(q, args, db) {
-                Ok(b) => query_cost(b, db),
-                Err(_) => free_of_charge(),
-            },
-        ),
+        cost_one(SStmt::Select(q), args, db) == select_cost(q, None, args, db),
 {
-    hide(bind_select);
-    hide(query_cost);
+    hide(select_cost);
     reveal(cost_one);
 }
 
@@ -441,7 +374,7 @@ pub proof fn lemma_cost_delete(table: Name, wher: Option<SExpr>, args: SArgs, db
         cost_one(SStmt::Delete { table, wher }, args, db) == after(
             1,
             if db.dom().contains(table) {
-                match bind_cond(wher, Cx { scope: scope_of(table, db[table].schema.cols), args, group: None }, Seq::empty()) {
+                match bind_cond(wher, Cx { scope: scope_of(table, db[table].schema.cols), args, group: None, cols: Seq::empty() }, Seq::empty()) {
                     Ok(w) => delete_cost(db[table], w.e),
                     Err(_) => free_of_charge(),
                 }

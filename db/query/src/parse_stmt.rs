@@ -2824,9 +2824,35 @@ pub open spec fn is_text(s: Seq<u8>, q: SStmt) -> bool {
     }
 }
 
-pub open spec fn say_subs(bodies: Seq<(Use, Seq<STok>)>, subs: Seq<SSubQ>) -> bool {
-    subs.len() == bodies.len() && forall|i: int|
-        0 <= i < subs.len() ==> (#[trigger] subs[i]).of == bodies[i].0 && says(bodies[i].1, SStmt::Select(subs[i].q))
+pub open spec fn say_subs(bodies: Seq<SBody>, subs: Seq<SSubQ>) -> bool {
+    subs.len() == bodies.len() && forall|i: int| 0 <= i < bodies.len() ==> says_sub(#[trigger] bodies[i], subs[i])
+}
+
+pub open spec fn says_sub(b: SBody, s: SSubQ) -> bool
+    decreases b,
+{
+    &&& s.of == b.of
+    &&& says(b.toks, SStmt::Select(s.q))
+    &&& s.subs.len() == b.subs.len()
+    &&& forall|i: int| 0 <= i < b.subs.len() ==> says_sub(#[trigger] b.subs[i], s.subs[i])
+}
+
+proof fn lemma_one_sub(b: SBody, p: SSubQ, q: SSubQ)
+    requires
+        says_sub(b, p),
+        says_sub(b, q),
+    ensures
+        p == q,
+    decreases b,
+{
+    hide(says);
+    lemma_unambiguous(b.toks, SStmt::Select(p.q), SStmt::Select(q.q));
+    assert forall|i: int| 0 <= i < b.subs.len() implies p.subs[i] == q.subs[i] by {
+        assert(says_sub(b.subs[i], p.subs[i]));
+        assert(says_sub(b.subs[i], q.subs[i]));
+        lemma_one_sub(b.subs[i], p.subs[i], q.subs[i]);
+    }
+    assert(p.subs =~= q.subs);
 }
 
 /// A text is that of at most one statement.
@@ -2845,21 +2871,69 @@ pub proof fn lemma_one_text(s: Seq<u8>, p: SStmt, q: SStmt)
         lemma_unambiguous(flat, *(p->main), *(q->main));
         let (a, b) = (p->subs, q->subs);
         assert forall|i: int| 0 <= i < a.len() implies a[i] == b[i] by {
-            lemma_unambiguous(bodies[i].1, SStmt::Select(a[i].q), SStmt::Select(b[i].q));
+            assert(says_sub(bodies[i], a[i]));
+            assert(says_sub(bodies[i], b[i]));
+            lemma_one_sub(bodies[i], a[i], b[i]);
         }
         assert(a =~= b);
     }
 }
 
-/// Parses the subqueries.
+/// Parses a subquery, with those in it.
+fn parse_sub(b: &Body) -> (r: Option<SubQ>)
+    ensures
+        match r {
+            Some(s) => says_sub(bodyv(*b), s@),
+            None => forall|s: SSubQ| !says_sub(bodyv(*b), s),
+        },
+    decreases b,
+{
+    hide(says);
+    proof {
+        lemma_body(*b);
+    }
+    match parse_tokens(&b.toks) {
+        Some(Stmt::Select(q)) => match parse_subs(&b.subs) {
+            Some(subs) => {
+                let s = SubQ { of: b.of, q, subs };
+                proof {
+                    lemma_subq(s);
+                    assert(say_subs(bodiesv(b.subs@), subqs(subs@)));
+                }
+                Some(s)
+            },
+            None => {
+                proof {
+                    assert forall|s: SSubQ| !says_sub(bodyv(*b), s) by {
+                        assert(!say_subs(bodiesv(b.subs@), s.subs));
+                    }
+                }
+                None
+            },
+        },
+        _r => {
+            proof {
+                assert forall|s: SSubQ| !says_sub(bodyv(*b), s) by {
+                    if says_sub(bodyv(*b), s) {
+                        if let Some(q) = _r {
+                            lemma_unambiguous(toks(b.toks@), q@, SStmt::Select(s.q));
+                        }
+                    }
+                }
+            }
+            None
+        },
+    }
+}
+
 fn parse_subs(bodies: &Vec<Body>) -> (r: Option<Vec<SubQ>>)
     ensures
         match r {
             Some(v) => say_subs(bodiesv(bodies@), subqs(v@)),
             None => forall|v: Seq<SSubQ>| !say_subs(bodiesv(bodies@), v),
         },
+    decreases bodies,
 {
-    hide(says);
     let ghost w = bodiesv(bodies@);
     let mut out: Vec<SubQ> = Vec::new();
     let mut i = 0;
@@ -2868,22 +2942,17 @@ fn parse_subs(bodies: &Vec<Body>) -> (r: Option<Vec<SubQ>>)
             i <= bodies@.len(),
             w == bodiesv(bodies@),
             out@.len() == i,
-            forall|j: int| 0 <= j < i ==> (#[trigger] out@[j]).of == w[j].0 && says(w[j].1, SStmt::Select(out@[j].q@)),
+            forall|j: int| 0 <= j < i ==> says_sub(w[j], (#[trigger] out@[j])@),
         decreases bodies@.len() - i,
     {
-        assert(w[i as int] == (bodies@[i as int].0, toks(bodies@[i as int].1@)));
-        match parse_tokens(&bodies[i].1) {
-            Some(Stmt::Select(q)) => {
-                out.push(SubQ { of: bodies[i].0, q });
-            },
-            _r => {
+        assert(w[i as int] == bodyv(bodies@[i as int]));
+        match parse_sub(&bodies[i]) {
+            Some(s) => out.push(s),
+            None => {
                 proof {
                     assert forall|v: Seq<SSubQ>| !say_subs(w, v) by {
                         if say_subs(w, v) {
-                            assert(v[i as int].of == w[i as int].0);
-                            if let Some(q) = _r {
-                                lemma_unambiguous(w[i as int].1, q@, SStmt::Select(v[i as int].q));
-                            }
+                            assert(says_sub(w[i as int], v[i as int]));
                         }
                     }
                 }

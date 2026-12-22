@@ -38,6 +38,38 @@ def one_value(depth):
     return f"(SELECT {num(ints, 1)} {f} ORDER BY a LIMIT 1)"
 
 
+def linked(cols, depth):
+    """FROM and WHERE of a subquery that uses the columns `cols` around it, all with their table's name."""
+    t = rnd.choice("tuv")
+    inner = [f"i{depth}.{c}" for c in COLS[t] if c != "c"]
+    more = f" AND {cond(inner + cols, [f'i{depth}.c'] if 'c' in COLS[t] else [], max(depth, 0))}" if rnd.random() < 0.4 else ""
+    return f"FROM {t} i{depth} WHERE {rnd.choice(inner)} {rnd.choice(['=', '=', '=', '<'])} {rnd.choice(cols)}{more}", inner
+
+
+def one_linked(cols, depth):
+    f, inner = linked(cols, depth)
+    if rnd.random() < 0.6:
+        return f"(SELECT {rnd.choice(['MAX', 'MIN', 'SUM', 'COUNT'])}({rnd.choice(inner)}{rnd.choice(['', ' + ' + rnd.choice(cols)])}) {f})" if rnd.random() < 0.9 else f"(SELECT COUNT(*) {f})"
+    return f"(SELECT {num(inner + cols, 1)} {f} ORDER BY i{depth}.a LIMIT 1)"
+
+
+def per_row():
+    """A SELECT with subqueries that are run for each row."""
+    k = rnd.randrange(4)
+    if k == 3:
+        cols, src = ["x.a", "x.b", "y.d"], f"t x {rnd.choice(['JOIN', 'LEFT JOIN'])} u y ON y.a = x.b"
+    else:
+        n = rnd.choice("tuv")
+        cols, src = [f"x.{c}" for c in COLS[n] if c != "c"], f"{n} x"
+    no = rnd.choice(["", "NOT "])
+    test = f"{no}EXISTS (SELECT * {linked(cols, 1)[0]})" if rnd.random() < 0.5 else f"{one_linked(cols, 1)} {rnd.choice(['=', '<', '>='])} {num(cols, 1)}"
+    also = f"{cond(cols, [], 1)} {rnd.choice(['AND', 'AND', 'OR'])} " if rnd.random() < 0.6 else ""
+    if k == 0:
+        return f"SELECT COUNT(*), SUM({one_linked(cols, 1)}) FROM {src} WHERE {also}{test}", True
+    w = f" WHERE {also}{test}" if rnd.random() < 0.7 else ""
+    return f"SELECT {cols[0]}, {one_linked(cols, 1)} FROM {src}{w} ORDER BY 1, 2", True
+
+
 def many(depth, text=False):
     f, ints, texts = source(depth)
     while text and not texts:
@@ -124,6 +156,8 @@ def value():
 
 
 def select():
+    if rnd.random() < 0.12:
+        return per_row()
     k = rnd.randrange(8)
     lim = f" LIMIT {rnd.randrange(5)}" + (f" OFFSET {rnd.randrange(4)}" if rnd.random() < 0.5 else "")
     if k == 0:  # ordered by the whole key, so that the order is fixed

@@ -1,5 +1,5 @@
 //! Subqueries. Before parsing, each `( SELECT .. )` is taken out of the statement and one token put in its place, `Tok::Sub(use, k)`
-//! for the `k`-th that ends: so the innermost come first, and what is left is a statement without subqueries. The use is what the
+//! for the `k`-th of the query it is in: so they make a tree, and what is left of each query has no subquery. The use is what the
 //! token before the parenthesis says: `EXISTS`, which goes away, or `IN`, which keeps its parentheses, or else a value.
 use crate::ast::*;
 use crate::val::copy_bytes;
@@ -10,14 +10,23 @@ verus! {
 /// The most subqueries in a statement.
 pub const MAX_SUBS: usize = 64;
 
-/// A subquery that has not ended, or the statement: its tokens so far, and the parentheses open in it.
+/// A subquery: its tokens, and those in it.
+pub ghost struct SBody {
+    pub of: Use,
+    pub toks: Seq<STok>,
+    pub subs: Seq<SBody>,
+}
+
+/// A subquery that has not ended, or the statement: its tokens so far, those that ended in it, and the parentheses open.
 pub ghost struct SFrame {
     pub toks: Seq<STok>,
+    pub subs: Seq<SBody>,
     pub open: nat,
 }
 
 pub ghost struct SFold {
-    pub subs: Seq<(Use, Seq<STok>)>,
+    /// How many have ended.
+    pub n: nat,
     /// Never empty; the last is the innermost.
     pub stack: Seq<SFrame>,
 }
@@ -44,7 +53,7 @@ pub open spec fn fold_step(st: SFold, t: Seq<STok>) -> Option<SFold> {
     let more = SFrame { toks: top.toks.push(t[0]), ..top };
     match t[0] {
         Tok::K(K::LParen) => if t.len() > 1 && t[1] == Tok::<Name>::K(K::Select) {
-            Some(SFold { stack: st.stack.push(SFrame { toks: Seq::empty(), open: 0 }), ..st })
+            Some(SFold { stack: st.stack.push(SFrame { toks: Seq::empty(), subs: Seq::empty(), open: 0 }), ..st })
         } else {
             Some(SFold { stack: below.push(SFrame { open: top.open + 1, ..more }), ..st })
         },
@@ -53,11 +62,13 @@ pub open spec fn fold_step(st: SFold, t: Seq<STok>) -> Option<SFold> {
         } else if below.len() == 0 {
             // the parser will refuse it
             Some(SFold { stack: below.push(more), ..st })
-        } else if st.subs.len() >= MAX_SUBS {
+        } else if st.n >= MAX_SUBS {
             None
         } else {
-            let (u, s) = with_sub(below.last().toks, st.subs.len() as u64);
-            Some(SFold { subs: st.subs.push((u, top.toks)), stack: below.drop_last().push(SFrame { toks: s, ..below.last() }) })
+            let up = below.last();
+            let (of, s) = with_sub(up.toks, up.subs.len() as u64);
+            let b = SBody { of, toks: top.toks, subs: top.subs };
+            Some(SFold { n: st.n + 1, stack: below.drop_last().push(SFrame { toks: s, subs: up.subs.push(b), ..up }) })
         },
         Tok::K(K::Semi) => if below.len() > 0 {
             None
@@ -82,14 +93,14 @@ pub open spec fn fold_from(st: SFold, t: Seq<STok>) -> Option<SFold>
 }
 
 pub open spec fn fold0() -> SFold {
-    SFold { subs: Seq::empty(), stack: seq![SFrame { toks: Seq::empty(), open: 0 }] }
+    SFold { n: 0, stack: seq![SFrame { toks: Seq::empty(), subs: Seq::empty(), open: 0 }] }
 }
 
 /// The subqueries of a text, and what is left. `None`: one does not end, or there are too many.
-pub open spec fn fold(t: Seq<STok>) -> Option<(Seq<(Use, Seq<STok>)>, Seq<STok>)> {
+pub open spec fn fold(t: Seq<STok>) -> Option<(Seq<SBody>, Seq<STok>)> {
     match fold_from(fold0(), t) {
         Some(st) => if st.stack.len() == 1 {
-            Some((st.subs, st.stack[0].toks))
+            Some((st.stack[0].subs, st.stack[0].toks))
         } else {
             None
         },
@@ -107,7 +118,7 @@ pub proof fn lemma_fold_plain(t: Seq<STok>)
     requires
         no_sub(t),
     ensures
-        fold(t) == Some((Seq::<(Use, Seq<STok>)>::empty(), t)),
+        fold(t) == Some((Seq::<SBody>::empty(), t)),
 {
     lemma_plain_from(fold0(), t);
     assert(Seq::<STok>::empty() + t =~= t);
@@ -118,7 +129,7 @@ proof fn lemma_plain_from(st: SFold, t: Seq<STok>)
         no_sub(t),
         st.stack.len() == 1,
     ensures
-        fold_from(st, t) matches Some(n) && n.subs == st.subs && n.stack.len() == 1 && n.stack[0].toks == st.stack[0].toks + t,
+        fold_from(st, t) matches Some(n) && n.stack.len() == 1 && n.stack[0].subs == st.stack[0].subs && n.stack[0].toks == st.stack[0].toks + t,
     decreases t.len(),
 {
     if t.len() == 0 {
@@ -139,28 +150,61 @@ proof fn lemma_plain_from(st: SFold, t: Seq<STok>)
 
 // ---- in code ----
 
+pub struct Body {
+    pub of: Use,
+    pub toks: Vec<Token>,
+    pub subs: Vec<Body>,
+}
+
+pub open spec fn bodyv(b: Body) -> SBody
+    decreases b,
+{
+    SBody {
+        of: b.of,
+        toks: toks(b.toks@),
+        subs: Seq::new(b.subs@.len(), |i: int| if 0 <= i < b.subs@.len() { bodyv(b.subs[i]) } else { arbitrary() }),
+    }
+}
+
+pub open spec fn bodiesv(s: Seq<Body>) -> Seq<SBody> {
+    s.map_values(|b: Body| bodyv(b))
+}
+
+pub proof fn lemma_body(b: Body)
+    ensures
+        bodyv(b) == (SBody { of: b.of, toks: toks(b.toks@), subs: bodiesv(b.subs@) }),
+{
+    assert(bodyv(b).subs =~= bodiesv(b.subs@));
+}
+
 pub struct Frame {
     pub toks: Vec<Token>,
+    pub subs: Vec<Body>,
     pub open: u64,
+}
+
+impl Frame {
+    fn new() -> (r: Frame)
+        ensures
+            r@ == fold0().stack[0],
+    {
+        let r = Frame { toks: Vec::new(), subs: Vec::new(), open: 0 };
+        assert(toks(r.toks@) =~= Seq::empty());
+        assert(bodiesv(r.subs@) =~= Seq::empty());
+        r
+    }
 }
 
 impl View for Frame {
     type V = SFrame;
 
     open spec fn view(&self) -> SFrame {
-        SFrame { toks: toks(self.toks@), open: self.open as nat }
+        SFrame { toks: toks(self.toks@), subs: bodiesv(self.subs@), open: self.open as nat }
     }
 }
 
 pub open spec fn framesv(s: Seq<Frame>) -> Seq<SFrame> {
     s.map_values(|f: Frame| f@)
-}
-
-/// The tokens of a subquery, and its use.
-pub type Body = (Use, Vec<Token>);
-
-pub open spec fn bodiesv(s: Seq<Body>) -> Seq<(Use, Seq<STok>)> {
-    s.map_values(|b: Body| (b.0, toks(b.1@)))
 }
 
 fn put(f: &mut Frame, t: Token)
@@ -259,14 +303,12 @@ pub fn fold_exec(t: &Vec<Token>) -> (r: Option<(Vec<Body>, Vec<Token>)>)
 {
     let ghost w = toks(t@);
     let ghost want = fold_from(fold0(), w);
-    let mut subs: Vec<Body> = Vec::new();
+    let mut n: usize = 0;
     let mut below: Vec<Frame> = Vec::new();
-    let mut top = Frame { toks: Vec::new(), open: 0 };
+    let mut top = Frame::new();
     let mut i = 0;
     proof {
-        assert(toks(top.toks@) =~= Seq::empty());
         assert(framesv(below@).push(top@) =~= fold0().stack);
-        assert(bodiesv(subs@) =~= Seq::empty());
         assert(w.skip(0) =~= w);
     }
     while i < t.len()
@@ -276,12 +318,12 @@ pub fn fold_exec(t: &Vec<Token>) -> (r: Option<(Vec<Body>, Vec<Token>)>)
             top.open <= i,
             forall|j: int| 0 <= j < below@.len() ==> (#[trigger] below@[j]).open <= i,
             want == fold_from(fold0(), w),
-            want == fold_from(SFold { subs: bodiesv(subs@), stack: framesv(below@).push(top@) }, w.skip(i as int)),
+            want == fold_from(SFold { n: n as nat, stack: framesv(below@).push(top@) }, w.skip(i as int)),
         decreases t@.len() - i,
     {
-        let ghost st = SFold { subs: bodiesv(subs@), stack: framesv(below@).push(top@) };
+        let ghost st = SFold { n: n as nat, stack: framesv(below@).push(top@) };
         let ghost u = w.skip(i as int);
-        let ghost n = fold_step(st, u);
+        let ghost next = fold_step(st, u);
         proof {
             assert(u[0] == t@[i as int]@);
             assert(u.skip(1) =~= w.skip(i + 1));
@@ -295,11 +337,10 @@ pub fn fold_exec(t: &Vec<Token>) -> (r: Option<(Vec<Body>, Vec<Token>)>)
                 let sub = i + 1 < t.len() && matches!(&t[i + 1], Tok::K(K::Select));
                 if sub {
                     let ghost b0 = below@;
-                    let mut f = Frame { toks: Vec::new(), open: 0 };
+                    let mut f = Frame::new();
                     core::mem::swap(&mut top, &mut f);
                     below.push(f);
                     proof {
-                        assert(toks(top.toks@) =~= Seq::empty());
                         assert(framesv(below@) =~= framesv(b0).push(f@));
                     }
                 } else {
@@ -313,19 +354,26 @@ pub fn fold_exec(t: &Vec<Token>) -> (r: Option<(Vec<Body>, Vec<Token>)>)
                     top.open = top.open - 1;
                 } else if below.len() == 0 {
                     put(&mut top, x);
-                } else if subs.len() >= MAX_SUBS {
+                } else if n >= MAX_SUBS {
                     return None;
                 } else {
-                    let ghost (b0, s0) = (below@, subs@);
+                    let ghost b0 = below@;
                     let mut f = below.pop().unwrap();
-                    let u = put_sub(&mut f, subs.len() as u64);
+                    let ghost up = f@;
+                    let k = f.subs.len() as u64;
+                    let of = put_sub(&mut f, k);
                     core::mem::swap(&mut top, &mut f);
-                    let g = f;
-                    subs.push((u, g.toks));
+                    let b = Body { of, toks: f.toks, subs: f.subs };
+                    n += 1;
+                    proof {
+                        lemma_body(b);
+                    }
+                    let ghost s0 = top.subs@;
+                    top.subs.push(b);
                     proof {
                         assert(framesv(b0).last() == b0.last()@);
                         assert(framesv(below@) =~= framesv(b0).drop_last());
-                        assert(bodiesv(subs@) =~= bodiesv(s0).push((u, toks(g.toks@))));
+                        assert(bodiesv(top.subs@) =~= bodiesv(s0).push(bodyv(b)));
                     }
                 }
             },
@@ -339,7 +387,7 @@ pub fn fold_exec(t: &Vec<Token>) -> (r: Option<(Vec<Body>, Vec<Token>)>)
                 put(&mut top, x);
             },
         }
-        assert(n == Some(SFold { subs: bodiesv(subs@), stack: framesv(below@).push(top@) }));
+        assert(next == Some(SFold { n: n as nat, stack: framesv(below@).push(top@) }));
         i += 1;
     }
     assert(w.skip(i as int).len() == 0);
@@ -347,7 +395,7 @@ pub fn fold_exec(t: &Vec<Token>) -> (r: Option<(Vec<Body>, Vec<Token>)>)
         None
     } else {
         assert(framesv(below@).push(top@)[0] == top@);
-        Some((subs, top.toks))
+        Some((top.subs, top.toks))
     }
 }
 

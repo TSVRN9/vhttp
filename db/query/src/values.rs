@@ -3,7 +3,10 @@ use crate::ast::*;
 use crate::bind::Window;
 use crate::meter::*;
 use crate::pile::*;
+use crate::schema::*;
 use crate::sem::*;
+#[cfg(verus_only)]
+use crate::sub::*;
 use crate::sort::*;
 use crate::val::*;
 use core::cmp::Ordering;
@@ -150,18 +153,59 @@ impl Values {
     }
 }
 
-/// `sem::SSub`: what a subquery gave.
-pub struct Sub {
-    pub width: usize,
-    pub ty: Option<Ty>,
-    pub vals: Values,
+/// `sem::SSub`
+pub enum Sub<'a> {
+    Known { width: usize, ty: Option<Ty>, vals: Values },
+    Each { of: Use, q: &'a Select, subs: Vec<Sub<'a>> },
 }
 
-impl View for Sub {
+pub open spec fn subv(s: Sub) -> SSub
+    decreases s,
+{
+    match s {
+        Sub::Known { width, ty, vals } => SSub::Known { width: width as nat, ty, vals: vals@ },
+        Sub::Each { of, q, subs } => SSub::Each {
+            of,
+            q: q@,
+            subs: Seq::new(subs@.len(), |i: int| if 0 <= i < subs@.len() { subv(subs[i]) } else { arbitrary() }),
+        },
+    }
+}
+
+impl<'a> View for Sub<'a> {
     type V = SSub;
 
     open spec fn view(&self) -> SSub {
-        SSub { width: self.width as nat, ty: self.ty, vals: self.vals@ }
+        subv(*self)
+    }
+}
+
+pub open spec fn subsv(s: Seq<Sub>) -> Seq<SSub> {
+    s.map_values(|x: Sub| x@)
+}
+
+pub proof fn lemma_each(s: Sub)
+    ensures
+        s matches Sub::Each { of, q, subs } ==> s@ == (SSub::Each { of, q: q@, subs: subsv(subs@) }),
+{
+    if let Sub::Each { of, q, subs } = s {
+        assert(s@->subs =~= subsv(subs@));
+    }
+}
+
+/// `sem::SLevel`, and those around it.
+pub struct Outer<'a> {
+    pub up: Option<&'a Outer<'a>>,
+    pub scope: &'a Vec<ScopeCol>,
+    pub row: &'a Vec<Value>,
+}
+
+pub open spec fn outerv(o: Option<&Outer>) -> Seq<SLevel>
+    decreases o,
+{
+    match o {
+        None => Seq::empty(),
+        Some(o) => outerv(o.up).push(SLevel { scope: scopev(o.scope@), row: vals(o.row@) }),
     }
 }
 
@@ -169,19 +213,16 @@ impl View for Sub {
 #[derive(Clone, Copy)]
 pub struct Args<'a> {
     pub params: &'a Vec<Value>,
-    pub subs: &'a Vec<Sub>,
+    pub subs: &'a Vec<Sub<'a>>,
+    pub outer: Option<&'a Outer<'a>>,
 }
 
 impl<'a> View for Args<'a> {
     type V = SArgs;
 
     open spec fn view(&self) -> SArgs {
-        SArgs { params: vals(self.params@), subs: subsv(self.subs@) }
+        SArgs { params: vals(self.params@), subs: subsv(self.subs@), outer: outerv(self.outer) }
     }
-}
-
-pub open spec fn subsv(s: Seq<Sub>) -> Seq<SSub> {
-    s.map_values(|x: Sub| x@)
 }
 
 /// `sem::limited`

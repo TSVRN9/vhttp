@@ -328,11 +328,14 @@ pub struct SSelect {
 pub struct SubQ {
     pub of: Use,
     pub q: Select,
+    /// Those in it.
+    pub subs: Vec<SubQ>,
 }
 
-pub struct SSubQ {
+pub ghost struct SSubQ {
     pub of: Use,
     pub q: SSelect,
+    pub subs: Seq<SSubQ>,
 }
 
 #[allow(inconsistent_fields)]
@@ -508,16 +511,29 @@ impl View for Select {
     }
 }
 
+pub open spec fn subqv(s: SubQ) -> SSubQ
+    decreases s,
+{
+    SSubQ { of: s.of, q: s.q@, subs: Seq::new(s.subs@.len(), |i: int| if 0 <= i < s.subs@.len() { subqv(s.subs[i]) } else { arbitrary() }) }
+}
+
 impl View for SubQ {
     type V = SSubQ;
 
     open spec fn view(&self) -> SSubQ {
-        SSubQ { of: self.of, q: self.q@ }
+        subqv(*self)
     }
 }
 
 pub open spec fn subqs(s: Seq<SubQ>) -> Seq<SSubQ> {
     s.map_values(|x: SubQ| x@)
+}
+
+pub proof fn lemma_subq(s: SubQ)
+    ensures
+        s@ == (SSubQ { of: s.of, q: s.q@, subs: subqs(s.subs@) }),
+{
+    assert(s@.subs =~= subqs(s.subs@));
 }
 
 impl View for Stmt {

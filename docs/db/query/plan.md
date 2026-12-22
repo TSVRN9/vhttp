@@ -6,7 +6,7 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | # | piece | state |
 |---|---|---|
 | 1 | subqueries as values, in IN and in EXISTS | done |
-| 2 | correlated subqueries: a subquery that does not bind alone waits, and the query around it runs it once per row, into a hidden column | next |
+| 2 | correlated subqueries: a subquery that does not bind alone waits, and the query around it runs it once per row, into a hidden column | done but for IN, ON, GROUP BY rows, UPDATE, DELETE |
 | 3 | `INSERT .. SELECT`; `ON CONFLICT DO NOTHING` and `DO UPDATE` | |
 | 4 | `UNION`, `UNION ALL` | |
 | 5 | `SUM(DISTINCT)`, exact `AVG` | |

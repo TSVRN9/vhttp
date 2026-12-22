@@ -448,9 +448,52 @@ fn subqueries_that_are_refused() {
     assert_eq!(db.err("SELECT id FROM t WHERE EXISTS (SELECT id FROM t;)"), "syntax");
     assert_eq!(db.err("SELECT id FROM t WHERE id IN (SELECT id FROM t"), "syntax");
     assert_eq!(db.err("SELECT EXISTS (1)"), "syntax");
-    // a column of the statement around it
-    assert_eq!(db.err("SELECT id FROM t x WHERE EXISTS (SELECT * FROM t y WHERE y.n = x.n)"), "column");
+    // a column of the query around it: not in IN, ON, nor over groups, nor outside a SELECT
+    assert_eq!(db.err("SELECT id FROM t x WHERE id IN (SELECT id FROM t y WHERE y.n = x.n)"), "column");
+    assert_eq!(db.err("SELECT x.id FROM t x JOIN t z ON EXISTS (SELECT * FROM t y WHERE y.n = x.n)"), "column");
+    assert_eq!(db.err("SELECT n, (SELECT 1 FROM t y WHERE y.n = x.n) FROM t x GROUP BY n"), "not grouped");
+    assert_eq!(db.err("DELETE FROM t WHERE EXISTS (SELECT * FROM t y WHERE y.id = t.n)"), "column");
+    assert_eq!(db.err("SELECT id FROM t WHERE EXISTS (SELECT nope FROM t)"), "column");
+    // an aggregate of the query around it
+    assert_eq!(db.err("SELECT (SELECT MAX(x.n) FROM t y) FROM t x"), "not grouped");
+    // refused though no row is there to run it for
+    assert_eq!(db.err("SELECT id FROM t x WHERE id > 99 AND (SELECT id, n FROM t y WHERE y.n = x.n) = 1"), "count");
     let many = |n: usize| format!("SELECT 0{}", " + (SELECT 1)".repeat(n));
     assert_eq!(db.rows(&many(64)), "64");
     assert_eq!(db.err(&many(65)), "syntax");
+}
+
+#[test]
+fn correlated_subqueries() {
+    let mut db = Db::new(T);
+    for s in ["CREATE TABLE u (id INT PRIMARY KEY, t INT, s TEXT)", "INSERT INTO u VALUES (1, 2, 'a'), (2, 2, 'b'), (3, 1, 'c')"] {
+        db.rows(s);
+    }
+    assert_eq!(db.rows("SELECT id FROM t WHERE EXISTS (SELECT * FROM u WHERE u.t = t.id)"), "1;2");
+    assert_eq!(db.rows("SELECT id FROM t WHERE NOT EXISTS (SELECT * FROM u WHERE t = t.id)"), "3");
+    assert_eq!(db.rows("SELECT id, (SELECT COUNT(*) FROM u WHERE u.t = t.id) AS n FROM t ORDER BY 2 DESC, id"), "2,2;1,1;3,0");
+    assert_eq!(db.rows("SELECT SUM((SELECT COUNT(*) FROM u WHERE u.t = t.id)) FROM t"), "3");
+    // the greatest of each
+    assert_eq!(db.rows("SELECT id FROM u x WHERE id = (SELECT MAX(id) FROM u y WHERE y.t = x.t)"), "2;3");
+    // a name means the nearest
+    assert_eq!(db.rows("SELECT id FROM t WHERE EXISTS (SELECT * FROM u WHERE id = 3 AND s = 'c')"), "1;2;3");
+    // two deep, over the one between
+    assert_eq!(
+        db.rows("SELECT id FROM t x WHERE EXISTS (SELECT * FROM u WHERE u.t = x.id AND EXISTS (SELECT * FROM u z WHERE z.t = x.id AND z.id > u.id))"),
+        "2"
+    );
+    assert_eq!(db.rows("SELECT x.id, y.id FROM t x LEFT JOIN u y ON y.t = x.id WHERE (SELECT n FROM t z WHERE z.id = y.t) = 20"), "2,1;2,2");
+    // two rows where a value should be, for one of the rows; another conjunct leaves that out
+    assert_eq!(db.err("SELECT (SELECT id FROM u WHERE u.t = t.id) FROM t"), "count");
+    assert_eq!(db.rows("SELECT (SELECT id FROM u WHERE u.t = t.id) FROM t WHERE id <> 2"), "3;null");
+}
+
+#[test]
+fn order_by_the_number_of_a_column() {
+    let mut db = Db::new(T);
+    assert_eq!(db.rows("SELECT n, id FROM t ORDER BY 2 DESC"), "null,3;20,2;10,1");
+    assert_eq!(db.rows("SELECT * FROM t ORDER BY 2 DESC"), "2,20;1,10;3,null");
+    assert_eq!(db.rows("SELECT n % 20, COUNT(*) FROM t GROUP BY n ORDER BY 1"), "null,1;0,1;10,1");
+    assert_eq!(db.err("SELECT n, id FROM t ORDER BY 3"), "column");
+    assert_eq!(db.err("SELECT * FROM t ORDER BY 0"), "column");
 }

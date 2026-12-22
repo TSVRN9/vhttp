@@ -3,6 +3,8 @@
 use crate::ast::*;
 use crate::cases::*;
 use crate::sem::*;
+#[cfg(verus_only)]
+use crate::sub::*;
 use crate::val::*;
 use vstd::prelude::*;
 
@@ -144,12 +146,12 @@ proof fn lemma_blind_from(q: SSelect, args: SArgs, a: SDb, b: SDb)
     }
 }
 
-proof fn lemma_blind_bind(q: SSelect, args: SArgs, a: SDb, b: SDb)
+proof fn lemma_blind_bind(q: SSelect, args: SArgs, cols: Seq<Hidden>, a: SDb, b: SDb)
     requires
         alike(a, b),
     ensures
-        bind_select(q, args, a) == bind_select(q, args, b),
-        bind_select(q, args, a) matches Ok(g) ==> all_known(g.tables, g.steps, a),
+        bind_select(q, args, cols, a) == bind_select(q, args, cols, b),
+        bind_select(q, args, cols, a) matches Ok(g) ==> all_known(g.tables, g.steps, a),
 {
     hide(bind_from);
     hide(bind_cond);
@@ -203,6 +205,7 @@ proof fn lemma_blind_run(q: SQuery, a: SDb, b: SDb)
         all_known(q.tables, q.steps, a),
     ensures
         run_query(q, a) == run_query(q, b),
+        first_rows(q, a) == first_rows(q, b),
 {
     hide(cross);
     hide(collect);
@@ -216,29 +219,156 @@ proof fn lemma_blind_run(q: SQuery, a: SDb, b: SDb)
     assert(q.tables.map_values(|n: Name| a[n].rows) =~= q.tables.map_values(|n: Name| b[n].rows));
 }
 
+proof fn lemma_blind_sel(q: SSelect, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        bind_sel(q, args, a) == bind_sel(q, args, b),
+        bind_sel(q, args, a) matches Ok((_, g)) ==> all_known(g.tables, g.steps, a),
+    decreases args.subs, 1nat,
+{
+    hide(bind_from);
+    hide(bind_select);
+    lemma_blind_from(q, args, a, b);
+    if let Ok(f) = bind_from(q, args, a) {
+        let outer = args.outer.push(level(f.scope, nulls(f.scope.len())));
+        lemma_blind_hidden(args.subs, args.params, outer, f.scope.len(), a, b);
+        if let Ok(cols) = hidden_cols(args.subs, args.params, outer, f.scope.len(), a) {
+            lemma_blind_bind(q, args, cols, a, b);
+        }
+    }
+}
+
+proof fn lemma_blind_hidden(subs: Seq<SSub>, params: Seq<SVal>, outer: Seq<SLevel>, n: nat, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        hidden_cols(subs, params, outer, n, a) == hidden_cols(subs, params, outer, n, b),
+    decreases subs, 0nat,
+{
+    hide(hidden_cols);
+    hide(hidden_col);
+    hide(bind_sel);
+    if subs.len() > 0 {
+        lemma_hidden_last(subs, params, outer, n, a);
+        lemma_hidden_last(subs, params, outer, n, b);
+        if let Ok(v) = hidden_cols(subs.drop_last(), params, outer, n, a) {
+            lemma_hidden_col(subs.last(), params, outer, (n + v.len()) as usize, a);
+            lemma_hidden_col(subs.last(), params, outer, (n + v.len()) as usize, b);
+        }
+        lemma_blind_hidden(subs.drop_last(), params, outer, n, a, b);
+        if let SSub::Each { of, q, subs: own } = subs.last() {
+            lemma_blind_sel(q, SArgs { params, subs: own, outer }, a, b);
+        }
+    } else {
+        reveal(hidden_cols);
+    }
+}
+
+proof fn lemma_blind_select(q: SSelect, u: Option<Use>, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        select_rows(q, u, args, a) == select_rows(q, u, args, b),
+    decreases args.subs, 3nat, 0nat,
+{
+    hide(select_rows);
+    hide(each_rows);
+    hide(widen);
+    hide(bind_sel);
+    hide(used_as);
+    hide(run_query);
+    hide(first_rows);
+    hide(after_widen);
+    lemma_blind_sel(q, args, a, b);
+    lemma_select_rows(q, u, args, a);
+    lemma_select_rows(q, u, args, b);
+    if let Ok((sc, g)) = bind_sel(q, args, a) {
+        assert(used_as(g, u).tables == g.tables && used_as(g, u).steps == g.steps) by {
+            reveal(used_as);
+        }
+        let g = used_as(g, u);
+        lemma_each_rows(g, sc, args, a);
+        lemma_each_rows(g, sc, args, b);
+        lemma_blind_run(g, a, b);
+        lemma_blind_run(before(g, sc.len()), a, b);
+        if any_waits(args.subs) {
+            if let Ok(ws) = first_rows(before(g, sc.len()), a) {
+                lemma_blind_widen(ws, args, sc, a, b);
+            }
+            assert(each_rows(g, sc, args, a) == each_rows(g, sc, args, b));
+        }
+    }
+}
+
+proof fn lemma_blind_widen(ws: Seq<SRow>, args: SArgs, sc: Scope, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        widen(ws, args, sc, a) == widen(ws, args, sc, b),
+    decreases args.subs, 1nat, ws.len(),
+{
+    if ws.len() > 0 {
+        lemma_blind_widen(ws.drop_last(), args, sc, a, b);
+        lemma_blind_vals(args.subs, args.params, args.outer.push(level(sc, ws.last())), a, b);
+    }
+}
+
+proof fn lemma_blind_vals(subs: Seq<SSub>, params: Seq<SVal>, outer: Seq<SLevel>, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        sub_vals(subs, params, outer, a) == sub_vals(subs, params, outer, b),
+    decreases subs, 0nat, 0nat,
+{
+    hide(sub_vals);
+    hide(one_val);
+    hide(select_cost);
+    hide(val_cost);
+    hide(vals_cost);
+    hide(sub_val);
+    hide(select_rows);
+    if subs.len() > 0 {
+        lemma_vals_last(subs, params, outer, a);
+        lemma_vals_last(subs, params, outer, b);
+        lemma_sub_val(subs.last(), params, outer, a);
+        lemma_sub_val(subs.last(), params, outer, b);
+        lemma_blind_vals(subs.drop_last(), params, outer, a, b);
+        if let SSub::Each { of, q, subs: own } = subs.last() {
+            lemma_blind_select(q, Some(of), SArgs { params, subs: own, outer }, a, b);
+        }
+    } else {
+        reveal(sub_vals);
+    }
+}
+
+proof fn lemma_blind_sub(s: SSubQ, params: Seq<SVal>, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        known_sub(s, params, a) == known_sub(s, params, b),
+    decreases s,
+{
+    hide(bind_sel);
+    hide(select_rows);
+    hide(first_vals);
+    lemma_blind_subs(s.subs, params, a, b);
+    if let Ok(own) = known_subs(s.subs, params, a) {
+        lemma_blind_sel(s.q, top_args(params, own), a, b);
+        lemma_blind_select(s.q, Some(s.of), top_args(params, own), a, b);
+    }
+}
+
 proof fn lemma_blind_subs(subs: Seq<SSubQ>, params: Seq<SVal>, a: SDb, b: SDb)
     requires
         alike(a, b),
     ensures
-        subs_sem(subs, params, a) == subs_sem(subs, params, b),
-    decreases subs.len(),
+        known_subs(subs, params, a) == known_subs(subs, params, b),
+    decreases subs,
 {
-    hide(bind_select);
-    hide(run_query);
-    hide(limited);
-    hide(first_vals);
     if subs.len() > 0 {
         lemma_blind_subs(subs.drop_last(), params, a, b);
-        if let Ok(v) = subs_sem(subs.drop_last(), params, a) {
-            let args = SArgs { params, subs: v };
-            lemma_blind_bind(subs.last().q, args, a, b);
-            if let Ok(g) = bind_select(subs.last().q, args, a) {
-                assert(limited(g, subs.last().of).tables == g.tables && limited(g, subs.last().of).steps == g.steps) by {
-                    reveal(limited);
-                }
-                lemma_blind_run(limited(g, subs.last().of), a, b);
-            }
-        }
+        lemma_blind_sub(subs.last(), params, a, b);
     }
 }
 
@@ -254,8 +384,8 @@ pub proof fn lemma_indexes_do_not_show(q: SStmt, params: Seq<SVal>, a: SDb, b: S
     hide(sem_one);
     if let SStmt::With { subs, main } = q {
         lemma_blind_subs(subs, params, a, b);
-        if let Ok(v) = subs_sem(subs, params, a) {
-            lemma_blind_one(*main, SArgs { params, subs: v }, a, b);
+        if let Ok(v) = known_subs(subs, params, a) {
+            lemma_blind_one(*main, top_args(params, v), a, b);
         }
     } else {
         lemma_blind_one(q, no_subs(params), a, b);
@@ -271,6 +401,8 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
         alike_ends(sem_one(q, args, a), sem_one(q, args, b)),
 {
     hide(sem_one);
+    hide(bind_cond);
+    hide(select_rows);
     hide(make_schema);
     hide(plan_insert);
     hide(insert_all);
@@ -303,10 +435,7 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
         SStmt::Select(s) => {
             lemma_sem_select(s, args, a);
             lemma_sem_select(s, args, b);
-            lemma_blind_bind(s, args, a, b);
-            if let Ok(g) = bind_select(s, args, a) {
-                lemma_blind_run(g, a, b);
-            }
+            lemma_blind_select(s, None, args, a, b);
         },
         SStmt::Update { table, sets, wher } => {
             lemma_sem_update(table, sets, wher, args, a);

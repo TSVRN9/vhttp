@@ -34,6 +34,7 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | Functions are no keywords, an unknown one is `SqlErr::Syntax`; `LOWER` and `UPPER` change ASCII letters only | `length` can still name a column; no tables of Unicode to trust, as in SQLite |
 | Index names are the table's own, so `DROP INDEX` names the table | MySQL and SQL Server; no second name space, and a table's schema holds all about it |
 | Only `CREATE INDEX` and `DROP INDEX` look at the indexes, but for what is UNIQUE | `blind::lemma_indexes_do_not_show`: on databases with the same rows and the same UNIQUE columns, whatever other indexes they have, any other statement has the same result, errors and row order included |
+| `ORDER BY 2` is the second column of the result (`sem::order_key`); a number out of range is `NoSuchColumn`, and any other constant orders by nothing | SQL-92 and all common engines |
 | Rows come in primary-key order, ORDER BY is stable, groups come in key order, the error reported is fixed | the meaning is a function, so "exactly what the semantics says" is an equality |
 | Every table has a primary key, which is NOT NULL | the row's key in the map; there are no hidden row ids |
 | Rows that have a NULL in the columns of a UNIQUE index do not clash | the SQL standard, PostgreSQL, SQLite |
@@ -99,16 +100,23 @@ nothing, and none is read but the one that ends the range. Sorting, grouping, an
 
 `(SELECT ..)` as a value, `x [NOT] IN (SELECT ..)` and `EXISTS (SELECT ..)`, wherever an expression can be, one inside another too.
 
-- **Text**: before parsing, `fold::fold` takes out each `( SELECT .. )`, innermost first, and leaves one token in its place. So the grammar of
-  expressions gained one token and no recursion through SELECT, and a statement with subqueries is `Stmt::With { subs, main }`; one
-  without is what it was (`fold::lemma_fold_plain`). `parse_stmt::lemma_one_text`: still at most one statement for a text. At most 64 of them.
-- **Meaning** (`sem::subs_sem`): each is run once, in order, before the statement and on the database as it was then, whether or not its value is
-  needed in the end: an error in it is an error of the statement, even in a CASE arm that is not taken. PostgreSQL runs one when it is first
-  needed; to run all first makes the cost a sum and the result independent of the plan.
+- **Text**: before parsing, `fold::fold` takes out each `( SELECT .. )` and leaves one token in its place, so the subqueries are a tree and each query
+  owns those in it. The grammar of expressions gained one token and no recursion through SELECT, and a statement with subqueries is
+  `Stmt::With { subs, main }`; one without is what it was (`fold::lemma_fold_plain`). `parse_stmt::lemma_one_text`: still at most one statement
+  for a text. At most 64 subqueries.
+- **One that stands alone** (`sub::known_subs`) is run once, in order, before the query around it and on the database as it was before the
+  statement, whether or not its value is needed in the end: an error in it is an error of the statement, even in a CASE arm that is not
+  taken. PostgreSQL runs one when it is first needed; to run all first makes the cost a sum and the result independent of the plan.
+- **One that names a column of a query around it** (correlated) cannot be bound alone: it waits, and that query runs it for each row and puts
+  its value behind the row in a hidden column (`sub::each_rows`). It is run for the rows that FROM gives and that meet the conjuncts of WHERE
+  without such a subquery (`sub::before`), so `WHERE id = 7 AND EXISTS (..)` runs it once. A name means the nearest query that has the column, to any
+  depth. Types are checked with NULL in place of the row (`sub::hidden_cols`), so whether a statement is refused does not depend on the rows.
+  An aggregate of which all columns are of a query around it is refused (`NotGrouped`): in the standard it is an aggregate of that query.
 - A value is NULL without a row, and an error with two (PostgreSQL; SQLite takes the first). `x IN` an empty list is FALSE even for NULL, and
   otherwise the three values of SQL (`sem::among`).
-- **Cost** (`cost::subs_cost`): the sum of the queries, and the values are held, sorted, so that IN looks one up by halving. EXISTS ends its query
-  after a row, a value after two (`sem::limited`). A condition with IN does not choose an index: `WHERE id IN (SELECT ..)` reads the table.
+- **Cost** (`sub::knowns_cost`, `sub::each_cost`): of those that stand alone the sum, and the values are held, sorted, so that IN looks one up by
+  halving; of the others the sum over the rows they are run for, each time with the schemas read again. EXISTS ends its query after a row, a value
+  after two (`sub::limited`). A condition with IN does not choose an index: `WHERE id IN (SELECT ..)` reads the table.
 
 ## Cost
 
@@ -141,6 +149,7 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | scan of a table by the primary key, `w` rows in range | `w + 1` | | | 1 |
 | the same by an index, `e` entries in range | `e + 1 + w` | | `w lg(w)` | `e + 1` |
 | `(SELECT ..)` in a statement, `v` values | as a SELECT | | and `v lg(v)` | and `v`, until the statement ends |
+| the same with a column of the query around it, for `r` rows of that | the sum of `r` SELECTs | | their sum | the greatest, and `2r` |
 | SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups, `4h` with a `COUNT(DISTINCT)` |
 | UPDATE | `1 + scan + h + 5hk` | `4h(1 + k)` | the scan's | the scan's and `2h` |
 | DELETE | `1 + scan + hk` | `h(1 + k)` | the scan's | the scan's and `2h` |
@@ -174,8 +183,8 @@ which is quadratic in the number of columns (at most 1000) and tables (at most 6
 
 The most used first:
 
-1. **Correlated subqueries**, which use a column of the statement around them: today `NoSuchColumn`. Such a one is run per row, so it is a step
-   like that of a LEFT JOIN, with the row's values put for the columns.
+1. **Correlated subqueries** in `IN`, in `ON`, over the rows of a GROUP BY, and in INSERT, UPDATE and DELETE (`NoSuchColumn`, `NotGrouped`). `x IN (SELECT
+   y ..)` can be written `EXISTS (SELECT * .. AND y = x)`.
 2. **`UNION [ALL]`**: two results of the same width and types, one after the other; without ALL grouped by the whole row, as DISTINCT is.
 3. **`CHECK` and foreign keys**: a CHECK needs an expression in the stored schema, that is a codec for `RExpr`; a foreign key needs a read of the
    other table for each row written, and a refusal proved exact as for UNIQUE.
