@@ -1,5 +1,6 @@
 //! `TreeKv`: the ordered map on disk. One tree on the pager's pages, one page transaction per batch.
 use crate::pager::*;
+use crate::refused::*;
 #[allow(unused_imports)]
 use crate::redo::*;
 #[allow(unused_imports)]
@@ -691,6 +692,7 @@ impl<D: Disk> TreeKv<D> {
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& fair(e.why, dev@)
                 &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@)
                 &&& {
                     ||| dev@.faulty
@@ -737,9 +739,9 @@ impl<D: Disk> TreeKv<D> {
             }
         }
         let t = match find_tree(&p, av) {
-            Ok(Some(t)) => t,
-            Ok(None) => return Err(NotOpened { why: DbError::Corrupt(Place::Unsaid), dev: p.into_dev() }),
-            Err(why) => return Err(NotOpened { why, dev: p.into_dev() }),
+            Ok(Ok(t)) => t,
+            Ok(Err(at)) => return Err(NotOpened { why: Refused::Broken(at), dev: p.into_dev() }),
+            Err(e) => return Err(NotOpened { why: unread(e), dev: p.into_dev() }),
         };
         let k = TreeKv { p, t, s: Ghost(t@) };
         proof {
@@ -768,6 +770,7 @@ impl<D: Disk> TreeKv<D> {
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& fair(e.why, dev@)
                 &&& gave_up(dev@, e.dev@)
                 &&& harmless(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
@@ -977,8 +980,8 @@ proof fn lemma_all_formed(m0: Media)
     }
 }
 
-/// The tree in the pages in use, `av`, if it is a whole one and has all of them. `None`: the pages are no database.
-fn find_tree<D: Disk>(p: &Pager<D>, av: Vec<bool>) -> (r: Result<Option<BigTree>, DbError>)
+/// The tree in the pages in use, `av`, if it is a whole one and has all of them. `Ok(Err(p))`: the pages are no database, as was seen at page `p`.
+fn find_tree<D: Disk>(p: &Pager<D>, av: Vec<bool>) -> (r: Result<Result<BigTree, u64>, DbError>)
     requires
         p.inv(),
         !p.dead(),
@@ -987,12 +990,12 @@ fn find_tree<D: Disk>(p: &Pager<D>, av: Vec<bool>) -> (r: Result<Option<BigTree>
         av@.len() <= p.pgs().len(),
         forall|x: u64| #[trigger] yes(av@, x) <==> used(p.meta(), p.free_list(), x),
     ensures
-        r matches Ok(Some(t)) ==> {
+        r matches Ok(Ok(t)) ==> {
             &&& t.root() == p.meta().root
             &&& t.inv(p.live())
             &&& forall|x: u64| #[trigger] used(p.meta(), p.free_list(), x) <==> t.foot@.contains(x)
         },
-        r matches Ok(None) ==> map_of()(p.pgs()) is None,
+        r matches Ok(Err(_)) ==> map_of()(p.pgs()) is None,
         r is Err ==> p.faulty(),
 {
     let mut av = av;
@@ -1022,11 +1025,14 @@ fn find_tree<D: Disk>(p: &Pager<D>, av: Vec<bool>) -> (r: Result<Option<BigTree>
     }
     let found = {
         let mut rd = Reader::new(p);
-        dbtree::big::check(&mut rd, root, &mut av)?
+        match dbtree::big::check(&mut rd, root, &mut av)? {
+            Some(t) => Ok(t),
+            None => Err(rd.last()),
+        }
     };
     let t = match found {
-        Some(t) => t,
-        None => return Ok(None),
+        Ok(t) => t,
+        Err(at) => return Ok(Err(at)),
     };
     proof {
         if some {
@@ -1036,8 +1042,9 @@ fn find_tree<D: Disk>(p: &Pager<D>, av: Vec<bool>) -> (r: Result<Option<BigTree>
             }
         }
     }
-    if !dbtree::check::none(&av) {
-        return Ok(None);
+    // a page that is neither free nor in the tree
+    if let Some(at) = dbtree::check::first(&av) {
+        return Ok(Err(at));
     }
     proof {
         assert forall|x: u64| #[trigger] used(p.meta(), p.free_list(), x) <==> t.foot@.contains(x) by {
@@ -1046,7 +1053,7 @@ fn find_tree<D: Disk>(p: &Pager<D>, av: Vec<bool>) -> (r: Result<Option<BigTree>
             assert(inset(t.foot@)(x) <==> t.foot@.contains(x));
         }
     }
-    Ok(Some(t))
+    Ok(Ok(t))
 }
 
 /// The map and the pages of its tree, if the pages are a database.

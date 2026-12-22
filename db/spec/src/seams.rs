@@ -47,6 +47,8 @@ pub enum Harm {
 pub enum Place {
     Page(u64),
     Table(u64),
+    /// The table that says where the tables are, a block for each 2 GB: all pages are lost with it.
+    Index,
     /// The layer that failed did not say.
     Unsaid,
 }

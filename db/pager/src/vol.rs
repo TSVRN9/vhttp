@@ -6,6 +6,7 @@ use crate::fmt::copy;
 #[allow(unused_imports)]
 use crate::patch::apply;
 use crate::redo::*;
+use crate::refused::*;
 use crate::store::*;
 use crate::table::*;
 use crate::update::harm;
@@ -83,7 +84,7 @@ pub open spec fn unhurt(a: DiskState, b: DiskState) -> bool {
 
 /// `open` failed; the device comes back, with every state it was in.
 pub struct NotOpened<D> {
-    pub why: DbError,
+    pub why: Refused,
     pub dev: D,
 }
 
@@ -768,6 +769,7 @@ impl<D: Disk> Vol<D> {
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& gave_up(dev@, e.dev@)
+                &&& fair(e.why, dev@)
                 &&& file_sure(dev@.media) ==> unhurt(dev@, e.dev@)
                 &&& dev@.faulty || !file_sure(dev@.media) || dev@.blocks() > usize::MAX
             },
@@ -787,7 +789,7 @@ impl<D: Disk> Vol<D> {
                     reveal(unhurt);
                 }
             }
-            return Err(NotOpened { why: DbError::Full, dev });
+            return Err(NotOpened { why: Refused::TooBig, dev });
         }
         let (store, recs) = match Store::open(dev, known) {
             Ok(x) => x,
@@ -797,11 +799,7 @@ impl<D: Disk> Vol<D> {
                         lemma_opened(d0, dev@);
                     }
                 }
-                let why = match e {
-                    WalError::Corrupt => DbError::Corrupt(Place::Unsaid),
-                    _ => DbError::Io,
-                };
-                return Err(NotOpened { why, dev });
+                return Err(NotOpened { why: e, dev });
             },
         };
         let ghost trust = !d0.faulty || file_sure(m0);

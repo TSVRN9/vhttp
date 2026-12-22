@@ -108,6 +108,7 @@ fn place(w: &Place) -> String {
     match w {
         Place::Page(p) => format!("page {p}"),
         Place::Table(p) => format!("the table of pages {p} to {}", p + 507),
+        Place::Index => "the table of the tables".into(),
         Place::Unsaid => "a page".into(),
     }
 }
