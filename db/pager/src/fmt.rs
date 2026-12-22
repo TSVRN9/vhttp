@@ -44,8 +44,8 @@ pub fn get_le64(d: &Vec<u8>, i: usize) -> (r: u64)
     ensures
         le64(r) == d@.subrange(i as int, i + 8),
 {
-    let _n = d.len();
-    assert(i + 8 <= _n);
+    let n = d.len();
+    assert(i + 8 <= n);
     let (lo, hi) = (read_le32(d.as_slice(), i), read_le32(d.as_slice(), i + 4));
     let r = lo as u64 + 0x1_0000_0000 * hi as u64;
     assert(r % 0x1_0000_0000 == lo && r / 0x1_0000_0000 == hi) by (nonlinear_arith)

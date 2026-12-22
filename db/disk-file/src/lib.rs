@@ -44,6 +44,42 @@ fn drop_cache(file: &File) -> io::Result<()> {
     }
 }
 
+/// Bytes compared at a time.
+const CHUNK: usize = 1 << 20;
+
+/// Whether the kernel's copy of the file is what the drive has: reads it whole both ways, past the cache (`O_DIRECT`) and
+/// through it. The advice above is only advice; this is what makes a stale copy an error and not a premise.
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64")))]
+fn cache_is_true(path: &Path, file: &File, len: u64) -> io::Result<bool> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    const O_DIRECT: i32 = if cfg!(target_arch = "aarch64") { 0o200000 } else { 0o40000 };
+    let drive = OpenOptions::new().read(true).custom_flags(O_DIRECT).open(path)?;
+    let (a, b) = (drive.metadata()?, file.metadata()?);
+    if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+        return Ok(false);
+    }
+    // direct reads need an aligned buffer
+    let mut x = vec![0u8; CHUNK + BLOCK];
+    let i = x.as_ptr().align_offset(BLOCK);
+    let mut y = vec![0u8; CHUNK];
+    let mut at = 0;
+    while at < len {
+        let n = CHUNK.min((len - at) as usize);
+        drive.read_exact_at(&mut x[i..i + n], at)?;
+        file.read_exact_at(&mut y[..n], at)?;
+        if x[i..i + n] != y[..n] {
+            return Ok(false);
+        }
+        at += n as u64;
+    }
+    Ok(true)
+}
+
+#[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64"))))]
+fn cache_is_true(_: &Path, _: &File, _: u64) -> io::Result<bool> {
+    Ok(true)
+}
+
 /// Elsewhere it is up to the user not to open the file again after a failure before a reboot.
 #[cfg(not(all(target_os = "linux", target_pointer_width = "64", not(target_arch = "s390x"))))]
 fn drop_cache(_: &File) -> io::Result<()> {
@@ -82,7 +118,8 @@ impl FileDisk {
         sync_dir(from)
     }
 
-    /// An existing file, whose length must be whole blocks, at least one. What it holds is read from the drive.
+    /// An existing file, whose length must be whole blocks, at least one. What it holds is on the drive: the
+    /// file is read whole to see that the kernel's copy says the same, so it must be on a filesystem with `O_DIRECT`.
     pub fn open(path: &Path) -> io::Result<FileDisk> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
         // the lock keeps a second process from writing the file (assumption 5), and `create` from still growing it
@@ -93,6 +130,9 @@ impl FileDisk {
         }
         file.sync_data()?;
         drop_cache(&file)?;
+        if !cache_is_true(path, &file, len)? {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "the kernel's copy of the file is not what the drive has"));
+        }
         Ok(FileDisk { file, blocks: len / BLOCK as u64, dead: false })
     }
 
@@ -219,6 +259,25 @@ mod tests {
         assert!(d.write(0, &[1; BLOCK]).is_err());
         assert!(d.read(0).is_err() && d.flush().is_err());
         std::fs::remove_file(&p).unwrap();
+    }
+
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64")))]
+    #[test]
+    fn what_the_drive_has_is_compared() {
+        let (p, q) = (tmp("same"), tmp("other"));
+        // more than one chunk, and a last one that is not full
+        let n = (CHUNK / BLOCK) as u64 + 3;
+        let len = n * BLOCK as u64;
+        let mut d = FileDisk::create(&p, n).unwrap();
+        d.write(n - 1, &[7; BLOCK]).unwrap();
+        d.flush().unwrap();
+        assert!(cache_is_true(&p, &d.file, len).unwrap());
+        // another file under the name, with the same bytes
+        std::fs::copy(&p, &q).unwrap();
+        assert!(!cache_is_true(&q, &d.file, len).unwrap());
+        for f in [p, q] {
+            std::fs::remove_file(&f).unwrap();
+        }
     }
 
     #[cfg(all(target_os = "linux", target_pointer_width = "64", not(target_arch = "s390x")))]

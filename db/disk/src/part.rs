@@ -112,6 +112,7 @@ impl Part {
         }
         let r = dev.write(x, data);
         proof {
+            lemma_image_write(a.media, x as int, data@, dev@.media);
             let (w, b) = (a.media.write(x as int, data@), dev@);
             lemma_image_write(a.media, x as int, data@, b.media);
             assert(b.media.may.len() == a.media.may.len());

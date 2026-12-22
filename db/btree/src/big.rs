@@ -81,6 +81,67 @@ pub open spec fn heavy(s: Seq<(Bytes, Bytes)>) -> nat
     }
 }
 
+/// No value of `m` takes more than `c` pages.
+pub open spec fn small(m: KvMap, c: nat) -> bool {
+    forall|k: Bytes| #[trigger] m.contains_key(k) ==> pages_for(m[k].len()) <= c
+}
+
+/// What entries of `m` weigh, if none is heavier than `c`.
+pub proof fn lemma_heavy(s: Seq<(Bytes, Bytes)>, m: KvMap, c: nat)
+    requires
+        small(m, c),
+        forall|j: int| 0 <= j < s.len() ==> m.contains_pair((#[trigger] s[j]).0, s[j].1),
+    ensures
+        heavy(s) <= s.len() * c,
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let t = s.drop_last();
+        assert forall|j: int| 0 <= j < t.len() implies m.contains_pair((#[trigger] t[j]).0, t[j].1) by {
+            assert(t[j] == s[j]);
+        }
+        lemma_heavy(t, m, c);
+        assert(m.contains_pair(s[s.len() - 1].0, s[s.len() - 1].1));
+        assert(t.len() * c + c == s.len() * c) by (nonlinear_arith)
+            requires
+                t.len() + 1 == s.len(),
+        ;
+    } else {
+        assert(s.len() * c >= 0) by (nonlinear_arith);
+    }
+}
+
+pub proof fn lemma_heavy_add(a: Seq<(Bytes, Bytes)>, b: Seq<(Bytes, Bytes)>)
+    ensures
+        heavy(a + b) == heavy(a) + heavy(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        lemma_heavy_add(a, b.drop_last());
+    }
+}
+
+/// One value more, of `n` entries.
+proof fn lemma_heavy_err(s: Seq<(Bytes, Bytes)>, k: Bytes, m: KvMap, n: nat)
+    requires
+        m.contains_key(k),
+        s.len() < n,
+        forall|j: int| 0 <= j < s.len() ==> m.contains_pair((#[trigger] s[j]).0, s[j].1),
+    ensures
+        forall|c: nat| #[trigger] small(m, c) ==> heavy(s) + pages_for(m[k].len()) <= n * c,
+{
+    assert forall|c: nat| #[trigger] small(m, c) implies heavy(s) + pages_for(m[k].len()) <= n * c by {
+        lemma_heavy(s, m, c);
+        assert(s.len() * c + c <= n * c) by (nonlinear_arith)
+            requires
+                s.len() + 1 <= n,
+        ;
+    }
+}
+
 pub open spec fn len_at(m: KvMap, k: Bytes) -> nat {
     if m.contains_key(k) {
         m[k].len()
@@ -742,6 +803,31 @@ pub struct BigTree {
     pub cs: Ghost<Map<Bytes, Seq<u64>>>,
 }
 
+/// A batch has no more entries than there are.
+pub proof fn lemma_batch_len(s: Seq<(Bytes, Bytes)>, m: KvMap, lo: Bytes, hi: Option<Bytes>)
+    requires
+        is_scan(s, m, lo, hi),
+    ensures
+        s.len() <= m.len(),
+{
+    let ks = s.map_values(|e: (Bytes, Bytes)| e.0);
+    assert forall|i: int, j: int| 0 <= i < ks.len() && 0 <= j < ks.len() && i != j implies ks[i] != ks[j] by {
+        lemma_lex_irrefl(ks[i]);
+        if i < j {
+            assert(lex_lt(s[i].0, s[j].0));
+        } else {
+            assert(lex_lt(s[j].0, s[i].0));
+        }
+    }
+    assert(ks.no_duplicates());
+    ks.unique_seq_to_set();
+    assert forall|k: Bytes| ks.to_set().contains(k) implies m.dom().contains(k) by {
+        let j = choose|j: int| 0 <= j < ks.len() && ks[j] == k;
+        assert(m.contains_pair(s[j].0, s[j].1));
+    }
+    vstd::set_lib::lemma_len_subset(ks.to_set(), m.dom());
+}
+
 impl BigTree {
     pub open spec fn parts(&self) -> Parts {
         Parts { tm: self.t.m@, tf: self.t.foot@, cs: self.cs@ }
@@ -872,11 +958,18 @@ impl BigTree {
                 &&& final(store).reads() <= old(store).reads() + 2 * lg(self@.len()) + 2 + heavy(pairs_view(b.entries@))
             },
             r is Err ==> S::faulty(old(store).base()),
+            r is Err ==> forall|c: nat| #[trigger] small(self@, c) ==> final(store).reads() <= old(store).reads() + 2 * lg(self@.len()) + 2 + self@.len()
+                * c,
     {
         let ghost p = store.pages();
         let ghost r0 = store.reads();
         proof {
             self.lemma_len(p);
+        }
+        proof {
+            assert forall|c: nat| #[trigger] small(self@, c) implies self@.len() * c >= 0 by {
+                assert(self@.len() * c >= 0) by (nonlinear_arith);
+            }
         }
         let b = self.t.scan(store, from, to)?;
         let n = b.entries.len();
@@ -886,12 +979,15 @@ impl BigTree {
         let mut i: usize = 0;
         proof {
             assert(pairs_view(out@) =~= Seq::empty());
+            lemma_batch_len(s, self.t@, from@, hi);
         }
         while i < n
             invariant
                 i <= n == b.entries@.len(),
                 s == pairs_view(b.entries@),
                 is_scan(s, self.t@, from@, hi),
+                n <= self@.len(),
+                r0 == old(store).reads(),
                 self.inv(p),
                 store.wf(),
                 store.base() == old(store).base(),
@@ -909,6 +1005,7 @@ impl BigTree {
                 assert(s[i as int] == (e.0@, e.1@));
                 assert(self.t@.contains_pair(s[i as int].0, s[i as int].1));
                 assert(self@.contains_key(k));
+                lemma_heavy_err(pairs_view(out@), k, self@, self@.len());
             }
             let v = load(store, &e.1, Ghost(self@[k]), Ghost(self.cs@[k]))?;
             let ghost o = pairs_view(out@);
@@ -942,6 +1039,7 @@ impl BigTree {
                 &&& final(store).reads() <= old(store).reads() + 2 * lg(self@.len()) + 2 + (if e is Some { pages_for((e->0).1@.len()) } else { 0 })
             },
             r is Err ==> S::faulty(old(store).base()),
+            r is Err ==> forall|c: nat| #[trigger] small(self@, c) ==> final(store).reads() <= old(store).reads() + 2 * lg(self@.len()) + 2 + c,
     {
         proof {
             self.lemma_len(store.pages());
@@ -963,6 +1061,7 @@ impl BigTree {
             assert(s[0] == (e.0@, e.1@));
             assert(self.t@.contains_pair(s[0].0, s[0].1));
             assert(self@.contains_key(k));
+            assert(forall|c: nat| #[trigger] small(self@, c) ==> pages_for(self@[k].len()) <= c);
         }
         let v = load(store, &e.1, Ghost(self@[k]), Ghost(self.cs@[k]))?;
         proof {

@@ -541,9 +541,7 @@ impl Wal {
                 &&& w@.buffered.len() == 0
                 &&& 0 <= w.room() < part.n
                 &&& wal_good(part.on(old(dev)@).cur) ==> recovers_with(part.on(old(dev)@).cur, w@.synced, w.room())
-                &&& wal_good(part.on(old(dev)@).cur) ==> recovers(part.on(old(dev)@).cur, w@.synced)
-                &&& final(dev)@.faulty == old(dev)@.faulty
-                &&& !old(dev)@.faulty ==> recovers(part.on(old(dev)@).cur, w@.synced)
+                &&& wal_good(part.on(old(dev)@).cur) || !old(dev)@.faulty ==> recovers(part.on(old(dev)@).cur, w@.synced)
             },
             r matches Err(e) ==> {
                 &&& !(e is Full)

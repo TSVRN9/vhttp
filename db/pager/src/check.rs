@@ -1,4 +1,4 @@
-//! What `open` looks at when it may assume nothing of the files: page 0 and the free list. The tree is `dbtree::check`'s.
+//! What `open` looks at when it may assume nothing of the file: page 0 and the free list. The tree is `dbtree::check`'s.
 //! What is accepted is a store `pager` could have left, and what it could have left is accepted.
 use crate::fmt::*;
 use crate::pager::*;
