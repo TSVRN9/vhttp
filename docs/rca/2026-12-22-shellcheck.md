@@ -1,6 +1,6 @@
 # ShellCheck over scripts/ and tools/
 
-ShellCheck 0.11.0 reported 107 findings of every severity in the 37 scripts (35 were SC3040, `pipefail` under `#!/bin/sh`). The
+ShellCheck 0.11.0 reported 107 findings of every severity in the 37 scripts (38 were SC3040, `pipefail` under `#!/bin/sh`). The
 real bugs, all of class C4 (gate fail-open):
 
 - **Defect 1, the shell**: every script asked `/bin/sh` for `set -o pipefail`, which POSIX sh does not define. dash 0.5.12 stops at that
