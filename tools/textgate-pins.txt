@@ -425,7 +425,6 @@ mod crates/quic/src/lib.rs pub stateless ;
 mod crates/quic/src/lib.rs pub stream_id ;
 mod crates/quic/src/lib.rs pub streams ;
 mod crates/quic/src/lib.rs pub tp ;
-mod crates/quic/src/lib.rs pub tp_parse_b ;
 mod crates/quic/src/lib.rs pub tp_machine ;
 mod crates/quic/src/lib.rs pub tp_ids ;
 mod crates/quic/src/lib.rs pub tp_exec ;
