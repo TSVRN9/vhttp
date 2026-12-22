@@ -75,6 +75,7 @@ pub open spec fn none_acked(s: Ents, a: SpecAck) -> bool {
 /// What an ACK frame `a` of space `k` does to the records of `o` (ruling P6ACK-R2): every packet in flight that `a`
 /// acknowledges leaves the store, into an acknowledged batch; no other packet is acknowledged, and one that leaves is
 /// declared lost (§6.1); no record appears; the other spaces' stores are untouched.
+#[verifier::opaque]
 pub open spec fn ack_exact(o: RecSpaces, n: RecSpaces, k: PacketKind, a: SpecAck) -> bool {
     &&& none_acked(n.store(k).ents(), a)
     &&& ack_split(o.store(k).ents(), n.store(k).ents(), n.view().backlog, o.view().backlog.len(), k, a)
