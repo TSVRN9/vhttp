@@ -11,4 +11,6 @@ Goal: a change to one fn costs the checking of what it can affect. Design, measu
 | `scripts/ready.sh`, a few minutes before a `Ready:` line, on the modules a change can reach (`tools/incr/affected.py`) | done, self-test in `tools/incr/selftest.sh` |
 | Skip a crate's whole run, front end too, when its code and the declarations below it are unchanged (`tools/incr/cratekey.py`; prepush.sh, ready.sh) | done |
 | tls's budget-less twins (unused, 17% of the crate's rlimit) | gone |
-| Slowest fns and modules, and every fn above 5,000,000 rlimit: shell, quictls and quic first | shell's `UnitsG` done (7.3M to 5.6M at most); quictls next |
+| tls's `build_flight` path (unused) and its lemmas | gone |
+| Every fn above 5,000,000 rlimit on any of the 5 seeds split (what a merge pushes over the cap) | quictls done (4.9M at most); quic's lemma_sat_open, rs_loss_pass and on_frame_b done; shell in work; tls, h3, crypto and the rest of quic next |
+| `hide` only where it pays: each one costs a quantifier over every spec fn | in work: measured fn by fn with and without, then on 5 seeds |
