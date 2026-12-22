@@ -97,13 +97,34 @@ pub proof fn lemma_table_refused(img: Image, n: u64, rs: Records, m: Maps, b: in
     lemma_wrong(b, x, vers(r[b]->0));
     assert(file_of(n, j)[b] == x);
     assert(q[b] == page_of(b, x));
+    lemma_not_rooted(rs, m, r, n as int, img.len() as int, b, q[b]);
     assert forall|r: Option<Pgs>| #[trigger] rec(j, r) implies r is None by {
-        if r is Some {
-            let (k, s, o) = choose|k: u64, s: Records, o: Maps| #[trigger] finds(j, k, s, o) && r->0 == shown(o, blocks_in(k, j), s, k);
+        if let Some(w) = r {
+            let (k, s, o) = choose|k: u64, s: Records, o: Maps| #[trigger] finds(j, k, s, o) && w == shown(o, blocks_in(k, j), s, k);
             lemma_laid(j, n, k);
             assert(s == rs);
             assert(q =~= blocks_in(n, img).update(b, q[b]));
-            lemma_wrong_table(m, blocks_in(n, img), c, b, q[b], o);
+            assert(!rooted(rs, o, blocks_in(n, img).update(b, q[b]), n as int, img.len() as int));
+        }
+    }
+}
+
+/// With another table at `b` the root leads to nothing.
+proof fn lemma_not_rooted(rs: Records, m: Maps, r: Pgs, n: int, size: int, b: int, x: Option<Seq<u8>>)
+    requires
+        size <= u32::MAX,
+        rooted(rs, m, r, n, size),
+        r.len() == size - 1 - n,
+        0 <= n,
+        m.uses(root_pages(rs[0], n), b),
+        r[b] matches Some(y) && (x matches Some(z) ==> vers(z) != vers(y)),
+    ensures
+        forall|o: Maps| !#[trigger] rooted(rs, o, r.update(b, x), n, size),
+{
+    lemma_rooted_pages(rs, m, r, n, size);
+    assert forall|o: Maps| !#[trigger] rooted(rs, o, r.update(b, x), n, size) by {
+        if rooted(rs, o, r.update(b, x), n, size) {
+            lemma_wrong_table(m, r, root_pages(rs[0], n), b, x, o);
         }
     }
 }

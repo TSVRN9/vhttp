@@ -115,6 +115,32 @@ pub open spec fn alike(a: Records, b: Records) -> bool {
     &&& a.skip(1) == b.skip(1)
 }
 
+/// What else than `new` is read then was there before, with the same pages.
+proof fn lemma_other_log<D: Disk>(o: Duo<D>, m: Media, new: Records, img: Image, q: Records)
+    requires
+        begun(o, m, true),
+        file_sure(m),
+        o.dev().blocks() <= u64::MAX,
+        turned(o.n(), o.dev().media, new)(img),
+        log_reads(o.n(), img, q),
+        q != new,
+    ensures
+        found(m, o.n(), q, blocks_in(o.n(), img)),
+{
+    hide(rooted);
+    hide(shown);
+    reveal(log_reads);
+    let n = o.n();
+    let f = file_of(n, img);
+    o.lemma_quiet();
+    let lm = log_part(n).of(o.dev().media);
+    assert(either_could(o.flushes(), lm, q));
+    let l = choose|l: Image| #[trigger] lm.crash_image(l) && either_reads(o.flushes(), l, q);
+    let j = o.lemma_joined(l, f);
+    assert(log_reads(n, j, q));
+    assert(opens(m)(j));
+}
+
 /// While the log gets a definite form.
 pub proof fn lemma_first_turn<D: Disk>(o: Duo<D>, m: Media, new: Records, img: Image)
     requires
@@ -131,7 +157,6 @@ pub proof fn lemma_first_turn<D: Disk>(o: Duo<D>, m: Media, new: Records, img: I
     reveal(log_good);
     reveal(log_reads);
     let (n, rs) = (o.n(), o.log()@.synced);
-    let f = file_of(n, img);
     let t = blocks_in(n, img);
     let ok = |s: Pgs| after_crash(m, Some(s));
     o.lemma_quiet();
@@ -144,13 +169,7 @@ pub proof fn lemma_first_turn<D: Disk>(o: Duo<D>, m: Media, new: Records, img: I
             lemma_alike(new, rs, a, t, n, img.len() as int);
             assert(rooted(q, a, t, n as int, img.len() as int) && ok(shown(a, t, q, n)));
         } else {
-            let lm = log_part(n).of(o.dev().media);
-            assert(either_could(o.flushes(), lm, q));
-            let l = choose|l: Image| #[trigger] lm.crash_image(l) && either_reads(o.flushes(), l, q);
-            let j = o.lemma_joined(l, f);
-            assert(log_reads(n, j, q));
-            assert(opens(m)(j));
-            assert(found(m, n, q, t));
+            lemma_other_log(o, m, new, img, q);
             let a = lemma_found_sure(m, n, q, t);
             assert(rooted(q, a, t, n as int, img.len() as int) && ok(shown(a, t, q, n)));
         }

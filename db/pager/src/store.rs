@@ -1331,6 +1331,84 @@ impl<D: Disk> Store<D> {
         }
     }
 
+    /// The first turn of `open`: the records that were found, the root with the generation that follows.
+    fn root_again(duo: &mut Duo<D>, recs: &mut Vec<Vec<u8>>, was: &Tree, size: u64, Ghost(d0): Ghost<DiskState>, Ghost(mr): Ghost<Pgs>) -> (r: Result<(), IoError>)
+        requires
+            begun(*old(duo), d0.media, file_sure(d0.media) || !d0.faulty),
+            old(duo).faulty() == d0.faulty,
+            old(duo).log()@.synced == recs_of(old(recs)@),
+            old(duo).log().sure() || !file_sure(d0.media),
+            encode(old(duo).log()@.synced).len() <= old(duo).flushes().load() * (cap_of(old(duo).n() as int) + 2),
+            steps(d0, old(duo).dev(), any()),
+            file_sure(d0.media) ==> steps(d0, old(duo).dev(), tame(d0.media)),
+            old(recs)@[0]@.len() == ROOT,
+            root_size(old(recs)@[0]@) == size,
+            root_top(old(recs)@[0]@) == was.top@,
+            1 + old(duo).n() <= size <= old(duo).dev().blocks(),
+            root_pages(old(recs)@[0]@, old(duo).n() as int) == was.n,
+            was.top@.len() == PAGE,
+            was.mids@.len() == mid_count(was.n as int),
+            as_read(old(duo).file(), mr, old(duo).faulty()),
+            forall|s: int| 0 <= s < mid_count(was.n as int) ==> #[trigger] mid_at(mr, was.top@, s, was.mids@[s]@),
+        ensures
+            final(duo).inv(),
+            final(duo).dead() == (r is Err),
+            final(duo).faulty() == d0.faulty,
+            final(duo).n() == old(duo).n(),
+            final(duo).count() == old(duo).count(),
+            final(duo).flushes() == old(duo).flushes(),
+            r is Err ==> d0.faulty,
+            r is Ok ==> retakes(*old(duo), *final(duo), recs_of(final(recs)@), *was, mr),
+            root_size(recs_of(final(recs)@)[0]) == size,
+            encode(recs_of(final(recs)@)).len() <= old(duo).flushes().load() * (cap_of(old(duo).n() as int) + 2),
+            calls(old(duo).dev(), final(duo).dev()) <= log_calls(old(duo).n() as int),
+            steps(d0, final(duo).dev(), any()),
+            steps(old(duo).dev(), final(duo).dev(), any()),
+            file_sure(d0.media) ==> steps(d0, final(duo).dev(), tame(d0.media)) && steps(
+                old(duo).dev(),
+                final(duo).dev(),
+                turned(old(duo).n(), old(duo).dev().media, recs_of(final(recs)@)),
+            ),
+    {
+        hide(tame);
+        hide(found);
+        hide(picks);
+        hide(begun);
+        hide(turned);
+        hide(rests);
+        hide(file_sure);
+        hide(encode);
+        hide(log_calls);
+        let ghost m0 = d0.media;
+        let ghost sure = file_sure(m0);
+        let ghost o = *duo;
+        let ghost rs = o.log()@.synced;
+        proof {
+            lemma_begun(o, m0, sure || !d0.faulty);
+            o.lemma_quiet();
+        }
+        assert(rs[0] == recs@[0]@);
+        let g1 = next_exec(duo.gen_exec());
+        let root = root_exec(g1, size, &was.top);
+        recs.set(0, root);
+        let ghost rs1 = recs_of(recs@);
+        proof {
+            assert(rs1.skip(1) =~= rs.skip(1));
+            lemma_root_bytes(rs);
+            lemma_root_bytes(rs1);
+            lemma_log_calls(o.flushes(), o.n() as int, encode(rs1).len());
+        }
+        let r = duo.turn(recs);
+        proof {
+            duo.lemma_quiet();
+            lemma_steps_trans(d0, o.dev(), duo.dev(), any());
+            if sure {
+                lemma_first_steps(o, m0, rs1, d0, duo.dev());
+            }
+        }
+        r
+    }
+
     /// The rest of `open`, once there is a log.
     fn rooted_open(duo: Duo<D>, recs: Vec<Vec<u8>>, known: bool, Ghost(d0): Ghost<DiskState>) -> (r: Result<(Self, Vec<Vec<u8>>), (Refused, D)>)
         requires
@@ -1427,30 +1505,11 @@ impl<D: Disk> Store<D> {
                 return Err((untold(e), duo.into_dev()));
             },
         };
+        proof {
+            assert(rs[0].len() == ROOT && root_top(rs[0]) == was.top@ && root_size(rs[0]) == size);
+        }
         // the log, in a definite form
-        let g1 = next_exec(duo.gen_exec());
-        let root = root_exec(g1, size, &was.top);
-        recs.set(0, root);
-        let ghost rs1 = recs_of(recs@);
-        proof {
-            assert(rs1.skip(1) =~= rs.skip(1));
-            lemma_root_bytes(rs);
-            lemma_root_bytes(rs1);
-        }
-        proof {
-            o.lemma_quiet();
-            lemma_log_calls(o.flushes(), k as int, encode(rs1).len());
-        }
-        let r = duo.turn(&recs);
-        let ghost o1 = duo;
-        proof {
-            o1.lemma_quiet();
-            lemma_steps_trans(d0, o.dev(), o1.dev(), any());
-            if sure {
-                lemma_first_steps(o, m0, rs1, d0, o1.dev());
-            }
-        }
-        if r.is_err() {
+        if Self::root_again(&mut duo, &mut recs, &was, size, Ghost(d0), Ghost(mr)).is_err() {
             assert(fair(Refused::Io, d0)) by {
                 reveal(fair);
             }
