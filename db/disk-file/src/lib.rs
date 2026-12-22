@@ -1,4 +1,5 @@
-//! `FileDisk`: a file as a `db_disk::disk::Disk`. Unverified: docs/db/TRUSTED.md, "The adapter", says what it must do.
+//! `FileDisk`: a file as a `db_disk::disk::Disk`. Unverified: docs/db/TRUSTED.md, "The adapter", says what it must do, and
+//! docs/db/reviews/disk.md lists what it is trusted for.
 use db_disk::disk::{Disk, IoError, BLOCK};
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -17,35 +18,44 @@ fn dir_of(path: &Path) -> PathBuf {
     }
 }
 
-/// Holds the lock that keeps a second process from writing the file (assumption 5).
-fn locked(file: File, blocks: u64) -> io::Result<FileDisk> {
-    file.try_lock().map_err(io::Error::from)?;
-    Ok(FileDisk { file, blocks })
+/// Makes the names in the directory of `path` durable.
+fn sync_dir(path: &Path) -> io::Result<()> {
+    File::open(dir_of(path))?.sync_all()
 }
 
 impl FileDisk {
     /// A new file of `blocks` zeroed blocks; fails if `path` exists. The zeros, the size and the directory entry are
-    /// durable on return, so later writes change no metadata.
+    /// durable on return, so later writes change no metadata. A crash before that can leave a shorter file: create under
+    /// a name nothing opens.
     pub fn create(path: &Path, blocks: u64) -> io::Result<FileDisk> {
         let file = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
-        let d = locked(file, blocks)?;
-        let zeros = [0u8; BLOCK];
-        for b in 0..blocks {
-            d.file.write_all_at(&zeros, b * BLOCK as u64)?;
+        let r = Self::fill(file, blocks).and_then(|d| sync_dir(path).map(|()| d));
+        if r.is_err() {
+            let _ = std::fs::remove_file(path);
         }
-        d.file.sync_all()?;
-        File::open(dir_of(path))?.sync_all()?;
-        Ok(d)
+        r
     }
 
-    /// An existing file, whose length must be whole blocks.
+    fn fill(file: File, blocks: u64) -> io::Result<FileDisk> {
+        file.try_lock().map_err(io::Error::from)?;
+        let zeros = [0u8; BLOCK];
+        for b in 0..blocks {
+            file.write_all_at(&zeros, b * BLOCK as u64)?;
+        }
+        file.sync_all()?;
+        Ok(FileDisk { file, blocks })
+    }
+
+    /// An existing file, whose length must be whole blocks, at least one.
     pub fn open(path: &Path) -> io::Result<FileDisk> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
+        // the lock keeps a second process from writing the file (assumption 5), and `create` from still growing it
+        file.try_lock().map_err(io::Error::from)?;
         let len = file.metadata()?.len();
-        if len % BLOCK as u64 != 0 {
+        if len == 0 || len % BLOCK as u64 != 0 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "not whole blocks"));
         }
-        locked(file, len / BLOCK as u64)
+        Ok(FileDisk { file, blocks: len / BLOCK as u64 })
     }
 }
 
@@ -61,6 +71,7 @@ impl Disk for FileDisk {
     }
 
     fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
+        debug_assert!(b < self.blocks && data.len() == BLOCK);
         self.file.write_all_at(data, b * BLOCK as u64).map_err(|_| IoError)
     }
 
@@ -108,6 +119,14 @@ mod tests {
         assert_eq!(s.read(2).unwrap(), vec![9; PAGE]);
         assert!(s.read(1).is_err());
         drop(s);
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn a_file_still_empty_is_refused() {
+        let p = tmp("empty");
+        std::fs::write(&p, b"").unwrap();
+        assert!(FileDisk::open(&p).is_err());
         std::fs::remove_file(&p).unwrap();
     }
 }

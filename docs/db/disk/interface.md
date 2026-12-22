@@ -57,3 +57,4 @@ To use the log under your own invariant, take the `steps` clause of the operatio
 ## Files: `db_disk_file::FileDisk` (unverified)
 
 `FileDisk::create(path, blocks)` and `FileDisk::open(path)`. `create` returns with the zeros and the directory entry durable.
+`open` takes the length under the lock and refuses an empty file, so it cannot see a file `create` is still making.
