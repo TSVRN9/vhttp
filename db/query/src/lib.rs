@@ -3,6 +3,8 @@
 pub mod agg;
 pub mod ast;
 pub mod bind;
+#[cfg(verus_only)]
+pub mod blind;
 pub mod cases;
 pub mod change;
 pub mod codec;
