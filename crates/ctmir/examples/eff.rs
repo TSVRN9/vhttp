@@ -1,6 +1,7 @@
 //! `eff DUMP LIST`: every program of `LIST` run through the verified twin of `sem_eff` on its MIR in `DUMP`, for
 //! `scripts/eff-check.sh`. A line of `LIST` is `ok FN DIGEST` (the value, with and without `strict`), `ub FN KIND` (the kind of
-//! undefined behaviour, in both modes) or `strict FN KIND` (that kind under `strict`, a value without). Exits 1 unless all agree.
+//! undefined behaviour, in both modes) `strict FN KIND` (that kind under `strict`, a value without) or
+//! `gap FN unsup` or `gap FN KIND` (what the semantics gives a program with a value, in both modes). Exits 1 unless all agree.
 //! `eff DUMP FN strict|plain` runs one and says where it stopped.
 use ctmir::json::parse;
 use ctmir::mir::*;
@@ -83,10 +84,14 @@ fn main() {
     let (mut n, mut bad) = (0, 0);
     for l in list.lines() {
         let w: Vec<&str> = l.split(' ').collect();
-        assert_eq!(w.len(), 3, "{l}");
-        let want = if w[0] == "ok" { w[2].to_string() } else { format!("ub {}", w[2]) };
+        let want = match w[..] {
+            ["ok", _, v] => v.to_string(),
+            ["ub" | "strict" | "gap", _, k] if k != "unsup" => format!("ub {k}"),
+            ["gap", _, "unsup"] => "unsup".to_string(),
+            _ => panic!("{l}"),
+        };
         let ((p, pat), (s, sat)) = (go(&plain, w[1]), go(&strict, w[1]));
-        let pok = match w[0] { "ok" | "ub" => p == want, "strict" => p.parse::<u128>().is_ok(), _ => panic!("{l}") };
+        let pok = if w[0] == "strict" { p.parse::<u128>().is_ok() } else { p == want };
         n += 1;
         if !pok { println!("differs: {l}: plain gives {p} at {pat}"); }
         if s != want { println!("differs: {l}: strict gives {s} at {sat}"); }

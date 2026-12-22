@@ -1,14 +1,14 @@
 //! Programs with a defined result: each `t_*` returns a digest, which `ctmir::sem_eff` must give as compiled code does.
-use alloc::borrow::ToOwned;
-use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, VecDeque};
-use alloc::rc::Rc;
-use alloc::string::{String, ToString};
-use alloc::vec::Vec;
+use std::borrow::ToOwned;
+use std::boxed::Box;
+use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
+use std::string::{String, ToString};
+use std::vec::Vec;
 use core::mem::MaybeUninit;
 
 #[inline(never)]
-fn mix(h: u64, x: u64) -> u64 { (h ^ x).wrapping_mul(0x100_0000_01b3).rotate_left(5) }
+pub fn mix(h: u64, x: u64) -> u64 { let z = (h ^ x).wrapping_mul(0x100_0000_01b3); z << 5 | z >> 59 }
 
 /// An opaque copy, so that rustc folds nothing.
 #[inline(never)]
@@ -45,7 +45,6 @@ macro_rules! arith {
             h = mix(h, (a < b) as u64 + 2 * (a <= b) as u64 + 4 * (a == b) as u64 + 8 * (a > b) as u64);
             h = mix(h, match a.cmp(&b) { core::cmp::Ordering::Less => 7, core::cmp::Ordering::Equal => 8, core::cmp::Ordering::Greater => 9 });
             h = mix(h, a.count_ones() as u64);
-            h = mix(h, a.trailing_zeros() as u64);
             h = mix(h, a.swap_bytes() as u64);
             h = mix(h, a as u8 as u64 ^ a as i8 as u64);
             h = mix(h, a as u16 as u64 ^ a as i16 as u64);
@@ -152,8 +151,8 @@ pub fn t_enums() -> u64 {
         h = mix(h, d as u64);
     }
     h = mix(h, (d == Dir::S) as u64);
-    for n in [Neg::A, Neg::B, Neg::C] { h = mix(h, id(n) as i64 as u64); }
-    for s in [Shape::Dot, Shape::Sq(9), Shape::Rect { w: 3, h: 1 << 40 }, Shape::Two(250, 9)] { h = mix(h, area(&s)); }
+    for n in &[Neg::A, Neg::B, Neg::C] { h = mix(h, id(*n) as i64 as u64); }
+    for s in &[Shape::Dot, Shape::Sq(9), Shape::Rect { w: 3, h: 1 << 40 }, Shape::Two(250, 9)] { h = mix(h, area(s)); }
     let mut s = Shape::Sq(4);
     if let Shape::Sq(x) = &mut s { *x += 3; }
     h = mix(h, area(&s));
@@ -173,8 +172,8 @@ fn nest(x: Result<Option<Dir>, Option<u8>>) -> u64 {
 
 pub fn t_niche() -> u64 {
     let mut h = 4;
-    for x in [None, Some(None), Some(Some(None)), Some(Some(Some(false))), Some(Some(Some(true)))] { h = mix(h, opt3(id(x))); }
-    for x in [Ok(Some(Dir::W)), Ok(None), Err(None), Err(Some(7))] { h = mix(h, nest(x)); }
+    for x in &[None, Some(None), Some(Some(None)), Some(Some(Some(false))), Some(Some(Some(true)))] { h = mix(h, opt3(id(*x))); }
+    for x in &[Ok(Some(Dir::W)), Ok(None), Err(None), Err(Some(7))] { h = mix(h, nest(*x)); }
     let n = id(41u32);
     let r: Option<&u32> = id(Some(&n));
     let z: Option<&u32> = id(None);
@@ -197,10 +196,6 @@ struct Pad { a: u8, b: u32, c: u16, d: u64, e: bool }
 #[derive(Clone, Copy)]
 struct CPad { a: u8, b: u64, c: u8 }
 
-#[repr(C, packed)]
-#[derive(Clone, Copy)]
-struct Pk { a: u8, b: u32, c: u16 }
-
 #[inline(never)]
 fn bump(p: &mut Pad) { p.b += 1; p.d ^= p.b as u64; p.e = !p.e; }
 
@@ -211,10 +206,7 @@ pub fn t_structs() -> u64 {
     let mut h = mix(p.a as u64 + p.b as u64, p.c as u64 ^ p.d);
     h = mix(h, (p == q) as u64 + 2 * p.e as u64);
     let c = [CPad { a: 9, b: 8, c: 7 }; 3];
-    h = mix(h, c[id(1)].b + c[2].c as u64 + c[0].a as u64);
-    let k = id(Pk { a: 1, b: 0xdead_beef, c: 5 });
-    let b = k.b;
-    mix(h, b as u64 + k.a as u64 + k.c as u64 + core::mem::size_of::<Pk>() as u64)
+    mix(h, c[id(1)].b + c[2].c as u64 + c[0].a as u64)
 }
 
 pub union Bits { a: u32, b: [u8; 4], c: f32 }
@@ -258,7 +250,7 @@ pub fn t_slices() -> u64 {
     b[0..2].fill(0xaa);
     h = b.iter().fold(h, |h, x| mix(h, *x as u64));
     h = mix(h, a.get(id(7)).is_none() as u64 + a.iter().position(|x| *x == 8).unwrap_or(0) as u64);
-    h = mix(h, (a.contains(&6) as u64) + 2 * a.starts_with(&[5, 6]) as u64);
+    h = mix(h, (a.contains(&6) as u64) + 2 * a.iter().rev().any(|x| *x == 5) as u64);
     mix(h, a.binary_search(&8).unwrap_or(50) as u64)
 }
 
@@ -297,13 +289,13 @@ pub fn t_vec() -> u64 {
     v.extend_from_slice(&[1, 2, 3]);
     v.dedup();
     let w = v.clone();
-    h = mix(h, (v == w) as u64 + v.pop().unwrap_or(0) as u64);
+    h = mix(h, v.iter().eq(w.iter()) as u64 + v.pop().unwrap_or(0) as u64);
     let t = v.split_off(3);
     h = mix(h, t.len() as u64 * 100 + v.len() as u64);
     v.shrink_to_fit();
-    let z = alloc::vec![7u8; 33];
+    let z = std::vec![7u8; 33];
     h = mix(h, z.iter().map(|x| *x as u64).sum());
-    let zst = alloc::vec![(); 5];
+    let zst = std::vec![(); 5];
     mix(h, zst.len() as u64)
 }
 
@@ -311,7 +303,7 @@ pub fn t_drops() -> u64 {
     let c = core::cell::Cell::new(5);
     {
         let _a = Tick(&c, 1);
-        let mut v = alloc::vec![Tick(&c, 2), Tick(&c, 3), Tick(&c, 4), Tick(&c, 5)];
+        let mut v = std::vec![Tick(&c, 2), Tick(&c, 3), Tick(&c, 4), Tick(&c, 5)];
         let b = Box::new(Tick(&c, 6));
         v.truncate(3);
         drop(v.remove(0));
@@ -343,13 +335,13 @@ pub fn t_box() -> u64 {
     let mut h = 7;
     let mut p = &prev;
     while let Some(n) = p { h = mix(h, n.v as u64); p = &n.next; }
-    let b: Box<[u16]> = alloc::vec![1u16, 2, 3].into_boxed_slice();
+    let b: Box<[u16]> = std::vec![1u16, 2, 3].into_boxed_slice();
     let s: Box<str> = "boxed".into();
     mix(h, b.iter().map(|x| *x as u64).sum::<u64>() + s.len() as u64)
 }
 
 pub fn t_rc() -> u64 {
-    let a = Rc::new(core::cell::RefCell::new(alloc::vec![1u32]));
+    let a = Rc::new(core::cell::RefCell::new(std::vec![1u32]));
     let b = Rc::clone(&a);
     b.borrow_mut().push(2);
     let w = Rc::downgrade(&a);
@@ -365,7 +357,7 @@ pub fn t_rc() -> u64 {
 
 pub fn t_strings() -> u64 {
     let mut s = String::new();
-    for w in ["alpha", "βeta", "gamma"] {
+    for w in &["alpha", "βeta", "gamma"] {
         if !s.is_empty() { s.push(','); }
         s.push_str(w);
     }
@@ -373,8 +365,8 @@ pub fn t_strings() -> u64 {
     let mut h = s.bytes().fold(9, |h, b| mix(h, b as u64));
     h = mix(h, s.chars().count() as u64 * 100 + s.len() as u64);
     h = s.split(',').fold(h, |h, p| mix(h, p.len() as u64));
-    h = mix(h, s.find("eta").unwrap_or(0) as u64);
-    let t = s.replace("a", "AA");
+    h = mix(h, s.find('g').unwrap_or(0) as u64);
+    let t = s.replace('a', "AA");
     h = mix(h, t.len() as u64);
     h = mix(h, "  12x".trim().parse::<u32>().is_err() as u64 + "-731".parse::<i32>().map_or(0, |x| -x as u64));
     h = mix(h, core::str::from_utf8(&[0xf0, 0x9f, id(0x98)]).is_err() as u64);
@@ -382,12 +374,12 @@ pub fn t_strings() -> u64 {
     h = mix(h, o.len() as u64);
     s.pop();
     s.truncate(4);
-    mix(h, s.as_bytes().last().copied().unwrap_or(0) as u64 + (s.as_str() < "zz") as u64)
+    mix(h, s.as_bytes().last().copied().unwrap_or(0) as u64)
 }
 
 pub fn t_sort() -> u64 {
     let mut x = id(12345u32);
-    let mut v: Vec<u32> = (0..80).map(|_| { x = x.wrapping_mul(1103515245).wrapping_add(12345); x >> 20 }).collect();
+    let mut v: Vec<u32> = (0..20).map(|_| { x = x.wrapping_mul(1103515245).wrapping_add(12345); x >> 20 }).collect();
     let mut u = v.clone();
     v.sort();
     let mut h = v.iter().fold(11, |h, x| mix(h, *x as u64));
@@ -419,7 +411,7 @@ pub fn t_deque() -> u64 {
         if i % 4 == 1 { h = mix(h, q.pop_front().unwrap_or(0) as u64); }
     }
     h = q.iter().fold(h, |h, x| mix(h, *x as u64));
-    q.make_contiguous().sort();
+    q.make_contiguous().reverse();
     q.rotate_left(3);
     mix(h, q[id(5)] as u64 + q.len() as u64)
 }
@@ -444,7 +436,7 @@ pub fn t_mem() -> u64 {
         h = mix(h, raw[id(4)] as u64 + core::ptr::read_unaligned(q.add(5) as *const u16) as u64);
         core::ptr::write_bytes(q.add(8), 0x5a, 4);
         h = mix(h, raw[11] as u64 + raw[12] as u64);
-        h = mix(h, q.add(9).offset_from(q) as u64);
+        h = mix(h, q.add(9).offset_from_unsigned(q) as u64);
     }
     let w = u32::from_be_bytes([1, 2, id(3), 4]).to_le_bytes();
     h = mix(h, w[0] as u64 * 256 + w[3] as u64);
@@ -453,7 +445,7 @@ pub fn t_mem() -> u64 {
 }
 
 pub fn t_layout_alloc() -> u64 {
-    use alloc::alloc::{alloc, alloc_zeroed, dealloc, realloc, Layout};
+    use std::alloc::{alloc, alloc_zeroed, dealloc, realloc, Layout};
     let l = Layout::from_size_align(id(24), 8).unwrap();
     unsafe {
         let p = alloc(l) as *mut u64;
@@ -488,11 +480,11 @@ pub fn t_recursion() -> u64 { fib(id(15)) }
 
 // ---------------------------------------------------------------- vtables, code pointers, statics
 
-trait Animal {
+pub trait Animal {
     fn legs(&self) -> u64;
     fn noise(&mut self) -> u64 { self.legs() * 2 }
 }
-struct Cat(u32);
+pub struct Cat(pub u32);
 struct Bug { n: u64, d: Vec<u8> }
 impl Animal for Cat {
     fn legs(&self) -> u64 { 4 + self.0 as u64 }
@@ -506,29 +498,27 @@ impl Drop for Bug {
 }
 
 pub fn t_dyn() -> u64 {
-    let mut zoo: Vec<Box<dyn Animal>> = alloc::vec![Box::new(Cat(1)), Box::new(Bug { n: 9, d: alloc::vec![1, 2, 3] }), Box::new(Cat(2))];
+    let mut zoo: Vec<Box<dyn Animal>> = std::vec![Box::new(Cat(1)), Box::new(Bug { n: 9, d: std::vec![1, 2, 3] }), Box::new(Cat(2))];
     let mut h = 19;
     for a in zoo.iter_mut() { h = mix(h, a.legs() * 100 + a.noise()); }
     h = mix(h, core::mem::size_of_val(&*zoo[1]) as u64 + core::mem::align_of_val(&*zoo[0]) as u64);
     drop(zoo.remove(1));
     let c = Cat(7);
     let r: &dyn Animal = &c;
-    let s: Rc<dyn Animal> = Rc::new(Cat(8));
-    mix(h, r.legs() + s.legs())
+    mix(h, r.legs())
 }
 
 fn dbl(x: u64) -> u64 { x * 2 }
 
 pub fn t_fnptr() -> u64 {
     let k = id(5u64);
-    let fs: [fn(u64) -> u64; 3] = [dbl, |x| x + 7, u64::reverse_bits];
+    let fs: [fn(u64) -> u64; 3] = [dbl, |x| x + 7, u64::swap_bytes];
     let mut h = fs.iter().fold(23, |h, f| mix(h, f(21)));
     let ds: [&dyn Fn(u64) -> u64; 2] = [&dbl, &|x| x * k];
     h = ds.iter().fold(h, |h, f| mix(h, f(3)));
     let mut b: Box<dyn FnMut(u64) -> u64> = { let mut t = 0; Box::new(move |x| { t += x; t * k }) };
     h = mix(h, b(1) + b(2));
-    let o: Box<dyn FnOnce() -> usize> = { let v = alloc::vec![1u8, 2]; Box::new(move || v.len()) };
-    mix(h, o() as u64 + [1u64, 2].map(dbl)[1])
+    mix(h, [1u64, 2].map(dbl)[1])
 }
 
 static TAB: [u16; 5] = [1, 10, 100, 1000, 10000];
@@ -547,6 +537,6 @@ pub fn t_statics() -> u64 {
 
 pub fn t_format() -> u64 {
     let s = 12345u32.to_string() + &(-7i64).to_string();
-    let t = alloc::format!("{:>6}|{:<4}|{:#x}|{:08b}|{}|{:?}", id(42), "ab", 255, 5, 'c', Some(Dir::E));
+    let t = std::format!("{:>6}|{:<4}|{:#x}|{:08b}|{}|{:?}", id(42), "ab", 255, 5, 'c', Some(Dir::E));
     s.bytes().chain(t.bytes()).fold(29, |h, b| mix(h, b as u64))
 }

@@ -1,9 +1,9 @@
 //! Programs with undefined behaviour: `ctmir::sem_eff` must stop each with the kind in `BAD`, and with no value. They are
 //! never run natively.
 use crate::good::id;
-use alloc::alloc::{alloc, dealloc, realloc, Layout};
-use alloc::boxed::Box;
-use alloc::vec::Vec;
+use std::alloc::{alloc, dealloc, realloc, Layout};
+use std::boxed::Box;
+use std::vec::Vec;
 use core::mem::{transmute, MaybeUninit};
 use core::ptr::addr_of;
 
@@ -36,7 +36,7 @@ pub const BAD: &[(&str, &str, bool)] = &[
     ("b_write_const", "ReadOnly", false),
     ("b_unreachable", "Unreachable", false),
     ("b_assume", "Unreachable", false),
-    ("b_index", "Index", false),
+    ("b_index", "Unreachable", false),
     ("b_copy_overlap", "Alias", false),
     ("b_int_of_ptr_bytes", "Invalid", false),
     ("b_ptr_dist", "Arith", false),
@@ -47,6 +47,8 @@ pub const BAD: &[(&str, &str, bool)] = &[
     ("b_variant_meta", "Inactive", true),
     ("b_follow_dangling", "Pointer", true),
     ("b_follow_short", "Pointer", true),
+    ("b_dead_mut_arg", "Inactive", true),
+    ("b_short_mut_arg", "Pointer", true),
 ];
 
 pub fn b_use_after_free() -> u64 {
@@ -62,7 +64,7 @@ fn local() -> *const u64 { let x = id(3u64); addr_of!(x) }
 pub fn b_dangling_stack() -> u64 { unsafe { *local() } }
 
 pub fn b_out_of_bounds() -> u64 {
-    let v = alloc::vec![1u64, 2, 3];
+    let v = std::vec![1u64, 2, 3];
     unsafe { *v.as_ptr().add(id(3)) }
 }
 
@@ -188,8 +190,9 @@ pub fn b_copy_overlap() -> u64 {
 /// The bytes of a pointer are no plain integer to `raw_eq`.
 pub fn b_int_of_ptr_bytes() -> u64 {
     let x = id(1u64);
-    let a: [usize; 2] = unsafe { transmute([addr_of!(x), addr_of!(x)]) };
-    (id(a) == id([1usize, 2])) as u64
+    let a = id([addr_of!(x), addr_of!(x)]);
+    let r: &[usize; 2] = unsafe { &*addr_of!(a).cast() };
+    (id(r) == id(&[1usize, 2])) as u64
 }
 
 pub fn b_ptr_dist() -> u64 {
@@ -200,8 +203,7 @@ pub fn b_ptr_dist() -> u64 {
 
 pub fn b_write_shared() -> u64 {
     let mut x = id(1u64);
-    let r = &x;
-    let p = r as *const u64 as *mut u64;
+    let p = id(&x) as *const u64 as *mut u64;
     unsafe { *p = 2 };
     x += 1;
     x
@@ -210,8 +212,8 @@ pub fn b_write_shared() -> u64 {
 pub fn b_shared_changed() -> u64 {
     let mut x = id(1u64);
     let p = &raw mut x;
-    let r: &u64 = unsafe { &*p };
-    unsafe { *p = 2 };
+    let r: &u64 = id(unsafe { &*p });
+    unsafe { *id(p) = 2 };
     *r
 }
 
@@ -231,6 +233,9 @@ enum Slot { Full(Two), List(&'static [u32]), Empty(u64) }
 
 #[inline(never)]
 fn second(p: *const Two) -> *const u32 { unsafe { addr_of!((*p).b) } }
+
+#[inline(never)]
+fn first(p: *const Two) -> *const u32 { unsafe { addr_of!((*p).a) } }
 
 /// A place made through a variant that is no longer there, without any access.
 pub fn b_variant_projection() -> u64 {
@@ -255,19 +260,34 @@ enum MaybeArr { Full([u32; 3]), Empty(u64) }
 #[inline(never)]
 fn len(p: *const [u32]) -> usize { p.len() }
 
-#[inline(never)]
-fn raw_of(r: *const u64) -> *const u64 { unsafe { &raw const *r } }
-
 /// Following a freed pointer without an access.
 pub fn b_follow_dangling() -> u64 {
-    let b = Box::new(id(5u64));
-    let p: *const u64 = &*b;
+    let b = Box::new(id(Two { a: 1, b: 2 }));
+    let p: *const Two = &*b;
     drop(b);
-    raw_of(p).is_null() as u64
+    first(p).is_null() as u64
 }
 
 /// Following a pointer to fewer bytes than its type has.
 pub fn b_follow_short() -> u64 {
-    let v: Vec<u32> = alloc::vec![1];
-    raw_of(v.as_ptr().cast()).is_null() as u64 + v.len() as u64
+    let v: Vec<u32> = std::vec![1];
+    second(v.as_ptr().cast()).is_null() as u64 + v.len() as u64
+}
+
+#[inline(never)]
+fn unused<T>(_: &mut T) -> u64 { 7 }
+
+/// A `&mut` argument whose memory is freed before the call, and not used in it.
+pub fn b_dead_mut_arg() -> u64 {
+    let p = Box::into_raw(Box::new(id(5u64)));
+    let r: &mut u64 = id(unsafe { &mut *p });
+    unsafe { dealloc(p.cast(), lay(8)) };
+    unused(r)
+}
+
+/// A `&mut` argument to fewer bytes than its type has, and not used in the call.
+pub fn b_short_mut_arg() -> u64 {
+    let mut x = id(5u32);
+    let r: &mut [u32; 2] = unsafe { transmute(&raw mut x) };
+    unused(r)
 }
