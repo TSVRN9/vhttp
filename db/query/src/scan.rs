@@ -10,6 +10,7 @@ use crate::ixscan::*;
 use crate::layout::*;
 use crate::map::*;
 use crate::meter::*;
+use crate::pile::*;
 use crate::plan::*;
 #[cfg(verus_only)]
 use crate::reach::*;
@@ -275,11 +276,9 @@ pub fn scan<M: OrderedMap>(m: &mut Meter<M>, q: &Stage, s: &mut Sink, tabs: &Vec
         lemma_last_table(q@, s.acc(), vals(row@), tab_rows(tabs@, db).skip(d as int));
     }
     if d == tabs.len() {
-        let ghost n = s.rows@.len();
         assert(tab_rows(tabs@, db).skip(d as int).len() == 0);
         assert(tab_tables(tabs@, db).skip(d as int).len() == 0);
-        step_exec(q, s, row);
-        m.hold(Ghost((s.rows@.len() - n) as nat));
+        step_exec(m, q, s, row);
         Ok(())
     } else {
         let _count = tabs.len();
@@ -595,7 +594,7 @@ fn scan_pk<M: OrderedMap>(
     proof {
         lemma_scan_free(q@, acc0, w, sel, ts);
     }
-    m.hold(Ghost(1));  // the row at hand
+    let at_hand = m.take(Ghost(1));  // for the row that is read
     proof {
         lemma_way_ends(b0, m.work(), more, all, n0, n0);
     }
@@ -717,7 +716,7 @@ fn scan_pk<M: OrderedMap>(
     proof {
         lemma_way_ends(b0, m.work(), Cost { reads: 1, ..more }, all, n0, s.rows@.len());
     }
-    m.free(Ghost(1));
+    m.give(at_hand);
     Ok(())
 }
 
@@ -871,7 +870,7 @@ fn scan_ix<M: OrderedMap>(
         lemma_index_read(b0, m.work(), far, sel.len(), all, n0);
     }
     let ghost b1 = Work { peak: m.work().peak, ..b0 };
-    m.hold(Ghost(1));  // the row at hand
+    let at_hand = m.take(Ghost(1));  // for the row that is read
     proof {
         lemma_way_ends(b1, m.work(), more, all, n0, n0);
     }
@@ -935,7 +934,7 @@ fn scan_ix<M: OrderedMap>(
             lemma_way_fails(b1, b, more, rows_cost(q@, a, w, sel.skip(l as int), ts), all, n0, n1);
             assert(rows(ks@)[l as int] == vals(ks@[l as int]@));
         }
-        let x = match fetch_row(m, &t.head, &ks[l], Ghost(n), Ghost(i), Ghost(db)) {
+        let x = match fetch_row(m, &t.head, ks.at(l), Ghost(n), Ghost(i), Ghost(db)) {
             Ok(x) => x,
             Err(e) => return Err(e),
         };
@@ -963,7 +962,8 @@ fn scan_ix<M: OrderedMap>(
         lemma_way_ends(b1, m.work(), more, all, n0, s.rows@.len());
         lemma_index_done(b0, b1, far, more, all, n0);
     }
-    m.free(Ghost(ks@.len() + 1));
+    m.give(ks.free());
+    m.give(at_hand);
     Ok(())
 }
 
@@ -994,7 +994,7 @@ proof fn lemma_cross_rows_one(rs: Seq<SRow>, ts: Seq<Seq<SRow>>)
 /// read.
 #[verifier::spinoff_prover]
 pub fn collect_scan<M: OrderedMap>(m: &mut Meter<M>, q: &Stage, tabs: &Vec<Tab>, Ghost(db): Ghost<SDb>) -> (r: Result<
-    Result<Vec<Row>, SqlErr>,
+    Result<Pile<Row>, SqlErr>,
     M::Error,
 >)
     requires
@@ -1041,11 +1041,13 @@ pub fn collect_scan<M: OrderedMap>(m: &mut Meter<M>, q: &Stage, tabs: &Vec<Tab>,
     let ghost n = s.rows@.len();
     assert(rows_of(tab_tables(tabs@, db)) =~= tab_rows(tabs@, db));
     assert(rows(s.rows@).len() == n);
-    let r = s.done();
-    if r.is_err() {
-        m.free(Ghost(n));
+    match s.done() {
+        Ok(v) => Ok(Ok(v)),
+        Err((e, places)) => {
+            m.give(places);
+            Ok(Err(e))
+        },
     }
-    Ok(r)
 }
 
 } // verus!

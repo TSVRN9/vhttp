@@ -10,6 +10,7 @@ use crate::map::*;
 use crate::meter::*;
 #[cfg(verus_only)]
 use crate::reach::*;
+use crate::pile::*;
 use crate::scan::*;
 use crate::sem::*;
 use crate::sort::*;
@@ -29,7 +30,7 @@ pub open spec fn more_ok(more: Seq<Vec<Tab>>, steps: Seq<SStep>, db: SDb) -> boo
 }
 
 /// A stage that keeps the first `n` columns.
-pub fn own_stage(pred: &XExpr, n: usize) -> (r: Stage)
+pub fn own_stage<'a>(pred: &XExpr<'a>, n: usize) -> (r: Stage<'a>)
     ensures
         r@ == (SStage { pred: rv(*pred), out: own_cols(n as nat), cap: None }),
 {
@@ -39,7 +40,7 @@ pub fn own_stage(pred: &XExpr, n: usize) -> (r: Stage)
         invariant
             i <= n,
             out@.len() == i,
-            forall|j: int| 0 <= j < i ==> rv(#[trigger] out@[j]) == RExpr::<Seq<u8>>::Col(j as usize),
+            forall|j: int| 0 <= j < i ==> rv(#[trigger] out@[j]) == RExpr::<Seq<u8>, Seq<SVal>>::Col(j as usize),
         decreases n - i,
     {
         out.push(RExpr::Col(i));
@@ -80,7 +81,7 @@ pub open spec fn mate_cost(w: SRow, s: SStep, db: SDb) -> Cost {
 
 /// Adds the row `w` with its partners to `out` (`sem::mates`).
 #[verifier::spinoff_prover]
-fn mates_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Step, st: &Stage, tab: &Vec<Tab>, w: Row, out: &mut Vec<Row>, Ghost(db): Ghost<SDb>) -> (r:
+fn mates_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Step, st: &Stage, tab: &Vec<Tab>, w: Row, out: &mut Pile<Row>, Ghost(db): Ghost<SDb>) -> (r:
     Result<Result<(), SqlErr>, M::Error>)
     requires
         ready(*old(m), db),
@@ -98,7 +99,7 @@ fn mates_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Step, st: &Stage, tab: &Vec<T
                     let k = final(out)@.len() - old(out)@.len();
                     0 <= k <= c.reads + 1 && spent(w0, w1, c, k as nat, true)
                 },
-                Ok(Err(_)) => spent(w0, w1, Cost { peak: c.reads + c.peak, ..c }, 0, true),
+                Ok(Err(_)) => final(out)@ == old(out)@ && spent(w0, w1, Cost { peak: c.reads + c.peak, ..c }, 0, true),
                 Err(_) => spent(w0, w1, c, 0, false),
             }
         }),
@@ -128,9 +129,9 @@ fn mates_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Step, st: &Stage, tab: &Vec<T
         Err(e) => return Err(e),
     }
     let ghost n = sink.rows@.len();
-    let mut found = match sink.done() {
-        Err(e) => {
-            m.free(Ghost(n));
+    let found = match sink.done() {
+        Err((e, places)) => {
+            m.give(places);
             return Ok(Err(e));
         },
         Ok(v) => v,
@@ -138,12 +139,12 @@ fn mates_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Step, st: &Stage, tab: &Vec<T
     assert(rows(found@).len() == n);
     let ghost o = out@;
     if s.left && found.len() == 0 {
-        out.push(padded(row, s.width));
-        m.hold(Ghost(1));
+        let Tracked(mut place) = m.take(Ghost(1));
+        out.push(padded(row, s.width), Tracked(&mut place));
         assert(rows(out@) =~= rows(o) + seq![vals(w@) + nulls(s.width as nat)]);
     } else {
         let ghost f = found@;
-        out.append(&mut found);
+        out.append(found);
         assert(rows(out@) =~= rows(o) + rows(f));
     }
     Ok(Ok(()))
@@ -216,8 +217,8 @@ pub open spec fn swapped(a: Work, b: Work, c: Cost, n0: nat, n1: nat) -> bool {
 
 /// `sem::join_rows`. The rows `ws` go.
 #[verifier::spinoff_prover]
-fn join_rows_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Vec<Row>, s: &Step, tab: &Vec<Tab>, Ghost(db): Ghost<SDb>) -> (r: Result<
-    Result<Vec<Row>, SqlErr>,
+fn join_rows_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Pile<Row>, s: &Step, tab: &Vec<Tab>, Ghost(db): Ghost<SDb>) -> (r: Result<
+    Result<Pile<Row>, SqlErr>,
     M::Error,
 >)
     requires
@@ -255,7 +256,7 @@ fn join_rows_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Vec<Row>, s: &Step, tab: 
     let ghost w0 = m.work();
     let ghost n0 = ws@.len();
     let st = own_stage(&s.on, s.to);
-    let mut out: Vec<Row> = Vec::new();
+    let mut out: Pile<Row> = Pile::new();
     let n = ws.len();
     let mut i = 0;
     proof {
@@ -287,14 +288,15 @@ fn join_rows_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Vec<Row>, s: &Step, tab: 
             lemma_one_more(all, i as int, s@, db);
             assert(all[i as int] == vals(ws@[i as int]@));
         }
-        let w = tail_row(&ws[i]);
+        let w = tail_row(ws.at(i));
         let ghost held = out@.len();
         match mates_exec(m, s, &st, tab, w, &mut out, Ghost(db))? {
             Err(e) => {
                 proof {
                     lemma_join_rows_err(all, i + 1, s@, db);
                 }
-                m.free(Ghost((held + n0) as nat));
+                m.give(out.free());
+                m.give(ws.free());
                 return Ok(Err(e));
             },
             Ok(_) => {},
@@ -303,7 +305,7 @@ fn join_rows_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Vec<Row>, s: &Step, tab: 
     }
     assert(all.take(n as int) =~= all);
     assert(rows(out@).len() == out@.len());
-    m.free(Ghost(n0));
+    m.give(ws.free());
     Ok(Ok(out))
 }
 
@@ -329,9 +331,9 @@ fn tail_row(r: &Row) -> (x: Row)
 
 /// `sem::join_steps` from the `j`-th step on.
 #[verifier::spinoff_prover]
-pub fn join_steps_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Vec<Row>, steps: &Vec<Step>, more: &Vec<Vec<Tab>>, j: usize, Ghost(db): Ghost<
+pub fn join_steps_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Pile<Row>, steps: &Vec<Step>, more: &Vec<Vec<Tab>>, j: usize, Ghost(db): Ghost<
     SDb,
->) -> (r: Result<Result<Vec<Row>, SqlErr>, M::Error>)
+>) -> (r: Result<Result<Pile<Row>, SqlErr>, M::Error>)
     requires
         ready(*old(m), db),
         more_ok(more@, stepsv(steps@), db),

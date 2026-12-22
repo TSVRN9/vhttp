@@ -1,5 +1,6 @@
 //! The statement parser, category by category, and the proof that it decides `grammar::says`.
 use crate::ast::*;
+use crate::fold::*;
 #[cfg(verus_only)]
 use crate::grammar::*;
 use crate::lex::*;
@@ -2814,9 +2815,85 @@ pub fn parse_tokens(t: &Vec<Token>) -> (r: Option<Stmt>)
     }
 }
 
-/// The text `s` is the statement `q`.
+/// `s` is the text of the statement `q`. One with subqueries is a `With`: `fold` tells them from the rest.
 pub open spec fn is_text(s: Seq<u8>, q: SStmt) -> bool {
-    lex(s) matches Some(t) && says(t, q)
+    lex(s) matches Some(t) && fold(t) matches Some((bodies, flat)) && if bodies.len() == 0 {
+        says(flat, q)
+    } else {
+        q matches SStmt::With { subs, main } && says(flat, *main) && say_subs(bodies, subs)
+    }
+}
+
+pub open spec fn say_subs(bodies: Seq<(Use, Seq<STok>)>, subs: Seq<SSubQ>) -> bool {
+    subs.len() == bodies.len() && forall|i: int|
+        0 <= i < subs.len() ==> (#[trigger] subs[i]).of == bodies[i].0 && says(bodies[i].1, SStmt::Select(subs[i].q))
+}
+
+/// A text is that of at most one statement.
+pub proof fn lemma_one_text(s: Seq<u8>, p: SStmt, q: SStmt)
+    requires
+        is_text(s, p),
+        is_text(s, q),
+    ensures
+        p == q,
+{
+    hide(says);
+    let (bodies, flat) = fold(lex(s)->0)->0;
+    if bodies.len() == 0 {
+        lemma_unambiguous(flat, p, q);
+    } else {
+        lemma_unambiguous(flat, *(p->main), *(q->main));
+        let (a, b) = (p->subs, q->subs);
+        assert forall|i: int| 0 <= i < a.len() implies a[i] == b[i] by {
+            lemma_unambiguous(bodies[i].1, SStmt::Select(a[i].q), SStmt::Select(b[i].q));
+        }
+        assert(a =~= b);
+    }
+}
+
+/// Parses the subqueries.
+fn parse_subs(bodies: &Vec<Body>) -> (r: Option<Vec<SubQ>>)
+    ensures
+        match r {
+            Some(v) => say_subs(bodiesv(bodies@), subqs(v@)),
+            None => forall|v: Seq<SSubQ>| !say_subs(bodiesv(bodies@), v),
+        },
+{
+    hide(says);
+    let ghost w = bodiesv(bodies@);
+    let mut out: Vec<SubQ> = Vec::new();
+    let mut i = 0;
+    while i < bodies.len()
+        invariant
+            i <= bodies@.len(),
+            w == bodiesv(bodies@),
+            out@.len() == i,
+            forall|j: int| 0 <= j < i ==> (#[trigger] out@[j]).of == w[j].0 && says(w[j].1, SStmt::Select(out@[j].q@)),
+        decreases bodies@.len() - i,
+    {
+        assert(w[i as int] == (bodies@[i as int].0, toks(bodies@[i as int].1@)));
+        match parse_tokens(&bodies[i].1) {
+            Some(Stmt::Select(q)) => {
+                out.push(SubQ { of: bodies[i].0, q });
+            },
+            _r => {
+                proof {
+                    assert forall|v: Seq<SSubQ>| !say_subs(w, v) by {
+                        if say_subs(w, v) {
+                            assert(v[i as int].of == w[i as int].0);
+                            if let Some(q) = _r {
+                                lemma_unambiguous(w[i as int].1, q@, SStmt::Select(v[i as int].q));
+                            }
+                        }
+                    }
+                }
+                return None;
+            },
+        }
+        i += 1;
+    }
+    assert(forall|j: int| 0 <= j < subqs(out@).len() ==> #[trigger] subqs(out@)[j] == out@[j]@);
+    Some(out)
 }
 
 /// Parses a text: finds the one statement it is, or that it is none.
@@ -2827,18 +2904,51 @@ pub fn parse(s: &[u8]) -> (r: Option<Stmt>)
             None => forall|p: SStmt| !is_text(s@, p),
         },
 {
-    match lex_exec(s) {
-        Some(t) => {
-            let r = parse_tokens(&t);
-            proof {
-                if let Some(ref q) = r {
-                    assert forall|p: SStmt| is_text(s@, p) implies p == q@ by {
-                        lemma_unambiguous(toks(t@), p, q@);
-                    }
-                }
+    hide(says);
+    let t = match lex_exec(s) {
+        Some(t) => t,
+        None => return None,
+    };
+    let r = parse_lexed(&t);
+    proof {
+        if let Some(ref q) = r {
+            assert forall|p: SStmt| is_text(s@, p) implies p == q@ by {
+                lemma_one_text(s@, p, q@);
             }
-            r
-        },
+        }
+    }
+    r
+}
+
+fn parse_lexed(t: &Vec<Token>) -> (r: Option<Stmt>)
+    ensures
+        forall|s: Seq<u8>| #[trigger]
+            lex(s) == Some(toks(t@)) ==> match r {
+                Some(q) => is_text(s, q@),
+                None => forall|p: SStmt| !is_text(s, p),
+            },
+{
+    hide(says);
+    hide(fold);
+    if !has_sub(t) {
+        proof {
+            lemma_fold_plain(toks(t@));
+        }
+        return parse_tokens(t);
+    }
+    let (bodies, flat) = match fold_exec(t) {
+        Some(x) => x,
+        None => return None,
+    };
+    let main = match parse_tokens(&flat) {
+        Some(q) => q,
+        None => return None,
+    };
+    if bodies.len() == 0 {
+        return Some(main);
+    }
+    match parse_subs(&bodies) {
+        Some(subs) => Some(Stmt::With { subs, main: Box::new(main) }),
         None => None,
     }
 }

@@ -9,10 +9,21 @@ verus! {
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum K {
     Alter, AddColumn, Column,
-    And, As, Asc, Begin, Between, Boolean, By, Case, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, False, From, Group, Having,
+    And, As, Asc, Begin, Between, Boolean, By, Case, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, Exists, False, From, Group, Having,
     In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, Rollback,
     Select, Set, Sum, Table, Text, Then, True, Unique, Update, Values, When, Where,
     LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
+}
+
+/// What a subquery is used for, which decides how many of its rows count.
+#[derive(PartialEq, Eq, Structural, Clone, Copy)]
+pub enum Use {
+    /// `EXISTS (SELECT ..)`
+    Exists,
+    /// `x [NOT] IN (SELECT ..)`
+    List,
+    /// `(SELECT ..)` as a value.
+    Value,
 }
 
 pub enum Tok<T> {
@@ -21,6 +32,8 @@ pub enum Tok<T> {
     Str(T),
     Num(u64),
     Param(u64),
+    /// In place of the `k`-th subquery (`fold::fold`); the lexer gives none.
+    Sub(Use, u64),
 }
 
 pub type Token = Tok<Vec<u8>>;
@@ -39,6 +52,7 @@ impl View for Tok<Vec<u8>> {
             Tok::Str(t) => Tok::Str(t@),
             Tok::Num(n) => Tok::Num(n),
             Tok::Param(n) => Tok::Param(n),
+            Tok::Sub(u, k) => Tok::Sub(u, k),
         }
     }
 }
@@ -68,6 +82,8 @@ pub enum Expr<T> {
     Bool(bool),
     /// `$n`, counted from 1.
     Param(u64),
+    /// The `k`-th subquery, counted from 0. `x IN (SELECT ..)` is `In(x, false, Sub(Use::List, k))`.
+    Sub(Use, u64),
     /// `[table.]column`
     Col(Option<T>, T),
     Paren(Box<Expr<T>>),
@@ -112,6 +128,7 @@ pub open spec fn ev(e: PExpr) -> SExpr
         Expr::Null => Expr::Null,
         Expr::Bool(b) => Expr::Bool(b),
         Expr::Param(n) => Expr::Param(n),
+        Expr::Sub(u, k) => Expr::Sub(u, k),
         Expr::Col(q, c) => Expr::Col(oname(q), c@),
         Expr::Paren(x) => Expr::Paren(Box::new(ev(*x))),
         Expr::Not(x) => Expr::Not(Box::new(ev(*x))),
@@ -307,6 +324,17 @@ pub struct SSelect {
     pub limit: Option<SLimitC>,
 }
 
+/// `(SELECT ..)` in an expression.
+pub struct SubQ {
+    pub of: Use,
+    pub q: Select,
+}
+
+pub struct SSubQ {
+    pub of: Use,
+    pub q: SSelect,
+}
+
 #[allow(inconsistent_fields)]
 /// In `Insert`, an empty `cols` is no column list.
 pub enum Stmt {
@@ -323,6 +351,8 @@ pub enum Stmt {
     Begin,
     Commit,
     Rollback,
+    /// A statement with subqueries: `main` has `Expr::Sub(i)` and so on for the `i`-th, and a subquery may have those before it.
+    With { subs: Vec<SubQ>, main: Box<Stmt> },
 }
 
 #[allow(inconsistent_fields)]
@@ -339,6 +369,7 @@ pub enum SStmt {
     Begin,
     Commit,
     Rollback,
+    With { subs: Seq<SSubQ>, main: Box<SStmt> },
 }
 
 // ---- views ----
@@ -477,36 +508,55 @@ impl View for Select {
     }
 }
 
+impl View for SubQ {
+    type V = SSubQ;
+
+    open spec fn view(&self) -> SSubQ {
+        SSubQ { of: self.of, q: self.q@ }
+    }
+}
+
+pub open spec fn subqs(s: Seq<SubQ>) -> Seq<SSubQ> {
+    s.map_values(|x: SubQ| x@)
+}
+
 impl View for Stmt {
     type V = SStmt;
 
     open spec fn view(&self) -> SStmt {
-        match *self {
-            Stmt::Create { name, cols, cons } => SStmt::Create {
-                name: name@,
-                cols: cols@.map_values(|x: ColDef| x@),
-                cons: cons@.map_values(|x: TabCon| x@),
-            },
-            Stmt::Drop { name } => SStmt::Drop { name: name@ },
-            Stmt::CreateIndex { name, table, cols, uniq } => SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@), uniq },
-            Stmt::DropIndex { name, table } => SStmt::DropIndex { name: name@, table: table@ },
-            Stmt::AddColumn { table, word, col } => SStmt::AddColumn { table: table@, word, col: col@ },
-            Stmt::Insert { table, cols, rows } => SStmt::Insert {
-                table: table@,
-                cols: names(cols@),
-                rows: rows@.map_values(|r: Vec<PExpr>| exprs(r@)),
-            },
-            Stmt::Select(s) => SStmt::Select(s@),
-            Stmt::Update { table, sets, wher } => SStmt::Update {
-                table: table@,
-                sets: sets@.map_values(|x: SetItem| x@),
-                wher: oev(wher),
-            },
-            Stmt::Delete { table, wher } => SStmt::Delete { table: table@, wher: oev(wher) },
-            Stmt::Begin => SStmt::Begin,
-            Stmt::Commit => SStmt::Commit,
-            Stmt::Rollback => SStmt::Rollback,
-        }
+        stmtv(*self)
+    }
+}
+
+pub open spec fn stmtv(s: Stmt) -> SStmt
+    decreases s,
+{
+    match s {
+        Stmt::Create { name, cols, cons } => SStmt::Create {
+            name: name@,
+            cols: cols@.map_values(|x: ColDef| x@),
+            cons: cons@.map_values(|x: TabCon| x@),
+        },
+        Stmt::Drop { name } => SStmt::Drop { name: name@ },
+        Stmt::CreateIndex { name, table, cols, uniq } => SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@), uniq },
+        Stmt::DropIndex { name, table } => SStmt::DropIndex { name: name@, table: table@ },
+        Stmt::AddColumn { table, word, col } => SStmt::AddColumn { table: table@, word, col: col@ },
+        Stmt::Insert { table, cols, rows } => SStmt::Insert {
+            table: table@,
+            cols: names(cols@),
+            rows: rows@.map_values(|r: Vec<PExpr>| exprs(r@)),
+        },
+        Stmt::Select(s) => SStmt::Select(s@),
+        Stmt::Update { table, sets, wher } => SStmt::Update {
+            table: table@,
+            sets: sets@.map_values(|x: SetItem| x@),
+            wher: oev(wher),
+        },
+        Stmt::Delete { table, wher } => SStmt::Delete { table: table@, wher: oev(wher) },
+        Stmt::Begin => SStmt::Begin,
+        Stmt::Commit => SStmt::Commit,
+        Stmt::Rollback => SStmt::Rollback,
+        Stmt::With { subs, main } => SStmt::With { subs: subqs(subs@), main: Box::new(stmtv(*main)) },
     }
 }
 

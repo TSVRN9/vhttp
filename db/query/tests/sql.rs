@@ -63,6 +63,7 @@ fn err(e: SqlErr) -> &'static str {
         SqlErr::PrimaryKey => "primary key",
         SqlErr::TxnControl => "txn",
         SqlErr::TooMany => "too many",
+        SqlErr::WrongCount => "count",
         _ => "other",
     }
 }
@@ -409,4 +410,47 @@ fn case_and_functions() {
     // a function's name can still be a column's
     db.rows("CREATE TABLE u (length INT PRIMARY KEY)");
     assert_eq!(db.rows("SELECT length FROM u"), "");
+}
+
+#[test]
+fn subqueries() {
+    let mut db = Db::new(T);
+    for s in ["CREATE TABLE u (id INT PRIMARY KEY, t INT, s TEXT)", "INSERT INTO u VALUES (1, 2, 'a'), (2, 2, 'b'), (3, 9, NULL)"] {
+        db.rows(s);
+    }
+    assert_eq!(db.rows("SELECT id FROM t WHERE id IN (SELECT t FROM u)"), "2");
+    assert_eq!(db.rows("SELECT id FROM t WHERE id NOT IN (SELECT t FROM u) ORDER BY id"), "1;3");
+    assert_eq!(db.rows("SELECT id FROM t WHERE n = (SELECT MAX(n) FROM t)"), "2");
+    assert_eq!(db.rows("SELECT (SELECT n FROM t WHERE id = 7), (SELECT COUNT(*) FROM u) + 1"), "null,4");
+    assert_eq!(db.rows("SELECT COUNT(*) FROM t WHERE EXISTS (SELECT * FROM u WHERE s = 'b')"), "3");
+    assert_eq!(db.rows("SELECT COUNT(*) FROM t WHERE NOT EXISTS (SELECT * FROM u WHERE s = 'b')"), "0");
+    // a NULL in the list: then no value is surely not in it
+    assert_eq!(db.rows("SELECT 1 IN (SELECT n FROM t), 10 IN (SELECT n FROM t), 1 NOT IN (SELECT n FROM t)"), "null,true,null");
+    assert_eq!(db.rows("SELECT NULL IN (SELECT n FROM t WHERE id > 9), NULL IN (SELECT id FROM t)"), "false,null");
+    // one inside another, and in the other statements
+    assert_eq!(db.rows("SELECT s FROM u WHERE t IN (SELECT id FROM t WHERE n = (SELECT MAX(n) FROM t)) ORDER BY s"), "a;b");
+    assert_eq!(db.rows("UPDATE t SET n = (SELECT SUM(id) FROM u) WHERE id IN (SELECT t FROM u)"), "1");
+    assert_eq!(db.rows("INSERT INTO t VALUES ((SELECT MAX(id) + 1 FROM t), 0)"), "1");
+    assert_eq!(db.rows("SELECT * FROM t"), "1,10;2,6;3,null;4,0");
+    // the whole statement sees the table as it was
+    assert_eq!(db.rows("DELETE FROM t WHERE n < (SELECT MAX(n) FROM t)"), "2");
+    assert_eq!(db.rows("SELECT id FROM t"), "1;3");
+}
+
+#[test]
+fn subqueries_that_are_refused() {
+    let mut db = Db::new(T);
+    assert_eq!(db.err("SELECT (SELECT n FROM t)"), "count");
+    assert_eq!(db.err("SELECT (SELECT id, n FROM t WHERE id = 1)"), "count");
+    assert_eq!(db.err("SELECT 1 IN (SELECT * FROM t)"), "count");
+    assert_eq!(db.err("SELECT 'a' IN (SELECT id FROM t)"), "type");
+    assert_eq!(db.err("SELECT id FROM t WHERE (SELECT id FROM t WHERE id = 1)"), "type");
+    assert_eq!(db.err("SELECT id FROM t WHERE EXISTS (SELECT id FROM t;)"), "syntax");
+    assert_eq!(db.err("SELECT id FROM t WHERE id IN (SELECT id FROM t"), "syntax");
+    assert_eq!(db.err("SELECT EXISTS (1)"), "syntax");
+    // a column of the statement around it
+    assert_eq!(db.err("SELECT id FROM t x WHERE EXISTS (SELECT * FROM t y WHERE y.n = x.n)"), "column");
+    let many = |n: usize| format!("SELECT 0{}", " + (SELECT 1)".repeat(n));
+    assert_eq!(db.rows(&many(64)), "64");
+    assert_eq!(db.err(&many(65)), "syntax");
 }

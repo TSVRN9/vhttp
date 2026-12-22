@@ -19,13 +19,14 @@ use crate::sem::*;
 use crate::slots::*;
 use crate::store::*;
 use crate::val::*;
+use crate::pile::*;
 use vstd::prelude::*;
 
 verus! {
 
 /// The entries of all rows in the index `x`, which the table may or may not have.
 fn all_spots<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (r: Result<
-    Vec<(Vec<u8>, Vec<u8>)>,
+    Pile<(Vec<u8>, Vec<u8>)>,
     M::Error,
 >)
     requires
@@ -50,7 +51,7 @@ fn all_spots<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Ind
     let ghost w = rows_spots(n, sc@, x@, rs);
     let ih = ix_head_exec(hd, &x.name, Ghost(n));
     let mut cur = Cursor::new(copy_bytes(hd.as_slice()), cap_exec(hd.as_slice()));
-    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut out: Pile<(Vec<u8>, Vec<u8>)> = Pile::new();
     proof {
         lemma_scan_all(db, n);
     }
@@ -91,8 +92,8 @@ fn all_spots<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Ind
             Err(e) => return Err(e),
             Ok(None) => break,
             Ok(Some((_, r))) => {
-                out.push(ix_spot_exec(&ih, sc, x, &r, Ghost(n)));
-                m.hold(Ghost(1));
+                let Tracked(mut place) = m.take(Ghost(1));
+                out.push(ix_spot_exec(&ih, sc, x, &r, Ghost(n)), Tracked(&mut place));
             },
         }
     }
@@ -132,8 +133,8 @@ pub fn add_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, x:
     let val = encode_schema(&sc);
     m.put(key.as_slice(), val.as_slice())?;
     assert(spotsv(ks@).len() == ks@.len());
-    set_spots(m, &ks, true, Ghost(known_spots(db)))?;
-    m.free(Ghost(ks@.len()));
+    set_spots(m, ks.all(), true, Ghost(known_spots(db)))?;
+    m.give(ks.free());
     Ok(())
 }
 
@@ -170,8 +171,8 @@ pub fn remove_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema,
     let val = encode_schema(&sc);
     m.put(key.as_slice(), val.as_slice())?;
     assert(spotsv(ks@).len() == ks@.len());
-    set_spots(m, &ks, false, Ghost(known_spots(db)))?;
-    m.free(Ghost(ks@.len()));
+    set_spots(m, ks.all(), false, Ghost(known_spots(db)))?;
+    m.give(ks.free());
     Ok(())
 }
 

@@ -1,8 +1,8 @@
 //! What a statement costs. `Meter` is the map a statement runs on, and counts what is asked of it: nothing in this crate reaches
 //! the store in another way, and the counts are private to this file, so `reads` and `writes` cannot be understated.
 //!
-//! `held` is a ledger, not a law of the language: next to each list of rows or keys that can grow with the data, the code says
-//! how much it takes (`hold`) and when it lets go (`free`), and `peak` is the most there ever was. `cmps` is the comparisons of
+//! `held` is the places for rows and keys that were given out (`Room`) and not given back; `peak` is the most there ever was. A list that
+//! can grow with the data is a `pile::Pile`, which cannot grow without a place, so none can be left out. `cmps` is the comparisons of
 //! rows that sorting and grouping made (`sort::Tally`).
 use crate::map::*;
 #[cfg(verus_only)]
@@ -51,6 +51,11 @@ pub open spec fn free_of_charge() -> Cost {
     Cost { reads: 0, writes: 0, cmps: 0, peak: 0 }
 }
 
+/// What a new `Meter` shows.
+pub open spec fn no_work() -> Work {
+    Work { reads: 0, writes: 0, cmps: 0, held: 0, peak: 0 }
+}
+
 pub open spec fn most(a: nat, b: nat) -> nat {
     if a >= b {
         a
@@ -78,6 +83,45 @@ pub open spec fn spent(a: Work, b: Work, c: Cost, kept: nat, ok: bool) -> bool {
 pub ghost struct MeterBase<M: OrderedMap> {
     pub base: M::Base,
     pub end: M,
+}
+
+/// Places in memory for `n` rows or keys. Linear, as `Budget` of the server's `byteq`: neither `Copy` nor `Clone`, and only
+/// `Meter::take` makes one that is not empty. A `pile::Pile` needs one for each entry.
+pub tracked struct Room {
+    #[allow(dead_code)]
+    ghost n: nat,
+}
+
+impl Room {
+    pub closed spec fn n(&self) -> nat {
+        self.n
+    }
+
+    pub proof fn none() -> (tracked r: Room)
+        ensures
+            r.n() == 0,
+    {
+        Room { n: 0 }
+    }
+
+    /// Takes `k` places off.
+    pub proof fn split(tracked &mut self, k: nat) -> (tracked r: Room)
+        requires
+            k <= old(self).n(),
+        ensures
+            r.n() == k,
+            final(self).n() == old(self).n() - k,
+    {
+        self.n = (self.n - k) as nat;
+        Room { n: k }
+    }
+
+    pub proof fn join(tracked &mut self, tracked r: Room)
+        ensures
+            final(self).n() == old(self).n() + r.n(),
+    {
+        self.n = self.n + r.n;
+    }
 }
 
 pub struct Meter<'a, M: OrderedMap> {
@@ -109,7 +153,7 @@ impl<'a, M: OrderedMap> Meter<'a, M> {
             !r.failed(),
             r.map() == *old(m),
             r.view() == old(m).view(),
-            r.work() == (Work { reads: 0, writes: 0, cmps: 0, held: 0, peak: 0 }),
+            r.work() == no_work(),
             r.base().base == old(m).base(),
             r.base().end == *final(m),
     {
@@ -126,16 +170,19 @@ impl<'a, M: OrderedMap> Meter<'a, M> {
     {
     }
 
-    /// Gives the map back.
-    pub fn finish(self)
+    /// Gives the map back, and says what was counted.
+    pub fn finish(self) -> (w: Ghost<Work>)
         ensures
             self.base().end == self.map(),
+            w@ == self.work(),
     {
+        self.w
     }
 
-    /// `n` more rows or keys are in memory.
-    pub fn hold(&mut self, Ghost(n): Ghost<nat>)
+    /// Places for `n` more rows or keys.
+    pub fn take(&mut self, Ghost(n): Ghost<nat>) -> (r: Tracked<Room>)
         ensures
+            r@.n() == n,
             same_map(*old(self), *final(self)),
             final(self).work() == (Work {
                 held: old(self).work().held + n,
@@ -145,18 +192,20 @@ impl<'a, M: OrderedMap> Meter<'a, M> {
     {
         let ghost w = self.w@;
         self.w = Ghost(Work { held: w.held + n, peak: most(w.peak, w.held + n), ..w });
+        let tracked r = Room { n };
+        Tracked(r)
     }
 
-    /// `n` of them are not any more.
-    pub fn free(&mut self, Ghost(n): Ghost<nat>)
+    /// Takes places back.
+    pub fn give(&mut self, Tracked(r): Tracked<Room>)
         requires
-            n <= old(self).work().held,
+            r.n() <= old(self).work().held,
         ensures
             same_map(*old(self), *final(self)),
-            final(self).work() == (Work { held: (old(self).work().held - n) as nat, ..old(self).work() }),
+            final(self).work() == (Work { held: (old(self).work().held - r.n()) as nat, ..old(self).work() }),
     {
         let ghost w = self.w@;
-        self.w = Ghost(Work { held: (w.held - n) as nat, ..w });
+        self.w = Ghost(Work { held: (w.held - r.n()) as nat, ..w });
     }
 
     /// An entry was asked for that is at hand.

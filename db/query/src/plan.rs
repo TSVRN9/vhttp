@@ -122,7 +122,7 @@ pub fn cols_below_exec(e: &XExpr, n: usize) -> (r: bool)
     match e {
         RExpr::Lit(_) => true,
         RExpr::Col(i) => *i < n,
-        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) => cols_below_exec(x, n),
+        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) | RExpr::Among(x, _) => cols_below_exec(x, n),
         RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => cols_below_exec(l, n) && cols_below_exec(r, n),
         RExpr::If(c, l, r) => cols_below_exec(c, n) && cols_below_exec(l, n) && cols_below_exec(r, n),
     }
@@ -141,7 +141,7 @@ proof fn lemma_eval_ext(e: SRExpr, row: SRow, full: SRow)
         RExpr::Col(i) => {
             assert(full.take(row.len() as int)[i as int] == row[i as int]);
         },
-        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) => {
+        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) | RExpr::Among(x, _) => {
             lemma_eval_ext(*x, row, full);
         },
         RExpr::If(c, l, r) => {
@@ -180,7 +180,7 @@ pub open spec fn wrong(upper: bool) -> Ordering {
 
 fn is_col(e: &XExpr, c: usize) -> (r: bool)
     ensures
-        r == (rv(*e) == RExpr::<Seq<u8>>::Col(c)),
+        r == (rv(*e) == RExpr::<Seq<u8>, Seq<SVal>>::Col(c)),
 {
     match e {
         RExpr::Col(i) => *i == c,
@@ -230,8 +230,8 @@ pub open spec fn compares(o: BinOp) -> bool {
 
 /// The bound that `l o r` puts on column `c`.
 pub open spec fn bound_by(o: BinOp, l: SRExpr, r: SRExpr, row: SRow, c: usize, t: Ty, upper: bool) -> Option<SVal> {
-    let left = l == RExpr::<Seq<u8>>::Col(c);
-    if !compares(o) || (!left && r != RExpr::<Seq<u8>>::Col(c)) {
+    let left = l == RExpr::<Seq<u8>, Seq<SVal>>::Col(c);
+    if !compares(o) || (!left && r != RExpr::<Seq<u8>, Seq<SVal>>::Col(c)) {
         None
     } else {
         match value_of(if left { r } else { l }, row, t) {
@@ -268,12 +268,12 @@ pub open spec fn bound_of(pred: SRExpr, row: SRow, c: usize, t: Ty, upper: bool)
     match pred {
         RExpr::Bin(BinOp::And, a, b) => tighter(bound_of(*a, row, c, t, upper), bound_of(*b, row, c, t, upper), upper),
         RExpr::Bin(o, l, r) => bound_by(o, *l, *r, row, c, t, upper),
-        RExpr::IsNull(e) => if *e == RExpr::<Seq<u8>>::Col(c) {
+        RExpr::IsNull(e) => if *e == RExpr::<Seq<u8>, Seq<SVal>>::Col(c) {
             Some(Val::Null)
         } else {
             None
         },
-        RExpr::Not(x) => if !upper && *x == RExpr::<Seq<u8>>::IsNull(Box::new(RExpr::Col(c))) {
+        RExpr::Not(x) => if !upper && *x == RExpr::<Seq<u8>, Seq<SVal>>::IsNull(Box::new(RExpr::Col(c))) {
             Some(least())
         } else {
             None
@@ -414,7 +414,7 @@ proof fn lemma_cmp_bounds(o: BinOp, l: SRExpr, r: SRExpr, row: SRow, c: usize, t
     requires
         ty_of(v) == Some(t),
         compares(o),
-        (if left { l } else { r }) == RExpr::<Seq<u8>>::Col(c),
+        (if left { l } else { r }) == RExpr::<Seq<u8>, Seq<SVal>>::Col(c),
         forall|full: SRow| #[trigger] ext(row, full) ==> eval(if left { r } else { l }, full) == Ok::<SVal, SqlErr>(v),
     ensures
         op_bounds(o, if left { upper } else { !upper }) ==> bounds(
@@ -435,7 +435,7 @@ proof fn lemma_cmp_bounds(o: BinOp, l: SRExpr, r: SRExpr, row: SRow, c: usize, t
         ) && val_cmp(v, full[c as int]) == wrong(upper))) implies holds(pred, full) == Ok::<bool, SqlErr>(false) by {
         let x = full[c as int];
         lemma_val_flip(v, x);
-        assert(eval(RExpr::<Seq<u8>>::Col(c), full) == Ok::<SVal, SqlErr>(x));
+        assert(eval(RExpr::<Seq<u8>, Seq<SVal>>::Col(c), full) == Ok::<SVal, SqlErr>(x));
         let (a, b) = if left { (x, v) } else { (v, x) };
         assert(eval(l, full) == Ok::<SVal, SqlErr>(a));
         assert(eval(r, full) == Ok::<SVal, SqlErr>(b));
@@ -489,7 +489,7 @@ proof fn lemma_null_bounds(row: SRow, c: usize, t: Ty, upper: bool)
         bounds(RExpr::IsNull(Box::new(RExpr::Col(c))), row, c as int, t, upper, Val::Null),
         bounds(RExpr::Not(Box::new(RExpr::IsNull(Box::new(RExpr::Col(c))))), row, c as int, t, false, least()),
 {
-    let e = RExpr::<Seq<u8>>::Col(c);
+    let e = RExpr::<Seq<u8>, Seq<SVal>>::Col(c);
     let n = RExpr::IsNull(Box::new(e));
     assert forall|full: SRow| #![trigger ext(row, full)] ext(row, full) && c < full.len() implies eval(n, full) == Ok::<SVal, SqlErr>(
         Val::Bool(full[c as int] is Null),
@@ -560,7 +560,7 @@ fn find_bound(pred: &XExpr, row: &Row, c: usize, t: Ty, upper: bool) -> (r: Opti
         RExpr::IsNull(e) => if is_col(e, c) {
             proof {
                 lemma_null_bounds(vals(row@), c, t, upper);
-                assert(rv(*pred) == RExpr::IsNull(Box::new(RExpr::<Seq<u8>>::Col(c))));
+                assert(rv(*pred) == RExpr::IsNull(Box::new(RExpr::<Seq<u8>, Seq<SVal>>::Col(c))));
             }
             Some(Val::Null)
         } else {
@@ -570,7 +570,7 @@ fn find_bound(pred: &XExpr, row: &Row, c: usize, t: Ty, upper: bool) -> (r: Opti
             RExpr::IsNull(e) => if !upper && is_col(e, c) {
                 proof {
                     lemma_null_bounds(vals(row@), c, t, upper);
-                    assert(rv(**x) == RExpr::IsNull(Box::new(RExpr::<Seq<u8>>::Col(c))));
+                    assert(rv(**x) == RExpr::IsNull(Box::new(RExpr::<Seq<u8>, Seq<SVal>>::Col(c))));
                     assert(rv(*pred) == RExpr::Not(Box::new(rv(**x))));
                 }
                 Some(Val::Bool(false))
