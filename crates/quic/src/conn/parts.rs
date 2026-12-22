@@ -5,6 +5,8 @@
 use vstd::prelude::*;
 
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::grants::rfc_high;
 
 verus! {
 
@@ -120,6 +122,13 @@ pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>
     &&& ev_bytes(events) <= EV_DATA_CAP as nat
     &&& streams matches Some(s) ==> ev_match(s, event_views(events))
     &&& no_peer_tp ==> events.len() == 0 && streams is None
+}
+
+/// §4.1: on every stream, the bytes logged as sent end within what the streams count (`Streams::ends_spec`, removed streams
+/// included), which `Streams::lemma_send_limits` holds within the client's credit. None before there are streams.
+#[verifier::opaque]
+pub(crate) open spec fn wf_ends(streams: Option<Streams>, out_log: Seq<SpecOutDatagram>, no_peer_tp: bool) -> bool {
+    streams is Some || no_peer_tp ==> forall|id: u64| #[trigger] rfc_high(log_frames(out_log), id) <= sent_on(streams, id)
 }
 
 /// §8.1, per path there ever was: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or

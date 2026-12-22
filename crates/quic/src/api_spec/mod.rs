@@ -20,6 +20,7 @@ pub mod conn_view;
 pub mod frame_fx;
 pub mod credit;
 pub mod grants;
+pub mod sent_log;
 pub mod conn_vocab;
 pub mod h3s_compose;
 pub mod h3s_ensures;

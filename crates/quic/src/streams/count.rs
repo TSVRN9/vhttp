@@ -129,6 +129,8 @@ pub open spec fn send_step(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>, fi
     &&& forall|x: u64| #[trigger] s1.send_reset(x) ==> s0.send_reset(x) || rst == Some(x) || stop_in(n, x)
     &&& forall|x: u64| #[trigger] s1.is_removed(x) ==> (x % 4 == 0 ==> s1.send_ended(x))
     &&& stop_fresh(s0, s1, n)
+    // §4.1: no byte sent is forgotten, removed streams' included.
+    &&& ends_up(s0, s1)
 }
 
 /// QS-4's step relation, with QS-4b's send side: one Streams op from `s0` to `s1` that pushed `n`, ending no sending
@@ -251,6 +253,7 @@ pub open spec fn send_kept(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>) ->
     &&& forall|x: u64| #[trigger] s0.send_reset(x) ==> s1.send_reset(x)
     &&& forall|x: u64| #[trigger] s1.send_reset(x) ==> s0.send_reset(x) || stop_in(n, x)
     &&& forall|b: bool| #[trigger] s1.peer_limit(b) >= s0.peer_limit(b)
+    &&& ends_up(s0, s1)
 }
 
 impl Streams {
@@ -1126,6 +1129,7 @@ proof fn lemma_records_same(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>)
     requires
         qs4_kept(s0, s1),
         s1.resets == s0.resets,
+        ends_up(s0, s1),
     ensures
         send_kept(s0, s1, n),
         peer_limits_kept(s0, s1),
@@ -1358,12 +1362,15 @@ pub(super) proof fn lemma_deliver_step(s0: Streams, s2: Streams, s1: Streams, x:
         qs4_kept(s0, s2),
         qs4_kept(s2, s1),
         s1.resets == s0.resets,
+        grants_kept(s0, s2),
+        grants_kept(s2, s1),
         forall|j: u64| #[trigger] s1.rx_trace(j) == s2.rx_trace(j),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
     ensures
         peer_step(s0, s1, ev_pushed(ev0, ev1)),
         peer_limits_kept(s0, s1),
 {
+    lemma_grants_trans(s0, s2, s1);
     lemma_rx_same(s2, s1);
     lemma_records_same(s0, s1, ev_pushed(ev0, ev1));
     assert forall|j: u64| #[trigger] s1.rx_spec(j).taken == s0.rx_spec(j).taken && s1.rx_spec(j).stop_ev

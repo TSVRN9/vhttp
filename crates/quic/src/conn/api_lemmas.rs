@@ -86,6 +86,7 @@ pub proof fn lemma_conn_inv(c: Connection)
     lemma_bridge_rx_measure();
     c.lemma_rx_measure();
     c.lemma_resp_ratio();
+    c.lemma_sent_log();
     c.lemma_cid_reuse();
     lemma_bridge_pto_spec();
     c.lemma_pto_spec_pos();

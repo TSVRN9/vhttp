@@ -189,9 +189,11 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
     crate::api_spec::p6::lemma_sends_none(z);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
+    crate::api_spec::sent_log::lemma_sent_none(z);
     crate::api_spec::p6::lemma_resp_ratio_empty(zc);
     crate::api_spec::p6::lemma_sends_none(zc);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(zc);
+    crate::api_spec::sent_log::lemma_sent_none(zc);
     lemma_sat_crypto(z);
     lemma_sat_crypto(zc);
     super::trans::lemma_v_pto_pos(z);
@@ -726,6 +728,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
     crate::api_spec::p6::lemma_sends_none(z);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
+    crate::api_spec::sent_log::lemma_sent_none(z);
     super::trans::lemma_v_pto_pos(z);
     crate::conn::lemma_cids_inv_empty(z);
     lemma_sat_crypto(z);

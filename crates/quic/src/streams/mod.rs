@@ -2199,7 +2199,8 @@ spec fn wf_grants(entries: Seq<Entry>, ids: StreamIds, conn_send: SendCredit, tx
     &&& conn_send.used_spec() == ends_sum(ends)
     &&& forall|k: int| 0 <= k < entries.len() ==> ((#[trigger] entries[k]).send matches Some(p) ==> ends.contains_key(entries[k].id)
         && ends[entries[k].id] == p.sent_end_spec())
-    &&& forall|j: u64| #[trigger] ends.contains_key(j) ==> created(ids, j)
+    &&& forall|j: u64| #[trigger] ends.contains_key(j) ==> created(ids, j) && (j % 4 == 0 || j % 4 == 3) && ends[j]
+        <= rfc_max_stream_data(g.fs, j, tx_init(j, txb, txu))
 }
 
 /// The bytes sent on a stream are never forgotten, and only grow.
@@ -2237,6 +2238,7 @@ proof fn lemma_grants_update(s0: Streams, s1: Streams, i: int, ne: Entry)
         s1.tx_uni == s0.tx_uni,
         s1.entries@ == s0.entries@.update(i, ne),
         swap_grants(s0, s1, s0.entries@[i], ne),
+        ne.send matches Some(p) ==> p.wf(),
         s1.conn_send.used_spec() + val(s0.entries@[i], 8) == s0.conn_send.used_spec() + val(ne, 8),
     ensures
         wf_grants(s1.entries@, s1.ids, s1.conn_send, s1.tx_bidi, s1.tx_uni, s1.grants@, s1.ends@),
@@ -2244,6 +2246,10 @@ proof fn lemma_grants_update(s0: Streams, s1: Streams, i: int, ne: Entry)
 {
     reveal(wf_grants);
     let (a, t) = (s0.entries@, s1.entries@);
+    if let Some(p) = ne.send {
+        p.lemma_wf();
+        assert(s0.ends@.contains_key(a[i].id));
+    }
     if s1.ends != s0.ends {
         assert(a[i].send is Some && s0.ends@.contains_key(a[i].id) && s0.ends@[a[i].id] == a[i].send->0.sent_end_spec());
         lemma_ends_insert(s0.ends@, ne.id, ne.send->0.sent_end_spec() as nat);
@@ -2283,7 +2289,7 @@ proof fn lemma_grants_insert(s0: Streams, s1: Streams, r: int, e: Entry)
         s1.entries@ == s0.entries@.insert(r, e),
         e.send matches Some(p) ==> p.max_spec() == tx_init(e.id, s0.tx_bidi, s0.tx_uni) && p.sent_end_spec() == 0,
         s1.ends@ == if e.send is Some { s0.ends@.insert(e.id, 0) } else { s0.ends@ },
-        e.send is Some ==> created(s1.ids, e.id),
+        e.send is Some ==> created(s1.ids, e.id) && (e.id % 4 == 0 || e.id % 4 == 3),
     ensures
         wf_grants(s1.entries@, s1.ids, s1.conn_send, s1.tx_bidi, s1.tx_uni, s1.grants@, s1.ends@),
         ends_up(s0, s1),
@@ -2626,6 +2632,12 @@ impl Streams {
                 let g = self.grants_spec();
                 &&& self.ends_spec().dom().finite()
                 &&& ends_sum(self.ends_spec()) <= rfc_max_data(g.fs, g.data)
+                // Removed streams included.
+                &&& forall|j: u64| #[trigger] self.ends_spec().contains_key(j) ==> {
+                    &&& self.ends_spec()[j] <= rfc_max_stream_data(g.fs, j, tx_init(j, g.bidi, g.uni))
+                    &&& j % 4 == 3 ==> j / 4 < rfc_max_streams(g.fs, false, g.streams)
+                    &&& j % 4 == 0 || j % 4 == 3
+                }
                 &&& forall|j: u64| #[trigger] self.tx_part(j) matches Some(p) ==> {
                     &&& self.ends_spec().contains_key(j)
                     &&& self.ends_spec()[j] == p.sent_end_spec() <= p.max_spec()
@@ -2643,6 +2655,10 @@ impl Streams {
         self.ids.lemma_wf();
         self.ids.local_uni_spec().lemma_wf();
         self.conn_send.lemma_wf();
+        assert forall|j: u64| #[trigger] self.ends_spec().contains_key(j) implies j % 4 == 3 ==> j / 4 < rfc_max_streams(
+            self.grants@.fs, false, self.grants@.streams) by {
+            assert(created(self.ids, j));
+        }
         assert forall|j: u64| #[trigger] self.tx_part(j) matches Some(p) ==> {
             &&& self.ends_spec().contains_key(j)
             &&& self.ends_spec()[j] == p.sent_end_spec() <= p.max_spec()

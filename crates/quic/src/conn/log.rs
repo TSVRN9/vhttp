@@ -1,6 +1,8 @@
 //! What `wf` says of the ghost log.
 
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::grants::{end_on, lemma_high_cat, lemma_high_le, rfc_high};
 
 verus! {
 
@@ -154,10 +156,14 @@ pub open spec fn no_stream_data(fs: Seq<SpecFrame>) -> bool {
 }
 
 /// Every STREAM frame of `fs` ends within its stream's bytes sent, which are within the peer's limits in `st` (`tx_ok`;
-/// their sum within MAX_DATA is `Streams::wf`), and a RESET_STREAM's final size is its stream's bytes sent.
+/// their sum within MAX_DATA is `Streams::wf`), and a RESET_STREAM's final size is its stream's bytes sent. No streams, no
+/// stream data.
 #[verifier::opaque]
 pub open spec fn frames_within(st: Option<Streams>, fs: Seq<SpecFrame>) -> bool {
-    st matches Some(x) ==> forall|j: int| 0 <= j < fs.len() ==> tx_ok(x, #[trigger] fs[j])
+    match st {
+        Some(x) => forall|j: int| 0 <= j < fs.len() ==> tx_ok(x, #[trigger] fs[j]),
+        None => no_stream_data(fs),
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
@@ -213,11 +219,72 @@ pub proof fn lemma_within_push(st: Option<Streams>, s: Seq<SpecOutPacket>, p: Sp
     }
 }
 
-/// Padding changes no frame, and closed streams hold no limit.
+/// The frames of the packets `s`, in order.
+pub open spec fn pkts_frames(s: Seq<SpecOutPacket>) -> Seq<SpecFrame>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Seq::empty()
+    } else {
+        pkts_frames(s.drop_last()) + s.last().frames
+    }
+}
+
+/// Every frame sent, in order.
+pub open spec fn log_frames(log: Seq<SpecOutDatagram>) -> Seq<SpecFrame>
+    decreases log.len(),
+{
+    if log.len() == 0 {
+        Seq::empty()
+    } else {
+        log_frames(log.drop_last()) + pkts_frames(log.last().packets)
+    }
+}
+
+/// The bytes sent on stream `id`, as `st` counts them.
+pub open spec fn sent_on(st: Option<Streams>, id: u64) -> nat {
+    match st {
+        Some(s) if s.ends_spec().contains_key(id) => s.ends_spec()[id],
+        _ => 0,
+    }
+}
+
+/// `within_limits`' packets end within what `st` counts sent.
+pub proof fn lemma_within_high(st: Option<Streams>, s: Seq<SpecOutPacket>, id: u64)
+    requires
+        within_limits(st, s),
+        st matches Some(x) ==> x.wf(),
+    ensures
+        rfc_high(pkts_frames(s), id) <= sent_on(st, id),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        reveal(within_limits);
+        reveal(frames_within);
+        let q = s.drop_last();
+        let fs = s.last().frames;
+        assert forall|i: int| 0 <= i < q.len() implies frames_within(st, (#[trigger] q[i]).frames) by {
+            assert(q[i] == s[i]);
+        }
+        lemma_within_high(st, q, id);
+        assert(frames_within(st, s[s.len() - 1].frames));
+        if let Some(x) = st {
+            x.lemma_send_limits();
+            assert forall|i: int| 0 <= i < fs.len() implies end_on(#[trigger] fs[i], id) <= sent_on(st, id) by {
+                assert(tx_ok(x, fs[i]));
+                assert(x.tx_part(id) is Some ==> x.ends_spec().contains_key(id));
+            }
+        }
+        lemma_high_le(fs, id, sent_on(st, id));
+        lemma_high_cat(pkts_frames(q), fs, id);
+    }
+}
+
+/// Padding changes no frame.
 pub proof fn lemma_within_same(a: Option<Streams>, b: Option<Streams>, s: Seq<SpecOutPacket>, t: Seq<SpecOutPacket>)
     requires
         within_limits(a, s),
-        b == a || b is None,
+        b == a,
         t.len() == s.len(),
         forall|i: int| 0 <= i < s.len() ==> (#[trigger] t[i]).frames == s[i].frames,
     ensures

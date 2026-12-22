@@ -97,6 +97,39 @@ pub open spec fn end_on(f: SpecFrame, id: u64) -> nat {
     }
 }
 
+/// The largest offset of a sequence's two parts.
+pub proof fn lemma_high_cat(a: Seq<SpecFrame>, b: Seq<SpecFrame>, id: u64)
+    ensures
+        rfc_high(a + b, id) == if rfc_high(a, id) > rfc_high(b, id) { rfc_high(a, id) } else { rfc_high(b, id) },
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        lemma_high_cat(a, b.drop_last(), id);
+    }
+}
+
+/// The largest offset is that of one of the frames.
+pub proof fn lemma_high_le(fs: Seq<SpecFrame>, id: u64, m: nat)
+    requires
+        forall|i: int| 0 <= i < fs.len() ==> end_on(#[trigger] fs[i], id) <= m,
+    ensures
+        rfc_high(fs, id) <= m,
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        let q = fs.drop_last();
+        assert forall|i: int| 0 <= i < q.len() implies end_on(#[trigger] q[i], id) <= m by {
+            assert(q[i] == fs[i]);
+        }
+        lemma_high_le(q, id, m);
+        assert(end_on(fs[fs.len() - 1], id) <= m);
+    }
+}
+
 /// The stream whose flow control a frame spends.
 pub open spec fn stream_of(f: SpecFrame) -> Option<u64> {
     match f {

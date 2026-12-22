@@ -1963,6 +1963,7 @@ impl Connection {
     proof fn lemma_parts_kept(o: Connection, c: Connection)
         requires
             o.wf_ev(),
+            c.out_log@ == o.out_log@,
             o.wf_cidq(),
             c.streams == o.streams,
             c.events == o.events,

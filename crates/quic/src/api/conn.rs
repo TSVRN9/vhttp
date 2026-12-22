@@ -131,6 +131,9 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::p6::sends_bounded(v)
     // §9.5: over every datagram ever sent, one peer CID to two addresses only on the peer's own reuse.
     &&& crate::api_spec::cid_hist::cid_reuse_ok(v)
+    // §12.3, §4: over every datagram ever sent, no packet number twice in a space, and no stream data past the credit.
+    &&& crate::api_spec::sent_log::pns_once(v)
+    &&& crate::api_spec::sent_log::sent_within(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.

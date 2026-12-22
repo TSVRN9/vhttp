@@ -26,7 +26,7 @@ impl Connection {
             old(self).wf_ev() ==> final(self).wf_ev(),
     {
         let ghost o = *self;
-        proof { reveal(parts::wf_ev); }
+        proof { reveal(parts::wf_ev); reveal(parts::wf_ends); }
         if let Some(s) = self.streams.take() {
             proof {
                 assert(o.streams == Some(s));

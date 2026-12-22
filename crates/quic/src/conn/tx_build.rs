@@ -744,6 +744,12 @@ impl Connection {
             Connection::lemma_tx_frame_trans(s0, c, c1);
             assert(c1.pend@ == pend_empty());
         }
+        proof {
+            assert(within_limits(self.streams, d@.packets)) by {
+                reveal(within_limits);
+                lemma_no_data_within(self.streams, w.frames);
+            }
+        }
         self.commit_datagram(q, d);
         proof {
             self.lemma_only_logged(c1);

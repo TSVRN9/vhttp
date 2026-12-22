@@ -204,6 +204,8 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
             d@.path == q,
+            // §4.1: the stream data in it is counted by the streams.
+            within_limits(old(self).streams, d@.packets),
             out_datagram_sized(d@),
             out_datagram_len(d@) <= old(self).paths.budget_spec(q),
             out_datagram_len(d@) <= MAX_DATAGRAM,
@@ -231,6 +233,7 @@ impl Connection {
             forall|t: u64| #[trigger] final(self).tx_timers(*old(self), t),
             final(self).expiries_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
+            final(self).streams == old(self).streams,
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
@@ -240,6 +243,7 @@ impl Connection {
         self.out_log = Ghost(self.out_log@.push(d@));
         proof {
             self.lemma_committed(s0, q, d@);
+            Connection::lemma_ends_sent(s0, *self, d@);
             // QC6CUT6-R7: a send pushes `Sent` on `q`'s trace; `rs` is not touched.
             assert(self.paths.amp_trace(q).drop_last() =~= s0.paths.amp_trace(q));
             Connection::lemma_validated_grew(s0.paths, self.paths, q);
@@ -730,6 +734,7 @@ impl Connection {
             forall|j: PacketKind| #[trigger] self.sent(j) == c.sent(j),
             forall|j: PacketKind| #[trigger] self.recv(j) == c.recv(j),
             Connection::streams_cut(c, *self),
+            self.streams == c.streams,
             self.complete == c.complete,
             o.wf(),
             self.wf(),
