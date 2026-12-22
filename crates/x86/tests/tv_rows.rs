@@ -177,7 +177,7 @@ const COPY_A: [u8; 21] = [0x53, 0x48, 0x89, 0xfb, 0xba, 0x40, 0x01, 0, 0, 0xff, 
 
 /// `memcpy` and `memset`, which MIR has no call of: a copy between two references with the fields around it moved by the function itself, a
 /// fill, a whole array; by a direct CALL and through a slot of the image. The changes accepted mean the same: unused REX bits, another register pushed for alignment, the
-/// other encoding of XOR; in `copy` two bytes loaded of which the lowest is stored (30, 0), padding written too (36, 0) and up to 8 bytes more, which are the field `f` that the function writes again (59);
+/// other encoding of XOR; in `copy` padding read too (30, 0) or written too (36, 0) and up to 8 bytes more, which are the field `f` that the function writes again (59);
 /// in `copy_a` the element read from the source, which is the one just copied (3, 3).
 #[test]
 fn byte_routines() {

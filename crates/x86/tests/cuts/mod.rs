@@ -126,6 +126,10 @@ impl Runs<'_, '_> {
             first = false;
             if self.steps == 0 { return self.fail("steps".into()); }
             self.steps -= 1;
+            if let Some(f) = x86::tv_memcall::routine(self.cx.mt, m.pc) {
+                match x86::tv_memcall::after_mem(self.cx, a, fs, &m, f) { Some((m2, _)) => m = m2, None => return self.fail("a byte routine's arguments".into()) }
+                continue;
+            }
             if let Some((t, ks)) = x86::tv_case::cases(self.cx, a, fs, &m) {
                 for v in ks { let g = with(a, t, v); self.run(a, &g, ms_clone(&m, m.pc), l, false); }
                 return;

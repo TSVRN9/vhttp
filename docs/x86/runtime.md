@@ -154,11 +154,9 @@ out the enum `A` and that the slices are off the callee's frame. `Wrap` stays a 
   They are the caller's frame, which every caller has.
 - **The kernel writes in the `Out` slices and nowhere else** (`rt_glue6::lemma_outs`), from `sys6_may` alone: the precondition holds in every state the wrapper is
   entered in, so also in the one where nothing but those slices is writable.
-- **The four allocator functions of the compiled code** (`rt_row::check_rust4`, `rust4_ok`). `__rust_alloc` and `__rust_dealloc` jump to the two above. `__rust_realloc` and
-  `__rust_alloc_zeroed` are `GlobalAlloc`'s default bodies, compiled from `core`; they call them and `memcpy` or `memset`. Each row holds under any return point of a longer run (`goes`
-  for every `z`), and gives the states the run passes: a change of the function's own stack only, `heap_call` for each request, then the fill or the copy. The system-call trace is empty; the
-  timing trace is left existential, so the rows say nothing of constant time. Hypothesis: the function's stack is outside the allocator's memory (`clear`), and for `realloc` the old
-  block is live and not on that stack. The instructions between two calls are walked by `rt_seg::check_seg`, whose cuts name entry values and the allocator's answer.
+- `__rust_realloc` and `__rust_alloc_zeroed` are `GlobalAlloc`'s default bodies, compiled from `core`. They call the two above and `memcpy` or `memset`, and go on
+  after the calls. `rt_mid::check_leap` walks such code from the middle of a function to its next call or its return; `rt_re::thm_re` and `thm_ze` join the walks
+  and the routines' theorems to one run, whose effect on memory they state. `check_realloc` and `check_zeroed` find the pieces in the image. They say nothing about the leaks.
 - **Words of the image that are code addresses.** The compiler calls through constant words in `.got`. In an image for fixed addresses they have no relocation, and `tv_rom`
   now reads such a word as "load base plus offset" when it lies in an executable segment (the base is 0). Before, every indirect call of the static image was refused.
 - **How the contract crosses.** `x86::rt_call` reads `sys6_contract` at the states in which the registers hold the caller's numbers and

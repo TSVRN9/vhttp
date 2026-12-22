@@ -62,13 +62,13 @@ pub proof fn lemma_rd_same(f: spec_fn(int) -> u8, g: spec_fn(int) -> u8, i: int,
 }
 
 /// Bytes that did not change stand for what they stood for.
-pub proof fn lemma_bytes_kept(kn: Known, mem: Mem, l: Lie, mem2: Mem, l2: Lie, bs: Seq<AB>, f: spec_fn(int) -> u8, g: spec_fn(int) -> u8)
-    requires bytes_rep(kn, mem, l, bs, f), ptrs_kept(kn, mem, l, mem2, l2), forall|k: int| 0 <= k < bs.len() ==> #[trigger] f(k) == g(k),
-    ensures bytes_rep(kn, mem2, l2, bs, g),
+pub proof fn lemma_bytes_kept(kn: Known, mem: Mem, l: Lie, mem2: Mem, l2: Lie, bs: Seq<AB>, ph: nat, f: spec_fn(int) -> u8, g: spec_fn(int) -> u8)
+    requires bytes_rep(kn, mem, l, bs, ph, f), ptrs_kept(kn, mem, l, mem2, l2), forall|k: int| 0 <= k < bs.len() ==> #[trigger] f(k) == g(k),
+    ensures bytes_rep(kn, mem2, l2, bs, ph, g),
 {
-    assert forall|i: int| 0 <= i < bs.len() implies #[trigger] byte_rep(kn, mem2, l2, bs, i, g) by {
-        assert(byte_rep(kn, mem, l, bs, i, f));
-        if bs[i] matches AB::By(_, Some(_)) { if word_at(bs, i) is Some { lemma_rd_same(f, g, i - i % 8, 8); } }
+    assert forall|i: int| 0 <= i < bs.len() implies #[trigger] byte_rep(kn, mem2, l2, bs, ph, i, g) by {
+        assert(byte_rep(kn, mem, l, bs, ph, i, f));
+        if bs[i] matches AB::By(_, Some(_)) { if word_at(bs, ph, i) is Some { lemma_rd_same(f, g, word_of(ph, i), 8); } }
     }
 }
 
@@ -80,7 +80,7 @@ pub proof fn lemma_obj_kept(kn: Known, mem: Mem, l: Lie, mem2: Mem, l2: Lie, o: 
     ensures obj_rep(kn, mem2, l2, o, a, t),
 {
     assert forall|k: int| 0 <= k < o.size implies t.mem.dom().contains(#[trigger] wrap(a as u64 + k)) by { assert(s.mem.dom().contains(wrap(a as u64 + k))); }
-    lemma_bytes_kept(kn, mem, l, mem2, l2, o.bytes, mem_rd(s.mem, a as int), mem_rd(t.mem, a as int));
+    lemma_bytes_kept(kn, mem, l, mem2, l2, o.bytes, o.addr, mem_rd(s.mem, a as int), mem_rd(t.mem, a as int));
 }
 
 /// Class `b`'s area is mapped, writable and not the allocator's.
@@ -117,7 +117,7 @@ pub proof fn lemma_block_not_own(s: MState, hp: u64, b: int, a: u64, x: int)
 }
 
 /// Of a live block nothing is `loose`.
-proof fn lemma_block_tight(s: MState, hp: u64, b: int, a: u64, x: int)
+pub proof fn lemma_block_tight(s: MState, hp: u64, b: int, a: u64, x: int)
     requires heap_ok(s, hp), live(view(s, hp), b, a), a <= x < a + blk(b),
     ensures !loose(s, hp, x),
 {
@@ -374,7 +374,7 @@ proof fn lemma_new_placed(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, o: 
         l.heap, heap_ok(s, kn.recs), 1 <= o.size <= u64::MAX, 1 <= o.align <= u64::MAX, o.kind is Heap, a != 0,
         heap_call(s, t, kn.recs, Req::Alloc { size: o.size as u64, align: o.align as u64 }),
         a == step(view(s, kn.recs), Req::Alloc { size: o.size as u64, align: o.align as u64 }).1, a as int % 4096 == o.addr % 4096,
-        bytes_rep(kn, Mem { objs: mem.objs.push(o), ..mem }, lie_with(l, mem.objs.len(), a), o.bytes, mem_rd(t.mem, a as int)),
+        bytes_rep(kn, Mem { objs: mem.objs.push(o), ..mem }, lie_with(l, mem.objs.len(), a), o.bytes, o.addr, mem_rd(t.mem, a as int)),
     ensures placed(kn, Mem { objs: mem.objs.push(o), ..mem }, lie_with(l, mem.objs.len(), a), t, mem.objs.len()),
 {
     hide(heap_ok);
@@ -450,7 +450,7 @@ pub proof fn thm_alloc(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, top: i
         ({
             let a = step(view(s, kn.recs), Req::Alloc { size: n, align: al }).1;
             let x = mir_at(view(t, kn.recs), cls_of(n, al), a);
-            a != 0 && bytes_rep(kn, with_obj(mem, x as nat, n as nat, al as nat, bytes), lie_with(l, mem.objs.len(), a), bytes, mem_rd(t.mem, a as int))
+            a != 0 && bytes_rep(kn, with_obj(mem, x as nat, n as nat, al as nat, bytes), lie_with(l, mem.objs.len(), a), bytes, x as nat, mem_rd(t.mem, a as int))
         }),
     ensures ({
         let a = step(view(s, kn.recs), Req::Alloc { size: n, align: al }).1;
@@ -577,7 +577,7 @@ proof fn lemma_ptrs_kill(kn: Known, mem: Mem, l: Lie, id: nat)
 }
 
 /// What is `loose` after a block is given back was, or is of the block.
-proof fn lemma_loose_freed(s: MState, t: MState, hp: u64, ptr: u64, size: u64, align: u64, x: int)
+pub proof fn lemma_loose_freed(s: MState, t: MState, hp: u64, ptr: u64, size: u64, align: u64, x: int)
     requires
         heap_ok(s, hp), size >= 1, align >= 1, live(view(s, hp), cls_of(size, align), ptr), heap_call(s, t, hp, Req::Free { ptr, size, align }), loose(t, hp, x),
     ensures loose(s, hp, x) || ptr <= x < ptr + blk(cls_of(size, align)),

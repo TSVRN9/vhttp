@@ -29,7 +29,7 @@ use vstd::prelude::*;
 verus! {
 
 /// The code: its bytes, from image offset `sym` on, the stack below `lay.rsp` it may write, the regions it may read, and the places it is
-/// walked to. The run it is part of ends `up` bytes below `lay.rsp + 8`, or at any higher `rsp`: code called from anywhere is walked once.
+/// walked to. The run it is part of ends `up` bytes below `lay.rsp + 8`, or, for `up == 0`, there or at any place above: it may be that of a caller.
 pub struct Gl { pub code: Vec<u8>, pub sym: u64, pub stk: u64, pub up: u64, pub gs: Vec<Rg>, pub stops: Vec<u64> }
 
 /// A way through: what holds on it, the state at its end, its leaks, and whether it ends at the return.
@@ -41,7 +41,8 @@ pub open spec fn ways_in(ns: Seq<Node>, stk: u64, ws: Seq<Way>) -> bool { forall
 
 /// `z` is a run through the code, in place in `s0`.
 pub open spec fn put(g: Gl, q: Rho, z: Fix, lay: Layout, s0: MState) -> bool {
-    &&& z.at == lay.base + g.sym && z.bs == g.code@ && z.rsp0 + g.up >= lay.rsp && z.rsp0 + 8 <= u64::MAX && z.ctx.fs == lay.fs
+    &&& z.at == lay.base + g.sym && z.bs == g.code@ && z.ctx.fs == lay.fs
+    &&& z.rsp0 + g.up == lay.rsp || (g.up == 0 && lay.rsp <= z.rsp0 && z.rsp0 + 8 <= u64::MAX)
     &&& code_in(z, s0.mem, s0.wr)
     &&& g.stk <= lay.stk && q.gs == g.gs@
 }
@@ -93,7 +94,7 @@ pub proof fn lemma_ways_ext(a: Arena, b: Arena, stk: u64, ws: Seq<Way>)
 
 /// More ways, over a larger arena.
 #[verifier::spinoff_prover]
-pub proof fn lemma_more(g: Gl, n0: Seq<Node>, facts: Seq<Fact>, m: MS, ls: Seq<SL>, a: Arena, b: Arena, ws: Seq<Way>, w2: Seq<Way>)
+proof fn lemma_more(g: Gl, n0: Seq<Node>, facts: Seq<Fact>, m: MS, ls: Seq<SL>, a: Arena, b: Arena, ws: Seq<Way>, w2: Seq<Way>)
     requires ext(a, b), ways_in(a.ns@, g.stk, ws), walked(g, n0, facts, m, ls, a.ns@, ws), ws.len() <= w2.len(), w2.take(ws.len() as int) == ws,
     ensures walked(g, n0, facts, m, ls, b.ns@, w2),
 {
@@ -123,10 +124,11 @@ pub open spec fn steps(g: Gl, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_steps(g: Gl, fs: Seq<Fact>, a0: Arena, m0: MS, d: u64, a1: Arena, m1: MS, p: u64, o: int, i: Instr, l: nat, go: Go, ls: Seq<SL>)
+proof fn lemma_steps(g: Gl, fs: Seq<Fact>, a0: Arena, m0: MS, a1: Arena, m1: MS, p: u64, o: int, i: Instr, l: nat, go: Go, ls: Seq<SL>)
     requires
         ms_in(a0.ns@, g.stk, m0), m0.pc == p, 0 <= o, o == p - g.sym, o + 15 <= g.code@.len(), dec(at15(g.code@, o), p) == Some((i, l)),
-        d <= g.stk, d + 8 > g.up, forall|q: Rho| q.vars.len() >= V_CUT ==> #[trigger] val(a0.ns@, q, m0.g@[4]) == wrap(q.vars[3] - d),
+        forall|q: Rho| q.vars.len() >= V_CUT ==> #[trigger] val(a0.ns@, q, m0.g@[4]) != wrap(q.vars[3] + 8 - g.up),
+        g.up == 0 ==> forall|q: Rho| q.vars.len() >= V_CUT && g.stk <= q.vars[3] ==> #[trigger] val(a0.ns@, q, m0.g@[4]) <= q.vars[3],
         transfers(g.gs@, fs, a0.ns@, m0, a1.ns@, m1, g.stk, i, l, go, ls),
     ensures steps(g, fs, a0.ns@, m0, a1.ns@, m1, go, ls),
 {
@@ -138,7 +140,6 @@ proof fn lemma_steps(g: Gl, fs: Seq<Fact>, a0: Arena, m0: MS, d: u64, a1: Arena,
         let (s2, tr) = step_instr(lay.fs, rebased(lay.base, i), l, s)->Some_0;
         lemma_code(q.gs, z, lay, s0, s);
         assert(s.gpr[4] == val(a0.ns@, q, m0.g@[4]));
-        assert(s.gpr[4] == lay.rsp - d);
         lemma_step1_goes(z, lay, s, p, o, i, l, s2, tr);
         assert(stepped(a1.ns@, q, lay, s0, m1, go, s2));
     }
@@ -164,11 +165,16 @@ fn one(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &mut MS) -> (r: Option<(Go, 
     // the run does not end here
     if g.up > 0xffff { return None; }
     let c = match resolve(a, m.g[4]) { Some(c) => c, None => return None };
-    let d = 0u64.wrapping_sub(c);
-    if d > g.stk || d > u64::MAX - 8 || d + 8 <= g.up { return None; }
+    if c == 8u64.wrapping_sub(g.up) || (g.up == 0 && 0u64.wrapping_sub(c) > g.stk) { return None; }
     proof {
-        assert forall|q: Rho| q.vars.len() >= V_CUT implies #[trigger] val(a.ns@, q, m.g@[4]) == wrap(q.vars[3] - d) by {
-            assert(val(a.ns@, q, m.g@[4]) == wrap(q.vars[3] + c));
+        assert forall|q: Rho| q.vars.len() >= V_CUT implies #[trigger] val(a.ns@, q, m.g@[4]) != wrap(q.vars[3] + 8 - g.up) by {
+            let (x, up) = (q.vars[3], g.up);
+            assert(val(a.ns@, q, m.g@[4]) == wrap(x + c));
+        }
+        if g.up == 0 {
+            assert forall|q: Rho| q.vars.len() >= V_CUT && g.stk <= q.vars[3] implies #[trigger] val(a.ns@, q, m.g@[4]) <= q.vars[3] by {
+                assert(val(a.ns@, q, m.g@[4]) == wrap(q.vars[3] + c));
+            }
         }
     }
     let o = (p - g.sym) as usize;
@@ -177,7 +183,7 @@ fn one(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &mut MS) -> (r: Option<(Go, 
     let (i, l) = match decode(bs, p) { Some(x) => x, None => return None };
     if l < 1 || l > 15 { return None; }
     let (go, ls) = match sym_step(a, g.stk, &g.gs, facts, m, &i, l as u64) { Some(x) => x, None => return None };
-    proof { lemma_steps(*g, facts@, a0, m0, d, *a, *m, p, o as int, i, l as nat, go, ls@); }
+    proof { lemma_steps(*g, facts@, a0, m0, *a, *m, p, o as int, i, l as nat, go, ls@); }
     Some((go, ls))
 }
 
@@ -284,7 +290,7 @@ proof fn lemma_back(g: Gl, a0: Arena, a1: Arena, f0: Seq<Fact>, m0: MS, ls: Seq<
 
 // ---- the walk ----
 
-pub fn facts_clone(f: &Vec<Fact>) -> (r: Vec<Fact>)
+fn facts_clone(f: &Vec<Fact>) -> (r: Vec<Fact>)
     ensures r@ == f@,
 {
     let mut r: Vec<Fact> = Vec::new();

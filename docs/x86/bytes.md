@@ -24,27 +24,24 @@ A chunk never claims that a byte is initialised. The code that needs it is undef
 | `split(a, cs, from, k)` | a cut at any byte of `Un` and `Int` | a cut inside `Word` or `Own`: `bytes_rep` knows a pointer by the whole word |
 | `overlay(a, dst, off, src, n)`: `sem_eff::over` | as `split` at both ends | |
 | `number(a, cs, n)`: `dec` | `n` of 1, 2, 4, 8, any mixture of `Un` and `Int` | `Word`: the number of a pointer is its MIR address, which the machine does not have |
-| `pointer(a, cs)`: `dec_pv`, by `pk_ok` | one chunk of 8 bytes | a pointer put together from parts |
+| `pointer(a, cs)`: `dec_pv`, by `pk_ok` | one chunk of 8 bytes, of one provenance | a pointer put together from parts |
 
-**Open: integers read from public memory.** `sem_eff_ty::norm` lets an integer be read from the bytes of a pointer and gives the pointer's MIR address, without
-provenance. The machine reads its own address there, another number (equal modulo 4096). So `Word(t)`, which is what a load from public memory gives, is not `Int(t)`
-after a copy at an integer type, unless the bytes had no provenance; and no rule of the semantics says so, for any `u64` behind any reference. Loads of 1, 2 and 4 bytes are free of
-this: `bytes_rep` has no part of a pointer. Two ways out:
-
-- *An integer read of bytes with provenance is undefined*, as one more check under a flag of `EEnv`, like those of `strict`: the claim is then about runs with the flag, and that the
-  program has none that differ is the source side's to show. It fits the remedy `calls.md` already names for overlapping `&mut`. Proposed.
-- *An invariant at every cut* that the 8-byte integers the piece will read have no provenance. It needs a quantifier over the elements of each `Vec` and the fields behind each pointer.
-
-The first changes `sem_eff.rs`, which is trusted and not this stage's to change; it is for x86-mir and x86-lead to decide. Until then an 8-byte integer from public memory is refused.
+**Integers read from seen memory.** `sem_eff_ty::norm` lets an integer be read from the bytes of a pointer and gives the pointer's MIR address, without
+provenance; the machine reads its own address there, another number. The same for a pointer read from bytes of different provenances, and for 1, 2 or 4 bytes of a
+pointer. Such a read is undefined under the flag `EEnv::whole`, which `whole::env_of` sets: `sem_eff_ev::get` refuses a value in which a byte lost its provenance
+(`stripped`). So whole.rs claims nothing after such a read, and that the program has none is part of `defined`. The other way, an invariant at every cut that the
+integers a piece will read have no provenance, needs a quantifier over the elements of each `Vec`; and LLVM does not keep such reads faithful either. `ptr.addr()` and
+casts of a pointer value read no memory: they stay defined, with MIR's address.
 
 ## 2. To do, in order
 
 | Piece | File | Mirrors |
 |---|---|---|
-| The state: private objects as chunks, public ones by the machine's address (a term), frames, MIR's writes to public memory as a log `Wr` on the memory at the cut | `ef_state.rs` | `Cfg`, `EFr`, `Mem` |
-| Places: locals, fields, downcasts, derefs, indices; load and store on both kinds of object | `ef_place.rs` | `sem_eff_ev::place`, `get`, `set` |
+| The state (defined: `SSt`, meaning `st_ok`; `local` proved): private objects as chunks, seen ones by the machine's address (a term), activations, MIR's writes to seen objects as a log on the machine's memory at the cut, with `mem_rep` to that | `ef_state.rs` | `Cfg`, `EFr`, `Mem` |
+| Places. Proved on both kinds of pointer: a move by a displacement (`moved` = `shift`), `field`, `element`, and `load_own`, a load from a private object. To do: derefs, downcasts, subslices, stores, loads from seen objects | `ef_place.rs` | `sem_eff_ev::place`, `get`, `set` |
 | Typed copies: `Word` to `Int` (open, §1), padding, niches; the facts a valid value gives | `ef_norm.rs` | `sem_eff_ty::tnorm` |
 | Operands and rvalues | `ef_rv.rs` | `oper`, `rval` |
-| Statements and terminators, calls pushed on the frame stack, returns, drops, calls without a body | `ef_term.rs` | `sem_eff_run::step` |
+| Statements | `ef_stmt.rs` | `sem_eff_run::stmts` |
+| Terminators, calls pushed on the frame stack, returns, drops, calls without a body (x86-mir) | `ef_term.rs` | `sem_eff_run::term` |
 
-Loads and stores of public objects need E2's lemmas on `mem_rep` (`ef_mem*.rs`, x86-mir); a load of `[p, p + n)` gives E5 the fact that the machine may read there.
+Loads and stores of seen objects use `ef_mem::{thm_load, thm_store}`. `thm_load` gives `bytes_rep` at the address read: words are counted by address (`eff_abi::word_of`). Also a load of `[p, p + n)` gives E5 the fact that the machine may read there.
