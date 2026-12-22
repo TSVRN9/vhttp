@@ -65,10 +65,22 @@ What does work, each a decision for the owner:
 
 ## Next
 
-1. The CRYPTO receive stores: 385,023 each because a node of 64 bytes is charged for each of 4096 one-byte runs, which
-   RFC 9000 section 7.5 requires us to accept. A page ring with a bitmap would take about 95,000.
-2. State or bound the loaded configuration's memory.
-3. A smaller bound for the certificate names in `mem_tables`.
+1. Trailers (waits for a ruling). The shell drops a request's trailers unread (`units_g/events.rs`, `drop_event`), after
+   h3 decoded and held them. Checking each line and keeping none would take about 3.9 MB off the cap (an estimate), once
+   a stream is shown never to have a held head and a head's decoder together. RFC 9110 section 6.5.1 allows it, but
+   `SpecOutput::RequestEnd` promises their content, so an ensures changes.
+2. The glue's pending queue, 1,048,576 (waits for a ruling). h3's own answers in it take at most 101 x 256 bytes; the rest
+   is there for the first piece of one application response, up to 983,040 (`H3S_PIECE_CAP`). A smaller piece, the rest
+   sent by `send_body`, would save most of the 1 MiB, but `send_response` would refuse pieces it takes today.
+3. Bound the loaded configuration's memory (`mem_shipped` says it is left out).
+4. A smaller bound for the certificate names in `mem_tables`: copying the trie once into a buffer of its exact size would
+   halve the 12,582,936, at a cost to be added to the loader's.
+
+## Looked at and left
+
+- The CRYPTO receive stores, 385,023 each: a node of 64 bytes is charged for each of 4096 one-byte runs. A page ring with
+  a bitmap would take about 95,000, but only over a bounded span of offsets, and the store takes the 4096 bytes of RFC
+  9000 section 7.5 at any offset (`lemma_crypto_floor`). A ring would refuse frames that are accepted today.
 
 ## Not started
 
