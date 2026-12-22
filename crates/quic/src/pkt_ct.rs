@@ -231,6 +231,27 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
     (r, Ghost((t - 15) as nat + ws + wh))
 }
 
+/// The plaintext is no longer than its packet.
+pub proof fn lemma_open_ct_len(pkt: Seq<u8>, o: nat, k: SpecKeys, largest: Option<u64>)
+    requires
+        1 <= o,
+        o + 20 <= pkt.len(),
+    ensures
+        rfc_open_ct(pkt, o, k, largest) matches Some((_, _, pt)) ==> pt.len() <= pkt.len(),
+{
+    hide(rfc_decode_pn);
+    hide(rfc_nonce);
+    let u = rfc_hp_remove(pkt, o, rfc_hp_mask(k.hp, rfc_sample(pkt, o)));
+    let b0 = u[0];
+    assert(b0 & 3u8 <= 3) by (bit_vector);
+    let n = spec_pn_len(b0) as nat;
+    let e = (o + n) as int;
+    let pn = rfc_decode_pn(largest, be_val(u.subrange(o as int, e)) as u64, 8 * n) as u64;
+    let ct = u.subrange(e, pkt.len() as int);
+    assert(u.len() == pkt.len() && n <= 4);
+    lemma_gctr_len(k.key, inc32(gcm_j0(rfc_nonce(k.iv, pn))), ct.subrange(0, ct.len() - 16));
+}
+
 /// RFC 9001 §5.4.2, §5.3, §9.5 on receipt (a CT root): `rfc_open_ct`, with the plaintext followed by `pn_len - 1`
 /// zero bytes so its length (the packet's minus `o + 17`) is public. HP removal touches all 4 candidate packet number
 /// bytes, the packet number is read and decoded under masks, and the AEAD's split is selected

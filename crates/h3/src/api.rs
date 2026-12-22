@@ -26,7 +26,7 @@ use crate::request::SpecReqEvent;
 use crate::uni::SeenUni;
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
-use crate::limits::H3_MAX_PEER_STREAMS;
+use crate::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
 #[allow(unused_imports)]
 use wire::varint::*;
 // A spec fn: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
@@ -313,7 +313,7 @@ pub open spec fn h3_load(v: SpecH3) -> nat {
 pub open spec fn h3_load_ok(v: SpecH3) -> bool {
     &&& v.rstate.dom().finite()
     &&& v.rstate.dom().len() <= H3_MAX_PEER_STREAMS
-    &&& v.uset.len() <= H3_MAX_PEER_STREAMS
+    &&& v.uset.len() <= H3_MAX_PEER_UNI
 }
 
 /// h3 holds nothing to free beyond its own fixed struct (QSG-R3): no request or uni stream tracked.
@@ -341,7 +341,8 @@ pub open spec fn h3_drained_by(vs: Seq<SpecH3>) -> bool {
     forall|i: int| 0 <= i < vs.len() - 1 ==> #[trigger] h3_step_drain(vs[i], vs[i + 1])
 }
 
-/// Liveness of the drain (QSG-R3): a run of more than `h3_load` steps, so of more than `2 * H3_MAX_PEER_STREAMS`
+/// Liveness of the drain (QSG-R3): a run of more than `h3_load` steps, so of more than
+/// `H3_MAX_PEER_STREAMS + H3_MAX_PEER_UNI`
 /// (the transport's stream credit per type), ends droppable.
 pub proof fn lemma_h3_drain_live(vs: Seq<SpecH3>)
     requires
@@ -350,7 +351,7 @@ pub proof fn lemma_h3_drain_live(vs: Seq<SpecH3>)
         h3_drained_by(vs),
     ensures
         vs.len() > h3_load(vs[0]) ==> h3_droppable(vs.last()),
-        vs.len() > 2 * H3_MAX_PEER_STREAMS ==> h3_droppable(vs.last()),
+        vs.len() > H3_MAX_PEER_STREAMS + H3_MAX_PEER_UNI ==> h3_droppable(vs.last()),
 {
     lemma_h3_drain_count(vs);
 }
@@ -392,11 +393,11 @@ pub closed spec fn c_h3_level() -> nat {
     0x100
 }
 
-/// The memory one HTTP/3 connection holds at most (its stream tables and machines; T7). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): every request
-/// stream's buffer is made at its full `2 · REQ_BUF_CAP` at creation (BQF), so the streams the transport admits
-/// (quic's `MAX_LOCAL_STREAMS` of each type) take 6.5 MiB (REQ_BUF_CAP is 16 + MAX_FIELD_SECTION_SIZE = 32 KiB, ruling MH-R1); `quic::h3_server_compose::lemma_h3s_mem_parts` sums them.
+/// The memory one HTTP/3 connection holds at most (its stream tables and machines; T7), proved by `H3Conn::lemma_mem`
+/// (conn/mem.rs): `H3_MAX_PEER_STREAMS` request and `H3_MAX_PEER_UNI` uni streams, each at its machine's most
+/// bytes. A field section is decoded as it arrives, so a stream keeps its decoder and decoded lines, not its raw frame.
 pub closed spec fn mem_h3() -> nat {
-    0x84_0000
+    0x40_0000
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -405,7 +406,7 @@ pub proof fn lemma_h3_cost_values()
         c_h3_byte() == 0x100,
         c_h3_unit() == 0x4000,
         c_h3_level() == 0x100,
-        mem_h3() == 0x84_0000,
+        mem_h3() == 0x40_0000,
 {
 }
 
@@ -440,6 +441,7 @@ pub open spec fn h3_fresh(v: SpecH3) -> bool {
     &&& forall|id: u64| !v.v_req_known(id) && !v.v_uni_known(id)
 }
 
+/// Each call's output list ensures its slots (`cap()`), so the caller can charge the list's drop (`cap() + 1`, ruling 13).
 pub trait H3Api: Sized {
     spec fn view(&self) -> SpecH3;
 
@@ -506,6 +508,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == 1,
             h3_step_start(old(self).view(), final(self).view(), Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_ctrl_write_max()),
@@ -522,6 +525,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == 2,
             h3_step_shutdown(old(self).view(), final(self).view(), Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_ctrl_write_max()),
@@ -533,15 +537,16 @@ pub trait H3Api: Sized {
         requires
             old(self).wf(),
             old(b).n() >= x_h3_stream_data(data@.len() as nat, old(self).mem_len()),
-            // The transport admits at most H3_MAX_PEER_STREAMS open peer streams of each type (RFC 9000 §4.6; ruling
+            // The transport admits at most H3_MAX_PEER_STREAMS and H3_MAX_PEER_UNI open peer streams (RFC 9000 §4.6; ruling
             // G1): a stream h3 does not track yet fits under that count.
             stream_id % 4 == 0 && !old(self).view().v_req_known(stream_id) ==> old(self).view().v_req_count()
                 < H3_MAX_PEER_STREAMS,
             stream_id % 4 == 2 && !old(self).view().v_uni_known(stream_id) ==> old(self).view().v_uni_count()
-                < H3_MAX_PEER_STREAMS,
+                < H3_MAX_PEER_UNI,
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == MAX_OUTS,
             r@.len() <= MAX_OUTS,
             //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
             //# On a given stream, receipt of multiple requests or receipt of an additional HTTP
@@ -590,6 +595,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == MAX_OUTS,
             r@.len() <= MAX_OUTS,
             h3_step_on_stream_reset(old(self).view(), final(self).view(), stream_id, code, Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
@@ -607,6 +613,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == MAX_OUTS,
             r@.len() <= MAX_OUTS,
             h3_step_on_stop_sending(old(self).view(), final(self).view(), stream_id, code, Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
@@ -654,6 +661,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 1,
             //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
             //# Transfer codings (see Section 7 of [HTTP/1.1]) are not defined for HTTP/3; the
             //# Transfer-Encoding header field MUST NOT be used.
@@ -683,6 +691,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 1,
             h3_step_send_body(old(self).view(), final(self).view(), stream_id, data@, fin, Seq::empty(), r.1@, r.0),
             r.0 is Err ==> allowed_h3_body_err(old(self).view(), stream_id, data@),
             h3_close_codes_ok(outs_view(r.1@)),
@@ -719,6 +728,7 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         r.0.v_req_count() == 0,
         r.0.v_uni_count() == 0,
         0 < H3_MAX_PEER_STREAMS,
+        0 < H3_MAX_PEER_UNI,
         h3_step_start(r.1, r.1, Seq::empty(), Seq::empty()),
         h3_step_shutdown(r.1, r.1, Seq::empty(), Seq::empty()),
         h3_step_on_stream_data(r.1, r.1, stream_id, data, fin, Seq::empty(), Seq::empty()),

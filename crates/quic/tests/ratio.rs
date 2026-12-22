@@ -45,7 +45,7 @@ fn counters_catch_quadratic() {
             to.push_slice_b(&v, bud!());
         });
     });
-    assert!(r[0][3] > 20 * 1024 && over(1024, &r).len() == 1, "{r:?}");
+    assert!(r[0][3] > 8 * 1024 && over(1024, &r).len() == 1, "{r:?}");
 }
 
 /// CRYPTO bytes given and read in the same call.

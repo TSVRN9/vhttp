@@ -58,14 +58,14 @@ pub open spec fn rx_kept(c: SpecConn, o: SpecConn) -> bool {
 }
 
 /// `rx_kept` from the connection's own frame, and what a read of another level keeps of it.
-pub proof fn lemma_rx_kept_bg(c: SpecConn, o: SpecConn, skip: Option<PacketKind>, g: nat)
+pub proof fn lemma_rx_kept_recv(c: SpecConn, o: SpecConn, skip: Option<PacketKind>, g: nat)
     requires
-        c.v_crypto_kept_bg(o, skip, g),
+        c.v_crypto_recv_kept(o, skip, g),
     ensures
         forall|k: PacketKind| arrived_kept(#[trigger] c.v_crx_spec(k), o.v_crx_spec(k)),
         skip != Some(PacketKind::OneRtt) ==> rx_kept(c, o),
 {
-    lemma_unfold_v_crypto_kept_bg(c, o, skip, g);
+    lemma_unfold_v_crypto_recv_kept(c, o, skip, g);
     lemma_unfold_v_phase_spec(c);
     lemma_unfold_v_phase_spec(o);
     lemma_unfold_v_crypto_base_spec(c, PacketKind::OneRtt);
@@ -79,6 +79,28 @@ pub proof fn lemma_rx_kept_bg(c: SpecConn, o: SpecConn, skip: Option<PacketKind>
             PacketKind::OneRtt => {},
         }
     }
+}
+
+pub proof fn lemma_rx_kept_bg(c: SpecConn, o: SpecConn, skip: Option<PacketKind>, g: nat)
+    requires
+        c.v_crypto_kept_bg(o, skip, g),
+    ensures
+        forall|k: PacketKind| arrived_kept(#[trigger] c.v_crx_spec(k), o.v_crx_spec(k)),
+        skip != Some(PacketKind::OneRtt) ==> rx_kept(c, o),
+{
+    lemma_unfold_v_crypto_kept_bg(c, o, skip, g);
+    lemma_rx_kept_recv(c, o, skip, g);
+}
+
+/// `rx_kept` from a CRYPTO write's frame.
+pub proof fn lemma_rx_kept_sent(c: SpecConn, o: SpecConn)
+    requires
+        c.v_crypto_kept_sent(o),
+    ensures
+        rx_kept(c, o),
+{
+    lemma_unfold_v_crypto_kept_sent(c, o);
+    lemma_rx_kept_recv(c, o, None, 0);
 }
 
 pub proof fn lemma_rx_kept_g(c: SpecConn, o: SpecConn, g: nat)

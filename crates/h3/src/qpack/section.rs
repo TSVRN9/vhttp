@@ -630,9 +630,33 @@ pub open spec fn recs_bytes(n: nat) -> nat {
     }
 }
 
-/// A section's most requested bytes: a full arena and `MAX_LINES` records (56,352).
+/// A section's most requested bytes (36,491): both outer lists' slots, an unused part of a chunk each, and
+/// `MAX_FIELD_SECTION_SIZE`. A line counts 32 bytes besides its name and value there (RFC 9114 §4.2.2), more than its
+/// record takes, so the arena and the records share that one budget (`sec_fits`).
 pub open spec fn section_bytes_max() -> nat {
-    arena_bytes_max() + (MAX_CHUNKS * CHUNKS_SLOT_BYTES + MAX_CHUNKS * CHUNK * LINE_REC_BYTES) as nat
+    (ARENA_CHUNKS * ARENA_SLOT_BYTES + ARENA_CHUNK - 1 + MAX_CHUNKS * CHUNKS_SLOT_BYTES + (CHUNK - 1) * LINE_REC_BYTES
+        + MAX_FIELD_SECTION_SIZE) as nat
+}
+
+/// What a line's 32 bytes leave beside its record.
+pub const LINE_SPARE: usize = 32 - LINE_REC_BYTES;
+
+/// `n` lines with `alen` bytes stored are within the size limit.
+pub open spec fn sec_fits(alen: nat, n: nat) -> bool {
+    alen + 32 * n <= MAX_FIELD_SECTION_SIZE
+}
+
+/// The records' chunks follow the lines: less than a chunk is unused.
+proof fn lemma_recs_bytes(n: nat)
+    ensures
+        recs_bytes(n) <= MAX_CHUNKS * CHUNKS_SLOT_BYTES + (n + CHUNK - 1) * LINE_REC_BYTES,
+{
+    let k = n + CHUNK - 1;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(k, CHUNK as int);
+    assert((k / 32) * 32 * 20 <= k * 20) by (nonlinear_arith)
+        requires
+            32 * (k / 32) <= k,
+    ;
 }
 
 /// Dropping a section: the arena's and the records' (each list's free, its slots, a free per chunk).
@@ -740,6 +764,7 @@ impl Section {
         &&& forall|i: int| 0 <= i < self.recs@.len() ==> rec_ok(self.arena@.len(), #[trigger] self.recs@[i])
         &&& forall|i: int| 0 <= i < self.recs@.len() ==> line_sum_ok(self@, i, #[trigger] self.sum_at(i))
         &&& self.cl == rfc_content_length(self@)
+        &&& sec_fits(self.arena@.len(), self.recs@.len())
     }
 
     /// The requested bytes: the arena's and the records'.
@@ -753,22 +778,12 @@ impl Section {
         ensures
             self@.len() <= MAX_LINES,
             self.bytes() <= section_bytes_max(),
+            self.bytes() + LINE_SPARE * self@.len() <= section_bytes_max(),
             forall|i: int| 0 <= i < self@.len() ==> line_sum_ok(self@, i, #[trigger] self.sum_at(i)),
     {
         self.arena.lemma_wf();
         self.recs.lemma_wf();
-        let n = self.recs@.len();
-        if n > 0 {
-            let c = CHUNK as int;
-            assert((n + c - 1) / c <= MAX_CHUNKS) by {
-                vstd::arithmetic::div_mod::lemma_div_is_ordered(n + c - 1, MAX_LINES + c - 1, c);
-            }
-            assert(((n + c - 1) / c) * CHUNK * LINE_REC_BYTES <= MAX_CHUNKS * CHUNK * LINE_REC_BYTES)
-                by (nonlinear_arith)
-                requires
-                    0 <= (n + c - 1) / c <= MAX_CHUNKS,
-            ;
-        }
+        lemma_recs_bytes(self.recs@.len());
     }
 
     pub fn len(&self) -> (r: usize)
@@ -997,7 +1012,7 @@ impl Section {
     pub(crate) fn push_byte_b(&mut self, c: u8, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(self).arena@.len() < ARENA_MAX,
+            sec_fits(old(self).arena@.len() + 1, old(self)@.len()),
             old(bud).n() >= arena_cost(old(self).arena@.len(), old(self).arena@.len() + 1),
         ensures
             final(self).wf(),
@@ -1040,6 +1055,7 @@ impl Section {
             line_sum_ok(old(self)@.push(x), old(self)@.len() as int, flags_sum(rec.class, rec.flags)),
             cl == rfc_content_length(old(self)@.push(x)),
             old(self)@.len() < MAX_LINES,
+            sec_fits(old(self).arena@.len(), old(self)@.len() + 1),
             old(bud).n() >= 4 + CHUNK + MAX_CHUNKS,
         ensures
             final(self).wf(),
@@ -1099,3 +1115,6 @@ impl Section {
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<LineRec>() <= LINE_REC_BYTES);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<byteq::capvec::CapVec<LineRec>>>() <= CHUNKS_SLOT_BYTES);

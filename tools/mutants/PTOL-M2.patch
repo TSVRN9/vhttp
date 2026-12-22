@@ -1,14 +1,14 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index f8d13980..9cd8b1c3 100644
+index 8a2f0926..4a304e62 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -1888,7 +1888,10 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
+@@ -2001,7 +2001,10 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
          old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
  {
      let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
 -    let next = ld_next(r, li, lh, lo, blocked, a, mad);
 +    let next = match r.timer_core(h, a, mad).1 {
-+        Some(d) if lh && !blocked => LdNext::Pto(d, h),
++        Some(d) if lh && !blocked[1] => LdNext::Pto(d, h),
 +        _ => ld_next(r, li, lh, lo, blocked, a, mad),
 +    };
      if let LdNext::Pto(d, k0) = next {

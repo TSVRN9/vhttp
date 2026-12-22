@@ -48,7 +48,7 @@ pub fn socket_of(a: &Addr) -> SocketAddr {
 /// Requests the DF bit (RFC 9000 §14; design §5.5 item 4), the adapter's one `unsafe` item: std has no API for it.
 /// IPv4: `IP_PMTUDISC_PROBE`. IPv6: `IPV6_PMTUDISC_PROBE` and `IPV6_DONTFRAG`, and `IP_PMTUDISC_PROBE` too, which the
 /// kernel applies to a dual-stack socket's v4-mapped peers (quinn-udp sets the same three). Every option is tried;
-/// the result, `true` when all were set, is recorded in the history (`Ev::DfRequested`).
+/// the result, `true` when all were set, is recorded in the history (`Ev::DfRequested`); `Server::boot` refuses `false`.
 #[allow(unsafe_code)]
 fn request_df(sock: &UdpSocket, ipv6: bool) -> bool {
     let fd = sock.as_raw_fd();
@@ -134,7 +134,9 @@ pub fn start<'a, U: Units<'a>>(cfg: &'a mut Option<shell::server::ServerConfig>)
     let s = Server::<U>::boot(&args, &files, df, &mut io, cfg);
     // the key file's bytes are done with (tr-43)
     let _ = loader::load::forget_files(&mut files);
-    let s = s.ok_or_else(|| "configuration refused".to_string())?;
+    let s = s.ok_or_else(|| {
+        if df { "configuration refused" } else { "the kernel refused the DF bit (RFC 9000 section 14)" }.to_string()
+    })?;
     Ok((s, io))
 }
 
