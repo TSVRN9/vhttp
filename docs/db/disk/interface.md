@@ -58,3 +58,6 @@ To use the log under your own invariant, take the `steps` clause of the operatio
 
 `FileDisk::create(path, blocks)` and `FileDisk::open(path)`. `create` returns with the zeros and the directory entry durable.
 `open` takes the length under the lock and refuses an empty file, so it cannot see a file `create` is still making.
+
+`open` flushes, then has the kernel drop the file's cached pages, so a page whose write-back failed earlier is read from the drive,
+not from the cache. After a failed write or flush the device refuses every call, reads too.
