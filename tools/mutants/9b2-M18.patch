@@ -6,7 +6,7 @@ index e6bc283b..ada394fa 100644
              }
              return false;
          }
-+        let Ghost(_c9) = self.flight.insert_piece(off, end);
++        let Ghost(_c9) = self.flight.insert_piece(off, end, Tracked(bud));
          proof {
              lemma_piece_free(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, s0.sent_end, off, end);
          }
