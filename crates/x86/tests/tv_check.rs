@@ -32,13 +32,15 @@ const VARINT_LEN: [u8; 46] = [
 
 struct In { m: MirCrate, tb: Tabs, pol: Policy }
 
-fn load() -> Option<In> {
-    let bytes = std::fs::read(std::env::var("TV_MIR_DUMP").ok()?).expect("TV_MIR_DUMP");
+fn load() -> Option<In> { Some(load_from(&std::env::var("TV_MIR_DUMP").ok()?)) }
+
+fn load_from(dump: &str) -> In {
+    let bytes = std::fs::read(dump).expect("dump");
     let man = std::env::var("TV_MIR_MANIFEST").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/ct-driver/manifest.txt").into());
     let m = decode(parse(&bytes).expect("parse")).expect("decode");
     let tb = tabs(&m).expect("tabs");
     let pol = parse_manifests(&vec![std::fs::read(man).expect("manifest")]).ok().expect("policy");
-    Some(In { m, tb, pol })
+    In { m, tb, pol }
 }
 
 fn cut0(x: &In, i: usize) -> Cut {
@@ -177,4 +179,62 @@ fn varint_len_cut() {
     for bb in good {
         for ch in 1..4 { assert!(run(bb, ch).is_none(), "changed cut {ch} at bb{bb} is accepted"); }
     }
+}
+
+/// `crypto::mont::load_be64(b: &[u8], off: usize) -> u64` as shipped (`TV_OS`, and `TV_MIR_CRYPTO` for the dump): eight bounds checks, eight
+/// reads from the caller's slice, and panic calls that no path of a completed MIR run reaches.
+#[test]
+fn load_be64_as_shipped() {
+    use x86::elf::read_elf;
+    use x86::tv_sym::{RLen, Rg};
+    let (Ok(d), Ok(os)) = (std::env::var("TV_MIR_CRYPTO"), std::env::var("TV_OS")) else { return };
+    let x = load_from(&d);
+    let img = read_elf(&std::fs::read(os).unwrap()).expect("elf");
+    let inst = x.m.insts.iter().position(|x| x.name == b"crypto::mont::load_be64").expect("load_be64");
+    let has = |n: &[u8], p: &[u8]| n.windows(p.len()).any(|w| w == p);
+    let s = img.syms.iter().find(|s| has(&s.name, b"4mont9load_be64")).expect("symbol");
+    let g = img.segs.iter().find(|g| g.x && g.vaddr <= s.value && s.value < g.vaddr + g.data.len() as u64).unwrap();
+    let o = (s.value - g.vaddr) as usize;
+    let code = g.data[o..o + 0x141 + 15].to_vec();
+    let fl: Vec<bool> = (0..20).map(|k| k < 4 || k == 11 || k == 10).collect();
+    let entry = || {
+        let mut a = Arena { ns: (0..20).map(Node::Var).collect() };
+        let args = vec![SV::Shr(Box::new(SV::Arr { p: 4 + 7, n: 4 + 6, w: 1 })), SV::Int(4 + 2)];
+        let f = sym_entry(&x.m, &x.tb, inst, &mut a, args).expect("sym_entry");
+        let m = MS { g: (0..16).map(|i| if i == 4 { 3 } else { 4 + i }).collect(), fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: s.value };
+        Cut { a, m, f, bb: 0, facts: vec![], src: vec![], fl: fl.clone() }
+    };
+    let b = t_inst_body(&x.m, &x.tb, inst).expect("body");
+    let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol };
+    let run = |code: Vec<u8>, gs: Vec<Rg>| {
+        let cx = Cx { code, sym: s.value, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 2 }, gs };
+        segment(&mx, b, &cx, &vec![entry()], 0).map(|(a, t)| (a.ns.len(), pt_pub_x(&a, &vec![fl.clone()], &fl, &mut vec![], false, &t)))
+    };
+    let g = Rg { arg: 0, p: 7, len: RLen::Reg(6), w: 1 };
+    let got = run(code.clone(), vec![g]);
+    println!("load_be64: (terms, leakage a function of public words and the MIR trace) {got:?}");
+    assert!(matches!(got, Some((_, true))));
+    // without the region, or with a region too short for the path's facts, it is refused
+    assert!(run(code.clone(), vec![]).is_none());
+    assert!(run(code.clone(), vec![Rg { len: RLen::Fix(7), ..g }]).is_none());
+    // One bit changed in the part that reads and computes, 0x65 to the RET at 0xbd in the build of 2026-12-22. What passes means the same: REX.X,
+    // and REX.R of a shift, name no register; REX.W of a MOVZX changes nothing; a shift takes its count modulo 64, or 32 at 32 bits.
+    if code[0x65..0x6a] != [0x44, 0x0f, 0xb6, 0x04, 0x17] || code[0xbc..0xbe] != [0x59, 0xc3] {
+        println!("another build: no changes tried");
+        return;
+    }
+    let mut passed = vec![];
+    for k in 0x65..=0xbd { for bit in 0..8 {
+        let mut c = code.clone();
+        c[k] ^= 1 << bit;
+        if run(c, vec![g]).is_some() { passed.push((k, bit)); }
+    } }
+    let rex_w = [0x65, 0x6a, 0x70, 0x76].map(|k| (k, 3));
+    let rex_x = [0x8e, 0x92, 0x96, 0x99, 0x9d, 0xa0, 0xa4, 0xaa, 0xb0, 0xb6, 0xb9].map(|k| (k, 1));
+    let rex_r = [0x8e, 0x92, 0x99, 0xa0].map(|k| (k, 2));
+    let count: Vec<(usize, u32)> = [0x91, 0x95, 0x9c, 0xa3].iter().flat_map(|&k| [(k, 6), (k, 7)])
+        .chain([0xa9, 0xaf, 0xb5].iter().flat_map(|&k| [(k, 5), (k, 6), (k, 7)])).collect();
+    let mut same: Vec<(usize, u32)> = rex_w.into_iter().chain(rex_x).chain(rex_r).chain(count).collect();
+    same.sort();
+    assert_eq!(passed, same);
 }

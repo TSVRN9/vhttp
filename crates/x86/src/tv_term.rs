@@ -661,6 +661,44 @@ pub fn ub(a: &Arena, i: usize, fuel: u8) -> (r: u64)
             }
             u
         },
+        Node::Bin(Op::Mul, x, y) => {
+            let (u, v) = (ub(a, x, fuel - 1), ub(a, y, fuel - 1));
+            proof {
+                lemma_node_bin(*a, i, Op::Mul, x, y);
+                assert forall|q: Rho| u * v <= u64::MAX implies #[trigger] val(a.ns@, q, i) <= u * v by {
+                    let (c, d) = (val(a.ns@, q, x), val(a.ns@, q, y));
+                    assert(c <= u && d <= v);
+                    vstd::arithmetic::mul::lemma_mul_upper_bound(c as int, u as int, d as int, v as int);
+                    vstd::arithmetic::mul::lemma_mul_nonnegative(c as int, d as int);
+                    vstd::arithmetic::div_mod::lemma_small_mod((c * d) as nat, 0x1_0000_0000_0000_0000);
+                }
+            }
+            match u.checked_mul(v) { Some(m) => m, None => u64::MAX }
+        },
+        Node::Bin(Op::Add, x, y) => {
+            let (u, v) = (ub(a, x, fuel - 1), ub(a, y, fuel - 1));
+            proof {
+                lemma_node_bin(*a, i, Op::Add, x, y);
+                assert forall|q: Rho| u + v <= u64::MAX implies #[trigger] val(a.ns@, q, i) <= u + v by {
+                    let (c, d) = (val(a.ns@, q, x), val(a.ns@, q, y));
+                    assert(c <= u && d <= v);
+                    vstd::arithmetic::div_mod::lemma_small_mod((c + d) as nat, 0x1_0000_0000_0000_0000);
+                }
+            }
+            match u.checked_add(v) { Some(m) => m, None => u64::MAX }
+        },
+        Node::Bin(Op::Or, x, y) => {
+            let (u, v) = (ub(a, x, fuel - 1), ub(a, y, fuel - 1));
+            proof {
+                lemma_node_bin(*a, i, Op::Or, x, y);
+                assert forall|q: Rho| u + v <= u64::MAX implies #[trigger] val(a.ns@, q, i) <= u + v by {
+                    let (c, d) = (val(a.ns@, q, x), val(a.ns@, q, y));
+                    assert(c <= u && d <= v);
+                    assert(c | d <= add(c, d) || add(c, d) < c) by (bit_vector);
+                }
+            }
+            match u.checked_add(v) { Some(m) => m, None => u64::MAX }
+        },
         _ => u64::MAX,
     }
 }

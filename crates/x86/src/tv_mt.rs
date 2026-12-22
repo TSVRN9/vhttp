@@ -346,6 +346,36 @@ pub open spec fn fronted(ns: Seq<Node>, es: Seq<SE>, t: MT, r: MT) -> bool {
     forall|q: Rho| #[trigger] mend(ns, q, r) == (sevs(ns, q, es) + mend(ns, q, t).0, mend(ns, q, t).1)
 }
 
+/// The same on the runs on which `fact` holds.
+pub open spec fn fronted_if(ns: Seq<Node>, fact: Option<Fact>, es: Seq<SE>, t: MT, r: MT) -> bool {
+    forall|q: Rho| (fact matches Some(x) ==> val(ns, q, x.t) == x.v) ==> #[trigger] mend(ns, q, r) == (sevs(ns, q, es) + mend(ns, q, t).0, mend(ns, q, t).1)
+}
+
+/// `t` behind the condition of an `Assert`, whose other side panics: the machine side then runs under that fact as well.
+fn with_dead(a: &Arena, fact: &Option<Fact>, t: MT) -> (r: MT)
+    requires a.wf(), mt_in(a.ns@, t), fact matches Some(x) ==> x.t < a.ns@.len(),
+    ensures
+        mt_in(a.ns@, r), no_stop(t) ==> no_stop(r),
+        forall|q: Rho| (*fact matches Some(x) ==> val(a.ns@, q, x.t) == x.v) ==> #[trigger] mend(a.ns@, q, r) == mend(a.ns@, q, t),
+{
+    match fact {
+        Some(x) => {
+            if !cmp_node(a, x.t) { return t; }
+            let (b, d) = (Box::new(t), Box::new(MT::Dead));
+            let r = if x.v != 0 { MT::If(x.t, b, d) } else { MT::If(x.t, d, b) };
+            proof {
+                assert forall|q: Rho| val(a.ns@, q, x.t) == x.v implies #[trigger] mend(a.ns@, q, r) == mend(a.ns@, q, t) by {}
+                assert(mt_in(a.ns@, *d) && no_stop(*d) && mt_in(a.ns@, *b));
+                lemma_if_in(a.ns@, x.t, b, d);
+                lemma_if_in(a.ns@, x.t, d, b);
+                assert(no_stop(t) == no_stop(*b));
+            }
+            r
+        },
+        None => t,
+    }
+}
+
 /// After a jump: `t` from block `to` under the facts `f1`, which hold there.
 proof fn lemma_glue_to(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a1: Arena, a2: Arena, f0: SF, f1: SF, facts: Seq<Fact>, facts1: Seq<Fact>, es: Seq<SE>, st: ST, t: MT, r: MT, lt: bool)
     requires
@@ -353,7 +383,7 @@ proof fn lemma_glue_to(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a1
         blk_sim(m, pol, b, bb, a0.ns@, f0, a1.ns@, f1, es, st),
         st matches ST::To { to, fact } && mt_right(m, pol, b, to as nat, a1.ns@, facts1, f1, a2.ns@, t, false)
             && forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, facts1) <== facts_ok(a1.ns@, q, facts) && (fact matches Some(x) ==> val(a1.ns@, q, x.t) == x.v),
-        fronted(a2.ns@, es, t, r),
+        fronted_if(a2.ns@, st->To_fact, es, t, r), st->To_fact matches Some(x) ==> x.t < a1.ns@.len(),
     ensures mt_right(m, pol, b, bb, a0.ns@, facts, f0, a2.ns@, r, lt),
 {
     lemma_facts_ext(a0, a1, facts);
@@ -365,6 +395,8 @@ proof fn lemma_glue_to(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a1
             let n = (fuel - 1) as nat;
             assert(facts_ok(a1.ns@, q, facts));
             assert(facts_ok(a1.ns@, q, facts1));
+            if let Some(x) = st->To_fact { lemma_ext_val(a1, a2, q, x.t); }
+            assert(mend(a2.ns@, q, r) == (sevs(a2.ns@, q, es) + mend(a2.ns@, q, t).0, mend(a2.ns@, q, t).1));
             let o2 = run_block(m, cpol(pol), b, to as nat, sframe(a1.ns@, q, f1), n);
             assert(mt_ok(m, pol, b, a2.ns@, q, t, seq![], o2, n, false));
             assert(sevs(a2.ns@, q, es) == sevs(a1.ns@, q, es));
@@ -827,10 +859,14 @@ pub fn mt(x: &Mx, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<F
             let t = match mt(x, b, stops, a, facts, f, to, false, fuel - 1) { Some(t) => t, None => return None };
             facts.truncate(n);
             proof { assert(facts@ =~= fs0); lemma_sevs_ext(a1, *a, es@); lemma_ext_trans(a0, a1, *a); }
+            let t0 = t;
+            let ghost gt = t0;
+            let t = with_dead(a, &fact, t0);
             let r = with_evs(a, &es, t);
             proof {
                 lemma_fronted(a.ns@, es@, t, r);
-                lemma_glue_to(*x.m, *x.pol, *b, bb as nat, a0, a1, *a, f0, f1, fs0, fs1, es@, st, t, r, first);
+                assert(fronted_if(a.ns@, fact, es@, gt, r)) by { reveal(fronted); }
+                lemma_glue_to(*x.m, *x.pol, *b, bb as nat, a0, a1, *a, f0, f1, fs0, fs1, es@, st, gt, r, first);
             }
             proof { assert(mt_in(a.ns@, r)); assert(facts@ == fs0); assert(stops@.len() == 0 ==> no_stop(r)); assert(mt_right(*x.m, *x.pol, *b, bb as nat, a0.ns@, fs0, f0, a.ns@, r, first)); }
             Some(r)
