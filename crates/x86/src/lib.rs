@@ -17,6 +17,7 @@ pub mod grp_alu;
 pub mod grp_mov;
 pub mod grp_ctl;
 pub mod grp_shift;
+pub mod grp_shift_val;
 pub mod grp_arith;
 pub mod grp_flag;
 pub mod grp_sse;
