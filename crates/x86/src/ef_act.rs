@@ -1,0 +1,390 @@
+//! **The relation at a cut** (docs/x86/calls.md §2.4): a pair of configurations as a chain of activations. The one that runs is at a cut, described by an `ef_seg` node over variables;
+//! those below wait, each at a call of its code (`Site`), and what is known of them is said by terms over variables alone, so it depends on no memory that has changed since.
+//!
+//! An activation of the machine is one or more of MIR, those that LLVM inlined. The machine's frames lie one after the other: from the `rsp` of the call up to the return address
+//! of the code that waits (`zone`). A function writes to its own frame, to what others may see, and to the area lent to it for its result; so `thm_chain`: what a piece does leaves
+//! the waiting ones as they were.
+use crate::abi::Layout;
+#[cfg(verus_keep_ghost)]
+use crate::abi_pass::byte_of;
+#[cfg(verus_keep_ghost)]
+use crate::ef_leaf::{lemma_bytes_kept, ptrs_kept};
+#[cfg(verus_keep_ghost)]
+use crate::ef_mem::private;
+#[cfg(verus_keep_ghost)]
+use crate::ef_seg::*;
+use crate::ef_state::*;
+use crate::ef_val::*;
+use crate::eff_abi::{Known, Lie};
+#[cfg(verus_keep_ghost)]
+use crate::eff_abi::{ptr_rep, seen};
+#[cfg(verus_keep_ghost)]
+use crate::mem_run::lemma_le_same;
+use crate::state::MState;
+#[cfg(verus_keep_ghost)]
+use crate::state::{le_bytes, wrap};
+use crate::tv_glue::Gl;
+use crate::tv_sym::*;
+use crate::tv_term::*;
+use ctmir::sem_eff::{EFr, Mem, Pl, Prov, AB, PV};
+use vstd::prelude::*;
+
+verus! {
+
+// ---- the program's table ----
+
+/// A function: an instance of MIR and its machine code. `hs`: where its frame has objects that others may see, the same at all its cuts. A call takes at most `need` bytes of
+/// stack below its return address, those of the calls it makes counted. `area`: it writes its result to that many bytes at the address in `rdi`, and if `sees`, it has objects
+/// there that others may see before it returns. `never`: it does not return.
+pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, pub area: Option<u64>, pub sees: bool, pub never: bool }
+
+/// A call in the code of `funs[f]`, to `funs[to]`, and what is known of the caller until it returns, over an arena of its own whose variables past the entry's are `nv` in number:
+/// `m` is the machine's state after the return (of the registers only those are known that a callee preserves), `st` MIR's, with the caller at the block of the call. The result
+/// goes to `dest`, and MIR on to block `next`; `area`: the address of the area lent.
+pub struct Site { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub area: usize, pub dest: SPl, pub next: usize }
+
+/// A waiting activation: its call, its frame, its variables, the MIR objects of its private ones, its first activation of MIR, and how many objects there were at the call.
+pub struct Act { pub t: nat, pub lay: Layout, pub vs: Seq<u64>, pub ob: Seq<nat>, pub lo: nat, pub len: nat }
+
+/// The activation that another waits for: `funs[f]`.
+pub struct Up { pub f: nat, pub lay: Layout, pub vs: Seq<u64>, pub lo: nat }
+
+pub struct Tab { pub funs: Seq<Fun>, pub sites: Seq<Site> }
+
+pub open spec fn site(t: Tab, a: Act) -> Site { t.sites[a.t as int] }
+
+pub open spec fn fun(t: Tab, a: Act) -> Fun { t.funs[site(t, a).f as int] }
+
+/// A valuation for terms without memory.
+pub open spec fn q_of(vs: Seq<u64>) -> Rho { Rho { vars: vs, ..rho0() } }
+
+pub open spec fn tv(t: Tab, a: Act, i: usize) -> u64 { val(site(t, a).a.ns@, q_of(a.vs), i) }
+
+/// `rsp` after the return.
+pub open spec fn sp_of(t: Tab, a: Act) -> u64 { tv(t, a, site(t, a).m.g@[4]) }
+
+/// The registers that a callee preserves (psABI Figure 3.4), besides `rsp`.
+pub open spec fn saved(r: int) -> bool { r == 3 || r == 5 || 12 <= r < 16 }
+
+/// The frame of a waiting activation with its return address.
+pub open spec fn zone(t: Tab, a: Act, x: u64) -> bool { sp_of(t, a) <= x < a.lay.rsp + 8 }
+
+/// Byte `x` is in the area that `a` lent.
+pub open spec fn lent(t: Tab, a: Act, x: u64) -> bool { t.funs[site(t, a).to as int].area matches Some(n) && tv(t, a, site(t, a).area) <= x < tv(t, a, site(t, a).area) + n }
+
+// ---- one that waits ----
+
+/// The bytes at `off` below the return address are in the frame, in no hole and not in the area lent.
+pub open spec fn slot_apart(t: Tab, a: Act, k: Slot) -> bool {
+    n_ok(k.n) && k.n <= k.off && sp_of(t, a) + k.off <= a.lay.rsp && off_holes(fun(t, a).hs@, k.off, k.n)
+        && forall|x: u64| a.lay.rsp - k.off <= x < a.lay.rsp - k.off + k.n ==> !#[trigger] lent(t, a, x)
+}
+
+/// What the table's checks give, whatever the memory.
+#[verifier::opaque]
+pub open spec fn act_ok(t: Tab, a: Act) -> bool {
+    let (c, f) = (site(t, a), fun(t, a));
+    &&& a.t < t.sites.len() && c.f < t.funs.len() && c.to < t.funs.len()
+    &&& a.vs.len() == V_CUT + c.nv && a.vs[V_RET as int] == a.lay.ret && a.vs[V_RSP as int] == a.lay.rsp && a.vs[V_BASE as int] == a.lay.base && a.vs[V_FS as int] == a.lay.fs
+    &&& facts_ok(c.a.ns@, q_of(a.vs), c.facts@)
+    &&& a.lay.rsp % 16 == 8 && a.lay.rsp + 8 <= u64::MAX && f.g.stk <= a.lay.rsp && a.lay.rsp - f.g.stk <= sp_of(t, a) <= a.lay.rsp
+    &&& forall|i: int| 0 <= i < c.m.stk@.len() ==> slot_apart(t, a, #[trigger] c.m.stk@[i])
+    &&& forall|j: int| 0 <= j < f.hs@.len() ==> (#[trigger] f.hs@[j]).n <= f.hs@[j].off
+    &&& forall|i: int| 0 <= i < a.ob.len() ==> #[trigger] a.ob[i] < a.len
+    &&& forall|x: u64| #[trigger] lent(t, a, x) ==> !(a.lay.rsp <= x < a.lay.rsp + 8)
+}
+
+/// Its frame in the machine's memory: the return address and the slots.
+#[verifier::opaque]
+pub open spec fn act_mem(t: Tab, a: Act, mem: Map<u64, u8>) -> bool {
+    &&& le_bytes(mem, a.lay.rsp, 8) == a.lay.ret
+    &&& forall|i: int| 0 <= i < site(t, a).m.stk@.len() ==> {
+        let k = #[trigger] site(t, a).m.stk@[i];
+        le_bytes(mem, (a.lay.rsp - k.off) as u64, k.n as nat) == tv(t, a, k.t)
+    }
+}
+
+pub open spec fn vw(kn: Known, mem: Mem, l: Lie, a: Act) -> Vw { Vw { kn, mem, l, ob: a.ob } }
+
+/// Its activations of MIR, and its private objects.
+#[verifier::opaque]
+pub open spec fn act_mir(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie, stk: Seq<EFr>) -> bool {
+    let (c, v, q) = (site(t, a), vw(kn, mem, l, a), q_of(a.vs));
+    &&& forall|i: int| 0 <= i < c.st.frs@.len() ==> a.lo + i < stk.len() && fr_ok(v, c.a.ns@, q, #[trigger] c.st.frs@[i], stk[a.lo + i])
+    &&& obs_ok(v, c.a.ns@, q, c.st.obs@)
+    &&& a.lo + c.st.frs@.len() < stk.len()
+}
+
+/// Where the result of the call goes.
+pub open spec fn act_dest(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie, back: (Option<Pl>, Option<nat>)) -> bool {
+    back.0 matches Some(p) && pl_ok(vw(kn, mem, l, a), site(t, a).a.ns@, q_of(a.vs), site(t, a).dest, p) && back.1 == Some(site(t, a).next as nat)
+}
+
+/// What others may see in its frame: its holes, and in the area lent what was made since.
+#[verifier::opaque]
+pub open spec fn act_clear(t: Tab, a: Act, mem: Mem, l: Lie) -> bool {
+    forall|k: nat, x: u64| #[trigger] on_obj(mem, l, k, x) && zone(t, a, x) ==> in_hole(fun(t, a).hs@, a.lay, x) || (lent(t, a, x) && k >= a.len)
+}
+
+// ---- the chain ----
+
+/// `a` waits for `u`.
+#[verifier::opaque]
+pub open spec fn link(t: Tab, a: Act, u: Up) -> bool {
+    let c = site(t, a);
+    &&& c.to == u.f && u.lo == a.lo + c.st.frs@.len()
+    &&& u.lay.ret == wrap(a.lay.base + c.m.pc) && u.lay.rsp + 8 == sp_of(t, a) && u.lay.base == a.lay.base && u.lay.fs == a.lay.fs
+    &&& forall|r: int| 0 <= r < 16 && saved(r) ==> u.vs[V_GPR + r] == tv(t, a, #[trigger] c.m.g@[r])
+    &&& t.funs[u.f as int].area is Some ==> u.vs[V_GPR + 7] == tv(t, a, c.area)
+}
+
+pub open spec fn up_of(t: Tab, a: Act) -> Up { Up { f: site(t, a).f as nat, lay: a.lay, vs: a.vs, lo: a.lo } }
+
+/// The activation above `acts[i]`; `u`: the one that runs.
+pub open spec fn above(t: Tab, acts: Seq<Act>, u: Up, i: int) -> Up { if i + 1 < acts.len() { up_of(t, acts[i + 1]) } else { u } }
+
+pub open spec fn back_of(stk: Seq<EFr>, lo: nat) -> (Option<Pl>, Option<nat>) { (stk[lo as int].dest, stk[lo as int].next) }
+
+/// What holds of the chain below `u` whatever the memories are.
+#[verifier::opaque]
+pub open spec fn chain(t: Tab, acts: Seq<Act>, u: Up) -> bool {
+    &&& forall|i: int| 0 <= i < acts.len() ==> #[trigger] act_ok(t, acts[i]) && link(t, acts[i], above(t, acts, u, i))
+    &&& forall|i: int, j: int| 0 <= i < j < acts.len() ==> (#[trigger] acts[i]).len <= (#[trigger] acts[j]).len && acts[j].lay.rsp + 8 <= sp_of(t, acts[i])
+    // an area is lent from the lender's frame, or it is the one that was lent to him
+    &&& forall|i: int, j: int, x: u64| 0 <= i < j < acts.len() && #[trigger] lent(t, acts[j], x) && #[trigger] zone(t, acts[i], x) ==> lent(t, acts[i], x)
+}
+
+/// What holds of it in a pair of memories.
+#[verifier::opaque]
+pub open spec fn waits(t: Tab, acts: Seq<Act>, u: Up, kn: Known, mem: Mem, l: Lie, stk: Seq<EFr>, mm: Map<u64, u8>) -> bool {
+    forall|i: int| 0 <= i < acts.len() ==> {
+        let a = #[trigger] acts[i];
+        act_mem(t, a, mm) && act_mir(t, a, kn, mem, l, stk) && act_clear(t, a, mem, l) && act_dest(t, a, kn, mem, l, back_of(stk, above(t, acts, u, i).lo))
+    }
+}
+
+/// The private objects of all that wait.
+pub open spec fn rest_of(acts: Seq<Act>) -> ISet<nat> { ISet::new(|k: nat| exists|i: int| 0 <= i < acts.len() && (#[trigger] acts[i]).ob.contains(k)) }
+
+pub open spec fn lent_of(t: Tab, acts: Seq<Act>) -> ISet<u64> { ISet::new(|x: u64| acts.len() > 0 && lent(t, acts.last(), x)) }
+
+pub open spec fn since_of(acts: Seq<Act>) -> nat { if acts.len() == 0 { 0 } else { acts.last().len } }
+
+/// What `Rho::may` is at a cut, and nothing else: the bytes of the seen objects, of the read-only globals, the area lent, and the holes of the function's own frame.
+pub open spec fn may_is(may: ISet<(u64, bool)>, hs: Seq<Hole>, lay: Layout, kn: Known, mem: Mem, l: Lie, lent: ISet<u64>) -> bool {
+    forall|x: u64, w: bool| #[trigger] may.contains((x, w)) ==> (exists|k: nat| #[trigger] on_obj(mem, l, k, x)) || (!w && exists|k: nat, a: nat| #[trigger] on_copy(kn, mem, k, a, x)) || lent.contains(x) || in_hole(hs, lay, x)
+}
+
+// ---- a piece leaves them alone ----
+
+/// The state of a pair that the piece began in: `b`'s.
+pub open spec fn starts(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>) -> bool {
+    &&& chain(t, acts, u) && waits(t, acts, u, b.kn, b.mem0, b.l0, stk, b.s0.mem)
+    &&& u.lay == b.lay && u.lo == b.low.len() && b.low == stk.take(u.lo as int) && u.lo < stk.len() && back_of(stk, u.lo) == b.back
+    &&& b.rest == rest_of(acts) && b.lent == lent_of(t, acts) && b.since == since_of(acts)
+    &&& may_is(b.q.may, hs, b.lay, b.kn, b.mem0, b.l0, b.lent) && forall|j: int| 0 <= j < hs.len() ==> (#[trigger] hs[j]).n <= hs[j].off
+}
+
+/// The machine wrote only to its own stack and where `may` lets it.
+pub open spec fn wrote(b: Bk, mm: Map<u64, u8>) -> bool { forall|x: u64| !own(b.lay, x) && !b.q.may.contains((x, true)) ==> #[trigger] mm[x] == b.s0.mem[x] }
+
+/// A byte of the frame of one that waits, neither in a hole nor in the area lent, is as it was.
+proof fn lemma_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, mm: Map<u64, u8>, i: int, x: u64)
+    requires
+        starts(t, acts, u, hs, b, stk), wrote(b, mm), 0 <= i < acts.len(), zone(t, acts[i], x), !in_hole(fun(t, acts[i]).hs@, acts[i].lay, x), !lent(t, acts[i], x),
+    ensures mm[x] == b.s0.mem[x],
+{
+    let a = acts[i];
+    lemma_zones(t, acts, u, i);
+    if b.q.may.contains((x, true)) {
+        if exists|k: nat| #[trigger] on_obj(b.mem0, b.l0, k, x) {
+            let k = choose|k: nat| #[trigger] on_obj(b.mem0, b.l0, k, x);
+            assert(act_clear(t, a, b.mem0, b.l0)) by { reveal(waits); }
+            reveal(act_clear);
+        } else if b.lent.contains(x) {
+            if i < acts.len() - 1 { reveal(chain); assert(lent(t, acts[acts.len() - 1], x)); }
+        }
+    }
+}
+
+/// The frame of the one that runs is below the frames of those that wait.
+proof fn lemma_zones(t: Tab, acts: Seq<Act>, u: Up, i: int)
+    requires chain(t, acts, u), 0 <= i < acts.len(),
+    ensures u.lay.rsp + 8 <= sp_of(t, acts[i]), act_ok(t, acts[i]), sp_of(t, acts[i]) <= acts[i].lay.rsp,
+{
+    reveal(chain);
+    reveal(act_ok);
+    let n = acts.len() - 1;
+    assert(act_ok(t, acts[n]) && link(t, acts[n], above(t, acts, u, n)));
+    assert(u.lay.rsp + 8 == sp_of(t, acts[n])) by { reveal(link); }
+    assert(act_ok(t, acts[i]));
+    if i < n { assert(acts[n].lay.rsp + 8 <= sp_of(t, acts[i])); }
+}
+
+/// Its frame in the machine's memory.
+proof fn lemma_mem_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, mm: Map<u64, u8>, i: int)
+    requires starts(t, acts, u, hs, b, stk), wrote(b, mm), 0 <= i < acts.len(),
+    ensures act_mem(t, acts[i], mm),
+{
+    let a = acts[i];
+    lemma_zones(t, acts, u, i);
+    assert(act_mem(t, a, b.s0.mem)) by { reveal(waits); }
+    reveal(act_ok);
+    reveal(act_mem);
+    assert forall|k: int| 0 <= k < 8 implies mm[#[trigger] wrap(a.lay.rsp + k)] == b.s0.mem[wrap(a.lay.rsp + k)] by {
+        let x = wrap(a.lay.rsp + k);
+        assert(zone(t, a, x));
+        lemma_kept(t, acts, u, hs, b, stk, mm, i, x);
+    }
+    lemma_le_same(mm, b.s0.mem, a.lay.rsp, 8);
+    assert forall|j: int| 0 <= j < site(t, a).m.stk@.len() implies {
+        let k = #[trigger] site(t, a).m.stk@[j];
+        le_bytes(mm, (a.lay.rsp - k.off) as u64, k.n as nat) == tv(t, a, k.t)
+    } by {
+        let k = site(t, a).m.stk@[j];
+        assert(slot_apart(t, a, k));
+        let p = (a.lay.rsp - k.off) as u64;
+        assert forall|d: int| 0 <= d < k.n implies mm[#[trigger] wrap(p + d)] == b.s0.mem[wrap(p + d)] by {
+            let x = wrap(p + d);
+            assert(zone(t, a, x));
+            assert(!lent(t, a, x));
+            lemma_kept(t, acts, u, hs, b, stk, mm, i, x);
+        }
+        lemma_le_same(mm, b.s0.mem, p, k.n as nat);
+    }
+}
+
+/// Pointers keep their words, and bytes stay what they are.
+proof fn lemma_words(b: Bk, v: Vw)
+    requires calm(b, v), v.kn == b.kn,
+    ensures ptrs_kept(b.kn, b.mem0, b.l0, v.mem, v.l),
+{
+    assert forall|p: PV, x: nat| #[trigger] ptr_rep(b.kn, b.mem0, b.l0, p, x) implies ptr_rep(b.kn, v.mem, v.l, p, x) by {
+        if let Some(Prov::Obj { id, .. }) = p.prov { assert(same_place(b.mem0.objs[id as int], (b.l0.at)(id), v.mem.objs[id as int], (v.l.at)(id))); }
+    }
+}
+
+/// Chunks keep their meaning when pointers keep their words and the private objects their addresses.
+pub proof fn lemma_cks_view(v: Vw, v1: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>)
+    requires
+        cks_ok(v, ns, q, cs, bs), v1.kn == v.kn, v1.ob == v.ob, ptrs_kept(v.kn, v.mem, v.l, v1.mem, v1.l),
+        forall|i: int| 0 <= i < v.ob.len() && (#[trigger] v.ob[i]) < v.mem.objs.len() ==> v.ob[i] < v1.mem.objs.len() && v1.mem.objs[v.ob[i] as int].addr == v.mem.objs[v.ob[i] as int].addr,
+    ensures cks_ok(v1, ns, q, cs, bs),
+    decreases cs.len(),
+{
+    if cs.len() > 0 {
+        let c = cs[0];
+        let x = bs.take(c.n as int);
+        if let CK::Word(t) = c.k {
+            let f = |i: int| byte_of(val(ns, q, t), i);
+            lemma_bytes_kept(v.kn, v.mem, v.l, v1.mem, v1.l, x, 0, f, f);
+        }
+        assert(ck_ok(v1, ns, q, c, x));
+        lemma_cks_view(v, v1, ns, q, cs.drop_first(), bs.skip(c.n as int));
+    }
+}
+
+/// A place too.
+proof fn lemma_pl_view(v: Vw, v1: Vw, ns: Seq<Node>, q: Rho, d: SPl, p: Pl)
+    requires
+        pl_ok(v, ns, q, d, p), v1.kn == v.kn, v1.ob == v.ob, ptrs_kept(v.kn, v.mem, v.l, v1.mem, v1.l),
+        forall|i: int| 0 <= i < v.ob.len() && (#[trigger] v.ob[i]) < v.mem.objs.len() ==> v.ob[i] < v1.mem.objs.len() && v1.mem.objs[v.ob[i] as int].addr == v.mem.objs[v.ob[i] as int].addr,
+    ensures pl_ok(v1, ns, q, d, p),
+{
+}
+
+/// Its private objects are where they were.
+proof fn lemma_obs_at(b: Bk, v: Vw, acts: Seq<Act>, i: int)
+    requires calm(b, v), b.rest == rest_of(acts), 0 <= i < acts.len(),
+    ensures forall|j: int| 0 <= j < acts[i].ob.len() ==> (#[trigger] acts[i].ob[j]) < b.mem0.objs.len() && v.mem.objs[acts[i].ob[j] as int] == b.mem0.objs[acts[i].ob[j] as int]
+        && b.mem0.objs.len() <= v.mem.objs.len() && private(v.mem, v.l, acts[i].ob[j]),
+{
+    assert forall|j: int| 0 <= j < acts[i].ob.len() implies b.rest.contains(#[trigger] acts[i].ob[j]) by { assert(acts[i].ob.contains(acts[i].ob[j])); }
+}
+
+/// Its activations of MIR, its private objects, and where the result goes.
+proof fn lemma_mir_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, v: Vw, stk1: Seq<EFr>, i: int)
+    requires
+        starts(t, acts, u, hs, b, stk), calm(b, v), v.kn == b.kn, 0 <= i < acts.len(), u.lo < stk1.len(), stk1.take(u.lo as int) == b.low, back_of(stk1, u.lo) == b.back,
+    ensures act_mir(t, acts[i], v.kn, v.mem, v.l, stk1), act_dest(t, acts[i], v.kn, v.mem, v.l, back_of(stk1, above(t, acts, u, i).lo)),
+{
+    let (a, c) = (acts[i], site(t, acts[i]));
+    let (v0, v1, ns, q) = (vw(b.kn, b.mem0, b.l0, a), vw(v.kn, v.mem, v.l, a), c.a.ns@, q_of(a.vs));
+    lemma_words(b, v);
+    lemma_obs_at(b, v, acts, i);
+    assert(act_mir(t, a, b.kn, b.mem0, b.l0, stk) && act_dest(t, a, b.kn, b.mem0, b.l0, back_of(stk, above(t, acts, u, i).lo))) by { reveal(waits); }
+    lemma_los(t, acts, u, i);
+    reveal(act_mir);
+    assert forall|j: int| 0 <= j < u.lo implies stk1[j] == #[trigger] stk[j] by { assert(stk1.take(u.lo as int)[j] == stk.take(u.lo as int)[j]); }
+    lemma_pl_view(v0, v1, ns, q, c.dest, back_of(stk, above(t, acts, u, i).lo).0->Some_0);
+    assert forall|j: int| 0 <= j < c.st.frs@.len() implies a.lo + j < stk1.len() && fr_ok(v1, ns, q, #[trigger] c.st.frs@[j], stk1[a.lo + j]) by {
+        let (s, f) = (c.st.frs@[j], stk[a.lo + j]);
+        assert(fr_ok(v0, ns, q, s, f));
+        assert forall|n: int| 0 <= n < f.locs.len() implies loc_ok(v1, ns, q, #[trigger] s.locs@[n], f.locs[n]) by {
+            assert(loc_ok(v0, ns, q, s.locs@[n], f.locs[n]));
+            let id = f.locs[n];
+            assert(same_place(b.mem0.objs[id as int], (b.l0.at)(id), v.mem.objs[id as int], (v.l.at)(id)));
+        }
+        if let (Some(d), Some(p)) = (s.dest, f.dest) { if !s.out { lemma_pl_view(v0, v1, ns, q, d, p); } }
+    }
+    assert(obs_ok(v1, ns, q, c.st.obs@)) by {
+        assert forall|j: int| 0 <= j < c.st.obs@.len() implies private(v1.mem, v1.l, #[trigger] v1.ob[j]) && c.st.obs@[j].live == v1.mem.objs[v1.ob[j] as int].live
+            && (c.st.obs@[j].live ==> cks_ok(v1, ns, q, c.st.obs@[j].cs@, v1.mem.objs[v1.ob[j] as int].bytes)) by {
+            assert(private(v0.mem, v0.l, v0.ob[j]));
+            if c.st.obs@[j].live { lemma_cks_view(v0, v1, ns, q, c.st.obs@[j].cs@, v0.mem.objs[v0.ob[j] as int].bytes); }
+        }
+    }
+}
+
+/// The activations of MIR of all that wait are below those of the one that runs.
+proof fn lemma_los(t: Tab, acts: Seq<Act>, u: Up, i: int)
+    requires chain(t, acts, u), 0 <= i < acts.len(),
+    ensures acts[i].lo + site(t, acts[i]).st.frs@.len() == above(t, acts, u, i).lo, above(t, acts, u, i).lo <= u.lo,
+    decreases acts.len() - i,
+{
+    assert(act_ok(t, acts[i]) && link(t, acts[i], above(t, acts, u, i))) by { reveal(chain); assert(act_ok(t, acts[i])); }
+    assert(acts[i].lo + site(t, acts[i]).st.frs@.len() == above(t, acts, u, i).lo) by { reveal(link); }
+    if i + 1 < acts.len() { lemma_los(t, acts, u, i + 1); }
+}
+
+/// What others may see of its frame.
+proof fn lemma_clear_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, v: Vw, i: int)
+    requires starts(t, acts, u, hs, b, stk), calm(b, v), reach(b, v), v.kn == b.kn, 0 <= i < acts.len(),
+    ensures act_clear(t, acts[i], v.mem, v.l),
+{
+    let a = acts[i];
+    lemma_zones(t, acts, u, i);
+    assert(act_clear(t, a, b.mem0, b.l0)) by { reveal(waits); }
+    reveal(act_clear);
+    assert forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && zone(t, a, x) implies in_hole(fun(t, a).hs@, a.lay, x) || (lent(t, a, x) && k >= a.len) by {
+        if seen(b.mem0, b.l0, k) {
+            assert(same_place(b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k)));
+            assert(on_obj(b.mem0, b.l0, k, x));
+        } else {
+            assert(b.q.may.contains((x, true)));
+            assert(a.len <= b.since) by { reveal(chain); assert(acts[i].len <= acts[acts.len() - 1].len || i == acts.len() - 1); }
+            if exists|j: nat| #[trigger] on_obj(b.mem0, b.l0, j, x) {} else if b.lent.contains(x) {
+                if i < acts.len() - 1 { reveal(chain); assert(lent(t, acts[acts.len() - 1], x)); }
+            }
+        }
+    }
+}
+
+/// **What a piece does leaves the waiting ones as they were.**
+pub proof fn thm_chain(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, v: Vw, stk1: Seq<EFr>, mm: Map<u64, u8>)
+    requires
+        starts(t, acts, u, hs, b, stk), wrote(b, mm), calm(b, v), reach(b, v), v.kn == b.kn, u.lo < stk1.len(), stk1.take(u.lo as int) == b.low, back_of(stk1, u.lo) == b.back,
+    ensures waits(t, acts, u, v.kn, v.mem, v.l, stk1, mm),
+{
+    reveal(waits);
+    assert forall|i: int| 0 <= i < acts.len() implies {
+        let a = #[trigger] acts[i];
+        act_mem(t, a, mm) && act_mir(t, a, v.kn, v.mem, v.l, stk1) && act_clear(t, a, v.mem, v.l) && act_dest(t, a, v.kn, v.mem, v.l, back_of(stk1, above(t, acts, u, i).lo))
+    } by {
+        lemma_mem_kept(t, acts, u, hs, b, stk, mm, i);
+        lemma_mir_kept(t, acts, u, hs, b, stk, v, stk1, i);
+        lemma_clear_kept(t, acts, u, hs, b, stk, v, i);
+    }
+}
+
+} // verus!
