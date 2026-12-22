@@ -450,6 +450,31 @@ pub open spec fn taken(s: Seq<(Bytes, Bytes)>, c: Seq<CellV>, from: Bytes, to: O
         0 <= i < s.len() && (#[trigger] s[i]).0 == c[m].k
 }
 
+/// Entries `a..b`, those from `from` to `to`, take no more bytes than all.
+proof fn lemma_range_bulk(s: Seq<(Bytes, Bytes)>, c: Seq<CellV>, a: int, b: int, from: Bytes, to: Option<Bytes>)
+    requires
+        0 <= a <= c.len(),
+        0 <= b <= c.len(),
+        s.len() == (if a <= b { b - a } else { 0 }),
+        a <= b ==> size(c.take(a)) + bulk(s) == size(c.take(b)),
+        forall|m: int| 0 <= m < a ==> lex_lt((#[trigger] c[m]).k, from),
+        to matches Some(t) ==> forall|m: int| b <= m < c.len() ==> lex_le(t, (#[trigger] c[m]).k),
+        to is None ==> b == c.len(),
+    ensures
+        bulk(s) <= size(c),
+        (forall|m: int| 0 <= m < c.len() ==> in_range((#[trigger] c[m]).k, from, to)) ==> bulk(s) == size(c),
+{
+    if a <= b {
+        lemma_size_add(c.take(b), c.skip(b));
+        assert(c =~= c.take(b) + c.skip(b));
+    }
+    if forall|m: int| 0 <= m < c.len() ==> in_range((#[trigger] c[m]).k, from, to) {
+        lemma_whole(c, a, b, from, to);
+        assert(c.take(0) =~= Seq::empty());
+        assert(c.take(c.len() as int) =~= c);
+    }
+}
+
 fn take_range(c: &Cells, from: &[u8], to: Option<&[u8]>) -> (r: Vec<(Vec<u8>, Vec<u8>)>)
     requires
         sorted(c@),
@@ -465,15 +490,8 @@ fn take_range(c: &Cells, from: &[u8], to: Option<&[u8]>) -> (r: Vec<(Vec<u8>, Ve
         None => c.v.len(),
     };
     let r = copies(c, a, b);
-    let ghost i = if a < b { b } else { a };
     proof {
-        lemma_size_add(c@.take(i as int), c@.skip(i as int));
-        assert(c@ =~= c@.take(i as int) + c@.skip(i as int));
-        if forall|m: int| 0 <= m < c@.len() ==> in_range((#[trigger] c@[m]).k, from@, opt_view(to)) {
-            lemma_whole(c@, a as int, b as int, from@, opt_view(to));
-            assert(c@.take(0) =~= Seq::empty());
-            assert(c@.take(c@.len() as int) =~= c@);
-        }
+        lemma_range_bulk(pairs_view(r@), c@, a as int, b as int, from@, opt_view(to));
         lemma_taken(pairs_view(r@), c@, a as int, b as int, from@, opt_view(to));
     }
     r
