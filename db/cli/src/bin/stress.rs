@@ -388,7 +388,7 @@ impl Run {
                 // the power may go in its last flush, too
                 Err(_) if self.dev.is_off() => self.count("power cuts in recovery"),
                 Err(_) if self.dev.read_failed() => self.count("bad reads in recovery"),
-                Err(e) => return Err(format!("cannot open what a crash left: {:?}", e.err)),
+                Err(_) => return Err("cannot open what a crash left".into()),
             }
         };
         self.dev.set_fuse(None);
@@ -493,7 +493,7 @@ impl Run {
         self.dev.set_bad_reads(None);
         self.reset();
         self.sh = None;
-        self.sh = Some(Shell::new(Sql::open(self.dev.clone()).map_err(|e| format!("the last open: {:?}", e.err))?));
+        self.sh = Some(Shell::new(Sql::open(self.dev.clone()).map_err(|_| "the last open".to_string())?));
         let (a, b) = (self.found()?, self.tables(&self.main));
         if a == b { Ok(()) } else { Err(format!("at the end\nfound: {a:?}\nshould be: {b:?}")) }
     }

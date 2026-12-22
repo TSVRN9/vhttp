@@ -96,7 +96,7 @@ pub fn open(path: &Path) -> Result<(FileSql, Tallies), String> {
     let (dev, t) = device(path)?;
     match Sql::open(dev) {
         Ok(db) => Ok((db, t)),
-        Err(e) => Err(at(path, format!("cannot be opened: {:?}", e.err))),
+        Err(_) => Err(at(path, "cannot be opened: the file is damaged or could not be read")),
     }
 }
 
