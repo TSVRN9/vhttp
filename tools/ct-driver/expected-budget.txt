@@ -812,7 +812,7 @@ none shell::timers::TimerIndex::set Unresolved
 none shell::timers::TimerIndex::sift_down Unresolved
 none shell::timers::TimerIndex::sift_up Unresolved
 none shell::units_g::events::drop_event Unresolved
-none shell::units_g::events::drop_events Unsupported
+none shell::units_g::events::drop_events Unresolved
 none shell::units_g::impl_units::path_for Unresolved
 none tls::flight_s::build_flight_s_b Unresolved
 none tls::flight_s::flight_end_b Unresolved
@@ -836,8 +836,8 @@ none tls::hs_exec::ServerHandshake::msg_dec_b Unresolved
 none tls::hs_exec::ServerHandshake::nego_b Unresolved
 none tls::hs_exec::ServerHandshake::new_b Unsupported
 none tls::hs_exec::ServerHandshake::on_crypto_cv_b Unsupported
-none tls::hs_exec::ServerHandshake::proceed_b Unsupported
-none tls::hs_exec::ServerHandshake::proceed_ch_b Unsupported
+none tls::hs_exec::ServerHandshake::proceed_b Unresolved
+none tls::hs_exec::ServerHandshake::proceed_ch_b Unresolved
 none tls::hs_exec::ServerHandshake::step_msg_b Unresolved
 none tls::negotiate::negotiate_ch_b Unresolved
 none tls::negotiate::scan_m_b Unsupported
