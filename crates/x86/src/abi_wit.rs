@@ -293,7 +293,7 @@ proof fn lemma_wit_wt(m: MirCrate)
 }
 
 /// Returning `true` in `al` with `rsp` popped satisfies `exit_rel`.
-proof fn lemma_wit_exit(w: World)
+proof fn witness_exit(w: World)
     requires wit_mir(w.m),
     ensures ({
         let s = wit_state();

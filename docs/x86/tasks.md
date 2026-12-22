@@ -92,7 +92,7 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 | CALL to another row (`fn_refines` at smaller fuel) and to `mem`'s routines, direct and through a GOT slot | `tv_mx.rs`, `tv_step_ctl.rs`, `tv.rs` | |
 | results and parameters that are tuples, structs, enums; the indirect result area | `tv_entry.rs`, `tv_mx.rs`, `tv_mir*.rs` | layouts in the dump (design §8.2) |
 | jump tables and constants of the image | `tv_step_ctl.rs`, `tv_step_rg.rs` | `loaded` for the read-only segments |
-| ADC, SBB, 128-bit MIR integers, MUL | `tv_step_flags.rs`, `tv_mir_int.rs`, rules in `tv_term.rs` | |
+| ADC, SBB, SAR, 128-bit MIR integers, MUL | `tv_step_flags.rs`, `tv_mir_int.rs`, rules in `tv_term.rs` | |
 | SSE as pairs of terms | `tv_sym.rs` and a `tv_step_sse.rs` | a decision on LLVM's vectoriser (design §8) |
 | `&mut` parameters and stores outside the stack | `tv_sym.rs` (`mem_rel` changes), `tv_mir*.rs` | |
 | `eff` rows | `eff.rs`, `tv.rs` | cl-x86-mir |
@@ -108,6 +108,11 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 | cl-x86-doit | the constant-time mode DOITM (design D9): the forms SETDOITM and RDDOITM, one state bit, the check in `_start` | start-up proves the mode on when RDDOITM reads 1; else P-CPU's condition covers it, and the server logs that |
 | cl-x86-live | checking and proving `eff_refines` for functions that loop for ever: a measure between exchanges | `check_table` accepts `main`'s row |
 | cl-x86-land | the producer, the gate on the shipped executable, the `TRUSTED.md` rows of design §12 with P-CPU's DOITM condition (D9), ctasm moved onto this crate | gate in `scripts/verify.sh`; rows changed by the merge |
+
+**`scripts/verify.sh`** needs `docs/x86/verify-wiring.patch` (`git apply` it at the root): `cl-x86-diff` could not touch files outside this crate.
+It gives the tests the shipped build (`decode_all` its whole `.text`, the `tv` tests their rows; `diff` runs with them already) and adds this
+crate's lines to `test-floor.txt`, `proof-uncalled.txt` and `wallclock-allow.txt`, without which `verify.sh` fails. It was tested gate by gate, not by a
+whole `verify.sh`. The three SC-STUBs in `eff.rs` still stop `verify.sh` until `cl-x86-mir` and `cl-x86-abi` fill them.
 
 ## Imports still in the binary
 

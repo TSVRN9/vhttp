@@ -554,10 +554,12 @@ proof fn lemma_index_q(a0: Arena, a1: Arena, a2: Arena, q: Rho, f: SF, p: Place,
         eval_place(sframe(a0.ns@, q, f), p) matches Some((pr, e)) ==>
             e == opt_ev(a2.ns@, q, ev) && pres_val(sframe(a0.ns@, q, f), pr) == Some(sval(a2.ns@, q, SV::Int(r))),
 {
-    hide(eval_place);
     hide(places);
-    hide(elem);
+    hide(eval_place);
+    hide(pres_val);
     hide(sframe);
+    hide(root_val);
+    hide(elem);
     let fr = sframe(a0.ns@, q, f);
     let (vp, vn, vt) = (val(a0.ns@, q, ap), val(a0.ns@, q, an), val(a1.ns@, q, t));
     let vs = sval(a0.ns@, q, SV::Arr { p: ap, n: an, w })->Arr_0;
@@ -572,9 +574,11 @@ proof fn lemma_index_q(a0: Arena, a1: Arena, a2: Arena, q: Rho, f: SF, p: Place,
             assert(val(a2.ns@, q, t) == vt) by { lemma_ext_val(a1, a2, q, t); }
             assert(opt_ev(a2.ns@, q, ev) =~= seq![ctcore::sem::Event::Idx(vt as u128)]);
         },
-        _ => {
+        ProjectionElem::ConstantIndex { offset, min_length, from_end } => {
             assert(opt_ev(a2.ns@, q, ev) =~= Seq::<ctcore::sem::Event>::empty());
+            if from_end && 1 <= offset <= vn { assert(wrap(vn - offset) == vn - offset); }
         },
+        _ => {},
     }
     lemma_index_step(fr, p, n, vs, vt as nat, opt_ev(a2.ns@, q, ev));
 }

@@ -32,7 +32,7 @@ pub open spec fn alu_ok(op: Alu) -> bool { !(op is Adc || op is Sbb) }
 
 /// The result term of `op` on the truncated operands.
 #[verifier::spinoff_prover]
-fn sym_val(a: &mut Arena, op: Alu, w: Width, x: usize, y: usize) -> (r: usize)
+pub fn sym_val(a: &mut Arena, op: Alu, w: Width, x: usize, y: usize) -> (r: usize)
     requires old(a).wf(), old(a).has(x), old(a).has(y), alu_ok(op), !(w is W16),
     ensures
         grew(*old(a), *final(a), r),
@@ -174,7 +174,7 @@ proof fn lemma_alu_bound(op: Alu, w: Width, x: u64, y: u64)
 
 /// The flag terms of `op`.
 #[verifier::spinoff_prover]
-fn sym_flags(a: &mut Arena, op: Alu, w: Width, x: usize, y: usize, r: usize) -> (fl: SFl)
+pub fn sym_flags(a: &mut Arena, op: Alu, w: Width, x: usize, y: usize, r: usize) -> (fl: SFl)
     requires old(a).wf(), old(a).has(x), old(a).has(y), old(a).has(r), alu_ok(op), !(w is W16),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -215,7 +215,7 @@ fn sym_flags(a: &mut Arena, op: Alu, w: Width, x: usize, y: usize, r: usize) -> 
 
 /// The step from what the operands read, the flags' terms and the write.
 #[verifier::spinoff_prover]
-proof fn lemma_alu(a: Arena, m1: MS, m: MS, stk: u64, l: u64, op: Alu, w: Width, dst: Opnd, src: Opnd, ev: Seq<SL>, q: Rho,
+pub proof fn lemma_alu(a: Arena, m1: MS, m: MS, stk: u64, l: u64, op: Alu, w: Width, dst: Opnd, src: Opnd, ev: Seq<SL>, q: Rho,
     lay: Layout, s0: MState, s: MState, x: u64, y: u64, rl: Seq<Leak>, rl2: Seq<Leak>, s2: MState, wl: Seq<Leak>)
     requires
         alu_ok(op), !(w is W16), 1 <= l <= 15, m.pc == m1.pc, m.g == m1.g, m.stk == m1.stk, m.pc <= u64::MAX,

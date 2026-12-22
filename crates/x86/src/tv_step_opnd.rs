@@ -411,6 +411,19 @@ pub fn sym_store(a: &mut Arena, stk: u64, m: &mut MS, c: u64, n: u8, v: usize) -
     true
 }
 
+/// A slot kept by a store of `n` bytes at `rsp - off` reads as before.
+proof fn lemma_kept_slot(ns: Seq<Node>, lay: Layout, stk: u64, m: Map<u64, u8>, m2: Map<u64, u8>, off: u64, n: u8, k: Slot)
+    requires
+        slot_in(ns, stk, k), n_ok(n), n <= off <= stk <= lay.stk <= lay.rsp, disjoint(off, n as int, k),
+        forall|b: u64| !(lay.rsp - off <= b < lay.rsp - off + n) ==> #[trigger] m2[b] == m[b],
+    ensures le_bytes(m2, (lay.rsp - k.off) as u64, k.n as nat) == le_bytes(m, (lay.rsp - k.off) as u64, k.n as nat),
+{
+    let b = (lay.rsp - k.off) as u64;
+    assert forall|h: int| 0 <= h < k.n implies m2[#[trigger] wrap(b + h)] == m[wrap(b + h)] by { assert(wrap(b + h) == b + h); }
+    crate::mem_run::lemma_le_same(m2, m, b, k.n as nat);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_store_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, m1: MS, stk: u64, s: MState, off: u64, c: u64,
     n: u8, t: usize, x: nat, kept: Seq<Slot>)
     requires
@@ -443,13 +456,8 @@ proof fn lemma_store_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, 
             assert(m.stk@.contains(k));
             let i = choose|i: int| 0 <= i < m.stk@.len() && m.stk@[i] == k;
             assert(slot_in(ns, stk, m.stk@[i]));
-            let b = (lay.rsp - k.off) as u64;
-            assert(le_bytes(s.mem, b, k.n as nat) == val(ns, q, k.t));
-            assert forall|h: int| 0 <= h < k.n implies s2.mem[#[trigger] wrap(b + h)] == s.mem[wrap(b + h)] by {
-                assert(wrap(b + h) == b + h);
-                assert(disjoint(off, n as int, k));
-            }
-            crate::mem_run::lemma_le_same(s2.mem, s.mem, b, k.n as nat);
+            assert(le_bytes(s.mem, (lay.rsp - k.off) as u64, k.n as nat) == val(ns, q, k.t));
+            lemma_kept_slot(ns, lay, stk, s.mem, s2.mem, off, n, k);
         }
     }
 }
