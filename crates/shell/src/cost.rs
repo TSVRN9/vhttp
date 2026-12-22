@@ -67,19 +67,19 @@ pub proof fn lemma_mem_values()
 }
 
 /// The memory clause of the server's top API (`Server::boot`, `Server::turn`), in bytes and with no hidden constant: at
-/// most 102 connections, each at most 14,311,424, and `mem`, the server's whole, at most 1,476,542,464. The area
+/// most 102 connections, each at most 13,774,848, and `mem`, the server's whole, at most 1,421,811,712. The area
 /// document on memory (docs/areas) lists the parts of each number. Not in it: the loaded configuration (chains and keys,
 /// which nothing changes after boot), and what one turn allocates and frees. A buffer counts what it is asked for, by its
 /// length or its reserved capacity, not what the allocator rounds that up to.
 pub open spec fn mem_shipped(s: SpecServer, mem: nat) -> bool {
     &&& s.slots.dom().finite()
     &&& s.slots.dom().len() <= 102
-    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> s.slots[c].mem <= 14_311_424
-    &&& slots_mem(s.slots) <= mem <= 1_476_542_464
+    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> s.slots[c].mem <= 13_774_848
+    &&& slots_mem(s.slots) <= mem <= 1_421_811_712
 }
 
-/// T7 at the shipped limits (audit F15), in bytes: a connection holds at most 14,311,424 (13.65 MiB), and the server,
-/// with every one of its `MAX_CONNS` (102) slots so filled, at most 1,476,542,464 (1.38 GiB). `mem_conn` is a cap summed
+/// T7 at the shipped limits (audit F15), in bytes: a connection holds at most 13,774,848 (13.14 MiB), and the server,
+/// with every one of its `MAX_CONNS` (102) slots so filled, at most 1,421,811,712 (1.32 GiB). `mem_conn` is a cap summed
 /// from the parts' own (`quictls::compose::lemma_qs_mem_parts`); the parts that grow with what a peer sends are
 /// - the connection's receive rings (`Connection::lemma_mem`): reading a stream re-issues MAX_STREAM_DATA and MAX_DATA
 ///   past the bytes read (RFC 9000 §4.2), so a peer may send any number of bytes over a connection's life, but the bytes
@@ -95,10 +95,10 @@ pub proof fn theorem_mem_shipped(s: SpecServer, tables: nat)
         s.slots.dom().finite(),
         tables <= mem_tables(),
     ensures
-        forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> s.slots[c].mem <= 14_311_424,
+        forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> s.slots[c].mem <= 13_774_848,
         s.slots.dom().len() <= 102,
         slots_mem(s.slots) + tables <= MEM_TOTAL(),
-        MEM_TOTAL() == 1_476_542_464,
+        MEM_TOTAL() == 1_421_811_712,
 {
     lemma_mem_sum(s, tables);
     lemma_mem_values();

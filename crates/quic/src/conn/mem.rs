@@ -222,6 +222,25 @@ impl Connection {
         self.rs.lemma_heap();
         lemma_conn_mem_sum();
     }
+
+    /// T7: before the peer's transport parameters there is no stream, live or dead, and no event (`wf_ev`): the
+    /// streams' share of the cap is free (the glue's parser of those parameters fits in it).
+    pub proof fn lemma_mem_early(&self)
+        requires
+            self.wf(),
+            !self.peer_tp_known_spec(),
+        ensures
+            self.mem_len() + STREAMS_MEM_CAP <= crate::api::cost::conn_mem_cap(),
+    {
+        self.lemma_mem_small();
+        self.lemma_mem_crypto();
+        self.lemma_ev_bytes();
+        reveal(parts::wf_ev);
+        reveal(parts::wf_pn);
+        self.rs.lemma_heap();
+        assert(crate::streams::ev_bytes(self.events@) == 0);
+        lemma_conn_mem_sum();
+    }
 }
 
 /// The most a droppable connection's drop visits and frees (`Connection::lemma_drop_work`): the recovery's FIFO and

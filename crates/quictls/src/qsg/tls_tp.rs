@@ -84,6 +84,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
         &&& self.p matches Some(q) ==> q.wf()
         &&& self.got matches Some(Ok(t)) ==> tp_cids_ok(t@)
         &&& tp_open(self.tls.view().hs) ==> self.got is None && tp_synced(hs_held(self.tls.view().hs), self.p)
+        &&& !tp_open(self.tls.view().hs) ==> self.p is None
     }
 
     /// TLS's memory, the parser's and the parsed parameters', a term per field (no `..`).
@@ -110,8 +111,14 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
         requires
             self.wf(),
         ensures
-            self.mem_len() <= mem_tls() + quic::tp_ids::mem_ids() + 2 * tp_mem_max(),
+            // The parser is there only while a ClientHello may still come, and the parsed parameters only after.
+            self.mem_len() <= mem_tls() + if tp_open(self.view().hs) {
+                quic::tp_ids::mem_ids() + tp_mem_max()
+            } else {
+                tp_mem_max()
+            },
     {
+        lemma_held_open(self.tls.view().hs);
         if let Some(Ok(t)) = self.got {
             t.lemma_mem();
         }
@@ -264,6 +271,13 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
                     let mut p: Option<TpParser> = None;
                     core::mem::swap(&mut p, &mut self.p);
                     self.p = Some(Self::read_on(p, t, n, Ghost(h), Ghost(data@.len()), Tracked(b)));
+                } else {
+                    // The handshake failed with the parameters cut short: nothing reads them any more.
+                    let mut p: Option<TpParser> = None;
+                    core::mem::swap(&mut p, &mut self.p);
+                    if let Some(q) = p {
+                        q.drop_empty(Tracked(b));
+                    }
                 }
             },
         }

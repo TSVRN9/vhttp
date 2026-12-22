@@ -5,7 +5,7 @@ What is proved, what the number is made of, and the order in which to bring it d
 ## Proved today
 
 `mem_shipped` (`crates/shell/src/cost.rs`), ensured by `Server::boot` and by every `Server::turn`: at most 102
-connections, each at most 14,311,424 (13.65 MiB), and slots and tables together at most 1,476,542,464 (1.38 GiB). It
+connections, each at most 13,774,848 (13.14 MiB), and slots and tables together at most 1,421,811,712 (1.32 GiB). It
 follows from the containers' caps: `H3Conn::lemma_mem`, `Connection::lemma_mem`, `lemma_streams_mem_cap` and
 `lemma_h3s_mem_parts` sum them upwards.
 
@@ -25,7 +25,7 @@ about 360,000 of it, so the next table needs a smaller names bound first.
 | h3 (`mem_h3`) | 4,194,304 | 100 request streams at 39,431; 8 peer uni streams at 20,816 |
 | held request heads (`held_max`) | 3,904,700 | 100 at 39,047 |
 | the glue's pending queue | 1,048,576 | responses not yet written to the transport |
-| TLS, the glues and rounding | 838,468 | the unknown transport parameter IDs 532,480 (freed with the ClientHello); the handshake's buffers 204,800; the stashed datagram 65,535 |
+| TLS, the glues and rounding | 301,892 | the handshake's buffers 204,800; the stashed datagram 65,535 |
 
 ## Done
 
@@ -38,11 +38,12 @@ about 360,000 of it, so the next table needs a smaller names bound first.
 | The CRYPTO send cap follows `TLS_SEND_MAX` | 2 x 303,424 | 2 x 156,608 | no |
 | Every heap buffer in a sum has its own term, bounded by proof: the connection IDs in the transport parameters (`TransportParams::mem_len`, in the parser, in its result and in our own), the route table's nodes (`nod3`, `conn_nodes`) | justified by comments | proved | no |
 | Every size a sum charges is checked by rustc (`const` asserts), not by a test. A held head's node and own fields were charged 64 bytes and take 328 | 64 a head | 384 | no |
-| Caps set near their sums; h3's parts named by h3 (`h3_conn_parts`), not by buffers it no longer has | 22,806,528 a connection | 14,311,424 | no |
+| The transport parameters' parser lives only while a ClientHello may come, when there are no streams, so it is counted in their share (`lemma_mem_early`). A handshake that failed inside a ClientHello kept the parser until the connection was dropped; it is now freed at the failure | 532,540 | 0 | no |
+| Caps set near their sums; h3's parts named by h3 (`h3_conn_parts`), not by buffers it no longer has | 22,806,528 a connection | 13,774,848 (with the row above) | no |
 
 ## Back-pressure for headers: the obstacle
 
-Heads and trailers are 7.8 MB of the 14.3 MB: each of 100 streams may hold a head waiting for its answer and a trailer
+Heads and trailers are 7.8 MB of the 13.8 MB: each of 100 streams may hold a head waiting for its answer and a trailer
 section being decoded. The plan was to leave a field section undecoded, its flow-control credit withheld, until budget
 is free. It cannot be proved live as stated:
 

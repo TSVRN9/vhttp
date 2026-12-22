@@ -411,6 +411,15 @@ pub trait H3ServerApi: Sized {
             self.mem_len() <= mem_h3s(),
     ;
 
+    /// T7: `ConnApi::lemma_mem_early`, of the glue's cap.
+    proof fn lemma_mem_early(&self)
+        requires
+            self.wf(),
+            !self.view().conn.v_peer_tp_known_spec(),
+        ensures
+            self.mem_len() + crate::streams::STREAMS_MEM_CAP <= mem_h3s(),
+    ;
+
     // ---- construction and the pipeline -------------------------------------------------------------------------
 
     /// `pipeline::accept_datagram` under `keys`, then the glue around the connection (`H3Server::new`).

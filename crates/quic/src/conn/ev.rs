@@ -20,9 +20,9 @@ impl Connection {
         }
     }
 
-    /// The buried streams are kept, or already fit beside the queue (`bury_streams`).
+    /// The buried streams are kept, or come of `o`'s streams and already fit beside the queue (`bury_streams`).
     pub open(super) spec fn dead_kept(o: Connection, c: Connection) -> bool {
-        c.dead == o.dead || parts::dead_ev_ok(c.dead, c.events@)
+        c.dead == o.dead || (o.streams is Some || o.dead is Some) && parts::dead_ev_ok(c.dead, c.events@)
     }
 
     pub(super) proof fn lemma_ev_moved(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>)

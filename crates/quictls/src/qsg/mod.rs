@@ -157,6 +157,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         assert(quic::recv_stream::event_views(ev).len() == ev.len());
         self.tls.lemma_wf();
         lemma_qs_mem_parts();
+        if crate::qsg::tls_tp::tp_open(self.tls.view().hs) {
+            // No streams yet, so the parser's bytes are in their share.
+            assert(!self.s.view().conn.v_peer_tp_known_spec()) by { reveal(crate::qsg::inv::qsg_phase_ok); }
+            self.s.lemma_mem_early();
+        }
     }
 }
 

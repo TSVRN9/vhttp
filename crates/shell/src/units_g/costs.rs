@@ -99,7 +99,7 @@ pub proof fn lemma_envelope_values()
     quictls::api::lemma_qs_cost_values();
     quic::api::cost::lemma_conn_cost_values();
     crate::handler::lemma_c_resp_value();
-    assert(h3::api::cost_log2(0xda_6000) == 23) by (compute);
+    assert(h3::api::cost_log2(0xd2_3000) == 23) by (compute);
     assert(quic::api::cost::log2(0x1_0000) == 16) by (compute);
     assert(lg(MAX_CONNS as nat + 1) == 6) by (compute);
     let a = quictls::api::c_qs_byte();
