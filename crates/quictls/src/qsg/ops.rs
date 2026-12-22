@@ -81,6 +81,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_conn_ok(v0),
             old(self).view() == (SpecQuicServer { h3s: old(self).view().h3s, kp: old(self).view().kp, ..v0 }),
             old(self).view().h3s.conn.v_crypto_kept(v0.h3s.conn),
+            tp_kept(old(self).view().h3s.conn, v0.h3s.conn),
             opt_kp_wf(old(self).kp),
             kp_pre(SpecQuicServer { kp: old(self).view().kp, ..v0 }),
             old(b).n() >= 4 * k_h3s(),
@@ -137,8 +138,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= x_protect_copy(),
     {
         // The buffer's slot writes (ruling R8).
-        tick(Tracked(b), (MAX_DATAGRAM + 1) as u64);
-        let mut out: CapVec<u8> = CapVec::new(MAX_DATAGRAM);
+        let mut out: CapVec<u8> = CapVec::with_slots_b(MAX_DATAGRAM, Tracked(b));
         proof {
             lemma_protect_le(d@);
             lemma_packets_count(d@.packets);
@@ -501,6 +501,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_keeps_later_crypto_kept(self.view().h3s.conn, v0.h3s.conn);
             lemma_keeps_later_live_drained(self.view().h3s.conn, v0.h3s.conn);
+            lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
+            lemma_tp_kept_same(self.view().h3s.conn, v0.h3s.conn);
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
@@ -541,6 +543,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ev = self.s.pump(Tracked(b));
         proof {
             lemma_pump_kept(m, self.view().h3s, Seq::empty(), ev@);
+            lemma_tp_kept_of(m.conn, v0.h3s.conn);
             lemma_crypto_kept_trans(self.view().h3s.conn, m.conn, v0.h3s.conn);
             assert(v_drained_kept(self.view().h3s.conn, v0.h3s.conn));
         }

@@ -2308,11 +2308,7 @@ pub fn parse_frame_payload_b(ty: u64, payload: &[u8], Tracked(bud): Tracked<&mut
         Ok(Frame::Data)
     } else if ty == FRAME_HEADERS {
         // the allocation, its zero-fill (ruling R8) and the copy
-        tick(Tracked(bud), 1);
-        if payload.len() > 0 {
-            tick(Tracked(bud), payload.len() as u64);
-        }
-        let mut v: CapVec<u8> = CapVec::new(payload.len());
+        let mut v: CapVec<u8> = CapVec::with_slots_b(payload.len(), Tracked(bud));
         let Ghost(_wp) = v.push_slice_b(payload, Tracked(bud));
         Ok(Frame::Headers(v.into_vec()))
     } else if ty == FRAME_CANCEL_PUSH {
@@ -2329,11 +2325,7 @@ pub fn parse_frame_payload_b(ty: u64, payload: &[u8], Tracked(bud): Tracked<&mut
             Some((n, id)) => {
                 let rest = slice_subrange(payload, n, payload.len());
                 // the allocation, its zero-fill (ruling R8) and the copy
-                tick(Tracked(bud), 1);
-                if rest.len() > 0 {
-                    tick(Tracked(bud), rest.len() as u64);
-                }
-                let mut fs: CapVec<u8> = CapVec::new(rest.len());
+                let mut fs: CapVec<u8> = CapVec::with_slots_b(rest.len(), Tracked(bud));
                 let Ghost(_wp) = fs.push_slice_b(rest, Tracked(bud));
                 proof {
                     assert(fs@ =~= payload@.skip(n as int));

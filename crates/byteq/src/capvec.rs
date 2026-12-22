@@ -341,6 +341,37 @@ impl<T: Elem> CapVec<T> {
         r
     }
 
+    /// `new` on the budget: the allocation and its `c` slot writes are ticked where they are done, so ctmir's relative
+    /// bound pays them (`cost_rel_mir`: a fill is paid by a tick of its own length in the same fn). A budgeted fn calls this
+    /// one: a tick beside a call of `new` leaves the fill unpaid.
+    pub fn with_slots_b(c: usize, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<T>)
+        requires
+            old(b).n() >= c + 1,
+        ensures
+            r.wf(),
+            r@ == Seq::<T>::empty(),
+            r.cap() == c,
+            old(b).n() - final(b).n() == c + 1,
+    {
+        tick(Tracked(b), 1);
+        if c == 0 {
+            let r = CapVec { buf: Vec::new(), len: 0 };
+            assert(r@ =~= Seq::<T>::empty());
+            return r;
+        }
+        tick(Tracked(b), c as u64);
+        let e = T::blank();
+        let buf = vec![e; c];
+        proof {
+            assert forall|i: int| 0 <= i < c implies #[trigger] T::vacant(buf@[i]) by {
+                T::lemma_cloned(e, buf@[i]);
+            }
+        }
+        let r = CapVec { buf, len: 0 };
+        assert(r@ =~= Seq::<T>::empty());
+        r
+    }
+
     /// A slot write and the counter.
     pub fn push(&mut self, x: T)
         requires

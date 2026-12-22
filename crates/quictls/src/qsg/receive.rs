@@ -689,8 +689,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         tick(Tracked(b), 1);
         if keep {
             // The buffer: its allocation and its `d` zero-filled bytes, then the copy.
-            tick(Tracked(b), 1 + d.len() as u64);
-            let mut v: CapVec<u8> = CapVec::new(d.len());
+            let mut v: CapVec<u8> = CapVec::with_slots_b(d.len(), Tracked(b));
             let _ = v.push_slice_b(d, Tracked(b));
             proof {
                 assert(v@ =~= d@);

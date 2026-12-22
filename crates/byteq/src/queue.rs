@@ -310,8 +310,7 @@ impl ByteQueue {
             n == 0 ==> *final(self) == *old(self),
     {
         let ghost n0 = b.n();
-        tick(Tracked(b), n as u64 + 1);
-        let mut out = CapVec::new(n);
+        let mut out = CapVec::with_slots_b(n, Tracked(b));
         let s = vstd::slice::slice_subrange(self.as_slice(), 0, n);
         out.push_slice_b(s, Tracked(b));
         assert(out@ =~= self@.take(n as int));
