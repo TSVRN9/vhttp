@@ -877,4 +877,135 @@ pub proof fn lemma_open_end(m: Media, h: Head, j: int)
     assert(tame(may_at(m, h, j), text(q.p as int, next(h.g), b), q.t));
 }
 
+/// Every place of the ring is some block of the log.
+pub proof fn lemma_onto(q: Spot, n: int, p: int) -> (j: int)
+    requires
+        q.p < n,
+        0 <= p < n,
+        3 <= n <= u32::MAX,
+    ensures
+        0 <= j < n,
+        q.go(j, n).p == p,
+{
+    if p >= q.p {
+        p - q.p
+    } else {
+        p + n - q.p
+    }
+}
+
+/// What is said of block `j` of the log is said of that block alone.
+pub proof fn lemma_block_only(a: Image, b: Image, h: Head, j: int)
+    requires
+        a.len() == b.len(),
+        block_at(a, h, j) == block_at(b, h, j),
+    ensures
+        forall|g: u32, x: Blk| #[trigger] seen(a, h, j, g, x) == seen(b, h, j, g, x),
+        forall|g: u32, x: Blk| #[trigger] meant(a, h, j, g, x) == meant(b, h, j, g, x),
+        ends(a, h, j) == ends(b, h, j),
+{
+    reveal(seen);
+    reveal(meant);
+    assert forall|g: u32, x: Blk| #[trigger] seen(a, h, j, g, x) == seen(b, h, j, g, x) by {}
+    if ends(a, h, j) && !torn(block_at(a, h, j), spot(a, h, j).t) {
+        let x = choose|x: Blk| seen(a, h, j, next(h.g), x);
+        assert(seen(b, h, j, next(h.g), x));
+    }
+    if ends(b, h, j) && !torn(block_at(b, h, j), spot(b, h, j).t) {
+        let x = choose|x: Blk| seen(b, h, j, next(h.g), x);
+        assert(seen(a, h, j, next(h.g), x));
+    }
+}
+
+/// `kept`, found from the front.
+pub proof fn lemma_kept_is(bs: Seq<Blk>, k: int)
+    requires
+        0 <= k <= bs.len(),
+        k == 0 || bs[k - 1].last,
+        forall|j: int| k <= j < bs.len() ==> !(#[trigger] bs[j]).last,
+    ensures
+        kept(bs) == bs.take(k),
+    decreases bs.len(),
+{
+    if k == bs.len() {
+        assert(bs.take(k) =~= bs);
+    } else {
+        let t = bs.drop_last();
+        assert(!bs[bs.len() - 1].last);
+        assert forall|j: int| k <= j < t.len() implies !(#[trigger] t[j]).last by {
+            assert(t[j] == bs[j]);
+        }
+        lemma_kept_is(t, k);
+        assert(t.take(k) =~= bs.take(k));
+    }
+}
+
+// --- reading a block ---
+
+/// What a content says, if it is that of a block of a ring: its place, its generation, the bytes of records, and whether it ends a commit.
+pub fn parse(c: &Vec<u8>) -> (r: Option<(u32, u32, Vec<u8>, bool)>)
+    requires
+        c@.len() == TEXT,
+    ensures
+        r matches Some((p, g, d, l)) ==> d@.len() <= LOAD && c@ == text(p as int, g, Blk { data: d@, last: l }),
+        r is None ==> forall|p: int, g: u32, b: Blk| 0 <= p <= u32::MAX && b.data.len() <= LOAD ==> c@ != #[trigger] text(p, g, b),
+{
+    let p = read_le32(c.as_slice(), 0);
+    let g = read_le32(c.as_slice(), 4);
+    let s = read_le32(c.as_slice(), 8);
+    let (n, last) = ((s / 2) as usize, s % 2 == 1);
+    proof {
+        assert forall|q: int, h: u32, b: Blk| 0 <= q <= u32::MAX && b.data.len() <= LOAD && c@ == #[trigger] text(q, h, b) implies s == size_of(b) by {
+            lemma_text_front(q, h, b);
+            lemma_le32_inj(s, size_of(b));
+        }
+    }
+    if n > LOAD {
+        return None;
+    }
+    let mut i: usize = 12 + n;
+    while i < TEXT
+        invariant
+            c@.len() == TEXT,
+            n <= LOAD,
+            12 + n <= i <= TEXT,
+            n == s / 2,
+            forall|j: int| 12 + n <= j < i ==> #[trigger] c@[j] == 0,
+            forall|q: int, h: u32, b: Blk| 0 <= q <= u32::MAX && b.data.len() <= LOAD && c@ == #[trigger] text(q, h, b) ==> s == size_of(b),
+        decreases TEXT - i,
+    {
+        if c[i] != 0 {
+            assert forall|q: int, h: u32, b: Blk| 0 <= q <= u32::MAX && b.data.len() <= LOAD implies c@ != #[trigger] text(q, h, b) by {
+                if c@ == text(q, h, b) {
+                    assert(b.data.len() == n);
+                    assert(text(q, h, b)[i as int] == 0);
+                }
+            }
+            return None;
+        }
+        i += 1;
+    }
+    let mut d: Vec<u8> = Vec::with_capacity(n);
+    push_range(&mut d, c.as_slice(), 12, 12 + n);
+    proof {
+        let b = Blk { data: d@, last };
+        assert(size_of(b) == s);
+        let x = text(p as int, g, b);
+        assert(c@.subrange(0, 4) =~= le32(p));
+        assert(c@.subrange(4, 8) =~= le32(g));
+        assert(c@.subrange(8, 12) =~= le32(s));
+        assert forall|j: int| 0 <= j < TEXT implies c@[j] == x[j] by {
+            if j < 4 {
+                assert(c@.subrange(0, 4)[j] == c@[j]);
+            } else if j < 8 {
+                assert(c@.subrange(4, 8)[j - 4] == c@[j]);
+            } else if j < 12 {
+                assert(c@.subrange(8, 12)[j - 8] == c@[j]);
+            }
+        }
+        assert(c@ =~= x);
+    }
+    Some((p, g, d, last))
+}
+
 } // verus!

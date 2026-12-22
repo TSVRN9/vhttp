@@ -733,6 +733,17 @@ pub proof fn lemma_clear(c: Seq<u8>, t: bool)
     assert(bare2(enc(c, t), t, 0, 0));
 }
 
+/// What is read as it is is one way to read it.
+pub proof fn lemma_says(x: Seq<u8>, c: Seq<u8>, t: bool)
+    requires
+        says(x, c, t),
+    ensures
+        shown(x, c, t),
+{
+    let k = choose|k: int| bare(x, t, k);
+    assert(bare2(x, t, k, k));
+}
+
 /// A block of the other phase can have been meant as anything, and cannot be read as anything.
 pub proof fn lemma_aged(x: Seq<u8>, c: Seq<u8>, t: bool)
     requires
