@@ -120,8 +120,10 @@ other threads did since, the tables found after a power failure are those of a b
 
 **In `db-guard`** `run` is `run_lazy`, and then a wait for a flight that left after it. The door serves those who need the device in the order they came, so a leader takes everybody with it who waited for the last
 flight. One that was just told comes too late for the next, so of n busy sessions half go together: 8 sessions, 96 commits, 42 to 52 flushes, two a flight, where one session would need 192. Who only begins or ends a
-snapshot takes turns with them: without that three busy readers let 7 transactions through in two seconds, with it 426 and more. An answer that saw what another session has just committed waits too, and so does `reader`;
+snapshot takes turns with them: without that three busy readers let 7 transactions through in two seconds, with it 426 and more. An answer that saw what another session has just committed waits too;
 a statement in an open transaction does not, since it sees what its BEGIN saw.
+A reader need not wait: with each landing, in the same step, the leader takes a snapshot (`land_with`), if somebody asked for one since the last. All that has committed is then on the drive, and nobody was told of
+anything later until the next landing, so whoever asks for a reader until then gets this one, and no lock is taken.
 That the wrapper waits long enough is argued in `Inner::settle` and tested, not proved: the proof says what a landing means, plain Rust which landing is waited for.
 
 ## Decisions

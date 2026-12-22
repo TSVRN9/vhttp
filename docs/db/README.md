@@ -102,11 +102,11 @@ fn main() -> Result<(), String> {
   is around it is tested: `kvdb/backup.md`.
 - **Memory for pages:** 8 MiB, or what `set_cache(pages)` says, and the pages that are in the log, at most as many as it has blocks.
 - **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.
-- **SQL from many threads:** `db_guard::sql::Sql`. Each thread takes a `session`, whose `run` is the one above, or a `reader`: a snapshot for any number of statements that only read. Readers run side by
-  side and beside whoever writes, however long a SELECT takes, and go on while a COMMIT flushes, as long as what they read is in memory; other statements wait for the flush. Commits made at the
-  same time share flushes. `run` returns when all that its answer rests on is on the drive; `run_lazy` does not wait, and `sync` does it later. That the answers are right, that all threads together are
-  serializable, and that what is on the drive stays, is proved
-  (`dbkv::session::many`); the wrapper that makes threads sleep and gives handles back is plain Rust and tested (`kvdb/threads.md`).
+- **SQL from many threads:** `db_guard::sql::Sql`. Each thread takes a `session`, whose `run` is the one above, or a `reader`: a snapshot for any number of statements that only read, with every commit that
+  anybody was told of before. Readers run side by side and beside whoever writes, however long a SELECT takes, and go on while a COMMIT flushes, as long as what they read is in memory; the statements of
+  sessions wait for the flush. Commits made at the same time share flushes. `run` returns when all that its answer rests on is on the drive; `run_lazy` does not wait, and `sync` does it later. That the
+  answers are right, that all threads together are serializable, and that nothing a landed flush has covered is lost again, is proved (`dbkv::session::many`). The wrapper, which waits for the right flush,
+  makes threads sleep and gives handles back, is plain Rust and tested (`kvdb/threads.md`).
 - **Keys and values without SQL:** `dbkv::api`, and from many threads `db_guard::Db`: there reads run also while a commit flushes, and commits share flushes.
 - **By hand:** `cargo run --release -p db-cli --bin dbsh -- FILE` (`cli.md`). The SQL itself: `query/semantics.md`.
 
