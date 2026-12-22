@@ -62,7 +62,7 @@ Read, not yet lemmas:
 
 ## Findings against `master::master` (statement at 3b41c653; `turn` ensures its clauses T1, F and G)
 
-Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `critic/acts.rs`, `critic/timers.rs`, `critic/goaway.rs`):
+Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `critic/acts.rs`, `critic/timers.rs`, `critic/goaway.rs`, `critic/drops.rs`):
 
 | id | What the statement allows | Lemma | RFC |
 |----|---------------------------|-------|-----|
@@ -78,6 +78,10 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-28 | A burst has no limit but the window's: `burst` only excuses a sleep (`may_go`). | `timers::lemma_burst_unlimited` | 9002 §7.7 |
 | MM-29 | The control stream may hold a GOAWAY with any number, for no reason: 0 refuses every request, 1 is an ID no client may accept. Our shell never calls `shutdown`, so stream 3 is `ctrl_preamble()`. | `goaway::lemma_any_goaway` | 9114 §5.2, §7.2.6 |
 | MM-30 | True and useless: after GOAWAY 0 every request may be reset as H3_REQUEST_REJECTED, and none is owed an answer, on every connection. | `goaway::lemma_goaway_serves_none` | 9114 §5.2 |
+| MM-31 | A later Initial packet in a datagram under 1200 bytes may be opened, and must be: ours drops it (`gate_spec`), as the RFC has it, and so breaks `received_ok`. | `drops::lemma_small_initial_owed` | 9000 §14.1 |
+| MM-32 | The same of a later Initial with another Source Connection ID. | `drops::lemma_other_scid_owed` | 9000 §7.2 |
+| MM-33 | Too strict: two closes the RFC lets a server make, and ours makes, have no ground: more IDs in need of retirement than the limit, and a client that retires the ID its packet came to. | `drops::lemma_no_retirement_limit`, `drops::lemma_no_retired_own_id` | 9000 §5.1.2, §19.16 |
+| MM-34 | The integrity limit is on the length of the whole history: past it every connection may be closed; a connection past its own count need not be. | `drops::lemma_integrity_by_history` | 9001 §6.6 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it. MM-17, what is left: one draw may be every challenge to one address, so an

@@ -8,6 +8,7 @@ pub mod acts;
 pub mod alert;
 pub mod conns;
 pub mod cost;
+pub mod drops;
 pub mod fixed;
 pub mod frames;
 pub mod goaway;

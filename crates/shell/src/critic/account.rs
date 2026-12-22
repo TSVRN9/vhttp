@@ -77,7 +77,7 @@ pub proof fn lemma_refused_birth_mute(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: A
     }
 }
 
-/// Every finding above, in `acts`, `timers` and `goaway`, for `critic::lemma_open_findings`.
+/// Every finding above, in `acts`, `timers`, `goaway` and `drops`, for `critic::lemma_open_findings`.
 pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: (int, int), n: (u64, u64), s: Seq<Fr>,
     p: SpecOutPacket, r: (Seq<u8>, Seq<u8>))
 {
@@ -90,6 +90,7 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         lemma_refused_birth_mute(h, cfg, l, l.acts[0], at.0, Seq::empty().push(p), Seq::empty().push(0));
     }
     crate::critic::goaway::lemma_goaway_findings(h, cfg, l, a, s, p.pn, ev_peer(h[at.0]), n.0, n.1, l.acts, at.1);
+    crate::critic::drops::lemma_drop_findings(h, cfg, l, a, l.acts, at.0, 0, l.acts[at.1]->Opened_p, s[at.1], s, at.1);
     crate::critic::acts::lemma_act_findings(h, cfg, l, a, at.0, l.acts[at.1]);
     crate::critic::timers::lemma_timer_findings(h, cfg, l, a, at.0, l.acts[at.1], p.kind, pkts(h, a)[at.1], Seq::empty().push(p), Seq::empty().push(0));
 }
