@@ -501,7 +501,7 @@ pub open spec fn lowers_term_at(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Bo
         TerminatorKind::Assert { cond, expected, msg: _, target, unwind: _ } => ct is Assert && lowers_op(m, b, cond, ct->Assert_0, pre, base)
             && ct->Assert_1 == expected && ct->Assert_2 == target,
         TerminatorKind::Return => pre.len() == 0 && ct is Return,
-        TerminatorKind::Unreachable => pre.len() == 0 && ct is Abort,
+        TerminatorKind::Unreachable | TerminatorKind::Abort => pre.len() == 0 && ct is Abort,
         TerminatorKind::Drop { place, target, unwind: _ } => lowers_drop(m, ord, b, nloc, ncore, place, target, pre, ct),
         TerminatorKind::Call { func, args, destination, target: Some(tb), unwind: _ } =>
             lowers_call(m, pol, ord, b, func, args@, destination, tb, pre, base, ct),
