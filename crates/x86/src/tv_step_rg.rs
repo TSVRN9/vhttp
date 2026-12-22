@@ -402,30 +402,30 @@ pub fn in_rg(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
     }
 }
 
-/// `[at, at + n)` does not wrap, is mapped, and is off the call's stack.
-pub open spec fn off_own(lay: Layout, s: MState, at: u64, n: u8) -> bool {
-    at + n <= 0x1_0000_0000_0000_0000 && mapped(s, at, n as nat) && forall|b: u64| at <= b < at + n ==> !own(lay, b)
+/// `[at, at + n)` does not wrap, is mapped, and holds no byte private to the call.
+pub open spec fn off_own(may: ISet<(u64, bool)>, lay: Layout, s: MState, at: u64, n: u8) -> bool {
+    at + n <= 0x1_0000_0000_0000_0000 && mapped(s, at, n as nat) && forall|b: u64| at <= b < at + n ==> !priv_at(may, lay, b)
 }
 
 /// Such bytes are the last cut's under the writes since.
 #[verifier::spinoff_prover]
 pub proof fn lemma_off_read(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, log: Seq<Wr>, s: MState, at: u64, n: u8)
-    requires off_own(lay, s, at, n), mem_now(ns, q, lay, s0, log, s),
+    requires off_own(q.may, lay, s, at, n), mem_now(ns, q, lay, s0, log, s),
     ensures le_bytes(s.mem, at, n as nat) == le_bytes(lmem(ns, q, log), at, n as nat),
 {
     let m = lmem(ns, q, log);
     assert forall|j: int| 0 <= j < n implies s.mem[#[trigger] wrap(at + j)] == m[wrap(at + j)] by {
         lemma_wrap_id((at + j) as u64);
-        assert(!own(lay, (at + j) as u64));
+        assert(!priv_at(q.may, lay, (at + j) as u64));
     }
     crate::mem_run::lemma_le_same(s.mem, m, at, n as nat);
 }
 
 /// A region's bytes are mapped and off the stack.
 #[verifier::spinoff_prover]
-pub proof fn lemma_rg_bytes(lay: Layout, s0: MState, s: MState, g: Rg, at: u64, n: u8)
+pub proof fn lemma_rg_bytes(may: ISet<(u64, bool)>, lay: Layout, s0: MState, s: MState, g: Rg, at: u64, n: u8)
     requires mem_rel(lay, s0, s), rg_ok(g, lay, s0), s0.gpr[g.p as int] <= at, at + n <= s0.gpr[g.p as int] + rg_len(g, s0) * g.w,
-    ensures off_own(lay, s, at, n),
+    ensures off_own(may, lay, s, at, n),
 {
     let p = s0.gpr[g.p as int];
     let end = p + rg_len(g, s0) * g.w;
@@ -433,16 +433,94 @@ pub proof fn lemma_rg_bytes(lay: Layout, s0: MState, s: MState, g: Rg, at: u64, 
         lemma_wrap_id((at + j) as u64);
         assert(rg_has(g, s0, (at + j) as u64));
     }
-    assert forall|b: u64| at <= b < at + n implies !own(lay, b) by { assert(rg_has(g, s0, b)); }
+    assert forall|b: u64| at <= b < at + n implies !priv_at(may, lay, b) by { assert(rg_has(g, s0, b)); }
 }
 
-/// Some region of `gs` holds the access.
+/// A permission of the path that covers an access: the `z` bytes at the term `p`, and the access is `c` bytes in.
+#[derive(Clone, Copy)]
+pub struct Per { pub p: usize, pub z: u64, pub c: u64 }
+
+/// The `n` bytes at `at` are among those of `d`, which `may` lets the run read, and write if `w`.
+pub open spec fn can_is(ns: Seq<Node>, q: Rho, at: usize, n: u8, w: bool, d: Per) -> bool {
+    &&& d.c + n <= d.z && may_at(q.may, val(ns, q, d.p), d.z, false) && (w ==> may_at(q.may, val(ns, q, d.p), d.z, true))
+    &&& val(ns, q, at) == val(ns, q, d.p) + d.c && may_at(q.may, val(ns, q, at), n as u64, false) && (w ==> may_at(q.may, val(ns, q, at), n as u64, true))
+}
+
+proof fn lemma_can_is(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, at: usize, n: u8, w: bool, w2: bool, d: Per)
+    requires pin(q, lay, s0), may_at(q.may, val(ns, q, d.p), d.z, w2), w ==> w2, val(ns, q, at) == wrap(val(ns, q, d.p) + d.c), n_ok(n), d.c + n <= d.z,
+    ensures can_is(ns, q, at, n, w, d),
+{
+    let p = val(ns, q, d.p);
+    assert(may_ok(q.may, lay, s0));
+    lemma_wrap_id((p + d.c) as u64);
+    assert forall|b: u64| p <= b < p + d.z implies #[trigger] q.may.contains((b, false)) by { assert(q.may.contains((b, w2))); }
+}
+
+/// A fact of the path lets the run read the `n` bytes at `at`, and if `w` write them.
+#[verifier::spinoff_prover]
+pub fn can_at(a: &Arena, fs: &Vec<Fact>, at: usize, n: u8, w: bool) -> (r: Option<Per>)
+    requires a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n),
+    ensures r matches Some(d) ==> a.has(d.p) && forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), can_is(a.ns@, q, at, n, w, d)]
+        pin(q, lay, s0) && facts_ok(a.ns@, q, fs@) ==> can_is(a.ns@, q, at, n, w, d),
+{
+    hide(pin);
+    hide(may_at);
+    hide(can_is);
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n), k <= fs@.len(),
+        decreases fs.len() - k,
+    {
+        let (t, v) = (fs[k].t, fs[k].v);
+        proof { assert(fs@[k as int].t < a.ns@.len()); }
+        if v == 1 {
+            if let Node::Can(w2, p, l) = a.ns[t] {
+                proof { assert(node_ok(a.ns@[t as int], t as int)); }
+                if w2 || !w {
+                    if let (Some(z), Some(c)) = (as_const(a, l), crate::tv_ret::x_off(a, at, p)) {
+                        if c <= z && n as u64 <= z - c {
+                            let d = Per { p, z, c };
+                            proof {
+                                lemma_node_const(*a, l, z);
+                                assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), can_is(a.ns@, q, at, n, w, d)]
+                                    pin(q, lay, s0) && facts_ok(a.ns@, q, fs@) implies can_is(a.ns@, q, at, n, w, d) by {
+                                    assert(val(a.ns@, q, fs@[k as int].t) == 1);
+                                    assert(val(a.ns@, q, l) == z);
+                                    assert(may_at(q.may, val(a.ns@, q, p), z, w2));
+                                    lemma_can_is(a.ns@, q, lay, s0, at, n, w, w2, d);
+                                }
+                            }
+                            return Some(d);
+                        }
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Bytes that `may` allows are mapped, not private, and writable if they may be written.
+pub proof fn lemma_can_bytes(q: Rho, lay: Layout, s0: MState, s: MState, at: u64, n: u8, w: bool)
+    requires pin(q, lay, s0), mem_rel(lay, s0, s), may_at(q.may, at, n as u64, false), w ==> may_at(q.may, at, n as u64, true),
+    ensures off_own(q.may, lay, s, at, n), w ==> writable(s, at, n as nat),
+{
+    assert(may_ok(q.may, lay, s0));
+    assert forall|j: int| 0 <= j < n implies s.mem.dom().contains(#[trigger] wrap(at + j)) && (w ==> s.wr.contains(wrap(at + j))) by {
+        lemma_wrap_id((at + j) as u64);
+        assert(q.may.contains(((at + j) as u64, false)));
+        if w { assert(q.may.contains(((at + j) as u64, true))); }
+    }
+}
+
+/// Some region of `gs`, or a permission of the path, holds the access.
 #[verifier::spinoff_prover]
 pub fn in_rgs(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r: bool)
     requires a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n),
     ensures r ==> forall|q: Rho, lay: Layout, s0: MState, s: MState|
         #![trigger pin(q, lay, s0), mem_rel(lay, s0, s), val(a.ns@, q, at)]
-        pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) && mem_rel(lay, s0, s) ==> off_own(lay, s, val(a.ns@, q, at), n),
+        pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) && mem_rel(lay, s0, s) ==> off_own(q.may, lay, s, val(a.ns@, q, at), n),
 {
     hide(rg_ok);
     hide(mem_rel);
@@ -458,17 +536,28 @@ pub fn in_rgs(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r: 
             proof {
                 assert forall|q: Rho, lay: Layout, s0: MState, s: MState|
                     #![trigger pin(q, lay, s0), mem_rel(lay, s0, s), val(a.ns@, q, at)]
-                    pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) && mem_rel(lay, s0, s) implies off_own(lay, s, val(a.ns@, q, at), n) by {
+                    pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) && mem_rel(lay, s0, s) implies off_own(q.may, lay, s, val(a.ns@, q, at), n) by {
                     assert(rg_ok(gs@[k as int], lay, s0));
                     let v = val(a.ns@, q, at);
                     assert(inside(q, g, s0, v, n));
                     reveal(inside);
-                    lemma_rg_bytes(lay, s0, s, g, v, n);
+                    lemma_rg_bytes(q.may, lay, s0, s, g, v, n);
                 }
             }
             return true;
         }
         k = k + 1;
+    }
+    if let Some(d) = can_at(a, fs, at, n, false) {
+        proof {
+            assert forall|q: Rho, lay: Layout, s0: MState, s: MState|
+                #![trigger pin(q, lay, s0), mem_rel(lay, s0, s), val(a.ns@, q, at)]
+                pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) && mem_rel(lay, s0, s) implies off_own(q.may, lay, s, val(a.ns@, q, at), n) by {
+                assert(can_is(a.ns@, q, at, n, false, d));
+                lemma_can_bytes(q, lay, s0, s, val(a.ns@, q, at), n, false);
+            }
+        }
+        return true;
     }
     false
 }
@@ -483,7 +572,7 @@ pub proof fn lemma_le_word(m: Map<u64, u8>, a: u64, n: u8)
 
 // ---- the read ----
 
-/// Whether the operand is memory whose base is not an address in the stack frame.
+/// Whether the operand is memory whose base is not an address in the stack frame, or which is in a hole of it.
 pub fn off_stack(a: &Arena, stk: u64, m: &MS, src: Opnd) -> (r: bool)
     requires a.wf(), ms_in(a.ns@, stk, *m),
     ensures r ==> src is Mem,
@@ -493,7 +582,7 @@ pub fn off_stack(a: &Arena, stk: u64, m: &MS, src: Opnd) -> (r: bool)
             Some(g) => {
                 let i = gix(g);
                 proof { assert(m.g@[i as int] < a.ns@.len()); }
-                resolve(a, m.g[i]).is_none()
+                match resolve(a, m.g[i]) { Some(c) => m.hs.len() > 0 && (mm.index.is_some() || at_hole(&m.hs, c.wrapping_add(i2u(mm.disp)))), None => true }
             },
             None => true,
         },
@@ -585,7 +674,7 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
                     read_opnd(s, Opnd::Mem(mm), w, next) == Some((val(a.ns@, q, t), seq![Leak::Rd(val(a.ns@, q, ad), width_bytes(w))])) by {
                 lemma_rel_facts(a0.ns@, q, lay, s0, *m, stk, s);
                 assert(pin(q, lay, s0)) by { reveal(mrel); }
-                assert(same_off(q.gs, lay, s0, s.mem)) by { reveal(mem_now); }
+                assert(same_off(q.gs, q.may, lay, s0, s.mem)) by { reveal(mem_now); }
                 assert(val(a1.ns@, q, ad) == ea(s, mm, next));
                 assert(facts_ok(a1.ns@, q, fs@));
                 assert(n as nat == width_bytes(w));
@@ -619,7 +708,7 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
             assert(v == ea(s, mm, next));
             assert(facts_ok(a1.ns@, q, fs@) && facts_ok(a2.ns@, q, fs@));
             assert(val(a2.ns@, q, ad) == v);
-            assert(off_own(lay, s, v, n));
+            assert(off_own(q.may, lay, s, v, n));
             lemma_off_read(a0.ns@, q, lay, s0, m.log@, s, v, n);
             lemma_lmem_ext(a0, a1, q, m.log@);
             assert(lmem(a2.ns@, q, m.log@) == lmem(a1.ns@, q, m.log@)) by { lemma_lmem_ext(a1, a2, q, m.log@); }
@@ -823,7 +912,7 @@ fn sym_load_alu(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     let ghost m1 = *m;
     m.fl = fl;
     m.pc = m.pc + l;
-    let ghost m2 = MS { g: m1.g, fl: m1.fl, stk: m1.stk, pc: m.pc, log: m1.log, x: m1.x };
+    let ghost m2 = MS { g: m1.g, fl: m1.fl, stk: m1.stk, pc: m.pc, log: m1.log, x: m1.x, hs: m1.hs };
     let n = wn_x(w);
     proof {
         lemma_ext_trans(a0, a4, *a);

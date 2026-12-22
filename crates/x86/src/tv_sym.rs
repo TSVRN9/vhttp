@@ -178,7 +178,7 @@ pub open spec fn pinv(q: Rho, lay: Layout, s0: MState) -> bool {
 pub open spec fn pin(q: Rho, lay: Layout, s0: MState) -> bool {
     &&& pinv(q, lay, s0)
     &&& rgs_ok(q.gs, lay, s0)
-    &&& q.mem.dom() == s0.mem.dom() && same_off(q.gs, lay, s0, q.mem)
+    &&& q.mem.dom() == s0.mem.dom() && same_off(q.gs, q.may, lay, s0, q.mem) && may_ok(q.may, lay, s0)
 }
 
 /// The flags, each `None` (nothing known) or the 0/1 term it equals; `lt` is SF != OF.
@@ -198,14 +198,29 @@ pub open spec fn fl_ok(ns: Seq<Node>, q: Rho, t: SFl, f: Flags) -> bool {
 #[derive(Clone, Copy)]
 pub struct Slot { pub off: u64, pub n: u8, pub t: usize }
 
+/// The `n` bytes at `rsp0 - off`, in the call's stack, are an object that others may reach (`Rho::may`): no slot meets them, they are read and written as memory.
+#[derive(Clone, Copy)]
+pub struct Hole { pub off: u64, pub n: u64 }
+
+/// `[rsp0 - off, rsp0 - off + n)` meets no hole.
+pub open spec fn off_holes(hs: Seq<Hole>, off: u64, n: u8) -> bool {
+    forall|j: int| 0 <= j < hs.len() ==> off - n >= (#[trigger] hs[j]).off || hs[j].off - hs[j].n >= off
+}
+
+pub open spec fn in_hole(hs: Seq<Hole>, lay: Layout, b: u64) -> bool { exists|j: int| 0 <= j < hs.len() && lay.rsp - (#[trigger] hs[j]).off <= b < lay.rsp - hs[j].off + hs[j].n }
+
+/// What of the call's stack others may reach is in a hole.
+pub open spec fn holes_ok(hs: Seq<Hole>, may: ISet<(u64, bool)>, lay: Layout) -> bool { forall|b: u64| own(lay, b) && #[trigger] may.contains((b, false)) ==> in_hole(hs, lay, b) }
+
 pub open spec fn n_ok(n: u8) -> bool { n == 1 || n == 2 || n == 4 || n == 8 }
 
 /// An XMM register: its low and high eight bytes as terms, or nothing known.
 pub type Xm = Option<(usize, usize)>;
 
 /// A machine state: the registers, the flags, the slots written, the image offset of the next instruction, the writes outside the call's
-/// stack since the last cut (oldest first), and the XMM registers, by number (one past the end of `x` is not known).
-pub struct MS { pub g: Vec<usize>, pub fl: SFl, pub stk: Vec<Slot>, pub pc: u64, pub log: Vec<Wr>, pub x: Vec<Xm> }
+/// stack since the last cut (oldest first), and the XMM registers, by number (one past the end of `x` is not known). `hs`: the
+/// objects on the stack that others may reach, the same until the next cut.
+pub struct MS { pub g: Vec<usize>, pub fl: SFl, pub stk: Vec<Slot>, pub pc: u64, pub log: Vec<Wr>, pub x: Vec<Xm>, pub hs: Vec<Hole> }
 
 pub open spec fn xm_in(ns: Seq<Node>, x: Xm) -> bool { x matches Some((l, h)) ==> l < ns.len() && h < ns.len() }
 
@@ -220,7 +235,7 @@ pub open spec fn slot_in(ns: Seq<Node>, stk: u64, k: Slot) -> bool { n_ok(k.n) &
 pub open spec fn ms_in(ns: Seq<Node>, stk: u64, m: MS) -> bool {
     &&& m.g@.len() == 16
     &&& forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < ns.len()
-    &&& forall|i: int| 0 <= i < m.stk@.len() ==> slot_in(ns, stk, #[trigger] m.stk@[i])
+    &&& forall|i: int| 0 <= i < m.stk@.len() ==> slot_in(ns, stk, #[trigger] m.stk@[i]) && off_holes(m.hs@, m.stk@[i].off, m.stk@[i].n)
     &&& log_in(ns, m.log@)
     &&& m.x@.len() <= 16 && forall|i: int| 0 <= i < m.x@.len() ==> xm_in(ns, #[trigger] m.x@[i])
 }
@@ -242,7 +257,7 @@ pub open spec fn mem_rel(lay: Layout, s0: MState, s: MState) -> bool {
 pub open spec fn mrel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, s: MState) -> bool {
     &&& pin(q, lay, s0)
     &&& state_ok(s) && !s.df
-    &&& mem_rel(lay, s0, s) && mem_now(ns, q, lay, s0, m.log@, s) && xms_ok(ns, q, m.x@, s)
+    &&& mem_rel(lay, s0, s) && mem_now(ns, q, lay, s0, m.log@, s) && xms_ok(ns, q, m.x@, s) && holes_ok(m.hs@, q.may, lay)
     &&& forall|i: int| 0 <= i < 16 ==> s.gpr[i] == val(ns, q, #[trigger] m.g@[i])
     &&& fl_ok(ns, q, m.fl, s.flags)
     &&& forall|i: int| 0 <= i < m.stk@.len() ==> le_bytes(s.mem, (lay.rsp - (#[trigger] m.stk@[i]).off) as u64, m.stk@[i].n as nat) == val(ns, q, m.stk@[i].t)

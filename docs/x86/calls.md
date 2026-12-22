@@ -67,6 +67,15 @@ code that follows an address it was given cannot reach one.
 **Permissions are facts.** Where MIR loads `n` bytes at `p` without undefined behaviour, `[p, p + n)` is in a live object, hence mapped for the machine: a fact
 of the path, `Can(n, writable, p)`, and the machine's accesses are checked against such facts as they are against regions now.
 
+The step rules take them so (E5). `Rho::may` is the set of bytes the run may read, and of those it may write; the term `Node::Can(w, p, n)` is 1 exactly if all of
+`[p, p + n)` is in it, so a permission is an ordinary `Fact` and needs no way of its own through forks, cuts and case splits. `tv_sym::pin` says what `may` stands for: its
+bytes are mapped and, if they may be written, writable (`tv_mem::may_ok`). `can_at` finds the fact that covers an access: one of constant length, whose term the
+address exceeds by a constant. A load off the frame needs a region or a permission, a store a region or a permission to write. A row whose claim is `fn_refines` has `may` empty (`no_may`), and
+its cuts refuse a fact of this kind.
+
+A local that others may reach lies in the frame, where the machine state keeps terms by offset. Such bytes are a *hole* (`MS::hs`): no slot meets one, and an access that starts in one goes the way of an access
+off the frame, permission and write log. What is private to the call is its part of the stack less the bytes that may be read (`tv_mem::priv_at`). Holes change only at cuts.
+
 **After a panic** the machine may only report it and exit (`ef_sim::dies`, as `whole::dying` asks): the piece that ends in one shows it, once, of the panic handler.
 
 **Risks, known.** (1) `main_refines` runs with `strict: false`, under which two `&mut` that overlap are no undefined behaviour, but LLVM assumes they do not. Where it
@@ -82,7 +91,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | E2 the relation on memory; load, store, new object, death of an object keep it | `eff_abi.rs`, `ef_mem.rs`, `ef_wrote.rs` | proved: `thm_load`, `thm_store`, `thm_local`, `thm_see`, `thm_private`, `thm_frame`, `thm_kill_all`; E3 to E6 are to call them |
 | E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_state.rs`, `ef_place.rs`, `ef_rv.rs`, .. | x86-tvtypes; values are proved (`bytes.md`) |
 | E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_frame.rs`, `ef_term.rs` | proved, on memory: a call that MIR may make puts the callee's activation on the stack, its locals private and in free stretches (`thm_call`); a return (`thm_ret`); `StorageLive`, `StorageDead` (`thm_live`, `thm_dead`); all else keeps the layout (`thm_laid`), which the start has (`ef_begin::thm_first_laid`). Open: the same on terms (`ef_term.rs`), after E3's state |
-| E5 permission facts in the machine's steps | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs` | x86-tvcall |
+| E5 permission facts in the machine's steps, and frame bytes that others may reach | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs`, `tv_words.rs` | proved for permissions of constant length; `tests/tv_can.rs`. Refused: a load after a write that may meet it, and a length that is a term |
 | E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_seg.rs` | x86-tvcall |
 | E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs`, `ef_sys.rs`, `rt_mid.rs`, `rt_re.rs`, `ef_re.rs` | x86-tvdiv, with the cuts. Proved: a request granted, refused, a block given back (`thm_alloc`, `thm_refused`, `thm_free`); any writes to seen objects (`ef_wrote::thm_wrote`); every system call that returns (`ef_sys::thm_sys`, `thm_mmap`), if the bytes sent are no part of a pointer. `__rust_realloc` and `__rust_alloc_zeroed`, the image's code and MIR's step in one theorem each (`ef_re::thm_realloc_run`, `thm_zeroed_run`), if the frame is no part of the heap or of an object. Open: exit; the pieces of `ef_sim` made from these |
 | E8 after a panic: `check_dies` runs the panic code of the image on known, `rsp`-relative and unknown words, both sides of a branch it cannot decide; what it passes is `panics`: a piece that leads to such an entry shows `dies`. `rust_begin_unwind` first, whose pass ends the runs of the others | `ef_die_fx.rs`, `ef_die.rs` | proved; passes on the shipped file from 12 entries (`tests/image.rs`) |

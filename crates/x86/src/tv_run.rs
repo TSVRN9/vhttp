@@ -52,7 +52,7 @@ pub open spec fn sig_in(g: Sig) -> bool { g.cuts@.len() > 0 && cuts_in(g.cuts@, 
 /// The valuation at an entry with the MIR arguments `a`.
 pub open spec fn q0(gs: Seq<Rg>, lay: Layout, s: MState, a: Seq<Val>) -> Rho {
     Rho { vars: Seq::new(V_CUT as nat, |k: int| if k == 0 { lay.base } else if k == 1 { lay.fs } else if k == 2 { lay.ret } else if k == 3 { lay.rsp } else { s.gpr[k - 4] }),
-        mem: s.mem, vals: a, gs, cs: Map::empty() }
+        mem: s.mem, vals: a, gs, cs: Map::empty(), may: ISet::empty() }
 }
 
 /// `s` enters the row at `lay`, its MIR frame `f`.
@@ -119,7 +119,7 @@ pub open spec fn rows_ok(cx: Cx, wt: nat) -> bool { forall|k: int, n: nat| 0 <= 
 pub open spec fn fixed(cx: Cx, q: Rho, z: Fix, lay: Layout, s0: MState) -> bool {
     &&& z.at == lay.base + cx.sym && z.bs == cx.code@ && z.ret == lay.ret && z.rsp0 == lay.rsp && z.ctx == ctx_of(cx.gh@.img, lay)
     &&& code_in(z, s0.mem, s0.wr) && loaded(cx.gh@.img, lay.base, s0)
-    &&& cx.stk <= lay.stk && q.gs == cx.gs@
+    &&& cx.stk <= lay.stk && q.gs == cx.gs@ && no_may(q)
 }
 
 /// The machine is in `s`, which `m` describes under `q`, on a path with `facts`.
@@ -137,7 +137,7 @@ pub open spec fn left_t(cx: Cx, ns: Seq<Node>, q: Rho, t: MT, r: Rem) -> bool { 
 /// The MIR run and the machine, in `s2`, are at cut `c` under `q3`, with `n` fuel left.
 pub open spec fn onward(cx: Cx, c: Cut, nv: Seq<u64>, q3: Rho, lay: Layout, s0: MState, s2: MState, n: nat, r: Rem) -> bool {
     let g = sframe(c.a.ns@, q3, c.f);
-    q3.vars == nv && q3.gs == cx.gs@ && pw(n) <= r.wt && at_cut(c, q3, lay, s0, g, s2) && ran(*cx.x.m, cpol(*cx.x.pol), *cx.b, c.bb as nat, g, n, r.fr, r.tr)
+    q3.vars == nv && q3.gs == cx.gs@ && no_may(q3) && pw(n) <= r.wt && at_cut(c, q3, lay, s0, g, s2) && ran(*cx.x.m, cpol(*cx.x.pol), *cx.b, c.bb as nat, g, n, r.fr, r.tr)
 }
 
 /// The end `en` of a path, reached in `s2`: a return with the MIR run's result, or a cut where both go on.

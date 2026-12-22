@@ -584,7 +584,7 @@ pub fn sym_adc(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
             }
             assert(exec_instr(lay.fs, i, s1) == exec_alu(lay.fs, i, s1));
             assert(exec_alu(lay.fs, i, s1) == Some((s3, rl + rl2 + wl)));
-            lemma_on(a.ns@, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x }, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, s3);
+            lemma_on(a.ns@, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x, hs: m1.hs }, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, s3);
         }
     }
     Some((None, ev))

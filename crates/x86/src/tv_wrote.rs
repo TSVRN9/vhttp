@@ -130,7 +130,7 @@ pub open spec fn stored(hs: Seq<Rg>, stk: u64, off: u64, g: Rg, x: Place, z: int
 proof fn lemma_piece(hs: Seq<Rg>, stk: u64, off: u64, g: Rg, x: Place, z: int, v: int, n0: Seq<Node>, m0: MS, n1: Arena, m: MS, n2: Arena, m1: MS, j: int, n: u8, at: usize, t: usize)
     requires
         stored(hs, stk, off, g, x, z, v, n0, m0, n1.ns@, m, j), x is In, g.x, g_ok(g), n_ok(n), 0 <= j, j + n <= z, ext(n1, n2), ms_in(n1.ns@, stk, m), m.g@ == m0.g@,
-        m1.g == m.g, m1.fl == m.fl, m1.stk == m.stk, m1.x == m.x, m1.log@ == m.log@.push(Wr { at, n, t }), n2.has(at), n2.has(t),
+        m1.g == m.g, m1.fl == m.fl, m1.stk == m.stk && m1.hs == m.hs, m1.x == m.x, m1.log@ == m.log@.push(Wr { at, n, t }), n2.has(at), n2.has(t),
         forall|q: Rho| #[trigger] val(n2.ns@, q, at) == wrap(val(n1.ns@, q, m.g@[g.p as int]) + j),
         forall|q: Rho, rd: spec_fn(int) -> u8| #[trigger] part_are(q, v as int, rd, j as int, n)
             ==> val(n2.ns@, q, t) == rd_le(rd, j, n as nat),

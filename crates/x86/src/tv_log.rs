@@ -11,9 +11,9 @@ use crate::tv_cut::lemma_facts_ext;
 #[cfg(verus_keep_ghost)]
 use crate::tv_entry_sig::lemma_rd_mem;
 use crate::tv_ret::*;
-use crate::tv_step_rg::in_rg;
+use crate::tv_step_rg::{can_at, in_rg, Per};
 #[cfg(verus_keep_ghost)]
-use crate::tv_step_rg::{inside, lemma_wrap_id};
+use crate::tv_step_rg::{can_is, inside, lemma_wrap_id};
 use crate::tv_step_wr::in_xrgs;
 #[cfg(verus_keep_ghost)]
 use crate::tv_step_wr::{lemma_put_miss, lemma_put_same};
@@ -137,7 +137,30 @@ proof fn lemma_rg_src(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, log: Vec<W
     lemma_rd_mem(lmem(ns, q, log@), b as int, c as int, n as nat);
 }
 
-/// The `n` bytes at `at` after the writes, if they lie in a region.
+/// The bytes at `at` under the permission `d`, as `x_log` reads them.
+proof fn lemma_can_src(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, log: Vec<Wr>, at: usize, n: u8, d: Per)
+    requires pin(q, lay, s0), can_is(ns, q, at, n, false, d), n_ok(n),
+    ensures ({
+        let rd = mem_rd(lmem(ns, q, log@), val(ns, q, d.p) as int);
+        sr_is(ns, q, Sr::Mem { p: d.p, z: d.z, log }, rd) && rd_le(rd, d.c as int, n as nat) == le_bytes(lmem(ns, q, log@), val(ns, q, at), n as nat)
+    }),
+{
+    hide(lmem);
+    hide(rgs_ok);
+    hide(same_off);
+    hide(pinv);
+    hide(le_bytes);
+    hide(rd_le);
+    let b = val(ns, q, d.p);
+    let rd = mem_rd(lmem(ns, q, log@), b as int);
+    assert(may_ok(q.may, lay, s0));
+    assert(b + d.z <= 0x1_0000_0000_0000_0000);
+    assert forall|a: u64| b <= a < b + d.z implies #[trigger] q.mem.dom().contains(a) by { assert(q.may.contains((a, false))); }
+    assert forall|j: int| 0 <= j < d.z implies #[trigger] rd(j) == lmem(ns, q, log@)[(b + j) as u64] by { lemma_wrap_id((b + j) as u64); }
+    lemma_rd_mem(lmem(ns, q, log@), b as int, d.c as int, n as nat);
+}
+
+/// The `n` bytes at `at` after the writes, if they lie in a region or a permission of the path covers them.
 #[verifier::spinoff_prover]
 pub fn log_read(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize, n: u8) -> (r: Option<usize>)
     requires old(a).wf(), old(a).has(at), facts_in(old(a).ns@, fs@), n_ok(n), log_in(old(a).ns@, log@),
@@ -159,7 +182,20 @@ pub fn log_read(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: 
         assert(forall|q: Rho| #[trigger] lmem(a.ns@, q, log@) == q.mem) by { reveal_with_fuel(lmem, 1); }
         return Some(load(a, n, at));
     }
-    let k = rg_at(a, gs, fs, at, n)?;
+    let k = match rg_at(a, gs, fs, at, n) { Some(k) => k, None => {
+        // all writes that a permission's bytes do not surely miss
+        let d = can_at(a, fs, at, n, false)?;
+        if d.c > 0xffff_ffff { return None; }
+        let t = x_log(a, d.p, d.z, log, d.c as usize, n)?;
+        proof {
+            assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a0.ns@, q, at)]
+                pin(q, lay, s0) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
+                    implies le_bytes(lmem(a0.ns@, q, log@), val(a0.ns@, q, at), n as nat) == val(a.ns@, q, t) by {
+                lemma_can_src(a0.ns@, q, lay, s0, *log, at, n, d);
+            }
+        }
+        return Some(t);
+    } };
     if gs[k].p >= 16 { return None; }
     let l2 = log_of(a, gs, fs, k, log);
     proof {

@@ -317,7 +317,7 @@ pub fn sym_un(a: &mut Arena, stk: u64, m: &mut MS, op: Unary, w: Width, dst: Opn
     let ghost m1 = *m;
     m.fl = fl;
     m.pc = m.pc + l;
-    let ghost m2 = MS { g: m1.g, fl: m1.fl, stk: m1.stk, pc: m.pc, log: m1.log, x: m1.x };
+    let ghost m2 = MS { g: m1.g, fl: m1.fl, stk: m1.stk, pc: m.pc, log: m1.log, x: m1.x, hs: m1.hs };
     let n = wn_x(w);
     proof {
         lemma_ext_trans(a0, a2, *a);
@@ -354,7 +354,7 @@ pub fn sym_un(a: &mut Arena, stk: u64, m: &mut MS, op: Unary, w: Width, dst: Opn
             let s3 = MState { flags: g, ..s2 };
             lemma_fl_ext(a2, *a, q, fl, g);
             lemma_set_flags(a.ns@, q, lay, s0, m1, stk, s2, fl, g);
-            lemma_rel_pc(a.ns@, q, lay, s0, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x }, stk, s3, m.pc);
+            lemma_rel_pc(a.ns@, q, lay, s0, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x, hs: m1.hs }, stk, s3, m.pc);
             assert(exec_un(op, w, dst, s1) == Some((s3, rl + wl)));
             assert(exec_instr(lay.fs, rebased(lay.base, i), s1) == Some((s3, rl + wl)));
             assert(sl_vals(a.ns@, q, ev@) =~= rl + wl) by {
@@ -362,7 +362,7 @@ pub fn sym_un(a: &mut Arena, stk: u64, m: &mut MS, op: Unary, w: Width, dst: Opn
                 reveal(wr_ev);
                 if let Some(ad) = rd { assert(a1.has(ad)); lemma_ext_val(a1, *a, q, ad); }
             }
-            let m3 = MS { g: m1.g, fl, stk: m1.stk, pc: m.pc, log: m1.log, x: m1.x };
+            let m3 = MS { g: m1.g, fl, stk: m1.stk, pc: m.pc, log: m1.log, x: m1.x, hs: m1.hs };
             lemma_on(a.ns@, m3, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, s3);
         }
     }
@@ -634,8 +634,8 @@ pub fn sym_imul(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Gpr, src: Op
             let s3 = MState { flags: c, ..s2 };
             assert(fl_ok(a.ns@, q, fl, c));
             lemma_set_flags(a.ns@, q, lay, s0, m1, stk, s2, fl, c);
-            let m3 = MS { g: m1.g, fl, stk: m1.stk, pc: m.pc, log: m1.log, x: m1.x };
-            lemma_rel_pc(a.ns@, q, lay, s0, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x }, stk, s3, m.pc);
+            let m3 = MS { g: m1.g, fl, stk: m1.stk, pc: m.pc, log: m1.log, x: m1.x, hs: m1.hs };
+            lemma_rel_pc(a.ns@, q, lay, s0, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x, hs: m1.hs }, stk, s3, m.pc);
             assert(exec_imul(w, dst, src, imm, s1) == Some((s3, rl + wl)));
             assert(exec_instr(lay.fs, rebased(lay.base, i), s1) == Some((s3, rl + wl)));
             assert(sl_vals(a.ns@, q, ev@) =~= rl + wl) by {

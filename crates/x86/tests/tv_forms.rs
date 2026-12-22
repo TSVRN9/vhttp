@@ -19,7 +19,7 @@ fn state(pc: u64) -> (Arena, MS) {
     g[4] = 3;
     let k = Some;
     let stk = vec![Slot { off: 72, n: 8, t: 30 }, Slot { off: 64, n: 8, t: 31 }];
-    (a, MS { g, fl: SFl { cf: k(20), zf: k(21), sf: k(22), of: k(23), lt: k(24) }, stk, pc, log: vec![], x: (0..16).map(|i| Some((25 + 2 * i, 26 + 2 * i))).collect() })
+    (a, MS { g, fl: SFl { cf: k(20), zf: k(21), sf: k(22), of: k(23), lt: k(24) }, stk, pc, hs: vec![], log: vec![], x: (0..16).map(|i| Some((25 + 2 * i, 26 + 2 * i))).collect() })
 }
 
 fn on_stack(o: Opnd) -> Opnd {

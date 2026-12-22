@@ -92,8 +92,8 @@ proof fn lemma_rebase(bs: Seq<u8>, pc: u64, base: u64, i: Instr, l: nat)
 }
 
 /// The code is in place in every state the function reaches: its own stack and what it may write are writable, the code is not.
-pub proof fn lemma_code(gs: Seq<Rg>, z: Fix, lay: Layout, s0: MState, s: MState)
-    requires code_in(z, s0.mem, s0.wr), mem_rel(lay, s0, s), rgs_ok(gs, lay, s0), same_off(gs, lay, s0, s.mem),
+pub proof fn lemma_code(gs: Seq<Rg>, may: ISet<(u64, bool)>, z: Fix, lay: Layout, s0: MState, s: MState)
+    requires code_in(z, s0.mem, s0.wr), mem_rel(lay, s0, s), rgs_ok(gs, lay, s0), same_off(gs, may, lay, s0, s.mem), may_ok(may, lay, s0),
     ensures code_in(z, s.mem, s.wr),
 {
     assert forall|o: int| 0 <= o < z.bs.len() implies {
@@ -107,6 +107,7 @@ pub proof fn lemma_code(gs: Seq<Rg>, z: Fix, lay: Layout, s0: MState, s: MState)
             assert(s0.wr.contains(wrap((lay.rsp - lay.stk) as u64 + k)));
         }
         if xset(gs, s0, a) { lemma_xset(gs, lay, s0, a); }
+        if may.contains((a, true)) { assert(s0.wr.contains(a)); }
     }
 }
 
@@ -256,7 +257,7 @@ pub fn simp(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u8) -> (r: usize)
 {
     proof { lemma_ext(*a, *a); }
     if let Some(c) = known(a, facts, i) { return konst(a, c); }
-    if matches!(a.ns[i], Node::Const(_) | Node::Var(_) | Node::Load(_, _)) { return i; }
+    if matches!(a.ns[i], Node::Const(_) | Node::Var(_) | Node::Load(_, _) | Node::Can(_, _, _)) { return i; }
     let mut c: Vec<(usize, usize)> = Vec::with_capacity(MEMO);
     while c.len() < MEMO
         invariant c.len() <= MEMO, forall|k: int| 0 <= k < c.len() ==> (#[trigger] c@[k]).0 == usize::MAX,
@@ -494,7 +495,7 @@ fn ret_ok(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF) -> (r: bool
     requires old(a).wf(), ms_in(old(a).ns@, cx.stk, *m), sf_in(old(a).ns@, *g), facts_in(old(a).ns@, facts@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r ==> forall|q: Rho, lay: Layout, s0: MState, s: MState| cx.stk <= lay.stk && q.gs == cx.gs@ && facts_ok(old(a).ns@, q, facts@) && #[trigger] stepped(old(a).ns@, q, lay, s0, *m, Go::Ret, s)
+        r ==> forall|q: Rho, lay: Layout, s0: MState, s: MState| cx.stk <= lay.stk && q.gs == cx.gs@ && no_may(q) && facts_ok(old(a).ns@, q, facts@) && #[trigger] stepped(old(a).ns@, q, lay, s0, *m, Go::Ret, s)
             ==> at_ret(*cx.rk, *cx.en, cx.gs@, sframe(old(a).ns@, q, *g), lay, s0, s),
 {
     let ghost a0 = *a;
@@ -505,7 +506,7 @@ fn ret_ok(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF) -> (r: bool
     let ok = muts_ok(cx, a, facts, m, g, Ghost(a0));
     proof {
         if ok {
-            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| cx.stk <= lay.stk && q.gs == cx.gs@ && facts_ok(a0.ns@, q, facts@) && #[trigger] stepped(a0.ns@, q, lay, s0, *m, Go::Ret, s)
+            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| cx.stk <= lay.stk && q.gs == cx.gs@ && no_may(q) && facts_ok(a0.ns@, q, facts@) && #[trigger] stepped(a0.ns@, q, lay, s0, *m, Go::Ret, s)
                 implies at_ret(*cx.rk, *cx.en, cx.gs@, sframe(a0.ns@, q, *g), lay, s0, s) by {
                 assert forall|j: int| 0 <= j < 16 && a0.ns@[#[trigger] m.g@[j] as int] == Node::Var((V_GPR + j) as usize) && m.g@[j] < a0.ns@.len() implies s.gpr[j] == s0.gpr[j] by {
                     assert(q.vars[V_GPR + j] == s0.gpr[j]);
@@ -530,7 +531,7 @@ fn ret_ok(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF) -> (r: bool
 // ---- the explorer ----
 
 pub fn ms_clone(m: &MS, pc: u64) -> (r: MS)
-    ensures r.g@ == m.g@, r.fl == m.fl, r.stk@ == m.stk@, r.pc == pc, r.log@ == m.log@, r.x@ == m.x@,
+    ensures r.g@ == m.g@, r.fl == m.fl, r.stk@ == m.stk@, r.pc == pc, r.log@ == m.log@, r.x@ == m.x@, r.hs@ == m.hs@,
 {
     let mut g: Vec<usize> = Vec::new();
     let mut k: usize = 0;
@@ -568,7 +569,23 @@ pub fn ms_clone(m: &MS, pc: u64) -> (r: MS)
         x.push(m.x[j]);
         j += 1;
     }
-    MS { g, fl: m.fl, stk, pc, log, x }
+    let hs = holes_clone(&m.hs);
+    MS { g, fl: m.fl, stk, pc, log, x, hs }
+}
+
+fn holes_clone(v: &Vec<Hole>) -> (r: Vec<Hole>)
+    ensures r@ == v@,
+{
+    let mut r: Vec<Hole> = Vec::new();
+    let mut j: usize = 0;
+    while j < v.len()
+        invariant j <= v@.len(), r@ =~= v@.take(j as int),
+        decreases v@.len() - j,
+    {
+        r.push(v[j]);
+        j += 1;
+    }
+    r
 }
 
 /// The cut at block `bb` whose machine address is `pc`.
@@ -618,7 +635,7 @@ fn one(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &mut MS) -> (r: Option<(Go,
                 assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] at(*cx, a0.ns@, facts@, m0, q, z, lay, s0, s)
                     implies exists|s2: MState| #[trigger] stepped(a.ns@, q, lay, s0, *m, go, s2) && gos(z, s, s2, sl_vals(a.ns@, q, ls@), 1) by {
                     let (s2, tr) = step_instr(lay.fs, rebased(lay.base, i), l as nat, s)->Some_0;
-                    lemma_code(q.gs, z, lay, s0, s);
+                    lemma_code(q.gs, q.may, z, lay, s0, s);
                     assert(s.gpr[4] == val(a0.ns@, q, m0.g@[4]));
                     lemma_step1(z, lay, s, p, o as int, i, l as nat, s2, tr);
                     assert(stepped(a.ns@, q, lay, s0, *m, go, s2));
@@ -668,7 +685,7 @@ proof fn lemma_mx_ret(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, f
     requires
         ext(a0, a1), ext(a1, a2), sf_in(a0.ns@, g), facts_in(a0.ns@, facts), sls_in(a1.ns@, ls@), *e == PT::End,
         fetched(cx, facts, a0.ns@, m0, a1.ns@, m1, Go::Ret, ls@), forall|ns: Seq<Node>, q: Rho| unit0(*cx.rk, #[trigger] sframe(ns, q, g)),
-        forall|q: Rho, lay: Layout, s0: MState, s: MState| cx.stk <= lay.stk && q.gs == cx.gs@ && facts_ok(a1.ns@, q, facts) && #[trigger] stepped(a1.ns@, q, lay, s0, m1, Go::Ret, s)
+        forall|q: Rho, lay: Layout, s0: MState, s: MState| cx.stk <= lay.stk && q.gs == cx.gs@ && no_may(q) && facts_ok(a1.ns@, q, facts) && #[trigger] stepped(a1.ns@, q, lay, s0, m1, Go::Ret, s)
             ==> at_ret(*cx.rk, *cx.en, cx.gs@, sframe(a1.ns@, q, g), lay, s0, s),
     ensures mx_right(cx, cuts, a0.ns@, facts, m0, ML::Ret(g), a2.ns@, PT::Lk(ls, e)),
 {
@@ -817,7 +834,7 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
 
 /// `ms_in` and `mrel` see only the views.
 pub proof fn lemma_ms_view(ns: Seq<Node>, stk: u64, m: MS, m2: MS)
-    requires m2.g@ == m.g@, m2.fl == m.fl, m2.stk@ == m.stk@, m2.log@ == m.log@, m2.x@ == m.x@,
+    requires m2.g@ == m.g@, m2.fl == m.fl, m2.stk@ == m.stk@, m2.log@ == m.log@, m2.x@ == m.x@, m2.hs@ == m.hs@,
     ensures
         ms_in(ns, stk, m) ==> ms_in(ns, stk, m2),
         forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] mrel(ns, q, lay, s0, m2, s) == mrel(ns, q, lay, s0, m, s),
@@ -826,7 +843,7 @@ pub proof fn lemma_ms_view(ns: Seq<Node>, stk: u64, m: MS, m2: MS)
 
 /// The state after the step goes on as `m2`, its `pc` the step's.
 pub open spec fn leads(m1: MS, go: Go, m2: MS, v: u64) -> bool {
-    &&& m2.g@ == m1.g@ && m2.fl == m1.fl && m2.stk@ == m1.stk@ && m2.log@ == m1.log@ && m2.x@ == m1.x@
+    &&& m2.g@ == m1.g@ && m2.fl == m1.fl && m2.stk@ == m1.stk@ && m2.log@ == m1.log@ && m2.x@ == m1.x@ && m2.hs@ == m1.hs@
     &&& go matches Go::Br { t, f, .. } ==> m2.pc == if v == 1 { t } else { f }
     &&& go is On ==> m2.pc == m1.pc
     &&& !(go is Ret)

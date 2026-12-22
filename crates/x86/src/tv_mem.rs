@@ -79,15 +79,23 @@ pub open spec fn lmem(ns: Seq<Node>, q: Rho, log: Seq<Wr>) -> Map<u64, u8>
     }
 }
 
-/// `s` holds, off the call's stack, the memory of the last cut with the writes `log`, and what the call may not write is as at entry.
+/// What `may` allows the machine allows: the bytes are mapped, those to be written writable, and not the return address.
+pub open spec fn may_ok(may: ISet<(u64, bool)>, lay: Layout, s0: MState) -> bool {
+    forall|b: u64, w: bool| #[trigger] may.contains((b, w)) ==> s0.mem.dom().contains(b) && may.contains((b, false)) && (w ==> s0.wr.contains(b) && !(lay.rsp <= b < lay.rsp + 8))
+}
+
+/// Byte `a` is private to the call: on its stack, and of no object that `may` speaks of.
+pub open spec fn priv_at(may: ISet<(u64, bool)>, lay: Layout, a: u64) -> bool { own(lay, a) && !may.contains((a, false)) }
+
+/// `s` holds, but in the private bytes, the memory of the last cut with the writes `log`, and what the call may not write is as at entry.
 pub open spec fn mem_now(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, log: Seq<Wr>, s: MState) -> bool {
-    &&& forall|a: u64| !own(lay, a) ==> #[trigger] s.mem[a] == lmem(ns, q, log)[a]
-    &&& same_off(q.gs, lay, s0, s.mem)
+    &&& forall|a: u64| !priv_at(q.may, lay, a) ==> #[trigger] s.mem[a] == lmem(ns, q, log)[a]
+    &&& same_off(q.gs, q.may, lay, s0, s.mem)
 }
 
 /// `mem` is the entry's outside the call's stack and what it may write.
-pub open spec fn same_off(gs: Seq<Rg>, lay: Layout, s0: MState, mem: Map<u64, u8>) -> bool {
-    forall|a: u64| !own(lay, a) && !xset(gs, s0, a) ==> #[trigger] mem[a] == s0.mem[a]
+pub open spec fn same_off(gs: Seq<Rg>, may: ISet<(u64, bool)>, lay: Layout, s0: MState, mem: Map<u64, u8>) -> bool {
+    forall|a: u64| !own(lay, a) && !xset(gs, s0, a) && !may.contains((a, true)) ==> #[trigger] mem[a] == s0.mem[a]
 }
 
 pub proof fn lemma_lmem_ext(a: Arena, b: Arena, q: Rho, log: Seq<Wr>)

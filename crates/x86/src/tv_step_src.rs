@@ -190,7 +190,7 @@ pub fn finish(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS,
                     let s3 = MState { flags: f, ..s2 };
                     crate::tv_step_alu::lemma_fl_ext(a1, *a, q, fl, f);
                     lemma_set_flags(a.ns@, q, lay, s0, m1, stk, s2, fl, f);
-                    lemma_on(a.ns@, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x }, *m, stk, m0.pc, l, i, vt, ev@, q, lay, s0, s, s3);
+                    lemma_on(a.ns@, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x, hs: m1.hs }, *m, stk, m0.pc, l, i, vt, ev@, q, lay, s0, s, s3);
                 }
             }
         }

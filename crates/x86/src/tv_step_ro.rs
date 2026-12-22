@@ -68,9 +68,9 @@ fn find_rom(gs: &Vec<Rg>, c: u64, n: u8) -> (r: Option<(u64, bool)>)
 }
 
 /// The word is in the state as in the image: nothing may write it.
-proof fn lemma_rom_read(gs: Seq<Rg>, lay: Layout, s0: MState, s: MState, k: int, at: u64, v: u64, rel: bool)
+proof fn lemma_rom_read(gs: Seq<Rg>, may: ISet<(u64, bool)>, lay: Layout, s0: MState, s: MState, k: int, at: u64, v: u64, rel: bool)
     requires
-        rgs_ok(gs, lay, s0), 0 <= k < gs.len(), is_word(gs[k], at, v, rel, gs[k].w), mem_rel(lay, s0, s), same_off(gs, lay, s0, s.mem),
+        rgs_ok(gs, lay, s0), 0 <= k < gs.len(), is_word(gs[k], at, v, rel, gs[k].w), mem_rel(lay, s0, s), same_off(gs, may, lay, s0, s.mem), may_ok(may, lay, s0),
     ensures ({
         let (ad, n) = (wrap(lay.base + at), gs[k].w);
         n_ok(n) && mapped(s, ad, n as nat) && le_bytes(s.mem, ad, n as nat) == if rel { wrap(lay.base + v) as nat } else { v as nat % bmod(n) }
@@ -89,6 +89,7 @@ proof fn lemma_rom_read(gs: Seq<Rg>, lay: Layout, s0: MState, s: MState, k: int,
             assert(s0.wr.contains(wrap((lay.rsp - lay.stk) as u64 + i)));
         }
         if xset(gs, s0, a) { lemma_xset(gs, lay, s0, a); }
+        if may.contains((a, true)) { assert(s0.wr.contains(a)); }
     }
     crate::mem_run::lemma_le_same(s.mem, s0.mem, ad, n as nat);
 }
@@ -96,7 +97,7 @@ proof fn lemma_rom_read(gs: Seq<Rg>, lay: Layout, s0: MState, s: MState, k: int,
 /// Every state described reads, at the term `ad`, `n` bytes that are `t`.
 pub open spec fn reads_as(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, ad: usize, n: u8, n1: Seq<Node>, t: usize) -> bool {
     forall|q: Rho, lay: Layout, s0: MState, s: MState| #![trigger pin(q, lay, s0), mem_rel(lay, s0, s)]
-        pin(q, lay, s0) && q.gs == gs && facts_ok(n0, q, fs) && mem_rel(lay, s0, s) && same_off(q.gs, lay, s0, s.mem)
+        pin(q, lay, s0) && q.gs == gs && facts_ok(n0, q, fs) && mem_rel(lay, s0, s) && same_off(q.gs, q.may, lay, s0, s.mem)
             ==> mapped(s, val(n0, q, ad), n as nat) && le_bytes(s.mem, val(n0, q, ad), n as nat) == val(n1, q, t)
 }
 
@@ -112,9 +113,9 @@ proof fn lemma_sym_rom(gs: Seq<Rg>, fs: Seq<Fact>, a0: Arena, a1: Arena, a2: Are
 {
     let k = choose|k: int| 0 <= k < gs.len() && is_word(#[trigger] gs[k], c, v, rel, n);
     assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #![trigger pin(q, lay, s0), mem_rel(lay, s0, s)]
-        pin(q, lay, s0) && q.gs == gs && facts_ok(a0.ns@, q, fs) && mem_rel(lay, s0, s) && same_off(q.gs, lay, s0, s.mem)
+        pin(q, lay, s0) && q.gs == gs && facts_ok(a0.ns@, q, fs) && mem_rel(lay, s0, s) && same_off(q.gs, q.may, lay, s0, s.mem)
         implies mapped(s, val(a0.ns@, q, ad), n as nat) && le_bytes(s.mem, val(a0.ns@, q, ad), n as nat) == val(a2.ns@, q, t) by {
-        lemma_rom_read(gs, lay, s0, s, k, c, v, rel);
+        lemma_rom_read(gs, q.may, lay, s0, s, k, c, v, rel);
         assert(val(a1.ns@, q, u) == val(a0.ns@, q, ad));
         assert(val(a2.ns@, q, t) == val(a2.ns@, q, t));
     }

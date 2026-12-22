@@ -28,7 +28,7 @@ pub open spec fn mu_ok(u: Mu, lay: Layout, fr: Frame, s2: MState) -> bool {
 
 /// The return state `s2` holds what `en` says of the frame `fr`, and wrote nothing but its stack and the exclusive regions of `gs`.
 pub open spec fn ends_ok(en: Ends, gs: Seq<Rg>, fr: Frame, lay: Layout, s0: MState, s2: MState) -> bool {
-    &&& same_off(gs, lay, s0, s2.mem)
+    &&& same_off(gs, ISet::empty(), lay, s0, s2.mem)
     &&& forall|k: int| 0 <= k < en.muts@.len() ==> mu_ok(#[trigger] en.muts@[k], lay, fr, s2)
 }
 

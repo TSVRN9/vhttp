@@ -180,8 +180,8 @@ proof fn lemma_apart(hs: Seq<Rg>, stk: u64, off: u64, ns: Seq<Node>, m: MS, q: R
 
 /// The image is in place in every state the function reaches.
 #[verifier::spinoff_prover]
-proof fn lemma_loaded(img: crate::elf::Image, gs: Seq<Rg>, lay: Layout, s0: MState, s: MState)
-    requires loaded(img, lay.base, s0), mem_rel(lay, s0, s), rgs_ok(gs, lay, s0), same_off(gs, lay, s0, s.mem),
+proof fn lemma_loaded(img: crate::elf::Image, gs: Seq<Rg>, may: ISet<(u64, bool)>, lay: Layout, s0: MState, s: MState)
+    requires loaded(img, lay.base, s0), mem_rel(lay, s0, s), rgs_ok(gs, lay, s0), same_off(gs, may, lay, s0, s.mem), may_ok(may, lay, s0),
     ensures loaded(img, lay.base, s),
 {
     hide(rgs_ok);
@@ -202,6 +202,7 @@ proof fn lemma_loaded(img: crate::elf::Image, gs: Seq<Rg>, lay: Layout, s0: MSta
                 assert(s0.wr.contains(wrap((lay.rsp - lay.stk) as u64 + o)));
             }
             if xset(gs, s0, a) { lemma_xset(gs, lay, s0, a); }
+            if may.contains((a, true)) { assert(s0.wr.contains(a)); }
             assert(s.mem[a] == s0.mem[a]);
         }
     }
@@ -513,7 +514,7 @@ proof fn lemma_ent(cx: Cx, ns: Seq<Node>, facts: Seq<Fact>, m: MS, sg: Sig, cf: 
     assert(rgs_ok(sg.gs@, y, s));
     lemma_args(sg, cx, ns, m, cf, x, e, Nw { q, z, lay, s0, s, p });
     lemma_ent_mrel(sg, y, lay, s0, s, a);
-    lemma_loaded(cx.gh@.img, q.gs, lay, s0, s);
+    lemma_loaded(cx.gh@.img, q.gs, q.may, lay, s0, s);
 }
 
 } // verus!
