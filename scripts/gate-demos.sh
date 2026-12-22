@@ -136,6 +136,19 @@ for form in "! $g -q x /nonexistent" "while $g -q x /nonexistent" "until $g -q x
     printf '%s\n' "$form" >> "$tmp/lint/good.sh"
     expect_fail "lint-scripts: grep verdict form: $form" "uses grep as a verdict" "$root/scripts/lint-scripts.sh" "$tmp/lint"
 done
+# ... in the form bash gives the script (cat-C4: a line pattern missed each of these), and a pipe into grep -q
+for form in 'if \\\n    grep -q x /nonexistent; then echo; fi' 'if true || grep -q x /nonexistent; then echo; fi' 'grep -q x /nonexistent \\\n    && bad=1' 'grep -q x /nonexistent &&\n    bad=1'; do
+    fresh lint
+    # shellcheck disable=SC2059 # the format holds the line breaks
+    printf "$form\n" >> "$tmp/lint/good.sh"
+    expect_fail "lint-scripts: grep verdict form: $form" "reads grep's exit as a verdict" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+done
+fresh lint
+printf 'echo x | grep -q x || exit 1\n' >> "$tmp/lint/good.sh"
+expect_fail "lint-scripts: a pipe into grep -q" "pipes into grep -q" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+fresh lint
+printf 'if true; then\n' >> "$tmp/lint/good.sh"
+expect_fail "lint-scripts: a script that does not parse" "does not parse" "$root/scripts/lint-scripts.sh" "$tmp/lint"
 fresh lint
 printf 'grep_hits x /nonexistent %s fail "found"\ngrep -q x f || fail "missing"\n# grep x f %s fail\n' '&&' '&&' >> "$tmp/lint/good.sh"
 expect_pass "lint-scripts: grep_hits form, grep .. || fail and a comment" "$root/scripts/lint-scripts.sh" "$tmp/lint"
@@ -244,6 +257,38 @@ printf 'pass a panic\n' > "$tmp/rep.txt"
 expect_fail "budget: a report with no steps line" "no 'pass .. steps=' line" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
 expect_fail "budget: a missing report" "budget: no" bg wire "$tmp/bud.txt" "$tmp/norep.txt"
 
+# ct-check.sh's fixtures, cost and semconf stages (ct-lib.sh fixture_stage, cost_stage, semconf_stage), each on a report written from
+# the tracked expected file: a lost verdict, a changed one, no expected file, a failed or missing vector, another step count. The
+# coverage join is decided in verified code (ctmir::claim's `claim_ok`); here, a claim with no dumps is a failure.
+# shellcheck disable=SC2329 # invoked by expect_pass and expect_fail
+stg() { CT_OUT=$tmp/stg bash --posix -c 'set -euo pipefail; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+cfx=$root/tools/ct-fixtures; mkdir -p "$tmp/stg"
+awk '$1 == "ok" { print "root", $2, "ok" } $1 == "reject" { n = split($3, k, ","); for (i = 1; i <= n; i++) print "reject", $2, k[i] }' "$cfx/expected.txt" > "$tmp/stg/fx"
+sed 's/^bounded .*/& steps <= 5/' "$cfx/expected-cost.txt" > "$tmp/stg/cost"
+fst() { stg fixture_stage fixtures "$cfx/manifest.txt" "$1" "${2:-$cfx/expected.txt}" "$tmp/stg/got"; }
+cst() { stg cost_stage "cost fixtures" "$cfx/cost-manifest.txt" "$1" "$cfx/expected-cost.txt" "$tmp/stg/got"; }
+expect_pass "ct-check fixtures stage" fst "$tmp/stg/fx"
+sed 1d "$tmp/stg/fx" > "$tmp/stg/bad"
+expect_fail "ct-check fixtures stage: a root with no verdict" "roots with no verdict" fst "$tmp/stg/bad"
+sed 's/^reject \([^ ]*\) .*/root \1 ok/' "$tmp/stg/fx" > "$tmp/stg/bad"
+expect_fail "ct-check fixtures stage: rejects that turned ok" "fixtures: verdicts differ from expected.txt" fst "$tmp/stg/bad"
+expect_fail "ct-check fixtures stage: no expected file" "fixtures: no or empty" fst "$tmp/stg/fx" "$tmp/stg/none"
+expect_pass "ct-check cost stage" cst "$tmp/stg/cost"
+sed 1d "$tmp/stg/cost" > "$tmp/stg/bad"
+expect_fail "ct-check cost stage: a cost-root with no verdict" "cost-root with no verdict" cst "$tmp/stg/bad"
+sed 's/deg=1/deg=2/' "$tmp/stg/cost" > "$tmp/stg/bad"
+expect_fail "ct-check cost stage: another degree" "cost fixtures: verdicts differ from expected-cost.txt" cst "$tmp/stg/bad"
+printf 'semconf::a 1 => 2\nsemconf::b 1 => panic\n' > "$tmp/stg/vec"; printf 'semconf\t7\n' > "$tmp/stg/budget"
+printf 'pass semconf::a steps=7\npass semconf::b panic\n' > "$tmp/stg/sem"
+sst() { stg semconf_stage "$tmp/stg/vec" "$tmp/stg/budget" "$tmp/stg/$1"; }
+expect_pass "ct-check semconf stage" sst sem
+sed 's/^pass semconf::b.*/fail semconf::b fuel/' "$tmp/stg/sem" > "$tmp/stg/bad"
+expect_fail "ct-check semconf stage: a failed vector" "semconf: vectors failed" sst bad
+sed 2d "$tmp/stg/sem" > "$tmp/stg/bad"
+expect_fail "ct-check semconf stage: a vector with no line" "semconf: 1 of 2 vectors passed" sst bad
+sed 's/=7/=8/' "$tmp/stg/sem" > "$tmp/stg/bad"
+expect_fail "ct-check semconf stage: another step count" "took 8 MIR steps" sst bad
+
 # quick-lib.sh (quick.sh's gate bookkeeping): with cont=1 a failing early gate still lets an independent later gate run, a gate that
 # needs the failed one is NOT REACHED, all appear in the summary, and the exit is non-zero; an all-passing run exits 0; without
 # cont a failure ends the run.
@@ -281,6 +326,17 @@ fresh quotes
 expect_pass "check-quotes" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
 sed -i 's/integers are encoded/integers are NEVER encoded/' "$tmp/quotes/crates/demo/src/lib.rs"
 expect_fail "check-quotes: altered quote" "quote not in section" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
+
+# aud-s1: a substring that says nothing, an edge inside a word, a keyword's clause cut short, and a short code line quoted in part
+qdemo() {  # qdemo <name> <message> <section of RFC 9000> <quote>
+    fresh quotes
+    printf '//= https://www.rfc-editor.org/rfc/rfc9000#%s\n//# %s\npub const Y: u8 = 0;\n' "$3" "$4" >> "$tmp/quotes/crates/demo/src/lib.rs"
+    expect_fail "check-quotes: $1" "$2" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
+}
+qdemo "a bare MUST" "under 5 words" section-17.4 "MUST"
+qdemo "a quote cut inside a word" "inside a word" section-17.4 "ndpoint that does not support this feature MUST disable it,"
+qdemo "a MUST quoted without its rule" "stops before its clause ends" section-17.4 "endpoint that does not support this feature MUST"
+qdemo "part of a pseudocode line" "not whole lines" appendix-A.3 "largest_pn + 1"
 
 fresh quotes
 sed -i 's|^//= https|//=https|' "$tmp/quotes/crates/demo/src/lib.rs"
@@ -1158,6 +1214,7 @@ expect_fail "rlreplay: another Z3 than seed 0's" "does not give its recorded ans
 rplnone "another Z3"
 # rplbad <name> <message> <edit..>: the logs or the results after <edit> give no seed a file
 rplbad() { name=$1 msg=$2; shift 2; rplfresh; "$@"; expect_fail "rlreplay: $name" "$msg" rpl; rplnone "$name"; }
+# shellcheck disable=SC2016 # $1 is the inner sh's
 rplbad "seed 0's Verus failed" "seed 0: Verus failed" sh -c 'echo 1 > "$1"' - "$rpl/done"
 rplbad "seed 0's run not clean" "seed 0: run not clean" sed -i 's/"errors": 0/"errors": 1/' "$rpl/o/seed-0.json"
 rplbad "a partial seed-0 run" "seed 0: run not clean" sed -i 's/"is-verifying-entire-crate": true/"is-verifying-entire-crate": false/' "$rpl/o/seed-0.json"
@@ -1169,6 +1226,7 @@ rplbad "logs whose counts are not Verus's row" "0 ways to give the logs'" sed -i
 rplbad "one name's two rows that the logs cannot make" "0 ways to give the logs'" sed -i '0,/len", "rlimit": 1050/s//len", "rlimit": 1051/' "$rpl/o/seed-0.json"
 rplbad "a fn in the logs with no row" "is not in both the logs and Verus's rows" sed -i 's/h3::conn::walk/h3::conn::wolk/' "$rpl/o/seed-0.json"
 rplbad "a .smt2 that is not the text sent" "is not the text Z3 was sent" sed -i 's/^(declare-sort D 0)$/(declare-sort E 0)/' "$rpl/l/conn.smt2"
+# shellcheck disable=SC2016 # $a is sed's last line
 rplbad "a check in the .smt2 outside any fn" "a check that names no fn" sed -i '$a (check-sat)' "$rpl/l/conn.smt2"
 rpltrunc() { awk '{ print } /^;;;<<<$/ && ++k == 40 { exit }' "$rpl/l/conn.smt_transcript" > "$tmp/rpl-cut"; cp "$tmp/rpl-cut" "$rpl/l/conn.smt_transcript"; }
 rplbad "a transcript that lost its last check" "is not the text Z3 was sent" rpltrunc
@@ -1228,8 +1286,39 @@ expect_fail "verify.sh: dirty tree stops the run" "clean-tree: tree dirty (1 pat
 vrepo v2; sed -i 's/version = "0.1.0"/version = "0.2.0"/' "$tmp/v2/Cargo.lock"; gitc v2 commit -qam stale
 expect_fail "verify.sh: a Cargo.lock cargo would rewrite" "verify.sh: cargo metadata --locked failed" vfy v2
 nocargo=$tmp/nocargo; mkdir -p "$nocargo"; for c in git sh sed dirname wc printf; do ln -sf "$(command -v $c)" "$nocargo/$c"; done
-vnc() { env PATH="$nocargo" "$tmp/v2/scripts/verify.sh"; }
-expect_fail "verify.sh: cargo not on PATH" "verify.sh: cargo metadata --locked failed" vnc
+vnc() { env PATH="$nocargo" "$tmp/$1/scripts/verify.sh"; }
+expect_fail "verify.sh: cargo not on PATH" "verify.sh: cargo metadata --locked failed" vnc v2
+vrepo v3
+expect_fail "verify.sh: cargo not on PATH, the lock fresh" "verify.sh: cargo metadata --locked failed" vnc v3
+# VERIFY_DIRTY=1: the run goes on over a dirty tree, or one dirtied mid-run, and its last line vouches for no commit. Every
+# gate but clean-tree.sh is a stub that prints the one line verify.sh reads.
+vstub() {  # vstub <dir> <extra line of the last gate's stub>
+    vrepo "$1"
+    for g in "$tmp/$1"/scripts/*.sh; do
+        case ${g##*/} in verify.sh | clean-tree.sh) continue ;; esac
+        printf '#!/bin/sh\necho "ct-check: cost 1/1 bounded"\necho "declassify-gate: 1 declassify sites accounted"\necho "ct-binary: ok (1 fns)"\n' > "$g"
+    done
+    printf '%s\n' "$2" >> "$tmp/$1/scripts/interop.sh"
+    for g in "$tmp/$1"/scripts/gen_*.py; do : > "$g"; done
+    for g in sc_conn_view sc_rel tls_twin citations doclint; do : > "$tmp/$1/tools/$g.py"; done
+    printf 'target/\n' > "$tmp/$1/.gitignore"; git -C "$tmp/$1" add -A; gitc "$1" commit -qm stubs
+}
+vlast() { env VERIFY_DIRTY="$2" "$tmp/$1/scripts/verify.sh" 2>&1; }
+vstub v4 :
+expect_pass "verify.sh: a clean tree, every gate a passing stub" vlast v4 1
+[ "${out##*$'\n'}" = "verify.sh: all crates verified, duvet ok, ct ok (1 declassify), cost 1/1, no escapes, binary ok (1 fns)" ] || die "verify.sh over stubs: unexpected last line: $out"
+echo x > "$tmp/v4/untracked"
+expect_pass "verify.sh: VERIFY_DIRTY=1 runs over a dirty tree" vlast v4 1
+case $out in *"verify.sh: tree dirty, not a main-tip run"*"
+verify.sh (DIRTY TREE, vouches for no commit): all crates verified"*) n=$((n + 1)) ;; *) die "verify.sh: VERIFY_DIRTY=1 did not say so: $out" ;; esac
+# shellcheck disable=SC2016 # the stub expands it
+vstub v5 'echo x > "$(dirname "$0")/../midrun"'
+expect_fail "verify.sh: a tree dirtied mid-run" "clean-tree: tree dirty (1 paths)" vlast v5 0
+# shellcheck disable=SC2016 # as above
+vstub v5 'echo x > "$(dirname "$0")/../midrun"'
+expect_pass "verify.sh: VERIFY_DIRTY=1, a tree dirtied mid-run" vlast v5 1
+case $out in *"
+verify.sh (DIRTY TREE, vouches for no commit): all crates verified"*) n=$((n + 1)) ;; *) die "verify.sh: a tree dirtied mid-run kept the clean line: $out" ;; esac
 
 # rlimit ceilings ratchet (scripts/rlimit-ceilings.sh, in throwaway git repos like the acceptance.sh ones): an unlisted fn above 8M;
 # a listed fn above its value; a raised value and a new line against history; a quic line; a stale line; a missing file; os with verus! (crates/server went with the cutover).
@@ -1299,7 +1388,7 @@ expect_fail "rlimit-ceilings: no main" "cannot resolve the merge-base" rceil rc1
 
 # citation gate (tools/citations.py, C1): the fixture crate has a predicate, a code-mapping spec fn and two close-code fns, each cited
 # and (the close fns) named by a mutant row. cite: a predicate, a close-code fn and a mapping fn each with its citation stripped
-# (also keeping only a `///` doc line, or a `//=` without a `//#` quote); a blank line between citation and fn; no crates/; no
+# (also keeping only a `///` doc line, or a `//=` without a `//#` quote, with an exception or a quote of no rule); a blank line between citation and fn; no crates/; no
 # codes.rs; no predicate; no close-code fn. closes: a close-code fn with no row; a row naming it only in the origin column;
 # an empty or missing tsv.
 cfresh() { rm -rf "${tmp:?}/cit"; cp -r "$fx/citations" "$tmp/cit"; }
@@ -1321,6 +1410,10 @@ cfresh; strip_cite '^pub fn demo_map'
 expect_fail "citations: a second close-code fn without a citation" "demo_map has no" cite
 cfresh; sed -i '/^\/\/# /d' "$cit"
 expect_fail "citations: citation lines without a quote" "has no" cite
+cfresh; sed -i 's|^\(//= https://.*\)|\1\n//= type=exception\n//= reason=Client-only.|' "$cit"
+expect_fail "citations: an exception is no citation of the rule" "allowed_demo_err has no" cite
+cfresh; sed -i 's|^//# An endpoint MUST.*|//# This document defines the fields of|; s|^//# TRANSPORT_PARAMETER_ERROR.|//# a packet.|' "$cit"
+expect_fail "citations: a quote that states no rule" "allowed_demo_err has no" cite
 cfresh; sed -i 's|^/// A parameter the RFC rejects.|\n/// A parameter the RFC rejects.|' "$cit"
 expect_fail "citations: a blank line between the citation and the predicate" "allowed_demo_err has no" cite
 cfresh; strip_cite '^pub open spec fn allowed_demo_err_from'
@@ -1765,6 +1858,19 @@ sed -i 's/^verus! {$/verus! {\npub open spec fn other_allowed_err(c: u64) -> boo
 sed -i 's/^\(D-kill.*\)$/\1 other_allowed_err/' "$tmp/m2/tools/mutants.tsv"
 expect_fail "mutants check: an allowed_*err predicate named only in a row's origin" "allowed predicate with no mutant row (name it in a row's fn or regex column): other_allowed_err" mut m2 check
 
+# sc-mutant-compile (docs/rca/2026-12-22-mutant-compile.md): a patch that applies but does not compile, beside one that
+# does (the batch is halved to name it); run's own verdict for it, which is no kill.
+mrepo m2
+printf 'pub fn two() -> u64 { 2 }\npub fn three() -> u64 { 3 }\npub fn four() -> u64 { 4 }\npub fn five() -> u64 { 5 }\n' > "$tmp/m2/crates/demo/src/lib.rs.new"
+cat "$tmp/m2/crates/demo/src/lib.rs" >> "$tmp/m2/crates/demo/src/lib.rs.new"; mv "$tmp/m2/crates/demo/src/lib.rs.new" "$tmp/m2/crates/demo/src/lib.rs"
+gitc m2 commit -qam two; sed -i 's/{ 2 }/{ nosuch }/' "$tmp/m2/crates/demo/src/lib.rs"
+git -C "$tmp/m2" diff > "$tmp/m2/tools/mutants/D-stale.patch"; git -C "$tmp/m2" checkout -q -- crates
+mchg m2 D-stale; sed -i 's/^D-kill\(.*\)/&\nD-stale\1/' "$tmp/m2/tools/mutants.tsv"
+expect_pass "mutants registry: the stale patch applies" mut m2 registry
+expect_fail "mutants check: a patch that applies but does not compile" "D-stale.patch applies but does not compile" mut m2 check
+gitc m2 add -A; gitc m2 commit -qm stale
+expect_fail "mutants run: a patch that does not compile is no kill" "D-stale: DOES NOT COMPILE" mut m2 run D-stale
+
 # run, for real: the fixture's mutant is killed (and the run file written); a mutant that still verifies; a dirty tree.
 mrepo m3
 expect_pass "mutants run: killed mutant" mut m3 run
@@ -1790,7 +1896,7 @@ echo "gate-demos: mutants run: two workers: both rows in tsv order, no worktree 
 # mutants.py assemble (the workers' result lines): a row with no line (a worker stopped early), two lines, a line for no row.
 printf 'A\tc\nB\tc\n' > "$tmp/as.rows"
 printf 'A pass a1\n' > "$tmp/as.0"
-printf 'B fail b1\n' > "$tmp/as.1"
+printf 'B nocompile b1\n' > "$tmp/as.1"
 printf 'C pass c1\n' > "$tmp/as.2"
 expect_pass "mutants.py assemble" python3 -I "$root/tools/mutants.py" assemble "$tmp/as.rows" "$tmp/as.1" "$tmp/as.0"
 expect_fail "mutants.py assemble: a row with no line" "no result line for B" python3 -I "$root/tools/mutants.py" assemble "$tmp/as.rows" "$tmp/as.0"
@@ -1968,8 +2074,10 @@ printf 'error: function body check: Resource limit (rlimit) exceeded\n' >> "$v.l
 expect_fail "mutants verdict: rlimit is not a kill" "rlimit text" killed
 vlog "possible arithmetic underflow/overflow"
 expect_fail "mutants verdict: another error kind" "no postcondition/precondition/assertion/invariant block matches" killed
+vlog "postcondition not satisfied"; printf 'error[E0425]: cannot find value m in this scope\n' >> "$v.log"
+expect_fail "mutants verdict: a compile error beside a matching block" "does not compile, which is no kill" killed
 vlog "postcondition not satisfied"; : > "$v.json"
-expect_fail "mutants verdict: no JSON (cached build or compile error)" "0 Verus result objects" killed
+expect_fail "mutants verdict: no JSON (cached build or compile error)" "does not compile, which is no kill" killed
 vj 1 false; cat "$v.json" "$v.json" > "$v.2"; mv "$v.2" "$v.json"
 expect_fail "mutants verdict: two JSON objects" "2 Verus result objects" killed
 vj 1 false demo::acc::other
@@ -2021,7 +2129,7 @@ fresh_run=$(git -C "$tmp/m3" rev-parse HEAD)
 expect_pass "mutants verify on the branch (check only, no run file needed there)" mut m3 verify
 mmerge m3
 expect_pass "mutants verify: merge --no-ff with a fresh run file" mut m3 verify
-printf '%s\n' "$out" | grep -qxF "mutants: fresh run at main's tip matches the committed run file (1 mutants)" || die "mutants verify at main's tip: no fresh-run line:
+printf '%s\n' "$out" | grep -xF "mutants: fresh run at main's tip matches the committed run file (1 mutants)" > /dev/null || die "mutants verify at main's tip: no fresh-run line:
 $out"
 [ -z "$(git -C "$tmp/m3" status --porcelain)" ] || die "mutants verify at main's tip: the fresh run changed the tree"
 echo "gate-demos: mutants verify: the fresh run at main's tip reproduces the honest run file and leaves the tree clean"
@@ -2262,6 +2370,18 @@ mkdir -p "$tmp/dp/bin"
 dpallow
 printf '#!/bin/sh\nexit 1\n' > "$tmp/dp/bin/cargo"; chmod +x "$tmp/dp/bin/cargo"
 expect_fail "deps-gate: cargo metadata fails" "cargo metadata failed" env PATH="$tmp/dp/bin:$PATH" "$root/scripts/deps-gate.sh" "$dpr"
+mkdir -p "$tmp/dp/none/crates" "$tmp/dp/none/tools"; cp "$dpr/tools/deps-allow.txt" "$tmp/dp/none/tools/"; dpmeta
+expect_fail "deps-gate: no crate under crates/" "no crate under" "$root/scripts/deps-gate.sh" "$tmp/dp/none" "$dpm"
+# a crate dir whose package has another name (the real cargo)
+dpn=$tmp/dp/name; mkdir -p "$dpn/crates/wire/src" "$dpn/tools/ct-front" "$dpn/tools/ct-driver"; echo 'wire:' > "$dpn/tools/deps-allow.txt"
+for t in ct-front ct-driver; do printf '[[package]]\nname = "%s"\nversion = "0.1.0"\n' "$t" > "$dpn/tools/$t/Cargo.lock"; done
+printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$dpn/Cargo.toml"; : > "$dpn/crates/wire/src/lib.rs"
+printf '[package]\nname = "wire"\nversion = "0.1.0"\nedition = "2021"\n' > "$dpn/crates/wire/Cargo.toml"
+(cd "$dpn" && cargo generate-lockfile --offline -q) || die "deps-gate demo: cannot lock the fixture"
+expect_pass "deps-gate: the package named as its dir" "$root/scripts/deps-gate.sh" "$dpn"
+sed -i 's/"wire"/"wired"/' "$dpn/crates/wire/Cargo.toml"
+(cd "$dpn" && cargo generate-lockfile --offline -q) || die "deps-gate demo: cannot lock the fixture"
+expect_fail "deps-gate: a package named other than its dir" "the workspace members ['wired'] are not the crates" "$root/scripts/deps-gate.sh" "$dpn"
 
 # ct-binary (scripts/ct-binary.sh --digests FILE: the real build, dump and checks against a canned digest file): one digest byte
 # changed; an X line (code crypto calls in another rlib; the shipped build has none since crypto's buffers left CapVec, so an
@@ -2547,6 +2667,16 @@ out=$(iop fail 2>&1) || die "interop: curl without HTTP3 failed:
 $out"
 [ "$out" = "interop: curl skipped (no HTTP3), quiche skipped (no client)" ] || die "interop: unexpected skip line: $out"
 echo "gate-demos: interop: no HTTP3 and no quiche passes and says skipped"
+# quiche present: named by QUICHE_CLIENT, or at its place beside the main checkout
+printf '#!/bin/sh\n' > "$ifake/quiche"
+ioq() { env QUICHE_CLIENT="$ifake/quiche" PATH="$ifake/bin:$PATH" FAKE="$1" "$root/scripts/interop.sh" "$ifake/repo"; }
+expect_fail "interop: a QUICHE_CLIENT that is not executable" "QUICHE_CLIENT $ifake/quiche is not executable" ioq ok
+chmod +x "$ifake/quiche"
+expect_pass "interop: a present quiche whose test passes" ioq ok
+[ "${out##*$'\n'}" = "interop: curl skipped (no HTTP3), quiche ok" ] || die "interop: a present quiche: unexpected last line: $out"
+expect_fail "interop: a present quiche whose test fails" "quiche_fetches failed" ioq fail
+qd=$ifake/repo/.worktrees/ext-quiche/src/target/release; mkdir -p "$qd"; cp "$ifake/quiche" "$qd/quiche-client"
+expect_fail "interop: quiche found beside the checkout, its test fails" "quiche_fetches failed" iop fail
 rm "$ifake/repo/crates/os/tests/interop.rs"
 expect_fail "interop: no interop.rs" "no crates/os/tests/interop.rs" iop ok
 
@@ -2643,6 +2773,24 @@ corepo co1; sed -i '/^| [12] /d' "$tmp/co1/docs/roadmap.md"
 expect_fail "carryovers: a roadmap table with no rows" "the phase table has no rows" co co1
 corepo co1; rm "$tmp/co1/TRUSTED.md"
 expect_fail "carryovers: a missing TRUSTED.md" "cannot read TRUSTED.md" co co1
+# r9a2-plan-mut: a mutation a plan or ruling names is registered, or an open row owes it.
+printf 'mutant:2-M1 is planned.\n' > "$tmp/plan.md"
+comut() {  # comut <row status and evidence> <registry id> <id the plan names>
+    corepo co1; sed "s/2-M1/$3/" "$tmp/plan.md" > "$tmp/co1/docs/plan.md"; mkdir -p "$tmp/co1/tools"
+    printf 'cat-plan\t2\t%b\tdemo:8\tregister mutant:2-M1\n' "$1" >> "$tmp/co1/$cot"; printf '%s\tdemo\n' "$2" > "$tmp/co1/tools/mutants.tsv"
+    git -C "$tmp/co1" add -A; gitc co1 commit -qm plan
+}
+comut 'open\t-' other 2-M1
+expect_pass "carryovers: a planned mutation an open row owes" co co1
+comut 'closed\tdoc:TRUSTED.md' 2-M1 2-M1
+expect_pass "carryovers: a planned mutation in the registry" co co1
+comut 'closed\tdoc:TRUSTED.md' other 2-M1
+expect_fail "carryovers: a row closed with its mutation unregistered" "cat-plan: mutant:2-M1 is no row of tools/mutants.tsv" co co1
+comut 'open\t-' other 2-M2
+expect_fail "carryovers: a plan's mutation nobody owes" "docs/plan.md:1: mutant:2-M2 is no row of tools/mutants.tsv, nor named" co co1
+comut 'open\t-' M1 M1
+expect_fail "carryovers: a planned mutation without its phase" "mutant:M1 does not start with a roadmap id" co co1
+
 # tools/comment_gate.py (COMMENT-FIX, docs/rca/2026-12-08-comment-deferral-template.md), run by carryovers.sh: the deferral
 # template with no open row, a closed row as the reason, a stale exception reason, a front shift, "not proved" with no
 # TRUSTED.md, and "accepted" about a file TRUSTED.md calls open work. Each is appended to the fixture; the unchanged
@@ -2729,6 +2877,34 @@ expect_fail "carryovers: a TRUSTED cell whose second id is not a phase" "starts 
 corepo co1; printf -- '- **Evidence:** the first line,\n  and a continuation naming .worktrees/x/log.\n' >> "$tmp/co1/docs/rca/a.md"
 expect_fail "carryovers: an Evidence continuation line citing a worktree" "docs/rca/a.md:5 cites '.worktrees/'" co co1
 
+# doclint (tools/doclint.py, C2) on a throwaway repo: a stale identifier, path and line (past the end; blank, in TRUSTED.md), an
+# allow entry nothing needs, a missing document; an audit's name of a fn that a commit of the audit still had passes.
+# shellcheck disable=SC2016 # backticks are Markdown
+dlrepo() {
+    rm -rf "${tmp:?}/dl"; mkdir -p "$tmp/dl/crates/a/src" "$tmp/dl/docs" "$tmp/dl/tools"
+    printf 'pub fn good_fn() {}\npub fn old_fn() {}\n\n' > "$tmp/dl/crates/a/src/lib.rs"
+    printf 'dep/x.rs is a file of a dependency: `dep/x.rs`; `good_fn` at a/src/lib.rs:1\n' > "$tmp/dl/TRUSTED.md"
+    echo '`good_fn`' > "$tmp/dl/docs/requirements.md"; echo '`old_fn`' > "$tmp/dl/docs/audit-1.md"
+    printf 'TRUSTED.md\tdep/x.rs\ta dependency\n' > "$tmp/dl/tools/doclint-allow.txt"
+    git -C "$tmp/dl" init -q -b main; git -C "$tmp/dl" add -A; gitc dl commit -qm base
+    sed -i '/old_fn/d' "$tmp/dl/crates/a/src/lib.rs"; gitc dl commit -qam gone
+}
+dl() { python3 -I "$root/tools/doclint.py" "$tmp/dl"; }
+dlrepo
+expect_pass "doclint" dl
+# shellcheck disable=SC2016 # backticks are Markdown
+for t in 'identifier `a::old_fn`' 'path `crates/a/src/gone.rs`' 'line `lib.rs:9`' 'line `lib.rs:2`'; do
+    dlrepo; k=${t#*'`'}
+    case $t in line*) echo "see ${k%'`'}" ;; *) echo "\`$k" ;; esac >> "$tmp/dl/TRUSTED.md"
+    expect_fail "doclint: TRUSTED.md names a stale $t" "TRUSTED.md: $t is not in the tree" dl
+done
+dlrepo; printf 'TRUSTED.md\tgood_fn\tno need\n' >> "$tmp/dl/tools/doclint-allow.txt"
+expect_fail "doclint: an allow entry nothing needs" "TRUSTED.md does not need 'good_fn'" dl
+dlrepo; rm "$tmp/dl/docs/requirements.md"
+expect_fail "doclint: no requirements.md" "cannot read docs/requirements.md" dl
+dlrepo; : > "$tmp/dl/TRUSTED.md"
+expect_fail "doclint: an empty TRUSTED.md" "TRUSTED.md names nothing" dl
+
 # requirements.sh (C1; F9), on throwaway git repos of tools/gate-demos/requirements: a ticked row that is not proved:,
 # names that do not resolve, a row without a Status, open: ids that are not open phases, a bad false key, missing inputs.
 rqrepo() {  # rqrepo <dir>: the fixture as a git repo
@@ -2788,6 +2964,19 @@ rqrepo rq1; printf '\n## RFC 2\n\nNo table here.\n' >> "$tmp/rq1/$rqm"
 expect_fail "requirements: an RFC section without its table" "'## RFC 2' has 0 tables with the Status header, not 1" rq rq1
 rqrepo rq1; rm -rf "$tmp/rq1/.git"
 expect_fail "requirements: not a git checkout (git did not run)" "git ls-files -z failed" rq rq1
+# cat-C4: a row or a whole RFC section deleted, on a branch (the merge-base's copy) and on main (its history)
+rqrepo rq2; gitc rq2 checkout -qb feat; gitc rq2 commit -q --allow-empty -m work
+expect_pass "requirements: on a branch" rq rq2
+sed -i '/^| 6 | half proved/d' "$tmp/rq2/$rqm"
+expect_fail "requirements: a row deleted on a branch" "RFC 1 §6 was removed" rq rq2
+gitc rq2 checkout -q -- docs
+printf '\n## RFC 2\n\n| § | Topic | #MUST/MUST NOT | Server applies? | Phase | Notes | Status |\n|---|---|---|---|---|---|---|\n| 1 | a | 1 | no | N/A (client-only) | | n/a |\n| 1 | b | 1 | no | N/A (client-only) | | n/a |\n' >> "$tmp/rq2/$rqm"
+expect_pass "requirements: a new RFC section" rq rq2
+gitc rq2 commit -qam rfc2; gitc rq2 checkout -q main; gitc rq2 merge -q --ff-only feat
+sed -i '/^| 1 | b |/d' "$tmp/rq2/$rqm"
+expect_fail "requirements: one of a section's two rows deleted on main" "RFC 2 §1 at 1, below its highest earlier value 2" rq rq2
+sed -i '/^## RFC 2/,$d' "$tmp/rq2/$rqm"
+expect_fail "requirements: a whole RFC section deleted" "RFC 2 §1 was removed" rq rq2
 
 # Verus's feature table (tools/verus-features.txt): byteq's `root` (shipped via crates/shell) must be verified, else
 # budget::mint ships unverified and E9's `Features:` check fails (docs/rca/2026-12-06-byteq-root-unverified.md).
@@ -2919,6 +3108,8 @@ tf() {
     [ ! -f "$tmp/taint/out.txt" ] || cat "$tmp/taint/out.txt"
     return $tf_rc
 }
+mkdir -p "$tmp/noclaim"
+expect_fail "ct-check coverage stage: a claim with no dumps" "ct-front: $tmp/noclaim/shipped/" "$ctf_dir/release/ct-front" claim "$root" "$tmp/noclaim"
 fresh taint
 expect_pass "taint" tf
 sed -i '/^exclude ct_taint::decode /d' "$tmp/taint/taint.txt"
