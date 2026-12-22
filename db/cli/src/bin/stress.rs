@@ -5,7 +5,7 @@
 //! commits, on the state all commits before it lead to (so the run is serializable in commit order); when a commit is refused; and after
 //! each power cut every table, which must be what was committed, with or without the one commit that was under way.
 #![forbid(unsafe_code)]
-use db_cli::random::{table_name, Gen, Profile, Stmt, TABLES};
+use db_cli::random::{chained, table_name, Gen, Profile, Stmt, TABLES};
 use db_cli::shell::{first, show, why, Mode, Shell};
 use db_cli::sim::Sim;
 use db_cli::sqlite::{Cel, Error, Got, Sqlite, NOT_NULL, UNIQUE};
@@ -128,8 +128,12 @@ fn compare(db: &Sqlite, s: &Stmt, ours: &Result<Out, Fail>, big: bool, tally: &m
         let cut = s.ours.contains("LIMIT");
         // F2: SQLite, as the standard once did, takes a bare number for the number of a column
         let by = s.ours.split("ORDER BY").nth(1).unwrap_or("").split("LIMIT").next().unwrap_or("");
-        if by.split(',').any(|t| t.split(['(', ')', ' ']).find(|w| !w.is_empty()).is_some_and(|w| w.parse::<u64>().is_ok())) {
+        if by.split(',').any(|t| t.split(['(', ')', ' ', '-']).find(|w| !w.is_empty()).is_some_and(|w| w.parse::<u64>().is_ok())) {
             *tally.entry("ORDER BY a number (F2)".into()).or_default() += 1;
+            return must("RELEASE s").map(|_| ());
+        }
+        if o != l && chained(&s.ours) {
+            *tally.entry("chained comparisons (F3)".into()).or_default() += 1;
             return must("RELEASE s").map(|_| ());
         }
         for a in [&mut o, &mut l] {

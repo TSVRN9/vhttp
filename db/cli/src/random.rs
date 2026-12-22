@@ -54,6 +54,20 @@ pub struct Stmt {
     pub garbled: bool,
 }
 
+/// `a = b < c` and the like: `=` and `<` bind alike here, `<` tighter in SQLite (F3).
+pub fn chained(sql: &str) -> bool {
+    let mut n = 0;
+    sql.replace(['(', ')', ','], " , ").split_whitespace().any(|w| {
+        match w {
+            "=" | "<>" | "!=" | "<" | "<=" | ">" | ">=" | "IS" => n += 1,
+            // a closed parenthesis goes on with the comparison before it
+            "AND" | "OR" | "WHERE" | "ON" | "SELECT" | "SET" | "HAVING" => n = 0,
+            _ => (),
+        }
+        n > 1
+    })
+}
+
 pub struct Gen {
     pub rng: Rng,
     pub profile: Profile,
@@ -416,7 +430,9 @@ impl Gen {
             }
         }
         let g = w.join(" ");
-        if first(format!("{g};").as_bytes()).is_some_and(|(a, _)| a.len() == g.len() + 1) { g } else { s }
+        let whole = first(format!("{g};").as_bytes()).is_some_and(|(a, _)| a.len() == g.len() + 1);
+        // where a difference is known, let it not change a table
+        if whole && (s.starts_with("SELECT") || !chained(&g)) { g } else { s }
     }
 
     /// The statement as somebody might type it.
