@@ -46,11 +46,15 @@ pub open spec fn bytes_to_bits(b: Seq<u8>) -> Seq<bool> {
     Seq::new(8 * b.len(), |t: int| (b[t / 8] >> ((7 - t % 8) as u8)) & 1u8 == 1u8)
 }
 
-// RFC 7541 §5.2 (not in the Duvet config): "The encoded data is the bitwise concatenation of the
-// codes corresponding to each octet of the string literal." Padding: "A padding strictly longer
-// than 7 bits MUST be treated as a decoding error. A padding not corresponding to the most
-// significant bits of the code for the EOS symbol MUST be treated as a decoding error. A
-// Huffman-encoded string literal containing the EOS symbol MUST be treated as a decoding error."
+// RFC 7541 §5.2: "The encoded data is the bitwise concatenation of the
+// codes corresponding to each octet of the string literal."
+//= https://www.rfc-editor.org/rfc/rfc7541#section-5.2
+//# A padding strictly longer than 7 bits MUST be treated as a decoding error.
+//= https://www.rfc-editor.org/rfc/rfc7541#section-5.2
+//# A padding not corresponding to the most significant bits of the code for the EOS symbol MUST be treated as a
+//# decoding error.
+//= https://www.rfc-editor.org/rfc/rfc7541#section-5.2
+//# A Huffman-encoded string literal containing the EOS symbol MUST be treated as a decoding error.
 // EOS is 30 one-bits, so its prefixes up to 7 bits are `Seq::new(k, |_| true)`, and `s` (bytes
 // only) cannot contain EOS: an embedded EOS leaves more than 7 bits for the padding.
 //= https://www.rfc-editor.org/rfc/rfc9204#section-4.1.2

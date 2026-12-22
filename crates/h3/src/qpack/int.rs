@@ -51,7 +51,7 @@ impl View for PrefixInt {
 // RFC 7541 §5.1 transcription
 // =============================================================================
 
-// RFC 7541 §5.1 (not in the Duvet config):
+// RFC 7541 §5.1:
 //   decode I from the next N bits
 //   if I < 2^N - 1, return I
 //   else
@@ -64,6 +64,9 @@ impl View for PrefixInt {
 //       return I
 // The limits (value <= 2^62 - 1, at most PREFIX_INT_MAX_CONT continuation bytes) are the
 // RFC 9204 §7.4 implementation limits.
+//= https://www.rfc-editor.org/rfc/rfc7541#section-5.1
+//# Integer encodings that exceed implementation limits -- in value or octet length -- MUST be treated as decoding
+//# errors.
 /// Continuation bytes: `b` is what remains, `k` continuation bytes are consumed, `acc` is `I`.
 pub open spec fn rfc_prefix_cont(b: Seq<u8>, k: nat, acc: nat) -> PrefixIntSpec
     decreases b.len(),

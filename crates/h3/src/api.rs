@@ -76,6 +76,8 @@ pub open spec fn h3_written(o: Seq<SpecOutput>, y: u64) -> bool {
     exists|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite && o[i]->StreamWrite_stream_id == y
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9204#section-4.2
+//# Each endpoint MUST initiate, at most, one encoder stream and, at most, one decoder stream.
 /// Every StreamWrite of `o` is on stream `id` (ruling H34F-R16: a peer-event call writes only the stream it was fed,
 /// `start` only our control stream).
 pub open spec fn h3_writes_only(o: Seq<SpecOutput>, id: u64) -> bool {

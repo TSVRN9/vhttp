@@ -71,6 +71,13 @@ proof fn encoder_stream_decreases(b: Seq<u8>) {
 //# The decoder MUST treat a new dynamic table capacity
 //# value that exceeds this limit as a connection error of type
 //# QPACK_ENCODER_STREAM_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9204#section-3.1
+//# If this index is received on the encoder stream, this MUST be treated as a connection error of type
+//# QPACK_ENCODER_STREAM_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9204#section-7.4
+//# If an implementation encounters a value larger than it is able to decode, this MUST be treated as a stream error
+//# of type QPACK_DECOMPRESSION_FAILED if on a request stream or a connection error of the appropriate type if on
+//# the encoder or decoder stream.
 //= https://www.rfc-editor.org/rfc/rfc9204#section-3.2.2
 //# It is an error if the encoder attempts to add an
 //# entry that is larger than the dynamic table capacity; the decoder

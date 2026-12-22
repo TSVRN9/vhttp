@@ -7,6 +7,9 @@ pattern = "crates/**/*.rs"
 source = "https://www.rfc-editor.org/rfc/rfc9114"
 [[specification]]
 source = "https://www.rfc-editor.org/rfc/rfc9204"
+# HPACK: QPACK takes its prefixed integers, string literals and Huffman code (RFC 9204 sections 4.1.1 and 4.1.2).
+[[specification]]
+source = "https://www.rfc-editor.org/rfc/rfc7541"
 [[specification]]
 source = "https://www.rfc-editor.org/rfc/rfc9000"
 [[specification]]

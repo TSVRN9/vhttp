@@ -237,6 +237,8 @@ proof fn field_lines_decreases(b: Seq<u8>) {
 //# support, it MUST treat this as a connection error of type
 //# QPACK_DECOMPRESSION_FAILED.
 //= https://www.rfc-editor.org/rfc/rfc9204#section-4.5.1.2
+//# The value of Base MUST NOT be negative.
+//= https://www.rfc-editor.org/rfc/rfc9204#section-4.5.1.2
 //# An endpoint MUST treat a field block
 //# with a Sign bit of 1 as invalid if the value of Required Insert Count
 //# is less than or equal to the value of Delta Base.
