@@ -258,6 +258,10 @@ none quic::ack_track::RecvPns::on_packet_b Unresolved
 none quic::ack_track::add_range Unresolved
 none quic::ack_track::insert_pn Unresolved
 none quic::admission::RetryKey::check Unresolved
+none quic::api_spec::evict::sat_conn_evicts Unresolved
+none quic::cid::PeerCids::evict_cid Unsupported
+none quic::cid::PeerCids::evict_entry Unsupported
+none quic::cid_evict::EvictedCids::retire Unsupported
 none quic::codec_c::put_ack_head_c Unresolved
 none quic::codec_c::put_close_body_c Unresolved
 none quic::codec_c::put_ecn_c Unresolved
@@ -481,6 +485,7 @@ none quic::key_phase::ack_has Unresolved
 none quic::key_phase::acks_through_e Unresolved
 none quic::key_phase::seal_into Unsupported
 none quic::path::Paths::evict_at Unresolved
+none quic::path::Paths::replace_path Unsupported
 none quic::pipeline::accept_datagram_b Unsupported
 none quic::pipeline::open_first_b Unsupported
 none quic::pipeline::open_for_b Unsupported
