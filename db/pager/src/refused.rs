@@ -1,4 +1,5 @@
 //! Why a device is not opened, as exactly as it can be told, and what each reason vouches for (`fair`).
+#[cfg(verus_only)]
 use crate::duo::magic;
 use db_disk::disk::*;
 use db_disk::page::*;
@@ -29,6 +30,9 @@ pub enum Refused {
     /// More blocks than this machine counts.
     TooBig,
 }
+
+/// The last byte of the name of the format this program reads and writes.
+pub const FORMAT: u8 = 0x34;
 
 /// The first bytes of block 0 in every format.
 pub open spec fn named(b: Seq<u8>) -> bool {
@@ -81,7 +85,7 @@ pub fn glance(b: &[u8]) -> (r: Option<Refused>)
         i += 1;
     }
     assert(b@.take(7) =~= magic().take(7));
-    if b[7] != 0x34 {
+    if b[7] != FORMAT {
         return Some(Refused::Format(b[7]));
     }
     assert(b@.take(8) =~= magic()) by {

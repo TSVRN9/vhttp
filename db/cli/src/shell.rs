@@ -5,6 +5,7 @@ use db_query::exec::Out;
 use db_query::sem::SqlErr;
 use db_query::val::{Val, Value};
 use dbkv::session::{Fail, Sql};
+use dbpager::refused::{Refused, FORMAT};
 use dbspec::seams::{Damage, DbError, Harm, Place};
 use std::io::{self, Write};
 
@@ -102,6 +103,22 @@ pub fn damage(d: &Damage) -> String {
         Harm::Wrong => "has a wrong checksum or is an old version",
     };
     format!("{} {what}", place(&d.place))
+}
+
+/// Why a file is not opened.
+pub fn refused(e: &Refused) -> String {
+    match e {
+        Refused::Io => "the device failed".into(),
+        Refused::NotOurs => "not a database".into(),
+        Refused::Format(v) => format!("a database in format {}; this program reads format {} only", v.escape_ascii(), FORMAT as char),
+        Refused::Shorter { was, is } => format!("cut short: the file had at least {was} blocks of 4 KiB and has {is}"),
+        Refused::Header(Harm::Unreadable) => "block 0, the header, cannot be read".into(),
+        Refused::Header(Harm::Wrong) => "block 0, the header, is damaged".into(),
+        Refused::Log => "the log is damaged".into(),
+        Refused::Damaged(d) => damage(d),
+        Refused::Broken(p) => format!("the free list or the tree is broken at page {p}, though no checksum is wrong: not written by this program"),
+        Refused::TooBig => "more blocks than this machine counts".into(),
+    }
 }
 
 fn place(w: &Place) -> String {

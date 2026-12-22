@@ -27,6 +27,8 @@ use dbpager::kv::{harmless, recovers_to};
 use dbpager::pager::too_small;
 #[cfg(verus_only)]
 use dbpager::store::{gave_up, open_calls};
+#[cfg(verus_only)]
+use dbpager::refused::fair;
 use dbpager::vol::{Loan, NotOpened};
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -386,6 +388,7 @@ impl<D: Disk> Database<D> {
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& fair(e.why, dev@)
                 &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@)
                 &&& {
                     ||| dev@.faulty
@@ -421,6 +424,7 @@ impl<D: Disk> Database<D> {
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& fair(e.why, dev@)
                 &&& gave_up(dev@, e.dev@)
                 &&& harmless(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX

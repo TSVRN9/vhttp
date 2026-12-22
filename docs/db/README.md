@@ -121,7 +121,7 @@ Proved for the code that runs, by Verus, from the premises below:
 - **Errors mean what they say.** `Conflict`: the transaction wrote, and one of its answers would now be another. `Full`: there were no more free pages than the
   transaction may need, or 2^64 transactions were made. `TooBig`: a statement, which is one of
   the transaction's, would make an entry (a row, a schema, a key of an index) longer than the store takes, or the whole transaction does not fit the log. `Limit`: it has written
-  and would keep more than the limit. `Io`, `Read` and `Corrupt`: only if the device may fail.
+  and would keep more than the limit. `Io`, `Read` and `Corrupt`: only if the device may fail; the last two name the page or table.
 - **Space comes back.** What was deleted or replaced leaves pages at worst thinly filled, never lost, however long the database has been in use: of the file's pages (all
   blocks but the header, the log, twice, and four in 512 for tables) at most one is in use for each 490 bytes of what is stored now, and one more. Stored are entries, keys and values in their encoded
   form, a row and each of its index entries for itself, 5 bytes more counted for each (`Sql::lemma_space`, `dbkv::db::lemma_space`). A page holds 4088 bytes, so this is the

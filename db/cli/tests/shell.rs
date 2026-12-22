@@ -61,6 +61,25 @@ fn a_scrub() {
 }
 
 #[test]
+fn a_refusal_says_why() {
+    let d = Dir::new("refusal");
+    let f = d.0.join("d");
+    let err = |x: &[u8]| {
+        std::fs::write(&f, x).unwrap();
+        let (_, err, rc) = d.sh(&["d", "SELECT 1"], "");
+        assert_eq!(rc, 2, "{err}");
+        err
+    };
+    assert!(err(b"SQLite format 3, and what follows").contains("not a database"));
+    assert!(err(b"").contains("not a database"));
+    assert!(err(&[&b"vdbfile3"[..], &[0; 9000]].concat()).contains("format 3; this program reads format 4 only"));
+    std::fs::remove_file(&f).unwrap();
+    assert_eq!(d.sh(&["d", "CREATE TABLE t (a INT PRIMARY KEY)"], "").2, 0);
+    let whole = std::fs::read(&f).unwrap();
+    assert!(err(&whole[..whole.len() - 40960]).contains("cut short"));
+}
+
+#[test]
 fn a_backup_and_a_smaller_file() {
     let d = Dir::new("backup");
     let row = |i: u32| format!("INSERT INTO t VALUES ({i}, '{}');\n", "x".repeat(900));
