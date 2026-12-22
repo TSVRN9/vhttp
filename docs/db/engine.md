@@ -56,8 +56,17 @@ bytes; a place must be known to hold the old turn before it is written, so what 
 repaired: refusing it would refuse what a crash may leave, dropping it would lose a commit silently. If they lie further apart it is a tear, and the log ends there. The repair needs no odds:
 
 - Split a block's bytes into four classes by position mod 4. A tear within 4 bytes, and damage, each touch a class at most once.
-- Keep for each class two plain sums, of `b_i` and of `i * b_i` (at most 2^18 and 2^28, so no modulus). The first gives the missing byte at the known place `e`. If damage changed another byte `j` by
-  `d`, the first sum gives a wrong byte there, off by `-d`, and the second sum is off by `d * (j - e)`, which is not 0. So a wrong repair is always noticed. 28 bytes a block. The CRC stays, for damage that hits the sums.
+- Keep for each class two plain sums, of `b_i` and of `i * b_i` with `i` from 1 (at most 2^18 and 2^28, so no modulus). The first gives the missing byte at the known place `e`. If damage changed another byte `j` by
+  `d`, the first sum gives a wrong byte there, off by `-d`, and the second sum is off by `d * (j - e)`, which is not 0. So a wrong repair is always noticed. 28 bytes a block, the first sums more than 4 bytes from the second, so
+  that no damage touches both of a class.
+- No CRC is needed: with no byte missing, damage of 4 bytes puts a sum of some class out.
+
+So for a block `y` written over a block `o` of the other turn, whatever mixture `x` a crash left and whatever is read near `x`, the decoder says one of three things. *Whole*: then the content is `y`'s. *Torn*: then `x` is not `y`.
+*Damaged*: then the device damaged something.
+
+**A ring.** The log is one ring of blocks, each written once a pass; the turn is the parity of the pass, so nothing has to be kept for each block. A header, two copies written when the log is emptied (which flushes anyway), says where it
+starts and in which pass. Opening reads from there while blocks are whole, and ends at the last one that ends a commit. What lies behind may be of any turn, since blocks in flight land in any order: `open` reads the rest of the ring
+and gives each block that is not wholly of the old turn a clean one, flushed before the next append.
 
 **What it cannot do.** A drive that loses the write of the last commit and says nothing leaves exactly what a crash before that write leaves. With two flushes the mirrors notice that (`Vol::lemma_lost`); with
 one nothing can. So it cannot replace the log there is without weakening a theorem: it would be a second format, chosen at `create`. With many threads, flushes shared by commits gain more, and that is done.
