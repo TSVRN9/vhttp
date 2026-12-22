@@ -139,7 +139,7 @@ the result's shape and one `Mu` per `&mut` parameter; `ex_ok` then has `ends_ok`
 | cl-x86-land | the producer, the gate on the shipped executable, the `TRUSTED.md` rows of design §12 with P-CPU's DOITM condition (D9), ctasm moved onto this crate | gate in `scripts/verify.sh`; rows changed by the merge |
 
 **`scripts/verify.sh`** runs `tests/image.rs` and `tests/stack.rs` on the static executable, and gives the other tests the build `ct-binary.sh` made. The SC-STUBs in
-`eff.rs` still stop it until `cl-x86-abi` fills them. What the landing changes, and in which order its gates run, is `landing.md`.
+`crates/quic/src/api/p10a.rs` still stop it. What the landing changes, and in which order its gates run, is `landing.md`.
 
 ## Imports still in the binary
 
