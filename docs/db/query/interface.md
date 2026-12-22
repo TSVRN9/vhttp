@@ -33,16 +33,21 @@ the database it stores, and `stores` carries over because it speaks of the view 
 ## What it needs from below: `map::OrderedMap`
 
 One open transaction, seen as a `Map<Seq<u8>, Seq<u8>>` ordered lexicographically by byte (`val::bytes_cmp`: a proper
-prefix comes first). Operations: `get`, `seek` (first entry at or after a key), `put`, `delete`. The exact contract is the
-trait in `map.rs`; the points an implementer must know:
+prefix comes first). Operations: `get`, `chunk` (the next entries of a range, at most so many), `put`, `delete`, and `seek`
+(first entry at or after a key), which nothing here uses any more and which goes. The exact contract is the trait in `map.rs`; the points an implementer must know:
 
 - `view` includes the transaction's own writes.
 - A failed operation is final: `failed()` holds afterwards, the view is unspecified, and the transaction must be aborted.
   `failed()` holds only after an `Err`. Size limits, I/O errors and serialization conflicts are all failures.
 - `base()` is whatever the implementer wants to say of the rest of the store; no operation changes it, failed or not.
 - Reads take `&mut self` (read sets, cursors, caches) and leave `view` unchanged.
-- A scan is a run of `seek`s, each from just after the last key. A serializable implementation must count the gap a `seek`
-  passes over as read, or phantoms appear; an empty result reads the whole rest of the map.
+- A scan is a `cursor::Cursor`: `Cursor::new(from, to)`, then `next(m)` for each entry. It makes one `chunk` for a batch of
+  entries (4 at first, then twice as many each time, 256 at most) and none while entries are at hand, so at most one for each
+  `next`. It goes on by key and the map keeps nothing for it, so a caller may write behind it (`lemma_written`; DROP TABLE
+  does). `store::next_row` is `next` with the row decoded. Give the cursor its end (`cap_exec` of the prefix all keys share,
+  the upper bounds included): it reads ahead, but never past `to`.
+- A serializable implementation must count the whole range that a `chunk` answers for as read, gaps included, or phantoms
+  appear. That is `[from, next)`, or `[from, to)` when there is no `next`.
 - The query layer owns the whole key space of the map it is given. An implementation that wants other data in the same
   store must put it behind its own prefix.
 - `refmap::RefMap` is a verified in-memory implementation, for tests and to show that the contract is satisfiable.

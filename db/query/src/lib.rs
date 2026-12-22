@@ -8,6 +8,7 @@ pub mod blind;
 pub mod cases;
 pub mod change;
 pub mod codec;
+pub mod cursor;
 pub mod dml;
 pub mod entries;
 pub mod eval;

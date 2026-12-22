@@ -1,5 +1,8 @@
 //! Lists of rows put into a table and taken out again, in terms of `sem::insert_all` and `Seq::filter`.
 use crate::ast::Name;
+use crate::cursor::*;
+#[cfg(verus_only)]
+use crate::entries::*;
 #[cfg(verus_only)]
 use crate::layout::*;
 use crate::map::*;
@@ -593,7 +596,71 @@ proof fn lemma_insert_all_step(sc: SSchema, cur: Seq<SRow>, w: Seq<SRow>, i: int
     assert(w.skip(i).skip(1) =~= w.skip(i + 1));
 }
 
-/// Takes out every row, then the table itself.
+/// Taking the first row out changes nothing after its key.
+proof fn lemma_first_out(m: Map<Bytes, Bytes>, w: Map<Bytes, Bytes>, db: SDb, n: Name, rs: Seq<SRow>, at: Bytes)
+    requires
+        db.dom().contains(n),
+        rs.len() > 0,
+        stores(m, with_rows(db, n, rs)),
+        stores(w, with_rows(db, n, rs.skip(1))),
+        at == key_at(with_rows(db, n, rs), n, 0) + seq![0u8],
+        scan_at(with_rows(db, n, rs), n, at, 1),
+    ensures
+        scan_at(with_rows(db, n, rs.skip(1)), n, at, 0),
+        forall|k: Bytes| bytes_cmp(at, k) != Ordering::Greater ==> (#[trigger] m.dom().contains(k) <==> w.dom().contains(k)),
+        forall|k: Bytes| bytes_cmp(at, k) != Ordering::Greater && #[trigger] w.dom().contains(k) ==> m.dom().contains(k) && m[k] == w[k],
+{
+    let (a, b) = (with_rows(db, n, rs), with_rows(db, n, rs.skip(1)));
+    let (ma, mb) = (part(m, 2), part(w, 2));
+    lemma_parts(m);
+    lemma_parts(w);
+    lemma_with_rows_again(db, n, rs, rs);
+    lemma_with_rows_again(db, n, rs.skip(1), rs);
+    assert(a.dom() =~= b.dom());
+    assert forall|j: int| #[trigger] row_at(b, n, j) implies row_at(a, n, j + 1) && key_at(b, n, j) == key_at(a, n, j + 1) by {}
+    lemma_tags(n, crate::codec::enc_vals(key_of(a[n].schema, a[n].rows[0])));
+    assert(at[0] == 2);
+    assert forall|k: Bytes| bytes_cmp(at, k) != Ordering::Greater && #[trigger] m.dom().contains(k) implies w.dom().contains(k) && m[k]
+        == w[k] by {
+        assert(ma.dom().contains(k));
+        assert(known_key(a, k));
+        if exists|x: Name| #[trigger] a.dom().contains(x) && k == cat_key(x) {
+            let x = choose|x: Name| #[trigger] a.dom().contains(x) && k == cat_key(x);
+            assert(b.dom().contains(x));
+            assert(has_entry(mb, k, ma[k]));
+        } else {
+            let (x, i) = choose|x: Name, i: int| #[trigger] row_at(a, x, i) && k == key_at(a, x, i);
+            if x == n {
+                lemma_next_key(key_at(a, n, 0), k);
+                lemma_bytes_eq(k, k);
+                assert(row_at(b, n, i - 1));
+                assert(has_entry(mb, k, ma[k]));
+            } else {
+                assert(row_at(b, x, i));
+                assert(has_entry(mb, k, ma[k]));
+            }
+        }
+        assert(mb.dom().contains(k));
+    }
+    assert forall|k: Bytes| bytes_cmp(at, k) != Ordering::Greater && #[trigger] w.dom().contains(k) implies m.dom().contains(k) by {
+        assert(mb.dom().contains(k));
+        assert(known_key(b, k));
+        if exists|x: Name| #[trigger] b.dom().contains(x) && k == cat_key(x) {
+            let x = choose|x: Name| #[trigger] b.dom().contains(x) && k == cat_key(x);
+            assert(a.dom().contains(x));
+        } else {
+            let (x, i) = choose|x: Name, i: int| #[trigger] row_at(b, x, i) && k == key_at(b, x, i);
+            if x == n {
+                assert(row_at(a, n, i + 1));
+            } else {
+                assert(row_at(a, x, i));
+            }
+        }
+        assert(ma.dom().contains(k));
+    }
+}
+
+/// Takes out every row, then the table itself. One walk: the cursor goes on behind each row it has given out.
 pub fn drop_rows<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: &Schema, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
     requires
         at_table(db, name@, sc@, head(true, name@)),
@@ -608,16 +675,27 @@ pub fn drop_rows<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: &Schema, Ghost(db
     let hd = head_exec(true, name);
     let ghost n = name@;
     let ghost mut cur = db[n].rows;
+    let mut at = Cursor::new(copy_bytes(hd.as_slice()), cap_exec(hd.as_slice()));
     proof {
         lemma_with_same(db, n);
         assert(table_wf(db[n]));
+        let i = crate::scan::lemma_scan_start(db, n, Seq::empty(), cur.len() as int);
+        assert(crate::codec::enc_vals(Seq::<SVal>::empty()) =~= Seq::<u8>::empty());
+        assert(row_key(n, Seq::empty()) =~= hd@);
+        if i > 0 {
+            assert(row_cmp(Seq::empty(), key_of(sc@, cur[0])) != Ordering::Greater);
+        }
     }
     loop
+        invariant_except_break
+            scan_at(with_rows(db, n, cur), n, at.at(), 0),
         invariant
             at_table(db, n, sc@, hd@),
             table_wf(tbl(sc@, cur)),
             ready(*m, with_rows(db, n, cur)),
             m.base() == old(m).base(),
+            at.good(m.view()),
+            at.to() == cap(hd@),
         ensures
             cur.len() == 0,
             ready(*m, with_rows(db, n, cur)),
@@ -628,14 +706,9 @@ pub fn drop_rows<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: &Schema, Ghost(db
         proof {
             lemma_with_rows_again(db, n, cur, cur);
             assert(db_wf(d2));
-            let i = crate::scan::lemma_scan_start(d2, n, Seq::empty(), cur.len() as int);
-            assert(crate::codec::enc_vals(Seq::<SVal>::empty()) =~= Seq::<u8>::empty());
-            assert(row_key(n, Seq::empty()) =~= hd@);
-            if i > 0 {
-                assert(row_cmp(Seq::empty(), key_of(sc@, cur[0])) != Ordering::Greater);
-            }
         }
-        match next_row(m, &hd, &hd, Ghost(n), Ghost(0), Ghost(d2)) {
+        let ghost m0 = m.view();
+        match next_row(m, &hd, &mut at, Ghost(n), Ghost(0), Ghost(d2)) {
             Err(e) => return Err(e),
             Ok(None) => break,
             Ok(Some((_, r))) => {
@@ -644,6 +717,8 @@ pub fn drop_rows<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: &Schema, Ghost(db
                 }
                 del_one(m, &hd, sc, &r, Ghost(n), Ghost(db), Ghost(cur.skip(1)))?;
                 proof {
+                    lemma_first_out(m0, m.view(), db, n, cur, at.at());
+                    at.lemma_written(m0, m.view());
                     cur = cur.skip(1);
                 }
             },

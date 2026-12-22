@@ -216,6 +216,91 @@ impl OrderedMap for RefMap {
         }
     }
 
+    fn chunk(&mut self, from: &[u8], to: Option<&[u8]>, most: usize) -> (r: Result<Rows, ()>) {
+        let ghost e = self.ents@;
+        let ghost m = self.view();
+        let p = self.find(from);
+        let mut i = p;
+        let mut rows: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        proof {
+            lemma_ents(e);
+            // what is not among the first `p` is at or after `from`
+            assert forall|j: int| 0 <= j < e.len() implies (bytes_cmp(from@, #[trigger] at(e, j)) != Ordering::Greater <==> p <= j) by {
+                lemma_bytes_flip(at(e, j), from@);
+            }
+        }
+        let mut next: Option<Vec<u8>> = None;
+        while i < self.ents.len()
+            invariant_except_break
+                next is None,
+            invariant
+                e == self.ents@,
+                m == ents_map(e),
+                self.ents@ == old(self).ents@,
+                sorted(e),
+                p <= i <= e.len(),
+                most > 0,
+                rows@.len() == i - p,
+                rows@.len() <= most,
+                forall|j: int| 0 <= j < e.len() ==> (bytes_cmp(from@, #[trigger] at(e, j)) != Ordering::Greater <==> p <= j),
+                forall|j: int| 0 <= j < rows@.len() ==> (#[trigger] rows@[j]).0@ == at(e, p + j) && rows@[j].1@ == e[p + j].1@,
+                forall|j: int| p <= j < i ==> (to matches Some(t) ==> bytes_lt(#[trigger] at(e, j), t@)),
+            ensures
+                p <= i <= e.len(),
+                rows@.len() == i - p,
+                rows@.len() <= most,
+                match next {
+                    Some(n) => i < e.len() && n@ == at(e, i as int) && rows@.len() > 0 && (to matches Some(t) ==> bytes_lt(n@, t@)),
+                    None => i < e.len() ==> to is Some && !bytes_lt(at(e, i as int), to->0@),
+                },
+            decreases e.len() - i,
+        {
+            let (k, v) = &self.ents[i];
+            assert(k@ == at(e, i as int));
+            if let Some(t) = to {
+                if !matches!(bytes_cmp_exec(k.as_slice(), t), Ordering::Less) {
+                    break;
+                }
+            }
+            if rows.len() == most {
+                next = Some(copy_bytes(k.as_slice()));
+                break;
+            }
+            rows.push((copy_bytes(k.as_slice()), copy_bytes(v.as_slice())));
+            i += 1;
+        }
+        let c = Rows { rows, next };
+        proof {
+            let hi = c.end(key_view(to));
+            lemma_ents(e);
+            assert forall|j: int, l: int| #![trigger c.rows@[j], c.rows@[l]] 0 <= j < l < c.rows@.len() implies bytes_lt(
+                c.rows@[j].0@,
+                c.rows@[l].0@,
+            ) by {
+                assert(bytes_lt(at(e, p + j), at(e, p + l)));
+            }
+            assert forall|j: int| p <= j < i implies between(#[trigger] at(e, j), from@, hi) by {
+                if next is Some {
+                    assert(bytes_lt(at(e, j), at(e, i as int)));
+                }
+            }
+            assert forall|k: Bytes| #[trigger] m.dom().contains(k) && between(k, from@, hi) implies exists|j: int|
+                0 <= j < c.rows@.len() && (#[trigger] c.rows@[j]).0@ == k by {
+                let j = choose|j: int| 0 <= j < e.len() && at(e, j) == k;
+                if j >= i {
+                    lemma_bytes_eq(at(e, i as int), at(e, i as int));
+                    assert(j > i ==> bytes_lt(at(e, i as int), at(e, j)));
+                    if j > i {
+                        lemma_bytes_flip(at(e, j), hi->0);
+                        lemma_bytes_trans(at(e, i as int), at(e, j), hi->0);
+                    }
+                }
+                assert(c.rows@[j - p].0@ == k);
+            }
+        }
+        Ok(c)
+    }
+
     fn put(&mut self, key: &[u8], val: &[u8]) -> (r: Result<(), ()>) {
         self.delete(key)?;
         let p = self.find(key);

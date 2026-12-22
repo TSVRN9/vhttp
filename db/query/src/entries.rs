@@ -513,7 +513,10 @@ pub proof fn lemma_unstore_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
     ensures
         stores(dels(m.remove(row_key(n, key_of(db[n].schema, r))), row_keys(n, db[n].schema, r)), db),
 {
-    hide(idx_wf);
+    hide(db_wf);
+    hide(has_key);
+    hide(stores_rows);
+    hide(ix_known);
     let sc = db[n].schema;
     let k = row_key(n, key_of(sc, r));
     let ks = row_keys(n, sc, r);

@@ -3,7 +3,9 @@ use dbtree::big::MAX_VALUE;
 use dbtree::node::MAX_KEY;
 use db_query::map::*;
 #[cfg(verus_only)]
-use db_query::val::bytes_cmp;
+use db_query::layout::lemma_next_key;
+#[allow(unused_imports)] // most of it is for proofs
+use db_query::val::*;
 use db_query::val::copy_bytes as copy;
 use db_txn::db::TxnDb;
 #[cfg(verus_only)]
@@ -20,7 +22,6 @@ use dbspec::bytes::KvMap;
 use dbspec::seams::History;
 #[cfg(verus_only)]
 use dbspec::serial::TxEv;
-#[cfg(verus_only)]
 use core::cmp::Ordering;
 use vstd::prelude::*;
 
@@ -259,6 +260,74 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
             lemma_orders();
         }
         r
+    }
+
+    fn chunk(&mut self, from: &[u8], to: Option<&[u8]>, _most: usize) -> (r: Result<Rows, DbError>) {
+        let ghost v = self.view();
+        let mut rows: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        let mut next: Option<Vec<u8>> = None;
+        if let Some((k, x)) = self.seek(from)? {
+            proof {
+                lemma_same_order(k@, k@);
+                assert forall|j: Seq<u8>| #[trigger] v.dom().contains(j) && between(j, from@, key_view(to)) implies !bytes_lt(j, k@) by {
+                    lemma_bytes_flip(k@, j);
+                }
+            }
+            let inside = match to {
+                Some(t) => matches!(bytes_cmp_exec(k.as_slice(), t), Ordering::Less),
+                None => true,
+            };
+            proof {
+                assert forall|j: Seq<u8>| #[trigger] v.dom().contains(j) && between(j, from@, key_view(to)) implies inside by {
+                    if let Some(t) = key_view(to) {
+                        lemma_bytes_trans(k@, j, t);
+                    }
+                }
+            }
+            if inside {
+                let mut n = copy(k.as_slice());
+                n.push(0);
+                proof {
+                    assert(n@ =~= k@ + seq![0u8]);
+                    lemma_bytes_eq(n@, n@);
+                    lemma_next_key(k@, n@);
+                    lemma_bytes_trans(from@, k@, n@);
+                    assert forall|j: Seq<u8>| bytes_lt(j, n@) && !bytes_lt(j, k@) implies j == k@ by {
+                        lemma_next_key(k@, j);
+                        lemma_bytes_flip(n@, j);
+                        lemma_bytes_flip(k@, j);
+                        lemma_bytes_eq(k@, j);
+                    }
+                }
+                let more = match to {
+                    Some(t) => matches!(bytes_cmp_exec(n.as_slice(), t), Ordering::Less),
+                    None => true,
+                };
+                proof {
+                    assert forall|j: Seq<u8>| #[trigger] v.dom().contains(j) && between(j, from@, if more { Some(n@) } else { key_view(to) }) implies j
+                        == k@ by {
+                        if !more {
+                            lemma_bytes_flip(n@, to->0@);
+                            lemma_bytes_trans(j, to->0@, n@);
+                        }
+                        lemma_bytes_flip(j, k@);
+                    }
+                }
+                if more {
+                    next = Some(n);
+                }
+                rows.push((k, x));
+            }
+        }
+        let c = Rows { rows, next };
+        proof {
+            assert forall|j: Seq<u8>| #[trigger] v.dom().contains(j) && between(j, from@, c.end(key_view(to))) implies exists|i: int|
+                0 <= i < c.rows@.len() && (#[trigger] c.rows@[i]).0@ == j by {
+                assert(c.rows@.len() > 0);
+                assert(c.rows@[0].0@ == j);
+            }
+        }
+        Ok(c)
     }
 
     fn put(&mut self, key: &[u8], val: &[u8]) -> (r: Result<(), DbError>) {

@@ -2,6 +2,7 @@
 //! So the rows come in the order of the table, whichever index was used.
 use crate::ast::*;
 use crate::codec::*;
+use crate::cursor::*;
 use crate::entries::*;
 #[cfg(verus_only)]
 use crate::layout::*;
@@ -118,42 +119,50 @@ proof fn lemma_entry_found(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, f:
     }
 }
 
-/// The next entry of the index at or after `from`: its key, and what it says. `None` when there is none.
-fn next_entry<M: OrderedMap>(m: &mut M, ih: &Vec<u8>, from: &Vec<u8>, Ghost(n): Ghost<Name>, Ghost(x): Ghost<SIndex>, Ghost(db): Ghost<
+/// The next entry of the index at `cur`: its key, and what it says. `None` when there is none before `cur.to()`.
+fn next_entry<M: OrderedMap>(m: &mut M, ih: &Vec<u8>, cur: &mut Cursor, Ghost(n): Ghost<Name>, Ghost(x): Ghost<SIndex>, Ghost(db): Ghost<
     SDb,
 >) -> (r: Result<Option<(Vec<u8>, Row)>, M::Error>)
     requires
         ready(*old(m), db),
         index_at(db, n, x),
         ih@ == ix_head(n, x.name),
-        exists|f: Bytes| from@ == #[trigger] (ih@ + f),
+        old(cur).good(old(m).view()),
+        exists|f: Bytes| old(cur).at() == #[trigger] (ih@ + f),
     ensures
         final(m).base() == old(m).base(),
+        final(cur).to() == old(cur).to(),
         match r {
-            Ok(o) => ready(*final(m), db) && final(m).view() == old(m).view() && match o {
+            Ok(o) => ready(*final(m), db) && final(m).view() == old(m).view() && final(cur).good(final(m).view()) && match o {
                 Some((k, v)) => {
+                    &&& final(cur).at() == k@ + seq![0u8]
                     &&& exists|i: int|
                         {
                             &&& 0 <= i < db[n].rows.len()
-                            &&& #[trigger] ahead(db, n, x, from@, i)
+                            &&& #[trigger] ahead(db, n, x, old(cur).at(), i)
                             &&& k@ == entry_at(db, n, x, i)
                             &&& vals(v@) == ix_vals(db[n].schema, x, db[n].rows[i])
                         }
-                    &&& forall|i: int| 0 <= i < db[n].rows.len() && #[trigger] ahead(db, n, x, from@, i) ==> ahead(db, n, x, k@, i)
+                    &&& forall|i: int| 0 <= i < db[n].rows.len() && #[trigger] ahead(db, n, x, old(cur).at(), i) ==> ahead(db, n, x, k@, i)
                 },
-                None => forall|i: int| 0 <= i < db[n].rows.len() ==> !#[trigger] ahead(db, n, x, from@, i),
+                None => forall|i: int|
+                    0 <= i < db[n].rows.len() && #[trigger] ahead(db, n, x, old(cur).at(), i) ==> (old(cur).to() matches Some(t)
+                        && !bytes_lt(entry_at(db, n, x, i), t)),
             },
             Err(_) => broken(*final(m)),
         },
 {
     hide(stores);
-    let ghost f = choose|f: Bytes| from@ == #[trigger] (ih@ + f);
-    match m.seek(from.as_slice()) {
+    let ghost from = cur.at();
+    let ghost f = choose|f: Bytes| from == #[trigger] (ih@ + f);
+    match cur.next(m) {
         Err(e) => Err(e),
         Ok(None) => {
             proof {
-                assert forall|i: int| 0 <= i < db[n].rows.len() implies !#[trigger] ahead(db, n, x, from@, i) by {
+                assert forall|i: int| 0 <= i < db[n].rows.len() && #[trigger] ahead(db, n, x, from, i) implies (cur.to() matches Some(t)
+                    && !bytes_lt(entry_at(db, n, x, i), t)) by {
                     lemma_entry_in(m.view(), db, n, x, i);
+                    assert(!between(entry_at(db, n, x, i), from, cur.to()));
                 }
             }
             Ok(None)
@@ -173,7 +182,7 @@ fn next_entry<M: OrderedMap>(m: &mut M, ih: &Vec<u8>, from: &Vec<u8>, Ghost(n): 
                 lemma_ix_head_of(n, x.name, s, n, x.name, enc_vals(row));
             }
             let v = decode(vstd::slice::slice_subrange(k.as_slice(), ih.len(), k.len()), Ghost(row));
-            assert(ahead(db, n, x, from@, i));
+            assert(ahead(db, n, x, from, i));
             Ok(Some((k, v)))
         },
     }
@@ -356,6 +365,34 @@ proof fn lemma_read_past(pred: SRExpr, w: SRow, db: SDb, n: Name, x: SIndex, fro
     }
 }
 
+/// The cursor's end is reached: what is ahead is out of bounds.
+proof fn lemma_read_end(pred: SRExpr, w: SRow, db: SDb, n: Name, x: SIndex, from: Bytes, ids: Seq<int>, hi: SRow, to: Option<Bytes>)
+    requires
+        db_wf(db),
+        index_at(db, n, x),
+        read_to(pred, w, db, n, x, from, ids),
+        key_bounds(pred, w, db[n].schema, x.cols, true, hi),
+        to == cap(ix_head(n, x.name) + enc_vals(hi)),
+        forall|i: int|
+            0 <= i < db[n].rows.len() && #[trigger] ahead(db, n, x, from, i) ==> (to matches Some(t) && !bytes_lt(
+                entry_at(db, n, x, i),
+                t,
+            )),
+    ensures
+        read_all(pred, w, db, n, ids),
+{
+    let (sc, rs) = (db[n].schema, db[n].rows);
+    assert(table_wf(db[n]));
+    lemma_index_cols(sc, x);
+    assert forall|j: int| 0 <= j < rs.len() implies kills(pred, w + #[trigger] rs[j]) || ids.contains(j) by {
+        if ahead(db, n, x, from, j) {
+            let b = ix_vals(sc, x, rs[j]);
+            lemma_cap_past(ix_head(n, x.name), hi, b);
+            lemma_out_of_bounds(pred, w, sc, x.cols, true, hi, rs[j], b);
+        }
+    }
+}
+
 /// `ks` are primary keys of rows, all but some on whose rows the condition does not hold.
 pub open spec fn picks(pred: SRExpr, w: SRow, sc: SSchema, rs: Seq<SRow>, ks: Seq<SRow>) -> bool {
     &&& ks.no_duplicates()
@@ -484,6 +521,9 @@ pub fn read_index<M: OrderedMap>(
     let ih = ix_head_exec(hd, &sc.idx[j].name, Ghost(n));
     let mut from = copy_bytes(ih.as_slice());
     push_vals(&mut from, lo);
+    let mut to = copy_bytes(ih.as_slice());
+    push_vals(&mut to, hi);
+    let mut cur = Cursor::new(from, cap_exec(to.as_slice()));
     let mut out: Vec<Row> = Vec::new();
     let ghost mut ids: Seq<int> = Seq::empty();
     proof {
@@ -496,6 +536,9 @@ pub fn read_index<M: OrderedMap>(
         }
     }
     loop
+        invariant_except_break
+            exists|f: Bytes| cur.at() == #[trigger] (ih@ + f),
+            read_to(pred, w, db, n, x, cur.at(), ids),
         invariant
             ready(*m, db),
             db_wf(db),
@@ -507,12 +550,12 @@ pub fn read_index<M: OrderedMap>(
             c == x.cols.len(),
             hi@.len() <= c,
             ih@ == ix_head(n, x.name),
-            exists|f: Bytes| from@ == #[trigger] (ih@ + f),
+            cur.good(view0),
+            cur.to() == cap(ih@ + enc_vals(vals(hi@))),
             key_bounds(pred, w, sc@, x.cols, true, vals(hi@)),
             wide(out@, sc@.pk.len()),
             out@.len() == ids.len() <= rs.len(),
             forall|i: int| 0 <= i < out@.len() ==> vals(#[trigger] out@[i]@) == key_of(sc@, rs[ids[i]]),
-            read_to(pred, w, db, n, x, from@, ids),
         ensures
             ready(*m, db),
             m.base() == old(m).base(),
@@ -523,12 +566,12 @@ pub fn read_index<M: OrderedMap>(
             read_all(pred, w, db, n, ids),
         decreases rs.len() - ids.len(),
     {
-        match next_entry(m, &ih, &from, Ghost(n), Ghost(x), Ghost(db)) {
+        let ghost from = cur.at();
+        match next_entry(m, &ih, &mut cur, Ghost(n), Ghost(x), Ghost(db)) {
             Err(e) => return Err(e),
             Ok(None) => {
                 proof {
-                    reveal(read_to);
-                    reveal(read_all);
+                    lemma_read_end(pred, w, db, n, x, from, ids, vals(hi@), cur.to());
                 }
                 break;
             },
@@ -536,7 +579,7 @@ pub fn read_index<M: OrderedMap>(
                 let ghost i = choose|i: int|
                     {
                         &&& 0 <= i < rs.len()
-                        &&& #[trigger] ahead(db, n, x, from@, i)
+                        &&& #[trigger] ahead(db, n, x, from, i)
                         &&& k@ == entry_at(db, n, x, i)
                         &&& vals(v@) == ix_vals(sc@, x, rs[i])
                     };
@@ -547,21 +590,17 @@ pub fn read_index<M: OrderedMap>(
                 }
                 if entry_past(hi, &v, Ghost(c as int)) {
                     proof {
-                        lemma_read_past(pred, w, db, n, x, from@, ids, i, vals(hi@));
+                        lemma_read_past(pred, w, db, n, x, from, ids, i, vals(hi@));
                     }
                     break;
                 }
                 proof {
-                    lemma_read_step(pred, w, db, n, x, from@, ids, i);
+                    lemma_read_step(pred, w, db, n, x, from, ids, i);
                 }
                 out.push(tail(&v, c));
-                from = k;
-                let ghost k0 = from@;
-                from.push(0);
                 proof {
-                    assert(from@ =~= k0 + seq![0u8]);
                     let e = enc_vals(ix_vals(sc@, x, rs[i]));
-                    assert(from@ =~= ih@ + (e + seq![0u8]));
+                    assert(cur.at() =~= ih@ + (e + seq![0u8]));
                     ids = ids.push(i);
                 }
             },

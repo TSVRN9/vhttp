@@ -4,6 +4,7 @@ use crate::ast::*;
 use crate::change::at_table;
 #[cfg(verus_only)]
 use crate::codec::*;
+use crate::cursor::*;
 use crate::entries::*;
 #[cfg(verus_only)]
 use crate::layout::*;
@@ -46,13 +47,13 @@ fn all_keys<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghos
     let ghost view0 = m.view();
     let ghost w = rows_keys(n, sc@, x@, rs);
     let ih = ix_head_exec(hd, &x.name, Ghost(n));
-    let mut from = copy_bytes(hd.as_slice());
+    let mut cur = Cursor::new(copy_bytes(hd.as_slice()), cap_exec(hd.as_slice()));
     let mut out: Vec<Vec<u8>> = Vec::new();
     proof {
         let i = lemma_scan_start(db, n, Seq::empty(), rs.len() as int);
         assert(enc_vals(Seq::<SVal>::empty()) =~= Seq::<u8>::empty());
         assert(row_key(n, Seq::empty()) =~= hd@);
-        assert(from@ == row_key(n, Seq::empty()));
+        assert(cur.at() == row_key(n, Seq::empty()));
         if i > 0 {
             assert(row_cmp(Seq::empty(), key_of(sc@, rs[0])) != Ordering::Greater);
         }
@@ -62,6 +63,8 @@ fn all_keys<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghos
         assert(scan_at(db, n, row_key(n, Seq::empty()), 0));
     }
     loop
+        invariant_except_break
+            scan_at(db, n, cur.at(), out@.len() as int),
         invariant
             ready(*m, db),
             db_wf(db),
@@ -73,7 +76,8 @@ fn all_keys<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghos
             rs == db[n].rows,
             w == rows_keys(n, sc@, x@, rs),
             out@.len() <= rs.len(),
-            scan_at(db, n, from@, out@.len() as int),
+            cur.good(view0),
+            cur.to() == cap(hd@),
             forall|i: int| 0 <= i < out@.len() ==> #[trigger] out@[i]@ == w[i],
         ensures
             ready(*m, db),
@@ -84,18 +88,11 @@ fn all_keys<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghos
         decreases rs.len() - out@.len(),
     {
         let ghost i = out@.len() as int;
-        match next_row(m, hd, &from, Ghost(n), Ghost(i), Ghost(db)) {
+        match next_row(m, hd, &mut cur, Ghost(n), Ghost(i), Ghost(db)) {
             Err(e) => return Err(e),
             Ok(None) => break,
-            Ok(Some((k, r))) => {
-                proof {
-                    lemma_scan_next(db, n, i);
-                }
+            Ok(Some((_, r))) => {
                 out.push(ix_key_exec(&ih, sc, x, &r, Ghost(n)));
-                from = k;
-                let ghost k0 = from@;
-                from.push(0);
-                assert(from@ =~= k0 + seq![0u8]);
             },
         }
     }
