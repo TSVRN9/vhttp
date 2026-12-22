@@ -281,9 +281,13 @@ pub fn simp(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u8) -> (r: usize)
             let ghost a2 = *a;
             proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); }
             let r = bin(a, op, u, v, 8);
+            let ghost (a3, r3) = (*a, r);
+            let r = crate::tv_rule_or::gather(a, r);
             proof {
-                lemma_ext_trans(a0, a2, *a);
+                lemma_ext_trans(a0, a2, a3);
+                lemma_ext_trans(a0, a3, *a);
                 assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
+                    assert(val(a.ns@, q, r) == val(a3.ns@, q, r3));
                     assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
                     assert(val(a2.ns@, q, u) == val(a1.ns@, q, u));
                     assert(val(a1.ns@, q, y) == val(a0.ns@, q, y));

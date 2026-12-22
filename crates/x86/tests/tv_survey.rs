@@ -2,6 +2,7 @@
 //! `TV_DUMPS=<mir-a.json,mir-b.json> TV_OS=<binary> TV_SYMS=<nm -S --demangle's text symbols, "addr size t name">
 //! cargo test --release -p x86 --test tv_survey -- --nocapture`; skipped when unset. It asserts nothing.
 //! `TV_TRACE=<hex address>` also runs that symbol's code under the facts of every end of its MIR tree and prints where each run stops.
+//! `TV_IMAGE=<target/static/mir/image.txt>`, which names each symbol's MIR body, goes before the names.
 //! One line per symbol, `reason: name`, then the tally. A symbol in several dumps counts by the furthest it gets in one.
 use ctmir::eval_tab::{t_inst_body, t_int_ty, t_layout, t_rigid, tabs, Tabs};
 use ctmir::json::parse;
@@ -40,40 +41,55 @@ fn all() {
     let mut syms: BTreeMap<String, Vec<(u64, u64)>> = BTreeMap::new();
     // address -> (how far it got, reason, line)
     let mut best: BTreeMap<u64, (usize, String, String)> = BTreeMap::new();
+    let skip = std::env::var("TV_SKIP").unwrap_or_default(); // a name left out
     for l in std::fs::read_to_string(sy).unwrap().lines() {
         let p: Vec<&str> = l.splitn(4, ' ').collect();
-        if p.len() < 4 || !p[2].eq_ignore_ascii_case("t") { continue; }
+        if p.len() < 4 || !p[2].eq_ignore_ascii_case("t") || !skip.is_empty() && p[3].contains(&skip) { continue; }
         let (at, size) = (u64::from_str_radix(p[0], 16).unwrap(), u64::from_str_radix(p[1], 16).unwrap());
         best.entry(at).or_insert((0, "no MIR body of that name".into(), format!("{} ({size:#x} bytes)", p[3])));
         syms.entry(canon(p[3])).or_default().push((at, size));
     }
     let man = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/ct-driver/manifest.txt");
     let pol = parse_manifests(&vec![std::fs::read(man).unwrap()]).ok().expect("policy");
-    // one thread for a dump, at most `TV_JOBS` (default 4) at a time, the largest first
-    let mut ds: Vec<&str> = ds.split(',').collect();
-    ds.sort_by_key(|d| std::fs::metadata(d).map_or(0, |m| m.len()));
-    let (ds, best) = (std::sync::Mutex::new(ds), std::sync::Mutex::new(best));
-    let work = || while let Some(d) = { let d = ds.lock().unwrap().pop(); d } {
+    // instance (its `id` in the dump) -> its symbols
+    let image: Option<BTreeMap<usize, Vec<u64>>> = std::env::var("TV_IMAGE").ok().map(|p| {
+        let mut r: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
+        for l in std::fs::read_to_string(p).unwrap().lines() {
+            let f: Vec<&str> = l.split(' ').collect();
+            if let Ok(i) = f[3].parse() { r.entry(i).or_default().push(u64::from_str_radix(f[0], 16).unwrap()); }
+        }
+        r
+    });
+    let sizes: BTreeMap<u64, u64> = syms.values().flatten().copied().collect();
+    let best = std::sync::Mutex::new(best);
+    let jobs = std::env::var("TV_JOBS").ok().and_then(|n| n.parse().ok()).unwrap_or(4);
+    for d in ds.split(',') {
         let Some(j) = parse(&std::fs::read(d).unwrap()) else { continue };
         let Some(m) = decode(j) else { println!("{d}: no decode"); continue };
         let Some(tb) = tabs(&m) else { println!("{d}: no tabs"); continue };
+        let mut work = vec![];
         for (i, inst) in m.insts.iter().enumerate() {
             let name = String::from_utf8_lossy(&inst.name).into_owned();
-            let Some(ats) = syms.get(&canon(&name)) else { continue };
+            let ats: Vec<(u64, u64)> = match &image {
+                Some(im) => im.get(&(inst.id as usize)).into_iter().flatten().filter_map(|at| Some((*at, *sizes.get(at)?))).collect(),
+                None => syms.get(&canon(&name)).cloned().unwrap_or_default(),
+            };
             let Some(b) = t_inst_body(&m, &tb, i) else { continue };
-            for &(at, size) in ats {
+            for (at, size) in ats { work.push((i, name.clone(), b, at, size)); }
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|s| for _ in 0..jobs {
+            std::thread::Builder::new().stack_size(4 << 30).spawn_scoped(s, || while let Some((i, name, b, at, size)) = work.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                 let t0 = std::time::Instant::now();
-                let (rank, why, more) = one(&img, &m, &tb, &pol, i, b, at, size);
+                let (rank, why, more) = one(&img, &m, &tb, &pol, *i, b, *at, *size);
                 if t0.elapsed().as_secs() >= 5 { println!("SLOW {:?} {at:#x} {name}: {why}", t0.elapsed()); }
                 let mut best = best.lock().unwrap();
-                if best.get(&at).map_or(true, |x| x.0 < rank) {
-                    best.insert(at, (rank, why, format!("{name} ({size:#x} bytes) {more}")));
+                if best.get(at).map_or(true, |x| x.0 < rank) {
+                    best.insert(*at, (rank, why, format!("{name} ({size:#x} bytes) {more}")));
                 }
-            }
-        }
-    };
-    let jobs = std::env::var("TV_JOBS").ok().and_then(|n| n.parse().ok()).unwrap_or(4);
-    std::thread::scope(|s| for _ in 0..jobs { std::thread::Builder::new().stack_size(4 << 30).spawn_scoped(s, &work).unwrap(); });
+            }).unwrap();
+        });
+    }
     let best = best.into_inner().unwrap();
     let mut tally: BTreeMap<String, usize> = BTreeMap::new();
     for (at, (_, why, line)) in &best {
