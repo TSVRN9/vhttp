@@ -997,6 +997,7 @@ pub open spec fn sat_ping() -> SpecOutDatagram {
 /// SAT-OPEN: the views of `sat_ConnApi_open`'s trace, each the one before it after one `ConnApi` op:
 /// - `zp`, the connection `accept` builds (Open, no parameters, no streams);
 /// - `zq`, `on_peer_params` accepted the client's parameters, which install the stream table;
+/// - `zd`, a datagram of 400 bytes that holds no packet for us, so 1200 may go (RFC 9000 §8.1);
 /// - `zy`, `poll_transmit` sent one datagram, an Initial packet with a PING padded to 1200 bytes (`sat_ping`), which the
 ///   recovery holds in flight; `zx`, `zq` closed for a non-h3 ALPN;
 /// - `zo`, `on_handshake_complete` with ALPN `h3` (complete, 1-RTT live): the Initial space is discarded, its record's
@@ -1009,6 +1010,7 @@ pub struct SatOpen {
     pub zp: SpecConn,
     pub zq: SpecConn,
     pub zo: SpecConn,
+    pub zd: SpecConn,
     pub zy: SpecConn,
     pub zx: SpecConn,
     pub zs: SpecConn,
@@ -1053,6 +1055,7 @@ pub open spec fn conn_sat_open_inv(w: SatOpen) -> bool {
     &&& conn_inv(w.zp)
     &&& conn_inv(w.zq)
     &&& conn_inv(w.zo)
+    &&& conn_inv(w.zd)
     &&& conn_inv(w.zy)
     &&& conn_inv(w.zx)
     &&& conn_inv(w.zs)
@@ -1077,7 +1080,8 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
     &&& conn_step_on_handshake_complete(w.zy, w.zo, sat_h3(), 0, sat_rand())
     &&& conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand())
     &&& plain_wf(w.pkt)
-    &&& conn_step_poll_transmit(w.zq, w.zy, 0, Some(sat_ping()))
+    &&& conn_step_on_datagram(w.zq, w.zd, 0, 400, Seq::empty(), None, 0, sat_rand())
+    &&& conn_step_poll_transmit(w.zd, w.zy, 0, Some(sat_ping()))
     &&& conn_step_on_datagram(w.zo, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand())
     &&& conn_step_stream_release(w.zs, w.zr, 0)
     &&& conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec())
@@ -1191,6 +1195,29 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
     Ghost(p)
 }
 
+/// The bytes of the Open witness's path: 400 received, 1200 sent, 1200 received.
+proof fn lemma_sat_budget()
+    ensures
+        ({
+            let t1 = seq![crate::amp::AmpEv::Recv(400)];
+            let t2 = seq![crate::amp::AmpEv::Recv(400), crate::amp::AmpEv::Sent(1200)];
+            let t3 = seq![crate::amp::AmpEv::Recv(400), crate::amp::AmpEv::Sent(1200), crate::amp::AmpEv::Recv(1200)];
+            &&& crate::amp::recv_sum(t1) == 400 && crate::amp::sent_sum(t1) == 0 && !crate::amp::validated_in(t1)
+            &&& crate::amp::recv_sum(t2) == 400 && crate::amp::sent_sum(t2) == 1200 && !crate::amp::validated_in(t2)
+            &&& crate::amp::recv_sum(t3) == 1600 && crate::amp::sent_sum(t3) == 1200 && !crate::amp::validated_in(t3)
+        }),
+{
+    let t1 = seq![crate::amp::AmpEv::Recv(400)];
+    let t2 = seq![crate::amp::AmpEv::Recv(400), crate::amp::AmpEv::Sent(1200)];
+    let t3 = seq![crate::amp::AmpEv::Recv(400), crate::amp::AmpEv::Sent(1200), crate::amp::AmpEv::Recv(1200)];
+    assert(t1.drop_last() =~= Seq::<crate::amp::AmpEv>::empty());
+    assert(t2.drop_last() =~= t1);
+    assert(t3.drop_last() =~= t2);
+    reveal_with_fuel(crate::amp::recv_sum, 2);
+    reveal_with_fuel(crate::amp::sent_sum, 2);
+    reveal_with_fuel(crate::amp::validated_in, 2);
+}
+
 /// `ConnApi`'s Open witness (SAT-OPEN; §7.3, as `sat_ConnApi`): the trace `SatOpen` names, built by the components'
 /// own constructors and ops, whose ensures are the only way to know their values. Never called; compiled only with
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
@@ -1204,18 +1231,25 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let ghost pa = paths;
     proof {
         assert(paths.ids()[0] == 0u64);
+        lemma_sat_budget();
     }
+    paths.on_recv(0, 400);
+    proof {
+        assert(paths.path(0).amp_trace =~= seq![crate::amp::AmpEv::Recv(400)]);
+        Paths::lemma_budget_open(&paths, 0);
+    }
+    let ghost pd = paths;
+    paths.on_sent(0, 1200);
+    proof {
+        assert(paths.path(0).amp_trace =~= seq![crate::amp::AmpEv::Recv(400), crate::amp::AmpEv::Sent(1200)]);
+        assert(paths.ids()[0] == 0u64);
+    }
+    let spent = paths.budget(0);
+    assert(spent == 0);
+    let ghost py = paths;
     paths.on_recv(0, 1200);
     proof {
-        let t = paths.path(0).amp_trace;
-        assert(t =~= seq![crate::amp::AmpEv::Recv(1200)]);
-        assert(t.drop_last() =~= Seq::<crate::amp::AmpEv>::empty());
-        reveal_with_fuel(crate::amp::recv_sum, 2);
-        reveal_with_fuel(crate::amp::sent_sum, 2);
-        reveal_with_fuel(crate::amp::validated_in, 2);
-        assert(crate::amp::recv_sum(t) == 1200);
-        assert(crate::amp::sent_sum(t) == 0);
-        assert(!crate::amp::validated_in(t));
+        assert(paths.path(0).amp_trace =~= seq![crate::amp::AmpEv::Recv(400), crate::amp::AmpEv::Sent(1200), crate::amp::AmpEv::Recv(1200)]);
         Paths::lemma_budget_open(&paths, 0);
     }
     let lc = Lifecycle::new();
@@ -1329,7 +1363,9 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         ..zp
     };
     let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, ..zq };
+    let ghost zd = SpecConn { paths: SpecPaths { paths: pd, ..zq.paths }, ..zq };
     let ghost zy = SpecConn {
+        paths: SpecPaths { paths: py, ..zq.paths },
         spaces: SpecSpaces { sent_i: SpecPns { next_pn: 1, largest_acked: None }, ..zq.spaces },
         rs: Some(sat_v1()),
         ld: sat_ld1(),
@@ -1369,16 +1405,13 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         pn: 0,
         frames: seq![sat_frame()],
     };
-    let ghost w = SatOpen { zp, zq, zo, zy, zx, zs, zr, ze, zb, zw, zt, zu, zc, za, tp, tp_peer, pkt };
+    let ghost w = SatOpen { zp, zq, zo, zd, zy, zx, zs, zr, ze, zb, zw, zt, zu, zc, za, tp, tp_peer, pkt };
     proof {
         crx_i.lemma_wf();
         crx_h.lemma_wf();
         crx_1.lemma_wf();
         crate::api::recovery::sat_RecoveryApi();
         assert(reason@.take(0) =~= Seq::<u8>::empty());
-        assert(Seq::<crate::amp::AmpEv>::empty().push(crate::amp::AmpEv::Recv(1200)) =~= seq![
-            crate::amp::AmpEv::Recv(1200),
-        ]);
         assert(sat_open_zp(w));
         assert(sat_open_views(w, p));
         assert(sat_open_streams(w, p));

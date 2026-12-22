@@ -80,9 +80,14 @@ pub open spec fn conn_accept_tp(r: Option<SpecConn>, dcid: Seq<u8>, tp: Transpor
     }
 }
 
-/// An accepted connection holds its first path only.
+/// An accepted connection holds its first path only, to which nothing has happened yet: its first datagram is
+/// `on_datagram`'s to count.
 pub open spec fn conn_accept_paths(r: Option<SpecConn>, p: PathId) -> bool {
-    r matches Some(c) ==> forall|q: PathId| #[trigger] c.paths.paths.has(q) == (q == p)
+    r matches Some(c) ==> {
+        &&& forall|q: PathId| #[trigger] c.paths.paths.has(q) == (q == p)
+        &&& forall|q: PathId| #[trigger] c.paths.paths.ever(q) == (q == p)
+        &&& c.paths.paths.amp_trace(p).len() == 0
+    }
 }
 
 } // verus!

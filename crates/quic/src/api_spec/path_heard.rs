@@ -356,7 +356,7 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
         tr(b, id) == tr(a, id).push(e),
         b.ever(id),
         forall|q: PathId| q != id ==> #[trigger] b.ever(q) == a.ever(q),
-        forall|q: PathId| q != id ==> #[trigger] b.path(q) == a.path(q),
+        forall|q: PathId| q != id && b.ever(q) ==> #[trigger] b.path(q) == a.path(q),
         path_ev_ok(e, id, evs, hs, cx),
         e is Recv ==> first || !a.ever(id),
         ev_chals(evs, cx.packets) == if e is Challenged {
@@ -370,7 +370,7 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
     reveal(paths_heard);
     let (t, u) = (tr(a, id), tr(b, id));
     assert forall|q: PathId| q != id implies #[trigger] tr(b, q) == tr(a, q) by {
-        assert(b.path(q) == a.path(q));
+        assert(b.ever(q) == a.ever(q));
     }
     assert(u.drop_last() =~= t);
     assert(chals(t) + Seq::<Seq<u8>>::empty() =~= chals(t));
