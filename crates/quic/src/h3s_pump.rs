@@ -2111,6 +2111,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.release_fed(id_t, term, tr0, Ghost(rk), Ghost(h_cur), Tracked(b));
             proof {
                 lemma_pump_kept_trans(self.conn.view(), c_mid, old(self).conn.view());
+                assert(rest.take(k as int + 1) =~= rest.take(k as int).push(rest[k as int]));
                 lemma_run_push(
                     h_start, rest.take(k as int), h_cur, rest[k as int], h_new, old(self).conn.view(), c0, c_mid,
                     self.conn.view(),
