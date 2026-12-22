@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Compares the semantics with SQLite's on random statements: sqlite_diff.py SHELL [SEED [COUNT]].
+
+SHELL is the built `examples/shell`. The executor is proved equal to `sem::sem`, so a difference here is one between the
+specification and SQLite. Where ours is stricter by design (types, division by zero, NULL order, unordered results) the
+generator stays clear of the difference or the comparison allows for it."""
+import random
+import sqlite3
+import subprocess
+import sys
+
+shell, seed, count = sys.argv[1], int((sys.argv[2:] or ["0"])[0]), int((sys.argv[3:] or ["3000"])[0])
+rnd = random.Random(seed)
+COLS = {"t": ["a", "b", "c"], "u": ["a", "d"]}  # c is TEXT, the rest INT
+
+
+def num(cols, depth=2):
+    k = rnd.randrange(7 if depth else 3)
+    if k == 0:
+        return str(rnd.randrange(-3, 7))
+    if k == 1 or k == 2:
+        return rnd.choice(cols)
+    if k == 3:
+        return "(" + num(cols, depth - 1) + ")"
+    if k == 4:
+        return "- " + num(cols, depth - 1)
+    return f"({num(cols, depth - 1)} {rnd.choice(['+', '-', '*'])} {num(cols, depth - 1)})"
+
+
+def cond(cols, texts, depth=3):
+    k = rnd.randrange(8 if depth else 4)
+    if k < 3:
+        return f"{num(cols, 1)} {rnd.choice(['=', '<>', '!=', '<', '<=', '>', '>='])} {num(cols, 1)}"
+    if k == 3:
+        if texts and rnd.random() < 0.6:
+            return f"{rnd.choice(texts)} {rnd.choice(['=', '<', '>='])} '{rnd.choice(['', 'a', 'ab', 'b'])}'"
+        return f"{num(cols, 1)} IS {rnd.choice(['', 'NOT '])}NULL"
+    if k == 4:
+        return f"NOT ({cond(cols, texts, depth - 1)})"
+    if k == 5:
+        return f"({cond(cols, texts, depth - 1)})"
+    return f"{cond(cols, texts, depth - 1)} {rnd.choice(['AND', 'AND', 'OR'])} {cond(cols, texts, depth - 1)}"
+
+
+def where(cols, texts):
+    return f" WHERE {cond(cols, texts)}" if rnd.random() < 0.8 else ""
+
+
+def value():
+    return rnd.choice(["NULL"] + [str(i) for i in range(-2, 7)])
+
+
+def select():
+    k = rnd.randrange(5)
+    lim = f" LIMIT {rnd.randrange(5)}" + (f" OFFSET {rnd.randrange(4)}" if rnd.random() < 0.5 else "")
+    if k == 0:  # ordered by the whole key, so that the order is fixed
+        d = rnd.choice(["", " ASC", " DESC"])
+        return f"SELECT *, 1 FROM t{where(['a', 'b'], ['c'])} ORDER BY b{d}, a{d}{lim}".replace("*, 1", "*"), True
+    if k == 1:
+        c = ["x.a", "b", "y.a", "d"]
+        w = where(c, ["c"])
+        return f"SELECT x.a, b, y.a AS k, d, {num(c)} FROM t x JOIN u AS y ON {cond(c, ['c'], 1)}{w}", False
+    if k == 2:
+        c = ["t.a", "b", "u.a", "d"]
+        return f"SELECT COUNT(*), COUNT(b), SUM({num(c, 1)}), MIN(c), MAX(d) FROM t, u{where(c, ['c'])}", True
+    if k == 3:
+        h = f" HAVING {rnd.choice(['COUNT(*) > 1', 'SUM(a) < 5', 'MIN(a) >= 0', 'b IS NOT NULL'])}" if rnd.random() < 0.6 else ""
+        return f"SELECT b, COUNT(*) AS n, SUM(a + 1) FROM t{where(['a', 'b'], ['c'])} GROUP BY b{h} ORDER BY n DESC, b{lim}", True
+    c = ["p.a", "q.a", "p.b", "q.b"]
+    return f"SELECT p.a, q.a, q.c FROM t p, t q WHERE p.a = q.b AND {cond(c, ['p.c', 'q.c'], 2)}", False
+
+
+def change():
+    k = rnd.randrange(6)
+    if k < 3:
+        rows = ", ".join(f"({value()}, {value()}, '{rnd.choice(['', 'a', 'ab', 'b', 'c'])}')" for _ in range(rnd.randrange(1, 4)))
+        return f"INSERT INTO t VALUES {rows}"
+    if k == 3:
+        return f"INSERT INTO u (d, a) VALUES ({value()}, {value()})"
+    if k == 4:
+        return f"DELETE FROM {rnd.choice('tu')} WHERE a = {rnd.randrange(-2, 7)} OR a > {rnd.randrange(3, 9)}"
+    return f"UPDATE t SET b = {num(['a', 'b'], 1)}{where(['a', 'b'], ['c'])}"
+
+
+setup = [
+    "CREATE TABLE t (a INT NOT NULL, b INT, c TEXT, PRIMARY KEY (a))",
+    "CREATE TABLE u (a INT NOT NULL PRIMARY KEY, d INT)",
+]
+stmts = [(s, True) for s in setup] + [select() if rnd.random() < 0.6 else (change(), True) for _ in range(count)]
+ours = subprocess.run([shell], input="\n".join(s for s, _ in stmts) + "\n", capture_output=True, text=True, check=True)
+ours = ours.stdout.splitlines()
+assert len(ours) == len(stmts), (len(ours), len(stmts))
+db = sqlite3.connect(":memory:", isolation_level=None)
+
+
+def show(v):
+    return "null" if v is None else f"'{v}'" if isinstance(v, str) else str(v)
+
+
+kinds, bad = {}, 0
+for (sql, ordered), got in zip(stmts, ours):
+    try:
+        cur = db.execute(sql)
+        if cur.description:
+            rows = [",".join(map(show, r)) for r in cur.fetchall()]
+            want = "rows " + ";".join(rows if ordered else sorted(rows))
+            if not ordered and got.startswith("rows "):
+                got = "rows " + ";".join(sorted(got[5:].split(";"))) if got[5:] else got
+        else:
+            want = "done" if sql.startswith("CREATE") else f"count {cur.rowcount}"
+    except sqlite3.IntegrityError as e:
+        want = "error Unique" if "UNIQUE" in str(e) else "error NotNull"
+        if got in ("error Unique", "error NotNull"):
+            got = want  # which of a row's faults is named first differs
+    kinds[got.split()[0]] = kinds.get(got.split()[0], 0) + 1
+    if got != want:
+        bad += 1
+        if bad <= 5:
+            print(f"{sql}\n  ours:   {got}\n  sqlite: {want}")
+print(f"seed {seed}: {len(stmts)} statements, {kinds}, {bad} differences")
+sys.exit(bad > 0)

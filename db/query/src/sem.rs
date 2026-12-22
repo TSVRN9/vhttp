@@ -6,6 +6,7 @@
 //! (of the first table, then the second, ..), ORDER BY is stable, groups come in key order, and which error is reported is fixed.
 use crate::ast::*;
 use crate::val::*;
+#[cfg(verus_only)]
 use core::cmp::Ordering;
 use vstd::prelude::*;
 

@@ -152,6 +152,12 @@ impl RefMap {
 impl OrderedMap for RefMap {
     type Error = ();
 
+    type Base = ();
+
+    closed spec fn base(&self) -> () {
+        ()
+    }
+
     closed spec fn view(&self) -> Map<Bytes, Bytes> {
         ents_map(self.ents@)
     }

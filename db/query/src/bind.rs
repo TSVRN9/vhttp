@@ -124,17 +124,17 @@ fn b_agg_exec(cx: &Env, f: AggFn, arg: XExpr, ty: OTy, aggs: &mut Vec<Agg>) -> (
     }
 }
 
-fn b_lit_exec(v: Value, aggs: &Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+fn b_lit_exec(v: Value, Ghost(aggs): Ghost<Seq<Agg>>) -> (r: Result<Typed, SqlErr>)
     ensures
-        boundv(r, aggs@) == b_lit(v@, aggsv(aggs@)),
+        boundv(r, aggs) == b_lit(v@, aggsv(aggs)),
 {
     let t = ty_of_exec(&v);
     Ok((RExpr::Lit(v), t))
 }
 
-fn bind_col(q: &Option<Vec<u8>>, c: &Vec<u8>, cx: &Env, aggs: &Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+fn bind_col(q: &Option<Vec<u8>>, c: &Vec<u8>, cx: &Env, Ghost(aggs): Ghost<Seq<Agg>>) -> (r: Result<Typed, SqlErr>)
     ensures
-        boundv(r, aggs@) == bind(Expr::Col(oname(*q), c@), cx@, aggsv(aggs@)),
+        boundv(r, aggs) == bind(Expr::Col(oname(*q), c@), cx@, aggsv(aggs)),
 {
     match resolve_exec(cx.scope, q.as_ref(), c) {
         Err(e) => Err(e),
@@ -168,21 +168,21 @@ pub fn bind_exec(e: &PExpr, cx: &Env, aggs: &mut Vec<Agg>) -> (r: Result<Typed, 
     }
     match e {
         Expr::Num(n) => if *n <= i64::MAX as u64 {
-            b_lit_exec(Val::Int(*n as i64), aggs)
+            b_lit_exec(Val::Int(*n as i64), Ghost(aggs@))
         } else {
             Err(SqlErr::OutOfRange)
         },
-        Expr::Str(t) => b_lit_exec(Val::Text(copy_bytes(t.as_slice())), aggs),
-        Expr::Null => b_lit_exec(Val::Null, aggs),
-        Expr::Bool(b) => b_lit_exec(Val::Bool(*b), aggs),
+        Expr::Str(t) => b_lit_exec(Val::Text(copy_bytes(t.as_slice())), Ghost(aggs@)),
+        Expr::Null => b_lit_exec(Val::Null, Ghost(aggs@)),
+        Expr::Bool(b) => b_lit_exec(Val::Bool(*b), Ghost(aggs@)),
         Expr::Param(n) => if 1 <= *n && *n <= cx.params.len() as u64 {
             let i = (*n - 1) as usize;
             assert(cx@.params[i as int] == cx.params@[i as int]@);
-            b_lit_exec(cx.params[i].copy(), aggs)
+            b_lit_exec(cx.params[i].copy(), Ghost(aggs@))
         } else {
             Err(SqlErr::NoSuchParam)
         },
-        Expr::Col(q, c) => bind_col(q, c, cx, aggs),
+        Expr::Col(q, c) => bind_col(q, c, cx, Ghost(aggs@)),
         Expr::Paren(x) => bind_exec(x, cx, aggs),
         Expr::Not(x) => match bind_exec(x, cx, aggs) {
             Err(e) => Err(e),
@@ -195,7 +195,7 @@ pub fn bind_exec(e: &PExpr, cx: &Env, aggs: &mut Vec<Agg>) -> (r: Result<Typed, 
         Expr::Neg(x) => {
             if let Expr::Num(n) = &**x {
                 if *n == 0x8000_0000_0000_0000 {
-                    return b_lit_exec(Val::Int(i64::MIN), aggs);
+                    return b_lit_exec(Val::Int(i64::MIN), Ghost(aggs@));
                 }
             }
             match bind_exec(x, cx, aggs) {
@@ -355,7 +355,9 @@ pub fn add_table_exec(f: From, t: &TableRef, on: &Option<PExpr>, params: &Vec<Va
         db[t.table@].schema == sc@,
     ensures
         match r {
-            Ok(g) => add_table(f@, t@, oev(*on), vals(params@), db) == Ok::<SFrom, SqlErr>(g@),
+            Ok(g) => add_table(f@, t@, oev(*on), vals(params@), db) == Ok::<SFrom, SqlErr>(g@) && g@.tables == f@.tables.push(
+                t.table@,
+            ),
             Err(e) => add_table(f@, t@, oev(*on), vals(params@), db) == Err::<SFrom, SqlErr>(e),
         },
 {
@@ -784,7 +786,7 @@ pub fn bind_select_exec(q: &Select, f: From, params: &Vec<Value>, Ghost(db): Gho
         bind_from(q@, vals(params@), db) == Ok::<SFrom, SqlErr>(f@),
     ensures
         match r {
-            Ok(b) => bind_select(q@, vals(params@), db) == Ok::<SQuery, SqlErr>(b@) && b.desc@.len() <= b.out@.len(),
+            Ok(b) => bind_select(q@, vals(params@), db) == Ok::<SQuery, SqlErr>(b@) && b.desc@.len() <= b.out@.len() && b@.tables == f@.tables,
             Err(e) => bind_select(q@, vals(params@), db) == Err::<SQuery, SqlErr>(e),
         },
 {
