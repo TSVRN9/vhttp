@@ -1019,8 +1019,8 @@ cfresh
 sed -i 's/^            work = work + 1;$/            work = work + 0;/' "$ccq/frags/insert.rs"
 expect_fail "cost-charge: fill's charge made + 0" "crates/quic/src/frags/insert.rs:$fw: while whose body does not charge work" cc
 cfresh
-once '^            work = work \+ cp \+ cw \+ c \+ 1;$' "$ccq/frags/take.rs"
-sed -i '/^            work = work + cp + cw + c + 1;$/d' "$ccq/frags/take.rs"
+once '^            work = work \+ cp \+ cw \+ c \+ 2;$' "$ccq/frags/take.rs"
+sed -i '/^            work = work + cp + cw + c + 2;$/d' "$ccq/frags/take.rs"
 expect_fail "cost-charge: take_run's in-loop charge deleted (review I1)" "take_run drops the cost cp binds from pop_min" cc
 cfresh
 once '^        work = work \+ c0 \+ c3;$' "$ccq/frags/insert.rs"
