@@ -458,8 +458,8 @@ impl<D: Disk> Sql<D> {
     /// The same, of the device.
     pub proof fn lemma_power_in_call(a: &Self, b: &Self, k: int, n: Media)
         requires
-            a.inv(),
-            b.inv(),
+            a.sound(),
+            b.sound(),
             Self::crash_safe(a, b),
             past(&a.db()).len() <= k < past(&b.db()).len(),
             past(&b.db())[k].crashes_to(n),

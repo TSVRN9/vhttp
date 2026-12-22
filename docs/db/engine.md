@@ -33,6 +33,10 @@ Found by reading each sentence of `README.md` and asking which `ensures` it is:
 - *"What was deleted leaves no page lost"* and how much fits: `lemma_space`, tied to the size of the file by its header (`sized`).
 - Said by no theorem, and said so in the README: that `Full` is not said too early in practice, that a full database can be emptied, time, what `db-guard`, the backup's file handling and the shell do.
 
+- *"`run` returns when all that its answer rests on is on the drive"*: false after a lazy BEGIN, found by a review of the threads and fixed. `sync` and `depart` promised that everything in the log they returned was safe,
+  not that this log had what was committed before. No theorem spoke of a crash while a shared flush is out. All three are contracts now (`kvdb/threads.md`, "SQL").
+- Still said by no contract: that a `Reader` answers at all, and does not say `Closed` or `ReadOnly` to a good SELECT; that `end` ends anything.
+
 ## A SQL file that nobody vouches for
 
 `Sql::open` requires that the file holds tables, which plain Rust cannot be made to keep. A verified check of the layout would need a decoder of schemas, rows and index entries proved right on any bytes, and

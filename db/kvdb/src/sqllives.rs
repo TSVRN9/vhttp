@@ -5,6 +5,7 @@
 use crate::db::*;
 use crate::rel::*;
 use crate::script::*;
+use crate::session::told::Told;
 use crate::session::{among, Sql};
 use db_disk::disk::*;
 use db_query::sem::*;
@@ -267,7 +268,7 @@ pub open spec fn may_keep<D: Disk>(d: &Sql<D>, k: Seq<Script>) -> bool {
 /// What a crash leaves is what these transactions lead to.
 pub proof fn lemma_left<D: Disk>(d: &Sql<D>, s: KvMap)
     requires
-        d.inv(),
+        d.sound(),
         d.left(s),
     ensures
         is_rel(s),
@@ -300,7 +301,7 @@ pub proof fn lemma_sql_in_open(m: Media, end: Media)
 
 pub proof fn lemma_kept_more<D: Disk>(d: &Sql<D>, k: Seq<Script>)
     requires
-        d.inv(),
+        d.sound(),
         may_keep(d, k),
     ensures
         acknowledged(d).is_prefix_of(k),
@@ -317,10 +318,51 @@ pub proof fn lemma_kept_more<D: Disk>(d: &Sql<D>, k: Seq<Script>)
     }
 }
 
+/// What `x` holds after a crash: the tables after a beginning of the log that has all of `sure`, and perhaps one transaction more than the log.
+pub open spec fn survives<D: Disk>(d: &Sql<D>, sure: Seq<Script>, x: KvMap) -> bool {
+    is_rel(x) && exists|k: Seq<Script>| #[trigger] may_keep(d, k) && sure.is_prefix_of(k) && run_all(d.log().first, k) == Some(rel(x))
+}
+
+pub open spec fn surviving<D: Disk>(d: &Sql<D>, sure: Seq<Script>) -> spec_fn(KvMap) -> bool {
+    |x: KvMap| survives(d, sure, x)
+}
+
+/// The first `n` of `done`, which the log has, are there after a crash.
+pub proof fn lemma_survives<D: Disk>(d: &Sql<D>, done: Seq<Script>, n: nat, m: Media)
+    requires
+        d.sound(),
+        done.is_prefix_of(d.log().done),
+        n <= acknowledged(d).len(),
+        n <= done.len(),
+        past(&d.db()).last().crashes_to(m),
+    ensures
+        reopens(m, surviving(d, done.take(n as int))),
+{
+    hide(recovers_to);
+    hide(past);
+    hide(may_keep);
+    d.theorem();
+    let sure = done.take(n as int);
+    assert(reopens(m, |x: KvMap| d.left(x)));
+    assert forall|r: Option<KvMap>| #[trigger] recovers_to(m).contains(r) implies r is Some && survives(d, sure, r->0) by {
+        assert(d.left(r->0));
+        lemma_left(d, r->0);
+        let k = choose|k: Seq<Script>| #[trigger] may_keep(d, k) && run_all(d.log().first, k) == Some(rel(r->0));
+        lemma_kept_more(d, k);
+        let a = acknowledged(d);
+        assert(sure =~= k.take(n as int)) by {
+            assert forall|i: int| 0 <= i < n implies done[i] == #[trigger] k[i] by {
+                assert(k[i] == a[i]);
+                assert(d.log().done[i] == a[i]);
+            }
+        }
+    }
+}
+
 /// The crash struck between two calls.
 pub proof fn lemma_sql_at_rest<D: Disk>(d: &Sql<D>, start: Option<Media>) -> (l: SqlLife)
     requires
-        d.inv(),
+        d.sound(),
         sql_began(start, d.log().first),
     ensures
         sql_lived(l),
@@ -351,8 +393,8 @@ pub proof fn lemma_sql_at_rest<D: Disk>(d: &Sql<D>, start: Option<Media>) -> (l:
 /// It struck inside a call of `Sql::run`, or `run_lazy`, that took the database from `a` to `b`, or would have. `a` was not dead: a dead one touches no device.
 pub proof fn lemma_sql_in_call<D: Disk>(a: &Sql<D>, b: &Sql<D>, lazy: bool, k: int, start: Option<Media>) -> (l: SqlLife)
     requires
-        a.inv(),
-        b.inv(),
+        a.sound(),
+        b.sound(),
         !a.dead(),
         Sql::crash_safe(a, b),
         Sql::one_more(a, b),
@@ -394,6 +436,42 @@ pub proof fn lemma_sql_in_call<D: Disk>(a: &Sql<D>, b: &Sql<D>, lazy: bool, k: i
         }
     }
     l
+}
+
+/// The crash struck while a flush was out that was shared (`many::Flight`), or while it landed: `a` is the database that lent its device, at any time until it is back, and `b` the one that has it
+/// again (`Flight::landed`). Until then nothing of the flight is in the history of `a`, so all its moments are among those between `a` and `b`.
+pub proof fn lemma_sql_in_flight<D: Disk>(a: &Sql<D>, b: &Sql<D>, k: int, start: Option<Media>) -> (l: SqlLife)
+    requires
+        a.sound(),
+        b.sound(),
+        !a.dead(),
+        Sql::settled(a, b),
+        Sql::crash_safe(a, b),
+        past(&a.db()).len() <= k < past(&b.db()).len(),
+        sql_began(start, a.log().first),
+    ensures
+        sql_lived(l),
+        l.start == start,
+        l.end == past(&b.db())[k],
+        l.used matches Some(u) && u.first == a.log().first && u.told == acknowledged(a) && u.made == a.log().done,
+{
+    a.theorem();
+    lemma_sql_in_call(a, b, true, k, start)
+}
+
+/// Whatever a client knows to be `safe` is there after a crash, however much later: `s` is the database at any later time (`Session::ran`, `Many::close_after`), also while its device is
+/// out for a flush, and the power fails.
+pub proof fn theorem_safe<D: Disk>(tracked t: &Told, s: Sql<D>, m: Media)
+    requires
+        s.sound(),
+        grows(t.log(), s.log()),
+        t.safe() <= acknowledged(&s).len(),
+        past(&s.db()).last().crashes_to(m),
+    ensures
+        reopens(m, surviving(&s, t.log().done.take(t.safe() as int))),
+{
+    t.theorem();
+    lemma_survives(&s, t.log().done, t.safe(), m);
 }
 
 } // verus!

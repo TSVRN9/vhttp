@@ -8,6 +8,7 @@ use dbkv::session::many::{self, Departed, Gate, Many, Refused};
 use dbkv::session::{self, Fail};
 use dbspec::seams::{Damage, DbError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, ThreadId};
 
 /// The pages `Sql::check` reads before it lets others go on.
 const STEP: u64 = 64;
@@ -51,10 +52,21 @@ struct State {
     /// How often the device came back, and whether a flush failed.
     landed: u64,
     failed: bool,
+    /// How many calls of `Session::run_lazy` have returned.
+    lazy: u64,
+    /// It has flushed and brings the device back: before anybody else who wants to be alone.
+    landing: Option<ThreadId>,
     /// A thread is at a flush, or on the way to one.
     leading: bool,
     /// A call panicked, which leaves the lock behind the door taken for ever.
     stuck: bool,
+}
+
+impl State {
+    /// Another number, and there may be a commit that somebody was told of since.
+    fn age(&self) -> (u64, u64) {
+        (self.landed, self.lazy)
+    }
 }
 
 impl Door {
@@ -113,7 +125,8 @@ impl Gate for Way {
             s.homes = false;
         } else {
             s.alones += 1;
-            while !s.stuck && (s.alone || s.readers > 0 || s.first > 0 || s.homes && !s.out && s.served < s.drawn) {
+            let me = thread::current().id();
+            while !s.stuck && (s.landing.is_some_and(|t| t != me) || s.alone || s.readers > 0 || s.first > 0 || s.homes && !s.out && s.served < s.drawn) {
                 s = self.0.wait(s);
             }
             s.alones -= 1;
@@ -142,6 +155,7 @@ impl Gate for Way {
     fn back(&self, ok: bool) {
         let mut s = self.0.state();
         s.out = false;
+        s.landing = None;
         s.landed += 1;
         s.failed |= !ok;
     }
@@ -156,8 +170,8 @@ struct Inner<D: Disk> {
 /// A snapshot of all that was on the drive at the last landing, for whoever wants one until the next. It has every commit that a client was told of, since `run` returns after the
 /// landing, and none that a crash could take back: so a reader waits for no flush, and need not be made.
 struct Fresh<D: Disk> {
-    /// With `State::landed` of the time: another number, and it is out of date.
-    it: Option<(u64, Arc<Held<D>>)>,
+    /// With `State::age` from before it was made.
+    it: Option<((u64, u64), Arc<Held<D>>)>,
     /// Somebody asked for a reader since the last landing. If nobody did, the next leaves none: a snapshot costs memory while others write.
     wanted: bool,
 }
@@ -209,7 +223,7 @@ impl<D: Disk> Inner<D> {
     }
 
     /// Whoever asks from now on gets this one. The one before is given back when nobody has it any more.
-    fn renew(&self, it: Option<(u64, Arc<Held<D>>)>) {
+    fn renew(&self, it: Option<((u64, u64), Arc<Held<D>>)>) {
         let old = std::mem::replace(&mut self.fresh().it, it);
         drop(old);
     }
@@ -241,10 +255,15 @@ impl<D: Disk> Inner<D> {
         let r = self.call(|db| match db.depart()? {
             Departed::Done(_) => Ok(()),
             Departed::Out(f) => {
-                let (_, view) = f.flush().land_with(look)?;
+                let f = f.flush();
+                let (landed, lazy) = {
+                    let mut s = self.door.state();
+                    s.landing = Some(thread::current().id());
+                    s.age()
+                };
+                let (_, view) = f.land_with(look)?;
                 // nobody else lands while this thread leads
-                let n = self.door.state().landed;
-                self.renew(view.map(|v| (n, self.held(v))));
+                self.renew(view.map(|v| ((landed + 1, lazy), self.held(v))));
                 Ok(())
             },
         });
@@ -255,7 +274,7 @@ impl<D: Disk> Inner<D> {
 }
 
 impl<D: Disk> Drop for Inner<D> {
-    /// Lets go of the device: the lock does not drop what it holds. What `Session::run_lazy` left is flushed; who wants to know how that went calls `Sql::sync`.
+    /// Lets go of the device, unless a call panicked and has the lock for ever: the lock does not drop what it holds. What `Session::run_lazy` left is flushed; who wants to know how that went calls `Sql::sync`.
     fn drop(&mut self) {
         self.renew(None);
         let _ = self.settle();
@@ -293,7 +312,7 @@ impl<D: Disk> Sql<D> {
             if s.failed || s.stuck {
                 return Err(Fail::Closed);
             }
-            s.landed
+            s.age()
         };
         {
             let mut f = me.fresh();
@@ -309,7 +328,7 @@ impl<D: Disk> Sql<D> {
         if late {
             me.settle()?;
         } else {
-            // if something has landed since `now` was read, nobody will take it
+            // if it is older than `now` says, nobody will take it
             me.renew(Some((now, it.clone())));
         }
         Ok(Reader { it, of: me.clone() })
@@ -324,9 +343,16 @@ impl<D: Disk> Sql<D> {
     pub fn backup<E: Disk>(&self, dev: E, log: u64, most: usize) -> Result<session::Sql<E>, Stop> {
         use dbkv::api::Error;
         let r = self.reader().map_err(|e| Stop::Source(if matches!(e, Fail::Store(_)) { Error::Full } else { Error::Closed }))?;
-        let mut to = r.with(|r| r.copier(dev, log)).map_err(Stop::Dest)?;
-        while !r.with(|r| r.step(&mut to, most))? {}
-        r.with(|r| r.finish(to)).map_err(|_| Stop::Dest(Error::Closed))
+        // only what reads the source is a call: a panic of `dev` is not its business
+        let mut to = r.snap().copier(dev, log).map_err(Stop::Dest)?;
+        loop {
+            r.of.call(|_| to.fetch(most))?;
+            let (next, done) = to.store();
+            to = next;
+            if done? {
+                return to.finish().map_err(|_| Stop::Dest(Error::Closed));
+            }
+        }
     }
 
     /// Reads every page in use and returns the damaged ones, and how many were not read since the log still has them, while others go on. `None`: the device failed before.
@@ -372,7 +398,9 @@ impl<D: Disk> Session<D> {
         // it would keep in memory what each of these changes
         self.of.renew(None);
         let it = self.it.as_mut().ok_or(Fail::Closed)?;
-        self.of.call(|_| it.run_lazy(sql, params)).0
+        let r = self.of.call(|_| it.run_lazy(sql, params)).0;
+        self.of.door.state().lazy += 1;
+        r
     }
 }
 
@@ -392,13 +420,13 @@ pub struct Reader<D: Disk> {
 }
 
 impl<D: Disk> Reader<D> {
-    fn with<R>(&self, f: impl FnOnce(&many::Reader<D, Way>) -> R) -> R {
+    fn snap(&self) -> &many::Reader<D, Way> {
         // it is there until `drop`
-        self.of.call(|_| f(self.it.it.as_ref().unwrap()))
+        self.it.it.as_ref().unwrap()
     }
 
     /// Runs one statement that only reads. Others go on beside it, those that write too.
     pub fn query(&self, sql: &[u8], params: &Vec<Value>) -> Result<Out, Refused> {
-        self.with(|r| r.query(sql, params))
+        self.of.call(|_| self.snap().query(sql, params))
     }
 }

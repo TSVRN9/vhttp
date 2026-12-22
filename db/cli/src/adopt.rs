@@ -12,8 +12,9 @@ use dbkv::copy::Stop;
 use dbkv::session::adopt::Strange;
 use dbkv::session::{Fail, Sql};
 use dbpager::tree::MOST;
-use dbpager::vol::parts;
+use dbpager::vol::{parts, MAX_LOG};
 use dbspec::seams::DbError;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// The values that `db_query::codec` wrote; `None` if it did not.
@@ -196,6 +197,8 @@ pub fn schemas<S: Source>(src: &mut S) -> Result<Vec<Vec<u8>>, String> {
 enum Replay {
     /// The model's file is too short.
     Full,
+    /// Its log is. The file may have made a row and its indexes in several transactions.
+    Log,
     No(String),
 }
 
@@ -241,6 +244,7 @@ fn insert<D: Disk>(to: &mut Sql<D>, c: usize, table: &[u8], rows: &[Vec<Value>])
             insert(to, c, table, a)?;
             insert(to, c, table, b)
         }
+        Err(Fail::Store(DbError::TooBig)) => Err(Replay::Log),
         Err(_) => Err(Replay::No(STRANGE.into())),
     }
 }
@@ -288,7 +292,9 @@ fn replay<S: Source, D: Disk>(src: &mut S, to: &mut Sql<D>) -> Result<(), Replay
 pub fn adopt(path: &Path) -> Result<(FileSql, Tallies), String> {
     let log = log_like(path)?;
     let (dev, t) = device(path)?;
-    let mut size = Size { log, pages: (dev.blocks().saturating_sub(parts(log))).max(256) };
+    // a hole in the file holds nothing: the model is to take no more room than the file does, unless it must
+    let there = std::fs::metadata(path).map_err(|e| at(path, e))?.blocks() / 8;
+    let mut size = Size { log, pages: dev.blocks().min(there).saturating_sub(parts(log)).max(256) };
     let mut db = Database::open(dev).map_err(|e| at(path, format!("cannot be opened: {:?}", e.why)))?;
     loop {
         // it never gets a name of its own, and is gone when `draft` is
@@ -301,7 +307,11 @@ pub fn adopt(path: &Path) -> Result<(FileSql, Tallies), String> {
                 size.pages += size.pages / 2;
                 continue;
             }
-            Err(Replay::Full) => return Err(at(path, "no room for a model")),
+            Err(Replay::Log) if size.log < MAX_LOG => {
+                size.log = (size.log * 4).min(MAX_LOG);
+                continue;
+            }
+            Err(Replay::Full | Replay::Log) => return Err(at(path, "no room for a model")),
             Err(Replay::No(e)) => return Err(at(path, e)),
         }
         return match Sql::adopt(db, model) {

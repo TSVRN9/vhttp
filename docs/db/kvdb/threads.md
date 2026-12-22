@@ -104,6 +104,11 @@ flush included. Each flush was made 1 ms longer than this machine's 40 us, as on
 - **`Reader`** is a connection in a transaction that only reads. `query` runs a statement on it and takes the lock for reading for each access to the store, not for the statement: so a SELECT of a minute stops no
   writer, and its own waits are short. An `Ok` is what the statement means on the tables of the snapshot; those are what all commits up to some place in the log lead to, and with `reader_after` that place is not
   before what the caller knew. A statement that tries to write is refused (`ReadOnly`), and nothing was written.
+- **An answer in an open transaction** rests on what had committed when that began (`Session::grounded`). If the BEGIN was lazy and saw a commit that is not on the drive, each answer says so until it is.
+- **A copy belongs to its reader.** `Reader::copier` gives a `Copying`, which reads that snapshot and no other; a type invariant has what `SqlSnap::finish` demands of its caller. `fetch` reads the source and `store` writes the copy, so
+  a device of the copy that panics leaves the source alone.
+- **"All that had committed"** is what the client can name: `depart_after(p)`, `sync_after(p)` and `close_after(p)` give evidence that has all of `p`.
+- **A crash during a shared flush**: `sqllives::lemma_sql_in_flight` makes it a life of `theorem_sql_lives`.
 - **`Told`** is the evidence, as `Past` is for keys and values: the log of transactions so far, which explains all answers and leads to the committed tables. Of two one begins the other.
 - **`close`** gives the `Sql` back with that log, so `Sql::theorem`, `Sql::lemma_space` and `sqllives` go on from there. That is also how a crash enters: no second theorem about it.
 
@@ -115,7 +120,7 @@ tables are equal entries (`rel::lemma_same_map`), as in `session::copy`. Nothing
 end, readers read what is in memory, and `Session::run` is refused as `Busy`. All statements wait, not only commits: a statement may need any page, and one that waits is better than one that
 fails in the middle.
 
-**What a client knows to be safe** is `Told::safe`: so many transactions, from the first on, no crash takes back. It is a count that only grows, held by the lock like the log. `theorem_safe`: at any later time, whatever
+**What a client knows to be safe** is `Told::safe`: so many transactions, from the first on, no crash takes back. It is a count that only grows, held by the lock like the log. `sqllives::theorem_safe`: at any later time, also while a flush is out, whatever
 other threads did since, the tables found after a power failure are those of a beginning of the log that has these transactions. `Session::run` gives it for its own commit, `land` for all that had committed.
 
 **In `db-guard`** `run` is `run_lazy`, and then a wait for a flight that left after it. The door serves those who need the device in the order they came, so a leader takes everybody with it who waited for the last
