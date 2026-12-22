@@ -38,6 +38,16 @@ impl View for RsaKey {
     }
 }
 
+impl SigningKey {
+    /// The secret octets held behind a pointer (an RSA key's d, p and q): the work of zeroing them.
+    pub open spec fn octets(&self) -> nat {
+        match self {
+            SigningKey::EcdsaP256(_) => 0,
+            SigningKey::Rsa(k) => k.0.d@.len() + k.0.p@.len() + k.0.q@.len(),
+        }
+    }
+}
+
 impl View for SigningKey {
     type V = SpecSigningKey;
 

@@ -4,6 +4,7 @@
 //!
 //! There is no 0-RTT level: 0-RTT is never accepted (RFC 9114 §7.2.4.2).
 use byteq::capvec::CapVec;
+use byteq::wipe::*;
 use crate::client_hello::*;
 use crate::codes::*;
 use crate::config::*;
@@ -43,6 +44,20 @@ pub enum TlsEvent {
     Secrets { level: Level, client: [u8; 32], server: [u8; 32] },
     PeerParams(Vec<u8>),
     Complete,
+}
+
+/// The traffic secrets an event carries, zeroed when it goes (RFC 8446 §6, tr-43).
+impl Drop for TlsEvent {
+    fn drop(&mut self)
+        opens_invariants none
+        no_unwind
+    {
+        if let TlsEvent::Secrets { client, server, .. } = self {
+            wipe32(client);
+            wipe32(server);
+            assert(client@ == zeroed(32) && server@ == zeroed(32));
+        }
+    }
 }
 
 pub enum SpecTlsEvent {

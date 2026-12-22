@@ -495,7 +495,7 @@ pub fn b64(s: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
         return (None, Ghost(work));
     }
     let np = b64_pads(s);
-    let (ok, out, Ghost(c)) = b64_dec(s, np);
+    let (ok, mut out, Ghost(c)) = b64_dec(s, np);
     proof {
         lemma_b64_ok(s@);
         lemma_dec_len(s@, (s@.len() / 4) as int);
@@ -504,7 +504,11 @@ pub fn b64(s: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     if ok {
         (Some(out), Ghost(work))
     } else {
-        (None, Ghost(work))
+        // what was decoded before the refusal may be a key's (tr-43)
+        let n = out.len();
+        let Ghost(wz) = byteq::wipe::wipe_prefix(&mut out, n);
+        assert(out@ == byteq::wipe::zeroed(n as nat));
+        (None, Ghost(work + wz))
     }
 }
 
