@@ -370,9 +370,9 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  REMAINING GAP: a gap in other words passes; reviewer-asserted allowlist reasons (taint.txt, wallclock, rfc-quantity vouches) are not read beyond their carryover citations (tools/ct-driver/*.txt reasons: carryovers.py fails a closed or missing id); findings in crates/quic/src/conn/** wait on `sc-cf-conn-comments`.
  STATUS: caught (ConnApi)
 **C30 UNCALLED LEMMA** (a proof fn with no caller: a change elsewhere can make its premise unsatisfiable and it still verifies, vacuously).
- EXISTING NOW: tools/proof_callers.py (scripts/proof-callers.sh, quick.sh, verify.sh): every proof fn has a caller, is a `*_rejects` witness, or is listed in tools/proof-uncalled.txt with a reason (shrink-only, MAX_UNCALLED); gate-demos cover it.
+ EXISTING NOW: tools/proof_callers.py (scripts/proof-callers.sh, quick.sh, verify.sh): every proof fn is reached from a root (an exec fn that ships, cited evidence, a listed line; docs/rca/2026-12-22-callers-cycles.md), and has a caller, is a `*_rejects` witness, or is listed in tools/proof-uncalled.txt with a reason (shrink-only, MAX_UNCALLED); gate-demos cover it.
  Calls are resolved to definitions by tools/rust_names.py, unsettled ones counting for none (docs/rca/2026-12-22-callers-bare-names.md).
- REMAINING GAP: the resolver reads text and is unproved; `#[cfg]` is not read; a caller that is itself uncalled counts; the parked lines (carryover sc-proof-uncalled).
+ REMAINING GAP: the resolver reads text and is unproved; `#[cfg]` is not read; the proofs only unshipped exec fns use are reported, not failing, and capped (carryover cl-proof-unshipped); the parked lines (carryover sc-proof-uncalled).
  STATUS: caught (structural)
 ---
 ---
