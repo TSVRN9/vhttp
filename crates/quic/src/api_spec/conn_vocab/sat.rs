@@ -1295,6 +1295,7 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
     hide(SpecConn::v_crypto_kept);
     hide(SpecConn::v_poll_left);
     hide(SpecConn::v_timers_later);
+    hide(crate::api_spec::crypto_log::log_crypto);
     lemma_sat_ping();
     lemma_sat_ping_log(o.out_log, o.tls_out);
     super::unfold::lemma_unfold_v_out_log(o);

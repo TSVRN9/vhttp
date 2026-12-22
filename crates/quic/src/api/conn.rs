@@ -190,6 +190,7 @@ pub open spec fn frame_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::crypto_drop`'s postcondition over the view (today's ensures, transcribed by the vocabulary's names;

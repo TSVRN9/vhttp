@@ -85,6 +85,8 @@ proof fn lemma_acked_at(v: SpecRecovery, i: int, j: int)
     assert(exists|i: int, j: int|
         0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].next <= j < v.backlog[i].records.len()
             && done_rec((#[trigger] v.backlog[i].records[j]).frames));
+    let o = Some(v);
+    assert(o matches Some(x) && x == v);
 }
 
 /// A pump step adds no record to those that wait to be reported.

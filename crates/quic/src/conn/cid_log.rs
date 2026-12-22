@@ -95,6 +95,14 @@ pub open spec fn tokens_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& log_crypto(o.out_log, o.tls_out) ==> log_crypto(n.out_log, n.tls_out)
 }
 
+/// A call that sends nothing and hands on none of TLS's bytes: the datagrams sent, what they are checked against and our
+/// transport parameters as they were.
+pub open spec fn sent_same(o: SpecConn, n: SpecConn) -> bool {
+    &&& n.out_log == o.out_log
+    &&& n.tls_out == o.tls_out
+    &&& n.hs.local_tp == o.hs.local_tp
+}
+
 /// A connection call keeps `reset_inv` and `tokens_kept`.
 pub open spec fn reset_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& tokens_kept(o, n)
@@ -287,8 +295,11 @@ pub open spec fn conn_accept_cids(first: SpecPlain, rand: Seq<u8>, c: SpecConn) 
     // N11: nothing routed yet, the log fresh so far.
     &&& c.cids.routed_g == Set::<Seq<u8>>::empty()
     &&& c.cids.dirty_g == 0
-    // Its reset tokens' static key is the caller's, and the transport parameter's token is made with it.
+    // Its reset tokens' static key is the caller's, and the transport parameter's token is made with it, for the
+    // connection ID the parameters name as ours.
     &&& c.cids.local_cids.key_spec() == rand.subrange(8, 24)
+    &&& c.tls_out.key == rand.subrange(8, 24)
+    &&& c.hs.local_tp@.initial_source_connection_id == Some(rand.subrange(0, 8))
     &&& c.hs.local_tp@.stateless_reset_token == Some(rfc_reset_token(rand.subrange(8, 24), rand.subrange(0, 8)))
     // The witness is a connection that ended, so this too is apart from the step.
     &&& c.v_phase_spec() is Open

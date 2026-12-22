@@ -22,7 +22,7 @@ use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_vocab::unfold::{
     lemma_unfold_v_hs_dl_spec, lemma_unfold_v_live, lemma_unfold_v_phase_spec, lemma_unfold_v_timed_out,
-    lemma_unfold_v_updates_spec,
+    lemma_unfold_v_out_log, lemma_unfold_v_tls_out, lemma_unfold_v_updates_spec,
 };
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p10a::hs_deadline;
@@ -37,9 +37,10 @@ use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{
-    adds_of, cids_kept, conn_cids_by, conn_cids_ran, conn_close_kept, conn_issued_by, conn_rx_ended, lemma_adds_at, lemma_adds_exists,
+    adds_of, cids_kept, cids_same, conn_cids_by, conn_cids_ran, conn_close_kept, conn_issued_by, conn_rx_ended, lemma_adds_at,
+    lemma_adds_exists,
     lemma_adds_in, lemma_cids_by_log, lemma_cids_by_mono, lemma_cids_by_reset, lemma_cids_by_trans, lemma_cids_ran_trans,
-    lemma_poll_reset, lemma_reset_routed, rand_cids, reset_inv, reset_kept, v_cids_inv,
+    lemma_poll_reset, lemma_reset_routed, rand_cids, reset_inv, reset_kept, tokens_kept, v_cids_inv,
 };
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{lemma_fold_tokens, log_fresh, route_fold, route_valid};
@@ -50,7 +51,13 @@ use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::header::{rfc_long_header, LongType, SpecHeader};
 use quic::route::CidUpdate;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::tp::{rfc_transport_params, SpecTp};
 use quic::tp::TransportParams;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::crypto_log::{dgram_crypto, lemma_log_push, log_crypto};
+#[cfg(verus_keep_ghost)]
+use quic::frame::SpecFrame;
 
 #[cfg(verus_keep_ghost)]
 use quic::cid::tokens_of_key;
@@ -212,6 +219,7 @@ pub proof fn lemma_pipe_cids(
 pub proof fn lemma_issues_of(a: SpecQuicServer, b: SpecQuicServer, ks: Seq<Seq<u8>>, ks2: Seq<Seq<u8>>)
     requires
         conn_cids_ran(a.h3s.conn, b.h3s.conn, ks),
+        b.tls.tp == a.tls.tp,
         ks == ks2,
     ensures
         issues_from(qlog(a), qlog(b), ks2),
@@ -308,7 +316,31 @@ pub proof fn lemma_reset_ended(c: SpecConn, m: SpecH3Server, n: SpecH3Server, ev
     lemma_pump_cids(m, n, Seq::empty(), ev);
 }
 
+/// `poll_transmit` issues nothing, and the datagram it sends gives each connection ID its token (`v_transmit_ok`).
+#[verifier::spinoff_prover]
+proof fn lemma_sent_cids(o: SpecH3Server, n: SpecH3Server, now: u64, dg: Option<quic::datagram::SpecOutDatagram>)
+    requires
+        h3s_step_transmit(o, n, now, dg),
+    ensures
+        conn_cids_ran(o.conn, n.conn, Seq::empty()),
+{
+    hide(log_crypto);
+    hide(dgram_crypto);
+    reveal(h3s_step_transmit);
+    let (a, b) = (o.conn, n.conn);
+    lemma_unfold_v_out_log(a);
+    lemma_unfold_v_out_log(b);
+    lemma_unfold_v_tls_out(b);
+    if dg is Some && log_crypto(a.out_log, a.tls_out) {
+        assert(dgram_crypto(dg->Some_0, b.tls_out));
+        lemma_log_push(a.out_log, a.tls_out, dg->Some_0);
+    }
+    assert(tokens_kept(a, b));
+    assert(cids_same(a, b));
+}
+
 /// `transmit`: `poll_transmit` keeps the log.
+#[verifier::spinoff_prover]
 pub proof fn lemma_issues_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         transmit_step(old, now, new, p, o),
@@ -324,10 +356,9 @@ pub proof fn lemma_issues_transmit(old: SpecQuicServer, now: u64, new: SpecQuicS
     reveal(crate::api_spec::qs_kp::qs_tx_kp);
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
-    reveal(h3s_step_transmit);
+    lemma_sent_cids(m.h3s, new.h3s, now, dg);
     assert(i.h3s == old.h3s);
     assert(cids_kept(old.h3s.conn, m.h3s.conn));
-    assert(conn_cids_by(m.h3s.conn, new.h3s.conn, Seq::empty()));
     lemma_cids_ran_trans(old.h3s.conn, m.h3s.conn, new.h3s.conn, Seq::empty());
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
@@ -415,15 +446,19 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         c0.cids.dirty_g == 0,
         c0.hs.hs_dl == hs_deadline(now),
         c0.cids.local_cids.key_spec() == rand.subrange(8, 24),
+        tp_token(c0.hs.local_tp@, rand.subrange(8, 24)),
         conn_issued_by(c0, c, rand_cids(rand)),
         conn_close_kept(c0, c),
         quic::conn::conn_rx_ended(c0, c),
         c0.v_phase_spec() is Open,
+        log_crypto(c0.out_log, c0.tls_out),
+        c0.tls_out.key == c0.cids.local_cids.key_spec(),
 {
     hide(quic::protect::rfc_open_datagram);
     reveal(accept_datagram_step);
     let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
     lemma_unfold_v_hs_dl_spec(c0);
+    lemma_unfold_v_out_log(c0);
     c0
 }
 
@@ -436,6 +471,7 @@ proof fn lemma_accept_glue(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
     ensures
         accept_datagram_step(d, path, now, r.conn, tp, res.0, Some(res.1)),
         conn_cids_by(res.1, new.h3s.conn, qs_rand_cids(r)),
+        rfc_transport_params(new.tls.tp, false) == Ok::<SpecTp, u64>(res.1.hs.local_tp@),
 {
     hide(crate::api_spec::qs_ensures::qs_ensures_settle);
     reveal(accepted_ok);
@@ -466,7 +502,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
         new.h3s.conn.hs.hs_dl == hs_deadline(now),
         qs_reset_key(new) == r.conn.subrange(8, 24),
-        reset_inv(new.h3s.conn),
+        qs_resets_with(new, r.conn.subrange(8, 24)),
         new.h3s.conn.v_phase_spec() is Closed ==> quic::conn::conn_stranded(new.h3s.conn),
 {
     let (k, c) = lemma_accept_glue(d, path, now, r, tp, new, ev);
@@ -649,6 +685,7 @@ pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& qs_routed(b) == qs_routed(a) && qs_clean(b) == qs_clean(a)
     &&& b.h3s.conn.hs.hs_dl == a.h3s.conn.hs.hs_dl
     &&& reset_kept(a.h3s.conn, b.h3s.conn)
+    &&& b.tls.tp == a.tls.tp
     &&& conn_close_kept(a.h3s.conn, b.h3s.conn)
 }
 
@@ -662,12 +699,41 @@ pub open spec fn qs_issued(v: SpecQuicServer) -> Seq<Seq<u8>> {
     v.v_conn_spec().cids.local_cids.issued()
 }
 
-/// The connection makes its reset tokens with `key`: each connection ID it has issued went out with the token
-/// `rfc_reset_token` gives it (`tokens_of_key`), the one a Stateless Reset for that ID carries; and every one is routed
-/// or waits in the log (`reset_inv`).
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+//# Servers can also issue a stateless_reset_token
+//# transport parameter during the handshake that applies to the
+//# connection ID that it selected during the handshake.
+/// The transport parameters' reset token is the one the connection ID they name as ours has under `key`.
+pub open spec fn tp_token(p: SpecTp, key: Seq<u8>) -> bool {
+    p.initial_source_connection_id matches Some(cid) && p.stateless_reset_token == Some(rfc_reset_token(key, cid))
+}
+
+/// The connection makes its reset tokens with `key`: each connection ID it has issued has the token `rfc_reset_token`
+/// gives it (`tokens_of_key`), the one a Stateless Reset for that ID carries; and every one is routed or waits in the log
+/// (`reset_inv`). On the wire: every NEW_CONNECTION_ID frame of every datagram it ever sent carries its connection ID's
+/// token (`log_crypto`), and the transport parameters its TLS sends (`spec_on_crypto`'s `tp`), as a client
+/// reads them, carry the first one's.
 pub open spec fn qs_resets_with(v: SpecQuicServer, key: Seq<u8>) -> bool {
     &&& qs_reset_key(v) == key
     &&& reset_inv(v.v_conn_spec())
+    &&& log_crypto(v.v_conn_spec().out_log, v.v_conn_spec().tls_out)
+    &&& rfc_transport_params(v.tls.tp, false) matches Ok(p) && tp_token(p, key)
+}
+
+/// The token of a NEW_CONNECTION_ID frame in any datagram the connection ever sent is the one a reset for that frame's
+/// connection ID carries.
+pub proof fn lemma_sent_token(v: SpecQuicServer, key: Seq<u8>, i: int, a: int, j: int)
+    requires
+        qs_resets_with(v, key),
+        ({
+            let log = v.v_conn_spec().out_log;
+            0 <= i < log.len() && 0 <= a < log[i].packets.len() && 0 <= j < log[i].packets[a].frames.len()
+        }),
+    ensures
+        v.v_conn_spec().out_log[i].packets[a].frames[j] matches SpecFrame::NewConnectionId { cid, reset_token, .. }
+            ==> reset_token == rfc_reset_token(key, cid),
+{
+    quic::api_spec::crypto_log::lemma_log_token(v.v_conn_spec().out_log, v.v_conn_spec().tls_out, i, a, j);
 }
 
 /// The token the connection issued with its `i`th connection ID is the one a reset for that ID carries.
@@ -893,6 +959,7 @@ pub proof fn lemma_accept_kept(old: SpecQuicServer, new: SpecQuicServer)
 pub open spec fn accept_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& b.v_conn_spec().v_hs_dl_spec() == a.v_conn_spec().v_hs_dl_spec()
     &&& reset_kept(a.v_conn_spec(), b.v_conn_spec())
+    &&& b.tls.tp == a.tls.tp
 }
 
 /// The timer's step at or past the deadline of an unfinished handshake ends the connection: it is no longer Open

@@ -106,7 +106,8 @@ impl Connection {
             r matches Some(c) ==> c.issued_g_spec() == seq![rand@.subrange(0, 8)] && c.add_mark_spec() == 0
                 && c.od_add_spec() == seq![first.dcid@],
             // Its reset tokens are made with the static key the caller gave, the transport parameter's too.
-            r matches Some(c) ==> c.local_cids.key_spec() == rand@.subrange(8, 24)
+            r matches Some(c) ==> c.local_cids.key_spec() == rand@.subrange(8, 24) && c.tls_out@.key == rand@.subrange(8, 24)
+                && c.local_tp@.initial_source_connection_id == Some(rand@.subrange(0, 8))
                 && c.local_tp@.stateless_reset_token == Some(rfc_reset_token(rand@.subrange(8, 24), rand@.subrange(0, 8))),
             // N11: nothing routed yet, the log fresh so far.
             r matches Some(c) ==> c.routed_g@ == Set::<Seq<u8>>::empty() && c.dirty_g@ == 0,

@@ -228,6 +228,8 @@ pub open spec fn h3s_step_send_body(
     &&& new.v_conn_spec().cids == old.v_conn_spec().cids
     // The handshake deadline stays accept's.
     &&& new.v_conn_spec().hs.hs_dl == old.v_conn_spec().hs.hs_dl
+    // No datagram goes out here, and our transport parameters are accept's (`quic::conn::tokens_kept`).
+    &&& crate::conn::sent_same(old.v_conn_spec(), new.v_conn_spec())
     // The peer's transport parameters stay, and the stream table goes only when the connection leaves Open.
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
@@ -275,6 +277,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& v_drained_kept(new.conn, old.conn)
     &&& new.conn.cids == old.conn.cids
     &&& new.conn.hs.hs_dl == old.conn.hs.hs_dl
+    // No datagram goes out here, and our transport parameters are accept's (`quic::conn::tokens_kept`).
+    &&& crate::conn::sent_same(old.conn, new.conn)
     &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
     &&& conn_no_revival(old.conn, new.conn)
     &&& crate::conn::conn_rx_ended(old.conn, new.conn)

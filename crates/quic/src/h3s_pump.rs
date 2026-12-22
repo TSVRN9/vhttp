@@ -105,6 +105,7 @@ pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& conn_no_revival(c0, c1)
     &&& conn_rx_ended(c0, c1)
     &&& c1.paths == c0.paths
+    &&& crate::conn::sent_same(c0, c1)
 }
 
 pub proof fn lemma_pump_kept_refl(c: SpecConn)
@@ -152,6 +153,7 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         conn_no_revival(c0, c1),
         conn_rx_ended(c0, c1),
         c1.paths == c0.paths,
+        crate::conn::sent_same(c0, c1),
 {
     lemma_keeps_later_crypto_kept(c1, c0);
     lemma_keeps_later_live_drained(c1, c0);
