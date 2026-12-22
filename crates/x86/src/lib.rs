@@ -74,6 +74,7 @@ pub mod ef_frame;
 pub mod ef_leaf;
 pub mod ef_mem;
 pub mod ef_out;
+pub mod ef_place;
 pub mod ef_room;
 pub mod ef_run;
 pub mod ef_sim;

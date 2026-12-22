@@ -29,7 +29,7 @@ A chunk never claims that a byte is initialised. The code that needs it is undef
 **Integers read from seen memory.** `sem_eff_ty::norm` lets an integer be read from the bytes of a pointer and gives the pointer's MIR address, without
 provenance; the machine reads its own address there, another number. The same for a pointer read from bytes of different provenances, and for 1, 2 or 4 bytes of a
 pointer. Such a read is undefined under the flag `EEnv::whole`, which `whole::env_of` sets: `sem_eff_ev::get` refuses a value in which a byte lost its provenance
-(`stripped`). So whole.rs claims nothing after such a read, and that the program has none is part of `defined`. The other way, an invariant at every cut that the
+(`stripped`). So whole.rs claims nothing after such a read, and that the program has none is an open row of `landing.md` §1. The other way, an invariant at every cut that the
 integers a piece will read have no provenance, needs a quantifier over the elements of each `Vec`; and LLVM does not keep such reads faithful either. `ptr.addr()` and
 casts of a pointer value read no memory: they stay defined, with MIR's address.
 
@@ -38,7 +38,7 @@ casts of a pointer value read no memory: they stay defined, with MIR's address.
 | Piece | File | Mirrors |
 |---|---|---|
 | The state (defined: `SSt`, meaning `st_ok`; `local` proved): private objects as chunks, seen ones by the machine's address (a term), activations, MIR's writes to seen objects as a log on the machine's memory at the cut, with `mem_rep` to that | `ef_state.rs` | `Cfg`, `EFr`, `Mem` |
-| Places: locals, fields, downcasts, derefs, indices; load and store on both kinds of object | `ef_place.rs` | `sem_eff_ev::place`, `get`, `set` |
+| Places. Proved on both kinds of pointer: a move by a displacement (`moved` = `shift`), `field`, `element`, and `load_own`, a load from a private object. To do: derefs, downcasts, subslices, stores, loads from seen objects | `ef_place.rs` | `sem_eff_ev::place`, `get`, `set` |
 | Typed copies: `Word` to `Int` (open, §1), padding, niches; the facts a valid value gives | `ef_norm.rs` | `sem_eff_ty::tnorm` |
 | Operands and rvalues | `ef_rv.rs` | `oper`, `rval` |
 | Statements | `ef_stmt.rs` | `sem_eff_run::stmts` |
