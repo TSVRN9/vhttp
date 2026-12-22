@@ -327,6 +327,26 @@ impl Paths {
         (PATH_BYTES as nat) * self.paths@.len() + crate::mem::sum_of(self.paths@, |p: Path| path_heap(p@))
     }
 
+    /// What dropping the paths visits and frees: the vector's slots and its buffer, and per path its response ring
+    /// (its slots and its buffer) and its two CIDs' buffers.
+    pub closed spec fn drop_work(&self) -> nat {
+        self.paths@.len() * (1 + (MAX_RESPONSES as nat + 1) + 2) + 1
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        requires
+            self.wf(),
+        ensures
+            self.drop_work() <= 64,
+    {
+        let n = self.paths@.len();
+        assert(1 + (MAX_RESPONSES as nat + 1) + 2 == 8) by (compute_only);
+        assert(n * 8 <= 32) by (nonlinear_arith)
+            requires
+                n <= 4,
+        ;
+    }
+
     pub proof fn lemma_heap(&self)
         requires
             self.wf(),

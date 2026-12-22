@@ -1414,11 +1414,19 @@ impl RecSpaces {
             + super::state::entries_mem(self.st_1.ents())
     }
 
+    /// What dropping the recovery visits and frees: the FIFO's slots and its buffer, and per record held (the batches',
+    /// the teardown's and the three stores') its node and its frame buffer.
+    pub closed spec fn drop_work(&self) -> nat {
+        super::state::FIFO_CAP as nat + 1 + 2 * (rec_measure(self.view()) + self.st_i.ents().len()
+            + self.st_h.ents().len() + self.st_1.ents().len())
+    }
+
     pub proof fn lemma_heap(&self)
         requires
             self.wf(),
         ensures
             self.heap_bytes() <= rec_spaces_mem(),
+            self.drop_work() <= super::state::FIFO_CAP as nat + 1 + 2 * (MAX_RECORDS as nat),
     {
         self.lemma_wf();
         let v = self.view();
