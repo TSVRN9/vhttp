@@ -1,2 +1,3 @@
-# Manifest for the semconf conformance fixtures (scripts/ct-check.sh): its vectors need no root,
-# translate-crate, declassify or ghost line.
+# Manifest for the semconf conformance fixtures (scripts/ct-check.sh): its vectors need no root, declassify or ghost line.
+# core, for the bodies its fns call: mem::swap's, which ctmir reads by its own rule (`ctmir::swap`).
+translate-crate core
