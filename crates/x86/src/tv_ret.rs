@@ -680,7 +680,7 @@ fn lifts(a: &mut Arena, vs: &Vec<CVal>) -> (r: Option<Vec<SV>>)
 }
 
 /// Region `k` of `gs` is the `z` bytes of parameter `arg`, or of the result area if there is none such.
-fn x_area(gs: &Vec<Rg>, arg: usize, z: u64) -> (r: Option<usize>)
+pub fn x_area(gs: &Vec<Rg>, arg: usize, z: u64) -> (r: Option<usize>)
     ensures r matches Some(k) ==> k < gs@.len() && gs@[k as int].arg == arg && gs@[k as int].p < 16 && gs@[k as int].w == 1 && gs@[k as int].len == RLen::Fix(z),
 {
     let mut k: usize = 0;
