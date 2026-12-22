@@ -12,6 +12,10 @@ use vstd::prelude::*;
 use super::conn_api::{SpecRecord, SpecRecovery};
 use super::conn_view::SpecConn;
 use crate::amp::AmpEv;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::amp::{amp_ok, sent_sum};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::conn::{log_sends, sent_entries};
 use crate::datagram::{PathId, SpecOutDatagram};
 use crate::frame::SpecFrame;
 use crate::path::{Paths, PathState, SpecPath};
@@ -208,6 +212,59 @@ pub proof fn lemma_resp_recv(log: Seq<SpecOutDatagram>, a: SpecPath, b: SpecPath
 pub open spec fn resp_ratio_ok(v: SpecConn) -> bool {
     forall|q: PathId|
         #[trigger] v.paths.paths.has(q) ==> resp_count(v.out_log, q) <= recv_count(v.paths.paths.path(q).amp_trace)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# Prior to validating the client address, servers MUST NOT send more
+//# than three times as many bytes as the number of bytes they have
+//# received.
+/// §8.1 over the whole connection, on every path: the sends its amplification trace counts are the datagrams logged on
+/// it, each with its size, and until the trace's `Validated` they are within three times the bytes received. When a
+/// `Validated` may come is `conn_step_on_datagram`'s (`frame_fx`, `packet_recorded`). A conjunct of `conn_inv`.
+#[verifier::opaque]
+pub open spec fn sends_bounded(v: SpecConn) -> bool {
+    forall|q: PathId| #[trigger] v.paths.paths.has(q) ==> {
+        let t = v.paths.paths.path(q).amp_trace;
+        amp_ok(t) && sent_entries(t) == log_sends(v.out_log, q)
+    }
+}
+
+/// Nothing sent yet: `sends_bounded` holds.
+pub proof fn lemma_sends_none(v: SpecConn)
+    requires
+        v.out_log.len() == 0,
+        forall|q: PathId, i: int| #[trigger] v.paths.paths.has(q) && 0 <= i < v.paths.paths.path(q).amp_trace.len()
+            ==> #[trigger] v.paths.paths.path(q).amp_trace[i] is Recv,
+    ensures
+        sends_bounded(v),
+{
+    reveal(sends_bounded);
+    assert forall|q: PathId| #[trigger] v.paths.paths.has(q) implies {
+        let t = v.paths.paths.path(q).amp_trace;
+        amp_ok(t) && sent_entries(t) == log_sends(v.out_log, q)
+    } by {
+        let t = v.paths.paths.path(q).amp_trace;
+        lemma_only_recv(t);
+        assert forall|i: int| #![trigger t.take(i)] 0 <= i <= t.len() implies sent_sum(t.take(i)) == 0 by {
+            lemma_only_recv(t.take(i));
+        }
+    }
+}
+
+proof fn lemma_only_recv(t: Seq<AmpEv>)
+    requires
+        forall|i: int| 0 <= i < t.len() ==> #[trigger] t[i] is Recv,
+    ensures
+        sent_sum(t) == 0,
+        sent_entries(t) == Seq::<nat>::empty(),
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        assert forall|i: int| 0 <= i < t.len() - 1 implies #[trigger] t.drop_last()[i] is Recv by {
+            assert(t.drop_last()[i] == t[i]);
+        }
+        lemma_only_recv(t.drop_last());
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.4

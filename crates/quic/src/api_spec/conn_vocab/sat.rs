@@ -185,8 +185,10 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     crate::conn::lemma_cids_inv_empty(zc);
     crate::conn::lemma_cids_inv_empty(z);
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
+    crate::api_spec::p6::lemma_sends_none(z);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
     crate::api_spec::p6::lemma_resp_ratio_empty(zc);
+    crate::api_spec::p6::lemma_sends_none(zc);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(zc);
     lemma_sat_crypto(z);
     lemma_sat_crypto(zc);
@@ -683,6 +685,8 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         crate::conn::n9_empty(z),
         z.out_log.len() == 0,
         z.paths.paths.ids().len() > 0,
+        forall|q: u64, i: int| #[trigger] z.paths.paths.has(q) && 0 <= i < z.paths.paths.path(q).amp_trace.len()
+            ==> #[trigger] z.paths.paths.path(q).amp_trace[i] is Recv,
         // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
         z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v),
     ensures
@@ -690,6 +694,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
 {
     reveal(crate::api::recovery::burst_ok);
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
+    crate::api_spec::p6::lemma_sends_none(z);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
     super::trans::lemma_v_pto_pos(z);
     crate::conn::lemma_cids_inv_empty(z);

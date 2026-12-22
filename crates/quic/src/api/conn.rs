@@ -127,6 +127,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_rx_measure() <= crate::conn::rx_cap()
     // §8.2.2 (ruling CONN-IF2-R4): on every path, no more PATH_RESPONSE datagrams than datagrams received.
     &&& crate::api_spec::p6::resp_ratio_ok(v)
+    // §8.1: at most three times the bytes received, on every path not validated.
+    &&& crate::api_spec::p6::sends_bounded(v)
     // §9.5: over every datagram ever sent, one peer CID to two addresses only on the peer's own reuse.
     &&& crate::api_spec::cid_hist::cid_reuse_ok(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.

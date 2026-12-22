@@ -868,13 +868,15 @@ impl Connection {
         reveal(crate::api_spec::p6::resp_ok);
     }
 
-    /// `resp_ratio_ok` of the view.
+    /// `resp_ratio_ok` and `sends_bounded` of the view.
     pub(super) proof fn lemma_resp_ratio(&self)
         requires
             self.wf(),
         ensures
             crate::api_spec::p6::resp_ratio_ok(self.view_spec()),
+            crate::api_spec::p6::sends_bounded(self.view_spec()),
     {
+        reveal(crate::api_spec::p6::sends_bounded);
         reveal(parts::wf_amp);
         reveal(crate::api_spec::p6::resp_ratio_ok);
         reveal(crate::api_spec::p6::resp_ok);
