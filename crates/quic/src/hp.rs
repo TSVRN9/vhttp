@@ -207,7 +207,11 @@ pub fn hp_mask(hp: &[u8; 16], sample: &[u8]) -> (m: ([u8; 5], Ghost<nat>))
         m.1@ <= 36289,
 {
     hide(spec_aes128_encrypt);
-    let (r, w) = aes128_encrypt_block_work(hp.as_slice(), sample);
+    // the key in an object of its own: what is sliced holds nothing public (leak_xd::x_secrets)
+    let mut key = *hp;
+    let (r, w) = aes128_encrypt_block_work(key.as_slice(), sample);
+    byteq::wipe::wipe16(&mut key);
+    assert(key@ == byteq::wipe::zeroed(16));
     let m = [r[0], r[1], r[2], r[3], r[4]];
     assert(m@ =~= r@.take(5));
     (m, w)

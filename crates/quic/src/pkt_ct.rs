@@ -10,6 +10,9 @@ use crypto::aes::*;
 use crypto::bytes::*;
 use crypto::gcm::*;
 use crypto::gcm_sel::*;
+use byteq::wipe::wipe16;
+#[cfg(verus_keep_ghost)]
+use byteq::wipe::zeroed;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -214,7 +217,11 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
         }
     }
     let nn = nonce(&k.iv, pn);
-    let (mut r, Ghost(ws)) = aes128_gcm_seal_sel(k.key.as_slice(), nn.as_slice(), w.as_slice(), o, d);
+    // the key in an object of its own: what is sliced holds nothing public (leak_xd::x_secrets)
+    let mut key = k.key;
+    let (mut r, Ghost(ws)) = aes128_gcm_seal_sel(key.as_slice(), nn.as_slice(), w.as_slice(), o, d);
+    wipe16(&mut key);
+    assert(key@ == zeroed(16));
     let ghost wv = h + spec_gcm_seal(k.key@, rfc_nonce(k.iv@, pn), h, p);
     proof {
         assert(r@ == wv);
@@ -292,7 +299,10 @@ pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>) -> (r
     assert(us@.subrange(o as int, o + 4).take(n as int) =~= uv.subrange(o as int, o + n));
     let pn = decode_pn(largest, t, n);
     let nn = nonce(&k.iv, pn);
-    let (res, Ghost(wa)) = aes128_gcm_open_sel(k.key.as_slice(), nn.as_slice(), us, o, d);
+    let mut key = k.key;
+    let (res, Ghost(wa)) = aes128_gcm_open_sel(key.as_slice(), nn.as_slice(), us, o, d);
+    wipe16(&mut key);
+    assert(key@ == zeroed(16));
     let ghost work = wu + wa;
     proof {
         assert(uv.skip(o + 1 + d) =~= uv.subrange(o + n, pkt@.len() as int));
