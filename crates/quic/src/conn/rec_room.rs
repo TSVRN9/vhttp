@@ -146,6 +146,7 @@ impl Connection {
         }
         rs_evict(&mut self.rs, Tracked(bud));
         proof {
+            super::sizes::lemma_sizes_ok_sub(c0.out_log@, c0.rs, self.rs);
             Connection::lemma_rs_conn(c0, *self);
         }
     }
@@ -390,6 +391,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         rec_has_backlog(final(rs).view()),
         forall|k: PacketKind| #[trigger] final(rs).pieces(k) == old(rs).pieces(k),
         forall|k: PacketKind| #[trigger] final(rs).store(k).next_pn_spec() == old(rs).store(k).next_pn_spec(),
+        super::sizes::rs_sub(*old(rs), *final(rs)),
         forall|k: PacketKind| #[trigger] final(rs).store(k).largest_acked_spec() == old(rs).store(k).largest_acked_spec(),
         final(rs).view().space_gen == old(rs).view().space_gen,
         final(rs).view().cc.dom() == old(rs).view().cc.dom(),
@@ -446,6 +448,8 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
                 assert(r2.store(k2) == r0.store(k2));
             }
         }
+        super::sizes::lemma_sub_skip(r0.store(k).ents(), 1);
+        super::sizes::lemma_rs_sub_step(r0, r2, k);
     }
 }
 

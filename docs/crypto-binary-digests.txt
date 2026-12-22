@@ -1,7 +1,7 @@
 # crates/crypto object code, one sha256 per normalised function (scripts/ct-binary.sh).
 # Rewrite only with --update, after a fresh read per docs/crypto-binary-audit.md's recipe ("Gate", update protocol).
 units 2
-objdump GNU objdump version 2.46.1-1.fc44
+objdump GNU objdump version 2.47.20260726
 e72d143ffb143f70e6fa79756f37ee46c890fde9370d9883f8f516c01d4fa371 <alloc::raw_vec::RawVec<u8> as core::ops::drop::Drop>::drop
 a8247df1a1bca6fbfa31a8342e6cfd901b2d7d218f6b5b8af671eabdaf42fd46 <alloc::raw_vec::RawVecInner>::try_allocate_in
 23869126c936d164613894a062f0f6b7b5b12f61102ed582b303990d7eb90df9 <alloc::vec::Vec<u8> as core::ops::drop::Drop>::drop

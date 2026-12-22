@@ -205,10 +205,13 @@ impl Connection {
                     packets_pns(d@.packets, k),
                     old(self).sent(k).next_pn_spec(),
                 ),
+            // COORD-CT121: every record of `d`'s packets has that packet's length.
+            super::sizes::built_sizes(old(self).rs, d@.packets),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).pend == old(self).pend,
+            final(self).rs == old(self).rs,
             final(self).out_log() == old(self).out_log().push(d@),
             final(self).sends_only_logged(*old(self)),
             final(self).lc == old(self).lc,
@@ -232,6 +235,7 @@ impl Connection {
             lemma_pn_step(s0.out_log@, d@, PacketKind::Initial, s0.sent(PacketKind::Initial).next_pn_spec());
             lemma_pn_step(s0.out_log@, d@, PacketKind::Handshake, s0.sent(PacketKind::Handshake).next_pn_spec());
             lemma_pn_step(s0.out_log@, d@, PacketKind::OneRtt, s0.sent(PacketKind::OneRtt).next_pn_spec());
+            super::sizes::lemma_sizes_ok_log(s0.out_log@, d@, s0.rs);
             assert(self.amp_blocked_spec() || !s0.amp_blocked_spec());
             reveal(Connection::tx_timers);
             assert forall|t: u64| #[trigger] self.tx_timers(s0, t) by {
@@ -832,8 +836,8 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         forall|i: int| 0 <= i < old(rs).store(k).ents().len() ==> (#[trigger] old(rs).store(k).ents()[i]).0 < p@.pn,
         old(rs).view().records_total < crate::api::recovery::MAX_RECORDS,
         old(rs).view().space_gen[crate::api::recovery::sp(k)] == 0,
-        old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(old(rs).view(), q)
-            >= MAX_DATAGRAM,
+        old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || out_packet_len(p@)
+            <= crate::api::recovery::send_room_spec(old(rs).view(), q),
         old(bud).n() >= c_tx_com(),
     ensures
         final(rs).wf(),
@@ -842,6 +846,10 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         crate::api::recovery::rec_step_sent(old(rs).view(), final(rs).view(), k, p@.pn, t, q, out_packet_len(p@) as u64, true,
             old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0),
         final(rs).store(k).ents().len() > 0,
+        // COORD-CT121: the record pushed carries `p`'s number and length.
+        final(rs).store(k).ents() == old(rs).store(k).ents().push(final(rs).store(k).ents().last()),
+        final(rs).store(k).ents().last().0 == p@.pn,
+        final(rs).store(k).ents().last().1.size == out_packet_len(p@),
         final(rs).view().cc.dom() == old(rs).view().cc.dom(),
         final(rs).view().space_gen == old(rs).view().space_gen,
         final(rs).view().loss_time == old(rs).view().loss_time,
@@ -869,7 +877,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
     let c = rs.clock_val();
     let t = if now > c { now } else { c };
     let epoch = rs.epoch_core(q);
-    let (owed, _) = rs.probe_state_core(k);
+    let (owed, _) = rs.probe_state_core(k, 0);
     let frames = crate::rec_frames::record_frames_b(p.frames.as_slice(), Tracked(bud));
     let rec = SentRecord {
         pn: p.pn,
@@ -907,27 +915,26 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
-    /// QC6-CUT5: records ack-eliciting packet `p` of space `k` on `rs` (RFC 9002 A.5 `OnPacketSent`): its descriptors
-    /// (D19), sent on the active path at `max(now, clock)` (QC6A2-R4); an owed probe of `k` is consumed (A.9), else
-    /// the window's room pays (§7). The mirrors keep no record (QC6CUT4-R5).
+    /// QC6-CUT5: records ack-eliciting packet `p`, final (`record_built_b`), on `rs` (RFC 9002 A.5 `OnPacketSent`): its
+    /// descriptors (D19), sent on the active path at `max(now, clock)` (QC6A2-R4); an owed probe of its space is
+    /// consumed (A.9), else the window's room pays for its length (§7). The mirrors keep no record (QC6CUT4-R5).
     #[verifier::spinoff_prover]
-    pub(super) fn commit_record_b(&mut self, k: PacketKind, p: &OutPacket, now: u64, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn commit_record_b(
+        &mut self,
+        p: &OutPacket,
+        now: u64,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
         requires
             old(self).wf(),
-            out_packet_sized(p@),
-            out_packet_len(p@) <= MAX_DATAGRAM,
-            p@.frames.len() <= MAX_REC_FRAMES,
-            p@.pn + 1 == old(self).sent(k).next_pn_spec(),
-            forall|i: int| 0 <= i < old(self).rs.store(k).ents().len() ==> (#[trigger] old(self).rs.store(k).ents()[i]).0
-                < p@.pn,
-            old(self).rec_room_ok(k),
-            pend_of(old(self).pend@, k) == frame_pieces(p@.frames),
-            pend_kept_but(pend_empty(), old(self).pend@, k),
+            old(self).unrec_fits(p@),
             old(bud).n() >= c_tx_com(),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
-            final(self).settled(),
+            // COORD-CT121: the record carries `p`'s length.
+            rec_pushed(old(self).rs, final(self).rs, p@.kind, p@),
+            final(self).pend@ == pend_with(old(self).pend@, p@.kind, Multiset::empty()),
             final(self).sends_kept(*old(self)),
             final(self).seen_kept(*old(self)),
             forall|j: PacketKind| #[trigger] final(self).recv(j) == old(self).recv(j),
@@ -935,6 +942,7 @@ impl Connection {
             Connection::streams_cut(*old(self), *final(self)),
             ({
                 let (v0, v1) = (old(self).rs_view()->0, final(self).rs_view()->0);
+                let k = p@.kind;
                 let t = if now > old(self).rs.clock() { now } else { old(self).rs.clock() };
                 crate::api::recovery::rec_step_sent(v0, v1, k, p@.pn, t, old(self).paths.active_spec(), out_packet_len(p@) as u64, true,
                     v0.probes_owed[crate::api::recovery::sp(k)] > 0)
@@ -949,6 +957,7 @@ impl Connection {
             self.paths.lemma_wf();
         }
         let ghost c0 = *self;
+        let k = p.kind;
         let q = self.paths.active();
         let ghost r0 = self.rs;
         proof {
@@ -960,43 +969,37 @@ impl Connection {
             }
         }
         let t = rs_record_b(&mut self.rs, k, p, now, q, Tracked(bud));
-        self.pend = Ghost(pend_empty());
+        self.pend = Ghost(pend_with(self.pend@, k, Multiset::empty()));
         self.idle.on_eliciting_sent(now);
         proof {
+            super::sizes::lemma_sizes_ok_rec(c0.out_log@, r0, self.rs, k, p@.pn);
             Connection::lemma_sent_conn(c0, *self, k);
             self.lemma_sent_timers(c0, k, now, p@.pn, t, q, out_packet_len(p@) as u64, r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
         }
     }
 
-    /// QC6-CUT5: commits `p` on the budgeted chain: its packet number, its ACK and, ack-eliciting, its record on `rs`.
+    /// QC6-CUT5: commits `p` on the budgeted chain: its packet number and its ACK. Its record waits until the datagram is
+    /// padded (`record_built_b`).
     #[verifier::spinoff_prover]
     pub(super) fn commit_space_packet_b(
         &mut self,
         k: PacketKind,
         p: &OutPacket,
-        eliciting: bool,
         ack_only: bool,
-        now: u64,
-        Tracked(bud): Tracked<&mut Budget>,
+        Ghost(now): Ghost<u64>,
     )
         requires
             old(self).wf(),
             p@.kind == k,
             p@.pn == old(self).sent(k).next_pn_spec(),
             p@.pn < PN_MAX,
-            out_packet_sized(p@),
-            out_packet_len(p@) <= MAX_DATAGRAM,
-            p@.frames.len() <= MAX_REC_FRAMES,
+            p@.frames.len() >= 1,
             ack_ok(p@.frames, old(self).recv(k)),
             ack_only ==> old(self).recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack,
-            eliciting ==> old(self).rec_room_ok(k),
-            pend_of(old(self).pend@, k) == frame_pieces(p@.frames),
-            pend_kept_but(pend_empty(), old(self).pend@, k),
-            !eliciting ==> old(self).settled(),
-            old(bud).n() >= c_tx_com(),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
-            final(self).settled(),
+            final(self).pend == old(self).pend,
+            rs_pn(old(self).rs, final(self).rs, k),
             final(self).wf(),
             final(self).sent_kept(*old(self), k),
             final(self).sent(k).next_pn_spec() == p@.pn + 1,
@@ -1006,15 +1009,18 @@ impl Connection {
             p@.frames[0] is Ack ==> final(self).recv(k).unreported() == Set::<u64>::empty(),
             final(self).tx_timers(*old(self), now),
             Connection::streams_cut(*old(self), *final(self)),
-            old(bud).n() - final(bud).n() <= c_tx_com(),
     {
-        proof { reveal(Connection::tx_frame); }
+        // `tx_frame` stays closed: each step's is chained (rlimit).
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         self.commit_pn(k);
         let ghost s1 = *self;
         proof {
             self.lemma_tx_same(s0, now);
+            assert(self.rs.store(k).next_pn_spec() == p@.pn + 1) by {
+                reveal(Connection::sent);
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
         }
         if matches!(p.frames[0], Frame::Ack(_)) {
             proof {
@@ -1025,18 +1031,7 @@ impl Connection {
             proof {
                 self.lemma_tx_same(s1, now);
                 self.lemma_tx_trans(s1, s0, now);
-            }
-        }
-        let ghost s2 = *self;
-        if eliciting {
-            proof {
-                assert(self.rec_room_ok(k));
-            }
-            self.commit_record_b(k, p, now, Tracked(bud));
-            proof {
-                Connection::lemma_pns_sent(*self, s2);
-                self.lemma_tx_trans(s2, s0, now);
-                assert forall|j: PacketKind| #[trigger] self.recv(j).seen() == s2.recv(j).seen() by {}
+                Connection::lemma_tx_frame_trans(s0, s1, *self);
             }
         }
     }
@@ -1047,11 +1042,14 @@ impl Connection {
         k: PacketKind,
         room: usize,
         can_pad: bool,
+        n: u64,
         now: u64,
         Tracked(bud): Tracked<&mut Budget>,
     ) -> (r: Option<(OutPacket, bool, bool)>)
         requires
-            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
+            // The datagram so far holds nothing of space `k` and `n` ack-eliciting packets, not recorded yet.
+            pend_of(old(self).pend@, k) == Multiset::<PieceKey>::empty(),
+            n <= 3,
             old(self).wf(),
             old(self).phase_spec() is Open,
             old(self).live(k),
@@ -1062,13 +1060,15 @@ impl Connection {
             forall|n: nat|
                 #[trigger] min_pn_len(old(self).sent(k).next_pn_spec(), old(self).sent(k).largest_acked_spec(), n) ==> room
                     + old(self).header_bytes_spec(k) + n + AEAD_TAG_LEN + 3 <= MAX_DATAGRAM,
-            old(self).settled(),
-            old(bud).n() >= c_tx_pkt(k),
+            old(bud).n() >= c_tx_col(k),
+            // Ruling P6F3-R1: room for an eliciting Initial's Length padding (at most 114 bytes).
+            k is Initial && can_pad ==> room + old(self).header_bytes_spec(k) + 1 + AEAD_TAG_LEN + 3 >= 114,
         ensures
             Connection::tx_frame(*old(self), *final(self)),
-            final(self).settled(),
             final(self).wf(),
             final(self).out_log() == old(self).out_log(),
+            final(self).paths == old(self).paths,
+            r is None ==> final(self).pend@ == old(self).pend@ && final(self).rs == old(self).rs,
             r is None ==> final(self).polled@.len() == 0,
             r is None && final(self).phase_spec() is Open ==> final(self).tx_kept(*old(self)),
             r is None ==> final(self).now == old(self).now,
@@ -1084,19 +1084,25 @@ impl Connection {
                 now,
             ),
             // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
-            final(self).phase_spec() is Open && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total
+            final(self).phase_spec() is Open && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total + n
                 < crate::api::recovery::MAX_RECORDS && room >= 1 && (k is Initial ==> can_pad) ==> r is Some,
             // ruling POLLC-R1: a 1-RTT packet with room for the ACK, a PING and `POLL_MIN` bytes is built unless the
             // streams owe nothing.
-            final(self).phase_spec() is Open && k is OneRtt && old(self).rec_room_ok(k) && room >= FULL_ACK_LEN + 1
+            final(self).phase_spec() is Open && k is OneRtt && old(self).room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
                 + crate::streams::POLL_MIN && r is None ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
             r matches Some((p, eliciting, _)) ==> {
                 &&& old(self).packet_ok(p@, k, room as nat)
+                // The packet waits for its record: a slot, or a lone ACK that needs none.
+                &&& pend_kept_but(old(self).pend@, final(self).pend@, k)
+                &&& pend_of(final(self).pend@, k) == frame_pieces(p@.frames)
+                &&& rs_pn(old(self).rs, final(self).rs, k)
+                &&& p@.frames.len() <= MAX_REC_FRAMES
+                &&& if eliciting { old(self).room_after(k, n as nat) } else { lone_ack(p@) }
                 &&& polled_in_packet(final(self).polled@, p@)
                 &&& k is Initial && eliciting ==> can_pad
+                &&& k is Initial && eliciting ==> length_field(p@) >= 64
                 &&& eliciting == exists|i: int|
                     0 <= i < p@.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p@.frames[i]))
-                // QC6-CUT5: the record is `rs`'s (`commit_record_b`); the mirrors keep none (QC6CUT4-R5).
                 &&& final(self).sent(k).next_pn_spec() == p@.pn + 1
                 &&& final(self).paths == old(self).paths
                 &&& final(self).ids == old(self).ids
@@ -1110,12 +1116,12 @@ impl Connection {
                     == old(self).sent(j).largest_acked_spec()
                 &&& forall|j: PacketKind| #[trigger] final(self).recv(j).seen() == old(self).recv(j).seen()
             },
-            old(bud).n() - final(bud).n() <= c_tx_pkt(k),
+            old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
-        let (p, eliciting, ack_only) = match self.collect_frames_b(k, room, can_pad, now, Tracked(bud)) {
+        let (mut p, eliciting, ack_only) = match self.collect_frames_b(k, room, can_pad, n, now, Tracked(bud)) {
             Some(x) => x,
             None => {
                 proof {
@@ -1128,6 +1134,20 @@ impl Connection {
                 return None;
             },
         };
+        // Ruling P6F3-R1: a 2-byte Length, so `pad_first` can fill any gap to 1200 exactly.
+        let ghost p0 = p@;
+        if matches!(k, PacketKind::Initial) && eliciting {
+            add_len_padding(&mut p);
+        }
+        proof {
+            if k is Initial && eliciting {
+                assert(out_packet_wf(p@, s0.sent(k).largest_acked_spec()));
+            } else {
+                assert(p@ == p0);
+            }
+            assert(p@.frames == p0.frames && p@.pn == p0.pn && p@.pn_len == p0.pn_len && p@.kind == p0.kind);
+            assert(s0.packet_ok(p@, k, room as nat));
+        }
         proof {
             self.lemma_tx_kept_timers(s0, now);
             assert(self.recv(k) == s0.recv(k));
@@ -1138,11 +1158,8 @@ impl Connection {
         let ghost c1 = *self;
         proof {
             assert(min_pn_len(s0.sent(k).next_pn_spec(), s0.sent(k).largest_acked_spec(), p@.pn_len as nat));
-            assert(out_packet_len(p@) <= MAX_DATAGRAM);
-            assert(self.rec_room_ok(k) == s0.rec_room_ok(k));
-            lemma_tx_com();
         }
-        self.commit_space_packet_b(k, &p, eliciting, ack_only, now, Tracked(bud));
+        self.commit_space_packet_b(k, &p, ack_only, Ghost(now));
         proof {
             Connection::lemma_stx_cut(c1, *self);
             Connection::lemma_stx_trans(s0, c1, *self);

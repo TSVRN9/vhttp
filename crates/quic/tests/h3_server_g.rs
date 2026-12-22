@@ -600,3 +600,23 @@ fn h3_on_datagram_passes_error() {
     s.on_datagram(0, 100, vec![], Some((0x0a, one(5, vec![]))), 30, &rnd(3), &mut app);
     assert_eq!(s.conn().phase(), Phase::Closing);
 }
+
+/// docs/rca/2026-12-20-sent-size-before-padding.md: a small ack-eliciting Initial goes out in 1200 bytes, and the window
+/// and burst room (RFC 9002 §7, §7.7) pay for all 1200, the padding included, with a Handshake packet coalesced or not.
+#[test]
+fn padded_initial_counts_its_padding() {
+    for coalesced in [false, true] {
+        let mut c = conn();
+        drain(&mut c, 0);
+        c.crypto_write_b(PacketKind::Initial, &[7; 20], Tracked::assume_new());
+        if coalesced {
+            c.crypto_write_b(PacketKind::Handshake, &[8; 20], Tracked::assume_new());
+        }
+        let before = c.send_room(0, Tracked::assume_new());
+        let d = c.poll_transmit_b(0, Tracked::assume_new()).unwrap();
+        assert_eq!(d.packets.len(), 1 + coalesced as usize);
+        assert!(d.packets[0].padding > 1000);
+        assert_eq!(quic::datagram::datagram_len(&d), 1200);
+        assert_eq!(before - c.send_room(0, Tracked::assume_new()), 1200);
+    }
+}

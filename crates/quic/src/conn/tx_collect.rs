@@ -59,6 +59,8 @@ impl Connection {
         &&& self.chal_used == o.chal_used
         &&& self.out_log@ == o.out_log@
         &&& self.rs_view() == o.rs_view()
+        // COORD-CT121: nothing recorded (`built_sizes` holds across it).
+        &&& self.rs == o.rs
     }
 
     /// A packet of space `k` that fits `room`, from `collect_frames` on state `self`.
@@ -563,7 +565,7 @@ impl Connection {
             reveal(parts::wf_pn);
             reveal(parts::wf_parts);
         }
-        self.rs.probe_state_core(k).0
+        self.rs.probe_state_core(k, 0).0
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
@@ -612,6 +614,8 @@ impl Connection {
             p@.frames == frames_view(fs@),
             out_packet_wf(p@, self.sent(k).largest_acked_spec()),
             out_packet_len(p@) <= room + self.header_bytes_spec(k) + p@.pn_len + AEAD_TAG_LEN + 3,
+            // An ACK alone spans the sample (RFC 9001 §5.4.2) unpadded, so it stays out of flight (RFC 9002 §2).
+            fs@.len() == 1 && frames_view(fs@)[0] is Ack ==> p@.padding == 0,
     {
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         proof {
@@ -652,6 +656,10 @@ impl Connection {
         }
         add_sample_padding(&mut p);
         proof {
+            if fs@.len() == 1 && frames[0] is Ack {
+                lemma_ack_spans(frames[0]);
+                assert(frames =~= seq![frames[0]]);
+            }
             lemma_room(p@, room, self.header_bytes_spec(k));
         }
         p
@@ -912,13 +920,26 @@ impl Connection {
         }
     }
 
-    /// `rec_room_ok(k)`, on `x_rec(0)`.
-    pub(super) fn rec_room(&self, k: PacketKind, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    /// COORD-CT121: `rec_room_ok(k)` with a record slot left once the `n` ack-eliciting packets already
+    /// in the datagram are recorded, which waits until it is padded (`record_built_b`). Their bytes need no share: the
+    /// room is a whole datagram's, and `k`'s packet goes in the same one.
+    pub(super) open(super) spec fn room_after(&self, k: PacketKind, n: nat) -> bool {
+        &&& self.rec_room_ok(k)
+        &&& self.rs_view()->0.records_total + n < if self.probe_owed_spec(k) {
+            crate::api::recovery::MAX_RECORDS
+        } else {
+            crate::api::recovery::N_DATA
+        }
+    }
+
+    /// `room_after(k, n)`, on `x_rec(0)`.
+    pub(super) fn rec_room(&self, k: PacketKind, n: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
+            n <= 3,
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
-            r == self.rec_room_ok(k),
+            r == self.room_after(k, n as nat),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
     {
         proof {
@@ -932,7 +953,7 @@ impl Connection {
             r.lemma_wf();
             assert(r.view().cc.contains_key(q));
         }
-        let (owed, slot) = r.probe_state_core(k);
+        let (owed, slot) = r.probe_state_core(k, n);
         if !slot || !r.space_live(k) {
             return false;
         }
@@ -1009,6 +1030,7 @@ impl Connection {
         k: PacketKind,
         room: usize,
         can_pad: bool,
+        n: u64,
         now: u64,
         Tracked(bud): Tracked<&mut Budget>,
     ) -> (r: Option<(OutPacket, bool, bool)>)
@@ -1018,12 +1040,16 @@ impl Connection {
             old(self).live(k),
             old(self).polled@.len() == 0,
             room <= MAX_DATAGRAM,
-            old(self).settled(),
+            // The datagram's earlier packets keep their spaces' pieces pending, and `n` of them will be recorded.
+            pend_of(old(self).pend@, k) == Multiset::<PieceKey>::empty(),
+            n <= 3,
             old(bud).n() >= c_tx_col(k),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).out_log() == old(self).out_log(),
+            final(self).rs == old(self).rs,
+            final(self).paths == old(self).paths,
             final(self).phase_spec() is Open ==> final(self).tx_kept(*old(self)),
             final(self).crypto_same(*old(self)),
             r is None ==> final(self).now == old(self).now,
@@ -1041,11 +1067,11 @@ impl Connection {
                 now,
             ) ==> r is Some,
             // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
-            final(self).phase_spec() is Open && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total
+            final(self).phase_spec() is Open && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total + n
                 < crate::api::recovery::MAX_RECORDS && room >= 1 && (k is Initial ==> can_pad) ==> r is Some,
             // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes, is
             // built unless the streams owe nothing.
-            final(self).phase_spec() is Open && k is OneRtt && old(self).rec_room_ok(k) && room >= FULL_ACK_LEN + 1
+            final(self).phase_spec() is Open && k is OneRtt && old(self).room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
                 + crate::streams::POLL_MIN && r is None ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
             r matches Some((p, eliciting, ack_only)) ==> {
                 &&& final(self).phase_spec() is Open
@@ -1053,18 +1079,19 @@ impl Connection {
                 &&& eliciting == exists|i: int|
                     0 <= i < p@.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p@.frames[i]))
                 &&& ack_only == !eliciting
+                &&& !eliciting ==> lone_ack(p@)
                 &&& ack_only ==> old(self).recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack
                 // QC6-CUT5: an ack-eliciting packet has a record slot, and the congestion window's room or an owed probe
                 // (RFC 9002 §7: a full datagram's room, as quinn; §6.2.4: a probe ignores the window).
-                &&& eliciting ==> old(self).rec_room_ok(k)
+                &&& eliciting ==> old(self).room_after(k, n as nat)
                 &&& p@.frames.len() <= crate::sent::MAX_REC_FRAMES
                 &&& polled_in_packet(final(self).polled@, p@)
                 &&& k is Initial && eliciting ==> can_pad
             },
-            // D10 (b): `pend` holds exactly the pieces of the packet's frames, in its space.
-            r is None ==> final(self).settled(),
-            r matches Some((p, eliciting, _)) ==> pend_of(final(self).pend@, k) == frame_pieces(p@.frames)
-                && pend_kept_but(pend_empty(), final(self).pend@, k) && (!eliciting ==> final(self).settled()),
+            // D10 (b): `pend` gains exactly the pieces of the packet's frames, in its space.
+            r is None ==> final(self).pend@ == old(self).pend@,
+            r matches Some((p, _, _)) ==> pend_of(final(self).pend@, k) == frame_pieces(p@.frames)
+                && pend_kept_but(old(self).pend@, final(self).pend@, k),
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
@@ -1088,17 +1115,17 @@ impl Connection {
                 return None;
             },
         };
-        let (fs, n) = self.frames_b(k, room, can_pad, now, Tracked(bud));
+        let (fs, head) = self.frames_b(k, room, can_pad, n, now, Tracked(bud));
         let eliciting = is_ack_eliciting(fs.as_slice());
         proof {
-            lemma_eliciting(fs@, n as int);
-            lemma_polled_empty(self.polled@, frames_view(fs@), n as int);
-            lemma_pend_settled(self.pend@, k);
+            lemma_eliciting(fs@, head as int);
+            lemma_polled_empty(self.polled@, frames_view(fs@), head as int);
+            lemma_pend_kept(old(self).pend@, self.pend@, k);
         }
-        if !eliciting && !(n == 1 && self.ack_due(k, now)) {
+        if !eliciting && !(head == 1 && self.ack_due(k, now)) {
             return None;
         }
-        let p = self.make_packet(k, fs, pn_len, Ghost(n as int), Ghost(room as nat));
+        let p = self.make_packet(k, fs, pn_len, Ghost(head as int), Ghost(room as nat));
         Some((p, eliciting, !eliciting))
     }
 }
