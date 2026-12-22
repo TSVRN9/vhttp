@@ -6,6 +6,7 @@
 use vstd::prelude::*;
 
 use super::costs::*;
+use super::events::*;
 use super::needs::*;
 use super::state::*;
 use super::draw::*;
@@ -32,7 +33,7 @@ use crate::timers::kle;
 #[allow(unused_imports)]
 use quic::route::SpecTable;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_step::{pump_step, timeout_step};
+use quictls::api_spec::qs_step::{pump_step, qs_ev_cap, timeout_step};
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use crate::units::*;
@@ -362,6 +363,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         c: usize,
         g: SlotG<S>,
         pumped: bool,
+        ev: CapVec<AppEvent>,
         Ghost(a): Ghost<Self>,
         Ghost(base0): Ghost<SpecServer>,
         Ghost(ks): Ghost<Seq<Seq<u8>>>,
@@ -369,6 +371,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     ) -> (r: UnitOut)
         requires
             holed(a, *old(self), c as u64, g, pumped, base0),
+            ev.wf(),
+            ev.cap() <= qs_ev_cap(),
             old(b).n() >= x_finish(),
             tail_pre::<S>(a.v@.route, c as u64, g.q.view(), ks),
         ensures
@@ -399,7 +403,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost gh0 = g.hshake;
         proof {
             lemma_envelope_values();
+            lemma_ev_drop_values();
         }
+        drop_events(ev, QS_EV_CAP, Tracked(b));
         let (Ghost(qs), Ghost(ts)) = tail(&mut g.q, &mut self.route, &mut self.handler, c as u64, Ghost(ks), Tracked(b));
         proof {
             g.q.lemma_wf();
@@ -900,7 +906,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
         }
-        let r = self.finish(c, g, false, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
+        let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
             let rs = rand_of(rnd@);
@@ -990,7 +996,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
         }
-        let r = self.finish(c, g, true, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
+        let r = self.finish(c, g, true, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
             lemma_pump_end(v0, s1, cc, now, rand_of(rnd@), ev@, prog);

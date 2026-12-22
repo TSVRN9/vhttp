@@ -4,6 +4,7 @@
 use vstd::prelude::*;
 
 use super::costs::*;
+use super::events::*;
 use super::needs::*;
 use super::state::SlotG;
 #[allow(unused_imports)]
@@ -276,13 +277,15 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
                 S::lemma_paths(a, q.view(), 0);
                 qs = qs.push(q.view());
                 ts = ts.push(route.view());
+                lemma_ev_drop_values();
             }
+            drop_events(ev2, 0, Tracked(b));
         },
         None => {},
     }
     proof {
-        assert(b1 - b2 <= x_q(0));
-        assert(b2 - b.n() <= resp_part);
+        assert(b1 - b2 + SHELL_OPS <= x_q(0));
+        assert(b2 - b.n() <= resp_part + 1);
         q.lemma_wf();
         lemma_q_le(0, 0, q.mem_len());
     }
