@@ -187,6 +187,18 @@ proof fn lemma_quiet_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: 
     reveal(h3s_step_pump);
 }
 
+proof fn lemma_quiet_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_reset_step(old, tail, now, new, ev),
+    ensures
+        h3s_quiet(old.h3s, new.h3s),
+{
+    reveal(qs_reset_step);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+}
+
 /// `pump_backlog`'s steps from `v0`: up to `v1` the connection's and h3's teardown, then the CRYPTO feed, the stash's
 /// refeed and `settle`.
 #[verifier::spinoff_prover]
@@ -311,7 +323,7 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
         forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
             pump_step(old, now, r, new, ev, p) ==> answered(ans, new.h3s),
         forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
-            qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev) ==> answered(ans, new.h3s),
+            qs_reset_step(old, tail, now, new, ev) ==> answered(ans, new.h3s),
         forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
             transmit_step(old, now, new, p, o) ==> answered(ans, new.h3s),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> answered(ans, new.h3s),
@@ -337,6 +349,10 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
     assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
         pump_step(old, now, r, new, ev, p) implies h3s_quiet(o, n) by {
         reveal(pump_step);
+    }
+    assert forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+        qs_reset_step(old, tail, now, new, ev) implies h3s_quiet(o, n) by {
+        lemma_quiet_reset(old, tail, now, new, ev);
     }
     assert forall|now: u64, p: Option<PathId>, x: Seq<u8>| #[trigger]
         transmit_step(old, now, new, p, x) implies h3s_quiet(o, n) by {

@@ -325,7 +325,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             old(b).n() - final(b).n() <= x_qs_accept(d@.len() as nat),
     {
-        hide(quic::api_spec::p4d_pipe::accept_failed);
         proof {
             lemma_cost_floor(0, d@.len() as nat, 0);
             lemma_qs_cost_values();
