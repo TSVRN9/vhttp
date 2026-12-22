@@ -71,6 +71,7 @@ pub proof fn lemma_respond_kept(
         h3s_step_send_response(o, n, id, resp, fin, a0, a1, r),
     ensures
         kept(o, n),
+        n.started == o.started,
 {
     reveal(h3s_step_send_response);
     lemma_tp_kept_of(n.conn, o.conn);
@@ -90,6 +91,7 @@ pub proof fn lemma_body_kept(
         h3s_step_send_body(o, n, id, data, fin, a0, a1, r),
     ensures
         kept(o, n),
+        n.started == o.started,
 {
     reveal(h3s_step_send_body);
     lemma_tp_kept_of(n.conn, o.conn);

@@ -48,7 +48,7 @@ verus! {
 /// One event's charge, less its bytes: at most `on_complete`'s, plus two packet-key derivations (`Secrets`). The
 /// parameters were parsed as they arrived (`TlsTp`).
 pub open spec fn u_ev() -> nat {
-    k_bytes(2) + 2 * k_h3s() + 2 * x_packet_keys()
+    k_copy(2) + 2 * k_h3s() + 2 * x_packet_keys()
 }
 
 /// The bytes a `Send` event carries.
@@ -139,7 +139,7 @@ pub open spec fn apply_stop(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTl
 /// `apply`'s charge for `n` events carrying `sb` bytes to send: the pre-checks (which read each event once), then each
 /// event and the loop's step on it.
 pub open spec fn x_apply(n: nat, sb: nat) -> nat {
-    2 * k_h3s() + k_bytes(0) + n * (u_ev() + 2) + 0x10_0000 * sb
+    2 * k_h3s() + k_copy(0) + n * (u_ev() + 2) + 0x40 * sb
 }
 
 /// The send bytes of a prefix grow by the next event's.
@@ -253,7 +253,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             dv[i] == (SpecTlsEvent::Send { level: l, data: data@ }),
             !(l is OneRtt),
             apply_inv(s, old(self).view(), dv, i),
-            old(b).n() >= u_ev() + 0x10_0000 * send_len(dv[i]),
+            old(b).n() >= u_ev() + 0x40 * send_len(dv[i]),
         ensures
             final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
@@ -263,7 +263,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             apply_inv(s, final(self).view(), dv, i + 1),
-            old(b).n() - final(b).n() <= u_ev() + 0x10_0000 * send_len(dv[i]),
+            old(b).n() - final(b).n() <= u_ev() + 0x40 * send_len(dv[i]),
     {
         let ghost v0 = self.view();
         proof {
@@ -454,7 +454,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             events_ok(s, dv),
             s.h3s.conn.v_phase_spec() is Open,
             apply_inv(s, old(self).view(), dv, i as int),
-            old(b).n() >= u_ev() + 0x10_0000 * send_len(dv[i as int]),
+            old(b).n() >= u_ev() + 0x40 * send_len(dv[i as int]),
         ensures
             final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
@@ -465,7 +465,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             ok ==> apply_inv(s, final(self).view(), dv, i + 1),
             !ok ==> apply_stop(s, final(self).view(), dv),
-            old(b).n() - final(b).n() <= u_ev() + 0x10_0000 * send_len(dv[i as int]),
+            old(b).n() - final(b).n() <= u_ev() + 0x40 * send_len(dv[i as int]),
     {
         proof {
             assert(dv[i as int] == ev@[i as int].deep_view());
@@ -581,7 +581,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 s0 == old(self).view(),
                 b0 == old(b).n(),
                 b0 >= x_apply(ev@.len(), tls_send_bytes(dv)),
-                b0 - b.n() <= 2 * k_h3s() + k_bytes(0) + ev@.len() + i * (u_ev() + 1) + 0x10_0000 * tls_send_bytes(dv.take(i as int)),
+                b0 - b.n() <= 2 * k_h3s() + k_copy(0) + ev@.len() + i * (u_ev() + 1) + 0x40 * tls_send_bytes(dv.take(i as int)),
             decreases ev@.len() - i,
         {
             proof {

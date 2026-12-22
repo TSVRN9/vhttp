@@ -46,7 +46,7 @@ verus! {
 
 /// `tls_step`'s charge: the completion getter, `superseded`, two feeds and the sync.
 pub open spec fn x_tls_step(max: nat) -> nat {
-    k_h3s() + (k_h3s() + k_bytes(0)) + x_feeds(max) + 4 * k_h3s()
+    k_h3s() + (k_h3s() + k_copy(0)) + x_feeds(max) + 4 * k_h3s()
 }
 
 /// The feeds of one TLS step: Initial's (the only one that may send a flight), then Handshake's; or 1-RTT's alone, which
@@ -371,7 +371,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         requires
             old(self).s.wf(),
             qsg_core_ok(old(self).view()),
-            old(b).n() >= k_h3s() + k_bytes(0),
+            old(b).n() >= k_h3s() + k_copy(0),
         ensures
             final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
@@ -399,7 +399,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             !(old(self).view().level is Initial) && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
                 > old(self).view().init_end ==> !cont,
-            old(b).n() - final(b).n() <= k_h3s() + k_bytes(0),
+            old(b).n() - final(b).n() <= k_h3s() + k_copy(0),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;

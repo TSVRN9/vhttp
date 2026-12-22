@@ -445,12 +445,10 @@ proof fn lemma_send_budget(n: nat)
     h3::api::lemma_h3_cost_values();
     lemma_h3s_cost_values();
     assert(B_PUMP == 4096);
-    assert(x_fstep() == 0x5_0070);
-    assert(x_flush() == 0x4_0000 * 4112 + 16 * 0x5_0070);
+    assert(x_fstep() == 0x1_C070);
+    assert(x_flush() == 0x20 * 4096 + 0x1_0000 * 16 + 16 * 0x1_C070);
     let k = x_h3s_call(n);
-    assert(x_h3s_pump(0, n) == c_h3s_byte() * (0 + B_PUMP as nat + 1) + (0 + 1) * k);
-    assert((0 + 1) * k == k) by (nonlinear_arith);
-    assert(x_h3s_pump(0, n) >= 0x10_0000 * 4097 + x_h3s_call(n));
+    assert(x_h3s_pump(0, n) == 0x38_0000 + k);
     assert(0x100 * (cost_log2(n) + 1) <= 0x1000 * (cost_log2(n) + 1)) by (nonlinear_arith);
 }
 

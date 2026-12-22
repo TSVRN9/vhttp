@@ -48,8 +48,6 @@ use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
 use quic::api::route::route_size;
 use quic::conn::RAND_LEN;
-#[cfg(verus_keep_ghost)]
-use quic::datagram::MAX_DATAGRAM;
 #[allow(unused_imports)]
 use quic::datagram::PathId;
 use quic::h3s_event::AppEvent;
@@ -60,7 +58,7 @@ use quic::route::{ConnId, MAX_CONNS};
 use quic::tp::{default_transport_params, TransportParams};
 use quictls::api::QuicServerApi;
 #[cfg(verus_keep_ghost)]
-use quictls::api::{mem_qs, qs_rand, x_qs_bytes, x_qs_call};
+use quictls::api::{mem_qs, qs_rand, x_qs_call};
 use quictls::glue::Rand;
 use tls::codes::TLS_RAND_LEN;
 use tls::config::ServerConfig;
@@ -944,7 +942,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).inv(),
             old(self).v@.backlog.len() > 0,
             fresh_pool(rnd@, old(self).v@.route, None),
-            old(b).n() >= x_q(3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat) + 2 * x_tm()
+            old(b).n() >= x_bk() + 2 * x_tm()
                 + x_finish(),
         ensures
             final(self).inv(),
@@ -952,7 +950,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
-            old(b).n() - final(b).n() <= x_q(3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat)
+            old(b).n() - final(b).n() <= x_bk()
                 + 2 * x_tm() + x_finish(),
     {
         let ghost v0 = self.v@;
@@ -988,11 +986,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_unit_covers(0, v0.size);
             g.q.lemma_wf();
             g.q.lemma_wf();
-            lemma_q_le(
-                3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat,
-                3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat,
-                g.q.mem_len(),
-            );
+            lemma_q_le(0, 0, g.q.mem_len());
         }
         let (ev, Ghost(prog)) = g.q.pump_backlog(now, &rr, Tracked(b));
         let ghost ks = rand_ranges(rand_of(rnd@));

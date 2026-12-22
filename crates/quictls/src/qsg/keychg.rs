@@ -178,7 +178,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             ev.wf(),
             qsg_batch_ok(old(self).view()),
-            old(b).n() >= 2 * k_h3s() + k_bytes(0) + ev@.len(),
+            old(b).n() >= 2 * k_h3s() + k_copy(0) + ev@.len(),
         ensures
             final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
@@ -213,7 +213,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             old(self).view().h3s.conn.v_phase_spec() is Open && allowed_qs_key_changes_err(old(self).view(), tls_events(ev@))
                 ==> !ok,
-            old(b).n() - final(b).n() <= 2 * k_h3s() + k_bytes(0) + ev@.len(),
+            old(b).n() - final(b).n() <= 2 * k_h3s() + k_copy(0) + ev@.len(),
     {
         let ghost v0 = self.view();
         let (to_hs, done) = key_events(ev, Tracked(b));

@@ -8,6 +8,8 @@ use crate::api_spec::qs_view::*;
 use crate::glue::TlsCall;
 #[cfg(verus_keep_ghost)]
 use crate::glue::level_rank;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_step::QS_STASH_MAX;
 use quic::aead::MAX_UDP_PAYLOAD;
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_inv;
@@ -116,9 +118,9 @@ pub open spec fn qsg_phase_ok(c: SpecConn, t: SpecTls) -> bool {
     c.v_peer_tp_known_spec() ==> spec_rank(t.hs.phase) <= 1
 }
 
-/// A stashed datagram fits a UDP payload.
+/// A stashed datagram is at most `QS_STASH_MAX` bytes.
 pub open spec fn qsg_stash_ok(stash: Option<(Seq<u8>, PathId)>) -> bool {
-    stash matches Some((d, _)) ==> d.len() <= MAX_UDP_PAYLOAD
+    stash matches Some((d, _)) ==> d.len() <= QS_STASH_MAX
 }
 
 /// No discarded keys (RFC 9001 §4.9.1, §4.9.2) and no 1-RTT key past a failed handshake (RFC 8446 §6).

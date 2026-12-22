@@ -176,15 +176,15 @@ proof fn lemma_tx_left(a: SpecQuicServer, now: u64, z: SpecQuicServer, p: Option
     assert(polls_left(z) < polls_left(m));
 }
 
-/// `calls` transmits of at most `x_q(MAX_DATAGRAM)`, and one more, fit `MAX_POLLS` of them.
+/// `calls` transmits of at most `x_tx()`, and one more, fit `MAX_POLLS` of them.
 pub proof fn lemma_tx_room(calls: nat)
     requires
         calls < MAX_POLLS,
     ensures
-        calls * x_q(MAX_DATAGRAM as nat) + x_q(MAX_DATAGRAM as nat) == (calls + 1) * x_q(MAX_DATAGRAM as nat),
-        (calls + 1) * x_q(MAX_DATAGRAM as nat) <= MAX_POLLS as nat * x_q(MAX_DATAGRAM as nat),
+        calls * x_tx() + x_tx() == (calls + 1) * x_tx(),
+        (calls + 1) * x_tx() <= MAX_POLLS as nat * x_tx(),
 {
-    let t = x_q(MAX_DATAGRAM as nat);
+    let t = x_tx();
     assert(calls * t + t == (calls + 1) * t) by (nonlinear_arith);
     assert((calls + 1) * t <= MAX_POLLS as nat * t) by (nonlinear_arith)
         requires
@@ -195,15 +195,24 @@ pub proof fn lemma_tx_room(calls: nat)
 /// A unit that sends `k` datagrams: their calls, the one that finds nothing, and the bookkeeping fit `x_transmit(k, n)`.
 proof fn lemma_tx_covers(k: nat, n: nat)
     ensures
-        (k + 1) * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + SHELL_OPS <= x_transmit(k, n),
+        (k + 1) * x_tx() + 4 * x_q(0) + x_tm() + SHELL_OPS <= x_transmit(k, n),
+        (k + 1) * x_tx() == k * x_tx() + x_tx(),
+        k <= MAX_POLLS ==> (k + 1) * x_tx() <= (MAX_POLLS as nat + 1) * x_tx(),
 {
     lemma_unit_covers(0, n);
-    let t = x_q(MAX_DATAGRAM as nat);
+    let t = x_tx();
     let g = c_turn_dgram();
     assert((k + 1) * t <= g * k + t) by (nonlinear_arith)
         requires
             t <= g,
     ;
+    assert((k + 1) * t == k * t + t) by (nonlinear_arith);
+    if k <= MAX_POLLS {
+        assert((k + 1) * t <= (MAX_POLLS as nat + 1) * t) by (nonlinear_arith)
+            requires
+                k <= MAX_POLLS,
+        ;
+    }
 }
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
@@ -301,7 +310,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             addrs_ok(old(g).addrs, s0.addrs),
             S::qs_paths(s0.q).subset_of(s0.addrs.dom()),
             no_adds(qlog(s0.q)),
-            old(b).n() >= MAX_POLLS as nat * x_q(MAX_DATAGRAM as nat),
+            old(b).n() >= MAX_POLLS as nat * x_tx(),
         ensures
             final(g).q.wf(),
             final(g).addrs == old(g).addrs,
@@ -320,7 +329,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             transmit_step(r.1@[r.0 as int], now, r.1@[r.0 + 1], None, Seq::empty()),
             r.3@.len() == h0.len() + r.0 && r.3@.take(h0.len() as int) == h0,
             forall|i: int| 0 <= i < r.0 ==> #[trigger] sent_at(r.3@, h0.len() as int, s0, now, r.2@, r.1@, i),
-            old(b).n() - final(b).n() <= (r.0 + 1) * x_q(MAX_DATAGRAM as nat),
+            old(b).n() - final(b).n() <= (r.0 + 1) * x_tx(),
     {
         let ghost mut chain = seq![g.q.view()];
         let ghost mut paths = Seq::<PathId>::empty();
@@ -356,14 +365,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 n0 == h0.len(),
                 h.take(n0) == h0,
                 forall|i: int| 0 <= i < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, i),
-                b0 >= MAX_POLLS as nat * x_q(MAX_DATAGRAM as nat),
-                b0 - b.n() <= (k + (if done { 1int } else { 0int })) * x_q(MAX_DATAGRAM as nat),
+                b0 >= MAX_POLLS as nat * x_tx(),
+                b0 - b.n() <= (k + (if done { 1int } else { 0int })) * x_tx(),
             decreases (if done { 0int } else { 1int }), polls_left(g.q.view()),
         {
             let ghost a1 = g.q.view();
             proof {
                 g.q.lemma_wf();
-                lemma_q_le(MAX_DATAGRAM as nat, MAX_DATAGRAM as nat, g.q.mem_len());
+                lemma_q_le(0, 0, g.q.mem_len());
                 lemma_tx_room(k as nat);
             }
             let (p, out) = g.q.transmit(now, Tracked(b));

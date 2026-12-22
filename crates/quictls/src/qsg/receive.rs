@@ -54,7 +54,7 @@ use quic::h3s_event::AppEvent;
 use quic::lifecycle::Phase;
 use super::settle::*;
 #[cfg(verus_keep_ghost)]
-use crate::api::x_qs_bytes;
+use crate::api::x_qs_rx;
 use quic::payload::PacketKind;
 use tls::flight::Level;
 
@@ -67,7 +67,7 @@ pub open spec fn k_rx(d: nat) -> nat {
 
 /// AEAD_LIMIT_REACHED's charge.
 pub open spec fn x_aead() -> nat {
-    k_bytes(0) + 3 * k_h3s()
+    k_copy(0) + 3 * k_h3s()
 }
 
 /// `refeed`'s charge: the pipeline's refeed of `d`, then the 1-RTT feed of at most `max` bytes.
@@ -200,6 +200,8 @@ pub proof fn lemma_rx_pipe(v0: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>, p
         held_ok_plus(s1.h3s.conn, max),
         v_loads_ok(s1.h3s.conn),
         ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+        s1.h3s.started == v0.h3s.started,
+        s1.h3s.conn.v_phase_spec() is Open ==> v0.h3s.conn.v_phase_spec() is Open,
 {
     reveal(h3s_step_receive_kp);
     let c0 = v0.h3s.conn;
@@ -212,6 +214,7 @@ pub proof fn lemma_rx_pipe(v0: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>, p
         }
     }
     lemma_loads_g(c1, c0, dgram_g(d));
+    lemma_kept_g_elim(c1, c0, dgram_g(d));
     assert forall|k: PacketKind| #[trigger] c1.v_crypto_held(k) <= MAX_CRYPTO_BUFFER + max by {
         assert(c0.v_crypto_held(k) <= MAX_CRYPTO_BUFFER);
     }
@@ -223,25 +226,24 @@ pub proof fn lemma_ledger_receive(d: nat, m: nat, n: nat)
     requires
         m <= d,
     ensures
-        x_rx(d, m) + x_aead() + x_stash(d) + x_settle(2 * d) <= x_qs_bytes(d, n),
+        x_rx(d, m) + x_aead() + x_stash(d) + x_settle(2 * d) <= x_qs_rx(d, n),
 {
     lemma_ledger_flight();
     lemma_cost_floor(0, d, n);
     tls::api::lemma_tls_cost_values();
     assert(tls::hs_exec::EV_CAP == 6);
     assert(tls::api::c_tls_byte() * (m + 1) == 0x200 * m + 0x200);
-    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b72e00c);
-    assert(x_apply(EV_CAP as nat, 0) == 0xbd2e00c);
-    assert(x_feed(Level::Initial, m) == 0x1089ca2554 + 0x100800 * m);
-    assert(x_feed(Level::Handshake, m) == 0x1a2a2554 + 0x100800 * m);
-    assert(x_feed(Level::OneRtt, m) == 0x1a2a2554 + 0x100800 * m);
+    assert(u_ev() == 0x80 + 3 * k_h3s() + 0x2000);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0xE2A18C);
+    assert(x_apply(EV_CAP as nat, 0) == 0xA0E30C);
+    assert(x_feed(Level::Initial, m) == 0xE35E6D4 + 0x840 * m);
+    assert(x_feed(Level::Handshake, m) == 0xDF42854 + 0x840 * m);
+    assert(x_feed(Level::OneRtt, m) == 0xDF42854 + 0x840 * m);
     assert(k_rx(d) == k_bytes(d) + 0x4_0000 * d + 1 + 13608);
-    assert(x_rx(d, m) <= 0x10c3db4b58 + 0x280000 * d + 0x301800 * m + 0x10_0000);
-    assert(x_aead() <= 0x300_0000);
+    assert(x_rx(d, m) <= 0x2A80_0000 + 0x120000 * d + 0x18C0 * m);
+    assert(x_aead() <= 0x20_0000);
     let l = 2 * d;
-    assert((l + 1) * k_h3s() == 0x81a000 * l + 0x81a000);
-    assert(x_settle(l) == 0x203ab6000 + 0x91a000 * l);
+    assert(x_settle(l) == 0x4D_0000 + 7 * k_h3s() + 0x10_0000 * l);
 }
 
 /// `rx_step`'s outcome from `v0`: the pipeline to `s1`, then TLS's step to `v`.
@@ -252,6 +254,7 @@ pub open spec fn rx_step_post(v0: SpecQuicServer, s1: SpecQuicServer, v: SpecQui
         s1.failed_lh)
     &&& s1.sec == sec_after(v0.kp, s1.kp, v0.sec)
     &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, ..v0 })
+    &&& s1.h3s.conn.v_phase_spec() is Open ==> v0.h3s.conn.v_phase_spec() is Open
     &&& kp_ok(s1)
     &&& kp_step(s1, v)
     &&& ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + d.len()
@@ -287,10 +290,6 @@ pub proof fn lemma_settle_mono(a: nat, c: nat)
     ensures
         x_settle(a) <= x_settle(c),
 {
-    assert((a + 1) * k_h3s() <= (c + 1) * k_h3s()) by (nonlinear_arith)
-        requires
-            a <= c,
-    ;
 }
 
 /// `rx_post` from its parts: the pipeline (`v0` to `s1`), TLS's step (`s1` to `s2`), and the refeed (`s2` to `v`
@@ -519,6 +518,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             held_ok_plus(final(self).view().h3s.conn, feed_max(d@)),
             v_loads_ok(final(self).view().h3s.conn),
             ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + d@.len(),
+            final(self).view().h3s.conn.v_phase_spec() is Open ==> old(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() - final(b).n() <= k_rx(d@.len() as nat),
     {
         let ghost v0 = self.view();
@@ -718,7 +718,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let live1 = self.s.is_live(PacketKind::OneRtt, Tracked(b));
         let ph = self.s.phase(Tracked(b));
-        let keep = !live1 && d.len() <= MAX_UDP_PAYLOAD && matches!(ph, Phase::Open) && self.crypto_pending(Tracked(b));
+        let keep = !live1 && d.len() <= QS_STASH_MAX && matches!(ph, Phase::Open) && self.crypto_pending(Tracked(b));
         // The datagram this one replaces drops here: one allocation (ruling QSG-R7).
         tick(Tracked(b), 1);
         if keep {
@@ -740,13 +740,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         CapVec<AppEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(d@.len() as nat, old(self).mem_len()),
+            old(b).n() >= x_qs_rx(d@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
-            old(b).n() - final(b).n() <= x_qs_bytes(d@.len() as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_rx(d@.len() as nat, old(self).mem_len()),
     {
         let ghost v0 = self.view();
         proof {

@@ -161,7 +161,7 @@ proof fn lemma_start_wf(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>
 
 /// `start_h3`'s bound: three getters, at most a close (`now`, `close`), h3's call and the queue push.
 pub open spec fn x_start() -> nat {
-    0x20_0000
+    0x8_0000
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
@@ -307,7 +307,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
 /// `pump`'s bound at any state size: per unit of the held events' load its share of the poll, the feed and the
 /// application buffer, and a constant for the start and the flush (`x_flush`).
 pub open spec fn x_pump_core(l: nat) -> nat {
-    0x50_0000 * l + 0x6000_0000
+    0x10_0000 * l + 0x38_0000
 }
 
 /// The core bound is within the trait's `pump` share at every size `n` (`x_h3s_call(n)` is at least the unit).
@@ -318,29 +318,26 @@ pub proof fn lemma_pump_core_le(l: nat, n: nat)
     lemma_h3s_cost_values();
     assert(B_PUMP == 4096);
     let k = x_h3s_call(n);
-    assert(k >= 0x80_0000);
-    assert((l + 1) * k >= (l + 1) * 0x80_0000) by (nonlinear_arith)
-        requires k >= 0x80_0000;
-    assert(x_h3s_pump(l, n) == 0x10_0000 * (l + 4097) + (l + 1) * k);
+    assert(x_h3s_pump(l, n) == 0x10_0000 * l + 0x38_0000 + k);
 }
 
 /// The pieces of one pump fit its bound: start, poll, buffer, feed, flush.
 proof fn lemma_pump_parts(l: nat, m: nat, fl: nat)
     requires
         m <= l,
-        fl <= 0x1_0000 * l + 0x45_0000 * m,
+        fl <= 0x200 * l + 0xE_C000 * m,
     ensures
         x_start() + x_conn(m) + (7 * m + 1) + fl + x_flush() + 1 <= x_pump_core(l),
 {
     lemma_conn_cost_values();
     assert(B_PUMP == 4096);
-    assert(x_fstep() == 0x5_0070);
-    assert(x_flush() == 0x4_0000 * 4112 + 16 * 0x5_0070);
-    assert(x_conn(m) == 0x4_0000 * m + 0x4_0000);
-    assert(0x4_0000 * m + 7 * m + 0x45_0000 * m + 0x1_0000 * l <= 0x50_0000 * l) by (nonlinear_arith)
+    assert(x_fstep() == 0x1_C070);
+    assert(x_flush() == 0x20 * 4096 + 0x1_0000 * 16 + 16 * 0x1_C070);
+    assert(x_conn(m) == 0x20 * m + 0x1_0000);
+    assert(0x20 * m + 7 * m + 0xE_C000 * m + 0x200 * l <= 0x10_0000 * l) by (nonlinear_arith)
         requires m <= l;
-    assert(0x4_0000 * 4112 + 16 * 0x5_0070 == 0x4090_0700nat) by (compute_only);
-    assert(x_start() + x_flush() + 0x4_0000 + 2 <= 0x6000_0000);
+    assert(0x20 * 4096 + 0x1_0000 * 16 + 16 * 0x1_C070 == 0x2E_0700nat) by (compute_only);
+    assert(x_start() + x_flush() + 0x1_0000 + 2 <= 0x38_0000);
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -371,7 +368,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_unfold_v_events_spec(c0);
             lemma_load_ge_len(ev0);
             assert(ev0.len() == c0.streams.events.len());
-            lemma_pump_parts(h3s_pending_events(v0), ev0.len(), 0x1_0000 * h3s_pending_events(v0) + 0x45_0000 * ev0.len());
+            lemma_pump_parts(h3s_pending_events(v0), ev0.len(), 0x200 * h3s_pending_events(v0) + 0xE_C000 * ev0.len());
             lemma_pump_parts(l, 0, 0);
             lemma_pump_kept_refl(c0);
             lemma_path_refl(v0.pending);
@@ -516,7 +513,7 @@ proof fn lemma_core_mono(l0: nat, l1: nat, n: nat)
         x_pump_core(l1) <= x_h3s_pump(l0, n),
 {
     lemma_pump_core_le(l0, n);
-    assert(0x50_0000 * l1 <= 0x50_0000 * l0) by (nonlinear_arith)
+    assert(0x10_0000 * l1 <= 0x10_0000 * l0) by (nonlinear_arith)
         requires l1 <= l0;
 }
 

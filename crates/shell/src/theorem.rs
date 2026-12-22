@@ -902,16 +902,16 @@ pub open spec fn log2(n: nat) -> nat
 /// docs/rca/2026-12-03-turn-cost-below-callee-costs.md) so one turn covers the calls it makes: `lemma_unit_covers` (in
 /// `units_g::costs`) proves each unit's share at least the callees' bounds.
 pub closed spec fn c_turn_byte() -> nat {
-    0x800_0000
+    0x34_0000
 }
 
 /// One datagram sent: the connection call that makes it, its `MAX_DATAGRAM` bytes included.
 pub closed spec fn c_turn_dgram() -> nat {
-    0x30_0000_0000
+    0x2D00_0000
 }
 
 pub closed spec fn c_turn_unit() -> nat {
-    0x1000_0000_0000
+    0x2_A000_0000
 }
 
 pub closed spec fn c_turn_level() -> nat {
@@ -985,10 +985,16 @@ pub open spec fn size_step() -> nat {
     0x400
 }
 
-/// A unit's own per-unit and per-level shares: a quarter of `c_turn_unit()` and of `c_turn_level()`. The unit share
-/// is derived, not chosen: the least power of two over a backlog unit's fixed calls (`units_g::costs::lemma_unit_covers`).
+/// The shares of a turn's fixed cost, derived from the calls each covers (`units_g::costs::lemma_unit_covers`): `c_unit_share`
+/// for a datagram's or a timer's fixed calls, for a transmit's last call and for `turn`'s own work; `c_pump_share` for a
+/// backlog step, which refeeds a stash and feeds h3 up to `B_PUMP` bytes. The level share is a quarter of
+/// `c_turn_level()`.
 pub closed spec fn c_unit_share() -> nat {
-    0x400_0000_0000
+    0x4000_0000
+}
+
+pub closed spec fn c_pump_share() -> nat {
+    0x2_1000_0000
 }
 
 pub closed spec fn c_level_share() -> nat {
@@ -1006,6 +1012,11 @@ pub open spec fn x_datagram(d: nat, n: nat) -> nat {
     c_turn_byte() * (d + 1) + x_unit(n)
 }
 
+/// The unit a turn runs: a datagram of `d` bytes, a due timer or a backlog step.
+pub open spec fn x_work(d: nat, n: nat) -> nat {
+    c_turn_byte() * (d + 1) + x_pump(n)
+}
+
 /// `Units::on_timer`: one due slot.
 pub open spec fn x_timer(n: nat) -> nat {
     x_unit(n)
@@ -1013,7 +1024,7 @@ pub open spec fn x_timer(n: nat) -> nat {
 
 /// `Units::pump`: one backlog step.
 pub open spec fn x_pump(n: nat) -> nat {
-    x_unit(n)
+    c_pump_share() + c_level_share() * (log2(n) + 1)
 }
 
 /// `Units::transmit` for `k` datagrams sent: each one's call, then the call that finds nothing and the bookkeeping.
@@ -1083,16 +1094,16 @@ pub proof fn lemma_log2_step(n: nat)
     }
 }
 
-/// One unit at size `n0` (a datagram of `d` bytes; a timer or pump unit is `d == 0`'s case, since
-/// `x_timer(n) == x_pump(n) <= x_datagram(0, n)`), then `transmit` at the size the unit left (`n1`), then `turn`'s own
+/// One unit at size `n0` (`x_work`: a datagram of `d` bytes, or a timer or pump unit at `d == 0`), then `transmit` at the size the unit left (`n1`), then `turn`'s own
 /// work, fit `x_turn(d, k, n0)`.
 pub proof fn lemma_units_fit_turn(d: nat, k: nat, n0: nat, n1: nat)
     requires
         n1 <= n0 + size_step(),
     ensures
-        x_datagram(d, n0) + x_transmit(k, n1) + x_unit(n0) <= x_turn(d, k, n0),
-        x_timer(n0) <= x_datagram(0, n0),
-        x_pump(n0) <= x_datagram(0, n0),
+        x_work(d, n0) + x_transmit(k, n1) + x_unit(n0) <= x_turn(d, k, n0),
+        x_datagram(d, n0) <= x_work(d, n0),
+        x_timer(n0) <= x_work(0, n0),
+        x_pump(n0) <= x_work(0, n0),
 {
     lemma_log2_step(n0);
     lemma_log2_mono(n1, n0 + size_step());
@@ -1110,14 +1121,14 @@ pub proof fn lemma_units_fit_turn(d: nat, k: nat, n0: nat, n1: nat)
     ;
 }
 
-/// The shares' relation to the turn's constants: a quarter of the per-unit and of the per-level, and the per-level
-/// share at most a sixteenth of the per-unit share (what `lemma_units_fit_turn` needs for a unit's growth of the tree
+/// The shares' relation to the turn's constants: the unit run, the transmit and the turn's own work with room for sixteen
+/// level shares, and a quarter of the per-level (what `lemma_units_fit_turn` needs for a unit's growth of the tree
 /// height term, `lemma_log2_step`).
 pub proof fn lemma_shares()
     ensures
-        c_turn_unit() == 4 * c_unit_share(),
+        c_pump_share() + 2 * c_unit_share() + 16 * c_level_share() <= c_turn_unit(),
+        c_unit_share() <= c_pump_share(),
         c_turn_level() == 4 * c_level_share(),
-        16 * c_level_share() <= c_unit_share(),
 {
 }
 
@@ -1149,11 +1160,12 @@ pub proof fn lemma_theorem_mem_values()
 
 pub proof fn lemma_turn_values()
     ensures
-        c_turn_byte() == 0x800_0000,
-        c_turn_dgram() == 0x30_0000_0000,
-        c_turn_unit() == 0x1000_0000_0000,
+        c_turn_byte() == 0x34_0000,
+        c_turn_dgram() == 0x2D00_0000,
+        c_turn_unit() == 0x2_A000_0000,
         c_turn_level() == 0x1_0000,
-        c_unit_share() == 0x400_0000_0000,
+        c_unit_share() == 0x4000_0000,
+        c_pump_share() == 0x2_1000_0000,
         c_level_share() == 0x4000,
 {
 }

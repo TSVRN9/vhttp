@@ -56,7 +56,7 @@ use inv::*;
 
 verus! {
 
-/// The memory the glue holds of its own: the stash's datagram (at most `MAX_UDP_PAYLOAD` bytes), the key slots and
+/// The memory the glue holds of its own: the stash's datagram (at most `QS_STASH_MAX` bytes), the key slots and
 /// the transport parameters' parser but for its ID set, which `TlsTp::mem_len` counts.
 pub open spec fn qsg_own_mem() -> nat {
     0x1_0000

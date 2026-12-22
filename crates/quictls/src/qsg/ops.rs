@@ -348,12 +348,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     pub fn transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: (Option<PathId>, CapVec<u8>))
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            old(b).n() >= x_qs_tx(old(self).mem_len()),
         ensures
             final(self).wf(),
             r.1.wf(),
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
-            old(b).n() - final(b).n() <= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_tx(old(self).mem_len()),
     {
         hide(qsg_inv);
         hide(x_seal);
@@ -371,13 +371,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     >)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(0, old(self).mem_len()),
+            old(b).n() >= x_qs_call(old(self).mem_len()),
         ensures
             final(self).wf(),
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             timeout_step(old(self).view(), now, rand@, final(self).view(), ev@),
-            old(b).n() - final(b).n() <= x_qs_bytes(0, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_call(old(self).mem_len()),
     {
         let ghost v0 = self.view();
         proof {
@@ -493,7 +493,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     pub fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (out: CapVec<CidUpdate>)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(
+            old(b).n() >= x_qs_copy(
                 old(self).view().v_conn_spec().v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
                 old(self).mem_len(),
             ),
@@ -501,7 +501,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).wf(),
             out.wf(),
             qs_poll_cids_step(old(self).view(), final(self).view(), out@),
-            old(b).n() - final(b).n() <= x_qs_bytes(
+            old(b).n() - final(b).n() <= x_qs_copy(
                 old(self).view().v_conn_spec().v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
                 old(self).mem_len(),
             ),
@@ -534,14 +534,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     >)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() >= x_qs_call(old(self).mem_len()),
         ensures
             final(self).wf(),
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), ev@),
             qs_reset_step(old(self).view(), tail@, now, final(self).view(), ev@),
-            old(b).n() - final(b).n() <= x_qs_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_call(old(self).mem_len()),
     {
         let ghost v0 = self.view();
         proof {
@@ -788,7 +788,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// The glue's own `drop_empty` (its connection and h3 hold nothing to free), TLS's (`c_tls_drop`, a constant), then
-    /// the stash, charged by the bytes it may hold (one UDP payload), as the glue charges its queue (ruling QSG-R4).
+    /// the stash, charged by the bytes it may hold (at most `QS_STASH_MAX` bytes), as the glue charges its queue (ruling QSG-R4).
     pub fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
@@ -802,6 +802,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_ledger_getters(self.s.mem_len(), self.mem_len());
             quic::h3_server_api::lemma_h3s_cost_values();
+            quic::h3s_held::lemma_held_values();
             tls::api::lemma_tls_cost_values();
         }
         // The packet keys and 1-RTT secrets go zeroed (RFC 8446 §6, tr-43); the key phase zeroes its own (`KeyPhase`'s Drop).
@@ -813,8 +814,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let QuicServerG { s, tls, .. } = g;
         s.drop_empty(Tracked(b));
         tls.drop_empty(Tracked(b));
-        // The stash (one UDP payload) drops at the end of this fn.
-        tick(Tracked(b), quic::aead::MAX_UDP_PAYLOAD as u64 + 1);
+        // The stash (at most `QS_STASH_MAX` bytes) drops at the end of this fn.
+        tick(Tracked(b), crate::api_spec::qs_step::QS_STASH_MAX as u64 + 1);
     }
 }
 

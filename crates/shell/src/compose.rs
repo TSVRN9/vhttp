@@ -1125,7 +1125,7 @@ pub proof fn lemma_x_turn_mono(d: nat, a: nat, b: nat, n: nat)
 pub proof fn lemma_turn_used(din: nat, ks: nat, out: nat, n0: nat, n1: nat, x: nat, b3: nat, b4: nat)
     requires
         x == X_TURN(),
-        x - b3 <= x_datagram(din, n0),
+        x - b3 <= x_work(din, n0),
         b3 - b4 <= x_transmit(ks, n1),
         n1 <= n0 + size_step(),
         ks <= out,
@@ -1169,7 +1169,7 @@ pub proof fn lemma_turn_preserves(
         v4.hist.take(v3.hist.len() as int) == v3.hist,
         all_sent(v4.hist, v3.hist.len() as int, v4.hist.len() as int),
         ks == sent_dgrams(v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int)),
-        X_TURN() - b3 <= x_datagram(din, v0.size),
+        X_TURN() - b3 <= x_work(din, v0.size),
         b3 - b4 <= x_transmit(ks, v3.size),
     ensures
         server_ok(v4.hist, v4.cfg),

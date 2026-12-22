@@ -76,7 +76,7 @@ pub fn kind(l: Level) -> (k: PacketKind)
 /// `feed_read`'s charge: the read of at most `max` bytes, and the end getter that bounds the count, at the glue's
 /// largest size.
 pub open spec fn x_feed_read(max: nat) -> nat {
-    0x10_0000 * (max + 1) + 2 * k_h3s()
+    0x40 * max + 2 * k_h3s()
 }
 
 /// What TLS's step at level `l` may send (`TlsApi::on_crypto`, ruling TLSI-R3b): the flight answers Initial data only.
@@ -509,7 +509,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         requires
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
-            old(b).n() >= k_bytes(0) + x_forget(),
+            old(b).n() >= k_copy(0) + x_forget(),
         ensures
             final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
@@ -534,7 +534,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(old(self).view(), final(self).view()),
             !was ==> final(self).view().keys[2] is None,
             was ==> final(self).view().keys[2] == old(self).view().keys[2],
-            old(b).n() - final(b).n() <= k_bytes(0) + x_forget(),
+            old(b).n() - final(b).n() <= k_copy(0) + x_forget(),
     {
         //= https://www.rfc-editor.org/rfc/rfc8446#section-6
         //# Servers and
@@ -570,7 +570,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 == Err::<Seq<SpecTlsEvent>, u64>(code),
             v0.h3s.conn.v_phase_spec() is Open,
             was ==> l is OneRtt,
-            old(b).n() >= k_bytes(0) + x_forget(),
+            old(b).n() >= k_copy(0) + x_forget(),
         ensures
             final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
@@ -580,7 +580,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             feed_tls_post(v0, final(self).view(), l, data, rt, was, false),
-            old(b).n() - final(b).n() <= k_bytes(0) + x_forget(),
+            old(b).n() - final(b).n() <= k_copy(0) + x_forget(),
     {
         self.tls_failed(code, was, now, Tracked(b));
         proof {
@@ -681,7 +681,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 proof {
                     lemma_cost_floor(0, 0, 0);
                     lemma_h3s_cost_values();
-                    assert(x_apply(EV_CAP as nat, send_max(l)) >= k_bytes(0) + x_forget());
+                    assert(x_apply(EV_CAP as nat, send_max(l)) >= k_copy(0) + x_forget());
                 }
                 self.feed_tls_err(code, was, now, Ghost(v0), Ghost(l), Ghost(data@), Ghost(r.tls@), Tracked(b));
                 false

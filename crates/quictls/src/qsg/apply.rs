@@ -60,7 +60,12 @@ verus! {
 
 /// A glue call with `d` bytes at the glue's largest size.
 pub open spec fn k_bytes(d: nat) -> nat {
-    0x10_0000 * (d + 1) + k_h3s()
+    0x5_0000 * (d + 1) + k_h3s()
+}
+
+/// A glue call that copies `d` bytes in or out, at the glue's largest size.
+pub open spec fn k_copy(d: nat) -> nat {
+    0x40 * d + k_h3s()
 }
 
 /// A step that keeps the CRYPTO state, does not reopen, keeps every drained level and the STREAM measure keeps the
@@ -129,7 +134,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             code <= 0x3fff_ffff_ffff_ffff,
-            old(b).n() >= k_bytes(0),
+            old(b).n() >= k_copy(0),
         ensures
             // Only `pump` starts h3, so what is due to it (`h3s_due`) moves by the events alone.
             final(self).view().h3s.started == old(self).view().h3s.started,
@@ -148,7 +153,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_phase_spec() is Closing
                 && final(self).view().h3s.conn.v_close_spec() == Some((false, code, Seq::<u8>::empty())),
             !(final(self).view().h3s.conn.v_phase_spec() is Open),
-            old(b).n() - final(b).n() <= k_bytes(0),
+            old(b).n() - final(b).n() <= k_copy(0),
     {
         let ghost v0 = self.view();
         proof {
@@ -174,7 +179,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             !(l is OneRtt),
-            old(b).n() >= k_bytes(data@.len() as nat),
+            old(b).n() >= k_copy(data@.len() as nat),
         ensures
             final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
@@ -194,7 +199,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ),
             final(self).view().h3s.conn.v_hs_known_same(old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_phase_spec() == old(self).view().h3s.conn.v_phase_spec(),
-            old(b).n() - final(b).n() <= k_bytes(data@.len() as nat),
+            old(b).n() - final(b).n() <= k_copy(data@.len() as nat),
     {
         let ghost v0 = self.view();
         proof {
@@ -229,7 +234,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !old(self).view().h3s.conn.v_peer_tp_known_spec(),
             old(self).view().tls.hs.phase is WaitFinished,
             old(self).tls.got matches Some(r) && super::tls_tp::tp_parsed(r, tp),
-            old(b).n() >= 2 * k_bytes(0),
+            old(b).n() >= 2 * k_copy(0),
         ensures
             final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
@@ -258,7 +263,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 )
             },
             old(self).view().h3s.conn.v_phase_spec() is Open && allowed_qs_tp_err(old(self).view().h3s.conn, tp) ==> !ok,
-            old(b).n() - final(b).n() <= 2 * k_bytes(0),
+            old(b).n() - final(b).n() <= 2 * k_copy(0),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -430,7 +435,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
             old(self).view().h3s.conn.v_phase_spec() is Open,
             tp_known(old(self).view().h3s.conn),
-            old(b).n() >= k_bytes(2) + 2 * k_h3s(),
+            old(b).n() >= k_copy(2) + 2 * k_h3s(),
         ensures
             final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
@@ -457,7 +462,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view().level is OneRtt && final(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             // No stop: `v_complete_close_ok`'s two refusals need another ALPN or missing parameters.
             final(self).view().h3s.conn.v_phase_spec() is Open,
-            old(b).n() - final(b).n() <= k_bytes(2) + 2 * k_h3s(),
+            old(b).n() - final(b).n() <= k_copy(2) + 2 * k_h3s(),
     {
         let ghost v0 = self.view();
         proof {

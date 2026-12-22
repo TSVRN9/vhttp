@@ -16,22 +16,17 @@ use crate::timers::{lg, tcost};
 #[cfg(verus_keep_ghost)]
 use quic::codes::MAX_CID_LEN;
 #[cfg(verus_keep_ghost)]
-use quic::conn::B_PUMP;
-#[cfg(verus_keep_ghost)]
-use quic::datagram::MAX_DATAGRAM;
-#[cfg(verus_keep_ghost)]
 use quic::route::MAX_CONNS;
 
 verus! {
 
 /// Responses one unit sends; the rest stay held by the glue (C34, `QuicServerApi::next_request`) and keep the slot on
-/// the backlog ring (`has_backlog`). One: a backlog unit's `pump_backlog` (its refeed charged at `MAX_UDP_PAYLOAD`) and
-/// `finish` leave room for one within `x_pump`.
+/// the backlog ring (`has_backlog`). One: a backlog unit's `pump_backlog` and `finish` leave room for one within `x_pump`.
 pub const RESP_PER_UNIT: u64 = 1;
 
 /// What the shell's own table work in one unit ticks at most: the slot taken out and put back, a ring pop and two pushes
-/// (one unit each, exact in their ensures) and the path scan (`PATH_SCAN`). It fits the slack between a connection
-/// call's stated cost and its share `x_q` (`lemma_q_le`), so no share grew for it.
+/// (one unit each, exact in their ensures) and the path scan (`PATH_SCAN`). Each connection call's share (`x_q` and its
+/// siblings) holds it beside the call's stated cost (`lemma_q_le`).
 pub const SHELL_OPS: u64 = 0x100;
 
 /// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` per path.
@@ -45,9 +40,25 @@ pub open spec fn poll_bytes() -> nat {
     UPDATES_CAP as nat * (MAX_CID_LEN as nat + 16)
 }
 
-/// One connection call on `d` bytes, at the largest connection.
+/// One connection call that copies `d` bytes in or out (0: a getter, a timeout, a teardown step), at the largest
+/// connection, and the shell's own work around it.
 pub open spec fn x_q(d: nat) -> nat {
-    quictls::api::x_qs_bytes(d, quictls::api::mem_qs())
+    quictls::api::x_qs_copy(d, quictls::api::mem_qs()) + SHELL_OPS as nat
+}
+
+/// A datagram of `d` bytes given to a connection: the pipeline and TLS's fixed work (`c_qs_tls`).
+pub open spec fn x_rx(d: nat) -> nat {
+    quictls::api::x_qs_rx(d, quictls::api::mem_qs()) + SHELL_OPS as nat
+}
+
+/// One `transmit`: a datagram made and protected.
+pub open spec fn x_tx() -> nat {
+    quictls::api::x_qs_tx(quictls::api::mem_qs()) + SHELL_OPS as nat
+}
+
+/// One `pump_backlog`.
+pub open spec fn x_bk() -> nat {
+    quictls::api::x_qs_pump(quictls::api::mem_qs()) + SHELL_OPS as nat
 }
 
 /// One route operation at the largest table.
@@ -63,7 +74,7 @@ pub open spec fn x_tm() -> nat {
 /// The tail's calls (`tail::tail`): the CID poll and its route operations, the request getter (C34) and
 /// `RESP_PER_UNIT` responses, the Closed check and the retire.
 pub open spec fn x_tail() -> nat {
-    RESP_PER_UNIT as nat * (c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat)) + x_q(poll_bytes()) + POLL_OUT_CAP as nat
+    RESP_PER_UNIT as nat * (c_resp() + x_q(RESP_MAX as nat)) + x_q(poll_bytes()) + POLL_OUT_CAP as nat
         * x_rt() + 3 * x_q(0)
 }
 
@@ -81,13 +92,15 @@ pub open spec fn x_dgram_fixed() -> nat {
 /// The values the envelope is built from.
 pub proof fn lemma_envelope_values()
     ensures
-        x_q(0) == 0x200_0000 + 0x20_0000_0000 + 0x1_0000 * 25,
+        x_q(0) == 0x80_0000 + 0x1_0000 * 25 + 0x100,
+        x_tx() == 0x2C00_0000 + x_q(0),
+        x_bk() == 0x2_0000_0000 + x_q(0),
         x_rt() == 0x400 * 20 * 34 + 0x1_0000,
         super::draw::x_draw() == 24 * x_rt(),
         2 <= x_tm() <= 9,
         c_resp() == 0x1_0000,
-        x_tail() <= 910_000_000_000,
-        x_finish() <= 1_600_000_000_000,
+        x_tail() <= 90_000_000,
+        x_finish() <= 151_000_000,
         quic::api::route::x_route_remove(ROUTE_N as nat) == 14 * x_rt(),
 {
     quictls::api::lemma_qs_cost_values();
@@ -96,33 +109,14 @@ pub proof fn lemma_envelope_values()
     assert(h3::api::cost_log2(0x184_0000) == 24) by (compute);
     assert(quic::api::cost::log2(0x1_0000) == 16) by (compute);
     assert(lg(MAX_CONNS as nat + 1) == 6) by (compute);
-    let a = quictls::api::c_qs_byte();
-    let u = quictls::api::c_qs_unit() + 0x1_0000 * 25;
-    assert(quictls::api::x_qs_call(quictls::api::mem_qs()) == u);
-    assert(x_q(0) == a + u);
-    assert(x_q(RESP_MAX as nat + B_PUMP as nat) == a * 5121 + u);
-    assert(UPDATES_CAP == 34 && POLL_OUT_CAP == 50 && MAX_CID_LEN == 20 && B_PUMP == 4096);
+    let a = quictls::api::c_qs_copy();
+    assert(a * 0 == 0) by (nonlinear_arith);
+    assert(x_q(RESP_MAX as nat) == a * 1024 + x_q(0));
+    assert(UPDATES_CAP == 34 && POLL_OUT_CAP == 50 && MAX_CID_LEN == 20);
     assert(poll_bytes() == 1224) by (compute);
-    assert(x_q(poll_bytes()) == a * 1225 + u);
+    assert(x_q(poll_bytes()) == a * 1224 + x_q(0));
     assert(x_rt() == 0x400 * 20 * 34 + 0x1_0000);
     assert(quic::api::route::x_route_remove(ROUTE_N as nat) == 14 * x_rt());
-}
-
-/// `x_q` and the route and timer costs at a smaller state are at most at the largest.
-pub proof fn lemma_q_mono(d: nat, m: nat)
-    requires
-        m <= quictls::api::mem_qs(),
-    ensures
-        quictls::api::x_qs_bytes(d, m) <= x_q(d),
-        quictls::api::x_qs_call(m) + SHELL_OPS <= x_q(0),
-{
-    h3::api_spec::h3_height::lemma_cost_log2_mono(m, quictls::api::mem_qs());
-    quictls::api::lemma_qs_cost_values();
-    let l = quictls::api::c_qs_level();
-    assert(l * (h3::api::cost_log2(m) + 1) <= l * (h3::api::cost_log2(quictls::api::mem_qs()) + 1)) by (nonlinear_arith)
-        requires
-            h3::api::cost_log2(m) <= h3::api::cost_log2(quictls::api::mem_qs()),
-    ;
 }
 
 proof fn lemma_log2_mono(a: nat, b: nat)
@@ -163,50 +157,46 @@ pub proof fn lemma_rt_mono(n: nat)
 /// a timer or backlog unit, one datagram sent, and a transmit unit's last call and bookkeeping.
 pub proof fn lemma_unit_covers(d: nat, n: nat)
     ensures
-        x_q(d + B_PUMP as nat) + quictls::api::mem_qs() + x_dgram_fixed() <= x_datagram(d, n),
-        x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat) + 2 * x_tm() + super::draw::x_draw()
-            + x_finish() <= x_pump(n),
+        x_rx(d) + quictls::api::mem_qs() + x_dgram_fixed() <= x_datagram(d, n),
+        x_bk() + 2 * x_tm() + super::draw::x_draw() + x_finish() <= x_pump(n),
         x_q(0) + 2 * x_tm() + super::draw::x_draw() + x_finish() <= x_timer(n),
-        x_q(MAX_DATAGRAM as nat) <= c_turn_dgram(),
-        x_q(MAX_DATAGRAM as nat) + 5 * x_q(0) + 2 * x_tm() <= x_unit(n),
+        x_tx() <= c_turn_dgram(),
+        x_tx() + 5 * x_q(0) + 2 * x_tm() <= x_unit(n),
 {
     lemma_envelope_values();
     lemma_turn_values();
     quictls::api::lemma_qs_cost_values();
     let a = quictls::api::c_qs_byte();
-    let u = quictls::api::c_qs_unit() + 0x1_0000 * 25;
-    assert(x_unit(n) >= 0x400_0000_0000);
-    assert(B_PUMP == 4096 && quic::aead::MAX_UDP_PAYLOAD == 65535 && MAX_DATAGRAM == 1200);
-    assert(x_q(d + B_PUMP as nat) == a * (d + 4097) + u);
-    assert(a * (d + 4097) <= c_turn_byte() * (d + 1) + a * 4096) by (nonlinear_arith)
+    assert(a * (d + 1) <= c_turn_byte() * (d + 1)) by (nonlinear_arith)
         requires
-            a == 0x200_0000,
-            c_turn_byte() == 0x800_0000,
+            a <= c_turn_byte(),
     ;
-    assert(x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat) == a * 77824 + u);
-    assert(x_q(MAX_DATAGRAM as nat) == a * 1201 + u);
 }
 
-/// A connection call on `d1 <= d2` bytes, at a connection within its reservation, costs at most `x_q(d2)`.
+/// A connection call on `d1 <= d2` bytes, at a connection within its reservation, and the shell's own work around it fit
+/// the call's share.
 pub proof fn lemma_q_le(d1: nat, d2: nat, m: nat)
     requires
         d1 <= d2,
         m <= quictls::api::mem_qs(),
     ensures
-        quictls::api::x_qs_bytes(d1, m) <= x_q(d2),
-        d1 < d2 ==> quictls::api::x_qs_bytes(d1, m) + SHELL_OPS <= x_q(d2),
+        quictls::api::x_qs_copy(d1, m) + SHELL_OPS <= x_q(d2),
         quictls::api::x_qs_call(m) + SHELL_OPS <= x_q(0),
+        quictls::api::x_qs_rx(d1, m) + SHELL_OPS <= x_rx(d2),
+        quictls::api::x_qs_call(m) + SHELL_OPS <= x_rx(d2),
+        quictls::api::x_qs_tx(m) + SHELL_OPS <= x_tx(),
+        quictls::api::x_qs_pump(m) + SHELL_OPS <= x_bk(),
 {
-    lemma_q_mono(d1, m);
+    h3::api_spec::h3_height::lemma_cost_log2_mono(m, quictls::api::mem_qs());
     quictls::api::lemma_qs_cost_values();
-    let a = quictls::api::c_qs_byte();
-    if d1 < d2 {
-        assert(a * (d1 + 1) + a <= a * (d2 + 1)) by (nonlinear_arith)
-            requires
-                d1 < d2,
-        ;
-    }
-    assert(a * (d1 + 1) <= a * (d2 + 1)) by (nonlinear_arith)
+    let l = quictls::api::c_qs_level();
+    assert(l * (h3::api::cost_log2(m) + 1) <= l * (h3::api::cost_log2(quictls::api::mem_qs()) + 1)) by (nonlinear_arith)
+        requires
+            h3::api::cost_log2(m) <= h3::api::cost_log2(quictls::api::mem_qs()),
+    ;
+    let a = quictls::api::c_qs_copy();
+    let c = quictls::api::c_qs_byte();
+    assert(a * 0 == 0 && a * d1 <= a * d2 && c * (d1 + 1) <= c * (d2 + 1)) by (nonlinear_arith)
         requires
             d1 <= d2,
     ;

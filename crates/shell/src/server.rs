@@ -420,7 +420,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         ),
         unit_hist(old(u).view().hist, final(u).view().hist, r.4@),
         r.4@ <= MAX_RECV,
-        old(b).n() - final(b).n() <= x_datagram(r.4@, old(u).view().size),
+        old(b).n() - final(b).n() <= x_work(r.4@, old(u).view().size),
 {
     let ghost v2 = u.view();
     let ghost n0 = v2.size;

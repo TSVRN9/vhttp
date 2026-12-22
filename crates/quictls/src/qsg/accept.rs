@@ -29,7 +29,7 @@ use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::SpecRand;
 #[cfg(verus_keep_ghost)]
-use crate::api::{qs_rand, x_qs_accept, x_qs_bytes};
+use crate::api::{qs_rand, x_qs_accept, x_qs_rx};
 use crate::keys::initial_keys_b;
 #[cfg(verus_keep_ghost)]
 use crate::keys::x_initial_keys;
@@ -193,13 +193,12 @@ pub proof fn lemma_ledger_accept(d: nat)
     assert(tls::hs_exec::EV_CAP == 6);
     assert(tls::api::c_tls_byte() * (d + 1) == 0x200 * d + 0x200);
     assert(tls::api::c_tls_byte() * (MAX_SERVER_TP_LEN as nat + 1) == 0x200 * 197);
-    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b72e00c);
-    assert(x_apply(EV_CAP as nat, 0) == 0xbd2e00c);
-    assert(x_feed(Level::Initial, d) == 0x1089ca2554 + 0x100800 * d);
-    assert(x_feed(Level::Handshake, d) == 0x1a2a2554 + 0x100800 * d);
-    assert((d + 1) * k_h3s() == 0x81a000 * d + 0x81a000);
-    assert(x_settle(d) == 0x203ab6000 + 0x91a000 * d);
+    assert(u_ev() == 0x80 + 3 * k_h3s() + 0x2000);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0xE2A18C);
+    assert(x_apply(EV_CAP as nat, 0) == 0xA0E30C);
+    assert(x_feed(Level::Initial, d) == 0xE35E6D4 + 0x840 * d);
+    assert(x_feed(Level::Handshake, d) == 0xDF42854 + 0x840 * d);
+    assert(x_settle(d) == 0x4D_0000 + 7 * k_h3s() + 0x10_0000 * d);
 }
 
 /// TLS's start costs more with more transport-parameter bytes.

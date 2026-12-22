@@ -386,12 +386,30 @@ pub proof fn lemma_allowed_h3s_body_err_rejects(v: SpecH3Server, id: u64)
 /// never raise it without a ruling): per byte, per call, per tree level.
 /// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): each must cover what one glue call makes of the connection's and h3's calls
 /// (`h3_server_compose::lemma_h3s_cost_covers`).
+/// A received byte: its AEAD opening (`x_open_datagram`) and the connection's pipeline (`c_rx_byte`).
 pub closed spec fn c_h3s_byte() -> nat {
+    0x5_0000
+}
+
+/// A byte copied in or out: `ConnApi`'s copy and the glue's own buffer.
+pub closed spec fn c_h3s_copy() -> nat {
+    0x40
+}
+
+/// A unit of the events a pump hands h3 (`h3s_events_load`: one per event and one per data byte): h3's call, its outputs
+/// (at most `MAX_OUTS`, two connection calls each) and the stream's release (`h3s_drive::x_pump_core`).
+pub closed spec fn c_h3s_load() -> nat {
     0x10_0000
 }
 
+/// A pump's fixed part: h3's start and a flush of `B_PUMP` response bytes over `F_CALLS` writes.
+pub closed spec fn c_h3s_flush() -> nat {
+    0x38_0000
+}
+
+/// A call's fixed part: at most two connection calls, or an opened datagram's getters and streams.
 pub closed spec fn c_h3s_unit() -> nat {
-    0x80_0000
+    0x6_0000
 }
 
 pub closed spec fn c_h3s_level() -> nat {
@@ -410,8 +428,11 @@ pub closed spec fn mem_h3s() -> nat {
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
 pub proof fn lemma_h3s_cost_values()
     ensures
-        c_h3s_byte() == 0x10_0000,
-        c_h3s_unit() == 0x80_0000,
+        c_h3s_byte() == 0x5_0000,
+        c_h3s_copy() == 0x40,
+        c_h3s_load() == 0x10_0000,
+        c_h3s_flush() == 0x38_0000,
+        c_h3s_unit() == 0x6_0000,
         c_h3s_level() == 0x1000,
         mem_h3s() == 0x164_0000,
 {
@@ -421,15 +442,35 @@ pub open spec fn x_h3s_call(n: nat) -> nat {
     c_h3s_unit() + c_h3s_level() * (cost_log2(n) + 1)
 }
 
-/// `d` bytes taken or produced, on a state of size `n`.
+/// A datagram of `d` bytes received, on a state of size `n`.
 pub open spec fn x_h3s_bytes(d: nat, n: nat) -> nat {
     c_h3s_byte() * (d + 1) + x_h3s_call(n)
+}
+
+/// `drop_empty`: the connection's and h3's, and every held request head's (`h3s_held::HELD_DROP`).
+pub open spec fn x_h3s_drop(n: nat) -> nat {
+    crate::h3s_held::HELD_DROP as nat + x_h3s_call(n)
+}
+
+/// `d` bytes copied in or out (CRYPTO, CID updates, a close's reason).
+pub open spec fn x_h3s_copy(d: nat, n: nat) -> nat {
+    c_h3s_copy() * d + x_h3s_call(n)
+}
+
+/// One datagram made (`ConnApi::poll_transmit`).
+pub open spec fn x_h3s_tx(n: nat) -> nat {
+    crate::api::cost::x_conn_tx() + x_h3s_call(n)
+}
+
+/// One bounded step of the connection's backlog or teardown (`ConnApi::backlog_step`).
+pub open spec fn x_h3s_step(n: nat) -> nat {
+    crate::api::cost::x_bstep() + x_h3s_call(n)
 }
 
 /// `pump`: each held event to h3 (its bytes, and a call on the stream tables), then `flush` moves at most `B_PUMP`
 /// response bytes (9b4 D12).
 pub open spec fn x_h3s_pump(load: nat, n: nat) -> nat {
-    c_h3s_byte() * (load + B_PUMP as nat + 1) + (load + 1) * x_h3s_call(n)
+    c_h3s_load() * load + c_h3s_flush() + x_h3s_call(n)
 }
 
 /// `accept`: the datagram, and the connection's buffers reserved at full size (§6.6).
@@ -608,11 +649,11 @@ pub trait H3ServerApi: Sized {
     fn transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_tx(old(self).mem_len()),
         ensures
             final(self).wf(),
             h3s_step_transmit(old(self).view(), final(self).view(), now, h3s_out_view(r)),
-            old(b).n() - final(b).n() <= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_tx(old(self).mem_len()),
     ;
 
     /// `Connection::on_timeout`, then `pump`.
@@ -720,13 +761,13 @@ pub trait H3ServerApi: Sized {
     fn crypto_read(&mut self, level: PacketKind, max: u64, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_bytes(v_crypto_read_len(old(self).view().conn, level, max), old(self).mem_len()),
+            old(b).n() >= x_h3s_copy(v_crypto_read_len(old(self).view().conn, level, max), old(self).mem_len()),
         ensures
             final(self).wf(),
             r.wf(),
             conn_step_crypto_read(old(self).view().conn, final(self).view().conn, level, max, Seq::empty(), r@),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(
+            old(b).n() - final(b).n() <= x_h3s_copy(
                 v_crypto_read_len(old(self).view().conn, level, max),
                 old(self).mem_len(),
             ),
@@ -736,12 +777,12 @@ pub trait H3ServerApi: Sized {
         requires
             old(self).wf(),
             !(level is OneRtt),
-            old(b).n() >= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_copy(data@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
             conn_step_crypto_write(old(self).view().conn, final(self).view().conn, level, data@),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_copy(data@.len() as nat, old(self).mem_len()),
     ;
 
     fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>)
@@ -765,12 +806,12 @@ pub trait H3ServerApi: Sized {
     )
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_bytes(alpn@.len() as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_copy(alpn@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
             conn_step_on_handshake_complete(old(self).view().conn, final(self).view().conn, alpn@, now, rand@),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(alpn@.len() as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_copy(alpn@.len() as nat, old(self).mem_len()),
     ;
 
     fn on_tls_alert(&mut self, alert: u8, now: u64, Tracked(b): Tracked<&mut Budget>)
@@ -788,7 +829,7 @@ pub trait H3ServerApi: Sized {
     fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<CidUpdate>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_bytes(
+            old(b).n() >= x_h3s_copy(
                 old(self).view().conn.v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
                 old(self).mem_len(),
             ),
@@ -797,7 +838,7 @@ pub trait H3ServerApi: Sized {
             r.wf(),
             conn_step_poll_cid_updates(old(self).view().conn, final(self).view().conn, Seq::empty(), r@),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(
+            old(b).n() - final(b).n() <= x_h3s_copy(
                 old(self).view().conn.v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
                 old(self).mem_len(),
             ),
@@ -807,12 +848,12 @@ pub trait H3ServerApi: Sized {
         requires
             old(self).wf(),
             code <= VARINT_MAX,
-            old(b).n() >= x_h3s_bytes(reason@.len() as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_copy(reason@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
             conn_step_close(old(self).view().conn, final(self).view().conn, code, app, reason@, now),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(reason@.len() as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_copy(reason@.len() as nat, old(self).mem_len()),
     ;
 
     /// A stateless reset candidate's last 16 bytes (RFC 9000 §10.3.1).
@@ -831,24 +872,24 @@ pub trait H3ServerApi: Sized {
     fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_step(old(self).mem_len()),
         ensures
             final(self).wf(),
             conn_step_backlog_step(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_step(old(self).mem_len()),
     ;
 
     /// A closed connection's live structures to its teardown slots (9b4 D9).
     fn discard_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_step(old(self).mem_len()),
         ensures
             final(self).wf(),
             conn_step_discard_closed(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_step(old(self).mem_len()),
     ;
 
     /// A closed connection's CRYPTO bytes dropped (`Connection::crypto_drop`).
@@ -856,14 +897,14 @@ pub trait H3ServerApi: Sized {
         requires
             old(self).wf(),
             !(old(self).view().conn.v_phase_spec() is Open),
-            old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_step(old(self).mem_len()),
         ensures
             final(self).wf(),
             h3s_crypto_drop_ok(old(self).view().conn, final(self).view().conn),
             // Ruling QSG-G5: the connection's whole step, its frame (the recovery untouched) included.
             conn_step_crypto_drop(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_step(old(self).mem_len()),
     ;
 
     /// D13: whether the connection's `backlog_step` has work (`ConnApi::has_backlog`; ruling QSG-G4), or a held
@@ -917,15 +958,15 @@ pub trait H3ServerApi: Sized {
 
     /// Drops a glue whose connection holds nothing to free beyond its fixed buffers (`conn_droppable`) and whose h3
     /// tracks no stream (`h3_droppable`, ruling QSG-R3), in constant time (rule 7; ruling QSG-G6): the queue's entries
-    /// are at most `H3S_PENDING_CAP` and `H3S_PENDING_BYTES`.
+    /// are at most `H3S_PENDING_CAP`, the held heads at most `H3_MAX_PEER_STREAMS` (`x_h3s_drop`).
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
             conn_droppable(self.view().conn),
             h3_droppable(self.view().h3),
-            old(b).n() >= x_h3s_call(self.mem_len()),
+            old(b).n() >= x_h3s_drop(self.mem_len()),
         ensures
-            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_drop(self.mem_len()),
     ;
 
     // ---- the connection's getters (each O(log n): a `Budget`, ruling H34-R7, as `next_timeout`) ----------------------------------------------

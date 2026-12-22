@@ -29,7 +29,7 @@ use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]
-use crate::api::{qs_rand, x_qs_bytes, x_qs_pump};
+use crate::api::{qs_rand, x_qs_pump};
 use crate::glue::{Rand, MAX_FEED};
 #[cfg(verus_keep_ghost)]
 use crate::glue::{level_kind, level_rank};
@@ -283,25 +283,25 @@ pub proof fn lemma_feed_cost_le(l: Level, m: nat)
 {
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b72e00c);
-    assert(x_apply(EV_CAP as nat, 0) == 0xbd2e00c);
-    assert(x_feed(Level::Initial, m) == 0x1089ca2554 + 0x100800 * m);
-    assert(x_feed(Level::Handshake, m) == 0x1a2a2554 + 0x100800 * m);
-    assert(x_feed(Level::OneRtt, m) == 0x1a2a2554 + 0x100800 * m);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0xE2A18C);
+    assert(x_apply(EV_CAP as nat, 0) == 0xA0E30C);
+    assert(x_feed(Level::Initial, m) == 0xE35E6D4 + 0x840 * m);
+    assert(x_feed(Level::Handshake, m) == 0xDF42854 + 0x840 * m);
+    assert(x_feed(Level::OneRtt, m) == 0xDF42854 + 0x840 * m);
 }
 
-/// The refeed of a stashed datagram costs at most a full UDP payload's.
+/// The refeed of a stashed datagram costs at most the largest stash's.
 pub proof fn lemma_refeed_cost_le(d: nat)
     requires
-        d <= MAX_UDP_PAYLOAD,
+        d <= QS_STASH_MAX,
     ensures
-        x_refeed(d, d) <= x_refeed(MAX_UDP_PAYLOAD as nat, MAX_UDP_PAYLOAD as nat),
+        x_refeed(d, d) <= x_refeed(QS_STASH_MAX as nat, QS_STASH_MAX as nat),
 {
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(x_apply(EV_CAP as nat, 0) == 0xbd2e00c);
-    assert(x_feed(Level::OneRtt, d) == 0x1a2a2554 + 0x100800 * d);
-    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a2a2554 + 0x100800 * MAX_UDP_PAYLOAD);
+    assert(x_apply(EV_CAP as nat, 0) == 0xA0E30C);
+    assert(x_feed(Level::OneRtt, d) == 0xDF42854 + 0x840 * d);
+    assert(x_feed(Level::OneRtt, QS_STASH_MAX as nat) == 0xDF42854 + 0x840 * QS_STASH_MAX);
 }
 
 /// `pump_drain`'s charge: the phase, the droppable test and the drain step.
@@ -309,9 +309,9 @@ pub open spec fn x_pump_drain() -> nat {
     3 * k_h3s()
 }
 
-/// `pump_step`'s charge: `backlog_step` (`B_PUMP` bytes), the sync and the completion getter.
+/// `pump_step`'s charge: `backlog_step` (one bounded step), the sync and the completion getter.
 pub open spec fn x_pump_step() -> nat {
-    0x10_0000 * (B_PUMP as nat + 1) + k_h3s() + 4 * k_h3s() + k_h3s()
+    k_step() + 4 * k_h3s() + k_h3s()
 }
 
 /// `pump_crypto`'s charge: the phase, two unread counts and one feed of `B_PUMP` bytes at most.
@@ -319,41 +319,40 @@ pub open spec fn x_pump_crypto() -> nat {
     3 * k_h3s() + x_feed(Level::Initial, B_PUMP as nat)
 }
 
-/// `pump_refeed`'s charge: the completion and phase getters, the stash's free, and the refeed of a UDP payload.
+/// `pump_refeed`'s charge: the completion and phase getters, the stash's free, and the refeed of `QS_STASH_MAX` bytes.
 pub open spec fn x_pump_refeed() -> nat {
-    2 * k_h3s() + 1 + x_refeed(MAX_UDP_PAYLOAD as nat, MAX_UDP_PAYLOAD as nat) + x_aead()
+    2 * k_h3s() + 1 + x_refeed(QS_STASH_MAX as nat, QS_STASH_MAX as nat) + x_aead()
 }
 
 /// `pump_run`'s charge: its parts, and `settle`'s pump on what `backlog_step`
-/// (`B_PUMP + 1`) and the refeed (a UDP payload) queued.
+/// (`B_PUMP + 1`) and the refeed (the stash) queued.
 pub open spec fn x_pump_run() -> nat {
     x_pump_drain() + x_pump_step() + x_pump_crypto() + x_pump_refeed() + x_settle(
-        B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat,
+        B_PUMP as nat + 1 + QS_STASH_MAX as nat,
     )
 }
 
 /// `pump_backlog`'s ledger (ruling QSG-R2): the parts above, and `settle`'s pump on
-/// what `backlog_step` (`B_PUMP + 1`) and the refeed (a UDP payload) queued.
+/// what `backlog_step` (`B_PUMP + 1`) and the refeed (the stash) queued.
 pub proof fn lemma_ledger_pump(n: nat)
     ensures
         x_pump_drain() + x_pump_step() + x_pump_crypto() + x_pump_refeed() + x_settle(
-            B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat,
+            B_PUMP as nat + 1 + QS_STASH_MAX as nat,
         ) <= x_qs_pump(n),
 {
     lemma_ledger_flight();
-    lemma_cost_floor(0, 3 * B_PUMP as nat + MAX_UDP_PAYLOAD as nat, n);
+    lemma_cost_floor(0, 0, n);
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b72e00c);
-    assert(x_apply(EV_CAP as nat, 0) == 0xbd2e00c);
-    assert(x_feed(Level::Initial, B_PUMP as nat) == 0x1089ca2554 + 0x100800 * 4096);
-    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a2a2554 + 0x100800 * 65535);
-    assert(x_aead() <= 0x300_0000);
-    assert(k_rx(MAX_UDP_PAYLOAD as nat) <= 0x20_0000_0000);
-    let l = B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat;
-    assert((l + 1) * k_h3s() == 0x81a000 * l + 0x81a000);
-    assert(x_settle(l) == 0x203ab6000 + 0x91a000 * l);
+    assert(u_ev() == 0x80 + 3 * k_h3s() + 0x2000);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0xE2A18C);
+    assert(x_apply(EV_CAP as nat, 0) == 0xA0E30C);
+    assert(x_feed(Level::Initial, B_PUMP as nat) == 0xE35E6D4 + 0x840 * 4096);
+    assert(x_feed(Level::OneRtt, QS_STASH_MAX as nat) == 0xDF42854 + 0x840 * 2048);
+    assert(x_aead() <= 0x20_0000);
+    assert(k_rx(QS_STASH_MAX as nat) <= 0x4900_0000);
+    let l = B_PUMP as nat + 1 + QS_STASH_MAX as nat;
+    assert(x_settle(l) == 0x4D_0000 + 7 * k_h3s() + 0x10_0000 * l);
 }
 
 /// A closed h3 fed any events is left as it is (G13: `v_one_call` of a closed h3 changes nothing).
@@ -549,7 +548,7 @@ pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQu
     was: bool, now: u64, r: SpecRand)
     requires
         v0.stash == Some((d, p)),
-        d.len() <= MAX_UDP_PAYLOAD,
+        d.len() <= QS_STASH_MAX,
         !was,
         v0.h3s.conn.v_live(PacketKind::OneRtt),
         v0.h3s.conn.v_phase_spec() is Open,
@@ -570,7 +569,7 @@ pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQu
         exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger] pump_refeed_post(was, v0, now, r, s2b, s3, va),
         va.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(va.h3s.conn),
         v_loads_ok(va.h3s.conn),
-        ev_load(va.h3s.conn) <= ev_load(v0.h3s.conn) + MAX_UDP_PAYLOAD,
+        ev_load(va.h3s.conn) <= ev_load(v0.h3s.conn) + QS_STASH_MAX,
 {
     let v1 = SpecQuicServer { stash: None, ..v0 };
     let n = d.len();
@@ -861,6 +860,66 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
     }
 
+    /// `pump_refeed`'s refeed of the stash `v`, taken from `v0`: the pipeline and the 1-RTT feed, then AEAD_LIMIT_REACHED's
+    /// check.
+    #[verifier::spinoff_prover]
+    fn refeed_stash(&mut self, v: &CapVec<u8>, p: PathId, was: bool, now: u64, r: &Rand, Ghost(v0): Ghost<SpecQuicServer>,
+        Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            old(self).stash is None,
+            v.wf(),
+            v0.stash == Some((v@, p)),
+            old(self).view() == (SpecQuicServer { stash: None, ..v0 }),
+            v@.len() <= QS_STASH_MAX,
+            !was,
+            qsg_core_ok(old(self).view()),
+            v0.h3s.conn.v_live(PacketKind::OneRtt),
+            v0.h3s.conn.v_phase_spec() is Open,
+            v_crypto_held_ok(v0.h3s.conn),
+            v_loads_ok(v0.h3s.conn),
+            opt_kp_wf(old(self).kp),
+            kp_pre(old(self).view()),
+            old(b).n() >= x_refeed(QS_STASH_MAX as nat, QS_STASH_MAX as nat) + x_aead(),
+        ensures
+            final(self).view().h3s.started == v0.h3s.started,
+            conn_cids_by(v0.h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            final(self).stash is None,
+            qsg_core_ok(final(self).view()),
+            final(self).view().keys.len() == v0.keys.len(),
+            final(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(final(self).view().h3s.conn),
+            v_loads_ok(final(self).view().h3s.conn),
+            refeed_post2(v0, final(self).view(), true),
+            pump_refeed(v0, final(self).view(), now, qs_rand(*r)),
+            exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+                pump_refeed_post(was, v0, now, qs_rand(*r), s2b, s3, final(self).view()),
+            opt_kp_wf(final(self).kp),
+            kp_pre(final(self).view()),
+            ev_load(final(self).view().h3s.conn) <= ev_load(v0.h3s.conn) + QS_STASH_MAX,
+            old(b).n() - final(b).n() <= x_refeed(QS_STASH_MAX as nat, QS_STASH_MAX as nat) + x_aead(),
+    {
+        let ghost v1 = self.view();
+        proof {
+            lemma_refeed_cost_le(v@.len());
+        }
+        self.refeed(v.as_slice(), p, now, r, v.len(), Tracked(b));
+        let ghost vf = self.view();
+        proof {
+            self.s.lemma_wf();
+            let s2b = choose|w: SpecQuicServer| #[trigger]
+                refeed_post(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, w);
+            lemma_refeed_meas(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, s2b);
+        }
+        self.aead_close(now, Tracked(b));
+        proof {
+            self.s.lemma_wf();
+            lemma_pump_refed(v0, vf, self.view(), v@, p, was, now, qs_rand(*r));
+        }
+    }
+
     /// The stash refed once TLS has completed during this pump (D13), while the connection is open; the stash is
     /// dropped once 1-RTT is complete either way.
     #[verifier::spinoff_prover]
@@ -893,7 +952,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 pump_refeed_post(was, old(self).view(), now, qs_rand(*r), s2b, s3, final(self).view()),
             opt_kp_wf(final(self).kp),
             kp_pre(final(self).view()),
-            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + MAX_UDP_PAYLOAD,
+            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + QS_STASH_MAX,
             old(b).n() - final(b).n() <= x_pump_refeed(),
     {
         let ghost v0 = self.view();
@@ -930,23 +989,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     }
                     return false;
                 }
-                let ghost v1 = self.view();
-                proof {
-                    lemma_refeed_cost_le(v@.len());
-                }
-                self.refeed(v.as_slice(), p, now, r, v.len(), Tracked(b));
-                let ghost vf = self.view();
-                proof {
-                    self.s.lemma_wf();
-                    let s2b = choose|w: SpecQuicServer| #[trigger]
-                        refeed_post(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, w);
-                    lemma_refeed_meas(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, s2b);
-                }
-                self.aead_close(now, Tracked(b));
-                proof {
-                    self.s.lemma_wf();
-                    lemma_pump_refed(v0, vf, self.view(), v@, p, was, now, qs_rand(*r));
-                }
+                self.refeed_stash(&v, p, was, now, r, Ghost(v0), Tracked(b));
                 true
             },
         }
@@ -1030,8 +1073,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let refed = self.pump_refeed(was, now, r, Tracked(b));
         let ghost v3 = self.view();
         proof {
-            lemma_ev_due(v0.h3s, v3.h3s, B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat);
-            lemma_settle_mono(quic::h3_server_api::h3s_due(v3.h3s), B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat);
+            lemma_ev_due(v0.h3s, v3.h3s, B_PUMP as nat + 1 + QS_STASH_MAX as nat);
+            lemma_settle_mono(quic::h3_server_api::h3s_due(v3.h3s), B_PUMP as nat + 1 + QS_STASH_MAX as nat);
             lemma_cids_by_trans(v0.h3s.conn, v2.h3s.conn, v3.h3s.conn, qs_rand_cids(qs_rand(*r)));
         }
         let ev = self.settle(Tracked(b));
