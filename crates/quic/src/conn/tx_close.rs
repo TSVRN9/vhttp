@@ -370,6 +370,7 @@ impl Connection {
             old(self).spaces_ok(spaces@),
             exists|i: int| 0 <= i < spaces@.len() && old(self).no_pn(#[trigger] spaces@[i]),
         ensures
+            final(self).done_g == old(self).done_g,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -388,6 +389,7 @@ impl Connection {
             let i = choose|i: int| 0 <= i < spaces@.len() && s0.no_pn(#[trigger] spaces@[i]);
             let k = spaces@[i];
             assert(self.live(k) == s0.live(k) && self.sent(k) == s0.sent(k));
+            assert(self.no_pn(k)) by { reveal(Connection::no_pn); }
             self.lemma_spent_ground(k);
         }
     }

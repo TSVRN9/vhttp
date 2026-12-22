@@ -1173,14 +1173,7 @@ impl Connection {
             proof {
                 Connection::lemma_logged_acks(o_rk, m, *self);
                 Connection::lemma_relogged(o_rk, m, *self, path);
-                assert(dgram_fx(o_rk.view_spec(), self.view_spec(), path, datagram_len, pv)) by {
-                    reveal(dgram_fx);
-                    let (o, v, w) = (o_rk.view_spec(), m.view_spec(), self.view_spec());
-                    if o.lc.lc.phase_spec() is Open && pv.len() > 0 && !(v.lc.lc.phase_spec() is Closing && v.streams.streams is None) {
-                        let (a, l) = choose|a: SpecConn, l: Seq<RxPkt>| path_only(o, a) && #[trigger] pkts_done(a, SpecConn { rx_log: l, ..v }, path, datagram_len, pv);
-                        assert(pkts_done(a, SpecConn { rx_log: l, ..w }, path, datagram_len, pv));
-                    }
-                }
+                crate::api_spec::frame_fx::lemma_fx_relogged(o_rk.view_spec(), m.view_spec(), self.view_spec(), path, datagram_len, pv);
                 Connection::lemma_conn_rx(*old(self), *self);
                 Connection::lemma_conn_rx_ended(*old(self), *self);
             }
@@ -1224,6 +1217,10 @@ impl Connection {
     {
         assert(forall|q: PathId| #[trigger] c.is_home(q) == m.is_home(q));
         assert(m.stranded() ==> c.stranded());
+        assert(c.phase_spec() == m.phase_spec() && c.close_spec() == m.close_spec());
+        assert(Connection::rx_ended(o, m) ==> Connection::rx_ended(o, c));
+        assert(Connection::no_revival(o, m) ==> Connection::no_revival(o, c));
+        assert(c.events@ == m.events@ && c.streams == m.streams);
         assert(forall|k: PacketKind| c.sent(k) == m.sent(k));
         assert(forall|k: PacketKind| c.recv(k) == m.recv(k));
         let (a, b) = (c.rx_rec_req(o, path), m.rx_rec_req(o, path));

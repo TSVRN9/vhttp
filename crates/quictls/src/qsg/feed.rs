@@ -316,6 +316,9 @@ proof fn lemma_feed_ok_post(
         feed_tls_post(v0, v, l, data, rt, was, ok),
         tls_exact(v0, v, l, data, rt, ok),
 {
+    hide(allowed_qs_apply_err);
+    hide(allowed_qs_feed_err);
+    hide(spec_on_crypto);
     if !ok {
         lemma_feed_refusal_ok(v0, v1, l, data, rt, dv, v.h3s.conn.v_close_spec().unwrap().1);
     }

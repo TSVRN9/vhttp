@@ -1008,6 +1008,7 @@ impl Connection {
                 proof {
                     self.lemma_tx_closed(s0, now);
                     assert(self.live(PacketKind::OneRtt) && self.sent(PacketKind::OneRtt) == s0.sent(PacketKind::OneRtt));
+                    assert(self.no_pn(PacketKind::OneRtt)) by { reveal(Connection::no_pn); }
                     self.lemma_spent_ground(PacketKind::OneRtt);
                 }
                 None
@@ -1155,7 +1156,9 @@ impl Connection {
         proof {
             reveal(Connection::tx_frame);
             if r is None {
+                Connection::lemma_send_ended(m, n);
                 Connection::lemma_marked_tx(m, n, *self, now);
+                Connection::lemma_send_ended(m, *self);
             }
             Connection::lemma_freed_tx(*old(self), m, *self, now, r);
             Connection::lemma_conn_tx(*old(self), *self);
@@ -1817,6 +1820,7 @@ impl Connection {
             Connection::tx_frame(c, *self),
             Connection::streams_tx(s00, c),
             Connection::streams_cut(c, *self),
+            self.lc == c.lc,
             self.sends_only_logged(c),
             self.streams == c.streams,
             self.complete == c.complete,
@@ -1839,9 +1843,11 @@ impl Connection {
             Connection::left_kept(s00, c),
     {
         Connection::lemma_tx_frame_trans(s00, c, *self);
+        self.lemma_only_logged(c);
+        assert(forall|k: PacketKind| #[trigger] self.live(k) == c.live(k)) by { reveal(Connection::tx_frame); }
+        Connection::lemma_pn_out_same(c, *self);
         Connection::lemma_stx_cut(c, *self);
         Connection::lemma_stx_trans(s00, c, *self);
-        self.lemma_only_logged(c);
         Connection::lemma_tx_levels(c, *self);
         self.lemma_built_sent(c, o, d);
         Connection::lemma_left_kept(s00, c);
@@ -2240,6 +2246,7 @@ impl Connection {
         self.done_g = Ghost(false);
         proof {
             reveal(parts::wf_sent);
+            Connection::lemma_pn_out_same(*old(self), *self);
             Connection::lemma_send_cut(*old(self), *self);
         }
     }
@@ -2373,6 +2380,7 @@ impl Connection {
             Connection::lemma_streams_conn(cs, *self);
             let k = choose|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() >= pn_end(k);
             assert(self.live(k) && self.sent(k) == o.sent(k));
+            assert(self.no_pn(k)) by { reveal(Connection::no_pn); }
             self.lemma_spent_ground(k);
             Connection::lemma_send_cut(o, *self);
             Connection::lemma_probes_out_shut(*self);
@@ -2403,6 +2411,7 @@ impl Connection {
         self.done_g = Ghost(false);
         proof { reveal(parts::wf_sent); }
         proof {
+            Connection::lemma_pn_out_same(*old(self), *self);
             Connection::lemma_send_cut(*old(self), *self);
             Connection::lemma_probes_out_shut(*self);
         }

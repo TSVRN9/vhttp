@@ -207,6 +207,8 @@ pub proof fn lemma_close_kept(old: SpecQuicServer, new: SpecQuicServer)
             respond_step(old, id, resp, fin, new, e, x) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
             send_body_step(old, id, data, fin, new, e, x) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
 {
     let (o, n) = (old.v_conn_spec(), new.v_conn_spec());
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
@@ -243,6 +245,12 @@ pub proof fn lemma_close_kept(old: SpecQuicServer, new: SpecQuicServer)
     assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
         send_body_step(old, id, data, fin, new, e, x) implies conn_close_kept(o, n) by {
         lemma_issues_body(old, id, data, fin, new, e, x);
+    }
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies conn_close_kept(o, n) by {
+        lemma_issues_goaway(old, new, e);
+    }
+    assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies conn_close_kept(o, n) by {
+        lemma_issues_end(old, new, t);
     }
 }
 

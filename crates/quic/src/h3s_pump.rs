@@ -2117,6 +2117,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 );
             }
             proof {
+                assert(rest.take(k as int).push(rest[k as int]) =~= rest.take(k as int + 1));
                 assert(bq - b.n() <= 0x4_5C00);
                 assert(rk.skip(1) =~= rest.skip(k as int + 1));
                 assert(A_STEP == 512);

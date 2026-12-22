@@ -362,4 +362,19 @@ pub open spec fn dgram_fx(old: SpecConn, new: SpecConn, path: PathId, len: usize
     }
 }
 
+/// `dgram_fx` reads no log: `c` is `b` but for the logs' own fields.
+pub proof fn lemma_fx_relogged(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>)
+    requires
+        dgram_fx(a, b, path, len, packets),
+        c == (SpecConn { rx_log: c.rx_log, ..b }),
+    ensures
+        dgram_fx(a, c, path, len, packets),
+{
+    reveal(dgram_fx);
+    if a.lc.lc.phase_spec() is Open && packets.len() > 0 && !(b.lc.lc.phase_spec() is Closing && b.streams.streams is None) {
+        let (x, l) = choose|x: SpecConn, l: Seq<RxPkt>| path_only(a, x) && #[trigger] pkts_done(x, SpecConn { rx_log: l, ..b }, path, len, packets);
+        assert(pkts_done(x, SpecConn { rx_log: l, ..c }, path, len, packets));
+    }
+}
+
 } // verus!

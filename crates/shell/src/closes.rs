@@ -156,9 +156,9 @@ pub open spec fn closes_ok(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
 }
 
 /// Every step of the shell's on a connection keeps the close it recorded.
-proof fn lemma_moved_close(a: SpecQuicServer, b: SpecQuicServer)
+proof fn lemma_moved_close(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
     requires
-        conn_moved(a, b),
+        conn_moved(names, a, b),
     ensures
         conn_close_kept(a.v_conn_spec(), b.v_conn_spec()),
 {
@@ -318,7 +318,7 @@ pub proof fn lemma_closes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         assert(conn_ok(run, c));
         reveal(conn_ok);
         if run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c) {
-            lemma_moved_close(run[i].slots[c].q, run[i + 1].slots[c].q);
+            lemma_moved_close(cert_names(run[i].cfg), run[i].slots[c].q, run[i + 1].slots[c].q);
         }
     }
     assert forall|i: int| 0 <= i < units.len() implies unit_closes(run[i], #[trigger] units[i], run[i + 1]) by {
