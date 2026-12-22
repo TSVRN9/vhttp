@@ -341,12 +341,12 @@ pub open spec fn agg_st(m: MirCrate, ak: AggregateKind, ts: Seq<Ty>, dt: Ty) -> 
 pub open spec fn addr_st(m: MirCrate, q: SP, dt: Ty) -> bool { pointee(m, dt) == Some(q.ty) && sz(m, dt) == Some(if q.meta { 16nat } else { 8 }) }
 
 pub open spec fn ref_st(m: MirCrate, q: SP, shared: bool, dt: Ty) -> bool {
-    addr_st(m, q, dt) && dsz_st(m, q.ty, q.meta, tfuel(m)) && (rigid(m, dt) matches Some(RigidTy::Ref(_, _, mu)) && (mu is Not) == shared)
+    addr_st(m, q, dt) && dsz_st(m, q.ty, q.meta, tfuel(m)) && (rigid(m, dt) matches Some(RigidTy::Ref(_, _, mu)) && if shared { mu is Not } else { mu is Mut })
 }
 
 pub open spec fn discr_st(m: MirCrate, t: Ty, dt: Ty) -> bool {
     match (prim(m, dt), adt_row(m, t)) {
-        (Some(it), Some(row)) => isp(m, dt, it) && (row.kind is Enum ==> szal(m, t) is Some && act_st(m, t) && forall|k: int| 0 <= k < row.variants@.len() ==> discr_fit(it, #[trigger] row.variants@[k])),
+        (Some(it), Some(row)) => isp(m, dt, it) && rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt && (row.kind is Enum ==> szal(m, t) is Some && act_st(m, t) && forall|k: int| 0 <= k < row.variants@.len() ==> discr_fit(it, #[trigger] row.variants@[k])),
         _ => false,
     }
 }

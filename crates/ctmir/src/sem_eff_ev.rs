@@ -453,9 +453,9 @@ pub open spec fn rchecked(m: MirCrate, op: BinOp, x: EV, y: EV, dt: Ty) -> Resul
     }
 }
 
-/// `dt` is `(t, bool)`.
+/// `dt` is `(t, bool)`, and the dump has a layout of its `bool`.
 pub open spec fn pair_of(m: MirCrate, dt: Ty, t: Ty) -> bool {
-    rigid(m, dt) matches Some(RigidTy::Tuple(ts)) && ts@.len() == 2 && ts@[0] == t && prim(m, ts@[1]) == Some(CTy::Bool)
+    rigid(m, dt) matches Some(RigidTy::Tuple(ts)) && ts@.len() == 2 && ts@[0] == t && prim(m, ts@[1]) == Some(CTy::Bool) && szal(m, ts@[1]) is Some
 }
 
 /// A slice or `str`: its metadata is a length.
@@ -581,12 +581,12 @@ pub open spec fn typed(m: MirCrate, t: Ty, k: nat, vs: Seq<EV>) -> bool {
     fld_tys(m, t, k) matches Some(ts) && ts.len() == vs.len() && forall|i: int| 0 <= i < vs.len() ==> (#[trigger] vs[i]).ty == ts[i]
 }
 
-/// `dt` is a type of `ak`'s kind.
+/// `dt` is a type of `ak`'s kind; a union's one field is named (`act`).
 pub open spec fn agg_of(m: MirCrate, ak: AggregateKind, dt: Ty) -> bool {
     match rigid(m, dt) {
         Some(RigidTy::Tuple(_)) => ak is Tuple,
         Some(RigidTy::Closure(_, _)) => ak is Closure,
-        Some(RigidTy::Adt(_, _)) => ak is Adt,
+        Some(RigidTy::Adt(_, _)) => ak is Adt && !is_union(m, dt),
         _ => false,
     }
 }
@@ -634,7 +634,7 @@ pub open spec fn build_arr(z: nat, vs: Seq<EV>, n: nat, k: nat) -> Result<Seq<AB
 /// `Discriminant`, at the destination's integer type; 0 for a type without variants.
 pub open spec fn rdiscr(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, dt: Ty) -> Result<Seq<AB>, Er> {
     match (prim(m, dt), adt_row(m, pl.ty)) {
-        (Some(it), Some(row)) => if row.kind is Enum {
+        (Some(it), Some(row)) => if !(rigid(m, pl.ty) is Some && rigid(m, pl.ty)->Some_0 is Adt) { Err(Er::Unsup) } else if row.kind is Enum {
             match pl_active(m, e, mem, pl) {
                 Ok(k) => if k < row.variants@.len() && row.variants@[k as int].discr is Some && dec(enc_int(it, row.variants@[k as int].discr->Some_0)) == Some(row.variants@[k as int].discr->Some_0 as nat) { Ok(enc_int(it, row.variants@[k as int].discr->Some_0)) } else { Err(Er::Unsup) },
                 Err(r) => Err(r),
@@ -652,7 +652,7 @@ pub open spec fn rref(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, shared: bool, dt: 
         _ => pl.p,
     };
     let out = match pl.meta { Some(d) => enc_pv(p) + enc_pv(d), None => enc_pv(p) };
-    if !(rigid(m, dt) matches Some(RigidTy::Ref(_, q, mu)) && q == pl.ty && (mu is Not) == shared) { Err(Er::Unsup) }
+    if !(rigid(m, dt) matches Some(RigidTy::Ref(_, q, mu)) && q == pl.ty && (if shared { mu is Not } else { mu is Mut })) { Err(Er::Unsup) }
     else if e.strict && !gd_ok(m, mem, pl.p) { Err(Er::Ub(Uk::Inactive)) }
     else { match dsz(m, mem, pl.ty, pl.meta, tfuel(m)) {
         Ok((n, al)) => if pl.p.addr == 0 { Err(Er::Ub(Uk::Invalid)) } else {

@@ -54,14 +54,15 @@ pub proof fn lemma_at_step(m: MirCrate, mem: Mem, am: AMap, l: Loc, p: PE)
 pub proof fn lemma_len(m: MirCrate, e: EEnv, mem: Mem, b: Body, f: EFr, am: AMap, fr: Frame, lo: nat, q: PRes, pl: Pl)
     requires
         frel(m, e, mem, b, f, am, fr, lo), lay_ok(m), prel(m, mem, am, q, pl), pl.var is None, gd_ok(m, mem, pl.p), pres_val(fr, q) matches Some(Val::Arr(_)),
-        pl_len(m, pl) is Ok, elem(m, pl.ty) is Some, thin_ok(m, pl),
+        pl_len(m, pl) is Ok, thin_ok(m, pl),
     ensures pres_val(fr, q)->Some_0->Arr_0.len() == pl_len(m, pl)->Ok_0,
 {
+    if pl.meta is None { assert(rigid(m, pl.ty) is Some); assert(arr_ok(m, pl.ty)); }
     if let PRes::At(l) = q {
         let r = loc_at(m, am, l)->Some_0;
         lemma_loc_val(m, e, mem, b, f, am, fr, lo, l);
         assert(rigid(m, r.ty) is Some);
-        if r.len is None && rigid(m, r.ty)->Some_0 is Array { assert(arr_ok(m, r.ty)); }
+        if r.len is None && rigid(m, r.ty)->Some_0 is Array { assert(layout(m, r.ty) is Some); assert(arr_ok(m, r.ty)); }
     }
 }
 
@@ -164,6 +165,15 @@ pub proof fn lemma_fld_at(m: MirCrate, mem: Mem, am: AMap, l: Loc, pl: Pl, i: na
     lemma_at_step(m, mem, am, l, PE::Field(i));
     if r.ty != pl.ty { assert(rigid(m, pl.ty)->Some_0 is Slice); assert(false); }
     lemma_fld_off(m, mem, pl, i, ft, r);
+    let c = rg_step(m, r, PE::Field(i))->Some_0;
+    let pl2 = fld_pl(m, mem, pl, i, ft)->Ok_0;
+    let p1 = match pl.var { Some(k) => guard(mem, pl.p, pl.ty, k), None => pl.p };
+    assert(p1.addr == mem.objs[r.id as int].addr + r.off);
+    assert(p1.prov == Some(Prov::Obj { id: r.id, since: None, gd: c.gd }));
+    assert(pl2.p.addr == mem.objs[r.id as int].addr + c.off);
+    assert(pl2.p == rg_pv(mem, c));
+    assert(pl_as(m, c, pl2.ty, pl2.meta, pl2.var));
+    assert(extend(PRes::At(l), PE::Field(i)) == PRes::At(Loc { root: l.root, path: l.path.push(PE::Field(i)) }));
 }
 
 pub proof fn lemma_fld_snap(m: MirCrate, mem: Mem, am: AMap, v: Val, pl: Pl, i: nat, ft: Ty)
@@ -262,7 +272,6 @@ pub proof fn lemma_proj(m: MirCrate, e: EEnv, mem: Mem, b: Body, f: EFr, am: AMa
         },
         ProjectionElem::ConstantIndex { offset, min_length, from_end } => {
             assert(elem(m, pl.ty) is Some && thin_ok(m, pl));
-            assert(rigid(m, pl.ty) is Some);
             lemma_len(m, e, mem, b, f, am, fr, lo, q, pl);
             let n = pl_len(m, pl)->Ok_0;
             lemma_elem(m, e, mem, am, q, pl, if from_end { (n - offset) as nat } else { offset as nat });
