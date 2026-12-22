@@ -516,10 +516,13 @@ fn x_arr_vars(a: &mut Arena, s: &Sh, n: usize, z: usize, e: &Sh, w: Wd, o: usize
 }
 
 /// An array of whole ints in memory.
+#[verifier::spinoff_prover]
 fn x_arr(a: &mut Arena, s: &Sh, n: usize, z: usize, e: &Sh, w: Wd, o: usize) -> (r: Option<SV>)
     requires old(a).wf(), wd_in(old(a).ns@, w), *s matches Sh::Arr { n: n1, z: z1, e: e1 } && n1 == n && z1 == z && *e1 == *e,
     ensures r matches Some(v) ==> final(a).wf() && ext(*old(a), *final(a)) && sv_is(final(a).ns@, *s, w, o as int, v),
 {
+    hide(holds);
+    hide(op_val);
     let ghost a0 = *a;
     let p = match w { Wd::Mem { p } => p, Wd::Vars { .. } => return x_arr_vars(a, s, n, z, e, w, o), _ => return None };
     let b = match e { Sh::Int(b, _) => *b, _ => return None };
@@ -536,7 +539,7 @@ fn x_arr(a: &mut Arena, s: &Sh, n: usize, z: usize, e: &Sh, w: Wd, o: usize) -> 
         assert forall|q: Rho, x: Val| #[trigger] holds(*s, x, wd_rd(a.ns@, q, w), o as int) implies x == sval(a.ns@, q, v) by {
             let base = val(a0.ns@, q, p);
             assert(wd_rd(a.ns@, q, w) == wd_rd(a0.ns@, q, w));
-            assert(val(a1.ns@, q, u) == wrap(base + o));
+            assert(val(a1.ns@, q, u) == wrap(base + o)) by { reveal(op_val); }
             lemma_ext_val(a1, *a, q, u);
             assert(val(a.ns@, q, k) == n);
             lemma_arr_is(*s, n, z, *e, b, x, q.mem, base, o as int, sval(a.ns@, q, v));

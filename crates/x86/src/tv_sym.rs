@@ -140,15 +140,16 @@ pub proof fn lemma_sframe_ext(a: Arena, b: Arena, f: SF)
 // ---- MIR events ----
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum EK { Cond, Idx, Shamt, Div }
+pub enum EK { Cond, Idx, Shamt, Div, Range, Declass }
 
-/// `Cond(a)`, `Idx(a)`, `Shamt(a)` or `DivOps(a, b)`.
+/// `Cond(a)`, `Idx(a)`, `Shamt(a)`, `DivOps(a, b)`, `Range(a, b)` or `Declass` of the int `a`.
 #[derive(Clone, Copy)]
 pub struct SE { pub k: EK, pub a: usize, pub b: usize }
 
 pub open spec fn sev(ns: Seq<Node>, q: Rho, e: SE) -> Event {
     let (x, y) = (val(ns, q, e.a) as u128, val(ns, q, e.b) as u128);
-    match e.k { EK::Cond => Event::Cond(x), EK::Idx => Event::Idx(x), EK::Shamt => Event::Shamt(x), EK::Div => Event::DivOps(x, y) }
+    match e.k { EK::Cond => Event::Cond(x), EK::Idx => Event::Idx(x), EK::Shamt => Event::Shamt(x), EK::Div => Event::DivOps(x, y), EK::Range => Event::Range(x, y),
+        EK::Declass => Event::Declass(Val::Int(x)) }
 }
 
 pub open spec fn sevs(ns: Seq<Node>, q: Rho, es: Seq<SE>) -> Seq<Event> { Seq::new(es.len(), |i: int| sev(ns, q, es[i])) }
