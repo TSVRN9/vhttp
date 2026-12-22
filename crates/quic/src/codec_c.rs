@@ -446,7 +446,25 @@ proof fn lemma_ack_split(a: SpecAck)
     ensures
         spec_ack_bytes(a) == ack_head(spec_ack_type(a), a) + (spec_pairs_bytes(a.ranges) + spec_ecn_bytes(a.ecn)),
 {
-    assert(spec_ack_bytes(a) =~= ack_head(spec_ack_type(a), a) + (spec_pairs_bytes(a.ranges) + spec_ecn_bytes(a.ecn)));
+    hide(spec_varint);
+    hide(spec_pairs_bytes);
+    hide(spec_ecn_bytes);
+    lemma_assoc6(
+        spec_varint(spec_ack_type(a)),
+        spec_varint(a.largest),
+        spec_varint(a.delay),
+        spec_varint(a.ranges.len() as u64),
+        spec_varint(a.first_range),
+        spec_pairs_bytes(a.ranges) + spec_ecn_bytes(a.ecn),
+    );
+}
+
+/// The right-nested six-way concatenation of `spec_ack_bytes` regrouped as `ack_head`'s shape plus the rest.
+proof fn lemma_assoc6(t: Seq<u8>, l: Seq<u8>, d: Seq<u8>, c: Seq<u8>, f: Seq<u8>, r: Seq<u8>)
+    ensures
+        t + (l + (d + (c + (f + r)))) == (t + ((l + d) + (c + f))) + r,
+{
+    assert(t + (l + (d + (c + (f + r)))) =~= (t + ((l + d) + (c + f))) + r);
 }
 
 proof fn lemma_cat3(x: Seq<u8>, h: Seq<u8>, p: Seq<u8>, e: Seq<u8>)

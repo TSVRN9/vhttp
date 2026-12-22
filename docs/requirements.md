@@ -442,14 +442,14 @@ Total keyword count: 88 across 35 sections.
 | 6.2.2.1 (req) | Client PTO probe contents | 2 | no | N/A (client-only) | "the client MUST send a Handshake packet if it has Handshake keys, otherwise it MUST send an Initial packet in a UDP datagram with a payload of at least 1200 bytes". | n/a |
 | 6.2.4 | Sending probe packets | 2 | yes | 6 | On PTO send at least one ack-eliciting packet; all PTO probes ack-eliciting. Probes sent by a server before address validation count against RFC 9000 §8.1 limit (Phase 3). | open:6 |
 | 6.4 | Discarding keys and packet state | 2 | yes | 6 | Discard recovery state for Initial/Handshake packets and remove them from bytes_in_flight when keys are discarded. | proved:RecSpaces::discard_b |
-| 7 | Congestion control | 2 | yes | 6 | Alternate controller MUST follow RFC 8085 §3.1 (satisfied by implementing NewReno as specified); MUST NOT send if bytes_in_flight would exceed cwnd, except PTO probes; the key proof invariant. | proved:RecSpaces::on_sent_b; open:6 |
+| 7 | Congestion control | 2 | yes | 6 | Alternate controller MUST follow RFC 8085 §3.1 (satisfied by implementing NewReno as specified); MUST NOT send if bytes_in_flight would exceed cwnd, except PTO probes; the key proof invariant. | proved:RecSpaces::on_sent_b,Connection::record_built_b; open:6 |
 | 7.3.1 | Slow start | 1 | yes | 6 | MUST exit slow start and enter recovery on loss or increase in ECN-CE count (server need not use ECN; loss path required). | proved:PathCc::on_lost |
 | 7.3.2 | Recovery | 2 | yes | 6 | On entering recovery set ssthresh to half cwnd; cwnd set to reduced ssthresh before exiting recovery. | proved:PathCc::on_lost |
 | 7.3.3 | Congestion avoidance | 1 | yes | 6 | cwnd increase limited to at most one max datagram size per cwnd acknowledged. | proved:PathCc::on_acked |
 | 7.4 | Ignoring loss of undecryptable packets | 1 | yes | 6 | MUST NOT ignore loss of packets sent after the earliest acknowledged packet in a space. | proved:Recovery::pump_step |
 | 7.5 | Probe timeout (cc) | 2 | yes | 6 | Probe packets MUST NOT be blocked by congestion controller; MUST be counted as additionally in flight. | proved:RecSpaces::on_sent_b |
 | 7.6.2 | Establishing persistent congestion | 2 | yes | 6 | The two packets bounding persistent congestion MUST be ack-eliciting; on persistent congestion cwnd MUST be reduced to kMinimumWindow. | proved:Recovery::pump_step |
-| 7.7 | Pacing | 1 | yes | 6 | Senders MUST either use pacing or limit bursts (SHOULD limit to initial cwnd). Limiting bursts satisfies the MUST. | proved:RecSpaces::on_sent_b; open:6 |
+| 7.7 | Pacing | 1 | yes | 6 | Senders MUST either use pacing or limit bursts (SHOULD limit to initial cwnd). Limiting bursts satisfies the MUST. | proved:RecSpaces::on_sent_b,Connection::record_built_b; open:6 |
 | 2 | Conventions and Definitions | 5 | no | N/A (boilerplate) | BCP 14 boilerplate listing the keywords; not a requirement. (The extraction omitted this row; added so totals match the raw grep.) | n/a |
 
 Total keyword count: 38 across 19 sections.

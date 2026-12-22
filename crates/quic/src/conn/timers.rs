@@ -1348,6 +1348,7 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2)
             == old(r).store(k2) && final(r).view().loss_time[crate::api::recovery::sp(k2)] == old(r).view().loss_time[crate::api::recovery::sp(k2)],
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
+        super::sizes::rs_sub(*old(r), *final(r)),
         // QC6CUT6-R6: the PTO's inputs (RFC 9002 §6.2.1) are not the loss pass's.
         final(r).view().rtt == old(r).view().rtt,
         final(r).view().pto_count == old(r).view().pto_count,
@@ -1395,10 +1396,14 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
             assert(crate::recovery::spaces::loss_time_of(r.store(k), delay) matches Some(x) ==> t < x || x == u64::MAX);
             assert(r.view().loss_time == r0.view().loss_time);
             assert(forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2) == r0.store(k2));
+            super::sizes::lemma_sub_skip(r0.store(k).ents(), n);
         }
     }
     let ghost r1 = *r;
     proof {
+        if r1 == r00 {
+            super::sizes::lemma_sub_refl(r00.store(k).ents());
+        }
         assert(crate::recovery::spaces::loss_time_of(r1.store(k), delay) matches Some(x) ==> t < x || x == u64::MAX);
         assert(r1.view().loss_time == r00.view().loss_time);
         assert(forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r1.store(k2) == r00.store(k2));
@@ -1420,6 +1425,7 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
                 assert(r.store(k2) == r00.store(k2));
             }
         }
+        super::sizes::lemma_rs_sub_step(r00, *r, k);
     }
 }
 
@@ -1472,6 +1478,7 @@ fn rs_timeout_r(
         later(rterm(final(r).view(), lh, blocked, a, mad, PacketKind::Handshake), t),
         later(rterm(final(r).view(), lo, blocked, a, mad, PacketKind::OneRtt), t),
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
+        super::sizes::rs_sub(*old(r), *final(r)),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
         // QC6CUT6-R6: a PTO only backs off (§6.2.1); the RTT estimates stay.
         final(r).view().rtt == old(r).view().rtt,
@@ -1531,6 +1538,10 @@ fn rs_timeout_r(
         lemma_rterm_fired(v, r.view(), lo, blocked, a, mad, o, t, ei, eh, eo, eo);
         assert(r.view().loss_time == rv.view().loss_time);
         assert forall|k2: PacketKind| #[trigger] r.store(k2) == rv.store(k2) by {}
+        super::sizes::lemma_rs_sub_eq(rv, *r);
+        super::sizes::lemma_rs_sub_trans(*old(r), r0, r1);
+        super::sizes::lemma_rs_sub_trans(*old(r), r1, rv);
+        super::sizes::lemma_rs_sub_trans(*old(r), rv, *r);
         if lt_ok(*old(r)) {
             assert forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == 0 implies r.view().loss_time[
                 crate::api::recovery::sp(k2)] is None by {
@@ -1642,6 +1653,7 @@ impl Connection {
         }
         rs_timeout_r(&mut self.rs, t, li, lh, lo, blocked, a, mad, Tracked(bud));
         proof {
+            super::sizes::lemma_sizes_ok_sub(c0.out_log@, c0.rs, self.rs);
             Connection::lemma_rs_conn(c0, *self);
             assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), t) by {
                 self.lemma_rs_term_is(k);

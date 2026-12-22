@@ -2580,15 +2580,17 @@ impl RecSpaces {
         }
     }
 
-    /// Whether space `k` owes a probe, and whether a record can be taken (`Recovery::probe_state_core`).
-    pub fn probe_state_core(&self, k: PacketKind) -> (r: (bool, bool))
+    /// Whether space `k` owes a probe, and whether a record can be taken once `n` more are
+    /// (`Recovery::probe_state_core`).
+    pub fn probe_state_core(&self, k: PacketKind, n: u64) -> (r: (bool, bool))
         requires
             self.wf(),
+            n <= 3,
         ensures
             r.0 == (self.view().probes_owed[sp(k)] > 0),
-            r.1 == (self.view().records_total < MAX_RECORDS),
+            r.1 == (self.view().records_total + n < if r.0 { MAX_RECORDS } else { N_DATA }),
     {
-        self.rec.probe_state_core(k)
+        self.rec.probe_state_core(k, n)
     }
 
     /// The recovery state, for its `&self` queries (`send_room`, `probe_ok`, `loss_delay`, `pto_period`,

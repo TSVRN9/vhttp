@@ -196,6 +196,7 @@ impl Connection {
         crate::api::recovery_inv::lemma_weight_discard(a.view(), b.view(), k, a.store(k).ents().len());
         super::timers::lemma_discard_tie(a, b, k);
         assert(rs_dropped(c0.rs, c1.rs, k));
+        super::sizes::lemma_sizes_ok_drop(c0.out_log@, a, b, k);
         Connection::lemma_drop_one_rtt(c0, c1);
         Connection::lemma_epoch_kept(c0, c1);
     }
@@ -656,6 +657,7 @@ impl Connection {
         proof {
             super::timers::lemma_discard_tie(r0, self.rs, k);
             assert(rs_dropped(r0, self.rs, k));
+            super::sizes::lemma_sizes_ok_drop(old(self).out_log@, r0, self.rs, k);
             Connection::lemma_epoch_kept(*old(self), *self);
             // D10 (b): the space's records dropped unreported and its context replaced, at a settled point.
             Connection::lemma_drop_conn(*old(self), *self, k);
