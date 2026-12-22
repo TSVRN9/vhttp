@@ -140,6 +140,12 @@ quic::pn::pn_len_sel 0xac5c02u64 true 0xabe8b3u64 => 0x2u8
 quic::pn::pn_len_sel 0xace8feu64 true 0xabe8b3u64 => 0x3u8
 quic::pn::pn_len_sel 0x80000000u64 true 0x0u64 => 0x0u8
 quic::pn::pn_len_sel 0x100u64 false 0x0u64 => 0x2u8
+quic::pn::pn_len_fit 0xac5c02u64 true 0xabe8b3u64 => (true,0x2u8)
+quic::pn::pn_len_fit 0x80000000u64 true 0x0u64 => (false,0x4u8)
+quic::pn::pad_to 0x1u8 0x1usize 0x0usize 0x4usize => 0x2usize
+quic::pn::pad_to 0x4u8 0x64usize 0x3usize 0x30usize => 0x3usize
+quic::pn::room_after_pn 0x4b0usize 0x28usize 0x2u8 => (true,0x486usize)
+quic::pn::room_after_pn 0x1eusize 0x1dusize 0x2u8 => (false,0x0usize)
 # reset-token scan: two entries, only the second live (reset_scan_vectors in crates/quic/tests/pkt_ct.rs)
 quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 0001 0f0e0d0c0b0a09080706050403020100 => true
 quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 0001 00112233445566778899aabbccddeeff => false

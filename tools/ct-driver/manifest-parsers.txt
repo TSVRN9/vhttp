@@ -34,6 +34,11 @@ root quictls::keys::next_keys
 root quic::pkt_ct::seal_ct
 root quic::pkt_ct::open_ct
 root quic::pn::pn_len_sel
+# The packet assembly around the chosen pn_len (RFC 9001 §9.5): the choice with its accept bit, the padding to a minimum
+# span and the frame room left after the packet number.
+root quic::pn::pn_len_fit
+root quic::pn::pad_to
+root quic::pn::room_after_pn
 root quic::cid::reset_scan
 root quic::route::ct_eq_token
 # shell's RSA key checks (SH-CT): the Pratt certificate's nodes and factors and p, q, d, kp, kq

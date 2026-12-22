@@ -182,10 +182,7 @@ impl Connection {
         proof { reveal(parts::wf_parts); }
         proof {
         }
-        let pn_len = match pn_encode_len(self.sent_next_pn(k), self.sent_largest_acked(k)) {
-            Some(n) => n as usize,
-            None => 4,
-        };
+        let pn_len = pn_room_len(self.sent_next_pn(k), self.sent_largest_acked(k));
         proof {
             let pn = self.sent(k).next_pn_spec();
             let la = self.sent(k).largest_acked_spec();
@@ -196,11 +193,11 @@ impl Connection {
                 assert(pn_len_ok(pn, la, pn_len as nat) || !pn_len_ok(pn, la, 3));
             }
         }
-        let need = self.header_bytes(k) + pn_len + AEAD_TAG_LEN + 3;
-        if left < need {
+        let (fits, room) = room_after_pn(left, self.header_bytes(k) + AEAD_TAG_LEN + 3, pn_len);
+        if !fits {
             return None;
         }
-        Some(left - need)
+        Some(room)
     }
 
     /// The ACK for space `k`, if one goes in this packet: only with room for every remembered range
