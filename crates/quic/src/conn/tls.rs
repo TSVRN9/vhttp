@@ -466,10 +466,12 @@ impl Connection {
 
     /// Issues CIDs up to the peer's limit, trying each CID slice of `rand` once.
     #[verifier::spinoff_prover]
-    pub(super) fn issue_cids(&mut self, rand: &[u8; RAND_LEN])
+    pub(super) fn issue_cids(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(bud).n() >= c_issue_cids(),
         ensures
+            old(bud).n() - final(bud).n() <= c_issue_cids(),
             // The frame (G2).
             Connection::moved_cids(*old(self), *final(self)),
             // CONN-IF (G1): no stream state moves.
@@ -514,14 +516,18 @@ impl Connection {
                 self.paths == old(self).paths,
                 self.lc == old(self).lc,
                 self.clocks_kept(*old(self)),
+                old(bud).n() >= c_issue_cids(),
+                old(bud).n() - bud.n() <= i * (1 + crate::cid::c_lc_issue()),
             decreases 4 - i,
         {
+            proof { lemma_walk_step(i as nat, 4, 1 + crate::cid::c_lc_issue()); }
+            tick(Tracked(bud), 1);
             proof { reveal(parts::wf_parts); reveal(parts::wf_cidq); }
             let s = slice_subrange(rand.as_slice(), 24 * i, 24 * i + 24);
             let ghost l0 = self.cid_updates@;
             let ghost g0 = self.issued_g@;
             let ghost a0 = self.local_cids.active_spec();
-            if self.local_cids.issue(s, limit) {
+            if self.local_cids.issue(s, limit, Tracked(bud)) {
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
                 self.issued_g = Ghost(self.issued_g@.push(x));
@@ -543,6 +549,7 @@ impl Connection {
             }
             i += 1;
         }
+        proof { lemma_walk_end(i as nat, 4, 1 + crate::cid::c_lc_issue()); }
     }
 }
 
@@ -661,7 +668,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             old(bud).n() >= (if !old(self).live(PacketKind::OneRtt) {
-                2 * c_disc()
+                c_complete()
             } else {
                 0
             }),
@@ -670,7 +677,7 @@ impl Connection {
             frame_on_handshake_complete(old(self).view_spec(), final(self).view_spec()),
             Self::on_handshake_complete_ensures_b(*old(self), *final(self), alpn, now, rand),
             old(bud).n() - final(bud).n() <= (if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
-                2 * c_disc()
+                c_complete()
             } else {
                 0
             }),
@@ -1424,7 +1431,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             old(bud).n() >= (if !old(self).live(PacketKind::OneRtt) {
-                2 * c_disc()
+                c_complete()
             } else {
                 0
             }),
@@ -1471,10 +1478,10 @@ impl Connection {
             final(self).phase_spec() is Open ==> final(self).live(PacketKind::OneRtt),
             final(self).live(PacketKind::OneRtt) ==> crypto_drained(*final(self), PacketKind::Initial)
                 && crypto_drained(*final(self), PacketKind::Handshake),
-            // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
-            // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
+            // Initial's and Handshake's retires and the CIDs issued, only in the call that completes. Excluded: a close
+            // (`close_internal`), one of the cost sweep's other sites (9b4).
             old(bud).n() - final(bud).n() <= (if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
-                2 * c_disc()
+                c_complete()
             } else {
                 0
             }),
@@ -1514,7 +1521,7 @@ impl Connection {
             old(self).phase_spec() is Open,
             !old(self).complete,
             old(bud).n() >= (if !o.live(PacketKind::OneRtt) {
-                2 * c_disc()
+                c_complete()
             } else {
                 0
             }),
@@ -1561,10 +1568,10 @@ impl Connection {
             final(self).phase_spec() is Open ==> final(self).live(PacketKind::OneRtt),
             final(self).live(PacketKind::OneRtt) ==> crypto_drained(*final(self), PacketKind::Initial)
                 && crypto_drained(*final(self), PacketKind::Handshake),
-            // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
-            // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
+            // Initial's and Handshake's retires and the CIDs issued, only in the call that completes. Excluded: a close
+            // (`close_internal`), one of the cost sweep's other sites (9b4).
             old(bud).n() - final(bud).n() <= (if !o.live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
-                2 * c_disc()
+                c_complete()
             } else {
                 0
             }),
@@ -1604,7 +1611,7 @@ impl Connection {
             !old(self).live(PacketKind::OneRtt),
             old(self).peer_tp is Some,
             old(self).streams is Some,
-            old(bud).n() >= 2 * c_disc(),
+            old(bud).n() >= c_complete(),
         ensures
             // The frame (G2): the two discards, the completion flags and the issued CIDs.
             *final(self) == (Connection {
@@ -1638,7 +1645,7 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             final(self).live(PacketKind::OneRtt),
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
-            old(bud).n() - final(bud).n() <= 2 * c_disc(),
+            old(bud).n() - final(bud).n() <= c_complete(),
             Connection::rs_kept(*old(self), *final(self)),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
@@ -1657,7 +1664,7 @@ impl Connection {
         proof { reveal(parts::wf_solo); reveal(parts::wf_pn); }
         self.hs_done = HsDone::Pending;
         self.spin = rand[128] & 1 == 1;
-        self.issue_cids(rand);
+        self.issue_cids(rand, Tracked(bud));
         proof {
             reveal(Connection::moved_discard);
             reveal(Connection::moved_cids);
