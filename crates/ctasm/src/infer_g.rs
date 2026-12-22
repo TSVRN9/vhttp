@@ -1488,6 +1488,44 @@ fn view_links(rows: &Vec<Row>, n: usize, f: &mut GRel) {
 }
 
 /// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
+/// `fs` where a fact of three terms or more names no slot that holds a pointer at one offset, but its offset: the slot of a
+/// spilled base dies with its frame, and `p + n - base <= len` with it (prod_eq's slice of its octets).
+fn less_bases(fs: Vec<GF>, b: &AbsState) -> Vec<GF> {
+    let mut out: Vec<GF> = Vec::new();
+    let mut k = 0;
+    while k < fs.len()
+        invariant k <= fs.len(),
+        decreases fs.len() - k,
+    {
+        let f = less_base(&fs[k], b);
+        if !(f.ts.len() < fs[k].ts.len() && has_fact(&fs, &f.ts, f.c)) && !(fs[k].ts.len() >= 3 && has_fact(&out, &f.ts, f.c)) { out.push(f); }
+        k += 1;
+    }
+    out
+}
+
+fn less_base(f: &GF, b: &AbsState) -> GF {
+    let mut ts: Vec<(Var, i128)> = Vec::new();
+    let mut c = f.c;
+    let mut k = 0;
+    while k < f.ts.len()
+        invariant k <= f.ts.len(),
+        decreases f.ts.len() - k,
+    {
+        let (v, a) = f.ts[k];
+        let at: Option<i128> = match (v, av_in(b, v)) {
+            (Var::S(_), Some(w)) => if f.ts.len() >= 3 && w.range.lo == w.range.hi {
+                match w.kind { Kind::Ptr(Region::Len(_)) => None, Kind::Ptr(_) => match a.checked_mul(w.range.lo) { Some(p) => c.checked_add(p), None => None }, _ => None }
+            } else { None },
+            _ => None,
+        };
+        match at { Some(x) => { c = x; }, None => { ts.push((v, a)); } }
+        k += 1;
+    }
+    if ts.len() == 0 || !(-LIM < c && c < LIM) { return clone_gf(f); }
+    GF { ts, c }
+}
+
 /// The equalities `sum_pass` keeps, two facts each.
 const SUMS: usize = 2;
 
@@ -1718,7 +1756,7 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
         }
         k += 1;
     }
-    let mut fs = few_bounds(&fs);
+    let mut fs = few_bounds(&less_bases(fs, &e.nb));
     borrow_fact(&e.nb, &e.rows, &e.rows, &mut fs);
     GRel { fs, cs }
 }
@@ -2472,7 +2510,9 @@ fn turn(f: &GF) -> usize {
     if f.ts.len() <= 1 { 0 } else if f.c <= -0x1_0000_0000 { 3 } else if f.ts.len() == 2 && unit(f.ts[0].1) && unit(f.ts[1].1) { 1 } else { 2 }
 }
 
-fn unit(a: i128) -> bool { a == 1 || a == -1 }
+fn unit(a: i128) -> (r: bool)
+    ensures r == (a == 1 || a == -1),
+{ a == 1 || a == -1 }
 
 /// `f` holds by the ends `rows` give each of its variables alone (a fact at points needs no search).
 fn in_box(rows: &Vec<Row>, f: &GF) -> bool {

@@ -749,9 +749,9 @@ fn take_eq(s: &mut Sys, v: EV) -> Option<Row> {
         decreases s.re.len() - k,
     {
         let a = coef(&s.re[k].ts, v);
-        // a unit pivot first, else the least power of 2 in `v`'s coefficient: its congruence keeps the most (NUMB5:
+        // a unit pivot first, one of two terms before a longer (which mixes into every row: `L5 = 16 n` became `L5 + L4 = 16 n + 16 m`), else the least power of 2 in `v`'s coefficient: its congruence keeps the most (NUMB5:
         // `r15 = 2·rsi` before `L0 = 16·rsi` leaves `r15 ≡ 0 (mod 2)`, not only `8·r15 ≡ 0 (mod 16)`)
-        let r: u8 = if a == 0 || nz(&s.re[k].ts) < 2 { 0 } else if a == 1 || a == -1 { 70 } else { 65 - tz(a) };
+        let r: u8 = if a == 0 || nz(&s.re[k].ts) < 2 { 0 } else if a == 1 || a == -1 { if s.re[k].ts.len() <= 2 { 70 } else { 69 } } else { 65 - tz(a) };
         if r > rank { rank = r; best = k; }
         if rank == 70 { break; }
         k += 1;
