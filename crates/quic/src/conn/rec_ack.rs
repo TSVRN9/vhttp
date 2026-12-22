@@ -149,7 +149,6 @@ pub fn rs_on_ack(
     hide(ack_contains);
     hide(crate::api_spec::ld_heard::ended);
     hide(crate::api_spec::ld_heard::sampled);
-    hide(crate::api_spec::ld_heard::ld_ack);
     let ghost o = *r;
     let ghost b0 = bud.n();
     let res = r.on_ack_largest(k, a.largest);
