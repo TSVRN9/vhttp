@@ -632,7 +632,7 @@ pub open spec fn extend(p: PRes, e: PE) -> PRes {
 }
 
 /// One projection. `Deref` follows a `&mut` location only from a location: a `&mut` met inside a
-/// `&` snapshot is not followed (rustc's MIR does not do it in the subset: `ty_free` forbids `&mut`
+/// `&` snapshot is not followed (rustc's MIR does not do it in the subset: `ty_sub` forbids `&mut`
 /// under `&`), so the run gives `None`. `Index` reads its local, is bounds-checked (out of bounds is UB: MiniRust
 /// expressions.md `Index`) and emits `Idx(i)`; `ConstantIndex` checks `min_length` and the bound.
 pub open spec fn proj_step(fr: Frame, p: PRes, e: ProjectionElem) -> Option<(PRes, Seq<Event>)> {

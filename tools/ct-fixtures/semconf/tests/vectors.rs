@@ -392,4 +392,14 @@ fn drop_vectors(o: &mut Out) {
         let s = format!("[{}]", x.iter().map(|e| Bytes(e.to_vec()).show()).collect::<Vec<_>>().join(","));
         o.line("regress::nested_elem_len", &[s], || vec![regress::nested_elem_len(&x).show()]);
     }
+    use boxes::*;
+    o.f2("boxes::read", read);
+    o.f2("boxes::write", write);
+    o.f2("boxes::take", take);
+    o.f2("boxes::index", index);
+    o.f2("boxes::nested", nested);
+    o.f2("boxes::lend", lend);
+    o.f2("boxes::replace", replace);
+    o.f2("boxes::list", list);
+    o.f2("boxes::unlink", unlink);
 }

@@ -303,21 +303,38 @@ fn run_taint(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
     }
 }
 
+/// A call that fails and writes nothing.
+fn fail_run(Ghost(args): Ghost<Seq<Seq<u8>>>, Ghost(fs): Ghost<Seq<Seq<u8>>>, e: &[u8]) -> (o: Outcome)
+    ensures run_ok(args, fs, o),
+{
+    failed(e)
+}
+
+fn run_claim(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
+    requires cmd_of(views(args@)) == Cmd::Claim, args@.len() >= 3, fs@.len() == reads_spec(views(args@)).len(),
+    ensures run_ok(views(args@), views(fs@), o),
+{
+    hide(crate::claim::claimed);
+    crate::claim::run_claim_cmd(&args[2], fs)
+}
+
 /// **ct-front's decisions**: `fs` holds the bytes of the files `reads(args)` names, in order.
 pub fn run(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
     ensures run_ok(views(args@), views(fs@), o),
 {
+    hide(run_ok);
+    let ghost (a, f) = (views(args@), views(fs@));
     let c = cmd(args);
     if matches!(c, Cmd::Usage) {
-        return failed(b"usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>... | taint=<taint-file>,<manifest>,... <dump.json> <out-file> <dump.json>... | claim <repo root> <CT_OUT>");
+        return fail_run(Ghost(a), Ghost(f), b"usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>... | taint=<taint-file>,<manifest>,... <dump.json> <out-file> <dump.json>... | claim <repo root> <CT_OUT>");
     }
     let want = reads(args);
     proof { assert(views(want@).len() == want@.len()); }
-    if fs.len() != want.len() { return failed(b"not every file was read"); }
+    if fs.len() != want.len() { return fail_run(Ghost(a), Ghost(f), b"not every file was read"); }
     match c {
         Cmd::E9 => run_e9(args, fs),
         Cmd::Taint => run_taint(args, fs),
-        Cmd::Claim => crate::claim::run_claim_cmd(&args[2], fs),
+        Cmd::Claim => run_claim(args, fs),
         _ => run_pipe(args, fs, c),
     }
 }
