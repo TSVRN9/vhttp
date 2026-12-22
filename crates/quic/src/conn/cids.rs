@@ -113,6 +113,26 @@ pub proof fn lemma_walk_end(i: nat, m: nat, k: nat)
     ;
 }
 
+/// The peer CID in use is no unused entry's (`rewrite_active`'s, split from it for the rlimit).
+proof fn lemma_current_used(e: Seq<crate::cid::PeerEntry>, rpt: u64, s: u64, cur: Seq<u8>)
+    requires
+        crate::cid::peer_distinct(e),
+        crate::cid::peer_shape(e, rpt),
+        exists|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == s && e[w].3 && cur == e[w].1@,
+    ensures
+        cur.len() <= MAX_CID_LEN,
+        forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 ==> e[i].1@ != cur,
+{
+    let w = choose|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == s && e[w].3 && cur == e[w].1@;
+    assert forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 implies e[i].1@ != cur by {
+        if i < w {
+            assert(e[i].1@ != e[w].1@);
+        } else if w < i {
+            assert(e[w].1@ != e[i].1@);
+        }
+    }
+}
+
 impl Connection {
     /// `wf` without `wf_dcids`.
     pub(super) open(super) spec fn wf_rest(&self) -> bool {
@@ -1294,18 +1314,7 @@ impl Connection {
         }
         let ghost s0 = *self;
         proof {
-            let e = self.peer_cids.entries();
-            let w = choose|w: int|
-                0 <= w < e.len() && (#[trigger] e[w]).0 == self.peer_cids.current_spec() && e[w].3
-                    && cur@ == e[w].1@;
-            assert(cur@.len() <= MAX_CID_LEN);
-            assert forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 implies e[i].1@ != cur@ by {
-                if i < w {
-                    assert(e[i].1@ != e[w].1@);
-                } else if w < i {
-                    assert(e[w].1@ != e[i].1@);
-                }
-            }
+            lemma_current_used(self.peer_cids.entries(), self.peer_cids.largest_rpt_spec(), self.peer_cids.current_spec(), cur@);
         }
         if !taken {
             proof {
