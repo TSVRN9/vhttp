@@ -388,7 +388,7 @@ pub fn put_all(a: &mut Arena, hs: &Vec<Rg>, stk: u64, Ghost(off): Ghost<u64>, m0
 
 // ---- the words ----
 
-proof fn lemma_le_byte(m: Map<u64, u8>, a: u64, n: nat, j: int)
+pub proof fn lemma_le_byte(m: Map<u64, u8>, a: u64, n: nat, j: int)
     requires 0 <= j < n <= 8,
     ensures le_bytes(m, a, n) < pow2(8 * n), byte_of(le_bytes(m, a, n) as u64, j) == m[wrap(a + j)],
     decreases n,

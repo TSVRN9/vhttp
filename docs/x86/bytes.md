@@ -51,7 +51,7 @@ machine's bytes there (`thm_read`), if the numbers chosen for the read are those
 |---|---|---|
 | The state (defined: `SSt`, meaning `st_ok`; `local` proved): private objects as chunks, seen ones by the machine's address (a term), activations, MIR's writes to seen objects as a log on the machine's memory at the cut, with `mem_rep` to that | `ef_state.rs` | `Cfg`, `EFr`, `Mem` |
 | Places. Proved on both kinds of pointer: a move by a displacement (`moved` = `shift`), `field`, `element`, and `load_own`, a load from a private object. To do: derefs, downcasts, subslices, stores, loads from seen objects | `ef_place.rs` | `sem_eff_ev::place`, `get`, `set` |
-| Typed reads from seen objects: the theorem is proved (`thm_read`). To do: the chunks, `Word` for whole aligned words and `Int` where the type has no pointer; the same for private objects; the numbers in `Ch::nu` and that they still show the machine's bytes at the next cut; the facts a valid value gives | `ef_load.rs` | `sem_eff_ev::get` |
+| Typed reads from seen objects: the theorem is proved (`thm_read`). So are the chunks (`loaded`, by `tv_log::log_read` under a permission `Can`): `Word` for the words of a value at an address that is a multiple of 8, `Int` where the type has no pointer. To do: the function that decides the latter; `get` of a private object; the numbers in `Ch::nu` and that they still show the machine's bytes at the next cut; the facts a valid value gives | `ef_load.rs` | `sem_eff_ev::get` |
 | Operands and rvalues | `ef_rv.rs` | `oper`, `rval` |
 | Statements | `ef_stmt.rs` | `sem_eff_run::stmts` |
 | Terminators, calls pushed on the frame stack, returns, drops, calls without a body (x86-mir) | `ef_term.rs` | `sem_eff_run::term` |

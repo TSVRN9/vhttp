@@ -7,13 +7,26 @@ use crate::abi_val::{mem_rd, rd_le};
 use crate::ef_go::Nums;
 #[cfg(verus_keep_ghost)]
 use crate::ef_mem::{lemma_part, lemma_phase, thm_load};
-#[cfg(verus_keep_ghost)]
 use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::*;
 #[cfg(verus_keep_ghost)]
 use crate::state::wrap;
 use crate::state::MState;
+use crate::abi::Layout;
+#[cfg(verus_keep_ghost)]
+use crate::abi_pass::byte_of;
+#[cfg(verus_keep_ghost)]
+use crate::state::le_bytes;
+use crate::tv_log::log_read;
+#[cfg(verus_keep_ghost)]
+use crate::tv_mem::{lemma_lmem_ext, lmem, log_in};
+use crate::tv_mem::{Rg, Wr};
+#[cfg(verus_keep_ghost)]
+use crate::tv_sym::{n_ok, pin};
+use crate::tv_term::*;
+#[cfg(verus_keep_ghost)]
+use crate::tv_wrote::lemma_le_byte;
 use ctmir::mir::MirCrate;
 use ctmir::sem_eff::{EEnv, Mem, Pl, PV};
 #[cfg(verus_keep_ghost)]
@@ -68,6 +81,122 @@ pub proof fn thm_read(kn: Known, l: Lie, s: MState, m: MirCrate, e: EEnv, mem: M
     thm_get(m, e, mem, pl);
     thm_load(kn, mem, l, s, e.strict, pl.p, n, al, x as nat);
     lemma_read_rep(kn, mem, l, load(e.strict, mem, pl.p, n, al)->Ok_0, pl.p.addr, mem_rd(s.mem, x as int), (e.num->Some_0)(mem, pl.p), get(m, e, mem, pl)->Ok_0.bs);
+}
+
+// ---- the chunks ----
+
+/// `bs`, whose byte 0 has the address `ph`, is what the machine has at the word `x` after the writes `log`. `plain`: no byte is one of a pointer; otherwise `ph` is
+/// a multiple of 8, and the words of the value are words of memory.
+pub open spec fn src(v: Vw, ns: Seq<Node>, q: Rho, log: Seq<Wr>, x: usize, bs: Seq<AB>, ph: nat, plain: bool) -> bool {
+    &&& bytes_rep(v.kn, v.mem, v.l, bs, ph, mem_rd(lmem(ns, q, log), val(ns, q, x) as int))
+    &&& if plain { forall|i: int| 0 <= i < bs.len() ==> !has_prov(#[trigger] bs[i]) } else { ph % 8 == 0 }
+}
+
+/// The bytes of the number that `k` bytes of memory hold are those bytes.
+proof fn lemma_le_rd(m: Map<u64, u8>, a: u64, off: nat, k: nat, w: u64, i: int)
+    requires 0 <= i < k <= 8, w == le_bytes(m, wrap(a + off), k),
+    ensures byte_of(w, i) == mem_rd(m, a as int)(off + i),
+{
+    lemma_le_byte(m, wrap(a + off), k, i);
+    assert(wrap(wrap(a + off) + i) == wrap(a + (off + i)));
+}
+
+/// The `k` bytes from `off` on are the term `t`.
+proof fn lemma_chunk(v: Vw, ns: Seq<Node>, q: Rho, log: Seq<Wr>, x: usize, bs: Seq<AB>, ph: nat, plain: bool, off: nat, k: nat, t: usize)
+    requires
+        src(v, ns, q, log, x, bs, ph, plain), off + k <= bs.len(), k <= 8, !plain ==> k == 8 && off % 8 == 0,
+        val(ns, q, t) == le_bytes(lmem(ns, q, log), wrap(val(ns, q, x) + off), k),
+    ensures ck_ok(v, ns, q, Ck { n: k as usize, k: if plain { CK::Int(t) } else { CK::Word(t) } }, bs.subrange(off as int, (off + k) as int)),
+{
+    hide(ptr_rep);
+    hide(lmem);
+    hide(val);
+    hide(byte_of);
+    hide(le_bytes);
+    let (m, a, w, u) = (lmem(ns, q, log), val(ns, q, x), val(ns, q, t), bs.subrange(off as int, (off + k) as int));
+    let (f, g) = (mem_rd(m, a as int), |i: int| byte_of(w, i));
+    assert forall|i: int| 0 <= i < k implies #[trigger] g(i) == f(off + i) by { lemma_le_rd(m, a, off, k, w, i); }
+    if plain {
+        assert forall|i: int| 0 <= i < k implies #[trigger] u[i] is Un || u[i] == AB::By(byte_of(w, i), None) by {
+            assert(byte_rep(v.kn, v.mem, v.l, bs, ph, off + i, f));
+            assert(!has_prov(bs[off + i]));
+            assert(g(i) == f(off + i));
+        }
+    } else {
+        lemma_part(v.kn, v.mem, v.l, bs, ph, off as int, k as int, f, g);
+        lemma_phase(v.kn, v.mem, v.l, u, (ph + off) as nat, 0, g);
+    }
+}
+
+/// The largest of 8, 4, 2 and 1 bytes that `left` has.
+fn width(left: usize) -> (r: u8)
+    requires left > 0,
+    ensures n_ok(r), r <= left, left >= 8 ==> r == 8,
+{
+    if left >= 8 { 8 } else if left >= 4 { 4 } else if left >= 2 { 2 } else { 1 }
+}
+
+/// **The bytes `off .. n` of what is at `x`** as chunks, if a permission of the path or a region covers them. Refused: more than `fuel` chunks; and, not `plain`, what is no
+/// whole word.
+pub fn loaded(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, x: usize, off: usize, n: usize, plain: bool, fuel: usize) -> (r: Option<Vec<Ck>>)
+    requires old(a).wf(), old(a).has(x), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, log@), off <= n,
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(cs) ==> cks_in(final(a).ns@, cs@) && forall|v: Vw, q: Rho, lay: Layout, s0: MState, bs: Seq<AB>, ph: nat|
+            #![trigger pin(q, lay, s0), src(v, old(a).ns@, q, log@, x, bs, ph, plain)]
+            pin(q, lay, s0) && q.gs == gs@ && facts_ok(old(a).ns@, q, fs@) && src(v, old(a).ns@, q, log@, x, bs, ph, plain) && bs.len() == n
+                ==> cks_ok(v, final(a).ns@, q, cs@, bs.skip(off as int)),
+    decreases fuel,
+{
+    hide(pin);
+    hide(le_bytes);
+    hide(lmem);
+    hide(ck_ok);
+    hide(bytes_rep);
+    hide(op_val);
+    let ghost a0 = *a;
+    if off == n { return Some(Vec::new()); }
+    if fuel == 0 || off % 8 != 0 && !plain { return None; }
+    let k = width(n - off);
+    if !plain && k != 8 { return None; }
+    let at = bin_c(a, Op::Add, x, off as u64, 8);
+    let ghost a1 = *a;
+    proof { lemma_ext(a0, a1); lemma_facts(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), log@); }
+    let t = log_read(a, gs, fs, log, at, k)?;
+    let ghost a2 = *a;
+    proof { lemma_ext_trans(a0, a1, a2); lemma_ext(a1, a2); lemma_ext(a0, a2); lemma_facts(a0, a2, fs@); lemma_lmem_ext(a0, a2, rho0(), log@); }
+    let mut cs = loaded(a, gs, fs, log, x, off + k as usize, n, plain, fuel - 1)?;
+    let ghost l = cs@;
+    let c = Ck { n: k as usize, k: if plain { CK::Int(t) } else { CK::Word(t) } };
+    cs.insert(0, c);
+    proof {
+        lemma_ext_trans(a0, a2, *a);
+        lemma_ck_ext(a2, *a, c);
+        assert(cs@ =~= seq![c] + l && cs@.drop_first() =~= l);
+        assert forall|i: int| 0 <= i < cs@.len() implies ck_in(a.ns@, #[trigger] cs@[i]) by { if i > 0 { assert(cs@[i] == l[i - 1]); } }
+        assert forall|v: Vw, q: Rho, lay: Layout, s0: MState, bs: Seq<AB>, ph: nat| #![trigger pin(q, lay, s0), src(v, a0.ns@, q, log@, x, bs, ph, plain)]
+            pin(q, lay, s0) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@) && src(v, a0.ns@, q, log@, x, bs, ph, plain) && bs.len() == n
+                implies cks_ok(v, a.ns@, q, cs@, bs.skip(off as int)) by {
+            lemma_lmem_ext(a0, a1, q, log@);
+            lemma_lmem_ext(a0, a2, q, log@);
+            assert(val(a1.ns@, q, at) == wrap(val(a0.ns@, q, x) + off)) by { reveal(op_val); }
+            assert(src(v, a2.ns@, q, log@, x, bs, ph, plain));
+            let e = bs.skip(off as int);
+            lemma_chunk(v, a2.ns@, q, log@, x, bs, ph, plain, off as nat, k as nat, t);
+            assert(e.take(k as int) =~= bs.subrange(off as int, off + k));
+            assert(e.skip(k as int) =~= bs.skip(off + k));
+            assert(ck_ok(v, a.ns@, q, c, e.take(k as int)));
+        }
+    }
+    Some(cs)
+}
+
+/// Facts keep their meaning in a larger arena.
+proof fn lemma_facts(a: Arena, b: Arena, fs: Seq<Fact>)
+    requires ext(a, b), facts_in(a.ns@, fs),
+    ensures facts_in(b.ns@, fs), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) ==> facts_ok(b.ns@, q, fs),
+{
+    crate::tv_cut::lemma_facts_ext(a, b, fs);
 }
 
 } // verus!
