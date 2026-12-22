@@ -246,8 +246,20 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
   `honest` and `dying` close the two.
 - **Not claimed**: leakage, what a panic writes, and anything after undefined behaviour unless `defined` holds (`theorem_exact`).
 
-A row for a single function with effects needs an entry and an exit relation between `sem_eff::Mem` and the machine's memory. `Val` holds no raw pointer, `Box` or
-`Vec`, so `abi`'s will not do. An earlier statement on `Val`s (`eff_refines`) was removed: its two relations were never filled, and it could not speak of `rt_start`.
+**A row for a single function with effects** is `eff_abi::eff_refines`, on `sem_eff::Mem`; `Val` holds no raw pointer, `Box` or `Vec`, so `abi`'s relations do not do.
+`eff_whole::theorem_main` derives the claim about the program from the row of `rt_start`, so there is one kind of row. No row is proved yet.
+
+- **An object has a place in the machine that is not its MIR address** (`Lie::at`), or none. One number for both fails on ordinary code: rustc passes a moved
+  value by the address of the caller's variable and builds a result where the caller wants it, while MIR has both objects alive and apart; and a constant may
+  have several copies, or be merged with another. Addresses agree modulo 4096, for code that tests alignment.
+- **The callee sees the objects its arguments lead to.** Entry relates their bytes; exit relates those that live, keeps them where they were, and
+  lets the machine write only what `may` lists. The caller keeps its knowledge of the rest.
+- **The allocator** is part of the relation: a live heap object is a live block of `heap::model`, and bytes the allocator may write (`loose`) belong to no other object.
+- **Environments join.** The claim says "for some places of the new objects". Each question a run asks its environment is new, because the shape of memory
+  grows, so the places of successive calls join into one environment (`sem_eff_same::thm_same`, `joined`).
+- **A call in a run is the callee's run alone** (`sem_eff_nest::thm_nested`), which is what a CALL rule needs.
+- **Refused, and a finding when it happens**: a pointer to an object the machine does not have, a part of a pointer copied by itself, an argument that LLVM
+  removed from the signature.
 
 The MIR semantics must also grow to what these functions use: raw pointers, `Rc`/`Box` graphs, trait objects, drop glue and
 the bodies of `core` and `alloc`. Functions of theirs that Verus gives a spec to would then be checked against their MIR, so

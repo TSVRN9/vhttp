@@ -194,12 +194,11 @@ pub open spec fn page_up(n: nat) -> nat { ((n + 4095) / 4096 * 4096) as nat }
 /// Two areas have no byte in common.
 pub open spec fn clear_of(a: nat, n: nat, b: nat, k: nat) -> bool { n == 0 || k == 0 || apart(a, n, b, k) }
 
-/// The kernel may answer `r` to an `mmap` of `n` bytes (`sys::mmap_ok`): an error, or whole pages that are not in use, neither by an object
-/// nor by an area granted before.
+/// The kernel may answer `r` to an `mmap` of `n` bytes (`sys::mmap_ok`): an error, or whole pages of no area granted before. It is a number of
+/// the machine. Where the objects of the run lie is not (`EEnv`), so nothing is asked of the two together.
 pub open spec fn map_ok(mem: Mem, n: nat, r: nat) -> bool {
     r <= u64::MAX && (is_err(r) || {
         &&& n > 0 && r % 4096 == 0 && r + page_up(n) <= 0x1_0000_0000_0000_0000
-        &&& forall|k: int| 0 <= k < mem.objs.len() && (#[trigger] mem.objs[k]).live ==> clear_of(r, page_up(n), mem.objs[k].addr, mem.objs[k].size)
         &&& forall|k: int| 0 <= k < mem.maps.len() && !is_err((#[trigger] mem.maps[k]).1) ==> clear_of(r, page_up(n), mem.maps[k].1, page_up(mem.maps[k].0))
     })
 }

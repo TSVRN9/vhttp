@@ -63,7 +63,7 @@ precondition is `Ub(Sys)`. An answer the row forbids is `Env`. The part of a buf
 `sys_post` lets the kernel change it.
 
 `mmap` is no exchange: what comes back is an address and says nothing of the world outside. The environment chooses it (`EEnv::map`) from the
-lengths asked so far and their results, refusals included. An address that an object or an earlier area uses is `Env` (`map_ok`, as
+lengths asked so far and their results, refusals included. An address in an earlier area is `Env` (`map_ok`, as
 `sys::mmap_ok`). The area is no object: MIR only stores its address in the allocator's records, whose blocks are the heap's objects, and an access
 through the number is `Ub(Pointer)`. The twin gives up at an `mmap`, so no test covers this row.
 
