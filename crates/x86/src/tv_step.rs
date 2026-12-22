@@ -107,7 +107,7 @@ pub fn sym_step(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     let ghost m0 = *m;
     let pc = m.pc;
     // loads from outside the stack frame have their own proof, under the regions and facts
-    let src = match *i { Instr::Mov { src, .. } | Instr::Movx { src, .. } => src, _ => Opnd::Imm(0) };
+    let src = match *i { Instr::Mov { src, .. } | Instr::Movx { src, .. } | Instr::Alu { src, .. } => src, _ => Opnd::Imm(0) };
     proof { reveal(ms_in); }
     if off_stack(a, stk, m, src) {
         return sym_rg(a, stk, gs, fs, m, i, l);
