@@ -1774,7 +1774,7 @@ impl Connection {
                 old(self).crypto_written_spec(level)
             },
             forall|k: PacketKind| k != level ==> #[trigger] final(self).crypto_written_spec(k) == old(self).crypto_written_spec(k),
-            // dq-crypto-level: so do the level's bytes, in the same case; no other level's move.
+            // RFC 9001 §4.9: so do the level's bytes, in the same case; no other level's move.
             final(self).tls_out@ == if old(self).phase_spec() is Open && old(self).live(level) {
                 old(self).tls_out@.wrote(level, data@)
             } else {
@@ -1844,7 +1844,7 @@ impl Connection {
                 old(self).crypto_written_spec(level)
             },
             forall|k: PacketKind| k != level ==> #[trigger] final(self).crypto_written_spec(k) == old(self).crypto_written_spec(k),
-            // dq-crypto-level: so do the level's bytes, in the same case; no other level's move.
+            // RFC 9001 §4.9: so do the level's bytes, in the same case; no other level's move.
             final(self).tls_out@ == if old(self).phase_spec() is Open && old(self).live(level) {
                 old(self).tls_out@.wrote(level, data@)
             } else {

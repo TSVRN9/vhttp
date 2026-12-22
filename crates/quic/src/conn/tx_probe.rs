@@ -67,7 +67,7 @@ impl Connection {
     //# frame from its peer.  In either case, the endpoint sends a
     //# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
     //# state.
-    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed HANDSHAKE_DONE (dq-handshake-done; RFC 9001
+    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed HANDSHAKE_DONE (RFC 9001
     /// §4.1.2, RFC 9000 §13.3) and no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC

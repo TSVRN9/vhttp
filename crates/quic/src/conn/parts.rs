@@ -242,7 +242,7 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
             && paths.path(q1).dcid == paths.path(q2).dcid ==> paths.path(q1).peer_used == paths.path(q2).peer_used
 }
 
-/// dq-crypto-level (RFC 9001 §4, §4.9): each send context was written exactly what TLS wrote at its level, and every CRYPTO
+/// RFC 9001 §4, §4.9: each send context was written exactly what TLS wrote at its level, and every CRYPTO
 /// frame logged is its level's bytes (api_spec/crypto_log.rs).
 #[verifier::opaque]
 pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: Seq<u8>, h: Seq<u8>) -> bool {

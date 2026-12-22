@@ -114,7 +114,7 @@ impl Connection {
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
     }
 
-    /// What `tx_frame` keeps of dq-crypto-level's two facts.
+    /// What `tx_frame` keeps of `tls_out`'s two facts.
     pub(super) proof fn lemma_tx_levels(o: Connection, c: Connection)
         requires
             Connection::tx_frame(o, c),

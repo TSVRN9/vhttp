@@ -1,4 +1,4 @@
-//! dq-crypto-level: which TLS bytes a connection sends at which encryption level, over every datagram it ever sent (RFC
+//! Which TLS bytes a connection sends at which encryption level, over every datagram it ever sent (RFC
 //! 9001 §4, §4.9, §4.9.1). `tls_out` is a ghost of the bytes TLS wrote per level: only `crypto_write` moves it (every other
 //! op's frame keeps it), so the log's claim is about TLS's own bytes, not about a buffer another op could edit.
 #[cfg(verus_keep_ghost)]

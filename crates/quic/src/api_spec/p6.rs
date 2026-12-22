@@ -1,5 +1,5 @@
 //! CONN-IF-2, Phase 6's interface (spec only): the recovery rows still open after QC-6b and QC6-CUT* (the old-path clause of RFC 9000 §9.4 is proved).
-//! - Active-path amp blocking (closed, P6-FILL; dq-pto-no-room): RFC 9002 §6.2.2.1's "no additional data can be sent" is read on the path a
+//! - Active-path amp blocking (closed, P6-FILL): RFC 9002 §6.2.2.1's "no additional data can be sent" is read on the path a
 //!   probe goes on (the active path, where `probe_fits` and `room_spec` already look), not `hs_path`, and for the space whose
 //!   PTO it is (`Connection::pto_blocked_spec`).
 //! - PATH_RESPONSE amplification (closed; ruling CONN-IF2-R4): owed PATH_RESPONSEs of a path leave in one datagram, so path-response

@@ -1210,7 +1210,7 @@ impl Connection {
         )
     }
 
-    /// dq-crypto-level: the send contexts hold what TLS wrote, and the log only that.
+    /// RFC 9001 §4.9: the send contexts hold what TLS wrote, and the log only that.
     closed spec fn wf_written(&self) -> bool {
         parts::wf_written(self.out_log@, self.tls_out@, self.ctx_i.all_written(), self.ctx_h.all_written())
     }
@@ -2146,7 +2146,7 @@ impl Connection {
         &&& r is None ==> new.probes_out()
         // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
         &&& r is None ==> new.streams_out()
-        // dq-handshake-done (RFC 9000 §13.3): an owed HANDSHAKE_DONE counts as sent only in the datagram.
+        // RFC 9000 §13.3: an owed HANDSHAKE_DONE counts as sent only in the datagram.
         &&& r matches Some(d) ==> done_sent(old.done_state(), new.done_state(), d@)
         &&& r is None ==> done_kept(old.done_state(), new.done_state())
         &&& r matches Some(d) ==> done_polled(old.rs_view(), old.done_state(), new.done_state(), d@)
@@ -2248,7 +2248,7 @@ impl Connection {
         // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.
         &&& old.crypto_td_total() == 0 && old.td_pending() ==> new.rx_measure() < old.rx_measure()
         &&& r@ <= B_PUMP + c_dsome()
-        // dq-handshake-done (RFC 9000 §13.3): the pump's reports owe a lost HANDSHAKE_DONE again until one is acknowledged.
+        // RFC 9000 §13.3: the pump's reports owe a lost HANDSHAKE_DONE again until one is acknowledged.
         &&& done_kept(old.done_state(), new.done_state())
         // Exactly: the record this step reports, if it carried the frame, owes it again when lost, ends it when acknowledged.
         &&& old.rs_view() matches Some(v) ==> new.done_state() == done_report(old.done_state(), crate::api::recovery::pump_report(v))
@@ -2342,7 +2342,7 @@ impl Connection {
         &&& new.phase_spec() == old.phase_spec()
         &&& drained_kept(new, old)
         &&& new.crypto_flushed(level)
-        // dq-crypto-level: so do TLS's bytes, in the same case, at their own level.
+        // RFC 9001 §4.9: so do TLS's bytes, in the same case, at their own level.
         &&& new.tls_out() == if old.phase_spec() is Open && old.live(level) {
             old.tls_out().wrote(level, data@)
         } else {
@@ -2403,7 +2403,7 @@ impl Connection {
         &&& new.phase_spec() is Open ==> new.live(PacketKind::OneRtt)
         &&& new.live(PacketKind::OneRtt) ==> crypto_drained(new, PacketKind::Initial)
             && crypto_drained(new, PacketKind::Handshake)
-        // dq-handshake-done (RFC 9001 §4.1.2): the call that completes owes a HANDSHAKE_DONE; no other touches it.
+        // RFC 9001 §4.1.2: the call that completes owes a HANDSHAKE_DONE; no other touches it.
         &&& new.done_state() == if !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) { HsDone::Pending } else { old.done_state() }
         // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
         // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
@@ -2606,7 +2606,7 @@ impl Connection {
         &&& old.stream_backlog() ==> new.rx_measure() < old.rx_measure()
         // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.
         &&& old.crypto_td_total() == 0 && old.td_pending() ==> new.rx_measure() < old.rx_measure()
-        // dq-handshake-done (RFC 9000 §13.3): the pump's reports owe a lost HANDSHAKE_DONE again until one is acknowledged.
+        // RFC 9000 §13.3: the pump's reports owe a lost HANDSHAKE_DONE again until one is acknowledged.
         &&& done_kept(old.done_state(), new.done_state())
         // Exactly: the record this step reports, if it carried the frame, owes it again when lost, ends it when acknowledged.
         &&& old.rs_view() matches Some(v) ==> new.done_state() == done_report(old.done_state(), crate::api::recovery::pump_report(v))
@@ -2702,7 +2702,7 @@ impl Connection {
         &&& new.phase_spec() is Open ==> new.live(PacketKind::OneRtt)
         &&& new.live(PacketKind::OneRtt) ==> crypto_drained(new, PacketKind::Initial)
             && crypto_drained(new, PacketKind::Handshake)
-        // dq-handshake-done (RFC 9001 §4.1.2): the call that completes owes a HANDSHAKE_DONE; no other touches it.
+        // RFC 9001 §4.1.2: the call that completes owes a HANDSHAKE_DONE; no other touches it.
         &&& new.done_state() == if !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) { HsDone::Pending } else { old.done_state() }
         // A close (`close_internal`) is not charged: one of the cost sweep's other sites (9b4).
     }

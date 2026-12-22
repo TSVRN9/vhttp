@@ -165,7 +165,7 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& old.v_stream_backlog() ==> new.v_rx_measure() < old.v_rx_measure()
     // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.
     &&& old.v_crypto_td_total() == 0 && old.v_td_pending() ==> new.v_rx_measure() < old.v_rx_measure()
-    // dq-handshake-done (RFC 9000 §13.3): the pump's reports owe a lost HANDSHAKE_DONE again until one is acknowledged.
+    // RFC 9000 §13.3: the pump's reports owe a lost HANDSHAKE_DONE again until one is acknowledged.
     &&& done_kept(old.v_done_state(), new.v_done_state())
     // Exactly: the record this step reports, if it carried the frame, owes it again when lost, ends it when acknowledged.
     &&& old.rs matches Some(v) ==> new.v_done_state() == done_report(old.v_done_state(), crate::api::recovery::pump_report(v))
@@ -322,7 +322,7 @@ pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: Pac
     &&& new.v_phase_spec() == old.v_phase_spec()
     &&& v_drained_kept(new, old)
     &&& new.v_crypto_flushed(level)
-    // dq-crypto-level: so do TLS's bytes, in the same case, at their own level.
+    // RFC 9001 §4.9: so do TLS's bytes, in the same case, at their own level.
     &&& new.v_tls_out() == if old.v_phase_spec() is Open && old.v_live(level) {
         old.v_tls_out().wrote(level, data)
     } else {
@@ -547,7 +547,7 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& new.v_phase_spec() is Open ==> new.v_live(PacketKind::OneRtt)
     &&& new.v_live(PacketKind::OneRtt) ==> v_crypto_drained(new, PacketKind::Initial)
         && v_crypto_drained(new, PacketKind::Handshake)
-    // dq-handshake-done (RFC 9001 §4.1.2): the call that completes owes a HANDSHAKE_DONE; no other touches it.
+    // RFC 9001 §4.1.2: the call that completes owes a HANDSHAKE_DONE; no other touches it.
     &&& new.v_done_state() == if !old.v_live(PacketKind::OneRtt) && new.v_live(PacketKind::OneRtt) { HsDone::Pending } else { old.v_done_state() }
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_handshake_complete(old, new)
@@ -894,7 +894,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r is None ==> new.v_probes_out()
     // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
     &&& r is None ==> new.v_streams_out()
-    // dq-handshake-done (RFC 9000 §13.3): an owed HANDSHAKE_DONE counts as sent only in the datagram.
+    // RFC 9000 §13.3: an owed HANDSHAKE_DONE counts as sent only in the datagram.
     &&& r matches Some(d) ==> done_sent(old.v_done_state(), new.v_done_state(), d)
     &&& r is None ==> done_kept(old.v_done_state(), new.v_done_state())
     &&& r matches Some(d) ==> done_polled(old.rs, old.v_done_state(), new.v_done_state(), d)
