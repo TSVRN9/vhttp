@@ -14,7 +14,7 @@ use crate::header::*;
 
 verus! {
 
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub enum Frame {
     Padding,
     Ping,
@@ -1886,3 +1886,39 @@ pub fn serialize_frame(f: &Frame, out: &mut Vec<u8>)
 }
 
 } // verus!
+
+/// Test builds only; never prints a reset token.
+#[cfg(feature = "test-support")]
+impl core::fmt::Debug for Frame {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Frame::Padding => write!(f, "Padding"),
+            Frame::Ping => write!(f, "Ping"),
+            Frame::Ack(a) => write!(f, "Ack({a:?})"),
+            Frame::ResetStream { stream_id, error_code, final_size } => {
+                write!(f, "ResetStream(stream {stream_id}, code {error_code}, final size {final_size})")
+            },
+            Frame::StopSending { stream_id, error_code } => write!(f, "StopSending(stream {stream_id}, code {error_code})"),
+            Frame::Crypto { offset, data } => write!(f, "Crypto(offset {offset}, {data:?})"),
+            Frame::Stream { stream_id, offset, data, fin } => {
+                write!(f, "Stream(stream {stream_id}, offset {offset}, fin {fin}, {data:?})")
+            },
+            Frame::MaxData(n) => write!(f, "MaxData({n})"),
+            Frame::MaxStreamData { stream_id, max } => write!(f, "MaxStreamData(stream {stream_id}, max {max})"),
+            Frame::MaxStreams { bidi, max } => write!(f, "MaxStreams(bidi {bidi}, max {max})"),
+            Frame::DataBlocked(n) => write!(f, "DataBlocked({n})"),
+            Frame::StreamDataBlocked { stream_id, max } => write!(f, "StreamDataBlocked(stream {stream_id}, max {max})"),
+            Frame::StreamsBlocked { bidi, max } => write!(f, "StreamsBlocked(bidi {bidi}, max {max})"),
+            Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token: _ } => {
+                write!(f, "NewConnectionId(seq {seq}, retire prior to {retire_prior_to}, cid {cid:?}, token redacted)")
+            },
+            Frame::RetireConnectionId(n) => write!(f, "RetireConnectionId({n})"),
+            Frame::PathChallenge(d) => write!(f, "PathChallenge({d:?})"),
+            Frame::PathResponse(d) => write!(f, "PathResponse({d:?})"),
+            Frame::ConnectionClose { app, error_code, frame_type, reason } => {
+                write!(f, "ConnectionClose(app {app}, code {error_code}, frame type {frame_type}, reason {reason:?})")
+            },
+            Frame::HandshakeDone => write!(f, "HandshakeDone"),
+        }
+    }
+}
