@@ -301,7 +301,7 @@ pub(super) fn scan_frames_b(frames: &[Frame], Tracked(bud): Tracked<&mut Budget>
 }
 
 /// `TransportParams` derives no `Clone`.
-pub(super) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
+pub(crate) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
     ensures
         r@ == t@,
 {
