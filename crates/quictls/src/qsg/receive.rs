@@ -172,6 +172,64 @@ pub open spec fn rx_post(
     &&& ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + 2 * d.len()
 }
 
+/// What `receive` reads of `rx_post`.
+proof fn lemma_rx_post_ok(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer)
+    requires
+        rx_post(v0, v, d, path, now, r, s1, s2, s2b),
+    ensures
+        qsg_core_ok(v),
+        kp_ok(v),
+        v.stash == v0.stash,
+        v.keys.len() == 3,
+        v.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v.h3s.conn),
+        v_loads_ok(v.h3s.conn),
+        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + 2 * d.len(),
+{
+    reveal(rx_post);
+}
+
+/// `receive`'s steps before `settle`: TLS's and the refeed's (`v3`, with `mid` between them), the AEAD limit's close
+/// (`v3c`) and the stash (`v4`).
+#[verifier::opaque]
+spec fn rx_kept(v0: SpecQuicServer, v4: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    mid: (SpecQuicServer, SpecQuicServer, SpecQuicServer), v3: SpecQuicServer, v3c: SpecQuicServer) -> bool {
+    &&& rx_post(v0, v3, d, path, now, r, mid.0, mid.1, mid.2)
+    &&& v3c == (SpecQuicServer { h3s: v3c.h3s, ..v3 })
+    &&& qs_aead_close(v3, v3c, now)
+    &&& v_fed_kept(v3c.h3s.conn, v3.h3s.conn)
+    &&& v3c.h3s.conn.v_crypto_kept(v3.h3s.conn)
+    &&& kp_ok(v3c)
+    &&& v4 == (SpecQuicServer { stash: stash_after(v3c, d, path), ..v3c })
+}
+
+/// `receive`'s relation from its steps: those before the stash, then `settle`.
+#[verifier::spinoff_prover]
+proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, v: SpecQuicServer,
+    ev: Seq<AppEvent>, mid: (SpecQuicServer, SpecQuicServer, SpecQuicServer), v3: SpecQuicServer, v3c: SpecQuicServer,
+    v4: SpecQuicServer)
+    requires
+        rx_kept(v0, v4, d, path, now, r, mid, v3, v3c),
+        qs_ensures_settle(v4, v, Seq::empty(), ev),
+        kp_step(v4, v),
+        v == (SpecQuicServer { h3s: v.h3s, keys: v.keys, kp: v.kp, sec: v.sec, ..v4 }),
+        ev.len() <= qs_ev_cap(),
+        h3s_held_ok(v.h3s),
+    ensures
+        receive_step(v0, d, path, now, r, v, ev),
+{
+    reveal(rx_kept);
+    reveal(rx_post);
+    reveal(receive_step);
+    let (s1, s2, s2b) = mid;
+    lemma_kp_same(v3c, v4);
+    lemma_kp_step_glue(v4, v);
+    assert(qs_kp_glue(v3c, v));
+    assert(SpecQuicServer { stash: v.stash, ..v3c } == v4);
+    assert(receive_mid_kp(v0, d, path, now, r, v, ev, s1, s2, s2b, v3, v3c));
+    lemma_receive_tls(v0, d, path, now, r, v, ev, s1, s2, s2b, v3, v3c);
+}
+
 /// `receive_tls`'s charge: the completion getter twice, the pipeline, TLS's step and the refeed.
 pub open spec fn x_rx(d: nat, max: nat) -> nat {
     2 * k_h3s() + k_rx(d) + x_tls_step(max) + x_refeed(d, max)
@@ -828,6 +886,45 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
     }
 
+    /// `receive` before `settle`: TLS's and the refeed's steps (`v3`), the AEAD limit's close (`v3c`) and the stash.
+    #[verifier::spinoff_prover]
+    fn receive_kept(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (res:
+        Ghost<((SpecQuicServer, SpecQuicServer, SpecQuicServer), SpecQuicServer, SpecQuicServer)>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_rx(d@.len() as nat, feed_max(d@)) + x_aead() + x_stash(d@.len() as nat),
+        ensures
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            stash_wf(final(self).stash),
+            qsg_core_ok(final(self).view()),
+            final(self).view().keys.len() == 3,
+            opt_kp_wf(final(self).kp),
+            kp_pre(final(self).view()),
+            final(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(final(self).view().h3s.conn),
+            v_loads_ok(final(self).view().h3s.conn),
+            qs_events(final(self).view()) <= qs_events(old(self).view()) + 2 * d@.len(),
+            rx_kept(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), res@.0, res@.1, res@.2),
+            old(b).n() - final(b).n() <= x_rx(d@.len() as nat, feed_max(d@)) + x_aead() + x_stash(d@.len() as nat),
+    {
+        let ghost v0 = self.view();
+        let Ghost(mid) = self.receive_tls(d, path, now, r, Tracked(b));
+        let ghost v3 = self.view();
+        proof {
+            lemma_rx_post_ok(v0, v3, d@, path, now, qs_rand(*r), mid.0, mid.1, mid.2);
+        }
+        self.aead_close(now, Tracked(b));
+        let ghost v3c = self.view();
+        self.stash_keep(d, path, Tracked(b));
+        proof {
+            let v4 = self.view();
+            lemma_kp_same(v3c, v4);
+            lemma_kp_step_pre(v3c, v4);
+            reveal(rx_kept);
+        }
+        Ghost((mid, v3, v3c))
+    }
+
     /// A datagram routed to this connection (`QuicServerApi::receive`).
     #[verifier::spinoff_prover]
     pub fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ev:
@@ -846,34 +943,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_ledger_receive(d@.len() as nat, feed_max(d@), qs_events(v0), self.mem_len());
         }
-        let Ghost(mid) = self.receive_tls(d, path, now, r, Tracked(b));
-        let ghost v3 = self.view();
-        proof {
-            reveal(rx_post);
-        }
-        self.aead_close(now, Tracked(b));
-        let ghost v3c = self.view();
-        self.stash_keep(d, path, Tracked(b));
+        let Ghost(g) = self.receive_kept(d, path, now, r, Tracked(b));
         let ghost v4 = self.view();
         proof {
-            assert(qsg_stash_ok(v4.stash));
-            assert(qs_events(v4) <= qs_events(v0) + 2 * d@.len());
             lemma_settle_mono(qs_events(v4), qs_events(v0) + 2 * d@.len());
-        }
-        proof {
-            lemma_kp_same(v3c, v4);
-            lemma_kp_step_pre(v3c, v4);
         }
         let ev = self.settle(Tracked(b));
         proof {
             self.s.lemma_wf();
-            reveal(receive_step);
-            let v = self.view();
-            lemma_kp_step_glue(v4, v);
-            assert(qs_kp_glue(v3c, v));
-            assert(SpecQuicServer { stash: v.stash, ..v3c } == v4);
-            assert(receive_mid_kp(v0, d@, path, now, qs_rand(*r), v, ev@, mid.0, mid.1, mid.2, v3, v3c));
-            lemma_receive_tls(v0, d@, path, now, qs_rand(*r), v, ev@, mid.0, mid.1, mid.2, v3, v3c);
+            lemma_received(v0, d@, path, now, qs_rand(*r), self.view(), ev@, g.0, g.1, g.2, v4);
         }
         ev
     }

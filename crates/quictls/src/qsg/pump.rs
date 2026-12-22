@@ -502,6 +502,36 @@ proof fn lemma_pump_tls(v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServ
     lemma_fed_trans(v1.tls, v2.tls, v3.tls, r.tls);
 }
 
+/// `pump_step`'s intermediate states on a connection open before.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer,
+    v4: SpecQuicServer, drained: bool, refed: bool, now: u64, r: SpecRand, ev: Seq<AppEvent>)
+    requires
+        v0.h3s.conn.v_phase_spec() is Open,
+        drain_post(v0, va, drained),
+        step_post(va, v1),
+        crypto_post(v1, v2),
+        refeed_post2(v2, v3, refed),
+        pump_feed(v1, v2, now, r),
+        pump_refeed(v2, v3, now, r),
+        kp_step(va, v1),
+        kp_step(v1, v2),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+        kp_ok(v0),
+        kp_ok(v3),
+        kp_step(v3, v4),
+    ensures
+        pump_mid(v0, now, r, v4, ev, v1, v2, v3),
+{
+    reveal(drain_post);
+    reveal(step_post);
+    reveal(crypto_post);
+    reveal(refeed_post2);
+    lemma_kp_step_glue(v0, v1);
+    lemma_kp_step_glue(v1, v2);
+    lemma_kp_step_glue(v3, v4);
+}
+
 /// `pump_backlog`'s relation from its steps' outcomes (`pump_step`, D13).
 #[verifier::spinoff_prover]
 pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer,
@@ -552,10 +582,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
     lemma_cids_by_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r));
     if v0.h3s.conn.v_phase_spec() is Open {
-        lemma_kp_step_glue(v0, v1);
-        lemma_kp_step_glue(v1, v2);
-        lemma_kp_step_glue(v3, v4);
-        assert(pump_mid(v0, now, r, v4, ev, v1, v2, v3));
+        lemma_pump_mid(v0, va, v1, v2, v3, v4, drained, refed, now, r, ev);
     }
     lemma_pump_kp(v0, v2, v3, v4, was, now, r);
 }
