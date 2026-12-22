@@ -10,13 +10,12 @@ cl-taintsem's, the cost relation's payments are cl-costtls's.)
 - The model equals native on generated fns (`scripts/sem-fuzz.sh`, a sanity check): seeds 1 to 10 agree on every vector the
   translator takes, 95% or more of each.
 - `Box`, `!` locals and `assume` are in the model; semconf runs box code natively and in the model with equal results.
-- 157 of the 784 budgeted fns of `expected-budget.txt` have a proved MIR cost (86 of 767 before `Box`). With `core`, `alloc` and
-  `vstd` bodies translated it is 186. ct-check does not translate them yet: it would show 7 fns whose work no tick pays, more than
-  its cap of 3 (`RetryKey::{check, decide, retry}`, `RouteTable::lookup`, `initial_keys_b`, `flight_kx_b`, `flight_tail_b`). They
-  belong to cl-costcid and cl-costmaster; then the three `translate-crate` lines go in.
-- Next refusals, by cause: raw pointers in `Vec::index`, `Vec::deref` and `mem::swap`; `Option::unwrap`'s diverging call;
-  signatures outside the subset; drop glue of one `&mut`; constants by reference; `h3::frame::put_varint_c` called from quic (its
-  MIR is not encoded in the shipped build); box pointers used after another statement.
+- 160 of the 845 budgeted fns of `expected-budget.txt` have a proved MIR cost. ct-check does not translate `core`, `alloc` and
+  `vstd` bodies yet: it would show more fns whose work no tick pays than its cap of 3. cl-costmaster pays them; then the three
+  `translate-crate` lines go in.
+- A first look at every body of the binary's dump (17,975, on the later branch): of our own fns that are called, 32 stay outside
+  the model: `crates/os`, `crates/loader` and what calls them, and two loops over a `Vec` by value in `quic::conn::rx`. Below
+  them std's `Vec` of values that own memory is outside: its bodies use raw pointers.
 
 ## The decision on `Box`
 
