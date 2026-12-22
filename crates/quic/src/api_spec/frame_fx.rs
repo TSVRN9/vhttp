@@ -92,6 +92,12 @@ pub open spec fn retire_taken(o: LocalCids, n: LocalCids, seq: u64, dcid: Seq<u8
     &&& !local_has_seq(n.active_spec(), seq)
 }
 
+/// Every validated path of `b` was one of `a` and validated there.
+pub open spec fn none_validated(a: SpecConn, b: SpecConn) -> bool {
+    forall|q: PathId| #[trigger] b.paths.paths.has(q) && b.paths.paths.state_spec(q) is Validated
+        ==> a.paths.paths.has(q) && a.paths.paths.state_spec(q) is Validated
+}
+
 /// Frame `f` of a packet to `dcid` on `path` was processed (`Ok`), taking `a` to `b`.
 #[verifier::opaque]
 pub open spec fn frame_fx(a: SpecConn, b: SpecConn, path: PathId, dcid: Seq<u8>, f: SpecFrame) -> bool {
@@ -112,6 +118,9 @@ pub open spec fn frame_fx(a: SpecConn, b: SpecConn, path: PathId, dcid: Seq<u8>,
         rb.len() == ra.len() + 1 && rb.drop_last() == ra && rb.last()@ == d
     })
     // §8.2.3: only the path whose outstanding challenge carried this data is validated.
+    // No other frame validates a path (§8.1; the handshake path: `packet_recorded`).
+    &&& !(f is PathResponse) ==> forall|q: PathId| #[trigger] a.paths.paths.has(q) && b.paths.paths.state_spec(q) is Validated
+        ==> a.paths.paths.state_spec(q) is Validated
     &&& f matches SpecFrame::PathResponse(d) ==> forall|q: PathId| #[trigger] a.paths.paths.has(q)
         && !(a.paths.paths.state_spec(q) is Validated) && b.paths.paths.state_spec(q) is Validated
         ==> (a.paths.paths.path(q).challenge matches Some((x, _, _)) && x@ == d && !a.paths.paths.path(q).owed)
@@ -174,6 +183,9 @@ pub open spec fn packet_recorded(m: SpecConn, b: SpecConn, p: SpecPlain) -> bool
     &&& b.streams == m.streams
     &&& b.cids.local_cids == m.cids.local_cids
     &&& marks_only(m.cids.peer_cids, b.cids.peer_cids)
+    // §8.1: only a Handshake packet, and only the handshake's own path.
+    &&& forall|q: PathId| #[trigger] m.paths.paths.has(q) && b.paths.paths.state_spec(q) is Validated
+        && !(m.paths.paths.state_spec(q) is Validated) ==> p.kind is Handshake && q == m.hs.hs_path
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.1
@@ -201,9 +213,11 @@ pub proof fn lemma_packet_fx(a: SpecConn, m: SpecConn, b: SpecConn, path: PathId
     reveal(packet_fx);
 }
 
-/// Only the clock, the paths and the recovery's slots moved: a datagram counted (§8.1), its path admitted (§9).
+/// Only the clock, the paths and the recovery's slots moved: a datagram counted (§8.1), its path admitted (§9), not yet
+/// validated.
 pub open spec fn path_only(a: SpecConn, b: SpecConn) -> bool {
-    b == (SpecConn { now: b.now, paths: b.paths, rs: b.rs, ..a })
+    &&& b == (SpecConn { now: b.now, paths: b.paths, rs: b.rs, ..a })
+    &&& none_validated(a, b)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1

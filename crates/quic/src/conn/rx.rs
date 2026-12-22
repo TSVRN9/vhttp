@@ -4,7 +4,7 @@ use super::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::frame_fx::{
-    dgram_fx, lemma_one_fx, lemma_pkts_done, lemma_pkts_fx_nil, lemma_pkts_fx_push, one_fx, path_only, pkts_done, pkts_fx, frame_fx, frames_done, frames_fx, lemma_frames_done, lemma_frames_fx_nil, lemma_frames_fx_push, lemma_marks_refl, lemma_packet_fx,
+    dgram_fx, lemma_one_fx, lemma_pkts_done, lemma_pkts_fx_nil, lemma_pkts_fx_push, one_fx, path_only, pkts_done, pkts_fx, frame_fx, frames_done, frames_fx, lemma_frames_done, lemma_frames_fx_nil, lemma_frames_fx_push, lemma_marks_refl, lemma_packet_fx, none_validated,
     marks_only, packet_fx, packet_recorded,
 };
 
@@ -276,6 +276,8 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             ok ==> final(self).paths.has(path) && final(self).slack(path),
             !ok ==> *final(self) == *old(self),
+            // §8.1: a new path is not validated.
+            none_validated(old(self).view_spec(), final(self).view_spec()),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -298,6 +300,16 @@ impl Connection {
             self.lemma_grew_trans(b1, b0);
             Connection::lemma_crypto_kept_trans(b0, b1, *self);
             Connection::lemma_add_path(b0, b1, *self, cx);
+            assert(none_validated(b0.view_spec(), self.view_spec())) by {
+                assert forall|q: PathId| #[trigger] self.paths.has(q) && self.paths.state_spec(q) is Validated implies b0.paths.has(q)
+                    && b0.paths.state_spec(q) is Validated by {
+                    assert(self.paths.state_spec(q) == b1.paths.state_spec(q));
+                    assert(q != path);
+                    assert(b1.paths.ids().contains(q));
+                    assert(b1.paths.has(q));
+                    assert(b1.paths.path(q) == b0.paths.path(q));
+                }
+            }
         }
         true
     }
@@ -393,6 +405,8 @@ impl Connection {
             // every known path's state kept.
             *final(self) == (Connection { paths: final(self).paths, rs: final(self).rs, ..*old(self) }),
             old(self).paths.has(path) || !ok ==> *final(self) == *old(self),
+            // §8.1: a new path is not validated.
+            ok && !old(self).paths.has(path) ==> !(final(self).paths.state_spec(path) is Validated),
             ok && !old(self).paths.has(path) ==> crate::api::recovery::rec_step_add_path(
                 old(self).rs_view()->0, final(self).rs_view()->0, path),
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
@@ -441,6 +455,8 @@ impl Connection {
             ok && !old(self).paths.has(path) ==> crate::api::recovery::rec_step_add_path(
                 old(self).rs_view()->0, final(self).rs_view()->0, path),
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
+            // §8.1: a new path is not validated.
+            ok ==> !(final(self).paths.state_spec(path) is Validated),
     {
         proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1161,6 +1177,9 @@ impl Connection {
             Connection::lemma_work_arrive(*old(self), sc, *self, cx);
             assert(dgram_fx(old(self).view_spec(), self.view_spec(), path, datagram_len, pv)) by {
                 reveal(dgram_fx);
+                assert forall|q: PathId| #[trigger] sc.paths.has(q) implies old(self).paths.has(q) by {
+                    assert(sc.paths.ids().contains(q));
+                }
                 assert(path_only(old(self).view_spec(), sc.view_spec()));
             }
             Connection::lemma_rx_trans(*old(self), sc, *self);
@@ -2023,6 +2042,12 @@ impl Connection {
         }
         proof {
             reveal(packet_recorded);
+            assert forall|q: PathId| #[trigger] old(self).paths.has(q) && self.paths.state_spec(q) is Validated
+                && !(old(self).paths.state_spec(q) is Validated) implies k is Handshake && q == old(self).hs_path by {
+                assert(s1.paths.state_spec(q) == old(self).paths.state_spec(q));
+                assert(s2.paths.has(q));
+                assert(!(s2.paths.state_spec(q) is Validated));
+            }
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(self.view_spec(), k);
         }
     }
