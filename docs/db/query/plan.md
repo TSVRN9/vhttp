@@ -31,6 +31,10 @@ and `session/many.rs::theorem_safe` goes over the rlimit. With CHECK, `lemma_sch
 CHECKs apart. The gate of cbe8a18e was cut off, and the RIGHT and FULL JOIN of 31372d58 has passed `db-query` on seed 0 only, so none of these
 is offered: the last tree known to pass everything is 9152fdf0. After a change to `sem.rs` or `layout.rs`, verify `dbkv` as well as `db-query`.
 
+From `phase-db-engine`, for the next merge: it splits `sub.rs::lemma_each_rows`, which was at 8.19M on seed 3; `upsert::up_loop` is close to the
+ceiling there as well (split here). To decide and write down: an ON sees only the tables joined so far, so `b` in `x JOIN y ON b = x.v, z` is not
+ambiguous if `z` has a `b` too, where SQLite says it is (`db-stress --lies`, seed 73009, step 1219).
+
 Waits for `phase-db-cursor`: a read counts the deleted entries it passes over, and the stretches of keys that a scan searches are bounded for a
 whole statement. Neither is stated today.
 
