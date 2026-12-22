@@ -106,3 +106,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-22-shellcheck.md`: the gates asked `/bin/sh` for `pipefail`, a `for x in $(cmd)` hid cmd's failure in two gates, and a check passed when it could read no script; one shell (`#!/bin/bash --posix`) and ShellCheck, both in lint-scripts.sh (C4).
 - `2026-12-22-two-host-names-alert.md`: a server_name with two host_names parses and was still refused with decode_error; syntax (`rfc_sn_list`) and meaning (`rfc_sn_twice`, illegal_parameter) are now two predicates
 - `2026-12-22-sha1-fallback-chain.md`: the last-resort certificate chain could hold SHA-1 while a configured chain without it existed; `rfc_chain_choice` now states the MUSTs of the chosen chain, not the search (C7).
+- `2026-12-22-dev-hides-idle-hide.md`: `dev.sh` dropped a `hide` that crashes Verus on the whole crate and did not say so; it now names every hide it leaves out.
