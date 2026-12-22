@@ -154,3 +154,16 @@ QT2-M1 5be18fbf71292a63
 C7-M1 b1665c40993e43c2
 CIDH-M1 146f52eb02c806fe
 ACQ-stream_close 523580dca8f1e268
+ACQ-frame d46629110ca8b155
+ACQ-frame_body 80474c73d4c1650e
+ACQ-payload c4c1d310351456b1
+ACQ-open 75da02e2e810c768
+ACQ-unprotect e9e4263bdb49b866
+ACQ-retire_cid 1016753746dc38ca
+ACQ-new_cid efa41bd00fc99b3a
+ACQ-peer_scid e55027ee84525da6
+ACQ-ch_ext 61beaf8a334df0f1
+ACQ-sign 6538dcbd6d4ed08a
+ACQ-varint 8590c6e51229e1ad
+ACQ-varint_value b73a7bc3e6a718fa
+ACQ-alpn 7bec54d61c70cce3

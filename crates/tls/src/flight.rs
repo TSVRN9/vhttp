@@ -726,6 +726,7 @@ fn sign_cv_r(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (r: Result<Vec
         r matches Ok(s) ==> spec_cv_signature(key@, th@, salt@) == Some(s@),
         r matches Err(e) ==> e == ALERT_INTERNAL_ERROR,
         r is Ok <==> spec_cv_signature(key@, th@, salt@) is Some,
+        r matches Err(e) ==> allowed_sign_err(key@, th@, salt@, e),
 {
     sign_cv(key, th, salt).0
 }
