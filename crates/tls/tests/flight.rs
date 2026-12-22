@@ -1,5 +1,6 @@
 mod common;
 
+use byteq::capvec::CapVec;
 use common::*;
 use crypto::p256::p256_public_key;
 use crypto::sha256::sha256;
@@ -9,8 +10,11 @@ use ring::signature::{
 use tls::client_hello::*;
 use tls::config::*;
 use tls::flight::*;
+use tls::flight_s::build_flight_s_b;
 use tls::schedule::*;
 use tls::server_msgs::*;
+use tls::transcript::Sha256Stream;
+use vstd::prelude::{Ghost, Tracked};
 
 type Flight = Result<(Vec<TlsEvent>, [u8; 32]), u64>;
 
@@ -43,7 +47,29 @@ fn rand() -> [u8; 96] {
 }
 
 fn run(cfg: &ServerConfig, ch: &ClientHello, scheme: u16, rand: &[u8; 96]) -> Flight {
-    build_flight(cfg, &[1, 0], t0(), ch, 0, scheme, 0, rand)
+    let mut hash = Sha256Stream::new();
+    hash.absorb(&t0());
+    let mut evs = CapVec::new(5);
+    let share = &ch.key_shares.as_ref().unwrap()[0].key_exchange;
+    // the parser hands a share that is not 65 bytes on as the empty string (`peer_ok`)
+    let peer: &[u8] = if share.len() == 65 { share } else { &[] };
+    let r = build_flight_s_b(
+        cfg,
+        &[1, 0],
+        &mut hash,
+        Ghost::assume_new(),
+        peer,
+        &ch.transport_params,
+        0,
+        scheme,
+        0,
+        rand,
+        &mut evs,
+        Tracked::assume_new(),
+    );
+    let mut v: Vec<TlsEvent> = std::iter::from_fn(|| evs.pop()).collect();
+    v.reverse();
+    r.map(|vd| (v, vd))
 }
 
 fn send_data(e: &TlsEvent, want: Level) -> Vec<u8> {

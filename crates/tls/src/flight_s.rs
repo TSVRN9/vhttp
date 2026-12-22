@@ -304,7 +304,7 @@ proof fn lemma_peer_ecdh(d: Seq<u8>, rpeer: Seq<u8>, peer: Seq<u8>)
     }
 }
 
-/// The flight's ClientHello facts (`build_flight`'s requires, `theorem_proceed_facts`), with QUIC's empty session id.
+/// The flight's ClientHello facts (`build_flight_s_b`'s requires, `theorem_proceed_facts`), with QUIC's empty session id.
 pub open spec fn flight_ch_ok(cfg: Seq<SpecCertChain>, ch: SpecClientHello, chain: nat, scheme: u16, share: nat) -> bool {
     &&& exists|b: Seq<u8>| rfc_client_hello(b) == Ok::<SpecClientHello, u64>(ch)
     &&& chain < cfg.len()
