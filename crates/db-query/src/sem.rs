@@ -24,7 +24,7 @@ pub enum SqlErr {
     DuplicateColumn,
     /// A table needs exactly one PRIMARY KEY.
     PrimaryKey,
-    /// More than `MAX_COLS` columns or `MAX_JOIN` tables.
+    /// More than `MAX_COLS` columns in a table or in a group's row, or `MAX_JOIN` tables in a FROM clause.
     TooMany,
     WrongType,
     /// A VALUES row of the wrong length.
@@ -706,9 +706,11 @@ pub open spec fn agg_ty(f: AggFn, arg: OTy) -> Res<OTy> {
 pub open spec fn b_agg(cx: Cx, f: AggFn, arg: SRExpr, ty: OTy, aggs: Seq<SAgg>) -> Res<Bound> {
     match cx.group {
         None => Err(SqlErr::Aggregate),
-        Some(g) => Ok(
-            Bound { e: RExpr::Col((g.len() + aggs.len()) as usize), ty, aggs: aggs.push(SAgg { f, arg }) },
-        ),
+        Some(g) => if g.len() + aggs.len() >= MAX_COLS {
+            Err(SqlErr::TooMany)
+        } else {
+            Ok(Bound { e: RExpr::Col((g.len() + aggs.len()) as usize), ty, aggs: aggs.push(SAgg { f, arg }) })
+        },
     }
 }
 
