@@ -2941,6 +2941,15 @@ fresh taint; echo 'source ct_taint::alloc_secret x  # demo' >> "$tmp/taint/taint
 expect_fail "taint: an allocation of a secret size" "fail site-heap-call bb1 ct_taint std::alloc::alloc" tf
 fresh taint; printf 'source ct_taint::wb_len x  # demo\nlength std::vec::Vec 1  # demo\n' >> "$tmp/taint/taint.txt"
 expect_fail "taint: write_bytes of a secret byte over a Vec's length" "fail site-heap-call bb6 ct_taint std::ptr::write_bytes" tf
+# a pointer to secret bytes viewed as one to a `length` struct (taint::pun_ok, sc-ct-taint-len-pun)
+fresh taint; printf 'source ct_taint::elem_ok v  # demo\nlength std::vec::Vec 1  # demo\n' >> "$tmp/taint/taint.txt"
+expect_pass "taint: the length of an element of a Vec of secret buffers" tf
+fresh taint; printf 'source ct_taint::elem_bad v  # demo\nlength std::vec::Vec 1  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a Vec<u8>'s secret bytes viewed as a Vec" "fail site-length-write bb1 ct_taint ct_taint::elem_bad" tf
+fresh taint; printf 'source ct_taint::pun_len x  # demo\nlength std::vec::Vec 1  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret viewed as a Vec's length through a pointer cast" "fail site-length-write bb0 ct_taint ct_taint::pun_len" tf
+fresh taint; printf 'source ct_taint::pun_slice x  # demo\nlength std::vec::Vec 1  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: secret bytes viewed as a slice of Vecs" "fail site-length-write bb0 ct_taint ct_taint::pun_slice" tf
 fresh taint; echo 'fresh alloc::alloc::__rust_alloc  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a fresh entry for a fn the heap model has a row for" "fail needless-fresh alloc::alloc::__rust_alloc" tf
 # the shapes the CT-PROVE9 deep tables' holes missed (the tables are gone; the shipped test fails each, and a later rule must):
