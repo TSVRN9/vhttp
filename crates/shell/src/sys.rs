@@ -110,7 +110,7 @@ pub trait Sys {
     /// getrandom(2).
     fn getrandom(&mut self, buf: &mut [u8; RAND_CHUNK]) -> (r: i64);
 
-    /// exit_group(2).
+    /// exit(3): the process ends with `code`.
     fn exit(&mut self, code: i32) -> !;
 }
 

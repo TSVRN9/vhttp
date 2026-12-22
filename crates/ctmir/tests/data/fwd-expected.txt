@@ -4,10 +4,10 @@ fn fwdfx::A::opt
  return r0
 fn fwdfx::A::send
  r0 = out::send(7:4, p2, p3)
- match tag(r0)
+ match tag(r0: std::result::Result)
   0
-   return eq((r0 as #0).0, len(p2))
+   return (r0 as #0).0
   1
-   return 0:1
+   return 0:8
   else
    unreachable

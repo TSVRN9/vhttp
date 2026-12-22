@@ -1,13 +1,22 @@
 //! The forwarder check's reader: `explore` runs a body on symbols (`fwd::block`) and returns its behaviour as a tree,
 //! proved to be what every run does (`fwd::behaves`).
+use crate::eval_const::e_const_val;
+#[cfg(verus_keep_ghost)]
+use crate::eval_tab::tabs_ok;
+use crate::eval_tab::{tabs, Tabs};
 use crate::fwd::*;
+#[cfg(verus_keep_ghost)]
+use crate::fwd_sym::*;
 use crate::json::{bytes_eq, Json};
 #[cfg(verus_keep_ghost)]
 use crate::look::lemma_find;
-use crate::look::{x_alloc_mem, x_call_row, x_inst_idx, x_rigid};
+use crate::look::{cp_ity, x_adt_row, x_alloc_mem, x_call_row, x_callee_of, x_inst_idx, x_int_ty, x_rigid};
+use crate::lower::{x_op_ty, x_place_ty, x_proj_ty};
+use crate::lower_const::x_ibytes;
+use crate::lower_fn::succs;
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
-use crate::sem::{find, inst_body};
+use crate::sem::{ibytes, inst_body, int_ty, op_ty};
 use vstd::prelude::*;
 
 verus! {
@@ -21,8 +30,9 @@ pub fn cp(t: &Term) -> (r: Term)
     match t {
         Term::Par(a) => Term::Par(*a),
         Term::Res(a) => Term::Res(*a),
-        Term::Left(a) => Term::Left(*a),
+        Term::Kept(a, b) => Term::Kept(*a, *b),
         Term::Num(a, b) => Term::Num(*a, *b),
+        Term::Two(a, b) => Term::Two(*a, *b),
         Term::Lit(a) => Term::Lit(*a),
         Term::Fn(a) => Term::Fn(*a),
         Term::Unit(a) => Term::Unit(*a),
@@ -35,12 +45,13 @@ pub fn cp(t: &Term) -> (r: Term)
         Term::Star(a) => Term::Star(Box::new(cp(a))),
         Term::Ref(a) => Term::Ref(Box::new(cp(a))),
         Term::Mut(a) => Term::Mut(Box::new(cp(a))),
-        Term::Raw(a) => Term::Raw(Box::new(cp(a))),
+        Term::MutAt(q, k, a) => Term::MutAt(*q, *k, Box::new(cp(a))),
+        Term::RawAt(q, k, a) => Term::RawAt(*q, *k, Box::new(cp(a))),
+        Term::RawMutAt(q, k, a) => Term::RawMutAt(*q, *k, Box::new(cp(a))),
+        Term::Conv(a, f, b) => Term::Conv(Box::new(cp(a)), cp_ity(f), cp_ity(b)),
         Term::Cast(a) => Term::Cast(Box::new(cp(a))),
-        Term::Tag(a) => Term::Tag(Box::new(cp(a))),
+        Term::Tag(a, b) => Term::Tag(Box::new(cp(a)), *b),
         Term::Meta(a) => Term::Meta(Box::new(cp(a))),
-        Term::Eq(a, b) => Term::Eq(Box::new(cp(a)), Box::new(cp(b))),
-        Term::And(a, b) => Term::And(Box::new(cp(a)), Box::new(cp(b))),
     }
 }
 
@@ -67,9 +78,9 @@ fn x_far(t: &Term) -> (r: bool)
 
 // ------------------------------------------------------------------ the state
 
-pub struct StX { pub l: Vec<Option<Term>>, pub lent: usize, pub n: usize, pub raws: Vec<usize> }
+pub struct StX { pub l: Vec<Option<Term>>, pub n: usize, pub lent: Vec<usize>, pub raws: Vec<usize>, pub over: bool }
 
-pub open spec fn sv(s: StX) -> St { St { l: s.l@, lent: s.lent as nat, n: s.n as nat, raws: s.raws@ } }
+pub open spec fn sv(s: StX) -> St { St { l: s.l@, n: s.n as nat, lent: s.lent@, raws: s.raws@, over: s.over } }
 
 fn cp_opt(t: &Option<Term>) -> (r: Option<Term>)
     ensures r == *t,
@@ -89,17 +100,24 @@ fn cp_st(s: &StX) -> (r: StX)
         l.push(cp_opt(&s.l[i]));
         i += 1;
     }
-    let mut raws: Vec<usize> = Vec::new();
+    proof { assert(l@ =~= s.l@); }
+    StX { l, n: s.n, lent: cp_ix(&s.lent), raws: cp_ix(&s.raws), over: s.over }
+}
+
+fn cp_ix(v: &Vec<usize>) -> (r: Vec<usize>)
+    ensures r@ == v@,
+{
+    let mut r: Vec<usize> = Vec::new();
     let mut i: usize = 0;
-    while i < s.raws.len()
-        invariant i <= s.raws@.len(), raws@ =~= s.raws@.subrange(0, i as int),
-        decreases s.raws.len() - i,
+    while i < v.len()
+        invariant i <= v@.len(), r@ =~= v@.subrange(0, i as int),
+        decreases v.len() - i,
     {
-        raws.push(s.raws[i]);
+        r.push(v[i]);
         i += 1;
     }
-    proof { assert(l@ =~= s.l@); assert(raws@ =~= s.raws@); }
-    StX { l, lent: s.lent, n: s.n, raws }
+    proof { assert(r@ =~= v@); }
+    r
 }
 
 fn is_raw(s: &StX, l: usize) -> (r: bool)
@@ -138,7 +156,7 @@ fn x_all_set(bs: &Vec<Option<u8>>) -> (r: bool)
     true
 }
 
-proof fn lemma_le_bound(bs: Seq<Option<u8>>)
+pub proof fn lemma_le_bound(bs: Seq<Option<u8>>)
     ensures bs.len() <= 8 ==> le(bs) < vstd::arithmetic::power2::pow2(8 * bs.len()),
     decreases bs.len(),
 {
@@ -195,11 +213,17 @@ fn x_item(m: &MirCrate, t: Ty) -> (r: Option<usize>)
 {
     match x_rigid(m, t) {
         Some(RigidTy::FnDef(_, _)) => match x_call_row(m, t) {
-            Some(k) => match m.calls[k].resolved { Some(i) => x_inst_idx(m, i), None => None },
+            Some(k) => match m.calls[k].resolved { Some(i) => match x_inst_idx(m, i) { Some(j) => if x_still(m, j) { Some(j) } else { None }, None => None }, None => None },
             None => None,
         },
         _ => None,
     }
+}
+
+fn x_still(m: &MirCrate, j: usize) -> (r: bool)
+    ensures r == still(*m, j as nat),
+{
+    j < m.insts.len() && !matches!(m.insts[j].kind, InstanceKind::Virtual { .. })
 }
 
 fn x_adt_idx(m: &MirCrate, t: Ty) -> (r: Option<usize>)
@@ -219,6 +243,12 @@ fn x_adt_idx(m: &MirCrate, t: Ty) -> (r: Option<usize>)
     None
 }
 
+fn int_of_size(m: &MirCrate, t: Ty, n: usize) -> (r: bool)
+    ensures r == (int_ty(*m, t) matches Some(it) && ibytes(it) == n),
+{
+    match x_int_ty(m, t) { Some(it) => x_ibytes(&it) == n, None => false }
+}
+
 fn x_konst(m: &MirCrate, c: &MirConst) -> (r: Option<Term>)
     ensures r is Some ==> r == konst(*m, *c),
 {
@@ -231,9 +261,11 @@ fn x_konst(m: &MirCrate, c: &MirConst) -> (r: Option<Term>)
         ConstantKind::Allocated(a) => {
             if a.provenance.ptrs.len() > 0 { return x_lit(m, a); }
             let n = a.bytes.len();
-            if 1 <= n && n <= 8 && x_all_set(&a.bytes) {
+            if 1 <= n && n <= 8 && x_all_set(&a.bytes) && int_of_size(m, c.ty, n) {
                 proof { assert(a.bytes@.subrange(0, n as int) =~= a.bytes@); }
                 Some(Term::Num(n, x_le(&a.bytes, 0, n)))
+            } else if n == 16 && x_all_set(&a.bytes) {
+                Some(Term::Two(x_le(&a.bytes, 0, 8), x_le(&a.bytes, 8, 16)))
             } else { None }
         },
         _ => None,
@@ -260,7 +292,7 @@ fn x_proj(t: Term, e: &ProjectionElem, addr: bool) -> (r: Option<Term>)
             _ => Some(Term::As(Box::new(t), *v)),
         },
         ProjectionElem::ConstantIndex { offset, from_end, .. } => {
-            if *from_end { return None; }
+            if *from_end || *offset > 0xffff_ffff { return None; }
             match &t { Term::Array(ts) => x_nth(ts, *offset as usize), _ => Some(Term::Elem(Box::new(t), *offset as usize)) }
         },
         _ => None,
@@ -307,6 +339,22 @@ fn x_operands(m: &MirCrate, s: &StX, os: &Vec<Operand>, k: usize) -> (r: Option<
 
 // ------------------------------------------------------------------ statements
 
+/// Lends local `l`; its number.
+fn x_lend(s: &mut StX, l: usize) -> (q: usize)
+    ensures (q, sv(*final(s))) == lend(sv(*old(s)), l),
+{
+    let mut k: usize = 0;
+    while k < s.lent.len()
+        invariant k <= s.lent@.len(), *s == *old(s), lent_at(s.lent@, l, 0) == lent_at(s.lent@, l, k as nat),
+        decreases s.lent.len() - k,
+    {
+        if s.lent[k] == l { return k; }
+        k += 1;
+    }
+    s.lent.push(l);
+    k
+}
+
 fn x_borrow(s: &mut StX, k: &BorrowKind, p: &Place) -> (r: Option<Term>)
     ensures r matches Some(x) ==> borrow(sv(*old(s)), *k, *p) == Some((sv(*final(s)), x)),
 {
@@ -314,22 +362,65 @@ fn x_borrow(s: &mut StX, k: &BorrowKind, p: &Place) -> (r: Option<Term>)
     match k {
         BorrowKind::Shared => Some(Term::Ref(Box::new(x))),
         BorrowKind::Mut { .. } => {
-            if p.projection.len() == 0 {
-                if s.lent >= 1000 { return None; }
-                let n = s.lent;
-                if !x_write(s, p.local, Term::Left(n)) { return None; }
-                s.lent = n + 1;
-                Some(Term::Mut(Box::new(x)))
-            } else if x_far(&x) { Some(Term::Mut(Box::new(x))) } else { None }
+            if p.projection.len() == 0 { if s.lent.len() >= 1000 { return None; } let n = s.n; Some(Term::MutAt(x_lend(s, p.local), n, Box::new(x))) }
+            else if x_far(&x) { Some(Term::Mut(Box::new(x))) } else { None }
         },
         _ => None,
     }
 }
 
-fn is_const(k: &Json) -> (r: bool)
-    ensures r == (*k matches Json::Str(w) && w@ == b"Const"@),
+fn x_raw(s: &mut StX, k: &Json, p: &Place) -> (r: Option<Term>)
+    ensures r matches Some(x) ==> raw(sv(*old(s)), *k, *p) == Some((sv(*final(s)), x)),
 {
-    match k { Json::Str(w) => bytes_eq(w.as_slice(), b"Const"), _ => false }
+    let x = match x_read(s, p) { Some(x) => x, None => { return None; } };
+    if p.projection.len() != 0 || s.lent.len() >= 1000 { return None; }
+    let n = s.n;
+    match k {
+        Json::Str(w) => {
+            proof { assert(b"Mut"@.len() != b"Const"@.len()); }
+            if bytes_eq(w.as_slice(), b"Const") {
+                let q = x_lend(s, p.local);
+                s.raws.push(p.local);
+                Some(Term::RawAt(q, n, Box::new(x)))
+            } else if bytes_eq(w.as_slice(), b"Mut") {
+                let q = x_lend(s, p.local);
+                s.raws.push(p.local);
+                Some(Term::RawMutAt(q, n, Box::new(x)))
+            } else { None }
+        },
+        _ => None,
+    }
+}
+
+/// Call `s.n` came back: what it may have written is unknown.
+fn x_after(s: &mut StX)
+    ensures sv(*final(s)) == (St { l: after(old(s).l@, old(s).lent@, old(s).lent@.len(), old(s).n as nat), ..sv(*old(s)) }),
+{
+    let mut k: usize = 0;
+    let ghost l0 = s.l@;
+    while k < s.lent.len()
+        invariant k <= s.lent@.len(), s.l@ == after(l0, s.lent@, k as nat, s.n as nat), sv(*s) == (St { l: s.l@, ..sv(*old(s)) }),
+        decreases s.lent.len() - k,
+    {
+        let l = s.lent[k];
+        let n = s.n;
+        if l < s.l.len() { s.l.set(l, Some(Term::Kept(k, n))); }
+        proof { assert(s.l@ =~= after(l0, s.lent@, (k + 1) as nat, s.n as nat)); }
+        k += 1;
+    }
+}
+
+fn x_to_slice(m: &MirCrate, from: Option<Ty>, to: Ty) -> (r: bool)
+    ensures r == to_slice(*m, from, to),
+{
+    let f = match from { Some(f) => f, None => { return false; } };
+    match (x_rigid(m, f), x_rigid(m, to)) {
+        (Some(RigidTy::Ref(_, p, _)), Some(RigidTy::Ref(_, q, _))) => match (x_rigid(m, *p), x_rigid(m, *q)) {
+            (Some(RigidTy::Array(_, _)), Some(RigidTy::Slice(_))) => true,
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 fn x_gather(m: &MirCrate, k: &AggregateKind, ts: Terms, t: Ty) -> (r: Option<Term>)
@@ -343,49 +434,40 @@ fn x_gather(m: &MirCrate, k: &AggregateKind, ts: Terms, t: Ty) -> (r: Option<Ter
     }
 }
 
-fn x_binary(op: &BinOp, x: Term, y: Term) -> (r: Option<Term>)
-    ensures r is Some ==> r == binary(*op, x, y),
-{
-    match op {
-        BinOp::Eq => Some(Term::Eq(Box::new(x), Box::new(y))),
-        BinOp::BitAnd => Some(Term::And(Box::new(x), Box::new(y))),
-        _ => None,
-    }
-}
-
-fn x_raw(s: &mut StX, p: &Place) -> (r: Option<Term>)
-    ensures r matches Some(x) ==> read(sv(*old(s)), *p) == Some(*x->Raw_0)
-        && x is Raw && sv(*final(s)) == (St { raws: sv(*old(s)).raws.push(p.local), ..sv(*old(s)) }),
-{
-    match x_read(s, p) { Some(x) => { s.raws.push(p.local); Some(Term::Raw(Box::new(x))) }, None => None }
-}
-
-fn x_rvalue(m: &MirCrate, s: &mut StX, rv: &Rvalue, t: Ty) -> (r: Option<Term>)
-    ensures r matches Some(x) ==> rvalue(*m, sv(*old(s)), *rv, t) == Some((sv(*final(s)), x)),
+fn x_rvalue(m: &MirCrate, b: &Body, s: &mut StX, rv: &Rvalue, t: Ty) -> (r: Option<Term>)
+    ensures r matches Some(x) ==> rvalue(*m, *b, sv(*old(s)), *rv, t) == Some((sv(*final(s)), x)),
 {
     match rv {
         Rvalue::Use(o, _) => x_operand(m, s, o),
         Rvalue::CopyForDeref(p) => x_read(s, p),
-        Rvalue::Cast(k, o, _) => {
-            let ok = match k { CastKind::PtrToPtr => true, CastKind::PointerCoercion(PointerCoercion::Unsize) => true, _ => false };
+        Rvalue::Cast(k, o, to) => {
+            if let CastKind::IntToInt = k {
+                let x = match x_operand(m, s, o) { Some(x) => x, None => { return None; } };
+                let f = match x_op_ty(m, b, o) { Some(f) => f, None => { return None; } };
+                return match (x_int_ty(m, f), x_int_ty(m, *to)) {
+                    (Some(f), Some(t)) => Some(Term::Conv(Box::new(x), f, t)),
+                    _ => None,
+                };
+            }
+            let ok = match k {
+                CastKind::PtrToPtr => true,
+                CastKind::PointerCoercion(PointerCoercion::Unsize) => x_to_slice(m, x_op_ty(m, b, o), *to),
+                _ => false,
+            };
             if !ok { return None; }
             match x_operand(m, s, o) { Some(x) => Some(Term::Cast(Box::new(x))), None => None }
         },
         Rvalue::Aggregate(k, os) => {
             match x_operands(m, s, os, 0) { Some(ts) => x_gather(m, k, ts, t), None => None }
         },
-        Rvalue::BinaryOp(op, a, b) => {
-            let x = match x_operand(m, s, a) { Some(x) => x, None => { return None; } };
-            let y = match x_operand(m, s, b) { Some(y) => y, None => { return None; } };
-            x_binary(op, x, y)
-        },
         Rvalue::UnaryOp(UnOp::PtrMetadata, a) => match x_operand(m, s, a) { Some(x) => Some(Term::Meta(Box::new(x))), None => None },
-        Rvalue::Discriminant(p) => match x_read(s, p) { Some(x) => Some(Term::Tag(Box::new(x))), None => None },
-        Rvalue::Ref(_, k, p) => x_borrow(s, k, p),
-        Rvalue::AddressOf(k, p) => {
-            if !is_const(k) || p.projection.len() != 0 { return None; }
-            x_raw(s, p)
+        Rvalue::Discriminant(p) => {
+            let x = match x_read(s, p) { Some(x) => x, None => { return None; } };
+            let t = match x_place_ty(m, b, p) { Some(t) => t, None => { return None; } };
+            match x_adt_idx(m, t) { Some(a) => Some(Term::Tag(Box::new(x), a)), None => None }
         },
+        Rvalue::Ref(_, k, p) => x_borrow(s, k, p),
+        Rvalue::AddressOf(k, p) => x_raw(s, k, p),
         _ => None,
     }
 }
@@ -396,10 +478,10 @@ fn x_stmt(m: &MirCrate, b: &Body, s: &mut StX, k: &StatementKind) -> (r: bool)
     match k {
         StatementKind::Assign(p, rv) => {
             if p.projection.len() != 0 || p.local >= b.locals.len() { return false; }
-            match x_rvalue(m, s, rv, b.locals[p.local].ty) { Some(x) => x_write(s, p.local, x), None => false }
+            match x_rvalue(m, b, s, rv, b.locals[p.local].ty) { Some(x) => x_write(s, p.local, x), None => false }
         },
         StatementKind::StorageLive(l) => !is_raw(s, *l),
-        StatementKind::StorageDead(l) => !is_raw(s, *l),
+        StatementKind::StorageDead(l) => { if is_raw(s, *l) { s.over = true; } true },
         StatementKind::Nop => true,
         _ => false,
     }
@@ -462,12 +544,12 @@ fn x_block(m: &MirCrate, b: &Body, s: &mut StX, bb: usize) -> (r: Option<NextX>)
         },
         TerminatorKind::Return => Some(NextX::Return(if s.l.len() > 0 { cp_opt(&s.l[0]) } else { None })),
         TerminatorKind::Unreachable => Some(NextX::Never),
-        TerminatorKind::Drop { place, target, .. } => match x_read(s, place) {
+        TerminatorKind::Drop { place, target, .. } => if s.over { None } else { match x_read(s, place) {
             Some(x) => Some(NextX::Do(Act::Drop(Box::new(x)), None, Some(*target))),
             None => None,
-        },
+        } },
         TerminatorKind::Call { func: Operand::Constant(c), args, destination, target, .. } => {
-            if !matches!(c.const_.kind, ConstantKind::ZeroSized) || destination.projection.len() != 0 { return None; }
+            if s.over || !matches!(c.const_.kind, ConstantKind::ZeroSized) || destination.projection.len() != 0 { return None; }
             let i = match x_item(m, c.const_.ty) { Some(i) => i, None => { return None; } };
             match x_operands(m, s, args, 0) {
                 Some(ts) => Some(NextX::Do(Act::Call(i, Box::new(ts)), Some(destination.local), *target)),
@@ -480,139 +562,49 @@ fn x_block(m: &MirCrate, b: &Body, s: &mut StX, bb: usize) -> (r: Option<NextX>)
 
 // ------------------------------------------------------------------ the tree
 
-/// `t` is what every run from `s` at `bb` does.
-pub open spec fn tells(m: MirCrate, b: Body, s: St, bb: usize, fuel: nat, t: Tree) -> bool {
-    forall|w: World| #[trigger] run(m, b, w, s, bb, fuel) == Some(play(w, t, s.n))
-}
-
-/// Statements make no call.
-proof fn lemma_stmts_n(m: MirCrate, b: Body, s: St, ss: Seq<Statement>, k: nat)
-    ensures stmts(m, b, s, ss, k) matches Some(r) ==> r.n == s.n,
-    decreases ss.len() - k,
-{
-    if k < ss.len() {
-        if let Some(s2) = stmt(m, b, s, ss[k as int].kind) { lemma_stmts_n(m, b, s2, ss, k + 1); }
-    }
-}
-
-proof fn lemma_block_n(m: MirCrate, b: Body, s: St, bb: usize)
-    ensures block(m, b, s, bb) matches Some((r, _)) ==> r.n == s.n,
-{
-    if bb < b.blocks@.len() { lemma_stmts_n(m, b, s, b.blocks@[bb as int].statements@, 0); }
-}
-
-/// `block` hidden: a run's step is read off its result.
-proof fn lemma_go(m: MirCrate, b: Body, s0: St, s1: St, bb: usize, t: usize, fuel: nat, r: Tree)
-    requires fuel > 0, block(m, b, s0, bb) == Some((s1, Next::Go(t))), tells(m, b, s1, t, (fuel - 1) as nat, r),
-    ensures tells(m, b, s0, bb, fuel, r),
-{
-    hide(block);
-    lemma_block_n(m, b, s0, bb);
-    assert forall|w: World| #[trigger] run(m, b, w, s0, bb, fuel) == Some(play(w, r, s0.n)) by {
-        assert(run(m, b, w, s1, t, (fuel - 1) as nat) == Some(play(w, r, s1.n)));
-    }
-}
-
-proof fn lemma_end(m: MirCrate, b: Body, s0: St, s1: St, bb: usize, n: Next, fuel: nat, r: Tree)
-    requires fuel > 0, block(m, b, s0, bb) == Some((s1, n)),
-        match n {
-            Next::Return(x) => r == Tree::Return(x),
-            Next::Never => r is Never,
-            Next::Do(a, _, None) => r == Tree::Stop(a),
-            _ => false,
-        },
-    ensures tells(m, b, s0, bb, fuel, r),
-{
-    hide(block);
-    assert forall|w: World| #[trigger] run(m, b, w, s0, bb, fuel) == Some(play(w, r, s0.n)) by {}
-}
-
-proof fn lemma_do(m: MirCrate, b: Body, s0: St, s1: St, s2: St, bb: usize, a: Act, d: Option<usize>, t: usize, fuel: nat, r: Tree)
-    requires fuel > 0, block(m, b, s0, bb) == Some((s1, Next::Do(a, d, Some(t)))), came_back(s1, d) == Some(s2),
-        tells(m, b, s2, t, (fuel - 1) as nat, r),
-    ensures tells(m, b, s0, bb, fuel, Tree::Do(a, Box::new(r))),
-{
-    hide(block);
-    lemma_block_n(m, b, s0, bb);
-    assert forall|w: World| #[trigger] run(m, b, w, s0, bb, fuel) == Some(play(w, Tree::Do(a, Box::new(r)), s0.n)) by {
-        assert(run(m, b, w, s2, t, (fuel - 1) as nat) == Some(play(w, r, s2.n)));
-    }
-}
-
-proof fn lemma_switch(m: MirCrate, b: Body, s0: St, s1: St, bb: usize, x: Term, bs: Seq<(u128, usize)>, d: usize, fuel: nat, cs: Cases)
-    requires fuel > 0, block(m, b, s0, bb) == Some((s1, Next::Switch(x, bs, d))), tells_at(m, b, s1, bs, 0, d, (fuel - 1) as nat, cs),
-    ensures tells(m, b, s0, bb, fuel, Tree::Match(Box::new(x), Box::new(cs))),
-{
-    hide(block);
-    lemma_block_n(m, b, s0, bb);
-    assert forall|w: World| #[trigger] run(m, b, w, s0, bb, fuel) == Some(play(w, Tree::Match(Box::new(x), Box::new(cs)), s0.n)) by {
-        let v = (w.int)(x);
-        assert(run(m, b, w, s1, target(bs, 0, v, d), (fuel - 1) as nat) == Some(play_at(w, v, cs, s1.n)));
-    }
-}
-
-/// `cs` is what every run from `s` does that goes to the target of a value, the branches before `k` aside.
-pub open spec fn tells_at(m: MirCrate, b: Body, s: St, bs: Seq<(u128, usize)>, k: nat, d: usize, fuel: nat, cs: Cases) -> bool {
-    forall|w: World, v: u128| #![trigger run(m, b, w, s, target(bs, k, v, d), fuel)]
-        run(m, b, w, s, target(bs, k, v, d), fuel) == Some(play_at(w, v, cs, s.n))
-}
-
-proof fn lemma_case(m: MirCrate, b: Body, s: St, bs: Seq<(u128, usize)>, k: nat, d: usize, fuel: nat, x: u64, t: Tree, r: Cases)
-    requires k < bs.len(), bs[k as int].0 == x, tells(m, b, s, bs[k as int].1, fuel, t), tells_at(m, b, s, bs, k + 1, d, fuel, r),
-    ensures tells_at(m, b, s, bs, k, d, fuel, Cases::Case(x, Box::new(t), Box::new(r))),
-{
-    hide(run);
-    let cs = Cases::Case(x, Box::new(t), Box::new(r));
-    assert forall|w: World, v: u128| #![trigger run(m, b, w, s, target(bs, k, v, d), fuel)]
-        run(m, b, w, s, target(bs, k, v, d), fuel) == Some(play_at(w, v, cs, s.n)) by {
-        if v == x { assert(run(m, b, w, s, bs[k as int].1, fuel) == Some(play(w, t, s.n))); }
-        else { assert(run(m, b, w, s, target(bs, k + 1, v, d), fuel) == Some(play_at(w, v, r, s.n))); }
-    }
-}
-
 /// The behaviour from block `bb` on; `Err`: the block where the model stops reading.
 pub fn explore(m: &MirCrate, b: &Body, s: StX, bb: usize, fuel: usize) -> (r: Result<Tree, usize>)
-    ensures r matches Ok(t) ==> tells(*m, *b, sv(s), bb, fuel as nat, t),
+    ensures r matches Ok(t) ==> tells(*m, *b, sv(s), bb, t),
     decreases fuel, 1nat, 0nat,
 {
     hide(block);
-    hide(run);
     hide(tells);
+    hide(tells_at);
     if fuel == 0 { return Err(bb); }
     let mut s = s;
     let ghost s0 = sv(s);
     let n = match x_block(m, b, &mut s, bb) { Some(n) => n, None => { return Err(bb); } };
     let ghost s1 = sv(s);
-    let ghost f = fuel as nat;
     match n {
         NextX::Go(t) => {
             let r = explore(m, b, s, t, fuel - 1)?;
-            proof { lemma_go(*m, *b, s0, s1, bb, t, f, r); }
+            proof { lemma_go(*m, *b, s0, s1, bb, t, r); }
             Ok(r)
         },
         NextX::Return(x) => {
             let r = Tree::Return(x);
-            proof { lemma_end(*m, *b, s0, s1, bb, Next::Return(x), f, r); }
+            proof { lemma_end(*m, *b, s0, s1, bb, Next::Return(x), r); }
             Ok(r)
         },
         NextX::Never => {
-            proof { lemma_end(*m, *b, s0, s1, bb, Next::Never, f, Tree::Never); }
+            proof { lemma_end(*m, *b, s0, s1, bb, Next::Never, Tree::Never); }
             Ok(Tree::Never)
         },
         NextX::Do(a, _d, None) => {
             let r = Tree::Stop(a);
-            proof { lemma_end(*m, *b, s0, s1, bb, Next::Do(a, _d, None), f, r); }
+            proof { lemma_end(*m, *b, s0, s1, bb, Next::Do(a, _d, None), r); }
             Ok(r)
         },
         NextX::Do(a, d, Some(t)) => {
             if s.n >= 1000 { return Err(bb); }
             let k = s.n;
+            x_after(&mut s);
             s.n = k + 1;
             if let Some(l) = d { if !x_write(&mut s, l, Term::Res(k)) { return Err(bb); } }
             let ghost s2 = sv(s);
             proof { assert(came_back(s1, d) == Some(s2)); }
             let t2 = explore(m, b, s, t, fuel - 1)?;
-            proof { lemma_do(*m, *b, s0, s1, s2, bb, a, d, t, f, t2); }
+            proof { lemma_do(*m, *b, s0, s1, s2, bb, a, d, t, t2); }
             Ok(Tree::Do(a, Box::new(t2)))
         },
         NextX::Switch(x) => {
@@ -621,7 +613,7 @@ pub fn explore(m: &MirCrate, b: &Body, s: StX, bb: usize, fuel: usize) -> (r: Re
                 _ => { return Err(bb); },
             };
             let cs = explore_at(m, b, &s, bs, 0, d, fuel - 1)?;
-            proof { lemma_switch(*m, *b, s0, s1, bb, x, bs@, d, f, cs); }
+            proof { lemma_switch(*m, *b, s0, s1, bb, x, bs@, d, cs); }
             Ok(Tree::Match(Box::new(x), Box::new(cs)))
         },
     }
@@ -630,16 +622,21 @@ pub fn explore(m: &MirCrate, b: &Body, s: StX, bb: usize, fuel: usize) -> (r: Re
 /// The behaviour after a branch on an unknown value: each case from branch `k` on, then the rest.
 fn explore_at(m: &MirCrate, b: &Body, s: &StX, bs: &Vec<(u128, usize)>, k: usize, d: usize, fuel: usize) -> (r: Result<Cases, usize>)
     requires k <= bs@.len(),
-    ensures r matches Ok(cs) ==> tells_at(*m, *b, sv(*s), bs@, k as nat, d, fuel as nat, cs),
+    ensures r matches Ok(cs) ==> tells_at(*m, *b, sv(*s), bs@, k as nat, d, cs),
     decreases fuel, 2nat, bs@.len() - k,
 {
-    hide(run);
-    if k >= bs.len() { return Ok(Cases::Else(Box::new(explore(m, b, cp_st(s), d, fuel)?))); }
+    hide(tells);
+    hide(tells_at);
+    if k >= bs.len() {
+        let t = explore(m, b, cp_st(s), d, fuel)?;
+        proof { lemma_else(*m, *b, sv(*s), bs@, k as nat, d, t); }
+        return Ok(Cases::Else(Box::new(t)));
+    }
     let (x, t) = bs[k];
     if x > u64::MAX as u128 { return Err(t); }
     let t1 = explore(m, b, cp_st(s), t, fuel)?;
     let r = explore_at(m, b, s, bs, k + 1, d, fuel)?;
-    proof { lemma_case(*m, *b, sv(*s), bs@, k as nat, d, fuel as nat, x as u64, t1, r); }
+    proof { lemma_case(*m, *b, sv(*s), bs@, k as nat, d, x as u64, t1, r); }
     Ok(Cases::Case(x as u64, Box::new(t1), Box::new(r)))
 }
 
@@ -763,9 +760,297 @@ fn x_entry(b: &Body) -> (s: StX)
         l.push(if 1 <= j && j <= b.arg_count { Some(Term::Par(j)) } else { None });
         j += 1;
     }
-    let s = StX { l, lent: 0, n: 0, raws: Vec::new() };
-    proof { assert(sv(s).l =~= entry(*b).l); assert(sv(s).raws =~= entry(*b).raws); }
+    let s = StX { l, n: 0, lent: Vec::new(), raws: Vec::new(), over: false };
+    proof { assert(sv(s).l =~= entry(*b).l); assert(sv(s).raws =~= entry(*b).raws); assert(sv(s).lent =~= entry(*b).lent); }
     s
+}
+
+proof fn lemma_told(m: MirCrate, b: Body, t: Tree)
+    requires tells(m, b, entry(b), 0, t),
+    ensures forall|w: Env, fuel: nat| (#[trigger] crun(m, b, w, start(b, w), 0, fuel)) matches Some(o) ==> told(m, w, t, 0, o),
+{
+    assert forall|w: Env, fuel: nat| (#[trigger] crun(m, b, w, start(b, w), 0, fuel)) matches Some(o) implies told(m, w, t, 0, crun(m, b, w, start(b, w), 0, fuel)->Some_0) by {
+        assert(b.locals.len() == b.locals@.len());
+        lemma_entry(m, b, w);
+    }
+}
+
+// ------------------------------------------------------------------ no step is missing
+
+fn steps_x(m: &MirCrate, t: Ty, ps: &Vec<ProjectionElem>, k: usize, shared: bool) -> (r: bool)
+    requires k <= ps@.len(),
+    ensures r ==> steps_ok(*m, t, ps@, k as nat, shared),
+    decreases ps@.len() - k,
+{
+    if k >= ps.len() { return true; }
+    let ok = match &ps[k] {
+        ProjectionElem::Deref => match x_rigid(m, t) {
+            Some(RigidTy::Ref(_, _, Mutability::Not)) => true,
+            Some(RigidTy::Ref(_, _, _)) => !shared,
+            _ => false,
+        },
+        ProjectionElem::Field(_, _) | ProjectionElem::Downcast(_) => true,
+        ProjectionElem::ConstantIndex { from_end, .. } => !*from_end,
+        _ => false,
+    };
+    ok && match x_proj_ty(m, t, &ps[k]) { Some(u) => steps_x(m, u, ps, k + 1, shared), None => false }
+}
+
+fn known_place_x(m: &MirCrate, b: &Body, p: &Place, shared: bool) -> (r: bool)
+    ensures r ==> known_place(*m, *b, *p, shared),
+{
+    p.local < b.locals.len() && steps_x(m, b.locals[p.local].ty, &p.projection, 0, shared)
+}
+
+fn whole_x(b: &Body, p: &Place) -> (r: bool)
+    ensures r == whole(*b, *p),
+{
+    p.projection.len() == 0 && p.local < b.locals.len()
+}
+
+fn derefs_x(ps: &Vec<ProjectionElem>) -> (r: bool)
+    ensures r ==> derefs(ps@),
+{
+    let mut i: usize = 0;
+    while i < ps.len()
+        invariant i <= ps@.len(),
+        decreases ps.len() - i,
+    {
+        if matches!(ps[i], ProjectionElem::Deref) { proof { assert(ps@[i as int] is Deref); } return true; }
+        i += 1;
+    }
+    false
+}
+
+fn known_op_x(m: &MirCrate, tb: &Tabs, b: &Body, o: &Operand) -> (r: bool)
+    requires tabs_ok(*m, *tb),
+    ensures r ==> known_op(*m, *b, *o),
+{
+    match o { Operand::Copy(p) => known_place_x(m, b, p, false), Operand::Move(p) => known_place_x(m, b, p, false), Operand::Constant(c) => e_const_val(m, tb, c).is_ok(), _ => false }
+}
+
+fn known_ops_x(m: &MirCrate, tb: &Tabs, b: &Body, os: &Vec<Operand>) -> (r: bool)
+    requires tabs_ok(*m, *tb),
+    ensures r ==> known_ops(*m, *b, os@),
+{
+    let mut i: usize = 0;
+    while i < os.len()
+        invariant i <= os@.len(), tabs_ok(*m, *tb), forall|k: int| 0 <= k < i ==> known_op(*m, *b, #[trigger] os@[k]),
+        decreases os.len() - i,
+    {
+        if !known_op_x(m, tb, b, &os[i]) { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn int_op_x(m: &MirCrate, b: &Body, o: &Operand) -> (r: bool)
+    ensures r == int_op(*m, *b, *o),
+{
+    match x_op_ty(m, b, o) { Some(t) => x_int_ty(m, t).is_some(), None => false }
+}
+
+fn known_adt_x(a: &Adt) -> (r: bool)
+    ensures r ==> known_adt(*a),
+{
+    if matches!(a.kind, AdtKind::Struct) { return true; }
+    if !matches!(a.kind, AdtKind::Enum) { return false; }
+    let mut i: usize = 0;
+    while i < a.variants.len()
+        invariant i <= a.variants@.len(), forall|k: int| 0 <= k < i ==> (#[trigger] a.variants@[k]).discr is Some,
+        decreases a.variants.len() - i,
+    {
+        if a.variants[i].discr.is_none() { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn slice_ref_x(m: &MirCrate, b: &Body, o: &Operand) -> (r: bool)
+    ensures r ==> slice_ref(*m, op_ty(*m, *b, *o)),
+{
+    let t = match x_op_ty(m, b, o) { Some(t) => t, None => return false };
+    match x_rigid(m, t) {
+        Some(RigidTy::Ref(_, p, Mutability::Not)) => match x_rigid(m, *p) { Some(RigidTy::Slice(_)) => true, _ => false },
+        _ => false,
+    }
+}
+
+fn known_cast_x(m: &MirCrate, b: &Body, k: &CastKind, o: &Operand, to: Ty) -> (r: bool)
+    ensures r ==> match *k {
+        CastKind::PtrToPtr => true,
+        CastKind::IntToInt => int_op(*m, *b, *o) && int_ty(*m, to) is Some,
+        CastKind::PointerCoercion(PointerCoercion::Unsize) => to_slice(*m, op_ty(*m, *b, *o), to),
+        _ => false,
+    },
+{
+    match k {
+        CastKind::PtrToPtr => true,
+        CastKind::IntToInt => int_op_x(m, b, o) && x_int_ty(m, to).is_some(),
+        CastKind::PointerCoercion(PointerCoercion::Unsize) => x_to_slice(m, x_op_ty(m, b, o), to),
+        _ => false,
+    }
+}
+
+fn known_rv_x(m: &MirCrate, tb: &Tabs, b: &Body, rv: &Rvalue) -> (r: bool)
+    requires tabs_ok(*m, *tb),
+    ensures r ==> known_rv(*m, *b, *rv),
+{
+    match rv {
+        Rvalue::Use(o, _) => known_op_x(m, tb, b, o),
+        Rvalue::CopyForDeref(p) => known_place_x(m, b, p, false),
+        Rvalue::Aggregate(k, os) => (match k { AggregateKind::Array(_) | AggregateKind::Tuple | AggregateKind::Adt(_, _, _, _, None) => true, _ => false }) && known_ops_x(m, tb, b, os),
+        Rvalue::Ref(_, k, p) => match k {
+            BorrowKind::Shared => known_place_x(m, b, p, true),
+            BorrowKind::Mut { .. } => known_place_x(m, b, p, false) && (whole_x(b, p) || derefs_x(&p.projection)),
+            _ => false,
+        },
+        Rvalue::AddressOf(k, p) => whole_x(b, p) && match k { Json::Str(w) => bytes_eq(w, b"Const") || bytes_eq(w, b"Mut"), _ => false },
+        Rvalue::Discriminant(p) => known_place_x(m, b, p, false) && match x_place_ty(m, b, p) {
+            Some(t) => match x_adt_row(m, t) { Some(a) => known_adt_x(a), None => false },
+            None => false,
+        },
+        Rvalue::Cast(k, o, to) => known_op_x(m, tb, b, o) && known_cast_x(m, b, k, o, *to),
+        Rvalue::UnaryOp(op, x) => (match op { UnOp::PtrMetadata => true, _ => false }) && known_op_x(m, tb, b, x) && slice_ref_x(m, b, x),
+        _ => false,
+    }
+}
+
+fn known_stmt_x(m: &MirCrate, tb: &Tabs, b: &Body, s: &Statement) -> (r: bool)
+    requires tabs_ok(*m, *tb),
+    ensures r ==> known_stmt(*m, *b, *s),
+{
+    match &s.kind {
+        StatementKind::Assign(p, rv) => whole_x(b, p) && known_rv_x(m, tb, b, rv),
+        StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => true,
+        _ => false,
+    }
+}
+
+fn known_term_x(m: &MirCrate, tb: &Tabs, b: &Body, t: &TerminatorKind) -> (r: bool)
+    requires tabs_ok(*m, *tb),
+    ensures r ==> known_term(*m, *b, *t),
+{
+    match t {
+        TerminatorKind::Goto { .. } | TerminatorKind::Return | TerminatorKind::Unreachable | TerminatorKind::Resume | TerminatorKind::Abort => true,
+        TerminatorKind::Drop { place, .. } => known_place_x(m, b, place, false),
+        TerminatorKind::SwitchInt { discr, .. } => known_op_x(m, tb, b, discr),
+        TerminatorKind::Call { func, args, destination, .. } => (match x_callee_of(m, func) { Some((j, _)) => x_still(m, j), None => false }) && known_ops_x(m, tb, b, args)
+            && whole_x(b, destination),
+        _ => false,
+    }
+}
+
+fn known_block_x(m: &MirCrate, tb: &Tabs, b: &Body, k: &BasicBlock) -> (r: bool)
+    requires tabs_ok(*m, *tb),
+    ensures r ==> known_block(*m, *b, *k),
+{
+    let mut i: usize = 0;
+    while i < k.statements.len()
+        invariant i <= k.statements@.len(), tabs_ok(*m, *tb), forall|j: int| 0 <= j < i ==> known_stmt(*m, *b, #[trigger] k.statements@[j]),
+        decreases k.statements.len() - i,
+    {
+        if !known_stmt_x(m, tb, b, &k.statements[i]) { return false; }
+        i += 1;
+    }
+    known_term_x(m, tb, b, &k.terminator.kind)
+}
+
+/// The first block that holds something `crun` has no rule for.
+fn unknown(m: &MirCrate, tb: &Tabs, b: &Body) -> (r: Option<usize>)
+    requires tabs_ok(*m, *tb),
+    ensures r is None ==> forall|k: int| 0 <= k < b.blocks@.len() ==> known_block(*m, *b, #[trigger] b.blocks@[k]),
+{
+    let mut i: usize = 0;
+    while i < b.blocks.len()
+        invariant i <= b.blocks@.len(), tabs_ok(*m, *tb), forall|k: int| 0 <= k < i ==> known_block(*m, *b, #[trigger] b.blocks@[k]),
+        decreases b.blocks.len() - i,
+    {
+        if !known_block_x(m, tb, b, &b.blocks[i]) { return Some(i); }
+        i += 1;
+    }
+    None
+}
+
+/// The greatest of `d` at `ss`; a number no other is above if one of them is no block.
+fn above(ss: &Vec<usize>, d: &Vec<usize>) -> (r: usize) {
+    let mut r: usize = 0;
+    let mut i: usize = 0;
+    while i < ss.len()
+        decreases ss.len() - i,
+    {
+        let x = if ss[i] < d.len() { d[ss[i]] } else { usize::MAX };
+        if x > r { r = x; }
+        i += 1;
+    }
+    r
+}
+
+/// How long the longest way on is, from each block: each pass sees one block further. `falls_x` checks the result; nothing is claimed here.
+fn ranks(b: &Body) -> (d: Vec<usize>)
+    ensures d@.len() == b.blocks@.len(),
+{
+    let n = b.blocks.len();
+    let mut d: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n, n == b.blocks@.len(), d@.len() == i,
+        decreases n - i,
+    { d.push(0); i += 1; }
+    let mut p: usize = 0;
+    let mut more = true;
+    while p < n && more
+        invariant n == b.blocks@.len(), d@.len() == n,
+        decreases n - p,
+    {
+        more = false;
+        let mut i: usize = 0;
+        while i < n
+            invariant i <= n, n == b.blocks@.len(), d@.len() == n,
+            decreases n - i,
+        {
+            let x = above(&succs(&b.blocks[i].terminator.kind), &d);
+            if x < usize::MAX && d[i] <= x { d.set(i, x + 1); more = true; }
+            i += 1;
+        }
+        p += 1;
+    }
+    d
+}
+
+fn falls_at_x(b: &Body, d: &Vec<usize>, k: usize) -> (r: bool)
+    requires k < b.blocks@.len(), d@.len() == b.blocks@.len(),
+    ensures r ==> falls_at(*b, nats(d@), k as int),
+{
+    let ss = succs(&b.blocks[k].terminator.kind);
+    let mut i: usize = 0;
+    while i < ss.len()
+        invariant i <= ss@.len(), k < d@.len(), forall|j: int| 0 <= j < i ==> (#[trigger] ss@[j]) < d@.len() && d@[ss@[j] as int] < d@[k as int],
+        decreases ss.len() - i,
+    {
+        if !(ss[i] < d.len() && d[ss[i]] < d[k]) { return false; }
+        i += 1;
+    }
+    true
+}
+
+spec fn nats(d: Seq<usize>) -> Seq<nat> { d.map_values(|x: usize| x as nat) }
+
+/// `b` has no loop.
+fn falls_x(b: &Body) -> (r: bool)
+    ensures r ==> exists|d: Seq<nat>| falls(*b, d),
+{
+    let d = ranks(b);
+    let mut i: usize = 0;
+    while i < b.blocks.len()
+        invariant i <= b.blocks@.len(), d@.len() == b.blocks@.len(), forall|k: int| 0 <= k < i ==> #[trigger] falls_at(*b, nats(d@), k),
+        decreases b.blocks.len() - i,
+    {
+        if !falls_at_x(b, &d, i) { return false; }
+        i += 1;
+    }
+    proof { assert(falls(*b, nats(d@))); }
+    true
 }
 
 /// What `insts[i]`, whose body is `b`, does; `Err`: the block where the model stops reading (`None`: what a panic reaches).
@@ -774,7 +1059,10 @@ pub fn behaviour(m: &MirCrate, Ghost(i): Ghost<nat>, b: &Body) -> (r: Result<Tre
     ensures r matches Ok(t) ==> behaves(*m, i, t),
 {
     if b.spread_arg.is_some() || !quiet_ok(b) || b.blocks.len() >= 1_000_000 { return Err(None); }
-    match explore(m, b, x_entry(b), 0, b.blocks.len() + 1) { Ok(t) => Ok(t), Err(bb) => Err(Some(bb)) }
+    let tb = match tabs(m) { Some(t) => t, None => return Err(None) };
+    if let Some(bb) = unknown(m, &tb, b) { return Err(Some(bb)); }
+    if !falls_x(b) { return Err(None); }
+    match explore(m, b, x_entry(b), 0, b.blocks.len() + 1) { Ok(t) => { proof { lemma_told(*m, *b, t); } Ok(t) }, Err(bb) => Err(Some(bb)) }
 }
 
 } // verus!
