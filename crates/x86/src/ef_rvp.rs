@@ -6,6 +6,8 @@ use crate::ef_callee::*;
 use crate::ef_rv::{bytes_of, int_ck, int_of};
 #[cfg(verus_keep_ghost)]
 use crate::ef_rv::{done, num_ok};
+#[cfg(verus_keep_ghost)]
+use crate::ef_place::seats;
 use crate::ef_state::*;
 use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
@@ -16,12 +18,12 @@ use ctmir::mir::{Adt, AdtKind, AdtVariant, Mutability, RigidTy, TagEncoding, Ty,
 #[cfg(verus_keep_ghost)]
 use ctmir::mir::MirCrate;
 #[cfg(verus_keep_ghost)]
-use ctmir::sem::{adt_row, const_usize, find_from, rigid, tag_variant, tfuel};
+use ctmir::sem::{adt_row, const_usize, find_from, layout, rigid, tag_variant, tfuel};
 #[cfg(verus_keep_ghost)]
-use ctmir::sem_eff::{dec, enc, enc_pv, load, part, EEnv, Er, Mem, Pl, PV, Prov};
+use ctmir::sem_eff::{dec, enc, enc_pv, load, part, EEnv, Er, Mem, Pl, PV, Prov, Uk};
 use ctmir::sem_eff::{AB, EV};
 #[cfg(verus_keep_ghost)]
-use ctmir::sem_eff_ev::{dsz, enc_int, pl_active, pl_len, rdiscr, rref};
+use ctmir::sem_eff_ev::{clean, clean_at, dsz, ptr_tag, enc_int, pl_active, pl_len, rdiscr, rref};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_ty::{active, frozen, int_val, pbytes, pointee, prim, szal, tag_at};
 use ctmir::sem_eff_xt::{x_arr_len, x_elem, x_layout, x_pbytes, x_pointee, x_prim, x_rigid, x_row, x_stride, x_szal, x_tag_at, Cx as Dump};
@@ -387,6 +389,80 @@ fn of_tag(a: &mut Arena, row: &Adt, en: &TagEncoding, n: usize, s: usize) -> (r:
     }
 }
 
+/// The one chunk of a pointer.
+fn a_ptr(cs: &Vec<Ck>) -> (r: Option<CK>)
+    ensures r matches Some(k) ==> cs@ =~= seq![Ck { n: 8, k }] && (k is Word || k is Own),
+{
+    if cs.len() == 1 && cs[0].n == 8 && matches!(cs[0].k, CK::Word(_) | CK::Own { .. }) { Some(cs[0].k) } else { None }
+}
+
+/// A clean tag has one provenance.
+proof fn lemma_clean(y: Seq<AB>, ptr: bool)
+    requires clean(y, ptr),
+    ensures one_prov(y),
+{
+}
+
+/// A number that is 0 where the pointer in the bytes is: the machine has another address than MIR, but 0 for 0 (`eff_abi::ptr_rep`, `ef_place::seats`).
+fn null_of(a: &mut Arena, cs: &Vec<Ck>, k: CK) -> (r: usize)
+    requires old(a).wf(), cks_in(old(a).ns@, cs@), cs@ == seq![Ck { n: 8, k }], k is Word || k is Own,
+    ensures
+        grew(*old(a), *final(a), r),
+        forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, old(a).ns@, q, cs@, bs) && one_prov(bs) && seats(v.kn, v.mem, v.l) && owned(v) ==> (dec(bs) matches Some(x) ==> (x == 0) == (val(final(a).ns@, q, r) == 0)),
+{
+    let ghost a0 = *a;
+    assert(ck_in(a0.ns@, cs@[0]));
+    let r = match k { CK::Word(t) => t, _ => konst(a, 1) };
+    proof {
+        assert forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a0.ns@, q, cs@, bs) && one_prov(bs) && seats(v.kn, v.mem, v.l) && owned(v) implies (dec(bs) matches Some(x) ==> (x == 0) == (val(a.ns@, q, r) == 0)) by {
+            assert(cks_ok(v, a0.ns@, q, cs@.drop_first(), bs.skip(8)));
+            assert(bs.take(8) =~= bs);
+            assert(ck_ok(v, a0.ns@, q, cs@[0], bs));
+            match k {
+                CK::Word(t) => { lemma_word_ptr(v, bs, val(a0.ns@, q, t)); },
+                CK::Own { ob, off } => { reveal(seats); if dec(bs) is Some { assert(v.mem.objs[v.ob[ob as int] as int].addr > 0); } },
+                _ => {},
+            }
+        }
+    }
+    r
+}
+
+/// A niche of one variant at 0, over any number `s` that is 0 where the tag is.
+fn null_niche(a: &mut Arena, en: &TagEncoding, s: usize) -> (r: Option<usize>)
+    requires old(a).wf(), old(a).has(s),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(o) ==> final(a).has(o) && en is Niche && forall|q: Rho, row: Adt, t: nat| t < bmod(8) && (t == 0) == (val(old(a).ns@, q, s) == 0)
+            ==> #[trigger] tag_variant(row, *en, t, 64) == Some(#[trigger] val(final(a).ns@, q, o) as nat),
+{
+    let ghost a0 = *a;
+    let (u, lo) = match en {
+        TagEncoding::Niche { untagged_variant, niche_variants, niche_start } => { if *niche_start != 0 || niche_variants.start != niche_variants.end { return None; } (*untagged_variant, niche_variants.start) },
+        _ => return None,
+    };
+    let z = konst(a, 0);
+    let ghost a1 = *a;
+    let c = bin(a, Op::Eq, s, z, 8);
+    let ghost a2 = *a;
+    let x = konst(a, lo as u64);
+    let ghost a3 = *a;
+    let o = select(a, c, x, u as u64);
+    proof {
+        lemma_ext(a0, a1);
+        lemma_ext(a2, a3);
+        lemma_ext_trans(a0, a1, a2);
+        lemma_ext_trans(a0, a2, a3);
+        lemma_ext_trans(a0, a3, *a);
+        lemma2_to64();
+        assert forall|q: Rho, row: Adt, t: nat| t < bmod(8) && (t == 0) == (val(a0.ns@, q, s) == 0) implies #[trigger] tag_variant(row, *en, t, 64) == Some(#[trigger] val(a.ns@, q, o) as nat) by {
+            vstd::arithmetic::div_mod::lemma_small_mod(t, pow2(64));
+            assert(val(a3.ns@, q, c) == b2u(val(a0.ns@, q, s) == 0));
+        }
+    }
+    Some(o)
+}
+
 /// Where the discriminant is: nowhere (no enum: 0), known from the type, or in a tag of `n` bytes at `off`.
 pub enum Dw { Zero, Of(usize), Tag { off: usize, n: usize } }
 
@@ -404,12 +480,17 @@ pub fn discr_at(c: &Dump, t: Ty) -> (r: Option<Dw>)
     }
 }
 
+/// The tag among `bs` is clean: `sem_eff_ev::clean_at`.
+pub open spec fn tag_good(m: MirCrate, t: Ty, bs: Seq<AB>) -> bool {
+    match layout(m, t) { Some(l) => match tag_at(l) { Some((off, k, _)) => clean(part(bs, off, k), ptr_tag(l)), None => true }, None => true }
+}
+
 /// `rdiscr` of a value with the bytes `bs`.
 pub open spec fn discr_bs(m: MirCrate, t: Ty, bs: Seq<AB>, dt: Ty) -> Result<Seq<AB>, Er> {
     match (prim(m, dt), adt_row(m, t)) {
         (Some(it), Some(row)) => if !(rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt) { Err(Er::Unsup) } else if row.kind is Enum {
             match active(m, t, bs) {
-                Ok(k) => if k < row.variants@.len() && row.variants@[k as int].discr is Some && dec(enc_int(it, row.variants@[k as int].discr->Some_0)) == Some(row.variants@[k as int].discr->Some_0 as nat) { Ok(enc_int(it, row.variants@[k as int].discr->Some_0)) } else { Err(Er::Unsup) },
+                Ok(k) => if !tag_good(m, t, bs) { Err(Er::Ub(Uk::Invalid)) } else if k < row.variants@.len() && row.variants@[k as int].discr is Some && dec(enc_int(it, row.variants@[k as int].discr->Some_0)) == Some(row.variants@[k as int].discr->Some_0 as nat) { Ok(enc_int(it, row.variants@[k as int].discr->Some_0)) } else { Err(Er::Unsup) },
                 Err(r) => Err(r),
             }
         } else { Ok(enc(0, pbytes(it), None)) },
@@ -431,11 +512,13 @@ pub proof fn lemma_rdiscr(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, dt: Ty)
     }),
 {
     hide(active);
+    hide(clean);
+    reveal(clean_at);
 }
 
 /// `o` is the discriminant of the variant in `bs`, if they hold one.
 pub open spec fn gives(m: MirCrate, t: Ty, bs: Seq<AB>, o: u64, lim: u128) -> bool {
-    match active(m, t, bs) { Ok(k) => adt_row(m, t) matches Some(row) && k < row.variants@.len() && row.variants@[k as int].discr == Some(o as u128) && o < lim, Err(e) => e is Ub }
+    match active(m, t, bs) { Ok(k) => tag_good(m, t, bs) ==> (adt_row(m, t) matches Some(row) && k < row.variants@.len() && row.variants@[k as int].discr == Some(o as u128) && o < lim), Err(e) => e is Ub }
 }
 
 /// The number `o` as a discriminant of type `it`: `rdiscr`'s bytes, or it says undefined.
@@ -475,12 +558,46 @@ fn cap_of(n: usize) -> (r: Option<u128>)
     match n { 1 => Some(0x100), 2 => Some(0x1_0000), 4 => Some(0x1_0000_0000), 8 => Some(0x1_0000_0000_0000_0000), _ => None }
 }
 
+/// The private objects are locals or heap blocks.
+pub open spec fn owned(v: Vw) -> bool { forall|i: int| 0 <= i < v.ob.len() && (#[trigger] v.ob[i]) < v.mem.objs.len() ==> !(v.mem.objs[v.ob[i] as int].kind is Global) }
+
+/// `enum_num` for a tag that is a pointer.
+fn of_null(a: &mut Arena, c: &Dump, t: Ty, row: &Adt, lim: u128, w: &Dw, tag: &Vec<Ck>, p: CK, en: &TagEncoding, off: usize) -> (r: Option<usize>)
+    requires
+        old(a).wf(), cx_ok(*c), cks_in(old(a).ns@, tag@), adt_row(*c.m, t) == Some(*row), lim <= 0x1_0000_0000_0000_0000, *w == (Dw::Tag { off, n: 8 }), tag@ == seq![Ck { n: 8, k: p }], p is Word || p is Own,
+        layout(*c.m, t) matches Some(l) && l.variants is Multiple && tag_at(l) == Some((off as nat, 8nat, *en)),
+        forall|k: int| 0 <= k < row.variants@.len() ==> ((#[trigger] row.variants@[k]).discr matches Some(d) && d < lim),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(o) ==> final(a).has(o) && forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, old(a).ns@, q, tag@, tag_bs(*w, bs)) && seats(v.kn, v.mem, v.l) && owned(v) ==> #[trigger] gives(*c.m, t, bs, val(final(a).ns@, q, o), lim),
+{
+    hide(cks_ok);
+    hide(cks_in);
+    if !all_discr(row, 0x1_0000_0000_0000_0000, true) { return None; }
+    let ghost a0 = *a;
+    let s = null_of(a, tag, p);
+    let ghost a1 = *a;
+    let o = match null_niche(a, en, s) { Some(o) => o, None => { proof { lemma_ext_trans(a0, a1, *a); } return None } };
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a0.ns@, q, tag@, tag_bs(*w, bs)) && seats(v.kn, v.mem, v.l) && owned(v) implies #[trigger] gives(*c.m, t, bs, val(a.ns@, q, o), lim) by {
+            let y = part(bs, off as nat, 8);
+            lemma2_to64();
+            ctmir::sem_eff_xb::lemma_dec_bound(y);
+            if tag_good(*c.m, t, bs) { lemma_clean(y, ptr_tag(layout(*c.m, t)->Some_0)); }
+            if let Some(x) = dec(y) { assert(tag_good(*c.m, t, bs) ==> (x == 0) == (val(a1.ns@, q, s) == 0)); }
+            if tag_good(*c.m, t, bs) && dec(y) is Some { let x = dec(y)->Some_0; assert(tag_variant(*row, *en, x, 64) == Some(val(a.ns@, q, o) as nat)); }
+        }
+    }
+    Some(o)
+}
+
 /// The number of an enum's discriminant.
 fn enum_num(a: &mut Arena, c: &Dump, t: Ty, row: &Adt, lim: u128, w: &Dw, tag: &Vec<Ck>) -> (r: Option<usize>)
     requires old(a).wf(), cx_ok(*c), cks_in(old(a).ns@, tag@), adt_row(*c.m, t) == Some(*row), lim <= 0x1_0000_0000_0000_0000,
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r matches Some(o) ==> final(a).has(o) && forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, old(a).ns@, q, tag@, tag_bs(*w, bs)) ==> #[trigger] gives(*c.m, t, bs, val(final(a).ns@, q, o), lim),
+        r matches Some(o) ==> final(a).has(o) && forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, old(a).ns@, q, tag@, tag_bs(*w, bs)) && seats(v.kn, v.mem, v.l) && owned(v) ==> #[trigger] gives(*c.m, t, bs, val(final(a).ns@, q, o), lim),
 {
     hide(cks_ok);
     hide(cks_in);
@@ -495,12 +612,13 @@ fn enum_num(a: &mut Arena, c: &Dump, t: Ty, row: &Adt, lim: u128, w: &Dw, tag: &
         (Dw::Tag { off, n: k }, VariantsShape::Multiple { .. }) => {
             let en = match x_tag_at(l) { Some((o1, n1, en)) => if o1 == *off && n1 == *k { en } else { return None }, None => return None };
             if !(*k == 1 || *k == 2 || *k == 4 || *k == 8) { return None; }
+            if let Some(p) = a_ptr(tag) { return if *k == 8 { of_null(a, c, t, row, lim, w, tag, p, en, *off) } else { None }; }
             let s = match int_of(a, tag) { Some(s) => s, None => return None };
             let ghost a1 = *a;
             let o = match of_tag(a, row, en, *k, s) { Some(o) => o, None => { proof { lemma_ext_trans(a0, a1, *a); } return None } };
             proof {
                 lemma_ext_trans(a0, a1, *a);
-                assert forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a0.ns@, q, tag@, tag_bs(*w, bs)) implies #[trigger] gives(*c.m, t, bs, val(a.ns@, q, o), lim) by {
+                assert forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a0.ns@, q, tag@, tag_bs(*w, bs)) && seats(v.kn, v.mem, v.l) && owned(v) implies #[trigger] gives(*c.m, t, bs, val(a.ns@, q, o), lim) by {
                     let y = part(bs, *off as nat, *k as nat);
                     assert(num_ok(int_val(y), val(a1.ns@, q, s)));
                     lemma2_to64();
@@ -523,7 +641,7 @@ pub fn discr_rv(a: &mut Arena, c: &Dump, t: Ty, dt: Ty, w: &Dw, tag: &Vec<Ck>) -
     requires old(a).wf(), cx_ok(*c), cks_in(old(a).ns@, tag@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r matches Some(z) ==> discr_ty(*c.m, t, dt) && cks_in(final(a).ns@, z@) && forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, old(a).ns@, q, tag@, tag_bs(*w, bs))
+        r matches Some(z) ==> discr_ty(*c.m, t, dt) && cks_in(final(a).ns@, z@) && forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, old(a).ns@, q, tag@, tag_bs(*w, bs)) && seats(v.kn, v.mem, v.l) && owned(v)
             ==> done(#[trigger] discr_bs(*c.m, t, bs, dt), v, final(a).ns@, q, z@),
 {
     hide(cks_ok);
@@ -538,7 +656,7 @@ pub fn discr_rv(a: &mut Arena, c: &Dump, t: Ty, dt: Ty, w: &Dw, tag: &Vec<Ck>) -
     let o = if !matches!(row.kind, AdtKind::Enum) { konst(a, 0) } else { match enum_num(a, c, t, row, lim, w, tag) { Some(o) => o, None => return None } };
     let z = int_ck(n, o);
     proof {
-        assert forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a0.ns@, q, tag@, tag_bs(*w, bs)) implies done(#[trigger] discr_bs(*c.m, t, bs, dt), v, a.ns@, q, z@) by {
+        assert forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a0.ns@, q, tag@, tag_bs(*w, bs)) && seats(v.kn, v.mem, v.l) && owned(v) implies done(#[trigger] discr_bs(*c.m, t, bs, dt), v, a.ns@, q, z@) by {
             if row.kind is Enum { assert(gives(*c.m, t, bs, val(a.ns@, q, o), lim)); }
             lemma_discr(*c.m, t, dt, bs, val(a.ns@, q, o), lim);
             assert(cks_ok(v, a.ns@, q, z@, enc(val(a.ns@, q, o) as nat, n as nat, None)));
