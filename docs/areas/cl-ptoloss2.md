@@ -13,7 +13,7 @@ run here, not a fact about one step.
 | 2 | dq-pto-step | The run in the connection's view (`SpecConn::ld`, `conn_ld_ok` in `conn_inv`); `on_timeout` names the steps it may take (`conn_ld_timed`) | done |
 | 3 | B7, B8, dq-cc-step, dq-loss-ties | Theorems over the run: a number is sent once and its fate detected once (`ld_thm.rs`); nothing beyond the window but a probe a PTO owes; the window, the RTT estimate and the backoff are the RFC's folds, and each packet detected counts once, in order (`ld_fold.rs`) | done |
 | 3b | B7, B8 | The steps tied to the wire: a poll's datagram is its `Sent` steps (`ld_sent.rs`); a datagram's steps are its ACK frames', and those a frame obliges are taken (`ld_heard.rs`) | done |
-| 4 | B6, B10's paths, E7's challenge | The same for the paths: every datagram sent within three times the bytes received until the address is validated; each challenge drawn, each response echoed | |
+| 4 | B6, B10's paths, E7's challenge | The same for the paths: every datagram sent within three times the bytes received until the address is validated; each challenge drawn, each response echoed (`path_run.rs`, `path_heard.rs`) | done in quic |
 | 5 | E1's quic half, E7's probe | `poll_transmit` returned `None`: nothing the RFC obliges us to send can go | |
 | 6 | C3 | `log_crypto` lifted to the shell's run | |
 | 7 | B6 to B8 at the top | 3 to 6 through `quictls` and the shell to the server's run (`crates/shell/src/lives.rs`, phase-cl-live) | |
@@ -30,8 +30,8 @@ run here, not a fact about one step.
   after an acknowledgment can be equal; the step cannot.
 - 2: loss is judged with the active path's time threshold for every packet of a space, as the code does (one RTT estimate
   per path, one `loss_time` per space). RFC 9002 §6.1.2 leaves the threshold to the sender above the granularity.
-- 3: a packet is declared for the window when the pump takes it, not when it is detected. Until then the gate holds the sender
-  to the window the declaration will leave (`cwnd_gate`), so the delay lets nothing more out. The recovery period starts at the
+- 3: a packet is declared for the window when the pump takes it, not when it is detected. While a lost one waits nothing goes out
+  but an owed probe (`cwnd_gate`): until it is declared the window it leaves is not known. The recovery period starts at the
   declaration.
 
 ## For cl-live (the master theorem's statement)

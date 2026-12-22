@@ -2,8 +2,8 @@
 //! and the PTO backoff are what Appendix A and B compute from the events that move them, and from nothing else.
 //!
 //! A packet's fate is detected by an ACK or the timer and declared by a later pump step, one packet a step, in the order
-//! detected (`theorem_declared_in_order`). The window moves at the declaration. Until then the gate holds a sender to what the
-//! declaration will leave (`cwnd_gate`).
+//! detected (`theorem_declared_in_order`). The window moves at the declaration. Until then nothing goes out but a probe
+//! (`cwnd_gate`): no packet is sent by a window that a loss has ended (`theorem_none_on_stale_window_rfc9002_7_3_2`).
 use super::ld_run::*;
 use crate::api::ld_timer::*;
 use crate::api::recovery::*;
@@ -557,6 +557,58 @@ pub proof fn theorem_declared_in_order(r: LdRun, m: int)
     } else {
         assert(detected(r, m) =~= taken(r, m) + waiting(r.at(m).v.backlog));
     }
+}
+
+/// Every packet waiting is one of its batch's.
+proof fn lemma_waiting_in(b: Seq<SpecRecBatch>, x: int)
+    requires
+        0 <= x < waiting(b).len(),
+    ensures
+        exists|i: int| 0 <= i < b.len() && (#[trigger] b[i]).lost == waiting(b)[x].lost && b[i].space == waiting(b)[x].space
+            && b[i].gen == waiting(b)[x].gen,
+    decreases b.len(),
+{
+    if b.len() > 0 {
+        let (d, l) = (b.drop_last(), b.last());
+        if x < waiting(d).len() {
+            lemma_waiting_in(d, x);
+            let i = choose|i: int| 0 <= i < d.len() && (#[trigger] d[i]).lost == waiting(d)[x].lost && d[i].space == waiting(d)[x].space
+                && d[i].gen == waiting(d)[x].gen;
+            assert(b[i] == d[i]);
+        } else {
+            assert(b[b.len() - 1] == l);
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.3.2
+//# The congestion window MUST be set to the reduced value of
+//# the slow start threshold before exiting the recovery period.
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
+//# When persistent congestion is declared, the sender's congestion
+//# window MUST be reduced to the minimum congestion window
+//# (kMinimumWindow), similar to a TCP sender's response on an RTO
+//# [RFC5681].
+/// No packet but an owed probe is sent by a window that a loss has ended: whatever was detected lost before it is declared, unless
+/// its space's keys were discarded (§6.4). With `theorem_declared_in_order`, the window it went by is `window_run` over every loss.
+pub proof fn theorem_none_on_stale_window_rfc9002_7_3_2(r: LdRun, i: int, k: PacketKind, p: SpecRecord, x: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.steps[i].act == (LdAct::Sent { k, r: p, probe: false }),
+        p.size > 0,
+        0 <= x < waiting(r.at(i).v.backlog).len(),
+    ensures
+        ({
+            let w = waiting(r.at(i).v.backlog)[x];
+            w.lost ==> w.gen != r.at(i).v.space_gen[w.space as int]
+        }),
+{
+    lemma_at(r, i);
+    lemma_waiting_in(r.at(i).v.backlog, x);
+    let v = r.at(i).v;
+    assert(!lost_pending(v));
 }
 
 } // verus!
