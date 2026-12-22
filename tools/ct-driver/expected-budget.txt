@@ -7,9 +7,9 @@ cost-rel <tls::hs_exec::ServerHandshake<'_> as tls::api::TlsApi<'_>>::drop_empty
 cost-rel byteq::budget::tick
 cost-rel byteq::capvec::CapVec::push_slice_b
 cost-rel byteq::queue::ByteQueue::drop_front_b
-cost-rel byteq::queue::ByteQueue::new_b
 cost-rel byteq::queue::ByteQueue::push_slice_b
 cost-rel byteq::queue::ByteQueue::take_front_b
+cost-rel byteq::queue::ByteQueue::with_slots_b
 cost-rel h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::answerable
 cost-rel h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::new
 cost-rel h3::conn::feed::answer_frame_b

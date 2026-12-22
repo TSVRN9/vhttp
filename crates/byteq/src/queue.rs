@@ -102,7 +102,7 @@ impl ByteQueue {
 
     /// `new` on the budget: the allocation and its `2c` zero-filled bytes, ticked where they are written (as
     /// `CapVec::with_slots_b`: a tick beside a call of `new` leaves the fill unpaid in ctmir's `cost_rel_mir`).
-    pub fn new_b(c: usize, Tracked(b): Tracked<&mut Budget>) -> (r: ByteQueue)
+    pub fn with_slots_b(c: usize, Tracked(b): Tracked<&mut Budget>) -> (r: ByteQueue)
         requires
             c <= MAX_QUEUE,
             old(b).n() >= 2 * c + 1,
