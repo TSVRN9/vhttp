@@ -295,7 +295,7 @@ fn rs_ack_after(
         assert(m2 == r2.view() || exists|s: SpecRecord| #[trigger] acked_largest(r2.view(), base, a@, s) && s.epoch == r2.view().cc[s.path].epoch
             && rec_step_sample(r2.view(), m2, k, s.path, crate::api::recovery::sub0(now, s.time), ack_delay_us(a@.delay, tp.exp), tp.mad, now));
     }
-    r.on_ack_newly_b(Tracked(bud));
+    r.on_ack_newly_b(k, now, Tracked(bud));
     let ghost r3 = *r;
     proof {
         r.lemma_wf();
@@ -916,6 +916,7 @@ proof fn lemma_range_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, lo: u64, h
         gen: o.view().space_gen[crate::api::recovery::sp(k)],
         records: crate::sent_store::recs_view(e.subrange(i, j)),
         next: 0,
+        floor: crate::api::recovery::pc_floor(o.view(), k),
     };
     lemma_moved(e, n, o.view().backlog, r.view().backlog, c, k, lo, hi, i, j);
 }
@@ -944,6 +945,7 @@ proof fn lemma_lost_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, n: int)
         gen: o.view().space_gen[crate::api::recovery::sp(k)],
         records: crate::sent_store::recs_view(e.subrange(0, n)),
         next: 0,
+        floor: crate::api::recovery::pc_floor(o.view(), k),
     };
     lemma_moved(e, r.store(k).ents(), o.view().backlog, r.view().backlog, c, k, 0, u64::MAX, 0, n);
 }
