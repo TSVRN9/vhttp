@@ -172,6 +172,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             self.tables_mem() <= mem_tables(),
             // every slot's timer is its connection's next timeout
             timers_armed(self.view()),
+            forall|c: ConnId| #[trigger] self.view().slots.contains_key(c) ==> c < MAX_CONNS,
     ;
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
@@ -199,6 +200,50 @@ pub trait Units<'a>: Sized + private::Sealed {
         ensures
             final(self).wf(),
             observe_ok(old(self).view(), e@, final(self).view()),
+    ;
+
+    /// The operator asked the server to stop: recorded, and from now on no connection is accepted.
+    fn stop(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            observe_ok(old(self).view(), Ev::Stop, final(self).view()),
+    ;
+
+    /// Whether the operator asked the server to stop.
+    fn stopping(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().stop,
+    ;
+
+    /// Whether slot `c` holds a connection.
+    fn holds(&self, c: ConnId) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().slots.contains_key(c),
+    ;
+
+    /// A stopping server's step on slot `c` (`part_step`), then the shell's own calls on that slot, which stays.
+    fn part(&mut self, c: ConnId, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+        requires
+            old(self).wf(),
+            old(self).view().stop,
+            old(self).view().slots.contains_key(c),
+            old(b).n() >= x_timer(old(self).size()),
+        ensures
+            final(self).wf(),
+            unit_ok(old(self).view(), Unit::Part { c, end, now }, r.2@[0]),
+            qs_told(r.2@[0].slots[c].q),
+            end ==> !conn_open(r.2@[0].slots[c].q),
+            r.0 == Some(c) && r.1@ == c,
+            tail_ok(r, final(self).view()),
+            units_frame(old(self).view(), final(self).view(), Some(r.1@)),
+            unit_frame(old(self).view(), final(self).view(), r.0),
+            old(b).n() - final(b).n() <= x_timer(old(self).size()),
     ;
 
     /// The datagram unit (T1, T6): the route over the table as it was decides the branch (`dispatch_ok`); a Version

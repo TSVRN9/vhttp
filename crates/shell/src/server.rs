@@ -24,7 +24,9 @@ use crate::wake::*;
 use byteq::budget::{mint, Budget};
 #[allow(unused_imports)]
 use quic::datagram::MAX_DATAGRAM;
-use quic::route::ConnId;
+use quic::route::{ConnId, MAX_CONNS};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api::qs_told;
 pub use tls::config::ServerConfig;
 
 verus! {
@@ -179,6 +181,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // timer due moves a due one past the turn's clock.
             timers_armed(r.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
+            // a stopping server: no new connection, and who was told or ended stays so
+            told_kept(s.view(), r.view()),
     {
         proof {
             use_type_invariant(&s);
@@ -231,6 +235,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             u.lemma_wf();
             lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, tout, e1, e2, b3, b.n());
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
+            lemma_told_trans(v0, v2, v3);
+            lemma_told_trans(v0, v3, v4);
             if now < u64::MAX && timer_due(v0, now) {
                 let c = choose|c: ConnId| #[trigger] v0.timers.contains_key(c) && v0.timers[c] <= now;
                 assert(v2.timers.contains_key(c) && v2.timers[c] <= now);
@@ -240,6 +246,168 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             }
         }
         Server { u, cfg, last_now: now, used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
+    }
+
+    /// The last turn's clock.
+    pub fn now(&self) -> (r: u64)
+        ensures
+            r == self.now_spec(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        self.last_now
+    }
+
+    /// Whether slot `c` holds a connection; none is at or past `MAX_CONNS`.
+    pub fn holds(&self, c: u64) -> (r: bool)
+        ensures
+            r == self.view().slots.contains_key(c),
+            r ==> c < MAX_CONNS,
+    {
+        proof {
+            use_type_invariant(self);
+            self.u.lemma_wf();
+        }
+        self.u.holds(c)
+    }
+
+    /// Whether no slot holds a connection: one look at each of the `MAX_CONNS`.
+    pub fn is_empty(&self) -> (r: bool)
+        ensures
+            r ==> forall|c: ConnId| !(#[trigger] self.view().slots.contains_key(c)),
+    {
+        let mut c: u64 = 0;
+        while c < MAX_CONNS as u64
+            invariant
+                c <= MAX_CONNS,
+                forall|d: ConnId| d < c ==> !(#[trigger] self.view().slots.contains_key(d)),
+            decreases MAX_CONNS - c,
+        {
+            if self.holds(c) {
+                return false;
+            }
+            c = c + 1;
+        }
+        proof {
+            self.lemma_slots();
+        }
+        true
+    }
+
+    pub proof fn lemma_slots(&self)
+        ensures
+            forall|c: ConnId| #[trigger] self.view().slots.contains_key(c) ==> c < MAX_CONNS,
+    {
+        use_type_invariant(self);
+        self.u.lemma_wf();
+    }
+
+    /// The operator asked the server to stop: `Ev::Stop` recorded, nothing else.
+    pub fn stop(s: Self) -> (r: Self)
+        ensures
+            observe_ok(s.view(), Ev::Stop, r.view()),
+            server_ok(r.hist(), r.cfg_spec()),
+            told_kept(s.view(), r.view()),
+            r.mem_len() <= MEM_TOTAL(),
+    {
+        proof {
+            use_type_invariant(&s);
+        }
+        let Server { mut u, cfg, last_now, used, run, units, rx, held } = s;
+        let ghost v0 = u.view();
+        u.stop();
+        let ghost v1 = u.view();
+        proof {
+            u.lemma_wf();
+            lemma_unit_preserves_observe(v0, run@, units@, Ev::Stop, v1);
+            lemma_explained_server_ok(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
+        }
+        Server {
+            u,
+            cfg,
+            last_now,
+            used,
+            run: Ghost(run@.push(v1)),
+            units: Ghost(units@.push(Unit::Observe { e: Ev::Stop })),
+            rx,
+            held,
+        }
+    }
+
+    /// A stopping server's step on slot `c`, if it holds a connection: the client told, or with `end` its connection ended
+    /// (`Unit::Part`), at the last turn's clock; then `transmit` on that slot. Its cost is within a turn's.
+    pub fn part<I: Io>(s: Self, c: u64, end: bool, io: &mut I) -> (r: Self)
+        ensures
+            s.view().stop ==> told_kept(s.view(), r.view()) && r.view().stop,
+            s.view().stop && r.view().slots.contains_key(c) ==> qs_told(r.view().slots[c].q) && (end ==> !conn_open(
+                r.view().slots[c].q,
+            )),
+            r.hist().len() >= s.hist().len(),
+            r.hist().take(s.hist().len() as int) == s.hist(),
+            all_sent(r.hist(), s.hist().len() as int, r.hist().len() as int),
+            server_ok(r.hist(), r.cfg_spec()),
+            r.cfg_spec() == s.cfg_spec(),
+            r.now_spec() == s.now_spec(),
+            r.mem_len() <= MEM_TOTAL(),
+            r.last_used() <= X_TURN(),
+            timers_armed(r.view()),
+    {
+        proof {
+            use_type_invariant(&s);
+        }
+        let Server { mut u, cfg, last_now, used: _, run, units, rx, held } = s;
+        let ghost v0 = u.view();
+        proof {
+            u.lemma_wf();
+            assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
+            lemma_told_refl(v0);
+            lemma_explained_server_ok(v0, run@, units@);
+        }
+        if !u.stopping() || !u.holds(c) {
+            return Server { u, cfg, last_now, used: Ghost(0), run, units, rx, held };
+        }
+        let Tracked(mut b) = mint(Ghost(X_TURN()));
+        proof {
+            lemma_x_turn_max(0, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size);
+            lemma_units_fit_turn(0, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size, v0.size);
+        }
+        let (t, Ghost(tc), Ghost(vs)) = u.part(c, end, last_now, Tracked(&mut b));
+        let ghost v3 = u.view();
+        let ghost mut r3 = Seq::<SpecServer>::empty();
+        let ghost mut u3 = Seq::<Unit>::empty();
+        proof {
+            u.lemma_wf();
+            lemma_unit_preserves_part(v0, run@, units@, c, end, last_now, vs[0]);
+            let (x, z) = lemma_unit_preserves_tail(run@.push(vs[0]), units@.push(Unit::Part { c, end, now: last_now }), tc, vs);
+            r3 = x;
+            u3 = z;
+            lemma_told_trans(v0, vs[0], v3);
+            lemma_units_fit_turn(0, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size, v3.size);
+        }
+        let (Ghost(run4), Ghost(units4), Ghost(tout)) = transmit_touched(
+            &mut u,
+            t,
+            last_now,
+            io,
+            Ghost(r3),
+            Ghost(u3),
+            Tracked(&mut b),
+        );
+        let ghost v4 = u.view();
+        proof {
+            u.lemma_wf();
+            lemma_told_trans(vs[0], v3, v4);
+            lemma_told_trans(v0, vs[0], v4);
+            lemma_explained_server_ok(v4, run4, units4);
+            reveal(told_kept);
+        }
+        let ghost used: nat = if X_TURN() >= b.n() {
+            (X_TURN() - b.n()) as nat
+        } else {
+            0
+        };
+        Server { u, cfg, last_now, used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
 
 }
@@ -343,6 +511,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
             last_now
         },
         r.5@ == (Ev::Rand { bytes: r.1@ }),
+        told_kept(old(u).view(), final(u).view()),
         final(u).view() == (SpecServer {
             hist: old(u).view().hist.push(r.4@).push(r.5@),
             last_now: r.0,
@@ -369,6 +538,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
     let ghost v2 = u.view();
     proof {
         lemma_unit_preserves_observe(v1, run@.push(v1), units@.push(Unit::Observe { e: e1 }), e2, v2);
+        lemma_told_trans(v0, v1, v2);
     }
     (
         now,
@@ -413,6 +583,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         ),
         unit_hist(old(u).view().hist, final(u).view().hist, r.4@),
         r.4@ <= MAX_RECV,
+        told_kept(old(u).view(), final(u).view()),
         old(b).n() - final(b).n() <= x_datagram(r.4@, old(u).view().size),
 {
     let ghost v2 = u.view();
@@ -443,6 +614,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
                     lemma_unit_preserves_deferred(v2, run@, units@, p0, vs[0]);
                 }
                 let (a, z) = lemma_unit_preserves_tail(run@.push(vs[0]), units@.push(u3), tc, vs);
+                lemma_told_trans(v2, vs[0], v3);
                 rt = a;
                 ut = z;
             }
@@ -468,6 +640,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
                 lemma_unit_preserves_deferred(v2, run@, units@, p0, vs[0]);
             }
             let (a, z) = lemma_unit_preserves_tail(run@.push(vs[0]), units@.push(u3), tc, vs);
+            lemma_told_trans(v2, vs[0], v3);
             rt = a;
             ut = z;
         }
@@ -498,12 +671,18 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
                     lemma_unit_preserves_dropped(v2, run@, units@, d@, from, now, p0, vs[0]);
                 }
                 let (a, z) = lemma_unit_preserves_tail(run@.push(vs[0]), units@.push(u3), tc, vs);
+                lemma_told_trans(v2, vs[0], v3);
                 rt = a;
                 ut = z;
             }
             (t, None, Ghost(rt), Ghost(ut), Ghost(d@.len() as nat))
         },
-        None => (None, None, run, units, Ghost(0)),
+        None => {
+            proof {
+                lemma_told_refl(v2);
+            }
+            (None, None, run, units, Ghost(0))
+        },
     }
 }
 
@@ -534,6 +713,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
             final(u).view().hist.subrange(old(u).view().hist.len() as int, final(u).view().hist.len() as int),
         ),
         touched matches Some(c) ==> sent_later(old(u).view(), c, now, final(u).view()),
+        told_kept(old(u).view(), final(u).view()),
         old(b).n() - final(b).n() <= x_transmit(r.2@, old(u).view().size),
 {
     let ghost v3 = u.view();
@@ -555,6 +735,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         },
         None => {
             proof {
+                lemma_told_refl(v3);
                 assert(v3.hist.take(v3.hist.len() as int) =~= v3.hist);
                 assert(v3.hist.subrange(v3.hist.len() as int, v3.hist.len() as int) =~= Seq::<Ev>::empty());
             }

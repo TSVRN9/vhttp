@@ -551,7 +551,7 @@ fn from_none() -> (r: Addr)
     requires
         false,
 {
-    Addr { b: [0u8; 19] }
+    Addr { b: [0u8; 19], local: [0u8; 16], link: [0u8; 4] }
 }
 
 } // verus!

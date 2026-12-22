@@ -278,6 +278,46 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     lemma_run_push_hs(run, units, u, new);
 }
 
+/// A step keeps what a stopping server told its clients (`told_kept`), slot by slot: each connection moved by a relation
+/// (`quictls::api::lemma_told`), and no slot is new (`admitted_ok`).
+proof fn lemma_step_told(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        step_ok(old, u, new),
+    ensures
+        told_kept(old, new),
+{
+    reveal(told_kept);
+    lemma_units_frame(old, u, new);
+    if old.stop {
+        assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies {
+            &&& old.slots.contains_key(c)
+            &&& qs_told(old.slots[c].q) ==> qs_told(new.slots[c].q)
+            &&& !conn_open(old.slots[c].q) ==> !conn_open(new.slots[c].q)
+        } by {
+            assert(old.slots.contains_key(c));
+            assert(conn_moved(old.slots[c].q, new.slots[c].q));
+            quictls::api::lemma_told(old.slots[c].q, new.slots[c].q);
+        }
+    }
+}
+
+pub proof fn lemma_told_trans(a: SpecServer, b: SpecServer, c: SpecServer)
+    requires
+        told_kept(a, b),
+        told_kept(b, c),
+    ensures
+        told_kept(a, c),
+{
+    reveal(told_kept);
+}
+
+pub proof fn lemma_told_refl(a: SpecServer)
+    ensures
+        told_kept(a, a),
+{
+    reveal(told_kept);
+}
+
 /// `explained` after one step.
 pub proof fn lemma_explained_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
     requires
@@ -286,8 +326,10 @@ pub proof fn lemma_explained_push(v: SpecServer, run: Seq<SpecServer>, units: Se
         new.cfg == v.cfg,
     ensures
         explained(new, run.push(new), units.push(u)),
+        told_kept(v, new),
 {
     reveal(explained);
+    lemma_step_told(v, u, new);
     lemma_run_push(v.cfg, run, units, u, new);
 }
 
@@ -329,9 +371,11 @@ pub proof fn lemma_unit_preserves_observe(v: SpecServer, run: Seq<SpecServer>, u
         observe_ok(v, e, new),
     ensures
         explained(new, run.push(new), units.push(Unit::Observe { e })),
+        told_kept(v, new),
 {
     reveal(explained);
     lemma_run_observe(v.hist, v.cfg, run, units, e, new);
+    reveal(told_kept);
 }
 
 /// A deferred unit (SCT-R10): nothing moves.
@@ -341,6 +385,7 @@ pub proof fn lemma_unit_preserves_deferred(v: SpecServer, run: Seq<SpecServer>, 
         unit_ok(v, Unit::Deferred { pool }, new),
     ensures
         explained(new, run.push(new), units.push(Unit::Deferred { pool })),
+        told_kept(v, new),
         new.hist == v.hist,
 {
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
@@ -363,6 +408,7 @@ pub proof fn lemma_unit_preserves_dropped(
         unit_ok(v, Unit::Dropped { d, from, now, pool }, new),
     ensures
         explained(new, run.push(new), units.push(Unit::Dropped { d, from, now, pool })),
+        told_kept(v, new),
         dispatch_hist(v.hist, Ev::Recv { now, from, bytes: d }, new.hist),
 {
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
@@ -448,6 +494,7 @@ pub proof fn lemma_unit_preserves_datagram(
         admitted_ok(v, new),
     ensures
         explained(new, run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
+        told_kept(v, new),
         dispatch_hist(v.hist, Ev::Recv { now, from, bytes: d }, new.hist),
 {
     let u = Unit::Datagram { d, from, now, rnd };
@@ -470,6 +517,7 @@ pub proof fn lemma_unit_preserves_timer(
         unit_ok(v, Unit::Timer { now, rnd }, new),
     ensures
         explained(new, run.push(new), units.push(Unit::Timer { now, rnd })),
+        told_kept(v, new),
         new.hist == v.hist,
 {
     let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
@@ -498,6 +546,7 @@ pub proof fn lemma_unit_preserves_pump(
         unit_ok(v, Unit::Pump { now, rnd }, new),
     ensures
         explained(new, run.push(new), units.push(Unit::Pump { now, rnd })),
+        told_kept(v, new),
         new.hist == v.hist,
 {
     let (c, ev, prog) = choose|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
@@ -514,6 +563,29 @@ pub proof fn lemma_unit_preserves_pump(
     lemma_explained_push(v, run, units, Unit::Pump { now, rnd }, new);
 }
 
+/// A stopping server's step on slot `c` (`Unit::Part`): the history unchanged, the client told or its connection ended.
+pub proof fn lemma_unit_preserves_part(
+    v: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    c: ConnId,
+    end: bool,
+    now: u64,
+    new: SpecServer,
+)
+    requires
+        explained(v, run, units),
+        unit_ok(v, Unit::Part { c, end, now }, new),
+    ensures
+        explained(new, run.push(new), units.push(Unit::Part { c, end, now })),
+        told_kept(v, new),
+        new.hist == v.hist,
+{
+    assert(conn_moved(v.slots[c].q, new.slots[c].q));
+    assert(new.hist.take(v.hist.len() as int) =~= v.hist);
+    lemma_explained_push(v, run, units, Unit::Part { c, end, now }, new);
+}
+
 /// One of the shell's own calls on slot `c` (`Unit::Slot`): the history unchanged; the slot moved by a relation
 /// (`shell_moved` is one of `conn_moved`'s) or removed.
 pub proof fn lemma_unit_preserves_slot(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, new: SpecServer)
@@ -522,6 +594,7 @@ pub proof fn lemma_unit_preserves_slot(v: SpecServer, run: Seq<SpecServer>, unit
         unit_ok(v, Unit::Slot { c }, new),
     ensures
         explained(new, run.push(new), units.push(Unit::Slot { c })),
+        told_kept(v, new),
         new.hist == v.hist,
 {
     if new.slots.contains_key(c) {
@@ -549,9 +622,11 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
     ensures
         explained(vs.last(), r.0, r.1),
         vs.last().hist == vs[0].hist,
+        told_kept(vs[0], vs.last()),
     decreases vs.len(),
 {
     if vs.len() == 1 {
+        lemma_told_refl(vs[0]);
         (run, units)
     } else {
         let n = vs.len() - 1;
@@ -565,6 +640,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
         assert(ws.last() == vs[i] && vs[i + 1] == vs.last());
         lemma_unit_preserves_slot(vs[i], r0, u0, c, vs[i + 1]);
+        lemma_told_trans(vs[0], vs[i], vs[i + 1]);
         (r0.push(vs[n]), u0.push(Unit::Slot { c }))
     }
 }
@@ -709,6 +785,7 @@ proof fn lemma_sends_prefix(
         0 <= i <= new.hist.len() - v.hist.len(),
     ensures
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
+        told_kept(v, send_view(v, slot, new, chain, i)),
     decreases i,
 {
     if i == 0 {
@@ -716,12 +793,14 @@ proof fn lemma_sends_prefix(
         assert(s0.slots =~= v.slots);
         assert(s0.hist =~= v.hist);
         assert(s0 == v);
+        lemma_told_refl(v);
         (run, units)
     } else {
         let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, i - 1);
         lemma_send_step(v, slot, now, new, chain, paths, i - 1);
         let s = send_view(v, slot, new, chain, i);
         lemma_explained_push(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s);
+        lemma_told_trans(v, send_view(v, slot, new, chain, i - 1), s);
         (r0.push(s), u0.push(Unit::Transmit { slot, now }))
     }
 }
@@ -742,6 +821,7 @@ pub proof fn lemma_unit_preserves_transmit(
         v.slots.dom().len() <= MAX_CONNS,
     ensures
         explained(new, r.0, r.1),
+        told_kept(v, new),
         all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
 {
     let k = new.hist.len() - v.hist.len();
@@ -751,6 +831,7 @@ pub proof fn lemma_unit_preserves_transmit(
     let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, k);
     lemma_send_last(v, slot, now, new, chain, paths);
     lemma_explained_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new);
+    lemma_told_trans(v, send_view(v, slot, new, chain, k), new);
     (r0.push(new), u0.push(Unit::Transmit { slot, now }))
 }
 
@@ -842,6 +923,7 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
             None
         },
         Unit::Slot { c } => Some(c),
+        Unit::Part { c, .. } => Some(c),
         Unit::Deferred { .. } => None,
         Unit::Dropped { .. } => None,
     }

@@ -132,7 +132,7 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
             i <= MAX_PATHS,
             b0 == old(b).n(),
             b0 >= PATH_SCAN,
-            b0 - b.n() == i * 20,
+            b0 - b.n() == i * ADDR_CMP,
             free matches Some(p) ==> p < i && a@[p as int] is None,
             free is None ==> forall|p: int| 0 <= p < i ==> #[trigger] a@[p] is Some,
             forall|p: int| 0 <= p < i ==> #[trigger] a@[p] != Some(*from),
@@ -160,19 +160,27 @@ pub(crate) fn addr_eq(x: &Addr, y: &Addr) -> (r: bool)
     ensures
         r == (*x == *y),
 {
+    bytes_eq(&x.b, &y.b) && bytes_eq(&x.local, &y.local) && bytes_eq(&x.link, &y.link)
+}
+
+fn bytes_eq<const N: usize>(x: &[u8; N], y: &[u8; N]) -> (r: bool)
+    ensures
+        r == (*x == *y),
+{
     let mut i: usize = 0;
-    while i < 19
+    while i < N
         invariant
-            i <= 19,
-            forall|j: int| 0 <= j < i ==> x.b@[j] == y.b@[j],
-        decreases 19 - i,
+            i <= N,
+            forall|j: int| 0 <= j < i ==> x@[j] == y@[j],
+        decreases N - i,
     {
-        if x.b[i] != y.b[i] {
+        if x[i] != y[i] {
             return false;
         }
         i += 1;
     }
-    assert(x.b =~= y.b);
+    assert(x@ =~= y@);
+    assert(*x =~= *y);
     true
 }
 
@@ -244,6 +252,43 @@ pub proof fn lemma_hs_cap(v: SpecServer)
         handshakes(v).len() <= MAX_CONNS,
 {
     vstd::set_lib::lemma_len_subset(handshakes(v), v.slots.dom());
+}
+
+/// T6's count: the handshake set moved by `c` alone.
+proof fn lemma_count(v0: SpecServer, w: SpecServer, c: ConnId)
+    requires
+        v0.slots.dom().finite(),
+        units_frame(v0, w, Some(c)),
+    ensures
+        handshakes(w).len() as int == handshakes(v0).len() as int - (if handshakes(v0).contains(c) {
+            1int
+        } else {
+            0int
+        }) + (if w.slots.contains_key(c) && in_handshake(w.slots[c].q) {
+            1int
+        } else {
+            0int
+        }),
+{
+    let h0 = handshakes(v0);
+    let h1 = handshakes(w);
+    assert(h0.subset_of(v0.slots.dom()));
+    vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
+    assert(h1.remove(c) =~= h0.remove(c)) by {
+        assert forall|d: ConnId| d != c implies h1.contains(d) == h0.contains(d) by {
+            if v0.slots.contains_key(d) {
+                assert(w.slots[d] == v0.slots[d]);
+            }
+            if w.slots.contains_key(d) {
+                assert(v0.slots.contains_key(d));
+            }
+        }
+    }
+    if h1.contains(c) {
+        assert(h1 =~= h0.remove(c).insert(c));
+    } else {
+        assert(h1 =~= h0.remove(c));
+    }
 }
 
 /// The timer unit's step (`unit_step`'s `Timer` arm) from its main step's view `s1`.
@@ -776,17 +821,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         lemma_tail_slot(base, cc, qs, ts, !kept, td);
         lemma_tail_end(v0, base, cc, qs, ts, !kept, td);
-        // T6's count: the handshake set moved by `c` alone
-        let h0 = handshakes(v0);
-        assert(h0.finite()) by {
-            assert(h0.subset_of(v0.slots.dom()));
-            vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
-        }
-        assert(h0.remove(cc).len() == h0.len() - (if gh0 { 1int } else { 0int }));
-        if kept && !qs.last().v_conn_spec().v_live(PacketKind::OneRtt) {
-            assert(h0.insert(cc) =~= h0.remove(cc).insert(cc));
-            assert(!h0.remove(cc).contains(cc));
-        }
+        lemma_count(v0, w, cc);
+        assert(kept ==> in_handshake(w.slots[cc].q) == !qs.last().v_conn_spec().v_live(PacketKind::OneRtt));
         assert(self.hs == handshakes(w).len());
         assert(w.cfg == v0.cfg);
         if kept {
@@ -941,6 +977,69 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             }
         }
         r
+    }
+
+    /// A stopping server's step on slot `c`: the client told (`goaway`) if its h3 has started and it is not to be ended,
+    /// else the connection ended (`end`); then `finish`, which keeps the slot.
+    fn part_unit(&mut self, c: usize, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+        requires
+            old(self).inv(),
+            old(self).v@.stop,
+            old(self).v@.slots.contains_key(c as u64),
+            old(b).n() >= 3 * x_q(0) + 2 * x_tm() + x_finish(),
+        ensures
+            final(self).inv(),
+            unit_ok(old(self).v@, Unit::Part { c: c as u64, end, now }, r.2@[0]),
+            qs_told(r.2@[0].slots[c as u64].q),
+            end ==> !conn_open(r.2@[0].slots[c as u64].q),
+            r.0 == Some(c as u64) && r.1@ == c as u64,
+            tail_ok(r, final(self).v@),
+            units_frame(old(self).v@, final(self).v@, Some(r.1@)),
+            unit_frame(old(self).v@, final(self).v@, r.0),
+            old(b).n() - final(b).n() <= 3 * x_q(0) + 2 * x_tm() + x_finish(),
+    {
+        let ghost v0 = self.v@;
+        let ghost a = *self;
+        let ghost cc = c as u64;
+        let tmp = self.take_slot(c, Tracked(b));
+        let mut g = match tmp {
+            Some(g) => g,
+            None => {
+                proof {
+                    assert(false);
+                }
+                return self.no_slot(Ghost(v0.hist));
+            },
+        };
+        let ghost q0 = g.q.view();
+        proof {
+            g.q.lemma_wf();
+            lemma_q_le(0, 0, g.q.mem_len());
+        }
+        let ev = if end || !g.q.h3_started() {
+            g.q.end(now, Tracked(b));
+            CapVec::new(0)
+        } else {
+            g.q.goaway(Tracked(b))
+        };
+        proof {
+            assert(part_step(q0, end, now, g.q.view()));
+            quictls::api::lemma_hs_dl(q0, g.q.view());
+            lemma_slot_hs(v0, cc, g.q.view());
+            S::lemma_part(q0, g.q.view(), end, now);
+            lemma_pre_slot::<S>(v0, cc, g.q.view(), Seq::empty());
+            g.q.lemma_wf();
+        }
+        let ghost base0 = SpecServer {
+            slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..v0.slots[cc] }),
+            ..v0
+        };
+        proof {
+            assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
+            assert(v0.slots.dom().insert(cc) =~= v0.slots.dom());
+            assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
+        }
+        self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(Seq::empty()), Tracked(b))
     }
 
     /// The backlog unit once its pool is drawn fresh (`draw`): the ring's first slot's `pump_backlog`, then `finish`.
@@ -1169,6 +1268,30 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         proof {
             assert(self.slots_ok(None));
         }
+    }
+
+    fn stop(&mut self) {
+        let ghost v0 = self.v@;
+        self.stop = true;
+        self.v = Ghost(SpecServer { hist: v0.hist.push(Ev::Stop), stop: true, ..v0 });
+        proof {
+            assert(self.slots_ok(None));
+        }
+    }
+
+    fn stopping(&self) -> (r: bool) {
+        self.stop
+    }
+
+    fn holds(&self, c: ConnId) -> (r: bool) {
+        (c as usize) < self.slots.len() && self.slots[c as usize].is_some()
+    }
+
+    fn part(&mut self, c: ConnId, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
+        proof {
+            lemma_unit_covers(0, self.v@.size);
+        }
+        self.part_unit(c as usize, end, now, Tracked(b))
     }
 
     fn on_datagram<I: Io>(

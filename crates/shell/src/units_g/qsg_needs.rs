@@ -5,7 +5,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::theorem::{initial_od, shell_moved, shell_sent};
+use crate::theorem::{part_step, initial_od, shell_moved, shell_sent};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::needs::{issues_from, part_ranges, qlog, rand_ranges};
 #[allow(unused_imports)]
@@ -169,7 +169,26 @@ pub proof fn lemma_qsg_issues(
     quictls::api::lemma_issues(old, new, d, path, now, r, rand, ev, prog, tp, p, o);
 }
 
+/// `QsNeeds::lemma_part` at `QuicServerG`, by quictls's lemmas.
+pub proof fn lemma_qsg_part(old: SpecQuicServer, new: SpecQuicServer, end: bool, now: u64)
+    requires
+        part_step(old, end, now, new),
+    ensures
+        qs_paths(new).subset_of(qs_paths(old)),
+        issues_from(qlog(old), qlog(new), Seq::empty()),
+        quictls::api::qs_routed(new) == quictls::api::qs_routed(old),
+        quictls::api::qs_clean(new) == quictls::api::qs_clean(old),
+{
+    quictls::api::lemma_part(old, new);
+}
+
 impl<'a> QsNeeds<'a> for Shipped<'a> {
+    proof fn lemma_part(old: SpecQuicServer, new: SpecQuicServer, end: bool, now: u64) {
+        if part_step(old, end, now, new) {
+            lemma_qsg_part(old, new, end, now);
+        }
+    }
+
     open spec fn qs_paths(v: SpecQuicServer) -> Set<PathId> {
         qs_paths(v)
     }

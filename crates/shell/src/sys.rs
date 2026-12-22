@@ -37,6 +37,14 @@ pub const SIGTERM: u64 = 15;
 /// The length of a `sockaddr_in6`, the longest address used.
 pub const SA_MAX: usize = 28;
 
+/// The longest control message used: `CMSG_SPACE` of an `in6_pktinfo`.
+pub const CTL_MAX: usize = 40;
+
+/// IP_PKTINFO and IPV6_RECVPKTINFO: each datagram comes with the server's own address it went to.
+pub const IP_PKTINFO: i32 = 8;
+
+pub const IPV6_RECVPKTINFO: i32 = 49;
+
 /// One `read`'s buffer.
 pub const CHUNK: usize = 4096;
 
@@ -79,11 +87,16 @@ pub trait Sys {
     /// `None`: no limit): the number ready, and what each is ready for.
     fn wait(&mut self, fd: i32, sig: i32, timeout: Option<(i64, i64)>) -> (r: (i64, i16, i16));
 
-    /// recvfrom(2) without waiting: the datagram's length, the sender's address in `sa` and its length.
-    fn recvfrom(&mut self, fd: i32, buf: &mut [u8; MAX_RECV], sa: &mut [u8; SA_MAX]) -> (r: (i64, usize));
+    /// recvmsg(2) without waiting: the datagram's length, the lengths of the sender's address in `sa` and of the control
+    /// messages in `ctl`.
+    fn recvmsg(&mut self, fd: i32, buf: &mut [u8; MAX_RECV], sa: &mut [u8; SA_MAX], ctl: &mut [u8; CTL_MAX]) -> (r: (
+        i64,
+        usize,
+        usize,
+    ));
 
-    /// sendto(2) to the first `len` bytes of `sa`.
-    fn sendto(&mut self, fd: i32, d: &[u8], sa: &[u8; SA_MAX], len: usize) -> (r: i64);
+    /// sendmsg(2) to the first `sn` bytes of `sa`, with the first `cn` bytes of `ctl` as control messages.
+    fn sendmsg(&mut self, fd: i32, d: &[u8], sa: &[u8; SA_MAX], sn: usize, ctl: &[u8; CTL_MAX], cn: usize) -> (r: i64);
 
     /// clock_gettime(2) of CLOCK_MONOTONIC: seconds, nanoseconds.
     fn clock(&mut self) -> (r: (i64, i64));
@@ -111,10 +124,22 @@ pub ghost enum Call {
     SigBlock { mask: u64, r: i64 },
     SignalFd { mask: u64, fd: i64 },
     Wait { fd: i32, sig: i32, timeout: Option<(i64, i64)>, r: (i64, i16, i16) },
-    Recv { fd: i32, r: i64 },
-    Send { fd: i32, sa: Seq<u8>, d: Seq<u8>, r: i64 },
+    Recv { fd: i32, sa: Seq<u8>, ctl: Seq<u8>, d: Seq<u8> },
+    /// A `recvmsg` whose results are no lengths of its buffers: an errno.
+    RecvErr { fd: i32, r: i64 },
+    Send { fd: i32, sa: Seq<u8>, ctl: Seq<u8>, d: Seq<u8>, r: i64 },
     Clock { r: (i64, i64) },
-    Random { r: i64 },
+    Random { got: Seq<u8> },
+    RandomErr { r: i64 },
+}
+
+/// What one `recvmsg` records: the results `r` against its buffers after the call.
+pub open spec fn recv_call(fd: i32, buf: Seq<u8>, sa: Seq<u8>, ctl: Seq<u8>, r: (i64, usize, usize)) -> Call {
+    if 0 <= r.0 <= buf.len() && r.1 <= sa.len() && r.2 <= ctl.len() {
+        Call::Recv { fd, sa: sa.take(r.1 as int), ctl: ctl.take(r.2 as int), d: buf.take(r.0 as int) }
+    } else {
+        Call::RecvErr { fd, r: r.0 }
+    }
 }
 
 /// The holder of the system calls. `s` is private and every method is one call and its record, so `log` is every call
@@ -251,23 +276,32 @@ impl<S: Sys> Rec<S> {
         r
     }
 
-    pub fn recvfrom(&mut self, fd: i32, buf: &mut [u8; MAX_RECV], sa: &mut [u8; SA_MAX]) -> (r: (i64, usize))
+    /// A datagram at the front of `buf`, its sender's address of `sa`, its control messages of `ctl`, when the results are
+    /// lengths of them.
+    pub fn recvmsg(&mut self, fd: i32, buf: &mut [u8; MAX_RECV], sa: &mut [u8; SA_MAX], ctl: &mut [u8; CTL_MAX]) -> (r: (
+        i64,
+        usize,
+        usize,
+    ))
         ensures
-            final(self).log() == old(self).log().push(Call::Recv { fd, r: r.0 }),
+            final(self).log() == old(self).log().push(recv_call(fd, final(buf)@, final(sa)@, final(ctl)@, r)),
     {
-        let r = self.s.recvfrom(fd, buf, sa);
-        self.log = Ghost(self.log@.push(Call::Recv { fd, r: r.0 }));
+        let r = self.s.recvmsg(fd, buf, sa, ctl);
+        self.log = Ghost(self.log@.push(recv_call(fd, buf@, sa@, ctl@, r)));
         r
     }
 
-    pub fn sendto(&mut self, fd: i32, d: &[u8], sa: &[u8; SA_MAX], len: usize) -> (r: i64)
+    pub fn sendmsg(&mut self, fd: i32, d: &[u8], sa: &[u8; SA_MAX], sn: usize, ctl: &[u8; CTL_MAX], cn: usize) -> (r: i64)
         requires
-            len <= SA_MAX,
+            sn <= SA_MAX,
+            cn <= CTL_MAX,
         ensures
-            final(self).log() == old(self).log().push(Call::Send { fd, sa: sa@.take(len as int), d: d@, r }),
+            final(self).log() == old(self).log().push(
+                Call::Send { fd, sa: sa@.take(sn as int), ctl: ctl@.take(cn as int), d: d@, r },
+            ),
     {
-        let r = self.s.sendto(fd, d, sa, len);
-        self.log = Ghost(self.log@.push(Call::Send { fd, sa: sa@.take(len as int), d: d@, r }));
+        let r = self.s.sendmsg(fd, d, sa, sn, ctl, cn);
+        self.log = Ghost(self.log@.push(Call::Send { fd, sa: sa@.take(sn as int), ctl: ctl@.take(cn as int), d: d@, r }));
         r
     }
 
@@ -282,10 +316,24 @@ impl<S: Sys> Rec<S> {
 
     pub fn getrandom(&mut self, buf: &mut [u8; RAND_CHUNK]) -> (r: i64)
         ensures
-            final(self).log() == old(self).log().push(Call::Random { r }),
+            final(self).log() == old(self).log().push(
+                if r == RAND_CHUNK {
+                    Call::Random { got: final(buf)@ }
+                } else {
+                    Call::RandomErr { r }
+                },
+            ),
     {
         let r = self.s.getrandom(buf);
-        self.log = Ghost(self.log@.push(Call::Random { r }));
+        self.log = Ghost(
+            self.log@.push(
+                if r == RAND_CHUNK {
+                    Call::Random { got: buf@ }
+                } else {
+                    Call::RandomErr { r }
+                },
+            ),
+        );
         r
     }
 
