@@ -1,0 +1,80 @@
+# cl-mastercheck: the critic of the master theorem
+
+Is the statement `Server::turn` proves enough to conclude "this server follows the RFCs, within bounds"? Each finding is a
+Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and should not (or the reverse).
+
+## How a finding lives
+
+1. Open: a lemma shows the bad history accepted; `critic::lemma_open_findings` calls it.
+2. Fixed: the fix makes that lemma fail to verify. It goes, and a `*_rejects` lemma over the same history takes its
+   place, so the hole cannot come back.
+
+## Findings against `theorem::server_ok` and `Server::turn`
+
+| id | What the statement allows | Lemma | RFC | State |
+|----|---------------------------|-------|-----|-------|
+| MC-1 | A server that never answers. `Unit::Dropped` and `Unit::Deferred` take any `pool`, not the turn's `Rand`: all zeros is always starved, so any datagram for a connection or a new one may be dropped, from any state on. No unit is ever obliged to run (no timer, pump or transmit). | `silent::lemma_silent_deaf`, `lemma_stop_dead`, `lemma_silent_turn` | 9000 §13.2.1, 9114 §4.1 | open |
+| MC-2 | `run_ok` leaves the first view's `route`, `timers`, `backlog`, `last_now` free: with invented reset tokens not even Version Negotiation is owed. `booted` omits the table too. | `silent::lemma_silent_mute` | 9000 §6.1 | open |
+| MC-3 | A `Recv`'s `now` is unrelated to the clock. Timer and pump units' `now` is as free and leaves no trace in the history, so a deadline may be "reached" at any moment. | `silent::lemma_time_is_free` | 9000 §10.1 | open |
+| MC-4 | Every client Initial may be refused, without load and without reason: `accepted_ok(.., None, ..)` holds of every datagram, so `allowed_refuse_err` beside it says nothing. | `frames::lemma_every_initial_refused` | 9000 §5.2.2 | open |
+| MC-5 | A timer or pump unit may give its connection any peer addresses (`addrs` is not framed): the next transmit goes to a host that never sent anything. | `frames::lemma_timer_readdresses` | 9000 §8, §9 | open |
+| MC-6 | Any unit but `Observe` may set `last_now` back, empty `backlog`, and set `mem`, `size` and the slot's timer: `units_frame` omits them. A clock can run 1000, then 5. | `frames::lemma_clock_runs_back`, `lemma_timer_unwinds` | - | open |
+| MC-7 | The cost bound is a constant of about 1.4e17 ticks (over 4 years at 1 ns); its `d` and `log n` terms are under 1/500 of it, so a turn quadratic in its bytes fits. And `n` is the number of slots (`view_ok`: `size == slots.len()`), not what the connections hold. | `cost::*` | - | open |
+| MC-12 | A slot's pump may forget every request of an open connection (`qs_retire_step` never asks that the connection is closed): a request arrives whole and is never answered. | `conns::lemma_requests_forgotten` | 9114 §4.1 | open |
+| MC-13 | The same step may replace a held request by any other: the server answers what no client asked. | `conns::lemma_request_forged` | 9114 §4.1 | open |
+| MC-14 | A stateless reset may leave the connection open, with any TLS state and keys. | `conns::lemma_reset_swaps_keys` | 9000 §10.3.1 | open |
+| MC-15 | A transmit unit may send nothing whatever is owed: `polled_out` is not in `unit_step`. | `conns::lemma_transmit_sends_nothing` | 9000 §13.2.1 | open |
+| MC-16 | A datagram may leave any TLS state and any Initial and Handshake keys. | `keys::lemma_receive_any_tls` | 9001 §5, 8446 §4 | open |
+| MC-17 | It may install any 1-RTT keys, made of no handshake, when none were held before `settle`. | `keys::lemma_receive_any_one_rtt_keys` | 9001 §5.1 | open |
+| MC-18 | `poll_transmit` with nothing to send may close the connection and tell nobody (`lc` is in no frame). | quic `conn_vocab::critic::lemma_poll_closes_silently` | 9000 §10 | open |
+| MC-19 | A datagram may set the next 1-RTT packet number to one already used, so a nonce is reused (`spaces` is in no frame). | `..::lemma_datagram_rewinds_numbers` | 9000 §12.3, 9001 §5.3 | open |
+| MC-20 | A datagram with one authentic packet may close an open connection, with any code. | `..::lemma_datagram_closes` | 9000 §10.2 | open |
+| MC-9 | The randomness drawn means nothing: put any other pool in an accepted history and it is accepted still, every sent byte the same. | `random::lemma_random_is_unused` | 9000 §5.1, §10.3, 8446 C.1 | open |
+| MC-10 | Any response answers the next request, whatever it asked: neither the handler nor the request is named. | `http::lemma_any_response_answers` | 9110 §9.3.1 | open |
+| MC-27 | A body call that is not `Busy` may close h3 and forget every held request, other streams' too. | `http::lemma_body_forgets_requests` | 9114 §4.1 | open |
+| MC-28 | h3's pump may empty the queue of responses not yet written, or put other bytes in it. | `http::lemma_pump_swaps_queue` | 9114 §4.1 | open |
+| MC-29 | The bytes of any STREAM frame sent may be any others of the same length, first sent or sent again: no response need reach its client. | quic `conn_vocab::critic::lemma_poll_sends_other_bytes` | 9000 §2.2, 9114 §4.1 | open |
+
+MC-12 to MC-15 are steps of `unit_ok`; MC-16 to MC-20, MC-28 and MC-29 are steps of the relations it is made of, taken alone:
+`conn_inv` and the server's `inv` hold of the real server but are not in `server_ok`, so they do not help its reader.
+
+Read, not yet lemmas:
+
+- MC-8: `server_ok` hides its run in an existential, chosen anew at each turn: nothing says a later turn's run extends an
+  earlier one's, and `timers_armed`, `woke_ok`, `mem_len` speak of the closed `Server::view`, not of that run.
+- MC-11: memory (`MEM_TOTAL`) and cost are `turn`'s ensures and not `server_ok`'s; `MEM_TOTAL` is
+  102 * 25.4 MB + 16 MB, about 2.6 GB.
+- MC-21, HTTP: received STREAM bytes are tied to the events by
+  size only; an h3 error need not close, nor with the right code; no SETTINGS is ever owed (RFC 9114 §6.2.1);
+  `valid_response_f` allows upper-case names, a final 1xx and content in answer to HEAD (RFC 9114 §4.2, RFC 9110 §9.3.2).
+- MC-22, QUIC: `conn_inv` is not in `server_ok`, so nothing limits what is sent before validation or beyond the
+  peer's flow control (RFC 9000 §8.1, §4.1); authentic packets may be ignored; no loss is ever repaired (RFC 9002 §6.2).
+- MC-23, TLS: the certificate chains reach no connection's relation; a bad Finished need not close, and 1-RTT may turn
+  complete without one (RFC 8446 §4.4.4).
+- MC-24, outside the proof (`crates/os`), each with a carryover row: `mc-os-scope` (link-local clients cannot be
+  answered), `mc-os-local` (a wildcard bind may answer from another address), `mc-os-log` (a blocking log, a spin on a
+  failing socket).
+- MC-25, load: 102 connections and no Retry, so 64 spoofed Initials (`RETRY_THRESHOLD`) refuse everyone else.
+- MC-26, witnesses: no lemma shows that `accepted_ok(.., Some(q), ..)` holds of anything (`sat_qs_accept` refuses, and
+  `sat_qs_receive` holds no key), so a contradiction in the accepting branch would go unseen by the proof. What says it
+  can be met is the shipped server run by rustls in `respond_g.rs`: a run, not a proof.
+
+## Witnesses (`crates/shell/src/critic/runs.rs`)
+
+| Run | Verdict | Lemma |
+|-----|---------|-------|
+| Boot, clock, pool, a 1200-byte datagram of an unknown version, its Version Negotiation answer; every byte given | accepted | `lemma_good_vn` |
+| The server sends before it received anything | rejected | `lemma_unprompted_send_rejects` |
+| That answer with any other byte, or to any other address | rejected | `lemma_wrong_vn_rejects` |
+| A second answer to that datagram | rejected | `lemma_vn_twice_rejects` |
+| Two starts in one history | rejected | `lemma_second_start_rejects` |
+
+The rejections are instances of `lemma_sent_before_a_client`: until a datagram that can open a connection comes, nothing
+but such an answer is sent. After one has come, no rejection is proved yet. The handshake, GET, response and close run is
+still to do; it needs MC-26's witness first.
+
+## Plan
+
+1. Findings on what exists; report each to cl-live. 2. Read the connection relations against the RFCs (TLS, QUIC, HTTP).
+3. What boot, `crates/os` and `main` add. 4. The witnesses: a full good run (handshake, GET, response, close) and a bad
+run per clause. 5. Check each fix and the new `master.rs` the same way, clause by clause.
