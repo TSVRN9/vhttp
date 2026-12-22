@@ -104,11 +104,7 @@ pub proof fn lemma_held_levels(c: SpecConn)
 /// Initial feed from `v0` that went on.
 #[verifier::opaque]
 pub open spec fn feed_stop_ok(v0: SpecQuicServer, v: SpecQuicServer, now: u64, r: SpecRand, max: nat, was: bool) -> bool {
-    v0.h3s.conn.v_phase_spec() is Open && !(v.h3s.conn.v_phase_spec() is Open) ==> exists|m: SpecQuicServer,
-        n: SpecQuicServer, l: Level, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(m, n, l, now, r, was, max,
-        false, w, wb) && m.h3s.conn.v_phase_spec() is Open && n.h3s == v.h3s && n.tls == v.tls && (m == v0 || l is Handshake
-        && exists|wi: SpecQuicServer, bi: Seq<u8>| #[trigger] qs_ensures_feed(v0, m, Level::Initial, now, r, false, max,
-        true, wi, bi))
+    v0.h3s.conn.v_phase_spec() is Open && !(v.h3s.conn.v_phase_spec() is Open) ==> feed_refused(v0, v, now, r, max, was)
 }
 
 /// S4 over the feeds from `v0` (`was`: 1-RTT was complete): the first feed's close, and the Handshake feed's after an
@@ -316,6 +312,16 @@ pub proof fn lemma_levels_refl(va: SpecQuicServer, was: bool)
     lemma_kept_refl(va.h3s.conn);
 }
 
+/// `feed_refused` reads only the state's h3 and TLS.
+proof fn lemma_refused_same(v0: SpecQuicServer, a: SpecQuicServer, b: SpecQuicServer, now: u64, r: SpecRand, max: nat, was: bool)
+    requires
+        feed_refused(v0, a, now, r, max, was),
+        b.h3s == a.h3s && b.tls == a.tls,
+    ensures
+        feed_refused(v0, b, now, r, max, was),
+{
+}
+
 /// `qs_ensures_tls_step` from its parts: `superseded` (`v0` to `va`), the feeds (`va` to `vb`, or none), the sync.
 #[verifier::spinoff_prover]
 pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicServer, v: SpecQuicServer,
@@ -364,8 +370,12 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
             ..v0
         }),
 {
+    hide(feed_refused);
     reveal(levels_post);
     reveal(feed_stop_ok);
+    if feed_refused(va, vb, now, r, max, was) {
+        lemma_refused_same(va, vb, v, now, r, max, was);
+    }
     reveal(feeds_stopped);
     assert(kp_step(v0, va));
     lemma_kp_step_trans(v0, va, vb);
