@@ -13,11 +13,12 @@ use crate::request::*;
 
 verus! {
 
-/// The first event of a request stream, when it is a request (not a CONNECT).
+/// The first event of a request stream, when it is a request for the application: not a CONNECT, and of a scheme this server
+/// answers for (`http_scheme`); h3 answers the others itself (`h3_own::own_head`).
 pub open spec fn head_of(evs: Seq<SpecReqEvent>) -> Option<SpecRequest> {
     if evs.len() > 0 {
         match evs[0] {
-            SpecReqEvent::Head(SpecRequestHead::Request(r)) => Some(r),
+            SpecReqEvent::Head(SpecRequestHead::Request(r)) if http_scheme(r.scheme) => Some(r),
             _ => None,
         }
     } else {
@@ -30,14 +31,15 @@ pub open spec fn head_of(evs: Seq<SpecReqEvent>) -> Option<SpecRequest> {
 //#
 //# 1.  the header section, including message control data, sent as a
 //# single HEADERS frame,
-/// The request whose header section the bytes `b` of a request stream carry, once it has arrived whole and is valid.
+/// The request for the application whose header section the bytes `b` of a request stream carry (`head_of`), once it has
+/// arrived whole and is valid.
 #[verifier::opaque]
 pub open spec fn rfc_request_head(b: Seq<u8>) -> Option<SpecRequest> {
     head_of(rfc_request_stream(b, false).0)
 }
 
 /// Once there is a first event, no later frame changes it, except that content grows.
-proof fn lemma_first_event(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool)
+pub proof fn lemma_first_event(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool)
     requires
         acc.len() > 0,
         acc[0] is Head,

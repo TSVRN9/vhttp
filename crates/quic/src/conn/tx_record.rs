@@ -813,6 +813,7 @@ impl Connection {
             recorded(old(self).rs, d@.packets, i as int),
             old(bud).n() >= c_tx_com(),
         ensures
+            final(self).lc == old(self).lc,
             final(self).wf(),
             Connection::rec_mid(o, *final(self), d@.packets, i + 1),
             Connection::pass_kept(o, *final(self), now),
@@ -851,6 +852,7 @@ impl Connection {
                 assert(self.recv(PacketKind::OneRtt) == c.recv(PacketKind::OneRtt));
                 Connection::lemma_tx_frame_trans(o, c, *self);
                 self.lemma_tx_trans(c, o, now);
+                Connection::lemma_ended_same(c, *self);
                 Connection::lemma_stx_cut(c, *self);
                 Connection::lemma_stx_trans(o, c, *self);
             }

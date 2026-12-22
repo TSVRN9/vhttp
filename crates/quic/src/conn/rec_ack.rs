@@ -1071,6 +1071,7 @@ impl Connection {
     ) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
+            old(self).phase_spec() is Open,
             rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
             old(bud).n() >= c_rs_ack(a.ranges@.len() as nat),
         ensures

@@ -452,43 +452,43 @@
 //# The origin server MUST NOT wait for the content before sending the 100 (Continue) response.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-15.2.2
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421, 431 or 501.
 //# The server MUST generate an Upgrade header field in the response that indicates which protocol(s) will be in
 //# effect after this response.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-15.5.22
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421, 431 or 501.
 //# The server MUST send an Upgrade header field in a 426 response to indicate the required protocol(s) (Section
 //# 7.8).
 //= https://www.rfc-editor.org/rfc/rfc9110#section-7.8
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421, 431 or 501.
 //# A server that sends a 101 (Switching Protocols) response MUST send an Upgrade header field to indicate the
 //# new protocol(s) to which the connection is being switched; if multiple protocol layers are being switched,
 //# the sender MUST list the protocols in layer-ascending order.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-7.8
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421, 431 or 501.
 //# A server MUST NOT switch to a protocol that was not indicated by the client in the corresponding request's
 //# Upgrade header field.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-7.8
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421, 431 or 501.
 //# A server that sends a 426 (Upgrade Required) response MUST send an Upgrade header field to indicate the
 //# acceptable protocols, in order of descending preference.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-7.8
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421, 431 or 501.
 //# A server MUST NOT switch protocols unless the received message semantics can be honored by the new protocol;
 //# an OPTIONS request can be honored by any protocol.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-7.8
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421, 431 or 501.
 //# A sender of Upgrade MUST also send an "Upgrade" connection option in the Connection header field (Section
 //# 7.6.1) to inform intermediaries not to forward this field.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-7.8
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421, 431 or 501.
 //# If a server receives both an Upgrade and an Expect header field with the "100-continue" expectation (Section
 //# 10.1.1), the server MUST send a 100 (Continue) response before sending a 101 (Switching Protocols) response.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-10.1.4

@@ -1060,6 +1060,7 @@ impl Connection {
     )
         requires
             old(self).wf(),
+            old(self).phase_spec() is Open,
             old(self).polled@.len() == 0,
             room <= MAX_DATAGRAM,
             tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, left as nat, room),
@@ -1210,6 +1211,7 @@ impl Connection {
                     Connection::lemma_streams_conn(cs, *self);
                     Connection::close_preserves_wf_parts(*old(self), *self);
                     Connection::close_preserves_wf_streams(*old(self), *self);
+                    self.lemma_spent_ground(k);
                     Connection::lemma_stx_cut(*old(self), *self);
                 }
                 return None;

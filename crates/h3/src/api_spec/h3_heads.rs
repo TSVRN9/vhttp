@@ -72,7 +72,7 @@ proof fn lemma_heads_first(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, fin: b
 }
 
 /// Concatenating content keeps every head.
-proof fn lemma_head_in(s: Seq<SpecReqEvent>, k: int) -> (m: int)
+pub proof fn lemma_head_in(s: Seq<SpecReqEvent>, k: int) -> (m: int)
     requires
         0 <= k < s.len(),
         s[k] is Head,
@@ -135,6 +135,7 @@ proof fn lemma_req_out(
         o[j]->Request_stream_id == id,
         0 <= k < evs.len(),
         evs[k] == SpecReqEvent::Head(SpecRequestHead::Request(o[j]->Request_head)),
+        http_scheme((o[j]->Request_head).scheme),
     decreases evs.len(),
 {
     hide(answered_outs);
@@ -192,7 +193,7 @@ proof fn lemma_heads_fed(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: 
 }
 
 /// A head among a request stream's events is the first.
-proof fn lemma_one_head(b: Seq<u8>, fin: bool, m: int)
+pub proof fn lemma_one_head(b: Seq<u8>, fin: bool, m: int)
     requires
         0 <= m < rfc_request_stream(b, fin).0.len(),
         rfc_request_stream(b, fin).0[m] is Head,

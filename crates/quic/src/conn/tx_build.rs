@@ -105,6 +105,7 @@ impl Connection {
             self.wf(),
             old(bud).n() >= c_paths(),
         ensures
+            r matches Some((_, _, None)) ==> self.pn_spent(PacketKind::OneRtt),
             r matches Some((q, padded, Some(n))) ==> {
                 &&& self.paths.has(q)
                 &&& self.paths.path(q).dcid is Some
@@ -684,6 +685,7 @@ impl Connection {
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
+            final(self).lc == old(self).lc,
             final(self).settled(),
             final(self).polled == old(self).polled,
             final(self).out_log() == old(self).out_log().push(d@),
@@ -768,6 +770,7 @@ impl Connection {
             old(self).path_room(q, expand, pn_len as nat),
             old(bud).n() >= c_tx_com(),
         ensures
+            final(self).lc == old(self).lc,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -910,6 +913,7 @@ impl Connection {
             },
             final(self).tx_timers(*old(self), now),
             Connection::streams_cut(*old(self), *final(self)),
+            Connection::ended(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= if r is Some { c_tx_one() } else { c_paths() },
     {
         proof { reveal(Connection::tx_frame); }
@@ -933,6 +937,8 @@ impl Connection {
                 }
                 proof {
                     self.lemma_tx_closed(s0, now);
+                    assert(self.live(PacketKind::OneRtt) && self.sent(PacketKind::OneRtt) == s0.sent(PacketKind::OneRtt));
+                    self.lemma_spent_ground(PacketKind::OneRtt);
                 }
                 None
             },
@@ -2007,6 +2013,7 @@ impl Connection {
             o.wf(),
             o.settled(),
             o.phase_spec() is Open,
+            exists|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() >= pn_end(k),
             *old(self) == (Connection { now: old(self).now, polled: Ghost(Seq::empty()), ..o }),
             o.now_spec() <= old(self).now_spec(),
         ensures
@@ -2031,6 +2038,9 @@ impl Connection {
         self.bury_streams();
         proof {
             Connection::lemma_streams_conn(cs, *self);
+            let k = choose|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() >= pn_end(k);
+            assert(self.live(k) && self.sent(k) == o.sent(k));
+            self.lemma_spent_ground(k);
             Connection::lemma_stx_cut(o, *self);
             Connection::lemma_probes_out_shut(*self);
         }

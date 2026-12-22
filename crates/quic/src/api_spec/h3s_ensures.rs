@@ -24,6 +24,9 @@ use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::recv_stream::event_views;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use h3::api_spec::h3_own::own_answer;
+#[allow(unused_imports)]
 use h3::api_spec::h3_view::SpecH3;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -41,10 +44,34 @@ use h3::api_spec::h3_step::h3_step_start;
 #[allow(unused_imports)]
 use h3::message::SpecResponse;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use h3::req_head::rfc_request_head;
+#[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::h3_server_api::h3s_resp_over;
+#[allow(unused_imports)]
+use wire::varint::VARINT_MAX;
 
 verus! {
+
+/// What h3 has said only grows: closed stays closed, GOAWAYs are only added, the highest accepted request only rises.
+pub open spec fn h3s_h3_grew(a: SpecH3, b: SpecH3) -> bool {
+    &&& a.v_closed() ==> b.v_closed()
+    &&& b.v_goaways().len() >= a.v_goaways().len()
+    &&& a.v_highest_accepted() matches Some(x) ==> (b.v_highest_accepted() matches Some(y) && x <= y)
+}
+
+/// Every request stream ID the client can open is accepted (RFC 9000 §2.1: a stream ID is a 62-bit integer): the ID one
+/// past the highest accepted, which a GOAWAY would carry, does not exist, and there is no later request to refuse.
+pub open spec fn h3s_ids_spent(h: SpecH3) -> bool {
+    h.v_highest_accepted() matches Some(x) && x + 4 > VARINT_MAX
+}
+
+/// The client was told that no further request is accepted, or nothing is left to tell: h3 closed the connection or
+/// sent a GOAWAY (RFC 9114 §5.2), or no further request ID exists.
+pub open spec fn h3s_h3_told(h: SpecH3) -> bool {
+    h.v_closed() || h.v_goaways().len() >= 1 || h3s_ids_spent(h)
+}
 
 /// `h0` to `h1` and `o0` to `o1` meet the ensures of this event's h3 method. Where h3's ensures say
 /// nothing more than `step` and `frame` (a Reset on a stream id ending in 1 or 3, or a StopSending on
@@ -52,6 +79,7 @@ verus! {
 pub open spec fn v_one_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<Output>, o1: Seq<Output>) -> bool {
     // A closed h3 processes nothing (RFC 9114 gives no obligation after close).
     &&& h0.v_closed() ==> h1 == h0
+    &&& h3s_h3_grew(h0, h1)
     &&& match e {
         SpecStreamEvent::Data { id, data, fin } => {
             &&& v_step(h0, h1, o0, o1)
@@ -130,6 +158,48 @@ pub open spec fn h3s_pump_emits(old: SpecH3Server, new: SpecH3Server) -> bool {
             && h3s_fed_em(hs, ms, evs, new.h3, new.emitted)
 }
 
+/// h3 fed any events only grows.
+pub proof fn lemma_h3s_fed_grew(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH3)
+    requires
+        v_fed(h0, evs, h1),
+    ensures
+        h3s_h3_grew(h0, h1),
+    decreases evs.len(),
+{
+    if evs.len() > 0 {
+        let (hm, o0, o1) = choose|hm: SpecH3, o0: Seq<Output>, o1: Seq<Output>|
+            #[trigger] v_one_call(hm, h1, evs.last(), o0, o1) && v_fed(h0, evs.drop_last(), hm);
+        lemma_h3s_fed_grew(h0, evs.drop_last(), hm);
+    }
+}
+
+/// One request stream over calls in which the application answered nothing: the bytes heard on it (`hd0` to `hd1`) only
+/// grow, and h3 wrote nothing on it, or, on a stream not written before, the whole answer those bytes ask h3 itself for
+/// (`own_answer`).
+pub open spec fn h3s_talk_one(em0: Seq<u8>, hd0: Seq<u8>, em1: Seq<u8>, hd1: Seq<u8>) -> bool {
+    &&& hd0.is_prefix_of(hd1)
+    &&& em1 == em0 || (em0.len() == 0 && own_answer(hd1, em1))
+}
+
+/// `h3s_talk_one` of every request stream.
+#[verifier::opaque]
+pub open spec fn h3s_talked(
+    em0: spec_fn(u64) -> Seq<u8>,
+    hd0: spec_fn(u64) -> Seq<u8>,
+    em1: spec_fn(u64) -> Seq<u8>,
+    hd1: spec_fn(u64) -> Seq<u8>,
+) -> bool {
+    forall|x: u64| x % 4 == 0 ==> #[trigger] h3s_talk_one(em0(x), hd0(x), em1(x), hd1(x))
+}
+
+/// Request `id`, held for the application, is the one its stream's bytes carry, and nothing was written on it yet.
+pub open spec fn h3s_answers(v: SpecH3Server, id: u64) -> bool {
+    &&& id % 4 == 0
+    &&& v.held.contains_key(id)
+    &&& v.v_emitted(id).len() == 0
+    &&& rfc_request_head(v.v_heard(id)) == Some(v.held[id])
+}
+
 /// `H3Server::pump`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
 /// (H3ServerApi::wf) and the cost. Stand-in for the H3-4 fill's `pump_ensures`; `h3s_step_pump` (h3s_compose.rs) composes it.
 pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
@@ -171,6 +241,8 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     // The peer's transport parameters stay, and the stream table goes only when the connection leaves Open.
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
+    // What h3 wrote on its own is the answer the stream's bytes ask for.
+    &&& h3s_talked(old.emitted, old.heard, new.emitted, new.heard)
 }
 
 /// `H3Server::on_datagram`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`

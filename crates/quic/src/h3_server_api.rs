@@ -25,7 +25,7 @@ use crate::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_vocab::trans::{v_crypto_room};
+use crate::api_spec::conn_vocab::trans::{lemma_keeps_later_crypto_kept, lemma_keeps_later_live_drained, lemma_keeps_later_refl, v_crypto_room};
 use crate::api_spec::h3s_compose::*;
 use crate::api_spec::h3s_ensures::*;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
@@ -132,6 +132,29 @@ pub open spec fn h3s_inv(v: SpecH3Server) -> bool {
     &&& v.pending.len() <= H3S_PENDING_CAP
     &&& h3s_pending_bytes(v.pending) <= H3S_PENDING_BYTES
     &&& h3s_held_ok(v)
+    &&& h3s_asked(v)
+}
+
+/// While h3 is open, a request held for the application is the one its stream's bytes carry (RFC 9114 §4.1), on a
+/// stream nothing was written on yet.
+#[verifier::opaque]
+pub open spec fn h3s_asked(v: SpecH3Server) -> bool {
+    forall|id: u64| #[trigger] v.held.contains_key(id) && !v.h3.v_closed() ==> h3s_answers(v, id)
+}
+
+/// An accepted response's request is the one its stream's bytes carry (`h3s_asked`).
+pub proof fn lemma_h3s_answers(v: SpecH3Server, id: u64)
+    requires
+        h3s_asked(v),
+        h3s_held_ok(v),
+        !v.h3.v_closed(),
+        v.h3.v_req_answerable(id),
+    ensures
+        h3s_answers(v, id),
+{
+    reveal(h3s_asked);
+    reveal(h3s_held_at);
+    assert(v.held.contains_key(id));
 }
 
 /// C34 (ruling COORD-R6): every request h3 lets the application answer (h3 open) has its head held for
@@ -228,6 +251,7 @@ pub open spec fn h3s_fresh(v: SpecH3Server) -> bool {
     &&& !v.started
     &&& v.pending.len() == 0
     &&& v.reset_ids == Set::<u64>::empty()
+    &&& forall|j: u64| #[trigger] v.v_heard(j) == Seq::<u8>::empty()
     &&& forall|j: u64| #[trigger] v.v_emitted(j) == Seq::<u8>::empty() && v.v_written(j) == Seq::<u8>::empty()
     &&& v.dropped == Set::<u64>::empty()
 }
@@ -484,6 +508,7 @@ pub trait H3ServerApi: Sized {
                 keys.deep_view(),
                 Some(s.view().conn),
             ),
+            r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
             old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat),
     ;
 
@@ -709,6 +734,7 @@ pub trait H3ServerApi: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == 0,
             h3s_step_shutdown(old(self).view(), final(self).view(), Seq::empty(), r@),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
             pq_call(old(self).view().pending, final(self).view().pending),
@@ -932,6 +958,16 @@ pub trait H3ServerApi: Sized {
 
     // ---- the connection's getters (each O(log n): a `Budget`, ruling H34-R7, as `next_timeout`) ----------------------------------------------
 
+    /// Whether h3 has started (our control stream and SETTINGS are out): before it, `shutdown` has nothing to tell.
+    fn h3_started(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().started,
+    ;
+
     fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase)
         requires
             self.wf(),
@@ -1085,6 +1121,7 @@ pub open spec fn h3s_base() -> SpecH3Server {
         started: false,
         pending: Seq::empty(),
         reset_ids: Set::empty(),
+        heard: |j: u64| Seq::<u8>::empty(),
         emitted: |j: u64| Seq::<u8>::empty(),
         written: |j: u64| Seq::<u8>::empty(),
         dropped: Set::empty(),
@@ -1116,6 +1153,7 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     assert(h3s_around(c).h3.rstate.dom() =~= Set::<u64>::empty());
     reveal(h3s_held_at);
     lemma_sat_bytes(h3s_around(c));
+    reveal(h3s_asked);
     h3s_around(c)
 }
 
@@ -1235,6 +1273,7 @@ pub proof fn sat_h3s_pump(c: SpecConn) -> (r: SpecH3Server)
 {
     reveal(h3s_step_pump);
     reveal(h3s_pump_emits);
+    reveal(crate::api_spec::h3s_ensures::h3s_talked);
     reveal(conn_rec_kept);
     sat_h3s_fresh(c);
     h3s_around(c)
@@ -1313,6 +1352,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     let p = SpecPending { id: 3, data: Seq::empty(), off: 0, fin: false };
     sat_h3s_fresh(c);
     reveal(h3s_held_at);
+    reveal(h3s_asked);
     let r = SpecH3Server { pending: seq![p], ..h3s_around(c) };
     assert(r.pending.drop_last() =~= Seq::<SpecPending>::empty());
     reveal_with_fuel(h3s_pending_bytes, 2);
@@ -1336,6 +1376,7 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     let p = SpecPending { id: 3, data: Seq::empty(), off: 0, fin: false };
     sat_h3s_fresh(c);
     reveal(h3s_held_at);
+    reveal(h3s_asked);
     let r = SpecH3Server { pending: seq![p], ..h3s_around(c) };
     assert(r.pending.drop_last() =~= Seq::<SpecPending>::empty());
     reveal_with_fuel(h3s_pending_bytes, 2);
@@ -1354,6 +1395,9 @@ pub proof fn sat_h3s_shutdown(c: SpecConn) -> (r: SpecH3Server)
         h3s_step_shutdown(r, r, Seq::empty(), Seq::empty()),
 {
     reveal(h3s_step_shutdown);
+    lemma_keeps_later_refl(c);
+    lemma_keeps_later_crypto_kept(c, c);
+    lemma_keeps_later_live_drained(c, c);
     sat_h3s_fresh(c);
     h3s_around(c)
 }

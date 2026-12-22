@@ -61,6 +61,8 @@ pub struct UnitsG<'a, S, R> {
     pub adm: RetryKey,
     /// The certificate's names (RFC 9110 §7.4): what a request's authority must be one of.
     pub names: Names,
+    /// The server is stopping: no connection is accepted (`Ev::Stop`).
+    pub stop: bool,
     pub v: Ghost<SpecServer>,
 }
 
@@ -241,6 +243,12 @@ pub proof fn lemma_ring(v0: Seq<ConnId>, i0: Seq<u32>, i1: Seq<u32>, c: u32, pop
     }
 }
 
+/// The server's own transport parameters are ones a connection can run with: none is refused for them.
+#[verifier::opaque]
+pub open spec fn own_tp_ok(tp: TransportParams) -> bool {
+    quic::handshake::local_tp_ok(tp@)
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// The slots and the view's: every slot but `hole` present exactly where the view has it, with its view; `hole`
     /// (a slot taken out for a call) in the view and empty in the table.
@@ -287,6 +295,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.names_ok()
         &&& self.tp == self.v@.cfg.params
         &&& quic::tp::tp_cids_ok(self.tp@)
+        &&& own_tp_ok(self.tp)
         &&& self.adm.key() == self.v@.cfg.retry_key
         &&& self.v@.slots.dom().finite()
         &&& self.hs == handshakes(self.v@).len()
@@ -298,6 +307,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     pub open spec fn names_ok(&self) -> bool {
         &&& self.names.wf()
         &&& self.names@ == cert_names(self.v@.cfg)
+        &&& self.stop == self.v@.stop
         &&& self.names.mem() <= NAMES_MEM
     }
 
@@ -330,8 +340,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             units_frame(a.v@, z.v@, Some(c)),
             z.cfg == a.cfg,
             z.names == a.names,
+            z.stop == a.stop,
             z.tp == a.tp && z.adm == a.adm,
             z.v@.cfg == a.v@.cfg,
+            z.v@.stop == a.v@.stop,
             z.v@.slots.dom().finite(),
             z.v@.size == z.v@.slots.dom().len(),
             units_inv(z.v@),

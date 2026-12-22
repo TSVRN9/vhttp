@@ -10,6 +10,7 @@ use crate::load::addr::*;
 use crate::load::der::*;
 use crate::load::trie::*;
 use crate::load::x509::*;
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -37,6 +38,15 @@ pub open spec fn lower(s: Seq<u8>) -> Seq<u8> {
     Seq::new(s.len(), |i: int| low(s[i]))
 }
 
+/// `s` without the one `.` that may end a fully qualified name (RFC 3986 §3.2.2): `a.test.` and `a.test` are one host.
+pub open spec fn undot(s: Seq<u8>) -> Seq<u8> {
+    if s.len() >= 2 && s.last() == 46 {
+        s.drop_last()
+    } else {
+        s
+    }
+}
+
 pub open spec fn syms(s: Seq<u8>, i: int) -> bool {
     forall|k: int| i <= k < s.len() ==> is_sym(#[trigger] s[k])
 }
@@ -60,7 +70,7 @@ pub open spec fn ip_key(a: Seq<u8>) -> Seq<u8> {
 /// octets (IPv4) or 16 (IPv6).
 pub open spec fn spec_key_of(t: u8, v: Seq<u8>) -> Option<Seq<u8>> {
     if t == 0x82 && dns_ok(v) {
-        Some(lower(v))
+        Some(lower(undot(v)))
     } else if t == 0x87 && (v.len() == 4 || v.len() == 16) {
         Some(ip_key(v))
     } else {
@@ -216,28 +226,6 @@ pub open spec fn spec_names(b: Seq<u8>) -> Seq<Seq<u8>> {
 // An authority against the names
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// The IPv4 address `s[0..e)`: four decimal octets (RFC 3986 §3.2.2 IPv4address).
-pub open spec fn spec_v4(s: Seq<u8>, e: int) -> Option<Seq<u8>> {
-    match spec_find_octet(s, 0, e, 46) {
-        None => None,
-        Some(p1) => match spec_find_octet(s, p1 + 1, e, 46) {
-            None => None,
-            Some(p2) => match spec_find_octet(s, p2 + 1, e, 46) {
-                None => None,
-                Some(p3) => match (
-                    spec_oct(s, 0, p1),
-                    spec_oct(s, p1 + 1, p2),
-                    spec_oct(s, p2 + 1, p3),
-                    spec_oct(s, p3 + 1, e),
-                ) {
-                    (Some(a), Some(b), Some(c), Some(d)) => Some(seq![a as u8, b as u8, c as u8, d as u8]),
-                    _ => None,
-                },
-            },
-        },
-    }
-}
-
 /// The first of `c` in `s`, or `s`'s length.
 pub open spec fn find_or_end(s: Seq<u8>, c: u8) -> int {
     match spec_find_octet(s, 0, s.len() as int, c) {
@@ -283,9 +271,9 @@ pub open spec fn covers(names: Seq<Seq<u8>>, a: Seq<u8>) -> bool {
         let j = find_or_end(a, 58);
         let h = a.subrange(0, j);
         &&& port_ok(a, j)
-        &&& match spec_v4(a, j) {
+        &&& match spec_v4(a, 0, j) {
             Some(v) => names.contains(ip_key(v)),
-            None => syms(h, 0) && covers_dns(names, lower(h)),
+            None => syms(h, 0) && covers_dns(names, lower(undot(h))),
         }
     }
 }
@@ -323,42 +311,69 @@ impl Names {
     }
 }
 
-/// `is_sym` of every octet of `v[i..]`, and the work.
-fn syms_x(v: &[u8], i: usize) -> (r: (bool, Ghost<nat>))
+/// `is_sym` of every octet of `v[i..e]`.
+fn syms_x(v: &[u8], i: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
     requires
-        i <= v@.len(),
+        i <= e <= v@.len(),
+        old(bu).n() >= e - i,
     ensures
-        r.0 == syms(v@, i as int),
-        r.1@ <= v@.len() - i,
+        r == syms(v@.subrange(0, e as int), i as int),
+        0 <= old(bu).n() - final(bu).n() <= e - i,
 {
+    let ghost h = v@.subrange(0, e as int);
     let mut k = i;
-    while k < v.len()
+    while k < e
         invariant
-            i <= k <= v@.len(),
-            forall|j: int| i <= j < k ==> is_sym(#[trigger] v@[j]),
-        decreases v@.len() - k,
+            i <= k <= e <= v@.len(),
+            h == v@.subrange(0, e as int),
+            old(bu).n() >= e - i,
+            bu.n() == old(bu).n() - (k - i),
+            forall|j: int| i <= j < k ==> is_sym(#[trigger] h[j]),
+        decreases e - k,
     {
+        tick(Tracked(bu), 1);
         let c = v[k];
+        assert(h[k as int] == c);
         if !(48 <= c && c <= 57 || 97 <= c && c <= 122 || 65 <= c && c <= 90 || c == 45 || c == 46 || c == 95) {
-            return (false, Ghost((k + 1 - i) as nat));
+            return false;
         }
         k += 1;
     }
-    (true, Ghost((v@.len() - i) as nat))
+    true
+}
+
+/// The end of `undot(v[0..e])`.
+fn undot_x(v: &[u8], e: usize) -> (r: usize)
+    requires
+        e <= v@.len(),
+    ensures
+        r <= e,
+        e >= 1 ==> r >= 1,
+        v@.subrange(0, r as int) == undot(v@.subrange(0, e as int)),
+{
+    let r = if e >= 2 && v[e - 1] == 46 {
+        e - 1
+    } else {
+        e
+    };
+    assert(v@.subrange(0, r as int) =~= undot(v@.subrange(0, e as int)));
+    r
 }
 
 /// `pre`, then `lower(v[s..e])`.
-fn key_x(pre: Option<u8>, v: &[u8], s: usize, e: usize) -> (r: (Vec<u8>, Ghost<nat>))
+fn key_x(pre: Option<u8>, v: &[u8], s: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (out: Vec<u8>)
     requires
         s <= e <= v@.len(),
+        e - s < usize::MAX,
+        old(bu).n() >= e - s,
     ensures
-        r.0@ == (match pre {
+        out@ == (match pre {
             Some(c) => seq![c],
             None => Seq::<u8>::empty(),
         }) + lower(v@.subrange(s as int, e as int)),
-        r.1@ == e - s,
+        old(bu).n() - final(bu).n() == e - s,
 {
-    let mut out: Vec<u8> = Vec::new();
+    let mut out: Vec<u8> = Vec::with_capacity(e - s + 1);
     if let Some(c) = pre {
         out.push(c);
     }
@@ -373,11 +388,14 @@ fn key_x(pre: Option<u8>, v: &[u8], s: usize, e: usize) -> (r: (Vec<u8>, Ghost<n
     while k < e
         invariant
             s <= k <= e <= v@.len(),
+            old(bu).n() >= e - s,
+            bu.n() == old(bu).n() - (k - s),
             out@.len() == p.len() + k - s,
             forall|j: int| 0 <= j < p.len() ==> out@[j] == p[j],
             forall|j: int| 0 <= j < k - s ==> #[trigger] out@[p.len() + j] == low(v@[s + j]),
         decreases e - k,
     {
+        tick(Tracked(bu), 1);
         let c = v[k];
         out.push(if 65 <= c && c <= 90 { c + 32 } else { c });
         k += 1;
@@ -391,127 +409,129 @@ fn key_x(pre: Option<u8>, v: &[u8], s: usize, e: usize) -> (r: (Vec<u8>, Ghost<n
         }
         assert(out@ =~= w);
     }
-    (out, Ghost((e - s) as nat))
+    out
 }
 
 /// `ip_key` of `v[s..e]`.
-fn ip_key_x(v: &[u8], s: usize, e: usize) -> (r: (Vec<u8>, Ghost<nat>))
+fn ip_key_x(v: &[u8], s: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (out: Vec<u8>)
     requires
         s <= e <= v@.len(),
+        e - s < usize::MAX,
+        old(bu).n() >= e - s,
     ensures
-        r.0@ == ip_key(v@.subrange(s as int, e as int)),
-        r.1@ == e - s,
+        out@ == ip_key(v@.subrange(s as int, e as int)),
+        old(bu).n() - final(bu).n() == e - s,
 {
-    let mut out: Vec<u8> = Vec::new();
+    let mut out: Vec<u8> = Vec::with_capacity(e - s + 1);
     out.push(0);
     let mut k = s;
     while k < e
         invariant
             s <= k <= e <= v@.len(),
+            old(bu).n() >= e - s,
+            bu.n() == old(bu).n() - (k - s),
             out@ == ip_key(v@.subrange(s as int, k as int)),
         decreases e - k,
     {
+        tick(Tracked(bu), 1);
         out.push(v[k]);
         proof {
             assert(out@ =~= ip_key(v@.subrange(s as int, k + 1)));
         }
         k += 1;
     }
-    (out, Ghost((e - s) as nat))
+    out
 }
 
 /// `spec_key_of` the element of tag `t` and content `b[s..e]`.
-fn key_of(b: &[u8], t: u8, s: usize, e: usize) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+fn key_of(b: &[u8], t: u8, s: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
     requires
-        s <= e <= b@.len(),
+        s <= e <= b@.len() <= 0x100_0000,
+        old(bu).n() >= 2 * (e - s),
     ensures
-        match r.0 {
+        match r {
             None => spec_key_of(t, b@.subrange(s as int, e as int)) is None,
             Some(k) => spec_key_of(t, b@.subrange(s as int, e as int)) == Some(k@) && k@.len() <= e - s + 1,
         },
-        r.1@ <= 2 * (e - s),
+        0 <= old(bu).n() - final(bu).n() <= 2 * (e - s),
 {
     let ghost v = b@.subrange(s as int, e as int);
     let n = e - s;
     if t == 0x87 {
-        if n == 4 || n == 16 {
-            let (k, Ghost(w)) = ip_key_x(b, s, e);
-            return (Some(k), Ghost(w));
-        }
-        return (None, Ghost(0));
+        return if n == 4 || n == 16 {
+            Some(ip_key_x(b, s, e, Tracked(bu)))
+        } else {
+            None
+        };
     }
     if t != 0x82 || n < 1 || n > MAX_NAME {
-        return (None, Ghost(0));
+        return None;
     }
     let v = vstd::slice::slice_subrange(b, s, e);
     let from = if v[0] == 42 {
         if n < 3 || v[1] != 46 || v[2] == 46 {
-            return (None, Ghost(0));
+            return None;
         }
         1
     } else {
         if v[0] == 46 {
-            return (None, Ghost(0));
+            return None;
         }
         0
     };
-    let (ok, Ghost(w0)) = syms_x(v, from);
-    if !ok {
-        return (None, Ghost(w0));
-    }
-    let (k, Ghost(w1)) = key_x(None, v, 0, n);
     proof {
         assert(v@.subrange(0, n as int) =~= v@);
-        assert(k@ =~= lower(v@));
     }
-    (Some(k), Ghost(w0 + w1))
+    if !syms_x(v, from, n, Tracked(bu)) {
+        return None;
+    }
+    let m = undot_x(v, n);
+    let k = key_x(None, v, 0, m, Tracked(bu));
+    proof {
+        assert(k@ =~= lower(undot(v@)));
+    }
+    Some(k)
 }
 
 /// `spec_gnames` from `g0`, each key put in the trie, or `None`.
-fn gnames(b: &[u8], g0: usize, g1: usize) -> (r: (Option<Names>, Ghost<nat>))
+fn gnames(b: &[u8], g0: usize, g1: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Names>)
     requires
         g0 <= g1 <= b@.len() <= 0x100_0000,
+        old(bu).n() >= 10 * (g1 - g0),
     ensures
-        match r.0 {
+        match r {
             None => spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) is None,
             Some(n) => n.wf() && spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == Some(n@) && n.mem() <= 24 + 192
                 * b@.len(),
         },
-        r.1@ <= 10 * (g1 - g0),
+        0 <= old(bu).n() - final(bu).n() <= 10 * (g1 - g0),
 {
     let mut t = Trie::new();
     let mut i = g0;
-    let ghost mut work: nat = 0;
     while i < g1
         invariant
             g0 <= i <= g1 <= b@.len() <= 0x100_0000,
             t.wf(),
             t.size() <= 1 + 8 * (i - g0),
-            work <= 10 * (i - g0),
+            old(bu).n() >= 10 * (g1 - g0),
+            0 <= old(bu).n() - bu.n() <= 10 * (i - g0),
             spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == spec_gnames(b@, i as int, g1 as int, t@),
         decreases g1 - i,
     {
         proof {
             reveal_with_fuel(spec_gnames, 2);
-            work = work + 1;
         }
-        let Some((tag, s, e)) = tlv(b, i) else { return (None, Ghost(work)) };
+        tick(Tracked(bu), 1);
+        let Some((tag, s, e)) = tlv(b, i) else { return None };
         if e > g1 {
-            return (None, Ghost(work));
+            return None;
         }
-        let (k, Ghost(w)) = key_of(b, tag, s, e);
-        proof {
-            work = work + w;
-        }
-        if let Some(k) = k {
-            let Ghost(w1) = t.insert(k.as_slice());
-            proof {
-                work = work + w1;
-            }
+        if let Some(k) = key_of(b, tag, s, e, Tracked(bu)) {
+            t.insert(k.as_slice(), Tracked(bu));
         }
         i = e;
     }
-    (Some(Names { t }), Ghost(work))
+    Some(Names { t })
 }
 
 /// `spec_san_ext`.
@@ -535,24 +555,25 @@ fn san_ext(b: &[u8], i: usize) -> (r: Option<(usize, Option<(usize, usize)>)>)
     }
 }
 
-/// `spec_san` from `l0`: the range, and the work (one unit per extension).
-fn san(b: &[u8], l0: usize, l1: usize) -> (r: (Option<(usize, usize)>, Ghost<nat>))
+/// `spec_san` from `l0`: the range, one unit per extension.
+fn san(b: &[u8], l0: usize, l1: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(usize, usize)>)
     requires
         l0 <= l1 <= b@.len(),
+        old(bu).n() >= l1 - l0,
     ensures
-        match r.0 {
+        match r {
             None => spec_san(b@, l0 as int, l1 as int, None) is None,
             Some((v0, v1)) => spec_san(b@, l0 as int, l1 as int, None) == Some((v0 as int, v1 as int)),
         },
-        r.1@ <= l1 - l0,
+        0 <= old(bu).n() - final(bu).n() <= l1 - l0,
 {
     let mut i = l0;
     let mut acc: Option<(usize, usize)> = None;
-    let ghost mut work: nat = 0;
     while i < l1
         invariant
             l0 <= i <= l1 <= b@.len(),
-            work <= i - l0,
+            old(bu).n() >= l1 - l0,
+            0 <= old(bu).n() - bu.n() <= i - l0,
             spec_san(b@, l0 as int, l1 as int, None) == spec_san(b@, i as int, l1 as int, match acc {
                 None => None,
                 Some((v0, v1)) => Some((v0 as int, v1 as int)),
@@ -561,21 +582,21 @@ fn san(b: &[u8], l0: usize, l1: usize) -> (r: (Option<(usize, usize)>, Ghost<nat
     {
         proof {
             reveal_with_fuel(spec_san, 2);
-            work = work + 1;
         }
-        let Some((e, v)) = san_ext(b, i) else { return (None, Ghost(work)) };
+        tick(Tracked(bu), 1);
+        let Some((e, v)) = san_ext(b, i) else { return None };
         if e > l1 {
-            return (None, Ghost(work));
+            return None;
         }
         if v.is_some() {
             if acc.is_some() {
-                return (None, Ghost(work));
+                return None;
             }
             acc = v;
         }
         i = e;
     }
-    (acc, Ghost(work))
+    acc
 }
 
 /// `spec_exts_pos`.
@@ -600,123 +621,102 @@ fn exts_pos(b: &[u8]) -> (r: Option<usize>)
 }
 
 /// `spec_san_range`.
-fn san_range(b: &[u8]) -> (r: (Option<(usize, usize)>, Ghost<nat>))
+fn san_range(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(usize, usize)>)
+    requires
+        old(bu).n() >= b@.len(),
     ensures
-        match r.0 {
+        match r {
             None => spec_san_range(b@) is None,
             Some((g0, g1)) => spec_san_range(b@) == Some((g0 as int, g1 as int)) && g0 <= g1 <= b@.len(),
         },
-        r.1@ <= b@.len(),
+        0 <= old(bu).n() - final(bu).n() <= b@.len(),
 {
-    let Some(p) = exts_pos(b) else { return (None, Ghost(0)) };
-    let Some((x0, _)) = ex(b, p, 0xa3) else { return (None, Ghost(0)) };
-    let Some((l0, l1)) = ex(b, x0, 0x30) else { return (None, Ghost(0)) };
-    let (v, Ghost(w)) = san(b, l0, l1);
-    let Some((v0, v1)) = v else { return (None, Ghost(w)) };
-    let Some((g0, g1)) = ex(b, v0, 0x30) else { return (None, Ghost(w)) };
+    let Some(p) = exts_pos(b) else { return None };
+    let Some((x0, _)) = ex(b, p, 0xa3) else { return None };
+    let Some((l0, l1)) = ex(b, x0, 0x30) else { return None };
+    let Some((v0, v1)) = san(b, l0, l1, Tracked(bu)) else { return None };
+    let Some((g0, g1)) = ex(b, v0, 0x30) else { return None };
     if g1 == v1 {
-        (Some((g0, g1)), Ghost(w))
+        Some((g0, g1))
     } else {
-        (None, Ghost(w))
+        None
     }
 }
 
 /// The names the certificate `b` is valid for, `None` when it has none; the work is linear in `b`.
-pub fn names(b: &[u8]) -> (r: (Option<Names>, Ghost<nat>))
+pub fn names(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Names>)
     requires
         b@.len() <= 0x100_0000,
+        old(bu).n() >= 11 * b@.len(),
     ensures
-        match r.0 {
+        match r {
             None => spec_names(b@).len() == 0,
             Some(n) => n.wf() && n@ == spec_names(b@) && n@.len() > 0 && n.mem() <= 24 + 192 * b@.len(),
         },
-        r.1@ <= 11 * b@.len(),
+        0 <= old(bu).n() - final(bu).n() <= 11 * b@.len(),
 {
     proof {
         reveal(spec_names);
     }
-    let (g, Ghost(w0)) = san_range(b);
-    let Some((g0, g1)) = g else { return (None, Ghost(w0)) };
-    let (n, Ghost(w1)) = gnames(b, g0, g1);
-    let Some(n) = n else { return (None, Ghost(w0 + w1)) };
+    let Some((g0, g1)) = san_range(b, Tracked(bu)) else { return None };
+    let Some(n) = gnames(b, g0, g1, Tracked(bu)) else { return None };
     if n.t.is_empty() {
-        (None, Ghost(w0 + w1))
+        None
     } else {
-        (Some(n), Ghost(w0 + w1))
+        Some(n)
     }
-}
-
-/// `spec_v4`.
-fn v4_at(s: &[u8], e: usize) -> (r: (Option<[u8; 4]>, Ghost<nat>))
-    requires
-        e <= s@.len(),
-    ensures
-        match r.0 {
-            None => spec_v4(s@, e as int) is None,
-            Some(a) => spec_v4(s@, e as int) == Some(a@),
-        },
-        r.1@ <= 2 * e,
-{
-    let (f1, Ghost(w1)) = find(s, 0, e, 46);
-    let Some(p1) = f1 else { return (None, Ghost(w1)) };
-    let (f2, Ghost(w2)) = find(s, p1 + 1, e, 46);
-    let Some(p2) = f2 else { return (None, Ghost(w1 + w2)) };
-    let (f3, Ghost(w3)) = find(s, p2 + 1, e, 46);
-    let Some(p3) = f3 else { return (None, Ghost(w1 + w2 + w3)) };
-    let (a, Ghost(x1)) = oct(s, 0, p1);
-    let (b, Ghost(x2)) = oct(s, p1 + 1, p2);
-    let (c, Ghost(x3)) = oct(s, p2 + 1, p3);
-    let (d, Ghost(x4)) = oct(s, p3 + 1, e);
-    let ghost w = w1 + w2 + w3 + x1 + x2 + x3 + x4;
-    let (Some(a), Some(b), Some(c), Some(d)) = (a, b, c, d) else { return (None, Ghost(w)) };
-    let r = [a, b, c, d];
-    proof {
-        assert(r@ =~= seq![a as int as u8, b as int as u8, c as int as u8, d as int as u8]);
-    }
-    (Some(r), Ghost(w))
 }
 
 /// `port_ok`.
-fn port_ok_x(s: &[u8], i: usize) -> (r: (bool, Ghost<nat>))
+fn port_ok_x(s: &[u8], i: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
     requires
         i <= s@.len(),
+        old(bu).n() >= s@.len() - i,
     ensures
-        r.0 == port_ok(s@, i as int),
-        r.1@ <= s@.len() - i,
+        r == port_ok(s@, i as int),
+        0 <= old(bu).n() - final(bu).n() <= s@.len() - i,
 {
     if i == s.len() {
-        return (true, Ghost(0));
+        return true;
     }
     if s[i] != 58 {
-        return (false, Ghost(1));
+        return false;
     }
     let mut k = i + 1;
     while k < s.len()
         invariant
             i < k <= s@.len(),
+            old(bu).n() >= s@.len() - i,
+            bu.n() == old(bu).n() - (k - i - 1),
             forall|j: int| i < j < k ==> 48 <= #[trigger] s@[j] <= 57,
         decreases s@.len() - k,
     {
+        tick(Tracked(bu), 1);
         if s[k] < 48 || s[k] > 57 {
-            return (false, Ghost((k - i) as nat));
+            return false;
         }
         k += 1;
     }
-    (true, Ghost((s@.len() - i) as nat))
+    true
 }
 
 /// `ip_key(spec_gbytes(g))`: the key of the IPv6 address of groups `g`.
-fn v6_key(g: &[u16; 8]) -> (r: Vec<u8>)
+fn v6_key(g: &[u16; 8], Tracked(bu): Tracked<&mut Budget>) -> (r: Vec<u8>)
+    requires
+        old(bu).n() >= 8,
     ensures
         r@ == ip_key(spec_gbytes(gseq(*g, 8int))),
+        old(bu).n() - final(bu).n() == 8,
 {
-    let mut out: Vec<u8> = Vec::new();
+    let mut out: Vec<u8> = Vec::with_capacity(17);
     out.push(0);
     let mut k: usize = 0;
     let ghost all = ip_key(spec_gbytes(gseq(*g, 8int)));
     while k < 8
         invariant
             k <= 8,
+            old(bu).n() >= 8,
+            bu.n() == old(bu).n() - k,
             all == ip_key(spec_gbytes(gseq(*g, 8int))),
             out@.len() == 1 + 2 * k,
             forall|j: int| 0 <= j < 1 + 2 * k ==> #[trigger] out@[j] == all[j],
@@ -728,6 +728,7 @@ fn v6_key(g: &[u16; 8]) -> (r: Vec<u8>)
             assert(all[a + 1] == spec_gbytes(q)[a] && all[b + 1] == spec_gbytes(q)[b]);
             assert(a % 2 == 0 && a / 2 == k && b % 2 == 1 && b / 2 == k);
         }
+        tick(Tracked(bu), 1);
         out.push((g[k] / 256) as u8);
         out.push((g[k] % 256) as u8);
         k += 1;
@@ -738,91 +739,83 @@ fn v6_key(g: &[u16; 8]) -> (r: Vec<u8>)
     out
 }
 
+/// What `Names::covers` ticks at most.
+pub const C_COVERS: u64 = 0x4000;
+
 impl Names {
     /// `covers_dns` of the host `s[0..e)` in lower case.
-    fn covers_host(&self, s: &[u8], e: usize) -> (r: (bool, Ghost<nat>))
+    fn covers_host(&self, s: &[u8], e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
             e <= s@.len() <= MAX_AUTHORITY,
+            old(bu).n() >= 19 * e + 8,
         ensures
-            r.0 == covers_dns(self@, lower(s@.subrange(0, e as int))),
-            r.1@ <= 19 * e + 8,
+            r == covers_dns(self@, lower(s@.subrange(0, e as int))),
+            0 <= old(bu).n() - final(bu).n() <= 19 * e + 8,
     {
         let ghost h = lower(s@.subrange(0, e as int));
-        let (k, Ghost(w0)) = key_x(None, s, 0, e);
+        let k = key_x(None, s, 0, e, Tracked(bu));
         proof {
             assert(k@ =~= h);
         }
-        let (r0, Ghost(w1)) = self.t.has(k.as_slice());
-        if r0 {
-            return (true, Ghost(w0 + w1));
+        if self.t.has(k.as_slice(), Tracked(bu)) {
+            return true;
         }
-        let (f, Ghost(w2)) = find(k.as_slice(), 0, e, 46);
-        let Some(d) = f else { return (false, Ghost(w0 + w1 + w2)) };
+        let Some(d) = find(k.as_slice(), 0, e, 46, Tracked(bu)) else { return false };
         if d == 0 {
-            return (false, Ghost(w0 + w1 + w2));
+            return false;
         }
-        let (w, Ghost(w3)) = key_x(Some(42), s, d, e);
+        let w = key_x(Some(42), s, d, e, Tracked(bu));
         proof {
             assert(w@ =~= seq![42u8] + h.subrange(d as int, h.len() as int));
         }
-        let (r1, Ghost(w4)) = self.t.has(w.as_slice());
-        (r1, Ghost(w0 + w1 + w2 + w3 + w4))
+        self.t.has(w.as_slice(), Tracked(bu))
     }
 
     /// `covers`, in work linear in the authority alone, whatever the number of names.
-    pub fn covers(&self, a: &[u8]) -> (r: (bool, Ghost<nat>))
+    pub fn covers(&self, a: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
+            old(bu).n() >= C_COVERS,
         ensures
-            r.0 == covers(self@, a@),
-            r.1@ <= 0x4000,
+            r == covers(self@, a@),
+            0 <= old(bu).n() - final(bu).n() <= C_COVERS,
     {
         proof {
             reveal(covers);
         }
         let n = a.len();
         if n == 0 || n > MAX_AUTHORITY {
-            return (false, Ghost(0));
+            return false;
         }
         if a[0] == 91 {
-            let (f, Ghost(w0)) = find(a, 1, n, 93);
-            let Some(j) = f else { return (false, Ghost(w0)) };
-            let (p, Ghost(w1)) = port_ok_x(a, j + 1);
-            if !p {
-                return (false, Ghost(w0 + w1));
+            let Some(j) = find(a, 1, n, 93, Tracked(bu)) else { return false };
+            if !port_ok_x(a, j + 1, Tracked(bu)) {
+                return false;
             }
-            let (g, Ghost(w2)) = v6_at(a, 1, j);
-            let Some(g) = g else { return (false, Ghost(w0 + w1 + w2)) };
-            let k = v6_key(&g);
-            let (r, Ghost(w3)) = self.t.has(k.as_slice());
-            return (r, Ghost(w0 + w1 + w2 + w3 + 8));
+            let Some(g) = v6(a, 1, j, Tracked(bu)) else { return false };
+            let k = v6_key(&g, Tracked(bu));
+            return self.t.has(k.as_slice(), Tracked(bu));
         }
-        let (f, Ghost(w0)) = find(a, 0, n, 58);
-        let j = match f {
+        let j = match find(a, 0, n, 58, Tracked(bu)) {
             Some(j) => j,
             None => n,
         };
-        let (p, Ghost(w1)) = port_ok_x(a, j);
-        if !p {
-            return (false, Ghost(w0 + w1));
+        if !port_ok_x(a, j, Tracked(bu)) {
+            return false;
         }
-        let (v, Ghost(w2)) = v4_at(a, j);
-        if let Some(v) = v {
-            let (k, Ghost(w3)) = ip_key_x(v.as_slice(), 0, 4);
+        if let Some(v) = v4(a, 0, j, Tracked(bu)) {
+            let k = ip_key_x(v.as_slice(), 0, 4, Tracked(bu));
             proof {
                 assert(v@.subrange(0, 4) =~= v@);
             }
-            let (r, Ghost(w4)) = self.t.has(k.as_slice());
-            return (r, Ghost(w0 + w1 + w2 + w3 + w4));
+            return self.t.has(k.as_slice(), Tracked(bu));
         }
-        let h = vstd::slice::slice_subrange(a, 0, j);
-        let (s, Ghost(w3)) = syms_x(h, 0);
-        if !s {
-            return (false, Ghost(w0 + w1 + w2 + w3));
+        if !syms_x(a, 0, j, Tracked(bu)) {
+            return false;
         }
-        let (r, Ghost(w4)) = self.covers_host(a, j);
-        (r, Ghost(w0 + w1 + w2 + w3 + w4))
+        let m = undot_x(a, j);
+        self.covers_host(a, m, Tracked(bu))
     }
 }
 
