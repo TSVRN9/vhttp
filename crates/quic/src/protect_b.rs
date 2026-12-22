@@ -35,6 +35,11 @@ pub open spec fn c_protect_byte() -> nat {
     0x600
 }
 
+/// `scan`'s and the 1-RTT count's share of it.
+pub open spec fn c_scan_pkt() -> nat {
+    0x800
+}
+
 /// `protect_datagram_b`'s cost.
 pub open spec fn x_protect_datagram(d: SpecOutDatagram) -> nat {
     c_protect_byte() * out_datagram_len(d) + c_dgram_pkt() * d.packets.len() + 1
@@ -273,28 +278,28 @@ pub fn protect_c(p: &OutPacket, k: &PacketKeys, out: &mut CapVec<u8>, Tracked(bu
     let _ = out.push_slice_b(r.as_slice(), Tracked(bud));
 }
 
-/// Pass 1 of `protect_datagram_b` (twin of `scan`), a unit per packet.
-pub(crate) fn scan_b(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool))
+/// `x_protect_datagram` as the seal spends it: the scan (`c_dgram_len`) and the 1-RTT count's unit a packet, then the pass
+/// that protects.
+pub(crate) proof fn lemma_dgram_split(d: SpecOutDatagram)
     requires
-        old(bud).n() >= d@.packets.len(),
+        out_datagram_len(d) <= MAX_DATAGRAM,
     ensures
-        r.0 == all_keyed(d@.packets, keys.deep_view()),
-        r.1 == has_eliciting_initial(d@.packets),
-        old(bud).n() - final(bud).n() == d@.packets.len(),
+        c_protect_byte() * out_datagram_len(d) + (c_dgram_pkt() - c_scan_pkt()) * d.packets.len() + c_dgram_len(d.packets)
+            + d.packets.len() <= x_protect_datagram(d),
+        0 <= c_protect_byte() * out_datagram_len(d),
+        0 <= (c_dgram_pkt() - c_scan_pkt()) * d.packets.len(),
 {
-    let ghost n0 = bud.n();
-    let mut i: usize = 0;
-    while i < d.packets.len()
-        invariant
-            i <= d.packets.len(),
-            n0 >= d@.packets.len(),
-            bud.n() + i == n0,
-        decreases d.packets.len() - i,
-    {
-        tick(Tracked(bud), 1);
-        i += 1;
+    let np = d.packets.len();
+    assert((c_dgram_pkt() - c_scan_pkt()) * np + c_scan_pkt() * np == c_dgram_pkt() * np && 0 <= (c_dgram_pkt()
+        - c_scan_pkt()) * np) by (nonlinear_arith);
+    if np > 0 {
+        assert(out_datagram_len(d) + 2 * np <= c_scan_pkt() * np) by (nonlinear_arith)
+            requires
+                np >= 1,
+                out_datagram_len(d) <= 1200,
+                c_scan_pkt() == 0x800,
+        ;
     }
-    scan(d, keys)
 }
 
 proof fn lemma_packets_len_prefix(s: Seq<SpecOutPacket>, i: int)
@@ -342,10 +347,9 @@ pub fn protect_datagram_w(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mu
     let ghost start = out@;
     proof {
         lemma_keyed_len(ps, kd);
-        assert((c_dgram_pkt() - 1) * ps.len() + ps.len() == c_dgram_pkt() * ps.len()) by (nonlinear_arith);
-        assert(0 <= (c_dgram_pkt() - 1) * ps.len()) by (nonlinear_arith);
+        lemma_dgram_split(d@);
     }
-    let (all, elic) = scan_b(d, keys, Tracked(bud));
+    let (all, elic) = scan(d, keys, Tracked(bud));
     assert(kd[0] == keys@[0].deep_view());
     if !all && elic && keys[0].is_some() {
         assert(rfc_protect_datagram(d@, kd) =~= Seq::<u8>::empty());
@@ -387,14 +391,14 @@ fn protect_kept_c(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut CapVec
     requires
         forall|i: int| 0 <= i < d@.packets.len() ==> protect_ok(#[trigger] d@.packets[i]),
         out_datagram_len(d@) <= MAX_DATAGRAM,
-        old(bud).n() >= c_protect_byte() * out_datagram_len(d@) + (c_dgram_pkt() - 1) * d@.packets.len(),
+        old(bud).n() >= c_protect_byte() * out_datagram_len(d@) + (c_dgram_pkt() - c_scan_pkt()) * d@.packets.len(),
         old(out).wf(),
         old(out)@.len() + out_datagram_len(d@) <= old(out).cap(),
     ensures
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + protect_keyed(d@.packets, keys.deep_view()),
-        old(bud).n() - final(bud).n() <= c_protect_byte() * out_datagram_len(d@) + (c_dgram_pkt() - 1) * d@.packets.len(),
+        old(bud).n() - final(bud).n() <= c_protect_byte() * out_datagram_len(d@) + (c_dgram_pkt() - c_scan_pkt()) * d@.packets.len(),
 {
     hide(rfc_protect);
     hide(protect_ok);
@@ -417,8 +421,8 @@ fn protect_kept_c(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut CapVec
             start.len() + packets_len(ps) <= cap,
             out@ == start + protect_keyed(ps.take(i as int), kd),
             packets_len(ps) <= MAX_DATAGRAM,
-            n0 >= c_protect_byte() * packets_len(ps) + (c_dgram_pkt() - 1) * ps.len(),
-            n0 - bud.n() <= c_protect_byte() * packets_len(ps.take(i as int)) + (c_dgram_pkt() - 1) * i,
+            n0 >= c_protect_byte() * packets_len(ps) + (c_dgram_pkt() - c_scan_pkt()) * ps.len(),
+            n0 - bud.n() <= c_protect_byte() * packets_len(ps.take(i as int)) + (c_dgram_pkt() - c_scan_pkt()) * i,
         decreases d.packets.len() - i,
     {
         let p = &d.packets[i];
@@ -435,7 +439,7 @@ fn protect_kept_c(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut CapVec
                 out_packet_len(p@) as int,
                 ps.len() as int,
                 i as int,
-                c_dgram_pkt() - 1,
+                c_dgram_pkt() - c_scan_pkt(),
             );
         }
         match &keys[si] {

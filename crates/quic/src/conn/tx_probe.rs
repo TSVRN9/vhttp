@@ -169,11 +169,13 @@ impl Connection {
 
     /// The packet's leading frames: the ACK (`start_frames`), and with `probe` a PING after it, for which one byte of
     /// `room` was kept back. `r.2` frames come before the ack-eliciting ones; `r.1` bytes are left.
-    fn ping_start(&self, k: PacketKind, room: usize, probe: bool, now: u64) -> (r: (List<Frame>, usize, usize))
+    fn ping_start(&self, k: PacketKind, room: usize, probe: bool, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (List<Frame>, usize, usize))
         requires
+            old(bud).n() >= c_tx_ack() + 1,
             self.wf(),
             probe ==> room >= 1,
         ensures
+            old(bud).n() - final(bud).n() <= c_tx_ack() + 1,
             r.2 <= 1,
             r.2 <= r.0@.len(),
             tx_frames(frames_view(r.0@), k, r.2 as int, r.1 as nat, room as nat),
@@ -188,10 +190,10 @@ impl Connection {
             r.1 + FULL_ACK_LEN + 1 >= room,
     {
         let (mut fs, mut left) = if probe {
-            let (f, l) = self.start_frames(k, room - 1, now);
+            let (f, l) = self.start_frames(k, room - 1, now, Tracked(bud));
             (f, l + 1)
         } else {
-            self.start_frames(k, room, now)
+            self.start_frames(k, room, now, Tracked(bud))
         };
         let n = fs.len();
         let ghost sf0 = frames_view(fs@);
@@ -203,7 +205,7 @@ impl Connection {
                 wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_PING);
                 assert(spec_frame_bytes(SpecFrame::Ping).len() == 1);
             }
-            let placed = try_place(Frame::Ping, &mut left, &mut fs, Ghost(k), Ghost(n as int), Ghost(room as nat));
+            let placed = try_place(Frame::Ping, &mut left, &mut fs, Ghost(k), Ghost(n as int), Ghost(room as nat), Tracked(bud));
             proof {
                 assert(placed);
                 lemma_ack_ok_extends(sf0, frames_view(fs@), self.recv(k), k, room as nat);
@@ -223,7 +225,7 @@ impl Connection {
             room <= MAX_DATAGRAM,
             pend_of(old(self).pend@, k) == Multiset::<PieceKey>::empty(),
             m <= 3,
-            old(bud).n() >= c_tx_col(k),
+            old(bud).n() >= c_tx_frames(k),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -248,7 +250,7 @@ impl Connection {
             // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
             old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total + m < crate::api::recovery::MAX_RECORDS
                 && room >= 1 && (k is Initial ==> can_pad) ==> r.0@.len() > r.1,
-            old(bud).n() - final(bud).n() <= c_tx_col(k),
+            old(bud).n() - final(bud).n() <= c_tx_frames(k),
             Connection::streams_tx(*old(self), *final(self)),
             // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes,
             // and no ack-eliciting frame, had a stream poll that found nothing owed.
@@ -265,7 +267,7 @@ impl Connection {
         }
         let may_elicit = self.may_elicit_b(k, can_pad, m, Tracked(bud));
         let probe = may_elicit && room >= 1 && self.probe_owed(k);
-        let (mut fs, left, n) = self.ping_start(k, room, probe, now);
+        let (mut fs, left, n) = self.ping_start(k, room, probe, now, Tracked(bud));
         let ghost sf1 = frames_view(fs@);
         proof {
             Connection::lemma_stx_cut(*old(self), *self);

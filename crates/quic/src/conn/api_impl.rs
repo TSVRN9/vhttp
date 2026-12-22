@@ -81,7 +81,8 @@ impl ConnApi for Connection {
     }
 
     fn next_timeout(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
-        let r = Connection::next_timeout(self);
+        proof { lemma_conn_cost_values(); }
+        let r = Connection::next_timeout(self, Tracked(b));
         proof {
             lemma_bridge_timers_cover();
             lemma_bridge_rec_armed();

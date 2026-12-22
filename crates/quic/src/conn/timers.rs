@@ -937,10 +937,12 @@ impl Connection {
     }
 
     #[verifier::spinoff_prover]
-    pub(super) fn ack_deadline_of(&self, k: PacketKind) -> (r: Option<u64>)
+    pub(super) fn ack_deadline_of(&self, k: PacketKind, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
+            old(bud).n() >= crate::ack_track::MAX_ACK_RANGES,
             self.wf(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::ack_track::MAX_ACK_RANGES,
             r == self.ack_term(k),
     {
         proof { reveal(parts::wf_parts); }
@@ -965,11 +967,9 @@ impl Connection {
         };
         // A full ACK only grows with the clock (the ACK Delay field), so one that does not fit now
         // stays unplaceable until the budget changes.
-        match self.recv_ref(k).build_ack(self.now, self.local_tp.ack_delay_exponent, room) {
-            Some(a) => if a.ranges.len() + 1 != self.recv_ref(k).range_len() {
-                return None;
-            },
-            None => return None,
+        proof { self.recv(k).lemma_wf(); }
+        if !self.recv_ref(k).ack_fits(self.now, self.local_tp.ack_delay_exponent, room, Tracked(bud)) {
+            return None;
         }
         self.recv_ref(k).ack_deadline(ms_to_us(self.local_tp.max_ack_delay))
     }
@@ -1022,11 +1022,13 @@ impl Connection {
 
     /// The earliest deadline of an Open connection.
     #[verifier::spinoff_prover]
-    pub(super) fn open_timeout(&self) -> (r: Option<u64>)
+    pub(super) fn open_timeout(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
+            old(bud).n() >= 3 * crate::ack_track::MAX_ACK_RANGES,
             self.wf(),
             self.lc.phase_spec() is Open,
         ensures
+            old(bud).n() - final(bud).n() <= 3 * crate::ack_track::MAX_ACK_RANGES,
             self.timers_cover(r),
             forall|now: u64| #[trigger] self.timers_later(now) && self.acks_later(now) ==> later(r, now),
             self.rec_armed(r),
@@ -1036,9 +1038,9 @@ impl Connection {
         let mi = self.idle_deadline();
         // The handshake's deadline, before it completes.
         let m0 = earlier(mi, if self.complete { None } else { Some(self.hs_dl) });
-        let m1 = earlier(m0, self.ack_deadline_of(PacketKind::Initial));
-        let m2 = earlier(m1, self.ack_deadline_of(PacketKind::Handshake));
-        let m3 = earlier(m2, self.ack_deadline_of(PacketKind::OneRtt));
+        let m1 = earlier(m0, self.ack_deadline_of(PacketKind::Initial, Tracked(bud)));
+        let m2 = earlier(m1, self.ack_deadline_of(PacketKind::Handshake, Tracked(bud)));
+        let m3 = earlier(m2, self.ack_deadline_of(PacketKind::OneRtt, Tracked(bud)));
         //= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
         //# This timer SHOULD be set as described in Section 6.2.1 of
         //# [QUIC-RECOVERY] and MUST NOT be more aggressive.
@@ -1182,10 +1184,12 @@ impl Connection {
     /// When to call `on_timeout` next. None once Closed, or if no timer runs. The minimum over the loss detection
     /// timer (`ld_timer`: no space's PTO runs beside a loss time) and the others.
     #[verifier::spinoff_prover]
-    pub fn next_timeout(&self) -> (r: Option<u64>)
+    pub fn next_timeout(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
+            old(bud).n() >= 3 * crate::ack_track::MAX_ACK_RANGES,
             self.wf(),
         ensures
+            old(bud).n() - final(bud).n() <= 3 * crate::ack_track::MAX_ACK_RANGES,
             self.timers_cover(r),
             forall|now: u64| #[trigger] self.timers_later(now) && self.acks_later(now) ==> later(r, now),
             self.rec_armed(r),
@@ -1195,7 +1199,7 @@ impl Connection {
         let r = match self.lc.phase() {
             Phase::Closed => None,
             Phase::Closing | Phase::Draining => self.close_timeout(),
-            Phase::Open => self.open_timeout(),
+            Phase::Open => self.open_timeout(Tracked(bud)),
         };
         proof { self.lemma_burst_armed(r); }
         r

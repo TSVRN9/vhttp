@@ -715,16 +715,208 @@ impl RecvPns {
         }
     }
 
-    /// An ACK frame for the highest ranges that fit in `max_len` bytes: `None` when nothing
-    /// was received or even the First ACK Range does not fit.
+    /// Whether the ACK of every range fits `max_len` bytes (`full_ack_fits`), nothing built: a unit per range.
     #[verifier::spinoff_prover]
-    pub fn build_ack(&self, now: u64, ack_delay_exponent: u64, max_len: usize) -> (r: Option<
-        AckFrame,
-    >)
+    pub fn ack_fits(&self, now: u64, ack_delay_exponent: u64, max_len: usize, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
             ack_delay_exponent <= 20,
+            old(b).n() >= self.range_count(),
         ensures
+            r == self.full_ack_fits(now, ack_delay_exponent, max_len as int),
+            old(b).n() - final(b).n() <= self.range_count(),
+    {
+        hide(ranges_wf);
+        hide(spec_ack_bytes);
+        hide(RecvPns::wf);
+        proof {
+            self.lemma_build_facts();
+            lemma_ranges_wf_ok(self.ranges@, self.floor, self.seen@);
+        }
+        let n = self.ranges.len();
+        if n == 0 {
+            return false;
+        }
+        let (lo0, hi0) = self.ranges[0];
+        let delay = self.ack_delay(now, ack_delay_exponent);
+        let ghost r = self.ranges@;
+        proof {
+            lemma_ack_len(r, 0, delay);
+            lemma_full_ack_fits(r, 0, delay);
+            assert(ack_pairs(r).take(0) =~= Seq::<(u64, u64)>::empty());
+        }
+        let mut len: usize = 2 + varint_len(hi0) + varint_len(delay) + varint_len(hi0 - lo0);
+        let mut i: usize = 1;
+        while i < n
+            invariant
+                1 <= i <= n,
+                n == r.len(),
+                r == self.ranges@,
+                n <= MAX_ACK_RANGES,
+                ranges_ok(r),
+                delay <= VARINT_MAX,
+                len == spec_ack_bytes(ack_of(r, (i - 1) as nat, delay)).len(),
+                len <= FULL_ACK_LEN,
+                old(b).n() >= n,
+                old(b).n() - b.n() <= i,
+            decreases n - i,
+        {
+            tick(Tracked(b), 1);
+            let (gap, rl) = ack_pair(&self.ranges, i);
+            proof {
+                lemma_ack_len(r, (i - 1) as nat, delay);
+                lemma_ack_len(r, i as nat, delay);
+                lemma_pairs_step(r, i - 1);
+                lemma_full_ack_fits(r, i as nat, delay);
+            }
+            len = len + (varint_len(gap) + varint_len(rl));
+            i = i + 1;
+        }
+        len <= max_len
+    }
+
+    /// `build_ack`'s ranges after the first: as many as fit `max_len`, in order (split from it for the rlimit). `full`
+    /// is whether one was left out.
+    #[verifier::spinoff_prover]
+    fn fill_ack(&self, delay: u64, base: usize, max_len: usize, Tracked(b): Tracked<&mut Budget>) -> (r: (CapVec<(u64, u64)>, usize, bool))
+        requires
+            0 < self.ranges@.len() <= MAX_ACK_RANGES,
+            ranges_ok(self.ranges@),
+            delay <= VARINT_MAX,
+            base == spec_ack_bytes(ack_of(self.ranges@, 0, delay)).len(),
+            base <= max_len,
+            base <= FULL_ACK_LEN,
+            old(b).n() >= 2 * self.ranges@.len() + 1,
+        ensures
+            old(b).n() - final(b).n() <= 2 * self.ranges@.len() + 1,
+            r.0.wf(),
+            1 <= r.1 <= self.ranges@.len(),
+            r.0@ == ack_pairs(self.ranges@).take(r.1 - 1),
+            spec_ack_bytes(ack_of(self.ranges@, (r.1 - 1) as nat, delay)).len() <= max_len,
+            r.2 ==> r.1 < self.ranges@.len() && spec_ack_bytes(ack_of(self.ranges@, r.1 as nat, delay)).len() > max_len,
+            !r.2 ==> r.1 == self.ranges@.len(),
+    {
+        hide(spec_ack_bytes);
+        let n = self.ranges.len();
+        let ghost r = self.ranges@;
+        assert(ack_pairs(r).take(0) =~= Seq::<(u64, u64)>::empty());
+        // An exact buffer (no growth): at most one pair per range past the first.
+        let mut ranges: CapVec<(u64, u64)> = CapVec::with_slots_b(n, Tracked(b));
+        let mut len = base;
+        let mut i: usize = 1;
+        let mut full = false;
+        while i < n && !full
+            invariant
+                1 <= i <= n,
+                old(b).n() >= 2 * n + 1,
+                old(b).n() - b.n() <= n + i + (if full { 1int } else { 0int }),
+                n == r.len(),
+                r == self.ranges@,
+                n <= MAX_ACK_RANGES,
+                ranges_ok(r),
+                delay <= VARINT_MAX,
+                ranges@ == ack_pairs(r).take(i - 1),
+                ranges.wf(),
+                ranges.cap() == n,
+                ranges@.len() == i - 1,
+                len == spec_ack_bytes(ack_of(r, (i - 1) as nat, delay)).len(),
+                base <= len <= max_len,
+                full ==> i < n && spec_ack_bytes(ack_of(r, i as nat, delay)).len() > max_len,
+            decreases (n - i) as int + (if full {
+                0int
+            } else {
+                1int
+            }),
+        {
+            tick(Tracked(b), 1);
+            let (gap, rl) = ack_pair(&self.ranges, i);
+            let pl = varint_len(gap) + varint_len(rl);
+            proof {
+                lemma_ack_len(r, (i - 1) as nat, delay);
+                lemma_ack_len(r, i as nat, delay);
+                lemma_pairs_step(r, i - 1);
+            }
+            if pl > max_len - len {
+                full = true;
+            } else {
+                ranges.push((gap, rl));
+                len = len + pl;
+                i = i + 1;
+            }
+        }
+        (ranges, i, full)
+    }
+
+    /// The candidates are the ranges' prefixes.
+    proof fn lemma_candidates(&self, delay: u64)
+        ensures
+            forall|k: nat| #[trigger] self.ack_candidate(k, delay) == ack_of(self.ranges@, k, delay),
+    {
+    }
+
+    /// `build_ack` at ACK Delay `delay`, the ranges not empty (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    fn ack_at(&self, delay: u64, max_len: usize, Tracked(b): Tracked<&mut Budget>) -> (res: Option<AckFrame>)
+        requires
+            0 < self.ranges@.len() <= MAX_ACK_RANGES,
+            ranges_ok(self.ranges@),
+            ranges_wf(self.ranges@, self.floor, self.seen@),
+            delay <= VARINT_MAX,
+            old(b).n() >= 2 * self.ranges@.len() + 1,
+        ensures
+            old(b).n() - final(b).n() <= 2 * self.ranges@.len() + 1,
+            res is None ==> spec_ack_bytes(ack_of(self.ranges@, 0, delay)).len() > max_len,
+            res matches Some(a) ==> {
+                let k = a.ranges@.len();
+                &&& a@ == ack_of(self.ranges@, k, delay)
+                &&& a.largest == self.ranges@[0].1
+                &&& k < self.ranges@.len()
+                &&& k + 1 < self.ranges@.len() ==> spec_ack_bytes(ack_of(self.ranges@, k + 1, delay)).len() > max_len
+                &&& spec_ack_bytes(a@).len() <= max_len
+                &&& a.ecn is None
+                &&& ack_encodable(a@)
+                &&& rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@)
+                &&& forall|pn: u64| #[trigger] ack_contains(a@, pn) ==> self.seen@.contains(pn)
+            },
+    {
+        hide(ranges_wf);
+        hide(spec_ack_bytes);
+        hide(rfc_ack_ranges_valid);
+        hide(ack_encodable);
+        hide(ack_contains);
+        let ghost r = self.ranges@;
+        let (lo0, hi0) = self.ranges[0];
+        let first = hi0 - lo0;
+        proof {
+            lemma_ack_len(r, 0, delay);
+            lemma_full_ack_fits(r, 0, delay);
+            assert(ack_pairs(r).take(0) =~= Seq::<(u64, u64)>::empty());
+        }
+        let base: usize = 2 + varint_len(hi0) + varint_len(delay) + varint_len(first);
+        if base > max_len {
+            return None;
+        }
+        let (ranges, i, _full) = self.fill_ack(delay, base, max_len, Tracked(b));
+        proof {
+            lemma_ack_valid(r, (i - 1) as nat, delay);
+            lemma_acked_seen(r, self.floor, self.seen@, (i - 1) as nat, delay);
+        }
+        let ranges = AckRanges::new(ranges);
+        Some(AckFrame { largest: hi0, delay, first_range: first, ranges, ecn: None })
+    }
+
+    /// An ACK frame for the highest ranges that fit in `max_len` bytes: `None` when nothing
+    /// was received or even the First ACK Range does not fit.
+    #[verifier::spinoff_prover]
+    pub fn build_ack(&self, now: u64, ack_delay_exponent: u64, max_len: usize, Tracked(b): Tracked<&mut Budget>) -> (r: Option<
+        AckFrame,
+    >)
+        requires
+            old(b).n() >= 2 * self.range_count() + 1,
+            self.wf(),
+            ack_delay_exponent <= 20,
+        ensures
+            old(b).n() - final(b).n() <= 2 * self.range_count() + 1,
             ({
                 let delay = if self.kind_spec() is OneRtt {
                     ack_delay_field(now, self.largest_time_spec(), ack_delay_exponent)
@@ -763,6 +955,7 @@ impl RecvPns {
         hide(ack_encodable);
         hide(ack_contains);
         hide(RecvPns::wf);
+        hide(ack_of);
         proof {
             self.lemma_build_facts();
             lemma_ranges_wf_ok(self.ranges@, self.floor, self.seen@);
@@ -771,71 +964,22 @@ impl RecvPns {
         if n == 0 {
             return None;
         }
-        let (lo0, hi0) = self.ranges[0];
         let delay = self.ack_delay(now, ack_delay_exponent);
-        let first = hi0 - lo0;
-        let ghost r = self.ranges@;
         proof {
-            lemma_ack_len(r, 0, delay);
-            lemma_full_ack_fits(r, 0, delay);
-            assert(ack_pairs(r).take(0) =~= Seq::<(u64, u64)>::empty());
+            self.lemma_candidates(delay);
+            lemma_full_ack_fits(self.ranges@, 0, delay);
+            lemma_ack_grows(self.ranges@, 0, (n - 1) as nat, delay);
         }
-        let base: usize = 2 + varint_len(hi0) + varint_len(delay) + varint_len(first);
-        if base > max_len {
-            proof {
-                lemma_ack_grows(r, 0, (n - 1) as nat, delay);
-            }
-            return None;
-        }
-        // An exact buffer (no growth): at most one pair per range past the first.
-        let mut ranges: CapVec<(u64, u64)> = CapVec::new(n);
-        let mut len = base;
-        let mut i: usize = 1;
-        let mut full = false;
-        while i < n && !full
-            invariant
-                1 <= i <= n,
-                n == r.len(),
-                r == self.ranges@,
-                n <= MAX_ACK_RANGES,
-                ranges_ok(r),
-                delay <= VARINT_MAX,
-                ranges@ == ack_pairs(r).take(i - 1),
-                ranges.wf(),
-                ranges.cap() == n,
-                ranges@.len() == i - 1,
-                len == spec_ack_bytes(ack_of(r, (i - 1) as nat, delay)).len(),
-                base <= len <= max_len,
-                full ==> i < n && spec_ack_bytes(ack_of(r, i as nat, delay)).len() > max_len,
-            decreases (n - i) as int + (if full {
-                0int
-            } else {
-                1int
-            }),
-        {
-            let (gap, rl) = ack_pair(&self.ranges, i);
-            let pl = varint_len(gap) + varint_len(rl);
-            proof {
-                lemma_ack_len(r, (i - 1) as nat, delay);
-                lemma_ack_len(r, i as nat, delay);
-                lemma_pairs_step(r, i - 1);
-            }
-            if pl > max_len - len {
-                full = true;
-            } else {
-                ranges.push((gap, rl));
-                len = len + pl;
-                i = i + 1;
-            }
-        }
+        let r = self.ack_at(delay, max_len, Tracked(b));
         proof {
-            lemma_ack_valid(r, (i - 1) as nat, delay);
-            lemma_acked_seen(r, self.floor, self.seen@, (i - 1) as nat, delay);
-            if max_len >= FULL_ACK_LEN {
-                lemma_ack_complete(r, (i - 1) as nat, delay, max_len as int);
-            }
-            if full {
-                lemma_ack_grows(r, i as nat, (n - 1) as nat, delay);
+            if let Some(a) = r {
+                let k = a.ranges@.len();
+                if max_len >= FULL_ACK_LEN {
+                    lemma_ack_complete(self.ranges@, k, delay, max_len as int);
+                }
+                if k + 1 < n {
+                    lemma_ack_grows(self.ranges@, k + 1, (n - 1) as nat, delay);
+                }
             }
         }
         // §13.4 exceptions: see below.
@@ -864,8 +1008,7 @@ impl RecvPns {
         //# Network routing and path elements can
         //# change mid-connection; an endpoint MUST disable ECN if validation
         //# later fails.
-        let ranges = AckRanges::new(ranges);
-        Some(AckFrame { largest: hi0, delay, first_range: first, ranges, ecn: None })
+        r
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1

@@ -662,14 +662,14 @@ fn seal_pkt(p: &OutPacket, kp: &Option<KeyPair>, k: &mut KeyPhase, out: &mut Cap
         old(k).wf(),
         old(out).wf(),
         old(out)@.len() + out_packet_len(p@) <= old(out).cap(),
-        old(bud).n() >= c_protect_byte() * out_packet_len(p@) + c_dgram_pkt() - 2,
+        old(bud).n() >= c_protect_byte() * out_packet_len(p@) + c_dgram_pkt() - c_scan_pkt(),
     ensures
         final(k).wf(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + sealed_kp(p@, kp.deep_view(), old(k).view()).0,
         final(k).view() == sealed_kp(p@, kp.deep_view(), old(k).view()).1,
-        old(bud).n() - final(bud).n() <= c_protect_byte() * out_packet_len(p@) + c_dgram_pkt() - 2,
+        old(bud).n() - final(bud).n() <= c_protect_byte() * out_packet_len(p@) + c_dgram_pkt() - c_scan_pkt(),
 {
     hide(rfc_protect);
     hide(rfc_protect_kp);
@@ -700,7 +700,7 @@ fn seal_pkt(p: &OutPacket, kp: &Option<KeyPair>, k: &mut KeyPhase, out: &mut Cap
 
 /// Pass 2 of the seal (`protect_kept_c` with the key phase): each keyed packet protected in order, a 1-RTT one under
 /// the current keys and Key Phase bit while one more stays under the confidentiality limit (`KeyPhaseApi::can_seal`).
-/// At most `c_protect_byte()` per byte and `c_dgram_pkt() - 2` a packet (the scan and count take the other 2).
+/// At most `c_protect_byte()` per byte and `c_dgram_pkt() - c_scan_pkt()` a packet (the scan and count take the other 2).
 #[verifier::spinoff_prover]
 fn protect_kept_kp_c(
     d: &OutDatagram,
@@ -715,7 +715,7 @@ fn protect_kept_kp_c(
         old(k).wf(),
         old(out).wf(),
         old(out)@.len() + out_datagram_len(d@) <= old(out).cap(),
-        old(bud).n() >= c_protect_byte() * out_datagram_len(d@) + (c_dgram_pkt() - 2) * d@.packets.len(),
+        old(bud).n() >= c_protect_byte() * out_datagram_len(d@) + (c_dgram_pkt() - c_scan_pkt()) * d@.packets.len(),
     ensures
         final(k).wf(),
         final(out).wf(),
@@ -723,7 +723,7 @@ fn protect_kept_kp_c(
         final(out)@ == old(out)@ + protect_keyed_kp(d@.packets, keys.deep_view(), old(k).view()).0,
         final(k).view() == protect_keyed_kp(d@.packets, keys.deep_view(), old(k).view()).1,
         final(out)@.len() <= old(out)@.len() + out_datagram_len(d@),
-        old(bud).n() - final(bud).n() <= c_protect_byte() * out_datagram_len(d@) + (c_dgram_pkt() - 2)
+        old(bud).n() - final(bud).n() <= c_protect_byte() * out_datagram_len(d@) + (c_dgram_pkt() - c_scan_pkt())
             * d@.packets.len(),
 {
     hide(rfc_protect);
@@ -760,8 +760,8 @@ fn protect_kept_kp_c(
             out@ == start + protect_keyed_kp(ps.take(i as int), kd, k0).0,
             packets_len(ps) <= MAX_DATAGRAM,
             crate::api::cost::c_conn_call() == 0x1_0000,
-            n0 >= c_protect_byte() * packets_len(ps) + (c_dgram_pkt() - 2) * ps.len(),
-            n0 - bud.n() <= c_protect_byte() * packets_len(ps.take(i as int)) + (c_dgram_pkt() - 2) * i,
+            n0 >= c_protect_byte() * packets_len(ps) + (c_dgram_pkt() - c_scan_pkt()) * ps.len(),
+            n0 - bud.n() <= c_protect_byte() * packets_len(ps.take(i as int)) + (c_dgram_pkt() - c_scan_pkt()) * i,
         decreases d.packets.len() - i,
     {
         let p = &d.packets[i];
@@ -783,7 +783,7 @@ fn protect_kept_kp_c(
                 out_packet_len(p@) as int,
                 ps.len() as int,
                 i as int,
-                c_dgram_pkt() - 2,
+                c_dgram_pkt() - c_scan_pkt(),
             );
         }
         seal_pkt(p, &keys[si], k, out, Tracked(bud));
@@ -797,19 +797,6 @@ fn protect_kept_kp_c(
     proof {
         lemma_keyed_kp_le(ps, kd, k0);
     }
-}
-
-/// `x_protect_datagram` as the seal spends it: the pass over the packets, then the scan's and the count's unit each.
-proof fn lemma_dgram_split(d: SpecOutDatagram)
-    ensures
-        x_protect_datagram(d) == c_protect_byte() * out_datagram_len(d) + (c_dgram_pkt() - 2) * d.packets.len() + 2
-            * d.packets.len() + 1,
-        0 <= c_protect_byte() * out_datagram_len(d),
-        0 <= (c_dgram_pkt() - 2) * d.packets.len(),
-{
-    let np = d.packets.len();
-    assert((c_dgram_pkt() - 2) * np + 2 * np == c_dgram_pkt() * np && 0 <= (c_dgram_pkt() - 2) * np)
-        by (nonlinear_arith);
 }
 
 /// The seal under a key phase `k`: today's Decision 4, the whole-datagram test reading the key phase's count.
@@ -848,7 +835,7 @@ fn protect_some_kp(
     proof {
         lemma_dgram_split(d@);
     }
-    let (all, elic) = scan_b(d, keys, Tracked(bud));
+    let (all, elic) = scan(d, keys, Tracked(bud));
     let c = count_1rtt_b(d, Tracked(bud));
     let s = k.sent();
     assert(kd[0] == keys@[0].deep_view());

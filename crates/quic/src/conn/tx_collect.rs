@@ -1,6 +1,7 @@
 //! Transmit: choosing and collecting the frames of a packet.
 
 use byteq::list::List;
+use crate::flen::frame_size;
 use super::*;
 
 verus! {
@@ -195,10 +196,12 @@ impl Connection {
     /// The ACK for space `k`, if one goes in this packet: only with room for every remembered range
     /// (3d Task 2 binding), so it reports every ack-eliciting packet number not yet reported.
     #[verifier::spinoff_prover]
-    pub(super) fn start_frames(&self, k: PacketKind, room: usize, now: u64) -> (r: (List<Frame>, usize))
+    pub(super) fn start_frames(&self, k: PacketKind, room: usize, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (List<Frame>, usize))
         requires
+            old(bud).n() >= c_tx_ack(),
             self.wf(),
         ensures
+            old(bud).n() - final(bud).n() <= c_tx_ack(),
             tx_frames(frames_view(r.0@), k, r.0@.len() as int, r.1 as nat, room as nat),
             r.0@.len() <= 1,
             ack_ok(frames_view(r.0@), self.recv(k)),
@@ -244,16 +247,23 @@ impl Connection {
         //= reason=client-only
         //# A client MUST NOT send 0-RTT packets once it starts processing 1-RTT
         //# packets from the server.
-        match self.recv_ref(k).build_ack(now, self.local_tp.ack_delay_exponent, room) {
-            None => (fs, room),
-            // Every range or none, so an ACK reports every packet number not yet reported.
-            Some(a) => if a.ranges.len() + 1 != self.recv_ref(k).range_len() {
+        proof { self.recv(k).lemma_wf(); }
+        // Every range or none, so an ACK reports every packet number not yet reported.
+        if !self.recv_ref(k).ack_fits(now, self.local_tp.ack_delay_exponent, room, Tracked(bud)) {
+            return (fs, room);
+        }
+        match self.recv_ref(k).build_ack(now, self.local_tp.ack_delay_exponent, room, Tracked(bud)) {
+            None => {
+                proof {
+                    assert(false);
+                }
                 (fs, room)
-            } else {
+            },
+            Some(a) => {
                 let ghost g = a@;
                 let ghost rc = self.recv(k);
                 let f = Frame::Ack(a);
-                let n = frame_len(&f);
+                let n = frame_size(&f, Tracked(bud));
                 let ghost sf = f@;
                 fs.push(f);
                 proof {
@@ -298,11 +308,11 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
-            old(bud).n() >= c_tx_new_cid() + c_tx_retire_cid(),
+            old(bud).n() >= 1 + c_tx_new_cid() + c_tx_retire_cid(),
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
-            old(bud).n() - final(bud).n() <= c_tx_new_cid() + c_tx_retire_cid(),
+            old(bud).n() - final(bud).n() <= 1 + c_tx_new_cid() + c_tx_retire_cid(),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -339,7 +349,7 @@ impl Connection {
         let ghost n0 = fs@.len();
         let ghost s0 = *self;
         let ghost v0 = frames_view(fs@);
-        self.handshake_done_frame(left, fs, Ghost(base), Ghost(room));
+        self.handshake_done_frame(left, fs, Ghost(base), Ghost(room), Tracked(bud));
         proof {
             if fs@.len() == n0 + 1 {
                 assert(frames_view(fs@)[n0 as int] == fs@.last()@);
@@ -375,11 +385,14 @@ impl Connection {
         fs: &mut List<Frame>,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
     )
         requires
+            old(bud).n() >= 1,
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
+            old(bud).n() - final(bud).n() <= 1,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -412,7 +425,7 @@ impl Connection {
                 wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_HANDSHAKE_DONE);
                 assert(spec_frame_bytes(SpecFrame::HandshakeDone).len() == 1);
             }
-            if try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
+            if try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room), Tracked(bud)) {
                 self.hs_done = HsDone::Sent;
                 let ghost p = self.polled@.push(SpecFrame::HandshakeDone);
                 proof {
@@ -491,7 +504,7 @@ impl Connection {
             decreases self.local_cids.pending_spec().len(),
         {
             proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, (ISSUE_CAP_LIFETIME as nat + 1), (crate::cid::c_lc_find() + 2)); }
-            tick(Tracked(bud), 2);
+            tick(Tracked(bud), 1);
             proof { reveal(parts::wf_parts); reveal(Connection::tx_frame); }
             let f = match self.local_cids.pending_frame(Tracked(bud)) {
                 Some(f) => f,
@@ -500,7 +513,7 @@ impl Connection {
             proof {
                 assert(f@ is NewConnectionId);
             }
-            if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
+            if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room), Tracked(bud)) {
                 break;
             }
             let ghost c = *self;
@@ -579,13 +592,13 @@ impl Connection {
             decreases self.peer_cids.retires_owed(),
         {
             proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, n_tx_retire(), 2); }
-            tick(Tracked(bud), 2);
+            tick(Tracked(bud), 1);
             proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
             let f = match self.peer_cids.pending_retire() {
                 Some(f) => f,
                 None => break,
             };
-            if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
+            if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room), Tracked(bud)) {
                 break;
             }
             self.peer_cids.commit_retire();
@@ -638,15 +651,19 @@ impl Connection {
         pn_len: u8,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
     ) -> (p: OutPacket)
         requires
+            old(bud).n() >= MAX_DATAGRAM,
             self.wf(),
             fs@.len() >= 1,
             room <= MAX_DATAGRAM,
             tx_frames(frames_view(fs@), k, base, 0, room),
             min_pn_len(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), pn_len as nat),
         ensures
+            old(bud).n() - final(bud).n() <= MAX_DATAGRAM,
             p@.kind == k,
+            crate::datagram::frames_len(p@) <= MAX_DATAGRAM,
             p@.pn == self.sent(k).next_pn_spec(),
             p@.dcid == self.space_dcid(k),
             p@.frames == frames_view(fs@),
@@ -692,7 +709,10 @@ impl Connection {
         proof {
             assert(p@.frames == frames);
         }
-        add_sample_padding(&mut p);
+        proof {
+            assert(crate::datagram::frames_len(p@) <= MAX_DATAGRAM);
+        }
+        add_sample_padding(&mut p, Tracked(bud));
         proof {
             if fs@.len() == 1 && frames[0] is Ack {
                 lemma_ack_spans(frames[0]);
@@ -1099,7 +1119,7 @@ impl Connection {
             // The datagram's earlier packets keep their spaces' pieces pending, and `n` of them will be recorded.
             pend_of(old(self).pend@, k) == Multiset::<PieceKey>::empty(),
             n <= 3,
-            old(bud).n() >= c_tx_col(k),
+            old(bud).n() >= c_tx_frames(k) + crate::sent::MAX_REC_FRAMES + MAX_DATAGRAM,
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1132,6 +1152,7 @@ impl Connection {
             r matches Some((p, eliciting, ack_only)) ==> {
                 &&& final(self).phase_spec() is Open
                 &&& old(self).packet_ok(p@, k, room as nat)
+                &&& crate::datagram::frames_len(p@) <= MAX_DATAGRAM
                 &&& eliciting == exists|i: int|
                     0 <= i < p@.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p@.frames[i]))
                 &&& ack_only == !eliciting
@@ -1148,7 +1169,7 @@ impl Connection {
             r is None ==> final(self).pend@ == old(self).pend@,
             r matches Some((p, _, _)) ==> pend_of(final(self).pend@, k) == frame_pieces(p@.frames)
                 && pend_kept_but(old(self).pend@, final(self).pend@, k),
-            old(bud).n() - final(bud).n() <= c_tx_col(k),
+            old(bud).n() - final(bud).n() <= c_tx_frames(k) + crate::sent::MAX_REC_FRAMES + MAX_DATAGRAM,
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -1172,7 +1193,7 @@ impl Connection {
             },
         };
         let (fs, head) = self.frames_b(k, room, can_pad, n, now, Tracked(bud));
-        let eliciting = is_ack_eliciting(&fs);
+        let eliciting = is_ack_eliciting(&fs, Tracked(bud));
         proof {
             lemma_eliciting(fs@, head as int);
             lemma_polled_empty(self.polled@, frames_view(fs@), head as int);
@@ -1181,7 +1202,7 @@ impl Connection {
         if !eliciting && !(head == 1 && self.ack_due(k, now)) {
             return None;
         }
-        let p = self.make_packet(k, fs, pn_len, Ghost(head as int), Ghost(room as nat));
+        let p = self.make_packet(k, fs, pn_len, Ghost(head as int), Ghost(room as nat), Tracked(bud));
         Some((p, eliciting, !eliciting))
     }
 }

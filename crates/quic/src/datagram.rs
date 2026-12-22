@@ -3,12 +3,14 @@
 //! `OutDatagram`), with their exact protected lengths (RFC 9000 §12.2, §14, §17.2-17.3;
 //! RFC 9001 §5.4.2). 3e's `protect` produces `out_packet_len(p@)` bytes for each packet.
 use byteq::list::List;
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 use wire::varint::*;
 
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use crate::codes::*;
+use crate::flen::frames_size;
 use crate::frame::*;
 use crate::payload::*;
 #[allow(unused_imports)]
@@ -411,28 +413,21 @@ pub proof fn lemma_pad_exact(s: Seq<SpecOutPacket>, i: int, target: nat)
 // Executable code
 // =============================================================================
 
-// Measures frames by serializing them into a scratch buffer (at most 16 KiB of our own frames, never peer-sized); a per-variant frame_len would avoid the copy.
-fn frames_byte_len(frames: &List<Frame>, kind: PacketKind) -> (n: usize)
-    requires
-        frames.len() >= 1,
-        frames_sendable(frames_view(frames@), kind),
-    ensures
-        n == spec_frames_bytes(frames_view(frames@)).len(),
-{
-    let mut buf: Vec<u8> = Vec::new();
-    serialize_payload(frames, kind, &mut buf);
-    assert(buf@ =~= spec_frames_bytes(frames_view(frames@)));
-    buf.len()
+/// Measuring a datagram, or choosing the packet to pad: a unit per packet and at most one per byte.
+pub open spec fn c_dgram_len(s: Seq<SpecOutPacket>) -> nat {
+    s.len() + packets_len(s)
 }
 
 /// `plaintext_len(p@)`.
-fn plain_len(p: &OutPacket) -> (n: usize)
+fn plain_len(p: &OutPacket, Tracked(b): Tracked<&mut Budget>) -> (n: usize)
     requires
+        old(b).n() >= frames_len(p@),
         out_packet_sized(p@),
     ensures
+        old(b).n() - final(b).n() <= frames_len(p@),
         n == plaintext_len(p@),
 {
-    frames_byte_len(&p.frames, p.kind) + p.padding
+    frames_size(&p.frames, Tracked(b)) + p.padding
 }
 
 /// The packet's protected length, given its plaintext length `pt`.
@@ -454,20 +449,24 @@ fn len_from(p: &OutPacket, pt: usize) -> (n: usize)
 }
 
 /// The packet's protected length.
-pub fn packet_len(p: &OutPacket) -> (n: usize)
+pub fn packet_len(p: &OutPacket, Tracked(b): Tracked<&mut Budget>) -> (n: usize)
     requires
+        old(b).n() >= frames_len(p@),
         out_packet_sized(p@),
     ensures
+        old(b).n() - final(b).n() <= frames_len(p@),
         n == out_packet_len(p@),
 {
-    len_from(p, plain_len(p))
+    len_from(p, plain_len(p, Tracked(b)))
 }
 
 /// The datagram's length: its packets' protected lengths summed.
-pub fn datagram_len(d: &OutDatagram) -> (n: usize)
+pub fn datagram_len(d: &OutDatagram, Tracked(b): Tracked<&mut Budget>) -> (n: usize)
     requires
+        old(b).n() >= c_dgram_len(d@.packets),
         out_datagram_sized(d@),
     ensures
+        old(b).n() - final(b).n() <= c_dgram_len(d@.packets),
         n == out_datagram_len(d@),
 {
     let ghost s = d@.packets;
@@ -480,15 +479,19 @@ pub fn datagram_len(d: &OutDatagram) -> (n: usize)
             j <= s.len(),
             total == packets_len(s.take(j as int)),
             total <= 16434 * j,
+            old(b).n() >= c_dgram_len(s),
+            old(b).n() - b.n() <= j + total,
         decreases s.len() - j,
     {
         let ghost sj = s.take(j as int + 1);
         proof {
             assert(sj.drop_last() =~= s.take(j as int));
             assert(sj.last() == s[j as int]);
+            lemma_len_take(s, j as int + 1);
             lemma_overhead(s[j as int]);
         }
-        total = total + packet_len(&d.packets[j]);
+        tick(Tracked(b), 1);
+        total = total + packet_len(&d.packets[j], Tracked(b));
         j += 1;
     }
     assert(s.take(j as int) =~= s);
@@ -497,10 +500,12 @@ pub fn datagram_len(d: &OutDatagram) -> (n: usize)
 
 /// Pads `p` so its packet number and payload span at least 4 bytes (`MIN_PN_AND_PAYLOAD`):
 /// `padding = max(padding, 4 - pn_len - frames_len)`.
-pub fn add_sample_padding(p: &mut OutPacket)
+pub fn add_sample_padding(p: &mut OutPacket, Tracked(b): Tracked<&mut Budget>)
     requires
+        old(b).n() >= frames_len(old(p)@),
         out_packet_sized(old(p)@),
     ensures
+        old(b).n() - final(b).n() <= frames_len(old(p)@),
         final(p)@ == padded(old(p)@, (final(p)@.padding - old(p)@.padding) as nat),
         final(p)@.padding == if old(p)@.pn_len + plaintext_len(old(p)@) < MIN_PN_AND_PAYLOAD {
             MIN_PN_AND_PAYLOAD - old(p)@.pn_len - frames_len(old(p)@)
@@ -510,9 +515,37 @@ pub fn add_sample_padding(p: &mut OutPacket)
         out_packet_sized(final(p)@),
         final(p)@.pn_len + plaintext_len(final(p)@) >= MIN_PN_AND_PAYLOAD,
 {
-    let f = frames_byte_len(&p.frames, p.kind);
+    let f = frames_size(&p.frames, Tracked(b));
     // the CT root `pad_to`: no branch on the packet number length (RFC 9001 §9.5)
     p.padding = pad_to(p.pn_len, f, p.padding, MIN_PN_AND_PAYLOAD);
+}
+
+/// Packet `i`'s frames, one by one, within the measure of the packets through it.
+pub(crate) proof fn lemma_scan_step(s: Seq<SpecOutPacket>, i: int)
+    requires
+        0 <= i < s.len(),
+    ensures
+        c_dgram_len(s.take(i)) + 1 + s[i].frames.len() <= c_dgram_len(s.take(i + 1)) <= c_dgram_len(s),
+{
+    lemma_take_step(s, i);
+    lemma_len_take(s, i + 1);
+    crate::flen::lemma_frames_count(s[i].frames);
+}
+
+/// A prefix is no longer.
+pub(crate) proof fn lemma_len_take(s: Seq<SpecOutPacket>, j: int)
+    requires
+        0 <= j <= s.len(),
+    ensures
+        packets_len(s.take(j)) <= packets_len(s),
+    decreases s.len() - j,
+{
+    if j < s.len() {
+        lemma_take_step(s, j);
+        lemma_len_take(s, j + 1);
+    } else {
+        assert(s.take(j) =~= s);
+    }
 }
 
 proof fn lemma_take_step(s: Seq<SpecOutPacket>, j: int)
@@ -527,12 +560,13 @@ proof fn lemma_take_step(s: Seq<SpecOutPacket>, j: int)
 /// One step of `pick`'s scan: packet `j` is measured once and folded into the best packet
 /// so far and the running total (split from `pick` for the rlimit).
 #[verifier::spinoff_prover]
-fn pick_step(ps: &List<OutPacket>, j: usize, best_i: usize, best: usize, total: usize) -> (r: (
+fn pick_step(ps: &List<OutPacket>, j: usize, best_i: usize, best: usize, total: usize, Tracked(b): Tracked<&mut Budget>) -> (r: (
     usize,
     usize,
     usize,
 ))
     requires
+        old(b).n() >= 1 + frames_len(ps@[j as int]@),
         1 <= ps.len() <= 3,
         forall|k: int| 0 <= k < ps.len() ==> out_packet_sized(#[trigger] ps@[k]@),
         1 <= j < ps.len(),
@@ -542,6 +576,7 @@ fn pick_step(ps: &List<OutPacket>, j: usize, best_i: usize, best: usize, total: 
         total == packets_len(packets_view(ps@).take(j as int)),
         total <= 16434 * j,
     ensures
+        old(b).n() - final(b).n() <= 1 + frames_len(ps@[j as int]@),
         r.0 < ps.len(),
         r.1 == ps@[r.0 as int]@.pn_len + plaintext_len(ps@[r.0 as int]@),
         forall|k: int|
@@ -550,11 +585,12 @@ fn pick_step(ps: &List<OutPacket>, j: usize, best_i: usize, best: usize, total: 
         r.2 <= 16434 * (j + 1),
 {
     hide(frames_len);
+    tick(Tracked(b), 1);
     proof {
         lemma_take_step(packets_view(ps@), j as int);
         lemma_overhead(ps@[j as int]@);
     }
-    let pt = plain_len(&ps[j]);
+    let pt = plain_len(&ps[j], Tracked(b));
     let q = ps[j].pn_len as usize + pt;
     let (bi, b) = if q > best {
         (j, q)
@@ -565,13 +601,15 @@ fn pick_step(ps: &List<OutPacket>, j: usize, best_i: usize, best: usize, total: 
 }
 
 /// The first packet with the most packet number and plaintext bytes, its Length, and the
-/// datagram length; each packet is serialized once.
+/// datagram length; each packet is measured once.
 #[verifier::spinoff_prover]
-fn pick(ps: &List<OutPacket>) -> (r: (usize, usize, usize))
+fn pick(ps: &List<OutPacket>, Tracked(b): Tracked<&mut Budget>) -> (r: (usize, usize, usize))
     requires
+        old(b).n() >= c_dgram_len(packets_view(ps@)),
         1 <= ps.len() <= 3,
         forall|k: int| 0 <= k < ps.len() ==> out_packet_sized(#[trigger] ps@[k]@),
     ensures
+        old(b).n() - final(b).n() <= c_dgram_len(packets_view(ps@)),
         r.0 < ps.len(),
         r.1 == length_field(ps@[r.0 as int]@),
         r.2 == packets_len(packets_view(ps@)),
@@ -580,16 +618,17 @@ fn pick(ps: &List<OutPacket>) -> (r: (usize, usize, usize))
                 <= ps@[r.0 as int]@.pn_len + plaintext_len(ps@[r.0 as int]@),
 {
     let ghost s = packets_view(ps@);
-    let pt0 = plain_len(&ps[0]);
-    let mut best_i: usize = 0;
-    let mut best: usize = ps[0].pn_len as usize + pt0;
-    let mut total: usize = len_from(&ps[0], pt0);
-    let mut j: usize = 1;
     proof {
         lemma_take_step(s, 0);
         assert(s.take(0) =~= Seq::<SpecOutPacket>::empty());
         lemma_overhead(ps@[0]@);
+        lemma_len_take(s, 1);
     }
+    let pt0 = plain_len(&ps[0], Tracked(b));
+    let mut best_i: usize = 0;
+    let mut best: usize = ps[0].pn_len as usize + pt0;
+    let mut total: usize = len_from(&ps[0], pt0);
+    let mut j: usize = 1;
     while j < ps.len()
         invariant
             s == packets_view(ps@),
@@ -602,11 +641,18 @@ fn pick(ps: &List<OutPacket>) -> (r: (usize, usize, usize))
                 0 <= k < j ==> (#[trigger] ps@[k]@).pn_len + plaintext_len(ps@[k]@) <= best,
             total == packets_len(s.take(j as int)),
             total <= 16434 * j,
+            old(b).n() >= c_dgram_len(s),
+            old(b).n() - b.n() <= j + total,
         decreases ps.len() - j,
     {
-        let (bi, b, t) = pick_step(ps, j, best_i, best, total);
+        proof {
+            lemma_len_take(s, j as int + 1);
+            lemma_take_step(s, j as int);
+            assert(s[j as int] == ps@[j as int]@);
+        }
+        let (bi, bl, t) = pick_step(ps, j, best_i, best, total, Tracked(b));
         best_i = bi;
-        best = b;
+        best = bl;
         total = t;
         j += 1;
     }
@@ -618,13 +664,15 @@ fn pick(ps: &List<OutPacket>) -> (r: (usize, usize, usize))
 /// datagram is exactly `target` bytes. 3d2 calls it with 1200 for every datagram that carries
 /// an ack-eliciting Initial.
 #[verifier::spinoff_prover]
-pub fn pad_datagram(d: &mut OutDatagram, target: usize)
+pub fn pad_datagram(d: &mut OutDatagram, target: usize, Tracked(b): Tracked<&mut Budget>)
     requires
+        old(b).n() >= c_dgram_len(old(d)@.packets),
         1 <= old(d)@.packets.len() <= 3,
         out_datagram_sized(old(d)@),
         out_datagram_len(old(d)@) <= target,
         MIN_INITIAL_DATAGRAM <= target <= MAX_DATAGRAM,
     ensures
+        old(b).n() - final(b).n() <= c_dgram_len(old(d)@.packets),
         final(d)@.path == old(d)@.path,
         final(d)@.packets.len() == old(d)@.packets.len(),
         out_datagram_len(final(d)@) == target,
@@ -652,7 +700,7 @@ pub fn pad_datagram(d: &mut OutDatagram, target: usize)
             assert(s[k] == d.packets@[k]@);
         }
     }
-    let (i, lf, total) = pick(&d.packets);
+    let (i, lf, total) = pick(&d.packets, Tracked(b));
     let gap = target - total;
     let long = match d.packets[i].kind {
         PacketKind::OneRtt => false,
@@ -716,11 +764,13 @@ proof fn lemma_len_pad0(s: Seq<SpecOutPacket>, x: nat)
 
 /// Ruling P6F2-R1: pads a long-header packet so its Length is at least 64, which takes the 2-byte varint, so the
 /// 1200-byte padding `pad_first` adds later grows the packet by exactly its own size and can fill any gap.
-pub fn add_len_padding(p: &mut OutPacket)
+pub fn add_len_padding(p: &mut OutPacket, Tracked(b): Tracked<&mut Budget>)
     requires
+        old(b).n() >= frames_len(old(p)@),
         out_packet_sized(old(p)@),
         is_long(old(p)@),
     ensures
+        old(b).n() - final(b).n() <= frames_len(old(p)@),
         final(p)@ == padded(old(p)@, (final(p)@.padding - old(p)@.padding) as nat),
         final(p)@.padding >= old(p)@.padding,
         length_field(final(p)@) >= 64,
@@ -729,7 +779,7 @@ pub fn add_len_padding(p: &mut OutPacket)
         out_packet_sized(final(p)@),
         forall|la: Option<u64>| #[trigger] out_packet_wf(old(p)@, la) ==> out_packet_wf(final(p)@, la),
 {
-    let f = frames_byte_len(&p.frames, p.kind);
+    let f = frames_size(&p.frames, Tracked(b));
     // the CT root `pad_to`: Length is at least 64 when the packet number, frames and padding span 64 less the tag
     p.padding = pad_to(p.pn_len, f, p.padding, 64 - AEAD_TAG_LEN);
     proof {
@@ -757,8 +807,9 @@ fn no_packet() -> (r: OutPacket)
 /// Ruling P6F2-R1: pads packet 0, a long header with a 2-byte Length, by the gap to `target`, so the
 /// datagram is exactly `target` bytes; returns the padding added.
 #[verifier::spinoff_prover]
-pub fn pad_first(d: &mut OutDatagram, target: usize) -> (x: usize)
+pub fn pad_first(d: &mut OutDatagram, target: usize, Tracked(b): Tracked<&mut Budget>) -> (x: usize)
     requires
+        old(b).n() >= c_dgram_len(old(d)@.packets),
         1 <= old(d)@.packets.len() <= 3,
         out_datagram_sized(old(d)@),
         out_datagram_len(old(d)@) <= target,
@@ -766,6 +817,7 @@ pub fn pad_first(d: &mut OutDatagram, target: usize) -> (x: usize)
         is_long(old(d)@.packets[0]),
         length_field(old(d)@.packets[0]) >= 64,
     ensures
+        old(b).n() - final(b).n() <= c_dgram_len(old(d)@.packets),
         x == target - out_datagram_len(old(d)@),
         final(d)@.path == old(d)@.path,
         final(d)@.packets == old(d)@.packets.update(0, padded(old(d)@.packets[0], x as nat)),
@@ -776,7 +828,7 @@ pub fn pad_first(d: &mut OutDatagram, target: usize) -> (x: usize)
             #[trigger] out_packet_wf(old(d)@.packets[0], la) ==> out_packet_wf(final(d)@.packets[0], la),
 {
     let ghost s = old(d)@.packets;
-    let total = datagram_len(d);
+    let total = datagram_len(d, Tracked(b));
     let x = target - total;
     proof {
         lemma_overhead(s[0]);

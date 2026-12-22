@@ -38,7 +38,7 @@ use crate::payload::*;
 use crate::pkt_ct::*;
 #[allow(unused_imports)]
 use crate::protect_b::*;
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 #[allow(unused_imports)]
 use crypto::gcm_sel::*;
@@ -484,8 +484,12 @@ pub(crate) fn protect_bytes(p: &OutPacket, k: &PacketKeys, Tracked(bud): Tracked
 
 /// Pass 1 of `protect_datagram`: whether every packet is keyed, and whether an ack-eliciting
 /// Initial is among them.
-pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3]) -> (r: (bool, bool))
+/// Whether every packet has its key, and whether an Initial elicits an ACK: a unit per packet and per Initial's frame.
+pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool))
+    requires
+        old(bud).n() >= c_dgram_len(d@.packets),
     ensures
+        old(bud).n() - final(bud).n() <= c_dgram_len(d@.packets),
         r.0 == all_keyed(d@.packets, keys.deep_view()),
         r.1 == has_eliciting_initial(d@.packets),
 {
@@ -494,9 +498,15 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3]) -> (r: (bool, b
     let mut all = true;
     let mut elic = false;
     let mut i: usize = 0;
+    proof {
+        lemma_len_take(ps, ps.len() as int);
+        assert(ps.take(0) =~= Seq::<SpecOutPacket>::empty());
+    }
     while i < d.packets.len()
         invariant
             i <= d.packets.len() == ps.len(),
+            old(bud).n() >= c_dgram_len(ps),
+            old(bud).n() - bud.n() <= c_dgram_len(ps.take(i as int)),
             ps == d@.packets,
             kd == keys.deep_view(),
             all ==> forall|j: int| 0 <= j < i ==> (#[trigger] kd[space_idx(ps[j].kind)]) is Some,
@@ -508,6 +518,10 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3]) -> (r: (bool, b
                 ),
         decreases d.packets.len() - i,
     {
+        proof {
+            lemma_scan_step(ps, i as int);
+        }
+        tick(Tracked(bud), 1);
         let p = &d.packets[i];
         assert(ps[i as int] == p@);
         let si = sidx(p.kind);
@@ -520,7 +534,7 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3]) -> (r: (bool, b
             PacketKind::Initial => true,
             _ => false,
         };
-        if initial && is_ack_eliciting(&p.frames) {
+        if initial && is_ack_eliciting(&p.frames, Tracked(bud)) {
             proof {
                 let f = choose|f: int|
                     0 <= f < p.frames@.len() && ack_eliciting(
@@ -543,6 +557,7 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3]) -> (r: (bool, b
         i += 1;
     }
     proof {
+        assert(ps.take(ps.len() as int) =~= ps);
         if !elic && has_eliciting_initial(ps) {
             let (a, b) = choose|a: int, b: int|
                 0 <= a < ps.len() && ps[a].kind is Initial && 0 <= b < ps[a].frames.len()
@@ -551,106 +566,6 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3]) -> (r: (bool, b
         }
     }
     (all, elic)
-}
-
-/// What the test-side `protect_datagram` pays a byte: `c_seal_ct`'s constant over a packet's at least 21 bytes.
-pub open spec fn c_seal_byte() -> nat {
-    0x4000
-}
-
-/// Appends `rfc_protect_datagram(d, keys)`: the packets in order, each with its space's `tx`
-/// keys, skipping unkeyed ones unless that would leave an ack-eliciting Initial short of 1200
-/// bytes, in which case nothing is written.
-#[verifier::spinoff_prover]
-pub fn protect_datagram(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>, Tracked(bud): Tracked<
-    &mut Budget,
->)
-    requires
-        old(bud).n() >= c_seal_byte() * out_datagram_len(d@),
-        forall|i: int| 0 <= i < d@.packets.len() ==> protect_ok(#[trigger] d@.packets[i]),
-    ensures
-        final(out)@ == old(out)@ + rfc_protect_datagram(d@, keys.deep_view()),
-        final(out)@.len() <= old(out)@.len() + out_datagram_len(d@),
-        all_keyed(d@.packets, keys.deep_view()) ==> final(out)@.len() == old(out)@.len()
-            + out_datagram_len(d@),
-        // §14.1: a keyed ack-eliciting Initial goes out with the whole datagram or not at all.
-        kept_eliciting_initial(d@.packets, keys.deep_view()) && final(out)@.len() > old(out)@.len()
-            ==> final(out)@.len() == old(out)@.len() + out_datagram_len(d@),
-        // the CT roots' work, per byte
-        old(bud).n() - final(bud).n() <= c_seal_byte() * out_datagram_len(d@),
-{
-    hide(rfc_protect);
-    hide(has_eliciting_initial);
-    hide(all_keyed);
-    let ghost kd = keys.deep_view();
-    let ghost ps = d@.packets;
-    let ghost start = out@;
-    proof {
-        lemma_keyed_len(ps, kd);
-    }
-    let (all, elic) = scan(d, keys);
-    assert(kd[0] == keys@[0].deep_view());
-    if !all && elic && keys[0].is_some() {
-        assert(rfc_protect_datagram(d@, kd) =~= Seq::<u8>::empty());
-        assert(out@ =~= start + rfc_protect_datagram(d@, kd));
-        return ;
-    }
-    protect_kept(d, keys, out, Tracked(bud));
-}
-
-/// Pass 2 of `protect_datagram`: each keyed packet, protected with its space's `tx` keys, in
-/// order.
-#[verifier::spinoff_prover]
-fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>, Tracked(bud): Tracked<
-    &mut Budget,
->)
-    requires
-        old(bud).n() >= c_seal_byte() * out_datagram_len(d@),
-        forall|i: int| 0 <= i < d@.packets.len() ==> protect_ok(#[trigger] d@.packets[i]),
-    ensures
-        final(out)@ == old(out)@ + protect_keyed(d@.packets, keys.deep_view()),
-        old(bud).n() - final(bud).n() <= c_seal_byte() * out_datagram_len(d@),
-{
-    hide(rfc_protect);
-    hide(protect_ok);
-    hide(packets_len);
-    let ghost kd = keys.deep_view();
-    let ghost ps = d@.packets;
-    let ghost start = out@;
-    assert(ps.take(0) =~= Seq::<SpecOutPacket>::empty());
-    let mut i: usize = 0;
-    while i < d.packets.len()
-        invariant
-            i <= d.packets.len() == ps.len(),
-            ps == d@.packets,
-            kd == keys.deep_view(),
-            forall|j: int| 0 <= j < ps.len() ==> protect_ok(#[trigger] ps[j]),
-            out@ == start + protect_keyed(ps.take(i as int), kd),
-            old(bud).n() >= c_seal_byte() * packets_len(ps),
-            old(bud).n() - bud.n() <= c_seal_byte() * packets_len(ps.take(i as int)),
-        decreases d.packets.len() - i,
-    {
-        let p = &d.packets[i];
-        assert(ps[i as int] == p@);
-        let si = sidx(p.kind);
-        assert(kd[si as int] == keys@[si as int].deep_view());
-        proof {
-            lemma_kept_step(ps, kd, i as int);
-        }
-        match &keys[si] {
-            Some(kp) => {
-                assert(protect_ok(ps[i as int]));
-                assert(out_packet_len(ps[i as int]) >= 1) by {
-                    reveal(protect_ok);
-                }
-                protect(p, &kp.tx, out, Tracked(bud));
-            },
-            None => {},
-        }
-        i += 1;
-        assert(out@ =~= start + protect_keyed(ps.take(i as int), kd));
-    }
-    assert(ps.take(ps.len() as int) =~= ps);
 }
 
 // =============================================================================

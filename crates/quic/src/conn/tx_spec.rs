@@ -1,6 +1,7 @@
 //! What the frame helpers and the commit say of a transmit (spec fns and lemmas).
 
 use byteq::list::List;
+use crate::flen::frame_size;
 use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
@@ -693,20 +694,6 @@ pub(super) proof fn lemma_pn_step(log: Seq<SpecOutDatagram>, d: SpecOutDatagram,
     }
 }
 
-// Measures a frame by serializing it into a scratch buffer, one small frame per call (a constant bound per frame).
-/// The frame's encoded length.
-pub(super) fn frame_len(f: &Frame) -> (n: usize)
-    requires
-        frame_wf(f@),
-    ensures
-        n == spec_frame_bytes(f@).len(),
-{
-    let mut buf: Vec<u8> = Vec::new();
-    serialize_frame(f, &mut buf);
-    assert(buf@ =~= spec_frame_bytes(f@));
-    buf.len()
-}
-
 /// `add_space_packet`'s push of packet `v` (space `k`) after `s`: every packet measurable, the polled frames placed,
 /// and `pad` the Initial-elicits flag (split from it for the rlimit).
 #[verifier::spinoff_prover]
@@ -820,8 +807,10 @@ pub(super) fn try_place(
     Ghost(k): Ghost<PacketKind>,
     Ghost(base): Ghost<int>,
     Ghost(room): Ghost<nat>,
+    Tracked(bud): Tracked<&mut Budget>,
 ) -> (placed: bool)
     requires
+        old(bud).n() >= 1,
         tx_frames(frames_view(old(fs)@), k, base, *old(left) as nat, room),
         frame_wf(f@),
         frame_permitted(spec_frame_type(f@), k),
@@ -829,6 +818,7 @@ pub(super) fn try_place(
         !(f@ is PathChallenge) && !(f@ is PathResponse),
         piece_of(f@) is None,
     ensures
+        old(bud).n() - final(bud).n() <= 1,
         tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
         extends(frames_view(old(fs)@), frames_view(final(fs)@)),
         frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
@@ -842,7 +832,7 @@ pub(super) fn try_place(
     if fs.len() >= crate::sent::MAX_REC_FRAMES {
         return false;
     }
-    let n = frame_len(&f);
+    let n = frame_size(&f, Tracked(bud));
     if n > *left {
         return false;
     }

@@ -5382,18 +5382,16 @@ fn emit(
     if out.len() >= crate::sent::MAX_REC_FRAMES {
         return false;
     }
-    // Control frames are serialized twice (once to measure); `varint_len` would compute the length.
-    let mut b: Vec<u8> = Vec::new();
-    serialize_frame(&f, &mut b);
+    let n = crate::flen::flat_size(&f);
     proof {
         lemma_frame_type_small(f@);
     }
-    if b.len() <= *room {
+    if n <= *room {
         proof {
-            lemma_out_push(s0, pre, budget, out@, *room, f, (*room - b.len()) as usize);
+            lemma_out_push(s0, pre, budget, out@, *room, f, (*room - n) as usize);
             lemma_out_tx_push(cur, pre.len() as int, out@, f);
         }
-        *room = *room - b.len();
+        *room = *room - n;
         out.push(f);
         true
     } else {

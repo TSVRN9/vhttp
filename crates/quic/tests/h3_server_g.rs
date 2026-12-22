@@ -663,7 +663,7 @@ fn padded_initial_counts_its_padding() {
         let d = c.poll_transmit_b(0, Tracked::assume_new()).unwrap();
         assert_eq!(d.packets.len(), 1 + coalesced as usize);
         assert!(d.packets[0].padding > 1000);
-        assert_eq!(quic::datagram::datagram_len(&d), 1200);
+        assert_eq!(quic::datagram::datagram_len(&d, Tracked::assume_new()), 1200);
         assert_eq!(before - c.send_room(0, Tracked::assume_new()), 1200);
     }
 }
@@ -689,7 +689,7 @@ fn path_responses_share_a_counted_datagram() {
             break;
         }
         assert_eq!(out.len(), 1);
-        assert_eq!(datagram_len(&out[0]), 1200);
+        assert_eq!(datagram_len(&out[0], Tracked::assume_new()), 1200);
         assert_eq!(out[0].packets[0].frames.len(), 4);
         assert_eq!(before - c.send_room(0, Tracked::assume_new()), 1200);
         sent += 1200;

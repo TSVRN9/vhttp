@@ -683,22 +683,57 @@ pub open spec fn c_disc() -> nat {
 /// One packet of space `k`'s frames: its CID frames and its stream poll (1-RTT) or its CRYPTO chunk.
 pub open spec fn c_tx_fr(k: PacketKind) -> nat {
     if k is OneRtt {
-        c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream()
+        1 + c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream()
     } else {
         c_tx_crypto()
     }
 }
 
-/// QC6-CUT5: collecting a packet of space `k`: its frames and the send-room query on `rs` (RFC 9002 §7).
+/// A packet's ACK: whether it fits, its ranges' buffer and copy, its length.
+pub open spec fn c_tx_ack() -> nat {
+    4 * crate::ack_track::MAX_ACK_RANGES as nat + 2
+}
+
+/// QC6-CUT5: collecting space `k`'s frames: the ACK, a PING, the rest, and the send-room query on `rs` (RFC 9002 §7).
+pub open spec fn c_tx_frames(k: PacketKind) -> nat {
+    c_tx_ack() + 1 + c_tx_fr(k) + crate::api::cost::x_rec(0)
+}
+
+/// A packet of space `k`: its frames, the scan for one that elicits, and its two paddings' measures.
+pub open spec fn c_tx_build(k: PacketKind) -> nat {
+    c_tx_frames(k) + crate::sent::MAX_REC_FRAMES as nat + 2 * MAX_DATAGRAM as nat
+}
+
+/// `c_tx_build` once the datagram so far is measured.
 pub open spec fn c_tx_col(k: PacketKind) -> nat {
-    c_tx_fr(k) + crate::api::cost::x_rec(0)
+    c_tx_dlen() + c_tx_build(k)
+}
+
+/// One measure of a datagram (`c_dgram_len`): its at most three packets and its bytes.
+pub open spec fn c_tx_dlen() -> nat {
+    3 + MAX_DATAGRAM as nat
+}
+
+/// A CONNECTION_CLOSE datagram: its at most two packets built and numbered, then measured twice.
+pub open spec fn c_tx_close() -> nat {
+    2 * (1 + MAX_DATAGRAM as nat) + 2 + 2 * c_tx_dlen()
 }
 
 /// QC6-CUT5: an ack-eliciting packet's record on `rs` (RFC 9002 A.5 `OnPacketSent`): its descriptors (D19) and the
 /// store's insert.
-pub open spec fn c_tx_com() -> nat {
-    crate::rec_frames::c_rec_frames(crate::sent::MAX_REC_FRAMES as nat) + crate::sent_store::c_st_sent()
+pub open spec fn c_tx_rec() -> nat {
+    MAX_DATAGRAM as nat + crate::rec_frames::c_rec_frames(crate::sent::MAX_REC_FRAMES as nat) + crate::sent_store::c_st_sent()
         + crate::api::cost::x_rec(0)
+}
+
+/// `c_tx_rec` once the packet's frames are scanned for one that elicits.
+pub open spec fn c_tx_com() -> nat {
+    1 + crate::sent::MAX_REC_FRAMES as nat + c_tx_rec()
+}
+
+/// A path datagram: its frames taken, padded, recorded and logged.
+pub open spec fn c_tx_path() -> nat {
+    MAX_RESPONSES as nat + 1 + 2 * c_tx_dlen() + c_tx_rec()
 }
 
 /// One packet of space `k`: collected, and recorded once its datagram is padded.
@@ -713,12 +748,12 @@ pub open spec fn c_tx_pkts() -> nat {
 
 /// The windows of the paths owed a PATH frame, each read once (`choose_path`).
 pub open spec fn c_paths() -> nat {
-    MAX_PATHS as nat * crate::api::cost::x_rec(0)
+    MAX_PATHS as nat * (1 + crate::api::cost::x_rec(0))
 }
 
-/// One datagram: a path datagram, or one of data once no path datagram fits.
+/// One datagram: a path datagram, or one of data once no path datagram fits, padded and logged.
 pub open spec fn c_tx_one() -> nat {
-    c_paths() + c_tx_pkts()
+    c_paths() + c_tx_pkts() + 2 * c_tx_dlen()
 }
 
 /// One datagram's packets collected; their records (`c_tx_com` each) follow in one pass.
@@ -751,7 +786,7 @@ pub open spec fn c_tx() -> nat {
 /// The record's part as a number.
 pub proof fn lemma_tx_com()
     ensures
-        c_tx_com() + crate::api::cost::x_rec(0) <= 0x1000,
+        c_tx_com() + crate::api::cost::x_rec(0) <= 0x1600,
 {
     crate::api::cost::lemma_rec_cost_values();
     crate::sent_store::lemma_st_costs();
@@ -800,7 +835,8 @@ pub proof fn lemma_tx_fits()
     crate::api::cost::lemma_rec_cost_values();
     lemma_tx_com();
     assert(c_free() <= 0x25_0000) by (compute);
-    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 + 0x25_0000 <= 0x46_0000) by (compute);
+    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 1 + 3 * (0x1600 + c_tx_dlen() + c_tx_ack() + 1
+        + 16 + 2 * 1200) + 2 * c_tx_dlen() + 0x25_0000 <= 0x46_8000) by (compute);
 }
 
 } // verus!

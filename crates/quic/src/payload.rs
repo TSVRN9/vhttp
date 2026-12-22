@@ -474,8 +474,11 @@ pub fn is_frame_permitted(ty: u64, k: PacketKind) -> (r: bool)
 
 /// Whether a packet carrying `frames` is ack-eliciting: some frame is not PADDING, ACK or
 /// CONNECTION_CLOSE.
-pub fn is_ack_eliciting(frames: &List<Frame>) -> (r: bool)
+pub fn is_ack_eliciting(frames: &List<Frame>, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(b).n() >= frames@.len(),
     ensures
+        old(b).n() - final(b).n() <= frames@.len(),
         r == exists|i: int|
             0 <= i < frames.len() && ack_eliciting(spec_frame_type(#[trigger] frames@[i]@)),
 {
@@ -483,10 +486,13 @@ pub fn is_ack_eliciting(frames: &List<Frame>) -> (r: bool)
     while i < frames.len()
         invariant
             i <= frames.len(),
+            old(b).n() >= frames@.len(),
+            old(b).n() - b.n() == i,
             forall|j: int|
                 0 <= j < i ==> !ack_eliciting(spec_frame_type(#[trigger] frames@[j]@)),
         decreases frames.len() - i,
     {
+        tick(Tracked(b), 1);
         let ty = frame_type_of(&frames[i]);
         if !(ty == FRAME_PADDING || ty == FRAME_ACK || ty == FRAME_ACK_ECN || ty
             == FRAME_CONNECTION_CLOSE || ty == FRAME_CONNECTION_CLOSE_APP) {

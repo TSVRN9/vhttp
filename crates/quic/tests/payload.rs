@@ -113,11 +113,11 @@ fn ack_eliciting() {
     let ack =
         || Frame::Ack(AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
     let close = Frame::ConnectionClose { app: false, error_code: 0, frame_type: 0, reason: vec![] };
-    assert!(!is_ack_eliciting(&vec![ack()].into()));
-    assert!(is_ack_eliciting(&vec![ack(), Frame::Ping].into()));
-    assert!(!is_ack_eliciting(&vec![close].into()));
-    assert!(is_ack_eliciting(&vec![Frame::Crypto { offset: 0, data: vec![1] }].into()));
-    assert!(!is_ack_eliciting(&vec![].into()));
+    assert!(!is_ack_eliciting(&vec![ack()].into(), Tracked::assume_new()));
+    assert!(is_ack_eliciting(&vec![ack(), Frame::Ping].into(), Tracked::assume_new()));
+    assert!(!is_ack_eliciting(&vec![close].into(), Tracked::assume_new()));
+    assert!(is_ack_eliciting(&vec![Frame::Crypto { offset: 0, data: vec![1] }].into(), Tracked::assume_new()));
+    assert!(!is_ack_eliciting(&vec![].into(), Tracked::assume_new()));
 }
 
 #[test]

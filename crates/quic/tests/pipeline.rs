@@ -11,6 +11,7 @@ use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
 use quic::pipeline::*;
 use quic::protect::*;
+use quic::protect_b::protect_datagram_w;
 use quic::tp::TransportParams;
 use vstd::prelude::Tracked;
 
@@ -25,7 +26,12 @@ fn refeed_one_rtt(c: &mut Connection, d: &[u8], path: u64, now: u64, rand: &[u8;
     refeed_one_rtt_b(c, d, path, now, rand, keys, Tracked::assume_new())
 }
 fn transmit(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>) -> Option<u64> {
-    transmit_b(c, now, keys, out, Tracked::assume_new())
+    out.clear();
+    let d = c.poll_transmit_b(now, Tracked::assume_new())?;
+    let mut w = byteq::capvec::CapVec::new(datagram_len(&d, Tracked::assume_new()));
+    protect_datagram_w(&d, keys, &mut w, Tracked::assume_new());
+    out.extend_from_slice(w.as_slice());
+    Some(d.path)
 }
 
 /// Server view: Initial keys only.
@@ -233,7 +239,7 @@ fn timeout_settles() {
     let mut c = accepted_a2();
     let mut out = Vec::new();
     while transmit(&mut c, 0, &K, &mut out).is_some() {}
-    let t = c.next_timeout().unwrap();
+    let t = c.next_timeout(Tracked::assume_new()).unwrap();
     c.on_timeout_b(t, &rnd(4), Tracked::assume_new());
     let _v = c.poll_cid_updates_b(Tracked::assume_new());
     let mut n = 0;
@@ -241,7 +247,7 @@ fn timeout_settles() {
         n += 1;
         assert!(n < 1024);
     }
-    assert!(c.next_timeout().map_or(true, |u| u > t));
+    assert!(c.next_timeout(Tracked::assume_new()).map_or(true, |u| u > t));
 }
 
 /// An error from a packet the gate would drop does not close: here an Initial on a path other

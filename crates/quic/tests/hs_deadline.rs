@@ -27,7 +27,7 @@ fn accepted(t0: u64) -> Connection {
 /// Runs the connection's timers due by `now`, as the shell does, and drains its sends; the time it closed, if it did.
 fn run_to(c: &mut Connection, now: u64) -> Option<u64> {
     for _ in 0..1000 {
-        match c.next_timeout() {
+        match c.next_timeout(Tracked::assume_new()) {
             Some(t) if t <= now => {
                 c.on_timeout_b(t, &rnd(3), Tracked::assume_new());
                 if c.phase() == Phase::Closed {

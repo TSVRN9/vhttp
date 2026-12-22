@@ -33,6 +33,7 @@ pub mod crypto_count;
 pub mod crypto_stream;
 mod crx;
 pub mod datagram;
+pub mod flen;
 pub mod flow;
 pub mod frags;
 pub mod frame;

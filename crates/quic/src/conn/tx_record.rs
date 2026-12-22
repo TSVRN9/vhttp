@@ -793,25 +793,28 @@ impl Connection {
             Connection::pass_kept(o, *old(self), now),
             built_sizes(old(self).rs, d@.packets),
             recorded(old(self).rs, d@.packets, i as int),
-            old(bud).n() >= c_tx_com(),
+            old(bud).n() >= c_tx_com() - 1,
         ensures
             final(self).wf(),
             Connection::rec_mid(o, *final(self), d@.packets, i + 1),
             Connection::pass_kept(o, *final(self), now),
             built_sizes(final(self).rs, d@.packets),
             recorded(final(self).rs, d@.packets, i + 1),
-            old(bud).n() - final(bud).n() <= c_tx_com(),
+            old(bud).n() - final(bud).n() <= c_tx_com() - 1,
     {
         hide(Connection::streams_tx);
         let ghost s = d@.packets;
         let p = &d.packets[i];
         proof {
             assert(s[i as int] == p@);
+            assert(o.unrec_at(s, i as int)) by {
+                reveal(Connection::unrec);
+            }
             assert(p.frames@.len() == p@.frames.len());
             assert forall|j: int| 0 <= j < p@.frames.len() implies p@.frames[j] == #[trigger] p.frames@[j]@ by {}
             assert forall|j: int| 0 <= j < p.frames@.len() implies p.frames@[j]@ == #[trigger] p@.frames[j] by {}
         }
-        if is_ack_eliciting(&p.frames) {
+        if is_ack_eliciting(&p.frames, Tracked(bud)) {
             let ghost c = *self;
             proof {
                 c.lemma_active_flight();
@@ -913,6 +916,7 @@ impl Connection {
                         i + 1 <= 3,
                 ;
             }
+            tick(Tracked(bud), 1);
             self.record_at_b(d, i, now, Ghost(o), Tracked(bud));
             i += 1;
         }
