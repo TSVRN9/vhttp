@@ -1,9 +1,9 @@
-# Index (crates/db-btree): interface
+# Index (db/btree, crate dbtree): interface
 
-Status: `store.rs` (the page store trait) is final and implemented by `mem::MemStore`; the `BTree` signatures below are the
+Status: everything below is implemented and verified.
 frozen target, filled bottom-up (node codec, ghost tree, update, btree).
 
-## Below: `store::PageStore` (the transaction layer implements it)
+## Below: `store::PageTxn` (the transaction layer implements it)
 
 Pages of `PAGE` = 4096 bytes by `u64` id, inside one transaction. Spec state: `wf()`, `pages() -> Map<u64, Seq<u8>>`,
 ghost counters `reads()` and `writes()`. Ops: `read`, `write`, `alloc`, `free`; exact contracts in `src/store.rs`.

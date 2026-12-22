@@ -6,7 +6,7 @@ use crate::tree::*;
 use crate::update::*;
 use dbspec::bytes::*;
 #[allow(unused_imports)]
-use dbspec::seams::{opt_view, pairs_view};
+use dbspec::seams::*;
 use vstd::prelude::*;
 
 verus! {
@@ -499,7 +499,7 @@ proof fn lemma_scan_from(s: Seq<(Bytes, Bytes)>, m: KvMap, from: Bytes, u: Bytes
 }
 
 /// The batch from the leaf at `u`, when `[from, u)` holds nothing.
-fn rest(d: Down, u: &[u8], from: &[u8], to: Option<&[u8]>, Ghost(t): Ghost<Tree>, Ghost(m): Ghost<KvMap>) -> (b: Batch)
+fn rest(d: Down, u: &[u8], Ghost(from): Ghost<Bytes>, to: Option<&[u8]>, Ghost(t): Ghost<Tree>, Ghost(m): Ghost<KvMap>) -> (b: Batch)
     requires
         d.leaf@.leaf,
         d.cells@ == d.leaf@.cells,
@@ -509,13 +509,13 @@ fn rest(d: Down, u: &[u8], from: &[u8], to: Option<&[u8]>, Ghost(t): Ghost<Tree>
         in_range(u@, u@, hiv(d.hi)),
         agree(t, d.leaf@, u@, hiv(d.hi)),
         forall|k: Bytes, v: Bytes| #[trigger] has_kv(t, k, v) <==> m.contains_pair(k, v),
-        is_scan(Seq::empty(), m, from@, Some(u@)),
-        lex_lt(from@, u@),
+        is_scan(Seq::empty(), m, from, Some(u@)),
+        lex_lt(from, u@),
     ensures
-        is_scan(pairs_view(b.entries@), m, from@, upto(b.next, opt_view(to))),
+        is_scan(pairs_view(b.entries@), m, from, upto(b.next, opt_view(to))),
         b.next matches Some(n) ==> {
             &&& b.entries@.len() > 0
-            &&& lex_lt(from@, n@)
+            &&& lex_lt(from, n@)
             &&& opt_view(to) matches Some(t) ==> lex_lt(n@, t)
         },
 {
@@ -523,8 +523,8 @@ fn rest(d: Down, u: &[u8], from: &[u8], to: Option<&[u8]>, Ghost(t): Ghost<Tree>
         let entries = take_range(&d.cells, u, as_opt(&d.hi));
         proof {
             lemma_scan(pairs_view(entries@), t, d.leaf@, m, u@, hiv(d.hi), u@, hiv(d.hi));
-            lemma_scan_from(pairs_view(entries@), m, from@, u@, hiv(d.hi));
-            lemma_lex_trans(from@, u@, d.hi->0@);
+            lemma_scan_from(pairs_view(entries@), m, from, u@, hiv(d.hi));
+            lemma_lex_trans(from, u@, d.hi->0@);
             assert(in_range(d.cells@[0].k, u@, hiv(d.hi)));
         }
         Batch { entries, next: d.hi }
@@ -532,7 +532,7 @@ fn rest(d: Down, u: &[u8], from: &[u8], to: Option<&[u8]>, Ghost(t): Ghost<Tree>
         let entries = take_range(&d.cells, u, to);
         proof {
             lemma_scan(pairs_view(entries@), t, d.leaf@, m, u@, hiv(d.hi), u@, opt_view(to));
-            lemma_scan_from(pairs_view(entries@), m, from@, u@, opt_view(to));
+            lemma_scan_from(pairs_view(entries@), m, from, u@, opt_view(to));
         }
         Batch { entries, next: None }
     }
@@ -1088,7 +1088,7 @@ impl BTree {
         if entries.len() > 0 {
             return Ok(Batch { entries, next: d.hi });
         }
-        let Down { cells: _, hi, sib, lo: _, leaf: _, nt, nh } = d;
+        let (hi, sib, nt, nh) = (d.hi, d.sib, d.nt, d.nh);
         match (hi, sib) {
             (Some(u), Some((nid, e))) => {
                 let d2 = descend(store, nid, u.as_slice(), e, nt, nh, Ghost(u@), Ghost(true))?;
@@ -1096,12 +1096,13 @@ impl BTree {
                     lemma_agree_trans(t, nt@, d2.leaf@, u@, hiv(e), hiv(d2.hi));
                     assert(pairs_view(entries@) =~= Seq::empty());
                 }
-                Ok(rest(d2, u.as_slice(), from, to, Ghost(t), Ghost(self@)))
+                Ok(rest(d2, u.as_slice(), Ghost(from@), to, Ghost(t), Ghost(self@)))
             },
             _ => Ok(Batch { entries, next: None }),
         }
     }
 
+    #[allow(unused_variables)]
     fn modify<S: PageTxn>(&mut self, store: &mut S, key: &[u8], val: Option<Vec<u8>>) -> (r: Result<Option<Vec<u8>>, S::Err>)
         requires
             old(store).wf(),
@@ -1140,7 +1141,7 @@ impl BTree {
             Ok(up) => up,
         };
         let ghost p1 = store.pages();
-        let Up { prev, leaf, out, ts } = up;
+        let (prev, leaf, out, ts) = (up.prev, up.leaf, up.out, up.ts);
         proof {
             lemma_prev(x, prev, self.m@);
         }

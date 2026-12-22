@@ -1043,6 +1043,10 @@ pub proof fn lemma_pair_stored(kids: Seq<Tree>, l: int, p: Pages)
             &&& !fhas(j, b.id)
             &&& p.contains_key(a.id)
             &&& p.contains_key(b.id)
+            &&& stored(a, p)
+            &&& stored(b, p)
+            &&& fof(kids)(a.id)
+            &&& fof(kids)(b.id)
             &&& forall|x: u64| fof(kids.subrange(l, l + 2))(x) <==> #[trigger] owner(a.id, Some(b.id), j)(x)
         }),
 {
@@ -1055,6 +1059,8 @@ pub proof fn lemma_pair_stored(kids: Seq<Tree>, l: int, p: Pages)
     }
     lemma_has(a, a.id);
     lemma_has(b, b.id);
+    assert(has(kids[l], a.id));
+    assert(has(kids[l + 1], b.id));
     lemma_has(a, b.id);
     lemma_has(b, a.id);
     lemma_fhas_cut(a.kids, b.kids, a.id);
@@ -1432,6 +1438,11 @@ pub fn rebalance<S: PageTxn>(
     hide(nwf);
     hide(wf);
     hide(emitted);
+    hide(stored);
+    hide(fstored);
+    hide(step);
+    hide(has);
+    hide(has_kv);
     let ghost p1 = store.pages();
     let ghost c0 = c@;
     let ghost kids = splice(kids0, i as int, i + 1, seq![u]);
@@ -1444,7 +1455,6 @@ pub fn rebalance<S: PageTxn>(
         lemma_pair_stored(kids, l as int, p1);
         assert(c0[l as int] == c.v@[l as int]@);
         assert(c0[r as int] == c.v@[r as int]@);
-        assert(stored(a, p1) && stored(b, p1));
     }
     let idl = ptr_get(&c.v[l].v, Ghost(a.id));
     let idr = ptr_get(&c.v[r].v, Ghost(b.id));
@@ -1457,10 +1467,6 @@ pub fn rebalance<S: PageTxn>(
         Err(e) => {
             proof {
                 let (f, g) = (owner(idl, Some(idr), Seq::empty()), fof(kids));
-                lemma_has(a, a.id);
-                lemma_has(b, b.id);
-                assert(has(kids[l as int], a.id));
-                assert(has(kids[r as int], b.id));
                 assert forall|x: u64| #[trigger] f(x) implies g(x) by {}
             }
             return Err(e);
@@ -1574,6 +1580,7 @@ pub open spec fn mid(x: Job, i: int, p1: Pages, kup: Up) -> bool {
 }
 
 /// The child is underfull: join it with a neighbour, then write this node.
+#[allow(unused_variables)]
 pub fn kid_under<S: PageTxn>(
     store: &mut S,
     id: u64,
@@ -1734,7 +1741,7 @@ pub fn update<S: PageTxn>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<u8
         lemma_wf(x.t, x.h, x.lo, x.hi, false);
     }
     let page = store.read(id)?;
-    let (leaf, mut c) = decode(&page, Ghost(x.t.leaf), Ghost(c0));
+    let (leaf, c) = decode(&page, Ghost(x.t.leaf), Ghost(c0));
     if leaf {
         return update_leaf(store, id, c, key, val, Ghost(x));
     }
@@ -1757,7 +1764,7 @@ pub fn update<S: PageTxn>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<u8
         assert(c0[i as int] == c.v@[i as int]@);
     }
     let kid = ptr_get(&c.v[i].v, Ghost(kids0[i as int].id));
-    let Up { prev, leaf: kleaf, out, ts } = match update(store, kid, key, val, Ghost(y)) {
+    let up = match update(store, kid, key, val, Ghost(y)) {
         Err(e) => {
             proof {
                 let (a, b) = (of(y.t), of(x.t));
@@ -1770,12 +1777,10 @@ pub fn update<S: PageTxn>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<u8
         Ok(up) => up,
     };
     let ghost p1 = store.pages();
-    let ghost kup = Up { prev, leaf: kleaf, out, ts };
-    let ghost kids1 = splice(kids0, i as int, i + 1, ts@);
-    proof {
-        lemma_kid_done(x, i as int, p1, kup);
-    }
-    match out {
+    let ghost kup = up;
+    let ghost kids1 = splice(kids0, i as int, i + 1, kup.ts@);
+    let (prev, kleaf) = (up.prev, up.leaf);
+    match up.out {
         Out::One(None) => {
             let ghost nt = seq![Tree { kids: kids1, ..x.t }];
             let up = Up { prev, leaf: false, out: Out::One(None), ts: Ghost(nt) };
@@ -1787,7 +1792,7 @@ pub fn update<S: PageTxn>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<u8
         Out::One(Some(cc)) => {
             kid_under(store, id, c, i, prev, kleaf, cc, Ghost(x), Ghost(kup))
         },
-        Out::Two { k, id: id2, m } => {
+        Out::Two { k, id: id2, m: _ } => {
             kid_cut(store, id, c, i, prev, k, id2, Ghost(x), Ghost(kup))
         },
     }

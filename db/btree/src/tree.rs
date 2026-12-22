@@ -3,7 +3,9 @@
 //! key ranges. Every structural change (a split, a join, a new child list) replaces a window of a forest by another forest
 //! over the same range, so one set of splice lemmas covers them all.
 use crate::node::*;
+#[allow(unused_imports)]
 use crate::order::*;
+#[allow(unused_imports)]
 use dbspec::bytes::*;
 use vstd::prelude::*;
 
