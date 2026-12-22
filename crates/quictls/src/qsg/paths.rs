@@ -199,39 +199,38 @@ pub proof fn lemma_paths_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     }
 }
 
-/// `receive`: at most its path more.
+/// `receive`'s pipeline pass (`h3s_step_receive_kp`): at most its path more.
 #[verifier::spinoff_prover]
-pub proof fn lemma_paths_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
-    new: SpecQuicServer, ev: Seq<AppEvent>)
+proof fn lemma_paths_receive_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>,
+    s1: SpecQuicServer)
     requires
-        receive_step(old, d, path, now, r, new, ev),
+        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp,
+            s1.failed_lh),
+    ensures
+        conn_paths_within(old.h3s.conn, s1.h3s.conn, path),
+{
+    reveal(h3s_step_receive_kp);
+    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(old.h3s.conn, rx_of_kp(old.h3s.conn, old.keys, old.kp,
+        old.failed_lh, qs_nn(old), d, now).0, d, path, now, rand, c1, s1.h3s.conn);
+    assert forall|x: PathId| #[trigger] s1.h3s.conn.paths.paths.has(x) implies old.h3s.conn.paths.paths.has(x)
+        || x == path by {
+        assert(c1.paths.paths.has(x));
+    }
+}
+
+/// `receive`'s end, from the state `s3` its feeds left: AEAD_LIMIT_REACHED's check, the stash, `settle`.
+#[verifier::spinoff_prover]
+proof fn lemma_paths_receive_end(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, new: SpecQuicServer,
+    ev: Seq<AppEvent>, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        conn_paths_within(old.h3s.conn, s3.h3s.conn, path),
+        s3.stash == old.stash,
+        qs_aead_close(s3, s3c, now),
+        new.stash == stash_after(s3c, d, path),
+        qs_ensures_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev),
     ensures
         qs_paths(new).subset_of(qs_paths(old).insert(path)),
 {
-    reveal(receive_step);
-    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
-        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    reveal(h3s_step_receive_kp);
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(old.h3s.conn, rx_of_kp(old.h3s.conn, old.keys, old.kp,
-        old.failed_lh, qs_nn(old), d, now).0, d, path, now, r.conn, c1, s1.h3s.conn);
-    assert(v_fed_kept(s2.h3s.conn, s1.h3s.conn));
-    // `s1`'s paths: at most `path` more than `old`'s.
-    assert forall|x: PathId| #[trigger] s2.h3s.conn.paths.paths.has(x) implies old.h3s.conn.paths.paths.has(x)
-        || x == path by {
-        assert(s1.h3s.conn.paths.paths.has(x));
-        assert(c1.paths.paths.has(x));
-    }
-    if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(
-        quic::payload::PacketKind::OneRtt) {
-        reveal(h3s_step_refeed_kp);
-        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(s2b, s3,
-            Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
-        assert(v_fed_kept(s3.h3s.conn, s2b.h3s.conn));
-        assert forall|x: PathId| #[trigger] s3.h3s.conn.paths.paths.has(x) implies old.h3s.conn.paths.paths.has(x)
-            || x == path by {
-            assert(s2b.h3s.conn.paths.paths.has(x));
-        }
-    }
     crate::qsg::kp::lemma_aead_close_kept(s3, s3c, now);
     let m = SpecQuicServer { stash: new.stash, ..s3c };
     lemma_settle_paths(m, new, Seq::empty(), ev);
@@ -247,6 +246,38 @@ pub proof fn lemma_paths_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
             }
         }
     }
+}
+
+/// `receive`: at most its path more.
+#[verifier::spinoff_prover]
+pub proof fn lemma_paths_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        qs_paths(new).subset_of(qs_paths(old).insert(path)),
+{
+    reveal(receive_step);
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_paths_receive_pass(old, d, path, now, r.conn, s1);
+    assert(v_fed_kept(s2.h3s.conn, s1.h3s.conn));
+    assert forall|x: PathId| #[trigger] s2.h3s.conn.paths.paths.has(x) implies old.h3s.conn.paths.paths.has(x)
+        || x == path by {
+        assert(s1.h3s.conn.paths.paths.has(x));
+    }
+    if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(
+        quic::payload::PacketKind::OneRtt) {
+        reveal(h3s_step_refeed_kp);
+        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(s2b, s3,
+            Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
+        assert(v_fed_kept(s3.h3s.conn, s2b.h3s.conn));
+        assert forall|x: PathId| #[trigger] s3.h3s.conn.paths.paths.has(x) implies old.h3s.conn.paths.paths.has(x)
+            || x == path by {
+            assert(s2b.h3s.conn.paths.paths.has(x));
+        }
+    }
+    lemma_paths_receive_end(old, d, path, now, new, ev, s3, s3c);
 }
 
 /// `transmit`: on a path received on; none moves.
