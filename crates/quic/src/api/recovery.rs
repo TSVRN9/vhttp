@@ -341,6 +341,10 @@ pub open spec fn pto_period_spec(v: SpecRecovery, active: PathId, k: PacketKind,
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
 //# max(kTimeThreshold * max(smoothed_rtt, latest_rtt), kGranularity)
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
+//# To avoid declaring packets as lost too early, this time threshold MUST
+//# be set to at least the local timer granularity, as indicated by the
+//# kGranularity constant.
 /// §6.1.2 with kTimeThreshold = 9/8, saturating (D6).
 pub open spec fn loss_delay_spec(r: SpecPathRtt) -> u64 {
     let m = max64(r.smoothed, r.latest);
@@ -518,6 +522,9 @@ pub open spec fn cc_on_acked(c: SpecPathCc, r: SpecRecord) -> SpecPathCc {
 //# threshold to half the value of the congestion window when loss is
 //# detected.  The congestion window MUST be set to the reduced value of
 //# the slow start threshold before exiting the recovery period.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# Upon detecting losses, a sender MUST take appropriate congestion
+//# control action.
 /// D8 `on_lost`, at `now`: the record leaves flight; a loss sent after the recovery period began (or with none) that
 /// is not a path datagram (OD6) and is of the slot's epoch enters recovery: `ssthresh = cwnd / 2`, `cwnd` reduced at
 /// once (the §7.3.2 MAY) to `max(ssthresh, kMinimumWindow)`.
@@ -538,6 +545,10 @@ pub open spec fn cc_on_lost(c: SpecPathCc, r: SpecRecord, now: u64) -> SpecPathC
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
+//# These two packets MUST be ack-eliciting, since a receiver is required
+//# to acknowledge only ack-eliciting packets within its maximum
+//# acknowledgment delay; see Section 13.2 of [QUIC-TRANSPORT].
 /// §7.6.2's candidates on path `q`: ack-eliciting, not a path datagram, of the slot's epoch, sent after the path's
 /// first RTT sample (the SHOULD).
 pub open spec fn pc_eligible(r: SpecRecord, q: PathId, c: SpecPathCc, rt: SpecPathRtt) -> bool {
@@ -701,6 +712,11 @@ pub open spec fn rec_step_pto_fired(old: SpecRecovery, new: SpecRecovery, k: Pac
 //# The sender MUST discard all recovery state
 //# associated with those packets and MUST remove them from the count of
 //# bytes in flight.
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2
+//# When Initial or Handshake keys are discarded, the PTO and loss
+//# detection timers MUST be reset, because discarding keys indicates
+//# forward progress and the loss detection timer might have been set for
+//# a now- discarded packet number space.
 /// D11: space `k`'s keys discarded: its bytes leave every path's flight at once with no congestion response, its
 /// records' count goes, its loss time, owed probe, ACK-only slot and mark are cleared, the backoff resets
 /// (Appendix B.9), its generation advances (its backlog entries are then freed unprocessed), and its store's `nodes`

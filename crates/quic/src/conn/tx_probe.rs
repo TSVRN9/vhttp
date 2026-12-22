@@ -23,6 +23,9 @@ impl Connection {
         self.rs_view() matches Some(v) && v.probes_owed[crate::api::recovery::sp(k)] > 0
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+    //# When a PTO timer expires, a sender MUST send at least one ack-
+    //# eliciting packet in the packet number space as a probe.
     /// QC6CUT5-R1: a `poll_transmit` that sends nothing leaves no owed probe that fits (RFC 9002 §6.2.4: "When a PTO
     /// timer expires, a sender MUST send at least one ack-eliciting packet in the packet number space as a probe").
     pub open(super) spec fn probes_out(&self) -> bool {

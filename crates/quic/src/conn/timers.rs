@@ -196,6 +196,9 @@ impl Connection {
     //# no additional data can be sent, the server's PTO timer MUST NOT be
     //# armed until datagrams have been received from the client because
     //# packets sent on PTO count against the anti-amplification limit.
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# An endpoint MUST NOT set its PTO timer for the Application Data packet
+    //# number space until the handshake is confirmed.
     /// Space `k`'s loss detection timer must run on `rs` (RFC 9002 A.8 `SetLossDetectionTimer`): Open, the space live
     /// (§6.4: keys not discarded; §6.2.1: 1-RTT only once the handshake is confirmed, `complete` at a server) and a
     /// record of it in flight in its store (`space_count` less the backlog's unprocessed records, which acknowledged or
@@ -1015,6 +1018,10 @@ impl Connection {
         idle || hs || i || h || o || due(pd, t)
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# When ack-eliciting packets in multiple packet number spaces are in
+    //# flight, the timer MUST be set to the earlier value of the Initial and
+    //# Handshake packet number spaces.
     /// When to call `on_timeout` next. None once Closed, or if no timer runs.
     #[verifier::spinoff_prover]
     pub fn next_timeout(&self) -> (r: Option<u64>)

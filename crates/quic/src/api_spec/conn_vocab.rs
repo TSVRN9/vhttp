@@ -602,6 +602,9 @@ impl SpecConn {
         self.rs matches Some(v) && v.probes_owed[crate::api::recovery::sp(k)] > 0
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+    //# When a PTO timer expires, a sender MUST send at least one ack-
+    //# eliciting packet in the packet number space as a probe.
     /// QC6CUT5-R1: a `poll_transmit` that sends nothing leaves no owed probe that fits (RFC 9002 §6.2.4: "When a PTO
     /// timer expires, a sender MUST send at least one ack-eliciting packet in the packet number space as a probe").
     pub closed spec fn v_probes_out(&self) -> bool {
@@ -660,6 +663,9 @@ impl SpecConn {
     //# no additional data can be sent, the server's PTO timer MUST NOT be
     //# armed until datagrams have been received from the client because
     //# packets sent on PTO count against the anti-amplification limit.
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# An endpoint MUST NOT set its PTO timer for the Application Data packet
+    //# number space until the handshake is confirmed.
     /// Space `k`'s loss detection timer must run on `rs` (RFC 9002 A.8 `SetLossDetectionTimer`): Open, the space live
     /// (§6.4: keys not discarded; §6.2.1: 1-RTT only once the handshake is confirmed, `complete` at a server) and a
     /// record of it in flight in its store (`space_count` less the backlog's unprocessed records, which acknowledged or

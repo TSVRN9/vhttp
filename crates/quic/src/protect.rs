@@ -766,6 +766,9 @@ pub open spec fn rfc_unprotect_at(
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.6.2
+//# When rejecting 0-RTT, a server MUST NOT process any 0-RTT packets,
+//# even if it could.
 /// The packet at the front of `b`, as a server receives it with the keys and largest packet
 /// numbers of each space: `Ok((Some(p), n))` a packet, `Ok((None, n))` a drop, each consuming
 /// `n` bytes (the rest of `b` for a short header, or what the header does not parse); `Err` a
@@ -813,6 +816,11 @@ pub open spec fn rfc_unprotect(
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# For example, if decryption fails (because the keys are not available
+//# or for any other reason), the receiver MAY either discard or buffer
+//# the packet for later processing and MUST attempt to process the
+//# remaining packets.
 /// The packets of `d` from offset `off`, each `rfc_unprotect`ed in turn, and the first error.
 pub open spec fn open_from(
     d: Seq<u8>,
