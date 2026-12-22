@@ -139,3 +139,25 @@ fn refusals() {
     assert!(SqlFile::create(&dir.at("b.db"), SMALL, SLOW).is_ok());
     assert!(!dir.at("b.db-new").exists());
 }
+
+/// The name goes to another file while the database is open. That one is left alone, and the database is whole where it is.
+#[test]
+fn another_file_has_the_name() {
+    let dir = Dir::new("moved");
+    let (p, q) = (dir.at("a.db"), dir.at("b.db"));
+    let db = SqlFile::create(&p, SMALL, SLOW).unwrap();
+    let mut s = db.session().ok().unwrap();
+    s.run(b"CREATE TABLE t (id INT PRIMARY KEY, x TEXT)", &vec![]).ok().unwrap();
+    std::fs::rename(&p, &q).unwrap();
+    drop(SqlFile::create(&p, SMALL, SLOW).unwrap());
+    let was = std::fs::read(&p).unwrap();
+    let mut n = 0;
+    while put(&mut s, n).is_ok() {
+        n += 1;
+        assert!(n < 1000);
+    }
+    assert!(matches!(db.again(db.turn()), Err(NotOpened::Moved)));
+    assert!(std::fs::read(&p).unwrap() == was);
+    let db = SqlFile::open(&q, SLOW).unwrap();
+    assert_eq!(count(&mut db.session().ok().unwrap()), n);
+}

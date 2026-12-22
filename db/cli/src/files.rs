@@ -26,6 +26,7 @@ pub(crate) fn opened(p: &Path, e: NotOpened) -> String {
         NotOpened::Size => at(p, "no database has a log or as many pages as that"),
         NotOpened::Refused(e) => at(p, refused(&e)),
         NotOpened::Pairs => at(p, "made for keys and values, not for tables; if it holds tables nevertheless, --adopt opens it"),
+        NotOpened::Moved => at(p, "another file has this name now"),
         NotOpened::Stuck => at(p, "a call that panicked has the file"),
     }
 }

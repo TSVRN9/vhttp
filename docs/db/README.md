@@ -98,7 +98,7 @@ fn main() -> Result<(), String> {
   `Fail::Limit` and is rolled back. A limit of 0 is for a transaction that only reads. Send ROLLBACK or COMMIT when done.
 - **A longer file.** After `Full` delete something, or: drop the database, `FileDisk::grow(&path, blocks)`, open again. `db_guard::file::SqlFile` does it by itself.
 - **The short way, with threads:** `db_guard::file::SqlFile::open_or_create(path, size, growth)`. It makes the file whole or not at all, refuses one that is in use, damaged or something else, and makes it longer when it is full, up to a limit; a statement
-  outside of BEGIN and COMMIT is then run again and nobody notices, open transactions are rolled back and can be run again. `again(turn)` opens it after `Io`. All else is as in the next points.
+  outside of BEGIN and COMMIT is then run again and nobody notices, open transactions are rolled back and can be run again, and a `reader` says `Closed` and is taken anew. `again(turn)` opens it after `Io`. All else is as in the next points.
 - **A backup while the database is in use:** `dbkv::copy` (keys and values) and `dbkv::session::copy` (SQL) copy a snapshot in steps, with other
   transactions between them, and `backup` of `db_guard::Db` and `db_guard::sql::Sql` beside other threads; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
   is around it is tested: `kvdb/backup.md`.

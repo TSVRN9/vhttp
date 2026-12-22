@@ -14,6 +14,7 @@ use dbspec::seams::{DbError, Harm};
 use std::fs::{File, Permissions, TryLockError};
 use std::io::{self, ErrorKind, Read};
 use std::ops::Deref;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -31,6 +32,8 @@ pub enum NotOpened {
     Refused(Refused),
     /// It was made for keys and values.
     Pairs,
+    /// Another file has the name now. Nothing was done to it; the database is where its file went.
+    Moved,
     /// A call that panicked has the device until the process ends.
     Stuck,
 }
@@ -167,10 +170,26 @@ impl Default for Growth {
 struct Home {
     path: PathBuf,
     growth: Growth,
+    /// Device and number of the file: its name may be given to another while it is open.
+    file: (u64, u64),
+}
+
+fn number(path: &Path) -> io::Result<(u64, u64)> {
+    let m = std::fs::metadata(path)?;
+    Ok((m.dev(), m.ino()))
 }
 
 impl Home {
+    fn new(path: &Path, growth: Growth) -> io::Result<Home> {
+        let path = std::path::absolute(path)?;
+        let file = number(&path)?;
+        Ok(Home { path, growth, file })
+    }
+
     fn open(&self) -> Result<session::Sql<FileDisk>, NotOpened> {
+        if number(&self.path)? != self.file {
+            return Err(NotOpened::Moved);
+        }
         if head(&self.path)?.1 == Content::Pairs {
             return Err(NotOpened::Pairs);
         }
@@ -180,6 +199,9 @@ impl Home {
     /// Makes the closed file longer. `false`: it is as long as it may be, or the drive has no room.
     fn grow(&self) -> bool {
         let longer = || {
+            if number(&self.path).ok()? != self.file {
+                return None;
+            }
             let (log, _) = head(&self.path).ok()?;
             let now = std::fs::metadata(&self.path).ok()?.len() / BLOCK as u64;
             // no log has more than `parts` says, and more than `MOST` pages are of no use
@@ -218,7 +240,7 @@ impl SqlFile {
 
     /// What a crash or an orderly end left. The file must have been made here or by `dbkv::session::Sql::create`: if it says so and lies, answers mean nothing.
     pub fn open(path: &Path, growth: Growth) -> Result<Self, NotOpened> {
-        let home = Home { path: std::path::absolute(path)?, growth };
+        let home = Home::new(path, growth)?;
         let db = home.open()?;
         Ok(SqlFile { db: Sql::new(db), home: Arc::new(home) })
     }
@@ -231,7 +253,7 @@ impl SqlFile {
     }
 
     fn of(path: &Path, growth: Growth, db: session::Sql<FileDisk>) -> Result<Self, NotOpened> {
-        Ok(SqlFile { db: Sql::new(db), home: Arc::new(Home { path: std::path::absolute(path)?, growth }) })
+        Ok(SqlFile { db: Sql::new(db), home: Arc::new(Home::new(path, growth)?) })
     }
 
     /// A connection; its `run` makes the file longer when it is full.
@@ -269,7 +291,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// `sql::Session::run`. If the file is full it is made longer first, which ends the open transactions of all sessions (`RolledBack`). A statement outside of BEGIN and COMMIT is then run again; a transaction gets its `Full`, and can be run again.
+    /// `sql::Session::run`. If the file is full it is made longer first, which ends the open transactions of all sessions (`RolledBack`) and every `Reader` (`Closed`: take another), and a `backup` under way. A statement outside of BEGIN and COMMIT is then run again; a transaction gets its `Full`, and can be run again.
     pub fn run(&mut self, sql: &[u8], params: &Vec<Value>) -> Result<Out, Fail> {
         self.room(|it| it.run(sql, params))
     }
