@@ -15,7 +15,7 @@ use vstd::prelude::Tracked;
 const MS: u64 = 1_000;
 
 fn ini(pn: u64, frames: Vec<Frame>) -> PlainPacket {
-    PlainPacket { kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn, frames }
+    PlainPacket { kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn, frames: frames.into() }
 }
 
 fn ack(pn: u64) -> Frame {
@@ -25,7 +25,7 @@ fn ack(pn: u64) -> Frame {
 fn accepted() -> Connection {
     let first = || ini(0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()].into(), None, 0, &rnd(1), Tracked::assume_new());
     c
 }
 
@@ -69,7 +69,7 @@ fn no_pto_beside_another_spaces_loss_time() {
         write(&mut c, PacketKind::Initial, 50);
         assert_eq!(drain(&mut c, 195 * MS), [(PacketKind::Initial, pn, true)]);
     }
-    c.on_datagram_b(0, 1200, vec![ini(1, vec![ack(2)])], None, 295 * MS, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![ini(1, vec![ack(2)])].into(), None, 295 * MS, &rnd(2), Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Open);
     // Initial 0, sent 295 ms ago, is lost already and goes out again.
     pump(&mut c);

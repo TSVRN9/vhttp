@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex};
 use tls::config::*;
 use tls::flight::*;
 use tls::server::*;
-use vstd::prelude::Tracked;
 
 const RAND: [u8; 96] = [7u8; 96];
 const LOCAL_TP: &[u8] = &[0x03, 0x02, 0x45, 0xc0, 0x0e, 0x01, 0x04];

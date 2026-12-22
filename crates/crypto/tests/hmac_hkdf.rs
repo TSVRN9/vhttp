@@ -27,26 +27,26 @@ fn rfc4231_hmac() {
 #[test]
 fn rfc5869_hkdf() {
     let ikm = [0x0b; 22];
-    let prk = hkdf_extract(&h("000102030405060708090a0b0c"), &ikm, Tracked::assume_new());
+    let prk = hkdf_extract(&h("000102030405060708090a0b0c"), &ikm);
     assert_eq!(prk.to_vec(), h("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"));
     assert_eq!(
-        hkdf_expand(&prk, &h("f0f1f2f3f4f5f6f7f8f9"), 42, Tracked::assume_new()),
+        hkdf_expand(&prk, &h("f0f1f2f3f4f5f6f7f8f9"), 42),
         h("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
     );
-    let prk = hkdf_extract(&[], &ikm, Tracked::assume_new());
+    let prk = hkdf_extract(&[], &ikm);
     assert_eq!(prk.to_vec(), h("19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04"));
     assert_eq!(
-        hkdf_expand(&prk, &[], 42, Tracked::assume_new()),
+        hkdf_expand(&prk, &[], 42),
         h("8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8")
     );
-    assert_eq!(hkdf_extract(&[0u8; 32], &ikm, Tracked::assume_new()), prk);
+    assert_eq!(hkdf_extract(&[0u8; 32], &ikm), prk);
 }
 
 #[test]
 fn hkdf_expand_lengths() {
     let prk = h("19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04");
-    assert!(hkdf_expand(&prk, &[], 0, Tracked::assume_new()).is_empty());
-    let big = hkdf_expand(&prk, &[], 8160, Tracked::assume_new());
+    assert!(hkdf_expand(&prk, &[], 0).is_empty());
+    let big = hkdf_expand(&prk, &[], 8160);
     assert_eq!(big.len(), 8160);
     assert_eq!(
         big[..42],
@@ -79,16 +79,16 @@ fn hkdf_matches_rustcrypto() {
     for slen in 0..=130 {
         let salt = pattern(slen, 5);
         let want: [u8; 32] = hkdf::Hkdf::<sha2::Sha256>::extract(Some(&salt), &ikm).0.into();
-        assert_eq!(hkdf_extract(&salt, &ikm, Tracked::assume_new()), want, "salt {slen}");
+        assert_eq!(hkdf_extract(&salt, &ikm), want, "salt {slen}");
     }
-    let prk = hkdf_extract(b"salt", &ikm, Tracked::assume_new());
+    let prk = hkdf_extract(b"salt", &ikm);
     let k = hkdf::Hkdf::<sha2::Sha256>::from_prk(&prk).unwrap();
     for len in [0, 1, 31, 32, 33, 64, 65, 8159, 8160] {
         for ilen in [0, 1, 300] {
             let info = pattern(ilen, 13);
             let mut want = vec![0u8; len];
             k.expand(&info, &mut want).unwrap();
-            assert_eq!(hkdf_expand(&prk, &info, len, Tracked::assume_new()), want, "len {len} info {ilen}");
+            assert_eq!(hkdf_expand(&prk, &info, len), want, "len {len} info {ilen}");
         }
     }
 }

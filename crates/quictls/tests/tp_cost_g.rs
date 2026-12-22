@@ -157,7 +157,7 @@ fn pkt(pn: u64, offset: u64, b: u8, pad: &mut usize) -> Vec<u8> {
             scid: qc::C1.to_vec(),
             pn,
             pn_len: 4,
-            frames: vec![Frame::Crypto { offset, data: vec![b] }],
+            frames: vec![Frame::Crypto { offset, data: vec![b] }].into(),
             padding: *pad,
             spin: false,
         };

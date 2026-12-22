@@ -4,6 +4,7 @@
 //! h3_server_g.rs.
 #[path = "common/work.rs"]
 mod work;
+use byteq::list::List;
 use byteq::capvec::CapVec;
 use quic::crypto_stream::CryptoStream;
 use quic::frame::Frame;
@@ -113,7 +114,7 @@ fn receive(w: &mut Meter, n: usize, d: usize, offs: impl Iterator<Item = usize>)
     let mut st = RecvStream::new(0, n as u64);
     let mut got = Vec::new();
     let deliver = |w: &mut Meter, p: bool, st: &mut RecvStream, got: &mut Vec<u8>| {
-        let mut ev = Vec::new();
+        let mut ev = byteq::list::List::new();
         w.call(p, || {
             st.deliver(d as u64, &mut ev, bud!());
             ev.iter().for_each(|_| {
@@ -213,13 +214,13 @@ fn open_tp(streams: u64) -> TransportParams {
 
 /// One frame from the peer, the deliveries it leaves, and the application's poll of the events.
 fn feed(w: &mut Meter, p: bool, s: &mut Streams, f: &Frame, got: &mut Vec<u8>) {
-    let mut ev = Vec::new();
+    let mut ev = byteq::list::List::new();
     w.call(p, || {
         assert_eq!(s.on_frame(f, &mut ev, bud!()), Ok(()));
         s.on_polled_all(&ev, bud!());
     });
     loop {
-        for e in ev.drain(..) {
+        for e in std::mem::replace(&mut ev, byteq::list::List::new()) {
             if let StreamEvent::Data { data, .. } = e {
                 got.extend(data);
             }
@@ -235,15 +236,15 @@ fn feed(w: &mut Meter, p: bool, s: &mut Streams, f: &Frame, got: &mut Vec<u8>) {
 }
 
 /// Polls 1200-byte frame batches until none is left.
-fn poll(w: &mut Meter, p: bool, s: &mut Streams) -> Vec<Frame> {
+fn poll(w: &mut Meter, p: bool, s: &mut Streams) -> List<Frame> {
     let mut all = Vec::new();
     loop {
-        let mut out = Vec::new();
+        let mut out = byteq::list::List::new();
         w.call(p, || s.poll_frames(1200, &mut out, bud!()));
         if out.is_empty() {
-            return all;
+            return all.into();
         }
-        all.append(&mut out);
+        all.extend(out);
     }
 }
 
@@ -273,7 +274,7 @@ fn streams_send() {
             let last = o + 16 == n;
             w.call(last, || assert_eq!(s.write_b(0, &b[o..o + 16], last, bud!()), Ok(())));
             w.run(|| s.flush_b(0, bud!()));
-            sent.append(&mut poll(w, last, &mut s));
+            sent.extend(poll(w, last, &mut s));
         }
         for (i, f) in sent.iter().enumerate() {
             w.call(i + 1 == sent.len(), || s.on_frame_lost_b(f, bud!()));
@@ -310,7 +311,7 @@ fn streams_many() {
         for i in 0..n as u64 {
             w.run(|| assert_eq!(s.write_b(4 * i, &[1], true, bud!()), Ok(())));
             let sent = poll(w, false, &mut s);
-            assert!(sent.contains(&Frame::Stream { stream_id: 4 * i, offset: 0, data: vec![1], fin: true }));
+            assert!(sent.iter().any(|f| f == &Frame::Stream { stream_id: 4 * i, offset: 0, data: vec![1], fin: true }));
             for f in &sent {
                 w.run(|| s.on_frame_acked(f, bud!()));
             }

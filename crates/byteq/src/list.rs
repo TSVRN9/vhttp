@@ -428,8 +428,36 @@ mod test_support {
             self.v.is_empty()
         }
 
+        pub fn capacity(&self) -> usize {
+            self.v.capacity()
+        }
+
         pub fn into_vec(mut self) -> Vec<T> {
             core::mem::take(&mut self.v).into_iter().filter_map(|mut x| x.out()).collect()
+        }
+    }
+
+    impl<T> IntoIterator for List<T> {
+        type Item = T;
+        type IntoIter = std::vec::IntoIter<T>;
+
+        fn into_iter(self) -> Self::IntoIter {
+            self.into_vec().into_iter()
+        }
+    }
+
+    impl<'a, T> IntoIterator for &'a List<T> {
+        type Item = &'a T;
+        type IntoIter = std::vec::IntoIter<&'a T>;
+
+        fn into_iter(self) -> Self::IntoIter {
+            self.iter().collect::<Vec<_>>().into_iter()
+        }
+    }
+
+    impl<T: PartialEq, const N: usize> PartialEq<[T; N]> for List<T> {
+        fn eq(&self, o: &[T; N]) -> bool {
+            self.iter().eq(o.iter())
         }
     }
 

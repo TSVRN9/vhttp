@@ -56,7 +56,7 @@ fn pkt(dcid: &[u8], scid: &[u8], pn: u64, frames: impl Fn() -> Vec<Frame>, len: 
             scid: scid.to_vec(),
             pn,
             pn_len: 4,
-            frames: frames(),
+            frames: frames().into(),
             padding,
             spin: false,
         };
@@ -108,7 +108,7 @@ fn open_pkts(out: &[u8]) -> Vec<PlainPacket> {
     for p in &rx.packets {
         assert_eq!(p.kind, PacketKind::Initial);
     }
-    rx.packets
+    rx.packets.into_vec()
 }
 
 fn open(out: &[u8]) -> Vec<Frame> {
@@ -230,7 +230,7 @@ fn curl_hrr() -> QuicServer {
     let out = tx(&mut s, 10).expect("a datagram").1;
     let ps = open_pkts(&out);
     assert_eq!(ps.len(), 1);
-    assert_eq!(crypto_data(&ps[0].frames), vec![(0, qc::hex(HRR))]);
+    assert_eq!(crypto_data(&ps[0].frames.clone().into_vec()), vec![(0, qc::hex(HRR))]);
     assert_eq!(key_slots(&s), [true, false, false]);
     assert_eq!(phase(&s), Phase::Open);
     s

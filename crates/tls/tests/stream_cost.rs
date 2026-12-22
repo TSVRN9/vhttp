@@ -15,7 +15,6 @@ use tls::codes::{HRR_RANDOM, MAX_HS_BODY};
 use tls::config::ServerConfig;
 use tls::flight::{Level, TlsEvent};
 use tls::server::{ServerHandshake, EV_CAP};
-use vstd::prelude::Tracked;
 
 struct Counting;
 

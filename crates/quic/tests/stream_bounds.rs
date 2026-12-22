@@ -1,6 +1,7 @@
 //! Phase 3d stream-layer bounds: the own-uni cap, the connection send-buffer cap (on the send
 //! queues' `max(128, 6·cap)` reservations since 9b2 Task 8, `cap` the queue's fixed `STREAM_SEND_CAP` since the
 //! byteq fill) and the new-data gate on acked + lost ranges.
+use byteq::list::List;
 use vstd::prelude::Tracked;
 use quic::frame::Frame;
 use quic::send_stream::{MAX_SEND_RANGES, STREAM_SEND_CAP};
@@ -35,7 +36,7 @@ fn S(stream_id: u64, offset: u64, d: &[u8], fin: bool) -> Frame {
 }
 
 fn feed(s: &mut Streams, f: Frame) -> Result<(), u64> {
-    let mut ev = Vec::new();
+    let mut ev = byteq::list::List::new();
     let r = s.on_frame(&f, &mut ev, Tracked::assume_new());
     // EVCAP-R3: the application takes every event at once, so no queued event holds an entry.
     s.on_polled_all(&ev, Tracked::assume_new());
@@ -43,9 +44,9 @@ fn feed(s: &mut Streams, f: Frame) -> Result<(), u64> {
 }
 
 fn poll(s: &mut Streams, budget: usize) -> Vec<Frame> {
-    let mut out = Vec::new();
+    let mut out = byteq::list::List::new();
     s.poll_frames(budget, &mut out, Tracked::assume_new());
-    out
+    out.into_vec()
 }
 
 #[test]
@@ -313,7 +314,7 @@ fn stop_sending_reaps_by_pump() {
     // Released while the part is still queued: the entry stays until the pump has drained it (M26).
     s.release(0, Tracked::assume_new());
     assert_eq!(s.open_streams(), 1);
-    let mut ev = Vec::new();
+    let mut ev = byteq::list::List::new();
     let mut steps = 0;
     while s.stream_backlog() {
         assert!(steps < 1000, "still backlog after {steps} steps");

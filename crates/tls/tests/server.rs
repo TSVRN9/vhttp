@@ -9,7 +9,6 @@ use tls::flight::*;
 use tls::schedule::*;
 use tls::server::*;
 use tls::server_msgs::*;
-use vstd::prelude::Tracked;
 
 type Exts = Vec<(u16, Vec<u8>)>;
 

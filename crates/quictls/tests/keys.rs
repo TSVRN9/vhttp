@@ -18,11 +18,11 @@ use vstd::prelude::Tracked;
 
 #[test]
 fn a1_labels() {
-    assert_eq!(hkdf_label(b"client in", &[], 32, Tracked::assume_new()), hex("00200f746c73313320636c69656e7420696e00"));
-    assert_eq!(hkdf_label(b"server in", &[], 32, Tracked::assume_new()), hex("00200f746c7331332073657276657220696e00"));
-    assert_eq!(hkdf_label(b"quic key", &[], 16, Tracked::assume_new()), hex("00100e746c7331332071756963206b657900"));
-    assert_eq!(hkdf_label(b"quic iv", &[], 12, Tracked::assume_new()), hex("000c0d746c733133207175696320697600"));
-    assert_eq!(hkdf_label(b"quic hp", &[], 16, Tracked::assume_new()), hex("00100d746c733133207175696320687000"));
+    assert_eq!(hkdf_label(b"client in", &[], 32), hex("00200f746c73313320636c69656e7420696e00"));
+    assert_eq!(hkdf_label(b"server in", &[], 32), hex("00200f746c7331332073657276657220696e00"));
+    assert_eq!(hkdf_label(b"quic key", &[], 16), hex("00100e746c7331332071756963206b657900"));
+    assert_eq!(hkdf_label(b"quic iv", &[], 12), hex("000c0d746c733133207175696320697600"));
+    assert_eq!(hkdf_label(b"quic hp", &[], 16), hex("00100d746c733133207175696320687000"));
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn a2_a3_under_derived_keys() {
         scid: vec![],
         pn: 2,
         pn_len: 4,
-        frames: vec![Frame::Crypto { offset: 0, data: A2_CRYPTO.to_vec() }],
+        frames: vec![Frame::Crypto { offset: 0, data: A2_CRYPTO.to_vec() }].into(),
         padding: 917,
         spin: false,
     };
@@ -74,7 +74,7 @@ fn a2_a3_under_derived_keys() {
         scid: hex("f067a5502a4262b5"),
         pn: 1,
         pn_len: 2,
-        frames: vec![Frame::Ack(ack), Frame::Crypto { offset: 0, data: A3_PAYLOAD[9..].to_vec() }],
+        frames: vec![Frame::Ack(ack), Frame::Crypto { offset: 0, data: A3_PAYLOAD[9..].to_vec() }].into(),
         padding: 0,
         spin: false,
     };

@@ -4,6 +4,7 @@
 //! per doubling (+ `COST_B`), no `realloc`, and a delivering call hands over at most its own input's bytes. Per call
 //! (the allocator is deterministic): no `realloc`, and requested bytes at most `COST_A·d + COST_B`, but for one queue
 //! buffer of a call given bytes (`per_call_ok`).
+use byteq::list::List;
 use vstd::prelude::Tracked;
 use quic::crypto_stream::CryptoStream;
 use quic::CapVec;
@@ -288,7 +289,7 @@ fn reverse_fill(m: usize, r: &mut Run) {
     let s = bytes(m);
     let mut st = RecvStream::new(0, m as u64);
     let (mut got, mut recvd) = (0, 0);
-    let data_len = |ev: &Vec<StreamEvent>| -> usize {
+    let data_len = |ev: &List<StreamEvent>| -> usize {
         ev.iter()
             .map(|e| if let StreamEvent::Data { data, .. } = e { data.len() } else { 0 })
             .sum()
@@ -296,7 +297,7 @@ fn reverse_fill(m: usize, r: &mut Run) {
     // The frame path's shape (D12): each frame's `on_data`, then a delivery of at most its length.
     for off in (0..m).rev() {
         r.call("frame", 1, || {
-            let mut ev = Vec::new();
+            let mut ev = byteq::list::List::new();
             assert!(st.on_data(off as u64, &s[off..off + 1], false, u64::MAX, Tracked::assume_new()).is_ok());
             let _ = st.deliver(1, &mut ev, Tracked::assume_new());
             // H34F-R15: the application polls what was delivered, so the stream delivers again.
@@ -310,7 +311,7 @@ fn reverse_fill(m: usize, r: &mut Run) {
     // `pump_backlog`'s STREAM half: `B_PUMP`-sized deliveries until none is left (D13).
     while st.has_ready() {
         r.call("pump", 4096, || {
-            let mut ev = Vec::new();
+            let mut ev = byteq::list::List::new();
             let _ = st.deliver(4096, &mut ev, Tracked::assume_new());
             ev.iter().for_each(|_| { st.take(); });
             let n = data_len(&ev);

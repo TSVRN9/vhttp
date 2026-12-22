@@ -16,19 +16,19 @@ fn s32(s: &str) -> [u8; 32] {
 
 #[test]
 fn labels_rfc8448() {
-    assert_eq!(hkdf_label(b"key", &[], 16, Tracked::assume_new()), hex("001009746c733133206b657900"));
-    assert_eq!(hkdf_label(b"iv", &[], 12, Tracked::assume_new()), hex("000c08746c73313320697600"));
-    assert_eq!(hkdf_label(b"finished", &[], 32, Tracked::assume_new()), hex("00200e746c7331332066696e697368656400"));
+    assert_eq!(hkdf_label(b"key", &[], 16), hex("001009746c733133206b657900"));
+    assert_eq!(hkdf_label(b"iv", &[], 12), hex("000c08746c73313320697600"));
+    assert_eq!(hkdf_label(b"finished", &[], 32), hex("00200e746c7331332066696e697368656400"));
     assert_eq!(
-        hkdf_label(b"derived", &sha256(b"", Tracked::assume_new()), 32, Tracked::assume_new()),
+        hkdf_label(b"derived", &sha256(b"", Tracked::assume_new()), 32),
         hex("00200d746c733133206465726976656420e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
     );
     let h = hex("8aa8e828ec2f8a884fec95a3139de01c15a3daa7ff5bfc3f4bfcc21b438d7bf8");
     assert_eq!(
-        hkdf_label(b"c hs traffic", &h, 32, Tracked::assume_new()),
+        hkdf_label(b"c hs traffic", &h, 32),
         hex("002012746c73313320632068732074726166666963208aa8e828ec2f8a884fec95a3139de01c15a3daa7ff5bfc3f4bfcc21b438d7bf8")
     );
-    assert_eq!(hkdf_label(b"quic key", &[], 16, Tracked::assume_new()), hex("00100e746c7331332071756963206b657900"));
+    assert_eq!(hkdf_label(b"quic key", &[], 16), hex("00100e746c7331332071756963206b657900"));
 }
 
 /// `label_ctx_1`, `hmac_1`, `extract_1` and `sha256_empty` against the general forms, at every length they take.
@@ -41,14 +41,14 @@ fn fixed_blocks_are_the_general_forms() {
     for ll in 1..=44usize {
         for cl in [0, 1, 31, 32, 44].into_iter().filter(|cl| ll + cl <= 44) {
             let got = label_ctx_1(&s, &msg[..ll], &msg[20..20 + cl], 32, Tracked::assume_new()).0;
-            assert_eq!(got[..], hkdf_expand_label(&s, &msg[..ll], &msg[20..20 + cl], 32, Tracked::assume_new())[..], "label {ll} context {cl}");
+            assert_eq!(got[..], hkdf_expand_label(&s, &msg[..ll], &msg[20..20 + cl], 32)[..], "label {ll} context {cl}");
         }
     }
     for k in 0..=64usize {
         for m in 0..=55usize {
             assert_eq!(hmac_1(&msg[..k], &msg[..m], Tracked::assume_new()).0, hmac_sha256(&msg[..k], &msg[..m], Tracked::assume_new()), "key {k} msg {m}");
         }
-        assert_eq!(extract_1(&msg[..k], &msg[..20], Tracked::assume_new()).0, hkdf_extract(&msg[..k], &msg[..20], Tracked::assume_new()), "salt {k}");
+        assert_eq!(extract_1(&msg[..k], &msg[..20], Tracked::assume_new()).0, hkdf_extract(&msg[..k], &msg[..20]), "salt {k}");
     }
     assert_eq!(sha256_empty(Tracked::assume_new()), sha256(b"", Tracked::assume_new()));
 }
@@ -60,7 +60,7 @@ fn label_1_is_expand_label() {
     for ll in 1..=44usize {
         let label = vec![b'a' + (ll % 26) as u8; ll];
         for len in [1u8, 12, 16, 31, 32] {
-            assert_eq!(tls::label_block::label_1(&s, &label, len, Tracked::assume_new()).0[..len as usize], hkdf_expand_label(&s, &label, &[], len as usize, Tracked::assume_new())[..]);
+            assert_eq!(tls::label_block::label_1(&s, &label, len, Tracked::assume_new()).0[..len as usize], hkdf_expand_label(&s, &label, &[], len as usize)[..]);
         }
     }
     let c = s32("c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea");
@@ -72,11 +72,11 @@ fn label_1_is_expand_label() {
 #[test]
 fn expand_label_rfc8448_s5() {
     let s = s32("3403e781e2af7b6508da28574f6e95a1abf162de83a97927c37672a4a0cef8a1");
-    assert_eq!(hkdf_expand_label(&s, b"key", &[], 16, Tracked::assume_new()), hex("4646bfac1712c426cd78d8a24a8a6f6b"));
-    assert_eq!(hkdf_expand_label(&s, b"iv", &[], 12, Tracked::assume_new()), hex("c7d395c08d62f297d13768ea"));
+    assert_eq!(hkdf_expand_label(&s, b"key", &[], 16), hex("4646bfac1712c426cd78d8a24a8a6f6b"));
+    assert_eq!(hkdf_expand_label(&s, b"iv", &[], 12), hex("c7d395c08d62f297d13768ea"));
     let c = s32("158aa7ab8855073582b41d674b4055cabcc534728f659314861b4e08e2011566");
-    assert_eq!(hkdf_expand_label(&c, b"key", &[], 16, Tracked::assume_new()), hex("2f1f918663d590e7421149a29d94b0b6"));
-    assert_eq!(hkdf_expand_label(&c, b"iv", &[], 12, Tracked::assume_new()), hex("414d5485235e1a688793bd74"));
+    assert_eq!(hkdf_expand_label(&c, b"key", &[], 16), hex("2f1f918663d590e7421149a29d94b0b6"));
+    assert_eq!(hkdf_expand_label(&c, b"iv", &[], 12), hex("414d5485235e1a688793bd74"));
 }
 
 #[test]

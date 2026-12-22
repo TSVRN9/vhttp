@@ -329,7 +329,7 @@ impl Client {
             scid: self.scid.to_vec(),
             pn,
             pn_len: 4,
-            frames,
+            frames: frames.into(),
             padding,
             spin: false,
         };
@@ -452,7 +452,7 @@ impl Client {
                     p += m;
                     continue;
                 }
-                let (f, q) = parse_frame_body(ty, &pt[p + m..]).unwrap();
+                let (f, q) = parse_frame_body(ty, &pt[p + m..], vstd::prelude::Tracked::assume_new()).unwrap();
                 p += m + q;
                 frames.push(f);
             }

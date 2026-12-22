@@ -22,7 +22,7 @@ const NL: [Option<u64>; 3] = [None; 3];
 const A2_HEADER: &str = "c300000001088394c8f03e5157080000449e00000002";
 
 fn plain(kind: PacketKind, dcid: &[u8], scid: &[u8], pn: u64, frames: Vec<Frame>) -> PlainPacket {
-    PlainPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), token: vec![], pn, frames }
+    PlainPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), token: vec![], pn, frames: frames.into() }
 }
 
 fn a2_plain() -> PlainPacket {
@@ -38,7 +38,7 @@ fn a2_payload() -> Vec<u8> {
 }
 
 fn out(kind: PacketKind, dcid: &[u8], pn: u64, pn_len: u8, frames: Vec<Frame>, padding: usize) -> OutPacket {
-    OutPacket { kind, dcid: dcid.to_vec(), scid: vec![], pn, pn_len, frames, padding, spin: false }
+    OutPacket { kind, dcid: dcid.to_vec(), scid: vec![], pn, pn_len, frames: frames.into(), padding, spin: false }
 }
 
 fn protected(p: &OutPacket, k: &PacketKeys) -> Vec<u8> {
@@ -180,7 +180,7 @@ fn reset_tail() {
 #[test]
 fn oversized() {
     let rx = open_datagram_b(&vec![0; 65536], &KR, &NL, Tracked::assume_new());
-    assert_eq!(rx, Rx { packets: vec![], error: None, reset_tail: None });
+    assert_eq!(rx, Rx { packets: vec![].into(), error: None, reset_tail: None });
 }
 
 // A 0-RTT packet (type 0x1) sealed with the Handshake key is still dropped, consuming exactly
@@ -209,7 +209,7 @@ fn short_long_packet_skipped() {
 
 #[test]
 fn tiny_datagrams() {
-    let none = Rx { packets: vec![], error: None, reset_tail: None };
+    let none = Rx { packets: vec![].into(), error: None, reset_tail: None };
     assert_eq!(unprotect(&[], &KR, &NL, Tracked::assume_new()), Ok((None, 0)));
     assert_eq!(open_datagram_b(&[], &KR, &NL, Tracked::assume_new()), none);
     assert_eq!(unprotect(&[0xc0], &KR, &NL, Tracked::assume_new()), Ok((None, 1)));

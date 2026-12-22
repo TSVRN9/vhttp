@@ -32,7 +32,7 @@ fn pkt(kind: PacketKind, dcid: &[u8], scid: &[u8], pn: u64, pn_len: u8, frames: 
         scid: scid.to_vec(),
         pn,
         pn_len,
-        frames,
+        frames: frames.into(),
         padding: 0,
         spin: false,
     }
@@ -96,7 +96,7 @@ fn short_sample_padding() {
 fn pad_single_initial() {
     let p = initial43();
     assert_eq!(packet_len(&p), 43);
-    let mut d = OutDatagram { path: 0, packets: vec![p] };
+    let mut d = OutDatagram { path: 0, packets: vec![p].into() };
     pad_datagram(&mut d, 1200);
     assert_eq!(d.packets[0].padding, 1156);
     assert_eq!(datagram_len(&d), 1200);
@@ -113,7 +113,7 @@ fn pad_coalesced() {
         vec![Frame::Crypto { offset: 0, data: vec![7; 30] }],
     );
     assert_eq!(packet_len(&h), 74);
-    let mut d = OutDatagram { path: 3, packets: vec![initial43(), h] };
+    let mut d = OutDatagram { path: 3, packets: vec![initial43(), h].into() };
     assert_eq!(datagram_len(&d), 117);
     pad_datagram(&mut d, 1200);
     assert_eq!(d.packets[0].padding, 0);
@@ -124,7 +124,7 @@ fn pad_coalesced() {
 
 #[test]
 fn pad_short() {
-    let mut d = OutDatagram { path: 0, packets: vec![short29()] };
+    let mut d = OutDatagram { path: 0, packets: vec![short29()].into() };
     pad_datagram(&mut d, 1200);
     assert_eq!(d.packets[0].padding, 1173);
     assert_eq!(datagram_len(&d), 1200);
@@ -132,7 +132,7 @@ fn pad_short() {
 
 #[test]
 fn pad_already_full() {
-    let mut d = OutDatagram { path: 0, packets: vec![short29()] };
+    let mut d = OutDatagram { path: 0, packets: vec![short29()].into() };
     pad_datagram(&mut d, 1200);
     pad_datagram(&mut d, 1200);
     assert_eq!(d.packets[0].padding, 1173);

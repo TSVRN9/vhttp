@@ -56,7 +56,7 @@ fn ini(scid: &[u8], pn: u64, frames: Vec<Frame>, padding: usize) -> Vec<u8> {
         scid: scid.to_vec(),
         pn,
         pn_len: 4,
-        frames,
+        frames: frames.into(),
         padding,
         spin: false,
     };
@@ -94,7 +94,7 @@ fn client_open(out: &[u8]) -> Vec<Frame> {
     match unprotect(out, &KC, &NL, Tracked::assume_new()) {
         Ok((Some(p), n)) => {
             assert_eq!(n, out.len());
-            p.frames
+            p.frames.into_vec()
         },
         r => panic!("not decrypted: {:?}", r),
     }
@@ -126,7 +126,7 @@ fn accept_transmit_a2() {
         scid: rnd(1)[0..8].to_vec(),
         token: vec![],
         pn: 0,
-        frames: vec![ack(2)],
+        frames: vec![ack(2)].into(),
     };
     assert_eq!(unprotect(&out, &KC, &NL, Tracked::assume_new()), Ok((Some(want), 42)));
     assert_eq!(transmit(&mut c, 0, &K, &mut out), None);
@@ -276,7 +276,7 @@ const HK: PacketKeys = PacketKeys { key: [4; 16], iv: [5; 12], hp: [6; 16] };
 const K2: [Option<KeyPair>; 3] = [K[0], Some(KeyPair { rx: HK, tx: HK }), K1[2]];
 
 fn out(kind: PacketKind, dcid: &[u8], scid: &[u8], pn_len: u8, padding: usize) -> OutPacket {
-    OutPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), pn: 0, pn_len, frames: vec![Frame::Ping], padding, spin: false }
+    OutPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), pn: 0, pn_len, frames: vec![Frame::Ping].into(), padding, spin: false }
 }
 
 /// The client's Handshake packet to L0.

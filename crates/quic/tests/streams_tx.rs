@@ -1,4 +1,5 @@
 use vstd::prelude::Tracked;
+use byteq::list::List;
 use quic::codes::*;
 use quic::frame::{parse_frame, serialize_frame, Frame};
 use quic::recv_stream::StreamEvent;
@@ -45,16 +46,16 @@ fn with(l: &TransportParams, p: &TransportParams) -> Streams {
 /// One frame into `s`, returning the result and the events it pushed, which the application takes at once
 /// (EVCAP-R3/R4: a queued event gates the stream's next delivery and holds its entry).
 fn feed(s: &mut Streams, f: Frame) -> (Result<(), u64>, Vec<StreamEvent>) {
-    let mut ev = Vec::new();
+    let mut ev = byteq::list::List::new();
     let r = s.on_frame(&f, &mut ev, Tracked::assume_new());
     s.on_polled_all(&ev, Tracked::assume_new());
-    (r, ev)
+    (r, ev.into_vec())
 }
 
 fn poll(s: &mut Streams, budget: usize) -> Vec<Frame> {
-    let mut out = Vec::new();
+    let mut out = byteq::list::List::new();
     s.poll_frames(budget, &mut out, Tracked::assume_new());
-    out
+    out.into_vec()
 }
 
 fn enc(f: &Frame) -> Vec<u8> {
@@ -215,7 +216,7 @@ fn stop_after_partial_frames() -> Vec<Frame> {
     all.extend(out);
     s.on_frame_lost_b(&S(0, 0, b"hello", false), Tracked::assume_new());
     assert_eq!(poll(&mut s, 1200), vec![]);
-    all
+    all.into()
 }
 
 #[test]
@@ -226,7 +227,7 @@ fn stop_sending_after_partial() {
 #[test]
 fn app_reset_and_stop() {
     let mut s = fresh();
-    let mut ev = Vec::new();
+    let mut ev = byteq::list::List::new();
     assert_eq!(s.on_frame(&S(0, 0, b"GET", false), &mut ev, Tracked::assume_new()), Ok(()));
     s.on_polled_all(&ev, Tracked::assume_new());
     s.reset(0, 0x10c, Tracked::assume_new());
@@ -251,7 +252,7 @@ fn app_reset_and_stop() {
 #[test]
 fn reset_one_direction() {
     let mut s = fresh();
-    let mut ev = Vec::new();
+    let mut ev = byteq::list::List::new();
     assert_eq!(s.on_frame(&S(0, 0, b"GET", false), &mut ev, Tracked::assume_new()), Ok(()));
     let f = Frame::ResetStream { stream_id: 0, error_code: 1, final_size: 3 };
     assert_eq!(s.on_frame(&f, &mut ev, Tracked::assume_new()), Ok(()));
@@ -299,7 +300,7 @@ fn emitted_frames_roundtrip() {
     assert_eq!(all.len(), 5);
     for f in &all {
         let b = enc(f);
-        let (g, n) = parse_frame(&b).expect("parses");
+        let (g, n) = parse_frame(&b, Tracked::assume_new()).expect("parses");
         assert_eq!((&g, n), (f, b.len()));
     }
 }

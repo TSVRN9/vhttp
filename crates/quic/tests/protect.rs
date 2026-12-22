@@ -10,7 +10,7 @@ use quic::protect::*;
 use vstd::prelude::Tracked;
 
 fn out(kind: PacketKind, dcid: &[u8], scid: &[u8], pn: u64, pn_len: u8, frames: Vec<Frame>, padding: usize) -> OutPacket {
-    OutPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), pn, pn_len, frames, padding, spin: false }
+    OutPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), pn, pn_len, frames: frames.into(), padding, spin: false }
 }
 
 fn a2_packet() -> OutPacket {
@@ -89,7 +89,7 @@ fn datagram_all_keyed() {
     let hs = hs_packet(vec![Frame::Crypto { offset: 0, data: vec![7; 30] }]);
     let mut want = A3.to_vec();
     want.extend(protected(&hs, &CLIENT));
-    let d = OutDatagram { path: 0, packets: vec![a3_packet(), hs] };
+    let d = OutDatagram { path: 0, packets: vec![a3_packet(), hs].into() };
     let mut v = Vec::new();
     protect_datagram(&d, &keys(true), &mut v, Tracked::assume_new());
     assert_eq!(v, want);
@@ -105,12 +105,12 @@ fn datagram_skip_unkeyed() {
     let ini = out(PacketKind::Initial, &[], &hex("f067a5502a4262b5"), 1, 2, vec![Frame::Ack(ack)], 0);
     let hs = || hs_packet(vec![Frame::Crypto { offset: 0, data: vec![7; 30] }]);
     let want = protected(&ini, &SERVER);
-    let d = OutDatagram { path: 0, packets: vec![ini, hs()] };
+    let d = OutDatagram { path: 0, packets: vec![ini, hs()].into() };
     let mut v = Vec::new();
     protect_datagram(&d, &keys(false), &mut v, Tracked::assume_new());
     assert_eq!(v, want);
     assert!(v.len() < datagram_len(&d));
-    let d = OutDatagram { path: 0, packets: vec![a3_packet(), hs()] };
+    let d = OutDatagram { path: 0, packets: vec![a3_packet(), hs()].into() };
     let mut v = Vec::new();
     protect_datagram(&d, &keys(false), &mut v, Tracked::assume_new());
     assert!(v.is_empty());
@@ -118,7 +118,7 @@ fn datagram_skip_unkeyed() {
 
 #[test]
 fn datagram_eliciting_initial_unkeyed_peer() {
-    let d = OutDatagram { path: 0, packets: vec![a3_packet(), hs_packet(vec![Frame::Ping])] };
+    let d = OutDatagram { path: 0, packets: vec![a3_packet(), hs_packet(vec![Frame::Ping])].into() };
     let mut v = vec![0xee];
     protect_datagram(&d, &keys(false), &mut v, Tracked::assume_new());
     assert_eq!(v, [0xee]);
@@ -129,7 +129,7 @@ fn datagram_eliciting_initial_unkeyed_peer() {
 fn datagram_unkeyed_initial_not_held() {
     let hs = hs_packet(vec![Frame::Crypto { offset: 0, data: vec![7; 30] }]);
     let want = protected(&hs, &CLIENT);
-    let d = OutDatagram { path: 0, packets: vec![a3_packet(), hs] };
+    let d = OutDatagram { path: 0, packets: vec![a3_packet(), hs].into() };
     let mut v = Vec::new();
     protect_datagram(&d, &[None, Some(KeyPair { rx: SERVER, tx: CLIENT }), None], &mut v, Tracked::assume_new());
     assert_eq!(v, want);

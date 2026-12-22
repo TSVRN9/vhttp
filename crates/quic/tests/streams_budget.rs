@@ -1,5 +1,6 @@
 //! A trace through the streams layer's ops. In plain Rust the budget is erased, so a test passes
 //! `Tracked::assume_new()` (tests are sanity checks and carry no claim, rule 10).
+use byteq::list::List;
 use quic::frame::Frame;
 use quic::recv_stream::StreamEvent;
 use quic::streams::*;
@@ -31,18 +32,18 @@ fn deliver_write_reset_ack() {
     let (l, p) = params();
     let mut s = Streams::new(&l, &p, Tracked::assume_new());
     // The application takes each call's events at once: a queued one gates its stream's next delivery (EVCAP-R3).
-    let mut ev: Vec<StreamEvent> = Vec::new();
+    let mut ev: List<StreamEvent> = List::new();
     for f in [stream(4, 3, b"lo", true), stream(4, 0, b"hel", false), stream(0, 0, b"x", true)] {
-        let mut now = Vec::new();
+        let mut now = byteq::list::List::new();
         assert_eq!(s.on_frame(&f, &mut now, Tracked::assume_new()), Ok(()));
         s.on_polled_all(&now, Tracked::assume_new());
-        ev.append(&mut now);
+        ev.append(&mut now, Tracked::assume_new());
     }
     for _ in 0..4 {
-        let mut now = Vec::new();
+        let mut now = byteq::list::List::new();
         s.deliver_some(1 << 20, &mut now, Tracked::assume_new());
         s.on_polled_all(&now, Tracked::assume_new());
-        ev.append(&mut now);
+        ev.append(&mut now, Tracked::assume_new());
     }
     let mut got = std::collections::BTreeMap::new();
     for e in &ev {
@@ -59,7 +60,7 @@ fn deliver_write_reset_ack() {
     let room = s.send_room_b(3, Tracked::assume_new());
     assert_eq!(s.write_b(3, b"abc", true, Tracked::assume_new()), Ok(()));
     s.reset(3, 7, Tracked::assume_new());
-    let mut out = Vec::new();
+    let mut out = byteq::list::List::new();
     s.poll_frames(1200, &mut out, Tracked::assume_new());
     let resets: Vec<_> = out.iter().filter(|f| matches!(f, Frame::ResetStream { .. })).collect();
     assert_eq!(resets, [&Frame::ResetStream { stream_id: 3, error_code: 7, final_size: 0 }]);
@@ -77,12 +78,12 @@ fn reset_past_the_scan_window_goes_out() {
     let (mut l, p) = params();
     l.initial_max_streams_bidi = 40;
     let mut s = Streams::new(&l, &p, Tracked::assume_new());
-    let mut ev: Vec<StreamEvent> = Vec::new();
+    let mut ev: List<StreamEvent> = List::new();
     for i in 0..20u64 {
         assert!(s.on_frame(&stream(4 * i, 0, b"x", false), &mut ev, Tracked::assume_new()).is_ok());
     }
     s.reset(4 * 19, 7, Tracked::assume_new());
-    let mut out = Vec::new();
+    let mut out = byteq::list::List::new();
     s.poll_frames(1200, &mut out, Tracked::assume_new());
     assert!(out.iter().any(|f| matches!(f, Frame::ResetStream { stream_id: 76, error_code: 7, .. })));
 }

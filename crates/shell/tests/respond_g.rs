@@ -309,7 +309,7 @@ impl Client {
             scid: self.scid.to_vec(),
             pn,
             pn_len: 4,
-            frames,
+            frames: frames.into(),
             padding,
             spin: false,
         };
@@ -432,7 +432,7 @@ impl Client {
                     p += m;
                     continue;
                 }
-                let (f, q) = parse_frame_body(ty, &pt[p + m..]).unwrap();
+                let (f, q) = parse_frame_body(ty, &pt[p + m..], Tracked::assume_new()).unwrap();
                 p += m + q;
                 frames.push(f);
             }
@@ -943,7 +943,7 @@ fn initial_1199() -> Vec<u8> {
         scid: vec![],
         pn: 2,
         pn_len: 4,
-        frames: vec![Frame::Crypto { offset: 0, data: qc::A2_CRYPTO.to_vec() }],
+        frames: vec![Frame::Crypto { offset: 0, data: qc::A2_CRYPTO.to_vec() }].into(),
         padding: 916,
         spin: false,
     };
@@ -986,7 +986,7 @@ fn retry_of(out: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>) {
 
 /// A padded client Initial to `dcid` with `token`, carrying `ch`.
 fn token_initial(dcid: &[u8], token: &[u8], ch: &[u8], pn: u64) -> Vec<u8> {
-    let k = swapped(initial_keys(dcid)).tx;
+    let k = swapped(initial_keys(dcid, Tracked::assume_new())).tx;
     let mut pt = Vec::new();
     pt.extend_from_slice(&[0x06, 0x00, 0x40 | (ch.len() >> 8) as u8, ch.len() as u8]);
     pt.extend_from_slice(ch);
@@ -1001,9 +1001,9 @@ fn token_initial(dcid: &[u8], token: &[u8], ch: &[u8], pn: u64) -> Vec<u8> {
     h.extend_from_slice(&[0x40 | (len >> 8) as u8, len as u8]);
     let o = h.len();
     h.extend_from_slice(&(pn as u32).to_be_bytes());
-    let ct = seal_packet(&k, pn, &h, &pt);
+    let ct = seal_packet(&k, pn, &h, &pt, Tracked::assume_new());
     h.extend_from_slice(&ct);
-    apply_hp(&mut h, 0, o, &k.hp);
+    apply_hp(&mut h, 0, o, &k.hp, Tracked::assume_new());
     h
 }
 

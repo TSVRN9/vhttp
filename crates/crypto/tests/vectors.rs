@@ -146,8 +146,8 @@ fn wycheproof_hkdf() {
             continue;
         }
         assert_eq!(t.get("result").str(), "valid", "tcId {}", t.get("tcId").num());
-        let prk = hkdf_extract(&hex(t.get("salt").str()), &hex(t.get("ikm").str()), Tracked::assume_new());
-        assert_eq!(hx(&hkdf_expand(&prk, &hex(t.get("info").str()), size, Tracked::assume_new())), t.get("okm").str(), "tcId {}", t.get("tcId").num());
+        let prk = hkdf_extract(&hex(t.get("salt").str()), &hex(t.get("ikm").str()));
+        assert_eq!(hx(&hkdf_expand(&prk, &hex(t.get("info").str()), size)), t.get("okm").str(), "tcId {}", t.get("tcId").num());
         run += 1;
     }
     assert_eq!((run, skipped), (83, 3));
