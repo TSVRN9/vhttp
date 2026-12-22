@@ -23,7 +23,7 @@ verus! {
 
 /// One statement and its answer, as code.
 pub struct Again {
-    pub q: Option<Stmt>,
+    pub sql: Vec<u8>,
     pub params: Vec<Value>,
     pub out: Result<Out, SqlErr>,
 }
@@ -36,7 +36,7 @@ pub open spec fn out_view(r: Result<Out, SqlErr>) -> Res<SOut> {
 }
 
 pub open spec fn is_said(a: Again, x: Said) -> bool {
-    &&& reads_as(x.sql, a.q)
+    &&& a.sql@ == x.sql
     &&& vals(a.params@) == x.params
     &&& out_view(a.out) == x.out
 }
@@ -237,8 +237,8 @@ proof fn lemma_run_stuck(db: SDb, s: Script, n: int)
     }
 }
 
-/// Runs the script `s` in the open transaction `t`. `false`: it would not be answered as it was.
-pub fn again<S: VersionedStore>(db: &mut TxnDb<S>, t: u64, l: &Vec<Again>, Ghost(s): Ghost<Script>) -> (r: Result<bool, DbError>)
+/// Runs the script `s` in the open transaction `t`, each statement once, up to the first whose answer is another. `false`: there is one.
+pub fn again<S: VersionedStore>(db: &mut TxnDb<S>, t: u64, l: &Vec<Again>, Ghost(s): Ghost<Script>, toll: &mut Ghost<Toll>) -> (r: Result<bool, DbError>)
     requires
         old(db).inv(),
         !old(db).dead(),
@@ -250,6 +250,7 @@ pub fn again<S: VersionedStore>(db: &mut TxnDb<S>, t: u64, l: &Vec<Again>, Ghost
         !final(db).dead(),
         final(db).active(t as nat),
         rest(final(db), t as nat) == rest(old(db), t as nat),
+        within(old(toll)@, final(toll)@, s.len(), run_cost(rel(old(db).seen(t as nat)), s)),
         ({
             let d = rel(old(db).seen(t as nat));
             let e = final(db).seen(t as nat);
@@ -274,16 +275,19 @@ pub fn again<S: VersionedStore>(db: &mut TxnDb<S>, t: u64, l: &Vec<Again>, Ghost
             rest(db, t as nat) == rest(old(db), t as nat),
             is_rel(db.seen(t as nat)),
             run(d, s.take(i as int)) == Some(rel(db.seen(t as nat))),
+            within(old(toll)@, toll@, i as nat, run_cost(d, s.take(i as int))),
         decreases l@.len() - i,
     {
         let x = &l[i];
         let ghost y = s[i as int];
         let ghost m = rel(db.seen(t as nat));
         assert(is_said(l@[i as int], y));
-        let r = statement(db, t, &x.q, &x.params, matches!(x.out, Err(_)), Ghost(y.sql));
+        let (_, q) = read(&x.sql);
+        let r = statement(db, t, &q, &x.params, matches!(x.out, Err(_)), Ghost(y.sql), toll);
         proof {
             assert(s.take(i + 1).drop_last() =~= s.take(i as int));
             assert(s.take(i + 1).last() == y);
+            lemma_run_cost(d, s, i + 1, old(toll)@, toll@);
             assert(rest(old(db), t as nat).faulty == old(db).faulty());
         }
         let ok = match (&r, &x.out) {
@@ -301,7 +305,9 @@ pub fn again<S: VersionedStore>(db: &mut TxnDb<S>, t: u64, l: &Vec<Again>, Ghost
         }
         i += 1;
     }
-    assert(s.take(i as int) =~= s);
+    proof {
+        assert(s.take(i as int) =~= s);
+    }
     Ok(true)
 }
 

@@ -3,7 +3,11 @@
 #[allow(unused_imports)]
 use db_query::ast::*;
 #[cfg(verus_only)]
-use db_query::exec::sem_text;
+use db_query::cost::cost;
+#[cfg(verus_only)]
+use db_query::exec::{cost_text, sem_text};
+#[allow(unused_imports)]
+use db_query::meter::Cost;
 #[cfg(verus_only)]
 use db_query::parse_stmt::is_text;
 #[allow(unused_imports)]
@@ -22,6 +26,17 @@ pub closed spec fn means(sql: Seq<u8>, params: Seq<SVal>, db: SDb) -> Res<(SDb, 
 pub proof fn lemma_means(sql: Seq<u8>, params: Seq<SVal>, db: SDb)
     ensures
         means(sql, params, db) == sem_text(sql, params, db),
+{
+}
+
+/// The most that running the text `sql` on the database `db` costs (`db_query::cost`).
+pub closed spec fn costs(sql: Seq<u8>, params: Seq<SVal>, db: SDb) -> Cost {
+    cost_text(sql, params, db)
+}
+
+pub proof fn lemma_costs(sql: Seq<u8>, params: Seq<SVal>, db: SDb)
+    ensures
+        costs(sql, params, db) == cost_text(sql, params, db),
 {
 }
 
@@ -80,6 +95,7 @@ pub proof fn lemma_text(sql: Seq<u8>, q: Option<Stmt>, params: Seq<SVal>, d: SDb
             Some(q) => sem(q@, params, d),
             None => Err(SqlErr::Syntax),
         }),
+        q matches Some(q) ==> costs(sql, params, d) == cost(q@, params, d),
 {
     if let Some(q) = q {
         assert(is_text(sql, q@));

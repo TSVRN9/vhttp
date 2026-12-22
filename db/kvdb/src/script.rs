@@ -3,6 +3,8 @@
 #[cfg(verus_only)]
 use crate::text::*;
 #[allow(unused_imports)]
+use db_query::meter::{free_of_charge, then, Cost};
+#[allow(unused_imports)]
 use db_query::sem::*;
 #[allow(unused_imports)]
 use db_query::val::*;
@@ -47,6 +49,55 @@ pub open spec fn run(db: SDb, s: Script) -> Option<SDb>
             Some(d) => say(d, s.last()),
             None => None,
         }
+    }
+}
+
+/// What the statements that ran have cost, over the life of the database handle: how many there were, and what they asked of the
+/// store below (`db_query::meter`). A count only grows where a statement is run (`stmt::statement`).
+pub ghost struct Toll {
+    pub runs: nat,
+    pub reads: nat,
+    pub writes: nat,
+    pub cmps: nat,
+}
+
+/// From `a` to `b` at most `n` statements ran, for no more than `c`.
+pub open spec fn within(a: Toll, b: Toll, n: nat, c: Cost) -> bool {
+    &&& a.runs <= b.runs <= a.runs + n
+    &&& a.reads <= b.reads <= a.reads + c.reads
+    &&& a.writes <= b.writes <= a.writes + c.writes
+    &&& a.cmps <= b.cmps <= a.cmps + c.cmps
+}
+
+/// The most that running `s` once on `db` costs, each statement on what the ones before it lead to; none runs after one whose
+/// answer is another.
+pub open spec fn run_cost(db: SDb, s: Script) -> Cost
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        free_of_charge()
+    } else {
+        let c = run_cost(db, s.drop_last());
+        match run(db, s.drop_last()) {
+            Some(d) => then(c, costs(s.last().sql, s.last().params, d)),
+            None => c,
+        }
+    }
+}
+
+pub proof fn lemma_run_cost(db: SDb, s: Script, n: int, a: Toll, b: Toll)
+    requires
+        0 <= n <= s.len(),
+        within(a, b, n as nat, run_cost(db, s.take(n))),
+    ensures
+        within(a, b, s.len(), run_cost(db, s)),
+    decreases s.len() - n,
+{
+    if n < s.len() {
+        assert(s.take(n + 1).drop_last() =~= s.take(n));
+        lemma_run_cost(db, s, n + 1, a, b);
+    } else {
+        assert(s.take(n) =~= s);
     }
 }
 

@@ -5,11 +5,18 @@ use crate::rel::*;
 use crate::text::*;
 use crate::sql::*;
 #[allow(unused_imports)]
+use crate::script::*;
+#[allow(unused_imports)]
 use db_query::ast::*;
 use db_query::change::DbErr;
 use db_query::exec::*;
 #[cfg(verus_only)]
+use db_query::store::ready;
+#[cfg(verus_only)]
+use db_query::cost::cost;
+#[allow(unused_imports)]
 use db_query::map::OrderedMap;
+use db_query::meter::Meter;
 use db_query::parse_stmt::parse;
 #[allow(unused_imports)]
 use db_query::sem::*;
@@ -52,6 +59,32 @@ pub fn read(sql: &[u8]) -> (r: (Kind, Option<Stmt>))
     (k, q)
 }
 
+/// Runs a statement on a map that counts, and adds what it counted to the toll.
+fn counted<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Ghost(db): Ghost<SDb>, toll: &mut Ghost<Toll>) -> (r: Result<
+    Out,
+    DbErr<M::Error>,
+>)
+    requires
+        ready(*old(m), db),
+    ensures
+        final(m).base() == old(m).base(),
+        ran(*old(m), *final(m), db, sem(q@, vals(params@), db), r),
+        within(old(toll)@, final(toll)@, 1, cost(q@, vals(params@), db)),
+{
+    let mut c = Meter::new(m);
+    proof {
+        c.lemma_map();
+    }
+    let r = execute_on(&mut c, q, params, Ghost(db));
+    proof {
+        c.lemma_map();
+        let (a, w) = (toll@, c.work());
+        toll@ = Toll { runs: a.runs + 1, reads: a.reads + w.reads, writes: a.writes + w.writes, cmps: a.cmps + w.cmps };
+    }
+    c.finish();
+    r
+}
+
 /// Runs a statement in the open transaction `t`, which holds a SQL database. With `goes_on` the transaction goes on after an
 /// error of SQL: then the store forgets what the statement wrote, and a transaction that only failed is one that only read.
 pub fn statement<S: VersionedStore>(
@@ -61,6 +94,7 @@ pub fn statement<S: VersionedStore>(
     params: &Vec<Value>,
     goes_on: bool,
     Ghost(sql): Ghost<Seq<u8>>,
+    toll: &mut Ghost<Toll>,
 ) -> (r: Result<Out, DbErr<dbspec::seams::DbError>>)
     requires
         old(db).inv(),
@@ -73,6 +107,7 @@ pub fn statement<S: VersionedStore>(
         !final(db).dead(),
         final(db).active(t as nat),
         rest(final(db), t as nat) == rest(old(db), t as nat),
+        within(old(toll)@, final(toll)@, 1, costs(sql, vals(params@), rel(old(db).seen(t as nat)))),
         ({
             let d = rel(old(db).seen(t as nat));
             let e = final(db).seen(t as nat);
@@ -104,7 +139,7 @@ pub fn statement<S: VersionedStore>(
     proof {
         m.lemma_base();
     }
-    let r = execute_stmt(&mut m, q, params, Ghost(d));
+    let r = counted(&mut m, q, params, Ghost(d), toll);
     proof {
         m.lemma_base();
         assert(m.base().rest == rest(old(db), t as nat));

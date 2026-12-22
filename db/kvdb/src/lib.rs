@@ -2,7 +2,7 @@
 //! states the theorem, `lives` that over any number of crashes. `session` is the SQL database on it, with what a SQL client may
 //! rely on in `script`. `api` is what a plain Rust program calls for keys and values, `shared` what one with threads calls
 //! (`past`: what its clients know). `sql` is a transaction as the map the query layer runs on, `stmt` one statement in it,
-//! `again` a transaction run once more at its commit.
+//! `again` a transaction run once more at its commit, `weight` what it keeps in memory for that.
 pub mod again;
 pub mod api;
 pub mod db;
@@ -17,3 +17,4 @@ pub mod shared;
 pub mod sql;
 pub mod stmt;
 pub mod text;
+pub mod weight;
