@@ -31,6 +31,8 @@ pub enum Refusal {
     /// The DF bit cannot be asked for (RFC 9000 §14), or an IPv6 socket cannot take IPv4 peers.
     Option(i64),
     Bind(i64),
+    /// SIGTERM and SIGINT cannot be turned into a descriptor.
+    Signals(i64),
 }
 
 pub type Strs = Seq<Seq<u8>>;
@@ -86,6 +88,15 @@ pub open spec fn socket_calls(fd: i32, a: Addr) -> Seq<Call> {
     ]
 }
 
+/// The signals that ask the server to stop, as the kernel's set.
+pub const STOP_MASK: u64 = 0x4002;
+
+/// The calls that make SIGTERM and SIGINT readable instead of deadly: blocked, then a descriptor. No handler runs beside
+/// the server's code.
+pub open spec fn signal_calls(fd: i32) -> Seq<Call> {
+    seq![Call::SigBlock { mask: STOP_MASK, r: 0 }, Call::SignalFd { mask: STOP_MASK, fd: fd as i64 }]
+}
+
 /// The files as the loader takes them: one for each argument, empty but for the two the arguments name.
 pub open spec fn files_ok(argv: Strs, files: Strs, cert: Strs, key: Strs) -> bool {
     &&& files.len() == argv.len()
@@ -99,17 +110,27 @@ pub open spec fn files_ok(argv: Strs, files: Strs, cert: Strs, key: Strs) -> boo
 }
 
 /// **What a start-up that serves did**: the certificate file read whole, then the key file, then the socket at the
-/// address the arguments name, and no other call. So the two files are all it opens, the DF bit is asked for on every
+/// address the arguments name, then the stop signals, and no other call. So the two files are all it opens, the DF bit is asked for on every
 /// path (RFC 9000 §14), and no option asks the kernel for ICMP errors.
-pub open spec fn started(argv: Strs, files: Strs, sock: i32, calls: Seq<Call>) -> bool {
+pub open spec fn started(argv: Strs, files: Strs, sock: i32, sig: i32, calls: Seq<Call>) -> bool {
     exists|cfd: i32, cert: Strs, kfd: i32, key: Strs| #[trigger]
-        started_by(argv, files, sock, calls, cfd, cert, kfd, key)
+        started_by(argv, files, sock, sig, calls, cfd, cert, kfd, key)
 }
 
-pub open spec fn started_by(argv: Strs, files: Strs, sock: i32, calls: Seq<Call>, cfd: i32, cert: Strs, kfd: i32, key: Strs) -> bool {
+pub open spec fn started_by(
+    argv: Strs,
+    files: Strs,
+    sock: i32,
+    sig: i32,
+    calls: Seq<Call>,
+    cfd: i32,
+    cert: Strs,
+    kfd: i32,
+    key: Strs,
+) -> bool {
     &&& files_ok(argv, files, cert, key)
     &&& spec_args(argv) matches Some(a) && spec_listen(argv, a) matches Some(at) && calls == file_calls(argv[a.cert], cfd, cert)
-        + file_calls(argv[a.key], kfd, key) + socket_calls(sock, at)
+        + file_calls(argv[a.key], kfd, key) + socket_calls(sock, at) + signal_calls(sig)
 }
 
 /// The calls a turn's `Io` makes, on the socket and the log alone: none opens, configures or binds anything.
@@ -181,6 +202,15 @@ pub open spec fn allowed_socket_err(last: Call, e: Refusal) -> bool {
     }
 }
 
+/// The stop signals were not made readable: `e` is the call that failed, and `last` that call.
+pub open spec fn allowed_signal_err(last: Call, e: Refusal) -> bool {
+    e matches Refusal::Signals(r) && match last {
+        Call::SigBlock { r: got, .. } => got == r && r != 0,
+        Call::SignalFd { fd, .. } => fd == r && !(0 <= r <= i32::MAX),
+        _ => false,
+    }
+}
+
 /// Start-up refused for `e`: the arguments miss their grammar, one of the two files was not read, or the socket was not
 /// made; `calls` are the calls it made.
 pub open spec fn allowed_start_err(argv: Strs, calls: Seq<Call>, e: Refusal) -> bool {
@@ -190,7 +220,7 @@ pub open spec fn allowed_start_err(argv: Strs, calls: Seq<Call>, e: Refusal) -> 
         Refusal::Load(_) => false,
         Refusal::File { i, r } => spec_args(argv) matches Some(a) && (i == a.cert || i == a.key) && exists|k: int|
             0 <= k <= calls.len() && #[trigger] allowed_file_err(argv[i as int], calls.skip(k), r),
-        _ => calls.len() > 0 && allowed_socket_err(calls.last(), e),
+        _ => calls.len() > 0 && (allowed_socket_err(calls.last(), e) || allowed_signal_err(calls.last(), e)),
     }
 }
 
@@ -229,6 +259,13 @@ pub proof fn lemma_allowed_file_err_rejects(path: Seq<u8>, r: Option<i64>)
 pub proof fn lemma_allowed_socket_err_rejects(fd: i32, sa: Seq<u8>, e: Refusal)
     ensures
         !allowed_socket_err(Call::Bind { fd, sa, r: 0 }, e),
+{
+}
+
+/// A set that was blocked is no refusal.
+pub proof fn lemma_allowed_signal_err_rejects(mask: u64, e: Refusal)
+    ensures
+        !allowed_signal_err(Call::SigBlock { mask, r: 0 }, e),
 {
 }
 
@@ -383,11 +420,34 @@ fn make_socket<S: Sys>(h: &mut Rec<S>, a: &Addr) -> (r: Result<i32, Refusal>)
     Ok(fd)
 }
 
-/// Reads the two files the arguments name and makes the socket (`started`): the files, one per argument, the
-/// socket, and the calls made.
-pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec<u8>>, i32, Ghost<Seq<Call>>), Refusal>)
+/// The descriptor that is ready once SIGTERM or SIGINT came (`signal_calls`).
+fn watch_signals<S: Sys>(h: &mut Rec<S>) -> (r: Result<i32, Refusal>)
     ensures
-        r matches Ok(x) ==> final(h).log() == old(h).log() + x.2@ && started(strs(argv@), strs(x.0@), x.1, x.2@),
+        r matches Ok(fd) ==> final(h).log() == old(h).log() + signal_calls(fd),
+        r matches Err(e) ==> final(h).log().len() > old(h).log().len() && final(h).log().take(old(h).log().len() as int)
+            == old(h).log() && allowed_signal_err(final(h).log().last(), e),
+{
+    let ghost l0 = h.log();
+    assert((1u64 << 1) | (1u64 << 14) == 0x4002) by (bit_vector);
+    let r = h.sigblock(STOP_MASK);
+    if r != 0 {
+        assert(h.log().take(l0.len() as int) =~= l0);
+        return Err(Refusal::Signals(r));
+    }
+    let r = h.signalfd(STOP_MASK);
+    if r < 0 || r > i32::MAX as i64 {
+        assert(h.log().take(l0.len() as int) =~= l0);
+        return Err(Refusal::Signals(r));
+    }
+    assert(h.log() =~= l0 + signal_calls(r as i32));
+    Ok(r as i32)
+}
+
+/// Reads the two files the arguments name and makes the socket (`started`): the files, one per argument, the
+/// socket, the signals' descriptor, and the calls made.
+pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec<u8>>, i32, i32, Ghost<Seq<Call>>), Refusal>)
+    ensures
+        r matches Ok(x) ==> final(h).log() == old(h).log() + x.3@ && started(strs(argv@), strs(x.0@), x.1, x.2, x.3@),
         r matches Err(e) ==> old(h).log().len() <= final(h).log().len() && allowed_start_err(
             strs(argv@),
             final(h).log().skip(old(h).log().len() as int),
@@ -444,6 +504,12 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
             return Err(e);
         },
     };
+    let sig = match watch_signals(h) {
+        Ok(s) => s,
+        Err(e) => {
+            return Err(e);
+        },
+    };
     let ghost (cb, kb) = (cert@, key@);
     let mut cert = Some(cert);
     let mut key = Some(key);
@@ -482,16 +548,16 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
     let ghost calls = file_calls(argv@[a.cert as int]@, cg.0, cg.1) + file_calls(argv@[a.key as int]@, kg.0, kg.1) + socket_calls(
         sock,
         at,
-    );
+    ) + signal_calls(sig);
     proof {
         assert(h.log() =~= l0 + calls);
         assert(files_ok(sa, strs(files@), cg.1, kg.1));
         assert(sa[a@.cert] == argv@[a.cert as int]@ && sa[a@.key] == argv@[a.key as int]@);
-        assert(started_by(sa, strs(files@), sock, calls, cg.0, cg.1, kg.0, kg.1));
-        assert(started(strs(argv@), strs(files@), sock, calls));
+        assert(started_by(sa, strs(files@), sock, sig, calls, cg.0, cg.1, kg.0, kg.1));
+        assert(started(strs(argv@), strs(files@), sock, sig, calls));
         assert(h.log() == old(h).log() + calls);
     }
-    Ok((files, sock, Ghost(calls)))
+    Ok((files, sock, sig, Ghost(calls)))
 }
 
 // =====================================================================================================================
@@ -503,6 +569,11 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
 pub struct Host<S: Sys> {
     pub rec: Rec<S>,
     pub sock: i32,
+    /// Ready once a stop signal came; not looked at again after that (it stays ready).
+    pub sig: i32,
+    pub stopped: bool,
+    /// No wait goes past this (`Io::wake_by`).
+    pub until: Option<u64>,
 }
 
 /// The monotone clock in µs, held at the ends of `u64`.
@@ -562,6 +633,11 @@ impl<S: Sys> Io for Host<S> {
         proof {
             lemma_turned_refl(l0, self.sock);
         }
+        let wait_until = match (wait_until, self.until) {
+            (Some(a), Some(b)) => Some(if a < b { a } else { b }),
+            (Some(a), None) => Some(a),
+            (None, u) => u,
+        };
         let timeout = match wait_until {
             Some(t) => {
                 let now = self.clock();
@@ -570,11 +646,22 @@ impl<S: Sys> Io for Host<S> {
             None => None,
         };
         let ghost l1 = self.rec.log();
-        let n = self.rec.wait(self.sock, timeout);
+        let sig = if self.stopped {
+            -1
+        } else {
+            self.sig
+        };
+        let w = self.rec.wait(self.sock, sig, timeout);
         proof {
-            lemma_turned_push(l0, l1, self.sock, Call::Wait { fd: self.sock, timeout, r: n });
+            lemma_turned_push(l0, l1, self.sock, Call::Wait { fd: self.sock, sig, timeout, r: w });
         }
-        if n <= 0 {
+        if w.0 <= 0 {
+            return None;
+        }
+        if w.2 != 0 {
+            self.stopped = true;
+        }
+        if w.1 == 0 {
             return None;
         }
         let ghost l2 = self.rec.log();
@@ -666,6 +753,22 @@ impl<S: Sys> Io for Host<S> {
         }
     }
 
+    fn stopped(&mut self) -> (r: bool)
+        ensures
+            *final(self) == *old(self),
+            r == old(self).stopped,
+    {
+        self.stopped
+    }
+
+    fn wake_by(&mut self, t: u64)
+        ensures
+            final(self).sock == old(self).sock,
+            final(self).rec == old(self).rec,
+    {
+        self.until = Some(t);
+    }
+
     fn log(&mut self, line: &[u8])
         ensures
             final(self).sock == old(self).sock,
@@ -750,6 +853,10 @@ fn refusal_line(e: &Refusal, argv: &Vec<Vec<u8>>) -> (v: Vec<u8>) {
             v.extend_from_slice(b"cannot bind the address: errno ");
             put_errno(&mut v, *r);
         },
+        Refusal::Signals(r) => {
+            v.extend_from_slice(b"cannot watch for SIGTERM and SIGINT: errno ");
+            put_errno(&mut v, *r);
+        },
     }
     v.push(10);
     v
@@ -782,14 +889,14 @@ fn load_text(e: &LoadErr) -> &'static [u8] {
 pub fn program<S: Sys>(s: S) -> (code: i32) {
     let mut h = Rec::new(s);
     let argv = h.args();
-    let (files, sock, _) = match start(&mut h, &argv) {
+    let (files, sock, sig, _) = match start(&mut h, &argv) {
         Ok(x) => x,
         Err(e) => {
             h.write(2, refusal_line(&e, &argv).as_slice());
             return 1;
         },
     };
-    let mut io = Host { rec: h, sock };
+    let mut io = Host { rec: h, sock, sig, stopped: false, until: None };
     let mut cfg: Option<ServerConfig> = None;
     match Server::<ShippedUnits<'_>>::boot(argv.as_slice(), files.as_slice(), true, &mut io, &mut cfg) {
         Ok(s) => {

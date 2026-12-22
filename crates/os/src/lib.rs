@@ -17,6 +17,7 @@ const _: () = {
     assert!(sys::IP_MTU_DISCOVER == libc::IP_MTU_DISCOVER && sys::IPV6_MTU_DISCOVER == libc::IPV6_MTU_DISCOVER);
     assert!(sys::IPV6_V6ONLY == libc::IPV6_V6ONLY && sys::IPV6_DONTFRAG == libc::IPV6_DONTFRAG);
     assert!(sys::PMTUDISC_PROBE == libc::IP_PMTUDISC_PROBE && sys::PMTUDISC_PROBE == libc::IPV6_PMTUDISC_PROBE);
+    assert!(sys::SIGINT == libc::SIGINT as u64 && sys::SIGTERM == libc::SIGTERM as u64);
     assert!(SA_MAX == std::mem::size_of::<libc::sockaddr_in6>());
 };
 
@@ -73,12 +74,24 @@ impl Sys for Os {
         res(unsafe { libc::bind(fd, sa.as_ptr().cast(), len.min(SA_MAX) as libc::socklen_t) } as i64)
     }
 
-    fn wait(&mut self, fd: i32, timeout: Option<(i64, i64)>) -> i64 {
-        let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    fn sigblock(&mut self, mask: u64) -> i64 {
+        let (m, none) = (&raw const mask, std::ptr::null::<u64>());
+        // SAFETY: `mask` is the kernel's 8-byte signal set, whose size is passed; no old set is asked for.
+        res(unsafe { libc::syscall(libc::SYS_rt_sigprocmask, libc::SIG_BLOCK, m, none, 8usize) })
+    }
+
+    fn signalfd(&mut self, mask: u64) -> i64 {
+        // SAFETY: as above.
+        res(unsafe { libc::syscall(libc::SYS_signalfd4, -1i32, &raw const mask, 8usize, libc::SFD_CLOEXEC) })
+    }
+
+    fn wait(&mut self, fd: i32, sig: i32, timeout: Option<(i64, i64)>) -> (i64, i16, i16) {
+        let mut p = [fd, sig].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
         let t = timeout.map(|(s, ns)| libc::timespec { tv_sec: s, tv_nsec: ns });
         let t = t.as_ref().map_or(std::ptr::null(), |t| &raw const *t);
-        // SAFETY: one live pollfd, a null or live timespec, and no signal mask.
-        res(unsafe { libc::ppoll(&raw mut p, 1, t, std::ptr::null()) } as i64)
+        // SAFETY: two live pollfds, a null or live timespec, and no signal mask.
+        let r = res(unsafe { libc::ppoll(p.as_mut_ptr(), 2, t, std::ptr::null()) } as i64);
+        (r, p[0].revents, p[1].revents)
     }
 
     fn recvfrom(&mut self, fd: i32, buf: &mut [u8; MAX_RECV], sa: &mut [u8; SA_MAX]) -> (i64, usize) {

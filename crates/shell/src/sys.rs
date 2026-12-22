@@ -30,6 +30,10 @@ pub const IPV6_DONTFRAG: i32 = 62;
 /// `IP_PMTUDISC_PROBE` and `IPV6_PMTUDISC_PROBE`: DF set, the kernel's path MTU ignored.
 pub const PMTUDISC_PROBE: i32 = 3;
 
+pub const SIGINT: u64 = 2;
+
+pub const SIGTERM: u64 = 15;
+
 /// The length of a `sockaddr_in6`, the longest address used.
 pub const SA_MAX: usize = 28;
 
@@ -65,8 +69,15 @@ pub trait Sys {
     /// bind(2) to the first `len` bytes of `sa`.
     fn bind(&mut self, fd: i32, sa: &[u8; SA_MAX], len: usize) -> (r: i64);
 
-    /// ppoll(2) for input on `fd`, for at most `timeout` (seconds, nanoseconds; `None`: no limit): the number ready.
-    fn wait(&mut self, fd: i32, timeout: Option<(i64, i64)>) -> (r: i64);
+    /// rt_sigprocmask(2), SIG_BLOCK: the signals of `mask` (bit `n - 1` is signal `n`) wait.
+    fn sigblock(&mut self, mask: u64) -> (r: i64);
+
+    /// signalfd4(2), close on exec: a descriptor that is ready while a signal of `mask` waits.
+    fn signalfd(&mut self, mask: u64) -> (r: i64);
+
+    /// ppoll(2) for input on `fd` and, unless it is negative, on `sig`, for at most `timeout` (seconds, nanoseconds;
+    /// `None`: no limit): the number ready, and what each is ready for.
+    fn wait(&mut self, fd: i32, sig: i32, timeout: Option<(i64, i64)>) -> (r: (i64, i16, i16));
 
     /// recvfrom(2) without waiting: the datagram's length, the sender's address in `sa` and its length.
     fn recvfrom(&mut self, fd: i32, buf: &mut [u8; MAX_RECV], sa: &mut [u8; SA_MAX]) -> (r: (i64, usize));
@@ -97,7 +108,9 @@ pub ghost enum Call {
     Socket { domain: i32, fd: i64 },
     SetOpt { fd: i32, level: i32, name: i32, val: i32, r: i64 },
     Bind { fd: i32, sa: Seq<u8>, r: i64 },
-    Wait { fd: i32, timeout: Option<(i64, i64)>, r: i64 },
+    SigBlock { mask: u64, r: i64 },
+    SignalFd { mask: u64, fd: i64 },
+    Wait { fd: i32, sig: i32, timeout: Option<(i64, i64)>, r: (i64, i16, i16) },
     Recv { fd: i32, r: i64 },
     Send { fd: i32, sa: Seq<u8>, d: Seq<u8>, r: i64 },
     Clock { r: (i64, i64) },
@@ -211,12 +224,30 @@ impl<S: Sys> Rec<S> {
         r
     }
 
-    pub fn wait(&mut self, fd: i32, timeout: Option<(i64, i64)>) -> (r: i64)
+    pub fn sigblock(&mut self, mask: u64) -> (r: i64)
         ensures
-            final(self).log() == old(self).log().push(Call::Wait { fd, timeout, r }),
+            final(self).log() == old(self).log().push(Call::SigBlock { mask, r }),
     {
-        let r = self.s.wait(fd, timeout);
-        self.log = Ghost(self.log@.push(Call::Wait { fd, timeout, r }));
+        let r = self.s.sigblock(mask);
+        self.log = Ghost(self.log@.push(Call::SigBlock { mask, r }));
+        r
+    }
+
+    pub fn signalfd(&mut self, mask: u64) -> (r: i64)
+        ensures
+            final(self).log() == old(self).log().push(Call::SignalFd { mask, fd: r }),
+    {
+        let r = self.s.signalfd(mask);
+        self.log = Ghost(self.log@.push(Call::SignalFd { mask, fd: r }));
+        r
+    }
+
+    pub fn wait(&mut self, fd: i32, sig: i32, timeout: Option<(i64, i64)>) -> (r: (i64, i16, i16))
+        ensures
+            final(self).log() == old(self).log().push(Call::Wait { fd, sig, timeout, r }),
+    {
+        let r = self.s.wait(fd, sig, timeout);
+        self.log = Ghost(self.log@.push(Call::Wait { fd, sig, timeout, r }));
         r
     }
 

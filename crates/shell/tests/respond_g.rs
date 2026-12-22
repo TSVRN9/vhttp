@@ -517,6 +517,10 @@ impl Io for MockIo {
             *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;
         }
     }
+    fn stopped(&mut self) -> bool {
+        false
+    }
+    fn wake_by(&mut self, _t: u64) {}
     fn log(&mut self, _line: &[u8]) {}
 }
 
