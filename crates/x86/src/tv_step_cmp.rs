@@ -61,7 +61,7 @@ pub fn sym_cmp(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
     }
     m.fl = fl;
     m.pc = m.pc + l;
-    let ghost m2 = MS { g: m0.g, fl: m0.fl, stk: m0.stk, pc: m.pc, log: m0.log, x: m0.x };
+    let ghost m2 = MS { g: m0.g, fl: m0.fl, stk: m0.stk, pc: m.pc, log: m0.log, x: m0.x, hs: m0.hs };
     let n = wn_x(w);
     let ev = evs2(rd, rd2, None, n, Ghost(a.ns@));
     proof {
@@ -83,8 +83,8 @@ proof fn lemma_cmp_state(a0: Arena, a1: Arena, a2: Arena, a3: Arena, a: Arena, g
     dst: Opnd, src: Opnd, l: u64, x: usize, y: usize, v: usize, rd: Option<usize>, rd2: Option<usize>, ev: Seq<SL>, q: Rho, lay: Layout, s0: MState, s: MState)
     requires
         ext(a0, a1), ext(a1, a2), ext(a2, a3), ext(a3, a), ext(a0, a2), a0.wf(), a1.wf(), a2.wf(), a3.wf(), a.wf(), op is Cmp || op is Test, !(w is W16), 1 <= l <= 15,
-        m0.pc + l <= u64::MAX, m2 == (MS { g: m0.g, fl: m0.fl, stk: m0.stk, pc: (m0.pc + l) as u64, log: m0.log, x: m0.x }),
-        m.pc == m2.pc, m.g == m0.g, m.stk == m0.stk, m.log == m0.log, m.x == m0.x, ms_in(a0.ns@, stk, m0), a1.has(x), a2.has(y), a3.has(v), facts_in(a0.ns@, fs),
+        m0.pc + l <= u64::MAX, m2 == (MS { g: m0.g, fl: m0.fl, stk: m0.stk, pc: (m0.pc + l) as u64, log: m0.log, x: m0.x, hs: m0.hs }),
+        m.pc == m2.pc, m.g == m0.g, m.stk == m0.stk && m.hs == m0.hs, m.log == m0.log, m.x == m0.x, ms_in(a0.ns@, stk, m0), a1.has(x), a2.has(y), a3.has(v), facts_in(a0.ns@, fs),
         ad_in(a1.ns@, rd), ad_in(a2.ns@, rd2), q.gs == gs, facts_ok(a0.ns@, q, fs), pre(a0.ns@, q, lay, s0, m0, stk, s),
         ({
             let s1 = next_of(s, l);

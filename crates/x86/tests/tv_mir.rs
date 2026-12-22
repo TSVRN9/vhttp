@@ -121,6 +121,7 @@ fn show(a: &Arena, t: usize, d: usize) -> String {
         Node::Bin(op, x, y) => format!("{}({}, {})", opn(op), show(a, x, d - 1), show(a, y, d - 1)),
         Node::Low(n, x) => format!("low{n}({})", show(a, x, d - 1)),
         Node::Load(n, x) => format!("load{n}({})", show(a, x, d - 1)),
+        Node::Can(w, x, n) => format!("can{}({}, {})", if w { "w" } else { "r" }, show(a, x, d - 1), show(a, n, d - 1)),
     }
 }
 

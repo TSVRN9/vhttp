@@ -162,7 +162,7 @@ proof fn lemma_exec_bts(fs: u64, op: BitOp, w: Width, dst: Opnd, bo: Opnd, s: MS
 proof fn lemma_bt_state(a: Arena, m0: MS, m: MS, stk: u64, op: BitOp, w: Width, dst: Opnd, bo: Opnd, l: u64, fl: SFl, ev: Seq<SL>, u: u64, n: u64,
     q: Rho, lay: Layout, s0: MState, s: MState)
     requires
-        op is Bt, w is W4 || w is W8, dst is Reg, 1 <= l <= 15, m0.pc + l <= u64::MAX, m == (MS { g: m0.g, fl, stk: m0.stk, pc: (m0.pc + l) as u64, log: m0.log, x: m0.x }),
+        op is Bt, w is W4 || w is W8, dst is Reg, 1 <= l <= 15, m0.pc + l <= u64::MAX, m == (MS { g: m0.g, fl, stk: m0.stk, pc: (m0.pc + l) as u64, log: m0.log, x: m0.x, hs: m0.hs }),
         s.rip == wrap(lay.base + m0.pc), rel(a.ns@, q, lay, s0, m0, stk, next_of(s, l)),
         read_opnd(next_of(s, l), dst, w, next_of(s, l).rip) == Some((u, Seq::<Leak>::empty())), bit_loc(next_of(s, l), w, bo, false) == Some((0int, n as nat)),
         fl_ok(a.ns@, q, fl, bt_flags(s.flags, bit(u as nat, n as nat))), sl_vals(a.ns@, q, ev) == Seq::<Leak>::empty(),
@@ -182,7 +182,7 @@ proof fn lemma_bt_state(a: Arena, m0: MS, m: MS, stk: u64, op: BitOp, w: Width, 
     let s3 = MState { flags: f, ..s1 };
     lemma_set_flags(a.ns@, q, lay, s0, m0, stk, s1, fl, f);
     lemma_exec_bt(lay.fs, op, w, dst, bo, s1, u, n);
-    crate::tv_step_cc::lemma_on(a.ns@, MS { g: m0.g, fl, stk: m0.stk, pc: m0.pc, log: m0.log, x: m0.x }, m, stk, m0.pc, l, Instr::Bit { op, w, dst, bit: bo },
+    crate::tv_step_cc::lemma_on(a.ns@, MS { g: m0.g, fl, stk: m0.stk, pc: m0.pc, log: m0.log, x: m0.x, hs: m0.hs }, m, stk, m0.pc, l, Instr::Bit { op, w, dst, bit: bo },
         None, ev, q, lay, s0, s, s3);
 }
 

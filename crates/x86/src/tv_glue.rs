@@ -136,7 +136,7 @@ proof fn lemma_steps(g: Gl, fs: Seq<Fact>, a0: Arena, m0: MS, a1: Arena, m1: MS,
     assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] put(g, q, z, lay, s0) && facts_ok(a0.ns@, q, fs) && #[trigger] msim(a0.ns@, q, lay, s0, m0, s)
         implies exists|s2: MState| #[trigger] stepped(a1.ns@, q, lay, s0, m1, go, s2) && goes(z, s, s2, sl_vals(a1.ns@, q, ls), 1) by {
         let (s2, tr) = step_instr(lay.fs, rebased(lay.base, i), l, s)->Some_0;
-        lemma_code(q.gs, z, lay, s0, s);
+        lemma_code(q.gs, q.may, z, lay, s0, s);
         assert(s.gpr[4] == val(a0.ns@, q, m0.g@[4]));
         lemma_step1_goes(z, lay, s, p, o, i, l, s2, tr);
         assert(stepped(a1.ns@, q, lay, s0, m1, go, s2));
@@ -233,7 +233,7 @@ pub proof fn lemma_vals_add(ns: Seq<Node>, q: Rho, x: Seq<SL>, y: Seq<SL>)
     assert(sl_vals(ns, q, x + y) =~= sl_vals(ns, q, x) + sl_vals(ns, q, y));
 }
 
-pub open spec fn ms_view(m: MS, m2: MS) -> bool { m2.g@ == m.g@ && m2.fl == m.fl && m2.stk@ == m.stk@ && m2.log@ == m.log@ && m2.x@ == m.x@ }
+pub open spec fn ms_view(m: MS, m2: MS) -> bool { m2.g@ == m.g@ && m2.fl == m.fl && m2.stk@ == m.stk@ && m2.log@ == m.log@ && m2.x@ == m.x@ && m2.hs@ == m.hs@ }
 
 pub proof fn lemma_view(ns: Seq<Node>, stk: u64, m: MS, m2: MS)
     requires ms_view(m, m2),

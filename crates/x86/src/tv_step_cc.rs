@@ -28,7 +28,7 @@ verus! {
 pub proof fn lemma_on(n1: Seq<Node>, m1: MS, m: MS, stk: u64, pc0: u64, l: u64, i: Instr, vt: Option<Vec<usize>>, ev: Seq<SL>,
     q: Rho, lay: Layout, s0: MState, s: MState, s3: MState)
     requires
-        1 <= l <= 15, pc0 + l <= u64::MAX, m.pc == pc0 + l, m.g == m1.g, m.fl == m1.fl, m.stk == m1.stk, m.log == m1.log, m.x == m1.x,
+        1 <= l <= 15, pc0 + l <= u64::MAX, m.pc == pc0 + l, m.g == m1.g, m.fl == m1.fl, m.stk == m1.stk && m.hs == m1.hs, m.log == m1.log, m.x == m1.x,
         s.rip == wrap(lay.base + pc0), rel(n1, q, lay, s0, m1, stk, s3), s3.rip == wrap(s.rip + l),
         exec_instr(lay.fs, rebased(lay.base, i), at_rip(s, wrap(s.rip + l))) == Some((s3, sl_vals(n1, q, ev))),
         doit(rebased(lay.base, i)) <==> vt is None,

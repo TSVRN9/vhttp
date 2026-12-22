@@ -140,7 +140,7 @@ pub fn x_get(m: &MS, y: u8, Ghost(ns): Ghost<Seq<Node>>, Ghost(stk): Ghost<u64>)
 pub fn x_set(m: &mut MS, x: u8, p: (usize, usize), Ghost(ns): Ghost<Seq<Node>>, Ghost(stk): Ghost<u64>)
     requires ms_in(ns, stk, *old(m)), x < 16, p.0 < ns.len(), p.1 < ns.len(),
     ensures
-        ms_in(ns, stk, *final(m)), final(m).g == old(m).g, final(m).fl == old(m).fl, final(m).stk == old(m).stk, final(m).pc == old(m).pc,
+        ms_in(ns, stk, *final(m)), final(m).g == old(m).g, final(m).fl == old(m).fl, final(m).stk == old(m).stk && final(m).hs == old(m).hs, final(m).pc == old(m).pc,
         final(m).log == old(m).log,
         forall|q: Rho, lay: Layout, s0: MState, s: MState, v: u128| #![trigger rel(ns, q, lay, s0, *old(m), stk, s), s.xmm.update(x as int, v)]
             rel(ns, q, lay, s0, *old(m), stk, s) && v == wide(val(ns, q, p.0), val(ns, q, p.1))
@@ -149,7 +149,7 @@ pub fn x_set(m: &mut MS, x: u8, p: (usize, usize), Ghost(ns): Ghost<Seq<Node>>, 
     let ghost m0 = *m;
     while m.x.len() <= x as usize
         invariant
-            ms_in(ns, stk, m0), m0.x@.len() <= m.x@.len() <= 16, x < 16, m.g == m0.g, m.fl == m0.fl, m.stk == m0.stk, m.pc == m0.pc, m.log == m0.log,
+            ms_in(ns, stk, m0), m0.x@.len() <= m.x@.len() <= 16, x < 16, m.g == m0.g, m.fl == m0.fl, m.stk == m0.stk && m.hs == m0.hs, m.pc == m0.pc, m.log == m0.log,
             forall|i: int| 0 <= i < m0.x@.len() ==> #[trigger] m.x@[i] == m0.x@[i],
             forall|i: int| m0.x@.len() <= i < m.x@.len() ==> #[trigger] m.x@[i] is None,
         decreases 16 - m.x@.len(),
@@ -345,14 +345,14 @@ pub fn x_load(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm:
     hide(mem_now);
     hide(read_mem);
     hide(ea);
-    hide(rgs_ok);
-    hide(off_own);
     if mm.rip { return None; }
     let ghost a0 = *a;
     let ad = sym_ea(a, stk, m, mm);
     let ghost a1 = *a;
     proof { lemma_rel_ext(a0, a1, stk, *m); lemma_facts_ext(a0, a1, fs@); }
-    if let Some(c) = resolve(a, ad) {
+    let c = resolve(a, ad);
+    let far = c.is_none() || at_hole(&m.hs, c.unwrap());
+    if let (Some(c), false) = (c, far) {
         if al && c % 16 != 8 { return None; }
         let c8 = c.wrapping_add(8);
         let lo = sym_load(a, stk, m, c, 8)?;
@@ -384,22 +384,21 @@ pub fn x_load(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm:
         }
         return Some(((lo, hi), ad));
     }
-    if al || m.log.len() > 0 { return None; }
+    if al && !(c.is_some() && c.unwrap() % 16 == 8) { return None; }
     let ad8 = bin_c(a, Op::Add, ad, 8, FUEL);
     let ghost a2 = *a;
-    proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a1, a2, fs@); }
-    if !in_rgs(a, gs, fs, ad, 8) || !in_rgs(a, gs, fs, ad8, 8) { return None; }
-    let lo = load(a, 8, ad);
+    proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); lemma_rel_ext(a0, a2, stk, *m); lemma_facts_ext(a0, a2, fs@); }
+    let lo = crate::tv_words::read_at(a, stk, gs, fs, m, ad, 8)?;
     let ghost a3 = *a;
-    proof { lemma_ext(a2, a3); lemma_ext_trans(a0, a2, a3); }
-    let hi = load(a, 8, ad8);
+    proof { lemma_ext(a2, a3); lemma_ext_trans(a0, a2, a3); lemma_rel_ext(a0, a3, stk, *m); lemma_facts_ext(a0, a3, fs@); }
+    let hi = crate::tv_words::read_at(a, stk, gs, fs, m, ad8, 8)?;
     proof {
         lemma_ext(a3, *a);
         lemma_ext_trans(a0, a3, *a);
         assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a0.ns@, q, lay, s0, *m, stk, s) && q.gs == gs@
             && facts_ok(a0.ns@, q, fs@) implies ({
                 let at = ea(s, mm, s.rip);
-                &&& val(a.ns@, q, ad) == at
+                &&& val(a.ns@, q, ad) == at && (al ==> at % 16 == 0)
                 &&& read_mem(s, at, 16) == Some(wide(val(a.ns@, q, lo), val(a.ns@, q, hi)) as nat)
             }) by {
             lemma_rel_facts(a0.ns@, q, lay, s0, *m, stk, s);
@@ -408,14 +407,14 @@ pub fn x_load(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm:
             let at8 = wrap(at + 8);
             assert(val(a2.ns@, q, ad8) == at8) by { reveal(op_val); }
             assert(val(a3.ns@, q, ad8) == at8);
-            assert(facts_ok(a1.ns@, q, fs@) && facts_ok(a2.ns@, q, fs@));
-            assert(off_own(lay, s, at, 8) && off_own(lay, s, at8, 8));
-            lemma_off_read(a0.ns@, q, lay, s0, m.log@, s, at, 8);
-            lemma_off_read(a0.ns@, q, lay, s0, m.log@, s, at8, 8);
-            assert(lmem(a0.ns@, q, m.log@) == q.mem);
-            lemma_le_word(q.mem, at, 8);
-            lemma_le_word(q.mem, at8, 8);
-            assert(mapped(s, at, 8) && mapped(s, at8, 8)) by { reveal(off_own); }
+            assert(rel(a2.ns@, q, lay, s0, *m, stk, s) && rel(a3.ns@, q, lay, s0, *m, stk, s));
+            assert(mapped(s, at, 8) && le_bytes(s.mem, at, 8) == val(a3.ns@, q, lo));
+            assert(mapped(s, at8, 8) && le_bytes(s.mem, at8, 8) == val(a.ns@, q, hi));
+            if al {
+                assert(at == wrap(lay.rsp + c->Some_0));
+                assert(lay.rsp % 16 == 8) by { reveal(mem_rel); }
+                lemma_aligned(lay.rsp, c->Some_0);
+            }
             lemma_read16(s, at, val(a.ns@, q, lo), val(a.ns@, q, hi));
         }
     }
@@ -483,15 +482,95 @@ fn store_two(a: &mut Arena, stk: u64, m: &mut MS, c: u64, p: (usize, usize)) -> 
     true
 }
 
+/// Of the number stored only the bytes written count.
+proof fn lemma_put_cut(m: Map<u64, u8>, a: u64, n: nat, v: nat)
+    ensures put_bytes(m, a, n, v) == put_bytes(m, a, n, v % pow2(8 * n)),
+    decreases n,
+{
+    vstd::arithmetic::power2::lemma2_to64();
+    if n > 0 {
+        let k = (n - 1) as nat;
+        let p = pow2(8 * k);
+        let h = v / 0x100;
+        let l = v % 0x100;
+        vstd::arithmetic::power2::lemma_pow2_adds(8, 8 * k);
+        vstd::arithmetic::power2::lemma_pow2_pos(8 * k);
+        assert(8 + 8 * k == 8 * n);
+        assert(pow2(8 * n) == 0x100 * p);
+        vstd::arithmetic::div_mod::lemma_mod_breakdown(v as int, 0x100, p as int);
+        let w = v % pow2(8 * n);
+        assert(w == 0x100 * (h % p) + l);
+        assert(w % 0x100 == l && w / 0x100 == h % p);
+        lemma_put_cut(m.insert(a, l as u8), wrap(a + 1), k, h);
+        assert(put_bytes(m, a, n, v) == put_bytes(m.insert(a, l as u8), wrap(a + 1), k, h));
+        assert(put_bytes(m, a, n, w) == put_bytes(m.insert(a, l as u8), wrap(a + 1), k, h % p));
+        assert(put_bytes(m, a, n, v) == put_bytes(m, a, n, w));
+    }
+}
+
+/// Store a pair at the term `ad` off the stack frame, one word after the other.
+#[verifier::spinoff_prover]
+fn store_far(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, ad: usize, p: (usize, usize)) -> (r: bool)
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), facts_in(old(a).ns@, fs@), old(a).has(ad), old(a).has(p.0), old(a).has(p.1),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r ==> ms_in(final(a).ns@, stk, *final(m)) && final(m).g == old(m).g && final(m).fl == old(m).fl && final(m).pc == old(m).pc
+            && forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(old(a).ns@, q, lay, s0, *old(m), stk, s) && q.gs == gs@ && facts_ok(old(a).ns@, q, fs@) ==> {
+                    &&& write_mem(s, val(old(a).ns@, q, ad), 16, wide(val(old(a).ns@, q, p.0), val(old(a).ns@, q, p.1)) as nat) matches Some(s2)
+                        && rel(final(a).ns@, q, lay, s0, *final(m), stk, s2) && s2.flags == s.flags && s2.rip == s.rip
+                },
+{
+    hide(op_val);
+    hide(writable);
+    hide(put_bytes);
+    hide(mrel);
+    hide(write_mem);
+    hide(wrap);
+    hide(wide);
+    let ghost (a0, m0) = (*a, *m);
+    let ad8 = bin_c(a, Op::Add, ad, 8, FUEL);
+    let ghost a1 = *a;
+    proof { lemma_ext(a0, a1); lemma_rel_ext(a0, a1, stk, m0); lemma_facts_ext(a0, a1, fs@); }
+    if !crate::tv_words::write_at(a, stk, gs, fs, m, ad, 8, p.0) { proof { lemma_ext_trans(a0, a1, *a); } return false; }
+    let ghost (a2, m1) = (*a, *m);
+    proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a0, a2, fs@); }
+    let r = crate::tv_words::write_at(a, stk, gs, fs, m, ad8, 8, p.1);
+    proof {
+        lemma_ext_trans(a0, a2, *a);
+        if r {
+            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a0.ns@, q, lay, s0, m0, stk, s) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@) implies ({
+                    &&& write_mem(s, val(a0.ns@, q, ad), 16, wide(val(a0.ns@, q, p.0), val(a0.ns@, q, p.1)) as nat) matches Some(s2)
+                        && rel(a.ns@, q, lay, s0, *m, stk, s2) && s2.flags == s.flags && s2.rip == s.rip
+                }) by {
+                let (at, lo, hi) = (val(a0.ns@, q, ad), val(a0.ns@, q, p.0), val(a0.ns@, q, p.1));
+                let at8 = wrap(at + 8);
+                assert(rel(a1.ns@, q, lay, s0, m0, stk, s) && facts_ok(a1.ns@, q, fs@));
+                assert(val(a1.ns@, q, ad8) == at8) by { assert(val(a1.ns@, q, ad) == at); reveal(op_val); }
+                let s1 = crate::tv_words::put_mem(s, at, 8, lo as nat);
+                assert(val(a1.ns@, q, ad) == at && val(a1.ns@, q, p.0) == lo);
+                assert(writable(s, at, 8) && rel(a2.ns@, q, lay, s0, m1, stk, s1));
+                assert(facts_ok(a2.ns@, q, fs@) && val(a2.ns@, q, ad8) == at8 && val(a2.ns@, q, p.1) == hi);
+                let s2 = crate::tv_words::put_mem(s1, at8, 8, hi as nat);
+                assert(writable(s1, at8, 8) && rel(a.ns@, q, lay, s0, *m, stk, s2));
+                assert(writable(s, at8, 8)) by { reveal(writable); }
+                lemma_write16(s, at, lo, hi);
+                lemma_put_cut(s.mem, at, 8, wide(lo, hi) as nat);
+                assert(pow2(8 * 8) == 0x1_0000_0000_0000_0000) by { vstd::arithmetic::power2::lemma2_to64(); }
+            }
+        }
+    }
+    r
+}
+
 /// Store a pair to the stack frame; the address.
 #[verifier::spinoff_prover]
-pub fn x_store(a: &mut Arena, stk: u64, m: &mut MS, mm: Mem, al: bool, p: (usize, usize)) -> (r: Option<usize>)
-    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), old(a).has(p.0), old(a).has(p.1),
+pub fn x_store(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, mm: Mem, al: bool, p: (usize, usize)) -> (r: Option<usize>)
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), facts_in(old(a).ns@, fs@), old(a).has(p.0), old(a).has(p.1),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
         r matches Some(ad) ==> ms_in(final(a).ns@, stk, *final(m)) && final(a).has(ad)
             && final(m).g == old(m).g && final(m).fl == old(m).fl && final(m).pc == old(m).pc
-            && forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(old(a).ns@, q, lay, s0, *old(m), stk, s) ==> {
+            && forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(old(a).ns@, q, lay, s0, *old(m), stk, s) && q.gs == gs@ && facts_ok(old(a).ns@, q, fs@) ==> {
                     let at = ea(s, mm, s.rip);
                     &&& val(final(a).ns@, q, ad) == at && (al ==> at % 16 == 0)
                     &&& write_mem(s, at, 16, wide(val(old(a).ns@, q, p.0), val(old(a).ns@, q, p.1)) as nat) matches Some(s2)
@@ -511,8 +590,29 @@ pub fn x_store(a: &mut Arena, stk: u64, m: &mut MS, mm: Mem, al: bool, p: (usize
     let ad = sym_ea(a, stk, m, mm);
     let ghost a1 = *a;
     proof { lemma_rel_ext(a0, a1, stk, m0); lemma_ext(a0, a1); }
-    let c = resolve(a, ad)?;
-    if al && c % 16 != 8 { return None; }
+    let c = resolve(a, ad);
+    if al && !(c.is_some() && c.unwrap() % 16 == 8) { return None; }
+    if c.is_none() || at_hole(&m.hs, c.unwrap()) {
+        proof { lemma_facts_ext(a0, a1, fs@); }
+        if !store_far(a, stk, gs, fs, m, ad, p) { return None; }
+        proof {
+            lemma_ext_trans(a0, a1, *a);
+            lemma_ext(a1, *a);
+            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a0.ns@, q, lay, s0, m0, stk, s) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@) implies ({
+                    let at = ea(s, mm, s.rip);
+                    &&& val(a.ns@, q, ad) == at && (al ==> at % 16 == 0)
+                    &&& write_mem(s, at, 16, wide(val(a0.ns@, q, p.0), val(a0.ns@, q, p.1)) as nat) matches Some(s2)
+                        && rel(a.ns@, q, lay, s0, *m, stk, s2) && s2.flags == s.flags && s2.rip == s.rip
+                }) by {
+                assert(rel(a1.ns@, q, lay, s0, m0, stk, s));
+                lemma_rel_facts(a0.ns@, q, lay, s0, m0, stk, s);
+                assert(val(a1.ns@, q, ad) == ea(s, mm, s.rip));
+                if al { assert(ea(s, mm, s.rip) == wrap(lay.rsp + c->Some_0)); assert(lay.rsp % 16 == 8) by { reveal(mem_rel); } lemma_aligned(lay.rsp, c->Some_0); }
+            }
+        }
+        return Some(ad);
+    }
+    let c = c.unwrap();
     if !store_two(a, stk, m, c, p) { return None; }
     proof {
         lemma_ext_trans(a0, a1, *a);

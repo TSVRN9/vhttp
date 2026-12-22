@@ -276,7 +276,7 @@ pub fn sym_ret(a: &mut Arena, stk: u64, m: &mut MS, l: u64) -> (r: Option<(Go, O
 
 /// The return address stays at the entry's `rsp`.
 proof fn lemma_ret_slot(q: Rho, lay: Layout, s0: MState, s: MState)
-    requires mem_rel(lay, s0, s), same_off(q.gs, lay, s0, s.mem), rgs_ok(q.gs, lay, s0),
+    requires mem_rel(lay, s0, s), same_off(q.gs, q.may, lay, s0, s.mem), may_ok(q.may, lay, s0), rgs_ok(q.gs, lay, s0),
     ensures le_bytes(s.mem, lay.rsp, 8) == lay.ret, mapped(s, lay.rsp, 8),
 {
     let ad = lay.rsp;
@@ -285,6 +285,7 @@ proof fn lemma_ret_slot(q: Rho, lay: Layout, s0: MState, s: MState)
         assert(s0.mem.dom().contains((ad + j) as u64));
         assert(!own(lay, (ad + j) as u64));
         if xset(q.gs, s0, (ad + j) as u64) { lemma_xset(q.gs, lay, s0, (ad + j) as u64); }
+        if q.may.contains(((ad + j) as u64, true)) { let b = (ad + j) as u64; assert(!(lay.rsp <= b && b < lay.rsp + 8)); }
     }
     crate::mem_run::lemma_le_same(s.mem, s0.mem, ad, 8);
 }

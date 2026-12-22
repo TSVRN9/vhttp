@@ -18,17 +18,26 @@ verus! {
 pub enum Op { Add, Sub, Mul, Mulh, Div, And, Or, Xor, Shl, Shr, Lt, Slt, Eq }
 
 /// `Var` is a variable of the valuation; `Low(n, x)` the low `n` bytes of `x`; `Load(n, a)` the `n` bytes at `a` of the
-/// memory at entry.
+/// memory at entry. `Can(w, p, n)`: 1 if the run may read the `n` bytes at `p`, and if `w` write them too (`may_at`), else 0; no rule makes one of another.
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub enum Node { Var(usize), Const(u64), Bin(Op, usize, usize), Low(u8, usize), Load(u8, usize) }
+pub enum Node { Var(usize), Const(u64), Bin(Op, usize, usize), Low(u8, usize), Load(u8, usize), Can(bool, usize, usize) }
 
 pub struct Arena { pub ns: Vec<Node> }
 
 /// A valuation: the variables, the memory at the last cut, the MIR values no term describes (`tv_sym::SV::Free`), and the regions of the
 /// call's reference parameters, the same at every cut. `cs[v]`: the events and the leaks of the call to another row whose first variable is `v`.
-pub struct Rho { pub vars: Seq<u64>, pub mem: Map<u64, u8>, pub vals: Seq<Val>, pub gs: Seq<Rg>, pub cs: Map<usize, (Seq<Event>, Seq<Leak>)> }
+/// `may`: bytes besides its own stack and `gs` that the run may read, `(a, false)`, and write, `(a, true)`: those of the live objects of a piece of an eff row (calls.md §2.1); none in other rows.
+pub struct Rho { pub vars: Seq<u64>, pub mem: Map<u64, u8>, pub vals: Seq<Val>, pub gs: Seq<Rg>, pub cs: Map<usize, (Seq<Event>, Seq<Leak>)>, pub may: ISet<(u64, bool)> }
 
-pub open spec fn rho0() -> Rho { Rho { vars: seq![], mem: Map::empty(), vals: seq![], gs: seq![], cs: Map::empty() } }
+/// The `n` bytes at `a` are bytes that `may` lets the run read, or write.
+pub open spec fn may_at(may: ISet<(u64, bool)>, a: u64, n: u64, w: bool) -> bool {
+    a + n <= 0x1_0000_0000_0000_0000 && forall|b: u64| a <= b < a + n ==> #[trigger] may.contains((b, w))
+}
+
+/// No memory but the call's own and its regions: a row that is no eff row.
+pub open spec fn no_may(q: Rho) -> bool { q.may == ISet::<(u64, bool)>::empty() }
+
+pub open spec fn rho0() -> Rho { Rho { vars: seq![], mem: Map::empty(), vals: seq![], gs: seq![], cs: Map::empty(), may: ISet::empty() } }
 
 pub open spec fn s64(x: u64) -> int { if x >= 0x8000_0000_0000_0000 { x - 0x1_0000_0000_0000_0000 } else { x as int } }
 
@@ -67,12 +76,13 @@ pub open spec fn val(ns: Seq<Node>, r: Rho, i: usize) -> u64
             Node::Bin(op, x, y) => if x < i && y < i { op_val(op, val(ns, r, x), val(ns, r, y)) } else { 0 },
             Node::Low(n, x) => if x < i { (val(ns, r, x) as nat % bmod(n)) as u64 } else { 0 },
             Node::Load(n, x) => if x < i { le_bytes(r.mem, val(ns, r, x), n as nat) as u64 } else { 0 },
+            Node::Can(w, x, n) => if x < i && n < i { b2u(may_at(r.may, val(ns, r, x), val(ns, r, n), w)) } else { 0 },
         }
     }
 }
 
 pub open spec fn node_ok(n: Node, i: int) -> bool {
-    match n { Node::Bin(_, x, y) => x < i && y < i, Node::Low(_, x) | Node::Load(_, x) => x < i, _ => true }
+    match n { Node::Bin(_, x, y) | Node::Can(_, x, y) => x < i && y < i, Node::Low(_, x) | Node::Load(_, x) => x < i, _ => true }
 }
 
 impl Arena {
@@ -94,7 +104,7 @@ pub proof fn lemma_ext_val(a: Arena, b: Arena, r: Rho, i: usize)
 {
     assert(a.ns@[i as int] == b.ns@[i as int]);
     match a.ns@[i as int] {
-        Node::Bin(_, x, y) => if x < i && y < i { lemma_ext_val(a, b, r, x); lemma_ext_val(a, b, r, y); },
+        Node::Bin(_, x, y) | Node::Can(_, x, y) => if x < i && y < i { lemma_ext_val(a, b, r, x); lemma_ext_val(a, b, r, y); },
         Node::Low(_, x) | Node::Load(_, x) => if x < i { lemma_ext_val(a, b, r, x); },
         _ => {},
     }
@@ -148,6 +158,7 @@ fn node_eq(a: &Node, b: &Node) -> (r: bool)
         (Node::Bin(o, x, y), Node::Bin(p, u, v)) => op_eq(*o, *p) && *x == *u && *y == *v,
         (Node::Low(n, x), Node::Low(m, y)) => *n == *m && *x == *y,
         (Node::Load(n, x), Node::Load(m, y)) => *n == *m && *x == *y,
+        (Node::Can(w, x, n), Node::Can(v, y, m)) => *w == *v && *x == *y && *n == *m,
         _ => false,
     }
 }

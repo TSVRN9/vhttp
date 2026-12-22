@@ -45,7 +45,7 @@ fn run(idx: Option<u64>) -> Option<u64> {
     let mut g: Vec<usize> = (4..20).collect();
     g[4] = 3;
     let fs: Vec<Fact> = idx.map(|v| Fact { t: 4 + 7, v }).into_iter().collect();
-    let mut m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: 0x1000, log: vec![], x: vec![] };
+    let mut m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: 0x1000, hs: vec![], log: vec![], x: vec![] };
     for _ in 0..4 {
         let at = (m.pc - 0x1000) as usize;
         let (i, l) = decode(&code[at..], m.pc).expect("decodes");
