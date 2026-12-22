@@ -684,10 +684,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         let (tr, ev) = self.tls_call(l, data, r, Tracked(b));
-        // The events drop at the end of this call: one unit per allocation (ruling QSG-R7), and the wipe of the secrets
-        // one may carry (`TlsEvent`'s Drop).
-        tick(Tracked(b), EV_CAP as u64 * (1 + SEC_LEN) + 1);
-        match tr {
+        // The events are freed at the end of this call, each by its own `Drop`, which wipes the secrets it may carry
+        // (RFC 8446 section 6): the wipes here, a unit an event and one for the list there (ruling QSG-R7). A list that is
+        // only dropped wipes nothing (docs/rca/2026-12-22-owned-slots-leak.md).
+        tick(Tracked(b), EV_CAP as u64 * SEC_LEN);
+        let ok = match tr {
             Err(code) => {
                 proof {
                     lemma_cost_floor(0, 0, 0);
@@ -698,7 +699,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 false
             },
             Ok(()) => self.feed_tls_ok(&ev, was, now, r, Ghost(v0), Ghost(l), Ghost(data@), Tracked(b)),
-        }
+        };
+        ev.free(Tracked(b));
+        ok
     }
 
     /// `feed_read`, its buffer's free, and what `feed` reads of it (`feed_read_post`).

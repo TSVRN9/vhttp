@@ -52,6 +52,39 @@ pub open spec fn resp_size(r: Response) -> int {
     fields_size(resp_fields(r@)) + r.body@.len()
 }
 
+/// A field line is 32 bytes and what it holds (RFC 9114 section 4.2.2), so a size bounds the lines.
+proof fn lemma_lines(f: Seq<(Seq<u8>, Seq<u8>)>)
+    ensures
+        fields_size(f) >= 32 * f.len(),
+    decreases f.len(),
+{
+    if f.len() > 0 {
+        lemma_lines(f.drop_last());
+    }
+}
+
+/// Freeing a response: its lines, at most 31, the list, and the body.
+pub open spec fn c_resp_free() -> nat {
+    34
+}
+
+/// Frees a response the connection has taken its bytes from.
+pub fn free_response(r: Response, Tracked(b): Tracked<&mut Budget>)
+    requires
+        resp_size(r) <= RESP_MAX,
+        old(b).n() >= c_resp_free(),
+    ensures
+        old(b).n() - final(b).n() <= c_resp_free(),
+{
+    proof {
+        lemma_lines(resp_fields(r@));
+        assert(resp_fields(r@).len() == r.headers@.len() + 1);
+    }
+    let Response { status: _, headers, body: _ } = r;
+    tick(Tracked(b), 1);
+    headers.free(Tracked(b));
+}
+
 pub trait Handler {
     /// The response to `req` (the head h3 delivers, `Output::Request`'s); no functional ensures (a user handler is the
     /// user's program, §9.2), only its cost and its size.

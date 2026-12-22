@@ -121,8 +121,9 @@ pub fn drop_events(ev: CapVec<AppEvent>, cap: u64, Tracked(b): Tracked<&mut Budg
         }
         drop_event(e, Tracked(b));
     }
-    // `ev`, emptied, drops at the end of this fn: its slots visited and its buffer freed (`cap() + 1`, ruling 13).
+    // `ev` is empty: its slots and its buffer (`cap() + 1`, ruling 13).
     tick(Tracked(b), cap + 1);
+    ev.gone();
 }
 
 } // verus!

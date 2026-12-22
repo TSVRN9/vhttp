@@ -25,7 +25,7 @@ use crate::wake::{lemma_retire_later, lemma_shell_woken, ready, woken};
 use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[cfg(verus_keep_ghost)]
 use crate::handler::{c_authority, c_resp, resp_size, RESP_MAX};
-use crate::handler::{answer, StaticHandler};
+use crate::handler::{answer, free_response, StaticHandler};
 use loader::load::names::Names;
 #[allow(unused_imports)]
 use crate::theorem::*;
@@ -253,6 +253,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         qs = qs.push(q.view());
         ts = ts.push(route.view());
     }
+    out.free(Tracked(b));
     let ghost b1 = b.n();
     proof {
         q.lemma_wf();
@@ -292,6 +293,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
                 lemma_ev_drop_values();
             }
             drop_events(ev2, 0, Tracked(b));
+            free_response(resp, Tracked(b));
         },
         None => {},
     }

@@ -472,6 +472,51 @@ fn addr(port: u16) -> Addr {
     Addr { b }
 }
 
+/// The bytes the server holds: what it allocates less what it frees in `Server::turn`, the mock's own buffers apart.
+mod live {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local! {
+        static ON: Cell<bool> = const { Cell::new(false) };
+        static BYTES: Cell<isize> = const { Cell::new(0) };
+    }
+
+    struct Counting;
+
+    fn add(n: isize) {
+        if ON.try_with(|o| o.get()).unwrap_or(false) {
+            let _ = BYTES.try_with(|b| b.set(b.get() + n));
+        }
+    }
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            add(l.size() as isize);
+            System.alloc(l)
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            add(-(l.size() as isize));
+            System.dealloc(p, l)
+        }
+    }
+
+    #[global_allocator]
+    static ALLOC: Counting = Counting;
+
+    /// Runs `f` with its allocations counted, or not.
+    pub fn in_server<R>(on: bool, f: impl FnOnce() -> R) -> R {
+        let was = ON.with(|o| o.replace(on));
+        let r = f();
+        ON.with(|o| o.set(was));
+        r
+    }
+
+    pub fn bytes() -> isize {
+        BYTES.with(|b| b.get())
+    }
+}
+
 /// Datagrams in, datagrams out, a clock that moves one microsecond per read, and bytes that no two `random` calls share.
 struct MockIo {
     inq: VecDeque<(Vec<u8>, Addr)>,
@@ -490,11 +535,13 @@ impl Io for MockIo {
         match self.inq.pop_front() {
             Some((d, a)) => {
                 buf[..d.len()].copy_from_slice(&d);
-                Some((d.len(), a))
+                let n = d.len();
+                live::in_server(false, || drop(d));
+                Some((n, a))
             },
             None => {
                 // Nothing arrives: the wait runs to its deadline, at most 50 ms (the idle timeout stays far off).
-                self.waits.push((self.now, wait_until));
+                live::in_server(false, || self.waits.push((self.now, wait_until)));
                 self.now = wait_until.map_or(self.now, |w| w.min(self.now + 50_000).max(self.now));
                 self.idle += 1;
                 None
@@ -505,7 +552,7 @@ impl Io for MockIo {
         if self.down {
             return false;
         }
-        self.out.push((d.to_vec(), to));
+        live::in_server(false, || self.out.push((d.to_vec(), to)));
         true
     }
     fn clock(&mut self) -> u64 {
@@ -566,7 +613,7 @@ impl Rig {
         for _ in 0..100_000 {
             let n = self.io.out.len();
             let had = self.io.inq.len();
-            self.s = Some(Server::turn(self.s.take().unwrap(), &mut self.io));
+            self.s = Some(live::in_server(true, || Server::turn(self.s.take().unwrap(), &mut self.io)));
             if self.io.out.len() == n && had == 0 {
                 quiet += 1;
                 if quiet == 3 {
@@ -1212,4 +1259,36 @@ fn rsa_key_boots_and_signs() {
     let ds = c.datagrams(Some(vec![Frame::Ping]));
     step(&mut r, &mut c, from, ds, &mut got);
     check_response(&got.iter().find(|(id, _)| *id == 0).expect("a response").1);
+}
+
+/// The bytes the server holds after `n` requests on one connection, each answered and acknowledged.
+fn held_after(r: &mut Rig, c: &mut Client, from: &Addr, ids: std::ops::Range<u64>) -> isize {
+    let mut got = Vec::new();
+    for i in ids {
+        let mut frames = if i == 0 { vec![stream(2, 0, &[0x00, 0x04, 0x00], false)] } else { vec![] };
+        frames.push(stream(4 * i, 0, &get(), true));
+        for f in [frames, vec![Frame::Ping]] {
+            let mut f = f;
+            if let Some(largest) = c.largest[idx(Level::OneRtt)] {
+                f.push(Frame::Ack(AckFrame { largest, delay: 0, first_range: largest, ranges: vec![].into(), ecn: None }));
+            }
+            let ds = c.datagrams(Some(f));
+            step(r, c, from.clone(), ds, &mut got);
+        }
+    }
+    live::bytes()
+}
+
+/// What a request took is given back when it is over (docs/rca/2026-12-22-owned-slots-leak.md): the server holds no more
+/// after 60 requests than after 20.
+#[test]
+fn requests_give_their_memory_back() {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(50040);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    let a = held_after(&mut r, &mut c, &from, 0..20);
+    let b = held_after(&mut r, &mut c, &from, 20..60);
+    assert!(b <= a, "{} bytes a request stay", (b - a) / 40);
 }

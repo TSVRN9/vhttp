@@ -213,8 +213,11 @@ impl H3Conn {
         proof {
             lemma_load_ok(self);
         }
-        // Both trees are empty (`lemma_load_ok`), so dropping the struct frees nothing past it.
+        // Both trees are empty (`lemma_load_ok`), so nothing is freed past the struct.
         tick(Tracked(bud), 1);
+        let H3Conn { reqs, unis, .. } = self;
+        byteq::drops::spent(reqs);
+        byteq::drops::spent(unis);
     }
 }
 

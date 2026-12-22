@@ -257,7 +257,8 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
                 if let Some((t, n)) = self.tls.tp_held() {
                     let mut p: Option<TpParser> = None;
                     core::mem::swap(&mut p, &mut self.p);
-                    self.p = Some(Self::read_on(p, t, n, Ghost(h), Ghost(data@.len()), Tracked(b)));
+                    let q = Self::read_on(p, t, n, Ghost(h), Ghost(data@.len()), Tracked(b));
+                    byteq::drops::refill(&mut self.p, Some(q));
                 }
             },
         }
