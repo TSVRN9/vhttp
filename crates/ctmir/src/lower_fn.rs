@@ -1168,7 +1168,7 @@ pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Re
 /// Some fn of the program is the image of `insts[j]`.
 pub open spec fn idx_of(infos: Seq<FnInfo>, j: nat) -> int { choose|h: int| 0 <= h < infos.len() && infos[h].inst as nat == j }
 
-proof fn lemma_body_in(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb: c::Body, r: Seq<bool>, rf: spec_fn(nat) -> Set<nat>)
+pub proof fn lemma_body_in(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb: c::Body, r: Seq<bool>, rf: spec_fn(nat) -> Set<nat>)
     requires lowers_body(m, pol, ord, j, cb, r), rf(j) == marks(r),
     ensures body_in(m, cpol(pol), ord_set(ord), rf, j),
 {

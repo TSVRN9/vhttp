@@ -23,6 +23,7 @@ use x86::tv_mir::sym_entry;
 use x86::refine::Row;
 use x86::tv_fun::{head, Cert};
 use x86::tv_mt::{mt, Mx, ML, MT};
+use x86::tv_mx::ms_clone;
 use x86::tv_entry::entry_of;
 use x86::tv_run::{no_gh, Cx, Sig};
 use x86::tv_seg::segment;
@@ -89,7 +90,7 @@ fn all() {
             let Some(b) = t_inst_body(&m, &tb, i) else { continue };
             for &(at, size) in ats { if skip.contains(&at) { best.insert(at, (9, "skipped".into(), name.clone())); continue; } work.push((i, name.clone(), b, at, size)); }
         }
-        let mut rs = Rows { rows: BTreeMap::new(), outs: outs0.clone(), stk: stk0.clone() };
+        let mut rs = Rows { rows: BTreeMap::new(), outs: outs0.clone(), stk: stk0.clone(), none: Default::default() };
         for w in &work { rs.rows.entry(w.3).or_insert((vec![], w.4)).0.push(w.0); }
         if std::env::var("TV_OWNS").is_ok() { owners(&m, &tb, &rs, &work.iter().map(|w| (w.3, w.0)).collect()); return; }
         // TV_ONLY: the addresses to look at, separated by commas; the others still give heads
@@ -243,7 +244,7 @@ fn stack(outs: &BTreeMap<u64, (Vec<u64>, u64)>, at: u64, on: &mut Vec<u64>, memo
 }
 
 /// The heads of the rows a function may call: `rows`, address to instances and size.
-struct Rows { rows: BTreeMap<u64, (Vec<usize>, u64)>, outs: BTreeMap<u64, (Vec<u64>, u64)>, stk: BTreeMap<u64, u64> }
+struct Rows { rows: BTreeMap<u64, (Vec<usize>, u64)>, outs: BTreeMap<u64, (Vec<u64>, u64)>, stk: BTreeMap<u64, u64>, none: std::sync::Mutex<std::collections::BTreeSet<(u64, usize)>> }
 
 /// How far a row gets, why it stops, and details.
 fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, b: &Body, at: u64, size: u64) -> (usize, String, String) {
@@ -280,7 +281,8 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
         let Some((is, size)) = rs.rows.get(t) else { continue };
         for j in is {
             let r = Row { inst: *j, sym: *t, stk: rs.stk[t], eff: false };
-            if let Some((g, _)) = head(img, m, tb, pol, &r, Cert { cuts: vec![], len: size + 15 }) { sigs.push(g); }
+            if rs.none.lock().unwrap().contains(&(*t, *j)) && std::env::var("TV_ONLY").is_err() { continue; }
+            if let Some((g, _)) = head(img, m, tb, pol, &r, Cert { cuts: vec![], len: size + 15 }) { sigs.push(g); } else if rs.none.lock().unwrap().insert((*t, *j)) && std::env::var("TV_ONLY").is_ok() { println!("  NO HEAD {t:#x}: image {} signature {} sat {} subset {}", x86::mem_img::img_ok_x(img), x86::tv_entry_sig::x_sig(m, tb, *j).is_some(), x86::tv_entry_sat::sat_row(img, m, tb, pol, &r), lowered(m, pol, *j)); }
         }
     }
     let rows: Vec<usize> = sigs.iter().map(|g| g.inst).collect();
@@ -302,7 +304,7 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
         STEPS.set(20_000);
         let mut at_ = Arena { ns: c.a.ns.clone() };
         let t = mt(&mx, i, b, &vec![], &mut at_, &mut copy(), x86::tv_mt::sf_clone(&c.f), 0, true, 400).unwrap();
-        leaves(&mut at_, &t, &mut copy(), &mut |a, fs, g| if why.len() < 200 { trace(a, fs, &cx, x86::tv_mx::ms_clone(&c.m, at), g, &mut why) });
+        leaves(&mut at_, &t, &mut copy(), &mut |a, fs, g| if why.len() < 200 { trace(a, fs, &cx, ms_clone(&c.m, at), g, &mut why) });
         why.sort();
         why.dedup();
     }
@@ -412,36 +414,25 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
     for _ in 0..4000 {
         if let ML::Call(c) = l0 {
             if let Some(k) = x86::tv_call::callee(cx, c, m.pc) {
-                let s = x86::tv_callee::enter_row(cx, &cx.sigs[k], a, fs, &m, &c.cf);
-                // past the call as `mx_call` goes, then every end of the MIR run's rest
-                if let Some(s) = s {
-                    say(a, &m, format!("same: enters {:#x}", m.pc));
-                    let v = x86::tv_call::fresh_var(a).unwrap();
-                    let sg = &cx.sigs[k];
-                    let after = x86::tv_wrote::put_all(a, &cx.gs, cx.stk, proof_off(), &m, &sg.gs, &s.ps, v + 16, proof_off())
-                        .and_then(|mw| x86::tv_res::area_x(&sg.rk, &sg.gs, &s.ps, v + 16, &mw.g, proof_off()).map(|p| (mw, p)));
-                    let Some((mw, (ar, r0))) = after else { why.push("call: what the callee wrote".into()); return say(a, &m, "what the callee wrote".into()) };
-                    let m2 = x86::tv_call::state_x(a, cx.stk, &mw, &s, v, r0);
-                    let Some(cg) = x86::tv_res::result(a, &sg.rk, m2.g[0], m2.g[2], ar) else { why.push("call: the result".into()); return say(a, &m, "the result".into()) };
-                    let mut fs2: Vec<Fact> = with(0, 0);
-                    fs2.pop();
-                    let Some(t) = x86::tv_mt::resume(cx.x, cx.bi, cx.b, cx.stops, &c.ks, a, &mut fs2, cg, 400) else { why.push("MIR side after a call".into()); return say(a, &m2, "the MIR run after the call".into()) };
-                    leaves(a, &t, &mut fs2, &mut |a, fs, g| if why.len() < 200 { trace(a, fs, cx, x86::tv_mx::ms_clone(&m2, m2.pc), g, why) });
-                    return;
-                }
-                why.push("call: the callee's entry".into());
-                return say(a, &m, format!("call: {}, {} args {}", s.is_some(), cx.sigs[k].stk, c.cf.locals.iter().map(|v| if let SV::Int(t) = v { show(a, *t, 6) } else { "?".into() }).collect::<Vec<_>>().join(" ")));
+                say(a, &m, format!("calls {:#x}", m.pc));
+                return match cuts::past(cx, a, fs, &m, c, k) {
+                    Ok((m2, t, mut fs2)) => leaves(a, &t, &mut fs2, &mut |a, fs, g| if why.len() < 200 { trace(a, fs, cx, ms_clone(&m2, m2.pc), g, why) }),
+                    Err(w) => {
+                        why.push(format!("call: {w}"));
+                        say(a, &m, format!("call: {w}, stack {} args {}", cx.sigs[k].stk, c.cf.locals.iter().map(|v| if let SV::Int(t) = v { show(a, *t, 6) } else { "?".into() }).collect::<Vec<_>>().join(" ")))
+                    },
+                };
             }
         }
         if let Some((t, ks)) = x86::tv_case::cases(cx, a, fs, &m) {
-            for k in ks { { let l = with(a, t, k); trace(a, &l, cx, x86::tv_mx::ms_clone(&m, m.pc), l0, why); } }
+            for k in ks { { let l = with(a, t, k); trace(a, &l, cx, ms_clone(&m, m.pc), l0, why); } }
             return;
         }
         let Some((i, l)) = m.pc.checked_sub(at).and_then(|o| dis(code.get(o as usize..)?, m.pc)) else { { let w = if matches!(l0, ML::Call(_)) { "a callee that is not the MIR run's" } else { "a callee without a row" }; why.push(w.into()); return say(a, &m, w.into()) } };
         let pc = m.pc;
         if STEPS.get() == 0 { why.push("too many paths".into()); return; }
         STEPS.set(STEPS.get() - 1);
-        let before = x86::tv_mx::ms_clone(&m, pc);
+        let before = ms_clone(&m, pc);
         match sym_step(a, cx.stk, gs, fs, &mut m, &i, l as u64) {
             None => { m.pc = pc; why.push(kind(&i).to_string()); return say(a, &m, format!("refused {}", kind(&i))) },
             Some((Go::Ret, _)) => {
@@ -454,7 +445,7 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
                     _ => "no int".into(),
                 };
                 if let Some((t, ks)) = x86::tv_case::a_byte(a, fs) {
-                    for k in ks { { let l = with(a, t, k); trace(a, &l, cx, x86::tv_mx::ms_clone(&before, pc), l0, why); } }
+                    for k in ks { { let l = with(a, t, k); trace(a, &l, cx, ms_clone(&before, pc), l0, why); } }
                     return;
                 }
                 why.push("return".into());
@@ -465,13 +456,29 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
                 Some(v) => m.pc = if v == 1 { t } else { f },
                 None => {
                     for (v, to) in [(1, t), (0, f)] {
-                        { let l = with(a, c, v); trace(a, &l, cx, x86::tv_mx::ms_clone(&m, to), l0, why); }
+                        { let l = with(a, c, v); trace(a, &l, cx, ms_clone(&m, to), l0, why); }
                     }
                     return;
                 },
             },
         }
     }
+}
+
+fn why_not(e: &ctmir::lower::Reject) -> String {
+    use ctmir::lower::Reject::*;
+    let s = |v: &Vec<u8>| String::from_utf8_lossy(v).into_owned();
+    match e {
+        Unsupported { path, what, .. } => format!("{}: {}", s(path), s(what)),
+        Unresolved { path, callee, .. } => format!("{} calls {}", s(path), s(callee)),
+        Attr { path, msg } | Root { path, msg } => format!("{}: {}", s(path), s(msg)),
+    }
+}
+
+/// Whether the subset takes the instance as a root, which a row's head asks for, or why not.
+fn lowered(m: &MirCrate, pol: &Policy, j: usize) -> String {
+    let mut es = vec![];
+    if x86::tv_subset::x_in_subset(m, pol, j, &mut es) { "ok".into() } else { es.iter().map(why_not).collect::<Vec<_>>().join("; ") }
 }
 
 /// Every term in `x`.

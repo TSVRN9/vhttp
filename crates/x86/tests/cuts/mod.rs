@@ -93,48 +93,76 @@ impl Runs<'_, '_> {
                 self.leaves(a, x, fs, m0);
                 fs.truncate(n);
             },
-            MT::End(ML::At(bb, f)) => {
-                let Some(k) = self.pairs.iter().position(|p| p.bb == *bb) else { return self.fail(format!("no pair for block {bb}")) };
-                self.run(a, fs, ms_clone(m0, m0.pc), k, f, true);
+            MT::End(l @ (ML::At(..) | ML::Call(_))) => {
+                if let ML::At(bb, _) = l { if !self.pairs.iter().any(|p| p.bb == *bb) { return self.fail(format!("no pair for block {bb}")); } }
+                self.run(a, fs, ms_clone(m0, m0.pc), l, true);
             },
             MT::End(_) => {},
         }
     }
 
-    fn run(&mut self, a: &mut Arena, fs: &Vec<Fact>, mut m: MS, k: usize, f: &SF, mut first: bool) {
+    /// Runs the machine to the pair of `l`'s block, or through the call `l` and on.
+    fn run(&mut self, a: &mut Arena, fs: &Vec<Fact>, mut m: MS, l: &ML, mut first: bool) {
         let with = |a: &Arena, t: usize, v: u64| { let mut g = fcl(fs); x86::tv_mx::add_fact(a, &mut g, t, v); g };
         loop {
             if self.why.is_some() { return; }
-            if !first && m.pc == self.pairs[k].pc {
-                if m.log.len() > 0 { return self.fail("a store before the cut".into()); }
-                self.out.push((k, Arr { a: Arena { ns: a.ns.clone() }, m, f: sf_clone(f), facts: fcl(fs) }));
-                return;
+            match l {
+                ML::At(bb, f) => {
+                    let k = self.pairs.iter().position(|p| p.bb == *bb).unwrap();
+                    if !first && m.pc == self.pairs[k].pc {
+                        if m.log.len() > 0 { return self.fail("a store before the cut".into()); }
+                        self.out.push((k, Arr { a: Arena { ns: a.ns.clone() }, m, f: sf_clone(f), facts: fcl(fs) }));
+                        return;
+                    }
+                },
+                ML::Call(c) => if let Some(k) = x86::tv_call::callee(self.cx, c, m.pc) {
+                    return match past(self.cx, a, fs, &m, c, k) {
+                        Ok((m2, t, mut fs2)) => self.leaves(a, &t, &mut fs2, &m2),
+                        Err(w) => self.fail(format!("call of {:x}: {w}", m.pc)),
+                    };
+                },
+                _ => {},
             }
             first = false;
             if self.steps == 0 { return self.fail("steps".into()); }
             self.steps -= 1;
             if let Some((t, ks)) = x86::tv_case::cases(self.cx, a, fs, &m) {
-                for v in ks { let g = with(a, t, v); self.run(a, &g, ms_clone(&m, m.pc), k, f, false); }
+                for v in ks { let g = with(a, t, v); self.run(a, &g, ms_clone(&m, m.pc), l, false); }
                 return;
             }
             let pc = m.pc;
             let o = pc.wrapping_sub(self.cx.sym) as usize;
-            if o + 15 > self.cx.code.len() { return self.fail("leaves the code".into()); }
-            let Some((i, l)) = x86::decode::decode(&self.cx.code[o..o + 15], pc) else { return self.fail("undecoded".into()) };
-            match sym_step(a, self.cx.stk, &self.cx.gs, fs, &mut m, &i, l as u64) {
+            if o + 15 > self.cx.code.len() { return self.fail(format!("calls {pc:x}, of which there is no row or not the MIR run's")); }
+            let Some((i, n)) = x86::decode::decode(&self.cx.code[o..o + 15], pc) else { return self.fail("undecoded".into()) };
+            match sym_step(a, self.cx.stk, &self.cx.gs, fs, &mut m, &i, n as u64) {
                 None => return self.fail(format!("refused at {pc:x} under {}", fs.iter().map(|f| format!("{}={:x}", term(a, f.t), f.v)).collect::<Vec<_>>().join(" "))),
                 Some((Go::Ret, _)) => return self.fail(format!("returns before the cut under {}", fs.iter().map(|f| format!("{}={:x}", term(a, f.t), f.v)).collect::<Vec<_>>().join(" "))),
                 Some((Go::On, _)) => {},
                 Some((Go::Br { c, t, f: e }, _)) => match x86::tv_case::decide(a, fs, c) {
                     Some(v) => m.pc = if v == 1 { t } else { e },
                     None => {
-                        for (v, to) in [(1, t), (0, e)] { let g = with(a, c, v); self.run(a, &g, ms_clone(&m, to), k, f, false); }
+                        for (v, to) in [(1, t), (0, e)] { let g = with(a, c, v); self.run(a, &g, ms_clone(&m, to), l, false); }
                         return;
                     },
                 },
             }
         }
     }
+}
+
+/// The state after the call `c` of row `k` that `m` has come to, as `tv_call::mx_call` makes it, and what is left of the MIR run.
+pub fn past(cx: &Cx, a: &mut Arena, fs: &Vec<Fact>, m: &MS, c: &x86::tv_kont::CL, k: usize) -> Result<(MS, MT, Vec<Fact>), &'static str> {
+    use crate::proof_off;
+    let sg = &cx.sigs[k];
+    let s = x86::tv_callee::enter_row(cx, sg, a, fs, m, &c.cf).ok_or("the callee's entry")?;
+    let v = x86::tv_call::fresh_var(a).ok_or("no variable")?;
+    let mw = x86::tv_wrote::put_all(a, &cx.gs, cx.stk, proof_off(), m, &sg.gs, &s.ps, v + 16, proof_off()).ok_or("what the callee wrote")?;
+    let (ar, r0) = x86::tv_res::area_x(&sg.rk, &sg.gs, &s.ps, v + 16, &mw.g, proof_off()).ok_or("the result's area")?;
+    let m2 = x86::tv_call::state_x(a, cx.stk, &mw, &s, v, r0);
+    let cg = x86::tv_res::result(a, &sg.rk, m2.g[0], m2.g[2], ar).ok_or("the result")?;
+    let mut fs2 = fcl(fs);
+    let t = x86::tv_mt::resume(cx.x, cx.bi, cx.b, cx.stops, &c.ks, a, &mut fs2, cg, 400).ok_or("the MIR run after it")?;
+    Ok((m2, t, fs2))
 }
 
 // ---- the join ----
@@ -379,11 +407,11 @@ fn explain(cx: &Cx, cuts: &Vec<Cut>, c: usize) {
         let said = |a: &Arena, fs: &[Fact]| fs.iter().map(|f| format!("{}={:x}", term(a, f.t), f.v)).collect::<Vec<_>>().join(" ");
         println!("  WHY {} under {}", match l { ML::At(b, _) => format!("the way to bb{b}"), ML::Ret(_) => "a return".into(), ML::Call(_) => "a call".into(), _ => "?".into() }, said(a, fs));
         if let ML::Ret(f) = l { println!("    MIR returns {}", value(a, &f.locals[0])); }
-        let ML::At(bb, f) = l else { return crate::trace(a, fs, cx, ms_clone(&cu.m, cu.m.pc), l, &mut vec![]) };
+        let ML::At(bb, _) = l else { return crate::trace(a, fs, cx, ms_clone(&cu.m, cu.m.pc), l, &mut vec![]) };
         let Some(k) = cuts.iter().skip(1).position(|x| x.bb == *bb) else { return };
         let pairs: Vec<Pair> = cuts[1..].iter().map(|c| Pair { bb: c.bb, pc: c.m.pc }).collect();
         let mut r = Runs { cx, pairs: &pairs, out: vec![], steps: 20_000, why: None };
-        r.run(a, fs, ms_clone(&cu.m, cu.m.pc), k, f, true);
+        r.run(a, fs, ms_clone(&cu.m, cu.m.pc), l, true);
         println!("    runs: {:?}", r.why);
         for (_, x) in r.out {
             let mut b = Arena { ns: x.a.ns.clone() };
