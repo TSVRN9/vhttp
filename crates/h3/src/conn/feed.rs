@@ -849,7 +849,7 @@ pub(super) proof fn lemma_rest_answered(
 }
 
 /// A held trailer section's fields (none when nothing is held).
-pub open spec fn tr_view(t: Option<Section>) -> Fields {
+pub open spec fn tr_view(t: Option<SecTrailers>) -> Fields {
     match t {
         Some(s) => s@,
         None => Seq::empty(),
@@ -865,7 +865,7 @@ pub(super) open spec fn c_dlv() -> nat {
 
 /// Dropping a request entry beside its box: its machine (its decoder, if any) and its trailer section, if any.
 pub open spec fn c_req_drop() -> nat {
-    req_stream::c_hd_drop() + c_section_drop()
+    req_stream::c_hd_drop() + c_section_drop() + crate::head::c_index_drop()
 }
 
 /// Drops request entry `e` beside its box, charged: a constant (`c_req_drop`).
@@ -881,12 +881,18 @@ pub(super) fn drop_req_b(e: ReqEntry, Tracked(bud): Tracked<&mut Budget>)
     drop_tr_b(trailers, Tracked(bud));
 }
 
-/// Drops a trailer section, if one is held, charged (`c_section_drop`).
-pub(super) fn drop_tr_b(t: Option<Section>, Tracked(bud): Tracked<&mut Budget>)
+/// Dropping a trailer section: its lines and its index.
+#[verifier::inline]
+pub(super) open spec fn c_tr_drop() -> nat {
+    c_section_drop() + crate::head::c_index_drop()
+}
+
+/// Drops a trailer section, if one is held, charged (`c_tr_drop`).
+pub(super) fn drop_tr_b(t: Option<SecTrailers>, Tracked(bud): Tracked<&mut Budget>)
     requires
-        old(bud).n() >= c_section_drop(),
+        old(bud).n() >= c_tr_drop(),
     ensures
-        old(bud).n() - final(bud).n() <= c_section_drop(),
+        old(bud).n() - final(bud).n() <= c_tr_drop(),
 {
     match t {
         Some(s) => s.discard(Tracked(bud)),
@@ -1112,7 +1118,7 @@ pub(super) fn deliver_b(
     let ghost nv = end_ev(ro.end);
     proof {
         assert(ev =~= hv + (bv + tv + nv));
-        assert(c_dlh() + 2 * c_section_drop() + 3 <= c_dlv()) by (compute_only);
+        assert(c_dlh() + 2 * c_tr_drop() + 3 <= c_dlv()) by (compute_only);
     }
     let ReqOut { head, body, trailers, end } = ro;
     let answered = dlv_head_b(e, head, fin, peer, Ghost(ev), Ghost(bv + tv + nv), Ghost(err), Ghost(cx), out, Tracked(bud));
@@ -1122,7 +1128,7 @@ pub(super) fn deliver_b(
             tick(Tracked(bud), 1);
         }
         drop_tr_b(trailers, Tracked(bud));
-        let mut held: Option<Section> = None;
+        let mut held: Option<SecTrailers> = None;
         core::mem::swap(&mut held, &mut e.trailers);
         drop_tr_b(held, Tracked(bud));
         proof {
@@ -1148,7 +1154,7 @@ pub(super) fn deliver_b(
 fn dlv_tail_b(
     e: &mut ReqEntry,
     body: Option<CapVec<u8>>,
-    trailers: Option<Section>,
+    trailers: Option<SecTrailers>,
     end: bool,
     Ghost(o0): Ghost<Seq<Output>>,
     Ghost(ev): Ghost<Seq<SpecReqEvent>>,
@@ -1159,7 +1165,7 @@ fn dlv_tail_b(
     Tracked(bud): Tracked<&mut Budget>,
 )
     requires
-        old(bud).n() >= c_section_drop() + 2,
+        old(bud).n() >= c_tr_drop() + 2,
         old(out).wf(),
         old(out)@.len() + 2 <= old(out).cap(),
         body matches Some(v) ==> v@.len() > 0,
@@ -1181,7 +1187,7 @@ fn dlv_tail_b(
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@.len() <= old(out)@.len() + 2,
-        old(bud).n() - final(bud).n() <= c_section_drop() + 2,
+        old(bud).n() - final(bud).n() <= c_tr_drop() + 2,
 {
     let ghost id = e.id;
     let ghost bv = body_ev(body);
@@ -1241,11 +1247,11 @@ fn dlv_tail_b(
     // The end, with the held trailers.
     if end {
         let ghost o1 = out@;
-        let mut held: Option<Section> = None;
+        let mut held: Option<SecTrailers> = None;
         core::mem::swap(&mut held, &mut e.trailers);
         let t = match held {
             Some(s) => s,
-            None => Section::empty(),
+            None => SecTrailers::empty(),
         };
         let w = Output::RequestEnd { stream_id: e.id, trailers: t };
         tick(Tracked(bud), 1);

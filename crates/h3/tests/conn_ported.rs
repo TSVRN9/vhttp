@@ -75,7 +75,19 @@ fn conv(o: NewOutput) -> Output {
         NewOutput::RequestEnd { stream_id, trailers } => Output::RequestEnd {
             stream_id,
             trailers: (0..trailers.len())
-                .map(|i| FieldLine { name: name_of(&trailers, i), value: value_of(&trailers, i) })
+                .map(|i| {
+                    let s = trailers.section();
+                    let l = trailers.line(i);
+                    let name = name_of(s, l);
+                    let value = if name == b"cookie" {
+                        let v: Vec<_> =
+                            (0..trailers.cookie_count()).map(|k| value_of(s, trailers.cookie_line(k))).collect();
+                        v.join(&b"; "[..])
+                    } else {
+                        value_of(s, l)
+                    };
+                    FieldLine { name, value }
+                })
                 .collect(),
         },
     }
@@ -301,7 +313,8 @@ fn chunked_request_with_body_and_trailers() {
     ]);
     b.extend(frame(0x00, b"he"));
     b.extend(frame(0x00, b"llo"));
-    b.extend(headers(&[fl("x-t", "1")]));
+    // RFC 9114 §4.2.1: the application gets several cookie lines as one, in a trailer section too.
+    b.extend(headers(&[fl("cookie", "a=1"), fl("x-t", "1"), fl("cookie", "b=2")]));
     let mut c = ready(&[]);
     let mut out = Vec::new();
     for x in &b {
@@ -319,8 +332,9 @@ fn chunked_request_with_body_and_trailers() {
             Output::Request { stream_id: 4, head } => assert_eq!(head.method, b"POST"),
             Output::RequestBody { stream_id: 4, data } => body.extend_from_slice(data),
             Output::RequestEnd { stream_id: 4, trailers } => {
-                assert_eq!(trailers.len(), 1);
-                assert_eq!(trailers[0].name, b"x-t");
+                assert_eq!(trailers.len(), 2);
+                assert_eq!((&trailers[0].name[..], &trailers[0].value[..]), (&b"cookie"[..], &b"a=1; b=2"[..]));
+                assert_eq!((&trailers[1].name[..], &trailers[1].value[..]), (&b"x-t"[..], &b"1"[..]));
                 ended = true;
             }
             _ => panic!("unexpected output"),

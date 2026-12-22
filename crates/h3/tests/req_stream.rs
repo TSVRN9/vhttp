@@ -132,6 +132,8 @@ fn agrees_with_request_stream() {
     let post = [req("POST", &[("content-length", "5")]), frame(0x00, b"he"), frame(0x00, b"llo")].concat();
     let cookies = req("GET", &[("cookie", "a=1"), ("accept", "*/*"), ("cookie", "b=2")]);
     let trailers = [req("POST", &[]), frame(0x00, b"x"), headers(&[fl("x-t", "1")])].concat();
+    let trailer_cookies =
+        [req("POST", &[]), headers(&[fl("cookie", "a=1"), fl("x-t", "1"), fl("cookie", "b=2")])].concat();
     let unknown = [frame(0x21, b"zzz"), req("GET", &[]), frame(0x21, b"")].concat();
     let short = [req("POST", &[("content-length", "5")]), frame(0x00, b"hell")].concat();
     let over = [req("POST", &[("content-length", "1")]), frame(0x00, b"hello")].concat();
@@ -146,6 +148,7 @@ fn agrees_with_request_stream() {
         post,
         cookies,
         trailers,
+        trailer_cookies,
         unknown,
         short,
         over,

@@ -372,7 +372,8 @@ pub open spec fn req_at(b: Seq<u8>, k: nat) -> Option<(request::Phase, Seq<u8>)>
 //# line representation, it MUST treat this as a connection error of type
 //# QPACK_DECOMPRESSION_FAILED.
 /// The connection error the frame at the front of `r` MUST be, in phase `ph` (`fin`: `r` is all that is left). A
-/// truncated frame already refused as a stream error (content past content-length, a HEADERS over our limit) is not.
+/// truncated frame already refused as a stream error (content past content-length, a HEADERS over our limit) is not: its
+/// header alone refused it, reading was aborted there, and what follows on the stream is not processed.
 pub open spec fn req_must(ph: request::Phase, r: Seq<u8>, fin: bool) -> Option<u64> {
     match rfc_frame_header(r) {
         None => if fin && r.len() > 0 {

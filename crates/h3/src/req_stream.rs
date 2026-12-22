@@ -102,7 +102,7 @@ pub trait HeadDec: Sized {
     ;
 
     /// The complete payload as a trailer section.
-    fn trailers_b(self, cl: Option<u64>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<Section, ReqError>)
+    fn trailers_b(self, cl: Option<u64>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<SecTrailers, ReqError>)
         requires
             self.wf(),
             old(bud).n() >= c_tr_done(),

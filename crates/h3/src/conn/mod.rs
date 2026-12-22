@@ -41,9 +41,8 @@ use byteq::avl::*;
 use byteq::capvec::CapVec;
 use byteq::budget::{tick, Budget};
 use crate::uni::{SeenUni, SpecUniEvent, UniKind};
-use crate::head::SecRequest;
+use crate::head::{SecRequest, SecTrailers};
 use crate::head_dec::HdrDec;
-use crate::qpack::section::Section;
 #[cfg(verus_keep_ghost)]
 use crate::qpack::section::{c_section_drop, line_sum_ok, section_bytes_max};
 use crate::req_stream::ReqStream;
@@ -151,7 +150,7 @@ struct ReqEntry {
     no_content: bool,
     /// A trailer section received, held until the request ends (beside a stream past its trailers, which holds no
     /// decoder: `ReqStream::in_trailers`).
-    trailers: Option<Section>,
+    trailers: Option<SecTrailers>,
     /// The events delivered, each call's in its own order (one content chunk per call): `concat_bodies` of them is
     /// the machine's `emitted`.
     ev: Ghost<Seq<SpecReqEvent>>,

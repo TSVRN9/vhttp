@@ -13,15 +13,19 @@ the RFCs, with none of their MUSTs left open.
 | rfcgap-field-limit-4xx | a header section over our limit gets a 431 (`rfc_too_large`, `err_outs`) |
 | mem-gen-tables | the static table's lookup is hand-written code in `qpack/static_find.rs`, not a template string |
 | mem-fs-copy | kept by decision, below |
+| cookies in trailers | `RequestEnd`'s trailers have their cookie lines joined as a head's are (`SecTrailers`), RFC 9114 §4.2.1 |
 
 ## Order of the rest
 
-1. Findings of the two reviews: the four rows above, and each RFC 9114 and 9204 MUST against what is proved.
-2. cat-C15-h3-outs-drop: session outsdrop's branch, when it offers it (it is based on work not yet in the stage).
-3. rfcgap-settings-wait (RFC 9114 §7.2.4.2, the last open MUST of 9114): a 1-RTT level that can send before the client's
-   Finished (RFC 9001 §5.7 allows sending only). It changes `crates/quic` and `crates/quictls`: `v_live(OneRtt)` means
-   "handshake complete" there, and reading must stay tied to that.
-4. cat-C11 and tr-51: their h3 parts are done; what is left of the rows belongs to quic and tls.
+1. cat-C15-h3-outs-drop: session outsdrop's branch, when it is offered.
+2. rfcgap-settings-wait (RFC 9114 §7.2.4.2, the last open MUST of 9114): session halfrtt's branch has it.
+3. cat-C11 and tr-51: their h3 parts are done; what is left of the rows belongs to quic and tls.
+
+Waiting for a ruling: rfcgap-authority-chars (an `:authority` or `:scheme` RFC 3986 does not allow is accepted). Refusing
+it adds to `request_allowed_err`, which needs the owner's word.
+
+By design, not a gap: h3 cannot make its caller finish a response, so `send_response` gives FIN exactly when `fin` says so;
+that the shell always passes it (RFC 9114 §4.1: the server MUST close the stream after a final response) is the shell's.
 
 Not here: RFC 9110 §2.4, §6.6.1, §7.4 and §13 are session httpgapsh's; §10.1.1 waits for the liveness of row units-live.
 

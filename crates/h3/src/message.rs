@@ -2220,7 +2220,7 @@ proof fn lemma_join_step(s: Fields, i: int)
 /// ones dropped by `into_vec`'s cut, 2 per line; 24 since R8: each copied byte is zero-filled first, `merged`'s
 /// `tot <= bytes + 2·lines` bytes too).
 #[verifier::inline]
-spec fn c_bh() -> nat {
+pub open spec fn c_bh() -> nat {
     24
 }
 
@@ -3635,7 +3635,7 @@ fn cookie_scan_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r
 }
 
 /// `build_headers` on the Budget API.
-fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<FieldLine>)
+pub fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<FieldLine>)
     requires
         fields_bytes(fields_view(fields@)) + 2 * fields@.len() <= usize::MAX,
         old(bud).n() >= c_bh() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),

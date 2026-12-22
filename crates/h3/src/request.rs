@@ -336,7 +336,8 @@ pub open spec fn rfc_too_large(ph: Phase) -> ReqError {
 //# response to a condition on a single stream.
 /// A complete HEADERS payload in phase `ph`: the header section, then the trailer section.
 /// QPACK errors, the value too large of RFC 9204 §7.4 among them, are connection errors (Phase 2a ruling, as RFC 9114 §8
-/// permits); a decoded size over the budget is `rfc_too_large`.
+/// permits); a decoded size over the budget is `rfc_too_large`. Either section's cookie lines are merged
+/// (`request_headers`; a trailer section has no pseudo-header).
 pub open spec fn rfc_headers(ph: Phase, p: Seq<u8>) -> Result<(SpecReqEvent, Phase), ReqError> {
     match rfc_decode_field_section_bounded(p, MAX_FIELD_SECTION_SIZE) {
         Err(BoundedError::Qpack(c)) => Err(ReqError::Connection(c)),
@@ -349,7 +350,7 @@ pub open spec fn rfc_headers(ph: Phase, p: Seq<u8>) -> Result<(SpecReqEvent, Pha
                 Err(_) => Err(ReqError::Stream(H3_MESSAGE_ERROR)),
             },
             Phase::Body { cl_left } => if rfc_validate_trailers(f) {
-                Ok((SpecReqEvent::Trailers(f), Phase::Trailers { cl_left }))
+                Ok((SpecReqEvent::Trailers(request_headers(f)), Phase::Trailers { cl_left }))
             } else {
                 Err(ReqError::Stream(H3_MESSAGE_ERROR))
             },
@@ -1117,10 +1118,11 @@ proof fn lemma_request_headers_len(f: Seq<(Seq<u8>, Seq<u8>)>)
     }
 }
 
-/// A validated request head has at most as many regular fields as the section has lines.
+/// A validated request head has at most as many regular fields as the section has lines, and so have its trailers.
 proof fn lemma_validate_lines(f: Seq<(Seq<u8>, Seq<u8>)>)
     ensures
         rfc_validate_request(f) matches Ok(SpecRequestHead::Request(r)) ==> r.headers.len() <= f.len(),
+        request_headers(f).len() <= f.len(),
 {
     lemma_request_headers_len(f);
 }
@@ -1755,9 +1757,11 @@ fn headers_frame_b(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>, Trac
         Phase::Body { cl_left } => {
             let vt = validate_trailers_b(fields.as_slice(), Tracked(bud));
             if vt {
-                events.push(ReqEvent::Trailers(fields));
+                let merged = build_headers_b(fields.as_slice(), Tracked(bud));
+                events.push(ReqEvent::Trailers(merged));
                 *ph = Phase::Trailers { cl_left };
-                tick(Tracked(bud), 1);
+                // the free of the decoded lines
+                tick(Tracked(bud), 2 * fields.len() as u64 + 1);
                 Ok(())
             } else {
                 tick(Tracked(bud), 2 * fields.len() as u64 + 1);
