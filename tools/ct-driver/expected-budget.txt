@@ -65,6 +65,7 @@ cost-rel quic::cid_evict::EvictedCids::is_gone
 cost-rel quic::codec_c::put_long_head_c
 cost-rel quic::codec_c::put_s
 cost-rel quic::codec_c::put_u8
+cost-rel quic::protect_b::short_prefix_c
 cost-rel quic::recovery::state::helpers::fold_all
 cost-rel quic::recovery::state::helpers::reset_runs
 cost-rel quic::ring::Page::write_new_b
@@ -143,6 +144,7 @@ none h3::conn::helpers::encode_section_c Unresolved
 none h3::conn::helpers::resp_size_b Unsupported
 none h3::conn::helpers::write_body_b Unresolved
 none h3::conn::helpers::write_response_b Unsupported
+none h3::conn::respond::<impl h3::conn::H3Conn>::may_respond_b Unsupported
 none h3::conn::respond::<impl h3::conn::H3Conn>::send_body_b Unsupported
 none h3::conn::respond::<impl h3::conn::H3Conn>::send_response_b Unsupported
 none h3::conn::shutdown::<impl h3::conn::H3Conn>::send_goaway_b Unsupported
@@ -240,6 +242,7 @@ none h3::request::step_frame_b Unresolved
 none h3::settings_machine::SetsExec::step_b Unsupported
 none h3::uni::UniStream::consume_b Unsupported
 none h3::uni::UniStream::consume_control_b Unsupported
+none h3::uni::UniStream::feed_rest_b Unresolved
 none h3::uni::UniStream::on_data_b Unresolved
 none h3::uni::UniStream::parse_direct_b Unsupported
 none h3::uni::UniStream::settle_b Unsupported
@@ -283,6 +286,7 @@ none quic::cid::PeerCids::gone_raise Unsupported
 none quic::cid::PeerCids::insert_entry Unsupported
 none quic::cid::PeerCids::is_active Unsupported
 none quic::cid::PeerCids::on_new_cid Unsupported
+none quic::cid::PeerCids::on_unseen_cid Unsupported
 none quic::cid::PeerCids::repeat_raise Unsupported
 none quic::cid::PeerCids::retire_acked Unsupported
 none quic::cid::PeerCids::retire_lost Unsupported
@@ -385,6 +389,7 @@ none quic::conn::cids::<impl quic::conn::Connection>::repair_pairs Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_active Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_path Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_stale Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::strand_active Unsupported
 none quic::conn::cids::part_acked_b Unsupported
 none quic::conn::cids::part_lost_b Unsupported
 none quic::conn::close::<impl quic::conn::Connection>::discard_b Unsupported
@@ -482,6 +487,7 @@ none quic::conn::tx_build::<impl quic::conn::Connection>::data_datagram_b Unsupp
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_open_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_body_b Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::send_built_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::send_path_datagram Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::send_path_packet Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::collect_frames_b Unsupported
@@ -554,6 +560,7 @@ none quic::pipeline::refeed_one_rtt_b Unsupported
 none quic::pipeline::transmit_b Unsupported
 none quic::protect::open_datagram_b Unsupported
 none quic::protect_b::header_prefix_c Unresolved
+none quic::protect_b::long_prefix_c Unresolved
 none quic::protect_b::protect_bytes_b Unsupported
 none quic::protect_b::protect_c Unsupported
 none quic::protect_b::protect_datagram_b Unresolved
@@ -766,6 +773,7 @@ none quic::streams::recv::<impl quic::streams::Streams>::deliver_some_b Unsuppor
 none quic::streams::recv::<impl quic::streams::Streams>::gc_after_b Unsupported
 none quic::streams::recv::<impl quic::streams::Streams>::on_frame_b Unsupported
 none quic::streams::recv::<impl quic::streams::Streams>::stream_frame_b Unsupported
+none quic::streams::recv::send_ctl_b Unsupported
 none quic::streams::release::<impl quic::streams::Streams>::release_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::flush_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::reset_b Unsupported
