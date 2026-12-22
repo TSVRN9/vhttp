@@ -1,5 +1,5 @@
 //! The signatures `tv_entry` accepts (docs/x86/design.md §8): parameters that are integers or `bool`s, or shared slices and
-//! arrays of integers, all in registers (at most six words), and a result that `tv_layout` reads, in registers, with
+//! arrays of integers, or tuples, structs and enums of integers passed in registers (`tv_layout`'s shapes), at most six words, and a result that `tv_layout` reads, in registers, with
 //! where psABI §3.2.3 puts each; or in an area of memory whose address comes in rdi before the parameters. Every other signature is refused.
 #[cfg(verus_keep_ghost)]
 use crate::abi_pass::*;
@@ -10,13 +10,18 @@ use crate::state::wrap;
 #[cfg(verus_keep_ghost)]
 use crate::state::le_bytes;
 use crate::tv_mir_int::width;
-use crate::tv_mode::{x_align, x_ret_mode, x_size, x_strip, RM};
+use crate::tv_exact::x_exact;
+#[cfg(verus_keep_ghost)]
+use crate::tv_exact::sh_exact;
+use crate::tv_mode::{x_align, x_pass, x_ret_mode, x_size, x_strip, RM};
 #[cfg(verus_keep_ghost)]
 use crate::tv_mode::{mode_of, rm_ok};
 use crate::tv_ret::RK;
-use crate::tv_layout::x_shape;
+use crate::tv_layout::{x_shape, Sh};
 #[cfg(verus_keep_ghost)]
-use crate::tv_layout::sh_right;
+use crate::tv_layout::{holds, sh_right};
+#[cfg(verus_keep_ghost)]
+use ctcore::sem::Val;
 #[cfg(verus_keep_ghost)]
 use crate::tv_term::bmod;
 use ctmir::eval_tab::{t_const_usize, t_inst_body, t_int_ty, t_rigid, Tabs};
@@ -33,20 +38,19 @@ use vstd::prelude::*;
 verus! {
 
 /// A parameter: an integer or `bool` of so many bits, `&[T]`, or `&[T; N]`, `T` an integer of so many bytes, or a value of
-/// a zero-sized type.
-#[derive(Clone, Copy)]
-pub enum Par { Int(u8), Slice(u8), Array(u8, u64), Zst }
+/// a zero-sized type, or a tuple, struct or enum in one or two registers by its shape.
+pub enum Par { Int(u8), Slice(u8), Array(u8, u64), Zst, Val { at: RM, sh: Sh } }
 
 /// The registers a parameter takes.
-pub open spec fn nregs(p: Par) -> nat { match p { Par::Slice(_) => 2, Par::Zst => 0, _ => 1 } }
+pub open spec fn nregs(p: Par) -> nat { match p { Par::Slice(_) => 2, Par::Zst => 0, Par::Val { at, .. } => if at is Two { 2 } else { 1 }, _ => 1 } }
 
 /// A shared slice or array.
 pub open spec fn is_ref(p: Par) -> bool { p is Slice || p is Array }
 
-pub fn x_nregs(p: Par) -> (n: usize)
-    ensures n == nregs(p),
+pub fn x_nregs(p: &Par) -> (n: usize)
+    ensures n == nregs(*p), n <= 2,
 {
-    match p { Par::Slice(_) => 2, Par::Zst => 0, _ => 1 }
+    match p { Par::Slice(_) => 2, Par::Zst => 0, Par::Val { at: RM::Two(_, _, _), .. } => 2, _ => 1 }
 }
 
 /// The register the hidden pointer to the result area takes.
@@ -88,8 +92,40 @@ pub open spec fn par_is(m: MirCrate, b: Body, j: int, q: Par) -> bool {
             && elem_is(m, e, z) && const_usize(m, c.id) == Some(n))),
         Par::Zst => size_of(m, t, tfuel(m)) == Some(0nat) && !(rigid(m, strip_pat(m, t)) matches Some(RigidTy::Ref(_, _, _)))
             && strip_pat(m, strip_pat(m, t)) == strip_pat(m, t),
+        Par::Val { at, sh } => rm_ok(at) && (at is One || at is Two) && val_is(m, t, at, sh),
     }
 }
+
+/// `t` is a tuple, struct or enum passed as `at`, and `sh` says exactly what its bytes hold.
+#[verifier::opaque]
+pub open spec fn val_is(m: MirCrate, t: Ty, at: RM, sh: Sh) -> bool {
+    &&& rm_ok(at) && (at is One || at is Two) && pass_mode(m, t) == Some(mode_of(at))
+    &&& is_agg(m, strip_pat(m, t)) && strip_pat(m, strip_pat(m, t)) == strip_pat(m, t)
+    &&& sh_right(m, t, sh) && sh_exact(m, t, sh)
+}
+
+/// The parts of `val_is` that do not speak of values.
+pub proof fn lemma_val_is(m: MirCrate, t: Ty, at: RM, sh: Sh)
+    requires val_is(m, t, at, sh),
+    ensures
+        rm_ok(at), at is One || at is Two, pass_mode(m, t) == Some(mode_of(at)), is_agg(m, strip_pat(m, t)), strip_pat(m, strip_pat(m, t)) == strip_pat(m, t),
+        pass_mode(m, strip_pat(m, t)) == pass_mode(m, t), !is_mut_ref(m, t), !is_mut_ref(m, strip_pat(m, t)),
+{
+    reveal(val_is);
+}
+
+/// Bytes represent a value of `t` exactly when they hold it.
+pub proof fn lemma_val_repr(m: MirCrate, t: Ty, at: RM, sh: Sh, v: Val, rd: spec_fn(int) -> u8, mem: Map<u64, u8>, ok: spec_fn(int, int) -> bool)
+    requires val_is(m, t, at, sh),
+    ensures repr(m, strip_pat(m, t), v, rd, 0, mem, ok) == holds(sh, v, rd, 0),
+{
+    reveal(val_is);
+    assert(repr(m, strip_pat(m, t), v, rd, 0, mem, ok) == repr(m, t, v, rd, 0, mem, ok)) by { reveal_with_fuel(repr, 1); }
+    if holds(sh, v, rd, 0) { assert(repr(m, t, v, rd, 0, mem, ok)); }
+}
+
+/// A tuple, struct or enum.
+pub open spec fn is_agg(m: MirCrate, t: Ty) -> bool { rigid(m, t) matches Some(RigidTy::Tuple(_)) || rigid(m, t) matches Some(RigidTy::Adt(_, _)) }
 
 /// The bytes a witness call leaves for each pointee and for the result area.
 pub const WIT_BYTES: u64 = 4096;
@@ -155,6 +191,19 @@ fn x_elem(m: &MirCrate, tb: &Tabs, e: Ty) -> (r: Option<u8>)
     if w == 8 { Some(1) } else if w == 16 { Some(2) } else if w == 32 { Some(4) } else if w == 64 { Some(8) } else { None }
 }
 
+/// A tuple, struct or enum whose shape is exact, in registers.
+fn x_val_par(m: &MirCrate, tb: &Tabs, t: Ty, tf: usize, Ghost(b): Ghost<Body>, Ghost(j): Ghost<int>) -> (r: Option<Par>)
+    requires tabs_ok(*m, *tb), t == b.locals@[j + 1].ty, tf == tfuel(*m), is_agg(*m, strip_pat(*m, t)),
+    ensures r matches Some(q) ==> par_is(*m, b, j, q),
+{
+    let at = match x_pass(m, tb, t, tf) { Some(at) => at, None => return None };
+    match at { RM::One(_) | RM::Two(_, _, _) => {}, _ => return None }
+    let sh = x_shape(m, tb, t, tf, SHAPE_DEPTH);
+    if x_strip(m, tb, x_strip(m, tb, t)) != x_strip(m, tb, t) || !x_exact(m, tb, t, &sh, tf) { return None; }
+    proof { reveal(val_is); }
+    Some(Par::Val { at, sh })
+}
+
 fn x_par(m: &MirCrate, tb: &Tabs, t: Ty, tf: usize, Ghost(b): Ghost<Body>, Ghost(j): Ghost<int>) -> (r: Option<Par>)
     requires tabs_ok(*m, *tb), t == b.locals@[j + 1].ty, tf == tfuel(*m),
     ensures r matches Some(q) ==> par_is(*m, b, j, q),
@@ -167,6 +216,7 @@ fn x_par(m: &MirCrate, tb: &Tabs, t: Ty, tf: usize, Ghost(b): Ghost<Body>, Ghost
     if let Some(0) = x_size(m, tb, t, tf) {
         return if matches!(t_rigid(m, tb, x_strip(m, tb, t)), Some(RigidTy::Ref(_, _, _)) | Some(RigidTy::Pat(_, _))) { None } else { Some(Par::Zst) };
     }
+    if matches!(t_rigid(m, tb, x_strip(m, tb, t)), Some(RigidTy::Tuple(_)) | Some(RigidTy::Adt(_, _))) { return x_val_par(m, tb, t, tf, Ghost(b), Ghost(j)); }
     let p = match t_rigid(m, tb, t) { Some(RigidTy::Ref(_, p, Mutability::Not)) => *p, _ => return None };
     match t_rigid(m, tb, p) {
         Some(RigidTy::Slice(e)) => match x_elem(m, tb, *e) { Some(z) => Some(Par::Slice(z)), None => None },
@@ -198,7 +248,7 @@ pub fn x_sig(m: &MirCrate, tb: &Tabs, i: usize) -> (r: Option<(Vec<Par>, RK)>)
         decreases n - j,
     {
         let q = match x_par(m, tb, b.locals[j + 1].ty, tf, Ghost(*b), Ghost(j as int)) { Some(q) => q, None => return None };
-        let c: usize = x_nregs(q);
+        let c: usize = x_nregs(&q);
         if used + c > 6 { return None; }
         let ghost old_ps = ps@;
         ps.push(q);
@@ -268,11 +318,13 @@ pub proof fn lemma_par_any(m: MirCrate, b: Body, j: int, q: Par)
             Par::Int(w) => Mode::One(nbytes(w)),
             Par::Slice(_) => Mode::Two(8, 8, 8),
             Par::Array(_, _) => Mode::One(8),
+            Par::Val { at, .. } => mode_of(at),
         }),
 {
     match q {
         Par::Int(w) => lemma_par(m, b, j, w),
         Par::Zst => {},
+        Par::Val { at, sh } => lemma_val_is(m, b.locals@[j + 1].ty, at, sh),
         _ => lemma_par_ref(m, b, j, q),
     }
 }
@@ -298,7 +350,7 @@ pub proof fn lemma_at(m: MirCrate, b: Body, ps: Seq<Par>, rk: RK, j: nat)
         forall|k: int| 0 <= k < ps.len() ==> par_is(m, b, k, #[trigger] ps[k]),
     ensures
         regs(hid(rk), ps, j) + nregs(ps[j as int]) <= 6,
-        arg_places(m, b, j) == if ps[j as int] is Slice { seq![ArgAt::Reg(arg_reg(regs(hid(rk), ps, j))), ArgAt::Reg(arg_reg(regs(hid(rk), ps, j) + 1))] }
+        arg_places(m, b, j) == if nregs(ps[j as int]) == 2 { seq![ArgAt::Reg(arg_reg(regs(hid(rk), ps, j))), ArgAt::Reg(arg_reg(regs(hid(rk), ps, j) + 1))] }
             else if ps[j as int] is Zst { seq![] } else { seq![ArgAt::Reg(arg_reg(regs(hid(rk), ps, j)))] },
 {
     lemma_cursor(m, b, ps, rk, j);
