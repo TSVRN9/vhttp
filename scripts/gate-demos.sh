@@ -912,6 +912,54 @@ proof fn lemma_x() {}
 proof fn top() { use vstd::seq_lib::*; lemma_x(); }
 RS
 expect_fail "proof-callers: a name an inner outside glob may shadow" "an inner import from outside the workspace may give it" pck
+# Reached from a root, not only called (docs/rca/2026-12-22-callers-cycles.md): each closed group below has a caller for every
+# member and passed the gate until 2026-12-22.
+pcf <<'RS'
+proof fn lemma_a(n: nat) decreases n { if n > 0 { lemma_b((n - 1) as nat); } }
+proof fn lemma_b(n: nat) decreases n { if n > 0 { lemma_a((n - 1) as nat); } }
+proof fn top() { }
+RS
+expect_fail "proof-callers: a cycle of two nothing else calls" "2 proof fns that only each other call, so nothing uses them (call one where its statement is needed, or delete them): d::lemma_a, d::lemma_b" pck
+pcf <<'RS'
+proof fn lemma_a(n: nat) decreases n { if n > 0 { lemma_b((n - 1) as nat); lemma_leaf(); } }
+proof fn lemma_b(n: nat) decreases n { if n > 0 { lemma_c((n - 1) as nat); } }
+proof fn lemma_c(n: nat) decreases n { if n > 0 { lemma_a((n - 1) as nat); } }
+proof fn lemma_leaf() { }
+proof fn top() { }
+RS
+expect_fail "proof-callers: a cycle of three, and the lemma only it calls" "4 proof fns that only each other call, so nothing uses them (call one where its statement is needed, or delete them): d::lemma_a, d::lemma_b, d::lemma_c, d::lemma_leaf" pck
+sed -i 's/^proof fn top() { }/proof fn top() { lemma_b(1); }/' "$tmp/pc/crates/d/src/lib.rs"
+expect_pass "proof-callers: the same cycle, called from a listed proof" pck
+sed -i 's/^proof fn top() .*/proof fn top() { }\nfn step() { proof { lemma_c(1); } }/' "$tmp/pc/crates/d/src/lib.rs"
+expect_pass "proof-callers: the same cycle, called from an exec fn (no main: every exec fn ships)" pck
+sed -i 's/^fn step() .*//' "$tmp/pc/crates/d/src/lib.rs"
+# shellcheck disable=SC2016 # backticks are the document's own
+printf 'What `d::lemma_a` proves.\n' > "$tmp/pc/TRUSTED.md"
+expect_pass "proof-callers: the same cycle, cited in TRUSTED.md" pck
+: > "$tmp/pc/TRUSTED.md"
+mkdir -p "$tmp/pc/docs"; printf 'x\t1\topen\tfn:lemma_a\ts\tt\n' > "$tmp/pc/docs/carryovers.tsv"
+expect_fail "proof-callers: the same cycle, named by an open carryover only" "4 proof fns that only each other call" pck
+printf 'x\t1\tclosed\tfn:lemma_a\ts\tt\n' > "$tmp/pc/docs/carryovers.tsv"
+expect_pass "proof-callers: the same cycle, the evidence of a closed carryover" pck
+: > "$tmp/pc/docs/carryovers.tsv"; printf '| 1 | t | 1 | y | 2 | n | proved:x,lemma_b |\n' > "$tmp/pc/docs/requirements.md"
+expect_pass "proof-callers: the same cycle, proved: evidence of a requirement" pck
+: > "$tmp/pc/docs/requirements.md"
+# With a main, an exec fn no main reaches is no root: what it alone uses fails unless named in tools/proof-unshipped.txt.
+mkdir -p "$tmp/pc/crates/o/src"; printf 'fn main() { d::step(); }\n' > "$tmp/pc/crates/o/src/main.rs"
+pcf <<'RS'
+proof fn lemma_a() { }
+proof fn lemma_v() { }
+proof fn top() { }
+fn used_as_value(x: u8) -> u8 { proof { lemma_v(); } x }
+pub fn step() { each(used_as_value); }
+pub fn each(f: fn(u8) -> u8) { }
+pub fn twin() { proof { lemma_a(); } }
+RS
+expect_fail "proof-callers: a lemma only an exec fn no main reaches uses" "d::lemma_a: only exec fns that do not ship use it (d::twin)" pck
+printf 'd::lemma_a\n' > "$tmp/pc/tools/proof-unshipped.txt"
+expect_pass "proof-callers: the same lemma, named as open" pck
+sed -i 's/{ each(used_as_value); }/{ each(used_as_value); twin(); }/' "$tmp/pc/crates/d/src/lib.rs"
+expect_fail "proof-callers: a lemma named as open that ships now" "d::lemma_a no longer hangs on unshipped exec fns alone" pck
 printf 'proof fn top() {}\n' > "$tmp/pc/crates/d/src/lib.rs"; printf 'proof fn lemma_x() {}\n' > "$tmp/pc/crates/d/src/dead.rs"
 expect_fail "proof-callers: a file no mod reaches" "no \`mod\` reaches this file" pck
 gaccept() { "$tmp/$1/scripts/acceptance.sh"; }
