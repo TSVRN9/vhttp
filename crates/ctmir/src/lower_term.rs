@@ -297,7 +297,7 @@ fn lower_diverge(m: &MirCrate, pol: &Policy, order: &Vec<usize>, b: &Body, tmp: 
     Ok((ct, false))
 }
 
-/// `Drop` through its `drops` row: an empty shim or the `Vec<int>` leaf is a `Goto`; any other
+/// `Drop` through its `drops` row: an empty shim or the `Vec` leaf (`vec_flat`) is a `Goto`; any other
 /// glue is a `Call` of the glue fn on a fresh `&mut place` temp, into a fresh `Unit` temp.
 #[allow(unused_variables)] // `pol` is the relation's
 pub fn lower_drop(m: &MirCrate, pol: &Policy, order: &Vec<usize>, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator, w: &mut TyMemo) -> (r: Result<(c::Term, bool), Reject>)
@@ -316,7 +316,7 @@ pub fn lower_drop(m: &MirCrate, pol: &Policy, order: &Vec<usize>, b: &Body, tmp:
         k += 1;
     }
     let d = match x_drop_row(m, ty) { Some(d) => d, None => return Err(uns(s, msg(b"a drop with no drops row"))) };
-    if d.empty || x_vec_int(m, ty) {
+    if d.empty || x_vec_flat(m, ty) {
         proof { lemma_no_temps(*tmp); lemma_drop_goto(*m, *pol, order@, *b, t.kind, cp, *tmp, ty, *d); }
         return Ok((c::Term::Goto(target), false));
     }
@@ -341,7 +341,7 @@ pub fn lower_drop(m: &MirCrate, pol: &Policy, order: &Vec<usize>, b: &Body, tmp:
 
 proof fn lemma_drop_goto(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, t: TerminatorKind, cp: c::Place, t1: Tmp, ty: Ty, d: DropRow)
     requires t is Drop, t1.pre@.len() == 0, t1.nloc == b.locals@.len(), grew2(t1, t1),
-        place_ty(m, b, t->Drop_place) == Some(ty), drop_row(m, ty) == Some(d), d.empty || vec_int(m, ty),
+        place_ty(m, b, t->Drop_place) == Some(ty), drop_row(m, ty) == Some(d), d.empty || vec_flat(m, ty),
         no_index(t->Drop_place), lowers_place(m, b, t->Drop_place, cp, true),
     ensures term_post(m, pol, ord, b, t, c::Term::Goto(t->Drop_target), t1, t1),
 {
@@ -352,7 +352,7 @@ proof fn lemma_drop_glue(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, t: 
     ty: Ty, d: DropRow, gb: Body)
     requires
         t is Drop, t0.pre@.len() == 0, t0.nloc == b.locals@.len(),
-        place_ty(m, b, t->Drop_place) == Some(ty), drop_row(m, ty) == Some(d), !(d.empty || vec_int(m, ty)),
+        place_ty(m, b, t->Drop_place) == Some(ty), drop_row(m, ty) == Some(d), !(d.empty || vec_flat(m, ty)),
         glue_of(m, d.glue) == Some((j, gb)), gb.arg_count == 1, sig_ok(m, gb), is_mut_ref(m, gb.locals@[1].ty), glue_param_is(m, gb, ty),
         no_index(t->Drop_place), ord_set(ord).contains(j),
         t2.nloc == t0.nloc, t2.pre@.len() == 1, t2.tys@.len() == t0.tys@.len() + 2,

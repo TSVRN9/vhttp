@@ -154,9 +154,10 @@ pub open spec fn vec_elem(m: MirCrate, t: Ty) -> Option<Ty> {
     }
 }
 
-/// `Vec<E>` with integer `E`: its drop glue is a std-model leaf (decision 4).
-pub open spec fn vec_int(m: MirCrate, t: Ty) -> bool {
-    vec_elem(m, t) matches Some(e) && int_ty(m, e) matches Some(it) && !(it is Bool)
+/// `Vec<E>` whose elements need no drop, `E` an integer or its own `drops` row an empty shim: the glue frees the buffer
+/// and does nothing else, a std-model leaf (decision 4).
+pub open spec fn vec_flat(m: MirCrate, t: Ty) -> bool {
+    vec_elem(m, t) matches Some(e) && ((int_ty(m, e) matches Some(it) && !(it is Bool)) || (drop_row(m, e) matches Some(d) && d.empty))
 }
 
 /// `Box<T, Global>` of a sized `T`: its contents' type `T`.
@@ -1466,14 +1467,14 @@ pub open spec fn diverge_step(m: MirCrate, pol: CallPolicy, b: Body, func: Opera
 }
 
 /// `Drop` (decision 4): `drop_in_place::<T>` through the `drops` row for the place's type. An empty
-/// shim and the `Vec<int>` leaf are no-ops costing 1; otherwise the glue body runs on `&mut place`
+/// shim and the `Vec` leaf (`vec_flat`) are no-ops costing 1; otherwise the glue body runs on `&mut place`
 /// (slot 0, written back), costing 2 plus its steps. Events: the place's, then the glue's.
 pub open spec fn drop_step(m: MirCrate, pol: CallPolicy, b: Body, place: Place, tb: nat, fr: Frame, fuel: nat) -> Step
     decreases fuel, 1nat,
 {
     match (place_ty(m, b, place), eval_place(fr, place)) {
         (Some(t), Some((PRes::At(l), e))) => match drop_row(m, t) {
-            Some(d) => if d.empty || vec_int(m, t) { Step::Jump(tb, fr, e, 1) } else {
+            Some(d) => if d.empty || vec_flat(m, t) { Step::Jump(tb, fr, e, 1) } else {
                 match glue_of(m, d.glue) {
                     Some((j, gb)) => match body_call(m, pol, j, gb, seq![Val::Mut(l)], fr, fuel) {
                         Ok((_, f2, e2, s2)) => Step::Jump(tb, f2, e + e2, 2 + s2),
@@ -1936,7 +1937,7 @@ pub open spec fn diverge_ok(m: MirCrate, pol: CallPolicy, b: Body, func: Operand
 
 pub open spec fn drop_ok(m: MirCrate, b: Body, place: Place) -> bool {
     place_ok(m, b, place, true) && (place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d)
-        && (d.empty || vec_int(m, t) || (glue_of(m, d.glue) matches Some((_, gb)) && gb.arg_count == 1 && sig_ok(m, gb)
+        && (d.empty || vec_flat(m, t) || (glue_of(m, d.glue) matches Some((_, gb)) && gb.arg_count == 1 && sig_ok(m, gb)
             && is_mut_ref(m, gb.locals@[1].ty))))
 }
 
@@ -1981,7 +1982,7 @@ pub open spec fn callees_in(m: MirCrate, pol: CallPolicy, b: Body, t: Terminator
         },
         TerminatorKind::Drop { place, .. } => match place_ty(m, b, place) {
             Some(t) => match drop_row(m, t) {
-                Some(d) => d.empty || vec_int(m, t) || (glue_of(m, d.glue) matches Some((j, _)) && s.contains(j)),
+                Some(d) => d.empty || vec_flat(m, t) || (glue_of(m, d.glue) matches Some((j, _)) && s.contains(j)),
                 None => true,
             },
             None => true,

@@ -24,7 +24,7 @@ use rustc_public::mir::visit::Location;
 use rustc_public::mir::{AggregateKind, Body, MirVisitor, ProjectionElem, Rvalue, TerminatorKind, VarDebugInfo};
 use rustc_public::mir::VarDebugInfoContents;
 use rustc_public::ty::{AdtDef, AdtKind, Allocation, ConstantKind, GenericArgs, MirConst, Pattern, RigidTy, Span, Ty};
-use rustc_public::ty::{ClosureKind, TyConst, TyConstId, TyConstKind, TyKind};
+use rustc_public::ty::{ClosureKind, GenericArgKind, TyConst, TyConstId, TyConstKind, TyKind};
 use rustc_public::visitor::{Visitable, Visitor};
 use rustc_public::{CrateDef, CrateDefType, ItemKind};
 use serde_json::Value;
@@ -567,18 +567,28 @@ impl Dump {
                 TerminatorKind::Drop { place, .. } => {
                     let t = place.ty(b.locals()).map_err(|e| format!("dropped place type: {e}"))?;
                     let _ = Visitor::visit_ty(self, &t);
-                    if !self.seen_drop.insert(t) {
-                        continue;
-                    }
-                    let g = Instance::resolve_drop_in_place(t);
-                    self.inst(g);
-                    let row = format!(r#"{{"ty":{},"glue":{},"empty":{}}}"#, js!(t), js!(g.def), js!(g.is_empty_shim()));
-                    self.drops.push(row);
+                    self.drop_row(t);
                 }
                 _ => {}
             }
         }
         Ok(())
+    }
+
+    /// The `drops` row of a dropped type, and of its elements if it is a `Vec`: whether they need a drop at all.
+    fn drop_row(&mut self, t: Ty) {
+        if !self.seen_drop.insert(t) {
+            return;
+        }
+        let g = Instance::resolve_drop_in_place(t);
+        self.inst(g);
+        self.drops.push(format!(r#"{{"ty":{},"glue":{},"empty":{}}}"#, js!(t), js!(g.def), js!(g.is_empty_shim())));
+        if let TyKind::RigidTy(RigidTy::Adt(def, args)) = t.kind() {
+            if let ("std::vec::Vec", Some(GenericArgKind::Type(e))) = (def.name().as_str(), args.0.first()) {
+                let _ = Visitor::visit_ty(self, e);
+                self.drop_row(*e);
+            }
+        }
     }
 
     fn ty(&mut self, t: Ty) {

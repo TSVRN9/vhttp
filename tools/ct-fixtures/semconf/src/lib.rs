@@ -212,7 +212,7 @@ pub mod muts {
         v.push(a);
         v.push(a ^ 0xff);
         let s: &[u8] = &v;
-        let e: Vec<u32> = Vec::new();
+        let e: Vec<Pair> = Vec::new();
         (v[i], s.len(), e.len() + e.as_slice().len())
     }
 

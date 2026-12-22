@@ -346,11 +346,12 @@ pub fn x_box_elem(m: &MirCrate, t: Ty) -> (r: Option<Ty>)
     }
 }
 
-pub fn x_vec_int(m: &MirCrate, t: Ty) -> (r: bool)
-    ensures r == vec_int(*m, t),
+pub fn x_vec_flat(m: &MirCrate, t: Ty) -> (r: bool)
+    ensures r == vec_flat(*m, t),
 {
     match x_vec_elem(m, t) {
-        Some(e) => match x_int_ty(m, e) { Some(it) => !matches!(it, CTy::Bool), None => false },
+        Some(e) => (match x_int_ty(m, e) { Some(it) => !matches!(it, CTy::Bool), None => false })
+            || (match x_drop_row(m, e) { Some(d) => d.empty, None => false }),
         None => false,
     }
 }

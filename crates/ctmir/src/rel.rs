@@ -466,13 +466,13 @@ pub open spec fn dest_ok(p: Place) -> bool {
 /// structural in sem, `Unit` in core).
 pub open spec fn dest_ul_ok(m: MirCrate, b: Body, p: Place) -> bool { !(place_ty(m, b, p) matches Some(t) && ul_arr(m, t)) }
 
-/// `Drop` through its `drops` row: an empty shim or the `Vec<int>` leaf is a `Goto`; other glue is
+/// `Drop` through its `drops` row: an empty shim or the `Vec` leaf (`vec_flat`) is a `Goto`; other glue is
 /// `x = &mut place` (in `pre`) and a call of the glue's core fn on `x` into a fresh unit temp.
 pub open spec fn lowers_drop(m: MirCrate, ord: Seq<usize>, b: Body, nloc: nat, ncore: nat, place: Place, target: BasicBlockIdx,
     pre: Seq<c::Stmt>, ct: c::Term) -> bool
 {
     place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && no_index(place)
-    && if d.empty || vec_int(m, t) { pre.len() == 0 && ct is Goto && ct->Goto_0 == target } else {
+    && if d.empty || vec_flat(m, t) { pre.len() == 0 && ct is Goto && ct->Goto_0 == target } else {
         glue_of(m, d.glue) matches Some((j, gb)) && glue_param_is(m, gb, t) && pre.len() == 1 && pre[0] is Assign && pre[0]->Assign_0.proj@.len() == 0
         && pre[0]->Assign_1 is RefMut && lowers_place(m, b, place, pre[0]->Assign_1->RefMut_0, true) && {
             let x = pre[0]->Assign_0.local as nat;

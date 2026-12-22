@@ -684,7 +684,7 @@ pub proof fn lemma_step_cd(m: MirCrate, pol: CallPolicy, b: Body, kind: Terminat
 /// A no-op drop that jumps.
 pub proof fn lemma_drop_noop(m: MirCrate, pol: CallPolicy, b: Body, place: Place, tb: nat, fr: Frame, fuel: nat)
     requires drop_step(m, pol, b, place, tb, fr, fuel) is Jump,
-        place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && (d.empty || vec_int(m, t)),
+        place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && (d.empty || vec_flat(m, t)),
     ensures eval_place(fr, place) matches Some((PRes::At(_), _)),
         drop_step(m, pol, b, place, tb, fr, fuel) == Step::Jump(tb, fr, eval_place(fr, place)->Some_0.1, 1),
 {
@@ -706,7 +706,7 @@ pub proof fn lemma_body_call_ok(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, 
 /// A drop through glue that jumps, unpacked.
 pub proof fn lemma_drop_parts(m: MirCrate, pol: CallPolicy, b: Body, place: Place, tb: nat, fr: Frame, fuel: nat)
     requires drop_step(m, pol, b, place, tb, fr, fuel) is Jump,
-        place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && !(d.empty || vec_int(m, t)),
+        place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && !(d.empty || vec_flat(m, t)),
     ensures ({
         let d = drop_row(m, place_ty(m, b, place)->Some_0)->Some_0;
         let (jg, gb) = glue_of(m, d.glue)->Some_0;
@@ -1055,7 +1055,7 @@ proof fn lemma_glue_callee(m: MirCrate, pol: Policy, ord: Seq<usize>, p: c::Prog
 /// step's frame, events and cost.
 proof fn lemma_glue_parts(m: MirCrate, pol: CallPolicy, b: Body, place: Place, tb: nat, fr: Frame, fuel: nat)
     requires drop_step(m, pol, b, place, tb, fr, fuel) is Jump, no_index(place),
-        place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && !(d.empty || vec_int(m, t)),
+        place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && !(d.empty || vec_flat(m, t)),
     ensures ({
         let d = drop_row(m, place_ty(m, b, place)->Some_0)->Some_0;
         let (jg, gb) = glue_of(m, d.glue)->Some_0;
@@ -1214,7 +1214,7 @@ proof fn lemma_drop_glue(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, nlo
         prog_ok(m, pol, ord, p), lowers_drop(m, ord, b, nloc, ncore, place, target, pre, ct),
         fr_rel(f1, fcs), f1.locals.len() == nloc, fcs.locals.len() == ncore, fuel > 0,
         drop_step(m, cpol(pol), b, place, target as nat, f1, fuel) is Jump,
-        place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && !(d.empty || vec_int(m, t)),
+        place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && !(d.empty || vec_flat(m, t)),
     ensures ({
         let st = drop_step(m, cpol(pol), b, place, target as nat, f1, fuel);
         let (fct, ept) = ctcore::sem::exec_stmts(pre, 0, fcs);
@@ -1359,7 +1359,7 @@ pub proof fn lemma_drop_facts(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat,
     let t = place_ty(m, b, place)->Some_0;
     assert(place_ty(m, b, place) is Some && drop_row(m, t) is Some && no_index(place)) by { reveal(lowers_drop); }
     let d = drop_row(m, t)->Some_0;
-    if d.empty || vec_int(m, t) {
+    if d.empty || vec_flat(m, t) {
         assert(pre.len() == 0 && ct == c::Term::Goto(target)) by { reveal(lowers_drop); }
         lemma_drop_noop(m, cpol(pol), b, place, target as nat, f1, fuel);
         lemma_noidx_ev(f1, place);

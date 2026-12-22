@@ -64,7 +64,7 @@ proof fn lemma_drop(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) 
     let place = t->Drop_place;
     let ty = place_ty(m, b, place)->Some_0;
     let d = drop_row(m, ty)->Some_0;
-    if !(d.empty || vec_int(m, ty)) {
+    if !(d.empty || vec_flat(m, ty)) {
         let (j, gb) = glue_of(m, d.glue)->Some_0;
         match eval_place(fr, place) {
             Some((PRes::At(l), _)) => lemma_body_call(m, pol, s, rs, j, gb, seq![Val::Mut(l)], fr, fuel),
