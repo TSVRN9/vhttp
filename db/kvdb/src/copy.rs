@@ -1235,21 +1235,37 @@ pub(crate) proof fn lemma_others(h: Seq<Event>, es: Seq<Event>, t: nat)
     }
 }
 
+/// The history `h` got one more transaction, which only read and then ended; or nothing, when none could begin.
+pub open spec fn one_reader(h: Seq<Event>, g: Seq<Event>) -> bool {
+    ||| g == h
+    ||| exists|t: nat, es: Seq<Event>| #[trigger] reads_of(es, t) && status(h, t) is Unborn && g == (h.push(Event::Begin { t }) + es).push(
+        Event::Abort { t },
+    )
+}
+
 /// The whole copy in one call, for a source that nobody else uses meanwhile: `most` entries a step, on the new device `dev`.
-/// The source is as it was, and has one more transaction in its history, that read and ended.
+/// The source is as it was, and has one more transaction in its history (`one_reader`).
 pub fn copy_all<D: Disk, E: Disk>(src: &mut Database<D>, dev: E, log: u64, most: usize) -> (r: Result<Database<E>, Stop>)
     requires
         dev@.ready(),
     ensures
         r matches Ok(d) ==> !d.closed() && is_copy(&d.db(), old(src).db().state()),
         old(src).closed() ==> *final(src) == *old(src),
-        !old(src).closed() ==> final(src).whole() && quiet(&old(src).db(), &final(src).db()),
+        !old(src).closed() ==> final(src).whole() && quiet(&old(src).db(), &final(src).db()) && one_reader(
+            old(src).db().history(),
+            final(src).db().history(),
+        ),
 {
     let s = match Snap::begin(src) {
         Ok(s) => s,
         Err(e) => return Err(Stop::Source(e)),
     };
+    let ghost h = src.db().history();
     let r = copy_steps(src, &s, dev, log, most);
+    proof {
+        let es = choose|es: Seq<Event>| #[trigger] reads_of(es, s.id()) && src.db().history() == h + es;
+        assert(reads_of(es, s.id()));
+    }
     let _ = s.end(src);
     r
 }
@@ -1263,7 +1279,12 @@ fn copy_steps<D: Disk, E: Disk>(src: &mut Database<D>, s: &Snap, dev: E, log: u6
         r matches Ok(d) ==> !d.closed() && is_copy(&d.db(), s.snap()),
         s.of(final(src)),
         quiet(&old(src).db(), &final(src).db()),
+        exists|es: Seq<Event>| #[trigger] reads_of(es, s.id()) && final(src).db().history() == old(src).db().history() + es,
 {
+    let ghost h = src.db().history();
+    let ghost mut es: Seq<Event> = Seq::empty();
+    assert(h + es =~= h);
+    assert(reads_of(es, s.id()));
     let mut to = match s.copier(dev, log) {
         Ok(to) => to,
         Err(e) => return Err(Stop::Dest(e)),
@@ -1276,9 +1297,25 @@ fn copy_steps<D: Disk, E: Disk>(src: &mut Database<D>, s: &Snap, dev: E, log: u6
             to.on_track(),
             !to.closed(),
             to.snap() == s.snap(),
+            reads_of(es, s.id()),
+            src.db().history() == h + es,
+            h == old(src).db().history(),
         decreases todo(s.snap(), to.next()),
     {
-        if s.step(src, &mut to, most)? {
+        let ghost a = *src;
+        let r = s.step(src, &mut to, most);
+        proof {
+            let more = if *src == a {
+                Seq::empty()
+            } else {
+                choose|more: Seq<Event>| #[trigger] reads_of(more, s.id()) && src.db().history() == a.db().history() + more
+            };
+            assert(reads_of(more, s.id()));
+            assert(src.db().history() =~= h + (es + more));
+            es = es + more;
+            assert(reads_of(es, s.id()));
+        }
+        if r? {
             return match to.finish() {
                 Ok(d) => Ok(d),
                 Err(_) => Err(Stop::Dest(Error::Closed)),
