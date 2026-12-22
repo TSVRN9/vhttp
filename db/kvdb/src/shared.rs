@@ -909,10 +909,9 @@ impl<D: Disk> Flight<D> {
         if self.done.is_some() {
             return self;
         }
-        let Flight { db, loan, from, tok, .. } = self;
-        let mut loan = loan;
+        let mut loan = self.loan;
         let r = loan.flush();
-        Flight { db, loan, from, tok, done: Some(r) }
+        Flight { db: self.db, loan, from: self.from, tok: self.tok, done: Some(r) }
     }
 
     /// The device is back in its database. `Ok`: every commit so far will survive any crash, as after `Shared::sync`.
@@ -930,8 +929,11 @@ impl<D: Disk> Flight<D> {
         proof {
             use_type_invariant(&me);
         }
-        let Flight { db, loan, from, tok, done } = me;
-        let done = match done {
+        let db = me.db;
+        let loan = me.loan;
+        let from = me.from;
+        let tok = me.tok;
+        let done = match me.done {
             Some(r) => r,
             None => return Err(Error::Closed),
         };

@@ -141,12 +141,14 @@ pub fn statement<S: VersionedStore>(
     requires
         old(db).inv(),
         !old(db).dead(),
+        old(db).lent() is None,
         old(db).active(t as nat),
         is_rel(old(db).seen(t as nat)),
         reads_as(sql, *q),
     ensures
         final(db).inv(),
         !final(db).dead(),
+        final(db).lent() is None,
         final(db).active(t as nat),
         rest(final(db), t as nat) == rest(old(db), t as nat),
         within(old(toll)@, final(toll)@, 1, costs(sql, vals(params@), rel(old(db).seen(t as nat)))),

@@ -282,6 +282,7 @@ impl<D: Disk> Sql<D> {
         &&& self.maybe@ is Some ==> self.db.dead()
         &&& self.torn@ matches Some(d) ==> self.db.dead() && self.maybe@ is None && without_last(self.log@, d)
         &&& !self.db.dead() ==> self.db.waiting() == 0
+        &&& self.db.lent() is None
         &&& forall|r: Option<KvMap>| #[trigger] self.db.hist().last().contains(r) ==> r is Some && self.left(r->0)
     }
 
@@ -401,6 +402,7 @@ impl<D: Disk> Sql<D> {
         &&& b.db.state() == a.db.state()
         &&& b.db.hist() == a.db.hist()
         &&& b.db.dead() == a.db.dead()
+        &&& b.db.lent() == a.db.lent()
         &&& b.db.waiting() == a.db.waiting()
         &&& b.db.faulty() == a.db.faulty()
         &&& same_room(&a.db, &b.db)
@@ -637,6 +639,7 @@ impl<D: Disk> Sql<D> {
             old(self).maybe@ is Some ==> old(self).db.dead(),
             old(self).torn@ matches Some(d) ==> old(self).db.dead() && old(self).maybe@ is None && without_last(a.log@, d),
             old(self).db.inv(),
+            old(self).db.lent() is None,
             old(self).db.state() == a.db.state(),
             !old(self).db.dead() ==> old(self).db.waiting() == 0,
             forall|r: Option<KvMap>| #[trigger] old(self).db.hist().last().contains(r) ==> r is Some && old(self).left(r->0),
@@ -1610,6 +1613,7 @@ impl<D: Disk> Sql<D> {
         requires
             db.inv(),
             !db.dead(),
+            db.lent() is None,
             db.waiting() == 0,
             is_rel(db.state()),
         ensures

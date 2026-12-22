@@ -1,4 +1,4 @@
-//! How reads grow with threads, alone and beside a writer: `cargo run --release -p db-guard --example readers -- DIR [SECONDS]`.
+//! How reads grow with threads, alone and beside a writer, and commits with writers: `cargo run --release -p db-guard --example readers -- DIR [SECONDS]`.
 use db_disk_file::FileDisk;
 use db_guard::Db;
 use dbkv::api::Database;
@@ -66,6 +66,29 @@ fn main() {
             let t = start.elapsed().as_secs_f64();
             println!("{n:7}  {writer:6}  {:7.0}  {:9.0}", reads as f64 / t, commits as f64 / t);
         }
+    }
+    println!("writers  commits/s");
+    for n in [1u64, 2, 4, 8, 16] {
+        let start = Instant::now();
+        let commits: u64 = std::thread::scope(|s| {
+            let ws: Vec<_> = (0..n)
+                .map(|w| {
+                    let db = &db;
+                    s.spawn(move || {
+                        let mut c = 0u64;
+                        while start.elapsed().as_secs_f64() < secs {
+                            let mut t = db.begin().unwrap();
+                            t.put(&key((c * 7919 * n + w) % ROWS), &[9; 100]).unwrap();
+                            t.commit().unwrap();
+                            c += 1;
+                        }
+                        c
+                    })
+                })
+                .collect();
+            ws.into_iter().map(|w| w.join().unwrap()).sum()
+        });
+        println!("{n:7}  {:9.0}", commits as f64 / start.elapsed().as_secs_f64());
     }
     drop(db);
     let _ = std::fs::remove_file(&path);
