@@ -62,6 +62,7 @@ fn err(e: SqlErr) -> &'static str {
         SqlErr::DivisionByZero => "zero",
         SqlErr::PrimaryKey => "primary key",
         SqlErr::TxnControl => "txn",
+        SqlErr::TooMany => "too many",
         _ => "other",
     }
 }
@@ -212,4 +213,71 @@ fn a_null_conjunct_hides_an_error_with_an_index_or_without() {
         assert_eq!(db.err("SELECT id FROM t WHERE 1 / (id - 2) < 5 AND n > 0"), "zero");
         let _ = db.run("CREATE INDEX i ON t (n)", vec![]);
     }
+}
+
+#[test]
+fn long_values_in_an_index() {
+    let long = |n: usize, t: &str| format!("{}{t}", "x".repeat(n));
+    let mut db = Db::new(&["CREATE TABLE t (id INT PRIMARY KEY, s TEXT, n INT)", "CREATE INDEX i ON t (s, n)"]);
+    let vals = [long(5000, "b"), long(5000, "a"), long(231, ""), long(232, ""), long(5000, "b"), long(233, "")];
+    for (i, v) in vals.iter().enumerate() {
+        assert_eq!(db.rows(&format!("INSERT INTO t VALUES ({i}, '{v}', {i})")), "1");
+    }
+    for _ in 0..2 {
+        assert_eq!(db.rows(&format!("SELECT id FROM t WHERE s = '{}'", vals[0])), "0;4");
+        assert_eq!(db.rows(&format!("SELECT id FROM t WHERE s = '{}' AND n > 0", vals[0])), "4");
+        assert_eq!(db.rows(&format!("SELECT id FROM t WHERE s < '{}'", vals[0])), "1;2;3;5");
+        assert_eq!(db.rows(&format!("SELECT id FROM t WHERE s <= '{}'", vals[3])), "2;3");
+        assert_eq!(db.rows(&format!("SELECT id FROM t WHERE s > '{}' AND s < 'y'", vals[3])), "0;1;4;5");
+        db.rows("DROP INDEX i ON t");
+        db.rows("CREATE INDEX i ON t (s, n)");
+    }
+    assert_eq!(db.rows("UPDATE t SET s = 'x' WHERE id = 4"), "1");
+    assert_eq!(db.rows(&format!("SELECT id FROM t WHERE s = '{}'", vals[0])), "0");
+    assert_eq!(db.rows(&format!("DELETE FROM t WHERE s = '{}'", vals[1])), "1");
+    assert_eq!(db.rows("SELECT id FROM t WHERE s >= 'x'"), "0;2;3;4;5");
+    let name = "n".repeat(65);
+    assert_eq!(db.err(&format!("CREATE INDEX {name} ON t (s)")), "too many");
+    assert_eq!(db.err(&format!("CREATE TABLE {name} (a INT PRIMARY KEY)")), "too many");
+}
+
+#[test]
+fn unique_indexes() {
+    let mut db = Db::new(&["CREATE TABLE t (id INT PRIMARY KEY, a INT, s TEXT)", "INSERT INTO t VALUES (1, 1, 'x'), (2, 1, 'y'), (3, NULL, 'y')"]);
+    assert_eq!(db.err("CREATE UNIQUE INDEX i ON t (a)"), "unique");
+    assert_eq!(db.err("DROP INDEX i ON t"), "no index");
+    db.rows("CREATE UNIQUE INDEX i ON t (a, s)");
+    assert_eq!(db.err("INSERT INTO t VALUES (4, 1, 'y')"), "unique");
+    assert_eq!(db.err("INSERT INTO t VALUES (4, 2, 'z'), (5, 2, 'z')"), "unique");
+    // a NULL is the same as nothing
+    assert_eq!(db.rows("INSERT INTO t VALUES (4, NULL, 'y'), (5, 2, 'x')"), "2");
+    // checked at the end of the statement
+    assert_eq!(db.rows("UPDATE t SET a = a + 1"), "5");
+    assert_eq!(db.err("UPDATE t SET s = 'x'"), "unique");
+    assert_eq!(db.rows("SELECT id, a, s FROM t"), "1,2,x;2,2,y;3,null,y;4,null,y;5,3,x");
+    db.rows("DROP INDEX i ON t");
+    assert_eq!(db.rows("INSERT INTO t VALUES (6, 2, 'y')"), "1");
+}
+
+#[test]
+fn unique_long_values() {
+    let long = |t: &str| format!("{}{t}", "x".repeat(4000));
+    let mut db = Db::new(&["CREATE TABLE t (id INT PRIMARY KEY, s TEXT UNIQUE)"]);
+    db.rows(&format!("INSERT INTO t VALUES (1, '{}'), (2, '{}')", long("a"), long("b")));
+    assert_eq!(db.err(&format!("INSERT INTO t VALUES (3, '{}')", long("b"))), "unique");
+    assert_eq!(db.rows(&format!("INSERT INTO t VALUES (3, '{}')", long("c"))), "1");
+    assert_eq!(db.rows(&format!("INSERT INTO t VALUES (4, '{}')", long(""))), "1");
+}
+
+#[test]
+fn unique_constraints() {
+    let mut db = Db::new(&["CREATE TABLE t (a INT UNIQUE, b INT, c INT, UNIQUE (b, c), PRIMARY KEY (c), UNIQUE (a, b))"]);
+    db.rows("INSERT INTO t VALUES (1, 1, 1)");
+    assert_eq!(db.err("INSERT INTO t VALUES (1, 2, 2)"), "unique");
+    assert_eq!(db.err("CREATE INDEX unique_3 ON t (a)"), "index exists");
+    db.rows("DROP INDEX unique_1 ON t");
+    db.rows("INSERT INTO t VALUES (1, 2, 2)");
+    assert_eq!(db.err("INSERT INTO t VALUES (1, 2, 3)"), "unique");
+    assert_eq!(db.err("CREATE TABLE u (a INT, PRIMARY KEY (a), PRIMARY KEY (a))"), "primary key");
+    assert_eq!(db.err("CREATE TABLE u (a INT PRIMARY KEY, UNIQUE (b))"), "column");
 }

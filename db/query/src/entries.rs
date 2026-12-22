@@ -3,10 +3,13 @@ use crate::ast::*;
 use crate::codec::*;
 #[cfg(verus_only)]
 use crate::layout::*;
-use crate::map::*;
-use crate::schema::*;
 #[cfg(verus_only)]
+use crate::map::*;
+#[cfg(verus_only)]
+use crate::meter::*;
+use crate::schema::*;
 use crate::sem::*;
+use crate::slots::*;
 use crate::sort::*;
 use crate::val::*;
 #[cfg(verus_only)]
@@ -15,155 +18,7 @@ use vstd::prelude::*;
 
 verus! {
 
-// ---- lists of keys ----
-
-/// `m` with an entry without a value under each of `ks`.
-pub open spec fn puts(m: Map<Bytes, Bytes>, ks: Seq<Bytes>) -> Map<Bytes, Bytes> {
-    Map::new(m.dom().union(ks.to_set()), |b: Bytes| if ks.contains(b) { Seq::<u8>::empty() } else { m[b] })
-}
-
-/// `m` without the keys `ks`.
-pub open spec fn dels(m: Map<Bytes, Bytes>, ks: Seq<Bytes>) -> Map<Bytes, Bytes> {
-    Map::new(m.dom().difference(ks.to_set()), |b: Bytes| m[b])
-}
-
-pub proof fn lemma_puts(m: Map<Bytes, Bytes>, ks: Seq<Bytes>)
-    ensures
-        forall|b: Bytes| #[trigger] puts(m, ks).dom().contains(b) <==> m.dom().contains(b) || ks.contains(b),
-        forall|b: Bytes| ks.contains(b) ==> #[trigger] puts(m, ks)[b] == Seq::<u8>::empty(),
-        forall|b: Bytes| !ks.contains(b) && m.dom().contains(b) ==> #[trigger] puts(m, ks)[b] == m[b],
-{
-    broadcast use Seq::to_set_ensures;
-
-}
-
-pub proof fn lemma_dels(m: Map<Bytes, Bytes>, ks: Seq<Bytes>)
-    ensures
-        forall|b: Bytes| #[trigger] dels(m, ks).dom().contains(b) <==> m.dom().contains(b) && !ks.contains(b),
-        forall|b: Bytes| #[trigger] dels(m, ks).dom().contains(b) ==> dels(m, ks)[b] == m[b],
-{
-    broadcast use Seq::to_set_ensures;
-
-}
-
-proof fn lemma_push_has(ks: Seq<Bytes>, k: Bytes)
-    ensures
-        forall|b: Bytes| #[trigger] ks.push(k).contains(b) <==> ks.contains(b) || b == k,
-{
-    let s = ks.push(k);
-    assert(s[ks.len() as int] == k);
-    assert forall|b: Bytes| ks.contains(b) implies s.contains(b) by {
-        let i = choose|i: int| 0 <= i < ks.len() && ks[i] == b;
-        assert(s[i] == b);
-    }
-}
-
-proof fn lemma_puts_push(m: Map<Bytes, Bytes>, ks: Seq<Bytes>, k: Bytes)
-    ensures
-        puts(m, ks.push(k)) == puts(m, ks).insert(k, Seq::empty()),
-        dels(m, ks.push(k)) == dels(m, ks).remove(k),
-{
-    lemma_push_has(ks, k);
-    lemma_puts(m, ks);
-    lemma_puts(m, ks.push(k));
-    lemma_dels(m, ks);
-    lemma_dels(m, ks.push(k));
-    assert(puts(m, ks.push(k)) =~= puts(m, ks).insert(k, Seq::empty()));
-    assert(dels(m, ks.push(k)) =~= dels(m, ks).remove(k));
-}
-
-proof fn lemma_puts_none(m: Map<Bytes, Bytes>)
-    ensures
-        puts(m, Seq::empty()) == m,
-        dels(m, Seq::empty()) == m,
-{
-    lemma_puts(m, Seq::empty());
-    lemma_dels(m, Seq::empty());
-    assert(puts(m, Seq::empty()) =~= m);
-    assert(dels(m, Seq::empty()) =~= m);
-}
-
-pub fn put_keys<M: OrderedMap>(m: &mut M, ks: &Vec<Vec<u8>>) -> (r: Result<(), M::Error>)
-    requires
-        old(m).inv(),
-        !old(m).failed(),
-    ensures
-        final(m).inv(),
-        final(m).base() == old(m).base(),
-        final(m).failed() <==> r is Err,
-        r is Ok ==> final(m).view() == puts(old(m).view(), names(ks@)),
-{
-    let ghost w = names(ks@);
-    let none: Vec<u8> = Vec::new();
-    let mut i = 0;
-    proof {
-        lemma_puts_none(m.view());
-        assert(w.take(0) =~= Seq::empty());
-    }
-    while i < ks.len()
-        invariant
-            i <= ks@.len(),
-            w == names(ks@),
-            none@ == Seq::<u8>::empty(),
-            m.inv(),
-            !m.failed(),
-            m.base() == old(m).base(),
-            m.view() == puts(old(m).view(), w.take(i as int)),
-        decreases ks@.len() - i,
-    {
-        proof {
-            lemma_puts_push(old(m).view(), w.take(i as int), w[i as int]);
-            assert(w.take(i as int).push(w[i as int]) =~= w.take(i + 1));
-        }
-        m.put(ks[i].as_slice(), none.as_slice())?;
-        i += 1;
-    }
-    assert(w.take(i as int) =~= w);
-    Ok(())
-}
-
-pub fn del_keys<M: OrderedMap>(m: &mut M, ks: &Vec<Vec<u8>>) -> (r: Result<(), M::Error>)
-    requires
-        old(m).inv(),
-        !old(m).failed(),
-    ensures
-        final(m).inv(),
-        final(m).base() == old(m).base(),
-        final(m).failed() <==> r is Err,
-        r is Ok ==> final(m).view() == dels(old(m).view(), names(ks@)),
-{
-    let ghost w = names(ks@);
-    let mut i = 0;
-    proof {
-        lemma_puts_none(m.view());
-        assert(w.take(0) =~= Seq::empty());
-    }
-    while i < ks.len()
-        invariant
-            i <= ks@.len(),
-            w == names(ks@),
-            m.inv(),
-            !m.failed(),
-            m.base() == old(m).base(),
-            m.view() == dels(old(m).view(), w.take(i as int)),
-        decreases ks@.len() - i,
-    {
-        proof {
-            lemma_puts_push(old(m).view(), w.take(i as int), w[i as int]);
-            assert(w.take(i as int).push(w[i as int]) =~= w.take(i + 1));
-        }
-        m.delete(ks[i].as_slice())?;
-        i += 1;
-    }
-    assert(w.take(i as int) =~= w);
-    Ok(())
-}
-
 // ---- the two parts of the map ----
-
-pub open spec fn tagged(ks: Seq<Bytes>, t: u8) -> bool {
-    forall|i: int| 0 <= i < ks.len() ==> (#[trigger] ks[i]).len() > 0 && ks[i][0] == t
-}
 
 pub proof fn lemma_part_change(m: Map<Bytes, Bytes>, k: Bytes, v: Bytes)
     requires
@@ -179,28 +34,6 @@ pub proof fn lemma_part_change(m: Map<Bytes, Bytes>, k: Bytes, v: Bytes)
     assert(part(m.insert(k, v), 1) =~= part(m, 1));
     assert(part(m.remove(k), 2) =~= part(m, 2).remove(k));
     assert(part(m.remove(k), 1) =~= part(m, 1));
-}
-
-pub proof fn lemma_part_keys(m: Map<Bytes, Bytes>, ks: Seq<Bytes>)
-    requires
-        tagged(ks, 1),
-    ensures
-        part(puts(m, ks), 2) == part(m, 2),
-        part(puts(m, ks), 1) == puts(part(m, 1), ks),
-        part(dels(m, ks), 2) == part(m, 2),
-        part(dels(m, ks), 1) == dels(part(m, 1), ks),
-{
-    lemma_puts(m, ks);
-    lemma_dels(m, ks);
-    lemma_puts(part(m, 1), ks);
-    lemma_dels(part(m, 1), ks);
-    assert forall|b: Bytes| #[trigger] ks.contains(b) implies b.len() > 0 && b[0] == 1 by {
-        let i = choose|i: int| 0 <= i < ks.len() && ks[i] == b;
-    }
-    assert(part(puts(m, ks), 2) =~= part(m, 2));
-    assert(part(puts(m, ks), 1) =~= puts(part(m, 1), ks));
-    assert(part(dels(m, ks), 2) =~= part(m, 2));
-    assert(part(dels(m, ks), 1) =~= dels(part(m, 1), ks));
 }
 
 /// First bytes of the keys.
@@ -239,7 +72,7 @@ pub proof fn lemma_ix_tag(n: Name, sc: SSchema, x: SIndex, r: SRow)
 // ---- entries are told apart ----
 
 /// The first value of an encoding is read off its bytes.
-proof fn lemma_enc_split(a: SVal, s: Bytes, b: SVal, t: Bytes)
+pub proof fn lemma_enc_split(a: SVal, s: Bytes, b: SVal, t: Bytes)
     requires
         enc_val(a) + s == enc_val(b) + t,
     ensures
@@ -309,57 +142,155 @@ pub proof fn lemma_ix_same(n: Name, sc: SSchema, x: SIndex, r: SRow, n2: Name, s
     }
 }
 
+/// The names are short enough for the keys.
+pub proof fn lemma_head_len(n: Name, x: Name)
+    requires
+        n.len() <= MAX_NAME,
+        x.len() <= MAX_NAME,
+    ensures
+        ix_head(n, x).len() <= 263,
+{
+    lemma_ix_head(n, x);
+    lemma_esc_len(n);
+    lemma_esc_len(x);
+}
+
+proof fn lemma_esc_len(t: Seq<u8>)
+    ensures
+        esc(t).len() <= 2 * t.len() + 2,
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        lemma_esc_len(t.skip(1));
+    }
+}
+
+/// Every key of an index is one that the map takes (511 bytes in `db/btree`), however long the columns are.
+pub proof fn lemma_index_keys_fit(m: Map<Bytes, Bytes>, db: SDb, b: Bytes)
+    requires
+        stores(m, db),
+        m.dom().contains(b),
+        b.len() > 0,
+        b[0] == 1,
+    ensures
+        b.len() <= 504,
+{
+    lemma_parts(m);
+    let p = part(m, 1);
+    let ts = choose|ts: Seq<Bytes>| #[trigger] lists(p[b], b, known_spots(db), ts);
+    assert(p.dom().contains(b));
+    assert(ts.contains(ts[0]));
+    let s = (b, ts[0]);
+    assert(known_spots(db)(s));
+    let (n, x, r) = choose|n: Name, x: SIndex, r: SRow| #[trigger] ix_of(db, n, x, r) && s == ix_spot(n, db[n].schema, x, r);
+    let sc = db[n].schema;
+    assert(table_wf(db[n]));
+    let i = choose|i: int| 0 <= i < sc.idx.len() && sc.idx[i] == x;
+    assert(sc.idx[i].name.len() <= MAX_NAME);
+    lemma_head_len(n, x.name);
+    lemma_spot_key(ix_head(n, x.name), enc_vals(ix_vals(sc, x, r)), ix_by(sc, x, r));
+}
+
+/// A spot is of one entry only, and under one key are only cut entries or one whole one.
+pub proof fn lemma_spot_same(n: Name, sc: SSchema, x: SIndex, r: SRow, n2: Name, sc2: SSchema, x2: SIndex, r2: SRow)
+    requires
+        ix_spot(n, sc, x, r).0 == ix_spot(n2, sc2, x2, r2).0,
+    ensures
+        n == n2,
+        x.name == x2.name,
+        ix_spot(n, sc, x, r).1.len() == 0 <==> ix_spot(n2, sc2, x2, r2).1.len() == 0,
+        ix_spot(n, sc, x, r).1 == ix_spot(n2, sc2, x2, r2).1 ==> ix_key(n, sc, x, r) == ix_key(n2, sc2, x2, r2),
+{
+    let (h, h2) = (ix_head(n, x.name), ix_head(n2, x2.name));
+    let (e, e2) = (enc_vals(ix_vals(sc, x, r)), enc_vals(ix_vals(sc2, x2, r2)));
+    let (by, by2) = (ix_by(sc, x, r), ix_by(sc2, x2, r2));
+    lemma_spot_key(h, e, by);
+    lemma_spot_key(h2, e2, by2);
+    lemma_ix_head_of(n, x.name, spot(h, e, by).0.skip(h.len() as int), n2, x2.name, spot(h2, e2, by2).0.skip(h2.len() as int));
+}
+
+pub proof fn lemma_spot_tag(n: Name, sc: SSchema, x: SIndex, r: SRow)
+    ensures
+        ix_spot(n, sc, x, r).0.len() > 0,
+        ix_spot(n, sc, x, r).0[0] == 1,
+{
+    lemma_ix_head(n, x.name);
+    lemma_spot_key(ix_head(n, x.name), enc_vals(ix_vals(sc, x, r)), ix_by(sc, x, r));
+}
+
 // ---- one row more or less ----
 
-/// The keys of the row `r` in the table's indexes.
-pub open spec fn row_keys(n: Name, sc: SSchema, r: SRow) -> Seq<Bytes> {
-    sc.idx.map_values(|x: SIndex| ix_key(n, sc, x, r))
+/// The entries of the row `r` in the table's indexes.
+pub open spec fn row_spots(n: Name, sc: SSchema, r: SRow) -> Seq<Spot> {
+    sc.idx.map_values(|x: SIndex| ix_spot(n, sc, x, r))
 }
 
-/// The keys of the rows `rs` in the index `x`.
-pub open spec fn rows_keys(n: Name, sc: SSchema, x: SIndex, rs: Seq<SRow>) -> Seq<Bytes> {
-    rs.map_values(|r: SRow| ix_key(n, sc, x, r))
+/// The entries of the rows `rs` in the index `x`.
+pub open spec fn rows_spots(n: Name, sc: SSchema, x: SIndex, rs: Seq<SRow>) -> Seq<Spot> {
+    rs.map_values(|r: SRow| ix_spot(n, sc, x, r))
 }
 
-proof fn lemma_row_keys(n: Name, sc: SSchema, r: SRow)
+proof fn lemma_row_spots(n: Name, sc: SSchema, r: SRow, db: SDb)
     ensures
-        forall|b: Bytes| #[trigger] row_keys(n, sc, r).contains(b) <==> exists|x: SIndex| #[trigger]
-            sc.idx.contains(x) && b == ix_key(n, sc, x, r),
-        tagged(row_keys(n, sc, r), 1),
+        forall|b: Spot| #[trigger] row_spots(n, sc, r).contains(b) <==> exists|x: SIndex| #[trigger]
+            sc.idx.contains(x) && b == ix_spot(n, sc, x, r),
+        all_apart(known_spots(db), row_spots(n, sc, r)),
 {
-    let ks = row_keys(n, sc, r);
-    assert forall|b: Bytes| #[trigger] ks.contains(b) implies exists|x: SIndex| #[trigger]
-        sc.idx.contains(x) && b == ix_key(n, sc, x, r) by {
+    let ks = row_spots(n, sc, r);
+    assert forall|b: Spot| #[trigger] ks.contains(b) implies exists|x: SIndex| #[trigger]
+        sc.idx.contains(x) && b == ix_spot(n, sc, x, r) by {
         let i = choose|i: int| 0 <= i < ks.len() && ks[i] == b;
         assert(sc.idx.contains(sc.idx[i]));
     }
-    assert forall|x: SIndex| #[trigger] sc.idx.contains(x) implies ks.contains(ix_key(n, sc, x, r)) by {
+    assert forall|x: SIndex| #[trigger] sc.idx.contains(x) implies ks.contains(ix_spot(n, sc, x, r)) by {
         let i = choose|i: int| 0 <= i < sc.idx.len() && sc.idx[i] == x;
-        assert(ks[i] == ix_key(n, sc, x, r));
+        assert(ks[i] == ix_spot(n, sc, x, r));
     }
-    assert forall|i: int| 0 <= i < ks.len() implies (#[trigger] ks[i]).len() > 0 && ks[i][0] == 1 by {
-        lemma_ix_tag(n, sc, sc.idx[i], r);
+    assert forall|i: int| 0 <= i < ks.len() implies (#[trigger] ks[i]).0.len() > 0 && ks[i].0[0] == 1 && apart(known_spots(db), ks[i]) by {
+        lemma_spot_tag(n, sc, sc.idx[i], r);
+        lemma_apart(n, sc, sc.idx[i], r, db);
+    }
+    assert forall|i: int, j: int| 0 <= i < ks.len() && 0 <= j < ks.len() && (#[trigger] ks[i]).0 == (#[trigger] ks[j]).0 implies (ks[i].1.len()
+        == 0 <==> ks[j].1.len() == 0) by {
+        lemma_spot_same(n, sc, sc.idx[i], r, n, sc, sc.idx[j], r);
     }
 }
 
-proof fn lemma_rows_keys(n: Name, sc: SSchema, x: SIndex, rs: Seq<SRow>)
+proof fn lemma_apart(n: Name, sc: SSchema, x: SIndex, r: SRow, db: SDb)
     ensures
-        forall|b: Bytes| #[trigger] rows_keys(n, sc, x, rs).contains(b) <==> exists|r: SRow| #[trigger]
-            rs.contains(r) && b == ix_key(n, sc, x, r),
-        tagged(rows_keys(n, sc, x, rs), 1),
+        apart(known_spots(db), ix_spot(n, sc, x, r)),
 {
-    let ks = rows_keys(n, sc, x, rs);
-    assert forall|b: Bytes| #[trigger] ks.contains(b) implies exists|r: SRow| #[trigger]
-        rs.contains(r) && b == ix_key(n, sc, x, r) by {
+    let s = ix_spot(n, sc, x, r);
+    assert forall|t: Bytes| #[trigger] known_spots(db)((s.0, t)) implies (t.len() == 0 <==> s.1.len() == 0) by {
+        let (n2, x2, r2) = choose|n2: Name, x2: SIndex, r2: SRow| #[trigger]
+            ix_of(db, n2, x2, r2) && (s.0, t) == ix_spot(n2, db[n2].schema, x2, r2);
+        lemma_spot_same(n, sc, x, r, n2, db[n2].schema, x2, r2);
+    }
+}
+
+proof fn lemma_rows_spots(n: Name, sc: SSchema, x: SIndex, rs: Seq<SRow>, db: SDb)
+    ensures
+        forall|b: Spot| #[trigger] rows_spots(n, sc, x, rs).contains(b) <==> exists|r: SRow| #[trigger]
+            rs.contains(r) && b == ix_spot(n, sc, x, r),
+        all_apart(known_spots(db), rows_spots(n, sc, x, rs)),
+{
+    let ks = rows_spots(n, sc, x, rs);
+    assert forall|b: Spot| #[trigger] ks.contains(b) implies exists|r: SRow| #[trigger]
+        rs.contains(r) && b == ix_spot(n, sc, x, r) by {
         let i = choose|i: int| 0 <= i < ks.len() && ks[i] == b;
         assert(rs.contains(rs[i]));
     }
-    assert forall|r: SRow| #[trigger] rs.contains(r) implies ks.contains(ix_key(n, sc, x, r)) by {
+    assert forall|r: SRow| #[trigger] rs.contains(r) implies ks.contains(ix_spot(n, sc, x, r)) by {
         let i = choose|i: int| 0 <= i < rs.len() && rs[i] == r;
-        assert(ks[i] == ix_key(n, sc, x, r));
+        assert(ks[i] == ix_spot(n, sc, x, r));
     }
-    assert forall|i: int| 0 <= i < ks.len() implies (#[trigger] ks[i]).len() > 0 && ks[i][0] == 1 by {
-        lemma_ix_tag(n, sc, x, rs[i]);
+    assert forall|i: int| 0 <= i < ks.len() implies (#[trigger] ks[i]).0.len() > 0 && ks[i].0[0] == 1 && apart(known_spots(db), ks[i]) by {
+        lemma_spot_tag(n, sc, x, rs[i]);
+        lemma_apart(n, sc, x, rs[i], db);
+    }
+    assert forall|i: int, j: int| 0 <= i < ks.len() && 0 <= j < ks.len() && (#[trigger] ks[i]).0 == (#[trigger] ks[j]).0 implies (ks[i].1.len()
+        == 0 <==> ks[j].1.len() == 0) by {
+        lemma_spot_same(n, sc, x, rs[i], n, sc, x, rs[j]);
     }
 }
 
@@ -397,42 +328,43 @@ proof fn lemma_known_row(db: SDb, n: Name, r: SRow)
         ({
             let sc = db[n].schema;
             let d2 = with_rows(db, n, insert_key(sc, db[n].rows, r));
-            forall|b: Bytes|
+            forall|b: Spot|
                 {
-                    &&& #[trigger] ix_known(d2, b) <==> ix_known(db, b) || row_keys(n, sc, r).contains(b)
-                    &&& !(ix_known(db, b) && row_keys(n, sc, r).contains(b))
+                    &&& #[trigger] ix_known(d2, b) <==> ix_known(db, b) || row_spots(n, sc, r).contains(b)
+                    &&& !(ix_known(db, b) && row_spots(n, sc, r).contains(b))
                 }
         }),
 {
     let sc = db[n].schema;
     let d2 = with_rows(db, n, insert_key(sc, db[n].rows, r));
-    let ks = row_keys(n, sc, r);
+    let ks = row_spots(n, sc, r);
     assert(table_wf(db[n]));
-    lemma_row_keys(n, sc, r);
+    lemma_row_spots(n, sc, r, db);
     lemma_with_row(sc, db[n].rows, r);
-    assert forall|b: Bytes| #[trigger] ix_known(d2, b) implies ix_known(db, b) || ks.contains(b) by {
+    assert forall|b: Spot| #[trigger] ix_known(d2, b) implies ix_known(db, b) || ks.contains(b) by {
         let (n2, x, r2) = choose|n2: Name, x: SIndex, r2: SRow| #[trigger]
-            ix_of(d2, n2, x, r2) && b == ix_key(n2, d2[n2].schema, x, r2);
+            ix_of(d2, n2, x, r2) && b == ix_spot(n2, d2[n2].schema, x, r2);
         if n2 == n && r2 == r {
             assert(sc.idx.contains(x));
         } else {
             assert(ix_of(db, n2, x, r2));
         }
     }
-    assert forall|b: Bytes| ix_known(db, b) implies #[trigger] ix_known(d2, b) by {
+    assert forall|b: Spot| ix_known(db, b) implies #[trigger] ix_known(d2, b) by {
         let (n2, x, r2) = choose|n2: Name, x: SIndex, r2: SRow| #[trigger]
-            ix_of(db, n2, x, r2) && b == ix_key(n2, db[n2].schema, x, r2);
+            ix_of(db, n2, x, r2) && b == ix_spot(n2, db[n2].schema, x, r2);
         assert(ix_of(d2, n2, x, r2));
     }
-    assert forall|b: Bytes| ks.contains(b) implies #[trigger] ix_known(d2, b) by {
-        let x = choose|x: SIndex| #[trigger] sc.idx.contains(x) && b == ix_key(n, sc, x, r);
+    assert forall|b: Spot| ks.contains(b) implies #[trigger] ix_known(d2, b) by {
+        let x = choose|x: SIndex| #[trigger] sc.idx.contains(x) && b == ix_spot(n, sc, x, r);
         assert(ix_of(d2, n, x, r));
     }
-    assert forall|b: Bytes| #[trigger] ix_known(db, b) implies !ks.contains(b) by {
+    assert forall|b: Spot| #[trigger] ix_known(db, b) implies !ks.contains(b) by {
         if ks.contains(b) {
-            let x = choose|x: SIndex| #[trigger] sc.idx.contains(x) && b == ix_key(n, sc, x, r);
+            let x = choose|x: SIndex| #[trigger] sc.idx.contains(x) && b == ix_spot(n, sc, x, r);
             let (n2, x2, r2) = choose|n2: Name, x2: SIndex, r2: SRow| #[trigger]
-                ix_of(db, n2, x2, r2) && b == ix_key(n2, db[n2].schema, x2, r2);
+                ix_of(db, n2, x2, r2) && b == ix_spot(n2, db[n2].schema, x2, r2);
+            lemma_spot_same(n, sc, x, r, n2, db[n2].schema, x2, r2);
             lemma_ix_same(n, sc, x, r, n2, db[n2].schema, x2, r2);
             lemma_same_index(sc, x, x2);
             let i = choose|i: int| 0 <= i < db[n].rows.len() && db[n].rows[i] == r2;
@@ -459,51 +391,64 @@ pub proof fn lemma_same_index(sc: SSchema, x: SIndex, y: SIndex)
     }
 }
 
+/// Before the entries of the new row `r` go in, and after.
+#[verifier::spinoff_prover]
 pub proof fn lemma_store_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
     requires
         stores(m, db),
         db.dom().contains(n),
         row_ok(db[n].schema, r),
-        !has_key(db[n].schema, db[n].rows, key_of(db[n].schema, r)),
+        !taken(db[n].schema, db[n].rows, r),
     ensures
         ({
             let sc = db[n].schema;
-            stores(
-                puts(m.insert(row_key(n, key_of(sc, r)), enc_vals(r)), row_keys(n, sc, r)),
-                with_rows(db, n, insert_key(sc, db[n].rows, r)),
-            )
+            let m1 = m.insert(row_key(n, key_of(sc, r)), enc_vals(r));
+            entries_next(m1, known_spots(db), row_spots(n, sc, r), true, with_rows(db, n, insert_key(sc, db[n].rows, r)))
         }),
 {
     let sc = db[n].schema;
     let d2 = with_rows(db, n, insert_key(sc, db[n].rows, r));
     let k = row_key(n, key_of(sc, r));
-    let ks = row_keys(n, sc, r);
+    let ks = row_spots(n, sc, r);
     let m1 = m.insert(k, enc_vals(r));
-    let m2 = puts(m1, ks);
     lemma_tags(n, enc_vals(key_of(sc, r)));
-    lemma_row_keys(n, sc, r);
+    lemma_row_spots(n, sc, r, db);
     lemma_put_row(part(m, 2), db, n, r);
     lemma_part_change(m, k, enc_vals(r));
-    lemma_part_keys(m1, ks);
     lemma_known_row(db, n, r);
-    lemma_puts(part(m, 1), ks);
-    lemma_puts(m1, ks);
-    assert(stores_idx(part(m2, 1), d2));
-    lemma_puts_tags(m1, ks);
+    lemma_entries_next(m1, known_spots(db), ks, true, d2);
 }
 
-proof fn lemma_puts_tags(m: Map<Bytes, Bytes>, ks: Seq<Bytes>)
+/// `m` has the entries `has`, its other part is that of `db`, and with the change `ss` it holds `db`.
+pub open spec fn entries_next(m: Map<Bytes, Bytes>, has: spec_fn(Spot) -> bool, ss: Seq<Spot>, put: bool, db: SDb) -> bool {
+    &&& two_parts(m)
+    &&& holds_spots(ones(m), has)
+    &&& all_apart(has, ss)
+    &&& forall|w: Map<Bytes, Bytes>|
+        two_parts(w) && part(w, 2) == part(m, 2) && holds_spots(ones(w), changed(has, ss, put)) ==> #[trigger] stores(w, db)
+}
+
+proof fn lemma_entries_next(m: Map<Bytes, Bytes>, has: spec_fn(Spot) -> bool, ss: Seq<Spot>, put: bool, db: SDb)
     requires
-        tagged(ks, 1),
+        two_parts(m),
+        holds_spots(ones(m), has),
+        all_apart(has, ss),
+        stores_rows(part(m, 2), db),
+        forall|s: Spot| #[trigger] ix_known(db, s) <==> changed(has, ss, put)(s),
     ensures
-        forall|b: Bytes| ks.contains(b) ==> (#[trigger] b.len()) > 0 && b[0] == 1,
+        entries_next(m, has, ss, put, db),
 {
-    assert forall|b: Bytes| ks.contains(b) implies (#[trigger] b.len()) > 0 && b[0] == 1 by {
-        let i = choose|i: int| 0 <= i < ks.len() && ks[i] == b;
+    assert forall|w: Map<Bytes, Bytes>|
+        two_parts(w) && part(w, 2) == part(m, 2) && holds_spots(ones(w), changed(has, ss, put)) implies #[trigger] stores(w, db) by {
+        assert forall|s: Spot| #[trigger] changed(has, ss, put)(s) <==> known_spots(db)(s) by {
+            assert(ix_known(db, s) <==> changed(has, ss, put)(s));
+        }
+        lemma_spots_ext(ones(w), changed(has, ss, put), known_spots(db));
     }
 }
 
 /// The opposite: `m` holds `db` with the row `r`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_unstore_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
     requires
         db_wf(db),
@@ -511,25 +456,31 @@ pub proof fn lemma_unstore_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
         !has_key(db[n].schema, db[n].rows, key_of(db[n].schema, r)),
         stores(m, with_rows(db, n, insert_key(db[n].schema, db[n].rows, r))),
     ensures
-        stores(dels(m.remove(row_key(n, key_of(db[n].schema, r))), row_keys(n, db[n].schema, r)), db),
+        ({
+            let sc = db[n].schema;
+            let d2 = with_rows(db, n, insert_key(sc, db[n].rows, r));
+            entries_next(m.remove(row_key(n, key_of(sc, r))), known_spots(d2), row_spots(n, sc, r), false, db)
+        }),
 {
     hide(db_wf);
     hide(has_key);
-    hide(stores_rows);
+    hide(insert_key);
+    hide(row_spots);
     hide(ix_known);
+    hide(all_apart);
+    hide(holds_spots);
+    hide(stores_rows);
     let sc = db[n].schema;
+    let d2 = with_rows(db, n, insert_key(sc, db[n].rows, r));
     let k = row_key(n, key_of(sc, r));
-    let ks = row_keys(n, sc, r);
+    let ks = row_spots(n, sc, r);
     let m1 = m.remove(k);
     lemma_tags(n, enc_vals(key_of(sc, r)));
-    lemma_row_keys(n, sc, r);
+    lemma_row_spots(n, sc, r, d2);
     lemma_del_row(part(m, 2), db, n, r);
     lemma_part_change(m, k, Seq::empty());
-    lemma_part_keys(m1, ks);
     lemma_known_row(db, n, r);
-    lemma_dels(part(m, 1), ks);
-    lemma_dels(m1, ks);
-    assert(stores_idx(part(dels(m1, ks), 1), db));
+    lemma_entries_next(m1, known_spots(d2), ks, false, db);
 }
 
 // ---- tables without rows ----
@@ -540,16 +491,16 @@ proof fn lemma_known_table(db: SDb, d2: SDb, n: Name)
         db.dom().contains(n) ==> db[n].rows.len() == 0,
         d2.dom().contains(n) ==> d2[n].rows.len() == 0,
     ensures
-        forall|b: Bytes| ix_known(db, b) <==> #[trigger] ix_known(d2, b),
+        forall|b: Spot| ix_known(db, b) <==> #[trigger] ix_known(d2, b),
 {
-    assert forall|b: Bytes| ix_known(db, b) implies #[trigger] ix_known(d2, b) by {
+    assert forall|b: Spot| ix_known(db, b) implies #[trigger] ix_known(d2, b) by {
         let (n2, x, r2) = choose|n2: Name, x: SIndex, r2: SRow| #[trigger]
-            ix_of(db, n2, x, r2) && b == ix_key(n2, db[n2].schema, x, r2);
+            ix_of(db, n2, x, r2) && b == ix_spot(n2, db[n2].schema, x, r2);
         assert(ix_of(d2, n2, x, r2));
     }
-    assert forall|b: Bytes| #[trigger] ix_known(d2, b) implies ix_known(db, b) by {
+    assert forall|b: Spot| #[trigger] ix_known(d2, b) implies ix_known(db, b) by {
         let (n2, x, r2) = choose|n2: Name, x: SIndex, r2: SRow| #[trigger]
-            ix_of(d2, n2, x, r2) && b == ix_key(n2, d2[n2].schema, x, r2);
+            ix_of(d2, n2, x, r2) && b == ix_spot(n2, d2[n2].schema, x, r2);
         assert(db.dom().contains(n2) <==> d2.dom().contains(n2) || n2 == n);
         assert(ix_of(db, n2, x, r2));
     }
@@ -560,6 +511,7 @@ pub proof fn lemma_store_table(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc: SSche
         stores(m, db),
         !db.dom().contains(n),
         schema_wf(sc),
+        n.len() <= MAX_NAME,
     ensures
         stores(m.insert(cat_key(n), enc_vals(schema_row(sc))), db.insert(n, STable { schema: sc, rows: Seq::empty() })),
 {
@@ -568,6 +520,7 @@ pub proof fn lemma_store_table(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc: SSche
     lemma_tags(n, Seq::empty());
     lemma_part_change(m, cat_key(n), enc_vals(schema_row(sc)));
     lemma_known_table(db, d2, n);
+    lemma_spots_ext(part(m, 1), known_spots(db), known_spots(d2));
 }
 
 pub proof fn lemma_unstore_table(m: Map<Bytes, Bytes>, db: SDb, n: Name)
@@ -583,6 +536,7 @@ pub proof fn lemma_unstore_table(m: Map<Bytes, Bytes>, db: SDb, n: Name)
     lemma_tags(n, Seq::empty());
     lemma_part_change(m, cat_key(n), Seq::empty());
     lemma_known_table(db, db.remove(n), n);
+    lemma_spots_ext(part(m, 1), known_spots(db), known_spots(db.remove(n)));
 }
 
 // ---- an index more or less ----
@@ -592,6 +546,7 @@ pub proof fn lemma_table_idx(db: SDb, n: Name, idx: Seq<SIndex>)
     requires
         table_wf(db[n]),
         idx_wf(idx, db[n].schema.cols.len()),
+        all_uniq(idx, db[n].rows),
     ensures
         table_wf(with_idx(db, n, idx)[n]),
 {
@@ -611,6 +566,7 @@ proof fn lemma_set_idx(m: Map<Bytes, Bytes>, db: SDb, n: Name, idx: Seq<SIndex>)
         stores_rows(m, db),
         db.dom().contains(n),
         idx_wf(idx, db[n].schema.cols.len()),
+        all_uniq(idx, db[n].rows),
     ensures
         ({
             let d2 = with_idx(db, n, idx);
@@ -623,7 +579,7 @@ proof fn lemma_set_idx(m: Map<Bytes, Bytes>, db: SDb, n: Name, idx: Seq<SIndex>)
     let m2 = m.insert(cat_key(n), v);
     assert(table_wf(db[n]));
     lemma_table_idx(db, n, idx);
-    assert forall|x: Name| #[trigger] d2.dom().contains(x) implies table_wf(d2[x]) && has_entry(
+    assert forall|x: Name| #[trigger] d2.dom().contains(x) implies table_wf(d2[x]) && x.len() <= MAX_NAME && has_entry(
         m2,
         cat_key(x),
         enc_vals(schema_row(d2[x].schema)),
@@ -670,25 +626,27 @@ proof fn lemma_known_index(db: SDb, d2: SDb, n: Name, x: SIndex)
         !db[n].schema.idx.contains(x),
         forall|y: SIndex| #[trigger] d2[n].schema.idx.contains(y) <==> db[n].schema.idx.contains(y) || y == x,
     ensures
-        forall|b: Bytes|
+        forall|b: Spot|
             {
-                &&& #[trigger] ix_known(d2, b) <==> ix_known(db, b) || rows_keys(n, db[n].schema, x, db[n].rows).contains(b)
-                &&& !(ix_known(db, b) && rows_keys(n, db[n].schema, x, db[n].rows).contains(b))
+                &&& #[trigger] ix_known(d2, b) <==> ix_known(db, b) || rows_spots(n, db[n].schema, x, db[n].rows).contains(b)
+                &&& !(ix_known(db, b) && rows_spots(n, db[n].schema, x, db[n].rows).contains(b))
             },
 {
     let (sc, sc2) = (db[n].schema, d2[n].schema);
     let rs = db[n].rows;
-    let ks = rows_keys(n, sc, x, rs);
+    let ks = rows_spots(n, sc, x, rs);
     assert(d2.dom().contains(n));
     assert(table_wf(d2[n]));
     assert(d2[n].rows == rs && sc2.pk == sc.pk);
-    lemma_rows_keys(n, sc, x, rs);
-    assert(forall|y: SIndex, r: SRow| ix_key(n, sc2, y, r) == #[trigger] ix_key(n, sc, y, r));
-    assert forall|b: Bytes| #[trigger] ix_known(d2, b) implies ix_known(db, b) || ks.contains(b) by {
+    lemma_rows_spots(n, sc, x, rs, db);
+    assert forall|y: SIndex, r: SRow| ix_spot(n, sc2, y, r) == #[trigger] ix_spot(n, sc, y, r) by {
+        assert(ix_vals(sc2, y, r) == ix_vals(sc, y, r));
+    }
+    assert forall|b: Spot| #[trigger] ix_known(d2, b) implies ix_known(db, b) || ks.contains(b) by {
         let (n2, y, r2) = choose|n2: Name, y: SIndex, r2: SRow| #[trigger]
-            ix_of(d2, n2, y, r2) && b == ix_key(n2, d2[n2].schema, y, r2);
+            ix_of(d2, n2, y, r2) && b == ix_spot(n2, d2[n2].schema, y, r2);
         if n2 == n {
-            assert(b == ix_key(n, sc, y, r2));
+            assert(b == ix_spot(n, sc, y, r2));
         }
         if n2 == n && y == x {
             assert(rs.contains(r2));
@@ -696,20 +654,21 @@ proof fn lemma_known_index(db: SDb, d2: SDb, n: Name, x: SIndex)
             assert(ix_of(db, n2, y, r2));
         }
     }
-    assert forall|b: Bytes| ix_known(db, b) implies #[trigger] ix_known(d2, b) by {
+    assert forall|b: Spot| ix_known(db, b) implies #[trigger] ix_known(d2, b) by {
         let (n2, y, r2) = choose|n2: Name, y: SIndex, r2: SRow| #[trigger]
-            ix_of(db, n2, y, r2) && b == ix_key(n2, db[n2].schema, y, r2);
+            ix_of(db, n2, y, r2) && b == ix_spot(n2, db[n2].schema, y, r2);
         assert(ix_of(d2, n2, y, r2));
     }
-    assert forall|b: Bytes| ks.contains(b) implies #[trigger] ix_known(d2, b) by {
-        let r = choose|r: SRow| #[trigger] rs.contains(r) && b == ix_key(n, sc, x, r);
+    assert forall|b: Spot| ks.contains(b) implies #[trigger] ix_known(d2, b) by {
+        let r = choose|r: SRow| #[trigger] rs.contains(r) && b == ix_spot(n, sc, x, r);
         assert(ix_of(d2, n, x, r));
     }
-    assert forall|b: Bytes| #[trigger] ix_known(db, b) implies !ks.contains(b) by {
+    assert forall|b: Spot| #[trigger] ix_known(db, b) implies !ks.contains(b) by {
         if ks.contains(b) {
-            let r = choose|r: SRow| #[trigger] rs.contains(r) && b == ix_key(n, sc, x, r);
+            let r = choose|r: SRow| #[trigger] rs.contains(r) && b == ix_spot(n, sc, x, r);
             let (n2, y, r2) = choose|n2: Name, y: SIndex, r2: SRow| #[trigger]
-                ix_of(db, n2, y, r2) && b == ix_key(n2, db[n2].schema, y, r2);
+                ix_of(db, n2, y, r2) && b == ix_spot(n2, db[n2].schema, y, r2);
+            lemma_spot_same(n, sc, x, r, n2, db[n2].schema, y, r2);
             lemma_ix_same(n, sc, x, r, n2, db[n2].schema, y, r2);
             assert(sc2.idx.contains(x) && sc2.idx.contains(y));
             lemma_same_index(sc2, x, y);
@@ -723,11 +682,15 @@ pub proof fn lemma_store_index(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex
         stores(m, db),
         db.dom().contains(n),
         idx_wf(db[n].schema.idx.push(x), db[n].schema.cols.len()),
+        uniq_rows(x, db[n].rows),
     ensures
         ({
             let d2 = with_idx(db, n, db[n].schema.idx.push(x));
-            stores(
-                puts(m.insert(cat_key(n), enc_vals(schema_row(d2[n].schema))), rows_keys(n, db[n].schema, x, db[n].rows)),
+            entries_next(
+                m.insert(cat_key(n), enc_vals(schema_row(d2[n].schema))),
+                known_spots(db),
+                rows_spots(n, db[n].schema, x, db[n].rows),
+                true,
                 d2,
             )
         }),
@@ -736,19 +699,44 @@ pub proof fn lemma_store_index(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex
     let idx = sc.idx;
     let d2 = with_idx(db, n, idx.push(x));
     let v = enc_vals(schema_row(d2[n].schema));
-    let ks = rows_keys(n, sc, x, db[n].rows);
+    let ks = rows_spots(n, sc, x, db[n].rows);
     let m1 = m.insert(cat_key(n), v);
+    lemma_push_uniq(idx, x, db[n].rows);
     lemma_set_idx(part(m, 2), db, n, idx.push(x));
     lemma_tags(n, Seq::empty());
     lemma_part_change(m, cat_key(n), v);
-    lemma_rows_keys(n, sc, x, db[n].rows);
-    lemma_part_keys(m1, ks);
-    lemma_puts(part(m, 1), ks);
-    lemma_puts(m1, ks);
-    lemma_puts_tags(m1, ks);
+    lemma_rows_spots(n, sc, x, db[n].rows, db);
     lemma_push_idx(idx, x);
     assert(table_wf(db[n]));
     lemma_known_index(db, d2, n, x);
+    lemma_entries_next(m1, known_spots(db), ks, true, d2);
+}
+
+pub proof fn lemma_push_uniq(idx: Seq<SIndex>, x: SIndex, rs: Seq<SRow>)
+    requires
+        all_uniq(idx, rs),
+        !x.uniq || uniq_rows(x, rs),
+    ensures
+        all_uniq(idx.push(x), rs),
+{
+    assert forall|k: int| 0 <= k < idx.push(x).len() implies uniq_rows(#[trigger] idx.push(x)[k], rs) by {
+        if k < idx.len() {
+            assert(idx.push(x)[k] == idx[k]);
+        }
+    }
+}
+
+pub proof fn lemma_remove_uniq(idx: Seq<SIndex>, i: int, rs: Seq<SRow>)
+    requires
+        all_uniq(idx, rs),
+        0 <= i < idx.len(),
+    ensures
+        all_uniq(idx.remove(i), rs),
+{
+    let t = idx.remove(i);
+    assert forall|k: int| 0 <= k < t.len() implies uniq_rows(#[trigger] t[k], rs) by {
+        assert(t[k] == idx[if k < i { k } else { k + 1 }]);
+    }
 }
 
 proof fn lemma_push_idx(idx: Seq<SIndex>, x: SIndex)
@@ -816,8 +804,11 @@ pub proof fn lemma_unstore_index(m: Map<Bytes, Bytes>, db: SDb, n: Name, i: int)
         ({
             let sc = db[n].schema;
             let d2 = with_idx(db, n, sc.idx.remove(i));
-            stores(
-                dels(m.insert(cat_key(n), enc_vals(schema_row(d2[n].schema))), rows_keys(n, sc, sc.idx[i], db[n].rows)),
+            entries_next(
+                m.insert(cat_key(n), enc_vals(schema_row(d2[n].schema))),
+                known_spots(db),
+                rows_spots(n, sc, sc.idx[i], db[n].rows),
+                false,
                 d2,
             )
         }),
@@ -827,20 +818,23 @@ pub proof fn lemma_unstore_index(m: Map<Bytes, Bytes>, db: SDb, n: Name, i: int)
     let x = idx[i];
     let d2 = with_idx(db, n, idx.remove(i));
     let v = enc_vals(schema_row(d2[n].schema));
-    let ks = rows_keys(n, sc, x, db[n].rows);
+    let ks = rows_spots(n, sc, x, db[n].rows);
     let m1 = m.insert(cat_key(n), v);
     assert(table_wf(db[n]));
     lemma_remove_idx(idx, i, sc.cols.len());
+    lemma_remove_uniq(idx, i, db[n].rows);
     lemma_set_idx(part(m, 2), db, n, idx.remove(i));
     lemma_tags(n, Seq::empty());
     lemma_part_change(m, cat_key(n), v);
-    lemma_rows_keys(n, sc, x, db[n].rows);
-    lemma_part_keys(m1, ks);
-    lemma_dels(part(m, 1), ks);
-    lemma_dels(m1, ks);
+    lemma_rows_spots(n, sc, x, db[n].rows, db);
     assert(with_idx(d2, n, idx) =~= db);
     lemma_known_index(d2, db, n, x);
-    assert(rows_keys(n, d2[n].schema, x, d2[n].rows) =~= ks);
+    assert(rows_spots(n, d2[n].schema, x, d2[n].rows) =~= ks) by {
+        assert forall|r: SRow| ix_spot(n, d2[n].schema, x, r) == #[trigger] ix_spot(n, sc, x, r) by {
+            assert(ix_vals(d2[n].schema, x, r) == ix_vals(sc, x, r));
+        }
+    }
+    lemma_entries_next(m1, known_spots(db), ks, false, d2);
 }
 
 /// `db` and `m` determine each other.
@@ -852,7 +846,7 @@ pub proof fn lemma_stores_map(m: Map<Bytes, Bytes>, w: Map<Bytes, Bytes>, db: SD
         m == w,
 {
     lemma_rows_map(part(m, 2), part(w, 2), db);
-    assert(part(m, 1) =~= part(w, 1));
+    lemma_spots_map(part(m, 1), part(w, 1), known_spots(db));
     lemma_parts(m);
     lemma_parts(w);
     assert forall|b: Bytes| #[trigger] m.dom().contains(b) <==> w.dom().contains(b) by {
@@ -910,7 +904,7 @@ pub fn ix_head_exec(hd: &Vec<u8>, x: &Vec<u8>, Ghost(n): Ghost<Name>) -> (r: Vec
 }
 
 /// Appends the encoding of the columns `cs` of `r`.
-fn push_cols(out: &mut Vec<u8>, cs: &Vec<usize>, r: &Row)
+pub fn push_cols(out: &mut Vec<u8>, cs: &Vec<usize>, r: &Row)
     requires
         forall|i: int| 0 <= i < cs@.len() ==> #[trigger] cs@[i] < r@.len(),
     ensures
@@ -942,59 +936,107 @@ fn push_cols(out: &mut Vec<u8>, cs: &Vec<usize>, r: &Row)
     assert(w.take(i as int) =~= w);
 }
 
-/// `ix_key(n, sc, x, r)`, given the index's head.
-pub fn ix_key_exec(ih: &Vec<u8>, sc: &Schema, x: &Index, r: &Row, Ghost(n): Ghost<Name>) -> (k: Vec<u8>)
+pub fn any_null(r: &Row, cs: &Vec<usize>, Ghost(x): Ghost<SIndex>) -> (b: bool)
+    requires
+        x.cols == cs@,
+        forall|i: int| 0 <= i < cs@.len() ==> #[trigger] cs@[i] < r@.len(),
+    ensures
+        b == has_null(ix_cols(x, vals(r@))),
+{
+    let ghost v = ix_cols(x, vals(r@));
+    let mut i = 0;
+    while i < cs.len()
+        invariant
+            i <= cs@.len(),
+            x.cols == cs@,
+            v == ix_cols(x, vals(r@)),
+            forall|i: int| 0 <= i < cs@.len() ==> #[trigger] cs@[i] < r@.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] v[j] != Val::<Seq<u8>>::Null,
+        decreases cs@.len() - i,
+    {
+        let c = cs[i];
+        assert(v[i as int] == r@[c as int]@);
+        if let Val::Null = &r[c] {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `ix_spot(n, sc, x, r)`, given the index's head.
+pub fn ix_spot_exec(ih: &Vec<u8>, sc: &Schema, x: &Index, r: &Row, Ghost(n): Ghost<Name>) -> (k: (Vec<u8>, Vec<u8>))
     requires
         ih@ == ix_head(n, x@.name),
         schema_wf(sc@),
         r@.len() == sc@.cols.len(),
         forall|i: int| 0 <= i < x@.cols.len() ==> #[trigger] x@.cols[i] < sc@.cols.len(),
     ensures
-        k@ == ix_key(n, sc@, x@, vals(r@)),
+        spotv(k) == ix_spot(n, sc@, x@, vals(r@)),
 {
     let mut out = copy_bytes(ih.as_slice());
-    let ghost (a, b) = (x@.cols.map_values(|c: usize| vals(r@)[c as int]), key_of(sc@, vals(r@)));
+    let ghost (a, b) = (ix_cols(x@, vals(r@)), key_of(sc@, vals(r@)));
+    let ghost e = enc_vals(ix_vals(sc@, x@, vals(r@)));
     push_cols(&mut out, &x.cols, r);
+    assert(out@ =~= ih@ + enc_vals(a));
+    let by_cols = if x.uniq {
+        !any_null(r, &x.cols, Ghost(x@))
+    } else {
+        false
+    };
+    let by = if by_cols {
+        copy_bytes(out.as_slice())
+    } else {
+        Vec::new()
+    };
     assert forall|i: int| 0 <= i < sc.pk@.len() implies #[trigger] sc.pk@[i] < r@.len() by {
         assert(sc@.pk[i] < sc@.cols.len());
     }
     push_cols(&mut out, &sc.pk, r);
     proof {
         lemma_enc_vals_add(a, b);
-        assert(out@ =~= ix_head(n, x@.name) + enc_vals(a + b));
+        assert(out@ =~= ih@ + e);
+        assert(out@.take(ih@.len() as int) =~= ih@);
+        assert(out@.skip(ih@.len() as int) =~= e);
     }
-    out
+    let by = if by_cols {
+        assert(by@.skip(ih@.len() as int) =~= enc_vals(a));
+        by
+    } else {
+        copy_bytes(out.as_slice())
+    };
+    spot_exec(out, ih.len(), &by)
 }
 
-/// `row_keys(n, sc, r)`
-pub fn row_keys_exec(hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>) -> (ks: Vec<Vec<u8>>)
+/// `row_spots(n, sc, r)`
+pub fn row_spots_exec(hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>) -> (ks: Vec<(Vec<u8>, Vec<u8>)>)
     requires
         hd@ == head(true, n),
         schema_wf(sc@),
         r@.len() == sc@.cols.len(),
     ensures
-        names(ks@) == row_keys(n, sc@, vals(r@)),
+        spotsv(ks@) == row_spots(n, sc@, vals(r@)),
 {
-    let mut out: Vec<Vec<u8>> = Vec::new();
-    let ghost w = row_keys(n, sc@, vals(r@));
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let ghost w = row_spots(n, sc@, vals(r@));
     while out.len() < sc.idx.len()
         invariant
             hd@ == head(true, n),
             schema_wf(sc@),
             r@.len() == sc@.cols.len(),
-            w == row_keys(n, sc@, vals(r@)),
+            w == row_spots(n, sc@, vals(r@)),
             out@.len() <= sc.idx@.len(),
-            forall|i: int| 0 <= i < out@.len() ==> #[trigger] out@[i]@ == w[i],
+            forall|i: int| 0 <= i < out@.len() ==> spotv(#[trigger] out@[i]) == w[i],
         decreases sc.idx@.len() - out@.len(),
     {
         let j = out.len();
         let x = &sc.idx[j];
         assert(sc@.idx[j as int] == x@);
         let ih = ix_head_exec(hd, &x.name, Ghost(n));
-        let k = ix_key_exec(&ih, sc, x, r, Ghost(n));
+        let k = ix_spot_exec(&ih, sc, x, r, Ghost(n));
         out.push(k);
     }
-    assert(names(out@) =~= w);
+    assert(spotsv(out@) =~= w);
     out
 }
 

@@ -1,5 +1,5 @@
-//! No statement but CREATE INDEX and DROP INDEX tells which indexes there are: on databases that differ in their indexes only, it
-//! gives the same result, and databases that differ in their indexes only.
+//! No statement but CREATE INDEX and DROP INDEX tells which indexes there are, but for what is UNIQUE: on databases that differ in
+//! their other indexes only, it gives the same result, and databases that differ in those only.
 use crate::ast::*;
 use crate::cases::*;
 use crate::sem::*;
@@ -8,11 +8,17 @@ use vstd::prelude::*;
 
 verus! {
 
-pub open spec fn alike_schemas(a: SSchema, b: SSchema) -> bool {
-    a.cols == b.cols && a.pk == b.pk
+/// A UNIQUE index forbids that two rows have the same in the columns `cs`.
+pub open spec fn uniq_on(idx: Seq<SIndex>, cs: Seq<usize>) -> bool {
+    exists|k: int| 0 <= k < idx.len() && (#[trigger] idx[k]).uniq && idx[k].cols == cs
 }
 
-/// `a` and `b` differ in their indexes at most.
+/// The same columns, the same primary key, and the same is UNIQUE.
+pub open spec fn alike_schemas(a: SSchema, b: SSchema) -> bool {
+    a.cols == b.cols && a.pk == b.pk && forall|cs: Seq<usize>| #[trigger] uniq_on(a.idx, cs) <==> uniq_on(b.idx, cs)
+}
+
+/// `a` and `b` differ in their indexes that are not UNIQUE at most.
 pub open spec fn alike(a: SDb, b: SDb) -> bool {
     &&& forall|n: Name| #[trigger] a.dom().contains(n) <==> b.dom().contains(n)
     &&& forall|n: Name| #[trigger] a.dom().contains(n) ==> a[n].rows == b[n].rows && alike_schemas(a[n].schema, b[n].schema)
@@ -39,6 +45,29 @@ proof fn lemma_blind_insert_key(a: SSchema, b: SSchema, rs: Seq<SRow>, r: SRow)
     }
 }
 
+/// What one forbids the other does.
+proof fn lemma_blind_clash(a: SSchema, b: SSchema, rs: Seq<SRow>, r: SRow)
+    requires
+        alike_schemas(a, b),
+        taken(a, rs, r),
+    ensures
+        taken(b, rs, r),
+{
+    if has_key(a, rs, key_of(a, r)) {
+        let i = choose|i: int| 0 <= i < rs.len() && key_of(a, #[trigger] rs[i]) == key_of(a, r);
+        assert(key_of(b, rs[i]) == key_of(b, r));
+    } else {
+        let k = choose|k: int| 0 <= k < a.idx.len() && clashes(#[trigger] a.idx[k], rs, r);
+        let x = a.idx[k];
+        let i = choose|i: int| 0 <= i < rs.len() && #[trigger] clash(x, rs[i], r);
+        assert(uniq_on(a.idx, x.cols));
+        assert(uniq_on(b.idx, x.cols));
+        let j = choose|j: int| 0 <= j < b.idx.len() && (#[trigger] b.idx[j]).uniq && b.idx[j].cols == x.cols;
+        assert(clash(b.idx[j], rs[i], r));
+        assert(clashes(b.idx[j], rs, r));
+    }
+}
+
 proof fn lemma_blind_insert_all(a: SSchema, b: SSchema, rs: Seq<SRow>, new: Seq<SRow>)
     requires
         alike_schemas(a, b),
@@ -48,10 +77,11 @@ proof fn lemma_blind_insert_all(a: SSchema, b: SSchema, rs: Seq<SRow>, new: Seq<
 {
     if new.len() > 0 {
         lemma_blind_insert_key(a, b, rs, new[0]);
-        let k = key_of(a, new[0]);
-        assert(k == key_of(b, new[0]));
-        assert(has_key(a, rs, k) == has_key(b, rs, k)) by {
-            assert(forall|i: int| 0 <= i < rs.len() ==> key_of(a, #[trigger] rs[i]) == key_of(b, rs[i]));
+        if taken(a, rs, new[0]) {
+            lemma_blind_clash(a, b, rs, new[0]);
+        }
+        if taken(b, rs, new[0]) {
+            lemma_blind_clash(b, a, rs, new[0]);
         }
         lemma_blind_insert_all(a, b, insert_key(a, rs, new[0]), new.skip(1));
     }
@@ -156,9 +186,9 @@ pub proof fn lemma_indexes_do_not_show(q: SStmt, params: Seq<SVal>, a: SDb, b: S
     hide(bind_select);
     hide(run_query);
     match q {
-        SStmt::Create { name, cols, pk } => {
-            lemma_sem_create(name, cols, pk, params, a);
-            lemma_sem_create(name, cols, pk, params, b);
+        SStmt::Create { name, cols, cons } => {
+            lemma_sem_create(name, cols, cons, params, a);
+            lemma_sem_create(name, cols, cons, params, b);
         },
         SStmt::Drop { name } => {
             lemma_sem_drop(name, params, a);

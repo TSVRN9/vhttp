@@ -10,7 +10,7 @@ verus! {
 pub enum K {
     And, As, Asc, Begin, Boolean, By, Commit, Count, Create, Delete, Desc, Drop, False, From, Group, Having, Index, Insert, Integer,
     Into, Is, Join, Key, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Primary, Rollback, Select, Set, Sum, Table, Text,
-    True, Update, Values, Where,
+    True, Unique, Update, Values, Where,
     LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
 }
 
@@ -115,10 +115,21 @@ pub enum Ty {
 
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum ColCon {
-    NotNull, PrimaryKey,
+    NotNull, PrimaryKey, Unique,
 }
 
-/// `name type [NOT NULL | PRIMARY KEY]*`
+/// `, PRIMARY KEY (a, ..)` or `, UNIQUE (a, ..)`, after the columns of a table.
+pub enum TabCon {
+    PrimaryKey(Vec<Vec<u8>>),
+    Unique(Vec<Vec<u8>>),
+}
+
+pub enum STabCon {
+    PrimaryKey(Seq<Name>),
+    Unique(Seq<Name>),
+}
+
+/// `name type [NOT NULL | PRIMARY KEY | UNIQUE]*`
 pub struct ColDef {
     pub name: Vec<u8>,
     pub ty: Ty,
@@ -234,11 +245,11 @@ pub struct SSelect {
 }
 
 #[allow(inconsistent_fields)]
-/// In `Create`, an empty `pk` is no table-level PRIMARY KEY clause; in `Insert`, an empty `cols` is no column list.
+/// In `Insert`, an empty `cols` is no column list.
 pub enum Stmt {
-    Create { name: Vec<u8>, cols: Vec<ColDef>, pk: Vec<Vec<u8>> },
+    Create { name: Vec<u8>, cols: Vec<ColDef>, cons: Vec<TabCon> },
     Drop { name: Vec<u8> },
-    CreateIndex { name: Vec<u8>, table: Vec<u8>, cols: Vec<Vec<u8>> },
+    CreateIndex { name: Vec<u8>, table: Vec<u8>, cols: Vec<Vec<u8>>, uniq: bool },
     DropIndex { name: Vec<u8>, table: Vec<u8> },
     Insert { table: Vec<u8>, cols: Vec<Vec<u8>>, rows: Vec<Vec<PExpr>> },
     Select(Select),
@@ -251,9 +262,9 @@ pub enum Stmt {
 
 #[allow(inconsistent_fields)]
 pub enum SStmt {
-    Create { name: Name, cols: Seq<SColDef>, pk: Seq<Name> },
+    Create { name: Name, cols: Seq<SColDef>, cons: Seq<STabCon> },
     Drop { name: Name },
-    CreateIndex { name: Name, table: Name, cols: Seq<Name> },
+    CreateIndex { name: Name, table: Name, cols: Seq<Name>, uniq: bool },
     DropIndex { name: Name, table: Name },
     Insert { table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>> },
     Select(SSelect),
@@ -286,6 +297,17 @@ impl View for ColDef {
 
     open spec fn view(&self) -> SColDef {
         SColDef { name: self.name@, ty: self.ty, cons: self.cons@ }
+    }
+}
+
+impl View for TabCon {
+    type V = STabCon;
+
+    open spec fn view(&self) -> STabCon {
+        match *self {
+            TabCon::PrimaryKey(ns) => STabCon::PrimaryKey(names(ns@)),
+            TabCon::Unique(ns) => STabCon::Unique(names(ns@)),
+        }
     }
 }
 
@@ -373,13 +395,13 @@ impl View for Stmt {
 
     open spec fn view(&self) -> SStmt {
         match *self {
-            Stmt::Create { name, cols, pk } => SStmt::Create {
+            Stmt::Create { name, cols, cons } => SStmt::Create {
                 name: name@,
                 cols: cols@.map_values(|x: ColDef| x@),
-                pk: names(pk@),
+                cons: cons@.map_values(|x: TabCon| x@),
             },
             Stmt::Drop { name } => SStmt::Drop { name: name@ },
-            Stmt::CreateIndex { name, table, cols } => SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@) },
+            Stmt::CreateIndex { name, table, cols, uniq } => SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@), uniq },
             Stmt::DropIndex { name, table } => SStmt::DropIndex { name: name@, table: table@ },
             Stmt::Insert { table, cols, rows } => SStmt::Insert {
                 table: table@,

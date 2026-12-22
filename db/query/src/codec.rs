@@ -367,7 +367,7 @@ pub fn encode(s: &Vec<Value>) -> (r: Vec<u8>)
 
 // ---- decoder ----
 
-proof fn lemma_be_len(n: nat, k: nat)
+pub proof fn lemma_be_len(n: nat, k: nat)
     ensures
         be(n, k).len() == k,
     decreases k,

@@ -4,6 +4,7 @@ use crate::codec::*;
 #[cfg(verus_only)]
 use crate::layout::lemma_next_key;
 use crate::map::*;
+use crate::meter::*;
 #[cfg(verus_only)]
 use crate::plan::past;
 #[cfg(verus_only)]
@@ -182,13 +183,14 @@ impl Cursor {
     }
 
     /// The first entry at or after `at`, if it is before `to`. At most one `chunk`, and none while entries are at hand.
-    pub fn next<M: OrderedMap>(&mut self, m: &mut M) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, M::Error>)
+    pub fn next<M: OrderedMap>(&mut self, m: &mut Meter<M>) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, M::Error>)
         requires
             old(m).inv(),
             !old(m).failed(),
             old(self).good(old(m).view()),
         ensures
             final(m).inv(),
+            final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
             final(m).base() == old(m).base(),
             final(m).failed() <==> r is Err,
             final(self).to() == old(self).to(),
@@ -211,6 +213,8 @@ impl Cursor {
     {
         if self.rows.len() == 0 {
             self.fill(m)?;
+        } else {
+            m.asked();
         }
         proof {
             self.lemma_next(m.view());
@@ -269,7 +273,7 @@ impl Cursor {
     }
 
     /// Reads the next batch.
-    fn fill<M: OrderedMap>(&mut self, m: &mut M) -> (r: Result<(), M::Error>)
+    fn fill<M: OrderedMap>(&mut self, m: &mut Meter<M>) -> (r: Result<(), M::Error>)
         requires
             old(m).inv(),
             !old(m).failed(),
@@ -277,6 +281,7 @@ impl Cursor {
             old(self).rows@.len() == 0,
         ensures
             final(m).inv(),
+            final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
             final(m).base() == old(m).base(),
             final(m).failed() <==> r is Err,
             final(self).to() == old(self).to(),
@@ -291,7 +296,10 @@ impl Cursor {
         let ghost at = self.at@;
         assert(self.rows@.reverse() =~= Seq::empty());
         let c = match &self.next {
-            None => return Ok(()),
+            None => {
+                m.asked();
+                return Ok(());
+            },
             Some(n) => {
                 let to = match &self.to {
                     Some(t) => Some(t.as_slice()),

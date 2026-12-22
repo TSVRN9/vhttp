@@ -11,7 +11,16 @@ import sys
 
 shell, seed, count = sys.argv[1], int((sys.argv[2:] or ["0"])[0]), int((sys.argv[3:] or ["3000"])[0])
 rnd = random.Random(seed)
-COLS = {"t": ["a", "b", "c"], "u": ["a", "d"]}  # c is TEXT, the rest INT
+COLS = {"t": ["a", "b", "c"], "u": ["a", "d"], "v": ["a", "d", "c"]}  # c is TEXT, the rest INT
+
+
+TEXTS = ["", "a", "ab", "b", "c"]
+# entries longer than a key: they agree up to the cut (`slots::CUT`) or differ near it
+LONG = ["b" * n + t for n in (225, 232, 600) for t in ("", "a", "b", "c")]
+
+
+def text():
+    return rnd.choice(TEXTS if rnd.random() < 0.8 else LONG)
 
 
 def num(cols, depth=2):
@@ -33,7 +42,7 @@ def cond(cols, texts, depth=3):
         return f"{num(cols, 1)} {rnd.choice(['=', '<>', '!=', '<', '<=', '>', '>='])} {num(cols, 1)}"
     if k == 3:
         if texts and rnd.random() < 0.6:
-            return f"{rnd.choice(texts)} {rnd.choice(['=', '<', '>='])} '{rnd.choice(['', 'a', 'ab', 'b'])}'"
+            return f"{rnd.choice(texts)} {rnd.choice(['=', '<', '>='])} '{text()}'"
         return f"{num(cols, 1)} IS {rnd.choice(['', 'NOT '])}NULL"
     if k == 4:
         return f"NOT ({cond(cols, texts, depth - 1)})"
@@ -51,7 +60,7 @@ def value():
 
 
 def select():
-    k = rnd.randrange(5)
+    k = rnd.randrange(6)
     lim = f" LIMIT {rnd.randrange(5)}" + (f" OFFSET {rnd.randrange(4)}" if rnd.random() < 0.5 else "")
     if k == 0:  # ordered by the whole key, so that the order is fixed
         d = rnd.choice(["", " ASC", " DESC"])
@@ -66,52 +75,84 @@ def select():
     if k == 3:
         h = f" HAVING {rnd.choice(['COUNT(*) > 1', 'SUM(a) < 5', 'MIN(a) >= 0', 'b IS NOT NULL'])}" if rnd.random() < 0.6 else ""
         return f"SELECT b, COUNT(*) AS n, SUM(a + 1) FROM t{where(['a', 'b'], ['c'])} GROUP BY b{h} ORDER BY n DESC, b{lim}", True
+    if k == 5:
+        return f"SELECT * FROM v{where(['a', 'd'], ['c'])} ORDER BY a", True
     c = ["p.a", "q.a", "p.b", "q.b"]
     return f"SELECT p.a, q.a, q.c FROM t p, t q WHERE p.a = q.b AND {cond(c, ['p.c', 'q.c'], 2)}", False
 
 
 def index():
-    t = rnd.choice("tu")
+    t = rnd.choice("tuv")
     n = f"{t}{rnd.randrange(3)}"  # SQLite's index names are global, ours the table's own
     if rnd.random() < 0.4:
         return f"DROP INDEX {n} ON {t}"
     cols = rnd.sample(COLS[t], rnd.randrange(1, len(COLS[t]) + 1))
-    return f"CREATE INDEX {n} ON {t} ({', '.join(cols)})"
+    return f"CREATE {rnd.choice(['', '', 'UNIQUE '])}INDEX {n} ON {t} ({', '.join(cols)})"
 
 
 def change():
     if rnd.random() < 0.1:
         return index()
-    k = rnd.randrange(6)
+    k = rnd.randrange(8)
+    if k == 6:
+        rows = ", ".join(f"({value()}, {value()}, '{text()}')" for _ in range(rnd.randrange(1, 3)))
+        return f"INSERT INTO v VALUES {rows}"
+    if k == 7:
+        return f"UPDATE v SET d = {num(['a', 'd'], 1)}, c = '{text()}'{where(['a', 'd'], ['c'])}"
     if k < 3:
-        rows = ", ".join(f"({value()}, {value()}, '{rnd.choice(['', 'a', 'ab', 'b', 'c'])}')" for _ in range(rnd.randrange(1, 4)))
+        rows = ", ".join(f"({value()}, {value()}, '{text()}')" for _ in range(rnd.randrange(1, 4)))
         return f"INSERT INTO t VALUES {rows}"
     if k == 3:
         return f"INSERT INTO u (d, a) VALUES ({value()}, {value()})"
     if k == 4:
-        return f"DELETE FROM {rnd.choice('tu')} WHERE a = {rnd.randrange(-2, 7)} OR a > {rnd.randrange(3, 9)}"
+        return f"DELETE FROM {rnd.choice('tuv')} WHERE a = {rnd.randrange(-2, 7)} OR a > {rnd.randrange(3, 9)}"
     return f"UPDATE t SET b = {num(['a', 'b'], 1)}{where(['a', 'b'], ['c'])}"
 
 
 setup = [
     "CREATE TABLE t (a INT NOT NULL, b INT, c TEXT, PRIMARY KEY (a))",
     "CREATE TABLE u (a INT NOT NULL PRIMARY KEY, d INT)",
+    "CREATE TABLE v (a INT NOT NULL PRIMARY KEY, d INT, c TEXT, UNIQUE (d, c))",
 ]
 stmts = [(s, True) for s in setup] + [select() if rnd.random() < 0.6 else (change(), True) for _ in range(count)]
 ours = subprocess.run([shell], input="\n".join(s for s, _ in stmts) + "\n", capture_output=True, text=True, check=True)
 ours = ours.stdout.splitlines()
 assert len(ours) == len(stmts), (len(ours), len(stmts))
 db = sqlite3.connect(":memory:", isolation_level=None)
+SAME = {setup[2]: "CREATE TABLE v (a INT NOT NULL PRIMARY KEY, d INT, c TEXT); CREATE UNIQUE INDEX unique_1 ON v (d, c)"}
 
 
 def show(v):
     return "null" if v is None else f"'{v}'" if isinstance(v, str) else str(v)
 
 
+def run(sql):
+    """SQLite checks UNIQUE row by row within an UPDATE, we at its end: so there the UNIQUE indexes are off during it."""
+    uniq = db.execute("SELECT name, sql FROM sqlite_master WHERE sql LIKE 'CREATE UNIQUE%'").fetchall()
+    if not sql.startswith("UPDATE") or not uniq:
+        return db.execute(sql)
+    db.execute("BEGIN")
+    try:
+        for n, _ in uniq:
+            db.execute(f"DROP INDEX {n}")
+        cur = db.execute(sql)
+        for _, s in uniq:
+            db.execute(s)
+        db.execute("COMMIT")
+        return cur
+    except sqlite3.Error:
+        db.execute("ROLLBACK")
+        raise
+
+
 kinds, bad = {}, 0
 for (sql, ordered), got in zip(stmts, ours):
     try:
-        cur = db.execute(sql.split(" ON ")[0] if sql.startswith("DROP") else sql)
+        if sql in SAME:
+            db.executescript(SAME[sql])
+            assert got == "done"
+            continue
+        cur = run(sql.split(" ON ")[0] if sql.startswith("DROP") else sql)
         if cur.description:
             rows = [",".join(map(show, r)) for r in cur.fetchall()]
             want = "rows " + ";".join(rows if ordered else sorted(rows))
