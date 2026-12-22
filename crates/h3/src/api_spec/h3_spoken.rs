@@ -50,10 +50,10 @@ pub open spec fn h3_spoken_kept(old: SpecH3, new: SpecH3) -> bool {
 /// Every write of `o` ends the response on a stream not spoken on before (h3's own answers).
 pub open spec fn h3_answers(old: SpecH3, new: SpecH3, o: Seq<SpecOutput>) -> bool {
     forall|i: int|
-        0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite && !new.v_closed() ==> {
+        0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite ==> {
             let x = o[i]->StreamWrite_stream_id;
             &&& !(old.v_req_known(x) && h3_spoken(old, x))
-            &&& h3_spoken(new, x) && h3_over(new, x)
+            &&& new.v_closed() || (h3_spoken(new, x) && h3_over(new, x))
         }
 }
 
@@ -109,6 +109,12 @@ pub proof fn lemma_spoken_data(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>,
     let a = outs_view(o1);
     lemma_wnew_on_stream_data(old, new, id, data, fin, o1);
     if new.v_closed() {
+        assert forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is StreamWrite implies {
+            let x = a[i]->StreamWrite_stream_id;
+            !(old.v_req_known(x) && h3_spoken(old, x))
+        } by {
+            assert(!h3_quiet(old, a[i]->StreamWrite_stream_id));
+        }
         return;
     }
     if id % 4 != 0 {

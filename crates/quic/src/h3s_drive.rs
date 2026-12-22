@@ -78,6 +78,8 @@ use h3::api_spec::h3_view::SpecH3;
 use h3::conn::{added, ctrl_preamble, outs_view, writes_on};
 use h3::conn::{Output, SpecOutput};
 use h3::limits::MIN_PEER_UNI_STREAMS;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_tx::*;
 
 verus! {
 
@@ -254,6 +256,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         lemma_start_wf(c0, h0, h1, g.es@, p0, outs@);
         crate::h3s_pump::lemma_held_frame(h0, h1, crate::h3s_held::held_view(g.held));
         lemma_ra_h3(c0, h0, h1, g.es@, p0, Seq::empty(), None);
+        lemma_tx_ctrl(c0, h0, h1, g.es@, p0, e0, |j: u64| e0(j) + writes_on(outs_view(outs@), j), outs_view(outs@));
         assert(outs_view(outs@)[0] == outs@[0]@);
     }
     g.started = true;
@@ -283,6 +286,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
                 lemma_pend_fits(c0, h1, g.es@, p0, pe, g0);
                 lemma_order_push(p0, pe);
                 lemma_ra_push(c0, h1, g.es@, p0, pe, Seq::empty(), None);
+                lemma_tx_push3(c0, h1, g.es@, p0, g.emitted@, pe);
             }
             g.pend.push_new(e);
             proof {

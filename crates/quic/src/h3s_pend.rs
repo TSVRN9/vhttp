@@ -41,6 +41,8 @@ use h3::conn::{Output, SpecOutput};
 use h3::conn::outs_view;
 use h3::api_spec::h3_view::SpecH3;
 
+#[cfg(verus_keep_ghost)]
+use crate::h3s_tx::{conn_tx_kept, h3s_tx_all, Emitted};
 verus! {
 
 /// Stream `s`'s receiving part ended (in `es`, the streams' last state) and the connection holds none of its events.
@@ -498,7 +500,13 @@ pub proof fn lemma_g_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         // Ruling H3W-R18a: the release invariant, at any batch and exemption.
         forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
             h3s_rel_all(c0, h, es, p, bt, ex) ==> #[trigger] h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, ex),
+        // Master clause A: the sent-bytes invariant, over an op that writes nothing.
+        conn_tx_kept(c0, c1) ==> forall|em: Emitted, bt: Seq<SpecStreamEvent>, ex: Option<u64>|
+            h3s_tx_all(c0, h, es, p, em, bt, ex) ==> #[trigger] h3s_tx_all(c1, h, h3s_es_next(c0, c1, es), p, em, bt, ex),
 {
+    if conn_tx_kept(c0, c1) {
+        crate::h3s_tx::lemma_tx_step(c0, c1, h, es, p);
+    }
     assert forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
         h3s_rel_all(c0, h, es, p, bt, ex) implies #[trigger] h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, ex) by {
         crate::h3s_relall::lemma_ra_step(c0, c1, h, es, p, bt, ex);
@@ -523,7 +531,10 @@ pub proof fn lemma_g_same(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         // Ruling H3W-R18a: the release invariant, at any batch and exemption.
         forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
             h3s_rel_all(c0, h, es, p, bt, ex) ==> #[trigger] h3s_rel_all(c1, h, es, p, bt, ex),
+        forall|em: Emitted, bt: Seq<SpecStreamEvent>, ex: Option<u64>|
+            h3s_tx_all(c0, h, es, p, em, bt, ex) ==> #[trigger] h3s_tx_all(c1, h, es, p, em, bt, ex),
 {
+    crate::h3s_tx::lemma_tx_same(c0, c1, h, es, p);
     assert forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
         h3s_rel_all(c0, h, es, p, bt, ex) implies #[trigger] h3s_rel_all(c1, h, es, p, bt, ex) by {
         crate::h3s_relall::lemma_ra_same(c0, c1, h, es, p, bt, ex);
@@ -550,7 +561,10 @@ pub proof fn lemma_g_clear(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
         h3s_pend_ok(c1, h, es, p),
         h3s_fin_ok(c1, h, es),
         forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>| #[trigger] h3s_rel_all(c1, h, es, p, bt, ex),
+        forall|em: Emitted, bt: Seq<SpecStreamEvent>, ex: Option<u64>|
+            h3s_tx_all(c0, h, es, p, em, bt, ex) ==> #[trigger] h3s_tx_all(c1, h, es, p, em, bt, ex),
 {
+    crate::h3s_tx::lemma_tx_clear(c0, c1, h, es, p);
     let e = event_views(c1.streams.events);
     assert(e =~= Seq::<SpecStreamEvent>::empty());
     assert forall|x: u64| #[trigger] rx_of(e, x) == Seq::<SpecStreamEvent>::empty() by {}
@@ -819,7 +833,28 @@ pub proof fn lemma_g_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         h3s_batch_pend(h, p, event_views(c0.streams.events)),
         h3s_batch_fin(h, event_views(c0.streams.events)),
         h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, event_views(c0.streams.events), None),
+        forall|em: Emitted|
+            h3s_tx_all(c0, h, es, p, em, Seq::empty(), None) ==> #[trigger] h3s_tx_all(
+                c1,
+                h,
+                h3s_es_next(c0, c1, es),
+                p,
+                em,
+                event_views(c0.streams.events),
+                None,
+            ),
 {
+    assert forall|em: Emitted| h3s_tx_all(c0, h, es, p, em, Seq::empty(), None) implies #[trigger] h3s_tx_all(
+        c1,
+        h,
+        h3s_es_next(c0, c1, es),
+        p,
+        em,
+        event_views(c0.streams.events),
+        None,
+    ) by {
+        crate::h3s_tx::lemma_tx_poll(c0, c1, h, es, p, em);
+    }
     lemma_es_poll(c0, c1, h, es);
     lemma_pend_poll(c0, c1, h, es, p);
     crate::h3s_relall::lemma_ra_poll(c0, c1, h, es, p);

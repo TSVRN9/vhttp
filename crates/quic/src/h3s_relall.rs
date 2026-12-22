@@ -20,6 +20,8 @@ use crate::h3s_g1::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_pend::*;
 #[cfg(verus_keep_ghost)]
+use crate::h3s_tx::*;
+#[cfg(verus_keep_ghost)]
 use crate::h3s_queue::*;
 #[cfg(verus_keep_ghost)]
 use crate::recv_stream::{event_views, ends_stream, recv_events_ok};
@@ -77,7 +79,11 @@ pub proof fn lemma_ra_ex(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<Spe
         h3s_rel_all(c, h, es, p, bt, None),
     ensures
         h3s_rel_all(c, h, es, p, bt, Some(id)),
+        forall|em: Emitted| h3s_tx_all(c, h, es, p, em, bt, None) ==> #[trigger] h3s_tx_all(c, h, es, p, em, bt, Some(id)),
 {
+    assert forall|em: Emitted| h3s_tx_all(c, h, es, p, em, bt, None) implies #[trigger] h3s_tx_all(c, h, es, p, em, bt, Some(id)) by {
+        lemma_tx_ex(c, h, es, p, em, bt, id);
+    }
     reveal(h3s_rel_all);
 }
 
@@ -88,7 +94,13 @@ pub proof fn lemma_ra_unex(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<S
         !h.v_closed() && h3s_owed(c, h, es, p, bt, id) ==> es->0.is_released(id),
     ensures
         h3s_rel_all(c, h, es, p, bt, None),
+        tx_unex_ok(c, h, es, bt, id) ==> forall|em: Emitted| h3s_tx_all(c, h, es, p, em, bt, Some(id)) ==> #[trigger] h3s_tx_all(c, h, es, p, em, bt, None),
 {
+    if tx_unex_ok(c, h, es, bt, id) {
+        assert forall|em: Emitted| h3s_tx_all(c, h, es, p, em, bt, Some(id)) implies #[trigger] h3s_tx_all(c, h, es, p, em, bt, None) by {
+            lemma_tx_unex(c, h, es, p, em, bt, id);
+        }
+    }
     reveal(h3s_rel_all);
 }
 
@@ -246,7 +258,11 @@ pub proof fn lemma_ra_skip(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<S
         h3s_rel_all(c, h, es, p, rk, ex),
     ensures
         h3s_rel_all(c, h, es, p, rk.skip(1), ex),
+        forall|em: Emitted| h3s_tx_all(c, h, es, p, em, rk, ex) ==> #[trigger] h3s_tx_all(c, h, es, p, em, rk.skip(1), ex),
 {
+    assert forall|em: Emitted| h3s_tx_all(c, h, es, p, em, rk, ex) implies #[trigger] h3s_tx_all(c, h, es, p, em, rk.skip(1), ex) by {
+        lemma_tx_skip(c, h, es, p, em, rk, ex);
+    }
     reveal(h3s_rel_all);
     if !h.v_closed() {
         assert forall|x: u64| #[trigger] h3s_owed(c, h, es, p, rk.skip(1), x) && ex != Some(x) implies es->0.is_released(x) by {
@@ -298,7 +314,13 @@ pub proof fn lemma_ra_release(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<
         c0.streams.streams is Some && (id % 4 == 0 || id % 4 == 2) ==> es->0.rx_ended(id),
     ensures
         h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, None),
+        (id % 4 == 0 ==> h3s_drained(c0, es, id) && rx_of(bt, id).len() == 0) ==> forall|em: Emitted| h3s_tx_all(c0, h, es, p, em, bt, Some(id)) ==> #[trigger] h3s_tx_all(c1, h, h3s_es_next(c0, c1, es), p, em, bt, None),
 {
+    if (id % 4 == 0 ==> h3s_drained(c0, es, id) && rx_of(bt, id).len() == 0) {
+        assert forall|em: Emitted| h3s_tx_all(c0, h, es, p, em, bt, Some(id)) implies #[trigger] h3s_tx_all(c1, h, h3s_es_next(c0, c1, es), p, em, bt, None) by {
+            lemma_tx_release(c0, c1, h, es, p, em, bt, id);
+        }
+    }
     reveal(h3s_rel_all);
     let es1 = h3s_es_next(c0, c1, es);
     if !h.v_closed() {
@@ -443,7 +465,13 @@ pub proof fn lemma_ra_queued(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq
         pq_has(p, id),
     ensures
         h3s_rel_all(c, h, es, p, bt, None),
+        tx_unex_ok(c, h, es, bt, id) ==> forall|em: Emitted| h3s_tx_all(c, h, es, p, em, bt, Some(id)) ==> #[trigger] h3s_tx_all(c, h, es, p, em, bt, None),
 {
+    if tx_unex_ok(c, h, es, bt, id) {
+        assert forall|em: Emitted| h3s_tx_all(c, h, es, p, em, bt, Some(id)) implies #[trigger] h3s_tx_all(c, h, es, p, em, bt, None) by {
+            lemma_tx_unex(c, h, es, p, em, bt, id);
+        }
+    }
     lemma_ra_unex(c, h, es, p, bt, id);
 }
 

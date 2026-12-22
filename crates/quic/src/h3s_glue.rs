@@ -74,6 +74,8 @@ use crate::tp::peer_tp_wf;
 #[cfg(verus_keep_ghost)]
 use h3::api::cost_log2;
 use wire::varint::VARINT_MAX;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_tx::*;
 
 verus! {
 
@@ -171,6 +173,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// (the stream whose release the current step still owes): what the glue's inner steps keep.
     pub open spec fn wf_at(&self, bt: Seq<SpecStreamEvent>, ex: Option<u64>) -> bool {
         &&& h3s_rel_all(self.conn.view(), self.h3.view(), self.es@, self.pend.view(), bt, ex)
+        // Master clause A: on each request stream, the bytes written are what h3 emitted, in order, less what is queued.
+        &&& h3s_tx_all(self.conn.view(), self.h3.view(), self.es@, self.pend.view(), self.emitted@, bt, ex)
         &&& self.conn.wf()
         &&& self.h3.wf()
         &&& self.pend.wf()
@@ -970,6 +974,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             }
             lemma_es_init(c0, s.h3.view());
             lemma_ra_accept(c0, cv, s.h3.view(), s.pend.view());
+            lemma_tx_accept(c0, cv, s.h3.view(), s.pend.view(), s.emitted@);
             lemma_fresh_sizes(s.h3.view(), s.pend.view());
             lemma_held_fresh(s.h3.view());
         }

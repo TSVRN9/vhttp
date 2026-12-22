@@ -60,6 +60,10 @@ use h3::message::SpecResponse;
 #[cfg(verus_keep_ghost)]
 use h3::qpack::field_section::{field_line_size, fields_view, lemma_ls_nonneg, lemma_ls_snoc, lemma_ls_take, lines_size};
 use vstd::slice::slice_subrange;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_tx::*;
+#[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_spoken::*;
 
 verus! {
 
@@ -476,6 +480,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             o->StreamWrite_stream_id % 4 == 0,
             o->StreamWrite_data@.len() <= H3S_PIECE_CAP,
             h3s_req_entry(old(self).conn.view(), old(self).h3.view(), old(self).es@, o->StreamWrite_stream_id),
+            tx_write_ok(old(self).h3.view(), Some(o->StreamWrite_stream_id), o@),
+            tx_ready(old(self).conn.view(), old(self).es@, o->StreamWrite_stream_id),
             old(b).n() >= S_STEP,
         ensures
             final(self).wf(),
@@ -485,7 +491,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).h3 == old(self).h3,
             final(self).es == old(self).es,
             final(self).started == old(self).started,
-            final(self).emitted == old(self).emitted,
+            final(self).emitted@ == em_out(old(self).emitted@, o@),
             final(self).goaways == old(self).goaways,
             old(b).n() - final(b).n() <= S_STEP,
     {
@@ -499,6 +505,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 }
                 self.pend.push_new(PEntry { id: stream_id, data, off: 0, fin });
                 proof {
+                    lemma_tx_push(self.conn.view(), self.h3.view(), self.es@, v0, self.emitted@, o@, Seq::empty(), Some(stream_id));
                     let v1 = self.pend.view();
                     assert(v1 =~= seq![h3s_out_entry(o@)]);
                     assert(pq_ids_distinct(v1));
@@ -509,6 +516,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     assert(v1[0].id == stream_id);
                     lemma_ra_queued(self.conn.view(), self.h3.view(), self.es@, v1, Seq::empty(), stream_id);
                 }
+                self.emitted = Ghost(em_out(self.emitted@, o@));
             },
             _ => {
                 proof {
@@ -552,6 +560,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             r.0 is Ok ==> one_response_f(outs_view(r.1@), id, resp@, fin) && r.1@.len() == 1 && r.1@[0] is StreamWrite
                 && r.1@[0]->StreamWrite_stream_id == id && r.1@[0]->StreamWrite_data@.len() <= H3S_PIECE_CAP
                 && h3s_req_entry(final(self).conn.view(), final(self).h3.view(), final(self).es@, id),
+            r.0 is Ok ==> tx_write_ok(final(self).h3.view(), Some(id), r.1@[0]@) && tx_ready(final(self).conn.view(), final(self).es@, id),
             old(b).n() - final(b).n() <= x_h3_send_response(resp@, old(self).mem_len()) + 0x8000,
     {
         let ghost c0 = self.conn.view();
@@ -573,6 +582,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.held_sync(id, Tracked(b));
         proof {
             lemma_send_step_response(h0, h1, id, resp@, fin, outs@, res);
+            lemma_tx_call(c0, h0, h1, self.es@, self.pend.view(), self.emitted@, id);
             lemma_held_send(h0, h1, hv0, held_view(self.held), id);
             lemma_held_ex(h1, held_view(self.held), id);
             lemma_ra_frame(c0, h0, h1, self.es@, self.pend.view(), Seq::empty(), id);
@@ -586,6 +596,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             if res is Ok {
                 let a = outs_view(outs@);
                 lemma_one_resp(a, id, resp@, fin);
+                assert(a[0]->StreamWrite_fin == fin) by {
+                    reveal(one_response_f);
+                }
                 assert(a[0] == outs@[0]@);
                 lemma_resp_size(resp@);
                 lemma_send_entry(c0, h0, h1, self.es@, id);
@@ -652,6 +665,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             o->StreamWrite_stream_id % 4 == 0,
             o->StreamWrite_data@.len() <= H3S_PIECE_CAP,
             h3s_req_entry(old(self).conn.view(), old(self).h3.view(), old(self).es@, o->StreamWrite_stream_id),
+            tx_write_ok(old(self).h3.view(), Some(o->StreamWrite_stream_id), o@),
+            tx_ready(old(self).conn.view(), old(self).es@, o->StreamWrite_stream_id),
             old(b).n() >= x_flush() + S_STEP,
         ensures
             final(self).wf(),
@@ -667,9 +682,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost e0 = self.emitted@;
         self.queue_app(o, Tracked(b));
         let ghost m = self.pend.view();
-        self.emitted = Ghost(|j: u64| e0(j) + writes_on(a, j));
         let att = self.flush(Tracked(b));
         proof {
+            assert forall|j: u64| #[trigger] self.emitted@(j) == e0(j) + writes_on(a, j) by {
+                lemma_em_out(e0, o@, j);
+            }
             assert(p0.push(m.last()) =~= m);
             lemma_order_push(p0, m.last());
             lemma_path_one(p0, m);
@@ -819,6 +836,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.h3.lemma_wf();
             lemma_log2_mem(self.h3.mem_len());
             lemma_send_step_stop(h0, h1, id, H3_REQUEST_CANCELLED, outs@);
+            lemma_tx_send(c0, h0, h1, self.es@, self.pend.view(), self.emitted@, id);
             lemma_send_wf(c0, h0, h1, self.es@, id);
             lemma_cancel_entry(c0, h0, h1, self.es@, id, H3_REQUEST_CANCELLED, outs@);
             lemma_ra_ex(c0, h0, self.es@, self.pend.view(), Seq::empty(), id);
@@ -888,6 +906,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             r.0 is Ok && r.1@.len() == 1 ==> r.1@[0] is StreamWrite && r.1@[0]->StreamWrite_stream_id == id
                 && r.1@[0]->StreamWrite_data@.len() <= H3S_PIECE_CAP
                 && h3s_req_entry(final(self).conn.view(), final(self).h3.view(), final(self).es@, id),
+            r.0 is Ok && r.1@.len() == 1 ==> tx_write_ok(final(self).h3.view(), Some(id), r.1@[0]@) && tx_ready(final(self).conn.view(), final(self).es@, id),
             old(b).n() - final(b).n() <= x_h3_send_body(data@.len() as nat, old(self).mem_len()),
     {
         let ghost c0 = self.conn.view();
@@ -902,6 +921,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             self.h3.lemma_wf();
             lemma_send_step_body(h0, h1, id, data@, fin, outs@, res);
+            lemma_tx_call(c0, h0, h1, self.es@, self.pend.view(), self.emitted@, id);
             lemma_an_body(h0, h1, id, data@, fin, outs@, res);
             lemma_held_same(h0, h1, held_view(self.held));
             lemma_held_ex(h1, held_view(self.held), id);
@@ -1096,6 +1116,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_held_frame(h0, h1, held_view(self.held));
             lemma_qsize_more(p0, g0);
             lemma_ra_h3(c0, h0, h1, self.es@, p0, Seq::empty(), None);
+            lemma_tx_ctrl(c0, h0, h1, self.es@, p0, e0, |j: u64| e0(j) + writes_on(outs_view(outs@), j), outs_view(outs@));
         }
         tick(Tracked(b), S_STEP);
         self.goaways = self.goaways + 1;
@@ -1124,6 +1145,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                                 lemma_pend_set(c0, h1, self.es@, q, i as int, e);
                                 lemma_order_set(q, i as int, e);
                                 lemma_ra_set(c0, h1, self.es@, q, i as int, e, Seq::empty(), None);
+                                lemma_tx_set3(c0, h1, self.es@, q, self.emitted@, i as int, e);
                                 lemma_qsize_bytes(q.update(i as int, e), g0 + 1);
                                 lemma_bytes_update(q, i as int, e);
                                 lemma_h3s_cost_values();
@@ -1155,6 +1177,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                                 lemma_pend_fits(c0, h1, self.es@, q, pe, g0 + 1);
                                 lemma_order_push(q, pe);
                                 lemma_ra_push(c0, h1, self.es@, q, pe, Seq::empty(), None);
+                                lemma_tx_push3(c0, h1, self.es@, q, self.emitted@, pe);
                             }
                             self.pend.push_new(e);
                             proof {
