@@ -10,14 +10,14 @@ extern "C" {
     static mut rt_recs: [u64; 512];
     fn rt_alloc(recs: *mut [u64; 512], size: usize, align: usize) -> *mut u8;
     fn rt_free(recs: *mut [u64; 512], p: *mut u8, size: usize, align: usize);
-    fn rt_sys6(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64;
+    fn rt_sys6(nr: u64, a0: *mut u8, a1: *mut u8, a2: *mut u8, a3: *mut u8, a4: *mut u8, a5: *mut u8) -> u64;
     fn rt_exit(code: u32) -> !;
 }
 
 pub struct Asm;
 
-/// What goes into the register.
-fn reg(x: A<'_>) -> u64 { match x { A::N(n) => n, A::R(b) => b.as_ptr() as u64, A::W(b) => b.as_mut_ptr() as u64 } }
+/// What goes into the register: a buffer's pointer, not its address, so that the call has the right to its bytes (`sem_eff_sys::named`).
+fn reg(x: A<'_>) -> *mut u8 { match x { A::N(n) => core::ptr::without_provenance_mut(n as usize), A::R(b) => b.as_ptr() as *mut u8, A::W(b) => b.as_mut_ptr() } }
 
 impl Wrap for Asm {
     fn sys6(nr: u64, a: A<'_>, b: A<'_>, c: A<'_>, d: A<'_>, e: A<'_>, f: A<'_>, _: Tracked<&mut Kern<Asm>>) -> u64 {

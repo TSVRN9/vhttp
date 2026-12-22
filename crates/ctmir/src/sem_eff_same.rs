@@ -468,7 +468,7 @@ proof fn lemma_sys(b0: Upto, e: EEnv, d: EEnv, mem: Mem, io: Io, vs: Seq<EV>)
     requires agree(b0, e, d),
     ensures same_l(b0, mem, sys_leaf(e, mem, io, vs), sys_leaf(d, mem, io, vs)),
 {
-    hide(scall); hide(write_outs); hide(delivered); hide(ret_ok); hide(num_arg); hide(map_ok);
+    hide(scall); hide(named); hide(write_outs); hide(delivered); hide(ret_ok); hide(num_arg); hide(map_ok);
     assert forall|outs: Seq<(nat, nat)>, ns: Seq<nat>, got: Seq<u8>, k: nat| reach(#[trigger] write_outs(mem, outs, ns, got, k)) == reach(mem) by { lemma_write_outs(mem, outs, ns, got, k); }
 }
 

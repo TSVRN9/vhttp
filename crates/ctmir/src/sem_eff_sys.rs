@@ -211,13 +211,39 @@ pub open spec fn map_leaf(e: EEnv, mem: Mem, io: Io, a: Seq<nat>) -> LRes {
     }
 }
 
+/// The buffers of the call `nr` on `a`: which argument each is, and its length. A string's first byte stands for it.
+pub open spec fn bufs(mem: Mem, nr: nat, a: Seq<nat>) -> Seq<(nat, nat)> {
+    if nr == nr_read() || nr == nr_write() { seq![(1, a[2])] }
+    else if nr == nr_fstat() { seq![(1, 144)] }
+    else if nr == nr_clock() { seq![(1, 16)] }
+    else if nr == nr_bind() { seq![(1, low32(a[2]))] }
+    else if nr == nr_setsockopt() { seq![(3, low32(a[4]))] }
+    else if nr == nr_sendto() { seq![(1, a[2]), (4, low32(a[5]))] }
+    else if nr == nr_recvfrom() { seq![(1, a[2]), (4, match kread(mem, a[5], 4) { Some(c) => le4(c), None => 0 }), (5, 4)] }
+    else if nr == nr_openat() { seq![(1, 1)] }
+    else if nr == nr_ppoll() { seq![(0, low32(a[1]) * 8), (2, if a[2] == 0 { 0 } else { 16 })] }
+    else if nr == nr_random() { seq![(0, a[1])] }
+    else { seq![] }
+}
+
+/// The `n` bytes at the pointer `v` lie in the object it names.
+pub open spec fn names(mem: Mem, v: EV, n: nat) -> bool {
+    dec_pv(v.bs) matches Some(PV { addr, prov: Some(Prov::Obj { id, .. }) }) && id < mem.objs.len() && holds(mem.objs[id as int], addr, n, false)
+}
+
+/// **Each buffer lies in the object its pointer names**: the wrapper takes pointers, and an address alone gives no right to memory
+/// (Reference, "Behavior considered undefined": an access through a dangling pointer).
+pub open spec fn named(mem: Mem, nr: nat, a: Seq<nat>, vs: Seq<EV>) -> bool {
+    forall|i: int| 0 <= i < bufs(mem, nr, a).len() && (#[trigger] bufs(mem, nr, a)[i]).1 > 0 ==> names(mem, vs[bufs(mem, nr, a)[i].0 as int + 1], bufs(mem, nr, a)[i].1)
+}
+
 /// **One system call**: `vs` is the number and the six arguments. An answer the row does not allow breaks the
 /// environment's contract.
 pub open spec fn sys_leaf(e: EEnv, mem: Mem, io: Io, vs: Seq<EV>) -> LRes {
     if exists|i: int| 0 <= i < 7 && num_arg(#[trigger] vs[i]) is Err { LRes::Err(Er::Ub(Uk::Invalid)) } else {
         let nr = num_arg(vs[0])->Ok_0;
         let a = Seq::new(6, |i: int| num_arg(vs[i + 1])->Ok_0);
-        if nr == nr_mmap() { map_leaf(e, mem, io, a) } else { match scall(mem, nr, a) {
+        if nr == nr_mmap() { map_leaf(e, mem, io, a) } else if !named(mem, nr, a, vs) { LRes::Err(Er::Ub(Uk::Sys)) } else { match scall(mem, nr, a) {
             None => LRes::Err(Er::Ub(Uk::Sys)),
             Some(c) => {
                 let q = IoCall { nr: nr as u64, args: c.args, sent: c.sent };

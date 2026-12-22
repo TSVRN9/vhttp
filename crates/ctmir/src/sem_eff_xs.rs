@@ -480,9 +480,84 @@ fn x_write_outs(mem: &mut XMem, outs: &Vec<(u64, u64)>, ns: &Vec<u64>, got: &Vec
 
 /// **One system call.**
 #[verifier::loop_isolation(false)]
-pub fn x_sys_leaf(c: &Cx, mem: &mut XMem, io: &mut Vec<(XCall, XRet)>, vs: &Vec<XEV>) -> (r: X<XL>)
-    requires st_ok(*c, *old(mem)), vs@.len() == 7,
-    ensures st_ok(*c, *final(mem)), r_l(r, final(mem).g@, vio(final(io)@), sys_leaf(ev(c.env), old(mem).g@, vio(old(io)@), vevs(vs@))),
+pub open spec fn vbufs(s: Seq<(usize, u64)>) -> Seq<(nat, nat)> { Seq::new(s.len(), |i: int| (s[i].0 as nat, s[i].1 as nat)) }
+
+fn b1(i: usize, n: u64) -> (r: Vec<(usize, u64)>) ensures vbufs(r@) == seq![(i as nat, n as nat)], r@ == seq![(i, n)], { let mut v = Vec::new(); v.push((i, n)); proof { assert(vbufs(v@) =~= seq![(i as nat, n as nat)]); } v }
+
+fn b2(i: usize, n: u64, j: usize, k: u64) -> (r: Vec<(usize, u64)>)
+    ensures vbufs(r@) == seq![(i as nat, n as nat), (j as nat, k as nat)], r@ == seq![(i, n), (j, k)],
+{
+    let mut v = Vec::new();
+    v.push((i, n));
+    v.push((j, k));
+    proof { assert(vbufs(v@) =~= seq![(i as nat, n as nat), (j as nat, k as nat)]); }
+    v
+}
+
+fn x_bufs(mem: &XMem, nr: u64, a: &Vec<u64>) -> (r: Vec<(usize, u64)>)
+    requires mem_ok(*mem), a@.len() == 6,
+    ensures vbufs(r@) == bufs(mem.g@, nr as nat, vnats(a@)), forall|i: int| 0 <= i < r@.len() ==> (#[trigger] r@[i]).0 < 6,
+{
+    let ghost g = vnats(a@);
+    proof { assert(forall|i: int| 0 <= i < 6 ==> #[trigger] g[i] == a@[i] as nat); }
+    let r = if nr == 0 || nr == 1 { b1(1, a[2]) }
+    else if nr == 5 { b1(1, 144) }
+    else if nr == 228 { b1(1, 16) }
+    else if nr == 49 { b1(1, lo(a[2])) }
+    else if nr == 54 { b1(3, lo(a[4])) }
+    else if nr == 44 { b2(1, a[2], 4, lo(a[5])) }
+    else if nr == 45 {
+        let c = match x_kread(mem, a[5], 4) { Some(c) => x_le4(&c, 0), None => 0 };
+        let mut v = b2(1, a[2], 4, c);
+        let ghost v0 = v@;
+        v.push((5, 4));
+        proof { assert(vbufs(v@) =~= vbufs(v0).push((5nat, 4nat))); assert(vbufs(v@) =~= seq![(1nat, g[2]), (4nat, c as nat), (5nat, 4nat)]); }
+        v
+    } else if nr == 257 { b1(1, 1) }
+    else if nr == 271 { b2(0, lo(a[1]) * 8, 2, if a[2] == 0 { 0 } else { 16 }) }
+    else if nr == 318 { b1(0, a[1]) }
+    else { let v = Vec::new(); proof { assert(vbufs(v@) =~= seq![]); } v };
+    r
+}
+
+/// `names`.
+fn x_names(mem: &XMem, v: &XEV, n: u64) -> (r: bool)
+    requires mem_ok(*mem),
+    ensures r == names(mem.g@, vev(*v), n as nat),
+{
+    match x_dec_pv_all(&v.bs) {
+        Some(p) => match p.prov { Some(XProv::Obj { id, .. }) => (id as usize) < mem.objs.len() && x_holds(mem, id as usize, p.addr, n, false), _ => false },
+        None => false,
+    }
+}
+
+fn x_named(mem: &XMem, nr: u64, a: &Vec<u64>, vs: &Vec<XEV>) -> (r: bool)
+    requires mem_ok(*mem), a@.len() == 6, vs@.len() == 7,
+    ensures r == named(mem.g@, nr as nat, vnats(a@), vevs(vs@)),
+{
+    let b = x_bufs(mem, nr, a);
+    let ghost g = bufs(mem.g@, nr as nat, vnats(a@));
+    let mut i: usize = 0;
+    while i < b.len()
+        invariant i <= b@.len(), mem_ok(*mem), vs@.len() == 7, g == vbufs(b@), g == bufs(mem.g@, nr as nat, vnats(a@)), forall|j: int| 0 <= j < b@.len() ==> (#[trigger] b@[j]).0 < 6,
+            forall|j: int| 0 <= j < i && (#[trigger] g[j]).1 > 0 ==> names(mem.g@, vevs(vs@)[g[j].0 as int + 1], g[j].1),
+        decreases b.len() - i,
+    {
+        let (k, n) = b[i];
+        proof { assert(g[i as int] == (k as nat, n as nat)); assert(vevs(vs@)[k + 1] == vev(vs@[k + 1])); }
+        if n > 0 && !x_names(mem, &vs[k + 1], n) { return false; }
+        i += 1;
+    }
+    true
+}
+
+/// The seven arguments as numbers.
+fn x_args(vs: &Vec<XEV>) -> (r: X<Vec<u64>>)
+    requires vs@.len() == 7,
+    ensures match r {
+        Ok(a) => a@.len() == 7 && forall|j: int| 0 <= j < 7 ==> num_arg(#[trigger] vevs(vs@)[j]) == Ok::<nat, Er>(a@[j] as nat),
+        Err(h) => h is Gave || h == Halt::E(Er::Ub(Uk::Invalid)) && exists|j: int| 0 <= j < 7 && num_arg(#[trigger] vevs(vs@)[j]) is Err,
+    },
 {
     let ghost s = vevs(vs@);
     let mut a: Vec<u64> = Vec::new();
@@ -499,6 +574,15 @@ pub fn x_sys_leaf(c: &Cx, mem: &mut XMem, io: &mut Vec<(XCall, XRet)>, vs: &Vec<
         }
         i += 1;
     }
+    Ok(a)
+}
+
+pub fn x_sys_leaf(c: &Cx, mem: &mut XMem, io: &mut Vec<(XCall, XRet)>, vs: &Vec<XEV>) -> (r: X<XL>)
+    requires st_ok(*c, *old(mem)), vs@.len() == 7,
+    ensures st_ok(*c, *final(mem)), r_l(r, final(mem).g@, vio(final(io)@), sys_leaf(ev(c.env), old(mem).g@, vio(old(io)@), vevs(vs@))),
+{
+    let ghost s = vevs(vs@);
+    let a = match x_args(vs) { Ok(a) => a, Err(h) => return Err(h) };
     let ghost a7 = a@;
     let nr = a[0];
     let mut a6: Vec<u64> = Vec::new();
@@ -516,6 +600,7 @@ pub fn x_sys_leaf(c: &Cx, mem: &mut XMem, io: &mut Vec<(XCall, XRet)>, vs: &Vec<
         assert(num_arg(s[0]) == Ok::<nat, Er>(nr as nat));
     }
     if nr == 9 { return Err(Halt::Gave); }
+    if !x_named(mem, nr, &a6, vs) { return ub(Uk::Sys); }
     let z = match x_scall(mem, nr, &a6)? { Some(c) => c, None => return ub(Uk::Sys) };
     let (args, sent, outs) = (z.args, z.sent, z.outs);
     let q = XCall { nr, args, sent };
