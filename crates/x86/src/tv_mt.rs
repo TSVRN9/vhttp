@@ -603,6 +603,9 @@ proof fn lemma_glue_stop(m: MirCrate, pol: Policy, b: Body, bb: usize, a0: Arena
         fronted(a1.ns@, es, MT::End(ML::Call(c)), r),
     ensures mt_right(m, pol, b, bb as nat, a0.ns@, facts, f0, a1.ns@, r, lt),
 {
+    hide(tdone);
+    hide(run_block);
+    hide(mir_run);
     let (j, cf, to) = (st->j, st->cf, st->Call_to);
     assert forall|q: Rho, fuel: nat| facts_ok(a0.ns@, q, facts) implies
         mt_ok(m, pol, b, a1.ns@, q, r, #[trigger] run_block(m, cpol(pol), b, bb as nat, sframe(a0.ns@, q, f0), fuel), wt_of(fuel, lt)) by {
