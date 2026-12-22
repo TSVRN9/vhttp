@@ -26,6 +26,7 @@ pub mod api;
 pub mod api_spec;
 pub use byteq::avl;
 pub mod cid;
+pub mod cid_evict;
 pub mod codes;
 pub mod conn;
 pub mod crypto_count;

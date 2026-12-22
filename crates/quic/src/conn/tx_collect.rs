@@ -313,9 +313,9 @@ impl Connection {
                 final(fs)@,
             )[old(fs)@.len() as int] is HandshakeDone,
             // HANDSHAKE_DONE counts as Sent only with its frame; a CID leaves its queue only with one.
-            final(self).local_cids.pending_spec().len() + final(self).peer_cids.retire_pending_spec().len()
+            final(self).local_cids.pending_spec().len() + final(self).peer_cids.retires_owed()
                 + final(fs)@.len() == old(self).local_cids.pending_spec().len()
-                + old(self).peer_cids.retire_pending_spec().len() + old(fs)@.len() + (if old(self).hs_done is Pending
+                + old(self).peer_cids.retires_owed() + old(fs)@.len() + (if old(self).hs_done is Pending
                 && final(self).hs_done is Sent {
                 1int
             } else {
@@ -499,9 +499,9 @@ impl Connection {
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
             final(self).hs_done == old(self).hs_done,
-            final(self).peer_cids.retire_pending_spec().len() + final(fs)@.len() == old(
+            final(self).peer_cids.retires_owed() + final(fs)@.len() == old(
                 self,
-            ).peer_cids.retire_pending_spec().len() + old(fs)@.len(),
+            ).peer_cids.retires_owed() + old(fs)@.len(),
             final(self).local_cids == old(self).local_cids,
             // ruling POLLC-R1: no frame placed, no room taken.
             final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
@@ -510,7 +510,7 @@ impl Connection {
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let ghost s0 = *self;
         let ghost sf0 = frames_view(fs@);
-        let ghost total = self.peer_cids.retire_pending_spec().len() + fs@.len();
+        let ghost total = self.peer_cids.retires_owed() + fs@.len();
         loop
             invariant
                 Connection::tx_frame(*old(self), *self),
@@ -523,11 +523,11 @@ impl Connection {
                 extends(sf0, frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
                 self.pend == s0.pend,
-                self.peer_cids.retire_pending_spec().len() + fs@.len() == total,
+                self.peer_cids.retires_owed() + fs@.len() == total,
                 self.local_cids == s0.local_cids,
                 fs@.len() >= old(fs)@.len(),
                 fs@.len() == old(fs)@.len() ==> *left == *old(left),
-            decreases self.peer_cids.retire_pending_spec().len(),
+            decreases self.peer_cids.retires_owed(),
         {
             proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
             let f = match self.peer_cids.pending_retire() {

@@ -21,8 +21,8 @@ use crate::api_spec::conn_api::SpecRecovery;
 use crate::api::recovery::{rec_inv, rec_step_add_path, rec_step_validated};
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api::recovery_inv::rec_acct;
-#[cfg(verus_keep_ghost)]  // spec constant: erased in a plain build
-use crate::cid::PEER_CID_CAP;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::cid::{cid_evicted, rpt_room_kept};
 #[cfg(verus_keep_ghost)]  // read by the witness: erased in a plain build
 use byteq::budget::Budget;
 use crate::cid::PeerCids;
@@ -150,53 +150,25 @@ pub open spec fn rec_path_in(old: SpecRecovery, new: SpecRecovery, q: PathId) ->
     }
 }
 
-/// How many RETIRE_CONNECTION_IDs may be pending or unacknowledged for evicted paths. At the cap an eviction that would
-/// retire a CID is refused; the peer's acknowledgments make room again.
-pub open spec fn evict_retire_cap() -> nat {
-    PEER_CID_CAP as nat
-}
-
-/// The retirements owed or unacknowledged that the peer's Retire Prior To did not ask for: an evicted path's.
-pub open spec fn evict_owed(pc: PeerCids) -> nat {
-    let up = |s: u64| s >= pc.largest_rpt_spec();
-    pc.retire_pending_spec().filter(up).len() + pc.retire_unacked_spec().filter(up).len()
-}
-
-/// An eviction has nothing to retire, or room to.
+/// An eviction has nothing to retire, or can (`PeerCids::evict_fits`). It cannot when `EVICT_RETIRE_CAP` retirements of
+/// evicted paths' CIDs are pending or unacknowledged (the peer's acknowledgments make room again), when the sequence
+/// numbers so retired are in too many pieces to remember, or when the CID is the latest the peer gave (the next one it
+/// gives makes room).
 pub open spec fn cid_room(pc: PeerCids, c: Option<Seq<u8>>, shared: bool) -> bool {
-    c is None || shared || evict_owed(pc) < evict_retire_cap()
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.2
-//# An endpoint MUST
-//# NOT forget a connection ID without retiring it, though it MAY choose
-//# to treat having connection IDs in need of retirement that exceed this
-//# limit as a connection error of type CONNECTION_ID_LIMIT_ERROR.
-/// Every NEW_CONNECTION_ID `old` takes within its limits, `new` takes too. We close the connection on one past them, so
-/// without this whoever can force evictions (an on-path attacker with spoofed addresses) could make us close.
-pub open spec fn rpt_room_kept(old: PeerCids, new: PeerCids) -> bool {
-    &&& forall|seq: u64, rpt: u64, limit: u64| #[trigger] new.cid_limit_hit(seq, rpt, limit) ==> old.cid_limit_hit(seq, rpt, limit)
-    &&& forall|rpt: u64, limit: u64| #[trigger] new.repeat_limit_hit(rpt, limit) ==> old.repeat_limit_hit(rpt, limit)
+    c matches Some(c) ==> shared || pc.evict_fits(c)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
 //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
 //# more than one destination address.
 /// The peer CID `c` the victim sent with is retired (a RETIRE_CONNECTION_ID owed for it, §5.1.2), unless another path
-/// sends with it (`shared`, the peer's own reuse); every other CID is as it was, and so is the peer's own room to
-/// retire. `PeerCids::wf` has no retirement at or above Retire Prior To yet, so no op can do the first case until
-/// `PeerCids` gets one (carryover sc-cf-path-evict).
+/// sends with it (`shared`, the peer's own reuse); every other CID is as it was (`PeerCids::evict_cid`), and so is the
+/// peer's own room to retire (`lemma_evicted_room`).
 pub open spec fn cids_evict(old: PeerCids, new: PeerCids, c: Option<Seq<u8>>, shared: bool) -> bool {
     &&& cid_room(old, c, shared)
+    &&& rpt_room_kept(old, new)
     &&& match c {
-        Some(c) if !shared => {
-            &&& exists|i: int|
-                0 <= i < old.entries().len() && (#[trigger] old.entries()[i]).1@ == c && new.entries() == old.entries().remove(i)
-                    && new.retire_queued(old.entries()[i].0)
-            &&& new.received_cids() == old.received_cids()
-            &&& new.largest_rpt_spec() == old.largest_rpt_spec()
-            &&& rpt_room_kept(old, new)
-        },
+        Some(c) if !shared => cid_evicted(old, new, c),
         _ => new == old,
     }
 }
@@ -368,7 +340,7 @@ proof fn lemma_sat_rec_full()
 }
 
 /// `conn_evicts`' satisfiability witness (design §7.3; an exec fn as `sat_ConnApi` is, never called): the full table of
-/// paths 0 (active) to 3 gives path 1's slot to path 5, by `Paths`' own ops. Before and after, the paths are `wf`, the
+/// paths 0 (active) to 3 gives path 1's slot to path 5 and retires path 1's CID, by `Paths`' and `PeerCids`' own ops. Before and after, the paths are `wf`, the
 /// recovery keeps its invariants and the two are tied as `Connection::wf` ties them, so a step that contradicts one of
 /// these fails here (the step moves nothing else of the connection).
 #[cfg(verus_keep_ghost)]
@@ -381,6 +353,9 @@ pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>
         slots_tied(r.0@.paths.paths, r.0@.rs->0) && slots_tied(r.1@.paths.paths, r.1@.rs->0),
         rec_inv(r.0@.rs->0) && rec_inv(r.1@.rs->0),
         rec_acct(r.0@.rs->0) && rec_acct(r.1@.rs->0),
+        // The case with a CID to retire.
+        r.0@.cids.peer_cids.wf() && r.1@.cids.peer_cids.wf(),
+        r.0@.paths.paths.path(1).dcid is Some && r.1@.cids.peer_cids.entries().len() < r.0@.cids.peer_cids.entries().len(),
 {
     let (Ghost(z), Ghost(_zc), _tp, _tp_peer) = crate::api::conn::sat_ConnApi();
     let mut p = Paths::new(0);
@@ -403,9 +378,21 @@ pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>
     assert(i3) by {
         assert forall|q: PathId| #[trigger] p2.has(q) implies q == 0 || q == 1 || q == 2 by {}
     }
+    let cid = [1u8; 1];
+    let mut pc = crate::cid::sat_peer_cids(&cid);
+    assert(p.has(1)) by {
+        assert(p.ids()[1] == 1);
+    }
+    p.set_dcid(1, Some(cid.as_slice()), Ghost(true));
     let ghost p0 = p;
+    let ghost pc0 = pc;
     let ghost r0 = sat_rec_full();
-    let ghost c0 = SpecConn { paths: super::conn_view::SpecPaths { paths: p0, ..z.paths }, rs: Some(r0), ..z };
+    let ghost c0 = SpecConn {
+        paths: super::conn_view::SpecPaths { paths: p0, ..z.paths },
+        cids: super::conn_view::SpecCids { peer_cids: pc0, ..z.cids },
+        rs: Some(r0),
+        ..z
+    };
     proof {
         p0.lemma_wf();
         lemma_sat_rec_full();
@@ -418,6 +405,15 @@ pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>
             assert(p0.ids().drop_first()[0] == 1);
         }
         assert(slots(p0.ids()) =~= p0.ids());
+        assert(p0.path(1).dcid == Some(cid@));
+        assert(!dcid_shared(p0, 1)) by {
+            assert forall|q: PathId| #[trigger] p0.has(q) && q != 1 implies p0.path(q).dcid is None by {}
+        }
+    }
+    let ok = pc.evict_cid(cid.as_slice());
+    proof {
+        assert(ok);
+        crate::cid::lemma_evicted_room(pc0, pc, cid@);
     }
     p.replace_path(1, Tracked(b));
     let ghost r1 = SpecRecovery {
@@ -428,7 +424,12 @@ pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>
         }),
         ..r0
     };
-    let ghost c1 = SpecConn { paths: super::conn_view::SpecPaths { paths: p, ..z.paths }, rs: Some(r1), ..z };
+    let ghost c1 = SpecConn {
+        paths: super::conn_view::SpecPaths { paths: p, ..z.paths },
+        cids: super::conn_view::SpecCids { peer_cids: pc, ..z.cids },
+        rs: Some(r1),
+        ..z
+    };
     proof {
         lemma_conn_evicts(c0, c1, 1);
     }
