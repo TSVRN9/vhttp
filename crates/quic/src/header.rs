@@ -5,8 +5,9 @@
 #[allow(unused_imports)]
 use vest_lib::core::spec::*;
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
-use byteq::budget::{tick, Budget};
+use vstd::slice::slice_subrange;
+use byteq::budget::Budget;
+use byteq::list::copied;
 use wire::varint::*;
 
 use crate::ack::*;
@@ -628,13 +629,15 @@ pub proof fn theorem_short_header_roundtrip(
 // =============================================================================
 
 /// `b[from..from + len]` as a `Vec`, once `len` is known to fit.
-fn copy_range(b: &[u8], from: usize, len: usize) -> (r: Vec<u8>)
+fn copy_range(b: &[u8], from: usize, len: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
     requires
         from + len <= b.len(),
+        old(bud).n() >= len + 1,
     ensures
         r@ == b@.subrange(from as int, from + len),
+        old(bud).n() - final(bud).n() == len + 1,
 {
-    slice_to_vec(slice_subrange(b, from, from + len))
+    copied(slice_subrange(b, from, from + len), Tracked(bud))
 }
 
 /// A header decoder's cost, `n` the bytes the header and its packet take (all of `b` when nothing says): the copies of its connection IDs and token, disjoint in `n`, each with its allocation, and the token's free.
@@ -679,12 +682,11 @@ pub fn parse_long_header(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Op
         return None;
     }
     if version != QUIC_V1 {
-        tick(Tracked(bud), (d + 1 + s + 1) as u64);
         return Some(
             Header::UnsupportedVersion {
                 version,
-                dcid: copy_range(b, 6, d),
-                scid: copy_range(b, 7 + d, s),
+                dcid: copy_range(b, 6, d, Tracked(bud)),
+                scid: copy_range(b, 7 + d, s, Tracked(bud)),
             },
         );
     }
@@ -712,8 +714,7 @@ pub fn parse_long_header(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Op
                 if tl > (b.len() - p - n) as u64 {
                     return None;
                 }
-                tick(Tracked(bud), tl + 1);
-                token = copy_range(b, p + n, tl as usize);
+                token = copy_range(b, p + n, tl as usize, Tracked(bud));
                 q = p + n + tl as usize;
             },
         }
@@ -726,12 +727,11 @@ pub fn parse_long_header(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Op
             if len > (b.len() - q - m) as u64 {
                 None
             } else {
-                tick(Tracked(bud), (d + 1 + s + 1) as u64);
                 Some(
                     Header::Long {
                         ty,
-                        dcid: copy_range(b, 6, d),
-                        scid: copy_range(b, 7 + d, s),
+                        dcid: copy_range(b, 6, d, Tracked(bud)),
+                        scid: copy_range(b, 7 + d, s, Tracked(bud)),
                         token,
                         pn_offset: q + m,
                         packet_end: q + m + len as usize,
@@ -785,8 +785,7 @@ pub fn parse_header(b: &[u8], dcid_len: usize, Tracked(bud): Tracked<&mut Budget
     } else if b.len() < MIN_SHORT_PACKET || b[0] & 0x40 == 0 {
         None
     } else {
-        tick(Tracked(bud), dcid_len as u64 + 1);
-        Some(Header::Short { dcid: copy_range(b, 1, dcid_len), pn_offset: 1 + dcid_len })
+        Some(Header::Short { dcid: copy_range(b, 1, dcid_len, Tracked(bud)), pn_offset: 1 + dcid_len })
     }
 }
 

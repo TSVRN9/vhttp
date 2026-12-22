@@ -844,7 +844,7 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
 /// The witnesses' tables: a path and the CID rings.
 #[cfg(verus_keep_ghost)]
 pub open spec fn c_sat_conn() -> nat {
-    crate::path::c_path_new() + crate::cid::c_lc_make() + crate::cid::c_pc_make()
+    crate::path::c_path_new() + crate::cid::c_lc_make() + crate::cid::c_pc_make() + crate::handshake::c_from_first()
 }
 
 /// `ConnApi`'s satisfiability witness (§7.3). An exec fn, because the view's components (`Lifecycle`, `Paths`,
@@ -862,8 +862,7 @@ pub fn sat_ConnApi(Tracked(bud): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>, 
 {
     let paths = Paths::new(0, Tracked(bud));
     let mut lc = Lifecycle::new();
-    let reason: Vec<u8> = Vec::new();
-    lc.enter_closing(0, 1, false, 0, reason.as_slice());
+    lc.enter_closing(0, 1, false, 0, Vec::new());
     let mut lc_closed = Lifecycle::new();
     lc_closed.close_silently();
     let idle = IdleTimer::new(0);
@@ -880,7 +879,7 @@ pub fn sat_ConnApi(Tracked(bud): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>, 
     let scid = scid_v.as_slice();
     let peer_cids = PeerCids::new(scid, Tracked(bud));
     let dcid = [0u8; 8];
-    let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8]) {
+    let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8], Tracked(bud)) {
         Some(h) => h,
         None => vstd::pervasive::unreached(),
     };
@@ -1098,7 +1097,7 @@ pub open spec fn conn_sat_open(w: SatOpen) -> bool {
 /// The Open witness's stream ops: the table, the frame, its release and poll, a delivery, the flush, the reset and STOP_SENDING.
 #[cfg(verus_keep_ghost)]
 pub open spec fn c_sat_open() -> nat {
-    crate::streams::c_streams_new() + crate::streams::c_srx(sat_frame()) + crate::streams::c_release() + crate::streams::EV_CAP as nat * crate::streams::c_polled()
+    crate::handshake::c_from_first() + crate::streams::c_streams_new() + crate::streams::c_srx(sat_frame()) + crate::streams::c_release() + crate::streams::EV_CAP as nat * crate::streams::c_polled()
         + crate::conn::c_dsome() + crate::streams::c_find() + 2 * crate::streams::c_swap()
         + crate::send_stream::c_sfree() + crate::streams::c_find() + 3 * crate::streams::c_swap()
         + crate::streams::c_stop_sending()
@@ -1226,13 +1225,12 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<SatOpen
         Paths::lemma_budget_open(&paths, 0);
     }
     let lc = Lifecycle::new();
-    let reason: Vec<u8> = Vec::new();
     let mut lx = Lifecycle::new();
-    lx.enter_closing(0, 1, false, 0x178, reason.as_slice());
+    lx.enter_closing(0, 1, false, 0x178, Vec::new());
     let mut lcl = Lifecycle::new();
-    lcl.enter_closing(0, 1, true, 0x100, reason.as_slice());
+    lcl.enter_closing(0, 1, true, 0x100, Vec::new());
     let mut la = Lifecycle::new();
-    la.enter_closing(0, 1, false, 0x128, reason.as_slice());
+    la.enter_closing(0, 1, false, 0x128, Vec::new());
     let idle = IdleTimer::new(0);
     let recv_i = RecvPns::new(PacketKind::Initial);
     let recv_h = RecvPns::new(PacketKind::Handshake);
@@ -1247,7 +1245,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<SatOpen
     let scid = scid_v.as_slice();
     let peer_cids = PeerCids::new(scid, Tracked(bud));
     let dcid = [0u8; 8];
-    let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8]) {
+    let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8], Tracked(bud)) {
         Some(h) => h,
         None => vstd::pervasive::unreached(),
     };
@@ -1372,7 +1370,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<SatOpen
         crx_h.lemma_wf();
         crx_1.lemma_wf();
         crate::api::recovery::sat_RecoveryApi();
-        assert(reason@.take(0) =~= Seq::<u8>::empty());
+        assert(Seq::<u8>::empty().take(0) =~= Seq::<u8>::empty());
         assert(Seq::<crate::amp::AmpEv>::empty().push(crate::amp::AmpEv::Recv(1200)) =~= seq![
             crate::amp::AmpEv::Recv(1200),
         ]);

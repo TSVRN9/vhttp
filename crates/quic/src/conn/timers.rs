@@ -1370,10 +1370,10 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn fall_back(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= crate::cid::c_pc_walk(),
+            old(bud).n() >= crate::cid::c_pc_use(),
             old(self).wf(),
         ensures
-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
+            old(bud).n() - final(bud).n() <= crate::cid::c_pc_use(),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -1452,11 +1452,11 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn fall_back_to(&mut self, v: PathId, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= crate::cid::c_pc_walk(),
+            old(bud).n() >= crate::cid::c_pc_use(),
             old(self).wf(),
             old(self).paths.last_validated_spec() == Some(v),
         ensures
-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
+            old(bud).n() - final(bud).n() <= crate::cid::c_pc_use(),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -1628,7 +1628,7 @@ pub open spec fn c_timeout() -> nat {
 
 /// `fail_paths`' bound: a pass per path whose challenge ran out and the last, then the CID of the path fallen back to.
 pub open spec fn c_fail_paths() -> nat {
-    crate::cid::c_pc_walk() + MAX_PATHS as nat + 1
+    crate::cid::c_pc_use() + MAX_PATHS as nat + 1
 }
 
 /// `rs_timeout_b`'s bound: the new burst allowance and the timer's work on `rs`.

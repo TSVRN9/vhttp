@@ -1,5 +1,6 @@
 //! Discard and close.
 
+use byteq::list::copied;
 use super::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -241,16 +242,18 @@ impl Connection {
     {
         let now = self.now;
         let none: Vec<u8> = Vec::new();
-        self.close_body(code, false, none.as_slice(), now);
+        self.close_body(code, false, none, now);
     }
 
     /// Enters the closing state (the first error wins, §11.1) and drops the streams.
-    pub fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64)
+    pub fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= 65,
             old(self).wf(),
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            old(bud).n() - final(bud).n() <= 65,
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
@@ -263,7 +266,14 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost o = *self;
-            self.close_body(code, app, reason, now);
+            // Reason phrases are cut to 64 bytes.
+            let k = if reason.len() > 64 { 64 } else { reason.len() };
+            let cut = copied(slice_subrange(reason, 0, k), Tracked(bud));
+            proof {
+                assert(cut@ =~= reason_cap(reason@));
+                assert(reason_cap(cut@) =~= cut@);
+            }
+            self.close_body(code, app, cut, now);
             proof {
                 Connection::lemma_conn_opened(o, *self);
             }
@@ -276,8 +286,9 @@ impl Connection {
     //# An endpoint enters the closing state after initiating an immediate
     //# close.
     #[verifier::spinoff_prover]
-    pub(super) fn close_body(&mut self, code: u64, app: bool, reason: &[u8], now: u64)
+    pub(super) fn close_body(&mut self, code: u64, app: bool, reason: Vec<u8>, now: u64)
         requires
+            reason@.len() <= 64,
             old(self).wf(),
             old(self).settled(),
             code <= VARINT_MAX,
@@ -330,8 +341,9 @@ impl Connection {
     /// `close_body`'s clock and lifecycle step (split for the rlimit): `now` moves forward, then the lifecycle
     /// enters Closing (`Lifecycle::enter_closing`'s contract at the new `now`); nothing else moves.
     #[verifier::spinoff_prover]
-    fn close_enter(&mut self, code: u64, app: bool, reason: &[u8], now: u64, pto: u64)
+    fn close_enter(&mut self, code: u64, app: bool, reason: Vec<u8>, now: u64, pto: u64)
         requires
+            reason@.len() <= 64,
             old(self).lc.wf(),
             code <= VARINT_MAX,
         ensures
@@ -663,7 +675,7 @@ impl Connection {
                 self.ctx_i.retire(Tracked(bud));
                 self.recv_i.restart(k);
                 let ghost l0 = self.cid_updates@;
-                self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
+                self.cid_updates.push(CidUpdate::Remove(copied(self.ids.odcid(), Tracked(bud))));
                 proof {
                     lemma_adds_push(l0, self.cid_updates@.last());
                     assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);

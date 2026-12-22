@@ -1,6 +1,6 @@
 //! Transmit: building datagrams (data, path) and `poll_transmit`.
 
-use byteq::list::List;
+use byteq::list::{copied, List};
 use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::{send_room_spec, sp, MAX_RECORDS};
@@ -411,8 +411,9 @@ impl Connection {
 
     /// The 1-RTT packet of `fs` on `q`, under `q`'s DCID. Its packet number is not taken yet.
     #[verifier::spinoff_prover]
-    pub(super) fn path_packet(&self, q: PathId, fs: List<Frame>, pn_len: u8) -> (p: OutPacket)
+    pub(super) fn path_packet(&self, q: PathId, fs: List<Frame>, pn_len: u8, Tracked(bud): Tracked<&mut Budget>) -> (p: OutPacket)
         requires
+            old(bud).n() >= c_cid(),
             self.wf(),
             self.paths.has(q),
             self.paths.path(q).dcid is Some,
@@ -420,6 +421,7 @@ impl Connection {
             path_frames_ok(frames_view(fs@)),
             min_pn_len(self.sent(PacketKind::OneRtt).next_pn_spec(), self.sent(PacketKind::OneRtt).largest_acked_spec(), pn_len as nat),
         ensures
+            old(bud).n() - final(bud).n() <= c_cid(),
             p@.kind is OneRtt,
             p@.pn == self.sent(PacketKind::OneRtt).next_pn_spec(),
             Some(p@.dcid) == self.paths.path(q).dcid,
@@ -435,7 +437,7 @@ impl Connection {
             assert(path_ok(self.paths.path(q)));
         }
         let dcid = match self.paths.dcid(q) {
-            Some(d) => slice_to_vec(d),
+            Some(d) => copied(d, Tracked(bud)),
             None => {
                 proof {
                     assert(false);
@@ -816,7 +818,7 @@ impl Connection {
         let fs = self.take_path_frames(q, expand, now, Tracked(bud));
         let ghost sf = frames_view(fs@);
         let ghost s1 = *self;
-        let p = self.path_packet(q, fs, pn_len);
+        let p = self.path_packet(q, fs, pn_len, Tracked(bud));
         let ghost v = p@;
         let mut ps: List<OutPacket> = List::with_capacity(1);
         ps.push(p);

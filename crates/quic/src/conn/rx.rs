@@ -364,7 +364,7 @@ impl Connection {
         let ghost b2 = *self;
         let now = self.now;
         let reason: Vec<u8> = Vec::new();
-        self.close_body(code, false, reason.as_slice(), now);
+        self.close_body(code, false, reason, now);
         proof {
             self.lemma_grew_same(b2);
             Connection::lemma_still_struct(b2, *self, path);

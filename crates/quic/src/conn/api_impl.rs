@@ -216,7 +216,8 @@ impl ConnApi for Connection {
 
     fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
-        Connection::close(self, code, app, reason, now);
+        proof { lemma_conn_cost_values(); }
+        Connection::close(self, code, app, reason, now, Tracked(b));
         proof { lemma_step_close(o, *self, code, app, reason, now); }
     }
 

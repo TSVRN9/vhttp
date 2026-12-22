@@ -1,5 +1,6 @@
 //! Accept.
 
+use byteq::list::copied;
 use super::*;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::p10a::hs_deadline;
@@ -19,9 +20,10 @@ fn hs_deadline_at(now: u64) -> (r: u64)
     crate::lifecycle::sat_add(now, HS_TIMEOUT_US)
 }
 
-/// The accepted connection's tables: its path, its CID rings, its recovery.
+/// The accepted connection's tables: its path, its CID rings, its recovery, and its connection IDs' copies.
 pub open spec fn c_accept() -> nat {
     crate::path::c_path_new() + crate::cid::c_lc_make() + crate::cid::c_pc_make() + crate::api::cost::x_rec_new()
+        + crate::handshake::c_from_first() + crate::handshake::c_fill() + c_cid() + 9
 }
 
 impl Connection {
@@ -76,18 +78,16 @@ impl Connection {
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
             return None;
         }
-        let mut l0 = [0u8; 8];
-        l0.copy_from_slice(slice_subrange(rand.as_slice(), 0, 8));
+        let l0 = byteq::paid::eight(rand.as_slice(), 0);
         assert(l0@ =~= rand@.subrange(0, 8));
-        let mut token0 = [0u8; 16];
-        token0.copy_from_slice(slice_subrange(rand.as_slice(), 8, 24));
-        let ids = match from_first(first.kind, first.dcid.as_slice(), first.scid.as_slice(), l0) {
+        let token0 = byteq::paid::sixteen(rand.as_slice(), 8);
+        let ids = match from_first(first.kind, first.dcid.as_slice(), first.scid.as_slice(), l0, Tracked(bud)) {
             Some(h) => h,
             None => return None,
         };
         // Never true (§8.1.3): the client stays unvalidated.
         let _ = token_validates(first.token.as_slice());
-        let filled = ids.fill_local_tp(local_tp, token0);
+        let filled = ids.fill_local_tp(local_tp, token0, Tracked(bud));
         let mut paths = Paths::new(path, Tracked(bud));
         proof {
             assert(paths.ids()[0] == path);
@@ -95,8 +95,8 @@ impl Connection {
         paths.set_dcid(path, Some(first.scid.as_slice()), Ghost(true));
         // Rule 7: reserved once at its proved bound (`wf_cidq`); `poll_cid_updates` empties it in place.
         let mut cid_updates: List<CidUpdate> = List::with_capacity(CID_UPDATES_CAP);
-        cid_updates.push(CidUpdate::Add(slice_to_vec(ids.odcid())));
-        cid_updates.push(CidUpdate::Add(slice_to_vec(l0.as_slice())));
+        cid_updates.push(CidUpdate::Add(copied(ids.odcid(), Tracked(bud))));
+        cid_updates.push(CidUpdate::Add(copied(l0.as_slice(), Tracked(bud))));
         let ghost od0 = cid_updates@[0]->Add_0@;
         let ghost oa0 = seq![od0];
         let ghost ig0 = seq![l0@];
