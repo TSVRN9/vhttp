@@ -90,6 +90,8 @@ pub use pieces::*;
 mod half_rtt;
 #[cfg(verus_keep_ghost)]
 use half_rtt::{hd_ok, lone_early};
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::api_spec::p4d::pn_cap;
 mod tx_spec;
 pub use tx_spec::*;
 mod tx_collect;
@@ -339,6 +341,9 @@ pub open spec fn space_idx(k: PacketKind) -> int {
         PacketKind::OneRtt => 2,
     }
 }
+
+/// The packet numbers Initial and Handshake may take (`pn_cap`): their keys' confidentiality limit (RFC 9001 §6.6).
+pub const HS_PN_CAP: u64 = 0x80_0000;
 
 /// HANDSHAKE_DONE (§19.20): not due, not due with the send-only 1-RTT level open (half_rtt.rs), owed, sent and
 /// unacknowledged, or acknowledged.
@@ -2129,7 +2134,7 @@ impl Connection {
         &&& r matches Some(d) ==> new.dcid_unshared(d@)
         // §12.3.
         &&& old.phase_spec() is Open ==> forall|k: PacketKind|
-            #[trigger] old.live(k) && old.sent(k).next_pn_spec() == PN_MAX ==> r is None
+            #[trigger] old.live(k) && old.sent(k).next_pn_spec() == pn_cap(k) ==> r is None
                 && new.phase_spec() is Closed
         // A send moves no timer to `now` or before.
         &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
@@ -2149,7 +2154,7 @@ impl Connection {
         &&& old.burst_live() ==> new.burst_live()
         // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
         &&& r matches Some(d) ==> forall|i: int|
-            0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX
+            0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < pn_cap(d@.packets[i].kind)
         &&& new.crypto_kept(old)
         &&& drained_kept(new, old)
     }

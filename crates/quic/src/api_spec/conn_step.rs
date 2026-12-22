@@ -72,6 +72,9 @@ use crate::amp::*;
 #[allow(unused_imports)]
 use wire::varint::*;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::api_spec::p4d::pn_cap;
+#[allow(unused_imports)]
 use crate::datagram::SpecPlain;
 
 verus! {
@@ -830,7 +833,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r matches Some(d) ==> new.v_dcid_unshared(d)
     // §12.3.
     &&& old.v_phase_spec() is Open ==> forall|k: PacketKind|
-        #[trigger] old.v_live(k) && old.v_sent(k).next_pn_spec() == PN_MAX ==> r is None
+        #[trigger] old.v_live(k) && old.v_sent(k).next_pn_spec() == pn_cap(k) ==> r is None
             && new.v_phase_spec() is Closed
     // A send moves no timer to `now` or before.
     &&& now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
@@ -850,7 +853,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& old.v_burst_live() ==> new.v_burst_live()
     // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
     &&& r matches Some(d) ==> forall|i: int|
-        0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < PN_MAX
+        0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < pn_cap(d.packets[i].kind)
     &&& new.v_crypto_kept(old)
     &&& v_drained_kept(new, old)
     // The frame (design §9.10): every field the op never writes.

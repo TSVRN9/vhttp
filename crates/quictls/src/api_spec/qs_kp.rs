@@ -197,6 +197,8 @@ pub open spec fn qs_aead_close(old: SpecQuicServer, new: SpecQuicServer, now: u6
 //# Endpoints MUST initiate a key update
 //# before sending more protected packets than the confidentiality limit
 //# for the selected AEAD permits.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
+//# An endpoint MUST initiate a key update (Section 6) prior to exceeding any limit set for the AEAD that is in use.
 /// Our key update when due and permitted (`KeyPhaseApi::initiate`; ruling CONN-IF2-R2), the secrets one phase on.
 pub open spec fn qs_initiate(v: SpecQuicServer, now: u64) -> SpecQuicServer {
     if v.kp is Some && ku_due(v.kp->Some_0) && qs_may(v, v.kp->Some_0, now) {

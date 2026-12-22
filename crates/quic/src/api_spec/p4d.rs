@@ -24,6 +24,20 @@ pub open spec fn conf_limit() -> nat {
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# If the total number of encrypted packets with the same key
+//# exceeds the confidentiality limit for the selected AEAD, the endpoint
+//# MUST stop using those keys.
+/// The packet numbers space `k` may take: all below `PN_MAX` in 1-RTT, whose keys are updated (`ku_at`), and the
+/// confidentiality limit in Initial and Handshake, whose keys never are (§6.1): one key a space and one packet a number, so
+/// no such key protects more. At the cap the connection closes in silence, as at the last packet number (RFC 9000 §12.3).
+pub open spec fn pn_cap(k: PacketKind) -> u64 {
+    match k {
+        PacketKind::OneRtt => crate::codes::PN_MAX,
+        _ => conf_limit() as u64,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
 //# For AEAD_AES_128_GCM and AEAD_AES_256_GCM, the integrity limit is
 //# 2^52 invalid packets; see Appendix B.1.
 pub open spec fn integ_limit() -> nat {
