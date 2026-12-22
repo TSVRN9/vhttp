@@ -6,7 +6,8 @@
 //!   backlog ring gets to its head and is pumped there within `2 * i + 2` turns that are no timer's, whatever the other
 //!   connections do, unless one of those turns found no fresh connection IDs (`starved`).
 //! - `socket_asked`: of any two turns that are no timer's, one takes a datagram or finds the socket empty.
-//! A due timer still goes before both (`wake::woke_ok`), and turns it takes are not counted here.
+//! Open: a due timer still goes before both (`wake::woke_ok`) and its turns are not counted here, so a timer due in every
+//! turn starves both; and `Turn::empty` is tied to nothing until `Io::recv` has a contract.
 //!
 //! Why alternation: one unit each is the least wait either side can give the other, and it needs one bit of state.
 use vstd::prelude::*;
@@ -60,12 +61,22 @@ pub open spec fn ring_popped(a: Seq<ConnId>, b: Seq<ConnId>, c: ConnId) -> bool 
 
 /// What a unit other than the backlog's may do to the ring: queue one connection at its end. None is taken out, and none
 /// moves back.
+#[verifier::opaque]
 pub open spec fn ring_grew(a: Seq<ConnId>, b: Seq<ConnId>) -> bool {
     b == a || b.len() > 0 && b == a.push(b.last())
 }
 
+/// A ring left as it is.
+pub proof fn lemma_grew_same(a: Seq<ConnId>)
+    ensures
+        ring_grew(a, a),
+{
+    reveal(ring_grew);
+}
+
 /// The backlog step ran on the ring's head `c`: `pump_step` from `old` to `new`, every other connection as it was
 /// (`theorem::unit_step`'s `Pump`, for the head and no other).
+#[verifier::opaque]
 pub open spec fn head_pumped(old: SpecServer, now: u64, rnd: SpecRand, c: ConnId, new: SpecServer) -> bool {
     &&& old.backlog.len() > 0 && old.backlog[0] == c
     &&& old.slots.contains_key(c) && new.slots.contains_key(c)
@@ -73,6 +84,28 @@ pub open spec fn head_pumped(old: SpecServer, now: u64, rnd: SpecRand, c: ConnId
         pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog)
     &&& units_frame(old, new, Some(c))
     &&& new.hist == old.hist
+}
+
+/// `head_pumped` from its parts.
+pub proof fn lemma_head_pumped(
+    old: SpecServer,
+    new: SpecServer,
+    c: ConnId,
+    now: u64,
+    rnd: SpecRand,
+    ev: Seq<AppEvent>,
+    prog: (nat, nat, nat),
+)
+    requires
+        old.backlog.len() > 0 && old.backlog[0] == c,
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog),
+        units_frame(old, new, Some(c)),
+        new.hist == old.hist,
+    ensures
+        head_pumped(old, now, rnd, c, new),
+{
+    reveal(head_pumped);
 }
 
 /// A whole turn after its two observations (`v2`), to `v4`: the ring's head `c` pumped, then the shell's own calls on it
@@ -135,6 +168,14 @@ pub proof fn lemma_unit_tied(
         unit_tied(v2, now, pool, turn_of_unit(src, ran, r.1@, v3.backlog, empty), r.0, v3),
 {
     reveal(unit_tied);
+    let t = turn_of_unit(src, ran, r.1@, v3.backlog, empty);
+    if let Some(c) = t.pumped {
+        let vs = r.2@;
+        assert(head_pumped(v2, now, rnd, c, vs[0]) && slot_tail(c, vs) && vs.last() == v3);
+        assert(exists|rnd: SpecRand, vs: Seq<SpecServer>|
+            #[trigger] head_pumped(v2, now, rnd, c, vs[0]) && slot_tail(c, vs) && vs.last() == v3);
+    }
+    assert(unit_tied(v2, now, pool, t, r.0, v3));
 }
 
 /// The turn's labels, from its unit's and its transmit's.
@@ -273,6 +314,7 @@ pub proof fn lemma_unit_fair(
         turn_fair(a, an, due, turn_of_unit(src, ran, c, b, empty), b, next_after(src, an)),
 {
     reveal(turn_fair);
+    reveal(ring_grew);
 }
 
 /// A run of turns: `rings[k]` and `nexts[k]` before turn `k`, `ts[k]` the turn.
@@ -372,6 +414,7 @@ proof fn lemma_turn_waits(a: Seq<ConnId>, an: bool, t: Turn, z: Seq<ConnId>, zn:
         wait_left(j, zn) + (if t.src is Timer { 0int } else { 1int }) <= wait_left(i, an),
 {
     reveal(turn_fair);
+    reveal(ring_grew);
     if t.src is Backlog {
         assert(a[0] != d);
         assert(t.mid[i - 1] == d);
@@ -393,6 +436,7 @@ proof fn lemma_backlog_served(r: Run, d: ConnId, i: int)
 {
     reveal(run_fair);
     reveal(turn_fair);
+    reveal(ring_grew);
     assert(r.ts.len() > 0);
     if r.ts[0].pumped != Some(d) {
         let j = lemma_turn_waits(r.rings[0], r.nexts[0], r.ts[0], r.rings[1], r.nexts[1], d, i);
@@ -419,6 +463,7 @@ proof fn lemma_socket_asked(r: Run)
 {
     reveal(run_fair);
     reveal(turn_fair);
+    reveal(ring_grew);
     assert(r.ts.len() > 0);
     if !(r.ts[0].src is Datagram || r.ts[0].empty) {
         let q = run_part(r, 1, r.ts.len() as int);
@@ -504,6 +549,7 @@ pub proof fn lemma_sched_push(
     assert(run_fair(q)) by {
         reveal(run_fair);
         reveal(turn_fair);
+    reveal(ring_grew);
         assert forall|k: int| 0 <= k < q.ts.len() implies turn_fair(
             q.rings[k],
             q.nexts[k],
@@ -521,6 +567,7 @@ pub proof fn lemma_sched_push(
     assert(q.ts.last() == t && q.rings.last() == z && q.nexts.last() == zn);
     assert(due == (t.src is Timer)) by {
         reveal(turn_fair);
+    reveal(ring_grew);
     }
     q
 }

@@ -876,6 +876,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         None => {
             let ghost tn = turn_of_unit(Src::Nothing, true, 0, v2.backlog, empty);
             proof {
+                lemma_grew_same(v2.backlog);
                 lemma_unit_fair(v2.backlog, dgrams_next, false, false, empty, Src::Nothing, true, 0, v2.backlog);
                 reveal(unit_tied);
             }
@@ -937,6 +938,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         },
         None => {
             proof {
+                lemma_grew_same(v3.backlog);
                 assert(v3.hist.take(v3.hist.len() as int) =~= v3.hist);
                 assert(v3.hist.subrange(v3.hist.len() as int, v3.hist.len() as int) =~= Seq::<Ev>::empty());
             }

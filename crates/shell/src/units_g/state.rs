@@ -255,6 +255,7 @@ pub proof fn lemma_ring_popped(i0: Seq<u32>, i1: Seq<u32>, c: u32, popped: bool)
         assert(ring_view(m) =~= ring_view(i0).drop_first());
     }
     assert(ring_view(m.push(c)) =~= ring_view(m).push(c as u64));
+    reveal(crate::fair::ring_grew);
 }
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {

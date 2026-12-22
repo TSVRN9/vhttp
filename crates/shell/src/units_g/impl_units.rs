@@ -301,7 +301,6 @@ proof fn lemma_pump_end(
         s1.route == v0.route,
     ensures
         unit_step(v0, Unit::Pump { now, rnd: rs }, s1),
-        head_pumped(v0, now, rs, cc, s1),
         admitted_ok(v0, s1),
 {
     assert(s1.slots.dom() =~= v0.slots.dom());
@@ -831,12 +830,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).v@ == (SpecServer { hist: h, ..old(self).v@ }),
             r.2@ == seq![final(self).v@],
             unit_end(old(self).v@, r, final(self).v@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             r.0 is None,
     {
         let ghost v0 = self.v@;
         self.v = Ghost(SpecServer { hist: h, ..v0 });
         proof {
             assert(self.slots_ok(None));
+            lemma_grew_same(v0.backlog);
         }
         let ghost vs = seq![self.v@];
         (None, Ghost(0), Ghost(vs))
@@ -1048,6 +1049,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             let s1 = r.2@[0];
             lemma_pump_end(v0, s1, cc, now, rand_of(rnd@), ev@, prog);
+            lemma_head_pumped(v0, s1, cc, now, rand_of(rnd@), ev@, prog);
         }
         r
     }
