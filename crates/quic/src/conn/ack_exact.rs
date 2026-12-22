@@ -196,7 +196,7 @@ proof fn lemma_batched_grown(b: Seq<SpecRecBatch>, b1: Seq<SpecRecBatch>, base: 
 
 /// A step after `ack_split`: what it moved is acknowledged or lost as `a` has it.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_split_step(
+pub(super) proof fn lemma_ack_split_step(
     e: Ents,
     m: Ents,
     n: Ents,
@@ -289,7 +289,7 @@ pub(super) proof fn lemma_split_range(
     assert forall|x: int| 0 <= x < m.len() && lo <= (#[trigger] m[x]).0 <= hi implies ack_contains(a, m[x].0) by {
         assert(crate::ack::ack_range(a, idx).0 <= m[x].0 <= crate::ack::ack_range(a, idx).1);
     }
-    lemma_split_step(e, m, n, b, b1, base, k, a, false, lo, hi);
+    lemma_ack_split_step(e, m, n, b, b1, base, k, a, false, lo, hi);
 }
 
 /// The loss pass after the ranges: it finds no acknowledged record, so all it moves is lost, unacknowledged.
@@ -314,7 +314,7 @@ pub(super) proof fn lemma_split_lost(
         none_acked(n, a),
 {
     hide(ack_contains);
-    lemma_split_step(e, m, n, b, b1, base, k, a, true, 0, u64::MAX);
+    lemma_ack_split_step(e, m, n, b, b1, base, k, a, true, 0, u64::MAX);
     reveal(moved_to);
     assert forall|y: int| 0 <= y < n.len() implies !ack_contains(a, #[trigger] n[y].0) by {
         let q = rec_view(n[y].1);
