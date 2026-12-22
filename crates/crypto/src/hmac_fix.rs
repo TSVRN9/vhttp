@@ -248,35 +248,36 @@ fn hmac_run(key: &[u8; 32], a: &[u8; 64], b: &[u8; 64], two: bool) -> (r: ([u8; 
 {
     hide(sha256_compress);
     hide(sha256_words_be);
-    let n: usize = if two {
-        3
+    // One step a block and two for the pads, a constant on each arm: the step bounds read the loop's end from it.
+    let end: usize = if two {
+        5
     } else {
-        2
+        4
     };
     let mut st = SHA256_H0;
     let mut d = [0u8; 32];
     let mut blk = [0u8; 64];
     let mut t: usize = 0;
     // ct: a public count
-    while t < n + 2
+    while t < end
         invariant
-            n == if two { 3usize } else { 2usize },
-            t <= n + 2,
-            t == n + 1 ==> d@ == sha256_words_be(run_st_in(key@, a@, b@, two)),
+            end == if two { 5usize } else { 4usize },
+            t <= end,
+            t == end - 1 ==> d@ == sha256_words_be(run_st_in(key@, a@, b@, two)),
             st@ == run_st(key@, a@, b@, two, t as int),
-        decreases n + 2 - t,
+        decreases end - t,
     {
         if t == 0 {
             blk = pad_key(key, 0x36);
-        } else if t == n {
+        } else if t == end - 2 {
             let (v, _) = words_be(&st);
             d = v;
             st = SHA256_H0;
             blk = pad_key(key, 0x5c);
-        } else if t == n + 1 {
+        } else if t == end - 1 {
             // `d` from the step before: the outer hash's state is `g`
             blk = block_32(&d);
-        } else if t == n - 1 {
+        } else if t == end - 3 {
             blk = *b;
         } else {
             blk = *a;

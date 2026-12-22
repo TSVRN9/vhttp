@@ -240,9 +240,20 @@ pub open spec fn mut_local(b: Body, x: int) -> bool {
     0 <= x < b.locals@.len() && b.locals@[x] is Mut
 }
 
-// A writer loses every local, counters across any `&mut` call included; a frame invariant limiting targets to `RefMut` roots would keep them.
+/// A write through a `&mut` lands in a borrowed local or a slot (`plc`: a `Mut`'s target is borrowed), so every other
+/// local keeps its rel; a `Mut`-typed one may target what was written.
+pub open spec fn writer_rels(b: Body, rels: Seq<Rel>) -> Seq<Rel> {
+    Seq::new(rels.len(), |i: int| if mut_local(b, i) || borrowed(b, i as nat) { Rel::Unknown } else { rels[i] })
+}
+
 pub open spec fn all_unknown(n: nat) -> Seq<Rel> {
     Seq::new(n, |i: int| Rel::Unknown)
+}
+
+/// The rels after a call that writes through a `&mut`: an argument (`wr`), or its destination. With `wr` a projected
+/// destination loses every local: it is walked in a frame the callee has written, of which nothing is known.
+pub open spec fn call_rels(b: Body, rels: Seq<Rel>, wr: bool, dst: Place) -> Seq<Rel> {
+    if wr && dst.proj@.len() != 0 { all_unknown(rels.len()) } else { write_root(b, writer_rels(b, rels), dst.local, Rel::Unknown) }
 }
 
 /// A non-writer write rooted at `r`: `r` gets `rnew`, and a `Mut`-typed local may target a
@@ -326,7 +337,7 @@ pub open spec fn new_cmp(rels: Seq<Rel>, x: usize, rv: Rvalue) -> Option<Cmp> {
 /// A write through `pl`, with `rnew` the rule's rel for an empty-projection `pl`.
 pub open spec fn st_write(b: Body, st: SymSt, pl: Place, rnew: Rel) -> SymSt {
     if writer_place(b, pl) {
-        SymSt { rels: all_unknown(st.rels.len()), cmp: None }
+        SymSt { rels: writer_rels(b, st.rels), cmp: None }
     } else {
         SymSt {
             rels: write_root(b, st.rels, pl.local, if pl.proj@.len() == 0 { rnew } else { Rel::Unknown }),
@@ -381,13 +392,13 @@ pub open spec fn term_rels(b: Body, rels: Seq<Rel>, t: Term, facts: Seq<Fact>) -
     match t {
         Term::Call(Callee::Intr(k), args, dst, _) =>
             if intr_writer(b, k, args@) || writer_place(b, dst) {
-                all_unknown(rels.len())
+                call_rels(b, rels, intr_writer(b, k, args@), dst)
             } else {
                 write_root(b, rels, dst.local, if dst.proj@.len() == 0 { rule_intr(rels, facts, dst.local, k, args@) } else { Rel::Unknown })
             },
         Term::Call(Callee::Fn(_), args, dst, _) =>
             if call_writer(b, args@) || writer_place(b, dst) {
-                all_unknown(rels.len())
+                call_rels(b, rels, call_writer(b, args@), dst)
             } else {
                 write_root(b, rels, dst.local, Rel::Unknown)
             },
@@ -691,6 +702,52 @@ proof fn lemma_setdiscr_only_root(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame,
     ensures only_root(fr, exec_stmt(fr, Stmt::SetDiscr(pl, k)).0, pl.local as nat),
 {
     lemma_nonwriter_root(p, ls, f, fr, pl);
+}
+
+/// Only borrowed locals change, and `r`.
+pub open spec fn only_borrowed(b: Body, cur: Frame, post: Frame, r: nat) -> bool {
+    &&& post.locals.len() == cur.locals.len()
+    &&& forall|x: int| 0 <= x < cur.locals.len() && x != r && !borrowed(b, x as nat) ==> #[trigger] post.locals[x] == cur.locals[x]
+}
+
+/// What `writer_rels` keeps holds after a write that changes borrowed locals and `r` only.
+proof fn lemma_writer_rels(b: Body, rels: Seq<Rel>, pre: Frame, cur: Frame, post: Frame, r: usize)
+    requires
+        rels.len() == cur.locals.len(), rels_sound(rels, pre, cur), only_borrowed(b, cur, post, r as nat),
+        forall|x: int| 0 <= x < cur.locals.len() && !mut_local(b, x) ==> !(#[trigger] cur.locals[x] is Mut),
+    ensures
+        rels_sound(write_root(b, writer_rels(b, rels), r, Rel::Unknown), pre, post),
+        mut_local(b, r as int) ==> rels_sound(writer_rels(b, rels), pre, post),
+{
+    let w = writer_rels(b, rels);
+    assert forall|x: int| 0 <= x < w.len() && (x != r || mut_local(b, r as int)) implies rel_sound(#[trigger] w[x], x as nat, pre, post) by {
+        if !mut_local(b, x) && !borrowed(b, x as nat) {
+            assert(rel_sound(rels[x], x as nat, pre, cur));
+            assert(post.locals[x] == cur.locals[x] && !(cur.locals[x] is Mut));
+            lemma_elems_n(post, cur.locals[x]);
+            lemma_elems_n(cur, cur.locals[x]);
+            lemma_rel_keep(rels[x], x as nat, pre, cur, post);
+        }
+    }
+    let w2 = write_root(b, w, r, Rel::Unknown);
+    assert forall|x: int| 0 <= x < w2.len() implies rel_sound(#[trigger] w2[x], x as nat, pre, post) by {
+        if x != r { assert(rel_sound(w[x], x as nat, pre, post)); }
+    }
+}
+
+/// A local of no `Mut` type holds no `Mut`.
+proof fn lemma_plc_no_mut(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame)
+    requires plc(p, ls, f, fr),
+    ensures forall|x: int| 0 <= x < fr.locals.len() && !mut_local(p.fns@[f as int], x) ==> !(#[trigger] fr.locals[x] is Mut),
+{
+}
+
+/// A write to a place changes its root or a borrowed local.
+proof fn lemma_assign_only_borrowed(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, pl: Place, v: Val)
+    requires plc(p, ls, f, fr), ok_place(p.fns@[f as int], ls[f as int], pl),
+    ensures only_borrowed(p.fns@[f as int], fr, assign(fr, pl, v).0, pl.local as nat),
+{
+    lemma_place_plc(p, ls, f, fr, pl);
 }
 
 /// A write rooted at `r` leaves `len_nat` of another local unless it may target `r`.
@@ -1131,6 +1188,7 @@ proof fn lemma_st_write(p: Program, ls: Seq<FnLab>, f: nat, st: SymSt, pl: Place
     requires
         plc(p, ls, f, cur), st_sound(p.fns@[f as int], st, pre, cur),
         !writer_place(p.fns@[f as int], pl) ==> only_root(cur, post, pl.local as nat),
+        only_borrowed(p.fns@[f as int], cur, post, pl.local as nat),
         pl.proj@.len() == 0 ==> rel_sound(rnew, pl.local as nat, pre, post),
     ensures st_sound(p.fns@[f as int], st_write(p.fns@[f as int], st, pl, rnew), pre, post),
 {
@@ -1139,6 +1197,9 @@ proof fn lemma_st_write(p: Program, ls: Seq<FnLab>, f: nat, st: SymSt, pl: Place
         let r = if pl.proj@.len() == 0 { rnew } else { Rel::Unknown };
         lemma_write_root_sound(p, ls, f, st.rels, pre, cur, post, pl.local, r);
         if let Some(m) = st.cmp { if cmp_keeps(m, pl.local) { lemma_cmp_keep(m, pl.local, cur, post); } }
+    } else {
+        lemma_plc_no_mut(p, ls, f, cur);
+        lemma_writer_rels(b, st.rels, pre, cur, post, pl.local);
     }
 }
 
@@ -1154,6 +1215,7 @@ proof fn lemma_sym_assign(p: Program, ls: Seq<FnLab>, f: nat, st: SymSt, facts: 
     let post = exec_stmt(cur, s).0;
     assert(post == assign(cur, pl, v).0);
     if !writer_place(b, pl) { lemma_assign_only_root(p, ls, f, cur, pl, v); }
+    lemma_assign_only_borrowed(p, ls, f, cur, pl, v);
     if pl.proj@.len() == 0 {
         lemma_assign_local(cur, pl, pl.local, v);
         assert(nth(post.locals, pl.local as nat) == v);
@@ -1176,6 +1238,7 @@ proof fn lemma_sym_stmt(p: Program, ls: Seq<FnLab>, f: nat, st: SymSt, facts: Se
         Stmt::Assign(pl, rv) => lemma_sym_assign(p, ls, f, st, facts, pl, rv, pre, cur),
         Stmt::SetDiscr(pl, k) => {
             if !writer_place(p.fns@[f as int], pl) { lemma_setdiscr_only_root(p, ls, f, cur, pl, k); }
+            lemma_place_plc(p, ls, f, cur, pl);
             lemma_st_write(p, ls, f, st, pl, Rel::Unknown, pre, cur, exec_stmt(cur, s).0);
         },
     }
@@ -1195,6 +1258,7 @@ proof fn lemma_sym_from(p: Program, ls: Seq<FnLab>, f: nat, ss: Seq<Stmt>, k: na
     requires
         cur_ok(p, ls, f, facts, pre, cur), st_sound(p.fns@[f as int], st, pre, cur), k <= ss.len(),
         forall|i: int| 0 <= i < ss.len() ==> ok_stmt(p.fns@[f as int], ls[f as int], #[trigger] ss[i]),
+        forall|i: int| 0 <= i < ss.len() ==> bor_stmt(p.fns@[f as int], #[trigger] ss[i]),
     ensures st_sound(p.fns@[f as int], sym_from(p.fns@[f as int], ss, k, st, facts), pre, exec_stmts(ss, k, cur).0),
     decreases ss.len() - k,
 {
@@ -1225,6 +1289,7 @@ proof fn lemma_block_start(p: Program, ls: Seq<FnLab>, f: nat, b: nat, blk: Bloc
     let st0 = SymSt { rels: Seq::new(body.locals@.len(), |i: int| Rel::Same), cmp: None };
     assert(st_sound(body, st0, fr, fr));
     lemma_sym_from(p, ls, f, blk.stmts@, 0, st0, facts, fr, fr);
+    lemma_bor_block(p.fns@[f as int], b as int);
     lemma_plc_stmts(p, ls, f, blk.stmts@, 0, fr);
     lemma_exec_stmts_len_ok(blk.stmts@, 0, fr);
 }
@@ -1403,6 +1468,51 @@ proof fn lemma_write_back_none(fr: Frame, slots: Seq<Val>, wb: Seq<Option<Loc>>)
     }
 }
 
+/// The write-back of `&mut` arguments changes borrowed locals only.
+proof fn lemma_write_back_borrowed(b: Body, fr: Frame, slots: Seq<Val>, wb: Seq<Option<Loc>>)
+    requires forall|j: int| 0 <= j < wb.len() ==> (#[trigger] wb[j] matches Some(l) ==> (l.root matches Root::Local(z) ==> borrowed(b, z))),
+    ensures
+        write_back(fr, slots, wb).locals.len() == fr.locals.len(),
+        forall|x: int| 0 <= x < fr.locals.len() && !borrowed(b, x as nat) ==> #[trigger] write_back(fr, slots, wb).locals[x] == fr.locals[x],
+    decreases wb.len(),
+{
+    if wb.len() > 0 {
+        let w0 = wb.drop_last();
+        assert forall|j: int| 0 <= j < w0.len() implies (#[trigger] w0[j] matches Some(l) ==> (l.root matches Root::Local(z) ==> borrowed(b, z))) by {
+            assert(w0[j] == wb[j]);
+        }
+        lemma_write_back_borrowed(b, fr, slots, w0);
+        assert(wb[wb.len() - 1] == wb.last());
+    }
+}
+
+/// A call changes its dst's root and borrowed locals.
+proof fn lemma_call_only_borrowed(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, dst: Place, out: Frame, fr1: Frame)
+    requires
+        plc(p, ls, f, fr1), ok_place(p.fns@[f as int], ls[f as int], dst),
+        call_writer(p.fns@[f as int], args) ==> dst.proj@.len() == 0,
+        forall|j: int| 0 <= j < args.len() ==> ok_op(p.fns@[f as int], ls[f as int], #[trigger] args[j]),
+    ensures only_borrowed(p.fns@[f as int], fr1, call_leave(fr1, out, call_enter(p, g, fr1, args).1, dst).0, dst.local as nat),
+{
+    let b = p.fns@[f as int];
+    let wb = call_enter(p, g, fr1, args).1;
+    assert forall|j: int| 0 <= j < wb.len() implies (#[trigger] wb[j] matches Some(l) ==> (l.root matches Root::Local(z) ==> borrowed(b, z))) by {
+        assert(ok_op(b, ls[f as int], args[j]));
+        lemma_eval_op_plc(p, ls, f, fr1, args[j]);
+    }
+    lemma_write_back_borrowed(b, fr1, out.slots, wb);
+    if call_writer(b, args) {
+        lemma_assign_local(write_back(fr1, out.slots, wb), dst, dst.local, nth(out.locals, 0));
+    } else {
+        assert forall|j: int| 0 <= j < wb.len() implies #[trigger] wb[j] is None by {
+            assert(ok_op(b, ls[f as int], args[j]) && !mut_op(b, args[j]));
+            lemma_eval_op_plc(p, ls, f, fr1, args[j]);
+        }
+        lemma_write_back_none(fr1, out.slots, wb);
+        lemma_assign_only_borrowed(p, ls, f, fr1, dst, nth(out.locals, 0));
+    }
+}
+
 /// With no `Mut` argument, a call only writes its dst.
 proof fn lemma_call_only_dst(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, dst: Place, out: Frame, fr1: Frame)
     requires
@@ -1433,6 +1543,28 @@ proof fn lemma_call_sound(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Vec<
     if !call_writer(b, args@) && !writer_place(b, dst) {
         lemma_call_only_dst(p, ls, f, g, args@, dst, out, fr1);
         lemma_write_root_sound(p, ls, f, rels, pre, fr1, call_leave(fr1, out, call_enter(p, g, fr1, args@).1, dst).0, dst.local, Rel::Unknown);
+    } else if !(call_writer(b, args@) && dst.proj@.len() != 0) {
+        lemma_call_only_borrowed(p, ls, f, g, args@, dst, out, fr1);
+        lemma_plc_no_mut(p, ls, f, fr1);
+        lemma_writer_rels(b, rels, pre, fr1, call_leave(fr1, out, call_enter(p, g, fr1, args@).1, dst).0, dst.local);
+    }
+}
+
+/// An intrinsic changes what its `&mut` argument targets.
+proof fn lemma_intr_only_borrowed(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq<Operand>, dst: Place, fr: Frame)
+    requires plc(p, ls, f, fr), ok_intr(p.fns@[f as int], ls[f as int], k, args, dst), intr_writer(p.fns@[f as int], k, args),
+    ensures
+        intr_eff(k, fr, op_vals(fr, args)) matches Some((g, _, _)) ==> g.locals.len() == fr.locals.len()
+            && forall|x: int| 0 <= x < fr.locals.len() && !borrowed(p.fns@[f as int], x as nat) ==> #[trigger] g.locals[x] == fr.locals[x],
+{
+    let vs = op_vals(fr, args);
+    lemma_arg_val(p, ls, f, fr, args, 0);
+    lemma_eval_op_plc(p, ls, f, fr, args[0]);
+    match k {
+        Intrinsic::VecPush => lemma_eff_push(fr, vs),
+        Intrinsic::VecSet => lemma_eff_vec_set(fr, vs),
+        Intrinsic::VecExtendFromSlice => lemma_eff_extend(fr, vs),
+        _ => lemma_eff_truncate(fr, vs),
     }
 }
 
@@ -1553,6 +1685,19 @@ proof fn lemma_intr_sound(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args
         }
         let rnew = if dst.proj@.len() == 0 { rule_intr(rels, facts, dst.local, k, args@) } else { Rel::Unknown };
         lemma_write_root_sound(p, ls, f, rels, pre, fr1, post, dst.local, rnew);
+    } else if !(intr_writer(b, k, args@) && dst.proj@.len() != 0) {
+        let (g, r, _) = intr_eff(k, fr1, op_vals(fr1, args@)).unwrap();
+        let post = exec_intr(k, fr1, args@, dst).unwrap().0;
+        assert(post == assign(g, dst, r).0);
+        if intr_writer(b, k, args@) {
+            lemma_intr_only_borrowed(p, ls, f, k, args@, dst, fr1);
+            lemma_assign_local(g, dst, dst.local, r);
+        } else {
+            lemma_intr_keeps(p, ls, f, k, args@, dst, fr1);
+            lemma_assign_only_borrowed(p, ls, f, fr1, dst, r);
+        }
+        lemma_plc_no_mut(p, ls, f, fr1);
+        lemma_writer_rels(b, rels, pre, fr1, post, dst.local);
     }
 }
 
@@ -1624,6 +1769,30 @@ proof fn lemma_state2(b: Body, s0: Stmt, s1: Stmt, facts: Seq<Fact>)
     let ss = seq![s0, s1];
     assert(ss[0] == s0 && ss[1] == s1);
     reveal_with_fuel(sym_from, 3);
+}
+
+/// After `(*_2) = ..` a counter that is never borrowed keeps its rel.
+pub proof fn sanity_writer_keeps(b: Body, d: Place, rv: Rvalue, facts: Seq<Fact>)
+    requires
+        b.locals@.len() == 5, b.locals@[2] is Mut, !(b.locals@[4] is Mut), !borrowed(b, 4),
+        d.local == 2, d.proj@.len() == 1, d.proj@[0] is Deref,
+    ensures sym_stmts(b, seq![Stmt::Assign(d, rv)], facts).rel[4] is Same,
+{
+    let ss = seq![Stmt::Assign(d, rv)];
+    assert(ss[0] == Stmt::Assign(d, rv));
+    reveal_with_fuel(sym_from, 2);
+}
+
+/// Control: with `&mut _4` anywhere in the body, the same write loses `_4`.
+pub proof fn sanity_writer_loses(b: Body, d: Place, rv: Rvalue, facts: Seq<Fact>, i: int, j: int)
+    requires
+        b.locals@.len() == 5, b.locals@[2] is Mut, d.local == 2, d.proj@.len() == 1, d.proj@[0] is Deref,
+        0 <= i < b.blocks@.len(), 0 <= j < b.blocks@[i].stmts@.len(), borrows(b.blocks@[i].stmts@[j], 4),
+    ensures sym_stmts(b, seq![Stmt::Assign(d, rv)], facts).rel[4] is Unknown,
+{
+    let ss = seq![Stmt::Assign(d, rv)];
+    assert(ss[0] == Stmt::Assign(d, rv));
+    reveal_with_fuel(sym_from, 2);
 }
 
 /// `_3 = copy (*_2); _4 = Len(_3)` gives `_4` `ValLe(Len(2))`.

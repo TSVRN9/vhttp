@@ -587,6 +587,29 @@ pub proof fn lemma_walk_plc(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, ps: S
     }
 }
 
+/// A cursor's root, if a local, is `x` or a borrowed one.
+pub open spec fn rt_inv(b: Body, x: nat, c: Cur) -> bool {
+    match c { Cur::L(a) => (a.root matches Root::Local(z) ==> z == x || borrowed(b, z)), Cur::V(_) => true }
+}
+
+proof fn lemma_step_rt(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, x: nat, c: Cur, pr: Proj)
+    requires plc(p, ls, f, fr), rt_inv(p.fns@[f as int], x, c),
+    ensures rt_inv(p.fns@[f as int], x, step(fr, c, pr).0),
+{
+    if let (Proj::Deref, Cur::L(a)) = (pr, c) { lemma_read_loc_mut(p, ls, f, fr, a); }
+}
+
+pub proof fn lemma_walk_rt(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, ps: Seq<Proj>, k: nat, x: nat, c: Cur)
+    requires plc(p, ls, f, fr), k <= ps.len(), rt_inv(p.fns@[f as int], x, c),
+    ensures rt_inv(p.fns@[f as int], x, walk(fr, ps, k, c).0),
+    decreases ps.len() - k,
+{
+    if k < ps.len() {
+        lemma_step_rt(p, ls, f, fr, x, c, ps[k as int]);
+        lemma_walk_rt(p, ls, f, fr, ps, k + 1, x, step(fr, c, ps[k as int]).0);
+    }
+}
+
 /// `wr_inv` cursors read no `Mut`.
 pub proof fn lemma_wr_read(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, c: Cur)
     requires plc(p, ls, f, fr), wr_inv(p.fns@[f as int], fr, c),
@@ -607,7 +630,8 @@ pub proof fn lemma_place_plc(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, pl: 
         &&& mut_pl(b, pl) ==> read_place(fr, pl).0 == fr.locals[pl.local as int]
             && place_loc(fr, pl) == Some((local_loc(pl.local as nat), Seq::<Event>::empty()))
         &&& place_loc(fr, pl) matches Some((loc, _)) ==> root_lab(l, loc.root) == lab(l, pl.local as nat)
-        &&& refmut_ok(b, pl) ==> (place_loc(fr, pl) matches Some((loc, _)) ==> tgt_ok(b, l, fr, loc, lab(l, pl.local as nat)))
+        &&& refmut_ok(b, pl) && borrowed(b, pl.local as nat) ==> (place_loc(fr, pl) matches Some((loc, _)) ==> tgt_ok(b, l, fr, loc, lab(l, pl.local as nat)))
+        &&& place_loc(fr, pl) matches Some((loc, _)) ==> (loc.root matches Root::Local(z) ==> z == pl.local as nat || borrowed(b, z))
     }),
 {
     let (b, l) = (p.fns@[f as int], ls[f as int]);
@@ -616,6 +640,7 @@ pub proof fn lemma_place_plc(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, pl: 
     // labels: the two-frame walk lemma on (fr, fr)
     lemma_agree_refl(p, ls, f, fr);
     lemma_walk_agree(p, ls, f, fr, fr, ps, 0, c0, c0, lab(l, x));
+    lemma_walk_rt(p, ls, f, fr, ps, 0, x, c0);
     if !(b.locals@[x as int] is Mut) {
         lemma_walk_plc(p, ls, f, fr, ps, 0, c0);
         lemma_wr_read(p, ls, f, fr, place_walk(fr, pl).0);
@@ -743,7 +768,9 @@ pub proof fn lemma_eval_rv_plc(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, rv
 
 /// `dst = &mut q` keeps `plc`: the new `Mut` targets `q`'s root, whose label is `lab(dst)`.
 pub proof fn lemma_plc_refmut(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, pl: Place, q: Place)
-    requires plc(p, ls, f, fr), ok_stmt(p.fns@[f as int], ls[f as int], Stmt::Assign(pl, Rvalue::RefMut(q))),
+    requires
+        plc(p, ls, f, fr), ok_stmt(p.fns@[f as int], ls[f as int], Stmt::Assign(pl, Rvalue::RefMut(q))),
+        borrowed(p.fns@[f as int], q.local as nat),
     ensures plc(p, ls, f, exec_stmt(fr, Stmt::Assign(pl, Rvalue::RefMut(q))).0),
 {
     let (b, l) = (p.fns@[f as int], ls[f as int]);
@@ -816,9 +843,19 @@ pub proof fn lemma_plc_setdiscr(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, p
     }
 }
 
+/// A block's statements borrow only what the body borrows.
+pub proof fn lemma_bor_block(b: Body, i: int)
+    requires 0 <= i < b.blocks@.len(),
+    ensures forall|k: int| 0 <= k < b.blocks@[i].stmts@.len() ==> bor_stmt(b, #[trigger] b.blocks@[i].stmts@[k]),
+{
+    assert forall|k: int| 0 <= k < b.blocks@[i].stmts@.len() implies bor_stmt(b, #[trigger] b.blocks@[i].stmts@[k]) by {
+        if let Stmt::Assign(_, Rvalue::RefMut(q)) = b.blocks@[i].stmts@[k] { assert(borrows(b.blocks@[i].stmts@[k], q.local as nat)); }
+    }
+}
+
 /// `ok_stmt` keeps `plc`.
 pub proof fn lemma_plc_stmt(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, s: Stmt)
-    requires plc(p, ls, f, fr), ok_stmt(p.fns@[f as int], ls[f as int], s),
+    requires plc(p, ls, f, fr), ok_stmt(p.fns@[f as int], ls[f as int], s), bor_stmt(p.fns@[f as int], s),
     ensures plc(p, ls, f, exec_stmt(fr, s).0),
 {
     match s {

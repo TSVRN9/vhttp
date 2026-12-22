@@ -75,6 +75,7 @@ pub proof fn lemma_assign_agree(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame, 
 pub proof fn ni_assign(p: Program, ls: Seq<FnLab>, f: nat, pl: Place, rv: Rvalue, fr1: Frame, fr2: Frame)
     requires
         ok_stmt(p.fns@[f as int], ls[f as int], Stmt::Assign(pl, rv)),
+        bor_stmt(p.fns@[f as int], Stmt::Assign(pl, rv)),
         agree(p, ls, f, fr1, fr2), plc(p, ls, f, fr1), plc(p, ls, f, fr2),
     ensures ({
         let s = Stmt::Assign(pl, rv);
@@ -123,7 +124,7 @@ pub proof fn ni_setdiscr(p: Program, ls: Seq<FnLab>, f: nat, pl: Place, k: usize
 
 pub proof fn ni_stmt(p: Program, ls: Seq<FnLab>, f: nat, s: Stmt, fr1: Frame, fr2: Frame)
     requires
-        ok_stmt(p.fns@[f as int], ls[f as int], s),
+        ok_stmt(p.fns@[f as int], ls[f as int], s), bor_stmt(p.fns@[f as int], s),
         agree(p, ls, f, fr1, fr2), plc(p, ls, f, fr1), plc(p, ls, f, fr2),
     ensures
         exec_stmt(fr1, s).1 == exec_stmt(fr2, s).1,
@@ -140,6 +141,7 @@ pub proof fn ni_stmts(p: Program, ls: Seq<FnLab>, f: nat, ss: Seq<Stmt>, k: nat,
     requires
         k <= ss.len(),
         forall|i: int| 0 <= i < ss.len() ==> ok_stmt(p.fns@[f as int], ls[f as int], #[trigger] ss[i]),
+        forall|i: int| 0 <= i < ss.len() ==> bor_stmt(p.fns@[f as int], #[trigger] ss[i]),
         agree(p, ls, f, fr1, fr2), plc(p, ls, f, fr1), plc(p, ls, f, fr2),
     ensures
         exec_stmts(ss, k, fr1).1 == exec_stmts(ss, k, fr2).1,
@@ -591,6 +593,7 @@ pub proof fn lemma_block(p: Program, ls: Seq<FnLab>, f: nat, b: nat, fr1: Frame,
     assert(ok_block(p, ls, f, blk));
     assert(wf_body(p, f));
     assert(wf_block(p, f, blk));
+    lemma_bor_block(p.fns@[f as int], b as int);
     ni_stmts(p, ls, f, blk.stmts@, 0, fr1, fr2);
 }
 
