@@ -264,6 +264,22 @@ impl<K: Kv> Mvcc<K> {
         &&& forall|i: int| 0 <= i < self.undo@.len() ==> #[trigger] self.undoes(i)
     }
 
+    /// The layer below, for whoever must tie `hist` to the devices.
+    pub closed spec fn kv(&self) -> K {
+        self.kv
+    }
+
+    /// What the `Kv` is known to be while this store is in use.
+    pub proof fn lemma_kv(&self)
+        requires
+            self.inv(),
+        ensures
+            self.kv().wf(),
+            !self.view().dead ==> !self.kv().dead() && self.kv().view() == self.view().at(self.view().latest() as int),
+            self.view().durable == self.view().latest(),
+    {
+    }
+
     /// The versioned store of what `kv` holds, as version 0.
     pub fn open(kv: K) -> (r: Self)
         requires
@@ -274,6 +290,7 @@ impl<K: Kv> Mvcc<K> {
             !r.view().dead,
             r.view().durable == r.view().latest(),
             r.view().at(r.view().latest() as int) == kv.view(),
+            r.kv() == kv,
             r.hist() == kv.hist(),
     {
         let ghost v = StoreView {
@@ -389,8 +406,8 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
         self.ok()
     }
 
-    closed spec fn hist(&self) -> History<KvMap> {
-        self.kv.hist()
+    open spec fn hist(&self) -> History<KvMap> {
+        self.kv().hist()
     }
 
     proof fn lemma_ok(&self) {

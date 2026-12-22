@@ -229,3 +229,32 @@ fn random_schedules_are_serial_in_commit_order() {
     }
     assert!(commits > 1000 && conflicts > 100, "{commits} {conflicts}");
 }
+
+/// The read set is as large as what was read, however often and in whatever order.
+#[test]
+fn a_read_set_holds_ranges_once() {
+    use db_txn::range::{KeyRange, ReadSet};
+    let mut s = ReadSet::new();
+    let mut seen = [false; 256];
+    let mut x = 1u32;
+    for _ in 0..5000 {
+        x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        let lo = (x >> 8) as u8;
+        let hi = lo.saturating_add((x >> 24) as u8 % 5);
+        s.add(KeyRange { lo: vec![lo], hi: Some(vec![hi]) });
+        for k in lo..hi {
+            seen[k as usize] = true;
+        }
+        let runs = (0..256).filter(|&k| seen[k] && (k == 0 || !seen[k - 1])).count();
+        assert_eq!(s.spans.len(), runs);
+        for sp in &s.spans {
+            assert!((sp.lo[0]..sp.hi.as_ref().unwrap()[0]).all(|k| seen[k as usize]));
+        }
+        if x % 97 == 0 {
+            s = ReadSet::new();
+            seen = [false; 256];
+        }
+    }
+    s.add(KeyRange { lo: vec![], hi: None });
+    assert_eq!(s.spans.len(), 1);
+}
