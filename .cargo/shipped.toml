@@ -32,8 +32,8 @@ rustflags = ["--cfg", "verus_keep_ghost", "-Zinline-mir=no"]
 # them, so they are repeated) plus -Zalways-encode-mir, so the crates compiled after them see all their bodies. For wire
 # and byteq it changes rmeta, not the object code; for vest_lib it also changes h3's and quic's (more of its MIR is
 # available to them), and it is required: under -Zinline-mir=no rustc no longer encodes small non-#[inline] fns such as
-# vest_lib's ParseError::unexpected_eof, which the parsers' roots call. h3, quic, quictls and shell have it so that the
-# server binary's dump holds every body its budgeted fns reach (ctmir::paid_loops: a callee without a body may loop). For h3, quic and quictls together (2026-12-22) 1961 of
+# vest_lib's ParseError::unexpected_eof, which the parsers' roots call. h3, loader, quic, quictls and shell have it so that the
+# server binary's dump holds every body the server runs (ctmir::cost_ctl: a callee without a body may loop). For h3, quic and quictls together (2026-12-22) 1961 of
 # the server's 1964 fn bodies stay the same, crypto's among them; quictls::qsg::feed, qsg::tls_tp's on_crypto and
 # shell::units_g::tail differ by 2 or 3 instructions. scripts/ct-check.sh fails unless these entries
 # are exactly that set and each list is exactly the profile's plus that one flag (ct-lib.sh `shipped_check`).
@@ -58,6 +58,16 @@ rustflags = [
 ]
 
 [profile.release.package.h3]
+rustflags = [
+    "--cfg", "verus_keep_ghost", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
+    "-Zcrate-attr=register_tool(verus)", "-Zcrate-attr=register_tool(verifier)",
+    "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)",
+    "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
+    "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
+    "-Aunexpected_cfgs", "-Zalways-encode-mir",
+]
+
+[profile.release.package.loader]
 rustflags = [
     "--cfg", "verus_keep_ghost", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
     "-Zcrate-attr=register_tool(verus)", "-Zcrate-attr=register_tool(verifier)",

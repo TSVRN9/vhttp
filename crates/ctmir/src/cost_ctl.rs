@@ -10,7 +10,10 @@
 //! cost, by reading) count one step; `bulk` (one fill or block copy of a length it ticks itself, by reading) at most
 //! `BULK` per unit it ticks and `BULK` more; `open` is not yet shown and counts one step, so the claim says nothing of the
 //! time spent inside. An instance that no line names and that has no body is refused.
-//! A panic ends the program (`panic = "abort"`), so `Assert`'s failure and `unwind` edges are not followed.
+//! A statement counts one step whatever it moves, `copy_nonoverlapping` of a length included: that debt and the `open` rows
+//! are carryover cat-C15-semantic-cost.
+//! A panic ends the program (`panic = "abort"`), so `Assert`'s failure and `unwind` edges are not followed, and nothing is
+//! asked of a block that only they lead to (`DEAD`).
 use crate::eval_tab::{tabs, t_callee_of, t_drop_row, t_inst_idx, t_adt_row, t_proj_ty, t_rigid, Tabs};
 #[cfg(verus_keep_ghost)]
 use crate::eval_tab::tabs_ok;
@@ -190,10 +193,15 @@ pub open spec fn ctl_ok(m: MirCrate, ls: Seq<Seq<u8>>, i: nat, k1: nat, k0: nat)
 
 // ------------------------------------------------------------------ the certificate: a potential per block
 
+/// The potential of a block no run from block 0 comes to (a panic's cleanup): nothing is asked of it, and no other block
+/// may lead to it.
+pub const DEAD: u64 = 0xFFFF_FFFF_FFFF_FFFF;
+
 /// `p[k]` steps are enough from block `k` when each tick brings `k1`; a run that returns leaves `r` of them.
 pub open spec fn edge_ok(p: Seq<Vec<u64>>, r: Seq<u64>, k1: u64, x: Blk, i: int, k: int) -> bool {
     let me = p[i]@[k] as int;
-    let on = |w: int| forall|q: int| 0 <= q < x.ss.len() ==> (#[trigger] x.ss[q]) < p[i]@.len() && me >= w + p[i]@[x.ss[q] as int];
+    let on = |w: int| forall|q: int| 0 <= q < x.ss.len() ==> (#[trigger] x.ss[q]) < p[i]@.len() && p[i]@[x.ss[q] as int] != DEAD && me >= w + p[i]@[x.ss[q] as int];
+    me == DEAD || {
     &&& me >= x.c
     &&& match x.tk {
         Tk::Bad => false,
@@ -203,7 +211,9 @@ pub open spec fn edge_ok(p: Seq<Vec<u64>>, r: Seq<u64>, k1: u64, x: Blk, i: int,
         Tk::Const => on((x.c + 1) as int),
         Tk::Tick => on(x.c + 1 - k1 as int),
         Tk::Bulk => k1 >= BULK && me >= x.c + BULK && on(x.c + BULK),
-        Tk::In(j) => j < p.len() && p[j as int]@.len() > 0 && me >= x.c + p[j as int]@[0] && on(x.c + p[j as int]@[0] - r[j as int]),
+        Tk::In(j) => j < p.len() && p[j as int]@.len() > 0 && p[j as int]@[0] != DEAD && me >= x.c + p[j as int]@[0]
+            && on(x.c + p[j as int]@[0] - r[j as int]),
+    }
     }
 }
 
@@ -225,7 +235,7 @@ pub open spec fn paid(p: Seq<Vec<u64>>, r: Seq<u64>, k1: u64, i: nat, k: nat, fi
 
 /// The certificate holds of every run of `run`.
 pub open spec fn all_paid(run: Runs, p: Seq<Vec<u64>>, r: Seq<u64>, k1: u64) -> bool {
-    forall|i: nat, k: nat, fin: bool, n: int, t: int| i < p.len() && k < p[i as int]@.len() && #[trigger] run(i, k, fin, n, t)
+    forall|i: nat, k: nat, fin: bool, n: int, t: int| i < p.len() && k < p[i as int]@.len() && p[i as int]@[k as int] != DEAD && #[trigger] run(i, k, fin, n, t)
         ==> paid(p, r, k1, i, k, fin, n, t)
 }
 
@@ -235,6 +245,7 @@ proof fn lemma_blk(run: Runs, p: Seq<Vec<u64>>, r: Seq<u64>, k1: u64, x: Blk, i:
         all_paid(run, p, r, k1),
         i < p.len(),
         k < p[i as int]@.len(),
+        p[i as int]@[k as int] != DEAD,
         edge_ok(p, r, k1, x, i as int, k as int),
         from_blk(run, i, x, fin, n, t),
     ensures
@@ -292,7 +303,7 @@ pub proof fn lemma_cert(m: MirCrate, ls: Seq<Seq<u8>>, p: Seq<Vec<u64>>, r: Seq<
     if fuel > 0 {
         let run = runs(m, ls, (fuel - 1) as nat);
         lemma_cert(m, ls, p, r, k1, (fuel - 1) as nat);
-        assert forall|i: nat, k: nat, fin: bool, n: int, t: int| i < p.len() && k < p[i as int]@.len() && #[trigger] runs(m, ls, fuel)(i, k, fin, n, t)
+        assert forall|i: nat, k: nat, fin: bool, n: int, t: int| i < p.len() && k < p[i as int]@.len() && p[i as int]@[k as int] != DEAD && #[trigger] runs(m, ls, fuel)(i, k, fin, n, t)
             implies paid(p, r, k1, i, k, fin, n, t) by {
             assert(p[i as int]@.len() > 0);
             assert(inst_ok(m, ls, p, r, k1, i as int));
@@ -305,7 +316,7 @@ pub proof fn lemma_cert(m: MirCrate, ls: Seq<Seq<u8>>, p: Seq<Vec<u64>>, r: Seq<
 
 /// A certificate bounds every run of an instance it covers.
 pub proof fn lemma_ctl(m: MirCrate, ls: Seq<Seq<u8>>, p: Seq<Vec<u64>>, r: Seq<u64>, k1: u64, i: nat)
-    requires cert_ok(m, ls, p, r, k1), i < p.len(), p[i as int]@.len() > 0,
+    requires cert_ok(m, ls, p, r, k1), i < p.len(), p[i as int]@.len() > 0, p[i as int]@[0] != DEAD,
     ensures ctl_ok(m, ls, i, k1 as nat, p[i as int]@[0] as nat),
 {
     assert forall|fin: bool, n: int, t: int, fuel: nat| #[trigger] ctl_run(m, ls, i, 0, fin, n, t, fuel) implies n <= k1 * t + p[i as int]@[0] by {
@@ -499,17 +510,19 @@ pub const CAP: usize = 0x4000_0000;
 /// `me >= w + p[s]` for each successor `s`, `w = a - b`.
 fn on_x(pi: &Vec<u64>, me: u64, a: u128, b: u64, ss: &Vec<usize>) -> (r: bool)
     requires a < 0x1_0000_0000_0000_0000_0000,
-    ensures r ==> forall|q: int| 0 <= q < ss@.len() ==> (#[trigger] ss@[q]) < pi@.len() && me as int >= a - b + pi@[ss@[q] as int],
+    ensures r ==> forall|q: int| 0 <= q < ss@.len() ==> (#[trigger] ss@[q]) < pi@.len() && pi@[ss@[q] as int] != DEAD
+        && me as int >= a - b + pi@[ss@[q] as int],
 {
     let mut q: usize = 0;
     while q < ss.len()
         invariant
             q <= ss@.len(), a < 0x1_0000_0000_0000_0000_0000,
-            forall|z: int| 0 <= z < q ==> (#[trigger] ss@[z]) < pi@.len() && me as int >= a - b + pi@[ss@[z] as int],
+            forall|z: int| 0 <= z < q ==> (#[trigger] ss@[z]) < pi@.len() && pi@[ss@[z] as int] != DEAD
+                && me as int >= a - b + pi@[ss@[z] as int],
         decreases ss.len() - q,
     {
         let s = ss[q];
-        if s >= pi.len() || (me as u128) + (b as u128) < a + (pi[s] as u128) { return false; }
+        if s >= pi.len() || pi[s] == DEAD || (me as u128) + (b as u128) < a + (pi[s] as u128) { return false; }
         q += 1;
     }
     true
@@ -521,6 +534,7 @@ fn edge_x(p: &Vec<Vec<u64>>, r: &Vec<u64>, k1: u64, x: &Node, i: usize, k: usize
 {
     let me = p[i][k];
     let c = x.c as u128;
+    if me == DEAD { return true; }
     if me < x.c { return false; }
     let ok = match x.tk {
         Tk::Bad => false,
@@ -531,7 +545,7 @@ fn edge_x(p: &Vec<Vec<u64>>, r: &Vec<u64>, k1: u64, x: &Node, i: usize, k: usize
         Tk::Tick => on_x(&p[i], me, c + 1, k1, &x.ss),
         Tk::Bulk => k1 >= BULK && me as u128 >= c + BULK as u128 && on_x(&p[i], me, c + BULK as u128, 0, &x.ss),
         Tk::In(j) => {
-            if j >= p.len() || p[j].len() == 0 { return false; }
+            if j >= p.len() || p[j].len() == 0 || p[j][0] == DEAD { return false; }
             let pj = p[j][0] as u128;
             me as u128 >= c + pj && on_x(&p[i], me, c + pj, r[j], &x.ss)
         },
@@ -655,9 +669,44 @@ fn best(v: &Vec<i64>, ss: &Vec<usize>) -> (r: i64)
     b
 }
 
+/// The blocks a run from block 0 can come to.
+fn alive(g: &Vec<Node>) -> (r: Vec<bool>)
+    ensures r@.len() == g@.len(),
+{
+    let n = g.len();
+    let mut r: Vec<bool> = Vec::new();
+    while r.len() < n
+        invariant r@.len() <= n,
+        decreases n - r.len(),
+    { r.push(false); }
+    let mut st: Vec<usize> = Vec::new();
+    st.push(0);
+    let mut fuel: usize = CAP;
+    while st.len() > 0 && fuel > 0
+        invariant r@.len() == n, n == g@.len(),
+        decreases fuel,
+    {
+        fuel -= 1;
+        if let Some(k) = st.pop() {
+            if k < n && !r[k] {
+                r.set(k, true);
+                let ss = &g[k].ss;
+                let mut q: usize = 0;
+                while q < ss.len()
+                    decreases ss.len() - q,
+                {
+                    st.push(ss[q]);
+                    q += 1;
+                }
+            }
+        }
+    }
+    r
+}
+
 /// Longest paths of one graph given the callees': `(q, s, settled)`, per block to the return and to any point.
-fn relax(g: &Vec<Node>, so: &Sol, k1: i64) -> (r: (Vec<i64>, Vec<i64>, bool))
-    requires sol_ok(*so, so.net@.len()), 0 <= k1 <= BIG,
+fn relax(g: &Vec<Node>, lv: &Vec<bool>, so: &Sol, k1: i64) -> (r: (Vec<i64>, Vec<i64>, bool))
+    requires sol_ok(*so, so.net@.len()), 0 <= k1 <= BIG, lv@.len() == g@.len(),
     ensures r.0@.len() == g@.len(), r.1@.len() == g@.len(), in_cap(r.0@), in_cap(r.1@),
 {
     let n = g.len();
@@ -667,16 +716,17 @@ fn relax(g: &Vec<Node>, so: &Sol, k1: i64) -> (r: (Vec<i64>, Vec<i64>, bool))
     let mut pass: usize = 0;
     let mut moved = true;
     while moved && pass < n + 2
-        invariant n < CAP, n == g@.len(), q@.len() == n, s@.len() == n, in_cap(q@), in_cap(s@), sol_ok(*so, so.net@.len()), 0 <= k1 <= BIG,
+        invariant n < CAP, n == g@.len(), lv@.len() == n, q@.len() == n, s@.len() == n, in_cap(q@), in_cap(s@), sol_ok(*so, so.net@.len()), 0 <= k1 <= BIG,
         decreases n + 2 - pass,
     {
         moved = false;
         let mut k = n;
         while k > 0
-            invariant k <= n, n == g@.len(), q@.len() == n, s@.len() == n, in_cap(q@), in_cap(s@), sol_ok(*so, so.net@.len()), 0 <= k1 <= BIG,
+            invariant k <= n, n == g@.len(), lv@.len() == n, q@.len() == n, s@.len() == n, in_cap(q@), in_cap(s@), sol_ok(*so, so.net@.len()), 0 <= k1 <= BIG,
             decreases k,
         {
             k -= 1;
+            if !lv[k] { continue; }
             let x = &g[k];
             let c: i64 = if x.c < 0x1000_0000 { x.c as i64 } else { BIG };
             let (w, top) = match x.tk {
@@ -697,7 +747,7 @@ fn relax(g: &Vec<Node>, so: &Sol, k1: i64) -> (r: (Vec<i64>, Vec<i64>, bool))
 }
 
 /// The instances `gs` enters, callees before callers where there is no cycle.
-fn post_order(gs: &Vec<Vec<Node>>, roots: &Vec<usize>) -> (r: Vec<usize>)
+fn post_order(gs: &Vec<Vec<Node>>, lv: &Vec<Vec<bool>>, roots: &Vec<usize>) -> (r: Vec<usize>)
     ensures forall|k: int| 0 <= k < r@.len() ==> (#[trigger] r@[k]) < gs@.len(),
 {
     let n = gs.len();
@@ -731,6 +781,7 @@ fn post_order(gs: &Vec<Vec<Node>>, roots: &Vec<usize>) -> (r: Vec<usize>)
             st.pop();
         } else {
             st.set(e, (i, k + 1));
+            if !(i < lv.len() && k < lv[i].len() && lv[i][k]) { continue; }
             if let Tk::In(j) = gs[i][k].tk {
                 if j < n && !seen[j] { seen.set(j, true); st.push((j, 0)); }
             }
@@ -739,14 +790,30 @@ fn post_order(gs: &Vec<Vec<Node>>, roots: &Vec<usize>) -> (r: Vec<usize>)
     out
 }
 
+pub open spec fn lives_ok(gs: Seq<Vec<Node>>, lv: Seq<Vec<bool>>) -> bool {
+    lv.len() == gs.len() && forall|i: int| 0 <= i < gs.len() ==> (#[trigger] lv[i])@.len() == gs[i]@.len()
+}
+
+fn lives(gs: &Vec<Vec<Node>>) -> (r: Vec<Vec<bool>>)
+    ensures lives_ok(gs@, r@),
+{
+    let mut r: Vec<Vec<bool>> = Vec::new();
+    while r.len() < gs.len()
+        invariant r@.len() <= gs@.len(), forall|i: int| 0 <= i < r@.len() ==> (#[trigger] r@[i])@.len() == gs@[i]@.len(),
+        decreases gs.len() - r.len(),
+    { r.push(alive(&gs[r.len()])); }
+    r
+}
+
 /// The certificate the paths give, and the instances with a cycle that no tick pays (taken as free where they are called,
 /// to find the next): the checker decides.
 pub struct Guess { pub p: Vec<Vec<u64>>, pub r: Vec<u64>, pub unpaid: Vec<usize> }
 
 fn up(x: i64) -> u64 { if x > 0 { x as u64 } else { 0 } }
 
-fn solve(gs: &Vec<Vec<Node>>, ord: &Vec<usize>, k1: u64) -> (o: Guess)
-    requires forall|k: int| 0 <= k < ord@.len() ==> (#[trigger] ord@[k]) < gs@.len(),
+fn solve(gs: &Vec<Vec<Node>>, lv: &Vec<Vec<bool>>, ord: &Vec<usize>, k1: u64) -> (o: Guess)
+    requires lives_ok(gs@, lv@),
+        forall|k: int| 0 <= k < ord@.len() ==> (#[trigger] ord@[k]) < gs@.len(),
     ensures o.p@.len() == gs@.len(), o.r@.len() == gs@.len(),
 {
     let n = gs.len();
@@ -763,7 +830,7 @@ fn solve(gs: &Vec<Vec<Node>>, ord: &Vec<usize>, k1: u64) -> (o: Guess)
     let mut open = true;  // instances not found to return are still to be taken as net 0
     let mut go = true;
     while go && fuel > 0
-        invariant n == gs@.len(), off@.len() == n, sol_ok(so, n as nat), 0 <= k1i <= 0x1_0000_0000, round <= 60,
+        invariant lives_ok(gs@, lv@), n == gs@.len(), off@.len() == n, sol_ok(so, n as nat), 0 <= k1i <= 0x1_0000_0000, round <= 60,
             forall|k: int| 0 <= k < ord@.len() ==> (#[trigger] ord@[k]) < n,
         decreases fuel,
     {
@@ -771,13 +838,13 @@ fn solve(gs: &Vec<Vec<Node>>, ord: &Vec<usize>, k1: u64) -> (o: Guess)
         let mut moved = false;
         let mut a: usize = 0;
         while a < ord.len()
-            invariant n == gs@.len(), off@.len() == n, sol_ok(so, n as nat), 0 <= k1i <= 0x1_0000_0000, round <= 60,
+            invariant lives_ok(gs@, lv@), n == gs@.len(), off@.len() == n, sol_ok(so, n as nat), 0 <= k1i <= 0x1_0000_0000, round <= 60,
                 forall|k: int| 0 <= k < ord@.len() ==> (#[trigger] ord@[k]) < n,
             decreases ord.len() - a,
         {
             let i = ord[a];
             if !off[i] && gs[i].len() > 0 {
-                let (q, s, settled) = relax(&gs[i], &so, k1i);
+                let (q, s, settled) = relax(&gs[i], &lv[i], &so, k1i);
                 let up1 = q[0] > so.net[i] || s[0] > so.peak[i];
                 // an own cycle, or the first of the instances of a recursion that still grow
                 if !settled || (up1 && round == 60) {
@@ -819,24 +886,24 @@ fn solve(gs: &Vec<Vec<Node>>, ord: &Vec<usize>, k1: u64) -> (o: Guess)
     { p.push(Vec::new()); r.push(0); }
     let mut a: usize = 0;
     while a < ord.len()
-        invariant n == gs@.len(), p@.len() == n, r@.len() == n, sol_ok(so, n as nat), 0 <= k1i <= 0x1_0000_0000,
+        invariant lives_ok(gs@, lv@), n == gs@.len(), p@.len() == n, r@.len() == n, sol_ok(so, n as nat), 0 <= k1i <= 0x1_0000_0000,
             forall|k: int| 0 <= k < ord@.len() ==> (#[trigger] ord@[k]) < n,
         decreases ord.len() - a,
     {
         let i = ord[a];
         if gs[i].len() > 0 {
-            let (q, s, _) = relax(&gs[i], &so, k1i);
+            let (q, s, _) = relax(&gs[i], &lv[i], &so, k1i);
             // what is left at a return: `p[0] - r` is the net cost
             let ri = max(0, max(0, s[0]) - (if q[0] < -BIG { 0 } else { q[0] }));
             let mut pi: Vec<u64> = Vec::new();
             while pi.len() < gs[i].len()
-                invariant pi@.len() <= gs@[i as int]@.len(), q@.len() == gs@[i as int]@.len(), s@.len() == q@.len(), i < gs@.len(),
+                invariant lives_ok(gs@, lv@), pi@.len() <= gs@[i as int]@.len(), q@.len() == gs@[i as int]@.len(), s@.len() == q@.len(), i < gs@.len(),
                     in_cap(q@), in_cap(s@), 0 <= ri <= 2 * BIG,
                 decreases gs@[i as int]@.len() - pi@.len(),
             {
                 let k = pi.len();
                 let v = if q[k] == NO { s[k] } else { max(s[k], q[k] + ri) };
-                pi.push(up(v));
+                pi.push(if lv[i][k] { up(v) } else { DEAD });
             }
             p.set(i, pi);
             r.set(i, up(ri));
@@ -964,11 +1031,13 @@ fn graphs(m: &MirCrate, tb: &Tabs, Ghost(ls): Ghost<Seq<Seq<u8>>>, en: &Vec<Tk>,
             if i < n && !seen[i] {
                 seen.set(i, true);
                 if let Some(g) = graph(m, tb, Ghost(ls), en, i) {
+                    let lv = alive(&g);
                     let mut k: usize = 0;
                     while k < g.len()
+                        invariant lv@.len() == g@.len(),
                         decreases g.len() - k,
                     {
-                        if let Tk::In(j) = g[k].tk { st.push(j); }
+                        if lv[k] { if let Tk::In(j) = g[k].tk { st.push(j); } }
                         k += 1;
                     }
                     gs.set(i, g);
@@ -987,8 +1056,8 @@ fn line(out: &mut Vec<u8>, a: &[u8], b: &[u8]) {
 
 /// What stands in the way, one line each: a terminator that names no code, an instance without a paid cost, a root with
 /// none, an `open` row in use.
-fn why(m: &MirCrate, ls: &Vec<Vec<u8>>, gs: &Vec<Vec<Node>>, ord: &Vec<usize>, unpaid: &Vec<usize>, out: &mut Vec<u8>)
-    requires forall|k: int| 0 <= k < ord@.len() ==> (#[trigger] ord@[k]) < gs@.len(), gs@.len() == m.insts@.len(),
+fn why(m: &MirCrate, ls: &Vec<Vec<u8>>, gs: &Vec<Vec<Node>>, ord: &Vec<usize>, unpaid: &Vec<usize>, al: &Vec<Vec<bool>>, out: &mut Vec<u8>)
+    requires lives_ok(gs@, al@), forall|k: int| 0 <= k < ord@.len() ==> (#[trigger] ord@[k]) < gs@.len(), gs@.len() == m.insts@.len(),
 {
     let mut a: usize = 0;
     while a < unpaid.len()
@@ -999,16 +1068,17 @@ fn why(m: &MirCrate, ls: &Vec<Vec<u8>>, gs: &Vec<Vec<Node>>, ord: &Vec<usize>, u
     }
     let mut a: usize = 0;
     while a < ord.len()
-        invariant forall|k: int| 0 <= k < ord@.len() ==> (#[trigger] ord@[k]) < gs@.len(), gs@.len() == m.insts@.len(),
+        invariant lives_ok(gs@, al@), forall|k: int| 0 <= k < ord@.len() ==> (#[trigger] ord@[k]) < gs@.len(), gs@.len() == m.insts@.len(),
         decreases ord.len() - a,
     {
         let i = ord[a];
         let mut k: usize = 0;
         while k < gs[i].len()
-            invariant i < gs@.len(), gs@.len() == m.insts@.len(),
+            invariant lives_ok(gs@, al@), i < gs@.len(), gs@.len() == m.insts@.len(),
             decreases gs@[i as int]@.len() - k,
         {
-            if let Tk::Bad = gs[i][k].tk {
+            if !al[i][k] {
+            } else if let Tk::Bad = gs[i][k].tk {
                 put(out, b"unknown bb");
                 put(out, dec(k as u64).as_slice());
                 line(out, b" ", m.insts[i].name.as_slice());
@@ -1034,8 +1104,9 @@ pub fn ctl_pipeline(dump: &[u8], rows: &[u8]) -> (r: Result<(Vec<u8>, bool), Vec
     if rs.len() == 0 { return Err(cat(b"rows: no `root` line names an instance", b"")); }
     let en = enters(&m, &lv);
     let gs = graphs(&m, &tb, Ghost(ls), &en, &rs);
-    let ord = post_order(&gs, &rs);
-    let sol = solve(&gs, &ord, k1);
+    let al = lives(&gs);
+    let ord = post_order(&gs, &al, &rs);
+    let sol = solve(&gs, &al, &ord, k1);
     let mut out: Vec<u8> = Vec::new();
     let mut ok = match cert_x(&m, Ghost(ls), &gs, &sol.p, &sol.r, k1) {
         Ok(()) => true,
@@ -1048,18 +1119,19 @@ pub fn ctl_pipeline(dump: &[u8], rows: &[u8]) -> (r: Result<(Vec<u8>, bool), Vec
         invariant
             a <= rs@.len(), sol.p@.len() == m.insts@.len(),
             forall|k: int| 0 <= k < rs@.len() ==> (#[trigger] rs@[k]) < m.insts@.len(),
-            ok ==> cert && forall|z: int| 0 <= z < a ==> sol.p@[(#[trigger] rs@[z]) as int]@.len() > 0 && sol.p@[rs@[z] as int]@[0] <= k0,
+            ok ==> cert && forall|z: int| 0 <= z < a ==> sol.p@[(#[trigger] rs@[z]) as int]@.len() > 0 && sol.p@[rs@[z] as int]@[0] != DEAD
+                && sol.p@[rs@[z] as int]@[0] <= k0,
         decreases rs.len() - a,
     {
         let i = rs[a];
         if sol.p[i].len() == 0 { line(&mut out, b"no body ", m.insts[i].name.as_slice()); ok = false; }
         else {
             if sol.p[i][0] > most { most = sol.p[i][0]; }
-            if sol.p[i][0] > k0 { ok = false; }
+            if sol.p[i][0] == DEAD || sol.p[i][0] > k0 { ok = false; }
         }
         a += 1;
     }
-    why(&m, &lv, &gs, &ord, &sol.unpaid, &mut out);
+    why(&m, &lv, &gs, &ord, &sol.unpaid, &al, &mut out);
     put(&mut out, b"bodies ");
     line(&mut out, dec(ord.len() as u64).as_slice(), b"");
     put(&mut out, b"steps <= ");

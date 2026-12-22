@@ -13,18 +13,14 @@
 - **Fix**: every loop of a budgeted fn ticks on each round, and a callee that loops takes the Budget, contracts unchanged.
   tls's key schedule returns its work as a ghost count, asserted against the tick, as the other crypto entries did.
 - **Peers**: quiche, quinn and ngtcp2 have no such claim to compare with.
-- **Catch**: `ctmir::paid_loops`, proved: `pipeline` accepts a dump only if `steps_paid` holds of it. For every fn that takes
-  the Budget, of any crate and whatever its `cost_rel_mir` verdict:
-  - every cycle of its control flow passes a call that ticks on each of its returns;
-  - every callee is the standard library's, takes the Budget, can only make a fixed number of steps (no cycle, and only such
-    callees), or has a `counted` line (`tools/ct-driver/counted-budget.txt`, with its reason);
-  - every recursion of budgeted fns has a member that ticks on each of its returns.
-
-  It reads only the control flow and the calls, so no construct makes it give up. A callee without a body is refused, so
-  h3, quic, quictls and shell are now encoded (`.cargo/shipped.toml`) and the binary's dump holds every body.
-- **Evidence**: `tools/ct-fixtures/rel/ct_rel_flat`: seven `flat_*` fns whose contracts hold in Verus and which must be refused,
-  by name (`expected-flat.txt`), beside the `paid_*` ones, which must not. Its first run over the shipped dumps named the
-  known sites and the rest of the sweep's list.
+- **Catch**: `ctmir::cost_ctl`, proved (`ct-front ctl`, the cost stage of `scripts/ct-check.sh`): over the shipped binary's MIR, from
+  what the program calls on the server each turn, steps <= 1000000 * ticks + K0. A loop, a recursion or a callee whose steps no
+  tick pays is refused by name in every body reached, whether or not it takes the Budget and whatever its `cost_rel_mir` verdict.
+  A first check, `paid_loops`, read each budgeted fn alone and needed a policy file of excused callees; `cost_ctl` covers what it
+  covered without that file, so it is gone.
+- **Evidence**: `tools/ct-fixtures/rel/ct_rel_flat`: `flat_*` fns whose contracts hold in Verus and which must be refused, by name
+  (`expected-flat.txt`), beside the `paid_*` ones, which must not. The first run over the shipped dumps named the known sites and
+  the rest of the sweep's list.
 
 ## Second half: drops and library work
 
@@ -37,18 +33,15 @@ The first version of the check stopped at a `Drop` and at a library fn, so the s
   header a second time (36,290 and the packet's length) unpaid; connection IDs were compared at 1 an entry; frame lengths
   were measured by serializing the frame.
 
-**Catch**: `ctmir::paid_drops`, proved, beside `paid_loops`: `pipeline` accepts a dump only if `drops_paid` holds too. A
-budgeted fn runs, itself or through what it calls without the Budget, no drop glue and no library fn that loops, recurses,
-copies a run of elements or has no body in the dump, unless a line names the pair with its reason
-(`tools/ct-driver/counted-budget.txt`, library fns only). Drop glue has no such line: the first draft had them, and one hid a
-leak (2026-12-22-owned-slots-leak.md). In the source, a fill ticks itself
-(`CapVec::with_slots_b`, `ByteQueue::with_slots_b`), and a slot known to be empty is written by `byteq::drops::refill`, whose requires
-says so.
+**Catch**: `ctmir::cost_ctl` follows drop glue as any other body, so a free of many things is refused unless it is made on the
+Budget. A first check, `paid_drops`, excused library fns and drop glue by policy lines, and one of those hid a leak
+(2026-12-22-owned-slots-leak.md); it is gone with them. In the source, a fill ticks itself (`CapVec::with_slots_b`,
+`ByteQueue::with_slots_b`), and a slot known to be empty is written by `byteq::drops::refill`, whose requires says so.
 
 ## What it does not say
 
-- How much a tick pays: a round may tick 1 and copy a page, and a line that says "a tick beside it pays" is read by a person.
-  `cost_rel_mir` bounds that where it reaches. This is carryover sc-budget-unticked.
-- That a `Vec::push` stays within its buffer: vstd models no capacity (TRUSTED.md, `Cost model`), so a push is refused unless a
-  line says why it cannot move the vector. `CapVec` proves it by its `cap`.
+- Library work of a length: a fill, a copy or a reallocation inside the standard library is one step of the model, held by the
+  `open` rows of `tools/ct-driver/cost-rows.txt` (carryover cat-C15-semantic-cost). `paid_drops` did name these in budgeted fns;
+  until the rows are gone, only the source's own ticks pay them (fixture `flat_fill` is not refused).
+- That a `Vec::push` stays within its buffer: vstd models no capacity (TRUSTED.md, `Cost model`). `CapVec` proves it by its `cap`.
 - Unwinding is not followed: a panic aborts.

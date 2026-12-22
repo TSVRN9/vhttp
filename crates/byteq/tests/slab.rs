@@ -41,13 +41,12 @@ fn against_btreemap() {
             }
             2 => {
                 let (a, mut c) = s.split_b(t[i].take(), k, b!());
-                let mut got = None;
-                if s.first_b(&c, b!()).map(|p| p.0) == Some(k) {
-                    let (r, _, v) = s.pop_min_b(c, b!());
-                    (c, got) = (r, Some(v));
+                if m[i].contains_key(&k) {
+                    let (c2, k2, v) = s.pop_min_b(c, b!());
+                    assert_eq!((k2, Some(v)), (k, m[i].remove(&k)));
+                    c = c2;
                 }
                 t[i] = s.join2_b(a, c, b!());
-                assert_eq!(got, m[i].remove(&k));
             }
             3 => {
                 let (a, c) = s.split_b(t[i].take(), k, b!());

@@ -70,9 +70,8 @@ fn run(cfg: &ServerConfig, ch: &ClientHello, scheme: u16, rand: &[u8; 96]) -> Fl
         &mut evs,
         Tracked::assume_new(),
     );
-    let mut v: Vec<TlsEvent> = std::iter::from_fn(|| evs.pop()).collect();
-    v.reverse();
-    r.map(|vd| (v, vd))
+    assert_eq!(evs.len(), if r.is_ok() { 5 } else { 0 });
+    r.map(|vd| ((0..5).map(|i| evs.replace(i, TlsEvent::Complete)).collect(), vd))
 }
 
 fn send_data(e: &TlsEvent, want: Level) -> Vec<u8> {

@@ -221,6 +221,7 @@ pub struct LocalCids {
 }
 
 impl LocalCids {
+
     /// T7: the heap bytes held, a term per buffer (no `..`): the two lists, and the ring at its capacity.
     pub closed spec fn heap_bytes(&self) -> nat {
         let LocalCids { active, ever, next_seq: _, max_sent: _, pending } = *self;
@@ -235,6 +236,7 @@ impl LocalCids {
             self.heap_bytes() <= local_cids_mem(),
     {
     }
+
 
     pub closed spec fn wf(&self) -> bool {
         &&& self.ever@.len() <= ISSUE_CAP_LIFETIME

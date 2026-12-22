@@ -344,7 +344,7 @@ impl<U> Elem for Option<Box<U>> {
 }
 
 /// `n` copies of `x`, paid: one tick for the allocation and one per element, in one amount. The only place where the shipped
-/// server fills a buffer whose length is not a constant, and so the `bulk` row of ctmir's `cost_ctl` (tools/cost-rows.txt):
+/// server fills a buffer whose length is not a constant, and so the `bulk` row of ctmir's `cost_ctl` (tools/ct-driver/cost-rows.txt):
 /// the ticks of this fn, and nothing a caller does, pay the fill. `T`'s clone is of constant cost (a number, a vacant slot).
 pub fn filled<T: Clone>(x: T, n: usize, Tracked(b): Tracked<&mut Budget>) -> (r: Vec<T>)
     requires
@@ -692,16 +692,11 @@ impl<T: Elem> CapVec<T> {
             r == self@[0],
     {
         let mut v = self;
-        match v.pop() {
-            Some(x) => {
-                v.gone();
-                x
-            },
-            None => {
-                // no drop of `v` in the compiled arm either
-                let _ = ManuallyDrop::new(v);
-                vstd::pervasive::unreached()
-            },
+        let x = v.pop();
+        v.gone();
+        match x {
+            Some(x) => x,
+            None => vstd::pervasive::unreached(),
         }
     }
 

@@ -425,24 +425,57 @@ proof fn lemma_set_discr(t: Lt, g: Sg, f1: Frame, f2: Frame, p: Place, k: nat)
     assert forall|d: nat, e: nat, i: nat| #[trigger] fl(t, a, d, i) == #[trigger] fl(t, a, e, i) by {}
 }
 
+/// `lemma_stmt` for an assignment.
+#[verifier::spinoff_prover]
+proof fn lemma_stmt_assign(m: MirCrate, b: Body, t: Lt, s: Sr, g: Sg, f1: Frame, f2: Frame, st: Statement, p: Place, rv: Rvalue)
+    requires cp_closed(t, s), agree(t, g, f1, f2), stmt_lb(t, s, g.locals, st), st.kind == StatementKind::Assign(p, rv), pun_of(m, b, st) is None,
+    ensures fok(t, g, nstmt(m, b, f1, st), nstmt(m, b, f2, st)),
+{
+    if nstmt(m, b, f1, st) is Some && nstmt(m, b, f2, st) is Some {
+        reveal(exec_stmt);
+        lemma_rv(m, b, t, s, g, f1, f2, rv, place_lb(t, g.locals, p));
+        lemma_assign(t, g, f1, f2, p, eval_rv(m, b, f1, rv)->Some_0.0, eval_rv(m, b, f2, rv)->Some_0.0);
+    }
+}
+
+/// `lemma_stmt` for a discriminant.
+#[verifier::spinoff_prover]
+proof fn lemma_stmt_discr(m: MirCrate, b: Body, t: Lt, s: Sr, g: Sg, f1: Frame, f2: Frame, st: Statement)
+    requires cp_closed(t, s), agree(t, g, f1, f2), stmt_lb(t, s, g.locals, st), st.kind is SetDiscriminant, pun_of(m, b, st) is None,
+    ensures fok(t, g, nstmt(m, b, f1, st), nstmt(m, b, f2, st)),
+{
+    if nstmt(m, b, f1, st) is Some && nstmt(m, b, f2, st) is Some {
+        reveal(exec_stmt);
+        if let StatementKind::SetDiscriminant { place, variant_index } = st.kind {
+            lemma_place(t, g, f1, f2, place);
+            lemma_set_discr(t, g, f1, f2, place, variant_index as nat);
+            lemma_assign(t, g, f1, f2, place, Val::Adt(variant_index as nat, read_place(f1, place)->Some_0.0->Adt_1), Val::Adt(variant_index as nat, read_place(f2, place)->Some_0.0->Adt_1));
+        }
+    }
+}
+
+/// `lemma_stmt` for the statements that write nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_stmt_other(m: MirCrate, b: Body, t: Lt, s: Sr, g: Sg, f1: Frame, f2: Frame, st: Statement)
+    requires cp_closed(t, s), stmt_lb(t, s, g.locals, st), agree(t, g, f1, f2), !(st.kind is Assign), !(st.kind is SetDiscriminant), pun_of(m, b, st) is None,
+    ensures fok(t, g, nstmt(m, b, f1, st), nstmt(m, b, f2, st)),
+{
+    reveal(exec_stmt);
+    if nstmt(m, b, f1, st) is Some && nstmt(m, b, f2, st) is Some {
+        if let StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) = st.kind { lemma_op(m, t, g, f1, f2, x); }
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_stmt(m: MirCrate, b: Body, t: Lt, s: Sr, g: Sg, f1: Frame, f2: Frame, st: Statement)
     requires cp_closed(t, s), agree(t, g, f1, f2), stmt_lb(t, s, g.locals, st),
     ensures fok(t, g, nstmt(m, b, f1, st), nstmt(m, b, f2, st)),
 {
     if nstmt(m, b, f1, st) is Some && nstmt(m, b, f2, st) is Some {
-        reveal(exec_stmt);
         if pun_of(m, b, st) is Some { lemma_pun(m, b, t, s, g, f1, f2, st); } else { match st.kind {
-            StatementKind::Assign(p, rv) => {
-                lemma_rv(m, b, t, s, g, f1, f2, rv, place_lb(t, g.locals, p));
-                lemma_assign(t, g, f1, f2, p, eval_rv(m, b, f1, rv)->Some_0.0, eval_rv(m, b, f2, rv)->Some_0.0);
-            },
-            StatementKind::SetDiscriminant { place, variant_index } => {
-                lemma_place(t, g, f1, f2, place);
-                lemma_set_discr(t, g, f1, f2, place, variant_index as nat);
-                lemma_assign(t, g, f1, f2, place, Val::Adt(variant_index as nat, read_place(f1, place)->Some_0.0->Adt_1), Val::Adt(variant_index as nat, read_place(f2, place)->Some_0.0->Adt_1));
-            },
-            StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => lemma_op(m, t, g, f1, f2, x),
-            _ => {},
+            StatementKind::Assign(p, rv) => lemma_stmt_assign(m, b, t, s, g, f1, f2, st, p, rv),
+            StatementKind::SetDiscriminant { .. } => lemma_stmt_discr(m, b, t, s, g, f1, f2, st),
+            _ => lemma_stmt_other(m, b, t, s, g, f1, f2, st),
         } }
     }
 }
@@ -600,7 +633,12 @@ proof fn lemma_std(m: MirCrate, t: Lt, s: Sr, g: Sg, f1: Frame, f2: Frame, f: St
             lemma_ptv_free(t, g, a, r);
         },
         StdFn::Wrapping(_, _) => if vs.len() == 2 { let _ = (vs[0], vs[1]); },
-        StdFn::BoxNew | StdFn::BoxDrop => {},
+        StdFn::BoxNew => if vs.len() == 1 {
+            let _ = vs[0];
+            lemma_cp_la(t, s, xs[0], fl(t, a, 0, 0), vs[0], ws[0]);
+            lemma_cp_ptv(t, s, g, xs[0], fl(t, a, 0, 0), vs[0]);
+        },
+        StdFn::BoxDrop => { lemma_la_refl(t, a, unit_val()); lemma_ptv_free(t, g, a, unit_val()); },
         _ => lemma_std_read(m, t, s, g, f1, f2, f, dty, xs, vs, ws, a),
     }
 }

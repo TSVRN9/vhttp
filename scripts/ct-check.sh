@@ -8,7 +8,8 @@
 # the shipped build's claims (`ct-front claim`, decided in verified code, ctmir::claim: the selftests, the step bounds, the CT
 # roots of crypto and of the glue crates, E9 over the real tree, the secret-reach check, their pins under tools/ct-driver and
 # the coverage join); what every fn of the unverified adapters (crates/os, tools/ct-front) does against
-# tools/ct-driver/expected-forward.txt (ctmir::fwd); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
+# tools/ct-driver/expected-forward.txt (ctmir::fwd); the cost of the whole server under tools/ct-driver/cost-rows.txt
+# (ctmir::cost_ctl); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
 # (tools/ct-fixtures/rel) against expected-cost-rel.txt; every shipped fn that takes the Budget against
 # tools/ct-driver/expected-budget.txt; the negative control (--cfg ct_negative; exactly its one reject); and
 # the semconf conformance check: its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against
@@ -267,6 +268,17 @@ hang $cg "$front_bin" claim "$root" "$CT_OUT" || fail "the shipped build's claim
 forward_stage "$front_bin" "$ct/expected-forward.txt" "$CT_OUT/forward.txt" "$shp/mir-os.json" "$shp/mir-os-bin.json" \
     "$CT_OUT/front/mir-ct_front-bin.json"
 
+# The cost of the whole server: every run of the shell's turn, of a connection's end and of the stop takes at most
+# `K1 * ticks + K0` MIR steps (ctmir::cost_ctl::ctl_claim over the shipped binary's dump and the reviewed rows).
+front $t ctl "$shp/mir-os-bin.json" "$CT_OUT/cost.txt" "$ct/cost-rows.txt"
+# The control: without the row of the fill the walk refuses the fill's loop, and exits 3.
+grep -v '^bulk ' "$ct/cost-rows.txt" > "$CT_OUT/cost-nobulk-rows.txt"
+crc=0
+hang $t "$front_bin" ctl "$shp/mir-os-bin.json" "$CT_OUT/cost-nobulk.txt" "$CT_OUT/cost-nobulk-rows.txt" || crc=$?
+[ "$crc" -eq 3 ] || fail "cost: the rows without the fill's exited $crc (3 expected)"
+grep_hits '^unpaid .*extend_with$' "$CT_OUT/cost-nobulk.txt" > /dev/null || fail "cost: the unpaid fill was not named"
+echo "ct-check: whole-server cost $(tail -1 "$CT_OUT/cost.txt") ($(sed -n 's/^bodies //p' "$CT_OUT/cost.txt") bodies)"
+
 # The fixtures' step bounds.
 r=$CT_OUT/fixtures/cost-ct_fixtures.txt
 front $t cost "$CT_OUT/fixtures/mir-ct_fixtures.json" "$r" "$fx/manifest.txt" "$fx/cost-manifest.txt"
@@ -291,18 +303,16 @@ r=$CT_OUT/rel/report-ct_rel.txt
 front $t check "$CT_OUT/rel/mir-ct_rel.json" "$r" "$rx/manifest-ct.txt"
 fixture_stage "rel CT fixture" "$rx/manifest-ct.txt" "$r" "$fx/expected-rel-ct.txt" "$CT_OUT/rel/verdicts.txt"
 echo "ct-check: costrel fixtures $n/$n, rel CT fixture $(wc -l < "$fx/expected-rel-ct.txt" | tr -d ' ')"
-# The flat-tick fixtures (ctmir::paid_loops and paid_drops, docs/rca/2026-12-22-flat-ticks.md): budgeted fns whose contracts hold though no
-# tick pays a loop, a callee's loop, a recursion or a free where it is made. The verified pipeline must refuse the dump, its lines
-# exactly expected-flat.txt's: the `flat_*` fns, and no `paid_*` one.
+# The flat-tick fixtures (docs/rca/2026-12-22-flat-ticks.md), the other controls of the whole-server cost: fns whose contracts hold
+# though no tick pays a loop, a callee's loop, a recursion or a free where it is made. ctmir::cost_ctl must refuse them, its lines
+# exactly expected-flat.txt's: what the `flat_*` roots reach, and nothing of a `paid_*` one.
 dump relflat ct_rel_flat --manifest-path "$rx/Cargo.toml" -p ct_rel_flat
 u=$CT_OUT/relflat/flat
-if hang $t "$front_bin" costrel "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u.txt" "$rx/manifest-flat.txt" "$ct/counted-budget.txt" 2> "$u.log"; then
-    fail "costrel: the flat-tick fixtures were accepted"
-fi
-grep -q '^ct-front: steps no tick pays' "$u.log" || fail "costrel: the flat-tick fixtures were refused for another reason: $(cat "$u.log")"
-grep -q '^drops that may free many things' "$u.log" || fail "costrel: the flat-tick fixtures' drops were accepted: $(cat "$u.log")"
-grep '^ct_rel_flat::\|^<\?byteq' "$u.log" | LC_ALL=C sort -u > "$u-lines.txt" || true
-diff -u "$fx/expected-flat.txt" "$u-lines.txt" || fail "flat-tick fixtures: the refusals differ from expected-flat.txt: $(cat "$u.log")"
+crc=0
+hang $t "$front_bin" ctl "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u.txt" "$rx/cost-rows-flat.txt" || crc=$?
+[ "$crc" -eq 3 ] || fail "cost: the flat-tick fixtures exited $crc (3 expected)"
+grep '^unpaid \|^unknown ' "$u.txt" | LC_ALL=C sort > "$u-lines.txt" || true
+diff -u "$fx/expected-flat.txt" "$u-lines.txt" || fail "flat-tick fixtures: the refusals differ from expected-flat.txt"
 echo "ct-check: flat-tick fixtures refused $(wc -l < "$fx/expected-flat.txt" | tr -d ' ')"
 # The wrong-marker fixtures (review R2, R3), each a byteq stub in its own workspace: rel-bad's `budget::tick` has
 # another signature (refused), rel-nested's `::budget::tick` is nested in a fn (no marker). Each whole report against
@@ -360,16 +370,10 @@ for c in $bc; do
     sed -n "s/^$c //p" "$xi" | budget_roots >> "$b/manifest-$c.txt"
 done
 [ "$(for c in $bc; do sed -n "s/^$c //p" "$xi"; done | budget_roots | wc -l)" -eq "$(wc -l < "$xi")" ] || fail "expected-budget-inst.txt: a line is neither 'DUMP cost-rel NAME' nor 'DUMP none NAME KIND'"
-# The callees off the Budget whose steps their callers tick (counted-budget.txt), for ctmir::paid_loops; a line that names no fn
-# of a dump is stale.
-cb=$ct/counted-budget.txt
-sed -n 's/^counted //p' "$cb" | while read -r k; do
-    grep -qF "\"key\":\"$k\"" "$shp"/mir-*.json || fail "counted-budget.txt: no dump has $k"
-done
 # one front per dump, side by side (quic's is the longest, 95 s of CPU)
 pids=
 for c in $bc; do
-    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$cb" "$b/manifest-$c.txt" &
+    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$b/manifest-$c.txt" &
     pids="$pids $!"
 done
 bad=0

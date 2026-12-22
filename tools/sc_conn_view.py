@@ -267,8 +267,8 @@ STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_limit
 STREAMS_STEP['on_datagram'] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)',
                                'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)']
 STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)']
-# QS-G (G9): backlog_step's delivery queues at most one `Data` event of at most `B_PUMP` bytes (`deliver_some_b`), so
-# that is what its events are (`one_delivery`; QuicServerG::pump_backlog's cost).
+# QS-G (G9): backlog_step's delivery queues at most one `Data` event of at most `B_PUMP` bytes (`deliver_some_b`), which
+# is `one_delivery` (QuicServerG::pump_backlog's cost).
 STREAMS_STEP['backlog_step'] = STREAMS_STEP['backlog_step'] + [
     'crate::streams::one_delivery(ev_pushed(old.streams.events, new.streams.events), crate::conn::B_PUMP as nat)']
 # RFC 9000 §12.3: a silent end in poll_transmit is for want of a packet number (conn/stream_count.rs).
