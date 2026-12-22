@@ -303,10 +303,6 @@ pub open spec fn sent_ok(old: SpecServer, slot: ConnId, now: u64, new: SpecServe
     &&& exists|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths)
 }
 
-/// The states `transmit` passes through: `chain[0]` is the slot before, each send one `transmit_step`, then the call
-/// that found nothing to send (a `transmit_step` with no datagram, which may still move the connection's ACK timers;
-/// or none, after `MAX_POLLS` sends), the last the slot after; the k-th send's event carries its bytes, to its path's
-/// address.
 /// Send `i` of a transmit unit (`sends_chain`): the history's record `n0 + i` is that datagram, sent at `now` to its
 /// path's address in slot `s0`, `transmit_step`'s bytes between chain states `i` and `i + 1`.
 pub open spec fn sent_at(
@@ -323,6 +319,10 @@ pub open spec fn sent_at(
         == s0.addrs[paths[i]] && bytes.len() <= MAX_DATAGRAM && transmit_step(chain[i], now, chain[i + 1], Some(paths[i]), bytes)
 }
 
+/// The states `transmit` passes through: `chain[0]` is the slot before, each send one `transmit_step`, then the call
+/// that found nothing to send (a `transmit_step` with no datagram, which may still move the connection's ACK timers;
+/// the unit always makes it: `polled_out`), the last the slot after; the k-th send's event carries its bytes, to its
+/// path's address.
 pub open spec fn sends_chain(
     old: SpecServer,
     slot: ConnId,

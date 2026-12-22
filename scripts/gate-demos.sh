@@ -813,6 +813,15 @@ printf 'proof fn lemma_a() requires true {}\nproof fn lemma_b() { /* lemma_a(); 
 expect_fail "proof-callers: a lemma whose only call is commented out" "d::lemma_a: a proof fn with no caller" pck
 printf 'proof fn lemma_a() requires true {}\nproof fn lemma_b() { lemma_a(); }\nproof fn lemma_c() { lemma_b(); }\n' > "$tmp/pc/crates/d/src/lib.rs"
 expect_fail "proof-callers: a listed lemma that has a caller now" "d::lemma_b has a caller now" pck
+# exec-callers (C9, docs/rca/2026-12-22-burst-never-reset.md): an API step called only by its own impl fails unless listed
+# (RecoveryApi::burst_reset: proved, owed by the connection, called by nothing).
+eck() { python3 -I "$root/tools/exec_callers.py" "$tmp/ec"; }
+mkdir -p "$tmp/ec/crates/d/src" "$tmp/ec/tools"
+printf '# demo\n' > "$tmp/ec/tools/exec-uncalled.txt"
+printf 'pub trait Rec {\n    fn reset(&mut self);\n}\nimpl Rec for R {\n    fn reset(&mut self) { self.reset_b() }\n}\nfn on_datagram(r: &mut R) { r.reset(); }\n' > "$tmp/ec/crates/d/src/lib.rs"
+expect_pass "exec-callers: every exec trait method has a caller" eck
+printf 'pub trait Rec {\n    fn reset(&mut self);\n}\nimpl Rec for R {\n    fn reset(&mut self) { self.reset_b() }\n}\nfn on_datagram(r: &mut R) { /* r.reset(); */ }\n' > "$tmp/ec/crates/d/src/lib.rs"
+expect_fail "exec-callers: a step only its own impl names" "d::Rec::reset" eck
 # shell-calls (C9, docs/rca/catalog.md): the plain-Rust adapter crates/os calling a fn with a requires, by path or by
 # method, or implementing a trait with a contract, fails: nothing checks either there. The base has none.
 shc() { "$root/scripts/shell-calls.sh" "$tmp/shc"; }

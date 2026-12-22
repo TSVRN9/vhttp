@@ -233,6 +233,8 @@ impl Connection {
             Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
             // N9 (conn/cid_log.rs): the one CID issued is the draw's first; none polled; the original DCID's `Add` waits.
             r matches Some(c) ==> conn_accept_cids(first@, rand@, c.view_spec()),
+            // RFC 9002 §7.7: the first allowance is whole.
+            r matches Some(c) ==> c.burst_live(),
             old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec_new(),
             // N7 (COORD-R3): the first path only.
             conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
@@ -243,6 +245,7 @@ impl Connection {
             Some(r) => {
                 tick(Tracked(bud), 2);
                 proof {
+                    crate::api::recovery::lemma_burst_open(r.rs.view());
                     assert forall|q: PathId| #[trigger] r.paths.has(q) == (q == path) by {
                         assert(r.paths.ids() == seq![path]);
                         if q == path {

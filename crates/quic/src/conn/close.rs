@@ -670,6 +670,8 @@ impl Connection {
             }
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+            // The discard may take the last record out of flight, so it opens a new burst allowance.
+            crate::api::recovery::lemma_burst_open(self.rs.view());
         }
     }
 }

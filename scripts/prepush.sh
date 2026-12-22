@@ -13,7 +13,7 @@ scripts/mutants.sh rekey
 rc=0
 log=$(mktemp)
 run() { "$@" >"$log" 2>&1 || { echo "FAIL $*"; tail -15 "$log"; rc=1; }; }
-for g in deps-gate escape-gate cost-charge conflict-markers gates-wired carryovers requirements proof-callers stub-gate; do
+for g in deps-gate escape-gate cost-charge conflict-markers gates-wired carryovers requirements proof-callers exec-callers stub-gate; do
     run "scripts/$g.sh" .
 done
 for g in check-quotes acceptance rfc-quantity lint-scripts; do

@@ -315,6 +315,7 @@ impl Connection {
         let res = self.rs.pump_b(mad, now, Tracked(bud));
         proof {
             super::rec_room::lemma_pump_timer(o.rs.view(), self.rs.view(), mad, now);
+            crate::recovery::spaces::RecSpaces::lemma_burst_stores(o.rs, self.rs);
             o.lemma_rec_backlog_rs();
             Connection::lemma_epoch_kept(o, *self);
             let (r0, r1) = (o.rs, self.rs);

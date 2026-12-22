@@ -567,6 +567,7 @@ impl Connection {
             c.out_log@ == self.out_log@,
             c.pend == self.pend,
             c.paths == self.paths,
+            c.complete,
             c.rs.view() == self.rs.view(),
             self.paths.has(d.path),
             forall|j: int| 0 <= j < w.frames.len() ==> #[trigger] w.frames[j] is PathResponse || w.frames[j] is PathChallenge,
@@ -650,6 +651,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
+            old(self).live(PacketKind::OneRtt),
             old(self).paths.has(d@.path),
             d@.packets.len() == 1,
             ({
@@ -736,6 +738,7 @@ impl Connection {
             o.wf(),
             old(self).wf(),
             old(self).settled(),
+            old(self).live(PacketKind::OneRtt),
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
             old(self).paths.has(q),
@@ -833,6 +836,11 @@ impl Connection {
             s0.lemma_tx_held();
             assert(super::hist::dgram_held(self.paths, d@)) by {
                 assert(s0.paths.has(q) && self.paths.has(q));
+            }
+        }
+        proof {
+            assert(self.complete == s0.complete) by {
+                reveal(Connection::tx_frame);
             }
         }
         self.send_path_packet(&d, now, Tracked(bud));
@@ -1280,6 +1288,7 @@ impl Connection {
         requires
             c.wf(),
             c.live(k),
+            self.live_i == c.live_i && self.live_h == c.live_h && self.complete == c.complete,
             c.built_ok(o, d.packets),
             c.unrec(d.packets),
             n == n_elic(d.packets),
@@ -1472,6 +1481,9 @@ impl Connection {
             Some(x) => x,
             None => {
                 proof {
+                    assert(self.live_i == old(self).live_i && self.live_h == old(self).live_h && self.complete == old(self).complete) by {
+                        reveal(Connection::tx_frame);
+                    }
                     self.lemma_none_added(*old(self), o, d@, k, budget, left, room, can_pad, *n, now);
                 }
                 return;
@@ -1551,6 +1563,9 @@ impl Connection {
         hide(Connection::streams_tx);
         hide(Connection::built_ok);
         hide(polled_placed);
+        hide(n_elic);
+        hide(out_packet_sized);
+        hide(packets_len);
         let ghost s00 = *self;
         proof {
             self.lemma_tx_same(s00, now);
@@ -1558,7 +1573,8 @@ impl Connection {
             lemma_init_first_empty();
             assert(d@.packets =~= Seq::<SpecOutPacket>::empty());
             self.lemma_unrec_empty();
-            assert(out_datagram_len(d@) == 0);
+            assert(out_datagram_len(d@) == 0) by { reveal(packets_len); }
+            assert(n_elic(d@.packets) == 0) by { reveal(n_elic); }
             assert(self.live(PacketKind::Initial) ==> self.sent(PacketKind::Initial).next_pn_spec() < PN_MAX);
             assert(self.live(PacketKind::Handshake) ==> self.sent(PacketKind::Handshake).next_pn_spec() < PN_MAX);
             assert(self.live(PacketKind::OneRtt) ==> self.sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX);
@@ -1829,6 +1845,7 @@ impl Connection {
             final(self).phase_spec() is Open ==> n0 <= final(self).now_spec(),
             r is None ==> final(self).acks_later(n0),
             // QC6CUT5-R1.
+            Connection::burst_kept(o, *final(self)),
             r is None && !o.room_short() ==> final(self).probes_out(),
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
@@ -1854,6 +1871,7 @@ impl Connection {
                 Connection::lemma_stx_cut(s0, *self);
                 self.lemma_tx_trans(s0, o, now);
                 self.lemma_tx_crypto(o, now);
+                self.lemma_tx_burst(o, now);
                 if n0 < u64::MAX && o.timers_later(n0) {
                     self.lemma_tx_later(o, now, n0);
                 }
@@ -1867,6 +1885,7 @@ impl Connection {
                 self.lemma_tx_phase(s0, now);
                 self.lemma_tx_trans(s0, o, now);
                 self.lemma_tx_crypto(o, now);
+                self.lemma_tx_burst(o, now);
             }
             return None;
         }
@@ -1888,6 +1907,7 @@ impl Connection {
             Connection::lemma_stx_trans(s0, s1, *self);
             self.lemma_tx_trans(s1, o, now);
             self.lemma_tx_crypto(o, now);
+            self.lemma_tx_burst(o, now);
             if n0 < u64::MAX && o.timers_later(n0) {
                 self.lemma_tx_later(o, now, n0);
             }
@@ -1993,6 +2013,7 @@ impl Connection {
             // §13.2.1: nothing more to send, so no ACK that could go is due.
             r is None ==> final(self).acks_later(now),
             // QC6CUT5-R1: every owed probe that fits went out (`free_room_b` kept a record slot).
+            Connection::burst_kept(*old(self), *final(self)),
             r is None && !old(self).room_short() ==> final(self).probes_out(),
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
