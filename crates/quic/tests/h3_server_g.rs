@@ -506,7 +506,7 @@ fn get_end_to_end() {
         _ => panic!("expected the request"),
     }
     match &app[0] {
-        AppEvent::H3(Output::RequestEnd { stream_id: 0, trailers }) => assert_eq!(trailers.len(), 0),
+        AppEvent::H3(Output::RequestEnd { stream_id: 0, trailers }) => assert_eq!(trailers.section().len(), 0),
         _ => panic!("expected the request's end"),
     }
     let r = Response { status: 200, headers: vec![fl(b"content-type", b"text/plain")].into(), body: b"hi".to_vec() };

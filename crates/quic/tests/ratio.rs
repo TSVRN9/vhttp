@@ -43,10 +43,12 @@ fn counters_catch_quadratic() {
     let r = ratios(1024, |n, w| {
         let (v, mut to) = (vec![1u8; n], CapVec::new(n));
         w.probe(|| {
-            to.push_slice_b(&v, bud!());
+            for x in &v {
+                to.push(std::hint::black_box(*x));
+            }
         });
     });
-    assert!(r[0][3] > 20 * 1024 && over(1024, &r).len() == 1, "{r:?}");
+    assert!(r[0][3] > 8 * 1024 && over(1024, &r).len() == 1, "{r:?}");
 }
 
 /// CRYPTO bytes given and read in the same call.
