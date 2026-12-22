@@ -255,6 +255,9 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
 - **The callee sees the objects its arguments lead to.** Entry relates their bytes; exit relates those that live, keeps them where they were, and
   lets the machine write only what `may` lists. The caller keeps its knowledge of the rest.
 - **The allocator** is part of the relation: a live heap object is a live block of `heap::model`, and bytes the allocator may write (`loose`) belong to no other object.
+- **MIR's address space is divided**: a heap block's MIR address is computed from its place in the allocator (`mir_at`), from `2^62` up; every other live object
+  ends at or below `top`, and a row says how many bytes above it its locals take (`hid`). So a new object always has room (`eff_place::thm_block_room`,
+  `lemma_local_room`). A bound on the bytes in use would not give that: the free ones may be in pieces.
 - **Environments join.** The claim says "for some places of the new objects". Each question a run asks its environment is new, because the shape of memory
   grows, so the places of successive calls join into one environment (`sem_eff_same::thm_same`, `joined`).
 - **A call in a run is the callee's run alone** (`sem_eff_nest::thm_nested`), which is what a CALL rule needs.

@@ -68,6 +68,7 @@ pub mod contract_row;
 pub mod contract_int;
 pub mod eff;
 pub mod eff_abi;
+pub mod eff_place;
 pub mod eff_whole;
 pub mod tv;
 pub mod tv_bits;
