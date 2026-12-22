@@ -95,6 +95,24 @@ flush included. Each flush was made 1 ms longer than this machine's 40 us, as on
   357000 for four before.
 
 
+## SQL
+
+`dbkv::session::many`: a `Sql` behind the same lock, and handles.
+
+- **`Session`** is a connection. `run` takes the lock alone and is `Sql::run`. Its contract, `Session::ran`, names the database before and after the call and says what `Sql::answered` says of them; before it was
+  everything this client knew of, and its transaction is as it left it.
+- **`Reader`** is a connection in a transaction that only reads. `query` runs a statement on it and takes the lock for reading for each access to the store, not for the statement: so a SELECT of a minute stops no
+  writer, and its own waits are short. An `Ok` is what the statement means on the tables of the snapshot; those are what all commits up to some place in the log lead to, and with `reader_after` that place is not
+  before what the caller knew. A statement that tries to write is refused (`ReadOnly`), and nothing was written.
+- **`Told`** is the evidence, as `Past` is for keys and values: the log of transactions so far, which explains all answers and leads to the committed tables. Of two one begins the other.
+- **`close`** gives the `Sql` back with that log, so `Sql::theorem`, `Sql::lemma_space` and `sqllives` go on from there. That is also how a crash enters: no second theorem about it.
+
+Why it was cheap: `Sql::run` always said that it leaves other connections alone (`rest_kept`), and a snapshot is a connection. What the reader needs is not the same tables but the same entries, and equal
+tables are equal entries (`rel::lemma_same_map`), as in `session::copy`. Nothing in the proof of `Sql` changed but one clause, that a device which cannot fail stays one.
+
+Left: a COMMIT flushes under the lock, so readers wait for it and commits do not share a flush. `Sql`'s invariant says that nothing waits for the drive between calls; lending the device as `Shared` does means to say
+instead which transactions of the log are not durable yet.
+
 ## Decisions
 
 - **`vstd::rwlock::RwLock`**, taken for reading by `read` and its like, for writing by all other calls. It is verified; what it trusts, `std`'s atomics and

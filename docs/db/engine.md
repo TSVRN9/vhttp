@@ -15,6 +15,8 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | log records that hold what changed in a page, not all of it (`pager/interface.md`): a commit of one row writes 15 KiB, was 28; SQLite 9 | *done* |
 | the log is emptied during a flush, outside the lock (`kvdb/threads.md`) | *done* |
 | one flush a commit without a new premise (below) | designed; a second format, since it gives up noticing a lost last write |
+| SQL from many threads: snapshots that read beside each other and beside whoever writes (`kvdb/threads.md`, "SQL") | *done* |
+| SQL commits that share flushes, and flush while others read | next |
 | a file from anywhere as a SQL database, or a refusal (`dbkv::session::adopt`, below) | *done* |
 | what a reader of `README.md` could believe that `dbkv::db::theorem` does not say (below) | in work |
 

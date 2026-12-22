@@ -30,7 +30,9 @@ use dbspec::bytes::{in_range, is_scan, lex_le, lex_lt};
 use dbspec::seams::DbError;
 use dbspec::bytes::{Bytes, KvMap};
 #[cfg(verus_only)]
-use dbspec::seams::{ends, opt_view, pairs_view};
+use dbspec::seams::{ends, goes_on, opt_view, pairs_view};
+#[cfg(verus_only)]
+use dbspec::seams::Chunk;
 #[allow(unused_imports)]
 use dbspec::seams::History;
 #[allow(unused_imports)]
@@ -64,7 +66,7 @@ pub proof fn lemma_same_order(a: Seq<u8>, b: Seq<u8>)
     }
 }
 
-proof fn lemma_orders()
+pub(crate) proof fn lemma_orders()
     ensures
         forall|a: Seq<u8>, b: Seq<u8>| #![trigger bytes_cmp(a, b)] bytes_cmp(a, b) != Ordering::Greater <==> lex_le(a, b),
 {
@@ -98,6 +100,24 @@ proof fn lemma_run(rows: Seq<(Vec<u8>, Vec<u8>)>, m: KvMap, lo: Seq<u8>, hi: Opt
         assert(m.contains_key(k) && in_range(k, lo, hi));
         let i = choose|i: int| 0 <= i < s.len() && (#[trigger] s[i]).0 == k;
         assert(rows[i].0@ == k);
+    }
+}
+
+/// What the store gives in one go is what the map gives.
+pub proof fn lemma_chunk(c: Chunk, m: KvMap, from: Seq<u8>, to: Option<Seq<u8>>)
+    requires
+        is_scan(pairs_view(c.rows@), m, from, ends(c.next, to)),
+        goes_on(c.next, from, to),
+    ensures
+        is_run(c.rows@, m, from, ends(c.next, to)),
+        c.next matches Some(n) ==> between(n@, from, to),
+{
+    lemma_run(c.rows@, m, from, ends(c.next, to));
+    if c.next is Some {
+        lemma_same_order(from, c.next->0@);
+        if let Some(t) = to {
+            lemma_same_order(c.next->0@, t);
+        }
     }
 }
 
@@ -441,13 +461,7 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
         }
         let c = r?;
         proof {
-            lemma_run(c.rows@, v, from@, ends(c.next, opt_view(to)));
-            if c.next is Some {
-                lemma_same_order(from@, c.next->0@);
-                if let Some(t) = to {
-                    lemma_same_order(c.next->0@, t@);
-                }
-            }
+            lemma_chunk(c, v, from@, opt_view(to));
         }
         Ok(Rows { rows: c.rows, next: c.next })
     }
