@@ -83,7 +83,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | E5 permission facts in the machine's steps | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs` | x86-tvcall |
 | E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_seg.rs` | x86-tvcall |
 | E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs` | x86-tvdiv, with the cuts |
-| E8 after a panic: a checker runs the panic code of the image on known, `rsp`-relative and unknown words, both sides of a branch it cannot decide, and shows `dies` from every panic entry; `rust_begin_unwind` first, whose pass ends the others' | `ef_die_fx.rs`, `ef_die.rs` | x86-lead: begun. The effects of single instructions pass on seed 0; the checker is not yet in `lib.rs` (`ea_v`, `times`, `load` open; the instruction cases, the run and the test on the file to write) |
+| E8 after a panic: `check_dies` runs the panic code of the image on known, `rsp`-relative and unknown words, both sides of a branch it cannot decide; what it passes is `panics`: a piece that leads to such an entry shows `dies`. `rust_begin_unwind` first, whose pass ends the runs of the others | `ef_die_fx.rs`, `ef_die.rs` | proved; passes on the shipped file from 12 entries (`tests/image.rs`) |
 
 ## 3. The order
 
