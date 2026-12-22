@@ -66,3 +66,5 @@ pub mod taint_heap;
 pub mod taint_vd;
 pub mod shape;
 pub mod declass;
+// `decode_crate` is functional, last for the same reason
+pub mod schema_fun;

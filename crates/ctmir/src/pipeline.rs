@@ -13,6 +13,8 @@
 use crate::json::{bytes_eq, parse};
 #[cfg(verus_keep_ghost)]
 use crate::json_inj::jeq;
+#[cfg(verus_keep_ghost)]
+use crate::schema_fun::{dump_crate, lemma_dump_crate};
 #[allow(unused_imports)]
 use crate::json::*;
 use crate::lower::{FnInfo, Reject};
@@ -330,9 +332,8 @@ pub open spec fn line_ok(m: MirCrate, pol: Policy, l: Seq<u8>, lines: Seq<Seq<u8
 /// **The report is sound.**
 /// - The dump is `print(j)` of a JSON value `j`, and `j` is the only one: any `j2` that prints
 ///   the dump is `j` up to views (`jeq`; `print` is injective, `json_inj::theorem_print_injective`).
-/// - `j` decodes (by the schema spec `decode_crate`) to crate `m`. `decode_crate` is *not* proved
-///   functional: the claims are about the crate the pipeline decoded, which a TRUSTED row (Task 9)
-///   takes to be the one the schema mirror spec gives.
+/// - `j` decodes (by the schema spec `decode_crate`) to crate `m`, and `m` is the only one: any crate that a value
+///   printing the dump decodes to is `m` up to views (`dump_crate`; `schema_fun::theorem_dump_crate`).
 /// - The manifests say policy `pol` (`policy_of`, determined by the bytes).
 /// - The report is a sequence of lines, each `line_ok`. A line holds no `\n` before its last byte,
 ///   so the lines are the report's `\n`-terminated pieces. A `declassify` line occurs once, so each declassify
@@ -342,7 +343,7 @@ pub open spec fn line_ok(m: MirCrate, pol: Policy, l: Seq<u8>, lines: Seq<Seq<u8
 pub open spec fn report_sound(dump: Seq<u8>, manifests: Seq<Vec<u8>>, mode: Mode, out: Seq<u8>) -> bool {
     exists|j: Json, m: MirCrate, pol: Policy, lines: Seq<Seq<u8>>|
         print(j) == dump && (forall|j2: Json| #[trigger] print(j2) == dump ==> jeq(j2, j))
-        && decode_crate(j, m) && policy_of(views(manifests), pol) && out == lines.flatten()
+        && decode_crate(j, m) && dump_crate(dump, m) && policy_of(views(manifests), pol) && out == lines.flatten()
         && forall|k: int| 0 <= k < lines.len() ==> line_ok(m, pol, #[trigger] lines[k], lines)
         && decl_once(lines)
 }
@@ -2231,6 +2232,7 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
                 assert forall|j2: Json| #[trigger] print(j2) == dump@ implies jeq(j2, jj) by {
                     crate::json_inj::theorem_print_injective(j2, jj);
                 }
+                lemma_dump_crate(jj, m);
                 assert(report_sound(dump@, manifests@, *mode, out@));
             }
             return Ok(out);
@@ -2277,6 +2279,7 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
         assert forall|j2: Json| #[trigger] print(j2) == dump@ implies jeq(j2, jj) by {
             crate::json_inj::theorem_print_injective(j2, jj);
         }
+        lemma_dump_crate(jj, m);
         assert(report_sound(dump@, manifests@, *mode, out@));
     }
     Ok(out)
