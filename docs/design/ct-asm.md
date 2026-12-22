@@ -1211,3 +1211,54 @@ new judge code for two sites.
 and the second pass is the fallback); a queued entry is queued once, as it stands; the cover test reads a fact over the
 other side's class names before any search, and bounds its chain search (`CFUEL`); two opposite rows with a positive sum make an
 edge dead (`pair_dead`); a widened length window ends at 2^47 (`LEN_MAX`).
+
+### 17.1 What `check_nodes` added (infer only)
+
+`check_nodes` is trial arithmetic on 512-byte big numbers on the stack, over a list of ranges: long counted loops, copies by
+`memset`/`memcpy`, and element pairs. Each item is a way a needed row was not found, or was found and lost.
+
+*Which facts an entry keeps.*
+- A definition (`d = a·x + c`, one variable by the others) stands outside `FCAP`; a sum of three or four terms that defines a
+  pointer register does too, at most `SUMS` = 2 of them (`sum_pass`: `rdi + tail = dst + n` in memset).
+- At most a few bounds on one set of variables (`few_bounds`): a projection leaves 91 slopes between two counters.
+- A spilled base pointer at one offset is written as that offset in a fact of three terms or more (`less_bases`): the slot
+  dies with its frame, and `p + n - base <= len` died with it.
+
+*How a join keeps them.*
+- A fact whose variables sit at points on the other side holds there without a search; so does one whose remaining terms do
+  (`at_points`, `minus_points`). A widening join (depth `GW` and later) takes the successor's facts only this way.
+- The first joins of an entry search (`ent_in`, at most `JFUEL` = 10,000 steps a fact); later ones look one row away (`near`). Of
+  10,203 facts found on `prod_eq`, 99.9 % took under 5,500 steps, and a fact not found took 88,000: the cap is where the
+  time was.
+- `loose` facts wait for the later `turn`s of a join, so the exact ones fill the cap first.
+
+*How a window grows.* Only over a backward jump. The thresholds are the constants of the loop's compares (`loop_consts`), the
+ends the entry's own facts give (`fact_thr`, for pointers and slots too), the largest length, and 0; a counter that runs down
+from 0 keeps its sign by two steps (`below_zero`).
+
+*How the projection keeps an equality.* The pivot is an equality with coefficient ±1 and two terms before a longer one:
+a longer pivot mixes its other variables into every row left, and `L5 = 16·n` came out as `L5 + L4 = 16·n + 16·m`.
+
+*Which entry an edge goes to.* The emitted certificate may hold several entries for one path (points kept apart). An edge goes to
+the first that covers it, and when none does to the one that covers most of its facts, not to the first tried.
+
+### 17.2 Judge rules added with it
+
+Each is a premise or a kept relation proved from the step's semantics; none changes the statement. Witness and control in
+`crates/ctasm/tests/witness.rs`, named in brackets; the judge before the rule rejects each witness.
+
+| rule | gives | lemma | witness |
+|---|---|---|---|
+| PUSH-MEM | `push m` of a named slot copies it | `sound_rel_keep` | `push_mem_copy` |
+| AND-IMM | `and $-2^t, d`: `d' <= d`, `d' ≡ 0 (2^t)` | `gdom_edge_and::lemma_edge_and` | `and_imm_neg` |
+| AND-32 | 32-bit `and $k` and `mov` are masks of the whole register | same | `and32_mask_loop`, `mov32_copy` |
+| ADD-SLOT | 64-bit `add`/`sub` of a named slot, exactly | `gdom_eff_slot` | `add_slot` |
+| ADD-MOD | an affine value mod 2^64 whose pointer bases cancel | `gdom_eff` | `add_mod_wrap` |
+| BORROW | the sign of a difference on the `jb`/`jae` after its `sub` | `gdom_bor` | `borrow_sign` |
+| CMP-KEEP | a compare that cuts nothing leaves a signed window | `sound_ctl_ref::lemma_putk_ok` | `cmp_keep_imm`, `_reg`, `_slot` |
+| RMW-KEEP | a read-modify-write of memory writes no register | `sound_rel_keep::lemma_fk_rmw` | `rmw_keep` |
+| NUMB5, CONG-MOD, BND-SIGNED | a narrowed window and a congruence over a number whose window starts below 0, by its representative | `gdom_sound_cert` | `numb5_down` |
+| Dead with J2 | an edge dead by a disequality's two halves | `gdom_sound_cert` | `dead_ne` |
+
+The shipped build turns LLVM's loop and SLP vectorisers and runtime unrolling off (`.cargo/shipped.toml`): a vector epilogue needs
+residues of the trip count at every use, and each unrolled copy its own facts.
