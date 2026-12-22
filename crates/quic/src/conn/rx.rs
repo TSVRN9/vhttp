@@ -2333,6 +2333,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
             Connection::rx_frame_work(*old(self), *final(self), Seq::<RxRecEv>::empty(), cx, i, j, true),
+            final(self).phase_spec() is Draining,
             final(self).close_carried(Ok::<(), u64>(())),
             forall|s: Seq<_>| #[trigger] Connection::n9_from(*old(self), *final(self), s),
     {
