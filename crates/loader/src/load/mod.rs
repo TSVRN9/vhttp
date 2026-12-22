@@ -915,55 +915,50 @@ fn keyfile_x(f: &[u8]) -> (r: (Option<(Vec<u8>, Option<Vec<u8>>)>, Ghost<nat>))
         None => return (None, Ghost(w0)),
         Some(bs) => bs,
     };
-    let (r, Ghost(w1)) = keyfile_pick(&bs, Ghost(f@));
-    // the blocks' octets are the key's (tr-43): the copies picked are the loader's own to forget
-    let Ghost(w2) = forget_blocks(&mut bs);
-    (r, Ghost(w0 + w1 + w2))
-}
-
-/// `keyfile_x`'s choice among the file's blocks: the key block and, for RSA, its certificate, copied out.
-fn keyfile_pick(bs: &Vec<PemBlock>, Ghost(f): Ghost<Seq<u8>>) -> (r: (Option<(Vec<u8>, Option<Vec<u8>>)>, Ghost<nat>))
-    requires
-        spec_pem(f) == Some(bs.deep_view()),
-        pem_out_size(bs.deep_view()) <= f.len(),
-    ensures
-        match r.0 {
-            None => spec_keyfile(f) is None,
-            Some((kd, kc)) => spec_keyfile(f) == Some((kd@, opt_view(kc))) && kd@.len() + opt_len(opt_view(kc)) <= 2
-                * f.len(),
-        },
-        r.1@ <= 2 * f.len() + 30,
-{
-    reveal(spec_keyfile);
     let ghost sb = bs.deep_view();
     let lk = l_key_x();
     let lr = l_rsa_x();
-    if bs.len() == 0 || bs.len() > 2 {
-        return (None, Ghost(0));
-    }
-    proof {
-        assert(sb[0] == bs@[0]@);
-        lemma_out_size_der(sb, 0);
-    }
-    let (is_k, Ghost(w1)) = label_is(&bs[0].label, &lk);
-    if !is_k {
-        return (None, Ghost(w1));
-    }
-    if bs.len() == 1 {
-        return (Some((bs[0].der.clone(), None)), Ghost(w1 + bs[0].der.len() as nat));
-    }
-    proof {
-        assert(sb[1] == bs@[1]@);
-        lemma_out_size_der(sb, 1);
-    }
-    let (is_r, Ghost(w2)) = label_is(&bs[1].label, &lr);
-    if !is_r {
-        return (None, Ghost(w1 + w2));
-    }
-    (
-        Some((bs[0].der.clone(), Some(bs[1].der.clone()))),
-        Ghost(w1 + w2 + bs[0].der.len() as nat + bs[1].der.len() as nat),
-    )
+    let ghost mut w1: nat = 0;
+    let r = if bs.len() == 0 || bs.len() > 2 {
+        None
+    } else {
+        proof {
+            assert(sb[0] == bs@[0]@);
+            lemma_out_size_der(sb, 0);
+        }
+        let (is_k, Ghost(w)) = label_is(&bs[0].label, &lk);
+        proof {
+            w1 = w;
+        }
+        if !is_k {
+            None
+        } else if bs.len() == 1 {
+            proof {
+                w1 = w1 + bs[0].der@.len();
+            }
+            Some((bs[0].der.clone(), None))
+        } else {
+            proof {
+                assert(sb[1] == bs@[1]@);
+                lemma_out_size_der(sb, 1);
+            }
+            let (is_r, Ghost(w)) = label_is(&bs[1].label, &lr);
+            proof {
+                w1 = w1 + w;
+            }
+            if !is_r {
+                None
+            } else {
+                proof {
+                    w1 = w1 + bs[0].der@.len() + bs[1].der@.len();
+                }
+                Some((bs[0].der.clone(), Some(bs[1].der.clone())))
+            }
+        }
+    };
+    // the blocks' octets are the key's (tr-43): the copies picked are the loader's own to forget
+    let Ghost(w2) = forget_blocks(&mut bs);
+    (r, Ghost(w0 + w1 + w2))
 }
 
 proof fn lemma_rsa_err_prim(kd: Seq<u8>, n: Seq<u8>, e: Seq<u8>, d: Seq<u8>, p: Seq<u8>, q: Seq<u8>, c: Seq<u8>)
@@ -987,30 +982,27 @@ proof fn lemma_rsa_err_arith(kd: Seq<u8>, n: Seq<u8>, e: Seq<u8>, d: Seq<u8>, p:
     reveal(spec_key);
 }
 
-/// An optional buffer's octets zeroed (tr-43).
-fn forget_opt(v: &mut Option<Vec<u8>>) -> (w: Ghost<nat>)
+/// An RSA key's d, p and q zeroed and freed (tr-43). They are moved in, so the secret-reach check (tools/ct-driver/taint.txt)
+/// sees no write to a value its caller also returns.
+fn forget3(mut d: Vec<u8>, mut p: Vec<u8>, mut q: Vec<u8>) -> (w: Ghost<nat>)
     ensures
-        *final(v) matches Some(x) ==> x@ == zeroed(x@.len()),
-        w@ == opt_len(opt_view(*old(v))),
+        w@ == d@.len() + p@.len() + q@.len(),
 {
-    match v {
-        Some(x) => forget(x),
-        None => Ghost(0),
-    }
+    let Ghost(w0) = forget(&mut d);
+    let Ghost(w1) = forget(&mut p);
+    let Ghost(w2) = forget(&mut q);
+    assert(d@ == zeroed(d@.len()) && p@ == zeroed(p@.len()) && q@ == zeroed(q@.len()));
+    Ghost(w0 + w1 + w2)
 }
 
-/// An RSA key's d, p and q zeroed (tr-43).
-fn forget3(d: &mut Vec<u8>, p: &mut Vec<u8>, q: &mut Vec<u8>) -> (w: Ghost<nat>)
+/// A refused key's certificate zeroed and freed (tr-43), moved in as `forget3`'s are.
+fn forget_kc(mut c: KeyCert) -> (w: Ghost<nat>)
     ensures
-        final(d)@ == zeroed(old(d)@.len()),
-        final(p)@ == zeroed(old(p)@.len()),
-        final(q)@ == zeroed(old(q)@.len()),
-        w@ == old(d)@.len() + old(p)@.len() + old(q)@.len(),
+        w@ == kc_size(c),
 {
-    let Ghost(w0) = forget(d);
-    let Ghost(w1) = forget(p);
-    let Ghost(w2) = forget(q);
-    Ghost(w0 + w1 + w2)
+    let w = forget_cert(&mut c);
+    assert(c.kp@ == zeroed(c.kp@.len()) && c.kq@ == zeroed(c.kq@.len()));
+    w
 }
 
 /// `key_rsa`'s first part: the RSA KEY CERTIFICATE and the arithmetic clauses (`spec_key`'s first two refusals).
@@ -1037,7 +1029,7 @@ fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c:
         r.1@ <= 30 * c@.len() + 64 * (kd.len() + c@.len()) * (kd.len() + c@.len()),
 {
     let (kcr, Ghost(w1)) = key_cert(c.as_slice());
-    let mut kcert = match kcr {
+    let kcert = match kcr {
         None => {
             proof {
                 lemma_rsa_err_prim(kd, n@, e@, d@, p@, q@, c@);
@@ -1054,7 +1046,7 @@ fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c:
         proof {
             lemma_rsa_err_arith(kd, n@, e@, d@, p@, q@, c@, kcert@);
         }
-        let Ghost(wz) = forget_cert(&mut kcert);
+        let Ghost(wz) = forget_kc(kcert);
         return (Err(LoadErr::RsaKey), Ghost(w1 + w2 + wz));
     }
     (Ok(kcert), Ghost(w1 + w2))
@@ -1115,9 +1107,9 @@ fn rsa_make(n: Vec<u8>, e: Vec<u8>, mut d: Vec<u8>, p: Vec<u8>, q: Vec<u8>, Ghos
 fn key_rsa(
     n: Vec<u8>,
     e: Vec<u8>,
-    mut d: Vec<u8>,
-    mut p: Vec<u8>,
-    mut q: Vec<u8>,
+    d: Vec<u8>,
+    p: Vec<u8>,
+    q: Vec<u8>,
     c: &Vec<u8>,
     Ghost(kd): Ghost<Seq<u8>>,
     Ghost(w0): Ghost<nat>,
@@ -1138,7 +1130,7 @@ fn key_rsa(
     let (fr, Ghost(wf)) = rsa_front(&n, &e, &d, &p, &q, c, Ghost(kd));
     let mut kcert = match fr {
         Err(x) => {
-            let Ghost(wz) = forget3(&mut d, &mut p, &mut q);
+            let Ghost(wz) = forget3(d, p, q);
             proof {
                 lemma_c_key_rsa(kd.len(), c@.len(), w0, wf, 0, wz);
             }
@@ -1150,7 +1142,7 @@ fn key_rsa(
     // the certificate names p and q; it is done with (tr-43)
     let Ghost(wk) = forget_cert(&mut kcert);
     if !primes {
-        let Ghost(wz) = forget3(&mut d, &mut p, &mut q);
+        let Ghost(wz) = forget3(d, p, q);
         proof {
             lemma_c_key_rsa(kd.len(), c@.len(), w0, wf, wp, wk + wz);
         }
@@ -1204,10 +1196,10 @@ pub fn key_x(kd: &[u8], kc: &Option<Vec<u8>>) -> (r: (Result<(SigningKey, PubKey
                 Some((k, q)) => (Ok((k, PubKey::P256(q))), Ghost(work)),
             }
         },
-        Some(KeyDer::Rsa { n, e, mut d, mut p, mut q }) => {
+        Some(KeyDer::Rsa { n, e, d, p, q }) => {
             let c = match kc {
                 None => {
-                    let Ghost(wz) = forget3(&mut d, &mut p, &mut q);
+                    let Ghost(wz) = forget3(d, p, q);
                     return (Err(LoadErr::KeyFile), Ghost(work + wz));
                 },
                 Some(c) => c,
@@ -1815,7 +1807,10 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
     let (ky, Ghost(w4)) = key_x(kd.as_slice(), &kc);
     // the key's DER and its certificate's are done with (tr-43)
     let Ghost(z0) = forget(&mut kd);
-    let Ghost(z1) = forget_opt(&mut kc);
+    let Ghost(z1) = match &mut kc {
+        Some(c) => forget(c),
+        None => Ghost(0),
+    };
     assert(kd@ == zeroed(kdv.len()));
     proof {
         work = work + w4 + z0 + z1;
@@ -1889,7 +1884,20 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
     }
     let cs = match cs_r {
         Err(e) => {
-            let Ghost(wz) = key.wipe();
+            // the refused key is not used (tr-43)
+            let Ghost(wz) = match &mut key {
+                SigningKey::EcdsaP256(d) => {
+                    wipe32(d);
+                    Ghost(0)
+                },
+                SigningKey::Rsa(k) => {
+                    let Ghost(z0) = forget(&mut k.0.d);
+                    let Ghost(z1) = forget(&mut k.0.p);
+                    let Ghost(z2) = forget(&mut k.0.q);
+                    Ghost(z0 + z1 + z2)
+                },
+            };
+            assert(key matches SigningKey::EcdsaP256(d) ==> d@ == zeroed(32));
             return (Err(e), Ghost(work + wz));
         },
         Ok(s) => s,
