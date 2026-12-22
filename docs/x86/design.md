@@ -1,0 +1,303 @@
+# x86-64 model and binary refinement: design
+
+Phase `cl-x86` (owner, 2026-12-22). Goal: the guarantee reaches the shipped machine code, so that rustc's backend, LLVM
+and the linker are no longer trusted for the program's behaviour or its constant time. Target: premise P-CPU and the
+`TRUSTED.md` row "Compiler and CPU preserve MIR-level CT". Interface: `crates/x86`. Tasks: `docs/x86/tasks.md`.
+
+## 1. Summary
+
+- **Method: translation validation.** An untrusted tool proposes, per function, a certificate that relates its MIR to its
+  machine code. A checker written and proved in Verus accepts it or not. LLVM stays, untrusted (§9 has the comparison).
+- **Claim** (`refine::fn_refines`): for each function of the executable, every run its MIR completes, the machine code
+  completes with the same result; with a leakage function, its trace depends only on the MIR trace and public addresses.
+- **Constant time carries over** by `refine::theorem_carry_ct`, which is proved today from `fn_refines` and
+  `ctmir::pipeline::ct_mir`. Everything it rests on below that is an open stub.
+- **Size of the job**: 202,035 instructions, 105,876 of them in our nine verified crates (§10). The instruction
+  semantics are the small part. The checker and the MIR semantics of the whole program are the large ones.
+- **Not covered by this phase's claim as designed**: `main` never returns, so its row needs a prefix form (§7.4). It is
+  the most important open statement, since the server is that function.
+
+## 2. Machine state and memory (`state`, `xstate`)
+
+`MState` is the user-mode state of one thread: `rip`, 16 GPRs (SDM Vol. 1 §3.4.1), 16 XMM registers (§10.2.2), the six
+status flags (§3.4.3.1), the mapped bytes `mem: Map<u64, u8>` and the writable addresses `wr`.
+
+- **Memory is flat and byte-wise.** A load needs every byte mapped, a store every byte in `wr`; otherwise the step faults.
+  Loads and stores may be unaligned; the aligned SSE forms fault on a misaligned address (SDM Vol. 2, MOVAPS, MOVDQA).
+- **One thread.** The binary imports no `pthread_create`. In one thread a LOCK-prefixed instruction has the effect of the
+  same instruction without it (SDM Vol. 3A, "Locked Atomic Operations"), so no memory-ordering model is needed. A second
+  thread would end this phase's claim.
+- **D1, undefined flags.** A flag the SDM calls undefined is `None`, and reading one faults. The alternative, an arbitrary
+  value, would need nondeterministic steps. LLVM does not read them, and a function that did would be rejected.
+- **D2, undefined results.** BSF and BSR on zero leave the destination undefined (SDM Vol. 2): that also faults. BSF and
+  TZCNT agree on every other source, so whether the CPU decodes `F3 0F BC` as TZCNT matters only at zero, which TZCNT
+  defines. The model reads it as TZCNT, so CPUs without BMI1 are outside the claim.
+- **Not modelled**, because nothing in the subset sets or reads it: DF (clear by the psABI), MXCSR, x87, YMM/ZMM, segment
+  registers other than the FS base, control registers. An instruction that touches one does not decode.
+- **Signals.** Kernel signal frames go below `rsp - 128`, under the psABI's red zone. std installs handlers for SIGSEGV
+  and SIGBUS (its stack-overflow guard), which run only after a fault, where the claim already says nothing.
+
+`XState` is the exec counterpart: one window of concrete bytes. It serves the differential test (§4) and constant
+folding in the checker.
+
+## 3. Instructions and decoder (`isa`, `prim`, `decode`, `grp_*`)
+
+- **AST.** `Instr` is flat: 28 variants over operand, width and sub-operation enums. Each names an SDM Vol. 2
+  instruction form. The names are phase ctasm's (§11), so that its proved bodies move without edits.
+- **D3, the decoder is a function**, `dec(bytes, address) -> Option<(Instr, length)>`: read the prefixes (SDM Vol. 2
+  §2.1.1, §2.2.1), let the opcode pick one group (`fam`, from Appendix A's opcode maps), let that group read the rest. A
+  relation with one clause per form, as ctasm has, needs a proof that no two clauses overlap. Here that is by
+  construction, which is also what lets groups be written in separate files.
+- **D4, refusal is safe.** The exec decoder must be right when it answers and may always refuse: its contract is
+  `Some(x) ==> dec == Some(x)`. A missing form costs coverage, never soundness. `None` in the spec makes the step fault.
+- **Operands**: ModRM, SIB, displacement and RIP-relative forms (SDM Vol. 2 §2.1.5, §2.2.1), high-byte registers, and the
+  FS override for thread-local reads.
+- **The window.** `step` decodes at most 15 bytes (SDM Vol. 2 §2.3.11), fewer where fetchable memory ends. The checker
+  must call `decode` with exactly that window; an instruction in the last 15 bytes of a segment is refused.
+- **Coverage.** The groups cover every mnemonic of the measured binary but one: `hlt`, in the C runtime's `_start` after
+  a call that does not return. Counts per group are in `docs/x86/tasks.md`.
+
+## 4. Steps and runs (`step`)
+
+- `step` fetches from the state's own memory, decodes, applies the group's `exec_*` and prepends the leakage events. Fetch
+  needs a mapped, executable, **non-writable** byte. Code is therefore constant during a run, and a W+X mapping would fault.
+- `exec_*` receives a state whose `rip` is already the next instruction's address, as RIP-relative operands and CALL need.
+- `run` follows one call from entry to return: `rip` is the return address and `rsp` is 8 above its entry value.
+- **D5, imports are entered by address.** Code outside the executable is reached when `rip` equals an import's address,
+  whether through the PLT, a GOT call or a tail jump. The environment `Env` answers with a new state. It is universally
+  quantified, constrained by `env_ok`: the psABI's callee-saved registers and return, and the contract of each name bound
+  to the address. An address may carry several names, because glibc resolves `memcpy` and `memmove` to one function.
+- **The model is tested against the CPU.** Every group has an exec twin (`exec_*_x`) proved equal to its spec. `step_x`
+  runs an instruction in the model, the test runs the same bytes natively, and the two states are compared. This plays the
+  part for P-CPU that the MIR fuzz test plays for P-MIR. It is evidence, not proof.
+
+## 5. Leakage (`state::Leak`, `leak`)
+
+A step leaks its address (`Pc`), the address and width of each access (`Rd`, `Wr`), and, for an instruction whose latency
+may depend on data, its operands (`Vt`). Which instructions those are follows Intel's published list "Data Operand
+Independent Timing Instructions": whatever the list does not name leaks its operands. The premise is that timing is a
+function of this trace.
+
+Two changes to that list, announced in Intel document
+[370550-001](https://cdrdv2-public.intel.com/932747/spec-user-doitm-sup-doitm-x86-intel1-932747-0001-20261112.pdf)
+§3.1.3, are in the model: a shift by CL leaks its count, because zero may time differently, and REP STOS is off the list.
+By §3.1.1-3.1.2 of the same document, CPUs that enumerate the mode "DOITM" give these timings in user code only while it
+is on. **Owner decision 3**: P-CPU must say so, either as a condition on the host or by having the server turn the mode on
+at start-up. Nothing in the binary does that today.
+
+How each event of `ctcore::sem::Event` maps to the machine trace:
+
+| MIR event | Machine events |
+|---|---|
+| `Cond` | `Vt` of the branch direction and the next `Pc`, or nothing where LLVM emitted CMOV or SETcc |
+| `Idx` | `Rd`/`Wr` addresses |
+| `DivOps` | `Vt` operands of DIV |
+| `Shamt` | `Vt` of the count for a shift by CL; none for a constant count |
+| `Range` | `Vt` of the length at a `memcpy`/`memset` call, or of `rep movs`/`rep stos` |
+| `Alloc` | `Vt` arguments at the allocator import |
+| `Declass` | none: machine traces may part only where the MIR traces do (`ctcore::ct::diverge`) |
+| `Tick`, `Mint` | none: they count cost |
+
+The other direction is what matters: **every machine event must be computable from the MIR trace and the layout**. LLVM may
+turn a masked select into a branch on a secret. No `LeakFn` then exists, and the row fails. That is the case the present
+`TRUSTED.md` row leaves to a manual read.
+
+Beyond the model, as today: speculation, frequency scaling, port contention and cache state beyond addresses.
+
+## 6. The executable (`elf`, `ext`)
+
+- `read_elf` parses the final linked ELF64 file, so the linker's output is input and not trusted. `loaded` describes the
+  process image: segments with their permissions, relative relocations applied at the load base, import slots filled.
+- Loading itself stays premise P-OS 2.
+- **Imports.** The binary has 75 undefined dynamic symbols. Each needs a contract in `ext`:
+
+| Class | Examples | Where its contract comes from |
+|---|---|---|
+| system calls | `recvfrom`, `sendto`, `poll`, `clock_gettime` | P-OS 5 |
+| allocator | `malloc`, `realloc`, `free`, `posix_memalign` | P-OS 3 |
+| start-up, stack guard | `sigaction`, `mmap64`, `mprotect`, `pthread_*` | P-OS 2, psABI |
+| byte copies | `memcpy`, `memmove`, `memset`, `bcmp` | **no premise today** |
+| unwinder | `_Unwind_*` | runs only after a panic, outside the claim |
+
+- **Owner decision 1.** glibc's copy routines are code the claim depends on and no premise names. Recommended: build them
+  into the image from `compiler-builtins` (ctasm's ruling R18), so that they are checked like other code. Otherwise P-OS
+  must gain an item, which is new trust.
+- **Owner decision 2.** P-OS 5 speaks of what an adapter method's syscall does. Reading it at the C ABI, one contract per
+  imported wrapper, makes it more precise, and the wrappers are glibc code that this reading includes.
+
+## 7. The statement (`abi`, `refine`)
+
+### 7.1 Refinement
+
+`fn_refines(w, row, f)`: for every environment, layout, well-typed arguments and entry state related by `abi::entry_rel`,
+if `ctmir::sem` completes the call with result `r`, then `run` returns in a state related to `r` by `abi::exit_rel`, and
+its trace is `f` of the MIR trace when `f` is given.
+
+- `World` is the pair being compared (image, MIR crate dump) and the call policy. `Layout` holds every address the trace
+  may depend on. `entry_sat` says some call meets the hypotheses, so an unsatisfiable `entry_rel` cannot pass a row.
+- **MIR runs that panic or leave the subset yield no claim.** The source proofs exclude them; the backtrace code (§10)
+  runs only then.
+- **Stack.** `Row.stk` bounds a function's stack with its callees'. The row of `main` compares it with the stack the OS
+  gives, which turns the "sufficient stack" of P-OS 2 from an assumption into a check. Recursive functions have no finite
+  bound of this form; they need one in terms of their arguments, or to be rewritten as loops.
+
+### 7.2 ABI
+
+Arguments are placed by rustc's own `FnAbi` pass modes, delivered through the MIR channel, in the registers of the
+psABI (§3.2.3). The Rust ABI is not stable, and it need not be. A wrong pass mode cannot make a false row pass
+unnoticed for an internal function, because caller and callee are both checked against it. Exported roots called from C
+(`main`) follow the psABI itself.
+
+### 7.3 Constant time
+
+`theorem_carry_ct`: `fn_refines` with a leakage function and `ct_mir` give `ct_x86`. For two calls at one layout, under one
+environment, that agree on public arguments, the machine traces are equal or the MIR traces differ first at a declassified
+value.
+
+The leakage function is optional. A function that allocates leaks the addresses `malloc` chose, and `Env` lets those depend
+on the whole state. No `LeakFn` covers that, and the owner has rejected a premise on allocator history (CTP6-R3). Such
+functions get the behaviour claim only. The constant-time roots must not allocate (ctasm's ruling R17).
+
+### 7.4 What the statement does not say yet
+
+- **Runs that do not return** (`cl-x86-live`). `ctmir::sem` is big-step with fuel, and `main` loops for ever. The needed
+  form: every finite prefix of the machine run's import calls is a prefix the MIR run makes, and no machine run stops
+  making them. This needs a `ctmir` semantics that exposes the calls made before fuel runs out.
+- **The whole program's MIR** (`cl-x86-mir`). `ctmir::sem` covers the constant-time roots. The server also needs raw
+  pointers, `Rc`/`Box` graphs, trait objects, drop glue and std's own bodies. Functions of std that Verus gives a spec to
+  would then be checked against their MIR, so this shrinks that trust as well.
+
+## 8. Translation validation (`tv`)
+
+- **Certificate.** Per function, a list of cuts: a MIR position (a call stack of blocks, more than one deep where LLVM
+  inlined), an address, and atoms "this MIR scalar is in this register, stack slot or pointee". Every loop has a cut.
+- **Producer**, untrusted: runs LLVM's debug locations, register liveness and search to guess the atoms.
+- **Checker**: `cert_ok` demands that from each cut, symbolic execution of the machine code and of the MIR reach related
+  cuts with equal path conditions, and derives the leakage function. Path steps are bounded by the code size.
+- **Calls and recursion.** A row may use the other rows' refinement for its calls. `lemma_table_sound` closes that circle
+  by one induction on MIR fuel over the whole table. `check_table` is proved from it and `theorem_carry_ct`.
+- **Equal terms.** The checker needs a normal form for bit-vector terms and a small set of proved rewrite rules for what
+  LLVM's peephole passes do (multiplication by a constant, `lea` arithmetic, division by a constant, flags from
+  subtraction). There is no SMT solver in the trusted base. A missing rule rejects a function; it never accepts one.
+- **Taming LLVM.** Vectorised loops are the hardest case to relate. Spike: build with `-C no-vectorize-loops
+  -C no-vectorize-slp` and, separately, at `opt-level=1`; measure throughput and how many functions each leaves simple.
+  The flags change the shipped build, so the choice needs the numbers.
+- **The gate** runs the checker on the executable that ships and names its hash. It must be complete: every address
+  reachable from the entry point lies in an accepted row or an import.
+
+## 9. Translation validation or verified compilation
+
+| | Translation validation (recommended) | Verified compilation |
+|---|---|---|
+| To build | checker with proof, producer, rewrite rules | MIR-to-x86 compiler with proof, assembler, linker |
+| Shipped code | LLVM's, as fast as today or slightly slower | a simple compiler's, several times slower to be expected |
+| std, alloc, core | their machine code is checked as it is | must be compiled too |
+| Toolchain update | may reject functions that passed; re-tune | no effect on the backend |
+| Main risk | functions that LLVM transforms beyond the rules | speed, and the size of the compiler proof |
+| Partial result | useful per function: crypto first | useful per function if both compilers' code can be linked |
+| Remaining trust | the model and the checker's own binary | the model and the compiler's own binary |
+
+- **Speed decides against the compiler.** A P-256 signature already takes about 15 ms. Making handshakes several times
+  dearer lowers the cost of a denial-of-service attack.
+- **It has been done at this scale.** Sewell, Myreen and Klein validated gcc's output for seL4, 9,500 lines of C, fully at
+  `-O1` and for most functions at `-O2`. Our binary is larger, and their method used SMT solvers.
+- **Fallback.** A function that resists can be rewritten in simpler Rust, or have an instruction-level body proved
+  directly against the model. That is verified compilation by hand for that function, with the same statement.
+
+**Cost.** The basis is measured: phase ctasm took two weeks (2026-12-09 to 12-22) and 54,576 lines for constant time
+only, with 7,393 of them for its AST, decoder, semantics and ELF reader; 18 of its roots are still rejected. `ctmir` is
+41,472 lines. The figures below are estimates from that, not measurements.
+
+| Part | Lines, estimated | Parallel sessions |
+|---|---|---|
+| model: groups, ELF, ABI, imports | 9,000-12,000, of which about 6,000 move from ctasm | up to 9 |
+| checker, soundness, rewrite rules | 40,000-70,000 | 3-5 after its internal interface is frozen |
+| MIR semantics of the whole program | 20,000-40,000 | 2-4 |
+| producer (unverified) | 5,000-10,000 | 1-2 |
+| verified compiler instead of checker and producer | 60,000-100,000, plus the same MIR semantics | |
+
+**Order and stop points.** (1) The model and its differential test, which already replaces P-CPU's wording by a precise
+one. (2) The non-allocating crypto roots. (3) `wire`, `byteq` and the parsers. (4) The rest of the server and std.
+(5) `main`. Before (3), decide on the evidence of (2) whether the acceptance rate justifies going on.
+
+## 10. The binary measured
+
+The figures are those of `docs/x86/inventory.md` (branch `phase-cl-x86-inventory`, 0a7e2db5), whose build is the shipped
+one under `ct-driver`. This crate was written from a separate `objdump` count at e25b2f2c; the two agree on the total
+(202,035 instructions, leaving out 13,867 of `int3` padding) and on the mnemonics.
+
+- **Our nine verified crates**: 626 functions, 105,876 instructions. **std**: 28,833 compiled in our build and 65,396
+  precompiled with the toolchain. The precompiled part's MIR is not in our dump, so it needs `-Zbuild-std` first.
+- **The verified crates use a small subset**: no LOCK, no REP strings, no bit scans, no FS access, seven DIV (all in
+  `quic`). Groups `str` and `atomic` and the scans exist only for precompiled std.
+- **Indirect branches in the verified crates**: 4,871 through a GOT slot, 485 through a register that only fixed addresses
+  reach, 40 jump tables, none with a computed target. The checker needs those three patterns and no general points-to
+  analysis there. std has 146 with a computed target (trait objects, function pointers).
+- **GOT slots are constants of `loaded`**: BIND_NOW fills them before `_start`, and they lie in the RELRO segment.
+- SSE and SSE2 only, no float arithmetic, no `syscall`, no fence, no `cpuid`.
+- `bcmp`, `memcpy`, `memmove`, `memset` and `strlen` are IFUNCs in glibc: the loader picks their code by CPU, and glibc
+  holds AVX and AVX-512 code. This is the strongest reason for owner decision 1.
+- The crates that print backtraces (gimli, addr2line, rustc_demangle, miniz_oxide) are about 19,000 instructions. A std
+  built without backtraces would drop them.
+- `_Unwind_Resume` has 1,144 call sites, all on panic paths. `panic = "abort"` would remove them and their landing pads.
+
+## 11. Relation to phase ctasm
+
+`origin/phase-sc-ctasm` (18ce0032, unmerged) proves constant time of the crypto roots directly on the linked ELF, one side
+only: it needs no MIR and says nothing of results. The two phases complement each other.
+
+- **D6, one CPU model.** `crates/x86` owns it. Two transcriptions of the SDM would be two things to trust. When ctasm
+  merges, its `isa`, `sem_*`, `decode_*`, `elf` and `doit` are replaced by this crate's. `docs/x86/tasks.md` maps the files.
+- ctasm's theorem is the quicker route to constant time for the roots it accepts. `theorem_carry_ct` is the route for the
+  rest, and the only one that speaks of behaviour.
+- **Differences to resolve in the move**: ctasm's decoder is a relation with `choose`, ours is a function (D3); LOCK, FS,
+  scans, sign-extension forms and 13 SSE forms are new here.
+
+## 12. What stays trusted, and which rows close
+
+| Trusted after the phase | Why |
+|---|---|
+| The model as the CPU's specification (P-CPU, reworded) | `isa`, `state`, `prim`, `decode`, `grp_*`, `step`, and `leak` with its reading of Intel's list. Tested against the CPU, not proved |
+| Microarchitecture below the leakage model | speculation, frequency scaling, contention (as today) |
+| `elf_image`, `loaded` and the ABI relations as statements | part of what the claim means |
+| The import contracts | P-OS, read at the C ABI (§6, decisions 1 and 2) |
+| The MIR channel, `ctmir::sem` | the claim meets the source proofs at MIR |
+| **The checker's own executable** | rustc and LLVM compile it, as they do Verus and Z3 |
+
+The last row needs care: the toolchain leaves the trusted base for the *server*, not for the tool that checks it. A
+compiler bug would now have to hit the checker so that it accepts exactly the function another bug broke. Building the
+checker twice, at different optimisation levels, and demanding equal answers reduces this further.
+
+| `TRUSTED.md` item | Effect when the phase lands |
+|---|---|
+| Row "Compiler and CPU preserve MIR-level CT" | closes for the compiler; its CPU part moves to P-CPU |
+| P-CPU | reworded: "the CPU behaves, and leaks, as `x86::step` says" |
+| The three "Timing of ..." rows | their compiler caveat goes; the rest of each row stays |
+| P-OS 2, "sufficient stack" | becomes a checked bound against a stated stack size |
+| `docs/crypto-binary-audit.md`'s digest gate and manual read | superseded for each function with an accepted row |
+| P-MIR, the MIR channel, the RFC specs, the cost model | unchanged |
+
+No row changes until the checker accepts the functions the row names. This branch does not edit `TRUSTED.md`.
+
+## 13. Prior art
+
+| Work | What it does | What we take, and what differs |
+|---|---|---|
+| Sail (Armstrong et al., POPL 2019, 10.1145/3290384) and [Islaris](https://www.cl.cam.ac.uk/~jp622/islaris.pdf) (PLDI 2022) | authoritative ISA semantics for Armv8-A and RISC-V; Islaris simplifies them per opcode with an SMT solver and proves programs in Iris | Arm publishes a machine-readable ISA; Intel does not, so ours is a transcription. There is no Verus back end for Sail |
+| [Dasgupta et al.](https://fsl.cs.illinois.edu/publications/dasgupta-park-kasampalis-adve-rosu-2019-pldi.pdf) (PLDI 2019) | executable K semantics of user-level x86-64, 774 mnemonics, tested against hardware; found errors in Intel's manual | the case for our differential test. We need 141 mnemonic forms |
+| RockSalt (Morrisett et al., PLDI 2012, 10.1145/2254064.2254111) | Coq model of a 32-bit x86 subset with a decoder derived from grammars | decoder correctness as its own concern. Our decoder is a function by opcode group |
+| CompCert (Leroy, CACM 2009, 10.1145/1538788.1538814), [CompCert-CT](https://eprint.iacr.org/2019/926) (POPL 2020) | verified C compiler to assembly; the CT version proves that compilation preserves constant time | the verified-compilation alternative (§9). CompCert's theorem ends at assembly text, with the assembler and linker outside it; ours starts at the linked file |
+| [Jasmin](https://eprint.iacr.org/2021/650) (structured leakage, CCS 2021) | verified compiler for a crypto language; each pass has a leakage transformer | our `LeakFn` is such a transformer, found per function instead of per pass |
+| Vale ([2017](https://www.usenix.org/conference/usenixsecurity17/technical-sessions/presentation/bond), [POPL 2019](https://www.andrew.cmu.edu/user/bparno/papers/vale-popl.pdf)) | hand-written assembly proved against an x64 model in Dafny, then F\*, with a proved taint analysis | same trust shape: ISA model, prover, SMT. The fallback in §9 is Vale's method |
+| [Serval](https://6826.csail.mit.edu/2020/papers/serval.pdf) (SOSP 2019) | symbolic evaluation of ISA interpreters in Rosette, for finite systems code | an interpreter as the spec. Unbounded loops are outside it, ours need cuts |
+| Necula (PLDI 2000, 10.1145/349299.349314), Tristan and Leroy (POPL 2008, 10.1145/1328438.1328444) | validation of gcc passes; validators with a machine-checked soundness proof | the second is our architecture: untrusted transformation, proved validator |
+| [Sewell, Myreen, Klein](https://www.cl.cam.ac.uk/~mom22/pldi13.pdf) (PLDI 2013) | refinement of the seL4 binary from its C semantics | closest in goal and scale. Theirs trusts SMT solvers; our checker is one proved program |
+| [arm-tv](https://www2.cs.utah.edu/~regehr/papers/arm-tv.pdf) (OOPSLA 2025, 10.1145/3763147) | validates LLVM's AArch64 back end by lifting to LLVM IR and asking Alive2; found over 40 miscompilation bugs | evidence that the trust we remove matters. Bounded loops, and a trusted solver |
+
+## 14. References
+
+- Intel 64 and IA-32 Architectures Software Developer's Manual, Vol. 1 (state, flags, addressing), Vol. 2 (formats,
+  instruction pages, Appendix A opcode maps), Vol. 3A (locked operations). Section numbers move between editions; code
+  comments name the section and, for instructions, the page heading.
+- Intel, "Data Operand Independent Timing Instructions", document 768547.
+- System V Application Binary Interface, AMD64 Architecture Processor Supplement (psABI), and the ELF gABI.
