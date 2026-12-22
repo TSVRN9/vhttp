@@ -161,7 +161,7 @@ fn meet_term(m: &MirCrate, pol: &Policy, b: &Body, t: &TerminatorKind, seen: &mu
         TerminatorKind::Drop { place, .. } => {
             if let Some(ty) = x_place_ty(m, b, place) {
                 if let Some(d) = x_drop_row(m, ty) {
-                    if d.empty || x_vec_flat(m, ty) { return true; }
+                    if d.empty || x_vec_int(m, ty) { return true; }
                     let j = match x_inst_idx(m, d.glue) { Some(j) => j, None => return false };
                     if x_inst_body(m, j).is_none() { return false; }
                     meet(Ghost(*m), seen, todo, j);
@@ -420,8 +420,6 @@ pub fn cover_pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, pin: &[u8]) -> (r: 
     let ghost m0 = m;
     let pol = parse_manifests(manifests)?;
     let m = match crate::unbox::unbox(m) { Some(m) => m, None => return Err(cat(b"dump: no type ()", b"")) };
-    let m = crate::at::index(m);
-    let m = crate::stop::stop(m);
     proof {
         crate::schema_fun::lemma_dump_crate(jj, m0);
         assert(read_as(dump@, jj, m));
