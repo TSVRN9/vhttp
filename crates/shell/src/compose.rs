@@ -60,6 +60,33 @@ pub open spec fn explained(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>
     &&& server_ok_run(v.hist, v.cfg, run, units)
 }
 
+/// Run `b` is `a` with more steps after it.
+#[verifier::opaque]
+pub open spec fn extends(a: Seq<SpecServer>, b: Seq<SpecServer>) -> bool {
+    a.len() <= b.len() && b.take(a.len() as int) == a
+}
+
+pub proof fn lemma_extends_push(a: Seq<SpecServer>, v: SpecServer)
+    ensures
+        extends(a, a),
+        extends(a, a.push(v)),
+{
+    reveal(extends);
+    assert(a.take(a.len() as int) =~= a);
+    assert(a.push(v).take(a.len() as int) =~= a);
+}
+
+pub proof fn lemma_extends_trans(a: Seq<SpecServer>, b: Seq<SpecServer>, c: Seq<SpecServer>)
+    requires
+        extends(a, b),
+        extends(b, c),
+    ensures
+        extends(a, c),
+{
+    reveal(extends);
+    assert(c.take(b.len() as int).take(a.len() as int) =~= c.take(a.len() as int));
+}
+
 /// Every connection present before and after a step moved by one of its relations (T2-T5's per-step clause).
 pub open spec fn slots_moved(old: SpecServer, new: SpecServer) -> bool {
     forall|c: ConnId|
@@ -73,7 +100,7 @@ pub open spec fn slots_moved(old: SpecServer, new: SpecServer) -> bool {
 /// What a run step needs of its unit: `unit_ok`, the history extended, every connection moved by a relation.
 pub open spec fn step_ok(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     &&& unit_ok(old, u, new)
-    &&& unit_tied(old, u)
+    &&& unit_turn(old, u)
     &&& new.hist.len() >= old.hist.len()
     &&& new.hist.take(old.hist.len() as int) == old.hist
     &&& slots_moved(old, new)
@@ -94,7 +121,7 @@ proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
             assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
         }
     }
-    assert forall|i: int| 0 <= i < units2.len() implies unit_tied(run2[i], #[trigger] units2[i]) by {
+    assert forall|i: int| 0 <= i < units2.len() implies unit_turn(run2[i], #[trigger] units2[i]) by {
         if i < n {
             assert(run2[i] == run[i] && units2[i] == units[i]);
         }
@@ -778,12 +805,14 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         explained(vs[0], run, units),
     ensures
         explained(vs.last(), r.0, r.1),
+        extends(run, r.0),
         vs.last().hist == vs[0].hist,
         told_kept(vs[0], vs.last()),
     decreases vs.len(),
 {
     if vs.len() == 1 {
         lemma_told_refl(vs[0]);
+        lemma_extends_push(run, vs[0]);
         (run, units)
     } else {
         let n = vs.len() - 1;
@@ -798,6 +827,8 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         assert(ws.last() == vs[i] && vs[i + 1] == vs.last());
         lemma_unit_preserves_slot(vs[i], r0, u0, c, vs[i + 1]);
         lemma_told_trans(vs[0], vs[i], vs[i + 1]);
+        lemma_extends_push(r0, vs[n]);
+        lemma_extends_trans(run, r0, r0.push(vs[n]));
         (r0.push(vs[n]), u0.push(Unit::Slot { c }))
     }
 }
@@ -950,6 +981,7 @@ proof fn lemma_sends_prefix(
         0 <= i <= new.hist.len() - v.hist.len(),
     ensures
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
+        extends(run, r.0),
         told_kept(v, send_view(v, slot, new, chain, i)),
     decreases i,
 {
@@ -959,6 +991,7 @@ proof fn lemma_sends_prefix(
         assert(s0.hist =~= v.hist);
         assert(s0 == v);
         lemma_told_refl(v);
+        lemma_extends_push(run, v);
         (run, units)
     } else {
         let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, i - 1);
@@ -966,6 +999,8 @@ proof fn lemma_sends_prefix(
         let s = send_view(v, slot, new, chain, i);
         lemma_explained_push(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s);
         lemma_told_trans(v, send_view(v, slot, new, chain, i - 1), s);
+        lemma_extends_push(r0, s);
+        lemma_extends_trans(run, r0, r0.push(s));
         (r0.push(s), u0.push(Unit::Transmit { slot, now }))
     }
 }
@@ -988,6 +1023,7 @@ pub proof fn lemma_unit_preserves_transmit(
         clock_read(v.hist),
     ensures
         explained(new, r.0, r.1),
+        extends(run, r.0),
         told_kept(v, new),
         all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
 {
@@ -999,6 +1035,8 @@ pub proof fn lemma_unit_preserves_transmit(
     lemma_send_last(v, slot, now, new, chain, paths);
     lemma_explained_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new);
     lemma_told_trans(v, send_view(v, slot, new, chain, k), new);
+    lemma_extends_push(r0, new);
+    lemma_extends_trans(run, r0, r0.push(new));
     (r0.push(new), u0.push(Unit::Transmit { slot, now }))
 }
 
