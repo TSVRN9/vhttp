@@ -85,6 +85,7 @@ pub mod ef_mem;
 pub mod ef_out;
 pub mod ef_place;
 pub mod ef_re;
+pub mod ef_agg;
 pub mod ef_al;
 pub mod ef_piece;
 pub mod ef_piece_heap;
