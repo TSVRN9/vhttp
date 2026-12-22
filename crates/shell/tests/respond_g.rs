@@ -598,9 +598,15 @@ fn step(r: &mut Rig, c: &mut Client, from: Addr, ds: Vec<Vec<u8>>, got: &mut Vec
 }
 
 fn get() -> Vec<u8> {
-    let fl = |n: &[u8], v: &[u8]| FieldLine { name: n.to_vec(), value: v.to_vec() };
+    request("GET", "localhost", &[])
+}
+
+fn request(method: &str, authority: &str, headers: &[(&str, &str)]) -> Vec<u8> {
+    let mut l = vec![(":method", method), (":scheme", "https"), (":authority", authority), (":path", "/")];
+    l.extend_from_slice(headers);
+    let l: Vec<_> = l.iter().map(|(n, v)| FieldLine { name: n.as_bytes().to_vec(), value: v.as_bytes().to_vec() }).collect();
     let mut b = Vec::new();
-    encode_field_section(&[fl(b":method", b"GET"), fl(b":scheme", b"https"), fl(b":authority", b"localhost"), fl(b":path", b"/")], &mut b);
+    encode_field_section(&l, &mut b);
     let mut out = Vec::new();
     serialize_frame_header(0x01, b.len() as u64, &mut out);
     out.extend(b);
@@ -622,6 +628,44 @@ fn check_response(w: &[u8]) {
     let mut data = vec![0x00, body.len() as u8];
     data.extend_from_slice(body);
     assert_eq!(&w[end..], &data[..]);
+}
+
+/// The response's fields after `:status` and its content, `:status` first.
+fn parsed(w: &[u8]) -> (String, Vec<(String, String)>, Vec<u8>) {
+    let FrameHeader::Complete { ty: 1, len, hdr_len } = parse_frame_header(w).0 else { panic!("no HEADERS") };
+    let end = hdr_len + len as usize;
+    let text = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap();
+    let mut f: Vec<_> = decode_field_section(&w[hdr_len..end]).0.unwrap().iter().map(|f| (text(&f.name), text(&f.value))).collect();
+    let (n, status) = f.remove(0);
+    assert_eq!(n, ":status");
+    let body = if end == w.len() {
+        Vec::new()
+    } else {
+        let FrameHeader::Complete { ty: 0, len, hdr_len } = parse_frame_header(&w[end..]).0 else { panic!("no DATA") };
+        assert_eq!(end + hdr_len + len as usize, w.len());
+        w[end + hdr_len..].to_vec()
+    };
+    (status, f, body)
+}
+
+/// Each request on its own stream of one connection, and its parsed response.
+fn answers(reqs: &[Vec<u8>]) -> Vec<(String, Vec<(String, String)>, Vec<u8>)> {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(50003);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    for (i, q) in reqs.iter().enumerate() {
+        let mut frames = if i == 0 { vec![stream(2, 0, &[0x00, 0x04, 0x00], false)] } else { vec![] };
+        frames.push(stream(4 * i as u64, 0, q, true));
+        let ds = c.datagrams(Some(frames));
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+    }
+    for _ in 0..4 {
+        let ds = c.datagrams(Some(vec![Frame::Ping]));
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+    }
+    (0..reqs.len()).map(|i| parsed(&got.iter().find(|(id, _)| *id == 4 * i as u64).unwrap_or_else(|| panic!("no response to request {i}")).1)).collect()
 }
 
 /// The handshake, `rounds` at most, through the server.
@@ -662,6 +706,35 @@ fn get_gets_the_static_response() {
     let got = serve(1);
     let r = got.iter().find(|(id, _)| *id == 0).expect("a response on stream 0");
     check_response(&r.1);
+}
+
+/// RFC 9110 §15.5.6, §15.6.2 and §13.2.2 on the wire: 405 with Allow, 501, and the preconditions (rfcgap-method-semantics,
+/// rfcgap-preconditions).
+#[test]
+fn methods_and_preconditions() {
+    let cases: [(&str, &[(&str, &str)], &str); 14] = [
+        ("GET", &[], "200"),
+        ("HEAD", &[], "200"),
+        ("PUT", &[], "405"),
+        ("DELETE", &[("if-match", "\"a\"")], "405"),
+        ("OPTIONS", &[], "405"),
+        ("PATCH", &[], "501"),
+        ("get", &[], "501"),
+        ("GET", &[("if-none-match", "*")], "304"),
+        ("HEAD", &[("if-none-match", "*")], "304"),
+        ("GET", &[("if-none-match", "\"a\", W/\"b\"")], "200"),
+        ("GET", &[("if-match", "\"a\"")], "412"),
+        ("GET", &[("if-match", "*")], "200"),
+        ("GET", &[("if-none-match", "*"), ("if-match", "\"a\"")], "412"),
+        ("GET", &[("if-match", "*"), ("cookie", "a=b"), ("if-none-match", "*")], "304"),
+    ];
+    let reqs: Vec<_> = cases.iter().map(|(m, h, _)| request(m, "localhost", h)).collect();
+    for ((m, h, want), (status, fields, body)) in cases.iter().zip(reqs.chunks(7).flat_map(answers)) {
+        assert_eq!(status, *want, "{m} {h:?}");
+        let f: Vec<_> = fields.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+        assert_eq!(f, match *want { "200" => vec![("content-type", "text/plain")], "405" => vec![("allow", "GET, HEAD")], _ => vec![] });
+        assert_eq!(body, if *want == "200" && *m == "GET" { shell::handler::RESPONSE_BODY.to_vec() } else { vec![] });
+    }
 }
 
 #[test]
