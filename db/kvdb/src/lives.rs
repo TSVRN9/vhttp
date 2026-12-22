@@ -10,6 +10,8 @@ use db_txn::db::{crash_safe, crash_safe_commit};
 #[allow(unused_imports)]
 use db_txn::history::*;
 #[allow(unused_imports)]
+use dbpager::grow::*;
+#[allow(unused_imports)]
 use dbpager::kv::*;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -67,9 +69,9 @@ pub open spec fn left_by(u: Used) -> spec_fn(KvMap) -> bool {
     |s: KvMap| exists|e: Record| #[trigger] u.ends.contains(e) && crash_consistent(e.h, u.init, e.now, s)
 }
 
-/// Life `i` found the device as the crash that ended the one before it left them.
+/// Life `i` found the device as the crash that ended the one before it left it, but that it may have been made longer since.
 pub open spec fn follows(ls: Seq<Life>, i: int) -> bool {
-    ls[i].start is Some && ls[i - 1].end.crashes_to(ls[i].start->0)
+    ls[i].start is Some && grows_to(ls[i - 1].end, ls[i].start->0)
 }
 
 /// Lives one after the other.
@@ -208,7 +210,14 @@ proof fn lemma_before(ls: Seq<Life>, r: Option<KvMap>) -> (ks: Seq<Kept>)
             }
         }
         assert(follows(ls, ls.len() - 1));
-        theorem_lives(p, ls.last().start->0, r);
+        let (m, n) = (p.last().end, ls.last().start->0);
+        let c = cut_to(n, m.may.len());
+        lemma_cut_to(m, n);
+        if recovers_to(c).contains(None) {
+            theorem_lives(p, c, None);
+        }
+        lemma_grown(c, n);
+        theorem_lives(p, c, r);
         choose|ks: Seq<Kept>| #[trigger] leads_to(p, ks, r->0)
     }
 }

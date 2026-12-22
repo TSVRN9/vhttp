@@ -6,6 +6,7 @@ pub mod cache;
 pub mod check;
 pub mod duo;
 pub mod fmt;
+pub mod grow;
 pub mod kv;
 pub mod pager;
 pub mod redo;

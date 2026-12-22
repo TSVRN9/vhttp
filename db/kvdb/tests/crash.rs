@@ -237,6 +237,28 @@ fn a_file() {
         db = open(FileDisk::open(&p).unwrap()).unwrap_or_else(|e| panic!("{:?}", e.err));
         assert_eq!(contents(&mut db).unwrap(), now);
     }
+    // until it is full; then the file is made longer
+    let mut blocks = 301;
+    for i in 0..600u32 {
+        let (k, v) = (i.to_be_bytes().to_vec(), vec![i as u8; 900]);
+        loop {
+            let t = db.begin().unwrap();
+            db.write(t, k.clone(), Some(v.clone()));
+            match db.commit(t) {
+                Ok(()) => break,
+                Err(DbError::Full) => {
+                    drop(db);
+                    blocks += 50;
+                    FileDisk::grow(&p, blocks).unwrap();
+                    db = open(FileDisk::open(&p).unwrap()).unwrap_or_else(|e| panic!("{:?}", e.err));
+                }
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+        now.insert(k, v);
+    }
+    assert!(blocks > 301);
+    assert_eq!(contents(&mut db).unwrap(), now);
     drop(db);
     std::fs::remove_dir_all(&dir).unwrap();
 }
