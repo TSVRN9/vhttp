@@ -1,7 +1,8 @@
 # Three batches red on a seed after a merge (C11)
 
 - **Defect**: batches 12, 14 and 15 failed the seed gate in fns that none of the merged branches had edited: `quictls::lemma_accept_state`
-  (8.06M), `quic::lemma_header_pn` (11.8M under seed 2), `quictls::feed_tls_ok` (4.48M under seed 0, above 12M under seeds 1 and 4).
+  (8.06M), `quic::lemma_header_pn` (11.8M under seed 2), `quictls::feed_tls_ok` (4.48M under seed 0, above 12M under seeds 1 and 4), and
+  quic's route-table token drain and `lemma_tbc_take`.
   Same root as `2026-11-16-smt-order-fragility.md`: declarations added by a merge change the text of every query in the crate, and Z3 takes another path.
 - **Escape**: each branch was green on 5 seeds by itself. The gate said only whether a fn was over the cap, so a fn at 7.7M of 8M, or one
   that took 2.8 times as much under one seed as under another, looked like any other until a merge moved it.
