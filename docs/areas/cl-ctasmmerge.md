@@ -20,10 +20,10 @@ the merge with the stage and the judge's lanes. The design is `docs/design/ct-as
 |-|------|-------|
 | 1 | Merge the stage; Verus, step pins, labels, digests, gates | under way |
 | 2 | The key schedule on fixed blocks: every HKDF label and MAC in TLS and QUIC keys is one `hmac_1` (four compressions); the general HKDF-Expand leaves the shipped secret paths | written, `label_block`, `schedule` and `keys` verify |
-| 3 | `seal_ct_into`, `open_ct_into`: GHASH and GCTR octet loops | rejects at the last build; source changed since |
-| 4 | `p256_ecdsa_sign` (RFC 6979 on fixed HMAC blocks), `rsa_pss_sign_inner_into`, `rsa_arith_ok`, `check_nodes` (with ctasmpath) | open |
+| 3 | `seal_ct_into`, `open_ct_into`: GHASH and GCTR octet loops | both ok on the last build |
+| 4 | `p256_ecdsa_sign` (RFC 6979 on fixed HMAC blocks), `rsa_pss_sign_inner_into`, `rsa_arith_ok`, `check_nodes` (with ctasmpath) | the first two ok; `rsa_arith_ok` runs out of fuel (see below); `check_nodes` stops in `sel_into`, called from `lucas_one` |
 | 5 | Lanes: judge the roots side by side in `ct-check.sh`, CPU under 1000 s in all | open |
-| 6 | Roots derived: from the `ct::secret` labels and the call graph, every shipped function a secret reaches is a root or below one; the hand-written lists go | open |
+| 6 | Roots derived: from the `ct::secret` labels and the call graph, every shipped function a secret reaches is a root or below one; the hand-written lists go | `ctmir::reach_cover` finds every labelled fn outside the roots; `ct-check.sh` calls it, not yet run there; the lists stay until then |
 | 7 | TRUSTED.md: the "Compiler and CPU preserve" row's compiler half goes, with ct-binary's digests, once 0 roots are pending | open |
 | 8 | One machine model with `crates/x86`: compare the decoder, step and leakage relation, keep one | open |
 
@@ -31,3 +31,17 @@ the merge with the stage and the judge's lanes. The design is `docs/design/ct-as
 
 - `seal_ct_into` branched on the secret packet number length in the shipped code (docs/rca/2026-12-22-pn-len-unswitched.md).
 - SHA-256's schedule left a copy on the stack (docs/rca/2026-12-22-schedule-copy-unwiped.md).
+- Most of the inference's time is the Fourier-Motzkin search at joins (`join_facts` in `infer_g.rs`): 4.5 G of
+  `rsa_arith_ok`'s fuel, against 57 M on edges. Trial: no search once an entry has joined N times (`CT_X=B<N>`, to be
+  replaced by a constant or a retry; `infer_g.rs` does not verify with it). User seconds, runs side by side:
+
+  | N | `rsa_arith_ok` | `open_ct_into` | `rsa_pss_sign_inner_into` |
+  |---|---|---|---|
+  | 4 | ok, 243 | ok, 128 | rejected |
+  | 8 | rejected, 393 | ok, 182 | rejected |
+  | 12 | rejected, 364 | ok, 194 | rejected |
+  | 16 | rejected, 519 | ok, 185 | rejected |
+  | none | rejected (fuel) | ok, 326 wall | ok, 81 wall |
+
+  No N serves all three. `rsa_pss_sign_inner_into` stops at the same place for each N, `rsasp1`'s `n - m` after its
+  `jae` (a9c83), so one fact is lost there: find it, or try N = 4 first and the full search on a reject.
