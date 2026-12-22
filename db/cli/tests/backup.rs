@@ -6,7 +6,7 @@ use db_disk_file::FileDisk;
 use db_query::exec::Out;
 use db_query::val::Val;
 use dbkv::api::{Database, Error};
-use dbkv::copy::{copy_all, Snap, Stop};
+use dbkv::copy::{copy_all, Content, Flushes, Snap, Stop};
 use dbkv::session::Fail;
 use dbpager::vol::blocks_for;
 use dbspec::seams::DbError;
@@ -61,8 +61,12 @@ fn write<D: db_disk::disk::Disk>(db: &mut Database<D>, rng: &mut Rng, n: u64) {
 }
 
 fn source(seed: u64) -> (Database<Sim>, Rng) {
+    source_as(seed, Flushes::Two)
+}
+
+fn source_as(seed: u64, k: Flushes) -> (Database<Sim>, Rng) {
     let mut rng = Rng::new(seed);
-    let mut db = Database::create(sim(200, 4000, seed), 200).ok().unwrap();
+    let mut db = Database::create_as(sim(200, 4000, seed), 200, Content::Pairs, k).ok().unwrap();
     for _ in 0..60 {
         write(&mut db, &mut rng, 40);
     }
@@ -104,7 +108,12 @@ fn a_snapshot_that_ended_is_no_source() {
 /// After a power cut the device of the copy holds a beginning of the snapshot, at least what the finished steps stored.
 #[test]
 fn power_cuts_of_the_destination() {
-    let (mut db, mut rng) = source(5);
+    cut_short(Flushes::Two);
+    cut_short(Flushes::One);
+}
+
+fn cut_short(k: Flushes) {
+    let (mut db, mut rng) = source_as(5, k);
     let want = all(&mut db);
     let mut cut = 0;
     for seed in 1..=60 {

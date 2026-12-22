@@ -1,6 +1,7 @@
 //! A SQL database in one file, for any number of threads: made whole or not at all, refused if it is something else, longer by itself when it is full, and open again after the device failed.
 //! Plain Rust around `crate::sql`; docs/db/kvdb/threads.md, "In a file".
 use crate::sql::{self, Reopen, Reopened, Sql};
+pub use db_disk::either::Flushes;
 use db_disk_file::{FileDisk, Held, Lock};
 use db_query::exec::Out;
 use db_query::val::Value;
@@ -191,10 +192,15 @@ impl Deref for SqlFile {
 impl SqlFile {
     /// A new one. The file has its name only once it is whole and on the drive.
     pub fn create(path: &Path, size: Size, growth: Growth) -> Result<Self, NotOpened> {
+        Self::create_as(path, size, growth, Flushes::Two)
+    }
+
+    /// `create`, of a file whose commits flush as often as `flushes` says, for ever: once is about twice as fast, and what it costs is in docs/db/pager/interface.md, "One flush a commit, or two".
+    pub fn create_as(path: &Path, size: Size, growth: Growth, flushes: Flushes) -> Result<Self, NotOpened> {
         must_be_free(path)?;
         let (draft, disk) = Draft::new(path, size)?;
         let file = disk.hold(draft.0.temporary())?;
-        let db = session::Sql::create(disk, size.log).map_err(|e| match e {
+        let db = session::Sql::create_as(disk, size.log, flushes).map_err(|e| match e {
             DbError::Io => NotOpened::File(io::Error::other("the device failed")),
             _ => NotOpened::Size,
         })?;
@@ -212,8 +218,13 @@ impl SqlFile {
     }
 
     pub fn open_or_create(path: &Path, size: Size, growth: Growth) -> Result<Self, NotOpened> {
+        Self::open_or_create_as(path, size, growth, Flushes::Two)
+    }
+
+    /// `flushes` is for a new file; one that is there keeps what it has.
+    pub fn open_or_create_as(path: &Path, size: Size, growth: Growth, flushes: Flushes) -> Result<Self, NotOpened> {
         match Self::open(path, growth) {
-            Err(NotOpened::File(e)) if e.kind() == ErrorKind::NotFound => match Self::create(path, size, growth) {
+            Err(NotOpened::File(e)) if e.kind() == ErrorKind::NotFound => match Self::create_as(path, size, growth, flushes) {
                 // another was faster
                 Err(NotOpened::Exists) => Self::open(path, growth),
                 r => r,

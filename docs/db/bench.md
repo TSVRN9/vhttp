@@ -29,13 +29,33 @@ SQLite's, alone and beside writers.
 
 ## The worst costs left
 
-1. **A commit flushes twice.** `Log::append` writes the record, flushes, sets the flag that says it follows, and flushes again, because the premise lets any byte in flight be old or new and claims nothing for checksums.
+1. **A commit flushes twice,** unless the database was created with one flush a commit (below). `Log::append` writes the record, flushes, sets the flag that says it follows, and flushes again, because the premise lets any byte in flight be old or new and claims nothing for checksums.
    `engine.md`, "One flush a commit", has a way without a new premise, and what it gives up. Sessions that commit together, or `run_lazy` and one `sync`, share the two.
 2. **A row of a scan** costs 0.5 us: decoding it, evaluating, copying its values out. SQLite looks only at the columns asked for.
 3. **Opening** costs what the log holds: it writes the log's records anew once. A smaller log opens faster. `Sql::open_checked` and `dbsh --check` read and rewrite every page in use.
 4. **An UPDATE of a row deletes and inserts it**, with all its index entries also when no indexed column changed (`query/semantics.md`, "Upkeep").
 5. **One writer beside readers that never pause** waits for them: a commit is alone twice, and each time waits until the reads at the store are done. With as many busy threads as processors that is the scheduler's time: 1695 commits a second
    beside 4 such readers, 6420 alone; if a flush takes a millisecond, 259 and 389.
+
+## One flush a commit
+
+A database made with `Flushes::One` (`dbsh --one-flush`; `pager/interface.md` says what it gives up) beside the default, 2026-12-22, 20000 rows. The machine was busy with proofs, load 4, so times are high, by the same for all;
+flushes and bytes are exact. In the program's tables it is *ours, one flush*.
+
+| operation | two flushes | one flush | SQLite, WAL |
+|---|---|---|---|
+| INSERT, own transaction: us, KiB, flushes | 219, 15, 2.00 | 140, 7.4, 1.00 | 90, 9.5, 1.01 |
+| UPDATE by key, own transaction | 255, 23, 2.01 | 164, 14, 1.01 | 89, 5.8, 1.00 |
+| DELETE by key, own transaction | 231, 15, 2.00 | 159, 9.7, 1.01 | 91, 11, 1.01 |
+| commits/s, one writer | 4356 | 5761 | 8787 |
+| commits/s, a flush takes 1 ms longer: 1 writer | 349 | 659 | 644 |
+| 4 writers | 1045 | 1824 | 661 |
+| 8 writers | 1865 | 3167 | 520 |
+| 32 writers | 4048 | 5059 | 315 |
+| opening an empty database: ms, writes | 6, 13 | 24, 2062 | 0.3, 0 |
+| opening after 20000 rows and 200 commits | 25, 26 | 67, 2251 | 1.5, 0 |
+
+It writes fewer bytes too: a batch of one block is one write, where the other log writes its flag again and a mirror. Opening writes the whole log, 8 MiB at the default size.
 
 ## What was
 

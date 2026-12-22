@@ -3,7 +3,7 @@
 use db_cli::adopt::{adopt, schemas};
 use db_cli::backup::{backup, compact, compact_with};
 use db_cli::count::{Io, Tallies};
-use db_cli::files::{grow, open, open_or_create, Dev, Size};
+use db_cli::files::{grow, open, open_or_create, Dev, Flushes, Size};
 use db_cli::shell::{damage, first, is_blank, show, why, Mode, Shell};
 use dbkv::session::Sql;
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -17,6 +17,7 @@ Runs each SQL text, or statements from standard input. Makes the database if it 
   --bail                   stop at the first error
   --stats                  after each statement: time and what the devices were asked
   --log-mib N, --pages-mib N  sizes of a new database (4, 64)
+  --one-flush              a new database: a commit flushes once and not twice
   --cache-mib N            memory for pages (8)
   --grow-mib N             first make an existing database's file longer by this
   --check                  read every page of an existing database before anything else
@@ -225,7 +226,7 @@ fn main() -> ExitCode {
     };
     let mut args = std::env::args_os().skip(1).peekable();
     let (mut size, mut mode, mut bail, mut stats, mut check, mut foreign) = (Size::default(), None, false, false, false, false);
-    let (mut longer, mut cache) = (0, None);
+    let (mut longer, mut cache, mut flushes) = (0, None, Flushes::Two);
     while let Some(a) = args.next_if(|a| a.as_encoded_bytes().starts_with(b"--")) {
         let a = a.to_string_lossy().into_owned();
         let mib = |v: Option<std::ffi::OsString>| {
@@ -237,6 +238,7 @@ fn main() -> ExitCode {
             "--stats" => stats = true,
             "--check" => check = true,
             "--adopt" => foreign = true,
+            "--one-flush" => flushes = Flushes::One,
             "--help" => {
                 println!("{USAGE}\n\n{HELP}");
                 return ExitCode::SUCCESS;
@@ -258,7 +260,7 @@ fn main() -> ExitCode {
     let Some(path) = args.next() else { return usage("no file named") };
     let path = PathBuf::from(path);
     let ready = if longer > 0 { grow(&path, longer) } else { Ok(()) };
-    let sh = match ready.and_then(|()| if foreign { adopt(&path) } else { open_or_create(&path, size, check) }) {
+    let sh = match ready.and_then(|()| if foreign { adopt(&path) } else { open_or_create(&path, size, flushes, check) }) {
         Ok((db, t)) => Some((shell(db, cache), t)),
         Err(e) => {
             eprintln!("dbsh: {e}");

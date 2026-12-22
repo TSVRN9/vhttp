@@ -7,7 +7,7 @@
 //! says that it is not whole. So a copy must not have the name it is meant for before `finish` gave it back: `db_cli::backup`.
 use crate::api::*;
 #[cfg(verus_only)]
-use crate::db::{device, lemma_past, lemma_reopens, lemma_synced, past, reopens, theorem};
+use crate::db::{device, flushes, lemma_past, lemma_reopens, lemma_synced, past, reopens, theorem};
 use crate::db::Db;
 use db_disk::disk::Disk;
 #[cfg(verus_only)]
@@ -23,6 +23,7 @@ use db_txn::history::*;
 use db_txn::key::copy;
 #[cfg(verus_only)]
 use db_txn::serial::{lemma_push, lemma_unborn_calls};
+pub use db_disk::either::Flushes;
 pub use dbpager::duo::Content;
 #[cfg(verus_only)]
 use dbpager::kv::recovers_to;
@@ -759,28 +760,16 @@ impl<E: Disk> Copier<E> {
         }
     }
 
-    /// A copy of a SQL database to be.
-    pub(crate) fn create(dev: E, log: u64, m: Ghost<KvMap>) -> (r: Result<Self, Error>)
+    /// `what` is what the source was made for, `k` how often it flushes.
+    pub(crate) fn create(dev: E, log: u64, m: Ghost<KvMap>, what: Content, k: Flushes) -> (r: Result<Self, Error>)
         requires
             dev@.ready(),
         ensures
             r matches Ok(c) ==> c.whole() && !c.closed() && c.on_track() && c.snap() == m@ && c.next() == Some(Seq::<u8>::empty())
-                && steps(dev@, device(&c.db()), any()),
+                && steps(dev@, device(&c.db()), any()) && flushes(&c.db()) == k,
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
-        Self::create_for(dev, log, m, Content::Tables)
-    }
-
-    /// `what` is what the source was made for.
-    pub(crate) fn create_for(dev: E, log: u64, m: Ghost<KvMap>, what: Content) -> (r: Result<Self, Error>)
-        requires
-            dev@.ready(),
-        ensures
-            r matches Ok(c) ==> c.whole() && !c.closed() && c.on_track() && c.snap() == m@ && c.next() == Some(Seq::<u8>::empty())
-                && steps(dev@, device(&c.db()), any()),
-            r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
-    {
-        let to = Database::create_for(dev, log, what)?;
+        let to = Database::create_as(dev, log, what, k)?;
         let ghost d = to.db();
         let next: Vec<u8> = Vec::new();
         proof {
@@ -1208,6 +1197,8 @@ pub(crate) fn gather<D: Disk>(d: &mut Db<D>, t: u64, from: &[u8], most: usize) -
 /// A transaction of the source that only reads: the snapshot.
 pub struct Snap {
     t: u64,
+    /// How often its database flushes.
+    k: Flushes,
     #[allow(dead_code)]
     m: Ghost<KvMap>,
 }
@@ -1219,6 +1210,11 @@ impl Snap {
 
     pub closed spec fn snap(&self) -> KvMap {
         self.m@
+    }
+
+    /// How often a commit flushes in the source, and so in the copy.
+    pub closed spec fn flushes(&self) -> Flushes {
+        self.k
     }
 
     /// It is one of `src`, and nobody but this copy used it. Others may have done what they like (`lemma_kept`).
@@ -1250,14 +1246,19 @@ impl Snap {
             r matches Ok(s) ==> {
                 &&& s.of(final(src))
                 &&& s.snap() == old(src).db().state()
+                &&& s.flushes() == flushes(&old(src).db())
                 &&& status(old(src).db().history(), s.id()) is Unborn
                 &&& final(src).db().history() == old(src).db().history().push(Event::Begin { t: s.id() })
             },
             r matches Err(e) ==> !old(src).closed() ==> e is Full && final(src).db().history() == old(src).db().history(),
     {
         let ghost m = src.db().state();
+        let k = src.flushes();
         let t = src.begin()?;
-        Ok(Snap { t, m: Ghost(m) })
+        match k {
+            Some(k) => Ok(Snap { t, k, m: Ghost(m) }),
+            None => Err(Error::Closed),
+        }
     }
 
     /// Entries of the snapshot from `from` on, at most `most` and at least one if there is one, and where to go on (`gather`).
@@ -1294,14 +1295,14 @@ impl Snap {
         }
     }
 
-    /// A new, empty copy to be, on a device nobody looks at yet; `log` as in `Database::create`. A crash before this returns can leave anything.
+    /// A new, empty copy to be, with a log of the kind the source has, on a device nobody looks at yet; `log` as in `Database::create`. A crash before this returns can leave anything.
     pub fn copier<E: Disk>(&self, dev: E, log: u64) -> (r: Result<Copier<E>, Error>)
         requires
             dev@.ready(),
         ensures
             r matches Ok(c) ==> c.whole() && !c.closed() && c.on_track() && c.snap() == self.snap() && c.next() == Some(
                 Seq::<u8>::empty(),
-            ) && steps(dev@, device(&c.db()), any()),
+            ) && steps(dev@, device(&c.db()), any()) && flushes(&c.db()) == self.flushes(),
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
         self.copier_for(dev, log, Content::Pairs)
@@ -1314,10 +1315,10 @@ impl Snap {
         ensures
             r matches Ok(c) ==> c.whole() && !c.closed() && c.on_track() && c.snap() == self.snap() && c.next() == Some(
                 Seq::<u8>::empty(),
-            ) && steps(dev@, device(&c.db()), any()),
+            ) && steps(dev@, device(&c.db()), any()) && flushes(&c.db()) == self.flushes(),
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
-        Copier::create_for(dev, log, self.m, what)
+        Copier::create(dev, log, self.m, what, self.k)
     }
 
     /// Copies at most `most` entries more; `true` when all are there. In memory are those entries, twice, and no more than

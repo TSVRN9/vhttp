@@ -15,7 +15,7 @@ exactly when and that nothing changed. A verified caller loses nothing: everythi
 | `Io` | `commit`, `commit_lazy`, `sync` | exactly when the database is closed from here on; `t` survives whole or not at all |
 | `Read`, `Corrupt`, `Full`, `TooBig` | commits | the store refused; `t` left no trace. `Full`: no more pages are left than `t` can change (`TxnDb::crowded`); `TooBig`: it does not fit the log (`has_room`). Neither is ever said of a device that failed; the others only of one, or where there was no room |
 
-`abort` also works after the device failed. `create` and `open` ask only that nobody else uses the device. `open` is
+`abort` also works after the device failed. `create_as` also takes how many flushes a commit does (`pager/interface.md`). `create` and `open` ask only that nobody else uses the device. `open` is
 `db::open`: it checks the whole file, and gives the device back on failure, with the reason (`dbpager::refused::Refused`; `pager/interface.md`).
 
 `open_own` is `db::open_known`, in a time that does not grow with the file. The caller vouches that `create` made the file and only this program changed it since; Rust does not check that.

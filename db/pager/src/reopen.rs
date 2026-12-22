@@ -8,7 +8,7 @@ use crate::table::*;
 use crate::tree::*;
 use crate::update::*;
 use db_disk::disk::*;
-use db_disk::journal::*;
+use db_disk::either::*;
 use db_disk::page::*;
 #[allow(unused_imports)]
 use db_disk::part::*;
@@ -43,8 +43,6 @@ pub proof fn lemma_begun<D: Disk>(o: Duo<D>, m: Media, trust: bool)
         o.count() == m.may.len() - 1 - o.n(),
         lens(o.file(), o.count()),
 {
-    hide(journal_good);
-    hide(journal_reads);
     o.lemma_quiet();
 }
 
@@ -57,11 +55,9 @@ pub proof fn lemma_found_so(m: Media, n: u64, rs: Records, t: Pgs, a: Maps)
     ensures
         after_crash(m, Some(shown(a, t, rs, n))),
 {
-    hide(journal_good);
-    hide(journal_reads);
     hide(rooted);
     hide(shown);
-    let img = choose|img: Image| #[trigger] m.crash_image(img) && laid(img, n) && journal_reads(log_of(n, img), rs) && pages_of(file_of(n, img)) == t;
+    let img = choose|img: Image| #[trigger] m.crash_image(img) && laid(img, n) && log_reads(n, img, rs) && pages_of(file_of(n, img)) == t;
     assert(finds(img, n, rs, a));
     assert(rec(img, Some(shown(a, t, rs, n))));
 }
@@ -76,11 +72,9 @@ pub proof fn lemma_found_sure(m: Media, n: u64, rs: Records, t: Pgs) -> (a: Maps
         rooted(rs, a, t, n as int, m.may.len() as int),
         after_crash(m, Some(shown(a, t, rs, n))),
 {
-    hide(journal_good);
-    hide(journal_reads);
     hide(rooted);
     hide(shown);
-    let img = choose|img: Image| #[trigger] m.crash_image(img) && laid(img, n) && journal_reads(log_of(n, img), rs) && pages_of(file_of(n, img)) == t;
+    let img = choose|img: Image| #[trigger] m.crash_image(img) && laid(img, n) && log_reads(n, img, rs) && pages_of(file_of(n, img)) == t;
     assert(file_ok(img));
     let a = lemma_read_so(img, n, rs);
     lemma_found_so(m, n, rs, t, a);
@@ -96,14 +90,12 @@ pub proof fn lemma_opens_tame(m: Media, img: Image)
     ensures
         tame(m)(img),
 {
-    hide(journal_good);
-    hide(journal_reads);
     hide(rooted);
     hide(shown);
-    let n = choose|n: u64| #[trigger] laid(img, n) && journal_good(log_of(n, img));
+    let n = choose|n: u64| #[trigger] laid(img, n) && log_good(n, img);
     let ok = |s: Pgs| after_crash(m, Some(s));
     let t = blocks_in(n, img);
-    assert forall|rs: Records| #[trigger] journal_reads(log_of(n, img), rs) implies exists|a: Maps| #[trigger] rooted(rs, a, t, n as int, img.len() as int)
+    assert forall|rs: Records| #[trigger] log_reads(n, img, rs) implies exists|a: Maps| #[trigger] rooted(rs, a, t, n as int, img.len() as int)
         && ok(shown(a, t, rs, n)) by {
         assert(found(m, n, rs, t));
         let a = lemma_found_sure(m, n, rs, t);
@@ -123,6 +115,32 @@ pub open spec fn alike(a: Records, b: Records) -> bool {
     &&& a.skip(1) == b.skip(1)
 }
 
+/// What else than `new` is read then was there before, with the same pages.
+proof fn lemma_other_log<D: Disk>(o: Duo<D>, m: Media, new: Records, img: Image, q: Records)
+    requires
+        begun(o, m, true),
+        file_sure(m),
+        o.dev().blocks() <= u64::MAX,
+        turned(o.n(), o.dev().media, new)(img),
+        log_reads(o.n(), img, q),
+        q != new,
+    ensures
+        found(m, o.n(), q, blocks_in(o.n(), img)),
+{
+    hide(rooted);
+    hide(shown);
+    reveal(log_reads);
+    let n = o.n();
+    let f = file_of(n, img);
+    o.lemma_quiet();
+    let lm = log_part(n).of(o.dev().media);
+    assert(either_could(o.flushes(), lm, q));
+    let l = choose|l: Image| #[trigger] lm.crash_image(l) && either_reads(o.flushes(), l, q);
+    let j = o.lemma_joined(l, f);
+    assert(log_reads(n, j, q));
+    assert(opens(m)(j));
+}
+
 /// While the log gets a definite form.
 pub proof fn lemma_first_turn<D: Disk>(o: Duo<D>, m: Media, new: Records, img: Image)
     requires
@@ -134,17 +152,16 @@ pub proof fn lemma_first_turn<D: Disk>(o: Duo<D>, m: Media, new: Records, img: I
     ensures
         tame(m)(img),
 {
-    hide(journal_good);
-    hide(journal_reads);
     hide(rooted);
     hide(shown);
+    reveal(log_good);
+    reveal(log_reads);
     let (n, rs) = (o.n(), o.log()@.synced);
-    let f = file_of(n, img);
     let t = blocks_in(n, img);
     let ok = |s: Pgs| after_crash(m, Some(s));
     o.lemma_quiet();
     assert(picks(o.file(), t));
-    assert forall|q: Records| #[trigger] journal_reads(log_of(n, img), q) implies exists|a: Maps| #[trigger] rooted(q, a, t, n as int, img.len() as int)
+    assert forall|q: Records| #[trigger] log_reads(n, img, q) implies exists|a: Maps| #[trigger] rooted(q, a, t, n as int, img.len() as int)
         && ok(shown(a, t, q, n)) by {
         if q == new {
             assert(found(m, n, rs, t));
@@ -152,12 +169,7 @@ pub proof fn lemma_first_turn<D: Disk>(o: Duo<D>, m: Media, new: Records, img: I
             lemma_alike(new, rs, a, t, n, img.len() as int);
             assert(rooted(q, a, t, n as int, img.len() as int) && ok(shown(a, t, q, n)));
         } else {
-            let lm = log_part(n).of(o.dev().media);
-            assert(journal_could(lm, q));
-            let l = choose|l: Image| #[trigger] lm.crash_image(l) && journal_reads(l, q);
-            let j = o.lemma_joined(l, f);
-            assert(opens(m)(j));
-            assert(found(m, n, q, t));
+            lemma_other_log(o, m, new, img, q);
             let a = lemma_found_sure(m, n, q, t);
             assert(rooted(q, a, t, n as int, img.len() as int) && ok(shown(a, t, q, n)));
         }
@@ -187,7 +199,7 @@ pub open spec fn reopening(n: u64, rs: Records, a: Maps, m: Media) -> spec_fn(Im
         {
             &&& laid(img, n)
             &&& img.len() == m.may.len()
-            &&& journal_yields(log_of(n, img), rs, rs)
+            &&& log_yields(n, img, rs, rs)
             &&& rooted(rs, a, blocks_in(n, img), n as int, img.len() as int)
             &&& forall|p: int|
                 0 <= p < root_pages(rs[0], n as int) ==> block_image(m.may[1 + n + page_block(p)], img[1 + n + #[trigger] page_block(p)])
@@ -211,8 +223,6 @@ proof fn lemma_mixed<D: Disk>(o: Duo<D>, m: Media, a: Maps, img: Image) -> (t: P
         t.len() == blocks_in(o.n(), img).len(),
         forall|p: int| 0 <= p < root_pages(o.log()@.synced[0], o.n() as int) ==> t[#[trigger] page_block(p)] == blocks_in(o.n(), img)[page_block(p)],
 {
-    hide(journal_good);
-    hide(journal_reads);
     hide(page_count);
     hide(Maps::uses);
     let (n, rs) = (o.n(), o.log()@.synced);
@@ -305,8 +315,6 @@ pub proof fn lemma_reopening_tame<D: Disk>(o: Duo<D>, m: Media, rs1: Records, a:
         tame(m)(img),
         after_crash(m, Some(shown(a, blocks_in(o.n(), img), rs1, o.n()))),
 {
-    hide(journal_good);
-    hide(journal_reads);
     hide(begun);
     hide(rooted);
     hide(shown);
@@ -319,7 +327,7 @@ pub proof fn lemma_reopening_tame<D: Disk>(o: Duo<D>, m: Media, rs1: Records, a:
     lemma_rooted_pages(rs, a, t, n as int, m.may.len() as int);
     lemma_same_shown(a, a, r, t, rs, rs1, n);
     let ok = |s: Pgs| after_crash(m, Some(s));
-    assert forall|q: Records| #[trigger] journal_reads(log_of(n, img), q) implies exists|a: Maps| #[trigger] rooted(q, a, r, n as int, img.len() as int)
+    assert forall|q: Records| #[trigger] log_reads(n, img, q) implies exists|a: Maps| #[trigger] rooted(q, a, r, n as int, img.len() as int)
         && ok(shown(a, r, q, n)) by {
         assert(q == rs1);
         assert(rooted(q, a, r, n as int, img.len() as int) && ok(shown(a, r, q, n)));
@@ -402,8 +410,6 @@ proof fn lemma_reopening_blind(n: u64, rs: Records, a: Maps, m: Media, x: int)
     ensures
         blind(reopening(n, rs, a, m), 1 + n + x),
 {
-    hide(journal_good);
-    hide(journal_reads);
     let q = reopening(n, rs, a, m);
     let c = root_pages(rs[0], n as int);
     assert forall|img: Image, y: Seq<u8>| q(img) && 0 <= 1 + n + x < img.len() implies #[trigger] q(img.update(1 + n + x, y)) by {
@@ -440,14 +446,13 @@ pub proof fn lemma_last_turn<D: Disk>(o: Duo<D>, m: Media, e: Duo<D>, rs1: Recor
     ensures
         tame(m)(img),
 {
-    hide(journal_good);
-    hide(journal_reads);
     hide(begun);
     hide(rooted);
     hide(shown);
     hide(rests);
     hide(widened);
     hide(reopening);
+    reveal(log_good);
     let n = o.n();
     let t = blocks_in(n, img);
     let ok = |s: Pgs| after_crash(m, Some(s));
@@ -456,7 +461,7 @@ pub proof fn lemma_last_turn<D: Disk>(o: Duo<D>, m: Media, e: Duo<D>, rs1: Recor
     assert(e.dev().media.may.len() == m.may.len()) by {
         e.lemma_quiet();
     }
-    assert forall|q: Records| #[trigger] journal_reads(log_of(n, img), q) implies exists|a: Maps| #[trigger] rooted(q, a, t, n as int, img.len() as int)
+    assert forall|q: Records| #[trigger] log_reads(n, img, q) implies exists|a: Maps| #[trigger] rooted(q, a, t, n as int, img.len() as int)
         && ok(shown(a, t, q, n)) by {
         let c = lemma_last_one(o, m, e, rs1, a, rs2, b, img, q);
         assert(rooted(q, c, t, n as int, img.len() as int) && ok(shown(c, t, q, n)));
@@ -484,18 +489,17 @@ proof fn lemma_last_one<D: Disk>(o: Duo<D>, m: Media, e: Duo<D>, rs1: Records, a
         rests(b, e.file(), root_pages(rs2[0], o.n() as int)),
         widened(a, b, root_pages(rs1[0], o.n() as int), root_pages(rs2[0], o.n() as int)),
         turned(o.n(), e.dev().media, rs2)(img),
-        journal_reads(log_of(o.n(), img), q),
+        log_reads(o.n(), img, q),
     ensures
         rooted(q, c, blocks_in(o.n(), img), o.n() as int, img.len() as int),
         after_crash(m, Some(shown(c, blocks_in(o.n(), img), q, o.n()))),
 {
-    hide(journal_good);
-    hide(journal_reads);
     hide(begun);
     hide(rooted);
     hide(shown);
     hide(rests);
     hide(widened);
+    reveal(log_reads);
     let n = o.n();
     let f = file_of(n, img);
     let t = blocks_in(n, img);
@@ -505,8 +509,8 @@ proof fn lemma_last_one<D: Disk>(o: Duo<D>, m: Media, e: Duo<D>, rs1: Records, a
     let lm = log_part(n).of(em);
     lemma_cur_image(em);
     log_part(n).lemma_cut(em, em.cur);
-    let l = if journal_could(lm, q) {
-        choose|l: Image| #[trigger] lm.crash_image(l) && journal_reads(l, q)
+    let l = if either_could(e.flushes(), lm, q) {
+        choose|l: Image| #[trigger] lm.crash_image(l) && either_reads(e.flushes(), l, q)
     } else {
         log_of(n, em.cur)
     };
@@ -514,7 +518,9 @@ proof fn lemma_last_one<D: Disk>(o: Duo<D>, m: Media, e: Duo<D>, rs1: Records, a
     let j = e.lemma_joined(l, f);
     assert(reopening(n, rs1, a, o.dev().media)(j));
     lemma_reopening_tame(o, m, rs1, a, j);
-    if journal_could(lm, q) {
+    if either_could(e.flushes(), lm, q) {
+        assert(either_reads(e.flushes(), log_of(n, j), q));
+        assert(log_reads(n, j, q));
         assert(q == rs1);
         a
     } else {
@@ -539,8 +545,6 @@ pub proof fn lemma_both_held(n: u64, rs: Records, b: Maps, v: PagesView, c: int,
     ensures
         b.held(blocks_in(n, img), c),
 {
-    hide(journal_good);
-    hide(journal_reads);
     let r = blocks_in(n, img);
     let f = file_of(n, img);
     lemma_inside(v.pages.len() as int, c);
@@ -577,8 +581,6 @@ pub proof fn lemma_came<D: Disk>(o: Duo<D>, m: Media, r: Pgs, a: Maps, b: Maps, 
     ensures
         after_crash(m, Some(trim(redo(t, o.log()@.synced.skip(1))))),
 {
-    hide(journal_good);
-    hide(journal_reads);
     let (n, rs) = (o.n(), o.log()@.synced);
     let c0 = root_pages(rs[0], n as int);
     lemma_begun(o, m, true);
@@ -727,8 +729,6 @@ pub proof fn lemma_tables_there<D: Disk>(o: Duo<D>, m: Media) -> (a: Maps)
     ensures
         rooted(o.log()@.synced, a, o.file().pages, o.n() as int, m.may.len() as int),
 {
-    hide(journal_good);
-    hide(journal_reads);
     lemma_begun(o, m, true);
     o.lemma_quiet();
     assert(picks(o.file(), o.file().pages));
@@ -746,8 +746,6 @@ pub proof fn lemma_not_lost<D: Disk>(o: Duo<D>, a: Maps, n: int)
         forall|s: int| 0 <= s < mid_count(n) ==> !#[trigger] lost(o.file(), mid_block(s, word_at(a.top, s) as int), word_at(a.top, s)),
         !lost_low(o.file(), a, n),
 {
-    hide(journal_good);
-    hide(journal_reads);
     let v = o.file();
     o.lemma_quiet();
     lemma_inside(o.count() as int, n);
@@ -771,8 +769,6 @@ pub proof fn lemma_first_steps<D: Disk>(o: Duo<D>, m: Media, new: Records, d0: D
     ensures
         steps(d0, d1, tame(m)),
 {
-    hide(journal_good);
-    hide(journal_reads);
     hide(begun);
     hide(tame);
     hide(turned);
@@ -792,6 +788,7 @@ pub open spec fn retakes<D: Disk>(o: Duo<D>, e: Duo<D>, rs1: Records, was: Tree,
     &&& e.inv()
     &&& !e.dead()
     &&& e.n() == o.n()
+    &&& e.flushes() == o.flushes()
     &&& e.count() == o.count()
     &&& e.faulty() == o.faulty()
     &&& e.log().settled()
@@ -858,8 +855,6 @@ pub proof fn lemma_retake<D: Disk>(o: Duo<D>, e: Duo<D>, m: Media, rs1: Records,
         as_read(e.file(), mr, e.faulty()),
         sure ==> a0.mids == was.maps().mids && !lost_low(e.file(), was.maps(), was.n as int),
 {
-    hide(journal_good);
-    hide(journal_reads);
     hide(begun);
     hide(rooted);
     hide(reopening);
@@ -924,8 +919,6 @@ pub proof fn lemma_still_rests<D: Disk>(o: Duo<D>, e: Duo<D>, m: Media, a0: Maps
     ensures
         rests(a0, e.file(), root_pages(o.log()@.synced[0], o.n() as int)),
 {
-    hide(journal_good);
-    hide(journal_reads);
     let c = root_pages(o.log()@.synced[0], o.n() as int);
     o.lemma_quiet();
     e.lemma_quiet();
@@ -954,8 +947,6 @@ proof fn lemma_begin_writing<D: Disk>(o: Duo<D>, e: Duo<D>, m: Media, rs1: Recor
     ensures
         all_sat(e.dev().media, reopening(o.n(), rs1, a0, o.dev().media)),
 {
-    hide(journal_good);
-    hide(journal_reads);
     let n = o.n();
     let c = root_pages(rs1[0], n as int);
     let dm = o.dev().media;
@@ -1082,8 +1073,6 @@ pub proof fn lemma_last_steps<D: Disk>(
     ensures
         steps(d0, d3, tame(m)),
 {
-    hide(journal_good);
-    hide(journal_reads);
     hide(begun);
     hide(rooted);
     hide(tame);
@@ -1169,8 +1158,6 @@ pub proof fn lemma_came_so<D: Disk>(
     ensures
         after_crash(m, Some(trim(redo(t, rs1.skip(1))))),
 {
-    hide(journal_good);
-    hide(journal_reads);
     hide(begun);
     hide(widened);
     hide(after_crash);

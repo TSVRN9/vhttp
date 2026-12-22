@@ -13,7 +13,7 @@ use db_disk::disk::*;
 use db_disk::page::*;
 #[allow(unused_imports)]
 use db_disk::wal::*;
-use db_disk::journal::*;
+use db_disk::either::*;
 use dbspec::bytes::KvMap;
 use dbspec::lift::*;
 use dbspec::seams::*;
@@ -87,8 +87,11 @@ proof fn lemma_cuts(img: Image, len: nat, k: u64)
         log_of(k, img) == log_of(k, img.take(len as int)),
         blocks_in(k, img).len() == img.len() - 1 - k,
         blocks_in(k, img.take(len as int)) == blocks_in(k, img).take(len - 1 - k),
+        log_good(k, img) == log_good(k, img.take(len as int)),
+        forall|rs: Records| #[trigger] log_reads(k, img, rs) == log_reads(k, img.take(len as int), rs),
 {
     assert(log_of(k, img) =~= log_of(k, img.take(len as int)));
+    lemma_same_log(k, img, img.take(len as int));
     assert(file_of(k, img.take(len as int)) =~= file_of(k, img).take(len - 1 - k));
     assert(blocks_in(k, img.take(len as int)) =~= blocks_in(k, img).take(len - 1 - k));
 }
@@ -158,8 +161,6 @@ proof fn lemma_longer_image(img: Image, len: nat, r: Option<Pgs>) -> (q: int)
         0 <= q <= r->0.len() <= img.len(),
         rec(img.take(len as int), Some(r->0.take(q))),
 {
-    hide(journal_good);
-    hide(journal_reads);
     hide(redo);
     hide(trim);
     hide(blocks_in);
@@ -168,13 +169,13 @@ proof fn lemma_longer_image(img: Image, len: nat, r: Option<Pgs>) -> (q: int)
     hide(shown);
     let short = img.take(len as int);
     let k = choose|n: u64| #[trigger]
-        laid(short, n) && journal_good(log_of(n, short)) && forall|rs: Records| #[trigger]
-            journal_reads(log_of(n, short), rs) ==> exists|m: Maps| #[trigger] rooted(rs, m, blocks_in(n, short), n as int, short.len() as int);
+        laid(short, n) && log_good(n, short) && forall|rs: Records| #[trigger]
+            log_reads(n, short, rs) ==> exists|m: Maps| #[trigger] rooted(rs, m, blocks_in(n, short), n as int, short.len() as int);
     assert(laid(img, k));
     lemma_cuts(img, len, k);
     let (a, b) = (blocks_in(k, short), blocks_in(k, img));
     let n = len - 1 - k;
-    assert forall|rs: Records| #[trigger] journal_reads(log_of(k, img), rs) implies exists|m: Maps| #[trigger]
+    assert forall|rs: Records| #[trigger] log_reads(k, img, rs) implies exists|m: Maps| #[trigger]
         rooted(rs, m, b, k as int, img.len() as int) by {
         let m = choose|m: Maps| #[trigger] rooted(rs, m, a, k as int, len as int);
         lemma_longer_tables(rs, m, b, n, len as int, k as int);

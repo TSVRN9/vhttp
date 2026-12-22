@@ -5,7 +5,7 @@
 //! A call takes the database out of the handle and puts it back when it is done. So if a call panics (only a device can),
 //! the handle is left empty and every later call is refused as `Closed`: nobody sees a half-changed database.
 #[cfg(verus_only)]
-use crate::db::{device, past, reopens};
+use crate::db::{device, flushes, past, reopens};
 use crate::db::Db;
 use db_disk::disk::Disk;
 #[cfg(verus_only)]
@@ -21,6 +21,7 @@ use db_txn::batch::val_view;
 use db_txn::heard::*;
 use db_txn::key::{copy, succ_of};
 use db_txn::range::copy_opt;
+use db_disk::either::Flushes;
 use dbpager::duo::Content;
 #[cfg(verus_only)]
 use dbpager::kv::{harmless, recovers_to};
@@ -324,6 +325,18 @@ impl<D: Disk> Database<D> {
         crate::db::lemma_past(&self.db());
     }
 
+    /// How often a commit flushes, unless a call panicked: what the database was created with.
+    pub fn flushes(&self) -> (r: Option<Flushes>)
+        ensures
+            r is Some <==> self.whole(),
+            r matches Some(k) ==> k == flushes(&self.db()),
+    {
+        match &self.db {
+            Some(d) => Some(crate::db::flushes_exec(d)),
+            None => None,
+        }
+    }
+
     pub(crate) fn of(db: Box<Db<D>>) -> (r: Self)
         requires
             db.inv(),
@@ -364,6 +377,7 @@ impl<D: Disk> Database<D> {
                 &&& d.db().state() == d.db().init()
                 &&& steps(dev@, device(&d.db()), any())
                 &&& d.db().store().kv().log_blocks() == log - 1
+                &&& flushes(&d.db()) is Two
             },
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
@@ -384,10 +398,31 @@ impl<D: Disk> Database<D> {
                 &&& d.db().state() == d.db().init()
                 &&& steps(dev@, device(&d.db()), any())
                 &&& d.db().store().kv().log_blocks() == log - 1
+                &&& flushes(&d.db()) is Two
             },
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
-        match crate::db::create_for(dev, log, what) {
+        Self::create_as(dev, log, what, Flushes::Two)
+    }
+
+    /// `create_for`, of a database whose commits flush as often as `k` says (`db::create_as`).
+    pub fn create_as(dev: D, log: u64, what: Content, k: Flushes) -> (r: Result<Self, Error>)
+        requires
+            dev@.ready(),
+        ensures
+            r matches Ok(d) ==> {
+                &&& !d.closed()
+                &&& d.db().lent() is None
+                &&& d.db().history() == Seq::<Event>::empty()
+                &&& d.db().init() == KvMap::empty()
+                &&& d.db().state() == d.db().init()
+                &&& steps(dev@, device(&d.db()), any())
+                &&& d.db().store().kv().log_blocks() == log - 1
+                &&& flushes(&d.db()) == k
+            },
+            r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
+    {
+        match crate::db::create_as(dev, log, what, k) {
             Ok(d) => Ok(Self::of(Box::new(d))),
             Err(e) => Err(error(e)),
         }
@@ -407,7 +442,7 @@ impl<D: Disk> Database<D> {
                 &&& d.db().state() == d.db().init()
                 &&& !dev@.faulty || !recovers_to(m).contains(None) ==> recovers_to(m).contains(Some(d.db().init()))
                 &&& steps(dev@, device(&d.db()), any())
-                &&& db_disk::disk::calls(dev@, device(&d.db())) <= checked_calls(d.db().store().kv().room().log as int, dev@.blocks() as int)
+                &&& db_disk::disk::calls(dev@, device(&d.db())) <= checked_calls(flushes(&d.db()), d.db().store().kv().room().log as int, dev@.blocks() as int)
                 &&& !recovers_to(m).contains(None) ==> harmless(dev@, device(&d.db()))
             },
             r matches Err(e) ==> {
@@ -444,7 +479,7 @@ impl<D: Disk> Database<D> {
                 &&& d.db().state() == d.db().init()
                 &&& recovers_to(dev@.media).contains(Some(d.db().init()))
                 &&& steps(dev@, device(&d.db()), any())
-                &&& db_disk::disk::calls(dev@, device(&d.db())) <= open_calls(d.db().store().kv().room().log as int, dev@.blocks() as int)
+                &&& db_disk::disk::calls(dev@, device(&d.db())) <= open_calls(flushes(&d.db()), d.db().store().kv().room().log as int, dev@.blocks() as int)
                 &&& harmless(dev@, device(&d.db()))
             },
             r matches Err(e) ==> {

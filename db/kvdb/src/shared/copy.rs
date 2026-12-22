@@ -58,7 +58,7 @@ impl<D: Disk> Txn<D> {
         ensures
             r matches Ok(c) ==> c.whole() && !c.closed() && c.on_track() && c.snap() == self.view() && c.next() == Some(
                 Seq::<u8>::empty(),
-            ) && steps(dev@, device(&c.db()), any()),
+            ) && steps(dev@, device(&c.db()), any()) && (self.whole() ==> flushes(&c.db()) == self.flushes()),
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
         self.copier_for(dev, log, Content::Pairs)
@@ -71,10 +71,14 @@ impl<D: Disk> Txn<D> {
         ensures
             r matches Ok(c) ==> c.whole() && !c.closed() && c.on_track() && c.snap() == self.view() && c.next() == Some(
                 Seq::<u8>::empty(),
-            ) && steps(dev@, device(&c.db()), any()),
+            ) && steps(dev@, device(&c.db()), any()) && (self.whole() ==> flushes(&c.db()) == self.flushes()),
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
-        Copier::create_for(dev, log, Ghost(self.view()), what)
+        let k = match &self.open {
+            Some(o) => o.db.flushes,
+            None => Flushes::Two,
+        };
+        Copier::create(dev, log, Ghost(self.view()), what, k)
     }
 
     /// Entries for `to`, at most `most`, that it has not yet: the first half of a step, for `Copier::add`. None if `to` is whole. `Busy`: ask

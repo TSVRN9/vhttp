@@ -3,6 +3,7 @@
 //! `db-stress --lies [FIRST_SEED [SEEDS [STEPS]]]` is the same on a device that is worse than docs/db/TRUSTED.md takes it to be: it loses one write of the
 //! log, or any number of the others, and does not say so; and now and then a copy with blocks from a while ago is opened. Then an answer
 //! may be an error, but never a wrong one, and what opens is the last state.
+//! Four seeds in eight have a database of one flush a commit. Its log says nothing of a last write that was lost, so with `--lies` only its other writes are.
 //!
 //! What is compared: every answer, rows in order, with SQLite's on the state the transaction began from; the same again when it
 //! commits, on the state all commits before it lead to (so the run is serializable in commit order); when a commit is refused; and after
@@ -10,6 +11,7 @@
 #![forbid(unsafe_code)]
 use db_cli::random::{chained, table_name, Gen, Profile, Stmt, TABLES};
 use db_cli::shell::{first, show, why, Mode, Shell};
+use db_cli::files::Flushes;
 use db_cli::sim::{Lie, Sim};
 use db_cli::sqlite::{Cel, Error, Got, Sqlite, NOT_NULL, UNIQUE};
 use db_query::exec::Out;
@@ -214,6 +216,7 @@ struct Run {
     unread: bool,
     /// The device lies.
     lies: bool,
+    flushes: Flushes,
     /// Blocks of the header and the logs.
     front: usize,
     /// It was found out, and the run is over.
@@ -231,7 +234,8 @@ impl Run {
         let log = if lies { SHORT } else { LOG };
         let profile = Profile { big: seed % 4 == 1, long: seed % 4 == 2 };
         let dev = Sim::new(BLOCKS, seed);
-        let db = Sql::create(dev.clone(), log).unwrap_or_else(|e| panic!("create: {e:?}"));
+        let flushes = if seed / 4 % 2 == 1 { Flushes::One } else { Flushes::Two };
+        let db = Sql::create_as(dev.clone(), log, flushes).unwrap_or_else(|e| panic!("create: {e:?}"));
         dev.set_bad_reads((seed % 4 == 3).then_some(300));
         let mut r = Run {
             gen: Gen::new(seed, profile),
@@ -244,6 +248,7 @@ impl Run {
             loud,
             unread: false,
             lies,
+            flushes,
             front: 1 + dbpager::vol::parts(log) as usize,
             over: false,
         };
@@ -333,7 +338,7 @@ should be: {all:?}")) }
     fn age(&mut self) -> Result<(), String> {
         let rng = &mut self.gen.rng;
         let copy = self.dev.fork(rng.one_in(2), rng.below(1 << 40));
-        let any = if rng.one_in(2) {
+        let any = if self.flushes == Flushes::Two && rng.one_in(2) {
             (0..50).any(|_| copy.age(1 + rng.below(self.front as u64 - 1) as usize))
         } else {
             // mostly one: of many some are tables, or page 0, and then the rest is not looked at
@@ -576,7 +581,7 @@ should be: {all:?}")) }
         let mut left = 0;
         if self.lies {
             let n = self.gen.rng.below(1500);
-            let lie = if self.gen.rng.one_in(2) { Lie::Log(1 + n) } else { Lie::Pages(5 + n / 5) };
+            let lie = if self.flushes == Flushes::Two && self.gen.rng.one_in(2) { Lie::Log(1 + n) } else { Lie::Pages(5 + n / 5) };
             self.dev.lie(self.front, lie);
         }
         for i in 0..steps {
@@ -633,13 +638,17 @@ fn one(seed: u64, steps: u64, loud: bool, lies: bool) -> (BTreeMap<String, u64>,
 
 /// The program itself on a file, killed at a random moment: what it leaves must be the state after one of the transactions sent, none
 /// before the last it answered for. The system lives on, so this tests the program, not the drive.
-fn kill(dbsh: &str, dir: &std::path::Path, rounds: u64) {
+fn kill(dbsh: &str, dir: &std::path::Path, rounds: u64, flushes: Flushes) {
     use std::io::{BufRead, Write};
     use std::process::{Command, Stdio};
     let file = dir.join(format!("db-stress-{}", std::process::id()));
     let shell = |input: Stdio| {
         let mut c = Command::new(dbsh);
-        c.args(["--mode", "quote", "--log-mib", "1", "--pages-mib", "8"]).arg(&file).stdin(input).stdout(Stdio::piped()).stderr(Stdio::null());
+        c.args(["--mode", "quote", "--log-mib", "1", "--pages-mib", "8"]);
+        if flushes == Flushes::One {
+            c.arg("--one-flush");
+        }
+        c.arg(&file).stdin(input).stdout(Stdio::piped()).stderr(Stdio::null());
         c
     };
     let mut gen = Gen::new(rounds, Profile::default());
@@ -728,7 +737,7 @@ fn kill(dbsh: &str, dir: &std::path::Path, rounds: u64) {
         lite[..at].iter().flatten().for_each(|q| _ = main.run(q).expect("SQLite"));
     }
     std::fs::remove_file(&file).expect("it is there");
-    println!("{rounds} kills: {early} left the last transaction answered, {late} one after it; no difference");
+    println!("{rounds} kills, {flushes:?} flush(es) a commit: {early} left the last transaction answered, {late} one after it; no difference");
 }
 
 fn main() {
@@ -737,7 +746,7 @@ fn main() {
     if let [k, dbsh, dir, rest @ ..] = &args[..] {
         if k == "--kill" {
             let rounds = rest.first().map_or(40, |a| a.parse().expect("a number"));
-            return kill(dbsh, std::path::Path::new(dir), rounds);
+            return [Flushes::Two, Flushes::One].map(|f| kill(dbsh, std::path::Path::new(dir), rounds, f)).into_iter().collect();
         }
     }
     let lies = args.first().is_some_and(|a| a == "--lies");

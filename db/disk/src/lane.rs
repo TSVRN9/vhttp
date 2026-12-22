@@ -72,9 +72,10 @@ pub open spec fn ring_of(n: int) -> int {
     n - FRONT
 }
 
-/// The most blocks a log may have: two of them and one block more fit in the ring.
+/// The most blocks a log may have: two of them and one block more fit in the ring. It is what a log of `Journal` has for records on a part as long, so that a
+/// file's sizes do not depend on the log it has; a ring could give one block in 1361 more, and one.
 pub open spec fn cap_of(n: int) -> int {
-    (n - FRONT - 1) / 2
+    n / 2 - n / 2 / 1361 - 3
 }
 
 pub open spec fn sign(t: bool) -> Seq<u8> {
@@ -239,7 +240,7 @@ pub open spec fn ring_reopens(m: Media) -> spec_fn(Image) -> bool {
 
 /// A part of `n` blocks can hold a ring.
 pub open spec fn wide(n: int) -> bool {
-    6 <= n <= u32::MAX
+    8 <= n <= u32::MAX
 }
 
 // --- lemmas about the format ---

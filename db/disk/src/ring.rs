@@ -1207,7 +1207,7 @@ impl Ring {
         ensures
             r == self.cap(),
     {
-        (self.part.n - FRONT - 1) / 2
+        self.part.n / 2 - self.part.n / 2 / 1361 - 3
     }
 
     /// A record of `n` bytes can be appended.
@@ -3222,7 +3222,7 @@ fn read_log<D: Disk>(part: Part, dev: &D, Ghost(v): Ghost<bool>, h: Head, Ghost(
     let ghost sure = ring_sure(m);
     let ghost known = trusty(dev@, m);
     let n = part.n - FRONT;
-    let cap = (n - 1) / 2;
+    let cap = part.n / 2 - part.n / 2 / 1361 - 3;
     let mut f = Found { loads: Vec::new(), lasts: Vec::new(), u: Ghost(u0), bs: Ghost(Seq::empty()) };
     let mut keep: usize = 0;
     let mut j: u64 = 0;
@@ -3238,7 +3238,7 @@ fn read_log<D: Disk>(part: Part, dev: &D, Ghost(v): Ghost<bool>, h: Head, Ghost(
             sure == ring_sure(m),
             known == trusty(dev@, m),
             n == part.n - FRONT,
-            cap == (n - 1) / 2,
+            cap == cap_of(part.n as int),
             h.q.p < n,
             j <= cap,
             f.bs@.len() == j,

@@ -11,6 +11,7 @@ use db_txn::history::*;
 use db_txn::mvcc::Mvcc;
 #[allow(unused_imports)]
 use db_txn::store::VersionedStore;
+use db_disk::either::Flushes;
 use dbpager::duo::Content;
 use dbpager::kv::*;
 #[cfg(verus_only)]
@@ -36,6 +37,18 @@ pub type Db<D> = TxnDb<Mvcc<TreeKv<D>>>;
 /// The device the database is on. `trace` in it is every state it entered, oldest first; `media` is the present one.
 pub open spec fn device<D: Disk>(d: &Db<D>) -> DiskState {
     d.store().kv().dev()
+}
+
+/// How often a commit flushes: twice, or once if the database was created so. What it is once it is for ever, and the file says it.
+pub open spec fn flushes<D: Disk>(d: &Db<D>) -> Flushes {
+    d.store().kv().flushes()
+}
+
+pub fn flushes_exec<D: Disk>(d: &Db<D>) -> (k: Flushes)
+    ensures
+        k == flushes(d),
+{
+    d.store_ref().kv_ref().flushes_exec()
 }
 
 /// Every state the device was in, oldest first, also before the database was opened.
@@ -64,6 +77,7 @@ pub fn create<D: Disk>(dev: D, log: u64) -> (r: Result<Db<D>, DbError>)
             &&& d.waiting() == 0
             &&& steps(dev@, device(&d), any())
             &&& d.store().kv().log_blocks() == log - 1
+            &&& flushes(&d) is Two
         },
         r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
 {
@@ -85,10 +99,35 @@ pub fn create_for<D: Disk>(dev: D, log: u64, what: Content) -> (r: Result<Db<D>,
             &&& d.waiting() == 0
             &&& steps(dev@, device(&d), any())
             &&& d.store().kv().log_blocks() == log - 1
+            &&& flushes(&d) is Two
         },
         r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
 {
-    let kv = TreeKv::create(dev, log, what)?;
+    create_as(dev, log, what, Flushes::Two)
+}
+
+/// `create_for`, of a database whose commits flush as often as `k` says. With one flush a commit is as durable as with two, on a drive that keeps the premise
+/// (`theorem` asks of neither which it is). What a drive that does not can do is in docs/db/pager/interface.md, and `open` writes all of the log, so it costs more
+/// (`dbpager::store::open_calls`).
+pub fn create_as<D: Disk>(dev: D, log: u64, what: Content, k: Flushes) -> (r: Result<Db<D>, DbError>)
+    requires
+        dev@.ready(),
+    ensures
+        r matches Ok(d) ==> {
+            &&& d.inv()
+            &&& !d.dead()
+            &&& d.lent() is None
+            &&& d.history() == Seq::<Event>::empty()
+            &&& d.init() == KvMap::empty()
+            &&& d.state() == d.init()
+            &&& d.waiting() == 0
+            &&& steps(dev@, device(&d), any())
+            &&& d.store().kv().log_blocks() == log - 1
+            &&& flushes(&d) == k
+        },
+        r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
+{
+    let kv = TreeKv::create_as(dev, log, what, k)?;
     Ok(TxnDb::start(Mvcc::open(kv)))
 }
 
@@ -111,7 +150,7 @@ pub fn open<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
             &&& d.waiting() == 0
             &&& !dev@.faulty || !recovers_to(m).contains(None) ==> recovers_to(m).contains(Some(d.init()))
             &&& steps(dev@, device(&d), any())
-            &&& db_disk::disk::calls(dev@, device(&d)) <= checked_calls(d.store().kv().room().log as int, dev@.blocks() as int)
+            &&& db_disk::disk::calls(dev@, device(&d)) <= checked_calls(flushes(&d), d.store().kv().room().log as int, dev@.blocks() as int)
             &&& !recovers_to(m).contains(None) ==> harmless(dev@, device(&d))
         },
         r matches Err(e) ==> {
@@ -148,7 +187,7 @@ pub fn open_known<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
             &&& d.state() == d.init()
             &&& d.waiting() == 0
             &&& steps(dev@, device(&d), any())
-            &&& db_disk::disk::calls(dev@, device(&d)) <= open_calls(d.store().kv().room().log as int, dev@.blocks() as int)
+            &&& db_disk::disk::calls(dev@, device(&d)) <= open_calls(flushes(&d), d.store().kv().room().log as int, dev@.blocks() as int)
             &&& harmless(dev@, device(&d))
         },
         r matches Err(e) ==> {

@@ -6,7 +6,8 @@ use db_query::map::OrderedMap;
 use db_query::exec::Out;
 use db_query::val::{Val, Value};
 use db_txn::db::TxnDb;
-use dbkv::db::{create, open, Db};
+use dbkv::copy::{Content, Flushes};
+use dbkv::db::{create, create_as, open, Db};
 use dbkv::sql::SqlMap;
 use dbkv::session::{Fail, Sql};
 use dbspec::seams::DbError;
@@ -148,10 +149,12 @@ fn fill<D: Disk>(db: &mut Db<D>, t: u64, m: &mut Model, rng: &mut Rng) {
     }
 }
 
-fn soak(seed: u64) {
+fn soak(seed: u64, k: Flushes) {
     let m = Machine::new(700, seed);
     let mut rng = Rng(seed * 7919 + 1);
-    let mut db = create(Sim(m.clone()), 100).unwrap_or_else(|e| panic!("create: {e:?}"));
+    let mut db = create_as(Sim(m.clone()), 100, Content::Tables, k).unwrap_or_else(|e| panic!("create: {e:?}"));
+    // to open a log of one flush takes a write to each of its blocks
+    let open_for = if k == Flushes::One { 600 } else { 20 };
     let mut now = Model::new();
     let (mut commits, mut kept) = (0, 0);
     for _ in 0..60 {
@@ -183,7 +186,7 @@ fn soak(seed: u64) {
         loop {
             m.borrow_mut().crash();
             if rng.below(2) == 0 {
-                m.borrow_mut().fuse = Some(rng.below(20));
+                m.borrow_mut().fuse = Some(rng.below(open_for));
             }
             if let Ok(d) = open(Sim(m.clone())) {
                 db = d;
@@ -205,7 +208,8 @@ fn soak(seed: u64) {
 fn power_cuts_lose_nothing_acknowledged() {
     std::thread::scope(|s| {
         for seed in 1..=4 {
-            s.spawn(move || soak(seed));
+            s.spawn(move || soak(seed, Flushes::Two));
+            s.spawn(move || soak(seed, Flushes::One));
         }
     });
 }
@@ -473,9 +477,14 @@ fn too_big_is_said_of_the_statement() {
 
 #[test]
 fn sql_under_power_cuts() {
+    transfers(Flushes::Two);
+    transfers(Flushes::One);
+}
+
+fn transfers(k: Flushes) {
     let m = Machine::new(450, 11);
     let mut rng = Rng(77);
-    let mut db = Sql::create(Sim(m.clone()), 100).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut db = Sql::create_as(Sim(m.clone()), 100, k).unwrap_or_else(|e| panic!("{e:?}"));
     let mut c = db.connect();
     let mut now: Vec<i64> = vec![100; 8];
     assert_eq!(ask(&mut db, c, "CREATE TABLE acct (id INT PRIMARY KEY, bal INT)"), "done");

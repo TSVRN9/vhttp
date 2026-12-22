@@ -7,6 +7,8 @@ The SQL is that of `query/semantics.md`; statements end with a semicolon.
   is not there, under the name `FILE-unfinished` until it is whole.
 - `--log-mib N`, `--pages-mib N`: sizes of a new database (4 and 64), written out in full. The log's bounds one
   transaction, about 250 changed pages a MiB, and only `.compact N` changes it, to N MiB. `--grow-mib N` adds room for pages when a commit has said `Full`.
+- `--one-flush`: a new database whose commits take one flush and not two. A drive that loses a write it said was done can then take the last commits away unnoticed, and opening writes the whole log
+  (`pager/interface.md`). The file remembers it, and so do its backups.
 - `--mode list|quote|table`: `list` is the `sqlite3` shell's default (`|` between values, NULL as nothing), `quote` writes SQL literals, `table`
   has names and is the default at a terminal.
 - `--check`: read every page in use before anything else, and refuse the file if one is damaged. Without it a damaged page is an error when a statement reads it, and opening takes the time

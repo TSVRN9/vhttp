@@ -8,6 +8,7 @@ use crate::duo::Content;
 use crate::store::*;
 #[allow(unused_imports)]
 use crate::vol::*;
+use db_disk::either::Flushes;
 use db_disk::disk::*;
 #[allow(unused_imports)]
 use db_disk::part::*;
@@ -312,6 +313,18 @@ impl<D: Disk> TreeKv<D> {
         self.p.lemma_dev();
     }
 
+    /// How often a commit flushes: what the file was created with.
+    pub open spec fn flushes(&self) -> Flushes {
+        self.room().flushes
+    }
+
+    pub fn flushes_exec(&self) -> (f: Flushes)
+        ensures
+            f == self.flushes(),
+    {
+        self.p.flushes_exec()
+    }
+
     /// Pages in memory between two calls, besides the at most `SETS * WAYS` of the cache (`cache`).
     pub closed spec fn held(&self) -> nat {
         self.p.held()
@@ -424,10 +437,10 @@ impl<D: Disk> TreeKv<D> {
             final(self).lent() is None,
             final(self).wf(),
             final(self).faulty() == o.faulty(),
-            r is Err ==> o.faulty() || !takes(o.room().log, old(self).p.pending() + 1),
+            r is Err ==> o.faulty() || !takes(o.room().flushes, o.room().log, old(self).p.pending() + 1),
             r matches Err(DbError::Io) ==> o.faulty(),
             r matches Err(e) ==> e is Io || final(self).room() == (Room { writes: final(self).room().writes, ..o.room() }) && if e is TooBig {
-                !takes(o.room().log, old(self).p.pending() + 1)
+                !takes(o.room().flushes, o.room().log, old(self).p.pending() + 1)
             } else {
                 (e is Read || e is Corrupt) && o.faulty()
             },
@@ -605,7 +618,7 @@ impl<D: Disk> TreeKv<D> {
         lemma_map_trim(self.p.pgs());
     }
 
-    /// A new, empty database on `dev`, `log` blocks of which are the log. Nothing is promised about a crash before it returns.
+    /// A new, empty database on `dev`, `log` blocks of which are the log, which flushes twice a commit. Nothing is promised about a crash before it returns.
     pub fn create(dev: D, log: u64, what: Content) -> (r: Result<Self, DbError>)
         requires
             dev@.ready(),
@@ -619,11 +632,33 @@ impl<D: Disk> TreeKv<D> {
                 &&& steps(dev@, k.dev(), any())
                 &&& k.faulty() == dev@.faulty
                 &&& k.log_blocks() == log - 1
+                &&& k.flushes() is Two
+            },
+            r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
+    {
+        Self::create_as(dev, log, what, Flushes::Two)
+    }
+
+    /// `create`, and every commit flushes as often as `f` says, for ever.
+    pub fn create_as(dev: D, log: u64, what: Content, f: Flushes) -> (r: Result<Self, DbError>)
+        requires
+            dev@.ready(),
+        ensures
+            r matches Ok(k) ==> {
+                &&& k.wf()
+                &&& !k.dead()
+                &&& k.lent() is None
+                &&& k.view() == KvMap::empty()
+                &&& k.synced() == k.view()
+                &&& steps(dev@, k.dev(), any())
+                &&& k.faulty() == dev@.faulty
+                &&& k.log_blocks() == log - 1
+                &&& k.flushes() == f
             },
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
         let ghost d0 = dev@;
-        let mut p = Pager::create(dev, log, what)?;
+        let mut p = Pager::create(dev, log, what, f)?;
         let ghost p0 = p;
         proof {
             p.lemma_pending();
@@ -638,8 +673,8 @@ impl<D: Disk> TreeKv<D> {
         let ghost p2 = p;
         proof {
             p.lemma_pending();
-            assert(takes(p.room().log, 3));
-            lemma_takes(p.pending() + 1, 3);
+            lemma_takes_few(p.room().flushes, p.room().log, 3);
+            lemma_takes(p.room().flushes, p.pending() + 1, 3);
         }
         p.commit()?;
         let ghost p3 = p;
@@ -689,7 +724,7 @@ impl<D: Disk> TreeKv<D> {
                 &&& k.faulty() == dev@.faulty
                 &&& !k.faulty() || !s.contains(None) ==> s.contains(Some(k.view()))
                 &&& steps(dev@, k.dev(), any())
-                &&& calls(dev@, k.dev()) <= checked_calls(k.room().log as int, dev@.blocks() as int)
+                &&& calls(dev@, k.dev()) <= checked_calls(k.room().flushes, k.room().log as int, dev@.blocks() as int)
                 &&& !s.contains(None) ==> harmless(dev@, k.dev())
             },
             r matches Err(e) ==> {
@@ -770,7 +805,7 @@ impl<D: Disk> TreeKv<D> {
                 &&& k.faulty() == dev@.faulty
                 &&& recovers_to(dev@.media).contains(Some(k.view()))
                 &&& steps(dev@, k.dev(), any())
-                &&& calls(dev@, k.dev()) <= open_calls(k.room().log as int, dev@.blocks() as int)
+                &&& calls(dev@, k.dev()) <= open_calls(k.room().flushes, k.room().log as int, dev@.blocks() as int)
                 &&& harmless(dev@, k.dev())
             },
             r matches Err(e) ==> {
@@ -1398,10 +1433,10 @@ impl<D: Disk> Kv for TreeKv<D> {
         };
         proof {
             self.p.lemma_pending();
-            lemma_takes(self.p.pending() + 1, work(m0, all) + 1);
             let r = o.room();
-            lemma_append_calls(self.p.pending() + 1, work(m0, all) + 1, r.queue, r.free, r.log);
-            lemma_append_calls(self.p.pending() + 1, work(m0, all) + 1, 0, r.free, r.log);
+            lemma_takes(r.flushes, self.p.pending() + 1, work(m0, all) + 1);
+            lemma_append_calls(r.flushes, self.p.pending() + 1, work(m0, all) + 1, r.queue, r.free, r.log);
+            lemma_append_calls(r.flushes, self.p.pending() + 1, work(m0, all) + 1, 0, r.free, r.log);
         }
         let flushed = self.finish(old_t, Ghost(o))?;
         Ok(Appended { flushed, olds })
