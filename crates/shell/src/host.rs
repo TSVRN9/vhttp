@@ -64,27 +64,28 @@ pub open spec fn file_calls(path: Seq<u8>, fd: i32, c: Strs) -> Seq<Call> {
     ]
 }
 
-/// The options set on the socket, all of them, in order, each accepted. IPv4 peers of an IPv6 socket get their DF bit
+/// The options set on the socket, all of them, in order, each accepted: DF, and the server's own address of each datagram. IPv4 peers of an IPv6 socket get their DF bit
 /// from the IPv4 option, so an IPv6 socket has both.
 pub open spec fn option_calls(fd: i32, v4: bool) -> Seq<Call> {
     let v4_df = Call::SetOpt { fd, level: IPPROTO_IP, name: IP_MTU_DISCOVER, val: PMTUDISC_PROBE, r: 0 };
     if v4 {
-        seq![v4_df]
+        seq![v4_df, Call::SetOpt { fd, level: IPPROTO_IP, name: IP_PKTINFO, val: 1, r: 0 }]
     } else {
         seq![
             v4_df,
             Call::SetOpt { fd, level: IPPROTO_IPV6, name: IPV6_V6ONLY, val: 0, r: 0 },
             Call::SetOpt { fd, level: IPPROTO_IPV6, name: IPV6_MTU_DISCOVER, val: PMTUDISC_PROBE, r: 0 },
             Call::SetOpt { fd, level: IPPROTO_IPV6, name: IPV6_DONTFRAG, val: 1, r: 0 },
+            Call::SetOpt { fd, level: IPPROTO_IPV6, name: IPV6_RECVPKTINFO, val: 1, r: 0 },
         ]
     }
 }
 
 /// The calls that make the socket for `a`: made, its options set, bound.
-pub open spec fn socket_calls(fd: i32, a: Addr) -> Seq<Call> {
+pub open spec fn socket_calls(fd: i32, a: loader::Addr) -> Seq<Call> {
     let v4 = a.b@[0] == 4;
     seq![Call::Socket { domain: if v4 { AF_INET } else { AF_INET6 }, fd: fd as i64 }] + option_calls(fd, v4) + seq![
-        Call::Bind { fd, sa: sockaddr_bytes(a.b@), r: 0 },
+        Call::Bind { fd, sa: sockaddr_bytes(a.b@, no_link()), r: 0 },
     ]
 }
 
@@ -138,9 +139,11 @@ pub open spec fn turn_call(c: Call, sock: i32) -> bool {
     match c {
         Call::Wait { fd, .. } => fd == sock,
         Call::Recv { fd, .. } => fd == sock,
+        Call::RecvErr { fd, .. } => fd == sock,
         Call::Send { fd, .. } => fd == sock,
         Call::Clock { .. } => true,
         Call::Random { .. } => true,
+        Call::RandomErr { .. } => true,
         Call::Write { fd, .. } => fd == 2,
         _ => false,
     }
@@ -218,9 +221,50 @@ pub open spec fn allowed_start_err(argv: Strs, calls: Seq<Call>, e: Refusal) -> 
         Refusal::Load(LoadErr::Usage) => spec_args(argv) is None,
         Refusal::Load(LoadErr::Address) => spec_args(argv) matches Some(a) && spec_listen(argv, a) is None,
         Refusal::Load(_) => false,
-        Refusal::File { i, r } => spec_args(argv) matches Some(a) && (i == a.cert || i == a.key) && exists|k: int|
-            0 <= k <= calls.len() && #[trigger] allowed_file_err(argv[i as int], calls.skip(k), r),
-        _ => calls.len() > 0 && (allowed_socket_err(calls.last(), e) || allowed_signal_err(calls.last(), e)),
+        Refusal::File { i, r } => spec_args(argv) matches Some(a) && {
+            ||| i == a.cert && allowed_file_err(argv[a.cert], calls, r)
+            ||| i == a.key && exists|fd: i32, c: Strs| #[trigger]
+                after_file(argv[a.cert], fd, c, calls) && allowed_file_err(
+                    argv[a.key],
+                    calls.skip(file_calls(argv[a.cert], fd, c).len() as int),
+                    r,
+                )
+        },
+        _ => exists|cfd: i32, cert: Strs, kfd: i32, key: Strs, fd: i32| #[trigger]
+            unmade(argv, calls, e, cfd, cert, kfd, key, fd),
+    }
+}
+
+/// `calls` begin with `path` read whole.
+pub open spec fn after_file(path: Seq<u8>, fd: i32, c: Strs, calls: Seq<Call>) -> bool {
+    let f = file_calls(path, fd, c);
+    f.len() <= calls.len() && calls.take(f.len() as int) == f
+}
+
+/// `calls` are `whole` up to a call that came out otherwise, the last one made.
+pub open spec fn cut_short(calls: Seq<Call>, whole: Seq<Call>) -> bool {
+    0 < calls.len() <= whole.len() && calls.drop_last() == whole.take(calls.len() - 1)
+}
+
+/// Both files were read whole, then the socket's calls (`socket_calls`) or, after them, the signals' (`signal_calls`)
+/// were cut short by the call `e` names; nothing else was called.
+pub open spec fn unmade(
+    argv: Strs,
+    calls: Seq<Call>,
+    e: Refusal,
+    cfd: i32,
+    cert: Strs,
+    kfd: i32,
+    key: Strs,
+    fd: i32,
+) -> bool {
+    spec_args(argv) matches Some(a) && spec_listen(argv, a) matches Some(at) && {
+        let f = file_calls(argv[a.cert], cfd, cert) + file_calls(argv[a.key], kfd, key);
+        let s = f + socket_calls(fd, at);
+        ||| calls.len() > f.len() && calls.take(f.len() as int) == f && cut_short(calls.skip(f.len() as int), socket_calls(fd, at))
+            && allowed_socket_err(calls.last(), e)
+        ||| calls.len() > s.len() && calls.take(s.len() as int) == s && cut_short(calls.skip(s.len() as int), signal_calls(0))
+            && allowed_signal_err(calls.last(), e)
     }
 }
 
@@ -367,14 +411,32 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
     }
 }
 
+/// `l` is `l0` and then `whole` cut short, from the calls themselves.
+proof fn lemma_cut(l0: Seq<Call>, l: Seq<Call>, whole: Seq<Call>)
+    requires
+        l0.len() < l.len() <= l0.len() + whole.len(),
+        forall|i: int| 0 <= i < l0.len() ==> l[i] == l0[i],
+        forall|i: int| l0.len() <= i < l.len() - 1 ==> #[trigger] l[i] == whole[i - l0.len()],
+    ensures
+        l.take(l0.len() as int) == l0,
+        cut_short(l.skip(l0.len() as int), whole),
+{
+    assert(l.take(l0.len() as int) =~= l0);
+    let n = l.skip(l0.len() as int);
+    assert(n.drop_last() =~= whole.take(n.len() - 1));
+}
+
 /// The socket at `a`, its options set (`socket_calls`).
-fn make_socket<S: Sys>(h: &mut Rec<S>, a: &Addr) -> (r: Result<i32, Refusal>)
+fn make_socket<S: Sys>(h: &mut Rec<S>, a: &loader::Addr) -> (r: Result<i32, Refusal>)
     ensures
         r matches Ok(fd) ==> final(h).log() == old(h).log() + socket_calls(fd, *a),
         r matches Err(e) ==> final(h).log().len() > old(h).log().len() && final(h).log().take(old(h).log().len() as int)
-            == old(h).log() && allowed_socket_err(final(h).log().last(), e),
+            == old(h).log() && allowed_socket_err(final(h).log().last(), e) && exists|fd: i32|
+            cut_short(final(h).log().skip(old(h).log().len() as int), #[trigger] socket_calls(fd, *a)),
 {
     let ghost l0 = h.log();
+    let none = [0u8; 4];
+    assert(none@ =~= no_link());
     let v4 = a.b[0] == 4;
     let s = h.socket(if v4 {
         AF_INET
@@ -382,39 +444,67 @@ fn make_socket<S: Sys>(h: &mut Rec<S>, a: &Addr) -> (r: Result<i32, Refusal>)
         AF_INET6
     });
     if s < 0 || s > i32::MAX as i64 {
-        assert(h.log().take(l0.len() as int) =~= l0);
-        return Err(Refusal::Socket(s));
+            proof {
+                lemma_cut(l0, h.log(), socket_calls(0, *a));
+            }
+            return Err(Refusal::Socket(s));
     }
     let fd = s as i32;
     let r = h.setsockopt(fd, IPPROTO_IP, IP_MTU_DISCOVER, PMTUDISC_PROBE);
     if r != 0 {
-        assert(h.log().take(l0.len() as int) =~= l0);
-        return Err(Refusal::Option(r));
+            proof {
+                lemma_cut(l0, h.log(), socket_calls(fd, *a));
+            }
+            return Err(Refusal::Option(r));
     }
-    if !v4 {
+    if v4 {
+        let r = h.setsockopt(fd, IPPROTO_IP, IP_PKTINFO, 1);
+        if r != 0 {
+            proof {
+                lemma_cut(l0, h.log(), socket_calls(fd, *a));
+            }
+            return Err(Refusal::Option(r));
+        }
+    } else {
         let r = h.setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, 0);
         if r != 0 {
-            assert(h.log().take(l0.len() as int) =~= l0);
-        return Err(Refusal::Option(r));
+            proof {
+                lemma_cut(l0, h.log(), socket_calls(fd, *a));
+            }
+            return Err(Refusal::Option(r));
         }
         let r = h.setsockopt(fd, IPPROTO_IPV6, IPV6_MTU_DISCOVER, PMTUDISC_PROBE);
         if r != 0 {
-            assert(h.log().take(l0.len() as int) =~= l0);
-        return Err(Refusal::Option(r));
+            proof {
+                lemma_cut(l0, h.log(), socket_calls(fd, *a));
+            }
+            return Err(Refusal::Option(r));
         }
         let r = h.setsockopt(fd, IPPROTO_IPV6, IPV6_DONTFRAG, 1);
         if r != 0 {
-            assert(h.log().take(l0.len() as int) =~= l0);
-        return Err(Refusal::Option(r));
+            proof {
+                lemma_cut(l0, h.log(), socket_calls(fd, *a));
+            }
+            return Err(Refusal::Option(r));
+        }
+        let r = h.setsockopt(fd, IPPROTO_IPV6, IPV6_RECVPKTINFO, 1);
+        if r != 0 {
+            proof {
+                lemma_cut(l0, h.log(), socket_calls(fd, *a));
+            }
+            return Err(Refusal::Option(r));
         }
     }
-    let (sa, len) = sockaddr_of(a);
+    let (sa, len) = sockaddr_of(&a.b, &none);
     let r = h.bind(fd, &sa, len);
     if r != 0 {
-        assert(h.log().take(l0.len() as int) =~= l0);
-        return Err(Refusal::Bind(r));
+            proof {
+                lemma_cut(l0, h.log(), socket_calls(fd, *a));
+            }
+            return Err(Refusal::Bind(r));
     }
     proof {
+        assert(none@ =~= no_link());
         assert(h.log() =~= l0 + socket_calls(fd, *a));
     }
     Ok(fd)
@@ -425,22 +515,47 @@ fn watch_signals<S: Sys>(h: &mut Rec<S>) -> (r: Result<i32, Refusal>)
     ensures
         r matches Ok(fd) ==> final(h).log() == old(h).log() + signal_calls(fd),
         r matches Err(e) ==> final(h).log().len() > old(h).log().len() && final(h).log().take(old(h).log().len() as int)
-            == old(h).log() && allowed_signal_err(final(h).log().last(), e),
+            == old(h).log() && allowed_signal_err(final(h).log().last(), e) && cut_short(
+            final(h).log().skip(old(h).log().len() as int),
+            signal_calls(0),
+        ),
 {
     let ghost l0 = h.log();
     assert((1u64 << 1) | (1u64 << 14) == 0x4002) by (bit_vector);
     let r = h.sigblock(STOP_MASK);
     if r != 0 {
-        assert(h.log().take(l0.len() as int) =~= l0);
+        proof {
+            lemma_cut(l0, h.log(), signal_calls(0));
+        }
         return Err(Refusal::Signals(r));
     }
     let r = h.signalfd(STOP_MASK);
     if r < 0 || r > i32::MAX as i64 {
-        assert(h.log().take(l0.len() as int) =~= l0);
+        proof {
+            lemma_cut(l0, h.log(), signal_calls(0));
+        }
         return Err(Refusal::Signals(r));
     }
     assert(h.log() =~= l0 + signal_calls(r as i32));
     Ok(r as i32)
+}
+
+proof fn lemma_prefix(l0: Seq<Call>, f: Seq<Call>, l: Seq<Call>)
+    requires
+        l.len() > l0.len() + f.len(),
+        l.take((l0.len() + f.len()) as int) == l0 + f,
+    ensures
+        l.skip(l0.len() as int).take(f.len() as int) == f,
+        l.skip(l0.len() as int).skip(f.len() as int) == l.skip((l0.len() + f.len()) as int),
+        l.skip(l0.len() as int).last() == l.last(),
+{
+    assert forall|i: int| 0 <= i < f.len() implies l[l0.len() + i] == f[i] by {
+        assert(l.take((l0.len() + f.len()) as int)[l0.len() + i] == (l0 + f)[l0.len() + i]);
+        assert(l.take((l0.len() + f.len()) as int)[l0.len() + i] == l[l0.len() + i]);
+        assert((l0 + f)[l0.len() + i] == f[i]);
+    }
+    assert(l.skip(l0.len() as int).take(f.len() as int) =~= f);
+    assert(l.skip(l0.len() as int).skip(f.len() as int) =~= l.skip((l0.len() + f.len()) as int));
 }
 
 /// Reads the two files the arguments name and makes the socket (`started`): the files, one per argument, the
@@ -478,8 +593,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
         Err(r) => {
             proof {
                 let new = h.log().skip(l0.len() as int);
-                assert(new.skip(0) =~= new);
-                assert(allowed_file_err(sa[a.cert as int], new.skip(0), r));
+                assert(allowed_file_err(sa[a.cert as int], new, r));
             }
             return Err(Refusal::File { i: a.cert, r });
         },
@@ -494,19 +608,42 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
                 let new = h.log().skip(l0.len() as int);
                 assert(new.skip(k) =~= h.log().skip(l1.len() as int));
                 assert(allowed_file_err(sa[a.key as int], new.skip(k), r));
+                assert(h.log().take(l1.len() as int)[l1.len() - 1] == l1.last());
+                assert(new.take(k) =~= file_calls(sa[a.cert as int], cg.0, cg.1)) by {
+                    assert forall|i: int| 0 <= i < k implies new.take(k)[i] == l1[l0.len() + i] by {
+                        assert(h.log().take(l1.len() as int)[l0.len() + i] == h.log()[l0.len() + i]);
+                    }
+                }
+                assert(after_file(sa[a.cert as int], cg.0, cg.1, new));
             }
             return Err(Refusal::File { i: a.key, r });
         },
     };
+    let ghost l2 = h.log();
+    let ghost f = file_calls(sa[a.cert as int], cg.0, cg.1) + file_calls(sa[a.key as int], kg.0, kg.1);
+    assert(l2 =~= l0 + f);
     let sock = match make_socket(h, &at) {
         Ok(s) => s,
         Err(e) => {
+            proof {
+                let new = h.log().skip(l0.len() as int);
+                let fd = choose|fd: i32| cut_short(h.log().skip(l2.len() as int), #[trigger] socket_calls(fd, at));
+                lemma_prefix(l0, f, h.log());
+                assert(unmade(sa, new, e, cg.0, cg.1, kg.0, kg.1, fd));
+            }
             return Err(e);
         },
     };
+    let ghost l3 = h.log();
     let sig = match watch_signals(h) {
         Ok(s) => s,
         Err(e) => {
+            proof {
+                let new = h.log().skip(l0.len() as int);
+                assert(l3 =~= l0 + (f + socket_calls(sock, at)));
+                lemma_prefix(l0, f + socket_calls(sock, at), h.log());
+                assert(unmade(sa, new, e, cg.0, cg.1, kg.0, kg.1, sock));
+            }
             return Err(e);
         },
     };
@@ -622,13 +759,86 @@ fn wait_of(now: u64, t: u64) -> (r: (i64, i64))
     (s as i64, (us * 1000) as i64)
 }
 
+/// `recvmsg` was the last call, and it gave `d` from `from` (`sockaddr_addr`, `ctl_local`).
+pub open spec fn received(l: Seq<Call>, sock: i32, d: Seq<u8>, from: Addr) -> bool {
+    &&& l.len() > 0
+    &&& l.last() matches Call::Recv { fd, sa, ctl, d: got } && fd == sock && got == d && sockaddr_addr(sa) == Some(
+        (from.b@, from.link@),
+    ) && ctl_local(ctl) == Some(from.local@)
+}
+
+pub open spec fn self_sock<S: Sys>(h: Host<S>) -> i32 {
+    h.sock
+}
+
+/// `sendmsg` of `d` to `to`'s peer, from `to`'s own address on `to`'s link.
+pub open spec fn send_call(fd: i32, to: Addr, d: Seq<u8>, r: i64) -> Call {
+    Call::Send { fd, sa: sockaddr_bytes(to.b@, to.link@), ctl: ctl_bytes(to.b@[0] == 4, to.local@), d, r }
+}
+
+pub open spec fn clock_call(t: (i64, i64)) -> Call {
+    Call::Clock { r: t }
+}
+
+/// `l`, then one `getrandom` for each chunk of `got`.
+pub open spec fn random_calls(l: Seq<Call>, got: Strs) -> Seq<Call> {
+    l + got.map_values(|b: Seq<u8>| Call::Random { got: b })
+}
+
+/// The earlier of two deadlines, `None` being none.
+pub open spec fn earlier(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(if x < y { x } else { y }),
+        (Some(x), None) => Some(x),
+        (None, y) => y,
+    }
+}
+
+/// From `a` to `b` one wait: without a limit when there is no deadline, else for the µs from the clock read just before it
+/// to the deadline.
+pub open spec fn waited(a: Seq<Call>, b: Seq<Call>, until: Option<u64>) -> bool {
+    match until {
+        None => b.len() > a.len() && (b[a.len() as int] matches Call::Wait { timeout, .. } && timeout is None),
+        Some(t) => b.len() > a.len() + 1 && (b[a.len() as int] matches Call::Clock { r } && b[a.len() + 1int] matches Call::Wait {
+            timeout,
+            ..
+        } && timeout matches Some(w) && w.0 * 1_000_000 + w.1 / 1000 == if t > micros(r.0, r.1) {
+            t - micros(r.0, r.1)
+        } else {
+            0
+        }),
+    }
+}
+
+proof fn lemma_waited_more(a: Seq<Call>, b: Seq<Call>, c: Seq<Call>, until: Option<u64>)
+    requires
+        waited(a, b, until),
+        c.len() > b.len(),
+        c.take(b.len() as int) == b,
+    ensures
+        waited(a, c, until),
+{
+    assert(c[a.len() as int] == c.take(b.len() as int)[a.len() as int]);
+    if until is Some {
+        assert(c[a.len() + 1int] == c.take(b.len() as int)[a.len() + 1int]);
+    }
+}
+
 impl<S: Sys> Io for Host<S> {
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> (r: Option<(usize, Addr)>)
         ensures
             final(self).sock == old(self).sock,
             turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
-            r matches Some((len, _)) ==> len <= MAX_RECV,
+            // what it returns is what the last call gave: the datagram, its sender, the address it came to
+            r matches Some((len, from)) ==> len <= MAX_RECV && received(final(self).rec.log(), self_sock(*old(self)), final(buf)@.take(
+                len as int,
+            ), from),
+            // and it waited for the socket until the earlier of the two deadlines, no longer
+            waited(old(self).rec.log(), final(self).rec.log(), earlier(wait_until, old(self).until)),
+            final(self).until == old(self).until && final(self).sig == old(self).sig,
+            old(self).stopped ==> final(self).stopped,
     {
+        let ghost want = earlier(wait_until, self.until);
         let ghost l0 = self.rec.log();
         proof {
             lemma_turned_refl(l0, self.sock);
@@ -638,6 +848,7 @@ impl<S: Sys> Io for Host<S> {
             (Some(a), None) => Some(a),
             (None, u) => u,
         };
+        assert(wait_until == want);
         let timeout = match wait_until {
             Some(t) => {
                 let now = self.clock();
@@ -654,6 +865,7 @@ impl<S: Sys> Io for Host<S> {
         let w = self.rec.wait(self.sock, sig, timeout);
         proof {
             lemma_turned_push(l0, l1, self.sock, Call::Wait { fd: self.sock, sig, timeout, r: w });
+            assert(waited(l0, self.rec.log(), want));
         }
         if w.0 <= 0 {
             return None;
@@ -666,16 +878,19 @@ impl<S: Sys> Io for Host<S> {
         }
         let ghost l2 = self.rec.log();
         let mut sa = [0u8; SA_MAX];
-        let (len, sl) = self.rec.recvfrom(self.sock, buf, &mut sa);
+        let mut ctl = [0u8; CTL_MAX];
+        let (len, sl, cl) = self.rec.recvmsg(self.sock, buf, &mut sa, &mut ctl);
         proof {
-            lemma_turned_push(l0, l2, self.sock, Call::Recv { fd: self.sock, r: len });
+            lemma_turned_push(l0, l2, self.sock, recv_call(self.sock, buf@, sa@, ctl@, (len, sl, cl)));
+            assert(self.rec.log().take(l2.len() as int) =~= l2);
+            lemma_waited_more(l0, l2, self.rec.log(), want);
         }
         if len < 0 || len > MAX_RECV as i64 {
             return None;
         }
-        match addr_from(&sa, sl) {
-            Some(a) => Some((len as usize, a)),
-            None => None,
+        match (addr_from(&sa, sl), local_from(&ctl, cl)) {
+            (Some((b, link)), Some(local)) => Some((len as usize, Addr { b, local, link })),
+            _ => None,
         }
     }
 
@@ -683,13 +898,19 @@ impl<S: Sys> Io for Host<S> {
         ensures
             final(self).sock == old(self).sock,
             turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
+            // one call: these bytes, to the peer, from the address it used
+            exists|k: i64|
+                final(self).rec.log() == old(self).rec.log().push(#[trigger] send_call(old(self).sock, to, d@, k)) && r == (k
+                    == d@.len()),
+            final(self).until == old(self).until && final(self).sig == old(self).sig && final(self).stopped == old(self).stopped,
     {
         let ghost l0 = self.rec.log();
-        let (sa, len) = sockaddr_of(&to);
-        let r = self.rec.sendto(self.sock, d, &sa, len);
+        let (sa, len) = sockaddr_of(&to.b, &to.link);
+        let (ctl, cl) = ctl_of(to.b[0] == 4, &to.local);
+        let r = self.rec.sendmsg(self.sock, d, &sa, len, &ctl, cl);
         proof {
             lemma_turned_refl(l0, self.sock);
-            lemma_turned_push(l0, l0, self.sock, Call::Send { fd: self.sock, sa: sa@.take(len as int), d: d@, r });
+            lemma_turned_push(l0, l0, self.sock, send_call(self.sock, to, d@, r));
         }
         r >= 0 && r as u64 == d.len() as u64
     }
@@ -698,12 +919,15 @@ impl<S: Sys> Io for Host<S> {
         ensures
             final(self).sock == old(self).sock,
             turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
+            exists|t: (i64, i64)|
+                final(self).rec.log() == old(self).rec.log().push(#[trigger] clock_call(t)) && r == micros(t.0, t.1),
+            final(self).until == old(self).until && final(self).sig == old(self).sig && final(self).stopped == old(self).stopped,
     {
         let ghost l0 = self.rec.log();
         let (s, ns) = self.rec.clock();
         proof {
             lemma_turned_refl(l0, self.sock);
-            lemma_turned_push(l0, l0, self.sock, Call::Clock { r: (s, ns) });
+            lemma_turned_push(l0, l0, self.sock, clock_call((s, ns)));
         }
         micros_x(s, ns)
     }
@@ -713,9 +937,15 @@ impl<S: Sys> Io for Host<S> {
         ensures
             final(self).sock == old(self).sock,
             turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
+            // the pool is the kernel's bytes, each used once
+            exists|got: Strs| #[trigger]
+                random_calls(old(self).rec.log(), got) == final(self).rec.log() && joined(got).len() >= RAND_POOL && final(out)@
+                    == joined(got).take(RAND_POOL as int),
+            final(self).until == old(self).until && final(self).sig == old(self).sig && final(self).stopped == old(self).stopped,
     {
         let ghost l0 = self.rec.log();
         let ghost sock = self.sock;
+        let ghost mut got: Strs = Seq::empty();
         proof {
             lemma_turned_refl(l0, sock);
         }
@@ -724,29 +954,47 @@ impl<S: Sys> Io for Host<S> {
             invariant
                 at <= RAND_POOL,
                 self.sock == sock,
+                self.until == old(self).until && self.sig == old(self).sig && self.stopped == old(self).stopped,
                 turned(l0, self.rec.log(), sock),
+                self.rec.log() == random_calls(l0, got),
+                joined(got).len() >= at,
+                at < RAND_POOL ==> joined(got).len() == at,
+                out@.take(at as int) == joined(got).take(at as int),
             decreases RAND_POOL - at,
         {
             let mut b = [0u8; RAND_CHUNK];
             let ghost l1 = self.rec.log();
             let r = self.rec.getrandom(&mut b);
             proof {
-                lemma_turned_push(l0, l1, sock, Call::Random { r });
+                lemma_turned_push(l0, l1, sock, self.rec.log().last());
             }
             if r != RAND_CHUNK as i64 {
                 self.rec.write(2, b"server: getrandom failed\n");
                 self.rec.exit(1);
             }
             let ghost at0 = at;
+            let ghost j0 = joined(got);
+            proof {
+                assert(random_calls(l0, got).push(Call::Random { got: b@ }) =~= random_calls(l0, got.push(b@)));
+                let g0 = got;
+                got = got.push(b@);
+                assert(got.last() == b@);
+                assert(got.drop_last() =~= g0);
+                assert(joined(got) =~= j0 + b@);
+            }
             let mut j: usize = 0;
             while j < RAND_CHUNK && at < RAND_POOL
                 invariant
                     j <= RAND_CHUNK,
                     at0 < RAND_POOL,
                     at0 + j == at <= RAND_POOL,
+                    j0.len() == at0,
+                    out@.take(at as int) == (j0 + b@).take(at as int),
                 decreases RAND_CHUNK - j,
             {
                 out[at] = b[j];
+                assert(out@.take(at + 1) =~= out@.take(at as int).push(b@[j as int]));
+                assert((j0 + b@).take(at + 1) =~= (j0 + b@).take(at as int).push(b@[j as int]));
                 at += 1;
                 j += 1;
             }
@@ -771,6 +1019,7 @@ impl<S: Sys> Io for Host<S> {
 
     fn log(&mut self, line: &[u8])
         ensures
+            final(self).until == old(self).until && final(self).sig == old(self).sig && final(self).stopped == old(self).stopped,
             final(self).sock == old(self).sock,
             turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
     {

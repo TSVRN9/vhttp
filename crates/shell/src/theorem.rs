@@ -48,7 +48,15 @@ verus! {
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::names::{covers, spec_names};
-pub use loader::Addr;
+/// Where a datagram came from and to (RFC 9000 §9: a path is both): the peer (`b`: family 4 or 6, address with IPv4 mapped,
+/// port), the server's own address the peer used, and the link an IPv6 link-local peer is on (0: none). An answer leaves
+/// from that address on that link: a client drops one that comes from another.
+#[derive(Clone, Copy)]
+pub struct Addr {
+    pub b: [u8; 19],
+    pub local: [u8; 16],
+    pub link: [u8; 4],
+}
 
 /// What the server runs with: the certificate chains `build_config` checked, our transport parameters (what each
 /// accepted connection gets), and their encoding (what TLS sends; `SpecTls::cfg`/`tp`).

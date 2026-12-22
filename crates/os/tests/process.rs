@@ -92,4 +92,14 @@ fn answers_ipv4_and_ipv6_peers() {
     let s = serve("[::]");
     negotiates("[::1]:0", &format!("[::1]:{}", s.1));
     negotiates("127.0.0.1:0", &format!("127.0.0.1:{}", s.1));
+    negotiates("127.0.0.1:0", &format!("127.0.0.2:{}", s.1));
+}
+
+/// A server on every address answers from the one asked, not from the one its route would pick.
+#[test]
+fn answers_from_the_address_asked() {
+    let s = serve("0.0.0.0");
+    for ip in ["127.0.0.1", "127.0.0.2", "127.3.4.5"] {
+        negotiates("127.0.0.1:0", &format!("{ip}:{}", s.1));
+    }
 }

@@ -35,10 +35,10 @@ pub const RESP_PER_UNIT: u64 = 1;
 pub const SHELL_OPS: u64 = 0x100;
 
 /// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` per path.
-pub const PATH_SCAN: u64 = 80;
+pub const PATH_SCAN: u64 = 160;
 
 /// One address comparison: 19 bytes and the step.
-pub const ADDR_CMP: u64 = 20;
+pub const ADDR_CMP: u64 = 40;
 
 /// The bytes one `poll_cid_updates` is charged for at `UPDATES_CAP` updates.
 pub open spec fn poll_bytes() -> nat {

@@ -3,7 +3,7 @@
 //! memory-safe for any argument, since every pointer it passes is to a buffer it was given, with that buffer's length.
 #![deny(unsafe_code)]
 
-use shell::sys::{self, Sys, CHUNK, RAND_CHUNK, SA_MAX};
+use shell::sys::{self, Sys, CHUNK, CTL_MAX, RAND_CHUNK, SA_MAX};
 use shell::theorem::MAX_RECV;
 use std::os::unix::ffi::OsStrExt;
 
@@ -18,7 +18,15 @@ const _: () = {
     assert!(sys::IPV6_V6ONLY == libc::IPV6_V6ONLY && sys::IPV6_DONTFRAG == libc::IPV6_DONTFRAG);
     assert!(sys::PMTUDISC_PROBE == libc::IP_PMTUDISC_PROBE && sys::PMTUDISC_PROBE == libc::IPV6_PMTUDISC_PROBE);
     assert!(sys::SIGINT == libc::SIGINT as u64 && sys::SIGTERM == libc::SIGTERM as u64);
+    assert!(sys::IP_PKTINFO == libc::IP_PKTINFO && sys::IPV6_RECVPKTINFO == libc::IPV6_RECVPKTINFO);
     assert!(SA_MAX == std::mem::size_of::<libc::sockaddr_in6>());
+    // SAFETY: CMSG_LEN and CMSG_SPACE only compute.
+    #[allow(unsafe_code)]
+    unsafe {
+        assert!(CTL_MAX == libc::CMSG_SPACE(std::mem::size_of::<libc::in6_pktinfo>() as u32) as usize);
+        assert!(libc::CMSG_LEN(std::mem::size_of::<libc::in6_pktinfo>() as u32) == 36 && libc::IPV6_PKTINFO == 50);
+        assert!(libc::CMSG_LEN(std::mem::size_of::<libc::in_pktinfo>() as u32) == 28);
+    }
 };
 
 /// A call's result, or its errno negated.
@@ -94,18 +102,27 @@ impl Sys for Os {
         (r, p[0].revents, p[1].revents)
     }
 
-    fn recvfrom(&mut self, fd: i32, buf: &mut [u8; MAX_RECV], sa: &mut [u8; SA_MAX]) -> (i64, usize) {
-        let mut n = SA_MAX as libc::socklen_t;
-        let (b, a) = (buf.as_mut_ptr().cast(), sa.as_mut_ptr().cast());
-        // SAFETY: `buf` and `sa` are writable for the lengths passed.
-        let r = res(unsafe { libc::recvfrom(fd, b, MAX_RECV, libc::MSG_DONTWAIT, a, &raw mut n) } as i64);
-        (r, n as usize)
+    fn recvmsg(&mut self, fd: i32, buf: &mut [u8; MAX_RECV], sa: &mut [u8; SA_MAX], ctl: &mut [u8; CTL_MAX]) -> (i64, usize, usize) {
+        let mut v = libc::iovec { iov_base: buf.as_mut_ptr().cast(), iov_len: MAX_RECV };
+        // SAFETY: a `msghdr` of zeros is one: null pointers, no lengths.
+        let mut m: libc::msghdr = unsafe { std::mem::zeroed() };
+        (m.msg_name, m.msg_namelen) = (sa.as_mut_ptr().cast(), SA_MAX as libc::socklen_t);
+        (m.msg_iov, m.msg_iovlen) = (&raw mut v, 1);
+        (m.msg_control, m.msg_controllen) = (ctl.as_mut_ptr().cast(), CTL_MAX);
+        // SAFETY: `m` is live and each of its buffers is writable for the length beside it.
+        let r = res(unsafe { libc::recvmsg(fd, &raw mut m, libc::MSG_DONTWAIT) } as i64);
+        (r, m.msg_namelen as usize, m.msg_controllen)
     }
 
-    fn sendto(&mut self, fd: i32, d: &[u8], sa: &[u8; SA_MAX], len: usize) -> i64 {
-        let n = len.min(SA_MAX) as libc::socklen_t;
-        // SAFETY: `d` is readable for its length and `sa` for `n`.
-        res(unsafe { libc::sendto(fd, d.as_ptr().cast(), d.len(), 0, sa.as_ptr().cast(), n) } as i64)
+    fn sendmsg(&mut self, fd: i32, d: &[u8], sa: &[u8; SA_MAX], sn: usize, ctl: &[u8; CTL_MAX], cn: usize) -> i64 {
+        let mut v = libc::iovec { iov_base: d.as_ptr().cast_mut().cast(), iov_len: d.len() };
+        // SAFETY: as in `recvmsg`.
+        let mut m: libc::msghdr = unsafe { std::mem::zeroed() };
+        (m.msg_name, m.msg_namelen) = (sa.as_ptr().cast_mut().cast(), sn.min(SA_MAX) as libc::socklen_t);
+        (m.msg_iov, m.msg_iovlen) = (&raw mut v, 1);
+        (m.msg_control, m.msg_controllen) = (ctl.as_ptr().cast_mut().cast(), cn.min(CTL_MAX));
+        // SAFETY: `m` is live and each of its buffers is readable for the length beside it; the call writes none.
+        res(unsafe { libc::sendmsg(fd, &raw const m, 0) } as i64)
     }
 
     fn clock(&mut self) -> (i64, i64) {

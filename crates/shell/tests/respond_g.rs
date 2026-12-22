@@ -468,7 +468,9 @@ fn addr(port: u16) -> Addr {
     b[12] = 0xff;
     b[13..17].copy_from_slice(&[127, 0, 0, 1]);
     b[17..19].copy_from_slice(&port.to_be_bytes());
-    Addr { b }
+    let mut local = [0u8; 16];
+    local[10..].copy_from_slice(&[0xff, 0xff, 127, 0, 0, 1]);
+    Addr { b, local, link: [0; 4] }
 }
 
 /// Datagrams in, datagrams out, a clock that moves one microsecond per read, and bytes that no two `random` calls share.

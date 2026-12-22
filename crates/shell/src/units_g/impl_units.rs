@@ -132,7 +132,7 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
             i <= MAX_PATHS,
             b0 == old(b).n(),
             b0 >= PATH_SCAN,
-            b0 - b.n() == i * 20,
+            b0 - b.n() == i * ADDR_CMP,
             free matches Some(p) ==> p < i && a@[p as int] is None,
             free is None ==> forall|p: int| 0 <= p < i ==> #[trigger] a@[p] is Some,
             forall|p: int| 0 <= p < i ==> #[trigger] a@[p] != Some(*from),
@@ -160,19 +160,27 @@ pub(crate) fn addr_eq(x: &Addr, y: &Addr) -> (r: bool)
     ensures
         r == (*x == *y),
 {
+    bytes_eq(&x.b, &y.b) && bytes_eq(&x.local, &y.local) && bytes_eq(&x.link, &y.link)
+}
+
+fn bytes_eq<const N: usize>(x: &[u8; N], y: &[u8; N]) -> (r: bool)
+    ensures
+        r == (*x == *y),
+{
     let mut i: usize = 0;
-    while i < 19
+    while i < N
         invariant
-            i <= 19,
-            forall|j: int| 0 <= j < i ==> x.b@[j] == y.b@[j],
-        decreases 19 - i,
+            i <= N,
+            forall|j: int| 0 <= j < i ==> x@[j] == y@[j],
+        decreases N - i,
     {
-        if x.b[i] != y.b[i] {
+        if x[i] != y[i] {
             return false;
         }
         i += 1;
     }
-    assert(x.b =~= y.b);
+    assert(x@ =~= y@);
+    assert(*x =~= *y);
     true
 }
 
@@ -244,6 +252,43 @@ pub proof fn lemma_hs_cap(v: SpecServer)
         handshakes(v).len() <= MAX_CONNS,
 {
     vstd::set_lib::lemma_len_subset(handshakes(v), v.slots.dom());
+}
+
+/// T6's count: the handshake set moved by `c` alone.
+proof fn lemma_count(v0: SpecServer, w: SpecServer, c: ConnId)
+    requires
+        v0.slots.dom().finite(),
+        units_frame(v0, w, Some(c)),
+    ensures
+        handshakes(w).len() as int == handshakes(v0).len() as int - (if handshakes(v0).contains(c) {
+            1int
+        } else {
+            0int
+        }) + (if w.slots.contains_key(c) && in_handshake(w.slots[c].q) {
+            1int
+        } else {
+            0int
+        }),
+{
+    let h0 = handshakes(v0);
+    let h1 = handshakes(w);
+    assert(h0.subset_of(v0.slots.dom()));
+    vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
+    assert(h1.remove(c) =~= h0.remove(c)) by {
+        assert forall|d: ConnId| d != c implies h1.contains(d) == h0.contains(d) by {
+            if v0.slots.contains_key(d) {
+                assert(w.slots[d] == v0.slots[d]);
+            }
+            if w.slots.contains_key(d) {
+                assert(v0.slots.contains_key(d));
+            }
+        }
+    }
+    if h1.contains(c) {
+        assert(h1 =~= h0.remove(c).insert(c));
+    } else {
+        assert(h1 =~= h0.remove(c));
+    }
 }
 
 /// The timer unit's step (`unit_step`'s `Timer` arm) from its main step's view `s1`.
@@ -439,21 +484,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             g.q.lemma_wf();
             lemma_q_le(0, 0, g.q.mem_len());
         }
-        let kept = !pumped || !droppable(&g.q, Tracked(b));
         let ghost qf = g.q.view();
         let ghost mf = g.q.mem_len();
-        let ghost td = self.route.view();
-        let mut x: Option<SlotG<S>> = None;
-        if kept {
-            proof {
-                a.timers.lemma_count_cap();
-                lemma_hs_cap(a.v@);
-            }
-            settle(&mut g, &mut self.timers, &mut self.backlog, &mut self.hs, c as u32, Tracked(b));
-            x = Some(g);
-        } else {
-            self.drop_slot(c, g, Ghost(base0), Tracked(b));
+        proof {
+            lemma_hs_cap(a.v@);
         }
+        let (x, kept) = self.keep_or_drop(c, g, pumped, Ghost(base0), Tracked(b));
         let ghost td = self.route.view();
         let ghost sl = SpecSlot { q: qf, mem: mf, ..base0.slots[cc] };
         let ghost base = SpecServer {
@@ -466,6 +502,85 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_chain_hs(a.names@, qs, ts, cc);
         }
         self.put_back(c, x, pumped, kept, Ghost(a), Ghost(base0), Ghost(base), Ghost(qs), Ghost(ts), Ghost(td), Ghost(i1), Ghost(gh0), Tracked(b))
+    }
+
+    /// Slot `c` kept, its bookkeeping settled, or, for the backlog unit once droppable, dropped (N3): the slot to put back,
+    /// if any, and whether there is one.
+    fn keep_or_drop(
+        &mut self,
+        c: usize,
+        g: SlotG<S>,
+        pumped: bool,
+        Ghost(base0): Ghost<SpecServer>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: (Option<SlotG<S>>, bool))
+        requires
+            c < MAX_CONNS,
+            g.q.wf(),
+            old(self).route.wf(),
+            old(self).timers.wf() && old(self).timers.cap() == MAX_CONNS,
+            old(self).backlog.wf() && old(self).backlog.cap() == MAX_CONNS,
+            old(self).free.wf() && old(self).free.cap() == MAX_CONNS,
+            old(self).free.items().len() + base0.slots.dom().len() == MAX_CONNS,
+            forall|d: ConnId|
+                d < MAX_CONNS ==> (#[trigger] old(self).free.items().contains(d as u32) <==> !base0.slots.contains_key(d)),
+            base0.slots.contains_key(c as u64),
+            old(self).hs <= MAX_CONNS,
+            g.hshake ==> old(self).hs >= 1,
+            old(b).n() >= 5 * x_q(0) + x_tm(),
+        ensures
+            r.1 <==> r.0 is Some,
+            !pumped ==> r.1,
+            pumped && r.1 ==> !drained(g.q.view()),
+            r.0 matches Some(z) ==> z.q == g.q && z.addrs == g.addrs && z.hshake == !g.q.view().v_conn_spec().v_live(
+                PacketKind::OneRtt,
+            ),
+            final(self).slots == old(self).slots,
+            final(self).v == old(self).v,
+            final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).stop == old(self).stop && final(self).tp == old(self).tp,
+            final(self).route.wf(),
+            r.1 ==> final(self).route == old(self).route,
+            !r.1 ==> slot_droppable(g.q.view()) && quic::api::route::route_step_remove_conn(
+                old(self).route.view(),
+                final(self).route.view(),
+                c as u64,
+            ),
+            final(self).timers.wf() && final(self).timers.cap() == MAX_CONNS,
+            forall|s: u32|
+                s != c as u32 ==> (#[trigger] final(self).timers.view().contains_key(s) <==> old(self).timers.view().contains_key(s)),
+            forall|s: u32|
+                s != c as u32 && #[trigger] old(self).timers.view().contains_key(s) ==> final(self).timers.view()[s]
+                    == old(self).timers.view()[s],
+            !r.1 ==> !final(self).timers.view().contains_key(c as u32),
+            r.1 ==> qs_next_timeout_kp(g.q.view(), idx_of(final(self).timers.view(), c as u32)),
+            r.1 && quictls::api::hs_open(g.q.view()) ==> final(self).timers.view().contains_key(c as u32)
+                && final(self).timers.view()[c as u32] <= g.q.view().v_conn_spec().v_hs_dl_spec(),
+            final(self).backlog.wf() && final(self).backlog.cap() == MAX_CONNS,
+            r.1 ==> final(self).backlog.items() == old(self).backlog.items() || final(self).backlog.items()
+                == old(self).backlog.items().push(c as u32),
+            !r.1 ==> final(self).backlog == old(self).backlog,
+            r.1 && g.q.view().v_conn_spec().v_phase_spec() is Closed ==> final(self).backlog.items().contains(c as u32),
+            final(self).free.wf() && final(self).free.cap() == MAX_CONNS,
+            r.1 ==> final(self).free == old(self).free,
+            !r.1 ==> final(self).free.items().len() + base0.slots.dom().len() == MAX_CONNS + 1 && forall|d: ConnId|
+                d < MAX_CONNS ==> (#[trigger] final(self).free.items().contains(d as u32) <==> (!base0.slots.contains_key(d)
+                || d == c as u64)),
+            final(self).hs as int == old(self).hs as int - (if g.hshake { 1int } else { 0int }) + (if r.1
+                && !g.q.view().v_conn_spec().v_live(PacketKind::OneRtt) { 1int } else { 0int }),
+            old(b).n() - final(b).n() <= 5 * x_q(0) + x_tm(),
+    {
+        proof {
+            // the drop's route removal costs less than the calls it replaces
+            lemma_envelope_values();
+        }
+        if !pumped || !droppable(&g.q, Tracked(b)) {
+            let mut g = g;
+            settle(&mut g, &mut self.timers, &mut self.backlog, &mut self.hs, c as u32, Tracked(b));
+            (Some(g), true)
+        } else {
+            self.drop_slot(c, g, Ghost(base0), Tracked(b));
+            (None, false)
+        }
     }
 
     /// The backlog unit's drop of slot `c`, droppable (N3): its table entries, its timer, its slot freed, and its
@@ -776,17 +891,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         lemma_tail_slot(base, cc, qs, ts, !kept, td);
         lemma_tail_end(v0, base, cc, qs, ts, !kept, td);
-        // T6's count: the handshake set moved by `c` alone
-        let h0 = handshakes(v0);
-        assert(h0.finite()) by {
-            assert(h0.subset_of(v0.slots.dom()));
-            vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
-        }
-        assert(h0.remove(cc).len() == h0.len() - (if gh0 { 1int } else { 0int }));
-        if kept && !qs.last().v_conn_spec().v_live(PacketKind::OneRtt) {
-            assert(h0.insert(cc) =~= h0.remove(cc).insert(cc));
-            assert(!h0.remove(cc).contains(cc));
-        }
+        lemma_count(v0, w, cc);
+        assert(kept ==> in_handshake(w.slots[cc].q) == !qs.last().v_conn_spec().v_live(PacketKind::OneRtt));
         assert(self.hs == handshakes(w).len());
         assert(w.cfg == v0.cfg);
         if kept {
