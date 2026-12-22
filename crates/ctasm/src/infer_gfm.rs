@@ -1166,6 +1166,120 @@ pub fn scale_of(ts: &Vec<(EV, i128)>, g: &Vec<(EV, i128)>) -> i128 {
     mu
 }
 
+/// `walk`'s nodes at most.
+const WALK: usize = 512;
+
+/// A residue `walk` still has to bound: `res + need <= 0`, reached from node `up` by taking row `by` off.
+struct Node { res: Vec<(EV, i128)>, need: i128, up: usize, by: usize }
+
+/// The residue `res + need <= 0` from one-variable rows alone, each term by the row bounding it tightest: their indices.
+fn by_wins(rows: &Vec<Row>, ones: &Vec<usize>, res: &Vec<(EV, i128)>, need: i128) -> Option<Vec<usize>> {
+    let mut left = need;
+    let mut out: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < res.len()
+        invariant k <= res.len(),
+        decreases res.len() - k,
+    {
+        let mut b = rows.len();
+        let mut z = 0;
+        while z < ones.len()
+            invariant z <= ones.len(), b <= rows.len(),
+            decreases ones.len() - z,
+        {
+            let q = ones[z];
+            if q < rows.len() && rows[q].ts.len() == 1 && rows[q].ts[0].1 == res[k].1 && eq_ev(rows[q].ts[0].0, res[k].0)
+                && (b >= rows.len() || rows[q].c > rows[b].c) { b = q; }
+            z += 1;
+        }
+        if b >= rows.len() { return None; }
+        match left.checked_sub(rows[b].c) { Some(l) => { left = l; }, None => return None }
+        out.push(b);
+        k += 1;
+    }
+    if left <= 0 { Some(out) } else { None }
+}
+
+/// `res + need <= 0` as a sum of rows of `rows`, each taken once with coefficient 1: breadth first over the residues left
+/// (three terms at most, each set of terms once unless with a smaller need), the first term cancelled first and the
+/// last terms by the windows. `chain` at any depth, without its repeats: a span's `p + i + 32 <= L` over
+/// `i + 32 <= m`, `m <= n`, `p = q`, `q + n - L - z <= 0` and `z`'s window among 200 rows.
+fn walk(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, fuel: &mut u64) -> Option<(Vec<(u64, i128)>, Vec<(u64, i128)>, i128)> {
+    let mut ones: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(),
+        decreases rows.len() - k,
+    {
+        if rows[k].ts.len() == 1 && smc(rows[k].c) { ones.push(k); }
+        k += 1;
+    }
+    let mut ns: Vec<Node> = Vec::new();
+    ns.push(Node { res: clone_ts(g), need: gc, up: 0, by: rows.len() });
+    let mut at = 0;
+    while at < ns.len() && at < WALK
+        invariant at <= ns.len(),
+        decreases WALK - at,
+    {
+        if *fuel < rows.len() as u64 { *fuel = 0; return None; }
+        *fuel = *fuel - rows.len() as u64;
+        if let Some(ws) = by_wins(rows, &ones, &ns[at].res, ns[at].need) {
+            let mut li: Vec<(u64, i128)> = Vec::new();
+            let mut le: Vec<(u64, i128)> = Vec::new();
+            let mut k = 0;
+            while k < ws.len()
+                invariant k <= ws.len(),
+                decreases ws.len() - k,
+            {
+                if ws[k] >= rows.len() { return None; }
+                match (ix_comb(&li, 1, &rows[ws[k]].li, 1), ix_comb(&le, 1, &rows[ws[k]].le, 1)) { (Some(a), Some(b)) => { li = a; le = b; }, _ => return None }
+                k += 1;
+            }
+            let mut n = at;
+            while n > 0
+                invariant n < ns.len(),
+                decreases n,
+            {
+                let q = ns[n].by;
+                if q >= rows.len() || ns[n].up >= n { return None; }
+                match (ix_comb(&li, 1, &rows[q].li, 1), ix_comb(&le, 1, &rows[q].le, 1)) { (Some(a), Some(b)) => { li = a; le = b; }, _ => return None }
+                n = ns[n].up;
+            }
+            return Some((li, le, 1));
+        }
+        if ns[at].res.len() > 0 {
+            let (v, a) = ns[at].res[0];
+            let need = ns[at].need;
+            let mut k = 0;
+            while k < rows.len() && ns.len() < WALK
+                invariant k <= rows.len(), at < ns.len(),
+                decreases rows.len() - k,
+            {
+                if rows[k].ts.len() >= 2 && smc(rows[k].c) && smc(need) && coef(&rows[k].ts, v) == a {
+                    if let Some(res) = ev_comb(&ns[at].res, 1, &rows[k].ts, -1) {
+                        if res.len() <= 3 {
+                            let nd = need - rows[k].c;
+                            let mut seen = false;
+                            let mut z = 0;
+                            while z < ns.len()
+                                invariant z <= ns.len(),
+                                decreases ns.len() - z,
+                            {
+                                if ns[z].need <= nd && ns[z].res.len() == res.len() && scale_of(&ns[z].res, &res) == 1 { seen = true; }
+                                z += 1;
+                            }
+                            if !seen { ns.push(Node { res, need: nd, up: at, by: k }); }
+                        }
+                    }
+                }
+                k += 1;
+            }
+        }
+        at += 1;
+    }
+    None
+}
+
 /// The rows sharing a variable with `seed`'s, transitively (at most `cap`), cloned.
 fn component(rows: &Vec<Row>, seed: &Vec<(EV, i128)>, cap: usize) -> Vec<Row> {
     let mut vs: Vec<EV> = Vec::new();
@@ -1300,6 +1414,7 @@ pub fn wit(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, cap: usize, fuel: &mu
         k += 1;
     }
     let comp = component(rows, g, cap);
+    let cut = comp.len() >= cap;
     let neg = match ev_comb(g, -1, g, 0) { Some(x) => x, None => return None };
     let nc = match (1i128).checked_sub(gc) { Some(x) => x, None => return None };
     if !smc(nc) { return None; }
@@ -1360,6 +1475,8 @@ pub fn wit(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, cap: usize, fuel: &mu
         found = goal_of(&s.dead);
     }
     *fuel = s.fuel;
+    // rows were left out of the component: a chain through them
+    if found.is_none() && cut && g.len() <= 3 { found = walk(rows, g, gc, fuel); }
     found
 }
 
