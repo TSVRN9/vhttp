@@ -16,7 +16,7 @@ use vstd::arithmetic::power2::*;
 use vstd::prelude::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 
 verus! {
 
@@ -70,7 +70,7 @@ impl Clone for FieldLine {
         ensures
             r@ == self@,
     {
-        FieldLine { name: self.name.clone(), value: self.value.clone() }
+        FieldLine { name: byteq::vecs::to_vec(self.name.as_slice()), value: byteq::vecs::to_vec(self.value.as_slice()) }
     }
 }
 
@@ -1574,8 +1574,7 @@ fn encode_string(n: u8, flags: u8, s: &[u8], out: &mut Vec<u8>)
         final(out)@ == old(out)@ + spec_prefix_int_bytes(n, flags, s@.len() as u64) + s@,
 {
     serialize_prefix_int(n, flags, s.len() as u64, out);
-    let mut tmp = slice_to_vec(s);
-    out.append(&mut tmp);
+    byteq::vecs::extend(out, s);
 }
 
 /// Bytes emitted for an exact static match decode to that entry.

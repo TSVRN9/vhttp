@@ -40,6 +40,25 @@ pub open spec fn spec_cv_signature(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u
     spec_cv_raw(key, spec_cv_content(th), salt)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6.2
+//# internal_error:  An internal error unrelated to the peer or the
+//# correctness of the protocol (such as a memory allocation failure)
+//# makes it impossible to continue.
+/// Rule 5: signing fails only when the key gives no signature, which is internal_error (RFC 8446 §6.2), never for
+/// anything the peer sent.
+pub open spec fn allowed_sign_err(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, e: u64) -> bool {
+    e == ALERT_INTERNAL_ERROR && spec_cv_signature(key, th, salt) is None
+}
+
+/// `allowed_sign_err` is not vacuous: an RSA key always signs.
+pub proof fn lemma_allowed_sign_err_rejects(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, e: u64)
+    requires
+        key is Rsa,
+    ensures
+        !allowed_sign_err(key, th, salt, e),
+{
+}
+
 /// The longest CertificateVerify signature: RSA-PSS at the 4096-bit modulus `rsa_key_wf` allows (512 octets); ECDSA's
 /// DER is at most 72.
 pub const CV_SIG_MAX: usize = 512;
@@ -152,7 +171,7 @@ fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<na
         r.1@ <= c_sign_ecdsa(),
 {
     hide(spec_ecdsa_p256_sha256_sign);
-    let (sg, w) = p256_ecdsa_sign(d, content);
+    let (sg, w) = p256_ecdsa_sign(d, content.as_slice());
     match sg {
         None => {
             assert(spec_ecdsa_p256_sha256_sign(d@, content@) is None);
@@ -180,7 +199,7 @@ fn sign_rsa(k: &RsaKey, content: &Vec<u8>, salt: &[u8; 32]) -> (r: (Vec<u8>, Gho
         r.0@ == spec_rsassa_pss_sign(k@.0, content@, salt@),
         r.1@ <= c_rsa_sign_max(),
 {
-    let (s, Ghost(w)) = rsa_pss_sha256_sign(&k.0, content, salt);
+    let (s, Ghost(w)) = rsa_pss_sha256_sign(&k.0, content.as_slice(), salt);
     proof {
         lemma_c_rsa_sign_max(k.0.n@.len(), k.0.d@.len(), bitlen(k.0@.n), 130);
     }
@@ -203,6 +222,7 @@ pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Resul
         res.0 matches Ok(s) ==> spec_cv_signature(key@, th@, salt@) == Some(s@),
         res.0 matches Err(e) ==> e == ALERT_INTERNAL_ERROR,
         res.0 is Ok <==> spec_cv_signature(key@, th@, salt@) is Some,
+        res.0 matches Err(e) ==> allowed_sign_err(key@, th@, salt@, e),
         res.1@ <= c_sign_pk(),
 {
     let (content, Ghost(wc)) = cv_content(th);

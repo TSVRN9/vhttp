@@ -191,7 +191,7 @@ impl AmpBudget {
         proof {
             assert(t.take(t.len() as int) =~= t);
         }
-        self.recv = self.recv.saturating_add(n);
+        self.recv = byteq::vecs::sat_add(self.recv, n);
         self.trace = Ghost(t.push(AmpEv::Recv(n as nat)));
         proof {
             let u = t.push(AmpEv::Recv(n as nat));

@@ -35,16 +35,16 @@ pub open spec fn c_rs_ack(n: nat) -> nat {
 }
 
 /// Rule 7 for an ACK frame: its cost is `c_unit()` per unit of its load, so O(d) in the frame's bytes with every
-/// range's O(log n) step inside the unit (`h_st` bounds the store's height).
+/// range's O(log n) step inside the unit (`h_st` bounds the store's height), and 3 to spare for the packet's scans.
 pub proof fn lemma_rs_ack_room(n: nat)
     ensures
-        c_rs_ack(n) <= c_unit() * (1 + n),
+        c_rs_ack(n) + 3 <= c_unit() * (1 + n),
 {
     crate::api::cost::lemma_rec_cost_values();
     crate::sent_store::lemma_st_costs();
     assert(byteq::avl::c_get() * (crate::sent_store::h_st() + 1) <= 0x1000) by (compute);
     let u = c_rs_range();
-    assert(u + c_rs_fixed() <= c_unit());
+    assert(u + c_rs_fixed() + 3 <= c_unit());
     assert(c_rs_ranges(n) == u + n * u) by (nonlinear_arith)
         requires c_rs_ranges(n) == (n + 1) * u;
     assert(n * u <= n * c_unit()) by (nonlinear_arith)
@@ -141,7 +141,7 @@ pub fn rs_on_ack(
     let ghost o = *r;
     let ghost b0 = bud.n();
     let res = r.on_ack_largest(k, a.largest);
-    if res.is_err() {
+    if matches!(res, Err(_)) {
         proof {
             lemma_rtt_same(o.view(), r.view(), o.store(k).ents(), a.largest);
             super::sizes::lemma_rs_sub_refl(o);
@@ -1077,7 +1077,8 @@ impl Connection {
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
-            r is Err ==> crate::sent_store::allowed_ack_largest_err(a.largest, old(self).sent(k).next_pn_spec()),
+            // Both ways: an ACK of a packet we did not send is refused, and no other (RFC 9000 §13.1).
+            r is Err <==> crate::sent_store::allowed_ack_largest_err(a.largest, old(self).sent(k).next_pn_spec()),
             r is Err ==> r == Err::<(), u64>(crate::codes::PROTOCOL_VIOLATION),
             // C8: the refusal in the RFC's quantities, the wire trace and the frame's field.
             r matches Err(c) ==> frame_refused(old(self).out_log(), k, SpecFrame::Ack(a@), c),
@@ -1103,13 +1104,15 @@ impl Connection {
         let a_path = self.paths.active();
         let mad = self.peer_mad();
         proof {
-            assert(self.rs.view().cc.contains_key(a_path));
+            assert(self.paths.ids().contains(a_path));
+            crate::api_spec::evict::lemma_slots(self.paths.ids());
+            assert(self.rs.view().cc.contains_key(path_slot(a_path)));
             self.rs.lemma_wf();
         }
         let c = self.rs.clock_val();
         let t = if now > c { now } else { c };
         let ghost r0 = self.rs;
-        let res = rs_on_ack(&mut self.rs, k, a, t, a_path, mad, Tracked(bud));
+        let res = rs_on_ack(&mut self.rs, k, a, t, slot_of(a_path), mad, Tracked(bud));
         proof {
             lemma_ack_conn(c0, *self);
             Connection::lemma_rx_cut(c0, *self);

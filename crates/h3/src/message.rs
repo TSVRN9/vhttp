@@ -3804,11 +3804,11 @@ fn resp_header_ok_x_b(f: &FieldLine, Tracked(bud): Tracked<&mut Budget>) -> (r: 
         r == resp_header_ok(f@),
         old(bud).n() - final(bud).n() <= f.name@.len() + f.value@.len() + 130,
 {
-    let nm = field_name_ok_w_b(&f.name, Tracked(bud));
-    let vl = field_value_ok_w_b(&f.value, Tracked(bud));
-    let cs = is_conn_specific_x_w_b(&f.name, Tracked(bud));
-    let te = eq_bytes_w_b(&f.name, &x_te(), Tracked(bud));
-    nm && !is_pseudo_x(&f.name) && vl && !cs && !te && f.name.len() as u64 <= PREFIX_INT_MAX
+    let nm = field_name_ok_w_b(f.name.as_slice(), Tracked(bud));
+    let vl = field_value_ok_w_b(f.value.as_slice(), Tracked(bud));
+    let cs = is_conn_specific_x_w_b(f.name.as_slice(), Tracked(bud));
+    let te = eq_bytes_w_b(f.name.as_slice(), &x_te(), Tracked(bud));
+    nm && !is_pseudo_x(f.name.as_slice()) && vl && !cs && !te && f.name.len() as u64 <= PREFIX_INT_MAX
         && f.value.len() as u64 <= PREFIX_INT_MAX
 }
 
@@ -3821,13 +3821,13 @@ fn resp_cl_ok_x_b(f: &FieldLine, body_len: usize, status: u16, head: bool, fin: 
         r == resp_cl_ok_f(f@, body_len as int, status, head, fin),
         old(bud).n() - final(bud).n() <= f.value@.len() + 16,
 {
-    if !eq_bytes_w_b(&f.name, &x_content_length(), Tracked(bud)) {
+    if !eq_bytes_w_b(f.name.as_slice(), &x_content_length(), Tracked(bud)) {
         return true;
     }
     if status == 204 {
         return false;
     }
-    match parse_cl_w_b(&f.value, Tracked(bud)) {
+    match parse_cl_w_b(f.value.as_slice(), Tracked(bud)) {
         Some(x) => head || status == 304 || !fin || x == body_len as u64,
         None => false,
     }

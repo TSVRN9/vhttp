@@ -2,9 +2,11 @@
 //! chunks under the peer's stream data limit (§4.1), retransmitted unchanged when lost (§2.2),
 //! and abandoned with RESET_STREAM (§3.3, §3.5).
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 use byteq::budget::{tick, Budget};
 use byteq::queue::ByteQueue;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::api::conn::allowed_stream_write_err;
 use crate::flow::*;
 use crate::ranges::*;
 use wire::varint::*;
@@ -1976,7 +1978,7 @@ impl SendStream {
             // a slice's length is a `usize`, so the casts below are exact
             assert(bs.len() == bs@.len());
         }
-        let data = slice_to_vec(
+        let data = byteq::vecs::to_vec(
             slice_subrange(
                 bs,
                 (s - self.acked_base) as usize,
@@ -2119,7 +2121,7 @@ impl SendStream {
             // a slice's length is a `usize`, so the casts below are exact
             assert(bs.len() == bs@.len());
         }
-        let data = slice_to_vec(
+        let data = byteq::vecs::to_vec(
             slice_subrange(
                 bs,
                 (off - self.acked_base) as usize,
@@ -3315,6 +3317,8 @@ impl SendStream {
             r is Err <==> (!(old(self).state() is Ready || old(self).state() is Send)
                 || old(self).fin_written_spec() || old(self).all_written().len() + data@.len()
                 > VARINT_MAX),
+            // Rule 5: a sending part past its final size (RFC 9000 §4.5) or its last offset (§19.8) takes no write.
+            r is Err ==> allowed_stream_write_err(true, crate::streams::write_ok(*old(self), data@.len())),
             r is Err ==> *final(self) == *old(self),
             r is Ok ==> final(self).buffered_spec() == old(self).buffered_spec() + data@.len(),
             r is Ok ==> final(self).peak_spec() == if old(self).peak_spec() > 0 || data@.len() > 0 {
@@ -3531,7 +3535,7 @@ impl SendStream {
             // a slice's length is a `usize`, so the casts below are exact
             assert(bs.len() == bs@.len());
         }
-        let data = slice_to_vec(
+        let data = byteq::vecs::to_vec(
             slice_subrange(
                 bs,
                 (s - self.acked_base) as usize,
@@ -3663,7 +3667,7 @@ impl SendStream {
             // a slice's length is a `usize`, so the casts below are exact
             assert(bs.len() == bs@.len());
         }
-        let data = slice_to_vec(
+        let data = byteq::vecs::to_vec(
             slice_subrange(
                 bs,
                 (off - self.acked_base) as usize,

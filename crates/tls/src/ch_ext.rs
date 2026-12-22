@@ -2,7 +2,7 @@
 //! transcribed spec and one parser per grammar, each consuming the whole `extension_data`.
 use vstd::prelude::*;
 use crate::pl::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 
 verus! {
 
@@ -331,7 +331,7 @@ fn parse_key_share_list(b: &[u8]) -> (r: Option<Vec<KeyShareEntry>>)
             Some(se) => se,
             None => return None,
         };
-        let key_exchange = slice_to_vec(slice_subrange(b, s, e));
+        let key_exchange = byteq::vecs::to_vec(slice_subrange(b, s, e));
         let ghost old_v = v.deep_view();
         v.push(KeyShareEntry { group, key_exchange });
         assert(v.deep_view() =~= old_v.push(SpecKeyShare { group: be(t, 2) as u16, key_exchange: key_exchange@ }));
@@ -386,7 +386,7 @@ fn parse_vec_list(b: &[u8], floor: usize, ceiling: usize) -> (r: Option<Vec<Vec<
             Some(se) => se,
             None => return None,
         };
-        let x = slice_to_vec(slice_subrange(b, s, e));
+        let x = byteq::vecs::to_vec(slice_subrange(b, s, e));
         let ghost old_v = v.deep_view();
         assert(x.deep_view() =~= x@);
         v.push(x);
@@ -448,7 +448,7 @@ fn parse_sn_list(b: &[u8]) -> (r: Option<Option<Vec<u8>>>)
             if first.is_some() {
                 return None;
             }
-            first = Some(slice_to_vec(slice_subrange(b, s, e)));
+            first = Some(byteq::vecs::to_vec(slice_subrange(b, s, e)));
         }
         pos = e;
     }
@@ -479,7 +479,7 @@ pub fn parse_psk_modes(d: &[u8]) -> (r: Option<Vec<u8>>)
 {
     match read_exact(d, 1, 255) {
         None => None,
-        Some((s, e)) => Some(slice_to_vec(slice_subrange(d, s, e))),
+        Some((s, e)) => Some(byteq::vecs::to_vec(slice_subrange(d, s, e))),
     }
 }
 

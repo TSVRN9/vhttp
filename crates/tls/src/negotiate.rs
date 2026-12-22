@@ -565,6 +565,8 @@ fn first_p256(ks: &Vec<KeyShareEntry>) -> (r: Option<usize>)
 pub fn negotiate(ch: &ClientHello, cfg: &ServerConfig, after_hrr: bool) -> (r: Result<Choice, u64>)
     ensures
         r == rfc_negotiate(ch@, cfg@, after_hrr),
+        // Rule 5: every refusal is one RFC 8446 §4.1.1, §4.2.8, §9.1 or RFC 9001 §8.1 asks for.
+        r matches Err(e) ==> allowed_negotiate_err(ch@, cfg@, after_hrr, e),
 {
     if !has_u16(&ch.cipher_suites, TLS_AES_128_GCM_SHA256) {
         return Err(ALERT_HANDSHAKE_FAILURE);
@@ -965,7 +967,7 @@ pub fn negotiate_ch(
     assert(ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256));
     assert(ch.alpn matches Some(a) && a.contains(H3_ALPN@));
     if after_hrr {
-        if p256 && cnt == 1 && sec == Some(0usize) {
+        if p256 && cnt == 1 && matches!(sec, Some(0)) {
             assert(offers_p256(ch));
             assert(ch.key_shares matches Some(ks) && ks.len() == 1 && ks[0].group == SECP256R1);
             return Ok(Choice::Proceed { chain: i, scheme, share: 0 });
@@ -1121,7 +1123,7 @@ pub fn negotiate_ch_b(
     assert(ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256));
     assert(ch.alpn matches Some(a) && a.contains(H3_ALPN@));
     if after_hrr {
-        if p256 && cnt == 1 && sec == Some(0usize) {
+        if p256 && cnt == 1 && matches!(sec, Some(0)) {
             assert(offers_p256(ch));
             assert(ch.key_shares matches Some(ks) && ks.len() == 1 && ks[0].group == SECP256R1);
             return Ok(Choice::Proceed { chain: i, scheme, share: 0 });

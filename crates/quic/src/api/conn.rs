@@ -7,7 +7,6 @@
 // A plain build erases spec code, so imports only the specs use go unused there.
 #![allow(unused_imports)]
 use vstd::prelude::*;
-use vstd::slice::slice_to_vec;
 
 use super::cost::*;
 #[cfg(verus_keep_ghost)]
@@ -868,7 +867,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         disable_active_migration: true,
         active_connection_id_limit: 2,
         initial_source_connection_id: Some(Vec::new()),
-        retry_source_connection_id: Some(slice_to_vec(&dcid)),
+        retry_source_connection_id: Some(byteq::vecs::to_vec(&dcid)),
     };
     let tp_peer = TransportParams {
         original_destination_connection_id: None,
@@ -1206,7 +1205,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         disable_active_migration: true,
         active_connection_id_limit: 2,
         initial_source_connection_id: Some(Vec::new()),
-        retry_source_connection_id: Some(slice_to_vec(&dcid)),
+        retry_source_connection_id: Some(byteq::vecs::to_vec(&dcid)),
     };
     let tp_peer = TransportParams {
         original_destination_connection_id: None,

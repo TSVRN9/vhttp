@@ -11,19 +11,19 @@ fn rfc_a1_samples() {
         (&[0x40, 0x25, 0xAA], 37, 2), // non-minimal, accepted by the lenient parser
     ];
     for (bytes, v, n) in cases {
-        assert_eq!(QuicVarInt::<false>.parse(bytes).unwrap(), (*n, *v));
+        assert_eq!(QuicVarInt::<false>.parse(bytes).ok().unwrap(), (*n, *v));
     }
 }
 
 #[test]
 fn minimal_rejects_overlong() {
-    assert!(QuicVarInt::<true>.parse(&[0x40u8, 0x25]).is_none());
+    assert!(QuicVarInt::<true>.parse(&[0x40u8, 0x25]).is_err());
 }
 
 #[test]
 fn rejects_truncated() {
     for b in [&[][..], &[0x40][..], &[0x80, 0, 0][..], &[0xc0, 0, 0, 0, 0, 0, 0][..]] {
-        assert!(QuicVarInt::<false>.parse(b).is_none());
+        assert!(QuicVarInt::<false>.parse(b).is_err());
     }
 }
 
@@ -42,12 +42,12 @@ fn boundaries_roundtrip() {
         let mut out = Vec::new();
         QuicVarInt::<true>.serialize_into(v, &mut out);
         assert_eq!(out.len(), len);
-        assert_eq!(QuicVarInt::<true>.parse(&out).unwrap(), (len, v));
+        assert_eq!(QuicVarInt::<true>.parse(&out).ok().unwrap(), (len, v));
     }
 }
 
 #[test]
 fn prepare_rejects_out_of_range() {
-    assert!(QuicVarInt::<true>.prepare(VARINT_MAX + 1).is_none());
-    assert_eq!(QuicVarInt::<true>.prepare(VARINT_MAX).unwrap(), 8);
+    assert!(QuicVarInt::<true>.prepare(VARINT_MAX + 1).is_err());
+    assert_eq!(QuicVarInt::<true>.prepare(VARINT_MAX).ok().unwrap(), 8);
 }

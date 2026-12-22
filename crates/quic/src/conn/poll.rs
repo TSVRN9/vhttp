@@ -33,7 +33,7 @@ impl Connection {
                 s.on_polled_all(&self.events);
             }
             // `append` empties the queue in place: its reservation (`EV_CAP`) stays.
-            out.append(&mut self.events);
+            byteq::vecs::append(out, &mut self.events);
             proof {
                 Connection::lemma_poll_wf(o, *self);
                 self.lemma_keeps_streams(o);
@@ -101,7 +101,7 @@ impl Connection {
         let ghost n0 = out@.len() as int;
         let ghost updates = self.cid_updates@;
         // Moved out in place, so the reservation stays (`accept`).
-        out.append(&mut self.cid_updates);
+        byteq::vecs::append(out, &mut self.cid_updates);
         self.add_mark = Ghost(self.issued_g@.len());
         self.od_add = Ghost(Seq::empty());
         self.routed_g = Ghost(route_fold(o.routed_g@, updates));

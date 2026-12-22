@@ -23,7 +23,6 @@
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
-use vstd::slice::slice_to_vec;
 use wire::varint::VARINT_MAX;
 #[allow(unused_imports)]
 use wire::varint::*;

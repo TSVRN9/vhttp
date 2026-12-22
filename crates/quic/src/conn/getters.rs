@@ -240,7 +240,7 @@ impl Connection {
         proof { reveal(parts::wf_parts); }
         match self.paths.index(q) {
             Some(_) => match self.paths.dcid(q) {
-                Some(d) => Some(slice_to_vec(d)),
+                Some(d) => Some(byteq::vecs::to_vec(d)),
                 None => None,
             },
             None => None,

@@ -2,7 +2,7 @@
 //! can receive, and the serializer for every frame it sends. NEW_TOKEN has no variant: a
 //! server never sends one and treats receiving one as PROTOCOL_VIOLATION.
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 use wire::varint::*;
 
 use crate::ack::*;
@@ -35,6 +35,8 @@ pub enum Frame {
     HandshakeDone,
 }
 
+/// A frame is its own `CapVec` slot (a `Plain` type), so a frame list built in an exact buffer leaves it as a `Vec`
+/// with no copy (`into_vec`).
 /// A deep copy. `CapVec<Frame>` needs it for its blank (`Padding`), the only value it clones (R8: one unit per slot).
 impl Clone for Frame {
     fn clone(&self) -> (r: Frame) {
@@ -51,11 +53,11 @@ impl Clone for Frame {
                 stream_id: *stream_id,
                 error_code: *error_code,
             },
-            Frame::Crypto { offset, data } => Frame::Crypto { offset: *offset, data: data.clone() },
+            Frame::Crypto { offset, data } => Frame::Crypto { offset: *offset, data: byteq::vecs::to_vec(data.as_slice()) },
             Frame::Stream { stream_id, offset, data, fin } => Frame::Stream {
                 stream_id: *stream_id,
                 offset: *offset,
-                data: data.clone(),
+                data: byteq::vecs::to_vec(data.as_slice()),
                 fin: *fin,
             },
             Frame::MaxData(v) => Frame::MaxData(*v),
@@ -70,7 +72,7 @@ impl Clone for Frame {
             Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => Frame::NewConnectionId {
                 seq: *seq,
                 retire_prior_to: *retire_prior_to,
-                cid: cid.clone(),
+                cid: byteq::vecs::to_vec(cid.as_slice()),
                 reset_token: *reset_token,
             },
             Frame::RetireConnectionId(v) => Frame::RetireConnectionId(*v),
@@ -80,7 +82,7 @@ impl Clone for Frame {
                 app: *app,
                 error_code: *error_code,
                 frame_type: *frame_type,
-                reason: reason.clone(),
+                reason: byteq::vecs::to_vec(reason.as_slice()),
             },
             Frame::HandshakeDone => Frame::HandshakeDone,
         }
@@ -563,6 +565,44 @@ pub open spec fn rfc_frame(b: Seq<u8>) -> Result<(SpecFrame, nat), u64> {
             Ok((f, m)) => Ok((f, n + m)),
         },
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.4
+//# An endpoint MUST treat the receipt of a frame of unknown type as a
+//# connection error of type FRAME_ENCODING_ERROR.
+/// Rule 5: a frame is refused only with the code `rfc_frame` gives it (RFC 9000 §12.4, §19, §20.1).
+pub open spec fn allowed_frame_parse_err(b: Seq<u8>, e: u64) -> bool {
+    rfc_frame(b) == Err::<(SpecFrame, nat), u64>(e)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
+//# FRAME_ENCODING_ERROR (0x07):  An endpoint received a frame that was
+//# badly formatted -- for instance, a frame of an unknown type or an
+//# ACK frame that has more acknowledgment ranges than the remainder
+//# of the packet could carry.
+/// Rule 5: a frame body of type `ty` is refused only with the code `rfc_frame_body` gives it (RFC 9000 §19, §20.1).
+pub open spec fn allowed_frame_body_err(ty: u64, b: Seq<u8>, e: u64) -> bool {
+    rfc_frame_body(ty, b) == Err::<(SpecFrame, nat), u64>(e)
+}
+
+/// `allowed_frame_parse_err` is not vacuous: a one-byte PING is refused with no code.
+pub proof fn lemma_allowed_frame_parse_err_rejects(e: u64)
+    ensures
+        !allowed_frame_parse_err(seq![1u8], e),
+{
+    let b = seq![1u8];
+    assert(1u8 >> 6 == 0) by (bit_vector);
+    assert(1u8 << 0u8 == 1u8) by (bit_vector);
+    assert(1u8 & 0x3f == 1u8) by (bit_vector);
+    assert(b.subrange(1, 1).len() == 0);
+    assert(rfc_varint_decode(b) == Some((1nat, 1u64)));
+}
+
+/// `allowed_frame_body_err` is not vacuous: PING has no fields, so no body of it is refused.
+pub proof fn lemma_allowed_frame_body_err_rejects(b: Seq<u8>, e: u64)
+    ensures
+        !allowed_frame_body_err(FRAME_PING, b, e),
+{
 }
 
 // =============================================================================
@@ -1249,7 +1289,7 @@ fn bytes_at(b: &[u8], off: usize, len: u64) -> (r: Option<(Vec<u8>, usize)>)
         return None;
     }
     let q = off + len as usize;
-    Some((slice_to_vec(slice_subrange(b, off, q)), q))
+    Some((byteq::vecs::to_vec(slice_subrange(b, off, q)), q))
 }
 
 fn stream_data_at(b: &[u8], off: usize, offset: u64, len: u64) -> (r: Option<(Vec<u8>, usize)>)
@@ -1429,8 +1469,7 @@ fn parse_new_connection_id(b: &[u8]) -> (r: Option<(Frame, usize)>)
     if RESET_TOKEN_LEN > b.len() - p3 {
         return None;
     }
-    let mut reset_token = [0u8; 16];
-    reset_token.copy_from_slice(slice_subrange(b, p3, p3 + RESET_TOKEN_LEN));
+    let reset_token: [u8; 16] = byteq::vecs::arr(slice_subrange(b, p3, p3 + RESET_TOKEN_LEN));
     Some((Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token }, p3 + RESET_TOKEN_LEN))
 }
 
@@ -1444,8 +1483,7 @@ fn parse_path(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
     if b.len() < 8 {
         return None;
     }
-    let mut d = [0u8; 8];
-    d.copy_from_slice(slice_subrange(b, 0, 8));
+    let d: [u8; 8] = byteq::vecs::arr(slice_subrange(b, 0, 8));
     let f = if ty == FRAME_PATH_CHALLENGE {
         Frame::PathChallenge(d)
     } else {
@@ -1528,6 +1566,7 @@ pub fn parse_frame_type(b: &[u8]) -> (r: Result<(u64, usize), u64>)
                 <= b.len(),
             Err(e) => rfc_frame_type(b@) == Err::<(u64, nat), u64>(e),
         },
+        r matches Err(e) ==> allowed_frame_parse_err(b@, e),
 {
     proof {
         lemma_skip0(b@);
@@ -1552,6 +1591,7 @@ pub fn parse_frame_body(ty: u64, b: &[u8]) -> (r: Result<(Frame, usize), u64>)
                 && n <= b.len(),
             Err(e) => rfc_frame_body(ty, b@) == Err::<(SpecFrame, nat), u64>(e),
         },
+        r matches Err(e) ==> allowed_frame_body_err(ty, b@, e),
 {
     if ty == FRAME_NEW_TOKEN || ty == FRAME_HANDSHAKE_DONE {
         return Err(PROTOCOL_VIOLATION);
@@ -1576,6 +1616,7 @@ pub fn parse_frame(b: &[u8]) -> (r: Result<(Frame, usize), u64>)
                 <= b.len(),
             Err(e) => rfc_frame(b@) == Err::<(SpecFrame, nat), u64>(e),
         },
+        r matches Err(e) ==> allowed_frame_parse_err(b@, e),
 {
     let (ty, n) = match parse_frame_type(b) {
         Ok(x) => x,

@@ -515,7 +515,7 @@ impl Recovery {
                 self.probe_first = None;
             }
         } else {
-            self.burst_sent = self.burst_sent.saturating_add(size);
+            self.burst_sent = byteq::vecs::sat_add(self.burst_sent, size);
         }
         proof {
             let o = old(self).v();

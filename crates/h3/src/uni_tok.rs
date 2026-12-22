@@ -1918,7 +1918,7 @@ impl UniTok {
         let r = self.consume_b(rest, fin, events, Tracked(bud));
         let ghost wc: int = bc0 - bud.n();
         let ghost sc = *self;
-        if r.is_ok() {
+        if matches!(r, Ok(_)) {
             self.done = false;
         }
         proof {

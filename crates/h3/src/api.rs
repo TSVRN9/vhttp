@@ -10,6 +10,8 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::api_spec::h3_must::h3_must_close;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::api_spec::h3_refused::h3_refused;
 use crate::api_spec::h3_step::*;
 use crate::api_spec::h3_view::SpecH3;
 #[allow(unused_imports)]
@@ -276,6 +278,13 @@ pub open spec fn h3_settings_first(c: Seq<u8>) -> bool {
     )
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.1
+//# Each frame's payload MUST contain exactly the fields identified in its description.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4
+//# A SETTINGS frame MUST be sent as the first frame of each control stream (see Section 6.2.1) by each peer,
+//# and it MUST NOT be sent subsequently.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.7
+//# A server MUST NOT send a MAX_PUSH_ID frame.
 /// Our control stream and GOAWAYs, which `H3Api::lemma_wf` states: nothing is written, or our SETTINGS come first and
 /// only GOAWAY frames follow; the GOAWAY ids never increase (RFC 9114 §5.2, cited at `nonincreasing`), are client
 /// bidirectional stream IDs above every request accepted, and each frame's payload decodes to its id. Opaque: only a
@@ -534,9 +543,36 @@ pub trait H3Api: Sized {
             final(self).wf(),
             r.wf(),
             r@.len() <= MAX_OUTS,
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+            //# On a given stream, receipt of multiple requests or receipt of an additional HTTP
+            //# response following a final HTTP response MUST be treated as malformed.
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-4.3
+            //# Any request or response that contains a pseudo-header field that appears in a header
+            //# section after a regular header field MUST be treated as malformed.
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-9
+            //# Implementations MUST discard data or abort reading on unidirectional streams that
+            //# have unknown or unsupported types.
+            //= https://www.rfc-editor.org/rfc/rfc9110#section-5.3
+            //# A server MUST NOT apply a request to the target resource until it receives the
+            //# entire request header section, since later header field lines might include
+            //# conditionals, authentication credentials, or deliberately misleading duplicate
+            //# header fields that could impact request processing.
+            //= https://www.rfc-editor.org/rfc/rfc9110#section-5.5
+            //# Field values containing CR, LF, or NUL characters are invalid and dangerous, due to
+            //# the varying ways that implementations might parse and interpret those characters; a
+            //# recipient of CR, LF, or NUL within a field value MUST either reject the message or
+            //# replace each of those characters with SP before further processing or forwarding of
+            //# that message.
+            //= https://www.rfc-editor.org/rfc/rfc9110#section-8.6
+            //# Since there is no predefined limit to the length of content, a recipient MUST
+            //# anticipate potentially large decimal numerals and prevent parsing errors due to
+            //# integer conversion overflows or precision loss due to integer conversion (Section
+            //# 17.5).
             h3_step_on_stream_data(old(self).view(), final(self).view(), stream_id, data@, fin, Seq::empty(), r@),
             // C7: a violation the RFC says MUST close closes, with its code.
             h3_must_close(old(self).view(), final(self).view(), stream_id, data@, fin, outs_view(r@)),
+            // C8, its converse: each close, reset and STOP_SENDING has a reason in what the peer's streams delivered.
+            h3_refused(old(self).view(), stream_id, data@, fin, outs_view(r@)),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_answer_write_max()),
             h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
@@ -618,6 +654,14 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.1.wf(),
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+            //# Transfer codings (see Section 7 of [HTTP/1.1]) are not defined for HTTP/3; the
+            //# Transfer-Encoding header field MUST NOT be used.
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-4.2
+            //# Characters in field names MUST be converted to lowercase prior to their encoding.
+            //= https://www.rfc-editor.org/rfc/rfc9110#section-8.6
+            //# A server MUST NOT send a Content-Length header field in any response with a status
+            //# code of 1xx (Informational) or 204 (No Content).
             h3_step_send_response(old(self).view(), final(self).view(), stream_id, resp@, fin, Seq::empty(), r.1@, r.0),
             r.0 is Err ==> allowed_h3_response_err(old(self).view(), stream_id, resp@, fin),
             h3_close_codes_ok(outs_view(r.1@)),
@@ -679,6 +723,7 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         h3_step_shutdown(r.1, r.1, Seq::empty(), Seq::empty()),
         h3_step_on_stream_data(r.1, r.1, stream_id, data, fin, Seq::empty(), Seq::empty()),
         h3_must_close(r.1, r.1, stream_id, data, fin, outs_view(Seq::empty())),
+        h3_refused(r.1, stream_id, data, fin, outs_view(Seq::empty())),
         h3_step_on_stream_reset(r.1, r.1, stream_id, code, Seq::empty(), Seq::empty()),
         h3_step_on_stop_sending(r.1, r.1, stream_id, code, Seq::empty(), Seq::empty()),
         h3_step_send_response(r.1, r.1, stream_id, resp, fin, Seq::empty(), Seq::empty(), Err(())),
@@ -699,6 +744,7 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         h3_fed_kept(r.1, r.1, stream_id, fin),
 {
     reveal(h3_must_close);
+    reveal(h3_refused);
     reveal(h3_ctrl_ok);
     let c = h3_closed_view();
     let f = SpecH3 { closed: false, ..c };

@@ -5,8 +5,8 @@
 //!
 //! `turn` takes the server by value and returns it (S7 finding 3): Verus refuses a `&mut` borrow of a field of a
 //! type-invariant struct unless the callee is `no_unwind`, which every `Units` fill below would then have to be.
+use byteq::wipe::*;
 use vstd::prelude::*;
-use vstd::array::array_as_slice;
 use vstd::slice::slice_subrange;
 
 use crate::compose::*;
@@ -88,7 +88,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     }
 
     /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
-    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2). The
+    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2) and whose next
+    /// 32 are the Retry token key (`initial_ok`). The
     /// history records both: `[Start { cfg }, DfRequested { ok: df }, Rand { bytes }]`, a history `server_ok` holds of.
     #[allow(unused_variables)]  // `df` is recorded in the ghost history only
     pub fn boot<I: Io>(
@@ -102,6 +103,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r matches Some(s) ==> {
                 &&& exists|p: Seq<u8>|
                     s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: df }, Ev::Rand { bytes: p }]
+                        && s.cfg_spec().retry_key == p.subrange(16, 48)
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
                 &&& s.last_used() == 0
@@ -115,11 +117,19 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     {
         let mut pool = [0u8; RAND_POOL];
         io.random(&mut pool);
-        let key: [u8; 16] = [
+        let mut key: [u8; 16] = [
             pool[0], pool[1], pool[2], pool[3], pool[4], pool[5], pool[6], pool[7],
             pool[8], pool[9], pool[10], pool[11], pool[12], pool[13], pool[14], pool[15],
         ];
-        match U::boot(args, files, &key, cfg) {
+        let ghost pool0 = pool@;
+        let mut rkey = retry_key_of(&pool);
+        let booted = U::boot(args, files, &key, rkey, cfg);
+        // the pool and the copies of the route and Retry keys are done with (tr-43)
+        wipe579(&mut pool);
+        wipe16(&mut key);
+        wipe32(&mut rkey);
+        assert(pool@ == zeroed(579) && key@ == zeroed(16) && rkey@ == zeroed(32));
+        match booted {
             None => None,
             Some(u) => {
                 let mut u = u;
@@ -127,7 +137,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 let ghost e = Ev::DfRequested { ok: df };
                 u.record(Ghost(e));
                 let ghost s1 = u.view();
-                let ghost e2 = Ev::Rand { bytes: pool@ };
+                let ghost e2 = Ev::Rand { bytes: pool0 };
                 u.record(Ghost(e2));
                 let ghost s2 = u.view();
                 let ghost run0 = seq![s0, s1, s2];
@@ -202,6 +212,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             Ghost(units2),
             Tracked(&mut b),
         );
+        // the turn's randomness is done with (tr-43)
+        wipe579(&mut pool);
+        assert(pool@ == zeroed(579));
         let ghost v3 = u.view();
         let ghost b3 = b.n();
         proof {
@@ -239,6 +252,26 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         Server { u, cfg, last_now: now, used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
 
+}
+
+/// The Retry token key: bytes 16 to 47 of the pool drawn at boot.
+fn retry_key_of(pool: &[u8; RAND_POOL]) -> (k: [u8; 32])
+    ensures
+        k@ == pool@.subrange(16, 48),
+{
+    let mut k = [0u8; 32];
+    let mut i: usize = 0;
+    while i < 32
+        invariant
+            i <= 32,
+            forall|j: int| 0 <= j < i ==> k@[j] == pool@[16 + j],
+        decreases 32 - i,
+    {
+        k[i] = pool[16 + i];
+        i += 1;
+    }
+    assert(k@ =~= pool@.subrange(16, 48));
+    k
 }
 
 /// `turn_events_ok` extends the history.
@@ -472,7 +505,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
     }
     match held {
         Some((len, from)) => {
-            let d = slice_subrange(array_as_slice(rx), 0, len);
+            let d = slice_subrange(rx.as_slice(), 0, len);
             proof {
                 lemma_x_turn_max(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, n0);
                 lemma_units_fit_turn(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, n0, n0);

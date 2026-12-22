@@ -9,6 +9,7 @@ tools/acceptance.py's parser):
   - every exec fn (not spec/proof) with a fn-level `decreases` or a `while` in its body returns a named result holding a
     `Ghost<nat>` (the whole return, or a top-level tuple element) that its ensures read: `NAME@`, or `NAME.K@` for
     element K; a recursive one's body updates `work = work + E` with E not `0`;
+  - PRIMS, byteq's stand-ins for std helpers, return no cost: they assert their exact total instead;
   - every assignment to `work` is `work = work + E;`;
   - no bound callee cost is left unmentioned in its fn: a call to an exec fn of these files that returns a `Ghost<nat>`
     (the costs; `NAME(`, `path::NAME(` or `.NAME(` on any receiver, for NAME such a fn; a std method of another name,
@@ -92,6 +93,11 @@ LITERAL_OK = {
     ('crates/quic/src/frags/runs.rs', 'walk'),
     ('crates/quic/src/frags/after.rs', 'walk_run'),
 }
+# byteq's stand-ins for std helpers return what the std fn did, so no cost, and no rule makes a caller charge them (nor did one
+# std's: sc-budget-unticked). Their whiles are checked like any other, and after the last one the body asserts its exact total,
+# `assert(work == E)`, for the E named here. An entry with no such fn, or one that does not loop, fails.
+PRIMS = {('crates/byteq/src/vecs.rs', f): e for f, e in (
+    ('extend', 'n'), ('arr', 'N'), ('insert', 'n - i'), ('remove', 'old(v)@.len() - 1 - i'), ('append', '2 * n'), ('same8', '8'))}
 # Calls that share a cost fn's name but are not it (file, fn, callee) -> the fn they are: (file, path) of a workspace exec
 # fn, which must exist and return no Ghost<nat> (fail-closed: if it ever returns a cost, its calls are cost calls and the
 # exemption fails), or ('std', path) for a std method. Matched by name only until 9b4 resolves callees by path/type
@@ -272,6 +278,7 @@ def check(root):
     errs, nfn, nwhile, nbound = [], 0, 0, 0
     files = bodies(root)
     lits_seen, nc_seen, unticked_seen = set(), set(), set()
+    prims_seen = set()
     costs = {}
     for rel, s, fl in files:
         for path, name, ret, clauses, k, end, e2 in fl:
@@ -392,6 +399,12 @@ def check(root):
             nbound += len(binds_in(s, end, e2, call))
             if not (rec or whiles): continue
             nfn += 1
+            if (rel, path) in PRIMS and not rec:
+                prims_seen.add((rel, path))
+                if 'assert(work == %s);' % PRIMS[rel, path] not in s[whiles[-1]:e2]:
+                    errs.append('%s: %s returns no cost and does not end by asserting its total (`assert(work == %s)`)'
+                                % (line(k), path, PRIMS[rel, path]))
+                continue
             why = 'recurses' if rec else 'loops'
             reads = ghost_reads(ret)
             if reads is None:
@@ -405,6 +418,8 @@ def check(root):
         errs.append('%s: not-a-cost exemption for %s in %s matches no call' % (d[0], d[2], d[1]))
     for d in sorted(UNTICKED_OK - unticked_seen):
         errs.append('%s: unticked-call exemption for %s in %s matches no call (QC-6 landed? drop the entry)' % (d[0], d[2], d[1]))
+    for d in sorted(set(PRIMS) - prims_seen):
+        errs.append('%s: std stand-in %s has no loop' % d)
     for d in sorted(set(TWIN_OTHER) - twin_seen):
         errs.append('%s: twin exemption for %s in %s matches no call' % (d[0], d[2], d[1]))
     for d in sorted(LITERAL_OK - lits_seen):

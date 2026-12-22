@@ -49,15 +49,36 @@ pub struct PlainPacket {
     pub frames: Vec<Frame>,
 }
 
+/// A packet is its own `CapVec` slot (a `Plain` type): `Rx`'s packet list is built in an exact buffer.
+/// A copy of each frame of `fs` (a loop: `Vec::clone` is not ours).
+fn clone_frames(fs: &[Frame]) -> (r: Vec<Frame>)
+    ensures
+        r@.len() == fs@.len(),
+{
+    let mut r: Vec<Frame> = Vec::with_capacity(fs.len());
+    let mut i: usize = 0;
+    while i < fs.len()
+        invariant
+            i <= fs@.len(),
+            r@.len() == i,
+        decreases fs@.len() - i,
+    {
+        r.push(fs[i].clone());
+        i += 1;
+    }
+    r
+}
+
+
 impl Clone for PlainPacket {
     fn clone(&self) -> (r: PlainPacket) {
         PlainPacket {
             kind: self.kind,
-            dcid: self.dcid.clone(),
-            scid: self.scid.clone(),
-            token: self.token.clone(),
+            dcid: byteq::vecs::to_vec(self.dcid.as_slice()),
+            scid: byteq::vecs::to_vec(self.scid.as_slice()),
+            token: byteq::vecs::to_vec(self.token.as_slice()),
             pn: self.pn,
-            frames: self.frames.clone(),
+            frames: clone_frames(self.frames.as_slice()),
         }
     }
 }
@@ -718,9 +739,8 @@ pub fn pad_datagram(d: &mut OutDatagram, target: usize)
         gap
     };
     let ghost ps0 = d.packets@;
-    let mut p = d.packets.remove(i);
-    p.padding = p.padding + x;
-    d.packets.insert(i, p);
+    d.packets[i].padding = d.packets[i].padding + x;
+    let ghost p = d.packets@[i as int];
     proof {
         // The padding is `lemma_pad_exact`'s: the gap, less one for a 1-byte Length.
         assert(x == pad_amount(s, i as int, target as nat));

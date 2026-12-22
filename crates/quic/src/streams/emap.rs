@@ -1471,7 +1471,10 @@ impl EntryMap {
         proof {
             avl::lemma_seq_node(self.t);
         }
-        let b = self.t.as_ref().unwrap();
+        let b = match &self.t {
+            Some(b) => b,
+            None => vstd::pervasive::unreached(),
+        };
         proof {
             let s = avl::seq(self.t);
             let nl = avl::seq(b.left).len() as int;

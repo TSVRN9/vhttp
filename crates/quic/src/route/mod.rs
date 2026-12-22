@@ -2,7 +2,7 @@
 //! stateless reset tokens to connections, and the decision for an incoming datagram: an
 //! existing connection, a new one, Version Negotiation, a Stateless Reset, or drop. Sans-IO.
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 
 use crate::cid::*;
 use crate::codes::*;
@@ -823,7 +823,7 @@ fn keep_cids(v: &Vec<(Vec<u8>, ConnId)>, c: ConnId) -> (r: Vec<(Vec<u8>, ConnId)
             assert(s.skip(i as int).skip(1) =~= s.skip(i as int + 1));
         }
         if v[i].1 != c {
-            r.push((slice_to_vec(v[i].0.as_slice()), v[i].1));
+            r.push((byteq::vecs::to_vec(v[i].0.as_slice()), v[i].1));
             proof {
                 assert(cids_view(r@) =~= r0.push(s[i as int]));
                 assert(r0.push(s[i as int]) + drop_conn(s.skip(i as int + 1), c) =~= r0 + (seq![
@@ -1053,7 +1053,7 @@ impl CidTable {
                     }
                     self.conns.push(c);
                 }
-                self.cids.push((slice_to_vec(k.as_slice()), c));
+                self.cids.push((byteq::vecs::to_vec(k.as_slice()), c));
                 proof {
                     assert(self@.cids =~= s.cids.push((k@, c)));
                     lemma_unique_push(s.cids, (k@, c));

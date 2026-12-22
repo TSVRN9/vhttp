@@ -1,7 +1,7 @@
 //! QUIC transport parameters (RFC 9000 §7.4, §18): the client's, as a server receives them,
 //! and the server's own.
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 use wire::varint::*;
 
 use byteq::budget::{tick, Budget};
@@ -1494,24 +1494,23 @@ pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: (Option<Tra
         if v.len() != RESET_TOKEN_LEN {
             return (None, Ghost(0));
         }
-        let mut k = [0u8; 16];
-        k.copy_from_slice(v);
+        let k: [u8; 16] = byteq::vecs::arr(v);
         t.stateless_reset_token = Some(k);
     } else if id == TP_ORIGINAL_DESTINATION_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
             return (None, Ghost(0));
         }
-        t.original_destination_connection_id = Some(slice_to_vec(v));
+        t.original_destination_connection_id = Some(byteq::vecs::to_vec(v));
     } else if id == TP_INITIAL_SOURCE_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
             return (None, Ghost(0));
         }
-        t.initial_source_connection_id = Some(slice_to_vec(v));
+        t.initial_source_connection_id = Some(byteq::vecs::to_vec(v));
     } else if id == TP_RETRY_SOURCE_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
             return (None, Ghost(0));
         }
-        t.retry_source_connection_id = Some(slice_to_vec(v));
+        t.retry_source_connection_id = Some(byteq::vecs::to_vec(v));
     } else {
         return (None, Ghost(0));
     }
@@ -1557,9 +1556,16 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
             Ok(t) => rfc_transport_params(b@, from_client) == Ok::<SpecTp, u64>(t@),
             Err(e) => rfc_transport_params(b@, from_client) == Err::<SpecTp, u64>(e),
         },
+        // Rule 5: a server (`from_client`) refuses only what RFC 9000 §7.4, §18, §18.2 and §20.1 allow, and all of it.
+        r is Err ==> r == Err::<TransportParams, u64>(TRANSPORT_PARAMETER_ERROR),
+        r is Err && from_client ==> allowed_tp_err(b@),
+        from_client && allowed_tp_err(b@) ==> r is Err,
 {
     hide(rfc_varint_decode);
     hide(rfc_tp_apply);
+    proof {
+        lemma_tp_err_allowed(b@);
+    }
     let mut t = default_transport_params();
     let mut seen: u32 = 0;
     // every parameter takes two bytes at least, so this holds the unknown IDs and no push passes it
@@ -1568,6 +1574,8 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
     while p < b.len()
         invariant
             p <= b.len(),
+            // Rule 5 (`lemma_tp_err_allowed`).
+            from_client ==> (rfc_transport_params(b@, true) is Err <==> allowed_tp_err(b@)),
             unk.wf(),
             unk.cap() == b.len() / 2,
             2 * unk@.len() <= p,

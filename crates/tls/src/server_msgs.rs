@@ -491,9 +491,9 @@ pub fn serialize_certificate(chain: &Vec<Vec<u8>>, out: &mut Vec<u8>) -> (w: Gho
             lemma_entries_mono(cs, i as int + 1);
         }
         let ghost before = entries@;
-        let Ghost(w1) = put_vec(&mut entries, 0xff_ffff, &chain[i]);
+        let Ghost(w1) = put_vec(&mut entries, 0xff_ffff, chain[i].as_slice());
         let empty: Vec<u8> = Vec::new();
-        let Ghost(w2) = put_vec(&mut entries, 0xffff, &empty);
+        let Ghost(w2) = put_vec(&mut entries, 0xffff, empty.as_slice());
         proof {
             work = work + 1 + w1 + w2;
             let t = cs.take(i as int + 1);
@@ -510,8 +510,8 @@ pub fn serialize_certificate(chain: &Vec<Vec<u8>>, out: &mut Vec<u8>) -> (w: Gho
     }
     let empty: Vec<u8> = Vec::new();
     let mut body: Vec<u8> = Vec::new();
-    let Ghost(w1) = put_vec(&mut body, 255, &empty);
-    let Ghost(w2) = put_vec(&mut body, 0xff_ffff, &entries);
+    let Ghost(w1) = put_vec(&mut body, 255, empty.as_slice());
+    let Ghost(w2) = put_vec(&mut body, 0xff_ffff, entries.as_slice());
     proof {
         assert(empty@ =~= Seq::<u8>::empty());
         assert(body@ =~= spec_vec_bytes(255, seq![]) + spec_vec_bytes(
@@ -521,7 +521,7 @@ pub fn serialize_certificate(chain: &Vec<Vec<u8>>, out: &mut Vec<u8>) -> (w: Gho
         lemma_vec_len(255, seq![]);
         lemma_vec_len(0xff_ffff, spec_cert_entries_bytes(cs));
     }
-    let Ghost(w3) = put_hs(out, HT_CERTIFICATE, &body);
+    let Ghost(w3) = put_hs(out, HT_CERTIFICATE, body.as_slice());
     Ghost(work + w1 + w2 + w3)
 }
 
@@ -651,6 +651,7 @@ pub fn parse_finished(body: &[u8]) -> (r: Result<[u8; 32], u64>)
         },
         // P3: only a verify_data that is not `Hash.length` bytes is refused, with decode_error.
         r matches Err(e) ==> e == ALERT_DECODE_ERROR && body@.len() != 32,
+        r matches Err(e) ==> allowed_finished_err(body@, e),
 {
     if body.len() != 32 {
         proof {

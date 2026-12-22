@@ -470,7 +470,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             a.inv(),
             a.v@.slots.contains_key(slot),
             self.slots@ == a.slots@.update(slot as int, x),
-            self.cfg == a.cfg && self.tp == a.tp,
+            self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm,
             self.route == a.route,
             self.free == a.free,
             x matches Some(g) && slot_base(g, self.v@.slots[slot]) && g.hshake == !self.v@.slots[slot].q.v_conn_spec().v_live(

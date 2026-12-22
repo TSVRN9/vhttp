@@ -99,7 +99,7 @@ pub fn hkdf_label_w(label: &[u8], context: &[u8], len: u16) -> (r: (Vec<u8>, Gho
         r.0@.len() == 10 + label@.len() + context@.len(),
         r.1@ == 2 * (label@.len() + context@.len()) + 21,
 {
-    // One exact buffer (9b4 T11), made at its final length and written in place (crypto's `vec![0u8; n]` and
+    // One exact buffer (9b4 T11), made at its final length and written in place (crypto's `vec![0; n]` and
     // `copy_at`, a CT path for the secret context, 9t3): the length, the prefixed label, the context.
     let n = 2 + 1 + 6 + label.len() + 1 + context.len();
     let mut out: Vec<u8> = vec![0u8; n];

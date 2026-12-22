@@ -72,7 +72,7 @@ pub fn mul_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool, Ghost<nat>))
     let lo = vstd::slice::slice_subrange(m.as_slice(), ly, ly + w);
     let (hz, Ghost(w2)) = is_zero(hi);
     // a copy of w octets: w units
-    let out = vstd::slice::slice_to_vec(lo);
+    let out = byteq::vecs::to_vec(lo);
     proof {
         assert(m@ =~= hi@ + lo@);
         lemma_os2ip_append(hi@, lo@);

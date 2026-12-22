@@ -2,7 +2,7 @@
 //! low bits and the packet number, so parsing stops at `pn_offset`; the first-byte helpers
 //! read those bits once protection is removed.
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 use wire::varint::*;
 
 use crate::ack::*;
@@ -628,7 +628,7 @@ fn copy_range(b: &[u8], from: usize, len: usize) -> (r: Vec<u8>)
     ensures
         r@ == b@.subrange(from as int, from + len),
 {
-    slice_to_vec(slice_subrange(b, from, from + len))
+    byteq::vecs::to_vec(slice_subrange(b, from, from + len))
 }
 
 pub fn parse_long_header(b: &[u8]) -> (r: Option<Header>)
@@ -738,8 +738,7 @@ pub(crate) fn put_slice(s: &[u8], out: &mut Vec<u8>)
     ensures
         final(out)@ == old(out)@ + s@,
 {
-    out.extend_from_slice(s);
-    assert(out@ =~= old(out)@ + s@);
+    byteq::vecs::extend(out, s);
 }
 
 /// Writes a long header through the packet number. `payload_len` counts the protected

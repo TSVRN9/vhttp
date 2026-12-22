@@ -1,7 +1,7 @@
 # RFC quantities checked by Verus (replaces tools/rfc_quantity.py)
 
-Carryovers `sc-rfcq-resolve` and `sc-rfcq-meaning`, class C8. Status: piloted on `allowed_ack_largest_err`; the script
-stays, unchanged, until the last root has moved.
+Carryovers `sc-rfcq-resolve` and `sc-rfcq-meaning`, class C8. Status: piloted on `allowed_ack_largest_err`, then
+h3's input roots and quictls's superseded root; the script stays, unchanged, until the last root has moved.
 
 ## The problem
 
@@ -58,6 +58,35 @@ RFC 9000 §13.1: an acknowledgment for a packet the endpoint did not send is a P
 
 The old predicate, its `ensures` and its lines in the allowlist are untouched.
 
+## h3 and quictls (cl-rfcqmean)
+
+Both rules live beside their API, not in `wire`: h3's needs QPACK and quictls's the CRYPTO kinds. Their argument is a
+struct of bytes or offsets, so they still cannot name the connection.
+
+- **h3, `api_spec::h3_refused`.** `RfcH3Trace` holds the request bytes, the unidirectional bytes and the GOAWAYs sent.
+  `rfc_h3_close` and `rfc_h3_abort` say when RFC 9114 permits a connection close or a stream abort over them. The
+  `ensures` of `H3Api::on_stream_data` has `h3_refused`, over every close and abort it returns, so no arm is pending. The
+  invariant is `h3_seen_ok`, in `H3Conn`'s `wf`: a stream type is marked seen exactly when one tracked stream's own bytes
+  open it. It covers the meaning of the line, section, header, request, rest, connect, uni and control roots.
+- **quictls, `api_spec::qs_refused`.** `rfc_crypto_late` is RFC 9001 §4.1.3 over the CRYPTO offsets received before and
+  after TLS left the level. `lemma_superseded_rfc` links `allowed_qs_superseded_err` to it (`init_end` is past every
+  offset received by then, `qsg_init_ok`), and `qs_ensures_tls_step` carries it to `QuicServerApi::receive`.
+- Mutants: `H3RF-M1`, `H3RF-M2`, `QSRF-M1`, `QSRF-M2`.
+
+Left in these crates:
+
+| Root | Why it is not tied |
+|---|---|
+| `allowed_qs_key_changes_err` | Needs "TLS's unread bytes are at most the bytes fed at that level" in `qsg_core_ok`, through `feed_tls`. Both are pinned under this root's digest, so the proof cannot land without a digest edit |
+| `allowed_qs_tp_err` | The client's connection ID must come from its first Initial, which no trace holds yet; it belongs with `on_peer_params` in quic |
+| `allowed_qs_aead_err` | Packets per key phase (table below) |
+| `allowed_qs_feed_err`, `allowed_qs_apply_err` | They compose the roots above |
+| `allowed_h3_response_err`, `allowed_h3_body_err`, `allowed_qs_send_err`, `allowed_qs_body_err` | Refusals of our own caller: they leave C8 ("Refusals of our own caller" below) |
+
+A tied root's lines stay in the allowlist: the script does not know of the proof, and fails on a read with no line.
+Ruled (coordinator, 2026-12-22): they stay until every root is tied, then the script and its list go together. The script
+gets no exemption for tied roots, which would only add unproved logic.
+
 ## Moving the other roots
 
 One root per commit: write the rule in `wire::rfcq`, prove the link, replace the arm's `true`.
@@ -68,11 +97,18 @@ One root per commit: write the rule in `wire::rfcq`, prove the link, replace the
 | `crypto_allowed_err` | The CRYPTO frames received, per level |
 | `allowed_key_update_err`, `allowed_open_1rtt_err`, `allowed_aead_limit_err`, `allowed_qs_aead_err` | The packets received per key phase and those that failed to open; ACKs sent under each phase. Clause on the packet pipeline, which also gives `datagram_refused`'s `err` its reason |
 | tls, h3 request, uni and section roots, `allowed_tp_err`, loader roots | Nothing: they already take the input bytes. The rule is the RFC transcription they call; it moves only if it names state |
-| `allowed_stream_write_err`, `allowed_h3s_*`, `allowed_qs_send_err`, `allowed_qs_body_err`, `allowed_h3_*`, `allowed_refuse_err` | Not peer errors but refusals of our own caller. Decide per root whether an RFC rule applies; if not, it is an API contract and leaves C8 |
+| `allowed_stream_write_err`, `allowed_h3s_*`, `allowed_qs_send_err`, `allowed_qs_body_err`, `allowed_h3_*`, `allowed_refuse_err` | Not peer errors but refusals of our own caller: they leave C8 ("Refusals of our own caller" below) |
 
 A received-side trace is a ghost field on `Connection`, extended by the received packets in `on_datagram`, as `out_log` is
 by `poll_transmit`. The other calls that close on an error (`on_peer_params`, `on_tls_alert`, `on_handshake_complete`)
 get the same clause.
+
+### Refusals of our own caller
+
+Ruled (coordinator, 2026-12-22): a refusal that rejects our own caller is not an RFC quantity, so it leaves C8. It keeps
+an acceptance clause of its own: a caller-fault predicate over the arguments of the call, with a witness lemma, so that
+being stricter with the caller still fails the proof. Where the caller provably never makes such a call, prefer a
+`requires` to a refusal.
 
 **When the script goes.** When no arm of `frame_refused` is `true`, `err` has a reason, and each remaining root has moved
 or left C8. The commit that does this deletes the script, its allowlist and open file, `rfcq_shadow.py` and `vir.py`, and

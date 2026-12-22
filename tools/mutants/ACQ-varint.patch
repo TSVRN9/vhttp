@@ -1,0 +1,13 @@
+diff --git a/crates/wire/src/varint.rs b/crates/wire/src/varint.rs
+index 1b58806b..3123cdb1 100644
+--- a/crates/wire/src/varint.rs
++++ b/crates/wire/src/varint.rs
+@@ -134,7 +134,7 @@ pub struct PreSerializeError {
+ pub open spec fn allowed_varint_err(b: Seq<u8>, minimal: bool, e: ParseError) -> bool {
+     match rfc_varint_decode(b) {
+         None => e.kind is UnexpectedEof,
+-        Some((n, v)) => minimal && n != rfc_varint_min_len(v) && e.kind is NonCanonical,
++        Some((n, v)) => n != rfc_varint_min_len(v) && e.kind is NonCanonical,
+     }
+ }
+ 

@@ -2,7 +2,6 @@
 //! the IDs fixed by the client's first Initial, our transport parameters (which carry them),
 //! the check of the client's, address validation tokens (§8.1.3) and ALPN (§7). Sans-IO.
 use vstd::prelude::*;
-use vstd::slice::slice_to_vec;
 use wire::varint::*;
 
 use crate::cid::*;
@@ -287,7 +286,26 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
     if dcid.len() < 8 || dcid.len() > MAX_CID_LEN || scid.len() > MAX_CID_LEN {
         return None;
     }
-    Some(HandshakeIds { odcid: slice_to_vec(dcid), client_scid: slice_to_vec(scid), local_scid })
+    Some(HandshakeIds { odcid: byteq::vecs::to_vec(dcid), client_scid: byteq::vecs::to_vec(scid), local_scid })
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+//# An endpoint MUST treat the absence of the
+//# initial_source_connection_id transport parameter from either endpoint
+//# or the absence of the original_destination_connection_id transport
+//# parameter from the server as a connection error of type
+//# TRANSPORT_PARAMETER_ERROR.
+/// Rule 5: the client's initial_source_connection_id is absent, or is not the Source Connection ID of its first Initial
+/// (RFC 9000 §7.3; TRANSPORT_PARAMETER_ERROR for both).
+pub open spec fn allowed_peer_scid_err(iscid: Option<Seq<u8>>, client_scid: Seq<u8>, e: u64) -> bool {
+    e == TRANSPORT_PARAMETER_ERROR && iscid != Some(client_scid)
+}
+
+/// `allowed_peer_scid_err` is not vacuous: the matching value is never refused.
+pub proof fn lemma_allowed_peer_scid_err_rejects(client_scid: Seq<u8>, e: u64)
+    ensures
+        !allowed_peer_scid_err(Some(client_scid), client_scid, e),
+{
 }
 
 impl HandshakeIds {
@@ -369,8 +387,8 @@ impl HandshakeIds {
             local_tp_ok(tp@) ==> server_tp_wf(r@) && local_tp_ok(r@),
     {
         let (odcid, retry) = match &tp.original_destination_connection_id {
-            Some(o) => (slice_to_vec(o.as_slice()), Some(slice_to_vec(self.odcid.as_slice()))),
-            None => (slice_to_vec(self.odcid.as_slice()), None),
+            Some(o) => (byteq::vecs::to_vec(o.as_slice()), Some(byteq::vecs::to_vec(self.odcid.as_slice()))),
+            None => (byteq::vecs::to_vec(self.odcid.as_slice()), None),
         };
         TransportParams {
             original_destination_connection_id: Some(odcid),
@@ -387,7 +405,7 @@ impl HandshakeIds {
             max_ack_delay: tp.max_ack_delay,
             disable_active_migration: tp.disable_active_migration,
             active_connection_id_limit: tp.active_connection_id_limit,
-            initial_source_connection_id: Some(slice_to_vec(self.local_scid.as_slice())),
+            initial_source_connection_id: Some(byteq::vecs::to_vec(self.local_scid.as_slice())),
             retry_source_connection_id: retry,
         }
     }
@@ -421,6 +439,7 @@ impl HandshakeIds {
         ensures
             r is Ok <==> tp@.initial_source_connection_id == Some(self@.client_scid),
             r is Err ==> r == Err::<(), u64>(TRANSPORT_PARAMETER_ERROR),
+            r matches Err(e) ==> allowed_peer_scid_err(tp@.initial_source_connection_id, self@.client_scid, e),
     {
         match &tp.initial_source_connection_id {
             Some(c) => if eq_bytes(c.as_slice(), self.client_scid.as_slice()) {
@@ -485,14 +504,32 @@ impl HandshakeIds {
 //# A server MUST ensure that every NEW_TOKEN frame it sends
 //# is unique across all clients, with the exception of those sent to
 //# repair losses of previously sent NEW_TOKEN frames.
-/// Whether the Token of a client Initial validates its address. We issue no tokens (no Retry,
-/// no NEW_TOKEN), so none does: the client proceeds as unvalidated (§8.1.3 SHOULD), never
-/// INVALID_TOKEN, which is for Retry tokens.
+/// Whether the Token of a client Initial lifts the connection's anti-amplification limit: none does (§8.1.3 SHOULD: an
+/// unvalidated client). A Retry token is checked before the connection is made (`AdmissionApi::decide`), and the
+/// connection still waits for a Handshake packet to validate its first path (§8.1).
 pub fn token_validates(_token: &[u8]) -> (r: bool)
     ensures
         !r,
 {
     false
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
+//# When using ALPN, endpoints MUST immediately close a connection (see
+//# Section 10.2 of [QUIC-TRANSPORT]) with a no_application_protocol TLS
+//# alert (QUIC error code 0x0178; see Section 4.8) if an application
+//# protocol is not negotiated.
+/// Rule 5: TLS negotiated another protocol than "h3" (RFC 9114 §3.1), which is no_application_protocol as a CRYPTO_ERROR
+/// (RFC 9001 §8.1).
+pub open spec fn allowed_alpn_err(alpn: Seq<u8>, e: u64) -> bool {
+    e == CRYPTO_ERROR_BASE + 0x78 && alpn != seq![0x68u8, 0x33u8]  // rfc-quantity: seq!: the two bytes of the ALPN identifier "h3" (RFC 9114 §3.1)
+}
+
+/// `allowed_alpn_err` is not vacuous: "h3" is never refused.
+pub proof fn lemma_allowed_alpn_err_rejects(e: u64)
+    ensures
+        !allowed_alpn_err(seq![0x68u8, 0x33u8], e),
+{
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7
@@ -509,6 +546,7 @@ pub fn check_alpn(alpn: &[u8]) -> (r: Result<(), u64>)
     ensures
         r is Ok <==> alpn@ == seq![0x68u8, 0x33u8],
         r is Err ==> r == Err::<(), u64>((CRYPTO_ERROR_BASE + 0x78) as u64),
+        r matches Err(e) ==> allowed_alpn_err(alpn@, e),
 {
     assert((alpn@.len() == 2 && alpn@[0] == 0x68 && alpn@[1] == 0x33) ==> alpn@ =~= seq![
         0x68u8,

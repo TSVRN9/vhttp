@@ -531,7 +531,7 @@ impl Recovery {
                 d == sat_shl(base, j as nat),
             decreases self.pto_count - j,
         {
-            d = d.saturating_add(d);
+            d = byteq::vecs::sat_add(d, d);
             j = j + 1;
         }
         let x = Self::idx(k);
@@ -568,6 +568,16 @@ impl Recovery {
             r.1 == (self.v().records_total + 3 > MAX_RECORDS),
     {
         (self.probes_owed[0] > 0 || self.probes_owed[1] > 0 || self.probes_owed[2] > 0, self.records_total > MAX_RECORDS - 3)
+    }
+
+    /// Whether space `k` counts at least two records, on no budget: one field read.
+    pub fn has_two_core(&self, k: PacketKind) -> (r: bool)
+        requires
+            self.wf_r(),
+        ensures
+            r == (self.v().space_count[sp(k)] >= 2),
+    {
+        self.space_count[Self::idx(k)] >= 2
     }
 
     /// Whether space `k` owes a probe (D7), and whether a record can be taken once `n` more are (`N_DATA` for data, the
@@ -615,7 +625,7 @@ impl Recovery {
             decreases self.pto_count - j,
         {
             tick(Tracked(b), 1);
-            d = d.saturating_add(d);
+            d = byteq::vecs::sat_add(d, d);
             j = j + 1;
         }
         proof {

@@ -2,7 +2,7 @@
 //! the shell supplies times in microseconds and datagram sizes; 3d2 gates every send on
 //! `Lifecycle::may_send_close`.
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 
 use crate::amp::*;
 use crate::codes::*;
@@ -222,7 +222,7 @@ pub fn close_frame(app: bool, code: u64, reason: &[u8], space: PacketKind) -> (f
             app,
             error_code: code,
             frame_type: 0,
-            reason: slice_to_vec(reason),
+            reason: byteq::vecs::to_vec(reason),
         }
     }
 }
@@ -465,7 +465,7 @@ impl Lifecycle {
             } else {
                 reason.len()
             };
-            let r = slice_to_vec(slice_subrange(reason, 0, k));
+            let r = byteq::vecs::to_vec(slice_subrange(reason, 0, k));
             self.close = Some((app, code, r));
             self.phase = Phase::Closing;
             self.deadline = Some(sat_add(now, sat3(pto_us)));
@@ -508,6 +508,7 @@ impl Lifecycle {
             final(self).phase_spec() == Phase::Closed,
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
             final(self).owed_spec() == old(self).owed_spec(),
+            final(self).close_spec() == old(self).close_spec(),
     {
         self.phase = Phase::Closed;
     }

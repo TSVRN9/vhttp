@@ -6,7 +6,7 @@ use crate::ch_ext::*;
 use crate::codes::*;
 use crate::ext::*;
 use crate::pl::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 
 verus! {
 
@@ -682,9 +682,9 @@ fn parse_ch_fields(b: &[u8]) -> (r: Option<ChFields>)
     let f = ChFields {
         legacy_version,
         random,
-        legacy_session_id: slice_to_vec(slice_subrange(b, s1, e1)),
+        legacy_session_id: byteq::vecs::to_vec(slice_subrange(b, s1, e1)),
         cipher_suites,
-        compression: slice_to_vec(slice_subrange(b, s3, e3)),
+        compression: byteq::vecs::to_vec(slice_subrange(b, s3, e3)),
         exts,
     };
     assert(b@.skip(e3 as int).len() == 0 <==> e3 == b.len());
@@ -731,6 +731,7 @@ pub fn parse_client_hello(body: &[u8]) -> (r: Result<ClientHello, u64>)
         rfc_client_hello(body@) matches Err(e) ==> r == Err::<ClientHello, u64>(e),
         // P3: every refusal is one a rule of the RFC asks for.
         r matches Err(e) ==> ch_err_rule(body@, e),
+        r matches Err(e) ==> allowed_ch_err(body@, e),
 {
     proof {
         if let Err(e) = rfc_client_hello(body@) {
@@ -833,7 +834,7 @@ pub fn parse_client_hello(body: &[u8]) -> (r: Result<ClientHello, u64>)
     };
     let transport_params = match ext_data(&x, EXT_QUIC_TRANSPORT_PARAMETERS) {
         None => None,
-        Some(d) => Some(slice_to_vec(d)),
+        Some(d) => Some(byteq::vecs::to_vec(d)),
     };
     // 4
     if f.legacy_version <= SSL30 {

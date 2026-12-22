@@ -98,6 +98,79 @@ pub open spec fn rfc_varint_min_len(v: u64) -> nat {
     }
 }
 
+/// Why a varint was refused.
+pub enum ParseErrorKind {
+    /// The input ended inside it.
+    UnexpectedEof,
+    /// It is longer than the shortest encoding, where that one is required.
+    NonCanonical,
+}
+
+pub struct ParseError {
+    pub kind: ParseErrorKind,
+}
+
+/// Why a value was refused for encoding.
+pub enum PreSerializeErrorKind {
+    /// No varint holds it.
+    NotCompliant,
+}
+
+pub struct PreSerializeError {
+    pub kind: PreSerializeErrorKind,
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-16
+//# Values do not need to be encoded on the minimum number of bytes
+//# necessary, with the sole exception of the Frame Type field; see
+//# Section 12.4.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.4
+//# An endpoint MAY treat the
+//# receipt of a frame type that uses a longer encoding than necessary as
+//# a connection error of type PROTOCOL_VIOLATION.
+/// Rule 5: a varint is refused only when `b` ends before the length its first byte announces (RFC 9000 §16), or, where the
+/// shortest encoding is asked for (the Frame Type field, §12.4), when it is longer than that.
+pub open spec fn allowed_varint_err(b: Seq<u8>, minimal: bool, e: ParseError) -> bool {
+    match rfc_varint_decode(b) {
+        None => e.kind is UnexpectedEof,
+        Some((n, v)) => minimal && n != rfc_varint_min_len(v) && e.kind is NonCanonical,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-16
+//# | 11   | 8      | 62          | 0-4611686018427387903 |
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.6
+//# If a max_streams transport parameter or a MAX_STREAMS frame is
+//# received with a value greater than 2^60, this would allow a maximum
+//# stream ID that cannot be expressed as a variable-length integer; see
+//# Section 16.  If either is received, the connection MUST be closed
+//# immediately with a connection error of type TRANSPORT_PARAMETER_ERROR
+//# if the offending value was received in a transport parameter or of
+//# type FRAME_ENCODING_ERROR if it was received in a frame; see
+//# Section 10.2.
+/// Rule 5: a value is refused for encoding only when no varint holds it: above 2^62 - 1 (RFC 9000 §16).
+pub open spec fn allowed_varint_value_err(v: u64, e: PreSerializeError) -> bool {
+    v > VARINT_MAX && e.kind is NotCompliant
+}
+
+/// `allowed_varint_err` is not vacuous: a complete varint is never refused where any length is taken.
+pub proof fn lemma_allowed_varint_err_rejects(b: Seq<u8>, e: ParseError)
+    requires
+        rfc_varint_decode(b) is Some,
+    ensures
+        !allowed_varint_err(b, false, e),
+{
+}
+
+/// `allowed_varint_value_err` is not vacuous: the largest varint is never refused.
+pub proof fn lemma_allowed_varint_value_err_rejects(e: PreSerializeError)
+    ensures
+        !allowed_varint_value_err(VARINT_MAX, e),
+{
+}
+
 // =============================================================================
 // Format
 // =============================================================================
@@ -736,13 +809,13 @@ fn exec_min_len(v: u64) -> (n: usize)
 
 impl<const MINIMAL: bool> QuicVarInt<MINIMAL> {
     /// The bytes consumed and the value; `None` exactly when `spec_parse` has none (truncated, or not minimal).
-    pub fn parse(&self, b: &[u8]) -> (r: Option<(usize, u64)>)
+    pub fn parse(&self, b: &[u8]) -> (r: Result<(usize, u64), ParseError>)
         ensures
             match r {
-                Some((n, v)) => self.spec_parse(b@) == Some((n as int, v)) && 1 <= n <= b@.len() && v <= VARINT_MAX,
-                None => self.spec_parse(b@) is None,
+                Ok((n, v)) => self.spec_parse(b@) == Some((n as int, v)) && 1 <= n <= b@.len() && v <= VARINT_MAX,
+                Err(e) => self.spec_parse(b@) is None && allowed_varint_err(b@, MINIMAL, e),
             },
-            MINIMAL ==> (r matches Some((n, v)) ==> n == self.byte_len(v) && b@.subrange(0, n as int)
+            MINIMAL ==> (r matches Ok((n, v)) ==> n == self.byte_len(v) && b@.subrange(0, n as int)
                 == QuicVarInt::<true>.spec_serialize(v)),
     {
         proof {
@@ -750,11 +823,11 @@ impl<const MINIMAL: bool> QuicVarInt<MINIMAL> {
             lemma_parse_serialize(b@);
         }
         match parse_varint_w(b).0 {
-            None => None,
+            None => Err(ParseError { kind: ParseErrorKind::UnexpectedEof }),
             Some((n, v)) => if MINIMAL && n != exec_min_len(v) {
-                None
+                Err(ParseError { kind: ParseErrorKind::NonCanonical })
             } else {
-                Some((n, v))
+                Ok((n, v))
             },
         }
     }
@@ -793,18 +866,18 @@ impl<const MINIMAL: bool> QuicVarInt<MINIMAL> {
         assert(out@ =~= o + self.spec_serialize(v));
     }
 
-    /// The encoded length of `v`; `None` exactly when `v` has no encoding.
-    pub fn prepare(&self, v: u64) -> (r: Option<usize>)
+    /// The encoded length of `v`, or that `v` has no encoding.
+    pub fn prepare(&self, v: u64) -> (r: Result<usize, PreSerializeError>)
         ensures
             match r {
-                Some(n) => v <= VARINT_MAX && n == self.byte_len(v),
-                None => v > VARINT_MAX,
+                Ok(n) => v <= VARINT_MAX && n == self.byte_len(v),
+                Err(e) => allowed_varint_value_err(v, e),
             },
     {
         if v > VARINT_MAX {
-            None
+            Err(PreSerializeError { kind: PreSerializeErrorKind::NotCompliant })
         } else {
-            Some(exec_min_len(v))
+            Ok(exec_min_len(v))
         }
     }
 }

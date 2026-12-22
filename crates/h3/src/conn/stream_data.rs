@@ -147,6 +147,9 @@ impl H3Conn {
         &&& spent <= x_in(data@.len() as nat, ht_of(old, stream_id))
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-8.1
+    //# H3_STREAM_CREATION_ERROR (0x0103):  The endpoint detected that its
+    //# peer created a stream that it will not accept.
     /// Data on stream `stream_id` (then its FIN when `fin`). A stream the connection does not track yet fits under the
     /// transport's stream credit (ruling G1).
     pub fn on_stream_data_b(&mut self, stream_id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>)
@@ -620,6 +623,10 @@ impl H3Conn {
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-8
+    //# Similar to stream errors, an HTTP/3 implementation can terminate a
+    //# QUIC connection and communicate the reason using an error code from
+    //# Section 8.1.
     /// `uni_data_b` after the machine's call: on its error the stream is dropped and the connection closes; else the
     /// settings are applied and the stream kept, or dropped at its FIN.
     pub(super) fn uni_finish_b(
@@ -1210,6 +1217,7 @@ impl H3Conn {
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
             Self::on_stop_sending_ensures_b(*old(self), *final(self), stream_id, _code, *old(out), *final(out), old(bud).n() - final(bud).n()),
+            uni_kept(*old(self), *final(self), stream_id),
     {
         let ghost c0 = *self;
         if self.closed {

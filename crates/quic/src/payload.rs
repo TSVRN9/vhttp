@@ -386,6 +386,26 @@ pub proof fn theorem_payload_error_codes(b: Seq<u8>, k: PacketKind)
     lemma_frames_received(b, 0, k);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.4
+//# An endpoint MUST treat receipt of a packet containing no frames as a
+//# connection error of type PROTOCOL_VIOLATION.
+/// Rule 5: a payload is refused only with the code `rfc_payload` gives it: no frames, a frame not permitted in `k`, or
+/// a frame's own error (RFC 9000 §12.4, §20.1).
+pub open spec fn allowed_payload_err(b: Seq<u8>, k: PacketKind, e: u64) -> bool {
+    rfc_payload(b, k) == Err::<Seq<SpecFrame>, u64>(e)
+}
+
+/// `allowed_payload_err` is not vacuous: no payload is refused with another code.
+pub proof fn lemma_allowed_payload_err_rejects(b: Seq<u8>, k: PacketKind, e: u64)
+    requires
+        e != FRAME_ENCODING_ERROR,
+        e != PROTOCOL_VIOLATION,
+    ensures
+        !allowed_payload_err(b, k, e),
+{
+    theorem_payload_error_codes(b, k);
+}
+
 /// PADDING frames are zero bytes and drop out of `non_padding`.
 proof fn lemma_paddings(fs: Seq<SpecFrame>, n: nat)
     ensures
@@ -502,6 +522,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
             Err(e) => rfc_payload(b@, k) == Err::<Seq<SpecFrame>, u64>(e) && (e
                 == FRAME_ENCODING_ERROR || e == PROTOCOL_VIOLATION),
         },
+        r matches Err(e) ==> allowed_payload_err(b@, k, e),
 {
     hide(rfc_varint_decode);
     hide(rfc_frame_body);

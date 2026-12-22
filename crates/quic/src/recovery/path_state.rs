@@ -111,8 +111,8 @@ impl PathRtt {
             r == rtt_base(self@, mad, k),
             r >= K_GRANULARITY_US,
     {
-        let v2 = self.var.saturating_add(self.var);
-        let v4 = v2.saturating_add(v2);
+        let v2 = byteq::vecs::sat_add(self.var, self.var);
+        let v4 = byteq::vecs::sat_add(v2, v2);
         let g = if v4 >= K_GRANULARITY_US {
             v4
         } else {
@@ -122,7 +122,7 @@ impl PathRtt {
             PacketKind::OneRtt => mad,
             _ => 0,
         };
-        self.smoothed.saturating_add(g).saturating_add(a)
+        byteq::vecs::sat_add(byteq::vecs::sat_add(self.smoothed, g), a)
     }
 
     /// §6.1.2's loss delay.
@@ -136,7 +136,7 @@ impl PathRtt {
         } else {
             self.latest
         };
-        let t = m.saturating_add(m / 8);
+        let t = byteq::vecs::sat_add(m, m / 8);
         if t >= K_GRANULARITY_US {
             t
         } else {
@@ -150,7 +150,7 @@ impl PathRtt {
             r == pc_duration(self@, mad),
     {
         let b = self.base(mad, PacketKind::OneRtt);
-        b.saturating_add(b).saturating_add(b)
+        byteq::vecs::sat_add(byteq::vecs::sat_add(b, b), b)
     }
 
     pub fn has_sample(&self) -> (r: bool)
@@ -285,17 +285,17 @@ impl PathCc {
         };
         if self.app_limited || before || epoch != self.epoch {
         } else if self.cwnd < self.ssthresh {
-            let c = self.cwnd.saturating_add(size);
+            let c = byteq::vecs::sat_add(self.cwnd, size);
             self.cwnd = if c <= MAX_CWND {
                 c
             } else {
                 MAX_CWND
             };
         } else {
-            let a = self.ca_acked.saturating_add(size);
+            let a = byteq::vecs::sat_add(self.ca_acked, size);
             if a >= self.cwnd {
                 self.ca_acked = a - self.cwnd;
-                let c = self.cwnd.saturating_add(MAX_DATAGRAM as u64);
+                let c = byteq::vecs::sat_add(self.cwnd, MAX_DATAGRAM as u64);
                 self.cwnd = if c <= MAX_CWND {
                     c
                 } else {

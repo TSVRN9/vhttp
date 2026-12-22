@@ -11,7 +11,7 @@
 //! payload length, which is the packet length minus the packet number length.
 use crypto::aes::*;
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 
 #[allow(unused_imports)]
 use crate::header::*;
@@ -352,7 +352,7 @@ pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16]) -> (u: (Vec<u8>, G
     proof {
         bv_pn_len(b0);
     }
-    let mut u = slice_to_vec(pkt);
+    let mut u = byteq::vecs::to_vec(pkt);
     xor_header(&mut u, 0, pn_offset, &m, b0, b0 & 3);
     let ghost n = (b0 & 3u8) as nat + 1;
     assert(pkt@.skip(0) =~= pkt@);

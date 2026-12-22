@@ -1,0 +1,12 @@
+diff --git a/crates/quic/src/frags/insert.rs b/crates/quic/src/frags/insert.rs
+index 9a9123b3..a003c2f3 100644
+--- a/crates/quic/src/frags/insert.rs
++++ b/crates/quic/src/frags/insert.rs
+@@ -2453,7 +2453,6 @@ pub(super) fn fill_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u
+             old(bud).n() - bud.n() == 1 + n + j,
+         decreases bud.n(),
+     {
+-        tick(Tracked(bud), 1);
+         let p = q + j;
+         let ghost v0 = v@;
+         if ci < cl.len() && cl.index(ci).0 <= p {

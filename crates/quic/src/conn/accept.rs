@@ -63,18 +63,16 @@ impl Connection {
             // N11: nothing routed yet, the log fresh so far.
             r matches Some(c) ==> c.routed_g@ == Set::<Seq<u8>>::empty() && c.dirty_g@ == 0,
             // QC-6a1 (T24C-R1): the recovery, fresh (RFC 9002 §6.1, A.4).
-            r matches Some(c) ==> c.rs_view() == Some(crate::api::recovery::rec_init(path)),
+            r matches Some(c) ==> c.rs_view() == Some(crate::api::recovery::rec_init(crate::api_spec::evict::path_slot(path))),
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(parts::wf_epoch); }
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
             return None;
         }
-        let mut l0 = [0u8; 8];
-        l0.copy_from_slice(slice_subrange(rand.as_slice(), 0, 8));
+        let l0: [u8; 8] = byteq::vecs::arr(slice_subrange(rand.as_slice(), 0, 8));
         assert(l0@ =~= rand@.subrange(0, 8));
-        let mut token0 = [0u8; 16];
-        token0.copy_from_slice(slice_subrange(rand.as_slice(), 8, 24));
+        let token0: [u8; 16] = byteq::vecs::arr(slice_subrange(rand.as_slice(), 8, 24));
         let ids = match from_first(first.kind, first.dcid.as_slice(), first.scid.as_slice(), l0) {
             Some(h) => h,
             None => return None,
@@ -89,8 +87,8 @@ impl Connection {
         paths.set_dcid(path, Some(first.scid.as_slice()), Ghost(true));
         // Rule 7: reserved once at its proved bound (`wf_cidq`); `poll_cid_updates` empties it in place.
         let mut cid_updates = Vec::with_capacity(CID_UPDATES_CAP);
-        cid_updates.push(CidUpdate::Add(slice_to_vec(ids.odcid())));
-        cid_updates.push(CidUpdate::Add(slice_to_vec(l0.as_slice())));
+        cid_updates.push(CidUpdate::Add(byteq::vecs::to_vec(ids.odcid())));
+        cid_updates.push(CidUpdate::Add(byteq::vecs::to_vec(l0.as_slice())));
         let ghost od0 = cid_updates@[0]->Add_0@;
         let ghost oa0 = seq![od0];
         let ghost ig0 = seq![l0@];
@@ -102,7 +100,7 @@ impl Connection {
         }
         let peer_cids = PeerCids::new(first.scid.as_slice());
         // QC-6a1 (T24C-R1): the recovery, fresh (RFC 9002 §6.1, A.4).
-        let rs = RecSpaces::new_b(path, Tracked(bud));
+        let rs = RecSpaces::new_b(slot_of(path), Tracked(bud));
         let c = Connection {
             now,
             hs_path: path,
@@ -191,21 +189,17 @@ impl Connection {
                 super::hist::lemma_hist_first(c.paths, e, c.peer_cids.received_cids(), path, first.scid@);
             }
             assert(c.wf_pieces());
-            assert(rs.view().cc.dom() =~= set![path]);
-            assert forall|q: PathId| #[trigger] c.paths.ids().contains(q) <==> rs.view().cc.contains_key(q) by {
-                if c.paths.ids().contains(q) {
-                    let i = choose|i: int| 0 <= i < c.paths.ids().len() && c.paths.ids()[i] == q;
-                    assert(i == 0);
-                }
+            assert(rs.view().cc.dom() =~= set![path_slot(path)]);
+            assert(slots(c.paths.ids()) =~= seq![path_slot(path)]);
+            assert forall|q: PathId| #[trigger] slots(c.paths.ids()).contains(q) <==> rs.view().cc.contains_key(q) by {
+                assert(seq![path_slot(path)][0] == path_slot(path));
             }
             assert(rs.view().cc.dom().len() == 1);
             assert(super::timers::lt_ok(rs));
             assert(c.wf_pn());
             // QC6CUT6-R7: the first path's slot starts in epoch 0.
             assert(c.wf_epoch()) by {
-                assert forall|q: PathId| #[trigger] rs.view().cc.contains_key(q) implies rs.view().cc[q].epoch == 0 by {
-                    assert(q == path);
-                }
+                assert(rs.view().cc[path_slot(path)].epoch == 0);
             }
             Connection::lemma_ev_empty(c);
         }

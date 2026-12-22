@@ -93,6 +93,8 @@ zarr=crypto,wire,byteq,h3,quic
 dump shipped "$shipped_crates" -p shell -p os
 unset zarr
 shp=$CT_OUT/shipped
+# What the shipped server takes from core, alloc and vstd equals tools/std-items.txt (tools/std_items.py).
+python3 -I "$root/tools/std_items.py" "$shp" "$root/tools/std-items.txt" || fail "std-items (above)"
 # The negative control: RUSTFLAGS is appended after the shipped profile's rustflags (it replaces only [build] rustflags,
 # which no config here sets).
 # shellcheck disable=SC2031 # a fresh assignment; e9arg's subshell value above is not wanted here

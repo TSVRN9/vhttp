@@ -1,0 +1,30 @@
+# Area cl-vest: what the shipped server links
+
+End state: the verified crates link core, a slice of alloc and vstd's exec wrappers, and nothing else; every fn they take from
+there is on one list, with what is assumed of it, and a gate holds the list to the shipped MIR.
+
+## Where the list comes from
+The MIR dumps of the shipped build (`scripts/ct-check.sh`'s `out/shipped`). `tools/std_items.py` walks from `os::main`; an edge
+from one of our crates to a fn of another crate is an item of `tools/std-items.txt`. `crates/os` is the unverified adapter: its
+std items (sockets, files, clock, exit) are the OS boundary and stay.
+
+Linked besides our crates: `vstd` and `verus_builtin` (exec wrappers `slice_subrange`, `set`, `set_and_swap`, `unreached`, and
+the erased ghost constructors). Gone: `vest_lib` (tr-28) and the `libc` crate (std still links libc.so.6).
+
+## Decisions
+- `byteq::vecs` holds our bodies for std helpers whose vstd spec is only assumed; its ensures are vstd's or stronger. They copy
+  what a call was given, a byte at a time, so they cost no more than reading it again.
+- `vec![x; n]` (`from_elem`) stays. A push loop in its place was tried: it filled a 32 KiB stream buffer in 48 us against 1 us
+  (`alloc_zeroed` leaves fresh pages untouched), and `CapVec`'s one exact allocation then rests on `with_capacity`'s promise.
+- Also kept: `Vec::{new, with_capacity, push, pop, len, as_slice, truncate}` (`truncate` is O(1) in `CapVec::into_vec`; a pop loop
+  would be unticked work), indexing, `Box`, `mem::swap` (no safe body exists), `slice_subrange`, wrapping arithmetic.
+- `crates/os` declares setsockopt itself: seven kernel constants in place of a crate.
+- `Option`'s `is_some`, `is_none`, `take` and `unwrap` are core's, a line each; not worth a wrapper.
+
+## Order
+1. h3, wire, quic off vest_lib: done.
+2. The cold helpers: append, insert, remove, extend_from_slice, copy_from_slice, saturating_add, `Vec::into_iter`, array
+   and `Option` `==`, `Vec::clone`; the `libc` crate.
+3. `slice_to_vec`, and the single-use `Option`, `Result` and `Deref` items.
+4. The list and its gate.
+5. ctmir's std model rows no shipped body uses (carryover cth-std-rows; the area "the verified MIR analyser" owns those files).
