@@ -1162,7 +1162,7 @@ pub(crate) fn mont_pow(
 }
 
 // 256^4 and 256^8 as literals.
-proof fn lemma_pow256()
+pub(crate) proof fn lemma_pow256()
     ensures
         pow(256, 4) == 0x1_0000_0000,
         pow(256, 8) == 0x1_0000_0000_0000_0000,

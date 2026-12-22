@@ -905,7 +905,7 @@ fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, r: &mut
             work == j * (1 + 8 * (1 + c_pow_step(n))),
         decreases e@.len() - j,
     {
-        let byte = e[j];
+        let byte = crate::bytes::byte_at(e, j);
         let ghost hi = os2ip(e@.take(j as int));
         let ghost mut ev: nat = hi;
         proof { bv_bit_u8(byte, 0); lemma2_to64(); }

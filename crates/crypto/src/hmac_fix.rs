@@ -115,6 +115,7 @@ proof fn lemma_hmac(key: Seq<u8>, w: Seq<u8>, m: Seq<u8>)
 
 /// Writes the 64-bit big-endian `bits` at b[56..64].
 #[ct::secret(b)] #[ct::public(bits)]
+#[inline(never)]
 pub fn put_len(b: &mut [u8; 64], bits: u64)
     ensures
         forall|j: int| 0 <= j < 56 ==> final(b)@[j] == old(b)@[j],

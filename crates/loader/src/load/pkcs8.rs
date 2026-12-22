@@ -1113,9 +1113,9 @@ pub fn copy_at_into(b: &[u8], s: usize, e: usize, v: &mut [u8]) -> (r: Ghost<nat
             work = work + 1;
         }
         let ghost v0 = v@;
-        // b's octet read out of line (crypto's `byte_at`) at its absolute offset: the copy stays a scalar loop with one
-        // compare per octet against b's own length (a call loses src's relation to b)
-        v[j] = crypto::bytes::byte_at(b, s + j);
+        // each octet read and written out of line at its absolute offset, against its own slice's length: CT-ASM carries
+        // neither src's relation to b nor v's to `n` across the calls
+        crypto::bytes::byte_put(v, j, crypto::bytes::byte_at(b, s + j));
         proof {
             assert(v@.take(j + 1) =~= v0.take(j as int).push(src@[j as int]));
             assert(src@.take(j + 1) =~= src@.take(j as int).push(src@[j as int]));

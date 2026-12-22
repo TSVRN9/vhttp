@@ -1175,6 +1175,18 @@ fn exp_at(b: &[u8], s: u64, e: u64) -> (r: u16)
     }
 }
 
+/// `es[j] = x`, out of line: the store's bounds compare sits beside it (CT-ASM), not in `key_cert_fill_into`'s loop.
+#[ct::secret(es, x)] #[ct::public(j)]
+#[inline(never)]
+fn exp_put(es: &mut [u16], j: usize, x: u16)
+    requires
+        j < old(es)@.len(),
+    ensures
+        final(es)@ == old(es)@.update(j as int, x),
+{
+    es[j] = x;
+}
+
 /// The certificate's octets and exponents (a CT root: `b`, `oct` and `es` secret, the layout's exponent ranges `fx`
 /// public, a flat slice so the root's views hold every byte it reads; CTASM-R17, no allocation, the buffers at `b`'s
 /// and the factor count's public lengths): `b` copied whole into `oct`, whose ranges the layout gives, and each
@@ -1217,7 +1229,7 @@ pub fn key_cert_fill_into(fx: &[(u64, u64)], b: &[u8], oct: &mut [u8], es: &mut 
             assert(fx@[j as int].1 - fx@[j as int].0 <= 2);
         }
         let x = exp_at(b, xs, xe);
-        es[j] = x;
+        exp_put(es, j, x);
         j += 1;
     }
     Ghost(w0 + m as nat)

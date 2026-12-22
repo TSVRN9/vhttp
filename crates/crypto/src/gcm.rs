@@ -180,27 +180,13 @@ fn gf128_mul_exec(x: u128, y: u128) -> (r: (u128, Ghost<nat>))
     (z, Ghost(work))
 }
 
-// SP 800-38D §6.1: one big-endian byte shifted into a 128-bit accumulator.
-proof fn bv_be128_step(acc: u128, b: u8, i: u128) by (bit_vector)
-    requires
-        i < 16,
-        acc >> (8 * i) == 0,
+proof fn bv_be128(hi: u64, lo: u64) by (bit_vector)
     ensures
-        acc < (1u128 << 120),
-        ((acc << 8) | (b as u128)) >> (8 * (i + 1)) == 0,
-        ((acc << 8) | (b as u128)) == acc * 256 + (b as u128),
+        ((hi as u128) << 64) | (lo as u128) == (hi as u128) * 0x1_0000_0000_0000_0000 + (lo as u128),
 {
 }
 
-proof fn bv_shr_zero() by (bit_vector)
-    ensures
-        0u128 >> 0u128 == 0,
-{
-}
-
-// SP 800-38D §6.1: a 16-byte block as a 128-bit big-endian integer.
-// Not inlined, and each octet read by `byte_at`: the bounds compare sits beside the load (CT-ASM), not in a loop counter.
-#[inline(never)]
+// SP 800-38D §6.1: a 16-byte block as a 128-bit big-endian integer, by two loads (charged as its 16 octets).
 #[ct::secret(src)] #[ct::public(off)]
 fn load_be128(src: &[u8], off: usize) -> (r: (u128, Ghost<nat>))
     requires
@@ -209,37 +195,17 @@ fn load_be128(src: &[u8], off: usize) -> (r: (u128, Ghost<nat>))
         r.0 as nat == os2ip(src@.subrange(off as int, off + 16)),
         r.1@ == 16,
 {
-    let ghost mut work: nat = 0;
-    let ghost blk = src@.subrange(off as int, off + 16);
-    let mut acc: u128 = 0;
-    let mut i: usize = 0;
-    assert(blk.take(0) =~= Seq::<u8>::empty());
+    let _n = src.len();
+    let hi = crate::mont::load_be64(src, off);
+    let lo = crate::mont::load_be64(src, off + 8);
     proof {
-        bv_shr_zero();
+        let (a, b) = (src@.subrange(off as int, off + 8), src@.subrange(off + 8, off + 16));
+        assert(src@.subrange(off as int, off + 16) =~= a + b);
+        lemma_os2ip_append(a, b);
+        crate::mont::lemma_pow256();
+        bv_be128(hi, lo);
     }
-    while i < 16
-        invariant
-            off + 16 <= src.len(),
-            blk == src@.subrange(off as int, off + 16),
-            i <= 16,
-            acc as nat == os2ip(blk.take(i as int)),
-            acc >> (8 * (i as u128)) == 0,
-            work == i,
-        decreases 16 - i,
-    {
-        let b = crate::bytes::byte_at(src, off + i);
-        proof {
-            bv_be128_step(acc, b, i as u128);
-            assert(blk.take(i + 1).drop_last() =~= blk.take(i as int));
-        }
-        acc = (acc << 8) | (b as u128);
-        i += 1;
-        proof {
-            work = work + 1;
-        }
-    }
-    assert(blk.take(16) =~= blk);
-    (acc, Ghost(work))
+    (((hi as u128) << 64) | (lo as u128), Ghost(16))
 }
 
 proof fn bv_div256_u128(x: u128) by (bit_vector)

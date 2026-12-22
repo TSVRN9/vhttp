@@ -804,6 +804,7 @@ pub(crate) proof fn lemma_i2osp_be8(x: u64)
 
 // FIPS 180-4 §6.2.2 step 4: H_0..H_7 as 32 big-endian bytes.
 #[ct::secret(h)]
+#[inline(never)]
 pub fn words_be(h: &[u32; 8]) -> (res: ([u8; 32], Ghost<nat>))
     ensures
         res.0@ == sha256_words_be(h@),
