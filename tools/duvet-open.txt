@@ -122,5 +122,4 @@ rfc9110#section-13.1.1	1,2,3
 rfc9110#section-13.1.2	1,2,3
 rfc9110#section-13.2.1	1
 rfc9110#section-13.2.2	1
-rfc9110#section-15.3.6	1
 rfc9114#section-7.2.4.2	2

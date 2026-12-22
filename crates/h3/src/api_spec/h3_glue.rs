@@ -460,7 +460,7 @@ pub open spec fn h3_send_step(old: SpecH3, new: SpecH3, id: u64) -> bool {
         ||| new.v_req_state(id) == old.v_req_state(id)
         ||| new.v_req_state(id) == Some(ReqState { send_open: false, ..old.v_req_state(id)->0 })
         ||| (old.v_req_state(id)->0.head && new.v_req_state(id) == Some(
-            ReqState { resp_open: true, ..old.v_req_state(id)->0 },
+            ReqState { resp_open: true, no_content: new.v_req_state(id)->0.no_content, ..old.v_req_state(id)->0 },
         ))
     }
 }

@@ -237,23 +237,31 @@ pub open spec fn h3_body_too_long(d: Seq<u8>) -> bool {
 //# packets as belonging to the connection.
 /// When `send_body` may refuse (rule 5): the connection closed (RFC 9000 §10.2.1: nothing but CONNECTION_CLOSE); no
 /// response head sent on the stream, or its sending part already finished, reset or stopped (RFC 9114 §4.1: DATA
-/// follows the one HEADERS of the response, on an open stream); content for a HEAD response (RFC 9110 §9.3.2); or a
-/// piece no frame can carry (`h3_body_too_long`).
+/// follows the one HEADERS of the response, on an open stream); content for a HEAD response (RFC 9110 §9.3.2) or for a
+/// response whose status admits none (204, 205, 304: §15.3.5, §15.3.6, §15.4.5); or a piece no frame can carry
+/// (`h3_body_too_long`).
 pub open spec fn allowed_h3_body_err(v: SpecH3, id: u64, d: Seq<u8>) -> bool {
     ||| v.v_closed()  // rfc-quantity: v.v_closed(): whether the connection was closed (h3 emitted CloseConnection, its last output): the closing state, in which only CONNECTION_CLOSE is sent (RFC 9000 §10.2.1)
     ||| !v.v_req_body_open(id)  // rfc-quantity: v.v_req_body_open(id): whether stream id carries a response whose head was sent with its body to follow and whose sending part is still open, RFC 9114 §4.1's DATA after the one HEADERS of the response (H3Conn's ReqState: resp_open set by send_response without fin; send_open cleared by a finished response, STOP_SENDING or a reset)
     ||| (v.v_req_state(id)->0.is_head && d.len() > 0)  // rfc-quantity: v.v_req_state(id): the request's state, read only for is_head, whether its method was HEAD, which forbids response content (RFC 9114 §4.1 with RFC 9110 §9.3.2)
+    ||| (v.v_req_state(id)->0.no_content && d.len() > 0)  // rfc-quantity: v.v_req_state(id): the request's state, read only for no_content, whether the response head sent on the stream had status 204, 205 or 304, which forbids content (RFC 9110 §15.3.5, §15.3.6, §15.4.5)
     ||| h3_body_too_long(d)
 }
 
 /// `allowed_h3_body_err` is not vacuous: an empty piece on a stream whose response head was sent, on an open
-/// connection, may not be refused.
+/// connection, may not be refused, nor any piece a frame can carry when the response admits content. Content where the
+/// response admits none (`no_content`) may.
 pub proof fn lemma_allowed_h3_body_err_rejects(v: SpecH3, id: u64)
     requires
         !v.v_closed(),
         v.v_req_body_open(id),
     ensures
         !allowed_h3_body_err(v, id, Seq::empty()),
+        forall|d: Seq<u8>|
+            !v.v_req_state(id)->0.is_head && !v.v_req_state(id)->0.no_content && !h3_body_too_long(d)
+                ==> !#[trigger] allowed_h3_body_err(v, id, d),
+        forall|d: Seq<u8>|
+            v.v_req_state(id)->0.no_content && d.len() > 0 ==> #[trigger] allowed_h3_body_err(v, id, d),
 {
 }
 

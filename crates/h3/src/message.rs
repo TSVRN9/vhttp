@@ -1045,6 +1045,13 @@ pub open spec fn valid_response(r: SpecResponse, head: bool) -> bool {
     valid_response_f(r, head, true)
 }
 
+// RFC 9110 §15.3.5: "A 204 response is terminated by the end of the header section; it cannot contain content or trailers."
+// §15.4.5 says the same of a 304; §15.3.6 forbids content in a 205 (cited at `send_body_ensures_b`).
+/// A response with status `s` carries no content, whatever the request's method.
+pub open spec fn status_no_content(s: u16) -> bool {
+    s == 204 || s == 205 || s == 304
+}
+
 /// `valid_response` for a response sent in pieces when `fin` is false (`resp_cl_ok_f`).
 pub open spec fn valid_response_f(r: SpecResponse, head: bool, fin: bool) -> bool {
     &&& 200 <= r.status <= 599
@@ -1062,6 +1069,13 @@ pub open spec fn valid_response_f(r: SpecResponse, head: bool, fin: bool) -> boo
 // =============================================================================
 // Exec twins
 // =============================================================================
+
+pub fn status_no_content_x(s: u16) -> (r: bool)
+    ensures
+        r == status_no_content(s),
+{
+    s == 204 || s == 205 || s == 304
+}
 
 /// The per-line cost constant of `find_first` and `count_x` (a compare with a literal of at most 17 bytes).
 #[verifier::inline]

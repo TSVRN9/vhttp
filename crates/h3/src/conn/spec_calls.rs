@@ -87,6 +87,7 @@ pub open spec fn req_fed(c0: H3Conn, c1: H3Conn, id: u64, data: Seq<u8>, fin: bo
             resp_open: s0.resp_open,
             fin_seen: fin,
             is_head: s0.is_head || head_req(o),
+            no_content: s0.no_content,
         },
     )
 }
@@ -136,7 +137,7 @@ pub open spec fn req_call(c0: H3Conn, c1: H3Conn, id: u64, data: Seq<u8>, fin: b
         !c1.req_known(id)
     } else {
         c1.req_state(id) == Some(
-            ReqState { receiving: false, head: false, send_open: false, resp_open: false, fin_seen: false, is_head: false },
+            ReqState { receiving: false, head: false, send_open: false, resp_open: false, fin_seen: false, is_head: false, no_content: false },
         )
     })
     &&& c0.req_known(id) && !c0.req_receiving(id) ==> o == Seq::<SpecOutput>::empty() && !c1.closed()

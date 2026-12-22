@@ -481,6 +481,30 @@ fn non_http_scheme_gets_421() {
     assert_eq!(status_of(&fr), b"421");
 }
 
+/// RFC 9110 §15.3.6 (205), §15.3.5 (204), §15.4.5 (304): a response head sent with its body to follow admits no content
+/// piece; the refusal changes nothing, and an empty piece still ends the response.
+#[test]
+fn no_content_pieces_refused() {
+    for status in [200u16, 204, 205, 206, 304] {
+        let mut c = ready(&[]);
+        let mut out = Vec::new();
+        data(&mut c, 0, &get("/"), true, &mut out);
+        let (r, _) = c.0.send_response(0, &resp(status, &[], ""), false, Tracked::assume_new());
+        assert!(r.is_ok(), "{status}");
+        let admits = status == 200 || status == 206;
+        for fin in [false, true] {
+            let mut c2 = ready(&[]);
+            data(&mut c2, 0, &get("/"), true, &mut out);
+            assert!(c2.0.send_response(0, &resp(status, &[], ""), false, Tracked::assume_new()).0.is_ok());
+            let (r, o) = c2.0.send_body(0, b"x", fin, Tracked::assume_new());
+            assert_eq!((r.is_ok(), o.len()), (admits, admits as usize), "{status} {fin}");
+        }
+        assert!(c.0.send_body(0, b"", false, Tracked::assume_new()).0.is_ok(), "{status}");
+        let (r, o) = c.0.send_body(0, b"", true, Tracked::assume_new());
+        assert!(r.is_ok() && o.len() == 1, "{status}");
+    }
+}
+
 /// RFC 9110 §4.2.2: `:443` names no host; the stream machine's fold refuses it like the whole-section check.
 #[test]
 fn empty_host_resets() {

@@ -147,6 +147,8 @@ struct ReqEntry {
     /// Our response head was sent with the body still to follow (`send_response` with `fin` false): the sending part
     /// stays open for `send_body`. Sticky: only a response ever sets it.
     resp_open: bool,
+    /// That response head's status admits no content (`status_no_content`): 204, 205 or 304.
+    no_content: bool,
     /// A trailer section received, held until the request ends (beside a stream past its trailers, which holds no
     /// decoder: `ReqStream::in_trailers`).
     trailers: Option<Section>,
