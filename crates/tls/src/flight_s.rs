@@ -383,8 +383,12 @@ pub open spec fn x_ev() -> nat {
 
 /// The flight's cost: the parts and the signature.
 pub open spec fn x_flight() -> nat {
-    x_kx() + x_mid() + K_SIGN as nat + x_tail() + x_ev()
+    x_kx() + x_mid() + K_SIGN as nat + x_tail() + x_ev() + K_WIPES as nat
 }
+
+/// What `flight_rest_b` forgets of its own: the three handshake secrets, the ECDHE secret and the two traffic secrets, a unit
+/// per byte.
+pub const K_WIPES: u64 = 6 * 32;
 
 /// A transcript hash (`snapshot` on the budget, its result alone).
 pub(crate) fn snap_b(h: &Sha256Stream, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 32])
@@ -1220,6 +1224,7 @@ fn flight_rest_b(
             proof {
                 lemma_flight_sig_err(cfg@, local_tp@, t0, ch, chain as nat, scheme, share as nat, rand@, pk, z@, t2);
             }
+            tick(Tracked(b), K_WIPES);
             wipe_kx_b(&mut hs, &mut z);
             return Err(ALERT_INTERNAL_ERROR);
         },
@@ -1228,6 +1233,7 @@ fn flight_rest_b(
         Ghost(pk), &hs, ee, sig, Ghost(t0), Tracked(b));
     flight_events_b(peer_tp, sh, &hs, data, &c_ap, &s_ap, evs, Tracked(b));
     // The events own copies of the secrets they carry; the schedule's and the key exchange's are forgotten here.
+    tick(Tracked(b), K_WIPES);
     wipe32(&mut c_ap);
     wipe32(&mut s_ap);
     wipe_kx_b(&mut hs, &mut z);
