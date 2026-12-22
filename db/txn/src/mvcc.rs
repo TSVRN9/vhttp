@@ -790,6 +790,7 @@ impl<K: Kv> Mvcc<K> {
             old(self).kv.wf(),
             old(self).kv.lent() is None,
             old(self).kv.faulty() == o.kv.faulty(),
+            old(self).kv.made() == o.kv.made(),
             forall|b: Seq<Write>| #[trigger] old(self).kv.fits(b) == o.kv.fits(b),
             old(self).kv.spare() == o.kv.spare(),
             atomic(o.kv.hist(), old(self).kv.hist(), o.kv.synced(), o.kv.view()),
@@ -854,6 +855,12 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
 
     open spec fn faulty(&self) -> bool {
         self.kv().faulty()
+    }
+
+    type Made = K::Made;
+
+    open spec fn made(&self) -> K::Made {
+        self.kv().made()
     }
 
     type Loan = K::Loan;

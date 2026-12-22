@@ -126,6 +126,7 @@ pub open spec fn born(h: Seq<Event>, t: nat) -> bool {
 pub open spec fn frame<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> bool {
     &&& b.init() == a.init()
     &&& b.faulty() == a.faulty()
+    &&& b.made() == a.made()
     &&& b.lent() == a.lent()
     &&& forall|t: nat| #[trigger] born(a.history(), t) ==> born(b.history(), t) && b.snapshot(t) == a.snapshot(t)
 }
@@ -269,6 +270,11 @@ impl<S: VersionedStore> TxnDb<S> {
     /// The devices below may fail.
     pub open spec fn faulty(&self) -> bool {
         self.store().faulty()
+    }
+
+    /// What no call changes, for whoever knows the devices (`dbspec::seams::Kv::Made`).
+    pub open spec fn made(&self) -> S::Made {
+        self.store().made()
     }
 
     /// The device, while it is lent for a flush. Until it is back the flush has not happened here: nothing is durable that was not.
@@ -597,6 +603,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).next == old(self).next,
             final(self).store.hist() == old(self).store.hist(),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             final(self).lent() == old(self).lent(),
             same_room(old(self), final(self)),
     {
@@ -1332,6 +1339,46 @@ impl<S: VersionedStore> TxnDb<S> {
         }
     }
 
+    /// What the committed transactions wrote is in their calls after `tell` too.
+    proof fn lemma_told_writes(a: &Self, b: &Self, i: int, evs: Seq<TxEv>, r: ISet<Bytes>)
+        requires
+            a.inv(),
+            !a.dead(),
+            0 <= i < a.txns@.len(),
+            b.v0 == a.v0,
+            b.who == a.who,
+            b.m@ == told(a.m@, a.txns@[i].id as nat, evs, r),
+            forall|j: int| #![trigger evs[j]] 0 <= j < evs.len() ==> heard1(
+                after(a.snapshot(a.txns@[i].id as nat), calls(a.history(), a.txns@[i].id as nat)),
+                calls(a.history(), a.txns@[i].id as nat),
+                r,
+                evs[j],
+            ),
+        ensures
+            forall|j: int, k: Bytes| 0 <= j < a.store.view().writes.len() && #[trigger] a.store.view().writes[j].dom().contains(k) ==> #[trigger] wrote(
+                calls(b.m@.h, b.who@[a.store.view().base + j - b.v0@]),
+                k,
+            ),
+    {
+        let t = a.txns@[i].id as nat;
+        assert(a.txn_ok(a.txns@[i]));
+        a.store.lemma_ok();
+        lemma_told(a.m@, a.who@, t, evs, r);
+        let s = a.store.view();
+        assert forall|j: int, k: Bytes| 0 <= j < s.writes.len() && #[trigger] s.writes[j].dom().contains(k) implies #[trigger] wrote(
+            calls(b.m@.h, b.who@[s.base + j - b.v0@]),
+            k,
+        ) by {
+            let u = a.who@[s.base + j - a.v0@];
+            assert(committed(a.m@.h, u));
+            assert(status(a.m@.h, u) is Done) by {
+                lemma_born(a.m@.h, u, Event::Commit { t: u });
+            }
+            assert(wrote(calls(a.m@.h, u), k));
+            assert(calls(b.m@.h, u) == calls(a.m@.h, u));
+        }
+    }
+
     /// The table after `tell`.
     proof fn lemma_told_db(a: &Self, b: &Self, i: int, evs: Seq<TxEv>, r: ISet<Bytes>)
         requires
@@ -1369,19 +1416,7 @@ impl<S: VersionedStore> TxnDb<S> {
         assert(status(b.m@.h, t) == status(a.m@.h, t));
         Self::lemma_frame(a, b);
         Self::lemma_loose_as(a, b);
-        let s = a.store.view();
-        assert forall|j: int, k: Bytes| 0 <= j < s.writes.len() && #[trigger] s.writes[j].dom().contains(k) implies #[trigger] wrote(
-            calls(b.m@.h, b.who@[s.base + j - b.v0@]),
-            k,
-        ) by {
-            let u = a.who@[s.base + j - a.v0@];
-            assert(committed(a.m@.h, u));
-            assert(status(a.m@.h, u) is Done) by {
-                lemma_born(a.m@.h, u, Event::Commit { t: u });
-            }
-            assert(wrote(calls(a.m@.h, u), k));
-            assert(calls(b.m@.h, u) == calls(a.m@.h, u));
-        }
+        Self::lemma_told_writes(a, b, i, evs, r);
         assert forall|j: int| 0 <= j < b.txns@.len() implies b.txn_ok(#[trigger] b.txns@[j]) by {
             assert(a.txn_ok(a.txns@[j]));
             if j < i {
@@ -1852,6 +1887,7 @@ impl<S: VersionedStore> TxnDb<S> {
             a.m@.inv(),
             b.m@.inv(),
             b.faulty() == a.faulty(),
+            b.made() == a.made(),
             b.lent() == a.lent(),
             b.m@.snap == a.m@.snap,
             b.m@.vers.len() >= a.m@.vers.len(),
@@ -1973,6 +2009,7 @@ impl<S: VersionedStore> TxnDb<S> {
             b.store.view().latest() >= a.store.view().latest(),
             forall|v: nat| #[trigger] a.store.vers().contains(v) ==> b.store.vers().contains(v),
             b.faulty() == a.faulty(),
+            b.made() == a.made(),
             b.lent() == a.lent(),
             b.m@.inv(),
         ensures
@@ -2130,6 +2167,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).store.hist() == old(self).store.hist(),
             same_risk(old(self), final(self)),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             final(self).lent() == old(self).lent(),
             same_room(old(self), final(self)),
             forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
@@ -2154,6 +2192,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).store.hist() == old(self).store.hist(),
             same_risk(old(self), final(self)),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             final(self).lent() == old(self).lent(),
             same_room(old(self), final(self)),
             forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
@@ -2627,6 +2666,7 @@ impl<S: VersionedStore> TxnDb<S> {
             r matches Some(l) ==> S::ready(l),
             final(self).init() == old(self).init(),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             final(self).history() == old(self).history(),
             final(self).state() == old(self).state(),
             final(self).hist() == old(self).hist(),
@@ -2661,6 +2701,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).lent() is None,
             final(self).init() == old(self).init(),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             forall|t: nat| #[trigger] born(old(self).history(), t) ==> born(final(self).history(), t) && final(self).snapshot(t) == old(self).snapshot(t),
             crash_safe(old(self), final(self)),
             final(self).state() == old(self).state(),
@@ -2692,6 +2733,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).lent() is None,
             final(self).init() == o.init(),
             final(self).faulty() == o.faulty(),
+            final(self).made() == o.made(),
             forall|t: nat| #[trigger] born(o.history(), t) ==> born(final(self).history(), t) && final(self).snapshot(t) == o.snapshot(t),
             crash_safe(&o, final(self)),
             final(self).state() == o.state(),

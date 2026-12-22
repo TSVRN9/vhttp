@@ -145,7 +145,38 @@ enum Prog {
     InUse(u8),
 }
 
-fn run(p: Prog, fs: &Script) -> io::Result<()> {
+/// `Place` of `db_guard::file`: the file, and the one that may have taken its place.
+struct At<'a> {
+    file: Handle<'a>,
+    new: Option<Handle<'a>>,
+}
+
+impl<'a> At<'a> {
+    fn settle(&mut self, fs: &'a Script<'a>, db: &Path) -> io::Result<()> {
+        if let Some(new) = &self.new {
+            if names::settle(&fs, new, db)? {
+                self.file = self.new.take().unwrap();
+            }
+            self.new = None;
+        }
+        Ok(())
+    }
+
+    fn compact(&mut self, fs: &'a Script<'a>, db: &Path) -> io::Result<()> {
+        self.settle(fs, db)?;
+        if !names::settle(&fs, &self.file, db)? {
+            return Err(names::moved());
+        }
+        let Res::Bits(b) = fs.call(Op::Read(self.file.0))? else { panic!() };
+        let (draft, new) = Draft::new(fs, db, 1)?;
+        fs.call(Op::Write(new.0, b))?;
+        let r = draft.replace(&self.file);
+        if r.is_ok() { self.file = new } else { self.new = Some(new) }
+        r
+    }
+}
+
+fn run<'a>(p: Prog, fs: &'a Script<'a>) -> io::Result<()> {
     let db = Path::new("db");
     let commit = |h: &Handle, n: u8| {
         fs.call(Op::Write(h.0, 1 << n))?;
@@ -177,15 +208,16 @@ fn run(p: Prog, fs: &Script) -> io::Result<()> {
         Prog::InUse(n) => {
             let h = names::open(&fs, db)?;
             names::tidy(&fs, &h, db)?;
-            let Res::Bits(b) = fs.call(Op::Read(h.0))? else { panic!() };
-            let (draft, new) = Draft::new(fs, db, 1)?;
-            fs.call(Op::Write(new.0, b))?;
-            if draft.replace(&h).is_ok() {
-                return commit(&new, n);
+            let mut at = At { file: h, new: None };
+            // as `Home::remake` in db-guard; when it fails, the client may ask for the same again
+            if at.compact(fs, db).is_err() {
+                let _ = at.compact(fs, db);
             }
-            // `SqlFile::again` asks once more
-            let at = names::settle(&fs, &new, db).or_else(|_| names::settle(&fs, &new, db))?;
-            commit(if at { &new } else { &h }, n)
+            // and then `SqlFile::again`
+            if at.settle(fs, db).is_err() {
+                at.settle(fs, db)?;
+            }
+            commit(&at.file, n)
         },
     }
 }

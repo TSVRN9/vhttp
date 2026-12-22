@@ -1,5 +1,5 @@
 //! The database: serializable transactions in one file, whatever moment it crashes at. `db` puts the layers together and
-//! states the theorem, `lives` that over any number of crashes, `sqllives` the same for SQL. `session` is the SQL database on it, with what a SQL client may
+//! states the theorem, `lives` that over any number of crashes, `sqllives` the same for SQL. `kind` says that how often a commit flushes is settled for ever. `session` is the SQL database on it, with what a SQL client may
 //! rely on in `script`. `api` is what a plain Rust program calls for keys and values, `shared` what one with threads calls
 //! (`past`: what its clients know). `sql` is a transaction as the map the query layer runs on, `stmt` one statement in it,
 //! `again` a transaction run once more at its commit, `copy` a backup of a database in use, `weight` what it keeps in memory for that.
@@ -8,6 +8,7 @@ pub mod api;
 pub mod copy;
 pub mod db;
 pub mod example;
+pub mod kind;
 pub mod lives;
 pub mod past;
 #[cfg(verus_only)]

@@ -1,5 +1,6 @@
 //! `dbkv::session::many`, SQL for many threads, with what Verus has no way to write: handles that give themselves back when they are dropped, threads that sleep while they wait, and
 //! an answer, not a hang, after a panic. As with `Db`, nothing proved rests on it.
+use crate::transact::{transact, Runs, Tx};
 use db_disk::disk::Disk;
 use db_query::exec::Out;
 use db_query::val::Value;
@@ -656,6 +657,14 @@ impl<D: Disk> Session<D> {
         Ok(())
     }
 
+    /// Runs `f` as one transaction and commits it: `Ok` when it is on the drive, whole, with all that it read. If others changed what it read (`Conflict`), or the database was opened again meanwhile (a longer file, `compact`),
+    /// nothing of it has happened, and `f` is **run again** from its start, on what is there then: so it should do nothing outside of the database that must not be done twice. Each time it sees one state, that no other transaction changes under it.
+    /// If `f` returns `Err`, or panics, all is rolled back. If the transaction ended by an error, `f` cannot make an `Ok` of it. `Io` leaves open whether it was committed, and is never followed by another try.
+    /// With BEGIN sent and not ended it is `TxnControl`, and that transaction stays.
+    pub fn transact<T, E: From<Fail>>(&mut self, f: impl FnMut(&mut Tx) -> Result<T, E>) -> Result<T, E> {
+        transact(self, f)
+    }
+
     /// `Sql::turn` of the database that the last call ran on.
     pub fn turn(&self) -> u64 {
         self.turn
@@ -716,6 +725,18 @@ impl<D: Disk> Session<D> {
             }
         }
         Ok(())
+    }
+}
+
+impl<D: Disk> Runs for Session<D> {
+    fn run(&mut self, sql: &[u8], params: &Vec<Value>) -> Result<Out, Fail> {
+        Session::run(self, sql, params)
+    }
+    fn is_idle(&self) -> bool {
+        Session::is_idle(self)
+    }
+    fn behind(&self) -> bool {
+        self.turn != self.house.turn.load(SeqCst)
     }
 }
 

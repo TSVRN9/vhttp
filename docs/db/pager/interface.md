@@ -39,7 +39,7 @@ Alternatives not taken: a flag "closed properly" to skip the check (trusts the f
 
 ## One flush a commit, or two
 
-A database is created with one of two logs (`db_disk::either::Flushes`), for ever. `Two`, the default, is `Journal`: a commit is two flushes. `One` is `Ring`: a commit is one. Byte 17 of block 0 says which: 0
+A database is created with one of two logs (`db_disk::either::Flushes`), for ever: `dbkv::kind::theorem_kind`, over any number of crashes, openings that fail and a file made longer. (Not: a crash before `create_as` has returned; a device that may fail and was not sure to recover.) `Two`, the default, is `Journal`: a commit is two flushes. `One` is `Ring`: a commit is one. Byte 17 of block 0 says which: 0
 or 1. It was zero before there was a choice, so such files are `Two`, byte for byte (`duo::lemma_head_two`), and the format keeps its name. A program from before there was a choice calls a file of `One` damaged in block 0 (it wants zeros there) and leaves it alone. Any other value is refused by name (`Refused::Flushes`).
 
 `db_disk::either::Either` is one log or the other, with the calls and names both have, and `duo::Duo` holds one. What recovery makes of a log is said of a kind and an image (`either_good`, `either_reads`); the kind of an image is
@@ -59,7 +59,7 @@ What depends on the kind `k`, and is said with it:
 - `gave_up`, of an open that failed, allows the calls of `One` only for a device whose block 0 may be read as `One`, or one that may fail and held no database for certain (`duo::may_be_one`).
 - An open of `One` writes the whole of its log, which has the room of both logs of `Two`, once, as `Ring::open` must; not the pages. That is 8 MiB with a log of 4 MiB, however little is in it.
 - **What a database of `One` does not promise.** On a drive that keeps the premises, everything `Two` does. On one that says a flush was done and lost a write: if it was a write of a batch, the commits from there on are gone, those before them
-  are there, and `open` says nothing, or refuses the file as `Log`, if what lies behind cannot be a crash's. A lost write of a slot, the head of a new log, mostly makes it refuse the file (37 of 37 in a test). If it was the write that lets in the new log at a checkpoint, all commits since
+  are there, and `open` says nothing, or refuses the file as `Log`, if what lies behind cannot be a crash's. A lost write of a slot, the head of a new log, makes it refuse the file in every test (44 of 44), but that is not proved: the log alone may be read as an older one. If it was the write that lets in the new log at a checkpoint, all commits since
   that checkpoint are gone, until the next one, and `open` says nothing: 1021 of 3061 in a test with a log of 1024 blocks. A file that is refused, as `Shorter` too, may have had its log written anew by then, with the same contents. A lost write of a page is noticed as with `Two`.
 - `create` keeps its signature and means `Two`; `create_as` takes the kind, in `TreeKv`, `dbkv::db`, `Database`, `Sql` and `db_guard::file::SqlFile`. A copy, a backup and a compaction have the kind of their source, by contract.
 

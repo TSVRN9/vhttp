@@ -514,6 +514,22 @@ impl<D: Disk> Store<D> {
         self.duo.flushes()
     }
 
+    /// The state of the trace from which on block 0 has said that (`Duo::since`).
+    pub closed spec fn since(&self) -> nat {
+        self.duo.since()
+    }
+
+    /// A crash now, or in any call since the file was made or opened, leaves a file with the same kind of log.
+    pub proof fn lemma_kind(&self)
+        requires
+            self.inv(),
+        ensures
+            self.since() < self.dev().trace.len(),
+            always(self.dev().trace, self.since() as int, self.flushes()),
+    {
+        self.duo.lemma_kind();
+    }
+
     pub fn flushes_exec(&self) -> (k: Flushes)
         ensures
             k == self.flushes(),
@@ -563,6 +579,7 @@ impl<D: Disk> Store<D> {
     pub fn into_dev(self) -> (r: D)
         ensures
             r@ == self.dev(),
+            self.inv() ==> always(r@.trace, self.since() as int, self.flushes()),
     {
         self.duo.into_dev()
     }
@@ -822,6 +839,7 @@ impl<D: Disk> Store<D> {
         &&& self.count() == o.count()
         &&& self.cap() == o.cap()
         &&& self.flushes() == o.flushes()
+        &&& self.since() == o.since()
         &&& self.faulty() == o.faulty()
     }
 
@@ -1231,6 +1249,7 @@ impl<D: Disk> Store<D> {
                 &&& steps(dev@, d.dev(), any())
                 &&& 2 <= d.cap() < dev@.blocks()
                 &&& d.flushes() is One ==> may_be_one(dev@)
+                &&& kind_found(dev@, file_sure(dev@.media), d.flushes(), d.since())
                 &&& calls(dev@, d.dev()) <= open_calls(d.flushes(), d.cap(), dev@.blocks() as int)
                 &&& file_sure(dev@.media) || !dev@.faulty ==> forall|t: Pgs| #[trigger]
                     picks(d.file(), t) ==> after_crash(dev@.media, Some(trim(redo(t, d.synced()))))
@@ -1240,7 +1259,7 @@ impl<D: Disk> Store<D> {
                 &&& steps(dev@, d@, any())
                 &&& gave_up(dev@, d@)
                 &&& fair(e, dev@)
-                &&& file_sure(dev@.media) ==> steps(dev@, d@, tame(dev@.media))
+                &&& file_sure(dev@.media) ==> steps(dev@, d@, tame(dev@.media)) && kind_kept(dev@, d@)
                 &&& dev@.faulty || !file_sure(dev@.media)
             },
     {
@@ -1271,6 +1290,9 @@ impl<D: Disk> Store<D> {
         proof {
             if let Err((_, ref d)) = r {
                 lemma_gave_up_at(k, d0, d@, cap_of(duo.n() as int));
+                if file_sure(d0.media) {
+                    lemma_found_kept(d0, d@, k, duo.since());
+                }
             }
         }
         r
@@ -1295,12 +1317,13 @@ impl<D: Disk> Store<D> {
                 &&& log_ok(duo.n() as int)
                 &&& 1 + duo.n() + duo.count() == dev@.blocks()
                 &&& duo.flushes() is One ==> may_be_one(dev@)
+                &&& kind_found(dev@, file_sure(dev@.media), duo.flushes(), duo.since())
             },
             r matches Err((e, d)) ==> {
                 &&& steps(dev@, d@, any())
                 &&& gave_up(dev@, d@)
                 &&& fair(e, dev@)
-                &&& file_sure(dev@.media) ==> steps(dev@, d@, tame(dev@.media))
+                &&& file_sure(dev@.media) ==> steps(dev@, d@, tame(dev@.media)) && kind_kept(dev@, d@)
                 &&& dev@.faulty || !file_sure(dev@.media)
             },
     {
@@ -1363,6 +1386,7 @@ impl<D: Disk> Store<D> {
             final(duo).n() == old(duo).n(),
             final(duo).count() == old(duo).count(),
             final(duo).flushes() == old(duo).flushes(),
+            final(duo).since() == old(duo).since(),
             r is Err ==> d0.faulty,
             r is Ok ==> retakes(*old(duo), *final(duo), recs_of(final(recs)@), *was, mr),
             root_size(recs_of(final(recs)@)[0]) == size,
@@ -1439,6 +1463,7 @@ impl<D: Disk> Store<D> {
                 &&& steps(d0, d.dev(), any())
                 &&& d.duo.n() == duo.n()
                 &&& d.flushes() == duo.flushes()
+                &&& d.since() == duo.since()
                 &&& calls(duo.dev(), d.dev()) <= rooted_calls(duo.n() as int, duo.count() as int)
                 &&& file_sure(d0.media) || !d0.faulty ==> forall|t: Pgs| #[trigger]
                     picks(d.file(), t) ==> after_crash(d0.media, Some(trim(redo(t, d.synced()))))
@@ -1446,6 +1471,7 @@ impl<D: Disk> Store<D> {
             },
             r matches Err((e, d)) ==> {
                 &&& steps(d0, d@, any())
+                &&& always(d@.trace, duo.since() as int, duo.flushes())
                 &&& calls(duo.dev(), d@) <= rooted_calls(duo.n() as int, duo.count() as int)
                 &&& file_sure(d0.media) ==> steps(d0, d@, tame(d0.media))
                 &&& fair(e, d0)
@@ -1628,6 +1654,7 @@ impl<D: Disk> Store<D> {
                 &&& steps(d0, d.dev(), any())
                 &&& d.duo.n() == duo.n()
                 &&& d.flushes() == duo.flushes()
+                &&& d.since() == duo.since()
                 &&& calls(duo.dev(), d.dev()) <= rooted_calls(duo.n() as int, duo.count() as int) - log_calls(duo.n() as int)
                 &&& file_sure(d0.media) || !d0.faulty ==> forall|t: Pgs| #[trigger]
                     picks(d.file(), t) ==> after_crash(d0.media, Some(trim(redo(t, d.synced()))))
@@ -1635,6 +1662,7 @@ impl<D: Disk> Store<D> {
             },
             r matches Err((e, d)) ==> {
                 &&& steps(d0, d@, any())
+                &&& always(d@.trace, duo.since() as int, duo.flushes())
                 &&& calls(duo.dev(), d@) <= rooted_calls(duo.n() as int, duo.count() as int) - log_calls(duo.n() as int)
                 &&& file_sure(d0.media) ==> steps(d0, d@, tame(d0.media))
                 &&& fair(e, d0)
@@ -1713,6 +1741,7 @@ impl<D: Disk> Store<D> {
                 &&& steps(d0, d.dev(), any())
                 &&& d.duo.n() == x.o1.n()
                 &&& d.flushes() == x.o1.flushes()
+                &&& d.since() == x.o1.since()
                 &&& calls(x.o1.dev(), d.dev()) <= rooted_calls(x.o1.n() as int, x.o1.count() as int) - log_calls(x.o1.n() as int)
                 &&& file_sure(d0.media) || !d0.faulty ==> forall|t: Pgs| #[trigger]
                     picks(d.file(), t) ==> after_crash(d0.media, Some(trim(redo(t, d.synced()))))
@@ -1720,6 +1749,7 @@ impl<D: Disk> Store<D> {
             },
             r matches Err((e, d)) ==> {
                 &&& steps(d0, d@, any())
+                &&& always(d@.trace, x.o1.since() as int, x.o1.flushes())
                 &&& calls(x.o1.dev(), d@) <= rooted_calls(x.o1.n() as int, x.o1.count() as int) - log_calls(x.o1.n() as int)
                 &&& file_sure(d0.media) ==> steps(d0, d@, tame(d0.media))
                 &&& fair(e, d0)
@@ -2239,6 +2269,7 @@ proof fn lemma_new_root<D: Disk>(x: Moved<D>, d0: DiskState, duo: Duo<D>, tree: 
         duo.log().gen() == x.o1.log().gen(),
         encode(rs).len() <= duo.flushes().load() * (cap_of(duo.n() as int) + 2),
         duo.flushes() == x.o1.flushes(),
+        duo.since() == x.o1.since(),
         rests(tree.maps(), duo.file(), x.n as int),
         root_pages(rs[0], x.o.n() as int) == x.n,
         tree.n == x.n == page_count(x.o.count() as int),

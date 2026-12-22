@@ -94,7 +94,8 @@ fn main() -> Result<(), String> {
 - **Connections** are numbers. Each has at most one transaction open. A `session::Sql` is for one thread.
 - **A statement outside BEGIN and COMMIT** is a transaction by itself, on the drive when `run` returns.
 - **An error of SQL** changes nothing, and an open transaction goes on. An error of the store ends the transaction.
-- **A conflict** is met by running the transaction again, as `pay` does. A transaction that wrote nothing never has one.
+- **A conflict** is met by running the transaction again, as `pay` does; with threads, `Session::transact(|t| ..)` does it: BEGIN, your function, COMMIT; again from the start if others were faster or the file was made longer; rolled back if the function returns an `Err` or
+  panics; and an error that ended the transaction cannot be taken for success. The function should do nothing outside of the database that must not happen twice. `Db::transact` is the same for keys and values. A transaction that wrote nothing never has one.
 - **What a transaction keeps.** It holds its statements and a copy of their answers in memory until it ends, 64 MiB at most; `Sql::set_limit` sets another
   limit. A transaction that only read may go on reading past the limit and then keeps nothing. One that has written, or writes after that, gets
   `Fail::Limit` and is rolled back. A limit of 0 is for a transaction that only reads. Send ROLLBACK or COMMIT when done.
@@ -102,7 +103,7 @@ fn main() -> Result<(), String> {
 - **The short way, with threads:** `db_guard::file::SqlFile::open_or_create(path, size, growth)`. It makes the file whole or not at all, refuses one that is in use, damaged or something else, and makes it longer when it is full, up to a limit; a statement
   outside of BEGIN and COMMIT is then run again and nobody notices, open transactions are rolled back and can be run again, and a `reader` says `Closed` and is taken anew. `again(turn)` opens it after `Io`. `compact` makes the file as short as its contents allow, and `compact_with(log)` gives it a longer log after `TooBig`; both while the program goes on, whose calls wait meanwhile. All else is as in the next points.
 - **A backup while the database is in use:** `dbkv::copy` (keys and values) and `dbkv::session::copy` (SQL) copy a snapshot in steps, with other
-  transactions between them, and `backup` of `db_guard::Db` and `db_guard::sql::Sql` beside other threads; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
+  transactions between them, and `backup` of `db_guard::Db` and `db_guard::sql::Sql` beside other threads; `SqlFile::backup_to(path)` does it for a file in use, `db_cli::backup` for one that is not, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
   is around it is tested: `kvdb/backup.md`.
 - **Commits with one flush instead of two:** `create_as(.., Flushes::One)` of `Sql`, `Database` and `SqlFile`, or `dbsh --one-flush`, when the file is made and for as long as it lives. A commit takes about 0.6 of the time, half of it
   where a flush is slow (`bench.md`). All guarantees below stay on the premises below. What goes is a help beyond them: if the drive loses one write of the log though it said it was flushed, a file with two flushes still has all commits or is refused; one

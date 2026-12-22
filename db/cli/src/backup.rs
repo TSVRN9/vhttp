@@ -117,13 +117,15 @@ pub struct Backup<S: Source> {
     snap: S::Snap,
     stage: Stage,
     size: Size,
+    /// The copy is to take the place of the source's file.
+    owner: bool,
 }
 
 impl<S: Source> Backup<S> {
     /// The snapshot is the contents now. `like` is the file of the source: the copy gets a log as long.
     pub fn begin(src: &mut S, like: &Path) -> Result<Self, String> {
         let size = Size { log: log_like(like)?, pages: 0 };
-        Ok(Backup { snap: src.begin()?, stage: Stage::Count(vec![], Need::default()), size })
+        Ok(Backup { snap: src.begin()?, stage: Stage::Count(vec![], Need::default()), size, owner: false })
     }
 
     /// A bounded piece of work on what is to be the file `to`; `true` when nothing is left but `finish`.
@@ -155,9 +157,8 @@ impl<S: Source> Backup<S> {
     }
 
     fn copy_to(&self, like: &Path, to: &Path) -> Result<Stage, String> {
-        let (draft, disk) = draft(to, self.size)?;
-        // nobody may read the copy who may not read the original
-        draft.allow(std::fs::metadata(like).map_err(|e| at(like, e))?.permissions()).map_err(|e| at(to, e))?;
+        let old = std::fs::metadata(like).map_err(|e| at(like, e))?;
+        let (draft, disk) = Draft::like(to, self.size, &old, self.owner).map_err(|e| opened(to, e))?;
         let c = S::copier(&self.snap, disk, self.size.log, content(like)?).map_err(|e| why(Stop::Dest(e)))?;
         Ok(Stage::Copy(draft, c))
     }
@@ -181,9 +182,10 @@ pub fn why(s: Stop) -> String {
 }
 
 /// `log`: the blocks of the copy's log, if not as many as the original has.
-fn run<S: Source>(src: &mut S, like: &Path, to: &Path, log: Option<u64>) -> Result<(Draft, Database<FileDisk>), String> {
+fn run<S: Source>(src: &mut S, like: &Path, to: &Path, log: Option<u64>, owner: bool) -> Result<(Draft, Database<FileDisk>), String> {
     let mut b = Backup::begin(src, like)?;
     b.size.log = log.unwrap_or(b.size.log);
+    b.owner = owner;
     let r = loop {
         match b.step(src, like, to, STEP) {
             Ok(true) => break Ok(()),
@@ -200,7 +202,7 @@ fn run<S: Source>(src: &mut S, like: &Path, to: &Path, log: Option<u64>) -> Resu
 /// For a source that others use meanwhile, take `Backup` and its steps.
 pub fn backup<S: Source>(src: &mut S, like: &Path, to: &Path) -> Result<(), String> {
     must_be_free(to)?;
-    let (draft, _db) = run(src, like, to, None)?;
+    let (draft, _db) = run(src, like, to, None, false)?;
     draft.publish().map_err(|e| opened(to, e.into()))
 }
 
@@ -224,7 +226,7 @@ fn remake(path: &Path, log: Option<u64>) -> Result<(u64, u64), String> {
     let old = disk.blocks() * BLOCK as u64;
     let lock = disk.lock().map_err(|e| at(path, e))?;
     let mut src = Database::open(disk).map_err(|e| at(path, refused(&e.why)))?;
-    let (draft, db) = run(&mut src, path, path, log)?;
+    let (draft, db) = run(&mut src, path, path, log, true)?;
     let new = draft.len().map_err(|e| at(path, e))?;
     if new >= old && log.is_none() {
         return Ok((old, old));

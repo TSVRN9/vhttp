@@ -12,7 +12,8 @@
 //! leaves it, and `open` finds the log without that commit and cannot tell (`Journal::lemma_lost` has nothing like it here). With one flush nothing could.
 //! A write lost within the log ends the log there, as silently; one that leaves a block of an older log with the same phase is refused, since every
 //! block has its place and its log's generation in it. If the last write of a `turn` is lost, the one that says which slot counts, `open` finds the log from before
-//! that turn, if nothing has been written over it.
+//! that turn, if nothing has been written over it. If the write of the slot itself is, it still says where the log began that it named last: the one before that,
+//! if that is there, or none, and then it is refused.
 use crate::crc::*;
 #[allow(unused_imports)]
 use crate::disk::*;

@@ -8,7 +8,7 @@ use db_disk::disk::{Disk, IoError, BLOCK};
 use names::{Fs, Number};
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt as _, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Relaxed, SeqCst}};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -81,7 +81,11 @@ impl Held {
 
     /// After a `Draft::replace` that failed: whether this, the file of that draft, has the name `path` now, and then for good. Until this said so nothing may be written to it, and until it said no nothing to the old one.
     pub fn settle(&self, path: &Path) -> io::Result<bool> {
-        names::settle(&Os, &self.longer, path)
+        names::settle(&OS, &self.longer, path)
+    }
+
+    pub fn metadata(&self) -> io::Result<std::fs::Metadata> {
+        self.longer.metadata()
     }
 
     /// Blocks in the file.
@@ -122,9 +126,31 @@ fn dir_of(path: &Path) -> PathBuf {
     }
 }
 
-/// The system.
+/// `Os`, but a file it makes has these rights before anything is in it, and until then none but its maker may open it.
 #[derive(Clone, Copy)]
-struct Os;
+struct Like {
+    mode: u32,
+    owner: Option<(u32, u32)>,
+}
+
+impl Like {
+    fn give(&self, h: &File) -> io::Result<()> {
+        if let Some((u, g)) = self.owner {
+            let m = h.metadata()?;
+            if (m.uid(), m.gid()) != (u, g) {
+                std::os::unix::fs::fchown(h, Some(u), Some(g)).map_err(|e| io::Error::new(e.kind(), "the new file would have another owner"))?;
+            }
+        }
+        h.set_permissions(std::fs::Permissions::from_mode(self.mode))
+    }
+}
+
+/// How files are made: as the process makes its files, or like another.
+#[derive(Clone, Copy)]
+struct Os(Option<Like>);
+
+/// Nothing is made here.
+const OS: Os = Os(None);
 
 impl Fs for Os {
     type H = Arc<Locked>;
@@ -138,7 +164,8 @@ impl Fs for Os {
     }
 
     fn open(&self, p: &Path, create: bool) -> io::Result<Self::H> {
-        OpenOptions::new().read(true).write(true).create(create).truncate(false).open(p).map(|f| Arc::new(Locked(f)))
+        let mode = if self.0.is_some() { 0o600 } else { 0o666 };
+        OpenOptions::new().read(true).write(true).create(create).truncate(false).mode(mode).open(p).map(|f| Arc::new(Locked(f)))
     }
 
     fn dup(&self, h: &Self::H) -> io::Result<Self::H> {
@@ -156,6 +183,9 @@ impl Fs for Os {
 
     fn zero(&self, h: &Self::H, blocks: u64) -> io::Result<()> {
         h.set_len(0)?;
+        if let Some(l) = &self.0 {
+            l.give(h)?;
+        }
         fill(h, 0, blocks)
     }
 
@@ -194,7 +224,14 @@ pub struct Draft(names::Draft<Os>);
 impl Draft {
     /// The file that is to be `path`, `blocks` blocks of zeros. Its temporary name is `path` and `-unfinished`; a file of that name is nobody's but a creation's, and is written over. `WouldBlock`: somebody is making one now.
     pub fn new(path: &Path, blocks: u64) -> io::Result<(Draft, FileDisk)> {
-        let (d, file) = names::Draft::new(Os, path, blocks)?;
+        let (d, file) = names::Draft::new(OS, path, blocks)?;
+        Ok((Draft(d), FileDisk::fresh(file, blocks)))
+    }
+
+    /// `new`, of a file that will hold what another holds, whose `Metadata` are `old`: at no time may anybody read it who may not read that one. `owner`: it is to take its place, and has the same owner and group, or this fails.
+    pub fn like(path: &Path, blocks: u64, old: &std::fs::Metadata, owner: bool) -> io::Result<(Draft, FileDisk)> {
+        let like = Like { mode: old.permissions().mode() & 0o7777, owner: owner.then(|| (old.uid(), old.gid())) };
+        let (d, file) = names::Draft::new(Os(Some(like)), path, blocks)?;
         Ok((Draft(d), FileDisk::fresh(file, blocks)))
     }
 
@@ -261,7 +298,7 @@ impl FileDisk {
     /// durable on return, so later writes change no metadata. A crash before that can leave a shorter file, which `Draft` does not.
     pub fn create(path: &Path, blocks: u64) -> io::Result<FileDisk> {
         let file = OpenOptions::new().read(true).write(true).create_new(true).open(path).map(|f| Arc::new(Locked(f)))?;
-        let r = file.try_lock().map_err(io::Error::from).and_then(|()| Os.zero(&file, blocks)).and_then(|()| Os.sync_dir(path)).map(|()| Self::fresh(file, blocks));
+        let r = file.try_lock().map_err(io::Error::from).and_then(|()| OS.zero(&file, blocks)).and_then(|()| OS.sync_dir(path)).map(|()| Self::fresh(file, blocks));
         if r.is_err() {
             let _ = std::fs::remove_file(path);
         }
@@ -301,8 +338,8 @@ impl FileDisk {
     /// counted. What it holds is read from the drive.
     pub fn open(path: &Path) -> io::Result<FileDisk> {
         // the lock keeps a second process from writing the file (assumption 5), and `create` from still growing it
-        let file = names::open(&Os, path)?;
-        names::tidy(&Os, &file, path)?;
+        let file = names::open(&OS, path)?;
+        names::tidy(&OS, &file, path)?;
         let drive = open_drive(path, &file)?;
         Self::found(file, drive, Arc::new(AtomicBool::new(true)))
     }

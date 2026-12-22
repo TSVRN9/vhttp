@@ -136,7 +136,7 @@ pub open spec fn others(h: Seq<Event>, t: nat) -> Seq<Event>
 
 /// All of a database but what transaction `t` does in it. A statement run in `t` keeps this (`OrderedMap::base`): the contents
 /// at open and now, what a crash leaves, every event that is not a call of `t`, and every transaction's snapshot.
-pub ghost struct Rest {
+pub ghost struct Rest<M> {
     pub t: nat,
     pub init: KvMap,
     pub state: KvMap,
@@ -146,6 +146,7 @@ pub ghost struct Rest {
     /// What it can leave.
     pub leaves: ISet<KvMap>,
     pub faulty: bool,
+    pub made: M,
     /// The writes there is room for.
     pub takes: ISet<Seq<Write>>,
     /// The pages left, and whether a number is left for one more version.
@@ -159,14 +160,14 @@ pub ghost struct Rest {
 
 /// The same for a map that borrows the database, with what the database is when the borrow ends.
 pub ghost struct Base<S: VersionedStore> {
-    pub rest: Rest,
+    pub rest: Rest<S::Made>,
     pub saved: Option<KvMap>,
     /// What `t` saw when the statement began.
     pub was: KvMap,
     pub end: TxnDb<S>,
 }
 
-pub open spec fn rest<S: VersionedStore>(db: &TxnDb<S>, t: nat) -> Rest {
+pub open spec fn rest<S: VersionedStore>(db: &TxnDb<S>, t: nat) -> Rest<S::Made> {
     Rest {
         t,
         init: db.init(),
@@ -175,6 +176,7 @@ pub open spec fn rest<S: VersionedStore>(db: &TxnDb<S>, t: nat) -> Rest {
         waiting: db.waiting(),
         leaves: ISet::new(|s: KvMap| db.leaves(s)),
         faulty: db.faulty(),
+        made: db.made(),
         takes: ISet::new(|ws: Seq<Write>| db.takes(ws)),
         spare: db.spare(),
         worn: db.worn(),
@@ -213,6 +215,7 @@ pub proof fn lemma_rest_same<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: n
         b.hist() == a.hist(),
         same_risk(a, b),
         b.faulty() == a.faulty(),
+        b.made() == a.made(),
         b.newest(t) == a.newest(t),
         same_room(a, b),
         b.snapshot(u) == a.snapshot(u),

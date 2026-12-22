@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 pub mod file;
 pub mod sql;
+pub mod transact;
 
 use db_disk::disk::Disk;
 use dbkv::api::{Database, Error};
@@ -268,6 +269,22 @@ impl<D: Disk> Db<D> {
     pub fn begin(&self) -> Result<Txn<D>, Error> {
         let t = self.0.pass(|db| db.begin().map_err(|f| f.why))?;
         Ok(Txn { txn: Some(t), wrote: false, db: self.0.clone() })
+    }
+
+    /// Runs `f` as one transaction and commits it (`Txn::commit`). If it conflicts with others, nothing of it has happened, and `f` is run again from its start, on what is there then: so it should do nothing outside of the
+    /// database that must not be done twice. If `f` returns `Err`, or panics, all is rolled back. `Io` leaves open whether it was committed, and is never followed by another try.
+    pub fn transact<T, E: From<Error>>(&self, mut f: impl FnMut(&mut Txn<D>) -> Result<T, E>) -> Result<T, E> {
+        let mut tries = 0u32;
+        loop {
+            tries = tries.saturating_add(1);
+            let mut t = self.begin()?;
+            let x = f(&mut t)?;
+            match t.commit() {
+                Ok(()) => return Ok(x),
+                Err(Error::Conflict) => transact::rest(tries),
+                Err(e) => return Err(e.into()),
+            }
+        }
     }
 
     /// `Ok`: every commit so far survives any crash.

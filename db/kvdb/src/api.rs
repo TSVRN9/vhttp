@@ -5,7 +5,7 @@
 //! A call takes the database out of the handle and puts it back when it is done. So if a call panics (only a device can),
 //! the handle is left empty and every later call is refused as `Closed`: nobody sees a half-changed database.
 #[cfg(verus_only)]
-use crate::db::{device, flushes, past, reopens};
+use crate::db::{device, flushes, past, reopens, since};
 use crate::db::Db;
 use db_disk::disk::Disk;
 #[cfg(verus_only)]
@@ -23,6 +23,8 @@ use db_txn::key::{copy, succ_of};
 use db_txn::range::copy_opt;
 use db_disk::either::Flushes;
 use dbpager::duo::Content;
+#[cfg(verus_only)]
+use dbpager::duo::{kind_found, kind_kept};
 #[cfg(verus_only)]
 use dbpager::kv::{harmless, recovers_to};
 #[cfg(verus_only)]
@@ -146,6 +148,7 @@ pub open spec fn quiet<D: Disk>(a: &Db<D>, b: &Db<D>) -> bool {
 pub open spec fn but_lent<D: Disk>(a: &Db<D>, b: &Db<D>) -> bool {
     &&& b.init() == a.init()
     &&& b.faulty() == a.faulty()
+    &&& b.made() == a.made()
     &&& forall|t: nat| #[trigger] born(a.history(), t) ==> born(b.history(), t) && b.snapshot(t) == a.snapshot(t)
 }
 
@@ -444,12 +447,13 @@ impl<D: Disk> Database<D> {
                 &&& steps(dev@, device(&d.db()), any())
                 &&& db_disk::disk::calls(dev@, device(&d.db())) <= checked_calls(flushes(&d.db()), d.db().store().kv().room().log as int, dev@.blocks() as int)
                 &&& !recovers_to(m).contains(None) ==> harmless(dev@, device(&d.db()))
+                &&& kind_found(dev@, !recovers_to(m).contains(None), flushes(&d.db()), since(&d.db()))
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& fair(e.why, dev@)
                 &&& gave_up_checked(dev@, e.dev@)
-                &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@)
+                &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@) && kind_kept(dev@, e.dev@)
                 &&& {
                     ||| dev@.faulty
                     ||| recovers_to(dev@.media).contains(None)
@@ -481,12 +485,14 @@ impl<D: Disk> Database<D> {
                 &&& steps(dev@, device(&d.db()), any())
                 &&& db_disk::disk::calls(dev@, device(&d.db())) <= open_calls(flushes(&d.db()), d.db().store().kv().room().log as int, dev@.blocks() as int)
                 &&& harmless(dev@, device(&d.db()))
+                &&& kind_found(dev@, true, flushes(&d.db()), since(&d.db()))
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& fair(e.why, dev@)
                 &&& gave_up(dev@, e.dev@)
                 &&& harmless(dev@, e.dev@)
+                &&& kind_kept(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
     {
@@ -1094,3 +1100,21 @@ impl<D: Disk> Database<D> {
 }
 
 } // verus!
+
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Error::Closed => write!(f, "the database is closed: its device failed earlier, or a call panicked"),
+            Error::NoTxn => write!(f, "the transaction has ended"),
+            Error::Conflict => write!(f, "another transaction changed what this one read; run it again"),
+            Error::TooBig => write!(f, "the key or the value is too long, or the transaction does not fit the log"),
+            Error::Full => write!(f, "there is no room for more pages"),
+            Error::Read(w) => write!(f, "the device does not give what is stored: {w:?}"),
+            Error::Corrupt(w) => write!(f, "damaged: {w:?}"),
+            Error::Io => write!(f, "the device failed; open the database again to see what was kept"),
+            Error::Busy => write!(f, "the device is out for a flush; ask again"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}

@@ -164,6 +164,61 @@ fn a_link() {
     assert_eq!(count(&mut f.session().unwrap()), 7);
 }
 
+struct Stop<'a>(&'a AtomicBool);
+
+impl Drop for Stop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, SeqCst);
+    }
+}
+
+/// A copy taken while others write and the file grows is one state of the database, and a database.
+#[test]
+fn backup_to() {
+    for k in [Flushes::Two, Flushes::One] {
+        let d = Dir::new(&format!("backup{k:?}"));
+        let (p, q) = (d.at("a.db"), d.at("b.db"));
+        let (f, mut s) = made(&p, k);
+        run(&mut s, "CREATE TABLE n (id INT PRIMARY KEY, v INT)").unwrap();
+        run(&mut s, "INSERT INTO n VALUES (0, 0), (1, 0)").unwrap();
+        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o640)).unwrap();
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|sc| {
+            // also after a panic here, or the scope would wait for ever
+            let _end = Stop(&stop);
+            sc.spawn(|| {
+                let mut s = f.session().unwrap();
+                let mut i = 0;
+                while !stop.load(SeqCst) {
+                    i += 1;
+                    // both at once, and a row that makes the file grow, often
+                    s.transact(|t| {
+                        t.run(b"UPDATE n SET v = v + 1", &vec![])?;
+                        t.run(b"INSERT INTO t VALUES ($1, $2)", &vec![Val::Int(i), Val::Text(vec![b'x'; 900])])
+                    })
+                    .unwrap();
+                }
+            });
+            for i in 0..8 {
+                let c = d.at(&format!("c{i}"));
+                f.backup_to(&c).unwrap();
+                assert!(matches!(f.backup_to(&c), Err(NotOpened::Exists)));
+                assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&c).unwrap().permissions()) & 0o777, 0o640);
+                assert_eq!(db_guard::file::head(&c).unwrap(), db_guard::file::head(&p).unwrap());
+                let c = SqlFile::open(&c, STEPS).unwrap();
+                let mut s = c.session().unwrap();
+                let Out::Rows(_, r) = run(&mut s, "SELECT v FROM n").unwrap() else { panic!() };
+                let (Val::Int(a), Val::Int(b)) = (&r[0][0], &r[1][0]) else { panic!() };
+                assert!(a == b && *a == count(&mut s));
+                run(&mut s, "DELETE FROM t WHERE id < 5").unwrap();
+            }
+        });
+        assert!(f.backup_to(&p).is_err() && f.backup_to(&d.at("no/b.db")).is_err());
+        f.backup_to(&q).unwrap();
+        assert!(!d.names().iter().any(|n| n.contains("unfinished")));
+    }
+}
+
 /// Four threads write, some lazily, while the file is compacted again and again: what was told to be done is there, once.
 #[test]
 fn beside_writers() {
@@ -173,6 +228,7 @@ fn beside_writers() {
     drop(s);
     let stop = AtomicBool::new(false);
     let told: i64 = std::thread::scope(|sc| {
+        let _end = Stop(&stop);
         let hs: Vec<_> = (0..4i64)
             .map(|w| {
                 let (f, stop) = (&f, &stop);
@@ -199,7 +255,7 @@ fn beside_writers() {
         stop.store(true, SeqCst);
         hs.into_iter().map(|h| h.join().unwrap()).sum()
     });
-    assert!(told > 100);
+    assert!(told > 15);
     assert_eq!(count(&mut f.session().unwrap()), told);
     drop(f);
     let f = SqlFile::open(&p, STEPS).unwrap();

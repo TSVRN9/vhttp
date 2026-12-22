@@ -1,6 +1,7 @@
 //! A SQL database in one file, for any number of threads: made whole or not at all, refused if it is something else, longer by itself when it is full, and open again after the device failed.
 //! Plain Rust around `crate::sql`; docs/db/kvdb/threads.md, "In a file".
 use crate::sql::{self, Reopen, Reopened, Sql};
+use crate::transact::{transact, Runs, Tx};
 pub use db_disk::either::Flushes;
 use db_disk::disk::{Disk, BLOCK};
 use db_disk_file::{FileDisk, Held, Lock};
@@ -13,8 +14,8 @@ use dbpager::duo::{made_for, Content};
 use dbpager::refused::{glance, Refused};
 use dbpager::tree::MOST;
 use dbpager::vol::{blocks_for, parts, MAX_LOG};
-use dbspec::seams::{DbError, Harm};
-use std::fs::{File, Permissions};
+use dbspec::seams::{Damage, DbError, Harm};
+use std::fs::{File, Metadata};
 use std::io::{self, ErrorKind, Read};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -45,7 +46,8 @@ impl std::fmt::Display for NotOpened {
             NotOpened::File(e) => write!(f, "the file: {e}"),
             NotOpened::InUse => write!(f, "the database is in use, or being made"),
             NotOpened::Exists => write!(f, "there is a file already"),
-            NotOpened::Size => write!(f, "no database has a log or as many pages as this"),
+            NotOpened::Size => write!(f, "no database has a log or as many pages as this, or a row is too long for the log"),
+            NotOpened::Refused(Refused::Io) => write!(f, "the device failed"),
             NotOpened::Refused(e) => write!(f, "no database of this format, or a damaged one: {e:?}"),
             NotOpened::Pairs => write!(f, "the database holds keys and values, not tables"),
             NotOpened::Stuck => write!(f, "a call that panicked has the device until the process ends"),
@@ -72,6 +74,16 @@ pub struct Size {
     pub pages: u64,
 }
 
+impl Size {
+    /// The length of a file; `Size` if there is no such database.
+    fn blocks(&self) -> Result<u64, NotOpened> {
+        if !(5..=MAX_LOG).contains(&self.log) || self.pages > MOST {
+            return Err(NotOpened::Size);
+        }
+        Ok(blocks_for(self.log, self.pages))
+    }
+}
+
 impl Default for Size {
     /// 4 MiB, as SQLite's log before a checkpoint, and 64 MiB.
     fn default() -> Self {
@@ -85,16 +97,14 @@ pub struct Draft(db_disk_file::Draft);
 impl Draft {
     /// The file that is to be `path`, of `size`, with zeros.
     pub fn new(path: &Path, size: Size) -> Result<(Draft, FileDisk), NotOpened> {
-        if !(5..=MAX_LOG).contains(&size.log) || size.pages > MOST {
-            return Err(NotOpened::Size);
-        }
-        let (d, disk) = db_disk_file::Draft::new(path, blocks_for(size.log, size.pages))?;
+        let (d, disk) = db_disk_file::Draft::new(path, size.blocks()?)?;
         Ok((Draft(d), disk))
     }
 
-    /// Who may read and write it.
-    pub fn allow(&self, p: Permissions) -> io::Result<()> {
-        std::fs::set_permissions(self.0.temporary(), p)
+    /// `new`, of a copy of the file whose `Metadata` are `old` (`db_disk_file::Draft::like`).
+    pub fn like(path: &Path, size: Size, old: &Metadata, owner: bool) -> Result<(Draft, FileDisk), NotOpened> {
+        let (d, disk) = db_disk_file::Draft::like(path, size.blocks()?, old, owner)?;
+        Ok((Draft(d), disk))
     }
 
     pub fn len(&self) -> io::Result<u64> {
@@ -210,7 +220,8 @@ impl Home {
         self.place.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn open(&self) -> Result<session::Sql<FileDisk>, NotOpened> {
+    /// The file, after it is known which it is.
+    fn settled(&self) -> Result<MutexGuard<'_, Place>, NotOpened> {
         let mut at = self.place();
         if let Some((new, logs)) = &at.new {
             // while this fails neither may be used: a commit into the one without the name would be lost
@@ -220,26 +231,33 @@ impl Home {
             }
             at.new = None;
         }
-        open(at.file.open()?)
+        Ok(at)
+    }
+
+    fn open(&self) -> Result<session::Sql<FileDisk>, NotOpened> {
+        open(self.settled()?.file.open()?)
     }
 
     /// A copy with nothing in it that is not needed, in the place of the file, which nobody has open; the length before and after. `None`: the file is as short as it gets.
     /// The copy is the database to go on with: that it holds the same tables is proved (`SqlSnap::finish`).
     fn remake(&self, log: Option<u64>) -> Result<(Option<session::Sql<FileDisk>>, (u64, u64)), NotOpened> {
-        let at = self.place();
+        let at = self.settled()?;
         let (file, was) = (at.file.clone(), log_like(at.logs).ok_or(NotOpened::Size)?);
         drop(at);
+        // `replace` looks again, but that is after all the work
+        if !file.settle(&self.path)? {
+            return Err(NotOpened::File(io::Error::other("another file has the name now, or none")));
+        }
         let disk = file.open()?;
         let (before, lock) = (disk.blocks(), disk.lock()?);
-        // nobody may read the copy who may not read the original
-        let may = std::fs::metadata(&self.path)?.permissions();
+        let like = file.metadata()?;
         let mut src = open(disk)?;
         let c = src.connect();
-        let snap = SqlSnap::begin(&mut src, c).map_err(|_| broken())?;
+        let snap = SqlSnap::begin(&mut src, c).map_err(|_| broken("the file's device failed"))?;
         let mut need = Need::default();
         let mut from = Some(vec![]);
         while let Some(k) = from {
-            let rows = snap.rows(&mut src, &k, STEP).map_err(|_| broken())?;
+            let rows = snap.rows(&mut src, &k, STEP).map_err(|e| copying(Stop::Source(e)))?;
             need.add(&rows.rows);
             from = rows.next;
         }
@@ -248,8 +266,7 @@ impl Home {
             if log.is_none() && blocks_for(size.log, size.pages) >= before {
                 return Ok((None, (before, before)));
             }
-            let (draft, disk) = Draft::new(&self.path, size)?;
-            draft.allow(may.clone())?;
+            let (draft, disk) = Draft::like(&self.path, size, &like, true)?;
             let new = Arc::new(disk.hold(draft.0.temporary())?);
             let mut copy = snap.copier(disk, size.log).map_err(|_| NotOpened::Size)?;
             let done = loop {
@@ -257,14 +274,14 @@ impl Home {
                     Ok(false) => {},
                     Ok(true) => break true,
                     Err(Stop::Dest(Error::Full)) => break false,
-                    Err(_) => return Err(broken()),
+                    Err(e) => return Err(copying(e)),
                 }
             };
             if !done {
                 size.pages += size.pages / 2;
                 continue;
             }
-            let db = snap.finish(copy).map_err(|_| broken())?;
+            let db = snap.finish(copy).map_err(|_| broken("the copy's device failed"))?;
             let (after, logs) = (new.blocks()?, parts(size.log));
             let r = draft.replace(&lock);
             let mut at = self.place();
@@ -300,8 +317,19 @@ impl Home {
     }
 }
 
-fn broken() -> NotOpened {
-    NotOpened::File(io::Error::other("a device failed, of the file or of its copy"))
+fn broken(what: &str) -> NotOpened {
+    NotOpened::File(io::Error::other(what))
+}
+
+fn copying(e: Stop) -> NotOpened {
+    match e {
+        Stop::Source(Error::Read(place)) => NotOpened::Refused(Refused::Damaged(Damage { place, kind: Harm::Unreadable })),
+        Stop::Source(Error::Corrupt(place)) => NotOpened::Refused(Refused::Damaged(Damage { place, kind: Harm::Wrong })),
+        Stop::Source(_) => broken("the file's device failed"),
+        // an entry that does not fit the new log
+        Stop::Dest(Error::TooBig) => NotOpened::Size,
+        Stop::Dest(_) => broken("the copy's device failed, or has no room"),
+    }
 }
 
 fn open(disk: FileDisk) -> Result<session::Sql<FileDisk>, NotOpened> {
@@ -315,7 +343,7 @@ fn open(disk: FileDisk) -> Result<session::Sql<FileDisk>, NotOpened> {
 ///
 /// It stays with its file, whatever becomes of the name: renamed or deleted, the file is used, and made longer, until this is closed.
 ///
-/// The lock is the open file's: a child process has it too between `fork` and `exec`, so opening a file just closed can say `InUse` for a moment in a program that starts others.
+/// Closed, the file can be opened again at once, also in a program that is just starting others: the lock is given back, not only closed. If the program is killed at such a moment, the child has it until it runs its own program.
 #[derive(Clone)]
 pub struct SqlFile {
     db: Sql<FileDisk>,
@@ -382,17 +410,46 @@ impl SqlFile {
         Ok(SqlFile { db: Sql::new(db), home: Arc::new(home) })
     }
 
+    /// Copies what is committed now into the new file `to`, while others read and write. It has that name only once it is whole and on the drive, may be read by whom this file may be read, and is a database of its own, with as much room and as long a log as this;
+    /// a file that is there is not touched (`Exists`). If this file is made longer or compacted meanwhile, it begins anew, with what is committed then; and that time who wants to do either waits until the copy is there, a statement that finds the file full too.
+    pub fn backup_to(&self, to: &Path) -> Result<(), NotOpened> {
+        must_be_free(to)?;
+        let (mut room, mut tries) = (0, 0);
+        loop {
+            // or who writes fast enough would never let it finish
+            let _still = (tries > 0).then(|| self.home.failed.lock().unwrap_or_else(PoisonError::into_inner));
+            let turn = self.db.turn();
+            let (file, logs) = {
+                let at = self.home.place();
+                (at.file.clone(), at.logs)
+            };
+            let pages = file.blocks()?.saturating_sub(logs).saturating_add(room).min(MOST);
+            let size = Size { log: log_like(logs).ok_or(NotOpened::Size)?, pages };
+            let (draft, disk) = Draft::like(to, size, &file.metadata()?, false)?;
+            match self.db.backup(disk, size.log, STEP) {
+                Ok(_copy) => return Ok(draft.publish()?),
+                // the same entries can take a little more in another order
+                Err(Stop::Dest(Error::Full)) if pages < MOST => room += pages / 4 + 256,
+                // more than twice: somebody calls `again`
+                Err(Stop::Source(Error::Closed)) if tries < 8 && self.db.turn() != turn => tries += 1,
+                Err(e) => return Err(copying(e)),
+            }
+        }
+    }
+
     /// Makes the file as short as its entries allow, with a little room, while the program goes on using it: a copy takes its place. Its length before and after, in bytes; the same twice if it was as short.
     ///
-    /// Calls of others wait until it is done, some 10 us an entry, and as when the file is made longer, what is open ends: transactions (`RolledBack`) and every `Reader` (`Closed`). It takes room on the drive for both files.
+    /// Calls of others wait until it is done, some 10 us for a short row and 40 for one of a KiB, about half of that if there is nothing to gain, and as when the file is made longer, what is open ends: transactions (`RolledBack`) and every `Reader` (`Closed`). It takes room on the drive for both files.
     /// If it fails the database goes on, in the old file or in the new one, which hold the same; unless opening that fails: then all calls say `Closed`, and `again` tries once more.
-    /// It refuses if the file no longer has the name that it was opened by.
+    /// It refuses if the file no longer has the name that it was opened by (that of the file itself, if that was a link's), and if the new file could not have the same owner and group. Another hard link keeps the old file, which is then another database.
     pub fn compact(&self) -> Result<(u64, u64), NotOpened> {
         self.remake(None)
     }
 
-    /// `compact`, with a log of `log` blocks from now on, whatever that makes of the file's length: for a transaction that was `TooBig`, since each page that one changes takes a block of the log.
+    /// `compact`, with a log of `log` blocks from now on, whatever that makes of the file's length (`Size`, if it is too short for the longest row there is): for a transaction that was `TooBig`, since each page that one changes takes a block of the log.
     pub fn compact_with(&self, log: u64) -> Result<(u64, u64), NotOpened> {
+        // before anybody's transaction ends for it
+        Size { log, pages: 0 }.blocks()?;
         self.remake(Some(log))
     }
 
@@ -460,6 +517,16 @@ impl Session {
         self.it.sync()
     }
 
+    /// `sql::Session::transact`; when the file is full it is made longer, and `f` run again. `Full` comes only when it cannot get longer.
+    pub fn transact<T, E: From<Fail>>(&mut self, f: impl FnMut(&mut Tx) -> Result<T, E>) -> Result<T, E> {
+        transact(self, f)
+    }
+
+    /// No transaction is open, and none is lost.
+    pub fn is_idle(&self) -> bool {
+        self.it.is_idle()
+    }
+
     /// The `turn` of the database that the last statement ran on, for `SqlFile::again`.
     pub fn turn(&self) -> u64 {
         self.it.turn()
@@ -474,6 +541,18 @@ impl Session {
                 return r;
             }
         }
+    }
+}
+
+impl Runs for Session {
+    fn run(&mut self, sql: &[u8], params: &Vec<Value>) -> Result<Out, Fail> {
+        Session::run(self, sql, params)
+    }
+    fn is_idle(&self) -> bool {
+        self.it.is_idle()
+    }
+    fn behind(&self) -> bool {
+        self.it.behind()
     }
 }
 

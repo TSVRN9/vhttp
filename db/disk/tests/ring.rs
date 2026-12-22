@@ -147,7 +147,7 @@ fn the_ring_comes_round() {
     }
 }
 
-/// A device with an old block somewhere, as if it had lost a write. An older log is refused, or the log ends there: it has the records before that block's commit, and
+/// A device with an old block somewhere in the log, as if it had lost a write. An older log is refused, or the log ends there: it has the records before that block's commit, and
 /// that is not noticed. Never anything else.
 #[test]
 fn a_lost_write_ends_the_log() {
@@ -185,6 +185,48 @@ fn a_lost_write_ends_the_log() {
     }
     println!("refused {refused}, whole {whole}, short {short}");
     assert!(refused > 20 && whole > 100 && short > 100, "{refused} {whole} {short}");
+}
+
+/// The same for the block that chooses which log counts and the two slots that say where a log starts: the last write of one of them lost. Without the choice the log
+/// is what it was before the last turn. With a slot that is a turn old the log is refused, or, if nothing has been written over it, it is the one before that.
+#[test]
+fn a_lost_choice_or_slot() {
+    let (mut back, mut older, mut refused, mut whole) = (0, 0, 0, 0);
+    for seed in 1..=10 {
+        let mut sim = Sim::zeros(29, false, seed);
+        let mut w = Ring::create(LOG, &mut sim).unwrap();
+        // the log as each turn left it when the next one came
+        let mut logs = vec![vec![], vec![vec![1]]];
+        w.turn(&mut sim, &logs[1]).unwrap();
+        let now = |s: &Sim| -> Vec<Vec<u8>> { s.0.borrow().disk.iter().map(|b| b.may.last().unwrap().clone()).collect() };
+        let mut past = vec![now(&sim)];
+        for i in 0..60u8 {
+            let (what, len) = { let r = &mut sim.0.borrow_mut().rng; (r.next(5), r.next(9000)) };
+            let rec = vec![i; len as usize];
+            if what == 0 || w.append(&rec).is_err() {
+                logs.push(vec![vec![i, 1]]);
+                w.turn(&mut sim, logs.last().unwrap()).unwrap();
+            } else {
+                w.sync(&mut sim).unwrap();
+                logs.last_mut().unwrap().push(rec);
+            }
+            let image = now(&sim);
+            let n = logs.len();
+            for b in LOG.lo as usize..LOG.lo as usize + 3 {
+                let Some(old) = past.iter().rev().map(|p| &p[b]).find(|x| **x != image[b]) else { continue };
+                let disk = image.iter().enumerate().map(|(c, x)| Block { may: vec![if c == b { old.clone() } else { x.clone() }], loose: false }).collect();
+                match Ring::open(LOG, &mut Sim::new(disk, false, 1)) {
+                    Ok((_, recs)) if b == LOG.lo as usize => { assert!(recs == logs[n - 2]); back += 1; }
+                    Ok((_, recs)) if recs == logs[n - 1] => whole += 1,
+                    Ok((_, recs)) => { assert!(recs == logs[n - 3]); older += 1; }
+                    Err(e) => { assert!(b != LOG.lo as usize && e == WalError::Corrupt); refused += 1; }
+                }
+            }
+            past.push(image);
+        }
+    }
+    println!("choice: back {back}; slot: back {older}, refused {refused}, whole {whole}");
+    assert!(back > 100 && older > 20 && refused > 20 && whole > 100, "{back} {older} {refused} {whole}");
 }
 
 /// The write that lost says which slot counts: the log from before the turn is found.

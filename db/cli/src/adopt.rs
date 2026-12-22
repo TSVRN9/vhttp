@@ -2,7 +2,7 @@
 //! it can and has a new database, the model, make the same tables with ordinary statements. If something is misread here, or the file holds anything but tables, the two are not the
 //! same and the file is refused. Also the schema of a database as SQL, read the same way.
 use crate::backup::{why, Source};
-use crate::files::{at, device, draft, log_like, Draft, FileSql, Size};
+use crate::files::{at, device, log_like, opened, Draft, FileSql, Size};
 use crate::count::Tallies;
 use crate::shell::literal;
 use db_disk::disk::Disk;
@@ -299,8 +299,8 @@ pub fn adopt(path: &Path) -> Result<(FileSql, Tallies), String> {
     let mut db = Database::open(dev).map_err(|e| at(path, format!("cannot be opened: {:?}", e.why)))?;
     loop {
         // it never gets a name of its own, and is gone when `draft` is
-        let (draft, disk) = draft(path, size)?;
-        draft.allow(std::fs::metadata(path).map_err(|e| at(path, e))?.permissions()).map_err(|e| at(path, e))?;
+        let old = std::fs::metadata(path).map_err(|e| at(path, e))?;
+        let (draft, disk) = Draft::like(path, size, &old, false).map_err(|e| opened(path, e))?;
         let mut model = Sql::create(disk, size.log).map_err(|e| at(path, format!("no model: {e:?}")))?;
         match replay(&mut db, &mut model) {
             Ok(()) => {}

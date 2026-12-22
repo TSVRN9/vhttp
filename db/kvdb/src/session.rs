@@ -39,6 +39,8 @@ use db_disk::disk::Disk;
 use db_disk::either::Flushes;
 use dbpager::duo::Content;
 #[cfg(verus_only)]
+use dbpager::duo::{kind_found, kind_kept};
+#[cfg(verus_only)]
 use db_disk::disk::{steps, Media};
 #[cfg(verus_only)]
 use dbpager::store::{gave_up, open_calls, sized};
@@ -491,6 +493,7 @@ impl<D: Disk> Sql<D> {
         &&& b.torn() == a.torn()
         &&& b.maybe() == a.maybe()
         &&& b.db().faulty() == a.db().faulty()
+        &&& b.db().made() == a.db().made()
     }
 
     /// Nothing a crash could see.
@@ -502,6 +505,7 @@ impl<D: Disk> Sql<D> {
         &&& same_risk(&a.db, &b.db)
         &&& b.late == a.late
         &&& b.db.faulty() == a.db.faulty()
+        &&& b.db.made() == a.db.made()
         &&& same_room(&a.db, &b.db)
         &&& b.maybe == a.maybe
         &&& b.torn == a.torn
@@ -878,6 +882,7 @@ impl<D: Disk> Sql<D> {
             },
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
+            final(self).db().made() == old(self).db().made(),
             final(self).core(),
             final(self).db.lent() is None,
             Self::aside(old(self), final(self), c as int),
@@ -1027,6 +1032,7 @@ impl<D: Disk> Sql<D> {
             old(self).db.newest(t as nat) || old(self).db.reads_only(t as nat),
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
+            final(self).db().made() == old(self).db().made(),
             final(self).core(),
             final(self).db.lent() is None,
             Self::later(old(self), final(self), lazy),
@@ -1177,6 +1183,7 @@ impl<D: Disk> Sql<D> {
             old(self).conns@[c as int].said is Some,
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
+            final(self).db().made() == old(self).db().made(),
             final(self).core(),
             final(self).db.lent() is None,
             Self::quiet(old(self), final(self)),
@@ -1281,6 +1288,7 @@ impl<D: Disk> Sql<D> {
             rests(old(self).conns@[c as int]),
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
+            final(self).db().made() == old(self).db().made(),
             final(self).core(),
             final(self).db.lent() is None,
             Self::later(old(self), final(self), lazy),
@@ -1358,6 +1366,7 @@ impl<D: Disk> Sql<D> {
             !(word(sql@) is Begin),
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
+            final(self).db().made() == old(self).db().made(),
             final(self).core(),
             final(self).db.lent() is None,
             Self::later(old(self), final(self), lazy),
@@ -1557,6 +1566,7 @@ impl<D: Disk> Sql<D> {
             old(self).inv(),
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
+            final(self).db().made() == old(self).db().made(),
             final(self).inv(),
             Self::later(old(self), final(self), false),
             Self::rest_kept(old(self), final(self), c as int),
@@ -1581,6 +1591,7 @@ impl<D: Disk> Sql<D> {
             old(self).inv(),
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
+            final(self).db().made() == old(self).db().made(),
             final(self).inv(),
             Self::later(old(self), final(self), true),
             Self::rest_kept(old(self), final(self), c as int),
@@ -1604,6 +1615,7 @@ impl<D: Disk> Sql<D> {
             old(self).inv(),
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
+            final(self).db().made() == old(self).db().made(),
             final(self).inv(),
             Self::later(old(self), final(self), lazy),
             Self::rest_kept(old(self), final(self), c as int),
@@ -1729,6 +1741,7 @@ impl<D: Disk> Sql<D> {
         &&& b.maybe() == a.maybe()
         &&& b.torn() == a.torn()
         &&& b.db().faulty() == a.db().faulty()
+        &&& b.db().made() == a.db().made()
         &&& b.late() == a.late() || b.late() == 0 && !b.dead()
     }
 
@@ -1839,6 +1852,7 @@ impl<D: Disk> Sql<D> {
             self.db.inv(),
             self.db.state() == a.db.state(),
             self.db.faulty() == a.db.faulty(),
+            self.db.made() == a.db.made(),
             !self.db.dead() && self.late@ == 0 ==> self.db.waiting() == 0,
             forall|s: KvMap| #[trigger] self.db.leaves(s) ==> a.db.leaves(s),
             forall|u: nat| #[trigger]
@@ -2045,12 +2059,14 @@ impl<D: Disk> Sql<D> {
                 &&& steps(dev@, device(&d.db()), any())
                 &&& db_disk::disk::calls(dev@, device(&d.db())) <= open_calls(flushes(&d.db()), d.db().store().kv().room().log as int, dev@.blocks() as int)
                 &&& harmless(dev@, device(&d.db()))
+                &&& kind_found(dev@, true, flushes(&d.db()), since(&d.db()))
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& fair(e.why, dev@)
                 &&& gave_up(dev@, e.dev@)
                 &&& harmless(dev@, e.dev@)
+                &&& kind_kept(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
     {
@@ -2084,12 +2100,14 @@ impl<D: Disk> Sql<D> {
                 &&& steps(dev@, device(&d.db()), any())
                 &&& db_disk::disk::calls(dev@, device(&d.db())) <= checked_calls(flushes(&d.db()), d.db().store().kv().room().log as int, dev@.blocks() as int)
                 &&& harmless(dev@, device(&d.db()))
+                &&& kind_found(dev@, true, flushes(&d.db()), since(&d.db()))
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& fair(e.why, dev@)
                 &&& gave_up_checked(dev@, e.dev@)
                 &&& harmless(dev@, e.dev@)
+                &&& kind_kept(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
     {
@@ -2148,7 +2166,7 @@ impl core::fmt::Display for Fail {
             Fail::Store(DbError::Io) => write!(f, "the device failed; open the database again to see what was kept"),
             Fail::Store(DbError::Busy) => write!(f, "the device is out for a flush; run it again"),
             Fail::Store(e) => write!(f, "the store: {e:?}; the transaction is rolled back"),
-            Fail::RolledBack => write!(f, "the transaction was rolled back by an earlier error; ROLLBACK ends it"),
+            Fail::RolledBack => write!(f, "the transaction was rolled back, by an earlier error or since the database was opened again; ROLLBACK ends it"),
             Fail::Closed => write!(f, "the database or the snapshot is closed"),
             Fail::NoConn => write!(f, "no such connection"),
         }

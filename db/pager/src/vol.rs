@@ -530,6 +530,22 @@ impl<D: Disk> Vol<D> {
         self.flushes
     }
 
+    /// The state of the trace from which on block 0 has said that, whenever a crash comes (`dbpager::duo::Duo::since`).
+    pub closed spec fn since(&self) -> nat {
+        self.st().since()
+    }
+
+    /// A crash now, or in any call since the file was made or opened, leaves a file with the same kind of log.
+    pub proof fn lemma_kind(&self)
+        requires
+            self.inv(),
+        ensures
+            self.since() < self.dev().trace.len(),
+            always(self.dev().trace, self.since() as int, self.flushes()),
+    {
+        self.st().lemma_kind();
+    }
+
     pub fn flushes_exec(&self) -> (k: Flushes)
         ensures
             k == self.flushes(),
@@ -786,6 +802,7 @@ impl<D: Disk> Vol<D> {
                 &&& steps(dev@, v.dev(), any())
                 &&& 2 <= v.cap() < dev@.blocks()
                 &&& v.flushes() is One ==> may_be_one(dev@)
+                &&& kind_found(dev@, file_sure(dev@.media), v.flushes(), v.since())
                 &&& calls(dev@, v.dev()) <= open_calls(v.flushes(), v.cap() as int, dev@.blocks() as int)
                 &&& file_sure(dev@.media) ==> unhurt(dev@, v.dev())
             },
@@ -793,7 +810,7 @@ impl<D: Disk> Vol<D> {
                 &&& steps(dev@, e.dev@, any())
                 &&& gave_up(dev@, e.dev@)
                 &&& fair(e.why, dev@)
-                &&& file_sure(dev@.media) ==> unhurt(dev@, e.dev@)
+                &&& file_sure(dev@.media) ==> unhurt(dev@, e.dev@) && kind_kept(dev@, e.dev@)
                 &&& dev@.faulty || !file_sure(dev@.media) || dev@.blocks() > usize::MAX
             },
     {
@@ -810,6 +827,9 @@ impl<D: Disk> Vol<D> {
                 lemma_steps_refl(d0, any());
                 assert(unhurt(d0, d0)) by {
                     reveal(unhurt);
+                }
+                assert(kind_kept(d0, d0)) by {
+                    reveal(always);
                 }
             }
             return Err(NotOpened { why: Refused::TooBig, dev });
@@ -853,6 +873,7 @@ impl<D: Disk> Vol<D> {
             v.dev() == store.dev(),
             v.cap() == store.cap(),
             v.flushes() == store.flushes(),
+            v.since() == store.since(),
             v.faulty() == store.faulty(),
             trust ==> v.came_from(m),
     {
@@ -904,6 +925,7 @@ impl<D: Disk> Vol<D> {
             self.dev() == self.st().dev(),
             self.cap() == self.st().cap(),
             self.flushes() == self.st().flushes(),
+            self.since() == self.st().since(),
     {
         assert(self.recs() =~= self.st().synced());
     }
@@ -1152,6 +1174,7 @@ impl<D: Disk> Vol<D> {
             final(self).pgs().len() == old(self).pgs().len(),
             final(self).cap == old(self).cap,
             final(self).flushes == old(self).flushes,
+            final(self).since() == old(self).since(),
             final(self).faulty() == old(self).faulty(),
             r is Err ==> old(self).faulty(),
             r is Ok ==> !final(self).dead() && final(self).pgs() == old(self).pgs() && final(self).st().room() == final(self).cap,
@@ -1203,6 +1226,7 @@ impl<D: Disk> Vol<D> {
             self.faulty() == o.faulty(),
             self.cap() == o.cap(),
             self.flushes() == o.flushes(),
+            self.since() == o.since(),
             self.dead() == !ok,
             ok ==> {
                 &&& self.queue() == 0
@@ -1280,6 +1304,7 @@ impl<D: Disk> Vol<D> {
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
             final(self).flushes() == old(self).flushes(),
+            final(self).since() == old(self).since(),
             steps(old(self).dev(), final(self).dev(), any()),
             calls(old(self).dev(), final(self).dev()) <= settle_calls(old(self).flushes(), old(self).cap(), n as nat),
             r is Ok ==> {
@@ -1325,6 +1350,7 @@ impl<D: Disk> Vol<D> {
                 self.faulty() == old(self).faulty(),
                 self.cap() == old(self).cap(),
                 self.flushes() == old(self).flushes(),
+                self.since() == old(self).since(),
                 steps(old(self).dev(), self.dev(), any()),
                 self.cap() >= 2,
                 most == batch_len(self.flushes(), self.cap()),
@@ -1364,6 +1390,7 @@ impl<D: Disk> Vol<D> {
                     self.faulty() == old(self).faulty(),
                     self.cap() == old(self).cap(),
                 self.flushes() == old(self).flushes(),
+                self.since() == old(self).since(),
                     steps(old(self).dev(), self.dev(), any()),
                     all ==> atomic(old(self).hist(), self.hist(), trim(s), trim(s)),
                     some ==> self.pgs() == s,
@@ -1523,6 +1550,7 @@ impl<D: Disk> Vol<D> {
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
             final(self).flushes() == old(self).flushes(),
+            final(self).since() == old(self).since(),
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == put_all(old(self).pgs(), ws@),
             r matches Err(e) ==> {
                 ||| e is Io && final(self).dead() && old(self).faulty()
@@ -1593,6 +1621,7 @@ impl<D: Disk> Vol<D> {
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
             final(self).flushes() == old(self).flushes(),
+            final(self).since() == old(self).since(),
             r matches Ok(flushed) ==> {
                 &&& !final(self).dead()
                 &&& final(self).calm(old(self))
@@ -1695,6 +1724,7 @@ impl<D: Disk> Vol<D> {
             final(self).pgs().len() == old(self).pgs().len(),
             final(self).cap == old(self).cap,
             final(self).flushes == old(self).flushes,
+            final(self).since() == old(self).since(),
             steps(old(self).dev(), final(self).dev(), any()),
             calls(old(self).dev(), final(self).dev()) <= sync_calls(old(self).flushes(), old(self).queue()) + room_calls(old(self).cap()),
             r is Ok ==> final(self).queue() == 0 && final(self).free() == final(self).cap(),
@@ -1734,6 +1764,7 @@ impl<D: Disk> Vol<D> {
             old(self).cap == o.cap,
             old(self).flushes == o.flushes,
             old(self).st().flushes() == o.st().flushes(),
+            old(self).st().since() == o.st().since(),
             old(self).n == o.n,
             old(self).cache == o.cache,
             records(rec, ws@, o.over@),
@@ -1748,6 +1779,7 @@ impl<D: Disk> Vol<D> {
             final(self).free() == old(self).st().room(),
             final(self).cap == o.cap,
             final(self).flushes == o.flushes,
+            final(self).since() == o.since(),
             final(self).safe() == o.safe(),
             final(self).pgs() == put_all(o.pgs(), ws@),
             final(self).pgs().len() == o.pgs().len(),
@@ -1802,6 +1834,7 @@ impl<D: Disk> Vol<D> {
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
             final(self).flushes() == old(self).flushes(),
+            final(self).since() == old(self).since(),
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs(),
             r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
             old(self).idle() ==> r is Ok && final(self).dev() == old(self).dev(),
@@ -1877,6 +1910,7 @@ impl<D: Disk> Vol<D> {
         &&& self.idle() == o.idle()
         &&& self.cap() == o.cap()
         &&& self.flushes() == o.flushes()
+        &&& self.since() == o.since()
         &&& self.free() == o.free()
         &&& self.queue() == o.queue()
         &&& self.held() == o.held()
@@ -1913,6 +1947,7 @@ impl<D: Disk> Vol<D> {
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
             final(self).flushes() == old(self).flushes(),
+            final(self).since() == old(self).since(),
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs(),
             r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
             !from.tidies() ==> forall|x: Map<u64, Seq<u8>>| old(self).gathered(x) ==> #[trigger] final(self).gathered(x),
@@ -1973,6 +2008,7 @@ impl<D: Disk> Vol<D> {
             calls(o.dev(), self.dev()) <= sync_calls(o.flushes(), o.queue()),
             self.faulty() == o.faulty(),
             self.flushes() == o.flushes(),
+            self.since() == o.since(),
             self.dead() == !ok,
             !ok ==> o.faulty(),
             ok ==> {

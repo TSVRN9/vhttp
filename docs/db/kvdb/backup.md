@@ -48,12 +48,15 @@ or, to do something between the steps, `Txn::copier`, `Txn::copy_step` until it 
   code but in no contract. And while the snapshot is open the source keeps in memory the old versions of all that others change.
 - **How small a copy is.** `db::lemma_space` bounds the pages of any database by one for 490 bytes of its entries. That is the worst case, about six times what a copy takes; the table
   shows measured sizes. `db_cli` guesses the size of the file and, if the guess was too low, starts again from the same snapshot with a file half as large again.
-- **The files.** Names, sizes, permissions and `compact` are plain Rust, tested only. The copy gets the permissions of the original, not its owner.
+- **The files.** Names, sizes, permissions and `compact` are plain Rust, tested only. A backup gets the permissions of the original, not its owner; after `compact` the file has both as before.
 - **`db-guard`** is plain Rust: it hands what `read_for` read to the copier that it was read for, waits while the device of the source is out for a flush (so nobody sees `Busy`), and holds its gate only for the
   first half of a step. Writers wait while that much is read, at most `most` entries or about 1 MiB.
 - **A copy ahead of its source.** Others see a commit before it is durable (`commit_lazy`, and any commit in `db-guard`), so a snapshot can have one that a crash of the source then takes back. `Db::backup` ends the
   snapshot with `commit`, which waits until all it read is durable, and gives no copy if that fails; `db_cli::backup` does the same. Who takes the steps alone has to call `commit`, or `sync` with `dbkv::copy`.
   No contract says this.
+
+**A file in use, in one call:** `db_guard::file::SqlFile::backup_to(path)`, plain Rust around `Sql::backup`. The copy is as long as the source, as SQLite's is, with the same log and kind; it has its name once it is whole. If the source is made longer or compacted meanwhile
+the snapshot is gone, and the copy begins anew; that time growth and `compact` wait for it, or a fast writer would never let it finish.
 
 ## Compaction
 
@@ -62,10 +65,13 @@ A file never gets shorter by itself: pages freed are used again. `compact(path)`
 contents under the name; `path-unfinished` may be left over, and the next `compact` or backup to that name uses it up. So no file of anybody's should have such a name. Whoever opened the old file by its name at
 the wrong moment finds it locked, or then no longer under its name, and is refused. If the copy is not smaller the file stays. It needs room on the drive for both.
 
-**While the program goes on using it** (`db_guard::file::SqlFile::compact`, and `compact_with` for a longer log after `TooBig`): the same, inside `Sql::reopen`, so sessions and clones stay good and their calls wait, as in SQLite's `VACUUM`, some 10 us an
-entry; open transactions and readers end. The lock goes from file to file without a gap: the new one is locked since it was made. The copy is not opened again, it *is* the database that goes on (`SqlSnap::finish`: its tables are proved to be those of the
+**While the program goes on using it** (`db_guard::file::SqlFile::compact`, and `compact_with` for a longer log after `TooBig`): the same, inside `Sql::reopen`, so sessions and clones stay good and their calls wait, as in SQLite's `VACUUM`: 4 to 10 us for a short row, 35 for one of a KiB, 440 for one of
+20 KiB, and half of that to find that there is nothing to gain; open transactions and readers end. The lock goes from file to file without a gap: the new one is locked since it was made. The copy is not opened again, it *is* the database that goes on (`SqlSnap::finish`: its tables are proved to be those of the
 snapshot, and nobody can commit between). *If `replace` fails,* the rename may have happened and only the flush after it failed. To go on with the old file then would put commits into a file without a name; to go on with the new one before the name is
 durable would lose them in a power cut. So `Held::settle` asks which file has the name and flushes; until it answers the database is closed, and `SqlFile::again` asks once more. `model.rs` visits that with errors at up to four calls, beside others that open, create and compact.
+
+The new file has the old one's mode, owner and group before anything is in it, or there is no compaction; a backup has the mode, and belongs to who makes it. Of a file with several hard links only the one name gets the new file: the others keep the
+old one, which is another database from then on.
 
 The new file has room for an eighth more and a MiB; `FileDisk::grow` adds more.
 

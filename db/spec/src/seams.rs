@@ -330,6 +330,11 @@ pub trait Kv: Sized {
     /// The devices below may fail. They are the only reason for a read to.
     spec fn faulty(&self) -> bool;
 
+    /// What was settled when the store was made or opened and no call changes, for whoever knows what is below: here it is only passed on.
+    type Made;
+
+    spec fn made(&self) -> Self::Made;
+
     /// There is room for the batch `ws` now. `append` refuses no batch that fits.
     spec fn fits(&self, ws: Seq<Write>) -> bool;
 
@@ -407,6 +412,7 @@ pub trait Kv: Sized {
             final(self).wf(),
             final(self).lent() is None,
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             // `Full` and `TooBig` are true whatever the device does, and every other error is the device's
             r matches Err(e) ==> {
                 &&& e is Full ==> old(self).spare() <= Self::needs(old(self).view(), writes_view(ws@))
@@ -447,6 +453,7 @@ pub trait Kv: Sized {
             final(self).wf(),
             final(self).lent() is None,
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             forall|b: Seq<Write>| #[trigger] final(self).fits(b) == old(self).fits(b),
             final(self).spare() == old(self).spare(),
             atomic(old(self).hist(), final(self).hist(), old(self).synced(), old(self).view()),
@@ -491,6 +498,7 @@ pub trait Kv: Sized {
             final(self).wf(),
             !final(self).dead(),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             final(self).view() == old(self).view(),
             final(self).synced() == old(self).synced(),
             final(self).hist() == old(self).hist(),
@@ -520,6 +528,7 @@ pub trait Kv: Sized {
             final(self).wf(),
             final(self).lent() is None,
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             forall|b: Seq<Write>| #[trigger] final(self).fits(b) == old(self).fits(b),
             final(self).spare() == old(self).spare(),
             atomic(old(self).hist(), final(self).hist(), old(self).synced(), old(self).view()),
