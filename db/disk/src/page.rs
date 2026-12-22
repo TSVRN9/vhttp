@@ -21,16 +21,32 @@ pub open spec fn page_of(x: Seq<u8>) -> Option<Seq<u8>> {
 }
 
 pub ghost struct PagesView {
-    /// What each page holds; `None` if nothing valid.
+    /// What each page holds; `None` if nothing valid, or if it was in flight at a crash and is not settled.
     pub pages: Seq<Option<Seq<u8>>>,
     /// Whether the page is durable.
     pub settled: Seq<bool>,
+    /// What a read can find there, each time anew. Of a page that holds something, only that.
+    pub gives: Seq<ISet<Option<Seq<u8>>>>,
+}
+
+/// What a read of block `b` can find.
+pub open spec fn given(m: Media, b: int) -> ISet<Option<Seq<u8>>> {
+    ISet::new(|v: Option<Seq<u8>>| exists|x: Seq<u8>| #[trigger] m.shows(b, x) && page_of(x) == v)
 }
 
 pub open spec fn pages_view(m: Media) -> PagesView {
     PagesView {
-        pages: Seq::new(m.cur.len(), |b: int| page_of(m.cur[b])),
+        pages: Seq::new(
+            m.cur.len(),
+            |b: int|
+                if m.firm(b) {
+                    page_of(m.cur[b])
+                } else {
+                    None
+                },
+        ),
         settled: Seq::new(m.cur.len(), |b: int| m.solid(b)),
+        gives: Seq::new(m.cur.len(), |b: int| given(m, b)),
     }
 }
 
@@ -63,6 +79,97 @@ pub proof fn lemma_keeps(m: Media, img: Image)
 {
     assert forall|b: int| 0 <= b < img.len() && m.solid(b) implies page_of(#[trigger] img[b]) == page_of(m.cur[b]) by {
         lemma_solid(m, b, img);
+    }
+}
+
+/// A block that can only be read as some page is one page. So a file on which recovery succeeds whatever the crash left has no
+/// loose page that matters.
+pub proof fn lemma_sure(m: Media, b: int)
+    requires
+        m.wf(),
+        0 <= b < m.cur.len(),
+        !given(m, b).contains(None),
+    ensures
+        pages_view(m).pages[b] is Some,
+{
+    let x = m.cur[b];
+    lemma_cur_image(m);
+    assert(m.shows(b, x));
+    assert(page_of(x) is Some);
+    if !m.firm(b) {
+        let i = choose|i: int| 0 <= i < BLOCK && #[trigger] m.may[b][i] != set![x[i]];
+        assert(m.may[b][i].contains(x[i]));
+        if forall|v: u8| m.may[b][i].contains(v) ==> v == x[i] {
+            assert(m.may[b][i] =~= set![x[i]]);
+        }
+        let v = choose|v: u8| m.may[b][i].contains(v) && v != x[i];
+        let y = x.update(i, v);
+        assert(block_image(m.may[b], x));
+        assert(block_image(m.may[b], y)) by {
+            assert forall|k: int| 0 <= k < BLOCK implies (#[trigger] m.may[b][k]).contains(y[k]) by {}
+        }
+        assert(m.shows(b, y));
+        assert(page_of(y) is Some);
+        lemma_burst(x, y, i);
+        assert(y[i] == v);
+    }
+}
+
+/// A read finds something, and of a page that holds something only that.
+pub proof fn lemma_given(m: Media, b: int)
+    requires
+        m.wf(),
+        0 <= b < m.cur.len(),
+    ensures
+        given(m, b).contains(page_of(m.cur[b])),
+        pages_view(m).pages[b] is Some ==> forall|v: Option<Seq<u8>>| #[trigger] given(m, b).contains(v) ==> v
+            == pages_view(m).pages[b],
+{
+    lemma_cur_image(m);
+    assert(m.shows(b, m.cur[b]));
+    assert forall|v: Option<Seq<u8>>| pages_view(m).pages[b] is Some && #[trigger] given(m, b).contains(v) implies v
+        == pages_view(m).pages[b] by {
+        let x = choose|x: Seq<u8>| #[trigger] m.shows(b, x) && page_of(x) == v;
+        lemma_shows(m, b, x);
+    }
+}
+
+/// Block `b` reads the same on two media that hold the same there.
+proof fn lemma_same_given(m: Media, n: Media, b: int)
+    requires
+        n.cur[b] == m.cur[b],
+        n.loose[b] == m.loose[b],
+        m.loose[b] ==> n.may[b] == m.may[b],
+    ensures
+        given(n, b) == given(m, b),
+        pages_view(m).pages.len() > b >= 0 && pages_view(n).pages.len() > b ==> pages_view(n).pages[b] == pages_view(m).pages[b],
+{
+    assert forall|x: Seq<u8>| m.shows(b, x) == #[trigger] n.shows(b, x) by {}
+    assert(given(n, b) =~= given(m, b)) by {
+        assert forall|v: Option<Seq<u8>>| given(n, b).contains(v) == given(m, b).contains(v) by {
+            if given(n, b).contains(v) {
+                let x = choose|x: Seq<u8>| #[trigger] n.shows(b, x) && page_of(x) == v;
+                assert(m.shows(b, x));
+            }
+            if given(m, b).contains(v) {
+                let x = choose|x: Seq<u8>| #[trigger] m.shows(b, x) && page_of(x) == v;
+                assert(n.shows(b, x));
+            }
+        }
+    }
+    if m.loose[b] {
+        assert(n.solid(b) == m.solid(b)) by {
+            if m.solid(b) {
+                assert forall|i: int| 0 <= i < BLOCK implies #[trigger] n.may[b][i] == set![n.cur[b][i]] by {
+                    assert(m.may[b][i] == set![m.cur[b][i]]);
+                }
+            }
+            if n.solid(b) {
+                assert forall|i: int| 0 <= i < BLOCK implies #[trigger] m.may[b][i] == set![m.cur[b][i]] by {
+                    assert(n.may[b][i] == set![n.cur[b][i]]);
+                }
+            }
+        }
     }
 }
 
@@ -116,9 +223,16 @@ impl PageStore {
             self.part().ready(d),
             self.on(d).pages.len() == self.part().n,
             self.on(d).settled.len() == self.part().n,
+            self.on(d).gives.len() == self.part().n,
+            forall|p: int| 0 <= p < self.part().n && self.on(d).pages[p] is Some ==> forall|v: Option<Seq<u8>>| #[trigger]
+                self.on(d).gives[p].contains(v) ==> v == self.on(d).pages[p],
             forall|img: Image| #[trigger] self.part().on(d).crash_image(img) ==> keeps(self.on(d), -1, img),
     {
         self.part.lemma_wf(d);
+        assert forall|p: int, v: Option<Seq<u8>>| 0 <= p < self.part().n && self.on(d).pages[p] is Some && #[trigger]
+            self.on(d).gives[p].contains(v) implies v == self.on(d).pages[p] by {
+            lemma_given(self.part().on(d), p);
+        }
         assert forall|img: Image| #[trigger] self.part().on(d).crash_image(img) implies keeps(self.on(d), -1, img) by {
             lemma_keeps(self.part().on(d), img);
         }
@@ -132,7 +246,7 @@ impl PageStore {
             b.dead || self.part().calm(a, b),
         ensures
             self.inv(b),
-            !b.dead ==> self.on(b).pages == self.on(a).pages,
+            !b.dead ==> self.on(b).pages == self.on(a).pages && self.on(b).gives == self.on(a).gives,
             !b.dead ==> forall|p: int| 0 <= p < self.on(a).settled.len() && self.on(a).settled[p] ==> #[trigger] self.on(b).settled[p],
     {
         if b.dead {
@@ -140,7 +254,12 @@ impl PageStore {
         }
         self.part.lemma_wf(a);
         self.part.lemma_calm(a, b);
+        assert forall|p: int| 0 <= p < self.part().n implies self.on(b).pages[p] == self.on(a).pages[p] && self.on(b).gives[p]
+            == self.on(a).gives[p] by {
+            lemma_same_given(self.part().on(a), self.part().on(b), p);
+        }
         assert(self.on(b).pages =~= self.on(a).pages);
+        assert(self.on(b).gives =~= self.on(a).gives);
         assert forall|p: int| 0 <= p < self.on(a).settled.len() && self.on(a).settled[p] implies #[trigger] self.on(b).settled[p] by {
             assert(self.part().on(a).solid(p));
             assert(self.part().on(b).solid(p));
@@ -170,19 +289,24 @@ impl PageStore {
             p < self.part().n,
         ensures
             r matches Ok(d) ==> d@.len() == PAGE && (self.on(dev@).pages[p as int] matches Some(x) ==> d@ == x),
-            r is Ok ==> dev@.faulty || self.on(dev@).pages[p as int] is Some,
+            r matches Ok(d) ==> dev@.faulty || self.on(dev@).gives[p as int].contains(Some(d@)),
             r matches Err(PageError::Io) ==> dev@.faulty,
+            r matches Err(PageError::Corrupt) ==> dev@.faulty || self.on(dev@).gives[p as int].contains(None),
             r matches Err(PageError::Corrupt) ==> dev@.faulty || self.on(dev@).pages[p as int] is None,
     {
         proof {
             self.part.lemma_wf(dev@);
         }
-        let ghost x = self.part.on(dev@).cur[p as int];
         let d = match self.part.read(dev, p) {
             Ok(d) => d,
             Err(_) => return Err(PageError::Io),
         };
-        assert(x.len() == BLOCK);
+        let ghost m = self.part.on(dev@);
+        let ghost x = lemma_read(m, p as int, dev@.faulty, d@);
+        proof {
+            lemma_given(m, p as int);
+            assert(given(m, p as int).contains(page_of(x)));
+        }
         match check_page(&self.crc, d, Ghost(x)) {
             Some(d) => Ok(d),
             None => Err(PageError::Corrupt),
@@ -200,6 +324,8 @@ impl PageStore {
             self.inv(final(dev)@),
             final(dev)@.dead == (r is Err),
             r is Ok ==> self.on(final(dev)@).pages == self.on(old(dev)@).pages.update(p as int, Some(d@)),
+            r is Ok ==> forall|c: int| 0 <= c < self.part().n && c != p ==> #[trigger] self.on(final(dev)@).gives[c]
+                == self.on(old(dev)@).gives[c],
             r is Ok ==> forall|c: int| 0 <= c < self.part().n && c != p && self.on(old(dev)@).settled[c]
                 ==> #[trigger] self.on(final(dev)@).settled[c],
             r is Err ==> old(dev)@.faulty,
@@ -231,13 +357,23 @@ impl PageStore {
             }
             part.lemma_steps_one(d0, dev@, q);
             if r is Ok {
+                assert(w.firm(p as int) && w.cur[p as int] == x@);
+                assert(page_of(x@) == Some(data));
+                assert forall|c: int| 0 <= c < self.part().n && c != p implies #[trigger] self.on(dev@).gives[c] == v0.gives[c]
+                    && self.on(dev@).pages[c] == v0.pages[c] by {
+                    lemma_same_given(m0, w, c);
+                }
+                assert(self.on(dev@).pages[p as int] == Some(data));
+                assert forall|c: int| 0 <= c < self.part().n && c != p implies #[trigger] self.on(dev@).pages[c] == v0.pages[c] by {
+                    assert(self.on(dev@).gives[c] == v0.gives[c]);
+                }
                 assert(self.on(dev@).pages =~= v0.pages.update(p as int, Some(data)));
             }
         }
         r
     }
 
-    /// Settles every page.
+    /// Settles every page that holds something.
     pub fn flush<D: Disk>(&self, dev: &mut D) -> (r: Result<(), IoError>)
         requires
             self.inv(old(dev)@),
@@ -245,8 +381,12 @@ impl PageStore {
         ensures
             self.inv(final(dev)@),
             final(dev)@.dead == (r is Err),
-            r is Ok ==> self.on(final(dev)@).pages == self.on(old(dev)@).pages && forall|c: int|
-                0 <= c < self.part().n ==> #[trigger] self.on(final(dev)@).settled[c],
+            r is Ok ==> self.on(final(dev)@).pages == self.on(old(dev)@).pages && self.on(final(dev)@).gives == self.on(
+                old(dev)@,
+            ).gives,
+            r is Ok ==> forall|c: int| 0 <= c < self.part().n && self.on(old(dev)@).pages[c] is Some ==> #[trigger] self.on(
+                final(dev)@,
+            ).settled[c],
             r is Err ==> old(dev)@.faulty,
             self.part().steps(old(dev)@, final(dev)@, |img: Image| keeps(self.on(old(dev)@), -1, img)),
     {
@@ -262,10 +402,17 @@ impl PageStore {
             assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies q(img) by {
                 if r is Ok {
                     lemma_flushed_image(m0, img);
-                } else {
-                    assert(m0.crash_image(img));
-                    lemma_keeps(m0, img);
                 }
+                assert(m0.crash_image(img));
+                lemma_keeps(m0, img);
+            }
+            if r is Ok {
+                assert forall|c: int| 0 <= c < part.n implies self.on(dev@).pages[c] == v0.pages[c] && self.on(dev@).gives[c]
+                    == v0.gives[c] by {
+                    lemma_same_given(m0, m0.flushed(), c);
+                }
+                assert(self.on(dev@).pages =~= v0.pages);
+                assert(self.on(dev@).gives =~= v0.gives);
             }
             part.lemma_steps_one(d0, dev@, q);
         }

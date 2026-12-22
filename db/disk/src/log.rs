@@ -125,15 +125,19 @@ pub open spec fn yields(img: Image, a: Seq<Seq<u8>>, b: Seq<Seq<u8>>) -> bool {
     &&& forall|q: Seq<Seq<u8>>| #[trigger] holds(img, q) ==> q == a || q == b
 }
 
-/// Recovery of `img` succeeds and yields only what recovery of `base` can.
-pub open spec fn refines(img: Image, base: Image) -> bool {
-    &&& good(img)
-    &&& forall|q: Seq<Seq<u8>>| #[trigger] holds(img, q) ==> holds(base, q)
+/// Whatever a crash at `m` leaves, recovery succeeds.
+pub open spec fn sure(m: Media) -> bool {
+    forall|img: Image| #[trigger] m.crash_image(img) ==> good(img)
 }
 
-/// What a crash during recovery of `m` leaves: what the first crash could have left, or what recovery reads the same way.
+/// After a crash at `m` recovery may yield `q`.
+pub open spec fn could(m: Media, q: Seq<Seq<u8>>) -> bool {
+    exists|base: Image| #[trigger] m.crash_image(base) && holds(base, q)
+}
+
+/// What a crash during recovery of `m` leaves: recovery succeeds on it, with nothing it could not yield before.
 pub open spec fn reopens(m: Media) -> spec_fn(Image) -> bool {
-    |img: Image| m.crash_image(img) || refines(img, m.cur)
+    |img: Image| good(img) && forall|q: Seq<Seq<u8>>| #[trigger] holds(img, q) ==> could(m, q)
 }
 
 /// The payloads `d` is cut into: all full but the last.
@@ -373,39 +377,91 @@ proof fn lemma_flip(img: Image, a: Seq<Seq<u8>>, b: Seq<Seq<u8>>)
     }
 }
 
-/// `y`, a crash image of block `x` rewritten during recovery, can be read only in ways `x` can.
-pub open spec fn block_refines(y: Seq<u8>, x: Seq<u8>) -> bool {
-    &&& y.len() == x.len() == BLOCK
-    &&& y.take(BODY as int) == x.take(BODY as int)
-    &&& unset(x) ==> unset(y)
-    &&& set(x) ==> set(y)
+/// `y`, left by a crash while a block that could be anything of `may` is written back as read, has page `p`, and its flag can be read
+/// only in ways it could be before.
+pub open spec fn reads_like(y: Seq<u8>, may: Seq<Set<u8>>, p: Seq<u8>) -> bool {
+    &&& has_page(y, p)
+    &&& !unset(y) ==> exists|z: Seq<u8>| #[trigger] block_image(may, z) && has_page(z, p) && !unset(z)
+    &&& !set(y) ==> exists|z: Seq<u8>| #[trigger] block_image(may, z) && has_page(z, p) && !set(z)
 }
 
-proof fn lemma_refines(img: Image, base: Image)
+/// A block valid whatever the crash left has one payload.
+proof fn lemma_one_page(may: Seq<Set<u8>>, x: Seq<u8>, y: Seq<u8>, p: Seq<u8>)
     requires
-        good(base),
-        img.len() == base.len(),
-        forall|i: int| 0 <= i < img.len() ==> block_refines(#[trigger] img[i], base[i]),
+        block_image(may, x),
+        block_image(may, y),
+        has_page(x, p),
+        forall|z: Seq<u8>| #[trigger] block_image(may, z) ==> valid(z),
     ensures
-        refines(img, base),
+        has_page(y, p),
 {
-    let t = choose|t: int| good_to(base, t);
-    assert(block_refines(img[0], base[0]));
-    assert(block_refines(img[t], base[t]));
-    assert forall|i: int| 0 <= i <= t implies valid(#[trigger] img[i]) by {
-        assert(block_refines(img[i], base[i]));
-        assert(valid(base[i]));
-        let p = choose|p: Seq<u8>| has_page(base[i], p);
-        assert(has_page(img[i], p));
-    }
-    assert(good_to(img, t));
-    assert forall|q: Seq<Seq<u8>>| #[trigger] holds(img, q) implies holds(base, q) by {
-        assert forall|i: int| 0 <= i <= q.len() implies has_page(#[trigger] base[i], page_at(q, i)) && (i < q.len() ==>
-            !unset(base[i])) by {
-            assert(block_refines(img[i], base[i]));
-            assert(has_page(img[i], page_at(q, i)));
+    assert forall|i: int| 0 <= i < BODY implies x[i] == y[i] by {
+        if x[i] != y[i] {
+            let z = x.update(i, y[i]);
+            assert(block_image(may, z)) by {
+                assert forall|k: int| 0 <= k < BLOCK implies (#[trigger] may[k]).contains(z[k]) by {}
+            }
+            let q = choose|q: Seq<u8>| has_page(z, q);
+            lemma_body(p);
+            lemma_body(q);
+            let (g, h) = (x.take(BODY as int), z.take(BODY as int));
+            assert(near_at(g, h, i));
+            lemma_burst(g, h, i);
+            assert(g[i] == h[i]);
         }
-        assert(block_refines(img[q.len() as int], base[q.len() as int]));
+    }
+    assert(x.take(BODY as int) =~= y.take(BODY as int));
+}
+
+/// Writing a block back as it was read, torn anywhere.
+proof fn lemma_back(may: Seq<Set<u8>>, x: Seq<u8>, p: Seq<u8>, next: bool, y: Seq<u8>)
+    requires
+        block_image(may, x),
+        has_page(x, p),
+        next ==> !unset(x),
+        !next ==> !set(x),
+        forall|z: Seq<u8>| #[trigger] block_image(may, z) ==> valid(z),
+        y.len() == BLOCK,
+        forall|k: int| 0 <= k < BLOCK ==> #[trigger] may[k].contains(y[k]) || y[k] == block_of(p, next)[k],
+    ensures
+        reads_like(y, may, p),
+{
+    let d = block_of(p, next);
+    lemma_block_of(p, next);
+    assert forall|i: int| 0 <= i < BODY implies x[i] == y[i] by {
+        if may[i].contains(y[i]) {
+            let z = x.update(i, y[i]);
+            assert(block_image(may, z)) by {
+                assert forall|k: int| 0 <= k < BLOCK implies (#[trigger] may[k]).contains(z[k]) by {}
+            }
+            lemma_one_page(may, x, z, p);
+            assert(x.take(BODY as int)[i] == z.take(BODY as int)[i]);
+        } else {
+            assert(x.take(BODY as int)[i] == d.take(BODY as int)[i]);
+        }
+    }
+    assert(x.take(BODY as int) =~= y.take(BODY as int));
+    let flag = |c: int, v: u8| x.update(c, v);
+    assert forall|c: int, v: u8| BODY <= c < BLOCK && may[c].contains(v) implies block_image(may, #[trigger] flag(c, v)) && has_page(
+        flag(c, v),
+        p,
+    ) by {
+        let z = flag(c, v);
+        assert forall|k: int| 0 <= k < BLOCK implies (#[trigger] may[k]).contains(z[k]) by {}
+        assert(z.take(BODY as int) =~= x.take(BODY as int));
+    }
+    assert(may[4084].contains(y[4084]) || y[4084] == d[4084]);
+    assert(may[4088].contains(y[4088]) || y[4088] == d[4088]);
+    assert(may[4092].contains(y[4092]) || y[4092] == d[4092]);
+    if next && !set(y) {
+        let c = if y[4084] != 1 { 4084int } else if y[4088] != 1 { 4088 } else { 4092 };
+        let z = flag(c, y[c]);
+        assert(block_image(may, z) && has_page(z, p) && !set(z));
+    }
+    if !next && !unset(y) {
+        let c = if y[4084] == 1 { 4084int } else if y[4088] == 1 { 4088 } else { 4092 };
+        let z = flag(c, y[c]);
+        assert(block_image(may, z) && has_page(z, p) && !unset(z));
     }
 }
 
@@ -642,75 +698,255 @@ fn parse(crc: &Crc, got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>
     Some((p, next))
 }
 
-/// State of recovery about to look at block `i`: earlier blocks are being rewritten as read, the rest is untouched.
-spec fn scanning(m: Media, base: Image, i: int) -> bool {
+/// Recovery of `m0` has looked at `i` blocks, whose pages are `ps`, and written them back; the rest is untouched.
+spec fn scanning(m: Media, m0: Media, ps: Seq<Seq<u8>>, i: int) -> bool {
     &&& m.wf()
-    &&& m.cur.len() == base.len()
-    &&& forall|j: int| i <= j < base.len() ==> m.solid(j) && #[trigger] m.cur[j] == base[j]
+    &&& m0.wf()
+    &&& m.cur.len() == m0.cur.len()
+    &&& 0 <= i <= m.cur.len()
+    &&& forall|j: int, y: Seq<u8>| i <= j < m.cur.len() && #[trigger] block_image(m.may[j], y) ==> block_image(m0.may[j], y)
     &&& forall|j: int, y: Seq<u8>|
-        0 <= j < i && #[trigger] block_image(m.may[j], y) ==> block_refines(y, base[j])
+        0 <= j < i && #[trigger] block_image(m.may[j], y) ==> reads_like(y, m0.may[j], page_at(ps, j))
 }
 
-proof fn lemma_scanning(m: Media, base: Image, i: int, img: Image)
+/// Block `j` was `x` when it was read, and holds a page of the log.
+spec fn was(m0: Media, ps: Seq<Seq<u8>>, x: Seq<u8>, j: int) -> bool {
+    block_image(m0.may[j], x) && has_page(x, page_at(ps, j))
+}
+
+/// The first `i` blocks were `xs` when they were read, which go on, with these pages.
+spec fn scanned(m0: Media, xs: Image, ps: Seq<Seq<u8>>, i: int) -> bool {
+    &&& xs.len() == i
+    &&& forall|j: int| 0 <= j < i ==> was(m0, ps, #[trigger] xs[j], j) && !unset(xs[j])
+}
+
+/// Blocks as they were read, or as the choice `f` says, are what the crash can have left.
+proof fn lemma_mixed(m0: Media, m: Media, img: Image, n: int, f: spec_fn(int) -> Seq<u8>)
     requires
-        scanning(m, base, i),
-        good(base),
+        m0.wf(),
+        m.wf(),
+        m.cur.len() == m0.cur.len(),
+        0 <= n <= m.cur.len(),
         m.crash_image(img),
+        forall|j: int, y: Seq<u8>| n <= j < m.cur.len() && #[trigger] block_image(m.may[j], y) ==> block_image(m0.may[j], y),
+        forall|j: int| 0 <= j < n ==> block_image(m0.may[j], #[trigger] f(j)),
     ensures
-        refines(img, base),
+        m0.crash_image(Seq::new(img.len(), |j: int| if j < n { f(j) } else { img[j] })),
 {
-    assert forall|j: int| 0 <= j < img.len() implies block_refines(#[trigger] img[j], base[j]) by {
-        assert(block_image(m.may[j], img[j]));
-        if j >= i {
-            assert(m.cur[j] == base[j]);
-            lemma_solid(m, j, img);
+    let b = Seq::new(img.len(), |j: int| if j < n { f(j) } else { img[j] });
+    assert forall|j: int| 0 <= j < b.len() implies block_image(m0.may[j], #[trigger] b[j]) by {
+        if j >= n {
+            assert(block_image(m.may[j], img[j]));
         }
     }
-    lemma_refines(img, base);
 }
 
-proof fn lemma_scan_write(m: Media, base: Image, i: int, p: Seq<u8>, next: bool)
+/// A crash when `n` blocks were looked at, all but the last of which go on.
+proof fn lemma_scanning(m: Media, m0: Media, xs: Image, ps: Seq<Seq<u8>>, n: int, img: Image)
     requires
-        scanning(m, base, i),
-        0 <= i < base.len(),
-        has_page(base[i], p),
-        next ==> !unset(base[i]),
-        !next ==> !set(base[i]),
+        scanning(m, m0, ps, n),
+        sure(m0),
+        xs.len() == n,
+        forall|j: int| 0 <= j < n ==> was(m0, ps, #[trigger] xs[j], j),
+        forall|j: int| 0 <= j < n - 1 ==> !unset(#[trigger] xs[j]),
+        m.crash_image(img),
     ensures
-        scanning(m.write(i, block_of(p, next)), base, i + 1),
+        reopens(m0)(img),
+{
+    assert forall|j: int| 0 <= j < n implies reads_like(#[trigger] img[j], m0.may[j], page_at(ps, j)) by {
+        assert(block_image(m.may[j], img[j]));
+    }
+    lemma_scanning_good(m, m0, xs, ps, n, img);
+    assert forall|q: Seq<Seq<u8>>| #[trigger] holds(img, q) implies could(m0, q) by {
+        lemma_scanning_holds(m, m0, xs, ps, n, img, q);
+    }
+}
+
+proof fn lemma_scanning_good(m: Media, m0: Media, xs: Image, ps: Seq<Seq<u8>>, n: int, img: Image)
+    requires
+        scanning(m, m0, ps, n),
+        sure(m0),
+        xs.len() == n,
+        forall|j: int| 0 <= j < n ==> was(m0, ps, #[trigger] xs[j], j),
+        forall|j: int| 0 <= j < n - 1 ==> !unset(#[trigger] xs[j]),
+        m.crash_image(img),
+        forall|j: int| 0 <= j < n ==> reads_like(#[trigger] img[j], m0.may[j], page_at(ps, j)),
+    ensures
+        good(img),
+{
+    // the reading that goes on as far as any
+    let on = n > 0 && !unset(img[n - 1]);
+    let far = choose|z: Seq<u8>| #[trigger] block_image(m0.may[n - 1], z) && has_page(z, page_at(ps, n - 1)) && !unset(z);
+    let f = |j: int| if j == n - 1 && on { far } else { xs[j] };
+    assert forall|j: int| 0 <= j < n implies block_image(m0.may[j], #[trigger] f(j)) by {
+        assert(was(m0, ps, xs[j], j));
+        assert(reads_like(img[j], m0.may[j], page_at(ps, j)));
+    }
+    let b = Seq::new(img.len(), |j: int| if j < n { f(j) } else { img[j] });
+    lemma_mixed(m0, m, img, n, f);
+    assert(good(b));
+    let t = choose|t: int| good_to(b, t);
+    if t < n - 1 {
+        assert(!unset(xs[t]));
+        assert(b[t] == xs[t]);
+    }
+    if n > 0 {
+        assert(reads_like(img[n - 1], m0.may[n - 1], page_at(ps, n - 1)));
+        assert(b[n - 1] == f(n - 1));
+    }
+    assert forall|j: int| 0 <= j <= t implies valid(#[trigger] img[j]) by {
+        if j >= n {
+            assert(valid(b[j]));
+        } else {
+            assert(reads_like(img[j], m0.may[j], page_at(ps, j)));
+        }
+    }
+    if n > 0 {
+        assert(reads_like(img[0], m0.may[0], page_at(ps, 0)));
+    }
+    assert(good_to(img, t));
+}
+
+proof fn lemma_scanning_holds(m: Media, m0: Media, xs: Image, ps: Seq<Seq<u8>>, n: int, img: Image, q: Seq<Seq<u8>>)
+    requires
+        scanning(m, m0, ps, n),
+        xs.len() == n,
+        forall|j: int| 0 <= j < n ==> was(m0, ps, #[trigger] xs[j], j),
+        forall|j: int| 0 <= j < n - 1 ==> !unset(#[trigger] xs[j]),
+        m.crash_image(img),
+        forall|j: int| 0 <= j < n ==> reads_like(#[trigger] img[j], m0.may[j], page_at(ps, j)),
+        holds(img, q),
+    ensures
+        could(m0, q),
+{
+    let l = q.len() as int;
+    let on = |j: int| choose|z: Seq<u8>| #[trigger] block_image(m0.may[j], z) && has_page(z, page_at(ps, j)) && !unset(z);
+    let end = |j: int| choose|z: Seq<u8>| #[trigger] block_image(m0.may[j], z) && has_page(z, page_at(ps, j)) && !set(z);
+    let f = |j: int| if j < l { on(j) } else if j == l { end(j) } else { xs[j] };
+    assert forall|j: int| 0 <= j < n implies block_image(m0.may[j], #[trigger] f(j)) && has_page(f(j), page_at(ps, j)) && (j < l
+        ==> !unset(f(j))) && (j == l ==> !set(f(j))) by {
+        assert(reads_like(img[j], m0.may[j], page_at(ps, j)));
+        assert(was(m0, ps, xs[j], j));
+    }
+    lemma_mixed(m0, m, img, n, f);
+    let b = Seq::new(img.len(), |j: int| if j < n { f(j) } else { img[j] });
+    assert forall|j: int| 0 <= j <= l implies has_page(#[trigger] b[j], page_at(q, j)) by {
+        assert(has_page(img[j], page_at(q, j)));
+        if j < n {
+            assert(reads_like(img[j], m0.may[j], page_at(ps, j)));
+            assert(b[j] == f(j));
+            lemma_body_inj(page_at(ps, j), page_at(q, j));
+        }
+    }
+    assert forall|j: int| 0 <= j < l implies !unset(#[trigger] b[j]) by {
+        if j < n {
+            assert(b[j] == f(j));
+        } else {
+            assert(b[j] == img[j]);
+        }
+    }
+    if l < n {
+        assert(b[l] == f(l));
+    } else {
+        assert(b[l] == img[l]);
+    }
+    assert(holds(b, q));
+}
+
+/// When recovery is sure to succeed, the block after those that go on is valid.
+proof fn lemma_goes_on(m0: Media, xs: Image, ps: Seq<Seq<u8>>, i: int)
+    requires
+        m0.wf(),
+        sure(m0),
+        scanned(m0, xs, ps, i),
+        i <= m0.cur.len(),
+    ensures
+        i < m0.cur.len(),
+        forall|y: Seq<u8>| #[trigger] block_image(m0.may[i], y) ==> valid(y) && (i == 0 ==> has_page(y, magic())),
+{
+    lemma_cur_image(m0);
+    let f = |j: int| xs[j];
+    assert forall|j: int| 0 <= j < i implies block_image(m0.may[j], #[trigger] f(j)) by {
+        assert(was(m0, ps, xs[j], j));
+    }
+    let g = |y: Seq<u8>, j: int| if j < i { xs[j] } else { y };
+    lemma_mixed(m0, m0, m0.cur, i, f);
+    let b = Seq::new(m0.cur.len(), |j: int| if j < i { f(j) } else { m0.cur[j] });
+    assert(good(b));
+    let t = choose|t: int| good_to(b, t);
+    if t < i {
+        assert(b[t] == xs[t]);
+    }
+    assert forall|y: Seq<u8>| #[trigger] block_image(m0.may[i], y) implies valid(y) && (i == 0 ==> has_page(y, magic())) by {
+        let h = |j: int| g(y, j);
+        assert forall|j: int| 0 <= j < i + 1 implies block_image(m0.may[j], #[trigger] h(j)) by {
+            if j < i {
+                assert(was(m0, ps, xs[j], j));
+            }
+        }
+        lemma_mixed(m0, m0, m0.cur, i + 1, h);
+        let c = Seq::new(m0.cur.len(), |j: int| if j < i + 1 { h(j) } else { m0.cur[j] });
+        assert(good(c));
+        let t = choose|t: int| good_to(c, t);
+        if t < i {
+            assert(c[t] == xs[t]);
+        }
+        assert(c[i] == y);
+        assert(valid(c[i]));
+    }
+}
+
+proof fn lemma_scan_write(m: Media, m0: Media, ps: Seq<Seq<u8>>, ps1: Seq<Seq<u8>>, i: int, x: Seq<u8>, p: Seq<u8>, next: bool)
+    requires
+        scanning(m, m0, ps, i),
+        0 <= i < m0.cur.len(),
+        grown(ps, ps1, i, p),
+        block_image(m.may[i], x),
+        has_page(x, p),
+        next ==> !unset(x),
+        !next ==> !set(x),
+        forall|z: Seq<u8>| #[trigger] block_image(m0.may[i], z) ==> valid(z),
+    ensures
+        scanning(m.write(i, block_of(p, next)), m0, ps1, i + 1),
+        was(m0, ps1, x, i),
 {
     let d = block_of(p, next);
     let w = m.write(i, d);
     lemma_block_of(p, next);
     lemma_write_wf(m, i, d);
-    assert(m.cur[i] == base[i]);
-    assert forall|j: int| i + 1 <= j < base.len() implies w.solid(j) && #[trigger] w.cur[j] == base[j] by {
-        assert(m.cur[j] == base[j]);
-        assert(m.solid(j));
+    assert(block_image(m0.may[i], x));
+    assert forall|j: int, y: Seq<u8>| i + 1 <= j < m.cur.len() && #[trigger] block_image(w.may[j], y) implies block_image(m0.may[j], y) by {
+        assert(block_image(m.may[j], y));
     }
-    assert forall|j: int, y: Seq<u8>| 0 <= j < i + 1 && #[trigger] block_image(w.may[j], y) implies block_refines(y, base[j]) by {
+    assert forall|j: int, y: Seq<u8>| 0 <= j < i + 1 && #[trigger] block_image(w.may[j], y) implies reads_like(
+        y,
+        m0.may[j],
+        page_at(ps1, j),
+    ) by {
         if j == i {
-            assert forall|k: int| 0 <= k < BLOCK implies #[trigger] y[k] == base[i][k] || y[k] == d[k] by {
+            assert forall|k: int| 0 <= k < BLOCK implies #[trigger] m0.may[i][k].contains(y[k]) || y[k] == d[k] by {
                 assert(w.may[i][k].contains(y[k]));
-                assert(m.may[i][k] == set![m.cur[i][k]]);
+                if m.may[i][k].contains(y[k]) {
+                    let z = x.update(k, y[k]);
+                    assert(block_image(m.may[i], z)) by {
+                        assert forall|l: int| 0 <= l < BLOCK implies (#[trigger] m.may[i][l]).contains(z[l]) by {}
+                    }
+                    assert(block_image(m0.may[i], z));
+                    assert(m0.may[i][k].contains(z[k]));
+                }
             }
-            lemma_mix(base[i], d, y, p);
-            assert(d[4084] == d[4088] == d[4092]);
+            lemma_back(m0.may[i], x, p, next, y);
         } else {
             assert(block_image(m.may[j], y));
+            assert(page_at(ps1, j) == page_at(ps, j));
         }
     }
-}
-
-/// The first `i` blocks of `base` read as going on, with these pages.
-spec fn scanned(base: Image, pages: Seq<Seq<u8>>, i: int) -> bool {
-    forall|j: int| 0 <= j < i ==> has_page(#[trigger] base[j], page_at(pages, j)) && !unset(base[j])
 }
 
 /// The first `i` blocks were written back with these pages and whole flags.
 spec fn rewritten(m: Media, pages: Seq<Seq<u8>>, i: int) -> bool {
     &&& forall|j: int| 0 <= j < pages.len() ==> (#[trigger] pages[j]).len() <= DATA
-    &&& forall|j: int| 0 <= j < i ==> #[trigger] m.cur[j] == block_of(page_at(pages, j), true)
+    &&& forall|j: int| 0 <= j < i ==> #[trigger] m.cur[j] == block_of(page_at(pages, j), true) && !m.loose[j]
 }
 
 proof fn lemma_rewritten_none(m: Media, pages: Seq<Seq<u8>>)
@@ -730,6 +966,7 @@ spec fn grown(pages: Seq<Seq<u8>>, pages1: Seq<Seq<u8>>, i: int, p: Seq<u8>) -> 
 
 proof fn lemma_rewritten_next(m: Media, pages: Seq<Seq<u8>>, pages1: Seq<Seq<u8>>, i: int, p: Seq<u8>)
     requires
+        m.wf(),
         rewritten(m, pages, i),
         0 <= i < m.cur.len(),
         grown(pages, pages1, i, p),
@@ -737,7 +974,7 @@ proof fn lemma_rewritten_next(m: Media, pages: Seq<Seq<u8>>, pages1: Seq<Seq<u8>
         rewritten(m.write(i, block_of(p, true)), pages1, i + 1),
 {
     let w = m.write(i, block_of(p, true));
-    assert forall|j: int| 0 <= j < i + 1 implies #[trigger] w.cur[j] == block_of(page_at(pages1, j), true) by {
+    assert forall|j: int| 0 <= j < i + 1 implies #[trigger] w.cur[j] == block_of(page_at(pages1, j), true) && !w.loose[j] by {
         if j < i {
             assert(m.cur[j] == block_of(page_at(pages, j), true));
         }
@@ -760,113 +997,127 @@ proof fn lemma_rewritten_last(m: Media, pages: Seq<Seq<u8>>, pages1: Seq<Seq<u8>
     assert forall|j: int| 0 <= j <= pages1.len() implies #[trigger] w.flushed().cur[j] == block_of(
         page_at(pages1, j),
         j < pages1.len(),
-    ) by {
+    ) && w.flushed().solid(j) by {
         if j < i {
             assert(m.cur[j] == block_of(page_at(pages, j), true));
         }
+        assert(w.firm(j));
     }
 }
 
-proof fn lemma_scanned_next(base: Image, pages: Seq<Seq<u8>>, pages1: Seq<Seq<u8>>, i: int, p: Seq<u8>)
+/// Block `i` was read as `x`, and goes on.
+proof fn lemma_scanned_next(m0: Media, xs: Image, ps: Seq<Seq<u8>>, ps1: Seq<Seq<u8>>, i: int, x: Seq<u8>, p: Seq<u8>)
     requires
-        scanned(base, pages, i),
-        0 <= i < base.len(),
-        grown(pages, pages1, i, p),
-        has_page(base[i], p),
-        !unset(base[i]),
+        scanned(m0, xs, ps, i),
+        i >= 0,
+        grown(ps, ps1, i, p),
+        block_image(m0.may[i], x),
+        has_page(x, p),
+        !unset(x),
     ensures
-        scanned(base, pages1, i + 1),
+        scanned(m0, xs.push(x), ps1, i + 1),
 {
-    assert forall|j: int| 0 <= j < i + 1 implies has_page(#[trigger] base[j], page_at(pages1, j)) && !unset(base[j]) by {
+    let ys = xs.push(x);
+    assert forall|j: int| 0 <= j < i + 1 implies was(m0, ps1, #[trigger] ys[j], j) && !unset(ys[j]) by {
         if j < i {
-            assert(has_page(base[j], page_at(pages, j)));
+            assert(was(m0, ps, xs[j], j));
         }
     }
 }
 
-proof fn lemma_scanned_last(base: Image, pages: Seq<Seq<u8>>, pages1: Seq<Seq<u8>>, i: int, p: Seq<u8>)
+/// It does not: this is the log.
+proof fn lemma_scanned_last(m0: Media, xs: Image, ps: Seq<Seq<u8>>, ps1: Seq<Seq<u8>>, i: int, x: Seq<u8>, p: Seq<u8>)
     requires
-        scanned(base, pages, i),
-        0 <= i < base.len(),
-        grown(pages, pages1, i, p),
-        has_page(base[i], p),
-        !set(base[i]),
+        m0.wf(),
+        scanned(m0, xs, ps, i),
+        0 <= i < m0.cur.len(),
+        grown(ps, ps1, i, p),
+        block_image(m0.may[i], x),
+        has_page(x, p),
+        !set(x),
     ensures
-        holds(base, pages1),
+        could(m0, ps1),
 {
-    assert forall|j: int| 0 <= j <= pages1.len() implies has_page(#[trigger] base[j], page_at(pages1, j)) by {
+    lemma_cur_image(m0);
+    let f = |j: int| if j < i { xs[j] } else { x };
+    assert forall|j: int| 0 <= j < i + 1 implies block_image(m0.may[j], #[trigger] f(j)) by {
         if j < i {
-            assert(has_page(base[j], page_at(pages, j)));
+            assert(was(m0, ps, xs[j], j));
         }
     }
+    lemma_mixed(m0, m0, m0.cur, i + 1, f);
+    let b = Seq::new(m0.cur.len(), |j: int| if j < i + 1 { f(j) } else { m0.cur[j] });
+    assert forall|j: int| 0 <= j <= ps1.len() implies has_page(#[trigger] b[j], page_at(ps1, j)) by {
+        if j < i {
+            assert(was(m0, ps, xs[j], j));
+        }
+    }
+    assert forall|j: int| 0 <= j < ps1.len() implies !unset(#[trigger] b[j]) by {
+        assert(b[j] == xs[j]);
+    }
+    assert(holds(b, ps1));
 }
 
-/// Recovery's step at block `i`: reads it, decides its flag and writes it back whole.
-fn visit<D: Disk>(part: Part, dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Ghost(m0): Ghost<Media>) -> (r: Result<
-    (Vec<u8>, bool, Vec<u8>),
-    LogError,
->)
+/// Recovery's step at block `i`: reads it, decides its flag and writes it back whole. `x` is what it was.
+fn visit<D: Disk>(
+    part: Part,
+    dev: &mut D,
+    crc: &Crc,
+    head: &Vec<u8>,
+    i: u64,
+    Ghost(m0): Ghost<Media>,
+    Ghost(xs): Ghost<Image>,
+    Ghost(ps): Ghost<Seq<Seq<u8>>>,
+) -> (r: Result<(Vec<u8>, bool, Vec<u8>, Ghost<Seq<u8>>), LogError>)
     requires
         crc.inv(),
         head@ == magic(),
         part.ready(old(dev)@),
         i < part.n,
         part.n == m0.cur.len(),
-        good(m0.cur) ==> scanning(part.on(old(dev)@), m0.cur, i as int) && (forall|j: int|
-            0 <= j < i ==> !unset(#[trigger] m0.cur[j])),
+        m0.wf(),
+        ps.len() == (if i == 0 { 0 } else { i - 1 }),
+        forall|j: int, y: Seq<u8>| i <= j < part.n && #[trigger] block_image(part.on(old(dev)@).may[j], y) ==> block_image(m0.may[j], y),
+        sure(m0) ==> scanning(part.on(old(dev)@), m0, ps, i as int) && scanned(m0, xs, ps, i as int),
     ensures
         part.steps(old(dev)@, final(dev)@, any()),
-        good(m0.cur) ==> part.steps(old(dev)@, final(dev)@, reopens(m0)),
-        r matches Ok((p, next, x)) ==> {
+        sure(m0) ==> part.steps(old(dev)@, final(dev)@, reopens(m0)),
+        r matches Ok((p, next, d, x)) ==> {
             &&& p@.len() <= DATA
             &&& i == 0 ==> p@ == magic()
-            &&& x@ == block_of(p@, next)
+            &&& d@ == block_of(p@, next)
             &&& part.ready(final(dev)@)
             &&& final(dev)@.faulty == old(dev)@.faulty
-            &&& part.on(final(dev)@) == part.on(old(dev)@).write(i as int, x@)
-            &&& !old(dev)@.faulty ==> {
-                let was = part.on(old(dev)@).cur[i as int];
-                has_page(was, p@) && (next ==> !unset(was)) && (!next ==> !set(was))
-            }
-            &&& good(m0.cur) ==> {
-                &&& scanning(part.on(final(dev)@), m0.cur, i + 1)
-                &&& has_page(m0.cur[i as int], p@)
-                &&& next ==> !unset(m0.cur[i as int])
-                &&& !next ==> !set(m0.cur[i as int])
-            }
+            &&& part.on(final(dev)@) == part.on(old(dev)@).write(i as int, d@)
+            &&& block_image(m0.may[i as int], x@)
+            &&& sure(m0) || !old(dev)@.faulty ==> has_page(x@, p@) && (next ==> !unset(x@)) && (!next ==> !set(x@))
+            &&& sure(m0) ==> scanning(part.on(final(dev)@), m0, with(ps, i as int, p@), i + 1)
         },
         r matches Err(LogError::Io) ==> old(dev)@.faulty,
-        r matches Err(LogError::Corrupt) ==> old(dev)@.faulty || !good(m0.cur),
+        r matches Err(LogError::Corrupt) ==> old(dev)@.faulty || !sure(m0),
 {
     let ghost d1 = dev@;
-    let ghost base = m0.cur;
     let ghost q = reopens(m0);
-    let ghost x = part.on(dev@).cur[i as int];
     proof {
         part.lemma_wf(d1);
         part.lemma_steps_refl(d1, q);
         part.lemma_steps_refl(d1, any());
-        assert(x.len() == BLOCK);
-        if good(base) {
-            let t = choose|t: int| good_to(base, t);
-            if t < i {
-                assert(!unset(base[t]));
-            }
-            assert(x == base[i as int]);
-            assert(valid(base[i as int]));
+        if sure(m0) {
+            lemma_goes_on(m0, xs, ps, i as int);
         }
     }
     let got = match part.read(dev, i) {
         Ok(g) => g,
         Err(_) => return Err(LogError::Io),
     };
+    let ghost x = lemma_read(part.on(d1), i as int, d1.faulty, got@);
     let (p, next) = match parse(crc, got.as_slice(), Ghost(x)) {
         Some(v) => v,
         None => return Err(LogError::Corrupt),
     };
     if i == 0 && !same(p.as_slice(), head.as_slice()) {
         proof {
-            if good(base) {
+            if sure(m0) {
                 lemma_body_inj(p@, magic());
             }
         }
@@ -879,11 +1130,18 @@ fn visit<D: Disk>(part: Part, dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Gh
         let w = part.on(d1).write(i as int, last@);
         lemma_write_wf(part.on(d1), i as int, last@);
         part.lemma_steps_one(d1, dev@, any());
-        if good(base) {
-            lemma_scan_write(part.on(d1), base, i as int, p@, next);
+        if sure(m0) {
+            let ps1 = with(ps, i as int, p@);
+            lemma_scan_write(part.on(d1), m0, ps, ps1, i as int, x, p@, next);
+            let ys = xs.push(x);
+            assert forall|j: int| 0 <= j < i + 1 implies was(m0, ps1, #[trigger] ys[j], j) && (j < i ==> !unset(ys[j])) by {
+                if j < i {
+                    assert(was(m0, ps, xs[j], j));
+                }
+            }
             assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies q(img) by {
                 assert(w.crash_image(img));
-                lemma_scanning(w, base, i + 1, img);
+                lemma_scanning(w, m0, ys, ps1, i + 1, img);
             }
             part.lemma_steps_one(d1, dev@, q);
         }
@@ -891,7 +1149,60 @@ fn visit<D: Disk>(part: Part, dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Gh
     if r.is_err() {
         return Err(LogError::Io);
     }
-    Ok((p, next, last))
+    Ok((p, next, last, Ghost(x)))
+}
+
+/// The pages with that of block `i`; block 0 holds none.
+spec fn with(ps: Seq<Seq<u8>>, i: int, p: Seq<u8>) -> Seq<Seq<u8>> {
+    if i == 0 {
+        ps
+    } else {
+        ps.push(p)
+    }
+}
+
+/// Before anything is looked at, only a flush was done.
+proof fn lemma_only_flushed(m0: Media)
+    requires
+        m0.wf(),
+    ensures
+        forall|j: int, y: Seq<u8>| 0 <= j < m0.cur.len() && #[trigger] block_image(m0.flushed().may[j], y) ==> block_image(m0.may[j], y),
+        scanning(m0.flushed(), m0, Seq::empty(), 0),
+{
+    let f = m0.flushed();
+    lemma_flushed(m0);
+    assert forall|j: int, y: Seq<u8>| 0 <= j < m0.cur.len() && #[trigger] block_image(f.may[j], y) implies block_image(m0.may[j], y) by {
+        assert forall|k: int| 0 <= k < BLOCK implies (#[trigger] m0.may[j][k]).contains(y[k]) by {
+            assert(f.may[j][k].contains(y[k]));
+            assert(m0.may[j][k].contains(m0.cur[j][k]));
+        }
+    }
+}
+
+/// A crash when the last block of the log was written back.
+proof fn lemma_end(m: Media, m0: Media, ys: Image, xs: Image, ps: Seq<Seq<u8>>, ps1: Seq<Seq<u8>>, i: int, p: Seq<u8>)
+    requires
+        scanning(m, m0, ps1, i + 1),
+        sure(m0),
+        i >= 0,
+        scanned(m0, xs, ps, i),
+        ys == xs.push(ys.last()),
+        ys.len() == i + 1,
+        grown(ps, ps1, i, p),
+        block_image(m0.may[i], ys.last()),
+        has_page(ys.last(), p),
+    ensures
+        forall|img: Image| #[trigger] m.crash_image(img) ==> reopens(m0)(img),
+{
+    assert forall|j: int| 0 <= j < i + 1 implies was(m0, ps1, #[trigger] ys[j], j) && (j < i ==> !unset(ys[j])) by {
+        if j < i {
+            assert(ys[j] == xs[j]);
+            assert(was(m0, ps, xs[j], j));
+        }
+    }
+    assert forall|img: Image| #[trigger] m.crash_image(img) implies reopens(m0)(img) by {
+        lemma_scanning(m, m0, ys, ps1, i + 1, img);
+    }
 }
 
 impl Log {
@@ -1020,33 +1331,41 @@ impl Log {
             part.ready(old(dev)@),
         ensures
             part.steps(old(dev)@, final(dev)@, any()),
-            good(part.on(old(dev)@).cur) ==> part.steps(old(dev)@, final(dev)@, reopens(part.on(old(dev)@))),
+            sure(part.on(old(dev)@)) ==> part.steps(old(dev)@, final(dev)@, reopens(part.on(old(dev)@))),
             r matches Ok((l, ps)) ==> {
                 &&& l.inv(final(dev)@)
                 &&& !final(dev)@.dead
                 &&& l.part() == part
                 &&& l@ == ps@.map_values(|v: Vec<u8>| v@)
-                &&& good(part.on(old(dev)@).cur) || !old(dev)@.faulty ==> holds(part.on(old(dev)@).cur, l@)
+                &&& sure(part.on(old(dev)@)) || !old(dev)@.faulty ==> could(part.on(old(dev)@), l@)
             },
             r matches Err(LogError::Io) ==> old(dev)@.faulty,
-            r matches Err(LogError::Corrupt) ==> old(dev)@.faulty || !good(part.on(old(dev)@).cur),
+            r matches Err(LogError::Corrupt) ==> old(dev)@.faulty || !sure(part.on(old(dev)@)),
     {
         let ghost d0 = dev@;
         let ghost m0 = part.on(d0);
-        let ghost base = m0.cur;
         let ghost q = reopens(m0);
-        let r = part.flush(dev);
         proof {
             part.lemma_wf(d0);
-            assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies q(img) by {
+            if sure(m0) {
+                assert forall|img: Image| #[trigger] m0.crash_image(img) implies q(img) by {}
+            }
+        }
+        let r = part.flush(dev);
+        proof {
+            assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies m0.crash_image(img) by {
                 if r is Ok {
                     lemma_flushed_image(m0, img);
-                    lemma_cur_image(m0);
                 }
             }
-            part.lemma_steps_one(d0, dev@, q);
             part.lemma_steps_one(d0, dev@, any());
             lemma_flushed(m0);
+            if sure(m0) {
+                part.lemma_steps_one(d0, dev@, q);
+            }
+            if r is Ok {
+                lemma_only_flushed(m0);
+            }
         }
         if r.is_err() {
             return Err(LogError::Io);
@@ -1057,6 +1376,7 @@ impl Log {
         let mut out: Vec<Vec<u8>> = Vec::new();
         let mut i: u64 = 0;
         let ghost mut pages: Seq<Seq<u8>> = Seq::empty();
+        let ghost mut xs: Image = Seq::empty();
         proof {
             lemma_rewritten_none(part.on(dev@), pages);
         }
@@ -1064,18 +1384,18 @@ impl Log {
             invariant
                 crc.inv(),
                 part.ready(dev@),
-                part.n == blocks == base.len(),
+                part.n == blocks == m0.cur.len(),
+                m0.wf(),
                 dev@.faulty == d0.faulty,
                 d0 == old(dev)@,
                 m0 == part.on(d0),
-                base == m0.cur,
                 head@ == magic(),
                 part.steps(d0, dev@, any()),
-                good(base) ==> part.steps(d0, dev@, q),
+                sure(m0) ==> part.steps(d0, dev@, q),
                 q == reopens(m0),
-                good(base) ==> scanning(part.on(dev@), base, i as int) && scanned(base, pages, i as int),
-                !d0.faulty ==> scanned(base, pages, i as int),
-                forall|j: int| i <= j < base.len() ==> #[trigger] part.on(dev@).cur[j] == base[j],
+                sure(m0) ==> scanning(part.on(dev@), m0, pages, i as int),
+                sure(m0) || !d0.faulty ==> scanned(m0, xs, pages, i as int),
+                forall|j: int, y: Seq<u8>| i <= j < part.n && #[trigger] block_image(part.on(dev@).may[j], y) ==> block_image(m0.may[j], y),
                 pages.len() == (if i == 0 { 0 } else { i - 1 }),
                 pages == out@.map_values(|v: Vec<u8>| v@),
                 i <= blocks,
@@ -1084,12 +1404,12 @@ impl Log {
         {
             let ghost d1 = dev@;
             let ghost pages0 = pages;
-            let (p, next, last) = match visit(part, dev, &crc, &head, i, Ghost(m0)) {
+            let (p, next, last, x) = match visit(part, dev, &crc, &head, i, Ghost(m0), Ghost(xs), Ghost(pages)) {
                 Ok(v) => v,
                 Err(e) => {
                     proof {
                         part.lemma_steps_trans(d0, d1, dev@, any());
-                        if good(base) {
+                        if sure(m0) {
                             part.lemma_steps_trans(d0, d1, dev@, q);
                         }
                     }
@@ -1106,35 +1426,38 @@ impl Log {
             }
             proof {
                 part.lemma_steps_trans(d0, d1, dev@, any());
-                if good(base) {
+                if sure(m0) {
                     part.lemma_steps_trans(d0, d1, dev@, q);
                 }
                 assert(page_at(pages, i as int) == pv);
+                assert(pages == with(pages0, i as int, pv));
             }
             if !next {
                 let ghost d2 = dev@;
+                proof {
+                    part.lemma_wf(d2);
+                    if sure(m0) || !d0.faulty {
+                        lemma_scanned_last(m0, xs, pages0, pages, i as int, x@, pv);
+                    }
+                    if sure(m0) {
+                        lemma_end(part.on(d2), m0, xs.push(x@), xs, pages0, pages, i as int, pv);
+                    }
+                }
                 let r = part.flush(dev);
                 proof {
                     part.lemma_wf(d1);
-                    part.lemma_wf(d2);
                     lemma_rewritten_last(part.on(d1), pages0, pages, i as int, pv);
-                    lemma_flushed(part.on(d2));
                     part.lemma_steps_one(d2, dev@, any());
                     part.lemma_steps_trans(d0, d2, dev@, any());
-                    if good(base) {
+                    if sure(m0) {
                         assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies q(img) by {
                             if r is Ok {
                                 lemma_flushed_image(part.on(d2), img);
-                                lemma_cur_image(part.on(d2));
                             }
                             assert(part.on(d2).crash_image(img));
-                            lemma_scanning(part.on(d2), base, i + 1, img);
                         }
                         part.lemma_steps_one(d2, dev@, q);
                         part.lemma_steps_trans(d0, d2, dev@, q);
-                    }
-                    if good(base) || !d0.faulty {
-                        lemma_scanned_last(base, pages0, pages, i as int, pv);
                     }
                 }
                 if r.is_err() {
@@ -1145,16 +1468,22 @@ impl Log {
             proof {
                 part.lemma_wf(d1);
                 lemma_rewritten_next(part.on(d1), pages0, pages, i as int, pv);
-                if good(base) || !d0.faulty {
-                    lemma_scanned_next(base, pages0, pages, i as int, pv);
+                if sure(m0) || !d0.faulty {
+                    lemma_scanned_next(m0, xs, pages0, pages, i as int, x@, pv);
+                }
+                xs = xs.push(x@);
+                assert forall|j: int, y: Seq<u8>| i + 1 <= j < part.n && #[trigger] block_image(part.on(dev@).may[j], y) implies block_image(
+                    m0.may[j],
+                    y,
+                ) by {
+                    assert(block_image(part.on(d1).may[j], y));
                 }
             }
             i += 1;
         }
         proof {
-            if good(base) {
-                let t = choose|t: int| good_to(base, t);
-                assert(!unset(base[t]));
+            if sure(m0) {
+                lemma_goes_on(m0, xs, pages, i as int);
             }
         }
         Err(LogError::Corrupt)
@@ -1217,7 +1546,7 @@ impl Log {
                 forall|j: int| 0 <= j < done.len() ==> #[trigger] part.on(dev@).cur[a.len() + 1 + j] == block_of(
                     done[j],
                     more || j + 1 < done.len(),
-                ),
+                ) && !part.on(dev@).loose[a.len() + 1 + j],
             decreases data@.len() - off, (if more { 1int } else { 0 }),
         {
             let ghost d1 = dev@;
@@ -1263,7 +1592,7 @@ impl Log {
                 assert forall|j: int| 0 <= j < done.len() implies #[trigger] part.on(dev@).cur[a.len() + 1 + j] == block_of(
                     done[j],
                     next || j + 1 < done.len(),
-                ) by {
+                ) && !part.on(dev@).loose[a.len() + 1 + j] by {
                     if j < done0.len() {
                         assert(part.on(d1).cur[a.len() + 1 + j] == block_of(done0[j], true));
                     }
@@ -1282,7 +1611,6 @@ impl Log {
             assert forall|img: Image| #[trigger] self.part.on(dev@).crash_image(img) implies q(img) by {
                 if r is Ok {
                     lemma_flushed_image(part.on(d2), img);
-                    lemma_cur_image(part.on(d2));
                 }
                 assert(part.on(d2).crash_image(img));
                 lemma_clean(part.on(d2), a, img);
@@ -1326,7 +1654,6 @@ impl Log {
             assert forall|img: Image| #[trigger] self.part.on(dev@).crash_image(img) implies q(img) by {
                 if r is Ok {
                     lemma_flushed_image(part.on(d4), img);
-                    lemma_cur_image(part.on(d4));
                 }
                 assert(w.crash_image(img));
             }
@@ -1396,7 +1723,6 @@ impl Log {
             assert forall|img: Image| #[trigger] self.part.on(dev@).crash_image(img) implies q(img) by {
                 if r is Ok {
                     lemma_flushed_image(part.on(d1), img);
-                    lemma_cur_image(part.on(d1));
                 }
                 assert(w.crash_image(img));
             }
@@ -1421,8 +1747,10 @@ proof fn lemma_joined(m: Media, a: Seq<Seq<u8>>, done: Seq<Seq<u8>>, b: Seq<Seq<
         b == a + done,
         b.len() < m.cur.len(),
         forall|j: int| 0 <= j < done.len() ==> (#[trigger] done[j]).len() <= DATA,
-        forall|j: int| 0 <= j < done.len() ==> #[trigger] m.cur[a.len() + 1 + j] == block_of(done[j], j + 1 < done.len()),
+        forall|j: int| 0 <= j < done.len() ==> #[trigger] m.cur[a.len() + 1 + j] == block_of(done[j], j + 1 < done.len())
+            && !m.loose[a.len() + 1 + j],
     ensures
+        forall|i: int| 0 <= i <= b.len() ==> #[trigger] m.flushed().solid(i),
         a == b.take(a.len() as int),
         forall|i: int| 0 <= i < b.len() ==> (#[trigger] b[i]).len() <= DATA,
         forall|i: int| 0 <= i <= b.len() && i != a.len() ==> #[trigger] m.cur[i] == block_of(page_at(b, i), i < b.len()),
@@ -1448,6 +1776,14 @@ proof fn lemma_joined(m: Media, a: Seq<Seq<u8>>, done: Seq<Seq<u8>>, b: Seq<Seq<
     let d = block_of(page_at(b, n), true);
     lemma_block_of(page_at(a, n), true);
     lemma_flushed(m);
+    assert forall|i: int| 0 <= i <= b.len() implies #[trigger] m.flushed().solid(i) by {
+        if i <= n {
+            assert(m.solid(i));
+        } else {
+            assert(m.cur[a.len() + 1 + (i - n - 1)] == block_of(done[i - n - 1], i - n < done.len()));
+        }
+        assert(m.firm(i));
+    }
     lemma_write_wf(m.flushed(), n, d);
     lemma_flushed(m.flushed().write(n, d));
 }

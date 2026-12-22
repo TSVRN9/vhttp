@@ -55,11 +55,6 @@ pub open spec fn recovers(img: Image, rs: Records) -> bool {
     exists|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && stores(ps, rs)
 }
 
-/// The same, from a log that leaves `room` blocks of `img` free.
-pub open spec fn recovers_with(img: Image, rs: Records, room: int) -> bool {
-    exists|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && stores(ps, rs) && room == img.len() - 1 - ps.len()
-}
-
 /// Recovery of `img` succeeds.
 pub open spec fn wal_good(img: Image) -> bool {
     &&& good(img)
@@ -83,11 +78,19 @@ pub open spec fn wal_yields(img: Image, a: Records, b: Records) -> bool {
     &&& forall|r: Records| #[trigger] recovers(img, r) ==> r == a || r == b
 }
 
-/// What a crash during recovery of `m` leaves: what the first crash could have left, or an image recovery succeeds on
-/// with nothing the contents of `m` would not yield.
+/// Whatever a crash at `m` leaves, recovery succeeds.
+pub open spec fn wal_sure(m: Media) -> bool {
+    forall|img: Image| #[trigger] m.crash_image(img) ==> wal_good(img)
+}
+
+/// After a crash at `m` recovery may yield `rs`.
+pub open spec fn wal_could(m: Media, rs: Records) -> bool {
+    exists|base: Image| #[trigger] m.crash_image(base) && recovers(base, rs)
+}
+
+/// What a crash during recovery of `m` leaves: recovery succeeds on it, with nothing it could not yield before.
 pub open spec fn wal_reopens(m: Media) -> spec_fn(Image) -> bool {
-    |img: Image|
-        m.crash_image(img) || (wal_good(img) && forall|r: Records| #[trigger] recovers(img, r) ==> recovers(m.cur, r))
+    |img: Image| wal_good(img) && forall|r: Records| #[trigger] recovers(img, r) ==> wal_could(m, r)
 }
 
 // --- format lemmas ---
@@ -250,19 +253,21 @@ proof fn lemma_yields(img: Image, pa: Seq<Seq<u8>>, pb: Seq<Seq<u8>>, a: Records
 
 proof fn lemma_reopens(m: Media, img: Image)
     requires
-        wal_good(m.cur),
+        wal_sure(m),
         reopens(m)(img),
     ensures
         wal_reopens(m)(img),
 {
-    if !m.crash_image(img) {
-        assert forall|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) implies exists|rs: Records| stores(ps, rs) by {
-            assert(holds(m.cur, ps));
-        }
-        assert forall|r: Records| #[trigger] recovers(img, r) implies recovers(m.cur, r) by {
-            let ps = choose|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && stores(ps, r);
-            assert(holds(m.cur, ps));
-        }
+    assert forall|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) implies exists|rs: Records| stores(ps, rs) by {
+        assert(could(m, ps));
+        let base = choose|base: Image| #[trigger] m.crash_image(base) && holds(base, ps);
+        assert(wal_good(base));
+    }
+    assert forall|r: Records| #[trigger] recovers(img, r) implies wal_could(m, r) by {
+        let ps = choose|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && stores(ps, r);
+        assert(could(m, ps));
+        let base = choose|base: Image| #[trigger] m.crash_image(base) && holds(base, ps);
+        assert(recovers(base, r));
     }
 }
 
@@ -572,7 +577,7 @@ impl Wal {
             part.ready(old(dev)@),
         ensures
             part.steps(old(dev)@, final(dev)@, any()),
-            wal_good(part.on(old(dev)@).cur) ==> part.steps(old(dev)@, final(dev)@, wal_reopens(part.on(old(dev)@))),
+            wal_sure(part.on(old(dev)@)) ==> part.steps(old(dev)@, final(dev)@, wal_reopens(part.on(old(dev)@))),
             r matches Ok((w, recs)) ==> {
                 &&& w.inv(final(dev)@)
                 &&& !final(dev)@.dead
@@ -580,20 +585,28 @@ impl Wal {
                 &&& w@.synced == recs@.map_values(|x: Vec<u8>| x@)
                 &&& w@.buffered.len() == 0
                 &&& 0 <= w.room() < part.n
-                &&& wal_good(part.on(old(dev)@).cur) ==> recovers_with(part.on(old(dev)@).cur, w@.synced, w.room())
-                &&& wal_good(part.on(old(dev)@).cur) || !old(dev)@.faulty ==> recovers(part.on(old(dev)@).cur, w@.synced)
+                &&& wal_sure(part.on(old(dev)@)) || !old(dev)@.faulty ==> wal_could(part.on(old(dev)@), w@.synced)
             },
             r matches Err(e) ==> {
                 &&& !(e is Full)
                 &&& e is Io ==> old(dev)@.faulty
-                &&& e is Corrupt ==> old(dev)@.faulty || !wal_good(part.on(old(dev)@).cur)
+                &&& e is Corrupt ==> old(dev)@.faulty || !wal_sure(part.on(old(dev)@))
             },
     {
         let ghost d0 = dev@;
         let ghost m0 = part.on(d0);
+        proof {
+            if wal_sure(m0) {
+                assert(sure(m0)) by {
+                    assert forall|img: Image| #[trigger] m0.crash_image(img) implies good(img) by {
+                        assert(wal_good(img));
+                    }
+                }
+            }
+        }
         let r = Log::open(part, dev);
         proof {
-            if wal_good(m0.cur) {
+            if wal_sure(m0) {
                 assert forall|img: Image| #[trigger] reopens(m0)(img) implies wal_reopens(m0)(img) by {
                     lemma_reopens(m0, img);
                 }
@@ -610,15 +623,18 @@ impl Wal {
                             assert(stores(log@, rs));
                             log.lemma_quiet(dev@);
                             part.lemma_wf(d0);
-                            if wal_good(m0.cur) || !d0.faulty {
-                                assert(holds(m0.cur, log@));
+                            if wal_sure(m0) || !d0.faulty {
+                                let base = choose|base: Image| #[trigger] m0.crash_image(base) && holds(base, log@);
+                                assert(recovers(base, rs));
                             }
                         }
                         Ok((Wal { log, buf: Vec::new(), synced: Ghost(rs), buffered: Ghost(Seq::empty()) }, recs))
                     },
                     None => {
                         proof {
-                            if wal_good(m0.cur) {
+                            if wal_sure(m0) {
+                                let base = choose|base: Image| #[trigger] m0.crash_image(base) && holds(base, log@);
+                                assert(wal_good(base));
                                 let rs = choose|rs: Records| stores(log@, rs);
                                 assert(stores_bytes(d@, rs));
                             }

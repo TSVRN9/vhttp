@@ -25,7 +25,11 @@ impl Part {
     }
 
     pub open spec fn of(self, m: Media) -> Media {
-        Media { cur: self.cut(m.cur), may: m.may.subrange(self.lo as int, self.lo + self.n) }
+        Media {
+            cur: self.cut(m.cur),
+            may: m.may.subrange(self.lo as int, self.lo + self.n),
+            loose: m.loose.subrange(self.lo as int, self.lo + self.n),
+        }
     }
 
     pub open spec fn has(self, b: int) -> bool {
@@ -47,7 +51,8 @@ impl Part {
     /// are the same.
     pub open spec fn spares(self, a: DiskState, b: DiskState) -> bool {
         &&& forall|x: int| 0 <= x < a.media.may.len() && !self.has(x) ==> #[trigger] tamer(a.media, b.media, x)
-        &&& !b.dead ==> forall|x: int| 0 <= x < a.blocks() && !self.has(x) ==> #[trigger] b.media.cur[x] == a.media.cur[x]
+        &&& !b.dead ==> forall|x: int|
+            0 <= x < a.blocks() && !self.has(x) ==> #[trigger] b.media.cur[x] == a.media.cur[x] && b.media.loose[x] == a.media.loose[x]
     }
 
     /// `disk::steps` for an operation on the part: a crash inside it leaves an image whose blocks there satisfy `p`, and
@@ -69,6 +74,7 @@ impl Part {
     /// Every block of this part is as in `a`, or durable.
     pub open spec fn calm(self, a: DiskState, b: DiskState) -> bool {
         &&& self.on(b).cur == self.on(a).cur
+        &&& self.on(b).loose == self.on(a).loose
         &&& self.ready(b)
         &&& b.media.may.len() == a.media.may.len()
         &&& forall|x: int| self.has(x) ==> #[trigger] tamer(a.media, b.media, x)
@@ -83,12 +89,16 @@ impl Part {
             self.ready(dev@),
             b < self.n,
         ensures
-            r is Ok ==> near(self.on(dev@).cur[b as int], r->Ok_0@),
-            r is Ok && !dev@.faulty ==> r->Ok_0@ == self.on(dev@).cur[b as int],
+            r matches Ok(d) ==> exists|x: Seq<u8>| #[trigger] self.on(dev@).shows(b as int, x) && near(x, d@),
+            r matches Ok(d) ==> !dev@.faulty ==> self.on(dev@).shows(b as int, d@),
             r is Err ==> dev@.faulty,
     {
         let _n = dev.blocks();
-        dev.read(self.lo + b)
+        let r = dev.read(self.lo + b);
+        proof {
+            assert forall|x: Seq<u8>| #[trigger] dev@.media.shows(self.lo + b, x) implies self.on(dev@).shows(b as int, x) by {}
+        }
+        r
     }
 
     pub fn write<D: Disk>(&self, dev: &mut D, b: u64, data: &[u8]) -> (r: Result<(), IoError>)
@@ -121,6 +131,7 @@ impl Part {
             assert(self.on(b).may =~= self.on(a).write(x - self.lo, data@).may);
             if r is Ok {
                 assert(self.on(b).cur =~= self.on(a).write(x - self.lo, data@).cur);
+                assert(self.on(b).loose =~= self.on(a).write(x - self.lo, data@).loose);
             }
         }
         r
@@ -145,6 +156,7 @@ impl Part {
             if r is Ok {
                 lemma_flushed(a.media);
                 assert(self.on(b).may =~= self.on(a).flushed().may);
+                assert(self.on(b) == self.on(a).flushed());
                 assert forall|y: int| 0 <= y < a.media.may.len() && !self.has(y) implies #[trigger] tamer(a.media, b.media, y) by {
                     assert forall|i: int| 0 <= i < BLOCK implies (#[trigger] b.media.may[y][i]).subset_of(a.media.may[y][i]) by {
                         assert(a.media.may[y][i].contains(a.media.cur[y][i]));
@@ -208,7 +220,7 @@ impl Part {
         lemma_steps_weaken(a, b, r, |img: Image| q(self.cut(img)) && self.beside(a.media, img));
     }
 
-    /// What was durable stays so.
+    /// What was durable stays so, and what a read can show stays the same.
     pub proof fn lemma_calm(self, a: DiskState, b: DiskState)
         requires
             self.ready(a),
@@ -216,8 +228,12 @@ impl Part {
         ensures
             self.on(b).wf(),
             forall|x: int| 0 <= x < self.n && self.on(a).solid(x) ==> #[trigger] self.on(b).solid(x),
+            forall|x: int| 0 <= x < self.n && self.on(a).loose[x] ==> #[trigger] self.on(b).may[x] == self.on(a).may[x],
     {
         self.lemma_wf(b);
+        assert forall|x: int| 0 <= x < self.n && self.on(a).loose[x] implies #[trigger] self.on(b).may[x] == self.on(a).may[x] by {
+            assert(tamer(a.media, b.media, self.lo + x));
+        }
         assert forall|x: int| 0 <= x < self.n && self.on(a).solid(x) implies #[trigger] self.on(b).solid(x) by {
             assert(tamer(a.media, b.media, self.lo + x));
             assert forall|i: int| 0 <= i < BLOCK implies #[trigger] self.on(b).may[x][i] == set![self.on(b).cur[x][i]] by {
@@ -241,7 +257,11 @@ impl Part {
         ensures
             o.calm(a, b),
     {
+        assert forall|x: int| 0 <= x < o.n implies o.on(b).cur[x] == o.on(a).cur[x] && o.on(b).loose[x] == o.on(a).loose[x] by {
+            assert(b.media.cur[o.lo + x] == a.media.cur[o.lo + x]);
+        }
         assert(o.on(b).cur =~= o.on(a).cur);
+        assert(o.on(b).loose =~= o.on(a).loose);
     }
 
     /// The part of what a crash leaves is what a crash leaves of the part.
@@ -329,10 +349,12 @@ impl Part {
         lemma_steps_trans(a, b, c, q);
         assert forall|x: int| 0 <= x < a.media.may.len() && !self.has(x) implies #[trigger] tamer(a.media, c.media, x) by {
             assert(tamer(a.media, b.media, x) && tamer(b.media, c.media, x));
+            assert(b.media.cur[x] == a.media.cur[x]);
             lemma_tamer(a.media, b.media, c.media, x);
         }
         if !c.dead {
-            assert forall|x: int| 0 <= x < a.blocks() && !self.has(x) implies #[trigger] c.media.cur[x] == a.media.cur[x] by {
+            assert forall|x: int| 0 <= x < a.blocks() && !self.has(x) implies #[trigger] c.media.cur[x] == a.media.cur[x]
+                && c.media.loose[x] == a.media.loose[x] by {
                 assert(b.media.cur[x] == a.media.cur[x]);
             }
         }
@@ -344,15 +366,17 @@ pub open spec fn any() -> spec_fn(Image) -> bool {
     |img: Image| true
 }
 
-/// A crash at `b` leaves of block `x` no more than one at `a`.
+/// A crash at `b` leaves of block `x` no more than one at `a`, and the same if the block is loose.
 pub open spec fn tamer(a: Media, b: Media, x: int) -> bool {
-    forall|i: int| 0 <= i < BLOCK ==> (#[trigger] b.may[x][i]).subset_of(a.may[x][i])
+    &&& forall|i: int| 0 <= i < BLOCK ==> (#[trigger] b.may[x][i]).subset_of(a.may[x][i])
+    &&& a.loose[x] ==> b.may[x] == a.may[x]
 }
 
 pub proof fn lemma_tamer(a: Media, b: Media, c: Media, x: int)
     requires
         tamer(a, b, x),
         tamer(b, c, x),
+        b.loose[x] == a.loose[x],
     ensures
         tamer(a, c, x),
 {
