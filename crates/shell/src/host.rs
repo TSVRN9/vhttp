@@ -10,6 +10,8 @@ use crate::sockaddr::*;
 use crate::sys::*;
 use crate::theorem::{Addr, MAX_RECV};
 use crate::turns::Turns;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::turns::{asked, lemma_asked_more};
 #[cfg(verus_keep_ghost)]
 use crate::wire::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -216,7 +218,8 @@ impl Began {
 
 /// **The whole life of a process that served** (`program`'s exit code 0), over every system call `l` it made: it read its
 /// arguments, read the two files they name and made the socket (`started`), the loader took those bytes as a
-/// configuration (`config_of`), and every later call is a turn's (`turn_call`): it opens, configures and binds nothing.
+/// configuration (`config_of`), and every later call is a turn's (`turn_call`): it opens, configures and binds nothing. It
+/// ended because a stop signal came (`asked`). While it runs, `run`'s loop holds the rest at the end of every turn.
 /// The datagrams `recvmsg` gave and `sendmsg` took, the times `clock_gettime` read and the bytes `getrandom` drew are
 /// (`seen_by`), each in order, those of a history the server theorem holds of (`server_ok`, for a server with that
 /// configuration's certificates); at most one datagram, the last, came too late to be in it.
@@ -227,7 +230,7 @@ pub open spec fn served(l: Seq<Call>) -> bool {
 
 pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<Ev>, cfg: SpecConfig, w: Seq<Came>) -> bool {
     &&& b.ok(sock, sig) && b.loaded
-    &&& turned(b.log(), l, sock)
+    &&& turned(b.log(), l, sock) && asked(l, sig)
     &&& config_of(b.argv, b.files) matches Some(c) && cfg.chains == c.chains
     &&& server_ok(h, cfg)
     &&& tallies(seen_by(l), h, w) && w.len() <= 1
@@ -824,8 +827,6 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
 /// binds anything) and what the operator asked.
 pub struct Host<S: Sys> {
     pub t: Turns<S>,
-    /// A stop signal came; its descriptor is not looked at again after that (it stays ready).
-    pub stopped: bool,
     /// No wait goes past this (`Io::wake_by`).
     pub until: Option<u64>,
 }
@@ -955,6 +956,10 @@ impl<S: Sys> Io for Host<S> {
         self.t.began()
     }
 
+    open spec fn asked(&self) -> bool {
+        asked(self.t.log(), self.t.sig())
+    }
+
     open spec fn seen(&self) -> Seen {
         seen_by(self.t.log())
     }
@@ -970,9 +975,8 @@ impl<S: Sys> Io for Host<S> {
             // and it waited for the socket until the earlier of the two deadlines, no longer
             waited(old(self).t.log(), final(self).t.log(), earlier(wait_until, old(self).until)),
             final(self).until == old(self).until,
-            old(self).stopped ==> final(self).stopped,
     {
-        broadcast use group_wire;
+        broadcast use {group_wire, lemma_asked_more};
 
         let ghost want = earlier(wait_until, self.until);
         let ghost l0 = self.t.log();
@@ -993,7 +997,7 @@ impl<S: Sys> Io for Host<S> {
             None => None,
         };
         let ghost l1 = self.t.log();
-        let w = self.t.wait(self.stopped, timeout);
+        let w = self.t.wait(timeout);
         proof {
             lemma_turned_push(l0, l1, self.t.sock(), self.t.log().last());
             assert(waited(l0, self.t.log(), want));
@@ -1006,9 +1010,6 @@ impl<S: Sys> Io for Host<S> {
         }
         if w.0 <= 0 {
             return None;
-        }
-        if w.2 != 0 {
-            self.stopped = true;
         }
         if w.1 == 0 {
             return None;
@@ -1047,9 +1048,9 @@ impl<S: Sys> Io for Host<S> {
             exists|k: i64|
                 final(self).t.log() == old(self).t.log().push(#[trigger] send_call(old(self).t.sock(), to, d@, k)) && r == (k
                     == d@.len()),
-            final(self).until == old(self).until && final(self).stopped == old(self).stopped,
+            final(self).until == old(self).until,
     {
-        broadcast use group_wire;
+        broadcast use {group_wire, lemma_asked_more};
 
         let ghost l0 = self.t.log();
         let (sa, len) = sockaddr_of(&to.b, &to.link);
@@ -1069,9 +1070,9 @@ impl<S: Sys> Io for Host<S> {
             turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
             exists|t: (i64, i64)|
                 final(self).t.log() == old(self).t.log().push(#[trigger] clock_call(t)) && r == micros(t.0, t.1),
-            final(self).until == old(self).until && final(self).stopped == old(self).stopped,
+            final(self).until == old(self).until,
     {
-        broadcast use group_wire;
+        broadcast use {group_wire, lemma_asked_more};
 
         let ghost l0 = self.t.log();
         let (s, ns) = self.t.clock();
@@ -1092,9 +1093,9 @@ impl<S: Sys> Io for Host<S> {
             exists|got: Strs| #[trigger]
                 random_calls(old(self).t.log(), got) == final(self).t.log() && joined(got).len() >= RAND_POOL && final(out)@
                     == joined(got).take(RAND_POOL as int),
-            final(self).until == old(self).until && final(self).stopped == old(self).stopped,
+            final(self).until == old(self).until,
     {
-        broadcast use group_wire;
+        broadcast use {group_wire, lemma_asked_more};
 
         let ghost l0 = self.t.log();
         let ghost sock = self.t.sock();
@@ -1107,7 +1108,7 @@ impl<S: Sys> Io for Host<S> {
             invariant
                 at <= RAND_POOL,
                 self.t.sock() == sock && self.t.same(&old(self).t),
-                self.until == old(self).until && self.stopped == old(self).stopped,
+                self.until == old(self).until,
                 turned(l0, self.t.log(), sock),
                 self.t.log() == random_calls(l0, got),
                 sends(self.t.log()) == sends(l0) && gets(self.t.log()) == gets(l0),
@@ -1170,11 +1171,8 @@ impl<S: Sys> Io for Host<S> {
     fn stopped(&mut self) -> (r: bool)
         ensures
             *final(self) == *old(self),
-            r == old(self).stopped,
     {
-        broadcast use group_wire;
-
-        self.stopped
+        self.t.stopped()
     }
 
     fn wake_by(&mut self, t: u64)
@@ -1182,18 +1180,18 @@ impl<S: Sys> Io for Host<S> {
             final(self).t.same(&old(self).t),
             final(self).t.log() == old(self).t.log(),
     {
-        broadcast use group_wire;
+        broadcast use {group_wire, lemma_asked_more};
 
         self.until = Some(t);
     }
 
     fn log(&mut self, line: &[u8])
         ensures
-            final(self).until == old(self).until && final(self).stopped == old(self).stopped,
+            final(self).until == old(self).until,
             final(self).t.same(&old(self).t),
             turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
     {
-        broadcast use group_wire;
+        broadcast use {group_wire, lemma_asked_more};
 
         let mut v: Vec<u8> = Vec::new();
         v.extend_from_slice(line);
@@ -1357,7 +1355,7 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
         assert(b.ok(sock, sig));
         lemma_begun_quiet(b, sock, sig);
     }
-    let mut io = Host { t: Turns::begin(h, sock, sig, Ghost(b)), stopped: false, until: None };
+    let mut io = Host { t: Turns::begin(h, sock, sig, Ghost(b)), until: None };
     let mut cfg: Option<ServerConfig> = None;
     let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), files.as_slice(), true, &mut io, &mut cfg);
     // the key file's octets are done with (tr-43): the configuration has its own key
@@ -1366,7 +1364,7 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     let _ = io.t.history();
     match booted {
         Ok(s) => {
-            let mut io = Host { t: io.t.loaded(), stopped: io.stopped, until: io.until };
+            let mut io = Host { t: io.t.loaded(), until: io.until };
             let ghost cfg = s.cfg_spec();
             let end = crate::run(s, &mut io);
             let l = io.t.history();

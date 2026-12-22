@@ -51,6 +51,9 @@ use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[cfg(verus_keep_ghost)]
 use crate::wire::*;
 
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::io::kept;
+
 verus! {
 
 /// Every path holds another address: the slot's paths are full for `from`.
@@ -245,7 +248,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             d@.len() <= MAX_RECV,
             old(b).n() >= x_datagram(d@.len() as nat, old(self).v@.size),
         ensures
-            final(io).origin() == old(io).origin(),
+            kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
@@ -547,7 +550,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             d@.len() <= MAX_RECV,
             old(b).n() >= x_adm(d@.len() as nat) + x_open(d@.len() as nat),
         ensures
-            final(io).origin() == old(io).origin(),
+            kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
@@ -649,7 +652,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             initial_adm(old(self).v@, d, from, now) is Retry,
             old(b).n() >= x_draw() + quic::api::cost::x_conn(256) + 0x100,
         ensures
-            final(io).origin() == old(io).origin(),
+            kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,

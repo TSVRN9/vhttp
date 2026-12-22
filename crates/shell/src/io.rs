@@ -23,9 +23,18 @@ verus! {
 /// `DRAW_K` 8-byte spares a unit redraws colliding CID ranges from (SCT-R10).
 pub const RAND_POOL: usize = crate::theorem::SPARE_OFF + 8 * crate::theorem::DRAW_K;
 
+/// The same process behind it, and a stop once asked for stays so.
+pub open spec fn kept<I: Io>(a: I, b: I) -> bool {
+    &&& b.origin() == a.origin()
+    &&& a.asked() ==> b.asked()
+}
+
 pub trait Io {
     /// What the process behind it began with (`shell::host::Host::since`).
     spec fn origin(&self) -> Began;
+
+    /// The operator asked for the stop.
+    spec fn asked(&self) -> bool;
 
     /// Every datagram, clock read and random pool that went through it so far.
     spec fn seen(&self) -> Seen;
@@ -35,6 +44,7 @@ pub trait Io {
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> (r: Option<(usize, Addr)>)
         ensures
             final(self).origin() == old(self).origin(),
+            old(self).asked() ==> final(self).asked(),
             r matches Some((len, from)) ==> len <= MAX_RECV && final(self).seen() == old(self).seen().came(
                 came(from, final(buf)@.take(len as int)),
             ),
@@ -45,6 +55,7 @@ pub trait Io {
     fn send(&mut self, d: &[u8], to: Addr) -> (r: bool)
         ensures
             final(self).origin() == old(self).origin(),
+            old(self).asked() ==> final(self).asked(),
             final(self).seen() == old(self).seen().went(went(to, d@, r)),
     ;
 
@@ -52,6 +63,7 @@ pub trait Io {
     fn clock(&mut self) -> (r: u64)
         ensures
             final(self).origin() == old(self).origin(),
+            old(self).asked() ==> final(self).asked(),
             final(self).seen() == old(self).seen().read(r),
     ;
 
@@ -59,6 +71,7 @@ pub trait Io {
     fn random(&mut self, out: &mut [u8; RAND_POOL])
         ensures
             final(self).origin() == old(self).origin(),
+            old(self).asked() ==> final(self).asked(),
             final(self).seen() == old(self).seen().drew(final(out)@),
     ;
 
@@ -66,13 +79,16 @@ pub trait Io {
     fn stopped(&mut self) -> (r: bool)
         ensures
             final(self).origin() == old(self).origin(),
+            old(self).asked() ==> final(self).asked(),
             final(self).seen() == old(self).seen(),
+            r ==> final(self).asked(),
     ;
 
     /// From now on no `recv` waits past `t` (µs on `clock`'s scale).
     fn wake_by(&mut self, t: u64)
         ensures
             final(self).origin() == old(self).origin(),
+            old(self).asked() ==> final(self).asked(),
             final(self).seen() == old(self).seen(),
     ;
 
@@ -81,6 +97,7 @@ pub trait Io {
     fn log(&mut self, line: &[u8])
         ensures
             final(self).origin() == old(self).origin(),
+            old(self).asked() ==> final(self).asked(),
             final(self).seen() == old(self).seen(),
     ;
 }

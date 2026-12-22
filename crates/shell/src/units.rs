@@ -50,6 +50,9 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 #[cfg(verus_keep_ghost)]
 use crate::wire::sent_of;
 
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::io::kept;
+
 verus! {
 
 /// The invariants every `wf` implies, over the view: T7's per-slot bound (`mem_ok`), the size
@@ -280,7 +283,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             d@.len() <= MAX_RECV,
             old(b).n() >= x_datagram(d@.len() as nat, old(self).size()),
         ensures
-            final(io).origin() == old(io).origin(),
+            kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
             old(io).seen().sent == sent_of(old(self).view().hist) ==> final(io).seen().sent == sent_of(
                 final(self).view().hist,
@@ -353,7 +356,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             old(self).view().slots.contains_key(slot),
             old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).size()),
         ensures
-            final(io).origin() == old(io).origin(),
+            kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
             old(io).seen().sent == sent_of(old(self).view().hist) ==> final(io).seen().sent == sent_of(
                 final(self).view().hist,

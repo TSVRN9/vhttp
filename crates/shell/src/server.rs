@@ -32,6 +32,9 @@ use quictls::api::qs_told;
 use crate::wire::*;
 pub use tls::config::ServerConfig;
 
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::io::kept;
+
 verus! {
 
 pub struct Server<'a, U: Units<'a>> {
@@ -148,7 +151,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is Some,
             r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
             // the process behind `io` is still the one that began
-            final(io).origin() == old(io).origin(),
+            kept(*old(io), *final(io)),
             // and one pool was drawn, nothing else done yet
             r matches Ok(s) ==> (old(io).seen() == Seen::none() ==> carried(s, *final(io))),
     {
@@ -212,7 +215,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     /// carries `wf` and the run.
     pub fn turn<I: Io>(s: Self, io: &mut I) -> (r: Self)
         ensures
-            final(io).origin() == old(io).origin(),
+            kept(*old(io), *final(io)),
             carried(s, *old(io)) ==> carried(r, *final(io)),
             r.hist().len() >= s.hist().len(),
             r.hist().take(s.hist().len() as int) == s.hist(),
@@ -374,7 +377,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     /// (`Unit::Part`), at the last turn's clock; then `transmit` on that slot. Its cost is within a turn's.
     pub fn part<I: Io>(s: Self, c: u64, end: bool, io: &mut I) -> (r: Self)
         ensures
-            final(io).origin() == old(io).origin(),
+            kept(*old(io), *final(io)),
             carried(s, *old(io)) ==> carried(r, *final(io)),
             s.view().stop ==> told_kept(s.view(), r.view()) && r.view().stop,
             s.view().stop && r.view().slots.contains_key(c) ==> qs_told(r.view().slots[c].q) && (end ==> !conn_open(
@@ -508,7 +511,7 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
         u.wf(),
         held matches Some((len, _)) ==> len <= MAX_RECV,
     ensures
-        final(io).origin() == old(io).origin(),
+        kept(*old(io), *final(io)),
         forall|h: Seq<Ev>| #[trigger]
             tallies(old(io).seen(), h, waiting(held, old(rx)@)) ==> tallies(
                 final(io).seen(),
@@ -610,7 +613,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
         last_now == old(u).view().last_now,
         explained(old(u).view(), run@, units@),
     ensures
-        final(io).origin() == old(io).origin(),
+        kept(*old(io), *final(io)),
         forall|w: Seq<Came>| #[trigger]
             tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(
                 final(io).seen(),
@@ -685,7 +688,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         explained(old(u).view(), run@, units@),
         old(b).n() == X_TURN(),
     ensures
-        final(io).origin() == old(io).origin(),
+        kept(*old(io), *final(io)),
         tallies(old(io).seen(), old(u).view().hist, waiting(held, rx@)) ==> tallies(
             final(io).seen(),
             final(u).view().hist,
@@ -828,7 +831,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(u).view().size),
     ensures
-        final(io).origin() == old(io).origin(),
+        kept(*old(io), *final(io)),
         forall|w: Seq<Came>| #[trigger]
             tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(
                 final(io).seen(),
