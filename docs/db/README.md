@@ -105,7 +105,7 @@ fn main() -> Result<(), String> {
 - **A backup while the database is in use:** `dbkv::copy` (keys and values) and `dbkv::session::copy` (SQL) copy a snapshot in steps, with other
   transactions between them, and `backup` of `db_guard::Db` and `db_guard::sql::Sql` beside other threads; `SqlFile::backup_to(path)` does it for a file in use, `db_cli::backup` for one that is not, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
   is around it is tested: `kvdb/backup.md`.
-- **Commits with one flush instead of two:** `create_as(.., Flushes::One)` of `Sql`, `Database` and `SqlFile`, or `dbsh --one-flush`, when the file is made and for as long as it lives. A commit takes about 0.6 of the time, half of it
+- **Commits with one flush instead of two:** `create_as(.., Flushes::One)` of `Sql`, `Database` and `SqlFile`, or `dbsh --one-flush`, when the file is made and for as long as it lives. A commit takes 0.5 to 0.75 of the time, half of it
   where a flush is slow (`bench.md`). All guarantees below stay on the premises below. What goes is a help beyond them: if the drive loses one write of the log though it said it was flushed, a file with two flushes still has all commits or is refused; one
   with one flush may be refused too, but may also open without the commits since that write, or since the last checkpoint, and say nothing. Opening it writes the whole log.
 - **Memory for pages:** 8 MiB, or what `set_cache(pages)` or `dbsh --cache-mib` says, and the pages that are in the log, at most as many as it has blocks.

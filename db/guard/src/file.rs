@@ -364,7 +364,7 @@ impl SqlFile {
         Self::create_as(path, size, growth, Flushes::Two)
     }
 
-    /// `create`, of a file whose commits flush as often as `flushes` says, for ever (`head` tells it). A commit with one takes about 0.8 of the time on a fast drive and half on a slow one.
+    /// `create`, of a file whose commits flush as often as `flushes` says, for ever (`head` tells it). A commit with one takes 0.5 to 0.75 of the time on a fast drive, and half on a slow one.
     /// The price: if the drive loses a write that it said was flushed, a file with one can come back without the commits since the last checkpoint and say nothing, where one with two still has them or is refused
     /// (docs/db/pager/interface.md, "One flush a commit, or two").
     pub fn create_as(path: &Path, size: Size, growth: Growth, flushes: Flushes) -> Result<Self, NotOpened> {
