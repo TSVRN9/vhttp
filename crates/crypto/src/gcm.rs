@@ -1055,7 +1055,7 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     assert(t@ == gcm_tag(key@, nonce@, aad@, ct@.subrange(0, ct.len() - 16)));
     // SP 800-38D §7.2 step 8: compare T with T'.
     proof {
-        crate::ct::outcome(ct@.subrange(n as int, n + 16) != t@, spec_gcm_open(key@, nonce@, aad@, ct@) is None);
+        crate::ct::outcome(crate::ct::Site::GcmOpen { key, nonce, aad, ct });
     }
     let (ne, _) = tag_ne(&t, ct, n);
     if ne {

@@ -207,7 +207,7 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
             {
                 proof {
                     lemma_least_suitable_choose(x@, h1@, i as nat);
-                    crate::ct::outcome(ok, spec_ecdsa_p256_sha256_sign(d@, msg@) is Some);
+                    crate::ct::outcome(crate::ct::Site::EcdsaSign { d, msg });
                 }
                 // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
                 let valid = crate::ct::declassify(ok);

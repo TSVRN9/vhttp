@@ -210,7 +210,7 @@ pub fn p256_public_key(d: &[u8]) -> (r: (Option<[u8; 65]>, Ghost<nat>))
     // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
     let ok = scalar_in_range(d);
     proof {
-        crate::ct::outcome(ok, spec_p256_public_key(d@) is Some);
+        crate::ct::outcome(crate::ct::Site::PublicKey { d });
     }
     if !crate::ct::declassify(ok) {
         return (None, Ghost(0));
@@ -263,7 +263,7 @@ pub fn p256_ecdh(d: &[u8], peer: &[u8]) -> (r: (Option<[u8; 32]>, Ghost<nat>))
     let (q, Ghost(w)) = scalar_mult_ct(&d1, &pt);
     let good = ecdh_good(ok as u64, q.inf);
     proof {
-        crate::ct::outcome(good, if spec_p256_ecdh(d@, peer@) is Some { 1u64 } else { 0u64 });
+        crate::ct::outcome(crate::ct::Site::Ecdh { d, peer });
     }
     // ct: declassify d in [1, n - 1] and P != O (ECDH failure is a public outcome, D8)
     if crate::ct::declassify(good) == 0 {
@@ -620,7 +620,7 @@ proof fn lemma_to_mont(x: [u64; 4], r: [u64; 4])
 // ct: public b, off (peer input only; never call on secret data)
 // `d` is read only by proof code, which a plain `cargo build` erases.
 #[allow(unused_variables)]
-fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
+pub(crate) fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
     requires
         off + 32 <= b@.len(),
     ensures
@@ -634,7 +634,7 @@ fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
     let (d, bo) = sub4(&x, &P_LIMBS);
     proof {
         lemma_v4_bound(d);
-        crate::ct::outcome(bo, if os2ip(b@.subrange(off as int, off + 32)) >= p256_p() { 0u64 } else { 1u64 });
+        crate::ct::outcome(crate::ct::Site::FeFromBe { b, off });
     }
     // ct: declassify x >= p (peer input only; it is this fn's public None outcome)
     if crate::ct::declassify(bo) == 0 {
@@ -937,7 +937,7 @@ fn on_curve_fe(x: [u64; 4], y: [u64; 4]) -> (r: bool)
 // SEC 1 v2 §2.3.4 step 3, uncompressed only (RFC 8446 §4.2.8.2): 0x04 || X || Y with X, Y < p
 // (§2.3.6 step 1) and on the curve (step 3.5).
 // ct: public b (peer input only; never call on secret data)
-fn sec1_decode_exec(b: &[u8]) -> (r: Option<AffPt>)
+pub(crate) fn sec1_decode_exec(b: &[u8]) -> (r: Option<AffPt>)
     ensures
         r.is_some() == sec1_decode(b@).is_some(),
         r.is_some() ==> pt_ok(r.unwrap()) && Some(pt_view(r.unwrap())) == sec1_decode(b@),
@@ -951,7 +951,7 @@ fn sec1_decode_exec(b: &[u8]) -> (r: Option<AffPt>)
     // ct: branch on public input
     if let (Some(x), Some(y)) = (fe_from_be(b, 1), fe_from_be(b, 33)) {
         proof {
-            crate::ct::outcome(on_curve(fe(x), fe(y)), sec1_decode(b@) is Some);
+            crate::ct::outcome(crate::ct::Site::Sec1Decode { b });
         }
         // ct: declassify the on-curve check (peer input only; it is this fn's public None outcome)
         if crate::ct::declassify(on_curve_fe(x, y)) {

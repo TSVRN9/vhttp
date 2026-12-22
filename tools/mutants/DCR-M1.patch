@@ -5,7 +5,7 @@ diff --git a/crates/crypto/src/p256.rs b/crates/crypto/src/p256.rs
      // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
      let ok = scalar_in_range(d);
      proof {
--        crate::ct::outcome(ok, spec_p256_public_key(d@) is Some);
+-        crate::ct::outcome(crate::ct::Site::PublicKey { d });
      }
      if !crate::ct::declassify(ok) {
          return (None, Ghost(0));
