@@ -474,6 +474,47 @@ impl Connection {
         }
     }
 
+    /// Space `k` of `self`, which has built the packets `s` since `o` but none of `k`, is as short of numbers as `o`'s.
+    pub(super) proof fn lemma_no_pn_kept(&self, c: Connection, o: Connection, s: Seq<SpecOutPacket>, s0: Seq<SpecOutPacket>, k: PacketKind)
+        requires
+            self.built_ok(o, s),
+            c.built_ok(o, s0),
+            self.sent(k).next_pn_spec() == c.sent(k).next_pn_spec(),
+            self.no_pn(k),
+        ensures
+            c.no_pn(k),
+    {
+        reveal(Connection::no_pn);
+        assert(self.sent(k).largest_acked_spec() == o.sent(k).largest_acked_spec());
+        assert(c.sent(k).largest_acked_spec() == o.sent(k).largest_acked_spec());
+    }
+
+    /// As many packet numbers are left as in `o`, from which `self` differs by nothing sent.
+    pub(super) proof fn lemma_pn_out_kept(&self, o: Connection)
+        requires
+            self.tx_kept(o),
+            self.pn_out(),
+        ensures
+            o.pn_out(),
+    {
+        reveal(Connection::no_pn);
+        self.lemma_tx_kept(o);
+        let k = choose|k: PacketKind| #[trigger] self.live(k) && self.no_pn(k);
+        assert(o.live(k) && o.no_pn(k));
+    }
+
+    /// The spaces took no number for no packet.
+    pub(super) proof fn lemma_built_none_pns(&self, o: Connection)
+        requires
+            self.built_ok(o, Seq::empty()),
+        ensures
+            self.pns_same(o),
+    {
+        assert forall|k: PacketKind| #[trigger] self.sent(k).next_pn_spec() == o.sent(k).next_pn_spec() by {
+            assert(packets_pns(Seq::empty(), k).len() == 0);
+        }
+    }
+
     /// A space that sent nothing changed nothing `built_ok` reads.
     pub(super) proof fn lemma_built_kept(&self, c: Connection, o: Connection, s: Seq<SpecOutPacket>)
         requires
@@ -1167,6 +1208,7 @@ impl Connection {
             r is None ==> final(self).pend@ == old(self).pend@ && final(self).rs == old(self).rs,
             r is None ==> final(self).polled@.len() == 0,
             r is None && final(self).phase_spec() is Open ==> final(self).tx_kept(*old(self)),
+            !(final(self).phase_spec() is Open) ==> final(self).phase_spec() is Closed && r is None && old(self).no_pn(k),
             r is None ==> final(self).now == old(self).now,
             final(self).tx_timers(*old(self), now),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,

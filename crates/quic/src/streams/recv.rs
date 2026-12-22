@@ -200,6 +200,9 @@ impl Streams {
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
+            // T4: what received frames are judged by is unchanged.
+            rx_judges_kept(*old(self), *final(self)),
+            local_uni_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -1608,6 +1611,9 @@ impl Streams {
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
+            // T4: what received frames are judged by is unchanged.
+            rx_judges_kept(*old(self), *final(self)),
+            local_uni_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;

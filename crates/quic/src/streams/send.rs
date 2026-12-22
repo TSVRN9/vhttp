@@ -603,6 +603,7 @@ impl Streams {
                 &&& final(self).rx_bidi == old(self).rx_bidi
                 &&& final(self).rx_uni == old(self).rx_uni
                 &&& qs4_rx_kept(*old(self), *final(self))
+                &&& local_uni_grew(*old(self), *final(self))
                 // QS-4b: the FIN written is recorded.
                 &&& final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ }
                 &&& final(self).released == old(self).released
@@ -697,6 +698,7 @@ impl Streams {
             final(self).failed_spec() == old(self).failed_spec(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_rx_kept(*old(self), *final(self)),
+            local_uni_grew(*old(self), *final(self)),
             // QS-4b: the FIN written is recorded.
             final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ },
             final(self).released == old(self).released,

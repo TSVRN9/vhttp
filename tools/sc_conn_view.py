@@ -270,7 +270,7 @@ STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)']
 # its events weigh at most `B_PUMP + 1` (QuicServerG::pump_backlog's cost).
 STREAMS_STEP['backlog_step'] = STREAMS_STEP['backlog_step'] + [
     'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1']
-STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)']
+STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)', 'conn_credits_sent(old, new)']
 # Ruling H34F-R15: poll_stream_events hands the events over and its streams take a `poll_steps` over them (each
 # taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.
 STREAMS_STEP['poll_stream_events'] = ['conn_poll_step(old, new)']

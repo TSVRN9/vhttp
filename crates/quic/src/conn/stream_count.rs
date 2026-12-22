@@ -89,6 +89,28 @@ pub open spec fn conn_no_revival(old: SpecConn, new: SpecConn) -> bool {
     &&& conn_close_kept(old, new)
 }
 
+/// §4.1, §4.6 (T4): `poll_transmit` moves the limits enforced on the peer exactly to what the stream frames it polled
+/// advertise, and nothing else received frames are judged by; each stream of ours they open is created.
+pub open spec fn conn_credits_sent(old: SpecConn, new: SpecConn) -> bool {
+    match (old.streams.streams, new.streams.streams) {
+        (Some(s0), Some(s1)) => credits_sent(s0, s1, new.polled) && own_seen_made(new.polled, s1),
+        _ => true,
+    }
+}
+
+/// A poll that sends nothing and leaves the view.
+pub proof fn lemma_credits_view_same(z: SpecConn)
+    requires
+        z.polled.len() == 0,
+    ensures
+        conn_credits_sent(z, z),
+{
+    assert(z.polled =~= Seq::<SpecFrame>::empty());
+    if let Some(s) = z.streams.streams {
+        lemma_credits_sent_none(s, s);
+    }
+}
+
 /// QS-4's relation for one connection op from `old` to `new` (every op but `poll_stream_events`, whose own relation
 /// moves `events` out with the streams unchanged): `events` grows by appending, and the streams take a `peer_step`
 /// with what was appended. Streams first created (`on_peer_params`) start fresh with nothing appended; streams closed
@@ -200,6 +222,15 @@ pub open spec fn conn_limits_kept(old: SpecConn, new: SpecConn) -> bool {
     // makes that a conjunction requiring `old` to have streams (docs/rca/2026-12-07-conn-limits-kept-matches-scope.md).
     match (old.streams.streams, new.streams.streams) {
         (Some(s0), Some(s1)) => peer_limits_kept(s0, s1),
+        _ => true,
+    }
+}
+
+/// What a received frame is judged by stands while the streams exist (`judges_kept`): every op but `on_datagram`, whose
+/// frames move it (`conn_frames_judged`), and `poll_transmit`, whose limits sent do (`conn_credits_sent`).
+pub open spec fn conn_judges_kept(old: SpecConn, new: SpecConn) -> bool {
+    match (old.streams.streams, new.streams.streams) {
+        (Some(s0), Some(s1)) => judges_kept(s0, s1),
         _ => true,
     }
 }
@@ -374,6 +405,7 @@ pub proof fn lemma_conn_peer_step_same(old: SpecConn, new: SpecConn)
     ensures
         conn_peer_step(old, new),
         conn_limits_kept(old, new),
+        conn_judges_kept(old, new),
 {
     let e = old.streams.events;
     assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
@@ -393,6 +425,7 @@ pub proof fn lemma_conn_peer_step_close(old: SpecConn, new: SpecConn)
     ensures
         conn_peer_step(old, new),
         conn_limits_kept(old, new),
+        conn_judges_kept(old, new),
 {
     let e = old.streams.events;
     assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
@@ -684,7 +717,10 @@ impl Connection {
         &&& Connection::no_revival(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
-                Some(s1) => peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
+                Some(s1) => {
+                    &&& peer_step(s0, s1, Seq::<SpecStreamEvent>::empty())
+                    &&& polled_credits(s0, s1, o.polled@, c.polled@)
+                },
                 None => exists|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
             },
             None => c.streams is None,
@@ -695,6 +731,7 @@ impl Connection {
     pub(super) proof fn lemma_stx_cut(o: Connection, c: Connection)
         requires
             o.wf(),
+            c.streams is Some ==> c.polled@ == o.polled@,
             Connection::streams_cut(o, c),
         ensures
             Connection::streams_tx(o, c),
@@ -703,7 +740,42 @@ impl Connection {
         assert(o.wf_streams());
         if let Some(s0) = o.streams {
             lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
+            lemma_polled_same(s0, s0, o.polled@);
         }
+    }
+
+    /// `poll_transmit`'s streams: `streams_tx` from no frame polled, so the frames polled are the datagram's (T4).
+    pub open(super) spec fn streams_send(o: Connection, c: Connection) -> bool {
+        Connection::streams_tx(Connection { polled: Ghost(Seq::empty()), ..o }, c)
+    }
+
+    /// The start of a poll: the streams as they were or closed, nothing polled.
+    pub(super) proof fn lemma_send_cut(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            c.streams is Some ==> c.polled@.len() == 0,
+            Connection::streams_cut(o, c),
+        ensures
+            Connection::streams_send(o, c),
+    {
+        reveal(parts::wf_streams);
+        assert(o.wf_streams());
+        if let Some(s0) = o.streams {
+            lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
+            lemma_polled_same(s0, s0, Seq::empty());
+            assert(c.streams is Some ==> c.polled@ =~= Seq::<SpecFrame>::empty());
+        }
+    }
+
+    /// The rest of the poll.
+    pub(super) proof fn lemma_send_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::streams_send(a, b),
+            Connection::streams_tx(b, c),
+        ensures
+            Connection::streams_send(a, c),
+    {
+        Connection::lemma_stx_trans(Connection { polled: Ghost(Seq::empty()), ..a }, b, c);
     }
 
     /// `streams_tx` composes.
@@ -719,6 +791,7 @@ impl Connection {
             if let Some(s1) = b.streams {
                 if let Some(s2) = c.streams {
                     lemma_peer_step_trans_empty(s0, s1, s2, e);
+                    lemma_polled_trans(s0, s1, s2, a.polled@, b.polled@, c.polled@);
                 } else {
                     let s2 = choose|s2: Streams| s2.wf() && #[trigger] peer_step(s1, s2, e);
                     lemma_peer_step_trans_empty(s0, s1, s2, e);
@@ -727,18 +800,21 @@ impl Connection {
         }
     }
 
-    /// `streams_tx` is `conn_peer_step` over the view.
+    /// `streams_send` is `conn_peer_step` and `conn_credits_sent` over the view.
     pub(super) proof fn lemma_conn_tx(o: Connection, c: Connection)
         requires
             c.wf(),
-            Connection::streams_tx(o, c),
+            Connection::streams_send(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
+            conn_credits_sent(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
         let ev = o.events@;
         assert(ev_pushed(ev, ev) =~= Seq::<SpecStreamEvent>::empty());
         assert(event_views(ev) + ev_pushed(ev, ev) =~= event_views(ev));
+        reveal(polled_credits);
+        assert(c.polled@.skip(Seq::<SpecFrame>::empty().len() as int) =~= c.polled@);
     }
 
     /// An application op followed by a quiet one (`stream_write`'s write, then its flush).

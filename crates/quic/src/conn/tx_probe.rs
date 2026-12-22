@@ -160,6 +160,7 @@ impl Connection {
             forall|i: int| 0 <= i < r.2 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.2 == 1 ==> frames_view(r.0@)[0] is Ack,
             ack_ok(frames_view(r.0@), self.recv(k)),
+            plain_frames(frames_view(r.0@)),
             frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
             !probe && self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
@@ -186,8 +187,12 @@ impl Connection {
             let placed = try_place(Frame::Ping, &mut left, &mut fs, Ghost(k), Ghost(n as int), Ghost(room as nat));
             proof {
                 assert(placed);
+                assert(frames_view(fs@).last() == fs@.last()@);
                 lemma_ack_ok_extends(sf0, frames_view(fs@), self.recv(k), k, room as nat);
             }
+        }
+        proof {
+            lemma_plain_start(sf0, frames_view(fs@));
         }
         (fs, left, n)
     }
@@ -249,6 +254,7 @@ impl Connection {
         let ghost sf1 = frames_view(fs@);
         proof {
             Connection::lemma_stx_cut(*old(self), *self);
+            lemma_in_tail_none(self.polled@, sf1, n as int);
         }
         if may_elicit {
             self.collect_others_b(k, left, &mut fs, Ghost(room as nat), Tracked(bud));

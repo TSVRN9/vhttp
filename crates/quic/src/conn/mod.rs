@@ -403,6 +403,33 @@ impl Connection {
         }
     }
 
+    /// Space `k` can number no packet more: its numbers are used up (§12.3), or four bytes no longer tell the next one
+    /// from those the peer has not acknowledged (§17.1).
+    #[verifier::opaque]
+    pub open spec fn no_pn(&self, k: PacketKind) -> bool {
+        self.sent(k).next_pn_spec() >= PN_MAX || !crate::pn::pn_len_ok(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), 4)
+    }
+
+    /// Some space in use can number no packet more.
+    pub open spec fn pn_out(&self) -> bool {
+        exists|k: PacketKind| #[trigger] self.live(k) && self.no_pn(k)
+    }
+
+    /// The spaces took no packet number since `o`.
+    pub open spec fn pns_same(&self, o: Connection) -> bool {
+        forall|k: PacketKind| #[trigger] self.sent(k).next_pn_spec() == o.sent(k).next_pn_spec()
+    }
+
+    /// `self` after `poll_transmit` on the open connection `o`, `sent` if it returned a datagram: open, with packet
+    /// numbers taken only for a datagram, or closed because none is left.
+    pub open spec fn send_ends(&self, o: Connection, sent: bool) -> bool {
+        if self.phase_spec() is Open {
+            sent || self.pns_same(o)
+        } else {
+            !sent && self.phase_spec() is Closed && o.pn_out()
+        }
+    }
+
     pub closed spec fn live(&self, k: PacketKind) -> bool {
         match k {
             PacketKind::Initial => self.live_i,
@@ -2069,6 +2096,8 @@ impl Connection {
         &&& r matches Some(d) ==> path_expanded(d@, old.budget_at(d@.path))
         // P14.
         &&& r matches Some(d) ==> new.dcid_unshared(d@)
+        // MC-18: a connection with nothing to send stays open, but for want of a packet number.
+        &&& old.phase_spec() is Open ==> new.send_ends(old, r is Some)
         // §12.3.
         &&& old.phase_spec() is Open ==> forall|k: PacketKind|
             #[trigger] old.live(k) && old.sent(k).next_pn_spec() == PN_MAX ==> r is None

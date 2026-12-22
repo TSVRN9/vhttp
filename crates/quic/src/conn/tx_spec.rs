@@ -24,6 +24,8 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
         0 <= i < d.packets.len() ==> o.sent((#[trigger] d.packets[i]).kind).next_pn_spec()
             <= d.packets[i].pn
     &&& forall|k: PacketKind| #[trigger] pns_ok(packets_pns(d.packets, k), c.sent(k).next_pn_spec())
+    // §13.1: a space's next number moves only by the packets sent, so an ACK for one below it is of a packet we sent.
+    &&& forall|k: PacketKind| pns_built(#[trigger] packets_pns(d.packets, k), o.sent(k).next_pn_spec(), c.sent(k).next_pn_spec())
     // P5.
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (
@@ -212,14 +214,16 @@ pub open spec fn path_expanded(d: SpecOutDatagram, budget: u64) -> bool {
     carries_path_frame(d) ==> out_datagram_len(d) == 1200 || budget < 1200
 }
 
-/// P8: every frame in `polled` is in `d`.
-pub open spec fn polled_placed(polled: Seq<SpecFrame>, d: SpecOutDatagram) -> bool {
-    forall|i: int| 0 <= i < polled.len() ==> frame_in_datagram(d, #[trigger] polled[i])
+/// No STREAM-layer frame: `Streams::poll_frames` is their only sender.
+pub open spec fn plain_frames(sf: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < sf.len() ==> !is_stream_layer_frame(#[trigger] sf[i])
 }
 
-pub open spec fn frame_in_datagram(d: SpecOutDatagram, f: SpecFrame) -> bool {
-    exists|m: int, n: int|
-        0 <= m < d.packets.len() && 0 <= n < d.packets[m].frames.len() && #[trigger] d.packets[m].frames[n] == f
+/// P8: the STREAM-layer frames of `d` are exactly `polled`, in order, at the end of its last packet.
+pub open spec fn polled_placed(polled: Seq<SpecFrame>, d: SpecOutDatagram) -> bool {
+    let n = d.packets.len() as int;
+    &&& forall|m: int| 0 <= m < n - 1 ==> plain_frames((#[trigger] d.packets[m]).frames)
+    &&& if n == 0 { polled.len() == 0 } else { in_tail(polled, d.packets[n - 1].frames, 0) }
 }
 
 pub(super) open spec fn polled_in_packet(polled: Seq<SpecFrame>, p: SpecOutPacket) -> bool {
@@ -259,8 +263,12 @@ pub(super) open spec fn frame_from(sf: Seq<SpecFrame>, f: SpecFrame, base: int) 
     exists|j: int| base <= j < sf.len() && #[trigger] sf[j] == f
 }
 
-pub(super) open spec fn in_tail(polled: Seq<SpecFrame>, sf: Seq<SpecFrame>, base: int) -> bool {
-    forall|i: int| 0 <= i < polled.len() ==> frame_from(sf, #[trigger] polled[i], base)
+/// `polled` are the last frames of `sf`, all from `base` on, and no other frame of `sf` is a STREAM-layer frame.
+pub open spec fn in_tail(polled: Seq<SpecFrame>, sf: Seq<SpecFrame>, base: int) -> bool {
+    let n = sf.len() - polled.len();
+    &&& 0 <= n && base <= n
+    &&& sf.skip(n) == polled
+    &&& forall|i: int| 0 <= i < n ==> !is_stream_layer_frame(#[trigger] sf[i])
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.3
@@ -309,6 +317,12 @@ pub(super) open spec fn ack_is_due(r: RecvPns, max_ack_delay_us: u64, now: u64) 
         },
         _ => r.first_unacked()->0 as int,
     }
+}
+
+/// `s` is every packet number from `low` up to `next`, once each and in order: none is skipped.
+pub open spec fn pns_built(s: Seq<u64>, low: u64, next: u64) -> bool {
+    &&& s.len() == next - low
+    &&& forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] == low + i
 }
 
 /// Every retransmittable frame of `frames` is in the record's `rec`.
@@ -480,23 +494,72 @@ pub(super) proof fn lemma_in_tail_lower(polled: Seq<SpecFrame>, sf: Seq<SpecFram
     ensures
         in_tail(polled, sf, b0),
 {
-    assert forall|i: int| 0 <= i < polled.len() implies frame_from(sf, #[trigger] polled[i], b0) by {
-        let j = choose|j: int| b1 <= j < sf.len() && #[trigger] sf[j] == polled[i];
-        assert(b0 <= j < sf.len() && sf[j] == polled[i]);
+}
+
+/// The frames past `mid` were polled, none before it.
+pub(super) proof fn lemma_in_tail(sf0: Seq<SpecFrame>, sf: Seq<SpecFrame>, base: int)
+    requires
+        base <= sf0.len(),
+        extends(sf0, sf),
+        plain_frames(sf0),
+    ensures
+        in_tail(sf.skip(sf0.len() as int), sf, base),
+{
+    assert forall|i: int| 0 <= i < sf0.len() implies !is_stream_layer_frame(#[trigger] sf[i]) by {
+        assert(sf[i] == sf0[i]);
     }
 }
 
-pub(super) proof fn lemma_in_tail(sf: Seq<SpecFrame>, mid: int, base: int)
+/// Nothing polled, and no STREAM-layer frame.
+pub(super) proof fn lemma_in_tail_none(polled: Seq<SpecFrame>, sf: Seq<SpecFrame>, base: int)
     requires
-        0 <= mid,
-        base <= mid <= sf.len(),
+        polled.len() == 0,
+        base <= sf.len(),
+        plain_frames(sf),
     ensures
-        in_tail(sf.skip(mid), sf, base),
+        in_tail(polled, sf, base),
 {
-    let t = sf.skip(mid);
-    assert forall|i: int| 0 <= i < t.len() implies frame_from(sf, #[trigger] t[i], base) by {
-        assert(sf[mid + i] == t[i]);
+    assert(sf.skip(sf.len() as int) =~= polled);
+}
+
+/// A datagram without a STREAM-layer frame, nothing polled.
+pub(super) proof fn lemma_placed_none(polled: Seq<SpecFrame>, d: SpecOutDatagram)
+    requires
+        polled.len() == 0,
+        forall|m: int| 0 <= m < d.packets.len() ==> plain_frames((#[trigger] d.packets[m]).frames),
+    ensures
+        polled_placed(polled, d),
+{
+    if d.packets.len() > 0 {
+        lemma_in_tail_none(polled, d.packets[d.packets.len() - 1].frames, 0);
     }
+}
+
+/// A PATH datagram and a CONNECTION_CLOSE one carry nothing polled.
+pub(super) proof fn lemma_placed_own(polled: Seq<SpecFrame>, d: SpecOutDatagram)
+    requires
+        polled.len() == 0,
+        only_path_frames(d) || only_close(d),
+    ensures
+        polled_placed(polled, d),
+{
+    assert forall|m: int| 0 <= m < d.packets.len() implies plain_frames((#[trigger] d.packets[m]).frames) by {
+        assert forall|j: int| 0 <= j < d.packets[m].frames.len() implies !is_stream_layer_frame(#[trigger] d.packets[m].frames[j]) by {}
+    }
+    lemma_placed_none(polled, d);
+}
+
+/// A packet's first frames: an ACK (`sf0`), then a PING if `sf` has one more.
+pub(super) proof fn lemma_plain_start(sf0: Seq<SpecFrame>, sf: Seq<SpecFrame>)
+    requires
+        sf0.len() <= 1,
+        sf0.len() == 1 ==> sf0[0] is Ack,
+        extends(sf0, sf),
+        sf.len() <= sf0.len() + 1,
+        sf.len() == sf0.len() + 1 ==> sf.last() is Ping,
+    ensures
+        plain_frames(sf),
+{
 }
 
 /// With nothing past `n`, nothing was polled.
@@ -506,9 +569,6 @@ pub(super) proof fn lemma_polled_empty(polled: Seq<SpecFrame>, sf: Seq<SpecFrame
     ensures
         sf.len() as int <= n ==> polled.len() == 0,
 {
-    if sf.len() as int <= n && polled.len() > 0 {
-        let _ = polled[0];
-    }
 }
 
 /// `is_ack_eliciting`'s answer, for frames with an ACK before `n` and only ack-eliciting ones after.
@@ -598,12 +658,6 @@ pub(super) proof fn lemma_only_close(d: SpecOutDatagram)
     } by {
         assert(d.packets[i].frames[j] is ConnectionClose);
     }
-}
-
-/// `pns_ok`, and nothing below `low`.
-pub(super) open spec fn pns_built(s: Seq<u64>, low: u64, next: u64) -> bool {
-    &&& pns_ok(s, next)
-    &&& forall|i: int| 0 <= i < s.len() ==> low <= #[trigger] s[i]
 }
 
 /// Padding changes no packet number.
@@ -706,6 +760,7 @@ pub(super) proof fn lemma_space_pushed(
         out_packet_sized(v),
         v.kind == k,
         in_tail(polled, v.frames, 0),
+        forall|m: int| 0 <= m < s.len() ==> plain_frames((#[trigger] s[m]).frames),
         eliciting == exists|i: int| 0 <= i < v.frames.len() && ack_eliciting(spec_frame_type(#[trigger] v.frames[i])),
         pad0 == has_eliciting_initial(s),
         pad1 == (pad0 || (k is Initial && eliciting)),
@@ -720,11 +775,8 @@ pub(super) proof fn lemma_space_pushed(
             assert(s2[i] == s[i]);
         }
     }
-    assert forall|i: int| 0 <= i < polled.len() implies frame_in_datagram(d, #[trigger] polled[i]) by {
-        assert(frame_from(v.frames, polled[i], 0));
-        let n = choose|n: int| 0 <= n < v.frames.len() && #[trigger] v.frames[n] == polled[i];
-        assert(d.packets[s.len() as int] == v);
-        assert(d.packets[s.len() as int].frames[n] == polled[i]);
+    assert forall|m: int| 0 <= m < s2.len() - 1 implies plain_frames((#[trigger] s2[m]).frames) by {
+        assert(s2[m] == s[m]);
     }
     if eliciting && k is Initial {
         let m = choose|m: int| 0 <= m < v.frames.len() && ack_eliciting(spec_frame_type(#[trigger] v.frames[m]));

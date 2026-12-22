@@ -2386,6 +2386,22 @@ impl Streams {
         }
     }
 
+    /// A stream of ours with a sending part is created.
+    pub proof fn lemma_tx_part_made(&self, id: u64)
+        requires
+            self.wf(),
+            self.tx_part(id) is Some,
+            id % 4 == 3,
+        ensures
+            id / 4 < self.ids_spec().local_uni_spec().used_spec(),
+    {
+        reveal(wf_limits);
+        reveal(wf_entries);
+        self.ids.lemma_wf();
+        let k = choose|k: int| 0 <= k < self.entries@.len() && (#[trigger] self.entries@[k]).id == id;
+        assert(created(self.ids, self.entries@[k].id));
+    }
+
     /// The RESET_STREAM `(code, final size)` pending for stream `id`'s sending part, if any (RFC 9000 §19.4):
     /// `poll_frames` sends it, and a loss pends it again.
     pub open spec fn reset_pending(&self, id: u64) -> Option<(u64, u64)> {
@@ -4118,6 +4134,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
             &&& rx_wt(r1.rfc()) <= rx_wt(r0.rfc())
             &&& r1.rfc().taken == r0.rfc().taken
             &&& r1.rfc().stop_ev == r0.rfc().stop_ev
+            &&& rx_judges_same(r0.rfc(), r1.rfc())
         }),
         !r.2,
         r.2 == eready(*final(e)),
@@ -6332,7 +6349,7 @@ proof fn lemma_recv_op_credit(
         credit_tx(s0, s2, n, o),
 {
     reveal(wf_entries);
-    assert forall|j: u64| j != ne.id || !credit implies #[trigger] s2.rx_spec(j).limit == s1.rx_spec(j).limit by {
+    assert forall|j: u64| j != ne.id || !credit implies #[trigger] s2.rx_spec(j) == s1.rx_spec(j) by {
         assert(s2.rx_trace(j) == s1.rx_trace(j) && s2.rx_window(j) == s1.rx_window(j));
     }
     if credit {
@@ -6360,9 +6377,9 @@ proof fn lemma_same_rx_limits(s1: Streams, s2: Streams, id: u64)
         s2.rx_spec(id) == s1.rx_spec(id),
         forall|j: u64| j != id ==> #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
     ensures
-        forall|j: u64| #[trigger] s2.rx_spec(j).limit == s1.rx_spec(j).limit,
+        forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j),
 {
-    assert forall|j: u64| #[trigger] s2.rx_spec(j).limit == s1.rx_spec(j).limit by {
+    assert forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j) by {
         if j != id {
             assert(s2.rx_trace(j) == s1.rx_trace(j) && s2.rx_window(j) == s1.rx_window(j));
         }
@@ -6996,6 +7013,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
             &&& rx_wt(r1.rfc()) <= rx_wt(r0.rfc())
             &&& r1.rfc().taken == r0.rfc().taken
             &&& r1.rfc().stop_ev == r0.rfc().stop_ev
+            &&& rx_judges_same(r0.rfc(), r1.rfc())
         }),
         !r.1,
         r.1 == eready(*final(e)),
