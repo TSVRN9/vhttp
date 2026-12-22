@@ -58,19 +58,23 @@ These were taken before a flush left the lock (next section).
 `Shared::depart` takes the device out of the database, `Flight::flush` writes and flushes without any lock, `Flight::land` gives it back. `sync` is the three in one.
 
 - *What goes on meanwhile:* `begin`, `put`, `delete`, `abort`, and every read whose pages are in memory. A read that needs the device, a commit and `sync` answer `Error::Busy`. After a read that is all:
-  the transaction goes on and may ask again. **A commit that answers `Busy` has ended its transaction**, nothing of it is kept, and `failed` has the evidence (`Abort`). `close` answers `None`.
+  the transaction goes on and may ask again. (`get`, `scan` and `seek`, which write to the common history, answer it always; `read` and its like only when they must.) **A commit that answers `Busy` has ended its transaction**, nothing of it is kept, and `failed` has the evidence (`Abort`). `close` answers `None`.
 - *Proved:* `land` that returns `Ok` gives the evidence that `sync` gives (`live()`, the history ends with `Sync`). So each layer's `land` has the `ensures` of its `sync`, from the state `lend` left; the
   trait says so in `Kv::flushed` and `VersionedStore`. While it is out, the database's specification speaks of the device as it was when it left (`Vol::left`), and `Vol::land` replaces that by what came back.
+  `Busy` itself comes without evidence: no contract says that a flight was out, only the code does.
   There is at most one flight: a ghost token under the lock names it, so `land` cannot be given another one's device.
 - *Not proved, since no contract can:* that a flight lands. A `Flight` dropped takes the device with it, and the database then answers `Busy` for ever. What was durable stays so.
 - *A `Past` taken while the device is out* speaks of the device as it was when it left. What a crash in the middle of the flush leaves is said by the `Past` that `land` gives: its `moments` have
-  every state the device went through.
+  every state the device went through (`TRUSTED.md`, "The argument about time").
 
 `db-guard` uses it for every `commit` and `sync`, and nobody sees `Busy`. One thread flushes for all commits that wait, so commits of many threads share flushes; it lets those that already wait to append go first.
-Commits wait while the device is out, and so do reads of pages that are not in memory; then they are first.
+Commits wait while the device is out, and so do reads of pages that are not in memory; the next flush starts after them, so each waits for one flush, not for many.
 
 **A commit is seen by others before it is on the drive**, as in PostgreSQL and every database with group commit. A transaction that read it is itself told `Ok` only when what it read is durable: `commit` waits also if
-the transaction wrote nothing. Who only drops a transaction after reading has no such promise.
+the transaction wrote nothing. Who reads and then drops or aborts the transaction, or acts on what it
+read before `commit` returned, may have seen a commit that a crash then takes back.
+
+Tested (`db/guard/tests/flights.rs`): after each `Ok`, the image of what was flushed, alone or with any part of what was not, is opened and searched; errors and panics at any read, write and flush.
 
 Left: a checkpoint runs inside a commit, under the lock. The cache holds 2048 pages; a larger database reads the device more, and those reads wait for a flush.
 

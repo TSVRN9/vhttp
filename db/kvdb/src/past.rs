@@ -285,7 +285,7 @@ impl Past {
         self.moments
     }
 
-    /// No call had failed with `Io` then.
+    /// No call had failed with `Io` then. A flush that is out counts only once it has landed.
     pub closed spec fn live(self) -> bool {
         self.live
     }
@@ -319,7 +319,8 @@ impl Past {
 
     /// The claim: the history is strictly serializable, and if the machine had stopped then, the device would have been
     /// found to hold every synced transaction, each transaction whole or not at all; exactly the committed state, if `live` and
-    /// every commit was synced, as when `history` ends in `Sync` (`lemma_all_synced`).
+    /// every commit was synced, as when `history` ends in `Sync` (`lemma_all_synced`). While a flight was out (`Shared::depart`) this is the
+    /// device as it was when it left: a `Past` never knows what the flight did since.
     pub proof fn theorem(tracked &self)
         ensures
             well_formed(self.history()),

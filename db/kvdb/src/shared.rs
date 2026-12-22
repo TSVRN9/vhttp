@@ -1,6 +1,6 @@
 //! The database for many threads: `Shared` can be copied and sent, and each transaction is a handle, `Txn`, that one thread
-//! at a time uses. One lock (`vstd`'s, which is verified) lets one call run at a time, so the history is in the order in
-//! which calls took it.
+//! at a time uses. One lock (`vstd`'s, which is verified) lets one call run at a time, or any number of reads (`Txn::read`), so the history is
+//! in the order in which calls took it. A flush may run beside other calls (`Shared::depart`).
 //!
 //! What a handle answers is a function of the handle: `view()` is the committed state when it began under its own writes, and no
 //! other thread's call changes it. What holds across handles and threads is in the `Past`s that calls give: see `past`.
@@ -644,7 +644,7 @@ impl<D: Disk> Shared<D> {
         Some(Tracked(w))
     }
 
-    /// Takes the database back, for one caller only, and not while a flush is out: from here on every call of a clone or a handle is refused as `Closed`.
+    /// Takes the database back, for one caller only, and not while a flush is out (`None`, and it stays open): from here on every call of a clone or a handle is refused as `Closed`.
     /// Without it the database is never dropped, nor its files closed, as `vstd`'s lock does not drop what it holds.
     ///
     /// The `Past` says what the database itself says, of the device too (`moments`), so every other `Past` does as well, up to
@@ -653,6 +653,7 @@ impl<D: Disk> Shared<D> {
         ensures
             r matches Some((d, p)) ==> {
                 &&& d.whole()
+                &&& d.db().lent() is None
                 &&& p@.names() == self.names()
                 &&& p@.init() == d.db().init()
                 &&& p@.history() == d.db().history()
@@ -822,8 +823,8 @@ pub enum Departed<D: Disk> {
 
 impl<D: Disk> Shared<D> {
     /// `sync` in three parts, and the lock is free during the one that takes long: this takes the device out of the database, `Flight::flush` runs
-    /// the flush, `Flight::land` gives the device back. Meanwhile transactions begin, abort and write, and read what is in memory; what needs
-    /// the device is refused as `Busy`: the other reads, and every commit and `sync`. `Busy` is also the answer while another flight is out.
+    /// the flush, `Flight::land` gives the device back. Meanwhile transactions begin, abort and write, and `read`, `read_scan` and `read_seek` answer what is
+    /// in memory. The rest is refused as `Busy`: reads of other pages, `get`, `scan` and `seek`, and every commit and `sync`. `Busy` is also the answer while another flight is out.
     /// A flight that is dropped and not landed leaves the database so for ever.
     pub fn depart(&self) -> (r: Result<Departed<D>, Error>)
         ensures
@@ -898,7 +899,7 @@ impl<D: Disk> Flight<D> {
         self.db.names()
     }
 
-    /// Writes and flushes, without any lock. What came of it, `land` says.
+    /// Writes and flushes, without any lock. What came of it, `land` says: no `Past` knows of what is written here before.
     pub fn flush(self) -> (r: Self)
         ensures
             r.names() == self.names(),
@@ -1189,7 +1190,7 @@ impl<D: Disk> Txn<D> {
     }
 
     /// What the last event is when a commit failed for the reason `why`. `Io`: it may be found done when the database is
-    /// opened again.
+    /// opened again. `Busy`: a flush was out; the history does not show one, so this is what the code does and no evidence of it.
     pub open spec fn failed(&self, why: Error, p: Past) -> bool {
         let h = p.history();
         &&& self.ended(p)

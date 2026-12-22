@@ -29,12 +29,14 @@ struct Inner<D: Disk> {
 struct Air {
     /// The device is out for a flush.
     out: bool,
-    /// How many wait for the device to come back, or just got it. The next flush lets those by that are there when it could begin: so a commit
-    /// goes with it and needs none of its own, and a read is not put off twice.
+    /// How many wait for the device, or have it and are not done.
     waiting: u64,
-    /// How many of them are done.
-    served: u64,
-    /// Commits so far, and how many of them are durable.
+    /// How many of them have waited since before the last flush ended. The next one lets them by: so a commit that slept goes with it and needs
+    /// none of its own, and a read is not put off twice.
+    old: u64,
+    /// Flushes that ended.
+    landed: u64,
+    /// Commits so far, and how many of them are durable. The first stands for what waited in the database when it came here.
     commits: u64,
     durable: u64,
     /// A flush failed: what waited for it may be there or not.
@@ -42,27 +44,37 @@ struct Air {
 }
 
 /// A turn in `Air::waiting`; dropped when it is over.
-struct Turn<'a, D: Disk>(&'a Inner<D>);
+struct Turn<'a, D: Disk> {
+    of: &'a Inner<D>,
+    /// `landed` when it began.
+    since: u64,
+}
 
 impl<'a, D: Disk> Turn<'a, D> {
     /// Waits for the device.
     fn wait(of: &'a Inner<D>) -> Self {
         let mut a = of.air();
         a.waiting += 1;
+        let since = a.landed;
         while a.out && !of.is_stuck() {
             a = of.wait(a);
         }
-        Turn(of)
+        Turn { of, since }
     }
 }
 
 impl<D: Disk> Drop for Turn<'_, D> {
     fn drop(&mut self) {
-        let mut a = self.0.air();
+        let mut a = self.of.air();
         a.waiting -= 1;
-        a.served += 1;
+        if self.since < a.landed {
+            a.old -= 1;
+        }
+        let last = a.old == 0;
         drop(a);
-        self.0.news.notify_all();
+        if last {
+            self.of.news.notify_all();
+        }
     }
 }
 
@@ -77,7 +89,11 @@ impl<D: Disk> Drop for Out<'_, D> {
         if !self.back {
             self.of.stuck.store(true, Ordering::Release);
         }
-        self.of.air().out = false;
+        let mut a = self.of.air();
+        a.out = false;
+        a.landed += 1;
+        a.old = a.waiting;
+        drop(a);
         self.of.news.notify_all();
     }
 }
@@ -137,7 +153,6 @@ impl<D: Disk> Inner<D> {
     fn settle(&self, n: Option<u64>) -> Result<(), Error> {
         let mut a = self.air();
         let n = n.unwrap_or(a.commits);
-        let mut last = None;
         loop {
             if a.durable >= n {
                 return Ok(());
@@ -145,13 +160,8 @@ impl<D: Disk> Inner<D> {
             if a.failed || self.is_stuck() {
                 return Err(Error::Io);
             }
-            if a.out {
-                last = None;
-            } else {
-                let last = *last.get_or_insert(a.served + a.waiting);
-                if a.waiting == 0 || a.served >= last {
-                    break;
-                }
+            if !a.out && a.old == 0 {
+                break;
             }
             a = self.wait(a);
         }
@@ -222,7 +232,7 @@ impl<D: Disk> Clone for Db<D> {
 
 impl<D: Disk> Db<D> {
     pub fn new(db: Database<D>) -> Result<Self, Error> {
-        Ok(Db(Arc::new(Inner { db: shared::Shared::new(db)?, gate: RwLock::new(()), air: Mutex::default(), news: Condvar::new(), stuck: AtomicBool::new(false) })))
+        Ok(Db(Arc::new(Inner { db: shared::Shared::new(db)?, gate: RwLock::new(()), air: Mutex::new(Air { commits: 1, ..Air::default() }), news: Condvar::new(), stuck: AtomicBool::new(false) })))
     }
 
     pub fn begin(&self) -> Result<Txn<D>, Error> {
