@@ -120,11 +120,14 @@ pub open spec fn made(f: MachIo, o: EOut) -> bool {
     }
 }
 
+/// The exchanges `io` are allowed by a run of `rt_start`'s body, of some fuel.
+pub open spec fn some_run(m: MirCrate, i: nat, e: EEnv, at: nat, mode: u64, io: Io) -> bool { exists|fuel: nat| allowed(#[trigger] main_out(m, i, e, at, mode, fuel), io) }
+
 /// With its objects as `pl` says, `rt_start`'s MIR body and the machine make the same exchanges.
 pub open spec fn fits(m: MirCrate, i: nat, at: nat, mode: u64, f: MachIo, me: MirEnv, pl: Places) -> bool {
     let e = env_of(me, pl);
     &&& mem_apart(main_mem(m, e, at))
-    &&& forall|n: nat| exists|fuel: nat| allowed(#[trigger] main_out(m, i, e, at, mode, fuel), #[trigger] f(n))
+    &&& forall|n: nat| some_run(m, i, e, at, mode, #[trigger] f(n))
     &&& forall|fuel: nat| made(f, #[trigger] main_out(m, i, e, at, mode, fuel))
 }
 
@@ -183,7 +186,7 @@ pub open spec fn runs_as_mir(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat)
 // ---- the proof ----
 
 /// More steps only add system calls.
-proof fn lemma_more(ctx: Ctx, e: Env, s: MState, ret: u64, rsp0: u64, k: nat, n: nat, m: nat)
+pub proof fn lemma_more(ctx: Ctx, e: Env, s: MState, ret: u64, rsp0: u64, k: nat, n: nat, m: nat)
     ensures prefix(run(ctx, e, s, ret, rsp0, k, n).calls, run(ctx, e, s, ret, rsp0, k, n + m).calls),
     decreases n,
 {
@@ -220,7 +223,7 @@ proof fn lemma_prefix_trans<T>(a: Seq<T>, b: Seq<T>, c: Seq<T>)
 }
 
 /// So their exchanges are a prefix too.
-proof fn lemma_io_prefix(p: Seq<(MState, MState)>, q: Seq<(MState, MState)>)
+pub proof fn lemma_io_prefix(p: Seq<(MState, MState)>, q: Seq<(MState, MState)>)
     requires prefix(p, q),
     ensures prefix(io_of(p), io_of(q)),
     decreases q.len(),
@@ -283,8 +286,9 @@ proof fn lemma_same_io(m: MirCrate, i: nat, at: nat, mode: u64, f: MachIo, g: Ma
         }
         let pl = choose|pl: Places| #[trigger] fits(m, i, at, mode, g, me, pl);
         let e = env_of(me, pl);
-        assert forall|n: nat| exists|fuel: nat| allowed(#[trigger] main_out(m, i, e, at, mode, fuel), #[trigger] f(n)) by {
+        assert forall|n: nat| some_run(m, i, e, at, mode, #[trigger] f(n)) by {
             assert(prefix(f(n), g(n)));
+            assert(some_run(m, i, e, at, mode, g(n)));
             let fuel = choose|fuel: nat| allowed(#[trigger] main_out(m, i, e, at, mode, fuel), g(n));
             lemma_allowed_less(main_out(m, i, e, at, mode, fuel), f(n), g(n));
         }

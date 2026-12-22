@@ -60,6 +60,8 @@ pub mod rt_boot;
 pub mod rt_boot_x;
 pub mod rt_more;
 pub mod rt_sys;
+pub mod ef_run;
+pub mod ef_sim;
 pub mod eff;
 pub mod tv;
 pub mod tv_bits;

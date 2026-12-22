@@ -21,21 +21,50 @@ the signature, 226 more have one in a local only, and 233 have none nor call a f
 
 A `fn_refines` row speaks of `Val`s, in which an owner of heap memory has no address, so it cannot be stated for about three quarters of the
 functions, whatever the checker learns. `main_refines` is stated over `ctmir::sem_eff_run::eff_run`, whose `Mem` has objects of bytes, raw pointers,
-allocation and system calls. So the functions below `rt_start` get rows over `eff_run`, of one kind, and `fn_refines` rows stay for the leaf
+allocation and system calls. So everything below `rt_start` is checked over that semantics, and `fn_refines` rows stay for the leaf
 functions that have a leakage clause (crypto).
 
 Rejected: `Vec` and `Box` as special `Val`s in `repr` (each container of `alloc` would be trusted instead of run, and `main_refines` would still need a
 bridge); inlining everything into one row for `rt_start` (no composition, and 850 functions in one certificate).
 
-**The claim of an eff row.** The entry: a `Mem` related to the machine's state, that is, for each live object the bytes known (`By`) are the machine's at its
-address, mapped, writable if the object is, and apart from the callee's stack, the image and the allocator's records; the arguments as bytes in registers.
-The conclusion: address choices exist such that in every environment that makes them the MIR run returns with related memory and result, the
-exchanges are equal, and every byte that is neither public, own nor the allocator's is as before. A run that exits, panics or stops for fuel gives prefixes of the
-exchanges; undefined behaviour gives nothing, which is where the checker's facts come from.
+### 2.1 One simulation, no claim per function
 
-**What carries over** from `tv`: terms and rules, every step file, the image's constants, case splits, the write log and its reads (`tv_log`), certificates,
-the induction over the table. **New**: the MIR side over `Mem`; regions found by permission facts instead of by signature; the frame lemma, that a
-callee's run under a deeper frame stack is its own run; the entry and exit relations.
+`rt_start` serves for ever, so claims of the form "if the MIR call completes, the machine returns" cannot be put together into `main_refines`. The eff side is
+therefore one simulation of whole configurations: a relation between `sem_eff::Cfg` and `MState`, and for each cut a finite piece of
+both runs that leads from related states to related states. Function entries, returns from calls and loop heads are cuts alike. A call pushes a
+suspended activation, a return pops one; a callee's run is never looked at under another stack, so no frame lemma is needed. Cuts are checked one by one, and
+the theorem is an induction over the pieces.
+
+**Where objects lie.** `Places` maps the shape of memory to an address, and every new object lengthens that shape, so a placement is a list of addresses by object
+number, made along the run (`Er::Env` must be shown never to happen: `room`). A heap block lies where the allocator puts it, a local whose
+address the machine uses in its stack frame. A local that LLVM keeps in registers or removes is *private*: it gets an address in a part of the stack
+reserved below the machine's use, which is off every other object, and its bytes are terms. `stk` of `main_refines` pays for both parts. No premise about
+unused address space is needed.
+
+**The relation on memory.** One direction only: a MIR byte `By(b, _)` of a public object is the machine's byte at its address; `Un` says nothing. So
+typed copies, padding and `MaybeUninit` need no cases. Live objects do not overlap, so what a load gives depends on the address, not on the
+provenance; the provenance matters only for whether MIR goes on. Public bytes and arguments never carry the provenance of a private object, which is why
+code that follows an address it was given cannot reach one.
+
+**Permissions are facts.** Where MIR loads `n` bytes at `p` without undefined behaviour, `[p, p + n)` is in a live object, hence mapped for the machine: a fact
+of the path, `Can(n, writable, p)`, and the machine's accesses are checked against such facts as they are against regions now.
+
+**Risks, known.** (1) `main_refines` runs with `strict: false`, under which two `&mut` that overlap are no undefined behaviour, but LLVM assumes they do not. Where it
+reorders accesses on that ground the piece is refused; the remedy is the claim under `strict: true`. (2) The semantics gives each constant allocation an
+address apart from all others; LLVM merges equal constants. Two allocations at one address of which both addresses are used cannot be placed.
+
+**What carries over** from `tv`: terms and rules, every step file, the image's constants, case splits, the write log and its reads (`tv_log`). **New**: the simulation theorem,
+the memory relation, the MIR side over bytes, permission facts, the comparison of both write logs at a cut.
+
+| Stage | Files (`crates/x86/src`) | State |
+|---|---|---|
+| E1 the simulation theorem: local steps give `main_refines` | `ef_run.rs`, `ef_sim.rs` (`theorem_main`) | proved |
+| E2 the relation on memory; load, store, new object, death of an object keep it | `ef_mem*.rs` | |
+| E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_place.rs`, `ef_rv.rs`, .. | |
+| E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_term.rs` | |
+| E5 permission facts in the machine's steps | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs` | |
+| E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_seg.rs` | |
+| E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs` | |
 
 ## 3. The order
 
@@ -47,6 +76,6 @@ callee's run under a deeper frame stack is its own run; the entry and exit relat
 | A caller of a row with `&mut` parameters | open: `tv_callee::plain` refuses it. The slots after the call are new variables, as the result area's bytes are |
 | `mem`'s routines at a constant length, as a step (`mem_step`'s rows) | open |
 | Tail jumps: a JMP to a row's address with the stack as at entry | open |
-| Eff rows: the relation, the MIR side, the frame lemma, leaves (`rt_call.rs`'s contracts of the allocator, `sys6`, exit) | open: the next large piece |
+| Eff rows, stages E1 to E7 above | begun |
 | The producer of cuts for loops, unverified | open |
-| `main_refines` from the table; `rt_start` loops for ever, so prefixes (`cl-x86-live`) | open |
+| `main_refines` from the table | with E1 |
