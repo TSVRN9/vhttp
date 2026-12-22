@@ -37,6 +37,8 @@ use crate::payload::*;
 use crate::pkt_ct::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+use byteq::release::{release_vec, value};
+use crate::rules::{Opened, OpenedFirst, OpenedPn};
 #[allow(unused_imports)]
 use crypto::gcm_sel::*;
 #[allow(unused_imports)]
@@ -1540,6 +1542,11 @@ pub(crate) fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, l
         // the key-update cases of §5.5 are Phase 4's.
         None => (None, w, Ghost(0)),
         Some((pn, b0, v)) => {
+            // what the packet held is the client's: released (`rules::Opened`)
+            let ghost op = Opened { pkt: pkt@, o: o as nat, k: k@, largest };
+            let pn = value::<OpenedPn>(pn, Ghost(OpenedPn(op)));
+            let b0 = value::<OpenedFirst>(b0, Ghost(OpenedFirst(op)));
+            let v = release_vec::<Opened>(v.as_slice(), Ghost(op));
             let n = first_byte_pn_len(b0);
             let pt = slice_subrange(v.as_slice(), 0, v.len() - (n as usize - 1));
             proof {

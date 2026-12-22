@@ -18,6 +18,7 @@ pub mod pemshape;
 pub mod pkcs8;
 pub mod pratt;
 pub mod rsakey;
+pub mod rules;
 pub mod trie;
 pub mod x509;
 
@@ -47,6 +48,8 @@ use tls::config::*;
 use tls::server_msgs::*;
 use byteq::budget::Budget;
 use byteq::wipe::*;
+use byteq::release::{release_vec, value};
+use crate::load::rules::{ArePrime, Exponent, IsRsa, Modulus};
 use vstd::prelude::*;
 
 verus! {
@@ -1070,6 +1073,7 @@ fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c:
     proof {
         lemma_rsa_arith_bound(n@, e@, d@, p@, q@, &kcert, kd.len(), c@.len());
     }
+    let arith = value::<IsRsa>(arith, Ghost(IsRsa { n: n@, e: e@, d: d@, p: p@, q: q@, kc: kcert@ }));
     if !arith {
         proof {
             lemma_rsa_err_arith(kd, n@, e@, d@, p@, q@, c@, kcert@);
@@ -1107,16 +1111,18 @@ fn rsa_primes_x(kcert: &KeyCert, p: &Vec<u8>, q: &Vec<u8>, Ghost(cb): Ghost<Seq<
         lemma_listed_view(kcert.nodes@, kcert.fs@, kcert.nf@, os2ip(q@));
         lemma_primes_bound(kcert, cb, p@.len(), q@.len(), a);
     }
-    (nodes & p_in & q_in, Ghost(w3 + w4 + w5))
+    let ok = value::<ArePrime>(nodes & p_in & q_in, Ghost(ArePrime { p: p@, q: q@, kc: kcert@ }));
+    (ok, Ghost(w3 + w4 + w5))
 }
 
 /// `key_rsa`'s last part: d at n's length, the copies.
-fn rsa_make(n: Vec<u8>, e: Vec<u8>, mut d: Vec<u8>, p: Vec<u8>, q: Vec<u8>, Ghost(a): Ghost<nat>) -> (r: (
+fn rsa_make(n: Vec<u8>, e: Vec<u8>, mut d: Vec<u8>, p: Vec<u8>, q: Vec<u8>, Ghost(kd): Ghost<Seq<u8>>, Ghost(a): Ghost<nat>) -> (r: (
     SigningKey,
     PubKey,
     Ghost<nat>,
 ))
     requires
+        spec_pkcs8(kd) == Some(SpecKeyDer::Rsa { n: n@, e: e@, d: d@, p: p@, q: q@ }),
         n@.len() + e@.len() + d@.len() + p@.len() + q@.len() <= a,
         part_lens(n@, e@, d@, p@, q@),
     ensures
@@ -1130,8 +1136,10 @@ fn rsa_make(n: Vec<u8>, e: Vec<u8>, mut d: Vec<u8>, p: Vec<u8>, q: Vec<u8>, Ghos
         reveal(part_lens);
     }
     let (dp, Ghost(w6)) = crate::load::big::pad(&d, n.len());
+    let n = release_vec::<Modulus>(n.as_slice(), Ghost(Modulus { kd }));
+    let e = release_vec::<Exponent>(e.as_slice(), Ghost(Exponent { kd }));
     let pk = PubKey::Rsa(n.clone(), e.clone());
-    let ghost wc = n@.len() + e@.len();
+    let ghost wc = 2 * (n@.len() + e@.len());
     // the key holds d at n's length (tr-43)
     let Ghost(wz) = forget(&mut d);
     assert(d@ == zeroed(d@.len()));
@@ -1183,7 +1191,7 @@ fn key_rsa(
         }
         return (Err(LoadErr::RsaPrimality), Ghost(w0 + wf + wp + wk + wz));
     }
-    let (k, pk, Ghost(wm)) = rsa_make(n, e, d, p, q, Ghost(kd.len()));
+    let (k, pk, Ghost(wm)) = rsa_make(n, e, d, p, q, Ghost(kd), Ghost(kd.len()));
     proof {
         lemma_c_key_rsa(kd.len(), c@.len(), w0, wf, wp, wk + wm);
     }

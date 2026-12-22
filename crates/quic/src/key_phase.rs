@@ -308,7 +308,7 @@ fn seal_into(p: &OutPacket, k: &PacketKeys, kp: bool, out: &mut CapVec<u8>, Trac
     let tl = r.len();
     // the CT root's work, `c_seal_ct(t)`
     tick(Tracked(b), 1301 * (tl as u64) + 240000);
-    let _ = out.push_slice_b(r.as_slice(), Tracked(b));
+    byteq::release::release_into::<crate::rules::Sealed>(out, r.as_slice(), Ghost(crate::rules::Sealed { p: p@, k: k@, kp }), Tracked(b));
 }
 
 impl KeyPhase {

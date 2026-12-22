@@ -5,6 +5,8 @@
 //!   are well-formed but unsupported: `Other` (the loader's reason is "unsupported", not "malformed").
 use crate::load::der::*;
 use crate::load::dershape::*;
+use byteq::release::value;
+use crate::load::rules::IsKey;
 use vstd::prelude::*;
 
 verus! {
@@ -1324,6 +1326,7 @@ pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
         return (None, Ghost(w0 + w1));
     };
     let (ok, mut k, Ghost(w2)) = pkcs8_fill(&l, b);
+    let ok = value::<IsKey>(ok, Ghost(IsKey { l, b: b@ }));
     proof {
         lemma_pkcs8_size(b@);
         assert(w2 <= b@.len()) by {

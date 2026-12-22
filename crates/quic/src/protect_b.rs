@@ -25,6 +25,8 @@ use crypto::gcm_sel::*;
 use crate::conn::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+use byteq::release::release_into;
+use crate::rules::Sealed;
 
 verus! {
 
@@ -207,7 +209,7 @@ pub fn protect_c(p: &OutPacket, k: &PacketKeys, out: &mut CapVec<u8>, Tracked(bu
     }
     // the CT root's work, `c_seal_ct(t)`
     tick(Tracked(bud), 1301 * (tl as u64) + 240000);
-    let _ = out.push_slice_b(r.as_slice(), Tracked(bud));
+    release_into::<Sealed>(out, r.as_slice(), Ghost(Sealed { p: p@, k: k@, kp: false }), Tracked(bud));
 }
 
 /// Pass 1 of `protect_datagram_b` (twin of `scan`), a unit per packet.

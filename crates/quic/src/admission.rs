@@ -14,6 +14,8 @@ use crate::header::{parse_long_header, put_slice, Header, LongType};
 use crate::tp::TransportParams;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+use byteq::release::{release_arr, value};
+use crate::rules::{TokenMac, TokenOk};
 use crypto::gcm_sel::aes128_gcm_seal_sel;
 use crypto::hmac::hmac_sha256_work;
 #[cfg(verus_keep_ghost)]
@@ -513,7 +515,9 @@ impl RetryKey {
         // the HMAC, the copies (its input's 62 bytes and the DCID's 20 at most) and the two compares' 64
         assert(w + 146 <= 2048);
         tick(Tracked(b), 2048);
-        if !mac_eq(&m, h) {
+        let ghost mk = TokenMac { key: self.key(), e, addr: a@, odcid: o@ };
+        let ok = mac_eq(&m, h);
+        if !value::<TokenOk>(ok, Ghost(TokenOk { mac: mk, got: h@ })) {
             Token::NotOurs
         } else if now < e && same_bytes(a, addr) {
             Token::Valid(o)
@@ -578,6 +582,8 @@ impl AdmissionApi for RetryKey {
         }
         let e = now + 10_000_000;
         let (m, Ghost(wm)) = self.mac(e, addr, odcid);
+        // the client gets this MAC in the clear
+        let m = release_arr::<TokenMac, 32>(&m, Ghost(TokenMac { key: self.key(), e, addr: addr@, odcid: odcid@ }));
         let w = pseudo_packet(dcid, scid, odcid, addr, e, &m);
         let ghost h = retry_head(dcid@, scid@, retry_token(self.key(), e, addr@, odcid@));
         let (tag, Ghost(ws)) = integrity_tag(w.as_slice());

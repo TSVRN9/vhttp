@@ -27,6 +27,10 @@ use crate::stateless::*;
 use byteq::avl::*;
 use byteq::budget::{tick, Budget};
 use crypto::siphash::token_key;
+use byteq::release::value;
+use crate::rules::TokenWord;
+#[cfg(verus_keep_ghost)]
+use crypto::siphash::token_key_spec;
 
 verus! {
 
@@ -405,6 +409,16 @@ proof fn lemma_add_cid_inv(
 // The table
 // =====================================================================================================================
 
+/// `token_key`, its words released (`rules::TokenWord`): the trie's lookups branch on them.
+fn trie_key(key: &[u8; 16], t: &[u8; 16]) -> (r: (u64, u64, u64))
+    ensures
+        r == token_key_spec(key@, t@),
+{
+    let (h, a, b) = token_key(key, t);
+    let ghost w = TokenWord { key: key@, t: t@, i: 0 };
+    (value::<TokenWord>(h, Ghost(w)), value::<TokenWord>(a, Ghost(TokenWord { i: 1, ..w })), value::<TokenWord>(b, Ghost(TokenWord { i: 2, ..w })))
+}
+
 impl RouteTable {
     pub closed spec fn inv(&self) -> bool {
         let v = self.v@;
@@ -448,7 +462,7 @@ impl RouteTable {
             r == find_key(self.v@.tokens, t@),
             old(bud).n() - final(bud).n() <= c_get3(),
     {
-        let (h, a, b) = token_key(&self.key, t);
+        let (h, a, b) = trie_key(&self.key, t);
         proof {
             lemma_tok_get(self.tidx, self.key@, self.v@.tokens, t@);
         }
@@ -749,7 +763,7 @@ impl RouteTable {
         if self.ntoks >= MAX_TOKENS {
             return false;
         }
-        let (h, a, b) = token_key(&self.key, t);
+        let (h, a, b) = trie_key(&self.key, t);
         proof {
             lemma_tok_get(self.tidx, self.key@, v.tokens, t@);
         }
@@ -792,7 +806,7 @@ impl RouteTable {
             old(bud).n() - final(bud).n() <= c_apply(),
     {
         let ghost v = self.v@;
-        let (h, a, b) = token_key(&self.key, t);
+        let (h, a, b) = trie_key(&self.key, t);
         proof {
             lemma_tok_get(self.tidx, self.key@, v.tokens, t@);
         }
@@ -944,7 +958,7 @@ fn drain_toks(
         let ghost in0 = inner;
         let ghost ti0 = ti;
         let (in2, a, b, arr) = pop2_b(inner, Tracked(bud));
-        let (h, _a, _b) = token_key(key, &arr);
+        let (h, _a, _b) = trie_key(key, &arr);
         proof {
             lemma_tok_get(ti0, key@, s, arr@);
         }

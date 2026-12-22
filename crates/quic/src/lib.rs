@@ -76,6 +76,7 @@ pub mod recovery;
 pub mod recv_order;
 pub mod recv_stream;
 pub mod ring;
+pub mod rules;
 pub mod route;
 pub mod send_stream;
 pub mod sent;

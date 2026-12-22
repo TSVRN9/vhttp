@@ -2,6 +2,8 @@
 //! multiple of four characters); `=` only at the end of the last group, one or two of them (§3.2); the pad bits of the
 //! last group zero (§3.5, the canonical form). The empty input decodes to the empty string. Total and O(d).
 use crate::load::dershape::sel64;
+use byteq::release::value;
+use crate::load::rules::{IsB64, Pads};
 use vstd::prelude::*;
 
 verus! {
@@ -495,7 +497,9 @@ pub fn b64(s: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
         return (None, Ghost(work));
     }
     let np = b64_pads(s);
+    let np = value::<Pads>(np, Ghost(Pads { s: s@ }));
     let (ok, mut out, Ghost(c)) = b64_dec(s, np);
+    let ok = value::<IsB64>(ok, Ghost(IsB64 { s: s@ }));
     proof {
         lemma_b64_ok(s@);
         lemma_dec_len(s@, (s@.len() / 4) as int);

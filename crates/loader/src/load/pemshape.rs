@@ -13,6 +13,8 @@
 use crate::load::b64::*;
 use crate::load::dershape::sel64;
 use crate::load::pem::*;
+use byteq::release::release;
+use crate::load::rules::PemShape;
 use vstd::prelude::*;
 
 verus! {
@@ -226,7 +228,10 @@ pub fn pem_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
         decreases b@.len() - i,
     {
         let (o, n) = pem_oct(st, b[i] as u64);
-        sh.push(o as u8);
+        assert(o as u8 == spec_pem_shape(b@)[i as int]) by {
+            lemma_pstate_step(b@, i as nat);
+        }
+        sh.push(release::<PemShape>(o as u8, Ghost(PemShape { b: b@ }), Ghost(i as int)));
         proof {
             lemma_pstate_step(b@, i as nat);
             assert(sh@ =~= spec_pem_shape(b@).take(i + 1));

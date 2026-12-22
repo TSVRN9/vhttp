@@ -4,6 +4,7 @@ use crate::config::*;
 use crypto::ecdsa::*;
 use crypto::rsa::*;
 use byteq::capvec::CapVec;
+use crate::rules::EcdsaRs;
 use vstd::prelude::*;
 
 verus! {
@@ -181,6 +182,8 @@ fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<na
             proof {
                 lemma_ecdsa_der_len(rs@);
             }
+            assert(rs.deep_view() =~= rs@);
+            let rs = byteq::release::release_arr::<EcdsaRs, 64>(&rs, Ghost(EcdsaRs { d: d@, m: content@ }));
             let (dl, Ghost(w1)) = ecdsa_der_len(&rs);
             let mut der: CapVec<u8> = CapVec::new(dl);
             let Ghost(w2) = serialize_ecdsa_der_cap(&rs, &mut der);

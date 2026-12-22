@@ -23,6 +23,7 @@ pub mod hs_exec;
 pub mod negotiate;
 pub mod pl;
 pub mod rfc_scope;
+pub mod rules;
 pub mod schedule;
 pub mod send_bound;
 pub mod tp_held;

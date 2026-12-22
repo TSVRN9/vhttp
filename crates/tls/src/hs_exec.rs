@@ -26,6 +26,7 @@ use crate::schedule::*;
 use crate::server_msgs::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+use crate::rules::FinishedOk;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -1607,7 +1608,8 @@ impl<'a> ServerHandshake<'a> {
             Some(v) => v,
         };
         tick(Tracked(b), 40);
-        if !ct_eq32(&vd, &self.client_vd) {
+        let ok = ct_eq32(&vd, &self.client_vd);
+        if !byteq::release::value::<FinishedOk>(ok, Ghost(FinishedOk { got: vd@, want: self.client_vd@ })) {
             return Err(ALERT_DECRYPT_ERROR);
         }
         self.phase = SpecPhase::Complete;

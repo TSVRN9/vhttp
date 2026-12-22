@@ -15,6 +15,8 @@
 //! does not support, the `privateKey` content is tokenized whatever it holds: its octets may show as tags and lengths, on
 //! the KeyAlgorithm reject path only.
 use crate::load::der::*;
+use byteq::release::release;
+use crate::load::rules::DerShape;
 use vstd::prelude::*;
 
 verus! {
@@ -689,7 +691,8 @@ pub fn der_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     {
         let x = b[i] as u64;
         let o = tok_out(&t, x);
-        sh.push(o as u8);
+        assert(o as u8 == spec_shape(b@)[i as int]);
+        sh.push(release::<DerShape>(o as u8, Ghost(DerShape { b: b@ }), Ghost(i as int)));
         let Ghost(w0) = tok_adv(&mut t, x, i as u64, len);
         let Ghost(w1) = tok_pop(&mut t, i as u64 + 1);
         proof {

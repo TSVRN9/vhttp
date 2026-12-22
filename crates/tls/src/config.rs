@@ -9,6 +9,7 @@ use crate::ch_machine::*;
 #[allow(unused_imports)]
 use crypto::p256::*;
 use crypto::rsa::*;
+use crate::rules::PublicPoint;
 use vstd::prelude::*;
 
 verus! {
@@ -327,7 +328,11 @@ pub fn p256_signing_key(d: [u8; 32]) -> (r: (Option<(SigningKey, [u8; 65])>, Gho
     let (q, w) = p256_public_key(&d);
     match q {
         None => (None, w),
-        Some(q) => (Some((SigningKey::EcdsaP256(d), q)), w),
+        Some(q) => {
+            assert(q.deep_view() =~= q@);
+            let q = byteq::release::release_arr::<PublicPoint, 65>(&q, Ghost(PublicPoint { d: d@ }));
+            (Some((SigningKey::EcdsaP256(d), q)), w)
+        },
     }
 }
 
