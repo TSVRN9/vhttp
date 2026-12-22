@@ -512,7 +512,7 @@ pub open spec fn rfc_dh_zero_abort(group: u16, z: Seq<u8>) -> bool {
 //# Appendix D.4), the HelloRetryRequest message uses the same structure
 //# as the ServerHello, but with Random set to the special value of the
 //# SHA-256 of "HelloRetryRequest":
-/// The key-exchange and ServerHello failures `flight_kx_b` may report, each with the alert RFC 8446 gives it: a drawn
+/// The key-exchange and ServerHello failures `flight_kx` may report, each with the alert RFC 8446 gives it: a drawn
 /// ServerHello `random` equal to the HelloRetryRequest's special value (§4.1.3: the ServerHello would read as a
 /// HelloRetryRequest) is internal_error (§6.2, an error unrelated to the peer), as is our own
 /// ephemeral scalar `d` out of range; the

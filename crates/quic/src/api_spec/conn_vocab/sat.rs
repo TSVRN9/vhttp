@@ -722,18 +722,7 @@ proof fn lemma_sat_ev_data(tp: TransportParams, p: SatOpenParts)
     assert(crate::conn::B_PUMP == 4096);
 }
 
-proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
-    requires
-        sat_open_base(w, p),
-    ensures
-        conn_sat_open_inv(w),
-{
-    reveal(conn_sat_open_inv);
-    lemma_sat_open_inv_a(w, p);
-    lemma_sat_open_inv_b(w, p);
-}
-
-/// `lemma_sat_open_inv`'s first seven views (split for the rlimit: one seed in five ran out at fourteen).
+/// `conn_sat_open_inv`'s first seven views (split for the rlimit: one seed in five ran out at fourteen).
 proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -758,7 +747,7 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zr, tp);
 }
 
-/// `lemma_sat_open_inv`'s last seven views.
+/// `conn_sat_open_inv`'s last seven views.
 proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -1239,7 +1228,11 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
         conn_sat_open(w),
 {
     lemma_sat_open_evidence(w, p);
-    lemma_sat_open_inv(w, p);
+    assert(conn_sat_open_inv(w)) by {
+        lemma_sat_open_inv_a(w, p);
+        lemma_sat_open_inv_b(w, p);
+        reveal(conn_sat_open_inv);
+    }
     lemma_sat_open_trace(w, p);
     lemma_sat_open_limits(w, p);
     assert(sat_open_ready(w.zu, w.tp_peer));
