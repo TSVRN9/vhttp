@@ -1802,8 +1802,6 @@ proof fn lemma_ctrl_next(st: CtrlState, b: Seq<u8>)
                 f,
             ).1,
 {
-    hide(rfc_uni_stream);
-    hide(rfc_control);
     let e = Seq::<u8>::empty();
     assert forall|all: Seq<u8>, f: bool, seen: SeenUni| ctrl_next(all, seen, st, b) implies (#[trigger] rfc_uni_stream(
         all,
@@ -1827,9 +1825,6 @@ pub(crate) proof fn lemma_ctrl_payload_err(ty: u64, p: Seq<u8>)
                 seen,
             )).1 == Some(e)),
 {
-    hide(rfc_uni_stream);
-    hide(rfc_frame_payload);
-    hide(rfc_frame_header);
     assert forall|all: Seq<u8>, f: bool, seen: SeenUni| ctrl_payload_next(all, seen, ty, p) implies (rfc_frame_payload(
         ty,
         p,
@@ -3119,11 +3114,6 @@ impl UniStream {
             old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_csm() * (seg@.len() + 1),
             2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + seg@.len(),
     {
-        hide(rfc_control);
-        hide(rfc_tail);
-        hide(rfc_frame_payload);
-        hide(rfc_frame_header);
-        hide(rfc_varint_decode);
         let mut j: usize = 0;
         let ghost b0 = self.buf@.len();
         let ghost bs0 = bud.n();

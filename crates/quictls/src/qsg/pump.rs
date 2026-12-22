@@ -1152,9 +1152,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= x_qs_pump(old(self).view(), old(self).mem_len()),
     {
         // the contract is `pump_run`'s, word for word but for the charge
-        hide(QuicServerG::wf);
-        hide(x_pump_run);
-        hide(x_qs_pump);
         proof {
             lemma_pump_within(self.view(), self.mem_len());
         }

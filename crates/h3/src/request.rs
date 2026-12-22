@@ -1261,9 +1261,6 @@ proof fn lemma_rest_allowed(m: Mode, ph: Phase, acc: Seq<SpecReqEvent>, b: Seq<u
             (forall|t: Seq<u8>, f: bool| (#[trigger] rest(m, ph, acc, b + t, f)).1 == Some(e))
                 ==> #[trigger] allowed_rest_err(smode(m), Seq::empty(), ph, acc, b, e),
 {
-    hide(rfc_req);
-    hide(rfc_skip);
-    hide(rfc_data);
     assert forall|e: ReqError|
         (forall|t: Seq<u8>, f: bool| (#[trigger] rest(m, ph, acc, b + t, f)).1 == Some(e)) implies #[trigger] allowed_rest_err(
         smode(m),
