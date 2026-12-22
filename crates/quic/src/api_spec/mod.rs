@@ -26,6 +26,8 @@ pub mod h3s_rr;
 pub mod h3s_view;
 /// CONN-IF-2: the spec layer of Phases 4d, 6, 9c and 10a.
 pub mod evict;
+/// RFC 9002 over a connection's whole life: every step its loss recovery took.
+pub mod ld_run;
 pub mod p10a;
 pub mod p4d;
 /// Proof only.

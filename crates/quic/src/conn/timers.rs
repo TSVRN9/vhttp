@@ -1,6 +1,8 @@
 //! Timers.
 
 use super::*;
+use crate::api_spec::ld_run::*;
+use crate::api::ld_timer::LdEnv;
 #[cfg(verus_keep_ghost)]
 use crate::api::ld_timer::*;
 
@@ -1718,14 +1720,86 @@ pub(super) proof fn lemma_discard_tie(a: RecSpaces, b: RecSpaces, k: PacketKind)
     }
 }
 
-/// Space `k`'s loss pass at `t` (A.10 `DetectAndRemoveLostPackets`) once its largest acknowledged is known, then its
-/// loss time, which is then none or later than `t` (or saturated): O(log n).
-pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Tracked(bud): Tracked<&mut Budget>)
+/// `rs_loss_pass`'s first half: the lost packets leave the store, so the first one left was not lost at `t`.
+#[verifier::spinoff_prover]
+fn rs_lost_step(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(r).wf(),
+        old(r).store(k).largest_acked_spec() is Some,
+        old(r).view().rtt.contains_key(e.active),
+        delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[e.active]),
+        old(bud).n() >= crate::sent_store::c_st_lost() + crate::api::cost::x_rec(0),
+    ensures
+        final(r).wf(),
+        ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e, t }),
+        crate::recovery::spaces::epochs_kept(old(r).view(), final(r).view()),
+        crate::api::recovery::rec_weight(final(r).view()) <= crate::api::recovery::rec_weight(old(r).view()),
+        forall|k2: PacketKind| #[trigger] final(r).pieces(k2) == old(r).pieces(k2),
+        final(r).clock() == old(r).clock(),
+        forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec()
+            && final(r).store(k2).next_pn_spec() == old(r).store(k2).next_pn_spec(),
+        crate::recovery::spaces::loss_time_of(final(r).store(k), delay) matches Some(x) ==> t < x || x == u64::MAX,
+        final(r).view() == (crate::api_spec::conn_api::SpecRecovery { backlog: final(r).view().backlog, ..old(r).view() }),
+        forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2) == old(r).store(k2),
+        super::sizes::ents_sub(old(r).store(k).ents(), final(r).store(k).ents()),
+        old(bud).n() - final(bud).n() <= crate::sent_store::c_st_lost() + crate::api::cost::x_rec(0),
+{
+    let ghost c = LdCause::Timer { e, t };
+    proof { lemma_by_refl(r.ld(), c); }
+    let ghost r0 = *r;
+    r.on_lost_b(k, t, delay, Ghost(e.active), Tracked(bud));
+    proof {
+        assert forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == r0.store(k2).largest_acked_spec()
+            && r.store(k2).next_pn_spec() == r0.store(k2).next_pn_spec() by {
+            if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
+                assert(r.store(k2) == r0.store(k2));
+            } else {
+                assert(k2 == k) by {
+                    match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                }
+            }
+        }
+        // The first record left was not lost at `t`, so its loss time is after `t` (or saturated).
+        let la = r0.store(k).largest_acked_spec()->0;
+        let n = choose|n: int|
+            {
+                &&& #[trigger] crate::sent_store::lost_cut(r0.store(k).ents(), la, t, delay, n)
+                &&& r.ld_did(r0, LdAct::Lost { k, now: t, q: e.active, n })
+                &&& r.store(k).ents() == r0.store(k).ents().skip(n)
+                &&& if n > 0 {
+                    crate::api::recovery::rec_step_push(r0.view(), r.view(), k, true, crate::sent_store::recs_view(r0.store(k).ents().take(n)))
+                } else {
+                    r.view() == r0.view()
+                }
+            };
+        r.lemma_did_by(r0, LdAct::Lost { k, now: t, q: e.active, n }, r0.ld(), c);
+        r0.lemma_wf();
+        r0.store(k).lemma_wf();
+        if r.store(k).ents().len() > 0 {
+            assert(r.store(k).ents()[0] == r0.store(k).ents()[n]);
+            assert(crate::sent_store::ent_ok(r0.store(k).ents()[n], r0.store(k).next_pn_spec(), r0.store(k).t_last_spec()));
+            assert(!crate::sent_store::lost_rec(r0.store(k).ents()[n].1, la, t, delay));
+        }
+        assert(crate::recovery::spaces::loss_time_of(r.store(k), delay) matches Some(x) ==> t < x || x == u64::MAX);
+        assert(r.view().loss_time == r0.view().loss_time);
+        assert(forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2) == r0.store(k2));
+        super::sizes::lemma_sub_skip(r0.store(k).ents(), n);
+    }
+}
+
+/// Space `k`'s loss pass at `t` (A.10 `DetectAndRemoveLostPackets`) once its largest acknowledged is known, then its
+/// loss time, which is then none or later than `t` (or saturated): O(log n).
+pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(r).wf(),
+        old(r).view().rtt.contains_key(e.active),
+        delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[e.active]),
         old(bud).n() >= c_rs_loss(),
     ensures
         final(r).wf(),
+        // Every packet it declares lost is one §6.1 declares lost, by the active path's time threshold.
+        ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e, t }),
         crate::recovery::spaces::epochs_kept(old(r).view(), final(r).view()),
         crate::api::recovery::rec_weight(final(r).view()) <= crate::api::recovery::rec_weight(old(r).view()),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).next_pn_spec() == old(r).store(k2).next_pn_spec(),
@@ -1750,49 +1824,14 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         old(bud).n() - final(bud).n() <= c_rs_loss(),
 {
     let ghost r00 = *r;
+    let ghost c = LdCause::Timer { e, t };
     proof {
+        lemma_by_refl(r00.ld(), c);
         crate::api::cost::lemma_rec_cost_values();
         crate::sent_store::lemma_st_costs();
     }
     if r.largest_acked_core(k).is_some() {
-        let ghost r0 = *r;
-        r.on_lost_b(k, t, delay, Tracked(bud));
-        proof {
-            assert forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == r0.store(k2).largest_acked_spec()
-                && r.store(k2).next_pn_spec() == r0.store(k2).next_pn_spec() by {
-                if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
-                    assert(r.store(k2) == r0.store(k2));
-                } else {
-                    assert(k2 == k) by {
-                        match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-                        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-                    }
-                }
-            }
-            // The first record left was not lost at `t`, so its loss time is after `t` (or saturated).
-            let la = r0.store(k).largest_acked_spec()->0;
-            let n = choose|n: int|
-                {
-                    &&& #[trigger] crate::sent_store::lost_cut(r0.store(k).ents(), la, t, delay, n)
-                    &&& r.store(k).ents() == r0.store(k).ents().skip(n)
-                    &&& if n > 0 {
-                        crate::api::recovery::rec_step_push(r0.view(), r.view(), k, true, crate::sent_store::recs_view(r0.store(k).ents().take(n)))
-                    } else {
-                        r.view() == r0.view()
-                    }
-                };
-            r0.lemma_wf();
-            r0.store(k).lemma_wf();
-            if r.store(k).ents().len() > 0 {
-                assert(r.store(k).ents()[0] == r0.store(k).ents()[n]);
-                assert(crate::sent_store::ent_ok(r0.store(k).ents()[n], r0.store(k).next_pn_spec(), r0.store(k).t_last_spec()));
-                assert(!crate::sent_store::lost_rec(r0.store(k).ents()[n].1, la, t, delay));
-            }
-            assert(crate::recovery::spaces::loss_time_of(r.store(k), delay) matches Some(x) ==> t < x || x == u64::MAX);
-            assert(r.view().loss_time == r0.view().loss_time);
-            assert(forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2) == r0.store(k2));
-            super::sizes::lemma_sub_skip(r0.store(k).ents(), n);
-        }
+        rs_lost_step(r, k, t, delay, Ghost(e), Tracked(bud));
     }
     let ghost r1 = *r;
     proof {
@@ -1803,8 +1842,9 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         assert(r1.view().loss_time == r00.view().loss_time);
         assert(forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r1.store(k2) == r00.store(k2));
     }
-    r.loss_time_b(k, delay, Tracked(bud));
+    r.loss_time_b(k, delay, Ghost(e.active), Tracked(bud));
     proof {
+        r.lemma_did_by(r1, LdAct::LossTime { k, q: e.active }, r00.ld(), c);
         assert(r.store(k) == r1.store(k));
         let lt = crate::recovery::spaces::loss_time_of(r1.store(k), delay);
         r1.lemma_wf();
@@ -1945,12 +1985,16 @@ pub open spec fn ran_frame(a: RecSpaces, b: RecSpaces) -> bool {
 /// Every space's loss pass at `t` (RFC 9002 A.10), on the active path's `delay`: each loss time left is after `t` (or
 /// saturated).
 #[verifier::spinoff_prover]
-fn rs_loss_all(r: &mut RecSpaces, t: u64, delay: u64, Tracked(bud): Tracked<&mut Budget>)
+fn rs_loss_all(r: &mut RecSpaces, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(r).wf(),
+        old(r).view().rtt.contains_key(e.active),
+        delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[e.active]),
         old(bud).n() >= 3 * c_rs_loss(),
     ensures
         final(r).wf(),
+        // Every packet it declares lost is one §6.1 declares lost, by the active path's time threshold.
+        ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e, t }),
         ran_frame(*old(r), *final(r)),
         forall|k2: PacketKind| (#[trigger] final(r).view().loss_time[crate::api::recovery::sp(k2)] matches Some(x) ==> t < x || x == u64::MAX),
         final(r).view().pto_count == old(r).view().pto_count,
@@ -1959,16 +2003,16 @@ fn rs_loss_all(r: &mut RecSpaces, t: u64, delay: u64, Tracked(bud): Tracked<&mut
         old(bud).n() - final(bud).n() <= 3 * c_rs_loss(),
 {
     let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
-    rs_loss_pass(r, i, t, delay, Tracked(bud));
+    rs_loss_pass(r, i, t, delay, Ghost(e), Tracked(bud));
     let ghost r0 = *r;
-    rs_loss_pass(r, h, t, delay, Tracked(bud));
+    rs_loss_pass(r, h, t, delay, Ghost(e), Tracked(bud));
     proof {
         assert(crate::api::recovery::sp(i) != crate::api::recovery::sp(h));
         assert(r.store(i) == r0.store(i));
         assert(r.view().loss_time[crate::api::recovery::sp(i)] == r0.view().loss_time[crate::api::recovery::sp(i)]);
     }
     let ghost r1 = *r;
-    rs_loss_pass(r, o, t, delay, Tracked(bud));
+    rs_loss_pass(r, o, t, delay, Ghost(e), Tracked(bud));
     let ghost v = r.view();
     proof {
         // Each pass leaves the others' loss times, so after the three every loss time is none or after `t`.
@@ -1979,6 +2023,8 @@ fn rs_loss_all(r: &mut RecSpaces, t: u64, delay: u64, Tracked(bud): Tracked<&mut
         assert forall|k2: PacketKind| (#[trigger] v.loss_time[crate::api::recovery::sp(k2)] matches Some(x) ==> t < x || x == u64::MAX) by {
             match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
         }
+        lemma_by_trans(old(r).ld(), r0.ld(), r1.ld(), LdCause::Timer { e, t });
+        lemma_by_trans(old(r).ld(), r1.ld(), r.ld(), LdCause::Timer { e, t });
         super::sizes::lemma_rs_sub_trans(*old(r), r0, r1);
         super::sizes::lemma_rs_sub_trans(*old(r), r1, *r);
     }
@@ -1993,6 +2039,7 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
         old(bud).n() >= crate::api::cost::x_rec(0),
     ensures
         final(r).wf(),
+        ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e: ld_env_of(li, lh, lo, blocked, a, mad), t }),
         crate::recovery::spaces::epochs_kept(old(r).view(), final(r).view()),
         crate::api::recovery::rec_weight(final(r).view()) <= crate::api::recovery::rec_weight(old(r).view()),
         forall|k2: PacketKind| #[trigger] final(r).store(k2) == old(r).store(k2),
@@ -2001,6 +2048,10 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
         old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
 {
     let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+    let ghost o0 = *r;
+    let ghost e = ld_env_of(li, lh, lo, blocked, a, mad);
+    let ghost c = LdCause::Timer { e, t };
+    proof { lemma_by_refl(o0.ld(), c); }
     let next = ld_next(r, li, lh, lo, blocked, a, mad);
     if let LdNext::Pto(d, k0) = next {
         if d <= t {
@@ -2012,7 +2063,8 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
                 r.lemma_flight_store(o);
                 assert(ps@ =~= rfc_probe_spaces(r.view(), ld_env_of(li, lh, lo, blocked, a, mad)));
             }
-            r.on_pto_fired_b(k0, ps, Tracked(bud));
+            r.on_pto_fired_b(k0, ps, Ghost(e), Ghost(t), Tracked(bud));
+            proof { r.lemma_did_by(o0, LdAct::Pto { e, t }, o0.ld(), c); }
         }
     }
 }
@@ -2063,6 +2115,7 @@ fn rs_timeout_r(
         old(bud).n() >= c_rs_timeout(),
     ensures
         final(r).wf(),
+        ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e: ld_env_of(li, lh, lo, blocked, a, mad), t }),
         crate::recovery::spaces::epochs_kept(old(r).view(), final(r).view()),
         crate::api::recovery::rec_weight(final(r).view()) <= crate::api::recovery::rec_weight(old(r).view()),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).next_pn_spec() == old(r).store(k2).next_pn_spec(),
@@ -2085,10 +2138,11 @@ fn rs_timeout_r(
         crate::api::cost::lemma_rec_cost_values();
     }
     let delay = r.rec().loss_delay(a, Tracked(bud));
-    rs_loss_all(r, t, delay, Tracked(bud));
+    rs_loss_all(r, t, delay, Ghost(ld_env_of(li, lh, lo, blocked, a, mad)), Tracked(bud));
     let ghost r1 = *r;
     rs_pto_pass(r, t, li, lh, lo, blocked, a, mad, Tracked(bud));
     proof {
+        lemma_by_trans(old(r).ld(), r1.ld(), r.ld(), LdCause::Timer { e: ld_env_of(li, lh, lo, blocked, a, mad), t });
         lemma_pto_pass(r1, *r, ld_env_of(li, lh, lo, blocked, a, mad), t);
         let (v0, v, w) = (old(r).view(), r1.view(), r.view());
         assert(crate::api_spec::conn_api::SpecRecovery { pto_count: v0.pto_count, probes_owed: v0.probes_owed, probe_first: v0.probe_first, ..w } == v);

@@ -191,6 +191,7 @@ impl Connection {
     pub(super) fn evict_rec_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(self).room_short(),
             old(self).rs.view().records_total > 3,
             !rec_has_backlog(old(self).rs.view()),
             old(bud).n() >= c_evict(),
@@ -227,6 +228,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
+            old(self).room_short(),
             old(self).rs.view().records_total > 3,
             old(bud).n() >= c_free_one(),
         ensures
@@ -465,6 +467,8 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         old(rs).wf(),
         timers::lt_ok(*old(rs)),
         old(rs).view().records_total > 3,
+        crate::api_spec::ld_run::probe_owed(old(rs).view()),
+        old(rs).view().records_total + 3 > MAX_RECORDS,
         !rec_has_backlog(old(rs).view()),
         old(bud).n() >= c_evict(),
     ensures
