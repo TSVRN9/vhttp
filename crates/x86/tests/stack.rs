@@ -16,7 +16,7 @@ use x86::stk_fx::{idx_x, plain_x, writes_x};
 const AVL: u64 = 127;
 
 /// The functions outside `byteq::avl` that walk (or build) one of its trees by calling themselves.
-const WALKS: [&str; 5] = ["quic::frags::runs::walk_b", "quic::frags::insert::size::<", "quic::frags::insert::build_b", "quic::frags::after::walk_run", "quic::streams::emap::tree_gt_b::<"];
+const WALKS: [&str; 6] = ["quic::frags::runs::walk_b", "quic::frags::insert::size::<", "quic::frags::insert::size_b::<", "quic::frags::insert::build_b", "quic::frags::after::walk_run", "quic::streams::emap::tree_gt_b::<"];
 
 /// What the bound must stay within: an eighth of the 8 MiB Linux gives the first thread unless told otherwise (`ulimit -s`).
 const LIMIT: u64 = 1 << 20;
