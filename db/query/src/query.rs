@@ -6,6 +6,7 @@ use crate::change::*;
 #[cfg(verus_only)]
 use crate::cost::*;
 use crate::eval::*;
+use crate::join::*;
 use crate::map::*;
 #[cfg(verus_only)]
 use crate::layout::*;
@@ -426,36 +427,167 @@ impl Ending {
     }
 }
 
-/// The first pass of a query, and the rest.
-fn stages(q: Query) -> (r: (Stage, Ending, Vec<Vec<u8>>))
+/// What a query does until its first pass is over.
+pub struct Beginning {
+    pub base: Stage,
+    pub steps: Vec<Step>,
+    pub first: Stage,
+}
+
+impl Beginning {
+    pub open spec fn of(&self, q: SQuery) -> bool {
+        &&& self.base@ == base_stage(q)
+        &&& stepsv(self.steps@) == q.steps
+        &&& self.first@ == first_stage(q)
+    }
+}
+
+/// The parts of a query, and the names of its columns.
+fn stages(q: Query) -> (r: (Beginning, Ending, Vec<Vec<u8>>))
     requires
         q.desc@.len() <= q.out@.len(),
     ensures
-        r.0@ == first_stage(q@),
-        r.0.out@.len() == first_stage(q@).out.len(),
+        r.0.of(q@),
         r.1.of(q@),
         names(r.2@) == q@.names,
 {
     let ghost sq = q@;
     let cap = cap_exec(&q.win, &q.desc, q.distinct, Ghost(sq));
-    let Query { tables: _, pred, group, having, out, desc, names: cols, distinct, win } = q;
+    let Query { tables: _, base, on, steps, pred, group, having, out, desc, names: cols, distinct, win } = q;
+    let base = own_stage(&on, base);
     let width = out.len();
     match group {
         None => (
-            Stage { pred, out, cap },
+            Beginning { base, steps, first: Stage { pred, out, cap } },
             Ending { group: None, last: Stage { pred: having, out: Vec::new(), cap: None }, distinct, width, desc, win },
             cols,
         ),
         Some((g, aggs)) => {
             let (first, fns) = agg_stage_exec(pred, &g, aggs);
-            (first, Ending { group: Some((g.len(), fns)), last: Stage { pred: having, out, cap }, distinct, width, desc, win }, cols)
+            (
+                Beginning { base, steps, first },
+                Ending { group: Some((g.len(), fns)), last: Stage { pred: having, out, cap }, distinct, width, desc, win },
+                cols,
+            )
         },
+    }
+}
+
+/// A stage over the tables, with what it keeps.
+fn pass_exec<M: OrderedMap>(m: &mut Meter<M>, st: &Stage, tabs: &Vec<Tab>, Ghost(ts): Ghost<Seq<STable>>, Ghost(db): Ghost<SDb>) -> (r:
+    Result<Vec<Row>, DbErr<M::Error>>)
+    requires
+        ready(*old(m), db),
+        tabs_ok(tabs@, db),
+        tab_tables(tabs@, db) == ts,
+    ensures
+        final(m).base() == old(m).base(),
+        ({
+            let c = pass_cost(st@, ts);
+            match r {
+                Ok(v) => swapped(old(m).work(), final(m).work(), c, 0, v@.len()) && v@.len() <= c.peak,
+                Err(DbErr::Sql(_)) => swapped(old(m).work(), final(m).work(), c, 0, 0),
+                Err(DbErr::Store(_)) => spent(old(m).work(), final(m).work(), c, 0, false),
+            }
+        }),
+        match r {
+            Ok(v) => ready(*final(m), db) && final(m).view() == old(m).view() && collect(st@, cross(Seq::empty(), rows_of(ts))) == Ok::<
+                Seq<SRow>,
+                SqlErr,
+            >(rows(v@)) && wide(v@, st.out@.len()),
+            Err(DbErr::Sql(e)) => ready(*final(m), db) && final(m).view() == old(m).view() && collect(
+                st@,
+                cross(Seq::empty(), rows_of(ts)),
+            ) == Err::<Seq<SRow>, SqlErr>(e),
+            Err(DbErr::Store(_)) => broken(*final(m)),
+        },
+{
+    hide(collect_cost);
+    hide(given);
+    hide(kept_of);
+    hide(stores);
+    hide(db_wf);
+    hide(collect);
+    hide(cross);
+    assert(tab_rows(tabs@, db) =~= rows_of(ts));
+    match collect_scan(m, st, tabs, Ghost(db)) {
+        Err(e) => Err(DbErr::Store(e)),
+        Ok(Err(e)) => Err(DbErr::Sql(e)),
+        Ok(Ok(rs)) => Ok(rs),
+    }
+}
+
+/// `sem::first_rows`
+#[verifier::spinoff_prover]
+fn first_exec<M: OrderedMap>(m: &mut Meter<M>, b: Beginning, tabs: &Vec<Tab>, more: &Vec<Vec<Tab>>, Ghost(q): Ghost<SQuery>, Ghost(db): Ghost<
+    SDb,
+>) -> (r: Result<Vec<Row>, DbErr<M::Error>>)
+    requires
+        ready(*old(m), db),
+        b.of(q),
+        tabs_ok(tabs@, db),
+        tab_tables(tabs@, db) == tables_of(q.tables, db),
+        more_ok(more@, q.steps, db),
+    ensures
+        final(m).base() == old(m).base(),
+        ({
+            let c = first_cost(q, db);
+            match r {
+                Ok(v) => swapped(old(m).work(), final(m).work(), c, 0, v@.len()) && v@.len() <= c.peak,
+                Err(DbErr::Sql(_)) => swapped(old(m).work(), final(m).work(), c, 0, 0),
+                Err(DbErr::Store(_)) => spent(old(m).work(), final(m).work(), c, 0, false),
+            }
+        }),
+        match r {
+            Ok(v) => ready(*final(m), db) && final(m).view() == old(m).view() && first_rows(q, db) == Ok::<Seq<SRow>, SqlErr>(rows(v@))
+                && wide(v@, first_stage(q).out.len()),
+            Err(DbErr::Sql(e)) => ready(*final(m), db) && final(m).view() == old(m).view() && first_rows(q, db) == Err::<
+                Seq<SRow>,
+                SqlErr,
+            >(e),
+            Err(DbErr::Store(_)) => broken(*final(m)),
+        },
+{
+    hide(pass_cost);
+    hide(steps_cost);
+    hide(join_steps);
+    hide(stores);
+    hide(db_wf);
+    hide(collect);
+    hide(cross);
+    hide(tabs_ok);
+    hide(first_stage);
+    hide(base_stage);
+    let ghost ts = tables_of(q.tables, db);
+    proof {
+        assert(rows_of(ts) =~= q.tables.map_values(|n: Name| db[n].rows));
+        assert(rvs(b.first.out@).len() == b.first.out@.len());
+        assert(stepsv(b.steps@).skip(0) =~= q.steps);
+    }
+    if b.steps.len() == 0 {
+        return pass_exec(m, &b.first, tabs, Ghost(ts), Ghost(db));
+    }
+    let ws = pass_exec(m, &b.base, tabs, Ghost(ts), Ghost(db))?;
+    let src = match join_steps_exec(m, ws, &b.steps, more, 0, Ghost(db)) {
+        Err(e) => return Err(DbErr::Store(e)),
+        Ok(Err(e)) => return Err(DbErr::Sql(e)),
+        Ok(Ok(v)) => v,
+    };
+    let ghost n = src@.len();
+    assert(rows(src@).len() == n);
+    m.hold(Ghost(n));  // what the pass keeps
+    let r = collect_exec(&b.first, &src);
+    m.free(Ghost(n));
+    m.free(Ghost((n - if r is Ok { r->Ok_0@.len() } else { 0 }) as nat));
+    match r {
+        Ok(v) => Ok(v),
+        Err(e) => Err(DbErr::Sql(e)),
     }
 }
 
 /// Runs a bound query over its tables; gives the names of the columns and the rows.
 #[verifier::spinoff_prover]
-pub fn run_query_exec<M: OrderedMap>(m: &mut Meter<M>, q: Query, tabs: &Vec<Tab>, Ghost(db): Ghost<SDb>) -> (r: Result<
+pub fn run_query_exec<M: OrderedMap>(m: &mut Meter<M>, q: Query, tabs: &Vec<Tab>, more: &Vec<Vec<Tab>>, Ghost(db): Ghost<SDb>) -> (r: Result<
     (Vec<Vec<u8>>, Vec<Row>),
     DbErr<M::Error>,
 >)
@@ -463,6 +595,7 @@ pub fn run_query_exec<M: OrderedMap>(m: &mut Meter<M>, q: Query, tabs: &Vec<Tab>
         ready(*old(m), db),
         tabs_ok(tabs@, db),
         tab_tables(tabs@, db) == tables_of(q@.tables, db),
+        more_ok(more@, q@.steps, db),
         q.desc@.len() <= q.out@.len(),
     ensures
         spent(
@@ -484,29 +617,20 @@ pub fn run_query_exec<M: OrderedMap>(m: &mut Meter<M>, q: Query, tabs: &Vec<Tab>
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(collect_cost);
-    hide(given);
-    hide(kept_of);
+    hide(first_cost);
+    hide(first_rows);
     hide(stores);
     hide(db_wf);
     hide(end_cmps);
     hide(end_peak);
     hide(end_query);
     hide(first_stage);
-    hide(collect);
-    hide(cross);
     hide(tabs_ok);
+    hide(more_ok);
     let ghost sq = q@;
-    assert(tab_rows(tabs@, db) == sq.tables.map_values(|n: Name| db[n].rows)) by {
-        assert(tab_rows(tabs@, db) =~= rows_of(tab_tables(tabs@, db)));
-        assert(tab_rows(tabs@, db) =~= sq.tables.map_values(|n: Name| db[n].rows));
-    }
     let (first, end, cols) = stages(q);
-    let rs = match collect_scan(m, &first, tabs, Ghost(db)) {
-        Err(e) => return Err(DbErr::Store(e)),
-        Ok(Err(e)) => return Err(DbErr::Sql(e)),
-        Ok(Ok(rs)) => rs,
-    };
+    let rs = first_exec(m, first, tabs, more, Ghost(sq), Ghost(db))?;
+    assert(rows(rs@).len() == rs@.len());
     match end_exec(m, rs, end, Ghost(sq)) {
         Ok(r) => Ok((cols, r)),
         Err(e) => Err(DbErr::Sql(e)),
@@ -514,11 +638,6 @@ pub fn run_query_exec<M: OrderedMap>(m: &mut Meter<M>, q: Query, tabs: &Vec<Tab>
 }
 
 // ---- UPDATE and DELETE ----
-
-/// Column `i` of the row itself.
-pub open spec fn own_cols(k: nat) -> Seq<SRExpr> {
-    Seq::new(k, |i: int| RExpr::Col(i as usize))
-}
 
 proof fn lemma_eval_own(out: Seq<SRExpr>, r: SRow, k: nat)
     requires

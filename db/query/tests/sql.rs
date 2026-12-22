@@ -301,6 +301,28 @@ fn comparisons_that_are_no_operator() {
 }
 
 #[test]
+fn left_join() {
+    let mut db = Db::new(T);
+    db.rows("CREATE TABLE u (k INT PRIMARY KEY, t INT, s TEXT)");
+    db.rows("INSERT INTO u VALUES (1, 1, 'a'), (2, 1, 'b'), (3, 2, 'c'), (4, NULL, 'd')");
+    assert_eq!(db.rows("SELECT t.id, s FROM t LEFT JOIN u ON u.t = t.id"), "1,a;1,b;2,c;3,null");
+    assert_eq!(db.rows("SELECT * FROM t LEFT OUTER JOIN u ON u.t = t.id AND s = 'b'"), "1,10,2,1,b;2,20,null,null,null;3,null,null,null,null");
+    // ON decides who is a partner, WHERE which rows stay
+    assert_eq!(db.rows("SELECT t.id, s FROM t LEFT JOIN u ON u.t = t.id AND t.id = 2"), "1,null;2,c;3,null");
+    assert_eq!(db.rows("SELECT t.id, s FROM t LEFT JOIN u ON u.t = t.id WHERE t.id = 2"), "2,c");
+    assert_eq!(db.rows("SELECT t.id FROM t LEFT JOIN u ON u.t = t.id WHERE u.k IS NULL"), "3");
+    assert_eq!(db.rows("SELECT t.id, COUNT(u.k) FROM t LEFT JOIN u ON u.t = t.id GROUP BY t.id"), "1,2;2,1;3,0");
+    // tables after it
+    assert_eq!(db.rows("SELECT t.id, s, x.id FROM t LEFT JOIN u ON u.t = t.id JOIN t x ON x.id = u.k"), "1,a,1;1,b,2;2,c,3");
+    assert_eq!(db.rows("SELECT u.k, t.id, x.n FROM u LEFT JOIN t ON t.id = u.t LEFT JOIN t x ON x.id = t.id + 1"), "1,1,20;2,1,20;3,2,null;4,null,null");
+    assert_eq!(db.rows("SELECT COUNT(*) FROM t CROSS JOIN u INNER JOIN t x ON x.id = t.id"), "12");
+    assert_eq!(db.rows("SELECT t.id FROM t LEFT JOIN u ON u.k > 9 ORDER BY t.id DESC LIMIT 2"), "3;2");
+    assert_eq!(db.err("SELECT 1 FROM t LEFT JOIN u"), "syntax");
+    assert_eq!(db.err("SELECT 1 FROM t CROSS JOIN u ON 1 = 1"), "syntax");
+    assert_eq!(db.err("SELECT 1 FROM t LEFT JOIN u ON x.n = 1 JOIN t x ON 1 = 1"), "column");
+}
+
+#[test]
 fn distinct() {
     let mut db = Db::new(T);
     db.rows("INSERT INTO t VALUES (4, 10), (5, NULL)");

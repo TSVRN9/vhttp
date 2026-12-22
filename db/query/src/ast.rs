@@ -8,8 +8,8 @@ verus! {
 /// Keywords and punctuation.
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum K {
-    And, As, Asc, Begin, Between, Boolean, By, Case, Commit, Count, Create, Delete, Desc, Distinct, Drop, Else, End, False, From, Group, Having,
-    In, Index, Insert, Integer, Into, Is, Join, Key, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Primary, Rollback,
+    And, As, Asc, Begin, Between, Boolean, By, Case, Commit, Count, Create, Cross, Delete, Desc, Distinct, Drop, Else, End, False, From, Group, Having,
+    In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, Rollback,
     Select, Set, Sum, Table, Text, Then, True, Unique, Update, Values, When, Where,
     LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
 }
@@ -196,12 +196,30 @@ pub struct STableRef {
 }
 
 /// `, table` or `JOIN table ON expr`
+#[derive(Clone, Copy, PartialEq, Eq, Structural)]
+pub enum JoinKind {
+    /// `,`
+    Comma,
+    /// `CROSS JOIN`
+    Cross,
+    /// `JOIN`
+    Plain,
+    /// `INNER JOIN`
+    Inner,
+    /// `LEFT JOIN`
+    Left,
+    /// `LEFT OUTER JOIN`
+    LeftOuter,
+}
+
 pub struct JoinItem {
+    pub kind: JoinKind,
     pub t: TableRef,
     pub on: Option<PExpr>,
 }
 
 pub struct SJoinItem {
+    pub kind: JoinKind,
     pub t: STableRef,
     pub on: Option<SExpr>,
 }
@@ -359,7 +377,7 @@ impl View for JoinItem {
     type V = SJoinItem;
 
     open spec fn view(&self) -> SJoinItem {
-        SJoinItem { t: self.t@, on: oev(self.on) }
+        SJoinItem { kind: self.kind, t: self.t@, on: oev(self.on) }
     }
 }
 

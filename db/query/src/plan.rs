@@ -114,20 +114,7 @@ pub proof fn lemma_skip_killed(q: SStage, acc: Acc, row: SRow, rs: Seq<SRow>, i:
 
 // ---- bounds ----
 
-/// Every column of `e` is below `n`.
-pub open spec fn cols_below(e: SRExpr, n: int) -> bool
-    decreases e,
-{
-    match e {
-        RExpr::Lit(_) => true,
-        RExpr::Col(i) => i < n,
-        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) => cols_below(*x, n),
-        RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => cols_below(*l, n) && cols_below(*r, n),
-        RExpr::If(c, l, r) => cols_below(*c, n) && cols_below(*l, n) && cols_below(*r, n),
-    }
-}
-
-fn cols_below_exec(e: &XExpr, n: usize) -> (r: bool)
+pub fn cols_below_exec(e: &XExpr, n: usize) -> (r: bool)
     ensures
         r == cols_below(rv(*e), n as int),
     decreases e,

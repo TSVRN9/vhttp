@@ -37,6 +37,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Count)
     } else if w == b"create"@ {
         Some(K::Create)
+    } else if w == b"cross"@ {
+        Some(K::Cross)
     } else if w == b"delete"@ {
         Some(K::Delete)
     } else if w == b"desc"@ {
@@ -61,6 +63,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::In)
     } else if w == b"index"@ {
         Some(K::Index)
+    } else if w == b"inner"@ {
+        Some(K::Inner)
     } else if w == b"insert"@ {
         Some(K::Insert)
     } else if w == b"int"@ {
@@ -75,6 +79,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Join)
     } else if w == b"key"@ {
         Some(K::Key)
+    } else if w == b"left"@ {
+        Some(K::Left)
     } else if w == b"like"@ {
         Some(K::Like)
     } else if w == b"limit"@ {
@@ -95,6 +101,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Or)
     } else if w == b"order"@ {
         Some(K::Order)
+    } else if w == b"outer"@ {
+        Some(K::Outer)
     } else if w == b"primary"@ {
         Some(K::Primary)
     } else if w == b"rollback"@ {
@@ -379,6 +387,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Count)
     } else if same(s, b"create") {
         Some(K::Create)
+    } else if same(s, b"cross") {
+        Some(K::Cross)
     } else if same(s, b"delete") {
         Some(K::Delete)
     } else if same(s, b"desc") {
@@ -403,6 +413,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::In)
     } else if same(s, b"index") {
         Some(K::Index)
+    } else if same(s, b"inner") {
+        Some(K::Inner)
     } else if same(s, b"insert") {
         Some(K::Insert)
     } else if same(s, b"int") {
@@ -417,6 +429,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Join)
     } else if same(s, b"key") {
         Some(K::Key)
+    } else if same(s, b"left") {
+        Some(K::Left)
     } else if same(s, b"like") {
         Some(K::Like)
     } else if same(s, b"limit") {
@@ -437,6 +451,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Or)
     } else if same(s, b"order") {
         Some(K::Order)
+    } else if same(s, b"outer") {
+        Some(K::Outer)
     } else if same(s, b"primary") {
         Some(K::Primary)
     } else if same(s, b"rollback") {

@@ -18,6 +18,7 @@ pub mod grammar;
 pub mod index;
 pub mod ixscan;
 pub mod layout;
+pub mod join;
 pub mod lex;
 pub mod map;
 pub mod meter;

@@ -148,9 +148,9 @@ pub proof fn lemma_bind_from_err(q: SSelect, params: Seq<SVal>, db: SDb)
     hide(bind_limit);
 }
 
-pub proof fn lemma_no_table(f: SFrom, t: STableRef, on: Option<SExpr>, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_no_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool, params: Seq<SVal>, db: SDb)
     ensures
-        !db.dom().contains(t.table) ==> add_table(f, t, on, params, db) == Err::<SFrom, SqlErr>(SqlErr::NoSuchTable),
+        !db.dom().contains(t.table) ==> add_table(f, t, on, left, params, db) == Err::<SFrom, SqlErr>(SqlErr::NoSuchTable),
 {
     hide(bind_cond);
 }

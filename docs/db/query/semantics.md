@@ -11,7 +11,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 
 ## Statements
 
-`CREATE TABLE`, `DROP TABLE`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma or `JOIN .. ON`), `WHERE`,
+`CREATE TABLE`, `DROP TABLE`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `LEFT [OUTER] JOIN .. ON`, `WHERE`,
 `GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
 `CASE` in both forms, `SELECT DISTINCT`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
@@ -28,6 +28,8 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | `x BETWEEN a AND b` is `x >= a AND x <= b`, `x IN (a, b)` is `x = a OR x = b`, `CASE x WHEN a` is `CASE WHEN x = a`, also in the result of binding | the standard's definitions; so BETWEEN bounds a scan of an index with nothing more to prove. IN does not: it reads the table, or what another conjunct leaves |
 | The operand `x` of these three cannot hold one of them (`SqlErr::TooMany`) | it is copied for each `a`, and copies of copies would let a short text ask for exponential work (`sem::repeats`) |
 | DISTINCT groups the result rows by all they have (`sem::unrepeated`), so without ORDER BY they come sorted; an ORDER BY key must be one of the selected expressions (`SqlErr::NotGrouped`) | nothing new to trust or to run; the standard's rule, as in PostgreSQL. SQLite takes the key of some row |
+| Without a LEFT JOIN, FROM is the cross product and ON a part of WHERE. From the first LEFT JOIN on, tables are joined one by one, in the order written (`sem::join_steps`) | the first form leaves the most freedom to the scan; the second says plainly which row is without a partner |
+| With a LEFT JOIN, the conjuncts of WHERE that need only the tables so far are also tested before it and in the inner joins after it (`sem::early`) | such a row would go anyway, so `WHERE a.id = 5` reads one row of `a`. It shows only in errors: ON is not evaluated for a row that WHERE has taken out, and an error in such a conjunct counts before joining. Standard SQL leaves that open |
 | LIKE is case-sensitive, has no escape character, and `_` is one UTF-8 character | the standard, PostgreSQL's case rule; SQLite ignores case by default |
 | Functions are no keywords, an unknown one is `SqlErr::Syntax`; `LOWER` and `UPPER` change ASCII letters only | `length` can still name a column; no tables of Unicode to trust, as in SQLite |
 | Index names are the table's own, so `DROP INDEX` names the table | MySQL and SQL Server; no second name space, and a table's schema holds all about it |
@@ -123,8 +125,11 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
   primary key on the join column that is the matching rows and 1 more; without one it is the whole inner table each time, so two tables cost
   `n + n m`. That product is in the bound, not hidden: `cost::lemma_query_most` gives it as the most any plan reads. There is no hash or
   merge join.
+- **From the first LEFT JOIN on** (`join.rs`) each step reads its table by one such scan for each row before it, by an index if ON allows one, and
+  the rows so far and those the step makes are both in memory (`cost::steps_cost`); without a LEFT JOIN no product is ever held.
+  `cost::lemma_mates_most`: a step over `n` rows and a table of `m` reads at most `n (2m + 1)`.
 - **A sort** is a merge sort, at most `n lg(n)` comparisons (`sort::sort_cost`), of the `h` rows that are left. GROUP BY sorts them, then
-  compares neighbours (`n` more), then ORDER BY sorts the groups. ORDER BY does not use the order of an index, and with a LIMIT it still sorts
+  compares neighbours (`n` more), DISTINCT does the same with the result rows, then ORDER BY sorts the groups. ORDER BY does not use the order of an index, and with a LIMIT it still sorts
   all.
 - The factor 2 of INSERT and 4 of UPDATE are for a statement that fails late and undoes its writes.
 
@@ -135,5 +140,5 @@ which is quadratic in the number of columns (at most 1000) and tables (at most 6
 
 ## Not in it
 
-`DEFAULT`, `CHECK`, foreign keys, `ALTER`, subqueries, outer joins, `UNION`, `COUNT(DISTINCT)`, `AVG`,
+`DEFAULT`, `CHECK`, foreign keys, `ALTER`, subqueries, `RIGHT` and `FULL JOIN`, `UNION`, `COUNT(DISTINCT)`, `AVG`,
 other functions, floating point, dates. Limits: an expression tree of height 200, so about as many items in one IN list, 1000 columns, 64 tables in a FROM clause, 64 bytes in the name of a table or index.

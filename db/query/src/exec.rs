@@ -14,6 +14,8 @@ use crate::eval::*;
 use crate::index::*;
 #[cfg(verus_only)]
 use crate::layout::*;
+#[cfg(verus_only)]
+use crate::join::*;
 use crate::map::*;
 use crate::meter::*;
 #[cfg(verus_only)]
@@ -879,21 +881,29 @@ pub open spec fn tab_names(tabs: Seq<Tab>) -> Seq<Name> {
     tabs.map_values(|t: Tab| t.name@)
 }
 
+/// `tabs` and `more` are the tables of FROM: those of its product, and one for each step.
+pub open spec fn tabs_for(tabs: Seq<Tab>, more: Seq<Vec<Tab>>, f: SFrom, db: SDb) -> bool {
+    &&& tabs_ok(tabs, db)
+    &&& tab_names(tabs) == f.tables
+    &&& more_ok(more, f.steps, db)
+}
+
 /// Adds one table of the FROM clause.
 #[verifier::spinoff_prover]
 fn exec_table<M: OrderedMap>(
     m: &mut Meter<M>,
     f: From,
     tabs: &mut Vec<Tab>,
+    more: &mut Vec<Vec<Tab>>,
     t: &TableRef,
     on: &Option<PExpr>,
+    left: bool,
     params: &Vec<Value>,
     Ghost(db): Ghost<SDb>,
 ) -> (r: Result<From, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
-        tabs_ok(old(tabs)@, db),
-        tab_names(old(tabs)@) == f@.tables,
+        tabs_for(old(tabs)@, old(more)@, f@, db),
     ensures
         final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
         final(m).base() == old(m).base(),
@@ -901,14 +911,14 @@ fn exec_table<M: OrderedMap>(
             Ok(g) => {
                 &&& ready(*final(m), db)
                 &&& final(m).view() == old(m).view()
-                &&& tabs_ok(final(tabs)@, db)
-                &&& tab_names(final(tabs)@) == g@.tables
-                &&& add_table(f@, t@, oev(*on), vals(params@), db) == Ok::<SFrom, SqlErr>(g@)
+                &&& tabs_for(final(tabs)@, final(more)@, g@, db)
+                &&& add_table(f@, t@, oev(*on), left, vals(params@), db) == Ok::<SFrom, SqlErr>(g@)
             },
             Err(DbErr::Sql(e)) => ready(*final(m), db) && final(m).view() == old(m).view() && add_table(
                 f@,
                 t@,
                 oev(*on),
+                left,
                 vals(params@),
                 db,
             ) == Err::<SFrom, SqlErr>(e),
@@ -920,16 +930,36 @@ fn exec_table<M: OrderedMap>(
     hide(db_wf);
     hide(add_table);
     proof {
-        lemma_no_table(f@, t@, oev(*on), vals(params@), db);
+        lemma_no_table(f@, t@, oev(*on), left, vals(params@), db);
     }
     let sc = need_schema(m, &t.table, Ghost(db))?;
-    let g = match add_table_exec(f, t, on, params, &sc, Ghost(db)) {
+    let ghost f0 = f;
+    let g = match add_table_exec(f, t, on, left, params, &sc, Ghost(db)) {
         Err(e) => return Err(DbErr::Sql(e)),
         Ok(g) => g,
     };
     let ghost prev = tabs@;
-    tabs.push(Tab { name: Ghost(t.table@), head: head_exec(true, &t.table), schema: sc });
-    assert(tab_names(tabs@) =~= tab_names(prev).push(t.table@));
+    let ghost before = more@;
+    let tab = Tab { name: Ghost(t.table@), head: head_exec(true, &t.table), schema: sc };
+    if g.steps.len() > more.len() {
+        let mut one: Vec<Tab> = Vec::new();
+        one.push(tab);
+        more.push(one);
+        proof {
+            let (a, b) = (stepsv(f0.steps@), stepsv(g.steps@));
+            assert forall|i: int| 0 <= i < more@.len() implies tabs_ok((#[trigger] more@[i])@, db) && more@[i]@.len() == 1
+                && more@[i]@[0].name@ == b[i].table by {
+                if i < before.len() {
+                    assert(more@[i] == before[i]);
+                    assert(g.steps@.drop_last()[i] == g.steps@[i]);
+                    assert(a[i] == b[i]);
+                }
+            }
+        }
+    } else {
+        tabs.push(tab);
+        assert(tab_names(tabs@) =~= tab_names(prev).push(t.table@));
+    }
     Ok(g)
 }
 
@@ -941,7 +971,7 @@ proof fn lemma_from(q: SSelect, params: Seq<SVal>, db: SDb)
     ensures
         bind_from(q, params, db) == match q.from {
             None => Ok(from0()),
-            Some(t) => match add_table(from0(), t, None, params, db) {
+            Some(t) => match add_table(from0(), t, None, false, params, db) {
                 Err(e) => Err(e),
                 Ok(f) => add_joins(f, q.joins, params, db),
             },
@@ -952,7 +982,7 @@ proof fn lemma_from(q: SSelect, params: Seq<SVal>, db: SDb)
 /// `sem::bind_from`, and the tables to scan.
 #[verifier::spinoff_prover]
 fn exec_from<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<
-    (From, Vec<Tab>),
+    (From, Vec<Tab>, Vec<Vec<Tab>>),
     DbErr<M::Error>,
 >)
     requires
@@ -961,11 +991,10 @@ fn exec_from<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, G
         spent(old(m).work(), final(m).work(), Cost { reads: from_len(q@), ..free_of_charge() }, 0, true),
         final(m).base() == old(m).base(),
         match r {
-            Ok((f, tabs)) => {
+            Ok((f, tabs, more)) => {
                 &&& ready(*final(m), db)
                 &&& final(m).view() == old(m).view()
-                &&& tabs_ok(tabs@, db)
-                &&& tab_names(tabs@) == f@.tables
+                &&& tabs_for(tabs@, more@, f@, db)
                 &&& bind_from(q@, vals(params@), db) == Ok::<SFrom, SqlErr>(f@)
             },
             Err(DbErr::Sql(e)) => ready(*final(m), db) && final(m).view() == old(m).view() && bind_from(q@, vals(params@), db)
@@ -983,15 +1012,16 @@ fn exec_from<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, G
     }
     let mut tabs: Vec<Tab> = Vec::new();
     let mut f = from0_exec();
+    let mut more: Vec<Vec<Tab>> = Vec::new();
     assert(tab_names(tabs@) =~= Seq::empty());
     let first = match &q.from {
-        None => return Ok((f, tabs)),
+        None => return Ok((f, tabs, more)),
         Some(t) => t,
     };
     let ghost view0 = m.view();
     let ghost b0 = m.work();
     let none: Option<PExpr> = None;
-    f = exec_table(m, f, &mut tabs, first, &none, params, Ghost(db))?;
+    f = exec_table(m, f, &mut tabs, &mut more, first, &none, false, params, Ghost(db))?;
     let ghost js = joinsv(q.joins@);
     let ghost p = vals(params@);
     let ghost want = bind_from(q@, p, db);
@@ -1008,8 +1038,7 @@ fn exec_from<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, G
             i <= q.joins@.len(),
             js == joinsv(q.joins@),
             p == vals(params@),
-            tabs_ok(tabs@, db),
-            tab_names(tabs@) == f@.tables,
+            tabs_for(tabs@, more@, f@, db),
             want == bind_from(q@, p, db),
             want == add_joins(f@, js.skip(i as int), p, db),
             view0 == old(m).view(),
@@ -1018,10 +1047,11 @@ fn exec_from<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, G
         let j = &q.joins[i];
         assert(js.skip(i as int)[0] == j@);
         assert(js.skip(i as int).skip(1) =~= js.skip(i + 1));
-        f = exec_table(m, f, &mut tabs, &j.t, &j.on, params, Ghost(db))?;
+        let left = matches!(j.kind, JoinKind::Left | JoinKind::LeftOuter);
+        f = exec_table(m, f, &mut tabs, &mut more, &j.t, &j.on, left, params, Ghost(db))?;
         i += 1;
     }
-    Ok((f, tabs))
+    Ok((f, tabs, more))
 }
 
 #[verifier::spinoff_prover]
@@ -1049,7 +1079,7 @@ fn exec_select<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>,
         lemma_sem_select(q@, vals(params@), db);
         lemma_bind_from_err(q@, vals(params@), db);
     }
-    let (f, tabs) = exec_from(m, q, params, Ghost(db))?;
+    let (f, tabs, more) = exec_from(m, q, params, Ghost(db))?;
     let ghost b1 = m.work();
     let b = match bind_select_exec(q, f, params, Ghost(db)) {
         Err(e) => return Err(DbErr::Sql(e)),
@@ -1064,7 +1094,8 @@ fn exec_select<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>,
         }
     }
     let ghost sq = b@;
-    let r = run_query_exec(m, b, &tabs, Ghost(db));
+    assert(more_ok(more@, sq.steps, db));
+    let r = run_query_exec(m, b, &tabs, &more, Ghost(db));
     proof {
         let kept = if r is Ok { r->Ok_0.1@.len() } else { 0 };
         lemma_after(b0, b1, m.work(), from_len(q@), query_cost(sq, db), kept, !(r matches Err(DbErr::Store(_))));

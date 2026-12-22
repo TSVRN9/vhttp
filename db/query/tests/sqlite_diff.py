@@ -91,7 +91,7 @@ def value():
 
 
 def select():
-    k = rnd.randrange(6)
+    k = rnd.randrange(8)
     lim = f" LIMIT {rnd.randrange(5)}" + (f" OFFSET {rnd.randrange(4)}" if rnd.random() < 0.5 else "")
     if k == 0:  # ordered by the whole key, so that the order is fixed
         d = rnd.choice(["", " ASC", " DESC"])
@@ -106,12 +106,24 @@ def select():
     if k == 3:
         h = f" HAVING {rnd.choice(['COUNT(*) > 1', 'SUM(a) < 5', 'MIN(a) >= 0', 'b IS NOT NULL'])}" if rnd.random() < 0.6 else ""
         return f"SELECT b, COUNT(*) AS n, SUM(a + 1) FROM t{where(['a', 'b'], ['c'])} GROUP BY b{h} ORDER BY n DESC, b{lim}", True
+    if k > 5:
+        c = ["x.a", "x.b", "y.a", "d"]
+        on = rnd.choice(["y.a = x.b", "y.a = x.a", cond(c, ["x.c"], 1)])
+        kind = rnd.choice(["LEFT", "LEFT OUTER"])
+        w = where(c + ["y.a", "d"], ["c"])
+        if k == 6:
+            return f"SELECT x.a, b, c, y.a, d FROM t x {kind} JOIN u y ON {on}{w}", False
+        d = c + ["z.a", "z.b"]
+        j = rnd.choice(["JOIN", "INNER JOIN", kind + " JOIN"])
+        if rnd.random() < 0.3:
+            return f"SELECT x.a, COUNT(y.a), COUNT(*), SUM(d) FROM t x {kind} JOIN u y ON {on}{w} GROUP BY x.a ORDER BY x.a{lim}", True
+        return f"SELECT x.a, y.a, d, z.a FROM t x {kind} JOIN u y ON {on} {j} t z ON {rnd.choice(['z.a = d', 'z.b = y.a', cond(d, ['x.c', 'z.c'], 1)])}{where(d, ['x.c'])}", False
     if k == 5:
-        if random.random() < 0.6:
-            es = random.choice([["b", "c"], ["b"], ["c", "b"], ["a % 3", "c"]])
-            keys = ", ".join(e + random.choice(["", " DESC"]) for e in random.sample(es, len(es)))
+        if rnd.random() < 0.6:
+            es = rnd.choice([["b", "c"], ["b"], ["c", "b"], ["a % 3", "c"]])
+            keys = ", ".join(e + rnd.choice(["", " DESC"]) for e in rnd.sample(es, len(es)))
             return f"SELECT DISTINCT {', '.join(es)} FROM t{where(['a', 'b'], ['c'])} ORDER BY {keys}{lim}", True
-        if random.random() < 0.5:
+        if rnd.random() < 0.5:
             return f"SELECT DISTINCT COUNT(*), MAX(c) FROM t{where(['a', 'b'], ['c'])} GROUP BY b", False
         return f"SELECT * FROM v{where(['a', 'd'], ['c'])} ORDER BY a", True
     c = ["p.a", "q.a", "p.b", "q.b"]

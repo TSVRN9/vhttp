@@ -272,11 +272,27 @@ pub open spec fn wf_tref(t: STableRef) -> bool {
     t.alias is None ==> !t.with_as
 }
 
-pub open spec fn y_join(j: SJoinItem) -> Seq<STok> {
-    match j.on {
-        Some(e) => k(K::Join) + y_tref(j.t) + k(K::On) + y_expr(e),
-        None => k(K::Comma) + y_tref(j.t),
+pub open spec fn y_kind(j: JoinKind) -> Seq<STok> {
+    match j {
+        JoinKind::Comma => k(K::Comma),
+        JoinKind::Cross => seq![Tok::K(K::Cross), Tok::K(K::Join)],
+        JoinKind::Plain => k(K::Join),
+        JoinKind::Inner => seq![Tok::K(K::Inner), Tok::K(K::Join)],
+        JoinKind::Left => seq![Tok::K(K::Left), Tok::K(K::Join)],
+        JoinKind::LeftOuter => seq![Tok::K(K::Left), Tok::K(K::Outer), Tok::K(K::Join)],
     }
+}
+
+/// `, t` or `CROSS JOIN t` have no ON; the others must have it.
+pub open spec fn has_on(j: JoinKind) -> bool {
+    !(j is Comma || j is Cross)
+}
+
+pub open spec fn y_join(j: SJoinItem) -> Seq<STok> {
+    y_kind(j.kind) + (y_tref(j.t) + match j.on {
+        Some(e) => k(K::On) + y_expr(e),
+        None => Seq::empty(),
+    })
 }
 
 pub open spec fn wf_opt(o: Option<SExpr>) -> bool {
@@ -284,7 +300,7 @@ pub open spec fn wf_opt(o: Option<SExpr>) -> bool {
 }
 
 pub open spec fn wf_join(j: SJoinItem) -> bool {
-    wf_tref(j.t) && wf_opt(j.on)
+    wf_tref(j.t) && wf_opt(j.on) && (j.on is Some <==> has_on(j.kind))
 }
 
 pub open spec fn y_order(o: SOrderItem) -> Seq<STok> {
@@ -339,7 +355,7 @@ pub open spec fn y_distinct(d: bool) -> Seq<STok> {
     }
 }
 
-/// `SELECT [DISTINCT] items [FROM t {, t | JOIN t ON e}] [WHERE e] [GROUP BY cols] [HAVING e] [ORDER BY keys] [LIMIT n [OFFSET m]]`
+/// `SELECT [DISTINCT] items [FROM t {, t | CROSS JOIN t | [INNER | LEFT [OUTER]] JOIN t ON e}] [WHERE e] [GROUP BY cols] [HAVING e] [ORDER BY keys] [LIMIT n [OFFSET m]]`
 pub open spec fn y_select(s: SSelect) -> Seq<STok> {
     k(K::Select) + (y_distinct(s.distinct) + (y_items(s.items) + (y_opt(k(K::From), s.from, |t: STableRef| y_tref(t)) + (y_cat(
         s.joins,

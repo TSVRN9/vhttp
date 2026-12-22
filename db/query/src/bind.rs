@@ -643,18 +643,47 @@ fn has_agg_exec(e: &PExpr) -> (r: bool)
 
 // ---- FROM ----
 
+pub struct Step {
+    pub table: Vec<u8>,
+    pub width: usize,
+    pub to: usize,
+    pub on: XExpr,
+    pub left: bool,
+}
+
+impl View for Step {
+    type V = SStep;
+
+    open spec fn view(&self) -> SStep {
+        SStep { table: self.table@, width: self.width, to: self.to, on: rv(self.on), left: self.left }
+    }
+}
+
+pub open spec fn stepsv(s: Seq<Step>) -> Seq<SStep> {
+    s.map_values(|x: Step| x@)
+}
+
 pub struct From {
     pub tables: Vec<Vec<u8>>,
+    pub base: usize,
+    pub on: XExpr,
+    pub steps: Vec<Step>,
     pub known: Vec<Vec<u8>>,
     pub scope: Vec<ScopeCol>,
-    pub on: XExpr,
 }
 
 impl View for From {
     type V = SFrom;
 
     open spec fn view(&self) -> SFrom {
-        SFrom { tables: names(self.tables@), known: names(self.known@), scope: scopev(self.scope@), on: rv(self.on) }
+        SFrom {
+            tables: names(self.tables@),
+            base: self.base,
+            on: rv(self.on),
+            steps: stepsv(self.steps@),
+            known: names(self.known@),
+            scope: scopev(self.scope@),
+        }
     }
 }
 
@@ -662,8 +691,9 @@ pub fn from0_exec() -> (r: From)
     ensures
         r@ == from0(),
 {
-    let r = From { tables: Vec::new(), known: Vec::new(), scope: Vec::new(), on: RExpr::Lit(Val::Bool(true)) };
+    let r = From { tables: Vec::new(), base: 0, on: RExpr::Lit(Val::Bool(true)), steps: Vec::new(), known: Vec::new(), scope: Vec::new() };
     assert(r@.tables =~= Seq::empty());
+    assert(r@.steps =~= Seq::empty());
     assert(r@.known =~= Seq::empty());
     assert(r@.scope =~= Seq::empty());
     r
@@ -690,19 +720,19 @@ fn has_name(ns: &Vec<Vec<u8>>, n: &Vec<u8>) -> (r: bool)
 }
 
 /// `sem::add_table`, the table being there with the schema `sc`.
-pub fn add_table_exec(f: From, t: &TableRef, on: &Option<PExpr>, params: &Vec<Value>, sc: &Schema, Ghost(db): Ghost<SDb>) -> (r:
+#[verifier::spinoff_prover]
+pub fn add_table_exec(f: From, t: &TableRef, on: &Option<PExpr>, left: bool, params: &Vec<Value>, sc: &Schema, Ghost(db): Ghost<SDb>) -> (r:
     Result<From, SqlErr>)
     requires
         db.dom().contains(t.table@),
         db[t.table@].schema == sc@,
     ensures
         match r {
-            Ok(g) => add_table(f@, t@, oev(*on), vals(params@), db) == Ok::<SFrom, SqlErr>(g@) && g@.tables == f@.tables.push(
-                t.table@,
-            ),
-            Err(e) => add_table(f@, t@, oev(*on), vals(params@), db) == Err::<SFrom, SqlErr>(e),
+            Ok(g) => add_table(f@, t@, oev(*on), left, vals(params@), db) == Ok::<SFrom, SqlErr>(g@) && added(f, g, t.table@, left),
+            Err(e) => add_table(f@, t@, oev(*on), left, vals(params@), db) == Err::<SFrom, SqlErr>(e),
         },
 {
+    hide(bind_cond);
     let n = match &t.alias {
         Some(a) => a,
         None => &t.table,
@@ -710,27 +740,50 @@ pub fn add_table_exec(f: From, t: &TableRef, on: &Option<PExpr>, params: &Vec<Va
     if has_name(&f.known, n) {
         return Err(SqlErr::DuplicateTable);
     }
-    if f.tables.len() >= MAX_JOIN {
+    if f.known.len() >= MAX_JOIN {
         return Err(SqlErr::TooMany);
     }
-    let From { mut tables, mut known, mut scope, on: before } = f;
+    let From { mut tables, base, on: before, mut steps, mut known, mut scope } = f;
     push_scope(&mut scope, n, &sc.cols);
     let env = Env { scope: &scope, params, group: None };
-    match bind_plain(on, &env) {
-        Err(e) => Err(e),
-        Ok(b) => {
-            let ghost (t0, k0) = (tables@, known@);
-            tables.push(copy_bytes(t.table.as_slice()));
-            known.push(copy_bytes(n.as_slice()));
-            assert(names(tables@) =~= names(t0).push(t.table@));
-            assert(names(known@) =~= names(k0).push(n@));
-            let on = if on.is_none() {
-                before
-            } else {
-                RExpr::Bin(BinOp::And, Box::new(before), Box::new(b))
-            };
-            Ok(From { tables, known, scope, on })
-        },
+    let b = bind_plain(on, &env)?;
+    let ghost k0 = known@;
+    assert(stepsv(steps@).len() == steps@.len());
+    known.push(copy_bytes(n.as_slice()));
+    assert(names(known@) =~= names(k0).push(n@));
+    let to = scope.len();
+    if left || steps.len() > 0 {
+        let ghost s0 = steps@;
+        steps.push(Step { table: copy_bytes(t.table.as_slice()), width: sc.cols.len(), to, on: b, left });
+        assert(steps@.drop_last() =~= s0);
+        assert(stepsv(steps@) =~= stepsv(s0).push(steps@.last()@));
+        assert(scopev(scope@).len() == to);
+        assert(sc@.cols.len() == sc.cols@.len());
+        Ok(From { tables, base, on: before, steps, known, scope })
+    } else {
+        let ghost t0 = tables@;
+        tables.push(copy_bytes(t.table.as_slice()));
+        assert(names(tables@) =~= names(t0).push(t.table@));
+        assert(scopev(scope@).len() == to);
+        assert(stepsv(steps@).len() == 0);
+        let on = if on.is_none() {
+            before
+        } else {
+            RExpr::Bin(BinOp::And, Box::new(before), Box::new(b))
+        };
+        Ok(From { tables, base: to, on, steps, known, scope })
+    }
+}
+
+/// Where `add_table` puts the table `n`.
+pub open spec fn added(f: From, g: From, n: Name, left: bool) -> bool {
+    if left || f.steps@.len() > 0 {
+        &&& g@.tables == f@.tables
+        &&& g.steps@.len() == f.steps@.len() + 1
+        &&& g.steps@.drop_last() == f.steps@
+        &&& g.steps@.last().table@ == n
+    } else {
+        g@.tables == f@.tables.push(n) && g.steps@ == f.steps@
     }
 }
 
@@ -1068,6 +1121,9 @@ fn bind_limit_exec(l: &Option<LimitC>, params: &Vec<Value>) -> (r: Result<Window
 
 pub struct Query {
     pub tables: Vec<Vec<u8>>,
+    pub base: usize,
+    pub on: XExpr,
+    pub steps: Vec<Step>,
     pub pred: XExpr,
     pub group: Option<(Vec<usize>, Vec<Agg>)>,
     pub having: XExpr,
@@ -1084,6 +1140,9 @@ impl View for Query {
     open spec fn view(&self) -> SQuery {
         SQuery {
             tables: names(self.tables@),
+            base: self.base,
+            on: rv(self.on),
+            steps: stepsv(self.steps@),
             pred: rv(self.pred),
             group: match self.group {
                 Some(g) => Some((g.0@, aggsv(g.1@))),
@@ -1195,12 +1254,90 @@ fn desc_exec(o: &Vec<OrderItem>) -> (r: Vec<bool>)
 }
 
 /// `sem::bind_select` after its FROM clause.
+/// `sem::early`
+fn early_exec(e: &XExpr, n: usize) -> (r: XExpr)
+    ensures
+        rv(r) == early(rv(*e), n),
+    decreases e,
+{
+    match e {
+        RExpr::Bin(BinOp::And, l, r) => RExpr::Bin(BinOp::And, Box::new(early_exec(l, n)), Box::new(early_exec(r, n))),
+        _ => if crate::plan::cols_below_exec(e, n) {
+            crate::dml::copy_expr(e)
+        } else {
+            RExpr::Lit(Val::Bool(true))
+        },
+    }
+}
+
+/// The steps with what they take over from WHERE (`sem::step_with`).
+fn steps_with(steps: Vec<Step>, w: &XExpr) -> (r: Vec<Step>)
+    ensures
+        stepsv(r@) == stepsv(steps@).map_values(|s: SStep| step_with(s, rv(*w))),
+{
+    let ghost all = steps@;
+    let mut steps = steps;
+    let mut out: Vec<Step> = Vec::new();
+    let mut i = 0;
+    let n = steps.len();
+    while i < n
+        invariant
+            i <= n == all.len(),
+            steps@ == all.skip(i as int),
+            out@.len() == i,
+            forall|j: int| 0 <= j < i ==> (#[trigger] out@[j])@ == step_with(all[j]@, rv(*w)),
+        decreases n - i,
+    {
+        let s = steps.remove(0);
+        assert(s == all[i as int]);
+        assert(steps@ =~= all.skip(i + 1));
+        out.push(
+            if s.left {
+                s
+            } else {
+                let e = early_exec(w, s.to);
+                Step { on: RExpr::Bin(BinOp::And, Box::new(s.on), Box::new(e)), ..s }
+            },
+        );
+        i += 1;
+    }
+    assert(stepsv(out@) =~= stepsv(all).map_values(|s: SStep| step_with(s, rv(*w))));
+    out
+}
+
+/// The parts of a query that come from FROM and WHERE: `on`, `steps` and `pred`.
+fn split_where(on: XExpr, base: usize, steps: Vec<Step>, w: XExpr) -> (r: (XExpr, Vec<Step>, XExpr))
+    ensures
+        rv(r.0) == RExpr::Bin(BinOp::And, Box::new(rv(on)), Box::new(early(rv(w), base))),
+        stepsv(r.1@) == stepsv(steps@).map_values(|s: SStep| step_with(s, rv(w))),
+        rv(r.2) == if steps@.len() == 0 {
+            RExpr::Bin(BinOp::And, Box::new(rv(on)), Box::new(rv(w)))
+        } else {
+            rv(w)
+        },
+{
+    let first = RExpr::Bin(BinOp::And, Box::new(crate::dml::copy_expr(&on)), Box::new(early_exec(&w, base)));
+    let none = steps.len() == 0;
+    let steps = steps_with(steps, &w);
+    let pred = if none {
+        RExpr::Bin(BinOp::And, Box::new(on), Box::new(w))
+    } else {
+        w
+    };
+    (first, steps, pred)
+}
+
+/// The steps of a query read the tables that those of its FROM do.
+pub open spec fn same_steps(a: Seq<SStep>, b: Seq<SStep>) -> bool {
+    a.len() == b.len() && forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).table == b[i].table
+}
+
 pub fn bind_select_exec(q: &Select, f: From, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<Query, SqlErr>)
     requires
         bind_from(q@, vals(params@), db) == Ok::<SFrom, SqlErr>(f@),
     ensures
         match r {
-            Ok(b) => bind_select(q@, vals(params@), db) == Ok::<SQuery, SqlErr>(b@) && b.desc@.len() <= b.out@.len() && b@.tables == f@.tables,
+            Ok(b) => bind_select(q@, vals(params@), db) == Ok::<SQuery, SqlErr>(b@) && b.desc@.len() <= b.out@.len() && b@.tables == f@.tables && same_steps(b@.steps, f@.steps),
             Err(e) => bind_select(q@, vals(params@), db) == Err::<SQuery, SqlErr>(e),
         },
 {
@@ -1233,10 +1370,14 @@ pub fn bind_select_exec(q: &Select, f: From, params: &Vec<Value>, Ghost(db): Gho
         return Err(SqlErr::NotGrouped);
     }
     let group = if grouped { Some((g, aggs)) } else { None };
-    let From { tables, known: _, scope: _, on } = f;
+    let From { tables, base, on, steps, known: _, scope: _ } = f;
+    let (on, steps, pred) = split_where(on, base, steps, w);
     let b = Query {
         tables,
-        pred: RExpr::Bin(BinOp::And, Box::new(on), Box::new(w)),
+        base,
+        on,
+        steps,
+        pred,
         group,
         having: h,
         out: l.es,

@@ -1305,41 +1305,73 @@ pub open spec fn scope_of(t: Name, cols: Seq<SCol>) -> Scope {
     cols.map_values(|c: SCol| SScopeCol { table: t, col: c })
 }
 
-/// FROM: the tables, the columns they bring into scope, and the ON conditions so far.
+/// A table that is joined to the rows of those before it.
+pub ghost struct SStep {
+    pub table: Name,
+    /// The number of its columns, and with those of the tables before it.
+    pub width: usize,
+    pub to: usize,
+    pub on: SRExpr,
+    /// LEFT JOIN: a row without a partner stays, with NULLs for the columns of this table.
+    pub left: bool,
+}
+
+/// FROM: the tables before the first LEFT JOIN, their `base` columns and ON conditions; the tables from there on, one step for
+/// each; and all the names and columns in scope.
 pub ghost struct SFrom {
     pub tables: Seq<Name>,
+    pub base: usize,
+    pub on: SRExpr,
+    pub steps: Seq<SStep>,
     pub known: Seq<Name>,
     pub scope: Scope,
-    pub on: SRExpr,
 }
 
 pub open spec fn from0() -> SFrom {
-    SFrom { tables: Seq::empty(), known: Seq::empty(), scope: Seq::empty(), on: always() }
+    SFrom { tables: Seq::empty(), base: 0, on: always(), steps: Seq::empty(), known: Seq::empty(), scope: Seq::empty() }
 }
 
 /// Adds a table; its ON sees it and the tables before it.
-pub open spec fn add_table(f: SFrom, t: STableRef, on: Option<SExpr>, params: Seq<SVal>, db: SDb) -> Res<SFrom> {
+pub open spec fn add_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool, params: Seq<SVal>, db: SDb) -> Res<SFrom> {
     let n = known_as(t);
     if !db.dom().contains(t.table) {
         Err(SqlErr::NoSuchTable)
     } else if f.known.contains(n) {
         Err(SqlErr::DuplicateTable)
-    } else if f.tables.len() >= MAX_JOIN {
+    } else if f.known.len() >= MAX_JOIN {
         Err(SqlErr::TooMany)
     } else {
         let scope = f.scope + scope_of(n, db[t.table].schema.cols);
         match bind_cond(on, Cx { scope, params, group: None }, Seq::empty()) {
             Err(e) => Err(e),
-            Ok(b) => Ok(
-                SFrom {
-                    tables: f.tables.push(t.table),
-                    known: f.known.push(n),
-                    scope,
-                    on: if on is None { f.on } else { RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(b.e)) },
-                },
-            ),
+            Ok(b) => {
+                let g = SFrom { known: f.known.push(n), scope, ..f };
+                Ok(
+                    if left || f.steps.len() > 0 {
+                        let s = SStep {
+                            table: t.table,
+                            width: db[t.table].schema.cols.len() as usize,
+                            to: scope.len() as usize,
+                            on: b.e,
+                            left,
+                        };
+                        SFrom { steps: f.steps.push(s), ..g }
+                    } else {
+                        SFrom {
+                            tables: f.tables.push(t.table),
+                            base: scope.len() as usize,
+                            on: if on is None { f.on } else { RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(b.e)) },
+                            ..g
+                        }
+                    },
+                )
+            },
         }
     }
+}
+
+pub open spec fn is_left(j: JoinKind) -> bool {
+    j is Left || j is LeftOuter
 }
 
 pub open spec fn add_joins(f: SFrom, js: Seq<SJoinItem>, params: Seq<SVal>, db: SDb) -> Res<SFrom>
@@ -1348,7 +1380,7 @@ pub open spec fn add_joins(f: SFrom, js: Seq<SJoinItem>, params: Seq<SVal>, db: 
     if js.len() == 0 {
         Ok(f)
     } else {
-        match add_table(f, js[0].t, js[0].on, params, db) {
+        match add_table(f, js[0].t, js[0].on, is_left(js[0].kind), params, db) {
             Err(e) => Err(e),
             Ok(g) => add_joins(g, js.skip(1), params, db),
         }
@@ -1358,7 +1390,7 @@ pub open spec fn add_joins(f: SFrom, js: Seq<SJoinItem>, params: Seq<SVal>, db: 
 pub open spec fn bind_from(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<SFrom> {
     match q.from {
         None => Ok(from0()),
-        Some(t) => match add_table(from0(), t, None, params, db) {
+        Some(t) => match add_table(from0(), t, None, false, params, db) {
             Err(e) => Err(e),
             Ok(f) => add_joins(f, q.joins, params, db),
         },
@@ -1512,11 +1544,52 @@ pub open spec fn bind_limit(l: Option<SLimitC>, params: Seq<SVal>) -> Res<SWindo
     }
 }
 
+/// The conjuncts of `e` that need only the first `n` columns.
+pub open spec fn early(e: SRExpr, n: usize) -> SRExpr
+    decreases e,
+{
+    match e {
+        RExpr::Bin(BinOp::And, l, r) => RExpr::Bin(BinOp::And, Box::new(early(*l, n)), Box::new(early(*r, n))),
+        _ => if cols_below(e, n as int) {
+            e
+        } else {
+            always()
+        },
+    }
+}
+
+/// Every column of `e` is below `n`.
+pub open spec fn cols_below(e: SRExpr, n: int) -> bool
+    decreases e,
+{
+    match e {
+        RExpr::Lit(_) => true,
+        RExpr::Col(i) => i < n,
+        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) => cols_below(*x, n),
+        RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => cols_below(*l, n) && cols_below(*r, n),
+        RExpr::If(c, l, r) => cols_below(*c, n) && cols_below(*l, n) && cols_below(*r, n),
+    }
+}
+
+/// A row that WHERE takes out in the end need not be joined first: an inner join also tests the conjuncts of WHERE that it can. A
+/// LEFT JOIN does not, because there a condition decides who is a partner, not which rows stay.
+pub open spec fn step_with(s: SStep, w: SRExpr) -> SStep {
+    if s.left {
+        s
+    } else {
+        SStep { on: RExpr::Bin(BinOp::And, Box::new(s.on), Box::new(early(w, s.to))), ..s }
+    }
+}
+
 /// A bound SELECT.
 pub ghost struct SQuery {
-    /// The tables whose cross product is the source.
+    /// The tables whose cross product is the source, or, if there are `steps`, what these start with.
     pub tables: Seq<Name>,
-    /// ON and WHERE.
+    /// The number of their columns, and the condition they must meet before the steps.
+    pub base: usize,
+    pub on: SRExpr,
+    pub steps: Seq<SStep>,
+    /// What a source row must meet: WHERE, and if there are no steps ON as well.
     pub pred: SRExpr,
     /// GROUP BY columns and aggregates; `None` when the query is not grouped.
     pub group: Option<(Seq<usize>, Seq<SAgg>)>,
@@ -1574,7 +1647,14 @@ pub open spec fn bind_select(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<SQue
                                     } else { Ok(
                                         SQuery {
                                             tables: f.tables,
-                                            pred: RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(w.e)),
+                                            base: f.base,
+                                            on: RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(early(w.e, f.base))),
+                                            steps: f.steps.map_values(|s: SStep| step_with(s, w.e)),
+                                            pred: if f.steps.len() == 0 {
+                                                RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(w.e))
+                                            } else {
+                                                w.e
+                                            },
                                             group: if grouped { Some((g, l.aggs)) } else { None },
                                             having: h.e,
                                             out: l.es,
@@ -1671,8 +1751,89 @@ pub open spec fn end_query(rs: Seq<SRow>, q: SQuery) -> Res<Seq<SRow>> {
     }
 }
 
+/// The first `n` columns as they are.
+pub open spec fn own_cols(n: nat) -> Seq<SRExpr> {
+    Seq::new(n, |i: int| RExpr::Col(i as usize))
+}
+
+pub open spec fn nulls(n: nat) -> SRow {
+    Seq::new(n, |i: int| Val::Null)
+}
+
+pub open spec fn step_stage(s: SStep) -> SStage {
+    SStage { pred: s.on, out: own_cols(s.to as nat), cap: None }
+}
+
+/// The row `w` with each of its partners in the table of the step; in a LEFT JOIN with NULLs if it has none.
+pub open spec fn mates(w: SRow, s: SStep, db: SDb) -> Acc {
+    match collect(step_stage(s), cross(w, seq![db[s.table].rows])) {
+        Err(e) => Err(e),
+        Ok(m) => if s.left && m.len() == 0 {
+            Ok(seq![w + nulls(s.width as nat)])
+        } else {
+            Ok(m)
+        },
+    }
+}
+
+pub open spec fn join_rows(ws: Seq<SRow>, s: SStep, db: SDb) -> Acc
+    decreases ws.len(),
+{
+    if ws.len() == 0 {
+        Ok(Seq::empty())
+    } else {
+        match join_rows(ws.drop_last(), s, db) {
+            Err(e) => Err(e),
+            Ok(a) => match mates(ws.last(), s, db) {
+                Err(e) => Err(e),
+                Ok(m) => Ok(a + m),
+            },
+        }
+    }
+}
+
+pub open spec fn join_steps(ws: Seq<SRow>, steps: Seq<SStep>, db: SDb) -> Acc
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        Ok(ws)
+    } else {
+        match join_rows(ws, steps[0], db) {
+            Err(e) => Err(e),
+            Ok(r) => join_steps(r, steps.skip(1), db),
+        }
+    }
+}
+
+pub open spec fn base_stage(q: SQuery) -> SStage {
+    SStage { pred: q.on, out: own_cols(q.base as nat), cap: None }
+}
+
+pub open spec fn product(q: SQuery, db: SDb) -> Seq<SRow> {
+    cross(Seq::empty(), q.tables.map_values(|n: Name| db[n].rows))
+}
+
+/// The rows that FROM gives. Without a LEFT JOIN it is the cross product, and ON is a part of WHERE.
+pub open spec fn source(q: SQuery, db: SDb) -> Acc {
+    if q.steps.len() == 0 {
+        Ok(product(q, db))
+    } else {
+        match collect(base_stage(q), product(q, db)) {
+            Err(e) => Err(e),
+            Ok(ws) => join_steps(ws, q.steps, db),
+        }
+    }
+}
+
+pub open spec fn first_rows(q: SQuery, db: SDb) -> Acc {
+    match source(q, db) {
+        Err(e) => Err(e),
+        Ok(src) => collect(first_stage(q), src),
+    }
+}
+
 pub open spec fn run_query(q: SQuery, db: SDb) -> Acc {
-    match collect(first_stage(q), cross(Seq::empty(), q.tables.map_values(|n: Name| db[n].rows))) {
+    match first_rows(q, db) {
         Err(e) => Err(e),
         Ok(rs) => end_query(rs, q),
     }

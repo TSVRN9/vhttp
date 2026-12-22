@@ -86,15 +86,82 @@ pub open spec fn end_peak(q: SQuery, n: nat) -> nat {
     }
 }
 
-/// A SELECT reads its tables once (`scan_cost`) and keeps the rows that the condition leaves, up to LIMIT unless it sorts or
-/// groups. Grouping sorts those rows and compares neighbours, and so does DISTINCT; ORDER BY sorts what is left. Each sort of `n`
-/// rows takes at most `n * lg(n)` comparisons.
-pub open spec fn query_cost(q: SQuery, db: SDb) -> Cost {
+/// One scan of the table of the step for each of the rows `ws`.
+pub open spec fn mates_cost(ws: Seq<SRow>, s: SStep, db: SDb) -> Cost
+    decreases ws.len(),
+{
+    if ws.len() == 0 {
+        free_of_charge()
+    } else {
+        then(mates_cost(ws.drop_last(), s, db), scan_cost(step_stage(s), Ok(Seq::empty()), ws.last(), seq![db[s.table]]))
+    }
+}
+
+/// A step has the rows from before it in memory, and those that it makes.
+pub open spec fn step_cost(ws: Seq<SRow>, s: SStep, db: SDb) -> Cost {
+    let c = mates_cost(ws, s, db);
+    let made = match join_rows(ws, s, db) {
+        Ok(r) => r.len(),
+        Err(_) => ws.len() + c.reads,
+    };
+    Cost { peak: ws.len() + made + c.peak, ..c }
+}
+
+pub open spec fn steps_cost(ws: Seq<SRow>, steps: Seq<SStep>, db: SDb) -> Cost
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        Cost { peak: ws.len(), ..free_of_charge() }
+    } else {
+        let c = step_cost(ws, steps[0], db);
+        match join_rows(ws, steps[0], db) {
+            Err(_) => c,
+            Ok(r) => then(c, steps_cost(r, steps.skip(1), db)),
+        }
+    }
+}
+
+/// A stage over the tables, and the rows it keeps.
+pub open spec fn pass_cost(q: SStage, ts: Seq<STable>) -> Cost {
+    let c = collect_cost(q, ts);
+    Cost { peak: c.peak + kept_of(q, ts), ..c }
+}
+
+/// Everything up to the first pass. With a LEFT JOIN the source rows are made in memory before.
+pub open spec fn first_cost(q: SQuery, db: SDb) -> Cost {
     let ts = tables_of(q.tables, db);
-    let st = first_stage(q);
-    let c = collect_cost(st, ts);
-    let n = given(st, ts);
-    Cost { cmps: c.cmps + end_cmps(q, n), peak: c.peak + kept_of(st, ts) + end_peak(q, n), ..c }
+    if q.steps.len() == 0 {
+        pass_cost(first_stage(q), ts)
+    } else {
+        let c = pass_cost(base_stage(q), ts);
+        match collect(base_stage(q), product(q, db)) {
+            Err(_) => c,
+            Ok(ws) => {
+                let c = then(c, steps_cost(ws, q.steps, db));
+                match source(q, db) {
+                    Err(_) => c,
+                    Ok(src) => Cost { peak: c.peak + src.len(), ..c },
+                }
+            },
+        }
+    }
+}
+
+/// The rows that the first pass gives.
+pub open spec fn first_count(q: SQuery, db: SDb) -> nat {
+    match first_rows(q, db) {
+        Ok(v) => v.len(),
+        Err(_) => 0,
+    }
+}
+
+/// A SELECT without LEFT JOIN reads its tables once (`scan_cost`) and keeps the rows that the condition leaves, up to LIMIT unless
+/// it sorts or groups. Grouping sorts those rows and compares neighbours, and so does DISTINCT; ORDER BY sorts what is left. Each
+/// sort of `n` rows takes at most `n * lg(n)` comparisons.
+pub open spec fn query_cost(q: SQuery, db: SDb) -> Cost {
+    let c = first_cost(q, db);
+    let n = first_count(q, db);
+    Cost { cmps: c.cmps + end_cmps(q, n), peak: c.peak + end_peak(q, n), ..c }
 }
 
 /// `n` rows put in or taken out, with their entries in every index; an entry too long for a key is read first (`slots`).
@@ -375,10 +442,51 @@ pub proof fn lemma_after(b0: Work, b1: Work, b2: Work, n: nat, c: Cost, kept: na
 /// A SELECT costs at most this whatever the plan is: nested loops over whole tables, and one sort of what they give.
 pub proof fn lemma_query_most(q: SQuery, db: SDb)
     ensures
-        query_cost(q, db).reads <= nested(tables_of(q.tables, db)),
+        q.steps.len() == 0 ==> query_cost(q, db).reads <= nested(tables_of(q.tables, db)),
         query_cost(q, db).writes == 0,
 {
-    lemma_scan_most(first_stage(q), Ok(Seq::empty()), Seq::empty(), tables_of(q.tables, db));
+    let ts = tables_of(q.tables, db);
+    lemma_scan_most(first_stage(q), Ok(Seq::empty()), Seq::empty(), ts);
+    lemma_scan_most(base_stage(q), Ok(Seq::empty()), Seq::empty(), ts);
+    if let Ok(ws) = collect(base_stage(q), product(q, db)) {
+        lemma_steps_write_nothing(ws, q.steps, db);
+    }
+}
+
+/// And a step at most this: its table read whole for each row before it.
+pub proof fn lemma_mates_most(ws: Seq<SRow>, s: SStep, db: SDb)
+    ensures
+        mates_cost(ws, s, db).reads <= ws.len() * (2 * db[s.table].rows.len() + 1),
+        mates_cost(ws, s, db).peak <= db[s.table].rows.len() + 1,
+        mates_cost(ws, s, db).writes == 0,
+    decreases ws.len(),
+{
+    let n = 2 * db[s.table].rows.len() + 1;
+    if ws.len() > 0 {
+        let ts = seq![db[s.table]];
+        lemma_mates_most(ws.drop_last(), s, db);
+        lemma_scan_most(step_stage(s), Ok(Seq::empty()), ws.last(), ts);
+        assert(ts.skip(1).len() == 0);
+        assert(nested(ts) == n) by {
+            assert(nested(ts.skip(1)) == 0);
+            assert(ts[0].rows.len() * 0 == 0);
+        }
+        assert(table_sizes(ts.skip(1)) == 0);
+        assert(ws.len() * n == (ws.len() - 1) * n + n) by (nonlinear_arith);
+    }
+}
+
+proof fn lemma_steps_write_nothing(ws: Seq<SRow>, steps: Seq<SStep>, db: SDb)
+    ensures
+        steps_cost(ws, steps, db).writes == 0,
+    decreases steps.len(),
+{
+    if steps.len() > 0 {
+        lemma_mates_most(ws, steps[0], db);
+        if let Ok(r) = join_rows(ws, steps[0], db) {
+            lemma_steps_write_nothing(r, steps.skip(1), db);
+        }
+    }
 }
 
 } // verus!
