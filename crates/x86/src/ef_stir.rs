@@ -11,8 +11,14 @@ use crate::ef_realloc::{aside, got_block, moved_block};
 #[cfg(verus_keep_ghost)]
 use crate::ef_wrote::*;
 #[cfg(verus_keep_ghost)]
-use crate::eff_abi::is_block;
-use crate::eff_abi::Lie;
+use crate::ef_leaf::lemma_seen_tight;
+#[cfg(verus_keep_ghost)]
+use crate::whole::mem_apart;
+#[cfg(verus_keep_ghost)]
+use crate::ef_out::*;
+#[cfg(verus_keep_ghost)]
+use crate::eff_abi::{is_block, mem_rep, seen};
+use crate::eff_abi::{Known, Lie};
 use crate::state::MState;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::kill;
@@ -271,6 +277,75 @@ pub proof fn lemma_stays_moved(mem: Mem, l: Lie, x: nat, n: nat, al: nat, bs: Se
     lemma_older_kill(mem1, id);
     lemma_older_trans(mem, mem1, kill(mem1, id));
     assert(kill(mem1, id).objs.len() == mem.objs.len() + 1);
+}
+
+// ---- a system call ----
+
+/// Byte `x` is one of a seen object that may be written.
+pub open spec fn writables(mem: Mem, l: Lie) -> spec_fn(int) -> bool {
+    |x: int| exists|k: nat| #[trigger] seen(mem, l, k) && mem.objs[k as int].wr && (l.at)(k)->Some_0 <= x < (l.at)(k)->Some_0 + mem.objs[k as int].size
+}
+
+/// **The kernel's writes**, to seen objects.
+#[verifier::spinoff_prover]
+pub proof fn thm_stir_outs(kn: Known, mem: Mem, l: Lie, c: MState, d: MState, outs: Seq<(nat, nat)>, ms: Seq<u64>)
+    requires mem_rep(kn, mem, l, c), mem_apart(mem), outs_ok(kn, mem, l, outs, ms), only_outs(c, d, outs, ms),
+    ensures stirs(kn.recs, l.heap, writables(mem, l), c, d), !some_out(outs, outs.len()) ==> d.mem == c.mem,
+{
+    hide(outs_ok);
+    hide(mem_rep);
+    hide(mem_apart);
+    let (hp, w) = (kn.recs, writables(mem, l));
+    assert forall|x: u64| c.mem.dom().contains(x) && #[trigger] d.mem[x] != c.mem[x] implies c.wr.contains(x) && w(x as int) && (l.heap ==> !own(c, hp, x as int)) by {
+        let k = choose|k: int| 0 <= k < outs.len() && ms[k] <= x < ms[k] + (#[trigger] outs[k]).1;
+        assert(ms.len() == outs.len()) by { reveal(outs_ok); }
+        let j = lemma_out_seen(kn, mem, l, c, outs, ms, k, x);
+        if l.heap { lemma_seen_tight(kn, mem, l, c, j, x as int); }
+    }
+    if l.heap {
+        assert(heap_ok(c, hp)) by { reveal(mem_rep); }
+        lemma_stir_wrote(hp, w, c, d);
+    } else { reveal(stirs); }
+    if !some_out(outs, outs.len()) { assert(d.mem =~= c.mem); }
+}
+
+/// `stays` for writes alone.
+pub proof fn lemma_stays_outs(mem: Mem, l: Lie, m2: Mem, outs: Seq<(nat, nat)>, k: nat)
+    requires outs_left(mem, l, m2, outs, k),
+    ensures stays(mem, l, m2, l),
+{
+}
+
+/// One more mapping.
+pub proof fn lemma_stays_map(mem: Mem, l: Lie, m2: Mem, x: (nat, nat))
+    requires m2 == (Mem { maps: mem.maps.push(x), ..mem }),
+    ensures stays(mem, l, m2, l), m2 != mem,
+{
+    lemma_older_map(mem, m2, x);
+}
+
+/// What a system call leaves.
+pub open spec fn stirred(kn: Known, l: Lie, mem: Mem, mem2: Mem, s: MState, g: MState) -> bool {
+    stirs(kn.recs, l.heap, writables(mem, l), s, g) && stays(mem, l, mem2, l) && (mem2 == mem ==> g.mem == s.mem)
+}
+
+/// More is mapped, and nothing changes.
+pub proof fn thm_stir_more(kn: Known, mem: Mem, l: Lie, w: spec_fn(int) -> bool, c: MState, d: MState)
+    requires
+        mem_rep(kn, mem, l, c), c.mem.dom().subset_of(d.mem.dom()), c.wr.subset_of(d.wr), forall|x: u64| c.mem.dom().contains(x) ==> #[trigger] d.mem[x] == c.mem[x],
+        forall|x: u64| c.mem.dom().contains(x) && #[trigger] d.wr.contains(x) ==> c.wr.contains(x),
+    ensures stirs(kn.recs, l.heap, w, c, d),
+{
+    hide(heap_ok);
+    hide(own);
+    hide(areas);
+    let hp = kn.recs;
+    reveal(stirs);
+    if l.heap {
+        assert forall|x: u64| #[trigger] own(c, hp, x as int) implies d.mem[x] == c.mem[x] by { lemma_own_there(c, hp, x); }
+        lemma_own_same(c, d, hp);
+        lemma_areas_same(c, d, hp);
+    }
 }
 
 } // verus!
