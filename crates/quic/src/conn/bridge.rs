@@ -1368,6 +1368,7 @@ pub(super) proof fn lemma_step_crypto_read(old: Connection, new: Connection, lev
         Connection::crypto_read_ensures(old, new, level, max, old_out, new_out, r),
         frame_crypto_read(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_close_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_crypto_read(old.view_spec(), new.view_spec(), level, max, old_out@, new_out@),
 {
@@ -1395,6 +1396,7 @@ pub(super) proof fn lemma_step_crypto_write(old: Connection, new: Connection, le
         Connection::crypto_write_ensures(old, new, level, data),
         frame_crypto_write(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_close_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_crypto_write(old.view_spec(), new.view_spec(), level, data@),
 {
@@ -1645,6 +1647,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_sent_held(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
+        close_tx_ok(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
     ensures
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
 {

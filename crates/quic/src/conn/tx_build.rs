@@ -1035,6 +1035,8 @@ impl Connection {
             old(bud).n() >= c_tx(),
         ensures
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
+            // Rule 6 (RFC 9000 §10.2.3): a closing connection's datagram carries its close.
+            close_tx_ok(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             old(bud).n() - final(bud).n() <= c_tx(),
             Connection::streams_tx(*old(self), *final(self)),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
@@ -1052,6 +1054,7 @@ impl Connection {
             reveal(Connection::tx_frame);
             Connection::lemma_freed_tx(*old(self), m, *self, now, r);
             Connection::lemma_conn_tx(*old(self), *self);
+            Connection::lemma_close_tx_view(*old(self), m, r);
             assert(self.paths.ids() == old(self).paths.ids());
             if r is Some {
                 Connection::lemma_sent_held(*old(self), *self, r->Some_0@);
@@ -1934,6 +1937,7 @@ impl Connection {
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
+            Connection::close_tx(*old(self), r),
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -1991,6 +1995,7 @@ impl Connection {
                 *old(self),
                 out_datagram_len(d@),
             )),
+            Connection::close_tx(*old(self), r),
             // P6.
             r matches Some(d) ==> same_dcid(d@),
             // P17.

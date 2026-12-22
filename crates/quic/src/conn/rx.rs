@@ -1246,6 +1246,11 @@ impl Connection {
         self.on_counted_open_b(path, datagram_len, known, first, packets, error, rand, Tracked(bud), Ghost(cx));
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+    //# Errors that result in the connection being unusable, such as an
+    //# obvious violation of protocol semantics or corruption of state that
+    //# affects an entire connection, MUST be signaled using a
+    //# CONNECTION_CLOSE frame (Section 19.19).
     /// `on_counted_b` on an open connection, from the first packet's DCID on (split out for the rlimit).
     #[verifier::spinoff_prover]
     pub(super) fn on_counted_open_b(
@@ -1538,6 +1543,11 @@ impl Connection {
         Some(known)
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+    //# Errors that result in the connection being unusable, such as an
+    //# obvious violation of protocol semantics or corruption of state that
+    //# affects an entire connection, MUST be signaled using a
+    //# CONNECTION_CLOSE frame (Section 19.19).
     #[verifier::spinoff_prover]
     pub(super) fn on_counted_one_b(
         &mut self,

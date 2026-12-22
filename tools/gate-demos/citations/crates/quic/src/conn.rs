@@ -54,4 +54,53 @@ pub fn demo_info(c: &Conn) -> (r: Option<(bool, u64, Vec<u8>)>)
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.4
+//# An endpoint MUST treat receipt of a transport parameter with an invalid value as a connection error of type
+//# TRANSPORT_PARAMETER_ERROR.
+pub fn demo_match(c: &mut Conn, n: u64)
+    ensures
+        n > 10 ==> (final(c).close_spec() matches Some((false, k, _)) && k == TRANSPORT_PARAMETER_ERROR),
+{
+}
+
+pub fn demo_allowed(c: &mut Conn, n: u64)
+    ensures
+        final(c).close_spec() matches Some((false, k, _)) && allowed_demo_err(n, k),
+{
+}
+
+impl Conn {
+
+/// A close helper: its code is its parameter's.
+pub fn demo_shut(&mut self, now: u64, code: u64)
+    ensures
+        final(self).close_spec() matches Some((false, k, _)) && k == code,
+{
+    self.lc.close_now(now, code);
+}
+
+/// Passes its own parameter on, and says so: a helper too.
+pub fn demo_pass(&mut self, code: u64)
+    ensures
+        final(self).close_spec() == Some((false, code, Seq::<u8>::empty())),
+{
+    self.demo_shut(0, code);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.4
+//# An endpoint MUST treat receipt of a transport parameter with an invalid value as a connection error of type
+//# TRANSPORT_PARAMETER_ERROR.
+/// Closes with a literal code and says nothing of it (aud-F7).
+pub fn demo_literal(&mut self, n: u64) {
+    if n > 10 {
+        self.demo_shut(0, 0x08);
+    }
+}
+
+pub fn sat_demo(&mut self) {
+    self.demo_shut(0, 0);
+}
+
+} // impl
+
 } // verus!
