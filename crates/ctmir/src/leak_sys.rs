@@ -104,7 +104,7 @@ pub proof fn lemma_kread(lm: Lm, a: Mem, c: Mem, p: nat, n: nat)
 }
 
 /// A delivery keeps every object where it is.
-proof fn lemma_kwrite_at(mem: Mem, p: nat, n: nat, x: Seq<u8>, p2: nat, n2: nat, w: bool)
+pub proof fn lemma_kwrite_at(mem: Mem, p: nat, n: nat, x: Seq<u8>, p2: nat, n2: nat, w: bool)
     ensures
         obj_at(kwrite(mem, p, n, x), p2, n2, w) == obj_at(mem, p2, n2, w),
         kwrite(mem, p, n, x).objs.len() == mem.objs.len(),
@@ -252,11 +252,14 @@ proof fn lemma_openat(lm: Lm, a: Mem, c: Mem, p: nat)
 /// The numbers of a system call's arguments.
 pub open spec fn args_of(vs: Seq<EV>) -> Seq<nat> { Seq::new(6, |i: int| num_arg(vs[i + 1])->Ok_0) }
 
-/// **The rule of a system call**: its arguments are the same in both runs, what it hands over is public, and a call at a position
+/// The call's arguments are numbers, and its buffers lie in the objects its pointers name.
+pub open spec fn sys_def(mem: Mem, vs: Seq<EV>) -> bool { (forall|i: int| 0 <= i < 7 ==> num_arg(#[trigger] vs[i]) is Ok) && named(mem, num_arg(vs[0])->Ok_0, args_of(vs), vs) }
+
+/// **The rule of a system call** that is defined: its arguments are the same in both runs, what it hands over is public, and a call at a position
 /// of `se` is a `read` or a `getrandom` into secret bytes. An `mmap` is no exchange.
 pub open spec fn sys_to(se: Set<nat>, lm: Lm, mem: Mem, io: Io, vs: Seq<EV>) -> bool {
     let (nr, a) = (num_arg(vs[0])->Ok_0, args_of(vs));
-    vs.len() == 7 && call_pub(lm, mem, nr, a) && (se.contains(io.len()) && nr != nr_mmap() ==> (nr == nr_read() || nr == nr_random()) && (scall(mem, nr, a) matches Some(c) ==> outs_sec(lm, mem, c.outs)))
+    vs.len() == 7 && (sys_def(mem, vs) ==> call_pub(lm, mem, nr, a) && (se.contains(io.len()) && nr != nr_mmap() ==> (nr == nr_read() || nr == nr_random()) && (scall(mem, nr, a) matches Some(c) ==> outs_sec(lm, mem, c.outs))))
 }
 
 /// A leaf's results in the two runs: the value has classes `k`, the objects classes `lm`.
@@ -267,6 +270,16 @@ pub open spec fn rl(se: Set<nat>, lm: Lm, k: Seq<Cb>, r: LRes, s: LRes) -> bool 
         (LRes::Err(x), LRes::Err(y)) => x == y,
         _ => false,
     }
+}
+
+proof fn lemma_undef(e: EEnv, mem: Mem, io: Io, vs: Seq<EV>)
+    requires
+        !sys_def(mem, vs),
+    ensures
+        sys_leaf(e, mem, io, vs) matches LRes::Err(Er::Ub(_)),
+{
+    hide(scall);
+    if forall|i: int| 0 <= i < 7 ==> num_arg(#[trigger] vs[i]) is Ok { assert(bufs(mem, nr_mmap(), args_of(vs)).len() == 0); }
 }
 
 pub proof fn lemma_sys(se: Set<nat>, e: EEnv, f: EEnv, lm: Lm, a: Mem, c: Mem, io: Io, jo: Io, vs: Seq<EV>, k: Seq<Cb>)
@@ -282,6 +295,7 @@ pub proof fn lemma_sys(se: Set<nat>, e: EEnv, f: EEnv, lm: Lm, a: Mem, c: Mem, i
     hide(scall);
     hide(call_pub);
     let (nr, v) = (num_arg(vs[0])->Ok_0, args_of(vs));
+    if !sys_def(a, vs) { lemma_undef(e, a, io, vs); return; }
     if nr == nr_mmap() {
         lemma_lo_enc(k, (e.map)(a.maps, v[1]), (e.map)(a.maps, v[1]), 8);
         return;

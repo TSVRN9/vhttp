@@ -77,7 +77,7 @@ pub open spec fn aleaf0(c: Cert, hot: bool, l: Leaf, ks: Seq<Cs>, n: nat, g: usi
         Leaf::Alloc | Leaf::AllocZ => if nosn(ks) && heapr(c, g) { Some(newp(g)) } else { None },
         Leaf::Dealloc => if nosn(ks) { yes } else { None },
         Leaf::Realloc => match aptrs(ks[0]) { Some((d, _)) => if nosn(ks) && heapr(c, g) && d.reg == g { Some(newp(g)) } else { None }, None => None },
-        Leaf::Syscall => if asys(c, hot, ks) { yes } else { None },
+        Leaf::Syscall => if n == 8 && asys(c, hot, ks) { yes } else { None },
         _ => None,
     }
 }
