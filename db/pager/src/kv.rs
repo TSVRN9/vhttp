@@ -14,7 +14,7 @@ use dbspec::lift::*;
 use dbspec::seams::*;
 use dbtree::btree::{BTree, Error};
 #[cfg(verus_only)]
-use dbtree::btree::{holds, inset, lemma_frame, lemma_unique, upto};
+use dbtree::btree::{holds, inset, lemma_frame, lemma_unique, lg, upto};
 #[allow(unused_imports)]
 use dbtree::store::PageStore;
 #[cfg(verus_only)]
@@ -184,6 +184,121 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
     {
         self.p.lemma_past();
         assert(self.hist() =~= self.past().map_values(|m: Moment| recovers_to(m)));
+    }
+
+    /// `Kv::get`, and how many pages it read.
+    pub fn get_counted(&self, k: &[u8]) -> (r: (Result<Option<Vec<u8>>, DbError>, Ghost<nat>))
+        requires
+            self.wf(),
+            !self.dead(),
+        ensures
+            r.0 matches Ok(None) ==> !self.view().contains_key(k@),
+            r.0 matches Ok(Some(v)) ==> self.view().contains_pair(k@, v@),
+            r.1@ <= lg(self.view().len()) + 1,
+    {
+        let mut s = Reader::new(&self.p);
+        let r = self.t.get(&mut s, k);
+        (r, Ghost(s.reads()))
+    }
+
+    /// `Kv::seek`, and how many pages it read.
+    pub fn seek_counted(&self, from: &[u8]) -> (r: (Result<Option<(Vec<u8>, Vec<u8>)>, DbError>, Ghost<nat>))
+        requires
+            self.wf(),
+            !self.dead(),
+        ensures
+            r.0 matches Ok(o) ==> is_seek(pair_view(o), self.view(), from@),
+            r.1@ <= descents(self.view().len(), 1),
+    {
+        let mut s = Reader::new(&self.p);
+        let b = self.t.scan(&mut s, from, None);
+        let ghost n = s.reads();
+        match b {
+            Err(e) => (Err(e), Ghost(n)),
+            Ok(b) => {
+                let mut b = b;
+                proof {
+                    lemma_first(pairs_view(b.entries@), self.t@, from@, upto(b.next, None));
+                }
+                if b.entries.len() == 0 {
+                    (Ok(None), Ghost(n))
+                } else {
+                    (Ok(Some(b.entries.remove(0))), Ghost(n))
+                }
+            },
+        }
+    }
+
+    /// `Kv::scan`, and how many pages it read: a descent for each leaf, and each leaf but the last gives an entry.
+    pub fn scan_counted(&self, lo: &[u8], hi: Option<&[u8]>) -> (r: (Result<Vec<(Vec<u8>, Vec<u8>)>, DbError>, Ghost<nat>))
+        requires
+            self.wf(),
+            !self.dead(),
+        ensures
+            r.0 matches Ok(s) ==> is_scan(pairs_view(s@), self.view(), lo@, opt_view(hi)) && r.1@ <= descents(self.view().len(), s@.len() + 1),
+            r.1@ <= descents(self.view().len(), self.view().len() + 1),
+    {
+        let mut s = Reader::new(&self.p);
+        let ghost n = self.t@.len();
+        let b = match self.t.scan(&mut s, lo, hi) {
+            Ok(b) => b,
+            Err(e) => {
+                proof {
+                    lemma_descents(n, 1, n + 1);
+                }
+                return (Err(e), Ghost(s.reads()));
+            },
+        };
+        let mut all = b.entries;
+        let mut next = b.next;
+        proof {
+            lemma_scan_len(pairs_view(all@), self.t@, lo@, upto(next, opt_view(hi)));
+            lemma_descents(n, 1, all@.len() + if next is Some { 0nat } else { 1 });
+        }
+        while let Some(from) = next
+            invariant
+                s.wf(),
+                s.pages() == self.p.live(),
+                self.t.inv(self.p.live()),
+                is_scan(pairs_view(all@), self.t@, lo@, upto(next, opt_view(hi))),
+                all@.len() <= self.t@.len() == n,
+                s.reads() <= descents(n, all@.len() + if next is Some { 0nat } else { 1 }),
+                next matches Some(n) ==> lex_lt(lo@, n@) && (opt_view(hi) matches Some(t) ==> lex_lt(n@, t)),
+            ensures
+                is_scan(pairs_view(all@), self.t@, lo@, opt_view(hi)),
+                s.reads() <= descents(n, all@.len() + 1),
+            decreases self.t@.len() - all@.len() + if next is Some { 1int } else { 0 },
+        {
+            let ghost l0 = all@.len();
+            proof {
+                lemma_descents_step(n, l0);
+            }
+            let mut b = match self.t.scan(&mut s, from.as_slice(), hi) {
+                Ok(b) => b,
+                Err(e) => {
+                    proof {
+                        lemma_descents(n, l0 + 1, n + 1);
+                    }
+                    return (Err(e), Ghost(s.reads()));
+                },
+            };
+            let ghost (x, y, e) = (pairs_view(all@), pairs_view(b.entries@), upto(b.next, opt_view(hi)));
+            all.append(&mut b.entries);
+            next = b.next;
+            proof {
+                assert(pairs_view(all@) =~= x + y);
+                lemma_scan_join(x, y, self.t@, lo@, from@, e);
+                lemma_scan_len(pairs_view(all@), self.t@, lo@, e);
+                lemma_descents(n, l0 + 1, all@.len() + if next is Some { 0nat } else { 1 });
+                if next is Some {
+                    lemma_lex_trans(lo@, from@, next->0@);
+                }
+            }
+        }
+        proof {
+            lemma_descents(n, all@.len() + 1, n + 1);
+        }
+        (Ok(all), Ghost(s.reads()))
     }
 
     /// One write of the batch.
@@ -447,6 +562,34 @@ proof fn lemma_scan_len(s: Seq<(Bytes, Bytes)>, m: KvMap, lo: Bytes, hi: Option<
     vstd::set_lib::lemma_len_subset(ks.to_set(), m.dom());
 }
 
+/// Page reads of `k` descents in a tree of `n` entries, each to a leaf and perhaps on to the next.
+pub open spec fn descents(n: nat, k: nat) -> nat {
+    k * (2 * lg(n) + 2)
+}
+
+proof fn lemma_descents(n: nat, j: nat, k: nat)
+    requires
+        j <= k,
+    ensures
+        descents(n, j) <= descents(n, k),
+        descents(n, 1) == 2 * lg(n) + 2,
+{
+    let d = 2 * lg(n) + 2;
+    assert(j * d <= k * d) by (nonlinear_arith)
+        requires
+            j <= k,
+            0 <= d,
+    ;
+}
+
+proof fn lemma_descents_step(n: nat, k: nat)
+    ensures
+        descents(n, k + 1) == descents(n, k) + 2 * lg(n) + 2,
+{
+    let d = 2 * lg(n) + 2;
+    assert((k + 1) * d == k * d + d) by (nonlinear_arith);
+}
+
 /// `[lo, mid)` and then `[mid, hi)`.
 proof fn lemma_scan_join(x: Seq<(Bytes, Bytes)>, y: Seq<(Bytes, Bytes)>, m: KvMap, lo: Bytes, mid: Bytes, hi: Option<Bytes>)
     requires
@@ -550,57 +693,15 @@ impl<L: Disk, P: Disk> Kv for TreeKv<L, P> {
     }
 
     fn get(&self, k: &[u8]) -> (r: Result<Option<Vec<u8>>, DbError>) {
-        let mut s = Reader::new(&self.p);
-        self.t.get(&mut s, k)
+        self.get_counted(k).0
     }
 
     fn scan(&self, lo: &[u8], hi: Option<&[u8]>) -> (r: Result<Vec<(Vec<u8>, Vec<u8>)>, DbError>) {
-        let mut s = Reader::new(&self.p);
-        let b = self.t.scan(&mut s, lo, hi)?;
-        let mut all = b.entries;
-        let mut next = b.next;
-        proof {
-            lemma_scan_len(pairs_view(all@), self.t@, lo@, upto(next, opt_view(hi)));
-        }
-        while let Some(from) = next
-            invariant
-                s.wf(),
-                s.pages() == self.p.live(),
-                self.t.inv(self.p.live()),
-                is_scan(pairs_view(all@), self.t@, lo@, upto(next, opt_view(hi))),
-                all@.len() <= self.t@.len(),
-                next matches Some(n) ==> lex_lt(lo@, n@) && (opt_view(hi) matches Some(t) ==> lex_lt(n@, t)),
-            ensures
-                is_scan(pairs_view(all@), self.t@, lo@, opt_view(hi)),
-            decreases self.t@.len() - all@.len() + if next is Some { 1int } else { 0 },
-        {
-            let mut b = self.t.scan(&mut s, from.as_slice(), hi)?;
-            let ghost (x, y, e) = (pairs_view(all@), pairs_view(b.entries@), upto(b.next, opt_view(hi)));
-            all.append(&mut b.entries);
-            next = b.next;
-            proof {
-                assert(pairs_view(all@) =~= x + y);
-                lemma_scan_join(x, y, self.t@, lo@, from@, e);
-                lemma_scan_len(pairs_view(all@), self.t@, lo@, e);
-                if next is Some {
-                    lemma_lex_trans(lo@, from@, next->0@);
-                }
-            }
-        }
-        Ok(all)
+        self.scan_counted(lo, hi).0
     }
 
     fn seek(&self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>) {
-        let mut s = Reader::new(&self.p);
-        let mut b = self.t.scan(&mut s, from, None)?;
-        proof {
-            lemma_first(pairs_view(b.entries@), self.t@, from@, upto(b.next, None));
-        }
-        if b.entries.len() == 0 {
-            Ok(None)
-        } else {
-            Ok(Some(b.entries.remove(0)))
-        }
+        self.seek_counted(from).0
     }
 
     fn apply(&mut self, ws: &Vec<WriteV>) -> (r: Result<(), DbError>) {

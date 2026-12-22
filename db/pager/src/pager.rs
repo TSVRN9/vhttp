@@ -1001,7 +1001,8 @@ impl<L: Disk, P: Disk> PageStore for Pager<L, P> {
     }
 }
 
-/// The committed pages, to be read only: every mutating call fails and changes nothing.
+/// The committed pages, to be read only: every mutating call fails and changes nothing. `reads()` counts pages read, each at
+/// most one read of the device.
 pub struct Reader<'a, L: Disk, P: Disk> {
     p: &'a Pager<L, P>,
     r: Ghost<nat>,
@@ -1016,6 +1017,7 @@ impl<'a, L: Disk, P: Disk> Reader<'a, L, P> {
         ensures
             r.wf(),
             r.pages() == p.live(),
+            r.reads() == 0,
     {
         Reader { p, r: Ghost(0), w: Ghost(0) }
     }
