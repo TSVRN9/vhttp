@@ -80,13 +80,13 @@ fn set_opt(sock: &UdpSocket, level: libc::c_int, name: libc::c_int, val: libc::c
 }
 
 impl OsIo {
-    /// A UDP socket on `addr` with the DF request made, and the request's result.
-    pub fn bind(addr: SocketAddr) -> std::io::Result<(OsIo, bool)> {
-        let sock = match UdpSocket::bind(addr) {
+    /// A UDP socket on `at` with the DF request made, and the request's result.
+    pub fn bind(at: SocketAddr) -> std::io::Result<(OsIo, bool)> {
+        let sock = match UdpSocket::bind(at) {
             Ok(s) => s,
             Err(e) => return Err(e),
         };
-        let df = request_df(&sock, addr.is_ipv6());
+        let df = request_df(&sock, at.is_ipv6());
         let start = Instant::now();
         match File::open("/dev/urandom") {
             Ok(urandom) => Ok((OsIo { sock, start, urandom }, df)),
@@ -165,13 +165,13 @@ pub type ShippedServer<'a, S> = Server<'a, shell::units_g::ShellUnits<'a, S>>;
 pub fn start<'a, U: Units<'a>>(cfg: &'a mut Option<shell::server::ServerConfig>) -> Result<(Server<'a, U>, OsIo), String> {
     let (args, mut files) = inputs();
     // the verified loader's address (`loader::load::listen`); `boot` refuses the same arguments when this is None
-    let addr = match loader::load::listen(&args).0 {
+    let at = match loader::load::listen(&args).0 {
         Some(a) => socket_of(a),
         None => return Err(String::from("usage: --cert FILE --key FILE [ADDRESS]")),
     };
-    let (mut io, df) = match OsIo::bind(addr) {
+    let (mut io, df) = match OsIo::bind(at) {
         Ok(r) => r,
-        Err(e) => return Err(format!("bind {addr}: {e}")),
+        Err(e) => return Err(format!("bind {at}: {e}")),
     };
     let s = Server::<U>::boot(&args, &files, df, &mut io, cfg);
     // the key file's bytes are done with (tr-43)

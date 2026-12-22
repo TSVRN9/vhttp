@@ -2238,7 +2238,7 @@ pub fn pop_some_b<V>(t: &mut Tree<V>, budget: u64, Tracked(bud): Tracked<&mut Bu
         tick(Tracked(bud), 1);
         let t0 = t.take();
         let (t2, _k, _v) = pop_min_b(t0, Tracked(bud));
-        *t = t2;
+        crate::drops::refill(t, t2);
         proof {
             assert(seq(t2) =~= s0.skip(i + 1)) by {
                 assert(seq(t2) =~= seq(t0).skip(1));
