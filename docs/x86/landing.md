@@ -27,7 +27,7 @@ environment, is never empty.
 | `defined(m, i)`, for `runs_exactly` only | the MIR of `rt_start` never comes to undefined behaviour | open: Verus shows it for the verified crates' source, not for the MIR of `core`, `alloc` and the glue |
 
 `check_start` returns true only if all of this holds of the file but the two open hypotheses (`start_right`). It takes the row of `rt_start` in either form:
-`main_refines`, or `ef_sim::simulated`, which is what a check of all pieces gives. It also proves that the kernel can start the file so
+`main_refines`, or `ef_begin::begin_ok`, which `check_begin` decides on the dump, with `ef_begin::stepped`, which a check of all pieces is to give. It also proves that the kernel can start the file so
 (`started` is satisfiable, for up to 16 MiB of stack), so the claim is about something.
 That `m` is the dump of the build and `m.insts[i]` its `os_static::rt_start` is for the gate to check that will run the rows (§2).
 

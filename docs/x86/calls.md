@@ -63,6 +63,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 
 | Stage | Files (`crates/x86/src`) | State |
 |---|---|---|
+| E0 the start: from every entry `_start` makes the MIR body begins, with a place for each global and local (4096 bytes to choose from, so also the machine's address modulo 4096); `check_begin` runs on the dump | `ef_begin.rs` (`theorem_begin`) | proved; what is left to give is `stepped` |
 | E1 the simulation theorem: local steps give `main_refines` | `ef_run.rs`, `ef_sim.rs` (`theorem_main`) | proved |
 | E2 the relation on memory; load, store, new object, death of an object keep it | `ef_mem*.rs` | x86-mir |
 | E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_place.rs`, `ef_rv.rs`, .. | x86-tvtypes |
