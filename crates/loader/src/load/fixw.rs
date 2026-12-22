@@ -56,6 +56,7 @@ pub proof fn lemma_c_pow_w(lr: nat, w: nat)
 /// The fixed-width tail of a product `m[..ly + w]`: whether it reached 256^w (its top `ly` octets nonzero), and its
 /// low `w` octets into `out[..w]`; the rest of `out` unchanged.
 #[ct::secret(m, out)] #[ct::public(ly, w)]
+#[inline(never)]
 fn mul_w_fin(m: &[u8], ly: usize, w: usize, out: &mut [u8]) -> (r: (bool, Ghost<nat>))
     requires
         ly + w <= m@.len(),
@@ -100,6 +101,7 @@ fn mul_w_fin(m: &[u8], ly: usize, w: usize, out: &mut [u8]) -> (r: (bool, Ghost<
 /// product); `m`, `s`, `t` and `tp` are the product's buffers, the rest of every buffer unchanged (no allocation,
 /// CTASM-R17).
 #[ct::secret(x, y, out, m, s, t, tp)]
+#[inline(never)]
 pub fn mul_w_into(x: &[u8], y: &[u8], out: &mut [u8], m: &mut [u8], s: &mut [u8], t: &mut [u8], tp: &mut [u8]) -> (r: (
     bool,
     Ghost<nat>,
@@ -133,6 +135,7 @@ pub fn mul_w_into(x: &[u8], y: &[u8], out: &mut [u8], m: &mut [u8], s: &mut [u8]
 
 /// `mul_w_into` in place: `xb[..w]` times `y` back into `xb[..w]`.
 #[ct::secret(xb, y, m, s, t, tp)] #[ct::public(w)]
+#[inline(never)]
 pub fn mul_w_io(xb: &mut [u8], w: usize, y: &[u8], m: &mut [u8], s: &mut [u8], t: &mut [u8], tp: &mut [u8]) -> (r: (
     bool,
     Ghost<nat>,
