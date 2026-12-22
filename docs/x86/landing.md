@@ -13,7 +13,12 @@ What merging the x86 work into the server's branch changes, what it proves by th
 
 An exchange is a system call's number, its scalar arguments, the bytes sent, the result and the bytes received (`eff::io_of`); `mmap` is none.
 `theorem_exact` removes the last condition: if no honest run of the MIR body comes to undefined behaviour (`defined(m, i)`, which speaks of the MIR alone), the
-claim is `runs_exactly`. Then a statement proved of the source about what the server sends is a statement about the file.
+claim is `runs_exactly`.
+
+**What a reader takes from it** is `whole_keep::theorem_keeps`: a property `p` of exchange histories that every run of `rt_start`'s MIR body keeps
+(`keeps(m, i, p)`, which speaks of the MIR alone and rules undefined behaviour out) the file keeps at every step (`file_keeps`): however it is started, whatever the kernel answers, until a
+panic, which it reports before it exits. The proof also shows that some environment answers as the kernel did, so `same_io`, which speaks of each such
+environment, is never empty.
 
 | Hypothesis | Meaning | Who shows it of the shipped file |
 |---|---|---|
@@ -62,6 +67,7 @@ so that every source theorem carries over without being stated again.
 | Rows for all functions `main` reaches | open. The census (design §8) is the measure: 14 of 851 are accepted. 651 stop at a signature, for which entry and exit of heap owners and `&mut` structs are the line above |
 | The producer of cuts and certificates, and the gate that runs `check_table` on the file | open (`cl-x86-land`) |
 | `main`'s own row | open (`cl-x86-live`) |
+| From the server's theorem to `keeps(m, i, p)` | open, and stated here only. `rt_start` does not return, so `ctmir::contract::meets` says nothing of it: `ensures` is never reached. What Verus does show of an endless program is that each call's `requires` holds when it is made. So `p` has to stand in the `requires` of the one wrapper that makes system calls (`rt::sys::Wrap::sys6`, whose token `Kern` already holds the log of exchanges), and the premise of `source.md` §1 needs a second clause: in every run, each call of a function with a contract is made with its `requires` true, for some ghost arguments. `shell::io::Io` has no `requires`, on purpose; giving it one, `p` of the history with the datagram added, is a change to the server's crates and the coordinator's to order |
 
 **The static build becomes the shipped one before the rows are complete.** It removes std, libc and the loader from what runs, whatever the state of the
 rows, and the rows are of its bytes. That is the coordinator's switch (§3).
