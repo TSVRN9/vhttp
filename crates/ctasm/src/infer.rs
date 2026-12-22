@@ -278,40 +278,87 @@ pub fn thr_ctx_x(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, pc: u64, s: &Ab
     thr2_x(img, &own, &fb, jn, w)
 }
 
+/// An entry of a running pass: its return chain's key (`chain_key`), its estimated bytes (`state_mem`) and its state.
+struct Ent { key: u64, m: u128, s: AbsState }
+
+/// A running pass's entries by pc (sorted), and the estimated bytes of entries and worklist. An insertion moves one pc's
+/// list, a lookup compares keys before chains: with every entry in one vector p256's 10^5 entries took 20 minutes in
+/// moves and chain walks (docs/rca/2026-12-22-ctasm-num-quadratic.md).
+struct Ents { at: Vec<(u64, Vec<Ent>)>, mem: u128 }
+
+/// The first index of `at` whose pc is `>= pc`.
+fn pc_slot(at: &Vec<(u64, Vec<Ent>)>, pc: u64) -> (r: usize)
+    ensures r <= at.len(),
+{
+    let mut lo = 0;
+    let mut hi = at.len();
+    while lo < hi
+        invariant lo <= hi, hi <= at.len(),
+        decreases hi - lo,
+    {
+        let mid = lo + (hi - lo) / 2;
+        if at[mid].0 < pc { lo = mid + 1; } else { hi = mid; }
+    }
+    lo
+}
+
+/// `n + m - o`, held at 0 and at the top.
+fn retotal(n: u128, m: u128, o: u128) -> u128 {
+    let t = if m <= u128::MAX - n { n + m } else { u128::MAX };
+    if o <= t { t - o } else { 0 }
+}
+
 /// Record `s` at `pc`: covered, joined into an entry, or a new entry; the changed entry is queued.
-fn absorb(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, at: &mut Vec<(u64, AbsState)>, work: &mut Vec<(u64, AbsState)>, pc: u64, s: AbsState) {
-    let s = crate::infer_norm::points_x(norm_x(s));
-    let lb = lower_bound(at, pc);
-    let mut k = lb;
-    while k < at.len() && at[k].0 == pc
-        invariant lb <= k <= at.len(),
-        decreases at.len() - k,
+fn absorb(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, st: &mut Ents, work: &mut Vec<(u64, AbsState)>, pc: u64, s: AbsState) {
+    let s = crate::infer_norm::points_x(norm_x(crate::infer_norm::live_x(s)));
+    let key = chain_key(&s);
+    let q = pc_slot(&st.at, pc);
+    if q >= st.at.len() || st.at[q].0 != pc { st.at.insert(q, (pc, Vec::new())); }
+    if q >= st.at.len() { return; }
+    let mut es: Vec<Ent> = Vec::new();
+    core::mem::swap(&mut st.at[q].1, &mut es);
+    let mut mem = st.mem;
+    absorb_at(img, cache, &mut es, &mut mem, work, pc, s, key);
+    st.mem = mem;
+    st.at[q].1 = es;
+}
+
+/// `absorb` in the entries `es` of `pc`.
+fn absorb_at(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, es: &mut Vec<Ent>, mem: &mut u128, work: &mut Vec<(u64, AbsState)>, pc: u64, s: AbsState, key: u64) {
+    let mut k = 0;
+    while k < es.len()
+        invariant k <= es.len(),
+        decreases es.len() - k,
     {
         // only an entry of the same return chain covers `s` (§17.1: a slot-less entry would absorb every context)
-        if chain_eq(&s, &at[k].1) && le_x(&s, &at[k].1) { return; }
+        if es[k].key == key && chain_eq(&s, &es[k].s) && le_x(&s, &es[k].s) { return; }
         k += 1;
     }
-    let end = k;
-    k = lb;
-    while k < end
-        invariant k <= end <= at.len(),
-        decreases end - k,
+    let mut k = 0;
+    while k < es.len()
+        invariant k <= es.len(),
+        decreases es.len() - k,
     {
-        if wf_x(&at[k].1) && wf_x(&s) && chain_eq(&at[k].1, &s) {
-            let d = at[k].1.depth;
-            let mut j = join_x(&at[k].1, &s, d >= 3);
+        if es[k].key == key && wf_x(&es[k].s) && wf_x(&s) && chain_eq(&es[k].s, &s) {
+            let d = es[k].s.depth;
+            let mut j = join_x(&es[k].s, &s, d >= 3);
             if d >= 3 {
-                let jn = join_x(&at[k].1, &s, false);
+                let jn = join_x(&es[k].s, &s, false);
                 j = thr_ctx_x(img, cache, pc, &s, &jn, j);
             }
             // the windows moved (thresholds, R-W5): the facts are the entry's and `s`'s that keep their meaning in `j`
             j = crate::infer_norm::wide_x(j);
-            j.rel = if j.gpr.len() == 16 { crate::rel_x::rel_meet_x(&at[k].1, &s, &j.gpr, &j.stk) } else { NumRel { facts: Vec::new(), cong: Vec::new() } };
-            if ctx_ok(&at[k].1, &s, &j) {
+            j.rel = if j.gpr.len() == 16 { crate::rel_x::rel_meet_x(&es[k].s, &s, &j.gpr, &j.stk) } else { NumRel { facts: Vec::new(), cong: Vec::new() } };
+            if ctx_ok(&es[k].s, &s, &j) {
                 j = norm_x(j);
                 j.depth = if d < u64::MAX { d + 1 } else { d };
                 let c = clone_state(&j);
-                at.set(k, (pc, j));
+                let m = state_mem(&j);
+                // the entry's new bytes for its old ones, and the queued copy's
+                let t = retotal(*mem, m, es[k].m);
+                *mem = retotal(t, m, 0);
+                let key = chain_key(&j);
+                es.set(k, Ent { key, m, s: j });
                 work.push((pc, c));
                 return;
             }
@@ -321,17 +368,55 @@ fn absorb(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, at: &mut Vec<(u64, Abs
     let mut s = s;
     s.depth = 0;
     let c = clone_state(&s);
-    at.insert(end, (pc, s));
+    let m = state_mem(&s);
+    let t = retotal(*mem, m, 0);
+    *mem = retotal(t, m, 0);
+    es.push(Ent { key, m, s });
     work.push((pc, c));
+}
+
+/// The entries in one vector, by pc.
+fn flat(at: Vec<(u64, Vec<Ent>)>) -> (r: Vec<(u64, AbsState)>) {
+    let mut at = at;
+    let mut out: Vec<(u64, AbsState)> = Vec::new();
+    let mut rev: Vec<(u64, Vec<Ent>)> = Vec::new();
+    while at.len() > 0
+        decreases at.len(),
+    {
+        if let Some(p) = at.pop() { rev.push(p); }
+    }
+    while rev.len() > 0
+        decreases rev.len(),
+    {
+        if let Some((pc, es)) = rev.pop() {
+            let mut es = es;
+            let mut b: Vec<AbsState> = Vec::new();
+            while es.len() > 0
+                decreases es.len(),
+            {
+                if let Some(e) = es.pop() { b.push(e.s); }
+            }
+            while b.len() > 0
+                decreases b.len(),
+            {
+                if let Some(s) = b.pop() { out.push((pc, s)); }
+            }
+        }
+    }
+    out
 }
 
 /// One pass at stack depth `d`: the entries and the stack they need, and the fuel left.
 fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> (r: Result<(Vec<(u64, AbsState)>, u64, u64), Vec<u8>>) {
     let s0 = seed_state_x(seed);
-    let mut at: Vec<(u64, AbsState)> = Vec::new();
+    let mut st = Ents { at: Vec::new(), mem: 0 };
     let mut work: Vec<(u64, AbsState)> = Vec::new();
     let mut cache: Vec<(u64, Vec<i128>)> = Vec::new();
-    at.push((sym, clone_state(&s0)));
+    let mut es: Vec<Ent> = Vec::new();
+    let m = state_mem(&s0);
+    st.mem = retotal(m, m, 0);
+    es.push(Ent { key: chain_key(&s0), m, s: clone_state(&s0) });
+    st.at.push((sym, es));
     work.push((sym, s0));
     let mut fuel = fuel;
     let mut need: u64 = 0;
@@ -340,9 +425,10 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> (r: Result<(Vec
         decreases fuel,
     {
         if fuel == 0 { return Err(cat(b"fuel", b"")); }
-        if fuel % GSTEP == 0 && over_mem(&at, &work) { return Err(cat(b"memory", b"")); }
+        if st.mem > GMEM { return Err(cat(b"memory", b"")); }
         fuel -= 1;
         let (pc, s) = match work.pop() { Some(p) => p, None => { return Err(cat(b"ctasm: empty worklist", b"")); } };
+        st.mem = retotal(st.mem, 0, state_mem(&s));
         if !wf_x(&s) || !ranges_ok_x(&s) { return Err(fail(b"ctasm: ill-formed state", pc)); }
         if too_deep(&s) { return Err(fail(b"ctasm: recursion or stack bound", pc)); }
         need = stack_need(&s, need);
@@ -365,13 +451,13 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> (r: Result<(Vec
                     let rp = rel_post_x(img, seed, d, i, pc, n as u64, &s, succ.len(), &s2);
                     let mut s2 = s2;
                     s2.rel = close_x(&rp);
-                    absorb(img, &mut cache, &mut at, &mut work, p2, s2)
+                    absorb(img, &mut cache, &mut st, &mut work, p2, s2)
                 },
                 None => {},
             }
         }
     }
-    Ok((at, need, fuel))
+    Ok((flat(st.at), need, fuel))
 }
 
 /// The NUM path's certificate (no gdom part).

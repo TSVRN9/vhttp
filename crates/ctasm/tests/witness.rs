@@ -553,3 +553,18 @@ fn span_len_index() {
     assert!(accepts_g(&code, &sd));
     assert!(!accepts(&ctl, &sd));
 }
+
+/// REP-END: a pointer spilled right above a 16-byte buffer that two `rep stosb` zero (`k <= 7` bytes, then `16 - k`, as
+/// memset's head and tail): the second's window ends 7 bytes into the spill, the fact `rdi + rcx = top` ends it at the
+/// buffer's end, so the reloaded pointer is still the view. Control: 17 bytes, the last one the spill's.
+#[test]
+fn rep_end_spill() {
+    // push %rdi; sub $16,%rsp; mov %rsi,%rcx; and $7,%ecx; mov $16,%edx; sub %rcx,%rdx; mov %rsp,%rdi; xor %eax,%eax;
+    // rep stosb; mov %rdx,%rcx; rep stosb; add $16,%rsp; pop %rdi; movzbl (%rdi),%eax; ret
+    let code = [0x57, 0x48, 0x83, 0xec, 0x10, 0x48, 0x89, 0xf1, 0x83, 0xe1, 0x07, 0xba, 0x10, 0x00, 0x00, 0x00, 0x48, 0x29, 0xca, 0x48, 0x89, 0xe7, 0x31, 0xc0, 0xf3, 0xaa, 0x48, 0x89, 0xd1, 0xf3, 0xaa, 0x48, 0x83, 0xc4, 0x10, 0x5f, 0x0f, 0xb6, 0x07, 0xc3];
+    let mut ctl = code;
+    ctl[12] = 0x11;
+    let sd = seed_p(fixed(1), &[Gpr::Rsi]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}

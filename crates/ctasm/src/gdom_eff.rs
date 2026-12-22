@@ -729,8 +729,8 @@ proof fn lemma_p_rem_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     lemma_p_rem_pc(e, f, pc, a, s, i, n, succ, t, j);
 }
 
-/// `lemma_p_rem_at`'s rows (split for rlimit).
 /// `rem_r1`'s rows and congruence hold (split from `lemma_p_rem_at` for rlimit).
+#[verifier::spinoff_prover]
 proof fn lemma_p_rem_r1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
     requires gctx(e, f, pc, a, s, i, n, succ, t, j),
     ensures
@@ -738,6 +738,11 @@ proof fn lemma_p_rem_r1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
         forall|q: int| 0 <= q < rem_r1(i, a, succ[j].1).1.len() ==> gcong(nu2(e, f, a, s, succ[j].1, t), #[trigger] rem_r1(i, a, succ[j].1).1[q]),
 {
     hide(gctx);
+    hide(gholds);
+    hide(gcong);
+    hide(nu2);
+    hide(uv);
+    hide(andm);
     let b = succ[j].1;
     if let Some((d, qq)) = andm(i) {
         if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) { lemma_r1(e, f, pc, a, s, i, n, succ, t, j, d, qq); }

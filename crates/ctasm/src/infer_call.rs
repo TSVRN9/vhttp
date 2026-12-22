@@ -326,7 +326,7 @@ fn ctx_keeps(a: &AbsState, j: &AbsState) -> (r: bool) {
 }
 
 /// Bytes (estimated: `state_mem`; the process holds about 1.5 times that) one inference pass's entries and worklist may
-/// take, looked at every `GSTEP` steps: past it the root is rejected, well under ct-check's 6 GiB cap on ct-front, whose
+/// take (gdom's pass looks every `GSTEP` steps): past it the root is rejected, well under ct-check's 6 GiB cap on ct-front, whose
 /// abort would lose every root's report (docs/rca/2026-12-20-ctfront-oom-past-stop.md).
 pub const GMEM: u128 = 3_400_000_000;
 pub const GSTEP: u64 = 256;
@@ -347,43 +347,23 @@ pub fn state_mem(s: &AbsState) -> (r: u128)
     n
 }
 
-/// The states of `at` and `work` hold more than `GMEM`.
-pub fn over_mem(at: &Vec<(u64, AbsState)>, work: &Vec<(u64, AbsState)>) -> bool {
-    let mut n: u128 = 0;
-    let mut k = 0;
-    while k < at.len()
-        invariant k <= at.len(), n <= GMEM,
-        decreases at.len() - k,
-    {
-        n = n + state_mem(&at[k].1);
-        if n > GMEM { return true; }
-        k += 1;
-    }
-    let mut k = 0;
-    while k < work.len()
-        invariant k <= work.len(), n <= GMEM,
-        decreases work.len() - k,
-    {
-        n = n + state_mem(&work[k].1);
-        if n > GMEM { return true; }
-        k += 1;
-    }
-    false
-}
+/// Stack slot `k` is a return address no lower than `lo` (`infer_norm::dead_lo`).
+fn is_ret_at(a: &AbsState, k: usize, lo: i128) -> bool
+    requires k < a.stk.len(),
+{ a.stk[k].0 >= lo && match a.stk[k].1.kind { Kind::Code(_) | Kind::RetAddr(_) => true, _ => false } }
 
-fn is_ret_kind(k: Kind) -> bool { match k { Kind::Code(_) | Kind::RetAddr(_) => true, _ => false } }
-
-/// `a` and `b` carry the same return chain (§17.4): the same `Code`/`RetAddr` stack slots, offset and kind, in order.
+/// `a` and `b` carry the same return chain (§17.4): the same `Code`/`RetAddr` live stack slots, offset and kind, in order.
 /// Inference keys its states by it: two chains never share an entry, so a callee's states stay per call string.
 pub fn chain_eq(a: &AbsState, b: &AbsState) -> (r: bool) {
     let (mut i, mut j): (usize, usize) = (0, 0);
+    let (la, lb) = (crate::infer_norm::dead_lo(a), crate::infer_norm::dead_lo(b));
     while i < a.stk.len() || j < b.stk.len()
         invariant i <= a.stk.len(), j <= b.stk.len(),
         decreases a.stk.len() - i + b.stk.len() - j,
     {
-        if i < a.stk.len() && !is_ret_kind(a.stk[i].1.kind) {
+        if i < a.stk.len() && !is_ret_at(a, i, la) {
             i += 1;
-        } else if j < b.stk.len() && !is_ret_kind(b.stk[j].1.kind) {
+        } else if j < b.stk.len() && !is_ret_at(b, j, lb) {
             j += 1;
         } else if i < a.stk.len() && j < b.stk.len() {
             if a.stk[i].0 != b.stk[j].0 || !eq_kind(a.stk[i].1.kind, b.stk[j].1.kind) { return false; }
@@ -395,6 +375,31 @@ pub fn chain_eq(a: &AbsState, b: &AbsState) -> (r: bool) {
     }
     true
 }
+
+#[verifier::truncate]
+fn low64(o: i128) -> u64 { o as u64 }
+
+/// A key of the return chain: equal for two states `chain_eq` relates (it reads the same slots, in order).
+pub fn chain_key(a: &AbsState) -> (r: u64) {
+    let lo = crate::infer_norm::dead_lo(a);
+    let mut h: u64 = 0;
+    let mut i = 0;
+    while i < a.stk.len()
+        invariant i <= a.stk.len(),
+        decreases a.stk.len() - i,
+    {
+        let (o, v) = a.stk[i];
+        if o >= lo { match v.kind {
+            Kind::Code(x) => { h = mix(mix(h, low64(o)), x); },
+            Kind::RetAddr(x) => { h = mix(mix(h, low64(o)), !x); },
+            _ => {},
+        } }
+        i += 1;
+    }
+    h
+}
+
+fn mix(h: u64, x: u64) -> u64 { let y = h ^ x; (((y & 0xffff_ffff) as u128 * 0x9E37_79B9_7F4A_7C15) % 0xffff_ffff_ffff_ffc5) as u64 ^ (y >> 32) }
 
 /// `rsp`'s offset goes below the bound (a recursive callee), or `rsp` is not a stack offset.
 pub fn too_deep(a: &AbsState) -> (r: bool) {

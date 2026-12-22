@@ -360,6 +360,18 @@ pub fn got_x(a: &AbsState, r: &NumRel, b: &AbsState, g: Fact) -> (res: bool)
     if n > 64 {
         return false;
     }
+    // one fact alone first: most facts an entry keeps are the successor's own
+    let mut i = 0;
+    while i < n
+        invariant i <= n, n == r.facts@.len(), fact_compat(a@.gpr, a@.stk, b@.gpr, b@.stk, g),
+        decreases n - i,
+    {
+        if let Some((l1, l2)) = comb_x(r.facts[i], r.facts[i], g) {
+            assert(comb_ok(r@.facts[i as int], r@.facts[i as int], g, l1 as int, l2 as int));
+            return true;
+        }
+        i += 1;
+    }
     let mut i1 = 0;
     while i1 < n
         invariant i1 <= n, n == r.facts@.len(), fact_compat(a@.gpr, a@.stk, b@.gpr, b@.stk, g),

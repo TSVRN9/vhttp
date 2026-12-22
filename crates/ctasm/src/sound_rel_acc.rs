@@ -8,7 +8,7 @@ use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge_sse::rep_rel;
+use crate::judge_sse::{rep_end, rep_rel, rep_wok};
 #[cfg(verus_keep_ghost)]
 use crate::rel::*;
 #[cfg(verus_keep_ghost)]
@@ -401,6 +401,46 @@ pub proof fn lemma_rep_rel(e: Env, f: Frame, a: AbsSt, s: MState, pr: Gpr, eb: n
         }
     }
     o
+}
+
+/// Facts that hold cut an end `o + k*eb` stays under to one it still stays under.
+proof fn lemma_rep_end_ind(nv: spec_fn(Var) -> int, fs: Seq<Fact>, pr: Gpr, eb: int, o: int, k: int, h: int)
+    requires forall|j: int| 0 <= j < fs.len() ==> holds(nv, #[trigger] fs[j]), nv(Var::G(pr)) == o, nv(Var::G(Gpr::Rcx)) == k,
+        o + k * eb <= h,
+    ensures o + k * eb <= rep_end(fs, pr, eb, h) <= h,
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        let g = fs.last();
+        assert forall|j: int| 0 <= j < fs.drop_last().len() implies holds(nv, #[trigger] fs.drop_last()[j]) by { assert(holds(nv, fs[j])); }
+        lemma_rep_end_ind(nv, fs.drop_last(), pr, eb, o, k, h);
+        assert(holds(nv, fs[fs.len() - 1]));
+        if g.t0.v == Var::G(pr) && g.t0.a == 1 && g.t1.v == Var::G(Gpr::Rcx) && g.t1.a == eb && g.t2.a == 0 {
+            let z = nv(g.t2.v);
+            assert(g.t0.a as int * o == o) by (nonlinear_arith) requires g.t0.a as int == 1;
+            assert(g.t1.a as int * k == k * eb) by (nonlinear_arith) requires g.t1.a as int == eb;
+            assert(g.t2.a as int * z == 0) by (nonlinear_arith) requires g.t2.a as int == 0;
+        }
+    }
+}
+
+/// Rule REP-END: a `rep` extent under `h` is under the end the state's facts cut `h` to.
+#[verifier::spinoff_prover]
+pub proof fn lemma_rep_end(e: Env, f: Frame, a: AbsSt, s: MState, pr: Gpr, eb: nat, x: u64, k: nat, o: int, h: int)
+    requires a.gpr.len() == 16, rel_ok(e, f, a, s), rep_wok(a, pr), pr != Gpr::Rcx, x == s.gpr[gpr_index(pr) as int], k == s.gpr[1],
+        ptr_off(f, gpr(a, pr).kind->Ptr_0, o, x), gpr(a, pr).range.lo <= o <= gpr(a, pr).range.hi,
+        gpr(a, Gpr::Rcx).kind is Num, val_ok(f, gpr(a, Gpr::Rcx), s.gpr[1]), gpr(a, Gpr::Rcx).range.lo >= 0, o + k * eb <= h,
+    ensures o + k * eb <= rep_end(a.rel.facts, pr, eb as int, h) <= h,
+{
+    let c = gpr(a, Gpr::Rcx);
+    lemma_rep_off(f, gpr(a, pr), x, o);
+    crate::sound_rel::lemma_rep_num(f, c, c, s.gpr[1]);
+    crate::sound_val::lemma_win_val(f, c, s.gpr[1]);
+    assert(gpr_index(Gpr::Rcx) == 1);
+    let nv = nu(e, f, a, s);
+    assert(nv(Var::G(pr)) == o && nv(Var::G(Gpr::Rcx)) == k);
+    reveal(rel_ok);
+    lemma_rep_end_ind(nv, a.rel.facts, pr, eb as int, o, k as int, h);
 }
 
 } // verus!

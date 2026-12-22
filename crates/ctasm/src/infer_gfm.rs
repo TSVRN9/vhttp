@@ -917,6 +917,40 @@ pub fn project(s: &mut Sys, cap: usize) {
     }
 }
 
+fn dead_ev(x: EV, lo: i128) -> bool { match x { EV::Post(Var::S(o)) => o < lo, _ => false } }
+
+fn add_dead(out: &mut Vec<EV>, ts: &Vec<(EV, i128)>, lo: i128) {
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(),
+        decreases ts.len() - k,
+    {
+        if dead_ev(ts[k].0, lo) && !has_ev(out, ts[k].0) { out.push(ts[k].0); }
+        k += 1;
+    }
+}
+
+/// Eliminates the stack slots below `lo` (dead after the edge, `infer_norm::dead_lo`) from a projected system: what two
+/// live variables have through a dead slot alone (`rbx = s`, `s <= L0` after a callee's `pop %rbx`) becomes theirs.
+pub fn drop_dead(s: &mut Sys, lo: i128, cap: usize) {
+    let mut vs: Vec<EV> = Vec::new();
+    let mut k = 0;
+    while k < s.ri.len()
+        invariant k <= s.ri.len(),
+        decreases s.ri.len() - k,
+    { add_dead(&mut vs, &s.ri[k].ts, lo); k += 1; }
+    let mut k = 0;
+    while k < s.rc.len()
+        invariant k <= s.rc.len(),
+        decreases s.rc.len() - k,
+    { add_dead(&mut vs, &s.rc[k].ts, lo); k += 1; }
+    while vs.len() > 0
+        decreases vs.len(),
+    {
+        if let Some(v) = vs.pop() { cpivot(s, v); fm(s, v, cap); }
+    }
+}
+
 pub fn has_pre(ts: &Vec<(EV, i128)>) -> bool {
     let mut k = 0;
     while k < ts.len()

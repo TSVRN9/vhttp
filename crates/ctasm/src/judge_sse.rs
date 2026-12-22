@@ -7,6 +7,8 @@ use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::*;
 #[cfg(verus_keep_ghost)]
+use crate::rel::{Fact, Var};
+#[cfg(verus_keep_ghost)]
 use crate::sem_sse::sel;
 #[cfg(verus_keep_ghost)]
 use crate::taint::*;
@@ -219,9 +221,38 @@ pub open spec fn rep_rel(e: Env, a: AbsSt, pr: Gpr, eb: int, wr: bool) -> Option
     }
 }
 
+/// The windows of `pr` (a pointer) and `rcx` are under 2^64 wide, so a fact reads the offset and the count (`rel::nu`).
+pub open spec fn rep_wok(a: AbsSt, pr: Gpr) -> bool {
+    let p = gpr(a, pr);
+    let c = gpr(a, Gpr::Rcx);
+    p.kind is Ptr && !(p.kind->Ptr_0 is Len) && p.range.hi < p.range.lo + two64() && c.range.hi < c.range.lo + two64()
+}
+
+/// Rule REP-END (docs/design/ct-asm.md §15.3): the fact `pr + eb*rcx + c <= 0` ends a span at `-c`.
+pub open spec fn rep_cut(g: Fact, pr: Gpr, eb: int, h: int) -> int {
+    if g.t0.v == Var::G(pr) && g.t0.a == 1 && g.t1.v == Var::G(Gpr::Rcx) && g.t1.a == eb && g.t2.a == 0 && -g.c < h { -g.c } else { h }
+}
+
+/// The least end `h` and the facts `fs` give (`rep_cut`).
+pub open spec fn rep_end(fs: Seq<Fact>, pr: Gpr, eb: int, h: int) -> int
+    decreases fs.len(),
+{
+    if fs.len() == 0 { h } else { rep_cut(fs.last(), pr, eb, rep_end(fs.drop_last(), pr, eb, h)) }
+}
+
+/// The region a `rep` pointer (in `pr`) covers and the end of its span (`rep_reg0`), cut to the end the facts give
+/// (`rep_end`): the window's end is the pointer's and the count's largest together, which no run may reach (memset's
+/// `rdi + 8*rcx` after its alignment head).
+pub open spec fn rep_reg(e: Env, a: AbsSt, pr: Gpr, eb: int, wr: bool) -> Option<(Region, int)> {
+    match rep_reg0(e, a, pr, eb, wr) {
+        Some((r, h)) => Some((r, if rep_wok(a, pr) { rep_end(a.rel.facts, pr, eb, h) } else { h })),
+        None => None,
+    }
+}
+
 /// The region a `rep` pointer (in `pr`) covers and the end of its span: by its window (`rep_span`) or by the facts
 /// (`rep_rel`).
-pub open spec fn rep_reg(e: Env, a: AbsSt, pr: Gpr, eb: int, wr: bool) -> Option<(Region, int)> {
+pub open spec fn rep_reg0(e: Env, a: AbsSt, pr: Gpr, eb: int, wr: bool) -> Option<(Region, int)> {
     let p = gpr(a, pr);
     let c = gpr(a, Gpr::Rcx);
     match rep_span(e, p, c, eb, wr) {

@@ -744,6 +744,11 @@ a later cleanup may retire `lt` into N4. Retiring it now would re-prove every le
 - `rep movs`/`rep stos`: the extent is `8*rcx` (or `rcx`). With N1, N2 and N4 it is bounded by a fact
   `G(rdi) + 8*G(rcx) - G(end) <= 0` that infer carries from memcpy's prologue, where `end` is `G(rdi) + n` at entry.
   This is the same `span_rel` check, so there is no memcpy-specific rule (the coordinator's preference).
+- **REP-END**: what a `rep movs`/`rep stos` writes (or reads) ends at the least of its window's end and `-c` for each
+  NUM fact `G(ptr) + eb*G(rcx) + c <= 0` of the entry (`judge_sse::rep_reg`), when both windows are under 2^64 wide. The
+  window's end adds the largest offset to the largest count, which no run reaches together: memset's head moves the
+  pointer by `k <= 7` and shortens the count by `k`. The rule only narrows a span already in bounds, and it keeps the
+  slots right after a zeroed stack buffer (docs/rca/2026-12-22-ctasm-rep-end.md).
 - `infer` (untrusted):
   - thresholds: a widened bound jumps to the nearest constant that a `cmp $K` in the function compares with, and only
     then to the extreme (C3);
@@ -1068,6 +1073,14 @@ already carry callee-saved facts through the callee's body. It is added only if 
       memory operand fails on windows gets the strongest entailed span fact, in both `g` and `at.rel`. Emission
       checks every witness with the checker's own `farkas_x`/`cwit_x`/`dead_x`, drops the facts no witness
       covers, and repeats. `infer` tries the NUM path first and falls back to gdom when `check_cert` rejects it.
+    - INF-7 (infer only). An entry records no stack slot more than 128 bytes below `rsp` (`infer_norm::live_x`), and
+      the return chain that keys entries ignores return addresses there: dead frames neither fill the facts an entry
+      keeps nor split its entries. A round of emission makes the witnesses only of entries that lost facts since; a
+      dropped fact's witnesses into its entry go with it (`cut_all`). Emission has its own fuel and says when it is
+      gone (docs/rca/2026-12-22-ctasm-dead-slots.md, docs/rca/2026-12-22-ctasm-emit-fuel.md).
+      A join proposes the bound by a view length of each number that is a different point on each side (`point_links`),
+      and an edge narrowed to its target's window is repeated when the join widens that window
+      (docs/rca/2026-12-22-ctasm-point-links.md).
     - LOADER2 (infer only). A span fact FM's capped component misses (many length facts) is found by `chain`, a
       goal-directed search: at most three non-window unit rows, windows first, then rows that shorten the residue,
       then two-term rows (16 tries a step). `mirror` uses it after FM, also with each two- or three-term congruence its

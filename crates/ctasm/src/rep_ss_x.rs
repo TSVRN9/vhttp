@@ -3,6 +3,7 @@ use crate::elf::Image;
 use crate::isa::*;
 use crate::post_xm::*;
 use crate::post_xv::*;
+use crate::rel::Var;
 use crate::seed::Seed;
 use crate::taint::*;
 use crate::taint_ops::clone_state;
@@ -59,6 +60,48 @@ fn rep_span_x(img: &Image, seed: &Seed, depth: u64, p: AbsVal, c: AbsVal, eb: i1
     }
 }
 
+/// `rep_end` over the first `n` facts, `h` the end the windows give.
+fn rep_end_x(a: &AbsState, pr: Gpr, eb: i128, h: i128) -> (r: i128)
+    requires 1 <= eb <= 8,
+    ensures r == rep_end(a@.rel.facts, pr, eb as int, h as int), r <= h,
+{
+    let ghost fs = a@.rel.facts;
+    let mut r = h;
+    let mut j = 0;
+    proof { assert(fs.take(0).len() == 0); }
+    while j < a.rel.facts.len()
+        invariant j <= a.rel.facts@.len(), fs == a@.rel.facts, fs == a.rel.facts@, r <= h, 1 <= eb <= 8,
+            r == rep_end(fs.take(j as int), pr, eb as int, h as int),
+        decreases a.rel.facts.len() - j,
+    {
+        let g = a.rel.facts[j];
+        proof {
+            assert(fs.take(j + 1).drop_last() =~= fs.take(j as int));
+            assert(fs.take(j + 1).last() == g);
+        }
+        if crate::rel_x::eq_var(g.t0.v, Var::G(pr)) && g.t0.a == 1 && crate::rel_x::eq_var(g.t1.v, Var::G(Gpr::Rcx)) && g.t1.a as i128 == eb
+            && g.t2.a == 0 && g.c > i128::MIN && -g.c < r {
+            r = -g.c;
+        }
+        j += 1;
+    }
+    proof { assert(fs.take(fs.len() as int) =~= fs); }
+    r
+}
+
+/// `rep_wok`.
+fn rep_wok_x(a: &AbsState, pr: Gpr) -> (r: bool)
+    requires wf(a@),
+    ensures r == rep_wok(a@, pr),
+{
+    let p = gpr_x(a, pr);
+    let c = gpr_x(a, Gpr::Rcx);
+    let k = match p.kind { Kind::Ptr(Region::Len(_)) => false, Kind::Ptr(_) => true, _ => false };
+    let pw = match p.range.hi.checked_sub(p.range.lo) { Some(d) => d < 0x1_0000_0000_0000_0000, None => p.range.hi < p.range.lo };
+    let cw = match c.range.hi.checked_sub(c.range.lo) { Some(d) => d < 0x1_0000_0000_0000_0000, None => c.range.hi < c.range.lo };
+    k && pw && cw
+}
+
 /// `rep_reg`: the region and the span's end.
 pub fn rep_reg_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, pr: Gpr, c: AbsVal, eb: i128, wr: bool) -> (r: Option<(Region, i128)>)
     requires wf(a@), ranges_ok(a@), c == gpr(a@, Gpr::Rcx), vok(c), c.kind is Num, 0 <= c.range.hi, 1 <= eb <= 8,
@@ -66,6 +109,20 @@ pub fn rep_reg_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, pr: Gpr, c:
         r matches Some((k, h)) ==> rep_reg(env(*img, *seed, depth as nat), a@, pr, eb as int, wr) == Some((k, h as int))
             && gpr(a@, pr).kind == Kind::Ptr(k) && gpr(a@, pr).range.hi + c.range.hi * eb <= i128_max(),
         r is None ==> rep_reg(env(*img, *seed, depth as nat), a@, pr, eb as int, wr) is None,
+{
+    match rep_reg0_x(img, seed, depth, a, pr, c, eb, wr) {
+        Some((k, h)) => Some((k, if rep_wok_x(a, pr) { rep_end_x(a, pr, eb, h) } else { h })),
+        None => None,
+    }
+}
+
+/// `rep_reg0`: the region and the span's end.
+fn rep_reg0_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, pr: Gpr, c: AbsVal, eb: i128, wr: bool) -> (r: Option<(Region, i128)>)
+    requires wf(a@), ranges_ok(a@), c == gpr(a@, Gpr::Rcx), vok(c), c.kind is Num, 0 <= c.range.hi, 1 <= eb <= 8,
+    ensures
+        r matches Some((k, h)) ==> rep_reg0(env(*img, *seed, depth as nat), a@, pr, eb as int, wr) == Some((k, h as int))
+            && gpr(a@, pr).kind == Kind::Ptr(k) && gpr(a@, pr).range.hi + c.range.hi * eb <= i128_max(),
+        r is None ==> rep_reg0(env(*img, *seed, depth as nat), a@, pr, eb as int, wr) is None,
 {
     let p = gpr_x(a, pr);
     match rep_span_x(img, seed, depth, p, c, eb, wr) {

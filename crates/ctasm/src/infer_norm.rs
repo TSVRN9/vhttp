@@ -74,6 +74,51 @@ pub fn points_x(s: AbsState) -> (r: AbsState) {
     AbsState { gpr, flags: s.flags, xmm: s.xmm, mem: s.mem, stk, cmp: s.cmp, depth: s.depth, lens: s.lens, rel: s.rel }
 }
 
+/// The offset below which a stack slot is dead: the red zone's end, 128 bytes under `rsp`.
+pub fn dead_lo(s: &AbsState) -> (r: i128) {
+    if s.gpr.len() == 16 && matches!(s.gpr[4].kind, Kind::Ptr(Region::Stack)) && s.gpr[4].range.lo > i128::MIN + 128 { s.gpr[4].range.lo - 128 } else { i128::MIN }
+}
+
+fn dead_term(t: Term, lo: i128) -> bool { match t.v { Var::S(o) => t.a != 0 && o < lo, _ => false } }
+
+/// `s` without its dead stack slots (`dead_lo`) and the NUM facts that name one. A returned callee's frame is written
+/// before it is read, so its slots serve nothing; kept, they fill the facts an entry may hold (`infer_g::FCAP`) and
+/// their old return addresses split the entries (docs/rca/2026-12-22-ctasm-dead-slots.md).
+pub fn live_x(s: AbsState) -> (r: AbsState) {
+    let lo = dead_lo(&s);
+    let mut stk: Vec<(i128, AbsVal)> = Vec::new();
+    let mut k = 0;
+    while k < s.stk.len()
+        invariant k <= s.stk.len(),
+        decreases s.stk.len() - k,
+    {
+        if s.stk[k].0 >= lo { stk.push(s.stk[k]); }
+        k += 1;
+    }
+    if stk.len() == s.stk.len() { return s; }
+    let mut facts: Vec<Fact> = Vec::new();
+    let mut k = 0;
+    while k < s.rel.facts.len()
+        invariant k <= s.rel.facts.len(),
+        decreases s.rel.facts.len() - k,
+    {
+        let f = s.rel.facts[k];
+        if !dead_term(f.t0, lo) && !dead_term(f.t1, lo) && !dead_term(f.t2, lo) { facts.push(f); }
+        k += 1;
+    }
+    let mut cong: Vec<Cong> = Vec::new();
+    let mut k = 0;
+    while k < s.rel.cong.len()
+        invariant k <= s.rel.cong.len(),
+        decreases s.rel.cong.len() - k,
+    {
+        let c = s.rel.cong[k];
+        if !dead_term(Term { v: c.v, a: 1 }, lo) { cong.push(c); }
+        k += 1;
+    }
+    AbsState { gpr: s.gpr, flags: s.flags, xmm: s.xmm, mem: s.mem, stk, cmp: s.cmp, depth: s.depth, lens: s.lens, rel: NumRel { facts, cong } }
+}
+
 /// `s` with its region claims in normal form; the registers, flags, stack slots and the rest are moved unchanged.
 pub fn norm_x(s: AbsState) -> (r: AbsState) {
     let mut mem: Vec<RegionTaint> = Vec::new();

@@ -7,7 +7,7 @@ use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{gpr, set_gpr, span_ok, Env};
 #[cfg(verus_keep_ghost)]
-use crate::judge_sse::{imax0, post_rep, rep_adv, rep_elt, rep_reg, rep_rel, rep_span};
+use crate::judge_sse::{imax0, post_rep, rep_adv, rep_elt, rep_reg, rep_reg0, rep_rel, rep_span, rep_wok};
 #[cfg(verus_keep_ghost)]
 use crate::rel::rel_ok;
 #[cfg(verus_keep_ghost)]
@@ -161,15 +161,15 @@ pub proof fn lemma_rep_span(e: Env, f: Frame, s: MState, p: AbsVal, c: AbsVal, e
     o
 }
 
-/// A `rep` pointer's region, offset and span over `k` elements (`rep_reg`): by its window (`lemma_rep_span`) or by the
+/// A `rep` pointer's region, offset and span over `k` elements (`rep_reg0`): by its window (`lemma_rep_span`) or by the
 /// facts (`sound_rel_acc::lemma_rep_rel`).
 #[verifier::spinoff_prover]
-pub proof fn lemma_rep_reg(e: Env, f: Frame, a: AbsSt, s: MState, pr: Gpr, eb: nat, wr: bool, x: u64, k: nat) -> (o: int)
-    requires desc(e, f, a, s), rel_ok(e, f, a, s), 1 <= eb <= 8, rep_reg(e, a, pr, eb as int, wr) is Some, pr == Gpr::Rdi || pr == Gpr::Rsi,
+proof fn lemma_rep_reg0(e: Env, f: Frame, a: AbsSt, s: MState, pr: Gpr, eb: nat, wr: bool, x: u64, k: nat) -> (o: int)
+    requires desc(e, f, a, s), rel_ok(e, f, a, s), 1 <= eb <= 8, rep_reg0(e, a, pr, eb as int, wr) is Some, pr == Gpr::Rdi || pr == Gpr::Rsi,
         x == s.gpr[gpr_index(pr) as int], k == s.gpr[1], gpr(a, Gpr::Rcx).kind is Num, gpr(a, Gpr::Rcx).range.hi >= 0,
         gpr(a, Gpr::Rcx).range.lo >= 0,
     ensures ({
-        let (r, h) = rep_reg(e, a, pr, eb as int, wr)->Some_0;
+        let (r, h) = rep_reg0(e, a, pr, eb as int, wr)->Some_0;
         let p = gpr(a, pr);
         let c = gpr(a, Gpr::Rcx);
         &&& p.kind == Kind::Ptr(r) && ptr_off(f, r, o, x) && p.range.lo <= o <= p.range.hi
@@ -194,6 +194,34 @@ pub proof fn lemma_rep_reg(e: Env, f: Frame, a: AbsSt, s: MState, pr: Gpr, eb: n
             requires o <= p.range.hi, k <= c.range.hi, 1 <= eb;
         o
     }
+}
+
+/// A `rep` pointer's region, offset and span over `k` elements (`rep_reg`): `rep_reg0`'s, its end cut
+/// by the facts (`sound_rel_acc::lemma_rep_end`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_rep_reg(e: Env, f: Frame, a: AbsSt, s: MState, pr: Gpr, eb: nat, wr: bool, x: u64, k: nat) -> (o: int)
+    requires desc(e, f, a, s), rel_ok(e, f, a, s), 1 <= eb <= 8, rep_reg(e, a, pr, eb as int, wr) is Some, pr == Gpr::Rdi || pr == Gpr::Rsi,
+        x == s.gpr[gpr_index(pr) as int], k == s.gpr[1], gpr(a, Gpr::Rcx).kind is Num, gpr(a, Gpr::Rcx).range.hi >= 0,
+        gpr(a, Gpr::Rcx).range.lo >= 0,
+    ensures ({
+        let (r, h) = rep_reg(e, a, pr, eb as int, wr)->Some_0;
+        let p = gpr(a, pr);
+        let c = gpr(a, Gpr::Rcx);
+        &&& p.kind == Kind::Ptr(r) && ptr_off(f, r, o, x) && p.range.lo <= o <= p.range.hi
+        &&& o + k * eb <= p.range.hi + c.range.hi * eb && p.range.hi + c.range.hi * eb <= i128_max()
+        &&& o + k * eb <= h && h <= i128_max() && c.range.lo <= k <= c.range.hi
+        &&& (k > 0 ==> span_at(e, f, r, o, x, (k * eb) as nat))
+        &&& (wr ==> wreg(e, r))
+    }),
+{
+    let c = gpr(a, Gpr::Rcx);
+    let o = lemma_rep_reg0(e, f, a, s, pr, eb, wr, x, k);
+    if rep_wok(a, pr) {
+        let h = rep_reg0(e, a, pr, eb as int, wr)->Some_0.1;
+        assert(gpr_index(Gpr::Rcx) == 1 && val_ok(f, a.gpr[1], s.gpr[1]));
+        crate::sound_rel_acc::lemma_rep_end(e, f, a, s, pr, eb, x, k, o, h);
+    }
+    o
 }
 
 /// What the memory and abstract state after a `rep` have in common with the one before.

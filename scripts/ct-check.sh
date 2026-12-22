@@ -135,7 +135,8 @@ unset RUSTFLAGS
 # (cg=3000), semconf under 1 s (60), the ctmir eval/interp tests 76 s including a cold build (800) and eval_probe 48 s (600).
 t=300
 cg=3000
-# The asm stage (ct-front over each linked executable) took 180-187 s of CPU at load (2026-12-18, COORD-CT88): ta=2000.
+# The asm stage (ct-front over the linked executable) takes about 1350 s of CPU (2026-12-22, 40 roots): ta=2000, under the
+# 10x margin of the others, so a slower machine may need more.
 ta=2000
 
 front $t check "$CT_OUT/fixtures/mir-ct_fixtures.json" "$CT_OUT/fixtures/report-ct_fixtures.txt" "$fx/manifest.txt"
