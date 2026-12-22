@@ -108,7 +108,7 @@ pub fn holds_x(img: &Image, sym: u64, bs: &[u8]) -> (r: bool)
     true
 }
 
-proof fn lemma_rel_none(rels: Seq<Rel>, base: u64, a: int, d: u8, n: nat)
+pub proof fn lemma_rel_none(rels: Seq<Rel>, base: u64, a: int, d: u8, n: nat)
     requires n <= rels.len(), forall|j: int| 0 <= j < n ==> !(base + (#[trigger] rels[j]).off <= a < base + rels[j].off + 8),
     ensures rel_byte(rels, base, a, d, n) == d,
     decreases n,

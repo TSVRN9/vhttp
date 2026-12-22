@@ -296,8 +296,9 @@ pub proof fn lemma_sys_step(z: Fix, s: MState, k: nat, o: int)
     hide(dec0);
     hide(code_in);
     lemma_fetch(z, s, o);
-    assert(s.rip != z.ret || s.gpr[4] != wrap(z.rsp0 + 8));
     assert(z.at + z.bs.len() <= u64::MAX) by { reveal(code_in); }
+    assert(s.rip == z.at + o);
+    assert(s.rip != z.ret || s.gpr[4] != wrap(z.rsp0 + 8));
     lemma_rip(z, o, 2, 0, o + 2);
     lemma_dec_sys(z, s, o);
     assert(!(s.rip == z.ret && s.gpr[4] == wrap(z.rsp0 + 8)));

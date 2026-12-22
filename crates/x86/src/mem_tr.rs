@@ -127,17 +127,17 @@ pub proof fn x_branch(t: Tr, o: int, op: Alu, r: Gpr, q: Opnd, l: nat, c: Cond, 
     more(t1, s2, t1.tr + ev)
 }
 
-/// A 64-bit ADD, SUB, OR or XOR into a register.
+/// A 64-bit ADD, SUB, OR, XOR or AND into a register.
 pub proof fn x_alu(t: Tr, o: int, op: Alu, r: Gpr, q: Opnd, l: nat) -> (u: Tr)
     requires
         ok(t), next_is(t, o, alu(op, rg(r), q), l), r != Gpr::Rsp,
-        op is Add || op is Sub || op is Or || op is Xor,
+        op is Add || op is Sub || op is Or || op is Xor || op is And,
         q is Reg || (q matches Opnd::Imm(k) && 0 <= k),
     ensures
         ok(u), u.z == t.z, u.s0 == t.s0, u.m == t.m + 1, u.tr == t.tr.push(p(t.z.at, o)),
         ({
             let (a, b) = (gv(t.s, r), src_val(t.s, q));
-            u.s == set_r(t, o + l, r, if op is Add { wrap(a + b) } else if op is Sub { wrap(a - b) } else if op is Or { a | b } else { a ^ b },
+            u.s == set_r(t, o + l, r, if op is Add { wrap(a + b) } else if op is Sub { wrap(a - b) } else if op is Or { a | b } else if op is Xor { a ^ b } else { a & b },
                 u.s.flags)
         }),
 {

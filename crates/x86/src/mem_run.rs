@@ -26,8 +26,8 @@ verus! {
 /// inside the routine, its address and its bytes. For a routine that is run on its own `sp` is `rsp0`.
 pub struct Fix { pub ctx: Ctx, pub e: Env, pub ret: u64, pub rsp0: u64, pub sp: u64, pub at: u64, pub bs: Seq<u8> }
 
-/// The run does not end inside the routine: by `rsp`, or since the end lies past every instruction of it.
-pub open spec fn away(z: Fix) -> bool { z.sp != wrap(z.rsp0 + 8) || z.ret > z.at + z.bs.len() - 15 }
+/// The run does not end inside the routine: by `rsp`, or since the end is not the address of an instruction of it.
+pub open spec fn away(z: Fix) -> bool { z.sp != wrap(z.rsp0 + 8) || z.ret > z.at + z.bs.len() - 15 || z.ret < z.at }
 
 pub open spec fn pc(z: Fix, o: int) -> u64 { (z.at + o) as u64 }
 
@@ -250,7 +250,7 @@ pub proof fn f_mov(fs: u64, s: MState, r: Gpr, o: Opnd, l: nat)
 pub proof fn f_alu(fs: u64, s: MState, op: Alu, r: Gpr, o: Opnd, l: nat)
     requires
         state_ok(s), o is Reg || (o matches Opnd::Imm(k) && 0 <= k),
-        op is Add || op is Sub || op is Cmp || op is Test || op is Or || op is Xor,
+        op is Add || op is Sub || op is Cmp || op is Test || op is Or || op is Xor || op is And,
     ensures ({
         let (a, b) = (gv(s, r), src_val(s, o));
         let v = alu_val(op, Width::W8, a, b, false);
@@ -294,6 +294,7 @@ pub proof fn f_vals(a: u64, b: u64)
         alu_val(Alu::Sub, Width::W8, a, b, false) == wrap(a - b),
         alu_val(Alu::Or, Width::W8, a, b, false) == a | b,
         alu_val(Alu::Xor, Width::W8, a, b, false) == a ^ b,
+        alu_val(Alu::And, Width::W8, a, b, false) == a & b,
 {
 }
 
