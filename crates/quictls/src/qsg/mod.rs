@@ -56,10 +56,22 @@ use inv::*;
 
 verus! {
 
-/// The memory the glue holds of its own: the stash's datagram (at most `MAX_UDP_PAYLOAD` bytes), the key slots and
-/// the transport parameters' parser but for its ID set, which `TlsTp::mem_len` counts.
-pub open spec fn qsg_own_mem() -> nat {
-    0x1_0000
+/// T7: `QuicServerG`'s own fields, its glue and TLS not included (each counts itself; rustc checks it, at the end of this
+/// file): the key slots, the key phase, the next secrets, and the transport parameters' parser and its result, whose heap
+/// buffers `TlsTp::mem_len` counts.
+pub const QSG_OWN_BYTES: usize = 2048;
+
+/// D13's stash: a well-formed buffer reserved for at most one UDP payload.
+pub open spec fn stash_wf(s: Option<(CapVec<u8>, PathId)>) -> bool {
+    s matches Some((v, _)) ==> v.wf() && v.cap() <= MAX_UDP_PAYLOAD
+}
+
+/// The bytes the stash reserves.
+pub open spec fn stash_bytes(s: Option<(CapVec<u8>, PathId)>) -> nat {
+    match s {
+        Some((v, _)) => v.cap(),
+        None => 0,
+    }
 }
 
 pub struct QuicServerG<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> {
@@ -119,12 +131,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         &&& self.s.wf()
         &&& self.tls.wf()
         &&& quic::api::p4d::opt_kp_wf(self.kp)
-        &&& self.stash matches Some((v, _)) ==> v.wf()
+        &&& stash_wf(self.stash)
         &&& qsg_inv(self.view())
     }
 
+    /// T7: the glue's, TLS's, the stash's and the struct's own bytes.
     pub open spec fn mem_len(&self) -> nat {
-        self.s.mem_len() + self.tls.mem_len() + qsg_own_mem()
+        self.s.mem_len() + self.tls.mem_len() + QSG_OWN_BYTES as nat + stash_bytes(self.stash)
     }
 
     pub proof fn lemma_wf(&self)
@@ -144,10 +157,22 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         assert(quic::recv_stream::event_views(ev).len() == ev.len());
         self.tls.lemma_wf();
         lemma_qs_mem_parts();
+        if crate::qsg::tls_tp::tp_open(self.tls.view().hs) {
+            // No streams yet, so the parser's bytes are in their share.
+            assert(!self.s.view().conn.v_peer_tp_known_spec()) by { reveal(crate::qsg::inv::qsg_phase_ok); }
+            self.s.lemma_mem_early();
+        }
     }
 }
 
 } // verus!
+
+type OwnProbe = QuicServerG<'static, quic::conn::Connection, tls::hs_exec::ServerHandshake<'static>, h3::conn::H3Conn,
+    quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>;
+const _: () = assert!(
+    core::mem::size_of::<OwnProbe>() <= core::mem::size_of::<quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>()
+        + core::mem::size_of::<tls::hs_exec::ServerHandshake<'static>>() + QSG_OWN_BYTES
+);
 
 // Duvet exceptions the old `quictls::server` carried (moved here by the cutover, unchanged): what RFC 8446 and RFC 9001
 // leave to a TLS record layer, to 0-RTT, or to a client, none of which the glue has.

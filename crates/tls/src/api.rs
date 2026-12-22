@@ -101,7 +101,7 @@ pub closed spec fn c_tls_drop() -> nat {
 /// The memory one handshake holds at most (T7): its two ClientHello parsers' buffers (CH1's kept fields, the
 /// extension bitmaps), our transport parameters and a constant for the fixed-size machines.
 pub closed spec fn mem_tls() -> nat {
-    0x10_0000
+    0x3_2000
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -112,7 +112,7 @@ pub proof fn lemma_tls_cost_values()
         c_tls_flight() == 0x6A0_0000,
         c_tls_new() == 0x3_1000,
         c_tls_drop() == 0x100,
-        mem_tls() == 0x10_0000,
+        mem_tls() == 0x3_2000,
         TLS_SEND_MAX == 0x1_06FA,
 {
 }
@@ -286,7 +286,7 @@ pub trait TlsApi<'a>: Sized {
             } else {
                 0
             },            tls_params_fit(tls_events(r.1@)),
-            // Over the connection (cat-C15-crypto-write (i)): the call's sends plus what its end phase may still send
+            // Over the connection: the call's sends plus what its end phase may still send
             // fit what its start phase may still send, `TLS_SEND_MAX` from a new handshake.
             tls_send_bytes(tls_events(r.1@)) + crate::send_bound::send_pot(final(self).view().hs.phase)
                 <= crate::send_bound::send_pot(old(self).view().hs.phase),

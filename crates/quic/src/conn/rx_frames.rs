@@ -169,8 +169,9 @@ impl Connection {
 
     /// NEW_CONNECTION_ID or RETIRE_CONNECTION_ID, in a packet with this DCID.
     #[verifier::spinoff_prover]
-    pub(super) fn on_cid_frame(&mut self, Ghost(path): Ghost<PathId>, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN]) -> (r: Result<(), u64>)
+    pub(super) fn on_cid_frame(&mut self, Ghost(path): Ghost<PathId>, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
+            old(bud).n() >= c_frame(f@),
             old(self).wf(),
             frame_wf(f@),
             f@ is NewConnectionId || f@ is RetireConnectionId,
@@ -179,6 +180,7 @@ impl Connection {
             r is Err ==> final(self).lc == old(self).lc,
             // What the frame did (api_spec/frame_fx.rs).
             r is Ok ==> frame_fx(old(self).view_spec(), final(self).view_spec(), path, dcid@, f@),
+            old(bud).n() - final(bud).n() <= c_frame(f@),
             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).amp_grew(*old(self)),
@@ -195,6 +197,42 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
     {
+        match f {
+            Frame::NewConnectionId { .. } => self.on_new_cid_frame(Ghost(path), dcid, f, rand, Tracked(bud)),
+            _ => self.on_retire_cid_frame(Ghost(path), dcid, f, rand, Tracked(bud)),
+        }
+    }
+
+    /// What `on_cid_frame` ensures of `n`, from `o` (one spec for its two arms).
+    pub(super) open(super) spec fn cid_frame_post(o: Connection, n: Connection, path: PathId, dcid: Seq<u8>, f: SpecFrame, rand: Seq<u8>, r: Result<(), u64>) -> bool {
+        &&& r is Err ==> n.lc == o.lc
+        &&& r is Ok ==> frame_fx(o.view_spec(), n.view_spec(), path, dcid, f)
+        &&& n.phase_spec() is Closing ==> n.lc == o.lc
+        &&& n.amp_grew(o)
+        &&& n.wf()
+        &&& n.frames_kept(o)
+        &&& (r matches Err(c) ==> c <= VARINT_MAX)
+        &&& (r matches Err(c) ==> allowed_conn_frame_err(o.rx_limits(PacketKind::OneRtt), dcid, f, c))
+        &&& (exists|c: u64| #[trigger] allowed_conn_frame_err(o.rx_limits(PacketKind::OneRtt), dcid, f, c)) ==> r is Err
+        &&& Connection::rs_kept(o, n)
+        &&& Connection::streams_cut(o, n)
+        &&& Connection::rx_quiet(o, n)
+        &&& Connection::n9_from(o, n, rand_cids(rand), rand_chals(rand), rand_spin(rand))
+    }
+
+    /// `on_cid_frame` for NEW_CONNECTION_ID.
+    #[verifier::spinoff_prover]
+    fn on_new_cid_frame(&mut self, Ghost(path): Ghost<PathId>, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(bud).n() >= c_frame(f@),
+            old(self).wf(),
+            frame_wf(f@),
+            f@ is NewConnectionId,
+            dcid@.len() <= MAX_CID_LEN,
+        ensures
+            Connection::cid_frame_post(*old(self), *final(self), path, dcid@, f@, rand@, r),
+            old(bud).n() - final(bud).n() <= c_frame(f@),
+    {
         proof { reveal(parts::wf_parts); }
         match f {
             Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => {
@@ -207,6 +245,7 @@ impl Connection {
                     cid.as_slice(),
                     *reset_token,
                     limit,
+                    Tracked(bud),
                 );
                 if let Err(c) = r {
                     return Err(c);
@@ -215,9 +254,9 @@ impl Connection {
                     self.lemma_after_new_cid(s0);
                 }
                 let ghost p1 = self.peer_cids;
-                self.rewrite_stale(rand);
+                self.rewrite_stale(rand, Tracked(bud));
                 let ghost p2 = self.peer_cids;
-                self.assign_owed(rand);
+                self.assign_owed(rand, Tracked(bud));
                 proof {
                     reveal(frame_fx);
                     lemma_marks_trans(p1, p2, self.peer_cids);
@@ -232,14 +271,34 @@ impl Connection {
                 }
                 Ok(())
             },
+            _ => Ok(()),
+        }
+    }
+
+    /// `on_cid_frame` for RETIRE_CONNECTION_ID.
+    #[verifier::spinoff_prover]
+    fn on_retire_cid_frame(&mut self, Ghost(path): Ghost<PathId>, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(bud).n() >= c_frame(f@),
+            old(self).wf(),
+            frame_wf(f@),
+            f@ is RetireConnectionId,
+            dcid@.len() <= MAX_CID_LEN,
+        ensures
+            Connection::cid_frame_post(*old(self), *final(self), path, dcid@, f@, rand@, r),
+            old(bud).n() - final(bud).n() <= c_frame(f@),
+    {
+        proof { reveal(parts::wf_parts); }
+        match f {
             Frame::RetireConnectionId(s) => {
                 let ghost a0 = self.local_cids.active_spec();
                 proof { reveal(frame_fx); reveal(parts::wf_parts); self.local_cids.lemma_wf(); }
-                match self.local_cids.on_retire(*s, dcid) {
+                match self.local_cids.on_retire(*s, dcid, Tracked(bud)) {
                 Err(c) => Err(c),
                 Ok(None) => Ok(()),
                 Ok(Some(c)) => {
                     let ghost l0 = self.cid_updates@;
+                    tick(Tracked(bud), 1);
                     self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
                     proof {
                         reveal(parts::wf_cidq);
@@ -255,7 +314,7 @@ impl Connection {
                     }
                     // §5.1.1 SHOULD replace.
                     let ghost l1 = self.local_cids;
-                    self.issue_cids(rand);
+                    self.issue_cids(rand, Tracked(bud));
                     proof {
                         assert(*s < l1.next_seq_spec());
                         assert(!local_has_seq(l1.active_spec(), *s));
@@ -286,8 +345,9 @@ impl Connection {
             self.wf_parts(),
             self.wf_streams(),
             self.wf_pn(),
+            self.wf_written(),
             self.wf_pieces(),
-            self.streams == o.streams && self.events == o.events && self.peer_tp == o.peer_tp,
+            self.streams == o.streams && self.dead == o.dead && self.events == o.events && self.peer_tp == o.peer_tp,
             self.cid_updates == o.cid_updates && self.live_i == o.live_i && self.local_cids == o.local_cids,
             self.tokens_registered == o.tokens_registered,
             self.ids == o.ids,

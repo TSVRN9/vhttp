@@ -68,12 +68,15 @@ impl Connection {
         &&& c.peer_tp == o.peer_tp
         &&& c.now == o.now
         &&& c.hs_dl == o.hs_dl
+        &&& c.hs_done == o.hs_done
+        &&& c.tls_left == o.tls_left
         &&& c.hs_path == o.hs_path
         &&& c.local_tp == o.local_tp
         &&& c.complete == o.complete
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled
+        &&& c.tls_out == o.tls_out
         // N9: an rx op polls nothing.
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
@@ -968,19 +971,19 @@ impl Connection {
             PacketKind::Initial => {
                 if len < MIN_INITIAL_DATAGRAM || !self.live_i || path != self.hs_path
                     || !self.ids.initial_scid_ok(p.scid.as_slice()) || !(eq_bytes(dcid, self.ids.odcid())
-                    || self.local_cids.is_active(dcid)) {
+                    || self.local_cids.is_active(dcid, Tracked(bud))) {
                     return false;
                 }
                 self.recv_i.is_duplicate(p.pn, Tracked(bud))
             },
             PacketKind::Handshake => {
-                if !self.live_h || path != self.hs_path || !self.local_cids.is_active(dcid) {
+                if !self.live_h || path != self.hs_path || !self.local_cids.is_active(dcid, Tracked(bud)) {
                     return false;
                 }
                 self.recv_h.is_duplicate(p.pn, Tracked(bud))
             },
             PacketKind::OneRtt => {
-                if !self.complete || !self.local_cids.is_active(dcid) {
+                if !self.complete || !self.local_cids.is_active(dcid, Tracked(bud)) {
                     return false;
                 }
                 self.recv_1.is_duplicate(p.pn, Tracked(bud))
@@ -1005,7 +1008,9 @@ impl Connection {
         ensures
             old(bud).n() - final(bud).n() <= c_rp_add(),
             final(self).wf(),
-            final(self).settled(),
+            final(self).pend@ == pend_empty(),
+            // The first Handshake packet still owes the Initial space's discard (`initial_done`).
+            !(k is Handshake) || !old(self).live_i ==> final(self).settled(),
             final(self).paths == old(self).paths,
             final(self).out_log() == old(self).out_log(),
             final(self).crypto_kept(*old(self)),
@@ -1128,7 +1133,7 @@ impl Connection {
             // packet's gate and record (`c_record`: its new burst allowance, and a Handshake packet's discard), and once the
             // streams the datagram opens. The records an ACK acknowledges are reported by
             // `backlog_step`, one a call at `c_pump_rec`. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md owned by 9b4:
-            // the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
+            // the path tables (Q17, Q18), the reset tokens' walks (Q26, Q27), the frame path's event
             // pushes (Q21), a close (`close_internal`, `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets'
             // and frames' buffers it frees are charged here (`c_pdrop`, `c_dgfix`); their builders are the opening's (Q22-Q25).
             old(bud).n() - final(bud).n() <= c_dgram(crate::protect::plains_view(packets@)),
@@ -1857,7 +1862,7 @@ impl Connection {
     pub(super) fn validate_hs_path_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(self).settled(),
+            old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc(),
         ensures
             final(self).local_cids == old(self).local_cids,
@@ -2109,7 +2114,7 @@ impl Connection {
             Connection::lemma_after_record(*old(self), s1, cx, i);
             s1.lemma_grew_same(*old(self));
         }
-        self.note_peer_used(path, dcid);
+        self.note_peer_used(path, dcid, Tracked(bud));
         let ghost s2 = *self;
         proof {
             s2.lemma_grew_trans(s1, *old(self));
@@ -2121,7 +2126,8 @@ impl Connection {
         }
         match k {
             PacketKind::Handshake => {
-                if !matches!(self.paths.state(self.hs_path), PathState::Validated) {
+                // `live_i` too: the discard is owed however the path was validated (§4.9.1).
+                if self.live_i || !matches!(self.paths.state(self.hs_path), PathState::Validated) {
                     self.validate_hs_path_b(Tracked(bud));
                     proof {
                         Connection::lemma_after_discard(*old(self), s2, *self, cx, i);
@@ -2132,7 +2138,7 @@ impl Connection {
                 }
             },
             PacketKind::OneRtt => {
-                self.after_one_rtt(path, non_probing, pn, now, rand);
+                self.after_one_rtt(path, non_probing, pn, now, rand, Tracked(bud));
                 proof {
                     Connection::lemma_fixed_frame(s2, *self);
                     Connection::lemma_dgram_frame_trans(*old(self), s2, *self);
@@ -2463,7 +2469,7 @@ impl Connection {
                 r
             },
             Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => {
-                let r = self.on_cid_frame(Ghost(path), dcid, f, rand);
+                let r = self.on_cid_frame(Ghost(path), dcid, f, rand, Tracked(bud));
                 proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
                 r
             },

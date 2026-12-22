@@ -299,7 +299,7 @@ impl Streams {
         ensures
             forall|b: bool|
                 {
-                    &&& #[trigger] self.peer_room(b).len() <= self.init_max_streams(b) <= MAX_LOCAL_STREAMS
+                    &&& #[trigger] self.peer_room(b).len() <= self.init_max_streams(b) <= local_streams_max(b)
                     &&& self.peer_open(b).subset_of(self.peer_room(b))
                     &&& self.peer_open(b).len() <= self.peer_room(b).len()
                 },
@@ -310,7 +310,7 @@ impl Streams {
     {
         assert forall|b: bool|
             {
-                &&& #[trigger] self.peer_room(b).len() <= self.init_max_streams(b) <= MAX_LOCAL_STREAMS
+                &&& #[trigger] self.peer_room(b).len() <= self.init_max_streams(b) <= local_streams_max(b)
                 &&& self.peer_open(b).subset_of(self.peer_room(b))
                 &&& self.peer_open(b).len() <= self.peer_room(b).len()
             } by {
@@ -334,7 +334,7 @@ impl Streams {
         requires
             self.wf(),
         ensures
-            self.peer_room(b).len() <= self.init_max_streams(b) <= MAX_LOCAL_STREAMS,
+            self.peer_room(b).len() <= self.init_max_streams(b) <= local_streams_max(b),
             self.peer_open(b).subset_of(self.peer_room(b)),
             self.peer_open(b).len() <= self.peer_room(b).len(),
     {

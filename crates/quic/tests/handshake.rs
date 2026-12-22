@@ -91,13 +91,13 @@ fn local_tp_rules() {
     assert!(!is_local_tp_ok(&TransportParams { original_destination_connection_id: Some(vec![0; 21]), ..ltp() }));
     assert!(is_local_tp_ok(&ltp()));
     assert!(!is_local_tp_ok(&TransportParams { initial_max_streams_uni: 2, ..ltp() }));
-    assert!(!is_local_tp_ok(&TransportParams { initial_max_streams_uni: 101, ..ltp() }));
+    assert!(!is_local_tp_ok(&TransportParams { initial_max_streams_uni: 9, ..ltp() }));
     assert!(!is_local_tp_ok(&TransportParams { initial_max_streams_bidi: 101, ..ltp() }));
     assert!(!is_local_tp_ok(&TransportParams { active_connection_id_limit: 9, ..ltp() }));
     assert!(!is_local_tp_ok(&TransportParams { disable_active_migration: false, ..ltp() }));
     // The edges are accepted.
     assert!(is_local_tp_ok(&TransportParams {
-        initial_max_streams_uni: 100,
+        initial_max_streams_uni: 8,
         initial_max_streams_bidi: 100,
         active_connection_id_limit: 8,
         initial_max_stream_data_bidi_local: 0x1_0000,
@@ -138,7 +138,7 @@ fn rfc9001_a2_iscid_mismatch() {
     let b = hex("0408ffffffffffffffff 05048000ffff 07048000ffff 080110 010480007530 090110
                  0f088394c8f03e515708 06048000ffff");
     assert_eq!(b.len(), 50);
-    let tp = parse_transport_params(&b, true).unwrap();
+    let tp = parse_transport_params(&b, true).0.unwrap();
     assert_eq!(tp.initial_source_connection_id, Some(S1.to_vec()));
     assert_eq!(h.check_peer_tp(&tp), Err(TPE));
 }

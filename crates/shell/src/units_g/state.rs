@@ -43,6 +43,10 @@ pub struct SlotG<S> {
     pub hshake: bool,
 }
 
+/// T7: a slot of the table, its connection's inline fields included (rustc checks it at the shipped types,
+/// qsg_needs.rs): the table is made whole at boot, so an empty slot takes as much.
+pub const SLOT_BYTES: usize = 16384;
+
 pub struct UnitsG<'a, S, R> {
     pub cfg: &'a ServerConfig,
     pub tp: TransportParams,
@@ -160,34 +164,6 @@ pub proof fn lemma_push_contains(s: Seq<u32>, x: u32)
             if i < s.len() {
                 assert(s[i] == y);
             }
-        }
-    }
-}
-
-/// The free list `f0` lists the slots not in use (`used`); without its first, `c`, it lists those neither in use nor `c`.
-pub proof fn lemma_free_popped(f0: Seq<u32>, f1: Seq<u32>, used: Set<ConnId>, c: ConnId)
-    requires
-        f0.len() > 0,
-        f0[0] == c as u32,
-        c < MAX_CONNS,
-        f0.no_duplicates(),
-        f1 == f0.drop_first(),
-        forall|d: ConnId| d < MAX_CONNS ==> (#[trigger] f0.contains(d as u32) <==> !used.contains(d)),
-    ensures
-        forall|d: ConnId| d < MAX_CONNS ==> (#[trigger] f1.contains(d as u32) <==> !(used.contains(d) || d == c)),
-{
-    assert forall|d: ConnId| d < MAX_CONNS implies (#[trigger] f1.contains(d as u32) <==> !(used.contains(d) || d == c)) by {
-        if f1.contains(d as u32) {
-            let k = choose|k: int| 0 <= k < f1.len() && f1[k] == d as u32;
-            assert(f0[k + 1] == d as u32);
-            assert(f0.contains(d as u32));
-            assert(f0[0] != f0[k + 1]);
-        }
-        if !(used.contains(d) || d == c) {
-            assert(f0.contains(d as u32));
-            let k = choose|k: int| 0 <= k < f0.len() && f0[k] == d as u32;
-            assert(k != 0);
-            assert(f1[k - 1] == d as u32);
         }
     }
 }
@@ -310,6 +286,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.cfg@ == self.v@.cfg.chains
         &&& self.names_ok()
         &&& self.tp == self.v@.cfg.params
+        &&& quic::tp::tp_cids_ok(self.tp@)
         &&& self.adm.key() == self.v@.cfg.retry_key
         &&& self.v@.slots.dom().finite()
         &&& self.hs == handshakes(self.v@).len()
@@ -333,11 +310,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& timers_armed(self.v@)
     }
 
-    /// T7: the route table, the timer index and the two rings (their `mem_len`, by capacity), `recv`'s buffer (held by
-    /// `Server`), and the certificate's names.
+    /// T7: the slot table, the route table, the timer index and the two rings (their `mem_len`, by capacity), our transport
+    /// parameters' buffers, `recv`'s buffer (held by `Server`), and the certificate's names. The configuration (the
+    /// operator's chains and keys) is loaded once at boot and lent: no peer moves it, so it is not in the sum.
     pub open spec fn tables_mem_spec(&self) -> nat {
-        self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5 + MAX_RECV as nat
-            + self.names.mem()
+        self.slots@.len() * (SLOT_BYTES as nat) + self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5
+            + self.tp.mem_len() + MAX_RECV as nat + self.names.mem()
     }
 
     /// The state after a unit on slot `c` (`z`, from `a`): the slot table changed at `c` alone (`x` there), every

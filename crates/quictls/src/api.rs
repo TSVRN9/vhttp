@@ -179,7 +179,7 @@ pub closed spec fn c_qs_level() -> nat {
 /// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the glue's, TLS's and its own (`compose::lemma_qs_mem_parts`).
 /// Raised with `mem_h3s` by F-QREC (ruling R5, 2026-12-03: recovery's derived `rec_mem_cap`).
 pub closed spec fn mem_qs() -> nat {
-    0x184_0000
+    0xd2_3000
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -188,7 +188,7 @@ pub proof fn lemma_qs_cost_values()
         c_qs_byte() == 0x200_0000,
         c_qs_unit() == 0x20_0000_0000,
         c_qs_level() == 0x1_0000,
-        mem_qs() == 0x184_0000,
+        mem_qs() == 0xd2_3000,
 {
 }
 
@@ -669,6 +669,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
 
 /// `sat_qs_receive`'s key-phase walk: with no key phase the pipeline's step is the key phase's, its failures at most
 /// the datagram's bytes.
+#[verifier::spinoff_prover]
 proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, nn: SpecKeyPair)
     -> (f: nat)
     requires
@@ -678,6 +679,11 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
         h3s_step_receive_kp(h0, seq![None, None, None], None, 0, nn, d, path, now, rand, h1, None, f),
         f <= d.len(),
 {
+    // The walks and the pipeline stay atoms: the lemmas state what this uses of them (rlimit under other seeds).
+    hide(quic::api_spec::p4d_pipe::rfc_open_datagram_kp);
+    hide(quic::protect::rfc_open_datagram);
+    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
+    hide(crate::qsg::kp::kp_moved);
     let keys = seq![None::<SpecKeyPair>, None, None];
     let c0 = h0.conn;
     let o = rx_of_kp(c0, keys, None, 0, nn, d, now);

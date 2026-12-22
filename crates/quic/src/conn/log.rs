@@ -303,6 +303,52 @@ pub open spec fn pns_ok(s: Seq<u64>, next: u64) -> bool {
     &&& forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] < next
 }
 
+/// The end of space `k`'s packet numbers. A space numbers its packets from 0 without a gap, and each of Initial and
+/// Handshake has one key for its whole life, so its next number is the count of packets sealed under that key: it ends at
+/// AEAD_AES_128_GCM's confidentiality limit. 1-RTT ends at 2^62 - 1 (RFC 9000 §12.3); its keys are counted by the key phase.
+pub open spec fn pn_end(k: PacketKind) -> u64 {
+    match k {
+        PacketKind::OneRtt => PN_MAX,
+        _ => AEAD_CONF_LIMIT,
+    }
+}
+
+/// `pn_end`, executable.
+pub fn pn_end_of(k: PacketKind) -> (r: u64)
+    ensures
+        r == pn_end(k),
+{
+    match k {
+        PacketKind::OneRtt => PN_MAX,
+        _ => AEAD_CONF_LIMIT,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
+//# An endpoint MUST initiate a key update (Section 6) prior to exceeding
+//# any limit set for the AEAD that is in use.
+/// Over every datagram ever sent, at most the confidentiality limit of packets under the Initial key, and under the Handshake
+/// key. Neither can be updated, so the connection ends first (`poll_transmit`).
+pub open spec fn hs_sealed_ok(log: Seq<SpecOutDatagram>) -> bool {
+    &&& log_pns(log, PacketKind::Initial).len() <= crate::api_spec::p4d::conf_limit()
+    &&& log_pns(log, PacketKind::Handshake).len() <= crate::api_spec::p4d::conf_limit()
+}
+
+/// Strictly increasing numbers below `next` are at most `next` many.
+pub proof fn lemma_pns_len(s: Seq<u64>, next: u64)
+    requires
+        pns_ok(s, next),
+    ensures
+        s.len() <= next,
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let t = s.drop_last();
+        assert(forall|i: int| 0 <= i < t.len() ==> t[i] == s[i]);
+        lemma_pns_len(t, s.last());
+    }
+}
+
 /// Some active peer CID we have used is `c`. An unused one is held by no path, so `use_next()`
 /// gives a new destination its own CID, and every CID we send with has its token in
 /// `used_tokens()`.

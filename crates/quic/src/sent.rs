@@ -165,6 +165,23 @@ pub struct SentRecord {
 }
 
 impl SentRecord {
+    /// What dropping it frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub open spec fn drop_work(&self) -> nat {
+        let SentRecord {
+            pn: _,
+            time: _,
+            size: _,
+            path: _,
+            epoch: _,
+            ack_eliciting: _,
+            path_datagram: _,
+            acked_before: _,
+            frames: _frames,
+        } = *self;
+        // `frames`: `Copy` elements.
+        1
+    }
+
     /// D19: the frames are an exact buffer of at most `MAX_REC_FRAMES` descriptors; and only an ack-eliciting packet is
     /// recorded (RFC 9002 §5.1: an RTT sample comes from a record; `sizes::rec_of` ties the flag to the packet).
     pub open spec fn rec_ok(&self) -> bool {

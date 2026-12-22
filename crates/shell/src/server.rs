@@ -21,6 +21,8 @@ use loader::load::{addr::is_unspecified, listen};
 use crate::theorem::*;
 use crate::units::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::cost::mem_shipped;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::*;
 use byteq::budget::{mint, Budget};
 #[allow(unused_imports)]
@@ -96,8 +98,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
 
     /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
     /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2) and whose next
-    /// 32 are the Retry token key (`initial_ok`). The
-    /// history records both: `[Start { cfg }, DfRequested { ok: true }, Rand { bytes }]`, a history `server_ok` holds of.
+    /// 32 are the Retry token key (`initial_ok`). The history records both:
+    /// `[Start { cfg }, DfRequested { ok: true }, Rand { bytes }]`, a history `server_ok` holds of.
     ///
     /// Without the DF bit there is no server: a failed request (`!df`) is refused here, so every history a turn extends
     /// has `DfRequested { ok: true }` (`turn` keeps the prefix). That the kernel then sets the bit on each datagram, and
@@ -132,6 +134,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                         && s.cfg_spec().retry_key == p.subrange(16, 48)
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
+                &&& mem_shipped(s.view(), s.mem_len())
                 &&& s.last_used() == 0
                 &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
@@ -217,6 +220,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.cfg_spec() == s.cfg_spec(),
             turn_events_ok(s.hist(), r.hist(), s.now_spec()),
             r.mem_len() <= MEM_TOTAL(),
+            mem_shipped(r.view(), r.mem_len()),
             r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a

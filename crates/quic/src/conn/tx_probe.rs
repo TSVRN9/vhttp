@@ -12,7 +12,7 @@ impl Connection {
     /// frames after the packet's overhead, and an Initial can be padded to 1200 bytes (§14.1).
     pub open(super) spec fn probe_fits(&self, k: PacketKind) -> bool {
         &&& self.live(k)
-        &&& self.sent(k).next_pn_spec() < PN_MAX
+        &&& self.sent(k).next_pn_spec() < pn_end(k)
         &&& !self.paths.mtu_failed_spec(self.paths.active_spec())
         &&& self.room_spec(k, self.left_for_ack() as nat) matches Some(r) && r >= 1
         &&& k is Initial ==> self.left_for_ack() >= MIN_INITIAL_DATAGRAM
@@ -45,6 +45,21 @@ impl Connection {
             + crate::streams::POLL_MIN
     }
 
+    /// HANDSHAKE_DONE's state.
+    pub open(super) spec fn done_state(&self) -> HsDone {
+        self.hs_done
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+    //# The server MUST send a HANDSHAKE_DONE
+    //# frame as soon as the handshake is complete.
+    /// No owed HANDSHAKE_DONE and no owed stream frame (`Streams::tx_clear`): what a `poll_transmit` that sends nothing
+    /// leaves when a 1-RTT packet fits (`streams_out`).
+    pub open(super) spec fn owed_clear(&self) -> bool {
+        &&& !(self.hs_done is Pending)
+        &&& self.streams matches Some(s) ==> s.tx_clear()
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
     //# From any state that is one of "Ready", "Send", or "Data Sent", an
     //# application can signal that it wishes to abandon transmission of
@@ -52,12 +67,13 @@ impl Connection {
     //# frame from its peer.  In either case, the endpoint sends a
     //# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
     //# state.
-    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
+    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed HANDSHAKE_DONE (RFC 9001
+    /// §4.1.2, RFC 9000 §13.3) and no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
     /// 9000 §3.1, §3.5, §4, §13.3).
     pub open(super) spec fn streams_out(&self) -> bool {
-        self.lc.phase_spec() is Open && self.stream_fits() ==> (self.streams matches Some(s) ==> s.tx_clear())
+        self.lc.phase_spec() is Open && self.stream_fits() ==> self.owed_clear()
     }
 
     /// `tx_kept` keeps `stream_fits`.
@@ -165,12 +181,15 @@ impl Connection {
             no_stream_data(frames_view(r.0@)),
             ack_ok(frames_view(r.0@), self.recv(k)),
             frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
+            crypto_of(frames_view(r.0@), k, self.tls_out@),
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
             !probe && self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
                 ==> r.2 == 1,
             // ruling POLLC-R1: the ACK and the PING take at most `FULL_ACK_LEN + 1` bytes.
             r.1 + FULL_ACK_LEN + 1 >= room,
     {
+        hide(crypto_of);
+        hide(no_stream_data);
         let (mut fs, mut left) = if probe {
             let (f, l) = self.start_frames(k, room - 1, now);
             (f, l + 1)
@@ -181,7 +200,6 @@ impl Connection {
         let ghost sf0 = frames_view(fs@);
         proof {
             lemma_frame_pieces_none(sf0);
-            assert(no_stream_data(sf0));
         }
         if probe {
             proof {
@@ -191,9 +209,12 @@ impl Connection {
             let placed = try_place(Frame::Ping, &mut left, &mut fs, Ghost(k), Ghost(n as int), Ghost(room as nat));
             proof {
                 assert(placed);
-                lemma_no_data_push(sf0, fs@, SpecFrame::Ping);
                 lemma_ack_ok_extends(sf0, frames_view(fs@), self.recv(k), k, room as nat);
+                assert(frames_view(fs@).last() == fs@.last()@);
             }
+        }
+        proof {
+            lemma_lead_frames(sf0, frames_view(fs@), probe, k, self.tls_out@);
         }
         (fs, left, n)
     }
@@ -237,11 +258,14 @@ impl Connection {
                 && room >= 1 && (k is Initial ==> can_pad) ==> r.0@.len() > r.1,
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
+            crypto_of(frames_view(r.0@), k, old(self).tls_out@),
             // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes,
             // and no ack-eliciting frame, had a stream poll that found nothing owed.
             k is OneRtt && old(self).room_after(k, m as nat) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r.0@.len()
-                == r.1 ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
+                == r.1 ==> final(self).owed_clear(),
     {
+        // Passed from `ping_start` and `collect_others_b` unopened (rlimit).
+        hide(crypto_of);
         proof {
             reveal(Connection::tx_frame);
             // N8: an owed probe's space is live (`rec_inv`), so `rec_room_ok`'s generation conjunct holds.
@@ -270,6 +294,29 @@ impl Connection {
             }
         }
         (fs, n)
+    }
+}
+
+/// A packet's leading frames `sf`, an ACK or none (`a`) and with `probe` a PING, carry no stream or CRYPTO data.
+proof fn lemma_lead_frames(a: Seq<SpecFrame>, sf: Seq<SpecFrame>, probe: bool, k: PacketKind, w: SpecTlsOut)
+    requires
+        a.len() <= 1,
+        a.len() == 1 ==> a[0] is Ack,
+        probe ==> extends(a, sf) && sf.len() == a.len() + 1 && sf.last() is Ping,
+        !probe ==> sf == a,
+    ensures
+        no_stream_data(sf),
+        crypto_of(sf, k, w),
+        forall|i: int| 0 <= i < a.len() ==> !ack_eliciting(spec_frame_type(#[trigger] sf[i])),
+        a.len() == 1 ==> sf[0] is Ack,
+{
+    assert forall|i: int| 0 <= i < sf.len() implies #[trigger] sf[i] is Ack || sf[i] is Ping by {
+        if i < a.len() {
+            assert(sf[i] == a[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < a.len() implies !ack_eliciting(spec_frame_type(#[trigger] sf[i])) by {
+        assert(sf[i] == a[i]);
     }
 }
 

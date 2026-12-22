@@ -47,7 +47,7 @@ pub open spec fn local_fill(tp: SpecTp) -> SpecTp {
 //# and servers MUST allow the peer to create at least three
 //# unidirectional streams.
 /// The transport parameters the shell may give a connection, before `fill_local_tp`: valid
-/// once filled, at least 3 and at most `MAX_LOCAL_STREAMS` peer uni streams, at most
+/// once filled, at least 3 and at most `MAX_LOCAL_UNI` peer uni streams, at most
 /// `MAX_LOCAL_STREAMS` peer bidi streams, an `active_connection_id_limit` that `PeerCids`
 /// holds, no migration, and stream receive windows of at most `MAX_RECV_WINDOW`, which a `quic::ring`
 /// holds (9b2 D11), and an `initial_max_data` of at most `LOCAL_MAX_DATA`. An
@@ -55,7 +55,7 @@ pub open spec fn local_fill(tp: SpecTp) -> SpecTp {
 pub open spec fn local_tp_ok(tp: SpecTp) -> bool {
     &&& server_tp_wf(local_fill(tp))
     &&& tp.original_destination_connection_id matches Some(o) ==> o.len() <= MAX_CID_LEN
-    &&& 3 <= tp.initial_max_streams_uni <= MAX_LOCAL_STREAMS
+    &&& 3 <= tp.initial_max_streams_uni <= MAX_LOCAL_UNI
     &&& tp.initial_max_streams_bidi <= MAX_LOCAL_STREAMS
     &&& 2 <= tp.active_connection_id_limit <= PEER_CID_CAP
     &&& tp.disable_active_migration
@@ -95,7 +95,7 @@ pub proof fn lemma_local_tp_streams(tp: SpecTp)
         stream_tp_ok(tp),
         tp.initial_max_streams_uni >= 3,
         tp.initial_max_streams_bidi <= MAX_LOCAL_STREAMS,
-        tp.initial_max_streams_uni <= MAX_LOCAL_STREAMS,
+        tp.initial_max_streams_uni <= MAX_LOCAL_UNI,
         tp.initial_max_stream_data_bidi_local <= MAX_RECV_WINDOW,
         tp.initial_max_stream_data_bidi_remote <= MAX_RECV_WINDOW,
         tp.initial_max_stream_data_uni <= MAX_RECV_WINDOW,
@@ -137,7 +137,7 @@ pub fn is_local_tp_ok(tp: &TransportParams) -> (r: bool)
         && tp.max_ack_delay < MAX_ACK_DELAY_LIMIT && tp.active_connection_id_limit >= 2
         && tp.initial_max_streams_bidi <= MAX_STREAMS_LIMIT && tp.initial_max_streams_uni
         <= MAX_STREAMS_LIMIT && 3 <= tp.initial_max_streams_uni && tp.initial_max_streams_uni
-        <= MAX_LOCAL_STREAMS && tp.initial_max_streams_bidi <= MAX_LOCAL_STREAMS
+        <= MAX_LOCAL_UNI && tp.initial_max_streams_bidi <= MAX_LOCAL_STREAMS
         && tp.active_connection_id_limit <= PEER_CID_CAP && tp.disable_active_migration
         && tp.initial_max_stream_data_bidi_local <= MAX_RECV_WINDOW
         && tp.initial_max_stream_data_bidi_remote <= MAX_RECV_WINDOW
@@ -310,6 +310,21 @@ pub proof fn lemma_allowed_peer_scid_err_rejects(client_scid: Seq<u8>, e: u64)
 }
 
 impl HandshakeIds {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub closed spec fn drop_work(&self) -> nat {
+        let HandshakeIds { odcid: _odcid, client_scid: _client_scid, local_scid: _ } = *self;
+        // `odcid`
+        1
+        // `client_scid`
+        + 1
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        ensures
+            self.drop_work() == 2,
+    {
+    }
+
     /// The lengths `from_first` checked.
     pub open spec fn wf(&self) -> bool {
         &&& 8 <= self@.odcid.len() <= MAX_CID_LEN

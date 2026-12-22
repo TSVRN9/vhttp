@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
-index 30263f92..26135f98 100644
+index def69aa1..5cbdea23 100644
 --- a/crates/quic/src/send_stream.rs
 +++ b/crates/quic/src/send_stream.rs
-@@ -2543,7 +2543,7 @@ impl SendStream {
+@@ -2530,7 +2530,7 @@ impl SendStream {
          } else {
              self.td.flight.reap_some(budget)
          };

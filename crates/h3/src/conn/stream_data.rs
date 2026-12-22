@@ -159,7 +159,7 @@ impl H3Conn {
             old(out).wf(),
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
             stream_id % 4 == 0 && !old(self).req_known(stream_id) ==> old(self).req_count() < H3_MAX_PEER_STREAMS,
-            stream_id % 4 == 2 && !old(self).uni_known(stream_id) ==> old(self).uni_count() < H3_MAX_PEER_STREAMS,
+            stream_id % 4 == 2 && !old(self).uni_known(stream_id) ==> old(self).uni_count() < H3_MAX_PEER_UNI,
         ensures
             Self::on_stream_data_ensures_b(*old(self), *final(self), stream_id, data, fin, *old(out), *final(out), old(bud).n() - final(bud).n()),
     {
@@ -568,7 +568,7 @@ impl H3Conn {
             id % 4 == 2,
             old(out).wf(),
             old(out)@.len() + 1 <= old(out).cap(),
-            !old(self).uni_known(id) ==> seq(old(self).unis).len() < H3_MAX_PEER_STREAMS,
+            !old(self).uni_known(id) ==> seq(old(self).unis).len() < H3_MAX_PEER_UNI,
         ensures
             uni_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
             old(bud).n() - final(bud).n() <= x_un(data@.len() as nat, ht(old(self).unis)),
@@ -658,7 +658,7 @@ impl H3Conn {
             e.id % 4 == 2,
             ht(lo) <= h,
             ht(hi) <= h,
-            seq(lo).len() + seq(hi).len() < H3_MAX_PEER_STREAMS,
+            seq(lo).len() + seq(hi).len() < H3_MAX_PEER_UNI,
             tv(lo).union_prefer_right(tv(hi)) == m0.remove(e.id),
             unis_ok(m0, h0),
             uni_dom(m0, old(self).uset@),
@@ -737,7 +737,7 @@ impl H3Conn {
             e.id % 4 == 2,
             ht(lo) <= h,
             ht(hi) <= h,
-            seq(lo).len() + seq(hi).len() < H3_MAX_PEER_STREAMS,
+            seq(lo).len() + seq(hi).len() < H3_MAX_PEER_UNI,
             tv(lo).union_prefer_right(tv(hi)) == m0.remove(e.id),
             unis_ok(m0, h0),
             uni_dom(m0, old(self).uset@),

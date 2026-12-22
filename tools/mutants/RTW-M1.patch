@@ -1,8 +1,8 @@
 diff --git a/crates/shell/src/units_g/dgram.rs b/crates/shell/src/units_g/dgram.rs
-index 1e041e9..bd8dadd 100644
+index 92a7380a..f0f1d3d4 100644
 --- a/crates/shell/src/units_g/dgram.rs
 +++ b/crates/shell/src/units_g/dgram.rs
-@@ -134,7 +134,7 @@ fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
+@@ -166,7 +166,7 @@ fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
          assert(live == v0.slots.dom().len());
          assert(addr@ == from.b@);
      }
@@ -10,4 +10,4 @@ index 1e041e9..bd8dadd 100644
 +    (Admission::New, Token::NotOurs)
  }
  
- /// `open_conn`'s new connection `q` is ready for `finish`: its CIDs are among the pool's fresh ones and `d`'s own DCID, and
+ /// The free list `f0` less its head `c`: exactly the slots neither taken nor `c`.
