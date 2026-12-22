@@ -82,6 +82,7 @@ pub mod ef_frame;
 pub mod ef_go;
 pub mod ef_seg;
 pub mod ef_leaf;
+pub mod ef_life;
 pub mod ef_load;
 pub mod ef_mem;
 pub mod ef_older;
