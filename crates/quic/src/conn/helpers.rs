@@ -524,43 +524,6 @@ pub proof fn lemma_ack_step(b0: nat, u0: nat, u1: nat, n_old: nat, n0: nat, n1: 
 }
 
 
-// ---- The receive twins' budget arithmetic (FD-7 lane conn).
-
-/// Before a call in a `c_unit()`-per-load loop: what is left covers the call's load.
-pub proof fn lemma_unit_room(b0: nat, u: nat, before: nat, step: nat, all: nat, after: nat)
-    requires
-        b0 >= c_unit() * all,
-        b0 - u <= c_unit() * before,
-        after == before + step,
-        after <= all,
-    ensures
-        u >= c_unit() * step,
-{
-    assert(c_unit() * before + c_unit() * step == c_unit() * after) by (nonlinear_arith)
-        requires
-            after == before + step,
-    ;
-    assert(c_unit() * after <= c_unit() * all) by (nonlinear_arith)
-        requires
-            after <= all,
-    ;
-}
-
-/// After a call in a `c_unit()`-per-load loop: the spent budget adds up.
-pub proof fn lemma_unit_step_b(b0: nat, u0: nat, u1: nat, before: nat, step: nat, after: nat)
-    requires
-        b0 - u0 <= c_unit() * before,
-        u0 - u1 <= c_unit() * step,
-        after == before + step,
-    ensures
-        b0 - u1 <= c_unit() * after,
-{
-    assert(c_unit() * before + c_unit() * step == c_unit() * after) by (nonlinear_arith)
-        requires
-            after == before + step,
-    ;
-}
-
 pub proof fn lemma_pdrop_take(ps: Seq<SpecPlain>, i: int)
     requires
         0 <= i < ps.len(),

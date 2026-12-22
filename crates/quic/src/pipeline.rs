@@ -205,7 +205,7 @@ pub fn accept_datagram_b(
     let ghost g = plains_crypto(plains_view(rx.packets@));
     let ghost ld = plains_load(plains_view(rx.packets@));
     proof {
-        lemma_pipe_le(c_dgram(ld), ld, d.len() as nat);
+        lemma_pipe_le(plains_view(rx.packets@), d.len() as nat);
         // FLOOR-R3: a fresh connection holds nothing, and the datagram's CRYPTO bytes fit a UDP payload.
         Connection::lemma_held_le_backlog(c0);
         Connection::lemma_room_held(c0, g);
@@ -276,7 +276,7 @@ pub fn receive_b(
                 c.recv(PacketKind::OneRtt).largest_spec(),
             ],
         );
-        lemma_pipe_le(c_dgram(ld), ld, d.len() as nat);
+        lemma_pipe_le(plains_view(rx.packets@), d.len() as nat);
         Connection::lemma_crypto_kept_g_refl(*c, 0);
         Connection::lemma_room_kept(*c, *c, 0, g, MAX_UDP_PAYLOAD as nat);
     }
@@ -375,7 +375,7 @@ pub fn refeed_one_rtt_b(
                 c.recv(PacketKind::OneRtt).largest_spec(),
             ],
         );
-        lemma_pipe_le(c_dgram(ld), ld, d.len() as nat);
+        lemma_pipe_le(plains_view(rx.packets@), d.len() as nat);
     }
     if all_to(&rx, first.as_slice()) {
         let ghost c0 = *c;

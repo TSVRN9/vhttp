@@ -926,10 +926,10 @@ impl Connection {
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-            old(bud).n() >= c_dgram(plains_load(crate::protect::plains_view(packets@))),
+            old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
             Self::on_datagram_ensures_b(*old(self), *final(self), path, datagram_len, packets, error, now, rand),
-            old(bud).n() - final(bud).n() <= c_dgram(plains_load(crate::protect::plains_view(packets@))),
+            old(bud).n() - final(bud).n() <= c_dgram(crate::protect::plains_view(packets@)),
             // Nothing handed over: nothing freed, nothing done.
             packets@.len() == 0 && error is None ==> old(bud).n() - final(bud).n() <= 0,
             Connection::rs_kept(*old(self), *final(self)),
@@ -980,22 +980,20 @@ impl Connection {
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-            old(bud).n() >= c_dgram(plains_load(crate::protect::plains_view(packets@))),
+            old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
-            // The pipeline half (9b2 Task 10d): `c_unit()` per unit of the packets' load (`plains_load`, at most the
-            // datagram's bytes): the CRYPTO stores' walks and inserts, the stream-layer frames' work, an ACK's stream
-            // removals, the first Handshake packet's discard. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md
-            // owned by 9b4: the received packet numbers' ranges (Q15), the ACK's walk of the in-flight records (Q16) and,
-            // per acknowledged frame, its SendStream or CRYPTO context's set update (`on_data_acked`, `on_reset_acked`,
-            // O(log n) each, as many as the records acknowledged; carryover cat-C15-9b4), the CID, path and stream-entry
-            // tables (Q13, Q14, Q17-Q20), the frame path's event pushes (Q21), a close (`close_internal`,
-            // `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets' and frames' buffers it
-            // frees are charged here (`c_pdrop`, `c_dgfix`, fix round 2); their builders are the opening's (Q22-Q25).
-            old(bud).n() - final(bud).n() <= c_dgram(plains_load(crate::protect::plains_view(packets@))),
+            // The pipeline half: each kind of frame's own cost (`rx_cost::c_frame`: the CRYPTO
+            // stores' walks and inserts, the stream-layer frames' work, an ACK's ranges, a PATH_RESPONSE's reset), the first
+            // Handshake packet's discard, and once the streams the datagram opens. The records an ACK acknowledges are reported by
+            // `backlog_step`, one a call at `c_pump_rec`. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md owned by 9b4:
+            // the received packet numbers' ranges (Q15), the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
+            // pushes (Q21), a close (`close_internal`, `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets'
+            // and frames' buffers it frees are charged here (`c_pdrop`, `c_dgfix`); their builders are the opening's (Q22-Q25).
+            old(bud).n() - final(bud).n() <= c_dgram(crate::protect::plains_view(packets@)),
             // Nothing handed over: nothing freed, nothing done.
             packets@.len() == 0 && error is None ==> old(bud).n() - final(bud).n() <= 0,
             // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
@@ -1032,9 +1030,9 @@ impl Connection {
     {
         let ghost pv = crate::protect::plains_view(packets@);
         proof {
-            // Everything handed over is freed in this call, on every path: charged once, here.
-            lemma_pdrop(pv);
+            self.lemma_conn_open_debt();
         }
+        // Everything handed over is freed in this call, on every path: charged once, here.
         if packets.len() > 0 || error.is_some() {
             tick_pdrop(&packets, Tracked(bud));
             tick(Tracked(bud), 27);
@@ -1043,12 +1041,6 @@ impl Connection {
             }
         }
         self.on_arrived_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
-        proof {
-            if pv.len() == 0 {
-                assert(plains_load(pv) == 0);
-                assert(c_unit() * 0 == 0);
-            }
-        }
     }
 
     /// `on_datagram_body_b` after the datagram's charge (split out for the rlimit): the count, then the packets.
@@ -1069,13 +1061,14 @@ impl Connection {
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-            old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+            old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + old(self).open_debt() + c_open(),
         ensures
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
-            old(bud).n() - final(bud).n() <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_plains(crate::protect::plains_view(packets@)) + old(self).open_debt(),
+            packets@.len() == 0 ==> old(bud).n() <= final(bud).n(),
             // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
             final(self).crypto_kept_g(*old(self), plains_crypto(crate::protect::plains_view(packets@))),
             !(old(self).phase_spec() is Open) ==> final(self).crypto_kept(*old(self)),
@@ -1138,10 +1131,6 @@ impl Connection {
             Connection::lemma_dgram_post(*old(self), sc, *self, path, datagram_len as nat, known, g);
             assert(Connection::dgram_frame(*old(self), sc)) by { reveal(Connection::dgram_frame); }
             Connection::lemma_dgram_frame_trans(*old(self), sc, *self);
-            if pv.len() == 0 {
-                assert(plains_load(pv) == 0);
-                assert(c_unit() * 0 == 0);
-            }
         }
     }
 
@@ -1171,7 +1160,7 @@ impl Connection {
             known ==> old(self).slack(path),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-            old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+            old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + old(self).open_debt() + c_open(),
         ensures
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
@@ -1185,7 +1174,8 @@ impl Connection {
             ).gate_spec(path, datagram_len, &h) && old(self).paths.has(path) ==> final(self).phase_spec() is Closing),
             packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
                 && old(self).gate_spec(path, datagram_len, &h)) ==> *final(self) == *old(self)),
-            old(bud).n() - final(bud).n() <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_plains(crate::protect::plains_view(packets@)) + old(self).open_debt(),
+            packets@.len() == 0 ==> old(bud).n() <= final(bud).n(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
@@ -1273,7 +1263,7 @@ impl Connection {
             known ==> old(self).slack(path),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-            old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+            old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + old(self).open_debt() + c_open(),
         ensures
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
@@ -1287,7 +1277,8 @@ impl Connection {
             ).gate_spec(path, datagram_len, &h) && old(self).paths.has(path) ==> final(self).phase_spec() is Closing),
             packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
                 && old(self).gate_spec(path, datagram_len, &h)) ==> *final(self) == *old(self)),
-            old(bud).n() - final(bud).n() <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_plains(crate::protect::plains_view(packets@)) + old(self).open_debt(),
+            packets@.len() == 0 ==> old(bud).n() <= final(bud).n(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
@@ -1407,7 +1398,7 @@ impl Connection {
             known ==> old(self).slack(path),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
-            old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+            old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + old(self).open_debt() + c_open(),
         ensures
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
@@ -1415,7 +1406,8 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).amp_grew(*old(self)),
             final(self).crypto_kept_g(*old(self), plains_crypto(crate::protect::plains_view(packets@))),
-            old(bud).n() - final(bud).n() <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_plains(crate::protect::plains_view(packets@)) + old(self).open_debt(),
+            packets@.len() == 0 ==> old(bud).n() <= final(bud).n(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             Connection::ev_load(*old(self), *final(self)) <= plains_load(crate::protect::plains_view(packets@)),
@@ -1474,8 +1466,9 @@ impl Connection {
                 self.amp_grew(s1),
                 self.crypto_kept_g(s1, plains_crypto(crate::protect::plains_view(ps).take(it.index() as int))),
                 b0 == old(bud).n(),
-                b0 >= c_unit() * plains_load(crate::protect::plains_view(ps)),
-                b0 - bud.n() <= c_unit() * plains_load(crate::protect::plains_view(ps).take(it.index() as int)),
+                b0 >= c_plains(crate::protect::plains_view(ps)) + s1.open_debt() + c_open(),
+                it.index() == 0 ==> bud.n() == b0,
+                b0 + self.open_debt() <= bud.n() + c_plains(crate::protect::plains_view(ps).take(it.index() as int)) + s1.open_debt(),
                 s1 == *old(self),
                 forall|j: int| 0 <= j < it.seq().len() ==> plain_wf(#[trigger] it.seq()[j]@),
                 s1.crypto_room(g),
@@ -1493,9 +1486,9 @@ impl Connection {
                 lemma_plains_load_take(crate::protect::plains_view(ps), i);
                 lemma_plains_load_take(crate::protect::plains_view(ps), i + 1);
             }
-            let ghost u0 = bud.n();
             proof {
-                lemma_unit_room(b0, u0, plains_load(crate::protect::plains_view(ps).take(i)), plain_load(pv), plains_load(crate::protect::plains_view(ps)), plains_load(crate::protect::plains_view(ps).take(i + 1)));
+                lemma_c_plains_take(crate::protect::plains_view(ps), i);
+                lemma_c_plains_take(crate::protect::plains_view(ps), i + 1);
                 Connection::lemma_room_kept(s1, *self, plains_crypto(crate::protect::plains_view(ps).take(i)), frames_crypto(pv.frames), g);
             }
             let r = self.on_counted_one_b(path, datagram_len, known, first, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
@@ -1510,7 +1503,6 @@ impl Connection {
                 self.lemma_grew_trans(b, s1);
                 Connection::lemma_crypto_kept_g_trans(s1, b, *self, plains_crypto(crate::protect::plains_view(ps).take(i)), frames_crypto(pv.frames));
                 Connection::lemma_crypto_kept_g_mono(*self, s1, plains_crypto(crate::protect::plains_view(ps).take(i + 1)), g);
-                lemma_unit_step_b(b0, u0, bud.n(), plains_load(crate::protect::plains_view(ps).take(i)), plain_load(pv), plains_load(crate::protect::plains_view(ps).take(i + 1)));
             }
             match r {
                 Some(kn) => known = kn,
@@ -1560,7 +1552,7 @@ impl Connection {
             known ==> old(self).slack(path),
             plain_wf(p@),
             old(self).crypto_room(frames_crypto(p@.frames)),
-            old(bud).n() >= c_unit() * plain_load(p@),
+            old(bud).n() >= c_plain(p@) + old(self).open_debt() + c_open(),
         ensures
             final(self).wf(),
             final(self).settled(),
@@ -1571,7 +1563,7 @@ impl Connection {
                 && (kn ==> final(self).slack(path)),
             Connection::paths_within(*old(self), *final(self), path),
             // The packet's (`on_packet`).
-            old(bud).n() - final(bud).n() <= c_unit() * plain_load(p@),
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_plain(p@) + old(self).open_debt(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
@@ -1742,7 +1734,7 @@ impl Connection {
             p.kind is OneRtt ==> old(self).complete,
             old(self).live(p.kind),
             old(self).crypto_room(frames_crypto(p@.frames)),
-            old(bud).n() >= c_unit() * plain_load(p@),
+            old(bud).n() >= c_plain(p@) + old(self).open_debt() + c_open(),
         ensures
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -1755,7 +1747,7 @@ impl Connection {
                 == Some(p.dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), frames_crypto(p@.frames)),
-            old(bud).n() - final(bud).n() <= c_unit() * plain_load(p@),
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_plain(p@) + old(self).open_debt(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
@@ -1773,10 +1765,6 @@ impl Connection {
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         let ghost g = frames_crypto(p@.frames);
-        let ghost b0 = bud.n();
-        proof {
-            lemma_packet_cost(c_unit() * frames_load(p@.frames), c_disc(), frames_load(p@.frames), plain_load(p@));
-        }
         let k = p.kind;
         let pn = p.pn;
         let dcid = p.dcid;
@@ -1834,7 +1822,7 @@ impl Connection {
             !old(self).recv(k).is_duplicate_spec(pn),
             pn <= PN_MAX,
             dcid@.len() <= MAX_CID_LEN,
-            old(bud).n() >= c_disc(),
+            old(bud).n() >= c_record(k),
         ensures
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
@@ -1846,7 +1834,7 @@ impl Connection {
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept(*old(self)),
-            old(bud).n() - final(bud).n() <= c_disc(),
+            old(bud).n() - final(bud).n() <= c_record(k),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // G2: the datagram's frame, and the clock.
@@ -1933,14 +1921,14 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
             k is OneRtt ==> old(self).complete,
             old(self).live(k),
-            old(bud).n() >= c_unit() * frames_load(frames_view(frames@)),
+            old(bud).n() >= c_frames(frames_view(frames@)) + old(self).open_debt() + c_open(),
         ensures
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).frames_kept_g(*old(self), frames_crypto(frames_view(frames@))),
             r matches Err(c) ==> c <= VARINT_MAX,
-            old(bud).n() - final(bud).n() <= c_unit() * frames_load(frames_view(frames@)),
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frames(frames_view(frames@)) + old(self).open_debt(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
@@ -1991,8 +1979,8 @@ impl Connection {
                 self.frames_kept_g(*old(self), frames_crypto(frames_view(fs).take(it.index() as int))),
                 old(self).crypto_room(frames_crypto(frames_view(fs))),
                 b0 == old(bud).n(),
-                b0 >= c_unit() * frames_load(frames_view(fs)),
-                b0 - bud.n() <= c_unit() * frames_load(frames_view(fs).take(it.index() as int)),
+                b0 >= c_frames(frames_view(fs)) + old(self).open_debt() + c_open(),
+                b0 + self.open_debt() <= bud.n() + c_frames(frames_view(fs).take(it.index() as int)) + old(self).open_debt(),
                 self.phase_spec() is Open,
                 self.paths.has(path),
                 it.seq() == fs,
@@ -2012,9 +2000,9 @@ impl Connection {
                 lemma_frames_load_take(frames_view(fs), x);
                 lemma_frames_load_take(frames_view(fs), x + 1);
             }
-            let ghost u0 = bud.n();
             proof {
-                lemma_unit_room(b0, u0, frames_load(frames_view(fs).take(x)), frame_load(f@), frames_load(frames_view(fs)), frames_load(frames_view(fs).take(x + 1)));
+                lemma_c_frames_take(frames_view(fs), x);
+                lemma_c_frames_take(frames_view(fs), x + 1);
                 Connection::lemma_room_kept(*old(self), *self, frames_crypto(frames_view(fs).take(x)), frame_crypto(f@), frames_crypto(frames_view(fs)));
             }
             proof { self.lemma_slack_kept(*old(self), path); }
@@ -2029,7 +2017,6 @@ impl Connection {
                 Connection::lemma_rx_trans(*old(self), s0, *self);
                 Connection::lemma_frames_kept_g_trans(*old(self), s0, *self, frames_crypto(frames_view(fs).take(x)), frame_crypto(f@));
                 Connection::lemma_frames_kept_g_mono(*self, *old(self), frames_crypto(frames_view(fs).take(x + 1)), frames_crypto(frames_view(fs)));
-                lemma_unit_step_b(b0, u0, bud.n(), frames_load(frames_view(fs).take(x)), frame_load(f@), frames_load(frames_view(fs).take(x + 1)));
             }
             if let Err(c) = &r {
                 proof { lemma_packet_refused(old(self).out_log(), cx.packets[i], x, *c); }
@@ -2085,13 +2072,13 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
             k is OneRtt ==> old(self).complete,
             old(self).live(k),
-            old(bud).n() >= c_unit() * frame_load(f@),
+            old(bud).n() >= c_frame(f@) + old(self).open_debt() + c_open(),
         ensures
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept_g(*old(self), frame_crypto(f@)),
             r matches Err(c) ==> c <= VARINT_MAX,
-            old(bud).n() - final(bud).n() <= c_unit() * frame_load(f@),
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frame(f@) + old(self).open_debt(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
@@ -2121,7 +2108,6 @@ impl Connection {
                 }
                 assert(k is OneRtt);
             }
-            lemma_frame_unit(f@);
             self.lemma_n_live();
             Connection::lemma_dgram_frame_refl(*self);
         }
@@ -2233,13 +2219,13 @@ impl Connection {
             !(f@ is HandshakeDone),
             k is OneRtt ==> old(self).complete,
             old(self).live(k),
-            old(bud).n() >= c_unit() * frame_load(f@),
+            old(bud).n() >= c_frame(f@) + old(self).open_debt() + c_open(),
         ensures
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept_g(*old(self), frame_crypto(f@)),
             r matches Err(c) ==> c <= VARINT_MAX,
-            old(bud).n() - final(bud).n() <= c_unit() * frame_load(f@),
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frame(f@) + old(self).open_debt(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
@@ -2261,15 +2247,13 @@ impl Connection {
     {
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         proof {
-            lemma_frame_unit(f@);
             Connection::lemma_dgram_frame_refl(*self);
         }
         let r = match f {
             // QC6-CUT5: the ACK runs on `rs` (RFC 9002 A.7; lazy reporting drained by `backlog_step`, ruling L-QC-1).
             Frame::Ack(a) => {
                 proof {
-                    super::rec_ack::lemma_rs_ack_room(a.ranges@.len() as nat);
-                    assert(frame_load(f@) == 1 + a.ranges@.len());
+                    assert(c_frame(f@) == c_rs_ack(a.ranges@.len() as nat));
                 }
                 let r = self.on_ack_frame_rs(k, a, now, Tracked(bud));
                 proof {
