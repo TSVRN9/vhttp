@@ -114,50 +114,6 @@ pub proof fn lemma_own_status_stays(b: Seq<u8>, d: Seq<u8>)
     lemma_own_of_stays(b, d, false, false);
 }
 
-/// What a request stream's bytes are refused for stays: more bytes, or the end of the stream, leave the error and the events
-/// before it as they are.
-pub proof fn lemma_req_error_stays(b: Seq<u8>, d: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool)
-    ensures
-        rfc_req(b, ph, acc, false).1 is Some ==> rfc_req(b + d, ph, acc, fin) == rfc_req(b, ph, acc, false),
-    decreases b.len(),
-{
-    hide(rfc_headers);
-    hide(rfc_req_header_error);
-    lemma_frame_header_bounds(b);
-    if let Some((h, ty, len)) = rfc_frame_header(b) {
-        lemma_frame_header_prefix(b, d);
-        let p = b.skip(h as int);
-        let q = (b + d).skip(h as int);
-        assert(q =~= p + d);
-        if rfc_req_header_error(ph, ty, len) is None {
-            if ty == FRAME_DATA && data_over(ph, min_len(len, p)) {
-                assert(q.take(cl_of(ph)->0 as int) =~= p.take(cl_of(ph)->0 as int));
-            } else if p.len() >= len {
-                let (p2, n) = (p.skip(len as int), len as int);
-                assert(q.take(n) =~= p.take(n));
-                assert(q.skip(n) =~= p2 + d);
-                if ty == FRAME_DATA {
-                    lemma_req_error_stays(p2, d, sub_cl(ph, len), add_body(acc, p.take(n)), fin);
-                } else if ty == FRAME_HEADERS {
-                    if let Ok((ev, ph2)) = rfc_headers(ph, p.take(n)) {
-                        lemma_req_error_stays(p2, d, ph2, acc.push(ev), fin);
-                    }
-                } else {
-                    lemma_req_error_stays(p2, d, ph, acc, fin);
-                }
-            }
-        }
-    }
-}
-
-/// `lemma_req_error_stays` of a whole request stream.
-pub proof fn lemma_request_error_stays(b: Seq<u8>, d: Seq<u8>, fin: bool)
-    ensures
-        rfc_request_stream(b, false).1 is Some ==> rfc_request_stream(b + d, fin) == rfc_request_stream(b, false),
-{
-    lemma_req_error_stays(b, d, Phase::AwaitHeaders, Seq::empty(), fin);
-}
-
 /// The events of a stream whose header section is too large are none.
 proof fn lemma_too_large_none(b: Seq<u8>, fin: bool)
     ensures
