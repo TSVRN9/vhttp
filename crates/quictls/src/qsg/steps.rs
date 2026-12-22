@@ -111,6 +111,7 @@ pub proof fn lemma_shutdown_kept(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEv
         o.started ==> quic::api_spec::h3s_ensures::h3s_h3_told(n.h3),
 {
     reveal(h3s_step_shutdown);
+    lemma_keeps_later_live_drained(n.conn, o.conn);
     lemma_tp_kept_of(n.conn, o.conn);
 }
 
