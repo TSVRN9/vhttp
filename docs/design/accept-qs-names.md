@@ -200,3 +200,7 @@ name	quictls::allowed_qs_feed_err	quictls::v_report_code	code	TLS's alert as a Q
 
 `allowed_qs_complete_err` allows a close RFC 9000 permits (§20.1, Q11) but does not require; it is reachable only through
 our own state. Vouching for it accepts that reading, as the deleted `complete_allowed_err` did.
+
+Ruled on c45192b8: accepted for now, to be proved unreachable instead (carryover `qt-complete-unreachable`). That is
+blocked: no `H3ServerApi` clause says `pump` keeps an Open connection's peer parameters and stream table. The disjunct stays,
+so the lines and digests above are unchanged; new ones follow when it goes.
