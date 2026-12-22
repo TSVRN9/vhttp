@@ -165,6 +165,15 @@ pub open spec fn cto1(a: Cell, b: Cell) -> bool {
     isn(a) && !(b is K) || b is S || a == b || (a matches Cell::P(d, j) && (b matches Cell::P(e, k) && j == k && ple(d, e)))
 }
 
+/// A pointer to anywhere in its region: a word of such cells may be made of parts, for if it is still a pointer then all its bytes are
+/// of one object, which lies there.
+pub open spec fn anyp(c: Cert, a: Cell) -> bool { a matches Cell::P(d, _) && d.lo == 0 && d.st == 1 && d.hi > 0 && d.hi == top(reg_of(c, d.reg as nat)) }
+
+/// **Bytes of cells `v` may be laid over cells `k`** as they are: like `cto`, or where words may be made of parts.
+pub open spec fn ctow(c: Cert, v: Cs, k: Cs) -> bool {
+    v.len() == k.len() && forall|i: int| 0 <= i < v.len() ==> cto1(#[trigger] v[i], k[i]) && (isn(v[i]) || k[i] is S || anyp(c, k[i]) || whole(k, i) && whole(v, i))
+}
+
 /// **A value of cells `v` may be stored over cells `k`**: every byte may go there, and a word that is only partly overwritten gets numbers only.
 pub open spec fn cto(v: Cs, k: Cs) -> bool { v.len() == k.len() && forall|i: int| 0 <= i < v.len() ==> cto1(#[trigger] v[i], k[i]) && (isn(v[i]) || whole(k, i)) }
 

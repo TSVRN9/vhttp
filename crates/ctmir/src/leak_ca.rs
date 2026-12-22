@@ -242,15 +242,15 @@ pub open spec fn inr(r: Reg, x: int) -> bool { r.rep || x < r.cells@.len() }
 
 /// Byte `i` of a raw copy of values of `z` bytes from offset `s` of `r1` to `q` of `r2`: its cell may go there, and a pointer's word is
 /// inside one value, so no count cuts it.
-pub open spec fn mv1(r1: Reg, r2: Reg, s: int, q: int, i: int, z: nat) -> bool {
+pub open spec fn mv1(c: Cert, r1: Reg, r2: Reg, s: int, q: int, i: int, z: nat) -> bool {
     let (a, b) = (cat(r1, s + i), cat(r2, q + i));
-    cto1(a, b) && (a matches Cell::P(_, k) ==> b is S || k <= i % (z as int) && i % (z as int) - k + 8 <= z)
+    cto1(a, b) && (a matches Cell::P(_, k) ==> b is S || anyp(c, b) || k <= i % (z as int) && i % (z as int) - k + 8 <= z)
 }
 
 /// **A raw copy** of values of `z` bytes, below `lim` bytes if that is known, from where `d1` goes to where `d2` does.
 pub open spec fn mv_ok(c: Cert, d1: Pd, d2: Pd, z: nat, lim: Option<nat>) -> bool {
     let (r1, r2) = (reg_of(c, d1.reg as nat), reg_of(c, d2.reg as nat));
-    z > 0 ==> forall|s: int, q: int, i: int| pin(d1, s) && pin(d2, q) && 0 <= i && inr(r1, s + i) && inr(r2, q + i) && (lim matches Some(n) ==> i < n) ==> #[trigger] mv1(r1, r2, s, q, i, z)
+    z > 0 ==> forall|s: int, q: int, i: int| pin(d1, s) && pin(d2, q) && 0 <= i && inr(r1, s + i) && inr(r2, q + i) && (lim matches Some(n) ==> i < n) ==> #[trigger] mv1(c, r1, r2, s, q, i, z)
 }
 
 // ------------------------------------------------------------------ statements

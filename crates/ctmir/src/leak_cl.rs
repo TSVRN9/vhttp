@@ -560,8 +560,6 @@ proof fn lemma_lcopy(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, io: Io, l:
             ptr_to(m, labs(c, rm, mem), mem, l, t, p, clsss(ks), vs, clss(k)) && lout(clss(k), r) && lfok(c, rm, mem, g, nw, k, r)
         }),
 {
-    hide(szal); hide(clsss); hide(pbs); hide(smear); hide(mok); hide(regs_ok); hide(ptok); hide(labs); hide(avs); hide(aptrs); hide(ptr_arg); hide(num_arg); hide(swap); hide(copy_mem); hide(load); hide(mv_ok); hide(rd); hide(wr); hide(kpt); hide(at_pub);
-    hide(swap_to); hide(move_to); hide(rpub); hide(nosn); hide(raw_eq); hide(lfok); hide(lout); hide(clss); hide(enc);
     let h = aptrs(ks[1])->Some_0.0;
     let r = ptr_leaf(m, e, mem, io, l, t, p, vs, rt);
     assert(vs.len() == ks.len()) by { reveal(avs); }
@@ -593,8 +591,6 @@ proof fn lemma_lraweq(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, io: Io, l
             ptr_to(m, labs(c, rm, mem), mem, l, t, p, clsss(ks), vs, clss(k)) && lout(clss(k), r) && lfok(c, rm, mem, g, nw, k, r)
         }),
 {
-    hide(szal); hide(clsss); hide(pbs); hide(smear); hide(mok); hide(regs_ok); hide(ptok); hide(labs); hide(avs); hide(aptrs); hide(ptr_arg); hide(num_arg); hide(swap); hide(copy_mem); hide(load); hide(mv_ok); hide(rd); hide(wr); hide(kpt); hide(at_pub);
-    hide(swap_to); hide(move_to); hide(rpub); hide(nosn); hide(raw_eq); hide(lfok); hide(lout); hide(clss); hide(enc);
     let h = aptrs(ks[1])->Some_0.0;
     let r = ptr_leaf(m, e, mem, io, l, t, p, vs, rt);
     assert(vs.len() == ks.len()) by { reveal(avs); }
@@ -629,8 +625,6 @@ pub proof fn lemma_lptr(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, io: Io,
             ptr_to(m, labs(c, rm, mem), mem, l, t, p, clsss(ks), vs, clss(k)) && lout(clss(k), r) && lfok(c, rm, mem, g, nw, k, r)
         }),
 {
-    hide(swap); hide(swap_to); hide(mok); hide(regs_ok); hide(ptok); hide(labs); hide(avs); hide(aptrs); hide(ptr_arg); hide(num_arg); hide(kpt); hide(store); hide(ptr_dist); hide(mv_ok); hide(rd); hide(wr); hide(rpub);
-    hide(nosn); hide(lfok); hide(lout); hide(clss); hide(enc); hide(int_val); hide(vok); hide(ival);
     let d = aptrs(ks[0])->Some_0.0;
     let r = ptr_leaf(m, e, mem, io, l, t, p, vs, rt);
     assert(vs.len() == ks.len()) by { reveal(avs); }
@@ -718,7 +712,6 @@ proof fn lemma_lsize(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, io: Io, l:
         split_ptr(vs[0].bs) matches Ok((_, d)) ==> meta_pub(labs(c, rm, mem), mem, d),
         leaf(m, e, mem, io, l, ga, vs, rt) matches LRes::Val(m2, _, x) ==> m2 == mem && plain(x),
 {
-    hide(mok); hide(regs_ok); hide(labs); hide(avs); hide(aptrs); hide(split_ptr); hide(enc); hide(dsz);
     lemma_parg(c, rm, mem, ks, vs, 0);
     assert(nosn(ks));
     lemma_nosn_pbs(ks);

@@ -76,7 +76,7 @@ proof fn lemma_mv_cto(c: Cert, d1: Pd, d2: Pd, z: nat, lim: Option<nat>, s: int,
         roomy(reg_of(c, d1.reg as nat), s, n * z) && roomy(reg_of(c, d2.reg as nat), q, n * z),
         lim matches Some(k) ==> n * z <= k,
     ensures
-        cto(mend(cut(reg_of(c, d1.reg as nat), s, n * z)), cut(reg_of(c, d2.reg as nat), q, n * z)),
+        ctow(c, cut(reg_of(c, d1.reg as nat), s, n * z), cut(reg_of(c, d2.reg as nat), q, n * z)),
 {
     let (r1, r2) = (reg_of(c, d1.reg as nat), reg_of(c, d2.reg as nat));
     let w = n * z;
@@ -84,13 +84,13 @@ proof fn lemma_mv_cto(c: Cert, d1: Pd, d2: Pd, z: nat, lim: Option<nat>, s: int,
     assert(reg_ok(c, c.regs@[d1.reg as int]) && reg_ok(c, c.regs@[d2.reg as int]));
     if z == 0 { assert(w == 0) by (nonlinear_arith) requires w == n * z, z == 0; } else {
         vstd::arithmetic::div_mod::lemma_mod_multiples_basic(n as int, z as int);
-        assert forall|i: int| 0 <= i < w implies cto1(#[trigger] mend(v)[i], k[i]) && (isn(mend(v)[i]) || whole(k, i)) by {
-            assert(mv1(r1, r2, s, q, i, z));
+        assert forall|i: int| 0 <= i < w implies cto1(#[trigger] v[i], k[i]) && (isn(v[i]) || k[i] is S || anyp(c, k[i]) || whole(k, i) && whole(v, i)) by {
+            assert(mv1(c, r1, r2, s, q, i, z));
             let (a, b) = (v[i], k[i]);
             assert(a == cat(r1, s + i) && b == cat(r2, q + i));
             if let Cell::P(d, j) = a {
                 lemma_cat_word(r1, s + i, d, j);
-                if !(b is S) {
+                if !(b is S) && !anyp(c, b) {
                     lemma_rep_block(i, j as int, z as int, w as int);
                     assert(whole(v, i)) by { assert forall|h: int| 0 <= h < 8 implies (#[trigger] v[i - j + h]) == Cell::P(d, h as u8) by { assert(cat(r1, s + i - j + h) == Cell::P(d, h as u8)); } }
                     if let Cell::P(e, g) = b {
@@ -128,11 +128,7 @@ pub proof fn lemma_mv(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, d1: Pd, d
         let v = cut(r1, s1, w);
         let bs = mem.objs[i as int].bytes.subrange(o as int, (o + w) as int);
         lemma_mv_cto(c, d1, d2, z, lim, s1, s2, n);
-        lemma_mended(c, rm, mem, v, bs);
-        lemma_write1(c, rm, mem, d2, q, mend(v), bs, al);
-        lemma_mend(v);
-        lemma_jup_cls(v, mend(v));
-        lemma_lle_trans(clss(v), clss(mend(v)), cl_at(labs(c, rm, mem), mem, q, w));
+        lemma_write1(c, rm, mem, d2, q, v, bs, al);
     }
 }
 

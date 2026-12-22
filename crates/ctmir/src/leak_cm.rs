@@ -171,10 +171,11 @@ pub proof fn lemma_read(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, d: Pd, 
 /// Bytes laid over others of cells `k`, where they may go.
 pub proof fn lemma_over(c: Cert, rm: Rm, mem: Mem, k: Cs, x: Seq<AB>, o: nat, v: Cs, xv: Seq<AB>)
     requires
+        mok(c, rm, mem),
         raw(c, rm, mem, k, x),
-        vok(c, rm, mem, v, xv),
+        raw(c, rm, mem, v, xv),
         o + v.len() <= k.len(),
-        cto(v, csub(k, o, v.len())),
+        ctow(c, v, csub(k, o, v.len())),
     ensures
         raw(c, rm, mem, k, over(x, o, xv)),
 {
@@ -187,19 +188,43 @@ pub proof fn lemma_over(c: Cert, rm: Rm, mem: Mem, k: Cs, x: Seq<AB>, o: nat, v:
             let d = k[w]->P_0;
             let z = y.subrange(w, w + 8);
             if dec_pv(z) is Some && dec_pv(z)->Some_0.prov is Some {
-                lemma_over_word(c, rm, mem, k, x, o, v, xv, w, d);
+                assert(k[w + 0] == Cell::P(d, 0));
+                if anyp(c, k[w]) { assert(bok(rm, k[w], y[w])); lemma_shared(z, 0); assert(z[0] == y[w]); lemma_anyp(c, rm, mem, d, z); } else { lemma_over_word(c, rm, mem, k, x, o, v, xv, w, d); }
             }
         }
     }
 }
 
+/// A pointer made of parts goes where any may.
+proof fn lemma_anyp(c: Cert, rm: Rm, mem: Mem, d: Pd, z: Seq<AB>)
+    requires
+        mok(c, rm, mem),
+        anyp(c, Cell::P(d, 0)),
+        dec_pv(z) matches Some(p) && (p.prov matches Some(Prov::Obj { id, .. }) ==> id < rm.len() && rm[id as int] == d.reg),
+    ensures
+        ptok(c, rm, mem, d, dec_pv(z)->Some_0),
+{
+    let p = dec_pv(z)->Some_0;
+    crate::sem_eff_xb::lemma_dec_bound(z);
+    vstd::arithmetic::power2::lemma2_to64();
+    if let Some(Prov::Obj { id, .. }) = p.prov {
+        let o = mem.objs[id as int];
+        let r = reg_of(c, rm[id as int]);
+        assert(ook(c, rm, mem, r, o));
+        if r.rep { vstd::arithmetic::div_mod::lemma_mod_bound(p.addr - o.addr, r.cells@.len() as int); }
+        vstd::arithmetic::div_mod::lemma_mod_self_0(1);
+    }
+}
+
 proof fn lemma_over_word(c: Cert, rm: Rm, mem: Mem, k: Cs, x: Seq<AB>, o: nat, v: Cs, xv: Seq<AB>, w: int, d: Pd)
     requires
+        mok(c, rm, mem),
         raw(c, rm, mem, k, x),
-        vok(c, rm, mem, v, xv),
+        raw(c, rm, mem, v, xv),
         o + v.len() <= k.len(),
-        cto(v, csub(k, o, v.len())),
+        ctow(c, v, csub(k, o, v.len())),
         full(k, w, d),
+        !anyp(c, k[w]),
         dec_pv(over(x, o, xv).subrange(w, w + 8)) matches Some(p) && p.prov is Some,
     ensures
         ptok(c, rm, mem, d, dec_pv(over(x, o, xv).subrange(w, w + 8))->Some_0),
@@ -213,7 +238,8 @@ proof fn lemma_over_word(c: Cert, rm: Rm, mem: Mem, k: Cs, x: Seq<AB>, o: nat, v
         assert(z[j] == y[w + j] && y[w + j] == xv[i]);
         assert(k[w + j] == Cell::P(d, j as u8));
         assert(q[i] == k[w + j]);
-        assert(bok(rm, v[i], xv[i]) && cto1(v[i], q[i]) && whole(q, i));
+        assert(bok(rm, v[i], xv[i]) && cto1(v[i], q[i]));
+        assert(!anyp(c, q[i])) by { assert(k[w + 0] == Cell::P(d, 0)); }
         assert(i - (j as u8) == w - o);
         assert(full(q, w - o, d));
         assert(whole(v, i));
@@ -260,8 +286,8 @@ pub proof fn lemma_write1(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, v: Cs, bs: Se
         regs_ok(c),
         mok(c, rm, mem),
         ptok(c, rm, mem, d, p),
-        vok(c, rm, mem, v, bs),
-        bs.len() > 0 && target(mem, p, bs.len()) is Some ==> cto(v, cut(reg_of(c, d.reg as nat), pos(reg_of(c, d.reg as nat), target(mem, p, bs.len())->Some_0.1 as int), bs.len())),
+        raw(c, rm, mem, v, bs),
+        bs.len() > 0 && target(mem, p, bs.len()) is Some ==> ctow(c, v, cut(reg_of(c, d.reg as nat), pos(reg_of(c, d.reg as nat), target(mem, p, bs.len())->Some_0.1 as int), bs.len())),
     ensures
         store(false, mem, p, bs, al) matches Ok(m2) ==> kpt(c, rm, mem, m2),
         bs.len() > 0 && target(mem, p, bs.len()) is Some ==> lle(clss(v), cl_at(labs(c, rm, mem), mem, p, bs.len())),
@@ -272,7 +298,7 @@ pub proof fn lemma_write1(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, v: Cs, bs: Se
         let (id, off) = target(mem, p, n)->Some_0;
         let r = reg_of(c, d.reg as nat);
         let k = cut(r, pos(r, off as int), n);
-        lemma_cto_cls(v, k);
+        lemma_ctow_cls(c, v, k);
         if store(false, mem, p, bs, al) is Ok {
             let o = mem.objs[id as int];
             assert(ook(c, rm, mem, reg_of(c, rm[id as int]), o));
@@ -280,6 +306,26 @@ pub proof fn lemma_write1(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, v: Cs, bs: Se
             lemma_mok_bytes(c, rm, mem, store(false, mem, p, bs, al)->Ok_0, id);
         }
     }
+}
+
+proof fn lemma_ctow_cls(c: Cert, v: Cs, k: Cs)
+    requires
+        ctow(c, v, k),
+    ensures
+        lle(clss(v), clss(k)),
+{
+    assert forall|i: int| 0 <= i < v.len() implies cle(#[trigger] clss(v)[i], clss(k)[i]) by { assert(cto1(v[i], k[i])); }
+}
+
+/// A value of whole words may go where its cells do.
+pub proof fn lemma_cto_w(c: Cert, v: Cs, k: Cs)
+    requires
+        wf(v),
+        cto(v, k),
+    ensures
+        ctow(c, v, k),
+{
+    assert forall|i: int| 0 <= i < v.len() implies cto1(#[trigger] v[i], k[i]) && (isn(v[i]) || k[i] is S || anyp(c, k[i]) || whole(k, i) && whole(v, i)) by { assert(whole(v, i)); }
 }
 
 pub proof fn lemma_cto_cls(v: Cs, k: Cs)
