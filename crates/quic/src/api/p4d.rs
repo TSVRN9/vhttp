@@ -73,7 +73,7 @@ pub trait KeyPhaseApi: Sized {
             o + 20 <= pkt.len(),
             !crate::protect::pn_exhausted(largest),
             hp_same(old(self).view().next, nn@),
-            old(b).n() >= crate::protect::x_open_datagram(pkt.len() as nat),
+            old(b).n() >= crate::key_phase::c_open_1rtt(pkt.len() as nat),
         ensures
             final(self).wf(),
             ({
@@ -101,7 +101,7 @@ pub trait KeyPhaseApi: Sized {
                 old(self).view().unacked_update is Some,
                 r.1 is Next,
             ),
-            old(b).n() - final(b).n() <= crate::protect::x_open_datagram(pkt.len() as nat),
+            old(b).n() - final(b).n() <= crate::key_phase::c_open_1rtt(pkt.len() as nat),
     ;
 
     /// Whether one more packet may be protected with the current keys (§6.6: never past the confidentiality limit).

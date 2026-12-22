@@ -41,6 +41,12 @@ pub open spec fn x_conn(d: nat) -> nat {
     c_conn_byte() * d + c_conn_call()
 }
 
+/// `poll_stream_events` on `n` queued events: a call, and per event its take from its stream (`streams::c_polled()`, 8,326)
+/// and its moves.
+pub open spec fn x_poll_ev(n: nat) -> nat {
+    0x2100 * n + x_conn(n)
+}
+
 /// Per unit of a received datagram's load: the receive pipeline is proved per frame kind (`conn::c_dgram`), at most
 /// `c_unit() + 4` = 18,004.
 pub closed spec fn c_rx_byte() -> nat {

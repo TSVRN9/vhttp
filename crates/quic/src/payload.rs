@@ -531,11 +531,19 @@ pub fn is_ack_eliciting_b(frames: &[Frame], Tracked(b): Tracked<&mut Budget>) ->
     false
 }
 
+/// `parse_payload`'s bound for `n` bytes: a frame's step, type and body (`c_body`) for every byte at most.
+pub open spec fn c_payload(n: nat) -> nat {
+    98 * n + 96
+}
+
 /// A packet payload of kind `k` as a server receives it: its frames, PADDING dropped.
 /// Every frame consumes at least one byte, so there are at most `b.len()` of them.
 // A run of 1-byte frames (PING) gives one `Frame` per byte, bounded by the datagram size.
-pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
+pub fn parse_payload(b: &[u8], k: PacketKind, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<Vec<Frame>, u64>)
+    requires
+        old(bud).n() >= c_payload(b.len() as nat),
     ensures
+        old(bud).n() - final(bud).n() <= c_payload(b.len() as nat),
         match r {
             Ok(v) => rfc_payload(b@, k) == Ok::<Seq<SpecFrame>, u64>(frames_view(v@))
                 && v@.len() <= b@.len() && frames_received(frames_view(v@), k),
@@ -572,13 +580,16 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
             rfc_payload(b@, k) matches Ok(fs) ==> frames_received(fs, k),
             rfc_payload(b@, k) matches Err(e) ==> e == FRAME_ENCODING_ERROR || e
                 == PROTOCOL_VIOLATION,
+            old(bud).n() >= c_payload(b.len() as nat),
+            old(bud).n() - bud.n() <= 98 * p,
         decreases b.len() - p,
     {
+        tick(Tracked(bud), 1);
         let c = slice_subrange(b, p, b.len());
         proof {
             assert(c@ =~= b@.skip(p as int));
         }
-        let (ty, n) = match parse_frame_type(c) {
+        let (ty, n) = match parse_frame_type(c, Tracked(bud)) {
             Ok(x) => x,
             Err(e) => return Err(e),
         };
@@ -595,7 +606,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
         proof {
             assert(body@ =~= c@.skip(n as int));
         }
-        let (f, m) = match parse_frame_body(ty, body) {
+        let (f, m) = match parse_frame_body(ty, body, Tracked(bud)) {
             Ok(x) => x,
             Err(e) => return Err(e),
         };

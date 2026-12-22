@@ -541,7 +541,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 }
 
-/// The glue's own scans per output: the queue lookups and the byte count.
+/// The glue's own work per output, the queue's lookup in it (`PendQ::find`, a unit an entry).
 pub const A_STEP: u64 = 512;
 
 /// `apply_one`'s bound: the glue's scans and at most two connection calls.
@@ -657,7 +657,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_batch_ok(old(self).es@, rest),
             h3s_batch_pend(old(self).h3.view(), old(self).pend.view(), tail),
             h3s_write_ok(old(self).conn.view(), old(self).h3.view(), old(self).es@, old(self).pend.view(), tail, nw),
-            old(b).n() >= 0x2_0000,
+            old(b).n() >= H3S_PENDING_CAP + x_conn(0),
         ensures
             final(self).wf_at(rest, ex),
             h3s_batch_ok(final(self).es@, rest),
@@ -670,7 +670,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).h3_closed == old(self).h3_closed,
             final(self).held == old(self).held,
             pq_kept_order(old(self).pend.view(), final(self).pend.view()),
-            old(b).n() - final(b).n() <= 0x2_0000,
+            old(b).n() - final(b).n() <= H3S_PENDING_CAP + x_conn(0),
     {
         proof {
             lemma_conn_cost_values();
@@ -678,7 +678,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
         let ghost c0 = self.conn.view();
         let ghost v0 = self.pend.view();
-        self.pend.remove_id(stream_id);
+        self.pend.remove_id(stream_id, Tracked(b));
         proof {
             let v1 = self.pend.view();
             if pq_has(v0, stream_id) {
@@ -788,7 +788,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_cost_values();
             lemma_pump_kept_refl(self.conn.view());
         }
-        tick(Tracked(b), A_STEP);
+        tick(Tracked(b), A_STEP - H3S_PENDING_CAP);
         let ghost c0 = self.conn.view();
         let ghost ov = o@;
         match o {
@@ -1131,10 +1131,12 @@ pub proof fn lemma_one_call_skip(h: SpecH3, e: SpecStreamEvent)
 }
 
 /// Whether one of the outputs is the CloseConnection.
-pub fn has_close(outs: &CapVec<Output>) -> (r: bool)
+pub fn has_close(outs: &CapVec<Output>, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     requires
         outs.wf(),
+        old(b).n() >= outs@.len(),
     ensures
+        old(b).n() - final(b).n() <= outs@.len(),
         r == outs_have_close(outs@),
 {
     let n = outs.len();
@@ -1144,9 +1146,12 @@ pub fn has_close(outs: &CapVec<Output>) -> (r: bool)
             outs.wf(),
             n == outs@.len(),
             k <= n,
+            old(b).n() >= n,
+            old(b).n() - b.n() == k,
             forall|i: int| 0 <= i < k ==> !(#[trigger] outs@[i] is CloseConnection),
         decreases n - k,
     {
+        tick(Tracked(b), 1);
         if let Output::CloseConnection { .. } = outs.index(k) {
             return true;
         }
@@ -1332,7 +1337,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_ctrl_quiet_kept(h0, h1, Seq::empty(), outs@);
                         lemma_ra_frame(cf, h0, h1, es0, pf, rest, id);
                     }
-                    let cl = has_close(&outs);
+                    let cl = has_close(&outs, Tracked(b));
                     self.h3_closed = cl;
                     // C34: the held heads stay within h3's streams.
                     let ghost hv0 = held_view(self.held);
@@ -1352,7 +1357,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     let ghost b_mid = b.n();
                     let ghost kk = outs@.len();
                     proof {
-                        assert(b_pre - b_s <= x_h3_stream_data(data@.len() as nat, n_pre));
+                        assert(b_pre - b_s <= x_h3_stream_data(data@.len() as nat, n_pre) + MAX_OUTS);
                         assert(b_s - b_mid <= 0x8000);
                         assert(ev_load(ev) == data@.len() + 1);
                         lemma_feed_arith1(ev_load(ev), b_pre_entry, b_mid, (0x100 * ev_load(ev) + 0xE000), kk);
@@ -1485,7 +1490,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_ctrl_quiet_kept(h0, h1, Seq::empty(), outs@);
                         lemma_ra_frame(cf, h0, h1, es0, pf, rest, id);
                     }
-                    let cl = has_close(&outs);
+                    let cl = has_close(&outs, Tracked(b));
                     self.h3_closed = cl;
                     // C34: the held heads stay within h3's streams.
                     let ghost hv0 = held_view(self.held);
@@ -1505,7 +1510,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     let ghost b_mid = b.n();
                     let ghost kk = outs@.len();
                     proof {
-                        assert(b_pre - b_s <= x_h3_call(n_pre));
+                        assert(b_pre - b_s <= x_h3_call(n_pre) + MAX_OUTS);
                         assert(b_s - b_mid <= 0x8000);
                         lemma_feed_arith1(ev_load(ev), b_pre_entry, b_mid, (0x100 * ev_load(ev) + 0xE000), kk);
                     }
@@ -1648,7 +1653,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_ctrl_quiet_kept(h0, h1, Seq::empty(), outs@);
                         lemma_ra_frame(cf, h0, h1, es0, pf, rest, id);
                     }
-                    let cl = has_close(&outs);
+                    let cl = has_close(&outs, Tracked(b));
                     self.h3_closed = cl;
                     // C34: the held heads stay within h3's streams.
                     let ghost hv0 = held_view(self.held);
@@ -1668,7 +1673,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     let ghost b_mid = b.n();
                     let ghost kk = outs@.len();
                     proof {
-                        assert(b_pre - b_s <= x_h3_call(n_pre));
+                        assert(b_pre - b_s <= x_h3_call(n_pre) + MAX_OUTS);
                         assert(b_s - b_mid <= 0x8000);
                         lemma_feed_arith1(ev_load(ev), b_pre_entry, b_mid, (0x100 * ev_load(ev) + 0xE000), kk);
                     }
@@ -1832,6 +1837,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let ghost h_cur = self.h3.view();
             let ghost p_cur = self.pend.view();
             let ghost bk = b.n();
+            tick(Tracked(b), 1);
             let e = evs.replace(k, StreamEvent::Reset { id: 0, code: 0 });
             let (id_t, term, stop) = match &e {
                 StreamEvent::Data { id, fin, .. } => (*id, *fin, false),
@@ -1861,7 +1867,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             };
             let ghost bt = b.n();
             proof {
-                assert(bk - bt <= 0x5A00);
+                assert(bk - bt <= 0x5A01);
                 self.h3.lemma_wf();
                 assert(tr0 ==> h_cur.v_req_known(id_t));
             }
@@ -1884,7 +1890,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 lemma_unfold_v_events_spec(c0);
                 assert(bt - bq <= x_feed(ev_load(e@)));
                 assert(bk >= x_feedall(rest) - (0x200 * h3s_events_load(rest.take(k as int)) + 0xE_C000 * k));
-                assert(bq >= 0x1_6600);
+                assert(bq >= 0x1_65FF);
             }
             proof {
                 let pe = choose|pe: Seq<Seq<SpecPending>>| #[trigger] pq_path(p_cur, self.pend.view(), pe);
@@ -1982,8 +1988,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             return;
         }
         let tr = self.h3.tracked(id, Tracked(b));
-        tick(Tracked(b), A_STEP);
-        let fq = self.pend.find(id);
+        tick(Tracked(b), A_STEP - H3S_PENDING_CAP);
+        let fq = self.pend.find(id, Tracked(b));
         let queued = fq.is_some();
         if tr || queued || (!term && self.h3_closed) {
             proof {

@@ -267,4 +267,16 @@ pub fn frames_len_b(fs: &[Frame], Tracked(bud): Tracked<&mut Budget>) -> (n: usi
     n
 }
 
+/// Each frame takes a byte at least.
+pub proof fn lemma_frames_count(s: Seq<SpecFrame>)
+    ensures
+        s.len() <= spec_frames_bytes(s).len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_type_len(s[0]);
+        lemma_frames_count(s.skip(1));
+    }
+}
+
 } // verus!

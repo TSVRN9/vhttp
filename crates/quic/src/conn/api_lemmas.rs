@@ -125,6 +125,7 @@ pub proof fn lemma_api_costs()
         forall|d: nat| #[trigger] crate::api::cost::x_conn(d) >= 2 * d + 2 * (crate::send_stream::STREAM_SEND_CAP as nat) + 1
             + super::app::c_wmap(),
         forall|d: nat| d <= #[trigger] crate::api::cost::x_conn(d),
+        forall|d: nat| #[trigger] super::poll::c_poll_ev(d) <= crate::api::cost::x_poll_ev(d),
         // The polls' moves (`vec_into_cap`: three units an element, one a call).
         forall|d: nat| 3 * d + 1 + super::poll::c_token_sync() <= #[trigger] crate::api::cost::x_conn(d),
 {
@@ -147,6 +148,13 @@ pub proof fn lemma_api_costs()
     assert(1 + super::poll::c_token_sync() <= 0x1_0000) by (compute);
     assert forall|d: nat| 3 * d + 1 + super::poll::c_token_sync() <= #[trigger] crate::api::cost::x_conn(d) by {
         assert(0x20 * d >= 3 * d) by (nonlinear_arith);
+    }
+    assert(crate::streams::c_polled() + 5 <= 0x2100) by (compute);
+    assert forall|d: nat| #[trigger] super::poll::c_poll_ev(d) <= crate::api::cost::x_poll_ev(d) by {
+        assert((5 + crate::streams::c_polled()) * d <= 0x2100 * d) by (nonlinear_arith)
+            requires
+                crate::streams::c_polled() + 5 <= 0x2100,
+        ;
     }
 }
 

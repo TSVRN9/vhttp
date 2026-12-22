@@ -146,7 +146,7 @@ proof fn lemma_refeed_run(
 pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Option<Header>)
     requires
         conn.wf(),
-        old(b).n() >= 2 * x_conn(0),
+        old(b).n() >= 2 * x_conn(0) + x_parse(d@.len()),
     ensures
         match r {
             Some(h) => conn.view().v_live(PacketKind::OneRtt) && conn.view().v_phase_spec() is Open
@@ -154,7 +154,7 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
             None => !conn.view().v_live(PacketKind::OneRtt) || !(conn.view().v_phase_spec() is Open)
                 || rfc_header(d@, LOCAL_CID_LEN as nat) is None,
         },
-        old(b).n() - final(b).n() <= 2 * x_conn(0),
+        old(b).n() - final(b).n() <= 2 * x_conn(0) + x_parse(d@.len()),
 {
     if !conn.handshake_complete(Tracked(b)) {
         return None;
@@ -163,7 +163,7 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
     if !matches!(ph, Phase::Open) {
         return None;
     }
-    parse_header(d, LOCAL_CID_LEN)
+    parse_header(d, LOCAL_CID_LEN, Tracked(b))
 }
 
 /// `refeed_one_rtt`'s `k1`: only the 1-RTT key.

@@ -2889,7 +2889,7 @@ impl PeerCids {
                 n == e.len() <= PEER_CID_CAP,
                 i <= n,
                 old(bud).n() >= c_pc_reset(),
-                old(bud).n() - bud.n() == i * 34,
+                old(bud).n() - bud.n() == i * 17,
                 z@ == Seq::new(16, |k: int| 0u8),
                 toks@.len() == 16 * i,
                 live@.len() == i,
@@ -2900,8 +2900,8 @@ impl PeerCids {
                         == e[j].2->0@,
             decreases n - i,
         {
-            // The step and the token's copy, and `reset_scan`'s on it (a CT root: it takes no budget).
-            tick(Tracked(bud), 34);
+            // The step and the token's copy; `reset_scan` pays its own.
+            tick(Tracked(bud), 17);
             proof { reveal(rings_of); }
             let ghost t0 = toks@;
             match &self.active.get(i).2 {
@@ -2928,7 +2928,7 @@ impl PeerCids {
             }
             i += 1;
         }
-        let r = reset_scan(toks.as_slice(), live.as_slice(), tail);
+        let r = reset_scan(toks.as_slice(), live.as_slice(), tail, Tracked(bud));
         proof {
             if r {
                 let j = choose|j: int|
@@ -4188,10 +4188,12 @@ pub(crate) proof fn lemma_or_xor(acc: u8, x: u8, y: u8)
 /// when `live[i] != 0`. Every byte of every entry is compared, live or not, and each verdict is
 /// accumulated without a branch or an early exit (a CT root, tools/ct-driver/manifest-parsers.txt).
 #[ct::secret(toks, live, tail)]
-pub fn reset_scan(toks: &[u8], live: &[u8], tail: &[u8; 16]) -> (r: bool)
+pub fn reset_scan(toks: &[u8], live: &[u8], tail: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
         toks@.len() == 16 * live@.len(),
+        old(bud).n() >= 17 * live@.len(),
     ensures
+        old(bud).n() - final(bud).n() == 17 * live@.len(),
         r == exists|j: int|
             0 <= j < live@.len() && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16) == tail@,
 {
@@ -4205,16 +4207,19 @@ pub fn reset_scan(toks: &[u8], live: &[u8], tail: &[u8; 16]) -> (r: bool)
             tl == toks@.len(),
             n == live@.len(),
             i <= n,
+            old(bud).n() >= 17 * n,
+            old(bud).n() - bud.n() == 17 * i,
             hit == exists|j: int|
                 0 <= j < i && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16) == tail@,
         decreases n - i,
     {
+        tick(Tracked(bud), 1);
         assert(16 * i + 16 <= 16 * n) by (nonlinear_arith)
             requires
                 i < n,
         ;
         assert(16 * i + 16 <= tl);
-        let eq = ct_eq16_at(toks, 16 * i, tail);
+        let eq = ct_eq16_at(toks, 16 * i, tail, Tracked(bud));
         let ghost h0 = hit;
         hit = hit | (eq & (live[i] != 0));
         proof {
@@ -4229,10 +4234,12 @@ pub fn reset_scan(toks: &[u8], live: &[u8], tail: &[u8; 16]) -> (r: bool)
 
 /// `a[off..off + 16] == b`: every byte is read, no early exit.
 #[ct::secret(a, b)] #[ct::public(off)]
-fn ct_eq16_at(a: &[u8], off: usize, b: &[u8; 16]) -> (r: bool)
+fn ct_eq16_at(a: &[u8], off: usize, b: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
         off + 16 <= a@.len(),
+        old(bud).n() >= 16,
     ensures
+        old(bud).n() - final(bud).n() == 16,
         r == (a@.subrange(off as int, off + 16) == b@),
 {
     let mut acc: u8 = 0;
@@ -4240,11 +4247,14 @@ fn ct_eq16_at(a: &[u8], off: usize, b: &[u8; 16]) -> (r: bool)
     while i < 16
         invariant
             i <= 16,
+            old(bud).n() >= 16,
+            old(bud).n() - bud.n() == i,
             off + 16 <= a@.len(),
             b@.len() == 16,
             (acc == 0) <==> (forall|j: int| 0 <= j < i ==> a@[off + j] == b@[j]),
         decreases 16 - i,
     {
+        tick(Tracked(bud), 1);
         proof {
             lemma_or_xor(acc, a@[off + i], b@[i as int]);
         }

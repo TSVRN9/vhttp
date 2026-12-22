@@ -518,12 +518,12 @@ pub trait ConnApi: Sized {
     fn poll_stream_events(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<StreamEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_conn(old(self).view().v_events_spec().len()),
+            old(b).n() >= x_poll_ev(old(self).view().v_events_spec().len()),
         ensures
             final(self).wf(),
             r.wf(),
             conn_step_poll_stream_events(old(self).view(), final(self).view(), Seq::empty(), r@),
-            old(b).n() - final(b).n() <= x_conn(old(self).view().v_events_spec().len()),
+            old(b).n() - final(b).n() <= x_poll_ev(old(self).view().v_events_spec().len()),
     ;
 
     /// The routing updates queued, then the reset-token changes since the last poll, by move.

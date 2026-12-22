@@ -861,7 +861,10 @@ pub proof fn lemma_tx_fits()
     crate::api::cost::lemma_rec_cost_values();
     lemma_tx_com();
     assert(c_free() <= 0x40_0000) by (compute);
-    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 + 0x40_0000 <= 0x680_0000) by (compute);
+    // each packet's ACK, scan and lengths, then the datagram's two lengths and the paths' windows
+    assert(c_ack_frame() + crate::sent::MAX_REC_FRAMES + 3 * MAX_DATAGRAM <= 0x1000) by (compute);
+    assert(2 * MAX_DATAGRAM + MAX_PATHS * (1 + 0x100) <= 0x1000) by (compute);
+    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 7 * 0x1000 + 0x40_0000 <= 0x680_0000) by (compute);
 }
 
 } // verus!

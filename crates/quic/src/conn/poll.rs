@@ -8,11 +8,13 @@ broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_cl
 
 impl Connection {
 
-    pub(super) fn poll_stream_events_body(&mut self, out: &mut Vec<StreamEvent>)
+    pub(super) fn poll_stream_events_body(&mut self, out: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
+            old(bud).n() >= old(self).events_spec().len() * (2 + c_polled()),
         ensures
+            old(bud).n() - final(bud).n() <= old(self).events_spec().len() * (2 + c_polled()),
             *final(self) == (Connection { streams: final(self).streams, events: final(self).events, ..*old(self) }),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
@@ -25,14 +27,22 @@ impl Connection {
             Connection::streams_polled(*old(self), *final(self)),
     {
         let ghost o_rk = *self;
+        proof {
+            let m = self.events_spec().len();
+            assert(m * (2 + c_polled()) == m * (1 + c_polled()) + m) by (nonlinear_arith);
+            assert(0 <= m * (1 + c_polled())) by (nonlinear_arith);
+        }
         let r_rk = {
             let ghost o = *self;
             proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
             // H34F-R15: each event taken returns its bytes' credit and lets its stream deliver again.
             if let Some(s) = &mut self.streams {
-                s.on_polled_all(&self.events);
+                s.on_polled_all_b(&self.events, Tracked(bud));
             }
             // `append` empties the queue in place: its reservation (`EV_CAP`) stays.
+            if self.events.len() > 0 {
+                tick(Tracked(bud), self.events.len() as u64);
+            }
             out.append(&mut self.events);
             proof {
                 Connection::lemma_poll_wf(o, *self);
@@ -329,26 +339,36 @@ fn vec_into_cap<T: byteq::capvec::SlotType>(v: &mut Vec<T>, out: &mut CapVec<T>,
     }
 }
 
+/// `poll_stream_events` on `n` queued events: each taken from its stream (`c_polled()`), moved out, and moved into the
+/// `CapVec` (`vec_into_cap`).
+pub open spec fn c_poll_ev(n: nat) -> nat {
+    (5 + c_polled()) * n + 1
+}
+
 impl Connection {
     /// `poll_stream_events` by move (ConnApi's form): the queued events, in order, in a `CapVec` of exactly their count.
     pub fn poll_stream_events_b(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<StreamEvent>)
         requires
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= 3 * old(self).events_spec().len() + 1,
+            old(bud).n() >= c_poll_ev(old(self).events_spec().len()),
         ensures
             final(self).wf(),
             final(self).settled(),
             r.wf(),
             crate::api_spec::conn_step::conn_step_poll_stream_events(old(self).view_spec(), final(self).view_spec(), Seq::empty(), r@),
             old(self).burst_live() ==> final(self).burst_live(),
-            old(bud).n() - final(bud).n() <= 3 * old(self).events_spec().len() + 1,
+            old(bud).n() - final(bud).n() <= c_poll_ev(old(self).events_spec().len()),
     {
         let ghost o = *self;
+        proof {
+            let m = self.events_spec().len();
+            assert((5 + c_polled()) * m == m * (2 + c_polled()) + 3 * m) by (nonlinear_arith);
+        }
         let n = self.events.len();
         let mut v: Vec<StreamEvent> = Vec::with_capacity(n);
         let ghost v0 = v;
-        self.poll_stream_events_body(&mut v);
+        self.poll_stream_events_body(&mut v, Tracked(bud));
         proof {
             Connection::lemma_conn_polled(o, *self);
             lemma_rs_kept_view(o, *self);

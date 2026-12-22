@@ -835,7 +835,7 @@ fn vn_write_b(d: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
 }
 
 /// Rule 4: the Version Negotiation answer to an unsupported version, at most `c_vn()`.
-fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
+pub(crate) fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
     requires
         classified(d@, *h),
         old(bud).n() >= c_vn(),
@@ -1159,7 +1159,7 @@ impl RouteApi for RouteTable {
         proof {
             lemma_xop_floor(route_size(self.v@));
         }
-        let h = classify(d);
+        let h = classify(d, Tracked(b));
         if let Some(c) = self.hdr_owner(d, &h, Tracked(b)) {
             return Route::Existing(c);
         }

@@ -206,7 +206,6 @@ impl PendQ {
             r.view() == Seq::<SpecPending>::empty(),
             old(b).n() - final(b).n() <= 2 * H3S_PENDING_CAP,
     {
-        tick(Tracked(b), 2 * H3S_PENDING_CAP);
         let mut entries: CapVec<PEntry> = CapVec::new(H3S_PENDING_CAP as usize);
         let mut i: usize = 0;
         while i < H3S_PENDING_CAP as usize
@@ -215,8 +214,11 @@ impl PendQ {
                 entries.cap() == H3S_PENDING_CAP,
                 entries@.len() == i,
                 i <= H3S_PENDING_CAP,
+                old(b).n() >= 2 * H3S_PENDING_CAP,
+                old(b).n() - b.n() == 2 * i,
             decreases H3S_PENDING_CAP - i,
         {
+            tick(Tracked(b), 2);
             entries.push(PEntry { id: 0, data: Vec::new(), off: 0, fin: false });
             i += 1;
         }
@@ -255,10 +257,12 @@ impl PendQ {
         self.entries.index(t)
     }
 
-    pub fn find(&self, id: u64) -> (r: Option<usize>)
+    pub fn find(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
         requires
             self.wf(),
+            old(b).n() >= H3S_PENDING_CAP,
         ensures
+            old(b).n() - final(b).n() <= H3S_PENDING_CAP,
             match r {
                 Some(i) => i < self.view().len() && self.view()[i as int].id == id,
                 None => forall|i: int| 0 <= i < self.view().len() ==> (#[trigger] self.view()[i]).id != id,
@@ -271,9 +275,12 @@ impl PendQ {
                 self.wf(),
                 n == self.view().len(),
                 i <= n,
+                old(b).n() >= H3S_PENDING_CAP,
+                old(b).n() - b.n() == i,
                 forall|k: int| 0 <= k < i ==> (#[trigger] self.view()[k]).id != id,
             decreases n - i,
         {
+            tick(Tracked(b), 1);
             if self.at(i).id == id {
                 return Some(i);
             }
@@ -404,11 +411,13 @@ impl PendQ {
     }
 
     /// Stream `id`'s entry removed (its writes are dropped: H34-R2): the back entry takes its place. The others stay.
-    pub fn remove_id(&mut self, id: u64)
+    pub fn remove_id(&mut self, id: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             pq_ids_distinct(old(self).view()),
+            old(b).n() >= H3S_PENDING_CAP,
         ensures
+            old(b).n() - final(b).n() <= H3S_PENDING_CAP,
             final(self).wf(),
             pq_ids_distinct(final(self).view()),
             !pq_has(final(self).view(), id),
@@ -421,7 +430,7 @@ impl PendQ {
             !pq_has(old(self).view(), id) ==> final(self).view() == old(self).view(),
             h3s_pending_bytes(final(self).view()) <= h3s_pending_bytes(old(self).view()),
     {
-        let found = self.find(id);
+        let found = self.find(id, Tracked(b));
         let i = match found {
             Some(i) => i,
             None => {

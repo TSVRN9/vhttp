@@ -6,6 +6,7 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 use vest_lib::core::spec::*;
 #[allow(unused_imports)]
+use byteq::budget::{tick, Budget};
 use wire::varint::*;
 
 use crate::ack::varint_at;
@@ -44,11 +45,13 @@ pub open spec fn classified(b: Seq<u8>, r: Option<(Kind, usize, usize)>) -> bool
     }
 }
 
-fn classify_long(b: &[u8]) -> (r: Option<(Kind, usize, usize)>)
+fn classify_long(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(Kind, usize, usize)>)
     requires
+        old(bud).n() >= 2 * c_varint(),
         b.len() > 0,
         b@[0] & 0x80u8 != 0,
     ensures
+        old(bud).n() - final(bud).n() <= 2 * c_varint(),
         classified(b@, r),
 {
     if b.len() < 6 {
@@ -84,7 +87,7 @@ fn classify_long(b: &[u8]) -> (r: Option<(Kind, usize, usize)>)
     assert(ty == sty);
     let mut q = p;
     if t == 0 {
-        match varint_at(b, p) {
+        match varint_at(b, p, Tracked(bud)) {
             None => return None,
             Some((n, tl)) => {
                 if tl > (b.len() - p - n) as u64 {
@@ -96,7 +99,7 @@ fn classify_long(b: &[u8]) -> (r: Option<(Kind, usize, usize)>)
     }
     assert(rfc_token(b@, sty, p as int) is Some);
     assert(q == rfc_token(b@, sty, p as int).unwrap().1);
-    match varint_at(b, q) {
+    match varint_at(b, q, Tracked(bud)) {
         None => None,
         Some((m, len)) => {
             if len > (b.len() - q - m) as u64 {
@@ -108,15 +111,24 @@ fn classify_long(b: &[u8]) -> (r: Option<(Kind, usize, usize)>)
     }
 }
 
+/// `classify`: its step and two varints; it copies nothing.
+pub open spec fn c_classify() -> nat {
+    1 + 2 * c_varint()
+}
+
 /// The header's kind and its DCID's offset and length.
-pub fn classify(b: &[u8]) -> (r: Option<(Kind, usize, usize)>)
+pub fn classify(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(Kind, usize, usize)>)
+    requires
+        old(bud).n() >= c_classify(),
     ensures
+        old(bud).n() - final(bud).n() <= c_classify(),
         classified(b@, r),
 {
+    tick(Tracked(bud), 1);
     if b.len() == 0 {
         None
     } else if b[0] & 0x80 != 0 {
-        classify_long(b)
+        classify_long(b, Tracked(bud))
     } else if b.len() < MIN_SHORT_PACKET || b[0] & 0x40 == 0 {
         None
     } else {
