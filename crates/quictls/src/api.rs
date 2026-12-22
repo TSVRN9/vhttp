@@ -735,6 +735,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
 {
     let q = sat_qs_inv(c, t);
     reveal(pump_step);
+    quic::h3s_ans::lemma_talked_refl(q.h3s.emitted, q.h3s.heard);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     q
 }
@@ -844,6 +845,7 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         Seq::empty(),
     ));
     reveal(qs_reset_step);
+    crate::talked::lemma_quiet_pump(q.h3s, m, m, Seq::empty());
     (q, q1)
 }
 

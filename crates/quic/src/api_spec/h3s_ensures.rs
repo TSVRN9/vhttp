@@ -41,6 +41,9 @@ use h3::conn::{added, critical, ctrl_preamble, one_response_f, reset_outs, write
 #[allow(unused_imports)]
 use h3::message::SpecResponse;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use h3::req_head::rfc_request_head;
+#[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::h3_server_api::h3s_resp_over;
 #[allow(unused_imports)]
@@ -149,6 +152,14 @@ pub open spec fn h3s_talked(
     forall|x: u64| x % 4 == 0 ==> #[trigger] h3s_talk_one(em0(x), hd0(x), em1(x), hd1(x))
 }
 
+/// Request `id`, held for the application, is the one its stream's bytes carry, and nothing was written on it yet.
+pub open spec fn h3s_answers(v: SpecH3Server, id: u64) -> bool {
+    &&& id % 4 == 0
+    &&& v.held.contains_key(id)
+    &&& v.v_emitted(id).len() == 0
+    &&& rfc_request_head(v.v_heard(id)) == Some(v.held[id])
+}
+
 /// `H3Server::pump`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
 /// (H3ServerApi::wf) and the cost. Stand-in for the H3-4 fill's `pump_ensures`; `h3s_step_pump` (h3s_compose.rs) composes it.
 pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
@@ -190,6 +201,8 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     // The peer's transport parameters stay, and the stream table goes only when the connection leaves Open.
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
+    // What h3 wrote on its own is the answer the stream's bytes ask for.
+    &&& h3s_talked(old.emitted, old.heard, new.emitted, new.heard)
 }
 
 /// `H3Server::on_datagram`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`

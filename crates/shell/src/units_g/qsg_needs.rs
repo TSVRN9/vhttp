@@ -111,7 +111,7 @@ pub proof fn lemma_qsg_paths(old: SpecQuicServer, new: SpecQuicServer, path: Pat
     }
 }
 
-/// `shell_moved`'s four relations keep `qs_paths`.
+/// `shell_moved`'s three relations keep `qs_paths`.
 proof fn lemma_qsg_paths_moved(old: SpecQuicServer, new: SpecQuicServer)
     requires
         shell_moved(old, new),
@@ -128,10 +128,6 @@ proof fn lemma_qsg_paths_moved(old: SpecQuicServer, new: SpecQuicServer)
         let (id, resp, fin, ev, r) = choose|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>,
             r: Result<(), quic::h3_server_api::SendError>| #[trigger] respond_step(old, id, resp, fin, new, ev, r);
         lemma_paths_shell(old, new, Seq::empty(), id, resp, Seq::empty(), fin, ev, r, Ok(0));
-    } else {
-        let (id, data, fin, ev, r) = choose|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>,
-            r: Result<usize, quic::h3_server_api::SendError>| #[trigger] send_body_step(old, id, data, fin, new, ev, r);
-        lemma_paths_shell(old, new, Seq::empty(), id, arbitrary(), data, fin, ev, Ok(()), r);
     }
 }
 

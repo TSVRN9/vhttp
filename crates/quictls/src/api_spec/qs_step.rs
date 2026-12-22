@@ -115,6 +115,9 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& s.fed_h == 0
     &&& s.stash is None
     &&& s.log == Seq::<crate::glue::TlsCall>::empty()
+    // Nothing heard on any stream, nothing written.
+    &&& forall|j: u64| #[trigger] s.h3s.v_heard(j) == Seq::<u8>::empty()
+    &&& forall|j: u64| #[trigger] s.h3s.v_emitted(j) == Seq::<u8>::empty()
 }
 
 /// `accept(d, path, now, r, tp) -> (q, ev)`: today's ensures; and a connection only through `accept_datagram` under

@@ -39,6 +39,11 @@ use tls::codes::TLS_RAND_LEN;
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use tls::config::SpecCertChain;
+use h3::message::{SpecRequest, SpecResponse};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::talked::answered;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::handler::spec_answer;
 
 verus! {
 
@@ -47,7 +52,7 @@ verus! {
 // =====================================================================================================================
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::names::{covers, spec_names};
+use loader::load::names::spec_names;
 /// Where a datagram came from and to (RFC 9000 §9: a path is both): the peer (`b`: family 4 or 6, address with IPv4 mapped,
 /// port), the server's own address the peer used, and the link an IPv6 link-local peer is on (0: none). An answer leaves
 /// from that address on that link: a client drops one that comes from another.
@@ -441,14 +446,12 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
 }
 
 /// The calls the shell makes on a connection on its own account (`Unit::Slot`): its CID updates polled (for the
-/// route table, RFC 9000 §5.1), a response or a body piece sent (the handler's), or a Closed connection retired
+/// route table, RFC 9000 §5.1), a response sent (the handler's), or a Closed connection retired
 /// (9b4 D9).
 pub open spec fn shell_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
     ||| shell_answered(a, b)
-    ||| exists|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, r: Result<usize, SendError>| #[trigger]
-        send_body_step(a, id, data, fin, b, ev, r)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
@@ -497,18 +500,16 @@ pub open spec fn route_chain(
 }
 
 /// T1's table clause (a): in a `Unit::Slot` step on `c` the table moves only by a CID poll, whose updates are applied
-/// in order as `c`'s (`route_applied`); the shell's other calls (a retire, a response or body piece) leave it.
+/// in order as `c`'s (`route_applied`); the shell's other calls (a retire, a response) leave it.
 pub open spec fn route_by_poll(a: SpecQuicServer, b: SpecQuicServer, c: ConnId, t0: SpecTable, t1: SpecTable) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out) && route_applied(t0, c, out, t1)
     ||| t1 == t0 && shell_sent(a, b)
 }
 
-/// The shell's calls on a connection other than the CID poll: a retire, a response, a body piece.
+/// The shell's calls on a connection other than the CID poll: a retire, a response.
 pub open spec fn shell_sent(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| qs_retire_step(a, b)
     ||| shell_answered(a, b)
-    ||| exists|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, r: Result<usize, SendError>| #[trigger]
-        send_body_step(a, id, data, fin, b, ev, r)
 }
 
 /// The names of the certificate the server proves itself with (`loader::load::names`).
@@ -516,16 +517,20 @@ pub open spec fn cert_names(cfg: SpecConfig) -> Seq<Seq<u8>> {
     spec_names(cfg.chains[0].der[0])
 }
 
-/// The shell's own call from `a` to `b`, a response judged: a request whose authority `names` do not cover is answered
-/// 421 (RFC 9110 §7.4, §15.5.20), whatever the handler. The other calls are the CID poll and the retire.
+/// The shell answers a request: the next one held (`h3s_next_req`), with exactly the response `spec_answer` gives it,
+/// whole (the stream ends with it), and never refused `Busy`. A request whose authority `names` do not cover is
+/// answered 421 (RFC 9110 §7.4, §15.5.20).
+pub open spec fn request_answered(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    exists|id: u64, ev: Seq<AppEvent>, r: Result<(), SendError>|
+        #[trigger] respond_step(a, id, spec_answer(names, a.h3s.held[id]), true, b, ev, r) && h3s_next_req(a.h3s, id) && r
+            != Err::<(), SendError>(SendError::Busy)
+}
+
+/// The shell's own call from `a` to `b`: the CID poll, the retire, or a request answered (`request_answered`).
 pub open spec fn authority_judged(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
-    ||| exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
-        #[trigger] respond_step(a, id, resp, fin, b, ev, r) && h3s_next_req(a.h3s, id) && a.h3s.held.contains_key(id) && (covers(
-            names,
-            a.h3s.held[id].authority,
-        ) || resp.status == 421)
+    ||| request_answered(names, a, b)
 }
 
 /// `Unit::Slot { c }`: slot `c` moved by one of the shell's own calls, its paths and start kept, the table by its CID
@@ -595,8 +600,9 @@ pub open spec fn route_ok(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
         ))
 }
 
-/// One connection's step between consecutive views of the run: unchanged, or one of `QuicServerApi`'s relations.
-pub open spec fn conn_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+/// One connection's step between consecutive views of the run: unchanged, or one of `QuicServerApi`'s relations; a
+/// response sent is the one the request asks for (`request_answered`, `names` the certificate's).
+pub open spec fn conn_moved(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| a == b
     ||| exists|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(
         a,
@@ -610,9 +616,7 @@ pub open spec fn conn_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| exists|now: u64, r: Option<PathId>, out: Seq<u8>| #[trigger] transmit_step(a, now, b, r, out)
     ||| exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(a, now, rand, b, ev)
     ||| exists|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(a, now, r, b, ev, p)
-    ||| shell_answered(a, b)
-    ||| exists|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, r: Result<usize, SendError>| #[trigger]
-        send_body_step(a, id, data, fin, b, ev, r)
+    ||| request_answered(names, a, b)
     ||| exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
         quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), ev)
         && h3s_held_ok(b.h3s) && hs_dl_kept(a, b)
@@ -631,6 +635,7 @@ pub open spec fn conn_ok(run: Seq<SpecServer>, c: ConnId) -> bool {
     forall|i: int|
         #![trigger run[i].slots.contains_key(c), run[i + 1]]
         0 <= i < run.len() - 1 && run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c) ==> conn_moved(
+            cert_names(run[i].cfg),
             run[i].slots[c].q,
             run[i + 1].slots[c].q,
         )
@@ -656,6 +661,7 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& forall|c: ConnId| #[trigger] conn_ok(run, c)  // T2-T5
     &&& admission_ok(run, units)  // T6
     &&& requests_ok(run)  // C34
+    &&& answers_ok(run)  // every byte sent on a request stream
     &&& handshakes_ok(run, units)  // the handshake deadline
 }
 
@@ -672,6 +678,24 @@ pub open spec fn slots_held(s: SpecServer) -> bool {
 #[verifier::opaque]
 pub open spec fn requests_ok(run: Seq<SpecServer>) -> bool {
     forall|i: int| 0 <= i < run.len() ==> #[trigger] slots_held(run[i])
+}
+
+/// What every connection of `s` has said, per request stream, from the bytes it heard there (`quictls::talked::said`):
+/// nothing yet; or h3's own answer to those bytes (`own_answer`: 431, 501 or 421); or exactly the response
+/// `spec_answer` gives the request they carry, whole and once, whatever else the peer or the network did.
+pub open spec fn slots_answered(s: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> answered(the_answer(s.cfg), s.slots[c].q.h3s)
+}
+
+/// The response of a server of configuration `cfg` to a request (RFC 9110).
+pub open spec fn the_answer(cfg: SpecConfig) -> spec_fn(SpecRequest) -> SpecResponse {
+    |q: SpecRequest| spec_answer(cert_names(cfg), q)
+}
+
+/// `slots_answered` at every view of the run.
+#[verifier::opaque]
+pub open spec fn answers_ok(run: Seq<SpecServer>) -> bool {
+    forall|i: int| 0 <= i < run.len() ==> #[trigger] slots_answered(run[i])
 }
 
 /// Every slot's handshake deadline is `hs_deadline` of the time the slot was made (`started`), whatever its client sent
@@ -738,6 +762,8 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     reveal(admission_ok);
     reveal(requests_ok);
     assert(slots_held(s0));
+    reveal(answers_ok);
+    assert(slots_answered(s0));
     reveal(handshakes_ok);
     assert(hs_slots(s0));
     assert(run_ok(seq![Ev::Start { cfg }], cfg, run, units));
@@ -782,6 +808,8 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     reveal(admission_ok);
     reveal(requests_ok);
     assert(slots_held(s0));
+    reveal(answers_ok);
+    assert(slots_answered(s0));
     reveal(handshakes_ok);
     assert(hs_slots(s0));
     assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
@@ -891,7 +919,7 @@ pub proof fn lemma_run_observe(
         assert forall|i: int|
             0 <= i < run2.len() - 1 && #[trigger] run2[i].slots.contains_key(c) && run2[i + 1].slots.contains_key(
                 c,
-            ) implies conn_moved(run2[i].slots[c].q, run2[i + 1].slots[c].q) by {
+            ) implies conn_moved(cert_names(run2[i].cfg), run2[i].slots[c].q, run2[i + 1].slots[c].q) by {
             if i < n {
                 assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
                 assert(run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c));
@@ -911,6 +939,13 @@ pub proof fn lemma_run_observe(
     reveal(requests_ok);
     assert(slots_held(last));
     assert forall|i: int| 0 <= i < run2.len() implies #[trigger] slots_held(run2[i]) by {
+        if i <= n {
+            assert(run2[i] == run[i]);
+        }
+    }
+    reveal(answers_ok);
+    assert(slots_answered(last));
+    assert forall|i: int| 0 <= i < run2.len() implies #[trigger] slots_answered(run2[i]) by {
         if i <= n {
             assert(run2[i] == run[i]);
         }

@@ -617,6 +617,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
             crate::told::lemma_told_of(v0, self.view());
+            crate::talked::lemma_quiet_pump(v0.h3s, m, self.view().h3s, ev@);
             assert(qs_ensures_on_reset_candidate(v0, self.view(), tail@, now, Seq::empty(), ev@));
             assert(conn_step_on_reset_candidate(v0.h3s.conn, m.conn, tail@, now) && h3s_conn_only(v0.h3s, m)
                 && h3s_step_pump(m, self.view().h3s, Seq::empty(), ev@));

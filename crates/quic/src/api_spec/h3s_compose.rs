@@ -125,6 +125,10 @@ pub open spec fn h3s_step_send_response(
 ) -> bool {
     &&& h3s_ensures_send_response(old, new, id, resp, fin, a0, a1, r)
     &&& new.reset_ids == old.reset_ids
+    // Nothing reaches h3 from the peer.
+    &&& new.heard == old.heard
+    // An accepted response answers the request the stream's bytes carry, and is the first thing written on it.
+    &&& r is Ok ==> h3s_answers(old, id)
     // C34 (ruling COORD-R6): a response not refused `Busy` answers the request: its held head goes, and h3 no longer
     // lets it be answered (ruling REJ-R1: nothing is left owed).
     &&& r != Err::<(), SendError>(SendError::Busy) ==> new.held == old.held.remove(id) && (!new.h3.v_req_answerable(id)
@@ -228,6 +232,8 @@ pub open spec fn h3s_step_send_body(
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
     &&& new.reset_ids == old.reset_ids
+    // Nothing reaches h3 from the peer.
+    &&& new.heard == old.heard
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
     // A GOAWAY sent stays sent.
@@ -248,6 +254,8 @@ pub open spec fn h3s_goaway_bytes(id: u64) -> Seq<u8> {
 pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
     &&& h3s_ensures_shutdown(old, new, a0, a1)
     &&& new.reset_ids == old.reset_ids
+    // Nothing reaches h3 from the peer.
+    &&& new.heard == old.heard
     &&& new.held == old.held
     &&& new.h3.v_closed() == old.h3.v_closed()
     &&& new.h3.v_highest_accepted() == old.h3.v_highest_accepted()
@@ -257,8 +265,9 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
         let id = goaway_id(old.h3.v_highest_accepted(), Seq::empty());
         &&& new.h3.v_goaways() == seq![id as u64]
         &&& new.v_emitted(3) == old.v_emitted(3) + h3s_goaway_bytes(id as u64)
-        &&& forall|j: u64| j != 3 ==> #[trigger] new.v_emitted(j) == old.v_emitted(j)
     }
+    // Nothing is written on any other stream.
+    &&& forall|j: u64| j != 3 ==> #[trigger] new.v_emitted(j) == old.v_emitted(j)
     // The connection's frame.
     &&& new.conn.v_keeps_later(old.conn)
     &&& new.conn.v_crypto_kept(old.conn)

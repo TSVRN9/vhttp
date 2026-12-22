@@ -37,7 +37,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_pump};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::h3s_ensures::h3s_h3_told;
+use quic::api_spec::h3s_ensures::{h3s_h3_told, h3s_talked};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::h3s_start_ok;
@@ -490,6 +490,8 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
     &&& old.v_has_backlog_spec() ==> new.v_backlog_measure() < old.v_backlog_measure()
     // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
+    // What h3 wrote on its own is the answer the stream's bytes ask for.
+    &&& h3s_talked(old.h3s.emitted, old.h3s.heard, new.h3s.emitted, new.h3s.heard)
 }
 
 /// `QuicServer::transmit`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -554,6 +556,8 @@ pub open spec fn qs_ensures_on_reset_candidate(old: SpecQuicServer, new: SpecQui
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
     // Open never comes back, and a client told of the shutdown stays told.
     &&& qs_told_kept(old, new)
+    // What h3 wrote on its own is the answer the stream's bytes ask for.
+    &&& h3s_talked(old.h3s.emitted, old.h3s.heard, new.h3s.emitted, new.h3s.heard)
 }
 
 /// `QuicServer::send_response`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

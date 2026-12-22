@@ -41,6 +41,8 @@ use crate::route::CidUpdate;
 use byteq::budget::tick;
 use crate::conn::{B_PUMP, RAND_LEN};
 use crate::h3_server_api::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_ans::ans_ok;
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
 use crate::h3s_held::*;
@@ -143,6 +145,7 @@ pub struct H3ServerG<C: ConnApi, H: H3Api> {
     pub pend: PendQ,
     /// The connection's streams, or the state they ended in (`h3s_es_inv`, h3s_g1.rs; None: never any).
     pub es: Ghost<Option<Streams>>,
+    pub heard: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub emitted: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub written: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub dropped: Ghost<Set<u64>>,
@@ -158,6 +161,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             started: self.started,
             pending: self.pend.view(),
             reset_ids: Set::empty(),
+            heard: self.heard@,
             emitted: self.emitted@,
             written: self.written@,
             dropped: self.dropped@,
@@ -166,7 +170,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 
     pub open spec fn wf(&self) -> bool {
-        self.wf_at(Seq::empty(), None)
+        &&& self.wf_at(Seq::empty(), None)
+        &&& self.ans_at(Seq::empty())
+    }
+
+    /// What each request stream heard and was written on, against h3 and the transport (`crate::h3s_ans`), with the
+    /// events `bt` still to feed.
+    pub open spec fn ans_at(&self, bt: Seq<SpecStreamEvent>) -> bool {
+        ans_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@, self.heard@)
     }
 
     /// `wf` with the release invariant (ruling H3W-R18a) taken at batch `bt` (the events being fed) and exemption `ex`
@@ -215,6 +226,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     {
         self.conn.lemma_wf();
         self.h3.lemma_wf();
+        crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
         lemma_h3s_mem_parts();
         lemma_held_max(self.held);
     }
@@ -972,6 +984,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             goaways: 0,
             pend,
             es: Ghost(h3s_es_next(c0, cv, None)),
+            heard: Ghost(|j: u64| Seq::<u8>::empty()),
             emitted: Ghost(|j: u64| Seq::<u8>::empty()),
             written: Ghost(|j: u64| Seq::<u8>::empty()),
             dropped: Ghost(Set::empty()),
@@ -990,6 +1003,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(!h3s_tracks(s.h3.view(), x));
             }
             lemma_es_init(c0, s.h3.view());
+            crate::h3s_ans::lemma_ans_accept(c0, cv, s.h3.view(), s.emitted@, s.heard@);
             lemma_ra_accept(c0, cv, s.h3.view(), s.pend.view());
             lemma_fresh_sizes(s.h3.view(), s.pend.view());
             lemma_held_fresh(s.h3.view());

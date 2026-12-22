@@ -10,14 +10,17 @@ use crate::api_spec::conn_ended::*;
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api_spec::h3s_ensures::{h3s_talk_one, h3s_talked};
+use crate::api_spec::h3s_view::SpecH3Server;
 use crate::conn::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::h3_server_api::{h3s_asked, h3s_held_at, h3s_held_ok};
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
 use crate::recv_stream::*;
 use crate::streams::*;
 use h3::api::*;
-#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
-use h3::api_spec::h3_glue::h3_head_ok;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::api_spec::h3_glue::{h3_head_ok, h3_send_step};
 use h3::api_spec::h3_own::*;
 use h3::api_spec::h3_step::*;
 use h3::api_spec::h3_view::SpecH3;
@@ -55,7 +58,8 @@ pub open spec fn ans_one(c: SpecConn, h: SpecH3, es: Option<Streams>, bt: Seq<Sp
     &&& !h.v_closed() && h.v_req_known(x) ==> {
         let s = h.v_req_state(x)->0;
         &&& s.receiving ==> h.v_req_hist(x).0 == hd
-        &&& s.head ==> h.v_req_hist(x).0.is_prefix_of(hd)
+        &&& s.head ==> fed && h.v_req_hist(x).0.is_prefix_of(hd)
+        &&& s.resp_open ==> fed
         &&& s.send_open && !s.resp_open ==> em.len() == 0
     }
     &&& !h.v_closed() && !h.v_req_known(x) && fed ==> ans_done(c, es, x) && rx_of(bt, x).len() == 0
@@ -267,15 +271,54 @@ pub proof fn lemma_ans_clear(
 }
 
 /// Before any stream: nothing fed, nothing written.
-pub proof fn lemma_ans_init(c: SpecConn, h: SpecH3)
+pub proof fn lemma_ans_init(c: SpecConn, h: SpecH3, em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>)
     requires
         h3s_tracks_none(h),
+        forall|x: u64| #[trigger] em(x) == Seq::<u8>::empty(),
+        forall|x: u64| #[trigger] hd(x) == Seq::<u8>::empty(),
     ensures
-        ans_ok(c, h, None, Seq::empty(), |x: u64| Seq::<u8>::empty(), |x: u64| Seq::<u8>::empty()),
+        ans_ok(c, h, None, Seq::empty(), em, hd),
 {
     reveal(ans_ok);
-    assert forall|x: u64| !#[trigger] h.v_req_known(x) by {
+    assert forall|x: u64| x % 4 == 0 implies #[trigger] ans_one(c, h, None, Seq::empty(), em(x), hd(x), x) by {
         assert(!h3s_tracks(h, x));
+        assert(em(x).len() == 0 && hd(x).len() == 0);
+    }
+}
+
+/// A freshly accepted connection: nothing fed, nothing written, whatever events it already holds.
+pub proof fn lemma_ans_accept(c0: SpecConn, c1: SpecConn, h: SpecH3, em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>)
+    requires
+        h3s_tracks_none(h),
+        h3s_es_inv(c0, h, None),
+        conn_peer_inv(c1),
+        h3s_rx_step(c0, c1),
+        forall|x: u64| #[trigger] em(x) == Seq::<u8>::empty(),
+        forall|x: u64| #[trigger] hd(x) == Seq::<u8>::empty(),
+    ensures
+        ans_ok(c1, h, h3s_es_next(c0, c1, None), Seq::empty(), em, hd),
+{
+    lemma_ans_init(c0, h, em, hd);
+    lemma_ans_step(c0, c1, h, None);
+    lemma_ans_keep(c0, None, c1, h3s_es_next(c0, c1, None), h, Seq::empty(), em, hd);
+}
+
+/// `h3s_asked` from the held heads' invariant and the streams'.
+pub proof fn lemma_ans_asked(v: SpecH3Server, es: Option<Streams>)
+    requires
+        h3s_held_ok(v),
+        h3_inv(v.h3),
+        ans_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard),
+    ensures
+        h3s_asked(v),
+{
+    reveal(h3s_held_at);
+    reveal(h3s_asked);
+    assert forall|id: u64| #[trigger] v.held.contains_key(id) && !v.h3.v_closed() implies id % 4 == 0 && v.v_emitted(id).len()
+        == 0 && rfc_request_head(v.v_heard(id)) == Some(v.held[id]) by {
+        assert(v.h3.v_req_answerable(id));
+        assert(v.h3.v_req_known(id));
+        lemma_ans_fed(v.conn, v.h3, es, v.emitted, v.heard, v.held, id);
     }
 }
 
@@ -346,8 +389,10 @@ pub proof fn lemma_ans_skip(
         ans_ok(c, h, es, rest, em, hd),
     ensures
         ans_ok(c, h, es, rest.skip(1), em, heard_after(hd, rest[0])),
+        h3s_talked(em, hd, em, heard_after(hd, rest[0])),
 {
     reveal(ans_ok);
+    reveal(h3s_talked);
     let hd1 = heard_after(hd, rest[0]);
     assert(event_views(c.streams.events) =~= Seq::<SpecStreamEvent>::empty());
     assert forall|x: u64| x % 4 == 0 implies #[trigger] ans_one(c, h, es, rest.skip(1), em(x), hd1(x), x) by {
@@ -720,8 +765,8 @@ pub proof fn lemma_ans_stop(
     }
 }
 
-/// `send_response`, `send_body` and `on_stop_sending` for a cancel, on request stream `id` outside a feed: `w` is what
-/// was written on it (nothing unless a response could begin or had begun), and no response can begin after a write.
+/// `send_response`, `send_body` and `on_stop_sending` for a cancel, on request stream `id` outside a feed: something is
+/// written on it only if a response could begin or had begun, and then none can begin any more.
 pub proof fn lemma_ans_send(
     c: SpecConn,
     h0: SpecH3,
@@ -733,20 +778,13 @@ pub proof fn lemma_ans_send(
     id: u64,
 )
     requires
-        !h0.v_closed(),
         id % 4 == 0,
         h3s_fin_ok(c, h0, es),
-        v_frame(h0, h1, Some(id)),
-        h1.v_req_hist(id) == h0.v_req_hist(id),
-        h1.v_req_receiving(id) == h0.v_req_receiving(id),
-        !h1.v_closed() && h1.v_req_known(id) ==> h0.v_req_known(id) && h1.v_req_state(id)->0.head == h0.v_req_state(id)->0.head,
-        !h1.v_closed() && h0.v_req_known(id) && !h1.v_req_known(id) ==> h0.v_req_state(id)->0.fin_seen,
-        // Nothing written, or a tracked stream whose response cannot begin any more.
-        em1(id) == em(id) || (h0.v_req_known(id) && (!h1.v_closed() && h1.v_req_known(id) ==> !h1.v_req_state(id)->0.send_open
-            || h1.v_req_state(id)->0.resp_open)),
-        em1(id) != em(id) ==> ans_cnt(c, es, id) > 0,
-        !h1.v_closed() && h1.v_req_known(id) && h1.v_req_state(id)->0.send_open && !h1.v_req_state(id)->0.resp_open
-            ==> h0.v_req_state(id)->0.send_open && !h0.v_req_state(id)->0.resp_open,
+        h3_send_step(h0, h1, id),
+        h3_kept(h0, h1, id, false),
+        em1(id) != em(id) ==> !h0.v_closed() && h0.v_req_known(id) && (h0.v_req_state(id)->0.head || h0.v_req_state(id)->0.resp_open)
+            && !h1.v_req_answerable(id) && (h1.v_req_known(id) && h1.v_req_state(id)->0.send_open
+            ==> h1.v_req_state(id)->0.resp_open),
         forall|x: u64| x % 4 == 0 && x != id ==> #[trigger] em1(x) == em(x),
         ans_ok(c, h0, es, Seq::empty(), em, hd),
     ensures
@@ -758,8 +796,135 @@ pub proof fn lemma_ans_send(
         if x != id {
             assert(em1(x) == em(x));
             assert(h1.v_req_state(x) == h0.v_req_state(x) && h1.v_req_hist(x) == h0.v_req_hist(x));
+        } else if !h0.v_closed() && h0.v_req_known(id) && !h1.v_req_known(id) {
+            assert(h3s_drained(c, es, id));
         }
     }
+}
+
+/// No output leaves `emitted` as it is.
+pub proof fn lemma_emitted_none(em: spec_fn(u64) -> Seq<u8>, o: Seq<SpecOutput>)
+    requires
+        o.len() == 0,
+    ensures
+        emitted_after(em, o) == em,
+{
+    assert forall|x: u64| #[trigger] emitted_after(em, o)(x) == em(x) by {
+        assert(em(x) + writes_on(o, x) =~= em(x));
+    }
+    assert(emitted_after(em, o) =~= em);
+}
+
+/// What an accepted response leaves of its stream's state, and where it writes.
+proof fn lemma_resp_state(
+    h0: SpecH3,
+    h1: SpecH3,
+    id: u64,
+    resp: h3::message::SpecResponse,
+    fin: bool,
+    o1: Seq<h3::conn::Output>,
+    r: Result<(), ()>,
+)
+    requires
+        h3_step_send_response(h0, h1, id, resp, fin, Seq::empty(), o1, r),
+    ensures
+        h3_writes_only(outs_view(o1), id),
+        r is Err ==> o1.len() == 0,
+        r is Ok ==> !h0.v_closed() && h0.v_req_answerable(id) && !h1.v_req_answerable(id) && (h1.v_req_known(id)
+            && h1.v_req_state(id)->0.send_open ==> h1.v_req_state(id)->0.resp_open),
+{
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
+    reveal(one_response_f);
+}
+
+/// `lemma_resp_state` for a body piece.
+proof fn lemma_body_state(h0: SpecH3, h1: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<h3::conn::Output>, r: Result<(), ()>)
+    requires
+        h3_step_send_body(h0, h1, id, data, fin, Seq::empty(), o1, r),
+    ensures
+        h3_writes_only(outs_view(o1), id),
+        r is Err ==> o1.len() == 0,
+        r is Ok ==> !h0.v_closed() && h0.v_req_body_open(id) && !h1.v_req_answerable(id) && (h1.v_req_known(id)
+            && h1.v_req_state(id)->0.send_open ==> h1.v_req_state(id)->0.resp_open),
+{
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
+}
+
+/// The outputs of a call that writes only stream `id` leave the others' `emitted`.
+proof fn lemma_emitted_only(em: spec_fn(u64) -> Seq<u8>, o: Seq<SpecOutput>, id: u64)
+    requires
+        h3_writes_only(o, id),
+    ensures
+        forall|x: u64| x != id ==> #[trigger] emitted_after(em, o)(x) == em(x),
+{
+    assert forall|x: u64| x != id implies #[trigger] emitted_after(em, o)(x) == em(x) by {
+        lemma_writes_other(o, id, x);
+        assert(em(x) + writes_on(o, x) =~= em(x));
+    }
+}
+
+pub proof fn lemma_ans_response(
+    c: SpecConn,
+    h0: SpecH3,
+    h1: SpecH3,
+    es: Option<Streams>,
+    em: spec_fn(u64) -> Seq<u8>,
+    hd: spec_fn(u64) -> Seq<u8>,
+    id: u64,
+    resp: h3::message::SpecResponse,
+    fin: bool,
+    o1: Seq<h3::conn::Output>,
+    r: Result<(), ()>,
+)
+    requires
+        id % 4 == 0,
+        h3s_fin_ok(c, h0, es),
+        h3_send_step(h0, h1, id),
+        h3_kept(h0, h1, id, false),
+        ans_ok(c, h0, es, Seq::empty(), em, hd),
+        h3_step_send_response(h0, h1, id, resp, fin, Seq::empty(), o1, r),
+    ensures
+        ans_ok(c, h1, es, Seq::empty(), emitted_after(em, outs_view(o1)), hd),
+{
+    hide(h3_step_send_response);
+    lemma_resp_state(h0, h1, id, resp, fin, o1, r);
+    lemma_emitted_only(em, outs_view(o1), id);
+    if r is Err {
+        lemma_emitted_none(em, outs_view(o1));
+    }
+    lemma_ans_send(c, h0, h1, es, em, emitted_after(em, outs_view(o1)), hd, id);
+}
+
+pub proof fn lemma_ans_body(
+    c: SpecConn,
+    h0: SpecH3,
+    h1: SpecH3,
+    es: Option<Streams>,
+    em: spec_fn(u64) -> Seq<u8>,
+    hd: spec_fn(u64) -> Seq<u8>,
+    id: u64,
+    data: Seq<u8>,
+    fin: bool,
+    o1: Seq<h3::conn::Output>,
+    r: Result<(), ()>,
+)
+    requires
+        id % 4 == 0,
+        h3s_fin_ok(c, h0, es),
+        h3_send_step(h0, h1, id),
+        h3_kept(h0, h1, id, false),
+        ans_ok(c, h0, es, Seq::empty(), em, hd),
+        h3_step_send_body(h0, h1, id, data, fin, Seq::empty(), o1, r),
+    ensures
+        ans_ok(c, h1, es, Seq::empty(), emitted_after(em, outs_view(o1)), hd),
+{
+    hide(h3_step_send_body);
+    lemma_body_state(h0, h1, id, data, fin, o1, r);
+    lemma_emitted_only(em, outs_view(o1), id);
+    if r is Err {
+        lemma_emitted_none(em, outs_view(o1));
+    }
+    lemma_ans_send(c, h0, h1, es, em, emitted_after(em, outs_view(o1)), hd, id);
 }
 
 /// A tracked stream with its head was fed.
@@ -797,6 +962,37 @@ pub proof fn lemma_ans_fed(
     if hd(id).len() == 0 {
         assert(hd(id) =~= Seq::<u8>::empty());
     }
+}
+
+/// `start` and `shutdown`: writes on our control stream only, no request stream touched.
+pub proof fn lemma_ans_other_ids(
+    c: SpecConn,
+    h0: SpecH3,
+    h1: SpecH3,
+    es: Option<Streams>,
+    bt: Seq<SpecStreamEvent>,
+    em: spec_fn(u64) -> Seq<u8>,
+    hd: spec_fn(u64) -> Seq<u8>,
+    o: Seq<SpecOutput>,
+    id: u64,
+)
+    requires
+        ans_ok(c, h0, es, bt, em, hd),
+        v_frame(h0, h1, None),
+        h0.v_closed() ==> h1.v_closed(),
+        h3_writes_only(o, id),
+        id % 4 != 0,
+    ensures
+        ans_ok(c, h1, es, bt, emitted_after(em, o), hd),
+        h3s_talked(em, hd, emitted_after(em, o), hd),
+{
+    reveal(h3s_talked);
+    let em1 = emitted_after(em, o);
+    assert forall|x: u64| x % 4 == 0 implies #[trigger] em1(x) == em(x) by {
+        lemma_writes_other(o, id, x);
+        assert(em(x) + writes_on(o, x) =~= em(x));
+    }
+    lemma_ans_frame(c, h0, h1, es, bt, em, em1, hd);
 }
 
 // =============================================================================
