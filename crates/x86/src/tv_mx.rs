@@ -210,29 +210,14 @@ pub fn rsp_down(a: &Arena, t: usize, stk: u64) -> (r: Option<u64>)
 
 // ---- facts ----
 
-/// Records that `t` has the value `v`, and what that says of the comparison under a negation.
+/// Records that `t` has the value `v`, and what that says of its parts.
 pub fn add_fact(a: &Arena, facts: &mut Vec<Fact>, t: usize, v: u64)
     requires a.wf(), a.has(t), facts_in(a.ns@, old(facts)@),
     ensures
         facts_in(a.ns@, final(facts)@), final(facts)@.len() >= old(facts)@.len(), final(facts)@.take(old(facts)@.len() as int) == old(facts)@,
         forall|q: Rho| #[trigger] facts_ok(a.ns@, q, final(facts)@) <== facts_ok(a.ns@, q, old(facts)@) && val(a.ns@, q, t) == v,
 {
-    let ghost f0 = facts@;
-    facts.push(Fact { t, v });
-    proof { assert(facts@.take(f0.len() as int) =~= f0); }
-    if let Node::Bin(Op::Eq, x, y) = a.ns[t] {
-        proof { lemma_node_bin(*a, t, Op::Eq, x, y); }
-        if let Some(c) = as_const(a, y) {
-            proof { lemma_node_const(*a, y, c); }
-            if v == 1 {
-                facts.push(Fact { t: x, v: c });
-                proof { assert(facts@.take(f0.len() as int) =~= f0); }
-            } else if v == 0 && c == 0 && cmp_node(a, x) {
-                facts.push(Fact { t: x, v: 1 });
-                proof { assert(facts@.take(f0.len() as int) =~= f0); }
-            }
-        }
-    }
+    crate::tv_facts::deep(a, facts, t, v, 8);
 }
 
 /// Results `simp1` already has, by the id of the term modulo the length: (term, result), or `usize::MAX` for none. A term is a graph with much
@@ -292,7 +277,20 @@ fn simp1(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     proof { lemma_ext(a0, a0); }
     if e.0 == i && i != usize::MAX { return e.1; }
     let r = simp2(a, facts, i, fuel, c);
-    proof { lemma_facts_ext(a0, *a, facts@); }
+    let ghost (a2, r2) = (*a, r);
+    let r = crate::tv_rule_part::part(a, r);
+    let ghost (a3, r3) = (*a, r);
+    let r = crate::tv_rule_brw::borrow(a, r);
+    proof {
+        lemma_ext(a2, a3);
+        lemma_ext_trans(a2, a3, *a);
+        lemma_ext(a2, *a);
+        lemma_ext_trans(a0, a2, *a);
+        lemma_facts_ext(a0, *a, facts@);
+        lemma_facts_ext(a0, a2, facts@);
+        lemma_memo_ext(a2, *a, facts@, c@);
+        assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by { assert(val(a3.ns@, q, r3) == val(a2.ns@, q, r2)); assert(val(a2.ns@, q, r2) == val(a0.ns@, q, i)); }
+    }
     let ghost c1 = c@;
     c.set(i % MEMO, (i, r));
     proof {
@@ -421,7 +419,29 @@ pub fn eq_under(a: &mut Arena, facts: &Vec<Fact>, x: usize, y: usize) -> (r: boo
             }
         }
     }
-    u == v
+    if u == v { return true; }
+    let cu = crate::tv_canon::canon(a, u);
+    let ghost a3 = *a;
+    proof { lemma_ext_trans(a0, a2, a3); lemma_ext(a2, a3); }
+    let cv = crate::tv_canon::canon(a, v);
+    proof {
+        lemma_ext_trans(a0, a3, *a);
+        lemma_ext(a3, *a);
+        if cu == cv {
+            assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, facts@) implies val(a0.ns@, q, x) == val(a0.ns@, q, y) by {
+                assert(facts_ok(a1.ns@, q, facts@));
+                assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
+                assert(val(a2.ns@, q, u) == val(a1.ns@, q, u));
+                assert(val(a1.ns@, q, y) == val(a0.ns@, q, y));
+                assert(val(a2.ns@, q, v) == val(a1.ns@, q, y));
+                assert(val(a3.ns@, q, cu) == val(a2.ns@, q, u));
+                assert(val(a3.ns@, q, v) == val(a2.ns@, q, v));
+                assert(val(a.ns@, q, cu) == val(a3.ns@, q, cu));
+                assert(val(a.ns@, q, cv) == val(a3.ns@, q, v));
+            }
+        }
+    }
+    cu == cv
 }
 
 // ---- the return ----
@@ -644,9 +664,16 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
     match l {
         ML::At(bb, g) => if let Some(c) = cut_at(cuts, *bb, m.pc) {
             proof { assert(cut_in(cuts@[c as int], cx.stk)); }
-            let ids = match enter(&cuts[c], cx.stk, a, facts, &m, g) { Some(ids) => ids, None => return None };
-            proof { lemma_mx_goto(*cx, cuts@, a0, *a, f0, m, *bb, *g, c, ids); }
-            return Some(PT::Goto(c, ids));
+            let n = a.ns.len();
+            match enter(&cuts[c], cx.stk, a, facts, &m, g) {
+                Some(ids) => {
+                    proof { lemma_mx_goto(*cx, cuts@, a0, *a, f0, m, *bb, *g, c, ids); }
+                    return Some(PT::Goto(c, ids));
+                },
+                // a segment starts at the address of its own cut, which it may have to come back to
+                None => if fuel != crate::tv_seg::X_FUEL { return None; },
+            }
+            crate::tv_case::back_to(a, n, Ghost(a0));
         },
         ML::Call(c) => if let Some(k) = crate::tv_call::callee(cx, c, m.pc) {
             return crate::tv_call::mx_call(cx, cuts, a, facts, &m, l, c, k, fuel - 1);

@@ -9,8 +9,8 @@ verus! {
 
 spec fn small(n: u8) -> bool { n == 1 || n == 2 || n == 4 }
 
-proof fn lemma_mod_bits(n: u8, x: u64, y: u64)
-    requires small(n),
+pub proof fn lemma_mod_bits(n: u8, x: u64, y: u64)
+    requires n == 1 || n == 2 || n == 4,
     ensures
         ((x & y) as nat % bmod(n)) as u64 == ((x as nat % bmod(n)) as u64) & ((y as nat % bmod(n)) as u64),
         ((x | y) as nat % bmod(n)) as u64 == ((x as nat % bmod(n)) as u64) | ((y as nat % bmod(n)) as u64),
