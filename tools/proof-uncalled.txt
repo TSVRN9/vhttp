@@ -11,8 +11,6 @@ crypto::lemma_lucas_smoke	parked 2026-12-08: uncalled when the gate came (carryo
 crypto::lemma_n_prime	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 crypto::lemma_w2	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 crypto::lemma_weights	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctcore::lemma_cert_rel	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctcore::lemma_loc_cell	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctcore::sanity_args_agree_witness	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_assert_failure_is_none	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_call_trace_includes_callee	spec sanity witness: checks what a spec means, no caller by design
