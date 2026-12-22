@@ -130,6 +130,17 @@ impl<S: VersionedStore> TxnDb<S> {
     {
     }
 
+    /// The committed contents are the store's newest version.
+    pub proof fn lemma_state(&self)
+        requires
+            self.inv(),
+        ensures
+            self.state() == self.store().view().at(self.store().view().latest() as int),
+    {
+        self.store.lemma_ok();
+        assert(self.store.view().holds(self.store.view().latest() as int));
+    }
+
     /// The store failed: only `abort` may be called, until the database is opened again.
     pub closed spec fn dead(&self) -> bool {
         self.store.view().dead

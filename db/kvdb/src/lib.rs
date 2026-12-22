@@ -1,4 +1,5 @@
 //! The database: serializable transactions on two files, whatever moment it crashes at. `db` puts the layers together and
 //! states the theorem; `sql` is a transaction as the map the query layer runs on.
 pub mod db;
+pub mod lives;
 pub mod sql;

@@ -36,9 +36,9 @@ pub open spec fn crashes_to(m: Moment, n: Moment) -> bool {
     m.log.crashes_to(n.log) && m.file.crashes_to(n.file)
 }
 
-/// `n` can be opened, and whatever opening it returns is one of the states `ok`.
+/// `n` holds a database, and whatever opening it returns is one of the states `ok`.
 pub open spec fn reopens(n: Moment, ok: spec_fn(KvMap) -> bool) -> bool {
-    forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) ==> r is Some && ok(r->0)
+    possible(recovers_to(n)) && forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) ==> r is Some && ok(r->0)
 }
 
 /// A new, empty database on two devices nobody looks at yet: a crash before this returns can leave anything.
@@ -60,9 +60,9 @@ pub fn create<L: Disk, P: Disk>(log: L, file: P) -> (r: Result<Db<L, P>, DbError
 }
 
 /// Opens the database that a crash, or an orderly end, left on the two devices. What it requires follows from `reopens`,
-/// which `theorem` and the lemmas after it give; `lemma_reopened` puts the two together. A crash while this runs leaves
-/// devices that are no worse.
-pub fn open<L: Disk, P: Disk>(log: L, file: P) -> (r: Result<Db<L, P>, DbError>)
+/// which `theorem` and the lemmas after it give; `lemma_reopened` puts the two together. A crash while this runs, or after
+/// it failed, leaves devices that are no worse; on failure the devices come back with every state they were in.
+pub fn open<L: Disk, P: Disk>(log: L, file: P) -> (r: Result<Db<L, P>, NotOpened<L, P>>)
     requires
         log@.ready(),
         file@.ready(),
@@ -75,24 +75,34 @@ pub fn open<L: Disk, P: Disk>(log: L, file: P) -> (r: Result<Db<L, P>, DbError>)
             &&& d.history() == Seq::<Event>::empty()
             &&& recovers_to(m).contains(Some(d.init()))
             &&& d.state() == d.init()
-            &&& forall|k: int, n: Moment|
-                0 <= k < past(&d).len() && #[trigger] crashes_to(#[trigger] past(&d)[k], n) ==> no_worse(m, n)
+            &&& forall|k: int| 0 <= k < past(&d).len() ==> no_worse(m, #[trigger] past(&d)[k])
+        },
+        r matches Err(e) ==> {
+            let m = Moment { log: log@.media, file: file@.media };
+            &&& e.past@ == open_past(log@, e.log@, file@, e.file@)
+            &&& forall|k: int| 0 <= k < e.past@.len() ==> no_worse(m, #[trigger] e.past@[k])
         },
 {
     let ghost m0 = Moment { log: log@.media, file: file@.media };
-    let kv = TreeKv::open(log, file)?;
-    let ghost h = kv.hist();
+    let kv = match TreeKv::open(log, file) {
+        Ok(kv) => kv,
+        Err(e) => return Err(e),
+    };
+    let ghost (h, hist) = (kv.past(), kv.hist());
+    proof {
+        kv.lemma_hist();
+    }
     let d = TxnDb::open(Mvcc::open(kv));
     proof {
         lemma_past(&d);
-        assert forall|k: int, n: Moment| 0 <= k < past(&d).len() && #[trigger] crashes_to(#[trigger] past(&d)[k], n) implies no_worse(
-            m0,
-            n,
-        ) by {
-            lemma_restart(past(&d)[k], n);
-            assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies recovers_to(m0).contains(r) by {
-                assert(h[k].contains(r));
-            }
+        assert(d.hist() == hist);
+        assert(hist =~= h.map_values(|m: Moment| recovers_to(m)));
+        assert(d.hist() =~= past(&d).map_values(|m: Moment| recovers_to(m)));
+        assert(d.hist().len() == past(&d).len() && hist.len() == h.len());
+        assert forall|k: int| 0 <= k < past(&d).len() implies no_worse(m0, #[trigger] past(&d)[k]) by {
+            assert(hist[k] == recovers_to(h[k]));
+            assert(d.hist()[k] == recovers_to(past(&d)[k]));
+            assert(no_worse(m0, h[k]));
         }
     }
     Ok(d)
@@ -106,6 +116,17 @@ pub proof fn lemma_reopened(n: Moment, ok: spec_fn(KvMap) -> bool)
         !recovers_to(n).contains(None),
         forall|s: KvMap| #[trigger] recovers_to(n).contains(Some(s)) ==> ok(s),
 {
+}
+
+/// If every state of opening after a crash at `m` is one of `ok`, so is every one after a crash at `n`, itself no worse.
+proof fn lemma_reopens(m: Moment, n: Moment, ok: spec_fn(KvMap) -> bool)
+    requires
+        crashes_to(m, n),
+        forall|r: Option<KvMap>| #[trigger] recovers_to(m).contains(r) ==> r is Some && ok(r->0),
+    ensures
+        reopens(n, ok),
+{
+    lemma_restart(m, n);
 }
 
 /// The history the layers speak of is that of the devices.
@@ -126,7 +147,7 @@ pub proof fn lemma_past<L: Disk, P: Disk>(d: &Db<L, P>)
 
 /// The claim, between any two calls: the committed transactions are strictly serializable, and if the machine stops now,
 /// or the process does, the devices found afterwards can be opened, to a state that has every synced transaction, each
-/// transaction whole or not at all.
+/// transaction whole or not at all; to exactly the committed state, unless a call failed with `Io`.
 pub proof fn theorem<L: Disk, P: Disk>(d: &Db<L, P>)
     requires
         d.inv(),
@@ -137,21 +158,25 @@ pub proof fn theorem<L: Disk, P: Disk>(d: &Db<L, P>)
         !d.dead() ==> past(d).last() == devices(d),
         forall|n: Moment| #[trigger]
             crashes_to(past(d).last(), n) ==> reopens(n, |s: KvMap| crash_consistent(d.history(), d.init(), d.state(), s)),
+        !d.dead() ==> forall|n: Moment| #[trigger] crashes_to(past(d).last(), n) ==> reopens(n, |s: KvMap| s == d.state()),
 {
     d.theorem();
     lemma_past(d);
-    assert forall|n: Moment| #[trigger] crashes_to(past(d).last(), n) implies reopens(
+    let m = past(d).last();
+    assert(d.hist().last() == recovers_to(m));
+    assert forall|n: Moment| #[trigger] crashes_to(m, n) implies reopens(
         n,
         |s: KvMap| crash_consistent(d.history(), d.init(), d.state(), s),
     ) by {
-        lemma_restart(past(d).last(), n);
-        assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies r is Some && crash_consistent(
-            d.history(),
-            d.init(),
-            d.state(),
-            r->0,
-        ) by {
-            assert(d.hist().last().contains(r));
+        lemma_reopens(m, n, |s: KvMap| crash_consistent(d.history(), d.init(), d.state(), s));
+    }
+    if !d.dead() {
+        d.lemma_store();
+        d.lemma_state();
+        d.store().lemma_kv();
+        d.store().kv().lemma_wf();
+        assert forall|n: Moment| #[trigger] crashes_to(m, n) implies reopens(n, |s: KvMap| s == d.state()) by {
+            lemma_reopens(m, n, |s: KvMap| s == d.state());
         }
     }
 }
@@ -172,15 +197,12 @@ pub proof fn lemma_power_in_call<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, k
 {
     lemma_past(a);
     lemma_past(b);
-    lemma_restart(past(b)[k], n);
-    assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies r is Some && (crash_consistent(
-        a.history(),
-        a.init(),
-        a.state(),
-        r->0,
-    ) || crash_consistent(b.history(), b.init(), b.state(), r->0)) by {
-        assert(b.hist()[k].contains(r));
-    }
+    assert(b.hist()[k] == recovers_to(past(b)[k]));
+    lemma_reopens(
+        past(b)[k],
+        n,
+        |s: KvMap| crash_consistent(a.history(), a.init(), a.state(), s) || crash_consistent(b.history(), b.init(), b.state(), s),
+    );
 }
 
 /// Inside `commit(t)`, which commits and then syncs, the crash may also fall between the two.
@@ -195,21 +217,28 @@ pub proof fn lemma_power_in_commit<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>,
         reopens(
             n,
             |s: KvMap|
-                crash_consistent(a.history(), a.init(), a.state(), s) || crash_consistent(a.history().push(Event::Commit { t }), a.init(), b.state(), s)
-                    || crash_consistent(b.history(), b.init(), b.state(), s),
+                crash_consistent(a.history(), a.init(), a.state(), s) || crash_consistent(
+                    a.history().push(Event::Commit { t }),
+                    a.init(),
+                    b.state(),
+                    s,
+                ) || crash_consistent(b.history(), b.init(), b.state(), s),
         ),
 {
     lemma_past(a);
     lemma_past(b);
-    lemma_restart(past(b)[k], n);
-    assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies r is Some && (crash_consistent(
-        a.history(),
-        a.init(),
-        a.state(),
-        r->0,
-    ) || crash_consistent(a.history().push(Event::Commit { t }), a.init(), b.state(), r->0) || crash_consistent(b.history(), b.init(), b.state(), r->0)) by {
-        assert(b.hist()[k].contains(r));
-    }
+    assert(b.hist()[k] == recovers_to(past(b)[k]));
+    lemma_reopens(
+        past(b)[k],
+        n,
+        |s: KvMap|
+            crash_consistent(a.history(), a.init(), a.state(), s) || crash_consistent(
+                a.history().push(Event::Commit { t }),
+                a.init(),
+                b.state(),
+                s,
+            ) || crash_consistent(b.history(), b.init(), b.state(), s),
+    );
 }
 
 } // verus!
