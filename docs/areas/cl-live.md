@@ -20,6 +20,8 @@ Gap found on 2026-12-22: `H3ServerG` carries the ghosts `written` and `dropped` 
 of `wf_at` ties them to `emitted`. The deleted `H3Server` had that tie (`history_ok`, until 56f10630). So nothing says
 today that the bytes h3 emitted are the bytes given to the stream. S3 restores it.
 
+`stall_turns` and `moves` (E6) are outsdrop's since 2026-12-22.
+
 ## The chain to join (safety)
 
 | # | Link | From | To |

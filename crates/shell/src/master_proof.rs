@@ -303,6 +303,82 @@ proof fn lemma_clocked_sends(h0: Seq<Ev>, h1: Seq<Ev>, last: u64)
     }
 }
 
+/// The history a datagram taken up leaves: the datagram, and at most one answer sent at once.
+pub open spec fn one_answer(h: Seq<Ev>, new: Seq<Ev>, now: u64) -> bool {
+    new == h || new.len() == h.len() + 1 && new.take(h.len() as int) == h && (new.last() matches Ev::Sent { now: t, .. } && t == now)
+}
+
+proof fn lemma_initial_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)
+    requires
+        initial_ok(old, d, from, now, rnd, new),
+    ensures
+        one_answer(old.hist.push(Ev::Recv { now, from, bytes: d }), new.hist, now),
+{
+    hide(admitted_ok);
+    hide(rnd_drawn);
+}
+
+proof fn lemma_datagram_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+    ensures
+        one_answer(old.hist.push(Ev::Recv { now, from, bytes: d }), new.hist, now),
+{
+    hide(initial_ok);
+    hide(delivered);
+    if quic::api_spec::conn_api::route_spec(old.route, d) is NewInitial {
+        lemma_initial_hist(old, d, from, now, rnd, new);
+    }
+}
+
+/// A received datagram, and what the unit sent at once, keep the history clocked.
+proof fn lemma_clocked_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)
+    requires
+        clocked(old.hist, old.last_now),
+        clock_read(old.hist),
+        now == old.last_now,
+        dispatch_ok(old, d, from, now, rnd, new),
+    ensures
+        clocked(new.hist, old.last_now),
+{
+    hide(dispatch_ok);
+    lemma_datagram_hist(old, d, from, now, rnd, new);
+    let r = Ev::Recv { now, from, bytes: d };
+    let h = old.hist.push(r);
+    lemma_clocked_push(old.hist, old.last_now, r, old.last_now);
+    if new.hist != h {
+        let i = choose|i: int| 0 <= i < old.hist.len() && #[trigger] old.hist[i] is Clock;
+        assert(h[i] is Clock);
+        assert forall|k: int| h.len() <= k < new.hist.len() implies (#[trigger] new.hist[k] matches Ev::Sent { now: t, .. } && t
+            == old.last_now) by {
+            assert(k == new.hist.len() - 1);
+        }
+        lemma_clocked_sends(h, new.hist, old.last_now);
+    }
+}
+
+/// A slot's datagrams, sent at the turn's time, keep the history clocked.
+proof fn lemma_clocked_transmit(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
+    requires
+        clocked(old.hist, old.last_now),
+        clock_read(old.hist),
+        now == old.last_now,
+        unit_step(old, Unit::Transmit { slot, now }, new),
+        new.hist.len() >= old.hist.len(),
+        new.hist.take(old.hist.len() as int) == old.hist,
+    ensures
+        clocked(new.hist, old.last_now),
+{
+    let n = old.hist.len() as int;
+    let (chain, paths) = choose|chain: Seq<quictls::api_spec::qs_view::SpecQuicServer>, paths: Seq<quic::datagram::PathId>|
+        #[trigger] sends_chain(old, slot, now, new, chain, paths);
+    assert forall|i: int| n <= i < new.hist.len() implies (#[trigger] new.hist[i] matches Ev::Sent { now: t, .. } && t
+        == old.last_now) by {
+        assert(sent_at(new.hist, n, old.slots[slot], now, paths, chain, i - n));
+    }
+    lemma_clocked_sends(old.hist, new.hist, old.last_now);
+}
+
 /// One unit keeps the history clocked.
 proof fn lemma_clocked_unit(old: SpecServer, u: Unit, new: SpecServer)
     requires
@@ -314,29 +390,19 @@ proof fn lemma_clocked_unit(old: SpecServer, u: Unit, new: SpecServer)
     ensures
         clocked(new.hist, new.last_now),
 {
-    let n = old.hist.len() as int;
+    hide(admitted_ok);
+    hide(rnd_drawn);
+    hide(dispatch_ok);
+    hide(sends_chain);
     if !(u is Observe) {
         let _ = crate::compose::lemma_units_frame(old, u, new);
     }
     match u {
         Unit::Datagram { d, from, now, rnd } => {
-            let r = Ev::Recv { now, from, bytes: d };
-            let h = old.hist.push(r);
-            lemma_clocked_push(old.hist, old.last_now, r, old.last_now);
-            if new.hist != h {
-                let i = choose|i: int| 0 <= i < old.hist.len() && #[trigger] old.hist[i] is Clock;
-                assert(h[i] is Clock);
-                lemma_clocked_sends(h, new.hist, old.last_now);
-            }
+            lemma_clocked_datagram(old, d, from, now, rnd, new);
         },
         Unit::Transmit { slot, now } => {
-            let (chain, paths) = choose|chain: Seq<quictls::api_spec::qs_view::SpecQuicServer>, paths: Seq<quic::datagram::PathId>|
-                #[trigger] sends_chain(old, slot, now, new, chain, paths);
-            assert forall|i: int| n <= i < new.hist.len() implies (#[trigger] new.hist[i] matches Ev::Sent { now: t, .. } && t
-                == old.last_now) by {
-                assert(sent_at(new.hist, n, old.slots[slot], now, paths, chain, i - n));
-            }
-            lemma_clocked_sends(old.hist, new.hist, old.last_now);
+            lemma_clocked_transmit(old, slot, now, new);
         },
         Unit::Observe { e } => {
             lemma_clocked_push(old.hist, old.last_now, e, new.last_now);
