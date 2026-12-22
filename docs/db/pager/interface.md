@@ -43,7 +43,7 @@ A database is created with one of two logs (`db_disk::either::Flushes`), for eve
 or 1. It was zero before there was a choice, so such files are `Two`, byte for byte (`duo::lemma_head_two`), and the format keeps its name. Any other value is refused by name (`Refused::Flushes`).
 
 `db_disk::either::Either` is one log or the other, with the calls and names both have, and `duo::Duo` holds one. What recovery makes of a log is said of a kind and an image (`either_good`, `either_reads`); the kind of an image is
-what its block 0 says (`duo::kind_of`), so everything over `duo` speaks of images as before.
+what its block 0 says (`duo::flushes_in`), so everything over `duo` speaks of images as before.
 
 What depends on the kind `k`, and is said with it:
 
@@ -57,7 +57,10 @@ What depends on the kind `k`, and is said with it:
 - The logs of a kind have the same number of blocks (`log - 1` for batches) on a device of the same size. A block of `One` holds less, so the largest batch is 14 % smaller.
 - `Room` has the kind, and `takes`, `queued`, `append_calls`, `sync_calls`, `settle_calls`, `open_calls`, `checked_calls` take it. With `Two` each is what it was.
 - `gave_up`, of an open that failed, allows the calls of `One` only for a device whose block 0 may be read as `One`, or one that may fail and held no database for certain (`duo::may_be_one`).
-- An open of `One` writes the whole of both logs once, as `Ring::open` must; not the pages.
+- An open of `One` writes the whole of its log, which has the room of both logs of `Two`, once, as `Ring::open` must; not the pages. That is 8 MiB with a log of 4 MiB, however little is in it.
+- **What a database of `One` does not promise.** On a drive that keeps the premises, everything `Two` does. On one that says a flush was done and lost a write: if it was a write of the log, the commits from there on are gone, those before them
+  are there, and `open` says nothing. If it was the write that lets in the new log at a checkpoint, all commits since that checkpoint are gone, until the next one. A lost write of a page is noticed as with `Two`.
+- `create` keeps its signature and means `Two`; `create_as` takes the kind, in `TreeKv`, `dbkv::db`, `Database`, `Sql` and `db_guard::file::SqlFile`. A copy, a backup and a compaction have the kind of their source, by contract.
 
 ## Below
 

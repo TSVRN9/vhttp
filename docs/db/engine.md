@@ -14,7 +14,7 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | an online check in steps (`Sql::check`), damage named by page and kind; block 0 says whether a file holds tables or keys and values (`pager/interface.md`) | *done*; no version number for the user, which a table of their own does better |
 | log records that hold what changed in a page, not all of it (`pager/interface.md`): a commit of one row writes 15 KiB, was 28; SQLite 9 | *done* |
 | the log is emptied during a flush, outside the lock (`kvdb/threads.md`) | *done* |
-| one flush a commit without a new premise (below) | in work: the block code and a ring with the calls of `Journal` (`db/disk`), then the choice at `create`; a second format, since it gives up noticing a lost last write |
+| one flush a commit without a new premise (below) | *done*: `create_as(.., Flushes::One)`, `dbsh --one-flush`. Two stays the default, since one gives up noticing a lost last write (`pager/interface.md`) |
 | SQL from many threads: snapshots that read beside each other and beside whoever writes (`kvdb/threads.md`, "SQL") | *done* |
 | SQL commits that share flushes, and flush while others read; `Told::safe` says what no crash takes back (`kvdb/threads.md`, "SQL") | *done* |
 | a full or failed database goes on without a restart of the program, with its sessions (`db_guard::sql::Sql::reopen`) | *done* |
@@ -52,7 +52,7 @@ The model holds tables because every `Sql` does, so the file does too if they ar
 `disk/design.md` says that one flush needs trust in checksums. It does not, if a byte can say by itself that it is new: write 7 bits in each byte and let the eighth be the
 phase, which changes each time a place in the log is written again. After a crash each byte is old or new (premise 2), so a record is whole exactly if every byte has the new phase. Price: 7/6 of the
 bytes; a place must be known to hold the old phase before it is written, so what lies behind the log's end after a crash is cleaned ahead. Built and proved: `db_disk::ring` with
-`mark` (the block code) and `lane` (the format). The pager does not use it yet.
+`mark` (the block code) and `lane` (the format). A database says at `create` which log it has, and keeps it (`pager/interface.md`, "One flush a commit, or two").
 
 **Damage that looks like a tear.** Damage of 4 bytes (premise 4) can turn the phase of a durable byte. If all bytes with the wrong phase in a block lie within 4, it may be either, and the block must be
 repaired: refusing it would refuse what a crash may leave, dropping it would lose a commit silently. If they lie further apart it is a tear, and the log ends there. The repair needs no odds:
@@ -78,9 +78,12 @@ whatever is written there next mixes with bytes of its own phase, so a second cr
 block in flight at a crash may read as old now and as new later (`loose`), and nobody knows how long the last batch was. The block at the end goes alone, so that no crash joins what lies behind to the log.
 
 **What it cannot do.** A drive that loses the write of the last commit and says nothing leaves exactly what a crash before that write leaves. With two flushes the mirrors notice that (`Vol::lemma_lost`); with
-one nothing can. So it cannot replace the log there is without weakening a theorem: it would be a second format, chosen at `create`. With many threads, flushes shared by commits gain more, and that is done.
+one nothing can. So it does not replace the log there is, which would weaken a theorem: it is a choice at `create`. With many threads, flushes shared by commits gain more, and that is done.
 A write lost further back ends the log there too, and the ring does not notice, though it could: if each block said where its batch began, a block found behind the end whose batch began later would prove it.
-And if the write that changes the choice of slot is lost, the log from before that `turn` is found, as long as nothing is written over it: whoever uses the ring must tell an old log by what is in it.
+And if the write that changes the choice of slot is lost, the log from before that `turn` is found, as long as nothing is written over it, and the
+commits since are gone in silence. A drive that keeps premises 1 and 2 never shows either: after a sync every crash leaves the last state (`Ring::lemma_quiet`, `Vol::lemma_durable`). To notice the lost choice, `open` could look
+behind the end: a whole batch of the next generation there, with another behind it, is what no crash leaves, since the second is written only after the choice is durable. That must become part of what is known of every image
+(`lane::sound`), and hold while `open` writes. Not done.
 
 **Costs**, in blocks written and flushes, on 2002 blocks: a commit of 100 bytes 1 and 1 (the journal 3 and 2), of 40,000 bytes 12 and 1 (12 and 2), of 400,000 bytes 114 and 1 (101 and 2); a turn to one small record 3 and 2 (6 and 3); an
 open 2001 and 4, all of the ring (the journal, twice its log: 119 and 5); `create` 2000 and 1 (4 and 2). A log has as many blocks as one of the journal on as long a part, of 3509 bytes and not 4076.

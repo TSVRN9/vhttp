@@ -107,7 +107,7 @@ pub fn create_for<D: Disk>(dev: D, log: u64, what: Content) -> (r: Result<Db<D>,
 }
 
 /// `create_for`, of a database whose commits flush as often as `k` says. With one flush a commit is as durable as with two, on a drive that keeps the premise
-/// (`theorem` asks of neither which it is). What a drive that does not can do is in docs/db/disk/ring.md, and `open` writes all of the log, so it costs more
+/// (`theorem` asks of neither which it is). What a drive that does not can do is in docs/db/pager/interface.md, and `open` writes all of the log, so it costs more
 /// (`dbpager::store::open_calls`).
 pub fn create_as<D: Disk>(dev: D, log: u64, what: Content, k: Flushes) -> (r: Result<Db<D>, DbError>)
     requires

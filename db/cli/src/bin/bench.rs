@@ -1,7 +1,7 @@
 //! `db-bench DIR [ROWS]`: this database against SQLite at `synchronous=FULL`, on files in DIR; prints the tables of docs/db/bench.md.
 //! Every operation is counted (reads, writes, flushes, bytes) as well as timed: times are this machine's, counts are the code's.
 use db_cli::count::{slower, Io, Tallies, SLOWER};
-use db_cli::files::{self, FileSql, Size};
+use db_cli::files::{self, FileSql, Flushes, Size};
 use db_cli::shell::Shell;
 use db_cli::sim::Rng;
 use db_cli::sqlite::{self, Got, Sqlite};
@@ -132,6 +132,7 @@ fn engines(dir: &Path, n: &str, size: Size) -> Vec<(&'static str, Box<dyn Engine
     };
     vec![
         ("ours", Box::new(Ours::over(files::create(&dir.join(format!("{n}-ours")), size).unwrap()))),
+        ("ours, one flush", Box::new(Ours::over(files::create_as(&dir.join(format!("{n}-one")), size, Flushes::One).unwrap()))),
         ("SQLite, WAL", Box::new(lite("WAL"))),
         ("SQLite, rollback journal", Box::new(lite("DELETE"))),
     ]
@@ -278,15 +279,17 @@ fn opening(dir: &Path) {
     };
     for (rows, commits) in [(0, 0), (0, 200), (2000, 0), (20000, 0), (20000, 200)] {
         // both files are copied while open: closing SQLite's would empty the log
-        let p = dir.join(format!("open{rows}-{commits}"));
-        let mut e = Ours::over(files::create(&p, Size::default()).unwrap());
-        fill(&mut e, rows, commits);
-        let q = p.with_extension("copy");
-        copy(&p, &q);
-        let start = Instant::now();
-        let mut e = Ours::over(files::open(&q, false).unwrap());
-        assert_eq!(e.sql("SELECT id FROM t WHERE id = 0"), (rows + commits).min(1));
-        show("ours", rows, commits, start, e.io());
+        for (who, k) in [("ours", Flushes::Two), ("ours, one flush", Flushes::One)] {
+            let p = dir.join(format!("open{rows}-{commits}-{k:?}"));
+            let mut e = Ours::over(files::create_as(&p, Size::default(), k).unwrap());
+            fill(&mut e, rows, commits);
+            let q = p.with_extension("copy");
+            copy(&p, &q);
+            let start = Instant::now();
+            let mut e = Ours::over(files::open(&q, false).unwrap());
+            assert_eq!(e.sql("SELECT id FROM t WHERE id = 0"), (rows + commits).min(1));
+            show(who, rows, commits, start, e.io());
+        }
 
         let p = dir.join(format!("lite{rows}-{commits}"));
         let mut s = Sqlite::open(p.to_str().unwrap());
@@ -370,10 +373,10 @@ fn threads(dir: &Path) {
     println!("| a flush takes longer by | writers | readers | engine | commits/s | reads/s | flushes a commit |\n|---|---|---|---|---|---|---|");
     const TABLE: &str = "CREATE TABLE t (id INT PRIMARY KEY, k INT NOT NULL, s TEXT NOT NULL)";
     let flushes = Arc::new(AtomicU64::new(0));
-    let ours = {
-        let dev = Shared(FileDisk::create(&dir.join("threads-ours"), 30000).unwrap(), flushes.clone());
-        guard::Sql::new(session::Sql::create(dev, 2000).ok().unwrap())
-    };
+    let all = [("ours", Flushes::Two), ("ours, one flush", Flushes::One)].map(|(who, k)| {
+        let dev = Shared(FileDisk::create(&dir.join(format!("threads-{k:?}")), 30000).unwrap(), flushes.clone());
+        (who, guard::Sql::new(session::Sql::create_as(dev, 2000, k).ok().unwrap()))
+    });
     let path = dir.join("threads-lite");
     let lite = || {
         let mut s = Sqlite::open(path.to_str().unwrap());
@@ -383,17 +386,17 @@ fn threads(dir: &Path) {
         s
     };
     let main = {
-        let mut s = ours.session().ok().unwrap();
+        let mut ss: Vec<_> = all.iter().map(|(_, d)| d.session().ok().unwrap()).collect();
         let mut l = lite();
-        s.run(TABLE.as_bytes(), &vec![]).ok().unwrap();
+        ss.iter_mut().for_each(|s| _ = s.run(TABLE.as_bytes(), &vec![]).ok().unwrap());
         l.sql(TABLE);
         for ids in (0..ROWS).collect::<Vec<_>>().chunks(50) {
             let rows: Vec<String> = ids.iter().map(|i| format!("({i}, {i}, '{PAD}')")).collect();
             let q = format!("INSERT INTO t VALUES {}", rows.join(", "));
-            s.run_lazy(q.as_bytes(), &vec![]).ok().unwrap();
+            ss.iter_mut().for_each(|s| _ = s.run_lazy(q.as_bytes(), &vec![]).ok().unwrap());
             l.sql(&q);
         }
-        ours.sync().ok().unwrap();
+        all.iter().for_each(|(_, d)| d.sync().ok().unwrap());
         l
     };
     let update = |i: u64| format!("UPDATE t SET k = k + 1 WHERE id = {i}");
@@ -413,18 +416,20 @@ fn threads(dir: &Path) {
                     dash(w > 0, format!("{:.2}", f as f64 / all)),
                 );
             };
-            let was = flushes.load(SeqCst);
-            let start = Instant::now();
-            let x = crowd(
-                w,
-                r,
-                &|_| {
-                    let mut s = ours.session().ok().unwrap();
-                    Box::new(move |i| assert!(matches!(s.run(update(i).as_bytes(), &vec![]), Ok(Out::Count(1)))))
-                },
-                &|_| Box::new(|i| assert!(matches!(ours.reader().ok().unwrap().query(select(i).as_bytes(), &vec![]), Ok(Out::Rows(_, r)) if r.len() == 1))),
-            );
-            show("ours", (x.0, x.1, flushes.load(SeqCst) - was), x.0 * start.elapsed().as_secs_f64());
+            for (who, ours) in &all {
+                let was = flushes.load(SeqCst);
+                let start = Instant::now();
+                let x = crowd(
+                    w,
+                    r,
+                    &|_| {
+                        let mut s = ours.session().ok().unwrap();
+                        Box::new(move |i| assert!(matches!(s.run(update(i).as_bytes(), &vec![]), Ok(Out::Count(1)))))
+                    },
+                    &|_| Box::new(|i| assert!(matches!(ours.reader().ok().unwrap().query(select(i).as_bytes(), &vec![]), Ok(Out::Rows(_, r)) if r.len() == 1))),
+                );
+                show(who, (x.0, x.1, flushes.load(SeqCst) - was), x.0 * start.elapsed().as_secs_f64());
+            }
             let start = Instant::now();
             let x = crowd(
                 w,
