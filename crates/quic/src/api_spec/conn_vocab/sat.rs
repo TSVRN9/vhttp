@@ -1546,10 +1546,6 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
 {
     hide(sat_open_base);
     hide(sat_open_ready);
-    hide(conn_sat_open_evidence);
-    hide(conn_sat_open_inv);
-    hide(conn_sat_open_trace);
-    hide(conn_sat_open_at);
     lemma_sat_open_evidence(w, p);
     lemma_sat_open_inv(w, p);
     lemma_sat_open_trace(w, p);

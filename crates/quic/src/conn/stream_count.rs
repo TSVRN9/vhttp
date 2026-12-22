@@ -929,6 +929,15 @@ impl Connection {
         Connection::streams_tx(Connection { polled: Ghost(Seq::empty()), ..o }, c)
     }
 
+    /// `tx_ended` reads no frame polled.
+    pub(super) proof fn lemma_send_ended(o: Connection, c: Connection)
+        ensures
+            Connection::tx_ended(Connection { polled: Ghost(Seq::empty()), ..o }, c) == Connection::tx_ended(o, c),
+    {
+        let z = Connection { polled: Ghost(Seq::empty()), ..o };
+        Connection::lemma_pn_out_same(o, z);
+    }
+
     /// The start of a poll: the streams as they were or closed, nothing polled.
     pub(super) proof fn lemma_send_cut(o: Connection, c: Connection)
         requires
@@ -940,6 +949,7 @@ impl Connection {
             Connection::streams_send(o, c),
     {
         reveal(parts::wf_streams);
+        Connection::lemma_send_ended(o, c);
         assert(o.wf_streams());
         if let Some(s0) = o.streams {
             lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());

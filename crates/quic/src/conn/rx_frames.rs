@@ -185,6 +185,18 @@ proof fn lemma_allowed_conn_stream_err_rejects(s: Streams, v: u64, c: u64)
 {
 }
 
+/// `s1` is `s0` with the ID of the NEW_CONNECTION_ID `f` taken: what `frame_moves` and `frame_fx` read of it.
+#[verifier::opaque]
+spec fn new_cid_done(s0: Connection, s1: Connection, f: SpecFrame) -> bool {
+    let (p0, p1) = (s0.peer_cids, s1.peer_cids);
+    f matches SpecFrame::NewConnectionId { seq, retire_prior_to, cid, reset_token } ==> {
+        &&& new_cid_taken(p0, p1, seq, retire_prior_to, cid, reset_token)
+        &&& new_cid_moves(p0, s0.local_tp.active_connection_id_limit, seq, retire_prior_to, cid, reset_token, p1)
+        &&& p1.wf() && p1.holds_all()
+        &&& s0.close_spec() == s1.close_spec()
+    }
+}
+
 impl Connection {
 
     /// The quantities a frame in a packet of kind `k` is judged by.
@@ -289,6 +301,109 @@ impl Connection {
         &&& Connection::streams_cut(o, n)
         &&& Connection::rx_quiet(o, n)
         &&& Connection::n9_from(o, n, rand_cids(rand), rand_chals(rand), rand_spin(rand))
+        // RFC 9000 §10: it closes only with no path left to send on.
+        &&& (n.lc == o.lc || n.phase_spec() is Closed && n.stranded())
+    }
+
+    /// NEW_CONNECTION_ID's step on the client's IDs (split from `on_new_cid_frame` for the rlimit): its verdict, and once
+    /// taken, what stands for `frame_moves` and `frame_fx` whatever IDs are put in use after.
+    #[verifier::spinoff_prover]
+    fn take_new_cid(&mut self, dcid: &[u8], f: &Frame, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(bud).n() >= c_pc_new(),
+            old(self).wf(),
+            frame_wf(f@),
+            f@ is NewConnectionId,
+        ensures
+            old(bud).n() - final(bud).n() <= c_pc_new(),
+            *final(self) == (Connection { peer_cids: final(self).peer_cids, ..*old(self) }),
+            r is Err ==> *final(self) == *old(self),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            r matches Err(c) ==> allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, c),
+            (exists|c: u64| #[trigger] allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, c)) ==> r is Err,
+            forall|k: PacketKind| old(self).phase_spec() is Open && r is Err ==> #[trigger] Connection::frame_judged(*old(self), *final(self), k, dcid@, f@, r),
+            r is Ok ==> {
+                &&& final(self).wf_rest()
+                &&& final(self).dcids_weak()
+                &&& forall|k: PacketKind| #[trigger] frame_stop(old(self).rxq(), k, dcid@, f@) is None
+                &&& new_cid_done(*old(self), *final(self), f@)
+            },
+    {
+        proof { reveal(parts::wf_parts); reveal(Connection::frame_judged); reveal(frame_stop); reveal(new_cid_done); }
+        match f {
+            Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => {
+                let ghost s0 = *self;
+                let limit = self.local_tp.active_connection_id_limit;
+                let r = self.peer_cids.on_new_cid(*seq, *retire_prior_to, cid.as_slice(), *reset_token, limit, Tracked(bud));
+                if let Err(c) = r {
+                    return Err(c);
+                }
+                proof {
+                    self.lemma_after_new_cid(s0);
+                    s0.peer_cids.lemma_wf();
+                    let m = s0.peer_cids.received_cids();
+                    if !peer_has_seq(s0.peer_cids.entries(), *seq) && *seq >= s0.peer_cids.largest_rpt_spec() {
+                        assert(self.peer_cids.received_cids() == m.insert(*seq, (cid@, Some(*reset_token))));
+                        assert(self.peer_cids.received_cids().dom() =~= m.dom().insert(*seq));
+                    }
+                    assert(new_cid_moves(s0.peer_cids, limit, *seq, *retire_prior_to, cid@, reset_token@, self.peer_cids));
+                    assert(new_cid_taken(s0.peer_cids, self.peer_cids, *seq, *retire_prior_to, cid@, reset_token@));
+                }
+                Ok(())
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// `on_new_cid_frame` once the ID is taken, `s0` to `s1`, and the IDs in use chosen again, to `c`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_new_cid_post(s0: Connection, s1: Connection, c: Connection, path: PathId, dcid: Seq<u8>, f: SpecFrame)
+        requires
+            s0.wf(),
+            c.wf(),
+            frame_wf(f),
+            f is NewConnectionId,
+            new_cid_done(s0, s1, f),
+            forall|k: PacketKind| #[trigger] frame_stop(s0.rxq(), k, dcid, f) is None,
+            marks_only(s1.peer_cids, c.peer_cids),
+            c.frames_kept(s0),
+            Connection::rx_quiet(s0, c),
+            Connection::crx_kept(s0, c),
+            Connection::streams_cut(s0, c),
+            c.lc == s0.lc || c.phase_spec() is Closed && c.close_spec() == s0.close_spec(),
+        ensures
+            frame_fx(s0.view_spec(), c.view_spec(), path, dcid, f),
+            s0.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] Connection::frame_judged(s0, c, k, dcid, f, Ok(())),
+    {
+        reveal(new_cid_done);
+        reveal(parts::wf_parts);
+        if let SpecFrame::NewConnectionId { seq, retire_prior_to, cid, reset_token } = f {
+            let limit = s0.local_tp.active_connection_id_limit;
+            let (a, b) = (s0.view_spec(), c.view_spec());
+            assert(frame_fx(a, b, path, dcid, f)) by {
+                reveal(frame_fx);
+                assert(marks_only(s1.peer_cids, b.cids.peer_cids) && new_cid_taken(a.cids.peer_cids, s1.peer_cids, seq, retire_prior_to, cid, reset_token));
+                assert forall|q: PathId| #[trigger] a.paths.paths.has(q) && b.paths.paths.state_spec(q) is Validated
+                    implies a.paths.paths.state_spec(q) is Validated by {
+                    assert(s0.paths.ids() == c.paths.ids());
+                }
+            }
+            assert(new_cid_moves(s0.peer_cids, limit, seq, retire_prior_to, cid, reset_token, c.peer_cids)) by {
+                crate::api_spec::frame_fx::lemma_marks_ids(s1.peer_cids, c.peer_cids);
+                crate::rfc_cids::lemma_entries_len(s1.peer_cids, c.peer_cids);
+                s0.peer_cids.lemma_wf();
+                let m = s0.peer_cids.received_cids();
+                if !peer_has_seq(s0.peer_cids.entries(), seq) && seq >= s0.peer_cids.largest_rpt_spec() {
+                    assert(c.peer_cids.received_cids().dom() =~= s1.peer_cids.received_cids().dom());
+                }
+            }
+            s0.lc.lemma_open_no_close();
+            assert forall|k: PacketKind| s0.phase_spec() is Open implies #[trigger] Connection::frame_judged(s0, c, k, dcid, f, Ok(())) by {
+                assert(frame_stop(s0.rxq(), k, dcid, f) is None);
+                reveal(Connection::frame_judged);
+                reveal(frame_moves);
+            }
+        }
     }
 
     /// `on_cid_frame` for NEW_CONNECTION_ID.
@@ -305,68 +420,22 @@ impl Connection {
             r matches Err(c) ==> allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, c),
             old(bud).n() - final(bud).n() <= c_frame(f@),
     {
-        proof { reveal(parts::wf_parts); }
-        match f {
-            Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => {
-                let ghost s0 = *self;
-                proof { lemma_marks_refl(s0.peer_cids); }
-                let limit = self.local_tp.active_connection_id_limit;
-                let r = self.peer_cids.on_new_cid(
-                    *seq,
-                    *retire_prior_to,
-                    cid.as_slice(),
-                    *reset_token,
-                    limit,
-                    Tracked(bud),
-                );
-                if let Err(c) = r {
-                    proof { reveal(Connection::frame_judged); reveal(frame_stop); }
-                    return Err(c);
-                }
-                proof {
-                    self.lemma_after_new_cid(s0);
-                    assert(s0.phase_spec() is Open ==> s0.close_spec() is None) by {
-                        reveal(parts::wf_parts);
-                        s0.lc.lemma_open_no_close();
-                    }
-                }
-                let ghost s1 = *self;
-                let ghost p1 = self.peer_cids;
-                self.rewrite_stale(rand, Tracked(bud));
-                let ghost p2 = self.peer_cids;
-                proof { lemma_marks_refl(p2); }
-                if !self.is_closed() {
-                    self.assign_owed(rand, Tracked(bud));
-                }
-                proof {
-                    reveal(frame_fx);
-                    lemma_marks_trans(p1, p2, self.peer_cids);
-                    assert(new_cid_taken(s0.peer_cids, p1, *seq, *retire_prior_to, cid@, reset_token@));
-                    let (a, b) = (s0.view_spec(), self.view_spec());
-                    assert(marks_only(p1, b.cids.peer_cids) && new_cid_taken(a.cids.peer_cids, p1, *seq, *retire_prior_to, cid@, reset_token@));
-                    assert forall|q: PathId| #[trigger] a.paths.paths.has(q) && b.paths.paths.state_spec(q) is Validated
-                        implies a.paths.paths.state_spec(q) is Validated by {
-                        assert(s0.paths.ids() == self.paths.ids());
-                    }
-                    assert(frame_fx(a, b, path, dcid@, f@));
-                }
-                proof {
-                    reveal(parts::wf_parts);
-                    crate::api_spec::frame_fx::lemma_marks_ids(s1.peer_cids, self.peer_cids);
-                    crate::rfc_cids::lemma_entries_len(s1.peer_cids, self.peer_cids);
-                    s0.peer_cids.lemma_wf();
-                    let m = s0.peer_cids.received_cids();
-                    if !peer_has_seq(s0.peer_cids.entries(), *seq) && *seq >= s0.peer_cids.largest_rpt_spec() {
-                        assert(s1.peer_cids.received_cids() == m.insert(*seq, (cid@, Some(*reset_token))));
-                        assert(self.peer_cids.received_cids().dom() =~= m.dom().insert(*seq));
-                    }
-                    assert(new_cid_moves(s0.peer_cids, limit, *seq, *retire_prior_to, cid@, reset_token@, self.peer_cids));
-                }
-                proof { reveal(Connection::frame_judged); reveal(frame_stop); reveal(frame_moves); }
-                Ok(())
-            },
-            _ => Ok(()),
+        let r = self.take_new_cid(dcid, f, Tracked(bud));
+        if r.is_err() {
+            return r;
         }
+        let ghost s1 = *self;
+        self.rewrite_stale(rand, Tracked(bud));
+        let ghost p2 = self.peer_cids;
+        proof { lemma_marks_refl(p2); }
+        if !self.is_closed() {
+            self.assign_owed(rand, Tracked(bud));
+        }
+        proof {
+            lemma_marks_trans(s1.peer_cids, p2, self.peer_cids);
+            Connection::lemma_new_cid_post(*old(self), s1, *self, path, dcid@, f@);
+        }
+        Ok(())
     }
 
     /// `on_cid_frame` for RETIRE_CONNECTION_ID.

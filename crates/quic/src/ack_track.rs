@@ -590,12 +590,38 @@ impl RecvPns {
             }) && final(self).unreported() == old(self).unreported().insert(pn),
             final(self).has_new_spec(),
     {
+        self.number_got(pn, now, Tracked(bud));
+        if ack_eliciting {
+            self.elicited(pn, now);
+        }
+    }
+
+    /// `on_packet_b`'s number (split from it for the rlimit): in the ranges, and the largest if it is.
+    fn number_got(&mut self, pn: u64, now: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_rp_add(),
+            old(self).wf(),
+            !old(self).is_duplicate_spec(pn),
+            pn <= PN_MAX,
+        ensures
+            old(bud).n() - final(bud).n() <= c_rp_add(),
+            final(self).wf(),
+            *final(self) == (RecvPns {
+                ranges: final(self).ranges,
+                floor: final(self).floor,
+                largest: final(self).largest,
+                largest_time: final(self).largest_time,
+                new_since_ack: true,
+                seen: Ghost(old(self).seen@.insert(pn)),
+                received: Ghost(old(self).received@.insert(pn)),
+                ..*old(self)
+            }),
+            final(self).largest == Some(match old(self).largest { Some(l) => if l > pn { l } else { pn }, None => pn }),
+            in_ranges(final(self).ranges@, pn),
+    {
         let ghost s1 = self.seen@.insert(pn);
-        let ghost u1 = if ack_eliciting {
-            self.unreported@.insert(pn)
-        } else {
-            self.unreported@
-        };
+        // Kept in the ranges whether or not it elicits an ACK: the ranges never drop the newest number.
+        let ghost u1 = self.unreported@.insert(pn);
         proof {
             lemma_not_seen(self.ranges@, self.floor, self.seen@, pn);
             lemma_unreported_pre(self.ranges@, self.unacked_low, self.unreported@, u1, pn);
@@ -609,28 +635,90 @@ impl RecvPns {
             self.largest = Some(pn);
             self.largest_time = now;
         }
-        if ack_eliciting {
-            if self.eliciting_since_ack < u64::MAX {
-                self.eliciting_since_ack = self.eliciting_since_ack + 1;
-            }
-            if self.first_unacked_time.is_none() {
-                self.first_unacked_time = Some(now);
-            }
-            let low = match self.unacked_low {
-                Some(u) => if u < pn {
-                    u
-                } else {
-                    pn
-                },
-                None => pn,
-            };
-            self.unacked_low = Some(low);
-            self.eliciting_rcvd = Ghost(self.eliciting_rcvd@ + 1);
-        }
         self.new_since_ack = true;
         self.seen = Ghost(s1);
         self.received = Ghost(self.received@.insert(pn));
-        self.unreported = Ghost(u1);
+        proof {
+            Self::lemma_number_got(*old(self), *self, pn, u1);
+        }
+    }
+
+    /// `number_got`'s invariant, from what `add_range` ensures (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_number_got(o: RecvPns, n: RecvPns, pn: u64, u1: Set<u64>)
+        requires
+            o.wf(),
+            ranges_wf(n.ranges@, n.floor, n.seen@),
+            n.ranges@.len() > 0,
+            n.ranges@[0].1 == (if o.ranges@.len() > 0 && o.ranges@[0].1 > pn { o.ranges@[0].1 } else { pn }),
+            u1 == o.unreported@.insert(pn),
+            forall|p: u64| #[trigger] u1.contains(p) ==> in_ranges(n.ranges@, p),
+            n == (RecvPns {
+                ranges: n.ranges,
+                floor: n.floor,
+                largest: n.largest,
+                largest_time: n.largest_time,
+                new_since_ack: true,
+                seen: Ghost(o.seen@.insert(pn)),
+                received: Ghost(o.received@.insert(pn)),
+                ..o
+            }),
+            n.largest == Some(match o.largest { Some(l) => if l > pn { l } else { pn }, None => pn }),
+        ensures
+            n.wf(),
+            in_ranges(n.ranges@, pn),
+    {
+        assert(u1.contains(pn));
+        assert forall|p: u64| #[trigger] n.seen@.contains(p) implies n.received@.contains(p) by {
+            assert(p == pn || o.seen@.contains(p));
+        }
+        assert forall|p: u64| #[trigger] n.unreported@.contains(p) implies in_ranges(n.ranges@, p) by {
+            assert(u1.contains(p));
+        }
+        let l = n.largest->0;
+        assert(n.ranges@[0].1 == l);
+        assert(n.seen@.contains(l));
+        assert forall|p: u64| #[trigger] n.seen@.contains(p) implies p <= l by {
+            assert(p == pn || o.seen@.contains(p));
+        }
+    }
+
+    /// `on_packet_b`'s ack-eliciting packet (split from it for the rlimit): an ACK is owed for `pn`.
+    fn elicited(&mut self, pn: u64, now: u64)
+        requires
+            old(self).wf(),
+            old(self).new_since_ack,
+            in_ranges(old(self).ranges@, pn),
+        ensures
+            final(self).wf(),
+            *final(self) == (RecvPns {
+                eliciting_since_ack: final(self).eliciting_since_ack,
+                first_unacked_time: final(self).first_unacked_time,
+                unacked_low: final(self).unacked_low,
+                eliciting_rcvd: Ghost(old(self).eliciting_rcvd@ + 1),
+                unreported: Ghost(old(self).unreported@.insert(pn)),
+                ..*old(self)
+            }),
+            final(self).eliciting_since_ack == if old(self).eliciting_since_ack < u64::MAX { (old(self).eliciting_since_ack + 1) as u64 } else { old(self).eliciting_since_ack },
+            final(self).first_unacked_time == if old(self).first_unacked_time is Some { old(self).first_unacked_time } else { Some(now) },
+    {
+        if self.eliciting_since_ack < u64::MAX {
+            self.eliciting_since_ack = self.eliciting_since_ack + 1;
+        }
+        if self.first_unacked_time.is_none() {
+            self.first_unacked_time = Some(now);
+        }
+        let low = match self.unacked_low {
+            Some(u) => if u < pn {
+                u
+            } else {
+                pn
+            },
+            None => pn,
+        };
+        self.unacked_low = Some(low);
+        self.eliciting_rcvd = Ghost(self.eliciting_rcvd@ + 1);
+        self.unreported = Ghost(self.unreported@.insert(pn));
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
