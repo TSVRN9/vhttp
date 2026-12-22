@@ -1112,6 +1112,44 @@ impl Connection {
         }
     }
 
+    /// `build_space_packet_b` built packet `p` of space `k`: what changed from `c` to `c2`.
+    pub(super) open(super) spec fn space_built(
+        c: Connection,
+        c2: Connection,
+        k: PacketKind,
+        room: nat,
+        n: nat,
+        can_pad: bool,
+        p: SpecOutPacket,
+        eliciting: bool,
+    ) -> bool {
+        &&& c.packet_ok(p, k, room)
+        // The packet waits for its record: a slot, or a lone ACK that needs none.
+        &&& pend_kept_but(c.pend@, c2.pend@, k)
+        &&& pend_of(c2.pend@, k) == frame_pieces(p.frames)
+        &&& rs_pn(c.rs, c2.rs, k)
+        &&& p.frames.len() <= MAX_REC_FRAMES
+        &&& if eliciting { c.room_after(k, n) } else { lone_ack(p) }
+        &&& !eliciting ==> c2.acks_due() < c.acks_due()
+        &&& polled_in_packet(c2.polled@, p)
+        &&& k is Initial && eliciting ==> can_pad
+        &&& k is Initial && eliciting ==> length_field(p) >= 64
+        &&& eliciting == exists|i: int|
+            0 <= i < p.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames[i]))
+        &&& c2.sent(k).next_pn_spec() == p.pn + 1
+        &&& c2.paths == c.paths
+        &&& c2.ids == c.ids
+        &&& c2.lc == c.lc
+        &&& c2.complete == c.complete
+        &&& c2.live_i == c.live_i
+        &&& c2.live_h == c.live_h
+        &&& forall|j: PacketKind| j != k ==> #[trigger] c2.sent(j).next_pn_spec()
+            == c.sent(j).next_pn_spec()
+        &&& forall|j: PacketKind| #[trigger] c2.sent(j).largest_acked_spec()
+            == c.sent(j).largest_acked_spec()
+        &&& forall|j: PacketKind| #[trigger] c2.recv(j).seen() == c.recv(j).seen()
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn build_space_packet_b(
         &mut self,
@@ -1166,33 +1204,7 @@ impl Connection {
             // streams owe nothing.
             final(self).phase_spec() is Open && k is OneRtt && old(self).room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
                 + crate::streams::POLL_MIN && r is None ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
-            r matches Some((p, eliciting, _)) ==> {
-                &&& old(self).packet_ok(p@, k, room as nat)
-                // The packet waits for its record: a slot, or a lone ACK that needs none.
-                &&& pend_kept_but(old(self).pend@, final(self).pend@, k)
-                &&& pend_of(final(self).pend@, k) == frame_pieces(p@.frames)
-                &&& rs_pn(old(self).rs, final(self).rs, k)
-                &&& p@.frames.len() <= MAX_REC_FRAMES
-                &&& if eliciting { old(self).room_after(k, n as nat) } else { lone_ack(p@) }
-                &&& !eliciting ==> final(self).acks_due() < old(self).acks_due()
-                &&& polled_in_packet(final(self).polled@, p@)
-                &&& k is Initial && eliciting ==> can_pad
-                &&& k is Initial && eliciting ==> length_field(p@) >= 64
-                &&& eliciting == exists|i: int|
-                    0 <= i < p@.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p@.frames[i]))
-                &&& final(self).sent(k).next_pn_spec() == p@.pn + 1
-                &&& final(self).paths == old(self).paths
-                &&& final(self).ids == old(self).ids
-                &&& final(self).lc == old(self).lc
-                &&& final(self).complete == old(self).complete
-                &&& final(self).live_i == old(self).live_i
-                &&& final(self).live_h == old(self).live_h
-                &&& forall|j: PacketKind| j != k ==> #[trigger] final(self).sent(j).next_pn_spec()
-                    == old(self).sent(j).next_pn_spec()
-                &&& forall|j: PacketKind| #[trigger] final(self).sent(j).largest_acked_spec()
-                    == old(self).sent(j).largest_acked_spec()
-                &&& forall|j: PacketKind| #[trigger] final(self).recv(j).seen() == old(self).recv(j).seen()
-            },
+            r matches Some((p, eliciting, _)) ==> Connection::space_built(*old(self), *final(self), k, room as nat, n as nat, can_pad, p@, eliciting),
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
