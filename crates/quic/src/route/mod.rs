@@ -40,7 +40,7 @@ pub const MAX_TOKENS: usize = MAX_CONNS * PEER_CID_CAP as usize;
 
 /// A change a connection asks of the table: our CIDs it issued or retired, and the peer's
 /// reset tokens it learned or dropped.
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub enum CidUpdate {
     Add(Vec<u8>),
     Remove(Vec<u8>),
@@ -49,7 +49,7 @@ pub enum CidUpdate {
 }
 
 /// Our connection IDs and the peers' reset tokens, each owned by one connection.
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct CidTable {
     cids: Vec<(Vec<u8>, ConnId)>,
     tokens: Vec<([u8; 16], ConnId)>,

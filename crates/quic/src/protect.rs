@@ -630,7 +630,7 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
 /// The packets of one received datagram, in order: those that decrypted and parsed, the first
 /// connection error (which stops the datagram), and the last 16 bytes when the first packet
 /// did not decrypt (a stateless reset candidate, RFC 9000 §10.3.1).
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct Rx {
     pub packets: Vec<PlainPacket>,
     pub error: Option<(u64, PlainPacket)>,
@@ -1813,3 +1813,12 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
 }
 
 } // verus!
+
+/// Test builds only; never prints the candidate reset token.
+#[cfg(feature = "test-support")]
+impl core::fmt::Debug for Rx {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Rx").field("packets", &self.packets).field("error", &self.error)
+            .field("reset_tail", &self.reset_tail.is_some().then_some("redacted")).finish()
+    }
+}
