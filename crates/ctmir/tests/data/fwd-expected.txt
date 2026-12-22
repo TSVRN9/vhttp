@@ -1,0 +1,13 @@
+# What the adapter of fwd.rs should do (the `base` case); the form is that of tools/ct-driver/expected-forward.txt.
+fn fwdfx::A::opt
+ r0 = out::set(p2, p3)
+ return r0
+fn fwdfx::A::send
+ r0 = out::send(7:4, p2, p3)
+ match tag(r0)
+  0
+   return eq((r0 as #0).0, len(p2))
+  1
+   return 0:1
+  else
+   unreachable

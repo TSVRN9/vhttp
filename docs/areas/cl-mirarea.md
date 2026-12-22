@@ -43,8 +43,10 @@ copied box and any other raw pointer stay refused.
 3. `Box`, with recursive types (`byteq::avl::Node`).
 4. A verified report naming every shipped fn as inside the model or outside it with every reason, pinned, only shrinking.
 5. The std rows' semantics (cth-std-rows, cth-cframe): fewer rows, each checked against its body where the model can read it.
-6. The forwarder check (cat-C9's E7, ct-front-os-forward): a verified check on the MIR of `crates/os` and `tools/ct-front`
-   that each `Io`/`Os` method makes its one call out with the arguments given and returns its result.
+6. Done: the forwarder check (`ctmir::fwd`): every fn of `crates/os` and `tools/ct-front` makes exactly the calls, with the
+   arguments and the result, that `tools/ct-driver/expected-forward.txt` lists. It prints a body's whole behaviour and compares
+   the text with that file, instead of holding a table of expected traces in Verus: one thing to read, and no fn can be left out.
+   Left: a premise for what std's file calls do for ct-front (ct-front-os-forward).
 7. tr-42's fns that still touch a secret outside a constant-time root; the guards on constant-time roots, not only bounded ones.
 8. cat-C14 and mem-binary-ct as far as MIR goes; the x86 sessions take the binary.
 
