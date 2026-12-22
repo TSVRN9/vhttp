@@ -411,25 +411,26 @@ none quic::conn::app::<impl quic::conn::Connection>::stream_write_core_b Unresol
 none quic::conn::app::<impl quic::conn::Connection>::stream_write_part_b Unresolved
 none quic::conn::app::<impl quic::conn::Connection>::write_in_room_b Unresolved
 none quic::conn::cids::<impl quic::conn::Connection>::acked_crypto_rec_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::acked_retire_rec_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::after_one_rtt Unsupported
-none quic::conn::cids::<impl quic::conn::Connection>::assign_dcid Unsupported
-none quic::conn::cids::<impl quic::conn::Connection>::assign_owed Unsupported
-none quic::conn::cids::<impl quic::conn::Connection>::cur_taken Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::acked_retire_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::after_one_rtt Unresolved
+none quic::conn::cids::<impl quic::conn::Connection>::assign_dcid Unresolved
+none quic::conn::cids::<impl quic::conn::Connection>::assign_owed Unresolved
+none quic::conn::cids::<impl quic::conn::Connection>::cur_taken Unresolved
 none quic::conn::cids::<impl quic::conn::Connection>::fresh_dcid Unsupported
-none quic::conn::cids::<impl quic::conn::Connection>::is_stale Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::is_stale Unresolved
 none quic::conn::cids::<impl quic::conn::Connection>::lost_crypto_rec_b Unresolved
 none quic::conn::cids::<impl quic::conn::Connection>::lost_other_rec_b Unresolved
 none quic::conn::cids::<impl quic::conn::Connection>::lost_stream_rec_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::note_peer_used Unsupported
-none quic::conn::cids::<impl quic::conn::Connection>::on_acked_frame_rec_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::on_acked_other_rec_b Unresolved
+none quic::conn::cids::<impl quic::conn::Connection>::note_peer_used Unresolved
+none quic::conn::cids::<impl quic::conn::Connection>::on_acked_frame_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::on_acked_other_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_acked_stream_rec_b Unresolved
 none quic::conn::cids::<impl quic::conn::Connection>::on_lost_frame_rec_b Unresolved
 none quic::conn::cids::<impl quic::conn::Connection>::on_path_response_rec_b Unresolved
+none quic::conn::cids::<impl quic::conn::Connection>::other_home Unresolved
 none quic::conn::cids::<impl quic::conn::Connection>::repair_pairs Unsupported
-none quic::conn::cids::<impl quic::conn::Connection>::rewrite_active Unsupported
-none quic::conn::cids::<impl quic::conn::Connection>::rewrite_path Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rewrite_active Unresolved
+none quic::conn::cids::<impl quic::conn::Connection>::rewrite_path Unresolved
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_stale Unsupported
 none quic::conn::cids::part_acked_b Unresolved
 none quic::conn::cids::part_lost_b Unresolved
@@ -471,14 +472,14 @@ none quic::conn::rx::<impl quic::conn::Connection>::on_frames_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_packet_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::record_packet Unresolved
 none quic::conn::rx::<impl quic::conn::Connection>::validate_hs_path_b Unresolved
-none quic::conn::rx_frames::<impl quic::conn::Connection>::on_cid_frame Unsupported
+none quic::conn::rx_frames::<impl quic::conn::Connection>::on_cid_frame Unresolved
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_crypto_frame_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_stream_frame_b Unresolved
 none quic::conn::rx_frames::<impl quic::conn::Connection>::store_crypto_b Unresolved
 none quic::conn::rx_rec::sat_cack_r1 Unresolved
-none quic::conn::timers::<impl quic::conn::Connection>::fail_paths Unsupported
-none quic::conn::timers::<impl quic::conn::Connection>::fall_back Unsupported
-none quic::conn::timers::<impl quic::conn::Connection>::fall_back_to Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::fail_paths Unresolved
+none quic::conn::timers::<impl quic::conn::Connection>::fall_back Unresolved
+none quic::conn::timers::<impl quic::conn::Connection>::fall_back_to Unresolved
 none quic::conn::timers::<impl quic::conn::Connection>::on_timeout_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::on_timeout_body_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::ptos_rs_b Unresolved
@@ -486,9 +487,10 @@ none quic::conn::timers::<impl quic::conn::Connection>::rs_timeout_b Unresolved
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_ends Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_fired_b Unresolved
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unresolved
-none quic::conn::timers::<impl quic::conn::Connection>::timeout_quiet Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::timeout_quiet Unresolved
 none quic::conn::timers::rs_loss_all Unresolved
 none quic::conn::timers::rs_loss_pass Unresolved
+none quic::conn::timers::rs_lost Unresolved
 none quic::conn::timers::rs_pto_pass Unresolved
 none quic::conn::timers::rs_timeout_r Unresolved
 none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_b Unresolved
@@ -506,7 +508,7 @@ none quic::conn::tls::<impl quic::conn::Connection>::free_crx_b Unresolved
 none quic::conn::tls::<impl quic::conn::Connection>::free_send_td_b Unresolved
 none quic::conn::tls::<impl quic::conn::Connection>::free_teardown_b Unresolved
 none quic::conn::tls::<impl quic::conn::Connection>::free_teardown_body_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::issue_cids Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::issue_cids Unresolved
 none quic::conn::tls::<impl quic::conn::Connection>::on_handshake_complete_b Unresolved
 none quic::conn::tls::<impl quic::conn::Connection>::on_handshake_complete_body_b Unresolved
 none quic::conn::tls::<impl quic::conn::Connection>::read_crx_b Unresolved
@@ -523,7 +525,7 @@ none quic::conn::tx_build::<impl quic::conn::Connection>::choose_path Unsupporte
 none quic::conn::tx_build::<impl quic::conn::Connection>::data_datagram_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_open_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_b Unresolved
-none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_body_b Unresolved
+none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_body_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::send_path_datagram Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::send_path_packet Unresolved
 none quic::conn::tx_collect::<impl quic::conn::Connection>::collect_frames_b Unsupported
@@ -531,13 +533,14 @@ none quic::conn::tx_collect::<impl quic::conn::Connection>::collect_others_b Uns
 none quic::conn::tx_collect::<impl quic::conn::Connection>::control_frames Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::crypto_frame_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::crypto_poll_b Unresolved
-none quic::conn::tx_collect::<impl quic::conn::Connection>::new_cid_frames Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::new_cid_frames Unresolved
 none quic::conn::tx_collect::<impl quic::conn::Connection>::rec_room Unresolved
 none quic::conn::tx_collect::<impl quic::conn::Connection>::retire_cid_frames Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::stream_frames_b Unsupported
 none quic::conn::tx_commit::<impl quic::conn::Connection>::build_space_packet_b Unsupported
 none quic::conn::tx_commit::<impl quic::conn::Connection>::commit_record_b Unsupported
 none quic::conn::tx_commit::rs_record_b Unsupported
+none quic::conn::tx_limited::<impl quic::conn::Connection>::mark_limited_b Unresolved
 none quic::conn::tx_probe::<impl quic::conn::Connection>::frames_b Unsupported
 none quic::conn::tx_probe::<impl quic::conn::Connection>::may_elicit_b Unresolved
 none quic::conn::tx_record::<impl quic::conn::Connection>::record_at_b Unresolved
@@ -633,6 +636,7 @@ none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::
 none quic::recovery::spaces::RecSpaces::discard_b Unresolved
 none quic::recovery::spaces::RecSpaces::evict_b Unresolved
 none quic::recovery::spaces::RecSpaces::loss_time_b Unresolved
+none quic::recovery::spaces::RecSpaces::mark_limited_b Unresolved
 none quic::recovery::spaces::RecSpaces::new_b Unsupported
 none quic::recovery::spaces::RecSpaces::on_ack_range_b Unresolved
 none quic::recovery::spaces::RecSpaces::on_lost_b Unresolved
@@ -649,6 +653,7 @@ none quic::recovery::state::Recovery::has_backlog Unresolved
 none quic::recovery::state::Recovery::loss_delay Unresolved
 none quic::recovery::state::Recovery::new Unsupported
 none quic::recovery::state::Recovery::pto_period Unresolved
+none quic::recovery::state::Recovery::under_used_b Unresolved
 none quic::recovery::state::Recovery::window_room Unresolved
 none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::on_discard Unresolved
 none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::push_batch Unresolved
