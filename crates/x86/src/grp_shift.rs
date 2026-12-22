@@ -175,37 +175,43 @@ pub fn dec_shift_x(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
     }
 }
 
+/// SHL SHR SAR ROL ROR RCL RCR.
+pub open spec fn exec_sh(op: Shift, w: Width, dst: Opnd, count: Count, s: MState) -> Option<(MState, Seq<Leak>)> {
+    let cnt = count_val(s, count);
+    if (op == Shift::Rcl || op == Shift::Rcr) && s.flags.cf is None {
+        None
+    } else {
+        match read_opnd(s, dst, w, s.rip) {
+            None => None,
+            Some((v, rl)) => match write_opnd(s, dst, w, shift_val(op, w, v, cnt, s.flags.cf == Some(true)), s.rip) {
+                None => None,
+                Some((s2, wl)) => Some((with_flags(s2, flags_shift(op, w, v, cnt, s.flags)), rl + wl)),
+            },
+        }
+    }
+}
+
+/// SHLD SHRD.
+pub open spec fn exec_shd(left: bool, w: Width, dst: Opnd, src: Gpr, count: Count, s: MState) -> Option<(MState, Seq<Leak>)> {
+    let cnt = count_val(s, count);
+    match (read_opnd(s, dst, w, s.rip), read_opnd(s, Opnd::Reg(src), w, s.rip)) {
+        (Some((v, rl)), Some((y, _))) => match shd_val(left, w, v, y, cnt) {
+            None => None,
+            Some(r) => match write_opnd(s, dst, w, r, s.rip) {
+                None => None,
+                Some((s2, wl)) => Some((with_flags(s2, flags_shd(left, w, v, y, cnt, s.flags)), rl + wl)),
+            },
+        },
+        _ => None,
+    }
+}
+
 /// The effect of `i` on `s`, whose `rip` is already the next instruction's address, and its `Rd`/`Wr` events in
 /// order; `fs` is the FS base. `None` is a fault, an undefined value read, or an `i` of another group.
 pub open spec fn exec_shift(fs: u64, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> {
     match i {
-        Instr::Sh { op, w, dst, count } => {
-            let cnt = count_val(s, count);
-            if (op == Shift::Rcl || op == Shift::Rcr) && s.flags.cf is None {
-                None
-            } else {
-                match read_opnd(s, dst, w, s.rip) {
-                    None => None,
-                    Some((v, rl)) => match write_opnd(s, dst, w, shift_val(op, w, v, cnt, s.flags.cf == Some(true)), s.rip) {
-                        None => None,
-                        Some((s2, wl)) => Some((with_flags(s2, flags_shift(op, w, v, cnt, s.flags)), rl + wl)),
-                    },
-                }
-            }
-        },
-        Instr::Shd { left, w, dst, src, count } => {
-            let cnt = count_val(s, count);
-            match (read_opnd(s, dst, w, s.rip), read_opnd(s, Opnd::Reg(src), w, s.rip)) {
-                (Some((v, rl)), Some((y, _))) => match shd_val(left, w, v, y, cnt) {
-                    None => None,
-                    Some(r) => match write_opnd(s, dst, w, r, s.rip) {
-                        None => None,
-                        Some((s2, wl)) => Some((with_flags(s2, flags_shd(left, w, v, y, cnt, s.flags)), rl + wl)),
-                    },
-                },
-                _ => None,
-            }
-        },
+        Instr::Sh { op, w, dst, count } => exec_sh(op, w, dst, count, s),
+        Instr::Shd { left, w, dst, src, count } => exec_shd(left, w, dst, src, count, s),
         _ => None,
     }
 }
@@ -217,6 +223,64 @@ fn count_x(s: &XState, c: Count) -> (r: u64)
     match c { Count::Imm(k) => k as u64, Count::Cl => s.gpr[1] % 256, Count::One => 1 }
 }
 
+fn sh_x(op: Shift, w: Width, dst: Opnd, count: Count, s: &mut XState) -> (r: bool)
+    requires old(s).wf(),
+    ensures
+        final(s).wf(),
+        match exec_sh(op, w, dst, count, old(s)@) { Some((s2, _)) => r && final(s)@ == s2, None => !r },
+{
+    hide(read_opnd);
+    hide(write_opnd);
+    hide(shift_val);
+    hide(flags_shift);
+    if matches!(w, Width::W16) {
+        proof { reveal(read_opnd); }
+        return false;
+    }
+    let rip = s.rip;
+    let f = s.flags;
+    let cnt = count_x(s, count);
+    if matches!(op, Shift::Rcl | Shift::Rcr) && f.cf.is_none() {
+        return false;
+    }
+    let v = match Ops::read_opnd_x(s, dst, w, rip) { Some(v) => v, None => return false };
+    let cf = match f.cf { Some(c) => c, None => false };
+    assert(cf == (f.cf == Some(true)));
+    let r = shift_val_x(op, w, v, cnt, cf);
+    if !Ops::write_opnd_x(s, dst, w, r, rip) {
+        return false;
+    }
+    s.flags = flags_shift_x(op, w, v, cnt, f);
+    true
+}
+
+fn shd_x(left: bool, w: Width, dst: Opnd, src: Gpr, count: Count, s: &mut XState) -> (r: bool)
+    requires old(s).wf(),
+    ensures
+        final(s).wf(),
+        match exec_shd(left, w, dst, src, count, old(s)@) { Some((s2, _)) => r && final(s)@ == s2, None => !r },
+{
+    hide(read_opnd);
+    hide(write_opnd);
+    hide(shd_val);
+    hide(flags_shd);
+    if matches!(w, Width::W16) {
+        proof { reveal(read_opnd); }
+        return false;
+    }
+    let rip = s.rip;
+    let f = s.flags;
+    let cnt = count_x(s, count);
+    let v = match Ops::read_opnd_x(s, dst, w, rip) { Some(v) => v, None => return false };
+    let y = match Ops::read_opnd_x(s, Opnd::Reg(src), w, rip) { Some(y) => y, None => return false };
+    let r = match shd_val_x(left, w, v, y, cnt) { Some(r) => r, None => return false };
+    if !Ops::write_opnd_x(s, dst, w, r, rip) {
+        return false;
+    }
+    s.flags = flags_shd_x(left, w, v, y, cnt, f);
+    true
+}
+
 /// `exec_shift` run on a concrete state: what the differential test compares with the CPU.
 pub fn exec_shift_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
     requires old(s).wf(),
@@ -224,35 +288,9 @@ pub fn exec_shift_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
         final(s).wf(),
         match exec_shift(fs, *i, old(s)@) { Some((s2, _)) => r && final(s)@ == s2, None => !r },
 {
-    let rip = s.rip;
-    let f = s.flags;
     match *i {
-        Instr::Sh { op, w, dst, count } => {
-            let cnt = count_x(s, count);
-            if matches!(op, Shift::Rcl | Shift::Rcr) && f.cf.is_none() {
-                return false;
-            }
-            let v = match Ops::read_opnd_x(s, dst, w, rip) { Some(v) => v, None => return false };
-            let cf = match f.cf { Some(c) => c, None => false };
-            assert(cf == (f.cf == Some(true)));
-            let r = shift_val_x(op, w, v, cnt, cf);
-            if !Ops::write_opnd_x(s, dst, w, r, rip) {
-                return false;
-            }
-            s.flags = flags_shift_x(op, w, v, cnt, f);
-            true
-        },
-        Instr::Shd { left, w, dst, src, count } => {
-            let cnt = count_x(s, count);
-            let v = match Ops::read_opnd_x(s, dst, w, rip) { Some(v) => v, None => return false };
-            let y = match Ops::read_opnd_x(s, Opnd::Reg(src), w, rip) { Some(y) => y, None => return false };
-            let r = match shd_val_x(left, w, v, y, cnt) { Some(r) => r, None => return false };
-            if !Ops::write_opnd_x(s, dst, w, r, rip) {
-                return false;
-            }
-            s.flags = flags_shd_x(left, w, v, y, cnt, f);
-            true
-        },
+        Instr::Sh { op, w, dst, count } => sh_x(op, w, dst, count, s),
+        Instr::Shd { left, w, dst, src, count } => shd_x(left, w, dst, src, count, s),
         _ => false,
     }
 }
