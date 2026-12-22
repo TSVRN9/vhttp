@@ -43,6 +43,7 @@ no alert, no unread byte and the whole flight). `theorem_run_rfc8446` states cla
 | 6f | the keys of a level that ended are gone, and the close and HANDSHAKE_DONE rows cite what proves them | done (`v_keys_dropped`) |
 | 6g | no open connection had a CRYPTO byte arrive at a level past what TLS read when it ended | done (`v_ended_at`, `ended_ok`) |
 | 6h | a `poll_transmit` that sends nothing leaves no CRYPTO byte that could go | done (`v_crypto_out`) |
+| 6i | no ClientHello without TLS 1.3, or without transport parameters, is accepted; an older one ends in protocol_version | done (`rfc_quic_hello_ends`) |
 | 7 | every server MUST of RFC 8446, and of RFC 9001 §4 and §8 for TLS: follows from the statement, or why it does not bind | done (`docs/rfc8446-server.md`) |
 
 ## Decisions

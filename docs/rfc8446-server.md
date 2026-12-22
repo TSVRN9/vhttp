@@ -8,8 +8,8 @@ secrets, the random draw and the outcome. `QuicServerApi::lemma_wf` ensures it o
 - `tp_told`: the connection's own transport parameters are what TLS sends, and the client's, those it goes by, are what the record's bytes say;
 - `v_tls_failed`: the code TLS ended the handshake with is the one the connection closed with (and `lemma_close_dgram`: every datagram from then on carries it);
 - `v_tls_going`, while the connection is open: no alert, all that TLS was given it has read, no CRYPTO byte arrived at a level past
-  what TLS read when that level ended (`v_ended_at`), QUIC holds the whole flight, and QUIC takes the handshake for complete exactly
-  when TLS has verified the client's Finished;
+  what TLS read when that level ended (`v_ended_at`), QUIC holds the whole flight, has the client's transport parameters from the flight
+  on, and takes the handshake for complete exactly when TLS has verified the client's Finished;
 - `v_keys_dropped`: the packet keys of a level that ended are gone.
 
 What the invariant does not say, because it speaks of a moment and not of progress: that a CRYPTO byte that has arrived is given to TLS, or
@@ -105,6 +105,6 @@ Sentences that bind a specification, a middlebox, a registry, an exporter or an 
 | 4.9.2 | Handshake keys go when the handshake is confirmed, for a server when it is complete | quic: `live_h` ends in `on_handshake_complete`; the keys: `v_keys_dropped` |
 | 8.1 | ALPN; without h3, 0x0178 | `rfc_quic_h3_server_alpn_abort`; `rfc_ee_content` |
 | 8.1 | the protocol selected must work with the QUIC version in use | h3 (RFC 9114), and QUIC version 1 is the only one spoken (quic: version negotiation) |
-| 8.2 | our transport parameters are sent; without the client's, 0x016d | `rfc_ee_content`, `tp_told`; `rfc_quic_ch_no_transport_params_abort` |
+| 8.2 | our transport parameters are sent; without the client's, 0x016d | `rfc_ee_content`, `tp_told`; `rfc_quic_ch_no_transport_params_abort`; a ClientHello without TLS 1.3 ends in protocol_version whether it has them or not, so none is accepted without (`rfc_quic_hello_ends`, in `lemma_hello_exact`) |
 | 8.2 | the extension outside QUIC | this TLS runs under QUIC only |
-| 8.4 | (SHOULD) a non-empty legacy_session_id: PROTOCOL_VIOLATION | `rfc_quic_server_session_id_abort` |
+| 8.4 | (SHOULD) a non-empty legacy_session_id: PROTOCOL_VIOLATION | `rfc_quic_server_session_id_abort` (a TLS 1.3 offer; an older one has protocol_version) |

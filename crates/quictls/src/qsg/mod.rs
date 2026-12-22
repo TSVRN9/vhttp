@@ -176,6 +176,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         reveal(inv::qsg_known_ok);
         reveal(inv::ended_ok);
         out::lemma_out_wf(self.view());
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_tp_known_spec(self.s.view().conn);
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(self.s.view().conn, quic::payload::PacketKind::Initial);
         tls::rfc8446_run::lemma_alert_code(self.view().tls.cfg, self.view().tls.tp, self.view().tls.wire);
         lemma_qs_mem_parts();

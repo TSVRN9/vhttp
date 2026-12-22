@@ -226,7 +226,8 @@ pub open spec fn v_ended_at(c: SpecConn, k: PacketKind, ended: bool, n: nat) -> 
 /// it was handed (`rfc_levels_read`) or in what arrived (`v_ended_at`: Initial ends with the Handshake keys, Handshake
 /// with the client's Finished); and the connection took every handshake byte TLS sent (what it still owes the peer it sends and resends, §4). It takes the
 /// handshake for complete exactly when TLS has the client's Finished verified (§4.1.1): only then does it process 1-RTT
-/// packets (§5.7), and then it holds no Initial or Handshake keys (§4.9).
+/// packets (§5.7), and then it holds no Initial or Handshake keys (§4.9). Once TLS has answered the ClientHello, the
+/// connection goes by the client's transport parameters (§8.2; which they are, `tp_told`).
 pub open spec fn v_tls_going(v: SpecQuicServer) -> bool {
     &&& !(v.tls.wire.out is Alert)
     &&& rfc_levels_read(v.tls.wire)
@@ -234,6 +235,7 @@ pub open spec fn v_tls_going(v: SpecQuicServer) -> bool {
     &&& v_ended_at(v.h3s.conn, PacketKind::Handshake, v.tls.wire.out is Done, v.tls.wire.rx_h.len())
     &&& v.h3s.conn.v_tls_out() == tls_out_of(v.tls.wire)
     &&& v.h3s.conn.v_live(PacketKind::OneRtt) <==> v.tls.wire.out is Done
+    &&& v.tls.wire.hs is Some ==> v.h3s.conn.hs.peer_tp is Some
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.8

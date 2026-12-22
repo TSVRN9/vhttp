@@ -176,9 +176,10 @@ pub open spec fn rfc_tls13_ch_compression_abort(x: Seq<SpecExt>, compression: Se
 //# A server SHOULD treat the receipt of a
 //# TLS ClientHello with a non-empty legacy_session_id field as a
 //# connection error of type PROTOCOL_VIOLATION.
-/// TLS over QUIC only: over TCP a non-empty legacy_session_id is legal (RFC 8446 Appendix D.4).
-pub open spec fn rfc_quic_server_session_id_abort(legacy_session_id: Seq<u8>) -> bool {
-    legacy_session_id.len() != 0
+/// TLS over QUIC only: over TCP a non-empty legacy_session_id is legal (RFC 8446 Appendix D.4). And only a TLS 1.3
+/// ClientHello: an older one may resume its session by it, and RFC 8446 §D.2's protocol_version is its alert.
+pub open spec fn rfc_quic_server_session_id_abort(x: Seq<SpecExt>, legacy_session_id: Seq<u8>) -> bool {
+    rfc_tls13_offered(x) && legacy_session_id.len() != 0
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.2
@@ -264,7 +265,7 @@ pub open spec fn rfc_server_ch_fields_abort(f: SpecChFields, e: u64) -> bool {
         ||| rfc_any_version_ch_ssl30_abort(f.legacy_version)
         ||| rfc_tls13_only_server_version_abort(x)
     }
-    ||| e == PROTOCOL_VIOLATION && rfc_quic_server_session_id_abort(f.legacy_session_id)
+    ||| e == PROTOCOL_VIOLATION && rfc_quic_server_session_id_abort(x, f.legacy_session_id)
     ||| e == ALERT_MISSING_EXTENSION && {
         ||| rfc_tls13_cert_server_missing_ext_abort(x)
         ||| rfc_quic_ch_no_transport_params_abort(x)
@@ -1017,7 +1018,8 @@ proof fn lemma_witness_find(sv: Seq<u8>, ks: Seq<u8>, t: SpecExt)
 ///   0x0301 allow no alert;
 /// - legacy_version 0x0300 allows protocol_version alone;
 /// - a non-null compression allows illegal_parameter alone, and in a TLS 1.2 offer protocol_version alone;
-/// - a cookie allows illegal_parameter alone, a session id PROTOCOL_VIOLATION alone.
+/// - a cookie allows illegal_parameter alone; a session id PROTOCOL_VIOLATION alone, and in a TLS 1.2 offer
+///   protocol_version alone.
 #[verifier::spinoff_prover]
 proof fn lemma_rfc_server_ch_fields_abort_rejects(t: SpecExt, ck: Seq<u8>, e: u64)
     requires
@@ -1042,6 +1044,8 @@ proof fn lemma_rfc_server_ch_fields_abort_rejects(t: SpecExt, ck: Seq<u8>, e: u6
                 == ALERT_ILLEGAL_PARAMETER)
             &&& rfc_server_ch_fields_abort(SpecChFields { legacy_session_id: seq![7u8], ..f }, e) == (e
                 == PROTOCOL_VIOLATION)
+            &&& rfc_server_ch_fields_abort(SpecChFields { legacy_session_id: seq![7u8], ..old }, e) == (e
+                == ALERT_PROTOCOL_VERSION)
         }),
 {
     hide(spec_find);

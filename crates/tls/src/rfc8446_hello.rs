@@ -66,9 +66,48 @@ proof fn lemma_negotiate_accepted(body: Seq<u8>, ch: SpecClientHello, cfg: Seq<S
     assert(rfc_server_chain_sendable(cfg[i], x));
 }
 
-/// `rfc_client_hello` and `rfc_negotiate` accept exactly what no rule refuses, and refuse with a rule's alert.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.2
+//# An endpoint MUST terminate the connection if a
+//# version of TLS older than 1.3 is negotiated.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+//# endpoints that
+//# receive ClientHello or EncryptedExtensions messages without the
+//# quic_transport_parameters extension MUST close the connection with an
+//# error of type 0x016d (equivalent to a fatal TLS missing_extension
+//# alert, see Section 4.8).
+/// No ClientHello gets by without TLS 1.3 or without transport parameters: one that does not offer TLS 1.3 has the alert
+/// protocol_version (RFC 8446 §4.2.1, §D.2), or decode_error where its supported_versions does not parse (§6), whatever
+/// else it holds or lacks; one that offers it without the parameters has missing_extension.
+pub open spec fn rfc_quic_hello_ends(f: SpecChFields) -> bool {
+    let x = rfc_ch_exts(f);
+    &&& !rfc_tls13_offered(x) ==> rfc_server_ch_fields_abort(f, ALERT_PROTOCOL_VERSION) || rfc_server_ch_fields_abort(
+        f,
+        ALERT_DECODE_ERROR,
+    )
+    &&& !rfc_tls13_offered(x) && !ch_ext_body_bad(x) ==> rfc_server_ch_fields_abort(f, ALERT_PROTOCOL_VERSION)
+    &&& rfc_tls13_offered(x) && spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is None ==> rfc_server_ch_fields_abort(
+        f,
+        ALERT_MISSING_EXTENSION,
+    )
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quic_hello_ends(f: SpecChFields)
+    ensures
+        rfc_quic_hello_ends(f),
+{
+    hide(spec_find);
+    hide(rfc_versions);
+}
+
+/// `rfc_client_hello` and `rfc_negotiate` accept exactly what no rule refuses, and refuse with a rule's alert. What they
+/// accept offers TLS 1.3 and carries transport parameters (`rfc_quic_hello_ends`).
 pub proof fn lemma_hello_exact(cfg: Seq<SpecCertChain>, body: Seq<u8>, h: bool)
     ensures
+        rfc_ch_fields(body) matches Some(f) ==> rfc_quic_hello_ends(f) && (rfc_client_hello(body) is Ok ==> {
+            &&& rfc_tls13_offered(rfc_ch_exts(f))
+            &&& spec_find(rfc_ch_exts(f), EXT_QUIC_TRANSPORT_PARAMETERS) is Some
+        }),
         match rfc_client_hello(body) {
             Err(e) => rfc_hello_refused(cfg, body, h, e),
             Ok(ch) => rfc_ch_fields(body) is Some && match rfc_negotiate(ch, cfg, h) {
@@ -82,12 +121,18 @@ pub proof fn lemma_hello_exact(cfg: Seq<SpecCertChain>, body: Seq<u8>, h: bool)
     hide(rfc_negotiate);
     hide(rfc_server_ch_fields_abort);
     hide(rfc_server_negotiate_abort);
+    if let Some(f) = rfc_ch_fields(body) {
+        lemma_quic_hello_ends(f);
+    }
     match rfc_client_hello(body) {
         Err(e) => {
             lemma_ch_fields_scope(body, e);
         },
         Ok(ch) => {
             lemma_fields_accepted(body, 0);
+            lemma_fields_accepted(body, ALERT_PROTOCOL_VERSION);
+            lemma_fields_accepted(body, ALERT_DECODE_ERROR);
+            lemma_fields_accepted(body, ALERT_MISSING_EXTENSION);
             match rfc_negotiate(ch, cfg, h) {
                 Err(e) => {
                     lemma_negotiate_scope(body, ch, cfg, h, e);
