@@ -75,6 +75,8 @@ pub const CRYPTO_ERROR_BASE: u64 = 0x0100;
 pub const MAX_CID_LEN: usize = 20;
 pub const MIN_INITIAL_DATAGRAM: usize = 1200;
 pub const PN_MAX: u64 = VARINT_MAX;
+/// RFC 9001 §6.6: AEAD_AES_128_GCM's confidentiality limit, 2^23 packets under one key.
+pub const AEAD_CONF_LIMIT: u64 = 0x80_0000;
 pub const MAX_STREAMS_LIMIT: u64 = 1u64 << 60;
 pub const MIN_SHORT_PACKET: usize = 21;
 pub const RESET_TOKEN_LEN: usize = 16;

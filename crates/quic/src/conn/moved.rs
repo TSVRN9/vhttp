@@ -109,6 +109,20 @@ impl Connection {
         // A send owes nothing new (conn/poll_term.rs).
         &&& Connection::left_kept(o, c)
         &&& Connection::done_tx(o, c)
+        &&& c.tls_out == o.tls_out
+        // RFC 9001 §4.9.1: a send processes no Handshake packet (`initial_done`).
+        &&& c.recv_h.received_pns() == o.recv_h.received_pns()
+    }
+
+    /// What `tx_frame` keeps of `tls_out`'s two facts.
+    pub(super) proof fn lemma_tx_levels(o: Connection, c: Connection)
+        requires
+            Connection::tx_frame(o, c),
+        ensures
+            c.tls_out == o.tls_out,
+            c.initial_done() == o.initial_done(),
+    {
+        reveal(Connection::tx_frame);
     }
 
     /// Within a send: an owed HANDSHAKE_DONE counts as sent only with its frame in `polled`, which the datagram carries
@@ -162,6 +176,7 @@ impl Connection {
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled
+        &&& c.tls_out == o.tls_out
         // N9: a datagram polls nothing.
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add

@@ -103,6 +103,7 @@ impl Connection {
             chal_used: _,
             out_log: _,
             polled: _,
+            tls_out: _,
             rs,
             pend: _,
         } = *self;
@@ -312,6 +313,7 @@ impl Connection {
             ctx_i,
             ctx_h,
             tls_left: _,
+            tls_out: _,
             streams,
             dead,
             events,

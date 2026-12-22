@@ -146,6 +146,9 @@ pub(crate) open spec fn wf_pn(
     &&& pns_ok(log_pns(out_log, PacketKind::Initial), r.store(PacketKind::Initial).next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::Handshake), r.store(PacketKind::Handshake).next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::OneRtt), r.store(PacketKind::OneRtt).next_pn_spec())
+    // RFC 9001 §5.3: the keys below 1-RTT seal at most the confidentiality limit.
+    &&& r.store(PacketKind::Initial).next_pn_spec() <= pn_end(PacketKind::Initial)
+    &&& r.store(PacketKind::Handshake).next_pn_spec() <= pn_end(PacketKind::Handshake)
     &&& r.wf()
     &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
     &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
@@ -237,6 +240,14 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
     &&& forall|q1: PathId, q2: PathId|
         #[trigger] paths.has(q1) && #[trigger] paths.has(q2) && q1 != q2 && paths.path(q1).dcid is Some
             && paths.path(q1).dcid == paths.path(q2).dcid ==> paths.path(q1).peer_used == paths.path(q2).peer_used
+}
+
+/// RFC 9001 §4, §4.9: each send context was written exactly what TLS wrote at its level, and every CRYPTO
+/// frame logged is its level's bytes (api_spec/crypto_log.rs).
+#[verifier::opaque]
+pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: Seq<u8>, h: Seq<u8>) -> bool {
+    &&& w == SpecTlsOut { i, h }
+    &&& log_crypto(log, w)
 }
 
 /// D10 (b): the records' pieces and `pend`'s are the pieces in flight, per space, each once.

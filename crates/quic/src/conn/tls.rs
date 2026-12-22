@@ -1023,6 +1023,7 @@ impl Connection {
                 ..*old(self)
             }),
             done_kept(old(self).hs_done, final(self).hs_done),
+            final(self).hs_done == done_report(old(self).hs_done, crate::api::recovery::pump_report(old(self).rs.view())),
             final(self).wf(),
             final(self).settled(),
             old(self).crypto_td_total() > 0 ==> final(self).crypto_backlog() < old(self).crypto_backlog(),
@@ -1762,6 +1763,7 @@ impl Connection {
                 ctx_i: final(self).ctx_i,
                 ctx_h: final(self).ctx_h,
                 tls_left: final(self).tls_left,
+                tls_out: final(self).tls_out,
                 ..*old(self)
             }),
             final(self).tls_left_spec() == old(self).tls_left_spec() - data@.len(),
@@ -1772,6 +1774,12 @@ impl Connection {
                 old(self).crypto_written_spec(level)
             },
             forall|k: PacketKind| k != level ==> #[trigger] final(self).crypto_written_spec(k) == old(self).crypto_written_spec(k),
+            // RFC 9001 §4.9: so do the level's bytes, in the same case; no other level's move.
+            final(self).tls_out@ == if old(self).phase_spec() is Open && old(self).live(level) {
+                old(self).tls_out@.wrote(level, data@)
+            } else {
+                old(self).tls_out@
+            },
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
@@ -1793,6 +1801,9 @@ impl Connection {
         }
         self.crypto_write_ctx_b(level, data, Tracked(bud));
         proof {
+            reveal(parts::wf_written);
+            assert(old(self).wf_written());
+            lemma_log_wrote(old(self).out_log@, old(self).tls_out@, level, data@);
             // Writes only reach a live space's context; a flush keeps the state and the sets.
             lemma_ctx_both(*old(self));
             lemma_ctx_both(*self);
@@ -1822,6 +1833,7 @@ impl Connection {
                 ctx_i: final(self).ctx_i,
                 ctx_h: final(self).ctx_h,
                 tls_left: final(self).tls_left,
+                tls_out: final(self).tls_out,
                 ..*old(self)
             }),
             final(self).tls_left_spec() == old(self).tls_left_spec() - data@.len(),
@@ -1832,6 +1844,12 @@ impl Connection {
                 old(self).crypto_written_spec(level)
             },
             forall|k: PacketKind| k != level ==> #[trigger] final(self).crypto_written_spec(k) == old(self).crypto_written_spec(k),
+            // RFC 9001 §4.9: so do the level's bytes, in the same case; no other level's move.
+            final(self).tls_out@ == if old(self).phase_spec() is Open && old(self).live(level) {
+                old(self).tls_out@.wrote(level, data@)
+            } else {
+                old(self).tls_out@
+            },
             final(self).ctx_i.wf(),
             final(self).ctx_i.cap_spec() == old(self).ctx_i.cap_spec(),
             final(self).ctx_i.ranges_held() == old(self).ctx_i.ranges_held(),
@@ -1851,6 +1869,8 @@ impl Connection {
             final(self).ctx_h.reset_spec() == old(self).ctx_h.reset_spec(),
             final(self).ctx_h.fin_written_spec() == old(self).ctx_h.fin_written_spec(),
             final(self).crypto_flushed(level),
+            old(self).tls_out@ == (SpecTlsOut { i: old(self).ctx_i.all_written(), h: old(self).ctx_h.all_written() })
+                ==> final(self).tls_out@ == (SpecTlsOut { i: final(self).ctx_i.all_written(), h: final(self).ctx_h.all_written() }),
             final(self).ctx_i.all_written().len() + final(self).ctx_h.all_written().len()
                 <= old(self).ctx_i.all_written().len() + old(self).ctx_h.all_written().len() + data@.len(),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
@@ -1865,9 +1885,11 @@ impl Connection {
             match level {
                 PacketKind::Initial => if self.live_i {
                     let _ = self.ctx_i.write_b(data, false, Tracked(bud));
+                    self.tls_out = Ghost(self.tls_out@.wrote(level, data@));
                 },
                 PacketKind::Handshake => if self.live_h {
                     let _ = self.ctx_h.write_b(data, false, Tracked(bud));
+                    self.tls_out = Ghost(self.tls_out@.wrote(level, data@));
                 },
                 PacketKind::OneRtt => {},
             }
@@ -1890,6 +1912,8 @@ impl Connection {
         ensures
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
             final(self).ctx_i.wf(),
+            final(self).ctx_i.all_written() == old(self).ctx_i.all_written(),
+            final(self).ctx_h.all_written() == old(self).ctx_h.all_written(),
             final(self).ctx_i.cap_spec() == old(self).ctx_i.cap_spec(),
             final(self).ctx_i.ranges_held() == old(self).ctx_i.ranges_held(),
             final(self).ctx_i.td_nodes() == old(self).ctx_i.td_nodes(),
