@@ -31,6 +31,14 @@ use crate::sem_eff_leaf::*;
 use crate::sem_eff_run::*;
 use crate::sem_eff_ok::Wit;
 #[cfg(verus_keep_ghost)]
+use crate::leak_go::{loaded, theorem_secrets};
+#[cfg(verus_keep_ghost)]
+use crate::leak_ni::*;
+#[cfg(verus_keep_ghost)]
+use crate::leak_sys::ef;
+#[cfg(verus_keep_ghost)]
+use crate::sem_eff::EEnv;
+#[cfg(verus_keep_ghost)]
 use crate::sem_eff_ok::{on, rb};
 #[cfg(verus_keep_ghost)]
 use crate::sem::{drop_row, inst_idx};
@@ -457,22 +465,59 @@ fn x_ablock(cx: &Cx, c: &Cert, dc: &Vec<bool>, q: &Qi, b: &Body, s: &Site, k: &B
 
 // ------------------------------------------------------------------ the check
 
+/// Block `h` follows the rules, if a run can reach it.
+#[verifier::opaque]
+pub open spec fn blk_ok(c: Cert, m: MirCrate, w: Wit, dc: Set<nat>, q: Qi, b: Body, h: nat) -> bool {
+    h < b.blocks@.len() && h < q.at@.len() && (rb(w, q.j as nat, h) ==> ablock(c, m, dc, q, b, q.at@[h as int], b.blocks@[h as int]))
+}
+
+fn x_blk(cx: &Cx, c: &Cert, dc: &Vec<bool>, q: &Qi, b: &Body, k: usize) -> (r: bool)
+    requires cx_ok(*cx),
+    ensures r ==> blk_ok(*c, *cx.m, *cx.w, marks(dc@), *q, *b, k as nat),
+{
+    hide(ablock);
+    reveal(blk_ok);
+    k < b.blocks.len() && k < q.at.len() && (!x_rb(cx.w, q.j, k) || x_ablock(cx, c, dc, q, b, &q.at[k], &b.blocks[k]))
+}
+
+/// The first block that breaks a rule.
+fn x_blocks(cx: &Cx, c: &Cert, dc: &Vec<bool>, q: &Qi, b: &Body) -> (r: Option<usize>)
+    requires cx_ok(*cx),
+    ensures r is None ==> forall|h: nat| h < b.blocks@.len() ==> #[trigger] blk_ok(*c, *cx.m, *cx.w, marks(dc@), *q, *b, h),
+{
+    for k in 0..b.blocks.len()
+        invariant cx_ok(*cx), forall|h: nat| h < k ==> #[trigger] blk_ok(*c, *cx.m, *cx.w, marks(dc@), *q, *b, h),
+    {
+        if !x_blk(cx, c, dc, q, b, k) { return Some(k); }
+    }
+    None
+}
+
+proof fn lemma_blks(c: Cert, m: MirCrate, w: Wit, src: Set<nat>, dc: Set<nat>, q: Qi, b: Body)
+    requires
+        q.j < m.insts@.len(),
+        m.insts@[q.j as int].body == Some(b),
+        ls_ok(c, m, b, q.ls@),
+        src.contains(q.j as nat) ==> q.hot,
+        q.at@.len() == b.blocks@.len(),
+        forall|h: nat| h < b.blocks@.len() ==> #[trigger] blk_ok(c, m, w, dc, q, b, h),
+    ensures
+        qi_ok(c, m, w, src, dc, q),
+{
+    hide(ablock);
+    assert forall|k: int| 0 <= k < b.blocks@.len() && rb(w, q.j as nat, k as nat) implies ablock(c, m, dc, q, b, q.at@[k], #[trigger] b.blocks@[k]) by { assert(blk_ok(c, m, w, dc, q, b, k as nat)); reveal(blk_ok); }
+}
+
 /// An instance; `Err` names the first block that breaks a rule.
 pub fn x_qi(cx: &Cx, c: &Cert, src: &Vec<bool>, dc: &Vec<bool>, q: &Qi) -> (r: Result<(), Option<usize>>)
     requires cx_ok(*cx),
     ensures r is Ok ==> qi_ok(*c, *cx.m, *cx.w, marks(src@), marks(dc@), *q),
 {
+    hide(qi_ok);
     if q.j >= cx.m.insts.len() { return Err(None); }
     let b = match &cx.m.insts[q.j].body { Some(b) => b, None => { return Err(None); } };
     if !x_ls_ok(cx, c, b, &q.ls) || x_marked(src, q.j) && !q.hot || q.at.len() != b.blocks.len() { return Err(None); }
-    for k in 0..b.blocks.len()
-        invariant
-            cx_ok(*cx), q.at@.len() == b.blocks@.len(),
-            forall|h: int| 0 <= h < k && rb(*cx.w, q.j as nat, h as nat) ==> ablock(*c, *cx.m, marks(dc@), *q, *b, q.at@[h], #[trigger] b.blocks@[h]),
-    {
-        if x_rb(cx.w, q.j, k) && !x_ablock(cx, c, dc, q, b, &q.at[k], &b.blocks[k]) { return Err(Some(k)); }
-    }
-    Ok(())
+    match x_blocks(cx, c, dc, q, b) { Some(k) => Err(Some(k)), None => { proof { lemma_blks(*c, *cx.m, *cx.w, marks(src@), marks(dc@), *q, *b); } Ok(()) } }
 }
 
 fn x_wq(cx: &Cx, c: &Cert, dc: &Vec<bool>, j: usize) -> (r: bool)
@@ -492,8 +537,8 @@ fn x_wq(cx: &Cx, c: &Cert, dc: &Vec<bool>, j: usize) -> (r: bool)
 
 /// What is wrong with a certificate.
 pub enum Bad {
-    /// A region; the start; `insts[j]`, which may be called through a pointer; block `k` of an instance, or the instance itself.
-    Regs, Start, Fp(usize), At(usize, Option<usize>),
+    /// The witness is not closed; a region; the start; `insts[j]`, which may be called through a pointer; block `k` of an instance, or the instance itself.
+    Open, Regs, Start, Fp(usize), At(usize, Option<usize>),
 }
 
 /// **The check of a certificate** for the program from `insts[i]` as instance `q0`: `Ok` only for one that `cert_ok` takes.
@@ -517,6 +562,25 @@ pub fn x_cert(cx: &Cx, c: &Cert, src: &Vec<bool>, dc: &Vec<bool>, i: usize, q0: 
         invariant cx_ok(*cx), forall|h: int| 0 <= h < q ==> qi_ok(*c, *cx.m, *cx.w, marks(src@), marks(dc@), #[trigger] c.qs@[h]),
     {
         if let Err(k) = x_qi(cx, c, src, dc, &c.qs[q]) { return Err(Bad::At(q, k)); }
+    }
+    Ok(())
+}
+
+/// **The check of a program for secrets**: `Ok` only if, in any environment where the globals can be loaded, two runs of `insts[i]` whose
+/// environments differ only in what the fns `src` read show the same, up to what a fn of `dc` returns.
+pub fn x_secrets(cx: &Cx, c: &Cert, src: &Vec<bool>, dc: &Vec<bool>, i: usize, q0: usize) -> (r: Result<(), Bad>)
+    requires cx_ok(*cx),
+    ensures
+        r is Ok ==> forall|e: EEnv, f: EEnv, n: nat| loaded(*cx.m, e) && #[trigger] ef(prog_fed(marks(src@), *cx.m, e, i as nat, n), e, f) ==> quiet2(
+            prog_fed(marks(src@), *cx.m, e, i as nat, n), prog_sh(marks(dc@), *cx.m, e, i as nat, n), prog_sh(marks(dc@), *cx.m, f, i as nat, n),
+            prog_run(*cx.m, e, i as nat, n), prog_run(*cx.m, f, i as nat, n)),
+{
+    if !x_on(&cx.w.s, i) || !x_closed(cx) { return Err(Bad::Open); }
+    x_cert(cx, c, src, dc, i, q0)?;
+    proof {
+        assert forall|e: EEnv, f: EEnv, n: nat| loaded(*cx.m, e) && #[trigger] ef(prog_fed(marks(src@), *cx.m, e, i as nat, n), e, f) implies quiet2(
+            prog_fed(marks(src@), *cx.m, e, i as nat, n), prog_sh(marks(dc@), *cx.m, e, i as nat, n), prog_sh(marks(dc@), *cx.m, f, i as nat, n),
+            prog_run(*cx.m, e, i as nat, n), prog_run(*cx.m, f, i as nat, n)) by { theorem_secrets(*c, *cx.m, *cx.w, marks(src@), marks(dc@), e, f, i as nat, q0 as nat, n); }
     }
     Ok(())
 }
