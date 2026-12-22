@@ -17,8 +17,14 @@ pub open spec fn in_dep(name: Seq<u8>) -> bool {
     (begins(name, b"crates/shell/src/"@) || begins(name, b"crates/loader/src/"@)) && ends_in(name, b".rs"@)
 }
 
-/// A `requires` comes at or after `i` before the header ends: at the body's `{` or the `;`, outside every `(..)` and `[..]`
-/// (`d` open). A `{` right after `<` is a const argument.
+/// The header ends at `i` or can hold no `requires` past it: the `;`, the body's `{` (not one after `<` or `,`, which may open a
+/// const argument), or the `ensures` or `decreases` that Verus's grammar puts after every `requires`.
+pub open spec fn past(s: Seq<u8>, ts: Seq<Tok>, i: int) -> bool {
+    punct(s, ts, i, 59) || word(s, ts, i, b"ensures"@) || word(s, ts, i, b"decreases"@)
+        || punct(s, ts, i, 123) && !punct(s, ts, i - 1, 60) && !punct(s, ts, i - 1, 44)
+}
+
+/// A `requires` comes at or after `i` before the header is `past` it, outside every `(..)` and `[..]` (`d` open).
 pub open spec fn needs(s: Seq<u8>, ts: Seq<Tok>, i: int, d: nat) -> bool
     decreases ts.len() - i,
 {
@@ -26,7 +32,7 @@ pub open spec fn needs(s: Seq<u8>, ts: Seq<Tok>, i: int, d: nat) -> bool
     else if word(s, ts, i, b"requires"@) { true }
     else if punct(s, ts, i, 40) || punct(s, ts, i, 91) { needs(s, ts, i + 1, d + 1) }
     else if punct(s, ts, i, 41) || punct(s, ts, i, 93) { needs(s, ts, i + 1, if d == 0 { 0 } else { (d - 1) as nat }) }
-    else if d == 0 && (punct(s, ts, i, 59) || punct(s, ts, i, 123) && !punct(s, ts, i - 1, 60)) { false }
+    else if d == 0 && past(s, ts, i) { false }
     else { needs(s, ts, i + 1, d) }
 }
 
@@ -66,9 +72,16 @@ pub open spec fn unmet(a: Seq<u8>, ta: Seq<Tok>, b: Seq<u8>, tb: Seq<Tok>, k: in
     ||| word(b, tb, k, b"trait"@) && owes(b, tb, k + 2, 0) && exists|i: int| #[trigger] impl_at(a, ta, i, text(b, tb, k + 1))
 }
 
+/// A word that can give a fn a contract `needs` does not see: `#[verus_spec(..)]`, an `atomically` block, a fn written by a macro.
+pub open spec fn hidden(s: Seq<u8>, ts: Seq<Tok>, k: int) -> bool {
+    word(s, ts, k, b"verus_spec"@) || word(s, ts, k, b"atomically"@) || word(s, ts, k, b"macro_rules"@) || word(s, ts, k, b"macro"@)
+}
+
 /// The adapter file `a` leaves nothing of the file `b` unchecked.
 pub open spec fn met(a: Seq<u8>, b: Seq<u8>) -> bool {
-    toks(a) is Some && toks(b) is Some && forall|k: int| !#[trigger] unmet(a, toks(a)->0, b, toks(b)->0, k)
+    &&& toks(a) is Some && toks(b) is Some
+    &&& forall|k: int| !#[trigger] unmet(a, toks(a)->0, b, toks(b)->0, k)
+    &&& forall|k: int| !#[trigger] hidden(b, toks(b)->0, k)
 }
 
 /// `met` of every file of the adapter against every file it can call into.
@@ -89,6 +102,14 @@ pub fn x_in_dep(n: &[u8]) -> (r: bool)
     (x_starts(n, b"crates/shell/src/") || x_starts(n, b"crates/loader/src/")) && x_ends(n, b".rs")
 }
 
+fn x_past(s: &[u8], ts: &Vec<Tok>, i: usize) -> (r: bool)
+    requires in_file(s@, ts@), 0 < i,
+    ensures r == past(s@, ts@, i as int),
+{
+    x_punct(s, ts, i, 0, 59) || x_word(s, ts, i, 0, b"ensures") || x_word(s, ts, i, 0, b"decreases")
+        || x_punct(s, ts, i, 0, 123) && !x_punct(s, ts, i - 1, 0, 60) && !x_punct(s, ts, i - 1, 0, 44)
+}
+
 fn x_needs(s: &[u8], ts: &Vec<Tok>, k: usize) -> (r: bool)
     requires in_file(s@, ts@), k < ts@.len(),
     ensures r == needs(s@, ts@, k + 2, 0),
@@ -105,7 +126,7 @@ fn x_needs(s: &[u8], ts: &Vec<Tok>, k: usize) -> (r: bool)
             d += 1;
         } else if x_punct(s, ts, i, 0, 41) || x_punct(s, ts, i, 0, 93) {
             if d > 0 { d -= 1; }
-        } else if d == 0 && (x_punct(s, ts, i, 0, 59) || x_punct(s, ts, i, 0, 123) && !x_punct(s, ts, i - 1, 0, 60)) {
+        } else if d == 0 && x_past(s, ts, i) {
             return false;
         }
         i += 1;
@@ -195,6 +216,26 @@ fn x_impls(a: &[u8], ta: &Vec<Tok>, w: &[u8]) -> (r: Option<usize>)
             return Some(i);
         }
         i += 1;
+    }
+    None
+}
+
+/// The first such word.
+pub fn x_hidden(s: &[u8], ts: &Vec<Tok>) -> (r: Option<usize>)
+    requires in_file(s@, ts@),
+    ensures r is None == (forall|k: int| !#[trigger] hidden(s@, ts@, k)), r matches Some(k) ==> k < ts@.len(),
+{
+    let mut k: usize = 0;
+    while k < ts.len()
+        invariant k <= ts@.len(), in_file(s@, ts@), forall|j: int| 0 <= j < k ==> !#[trigger] hidden(s@, ts@, j),
+        decreases ts.len() - k,
+    {
+        if x_word(s, ts, k, 0, b"verus_spec") || x_word(s, ts, k, 0, b"atomically") || x_word(s, ts, k, 0, b"macro_rules")
+            || x_word(s, ts, k, 0, b"macro") {
+            proof { assert(hidden(s@, ts@, k as int)); }
+            return Some(k);
+        }
+        k += 1;
     }
     None
 }

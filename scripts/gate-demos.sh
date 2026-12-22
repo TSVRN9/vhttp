@@ -815,6 +815,13 @@ for l in 'impl Units for O { fn tick(&mut self) { } }' "impl<'a> shell::Units fo
   tgofresh; printf '%s\n' "$l" >> "$tgo"
   expect_fail "textgate: the adapter implements a trait with a contract, $l" "nothing would check the contract of \`trait Units\` here" tg
 done
+# shellcheck disable=SC2016 # $n is the macro's own
+for l in '#[verus_spec(r => requires n > 1)] fn f(n: u8) { }' 'macro_rules! d { ($n:ident) => { fn $n(a: u8) requires a > 1 { } } }'; do
+  tgofresh; printf '%s\n' "$l" >> "$tmp/tg/crates/shell/src/lib.rs"
+  expect_fail "textgate: a contract the scan cannot read, $l" "a contract crates/os must meet may hide here" tg
+done
+tgofresh; printf 'verus! { pub fn wide(n: u8) -> Foo<u8, {3}> requires n > 1, { } }\n' >> "$tmp/tg/crates/shell/src/lib.rs"; printf 'fn g() { shell::wide(0); }\n' >> "$tgo"
+expect_fail "textgate: a requires after a const argument" "nothing would check the contract of \`fn wide\` here" tg
 tgofresh; sed -i 's/fn clock(&mut self) -> u64;/fn clock(\&mut self) -> (r: u64) ensures r > 0;/' "$tmp/tg/crates/shell/src/lib.rs"
 expect_fail "textgate: an ensures given to a trait the adapter implements" "nothing would check the contract of \`trait Io\` here" tg
 # stub-gate (rule 8, docs/rca/2026-12-09-placeholder-vacuous-guarantee.md): a marked placeholder body is listed off main

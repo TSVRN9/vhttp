@@ -208,7 +208,7 @@ fn x_pinned(args: &Vec<Vec<u8>>, files: &Vec<Vec<u8>>, pins: &Vec<u8>, msg: &mut
 }
 
 /// `met`, and says what is not.
-fn x_met(an: &[u8], a: &[u8], b: &[u8], msg: &mut Vec<u8>) -> (r: bool)
+fn x_met(an: &[u8], a: &[u8], bn: &[u8], b: &[u8], msg: &mut Vec<u8>) -> (r: bool)
     ensures r == met(a@, b@),
 {
     let ((ta, _), (tb, _)) = (x_lex(a), x_lex(b));
@@ -224,6 +224,15 @@ fn x_met(an: &[u8], a: &[u8], b: &[u8], msg: &mut Vec<u8>) -> (r: bool)
         push_all(msg, b" ");
         push_text(msg, b, &tb, k, 1);
         push_all(msg, b"` here\n");
+        return false;
+    }
+    if let Some(k) = x_hidden(b, &tb) {
+        proof {
+            let j = choose|j: int| #[trigger] hidden(b@, tb@, j);
+            assert(hidden(b@, toks(b@)->0, j));
+            assert(!met(a@, b@));
+        }
+        note(msg, bn, b, tb[k].lo, b": a contract crates/os must meet may hide here (verus_spec, atomically or a macro definition)\n");
         return false;
     }
     true
@@ -259,7 +268,7 @@ fn x_adapter(args: &Vec<Vec<u8>>, files: &Vec<Vec<u8>>, msg: &mut Vec<u8>) -> (r
                 decreases args.len() - j,
             {
                 proof { assert(ns[j as int] == args@[j as int]@ && fs[j as int] == files@[j as int]@); }
-                if x_in_dep(args[j].as_slice()) && !x_met(args[i].as_slice(), files[i].as_slice(), files[j].as_slice(), msg) {
+                if x_in_dep(args[j].as_slice()) && !x_met(args[i].as_slice(), files[i].as_slice(), args[j].as_slice(), files[j].as_slice(), msg) {
                     proof { assert(!met(fs[i as int], fs[j as int])); }
                     ok = false;
                 }
