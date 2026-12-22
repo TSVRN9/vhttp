@@ -11,6 +11,7 @@ use db_txn::history::*;
 use db_txn::mvcc::Mvcc;
 #[allow(unused_imports)]
 use db_txn::store::VersionedStore;
+use dbpager::duo::Content;
 use dbpager::kv::*;
 #[cfg(verus_only)]
 use dbpager::pager::too_small;
@@ -47,7 +48,7 @@ pub open spec fn reopens(n: Media, ok: spec_fn(KvMap) -> bool) -> bool {
     possible(recovers_to(n)) && forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) ==> r is Some && ok(r->0)
 }
 
-/// A new, empty database on a device nobody looks at yet: a crash before this returns can leave anything. Of the device's
+/// A new, empty database for tables, as `Sql::create` makes it, on a device nobody looks at yet: a crash before this returns can leave anything. Of the device's
 /// blocks one is a header, two logs for batches of `log - 1` blocks follow (`dbpager::duo::parts_for`), and the rest are pages and their tables.
 pub fn create<D: Disk>(dev: D, log: u64) -> (r: Result<Db<D>, DbError>)
     requires
@@ -66,7 +67,28 @@ pub fn create<D: Disk>(dev: D, log: u64) -> (r: Result<Db<D>, DbError>)
         },
         r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
 {
-    let kv = TreeKv::create(dev, log)?;
+    create_for(dev, log, Content::Tables)
+}
+
+/// `create` of a file for `what`, which block 0 will say (`dbpager::duo::made_for`). Nothing else depends on it.
+pub fn create_for<D: Disk>(dev: D, log: u64, what: Content) -> (r: Result<Db<D>, DbError>)
+    requires
+        dev@.ready(),
+    ensures
+        r matches Ok(d) ==> {
+            &&& d.inv()
+            &&& !d.dead()
+            &&& d.lent() is None
+            &&& d.history() == Seq::<Event>::empty()
+            &&& d.init() == KvMap::empty()
+            &&& d.state() == d.init()
+            &&& d.waiting() == 0
+            &&& steps(dev@, device(&d), any())
+            &&& d.store().kv().log_blocks() == log - 1
+        },
+        r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
+{
+    let kv = TreeKv::create(dev, log, what)?;
     Ok(TxnDb::start(Mvcc::open(kv)))
 }
 

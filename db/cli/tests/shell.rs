@@ -72,7 +72,7 @@ fn a_refusal_says_why() {
     };
     assert!(err(b"SQLite format 3, and what follows").contains("not a database"));
     assert!(err(b"").contains("not a database"));
-    assert!(err(&[&b"vdbfile3"[..], &[0; 9000]].concat()).contains("format 3; this program reads format 4 only"));
+    assert!(err(&[&b"vdbfile4"[..], &[0; 9000]].concat()).contains("format 4; this program reads format 5 only"));
     std::fs::remove_file(&f).unwrap();
     assert_eq!(d.sh(&["d", "CREATE TABLE t (a INT PRIMARY KEY)"], "").2, 0);
     let whole = std::fs::read(&f).unwrap();

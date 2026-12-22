@@ -21,6 +21,7 @@ use db_txn::batch::val_view;
 use db_txn::heard::*;
 use db_txn::key::{copy, succ_of};
 use db_txn::range::copy_opt;
+use dbpager::duo::Content;
 #[cfg(verus_only)]
 use dbpager::kv::{harmless, recovers_to};
 #[cfg(verus_only)]
@@ -366,7 +367,27 @@ impl<D: Disk> Database<D> {
             },
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
-        match crate::db::create(dev, log) {
+        Self::create_for(dev, log, Content::Pairs)
+    }
+
+    /// `create`, and block 0 will say that the file was made for `what`: `Tables` only if all that is ever written there is what a SQL database would
+    /// write, as in a copy of one. Nothing here depends on it; `dbpager::duo::made_for` reads it.
+    pub fn create_for(dev: D, log: u64, what: Content) -> (r: Result<Self, Error>)
+        requires
+            dev@.ready(),
+        ensures
+            r matches Ok(d) ==> {
+                &&& !d.closed()
+                &&& d.db().lent() is None
+                &&& d.db().history() == Seq::<Event>::empty()
+                &&& d.db().init() == KvMap::empty()
+                &&& d.db().state() == d.db().init()
+                &&& steps(dev@, device(&d.db()), any())
+                &&& d.db().store().kv().log_blocks() == log - 1
+            },
+            r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
+    {
+        match crate::db::create_for(dev, log, what) {
             Ok(d) => Ok(Self::of(Box::new(d))),
             Err(e) => Err(error(e)),
         }

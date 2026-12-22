@@ -61,7 +61,7 @@ impl<D: Disk> Txn<D> {
             ) && steps(dev@, device(&c.db()), any()),
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
-        Copier::create(dev, log, Ghost(self.view()))
+        Copier::create_for(dev, log, Ghost(self.view()), dbpager::duo::Content::Pairs)
     }
 
     /// Entries for `to`, at most `most`, that it has not yet: the first half of a step, for `Copier::add`. None if `to` is whole. `Busy`: ask

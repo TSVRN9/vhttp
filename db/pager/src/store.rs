@@ -1149,7 +1149,7 @@ impl<D: Disk> Store<D> {
     }
 
     /// A file in which no page was ever written, with a journal of `k` blocks. Nothing is promised about a crash before it returns.
-    pub fn create(dev: D, k: u64) -> (r: Result<Self, WalError>)
+    pub fn create(dev: D, k: u64, what: Content) -> (r: Result<Self, WalError>)
         requires
             dev@.ready(),
             log_ok(k as int),
@@ -1172,7 +1172,7 @@ impl<D: Disk> Store<D> {
         hide(journal_good);
         hide(journal_reads);
         let ghost d0 = dev@;
-        let mut duo = Duo::create(dev, k)?;
+        let mut duo = Duo::create(dev, k, what)?;
         let blocks = duo.blocks_exec();
         let n = page_count_exec(duo.len());
         let tree = Tree::none(n, Ghost(duo.faulty()));

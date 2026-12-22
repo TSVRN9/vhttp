@@ -22,7 +22,7 @@ Done: `sql-executor`, `secondary-indexes` (`phase-db-exec`), `checked-api`, `thr
 the statements (`reviews/spec.md`) is answered, the others in `reviews/answers.md`; `open-questions.md` has what only the owner can decide.
 
 Recovery writes back what the log covers and needs no two reads to agree (`Media::loose`); a block in the wrong place is refused
-(`dbpager::place`). Both by `phase-db-onefile`. The format is `vdbfile4`, and older files are refused.
+(`dbpager::place`). Both by `phase-db-onefile`. The format is `vdbfile5`, and older files are refused.
 
 New for whoever merges: `Kv::append` and `Kv::sync` instead of `apply`, `TxnDb::waiting`, `Sql::torn`; every `Err` of `Kv` and `TxnDb` has a cause
 (`faulty()`, `fits()`, `has_room(t)`); `Kv::chunk`, the entries one descent finds; `Pager::room`, how full the log is.

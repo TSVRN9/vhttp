@@ -1,12 +1,13 @@
 //! Online backup and compaction of files: `dbkv::copy`, which is proved, and around it what is not: how large the new file is, and when it
 //! gets its name. docs/db/kvdb/backup.md.
-use crate::files::{at, log_like, must_be_free, Draft, Size};
+use crate::files::{at, content, log_like, must_be_free, Draft, Size};
 use crate::shell::refused;
 use db_disk::disk::{Disk, BLOCK};
 use db_disk_file::FileDisk;
 use dbkv::api::{Database, Error};
 use dbkv::copy::{Copier, Snap, Stop};
 use dbkv::session::{copy::SqlSnap, Sql};
+use dbpager::duo::Content;
 use std::path::Path;
 
 /// Entries a step: a commit of the copy, a MiB at most if no value is long.
@@ -20,7 +21,8 @@ pub trait Source {
     type Snap;
     fn begin(&mut self) -> Result<Self::Snap, String>;
     fn rows(&mut self, s: &mut Self::Snap, from: &[u8], most: usize) -> Result<Rows, Error>;
-    fn copier<E: Disk>(s: &Self::Snap, dev: E, log: u64) -> Result<Copier<E>, Error>;
+    /// `what`: what the source's file was made for, and so the copy.
+    fn copier<E: Disk>(s: &Self::Snap, dev: E, log: u64, what: Content) -> Result<Copier<E>, Error>;
     fn step<E: Disk>(&mut self, s: &mut Self::Snap, to: &mut Copier<E>, most: usize) -> Result<bool, Stop>;
     /// Forgets the snapshot. `Ok`: the source is sure to keep what was in it, so a copy is never ahead of its source.
     fn end(&mut self, s: Self::Snap) -> Result<(), Error>;
@@ -37,8 +39,8 @@ impl<D: Disk> Source for Database<D> {
         s.rows(self, from, most).map(|c| (c.rows, c.next))
     }
 
-    fn copier<E: Disk>(s: &Snap, dev: E, log: u64) -> Result<Copier<E>, Error> {
-        s.copier(dev, log)
+    fn copier<E: Disk>(s: &Snap, dev: E, log: u64, what: Content) -> Result<Copier<E>, Error> {
+        s.copier_for(dev, log, what)
     }
 
     fn step<E: Disk>(&mut self, s: &mut Snap, to: &mut Copier<E>, most: usize) -> Result<bool, Stop> {
@@ -62,7 +64,8 @@ impl<D: Disk> Source for (&mut Sql<D>, usize) {
         s.rows(self.0, from, most).map(|c| (c.rows, c.next))
     }
 
-    fn copier<E: Disk>(s: &SqlSnap, dev: E, log: u64) -> Result<Copier<E>, Error> {
+    /// What an SQL database wrote is tables, also in an adopted file that was made for something else.
+    fn copier<E: Disk>(s: &SqlSnap, dev: E, log: u64, _: Content) -> Result<Copier<E>, Error> {
         s.copier(dev, log)
     }
 
@@ -77,7 +80,7 @@ impl<D: Disk> Source for (&mut Sql<D>, usize) {
     }
 }
 
-/// From many threads: others go on, steps or not.
+/// From many threads: others go on, steps or not. The copy is one for keys and values, also if the source was made for tables: `db_guard::Txn::copier` has no other.
 impl<D: Disk> Source for db_guard::Db<D> {
     type Snap = db_guard::Txn<D>;
 
@@ -89,7 +92,7 @@ impl<D: Disk> Source for db_guard::Db<D> {
         s.chunk(from, most)
     }
 
-    fn copier<E: Disk>(s: &Self::Snap, dev: E, log: u64) -> Result<Copier<E>, Error> {
+    fn copier<E: Disk>(s: &Self::Snap, dev: E, log: u64, _: Content) -> Result<Copier<E>, Error> {
         s.copier(dev, log)
     }
 
@@ -178,7 +181,7 @@ impl<S: Source> Backup<S> {
         let (draft, disk) = Draft::new(to, self.size)?;
         // nobody may read the copy who may not read the original
         draft.allow(std::fs::metadata(like).map_err(|e| at(like, e))?.permissions())?;
-        let c = S::copier(&self.snap, disk, self.size.log).map_err(|e| why(Stop::Dest(e)))?;
+        let c = S::copier(&self.snap, disk, self.size.log, content(like)?).map_err(|e| why(Stop::Dest(e)))?;
         Ok(Stage::Copy(draft, c))
     }
 

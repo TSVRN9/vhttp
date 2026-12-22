@@ -4,6 +4,7 @@ use crate::fmt::*;
 use crate::redo::*;
 use crate::refused::*;
 #[allow(unused_imports)]
+use crate::duo::Content;
 use crate::store::*;
 use crate::table::*;
 use crate::vol::*;
@@ -1038,7 +1039,7 @@ impl<D: Disk> Pager<D> {
     }
 
     /// A new store with no page in use and a log of `log` blocks. Nothing is promised about a crash before it returns.
-    pub fn create(dev: D, log: u64) -> (r: Result<Self, DbError>)
+    pub fn create(dev: D, log: u64, what: Content) -> (r: Result<Self, DbError>)
         requires
             dev@.ready(),
         ensures
@@ -1057,7 +1058,7 @@ impl<D: Disk> Pager<D> {
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
         let ghost d0 = dev@;
-        let mut vol = Vol::create(dev, log)?;
+        let mut vol = Vol::create(dev, log, what)?;
         let n = vol.len();
         if n == 0 {
             return Err(DbError::Full);

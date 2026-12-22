@@ -23,6 +23,7 @@ use db_txn::history::*;
 use db_txn::key::copy;
 #[cfg(verus_only)]
 use db_txn::serial::{lemma_push, lemma_unborn_calls};
+use dbpager::duo::Content;
 #[cfg(verus_only)]
 use dbpager::kv::recovers_to;
 #[cfg(verus_only)]
@@ -758,6 +759,7 @@ impl<E: Disk> Copier<E> {
         }
     }
 
+    /// A copy of a SQL database to be.
     pub(crate) fn create(dev: E, log: u64, m: Ghost<KvMap>) -> (r: Result<Self, Error>)
         requires
             dev@.ready(),
@@ -766,7 +768,19 @@ impl<E: Disk> Copier<E> {
                 && steps(dev@, device(&c.db()), any()),
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
-        let to = Database::create(dev, log)?;
+        Self::create_for(dev, log, m, Content::Tables)
+    }
+
+    /// `what` is what the source was made for.
+    pub(crate) fn create_for(dev: E, log: u64, m: Ghost<KvMap>, what: Content) -> (r: Result<Self, Error>)
+        requires
+            dev@.ready(),
+        ensures
+            r matches Ok(c) ==> c.whole() && !c.closed() && c.on_track() && c.snap() == m@ && c.next() == Some(Seq::<u8>::empty())
+                && steps(dev@, device(&c.db()), any()),
+            r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
+    {
+        let to = Database::create_for(dev, log, what)?;
         let ghost d = to.db();
         let next: Vec<u8> = Vec::new();
         proof {
@@ -1290,7 +1304,20 @@ impl Snap {
             ) && steps(dev@, device(&c.db()), any()),
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
-        Copier::create(dev, log, self.m)
+        self.copier_for(dev, log, Content::Pairs)
+    }
+
+    /// The same from a file that was made for `what`, which the copy will say too.
+    pub fn copier_for<E: Disk>(&self, dev: E, log: u64, what: Content) -> (r: Result<Copier<E>, Error>)
+        requires
+            dev@.ready(),
+        ensures
+            r matches Ok(c) ==> c.whole() && !c.closed() && c.on_track() && c.snap() == self.snap() && c.next() == Some(
+                Seq::<u8>::empty(),
+            ) && steps(dev@, device(&c.db()), any()),
+            r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
+    {
+        Copier::create_for(dev, log, self.m, what)
     }
 
     /// Copies at most `most` entries more; `true` when all are there. In memory are those entries, twice, and no more than

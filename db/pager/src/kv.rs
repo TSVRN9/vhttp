@@ -4,6 +4,7 @@ use crate::refused::*;
 #[allow(unused_imports)]
 use crate::redo::*;
 #[allow(unused_imports)]
+use crate::duo::Content;
 use crate::store::*;
 #[allow(unused_imports)]
 use crate::vol::*;
@@ -605,7 +606,7 @@ impl<D: Disk> TreeKv<D> {
     }
 
     /// A new, empty database on `dev`, `log` blocks of which are the log. Nothing is promised about a crash before it returns.
-    pub fn create(dev: D, log: u64) -> (r: Result<Self, DbError>)
+    pub fn create(dev: D, log: u64, what: Content) -> (r: Result<Self, DbError>)
         requires
             dev@.ready(),
         ensures
@@ -622,7 +623,7 @@ impl<D: Disk> TreeKv<D> {
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
         let ghost d0 = dev@;
-        let mut p = Pager::create(dev, log)?;
+        let mut p = Pager::create(dev, log, what)?;
         let ghost p0 = p;
         proof {
             p.lemma_pending();

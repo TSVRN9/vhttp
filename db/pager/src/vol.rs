@@ -705,7 +705,7 @@ impl<D: Disk> Vol<D> {
 
     /// A new volume on `dev` in which nothing is stored, with a log of `log` blocks for batches. Nothing is promised about a crash before it
     /// returns.
-    pub fn create(dev: D, log: u64) -> (r: Result<Self, DbError>)
+    pub fn create(dev: D, log: u64, what: Content) -> (r: Result<Self, DbError>)
         requires
             dev@.ready(),
         ensures
@@ -733,7 +733,7 @@ impl<D: Disk> Vol<D> {
         if k >= n {
             return Err(DbError::Full);
         }
-        let store = match Store::create(dev, k) {
+        let store = match Store::create(dev, k, what) {
             Ok(d) => d,
             Err(_) => return Err(DbError::Io),
         };
