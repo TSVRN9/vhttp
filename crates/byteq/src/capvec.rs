@@ -288,16 +288,11 @@ impl SlotType for (u64, u64) {
 
 }
 
-type PairSlot = Slot<(u64, u64)>;
-
-global size_of PairSlot == 24;
-
-/// The bytes of the slots byteq names a type for (rustc checks each `global`).
+/// The bytes of the primitive slots, as vstd gives them.
 pub proof fn lemma_slot_bytes()
     ensures
         slot_bytes::<u8>() == 1,
         slot_bytes::<u64>() == 8,
-        slot_bytes::<(u64, u64)>() == 24,
 {
     broadcast use vstd::layout::layout_of_primitives;
 }

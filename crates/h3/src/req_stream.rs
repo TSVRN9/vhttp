@@ -4,6 +4,8 @@
 //! request fold and the merged-header index, `head_dec`). Every call costs `c_rq_byte()` per byte and `c_rq_call()`:
 //! no amortization, no buffered frame, no output-sensitive term (the head and the trailers go out lazily, `SecRequest`
 //! and `SecTrailers`). The result is `rfc_request_stream` of everything received, exactly as `RequestStream` (9b5).
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use crate::codes::*;
 use crate::frame::*;
 use crate::head::*;
@@ -80,6 +82,7 @@ pub trait HeadDec: Sized {
             old(self).wf(),
             old(bud).n() >= c_hd_byte() * c@.len() + c_hd_call(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self).q() == old(self).q() + c@,
             old(bud).n() - final(bud).n() <= c_hd_byte() * c@.len() + c_hd_call(),
@@ -91,6 +94,7 @@ pub trait HeadDec: Sized {
             self.wf(),
             old(bud).n() >= c_head_done(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             match r {
                 Ok((h, cl)) => h.wf() && rfc_headers(Phase::AwaitHeaders, self.q()) == Ok::<
                     (SpecReqEvent, Phase),
@@ -107,6 +111,7 @@ pub trait HeadDec: Sized {
             self.wf(),
             old(bud).n() >= c_tr_done(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             match r {
                 Ok(s) => s.wf() && rfc_headers(Phase::Body { cl_left: cl }, self.q()) == Ok::<
                     (SpecReqEvent, Phase),
@@ -122,6 +127,7 @@ pub trait HeadDec: Sized {
             self.wf(),
             old(bud).n() >= c_hd_drop(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             old(bud).n() - final(bud).n() <= c_hd_drop(),
     ;
 }
@@ -303,6 +309,7 @@ impl<H: HeadDec> ReqStream<H> {
             self.wf(),
             old(bud).n() >= c_hd_drop(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             old(bud).n() - final(bud).n() <= c_hd_drop(),
     {
         match self.hd {
@@ -529,6 +536,7 @@ impl<H: HeadDec> ReqStream<H> {
             old(self).mode == SMode::Headers(0),
             old(bud).n() >= c_done(old(self).ph),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             match r {
                 Ok(j1) => {
                     &&& j1 == j
@@ -867,6 +875,7 @@ impl<H: HeadDec> ReqStream<H> {
             j < data@.len(),
             old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             stepped(
                 *old(self),
                 *old(out),
@@ -949,6 +958,7 @@ impl<H: HeadDec> ReqStream<H> {
             j < data@.len(),
             old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             stepped(
                 *old(self),
                 *old(out),
@@ -1005,6 +1015,7 @@ impl<H: HeadDec> ReqStream<H> {
             j < data@.len(),
             old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             stepped(
                 *old(self),
                 *old(out),
@@ -1093,6 +1104,7 @@ impl<H: HeadDec> ReqStream<H> {
             j < data@.len(),
             old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             stepped(
                 *old(self),
                 *old(out),
@@ -1187,6 +1199,7 @@ impl<H: HeadDec> ReqStream<H> {
             failed(*old(self), out, acc0, all0, data, e),
             old(bud).n() >= c_hd_drop(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self).done(),
             final(self).all() == all0 + data,
@@ -1238,6 +1251,7 @@ impl<H: HeadDec> ReqStream<H> {
             settled(old(self).mode),
             old(bud).n() >= c_hd_drop(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self).all() == all0 + data,
             final(self).done() == (r is Err || fin),
@@ -1325,6 +1339,7 @@ impl<H: HeadDec> ReqStream<H> {
             !old(self).done(),
             old(bud).n() >= c_rq_byte() * data@.len() + c_rq_call(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self).all() == old(self).all() + data@,
             final(self).done() == (r.1 is Err || fin),
@@ -1354,6 +1369,7 @@ impl<H: HeadDec> ReqStream<H> {
         let mut j: usize = 0;
         while j < data.len()
             invariant
+                owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
                 at(*self, out, acc0, all0, data@, j as int),
                 settled(self.mode),
                 acc0 == old(self).emitted(),

@@ -25,9 +25,15 @@ pub const ARENA_MAX: usize = 33792;
 /// The requested bytes of one outer slot, a `Slot<CapVec<u8>>` (a `Vec<u8>` and a length; `tests/arena.rs` checks it).
 pub const ARENA_SLOT_BYTES: usize = 32;
 
-type ChunkSlot = crate::capvec::Slot<CapVec<u8>>;
-
-global size_of ChunkSlot == 32;
+/// The most bytes a unit of the Budget asks for here: an outer slot (at most `ARENA_SLOT_BYTES`, rustc checks it below) or a
+/// chunk's octet.
+pub open spec fn arena_z() -> nat {
+    if crate::capvec::slot_bytes::<CapVec<u8>>() > 1 {
+        crate::capvec::slot_bytes::<CapVec<u8>>()
+    } else {
+        1
+    }
+}
 
 pub struct Arena {
     outer: CapVec<CapVec<u8>>,
@@ -292,7 +298,7 @@ impl Arena {
             old(self)@.len() < ARENA_MAX,
             old(bud).n() >= arena_cost(old(self)@.len(), old(self)@.len() + 1),
         ensures
-            owed(*final(bud), ARENA_SLOT_BYTES as nat) <= owed(*old(bud), ARENA_SLOT_BYTES as nat),
+            forall|z: nat| z >= arena_z() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
             final(self).wf(),
             final(self)@ == old(self)@.push(x),
             old(bud).n() - final(bud).n() == arena_cost(old(self)@.len(), old(self)@.len() + 1),
@@ -400,7 +406,7 @@ impl Arena {
             old(self)@.len() + s@.len() <= ARENA_MAX,
             old(bud).n() >= arena_cost(old(self)@.len(), old(self)@.len() + s@.len()),
         ensures
-            owed(*final(bud), ARENA_SLOT_BYTES as nat) <= owed(*old(bud), ARENA_SLOT_BYTES as nat),
+            forall|z: nat| z >= arena_z() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
             final(self).wf(),
             final(self)@ == old(self)@ + s@,
             old(bud).n() - final(bud).n() == arena_cost(old(self)@.len(), old(self)@.len() + s@.len()),
@@ -410,7 +416,7 @@ impl Arena {
         let mut i: usize = 0;
         while i < s.len()
             invariant
-                owed(*bud, ARENA_SLOT_BYTES as nat) <= owed(*old(bud), ARENA_SLOT_BYTES as nat),
+                forall|z: nat| z >= arena_z() ==> #[trigger] owed(*bud, z) <= owed(*old(bud), z),
                 self.wf(),
                 i <= s@.len(),
                 l0 == old(self)@.len(),

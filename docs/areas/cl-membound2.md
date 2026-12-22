@@ -54,14 +54,16 @@ it is. A fn that says nothing about the bytes leaves them unknown, so the work c
 top before every callee has its clause. `X_TURN` itself bounds the bytes too, but it is near 10^12, which says nothing.
 
 **How a clause is written.** `Budget::asked()` is the bytes asked since the budget was made. `ask_slots` raises it by a buffer's
-slots times their size, which rustc checks (`global size_of`). `owed(b, z)` is `asked + z * units left`: a fn that asks
+slots times their size, as `size_of` gives it: Verus knows no number for it (`global size_of` would be an axiom), and rustc
+checks that each is within `ask_z`. `owed(b, z)` is `asked + z * units left`: a fn that asks
 at most `z` bytes for each unit it spends ensures `owed(final, z) <= owed(old, z)`, and that chains over calls and loops as
-plain comparisons. At a call of an API, `owed`'s definition turns it into bytes. Used so far: byteq's budgeted fns and quic's receive path.
+plain comparisons. At a call of an API, `owed`'s definition turns it into bytes. Used so far: byteq's budgeted fns, quic's receive path and all of h3.
 
 **What is not proved.** The meter counts what a fn reports. That each buffer has its report is checked by a script
 (`scripts/ask-sites.sh`), not by Verus; the first run found eight fns that reported nothing (docs/rca/2026-12-22-ask-not-reported.md).
 
-**Order of the work.** Done: byteq, and quic's receive path (`ring`, `ranges`, `frags`), at `quic::ask::ask_z` bytes a unit. The
+**Order of the work.** Done: byteq, quic's receive path (`ring`, `ranges`, `frags`) at `quic::ask::ask_z` bytes a unit, and h3 up to
+`H3Api` at `h3::ask::ask_z`. The
 rest of quic takes the same line in 632 fns and 73 loops of 76 files (tried on 2026-12-22 with a script: one clause after `ensures`,
 one line per `invariant`, and `lemma_ask_sizes` where a tree or a list is made; not checked, not kept). `phase-cl-costmaster`
 rewrites those files, so the lines go in after it merges: writing them again costs minutes, merging them would not. It

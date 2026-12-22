@@ -1,4 +1,6 @@
 //! GOAWAY and graceful shutdown.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::*;
 use byteq::budget::{tick, Budget};
 
@@ -28,15 +30,21 @@ impl H3Conn {
             old(self).wf(),
             old(b).n() >= 0x200,
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
             r.wf(),
             r.cap() == 2,
             r@.len() <= r.cap(),
             Self::shutdown_ensures_b(*old(self), *final(self), r@),
             old(b).n() - final(b).n() <= 0x200,
     {
+        let ghost ask0 = *b;
         tick(Tracked(b), 1);
         tick(Tracked(b), 2);
         let mut out: CapVec<Output> = CapVec::new(2);
+        proof {
+            lemma_ask_sizes();
+            Budget::ask_slots(b, ask0, 2 as nat, slot_bytes::<Output>());
+        }
         self.shutdown_into_b(&mut out, Tracked(b));
         out
     }
@@ -58,6 +66,7 @@ impl H3Conn {
             old(out)@.len() + 2 <= old(out).cap(),
             old(b).n() >= 200,
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
             final(out).wf(),
             final(out).cap() == old(out).cap(),
             step(*old(self), *final(self), old(out)@, final(out)@),
@@ -117,6 +126,7 @@ impl H3Conn {
             old(out)@.len() + 1 <= old(out).cap(),
             old(b).n() >= 80,
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
             final(out).wf(),
             final(out).cap() == old(out).cap(),
             step(*old(self), *final(self), old(out)@, final(out)@),

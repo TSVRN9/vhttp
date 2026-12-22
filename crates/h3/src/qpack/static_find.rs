@@ -1,6 +1,8 @@
 //! The encoder's lookup of a field line in the QPACK static table (`static_table.rs`, generated): the lowest entry with
 //! the line's name and value, else the lowest with its name (RFC 9204 §4.5.2, §4.5.4: an indexed line, or a literal
 //! line with a static name reference). A linear scan.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::static_table::*;
 use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
@@ -104,6 +106,7 @@ fn bytes_eq_b(a: &[u8], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: boo
     requires
         old(bud).n() >= b@.len() + 1,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r == (a@ == b@),
         old(bud).n() - final(bud).n() <= b@.len() + 1,
 {
@@ -115,6 +118,7 @@ fn bytes_eq_b(a: &[u8], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: boo
     let mut k = 0;
     while k < a.len()
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
             k <= a.len(),
             a.len() == b.len(),
             forall|m: int| 0 <= m < k ==> a@[m] == b@[m],
@@ -138,6 +142,7 @@ pub fn find_static_b(name: &[u8], value: &[u8], Tracked(bud): Tracked<&mut Budge
     requires
         old(bud).n() >= STATIC_TABLE_LEN * (name@.len() + value@.len() + 3),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         match r {
             StaticMatch::Exact(i) => {
                 &&& i < STATIC_TABLE_LEN
@@ -160,6 +165,7 @@ pub fn find_static_b(name: &[u8], value: &[u8], Tracked(bud): Tracked<&mut Budge
     let mut i: u64 = 0;
     while i < STATIC_TABLE_LEN
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
             i <= STATIC_TABLE_LEN,
             u == name@.len() + value@.len() + 3,
             b0 == old(bud).n(),

@@ -1,4 +1,6 @@
 //! Feeding a stream machine: answers, deliveries, the per-stream feed calls.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::*;
 use byteq::budget::{tick, Budget};
 
@@ -581,6 +583,7 @@ pub(super) fn answer_frame_b(status: u16, Tracked(bud): Tracked<&mut Budget>) ->
         status == 501 || status == 421 || status == 431,
         old(bud).n() >= 21,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         response_wire(r@, empty_response(status)),
         old(bud).n() - final(bud).n() <= 21,
 {
@@ -628,6 +631,7 @@ pub(super) fn answer_b(
         old(out).wf(),
         old(out)@.len() + 2 <= old(out).cap(),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@.len() <= old(out)@.len() + 2,
@@ -874,6 +878,7 @@ pub(super) fn drop_req_b(e: ReqEntry, Tracked(bud): Tracked<&mut Budget>)
         e.stream.wf(),
         old(bud).n() >= c_req_drop(),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         old(bud).n() - final(bud).n() <= c_req_drop(),
 {
     let ReqEntry { stream, trailers, .. } = e;
@@ -892,6 +897,7 @@ pub(super) fn drop_tr_b(t: Option<SecTrailers>, Tracked(bud): Tracked<&mut Budge
     requires
         old(bud).n() >= c_tr_drop(),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         old(bud).n() - final(bud).n() <= c_tr_drop(),
 {
     match t {
@@ -972,6 +978,7 @@ fn dlv_head_b(
         old(e).stream.wf(),
         old(e).rx_open,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         final(e).id == old(e).id,
         final(e).resp_open == old(e).resp_open,
         final(e).no_content == old(e).no_content,
@@ -1080,6 +1087,7 @@ pub(super) fn deliver_b(
         old(e).rx_open,
         old(e).trailers matches Some(s) ==> s.wf(),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         final(e).id == old(e).id,
         final(e).resp_open == old(e).resp_open,
         final(e).no_content == old(e).no_content,
@@ -1176,6 +1184,7 @@ fn dlv_tail_b(
         no_close(added(o0, old(out)@)),
         dlv_inv(old(e).id, ev, body_ev(body) + tr_ev(trailers) + end_ev(end), tr_view(old(e).trailers), tr0, err, cx, o0, old(out)@),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         *final(e) == (ReqEntry { trailers: final(e).trailers, ..*old(e) }),
         extends(o0, final(out)@),
         req_only(added(o0, final(out)@)),
@@ -1302,6 +1311,7 @@ pub(super) fn feed_req_b(
         old(out).wf(),
         old(out)@.len() + MAX_OUTS <= old(out).cap(),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         fed_ok(*old(e), *final(e), *old(out), *final(out), data@, fin, peer, r),
         final(e).id == old(e).id,
         req_entry_ok(*final(e)),
@@ -1388,6 +1398,7 @@ fn fed_tail_b(
         old(e).head == (e0.head || has_request(added(oc0@, old(out)@))),
         old(e).is_head == (e0.is_head || head_req(added(oc0@, old(out)@))),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         fed_ok(e0, *final(e), oc0, *final(out), data, fin, peer, closing),
         final(e).id == e0.id,
         req_entry_ok(*final(e)),

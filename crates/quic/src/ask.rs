@@ -13,26 +13,28 @@ verus! {
 
 /// No slot, node or box that a budgeted fn of quic makes per unit is larger.
 pub open spec fn ask_z() -> nat {
-    256
+    if most() > 256 {
+        most()
+    } else {
+        256
+    }
 }
 
-type FragNode = byteq::avl::Node<CapVec<u8>>;
+spec fn or(a: nat, b: nat) -> nat {
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
 
-global size_of FragNode == 64;
+/// The largest of the sizes the fns name. Verus knows no number for them (a `global size_of` would be an axiom); rustc checks
+/// below that each is within 256, so `ask_z()` is 256.
+pub closed spec fn most() -> nat {
+    or(node_bytes::<CapVec<u8>>(), or(node_bytes::<u64>(), or(slot_bytes::<(u64, CapVec<u8>)>(), slot_bytes::<CapVec<u8>>())))
+}
 
-type RangeNode = byteq::avl::Node<u64>;
-
-global size_of RangeNode == 40;
-
-type PieceSlot = Slot<(u64, CapVec<u8>)>;
-
-global size_of PieceSlot == 40;
-
-type BytesSlot = Slot<CapVec<u8>>;
-
-global size_of BytesSlot == 32;
-
-/// Each size the fns name, within `ask_z` (rustc checks the `global`s).
+/// Each size the fns name is within `ask_z`.
 pub proof fn lemma_ask_sizes()
     ensures
         node_bytes::<CapVec<u8>>() <= ask_z(),
@@ -46,3 +48,8 @@ pub proof fn lemma_ask_sizes()
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<byteq::avl::Node<byteq::capvec::CapVec<u8>>>() <= 256);
+const _: () = assert!(core::mem::size_of::<byteq::avl::Node<u64>>() <= 256);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<(u64, byteq::capvec::CapVec<u8>)>>() <= 256);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<byteq::capvec::CapVec<u8>>>() <= 256);

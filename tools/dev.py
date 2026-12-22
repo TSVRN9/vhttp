@@ -15,6 +15,8 @@ BASE = os.path.realpath(os.environ.get('DEVFAST_HOME') or os.path.expanduser('~/
 HOME = os.path.join(BASE, hashlib.sha256(ROOT.encode()).hexdigest()[:12])
 CAP = 8000000
 USERS = 60  # a changed contract with more users than this is NOT PROVED: only the nearest are followed
+# an axiom outside any fn: Verus takes the size on faith (--no-cheating refuses it, and this run has no such flag)
+GLOBAL = r'\bglobal\s+(?:size_of|layout)\b'
 HOLE = r'\b(?:assume|admit)\s*\(|\bexternal_body\b|\bassume_specification\b'
 GUARD = '#[cfg(not(devfast))] compile_error!("scripts/dev.sh made this copy: its proofs are cut out");'
 SEP = '__VERUS_DRIVER_ARGS_SEP__'
@@ -431,6 +433,7 @@ def one(crate, want, env, plain, left):
         if i < 1 or i < 4 and r['rlimit'] > CAP // 20 or not r['success'] or r['rlimit'] > CAP:
             print('dev: %5.1f%% of %d  %s%s' % (100 * r['rlimit'] / CAP, CAP, r['function'], '' if r['success'] else '  FAILED'))
     holes = sum(len(re.findall(HOLE, src[p][1][x.a:x.b])) for p in want if src[p][2] for x in chosen(src, want, p))
+    axioms = [p for p in sorted(src) if re.search(GLOBAL, src[p][1])]
     # a target Verus made no query for (cfg'd out, or not in this build) was not checked
     named = {r['function'].split('::')[-1] for r in rows}
     none = [x.name for p in want if src[p][2] and want[p] is not None for x in chosen(src, want, p)
@@ -439,7 +442,8 @@ def one(crate, want, env, plain, left):
     res = '%d verified, %d failed' % (v['verified'], v['errors']) if ok or v.get('errors') else 'it does not compile'
     if not ok:
         none = []
-    why = ['%d assume, admit or external in the targets' % holes] * bool(holes) + ['no query for %s' % ' '.join(none[:6])] * bool(none) \
+    why = ['%d assume, admit or external in the targets' % holes] * bool(holes) + ['a `global` size axiom in %s' % ' '.join(axioms)] * bool(axioms) \
+        + ['no query for %s' % ' '.join(none[:6])] * bool(none) \
         + ['%d over 8M here and under it alone (order-sensitive): run quick.sh' % unsure] * bool(unsure) \
         + ['%d over 8M' % (len(over) - unsure)] * (len(over) > unsure) \
         + ['the users of %s are too many, only the nearest are checked: run quick.sh %s' % (' '.join(left[:6]), crate)] * bool(left)

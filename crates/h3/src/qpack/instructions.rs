@@ -7,6 +7,8 @@
 //! crate has no encoder-instruction serializer.
 
 // Used only in ghost code, which a plain `cargo build` erases.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 #[allow(unused_imports)]
 use byteq::budget::{tick, Budget};
 use vstd::arithmetic::power2::*;
@@ -220,6 +222,7 @@ pub fn process_encoder_stream_b(buf: &[u8], Tracked(bud): Tracked<&mut Budget>) 
     requires
         old(bud).n() >= c_instr() * (buf@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         result_view(r) == rfc_encoder_stream(buf@),
         // RFC 9114 §6.2.1, RFC 9204 §4.2: on the peer's encoder stream these bytes earn the stream that error.
         r matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
@@ -236,6 +239,7 @@ pub fn process_encoder_stream_b(buf: &[u8], Tracked(bud): Tracked<&mut Budget>) 
     }
     while pos < buf.len()
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
             pos <= buf.len(),
             b0 == old(bud).n(),
             b0 >= c_instr() * (buf@.len() + 1),
@@ -434,6 +438,7 @@ pub fn process_decoder_stream_b(buf: &[u8], Tracked(bud): Tracked<&mut Budget>) 
     requires
         old(bud).n() >= c_instr() * (buf@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         result_view(r) == rfc_decoder_stream(buf@),
         // RFC 9114 §6.2.1, RFC 9204 §4.2: on the peer's decoder stream these bytes earn the stream that error.
         r matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
@@ -450,6 +455,7 @@ pub fn process_decoder_stream_b(buf: &[u8], Tracked(bud): Tracked<&mut Budget>) 
     }
     while pos < buf.len()
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
             pos <= buf.len(),
             b0 == old(bud).n(),
             b0 >= c_instr() * (buf@.len() + 1),
