@@ -6,8 +6,7 @@
 //! objects lie is not the program's to say, so the claim is that some placement fits (`Places`); it is chosen after the machine's run, and one that breaks
 //! the semantics' contract for it (`Er::Env`) does not count.
 //!
-//! **What it leaves open.** After undefined behaviour of the MIR nothing is claimed, nor after an integer was read from memory that holds a pointer
-//! (`EEnv::whole`), as the executable has another address there; `defined` says that there is none, and with it the claim is exact
+//! **What it leaves open.** After undefined behaviour of the MIR nothing is claimed; `defined` says that there is none, and with it the claim is exact
 //! (`runs_exactly`). After a panic the machine may only write to stderr and exit with 101, as the panic handler does (`rt::sys::die`): so a run that goes on
 //! to serve is not excused by a panic, nor by an allocation the placement lets fail.
 #[cfg(verus_keep_ghost)]
@@ -75,9 +74,12 @@ pub struct Places {
 pub open spec fn env_of(me: MirEnv, pl: Places) -> EEnv {
     EEnv {
         io: |io: ctmir::sem_eff::Io, c: ctmir::sem_eff::IoCall| { let r = me(io_in(io), call_in(c)); ctmir::sem_eff::IoRet { ret: r.ret, got: r.got } },
-        map: pl.map, heap: pl.heap, stack: pl.stack, glob: pl.glob, func: pl.func, cmp: pl.cmp, strict: false, whole: true,
+        map: pl.map, heap: pl.heap, stack: pl.stack, glob: pl.glob, func: pl.func, cmp: pl.cmp, strict: false, whole: false,
     }
 }
+
+/// The same, with the reads undefined that take an integer from memory that holds a pointer: the executable has another address there. The simulation runs in it.
+pub open spec fn env_w(me: MirEnv, pl: Places) -> EEnv { EEnv { whole: true, ..env_of(me, pl) } }
 
 /// Functions lie at addresses a pointer can hold, none at 0. `sem_eff` does not check this itself; the rest of a placement it does (`Er::Env`).
 pub open spec fn honest(pl: Places) -> bool { forall|i: InstanceDef| 0 < #[trigger] (pl.func)(i) < 0x1_0000_0000_0000_0000 }
@@ -220,6 +222,13 @@ pub open spec fn runs_as_mir(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat)
 pub open spec fn defined(m: MirCrate, i: nat) -> bool {
     forall|me: MirEnv, pl: Places, at: nat, mode: u64, fuel: nat| honest(pl) && mem_apart(main_mem(m, env_of(me, pl), at)) && mode <= 1 ==>
         !(#[trigger] main_out(m, i, env_of(me, pl), at, mode, fuel) matches EOut::Stop(Er::Ub(_), _))
+}
+
+/// **No run of `insts[i]` as `rt_start` makes such a read**: the runs with and without `EEnv::whole` are the same. A statement about the MIR alone, and a hypothesis
+/// of the simulation only: the claim itself is made of the semantics as Rust has it.
+pub open spec fn unstripped(m: MirCrate, i: nat) -> bool {
+    forall|me: MirEnv, pl: Places, at: nat, mode: u64, fuel: nat| honest(pl) && mem_apart(main_mem(m, env_of(me, pl), at)) && mode <= 1 ==>
+        main_out(m, i, env_w(me, pl), at, mode, fuel) == #[trigger] main_out(m, i, env_of(me, pl), at, mode, fuel)
 }
 
 /// `same_io` where the MIR run has a meaning throughout.
@@ -456,11 +465,12 @@ proof fn lemma_started_sat(img: Image, t: Boot, stk: nat)
     assert(started(img, t, stk, x));
 }
 
-/// What start-up proved right gives of the file `img`: the claim, once `rt_start` has its row; the row, once its MIR body can begin (`ef_begin::check_begin`) and goes in step with its code (`ef_begin::stepped`); exactly, if the
+/// What start-up proved right gives of the file `img`: the claim, once `rt_start` has its row; the row, once its MIR body can begin (`ef_begin::check_begin`), goes in step with its code
+/// (`ef_begin::stepped`) and reads no pointer as an integer; exactly, if the
 /// MIR is defined; and then the file keeps what every run of the MIR keeps. And there is a start with `stk` bytes of stack, up to 16 MiB, so the claim is about something.
 pub open spec fn start_right(img: Image, t: Boot) -> bool {
     &&& forall|m: MirCrate, i: nat, stk: nat| #[trigger] main_refines(img, m, t, i, stk) ==> runs_as_mir(img, m, t, i, stk)
-    &&& forall|m: MirCrate, i: nat, stk: nat| begin_ok(m, t, i) && #[trigger] stepped(img, m, t, i, stk) ==> main_refines(img, m, t, i, stk)
+    &&& forall|m: MirCrate, i: nat, stk: nat| begin_ok(m, t, i) && #[trigger] stepped(img, m, t, i, stk) && unstripped(m, i) ==> main_refines(img, m, t, i, stk)
     &&& forall|m: MirCrate, i: nat, stk: nat| #[trigger] runs_as_mir(img, m, t, i, stk) && defined(m, i) ==> runs_exactly(img, m, t, i, stk)
     &&& forall|m: MirCrate, i: nat, stk: nat, p: spec_fn(Io) -> bool| #[trigger] runs_as_mir(img, m, t, i, stk) && #[trigger] keeps(m, i, p) ==> file_keeps(img, t, stk, p)
     &&& forall|stk: nat| stk + 8 <= STK_WIT() ==> #[trigger] can_start(img, t, stk)
@@ -474,13 +484,14 @@ proof fn lemma_right_whole(img: Image, t: Boot)
 }
 
 proof fn lemma_right_sim(img: Image, t: Boot)
-    ensures forall|m: MirCrate, i: nat, stk: nat| begin_ok(m, t, i) && #[trigger] stepped(img, m, t, i, stk) ==> main_refines(img, m, t, i, stk),
+    ensures forall|m: MirCrate, i: nat, stk: nat| begin_ok(m, t, i) && #[trigger] stepped(img, m, t, i, stk) && unstripped(m, i) ==> main_refines(img, m, t, i, stk),
 {
     hide(begin_ok);
     hide(stepped);
     hide(simulated);
+    hide(unstripped);
     hide(main_refines);
-    assert forall|m: MirCrate, i: nat, stk: nat| begin_ok(m, t, i) && #[trigger] stepped(img, m, t, i, stk) implies main_refines(img, m, t, i, stk) by {
+    assert forall|m: MirCrate, i: nat, stk: nat| begin_ok(m, t, i) && #[trigger] stepped(img, m, t, i, stk) && unstripped(m, i) implies main_refines(img, m, t, i, stk) by {
         theorem_begin(img, m, t, i, stk);
         theorem_sim_main(img, m, t, i, stk);
     }
