@@ -9,6 +9,8 @@ use crate::codes::*;
 use crate::config::*;
 #[allow(unused_imports)] // spec-only under plain cargo
 use crate::ext::*;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::flight_s::allowed_flight_err;
 #[allow(unused_imports)]
 use crate::handshake::*;
 #[allow(unused_imports)]
@@ -1039,6 +1041,8 @@ fn flight_rest(
             Ok(f) => (r matches Ok((evs, vd)) ==> evs.deep_view() == f.events && vd@ == f.client_vd)
                 && (r matches Err(e) ==> e == ALERT_INTERNAL_ERROR),
         },
+        // Rule 5: the flight's key exchange or signature error (RFC 8446 §4.2.8.2, §6.2).
+        r matches Err(e) ==> allowed_flight_err(cfgv, local_tp@, t0v, ch@, ci, scheme, share as nat, rand@, e),
         r is Ok <==> spec_flight(
             cfgv,
             local_tp@,
@@ -1130,6 +1134,8 @@ pub fn build_flight(
             Ok(f) => (r matches Ok((evs, vd)) ==> evs.deep_view() == f.events && vd@ == f.client_vd)
                 && (r matches Err(e) ==> e == ALERT_INTERNAL_ERROR),
         },
+        // Rule 5: the flight's key exchange or signature error (RFC 8446 §4.2.8.2, §6.2).
+        r matches Err(e) ==> allowed_flight_err(cfg@, local_tp@, t0@, ch@, chain as nat, scheme, share as nat, rand@, e),
         r is Ok <==> spec_flight(
             cfg@,
             local_tp@,

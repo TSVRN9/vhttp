@@ -1076,7 +1076,8 @@ impl Connection {
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
-            r is Err ==> crate::sent_store::allowed_ack_largest_err(a.largest, old(self).sent(k).next_pn_spec()),
+            // Both ways: an ACK of a packet we did not send is refused, and no other (RFC 9000 §13.1).
+            r is Err <==> crate::sent_store::allowed_ack_largest_err(a.largest, old(self).sent(k).next_pn_spec()),
             r is Err ==> r == Err::<(), u64>(crate::codes::PROTOCOL_VIOLATION),
             // C8: the refusal in the RFC's quantities, the wire trace and the frame's field.
             r matches Err(c) ==> frame_refused(old(self).out_log(), k, SpecFrame::Ack(a@), c),

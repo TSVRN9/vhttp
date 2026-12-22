@@ -293,6 +293,21 @@ impl Connection {
             r matches Err(c) ==> final(self).phase_spec() is Closing && final(self).close_spec() == Some(
                 (false, c, Seq::<u8>::empty()),
             ),
+            // Rule 5: the direction, creation and limit table (RFC 9000 §4.6, §19.4-§19.13), or the frame's flow control
+            // or final size (§4.1, §4.5), a RESET_STREAM judged as a FIN at its Final Size.
+            r matches Err(c) ==> ({
+                let s = old(self).streams->0;
+                let id = frame_stream_id(f@)->0;
+                stream_check_allowed_err(s.ids_spec(), f@, c) || recv_allowed_err(
+                    s.rx_window(id),
+                    s.rx_trace(id),
+                    frame_end(f@),
+                    0,
+                    frame_final(f@),
+                    s.conn_room() as nat,
+                    c,
+                )
+            }),
             // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
             old(bud).n() - final(bud).n() <= c_srx(f@),
             Connection::rs_kept(*old(self), *final(self)),

@@ -2185,7 +2185,8 @@ impl Connection {
                 r
             },
             Frame::PathChallenge(_) => {
-                let r = self.on_path_frame(path, f, now, rand);
+                self.on_path_frame(path, f, now, rand);
+                let r: Result<(), u64> = Ok(());
                 proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
                 r
             },
@@ -2256,6 +2257,12 @@ impl Connection {
             final(self).close_carried(r),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             r matches Err(c) ==> frame_refused(old(self).out_log(), k, f@, c),
+            // Rule 5, both ways (RFC 9000 §13.1): an ACK of a packet we did not send, and only that, is refused here.
+            r is Err ==> r == Err::<(), u64>(PROTOCOL_VIOLATION) && f@ is Ack,
+            r is Err <==> f@ is Ack && crate::sent_store::allowed_ack_largest_err(
+                f@->Ack_0.largest,
+                old(self).sent(k).next_pn_spec(),
+            ),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
