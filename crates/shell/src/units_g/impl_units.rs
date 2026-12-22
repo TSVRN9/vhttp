@@ -25,6 +25,7 @@ use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]
 use loader::load::config_of;
 use loader::load::load;
+use loader::load::LoadErr;
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::timers::TimerIndex;
@@ -1062,14 +1063,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         crate::cost::lemma_mem_sum(self.v@, self.tables_mem_spec());
     }
 
-    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], cfg: &'a mut Option<ServerConfig>) -> (r: Option<
+    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], cfg: &'a mut Option<ServerConfig>) -> (r: Result<
         Self,
+        LoadErr,
     >) {
         let (res, _) = load(args, files);
         let l = match res {
             Ok(l) => l,
-            Err(_) => {
-                return None;
+            Err(e) => {
+                return Err(e);
             },
         };
         let ghost chains = l.cfg@;
@@ -1078,7 +1080,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         let c: &'a ServerConfig = match cr {
             Some(c) => c,
             None => {
-                return None;
+                proof {
+                    assert(false);
+                }
+                return Err(LoadErr::Usage);
             },
         };
         let tp = local_tp();
@@ -1149,7 +1154,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             assert(u.view_ok());
             lemma_routes_boot::<S>(v.route);
         }
-        Some(u)
+        Ok(u)
     }
 
     fn record(&mut self, e: Ghost<Ev>) {

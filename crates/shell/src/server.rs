@@ -14,7 +14,8 @@ use crate::compose::*;
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::config_of;
+use loader::load::{allowed_load_err, config_of};
+use loader::load::LoadErr;
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::units::*;
@@ -97,9 +98,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         df: bool,
         io: &mut I,
         cfg: &'a mut Option<ServerConfig>,
-    ) -> (r: Option<Self>)
+    ) -> (r: Result<Self, LoadErr>)
         ensures
-            r matches Some(s) ==> {
+            r matches Ok(s) ==> {
                 &&& exists|p: Seq<u8>|
                     s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: df }, Ev::Rand { bytes: p }]
                 &&& server_ok(s.hist(), s.cfg_spec())
@@ -111,7 +112,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     files@.map_values(|v: Vec<u8>| v@),
                 )->Some_0.chains
             },
-            config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
+            // it runs exactly when the loader takes the bytes, and a refusal is the loader's, with its reason
+            r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is Some,
+            r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
     {
         let mut pool = [0u8; RAND_POOL];
         io.random(&mut pool);
@@ -120,8 +123,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             pool[8], pool[9], pool[10], pool[11], pool[12], pool[13], pool[14], pool[15],
         ];
         match U::boot(args, files, &key, cfg) {
-            None => None,
-            Some(u) => {
+            Err(e) => Err(e),
+            Ok(u) => {
                 let mut u = u;
                 let ghost s0 = u.view();
                 let ghost e = Ev::DfRequested { ok: df };
@@ -141,7 +144,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     lemma_explained_server_ok(s2, run0, units0);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
                 }
-                Some(
+                Ok(
                     Server {
                         u,
                         cfg: core::marker::PhantomData,

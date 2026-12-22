@@ -539,7 +539,7 @@ impl Rig {
         let files = vec![vec![], cert.to_vec(), vec![], key.to_vec(), vec![]];
         let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
         let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new() };
-        let s = Server::boot(&args, &files, true, &mut io, cfg)?;
+        let s = Server::boot(&args, &files, true, &mut io, cfg).ok()?;
         Some(Rig { s: Some(s), io })
     }
 

@@ -1,0 +1,95 @@
+//! The shipped binary as an operator meets it: what it refuses and says, the socket it makes, and that it answers.
+use std::net::UdpSocket;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
+const LOADER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../loader/tests/data/");
+
+/// The exit code and what is printed, for arguments the server refuses.
+fn refused(args: &[&str]) -> (i32, String) {
+    let o = Command::new(env!("CARGO_BIN_EXE_os")).args(args).output().unwrap();
+    assert!(o.stdout.is_empty());
+    (o.status.code().unwrap(), String::from_utf8(o.stderr).unwrap())
+}
+
+#[test]
+fn refusals_name_their_reason() {
+    let (cert, key) = (format!("{DATA}cert.pem"), format!("{DATA}key.pem"));
+    let nosan = format!("{LOADER}rsa-nosan-cert.pem");
+    let rsa = format!("{LOADER}rsa-key.pem");
+    let taken = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let at = taken.local_addr().unwrap().to_string();
+    let big = format!("{}/big.pem", env!("CARGO_TARGET_TMPDIR"));
+    std::fs::write(&big, vec![b'-'; (1 << 20) + 1]).unwrap();
+    for (args, says) in [
+        (vec![], "server: usage: os --cert FILE --key FILE [ADDRESS]\n".to_string()),
+        (vec!["--cert", &cert, "--key", &key, "localhost"], "server: ADDRESS is not A.B.C.D:PORT or [IPV6]:PORT\n".into()),
+        (vec!["--cert", "/nonexistent", "--key", &key], "server: cannot read /nonexistent: errno 2\n".into()),
+        (vec!["--cert", DATA, "--key", &key], format!("server: cannot read {DATA}: errno 21\n")),
+        // a file without an end is read up to the bound, not for ever
+        (vec!["--cert", "/dev/zero", "--key", &key], "server: cannot read /dev/zero: longer than 1 MiB\n".into()),
+        (vec!["--cert", &big, "--key", &key], format!("server: cannot read {big}: longer than 1 MiB\n")),
+        (
+            vec!["--cert", &key, "--key", &key, "127.0.0.1:0"],
+            "server: the certificate file is not PEM holding CERTIFICATE blocks and nothing else\n".into(),
+        ),
+        (
+            vec!["--cert", &nosan, "--key", &rsa, "127.0.0.1:0"],
+            "server: the server's certificate names no DNS name or IP address (subjectAltName)\n".into(),
+        ),
+        (vec!["--cert", &cert, "--key", &key, &at], "server: cannot bind the address: errno 98\n".into()),
+    ] {
+        assert_eq!(refused(&args), (1, says), "{args:?}");
+    }
+}
+
+struct Server(Child, u16);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A server on `host`, at a port that was free.
+fn serve(host: &str) -> Server {
+    let port = UdpSocket::bind(format!("{host}:0")).unwrap().local_addr().unwrap().port();
+    let args = ["--cert", &format!("{DATA}cert.pem"), "--key", &format!("{DATA}key.pem"), &format!("{host}:{port}")];
+    let c = Command::new(env!("CARGO_BIN_EXE_os")).args(args).stderr(Stdio::inherit()).spawn().unwrap();
+    Server(c, port)
+}
+
+/// Sends a long header of an unknown version until the server answers: a Version Negotiation packet (RFC 9000 §17.2.1)
+/// with our connection IDs back, from the address asked.
+fn negotiates(from: &str, to: &str) {
+    let s = UdpSocket::bind(from).unwrap();
+    s.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+    let mut d = vec![0xc0, 0x1a, 0x2a, 0x3a, 0x4a, 4, 1, 2, 3, 4, 3, 7, 8, 9];
+    d.resize(1200, 0);
+    let mut b = [0u8; 2048];
+    for _ in 0..100 {
+        s.send_to(&d, to).unwrap();
+        if let Ok((n, a)) = s.recv_from(&mut b) {
+            assert_eq!(a, to.parse().unwrap());
+            assert_eq!(b[1..14], [0, 0, 0, 0, 3, 7, 8, 9, 4, 1, 2, 3, 4]);
+            assert!(n > 14);
+            return;
+        }
+    }
+    panic!("no answer from {to}");
+}
+
+#[test]
+fn answers_ipv4_and_ipv6_peers() {
+    let s = serve("127.0.0.1");
+    negotiates("127.0.0.1:0", &format!("127.0.0.1:{}", s.1));
+    if UdpSocket::bind("[::1]:0").is_err() {
+        eprintln!("no IPv6 here: the dual-stack half is skipped");
+        return;
+    }
+    let s = serve("[::]");
+    negotiates("[::1]:0", &format!("[::1]:{}", s.1));
+    negotiates("127.0.0.1:0", &format!("127.0.0.1:{}", s.1));
+}

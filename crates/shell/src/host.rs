@@ -1,0 +1,840 @@
+//! The server's process over the system calls: `start` reads the operator's files
+//! and makes the socket, `Host` is the `Io` the turns use, and `program` is the whole process, whose result is the exit
+//! code. Everything here is verified; `crates/os` holds the calls and `main`.
+use vstd::prelude::*;
+
+use crate::io::{Io, RAND_POOL};
+use crate::server::{Server, ServerConfig};
+use crate::sockaddr::*;
+use crate::sys::*;
+use crate::theorem::{Addr, MAX_RECV};
+use crate::units_g::qsg_needs::ShippedUnits;
+use loader::load::args::args;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use loader::load::args::{lemma_args_in, spec_args};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use loader::load::spec_listen;
+use loader::load::{listen, LoadErr};
+
+verus! {
+
+/// The most bytes of one of the operator's files. The certificate entries hold at most 64 KiB (`tls::config`'s
+/// MAX_CERT_CHAIN) and PEM adds a third, so no chain or key the loader accepts comes near it.
+pub const MAX_FILE: usize = 0x10_0000;
+
+/// Why the process ends before it serves: each names the call or the file, and `LoadErr` the clause.
+pub enum Refusal {
+    Load(LoadErr),
+    /// The file argument `i` names cannot be opened or read (the call's result), or is longer than `MAX_FILE` (`None`).
+    File { i: usize, r: Option<i64> },
+    Socket(i64),
+    /// The DF bit cannot be asked for (RFC 9000 §14), or an IPv6 socket cannot take IPv4 peers.
+    Option(i64),
+    Bind(i64),
+}
+
+pub type Strs = Seq<Seq<u8>>;
+
+pub open spec fn strs(v: Seq<Vec<u8>>) -> Strs {
+    v.map_values(|x: Vec<u8>| x@)
+}
+
+// =====================================================================================================================
+// What start-up did, over the calls made
+// =====================================================================================================================
+
+/// The bytes of `c`, in order.
+pub open spec fn joined(c: Strs) -> Seq<u8>
+    decreases c.len(),
+{
+    if c.len() == 0 {
+        Seq::empty()
+    } else {
+        joined(c.drop_last()) + c.last()
+    }
+}
+
+/// The calls that read a whole file: open, reads that got `c`, one that got nothing, close.
+pub open spec fn file_calls(path: Seq<u8>, fd: i32, c: Strs) -> Seq<Call> {
+    seq![Call::Open { path, fd: fd as i64 }] + c.map_values(|b: Seq<u8>| Call::Read { fd, got: b }) + seq![
+        Call::Read { fd, got: Seq::empty() },
+        Call::Close { fd },
+    ]
+}
+
+/// The options set on the socket, all of them, in order, each accepted. IPv4 peers of an IPv6 socket get their DF bit
+/// from the IPv4 option, so an IPv6 socket has both.
+pub open spec fn option_calls(fd: i32, v4: bool) -> Seq<Call> {
+    let v4_df = Call::SetOpt { fd, level: IPPROTO_IP, name: IP_MTU_DISCOVER, val: PMTUDISC_PROBE, r: 0 };
+    if v4 {
+        seq![v4_df]
+    } else {
+        seq![
+            v4_df,
+            Call::SetOpt { fd, level: IPPROTO_IPV6, name: IPV6_V6ONLY, val: 0, r: 0 },
+            Call::SetOpt { fd, level: IPPROTO_IPV6, name: IPV6_MTU_DISCOVER, val: PMTUDISC_PROBE, r: 0 },
+            Call::SetOpt { fd, level: IPPROTO_IPV6, name: IPV6_DONTFRAG, val: 1, r: 0 },
+        ]
+    }
+}
+
+/// The calls that make the socket for `a`: made, its options set, bound.
+pub open spec fn socket_calls(fd: i32, a: Addr) -> Seq<Call> {
+    let v4 = a.b@[0] == 4;
+    seq![Call::Socket { domain: if v4 { AF_INET } else { AF_INET6 }, fd: fd as i64 }] + option_calls(fd, v4) + seq![
+        Call::Bind { fd, sa: sockaddr_bytes(a.b@), r: 0 },
+    ]
+}
+
+/// The files as the loader takes them: one for each argument, empty but for the two the arguments name.
+pub open spec fn files_ok(argv: Strs, files: Strs, cert: Strs, key: Strs) -> bool {
+    &&& files.len() == argv.len()
+    &&& spec_args(argv) matches Some(a) && forall|i: int| 0 <= i < files.len() ==> #[trigger] files[i] == if i == a.cert {
+        joined(cert)
+    } else if i == a.key {
+        joined(key)
+    } else {
+        Seq::empty()
+    }
+}
+
+/// **What a start-up that serves did**: the certificate file read whole, then the key file, then the socket at the
+/// address the arguments name, and no other call. So the two files are all it opens, the DF bit is asked for on every
+/// path (RFC 9000 §14), and no option asks the kernel for ICMP errors.
+pub open spec fn started(argv: Strs, files: Strs, sock: i32, calls: Seq<Call>) -> bool {
+    exists|cfd: i32, cert: Strs, kfd: i32, key: Strs| #[trigger]
+        started_by(argv, files, sock, calls, cfd, cert, kfd, key)
+}
+
+pub open spec fn started_by(argv: Strs, files: Strs, sock: i32, calls: Seq<Call>, cfd: i32, cert: Strs, kfd: i32, key: Strs) -> bool {
+    &&& files_ok(argv, files, cert, key)
+    &&& spec_args(argv) matches Some(a) && spec_listen(argv, a) matches Some(at) && calls == file_calls(argv[a.cert], cfd, cert)
+        + file_calls(argv[a.key], kfd, key) + socket_calls(sock, at)
+}
+
+/// The calls a turn's `Io` makes, on the socket and the log alone: none opens, configures or binds anything.
+pub open spec fn turn_call(c: Call, sock: i32) -> bool {
+    match c {
+        Call::Wait { fd, .. } => fd == sock,
+        Call::Recv { fd, .. } => fd == sock,
+        Call::Send { fd, .. } => fd == sock,
+        Call::Clock { .. } => true,
+        Call::Random { .. } => true,
+        Call::Write { fd, .. } => fd == 2,
+        _ => false,
+    }
+}
+
+/// `b` is `a` and then calls of turns only.
+pub open spec fn turned(a: Seq<Call>, b: Seq<Call>, sock: i32) -> bool {
+    &&& a.len() <= b.len()
+    &&& b.take(a.len() as int) == a
+    &&& forall|i: int| a.len() <= i < b.len() ==> turn_call(#[trigger] b[i], sock)
+}
+
+proof fn lemma_turned_push(a: Seq<Call>, b: Seq<Call>, sock: i32, c: Call)
+    requires
+        turned(a, b, sock),
+        turn_call(c, sock),
+    ensures
+        turned(a, b.push(c), sock),
+{
+    assert(b.push(c).take(a.len() as int) =~= b.take(a.len() as int));
+}
+
+proof fn lemma_turned_refl(a: Seq<Call>, sock: i32)
+    ensures
+        turned(a, a, sock),
+{
+    assert(a.take(a.len() as int) =~= a);
+}
+
+// =====================================================================================================================
+// Why start-up stops, over the calls made
+// =====================================================================================================================
+
+/// `path` was not read, and `calls` say why: it did not open (`Some`, the result of open), a read failed (`Some`, that
+/// read's result), or the reads got more than `MAX_FILE` bytes (`None`).
+pub open spec fn allowed_file_err(path: Seq<u8>, calls: Seq<Call>, r: Option<i64>) -> bool {
+    match r {
+        Some(e) => calls == seq![Call::Open { path, fd: e }] && !(0 <= e <= i32::MAX) || exists|fd: i32, c: Strs|
+            !(0 <= e <= CHUNK) && calls == #[trigger] cut_calls(path, fd, c).push(Call::ReadErr { fd, r: e }).push(
+                Call::Close { fd },
+            ),
+        None => exists|fd: i32, c: Strs|
+            joined(c).len() > MAX_FILE && calls == #[trigger] cut_calls(path, fd, c).push(Call::Close { fd }),
+    }
+}
+
+/// `path` opened and `c` read from it.
+pub open spec fn cut_calls(path: Seq<u8>, fd: i32, c: Strs) -> Seq<Call> {
+    seq![Call::Open { path, fd: fd as i64 }] + c.map_values(|b: Seq<u8>| Call::Read { fd, got: b })
+}
+
+/// The socket was not made: `e` is the call that failed, with its result, and `last` that call.
+pub open spec fn allowed_socket_err(last: Call, e: Refusal) -> bool {
+    match e {
+        Refusal::Socket(r) => !(0 <= r <= i32::MAX) && (last matches Call::Socket { fd, .. } && fd == r),
+        Refusal::Option(r) => r != 0 && (last matches Call::SetOpt { r: got, .. } && got == r),
+        Refusal::Bind(r) => r != 0 && (last matches Call::Bind { r: got, .. } && got == r),
+        _ => false,
+    }
+}
+
+/// Start-up refused for `e`: the arguments miss their grammar, one of the two files was not read, or the socket was not
+/// made; `calls` are the calls it made.
+pub open spec fn allowed_start_err(argv: Strs, calls: Seq<Call>, e: Refusal) -> bool {
+    match e {
+        Refusal::Load(LoadErr::Usage) => spec_args(argv) is None,
+        Refusal::Load(LoadErr::Address) => spec_args(argv) matches Some(a) && spec_listen(argv, a) is None,
+        Refusal::Load(_) => false,
+        Refusal::File { i, r } => spec_args(argv) matches Some(a) && (i == a.cert || i == a.key) && exists|k: int|
+            0 <= k <= calls.len() && #[trigger] allowed_file_err(argv[i as int], calls.skip(k), r),
+        _ => calls.len() > 0 && allowed_socket_err(calls.last(), e),
+    }
+}
+
+/// A file that was read to its end is no refusal, whatever is claimed of it.
+pub proof fn lemma_allowed_file_err_rejects(path: Seq<u8>, r: Option<i64>)
+    ensures
+        !allowed_file_err(path, file_calls(path, 3, Seq::empty()), r),
+{
+    let calls = file_calls(path, 3, Seq::empty());
+    assert(calls =~= seq![Call::Open { path, fd: 3 }, Call::Read { fd: 3, got: Seq::empty() }, Call::Close { fd: 3 }]);
+    match r {
+        Some(e) => {
+            assert forall|fd: i32, c: Strs| calls != #[trigger] cut_calls(path, fd, c).push(Call::ReadErr { fd, r: e }).push(
+                Call::Close { fd },
+            ) by {
+                let w = cut_calls(path, fd, c).push(Call::ReadErr { fd, r: e }).push(Call::Close { fd });
+                assert(w[w.len() - 2] == Call::ReadErr { fd, r: e });
+                assert(calls[calls.len() - 2] == Call::Read { fd: 3, got: Seq::empty() });
+            }
+        },
+        None => {
+            assert forall|fd: i32, c: Strs| calls == #[trigger] cut_calls(path, fd, c).push(Call::Close { fd }) implies joined(c).len()
+                == 0 by {
+                let w = cut_calls(path, fd, c).push(Call::Close { fd });
+                assert(w.len() == c.len() + 2);
+                assert(w[1] == Call::Read { fd, got: c[0] });
+                assert(calls[1] == Call::Read { fd: 3, got: Seq::empty() });
+                assert(c.drop_last().len() == 0);
+                reveal_with_fuel(joined, 2);
+            }
+        },
+    }
+}
+
+/// A bind that succeeded is no refusal.
+pub proof fn lemma_allowed_socket_err_rejects(fd: i32, sa: Seq<u8>, e: Refusal)
+    ensures
+        !allowed_socket_err(Call::Bind { fd, sa, r: 0 }, e),
+{
+}
+
+/// Arguments the grammar takes are not refused for their grammar, and no clause of the loader's is start-up's.
+pub proof fn lemma_allowed_start_err_rejects(argv: Strs, calls: Seq<Call>)
+    ensures
+        spec_args(argv) is Some ==> !allowed_start_err(argv, calls, Refusal::Load(LoadErr::Usage)),
+        !allowed_start_err(argv, calls, Refusal::Load(LoadErr::KeyRange)),
+{
+}
+
+// =====================================================================================================================
+// Start-up
+// =====================================================================================================================
+
+/// The whole file at `path`: exactly the bytes the reads returned up to the one that returned none.
+fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Option<i64>>, Ghost<(i32, Strs)>))
+    ensures
+        r.0 matches Ok(b) ==> b@ == joined(r.1@.1) && final(h).log() == old(h).log() + file_calls(path@, r.1@.0, r.1@.1),
+        r.0 matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
+            == old(h).log() && allowed_file_err(path@, final(h).log().skip(old(h).log().len() as int), e),
+{
+    let ghost l0 = h.log();
+    let r = h.open(path);
+    if r < 0 || r > i32::MAX as i64 {
+        proof {
+            assert(h.log().take(l0.len() as int) =~= l0);
+            assert(h.log().skip(l0.len() as int) =~= seq![Call::Open { path: path@, fd: r }]);
+        }
+        return (Err(Some(r)), Ghost((0i32, Seq::empty())));
+    }
+    let fd = r as i32;
+    // at its full length from the start: no growing buffer leaves a copy of the key behind
+    let mut out: Vec<u8> = Vec::with_capacity(MAX_FILE);
+    let mut buf = [0u8; CHUNK];
+    let ghost mut c: Strs = Seq::empty();
+    let ghost first = seq![Call::Open { path: path@, fd: r }];
+    assert(h.log() =~= l0 + first + c.map_values(|b: Seq<u8>| Call::Read { fd, got: b }));
+    loop
+        invariant
+            out@.len() <= MAX_FILE,
+            out@ == joined(c),
+            l0 == old(h).log(),
+            first == seq![Call::Open { path: path@, fd: fd as i64 }],
+            h.log() == l0 + first + c.map_values(|b: Seq<u8>| Call::Read { fd, got: b }),
+        decreases MAX_FILE - out@.len(),
+    {
+        let n = h.read(fd, &mut buf);
+        if n < 0 || n > CHUNK as i64 {
+            h.close(fd);
+            proof {
+                let w = cut_calls(path@, fd, c).push(Call::ReadErr { fd, r: n }).push(Call::Close { fd });
+                assert(h.log().take(l0.len() as int) =~= l0);
+                assert(h.log().skip(l0.len() as int) =~= w);
+            }
+            return (Err(Some(n)), Ghost((fd, c)));
+        }
+        let n = n as usize;
+        if n == 0 {
+            h.close(fd);
+            proof {
+                assert(buf@.take(0) =~= Seq::<u8>::empty());
+                assert(h.log() =~= l0 + file_calls(path@, fd, c));
+            }
+            assert(out@ == joined(c));
+            assert(h.log() == l0 + file_calls(path@, fd, c));
+            return (Ok(out), Ghost((fd, c)));
+        }
+        if n > MAX_FILE - out.len() {
+            h.close(fd);
+            proof {
+                let c1 = c.push(buf@.take(n as int));
+                assert(c1.drop_last() =~= c);
+                let w = cut_calls(path@, fd, c1).push(Call::Close { fd });
+                assert(h.log().take(l0.len() as int) =~= l0);
+                assert(h.log().skip(l0.len() as int) =~= w);
+            }
+            return (Err(None), Ghost((fd, c)));
+        }
+        let ghost o0 = out@;
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                i <= n <= CHUNK,
+                o0.len() + n <= MAX_FILE,
+                out@ == o0 + buf@.take(i as int),
+            decreases n - i,
+        {
+            out.push(buf[i]);
+            i += 1;
+            assert(out@ =~= o0 + buf@.take(i as int));
+        }
+        proof {
+            let c1 = c.push(buf@.take(n as int));
+            assert(c1.drop_last() =~= c);
+            assert(h.log() =~= l0 + first + c1.map_values(|b: Seq<u8>| Call::Read { fd, got: b }));
+            c = c1;
+        }
+    }
+}
+
+/// The socket at `a`, its options set (`socket_calls`).
+fn make_socket<S: Sys>(h: &mut Rec<S>, a: &Addr) -> (r: Result<i32, Refusal>)
+    ensures
+        r matches Ok(fd) ==> final(h).log() == old(h).log() + socket_calls(fd, *a),
+        r matches Err(e) ==> final(h).log().len() > old(h).log().len() && final(h).log().take(old(h).log().len() as int)
+            == old(h).log() && allowed_socket_err(final(h).log().last(), e),
+{
+    let ghost l0 = h.log();
+    let v4 = a.b[0] == 4;
+    let s = h.socket(if v4 {
+        AF_INET
+    } else {
+        AF_INET6
+    });
+    if s < 0 || s > i32::MAX as i64 {
+        assert(h.log().take(l0.len() as int) =~= l0);
+        return Err(Refusal::Socket(s));
+    }
+    let fd = s as i32;
+    let r = h.setsockopt(fd, IPPROTO_IP, IP_MTU_DISCOVER, PMTUDISC_PROBE);
+    if r != 0 {
+        assert(h.log().take(l0.len() as int) =~= l0);
+        return Err(Refusal::Option(r));
+    }
+    if !v4 {
+        let r = h.setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, 0);
+        if r != 0 {
+            assert(h.log().take(l0.len() as int) =~= l0);
+        return Err(Refusal::Option(r));
+        }
+        let r = h.setsockopt(fd, IPPROTO_IPV6, IPV6_MTU_DISCOVER, PMTUDISC_PROBE);
+        if r != 0 {
+            assert(h.log().take(l0.len() as int) =~= l0);
+        return Err(Refusal::Option(r));
+        }
+        let r = h.setsockopt(fd, IPPROTO_IPV6, IPV6_DONTFRAG, 1);
+        if r != 0 {
+            assert(h.log().take(l0.len() as int) =~= l0);
+        return Err(Refusal::Option(r));
+        }
+    }
+    let (sa, len) = sockaddr_of(a);
+    let r = h.bind(fd, &sa, len);
+    if r != 0 {
+        assert(h.log().take(l0.len() as int) =~= l0);
+        return Err(Refusal::Bind(r));
+    }
+    proof {
+        assert(h.log() =~= l0 + socket_calls(fd, *a));
+    }
+    Ok(fd)
+}
+
+/// Reads the two files the arguments name and makes the socket (`started`): the files, one per argument, the
+/// socket, and the calls made.
+pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec<u8>>, i32, Ghost<Seq<Call>>), Refusal>)
+    ensures
+        r matches Ok(x) ==> final(h).log() == old(h).log() + x.2@ && started(strs(argv@), strs(x.0@), x.1, x.2@),
+        r matches Err(e) ==> old(h).log().len() <= final(h).log().len() && allowed_start_err(
+            strs(argv@),
+            final(h).log().skip(old(h).log().len() as int),
+            e,
+        ),
+{
+    let ghost l0 = h.log();
+    let ghost sa = strs(argv@);
+    let a = match args(argv.as_slice()).0 {
+        Some(a) => a,
+        None => {
+            return Err(Refusal::Load(LoadErr::Usage));
+        },
+    };
+    let at = match listen(argv.as_slice()).0 {
+        Some(at) => at,
+        None => {
+            return Err(Refusal::Load(LoadErr::Address));
+        },
+    };
+    let n = argv.len();
+    proof {
+        lemma_args_in(sa);
+    }
+    let (cert, Ghost(cg)) = read_file(h, &argv[a.cert]);
+    let cert = match cert {
+        Ok(b) => b,
+        Err(r) => {
+            proof {
+                let new = h.log().skip(l0.len() as int);
+                assert(new.skip(0) =~= new);
+                assert(allowed_file_err(sa[a.cert as int], new.skip(0), r));
+            }
+            return Err(Refusal::File { i: a.cert, r });
+        },
+    };
+    let ghost l1 = h.log();
+    let (key, Ghost(kg)) = read_file(h, &argv[a.key]);
+    let key = match key {
+        Ok(b) => b,
+        Err(r) => {
+            proof {
+                let k = l1.len() - l0.len();
+                let new = h.log().skip(l0.len() as int);
+                assert(new.skip(k) =~= h.log().skip(l1.len() as int));
+                assert(allowed_file_err(sa[a.key as int], new.skip(k), r));
+            }
+            return Err(Refusal::File { i: a.key, r });
+        },
+    };
+    let sock = match make_socket(h, &at) {
+        Ok(s) => s,
+        Err(e) => {
+            return Err(e);
+        },
+    };
+    let ghost (cb, kb) = (cert@, key@);
+    let mut cert = Some(cert);
+    let mut key = Some(key);
+    let mut files: Vec<Vec<u8>> = Vec::with_capacity(n);
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            i <= n,
+            files@.len() == i,
+            i <= a.cert ==> (cert matches Some(b) && b@ == cb),
+            i <= a.key ==> (key matches Some(b) && b@ == kb),
+            forall|j: int| 0 <= j < i ==> (#[trigger] files@[j])@ == if j == a.cert {
+                cb
+            } else if j == a.key {
+                kb
+            } else {
+                Seq::<u8>::empty()
+            },
+        decreases n - i,
+    {
+        let f = if i == a.cert {
+            cert.take()
+        } else if i == a.key {
+            key.take()
+        } else {
+            None
+        };
+        files.push(
+            match f {
+                Some(b) => b,
+                None => Vec::new(),
+            },
+        );
+        i += 1;
+    }
+    let ghost calls = file_calls(argv@[a.cert as int]@, cg.0, cg.1) + file_calls(argv@[a.key as int]@, kg.0, kg.1) + socket_calls(
+        sock,
+        at,
+    );
+    proof {
+        assert(h.log() =~= l0 + calls);
+        assert(files_ok(sa, strs(files@), cg.1, kg.1));
+        assert(sa[a@.cert] == argv@[a.cert as int]@ && sa[a@.key] == argv@[a.key as int]@);
+        assert(started_by(sa, strs(files@), sock, calls, cg.0, cg.1, kg.0, kg.1));
+        assert(started(strs(argv@), strs(files@), sock, calls));
+        assert(h.log() == old(h).log() + calls);
+    }
+    Ok((files, sock, Ghost(calls)))
+}
+
+// =====================================================================================================================
+// The turns' Io
+// =====================================================================================================================
+
+/// The `Io` a turn runs over: the calls and the server's socket. Every method keeps `turned`: once started, the process
+/// opens nothing and sets no option.
+pub struct Host<S: Sys> {
+    pub rec: Rec<S>,
+    pub sock: i32,
+}
+
+/// The monotone clock in µs, held at the ends of `u64`.
+pub open spec fn micros(s: i64, ns: i64) -> int {
+    let us = (if s < 0 { 0 } else { s as int }) * 1_000_000 + (if ns < 0 { 0 } else { ns as int }) / 1000;
+    if us > u64::MAX { u64::MAX as int } else { us }
+}
+
+fn micros_x(s: i64, ns: i64) -> (r: u64)
+    ensures
+        r == micros(s, ns),
+{
+    let s = if s < 0 {
+        0
+    } else {
+        s as u128
+    };
+    let ns = if ns < 0 {
+        0
+    } else {
+        ns as u128
+    };
+    let us = s * 1_000_000 + ns / 1000;
+    if us > u64::MAX as u128 {
+        u64::MAX
+    } else {
+        us as u64
+    }
+}
+
+/// How long to wait at `now` for a deadline `t`, as ppoll takes it: to the µs, and no time once it has passed.
+fn wait_of(now: u64, t: u64) -> (r: (i64, i64))
+    ensures
+        0 <= r.1 < 1_000_000_000,
+        r.0 >= 0,
+        r.0 * 1_000_000 + r.1 / 1000 == if t > now { t - now } else { 0 },
+{
+    let d = if t > now {
+        t - now
+    } else {
+        0
+    };
+    let s = d / 1_000_000;
+    let us = d % 1_000_000;
+    assert(us * 1000 / 1000 == us);
+    (s as i64, (us * 1000) as i64)
+}
+
+impl<S: Sys> Io for Host<S> {
+    fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> (r: Option<(usize, Addr)>)
+        ensures
+            final(self).sock == old(self).sock,
+            turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
+            r matches Some((len, _)) ==> len <= MAX_RECV,
+    {
+        let ghost l0 = self.rec.log();
+        proof {
+            lemma_turned_refl(l0, self.sock);
+        }
+        let timeout = match wait_until {
+            Some(t) => {
+                let now = self.clock();
+                Some(wait_of(now, t))
+            },
+            None => None,
+        };
+        let ghost l1 = self.rec.log();
+        let n = self.rec.wait(self.sock, timeout);
+        proof {
+            lemma_turned_push(l0, l1, self.sock, Call::Wait { fd: self.sock, timeout, r: n });
+        }
+        if n <= 0 {
+            return None;
+        }
+        let ghost l2 = self.rec.log();
+        let mut sa = [0u8; SA_MAX];
+        let (len, sl) = self.rec.recvfrom(self.sock, buf, &mut sa);
+        proof {
+            lemma_turned_push(l0, l2, self.sock, Call::Recv { fd: self.sock, r: len });
+        }
+        if len < 0 || len > MAX_RECV as i64 {
+            return None;
+        }
+        match addr_from(&sa, sl) {
+            Some(a) => Some((len as usize, a)),
+            None => None,
+        }
+    }
+
+    fn send(&mut self, d: &[u8], to: Addr) -> (r: bool)
+        ensures
+            final(self).sock == old(self).sock,
+            turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
+    {
+        let ghost l0 = self.rec.log();
+        let (sa, len) = sockaddr_of(&to);
+        let r = self.rec.sendto(self.sock, d, &sa, len);
+        proof {
+            lemma_turned_refl(l0, self.sock);
+            lemma_turned_push(l0, l0, self.sock, Call::Send { fd: self.sock, sa: sa@.take(len as int), d: d@, r });
+        }
+        r >= 0 && r as u64 == d.len() as u64
+    }
+
+    fn clock(&mut self) -> (r: u64)
+        ensures
+            final(self).sock == old(self).sock,
+            turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
+    {
+        let ghost l0 = self.rec.log();
+        let (s, ns) = self.rec.clock();
+        proof {
+            lemma_turned_refl(l0, self.sock);
+            lemma_turned_push(l0, l0, self.sock, Call::Clock { r: (s, ns) });
+        }
+        micros_x(s, ns)
+    }
+
+    /// The pool, `RAND_CHUNK` bytes a call. There is no fallback: without fresh bytes the process ends.
+    fn random(&mut self, out: &mut [u8; RAND_POOL])
+        ensures
+            final(self).sock == old(self).sock,
+            turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
+    {
+        let ghost l0 = self.rec.log();
+        let ghost sock = self.sock;
+        proof {
+            lemma_turned_refl(l0, sock);
+        }
+        let mut at: usize = 0;
+        while at < RAND_POOL
+            invariant
+                at <= RAND_POOL,
+                self.sock == sock,
+                turned(l0, self.rec.log(), sock),
+            decreases RAND_POOL - at,
+        {
+            let mut b = [0u8; RAND_CHUNK];
+            let ghost l1 = self.rec.log();
+            let r = self.rec.getrandom(&mut b);
+            proof {
+                lemma_turned_push(l0, l1, sock, Call::Random { r });
+            }
+            if r != RAND_CHUNK as i64 {
+                self.rec.write(2, b"server: getrandom failed\n");
+                self.rec.exit(1);
+            }
+            let ghost at0 = at;
+            let mut j: usize = 0;
+            while j < RAND_CHUNK && at < RAND_POOL
+                invariant
+                    j <= RAND_CHUNK,
+                    at0 < RAND_POOL,
+                    at0 + j == at <= RAND_POOL,
+                decreases RAND_CHUNK - j,
+            {
+                out[at] = b[j];
+                at += 1;
+                j += 1;
+            }
+        }
+    }
+
+    fn log(&mut self, line: &[u8])
+        ensures
+            final(self).sock == old(self).sock,
+            turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
+    {
+        let mut v: Vec<u8> = Vec::new();
+        v.extend_from_slice(line);
+        v.push(10);
+        let ghost l0 = self.rec.log();
+        self.rec.write(2, v.as_slice());
+        proof {
+            lemma_turned_refl(l0, self.sock);
+            lemma_turned_push(l0, l0, self.sock, Call::Write { fd: 2, d: v@ });
+        }
+    }
+}
+
+// =====================================================================================================================
+// The process
+// =====================================================================================================================
+
+/// `-n` in decimal: an errno, or whatever else the call returned, held at 0.
+fn put_errno(out: &mut Vec<u8>, r: i64) {
+    let mut n: u64 = if r < 0 && r > i64::MIN {
+        (-r) as u64
+    } else {
+        0
+    };
+    let mut b = [0u8; 20];
+    let mut k: usize = 20;
+    loop
+        invariant
+            k <= 20,
+        decreases k,
+    {
+        if k == 0 {
+            break ;
+        }
+        k -= 1;
+        b[k] = 48 + (n % 10) as u8;
+        n = n / 10;
+        if n == 0 {
+            break ;
+        }
+    }
+    while k < 20
+        decreases 20 - k,
+    {
+        out.push(b[k]);
+        k += 1;
+    }
+}
+
+/// The line that tells the operator why the server does not start.
+fn refusal_line(e: &Refusal, argv: &Vec<Vec<u8>>) -> (v: Vec<u8>) {
+    let mut v: Vec<u8> = Vec::new();
+    v.extend_from_slice(b"server: ");
+    match e {
+        Refusal::Load(e) => v.extend_from_slice(load_text(e)),
+        Refusal::File { i, r } => {
+            v.extend_from_slice(b"cannot read ");
+            if *i < argv.len() {
+                v.extend_from_slice(argv[*i].as_slice());
+            }
+            match r {
+                Some(r) => {
+                    v.extend_from_slice(b": errno ");
+                    put_errno(&mut v, *r);
+                },
+                None => v.extend_from_slice(b": longer than 1 MiB"),
+            }
+        },
+        Refusal::Socket(r) => {
+            v.extend_from_slice(b"cannot make a UDP socket: errno ");
+            put_errno(&mut v, *r);
+        },
+        Refusal::Option(r) => {
+            v.extend_from_slice(b"cannot set the socket's options (don't fragment, IPv4 peers): errno ");
+            put_errno(&mut v, *r);
+        },
+        Refusal::Bind(r) => {
+            v.extend_from_slice(b"cannot bind the address: errno ");
+            put_errno(&mut v, *r);
+        },
+    }
+    v.push(10);
+    v
+}
+
+/// The clause each `LoadErr` names (`loader::load::LoadErr`), for the operator.
+fn load_text(e: &LoadErr) -> &'static [u8] {
+    match e {
+        LoadErr::Usage => b"usage: os --cert FILE --key FILE [ADDRESS]",
+        LoadErr::Address => b"ADDRESS is not A.B.C.D:PORT or [IPV6]:PORT",
+        LoadErr::CertFile => b"the certificate file is not PEM holding CERTIFICATE blocks and nothing else",
+        LoadErr::KeyFile => b"the key file is not PEM holding one PRIVATE KEY block (and, for RSA, one RSA KEY CERTIFICATE block)",
+        LoadErr::KeyFormat => b"the private key is not PKCS#8 holding an EC or a two-prime RSA key",
+        LoadErr::KeyAlgorithm => b"the private key is neither P-256 nor RSA",
+        LoadErr::KeyRange => b"the P-256 private key is out of range",
+        LoadErr::RsaKey => b"the RSA key is not consistent or not 2048 to 4096 bits",
+        LoadErr::RsaPrimality => b"the RSA KEY CERTIFICATE does not prove the key's primes",
+        LoadErr::CertFormat => b"a certificate is not DER X.509",
+        LoadErr::CertVersion => b"the server's certificate is not X.509 version 3",
+        LoadErr::CertKeyUsage => b"the server's certificate has a keyUsage without digitalSignature",
+        LoadErr::CertKeyMismatch => b"the server's certificate does not hold the private key's public key",
+        LoadErr::ChainOrder => b"a certificate does not certify the one before it",
+        LoadErr::CertSignature => b"a certificate is signed with an algorithm TLS 1.3 does not name",
+        LoadErr::ChainSize => b"the certificate chain is too long",
+        LoadErr::CertName => b"the server's certificate names no DNS name or IP address (subjectAltName)",
+    }
+}
+
+/// The process: the arguments, start-up, the server's turns. The result is the exit code.
+pub fn program<S: Sys>(s: S) -> (code: i32) {
+    let mut h = Rec::new(s);
+    let argv = h.args();
+    let (files, sock, _) = match start(&mut h, &argv) {
+        Ok(x) => x,
+        Err(e) => {
+            h.write(2, refusal_line(&e, &argv).as_slice());
+            return 1;
+        },
+    };
+    let mut io = Host { rec: h, sock };
+    let mut cfg: Option<ServerConfig> = None;
+    match Server::<ShippedUnits<'_>>::boot(argv.as_slice(), files.as_slice(), true, &mut io, &mut cfg) {
+        Ok(s) => {
+            crate::run(s, &mut io);
+            0
+        },
+        Err(e) => {
+            io.rec.write(2, refusal_line(&Refusal::Load(e), &argv).as_slice());
+            1
+        },
+    }
+}
+
+} // verus!
+
+// What the kernel does for the socket. The calls are proved: `started` is every option set and `turned` says no later call
+// sets one, so the server asks for no ICMP error (IP_RECVERR), no ECN field (IP_RECVTOS) and no flow label.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14
+//= type=exception
+//= reason=Every datagram is at most MAX_DATAGRAM, and a path that fails the 1200-byte probe gets only probes and CONNECTION_CLOSE (3d2's P17 gate, Paths::mtu_failed in conn.rs).
+//# QUIC MUST NOT be used if the network path cannot support a
+//# maximum datagram size of at least 1200 bytes.
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.7
+//= type=exception
+//= reason=The server sets no flow label (option_calls, sockaddr_bytes); any label is the kernel's (carryover sc-cf-shell-exceptions).
+//# The flow label generation MUST be designed to minimize the chances of
+//# linkability with a previously used flow label, as a stable flow label
+//# would enable correlating activity on multiple paths; see Section 9.5.
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2.1
+//= type=exception
+//= reason=The server asks for no ICMP error (started, turned), and with PMTUDISC_PROBE set the kernel ignores ICMP's PMTU for our sends (carryover sc-cf-shell-exceptions).
+//# An endpoint MUST ignore an ICMP message that claims the PMTU has
+//# decreased below QUIC's smallest allowed maximum datagram size.
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2.1
+//= type=exception
+//= reason=The server asks for no ICMP error (started, turned), and with PMTUDISC_PROBE set the kernel ignores ICMP's PMTU for our sends (carryover sc-cf-shell-exceptions).
+//# ICMP message validation MUST include matching IP addresses and UDP
+//# ports [RFC8085] and, when possible, connection IDs to an active QUIC
+//# session.
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2.1
+//= type=exception
+//= reason=The server asks for no ICMP error (started, turned), and with PMTUDISC_PROBE set the kernel ignores ICMP's PMTU for our sends (carryover sc-cf-shell-exceptions).
+//# An endpoint MUST NOT increase the PMTU based on ICMP messages; see
+//# Item 6 in Section 3 of [DPLPMTUD].
