@@ -59,7 +59,7 @@ verus_run() {
     # shellcheck disable=SC2086
     (cd "crates/$1" && LD_PRELOAD=$pre cargo verus focus $vf -- --rlimit 4 --no-cheating $nl $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
     if [ $# -eq 1 ]; then
-        case $1 in quic|quictls|byteq|shell|loader) lim="--max 8000000" ;; *) lim= ;; esac
+        case $1 in quic|quictls|byteq|shell|loader|textgate) lim="--max 8000000" ;; *) lim= ;; esac
         # shellcheck disable=SC2086
         python3 -I "$tools/rl.py" --gate "$1" --pin "$tools/verus-pin.txt" $lim "$b.json"
     else
@@ -105,10 +105,9 @@ if [ -n "$crates" ]; then
 fi
 step duvet duvet report
 step deps "$root/scripts/deps-gate.sh" "$root"
-step escape "$root/scripts/escape-gate.sh" "$root"
 step cost-charge "$root/scripts/cost-charge.sh" "$root"
 step quotes "$root/scripts/check-quotes.sh"
-step conflict-markers "$root/scripts/conflict-markers.sh" "$root"
+step textgate "$root/scripts/textgate.sh" "$root"
 step proof-callers "$root/scripts/proof-callers.sh" "$root"
 step gates-wired "$root/scripts/gates-wired.sh" "$root"
 step stub-gate "$root/scripts/stub-gate.sh" "$root"  # lists SC-STUB markers off main; verify.sh fails on any

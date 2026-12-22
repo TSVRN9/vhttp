@@ -423,6 +423,7 @@ dependencies = [
  "libc",
  "loader",
  "shell",
+ "textgate",
 ]
 
 [[package]]
@@ -733,6 +734,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "textgate"
+version = "0.1.0"
+dependencies = [
+ "vstd",
 ]
 
 [[package]]
