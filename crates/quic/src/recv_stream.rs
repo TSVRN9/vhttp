@@ -1056,43 +1056,12 @@ proof fn lemma_data_step(id: u64, s: SpecRecv, off: nat, data: Seq<u8>, fin: boo
     }
 }
 
-/// An event after ones that do not end the stream keeps `recv_events_ok`.
-proof fn lemma_events_push(evs: Seq<SpecStreamEvent>, e: SpecStreamEvent, id: u64)
-    requires
-        recv_events_ok(evs, id),
-        evs.len() > 0 ==> !ends_stream(evs.last()),
-        recv_event_ok(e, id, true),
-    ensures
-        recv_events_ok(evs.push(e), id),
-{
-    let s = evs.push(e);
-    assert forall|i: int| #![trigger s[i]] 0 <= i < s.len() implies recv_event_ok(s[i], id, i == s.len() - 1) by {
-        if i < evs.len() {
-            assert(s[i] == evs[i]);
-            assert(recv_event_ok(evs[i], id, i == evs.len() - 1));
-        }
-    }
-}
-
-/// The prefix grows by the bytes delivered.
-proof fn lemma_prefix_grow(m: Map<nat, u8>, d: nat, d2: nat, n: nat)
-    requires
-        d <= d2 <= n,
-    ensures
-        rfc_prefix(m, d) + rfc_prefix(m, n).subrange(d as int, d2 as int) == rfc_prefix(m, d2),
-        rfc_prefix(m, n).subrange(d as int, d2 as int).len() == d2 - d,
-{
-    assert(rfc_prefix(m, d) + rfc_prefix(m, n).subrange(d as int, d2 as int) =~= rfc_prefix(m, d2));
-}
-
 proof fn lemma_deliver_step(id: u64, s: SpecRecv, max: nat)
     requires
         recv_inv(id, s),
     ensures
         recv_step_facts(id, s, recv_deliver(id, s, max)),
 {
-    hide(recv_events_ok);
-    hide(rfc_prefix);
     reveal(recv_deliver);
     let s2 = recv_deliver(id, s, max);
     assert(s.ins =~= s2.ins.subrange(0, s.ins.len() as int));
@@ -1106,7 +1075,8 @@ proof fn lemma_deliver_step(id: u64, s: SpecRecv, max: nat)
     let d2 = s2.delivered;
     lemma_contiguous_exists(m);
     lemma_contiguous_le(m, s.high);
-    lemma_prefix_grow(m, d, d2, n);
+    // The prefix grows by the bytes delivered.
+    assert(rfc_prefix(m, d) + rfc_prefix(m, n).subrange(d as int, d2 as int) =~= rfc_prefix(m, d2));
     let done = s.state is DataRecvd && s.final_size == Some(d2);
     if d2 > d || done {
         let e = SpecStreamEvent::Data {
@@ -1116,8 +1086,21 @@ proof fn lemma_deliver_step(id: u64, s: SpecRecv, max: nat)
         };
         lemma_data_of_push(s.events, e);
         assert(s2.events == s.events.push(e));
-        assert(e->Data_data.len() == d2 - d);
-        lemma_events_push(s.events, e, id);
+        assert forall|i: int|
+            #![trigger s2.events[i]]
+            0 <= i < s2.events.len() implies recv_event_ok(
+            s2.events[i],
+            id,
+            i == s2.events.len() - 1,
+        ) by {
+            if i < s.events.len() {
+                assert(s2.events[i] == s.events[i]);
+                assert(recv_event_ok(s.events[i], id, i == s.events.len() - 1));
+                if i == s.events.len() - 1 {
+                    assert(!ends_stream(s.events.last()));
+                }
+            }
+        }
     }
     assert(s.events.is_prefix_of(s2.events)) by {
         assert(s.events =~= s2.events.subrange(0, s.events.len() as int));
@@ -1136,7 +1119,21 @@ proof fn lemma_reset_step(id: u64, s: SpecRecv, code: u64, fs: nat)
         let e = SpecStreamEvent::Reset { id, code };
         lemma_data_of_push(s.events, e);
         assert(data_of(s2.events) =~= data_of(s.events));
-        lemma_events_push(s.events, e, id);
+        assert forall|i: int|
+            #![trigger s2.events[i]]
+            0 <= i < s2.events.len() implies recv_event_ok(
+            s2.events[i],
+            id,
+            i == s2.events.len() - 1,
+        ) by {
+            if i < s.events.len() {
+                assert(s2.events[i] == s.events[i]);
+                assert(recv_event_ok(s.events[i], id, i == s.events.len() - 1));
+                if i == s.events.len() - 1 {
+                    assert(!ends_stream(s.events.last()));
+                }
+            }
+        }
     }
     assert(s.events.is_prefix_of(s2.events)) by {
         assert(s.events =~= s2.events.subrange(0, s.events.len() as int));

@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/recv_stream.rs b/crates/quic/src/recv_stream.rs
-index 7d416e9c..42ef8815 100644
+index 1637faa4..e6dcf46d 100644
 --- a/crates/quic/src/recv_stream.rs
 +++ b/crates/quic/src/recv_stream.rs
 @@ -185,7 +185,7 @@ pub open spec fn recv_data(id: u64, s: SpecRecv, off: nat, data: Seq<u8>, fin: b
@@ -11,7 +11,7 @@ index 7d416e9c..42ef8815 100644
                  end
              } else {
                  s.high
-@@ -2334,7 +2334,7 @@ impl RecvStream {
+@@ -2331,7 +2331,7 @@ impl RecvStream {
          } else {
              self.final_size
          };
@@ -20,7 +20,7 @@ index 7d416e9c..42ef8815 100644
              end
          } else {
              self.high
-@@ -2392,7 +2392,7 @@ impl RecvStream {
+@@ -2389,7 +2389,7 @@ impl RecvStream {
          } else {
              self.final_size
          };
