@@ -815,6 +815,8 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     if r.is_some() { return r; }
     let r = crate::tv_rule_eq::r_eq_sub(a, op, x, y);
     if r.is_some() { return r; }
+    let r = crate::tv_rule_eq::r_eq_low(a, op, x, y);
+    if r.is_some() { return r; }
     let r = crate::tv_rule_bool::r_bool(a, op, x, y);
     if r.is_some() { return r; }
     let r = r_bound(a, op, x, y);

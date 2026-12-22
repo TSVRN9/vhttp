@@ -369,7 +369,7 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
     if why.len() >= 200 || STEPS.get() == 0 { return; }
     let loud = std::env::var("TV_TRACE").ok().and_then(|n| u64::from_str_radix(&n, 16).ok()) == Some(cx.sym);
     let (code, at, gs): (&[u8], u64, &Vec<Rg>) = (&cx.code, cx.sym, &cx.gs);
-    let with = |t: usize, v: u64| fs.iter().map(|x| Fact { t: x.t, v: x.v }).chain([Fact { t, v }]).collect::<Vec<_>>();
+    let with = |a: &Arena, t: usize, v: u64| { let mut l = fs.iter().map(|x| Fact { t: x.t, v: x.v }).collect::<Vec<_>>(); x86::tv_mx::add_fact(a, &mut l, t, v); l };
     let say = |a: &Arena, m: &MS, w: String| if loud { println!("  TRACE {:x} {w}; facts {}; regs {}", m.pc, fs.iter().map(|f| format!("{}={:x}", show(a, f.t, 5), f.v)).collect::<Vec<_>>().join(" "),
         m.g.iter().enumerate().map(|(k, t)| format!("{k}:{}", show(a, *t, 5))).collect::<Vec<_>>().join(" ")) };
     for _ in 0..4000 {
@@ -381,7 +381,7 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
             }
         }
         if let Some((t, ks)) = x86::tv_case::cases(cx, a, fs, &m) {
-            for k in ks { trace(a, &with(t, k), cx, x86::tv_mx::ms_clone(&m, m.pc), l0, why); }
+            for k in ks { { let l = with(a, t, k); trace(a, &l, cx, x86::tv_mx::ms_clone(&m, m.pc), l0, why); } }
             return;
         }
         let Some((i, l)) = m.pc.checked_sub(at).and_then(|o| dis(code.get(o as usize..)?, m.pc)) else { { let w = if matches!(l0, ML::Call(_)) { "a callee that is not the MIR run's" } else { "a callee without a row" }; why.push(w.into()); return say(a, &m, w.into()) } };
@@ -401,7 +401,7 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
                     _ => "no int".into(),
                 };
                 if let Some((t, ks)) = x86::tv_case::a_byte(a, fs) {
-                    for k in ks { trace(a, &with(t, k), cx, x86::tv_mx::ms_clone(&before, pc), l0, why); }
+                    for k in ks { { let l = with(a, t, k); trace(a, &l, cx, x86::tv_mx::ms_clone(&before, pc), l0, why); } }
                     return;
                 }
                 why.push("return".into());
@@ -412,7 +412,7 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
                 Some(v) => m.pc = if v == 1 { t } else { f },
                 None => {
                     for (v, to) in [(1, t), (0, f)] {
-                        trace(a, &with(c, v), cx, x86::tv_mx::ms_clone(&m, to), l0, why);
+                        { let l = with(a, c, v); trace(a, &l, cx, x86::tv_mx::ms_clone(&m, to), l0, why); }
                     }
                     return;
                 },

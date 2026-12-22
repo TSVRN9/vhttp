@@ -212,29 +212,14 @@ pub fn rsp_down(a: &Arena, t: usize, stk: u64) -> (r: Option<u64>)
 
 // ---- facts ----
 
-/// Records that `t` has the value `v`, and what that says of the comparison under a negation.
+/// Records that `t` has the value `v`, and what that says of its parts.
 pub fn add_fact(a: &Arena, facts: &mut Vec<Fact>, t: usize, v: u64)
     requires a.wf(), a.has(t), facts_in(a.ns@, old(facts)@),
     ensures
         facts_in(a.ns@, final(facts)@), final(facts)@.len() >= old(facts)@.len(), final(facts)@.take(old(facts)@.len() as int) == old(facts)@,
         forall|q: Rho| #[trigger] facts_ok(a.ns@, q, final(facts)@) <== facts_ok(a.ns@, q, old(facts)@) && val(a.ns@, q, t) == v,
 {
-    let ghost f0 = facts@;
-    facts.push(Fact { t, v });
-    proof { assert(facts@.take(f0.len() as int) =~= f0); }
-    if let Node::Bin(Op::Eq, x, y) = a.ns[t] {
-        proof { lemma_node_bin(*a, t, Op::Eq, x, y); }
-        if let Some(c) = as_const(a, y) {
-            proof { lemma_node_const(*a, y, c); }
-            if v == 1 {
-                facts.push(Fact { t: x, v: c });
-                proof { assert(facts@.take(f0.len() as int) =~= f0); }
-            } else if v == 0 && c == 0 && cmp_node(a, x) {
-                facts.push(Fact { t: x, v: 1 });
-                proof { assert(facts@.take(f0.len() as int) =~= f0); }
-            }
-        }
-    }
+    crate::tv_facts::deep(a, facts, t, v, 8);
 }
 
 /// Results `simp1` already has, by the id of the term modulo the length: (term, result), or `usize::MAX` for none. A term is a graph with much

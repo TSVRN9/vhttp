@@ -105,6 +105,7 @@ pub mod tv_rule_div;
 pub mod tv_canon;
 pub mod tv_lin;
 pub mod tv_ord;
+pub mod tv_facts;
 pub mod tv_rule_bool;
 pub mod tv_rule_brw;
 pub mod tv_rule_eq;
