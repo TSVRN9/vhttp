@@ -38,5 +38,21 @@ state alone, so a crash state of the pair is a crash state of the one in motion 
 - `sync(&mut self) -> Result<(), IoError>`: on `Ok` every buffered record is synced. All of a batch or none of it survives a
   crash (group commit), so one batch is also an atomic unit.
 - `reset(&mut self) -> Result<(), IoError>`: empties the log atomically, after a checkpoint. Keeps `buffered`.
+- `fits(n)` (spec) says when `append` accepts a record of `n` bytes; `sync` and `reset` say how `room()` changes.
 - Crash: during `sync`, recovery yields `synced` or `synced + buffered`; during `reset`, `synced` or nothing; otherwise
-  `synced`. `history` states this over a whole run: a prefix of what was appended that includes everything acknowledged.
+  `synced` (`lemma_quiet`). These are `wal_yields(img, a, b)` over `steps`.
+- During `open` a crash leaves an image that yields nothing new (`wal_reopens`), so recovery can be repeated.
+
+## The theorem: `db_disk::history`
+
+- `run(&mut wal, &ops)`: for any `ops` (append, sync, reset), every state of the device during operation `k` promises
+  `legal(history before k, ops[k])`: recovery succeeds and yields a prefix of the records appended that includes every one a returned
+  `sync` covered. Only a crash during a reset may find the acknowledged records gone, and then all of them.
+- `recover(dev, m, l)`: `dev` is the device after a crash in state `m`, from which `l` was promised. It returns records `l` allows, fails
+  only if the device is faulty, and keeps the promise at every step, so any number of crashes during recovery are covered.
+
+To use the log under your own invariant, take the `steps` clause of the operation and `promises`; `lemma_promises` shows how.
+
+## Files: `db_disk_file::FileDisk` (unverified)
+
+`FileDisk::create(path, blocks)` and `FileDisk::open(path)`. `create` returns with the zeros and the directory entry durable.

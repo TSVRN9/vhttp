@@ -68,7 +68,8 @@ pub open spec fn promises_all(trace: Seq<Media>, from: int, to: int, l: spec_fn(
     forall|t: int| from <= t < to ==> promises(#[trigger] trace[t], l)
 }
 
-proof fn lemma_promises(pre: DiskState, post: DiskState, p: spec_fn(Image) -> bool, l: spec_fn(Records) -> bool)
+/// From an operation's `steps` clause to promises about each state it went through.
+pub proof fn lemma_promises(pre: DiskState, post: DiskState, p: spec_fn(Image) -> bool, l: spec_fn(Records) -> bool)
     requires
         steps(pre, post, p),
         forall|img: Image| #[trigger] p(img) ==> wal_good(img) && forall|r: Records| #[trigger] recovers(img, r) ==> l(r),
