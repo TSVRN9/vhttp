@@ -1201,6 +1201,8 @@ pub proof fn sat_h3s_pump(c: SpecConn) -> (r: SpecH3Server)
         h3s_inv(r),
         h3s_step_pump(r, r, Seq::empty(), Seq::empty()),
 {
+    broadcast use crate::api_spec::ld_run::group_ld_grew;
+
     reveal(h3s_step_pump);
     reveal(crate::api_spec::h3s_ensures::h3s_talked);
     reveal(conn_rec_kept);

@@ -1215,6 +1215,7 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
 
 /// The stream ops after the datagram: release, the events polled, one backlog step, an empty write, a reset and a
 /// STOP_SENDING.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -1222,17 +1223,11 @@ proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
         conn_step_stream_release(w.zs, w.zr, 0),
         conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec()),
         conn_step_backlog_step(w.ze, w.zb),
-        conn_step_stream_write(w.zb, w.zw, 0, Seq::empty(), false, Ok(0)),
-        conn_step_stream_reset(w.zw, w.zt, 0, 0),
-        conn_step_stream_stop_sending(w.zt, w.zu, 0, 0),
 {
     reveal(crate::api::recovery::burst_ok);
     lemma_sat_open_limits(w, p);
     lemma_sat_crypto(w.zs);
     crate::conn::lemma_rec_kept_same(w.zr, w.ze);
-    crate::conn::lemma_rec_kept_same(w.zb, w.zw);
-    crate::conn::lemma_rec_kept_same(w.zw, w.zt);
-    crate::conn::lemma_rec_kept_same(w.zt, w.zu);
     crate::api::recovery::lemma_sat_rec_chain();
     reveal(crate::conn::conn_rec_kept);
     crate::api_spec::ld_run::lemma_sat_ld();
@@ -1241,6 +1236,27 @@ proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
     super::unfold::lemma_unfold_v_done_state(w.ze);
     super::unfold::lemma_unfold_v_done_state(w.zb);
     reveal(done_rec_to);
+    let eb = p.evb;
+    assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
+    assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
+}
+
+/// The application's writes, reset and STOP_SENDING.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_writes(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_stream_write(w.zb, w.zw, 0, Seq::empty(), false, Ok(0)),
+        conn_step_stream_reset(w.zw, w.zt, 0, 0),
+        conn_step_stream_stop_sending(w.zt, w.zu, 0, 0),
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_crypto(w.zs);
+    crate::conn::lemma_rec_kept_same(w.zb, w.zw);
+    crate::conn::lemma_rec_kept_same(w.zw, w.zt);
+    crate::conn::lemma_rec_kept_same(w.zt, w.zu);
+    crate::api_spec::ld_run::lemma_sat_ld();
     let eb = p.evb;
     assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
@@ -1281,6 +1297,7 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_dgram(w, p);
     lemma_sat_open_send(w, p);
     lemma_sat_open_app(w, p);
+    lemma_sat_open_writes(w, p);
     lemma_sat_open_close(w, p);
     lemma_sat_open_limits(w, p);
     assert(sat_open_ready(w.zu, w.tp_peer));

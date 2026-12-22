@@ -28,6 +28,8 @@ pub mod h3s_view;
 pub mod evict;
 /// RFC 9002 over a connection's whole life: every step its loss recovery took.
 pub mod ld_run;
+#[cfg(verus_keep_ghost)]
+pub mod ld_thm;
 pub mod p10a;
 pub mod p4d;
 /// Proof only.

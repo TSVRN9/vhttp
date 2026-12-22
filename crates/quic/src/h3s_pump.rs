@@ -109,6 +109,8 @@ pub proof fn lemma_pump_kept_refl(c: SpecConn)
     ensures
         pump_kept(c, c),
 {
+    broadcast use crate::api_spec::ld_run::group_ld_grew;
+
     lemma_keeps_later_refl(c);
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
@@ -121,6 +123,8 @@ pub proof fn lemma_pump_kept_trans(c2: SpecConn, c1: SpecConn, c0: SpecConn)
     ensures
         pump_kept(c2, c0),
 {
+    broadcast use crate::api_spec::ld_run::group_ld_grew;
+
     lemma_keeps_later_trans(c2, c1, c0);
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);

@@ -1347,6 +1347,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         assert(sat_open_zp(w));
         assert(sat_open_views(w, p));
         assert(sat_open_streams(w, p));
+        crate::api_spec::ld_run::lemma_sat_ld();
         assert(sat_open_lcs(w));
         assert(sat_open_base(w, p));
         lemma_sat_open(w, p);

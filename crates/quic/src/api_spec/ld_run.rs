@@ -262,7 +262,9 @@ pub open spec fn rec_act(v: SpecRecovery, w: SpecRecovery, a: LdState, act: LdAc
 /// From `a`, step `act` as RFC 9002 allows it leads to `b`.
 pub open spec fn ld_step(a: LdState, act: LdAct, b: LdState) -> bool {
     match act {
-        LdAct::Number { k, n } => a.next[sp(k)] <= n && b == (LdState { next: a.next.update(sp(k), (n + 1) as u64), ..a }),
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+        //# The packet number is an integer in the range 0 to 2^62-1.
+        LdAct::Number { k, n } => a.next[sp(k)] <= n < crate::codes::PN_MAX && b == (LdState { next: a.next.update(sp(k), (n + 1) as u64), ..a }),
         LdAct::Sent { k, r, probe } => sent_step(a, b, k, r, probe),
         LdAct::Named { k, largest } => named_step(a, b, k, largest),
         LdAct::Acked { k, lo, hi, i, j } => acked_step(a, b, k, lo, hi, i, j),
