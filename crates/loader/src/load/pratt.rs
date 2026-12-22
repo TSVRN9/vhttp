@@ -2436,6 +2436,14 @@ proof fn lemma_check_nodes_iter(sv: Seq<SpecNode>, sh: PrattShape, i: int, ok: b
     lemma_check_nodes_step(sh, i as nat, work, w);
 }
 
+/// `c_check_nodes_upto` at its ends.
+proof fn lemma_c_upto_ends(sh: PrattShape)
+    ensures
+        c_check_nodes_upto(sh, 0) == 0,
+        c_check_nodes(sh) == c_check_nodes_upto(sh, sh.q.len()),
+{
+}
+
 /// The shape has one q per node.
 proof fn lemma_shape_q_len(ns: Seq<Node>, fs: Seq<Factor>, nf: Seq<(u64, u64)>)
     ensures
@@ -2455,12 +2463,21 @@ pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, 
         r.0 == nodes_ok(nodes_view(ns@, fs@, nf@)),
         r.1@ == c_check_nodes(shape(ns@, fs@, nf@)),
 {
+    // carried through the loop, never unfolded in it
+    hide(layout_wf);
+    hide(node_view);
+    hide(node_ok);
+    hide(nodes_ok);
+    hide(c_check_node);
+    hide(c_check_nodes);
+    hide(c_check_nodes_upto);
     let ghost mut work: nat = 0;
     let ghost sh = shape(ns@, fs@, nf@);
     let ghost sv = nodes_view(ns@, fs@, nf@);
     let mut ok = true;
     let mut i: usize = 0;
     proof {
+        lemma_c_upto_ends(sh);
         lemma_ok_upto_ends(sv);
     }
     while i < ns.len()

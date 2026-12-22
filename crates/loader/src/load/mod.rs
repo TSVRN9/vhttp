@@ -1212,6 +1212,42 @@ pub fn key_x(kd: &[u8], kc: &Option<Vec<u8>>) -> (r: (Result<(SigningKey, PubKey
     }
 }
 
+/// `parse_all`'s refusal: one certificate that does not parse.
+proof fn lemma_parse_fail(cd: Seq<Seq<u8>>, i: int)
+    requires
+        0 <= i < cd.len(),
+        spec_cert(cd[i]) is None,
+    ensures
+        !all_parse(cd),
+{
+    reveal(all_parse);
+}
+
+/// `parse_all`'s end: every certificate parsed, its fields at the ranges found.
+proof fn lemma_parse_done(cd: Seq<Seq<u8>>, chain: Seq<Vec<u8>>, v: Seq<CertInfo>)
+    requires
+        cd.len() == chain.len(),
+        v.len() == chain.len(),
+        forall|j: int| 0 <= j < v.len() ==> spec_cert(cd[j]) == Some((#[trigger] v[j])@.info(chain[j]@)) && cert_wf(
+            v[j]@,
+            chain[j]@.len() as int,
+        ),
+    ensures
+        all_parse(cd),
+        ranges_wf(chain, v),
+        infos(cd) == cinfo(chain, v),
+{
+    reveal(all_parse);
+    reveal(infos);
+    assert forall|j: int| 0 <= j < cd.len() implies (#[trigger] spec_cert(cd[j])) is Some by {
+        assert(spec_cert(cd[j]) == Some(v[j]@.info(chain[j]@)));
+    }
+    assert forall|j: int| 0 <= j < v.len() implies #[trigger] infos(cd)[j] == cinfo(chain, v)[j] by {
+        assert(spec_cert(cd[j]) == Some(v[j]@.info(chain[j]@)));
+    }
+    assert(infos(cd) =~= cinfo(chain, v));
+}
+
 /// Every certificate's fields (`all_parse`, `infos`), at most 703 + 139 |c| units per certificate.
 fn parse_all(chain: &Vec<Vec<u8>>) -> (r: (Option<Vec<CertInfo>>, Ghost<nat>))
     ensures
@@ -1224,8 +1260,6 @@ fn parse_all(chain: &Vec<Vec<u8>>) -> (r: (Option<Vec<CertInfo>>, Ghost<nat>))
         },
         r.1@ <= 703 * chain@.len() + 139 * tot(chain.deep_view()),
 {
-    reveal(all_parse);
-    reveal(infos);
     let ghost cd = chain.deep_view();
     let ghost mut work: nat = 0;
     let mut v: Vec<CertInfo> = Vec::with_capacity(chain.len());
@@ -1257,7 +1291,7 @@ fn parse_all(chain: &Vec<Vec<u8>>) -> (r: (Option<Vec<CertInfo>>, Ghost<nat>))
         match cr {
             None => {
                 proof {
-                    reveal(all_parse);
+                    lemma_parse_fail(cd, i as int);
                     lemma_tot_take(cd, i as int);
                     assert(cd.take(chain@.len() as int) =~= cd);
                     lemma_tot_mono(cd, i as int + 1);
@@ -1269,13 +1303,7 @@ fn parse_all(chain: &Vec<Vec<u8>>) -> (r: (Option<Vec<CertInfo>>, Ghost<nat>))
         i += 1;
     }
     proof {
-        assert forall|j: int| 0 <= j < cd.len() implies (#[trigger] spec_cert(cd[j])) is Some by {
-            assert(spec_cert(cd[j]) == Some(v@[j]@.info(chain@[j]@)));
-        }
-        assert forall|j: int| 0 <= j < v@.len() implies #[trigger] infos(cd)[j] == cinfo(chain@, v@)[j] by {
-            assert(spec_cert(cd[j]) == Some(v@[j]@.info(chain@[j]@)));
-        }
-        assert(infos(cd) =~= cinfo(chain@, v@));
+        lemma_parse_done(cd, chain@, v@);
         assert(cd.take(chain@.len() as int) =~= cd);
     }
     (Some(v), Ghost(work))
