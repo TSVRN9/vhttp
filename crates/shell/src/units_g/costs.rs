@@ -35,10 +35,10 @@ pub const RESP_PER_UNIT: u64 = 1;
 pub const SHELL_OPS: u64 = 0x100;
 
 /// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` per path.
-pub const PATH_SCAN: u64 = 80;
+pub const PATH_SCAN: u64 = 160;
 
 /// One address comparison: 19 bytes and the step.
-pub const ADDR_CMP: u64 = 20;
+pub const ADDR_CMP: u64 = 40;
 
 /// The bytes one `poll_cid_updates` is charged for at `UPDATES_CAP` updates.
 pub open spec fn poll_bytes() -> nat {
@@ -222,6 +222,24 @@ pub proof fn lemma_q_le(d1: nat, d2: nat, m: nat)
         requires
             d1 <= d2,
     ;
+}
+
+/// A stopping server's two calls on a connection cost less than a timer's one.
+pub proof fn lemma_part_cost(m: nat)
+    requires
+        m <= quictls::api::mem_qs(),
+    ensures
+        quictls::api::x_qs_call(m) <= x_q(0),
+        quictls::api::x_qs_body(0, m) + x_q(0) <= x_q(QS_EVENTS_CAP as nat),
+{
+    lemma_q_le(B_PUMP as nat, B_PUMP as nat, m);
+    lemma_envelope_values();
+    quictls::api::lemma_qs_cost_values();
+    let a = quictls::api::c_qs_byte();
+    let u = quictls::api::c_qs_unit() + 0x1_0000 * 25;
+    assert(B_PUMP == 4096 && QS_EVENTS_CAP == 0x10_0264);
+    assert(x_q(B_PUMP as nat) == a * 4097 + u);
+    assert(x_q(QS_EVENTS_CAP as nat) == a * 1049189 + u);
 }
 
 /// The route table at its caps (`table_wf`) is within `ROUTE_N` entries.

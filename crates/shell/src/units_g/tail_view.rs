@@ -68,7 +68,7 @@ pub open spec fn tail_views(
 /// `base` against the view `old` before the unit: every other slot and timer and the settings unchanged, slot `c`
 /// present (new or not), its size the slot count.
 pub open spec fn base_ok(old: SpecServer, base: SpecServer, c: ConnId) -> bool {
-    &&& base.cfg == old.cfg && base.last_now == old.last_now
+    &&& base.cfg == old.cfg && base.stop == old.stop && base.last_now == old.last_now
     &&& base.slots.contains_key(c)
     &&& base.slots.dom() == old.slots.dom().insert(c)
     &&& base.slots.dom().len() <= MAX_CONNS

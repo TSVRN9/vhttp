@@ -3,15 +3,13 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use loader::load::names::covers;
-#[cfg(verus_keep_ghost)]
-use super::conns::{open_slot, swapped};
-#[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_view::SpecH3;
 #[cfg(verus_keep_ghost)]
-use h3::message::{SpecRequest, SpecResponse};
+use h3::conn::spec_responses::response_wire;
+#[cfg(verus_keep_ghost)]
+use h3::message::SpecRequest;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::h3s_compose::{h3s_step_pump, h3s_step_send_body};
 #[cfg(verus_keep_ghost)]
@@ -23,9 +21,7 @@ use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::h3s_next_req;
-#[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_step::{respond_step, send_body_step};
+use quictls::api_spec::qs_step::send_body_step;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::SpecQuicServer;
 
@@ -79,34 +75,25 @@ pub proof fn lemma_pump_swaps_queue(
     reveal(h3s_step_pump);
 }
 
-/// MC-10: any response the connection can send answers the next request, whatever that request asked, unless its authority is
-/// not one the certificate names (`authority_judged`: 421): else the statement names neither the handler nor the request.
-pub proof fn lemma_any_response_answers(
-    s: SpecServer,
-    c: ConnId,
-    id: u64,
-    resp: SpecResponse,
-    fin: bool,
-    q: SpecQuicServer,
-    ev: Seq<AppEvent>,
-    r: Result<(), SendError>,
-)
+/// MC-10 (closed by phase-cl-httpgapsh): a request stream was sent something that is not, whole, the response the bytes heard
+/// there are owed (`reply_to`: the handler's, 421, 431 or 501).
+pub proof fn lemma_any_response_rejects(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, id: u64)
     requires
-        open_slot(s, c),
-        respond_step(s.slots[c].q, id, resp, fin, q, ev, r),
-        h3s_next_req(s.slots[c].q.h3s, id),
-        r != Err::<(), SendError>(SendError::Busy),
-        s.slots[c].q.h3s.held.contains_key(id),
-        covers(cert_names(s.cfg), s.slots[c].q.h3s.held[id].authority),
+        0 <= i < run.len(),
+        run[i].slots.contains_key(c),
+        id % 4 == 0,
+        run[i].slots[c].q.h3s.v_emitted(id).len() > 0,
+        !(reply_to(run[i].cfg, run[i].slots[c].q.h3s.v_heard(id)) matches Some(r) && response_wire(run[i].slots[c].q.h3s.v_emitted(id), r)),
     ensures
-        unit_ok(s, Unit::Slot { c }, swapped(s, c, q)),
+        !server_ok_run(h, cfg, run, units),
 {
-    let t = swapped(s, c, q);
-    assert(t.slots.dom() =~= s.slots.dom());
-    assert(shell_answered(s.slots[c].q, t.slots[c].q));
-    assert(shell_sent(s.slots[c].q, t.slots[c].q));
-    assert(units_frame(s, t, Some(c)));
-    assert(authority_judged(cert_names(s.cfg), s.slots[c].q, t.slots[c].q));
+    let v = run[i].slots[c].q.h3s;
+    if server_ok_run(h, cfg, run, units) {
+        reveal(answers_ok);
+        reveal(conn_replied);
+        assert(slots_answered(run[i]));
+        assert(replied(run[i].cfg, v.v_heard(id), v.v_emitted(id)));
+    }
 }
 
 } // verus!

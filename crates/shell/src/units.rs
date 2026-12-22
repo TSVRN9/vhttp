@@ -10,12 +10,17 @@
 //! - nothing more of T7 than `lemma_wf`'s sum: `mem_len()` is the slots' `mem` plus the server's own tables
 //!   (`slots_mem`, `tables_mem`), and `compose::lemma_mem_sum` bounds that sum by `MEM_TOTAL()`.
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::api::qs_told;
+#[cfg(verus_keep_ghost)]
+use quic::route::MAX_CONNS;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::config_of;
+use loader::load::{allowed_load_err, config_of};
+use loader::load::LoadErr;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -41,6 +46,9 @@ use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_hs_dl_spec;
 use quictls::api::hs_open;
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::SpecQuicServer;
+
+#[cfg(verus_keep_ghost)]
+use crate::wire::{came, got_of, sent_of};
 
 verus! {
 
@@ -75,6 +83,7 @@ pub open spec fn hs_slot_ok(s: SpecSlot, c: ConnId, timers: Map<ConnId, u64>) ->
 pub open spec fn booted(s: SpecServer) -> bool {
     &&& s.hist == seq![Ev::Start { cfg: s.cfg }]
     &&& first_view(s)
+    &&& !s.stop
 }
 
 /// What `record` takes: an `Io` observation `observe_ok` admits, a clock read with its monotone `now`.
@@ -169,24 +178,23 @@ pub trait Units<'a>: Sized + private::Sealed {
             self.tables_mem() <= mem_tables(),
             // every slot's timer is its connection's next timeout
             timers_armed(self.view()),
+            forall|c: ConnId| #[trigger] self.view().slots.contains_key(c) ==> c < MAX_CONNS,
     ;
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
     /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
     /// `key` is the route table's SipHash key (`RouteApi::new`) and `rkey` the Retry token key (`AdmissionApi`), both
-    /// drawn by `Server::boot` from `Io::random`.
-    fn boot(
-        args: &[Vec<u8>],
-        files: &[Vec<u8>],
-        key: &[u8; 16],
-        rkey: [u8; 32],
-        cfg: &'a mut Option<ServerConfig>,
-    ) -> (r: Option<Self>)
+    /// drawn by `Server::boot` from `Io::random`; the caller wipes its copies.
+    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], rkey: &[u8; 32], cfg: &'a mut Option<ServerConfig>) -> (r: Result<
+        Self,
+        LoadErr,
+    >)
         ensures
-            r matches Some(u) ==> u.view().cfg.retry_key == rkey@,
-            r matches Some(u) ==> u.wf() && booted(u.view()),
-            config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
-            r matches Some(u) ==> u.view().cfg.chains == config_of(
+            r matches Ok(u) ==> u.view().cfg.retry_key == rkey@,
+            r matches Ok(u) ==> u.wf() && booted(u.view()),
+            r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is Some,
+            r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
+            r matches Ok(u) ==> u.view().cfg.chains == config_of(
                 args@.map_values(|v: Vec<u8>| v@),
                 files@.map_values(|v: Vec<u8>| v@),
             )->Some_0.chains,
@@ -200,6 +208,58 @@ pub trait Units<'a>: Sized + private::Sealed {
         ensures
             final(self).wf(),
             observe_ok(old(self).view(), e@, final(self).view()),
+    ;
+
+    /// The operator asked the server to stop: recorded, and from now on no connection is accepted.
+    fn stop(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            observe_ok(old(self).view(), Ev::Stop, final(self).view()),
+    ;
+
+    /// Whether the operator asked the server to stop.
+    fn stopping(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().stop,
+    ;
+
+    /// Whether slot `c` holds a connection.
+    fn holds(&self, c: ConnId) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().slots.contains_key(c),
+    ;
+
+    /// Whether no slot holds a connection: the free ring's length, one step.
+    fn is_empty(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.view().slots.dom() == Set::<ConnId>::empty()),
+    ;
+
+    /// A stopping server's step on slot `c` (`part_step`), then the shell's own calls on that slot, which stays.
+    fn part(&mut self, c: ConnId, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+        requires
+            old(self).wf(),
+            old(self).view().stop,
+            old(self).view().slots.contains_key(c),
+            old(b).n() >= x_timer(old(self).size()),
+        ensures
+            final(self).wf(),
+            unit_ok(old(self).view(), Unit::Part { c, end, now }, r.2@[0]),
+            qs_told(r.2@[0].slots[c].q),
+            end ==> !conn_open(r.2@[0].slots[c].q),
+            r.0 == Some(c) && r.1@ == c,
+            tail_ok(r, final(self).view()),
+            units_frame(old(self).view(), final(self).view(), Some(r.1@)),
+            unit_frame(old(self).view(), final(self).view(), r.0),
+            old(b).n() - final(b).n() <= x_timer(old(self).size()),
     ;
 
     /// The datagram unit (T1, T6): the route over the table as it was decides the branch (`dispatch_ok`); a Version
@@ -219,6 +279,12 @@ pub trait Units<'a>: Sized + private::Sealed {
             d@.len() <= MAX_RECV,
             old(b).n() >= x_datagram(d@.len() as nat, old(self).size()),
         ensures
+            final(io).origin() == old(io).origin(),
+            final(io).got() == old(io).got(),
+            old(io).sent() == sent_of(old(self).view().hist) ==> final(io).sent() == sent_of(
+                final(self).view().hist,
+            ),
+            got_of(final(self).view().hist) == got_of(old(self).view().hist).push(came(from, d@)),
             final(self).wf(),
             drawn_pool(final(rnd)@, old(rnd)@),
             dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
@@ -287,6 +353,11 @@ pub trait Units<'a>: Sized + private::Sealed {
             old(self).view().slots.contains_key(slot),
             old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).size()),
         ensures
+            final(io).origin() == old(io).origin(),
+            final(io).got() == old(io).got(),
+            old(io).sent() == sent_of(old(self).view().hist) ==> final(io).sent() == sent_of(
+                final(self).view().hist,
+            ),
             final(self).wf(),
             sent_ok(old(self).view(), slot, now, final(self).view()),
             polled_out(slot, now, final(self).view()),
@@ -323,6 +394,7 @@ pub open spec fn sat_boot_view(cfg: SpecConfig, route: quic::route::SpecTable) -
         last_now: 0,
         hist: seq![Ev::Start { cfg }],
         size: 0,
+        stop: false,
     }
 }
 

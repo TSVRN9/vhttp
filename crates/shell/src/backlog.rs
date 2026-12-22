@@ -101,7 +101,6 @@ impl IdRing {
         r
     }
 
-    /// Nothing queued: `has_backlog`'s answer.
     /// Each slot is on the ring at most once.
     pub proof fn lemma_unique(&self)
         requires
@@ -113,6 +112,7 @@ impl IdRing {
     {
     }
 
+    /// Nothing queued: `has_backlog`'s answer.
     pub fn is_empty(&self) -> (r: bool)
         requires
             self.wf(),

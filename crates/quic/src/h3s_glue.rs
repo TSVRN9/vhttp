@@ -16,6 +16,8 @@ use crate::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::trans::lemma_v_room_fresh;
 use crate::api_spec::h3s_compose::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::h3s_ensures::h3s_h3_told;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
 use crate::codes::MAX_CID_LEN;
 use crate::aead::KeyPair;
@@ -41,6 +43,8 @@ use crate::conn::{B_PUMP, RAND_LEN};
 use crate::h3_server_api::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_bytes::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_ans::ans_ok;
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
 use crate::h3s_held::*;
@@ -143,6 +147,7 @@ pub struct H3ServerG<C: ConnApi, H: H3Api> {
     pub pend: PendQ,
     /// The connection's streams, or the state they ended in (`h3s_es_inv`, h3s_g1.rs; None: never any).
     pub es: Ghost<Option<Streams>>,
+    pub heard: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub emitted: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub written: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub dropped: Ghost<Set<u64>>,
@@ -158,6 +163,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             started: self.started,
             pending: self.pend.view(),
             reset_ids: Set::empty(),
+            heard: self.heard@,
             emitted: self.emitted@,
             written: self.written@,
             dropped: self.dropped@,
@@ -166,7 +172,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 
     pub open spec fn wf(&self) -> bool {
-        self.wf_at(Seq::empty(), None)
+        &&& self.wf_at(Seq::empty(), None)
+        &&& self.ans_at(Seq::empty())
+    }
+
+    /// What each request stream heard and was written on, against h3 and the transport (`crate::h3s_ans`), with the
+    /// events `bt` still to feed.
+    pub open spec fn ans_at(&self, bt: Seq<SpecStreamEvent>) -> bool {
+        ans_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@, self.heard@)
     }
 
     /// `wf` with the release invariant (ruling H3W-R18a) taken at batch `bt` (the events being fed) and exemption `ex`
@@ -192,6 +205,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         // Ruling H34F5-R3: the queue's sizes.
         &&& self.goaways <= 2
         &&& h3s_qsize(self.pend.view(), self.goaways as nat)
+        // A counted GOAWAY was sent, unless h3 closed or no request ID was left.
+        &&& self.goaways >= 1 ==> h3s_h3_told(self.h3.view())
         // C34 (ruling COORD-R6): the held heads, and no request lost between h3 and the application.
         &&& held_wf(self.held)
         &&& h3s_held_at(self.h3.view(), held_view(self.held), ex)
@@ -215,6 +230,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     {
         self.conn.lemma_wf();
         self.h3.lemma_wf();
+        crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
         lemma_h3s_mem_parts();
         lemma_held_max(self.held);
     }
@@ -470,6 +486,23 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             lemma_g_same(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
+    }
+
+    /// Whether h3 has started (our control stream and SETTINGS are out): before it, `shutdown` has nothing to tell.
+    pub fn h3_started(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().started,
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+            lemma_conn_cost_values();
+        }
+        tick(Tracked(b), 1);
+        self.started
     }
 
     pub fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase)
@@ -904,6 +937,66 @@ proof fn lemma_held_fresh(h: SpecH3)
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// The glue around a connection just accepted (from `c0`, `accept_mid`), a new h3 and an empty queue.
+    fn around(
+        conn: C,
+        h3: H,
+        pend: PendQ,
+        Ghost(d): Ghost<Seq<u8>>,
+        Ghost(path): Ghost<PathId>,
+        Ghost(now): Ghost<u64>,
+        Ghost(rand): Ghost<Seq<u8>>,
+        Ghost(tp): Ghost<TransportParams>,
+        Ghost(keys): Ghost<Seq<Option<crate::aead::SpecKeyPair>>>,
+        Ghost(c0): Ghost<SpecConn>,
+    ) -> (s: Self)
+        requires
+            conn.wf(),
+            h3.wf(),
+            h3_fresh(h3.view()),
+            pend.wf(),
+            pend.view().len() == 0,
+            accept_mid(d, path, now, rand, tp, keys, c0, conn.view()),
+        ensures
+            s.wf(),
+            s.conn == conn,
+            h3s_fresh(s.view()),
+    {
+        let ghost cv = conn.view();
+        let s = H3ServerG {
+            conn,
+            h3,
+            started: false,
+            h3_closed: false,
+            goaways: 0,
+            pend,
+            es: Ghost(h3s_es_next(c0, cv, None)),
+            heard: Ghost(|j: u64| Seq::<u8>::empty()),
+            emitted: Ghost(|j: u64| Seq::<u8>::empty()),
+            written: Ghost(|j: u64| Seq::<u8>::empty()),
+            dropped: Ghost(Set::empty()),
+            held: None,
+        };
+        proof {
+            lemma_held_empty();
+            assert(s.pend.view() =~= Seq::<SpecPending>::empty());
+            lemma_accept_mid_fresh(d, path, now, rand, tp, keys, c0, cv);
+            s.conn.lemma_wf();
+            lemma_rx_step_of(c0, cv);
+            assert(h3s_tracks_none(s.h3.view()));
+            assert forall|x: u64| !(#[trigger] s.h3.view().v_req_known(x)) by {
+                assert(!h3s_tracks(s.h3.view(), x));
+            }
+            lemma_es_init(c0, s.h3.view());
+            crate::h3s_ans::lemma_ans_accept(c0, cv, s.h3.view(), s.emitted@, s.heard@);
+            lemma_ra_accept(c0, cv, s.h3.view(), s.pend.view());
+            lemma_fresh_sizes(s.h3.view(), s.pend.view());
+            lemma_held_fresh(s.h3.view());
+            lemma_ledger_new(s.emitted@, s.written@, s.dropped@, s.pend.view());
+        }
+        s
+    }
+
     pub fn accept(
         d: &[u8],
         path: PathId,
@@ -947,37 +1040,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let pend = PendQ::new(Tracked(b));
         let ghost cv = conn.view();
         let ghost c0 = choose|c0: SpecConn| #[trigger] accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv);
-        let s = H3ServerG {
-            conn,
-            h3,
-            started: false,
-            h3_closed: false,
-            goaways: 0,
-            pend,
-            es: Ghost(h3s_es_next(c0, cv, None)),
-            emitted: Ghost(|j: u64| Seq::<u8>::empty()),
-            written: Ghost(|j: u64| Seq::<u8>::empty()),
-            dropped: Ghost(Set::empty()),
-            held: None,
-        };
         proof {
-            lemma_held_empty();
-            assert(s.pend.view() =~= Seq::<SpecPending>::empty());
             reveal(accept_datagram_step);
             assert(exists|c0: SpecConn| #[trigger] accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv));
-            lemma_accept_mid_fresh(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv);
-            s.conn.lemma_wf();
-            lemma_rx_step_of(c0, cv);
-            assert(h3s_tracks_none(s.h3.view()));
-            assert forall|x: u64| !(#[trigger] s.h3.view().v_req_known(x)) by {
-                assert(!h3s_tracks(s.h3.view(), x));
-            }
-            lemma_es_init(c0, s.h3.view());
-            lemma_ra_accept(c0, cv, s.h3.view(), s.pend.view());
-            lemma_fresh_sizes(s.h3.view(), s.pend.view());
-            lemma_held_fresh(s.h3.view());
-            lemma_ledger_new(s.emitted@, s.written@, s.dropped@, s.pend.view());
         }
+        let s = Self::around(conn, h3, pend, Ghost(d@), Ghost(path), Ghost(now), Ghost(rand@), Ghost(*tp), Ghost(keys.deep_view()), Ghost(c0));
         Some((s, failed))
     }
 }

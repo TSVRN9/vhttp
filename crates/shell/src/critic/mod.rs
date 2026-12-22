@@ -25,8 +25,6 @@ pub mod silent;
 pub mod timers;
 
 #[cfg(verus_keep_ghost)]
-use loader::load::names::covers;
-#[cfg(verus_keep_ghost)]
 use crate::compose::explained;
 #[cfg(verus_keep_ghost)]
 use crate::master::{Act, Fr, Life};
@@ -53,11 +51,11 @@ use quic::lifecycle::Lifecycle;
 #[cfg(verus_keep_ghost)]
 use quic::route::SpecRoute;
 #[cfg(verus_keep_ghost)]
-use h3::message::{SpecRequest, SpecResponse};
+use h3::message::SpecRequest;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::h3s_compose::h3s_step_pump;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::{h3s_next_req, SendError};
+use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]
 use quic::aead::SpecKeyPair;
 #[cfg(verus_keep_ghost)]
@@ -65,7 +63,7 @@ use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::receive_mid_kp;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_step::{receive_step, respond_step, send_body_step};
+use quictls::api_spec::qs_step::{receive_step, send_body_step};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]
@@ -91,7 +89,7 @@ pub proof fn lemma_open_findings(
     x: (u64, SpecRequest, PathId, SpecQuicServer, Seq<AppEvent>, SpecKeyPair, (Seq<u8>, Seq<u8>)),
     mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
     y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, Lifecycle, SpecOutDatagram, (int, int)),
-    z: (Result<usize, SendError>, Result<(), SendError>, SpecResponse),
+    z: Result<usize, SendError>,
     w: (Life, Seq<Act>, (int, int), (u64, u64), Seq<Fr>, SpecOutPacket, (Seq<u8>, Seq<u8>)),
 ) {
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, w.6);
@@ -136,7 +134,7 @@ pub proof fn lemma_open_findings(
     }
 }
 
-/// `lemma_open_findings` for a slot's relations (MC-10, MC-12 to MC-17, MC-27, MC-28).
+/// `lemma_open_findings` for a slot's relations (MC-14 to MC-17, MC-27, MC-28).
 proof fn lemma_open_slot_findings(
     s: SpecServer,
     c: ConnId,
@@ -152,25 +150,17 @@ proof fn lemma_open_slot_findings(
     mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
     k: SpecKeyPair,
     sec: (Seq<u8>, Seq<u8>),
-    a: (Result<usize, SendError>, Result<(), SendError>, SpecResponse),
+    a: Result<usize, SendError>,
 ) {
-    if a.0 is Ok && send_body_step(s.slots[c].q, id, d, true, new, ev, a.0) {
-        http::lemma_body_forgets_requests(s.slots[c].q, id, d, true, new, ev, a.0);
+    if a is Ok && send_body_step(s.slots[c].q, id, d, true, new, ev, a) {
+        http::lemma_body_forgets_requests(s.slots[c].q, id, d, true, new, ev, a);
     }
     if h3s_step_pump(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev) {
         http::lemma_pump_swaps_queue(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev, Seq::empty(), new.h3s.held);
     }
     if conns::open_slot(s, c) {
-        if respond_step(s.slots[c].q, id, a.2, true, new, ev, a.1) && h3s_next_req(s.slots[c].q.h3s, id) && a.1 is Ok && s.slots[c].q.h3s.held.contains_key(id)
-            && covers(cert_names(s.cfg), s.slots[c].q.h3s.held[id].authority) {
-            http::lemma_any_response_answers(s, c, id, a.2, true, new, ev, a.1);
-        }
         let q = s.slots[c].q;
-        conns::lemma_requests_forgotten(s, c);
         conns::lemma_transmit_sends_nothing(s, c, now);
-        if q.h3s.held.contains_key(id) {
-            conns::lemma_request_forged(s, c, id, req);
-        }
         if route_spec(s.route, d) == SpecRoute::Reset(c) && d.len() <= MAX_RECV {
             conns::lemma_reset_swaps_keys(s, c, d, from, now, rnd, new.tls, new.keys);
         }

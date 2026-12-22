@@ -3,7 +3,7 @@
 //! HEADERS payload is fed to a field-section decoder as it arrives (`HeadDec`: the QPACK section machine with the
 //! request fold and the merged-header index, `head_dec`). Every call costs `c_rq_byte()` per byte and `c_rq_call()`:
 //! no amortization, no buffered frame, no output-sensitive term (the head and the trailers go out lazily, `SecRequest`
-//! and `Section`). The result is `rfc_request_stream` of everything received, exactly as `RequestStream` (9b5).
+//! and `SecTrailers`). The result is `rfc_request_stream` of everything received, exactly as `RequestStream` (9b5).
 use crate::codes::*;
 use crate::frame::*;
 use crate::head::*;
@@ -36,7 +36,7 @@ pub open spec fn c_head_done() -> nat {
     0x400
 }
 
-/// A finished trailer section: the section's move, the index's drop, and on refusal the section's.
+/// A finished trailer section: the section's move, and on refusal its drop and the index's.
 pub open spec fn c_tr_done() -> nat {
     0x400
 }
@@ -102,7 +102,7 @@ pub trait HeadDec: Sized {
     ;
 
     /// The complete payload as a trailer section.
-    fn trailers_b(self, cl: Option<u64>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<Section, ReqError>)
+    fn trailers_b(self, cl: Option<u64>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<SecTrailers, ReqError>)
         requires
             self.wf(),
             old(bud).n() >= c_tr_done(),

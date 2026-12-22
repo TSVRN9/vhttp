@@ -134,7 +134,7 @@ pub proof fn lemma_unasked_response_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     requires
         0 <= j < ps.len(),
         0 <= i < ps[j].frames.len(),
-        ps[j].frames[i] matches SpecFrame::Stream { stream_id, .. } && stream_id % 4 == 0 && head_on(h, a, stream_id) is None,
+        ps[j].frames[i] matches SpecFrame::Stream { stream_id, .. } && stream_id % 4 == 0 && owed_reply(h, cfg, a, stream_id) is None,
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
@@ -252,7 +252,7 @@ pub proof fn lemma_groundless_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 pub proof fn lemma_sleeps_on_request_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         !ending(h, cfg, l, a),
-        head_on(h, a, id) is Some,
+        owed_reply(h, cfg, a, id) is Some,
         !stream_stopped(h, a, id),
         !reset_by(frames_in(h, a), id),
         !answered(h, cfg, l, a, id),

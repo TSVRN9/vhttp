@@ -11,6 +11,8 @@
 //! T2-T5 per connection follow from the units' frames (`units_frame`, Review Focus 2): a slot the unit does not touch
 //! keeps its view, so it moved by equality; the touched slot moved by its relation (`slots_moved`).
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::api::qs_told;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p10a::tp_for;
@@ -29,9 +31,14 @@ use quic::route::{ConnId, SpecRoute, MAX_CONNS};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api_spec::qs_step::{accepted_ok, pump_step, receive_step, respond_step, send_body_step, timeout_step, transmit_step};
+use quictls::api_spec::qs_step::{accepted_ok, pump_step, receive_step, respond_step, timeout_step, transmit_step};
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::h3s_held_ok;
+use quic::h3_server_api::{h3s_held_ok, h3s_next_req};
+use quic::h3_server_api::SendError;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use quictls::talked::{lemma_answered_accept, lemma_answered_respond, lemma_answered_step};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::handler::spec_answer;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]
@@ -57,6 +64,7 @@ pub open spec fn explained(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>
 pub open spec fn slots_moved(old: SpecServer, new: SpecServer) -> bool {
     forall|c: ConnId|
         old.slots.contains_key(c) && new.slots.contains_key(c) ==> #[trigger] conn_moved(
+            cert_names(old.cfg),
             old.slots[c].q,
             new.slots[c].q,
         )
@@ -116,7 +124,7 @@ proof fn lemma_run_push_t2(run: Seq<SpecServer>, new: SpecServer)
         assert forall|i: int|
             0 <= i < run2.len() - 1 && #[trigger] run2[i].slots.contains_key(c) && run2[i + 1].slots.contains_key(
                 c,
-            ) implies conn_moved(run2[i].slots[c].q, run2[i + 1].slots[c].q) by {
+            ) implies conn_moved(cert_names(run2[i].cfg), run2[i].slots[c].q, run2[i + 1].slots[c].q) by {
             if i < n {
                 assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
                 assert(run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c));
@@ -129,9 +137,9 @@ proof fn lemma_run_push_t2(run: Seq<SpecServer>, new: SpecServer)
 
 /// C34: a connection moved by one of its relations keeps every answerable request held (each relation
 /// states it of its result, or moves only the connection: `transmit_step`, `qs_poll_cids_step`).
-proof fn lemma_moved_held(a: SpecQuicServer, b: SpecQuicServer)
+proof fn lemma_moved_held(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
     requires
-        conn_moved(a, b),
+        conn_moved(names, a, b),
         h3s_held_ok(a.h3s),
     ensures
         h3s_held_ok(b.h3s),
@@ -141,7 +149,6 @@ proof fn lemma_moved_held(a: SpecQuicServer, b: SpecQuicServer)
     reveal(timeout_step);
     reveal(pump_step);
     reveal(respond_step);
-    reveal(send_body_step);
     reveal(quic::api_spec::h3s_compose::h3s_step_transmit);
     reveal(quictls::api_spec::qs_kp::qs_tx_kp);
 }
@@ -178,8 +185,8 @@ proof fn lemma_run_push_req(run: Seq<SpecServer>, u: Unit, new: SpecServer)
     assert(slots_held(old));
     assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies h3s_held_ok(new.slots[c].q.h3s) by {
         if old.slots.contains_key(c) {
-            assert(conn_moved(old.slots[c].q, new.slots[c].q));
-            lemma_moved_held(old.slots[c].q, new.slots[c].q);
+            assert(conn_moved(cert_names(old.cfg), old.slots[c].q, new.slots[c].q));
+            lemma_moved_held(cert_names(old.cfg), old.slots[c].q, new.slots[c].q);
         } else {
             lemma_new_slot_held(old, u, new, c);
         }
@@ -192,10 +199,116 @@ proof fn lemma_run_push_req(run: Seq<SpecServer>, u: Unit, new: SpecServer)
     }
 }
 
-/// The handshake deadline of a connection moved by one of its relations is kept.
-proof fn lemma_moved_hs(a: SpecQuicServer, b: SpecQuicServer)
+/// A connection moved by one of its relations has said on each request stream only what the bytes heard there ask for.
+proof fn lemma_moved_answered(cfg: SpecConfig, a: SpecQuicServer, b: SpecQuicServer)
     requires
-        conn_moved(a, b),
+        conn_moved(cert_names(cfg), a, b),
+        conn_replied(cfg, a.h3s),
+    ensures
+        conn_replied(cfg, b.h3s),
+{
+    let ans = the_answer(cfg);
+    lemma_conn_replied(cfg, a.h3s);
+    lemma_conn_replied(cfg, b.h3s);
+    lemma_answered_step(ans, a, b);
+    if request_answered(cert_names(cfg), a, b) {
+        let (id, ev, r) = choose|id: u64, ev: Seq<AppEvent>, r: Result<(), SendError>|
+            #[trigger] respond_step(a, id, spec_answer(cert_names(cfg), a.h3s.held[id]), true, b, ev, r) && h3s_next_req(
+                a.h3s,
+                id,
+            ) && r != Err::<(), SendError>(SendError::Busy);
+        lemma_answered_respond(ans, a, id, b, ev, r);
+    }
+}
+
+/// A slot a unit creates is a connection `accept` returned (`accepted`).
+#[verifier::spinoff_prover]
+proof fn lemma_new_slot_accepted(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (r: (
+    Seq<u8>,
+    u64,
+    SpecRand,
+    quic::tp::TransportParams,
+    Seq<AppEvent>,
+))
+    requires
+        unit_ok(old, u, new),
+        new.slots.contains_key(c),
+        !old.slots.contains_key(c),
+    ensures
+        accepted_ok(r.0, 0, r.1, r.2, r.3, Some(new.slots[c].q), r.4),
+{
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(dispatch_ok(old, d, from, now, rnd, new));
+            assert(initial_ok(old, d, from, now, rnd, new));
+            assert(accepted(old, d, from, now, rnd, new));
+            let (c1, tp, ev) = choose|c1: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
+                new.slots.contains_key(c1) && !old.slots.contains_key(c1) && #[trigger] accepted_ok(
+                    d,
+                    0,
+                    now,
+                    rnd,
+                    tp,
+                    Some(new.slots[c1].q),
+                    ev,
+                ) && units_frame(old, new, Some(c1));
+            assert(c == c1);
+            (d, now, rnd, tp, ev)
+        },
+        _ => arbitrary(),
+    }
+}
+
+/// A slot a unit creates is a connection `accept` returned, which has said nothing but h3's own answers.
+proof fn lemma_new_slot_answered(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        new.slots.contains_key(c),
+        !old.slots.contains_key(c),
+    ensures
+        conn_replied(new.cfg, new.slots[c].q.h3s),
+{
+    lemma_conn_replied(new.cfg, new.slots[c].q.h3s);
+    let (d, now, rnd, tp, ev) = lemma_new_slot_accepted(old, u, new, c);
+    lemma_answered_accept(the_answer(new.cfg), d, 0, now, rnd, tp, new.slots[c].q, ev);
+}
+
+/// One step appended to a run meeting `answers_ok` meets it (old slots by their relation, new ones by `accept`).
+proof fn lemma_run_push_ans(run: Seq<SpecServer>, u: Unit, new: SpecServer)
+    requires
+        run.len() > 0,
+        answers_ok(run),
+        step_ok(run.last(), u, new),
+        new.cfg == run.last().cfg,
+    ensures
+        answers_ok(run.push(new)),
+{
+    let old = run.last();
+    reveal(answers_ok);
+    assert(slots_answered(old));
+    assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies conn_replied(
+        new.cfg,
+        new.slots[c].q.h3s,
+    ) by {
+        if old.slots.contains_key(c) {
+            assert(conn_moved(cert_names(old.cfg), old.slots[c].q, new.slots[c].q));
+            lemma_moved_answered(old.cfg, old.slots[c].q, new.slots[c].q);
+        } else {
+            lemma_new_slot_answered(old, u, new, c);
+        }
+    }
+    let run2 = run.push(new);
+    assert forall|i: int| 0 <= i < run2.len() implies #[trigger] slots_answered(run2[i]) by {
+        if i < run.len() {
+            assert(run2[i] == run[i]);
+        }
+    }
+}
+
+/// The handshake deadline of a connection moved by one of its relations is kept.
+proof fn lemma_moved_hs(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        conn_moved(names, a, b),
     ensures
         hs_dl_kept(a, b),
 {
@@ -216,8 +329,8 @@ proof fn lemma_run_push_hs(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new:
     if hs_slots(old) {
         assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies hs_at(new.slots[c]) by {
             if old.slots.contains_key(c) {
-                assert(conn_moved(old.slots[c].q, new.slots[c].q));
-                lemma_moved_hs(old.slots[c].q, new.slots[c].q);
+                assert(conn_moved(cert_names(old.cfg), old.slots[c].q, new.slots[c].q));
+                lemma_moved_hs(cert_names(old.cfg), old.slots[c].q, new.slots[c].q);
                 lemma_started_kept(old, u, new, c);
                 assert(hs_at(old.slots[c]));
             } else {
@@ -283,7 +396,48 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     lemma_server_ok_t1_t6(new.hist, cfg, run.push(new), units.push(u));
     lemma_run_push_t2(run, new);
     lemma_run_push_req(run, u, new);
+    lemma_run_push_ans(run, u, new);
     lemma_run_push_hs(run, units, u, new);
+}
+
+/// A step keeps what a stopping server told its clients (`told_kept`), slot by slot: each connection moved by a relation
+/// (`quictls::api::lemma_told`), and no slot is new (`admitted_ok`).
+proof fn lemma_step_told(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        step_ok(old, u, new),
+    ensures
+        told_kept(old, new),
+{
+    reveal(told_kept);
+    lemma_units_frame(old, u, new);
+    if old.stop {
+        assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies {
+            &&& old.slots.contains_key(c)
+            &&& qs_told(old.slots[c].q) ==> qs_told(new.slots[c].q)
+            &&& !conn_open(old.slots[c].q) ==> !conn_open(new.slots[c].q)
+        } by {
+            assert(old.slots.contains_key(c));
+            assert(conn_moved(cert_names(old.cfg), old.slots[c].q, new.slots[c].q));
+            quictls::api::lemma_told(old.slots[c].q, new.slots[c].q);
+        }
+    }
+}
+
+pub proof fn lemma_told_trans(a: SpecServer, b: SpecServer, c: SpecServer)
+    requires
+        told_kept(a, b),
+        told_kept(b, c),
+    ensures
+        told_kept(a, c),
+{
+    reveal(told_kept);
+}
+
+pub proof fn lemma_told_refl(a: SpecServer)
+    ensures
+        told_kept(a, a),
+{
+    reveal(told_kept);
 }
 
 /// `explained` after one step.
@@ -294,8 +448,10 @@ pub proof fn lemma_explained_push(v: SpecServer, run: Seq<SpecServer>, units: Se
         new.cfg == v.cfg,
     ensures
         explained(new, run.push(new), units.push(u)),
+        told_kept(v, new),
 {
     reveal(explained);
+    lemma_step_told(v, u, new);
     lemma_run_push(v.cfg, run, units, u, new);
 }
 
@@ -337,9 +493,11 @@ pub proof fn lemma_unit_preserves_observe(v: SpecServer, run: Seq<SpecServer>, u
         observe_ok(v, e, new),
     ensures
         explained(new, run.push(new), units.push(Unit::Observe { e })),
+        told_kept(v, new),
 {
     reveal(explained);
     lemma_run_observe(v.hist, v.cfg, run, units, e, new);
+    reveal(told_kept);
 }
 
 /// A deferred unit (SCT-R10): nothing moves.
@@ -350,6 +508,7 @@ pub proof fn lemma_unit_preserves_deferred(v: SpecServer, run: Seq<SpecServer>, 
         pool_drawn(v.hist, pool),
     ensures
         explained(new, run.push(new), units.push(Unit::Deferred { pool })),
+        told_kept(v, new),
         new.hist == v.hist,
 {
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
@@ -375,6 +534,7 @@ pub proof fn lemma_unit_preserves_dropped(
         pool_drawn(v.hist, pool),
     ensures
         explained(new, run.push(new), units.push(Unit::Dropped { d, from, now, pool })),
+        told_kept(v, new),
         dispatch_hist(v.hist, Ev::Recv { now, from, bytes: d }, new.hist),
 {
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
@@ -422,7 +582,7 @@ pub proof fn lemma_dispatch_moves(old: SpecServer, d: Seq<u8>, from: Addr, now: 
                         new.slots[c].q,
                         ev,
                     );
-                assert(conn_moved(old.slots[c].q, new.slots[c].q));
+                assert(conn_moved(cert_names(old.cfg), old.slots[c].q, new.slots[c].q));
             }
         },
         SpecRoute::Reset(c) => {
@@ -436,7 +596,7 @@ pub proof fn lemma_dispatch_moves(old: SpecServer, d: Seq<u8>, from: Addr, now: 
                         Seq::empty(),
                         ev,
                     );
-                assert(conn_moved(old.slots[c].q, new.slots[c].q));
+                assert(conn_moved(cert_names(old.cfg), old.slots[c].q, new.slots[c].q));
             }
         },
         _ => {},
@@ -463,6 +623,7 @@ pub proof fn lemma_unit_preserves_datagram(
         rnd_drawn(v.hist, rnd),
     ensures
         explained(new, run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
+        told_kept(v, new),
         dispatch_hist(v.hist, Ev::Recv { now, from, bytes: d }, new.hist),
 {
     let u = Unit::Datagram { d, from, now, rnd };
@@ -488,6 +649,7 @@ pub proof fn lemma_unit_preserves_timer(
         rnd_drawn(v.hist, rnd),
     ensures
         explained(new, run.push(new), units.push(Unit::Timer { now, rnd })),
+        told_kept(v, new),
         new.hist == v.hist,
 {
     let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
@@ -497,7 +659,7 @@ pub proof fn lemma_unit_preserves_timer(
             new,
             Some(c),
         ) && new.hist == v.hist;
-    assert(conn_moved(v.slots[c].q, new.slots[c].q));
+    assert(conn_moved(cert_names(v.cfg), v.slots[c].q, new.slots[c].q));
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
     lemma_explained_push(v, run, units, Unit::Timer { now, rnd }, new);
 }
@@ -519,6 +681,7 @@ pub proof fn lemma_unit_preserves_pump(
         rnd_drawn(v.hist, rnd),
     ensures
         explained(new, run.push(new), units.push(Unit::Pump { now, rnd })),
+        told_kept(v, new),
         new.hist == v.hist,
 {
     let (c, ev, prog) = choose|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
@@ -530,9 +693,34 @@ pub proof fn lemma_unit_preserves_pump(
             ev,
             prog,
         ) && units_frame(v, new, Some(c)) && new.hist == v.hist;
-    assert(conn_moved(v.slots[c].q, new.slots[c].q));
+    assert(conn_moved(cert_names(v.cfg), v.slots[c].q, new.slots[c].q));
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
     lemma_explained_push(v, run, units, Unit::Pump { now, rnd }, new);
+}
+
+/// A stopping server's step on slot `c` (`Unit::Part`): the history unchanged, the client told or its connection ended.
+pub proof fn lemma_unit_preserves_part(
+    v: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    c: ConnId,
+    end: bool,
+    now: u64,
+    new: SpecServer,
+)
+    requires
+        explained(v, run, units),
+        unit_ok(v, Unit::Part { c, end, now }, new),
+        now == v.last_now,
+        clock_read(v.hist),
+    ensures
+        explained(new, run.push(new), units.push(Unit::Part { c, end, now })),
+        told_kept(v, new),
+        new.hist == v.hist,
+{
+    assert(conn_moved(cert_names(v.cfg), v.slots[c].q, new.slots[c].q));
+    assert(new.hist.take(v.hist.len() as int) =~= v.hist);
+    lemma_explained_push(v, run, units, Unit::Part { c, end, now }, new);
 }
 
 /// One of the shell's own calls on slot `c` (`Unit::Slot`): the history unchanged; the slot moved by a relation
@@ -543,10 +731,11 @@ pub proof fn lemma_unit_preserves_slot(v: SpecServer, run: Seq<SpecServer>, unit
         unit_ok(v, Unit::Slot { c }, new),
     ensures
         explained(new, run.push(new), units.push(Unit::Slot { c })),
+        told_kept(v, new),
         new.hist == v.hist,
 {
     if new.slots.contains_key(c) {
-        assert(conn_moved(v.slots[c].q, new.slots[c].q));
+        assert(conn_moved(cert_names(v.cfg), v.slots[c].q, new.slots[c].q));
     }
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
     lemma_explained_push(v, run, units, Unit::Slot { c }, new);
@@ -570,9 +759,11 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
     ensures
         explained(vs.last(), r.0, r.1),
         vs.last().hist == vs[0].hist,
+        told_kept(vs[0], vs.last()),
     decreases vs.len(),
 {
     if vs.len() == 1 {
+        lemma_told_refl(vs[0]);
         (run, units)
     } else {
         let n = vs.len() - 1;
@@ -586,6 +777,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
         assert(ws.last() == vs[i] && vs[i + 1] == vs.last());
         lemma_unit_preserves_slot(vs[i], r0, u0, c, vs[i + 1]);
+        lemma_told_trans(vs[0], vs[i], vs[i + 1]);
         (r0.push(vs[n]), u0.push(Unit::Slot { c }))
     }
 }
@@ -649,6 +841,7 @@ proof fn lemma_send_step(
     assert(unit_ok(a, Unit::Transmit { slot, now }, b));
     assert(slots_moved(a, b)) by {
         assert forall|c: ConnId| a.slots.contains_key(c) && b.slots.contains_key(c) implies #[trigger] conn_moved(
+            cert_names(a.cfg),
             a.slots[c].q,
             b.slots[c].q,
         ) by {
@@ -704,6 +897,7 @@ proof fn lemma_send_last(
     assert(admitted_ok(a, new));
     assert(slots_moved(a, new)) by {
         assert forall|c: ConnId| a.slots.contains_key(c) && new.slots.contains_key(c) implies #[trigger] conn_moved(
+            cert_names(a.cfg),
             a.slots[c].q,
             new.slots[c].q,
         ) by {
@@ -736,6 +930,7 @@ proof fn lemma_sends_prefix(
         0 <= i <= new.hist.len() - v.hist.len(),
     ensures
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
+        told_kept(v, send_view(v, slot, new, chain, i)),
     decreases i,
 {
     if i == 0 {
@@ -743,12 +938,14 @@ proof fn lemma_sends_prefix(
         assert(s0.slots =~= v.slots);
         assert(s0.hist =~= v.hist);
         assert(s0 == v);
+        lemma_told_refl(v);
         (run, units)
     } else {
         let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, i - 1);
         lemma_send_step(v, slot, now, new, chain, paths, i - 1);
         let s = send_view(v, slot, new, chain, i);
         lemma_explained_push(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s);
+        lemma_told_trans(v, send_view(v, slot, new, chain, i - 1), s);
         (r0.push(s), u0.push(Unit::Transmit { slot, now }))
     }
 }
@@ -771,6 +968,7 @@ pub proof fn lemma_unit_preserves_transmit(
         clock_read(v.hist),
     ensures
         explained(new, r.0, r.1),
+        told_kept(v, new),
         all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
 {
     let k = new.hist.len() - v.hist.len();
@@ -780,6 +978,7 @@ pub proof fn lemma_unit_preserves_transmit(
     let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, k);
     lemma_send_last(v, slot, now, new, chain, paths);
     lemma_explained_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new);
+    lemma_told_trans(v, send_view(v, slot, new, chain, k), new);
     (r0.push(new), u0.push(Unit::Transmit { slot, now }))
 }
 
@@ -794,7 +993,10 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
     requires
         unit_ok(old, u, new),
     ensures
+        // the clock and the request to stop are the things outside the slots that a unit moves, and only by recording them
+        units_frame(SpecServer { stop: new.stop, last_now: new.last_now, ..old }, new, slot),
         u is Observe || units_frame(old, new, slot),
+        new.stop == (old.stop || u == Unit::Observe { e: Ev::Stop }),
         forall|c: ConnId|
             slot != Some(c) && #[trigger] old.slots.contains_key(c) ==> new.slots.contains_key(c) && new.slots[c]
                 == old.slots[c],
@@ -860,6 +1062,7 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
             None
         },
         Unit::Slot { c } => Some(c),
+        Unit::Part { c, .. } => Some(c),
         Unit::Deferred { .. } => None,
         Unit::Dropped { .. } => None,
     }

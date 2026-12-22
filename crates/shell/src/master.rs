@@ -376,7 +376,7 @@ pub open spec fn retry_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -
 
 /// Every datagram received was taken up: by the connection it names, by a new one if it opens one and the server has
 /// room (`MAX_CONNS`, `RETRY_THRESHOLD`; RFC 9000 §5.2.2 lets a server refuse) and it does not carry a token of ours that
-/// expired or was another address's (§8.1.2), or by a Retry.
+/// expired or was another address's (§8.1.2), or by a Retry. A server asked to stop takes no new one.
 pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     let from = ev_peer(h[at]);
     ||| exists|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r)
@@ -398,7 +398,7 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
         &&& names_none(h, cfg, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
             + 1] matches Ev::Sent { to, bytes, .. } && to == from && bytes == v))
         &&& opens_conn(h, cfg, ls, at) ==> (exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at) || (at + 1 < h.len()
-            && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)) || token_in(h, cfg, at) is Stale || alive(h, ls, at).len()
+            && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)) || stopped(h, at) || token_in(h, cfg, at) is Stale || alive(h, ls, at).len()
             >= quic::route::MAX_CONNS || alive(h, ls, at).filter(
             |j: int| !(until_tick(ls[j], tick_of(h, at)) matches Some(a) && hs_complete(h, cfg, ls[j], a)),
         ).len() >= RETRY_THRESHOLD

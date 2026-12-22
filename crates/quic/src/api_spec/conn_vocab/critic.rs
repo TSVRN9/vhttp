@@ -405,17 +405,6 @@ proof fn lemma_retold_sent(
             &&& v_mtu_failed_frames(d) ==> v_mtu_failed_frames(d2)
         }),
 {
-    hide(v_transmit_ok);
-    hide(alike);
-    hide(initial_padded);
-    hide(v_only_close);
-    hide(v_same_dcid);
-    hide(v_mtu_failed_frames);
-    hide(path_expanded);
-    hide(SpecConn::v_responses_echoed);
-    hide(SpecConn::v_challenges_recorded);
-    hide(SpecConn::v_dcid_unshared);
-    hide(SpecConn::v_done_polled);
     reveal(poll_sent);
     let d2 = retold_datagram(d, m, n, x);
     let c2 = retelling(new, d2);
@@ -432,6 +421,78 @@ proof fn lemma_retold_sent(
         assert(packet_alike(d.packets[i], d2.packets[i]));
         assert(d.packets[i].pn < PN_MAX);
     }
+}
+
+/// The clauses of `conn_step_poll_transmit` on the states before and after, for a datagram sent on `path` by a connection that
+/// is not closing.
+#[verifier::opaque]
+spec fn poll_state(old: SpecConn, new: SpecConn, now: u64, path: PathId) -> bool {
+    &&& !(old.v_phase_spec() is Draining || old.v_phase_spec() is Closed)
+    &&& !(old.v_phase_spec() is Open && exists|k: PacketKind| #[trigger] old.v_live(k) && old.v_sent(k).next_pn_spec() == PN_MAX)
+    &&& now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
+    &&& new.v_phase_spec() is Open ==> now <= new.v_now_spec()
+    &&& new.v_poll_left() < old.v_poll_left()
+    &&& old.v_burst_live() ==> new.v_burst_live()
+    &&& new.v_crypto_kept(old)
+    &&& v_drained_kept(new, old)
+    &&& old.paths.paths.has(path)
+}
+
+/// What `conn_step_poll_transmit` asks when it sends `d`, in parts whose bodies stay closed.
+#[verifier::spinoff_prover]
+proof fn lemma_poll_parts(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        conn_step_poll_transmit(old, new, now, Some(d)),
+    ensures
+        new.out_log == old.out_log.push(d),
+        poll_state(old, new, now, d.path),
+        poll_sent(old, new, d),
+        poll_rest(old, new),
+        old.v_phase_spec() is Closing ==> v_only_close(d),
+        old.v_mtu_failed_at(d.path) ==> v_mtu_failed_frames(d),
+{
+    reveal(poll_state);
+    reveal(poll_sent);
+    reveal(poll_rest);
+}
+
+/// And back, for a connection that is not closing.
+#[verifier::spinoff_prover]
+proof fn lemma_poll_whole(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        new.out_log == old.out_log.push(d),
+        polled_placed(new.v_polled(), d),
+        poll_state(old, new, now, d.path),
+        poll_sent(old, new, d),
+        poll_rest(old, new),
+        !(old.v_phase_spec() is Closing),
+        old.v_mtu_failed_at(d.path) ==> v_mtu_failed_frames(d),
+    ensures
+        conn_step_poll_transmit(old, new, now, Some(d)),
+{
+    reveal(poll_state);
+    reveal(poll_sent);
+    reveal(poll_rest);
+}
+
+/// A closing connection sends no STREAM frame.
+proof fn lemma_not_closing(old: SpecConn, new: SpecConn, d: SpecOutDatagram, m: int, n: int, x: Seq<u8>)
+    requires
+        old.v_phase_spec() is Closing ==> v_only_close(d),
+        0 <= m < d.packets.len(),
+        0 <= n < d.packets[m].frames.len(),
+        tells(d.packets[m].frames[n], x),
+    ensures
+        !(old.v_phase_spec() is Closing),
+{
+}
+
+proof fn lemma_state_retold(old: SpecConn, new: SpecConn, now: u64, e: SpecOutDatagram)
+    ensures
+        poll_state(old, retelling(new, e), now, e.path) == poll_state(old, new, now, e.path),
+{
+    lemma_retelling_state(old, new, now, e, 0);
+    reveal(poll_state);
 }
 
 /// MC-29: the bytes of any STREAM frame sent may be any others of the same length: a client that asked for a page may get
@@ -459,42 +520,18 @@ pub proof fn lemma_poll_sends_other_bytes(
             conn_step_poll_transmit(old, retelling(new, d2), now, Some(d2))
         }),
 {
-    hide(v_transmit_ok);
-    hide(initial_padded);
-    hide(v_only_close);
-    hide(v_same_dcid);
-    hide(v_mtu_failed_frames);
-    hide(path_expanded);
-    hide(SpecConn::v_responses_echoed);
-    hide(SpecConn::v_challenges_recorded);
-    hide(SpecConn::v_dcid_unshared);
-    hide(SpecConn::v_close_sent);
-    hide(SpecConn::v_timers_later);
-    hide(SpecConn::v_poll_left);
-    hide(SpecConn::v_burst_live);
-    hide(SpecConn::v_crypto_kept);
-    hide(v_drained_kept);
-    hide(SpecConn::v_acks_later);
-    hide(SpecConn::v_probes_out);
-    hide(SpecConn::v_streams_out);
-    hide(SpecConn::v_done_polled);
-    hide(frame_poll_transmit);
-    hide(conn_peer_step);
-    hide(conn_paths_kept);
     let d2 = retold_datagram(d, m, n, x);
     let c2 = retelling(new, d2);
-    assert(poll_sent(old, new, d)) by {
-        reveal(poll_sent);
-    }
-    assert(poll_rest(old, new)) by {
-        reveal(poll_rest);
-    }
+    lemma_poll_parts(old, new, now, d);
+    lemma_not_closing(old, new, d, m, n, x);
     lemma_retold_sent(old, new, d, m, n, x);
     lemma_rest_retold(old, new, d2);
-    lemma_retelling_state(old, new, now, d2, out_datagram_len(d));
+    lemma_state_retold(old, new, now, d2);
     assert(c2.out_log =~= old.out_log.push(d2));
-    reveal(poll_sent);
-    reveal(poll_rest);
+    assert(polled_placed(c2.v_polled(), d2)) by {
+        reveal(polled_placed);
+    }
+    lemma_poll_whole(old, c2, now, d2);
 }
 
 /// The CRYPTO frame of RFC 9001 Appendix A.2 takes 245 bytes, whatever its 241 bytes of data (for the shell's critic).

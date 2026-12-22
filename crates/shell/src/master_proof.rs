@@ -182,6 +182,34 @@ pub proof fn lemma_cost_turn(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64, r0: Res, r
     }
 }
 
+/// An event that is no clock read begins no turn and adds no bytes.
+pub proof fn lemma_cost_quiet(h: Seq<Ev>, e: Ev, r: Res)
+    requires
+        cost_ok(h, r),
+        e is Stop,
+    ensures
+        cost_ok(h.push(e), r),
+{
+    let h1 = h.push(e);
+    let n = h.len() as int;
+    assert(h1.drop_last() =~= h);
+    lemma_clocks_in(h);
+    assert forall|i: int| 0 <= i < r.steps.len() implies #[trigger] r.steps[i] <= x_turn(
+        recv_bytes(turn_of(h1, i)),
+        sent_bytes(turn_of(h1, i)),
+        n_max(),
+    ) by {
+        let c = clocks(h);
+        assert(0 <= c[i] < n);
+        if i + 1 < c.len() {
+            assert(0 <= c[i + 1] < n && c[i] < c[i + 1]);
+            assert(turn_of(h1, i) =~= turn_of(h, i));
+        } else {
+            assert(turn_of(h1, i).drop_last() =~= turn_of(h, i));
+        }
+    }
+}
+
 /// A history with no clock read has had no turn.
 pub proof fn lemma_cost_boot(h: Seq<Ev>, r: Res)
     requires

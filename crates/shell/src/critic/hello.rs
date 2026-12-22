@@ -82,6 +82,61 @@ proof fn lemma_a_len(ch: Seq<u8>)
     assert(spec_frames_bytes(p.frames).len() == 245);
 }
 
+proof fn lemma_a_is(ch: Seq<u8>)
+    ensures
+        a_datagram(ch) == rfc_protect(a_packet(ch), rfc_initial_keys(a_dcid()).rx),
+{
+    reveal(a_datagram);
+}
+
+/// Its one frame is no padding.
+proof fn lemma_a_unpadded(ch: Seq<u8>)
+    ensures
+        non_padding(a_packet(ch).frames) == a_packet(ch).frames,
+{
+    let fs = a_packet(ch).frames;
+    assert(fs.skip(1) =~= Seq::<SpecFrame>::empty());
+    assert(non_padding(fs.skip(1)) =~= Seq::<SpecFrame>::empty());
+    assert(non_padding(fs) =~= fs);
+}
+
+/// A first Initial packet opens under the keys that protected it, whatever they are.
+proof fn lemma_first_unprotects(p: SpecOutPacket, k: SpecKeyPair, keys: Seq<Option<SpecKeyPair>>, largest: Seq<Option<u64>>, ch: Seq<u8>)
+    requires
+        protect_ok(p),
+        p.kind is Initial,
+        p.pn == 2 && p.pn_len == 4,
+        p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }],
+        out_packet_len(p) == 1200,
+        keys.len() == 3 && largest.len() == 3,
+        keys[0] == Some(k),
+        largest[0] is None,
+    ensures
+        rfc_protect(p, k.rx).len() == 1200,
+        rfc_unprotect(rfc_protect(p, k.rx), keys, largest) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>(
+            (
+                Some(
+                    SpecPlain {
+                        kind: p.kind,
+                        dcid: p.dcid,
+                        scid: p.scid,
+                        token: Seq::empty(),
+                        pn: p.pn,
+                        frames: non_padding(p.frames),
+                    },
+                ),
+                1200,
+            ),
+        ),
+{
+    quic::protect::lemma_rfc_protect_len(p, k.rx);
+    assert(pow2(31) >= 2) by {
+        vstd::arithmetic::power2::lemma2_to64();
+    }
+    theorem_unprotect_protect(p, k, keys, largest, Seq::empty());
+    assert(rfc_protect(p, k.rx) + Seq::<u8>::empty() =~= rfc_protect(p, k.rx));
+}
+
 /// The datagram opens, with the keys its connection ID gives, to that packet and nothing else.
 pub proof fn lemma_a_opens(ch: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest: Seq<Option<u64>>)
     requires
@@ -93,17 +148,11 @@ pub proof fn lemma_a_opens(ch: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest:
         a_datagram(ch).len() == 1200,
         rfc_unprotect(a_datagram(ch), keys, largest) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((Some(a_plain(ch)), 1200)),
 {
-    reveal(a_datagram);
-    let p = a_packet(ch);
+    let k = rfc_initial_keys(a_dcid());
+    lemma_a_is(ch);
     lemma_a_len(ch);
-    quic::protect::lemma_rfc_protect_len(p, rfc_initial_keys(a_dcid()).rx);
-    vstd::arithmetic::power2::lemma2_to64();
-    assert(pow2(31) >= 2);
-    theorem_unprotect_protect(p, rfc_initial_keys(a_dcid()), keys, largest, Seq::empty());
-    assert(a_datagram(ch) + Seq::<u8>::empty() =~= a_datagram(ch));
-    assert(p.frames.skip(1) =~= Seq::<SpecFrame>::empty());
-    assert(non_padding(p.frames.skip(1)) =~= Seq::<SpecFrame>::empty());
-    assert(non_padding(p.frames) =~= p.frames);
+    lemma_a_unpadded(ch);
+    lemma_first_unprotects(a_packet(ch), k, keys, largest, ch);
 }
 
 /// The server boots, reads its clock, draws its pool and receives `d`.

@@ -12,7 +12,7 @@ use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::qs_view::qs_rand_cids;
+use crate::api_spec::qs_view::{h3s_moved, qs_rand_cids};
 
 use super::cost::*;
 #[cfg(verus_keep_ghost)]
@@ -185,7 +185,7 @@ pub open spec fn feed_tls_post(
 ) -> bool {
     &&& qsg_core_ok(v)
     &&& v == (SpecQuicServer {
-        h3s: v.h3s,
+        h3s: h3s_moved(v0.h3s, v.h3s),
         tls: v.tls,
         keys: v.keys, kp: v.kp, sec: v.sec,
         level: v.level,
@@ -277,7 +277,7 @@ pub proof fn lemma_read_feed(o: SpecConn, c: SpecConn, k: PacketKind, max: u64, 
 /// What `feed` knows of its read: `feed_read`'s step from `v0` to `w`, read through `lemma_read_feed`.
 #[verifier::opaque]
 pub open spec fn feed_read_post(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: nat, data: Seq<u8>) -> bool {
-    &&& w == (SpecQuicServer { h3s: w.h3s, fed_i: w.fed_i, fed_h: w.fed_h, ..v0 })
+    &&& w == (SpecQuicServer { h3s: h3s_moved(v0.h3s, w.h3s), fed_i: w.fed_i, fed_h: w.fed_h, ..v0 })
     &&& w.v_fed_spec(l) == v0.v_fed_spec(l) + (if l is OneRtt { 0 } else { data.len() })
     &&& data.len() <= max
     &&& data == v_crypto_read_bytes(v0.h3s.conn, level_kind(l), data.len())
@@ -309,7 +309,7 @@ pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, n
         // `feed`'s frame (as in `lemma_feed_full`).
         w.tls.cfg == v0.tls.cfg,
         w == (SpecQuicServer {
-            h3s: w.h3s,
+            h3s: h3s_moved(v0.h3s, w.h3s),
             tls: w.tls,
             keys: w.keys, kp: w.kp, sec: w.sec,
             level: w.level,
@@ -339,7 +339,7 @@ pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicS
         qsg_core_ok(v),
         v.tls.cfg == v0.tls.cfg,
         v == (SpecQuicServer {
-            h3s: v.h3s,
+            h3s: h3s_moved(v0.h3s, v.h3s),
             tls: v.tls,
             keys: v.keys, kp: v.kp, sec: v.sec,
             level: v.level,
@@ -374,7 +374,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 fed_i: final(self).view().fed_i,
                 fed_h: final(self).view().fed_h,
                 ..old(self).view()
@@ -520,7 +520,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec,
                 ..old(self).view()
             }),
@@ -702,7 +702,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 fed_i: final(self).view().fed_i,
                 fed_h: final(self).view().fed_h,
                 ..old(self).view()
@@ -755,7 +755,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             qsg_core_ok(final(self).view()),
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 tls: final(self).view().tls,
                 keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec,
                 level: final(self).view().level,

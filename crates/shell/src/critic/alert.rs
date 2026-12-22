@@ -128,8 +128,13 @@ pub open spec fn fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u6
 }
 
 #[verifier::opaque]
+pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    act_ok(h, cfg, l, a, x)
+}
+
+#[verifier::opaque]
 pub open spec fn acts_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    forall|i: int| 0 <= i < l.acts.len() ==> act_ok(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
+    forall|i: int| 0 <= i < l.acts.len() ==> act_fine(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
 }
 
 #[verifier::opaque]
@@ -166,7 +171,12 @@ proof fn lemma_one_chunk(ch: Seq<u8>)
     assert(e.push((0nat, ch)).drop_last() =~= e);
     assert forall|k: nat| m.contains_key(k) <==> k < ch.len() by {}
     lemma_contiguous_is(m, ch.len());
-    assert(in_order_of(e.push((0nat, ch))) =~= ch);
+    let o = in_order_of(e.push((0nat, ch)));
+    assert(o.len() == ch.len());
+    assert forall|k: int| 0 <= k < ch.len() implies o[k] == ch[k] by {
+        assert(m.contains_key(k as nat));
+    }
+    assert(o =~= ch);
 }
 
 proof fn lemma_alert_frames(h: Seq<Ev>, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>)
@@ -355,6 +365,22 @@ proof fn lemma_alert_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, sc
 {
 }
 
+/// Every frame of packet `j` may be sent.
+#[verifier::opaque]
+spec fn frames_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int) -> bool {
+    forall|i: int| 0 <= i < ps[j].frames.len() ==> frame_ok(
+        h,
+        cfg,
+        l,
+        a,
+        frames_out(h, a) + frames_of(now, to, ps.take(j)) + frs(ps[j].kind, ps[j].pn, now, to, ps[j].frames.take(i)),
+        ps[j].kind,
+        ps[j].pn,
+        to,
+        #[trigger] ps[j].frames[i],
+    )
+}
+
 /// `packet_allowed`, clause by clause.
 proof fn lemma_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
     requires
@@ -367,20 +393,11 @@ proof fn lemma_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now:
         cid_for(h, a, ps[j].dcid, to) || theirs(frames_in(h, a), a, ps[j].dcid) && forall|i: int| 0 <= i < ps[j].frames.len() ==> (
         #[trigger] ps[j].frames[i]) is ConnectionClose,
         ps[j].kind is OneRtt || tp_ok(h, cfg, l, ps[j].scid),
-        forall|i: int| 0 <= i < ps[j].frames.len() ==> frame_ok(
-            h,
-            cfg,
-            l,
-            a,
-            frames_out(h, a) + frames_of(now, to, ps.take(j)) + frs(ps[j].kind, ps[j].pn, now, to, ps[j].frames.take(i)),
-            ps[j].kind,
-            ps[j].pn,
-            to,
-            #[trigger] ps[j].frames[i],
-        ),
+        frames_fine(h, cfg, l, a, now, to, ps, j),
     ensures
         packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
 {
+    reveal(frames_fine);
 }
 
 proof fn lemma_to_client(h: Seq<Ev>, a: Seq<Act>, q: SpecOutPacket)
@@ -407,17 +424,7 @@ proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
         sealed(a, PacketKind::Initial, 0) == 0,
         tp_ok(h, cfg, l, ps[0].scid),
         ps[0].frames.len() == 1 && ps[0].frames[0] is ConnectionClose,
-        frame_ok(
-            h,
-            cfg,
-            l,
-            a,
-            frames_out(h, a) + frames_of(now, to, ps.take(0)) + frs(ps[0].kind, ps[0].pn, now, to, ps[0].frames.take(0)),
-            ps[0].kind,
-            ps[0].pn,
-            to,
-            ps[0].frames[0],
-        ),
+        frames_fine(h, cfg, l, a, now, to, ps, 0),
     ensures
         packet_allowed(h, cfg, l, a, now, to, ps, gens, 0),
 {
@@ -446,6 +453,9 @@ proof fn lemma_alert_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p
     lemma_close_shape(pool, p.scid);
     lemma_nothing_out(h, a);
     lemma_alert_frame(h, cfg, l, a, p.scid, pool, frames_out(h, a) + frames_of(now, to, ps.take(0)), now, to);
+    assert(frames_fine(h, cfg, l, a, now, to, ps, 0)) by {
+        reveal(frames_fine);
+    }
     lemma_packet_parts(h, cfg, l, a, now, to, ps, gens);
 }
 
@@ -697,6 +707,50 @@ proof fn lemma_alert_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, 
     assert(drawn_at(h, 5, Use::Token, pool.subrange(8, 24), 2, 8));
 }
 
+proof fn lemma_alert_act_0(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
+    w: Seq<u8>, n: nat)
+    requires
+        alerted(h, cfg, l, p, ch, read, pool, from, d, w),
+        plain_header(d, p),
+        sealed_as(w, pool, p),
+        opens_to(d, p.dcid, p, n),
+    ensures
+        act_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
+{
+    reveal(act_fine);
+    lemma_hello_act(h, cfg, l, l.acts.take(0), p, read, from, d, n);
+}
+
+proof fn lemma_alert_act_1(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
+    w: Seq<u8>, n: nat)
+    requires
+        alerted(h, cfg, l, p, ch, read, pool, from, d, w),
+        plain_header(d, p),
+        sealed_as(w, pool, p),
+        opens_to(d, p.dcid, p, n),
+    ensures
+        act_fine(h, cfg, l, l.acts.take(1), l.acts[1]),
+{
+    let a = l.acts;
+    lemma_alert_fed(h, a.take(1), p, ch);
+    lemma_step(h, cfg, l, a.take(1), a[1]);
+}
+
+proof fn lemma_alert_act_2(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
+    w: Seq<u8>, n: nat)
+    requires
+        alerted(h, cfg, l, p, ch, read, pool, from, d, w),
+        plain_header(d, p),
+        sealed_as(w, pool, p),
+        opens_to(d, p.dcid, p, n),
+    ensures
+        act_fine(h, cfg, l, l.acts.take(2), l.acts[2]),
+{
+    let a = l.acts;
+    lemma_alert_sent(h, cfg, l, a.take(2), p, ch, read, pool, from, d, w, a[2]->Sent_ps, a[2]->Sent_gens);
+    lemma_step(h, cfg, l, a.take(2), a[2]);
+}
+
 proof fn lemma_alert_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
     w: Seq<u8>, n: nat)
     requires
@@ -708,13 +762,11 @@ proof fn lemma_alert_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch
         acts_fine(h, cfg, l),
 {
     let a = l.acts;
-    lemma_hello_act(h, cfg, l, a.take(0), p, read, from, d, n);
-    lemma_alert_fed(h, a.take(1), p, ch);
-    lemma_alert_sent(h, cfg, l, a.take(2), p, ch, read, pool, from, d, w, a[2]->Sent_ps, a[2]->Sent_gens);
-    lemma_step(h, cfg, l, a.take(1), a[1]);
-    lemma_step(h, cfg, l, a.take(2), a[2]);
+    lemma_alert_act_0(h, cfg, l, p, ch, read, pool, from, d, w, n);
+    lemma_alert_act_1(h, cfg, l, p, ch, read, pool, from, d, w, n);
+    lemma_alert_act_2(h, cfg, l, p, ch, read, pool, from, d, w, n);
     reveal(acts_fine);
-    assert forall|i: int| 0 <= i < a.len() implies act_ok(h, cfg, l, a.take(i), #[trigger] a[i]) by {
+    assert forall|i: int| 0 <= i < a.len() implies act_fine(h, cfg, l, a.take(i), #[trigger] a[i]) by {
         assert(i == 0 || i == 1 || i == 2);
     }
 }
@@ -727,8 +779,9 @@ proof fn lemma_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
         x matches Act::Sent { at, ps, gens } ==> sent_allowed(h, cfg, l, a, at, ps, gens),
         x is Tls || x is Sent,
     ensures
-        act_ok(h, cfg, l, a, x),
+        act_fine(h, cfg, l, a, x),
 {
+    reveal(act_fine);
 }
 
 proof fn lemma_alert_ticks(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
@@ -772,6 +825,7 @@ proof fn lemma_alert_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 {
     reveal(life_fine);
     reveal(acts_fine);
+    reveal(act_fine);
     reveal(tokens_fine);
 }
 
@@ -889,6 +943,27 @@ proof fn lemma_a_plain_header(ch: Seq<u8>)
     lemma_plain_header(a_datagram(ch), keys, lg, a_plain(ch), 1200);
 }
 
+proof fn lemma_b_sealed(pool: Seq<u8>, p: SpecPlain)
+    ensures
+        sealed_as(rfc_protect_g(b_close(pool, p.scid), rfc_initial_keys(p.dcid).tx, false), pool, p),
+{
+    reveal(sealed_as);
+}
+
+proof fn lemma_b_alerted(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, ch: Seq<u8>)
+    requires
+        ch.len() == 241,
+        ch[0] != tls::codes::HT_CLIENT_HELLO,
+        pool.len() == crate::io::RAND_POOL,
+        d.len() == 1200,
+        p.kind is Initial && p.dcid.len() == 8 && p.scid.len() == 0,
+        p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }],
+        server_tp_wf(b_params(cfg, pool, p.dcid)),
+    ensures
+        alerted(b_run(cfg, read, pool, from, p, d), cfg, b_life(cfg, p, ch, pool), p, ch, read, pool, from, d, rfc_protect_g(b_close(pool, p.scid), rfc_initial_keys(p.dcid).tx, false)),
+{
+}
+
 proof fn lemma_good_alert_to(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, ch: Seq<u8>, n: nat)
     requires
         ch.len() == 241,
@@ -905,7 +980,8 @@ proof fn lemma_good_alert_to(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Ad
 {
     let w = rfc_protect_g(b_close(pool, p.scid), rfc_initial_keys(p.dcid).tx, false);
     let l = b_life(cfg, p, ch, pool);
-    reveal(sealed_as);
+    lemma_b_sealed(pool, p);
+    lemma_b_alerted(cfg, read, pool, from, d, p, ch);
     lemma_alert_run(b_run(cfg, read, pool, from, p, d), cfg, l, Seq::empty().push(l), p, ch, read, pool, from, d, w, n);
 }
 

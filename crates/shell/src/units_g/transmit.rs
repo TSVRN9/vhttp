@@ -45,6 +45,9 @@ use quictls::api::hs_dl_kept;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
+#[cfg(verus_keep_ghost)]
+use crate::wire::{got_of, sent_of};
+
 verus! {
 
 /// One more send recorded.
@@ -232,6 +235,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).v@.slots.contains_key(slot),
             old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).v@.size),
         ensures
+            final(io).origin() == old(io).origin(),
+            final(io).got() == old(io).got(),
+            old(io).sent() == sent_of(old(self).v@.hist) ==> final(io).sent() == sent_of(
+                final(self).v@.hist,
+            ),
             final(self).inv(),
             sent_ok(old(self).v@, slot, now, final(self).v@),
             polled_out(slot, now, final(self).v@),
@@ -325,6 +333,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             no_adds(qlog(s0.q)),
             old(b).n() >= MAX_POLLS as nat * x_unit(n),
         ensures
+            final(io).origin() == old(io).origin(),
+            final(io).got() == old(io).got(),
+            old(io).sent() == sent_of(h0) ==> final(io).sent() == sent_of(
+                r.3@,
+            ),
             final(g).q.wf(),
             final(g).addrs == old(g).addrs,
             final(g).hshake == old(g).hshake,
@@ -357,6 +370,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         while !done
             invariant
+                io.origin() == old(io).origin(),
+                io.got() == old(io).got(),
+                old(io).sent() == sent_of(h0) ==> io.sent() == sent_of(h),
                 g.q.wf(),
                 g.addrs == old(g).addrs,
                 g.hshake == old(g).hshake,
@@ -437,6 +453,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                         assert(h.push(e).take(n0) =~= h0) by {
                             assert(h.take(n0) == h0);
                         }
+                        crate::wire::lemma_sent_push(h, e);
                         h = h.push(e);
                         chain = chain.push(g.q.view());
                         paths = paths.push(p);
@@ -470,7 +487,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             a.inv(),
             a.v@.slots.contains_key(slot),
             self.slots@ == a.slots@.update(slot as int, x),
-            self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm,
+            self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.tp == a.tp && self.adm == a.adm,
             self.route == a.route,
             self.free == a.free,
             x matches Some(g) && slot_base(g, self.v@.slots[slot]) && g.hshake == !self.v@.slots[slot].q.v_conn_spec().v_live(
@@ -551,7 +568,7 @@ fn from_none() -> (r: Addr)
     requires
         false,
 {
-    Addr { b: [0u8; 19] }
+    Addr { b: [0u8; 19], local: [0u8; 16], link: [0u8; 4] }
 }
 
 } // verus!

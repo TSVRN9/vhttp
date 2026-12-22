@@ -54,7 +54,7 @@ fn drop_event(e: AppEvent, Tracked(b): Tracked<&mut Budget>)
     ensures
         1 <= old(b).n() - final(b).n() <= c_ev_drop(),
         e matches AppEvent::H3(Output::Request { .. }) ==> old(b).n() - final(b).n() == c_ev_drop(),
-        e matches AppEvent::H3(Output::RequestEnd { .. }) ==> old(b).n() - final(b).n() == 1 + c_section_drop(),
+        e matches AppEvent::H3(Output::RequestEnd { .. }) ==> old(b).n() - final(b).n() == c_ev_drop(),
         e matches AppEvent::H3(Output::RequestBody { .. }) ==> old(b).n() - final(b).n() == 2,
         e matches AppEvent::H3(Output::StreamWrite { .. }) ==> old(b).n() - final(b).n() == 2,
         e matches AppEvent::H3(Output::ResetStream { .. }) ==> old(b).n() - final(b).n() == 1,

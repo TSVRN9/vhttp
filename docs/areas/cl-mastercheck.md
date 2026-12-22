@@ -20,8 +20,8 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 | MC-5 | A timer or pump unit could give its connection any peer addresses. | `frames::lemma_readdress_rejects` | 9000 §8, §9 | fixed, e8812ebe |
 | MC-6 | A clock could run back and the backlog vanish: fixed, e8812ebe. Left: a unit may set its own slot's timer and memory, and `size`, to anything. | `random::lemma_off_time_rejects`; `frames::lemma_timer_unwinds` | - | partly open |
 | MC-7 | The cost bound is a constant of about 1.4e17 ticks (over 4 years at 1 ns); its `d` and `log n` terms are under 1/500 of it, so a turn quadratic in its bytes fits. And `n` is the number of slots (`view_ok`: `size == slots.len()`), not what the connections hold. | `cost::*` | - | open |
-| MC-12 | A slot's pump may forget every request of an open connection (`qs_retire_step` never asks that the connection is closed): a request arrives whole and is never answered. | `conns::lemma_requests_forgotten` | 9114 §4.1 | open |
-| MC-13 | The same step may replace a held request by any other: the server answers what no client asked. | `conns::lemma_request_forged` | 9114 §4.1 | open |
+| MC-12 | A slot's pump may forget every request of an open connection (`qs_retire_step` never asked that the connection is closed). | `conns::lemma_retire_h3_rejects` | 9114 §4.1 | closed by phase-cl-httpgapsh: the retire keeps h3 and the requests held |
+| MC-13 | The same step may replace a held request by any other. | `conns::lemma_retire_h3_rejects` | 9114 §4.1 | closed, as MC-12 |
 | MC-14 | A stateless reset may leave the connection open, with any TLS state and keys. | `conns::lemma_reset_swaps_keys` | 9000 §10.3.1 | open |
 | MC-15 | A transmit unit may send nothing whatever is owed: `polled_out` is not in `unit_step`. | `conns::lemma_transmit_sends_nothing` | 9000 §13.2.1 | open |
 | MC-16 | A datagram may leave any TLS state and any Initial and Handshake keys. | `keys::lemma_receive_any_tls` | 9001 §5, 8446 §4 | open |
@@ -30,12 +30,12 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 | MC-19 | A datagram may set the next 1-RTT packet number to one already used, so a nonce is reused (`spaces` is in no frame). | `..::lemma_datagram_rewinds_numbers` | 9000 §12.3, 9001 §5.3 | open |
 | MC-20 | A datagram with one authentic packet may close an open connection, with any code. | `..::lemma_datagram_closes` | 9000 §10.2 | open |
 | MC-9 | The randomness drawn meant nothing. Now a datagram is taken only just after a pool is drawn, and its unit runs on that pool (`unit_tied`). | `random::lemma_off_time_rejects` | 9000 §5.1, §10.3, 8446 C.1 | fixed, e8812ebe |
-| MC-10 | Any response answers the next request, whatever it asked, unless its authority is not the certificate's (1c13ba54: 421): neither the handler nor the rest of the request is named. | `http::lemma_any_response_answers` | 9110 §9.3.1 | open here; read as closed on phase-cl-httpgapsh 6dc16a2c (`request_answered` names `spec_answer`'s response, `answers_ok` the bytes), rejection lemma still to write |
+| MC-10 | Any response answers the next request, whatever it asked. | `http::lemma_any_response_rejects` | 9110 §9.3.1 | closed by phase-cl-httpgapsh: over the run, what a request stream was sent is nothing or the whole response its bytes are owed (`answers_ok`) |
 | MC-27 | A body call that is not `Busy` may close h3 and forget every held request, other streams' too. | `http::lemma_body_forgets_requests` | 9114 §4.1 | open |
 | MC-28 | h3's pump may empty the queue of responses not yet written, or put other bytes in it. | `http::lemma_pump_swaps_queue` | 9114 §4.1 | open |
 | MC-29 | The bytes of any STREAM frame sent may be any others of the same length, first sent or sent again: no response need reach its client. | quic `conn_vocab::critic::lemma_poll_sends_other_bytes` | 9000 §2.2, 9114 §4.1 | open |
 
-MC-12 to MC-15 are steps of `unit_ok`; MC-16 to MC-20, MC-28 and MC-29 are steps of the relations it is made of, taken alone:
+MC-14 and MC-15 are steps of `unit_ok`; MC-16 to MC-20, MC-28 and MC-29 are steps of the relations it is made of, taken alone:
 `conn_inv` and the server's `inv` hold of the real server but are not in `server_ok`, so they do not help its reader.
 
 Read, not yet lemmas:
@@ -144,14 +144,3 @@ with no ground, and a server that sleeps on an unanswered request or past a dead
 1. Findings on what exists; report each to cl-live. 2. Read the connection relations against the RFCs (TLS, QUIC, HTTP).
 3. What boot, `crates/os` and `main` add. 4. The witnesses: a full good run (handshake, GET, response, close) and a bad
 run per clause. 5. Check each fix and the new `master.rs` the same way, clause by clause.
-
-In progress: `lemma_poll_sends_other_bytes` (quic's critic) takes 9.9M of rlimit, over the 8M limit, on seeds 0 and 1: split it
-further before anything is offered. The 5-seed run of 0dd82794 failed on it, on `poll_transmit`'s `commit_datagram` (fixed in
-3b41c653) and on `on_frames_b` under seed 1 (split since: 2.2M there). Phase-cl-httpgapsh conflicts with this branch in 12
-files (`git merge-tree`), so MC-10's rejection waits for a merge or goes on a tree of its own.
-
-`scripts/rlimit-seeds.sh` (5 seeds) at 0c15f524, all to fix before anything is offered:
-- quic: `critic::lemma_poll_sends_other_bytes` 9.9M; `H3ServerG::goaway` (not this area's) fails its `pq_path` postcondition
-  under seed 2, at 1.5M.
-- shell: `critic::alert::lemma_alert_acts` out of rlimit (seeds 2, 4), `lemma_packet_parts` out of rlimit (3, 4),
-  `lemma_one_chunk` fails its `in_order_of` assertion (0, 4); `critic::hello::lemma_a_opens` 8.7M (3).

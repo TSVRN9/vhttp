@@ -84,6 +84,7 @@ pub open spec fn idle(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable) -> SpecServer {
         last_now: clock_after(h),
         hist: h,
         size: 0,
+        stop: false,
     }
 }
 

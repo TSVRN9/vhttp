@@ -48,70 +48,14 @@ pub open spec fn with_h3(q: SpecQuicServer, h3: SpecH3, held: Map<u64, SpecReque
     SpecQuicServer { h3s: SpecH3Server { h3, held, ..q.h3s }, ..q }
 }
 
-/// `qs_retire_step` asks for no Closed connection and frames no h3: it takes an open one to any h3 state.
-proof fn lemma_retire_any_h3(q: SpecQuicServer, h3: SpecH3, held: Map<u64, SpecRequest>)
+/// MC-12 and MC-13 (closed by phase-cl-httpgapsh): the retire, `Unit::Slot`'s one call that named no state of h3, changes
+/// neither the requests an open connection holds nor h3: it forgets none and puts no other in its place.
+pub proof fn lemma_retire_h3_rejects(q: SpecQuicServer, h3: SpecH3, held: Map<u64, SpecRequest>)
     requires
-        q.v_conn_spec().v_phase_spec() is Open,
-        qs_inv(q),
-        h3s_held_ok(with_h3(q, h3, held).h3s),
+        h3 != q.h3s.h3 || held != q.h3s.held,
     ensures
-        qs_retire_step(q, with_h3(q, h3, held)),
+        !qs_retire_step(q, with_h3(q, h3, held)),
 {
-}
-
-proof fn lemma_slot_unit(s: SpecServer, c: ConnId, q: SpecQuicServer)
-    requires
-        open_slot(s, c),
-        qs_retire_step(s.slots[c].q, q),
-    ensures
-        unit_ok(s, Unit::Slot { c }, swapped(s, c, q)),
-{
-    let t = swapped(s, c, q);
-    assert(t.slots.dom() =~= s.slots.dom());
-    assert(shell_sent(s.slots[c].q, t.slots[c].q));
-    assert(shell_moved(s.slots[c].q, t.slots[c].q));
-    assert(units_frame(s, t, Some(c)));
-}
-
-/// MC-12: at any moment, one `Unit::Slot` forgets every request an open connection holds: h3 is "closed" under it, the
-/// connection stays open and nothing is sent. C34's `slots_held` is no guard, since a closed h3 owes nothing.
-pub proof fn lemma_requests_forgotten(s: SpecServer, c: ConnId)
-    requires
-        open_slot(s, c),
-    ensures
-        ({
-            let q = s.slots[c].q;
-            let q2 = with_h3(q, SpecH3 { closed: true, ..q.h3s.h3 }, Map::empty());
-            &&& unit_ok(s, Unit::Slot { c }, swapped(s, c, q2))
-            &&& q2.v_conn_spec() == q.v_conn_spec()
-            &&& forall|id: u64| !q2.h3s.held.contains_key(id)
-        }),
-{
-    let q = s.slots[c].q;
-    let h = SpecH3 { closed: true, ..q.h3s.h3 };
-    reveal(h3s_held_at);
-    lemma_retire_any_h3(q, h, Map::empty());
-    lemma_slot_unit(s, c, with_h3(q, h, Map::empty()));
-}
-
-/// MC-13: or it replaces a request the client sent by any other: the application then answers `r`, which no client asked.
-pub proof fn lemma_request_forged(s: SpecServer, c: ConnId, id: u64, r: SpecRequest)
-    requires
-        open_slot(s, c),
-        s.slots[c].q.h3s.held.contains_key(id),
-    ensures
-        ({
-            let q = s.slots[c].q;
-            let q2 = with_h3(q, q.h3s.h3, q.h3s.held.insert(id, r));
-            &&& unit_ok(s, Unit::Slot { c }, swapped(s, c, q2))
-            &&& q2.h3s.held[id] == r
-        }),
-{
-    let q = s.slots[c].q;
-    let held = q.h3s.held.insert(id, r);
-    reveal(h3s_held_at);
-    lemma_retire_any_h3(q, q.h3s.h3, held);
-    lemma_slot_unit(s, c, with_h3(q, q.h3s.h3, held));
 }
 
 /// MC-14: a stateless reset (RFC 9000 §10.3.1: the endpoint "MUST enter the draining period and not send any further
@@ -149,6 +93,7 @@ pub proof fn lemma_reset_swaps_keys(
     assert(t.slots.dom() =~= s.slots.dom());
     assert(units_frame(s, t, Some(c)));
     let ev = Seq::<AppEvent>::empty();
+    reveal(quic::api_spec::h3s_ensures::h3s_talked);
     assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(
         q,
         t.slots[c].q,

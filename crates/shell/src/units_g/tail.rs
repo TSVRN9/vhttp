@@ -26,6 +26,8 @@ use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[cfg(verus_keep_ghost)]
 use crate::handler::{c_authority, c_resp, resp_size, RESP_MAX};
 use crate::handler::{answer, StaticHandler};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::handler::spec_answer;
 use loader::load::names::Names;
 #[allow(unused_imports)]
 use crate::theorem::*;
@@ -280,6 +282,8 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
                 lemma_shell_woken(a, q.view());
                 lemma_due_not_busy(a, stream_id, resp@, true, q.view(), ev2@, res);
                 assert(shell_answered(a, q.view()));
+                assert(respond_step(a, stream_id, spec_answer(names@, a.h3s.held[stream_id]), true, q.view(), ev2@, res));
+                assert(request_answered(names@, a, q.view()));
                 assert(shell_sent(a, q.view()));
                 lemma_sent_routes::<S>(a, q.view());
                 lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
