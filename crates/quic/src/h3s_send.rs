@@ -33,6 +33,8 @@ use crate::h3s_queue::*;
 use crate::h3s_rr::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_relall::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_rxall::*;
 use crate::streams::Streams;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
@@ -588,6 +590,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_held_send(h0, h1, hv0, held_view(self.held), id);
             lemma_held_ex(h1, held_view(self.held), id);
             lemma_ra_frame(c0, h0, h1, self.es@, self.pend.view(), Seq::empty(), id);
+            lemma_rx_send(c0, h0, h1, self.es@, Seq::empty(), id);
+            lemma_rx_ex(c0, h1, self.es@, Seq::empty(), id);
             if !(res is Ok && outs@.len() == 1) {
                 assert(h1.v_req_state(id) == h0.v_req_state(id));
                 assert(!h0.v_uni_known(id));
@@ -846,6 +850,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_cancel_entry(c0, h0, h1, self.es@, id, H3_REQUEST_CANCELLED, outs@);
             lemma_ra_ex(c0, h0, self.es@, self.pend.view(), Seq::empty(), id);
             lemma_ra_frame(c0, h0, h1, self.es@, self.pend.view(), Seq::empty(), id);
+            lemma_rx_send(c0, h0, h1, self.es@, Seq::empty(), id);
+            lemma_rx_ex(c0, h1, self.es@, Seq::empty(), id);
         }
         self.held_sync(id, Tracked(b));
         proof {
@@ -932,6 +938,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_held_same(h0, h1, held_view(self.held));
             lemma_held_ex(h1, held_view(self.held), id);
             lemma_ra_frame(c0, h0, h1, self.es@, self.pend.view(), Seq::empty(), id);
+            lemma_rx_send(c0, h0, h1, self.es@, Seq::empty(), id);
+            lemma_rx_ex(c0, h1, self.es@, Seq::empty(), id);
             if !(res is Ok && outs@.len() == 1) {
                 assert(h1.v_req_state(id) == h0.v_req_state(id));
                 assert(!h0.v_uni_known(id));
@@ -1127,6 +1135,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_held_frame(h0, h1, held_view(self.held));
             lemma_qsize_more(p0, g0);
             lemma_ra_h3(c0, h0, h1, self.es@, p0, Seq::empty(), None);
+            lemma_rx_goaway(h0, h1);
+            lemma_rx_frame(c0, h0, h1, self.es@, Seq::empty());
             lemma_tx_ctrl(c0, h0, h1, self.es@, p0, e0, |j: u64| e0(j) + writes_on(outs_view(outs@), j), outs_view(outs@));
             assert forall|j: u64| j != 3 implies e0(j) + #[trigger] writes_on(outs_view(outs@), j) == e0(j) by {
                 lemma_writes_none(outs_view(outs@), 3, j);

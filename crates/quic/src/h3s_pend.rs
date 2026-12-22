@@ -23,7 +23,7 @@ use crate::api_spec::conn_ended::conn_ended;
 use crate::h3s_g1::*;
 use crate::h3s_queue::*;
 #[cfg(verus_keep_ghost)]
-use crate::h3s_relall::h3s_rel_all;
+use crate::h3s_relall::{h3s_own_all, h3s_rel_all};
 use crate::h3_server_api::*;
 use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]
@@ -560,7 +560,7 @@ pub proof fn lemma_g_clear(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
         h3s_es_inv(c1, h, es),
         h3s_pend_ok(c1, h, es, p),
         h3s_fin_ok(c1, h, es),
-        forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>| #[trigger] h3s_rel_all(c1, h, es, p, bt, ex),
+        h3s_rel_all(c0, h, es, p, Seq::empty(), None) ==> h3s_rel_all(c1, h, es, p, Seq::empty(), None),
         forall|em: Emitted, bt: Seq<SpecStreamEvent>, ex: Option<u64>|
             h3s_tx_all(c0, h, es, p, em, bt, ex) ==> #[trigger] h3s_tx_all(c1, h, es, p, em, bt, ex),
 {
@@ -568,8 +568,9 @@ pub proof fn lemma_g_clear(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
     let e = event_views(c1.streams.events);
     assert(e =~= Seq::<SpecStreamEvent>::empty());
     assert forall|x: u64| #[trigger] rx_of(e, x) == Seq::<SpecStreamEvent>::empty() by {}
-    assert forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>| #[trigger] h3s_rel_all(c1, h, es, p, bt, ex) by {
-        reveal(h3s_rel_all);
+    reveal(h3s_own_all);
+    if h3s_rel_all(c0, h, es, p, Seq::empty(), None) {
+        crate::h3s_rxall::lemma_rx_clear(c0, c1, h, es);
     }
     if let Some(s) = es {
         assert forall|x: u64| #[trigger] h3s_suf_one(s, e, x) by {

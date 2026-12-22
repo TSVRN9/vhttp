@@ -48,6 +48,8 @@ use h3::api::{h3_inv, h3_resets_only};
 #[cfg(verus_keep_ghost)]
 use crate::h3s_relall::*;
 #[cfg(verus_keep_ghost)]
+use crate::h3s_rxall::*;
+#[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_glue::{lemma_hh_data, lemma_hh_reset, lemma_hh_stop};
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_glue::*;
@@ -1413,6 +1415,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_hh_data(h0, h1, id, data@, fin, outs@);
                         lemma_ctrl_quiet_kept(h0, h1, Seq::empty(), outs@);
                         lemma_ra_frame(cf, h0, h1, es0, pf, rest, id);
+                        lemma_rx_data(cf, h0, h1, es0, rest, id, data@, fin, outs@);
                         lemma_spoken_data(h0, h1, id, data@, fin, outs@);
                         lemma_tx_feed(cf, h0, h1, es0, pf, self.emitted@, rest, id, outs_view(outs@));
                         if id % 4 == 0 && !fin && !h1.v_closed() && !h1.v_req_known(id) {
@@ -1582,6 +1585,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_heads_on_stream_reset(h0, h1, id, code, outs@);
                         lemma_ctrl_quiet_kept(h0, h1, Seq::empty(), outs@);
                         lemma_ra_frame(cf, h0, h1, es0, pf, rest, id);
+                        lemma_rx_reset(cf, h0, h1, es0, rest, id, code, outs@);
                         lemma_spoken_reset(h0, h1, id, code, outs@);
                         lemma_an_reset(h0, h1, id, code, outs@);
                         lemma_tx_feed(cf, h0, h1, es0, pf, self.emitted@, rest, id, outs_view(outs@));
@@ -1758,6 +1762,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_heads_on_stop_sending(h0, h1, id, code, outs@);
                         lemma_ctrl_quiet_kept(h0, h1, Seq::empty(), outs@);
                         lemma_ra_frame(cf, h0, h1, es0, pf, rest, id);
+                        lemma_rx_send(cf, h0, h1, es0, rest, id);
+                        lemma_rx_ex(cf, h1, es0, rest, id);
                         lemma_spoken_stop(h0, h1, id, code, outs@);
                         lemma_tx_h3(cf, h0, h1, es0, pf, self.emitted@, rest, id);
                     }
