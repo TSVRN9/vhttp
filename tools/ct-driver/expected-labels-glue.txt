@@ -111,6 +111,7 @@ quic checked crypto::gcm_sel::masks secret=d ret=s
 quic checked crypto::gcm_sel::sel4 secret=m,a0,a1,a2,a3 ret=s
 quic checked crypto::gcm_sel::sel_block secret=m,t0,t1,t2,t3 ret=s
 quic checked crypto::gcm_sel::shift_sel secret=w,m ret=s
+quic checked quic::admission::mac_eq secret=a,b ret=s
 quic checked quic::aead::nonce secret=iv,pn ret=s
 quic checked quic::cid::ct_eq16_at secret=a,b ret=s
 quic checked quic::cid::reset_scan secret=toks,live,tail ret=s

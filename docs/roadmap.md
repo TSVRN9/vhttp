@@ -122,6 +122,8 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-quicct | tr-42 (part): the packet assembly around pn_len and quictls's key handling are CT roots; the frame room's dependence on pn_len stays open | merged | 8 | `08c4058c` |
 | cl-callersfix | proof-callers resolves each call to its definition (RCA callers-bare-names); 43 uncalled proof fns deleted | merged | 8 | `be90b507` |
 | cl-ctfrontio | ct-front's `main` is the verified `ctmir::fmain::main_x`; the std forwarding stays open (ct-front-os-forward) | merged | 8 | `07d9e2a8` |
+| cl-pathevict | sc-cf-validated-history closed: path eviction and validated-path history proved (`PathEvictApi`, not wired; sc-cf-path-evict, aud-s6 stay open) | merged | 8 | `953609bb` |
+| cl-retry | the Retry token (`quic::admission`): keyed MAC over an injective encoding, compared in constant time; its transport parameter read back only from our own parameters | merged | 8 | `b5170a89` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

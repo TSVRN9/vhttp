@@ -286,7 +286,7 @@ for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_tear
     REC_STEP[_op] = ['conn_rec_kept(old, new)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
-    'accept': ['conn_accept_paths(r, path)'],
+    'accept': ['conn_accept_paths(r, path)', 'conn_accept_tp(r, first.dcid, local_tp)'],
     'on_datagram': ['conn_paths_within(old, new, path)'],
     'on_timeout': ['conn_paths_kept(old, new)'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)'],

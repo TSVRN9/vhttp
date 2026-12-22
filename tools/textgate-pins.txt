@@ -247,6 +247,8 @@ debug crates/quic/src/ack.rs struct AckRanges
 attr crates/quic/src/ack.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/ack.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/ack_track.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/admission.rs # [ cfg ( test ) ]
+mod crates/quic/src/admission.rs mac_eq_test {
 attr crates/quic/src/aead.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/quic/src/aead.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/quic/src/aead.rs # [ cfg ( feature = "test-support" ) ]
@@ -354,6 +356,7 @@ attr crates/quic/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature 
 mod crates/quic/src/lib.rs pub ack ;
 mod crates/quic/src/lib.rs pub codec_c ;
 mod crates/quic/src/lib.rs pub ack_track ;
+mod crates/quic/src/lib.rs pub admission ;
 mod crates/quic/src/lib.rs pub aead ;
 mod crates/quic/src/lib.rs pub amp ;
 mod crates/quic/src/lib.rs pub bits ;
