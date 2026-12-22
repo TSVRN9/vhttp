@@ -195,6 +195,15 @@ impl RecvPns {
         self.received@
     }
 
+    /// What the space can still tell is of its history.
+    pub proof fn lemma_seen_received(&self)
+        requires
+            self.wf(),
+        ensures
+            self.seen().subset_of(self.received_pns()),
+    {
+    }
+
     /// The space was never discarded: every packet number it ever processed is one it can still tell (`is_duplicate`).
     pub open spec fn whole(&self) -> bool {
         self.received_pns() == self.seen()
@@ -202,6 +211,7 @@ impl RecvPns {
 
     pub closed spec fn wf(&self) -> bool {
         &&& ranges_wf(self.ranges@, self.floor, self.seen@)
+        &&& self.seen@.subset_of(self.received@)
         &&& match self.largest {
             Some(l) => {
                 &&& self.ranges@.len() > 0

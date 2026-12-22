@@ -1038,6 +1038,7 @@ impl Connection {
             PacketKind::Handshake => self.recv_h.on_packet_b(pn, eliciting, now, Tracked(bud)),
             PacketKind::OneRtt => self.recv_1.on_packet_b(pn, eliciting, now, Tracked(bud)),
         }
+        proof { self.lemma_acks_grew(*old(self)); }
         self.idle.on_packet_processed(now);
     }
 

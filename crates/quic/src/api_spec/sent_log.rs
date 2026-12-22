@@ -3,6 +3,10 @@
 use vstd::prelude::*;
 
 use super::conn_view::*;
+#[cfg(verus_keep_ghost)]
+use crate::ack::ack_contains;
+#[cfg(verus_keep_ghost)]
+use crate::datagram::{SpecOutDatagram, SpecOutPacket};
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use super::grants::*;
@@ -72,6 +76,54 @@ pub open spec fn resets_exact(v: SpecConn) -> bool {
     resets_ok(log_frames(v.out_log)) && unblocked(log_frames(v.out_log))
 }
 
+/// Every ACK frame of `p` is for packet numbers in `got` only.
+pub open spec fn pkt_acks(p: SpecOutPacket, got: Set<u64>) -> bool {
+    forall|j: int, pn: u64| 0 <= j < p.frames.len() && #[trigger] ack_contains((#[trigger] p.frames[j])->Ack_0, pn) && p.frames[j] is Ack
+        ==> got.contains(pn)
+}
+
+/// Every ACK frame of the datagram is for packets received in the space it goes in, `i`, `h` and `o` those of each.
+pub open spec fn dgram_acks(d: SpecOutDatagram, i: Set<u64>, h: Set<u64>, o: Set<u64>) -> bool {
+    forall|n: int| 0 <= n < d.packets.len() ==> pkt_acks(#[trigger] d.packets[n], match d.packets[n].kind {
+        PacketKind::Initial => i,
+        PacketKind::Handshake => h,
+        PacketKind::OneRtt => o,
+    })
+}
+
+pub open spec fn acks_sound(log: Seq<SpecOutDatagram>, i: Set<u64>, h: Set<u64>, o: Set<u64>) -> bool {
+    forall|n: int| 0 <= n < log.len() ==> dgram_acks(#[trigger] log[n], i, h, o)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.1
+//# A packet MUST NOT be acknowledged until packet protection has been
+//# successfully removed and all frames contained in the packet have been
+//# processed.
+/// Every ACK frame ever sent is for packets recorded as received in its space (`RecvPns::received_pns`, which a space's
+/// discard keeps).
+#[verifier::opaque]
+pub open spec fn acks_known(v: SpecConn) -> bool {
+    acks_sound(v.out_log, v.v_recv(PacketKind::Initial).received_pns(), v.v_recv(PacketKind::Handshake).received_pns(),
+        v.v_recv(PacketKind::OneRtt).received_pns())
+}
+
+/// More received, and `d` sent.
+pub proof fn lemma_acks_more(a: Seq<SpecOutDatagram>, b: Seq<SpecOutDatagram>, s: (Set<u64>, Set<u64>, Set<u64>), t: (Set<u64>, Set<u64>, Set<u64>))
+    requires
+        acks_sound(a, s.0, s.1, s.2),
+        s.0.subset_of(t.0) && s.1.subset_of(t.1) && s.2.subset_of(t.2),
+        b == a || b.len() == a.len() + 1 && b.drop_last() == a && dgram_acks(b.last(), t.0, t.1, t.2),
+    ensures
+        acks_sound(b, t.0, t.1, t.2),
+{
+    assert forall|n: int| 0 <= n < b.len() implies dgram_acks(#[trigger] b[n], t.0, t.1, t.2) by {
+        if n < a.len() {
+            assert(b[n] == a[n]);
+            assert(dgram_acks(a[n], s.0, s.1, s.2));
+        }
+    }
+}
+
 /// Nothing sent.
 pub proof fn lemma_sent_none(v: SpecConn)
     requires
@@ -80,7 +132,9 @@ pub proof fn lemma_sent_none(v: SpecConn)
         pns_once(v),
         sent_within(v),
         resets_exact(v),
+        acks_known(v),
 {
+    reveal(acks_known);
     reveal(resets_exact);
     reveal(pns_once);
     reveal(sent_within);

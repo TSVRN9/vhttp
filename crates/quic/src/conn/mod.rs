@@ -1188,6 +1188,10 @@ impl Connection {
         &&& self.tokens_registered@.len() <= PEER_CID_CAP
     }
 
+    closed spec fn wf_acks(&self) -> bool {
+        parts::wf_acks(self.out_log@, self.recv_i.received_pns(), self.recv_h.received_pns(), self.recv_1.received_pns())
+    }
+
     closed spec fn wf_amp(&self) -> bool {
         parts::wf_amp(self.paths, self.out_log@)
     }
@@ -1248,6 +1252,7 @@ impl Connection {
         &&& self.wf_streams()
         &&& self.wf_ev()
         &&& self.wf_cidq()
+        &&& self.wf_acks()
         &&& self.wf_amp()
         &&& self.wf_pn()
         &&& self.wf_log_paths()
@@ -1914,6 +1919,7 @@ impl Connection {
         &&& self.wf_streams()
         &&& self.wf_ev()
         &&& self.wf_cidq()
+        &&& self.wf_acks()
         &&& self.wf_amp()
         &&& self.wf_pn()
         &&& self.wf_log_paths()

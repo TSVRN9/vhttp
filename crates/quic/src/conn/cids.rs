@@ -106,6 +106,7 @@ impl Connection {
         &&& self.wf_streams()
         &&& self.wf_ev()
         &&& self.wf_cidq()
+        &&& self.wf_acks()
         &&& self.wf_amp()
         &&& self.wf_pn()
         &&& self.wf_log_paths()

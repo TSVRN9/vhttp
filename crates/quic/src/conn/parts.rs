@@ -8,7 +8,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::rfc_high;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::sent_log::{resets_ok, unblocked};
+use crate::api_spec::sent_log::{acks_sound, resets_ok, unblocked};
 
 verus! {
 
@@ -163,6 +163,12 @@ pub(crate) open spec fn wf_sent(
     &&& streams is Some || no_peer_tp ==> resets_of(streams, fs)
     &&& resets_ok(fs)
     &&& unblocked(fs)
+}
+
+/// `acks_sound`: every ACK ever sent is for packets received, `i`, `h` and `o` the spaces' received histories.
+#[verifier::opaque]
+pub(crate) open spec fn wf_acks(out_log: Seq<SpecOutDatagram>, i: Set<u64>, h: Set<u64>, o: Set<u64>) -> bool {
+    acks_sound(out_log, i, h, o)
 }
 
 /// §8.1, per path there ever was: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or

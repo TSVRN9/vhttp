@@ -346,6 +346,7 @@ impl Connection {
             self.owe == o.owe,
             self.wf_parts(),
             self.wf_streams(),
+            self.wf_acks(),
             self.wf_pn(),
             self.wf_written(),
             self.wf_pieces(),

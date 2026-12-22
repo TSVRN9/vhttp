@@ -4,7 +4,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::{lemma_high_all, lemma_high_cat, rfc_high};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::sent_log::{pns_once, resets_exact, resets_ok, sent_within};
+use crate::api_spec::sent_log::{acks_known, pns_once, resets_exact, resets_ok, sent_within};
 
 verus! {
 
@@ -145,7 +145,13 @@ impl Connection {
             pns_once(self.view_spec()),
             sent_within(self.view_spec()),
             resets_exact(self.view_spec()),
+            acks_known(self.view_spec()),
     {
+        reveal(acks_known);
+        super::bridge::lemma_bridge_recv();
+        reveal(Connection::recv);
+        reveal(parts::wf_acks);
+        assert(self.wf_acks());
         reveal(resets_exact);
         reveal(parts::wf_sent);
         reveal(pns_once);

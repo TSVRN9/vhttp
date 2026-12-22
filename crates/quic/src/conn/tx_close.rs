@@ -518,6 +518,7 @@ impl Connection {
             self.lemma_built_no_response(o, d@);
             self.lemma_built_crypto(o, d@);
             self.lemma_built_held(o, d@);
+            self.lemma_built_acks(o, d@);
         }
         let ghost c = *self;
         self.commit_datagram(q, d);

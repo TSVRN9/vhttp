@@ -4,6 +4,9 @@ use super::*;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use super::tx_record::elic;
 
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::sent_log::{dgram_acks, lemma_acks_more, pkt_acks};
+
 verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
@@ -170,6 +173,55 @@ impl Connection {
         &&& Connection::pns_kept(*self, o)
     }
 
+    /// The datagram's ACKs are for packets received.
+    pub(super) open(super) spec fn acks_ok(&self, d: SpecOutDatagram) -> bool {
+        dgram_acks(d, self.recv_i.received_pns(), self.recv_h.received_pns(), self.recv_1.received_pns())
+    }
+
+    /// `wf_acks` once more is received, or a datagram sent whose ACKs are for packets received.
+    pub(super) proof fn lemma_acks_grew(&self, o: Connection)
+        requires
+            o.wf_acks(),
+            o.recv_i.received_pns().subset_of(self.recv_i.received_pns()),
+            o.recv_h.received_pns().subset_of(self.recv_h.received_pns()),
+            o.recv_1.received_pns().subset_of(self.recv_1.received_pns()),
+            self.out_log@ == o.out_log@ || self.out_log@.len() > 0 && self.out_log@ == o.out_log@.push(self.out_log@.last())
+                && self.acks_ok(self.out_log@.last()),
+        ensures
+            self.wf_acks(),
+    {
+        reveal(parts::wf_acks);
+        if self.out_log@ != o.out_log@ {
+            assert(self.out_log@.drop_last() =~= o.out_log@);
+        }
+        lemma_acks_more(o.out_log@, self.out_log@, (o.recv_i.received_pns(), o.recv_h.received_pns(), o.recv_1.received_pns()),
+            (self.recv_i.received_pns(), self.recv_h.received_pns(), self.recv_1.received_pns()));
+    }
+
+    /// What was built from `o` acknowledges packets `o` had received.
+    pub(super) proof fn lemma_built_acks(&self, o: Connection, d: SpecOutDatagram)
+        requires
+            self.wf(),
+            self.built_ok(o, d.packets),
+        ensures
+            self.acks_ok(d),
+    {
+        reveal(parts::wf_parts);
+        self.recv_i.lemma_seen_received();
+        self.recv_h.lemma_seen_received();
+        self.recv_1.lemma_seen_received();
+        let (i, h, r) = (self.recv_i.received_pns(), self.recv_h.received_pns(), self.recv_1.received_pns());
+        assert forall|n: int| 0 <= n < d.packets.len() implies pkt_acks(#[trigger] d.packets[n], match d.packets[n].kind {
+            PacketKind::Initial => i,
+            PacketKind::Handshake => h,
+            PacketKind::OneRtt => r,
+        }) by {
+            let p = d.packets[n];
+            assert(o.packet_built(p));
+            assert(self.recv(p.kind).seen() == o.recv(p.kind).seen());
+        }
+    }
+
     /// `commit_datagram` moves no timer earlier (split from it for the rlimit): only path `q`'s budget and trace, and the log, move.
     #[verifier::spinoff_prover]
     proof fn lemma_commit_timers(&self, s0: Connection, q: PathId, d: SpecOutDatagram)
@@ -254,6 +306,8 @@ impl Connection {
             super::hist::dgram_held(old(self).paths, d@),
             // RFC 9001 §4.9.
             dgram_crypto(d@, old(self).tls_out@),
+            // §13.1: its ACKs are for packets received.
+            old(self).acks_ok(d@),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -278,6 +332,7 @@ impl Connection {
         self.owe = Ghost(Seq::empty());
         proof {
             self.lemma_committed(s0, q, d@);
+            self.lemma_acks_grew(s0);
             Connection::lemma_ends_sent(s0, *self, d@);
             reveal(parts::wf_written);
             lemma_log_push(s0.out_log@, s0.tls_out@, d@);
