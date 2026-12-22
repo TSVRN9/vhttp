@@ -48,20 +48,6 @@ pub proof fn lemma_top_bit(x: nat)
     }
 }
 
-pub proof fn lemma_top_bit_is(x: nat, k: nat)
-    requires pow2(k) <= x < pow2(k + 1),
-    ensures top_bit(x) == k,
-{
-    lemma_pow2_pos(k);
-    lemma_top_bit(x);
-    let t = top_bit(x);
-    if t < k {
-        if t + 1 < k { lemma_pow2_strictly_increases(t + 1, k); }
-    } else if k < t {
-        if k + 1 < t { lemma_pow2_strictly_increases(k + 1, t); }
-    }
-}
-
 /// `2^k` divides `2^m` for `k <= m`.
 pub proof fn lemma_pow2_div(k: nat, m: nat)
     requires k <= m,
