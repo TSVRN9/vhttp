@@ -208,6 +208,76 @@ proof fn lemma_two(r0: int, r1: int, r2: int, c: int, m: int, x: int, y: int, v:
     lemma_cg_add(r0, r0, c * v, c * z);
 }
 
+/// `t` as the sum of its parts in the order of their ids.
+#[verifier::spinoff_prover]
+pub fn as_sum(a: &mut Arena, t: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(t),
+    ensures grew(*old(a), *final(a), r), forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, t),
+{
+    hide(val);
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    if !matches!(a.ns[t], Node::Bin(Op::Add | Op::Sub, _, _)) { return t; }
+    let mut l = Lin { ts: Vec::new(), k: 0 };
+    let ghost l0 = l;
+    add_to(a, &mut l, t, 1, 32);
+    let ghost s = l.ts@;
+    let mut r = konst(a, l.k);
+    proof {
+        assert(s.take(0) =~= Seq::<(usize, u64)>::empty());
+        assert forall|q: Rho| cg(#[trigger] val(a.ns@, q, r) as int, l.k + lsum(a0.ns@, q, s.take(0))) by { }
+    }
+    let mut k: usize = 0;
+    while k < l.ts.len()
+        invariant
+            k <= l.ts@.len(), s == l.ts@, a0.wf(), a.wf(), ext(a0, *a), a.has(r), lin_in(a0.ns@, l),
+            forall|q: Rho| cg(#[trigger] val(a.ns@, q, r) as int, l.k + lsum(a0.ns@, q, s.take(k as int))),
+        decreases l.ts@.len() - k,
+    {
+        let ghost (a1, r1) = (*a, r);
+        let (u, c) = l.ts[k];
+        proof { assert(l.ts@[k as int].0 < a0.ns@.len()); }
+        let z = konst(a, c);
+        let ghost a2 = *a;
+        proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); }
+        let m = if c == 1 { u } else { intern(a, Node::Bin(Op::Mul, u, z)) };
+        let ghost a3 = *a;
+        proof { if c == 1 { lemma_ext(a2, a2); } else { lemma_node_bin(a3, m, Op::Mul, u, z); } lemma_ext_trans(a0, a2, a3); lemma_ext_trans(a1, a2, a3); }
+        r = intern(a, Node::Bin(Op::Add, r, m));
+        proof {
+            lemma_ext_trans(a0, a3, *a);
+            lemma_node_bin(*a, r, Op::Add, r1, m);
+            assert(s.take(k + 1).drop_last() =~= s.take(k as int));
+            assert forall|q: Rho| cg(#[trigger] val(a.ns@, q, r) as int, l.k + lsum(a0.ns@, q, s.take(k + 1))) by {
+                let (v, w) = (val(a0.ns@, q, u), val(a1.ns@, q, r1));
+                lemma_ext_val(a0, a2, q, u);
+                lemma_ext_val(a2, a3, q, u);
+                lemma_ext_val(a2, a3, q, z);
+                lemma_ext_val(a3, *a, q, m);
+                lemma_ext_val(a1, a3, q, r1);
+                lemma_ext_val(a3, *a, q, r1);
+                assert(val(a2.ns@, q, z) == c);
+                lemma_cg_wrap(v * c);
+                assert(cg(val(a3.ns@, q, m) as int, c * v)) by { assert(c * v == v * c) by (nonlinear_arith); if c == 1 { assert(c * v == v); } }
+                lemma_cg_wrap(w + val(a3.ns@, q, m));
+                lemma_cg_add(w as int, l.k + lsum(a0.ns@, q, s.take(k as int)), val(a3.ns@, q, m) as int, c * v);
+                assert(s.take(k + 1).last() == (u, c));
+            }
+        }
+        k += 1;
+    }
+    proof {
+        assert(s.take(k as int) =~= s);
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, t) by {
+            assert(lval(a0.ns@, q, l0) == 0);
+            let _ = lval(a0.ns@, q, l);
+            vstd::arithmetic::div_mod::lemma_small_mod(val(a.ns@, q, r) as nat, md() as nat);
+            vstd::arithmetic::div_mod::lemma_small_mod(val(a0.ns@, q, t) as nat, md() as nat);
+        }
+    }
+    r
+}
+
 /// `x - y`.
 fn diff(a: &Arena, x: usize, y: usize) -> (r: Lin)
     requires a.wf(), a.has(x), a.has(y),

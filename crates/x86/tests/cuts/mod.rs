@@ -446,7 +446,7 @@ pub fn find(cx: &Cx, cut0: &Cut, size: u64) -> Result<Vec<Cut>, String> {
 
 fn term(a: &Arena, t: usize) -> String { crate::show(a, t, 40) }
 
-fn value(a: &Arena, v: &SV) -> String {
+pub fn value(a: &Arena, v: &SV) -> String {
     match v {
         SV::Int(t) => term(a, *t),
         SV::Shr(b) => format!("&{}", value(a, b)),

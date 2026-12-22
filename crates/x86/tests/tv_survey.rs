@@ -6,6 +6,7 @@
 //! `TV_IMAGE=<target/static/mir/image.txt>`, which names each symbol's MIR body, goes before the names. `TV_JOBS`: threads, 4 if unset.
 //! One line per symbol, `reason: name`, then the tally. A symbol in several dumps counts by the furthest it gets in one.
 mod cuts;
+mod miss;
 use ctmir::eval_tab::{t_adt_row, t_inst_body, t_int_ty, t_layout, t_rigid, tabs, Tabs};
 use ctmir::json::parse;
 use ctmir::mir::*;
@@ -393,6 +394,7 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
             Some((Go::Ret, _)) => {
                 let x = x86::tv_mx::simp(a, fs, m.g[0], 32);
                 let ML::Ret(g) = l0 else { why.push("returns before the MIR run".into()); return say(a, &m, "returns early".into()) };
+                if loud { for w in miss::miss(cx.rk, a, fs, &cx.gs, &m, &g.locals[0]) { println!("  MISS {w}"); } }
                 let w = match &g.locals[0] {
                     x86::tv_sym::SV::Int(t) => { let lo = x86::tv_term::low(a, 8, x); let x = x86::tv_mx::simp(a, fs, lo, 32); let y = x86::tv_mx::simp(a, fs, *t, 32); if x == y { if loud { println!("  TRACE same"); } return; } let (x, y) = (x86::tv_canon::canon(a, x), x86::tv_canon::canon(a, y)); if x == y { return; } if loud { differ(a, x, y); } show(a, y, 6) },
                     x86::tv_sym::SV::Adt(_, fs1) | x86::tv_sym::SV::Tup(fs1) => fs1.iter().filter_map(|v| if let x86::tv_sym::SV::Int(t) = v { Some(*t) } else { None }).map(|t| { let y = x86::tv_mx::simp(a, fs, t, 32); let xl = x86::tv_mx::simp(a, fs, x, 32); let xl = x86::tv_simp::low_in(a, fs, 1, xl); if loud { differ(a, xl, y); } show(a, y, 6) }).collect::<Vec<_>>().join(", "),
@@ -433,7 +435,7 @@ fn differ(a: &Arena, x: usize, y: usize) {
     for (n, p, q) in [("left", &l, &r), ("right", &r, &l)] {
         for t in p.difference(q) {
             let new = match a.ns[*t] { Node::Bin(_, u, v) => q.contains(&u) && q.contains(&v), Node::Low(_, u) | Node::Load(_, u) => q.contains(&u), _ => true };
-            if new { println!("  DIFFER {n} {t}: {}", show(a, *t, 6)); }
+            if new { println!("  DIFFER {n} {t}: {}", show(a, *t, 9)); }
         }
     }
 }

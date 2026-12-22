@@ -1,6 +1,6 @@
 //! One term for all orders and groupings of an `|`, a `^` or an `&` (docs/x86/design.md §8.4). Compiled code groups a chain as the registers
 //! suit it. `canon` flattens each chain into its operands, sorts them by their id and folds them again; the low bytes of a chain are the
-//! chain of the low bytes. Two terms are compared by it once `simp` found them different (`tv_mx::eq_under`).
+//! chain of the low bytes. A sum is collected the same way (`tv_lin::as_sum`). Two terms are compared by it once `simp` found them different (`tv_mx::eq_under`).
 use crate::tv_term::*;
 use vstd::prelude::*;
 
@@ -392,9 +392,13 @@ fn canon2(a: &mut Arena, x: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r
             let z = canon1(a, v, fuel - 1, c);
             let ghost a2 = *a;
             let r = bin(a, op, y, z, 8);
+            let ghost a3 = *a;
+            let r = crate::tv_lin::as_sum(a, r);
             proof {
                 lemma_ext_trans(a0, a1, a2);
-                lemma_ext_trans(a0, a2, *a);
+                lemma_ext_trans(a0, a2, a3);
+                lemma_ext_trans(a0, a3, *a);
+                lemma_ext_trans(a2, a3, *a);
                 lemma_same_ext(a2, *a, c@);
                 assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, x) by { lemma_ext_val(a1, a2, q, y); lemma_ext_val(a0, a1, q, v); }
             }
