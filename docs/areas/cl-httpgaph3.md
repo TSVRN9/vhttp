@@ -35,12 +35,13 @@ Not here: RFC 9110 §2.4, §6.6.1, §7.4 and §13 are session httpgapsh's; §10.
 allows. A table would hold per-connection state the peer controls, block streams on the encoder stream, need
 acknowledgments and eviction rules (nine MUSTs now excepted), and let an attacker who can mix fields with a secret probe
 it by size (§7.1). What it buys is smaller requests, not smaller responses: ours carry a few short fields. hyperium h3
-0.0.8 serves with `encode_stateless` and `decode_stateless`, and quiche 0.24.6's decoder has no dynamic table. Worth
+0.0.8 serves with `encode_stateless` and `decode_stateless`, quiche 0.24.6's decoder has no dynamic table, and nghttp3
+1.17.0 implements one but its default capacity is 0. Worth
 reopening only with a measured workload whose request headers dominate.
 
 **A header section too large is a 431, a trailer section a reset.** RFC 9110 §5.4 asks for a 4xx to the request; once
 the header section is delivered the application may have answered. hyperium h3 does the same; quiche closes the
-connection with H3_EXCESSIVE_LOAD.
+connection with H3_EXCESSIVE_LOAD; nghttp3 only advertises the limit and leaves enforcing it to the application.
 
 **The response's field section is encoded into a temporary, then copied into the frame (mem-fs-copy).** A HEADERS frame
 starts with the section's length, unknown until it is encoded. Writing in place would need either a second pass over
