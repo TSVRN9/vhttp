@@ -13,7 +13,7 @@ quictls dev: quictls ring@0.17.14 rustls@0.23.45
 tls: byteq crypto vstd@0.0.0-2026-10-04-0306
 tls dev: ring@0.17.14 rustls@0.23.45 tls
 wire: byteq vest_lib@0.2.2 vstd@0.0.0-2026-10-04-0306
-loader: crypto tls vstd@0.0.0-2026-10-04-0306
+loader: byteq crypto tls vstd@0.0.0-2026-10-04-0306
 shell: byteq crypto h3 loader quic quictls tls vstd@0.0.0-2026-10-04-0306
 shell dev: h3 quic ring@0.17.14 rustls@0.23.45 tls
 os: libc@0.2.191 loader shell

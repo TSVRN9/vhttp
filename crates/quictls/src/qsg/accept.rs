@@ -194,11 +194,11 @@ pub proof fn lemma_ledger_accept(d: nat)
     assert(tls::hs_exec::EV_CAP == 6);
     assert(tls::api::c_tls_byte() * (d + 1) == 0x200 * d + 0x200);
     assert(tls::api::c_tls_byte() * (MAX_SERVER_TP_LEN as nat + 1) == 0x200 * 197);
-    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2002200);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x1087719c00);
-    assert(x_apply(EV_CAP as nat, 0) == 0x17d19c00);
-    assert(x_feed(Level::Initial, d) == 0x1095c8be08 + 0x100200 * d);
-    assert(x_feed(Level::Handshake, d) == 0x2628be08 + 0x100200 * d);
+    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
+    assert(x_feed(Level::Initial, d) == 0x1089c8b3c8 + 0x100800 * d);
+    assert(x_feed(Level::Handshake, d) == 0x1a28b3c8 + 0x100800 * d);
     assert((d + 1) * k_h3s() == 0x819000 * d + 0x819000);
     assert(x_settle(d) == 0x203aaf000 + 0x919000 * d);
 }
@@ -321,11 +321,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_ledger_accept_refused(d@.len() as nat);
         }
-        let keys = Self::initial_slots(dcid.as_slice(), Tracked(b));
+        let mut keys = Self::initial_slots(dcid.as_slice(), Tracked(b));
         let ghost k = keys.deep_view();
         let (s, failed) = match S::accept_kp(d, path, now, &r.conn, tp, &keys, Tracked(b)) {
             Some(x) => x,
             None => {
+                forget_pair(&mut keys[0]);
                 proof {
                     lemma_ledger_accept_refused(d@.len() as nat);
                 }
@@ -341,6 +342,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let (q, ev, gs) = Self::start_tls(cfg, s, keys, failed, d, now, r, Ghost(path), Ghost(*tp), Ghost(c),
             Tracked(b));
+        // the connection holds its own copy
+        forget_pair(&mut keys[0]);
         let ghost s1 = gs@.0;
         let ghost s2 = gs@.1;
         proof {
@@ -420,7 +423,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             tpb.lemma_wf();
             lemma_tls_new_mono(tpb@.len() as nat, MAX_SERVER_TP_LEN as nat);
         }
-        let tls = T::new(cfg, tpb.into_vec(), Tracked(b));
+        let tls = tls_tp::TlsTp::new(T::new(cfg, tpb.into_vec(), Tracked(b)));
         let mut q = QuicServerG {
             s,
             tls,

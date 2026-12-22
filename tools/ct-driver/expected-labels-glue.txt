@@ -83,7 +83,7 @@ quictls checked tls::hkdf_label::hkdf_expand_label_w secret=secret,context ret=s
 quictls checked tls::hkdf_label::hkdf_label_w secret=context ret=s
 quictls checked tls::label_block::digest_block secret=d ret=s
 quictls checked tls::label_block::label_1 secret=secret ret=s
-quictls checked tls::label_block::label_block secret= ret=s
+quictls checked tls::label_block::label_block secret= ret=p
 quictls checked tls::transcript::put_len secret=b ret=p
 quictls checked tls::transcript::words_be secret=h ret=s
 quictls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
@@ -198,6 +198,7 @@ loader checked loader::load::pratt::check_node secret=ns,fs ret=s
 loader checked loader::load::pratt::check_nodes secret=ns,fs ret=s
 loader checked loader::load::pratt::exp_at secret=b ret=s
 loader checked loader::load::pratt::factor_cheap_x secret=q,qm1,ns,f ret=s
+loader checked loader::load::pratt::fill_at secret=v,b ret=p
 loader checked loader::load::pratt::key_cert_fill secret=b,ns,fs ret=s
 loader checked loader::load::pratt::lens_ok secret=fs ret=p
 loader checked loader::load::pratt::listed_in secret=ns,x ret=s
@@ -206,7 +207,6 @@ loader checked loader::load::pratt::lucas_one secret=qs,qm1,a,ns,fs ret=s
 loader checked loader::load::pratt::modpow_is_one secret=q,e,a ret=s
 loader checked loader::load::pratt::prime_listed secret=ns,x ret=s
 loader checked loader::load::pratt::prod_eq secret=fs,t ret=s
-loader checked loader::load::pratt::push_at secret=v,b ret=p
 loader checked loader::load::rsakey::congruent secret=x,y,k,m ret=s
 loader checked loader::load::rsakey::rsa_arith_ok secret=d,p,q,kp,kq ret=s
 loader checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p

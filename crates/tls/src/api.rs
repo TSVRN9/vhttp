@@ -284,6 +284,18 @@ pub trait TlsApi<'a>: Sized {
         ensures
             r == !(spec_reader(self.view().hs, level).len() == 0),
     ;
+
+    /// The client's transport parameters while their ClientHello arrives: the bytes so far and their declared length.
+    /// A call only appends to them, up to the bytes `PeerParams` hands over (`tp_held::theorem_tp_held`), so the caller
+    /// parses them as they arrive.
+    fn tp_held(&self) -> (r: Option<(&[u8], usize)>)
+        requires
+            self.wf(),
+        ensures
+            r is Some == crate::tp_held::hs_held(self.view().hs) is Some,
+            r matches Some((t, n)) ==> crate::tp_held::hs_held(self.view().hs) == Some((t@, n as nat)) && t@.len() <= n
+                <= 0xffff,
+    ;
 }
 
 /// `TlsApi` is satisfiable (design §7.3), and totally so: `new`'s ensures hold of a view, and from every view and

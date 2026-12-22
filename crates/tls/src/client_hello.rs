@@ -731,6 +731,7 @@ pub fn parse_client_hello(body: &[u8]) -> (r: Result<ClientHello, u64>)
         rfc_client_hello(body@) matches Err(e) ==> r == Err::<ClientHello, u64>(e),
         // P3: every refusal is one a rule of the RFC asks for.
         r matches Err(e) ==> ch_err_rule(body@, e),
+        r matches Err(e) ==> allowed_ch_err(body@, e),
 {
     proof {
         if let Err(e) = rfc_client_hello(body@) {

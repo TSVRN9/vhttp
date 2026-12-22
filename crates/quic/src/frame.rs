@@ -568,6 +568,44 @@ pub open spec fn rfc_frame(b: Seq<u8>) -> Result<(SpecFrame, nat), u64> {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.4
+//# An endpoint MUST treat the receipt of a frame of unknown type as a
+//# connection error of type FRAME_ENCODING_ERROR.
+/// Rule 5: a frame is refused only with the code `rfc_frame` gives it (RFC 9000 §12.4, §19, §20.1).
+pub open spec fn allowed_frame_parse_err(b: Seq<u8>, e: u64) -> bool {
+    rfc_frame(b) == Err::<(SpecFrame, nat), u64>(e)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
+//# FRAME_ENCODING_ERROR (0x07):  An endpoint received a frame that was
+//# badly formatted -- for instance, a frame of an unknown type or an
+//# ACK frame that has more acknowledgment ranges than the remainder
+//# of the packet could carry.
+/// Rule 5: a frame body of type `ty` is refused only with the code `rfc_frame_body` gives it (RFC 9000 §19, §20.1).
+pub open spec fn allowed_frame_body_err(ty: u64, b: Seq<u8>, e: u64) -> bool {
+    rfc_frame_body(ty, b) == Err::<(SpecFrame, nat), u64>(e)
+}
+
+/// `allowed_frame_parse_err` is not vacuous: a one-byte PING is refused with no code.
+pub proof fn lemma_allowed_frame_parse_err_rejects(e: u64)
+    ensures
+        !allowed_frame_parse_err(seq![1u8], e),
+{
+    let b = seq![1u8];
+    assert(1u8 >> 6 == 0) by (bit_vector);
+    assert(1u8 << 0u8 == 1u8) by (bit_vector);
+    assert(1u8 & 0x3f == 1u8) by (bit_vector);
+    assert(b.subrange(1, 1).len() == 0);
+    assert(rfc_varint_decode(b) == Some((1nat, 1u64)));
+}
+
+/// `allowed_frame_body_err` is not vacuous: PING has no fields, so no body of it is refused.
+pub proof fn lemma_allowed_frame_body_err_rejects(b: Seq<u8>, e: u64)
+    ensures
+        !allowed_frame_body_err(FRAME_PING, b, e),
+{
+}
+
 // =============================================================================
 // Serialization specs
 // =============================================================================
@@ -1531,6 +1569,7 @@ pub fn parse_frame_type(b: &[u8]) -> (r: Result<(u64, usize), u64>)
                 <= b.len(),
             Err(e) => rfc_frame_type(b@) == Err::<(u64, nat), u64>(e),
         },
+        r matches Err(e) ==> allowed_frame_parse_err(b@, e),
 {
     proof {
         lemma_skip0(b@);
@@ -1555,6 +1594,7 @@ pub fn parse_frame_body(ty: u64, b: &[u8]) -> (r: Result<(Frame, usize), u64>)
                 && n <= b.len(),
             Err(e) => rfc_frame_body(ty, b@) == Err::<(SpecFrame, nat), u64>(e),
         },
+        r matches Err(e) ==> allowed_frame_body_err(ty, b@, e),
 {
     if ty == FRAME_NEW_TOKEN || ty == FRAME_HANDSHAKE_DONE {
         return Err(PROTOCOL_VIOLATION);
@@ -1579,6 +1619,7 @@ pub fn parse_frame(b: &[u8]) -> (r: Result<(Frame, usize), u64>)
                 <= b.len(),
             Err(e) => rfc_frame(b@) == Err::<(SpecFrame, nat), u64>(e),
         },
+        r matches Err(e) ==> allowed_frame_parse_err(b@, e),
 {
     let (ty, n) = match parse_frame_type(b) {
         Ok(x) => x,

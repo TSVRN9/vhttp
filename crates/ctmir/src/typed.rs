@@ -347,7 +347,7 @@ proof fn lemma_read_push(v: Val, path: Seq<PE>, e: PE)
     }
 }
 
-proof fn lemma_extend(fr: Frame, p: PRes, e: PE)
+pub proof fn lemma_extend(fr: Frame, p: PRes, e: PE)
     requires pres_val(fr, p) is Some,
     ensures pres_val(fr, extend(p, e)) == Some(get(pres_val(fr, p)->Some_0, e)),
 {
@@ -366,7 +366,7 @@ proof fn lemma_seq_val(m: MirCrate, p: Ty, v: Val)
     }
 }
 
-proof fn lemma_int_val(m: MirCrate, t: Ty, v: Val)
+pub proof fn lemma_int_val(m: MirCrate, t: Ty, v: Val)
     requires vt(m, t, v), int_ty(m, t) is Some,
     ensures v matches Val::Int(n) && (n as nat) < pow2(bits(int_ty(m, t)->Some_0)),
 {
@@ -412,9 +412,15 @@ proof fn lemma_pstep(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: PRes, st
     }
 }
 
+/// None of the first `n` projections of `p` is UB.
+pub open spec fn no_ub_to(fr: Frame, p: Place, n: nat) -> bool {
+    forall|k: nat| k < n && #[trigger] places(fr, place_base(p), p.projection@, k) is Some
+        ==> !proj_ub(fr, places(fr, place_base(p), p.projection@, k)->Some_0.0, p.projection@[k as int])
+}
+
 /// The first `n` projections of a readable place.
-proof fn lemma_places(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place, n: nat)
-    requires fr_ok(m, b, fr, ini), place_t(m, b, ini, p) is Some, !place_ub(fr, p), n <= p.projection@.len(),
+pub proof fn lemma_places(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place, n: nat)
+    requires fr_ok(m, b, fr, ini), place_t(m, b, ini, p) is Some, no_ub_to(fr, p, n), n <= p.projection@.len(),
     ensures ({
         let t0 = b.locals@[p.local as int].ty;
         &&& places(fr, place_base(p), p.projection@, n) matches Some((q, _)) && pres_val(fr, q) matches Some(v)
@@ -456,7 +462,7 @@ proof fn lemma_psteps_prefix(m: MirCrate, b: Body, ini: Set<nat>, t: Ty, ps: Seq
 }
 
 /// Reading a readable place gives a value of its type, unless it is UB.
-proof fn lemma_place(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place)
+pub proof fn lemma_place(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place)
     requires fr_ok(m, b, fr, ini), place_t(m, b, ini, p) is Some, !place_ub(fr, p),
     ensures read_place(fr, p) matches Some((v, _)) && vt(m, place_t(m, b, ini, p)->Some_0, v), place_ty(m, b, p) == place_t(m, b, ini, p),
 {
@@ -464,7 +470,7 @@ proof fn lemma_place(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place)
     if p.projection@.len() == 0 { assert(ini.contains(p.local as nat)); }
 }
 
-proof fn lemma_op(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, x: Operand)
+pub proof fn lemma_op(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, x: Operand)
     requires fr_ok(m, b, fr, ini), op_t(m, b, ini, x) is Some, !op_ub(fr, x),
     ensures eval_op(m, fr, x) matches Some((v, _, _)) && vt(m, op_t(m, b, ini, x)->Some_0, v), op_ty(m, b, x) == op_t(m, b, ini, x),
 {
@@ -543,7 +549,7 @@ proof fn lemma_arr_vt(m: MirCrate, t: Ty, vs: Seq<Val>, e: Ty)
 }
 
 /// A `&` of a sequence: its elements, and the same value at `&[e]`.
-proof fn lemma_seq_ref(m: MirCrate, t: Ty, v: Val)
+pub proof fn lemma_seq_ref(m: MirCrate, t: Ty, v: Val)
     requires seq_ref(m, t) is Some, vt(m, t, v),
     ensures shr_arr(v) matches Some(vs) && vs.len() <= USZ && forall|i: int| 0 <= i < vs.len() ==> vt(m, seq_ref(m, t)->Some_0, #[trigger] vs[i]),
         forall|t2: Ty| #[trigger] slice_ref(m, t2) == seq_ref(m, t) ==> vt(m, t2, v),
@@ -686,7 +692,7 @@ proof fn lemma_cast(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, ck: CastKind
 }
 
 /// A typed rvalue has a value of its type, unless it is UB.
-proof fn lemma_rv(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, rv: Rvalue, t: Ty)
+pub proof fn lemma_rv(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, rv: Rvalue, t: Ty)
     requires fr_ok(m, b, fr, ini), rv_t(m, b, ini, rv, t), rv_ok(m, b, rv), !rv_ub(m, b, fr, rv),
     ensures eval_rv(m, b, fr, rv) matches Some((v, _, _)) && vt(m, t, v),
 {
@@ -723,10 +729,20 @@ proof fn lemma_rv(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, rv: Rvalue, t:
 
 // ------------------------------------------------------------------ statements
 
+/// The frames differ at most in local `l`.
+pub open spec fn same_but(f1: Frame, f2: Frame, l: nat) -> bool {
+    f1.locals.len() == f2.locals.len() && forall|k: int| 0 <= k < f1.locals.len() && k != l ==> #[trigger] f2.locals[k] == f1.locals[k]
+}
+
+/// What writing `v` to `p` does to the locals: a whole local takes it; a write through a `&mut` parameter changes none.
+pub open spec fn wrote(f1: Frame, f2: Frame, p: Place, v: Val) -> bool {
+    if p.projection@.len() == 0 { same_but(f1, f2, p.local as nat) && p.local < f2.locals.len() && f2.locals[p.local as int] == v } else { f2.locals == f1.locals }
+}
+
 /// A write of a well-typed value to a destination.
-proof fn lemma_store(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place, v: Val)
+pub proof fn lemma_store(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place, v: Val)
     requires fr_ok(m, b, fr, ini), dest_t(m, b, p) matches Some(t) && vt(m, t, v),
-    ensures !place_ub(fr, p), eval_place(fr, p) matches Some((PRes::At(l), _)) && store(fr, l, v) matches Some(f2) && fr_ok(m, b, f2, ini_put(ini, p)),
+    ensures !place_ub(fr, p), eval_place(fr, p) matches Some((PRes::At(l), _)) && store(fr, l, v) matches Some(f2) && fr_ok(m, b, f2, ini_put(ini, p)) && wrote(fr, f2, p, v),
 {
     let k = p.local as nat;
     let ps = p.projection@;
@@ -759,7 +775,7 @@ pub open spec fn proj_step_ev(fr: Frame, p: PRes, e: ProjectionElem) -> Option<(
     match proj_step(fr, p, e) { Some((q, e2)) => Some((q, Seq::<Event>::empty() + e2)), None => None }
 }
 
-proof fn lemma_stmt(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, s: Statement)
+pub proof fn lemma_stmt(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, s: Statement)
     requires fr_ok(m, b, fr, ini), stmt_t(m, b, ini, s), stmt_ok(m, b, s), !stmt_ub(m, b, fr, s),
     ensures exec_stmt(m, b, fr, s) matches Some((f2, _, _)) && fr_ok(m, b, f2, match s.kind { StatementKind::Assign(p, _) => ini_put(ini, p), _ => ini }),
 {
@@ -771,7 +787,7 @@ proof fn lemma_stmt(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, s: Statement
     }
 }
 
-proof fn lemma_stmts(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, ss: Seq<Statement>, n: nat)
+pub proof fn lemma_stmts(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, ss: Seq<Statement>, n: nat)
     requires fr_ok(m, b, fr, ini), n <= ss.len(), forall|k: int| 0 <= k < ss.len() ==> stmt_t(m, b, ini_after(ini, ss, k as nat), #[trigger] ss[k]),
         forall|k: int| 0 <= k < ss.len() ==> stmt_ok(m, b, #[trigger] ss[k]), !stmts_ub(m, b, fr, ss, n),
     ensures exec_stmts(m, b, fr, ss, n) matches Some((f2, _, _)) && fr_ok(m, b, f2, ini_after(ini, ss, n)),
@@ -857,7 +873,7 @@ pub open spec fn arg_fit(m: MirCrate, b: Body, vs: Seq<Val>, sl: Seq<Val>, j: in
 }
 
 /// The entry frame of a body whose parameters are `vs`, each well typed; a `&mut` parameter's slot is its pointee's.
-proof fn lemma_entry_ok(m: MirCrate, b: Body, i: nat, vs: Seq<Val>, sl: Seq<Val>, ini: Set<nat>)
+pub proof fn lemma_entry_ok(m: MirCrate, b: Body, i: nat, vs: Seq<Val>, sl: Seq<Val>, ini: Set<nat>)
     requires inst_body(m, i) == Some(b), b.arg_count < b.locals@.len(), vs.len() == b.arg_count, sl.len() == vs.len(),
         forall|k: nat| #[trigger] ini.contains(k) ==> ini_entry(m, b, k),
         forall|j: int| 0 <= j < vs.len() ==> #[trigger] arg_fit(m, b, vs, sl, j),
@@ -905,7 +921,7 @@ proof fn lemma_no_mut(m: MirCrate, t: Ty, v: Val)
 pub open spec fn entry_set(m: MirCrate, b: Body, ini: Set<nat>) -> bool { forall|k: nat| #[trigger] ini.contains(k) ==> ini_entry(m, b, k) }
 
 /// What `typed` says of an instance.
-proof fn lemma_typed_at(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>, j: nat)
+pub proof fn lemma_typed_at(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>, j: nat)
     requires typed(m, pol, s, rs, at), s.contains(j),
     ensures inst_body(m, j) is Some, sig_ok(m, inst_body(m, j)->Some_0), rs(j).contains(0), entry_set(m, inst_body(m, j)->Some_0, at(j)(0)),
 {
@@ -920,7 +936,7 @@ proof fn lemma_typed_at(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(n
 }
 
 /// What `typed` says of a block.
-proof fn lemma_typed_block(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>, j: nat, bb: nat)
+pub proof fn lemma_typed_block(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>, j: nat, bb: nat)
     requires typed(m, pol, s, rs, at), s.contains(j), rs(j).contains(bb),
     ensures ({
         let b = inst_body(m, j)->Some_0;
@@ -940,7 +956,7 @@ proof fn lemma_typed_block(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_f
 }
 
 /// Location-free arguments at types without `&mut` can be passed.
-proof fn lemma_args_ok(m: MirCrate, cb: Body, fr: Frame, vs: Seq<Val>)
+pub proof fn lemma_args_ok(m: MirCrate, cb: Body, fr: Frame, vs: Seq<Val>)
     requires cb.arg_count < cb.locals@.len(), vs.len() == cb.arg_count, forall|k: int| 0 <= k < vs.len() ==> vt(m, cb.locals@[k + 1].ty, #[trigger] vs[k]),
     ensures args_ok(m, cb, fr, vs), forall|j: int| 0 <= j < vs.len() ==> !is_mut_ref(m, #[trigger] cb.locals@[j + 1].ty),
 {
@@ -948,7 +964,7 @@ proof fn lemma_args_ok(m: MirCrate, cb: Body, fr: Frame, vs: Seq<Val>)
     assert forall|k: int| 0 <= k < vs.len() implies !is_mut_ref(m, #[trigger] cb.locals@[k + 1].ty) && mut_free(vs[k]) by { let v = vs[k]; lemma_no_mut(m, cb.locals@[k + 1].ty, v); }
 }
 
-proof fn lemma_run_entry(m: MirCrate, pol: CallPolicy, j: nat, b: Body, fr: Frame, f: nat)
+pub proof fn lemma_run_entry(m: MirCrate, pol: CallPolicy, j: nat, b: Body, fr: Frame, f: nat)
     requires inst_body(m, j) == Some(b),
     ensures mir_run(m, pol, j, fr, f) == run_block(m, pol, b, 0, fr, f), run_ub(m, pol, j, fr, f) == block_ub(m, pol, b, 0, fr, f),
 {
@@ -1002,7 +1018,7 @@ proof fn lemma_body(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) 
 }
 
 /// The arguments, the destination and the callee of a typed call, evaluated.
-proof fn lemma_call_parts(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, func: Operand, args: Seq<Operand>, dest: Place, fr: Frame)
+pub proof fn lemma_call_parts(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, func: Operand, args: Seq<Operand>, dest: Place, fr: Frame)
     requires call_ok(m, pol, b, func, args, dest), call_t(m, pol, b, ini, func, args, dest), fr_ok(m, b, fr, ini), !ops_ub(fr, args),
     ensures ({
         let (j, g) = callee_of(m, func)->Some_0;
@@ -1036,7 +1052,7 @@ proof fn lemma_call_step(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(
         callee_of(m, func) matches Some((j, g)) ==> is_leaf(m, pol, m.insts@[j as int].key@, g) || (s.contains(j)
             && (inst_body(m, j) matches Some(cb) ==> (eval_ops(m, fr, args, args.len()) matches Some((vs, _, _)) ==> !call_ub(m, pol, j, cb, vs, fr, fuel)))),
     ensures match call_step(m, pol, b, func, args, dest, tb, fr, fuel) {
-        Step::Jump(_, f2, _, _) => fr_ok(m, b, f2, ini_put(ini, dest)), Step::Stop(o) => !(o is Stuck) && !(o is Done) },
+        Step::Jump(_, f2, _, _) => fr_ok(m, b, f2, ini_put(ini, dest)) && same_but(fr, f2, dest.local as nat), Step::Stop(o) => !(o is Stuck) && !(o is Done) },
 {
     hide(leaf_call);
     hide(leaf_ok);
@@ -1146,12 +1162,17 @@ proof fn lemma_bc_done(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: Seq<V
 
 // ------------------------------------------------------------------ runs
 
+/// A jump changes no local but a call's destination.
+pub open spec fn moved(t: TerminatorKind, f1: Frame, f2: Frame) -> bool {
+    match t { TerminatorKind::Call { destination, .. } => same_but(f1, f2, destination.local as nat), _ => f2 == f1 }
+}
+
 /// A typed terminator steps to a frame that fits what it leaves initialized, or stops, not `Stuck`.
-proof fn lemma_term(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>,
+pub proof fn lemma_term(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>,
     b: Body, ini: Set<nat>, t: TerminatorKind, fr: Frame, fuel: nat)
     requires fuel > 0, tih(m, pol, s, rs, at, (fuel - 1) as nat), typed(m, pol, s, rs, at), term_ok(m, pol, b, t),
         callees_in(m, pol, b, t, s), term_t(m, pol, b, ini, t), fr_ok(m, b, fr, ini), !term_ub(m, pol, b, t, fr, fuel),
-    ensures match step_term(m, pol, b, t, fr, fuel) { Step::Jump(_, f2, _, _) => fr_ok(m, b, f2, ini_term(ini, t)), Step::Stop(o) => out_ok(m, b, o) },
+    ensures match step_term(m, pol, b, t, fr, fuel) { Step::Jump(_, f2, _, _) => fr_ok(m, b, f2, ini_term(ini, t)) && moved(t, fr, f2), Step::Stop(o) => out_ok(m, b, o) },
 {
     hide(tih);
     hide(typed);
@@ -1177,7 +1198,7 @@ proof fn lemma_term(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) 
 }
 
 /// `succs_ini` and `succs_in` at the successor a step takes.
-proof fn lemma_succ(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, fr: Frame, fuel: nat, out: Set<nat>, at: spec_fn(nat) -> Set<nat>, r: Set<nat>)
+pub proof fn lemma_succ(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, fr: Frame, fuel: nat, out: Set<nat>, at: spec_fn(nat) -> Set<nat>, r: Set<nat>)
     requires succs_ini(t, out, at), succs_in(t, r),
     ensures step_term(m, pol, b, t, fr, fuel) matches Step::Jump(x, _, _, _) ==> at(x).subset_of(out) && r.contains(x),
 {
@@ -1192,7 +1213,7 @@ proof fn lemma_succ(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, fr
     }
 }
 
-proof fn lemma_fr_sub(m: MirCrate, b: Body, fr: Frame, i1: Set<nat>, i2: Set<nat>)
+pub proof fn lemma_fr_sub(m: MirCrate, b: Body, fr: Frame, i1: Set<nat>, i2: Set<nat>)
     requires fr_ok(m, b, fr, i1), i2.subset_of(i1),
     ensures fr_ok(m, b, fr, i2),
 {
@@ -1244,7 +1265,7 @@ proof fn lemma_run_parts(m: MirCrate, pol: CallPolicy, b: Body, bb: nat, fr: Fra
 }
 
 /// A typed block's statements run, and its terminator is typed at what they leave.
-proof fn lemma_block_stmts(m: MirCrate, pol: CallPolicy, b: Body, blk: BasicBlock, fr: Frame, ini: Set<nat>, at: spec_fn(nat) -> Set<nat>)
+pub proof fn lemma_block_stmts(m: MirCrate, pol: CallPolicy, b: Body, blk: BasicBlock, fr: Frame, ini: Set<nat>, at: spec_fn(nat) -> Set<nat>)
     requires fr_ok(m, b, fr, ini), block_ok(m, pol, b, blk), block_t(m, pol, b, blk, ini, at), !stmts_ub(m, b, fr, blk.statements@, blk.statements@.len()),
     ensures ({
         let ss = blk.statements@;
@@ -1300,7 +1321,7 @@ proof fn lemma_block(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat)
     lemma_run_parts(m, pol, b, bb, fr, fuel);
 }
 
-proof fn lemma_tih(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>, fuel: nat)
+pub proof fn lemma_tih(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>, fuel: nat)
     requires typed(m, pol, s, rs, at),
     ensures tih(m, pol, s, rs, at, fuel),
     decreases fuel,
@@ -1317,7 +1338,7 @@ proof fn lemma_tih(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -
     }
 }
 
-proof fn lemma_args_at(m: MirCrate, i: nat, args: Seq<Val>, slots: Seq<Val>, j: int)
+pub proof fn lemma_args_at(m: MirCrate, i: nat, args: Seq<Val>, slots: Seq<Val>, j: int)
     requires crate::sim_entry::wt_args(m, i, args, slots), 0 <= j < args.len(),
     ensures crate::sim_entry::wt_args_at(m, inst_body(m, i)->Some_0, args, slots, j),
 {
