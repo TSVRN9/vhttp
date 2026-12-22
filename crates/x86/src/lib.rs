@@ -53,6 +53,8 @@ pub mod tv_cut;
 pub mod tv_leak;
 pub mod tv_mir;
 pub mod tv_mx;
+pub mod tv_mir_val;
 pub mod tv_step;
 pub mod tv_sym;
 pub mod tv_term;
+pub mod tv_mir_int;
