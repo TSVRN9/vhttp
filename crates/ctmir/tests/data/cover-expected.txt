@@ -1,0 +1,2 @@
+# What tests/cover.rs expects of cover-base.json.
+out os::outside: a cast outside the subset; a local type outside the subset; rvalue outside the subset; type outside the subset (float, char, raw pointer, dyn, ..)

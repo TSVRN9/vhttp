@@ -312,7 +312,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         }
         let Tracked(mut b) = mint(Ghost(X_TURN()));
         // the wait comes first: the only `recv`, before the clock is read
-        let (held, Ghost(ask)) = wait_turn(&u, last_now, held, dgrams_next, &mut rx, io);
+        // (`rx` is lent `&mut` and first, here and to the unit: ctmir's model of a box refuses a `&` that a write may pass, `names_ok`)
+        let (held, Ghost(ask)) = wait_turn(&mut rx, &u, last_now, held, dgrams_next, io);
         let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, run, units);
         let ghost v2 = u.view();
         let ghost p0 = pool@;
@@ -323,7 +324,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             &mut u,
             now,
             &mut pool,
-            &rx,
+            &mut rx,
             held,
             dgrams_next,
             Ghost(ask),
@@ -654,11 +655,11 @@ proof fn lemma_turn_woke(
 /// `r.1`: what the socket was asked. Nothing is recorded here:
 /// the datagram's `Recv` is the datagram unit's, in the turn that dispatches it, at that turn's clock.
 fn wait_turn<'a, U: Units<'a>, I: Io>(
+    rx: &mut [u8; MAX_RECV],
     u: &U,
     last_now: u64,
     held: Option<(usize, Addr)>,
     dgrams_next: bool,
-    rx: &mut [u8; MAX_RECV],
     io: &mut I,
 ) -> (r: (Option<(usize, Addr)>, Ghost<Option<Ask>>))
     requires
@@ -1199,7 +1200,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
     u: &mut U,
     now: u64,
     pool: &mut [u8; RAND_POOL],
-    rx: &[u8; MAX_RECV],
+    rx: &mut [u8; MAX_RECV],
     held: Option<(usize, Addr)>,
     dgrams_next: bool,
     Ghost(ask): Ghost<Option<Ask>>,
@@ -1223,12 +1224,13 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         old(b).n() == X_TURN(),
         !timer_due(old(u).view(), now) && (dgrams_next || old(u).view().backlog.len() == 0) ==> held is Some || nothing_came(ask),
     ensures
+        final(rx)@ == old(rx)@,
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
-        tallies(old(io).seen(), old(u).view().hist, waiting(held, rx@)) ==> tallies(
+        tallies(old(io).seen(), old(u).view().hist, waiting(held, old(rx)@)) ==> tallies(
             final(io).seen(),
             final(u).view().hist,
-            waiting(r.1, rx@),
+            waiting(r.1, final(rx)@),
         ),
         final(u).wf(),
         explained(final(u).view(), r.2@, r.3@),

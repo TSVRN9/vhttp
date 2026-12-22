@@ -234,6 +234,24 @@ forward_stage() {
     echo "ct-check: forward $(grep -c '^fn ' "$fw_r") adapter fns as reviewed"
 }
 
+# cover_stage <ct-front> <reviewed file> <report> <dump> <manifest>..: the fns the binary's <dump> may run that the MIR model does
+# not hold are the ones the reviewed file names (ct-front cover=, ctmir::cover); prints the difference if not.
+cover_stage() {
+    [ $# -ge 5 ] || fail "cover_stage: usage: cover_stage CT_FRONT REVIEWED REPORT DUMP MANIFEST.."
+    cv_bin=$1 cv_pin=$2 cv_r=$3 cv_d=$4
+    shift 4
+    rm -f "$cv_r" "$cv_r.want"
+    cv_rc=0
+    hang 300 "$cv_bin" "cover=$cv_pin" "$cv_d" "$cv_r" "$@" || cv_rc=$?
+    if [ "$cv_rc" -eq 3 ] && [ -f "$cv_r" ]; then
+        sed '/^#/d' "$cv_pin" > "$cv_r.want"
+        diff -u "$cv_r.want" "$cv_r" >&2 || true
+        fail "cover: the fns outside the MIR model are not the ones ${cv_pin##*/} names (above; bring a new one inside, or name it there with the reason)"
+    fi
+    [ "$cv_rc" -eq 0 ] && [ -f "$cv_r" ] || fail "cover: ct-front cover= failed (exit $cv_rc, or hit its CPU hang guard)"
+    echo "ct-check: cover, $(grep -c '^out ' "$cv_r") fns the binary runs are outside the MIR model, each named"
+}
+
 # vrun <driver dir> <out> <target dir> <packages> <cargo args> <dir>..: the Verus-configuration record that E9's feature
 # check reads (ctmir::e9_feat, carryover fd6-feature-cfg). Verus's own compile cannot be recorded in place (cargo-verus
 # makes `verus` cargo's RUSTC_WRAPPER, and it refuses a workspace wrapper), so in each <dir> this runs the cargo command

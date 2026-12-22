@@ -267,6 +267,9 @@ hang $cg "$front_bin" claim "$root" "$CT_OUT" || fail "the shipped build's claim
 forward_stage "$front_bin" "$ct/expected-forward.txt" "$CT_OUT/forward.txt" "$shp/mir-os.json" "$shp/mir-os-bin.json" \
     "$CT_OUT/front/mir-ct_front-bin.json"
 
+# Every fn the server's binary may run is in the MIR model or named in expected-cover.txt.
+cover_stage "$front_bin" "$ct/expected-cover.txt" "$CT_OUT/cover.txt" "$shp/mir-os-bin.json" "$pm"
+
 # The fixtures' step bounds.
 r=$CT_OUT/fixtures/cost-ct_fixtures.txt
 front $t cost "$CT_OUT/fixtures/mir-ct_fixtures.json" "$r" "$fx/manifest.txt" "$fx/cost-manifest.txt"
