@@ -404,17 +404,27 @@ proof fn lemma_ret_set(m: MirCrate, e: EEnv, n0: nat, m1: Mem, ls: Seq<nat>, d: 
     if let Ok(m2) = set(m, e, m1, d, bs) { lemma_set_len(m, e, m1, d, bs); lemma_kept(0, m1, m2, n0, ls); }
 }
 
+/// `chain` of frames with the same instances and locals, of which there may be fewer.
+proof fn lemma_chain_same(m: MirCrate, rk: spec_fn(nat) -> nat, s: Seq<EFr>, z: Seq<EFr>)
+    requires chain(m, rk, s), z.len() <= s.len(), forall|i: int| 0 <= i < z.len() ==> (#[trigger] z[i]).inst == s[i].inst && z[i].locs == s[i].locs,
+    ensures chain(m, rk, z),
+{
+    hide(nl);
+    assert forall|i: int| 0 <= i < z.len() implies nl(m, (#[trigger] z[i]).inst) <= rk(z[i].inst) && z[i].locs.len() == nl(m, z[i].inst) by { assert(s[i].inst == z[i].inst); }
+    assert forall|i: int| 1 <= i < z.len() implies rk((#[trigger] z[i]).inst) + nl(m, z[i - 1].inst) <= rk(z[i - 1].inst) by { assert(s[i].inst == z[i].inst && s[i - 1].inst == z[i - 1].inst); }
+}
+
 /// The caller goes on, with its own locals.
 proof fn lemma_popped(m: MirCrate, rk: spec_fn(nat) -> nat, n0: nat, n: nat, c: Cfg, f: EFr, mem: Mem, m2: Mem)
     requires c.stk.len() > 1, f.next is Some, few(m, rk, n0, n, mem, top(c, f)), slots(m2) && own(m2, n0, flat(c.stk.drop_last())),
     ensures few(m, rk, n0, n, m2, popped(c, f.next->Some_0)),
 {
+    hide(chain);
     let (s0, r, z) = (top(c, f), c.stk.drop_last(), popped(c, f.next->Some_0));
     assert(s0.drop_last() =~= r);
     assert(z.drop_last() =~= r.drop_last());
     assert(flat(z) == flat(r));
-    assert forall|i: int| 0 <= i < z.len() implies nl(m, (#[trigger] z[i]).inst) <= rk(z[i].inst) && z[i].locs.len() == nl(m, z[i].inst) by { assert(s0[i].inst == z[i].inst && s0[i].locs == z[i].locs); }
-    assert forall|i: int| 1 <= i < z.len() implies rk((#[trigger] z[i]).inst) + nl(m, z[i - 1].inst) <= rk(z[i - 1].inst) by { assert(s0[i].inst == z[i].inst && s0[i - 1].inst == z[i - 1].inst); }
+    lemma_chain_same(m, rk, s0, z);
 }
 
 proof fn lemma_ret(m: MirCrate, rk: spec_fn(nat) -> nat, e: EEnv, n0: nat, n: nat, c: Cfg, b: Body, mem: Mem, f: EFr)
