@@ -1,4 +1,4 @@
-//! `tv_step`'s rotates: ROL and ROR by a constant, 16, 32 and 64 bits. The result is the OR of the two shifts, the term the
+//! `tv_step`'s rotates: ROL and ROR by a constant. The result is the OR of the two shifts, the term the
 //! MIR's `(x << n) | (x >> (bits - n))` builds.
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
@@ -35,9 +35,9 @@ use vstd::prelude::*;
 
 verus! {
 
-pub open spec fn rot_ok(op: Shift, w: Width) -> bool { (op is Rol || op is Ror) && (w is W2 || w is W4 || w is W8) }
+pub open spec fn rot_ok(op: Shift, w: Width) -> bool { (op is Rol || op is Ror) && !(w is W16) }
 
-pub open spec fn bits(w: Width) -> u64 { if w is W2 { 16 } else if w is W4 { 32 } else { 64 } }
+pub open spec fn bits(w: Width) -> u64 { if w is W1 { 8 } else if w is W2 { 16 } else if w is W4 { 32 } else { 64 } }
 
 /// A 64-bit shift left is the product, wrapped.
 #[verifier::spinoff_prover]
@@ -159,6 +159,34 @@ proof fn lemma_rot16(x: u64, k: u64)
     assert(c as int == (x * p) % 0x1_0000);
 }
 
+/// And of an 8-bit one.
+#[verifier::spinoff_prover]
+proof fn lemma_rot8(x: u64, k: u64)
+    requires 0 < k < 8, x < 0x100,
+    ensures ({
+        let hi = (x * pow2(k as nat)) % 0x100;
+        let lo = x as nat / pow2((8 - k) as nat);
+        (hi as u64) | (lo as u64) == hi + lo && hi + lo < 0x100
+    }),
+{
+    let j = (8 - k) as u64;
+    let p = pow2(k as nat);
+    vstd::bits::lemma_u64_pow2_no_overflow(k as nat);
+    vstd::bits::lemma_u64_shl_is_mul(1, k);
+    vstd::bits::lemma_u64_shr_is_div(x, j);
+    let h = 1u64 << k;
+    assert(h == p);
+    assert(h <= 0x100) by (bit_vector) requires k < 8, h == 1u64 << k;
+    assert(x * h <= u64::MAX) by (nonlinear_arith) requires x < 0x100, h <= 0x100;
+    vstd::bits::lemma_u64_shl_is_mul(x, k);
+    let y = x << k;
+    let c = y % 0x100;
+    let d = x >> j;
+    assert(c | d == add(c, d) && add(c, d) < 0x100 && d <= x) by (bit_vector)
+        requires 0 < k < 8, j == 8 - k, x < 0x100, y == x << k, c == y % 0x100, d == x >> j;
+    assert(c as int == (x * p) % 0x100);
+}
+
 /// The result of a rotate as one of the left, `k` bits.
 #[verifier::spinoff_prover]
 proof fn lemma_rot_val(op: Shift, w: Width, x: u64, cnt: nat, cf: bool, k: u64)
@@ -177,15 +205,17 @@ proof fn lemma_rot_val(op: Shift, w: Width, x: u64, cnt: nat, cf: bool, k: u64)
         lemma_rot32(x, k);
     } else if w is W8 {
         lemma_rot64(x, k);
-    } else {
+    } else if w is W2 {
         lemma_rot16(x, k);
+    } else {
+        lemma_rot8(x, k);
     }
 }
 
 /// The result term.
 #[verifier::spinoff_prover]
 fn sym_rotval(a: &mut Arena, left: bool, w: Width, x: usize, t: u64) -> (r: usize)
-    requires old(a).wf(), old(a).has(x), w is W2 || w is W4 || w is W8, 0 < t < bits(w),
+    requires old(a).wf(), old(a).has(x), !(w is W16), 0 < t < bits(w),
     ensures
         grew(*old(a), *final(a), r),
         forall|q: Rho, cnt: nat, cf: bool|
@@ -194,11 +224,11 @@ fn sym_rotval(a: &mut Arena, left: bool, w: Width, x: usize, t: u64) -> (r: usiz
 {
     hide(op_val);
     let ghost a0 = *a;
-    let n: u64 = match w { Width::W2 => 16, Width::W4 => 32, _ => 64 };
+    let n: u64 = match w { Width::W1 => 8, Width::W2 => 16, Width::W4 => 32, _ => 64 };
     let k = if left { t } else { n - t };
     let s = bin_c(a, Op::Shl, x, k, FUEL);
     let ghost a1 = *a;
-    let h = match w { Width::W2 => low(a, 2, s), Width::W4 => low(a, 4, s), _ => s };
+    let h = match w { Width::W1 => low(a, 1, s), Width::W2 => low(a, 2, s), Width::W4 => low(a, 4, s), _ => s };
     let ghost a2 = *a;
     proof {
         lemma_ext(a0, a1);
@@ -230,6 +260,8 @@ fn sym_rotval(a: &mut Arena, left: bool, w: Width, x: usize, t: u64) -> (r: usiz
                 lemma_rot_hi(w, v, k);
                 if w is W4 {
                     assert(val(a2.ns@, q, h) == p as nat % 0x1_0000_0000);
+                } else if w is W1 {
+                    assert(val(a2.ns@, q, h) == p as nat % 0x100);
                 } else if w is W2 {
                     assert(val(a2.ns@, q, h) == p as nat % 0x1_0000);
                 } else {
@@ -242,7 +274,7 @@ fn sym_rotval(a: &mut Arena, left: bool, w: Width, x: usize, t: u64) -> (r: usiz
                 lemma_shr_val(v, (n - k) as u64);
             }
             assert(val(a.ns@, q, r) == hi | lo) by { lemma_or_val(hi, lo); }
-            if w is W4 { lemma_rot32(v, k); } else if w is W8 { lemma_rot64(v, k); } else { lemma_rot16(v, k); }
+            if w is W4 { lemma_rot32(v, k); } else if w is W8 { lemma_rot64(v, k); } else if w is W2 { lemma_rot16(v, k); } else { lemma_rot8(v, k); }
             lemma_rot_val(rop(left), w, v, cnt, cf, k);
         }
     }
@@ -274,9 +306,9 @@ proof fn lemma_or_val(x: u64, y: u64)
 }
 
 proof fn lemma_rot_hi(w: Width, v: u64, k: u64)
-    requires w is W2 || w is W4 || w is W8,
+    requires !(w is W16),
     ensures
-        (v * pow2(k as nat)) % (wmod(w) as int) == if w is W2 { wrap(v * pow2(k as nat)) as int % 0x1_0000 } else if w is W4 { wrap(v * pow2(k as nat)) as int % 0x1_0000_0000 } else {
+        (v * pow2(k as nat)) % (wmod(w) as int) == if w is W1 { wrap(v * pow2(k as nat)) as int % 0x100 } else if w is W2 { wrap(v * pow2(k as nat)) as int % 0x1_0000 } else if w is W4 { wrap(v * pow2(k as nat)) as int % 0x1_0000_0000 } else {
             wrap(v * pow2(k as nat)) as int },
 {
     crate::tv_step_opnd::lemma_mod_narrow(v * pow2(k as nat), w);
@@ -303,7 +335,7 @@ pub fn sym_rot(a: &mut Arena, stk: u64, m: &mut MS, op: Shift, w: Width, dst: Op
     hide(sl_vals);
     hide(rd_ev);
     hide(wr_ev);
-    let n: u64 = match w { Width::W2 => 16, Width::W4 => 32, Width::W8 => 64, _ => return None };
+    let n: u64 = match w { Width::W1 => 8, Width::W2 => 16, Width::W4 => 32, Width::W8 => 64, _ => return None };
     let left = match op { Shift::Rol => true, Shift::Ror => false, _ => return None };
     let t: u64 = match count { Count::Imm(k) => k as u64 % (if n == 64 { 64 } else { 32 }), Count::One => 1, Count::Cl => return None };
     if t == 0 || t >= n {

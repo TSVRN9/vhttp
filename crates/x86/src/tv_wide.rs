@@ -110,6 +110,32 @@ pub open spec fn sub_borrow(xl: u64, xh: u64, yl: u64, yh: u64) -> (u64, u64, u6
     (op_val(Op::Sub, xl, yl), op_val(Op::Sub, s, c), op_val(Op::Add, op_val(Op::Lt, xh, yh), op_val(Op::Lt, s, c)))
 }
 
+/// One word of a subtraction: `x - y - c` with its two borrows.
+proof fn lemma_sub_word(x: u64, y: u64, c: u64)
+    requires c <= 1,
+    ensures ({
+        let s = op_val(Op::Sub, x, y);
+        let r = op_val(Op::Sub, s, c);
+        let k = op_val(Op::Add, op_val(Op::Lt, x, y), op_val(Op::Lt, s, c));
+        x - y - c == r - k * b64() && k <= 1
+    }),
+{
+}
+
+/// Both words of `sub_borrow`.
+proof fn lemma_sub_words(xl: u64, xh: u64, yl: u64, yh: u64)
+    ensures ({
+        let (lo, hi, k) = sub_borrow(xl, xh, yl, yh);
+        let c = op_val(Op::Lt, xl, yl);
+        xl - yl == lo - c * b64() && xh - yh - c == hi - k * b64() && k <= 1
+    }),
+{
+    let c = op_val(Op::Lt, xl, yl);
+    assert(c <= 1 && xl - yl == op_val(Op::Sub, xl, yl) - c * b64());
+    lemma_sub_word(xh, yh, c);
+}
+
+#[verifier::spinoff_prover]
 pub proof fn lemma_wsub(xl: u64, xh: u64, yl: u64, yh: u64)
     ensures ({
         let (lo, hi, k) = sub_borrow(xl, xh, yl, yh);
@@ -117,11 +143,17 @@ pub proof fn lemma_wsub(xl: u64, xh: u64, yl: u64, yh: u64)
         (e % b128()) as u128 == wide(lo, hi) && k == b2u(wide(xl, xh) < wide(yl, yh))
     }),
 {
+    hide(op_val);
+    lemma_sub_words(xl, xh, yl, yh);
     let (lo, hi, k) = sub_borrow(xl, xh, yl, yh);
+    let c = op_val(Op::Lt, xl, yl);
     lemma_wide(xl, xh);
     lemma_wide(yl, yh);
     lemma_wide(lo, hi);
-    lemma_cut(wide(xl, xh) - wide(yl, yh), lo, hi, -(k as int));
+    let e = wide(xl, xh) - wide(yl, yh);
+    assert(e == lo + hi * b64() - k * b128()) by (nonlinear_arith)
+        requires e == xl + xh * b64() - (yl + yh * b64()), xl - yl == lo - c * b64(), xh - yh - c == hi - k * b64(), b128() == b64() * b64();
+    lemma_cut(e, lo, hi, -(k as int));
 }
 
 pub open spec fn mul_hi(xl: u64, xh: u64, yl: u64, yh: u64) -> u64 {

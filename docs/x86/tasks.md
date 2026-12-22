@@ -90,11 +90,27 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 | CALL to another row (`fn_refines` at smaller fuel) and to `mem`'s routines, direct and through a GOT slot | `tv_mx.rs`, `tv_step_ctl.rs`, `tv.rs` | |
 | results and parameters that are tuples, structs, enums; the indirect result area | `tv_entry.rs`, `tv_mx.rs`, `tv_mir*.rs` | layouts in the dump (design §8.2) |
 | jump tables and constants of the image | `tv_step_ctl.rs`, `tv_step_rg.rs` | `loaded` for the read-only segments |
-| ADC, SBB, SAR, 128-bit MIR integers, MUL | `tv_step_flags.rs`, `tv_mir_int.rs`, rules in `tv_term.rs` | |
-| SSE as pairs of terms | `tv_sym.rs` and a `tv_step_sse.rs` | a decision on LLVM's vectoriser (design §8) |
+| ADC, SBB, SAR, 128-bit MIR integers, MUL | done (design §8.4) | |
+| SSE as pairs of terms | done for whole words; lanes stay refused (design §8.3) | the shipped flags, below |
+| DIV: a term operation, the fact that the divisor is not 0, LLVM's multiplication for `/` by other constants; `u128` shifts by a variable | `tv_term.rs`, a `tv_step_div.rs`, `tv_mir_div.rs`, `tv_wide.rs` | |
 | `&mut` parameters and stores outside the stack | interface in `tv_mem.rs`, `tv_shape.rs`; the stores and `ret_ok` | |
 | `eff` rows | `eff.rs`, `tv.rs` | cl-x86-mir |
 | the producer | unverified, outside this crate's proofs | |
+
+**What the checker takes of the shipped `.text`** (`tests/tv_forms.rs` by instruction, every state known, so a refusal is of the form;
+`tests/tv_survey.rs` runs the checker). Of the 640 functions of our nine crates, those with accepted forms only, but for CALL, UD2, jump tables
+and image constants (`phase-x86-tvcall`): 318 before ADC, 337 after the 128-bit integers, 578 with SSE moves, 602 now, 635 in a build without
+LLVM's vectorisers. There the rest is DIV in 2 functions, SHLD by CL in 2 (GHASH) and ROL by CL in 1; in the shipped build also lanes in 33. Of the
+survey's 1,822 functions 4 are accepted; the others stop at the signature (1,047), at the lack of a MIR body under that name (759), an instruction (5),
+a loop without the producer's cuts (3), the MIR side (2) or run on both sides without a match (2).
+
+**The two without a match** are `loader`'s `mask64` and `mask8`: `mov eax, edi; neg rax` reads bits 8 to 31 of a `bool` parameter. LLVM lets a
+callee rely on `zeroext` and `signext`: a `bool`, `u8`, `u16`, `i8` or `i16` argument arrives extended to 32 bits. The psABI does not promise it and
+`abi.rs` does not say it, so the checker rightly refuses. To accept such rows `abi.rs` has to state the extension for arguments, and then a CALL has to
+prove it of the ones it passes.
+
+**The flags of the shipped build** (design §8.3): `-Cno-vectorize-loops -Cno-vectorize-slp` in `.cargo/shipped.toml`, with the audit of the
+symbols of `crypto` that change, under binutils 2.47.
 
 **The interface of `tv`'s ends**, for `tv_entry.rs`: a `&mut` parameter or the result area is a region `Rg` with `x: true` (`arg` the parameter's
 number, for the result area the parameter count) and `len` `One` for a single int. `en_ok` must give `rgs_ok`, so also that an exclusive region is
