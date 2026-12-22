@@ -3737,6 +3737,52 @@ fn below_zero(j: AbsState, c: &AbsState) -> AbsState {
     j
 }
 
+/// The largest length of a view (`LEN_MAX`).
+const PTR_MAX: i128 = 0x8000_0000_0000;
+
+/// `v`, a pointer whose window a widening left without an end, with the lowest of three that the join `u`'s own is not
+/// above: the one its length window (`lens`) and `lt` give, the largest length, and the widest window whose value is still
+/// one number (a pointer with none, or 2^64 wide, is related to nothing).
+fn ptr_top(v: AbsVal, u: AbsVal, lens: &Vec<(i128, i128)>) -> AbsVal {
+    if matches!(v.kind, Kind::Num) || v.range.hi != i128::MAX || v.range.lo < -LIM || v.range.lo > LIM { return v; }
+    let hi = if u.range.hi <= PTR_MAX { PTR_MAX } else { v.range.lo + 0xffff_ffff_ffff_ffffi128 };
+    let hi = match v.range.lt {
+        Some((Sym::ViewLen(q), d)) => if (q as usize) < lens.len() {
+            let l = lens[q as usize].1;
+            if -LIM < l && l < LIM && u.range.hi <= l + d as i128 - 1 { l + d as i128 - 1 } else { hi }
+        } else { hi },
+        None => hi,
+    };
+    if u.range.hi <= hi && v.range.lo <= hi { AbsVal { sec: v.sec, kind: v.kind, range: Range { lo: v.range.lo, hi, lt: v.range.lt } } } else { v }
+}
+
+/// `ptr_top` on the registers and slots of the widened `j`, `u` the join unwidened.
+fn ptr_tops(j: AbsState, u: &AbsState) -> AbsState {
+    let mut j = j;
+    let mut k = 0;
+    while k < j.gpr.len() && k < u.gpr.len()
+        invariant k <= j.gpr.len(),
+        decreases j.gpr.len() - k,
+    {
+        let v = ptr_top(j.gpr[k], u.gpr[k], &j.lens);
+        j.gpr.set(k, v);
+        k += 1;
+    }
+    let mut k = 0;
+    while k < j.stk.len()
+        invariant k <= j.stk.len(),
+        decreases j.stk.len() - k,
+    {
+        let (o, v) = j.stk[k];
+        if let Some(w) = crate::taint_ops::slot_at_x(&u.stk, o) {
+            let v = ptr_top(v, w, &j.lens);
+            j.stk.set(k, (o, v));
+        }
+        k += 1;
+    }
+    j
+}
+
 /// Record successor `b` (facts `f`) at `pc`: covered, joined into an entry, or a new entry; the changed entry is queued.
 fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, f: GRel) {
     let b = crate::infer_norm::live_x(b);
@@ -3764,6 +3810,7 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
                 let jn = join_x(&st.at[k].1, &s, false);
                 j = crate::infer::thr_ctx_x(img, &mut st.cache, pc, &s, &jn, j);
                 j = below_zero(j, &st.at[k].1);
+                j = ptr_tops(j, &jn);
             }
             j = crate::infer_norm::wide_x(j);
             j.rel = none();
