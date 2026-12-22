@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # deps-gate.sh [ROOT [TREEDIR]]: every crate under ROOT/crates has a line `CRATE: DEP ..` in tools/deps-allow.txt and its normal

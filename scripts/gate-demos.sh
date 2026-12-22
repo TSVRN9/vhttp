@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # gate-demos.sh: each cheap gate gets a canned bad input (a temp copy of a fixture in
@@ -66,8 +66,28 @@ fresh lint
 expect_pass "lint-scripts" "$root/scripts/lint-scripts.sh" "$tmp/lint"
 sed -i '/pipefail/d' "$tmp/lint/good.sh"
 expect_fail "lint-scripts: script without pipefail" "lacks: pipefail" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+for sb in '#!/bin/sh' '#!/bin/bash' '#!/usr/bin/env bash'; do
+    fresh lint
+    sed -i "1s|.*|$sb|" "$tmp/lint/good.sh"
+    expect_fail "lint-scripts: first line $sb" "the first line is not '#!/bin/bash --posix'" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+done
 mkdir "$tmp/empty"
 expect_fail "lint-scripts: no scripts" "no *.sh" "$root/scripts/lint-scripts.sh" "$tmp/empty"
+
+# Every script's own first line and leading `set` lines, followed by a pipe whose early stage fails, or by a command substitution
+# whose first command fails: each must exit non-zero there, run by path as the gates are (docs/rca/2026-12-22-shellcheck.md).
+for f in "$root"/scripts/*.sh; do
+    awk '/^[ \t]*(#|$)/ { print; next } /^set -/ { print; next } { exit }' "$f" > "$tmp/prologue"
+    for body in 'false | cat' 'x=$(false; echo masked)'; do
+        { cat "$tmp/prologue"; printf '%s\necho SURVIVED\n' "$body"; } > "$tmp/prologue.sh"
+        chmod +x "$tmp/prologue.sh"
+        rc=0
+        out=$("$tmp/prologue.sh" 2>&1) || rc=$?
+        { [ "$rc" -eq 1 ] && [ -z "$out" ]; } || die "${f##*/}: its prologue lets a failure in '$body' pass (rc=$rc): $out"
+    done
+done
+echo "gate-demos: every script's prologue stops at a failed early pipe stage and in a command substitution"
+n=$((n + 1))
 
 # lint-scripts: grep read as a verdict (exit 2, a missing file, reads as "no match"); the grep_hits form passes.
 fresh lint
@@ -146,7 +166,7 @@ expect_fail "lint-scripts: time.time in a python script" "scripts/m.py: 1 time-s
 
 # ct-lib.sh's hang guard and step budget: a CPU limit stops a spinning command and ignores wall time; the step budget fails
 # over its total and in no other way.
-hg() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; hang "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+hg() { bash --posix -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; hang "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 expect_pass "hang: a command under its CPU limit" hg 5 true
 expect_pass "hang: a wall-clock wait is not CPU time" hg 1 sleep 2
 hgrc() { rc=0; hg "$@" > /dev/null 2>&1 || rc=$?; echo "rc=$rc"; }
@@ -158,14 +178,14 @@ mkdir -p "$tmp/shp/drv" "$tmp/shp/imp" "$tmp/shp/none" "$tmp/shp/bin"
 printf '#!/bin/sh\n' > "$tmp/shp/drv/ct-driver"; printf '#!/bin/sh\n' > "$tmp/shp/imp/ct-driver"
 printf '#!/bin/sh\necho "cargo $*"\n' > "$tmp/shp/bin/cargo"
 chmod +x "$tmp/shp/drv/ct-driver" "$tmp/shp/imp/ct-driver" "$tmp/shp/bin/cargo"
-shp() { PATH="$tmp/shp/imp:$tmp/shp/bin:$PATH" sh -c 'set -eu; root=$2; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shipped "$3" o c "" build' sh "$root/scripts/ct-lib.sh" "$root" "$@"; }
+shp() { PATH="$tmp/shp/imp:$tmp/shp/bin:$PATH" bash --posix -c 'set -eu; root=$2; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shipped "$3" o c "" build' sh "$root/scripts/ct-lib.sh" "$root" "$@"; }
 expect_pass "shipped: the given driver dir's ct-driver" shp "$tmp/shp/drv"
 out=$(shp "$tmp/shp/drv" 2>&1)
 case $out in *"shipped: ct-driver is $tmp/shp/drv/ct-driver"*) echo "gate-demos: shipped: logs the resolved driver"; n=$((n + 1)) ;; *) die "shipped: no resolved-driver line: $out" ;; esac
 expect_fail "shipped: a driver dir with no ct-driver (an impostor on PATH)" "ct-driver resolves to $tmp/shp/imp/ct-driver" shp "$tmp/shp/none"
 # ct-lib.sh's shipped_check: the shipped config's package entries are the translate-crate set, each the profile's flags plus
 # -Zalways-encode-mir, verus_builtin's the profile's cfg and -Zinline-mir=no; a drifted copy or a set mismatch fails.
-sck() { root=$root sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; shipped_check "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+sck() { root=$root bash --posix -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; shipped_check "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 expect_pass "shipped_check: the tracked config and manifest" sck "$root/.cargo/shipped.toml" "$root/tools/ct-driver/manifest-parsers.txt"
 printf 'translate-crate h3\n' | cat "$root/tools/ct-driver/manifest-parsers.txt" - > "$tmp/sck-man.txt"
 expect_fail "shipped_check: a translate-crate crate with no package entry" "translate-crate crates" sck "$root/.cargo/shipped.toml" "$tmp/sck-man.txt"
@@ -173,7 +193,7 @@ awk '/^\[profile.release.package.wire\]/ { w = 1 } w && /-Aunused/ { sub(/"-Aunu
 expect_fail "shipped_check: a package copy that dropped a profile flag" "package.wire] rustflags are not the profile's" sck "$tmp/sck-drift.toml" "$root/tools/ct-driver/manifest-parsers.txt"
 sed 's/^rustflags = \["--cfg", "verus_keep_ghost", "-Zinline-mir=no"\]$/rustflags = ["--cfg", "verus_keep_ghost"]/' "$root/.cargo/shipped.toml" > "$tmp/sck-vb.toml"
 expect_fail "shipped_check: verus_builtin without -Zinline-mir=no" "package.verus_builtin] rustflags" sck "$tmp/sck-vb.toml" "$root/tools/ct-driver/manifest-parsers.txt"
-bg() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; budget "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+bg() { bash --posix -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; budget "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 printf 'wire\t60\nh3\t7400\n' > "$tmp/bud.txt"
 printf 'pass a steps=40\npass b panic\npass c steps=20\n' > "$tmp/rep.txt"
 expect_pass "budget: a total at its budget" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
@@ -194,7 +214,7 @@ expect_fail "budget: a missing report" "budget: no" bg wire "$tmp/bud.txt" "$tmp
 qrun() {  # qrun <mode> <gates..>: sources quick-lib.sh in a fresh results dir and runs the gate lines given
     qm=$1
     shift
-    sh -c 'set -eu; out=$1; root=$2; cont=$3; fail() { echo "quick: $*" >&2; exit 1; }; mkdir -p "$out"; shift 3; . "$root/scripts/quick-lib.sh"; eval "$1"; summary' sh "$tmp/qout$qm" "$root" "$qm" "$@"
+    bash --posix -c 'set -eu; out=$1; root=$2; cont=$3; fail() { echo "quick: $*" >&2; exit 1; }; mkdir -p "$out"; shift 3; . "$root/scripts/quick-lib.sh"; eval "$1"; summary' sh "$tmp/qout$qm" "$root" "$qm" "$@"
 }
 qf=$(qrun 1 'step early-fail false; step independent true; stepd early-fail needs-early true; stepd independent needs-independent true' 2>&1) && die "quick-lib: a run with a failed gate exited 0:
 $qf"
@@ -209,7 +229,7 @@ rm -rf "$tmp/qout0"
 expect_fail "quick-lib: without cont a failing gate ends the run" "quick: early-fail failed" qrun 0 'step early-fail false; step later true'
 
 # grep_hits (scripts/ct-lib.sh): 0 on a match, 1 on none, a failure on a missing file or a bad pattern.
-gh() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; rc=0; grep_hits "$@" || rc=$?; echo "rc=$rc"' sh "$root/scripts/ct-lib.sh" "$@" ; }
+gh() { bash --posix -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; rc=0; grep_hits "$@" || rc=$?; echo "rc=$rc"' sh "$root/scripts/ct-lib.sh" "$@" ; }
 printf 'a\nb\n' > "$tmp/gh.txt"
 expect_pass "grep_hits: a match" gh a "$tmp/gh.txt"
 rc=0; out=$(gh zzz "$tmp/gh.txt" 2>&1) || rc=$?
@@ -1517,8 +1537,8 @@ $wl" ;; esac
 }
 # until_or_ended <pid> <cmd..>: poll <cmd> every 0.1 s until it passes (0) or process <pid> has ended (1). The wait is on
 # state, never a time bound, so machine load cannot fail it. It has no clock guard of its own: the awaited `mutants.sh run`
-# ends by itself (its Verus runs finish), and that is what ends this loop. `kill -0` sees an ended child only because /bin/sh
-# here is bash, which reaps background jobs; under dash an unreaped zombie would keep the loop going.
+# ends by itself (its Verus runs finish), and that is what ends this loop. `kill -0` sees an ended child only because the shell
+# here is bash (every script's first line), which reaps background jobs; under dash an unreaped zombie would keep the loop going.
 until_or_ended() { up=$1; shift; until "$@"; do kill -0 "$up" 2> /dev/null || return 1; sleep 0.1; done; }
 mrepo m1
 expect_pass "mutants check" mut m1 check
@@ -2116,7 +2136,7 @@ csfresh; f=$(csfn crypto::rsa::rsasp1)
 csdel crypto::rsa::pow_step_ct "$f"
 expect_fail "ct-structure: no pow_step_ct call in rsasp1" "(first: no call at all)" cs
 csfresh; sed 's/^nojcc-between /bogus-kind /' "$root/scripts/ct-structure.sh" > "$tmp/cs-unknown.sh"
-expect_fail "ct-structure: an unknown rule kind" "ct-structure: unknown rule bogus-kind" sh "$tmp/cs-unknown.sh" "$tmp/cs"
+expect_fail "ct-structure: an unknown rule kind" "ct-structure: unknown rule bogus-kind" bash --posix "$tmp/cs-unknown.sh" "$tmp/cs"
 expect_fail "ct-structure: no dump dir" "ct-structure: no $tmp/nosuch/syms" "$root/scripts/ct-structure.sh" "$tmp/nosuch"
 
 # ct-inline-lint (scripts/ct-inline-lint.sh SRCDIR PATH..), on a copy of crates/crypto/src with ct-binary's list

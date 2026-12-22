@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # quick-lib.sh: quick.sh's gate bookkeeping (sourced; the sourcer defines `out` (a directory), `fail` and sets `cont`).

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # x86-inventory.sh: regenerates docs/x86/inventory.md, the facts about the shipped machine code the x86-64 model is designed

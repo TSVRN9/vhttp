@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # ct-inline-lint.sh SRCDIR PATH..: each PATH (crypto::<mod>::<fn>) is defined exactly once in SRCDIR/<mod>.rs and

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # ct-lib.sh: the report readers of ct-check.sh and the shipped build (sourced; the sourcer defines fail, CT_OUT and root).

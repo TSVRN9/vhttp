@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # test-gate.sh DIR LOG [CARGO TEST ARGS..]: `cargo test --locked -q` in DIR (verify.sh passes

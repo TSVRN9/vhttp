@@ -1,7 +1,9 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
-# lint-scripts.sh [DIR]: every DIR/*.sh (default: this directory) must have `set -eu` and
+# lint-scripts.sh [DIR]: every DIR/*.sh (default: this directory) must start with `#!/bin/bash --posix`: dash 0.5.12 has no
+# pipefail, and plain bash drops `set -e` inside `$(..)` and runs $BASH_ENV; --posix bash is what /bin/sh is where the gates were
+# written (docs/rca/2026-12-22-shellcheck.md). It must also have `set -eu` and
 # `set -o pipefail` (or `set -euo pipefail`) among its leading `set` lines, before the first other
 # command. Comments and blank lines are skipped. Also rejects grep used as a verdict (`grep .. && fail`,
 # `if grep ..`, `! grep ..`, `while grep ..`): grep exits 2 on a missing file, which those read as "no match";
@@ -22,6 +24,10 @@ bad=0
 for f in "$dir"/*.sh; do
     [ -f "$f" ] || continue
     n=$((n + 1))
+    if [ "$(sed -n 1p "$f")" != '#!/bin/bash --posix' ]; then
+        echo "lint-scripts: $f: the first line is not '#!/bin/bash --posix'" >&2
+        bad=$((bad + 1))
+    fi
     miss=$(awk '
         /^[ \t]*(#|$)/ { next }
         /^set -(eu|ue)$/ { eu = 1; next }

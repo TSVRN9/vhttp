@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # rfcq-shadow.sh: the rfc-quantity VIR resolver in shadow mode (9b4 Task 3; Task 4 deletes this and tools/rfcq_shadow.py

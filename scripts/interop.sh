@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # interop.sh ROOT: runs crates/os/tests/interop.rs's ignored tests (the shipped binary `os` against each client) for each external HTTP/3 client that is present, with

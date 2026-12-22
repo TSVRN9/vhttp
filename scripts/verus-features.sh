@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 # verus-features.sh CRATE: print the cargo feature flags Verus passes for CRATE (its own, and `dep/feature` for each table crate it depends on directly) ("--features a,b", or nothing), from
 # tools/verus-features.txt. Fails closed: a missing or malformed table, or a table crate that is not a workspace crate.
 set -eu

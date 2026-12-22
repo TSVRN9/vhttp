@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 # Constant-time and step-bound checks through the verified front end. Builds tools/ct-driver (the
 # decision-free MIR dumper) and tools/ct-front (I/O around the verified ctmir::pipeline), then
 # dumps each run's crates (scripts/ct-zarr.py checks every dump) and runs ct-front over the dumps. Every

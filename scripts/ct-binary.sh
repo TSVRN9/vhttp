@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 # Binary gate on crates/crypto (docs/crypto-binary-audit.md, "Gate"): build the server as it
 # ships (the shipped invocation, scripts/ct-lib.sh `shipped`: .cargo/shipped.toml under
 # tools/ct-driver), disassemble the rlib's units per the audit's recipe, normalise each function, and

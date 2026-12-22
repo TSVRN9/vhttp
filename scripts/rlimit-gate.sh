@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # rlimit-gate.sh [ROOT]: verify every crate under ROOT/crates at `--rlimit 4 --no-cheating` (`cargo verus focus`: a crate's

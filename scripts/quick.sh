@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # quick.sh [TARGET..]: the inner loop. NOT a gate: it never prints verify.sh's line and vouches for no commit; only a clean

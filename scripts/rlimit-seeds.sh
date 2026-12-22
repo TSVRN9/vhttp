@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # rlimit-seeds.sh CRATE [N]: C11 PROOF-BUDGET FRAGILITY, the seed gate (RCA docs/rca/2026-11-16-smt-order-fragility.md).
