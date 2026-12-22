@@ -103,12 +103,14 @@ For every device that satisfies `Disk`, with `kv` the committed map:
 - **T4 SQL.** Each statement's result and effect are `sem(stmt)` on the relational reading of the transaction's view. *Proved*
   over any `OrderedMap` (`db_query::exec::execute`) and over the whole stack (`dbkv::session::Sql::theorem`): the committed transactions,
   one at a time in commit order through `sem`, explain every answer and lead to the tables there are; a crash leaves those tables, or
-  those with the transaction whose COMMIT was under way.
+  those with the transaction whose COMMIT was under way. A COMMIT after others is refused only if, run now, a
+  statement of the transaction would get another answer (`dbkv::again`): validation by running again, by answers and not by keys, which asks
+  nothing new of the executor. A read set in the executor's contract would validate faster, but refuse more.
 - **T5 Termination.** Every call returns (Verus' `decreases`), so T1 covers a crash inside a call. *Proved* by construction.
 
-Not claimed: a bound on running time or space, progress under contention (a transaction may conflict for ever), or that a
-healthy disk never returns `Err` (`DbError` other than `Conflict` is always allowed, and says what did not happen). Limits that a write
-meets only at commit: a key over 511 bytes or an entry over 1018 is `TooBig`, and so is a batch larger than the log.
+Not claimed: progress under contention (a transaction may conflict for ever), or a bound on the time spent in memory. Every `Err` but `Conflict` has a cause that
+the contract names: the device may fail, a key is over 511 bytes or a value over 2^30, all transaction numbers are used, or the writes of the
+transaction do not fit the log or the file, which is found at COMMIT.
 
 ## Premises
 

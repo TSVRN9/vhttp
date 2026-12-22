@@ -10,7 +10,8 @@ run in full, `--kill target/release/dbsh DIR ROUNDS` for kills of the program it
   doubled or exchanged. A quarter of the seeds has integers near 2^63, a quarter texts of up to 6000 bytes, a quarter a device whose reads fail now and then.
 - **Every answer** is compared, rows in order, with SQLite's on the state the transaction began from. When a transaction commits, its statements are run again on
   the state all commits before it lead to, and must give the same answers: serializable in commit order.
-- **Conflicts**: a commit is refused exactly when the transaction wrote and another that wrote has committed since it began.
+- **Conflicts**: a transaction that wrote, when another that wrote has committed since it began, commits only if its statements run again get
+  the answers they got; any other transaction always commits.
 - **Power cuts** (`sim.rs`) after a random number of writes and flushes, in recovery too: each write in flight is there, not there, torn in two or mixed byte by byte with the old,
   as premise 2 of `TRUSTED.md` allows. After it every table and the list of indexes must be what was committed, with or without the one commit under way.
 - **Kills**: `dbsh` gets 300 transactions through a pipe and SIGKILL after a random answer. The file must hold the state after one of them, not before the last answered.
@@ -25,7 +26,7 @@ file that would not open.
 
 ## Findings
 
-**F1. A transaction that changed nothing can be refused with `Conflict`, and can make others be.** `BEGIN; INSERT INTO t VALUES (3, 0), (1, 0)` with key 1 there already:
+*(Fixed since: savepoints, and a commit that runs its statements again; `reviews/answers.md`.)* **F1. A transaction that changed nothing can be refused with `Conflict`, and can make others be.** `BEGIN; INSERT INTO t VALUES (3, 0), (1, 0)` with key 1 there already:
 `Unique`, nothing changed. If another connection commits a change now, COMMIT says `Conflict`. *Cause:* a statement undoes itself by writing the old values back
 (`change.rs:566`; `del_rows`), so its keys stay in the transaction's write set, as deletes of what is not there or puts of what is. `Sql::commit` (`session.rs:619`) takes a set that
 is not empty (`TxnDb::is_reader`) for a transaction that wrote. If it does commit, those entries go through the log and count as a new version, so others conflict too. *Allowed* by the
