@@ -1,5 +1,6 @@
 use h3::codes::*;
 use h3::frame::*;
+use vstd::prelude::Tracked;
 
 fn hdr(ty: u64, len: u64, hdr_len: usize) -> FrameHeader {
     FrameHeader::Complete { ty, len, hdr_len }
@@ -11,6 +12,17 @@ fn header_incomplete_vs_complete() {
     assert_eq!(parse_frame_header(&[0x40]).0, FrameHeader::Incomplete);
     assert_eq!(parse_frame_header(&[0x04, 0x00]).0, hdr(4, 0, 2));
     assert_eq!(parse_frame_header(&[0x40, 0x04, 0x00]).0, hdr(4, 0, 3));
+}
+
+/// A header is complete before its payload arrives (RFC 9114 §7.1): GOAWAY (0x07) of length 5, no payload byte yet.
+#[test]
+fn goaway_header_without_payload() {
+    assert_eq!(parse_frame_header(&[0x07]).0, FrameHeader::Incomplete);
+    assert_eq!(parse_frame_header(&[0x07, 0x05]).0, hdr(FRAME_GOAWAY, 5, 2));
+    // the payload's first byte is not part of the header
+    assert_eq!(parse_frame_header(&[0x07, 0x05, 0xc0]).0, hdr(FRAME_GOAWAY, 5, 2));
+    assert_eq!(parse_frame_header_w_b(&[0x07], Tracked::assume_new()), FrameHeader::Incomplete);
+    assert_eq!(parse_frame_header_w_b(&[0x07, 0x05], Tracked::assume_new()), hdr(FRAME_GOAWAY, 5, 2));
 }
 
 #[test]
