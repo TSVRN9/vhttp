@@ -2593,7 +2593,7 @@ impl RecSpaces {
         self.rec.probe_state_core(k, n)
     }
 
-    /// The recovery state, for its `&self` queries (`send_room`, `probe_ok`, `loss_delay`, `pto_period`,
+    /// The recovery state, for its `&self` queries (`window_room`, `probe_ok`, `loss_delay`, `pto_period`,
     /// `has_backlog`).
     pub fn rec(&self) -> (r: &Recovery)
         ensures

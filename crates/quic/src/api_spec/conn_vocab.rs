@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_largest, c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, responses_from, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -653,22 +653,11 @@ impl SpecConn {
         reset_match(self.cids.peer_cids.entries(), tail)
     }
 
-    /// P12 (§8.2.2): every PATH_RESPONSE in `d` is the oldest response `o` owed on `d`'s path, now
+    /// P12 (§8.2.2): the PATH_RESPONSEs in `d` are the responses `o` owed on `d`'s path, all of them, each once, now
     /// moved to the taken ones. `wf` keeps the taken ones and the owed ones, in order, a subsequence
     /// of the challenges received on the path, so each echoes one challenge, once.
     pub closed spec fn v_responses_echoed(&self, o: SpecConn, d: SpecOutDatagram) -> bool {
-        &&& one_response_at_most(d)
-        &&& forall|i: int, j: int|
-            0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (#[trigger] d.packets[i].frames[j] matches SpecFrame::PathResponse(
-                x,
-            ) ==> {
-                let a = o.paths.paths.path(d.path);
-                let b = self.paths.paths.path(d.path);
-                &&& a.responses.len() > 0
-                &&& x == a.responses[0]@
-                &&& b.responses == a.responses.drop_first()
-                &&& b.responses_taken == a.responses_taken.push(a.responses[0])
-            })
+        responses_from(o.paths.paths.path(d.path), self.paths.paths.path(d.path), d)
     }
 
     /// The frame room `room_for` gives a packet of space `k` in `left` bytes.

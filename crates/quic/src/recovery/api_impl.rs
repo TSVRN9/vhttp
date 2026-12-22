@@ -48,7 +48,7 @@ impl RecoveryApi for Recovery {
     }
 
     fn send_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64) {
-        Recovery::send_room(self, q, Tracked(b))
+        Recovery::window_room(self, q, Tracked(b))
     }
 
     fn probe_ok(&self, budget: u64, min_len: u64, validated: bool, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {

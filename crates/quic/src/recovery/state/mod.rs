@@ -409,7 +409,7 @@ impl Recovery {
         self.len > 0 || self.td0.is_some() || self.td1.is_some() || self.td2.is_some()
     }
 
-    pub fn send_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+    pub fn window_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
         requires
             self.wf_r(),
             self.v().cc.contains_key(q),

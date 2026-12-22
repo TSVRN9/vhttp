@@ -1,6 +1,8 @@
 //! What the frame helpers and the commit say of a transmit (spec fns and lemmas).
 
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::p6::has_response;
 
 verus! {
 
@@ -179,12 +181,22 @@ pub open spec fn only_path_frames(d: SpecOutDatagram) -> bool {
             is PathResponse || d.packets[i].frames[j] is PathChallenge
 }
 
-/// `d` has at most one PATH_RESPONSE frame.
-pub open spec fn one_response_at_most(d: SpecOutDatagram) -> bool {
-    forall|i1: int, j1: int, i2: int, j2: int|
-        0 <= i1 < d.packets.len() && 0 <= j1 < d.packets[i1].frames.len() && 0 <= i2 < d.packets.len() && 0 <= j2
-            < d.packets[i2].frames.len() && #[trigger] d.packets[i1].frames[j1] is PathResponse
-            && #[trigger] d.packets[i2].frames[j2] is PathResponse ==> i1 == i2 && j1 == j2
+/// P12's datagram half (§8.2.2), `a` and `b` its path before and after: if `d` carries a PATH_RESPONSE, its one packet
+/// starts with every response `a` owed, oldest first, each once, holds no other, and all of them are taken (ruling
+/// CONN-IF2-R4: a path's owed responses share a datagram).
+pub open spec fn responses_from(a: SpecPath, b: SpecPath, d: SpecOutDatagram) -> bool {
+    has_response(d) ==> {
+        &&& d.packets.len() == 1
+        &&& a.responses.len() <= d.packets[0].frames.len()
+        &&& forall|j: int|
+            0 <= j < d.packets[0].frames.len() ==> if j < a.responses.len() {
+                #[trigger] d.packets[0].frames[j] == SpecFrame::PathResponse(a.responses[j]@)
+            } else {
+                !(d.packets[0].frames[j] is PathResponse)
+            }
+        &&& b.responses.len() == 0
+        &&& b.responses_taken == a.responses_taken + a.responses
+    }
 }
 
 /// A PATH_CHALLENGE or PATH_RESPONSE in `d`.
@@ -855,13 +867,19 @@ pub(super) proof fn lemma_kept_steps(a: Paths, b: Paths, c: Paths, id: PathId)
 {
 }
 
-/// The frames owed on a path, in the order they go: its oldest response, then its owed challenge.
+/// PATH_RESPONSE frames echoing `r`, in order.
+pub(super) open spec fn resp_frames(r: Seq<[u8; 8]>) -> Seq<SpecFrame> {
+    Seq::new(r.len(), |j: int| SpecFrame::PathResponse(r[j]@))
+}
+
+/// How many frames a path is owed.
+pub(super) open spec fn n_path_frames(a: SpecPath) -> nat {
+    a.responses.len() + if a.owed { 1nat } else { 0 }
+}
+
+/// The frames owed on a path, in the order they go: its responses, oldest first, then its owed challenge.
 pub(super) open spec fn path_frames_of(a: SpecPath) -> Seq<SpecFrame> {
-    (if a.responses.len() > 0 {
-        seq![SpecFrame::PathResponse(a.responses[0]@)]
-    } else {
-        Seq::empty()
-    }) + (if a.owed {
+    resp_frames(a.responses) + (if a.owed {
         seq![SpecFrame::PathChallenge(a.challenge.unwrap().0@)]
     } else {
         Seq::empty()
@@ -871,22 +889,13 @@ pub(super) open spec fn path_frames_of(a: SpecPath) -> Seq<SpecFrame> {
 /// `path_frames_of`, read frame by frame.
 pub(super) proof fn lemma_path_frames_of(a: SpecPath)
     ensures
-        forall|j: int|
-            0 <= j < path_frames_of(a).len() ==> (#[trigger] path_frames_of(a)[j] matches SpecFrame::PathResponse(x)
-                ==> j == 0 && a.responses.len() > 0 && x == a.responses[0]@),
-        forall|j: int|
-            0 <= j < path_frames_of(a).len() ==> (#[trigger] path_frames_of(a)[j] matches SpecFrame::PathChallenge(y)
-                ==> a.owed && y == a.challenge.unwrap().0@),
+        path_frames_of(a).len() == n_path_frames(a),
+        forall|j: int| 0 <= j < path_frames_of(a).len() ==> if j < a.responses.len() {
+            #[trigger] path_frames_of(a)[j] == SpecFrame::PathResponse(a.responses[j]@)
+        } else {
+            a.owed && path_frames_of(a)[j] == SpecFrame::PathChallenge(a.challenge.unwrap().0@)
+        },
 {
-    let f = path_frames_of(a);
-    if a.responses.len() > 0 && a.owed {
-        assert(f[0] == SpecFrame::PathResponse(a.responses[0]@));
-        assert(f[1] == SpecFrame::PathChallenge(a.challenge.unwrap().0@));
-    } else if a.responses.len() > 0 {
-        assert(f =~= seq![SpecFrame::PathResponse(a.responses[0]@)]);
-    } else if a.owed {
-        assert(f =~= seq![SpecFrame::PathChallenge(a.challenge.unwrap().0@)]);
-    }
 }
 
 /// PATH frames only, 9 bytes each.

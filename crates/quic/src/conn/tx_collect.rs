@@ -957,7 +957,7 @@ impl Connection {
         if !slot || !r.space_live(k) {
             return false;
         }
-        owed || r.rec().send_room(q, Tracked(bud)) >= MAX_DATAGRAM as u64
+        owed || r.rec().window_room(q, Tracked(bud)) >= MAX_DATAGRAM as u64
     }
 
     #[verifier::spinoff_prover]

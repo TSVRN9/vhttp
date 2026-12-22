@@ -709,6 +709,16 @@ pub open spec fn c_tx_pkts() -> nat {
     c_tx_pkt(PacketKind::Initial) + c_tx_pkt(PacketKind::Handshake) + c_tx_pkt(PacketKind::OneRtt)
 }
 
+/// The windows of the paths owed a PATH frame, each read once (`choose_path`).
+pub open spec fn c_paths() -> nat {
+    MAX_PATHS as nat * crate::api::cost::x_rec(0)
+}
+
+/// One datagram: a path datagram, or one of data once no path datagram fits.
+pub open spec fn c_tx_one() -> nat {
+    c_paths() + c_tx_pkts()
+}
+
 /// One datagram's packets collected; their records (`c_tx_com` each) follow in one pass.
 pub open spec fn c_tx_cols() -> nat {
     c_tx_col(PacketKind::Initial) + c_tx_col(PacketKind::Handshake) + c_tx_col(PacketKind::OneRtt)
@@ -733,7 +743,7 @@ pub open spec fn c_free() -> nat {
 
 /// One datagram (`poll_transmit`): the free rounds (QC6CUT5-R4), then its packets.
 pub open spec fn c_tx() -> nat {
-    c_free() + c_tx_pkts()
+    c_free() + c_tx_one()
 }
 
 /// The record's part as a number.
