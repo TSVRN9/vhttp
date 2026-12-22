@@ -295,7 +295,7 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
 - **Every row of today's executable.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
   (`sat_row`, `mem_img::img_ok`). Rows can be accepted once the build has no libc (D8, `cl-x86-rt`). The tests drop those relocations.
 - **Types with no layout row.** `tests/tv_survey.rs` looks at the functions of `wire`, `crypto`, `h3`, `quic`, `tls` and `os` that are symbols of
-  their own: 294 distinct signatures in the dumps are not integers only, and 251 of them have a type whose layout is missing.
+  their own: 253 have a signature that is not integers only, and 210 of those have a type whose layout is in none of the dumps.
 - **CALL**, direct and through the GOT; jump tables; SSE; ADC, SBB, DIV; reads of the image's constants.
 - **MIR**: 128-bit integers, DIV and REM, `&mut` and by-value aggregates as parameters, results that are not one integer, writes through references.
 
@@ -304,8 +304,8 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
 `tools/ct-driver/src/dump.rs` starts its layout walk (`lay_work`) from the types of allocated constants. It needs, from every
 local of every body, and from there through fields as now:
 
-- **a layout row for each tuple, struct and enum**, the ones only behind a reference included. Of the 251 signatures, 110 have such a tuple as
-  result, 43 a struct or enum, and 98 only a parameter. The model derives the pass mode from the layout (`abi_pass`), so no other row is needed for it;
+- **a layout row for each tuple, struct and enum**, the ones only behind a reference included. Of the 210 functions, 75 return such a tuple,
+  38 such a struct or enum, and 97 have only a parameter like that. The model derives the pass mode from the layout (`abi_pass`), so no other row is needed for it;
 - **rustc's own pass modes** (`FnAbi`: `PassMode` of each argument and of the result), as a cross-check. `abi_pass` derives them from the
   psABI's rules, but the Rust ABI is unspecified and the derivation has nothing in the dump to be compared with.
 
