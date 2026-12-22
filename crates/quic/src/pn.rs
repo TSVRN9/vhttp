@@ -193,6 +193,12 @@ pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
             1 <= m < n ==> !pn_len_ok(full, largest_acked, m),
         r is None ==> !pn_len_ok(full, largest_acked, 4),
         r is None ==> forall|m: nat| 1 <= m <= 4 ==> !pn_len_ok(full, largest_acked, m),
+        // A receiver that has every acknowledged packet and not this one decodes it (`theorem_pn_len_decodes`).
+        r matches Some(n) ==> forall|l: Option<u64>|
+            (match largest_acked {
+                Some(a) => l is Some && a <= l->0 < full,
+                None => expected_pn(l) <= full,
+            }) ==> #[trigger] rfc_decode_pn(l, ((full as nat) % pow2(8 * n as nat)) as u64, 8 * n as nat) == full as int,
 {
     // the variant becomes a plain flag here, so the CT root selects over it under a mask (CTMIR-A1)
     let (acked, la) = match largest_acked {
@@ -202,6 +208,16 @@ pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
     assert(acked_opt(acked, la) == largest_acked);
     let (fits, n) = pn_len_fit(full, acked, la);
     if fits {
+        proof {
+            assert forall|l: Option<u64>|
+                (match largest_acked {
+                    Some(a) => l is Some && a <= l->0 < full,
+                    None => expected_pn(l) <= full,
+                }) implies #[trigger] rfc_decode_pn(l, ((full as nat) % pow2(8 * n as nat)) as u64, 8 * n as nat)
+                == full as int by {
+                theorem_pn_len_decodes(full, largest_acked, n, l);
+            }
+        }
         Some(n)
     } else {
         None

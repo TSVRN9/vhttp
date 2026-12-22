@@ -358,6 +358,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
+            final(self).conn_recv == old(self).conn_recv,
             // EVCAP-R2b: a fresh reset of a peer bidirectional stream queues its `StopSending` on the receiving part.
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j) + stop_ins(*old(self), *final(self), f@, j),
             final(self).tx_held() <= old(self).tx_held(),
@@ -1098,6 +1099,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
+            final(self).conn_recv == old(self).conn_recv,
             // EVCAP-R2b: a fresh reset of a peer bidirectional stream queues its `StopSending` on the receiving part.
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j) + stop_ins(*old(self), *final(self), f@, j),
             final(self).tx_held() <= old(self).tx_held(),

@@ -3,6 +3,19 @@
 //! the glue's transport close. Each over `H3ServerApi`, carrying `qsg_core_ok`.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_kp::*;
+#[allow(unused_imports)]
+use quic::api_spec::p4d::*;
+use quic::key_phase::KeyPhase;
+#[allow(unused_imports)]
+use quic::api::p4d::KeyPhaseApi;
+#[allow(unused_imports)]
+use quic::api::p4d::H3sKpApi;
+#[cfg(verus_keep_ghost)]
+use quic::api::p4d::opt_kp_wf;
+#[allow(unused_imports)]
+use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
@@ -109,7 +122,7 @@ pub proof fn lemma_close_step(o: SpecConn, c: SpecConn, code: u64, now: u64)
     lemma_kept_elim(c, o);
 }
 
-impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// The glue's transport close: `code`, no reason (RFC 9000 §10.2).
     #[verifier::spinoff_prover]
     pub(super) fn shut(&mut self, code: u64, now: u64, Tracked(b): Tracked<&mut Budget>)
@@ -124,6 +137,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
             qsg_core_ok(final(self).view()),
@@ -165,6 +179,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
             qsg_core_ok(final(self).view()),
@@ -218,6 +233,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
             qsg_core_ok(final(self).view()),
@@ -284,15 +300,18 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 PacketKind::Initial,
             ) <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
                 && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
-            old(b).n() >= k_h3s() + 2 * x_packet_keys(),
+            old(self).view().h3s.conn.v_phase_spec() is Open,
+            old(b).n() >= k_h3s() + 2 * x_packet_keys() + x_kp_keys(),
         ensures
+            kp_step(old(self).view(), final(self).view()),
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s == old(self).s,
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).view() == (SpecQuicServer {
-                keys: final(self).view().keys,
+                keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec,
                 level: final(self).view().level,
                 init_end: final(self).view().init_end,
                 init_rx: final(self).view().init_rx,
@@ -302,7 +321,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             !(l is Handshake) ==> final(self).view().level == old(self).view().level,
             l is Handshake ==> final(self).view().level is Handshake,
             !(l is OneRtt) ==> final(self).view().keys[2] == old(self).view().keys[2],
-            old(b).n() - final(b).n() <= k_h3s() + 2 * x_packet_keys(),
+            old(b).n() - final(b).n() <= k_h3s() + 2 * x_packet_keys() + x_kp_keys(),
     {
         let ghost v0 = self.view();
         proof {
@@ -316,11 +335,29 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 self.to_handshake(Tracked(b));
                 self.keys[1] = Some(kp);
             },
-            Level::OneRtt => self.keys[2] = Some(kp),
+            // The key phase is installed with the 1-RTT keys, which stay the installed pair (RFC 9001 §6).
+            Level::OneRtt => if self.kp.is_none() {
+                let (sn, next) = derive_next(client, server, &kp, Tracked(b));
+                self.keys[2] = Some(kp);
+                self.sec = Some(sn);
+                self.kp = Some(<KeyPhase as KeyPhaseApi>::new(kp, next));
+                proof {
+                    assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
+                }
+            },
         }
         proof {
             assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
             assert(v0.keys[2] == old(self).keys@[2].deep_view());
+            let v = self.view();
+            if kp_ok(v0) {
+                if l is OneRtt && v0.kp is None {
+                    assert(v.kp == Some(kp_at_install(v.keys[2]->Some_0, v.sec->Some_0)));
+                }
+                assert(v.failed_lh == v0.failed_lh);
+                assert(v.h3s == v0.h3s);
+                assert(kp_ok(v));
+            }
         }
     }
 
@@ -340,6 +377,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s == old(self).s,
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer {
                 level: Level::Handshake,
@@ -390,6 +428,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer {
                 h3s: final(self).view().h3s,

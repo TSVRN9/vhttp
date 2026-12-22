@@ -52,39 +52,6 @@ impl Connection {
         }
     }
 
-    /// The receive chain (`streams_rx`).
-    pub(super) proof fn lemma_ev_rx(o: Connection, c: Connection)
-        requires
-            o.wf_ev(),
-            o.wf_streams(),
-            c.streams matches Some(s1) ==> s1.wf(),
-            Connection::streams_rx(o, c),
-            c.peer_tp == o.peer_tp,
-        ensures
-            c.wf_ev(),
-    {
-        Connection::lemma_ev_plain(o, c);
-    }
-
-    /// `streams_delivered` (`backlog_step`).
-    pub(super) proof fn lemma_ev_delivered(o: Connection, c: Connection)
-        requires
-            o.wf_ev(),
-            o.wf_streams(),
-            c.streams matches Some(s1) ==> s1.wf(),
-            Connection::streams_delivered(o, c),
-            c.peer_tp == o.peer_tp,
-        ensures
-            c.wf_ev(),
-    {
-        if o.streams is None {
-            let e = o.events@;
-            assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
-            assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
-        }
-        Connection::lemma_ev_plain(o, c);
-    }
-
     /// The transmit chain (`streams_tx`).
     pub(super) proof fn lemma_ev_tx(o: Connection, c: Connection)
         requires
@@ -100,18 +67,6 @@ impl Connection {
         assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
         assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
         Connection::lemma_ev_plain(o, c);
-    }
-
-    /// The streams kept or closed, the queue kept (`streams_cut`).
-    pub(super) proof fn lemma_ev_cut(o: Connection, c: Connection)
-        requires
-            o.wf_ev(),
-            Connection::streams_cut(o, c),
-            c.peer_tp == o.peer_tp,
-        ensures
-            c.wf_ev(),
-    {
-        reveal(parts::wf_ev);
     }
 
     /// A `streams_quiet` op with the queue kept.

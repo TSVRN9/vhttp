@@ -91,7 +91,6 @@ pub open spec fn raised(l: Option<u64>, a: u64) -> Option<u64> {
 /// the Largest Acknowledged is newly acknowledged (it is held, so it is in flight and ack-eliciting; on the path it was
 /// sent on, and only if it was sent in that path's current epoch, RFC 9000 §9.4), the PTO backoff reset (§6.2.1; a server has no exception), and the loss pass with the active path's delay:
 /// `rec_ack_step` (conn/rx_rec.rs).
-#[verifier::spinoff_prover]
 pub fn rs_on_ack(
     r: &mut RecSpaces,
     k: PacketKind,
@@ -139,17 +138,60 @@ pub fn rs_on_ack(
         super::sizes::lemma_rs_sub_step(o, *r, k);
     }
     let ghost r1 = *r;
+    rs_ack_ok(r, k, a, now, active, mad, Tracked(bud));
+    proof {
+        super::sizes::lemma_rs_sub_trans(o, r1, *r);
+        assert forall|k2: PacketKind| k2 != k implies #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec() by {
+            assert(r1.store(k2) == o.store(k2));
+        }
+        if lt_ok(o) {
+            lemma_lt_one(o, r1, k);
+        }
+    }
+    res
+}
+
+/// `rs_on_ack` once the Largest Acknowledged is checked and raised (split out for its rlimit): the sample's lookup, the
+/// ranges, then A.7's rest when one of them moved a record.
+fn rs_ack_ok(
+    r: &mut RecSpaces,
+    k: PacketKind,
+    a: &AckFrame,
+    now: u64,
+    active: PathId,
+    mad: u64,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        old(r).wf(),
+        rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
+        a.largest < old(r).store(k).next_pn_spec(),
+        old(r).store(k).largest_acked_spec() is Some,
+        old(r).clock() <= now,
+        old(r).view().cc.contains_key(active),
+        old(bud).n() >= c_rs_ack(a.ranges@.len() as nat),
+    ensures
+        rs_ack_kept(*old(r), *final(r)),
+        forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
+        lt_ok(*old(r)) ==> lt_ok(*final(r)),
+        rec_ack_step(old(r).view(), final(r).view(), k, a@, now, mad),
+        rtt_ack_framed(old(r).view(), final(r).view(), old(r).store(k).ents(), a.largest),
+        old(bud).n() - final(bud).n() <= c_rs_ack(a.ranges@.len() as nat),
+{
+    let ghost o = *r;
+    let ghost b0 = bud.n();
+    proof {
+        crate::api::cost::lemma_rec_cost_values();
+        crate::sent_store::lemma_st_costs();
+    }
     // §5.1: the lookup precedes the ranges, which move the record to the backlog.
     let sample = r.sent_time_b(k, a.largest, Tracked(bud));
     let moved = rs_ack_ranges(r, k, a, Ghost(sample), Tracked(bud));
-    let ghost base = r1.view().backlog.len();
+    let ghost base = o.view().backlog.len();
     let ghost r2 = *r;
+    let ghost cnt = choose|cnt: nat| #[trigger] rec_acked_batches(o.view(), r2.view(), k, a@, cnt) && (moved <==> cnt > 0);
     proof {
-        super::sizes::lemma_rs_sub_trans(o, r1, r2);
-    }
-    let ghost cnt = choose|cnt: nat| #[trigger] rec_acked_batches(r1.view(), r2.view(), k, a@, cnt) && (moved <==> cnt > 0);
-    proof {
-        lemma_batches_rtt(r1.view(), r2.view(), k, a@, cnt);
+        lemma_batches_rtt(o.view(), r2.view(), k, a@, cnt);
     }
     //= https://www.rfc-editor.org/rfc/rfc9002#appendix-A.7
     //# if (newly_acked_packets.empty()):
@@ -157,102 +199,47 @@ pub fn rs_on_ack(
     // CIMPL-R2: nothing newly acknowledged, so no sample, no backoff reset and no loss pass.
     if !moved {
         proof {
-            lemma_ack_done(o, r1, *r, *r, k, *a, now, mad, cnt, sample);
+            lemma_rtt_same(o.view(), r.view(), o.store(k).ents(), a.largest);
+            assert(rec_acked_batches(o.view(), r2.view(), k, a@, cnt));
+            assert(rec_ack_step(o.view(), r.view(), k, a@, now, mad));
+            if lt_ok(o) {
+                lemma_lt_one(o, *r, k);
+            }
         }
-        return res;
+        return;
     }
     proof {
-        r1.lemma_wf();
+        o.lemma_wf();
         r.lemma_wf();
     }
     rs_ack_after(r, k, a, now, active, mad, sample, Ghost(base), Tracked(bud));
     proof {
-        lemma_ack_done(o, r1, r2, *r, k, *a, now, mad, cnt, sample);
-    }
-    res
-}
-
-/// `rs_on_ack`'s ensures from its steps' (split out for the rlimit): `r1` is `o` with the Largest Acknowledged raised, `r2`
-/// is `r1` past the ranges (`cnt` batches) and `n` the result, `r2` itself when no range moved a record.
-#[verifier::spinoff_prover]
-proof fn lemma_ack_done(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, n: RecSpaces, k: PacketKind, a: AckFrame, now: u64, mad: u64,
-    cnt: nat, sample: Option<(u64, PathId, u32)>)
-    requires
-        rs_ack_kept(o, r1),
-        rs_ack_kept(r1, r2),
-        r1.view() == o.view(),
-        r1.store(k).ents() == o.store(k).ents(),
-        forall|k2: PacketKind| k2 != k ==> #[trigger] r1.store(k2) == o.store(k2),
-        r1.store(k).largest_acked_spec() == raised(o.store(k).largest_acked_spec(), a.largest),
-        forall|k2: PacketKind| #[trigger] r2.store(k2).largest_acked_spec() == r1.store(k2).largest_acked_spec(),
-        forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r2.store(k2) == r1.store(k2),
-        r2.view().loss_time == r1.view().loss_time,
-        rec_acked_batches(r1.view(), r2.view(), k, a@, cnt),
-        cnt == 0 ==> n == r2 && r2.store(k).ents().len() == r1.store(k).ents().len(),
-        // `rs_ack_after`'s ensures
-        cnt > 0 ==> {
-            &&& rs_ack_kept(r2, n)
-            &&& forall|k2: PacketKind| #[trigger] n.store(k2).largest_acked_spec() == r2.store(k2).largest_acked_spec()
-            &&& n.store(k).ents().len() == 0 ==> n.view().loss_time[crate::api::recovery::sp(k)] is None
-            &&& forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] n.store(k2)
-                == r2.store(k2) && n.view().loss_time[crate::api::recovery::sp(k2)] == r2.view().loss_time[crate::api::recovery::sp(k2)]
-            &&& rec_ack_after(r2.view(), n.view(), k, a@, now, mad, o.view().backlog.len())
-            &&& sample is None ==> n.view().rtt == r2.view().rtt
-            &&& sample matches Some((_, q, e)) ==> forall|s: SpecRecord|
-                s.path == q && s.epoch == e ==> #[trigger] rtt_sample_framed(r2.view(), n.view(), s)
-        },
-        sample matches Some((t, q, e)) ==> exists|i: int|
-            0 <= i < o.store(k).ents().len() && #[trigger] o.store(k).ents()[i].0 == a.largest && o.store(k).ents()[i].1.time == t
-                && o.store(k).ents()[i].1.path == q && o.store(k).ents()[i].1.epoch == e,
-    ensures
-        rs_ack_kept(o, n),
-        n.store(k).largest_acked_spec() == raised(o.store(k).largest_acked_spec(), a.largest),
-        forall|k2: PacketKind| k2 != k ==> #[trigger] n.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec(),
-        lt_ok(o) ==> lt_ok(n),
-        rec_ack_step(o.view(), n.view(), k, a@, now, mad),
-        rtt_ack_framed(o.view(), n.view(), o.store(k).ents(), a.largest),
-{
-    super::sizes::lemma_rs_sub_trans(o, r1, r2);
-    lemma_batches_rtt(r1.view(), r2.view(), k, a@, cnt);
-    if cnt == 0 {
-        lemma_rtt_same(o.view(), n.view(), o.store(k).ents(), a.largest);
-        assert(n.view() == o.view());
-    } else {
-        super::sizes::lemma_rs_sub_trans(o, r2, n);
-        lemma_on_ack_framed(o.view(), r2.view(), n.view(), o.store(k).ents(), a.largest, sample);
-    }
-    assert(rec_acked_batches(o.view(), r2.view(), k, a@, cnt));
-    assert forall|k2: PacketKind| k2 != k implies #[trigger] n.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec() by {
-        assert(r1.store(k2) == o.store(k2));
-    }
-    if lt_ok(o) {
-        assert forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) implies #[trigger] n.store(k2)
-            == o.store(k2) && n.view().loss_time[crate::api::recovery::sp(k2)] == o.view().loss_time[crate::api::recovery::sp(k2)] by {
-            assert(r1.store(k2) == o.store(k2));
-            assert(r2.store(k2) == r1.store(k2));
+        super::sizes::lemma_rs_sub_trans(o, r2, *r);
+        if lt_ok(o) {
+            lemma_lt_one(o, *r, k);
         }
-        lemma_lt_kept(o, n, k);
+        assert(rec_acked_batches(o.view(), r2.view(), k, a@, cnt));
+        assert(rec_ack_step(o.view(), r.view(), k, a@, now, mad));
+        lemma_on_ack_framed(o.view(), r2.view(), r.view(), o.store(k).ents(), a.largest, sample);
     }
 }
 
-/// `lt_ok` across an ACK of space `k` (split from `rs_on_ack` for the rlimit): the other spaces keep their stores and loss
-/// times, and `k` has no loss time without a record, or kept both.
-proof fn lemma_lt_kept(o: RecSpaces, r: RecSpaces, k: PacketKind)
+/// `lt_ok` after a step on space `k` alone (split out of `rs_on_ack` for its rlimit): the other spaces' records are not
+/// gone and their loss times stand; `k` empty has no loss time.
+proof fn lemma_lt_one(o: RecSpaces, r: RecSpaces, k: PacketKind)
     requires
         lt_ok(o),
-        forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2)
-            == o.store(k2) && r.view().loss_time[crate::api::recovery::sp(k2)] == o.view().loss_time[crate::api::recovery::sp(k2)],
-        ({
-            ||| r.store(k).ents().len() == 0 ==> r.view().loss_time[crate::api::recovery::sp(k)] is None
-            ||| r.store(k).ents().len() == o.store(k).ents().len() && r.view().loss_time == o.view().loss_time
-        }),
+        forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> {
+            &&& (#[trigger] r.store(k2)).ents().len() == o.store(k2).ents().len()
+            &&& r.view().loss_time[crate::api::recovery::sp(k2)] == o.view().loss_time[crate::api::recovery::sp(k2)]
+        },
+        r.store(k).ents().len() == 0 ==> r.view().loss_time[crate::api::recovery::sp(k)] is None,
     ensures
         lt_ok(r),
 {
     assert forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == 0 implies r.view().loss_time[crate::api::recovery::sp(k2)] is None by {
-        assert(o.store(k2).ents().len() == 0 ==> o.view().loss_time[crate::api::recovery::sp(k2)] is None);
         if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
-            assert(r.store(k2) == o.store(k2));
+            assert(o.store(k2).ents().len() == 0);
         } else {
             assert(k2 == k) by {
                 match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
@@ -921,6 +908,8 @@ impl Connection {
             r matches Err(c) ==> c <= VARINT_MAX,
             r is Err ==> crate::sent_store::allowed_ack_largest_err(a.largest, old(self).sent(k).next_pn_spec()),
             r is Err ==> r == Err::<(), u64>(crate::codes::PROTOCOL_VIOLATION),
+            // C8: the refusal in the RFC's quantities, the wire trace and the frame's field.
+            r matches Err(c) ==> frame_refused(old(self).out_log(), k, SpecFrame::Ack(a@), c),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -951,6 +940,9 @@ impl Connection {
         proof {
             lemma_ack_conn(c0, *self);
             Connection::lemma_rx_cut(c0, *self);
+            if res is Err {
+                lemma_ack_largest_rfc(c0.out_log@, k, a.largest, r0.store(k).next_pn_spec());
+            }
             if res is Ok {
                 lemma_rec_ack_step_now(r0.view(), self.rs.view(), k, a@, t, now, mad);
             }

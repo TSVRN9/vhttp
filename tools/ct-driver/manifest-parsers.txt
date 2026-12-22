@@ -11,7 +11,7 @@ translate-crate vest_lib
 ghost vest_lib::prelude::Ghost::assume_new_fallback
 # CT roots outside crypto (9t3): tls's Finished compare and key-schedule glue, quictls's packet keys, quic's packet
 # protection (RFC 9001 §9.5) and reset-token compares (RFC 9000 §10.3.1). scripts/ct-check.sh checks each crate's
-# roots in a run of its own (ct-lib.sh roots_for), with the label lines of the crates it calls (ct-lib.sh ct_labels);
+# roots in a run of its own (ctmir::claim), with the label lines of the crates it calls (ct-lib.sh ct_labels);
 # crypto and tls are built with -Zalways-encode-mir (.cargo/shipped.toml) so their bodies are dumped.
 translate-crate crypto
 translate-crate tls

@@ -17,6 +17,8 @@ use crate::units::*;
 use super::draw::*;
 #[allow(unused_imports)]
 use super::routes::*;
+#[cfg(verus_keep_ghost)]
+use super::tail_view::lemma_slot_hs;
 use byteq::budget::Budget;
 use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
@@ -179,13 +181,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             d@.len() <= MAX_RECV,
             p < MAX_PATHS && (g.addrs@[p as int] == Some(from) || g.addrs@[p as int] is None),
             fresh_pool(rnd@, a.v@.route, None),
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_finish(),
+            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_finish(),
         ensures
             final(self).inv(),
             dispatch_ok(a.v@, d@, from, now, rand_of(rnd@), r.2@[0]),
             admitted_ok(a.v@, r.2@[0]),
             unit_end(a.v@, r, final(self).v@),
-            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_finish(),
+            old(b).n() - final(b).n() + SHELL_OPS <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_finish(),
     {
         let ghost v0 = a.v@;
         let ghost cc = c as u64;
@@ -211,6 +213,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost ks = rand_ranges(rand_of(rnd@));
         proof {
             assert(receive_step(q0, d@, p as u64, now, qs_rand(rr), g.q.view(), ev@));
+            quictls::api::lemma_hs_dl(q0, g.q.view());
+            lemma_slot_hs(v0, cc, g.q.view());
             assert(tail_pre::<S>(v0.route, cc, g.q.view(), ks)) by {
                 assert(q0 == v0.slots[cc].q);
                 S::lemma_routed(q0, g.q.view(), arbitrary(), d@, p as u64, now, qs_rand(rr), arbitrary(), ev@,
@@ -315,9 +319,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(v0.slots.contains_key(cc));
             lemma_drawn_refl(rnd@);
+            quictls::api::lemma_qs_cost_values();
         }
-        let mut tmp: Option<SlotG<S>> = None;
-        self.slots.set_and_swap(c, &mut tmp);
+        let tmp = self.take_slot(c, Tracked(b));
         let mut g = match tmp {
             Some(g) => g,
             None => {
@@ -328,14 +332,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             },
         };
         let ghost s0 = v0.slots[cc];
-        match path_for(&g.addrs, &from) {
+        match path_for(&g.addrs, &from, Tracked(b)) {
             None => {
                 proof {
                     assert(slot_ok(a.slots@[c as int]->Some_0, s0));
                     assert(addrs_ok(g.addrs, s0.addrs));
                     lemma_full(g.addrs, s0, from);
                 }
-                self.slots.set_and_swap(c, &mut Some(g));
+                self.set_slot(c, Some(g), Tracked(b));
                 proof {
                     assert(self.slots@ =~= a.slots@);
                     assert(recv.take(v0.hist.len() as int) =~= v0.hist);
@@ -346,7 +350,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 let ghost p0 = rnd@;
                 let none: Option<Vec<u8>> = None;
                 if !draw(rnd, &self.route, &none, Tracked(b)) {
-                    self.slots.set_and_swap(c, &mut Some(g));
+                    self.set_slot(c, Some(g), Tracked(b));
                     proof {
                         assert(self.slots@ =~= a.slots@);
                         assert(recv.take(v0.hist.len() as int) =~= v0.hist);
@@ -418,7 +422,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             }
             return r;
         }
-        let s = match self.free.pop() {
+        let s = match self.free.pop(Tracked(b)) {
             Some(s) => s,
             None => {
                 proof {
@@ -465,7 +469,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         match qo {
             None => {
                 let ghost f1 = self.free.items();
-                self.free.push(s);
+                self.free.push(s, Tracked(b));
                 proof {
                     assert(f1 == a.free.items().drop_first());
                     assert(self.free.items() == a.free.items().drop_first().push(a.free.items()[0]));
@@ -489,6 +493,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 proof {
                     S::lemma_paths(g.q.view(), g.q.view(), 0);
                     assert(accepted_ok(d@, 0, now, qs_rand(rr), self.tp, Some(g.q.view()), ev@));
+                    quictls::api::lemma_hs_dl(g.q.view(), g.q.view());
                     assert(addrs_ok(g.addrs, sl.addrs));
                     assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
                     assert(!handshakes(v0).contains(cc));
@@ -569,8 +574,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 reveal_with_fuel(quic::route::rfc_route, 1);
             }
         }
-        let mut tmp: Option<SlotG<S>> = None;
-        self.slots.set_and_swap(c, &mut tmp);
+        let tmp = self.take_slot(c, Tracked(b));
         let mut g = match tmp {
             Some(g) => g,
             None => {
@@ -604,6 +608,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::lemma_paths(q0, g.q.view(), 0);
             g.q.lemma_wf();
             assert(quic::h3_server_api::h3s_held_ok(g.q.view().h3s));
+            quictls::api::lemma_hs_dl(q0, g.q.view());
+            lemma_slot_hs(v0, cc, g.q.view());
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             assert(slot_ok(a.slots@[c as int]->Some_0, s0));

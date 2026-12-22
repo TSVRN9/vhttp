@@ -59,7 +59,7 @@ use quic::tp::TransportParams;
 use quic::codes::{INTERNAL_ERROR, MAX_CID_LEN, PROTOCOL_VIOLATION, TRANSPORT_PARAMETER_ERROR};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::tp::{allowed_tp_err, rfc_transport_params};
+use quic::tp::{allowed_tp_err, lemma_allowed_tp_err_rejects, rfc_transport_params};
 #[allow(unused_imports)]
 use tls::api_spec::SpecTls;
 #[allow(unused_imports)]
@@ -137,6 +137,18 @@ pub open spec fn v_key_changes_refusal(s: SpecQuicServer, ev: Seq<SpecTlsEvent>)
     ||| v_spec_key_events(ev).1 && v_tls_unconsumed(s, Level::Handshake, PacketKind::Handshake)
 }
 
+/// `v_key_changes_refusal` is not vacuous: a server whose TLS has consumed all Initial and Handshake data changes keys.
+proof fn lemma_v_key_changes_refusal_rejects(s: SpecQuicServer, ev: Seq<SpecTlsEvent>)
+    requires
+        spec_reader(s.tls.hs, Level::Initial).len() == 0,
+        spec_reader(s.tls.hs, Level::Handshake).len() == 0,
+        forall|p: nat| #[trigger] s.v_conn_spec().v_crypto_received(PacketKind::Initial, p) ==> p < s.v_fed_spec(Level::Initial),
+        forall|p: nat| #[trigger] s.v_conn_spec().v_crypto_received(PacketKind::Handshake, p) ==> p < s.v_fed_spec(Level::Handshake),
+    ensures
+        !v_key_changes_refusal(s, ev),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.4
 //# An endpoint MUST treat receipt of a transport parameter with an
 //# invalid value as a connection error of type
@@ -169,6 +181,16 @@ pub open spec fn v_tp_refusal(c: SpecConn, b: Seq<u8>) -> bool {
     }
 }
 
+/// `v_tp_refusal` is not vacuous: parameters that parse and name the client's Source Connection ID are not refused.
+proof fn lemma_v_tp_refusal_rejects(c: SpecConn)
+    requires
+        c.v_client_scid_spec() == seq![0xabu8],
+    ensures
+        !v_tp_refusal(c, seq![0x0fu8, 0x01u8, 0xabu8]),
+{
+    lemma_allowed_tp_err_rejects();
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
 //# INTERNAL_ERROR (0x01):  The endpoint encountered an internal error
 //# and cannot continue with the connection.
@@ -180,6 +202,16 @@ pub open spec fn v_complete_refusal(c: SpecConn) -> bool {
     &&& !c.v_live(PacketKind::OneRtt)
     &&& !(c.v_peer_tp_known_spec()
         && c.v_streams_known_spec())
+}
+
+/// `v_complete_refusal` is not vacuous: with the client's parameters and the stream table, no refusal.
+proof fn lemma_v_complete_refusal_rejects(c: SpecConn)
+    requires
+        c.v_peer_tp_known_spec(),
+        c.v_streams_known_spec(),
+    ensures
+        !v_complete_refusal(c),
+{
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
@@ -204,6 +236,13 @@ pub open spec fn v_apply_refusal(s: SpecQuicServer, ev: Seq<SpecTlsEvent>, code:
     ||| code == INTERNAL_ERROR && exists|i: int|
         0 <= i < ev.len() && ev[i] is Complete && (forall|j: int| 0 <= j < i ==> !(ev[j] is PeerParams))
             && v_complete_refusal(s.v_conn_spec())
+}
+
+/// `v_apply_refusal` is not vacuous: an empty batch closes with no code.
+proof fn lemma_v_apply_refusal_rejects(s: SpecQuicServer, code: u64)
+    ensures
+        !v_apply_refusal(s, Seq::empty(), code),
+{
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
@@ -234,6 +273,25 @@ pub open spec fn v_feed_refusal(
         Ok(evs) => h == step.0
             && v_apply_refusal(SpecQuicServer { tls: SpecTls { hs: h, ..s.tls }, ..s }, evs, code),
     }
+}
+
+/// `v_feed_refusal` is not vacuous: an alert `e` TLS fails with (internal_error for a signature our key cannot make
+/// included) closes only with its own code.
+proof fn lemma_v_feed_refusal_rejects(
+    s: SpecQuicServer,
+    h: SpecServerHs,
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    l: Level,
+    data: Seq<u8>,
+    rand: Seq<u8>,
+    e: u64,
+)
+    requires
+        spec_on_crypto(cfg, tp, s.tls.hs, l, data, rand).1 == Err::<Seq<SpecTlsEvent>, u64>(e),
+    ensures
+        !v_feed_refusal(s, h, cfg, tp, l, data, rand, (v_report_code(e) + 1) as u64),
+{
 }
 
 /// `QuicServer::accept`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

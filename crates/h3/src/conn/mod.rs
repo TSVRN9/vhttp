@@ -334,6 +334,7 @@ impl H3Conn {
                 < c.goaways().last(),
             c.highest_accepted() is Some ==> c.highest_accepted()->0 % 4 == 0,
             forall|i: int| 0 <= i < c.goaways().len() ==> #[trigger] c.goaways()[i] % 4 == 0,
+            forall|i: int| 0 <= i < c.goaways().len() ==> #[trigger] c.goaways()[i] <= VARINT_MAX,
             forall|i: int|
                 0 <= i < c.goaways().len() && c.highest_accepted() is Some ==> c.highest_accepted()->0
                     < #[trigger] c.goaways()[i],

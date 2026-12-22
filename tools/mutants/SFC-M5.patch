@@ -1,0 +1,12 @@
+diff --git a/crates/quic/src/recv_stream.rs b/crates/quic/src/recv_stream.rs
+index eaf2b1b..80ac008 100644
+--- a/crates/quic/src/recv_stream.rs
++++ b/crates/quic/src/recv_stream.rs
+@@ -582,7 +582,6 @@ pub open spec fn recv_allowed_err(
+     c: u64,
+ ) -> bool {
+     ||| c == FINAL_SIZE_ERROR && final_size_trigger(t, off + len, fin)
+-    ||| c == FLOW_CONTROL_ERROR && flow_trigger(window, t, off + len, fin, conn_room)
+ }
+ 
+ /// The model's `final_size` and `limit` are the RFC's (§4.5, §4.1), read off the inputs, and what

@@ -69,15 +69,6 @@ proof fn lemma_arena_mono(a0: nat, a1: nat, a2: nat)
     lemma_arena_cost_add(a0, a1, a2);
 }
 
-proof fn lemma_chunks_mono(r0: nat, r1: nat, r2: nat)
-    requires
-        r0 <= r1 <= r2,
-    ensures
-        chunks_cost(r0, r1) <= chunks_cost(r0, r2),
-{
-    lemma_chunks_cost_add(r0, r1, r2);
-}
-
 // =============================================================================
 // Per-byte automata (req_machine.rs's, exec)
 // =============================================================================
@@ -2381,12 +2372,24 @@ impl SectionDec {
             },
             r matches Err(e) ==> forall|p: Seq<u8>|
                 self@ == #[trigger] sec_run(sec_init(), p) ==> allowed_section_err(p, e),
+            // The size limit only refuses: a section returned, and a QPACK error, are the unlimited decoder's
+            // (`lemma_bounded_refines`).
+            r matches Ok(s) ==> forall|p: Seq<u8>|
+                self@ == #[trigger] sec_run(sec_init(), p) ==> rfc_decode_field_section(p) == Ok::<Fields, u64>(s@),
+            r matches Err(BoundedError::Qpack(c)) ==> forall|p: Seq<u8>|
+                self@ == #[trigger] sec_run(sec_init(), p) ==> rfc_decode_field_section(p) == Err::<Fields, u64>(c),
             old(b).n() - final(b).n() <= c_section_drop(),
     {
+        hide(rfc_decode_field_section);
+        hide(rfc_decode_field_section_bounded);
         proof {
             assert forall|p: Seq<u8>| self@ == #[trigger] sec_run(sec_init(), p) implies sec_result(self@)
-                == rfc_decode_field_section_bounded(p, MAX_FIELD_SECTION_SIZE) by {
+                == rfc_decode_field_section_bounded(p, MAX_FIELD_SECTION_SIZE) && (sec_result(self@) matches Ok(f)
+                ==> rfc_decode_field_section(p) == Ok::<Fields, u64>(f)) && (sec_result(self@) matches Err(
+                BoundedError::Qpack(c),
+            ) ==> rfc_decode_field_section(p) == Err::<Fields, u64>(c)) by {
                 theorem_section(p);
+                lemma_bounded_refines(p, MAX_FIELD_SECTION_SIZE);
             }
         }
         let ph = self.ph;

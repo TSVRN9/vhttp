@@ -707,6 +707,19 @@ pub proof fn lemma_may_be_exact(m: MirCrate, k: int, root: Seq<u8>)
     }
 }
 
+/// The ambiguity check in the naming rule's terms: once `root` has its instance, no item without one can have an
+/// instance of key `root` (`may_key`).
+pub proof fn lemma_root_unique(m: MirCrate, root: Seq<u8>, j: nat)
+    requires root_of(m, root, j),
+    ensures forall|k: int| 0 <= k < m.items@.len() && !item_ghost(m, k) && (#[trigger] m.items@[k]).inst is None ==> !may_key(m.items@[k].name@, root),
+{
+    let h = choose|h: int| 0 <= h < m.items@.len() && #[trigger] item_may_be(m, h, root) && item_inst(m, h) == Some(j)
+        && forall|k2: int| 0 <= k2 < m.items@.len() && #[trigger] item_may_be(m, k2, root) ==> k2 == h;
+    assert forall|k: int| 0 <= k < m.items@.len() && !item_ghost(m, k) && (#[trigger] m.items@[k]).inst is None implies !may_key(m.items@[k].name@, root) by {
+        if may_key(m.items@[k].name@, root) { lemma_may_be_complete(m, k, root); }
+    }
+}
+
 /// The `insts` index of item `k`'s instance.
 pub open spec fn item_inst(m: MirCrate, k: int) -> Option<nat> {
     match m.items@[k].inst { Some(id) => inst_idx(m, id), None => None }
