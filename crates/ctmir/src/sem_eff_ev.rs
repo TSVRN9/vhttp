@@ -196,6 +196,9 @@ pub open spec fn thin_ok(m: MirCrate, pl: Pl) -> bool { pl.meta is None ==> szal
 /// (Reference, "Behavior considered undefined": an invalid value, such as one of an uninhabited type).
 pub open spec fn absent(l: LayoutShape, k: nat) -> bool { match l.variants { VariantsShape::Single { index } => index != k, VariantsShape::Empty => true, _ => false } }
 
+/// Why a field of variant `var` has no offset.
+pub open spec fn no_fld(l: LayoutShape, var: Option<nat>) -> Er { if var matches Some(k) && absent(l, k) { Er::Ub(Uk::Invalid) } else { Er::Unsup } }
+
 /// Where field `i` of `pl` is. The tail of an unsized struct keeps the metadata; its offset is the layout's, rounded up
 /// to the alignment a vtable gives it.
 pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result<Pl, Er> {
@@ -219,7 +222,7 @@ pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result
                     Err(r) => Err(r),
                 } },
                 // a field of a variant no value holds
-                _ => if pl.var matches Some(k) && absent(l, k) { Err(Er::Ub(Uk::Invalid)) } else { Err(Er::Unsup) },
+                _ => Err(no_fld(l, pl.var)),
             }
         },
         None => Err(Er::Unsup),
