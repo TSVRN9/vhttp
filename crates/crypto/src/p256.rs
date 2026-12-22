@@ -380,7 +380,7 @@ pub(crate) proof fn lemma_p256_consts()
         p256_b() == 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b,
         os2ip(P256_GX@) == 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,
         os2ip(P256_GY@) == 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5,
-        // SP 800-186 §3.2.1.3's formula for p (tr-70)
+        // SP 800-186 §3.2.1.3's formula for p
         p256_p() == pow2(256) - pow2(224) + pow2(192) + pow2(96) - 1,
 {
     assert(pow2(256) - pow2(224) + pow2(192) + pow2(96) - 1 == 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff) by {

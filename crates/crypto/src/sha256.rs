@@ -32,7 +32,7 @@ pub const SHA256_H0: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
 
-// ---- SHA256_K and SHA256_H0 from the prime roots (tr-67) ----
+// ---- SHA256_K and SHA256_H0 from the prime roots ----
 
 /// n is prime: at least 2 and with no divisor strictly between 1 and n.
 pub open spec fn is_prime(n: nat) -> bool {
