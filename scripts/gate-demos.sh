@@ -997,7 +997,7 @@ cfresh() {
 cc() { "$root/scripts/cost-charge.sh" "$tmp/cost"; }
 cfresh
 expect_pass "cost-charge: an unchanged copy" cc
-sed -i '/^            work <= 1 + n + j,$/d' "$ccq/frags/insert.rs"
+sed -i '/^            work == 1 + n + j,$/d' "$ccq/frags/insert.rs"
 wl=$(grep -n '^    while j < n$' "$ccq/frags/insert.rs" | cut -d: -f1)
 [ -n "$wl" ] || die "cost-charge demo: fill's while not found in the copy"
 expect_fail "cost-charge: a while whose invariant lacks work" "crates/quic/src/frags/insert.rs:$wl: while without an invariant naming work" cc
@@ -1005,7 +1005,7 @@ cfresh
 sed -i 's|^} // verus!$|fn depth<V>(t: \&Tree<V>) -> (r: u64)\n    decreases *t,\n{\n    match t {\n        None => 0,\n        Some(b) => depth(\&b.left),\n    }\n}\n\n} // verus!|' "$ccb/avl.rs"
 expect_fail "cost-charge: a recursive exec fn without a Ghost<nat> return" "depth recurses but returns no named Ghost<nat> cost" cc
 cfresh
-sed -i 's/^        r\.2@ <= 2 \* n + 1,$/        true,/' "$ccq/frags/insert.rs"
+sed -i 's/^        r\.2@ == 2 \* n + 1,$/        true,/' "$ccq/frags/insert.rs"
 expect_fail "cost-charge: a loop whose ensures do not read its cost" "fill loops but its ensures do not read its cost r.2@" cc
 # once <ERE> <file>: the demo's sed anchor is exactly one line of the copy.
 once() { [ "$(grep -cE -- "$1" "$2")" = 1 ] || die "cost-charge demo: '$1' is not exactly one line of $2"; }
