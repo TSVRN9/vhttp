@@ -14,7 +14,7 @@ use crate::api_spec::p6::has_response;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
     pub fn is_live(&self, k: PacketKind) -> (r: bool)
@@ -327,6 +327,7 @@ impl Connection {
         // facts below, in `lemma_kept_steps` and in `lemma_path_timers`. The DCID and frame facts are the lemmas'.
         hide(kept);
         hide(path_frames_ok);
+        broadcast use crate::api_spec::ld_run::group_ld_grew;
         proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
         proof {
@@ -919,6 +920,8 @@ impl Connection {
             Connection::ended(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= if r is Some { c_tx_one() } else { c_paths() },
     {
+        broadcast use crate::api_spec::ld_run::group_ld_grew;
+
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1033,6 +1036,8 @@ impl Connection {
                     < old(self).rs.store(k).next_pn_spec()
             }),
     {
+        broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+
         proof { reveal(Connection::tx_frame); }
         proof {
             old(self).rs.lemma_wf();
@@ -1064,13 +1069,15 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2).
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
-            conn_ld_grew(old(self).view_spec(), final(self).view_spec()),
+            conn_ld_sent(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
             conn_sent_held(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // RFC 9002 §7.8: nothing more to send, so the window's use is known.
             conn_limited(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
+        broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+
         // QC6CUT5-R4: a probe owed has its record slots before the datagram is built.
         self.free_room_b(Tracked(bud));
         let ghost m = *self;
@@ -1176,6 +1183,7 @@ impl Connection {
     {
         // The streams' relation passes through unopened (rlimit).
         hide(Connection::streams_tx);
+        broadcast use crate::api_spec::ld_run::group_ld_grew;
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
         let ghost s = d@.packets;
@@ -2044,6 +2052,8 @@ impl Connection {
             forall|now: u64| #[trigger] final(self).acks_later(now),
             Connection::streams_tx(o, *final(self)),
     {
+        broadcast use crate::api_spec::ld_run::group_ld_grew;
+
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
         self.lc.close_silently();
         let ghost cs = *self;
@@ -2121,6 +2131,8 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_one(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        broadcast use crate::api_spec::ld_run::group_ld_grew;
+
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
         let ghost o = *old(self);
         let ghost n0 = now;

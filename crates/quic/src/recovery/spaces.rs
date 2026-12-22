@@ -1886,14 +1886,16 @@ impl RecSpaces {
         lemma_facts_then(o.ld(), act, self.ld_state());
     }
 
-    /// A step taken goes on from the run before it.
+    /// A step taken goes on from the run before it, as a poll's or as a call's that sends nothing.
     pub broadcast proof fn lemma_did_grew(&self, o: RecSpaces, act: LdAct)
         requires
             #[trigger] self.ld_did(o, act),
         ensures
-            self.ld().grew(o.ld()),
+            send_act(act) ==> ld_sent(o.ld(), self.ld()),
+            quiet_act(act) ==> ld_quiet(o.ld(), self.ld()),
     {
         reveal(RecSpaces::ld_did);
+        lemma_kind_then(o.ld(), act, self.ld_state());
     }
 
     /// `act`, which `c` causes, led from `o` here.

@@ -1813,7 +1813,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         Connection::poll_transmit_ensures(old, new, now, r),
         frame_poll_transmit(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
-        conn_ld_grew(old.view_spec(), new.view_spec()),
+        conn_ld_sent(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_sent_held(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         conn_limited(new.view_spec(), match r { Some(d) => Some(d@), None => None }),

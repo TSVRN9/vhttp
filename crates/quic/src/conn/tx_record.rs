@@ -87,7 +87,7 @@ pub(super) open spec fn recorded(r: RecSpaces, s: Seq<SpecOutPacket>, n: int) ->
 
 /// Store `k` gained packet `p`'s record, with its length; the other stores are as they were.
 pub(super) open spec fn rec_pushed(r0: RecSpaces, r1: RecSpaces, k: PacketKind, p: SpecOutPacket) -> bool {
-    &&& r1.ld().grew(r0.ld())
+    &&& crate::api_spec::ld_run::ld_sent(r0.ld(), r1.ld())
     &&& r1.others_same(r0, k)
     &&& r1.store(k).ents() == r0.store(k).ents().push(r1.store(k).ents().last())
     &&& r1.store(k).ents().last().0 == p.pn
@@ -97,7 +97,7 @@ pub(super) open spec fn rec_pushed(r0: RecSpaces, r1: RecSpaces, k: PacketKind, 
 
 /// Store `k` gave out a packet number and nothing else moved.
 pub(super) open spec fn rs_pn(r0: RecSpaces, r1: RecSpaces, k: PacketKind) -> bool {
-    &&& r1.ld().grew(r0.ld())
+    &&& crate::api_spec::ld_run::ld_sent(r0.ld(), r1.ld())
     &&& r1.others_same(r0, k)
     &&& r1.store(k).ents() == r0.store(k).ents()
     &&& r1.view() == r0.view()

@@ -168,7 +168,7 @@ impl Connection {
             ({
                 let (a, b, k) = (c0.rs, c1.rs, PacketKind::OneRtt);
                 &&& b.wf()
-                &&& b.ld().grew(a.ld())
+                &&& crate::api_spec::ld_run::ld_quiet(a.ld(), b.ld())
                 &&& crate::recovery::spaces::epochs_kept(a.view(), b.view())
                 &&& b.clock() == a.clock()
                 &&& b.others_same(a, k)

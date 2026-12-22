@@ -54,7 +54,7 @@ impl Connection {
     /// `n` is `m` but for the active path's mark.
     pub open(super) spec fn marked(m: Connection, n: Connection) -> bool {
         &&& n == (Connection { rs: n.rs, ..m })
-        &&& n.rs.ld().grew(m.rs.ld())
+        &&& crate::api_spec::ld_run::ld_sent(m.rs.ld(), n.rs.ld())
         &&& forall|k: PacketKind| #[trigger] n.rs.store(k) == m.rs.store(k)
         &&& forall|k: PacketKind| #[trigger] n.rs.pieces(k) == m.rs.pieces(k)
         &&& n.rs.clock() == m.rs.clock()

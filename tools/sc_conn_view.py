@@ -288,7 +288,7 @@ for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_tear
     REC_STEP[_op] = ['conn_rec_kept(old, new)']
 # RFC 9002: the timer takes the steps A.9 names and no other, and a send's history goes on too.
 REC_STEP['on_timeout'] += ['conn_ld_timed(old, new)']
-REC_STEP['poll_transmit'] = ['conn_ld_grew(old, new)']
+REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_tp(r, first.dcid, local_tp)'],

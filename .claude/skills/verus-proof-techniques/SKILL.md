@@ -22,6 +22,15 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 8. **State needed bounds in one assert before the arithmetic.** When: an overflow/arith check passes on some seeds only because the facts are implicit in lemma ensures (`decode_pn`, 2026-12-09-decode-pn-seed.md). Move: one `assert(a <= b && b <= MAX && c < w);` right before the op, plus spinoff_prover.
 9. **Shrink what a caller sees.** When: a callee's body pulls a huge prelude (e.g. an unrelated vstd `extend_from_slice` spec reordering declarations). Move: keep call graphs of hot fns small, and do not rely on declaration order. The `smt_order_anchor` stop-gap only pinned one path (RCA 2026-11-16). Unverified here: trigger annotations (`#[trigger]` choices) as a fix, and `broadcast` group changes. I found no commit evidence for either.
 
+10. **An opaque history relation with its own broadcast group.** When: a ghost history must be shown to go on through dozens of
+    frames. Move: one opaque relation (`ld_sent(o, n)`, `ld_quiet(o, n)`, crates/quic/src/api_spec/ld_run.rs) named in each frame,
+    with `broadcast` refl and chain lemmas and one from the leaf step, grouped (`group_ld_grew`). Frames then compose by themselves.
+    Pitfall: `broadcast use` at the top of a module is paid by every fn in it. In conn/tx_build.rs moving it into the seven fns that
+    need it took `add_spaces_b` from 98% to 77% of the cap and `data_datagram_b` from 90% to 79% (dev.sh, seed 0 only).
+11. **Take the last step out of `&self`.** When: an exec fn requires `self.wf()` only to call one method, then works on local values.
+    Move: the work on the locals goes to a free fn that takes the facts it needs as ghost arguments. `ping_start`
+    (conn/tx_probe.rs) was over 8M in any order; with `place_ping` out of it both are under 25% (dev.sh, seed 0 only).
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.

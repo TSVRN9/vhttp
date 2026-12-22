@@ -524,11 +524,128 @@ pub broadcast proof fn lemma_by_grew(o: LdRun, n: LdRun, c: LdCause)
     reveal(ld_by);
 }
 
+/// The steps of a poll for a datagram to send: numbers, packets sent, room made for a probe, the window's use known.
+pub open spec fn send_act(act: LdAct) -> bool {
+    act is Number || act is Sent || act is Evicted || act is Pump || act is Limited
+}
+
+/// Every other call's: it numbers, sends and gives up no packet.
+pub open spec fn quiet_act(act: LdAct) -> bool {
+    !(act is Number || act is Sent || act is Evicted)
+}
+
+/// The run went on from `o` to `n` by a poll's steps.
+#[verifier::opaque]
+pub open spec fn ld_sent(o: LdRun, n: LdRun) -> bool {
+    &&& n.grew(o)
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> send_act((#[trigger] n.steps[i]).act)
+}
+
+/// The run went on from `o` to `n` and no packet was sent.
+#[verifier::opaque]
+pub open spec fn ld_quiet(o: LdRun, n: LdRun) -> bool {
+    &&& n.grew(o)
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> quiet_act((#[trigger] n.steps[i]).act)
+}
+
+/// Both hold of a step that is one of theirs.
+pub proof fn lemma_kind_then(o: LdRun, act: LdAct, to: LdState)
+    ensures
+        send_act(act) ==> ld_sent(o, o.then(act, to)),
+        quiet_act(act) ==> ld_quiet(o, o.then(act, to)),
+{
+    reveal(ld_sent);
+    reveal(ld_quiet);
+    reveal(LdRun::grew);
+    assert(o.then(act, to).steps.subrange(0, o.steps.len() as int) =~= o.steps);
+}
+
+pub broadcast proof fn lemma_sent_refl(o: LdRun)
+    ensures
+        #[trigger] ld_sent(o, o),
+{
+    reveal(ld_sent);
+    lemma_grew_refl(o);
+}
+
+pub broadcast proof fn lemma_quiet_refl(o: LdRun)
+    ensures
+        #[trigger] ld_quiet(o, o),
+{
+    reveal(ld_quiet);
+    lemma_grew_refl(o);
+}
+
+pub broadcast proof fn lemma_sent_chain(o: LdRun, m: LdRun, n: LdRun)
+    requires
+        #[trigger] ld_sent(o, m),
+        #[trigger] ld_sent(m, n),
+    ensures
+        ld_sent(o, n),
+{
+    reveal(ld_sent);
+    reveal(LdRun::grew);
+    lemma_grew_trans(o, m, n);
+    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies send_act((#[trigger] n.steps[i]).act) by {
+        if i < m.steps.len() {
+            assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+        }
+    }
+}
+
+pub broadcast proof fn lemma_quiet_chain(o: LdRun, m: LdRun, n: LdRun)
+    requires
+        #[trigger] ld_quiet(o, m),
+        #[trigger] ld_quiet(m, n),
+    ensures
+        ld_quiet(o, n),
+{
+    reveal(ld_quiet);
+    reveal(LdRun::grew);
+    lemma_grew_trans(o, m, n);
+    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies quiet_act((#[trigger] n.steps[i]).act) by {
+        if i < m.steps.len() {
+            assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+        }
+    }
+}
+
+pub broadcast proof fn lemma_sent_grew(o: LdRun, n: LdRun)
+    requires
+        #[trigger] ld_sent(o, n),
+    ensures
+        n.grew(o),
+{
+    reveal(ld_sent);
+}
+
+pub broadcast proof fn lemma_quiet_grew(o: LdRun, n: LdRun)
+    requires
+        #[trigger] ld_quiet(o, n),
+    ensures
+        n.grew(o),
+{
+    reveal(ld_quiet);
+}
+
+/// The timer and an ACK send nothing.
+pub broadcast proof fn lemma_by_quiet(o: LdRun, n: LdRun, c: LdCause)
+    requires
+        #[trigger] ld_by(o, n, c),
+    ensures
+        ld_quiet(o, n),
+{
+    reveal(ld_by);
+    reveal(ld_quiet);
+}
+
 pub broadcast group group_ld_grew {
-    lemma_grew_chain,
-    lemma_grew_refl,
-    lemma_by_grew,
     lemma_by_refl,
+    lemma_by_quiet,
+    lemma_sent_refl,
+    lemma_sent_chain,
+    lemma_quiet_refl,
+    lemma_quiet_chain,
 }
 
 pub proof fn lemma_grew_trans(a: LdRun, b: LdRun, c: LdRun)
@@ -627,6 +744,7 @@ pub proof fn lemma_sat_ld()
     ensures
         ld_ok(sat_ld0()) && ld_ok(sat_ld1()) && ld_ok(sat_ld2()) && ld_ok(sat_ld3()),
         sat_ld1().grew(sat_ld0()) && sat_ld2().grew(sat_ld1()) && sat_ld3().grew(sat_ld2()),
+        ld_sent(sat_ld0(), sat_ld1()) && ld_quiet(sat_ld1(), sat_ld2()) && ld_quiet(sat_ld2(), sat_ld3()),
         sat_ld0().last() == ld_init(0),
         sat_ld1().last().v == sat_v1() && sat_ld2().last().v == sat_d2() && sat_ld3().last().v == sat_d3(),
         sat_ld1().last().next == sat_numbered().next && sat_ld2().last().next == sat_numbered().next
@@ -668,6 +786,11 @@ pub proof fn lemma_sat_ld()
     assert(numbered(m.steps, k));
     lemma_ld_then(m, LdAct::Sent { k, r: sat_rec(), probe: false }, s1);
     lemma_grew_trans(sat_ld0(), m, sat_ld1());
+    lemma_kind_then(sat_ld0(), num, n);
+    lemma_kind_then(m, LdAct::Sent { k, r: sat_rec(), probe: false }, s1);
+    lemma_sent_chain(sat_ld0(), m, sat_ld1());
+    lemma_kind_then(sat_ld1(), LdAct::Discard { k }, sat_ld2().last());
+    lemma_kind_then(sat_ld2(), LdAct::Pump { mad: 0, now: 0 }, sat_ld3().last());
     let s2 = sat_ld2().last();
     assert(s1.fl.update(0, e) =~= n.fl);
     assert(rec_step_discard(sat_v1(), sat_d2(), k, 1));

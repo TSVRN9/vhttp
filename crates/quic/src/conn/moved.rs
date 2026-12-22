@@ -113,7 +113,7 @@ impl Connection {
         &&& Connection::done_tx(o, c)
         &&& c.tls_out == o.tls_out
         // RFC 9002: loss recovery's history only goes on.
-        &&& c.rs.ld().grew(o.rs.ld())
+        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld())
         // RFC 9001 §4.9.1: a send processes no Handshake packet (`initial_done`).
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
     }

@@ -1978,7 +1978,7 @@ pub open spec fn ran_frame(a: RecSpaces, b: RecSpaces) -> bool {
     &&& forall|k2: PacketKind| #[trigger] b.store(k2).largest_acked_spec() == a.store(k2).largest_acked_spec()
     &&& b.view().rtt == a.view().rtt
     &&& a.view().pto_count <= b.view().pto_count
-    &&& b.ld().grew(a.ld())
+    &&& crate::api_spec::ld_run::ld_quiet(a.ld(), b.ld())
     &&& b.view().last_sent == a.view().last_sent
     &&& b.view().burst_sent == a.view().burst_sent
 }
@@ -2075,7 +2075,7 @@ proof fn lemma_pto_pass(a: RecSpaces, b: RecSpaces, e: LdEnv, t: u64)
     requires
         a.wf(),
         b.wf(),
-        b.ld().grew(a.ld()),
+        crate::api_spec::ld_run::ld_quiet(a.ld(), b.ld()),
         crate::recovery::spaces::epochs_kept(a.view(), b.view()),
         crate::api::recovery::rec_weight(b.view()) <= crate::api::recovery::rec_weight(a.view()),
         forall|k2: PacketKind| #[trigger] b.store(k2) == a.store(k2),

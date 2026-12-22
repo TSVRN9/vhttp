@@ -29,7 +29,7 @@ impl Connection {
             final(self).tx_fixed(*old(self)),
             final(self).pend == old(self).pend,
             rs_pend_of(final(self).rs) == rs_pend_of(old(self).rs),
-            final(self).rs.ld().grew(old(self).rs.ld()),
+            crate::api_spec::ld_run::ld_sent(old(self).rs.ld(), final(self).rs.ld()),
             forall|j: PacketKind| #[trigger] numbered(final(self).rs.ld().steps, j) == (numbered(old(self).rs.ld().steps, j) || sp(j) == sp(k)),
             // QC6-CUT5: `rs` took the same number; its records are all below it.
             final(self).rs_view() == old(self).rs_view(),
@@ -991,7 +991,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         old(bud).n() >= c_tx_com(),
     ensures
         final(rs).wf(),
-        final(rs).ld().grew(old(rs).ld()),
+        crate::api_spec::ld_run::ld_sent(old(rs).ld(), final(rs).ld()),
         forall|j: PacketKind| sp(j) != sp(k) ==> #[trigger] numbered(final(rs).ld().steps, j) == numbered(old(rs).ld().steps, j),
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         t == if now > old(rs).clock() { now } else { old(rs).clock() },
@@ -1075,7 +1075,7 @@ impl Connection {
     proof fn lemma_commit_kept(c0: Connection, c1: Connection)
         requires
             c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
-            c1.rs.ld().grew(c0.rs.ld()),
+            crate::api_spec::ld_run::ld_sent(c0.rs.ld(), c1.rs.ld()),
             forall|j: PacketKind| #[trigger] c1.rs.store(j).next_pn_spec() == c0.rs.store(j).next_pn_spec(),
             forall|j: PacketKind| #[trigger] c1.rs.store(j).largest_acked_spec() == c0.rs.store(j).largest_acked_spec(),
             rec_left(c1.rs.view()) <= rec_left(c0.rs.view()),

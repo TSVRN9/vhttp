@@ -34,7 +34,7 @@ pub open spec fn timer_same(v: SpecRecovery, w: SpecRecovery) -> bool {
 /// time holds back every space's PTO, RFC 9002 §6.2.1, so clearing it would arm a PTO that may be due), and the burst gate
 /// live (the table is full, so an eviction leaves another record in flight).
 pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
-    &&& b.ld().grew(a.ld())
+    &&& crate::api_spec::ld_run::ld_sent(a.ld(), b.ld())
     &&& timer_same(a.view(), b.view())
     &&& b.view().burst_sent == a.view().burst_sent
     &&& burst_kept(a.view(), b.view())
@@ -45,6 +45,7 @@ pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
 
 /// One pump step on `rs`: a free round with its stores as they were, one record freed when the pump had work.
 pub open spec fn pump_round(a: RecSpaces, b: RecSpaces) -> bool {
+    &&& crate::api_spec::ld_run::ld_quiet(a.ld(), b.ld())
     &&& rs_freed(a, b)
     &&& forall|k: PacketKind| #[trigger] b.store(k) == a.store(k)
     &&& rec_has_backlog(a.view()) ==> b.view().records_total + 1 == a.view().records_total
@@ -173,7 +174,7 @@ impl Connection {
     /// What a free round leaves of the connection: `rs`, the pump's report's targets (`rec_kept`) and nothing else.
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
         &&& Connection::pns_kept(c, o)
-        &&& c.rs.ld().grew(o.rs.ld())
+        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld())
         &&& done_kept(o.hs_done, c.hs_done)
         &&& done_moved(o.rs_view(), o.hs_done, c.hs_done)
         &&& c == (Connection {

@@ -72,7 +72,7 @@ pub open spec fn rs_ack_kept(o: RecSpaces, r: RecSpaces) -> bool {
     &&& r.view().cc.dom() == o.view().cc.dom()
     &&& crate::recovery::spaces::epochs_kept(o.view(), r.view())
     &&& r.clock() == o.clock()
-    &&& r.ld().grew(o.ld())
+    &&& crate::api_spec::ld_run::ld_quiet(o.ld(), r.ld())
     // COORD-CT121: records only leave or keep their sizes.
     &&& super::sizes::rs_sub(o, r)
 }
