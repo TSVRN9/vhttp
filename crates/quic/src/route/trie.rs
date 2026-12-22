@@ -355,6 +355,7 @@ pub fn rem2_b<V>(t: T2<V>, a: u64, b: u64, Tracked(bud): Tracked<&mut Budget>) -
                 lemma_put_view(in0, ilo, iv, ihi, b, inner2, None);
             }
             if inner2.is_none() {
+                byteq::drops::spent(inner2);
                 let r = m_join_b(lo, hi, Ghost(a), Tracked(bud));
                 proof {
                     assert(seq(r) =~= seq(lo) + opt(a, None::<Tree<V>>) + seq(hi));
@@ -431,6 +432,7 @@ pub fn pop2_b<V>(t: T2<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (T2<V>, u6
                 }
             }
         }
+        byteq::drops::spent(irest);
         (rest, a, b, v)
     } else {
         let ghost w = irest;
@@ -813,6 +815,7 @@ pub fn rem3_b<V>(t: T3<V>, a: u64, b: u64, c: u64, Tracked(bud): Tracked<&mut Bu
                 lemma_ok2_none(inner2);
             }
             if inner2.is_none() {
+                byteq::drops::spent(inner2);
                 let r = m_join_b(lo, hi, Ghost(a), Tracked(bud));
                 proof {
                     assert(seq(r) =~= seq(lo) + opt(a, None::<T2<V>>) + seq(hi));
@@ -900,6 +903,7 @@ pub fn pop3_b<V>(t: T3<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (T3<V>, u6
                 }
             }
         }
+        byteq::drops::spent(inner2);
         (rest, a, b, c, v)
     } else {
         let ghost w = inner2;

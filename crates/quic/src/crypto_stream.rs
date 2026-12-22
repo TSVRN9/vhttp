@@ -1546,7 +1546,7 @@ impl CryptoStream {
         let t = s.into_tree();
         let ghost tg = t;
         if self.td.is_none() {
-            self.td = t;
+            byteq::drops::refill(&mut self.td, t);
         } else {
             let mut slot: Tree<CapVec<u8>> = None;
             core::mem::swap(&mut self.td, &mut slot);
@@ -1568,7 +1568,7 @@ impl CryptoStream {
                 }
             }
             let j = crate::avl::join2_b(slot, t, Tracked(bud));
-            self.td = j;
+            byteq::drops::refill(&mut self.td, j);
         }
         self.base = end;
         self.contig = end;

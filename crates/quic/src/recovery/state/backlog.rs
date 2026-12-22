@@ -114,7 +114,12 @@ impl Recovery {
         let i = Self::idx(k);
         let x = Batch { tree, space: i, gen: self.space_gen[i], lost, recs, next: Ghost(0) };
         let p = (self.head + self.len) % FIFO_CAP;
-        let _blank = self.fifo.replace(p, x);
+        let hole = self.fifo.replace(p, x);
+        proof {
+            Self::lemma_ring_ix(self.head as int, self.len as int);
+            assert(blank_ok(old(self).fifo@[p as int]));
+        }
+        byteq::drops::spent(hole.tree);
         self.len = self.len + 1;
         if lost {
             proof {
@@ -390,11 +395,11 @@ impl Recovery {
         self.burst_sent = 0;
         let ghost nodes = seq(store).len();
         if i == 0 {
-            self.td0 = store;
+            byteq::drops::refill(&mut self.td0, store);
         } else if i == 1 {
-            self.td1 = store;
+            byteq::drops::refill(&mut self.td1, store);
         } else {
-            self.td2 = store;
+            byteq::drops::refill(&mut self.td2, store);
         }
         proof {
             Self::lemma_discard_done(old(self), self, k, nodes);

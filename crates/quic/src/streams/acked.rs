@@ -648,10 +648,11 @@ impl Streams {
                 assert(p.ranges_held() <= p0.ranges_held() && p.td_nodes() == p0.td_nodes());
                 assert(e0.send == Some(p0));
             }
-            e.send = Some(p);
+            byteq::drops::refill(&mut e.send, Some(p));
         }
         let ghost ne = e;
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        e.spent();
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             lemma_swap_same_rx(s0, *self, i as int, ne);
