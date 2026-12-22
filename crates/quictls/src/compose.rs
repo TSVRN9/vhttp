@@ -42,6 +42,13 @@ pub open spec fn keys_synced(new: SpecQuicServer) -> bool {
     &&& v_crypto_held_ok(new.v_conn_spec())
 }
 
+/// `transmit_step`'s first half: the key update, then AEAD_LIMIT_REACHED. Opaque: a caller's proof context does not
+/// unfold it (its unfolding is what made `transmit`'s query diverge).
+#[verifier::opaque]
+pub open spec fn tx_pre(old: SpecQuicServer, m: SpecQuicServer, now: u64) -> bool {
+    qs_aead_close(qs_initiate(old, now), m, now)
+}
+
 /// `transmit`: our key update and AEAD_LIMIT_REACHED when due (to `m`), then `H3ServerApi::transmit` (the connection's
 /// `poll_transmit`), its datagram protected under the key phase and the key slots synced (`qs_tx_kp`).
 pub proof fn lemma_transmit_composes(
@@ -53,11 +60,12 @@ pub proof fn lemma_transmit_composes(
     out: Seq<u8>,
 )
     requires
-        qs_aead_close(qs_initiate(old, now), m, now),
+        tx_pre(old, m, now),
         qs_tx_kp(m, now, new, r, out),
     ensures
         transmit_step(old, now, new, r, out),
 {
+    reveal(tx_pre);
     reveal(transmit_step);
 }
 

@@ -287,6 +287,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             old(b).n() - final(b).n() <= x_qs_accept(d@.len() as nat),
     {
+        hide(accept_mid_kp);
+        hide(quic::api_spec::p4d_pipe::accept_failed);
         proof {
             lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
             lemma_cost_floor(0, d@.len() as nat, 0);

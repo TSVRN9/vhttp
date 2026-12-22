@@ -570,6 +570,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     let q2 = SpecQuicServer { h3s: h2, ..q };
     assert(h3s_step_transmit(q.h3s, q2.h3s, now, None));
     assert(qs_aead_close(qs_initiate(q, now), q, now));
+    reveal(qs_tx_kp);
     assert(qs_tx_kp(q, now, q2, None, Seq::empty()));
     reveal(transmit_step);
     (q, q2)

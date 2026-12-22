@@ -258,11 +258,16 @@ pub proof fn lemma_paths_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
         qs_paths(new) == qs_paths(old),
 {
     reveal(transmit_step);
-    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(old.h3s, new.h3s, now, dg)
+    let i = qs_initiate(old, now);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    crate::qsg::kp::lemma_aead_close_kept(i, m, now);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
     reveal(h3s_step_transmit);
-    lemma_qs_paths_same(old, new);
-    lemma_conn_paths(old.h3s.conn);
+    lemma_qs_paths_same(old, m);
+    lemma_qs_paths_same(m, new);
+    lemma_conn_paths(m.h3s.conn);
 }
 
 /// `on_timeout`: none added.

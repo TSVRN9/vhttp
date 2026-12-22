@@ -93,11 +93,21 @@ pub proof fn lemma_protect_le(d: SpecOutDatagram)
     ;
 }
 
+/// `pre_transmit`'s charge: the key update's inputs and derivations, and AEAD_LIMIT_REACHED.
+pub open spec fn x_pre() -> nat {
+    k_h3s() + super::kp::x_kp_keys() + quic::api::cost::x_conn(0) + 2 * crate::keys::x_next_secret()
+        + super::receive::x_aead()
+}
+
+/// `seal`'s charge: `H3ServerApi::transmit`, the protection and the key sync.
+pub open spec fn x_seal() -> nat {
+    0x10_0000 * (MAX_DATAGRAM as nat + 1) + k_h3s() + x_protect_copy() + 4 * k_h3s() + 1
+}
+
 /// `transmit`: `H3ServerApi::transmit`, the sync, and the datagram's copy into its `CapVec` (`new` and `push_slice_b`).
 pub proof fn lemma_ledger_transmit(ns: nat, n: nat)
     ensures
-        0x10_0000 * (MAX_DATAGRAM as nat + 1) + k_h3s() + k_h3s() + super::kp::x_kp_keys() + quic::api::cost::x_conn(0) + 2
-            * crate::keys::x_next_secret() + super::receive::x_aead() + 4 * k_h3s() + x_protect_copy() + 1 <= x_qs_bytes(
+        x_pre() + x_seal() <= x_qs_bytes(
             MAX_DATAGRAM as nat,
             n,
         ),

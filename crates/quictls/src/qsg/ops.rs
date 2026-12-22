@@ -214,7 +214,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn pre_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(b).n() >= k_h3s() + x_kp_keys() + quic::api::cost::x_conn(0) + 2 * crate::keys::x_next_secret() + x_aead(),
+            old(b).n() >= x_pre(),
         ensures
             final(self).s.wf(),
             final(self).tls.wf(),
@@ -222,12 +222,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(final(self).kp),
             qsg_conn_ok(final(self).view()),
             kp_pre(final(self).view()),
-            qs_aead_close(qs_initiate(old(self).view(), now), final(self).view(), now),
-            old(b).n() - final(b).n() <= k_h3s() + x_kp_keys() + quic::api::cost::x_conn(0) + 2
-                * crate::keys::x_next_secret() + x_aead(),
+            tx_pre(old(self).view(), final(self).view(), now),
+            old(b).n() - final(b).n() <= x_pre(),
     {
-        hide(qs_aead_close);
-        hide(qs_initiate);
         proof {
             self.s.lemma_wf();
             lemma_dgram_le(self.s.mem_len());
@@ -238,33 +235,35 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             super::pump::lemma_held_fed(self.view().h3s.conn, v1.h3s.conn);
+            reveal(tx_pre);
         }
     }
 
     /// `transmit` past `H3ServerApi::transmit`: the datagram protected under the keys and key phase held, then the
     /// key sync (`qs_tx_kp`).
     #[verifier::spinoff_prover]
-    fn seal(&mut self, dg: Option<OutDatagram>, Ghost(m): Ghost<SpecQuicServer>, Ghost(now): Ghost<u64>, Tracked(b): Tracked<&mut Budget>) -> (r: (
-        Option<PathId>,
-        CapVec<u8>,
-    ))
+    fn seal(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: (Option<PathId>, CapVec<u8>))
         requires
             old(self).s.wf(),
             old(self).tls.wf(),
             old(self).stash matches Some((v, _)) ==> v.wf(),
             opt_kp_wf(old(self).kp),
-            qsg_conn_ok(m),
-            kp_pre(m),
-            old(self).view() == (SpecQuicServer { h3s: old(self).view().h3s, ..m }),
-            h3s_step_transmit(m.h3s, old(self).view().h3s, now, quic::h3_server_api::h3s_out_view(dg)),
-            old(b).n() >= x_protect_copy() + 4 * k_h3s() + 1,
+            qsg_conn_ok(old(self).view()),
+            kp_pre(old(self).view()),
+            old(b).n() >= x_seal(),
         ensures
             final(self).wf(),
             r.1.wf(),
-            qs_tx_kp(m, now, final(self).view(), r.0, r.1@),
-            old(b).n() - final(b).n() <= x_protect_copy() + 4 * k_h3s() + 1,
+            qs_tx_kp(old(self).view(), now, final(self).view(), r.0, r.1@),
+            old(b).n() - final(b).n() <= x_seal(),
     {
         hide(rfc_protect_datagram_kp);
+        let ghost m = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_dgram_le(self.s.mem_len());
+        }
+        let dg = self.s.transmit(now, Tracked(b));
         let ghost mm = self.view();
         let ghost dv = quic::h3_server_api::h3s_out_view(dg);
         proof {
@@ -299,32 +298,40 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             if r is None {
                 assert(out@ =~= Seq::<u8>::empty());
             }
-            assert(v_crypto_held_ok(v.v_conn_spec()));
-            assert(v.v_one_rtt_forgotten());
-            if r is Some {
-                let l = v.v_conn_spec().v_out_log().last();
-                assert(v.v_conn_spec().v_out_log() == m.v_conn_spec().v_out_log().push(l));
-                assert(l == dv->Some_0);
-                assert(l.path == r->Some_0);
-                assert(out@ == rfc_protect_datagram_kp(l, m.keys, m.kp).0);
-                assert(v.kp == kp_synced(v.keys, rfc_protect_datagram_kp(l, m.keys, m.kp).1));
-                assert(v_transmit_ok(m.v_conn_spec(), v.v_conn_spec(), l));
-            } else {
-                assert(v.v_conn_spec().v_out_log() == m.v_conn_spec().v_out_log());
-                assert(v.v_conn_spec().v_acks_later(now));
-                assert(v.kp == kp_synced(v.keys, m.kp));
-            }
-            assert(now < u64::MAX && m.v_conn_spec().v_timers_later(now) ==> v.v_conn_spec().v_timers_later(now));
-            assert(v_drained_kept(v.v_conn_spec(), m.v_conn_spec()));
-            assert(qs_ensures_transmit_kp(m, v, now, out@, r));
-            assert(v.sec == sec_synced(v.keys, m.sec));
-            assert(h3s_step_transmit(m.h3s, v.h3s, now, dv));
+            reveal(qs_tx_kp);
             assert(qs_tx_kp(m, now, v, r, out@));
         }
         (r, out)
     }
 
-    /// The next datagram, protected under the keys held before the sync (`rfc_protect_datagram`), copied into its
+    /// `transmit` within its parts' charges.
+    #[verifier::spinoff_prover]
+    fn transmit_run(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: (Option<PathId>, CapVec<u8>))
+        requires
+            old(self).wf(),
+            old(b).n() >= x_pre() + x_seal(),
+        ensures
+            final(self).wf(),
+            r.1.wf(),
+            transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
+            old(b).n() - final(b).n() <= x_pre() + x_seal(),
+    {
+        hide(qsg_conn_ok);
+        hide(kp_pre);
+        hide(qsg_inv);
+        hide(x_seal);
+        hide(x_pre);
+        let ghost v0 = self.view();
+        self.pre_transmit(now, Tracked(b));
+        let ghost m = self.view();
+        let (r, out) = self.seal(now, Tracked(b));
+        proof {
+            lemma_transmit_composes(v0, now, m, self.view(), r, out@);
+        }
+        (r, out)
+    }
+
+    /// The next datagram, protected under the keys and key phase held (`rfc_protect_datagram_kp`), copied into its
     /// `CapVec`.
     #[verifier::spinoff_prover]
     pub fn transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: (Option<PathId>, CapVec<u8>))
@@ -337,34 +344,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
             old(b).n() - final(b).n() <= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
     {
-        hide(qs_aead_close);
-        hide(qs_initiate);
-        hide(qs_tx_kp);
-        hide(qsg_conn_ok);
-        hide(kp_pre);
         hide(qsg_inv);
-        hide(x_protect_copy);
-        hide(x_aead);
-        hide(x_kp_keys);
-        hide(quic::api::cost::x_conn);
-        let ghost v0 = self.view();
+        hide(x_seal);
+        hide(x_pre);
         proof {
             self.s.lemma_wf();
             lemma_ledger_transmit(self.s.mem_len(), self.mem_len());
         }
-        self.pre_transmit(now, Tracked(b));
-        let ghost m = self.view();
-        proof {
-            self.s.lemma_wf();
-            lemma_dgram_le(self.s.mem_len());
-        }
-        let dg = self.s.transmit(now, Tracked(b));
-        let ghost dv = quic::h3_server_api::h3s_out_view(dg);
-        let (r, out) = self.seal(dg, Ghost(m), Ghost(now), Tracked(b));
-        proof {
-            lemma_transmit_composes(v0, now, m, self.view(), r, out@);
-        }
-        (r, out)
+        self.transmit_run(now, Tracked(b))
     }
 
     #[verifier::spinoff_prover]

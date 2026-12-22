@@ -289,6 +289,7 @@ pub open spec fn qs_ensures_transmit_kp(
 }
 
 /// `transmit_step`'s poll and protection from `m` (the state after the key update and the AEAD close).
+#[verifier::opaque]
 pub open spec fn qs_tx_kp(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>) -> bool {
     &&& qs_ensures_transmit_kp(m, new, now, out, r)
     &&& new == (SpecQuicServer { h3s: new.h3s, keys: new.keys, kp: new.kp, sec: new.sec, ..m })

@@ -291,9 +291,15 @@ pub proof fn lemma_issues_transmit(old: SpecQuicServer, now: u64, new: SpecQuicS
         routed_kept(old, new),
 {
     reveal(transmit_step);
-    let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(old.h3s, new.h3s, now, dg)
+    let i = crate::api_spec::qs_kp::qs_initiate(old, now);
+    let m = choose|m: SpecQuicServer|
+        #[trigger] crate::api_spec::qs_kp::qs_aead_close(i, m, now) && crate::api_spec::qs_kp::qs_tx_kp(m, now, new, p, o);
+    crate::qsg::kp::lemma_aead_close_kept(i, m, now);
+    reveal(crate::api_spec::qs_kp::qs_tx_kp);
+    let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
     reveal(h3s_step_transmit);
+    lemma_cids_by_trans(old.h3s.conn, m.h3s.conn, new.h3s.conn, Seq::empty());
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
