@@ -1,0 +1,224 @@
+//! The relational reading of a map: the one database `sem` speaks of that the map stores, if there is one.
+use db_query::ast::Name;
+use db_query::codec::*;
+use db_query::layout::*;
+use db_query::sem::*;
+use db_query::val::*;
+use dbspec::bytes::KvMap;
+use core::cmp::Ordering;
+use vstd::prelude::*;
+
+verus! {
+
+/// The map is what the query layer made of some database.
+pub open spec fn is_rel(m: KvMap) -> bool {
+    exists|db: SDb| #[trigger] stores(m, db)
+}
+
+/// That database.
+pub open spec fn rel(m: KvMap) -> SDb {
+    choose|db: SDb| #[trigger] stores(m, db)
+}
+
+/// It is the only one.
+pub proof fn lemma_rel(m: KvMap, db: SDb)
+    requires
+        stores(m, db),
+    ensures
+        is_rel(m),
+        rel(m) == db,
+        stores(m, rel(m)),
+{
+    lemma_unique_db(m, rel(m), db);
+}
+
+/// A map without entries is a database without tables.
+pub proof fn lemma_rel_empty()
+    ensures
+        is_rel(KvMap::empty()),
+        rel(KvMap::empty()) == SDb::empty(),
+{
+    lemma_stores_empty();
+    lemma_rel(KvMap::empty(), Map::empty());
+}
+
+proof fn lemma_unique_db(m: KvMap, a: SDb, b: SDb)
+    requires
+        stores(m, a),
+        stores(m, b),
+    ensures
+        a == b,
+{
+    assert forall|n: Name| #[trigger] a.dom().contains(n) <==> b.dom().contains(n) by {
+        if a.dom().contains(n) {
+            lemma_has_table(m, a, b, n);
+        }
+        if b.dom().contains(n) {
+            lemma_has_table(m, b, a, n);
+        }
+    }
+    assert forall|n: Name| #[trigger] a.dom().contains(n) implies a[n] == b[n] by {
+        lemma_has_table(m, a, b, n);
+        assert(table_wf(a[n]) && table_wf(b[n]));
+        let sc = a[n].schema;
+        assert forall|i: int| 0 <= i < a[n].rows.len() implies b[n].rows.contains(#[trigger] a[n].rows[i]) by {
+            lemma_has_row(m, a, b, n, i);
+        }
+        assert forall|i: int| 0 <= i < b[n].rows.len() implies a[n].rows.contains(#[trigger] b[n].rows[i]) by {
+            lemma_has_row(m, b, a, n, i);
+        }
+        lemma_same_sorted(sc, a[n].rows, b[n].rows);
+    }
+    assert(a =~= b);
+}
+
+proof fn lemma_has_table(m: KvMap, a: SDb, b: SDb, n: Name)
+    requires
+        stores(m, a),
+        stores(m, b),
+        a.dom().contains(n),
+    ensures
+        b.dom().contains(n),
+        a[n].schema == b[n].schema,
+{
+    let k = cat_key(n);
+    lemma_cat_key(n);
+    assert(has_entry(m, k, enc_vals(schema_row(a[n].schema))));
+    assert(known_key(b, k));
+    if exists|x: Name| #[trigger] b.dom().contains(x) && k == cat_key(x) {
+        let x = choose|x: Name| #[trigger] b.dom().contains(x) && k == cat_key(x);
+        lemma_cat_key(x);
+        lemma_head_of(false, n, Seq::empty(), false, x, Seq::empty());
+    } else {
+        let (x, i) = choose|x: Name, i: int| #[trigger] row_at(b, x, i) && k == key_at(b, x, i);
+        lemma_head_of(false, n, Seq::empty(), true, x, enc_vals(key_of(b[x].schema, b[x].rows[i])));
+    }
+    assert(has_entry(m, k, enc_vals(schema_row(b[n].schema))));
+    lemma_enc_cmp(schema_row(a[n].schema), schema_row(b[n].schema));
+    lemma_schema_row(a[n].schema, b[n].schema);
+}
+
+proof fn lemma_has_row(m: KvMap, a: SDb, b: SDb, n: Name, i: int)
+    requires
+        stores(m, a),
+        stores(m, b),
+        a.dom().contains(n),
+        b.dom().contains(n),
+        a[n].schema == b[n].schema,
+        0 <= i < a[n].rows.len(),
+    ensures
+        b[n].rows.contains(a[n].rows[i]),
+{
+    let r = a[n].rows[i];
+    let k = key_at(a, n, i);
+    assert(row_at(a, n, i));
+    assert(has_entry(m, k, enc_vals(r)));
+    assert(known_key(b, k));
+    let s = enc_vals(key_of(a[n].schema, r));
+    if exists|x: Name| #[trigger] b.dom().contains(x) && k == cat_key(x) {
+        let x = choose|x: Name| #[trigger] b.dom().contains(x) && k == cat_key(x);
+        lemma_cat_key(x);
+        lemma_head_of(true, n, s, false, x, Seq::empty());
+    } else {
+        let (x, j) = choose|x: Name, j: int| #[trigger] row_at(b, x, j) && k == key_at(b, x, j);
+        lemma_head_of(true, n, s, true, x, enc_vals(key_of(b[x].schema, b[x].rows[j])));
+        assert(has_entry(m, k, enc_vals(b[n].rows[j])));
+        lemma_enc_cmp(r, b[n].rows[j]);
+        assert(b[n].rows[j] == r);
+    }
+}
+
+proof fn lemma_schema_row(a: SSchema, b: SSchema)
+    requires
+        schema_row(a) == schema_row(b),
+        schema_wf(a),
+        schema_wf(b),
+    ensures
+        a == b,
+{
+    let (x, y) = (schema_row(a), schema_row(b));
+    assert(x[0] == y[0]);
+    let n = a.cols.len();
+    assert(n == b.cols.len());
+    assert(x.len() == 1 + 3 * n + a.pk.len() && y.len() == 1 + 3 * n + b.pk.len());
+    assert forall|i: int| 0 <= i < n implies #[trigger] a.cols[i] == b.cols[i] by {
+        assert(x[1 + 3 * i] == y[1 + 3 * i]);
+        assert(x[2 + 3 * i] == y[2 + 3 * i]);
+        assert(x[3 + 3 * i] == y[3 + 3 * i]);
+    }
+    assert forall|i: int| 0 <= i < a.pk.len() implies #[trigger] a.pk[i] == b.pk[i] by {
+        let j = 1 + 3 * n + i;
+        assert(x[j] == y[j]);
+        assert(j - 1 - 3 * n == i);
+        assert(schema_val(a, j) == Val::<Seq<u8>>::Int(a.pk[i] as i64));
+        assert(schema_val(b, j) == Val::<Seq<u8>>::Int(b.pk[i] as i64));
+        assert(a.pk[i] < a.cols.len() && b.pk[i] < b.cols.len());
+    }
+    assert(a.cols =~= b.cols);
+    assert(a.pk =~= b.pk);
+}
+
+/// Two lists sorted by key with the same rows are one list.
+proof fn lemma_same_sorted(sc: SSchema, s: Seq<SRow>, t: Seq<SRow>)
+    requires
+        sorted_rows(sc, s),
+        sorted_rows(sc, t),
+        forall|i: int| 0 <= i < s.len() ==> t.contains(#[trigger] s[i]),
+        forall|i: int| 0 <= i < t.len() ==> s.contains(#[trigger] t[i]),
+    ensures
+        s == t,
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        if t.len() > 0 {
+            assert(s.contains(t[0]));
+        }
+        assert(s =~= t);
+    } else {
+        let (n, m) = (s.len() - 1, t.len() - 1);
+        assert(t.contains(s[n]));
+        let j = choose|j: int| 0 <= j < t.len() && t[j] == s[n];
+        assert(s.contains(t[m]));
+        let i = choose|i: int| 0 <= i < s.len() && s[i] == t[m];
+        if s[n] != t[m] {
+            assert(row_lt(key_of(sc, t[j]), key_of(sc, t[m])));
+            assert(row_lt(key_of(sc, s[i]), key_of(sc, s[n])));
+            lemma_row_flip(key_of(sc, s[n]), key_of(sc, t[m]));
+        }
+        let (u, v) = (s.drop_last(), t.drop_last());
+        lemma_shorter(sc, s, t);
+        lemma_shorter(sc, t, s);
+        lemma_same_sorted(sc, u, v);
+        assert(s =~= u.push(s[n]));
+        assert(t =~= v.push(t[m]));
+    }
+}
+
+proof fn lemma_shorter(sc: SSchema, s: Seq<SRow>, t: Seq<SRow>)
+    requires
+        s.len() > 0,
+        t.len() > 0,
+        s.last() == t.last(),
+        sorted_rows(sc, s),
+        forall|i: int| 0 <= i < s.len() ==> t.contains(#[trigger] s[i]),
+    ensures
+        sorted_rows(sc, s.drop_last()),
+        forall|i: int| 0 <= i < s.len() - 1 ==> t.drop_last().contains(#[trigger] s.drop_last()[i]),
+{
+    let (u, v) = (s.drop_last(), t.drop_last());
+    assert forall|i: int, j: int| 0 <= i < j < u.len() implies row_lt(key_of(sc, #[trigger] u[i]), key_of(sc, #[trigger] u[j])) by {
+        assert(u[i] == s[i] && u[j] == s[j]);
+    }
+    assert forall|i: int| 0 <= i < u.len() implies v.contains(#[trigger] u[i]) by {
+        assert(t.contains(s[i]));
+        let j = choose|j: int| 0 <= j < t.len() && t[j] == s[i];
+        let k = key_of(sc, s[i]);
+        assert(row_lt(k, key_of(sc, s[s.len() - 1])));
+        if j == t.len() - 1 {
+            lemma_row_flip(k, k);
+        }
+        assert(v[j] == u[i]);
+    }
+}
+
+} // verus!

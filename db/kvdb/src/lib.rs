@@ -3,4 +3,6 @@
 pub mod db;
 pub mod example;
 pub mod lives;
+#[cfg(verus_only)]
+pub mod rel;
 pub mod sql;
