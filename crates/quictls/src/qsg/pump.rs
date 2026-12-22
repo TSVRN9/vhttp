@@ -588,6 +588,30 @@ pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQu
     }
 }
 
+/// `pump_refeed`'s outcome when it refeeds nothing: at most the stash is dropped (rlimit: apart from the refed arm).
+#[verifier::spinoff_prover]
+pub proof fn lemma_pump_unrefed(v0: SpecQuicServer, va: SpecQuicServer, was: bool, now: u64, r: SpecRand)
+    requires
+        va == (SpecQuicServer { stash: va.stash, ..v0 }),
+        va.stash is None || va.stash == v0.stash,
+        was || !v0.h3s.conn.v_live(PacketKind::OneRtt) || v0.stash is None || !(v0.h3s.conn.v_phase_spec() is Open),
+        kp_pre(v0),
+        h3_load_ok(v0.h3s.h3),
+    ensures
+        conn_cids_by(v0.h3s.conn, va.h3s.conn, qs_rand_cids(r)),
+        refeed_post2(v0, va, false),
+        pump_refeed(v0, va, now, r),
+        exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger] pump_refeed_post(was, v0, now, r, s2b, s3, va),
+        kp_pre(va),
+{
+    reveal(refeed_post2);
+    reveal(pump_refeed);
+    assert(pump_refeed_post(was, v0, now, r, v0, v0, va));
+    super::paths::lemma_qs_paths_unstash(v0, va);
+    lemma_kp_same(v0, va);
+    lemma_kp_step_pre(v0, va);
+}
+
 /// `pump_step`'s key-phase clauses from its steps' (`pump_mid_kp`).
 pub proof fn lemma_pump_kp(v0: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQuicServer, was: bool,
     now: u64, r: SpecRand)
@@ -865,45 +889,37 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
-            reveal(refeed_post2);
-            reveal(pump_refeed);
         }
         let live = self.s.is_live(PacketKind::OneRtt, Tracked(b));
         if was || !live {
             proof {
-                assert(pump_refeed_post(was, v0, now, qs_rand(*r), v0, v0, self.view()));
-                super::paths::lemma_qs_paths_unstash(v0, self.view());
-                lemma_kp_same(v0, self.view());
-                lemma_kp_step_pre(v0, self.view());
+                lemma_pump_unrefed(v0, self.view(), was, now, qs_rand(*r));
             }
             return false;
         }
         let st = self.stash.take();
-        proof {
-            super::paths::lemma_qs_paths_unstash(v0, self.view());
-            lemma_kp_same(v0, self.view());
-            lemma_kp_step_pre(v0, self.view());
-        }
         // The stash's datagram drops at the end of this call: one allocation (ruling QSG-R7).
         tick(Tracked(b), 1);
         match st {
             None => {
-                assert(pump_refeed_post(was, v0, now, qs_rand(*r), v0, v0, self.view()));
+                proof {
+                    lemma_pump_unrefed(v0, self.view(), was, now, qs_rand(*r));
+                }
                 false
             },
             Some((v, p)) => {
                 let ph = self.s.phase(Tracked(b));
                 if !matches!(ph, Phase::Open) {
                     proof {
-                        assert(pump_refeed_post(was, v0, now, qs_rand(*r), v0, v0, self.view()));
-                        lemma_kp_same(v0, self.view());
-                        lemma_kp_step_pre(v0, self.view());
+                        lemma_pump_unrefed(v0, self.view(), was, now, qs_rand(*r));
                     }
                     return false;
                 }
                 let ghost v1 = self.view();
                 proof {
                     lemma_refeed_cost_le(v@.len());
+                    lemma_kp_same(v0, v1);
+                    lemma_kp_step_pre(v0, v1);
                 }
                 self.refeed(v.as_slice(), p, now, r, v.len(), Tracked(b));
                 let ghost vf = self.view();

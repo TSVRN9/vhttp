@@ -280,24 +280,24 @@ impl Connection {
 pub const CONN_DROP: u64 = 0x1000;
 
 impl Connection {
-    /// What dropping the connection visits and frees, one term per field as in `mem_len` (no `..`, so a new field fails
-    /// to compile here until it has a term): 1 per buffer or node freed and, where the elements own memory, 1 per slot
+    /// What dropping the connection visits and frees, one term per field as in `mem_len` (no `..`, here and in the
+    /// `drop_work` of each struct it owns, so a new field fails to compile until it has a term): 1 per buffer or node freed and, where the elements own memory, 1 per slot
     /// visited (`cap() + 1`). A store or stream table counts by its bytes, at least one per block freed; a droppable
     /// connection has none.
     pub closed spec fn drop_work(&self) -> nat {
         let Connection {
             now: _,
             hs_path: _,
-            ids: _,
-            local_tp: _,
-            peer_tp: _,
+            ids,
+            local_tp,
+            peer_tp,
             paths,
-            lc: _,
+            lc,
             idle: _,
             hs_dl: _,
-            recv_i: _,
-            recv_h: _,
-            recv_1: _,
+            recv_i,
+            recv_h,
+            recv_1,
             live_i: _,
             live_h: _,
             complete: _,
@@ -310,8 +310,8 @@ impl Connection {
             streams,
             dead,
             events,
-            local_cids: _,
-            peer_cids: _,
+            local_cids,
+            peer_cids,
             cid_updates,
             tokens_registered: _,
             issued_g: _,
@@ -327,13 +327,15 @@ impl Connection {
             rs,
             pend: _,
         } = *self;
-        // `ids`, `local_tp` and `peer_tp`: two CID buffers each.
-        6
+        ids.drop_work()
+            + local_tp.drop_work()
+            + match peer_tp {
+                Some(t) => t.drop_work(),
+                None => 0,
+            }
             + paths.drop_work()
-            // `lc`: the close reason.
-            + 1
-            // `recv_*`: a list of `Copy` ranges each.
-            + 3
+            + lc.drop_work()
+            + recv_i.drop_work() + recv_h.drop_work() + recv_1.drop_work()
             + crx_i.heap_bytes() + crx_h.heap_bytes() + crx_1.heap_bytes()
             // `ctx_*`: the queue's buffer and a node per range or piece.
             + (1 + ctx_i.ranges_held() + ctx_i.td_nodes()) + (1 + ctx_h.ranges_held() + ctx_h.td_nodes())
@@ -346,11 +348,8 @@ impl Connection {
                 None => 0,
             }
             + (EV_CAP as nat + 1 + ev_bytes(events@))
-            // `local_cids`: two lists of `Copy` entries and the pending ring (`ISSUE_CAP_LIFETIME + 1` slots).
-            + (2 + ISSUE_CAP_LIFETIME as nat + 2)
-            // `peer_cids`: the active ring's slots, a CID buffer each, the pending ring (`2 * PEER_CID_CAP + 1` slots)
-            // and the unacknowledged list.
-            + ((2 * PEER_CID_CAP as nat + 1) + (2 * PEER_CID_CAP as nat + 2) + 1)
+            + local_cids.drop_work()
+            + peer_cids.drop_work()
             // `cid_updates`: its slots and its buffer, and a payload buffer per update queued.
             + (CID_UPDATES_CAP as nat + 1 + cid_updates@.len())
             // `tokens_registered`.
@@ -371,6 +370,7 @@ impl Connection {
     {
         reveal(parts::wf_parts);
         reveal(parts::wf_pn);
+        reveal(parts::wf_cidq);
         reveal(crate::crx::crx_ok);
         reveal(Connection::closed_retired);
         reveal(Connection::td_pending);
@@ -388,7 +388,14 @@ impl Connection {
         assert(ev_bytes(Seq::<StreamEvent>::empty()) == 0) by {
             assert(event_views(Seq::<StreamEvent>::empty()) =~= Seq::<SpecStreamEvent>::empty());
         }
+        self.ids.lemma_drop_work();
         self.paths.lemma_drop_work();
+        self.lc.lemma_drop_work();
+        self.recv_i.lemma_drop_work();
+        self.recv_h.lemma_drop_work();
+        self.recv_1.lemma_drop_work();
+        self.local_cids.lemma_drop_work();
+        self.peer_cids.lemma_drop_work();
         self.rs.lemma_heap();
         assert(CID_UPDATES_CAP == 34) by (compute_only);
     }

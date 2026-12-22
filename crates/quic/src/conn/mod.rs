@@ -2043,8 +2043,9 @@ impl Connection {
         &&& r matches Some(c) ==> c.crypto_backlog() == 0
         // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
         &&& r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0
-        // The handshake's deadline, set here once (every other op's frame keeps it).
+        // TLS has written nothing yet: it may still write a whole queue's capacity.
         &&& r matches Some(c) ==> c.tls_left_spec() == crate::send_stream::CRYPTO_SEND_CAP
+        // The handshake's deadline, set here once (every other op's frame keeps it).
         &&& r matches Some(c) ==> c.hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.live(PacketKind::OneRtt)
     }
 
