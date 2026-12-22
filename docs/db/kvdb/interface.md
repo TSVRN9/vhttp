@@ -1,13 +1,13 @@
 # The database (db/kvdb, crate dbkv): interface
 
-`db::Db<L, P>` is `TxnDb<Mvcc<TreeKv<L, P>>>`: the calls are those of `docs/db/txn/interface.md`. `L` is the log's device, `P` the pages'.
+`db::Db<D>` is `TxnDb<Mvcc<TreeKv<D>>>`: the calls are those of `docs/db/txn/interface.md`. `D` is the device, one file.
 
-- `db::create(log, file)`: an empty database on two fresh devices. The page device needs at least a few blocks; the log's size
+- `db::create(dev, log)`: an empty database on a fresh device, with a log of `log` blocks. A few blocks must be left for pages; the log's size
   bounds a commit (one 4100-byte entry a page).
-- `db::open(log, file)`: the database a crash or an orderly end left; of any other bytes an error, or the database they happen to be
+- `db::open(dev)`: the database a crash or an orderly end left; of any other bytes an error, or the database they happen to be
   (`../pager/interface.md`, "Opening any file"). No precondition. Reads every page in use.
-- `db::open_known(log, file)`: the same for a caller that has proved the devices hold a database; reads the log and page 0.
-- `db::theorem(&db)`: the claim, between calls. `lemma_power_in_call`, `lemma_power_in_commit`: inside one. `lemma_reopened`: from any of them to
+- `db::open_known(dev)`: the same for a caller that has proved the device holds a database; reads the header, the log and page 0.
+- `db::theorem(&db)`: the claim, between calls, about `device(&db)`: whatever a crash makes of it can be opened, to a state the history explains. `lemma_power_in_call`, `lemma_power_in_commit`: inside one. `lemma_reopened`: from any of them to
   `open_known`'s precondition, and what either `open` returns.
 - `sql::SqlMap::new(&mut db, t)`: transaction `t` as `db_query::map::OrderedMap`.
 

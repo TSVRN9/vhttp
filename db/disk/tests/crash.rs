@@ -2,6 +2,7 @@
 //! reorders, fails and damages reads as the model says, and that the compiled code behaves as proved.
 use db_disk::crc::Crc;
 use db_disk::disk::{Disk, IoError, BLOCK};
+use db_disk::part::Part;
 use db_disk::wal::{Wal, WalError};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -91,8 +92,11 @@ fn crc32c_known_answers() {
     assert_eq!(c.crc32c(&[0xff; 32], 32), 0x62A8_AB43);
 }
 
+/// The log's blocks on the device.
+const LOG: Part = Part { lo: 2, n: 12 };
+
 /// Opens until recovery gets through, with crashes during recovery on the way.
-fn reopen(sim: &Sim) -> (Wal<Sim>, Vec<Vec<u8>>) {
+fn reopen(sim: &Sim) -> (Wal, Vec<Vec<u8>>) {
     loop {
         {
             let mut s = sim.0.borrow_mut();
@@ -103,19 +107,19 @@ fn reopen(sim: &Sim) -> (Wal<Sim>, Vec<Vec<u8>>) {
             s.fuel = if s.rng.next(2) == 0 { s.rng.next(8) } else { u64::MAX };
         }
         let rot = sim.0.borrow().rot;
-        match Wal::open(sim.clone()) {
+        match Wal::open(LOG, &mut sim.clone()) {
             Ok(r) => return r,
-            Err((WalError::Io, _)) => {}
-            Err((WalError::Corrupt, _)) => assert!(rot, "recovery failed on a sound device"),
-            Err((WalError::Full, _)) => unreachable!(),
+            Err(WalError::Io) => {}
+            Err(WalError::Corrupt) => assert!(rot, "recovery failed on a sound device"),
+            Err(WalError::Full) => unreachable!(),
         }
     }
 }
 
 fn soak(seed: u64, rot: bool) {
-    let state = State { durable: vec![vec![0; BLOCK]; 12], pending: vec![], fuel: u64::MAX, rot, rng: Rng(seed) };
-    let sim = Sim(Rc::new(RefCell::new(state)));
-    let mut w = Wal::create(sim.clone()).map_err(|e| e.0).unwrap();
+    let state = State { durable: vec![vec![0; BLOCK]; 15], pending: vec![], fuel: u64::MAX, rot, rng: Rng(seed) };
+    let mut sim = Sim(Rc::new(RefCell::new(state)));
+    let mut w = Wal::create(LOG, &mut sim).unwrap();
     let (mut all, mut acked): (Vec<Vec<u8>>, usize) = (vec![], 0);
     for _ in 0..40 {
         let fuel = sim.0.borrow_mut().rng.next(24);
@@ -127,12 +131,12 @@ fn soak(seed: u64, rot: bool) {
                 0..=3 => match w.append(&vec![i; len as usize]) {
                     Ok(()) => { all.push(vec![i; len as usize]); Ok(()) }
                     Err(WalError::Full) => Ok(()),
-                    Err(_) => Err(IoError),
+                    Err(e) => panic!("{e:?}"),
                 },
-                4..=6 => w.sync().map(|()| acked = all.len()),
+                4..=6 => w.sync(&mut sim).map(|()| acked = all.len()),
                 _ => {
                     resetting = true;
-                    w.reset().map(|()| { all.drain(..acked); acked = 0; resetting = false; })
+                    w.reset(&mut sim).map(|()| { all.drain(..acked); acked = 0; resetting = false; })
                 }
             };
             if r.is_err() {

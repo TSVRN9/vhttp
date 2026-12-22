@@ -1,5 +1,6 @@
 //! What `open` looks at when it may assume nothing of the files: page 0 and the free list. The tree is `dbtree::check`'s.
 //! What is accepted is a store `pager` could have left, and what it could have left is accepted.
+use crate::fmt::*;
 use crate::pager::*;
 use crate::redo::*;
 use crate::vol::*;
@@ -141,7 +142,7 @@ proof fn lemma_goes_on(w: Pgs, m: Meta, fl: Seq<u64>, cur: u64, av: Seq<bool>, g
 }
 
 /// The free list, and which of the pages below `m.hwm` are in use. `None`: there is no such list.
-fn free_list<L: Disk, P: Disk>(vol: &Vol<L, P>, m: &Meta) -> (r: Result<Option<(Ghost<Seq<u64>>, Vec<bool>)>, DbError>)
+fn free_list<D: Disk>(vol: &Vol<D>, m: &Meta) -> (r: Result<Option<(Ghost<Seq<u64>>, Vec<bool>)>, DbError>)
     requires
         vol.inv(),
         !vol.dead(),
@@ -250,7 +251,7 @@ proof fn lemma_formed_some(s: Pgs, m: Meta, fl: Seq<u64>)
 }
 
 /// Checks that the volume is a committed state, all but what the pages in use hold; also which pages those are.
-pub fn allocator<L: Disk, P: Disk>(vol: &mut Vol<L, P>) -> (r: Result<(Meta, Ghost<Seq<u64>>, Vec<bool>), DbError>)
+pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>, Vec<bool>), DbError>)
     requires
         old(vol).inv(),
         !old(vol).dead(),

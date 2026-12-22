@@ -40,7 +40,7 @@ which the theorem covers.
 ## The specifications as the claim
 
 What a reader must check to know what was proved: `db_disk::disk` (the premise), `dbspec::bytes` (key order, scans, batches),
-`dbspec::seams::{History, durable, atomic}`, `dbpager::duo` (which pairs of device states a run passes through),
+`dbspec::seams::{History, durable, atomic}`, `dbkv::db` (the theorem, over the device's own `trace`),
 `dbspec::serial` and `db_txn::history` (serializability), and the SQL semantics in `db-query`. The traits between layers are not
 trusted: each is implemented by verified code.
 
@@ -48,4 +48,4 @@ trusted: each is implemented by verified code.
 
 Nothing is trusted: `open` has no precondition, and what it returns is a whole database or an error (`db/pager/interface.md`). It cannot tell
 that a file's *contents* are what somebody once stored: a CRC is no signature, so whoever can write the file can write another
-valid database into it. `open_known` skips the check and requires a proof of what the devices hold; plain Rust should call `open`.
+valid database into it. `open_known` skips the check and requires a proof of what the device holds; plain Rust should call `open`.

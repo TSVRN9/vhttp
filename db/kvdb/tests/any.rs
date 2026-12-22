@@ -56,17 +56,20 @@ fn zeros(n: usize) -> Blocks {
     vec![vec![0; BLOCK]; n]
 }
 
-fn contents(db: &mut Db<Mem, Mem>) -> Model {
+fn contents(db: &mut Db<Mem>) -> Model {
     let t = db.begin().unwrap();
     let all = db.scan(t, b"", None).unwrap();
     db.abort(t);
     all.into_iter().collect()
 }
 
-/// A database's two devices, and every state it was in.
-fn sample(rng: &mut Rng) -> (Blocks, Blocks, Vec<Model>) {
-    let (l, f) = (Mem::new(zeros(60)), Mem::new(zeros(150)));
-    let mut db = create(l.clone(), f.clone()).unwrap_or_else(|e| panic!("{e:?}"));
+/// Blocks of the log, after the header; the pages come after it.
+const LOG: usize = 60;
+
+/// A database's file, and every state it was in.
+fn sample(rng: &mut Rng) -> (Blocks, Vec<Model>) {
+    let f = Mem::new(zeros(1 + LOG + 150));
+    let mut db = create(f.clone(), LOG as u64).unwrap_or_else(|e| panic!("{e:?}"));
     let mut m = Model::new();
     let mut states = vec![m.clone()];
     for _ in 0..25 {
@@ -86,13 +89,13 @@ fn sample(rng: &mut Rng) -> (Blocks, Blocks, Vec<Model>) {
         db.commit(t).unwrap();
         states.push(m.clone());
     }
-    (l.all(), f.all(), states)
+    (f.all(), states)
 }
 
 /// Opens; what opens reads whole, takes a write, and opens again to the same.
-fn tries(l: &Blocks, f: &Blocks) -> Option<Model> {
-    let (l, f) = (Mem::new(l.clone()), Mem::new(f.clone()));
-    let mut db = match open(l.clone(), f.clone()) {
+fn tries(f: &Blocks) -> Option<Model> {
+    let f = Mem::new(f.clone());
+    let mut db = match open(f.clone()) {
         Ok(d) => d,
         Err(_) => return None,
     };
@@ -107,32 +110,45 @@ fn tries(l: &Blocks, f: &Blocks) -> Option<Model> {
         Err(e) => assert!(matches!(e, DbError::Full | DbError::TooBig), "{e:?}"),
     }
     drop(db);
-    let mut db = open(l, f).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut db = open(f).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(contents(&mut db), want);
     Some(found)
 }
 
 #[test]
 fn both_opens_agree() {
-    let (l, f, states) = sample(&mut Rng(3));
-    assert_eq!(tries(&l, &f).as_ref(), states.last());
-    let mut db = open_known(Mem::new(l), Mem::new(f)).unwrap_or_else(|e| panic!("{e:?}"));
+    let (f, states) = sample(&mut Rng(3));
+    assert_eq!(tries(&f).as_ref(), states.last());
+    let mut db = open_known(Mem::new(f)).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(Some(&contents(&mut db)), states.last());
+}
+
+/// The three parts put together.
+fn file(head: &[Vec<u8>], log: &[Vec<u8>], pages: &[Vec<u8>]) -> Blocks {
+    [head, log, pages].concat()
 }
 
 #[test]
 fn not_a_database() {
     let mut rng = Rng(11);
+    let (f, _) = sample(&mut rng);
+    let (head, rest) = f.split_at(1);
+    let (log, pages) = rest.split_at(LOG);
     for n in [0, 1, 2, 3, 50] {
-        assert!(tries(&zeros(n), &zeros(n)).is_none());
+        assert!(tries(&zeros(n)).is_none());
         let mut noise = |n| -> Blocks { (0..n).map(|_| (0..BLOCK).map(|_| rng.below(256) as u8).collect()).collect() };
-        let (a, b) = (noise(n), noise(n));
-        assert!(tries(&a, &b).is_none());
-        assert!(tries(&zeros(50), &b).is_none());
+        assert!(tries(&noise(n)).is_none());
+        // a good header, and noise or nothing behind it
+        assert!(tries(&file(head, &noise(LOG), &noise(n))).is_none());
+        assert!(tries(&file(head, &zeros(LOG), &noise(n))).is_none());
+        assert!(tries(&file(head, &zeros(n), &[])).is_none());
+        // a part of a database
+        assert!(tries(&f[..n].to_vec()).is_none());
+        assert!(tries(&file(head, log, &pages[..n.min(3)])).is_none());
     }
-    let (l, f, _) = sample(&mut rng);
-    assert!(tries(&f, &l).is_none());
-    assert!(tries(&zeros(60), &zeros(150)).is_none());
+    assert!(tries(&file(head, pages, log)).is_none());
+    assert!(tries(&file(&zeros(1), log, pages)).is_none());
+    assert!(tries(&rest.to_vec()).is_none());
 }
 
 #[test]
@@ -143,18 +159,21 @@ fn damage_is_found_or_harmless() {
                 let mut rng = Rng(seed * 104729);
                 let (mut refused, mut opened) = (0, 0);
                 for _ in 0..6 {
-                    let (l, f, states) = sample(&mut rng);
+                    let (f, states) = sample(&mut rng);
                     for _ in 0..40 {
-                        let (mut l1, mut f1) = (l.clone(), f.clone());
-                        let d = if rng.below(3) == 0 { &mut l1 } else { &mut f1 };
-                        let b = rng.below(d.len() as u64) as usize;
+                        let mut f1 = f.clone();
+                        let b = match rng.below(20) {
+                            0 => 0,
+                            1..=6 => 1 + rng.below(LOG as u64) as usize,
+                            _ => 1 + LOG + rng.below((f.len() - 1 - LOG) as u64) as usize,
+                        };
                         for _ in 0..1 + rng.below(3) {
-                            d[b][rng.below(BLOCK as u64) as usize] ^= 1 << rng.below(8);
+                            f1[b][rng.below(BLOCK as u64) as usize] ^= 1 << rng.below(8);
                         }
                         // a damaged log can end early: then an earlier state is found, but always one that was
-                        match tries(&l1, &f1) {
+                        match tries(&f1) {
                             Some(m) => {
-                                assert!(states.contains(&m), "seed {seed}: a state that never was");
+                                assert!(b > 0 && states.contains(&m), "seed {seed}: a state that never was");
                                 opened += 1;
                             }
                             None => refused += 1,
@@ -173,16 +192,16 @@ fn blocks_moved() {
     let mut rng = Rng(77);
     let mut opened = 0;
     for _ in 0..4 {
-        let (l, f, _) = sample(&mut rng);
-        let (l2, f2, _) = sample(&mut rng);
-        tries(&l, &f2);
-        tries(&l2, &f);
+        let (f, _) = sample(&mut rng);
+        let (g, _) = sample(&mut rng);
+        tries(&file(&f[..1], &f[1..1 + LOG], &g[1 + LOG..]));
+        tries(&file(&f[..1], &g[1..1 + LOG], &f[1 + LOG..]));
         for _ in 0..60 {
-            let (mut l1, mut f1) = (l.clone(), f.clone());
-            let (from, d) = if rng.below(4) == 0 { (&l2, &mut l1) } else { (if rng.below(2) == 0 { &f } else { &f2 }, &mut f1) };
-            let n = d.len() as u64;
-            d[rng.below(n) as usize] = from[rng.below(n) as usize].clone();
-            opened += tries(&l1, &f1).is_some() as u32;
+            let mut f1 = f.clone();
+            let from = if rng.below(2) == 0 { &f } else { &g };
+            let n = f.len() as u64;
+            f1[rng.below(n) as usize] = from[rng.below(n) as usize].clone();
+            opened += tries(&f1).is_some() as u32;
         }
     }
     assert!(opened > 0);
