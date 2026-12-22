@@ -201,7 +201,8 @@ def verus_home():
 
 def deps(crate, files, env):
     """Build CRATE's dependencies from their cut copies, and return {name: .rmeta} of every crate built. A body edit in one changes nothing here."""
-    man = {c: read(os.path.join(ROOT, 'crates', c, 'Cargo.toml')) for c in sorted(os.listdir(os.path.join(ROOT, 'crates')))}
+    man = {c: re.sub(r'(?m)^(std = \{ path|nostd = \[).*\n', '', read(os.path.join(ROOT, 'crates', c, 'Cargo.toml')))  # the build with std
+           for c in sorted(os.listdir(os.path.join(ROOT, 'crates')))}
     direct = lambda c: re.findall(r'^(\w+) = \{ path = "\.\./', man[c].split('[dev-dependencies]')[0], re.M)
     need, todo = set(), direct(crate)
     while todo:

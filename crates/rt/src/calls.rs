@@ -2,12 +2,10 @@
 //! `x86::sys` has no row yet for rt_sigaction, rt_sigprocmask, signalfd4, recvmsg and sendmsg (the last two pass a `msghdr` with
 //! pointers inside), so these calls are made without a proof that they keep a row, and `ctmir::sem_eff` gives them no meaning.
 use crate::glue::{rt_sys6, Asm};
-use alloc::vec::Vec;
 use core::ptr::{null_mut, without_provenance_mut as n};
-use rt::sys::Wrap;
+use rt::sys::{Vec, Wrap};
 use shell::sys::{Sys, CHUNK, CTL_MAX, RAND_CHUNK, SA_MAX};
 use shell::theorem::MAX_RECV;
-extern crate alloc;
 
 pub struct Calls;
 

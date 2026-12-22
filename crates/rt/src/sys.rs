@@ -5,7 +5,7 @@
 //! The process installs no signal handler, so the kernel restarts an interrupted call by itself; the one error it reports then,
 //! EINTR from a receipt with a time limit after SIGCONT, is a receipt of nothing.
 use crate::sockaddr::MAX;
-use liballoc::vec::Vec;
+pub use liballoc::vec::Vec; // for the executable, which must not name `alloc` itself: that renames std's fns in its MIR
 use vstd::prelude::*;
 #[cfg(feature = "model")]
 pub use x86::{rt_call::{KernV, Val}, sys::{IoCall, IoRet}};
