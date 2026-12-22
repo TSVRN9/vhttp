@@ -48,8 +48,8 @@ pub enum Uk {
     /// Only under `EEnv::strict`: a read through a shared reference of bytes written since it was made, a write
     /// through one, or two `&mut` arguments that overlap.
     Alias,
-    /// Only under `EEnv::strict`: a projection into a variant that is not the active one, or an access through a pointer
-    /// made of one whose enum has changed its variant.
+    /// Only under `EEnv::strict`: a projection into a variant that is not the active one, or the use of a pointer made of
+    /// one whose enum has changed its variant, or of a pointer whose object is gone (even for no bytes).
     Inactive,
 }
 

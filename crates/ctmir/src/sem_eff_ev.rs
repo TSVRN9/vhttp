@@ -183,6 +183,8 @@ pub open spec fn dsz(m: MirCrate, mem: Mem, t: Ty, meta: Option<PV>, fuel: nat) 
 
 pub open spec fn is_enum(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt && (adt_row(m, t) matches Some(a) && a.kind is Enum) }
 
+pub open spec fn is_union(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt && adt_row(m, t) is Some && adt_row(m, t)->Some_0.kind is Union }
+
 /// A type whose fields are reached without a variant: a tuple, a closure or a struct.
 pub open spec fn one_var(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && (rigid(m, t)->Some_0 is Adt ==> adt_row(m, t) is Some && adt_row(m, t)->Some_0.kind is Struct) }
 
@@ -197,7 +199,7 @@ pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result
             let off = match pl.var {
                 Some(k) => match var_offs(l, k) { Some(os) => off_at(os, i), None => None },
                 None => match l.fields {
-                    FieldsShape::Union(_) => Some(0nat),
+                    FieldsShape::Union(_) => if is_union(m, pl.ty) { Some(0nat) } else { None },
                     // an enum's fields are reached through a variant
                     FieldsShape::Arbitrary { .. } => if !one_var(m, pl.ty) || !(l.variants is Single) { None } else { match var_offs(l, 0) { Some(os) => off_at(os, i), None => None } },
                     _ => None,

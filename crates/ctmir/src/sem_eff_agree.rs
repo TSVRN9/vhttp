@@ -54,7 +54,9 @@ pub open spec fn root_at(am: AMap, r: Root) -> Option<Rg> {
 pub open spec fn rg_offs(m: MirCrate, t: Ty, var: Option<nat>) -> Option<Seq<MachineSize>> {
     match (layout(m, t), var) {
         (Some(l), Some(k)) => var_offs(l, k),
-        (Some(l), None) => if l.fields is Arbitrary && one_var(m, t) && l.variants is Single { var_offs(l, 0) } else { None },
+        (Some(l), None) => if l.fields is Union {
+            if is_union(m, t) && fld_tys(m, t, 0) is Some { Some(Seq::new(fld_tys(m, t, 0)->Some_0.len(), |_i: int| MachineSize { num_bits: 0 })) } else { None }
+        } else if l.fields is Arbitrary && one_var(m, t) && l.variants is Single { var_offs(l, 0) } else { None },
         _ => None,
     }
 }
@@ -127,7 +129,7 @@ pub open spec fn wpart(w: Seq<bool>, off: nat, n: nat) -> Seq<bool> { Seq::new(n
 pub open spec fn seen_at(m: MirCrate, r: Rg, q: Ty, d: Option<PV>) -> bool {
     match d {
         None => r.ty == q && r.len is None && r.var is None,
-        Some(c) => (r.ty == q && r.len == Some(c.addr) && rigid(m, q) is Some && rigid(m, q)->Some_0 is Slice) || (r.len is None && r.var is None && rigid(m, r.ty) is Some && rigid(m, r.ty)->Some_0 is Array
+        Some(c) => (r.ty == q && r.len == Some(c.addr) && r.var is None && rigid(m, q) is Some && rigid(m, q)->Some_0 is Slice) || (r.len is None && r.var is None && rigid(m, r.ty) is Some && rigid(m, r.ty)->Some_0 is Array
             && rigid(m, q) is Some && rigid(m, q)->Some_0 is Slice && elem(m, r.ty) == elem(m, q) && arr_len(m, r.ty) == Some(c.addr)),
     }
 }
@@ -239,6 +241,8 @@ pub open spec fn lay_ok(m: MirCrate) -> bool {
         let ts = fld_tys(m, t, k)->Some_0;
         var_offs(layout(m, t)->Some_0, k) matches Some(os) ==> flds_ok(m, ts, os, szal(m, t)->Some_0.0) && tag_ok(m, t, k, ts, os)
     }
+    &&& forall|t: Ty, i: int| is_union(m, t) && szal(m, t) is Some && fld_tys(m, t, 0) is Some && 0 <= i < fld_tys(m, t, 0)->Some_0.len()
+        && (#[trigger] szal(m, #[trigger] fld_tys(m, t, 0)->Some_0[i])) is Some ==> szal(m, fld_tys(m, t, 0)->Some_0[i])->Some_0.0 <= szal(m, t)->Some_0.0
     &&& forall|t: Ty| (#[trigger] rigid(m, t)) is Some && rigid(m, t)->Some_0 is Array && layout(m, t) is Some ==> arr_ok(m, t)
     &&& forall|t: Ty| (#[trigger] rigid(m, t)) is Some && rigid(m, t)->Some_0 is Slice && elem(m, t) is Some ==>
         (szal(m, elem(m, t)->Some_0.0) matches Some((y, _)) ==> y == elem(m, t)->Some_0.1)
