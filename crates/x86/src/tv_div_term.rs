@@ -88,36 +88,46 @@ proof fn lemma_par(t: int)
     assert(t % 0x1_0000_0000_0000_0000 % 2 == t % 2);
 }
 
+proof fn lemma_par_low(v: u64, n: u8)
+    ensures (v as nat % bmod(n)) % 2 == v % 2,
+{
+    assert((v % 0x100) % 2 == v % 2 && (v % 0x1_0000) % 2 == v % 2 && (v % 0x1_0000_0000) % 2 == v % 2) by (bit_vector);
+    if bmod(n) == 0x1_0000_0000_0000_0000 { vstd::arithmetic::div_mod::lemma_small_mod(v as nat, bmod(n)); }
+}
+
+proof fn lemma_par_ops(u: u64, v: u64)
+    ensures op_val(Op::Add, u, v) % 2 == (u % 2 + v % 2) % 2, v % 2 == 0 ==> op_val(Op::Mul, u, v) % 2 == 0,
+{
+    lemma_par(u + v);
+    if v % 2 == 0 {
+        lemma_par(u * v);
+        let h = v as int / 2;
+        assert(u * v == 2 * (u * h)) by (nonlinear_arith) requires v == 2 * h;
+    }
+}
+
 /// The lowest bit, when the shape fixes it.
+#[verifier::spinoff_prover]
 fn parity(a: &Arena, t: usize, fuel: u8) -> (r: Option<u64>)
     requires a.wf(), a.has(t),
     ensures r matches Some(b) ==> b < 2 && forall|q: Rho| #[trigger] val(a.ns@, q, t) % 2 == b,
     decreases fuel,
 {
+    hide(op_val);
     if fuel == 0 { return None; }
     proof { assert(node_ok(a.ns@[t as int], t as int)); }
     match a.ns[t] {
         Node::Const(c) => Some(c % 2),
         Node::Low(n, x) => {
             let b = parity(a, x, fuel - 1)?;
-            proof {
-                assert forall|q: Rho| #[trigger] val(a.ns@, q, t) % 2 == b by {
-                    let v = val(a.ns@, q, x);
-                    assert(v % 2 == b);
-                    assert((v % 0x100) % 2 == v % 2 && (v % 0x1_0000) % 2 == v % 2 && (v % 0x1_0000_0000) % 2 == v % 2) by (bit_vector);
-                    if bmod(n) == 0x1_0000_0000_0000_0000 { vstd::arithmetic::div_mod::lemma_small_mod(v as nat, bmod(n)); }
-                }
-            }
+            proof { assert forall|q: Rho| #[trigger] val(a.ns@, q, t) % 2 == b by { lemma_par_low(val(a.ns@, q, x), n); } }
             Some(b)
         },
         Node::Bin(Op::Add, x, y) => {
             let (b, c) = (parity(a, x, fuel - 1)?, parity(a, y, fuel - 1)?);
             proof {
                 lemma_node_bin(*a, t, Op::Add, x, y);
-                assert forall|q: Rho| #[trigger] val(a.ns@, q, t) % 2 == (b + c) % 2 by {
-                    assert(val(a.ns@, q, x) % 2 == b && val(a.ns@, q, y) % 2 == c);
-                    lemma_par(val(a.ns@, q, x) + val(a.ns@, q, y));
-                }
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, t) % 2 == (b + c) % 2 by { lemma_par_ops(val(a.ns@, q, x), val(a.ns@, q, y)); }
             }
             Some((b + c) % 2)
         },
@@ -125,12 +135,7 @@ fn parity(a: &Arena, t: usize, fuel: u8) -> (r: Option<u64>)
             if !matches!(parity(a, y, fuel - 1), Some(0)) { return None; }
             proof {
                 lemma_node_bin(*a, t, Op::Mul, x, y);
-                assert forall|q: Rho| #[trigger] val(a.ns@, q, t) % 2 == 0 by {
-                    let (u, v) = (val(a.ns@, q, x) as int, val(a.ns@, q, y) as int);
-                    assert(v % 2 == 0);
-                    lemma_par(u * v);
-                    assert(u * v == 2 * (u * (v / 2))) by (nonlinear_arith) requires v == 2 * (v / 2);
-                }
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, t) % 2 == 0 by { lemma_par_ops(val(a.ns@, q, x), val(a.ns@, q, y)); }
             }
             Some(0)
         },
