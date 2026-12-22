@@ -605,6 +605,19 @@ tgfresh; printf '| crypto::x::f: a row | x | y | never (z) |\n' >> "$tmp/tg/TRUS
 expect_fail "textgate: a TRUSTED.md row for a trusted crypto fn" 'no crypto fn is trusted' tg
 tgfresh; printf 'const S: &str = "open;\n' >> "$tga"
 expect_fail "textgate: a file that does not lex" "a.rs:2: not lexed" tg
+# where rustc's lexer and a plain scan part: a shebang that looks like a comment's start, a suffixed string literal
+tgfresh; { printf '#!/*\n'; cat "$tga"; printf 'fn b() { assume(false); }\n// */\n'; } > "$tmp/tg/a.new"; mv "$tmp/tg/a.new" "$tga"
+expect_fail "textgate: code after a #!/* first line" "a.rs:1: not lexed (a shebang" tg
+tgfresh; printf 'm!(""r#"" { assume(false) } ""#);\n' >> "$tga"
+expect_fail "textgate: a string literal with a suffix" "a.rs:2: not lexed" tg
+# aud-s2: a module kept only as a macro's or an attribute's tokens (its pin line would stay)
+for l in 'const _: \&str = stringify!(pub mod a;);' 'const _: \&str = stringify!{pub mod a;};' 'macro_rules! m { () => { pub mod a; } }' \
+    '#[rustfmt::x(pub mod a;)] const X: u8 = 0;' 'x::verus! { pub mod a; }'; do
+  tgfresh; sed -i "s/^pub mod a;\$/$l/" "$tmp/tg/crates/quic/src/lib.rs"
+  expect_fail "textgate: a dropped module, $l" "lib.rs:2: \`mod\` inside a macro call" tg
+done
+tgfresh; sed -i 's/^pub mod a;$/verus! { pub mod a; }/' "$tmp/tg/crates/quic/src/lib.rs"
+expect_pass "textgate: a mod inside verus! declares its module" tg
 # aud-s2: a pub mod removed, commented out or put behind a cfg, a cfg on an item, a module read from another file
 for l in 's/^pub mod a;$//' 's/^pub mod a;$/\/\/ pub mod a;/' 's/^pub mod a;$/#[cfg(any())]\npub mod a;/' \
     's/^pub const/#[cfg(test)]\npub const/' 's/^pub mod a;$/#[path = "b.rs"]\npub mod a;/' 's/^pub mod a;$/include!("a.rs");/'; do

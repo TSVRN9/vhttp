@@ -12,7 +12,9 @@ head=$(git -C "$root" rev-parse HEAD) || { echo "verify.sh: git rev-parse HEAD f
 # A Cargo.lock that cargo would rewrite fails here, so every later cargo call can rely on it.
 (cd "$root" && cargo metadata --locked --format-version 1 > /dev/null) || { echo "verify.sh: cargo metadata --locked failed" >&2; exit 1; }
 # Text gates (scripts/textgate.sh, the verified crates/textgate): no conflict marker in a tracked file (C21), no Verus escape
-# hatch in crates/, the module set and every non-test cfg pinned (aud-s2), no `Debug` derived on what may hold a secret (C17).
+# hatch in crates/, the module set and every cfg pinned (aud-s2) but `#[cfg(verus_keep_ghost)]`, which is on in every Verus
+# run and so hides nothing from the proofs, no `mod` in a macro call other than verus!, no shipped derived `Debug` in crypto, tls,
+# quic or quictls and the test-support ones pinned (C17).
 "$root/scripts/textgate.sh" "$root" || exit 1
 "$root/scripts/gates-wired.sh" "$root" || exit 1
 # Stub gate (rule 8, docs/rca/2026-12-09-placeholder-vacuous-guarantee.md): no SC-STUB placeholder body.

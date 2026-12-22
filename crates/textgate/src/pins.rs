@@ -54,10 +54,44 @@ pub open spec fn attr_line(name: Seq<u8>, s: Seq<u8>, ts: Seq<Tok>, i: int, a: i
     else { seq![] }
 }
 
-/// A macro that reads the configuration, splices a file in, or can hide an item.
+/// A macro that reads the configuration, splices a file in, or can hide an item; or another name for `verus!` (`x as verus`).
 pub open spec fn macro_name(s: Seq<u8>, ts: Seq<Tok>, i: int) -> bool {
     word(s, ts, i, b"cfg"@) || word(s, ts, i, b"cfg_select"@) || word(s, ts, i, b"include"@) || word(s, ts, i, b"macro_rules"@)
 }
+
+/// The group that opens at `i` may drop or rewrite what it holds: any `(..)` or `[..]` (an argument list, an attribute), and
+/// a macro call's or `macro_rules!` definition's `{..}`, except that of `verus! {..}`, which keeps its items.
+pub open spec fn lossy(s: Seq<u8>, ts: Seq<Tok>, i: int) -> bool {
+    ||| punct(s, ts, i, 40) || punct(s, ts, i, 91)
+    ||| punct(s, ts, i, 123) && punct(s, ts, i - 1, 33) && !(word(s, ts, i - 2, b"verus"@) && !punct(s, ts, i - 3, 58))
+    ||| punct(s, ts, i, 123) && punct(s, ts, i - 2, 33) && 0 < i && ts[i - 1].kind is Ident
+}
+
+pub open spec fn opens(s: Seq<u8>, ts: Seq<Tok>, i: int) -> bool {
+    punct(s, ts, i, 40) || punct(s, ts, i, 91) || punct(s, ts, i, 123)
+}
+
+pub open spec fn closes(s: Seq<u8>, ts: Seq<Tok>, i: int) -> bool {
+    punct(s, ts, i, 41) || punct(s, ts, i, 93) || punct(s, ts, i, 125)
+}
+
+/// How many groups are open before token `n`, counted from the outermost lossy one (0 outside any).
+pub open spec fn lost(s: Seq<u8>, ts: Seq<Tok>, n: int) -> nat
+    decreases n,
+{
+    if n <= 0 { 0 } else {
+        let d = lost(s, ts, n - 1);
+        if d == 0 { if lossy(s, ts, n - 1) { 1 } else { 0 } }
+        else if opens(s, ts, n - 1) { d + 1 }
+        else if closes(s, ts, n - 1) { (d - 1) as nat }
+        else { d }
+    }
+}
+
+pub open spec fn lost_mod(s: Seq<u8>, ts: Seq<Tok>, i: int) -> bool { word(s, ts, i, b"mod"@) && lost(s, ts, i) > 0 }
+
+/// Some `mod` stands where it need not declare a module (`stringify!(pub mod a;)`), so its pin line would say nothing.
+pub open spec fn hides_mod(s: Seq<u8>, ts: Seq<Tok>) -> bool { exists|i: int| #[trigger] lost_mod(s, ts, i) }
 
 /// The first `struct`, `enum`, `union` or `for` at or after `i`: what a `Debug` there is for.
 pub open spec fn target(s: Seq<u8>, ts: Seq<Tok>, i: int) -> int
@@ -94,7 +128,8 @@ pub open spec fn line_at(name: Seq<u8>, s: Seq<u8>, ts: Seq<Tok>, i: int) -> Seq
     if word(s, ts, i, b"mod"@) { mod_line(name, s, ts, i) }
     else if punct(s, ts, i, 35) && punct(s, ts, i + 1, 91) { attr_line(name, s, ts, i, i + 1) }
     else if punct(s, ts, i, 35) && punct(s, ts, i + 1, 33) && punct(s, ts, i + 2, 91) { attr_line(name, s, ts, i, i + 2) }
-    else if macro_name(s, ts, i) && punct(s, ts, i + 1, 33) && !punct(s, ts, i + 2, 61) {
+    else if macro_name(s, ts, i) && punct(s, ts, i + 1, 33) && !punct(s, ts, i + 2, 61)
+        || word(s, ts, i - 1, b"as"@) && word(s, ts, i, b"verus"@) {
         b"macro "@ + name + b" "@ + text(s, ts, i) + b"\n"@
     }
     else if word(s, ts, i, b"Debug"@) && secret_crate(name) {
@@ -186,6 +221,46 @@ pub fn x_derives_debug(s: &[u8], ts: &Vec<Tok>) -> (r: Option<usize>)
         decreases ts.len() - i,
     {
         if x_debug_attr(s, ts, i) { return Some(i); }
+        i += 1;
+    }
+    None
+}
+
+fn x_lossy(s: &[u8], ts: &Vec<Tok>, i: usize) -> (r: bool)
+    requires in_file(s@, ts@), i < ts@.len(),
+    ensures r == lossy(s@, ts@, i as int),
+{
+    if x_punct(s, ts, i, 0, 40) || x_punct(s, ts, i, 0, 91) { return true; }
+    if !x_punct(s, ts, i, 0, 123) || i == 0 { return false; }
+    if x_punct(s, ts, i - 1, 0, 33) {
+        return !(i >= 2 && x_word(s, ts, i - 2, 0, b"verus") && !(i >= 3 && x_punct(s, ts, i - 3, 0, 58)));
+    }
+    i >= 2 && x_punct(s, ts, i - 2, 0, 33) && match ts[i - 1].kind { Kind::Ident => true, _ => false }
+}
+
+/// The first such `mod`, if any.
+pub fn x_hides_mod(s: &[u8], ts: &Vec<Tok>) -> (r: Option<usize>)
+    requires in_file(s@, ts@),
+    ensures r is Some == hides_mod(s@, ts@), r matches Some(i) ==> i < ts@.len(),
+{
+    let mut i: usize = 0;
+    let mut d: usize = 0;
+    while i < ts.len()
+        invariant
+            i <= ts@.len(), in_file(s@, ts@), d <= i, d == lost(s@, ts@, i as int),
+            forall|j: int| 0 <= j < i ==> !#[trigger] lost_mod(s@, ts@, j),
+        decreases ts.len() - i,
+    {
+        if d == 0 {
+            if x_lossy(s, ts, i) { d = 1; }
+        } else {
+            if x_word(s, ts, i, 0, b"mod") {
+                proof { assert(lost_mod(s@, ts@, i as int)); }
+                return Some(i);
+            }
+            if x_punct(s, ts, i, 0, 40) || x_punct(s, ts, i, 0, 91) || x_punct(s, ts, i, 0, 123) { d += 1; }
+            else if x_punct(s, ts, i, 0, 41) || x_punct(s, ts, i, 0, 93) || x_punct(s, ts, i, 0, 125) { d -= 1; }
+        }
         i += 1;
     }
     None
@@ -326,9 +401,11 @@ fn push_macro(out: &mut Vec<u8>, name: &[u8], s: &[u8], ts: &Vec<Tok>, i: usize)
 
 fn x_macro(s: &[u8], ts: &Vec<Tok>, i: usize) -> (r: bool)
     requires in_file(s@, ts@), i < ts@.len(),
-    ensures r == (macro_name(s@, ts@, i as int) && punct(s@, ts@, i + 1, 33) && !punct(s@, ts@, i + 2, 61)),
+    ensures
+        r == (macro_name(s@, ts@, i as int) && punct(s@, ts@, i + 1, 33) && !punct(s@, ts@, i + 2, 61)
+            || word(s@, ts@, i - 1, b"as"@) && word(s@, ts@, i as int, b"verus"@)),
 {
-    (x_word(s, ts, i, 0, b"cfg") || x_word(s, ts, i, 0, b"cfg_select") || x_word(s, ts, i, 0, b"include") || x_word(s, ts, i, 0, b"macro_rules"))
+    i > 0 && x_word(s, ts, i - 1, 0, b"as") && x_word(s, ts, i, 0, b"verus") || (x_word(s, ts, i, 0, b"cfg") || x_word(s, ts, i, 0, b"cfg_select") || x_word(s, ts, i, 0, b"include") || x_word(s, ts, i, 0, b"macro_rules"))
         && x_punct(s, ts, i, 1, 33) && !x_punct(s, ts, i, 2, 61)
 }
 

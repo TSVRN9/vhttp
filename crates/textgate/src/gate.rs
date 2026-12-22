@@ -23,11 +23,13 @@ pub open spec fn slash(n: Seq<u8>, i: int) -> int
 pub open spec fn in_src(name: Seq<u8>) -> bool { sub_at(name, slash(name, 7), b"/src/"@) }
 
 /// No conflict marker; in TRUSTED.md no row for a trusted crypto fn (there is none left); in a crate's Rust file, tokens
-/// and no escape hatch; in the src/ of a crate that holds secrets, no `Debug` derived outside `test-support`.
+/// and no escape hatch; in src/, no `mod` inside a macro call other than `verus!`; in the src/ of a crate that holds
+/// secrets, no `Debug` derived outside `test-support`.
 pub open spec fn file_ok(name: Seq<u8>, s: Seq<u8>) -> bool {
     &&& !file_marks(s)
     &&& name == b"TRUSTED.md"@ ==> !line_opens(s, b"| crypto::"@)
     &&& is_code(name) ==> toks(s) is Some && !escapes(s, toks(s)->0)
+    &&& is_code(name) && in_src(name) ==> !hides_mod(s, toks(s)->0)
     &&& is_code(name) && in_src(name) && secret_crate(name) ==> !derives_debug(s, toks(s)->0)
 }
 
@@ -127,11 +129,17 @@ fn x_file(name: &[u8], s: &[u8], pins: &mut Vec<u8>, msg: &mut Vec<u8>) -> (r: b
                     ok = false;
                 }
             }
+            if src {
+                if let Some(i) = x_hides_mod(s, &ts) {
+                    note(msg, name, s, ts[i].lo, b": `mod` inside a macro call, an attribute or an argument list\n");
+                    ok = false;
+                }
+            }
             if src { push_lines(pins, name, s, &ts); }
             else { proof { assert(pins@ =~= old(pins)@ + seq![]); } }
         },
         None => {
-            note(msg, name, s, o, b": not lexed (unterminated literal or comment, or a non-ASCII byte in code)\n");
+            note(msg, name, s, o, b": not lexed (a shebang, an unterminated literal or comment, a suffix on a quoted literal, or a non-ASCII byte in code)\n");
             ok = false;
             proof { assert(pins@ =~= old(pins)@ + seq![]); }
         },
@@ -204,6 +212,7 @@ pub fn run(args: &Vec<Vec<u8>>, files: &Vec<Vec<u8>>) -> (r: Verdict)
         r matches Verdict::Pins(p) ==> p@ == all_pins(all_bytes(args@), all_bytes(files@), args@.len() as int),
 {
     let ghost (ns, fs) = (all_bytes(args@), all_bytes(files@));
+    proof { assert(true) by { witness_lex_refuses(); } }
     let mut msg: Vec<u8> = Vec::new();
     let (l, at_k) = x_listed(args, files);
     if !l {

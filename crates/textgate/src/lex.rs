@@ -75,8 +75,13 @@ pub open spec fn raw_end(s: Seq<u8>, i: int, h: int) -> Option<int>
     else { raw_end(s, i + 1, h) }
 }
 
-pub open spec fn lit(lo: int, e: Option<int>) -> Step {
-    match e { Some(j) => Step::Tok(Kind::Lit, lo, j), None => Step::Bad }
+/// A quoted literal that ends at `e`. rustc reads an identifier there as the literal's suffix (`""r#""#` is `""r`, `#`,
+/// then a string that opens at the last `"`), so an identifier byte right after the closing quote is refused.
+pub open spec fn lit(s: Seq<u8>, lo: int, e: Option<int>) -> Step {
+    match e {
+        Some(j) => if 0 <= j < s.len() && word_byte(s[j]) { Step::Bad } else { Step::Tok(Kind::Lit, lo, j) },
+        None => Step::Bad,
+    }
 }
 
 /// At an identifier: a literal's prefix (`r" r#" br" cr" b" c" b'`), a raw identifier, or the identifier itself.
@@ -84,10 +89,10 @@ pub open spec fn word_step(s: Seq<u8>, i: int) -> Step {
     let e = ident_end(s, i);
     let w = s.subrange(i, e);
     let h = hash_end(s, e);
-    if (w == b"r"@ || w == b"br"@ || w == b"cr"@) && byte_is(s, h, 34) { lit(i, raw_end(s, h + 1, h - e)) }
+    if (w == b"r"@ || w == b"br"@ || w == b"cr"@) && byte_is(s, h, 34) { lit(s, i, raw_end(s, h + 1, h - e)) }
     else if w == b"r"@ && h == e + 1 && h < s.len() && ident_start(s[h]) { Step::Tok(Kind::Ident, h, ident_end(s, h)) }
-    else if (w == b"b"@ || w == b"c"@) && byte_is(s, e, 34) { lit(i, quote_end(s, e + 1, 34)) }
-    else if w == b"b"@ && byte_is(s, e, 39) { lit(i, quote_end(s, e + 1, 39)) }
+    else if (w == b"b"@ || w == b"c"@) && byte_is(s, e, 34) { lit(s, i, quote_end(s, e + 1, 34)) }
+    else if w == b"b"@ && byte_is(s, e, 39) { lit(s, i, quote_end(s, e + 1, 39)) }
     else { Step::Tok(Kind::Ident, i, e) }
 }
 
@@ -97,11 +102,11 @@ pub open spec fn lex_step(s: Seq<u8>, i: int) -> Step {
     if space(c) { Step::Skip(i + 1) }
     else if c == 47 && byte_is(s, i + 1, 47) { Step::Skip(line_end(s, i + 2)) }
     else if c == 47 && byte_is(s, i + 1, 42) { match block_end(s, i + 2, 1) { Some(j) => Step::Skip(j), None => Step::Bad } }
-    else if c == 34 { lit(i, quote_end(s, i + 1, 34)) }
+    else if c == 34 { lit(s, i, quote_end(s, i + 1, 34)) }
     else if c == 39 {
         // `'a` is a lifetime unless a quote follows it at once
         if i + 1 < s.len() && ident_start(s[i + 1]) && !byte_is(s, i + 2, 39) { Step::Tok(Kind::Life, i, ident_end(s, i + 1)) }
-        else { lit(i, quote_end(s, i + 1, 39)) }
+        else { lit(s, i, quote_end(s, i + 1, 39)) }
     }
     else if ident_start(c) { word_step(s, i) }
     else if word_byte(c) { Step::Tok(Kind::Lit, i, ident_end(s, i)) }
@@ -122,7 +127,26 @@ pub open spec fn lex(s: Seq<u8>, i: int, acc: Seq<Tok>) -> Option<Seq<Tok>>
     }
 }
 
-pub open spec fn toks(s: Seq<u8>) -> Option<Seq<Tok>> { lex(s, 0, seq![]) }
+/// The file opens with `#!` and the next byte is not `[`. rustc drops such a first line as a shebang (`#!/*` opens no
+/// comment), so the file is refused; `#![..]` is an attribute.
+pub open spec fn shebang(s: Seq<u8>) -> bool { byte_is(s, 0, 35) && byte_is(s, 1, 33) && !byte_is(s, 2, 91) }
+
+pub open spec fn toks(s: Seq<u8>) -> Option<Seq<Tok>> { if shebang(s) { None } else { lex(s, 0, seq![]) } }
+
+/// The two texts rustc and a plain scan read differently are refused: code between a `#!/*` first line and a later `// */`
+/// (one block comment to a scan), and code between `""r#""` and `""#` (one raw string to a scan).
+pub proof fn witness_lex_refuses()
+    ensures
+        // #!/*, newline, assume(x), newline, // */
+        toks(seq![35u8, 33, 47, 42, 10, 97, 115, 115, 117, 109, 101, 40, 120, 41, 10, 47, 47, 32, 42, 47]) is None,
+        // ""r#""assume(x)""#
+        toks(seq![34u8, 34, 114, 35, 34, 34, 97, 115, 115, 117, 109, 101, 40, 120, 41, 34, 34, 35]) is None,
+{
+    let s = seq![34u8, 34, 114, 35, 34, 34, 97, 115, 115, 117, 109, 101, 40, 120, 41, 34, 34, 35];
+    reveal_with_fuel(quote_end, 2);
+    assert(quote_end(s, 1, 34) == Some(2int));
+    assert(lex_step(s, 0) is Bad);
+}
 
 pub open spec fn in_file(s: Seq<u8>, ts: Seq<Tok>) -> bool {
     forall|k: int| 0 <= k < ts.len() ==> (#[trigger] ts[k]).lo < ts[k].hi <= s.len()
@@ -263,10 +287,14 @@ fn x_raw_end(s: &[u8], i: usize, h: usize) -> (r: Option<usize>)
     None
 }
 
-fn x_lit(lo: usize, e: Option<usize>) -> (r: XStep)
-    ensures match e { Some(j) => r == XStep::Tok(Kind::Lit, lo, j), None => r is Bad },
+fn x_lit(s: &[u8], lo: usize, e: Option<usize>, Ghost(p): Ghost<Option<int>>) -> (r: XStep)
+    requires same_end(s@, lo as int, e, p),
+    ensures same(s@, lo as int, r, lit(s@, lo as int, p)),
 {
-    match e { Some(j) => XStep::Tok(Kind::Lit, lo, j), None => XStep::Bad }
+    match e {
+        Some(j) => if j < s.len() && x_ident_byte(s[j]) { XStep::Bad } else { XStep::Tok(Kind::Lit, lo, j) },
+        None => XStep::Bad,
+    }
 }
 
 fn x_word_step(s: &[u8], i: usize) -> (r: XStep)
@@ -278,11 +306,11 @@ fn x_word_step(s: &[u8], i: usize) -> (r: XStep)
     let h = x_hash_end(s, e);
     let (r, b) = (crate::bytes::x_sub_is(s, i, e, b"r"), crate::bytes::x_sub_is(s, i, e, b"b"));
     if (r || crate::bytes::x_sub_is(s, i, e, b"br") || crate::bytes::x_sub_is(s, i, e, b"cr")) && x_is(s, h, 0, 34) {
-        return x_lit(i, x_raw_end(s, h + 1, h - e));
+        return x_lit(s, i, x_raw_end(s, h + 1, h - e), Ghost(raw_end(s@, h + 1, h - e)));
     }
     if r && h < s.len() && h - e == 1 && x_ident_start(s[h]) { return XStep::Tok(Kind::Ident, h, x_ident_end(s, h)); }
-    if (b || crate::bytes::x_sub_is(s, i, e, b"c")) && x_is(s, e, 0, 34) { return x_lit(i, x_quote_end(s, e + 1, 34)); }
-    if b && x_is(s, e, 0, 39) { return x_lit(i, x_quote_end(s, e + 1, 39)); }
+    if (b || crate::bytes::x_sub_is(s, i, e, b"c")) && x_is(s, e, 0, 34) { return x_lit(s, i, x_quote_end(s, e + 1, 34), Ghost(quote_end(s@, e + 1, 34))); }
+    if b && x_is(s, e, 0, 39) { return x_lit(s, i, x_quote_end(s, e + 1, 39), Ghost(quote_end(s@, e + 1, 39))); }
     XStep::Tok(Kind::Ident, i, e)
 }
 
@@ -296,12 +324,12 @@ fn x_step(s: &[u8], i: usize) -> (r: XStep)
     if c == 47 && x_is(s, i, 1, 42) {
         return match x_block_end(s, i + 2) { Some(j) => XStep::Skip(j), None => XStep::Bad };
     }
-    if c == 34 { return x_lit(i, x_quote_end(s, i + 1, 34)); }
+    if c == 34 { return x_lit(s, i, x_quote_end(s, i + 1, 34), Ghost(quote_end(s@, i + 1, 34))); }
     if c == 39 {
         if i + 1 < s.len() && x_ident_start(s[i + 1]) && !x_is(s, i, 2, 39) {
             return XStep::Tok(Kind::Life, i, x_ident_end(s, i + 1));
         }
-        return x_lit(i, x_quote_end(s, i + 1, 39));
+        return x_lit(s, i, x_quote_end(s, i + 1, 39), Ghost(quote_end(s@, i + 1, 39)));
     }
     if x_ident_start(c) { return x_word_step(s, i); }
     if x_ident_byte(c) { return XStep::Tok(Kind::Lit, i, x_ident_end(s, i)); }
@@ -315,6 +343,7 @@ pub fn x_lex(s: &[u8]) -> (r: (Option<Vec<Tok>>, usize))
         r.0 is Some == toks(s@) is Some,
         r.0 matches Some(ts) ==> toks(s@) == Some(ts@) && in_file(s@, ts@),
 {
+    if x_is(s, 0, 0, 35) && x_is(s, 0, 1, 33) && !x_is(s, 0, 2, 91) { return (None, 0); }
     let mut ts: Vec<Tok> = Vec::new();
     let mut i: usize = 0;
     proof { assert(ts@ =~= seq![]); }
