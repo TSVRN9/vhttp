@@ -261,7 +261,7 @@ fn andk_x(i: Instr, a: &AbsState) -> (r: Option<(Gpr, Gpr, u64)>)
 {
     match i {
         Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(y) } =>
-            if kpt_x(a.gpr[gx(y)]) { Some((d, d, a.gpr[gx(y)].range.lo as u64)) }
+            if kpt_x(a.gpr[gx(y)]) && !(kpt_x(a.gpr[gx(d)]) && a.gpr[gx(d)].range.lo > a.gpr[gx(y)].range.lo) { Some((d, d, a.gpr[gx(y)].range.lo as u64)) }
             else if kpt_x(a.gpr[gx(d)]) { Some((d, y, a.gpr[gx(d)].range.lo as u64)) }
             else { None },
         Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } =>

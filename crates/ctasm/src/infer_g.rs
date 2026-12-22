@@ -2634,7 +2634,7 @@ fn cong_link(g: &GRel, v: Var) -> Option<(i128, u8)> {
     None
 }
 
-/// The widened `j`'s number windows pulled in to the ends its kept two-term facts and the other term's window give, where
+/// The widened `j`'s number windows pulled in to the ends its kept one-term facts, or two-term ones and the other term's window, give, where
 /// those are beyond the join `jn`'s: thresholds like the function's constants (`thr2_x`), which no `cmp $K` names (a
 /// vectorized loop's `rax <= r13 - 32`, `r13 <= 480`: a store through `rax` keeps the return address only by it).
 fn fact_thr(j: AbsState, jn: &AbsState, g: &GRel) -> AbsState {
@@ -2654,7 +2654,11 @@ fn fact_thr(j: AbsState, jn: &AbsState, g: &GRel) -> AbsState {
                 decreases g.fs.len() - z,
             {
                 let f = &g.fs[z];
-                if f.ts.len() == 2 && unit(f.ts[0].1) && f.ts[1].1 == -f.ts[0].1 && -LIM < f.c && f.c < LIM {
+                if f.ts.len() == 1 && unit(f.ts[0].1) && crate::rel_x::eq_var(f.ts[0].0, x) && -LIM < f.c && f.c < LIM {
+                    // `a·x + c <= 0`
+                    if f.ts[0].1 == 1 && v.range.hi > n.range.hi && -f.c >= n.range.hi && -f.c < r.hi { r = Range { lo: r.lo, hi: -f.c, lt: r.lt }; }
+                    if f.ts[0].1 != 1 && v.range.lo < n.range.lo && f.c <= n.range.lo && f.c > r.lo { r = Range { lo: f.c, hi: r.hi, lt: r.lt }; }
+                } else if f.ts.len() == 2 && unit(f.ts[0].1) && f.ts[1].1 == -f.ts[0].1 && -LIM < f.c && f.c < LIM {
                     let p = if crate::rel_x::eq_var(f.ts[0].0, x) { Some((f.ts[1].0, f.ts[0].1)) }
                         else if crate::rel_x::eq_var(f.ts[1].0, x) { Some((f.ts[0].0, f.ts[1].1)) } else { None };
                     if let Some((y, a)) = p {

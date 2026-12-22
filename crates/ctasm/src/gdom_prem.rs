@@ -478,13 +478,14 @@ pub open spec fn neg64(k: i64) -> u64 { (k as int + two64()) as u64 }
 pub open spec fn low32(k: i64) -> u64 { (k as int % 0x1_0000_0000) as u64 }
 
 /// AND-EFF: `and y, d` (64-bit registers) with one operand a constant `m` (`kpt` in `a`): `(d, x, m)`, `x` the other.
+/// Of two constants the larger is the mask: a masked length is often one at a loop's first visit.
 /// AND-IMM: also `and $k, d` for `k < 0` (a rounding mask, `and $-8`; `rem_r1` has the low masks).
 /// AND-32: a 32-bit write zero-extends (SDM Vol. 1 §3.4.1.1), so 32-bit `and $k, d` is `d & low32(k)` and 32-bit
 /// `mov y, d` is `y & 0xffffffff`, on the whole registers: LLVM narrows a length it knows is short.
 pub open spec fn andk(i: Instr, a: AbsSt) -> Option<(Gpr, Gpr, u64)> {
     match i {
         Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(y) } =>
-            if kpt(a.gpr[gi(y)]) { Some((d, d, a.gpr[gi(y)].range.lo as u64)) }
+            if kpt(a.gpr[gi(y)]) && !(kpt(a.gpr[gi(d)]) && a.gpr[gi(d)].range.lo > a.gpr[gi(y)].range.lo) { Some((d, d, a.gpr[gi(y)].range.lo as u64)) }
             else if kpt(a.gpr[gi(d)]) { Some((d, y, a.gpr[gi(d)].range.lo as u64)) }
             else { None },
         Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } =>
