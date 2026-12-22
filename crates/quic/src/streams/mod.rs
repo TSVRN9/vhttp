@@ -107,6 +107,9 @@ pub use release::*;
 pub use take::*;
 pub use evq::*;
 mod send;
+// `c_stop`, for conn's budgets.
+#[allow(unused_imports)]
+pub use send::*;
 mod test_support;
 
 verus! {
