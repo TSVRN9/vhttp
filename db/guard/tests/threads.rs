@@ -136,6 +136,28 @@ fn a_panic_closes_it_for_everyone() {
     .unwrap();
 }
 
+/// A panic of the device in a thread that unwinds already does not poison a mutex.
+#[test]
+fn a_panic_within_a_panic_closes_it_too() {
+    struct Late(Option<db_guard::Txn<Dev>>);
+    impl Drop for Late {
+        fn drop(&mut self) {
+            let t = self.0.take().unwrap();
+            assert!(catch_unwind(AssertUnwindSafe(|| t.commit())).is_err());
+        }
+    }
+    let (db, bad) = fresh();
+    let mut t = db.begin().unwrap();
+    t.put(b"k", b"v").unwrap();
+    bad.store(true, SeqCst);
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let _late = Late(Some(t));
+        panic!("not the device");
+    }));
+    assert!(r.is_err() && db.is_closed());
+    assert_eq!(db.begin().err(), Some(Error::Closed));
+}
+
 #[test]
 fn a_file() {
     let dir = std::env::temp_dir().join(format!("db-guard-{}", std::process::id()));
@@ -144,10 +166,15 @@ fn a_file() {
     let Ok(db) = Database::create(FileDisk::create(&p, 201).unwrap(), 100) else { panic!() };
     let db = Db::new(db).ok().unwrap();
     storm(&db, 25);
+    // the last clone takes lazy commits to the drive
+    let mut t = db.begin().unwrap();
+    t.put(b"lazy", b"v").unwrap();
+    t.commit_lazy().unwrap();
     drop(db);
     let Ok(db) = Database::open(FileDisk::open(&p).unwrap()) else { panic!() };
     let db = Db::new(db).ok().unwrap();
     assert_eq!(num(&mut db.begin().unwrap(), b"pool").unwrap(), 100u64.wrapping_neg());
+    assert_eq!(db.begin().unwrap().get(b"lazy"), Ok(Some(b"v".to_vec())));
     drop(db);
     std::fs::remove_dir_all(&dir).unwrap();
 }

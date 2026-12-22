@@ -6,6 +6,7 @@ use crate::key::*;
 use crate::merge::*;
 use crate::model::*;
 use crate::range::*;
+use crate::runs::*;
 use crate::seek::*;
 use crate::store::*;
 use dbspec::bytes::*;
@@ -215,11 +216,11 @@ impl<K: Kv> Mvcc<K> {
             }
             if j < b.ents.len() {
                 let better = match &c {
-                    Some(k) => matches!(cmp(&b.ents[j].0, k), Ord3::Less),
+                    Some(k) => matches!(cmp(&b.ents.at(j).0, k), Ord3::Less),
                     None => true,
                 };
                 if better {
-                    c = Some(copy(&b.ents[j].0));
+                    c = Some(copy(&b.ents.at(j).0));
                     assert(self.undo@[i as int]@.dom().contains(e[j as int].0@));
                 } else {
                     proof {
@@ -321,14 +322,14 @@ impl<K: Kv> Mvcc<K> {
             w.inv(),
         ensures
             r is Err ==> self.kv.faulty(),
-            r matches Ok(u) ==> u.ents@.len() == w.ents@.len() && forall|i: int|
+            r matches Ok(u) ==> u.ents.wf() && u.ents@.len() == w.ents@.len() && forall|i: int|
                 0 <= i < w.ents@.len() ==> (#[trigger] u.ents@[i]).0@ == w.ents@[i].0@ && val_view(u.ents@[i].1) == lookup(
                     self.kv.view(),
                     w.ents@[i].0@,
                 ),
     {
         let n = w.ents.len();
-        let mut ents: Vec<WriteV> = Vec::with_capacity(n);
+        let mut ents: Runs<WriteV> = Runs::new();
         let mut j = 0;
         while j < n
             invariant
@@ -336,6 +337,8 @@ impl<K: Kv> Mvcc<K> {
                 !self.dead,
                 n == w.ents@.len(),
                 j <= n,
+                w.inv(),
+                ents.wf(),
                 ents@.len() == j,
                 forall|i: int|
                     0 <= i < j ==> (#[trigger] ents@[i]).0@ == w.ents@[i].0@ && val_view(ents@[i].1) == lookup(
@@ -344,8 +347,10 @@ impl<K: Kv> Mvcc<K> {
                     ),
             decreases n - j,
         {
-            match self.kv.get(&w.ents[j].0) {
-                Ok(o) => ents.push((copy(&w.ents[j].0), o)),
+            match self.kv.get(&w.ents.at(j).0) {
+                Ok(o) => {
+                    ents.insert(j, (copy(&w.ents.at(j).0), o));
+                },
                 Err(e) => return Err(e),
             }
             j += 1;
@@ -364,6 +369,26 @@ proof fn lemma_settled(h: History<KvMap>, v: StoreView)
 {
     assert forall|r: Option<KvMap>| #[trigger] h.last().contains(r) implies r is Some && v.may_leave(r->0) by {
         assert(iset![Some(v.at(v.durable as int))].contains(r));
+    }
+}
+
+/// Forgetting versions that are durable takes nothing from what a crash can leave.
+proof fn lemma_settled_forgot(h: History<KvMap>, v: StoreView, ver: int)
+    requires
+        settled(h, v),
+        v.ok(),
+        v.base <= ver <= v.durable,
+    ensures
+        settled(h, v.forgot(ver)),
+{
+    let f = v.forgot(ver);
+    lemma_at_forgot(v, ver);
+    assert forall|r: Option<KvMap>| #[trigger] h.last().contains(r) implies r is Some && f.may_leave(r->0) by {
+        assert(v.may_leave(r->0));
+        if exists|u: int| v.durable <= u <= v.latest() && r->0 == #[trigger] v.at(u) {
+            let u = choose|u: int| v.durable <= u <= v.latest() && r->0 == #[trigger] v.at(u);
+            assert(f.at(u) == v.at(u));
+        }
     }
 }
 
@@ -493,8 +518,8 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
 
     fn seek(&self, from: &[u8], ver: u64) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>) {
         let ghost m = self.v@.at(ver as int);
-        let _len = self.undo.len();
-        assert(ver - self.base <= _len);
+        let len = self.undo.len();
+        assert(ver - self.base <= len);
         let i0 = (ver - self.base) as usize;
         let ghost d = undo_keys(self.undo@, i0 as int);
         let mut cur = copy(from);
@@ -502,6 +527,10 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
             Ok(a) => a,
             Err(e) => return Err(e),
         };
+        if i0 == len {
+            // nothing is newer than `ver`
+            return Ok(a);
+        }
         loop
             invariant
                 self.ok(),
@@ -689,7 +718,8 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
             assert(v.holds(v.latest() as int) && v.holds(v.durable as int));
             assert(next.at(v.latest() as int) == s && next.at(v.durable as int) == s0);
         }
-        match self.kv.append(&w.ents) {
+        let ws = w.ents.into_vec();
+        match self.kv.append(&ws) {
             Ok(flushed) => {
                 if flushed {
                     self.dur = self.base + self.undo.len() as u64;
@@ -801,15 +831,7 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
             }
             assert(f.at(f.latest() as int) == v.at(v.latest() as int));
             assert(f.at(f.durable as int) == v.at(v.durable as int));
-            assert forall|r: Option<KvMap>| #[trigger] self.kv.hist().last().contains(r) implies r is Some && f.may_leave(
-                r->0,
-            ) by {
-                assert(v.may_leave(r->0));
-                if exists|u: int| v.durable <= u <= v.latest() && r->0 == #[trigger] v.at(u) {
-                    let u = choose|u: int| v.durable <= u <= v.latest() && r->0 == #[trigger] v.at(u);
-                    assert(f.at(u) == v.at(u));
-                }
-            }
+            lemma_settled_forgot(self.kv.hist(), v, ver as int);
         }
     }
 }

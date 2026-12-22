@@ -9,16 +9,16 @@ once a call has failed, and anything after SQL ran. How it was checked is at the
 
 ## Where each finding stands
 
-Against `phase-db-lead` at `e59c4cf0` and the other branches' tips (`api.md`, `exec.md`, `open.md`, `onefile.md`). The text below is as written at `a932c653`.
+Against `phase-db-lead` at `06ac19e8` and the other branches' tips (`api.md`, `exec.md`, `open.md`, `onefile.md`, `session.md`). The text below is as written at `a932c653`.
 
 | | stands? | |
 |---|---|---|
-| K1 | half | `phase-db-open`: `open` fails only for a reason. `begin`, `commit` and reads may still fail for none |
-| K2 | yes | exec X2 |
-| K3 | closed on the lead | `NotOpened` gives the devices and the past, none worse. Not on `phase-db-open` or `phase-db-onefile`: do not lose it in the merge |
+| K1 | half | `phase-db-open`, `phase-db-onefile`: `open` fails only for a reason. `begin`, `commit` and reads may still fail for none |
+| K2 | closed for SQL on the lead | `SqlMap::finish`; `Sql::theorem` is T4. `Handle` stands |
+| K3 | closed on the lead | `NotOpened`, none worse; on `phase-db-onefile` too. Not on `phase-db-open` |
 | K4 | closed by one-file | `theorem` there speaks of the device, dead or not. Yes on the lead |
 | K5 | closed on the lead | `possible`, and `reopens` with an outcome |
-| K6 | half | `Err` of `open` says what became of the devices; `Ok` does not. Yes in one-file too: onefile F1 |
+| K6 | half | the past of the device handed in is still not said to go on: onefile F1 |
 | K7 | yes | 1 to 5 are asked in `open-questions.md`; 6 to 8 are neither there nor in `TRUSTED.md` |
 | K8 | mostly | page reads of `get`, `seek`, `scan` and pages changed per write are counted in the pager; nothing above it, nothing on `commit` |
 | K9, K10 | yes | |
@@ -28,8 +28,34 @@ Against `phase-db-lead` at `e59c4cf0` and the other branches' tips (`api.md`, `e
 `spec.md` against the same: S1 proved (`lives::theorem_lives`, any number of lives, and `example::three_lives` runs it; a crash inside `create` is not covered), S2, S3, S6 and S7
 closed, S4 asked of the owner, S5 corrected in words and closed by `phase-db-open`, S8 closed but for reads that may return `Conflict` or `Full`.
 
-**What the lead must bring together**, in the order of what is lost if forgotten: `NotOpened` (lead) with the checked `open` (open) on one device (onefile); `api::open` on the
-checked one; `faulty` in the trait `Kv`; the committed state in `past` (`api.md` A1).
+**Again at `0042b5c7`**, the lead with one device, the checked `open` and causes for errors; full `db/verify.sh`, 5 seeds, passes. The causes are the right form, and close part of K1, K8 and K10, S8 and O4 for a user of `TxnDb`: reads fail only
+if `faulty`, `begin` only when all ids are used, a commit only for `Conflict`, `faulty`, or `!has_room`. `begin` always `Full` and `Mvcc::get` always `Read` no longer verify. `open` and its `Err` say `steps(dev@, ..)`, the device's past goes on: K6 and F1
+are closed there. What is left:
+
+- **R1. Medium: the causes stop below the API.** `kvdb/src/api.rs`, `shared.rs` and `session.rs` have neither `faulty` (but at `open`) nor `has_room`. Run: `Database::begin` always `Err(Full)` and `Database::get` always `Err(Read)` still verify (155 verified, 0
+  errors). A2 stands. Do: the two clauses in `api`, then in `shared::Txn` and `Sql::run`.
+- **R2. Medium: `has_room` promises little, and no program can ask.** `work1` counts `5 * lg(n) + 6` pages and more for each write, as if no two writes met in a page. With 8,000 entries of 900 bytes and a log of 1,000 blocks it promises room for
+  14 inserts; the run took 795 in one transaction and refused 892. So for the 15th to the 795th write a `TooBig` breaks no statement. It is a true bound and an honest one, but there is no `fn` that computes it, `interface.md` does not
+  name it, and the errors are not told apart (`TooBig`: a smaller transaction helps; `Full`: a longer file does). Do: `fn room_for(t) -> bool`, which the caller can ask before it commits, by counting the pages (this would answer K9 and X4 too); a clause for each error.
+- **R3.** A1, A6, O1, Q1, X3 and K12 stand, all without a change in the code they speak of.
+- `phase-db-onefile` at `30286a93` is not in it: F7.
+
+**Again at `0f66b573`** (full `db/verify.sh`, 5 seeds, passes): `api` passes the causes on, `create` has one (`too_small`), a commit's writes and flushes are counted in the pager, and a seek past a transaction's own deletes walks by leaves. R1 is closed for
+`api`: both mutants now fail a proof. K8 is closed down in the pager. F5 is closed. Left or new:
+
+- **R4. Medium: `FileDisk::open` reads the whole file twice**, once past the cache and once through it (`cache_is_true`). Run, one entry in the database: a file of 64 MB reads 128 MB, one of 1 GB reads 2 GB (1.2 s here, on a fast disk). It is the size given to `create`, not
+  what is used, so `open_known`, and the claim that `open` "reads every page in use", are beside the point for a program. What it buys is real: a premise of `TRUSTED.md` ("must not be opened again before those pages are dropped") becomes an error.
+  `TRUSTED.md` does not say so yet, nor that other systems than Linux still have the premise. Do: compare a block when it is first read, or only the header, the log and the pages in use; or read with `O_DIRECT` and compare nothing.
+- **R5. Medium: the walk reads values nobody asked for.** `chunk` loads all values of a leaf, long ones too. Run, 40 values of 1 MB in the page file: a `seek` reads 490 blocks; after the transaction deleted that one entry, the same `seek` reads **8,330**. With values
+  of 2^30 bytes that is a leaf full of them in memory, for one answer. Deleting such rows one at a time by `seek` does it each time. Do: a chunk of keys, and the value of the one entry that is returned.
+- **R6. Low: `DROP TABLE` is still quadratic**, by leaves now: 400, 800, 1600, 3200 rows in 0.05, 0.13, 0.47, 1.9 s (800 rows took 8 s). X3's cure, to go on from the deleted key, is still the right one, and avoids R5 there.
+- **R1, the rest.** `shared::begin` always `Err(Full)` verifies; `shared` and `session` have no causes but at `open`.
+- R2, R3 (but for X3 and K12, above) and F7 stand.
+
+**What the lead must bring together** (as seen at `06ac19e8`), in the order of what is lost if forgotten: `phase-db-onefile` at `19b3fe90` (it has the checked `open`, `NotOpened` and long values) under `api`, `shared` and
+`session`; `api::open` and `Sql::open` on the checked one; `api::fits` with the new limit; `faulty` in the trait `Kv`; the committed state in `past` (`api.md` A1).
+
+**First to fix**, over all reviews: `DROP TABLE` (X3, K12), writes at each `open` (O1) and the file read twice before (R4), values read for nothing (R5), `lemma_power` (A1), limits met only at COMMIT (X4, X5, K9), conflicts between any two writers (Q1), commits lost at an orderly end (F6) and the hang in `db-guard` (A6): both small, do them first.
 
 ## Findings
 

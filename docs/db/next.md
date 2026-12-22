@@ -9,12 +9,21 @@ Each task is written out in `architecture.md` under its name; that section is wh
 
 | order | task | who | files | interface it fills |
 |---|---|---|---|---|
-| now | `costs` (reads, and the device calls of a commit, done; the write buffers), integration | `phase-db-lead` | `db/spec`, `db/txn`, `db/pager`, `db/kvdb/src/{db,lives,example,session}.rs` | bounds in the `ensures` |
+| now | integration | `phase-db-lead` | `db/spec`, `db/txn`, `db/pager/src/{pager,redo}.rs`, `db/kvdb`, `db/guard` | what `reviews/answers.md` calls open and gives to nobody |
+| next | old and lost blocks refused, the last of the log noticed when it is lost (`open-questions.md`, 4 and "Old blocks"); the device's size in the header (2) | | `db/disk`, `db/pager/src/{duo,vol,table,cache,grow}.rs` | contracts kept, premises used fewer |
+| done | `shell-and-bench`, the stress run | `phase-db-shell` | `db/cli` | the outside; run `db-stress` after a change to anything below it |
+| now | work bounds (`ce8ae098`, not merged: `entries::lemma_unstore_row` is over the ceiling on seed 2), `UNIQUE`, long index entries, `DROP TABLE` in one walk, `ORDER BY 1` and chains of comparisons refused (`stress.md`, F2, F3) | `phase-db-sql2` | `db/query` | |
 | now | `adversary` | `phase-db-adversary` | `docs/db/reviews/` | none |
-| next | `shell-and-bench` | | `db/cli` | the outside |
-| next | `page-table`, then `group-commit`; `block-loss-premise` | | `db/pager/src/*`, `db/disk/src/*` | contracts kept |
+| next | rows without a descent each, search in a page's bytes, one lookup less in `Mvcc::before` (`bench.md`, 1 and 2) | | `db/btree/src/node.rs`, `db/spec`, `db/txn`, `db/query/src/map.rs` | a cursor or batches in `Kv`, `VersionedStore`, `OrderedMap` |
+| next | a savepoint for a statement that fails (`stress.md`, F1); fewer conflicts between writers (`reviews/session.md`, Q1) | | `db/txn`, `db/kvdb/src/session.rs` | |
+| next | `block-loss-premise` | | `db/pager/src/*`, `db/disk/src/*` | contracts kept |
 
 Done: `sql-executor`, `secondary-indexes` (`phase-db-exec`), `checked-api`, `threads` (`phase-db-api`), `one-file`, `page-table`,
-`group-commit` (`phase-db-onefile`), `open-any-file`, `large-values` (`phase-db-open`), `sql-session` (`phase-db-lead`). The review of
-the statements (`reviews/spec.md`) is answered; `open-questions.md` has what only the owner can decide. New for whoever builds on it:
-`Kv::append` and `Kv::sync` instead of `apply`, `TxnDb::waiting`, and `Sql::torn` (the last commit may be lost when its flush failed).
+`group-commit` (`phase-db-onefile`), `open-any-file`, `large-values` (`phase-db-open`), `sql-session`, `costs` (`phase-db-lead`). The review of
+the statements (`reviews/spec.md`) is answered, the others in `reviews/answers.md`; `open-questions.md` has what only the owner can decide.
+
+Recovery writes back what the log covers and needs no two reads to agree (`Media::loose`); a block in the wrong place is refused
+(`dbpager::place`). Both by `phase-db-onefile`. The format is `vdbfile2`, and older files are refused.
+
+New for whoever merges: `Kv::append` and `Kv::sync` instead of `apply`, `TxnDb::waiting`, `Sql::torn`; every `Err` of `Kv` and `TxnDb` has a cause
+(`faulty()`, `fits()`, `has_room(t)`); `Kv::chunk`, the entries one descent finds; `Pager::room`, how full the log is.

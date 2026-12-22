@@ -54,7 +54,7 @@ Alternatives not taken: a flag "closed properly" to skip the check (trusts the f
 | `pager` | one transaction's write buffer, page allocator, commit, rollback; the tree's `PageStore`. `Reader`: the same, read only |
 | `kv` | the tree on it; `is_db`: the pages are a database and none is lost |
 
-Block 0 is a sealed page: `vdbfile1`, the log's length in blocks (8 bytes, little endian), zeros. It is written once, last thing in `create`; `open`
+Block 0 is a sealed page: `vdbfile2`, the log's length in blocks (8 bytes, little endian), zeros. It is written once, last thing in `create`; `open`
 writes the same bytes back. Page numbers count from the first block after the log.
 
 Pages from the high-water mark on mean nothing: `redo::trim` leaves them out of what a crash can leave.

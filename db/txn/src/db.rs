@@ -1409,7 +1409,7 @@ impl<S: VersionedStore> TxnDb<S> {
                     ),
             decreases n - j,
         {
-            if self.store.touched(&self.txns[i].reads.spans[j], self.txns[i].snap) {
+            if self.store.touched(self.txns[i].reads.spans.at(j), self.txns[i].snap) {
                 proof {
                     self.lemma_overtaken(x, j as int);
                 }

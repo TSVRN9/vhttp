@@ -1,7 +1,8 @@
 # Questions for the owner
 
-Used by the proofs, in the contract of `Disk` or in `Media::crashes_to`, and not said in the words of `TRUSTED.md`. They were there from
-the start (`reviews/spec.md`, S4); nothing new depends on them. Until they are answered, `TRUSTED.md` is silent about them.
+**Awaiting the owner.** Used by the proofs, in the contract of `Disk` or in `Media::crashes_to`, and not said in the words of `TRUSTED.md`. They were there from
+the start (`reviews/spec.md`, S4); nothing new depends on them. No premise is added to `TRUSTED.md`
+without the owner, so it is silent about them until then.
 
 1. *Closed: no longer used.* That two reads of a byte in flight at a crash agree. `Media::loose` marks the blocks not written since a crash;
    each read of one may find another mix of what was in flight, and a flush changes nothing about that (`disk/design.md`).
@@ -16,7 +17,15 @@ the start (`reviews/spec.md`, S4); nothing new depends on them. Until they are a
    - *An old page in its place* has a right checksum. To refuse it, what version is expected must be known from elsewhere, for each page. See
      "Old blocks" below.
    - *A lost write of the log's last flag* ends the log early with no error (`reviews/disk.md`).
-5. **`POSIX_FADV_DONTNEED` drops clean pages** when `FileDisk::open` asks (`reviews/disk.md`, D4). *Name it under "The adapter"?*
+5. **What the adapter does beyond its contract's words.** `open` no longer trusts that `POSIX_FADV_DONTNEED` drops clean pages: it compares each block
+   it reads with what `O_DIRECT` reads. *Left:* that `O_DIRECT` reads the drive, and that `FileDisk::grow` leaves the old blocks alone. *Name them under
+   "The adapter"?*
+6. **What an error and an end mean** (`reviews/kvdb.md`, K7). A failed write changes nothing but its block; a process that ends, or a handle dropped
+   after `Io`, leaves the device as a crash would; memory that runs out ends the process. The adapter does so; `TRUSTED.md` does not say it. *Accept?*
+7. **Two pieces of code that run and are not on the list.** `vstd`'s lock (`std`'s atomics and `vstd`'s cells, trusted inside Verus' library) is under every
+   database since the page cache, not only under threads; and `db-guard`, plain Rust, passes on what `commit` answers: no proof rests on it, but its caller
+   does. *Name both?*
+8. **One flush a commit** needs the premise that a torn record fails its checksum, which SQLite takes and `TRUSTED.md` refuses (`bench.md`). Not used. *Take it?*
 
 ## Old blocks
 
@@ -31,4 +40,4 @@ What it would take to refuse a page that is in its place and old, because the dr
 - **`c` itself** must change in the same moment as the log is emptied, and neither may be torn from the other. That is a change to the log's commit
   rule, the one place where atomicity is made (`disk/design.md`), and the largest part of the work.
 - **Cost:** 0.2 % of the file; at each checkpoint a read and a write of one block for each 1000 pages of the file, changed or not; one more block read
-  for a page whose table block is not in the cache. *Worth it?* ZFS and SQL Server's page chains pay about this; SQLite, InnoDB and RocksDB do not.
+  for a page whose table block is not in the cache. *Worth it?* ZFS pays for the like, with each block's checksum kept in its parent.

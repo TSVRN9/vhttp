@@ -105,7 +105,7 @@ impl Kv for MemKv {
                 forall|i: int| j <= i < n ==> lex_le(from@, #[trigger] e[i].0@),
             decreases n - j,
         {
-            if let Some(v) = &self.rows.ents[j].1 {
+            if let Some(v) = &self.rows.ents.at(j).1 {
                 proof {
                     broadcast use crate::key::group_key;
 
@@ -118,7 +118,7 @@ impl Kv for MemKv {
                     }
                     assert(m.contains_pair(k, v@));
                 }
-                return Ok(Some((crate::key::copy(&self.rows.ents[j].0), crate::key::copy(v))));
+                return Ok(Some((crate::key::copy(&self.rows.ents.at(j).0), crate::key::copy(v))));
             }
             j += 1;
         }

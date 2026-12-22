@@ -1,13 +1,20 @@
 //! A SQL database: connections that run statements, with BEGIN, COMMIT and ROLLBACK, on `db::Db`. `Sql::theorem` is the claim
-//! over the whole stack; `Sql::run` says what each statement does. No call has a precondition but `create` and `open`.
+//! over the whole stack; `Sql::run` says what each statement does. Only `create` and `open` ask for more than `inv()`.
 //!
 //! * A statement outside a transaction is one by itself, on disk before the call returns.
 //! * A statement answered with an error of SQL changes nothing, and an open transaction goes on. When the store fails in a
 //!   statement, the transaction is rolled back, and until ROLLBACK or COMMIT every statement of that connection is refused, so
 //!   that none runs outside the transaction it was meant for.
-//! * A transaction that wrote commits only if no other has since it began (`Conflict` otherwise). The layer below would let
-//!   more pass, those whose reads are still right. That the writes then still make a database is a fact about the executor
-//!   (which reads what it relies on) that its contract does not state.
+//! * Any two transactions that write conflict if they overlap, on whatever tables: one that wrote commits only if no other has
+//!   since it began (`Conflict` otherwise). The layer below would let more pass, those whose reads are still right. That the
+//!   writes then still make a database is a fact about the executor (which reads what it relies on) that its contract does not
+//!   state. A statement that failed and undid itself counts as a write.
+//! * `connect` never fails and a connection is never given back: a client that leaves inside a transaction should send ROLLBACK, or
+//!   old versions stay in memory. One thread at a time; `shared` and `db-guard` are for keys and values only.
+//! * `run` needs `inv()`, which every call keeps: a caller in plain Rust has it unless a device panicked inside a call and the panic was
+//!   caught. Then the `Sql` must not be used again.
+//! * The log has the transactions of BEGIN and COMMIT and the statements that ran alone; what a statement answered is also in `run`'s own
+//!   clause (`answered`). Each `open` begins a new log.
 #[cfg(verus_only)]
 use crate::db::*;
 use crate::db::{create, open, Db};
@@ -409,7 +416,7 @@ impl<D: Disk> Sql<D> {
                 script: Seq::empty(),
                 sees: old(self).tables(),
             }) && final(self).db.snapshot(t as nat) == final(self).db.state(),
-            r is Err ==> final(self).mode(c as int) is Idle,
+            r matches Err(e) ==> e is Full && final(self).mode(c as int) is Idle,
     {
         proof {
             self.lemma_inv(c as int);
@@ -606,7 +613,7 @@ impl<D: Disk> Sql<D> {
                 let not = b.tables() == a.tables() && b.log@ == (Log { others: a.log@.others.push((x.at@, x.script@)), ..a.log@ });
                 match r {
                     Ok(_) => !b.db.dead() && (wrote || not && sees == rel(a.db.snapshot(t as nat))),
-                    Err(e) => not || b.db.dead() && wrote,
+                    Err(e) => (not || b.db.dead() && wrote) && (e is Io ==> a.db.faulty()),
                 }
             }),
     {
@@ -764,7 +771,8 @@ impl<D: Disk> Sql<D> {
                 &&& b.tables() == a.tables()
                 &&& match r {
                     Ok(o) => o is Done && b.mode(c) == (Mode::Open { at: a.log().done.len(), script: Seq::empty(), sees: a.tables() }),
-                    Err(e) => e is Store && b.mode(c) is Idle,
+                    // 2^64 transactions were opened
+                    Err(e) => e == Fail::Store(DbError::Full) && b.mode(c) is Idle,
                 }
             } else {
                 &&& b.mode(c) is Idle
@@ -787,7 +795,7 @@ impl<D: Disk> Sql<D> {
                     Ok(o) => o is Done && !b.dead() && (wrote || not && run_all(a.log().first, a.log().done.take(at as int)) == Some(
                         sees,
                     )),
-                    Err(e) => e is Store && (not || b.dead() && wrote),
+                    Err(e) => (e matches Fail::Store(x) && (x is Io ==> a.db().faulty())) && (not || b.dead() && wrote),
                 }
             } else if word(sql) is Rollback {
                 b.tables() == a.tables() && b.mode(c) is Idle && (r matches Ok(o) && o is Done)

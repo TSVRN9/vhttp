@@ -6,10 +6,14 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub struct FileDisk {
     file: File,
     blocks: u64,
+    /// The file past the kernel's cache, and the blocks that need no look at it any more: a bit for each that was compared or
+    /// written since `open`. `None`: the file is new, or the platform has no such way.
+    drive: Option<(File, Vec<AtomicU64>)>,
     /// A write or flush failed: no more calls, as `DiskState::ready` demands of callers.
     dead: bool,
 }
@@ -44,40 +48,22 @@ fn drop_cache(file: &File) -> io::Result<()> {
     }
 }
 
-/// Bytes compared at a time.
-const CHUNK: usize = 1 << 20;
-
-/// Whether the kernel's copy of the file is what the drive has: reads it whole both ways, past the cache (`O_DIRECT`) and
-/// through it. The advice above is only advice; this is what makes a stale copy an error and not a premise.
+/// The same file, read past the kernel's cache (`O_DIRECT`).
 #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64")))]
-fn cache_is_true(path: &Path, file: &File, len: u64) -> io::Result<bool> {
+fn open_drive(path: &Path, file: &File) -> io::Result<Option<File>> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     const O_DIRECT: i32 = if cfg!(target_arch = "aarch64") { 0o200000 } else { 0o40000 };
     let drive = OpenOptions::new().read(true).custom_flags(O_DIRECT).open(path)?;
     let (a, b) = (drive.metadata()?, file.metadata()?);
     if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
-        return Ok(false);
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "another file has the name now"));
     }
-    // direct reads need an aligned buffer
-    let mut x = vec![0u8; CHUNK + BLOCK];
-    let i = x.as_ptr().align_offset(BLOCK);
-    let mut y = vec![0u8; CHUNK];
-    let mut at = 0;
-    while at < len {
-        let n = CHUNK.min((len - at) as usize);
-        drive.read_exact_at(&mut x[i..i + n], at)?;
-        file.read_exact_at(&mut y[..n], at)?;
-        if x[i..i + n] != y[..n] {
-            return Ok(false);
-        }
-        at += n as u64;
-    }
-    Ok(true)
+    Ok(Some(drive))
 }
 
 #[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64"))))]
-fn cache_is_true(_: &Path, _: &File, _: u64) -> io::Result<bool> {
-    Ok(true)
+fn open_drive(_: &Path, _: &File) -> io::Result<Option<File>> {
+    Ok(None)
 }
 
 /// Elsewhere it is up to the user not to open the file again after a failure before a reboot.
@@ -106,7 +92,7 @@ impl FileDisk {
             file.write_all_at(&zeros, b * BLOCK as u64)?;
         }
         file.sync_all()?;
-        Ok(FileDisk { file, blocks, dead: false })
+        Ok(FileDisk { file, blocks, drive: None, dead: false })
     }
 
     /// Gives a finished file the name `to`, durably; fails if `to` exists. After a crash `to` is the whole file or is not
@@ -142,10 +128,29 @@ impl FileDisk {
         }
         file.sync_data()?;
         drop_cache(&file)?;
-        if !cache_is_true(path, &file, len)? {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "the kernel's copy of the file is not what the drive has"));
+        let blocks = len / BLOCK as u64;
+        let words = blocks.div_ceil(64) as usize;
+        let drive = open_drive(path, &file)?.map(|d| (d, (0..words).map(|_| AtomicU64::new(0)).collect()));
+        Ok(FileDisk { file, blocks, drive, dead: false })
+    }
+
+    /// Whether `x`, read from block `b` through the kernel's cache, is what the drive has. The advice of `drop_cache` is only
+    /// advice; this, once for each block, makes a stale copy an error and not a premise.
+    fn is_true(&self, b: u64, x: &[u8]) -> io::Result<bool> {
+        let Some((drive, seen)) = &self.drive else { return Ok(true) };
+        let (word, bit) = (&seen[(b / 64) as usize], 1 << (b % 64));
+        if word.load(Relaxed) & bit == 0 {
+            // direct reads need an aligned buffer
+            let mut y = vec![0u8; 2 * BLOCK];
+            let i = y.as_ptr().align_offset(BLOCK);
+            let y = &mut y[i..i + BLOCK];
+            drive.read_exact_at(y, b * BLOCK as u64)?;
+            if x != &*y {
+                return Ok(false);
+            }
+            word.fetch_or(bit, Relaxed);
         }
-        Ok(FileDisk { file, blocks: len / BLOCK as u64, dead: false })
+        Ok(true)
     }
 
     fn done(&mut self, r: io::Result<()>) -> Result<(), IoError> {
@@ -164,14 +169,18 @@ impl Disk for FileDisk {
             return Err(IoError);
         }
         let mut x = vec![0u8; BLOCK];
-        self.file.read_exact_at(&mut x, b * BLOCK as u64).map_err(|_| IoError)?;
-        Ok(x)
+        let r = self.file.read_exact_at(&mut x, b * BLOCK as u64).and_then(|()| self.is_true(b, &x));
+        if matches!(r, Ok(true)) { Ok(x) } else { Err(IoError) }
     }
 
     fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
         debug_assert!(b < self.blocks && data.len() == BLOCK);
         if self.dead {
             return Err(IoError);
+        }
+        // from here on the cache has what the next flush puts on the drive
+        if let Some((_, seen)) = &self.drive {
+            seen[(b / 64) as usize].fetch_or(1 << (b % 64), Relaxed);
         }
         let r = self.file.write_all_at(data, b * BLOCK as u64);
         self.done(r)
@@ -286,7 +295,7 @@ mod tests {
         let p = tmp("dead");
         drop(FileDisk::create(&p, 1).unwrap());
         // no right to write
-        let mut d = FileDisk { file: File::open(&p).unwrap(), blocks: 1, dead: false };
+        let mut d = FileDisk { file: File::open(&p).unwrap(), blocks: 1, drive: None, dead: false };
         assert!(d.read(0).is_ok());
         assert!(d.write(0, &[1; BLOCK]).is_err());
         assert!(d.read(0).is_err() && d.flush().is_err());
@@ -297,16 +306,23 @@ mod tests {
     #[test]
     fn what_the_drive_has_is_compared() {
         let (p, q) = (tmp("same"), tmp("other"));
-        // more than one chunk, and a last one that is not full
-        let n = (CHUNK / BLOCK) as u64 + 3;
-        let len = n * BLOCK as u64;
-        let mut d = FileDisk::create(&p, n).unwrap();
-        d.write(n - 1, &[7; BLOCK]).unwrap();
+        drop(FileDisk::create(&p, 70).unwrap());
+        let mut d = FileDisk::open(&p).unwrap();
+        d.write(66, &[7; BLOCK]).unwrap();
+        // not yet on the drive, and known to be ours
+        assert_eq!(d.read(66).unwrap(), vec![7; BLOCK]);
+        assert_eq!(d.read(69).unwrap(), vec![0; BLOCK]);
         d.flush().unwrap();
-        assert!(cache_is_true(&p, &d.file, len).unwrap());
-        // another file under the name, with the same bytes
-        std::fs::copy(&p, &q).unwrap();
-        assert!(!cache_is_true(&q, &d.file, len).unwrap());
+        // a drive that has something else: another file in its place
+        let mut other = FileDisk::create(&q, 70).unwrap();
+        other.write(3, &[1; BLOCK]).unwrap();
+        other.flush().unwrap();
+        d.drive.as_mut().unwrap().0 = open_drive(&q, &other.file).unwrap().unwrap();
+        assert!(d.read(2).is_ok());
+        assert!(d.read(3).is_err() && d.read(3).is_err());
+        // compared before, or written: not looked at again
+        assert!(d.read(66).is_ok() && d.read(69).is_ok());
+        assert!(open_drive(&q, &d.file).is_err());
         for f in [p, q] {
             std::fs::remove_file(&f).unwrap();
         }

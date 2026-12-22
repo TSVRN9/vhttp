@@ -6,28 +6,39 @@
 use db_disk::disk::Disk;
 use dbkv::api::{Database, Error};
 use dbkv::shared;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// One database and the gate before it.
 struct Inner<D: Disk> {
     db: shared::Shared<D>,
     /// Taken around every call. The lock in `shared` spins, and a commit holds it while the drive flushes; behind the gate
-    /// nobody else ever tries it. A panic inside a call leaves that lock taken for ever, and the gate poisoned.
-    gate: Mutex<()>,
+    /// nobody else ever tries it. `true` while a call runs: a panic inside one leaves that lock taken for ever, and this set.
+    /// The mutex's own poison does not say so when the thread was unwinding already.
+    gate: Mutex<bool>,
 }
 
 impl<D: Disk> Inner<D> {
-    fn pass(&self) -> Result<MutexGuard<'_, ()>, Error> {
-        self.gate.lock().map_err(|_| Error::Closed)
+    fn pass<R>(&self, f: impl FnOnce(&shared::Shared<D>) -> Result<R, Error>) -> Result<R, Error> {
+        let mut busy = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        if *busy {
+            return Err(Error::Closed);
+        }
+        *busy = true;
+        let r = f(&self.db);
+        *busy = false;
+        r
     }
 }
 
 impl<D: Disk> Drop for Inner<D> {
-    /// The lock in `shared` does not drop what it holds. After a panic the device stays open until the process ends.
+    /// Makes what waits durable, then lets go of the device: the lock in `shared` does not drop what it holds. After a panic the
+    /// device stays open until the process ends. Who wants to know whether the flush worked calls `sync` before.
     fn drop(&mut self) {
-        if !self.gate.is_poisoned() {
-            drop(self.db.close());
-        }
+        let _ = self.pass(|db| {
+            let r = db.sync();
+            drop(db.close());
+            r
+        });
     }
 }
 
@@ -43,22 +54,21 @@ impl<D: Disk> Clone for Db<D> {
 
 impl<D: Disk> Db<D> {
     pub fn new(db: Database<D>) -> Result<Self, Error> {
-        Ok(Db(Arc::new(Inner { db: shared::Shared::new(db)?, gate: Mutex::new(()) })))
+        Ok(Db(Arc::new(Inner { db: shared::Shared::new(db)?, gate: Mutex::new(false) })))
     }
 
     pub fn begin(&self) -> Result<Txn<D>, Error> {
-        let _g = self.0.pass()?;
-        Ok(Txn { txn: Some(self.0.db.begin()?), db: self.0.clone() })
+        let t = self.0.pass(|db| db.begin())?;
+        Ok(Txn { txn: Some(t), db: self.0.clone() })
     }
 
     /// `Ok`: every commit so far survives any crash.
     pub fn sync(&self) -> Result<(), Error> {
-        let _g = self.0.pass()?;
-        self.0.db.sync().map(|_| ())
+        self.0.pass(|db| db.sync().map(|_| ()))
     }
 
     pub fn is_closed(&self) -> bool {
-        self.0.pass().map_or(true, |_g| self.0.db.is_closed())
+        self.0.pass(|db| Ok(db.is_closed())).unwrap_or(true)
     }
 }
 
@@ -71,8 +81,8 @@ pub struct Txn<D: Disk> {
 
 impl<D: Disk> Txn<D> {
     fn call<R>(&mut self, f: impl FnOnce(&mut shared::Txn<D>) -> Result<R, Error>) -> Result<R, Error> {
-        let _g = self.db.pass()?;
-        self.txn.as_mut().map_or(Err(Error::NoTxn), f)
+        let t = &mut self.txn;
+        self.db.pass(|_| t.as_mut().map_or(Err(Error::NoTxn), f))
     }
 
     pub fn get(&mut self, k: &[u8]) -> Result<Option<Vec<u8>>, Error> {
@@ -98,8 +108,8 @@ impl<D: Disk> Txn<D> {
     }
 
     fn end(&mut self, f: impl FnOnce(shared::Txn<D>) -> Result<(), Error>) -> Result<(), Error> {
-        let _g = self.db.pass()?;
-        self.txn.take().map_or(Err(Error::NoTxn), f)
+        let t = &mut self.txn;
+        self.db.pass(|_| t.take().map_or(Err(Error::NoTxn), f))
     }
 
     /// Commits durably. `Conflict`: run the transaction again. `Io`: open the database again to see whether it is there.
@@ -107,7 +117,8 @@ impl<D: Disk> Txn<D> {
         self.end(|t| t.commit().map(|_| ()).map_err(|f| f.why))
     }
 
-    /// Commits, durable from the next `sync` or `commit` that returns `Ok`.
+    /// Commits, durable from the next `sync` or `commit` that returns `Ok`. Until then it is in this process's memory: lost when
+    /// that ends, however it ends, unless the last clone of the database is dropped before, which syncs.
     pub fn commit_lazy(mut self) -> Result<(), Error> {
         self.end(|t| t.commit_lazy().map(|_| ()).map_err(|f| f.why))
     }

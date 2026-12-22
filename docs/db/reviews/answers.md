@@ -1,0 +1,34 @@
+# Answers to the reviews
+
+By `phase-db-lead`, on the tree with `phase-db-onefile` 30286a93, `-shell` 327f2be9 and `-adversary` 6b857669 merged. `spec.md` has its answers in
+place. *Proved* and *fixed* are in the code; *said* is in the documents only; *open* is neither.
+
+| finding | answer |
+|---|---|
+| K1, K10, S8, A2, R1 | *Proved* down from `db::open` to `api`: every `Err` has a cause (`faulty`, `fits`, `has_room`, `too_small`, all ids used). `Sql`: BEGIN fails only with `Full`, COMMIT with `Io` only on a device that may fail. *Open:* causes for `shared`, and for an error of the store inside a SQL statement |
+| K2 to K6, F1, F2, F5 | *proved*, with one device |
+| K7, F8, A4 | not in `TRUSTED.md`: no premise is added without the owner. `open-questions.md`, 1 to 7 |
+| K8 | *Fixed:* write set and read set are cut into runs (`db_txn::runs`), so a key anywhere moves at most 512 entries. *Proved:* the writes and flushes of a commit, `architecture.md`, `costs`. *Open:* the scan of the open transactions, versions since an old snapshot |
+| K9, X4 | *Fixed* for one entry: `put` of `api` and of SQL's map refuse it, so the statement fails and not the COMMIT |
+| X5, O8, R2 | *Open.* A transaction is one record of the log. `has_room` is a true bound, far from tight, and only a proof can ask it |
+| K12 | *Proved:* `seek` past deletes walks by leaves |
+| X3, R6 | *Open*, `phase-db-sql2`: go on from the deleted key |
+| R4 | *Fixed:* `FileDisk` compares a block with the drive when it is first read, not the file at `open` |
+| R5 | *Proved:* a scan stops after a long value, so a walk loads at most one for each leaf or long value it passes |
+| O1 | *Open*, `phase-db-onefile`, with the rewriting of what the log covers |
+| O5 | *Proved:* the least log is 5 blocks, `too_small` says so |
+| O6 | *Open*, `phase-db-onefile`: the next format has another name |
+| O7, O10, F9, R2 | *Open*, low |
+| A1 | *Proved:* the log of `past` carries the committed state after each answer, and `left_by` starts from it: an order that leads elsewhere is out |
+| A3 | *Fixed:* `api::open` is the checked one |
+| A6 | *Fixed:* the gate says itself that a call is inside; the run is a test |
+| F3 | *Open:* a second copy of the header (`block-loss-premise`) |
+| F6 | *Fixed:* the last clone of a guarded database syncs; `api`, `shared` and `db-guard` say what is lost otherwise |
+| F7 | done, with `Err ==> faulty or !fits` kept for `append` |
+| Q1 | *Said*, in the head of `session.rs`. Less would need a contract of `execute` over what it read |
+| Q2 | *Open.* `Sql::open` requires tables and cannot check them |
+| Q3 | half, see K1. *Open:* `Conflict` only if something was committed since |
+| Q4, Q5, Q6 | *Said*, in the head of `session.rs` |
+| Q7 | gone with group commit: `Sql::commit` needs its `sync` |
+| X6, X7, X8, stress F2, F3 | *Open*, `db/query` |
+| stress F1 | *Open:* a statement that undoes itself leaves its keys in the write set, so a transaction that changed nothing can conflict. A savepoint in `TxnDb`, or leaving out writes that change nothing at the commit |

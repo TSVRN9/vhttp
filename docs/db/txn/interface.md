@@ -40,6 +40,13 @@ All calls need `inv()`, all but `abort` need `!dead()`, and those on `t` need `a
 `Err(Io)` from `commit`, `commit_lazy` or `sync` leaves the database `dead()`: abort what is open, drop it, open again.
 Any other error from a commit left no trace of `t`, which has ended. A failed read ends nothing.
 
+Every error has a cause. A read fails only if the store may (`faulty()`); `begin` only when all ids are used (`Full`); a commit only for `Conflict`, or if the
+store may fail, or if the writes do not fit it (`!has_room(t)`, by `VersionedStore::fits` of `buffer(t)`); `Io` only if it may fail.
+
+`seek` makes one descent, and past what `t` itself deleted one for each leaf (`VersionedStore::chunk`). The write set and the read set are lists in
+runs (`runs`): a key goes in at any place in O(log n) comparisons and at most 512 moves. `TxnDb` does not know the limits of an entry; `api` and SQL's map
+check them before they write.
+
 `TxnDb::theorem(&self)`: `strictly_serializable(history(), init(), state())`, and every state a crash now recovers is
 `crash_consistent` with the history. `hist()` is by definition `store().hist()`, and `Mvcc`'s is `kv().hist()`; `store()`, `kv()`
 and `Mvcc::lemma_kv` let the layer above carry the claim down to the devices. `crash_safe` in the ensures of a mutating call covers a crash inside it.

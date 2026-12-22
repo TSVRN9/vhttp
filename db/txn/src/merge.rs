@@ -272,6 +272,7 @@ pub fn merge(rows: Vec<(Vec<u8>, Vec<u8>)>, w: &Batch, lo: &[u8], hi: Option<&[u
     }
     while rows.len() > 0 || j > j0
         invariant
+            w.ents.wf(),
             w.ents@ == e,
             rows@.len() <= r.len(),
             forall|x: int| 0 <= x < rows@.len() ==> row(#[trigger] rows@[x]) == r[x],
@@ -285,7 +286,7 @@ pub fn merge(rows: Vec<(Vec<u8>, Vec<u8>)>, w: &Batch, lo: &[u8], hi: Option<&[u
         } else if j == j0 {
             Ord3::More
         } else {
-            cmp(&rows[n - 1].0, &w.ents[j - 1].0)
+            cmp(&rows[n - 1].0, &w.ents.at(j - 1).0)
         };
         proof {
             if n > 0 {
@@ -307,8 +308,8 @@ pub fn merge(rows: Vec<(Vec<u8>, Vec<u8>)>, w: &Batch, lo: &[u8], hi: Option<&[u
                 if tie {
                     let _ = rows.pop();
                 }
-                if let Some(v) = &w.ents[j - 1].1 {
-                    out.push((copy(&w.ents[j - 1].0), copy(v)));
+                if let Some(v) = &w.ents.at(j - 1).1 {
+                    out.push((copy(&w.ents.at(j - 1).0), copy(v)));
                     proof {
                         assert(pairs_view(out@) =~= o.push((e[j - 1].0@, v@)));
                     }
