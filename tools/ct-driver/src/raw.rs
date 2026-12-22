@@ -45,6 +45,37 @@ pub fn raw_edges<'tcx>(tcx: TyCtxt<'tcx>, inst: Instance<'tcx>) -> Vec<Instance<
     r.out
 }
 
+/// `find_tails_for_unsizing`.
+fn tails<'tcx>(tcx: TyCtxt<'tcx>, s: Ty<'tcx>, t: Ty<'tcx>) -> Option<(Ty<'tcx>, Ty<'tcx>)> {
+    let env = TypingEnv::fully_monomorphized();
+    match (s.kind(), t.kind()) {
+        (&ty::Pat(s, _), &ty::Pat(t, _)) => tails(tcx, s, t),
+        (&ty::Ref(_, sp, _), &ty::Ref(_, tp, _) | &ty::RawPtr(tp, _)) | (&ty::RawPtr(sp, _), &ty::RawPtr(tp, _)) => {
+            Some(tcx.struct_lockstep_tails_for_codegen(sp, tp, env))
+        }
+        _ if s.boxed_ty().is_some() && t.boxed_ty().is_some() => {
+            Some(tcx.struct_lockstep_tails_for_codegen(s.boxed_ty()?, t.boxed_ty()?, env))
+        }
+        (&ty::Adt(sd, sa), &ty::Adt(_, ta)) => {
+            let lang = tcx.lang_items().coerce_unsized_trait()?;
+            let tr = ty::TraitRef::new(tcx, lang, [s, t]);
+            let Ok(ImplSource::UserDefined(ImplSourceUserDefinedData { impl_def_id, .. })) =
+                tcx.codegen_select_candidate(env.as_query_input(tr)) else { return None };
+            let Some(CustomCoerceUnsized::Struct(k)) = tcx.coerce_unsized_info(*impl_def_id).ok()?.custom_kind else { return None };
+            let f = &sd.non_enum_variant().fields[k];
+            let (fs, ft) = (tcx.normalize_erasing_regions(env, f.ty(tcx, sa)), tcx.normalize_erasing_regions(env, f.ty(tcx, ta)));
+            tails(tcx, fs, ft)
+        }
+        _ => None,
+    }
+}
+
+/// The pair an unsizing cast from `s` to `t` makes a vtable for: the sized type and the trait object type (`find_tails_for_unsizing`:
+/// through references, raw pointers, `Box`, the `CoerceUnsized` structs, and the last fields of the pointees).
+pub fn vtable_pair<'tcx>(tcx: TyCtxt<'tcx>, s: Ty<'tcx>, t: Ty<'tcx>) -> Option<(Ty<'tcx>, Ty<'tcx>)> {
+    tails(tcx, s, t).filter(|(s, t)| t.is_trait() && !s.is_trait())
+}
+
 impl<'tcx> Raw<'tcx> {
     fn mono<T: ty::TypeFoldable<TyCtxt<'tcx>>>(&self, v: T) -> T {
         self.inst.instantiate_mir_and_normalize_erasing_regions(self.tcx, TypingEnv::fully_monomorphized(), EarlyBinder::bind(self.tcx, v))
@@ -95,7 +126,7 @@ impl<'tcx> Raw<'tcx> {
 
     /// `find_tails_for_unsizing` then `create_mono_items_for_vtable_methods`, unfiltered.
     fn unsize(&mut self, s: Ty<'tcx>, t: Ty<'tcx>) {
-        let Some((s, t)) = self.tails(s, t) else { return };
+        let Some((s, t)) = tails(self.tcx, s, t) else { return };
         if !t.is_trait() || s.is_trait() {
             return;
         }
@@ -107,30 +138,6 @@ impl<'tcx> Raw<'tcx> {
                     self.out.push(*i);
                 }
             }
-        }
-    }
-
-    fn tails(&self, s: Ty<'tcx>, t: Ty<'tcx>) -> Option<(Ty<'tcx>, Ty<'tcx>)> {
-        let (tcx, env) = (self.tcx, TypingEnv::fully_monomorphized());
-        match (s.kind(), t.kind()) {
-            (&ty::Pat(s, _), &ty::Pat(t, _)) => self.tails(s, t),
-            (&ty::Ref(_, sp, _), &ty::Ref(_, tp, _) | &ty::RawPtr(tp, _)) | (&ty::RawPtr(sp, _), &ty::RawPtr(tp, _)) => {
-                Some(tcx.struct_lockstep_tails_for_codegen(sp, tp, env))
-            }
-            _ if s.boxed_ty().is_some() && t.boxed_ty().is_some() => {
-                Some(tcx.struct_lockstep_tails_for_codegen(s.boxed_ty()?, t.boxed_ty()?, env))
-            }
-            (&ty::Adt(sd, sa), &ty::Adt(_, ta)) => {
-                let lang = tcx.lang_items().coerce_unsized_trait()?;
-                let tr = ty::TraitRef::new(tcx, lang, [s, t]);
-                let Ok(ImplSource::UserDefined(ImplSourceUserDefinedData { impl_def_id, .. })) =
-                    tcx.codegen_select_candidate(env.as_query_input(tr)) else { return None };
-                let Some(CustomCoerceUnsized::Struct(k)) = tcx.coerce_unsized_info(*impl_def_id).ok()?.custom_kind else { return None };
-                let f = &sd.non_enum_variant().fields[k];
-                let (fs, ft) = (tcx.normalize_erasing_regions(env, f.ty(tcx, sa)), tcx.normalize_erasing_regions(env, f.ty(tcx, ta)));
-                self.tails(fs, ft)
-            }
-            _ => None,
         }
     }
 }
