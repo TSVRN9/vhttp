@@ -95,6 +95,7 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     crate::critic::acks::lemma_ack_findings(h, cfg, l, a, at.0, Seq::empty().push(p), Seq::empty().push(0), l.acts[at.1]->Opened_p, h3_seen(h, l, a).goaways, n.0);
     crate::critic::rtt::lemma_rtt_findings(h, cfg, l, a, l.acts[at.1], pkts(h, a)[at.1], at.0, at.1, n.0);
     crate::critic::drops::lemma_key_finding(h, cfg, l, a, at.0, l.acts[at.1]->Opened_p);
+    crate::critic::drops::lemma_rest_finding(h, cfg, Seq::empty().push(l), at.0, n.0 as nat, l.acts[at.1]->Opened_p);
     crate::critic::acts::lemma_act_findings(h, cfg, l, a, at.0, l.acts[at.1]);
     crate::critic::timers::lemma_timer_findings(h, cfg, l, a, at.0, l.acts[at.1], p.kind, pkts(h, a)[at.1], Seq::empty().push(p), Seq::empty().push(0));
 }

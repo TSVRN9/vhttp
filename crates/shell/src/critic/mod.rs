@@ -13,6 +13,7 @@ pub mod drops;
 pub mod fixed;
 pub mod frames;
 pub mod goaway;
+pub mod goodbye;
 pub mod hello;
 pub mod http;
 pub mod keys;
@@ -127,6 +128,9 @@ pub proof fn lemma_open_findings(
             alert::b_params(cfg, y.5, hello::a_dcid()),
         ) {
             alert::lemma_good_alert(cfg, now, y.5, from, d);
+            if goodbye::long_enough(now, x.0) {
+                goodbye::lemma_good_end(cfg, now, x.0, y.5, from, d);
+            }
         }
     }
     cost::lemma_turn_bound_is_a_constant();

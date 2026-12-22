@@ -95,6 +95,7 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-44 | Too strict: only the first ACK frame of a packet gives a sample; ours takes each. | `rtt::lemma_second_ack_unsampled` | 9002 §5.1 |
 | MM-45 | Too strict: old read keys are owed until three PTOs after the client's first packet under the new ones ("no more than" in the RFC); ours counts from its own update. | `drops::lemma_old_keys_kept_longer` | 9001 §6.5 |
 | MM-46 | Too strict: a window not full may not grow, also when the burst limit held the server back; the RFC excepts pacing, and ours does (`under_used`, phase-cl-stage). | `rtt::lemma_paced_window_stays` | 9002 §7.8 |
+| MM-47 | The datagram that begins a connection owes only its first packet: others coalesced in it are passed over, their violations too (`received_ok` asks nothing where `until_tick` is None). | `drops::lemma_first_datagram_rest` | 9000 §12.2 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it. MM-17, what is left: one draw may be every challenge to one address, so an
@@ -135,6 +136,7 @@ Against `master::accounts` (`critic/master_runs.rs`), whatever account is offere
 | The Version Negotiation run above | accepted, with no connection | `lemma_master_good_vn` |
 | Boot, clock, pool, the client Initial of RFC 9001 Appendix A.2 (its packet, keys and size; any 241 bytes of CRYPTO data) | accepted, with the connection it begins | `hello::lemma_good_first_packet` |
 | That run with CRYPTO data that begins no ClientHello, and the server's answer: one Initial with the alert 0x10a in a CONNECTION_CLOSE, its IDs and reset token drawn from the pool | accepted | `alert::lemma_good_alert` |
+| That run, then the closing period of 3,072,000 µs (three probe timeouts, no round trip measured yet) slept through and the state dropped: a connection from birth to end | accepted | `goodbye::lemma_good_end` |
 | A datagram sent before any of 1200 bytes came, and no Version Negotiation answer | rejected | `lemma_master_unprompted_send_rejects` |
 | A clock that runs back | rejected | `lemma_master_clock_back_rejects` |
 | A datagram whose time is not its turn's | rejected | `lemma_master_free_time_rejects` |

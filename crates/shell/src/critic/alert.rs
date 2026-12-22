@@ -95,19 +95,33 @@ pub open spec fn b_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, p:
     )
 }
 
-/// What the lemmas below need of the history and the packet, the datagram `d` left as it is.
-pub open spec fn alerted(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
+/// What the lemmas below need of the history and the packet, the datagram `d` left as it is: this run, or a longer one that
+/// begins so.
+pub open spec fn alert_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
     w: Seq<u8>) -> bool {
     &&& hello(h, cfg, read, from, d)
-    &&& h.len() == 5 && h[2] == (Ev::Rand { bytes: pool })
+    &&& h.len() >= 5 && h[2] == (Ev::Rand { bytes: pool })
     &&& h[4] == (Ev::Sent { now: read, to: from, bytes: w, ok: true })
-    &&& l == b_life(cfg, p, ch, pool)
+    &&& l.odcid == p.dcid && l.tp == b_tp(cfg, pool, p.dcid)
+    &&& l.tokens == Map::<u64, (int, int)>::empty().insert(0, (2, 8))
+    &&& l.acts.len() >= 3
+    &&& l.acts[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p })
+    &&& l.acts[1] == (Act::Tls { level: Level::Initial, data: ch, rand: 2 })
+    &&& l.acts[2] == (Act::Sent { at: 4, ps: Seq::empty().push(b_close(pool, p.scid)), gens: Seq::empty().push(0) })
     &&& pool.len() == crate::io::RAND_POOL
     &&& d.len() == 1200
     &&& ch.len() == 241 && ch[0] != tls::codes::HT_CLIENT_HELLO
     &&& p.kind is Initial && p.dcid.len() == 8 && p.scid.len() == 0
     &&& p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }]
     &&& server_tp_wf(b_params(cfg, pool, p.dcid))
+}
+
+/// This run.
+pub open spec fn alerted(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
+    w: Seq<u8>) -> bool {
+    &&& alert_first(h, cfg, l, p, ch, read, pool, from, d, w)
+    &&& h.len() == 5
+    &&& l == b_life(cfg, p, ch, pool)
 }
 
 /// The bytes sent are the packet's protection.
@@ -199,7 +213,7 @@ proof fn lemma_alert_frames(h: Seq<Ev>, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>)
 }
 
 /// The pool is a turn's draw, not boot's.
-proof fn lemma_turn_draw(h: Seq<Ev>)
+pub proof fn lemma_turn_draw(h: Seq<Ev>)
     requires
         h.len() > 2,
         h[1] is Clock,
@@ -231,7 +245,7 @@ proof fn lemma_alert_fed(h: Seq<Ev>, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>)
 }
 
 /// TLS stops with the alert.
-proof fn lemma_alert_stops(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ch: Seq<u8>)
+pub proof fn lemma_alert_stops(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ch: Seq<u8>)
     requires
         a.len() == 2,
         a[0] is Opened,
@@ -254,7 +268,7 @@ proof fn lemma_alert_stops(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ch
 // The close
 // ---------------------------------------------------------------------------------------------------------------------
 
-proof fn lemma_alert_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_alert_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         tls(h, cfg, l, a).2 == Some(ALERT_UNEXPECTED_MESSAGE),
         a.len() == 2,
@@ -288,7 +302,7 @@ proof fn lemma_close_shape(pool: Seq<u8>, to: Seq<u8>)
 }
 
 /// Nothing was sent before.
-proof fn lemma_nothing_out(h: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_nothing_out(h: Seq<Ev>, a: Seq<Act>)
     requires
         a.len() == 2,
         !(a[0] is Sent),
@@ -325,10 +339,10 @@ proof fn lemma_no_token(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64)
     }
 }
 
-proof fn lemma_alert_tp(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
+pub proof fn lemma_alert_tp(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
     w: Seq<u8>)
     requires
-        alerted(h, cfg, l, p, ch, read, pool, from, d, w),
+        alert_first(h, cfg, l, p, ch, read, pool, from, d, w),
         plain_header(d, p),
     ensures
         tp_ok(h, cfg, l, pool.subrange(0, 8)),
@@ -481,7 +495,7 @@ proof fn lemma_alert_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: 
 
 proof fn lemma_alert_fresh(h: Seq<Ev>, l: Life, pool: Seq<u8>, to: Seq<u8>)
     requires
-        h.len() == 5,
+        h.len() >= 5,
         h[1] is Clock,
         h[2] == (Ev::Rand { bytes: pool }),
         pool.len() == crate::io::RAND_POOL,
@@ -494,7 +508,7 @@ proof fn lemma_alert_fresh(h: Seq<Ev>, l: Life, pool: Seq<u8>, to: Seq<u8>)
 }
 
 /// Where the client is, and what came from there.
-proof fn lemma_alert_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64, from: Addr, d: Seq<u8>)
+pub proof fn lemma_alert_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64, from: Addr, d: Seq<u8>)
     requires
         hello(h, cfg, read, from, d),
         d.len() == 1200,
@@ -521,7 +535,7 @@ proof fn lemma_alert_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: 
 }
 
 /// It is not over for another reason than the alert.
-proof fn lemma_alert_only(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>)
+pub proof fn lemma_alert_only(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>)
     requires
         a.len() == 2,
         a[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
@@ -545,7 +559,7 @@ proof fn lemma_alert_only(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: 
 proof fn lemma_alert_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr,
     d: Seq<u8>, w: Seq<u8>, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        alerted(h, cfg, l, p, ch, read, pool, from, d, w),
+        alert_first(h, cfg, l, p, ch, read, pool, from, d, w),
         plain_header(d, p),
         sealed_as(w, pool, p),
         a.len() == 2,
@@ -625,7 +639,7 @@ proof fn lemma_alert_from(h: Seq<Ev>, a: Seq<Act>, from: Addr)
 /// `sent_allowed` of a datagram `h[4]` that holds closes only, clause by clause.
 proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        h.len() == 5 && h[4] is Sent && ev_now(h[4]) == time_of(h, a),
+        h.len() >= 5 && h[4] is Sent && ev_now(h[4]) == time_of(h, a),
         ps.len() == 1 && gens.len() == 1,
         ev_data(h[4]) == wire(h, cfg, l, a, ps, gens),
         ev_data(h[4]).len() <= 100,
@@ -653,7 +667,7 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
 proof fn lemma_alert_sizes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>, from: Addr, read: u64,
     w: Seq<u8>)
     requires
-        h.len() == 5 && h[4] == (Ev::Sent { now: read, to: from, bytes: w, ok: true }),
+        h.len() >= 5 && h[4] == (Ev::Sent { now: read, to: from, bytes: w, ok: true }),
         a.len() == 2,
         a[0] matches Act::Opened { at, .. } && at == 3 && ev_peer(h[3]) == from,
         a[1] matches Act::Tls { rand, .. } && rand == 2,
@@ -707,10 +721,10 @@ proof fn lemma_alert_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, 
     assert(drawn_at(h, 5, Use::Token, pool.subrange(8, 24), 2, 8));
 }
 
-proof fn lemma_alert_act_0(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
+pub proof fn lemma_alert_act_0(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
     w: Seq<u8>, n: nat)
     requires
-        alerted(h, cfg, l, p, ch, read, pool, from, d, w),
+        alert_first(h, cfg, l, p, ch, read, pool, from, d, w),
         plain_header(d, p),
         sealed_as(w, pool, p),
         opens_to(d, p.dcid, p, n),
@@ -721,25 +735,38 @@ proof fn lemma_alert_act_0(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
     lemma_hello_act(h, cfg, l, l.acts.take(0), p, read, from, d, n);
 }
 
-proof fn lemma_alert_act_1(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
+pub proof fn lemma_alert_act_1(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
     w: Seq<u8>, n: nat)
     requires
-        alerted(h, cfg, l, p, ch, read, pool, from, d, w),
+        alert_first(h, cfg, l, p, ch, read, pool, from, d, w),
         plain_header(d, p),
         sealed_as(w, pool, p),
         opens_to(d, p.dcid, p, n),
     ensures
         act_fine(h, cfg, l, l.acts.take(1), l.acts[1]),
 {
-    let a = l.acts;
-    lemma_alert_fed(h, a.take(1), p, ch);
-    lemma_step(h, cfg, l, a.take(1), a[1]);
+    lemma_tls_act(h, cfg, l, l.acts.take(1), p, ch);
 }
 
-proof fn lemma_alert_act_2(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
+proof fn lemma_tls_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>)
+    requires
+        a.len() == 1,
+        a[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
+        h.len() > 2 && h[1] is Clock && h[2] is Rand,
+        ch.len() == 241,
+        p.kind is Initial,
+        p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }],
+    ensures
+        act_fine(h, cfg, l, a, Act::Tls { level: Level::Initial, data: ch, rand: 2 }),
+{
+    lemma_alert_fed(h, a, p, ch);
+    lemma_step(h, cfg, l, a, Act::Tls { level: Level::Initial, data: ch, rand: 2 });
+}
+
+pub proof fn lemma_alert_act_2(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
     w: Seq<u8>, n: nat)
     requires
-        alerted(h, cfg, l, p, ch, read, pool, from, d, w),
+        alert_first(h, cfg, l, p, ch, read, pool, from, d, w),
         plain_header(d, p),
         sealed_as(w, pool, p),
         opens_to(d, p.dcid, p, n),
@@ -771,7 +798,7 @@ proof fn lemma_alert_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch
     }
 }
 
-proof fn lemma_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+pub proof fn lemma_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         a.len() > 0,
         !(a.last() is Gone),
@@ -881,7 +908,7 @@ proof fn lemma_alert_lives(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
     lemma_alert_life(h, cfg, l);
 }
 
-proof fn lemma_alert_taken_up(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, d: Seq<u8>, p: SpecPlain)
+pub proof fn lemma_alert_taken_up(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, d: Seq<u8>, p: SpecPlain)
     requires
         ls.len() == 1 && ls[0] == l,
         born(l) == 3,
@@ -931,7 +958,7 @@ pub proof fn lemma_good_alert(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: A
     lemma_good_alert_to(cfg, read, pool, from, a_datagram(ch), a_plain(ch), ch, 1200);
 }
 
-proof fn lemma_a_plain_header(ch: Seq<u8>)
+pub proof fn lemma_a_plain_header(ch: Seq<u8>)
     requires
         ch.len() == 241,
     ensures
@@ -943,7 +970,7 @@ proof fn lemma_a_plain_header(ch: Seq<u8>)
     lemma_plain_header(a_datagram(ch), keys, lg, a_plain(ch), 1200);
 }
 
-proof fn lemma_b_sealed(pool: Seq<u8>, p: SpecPlain)
+pub proof fn lemma_b_sealed(pool: Seq<u8>, p: SpecPlain)
     ensures
         sealed_as(rfc_protect_g(b_close(pool, p.scid), rfc_initial_keys(p.dcid).tx, false), pool, p),
 {

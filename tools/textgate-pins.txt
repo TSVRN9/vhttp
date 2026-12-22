@@ -569,6 +569,7 @@ mod crates/shell/src/critic/mod.rs pub drops ;
 mod crates/shell/src/critic/mod.rs pub fixed ;
 mod crates/shell/src/critic/mod.rs pub frames ;
 mod crates/shell/src/critic/mod.rs pub goaway ;
+mod crates/shell/src/critic/mod.rs pub goodbye ;
 mod crates/shell/src/critic/mod.rs pub hello ;
 mod crates/shell/src/critic/mod.rs pub http ;
 mod crates/shell/src/critic/mod.rs pub keys ;

@@ -203,4 +203,56 @@ pub proof fn lemma_key_finding(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     }
 }
 
+/// The packet `p` at `off` of the datagram `h[at]` opens under the connection's first keys after `a`, and by `b` was passed over.
+#[verifier::opaque]
+pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain) -> bool {
+    &&& gen_got(a) == 0 && gen_sent(a) == 0
+    &&& taken_ok(h, cfg, l, a, at, off, 0, a.len(), p)
+    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, 0, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
+    &&& !was_opened(b, p.kind, p.pn)
+    &&& !ending(h, cfg, l, b)
+}
+
+/// No later datagram may be treated so.
+pub proof fn lemma_packet_missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain)
+    requires
+        missed(h, cfg, l, a, b, at, off, p),
+    ensures
+        !all_opened(h, cfg, l, a, b, at),
+{
+    reveal(missed);
+    assert(tries_gen(h, cfg, l, a, p.kind, 0));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# The receiver of coalesced QUIC packets MUST
+//# individually process each QUIC packet and separately acknowledge
+//# them, as if they were received as the payload of different UDP
+//# datagrams.
+/// MM-47: the datagram that begins a connection owes nothing but its first packet: another packet in it, `p` at `off`, opens
+/// under the connection's keys and is passed over for good. `lemma_packet_missed`: in a later datagram that is refused.
+pub proof fn lemma_first_datagram_rest(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, off: nat, p: SpecPlain)
+    requires
+        ls.len() == 1,
+        born(ls[0]) == at,
+        until_tick(ls[0], tick_of(h, at)) is None,
+        !names_none(h, cfg, ls, at),
+        off > 0 && missed(h, cfg, ls[0], ls[0].acts.take(1), ls[0].acts, at, off, p),
+    ensures
+        received_ok(h, cfg, ls, at),
+{
+    crate::critic::hello::lemma_received_by_birth(h, cfg, ls, at);
+}
+
+/// MM-47, called.
+pub proof fn lemma_rest_finding(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, off: nat, p: SpecPlain)
+{
+    if ls.len() == 1 && missed(h, cfg, ls[0], ls[0].acts.take(1), ls[0].acts, at, off, p) {
+        lemma_packet_missed(h, cfg, ls[0], ls[0].acts.take(1), ls[0].acts, at, off, p);
+        if born(ls[0]) == at && until_tick(ls[0], tick_of(h, at)) is None && !names_none(h, cfg, ls, at) && off > 0 {
+            lemma_first_datagram_rest(h, cfg, ls, at, off, p);
+        }
+    }
+}
+
 } // verus!
