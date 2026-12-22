@@ -9,8 +9,8 @@
 //! - **Cost** (`cost_mir`): a `bounded <path> deg=<d> steps <= <text>` line means every completed
 //!   run of the root on well-typed arguments takes at most `p` steps at its entry frame, `<text>`
 //!   being `poly_text_spec(p)` (`theorem_cost` carried by `theorem_sim` and
-//!   `lemma_entry_premises`), and every run on more fuel than that returns or panics (`total_mir`,
-//!   `crate::total`).
+//!   `lemma_entry_premises`), every run on more fuel than that returns, panics or gets stuck (`total_mir`,
+//!   `crate::total`), and a run gets stuck only if it met UB (`crate::typed_x::stuck_ub`).
 use crate::json::{bytes_eq, parse};
 #[cfg(verus_keep_ghost)]
 use crate::json_inj::jeq;
@@ -296,11 +296,11 @@ pub open spec fn secrets_in(dec: Option<Option<Seq<bool>>>, lab: Seq<bool>) -> b
 
 /// What a `bounded ..` line claims: it is `bounded <path> deg=<d> steps <= <text>` for a root
 /// `insts[i]` and a bound `b` with `<text> == poly_text_spec(b)` in the root's parameter names,
-/// `<d> == deg_spec(b)`, and the cost and termination theorems hold.
+/// `<d> == deg_spec(b)`, the cost and termination theorems hold, and a run gets stuck only by UB (`stuck_ub`).
 pub open spec fn bounded_ok(m: MirCrate, pol: Policy, l: Seq<u8>) -> bool {
     exists|path: Seq<u8>, i: nat, b: Poly| #![trigger root_of(m, path, i), cost_mir(m, cpol(pol), i, b)]
         root_of(m, path, i) && inst_body(m, i) is Some && cost_mir(m, cpol(pol), i, b) && total_mir(m, cpol(pol), i, b)
-        && l == bounded_line(path, deg_spec(b), poly_text_spec(b, pnames(inst_body(m, i)->Some_0)))
+        && crate::typed_x::stuck_ub(m, cpol(pol), i) && l == bounded_line(path, deg_spec(b), poly_text_spec(b, pnames(inst_body(m, i)->Some_0)))
 }
 
 /// A line's first word is one of the report's: `root`, `bounded`, `reject`, `checked`,
@@ -1407,8 +1407,8 @@ fn none_line(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, acc: &mut Vec
 }
 
 /// One cost root's line. `Err` is a hard error: no fn for the root, an ambiguous key, or no reason.
-fn cost_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut Vec<Vec<u8>>) -> (res: Result<(), Vec<u8>>)
-    requires acc_ok(*m, *pol, old(acc)@),
+fn cost_root(m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut Vec<Vec<u8>>) -> (res: Result<(), Vec<u8>>)
+    requires tabs_ok(*m, *tb), acc_ok(*m, *pol, old(acc)@),
     ensures res is Ok ==> acc_ok(*m, *pol, final(acc)@),
 {
     let (p, infos) = match lower(m, pol, r.as_slice(), keys) {
@@ -1441,6 +1441,7 @@ fn cost_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut
     let (sums, _certs, whys) = ctcore::analyze(&p);
     if sums.len() > 0 {
         if let Some(poly) = &sums[0] {
+            if !crate::typed_x::typed_root(m, tb, pol, &infos, Ghost(r@), Ghost(p)) { return none_line(Ghost(*m), Ghost(*pol), acc, r, b"MirNotTyped"); }
             proof {
                 lemma_root_claim(*m, *pol, r@, p, infos@, _ls@);
                 theorem_cost_mir(*m, *pol, r@, p, infos@, _ls@, _certs@, sums@, *poly);
@@ -2228,13 +2229,14 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
             if !any { return Err(cat(b"no manifest root for analysed crate ", m.crate_name.as_slice())); }
         },
         Mode::Cost => {
+            let tb = match tabs(&m) { Some(t) => t, None => return Err(cat(b"dump: a table id past ID_CAP", b"")) };
             let mut k: usize = 0;
             while k < pol.cost_roots.len()
-                invariant acc_ok(m, pol, acc@),
+                invariant acc_ok(m, pol, acc@), tabs_ok(m, tb),
                 decreases pol.cost_roots.len() - k,
             {
                 if has_prefix_root(&pol.cost_roots[k], &m.crate_name) {
-                    cost_root(&m, &pol, &pol.cost_roots[k], &mut keys, &mut acc)?;
+                    cost_root(&m, &tb, &pol, &pol.cost_roots[k], &mut keys, &mut acc)?;
                 }
                 k += 1;
             }
