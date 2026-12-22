@@ -1,0 +1,13 @@
+diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_spec/qs_ensures.rs
+index 510b3ba9..f00af239 100644
+--- a/crates/quictls/src/api_spec/qs_ensures.rs
++++ b/crates/quictls/src/api_spec/qs_ensures.rs
+@@ -207,7 +207,7 @@ pub proof fn lemma_v_key_changes_refusal_rejects(s: SpecQuicServer, ev: Seq<Spec
+ pub open spec fn v_tp_refusal(c: SpecConn, b: Seq<u8>) -> bool {
+     match rfc_transport_params(b, true) {
+         Err(_) => allowed_tp_err(b) && c.v_client_scid_spec().len() <= MAX_CID_LEN,
+-        Ok(t) => t.initial_source_connection_id != Some(c.v_client_scid_spec()),
++        Ok(t) => true,
+     }
+ }
+ 

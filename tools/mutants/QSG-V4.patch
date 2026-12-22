@@ -1,0 +1,13 @@
+diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_spec/qs_ensures.rs
+index 510b3ba9..83aa7241 100644
+--- a/crates/quictls/src/api_spec/qs_ensures.rs
++++ b/crates/quictls/src/api_spec/qs_ensures.rs
+@@ -263,7 +263,7 @@ pub open spec fn v_apply_refusal(s: SpecQuicServer, ev: Seq<SpecTlsEvent>, code:
+     ||| code == TRANSPORT_PARAMETER_ERROR && exists|i: int|
+         0 <= i < ev.len() && ev[i] is PeerParams
+             && v_tp_refusal(s.v_conn_spec(), ev[i]->PeerParams_0)
+-    ||| code == INTERNAL_ERROR && exists|i: int|
++    ||| exists|i: int|
+         0 <= i < ev.len() && ev[i] is Complete && (forall|j: int| 0 <= j < i ==> !(ev[j] is PeerParams))
+             && v_complete_refusal(s.v_conn_spec())
+ }
