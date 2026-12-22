@@ -78,6 +78,43 @@ pub open spec fn conn_close_kept(old: SpecConn, new: SpecConn) -> bool {
     !(old.v_phase_spec() is Open) ==> !(new.v_phase_spec() is Open) && new.v_close_spec() == old.v_close_spec()
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10
+//# An endpoint MAY discard connection state if it does not have a
+//# validated path on which it can send packets; see Section 8.2.
+/// No path but the active one may be sent on under a connection ID the peer has not retired, and none it issued is
+/// unused (§9.5): the connection has nowhere to go when the active path's ID is retired.
+pub open spec fn conn_stranded(c: SpecConn) -> bool {
+    let e = c.cids.peer_cids.entries();
+    let ps = c.paths.paths;
+    &&& forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3
+    &&& forall|q: PathId| #[trigger] ps.has(q) && q != ps.active_spec() ==> !(crate::path::usable(ps.path(q)) && (ps.path(q).dcid
+        matches Some(d) && crate::cid::peer_has_cid(e, d)))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# If the packet number for sending
+//# reaches 2^62-1, the sender MUST close the connection without sending
+//# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
+//# a Stateless Reset (Section 10.3) in response to further packets that
+//# it receives.
+/// Live space `k` can number no packet more: its numbers are used up, or four bytes no longer tell the next one from
+/// those the peer has not acknowledged (§17.1).
+pub open spec fn conn_pn_spent(c: SpecConn, k: PacketKind) -> bool {
+    let s = c.v_sent(k);
+    c.v_live(k) && (s.next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(s.next_pn_spec(), s.largest_acked_spec(), 4))
+}
+
+/// The ground of a silent end off the timers, for every op but `poll_transmit` and `on_timeout` (`v_timed_out`): a
+/// connection it Closed is `conn_stranded`. It composes, as a Closed connection keeps its paths and the peer's IDs.
+pub open spec fn conn_rx_ended(old: SpecConn, new: SpecConn) -> bool {
+    new.v_phase_spec() is Closed && (old.v_phase_spec() is Closed ==> conn_stranded(old)) ==> conn_stranded(new)
+}
+
+/// The same for `poll_transmit`: a connection it Closed had a live space that can number no packet.
+pub open spec fn conn_tx_ended(old: SpecConn, new: SpecConn) -> bool {
+    new.v_phase_spec() is Closed && !(old.v_phase_spec() is Closed) ==> exists|k: PacketKind| #[trigger] conn_pn_spent(new, k)
+}
+
 /// H34F-R7 (no revival, RFC 9000 §10: a closed connection's streams end with it): the phase never returns to Open,
 /// streams that go away leave the phase out of Open (a close), and streams appear only while Open. The phase is the
 /// marker, not `dead`: the teardown reaps `dead` to `None` (`drop_dead`, from `backlog_step` and `free_teardown`), so
@@ -449,6 +486,67 @@ impl Connection {
         &&& !(o.phase_spec() is Open) ==> c.close_spec() == o.close_spec()
     }
 
+    /// `rx_ended` over the view.
+    pub(super) proof fn lemma_conn_rx_ended(o: Connection, c: Connection)
+        ensures
+            Connection::rx_ended(o, c) <==> conn_rx_ended(o.view_spec(), c.view_spec()),
+    {
+        super::bridge::lemma_bridge_phase_spec();
+        Connection::lemma_stranded_view(o);
+        Connection::lemma_stranded_view(c);
+    }
+
+    proof fn lemma_stranded_view(c: Connection)
+        ensures
+            c.stranded() <==> conn_stranded(c.view_spec()),
+    {
+        let v = c.view_spec();
+        assert(v.paths.paths == c.paths && v.cids.peer_cids == c.peer_cids);
+        assert(forall|q: PathId| #[trigger] c.is_home(q) == (crate::path::usable(c.paths.path(q)) && (c.paths.path(q).dcid
+            matches Some(d) && crate::cid::peer_has_cid(c.peer_cids.entries(), d))));
+        if conn_stranded(v) {
+            assert forall|q: PathId| #[trigger] c.paths.has(q) && q != c.paths.active_spec() implies !c.is_home(q) by {
+                assert(v.paths.paths.has(q));
+            }
+        }
+        if c.stranded() {
+            assert forall|q: PathId| #[trigger] v.paths.paths.has(q) && q != v.paths.paths.active_spec() implies !(crate::path::usable(
+                v.paths.paths.path(q)) && (v.paths.paths.path(q).dcid matches Some(d) && crate::cid::peer_has_cid(v.cids.peer_cids.entries(), d))) by {
+                assert(c.paths.has(q) && !c.is_home(q));
+            }
+        }
+    }
+
+    /// `tx_ended` over the view.
+    pub(super) proof fn lemma_conn_tx_ended(o: Connection, c: Connection)
+        requires
+            Connection::tx_ended(o, c),
+        ensures
+            conn_tx_ended(o.view_spec(), c.view_spec()),
+    {
+        reveal(Connection::pn_out);
+        super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_live();
+        super::bridge::lemma_bridge_sent();
+        if c.phase_spec() is Closed && !(o.phase_spec() is Closed) {
+            let k = choose|k: PacketKind| #[trigger] c.live(k) && c.pn_spent(k);
+            assert(conn_pn_spent(c.view_spec(), k)) by {
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
+        }
+    }
+
+    /// An op that closes nothing silently, and keeps the paths and the peer's IDs.
+    pub(super) proof fn lemma_rx_ended_kept(o: Connection, c: Connection)
+        requires
+            c.phase_spec() is Closed ==> o.phase_spec() is Closed && c.paths == o.paths && c.peer_cids.entries() == o.peer_cids.entries(),
+        ensures
+            conn_rx_ended(o.view_spec(), c.view_spec()),
+    {
+        assert(c.phase_spec() is Closed ==> forall|q: PathId| #[trigger] c.is_home(q) == o.is_home(q));
+        Connection::lemma_conn_rx_ended(o, c);
+    }
+
     /// `no_revival` is `conn_no_revival` over the view: streams appear only while Open (`wf_streams`).
     pub(super) proof fn lemma_no_revival(o: Connection, c: Connection)
         requires
@@ -536,7 +634,7 @@ impl Connection {
         &&& ev_appended(o.events@, c.events@)
         &&& Connection::no_revival(o, c)
         // RFC 9000 §10: a silent end has its ground (cids.rs).
-        &&& Connection::ended(o, c)
+        &&& Connection::rx_ended(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
                 Some(s1) => peer_step(s0, s1, n) && peer_limits_kept(s0, s1),
@@ -563,7 +661,7 @@ impl Connection {
         requires
             o.wf(),
             Connection::streams_cut(o, c),
-            Connection::ended(o, c),
+            Connection::rx_ended(o, c),
         ensures
             Connection::streams_rx(o, c),
             Connection::ev_load(o, c) == 0,
@@ -686,7 +784,7 @@ impl Connection {
     pub open(super) spec fn streams_tx(o: Connection, c: Connection) -> bool {
         &&& c.events == o.events
         &&& Connection::no_revival(o, c)
-        &&& Connection::ended(o, c)
+        &&& Connection::tx_ended(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
                 Some(s1) => peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
@@ -701,7 +799,7 @@ impl Connection {
         requires
             o.wf(),
             Connection::streams_cut(o, c),
-            Connection::ended(o, c),
+            Connection::tx_ended(o, c),
         ensures
             Connection::streams_tx(o, c),
     {
