@@ -4,8 +4,9 @@
 //!   (`qs_next_timeout_kp`: it covers every deadline the connection and its key phase act on), so a wait until the earliest timer sleeps
 //!   past no deadline;
 //! - `woke_ok`: a turn with a timer due runs `on_timeout` on a due slot and leaves that slot's timer later than the
-//!   turn's clock, so the wait cannot spin, unless the turn sent `MAX_POLLS` datagrams (the loop's end is carryover
-//!   sc-cf-poll-termination) or its random pool gave no fresh connection IDs (`starved`; the next turn draws again).
+//!   turn's clock, so the wait cannot spin, unless the turn sent `MAX_POLLS` datagrams (one transmit unit sends at most
+//!   `MAX_POLL_DGRAMS`, fewer: quic's conn/poll_term.rs) or its random pool gave no fresh connection IDs (`starved`; the
+//!   next turn draws again).
 use vstd::prelude::*;
 
 #[allow(unused_imports)]

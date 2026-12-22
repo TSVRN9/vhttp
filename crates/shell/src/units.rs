@@ -284,6 +284,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         ensures
             final(self).wf(),
             sent_ok(old(self).view(), slot, now, final(self).view()),
+            polled_out(slot, now, final(self).view()),
             admitted_ok(old(self).view(), final(self).view()),
             unit_frame(old(self).view(), final(self).view(), Some(slot)),
             sent_later(old(self).view(), slot, now, final(self).view()),

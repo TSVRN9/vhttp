@@ -156,6 +156,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         v.stash is None,
         v.log == Seq::<TlsCall>::empty(),
         !v.h3s.conn.v_peer_tp_known_spec(),
+        v.tls.hs.phase is Start,
         v.h3s.conn.v_phase_spec() is Open && v.h3s.conn.v_live(PacketKind::Initial) ==> v.h3s.conn.v_crypto_base_spec(
             PacketKind::Initial,
         ) == 0,
@@ -168,6 +169,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
+    reveal(qsg_known_ok);
 }
 
 /// `accept`'s charge past the connection: its parameters' getter and encoding, TLS's start, TLS's first step and
@@ -411,8 +413,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let lp = s.local_params(Tracked(b));
         // The buffer's slot writes (ruling R8).
-        tick(Tracked(b), (MAX_SERVER_TP_LEN + 1) as u64);
-        let mut tpb: CapVec<u8> = CapVec::new(MAX_SERVER_TP_LEN);
+        let mut tpb: CapVec<u8> = CapVec::with_slots_b(MAX_SERVER_TP_LEN, Tracked(b));
         serialize_server_params_c(lp, &mut tpb, Tracked(b));
         proof {
             tpb.lemma_wf();

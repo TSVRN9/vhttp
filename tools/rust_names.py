@@ -42,7 +42,7 @@ class Fail(Exception):
 
 
 def outside_names(root):
-    """The proof methods vstd and vest_lib give: OUTSIDE, read at the versions named there, which Cargo.lock must still have."""
+    """The proof methods vstd gives: OUTSIDE, read at the version named there, which Cargo.lock must still have."""
     try:
         lock = open(os.path.join(root, 'Cargo.lock'), encoding='utf-8').read()
     except OSError:
@@ -821,7 +821,7 @@ class Tree:
             hits = {h for h in hits if not isinstance(h, Fn) or h.has_self}
             if any(isinstance(h, Fn) for h in hits):
                 return self.finish(f, n, p, hits, generic=gen)
-        if GHOST.match(n) and n not in self.outside:   # no std, vstd or vest_lib method has this name
+        if GHOST.match(n) and n not in self.outside:   # no std or vstd method has this name
             one = {h.path for h in cand}
             traits = {self.decl(h) for h in cand}
             if len(one) == 1:

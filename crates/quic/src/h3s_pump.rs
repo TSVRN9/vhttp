@@ -15,7 +15,9 @@ use crate::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::trans::*;
 #[cfg(verus_keep_ghost)]
-use crate::conn::conn_rec_kept;
+use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec;
+#[cfg(verus_keep_ghost)]
+use crate::conn::{conn_no_revival, conn_rec_kept};
 use crate::payload::PacketKind;
 use crate::recv_stream::{StreamEvent, SpecStreamEvent};
 use crate::api::conn::ConnApi;
@@ -83,6 +85,15 @@ pub open spec fn pump_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& c1.cids == c0.cids
     // The handshake deadline stays accept's.
     &&& c1.hs.hs_dl == c0.hs.hs_dl
+    &&& pump_tp_kept(c1, c0)
+}
+
+/// The peer's transport parameters stay, and the stream table goes only when the connection leaves Open. Opaque: the
+/// pump's loops carry it, only the lemmas below read it.
+#[verifier::opaque]
+pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
+    &&& c1.hs.peer_tp == c0.hs.peer_tp
+    &&& conn_no_revival(c0, c1)
 }
 
 pub proof fn lemma_pump_kept_refl(c: SpecConn)
@@ -91,6 +102,7 @@ pub proof fn lemma_pump_kept_refl(c: SpecConn)
 {
     lemma_keeps_later_refl(c);
     reveal(conn_rec_kept);
+    reveal(pump_tp_kept);
 }
 
 pub proof fn lemma_pump_kept_trans(c2: SpecConn, c1: SpecConn, c0: SpecConn)
@@ -102,6 +114,7 @@ pub proof fn lemma_pump_kept_trans(c2: SpecConn, c1: SpecConn, c0: SpecConn)
 {
     lemma_keeps_later_trans(c2, c1, c0);
     reveal(conn_rec_kept);
+    reveal(pump_tp_kept);
 }
 
 /// What `pump_kept` gives of `h3s_ensures_pump`'s connection clauses.
@@ -120,9 +133,12 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         crate::api_spec::conn_paths::conn_paths_kept(c0, c1),
         c1.cids == c0.cids,
         c1.hs.hs_dl == c0.hs.hs_dl,
+        c1.hs.peer_tp == c0.hs.peer_tp,
+        conn_no_revival(c0, c1),
 {
     lemma_keeps_later_crypto_kept(c1, c0);
     lemma_keeps_later_live_drained(c1, c0);
+    reveal(pump_tp_kept);
 }
 
 pub proof fn lemma_pump_kept_write(c0: SpecConn, c1: SpecConn, id: u64, d: Seq<u8>, fin: bool, r: Result<usize, ()>)
@@ -134,6 +150,7 @@ pub proof fn lemma_pump_kept_write(c0: SpecConn, c1: SpecConn, id: u64, d: Seq<u
         c1.lc == c0.lc,
 {
     reveal(conn_rec_kept);
+    reveal(pump_tp_kept);
     assert(c1.v_keeps_later(c0));
     assert(c1.v_out_log() == c0.v_out_log());
     assert((c1.rs is Some) == (c0.rs is Some));
@@ -147,6 +164,7 @@ pub proof fn lemma_pump_kept_reset(c0: SpecConn, c1: SpecConn, id: u64, code: u6
         c1.v_events_spec() == c0.v_events_spec(),
 {
     reveal(conn_rec_kept);
+    reveal(pump_tp_kept);
     assert(c1.v_keeps_later(c0));
     assert(c1.v_out_log() == c0.v_out_log());
     assert((c1.rs is Some) == (c0.rs is Some));
@@ -160,6 +178,7 @@ pub proof fn lemma_pump_kept_stop(c0: SpecConn, c1: SpecConn, id: u64, code: u64
         c1.v_events_spec() == c0.v_events_spec(),
 {
     reveal(conn_rec_kept);
+    reveal(pump_tp_kept);
     assert(c1.v_keeps_later(c0));
     assert(c1.v_out_log() == c0.v_out_log());
     assert((c1.rs is Some) == (c0.rs is Some));
@@ -174,6 +193,9 @@ pub proof fn lemma_pump_kept_release(c0: SpecConn, c1: SpecConn, id: u64)
         c1.lc == c0.lc,
 {
     reveal(conn_rec_kept);
+    reveal(pump_tp_kept);
+    lemma_unfold_v_phase_spec(c0);
+    lemma_unfold_v_phase_spec(c1);
     assert(c1.v_keeps_later(c0));
     assert(c1.v_out_log() == c0.v_out_log());
     assert((c1.rs is Some) == (c0.rs is Some));
@@ -187,6 +209,7 @@ pub proof fn lemma_pump_kept_close(c0: SpecConn, c1: SpecConn, code: u64, app: b
         c1.v_events_spec() == c0.v_events_spec(),
 {
     reveal(conn_rec_kept);
+    reveal(pump_tp_kept);
     assert(c1.v_keeps_later(c0));
     assert(c1.v_out_log() == c0.v_out_log());
     assert((c1.rs is Some) == (c0.rs is Some));
@@ -199,6 +222,9 @@ pub proof fn lemma_pump_kept_poll(c0: SpecConn, c1: SpecConn, o0: Seq<StreamEven
         pump_kept(c1, c0),
 {
     reveal(conn_rec_kept);
+    reveal(pump_tp_kept);
+    lemma_unfold_v_phase_spec(c0);
+    lemma_unfold_v_phase_spec(c1);
 }
 
 
@@ -599,6 +625,75 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
+    /// `apply_one`'s reset: drops the stream's queued writes, then resets it.
+    #[verifier::spinoff_prover]
+    fn reset_with(
+        &mut self,
+        stream_id: u64,
+        code: u64,
+        Ghost(rest): Ghost<Seq<SpecStreamEvent>>,
+        Ghost(ex): Ghost<Option<u64>>,
+        Ghost(tail): Ghost<Seq<SpecStreamEvent>>,
+        Ghost(nw): Ghost<SpecOutput>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf_at(rest, ex),
+            ex == Some(stream_id),
+            h3s_batch_ok(old(self).es@, rest),
+            h3s_batch_pend(old(self).h3.view(), old(self).pend.view(), tail),
+            h3s_write_ok(old(self).conn.view(), old(self).h3.view(), old(self).es@, old(self).pend.view(), tail, nw),
+            old(b).n() >= 0x8_0000,
+        ensures
+            final(self).wf_at(rest, ex),
+            h3s_batch_ok(final(self).es@, rest),
+            h3s_batch_pend(final(self).h3.view(), final(self).pend.view(), tail),
+            h3s_write_ok(final(self).conn.view(), final(self).h3.view(), final(self).es@, final(self).pend.view(), tail, nw),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
+            final(self).h3.view() == old(self).h3.view(),
+            final(self).started == old(self).started,
+            final(self).h3_closed == old(self).h3_closed,
+            final(self).held == old(self).held,
+            pq_kept_order(old(self).pend.view(), final(self).pend.view()),
+            old(b).n() - final(b).n() <= 0x8_0000,
+    {
+        proof {
+            lemma_conn_cost_values();
+            lemma_order_refl(self.pend.view());
+        }
+        let ghost c0 = self.conn.view();
+        let ghost v0 = self.pend.view();
+        self.pend.remove_id(stream_id);
+        proof {
+            let v1 = self.pend.view();
+            if pq_has(v0, stream_id) {
+                let k = choose|k: int|
+                    0 <= k < v0.len() && v0[k].id == stream_id && pq_swapped(v0, v1, k);
+                lemma_within_swapped(v0, v1, k);
+                lemma_order_swapped(v0, v1, k);
+                lemma_ra_swapped(c0, self.h3.view(), self.es@, v0, v1, k, rest, ex);
+            } else {
+                lemma_within_refl(v0);
+            }
+            lemma_qsize_within(v0, v1, self.goaways as nat);
+            lemma_pend_within(c0, self.h3.view(), self.es@, v0, v1, tail);
+            lemma_write_within(c0, self.h3.view(), self.es@, v0, v1, tail, nw);
+        }
+        let c = h3s_wire_code(code);
+        let ghost c1 = self.conn.view();
+        self.conn.stream_reset(stream_id, c, Tracked(b));
+        proof {
+            self.conn.lemma_wf();
+            lemma_rx_step_of_by(c1, self.conn.view(), None, Some(stream_id));
+            lemma_g_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+            lemma_write_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view(), tail, nw);
+            lemma_pump_kept_reset(c1, self.conn.view(), stream_id, c);
+            lemma_batch_step(c1, self.conn.view(), self.h3.view(), self.es@, rest);
+        }
+        self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
+    }
+
     /// Carries out one of h3's outputs: a write joins the pending queue (it always fits: `h3s_write_ok`, rulings
     /// H34F-R16, H34F-R17), a reset drops the stream's queued writes and resets it, the rest go to the connection or the
     /// application. `tail` is the batch still to feed, `nw` the next write among h3's outputs (kept joinable while `o`
@@ -685,35 +780,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 }
             },
             Output::ResetStream { stream_id, code } => {
-                let ghost v0 = self.pend.view();
-                self.pend.remove_id(stream_id);
-                proof {
-                    let v1 = self.pend.view();
-                    if pq_has(v0, stream_id) {
-                        let k = choose|k: int|
-                            0 <= k < v0.len() && v0[k].id == stream_id && pq_swapped(v0, v1, k);
-                        lemma_within_swapped(v0, v1, k);
-                        lemma_order_swapped(v0, v1, k);
-                        lemma_ra_swapped(c0, self.h3.view(), self.es@, v0, v1, k, rest, ex);
-                    } else {
-                        lemma_within_refl(v0);
-                    }
-                    lemma_qsize_within(v0, v1, self.goaways as nat);
-                    lemma_pend_within(c0, self.h3.view(), self.es@, v0, v1, tail);
-                    lemma_write_within(c0, self.h3.view(), self.es@, v0, v1, tail, nw);
-                }
-                let c = h3s_wire_code(code);
-                let ghost c1 = self.conn.view();
-                self.conn.stream_reset(stream_id, c, Tracked(b));
-                proof {
-                    self.conn.lemma_wf();
-                    lemma_rx_step_of_by(c1, self.conn.view(), None, Some(stream_id));
-                    lemma_g_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
-                    lemma_write_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view(), tail, nw);
-                    lemma_pump_kept_reset(c1, self.conn.view(), stream_id, c);
-                    lemma_batch_step(c1, self.conn.view(), self.h3.view(), self.es@, rest);
-                }
-                self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
+                self.reset_with(stream_id, code, Ghost(rest), Ghost(ex), Ghost(tail), Ghost(nw), Tracked(b));
             },
             Output::StopSending { stream_id, code } => {
                 let c = h3s_wire_code(code);
@@ -1694,6 +1761,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
             old(b).n() - final(b).n() <= x_feedall(rest),
     {
+        // The queue's trace passes through unopened: `lemma_path_cat` joins the steps' (rlimit).
+        hide(pq_path);
         let ghost h_start = self.h3.view();
         let ghost mut path = seq![self.pend.view()];
         let ghost a0 = app@;
@@ -1703,6 +1772,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let mut k: usize = 0;
         proof {
             lemma_pump_kept_refl(self.conn.view());
+            assert(pq_path(self.pend.view(), self.pend.view(), path)) by {
+                reveal(pq_path);
+            }
             assert(rest.take(0) =~= Seq::<SpecStreamEvent>::empty());
             assert(event_views(evs@) == rest);
             assert(rest.skip(0) =~= rest);

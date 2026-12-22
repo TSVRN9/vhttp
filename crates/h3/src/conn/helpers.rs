@@ -640,9 +640,7 @@ pub(crate) fn new_preamble_c(Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<u
     proof {
         lemma_preamble_bytes();
     }
-    tick(Tracked(bud), 1);
-    tick(Tracked(bud), 10);
-    let mut r: CapVec<u8> = CapVec::new(10);
+    let mut r: CapVec<u8> = CapVec::with_slots_b(10, Tracked(bud));
     r.push(0);
     put_frame_header_c(FRAME_SETTINGS, 7, &mut r, Tracked(bud));
     put_varint_c(SETTINGS_MAX_FIELD_SECTION_SIZE, &mut r, Tracked(bud));
@@ -704,9 +702,7 @@ pub(crate) fn new_goaway_c(id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: C
     }
     let hl = varint_len(FRAME_GOAWAY) + varint_len(pl as u64);
     let total = hl + pl;
-    tick(Tracked(bud), 1);
-    tick(Tracked(bud), total as u64);
-    let mut r: CapVec<u8> = CapVec::new(total);
+    let mut r: CapVec<u8> = CapVec::with_slots_b(total, Tracked(bud));
     put_frame_header_c(FRAME_GOAWAY, pl as u64, &mut r, Tracked(bud));
     put_varint_c(id, &mut r, Tracked(bud));
     proof {
@@ -735,9 +731,7 @@ fn encode_section_c(r: &Response, fs: u64, Tracked(bud): Tracked<&mut Budget>) -
         lemma_resp_fields_size(r@);
     }
     let enc_cap = fs + 2;
-    tick(Tracked(bud), 1);
-    tick(Tracked(bud), enc_cap);
-    let mut enc: CapVec<u8> = CapVec::new(enc_cap as usize);
+    let mut enc: CapVec<u8> = CapVec::with_slots_b(enc_cap as usize, Tracked(bud));
     let sn = x_status_name();
     let sv = x_status_value(r.status);
     proof {
@@ -783,9 +777,7 @@ fn frame_wire_c(r: &Response, enc: &CapVec<u8>, Tracked(bud): Tracked<&mut Budge
         0
     };
     let total: u64 = hh as u64 + enc_len as u64 + hd as u64 + body_len as u64;
-    tick(Tracked(bud), 1);
-    tick(Tracked(bud), total);
-    let mut data: CapVec<u8> = CapVec::new(total as usize);
+    let mut data: CapVec<u8> = CapVec::with_slots_b(total as usize, Tracked(bud));
     put_frame_header_c(FRAME_HEADERS, enc_len as u64, &mut data, Tracked(bud));
     let Ghost(_c1) = data.push_slice_b(enc.as_slice(), Tracked(bud));
     if body_len > 0 {
@@ -917,11 +909,7 @@ pub(crate) fn write_body_b(id: u64, body: &[u8], fin: bool, out: &mut CapVec<Out
         0
     };
     let total: u64 = hd as u64 + body_len as u64;
-    tick(Tracked(bud), 1);
-    if total > 0 {
-        tick(Tracked(bud), total);
-    }
-    let mut data: CapVec<u8> = CapVec::new(total as usize);
+    let mut data: CapVec<u8> = CapVec::with_slots_b(total as usize, Tracked(bud));
     if body_len > 0 {
         put_frame_header_c(FRAME_DATA, body_len as u64, &mut data, Tracked(bud));
         let Ghost(_c) = data.push_slice_b(body, Tracked(bud));

@@ -51,10 +51,11 @@ pub open spec fn conn_rec_step(old: SpecConn, new: SpecConn) -> bool {
 }
 
 /// An op that does not send leaves the recovery's weight no higher (QC6CUT2-R3): batching, a pump step, a discard
-/// (`api::recovery::rec_weight`).
+/// (`api::recovery::rec_weight`), and the burst gate live (`burst_live`).
 #[verifier::opaque]
 pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& v_rec_measure(new) <= v_rec_measure(old)
+    &&& old.v_burst_live() ==> new.v_burst_live()
     &&& (new.rs is Some) == (old.rs is Some)
 }
 
@@ -67,6 +68,9 @@ pub proof fn lemma_rs_kept_view(o: Connection, c: Connection)
         #[trigger] conn_rec_kept(o.view_spec(), c.view_spec()),
 {
     reveal(conn_rec_kept);
+    super::bridge::lemma_bridge_phase_spec();
+    assert(o.view_spec().v_phase_spec() == o.phase_spec());
+    assert(c.view_spec().v_phase_spec() == c.phase_spec());
 }
 
 /// A view is `conn_rec_kept` of itself (the satisfiability witnesses' no-op steps).
@@ -81,6 +85,7 @@ pub proof fn lemma_rec_kept_refl(z: SpecConn)
 pub proof fn lemma_rec_kept_same(a: SpecConn, b: SpecConn)
     requires
         a.rs == b.rs,
+        b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
     ensures
         conn_rec_kept(a, b),
 {
@@ -118,8 +123,27 @@ impl Connection {
     }
 
     /// What an op that does not send leaves of the budgeted chain's recovery (QC6CUT2-R3): its presence, and its
-    /// weight no higher. `conn_rec_kept` over the views.
+    /// weight no higher, and the burst gate live. `conn_rec_kept` over the views.
     pub open(super) spec fn rs_kept(o: Connection, c: Connection) -> bool {
+        &&& c.rec_w() <= o.rec_w()
+        &&& Connection::burst_kept(o, c)
+    }
+
+    /// The burst gate is live on an Open connection (RFC 9002 §7.7, `burst_ok`): while the limit leaves no room for a
+    /// packet, a record is in flight, so an ACK or a timer that opens a new allowance is still to come. A connection that
+    /// is not Open sends nothing the limit gates.
+    pub open spec fn burst_live(&self) -> bool {
+        self.phase_spec() is Open ==> crate::api::recovery::burst_ok_opt(self.rs_view())
+    }
+
+    /// An op leaves the burst gate live.
+    pub open(super) spec fn burst_kept(o: Connection, c: Connection) -> bool {
+        o.burst_live() ==> c.burst_live()
+    }
+
+    /// `rs_kept`'s weight half: what a frame of a packet in progress leaves. Its ACK may take the last record out of flight
+    /// with the burst spent; the packet's own allowance (`after_frames_b`) then opens the gate, or the connection closes.
+    pub open(super) spec fn rw_kept(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
     }
 

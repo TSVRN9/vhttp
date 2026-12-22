@@ -235,6 +235,21 @@ fn cost_report() {
     assert!(ls.iter().all(|l| l.starts_with("bounded tiny::") && l.contains(" deg=0 steps <= ")), "{r}");
 }
 
+/// A root whose MIR does not meet `typed`'s rules has no bound: `tiny::tiny` reading `_5` before any write of it, or
+/// writing a `u8` to a `usize` local. (rustc emits neither; the core program of each is still bounded.)
+#[test]
+fn cost_needs_typed_mir() {
+    let t = std::str::from_utf8(TINY).unwrap();
+    for (from, to) in [
+        (r#"{"Assign":[{"local":5,"projection":[]},{"BinaryOp":["BitAnd""#, r#"{"Assign":[{"local":2,"projection":[]},{"BinaryOp":["BitAnd""#),
+        (r#"{"Assign":[{"local":4,"projection":[]},{"Use""#, r#"{"Assign":[{"local":2,"projection":[]},{"Use""#),
+    ] {
+        assert_eq!(t.matches(from).count(), 1, "{from}");
+        let r = run(t.replacen(from, to, 1).as_bytes(), &["cost-root tiny::tiny\n"], Mode::Cost).unwrap();
+        assert_eq!(r, "none tiny::tiny MirNotTyped\n");
+    }
+}
+
 // ------------------------------------------------------------------ report helpers (review M5)
 
 /// `tiny.json` renamed to crate `c` (its fns keep their `tiny::` paths).

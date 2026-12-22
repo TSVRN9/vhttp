@@ -690,6 +690,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             let c0 = v0.h3s.conn;
             let c1 = self.view().h3s.conn;
             self.s.lemma_wf();
+            lemma_tp_kept_of(c1, c0);
             lemma_core_kept(v0, self.view());
             lemma_cost_floor(self.s.mem_len(), 0, 0);
             lemma_backlog_events(c0, c1);

@@ -1655,7 +1655,7 @@ impl Connection {
             reveal(crate::crx::crx_ok);
         }
         self.complete = true;
-        proof { reveal(parts::wf_solo); }
+        proof { reveal(parts::wf_solo); reveal(parts::wf_pn); }
         self.hs_done = HsDone::Pending;
         self.spin = rand[128] & 1 == 1;
         self.issue_cids(rand);

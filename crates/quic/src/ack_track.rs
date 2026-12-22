@@ -156,6 +156,11 @@ impl RecvPns {
         self.received@
     }
 
+    /// The space was never discarded: every packet number it ever processed is one it can still tell (`is_duplicate`).
+    pub open spec fn whole(&self) -> bool {
+        self.received_pns() == self.seen()
+    }
+
     pub closed spec fn wf(&self) -> bool {
         &&& ranges_wf(self.ranges@, self.floor, self.seen@)
         &&& match self.largest {
@@ -855,6 +860,7 @@ impl RecvPns {
             final(self).eliciting_since_ack() == 0,
             final(self).unreported() == Set::<u64>::empty(),
             !final(self).has_new_spec(),
+            !final(self).ack_only_allowed_spec(),
             final(self).eliciting_rcvd() == old(self).eliciting_rcvd(),
             final(self).ack_only_sent() == old(self).ack_only_sent() + (if ack_only {
                 1nat
