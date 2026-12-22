@@ -237,9 +237,9 @@ pub proof fn lemma_part_cost(m: nat)
     quictls::api::lemma_qs_cost_values();
     let a = quictls::api::c_qs_byte();
     let u = quictls::api::c_qs_unit() + 0x1_0000 * 25;
-    assert(B_PUMP == 4096 && QS_EVENTS_CAP == 0x10_0264);
+    assert(B_PUMP == 4096 && QS_EVENTS_CAP == 0x10_0150);
     assert(x_q(B_PUMP as nat) == a * 4097 + u);
-    assert(x_q(QS_EVENTS_CAP as nat) == a * 1049189 + u);
+    assert(x_q(QS_EVENTS_CAP as nat) == a * 1048913 + u);
 }
 
 /// The route table at its caps (`table_wf`) is within `ROUTE_N` entries.
