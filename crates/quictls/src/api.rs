@@ -801,6 +801,8 @@ pub proof fn sat_QuicServerApi(
     fin: bool,
 )
     requires
+        // sat_qs_receive's datagram bound (RFC 9001 section 6.6 integrity limit)
+        d.len() <= integ_limit(),
         v_crypto_held_ok(c),
         h3s_conn_refl(c),
         !(c.v_phase_spec() is Open),
