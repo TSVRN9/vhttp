@@ -139,14 +139,14 @@ pub open spec fn vobj(o: XObj) -> Obj {
     Obj { addr: o.addr as nat, size: o.bytes@.len(), align: o.align as nat, live: true, kind: o.kind, wr: o.wr, bytes: vbs(o.bytes@) }
 }
 
-pub open spec fn covers(w: Wr, id: nat, j: nat) -> bool { w.id == id && w.off <= j < w.off + w.n }
+pub open spec fn wr_at(w: Wr, id: nat, j: nat) -> bool { w.id == id && w.off <= j < w.off + w.n }
 
 /// `last[j]` is one past the time of the last write to byte `j` of object `id`, 0 if there was none.
 #[verifier::opaque]
 pub open spec fn last_ok(log: Seq<Wr>, id: nat, last: Seq<u32>) -> bool {
     &&& forall|k: int| 0 <= k < log.len() ==> (#[trigger] log[k]).n > 0
-    &&& forall|j: nat, k: int| j < last.len() && 0 <= k < log.len() && #[trigger] covers(log[k], id, j) ==> k < last[j as int]
-    &&& forall|j: nat| j < last.len() && #[trigger] last[j as int] > 0 ==> last[j as int] <= log.len() && covers(log[last[j as int] - 1], id, j)
+    &&& forall|j: nat, k: int| j < last.len() && 0 <= k < log.len() && #[trigger] wr_at(log[k], id, j) ==> k < last[j as int]
+    &&& forall|j: nat| j < last.len() && #[trigger] last[j as int] > 0 ==> last[j as int] <= log.len() && wr_at(log[last[j as int] - 1], id, j)
 }
 
 pub open spec fn obj_ok(o: Option<Box<XObj>>, g: Obj, strict: bool, log: Seq<Wr>, id: int) -> bool {
@@ -315,14 +315,14 @@ proof fn lemma_unwritten(log: Seq<Wr>, t: nat, id: nat, last: Seq<u32>, off: nat
     reveal(last_ok);
     if unwritten(log, t, id, off, n) {
         assert forall|j: int| off <= j < off + n implies #[trigger] last[j] <= t by {
-            if last[j] > t { let k = last[j] - 1; assert(covers(log[k], id, j as nat)); assert(log[k].id != id || apart(log[k].off, log[k].n, off, n)); }
+            if last[j] > t { let k = last[j] - 1; assert(wr_at(log[k], id, j as nat)); assert(log[k].id != id || apart(log[k].off, log[k].n, off, n)); }
         };
     }
     if forall|j: int| off <= j < off + n ==> #[trigger] last[j] <= t {
         assert forall|k: int| t <= k < log.len() implies (#[trigger] log[k]).id != id || apart(log[k].off, log[k].n, off, n) by {
             if log[k].id == id && !apart(log[k].off, log[k].n, off, n) {
                 let j = if log[k].off >= off { log[k].off } else { off };
-                assert(covers(log[k], id, j));
+                assert(wr_at(log[k], id, j));
                 assert(last[j as int] <= t);
             }
         };
@@ -396,10 +396,10 @@ proof fn lemma_last_push(log: Seq<Wr>, id: nat, last: Seq<u32>, w: Wr, last2: Se
 {
     reveal(last_ok);
     let l2 = log.push(w);
-    assert forall|j: nat, k: int| j < last2.len() && 0 <= k < l2.len() && #[trigger] covers(l2[k], id, j) implies k < last2[j as int] by {
-        if k < log.len() { assert(l2[k] == log[k]); assert(covers(log[k], id, j)); }
+    assert forall|j: nat, k: int| j < last2.len() && 0 <= k < l2.len() && #[trigger] wr_at(l2[k], id, j) implies k < last2[j as int] by {
+        if k < log.len() { assert(l2[k] == log[k]); assert(wr_at(log[k], id, j)); }
     };
-    assert forall|j: nat| j < last2.len() && #[trigger] last2[j as int] > 0 implies last2[j as int] <= l2.len() && covers(l2[last2[j as int] - 1], id, j) by {
+    assert forall|j: nat| j < last2.len() && #[trigger] last2[j as int] > 0 implies last2[j as int] <= l2.len() && wr_at(l2[last2[j as int] - 1], id, j) by {
         if !(w.off <= j < w.off + w.n) { assert(last[j as int] > 0); }
     };
 }
@@ -410,11 +410,11 @@ proof fn lemma_last_other(log: Seq<Wr>, id: nat, last: Seq<u32>, w: Wr)
 {
     reveal(last_ok);
     let l2 = log.push(w);
-    assert forall|j: nat, k: int| j < last.len() && 0 <= k < l2.len() && #[trigger] covers(l2[k], id, j) implies k < last[j as int] by {
-        if k < log.len() { assert(l2[k] == log[k]); assert(covers(log[k], id, j)); }
+    assert forall|j: nat, k: int| j < last.len() && 0 <= k < l2.len() && #[trigger] wr_at(l2[k], id, j) implies k < last[j as int] by {
+        if k < log.len() { assert(l2[k] == log[k]); assert(wr_at(log[k], id, j)); }
     };
-    assert forall|j: nat| j < last.len() && #[trigger] last[j as int] > 0 implies last[j as int] <= l2.len() && covers(l2[last[j as int] - 1], id, j) by {
-        assert(covers(log[last[j as int] - 1], id, j));
+    assert forall|j: nat| j < last.len() && #[trigger] last[j as int] > 0 implies last[j as int] <= l2.len() && wr_at(l2[last[j as int] - 1], id, j) by {
+        assert(wr_at(log[last[j as int] - 1], id, j));
     };
 }
 

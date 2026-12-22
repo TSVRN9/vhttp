@@ -254,6 +254,17 @@ pub fn x_rchecked(c: &Cx, op: &BinOp, x: &XEV, y: &XEV, dt: Ty) -> (r: X<Vec<XB>
     x_build2(os, XEV { ty: x.ty, bs: v }, XEV { ty: x.ty, bs: o }, n)
 }
 
+/// `x` is a pointer, of 16 bytes and with a `usize` for its metadata if it is to a slice or `str`.
+fn x_meta_ok(c: &Cx, x: &XEV, dt: Ty) -> (r: bool)
+    requires cx_ok(*c),
+    ensures r == (pointee(*c.m, x.ty) matches Some(q) && (has_len(*c.m, q) ==> x.bs@.len() == 16 && prim(*c.m, dt) == Some(CTy::Usize))),
+{
+    match x_pointee(c, x.ty) {
+        Some(q) => !matches!(x_rigid(c, q), Some(RigidTy::Slice(_) | RigidTy::Str)) || (x.bs.len() == 16 && matches!(x_prim(c, dt), Some(CTy::Usize))),
+        None => false,
+    }
+}
+
 pub fn x_runary(c: &Cx, op: &UnOp, x: &XEV, dt: Ty) -> (r: X<Vec<XB>>)
     requires cx_ok(*c),
     ensures r_bs(r, runary(*c.m, *op, vev(*x), dt)),
@@ -267,7 +278,7 @@ pub fn x_runary(c: &Cx, op: &UnOp, x: &XEV, dt: Ty) -> (r: X<Vec<XB>>)
             Some(it) => { let a = x_int_val(&x.bs)?; if is_signed(&it) { x_int_res(c, dt, &it, unop_exec(&CUn::Neg, &it, a)) } else { unsup() } },
             None => unsup(),
         },
-        UnOp::PtrMetadata => if x_pointee(c, x.ty).is_none() { unsup() } else if x.bs.len() == 16 { Ok(x_part(&x.bs, 8, 8)) }
+        UnOp::PtrMetadata => if !x_meta_ok(c, x, dt) { unsup() } else if x.bs.len() == 16 { Ok(x_part(&x.bs, 8, 8)) }
             else if x.bs.len() == 8 { let e: Vec<XB> = Vec::new(); proof { assert(vbs(e@) =~= seq![]); } Ok(e) } else { unsup() },
         UnOp::Unknown(_) => unsup(),
     }
@@ -680,6 +691,7 @@ pub fn x_rval(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, rv: &Rvalue, dt: Ty) -> (r
     hide(ragg);
     hide(rref);
     hide(runary);
+    hide(gd_ok);
     hide(get);
     hide(rdiscr);
     match rv {
@@ -690,7 +702,13 @@ pub fn x_rval(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, rv: &Rvalue, dt: Ty) -> (r
         Rvalue::Use(x, _) => { let v = x_oper(c, b, mem, fr, x)?; x_same(v, dt) },
         Rvalue::BinaryOp(op, x, y) => { let u = x_oper(c, b, mem, fr, x)?; let w = x_oper(c, b, mem, fr, y)?; x_rbin(c, mem, op, &u, &w, dt) },
         Rvalue::CheckedBinaryOp(op, x, y) => { let u = x_oper(c, b, mem, fr, x)?; let w = x_oper(c, b, mem, fr, y)?; x_rchecked(c, op, &u, &w, dt) },
-        Rvalue::UnaryOp(op, x) => { let v = x_oper(c, b, mem, fr, x)?; x_runary(c, op, &v, dt) },
+        Rvalue::UnaryOp(op, x) => {
+            let v = x_oper(c, b, mem, fr, x)?;
+            if c.env.strict && matches!(op, UnOp::PtrMetadata) {
+                match x_split(&v.bs) { Ok((p, _)) => x_inactive(c, mem, &p)?, Err(Halt::Gave) => return Err(Halt::Gave), Err(Halt::E(_)) => {} }
+            }
+            x_runary(c, op, &v, dt)
+        },
         Rvalue::Cast(ck, x, to) => { if *to != dt { return unsup(); } let v = x_oper(c, b, mem, fr, x)?; x_rcast(c, ck, v, *to) },
         Rvalue::Aggregate(ak, ops) => { let vs = x_opers(c, b, mem, fr, ops)?; x_ragg(c, ak, vs, dt) },
         Rvalue::Repeat(x, k) => { let v = x_oper(c, b, mem, fr, x)?; x_repeat(c, v, k, dt) },

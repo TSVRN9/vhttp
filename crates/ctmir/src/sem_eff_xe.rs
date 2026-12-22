@@ -394,6 +394,31 @@ fn x_fld_is(c: &Cx, pl: &XPl, i: usize, ft: Ty) -> (r: bool)
     match x_fld_tys(c, pl.ty, match pl.var { Some(k) => k, None => 0 }) { Some(ts) => i < ts.len() && ts[i] == ft, None => false }
 }
 
+fn x_one_var(c: &Cx, t: Ty) -> (r: bool)
+    requires cx_ok(*c),
+    ensures r == one_var(*c.m, t),
+{
+    match x_rigid(c, t) {
+        Some(RigidTy::Adt(_, _)) => match x_row(c, t) { Some(a) => matches!(a.kind, AdtKind::Struct), None => false },
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn x_is_union(c: &Cx, t: Ty) -> (r: bool)
+    requires cx_ok(*c),
+    ensures r == is_union(*c.m, t),
+{
+    match x_rigid(c, t) { Some(RigidTy::Adt(_, _)) => match x_row(c, t) { Some(a) => matches!(a.kind, AdtKind::Union), None => false }, _ => false }
+}
+
+fn x_thin_ok(c: &Cx, pl: &XPl) -> (r: bool)
+    requires cx_ok(*c),
+    ensures r == thin_ok(*c.m, vpl(*pl)),
+{
+    pl.meta.is_some() || x_szal(c, pl.ty).is_some()
+}
+
 /// `fld_pl`.
 pub fn x_fld_pl(c: &Cx, mem: &XMem, pl: XPl, i: usize, ft: Ty) -> (r: X<XPl>)
     requires cx_ok(*c), mem_ok(*mem),
@@ -403,13 +428,13 @@ pub fn x_fld_pl(c: &Cx, mem: &XMem, pl: XPl, i: usize, ft: Ty) -> (r: X<XPl>)
     let o = match pl.var {
         Some(k) => match x_var_offs(l, k) { Some(os) => x_off_at(os, i), None => None },
         None => match &l.fields {
-            FieldsShape::Union(_) => Some(0),
-            FieldsShape::Arbitrary { .. } => if x_is_enum(c, pl.ty) { None } else { match x_var_offs(l, 0) { Some(os) => x_off_at(os, i), None => None } },
+            FieldsShape::Union(_) => if x_is_union(c, pl.ty) { Some(0) } else { None },
+            FieldsShape::Arbitrary { .. } => if !x_one_var(c, pl.ty) || !matches!(l.variants, VariantsShape::Single { .. }) { None } else { match x_var_offs(l, 0) { Some(os) => x_off_at(os, i), None => None } },
             _ => None,
         },
     };
     let (o, fl) = match (o, x_layout(c, ft)) { (Some(o), Some(fl)) => (o, fl), _ => return unsup() };
-    if !x_fld_is(c, &pl, i, ft) { return unsup(); }
+    if !x_fld_is(c, &pl, i, ft) || !x_thin_ok(c, &pl) { return unsup(); }
     let uns = x_unsz(fl);
     let al = if uns { x_dsz(c, mem, ft, &pl.meta, c.fuel)?.1 } else { 1 };
     let d = match x_round(o as u64, al) { Some(d) => d, None => return Err(Halt::Gave) };
@@ -440,6 +465,7 @@ pub fn x_elem_pl(c: &Cx, mem: &XMem, pl: &XPl, i: u64) -> (r: X<XPl>)
 {
     let n = x_pl_len(c, pl)?;
     let (e, z) = match x_elem(c, pl.ty) { Some(x) => x, None => return unsup() };
+    if !x_thin_ok(c, pl) { return unsup(); }
     if i >= n { return ub(Uk::Index); }
     let d = match x_disp(i, z) { Some(d) => d, None => return Err(Halt::Gave) };
     let p = x_shift(mem, &pl.p, d)?;
@@ -491,6 +517,14 @@ fn x_subslice(c: &Cx, mem: &XMem, pl: XPl, from: u64, to: u64, from_end: bool) -
     Ok(XPl { p, meta: Some(x_word(hi - from)), ty: pl.ty, var: pl.var })
 }
 
+/// `covers`.
+fn x_covers(c: &Cx, mem: &XMem, q: Ty, p: &XPV, meta: &Option<XPV>) -> (r: X<bool>)
+    requires st_ok(*c, *mem),
+    ensures r matches Ok(b) ==> b == covers(*c.m, mem.g@, q, vpv(*p), vopv(*meta)), r matches Err(h) ==> h is Gave,
+{
+    match x_dsz(c, mem, q, meta, c.fuel) { Ok((n, _)) => Ok(n == 0 || x_target(mem, p, n).is_some()), Err(Halt::Gave) => Err(Halt::Gave), Err(Halt::E(_)) => Ok(false) }
+}
+
 /// `proj`.
 pub fn x_proj(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, pl: XPl, pe: &ProjectionElem) -> (r: X<XPl>)
     requires st_ok(*c, *mem),
@@ -501,6 +535,7 @@ pub fn x_proj(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, pl: XPl, pe: &ProjectionEl
             Some(q) => {
                 let v = x_get(c, mem, &pl)?;
                 let (p, meta) = x_split(&v.bs)?;
+                if c.env.strict && !x_covers(c, mem, q, &p, &meta)? { return ub(Uk::Pointer); }
                 Ok(XPl { p, meta, ty: q, var: None })
             },
             None => unsup(),
@@ -518,7 +553,7 @@ pub fn x_proj(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, pl: XPl, pe: &ProjectionEl
         },
         ProjectionElem::Subslice { from, to, from_end } => x_subslice(c, mem, pl, *from, *to, *from_end),
         ProjectionElem::Downcast(k) => {
-            if !x_is_enum(c, pl.ty) { return unsup(); }
+            if !x_is_enum(c, pl.ty) || pl.var.is_some() { return unsup(); }
             if c.env.strict && x_pl_active(c, mem, &pl)? != *k { return ub(Uk::Inactive); }
             Ok(XPl { p: pl.p, meta: pl.meta, ty: pl.ty, var: Some(*k) })
         },
@@ -540,6 +575,7 @@ pub fn x_place(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, p: &Place) -> (r: X<XPl>)
     ensures r_pl(r, place(*c.m, ev(c.env), *b, mem.g@, vfr(*fr), *p)),
 {
     hide(proj);
+    hide(gd_ok);
     let mut pl = x_loc_pl(b, mem, fr, p.local)?;
     let ps = &p.projection;
     let ghost base = vpl(pl);
@@ -550,7 +586,13 @@ pub fn x_place(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, p: &Place) -> (r: X<XPl>)
         decreases ps.len() - k,
     {
         pl = match x_proj(c, b, mem, fr, pl, &ps[k]) {
-            Ok(q) => q,
+            Ok(q) => match x_inactive(c, mem, &q.p) {
+                Ok(_) => q,
+                Err(h) => {
+                    proof { if h is E { lemma_projs_err(*c.m, ev(c.env), *b, mem.g@, vfr(*fr), base, ps@, (k + 1) as nat, ps@.len()); } }
+                    return Err(h);
+                },
+            },
             Err(h) => {
                 proof { if h is E { lemma_projs_err(*c.m, ev(c.env), *b, mem.g@, vfr(*fr), base, ps@, (k + 1) as nat, ps@.len()); } }
                 return Err(h);

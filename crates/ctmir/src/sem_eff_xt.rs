@@ -560,6 +560,11 @@ pub fn x_gd_ok(c: &Cx, mem: &XMem, p: &XPV) -> (r: X<bool>)
     requires cx_ok(*c), mem_ok(*mem),
     ensures r matches Ok(b) ==> b == gd_ok(*c.m, mem.g@, vpv(*p)), r matches Err(h) ==> h is Gave,
 {
+    if let Some(XProv::Obj { id, .. }) = &p.prov {
+        if *id as usize >= mem.objs.len() { return Ok(false); }
+        proof { assert(obj_ok(mem.objs@[*id as int], mem.g@.objs[*id as int], mem.strict, mem.g@.log, *id as int)); }
+        if mem.objs[*id as usize].is_none() { return Ok(false); }
+    }
     match &p.prov {
         Some(XProv::Obj { id, since, gd: Some(gd) }) => {
             let ghost sg = vgds(gd@);

@@ -54,7 +54,9 @@ pub open spec fn root_at(am: AMap, r: Root) -> Option<Rg> {
 pub open spec fn rg_offs(m: MirCrate, t: Ty, var: Option<nat>) -> Option<Seq<MachineSize>> {
     match (layout(m, t), var) {
         (Some(l), Some(k)) => var_offs(l, k),
-        (Some(l), None) => if l.fields is Arbitrary && !is_enum(m, t) { var_offs(l, 0) } else { None },
+        (Some(l), None) => if l.fields is Union {
+            if is_union(m, t) && fld_tys(m, t, 0) is Some { Some(Seq::new(fld_tys(m, t, 0)->Some_0.len(), |_i: int| MachineSize { num_bits: 0 })) } else { None }
+        } else if l.fields is Arbitrary && one_var(m, t) && l.variants is Single { var_offs(l, 0) } else { None },
         _ => None,
     }
 }
@@ -64,8 +66,8 @@ pub open spec fn rg_len(m: MirCrate, r: Rg) -> Option<nat> { match r.len { Some(
 
 /// One path step, as `sem_eff_ev::proj` moves a place.
 pub open spec fn rg_step(m: MirCrate, r: Rg, p: PE) -> Option<Rg> {
-    match p {
-        PE::Variant(k) => if is_enum(m, r.ty) { Some(Rg { var: Some(k), ..r }) } else { None },
+    if rg_size(m, r.ty, r.len) is None { None } else { match p {
+        PE::Variant(k) => if is_enum(m, r.ty) && r.var is None { Some(Rg { var: Some(k), ..r }) } else { None },
         PE::Field(i) => {
             let k = match r.var { Some(k) => k, None => 0 };
             match (fld_tys(m, r.ty, k), rg_offs(m, r.ty, r.var)) {
@@ -83,7 +85,7 @@ pub open spec fn rg_step(m: MirCrate, r: Rg, p: PE) -> Option<Rg> {
             (Some((x, z)), Some(n)) => if i < n { Some(Rg { id: r.id, off: r.off + i * z, ty: x, len: None, var: None, gd: r.gd }) } else { None },
             _ => None,
         },
-    }
+    } }
 }
 
 /// The region `n` steps of `path` from `r`.
@@ -127,7 +129,7 @@ pub open spec fn wpart(w: Seq<bool>, off: nat, n: nat) -> Seq<bool> { Seq::new(n
 pub open spec fn seen_at(m: MirCrate, r: Rg, q: Ty, d: Option<PV>) -> bool {
     match d {
         None => r.ty == q && r.len is None && r.var is None,
-        Some(c) => (r.ty == q && r.len == Some(c.addr)) || (r.len is None && r.var is None && rigid(m, r.ty) is Some && rigid(m, r.ty)->Some_0 is Array
+        Some(c) => (r.ty == q && r.len == Some(c.addr) && r.var is None && rigid(m, q) is Some && rigid(m, q)->Some_0 is Slice) || (r.len is None && r.var is None && rigid(m, r.ty) is Some && rigid(m, r.ty)->Some_0 is Array
             && rigid(m, q) is Some && rigid(m, q)->Some_0 is Slice && elem(m, r.ty) == elem(m, q) && arr_len(m, r.ty) == Some(c.addr)),
     }
 }
@@ -166,7 +168,7 @@ pub open spec fn rep(m: MirCrate, mem: Mem, am: AMap, v: Val, t: Ty, bs: Seq<AB>
                             off + n <= mem.objs[id as int].size ==> rep(m, mem, am, *b, q, part(mem.objs[id as int].bytes, off, n), mask(mem, id, off, n, t0))
                         })
                     },
-                    None => false,
+                    None => true,
                 },
                 Err(_) => true,
             },
@@ -232,16 +234,28 @@ pub open spec fn arr_ok(m: MirCrate, t: Ty) -> bool {
     }
 }
 
+/// A scalar has its integer's size, a pattern type is one of a scalar or a raw pointer, and a reference to an array or
+/// to a type of one value is one word.
+pub open spec fn scalar_ok(m: MirCrate, t: Ty) -> bool {
+    &&& prim(m, strip_pat(m, t)) matches Some(it) ==> (szal(m, t) matches Some((n, _)) ==> n == pbytes(it))
+    &&& rigid(m, t) matches Some(RigidTy::Pat(b, _)) ==> prim(m, b) is Some || (rigid(m, b) matches Some(RigidTy::RawPtr(_, _)))
+    &&& rigid(m, t) matches Some(RigidTy::Ref(_, q, _)) ==> (rigid(m, q) matches Some(RigidTy::Array(_, _))) || unit_like(m, q, tfuel(m), true) is Some
+        ==> (szal(m, t) matches Some((n, _)) ==> n == 8)
+}
+
 /// **Every layout row places fields apart**, as rustc's do (Reference, "Type layout"): in an array, elements by the
 /// stride, which is their size, and as many as the type says; and a type of one value has a size.
 pub open spec fn lay_ok(m: MirCrate) -> bool {
-    &&& forall|t: Ty, k: nat| (#[trigger] fld_tys(m, t, k)) is Some && szal(m, t) is Some && !(adt_row(m, t) matches Some(a) && a.kind is Union) ==> {
+    &&& forall|t: Ty, k: nat| (#[trigger] fld_tys(m, t, k)) is Some && szal(m, t) is Some && !(rigid(m, t)->Some_0 is Adt && adt_row(m, t)->Some_0.kind is Union) ==> {
         let ts = fld_tys(m, t, k)->Some_0;
         var_offs(layout(m, t)->Some_0, k) matches Some(os) ==> flds_ok(m, ts, os, szal(m, t)->Some_0.0) && tag_ok(m, t, k, ts, os)
     }
+    &&& forall|t: Ty, i: int| is_union(m, t) && szal(m, t) is Some && fld_tys(m, t, 0) is Some && 0 <= i < fld_tys(m, t, 0)->Some_0.len()
+        && (#[trigger] szal(m, #[trigger] fld_tys(m, t, 0)->Some_0[i])) is Some ==> szal(m, fld_tys(m, t, 0)->Some_0[i])->Some_0.0 <= szal(m, t)->Some_0.0
     &&& forall|t: Ty| (#[trigger] rigid(m, t)) is Some && rigid(m, t)->Some_0 is Array && layout(m, t) is Some ==> arr_ok(m, t)
     &&& forall|t: Ty| (#[trigger] rigid(m, t)) is Some && rigid(m, t)->Some_0 is Slice && elem(m, t) is Some ==>
         (szal(m, elem(m, t)->Some_0.0) matches Some((y, _)) ==> y == elem(m, t)->Some_0.1)
+    &&& forall|t: Ty| (#[trigger] rigid(m, t)) is Some ==> scalar_ok(m, t)
     &&& forall|t: Ty| (#[trigger] unit_like(m, t, tfuel(m), true)) is Some && layout(m, t) is Some ==> szal(m, t) is Some
 }
 
