@@ -195,7 +195,7 @@ impl Connection {
             assert(self.wf_hist());
             let e = self.peer_cids.entries();
             let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).1@ == c;
-            if crate::api_spec::cid_hist::cids_once(self.peer_cids.received_cids()) {
+            if crate::api_spec::cid_hist::cid_once(self.peer_cids.received_cids(), c) {
                 assert forall|r: PathId| !#[trigger] crate::api_spec::cid_hist::cid_held(self.paths, r, c) by {
                     if crate::api_spec::cid_hist::cid_held(self.paths, r, c) {
                         assert(crate::api_spec::cid_hist::cid_held(self.paths, r, e[i].1@));

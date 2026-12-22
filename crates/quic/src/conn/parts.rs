@@ -187,7 +187,7 @@ pub(crate) open spec fn wf_log_paths(out_log: Seq<SpecOutDatagram>, paths: Paths
     &&& forall|i: int| 0 <= i < out_log.len() ==> super::hist::dgram_held(paths, #[trigger] out_log[i])
 }
 
-/// §9.5 over the history of sends: the paths that ever held one CID of a peer that never repeats one are joined
+/// §9.5 over the history of sends: the paths that ever held one CID, issued once by the peer, are joined
 /// by the peer's own reuse of ours (`cid_joined`), the handshake path was given the client's Source Connection ID, and
 /// while the connection may send (not `closed`) every DCID in use is in its path's history (`hist_open`).
 #[verifier::opaque]
@@ -200,7 +200,7 @@ pub(crate) open spec fn wf_hist(
     client_scid: Seq<u8>,
 ) -> bool {
     &&& crate::api_spec::cid_hist::cid_held(paths, hs_path, client_scid)
-    &&& crate::api_spec::cid_hist::cids_once(received) ==> forall|c: Seq<u8>| #[trigger] crate::api_spec::cid_hist::cid_joined(paths, c)
+    &&& forall|c: Seq<u8>| crate::api_spec::cid_hist::cid_once(received, c) ==> #[trigger] crate::api_spec::cid_hist::cid_joined(paths, c)
     &&& !closed ==> super::hist::hist_open(paths, entries, received)
 }
 

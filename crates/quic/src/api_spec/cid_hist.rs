@@ -39,25 +39,28 @@ pub open spec fn cid_chain(ps: Paths, c: Seq<u8>, ch: Seq<PathId>, p: PathId, q:
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
 //# As a trivial example, this means the same connection ID
 //# MUST NOT be issued more than once on the same connection.
-/// The peer issued no connection ID under two sequence numbers (its duty; we keep only the active ones, so a repeat of
-/// a retired one is not detected).
-pub open spec fn cids_once(rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>) -> bool {
-    forall|s: u64, t: u64| #[trigger] rc.dom().contains(s) && #[trigger] rc.dom().contains(t) && rc[s].0 == rc[t].0 ==> s == t
+/// The peer issued `c` under one sequence number (its duty; we keep only the active CIDs, so a repeat of a retired one
+/// is not detected). Of `c` alone: a peer that repeats some other CID takes nothing from what is said of `c`.
+pub open spec fn cid_once(rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>, c: Seq<u8>) -> bool {
+    forall|s: u64, t: u64| #[trigger] rc.dom().contains(s) && #[trigger] rc.dom().contains(t) && rc[s].0 == c && rc[t].0 == c
+        ==> s == t
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
 //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
 //# more than one destination address.
 /// §9.5 over every pair of packets ever sent, in any space: two datagrams to different addresses carry one Destination
-/// Connection ID only if the peer's own reuse of a CID of ours leads from one address to the other. More than one step
+/// Connection ID, one the peer issued once, only if the peer's own reuse of a CID of ours leads from one address to
+/// the other. More than one step
 /// is the MAY applied again: the peer moves from A to B under one CID, then from B to C under another. A conjunct of
 /// `conn_inv` (`ConnApi::lemma_wf`), so it holds after every call: the evidence for a reuse is there when it is sent.
 #[verifier::opaque]
 pub open spec fn cid_reuse_ok(v: SpecConn) -> bool {
-    cids_once(v.cids.peer_cids.received_cids()) ==> forall|i: int, a: int, j: int, b: int|
+    forall|i: int, a: int, j: int, b: int|
         0 <= i < v.out_log.len() && 0 <= a < v.out_log[i].packets.len() && 0 <= j < v.out_log.len() && 0 <= b
             < v.out_log[j].packets.len() && (#[trigger] v.out_log[i].packets[a]).dcid == (
-        #[trigger] v.out_log[j].packets[b]).dcid ==> v.out_log[i].path == v.out_log[j].path || exists|ch: Seq<PathId>| #[trigger]
+        #[trigger] v.out_log[j].packets[b]).dcid && cid_once(v.cids.peer_cids.received_cids(), v.out_log[i].packets[a].dcid)
+            ==> v.out_log[i].path == v.out_log[j].path || exists|ch: Seq<PathId>| #[trigger]
             cid_chain(v.paths.paths, v.out_log[i].packets[a].dcid, ch, v.out_log[i].path, v.out_log[j].path)
 }
 
@@ -75,7 +78,7 @@ pub proof fn lemma_cid_reuse_empty(v: SpecConn)
 /// address, unless the peer used one of our CIDs on `p` and on some other path.
 pub proof fn lemma_cid_reuse_rejects(v: SpecConn, i: int, a: int, j: int, b: int)
     requires
-        cids_once(v.cids.peer_cids.received_cids()),
+        cid_once(v.cids.peer_cids.received_cids(), v.out_log[i].packets[a].dcid),
         0 <= i < v.out_log.len(),
         0 <= a < v.out_log[i].packets.len(),
         0 <= j < v.out_log.len(),
