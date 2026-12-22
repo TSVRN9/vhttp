@@ -84,6 +84,8 @@ pub struct SpecRecBatch {
     pub gen: u32,
     pub records: Seq<SpecRecord>,
     pub next: nat,
+    /// When the batch was made, the latest receipt of an acknowledgment in another space (`pc_floor`).
+    pub floor: u64,
 }
 
 /// The recovery state, field names as wt-6's spec D1 (at e725e0f) gives them, with the counters D9, D11 and D18 name
@@ -106,6 +108,9 @@ pub struct SpecRecovery {
     pub ack_only_last: Seq<Option<(u64, u64, PathId)>>,
     /// The next record sent in the space gets `acked_before` (D10).
     pub mark_next: Seq<bool>,
+    /// Per space, when an ACK last newly acknowledged a packet of it (0: never), kept past the space's discard (RFC 9002
+    /// §7.6.2 across spaces).
+    pub acked_at: Seq<u64>,
     pub space_bytes: Seq<Map<PathId, u64>>,
     pub space_count: Seq<nat>,
     pub space_gen: Seq<u32>,

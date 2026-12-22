@@ -158,7 +158,7 @@ pub proof fn lemma_push_link(
         forall|t: u64| backlog_by(v, t) && (forall|j: int| 0 <= j < m.len() ==> (#[trigger] m[j]).time <= t) ==> #[trigger] backlog_by(w, t),
 {
     let i = sp(k);
-    let x = SpecRecBatch { lost, space: i as nat, gen: v.space_gen[i], records: m, next: 0 };
+    let x = SpecRecBatch { lost, space: i as nat, gen: v.space_gen[i], records: m, next: 0, floor: pc_floor(v, k) };
     assert(w.backlog == v.backlog.push(x));
     assert(left_of(x) =~= m);
     let r = a + m + c;

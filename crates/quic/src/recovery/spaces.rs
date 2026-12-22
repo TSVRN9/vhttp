@@ -71,7 +71,7 @@ pub proof fn lemma_cnt_push(v: SpecRecovery, w: SpecRecovery, k: PacketKind, los
         rec_cnt(w) == rec_cnt(v),
         w.records_total == v.records_total,
 {
-    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0 };
+    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(v, k) };
     lemma_sums_push(v.backlog, x, v.space_gen, sp(k) as nat, 0);
     assert(w.backlog == v.backlog.push(x));
 }
@@ -207,7 +207,7 @@ pub proof fn lemma_pump_epochs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: 
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..mid };
             assert(epochs_kept(v, done));
             if live && b.lost {
-                assert(epochs_kept(done, pc_apply(done, b.records, mad)));
+                assert(epochs_kept(done, pc_apply(done, b.records, b.floor, mad)));
             }
         }
     }
@@ -826,7 +826,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         recs_pieces(recs_view(r0.store(k).ents())) == recs_pieces(kept).add(recs_pieces(cut)),
         recs_pieces(recs_view(r1.store(k).ents())) == recs_pieces(kept),
         cut.len() > 0 ==> r1.view().backlog == r0.view().backlog.push(
-            SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0 },
+            SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k) },
         ),
         cut.len() == 0 ==> r1.view().backlog == r0.view().backlog,
         r1.view().space_gen == r0.view().space_gen,
@@ -839,7 +839,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         if sp(k2) == sp(k) {
             assert(k2 == k);
             if cut.len() > 0 {
-                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0 };
+                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k) };
                 lemma_bl_pieces_push(r0.view().backlog, r0.view().space_gen, sp(k) as nat, b);
                 assert(left_of(b) =~= cut);
                 assert(bl_live(b, r0.view().space_gen, sp(k) as nat));
@@ -853,7 +853,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         } else {
             assert(r1.store(k2) == r0.store(k2));
             if cut.len() > 0 {
-                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0 };
+                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k) };
                 lemma_bl_pieces_push(r0.view().backlog, r0.view().space_gen, sp(k2) as nat, b);
                 assert(!bl_live(b, r0.view().space_gen, sp(k2) as nat));
                 assert(r1.pieces(k2) =~= r0.pieces(k2));
@@ -2281,7 +2281,7 @@ impl RecSpaces {
     //# except in the following case.
     /// RFC 9002 A.7 (`pto_count = 0` on an ACK that newly acknowledges a packet): `Recovery::on_ack_newly` on the
     /// spaces, which keeps every store and piece.
-    pub fn on_ack_newly_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+    pub fn on_ack_newly_b(&mut self, k: PacketKind, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(bud).n() >= x_rec(0),
@@ -2291,7 +2291,7 @@ impl RecSpaces {
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
-            rec_step_newly(old(self).view(), final(self).view()),
+            rec_step_newly(old(self).view(), final(self).view(), k, now),
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= x_rec(0),
     {
@@ -2299,7 +2299,7 @@ impl RecSpaces {
         proof {
             self.lemma_wf();
         }
-        self.rec.on_ack_newly(Tracked(bud));
+        self.rec.on_ack_newly(k, now, Tracked(bud));
         proof {
             let w = self.rec.v();
             assert(acct_kept(v, w));

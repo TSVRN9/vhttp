@@ -339,6 +339,30 @@ impl Connection {
         }
     }
 
+    /// A packet `p` of space `k` joined: `s[i]`, of an earlier space, is as it was.
+    #[verifier::spinoff_prover]
+    proof fn lemma_unrec_at_kept(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind, i: int)
+        requires
+            0 <= i < s.len(),
+            o.unrec_at(s, i),
+            sp(s[i].kind) < sp(k),
+            self.live_i == o.live_i && self.live_h == o.live_h && self.complete == o.complete,
+            rs_pn(o.rs, self.rs, k),
+            self.out_log@ == o.out_log@,
+            self.paths == o.paths,
+            pend_kept_but(o.pend@, self.pend@, k),
+        ensures
+            self.unrec_at(s.push(p), i),
+    {
+        hide(out_packet_sized);
+        let t = s.push(p);
+        assert(t[i] == s[i]);
+        assert(t.take(i) =~= s.take(i));
+        let j = s[i].kind;
+        assert(self.rs.store(j) == o.rs.store(j));
+        assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
+    }
+
     /// Packet `p` of space `k` joined, numbered by `rs_pn`.
     #[verifier::spinoff_prover]
     pub(super) proof fn lemma_unrec_push(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind)
@@ -373,11 +397,7 @@ impl Connection {
             if i < s.len() {
                 assert(t[i] == s[i]);
                 assert(o.unrec_at(s, i));
-                assert(t.take(i) =~= s.take(i));
-                let j = s[i].kind;
-                assert(sp(j) < sp(k));
-                assert(self.rs.store(j) == o.rs.store(j));
-                assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
+                self.lemma_unrec_at_kept(o, s, p, k, i);
             } else {
                 assert(t.take(i) =~= s);
             }

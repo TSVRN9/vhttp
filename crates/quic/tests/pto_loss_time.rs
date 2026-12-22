@@ -140,3 +140,46 @@ fn no_pto_without_room_for_a_probe() {
     assert!(eliciting(&drain(&mut c, 2_100 * MS)).contains(&PacketKind::Handshake));
     assert_eq!(c.next_timeout(), Some(2_100 * MS + 2 * pto), "one backoff step");
 }
+
+/// Handshake packets sent at 110 ms and 1150 ms are lost in one ACK, further apart than the persistent congestion duration
+/// (RFC 9002 §7.6.1). `between`: an Initial packet sent at 600 ms is acknowledged at 700 ms. Gives the bytes that go out next.
+fn after_long_loss(between: bool) -> usize {
+    let mut c = accepted();
+    write(&mut c, PacketKind::Initial, 50);
+    drain(&mut c, 0);
+    c.on_datagram_b(0, 1200, vec![ini(1, vec![ack(0)])], None, 100 * MS, &rnd(2), Tracked::assume_new());
+    pump(&mut c);
+    write(&mut c, PacketKind::Handshake, 50);
+    assert_eq!(eliciting(&drain(&mut c, 110 * MS)), [PacketKind::Handshake]);
+    if between {
+        write(&mut c, PacketKind::Initial, 50);
+        let i = drain(&mut c, 600 * MS).iter().find(|p| p.0 == PacketKind::Initial).unwrap().1;
+        c.on_datagram_b(0, 1200, vec![ini(2, vec![ack(i)])], None, 700 * MS, &rnd(2), Tracked::assume_new());
+        pump(&mut c);
+    }
+    let mut last = 0;
+    for at in [1150, 1200] {
+        write(&mut c, PacketKind::Handshake, 50);
+        last = drain(&mut c, at * MS).last().unwrap().1;
+    }
+    let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), ..ini(0, vec![ack(last)]) };
+    c.on_datagram_b(0, 1200, vec![hs], None, 1300 * MS, &rnd(2), Tracked::assume_new());
+    assert_eq!(c.phase(), Phase::Open);
+    pump(&mut c);
+    write(&mut c, PacketKind::Handshake, 9000);
+    let mut n = 0;
+    while let Some(d) = c.poll_transmit_b(1300 * MS, Tracked::assume_new()) {
+        n += datagram_len(&d);
+    }
+    n
+}
+
+/// RFC 9002 §7.6.2: no persistent congestion when a packet of another space, sent between the two lost ones, was acknowledged.
+/// The window (12 000 bytes and what was acknowledged) is then halved, not cut to the minimum of 2400.
+#[test]
+fn an_acknowledged_packet_of_another_space_ends_the_run() {
+    let cut = after_long_loss(false);
+    assert!(cut <= 2400, "{cut}");
+    let halved = after_long_loss(true);
+    assert!((4000..=7000).contains(&halved), "{halved}");
+}

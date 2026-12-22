@@ -37,7 +37,7 @@ Each rule of RFC 9002 over all packet number spaces, against the spec that state
 | §6.2.1, A.8: no PTO beside a loss time | per space | wrong, fixed |
 | A.9: one PTO, one backoff step per expiry | every due space fired, in one backoff step | right; now one space fires, the others with data in flight owe a probe |
 | §6.2.2.1, A.8: the amplification limit stops the PTO, after the loss time was considered | `rec_due` dropped a space's loss time too, so a loss was not detected while blocked | wrong, fixed |
-| §7.6.2: persistent congestion "SHOULD consider packets sent across packet number spaces" | `pc_declared` is over one lost batch, which is of one space; an acknowledged packet of another space between the two does not end the run | open: carryover `ptol-pc-spaces` |
+| §7.6.2: persistent congestion "SHOULD consider packets sent across packet number spaces" | `pc_declared` was over one lost batch, which is of one space; an acknowledged packet of another space between the two did not end the run | wrong, fixed: a batch keeps when another space was last acknowledged (`pc_floor`), and only packets sent after it are candidates. Test `an_acknowledged_packet_of_another_space_ends_the_run` |
 | §6.2.1: the backoff applies across all spaces, reset by an acknowledgment | one `pto_count` | right |
 | §6.2.2, A.11: discarding keys resets the timers and `pto_count` | `discard_b`, over the shared count | right |
 | §7, B.2: one congestion window, bytes in flight and recovery period per path | per path, all spaces | right |
