@@ -1132,9 +1132,7 @@ impl Streams {
         if has_recv {
             self.rtr = Ghost(self.rtr@.insert(x, ne.recv->0.trace()));
         }
-        if ready || td {
-            self.q.push(xid);
-        }
+        self.q.push_if(xid, ready || td);
         proof {
             assert(ids_distinct(a));
             lemma_qinv_set(a, i as int, ne, s0.q@, self.q@);

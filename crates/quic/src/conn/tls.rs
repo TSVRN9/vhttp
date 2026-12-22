@@ -65,7 +65,6 @@ impl Connection {
             b.crypto_backlog() + n == a.crypto_backlog(),
             b.pend == a.pend,
     {
-        hide(crate::reassembly::rfc_received);
         hide(crate::reassembly::rfc_contiguous);
         reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);

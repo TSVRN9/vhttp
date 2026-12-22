@@ -104,6 +104,20 @@ impl IdQueue {
         }
     }
 
+    /// Appends `id` when `on`: the caller sees one queue, not two branches.
+    pub fn push_if(&mut self, id: u64, on: bool)
+        requires
+            old(self).wf(),
+            on ==> old(self)@.len() < IDQ_CAP,
+        ensures
+            final(self).wf(),
+            final(self)@ == if on { old(self)@.push(id) } else { old(self)@ },
+    {
+        if on {
+            self.push(id);
+        }
+    }
+
     /// Removes and returns the oldest id, if any. O(1).
     pub fn pop(&mut self) -> (r: Option<u64>)
         requires
