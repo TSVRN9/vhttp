@@ -313,8 +313,9 @@ fn congruent(
         assert(one@ =~= seq![1u8]);
         lemma_os2ip_small(1);
     }
-    let lxy = x.len() + y.len();
-    let lkm = k.len() + m.len();
+    // a sum of lengths has no range of its own in the binary (`at_most`)
+    let lxy = at_most(x.len() + y.len(), 1024);
+    let lkm = at_most(k.len() + m.len(), 1536);
     let Ghost(w1) = mul_into(x, y, xy);
     let Ghost(w2) = mul_into(k, m, km);
     let Ghost(w3) = add_into(vstd::slice::slice_subrange(&xy.acc, 0, lxy), k, &mut xy.s, &mut xy.t, lhs);
@@ -355,8 +356,10 @@ pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8],
     if l < 256 || l > 512 {
         return (l >= 256 && l <= 512, Ghost(0));
     }
-    if e.len() > l || d.len() > l || p.len() > l || q.len() > l || kp.len() > 1024 || kq.len() > 1024 {
-        return (!(e.len() > l || d.len() > l || p.len() > l || q.len() > l || kp.len() > 1024 || kq.len() > 1024), Ghost(0));
+    // `|`, one flag: a branch on `e.len() > l` alone leaves CT-ASM a number under l where it had e's own length
+    let long = (e.len() > l) | (d.len() > l) | (p.len() > l) | (q.len() > l) | (kp.len() > 1024) | (kq.len() > 1024);
+    if long {
+        return (!long, Ghost(0));
     }
     // the checks above come out as one flag, so each bound is restated on its own length
     at_most_512(e.len());
@@ -378,7 +381,7 @@ pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8],
         assert(three@ =~= seq![3u8]);
         lemma_os2ip_small(3);
     }
-    let (npq, Ghost(w2)) = eqv(n, vstd::slice::slice_subrange(&b0.acc, 0, p.len() + q.len()));
+    let (npq, Ghost(w2)) = eqv(n, vstd::slice::slice_subrange(&b0.acc, 0, at_most(p.len() + q.len(), 1024)));
     let (pq_eq, Ghost(w3)) = eqv(p, q);
     let shape = npq & !pq_eq;
     let (e3, Ghost(w4)) = lt(e, &three);

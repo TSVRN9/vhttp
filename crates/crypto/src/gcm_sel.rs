@@ -179,35 +179,33 @@ fn shift_sel(w: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>, lo: usize, end: usize, 
     Ghost(work)
 }
 
-/// `x` := `y`'s first `y.len() - d` bytes, then `d` zero bytes.
-#[ct::secret(y, m, x)]
-fn keep_sel(y: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>, x: &mut [u8]) -> (wk: Ghost<nat>)
+/// `x` := `y`'s first `n - d` bytes, then `d` zero bytes.
+#[ct::secret(y, m, x)] #[ct::public(n)]
+fn keep_sel(y: &[u8], n: usize, m: &[u8; 4], Ghost(d): Ghost<u8>, x: &mut [u8]) -> (wk: Ghost<nat>)
     requires
         d < 4,
         masks_ok(m@, d),
-        3 <= y@.len(),
-        old(x)@.len() == y@.len(),
+        3 <= n <= y@.len(),
+        old(x)@.len() == n,
     ensures
-        final(x)@ == y@.take(y@.len() - d) + zeros(d as nat),
+        final(x)@ == y@.take(n - d) + zeros(d as nat),
         // the buffer and one iteration per byte
-        wk@ == y@.len() + 1,
+        wk@ == n + 1,
 {
-    let n = y.len();
     let ghost mut work: nat = 1;
     let mut i: usize = 0;
     while i < n
         invariant
             d < 4,
             masks_ok(m@, d),
-            3 <= y@.len(),
-            n == y@.len(),
+            3 <= n <= y@.len(),
             i <= n,
             x@.len() == n,
             work == 1 + i,
             forall|k: int| 0 <= k < i ==> #[trigger] x@[k] == if k + d < n { y@[k] } else { 0u8 },
         decreases n - i,
     {
-        let v = y[i];
+        let v = byte_at(y, i);
         let a0 = if i < n { v } else { 0u8 };
         let a1 = if i < n - 1 { v } else { 0u8 };
         let a2 = if i < n - 2 { v } else { 0u8 };
@@ -219,7 +217,7 @@ fn keep_sel(y: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>, x: &mut [u8]) -> (wk: Gh
             work = work + 1;
         }
     }
-    assert(x@ =~= y@.take(y@.len() - d) + zeros(d as nat));
+    assert(x@ =~= y@.take(n - d) + zeros(d as nat));
     Ghost(work)
 }
 
@@ -580,9 +578,10 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
         lemma_gctr_prefix(key@, icb, c, zeros(d as nat));
         lemma_gctr_len(key@, icb, c);
     }
-    let Ghost(wk) = keep_sel(ys, &m, Ghost(d), out);
+    let Ghost(wk) = keep_sel(&*y, n, &m, Ghost(d), out);
     proof {
-        assert(ys@.take(ys@.len() - d) == gctr(key@, icb, c));
+        assert(y@.take(n - d) =~= ys@.take(n - d));
+        assert(ys@.take(n - d) == gctr(key@, icb, c));
         lemma_open_work(w@.len() as int, lo as int, n as int, wt, wx, wg, wk);
     }
     // y's buffer counts its n + 1 slots

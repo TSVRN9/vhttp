@@ -335,31 +335,32 @@ fn store_be128(x: u128) -> (r: [u8; 16])
     r
 }
 
-// SP 800-38D §6.4 GHASH over d || 0^v, d = data[from..to], continuing from y = GHASH_H(s[0..off]). The buffer comes whole,
-// with the two ends, and last, since LLVM passes y and h by value and a constant past the sixth register is a `push $0`, which CT-ASM does
-// not decode: each octet read is then compared with the buffer's own length, where a slice's pointer and length
-// would leave CT-ASM a relation of three variables to keep.
-#[ct::secret(y, h, data)] #[ct::public(from, to)]
+// SP 800-38D §6.4 GHASH over d || 0^v, d = data[from..to], continuing from *y0 = GHASH_H(s[0..off]), in place. The buffer
+// comes whole, with the two ends: each octet read is then compared with the buffer's own length, where a slice's pointer
+// and length would leave CT-ASM a relation of three variables to keep. The parameters' order is for CT-ASM too: `to` alone
+// is past the sixth register, where a constant is a `push $0` it does not decode and a slice is copied through an xmm
+// register that keeps no pointer.
+#[ct::secret(y0, h, data)] #[ct::public(from, to)]
 fn ghash_padded(
-    from: usize,
-    to: usize,
-    y: &u128,
+    y0: &mut u128,
     h: &u128,
     data: &[u8],
+    from: usize,
+    to: usize,
     Ghost(s): Ghost<Seq<u8>>,
     Ghost(off): Ghost<int>,
-) -> (r: (u128, Ghost<nat>))
+) -> (w: Ghost<nat>)
     requires
         from <= to <= data@.len(),
         0 <= off,
         off % 16 == 0,
         off + (data@.subrange(from as int, to as int) + zero_pad16(data@.subrange(from as int, to as int))).len() <= s.len(),
         s.subrange(off, off + (data@.subrange(from as int, to as int) + zero_pad16(data@.subrange(from as int, to as int))).len()) == data@.subrange(from as int, to as int) + zero_pad16(data@.subrange(from as int, to as int)),
-        *y == ghash(*h, s.take(off)),
+        *old(y0) == ghash(*h, s.take(off)),
     ensures
-        r.0 == ghash(*h, s.take(off + (data@.subrange(from as int, to as int) + zero_pad16(data@.subrange(from as int, to as int))).len())),
+        *final(y0) == ghash(*h, s.take(off + (data@.subrange(from as int, to as int) + zero_pad16(data@.subrange(from as int, to as int))).len())),
         // a full block's iteration, load and multiply (145), then the padded last block's copy, load and multiply
-        r.1@ <= 10 * data@.subrange(from as int, to as int).len() + 160,
+        w@ <= 10 * data@.subrange(from as int, to as int).len() + 160,
 {
     hide(spec_aes128_encrypt);
     hide(gf128_mul);
@@ -368,7 +369,7 @@ fn ghash_padded(
     let len = to - from;
     let ghost p = d + zero_pad16(d);
     let h = *h;
-    let mut y = *y;
+    let mut y = *y0;
     let mut i: usize = 0;
     let ghost mut nb: int = 0;
     while len - i >= 16
@@ -462,7 +463,8 @@ fn ghash_padded(
     } else {
         assert(p.len() == i);
     }
-    (y, Ghost(work))
+    *y0 = y;
+    Ghost(work)
 }
 
 // SP 800-38D §6.5, §7.1 step 2: the counter block nonce || [c]_32.
@@ -1034,8 +1036,9 @@ pub(crate) fn gcm_tag_fin(
     }
     assert(ab@.subrange(0, al as int) =~= aad);
     // SP 800-38D §7.1 step 5: GHASH over A || 0^v, then C || 0^u.
-    let (y, Ghost(w3)) = ghash_padded(0, al, &0, h, ab, Ghost(s), Ghost(0));
-    let (y, Ghost(w4)) = ghash_padded(from, to, &y, h, cb, Ghost(s), Ghost(pa.len() as int));
+    let mut y: u128 = 0;
+    let Ghost(w3) = ghash_padded(&mut y, h, ab, 0, al, Ghost(s), Ghost(0));
+    let Ghost(w4) = ghash_padded(&mut y, h, cb, from, to, Ghost(s), Ghost(pa.len() as int));
     // SP 800-38D §7.1 step 5: the last block, [len(A)]_64 || [len(C)]_64 in bits.
     let la: u64 = 8 * (al as u64);
     let lc: u64 = 8 * ((to - from) as u64);

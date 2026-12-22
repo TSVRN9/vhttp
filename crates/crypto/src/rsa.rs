@@ -733,33 +733,36 @@ pub open spec fn c_modulus_bits(nb: nat) -> nat {
     9 * (if nb > 512 { 512 } else { nb })
 }
 
-// One always-multiply step.
+// One always-multiply step, in place.
 #[inline(never)]
 #[ct::secret(r, x, bit, m, mp)] #[ct::public(nl)]
-fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, nl: usize, Ghost(ri): Ghost<int>, Ghost(xd): Ghost<int>, Ghost(ev): Ghost<nat>) -> (res: ([u64; 64], Ghost<nat>))
+fn pow_step_ct(r: &mut [u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, nl: usize, Ghost(ri): Ghost<int>, Ghost(xd): Ghost<int>, Ghost(ev): Ghost<nat>) -> (w: Ghost<nat>)
     requires
         1 <= nl <= 64,
         bit <= 1,
         (m[0] as int * mp as int + 1) % 0x1_0000_0000_0000_0000 == 0,
         limbs(m@, nl as nat) > 1,
         (wp(nl as nat) * ri) % limbs(m@, nl as nat) == 1,
-        limbs(r@, nl as nat) < limbs(m@, nl as nat),
+        limbs(old(r)@, nl as nat) < limbs(m@, nl as nat),
         limbs(x@, nl as nat) < limbs(m@, nl as nat),
         xd == mdec(limbs(x@, nl as nat), limbs(m@, nl as nat), ri),
-        mdec(limbs(r@, nl as nat), limbs(m@, nl as nat), ri) == pow(xd, ev) % limbs(m@, nl as nat),
+        mdec(limbs(old(r)@, nl as nat), limbs(m@, nl as nat), ri) == pow(xd, ev) % limbs(m@, nl as nat),
     ensures
-        limbs(res.0@, nl as nat) < limbs(m@, nl as nat),
-        mdec(limbs(res.0@, nl as nat), limbs(m@, nl as nat), ri) == pow(xd, 2 * ev + bit as nat) % limbs(m@, nl as nat),
-        res.1@ == c_pow_step(nl as nat),
+        limbs(final(r)@, nl as nat) < limbs(m@, nl as nat),
+        mdec(limbs(final(r)@, nl as nat), limbs(m@, nl as nat), ri) == pow(xd, 2 * ev + bit as nat) % limbs(m@, nl as nat),
+        w@ == c_pow_step(nl as nat),
 {
     let ghost n = nl as nat;
     let ghost mm = limbs(m@, n);
-    let (s, Ghost(w1)) = mont_mul_n(r, r, m, mp, nl);
+    let ghost r0 = r@;
+    let mut s = [0u64; 64];
+    let mut t = [0u64; 64];
+    let Ghost(w1) = mont_mul_n(r, r, m, mp, nl, &mut s);
     proof {
-        lemma_mdec_mul(limbs(s@, n), limbs(r@, n), limbs(r@, n), mm, wp(n), ri);
+        lemma_mdec_mul(limbs(s@, n), limbs(r0, n), limbs(r0, n), mm, wp(n), ri);
         lemma_pow_step(xd, ev, mm);
     }
-    let (t, Ghost(w2)) = mont_mul_n(&s, x, m, mp, nl);
+    let Ghost(w2) = mont_mul_n(&s, x, m, mp, nl, &mut t);
     proof {
         lemma_mdec_mul(limbs(t@, n), limbs(s@, n), limbs(x@, n), mm, wp(n), ri);
         // xd is already reduced
@@ -767,8 +770,8 @@ fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, n
         lemma_mul_mod_noop_right(pow(xd, 2 * ev) % mm, xd, mm);
         lemma_mul_mod_noop_left(pow(xd, 2 * ev), xd, mm);
     }
-    let (o, Ghost(w3)) = select_n(bit, &t, &s, nl);
-    (o, Ghost(w1 + w2 + w3))
+    let Ghost(w3) = select_n(bit, &t, &s, nl, r);
+    Ghost(w1 + w2 + w3)
 }
 
 /// `pow_step_ct`: two Montgomery products and a select.
@@ -856,10 +859,10 @@ proof fn lemma_prefix_step(hi: int, p: int)
     lemma_mul_is_associative(2, hi, p);
 }
 
-// x^e in Montgomery form, 8k always-multiply steps: time depends on k and nl only.
+// x^e in Montgomery form into r, which holds 1 there; 8k always-multiply steps: time depends on k and nl only.
 // No CRT or window: 7 ms at 2048 bits, 52 ms at 4096. A 4-bit window saves about 37% and CRT about 75%, at the cost of a general FLT proof.
-#[ct::secret(x, e, m, mp, one)] #[ct::public(k, nl)]
-fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[u64; 64], nl: usize, Ghost(ri): Ghost<int>) -> (res: ([u64; 64], Ghost<nat>))
+#[ct::secret(x, e, m, mp, r)] #[ct::public(k, nl)]
+fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, r: &mut [u64; 64], nl: usize, Ghost(ri): Ghost<int>) -> (w: Ghost<nat>)
     requires
         e@.len() == k,
         1 <= nl <= 64,
@@ -867,12 +870,12 @@ fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[
         limbs(m@, nl as nat) > 1,
         (wp(nl as nat) * ri) % limbs(m@, nl as nat) == 1,
         limbs(x@, nl as nat) < limbs(m@, nl as nat),
-        limbs(one@, nl as nat) < limbs(m@, nl as nat),
-        mdec(limbs(one@, nl as nat), limbs(m@, nl as nat), ri) == 1,
+        limbs(old(r)@, nl as nat) < limbs(m@, nl as nat),
+        mdec(limbs(old(r)@, nl as nat), limbs(m@, nl as nat), ri) == 1,
     ensures
-        limbs(res.0@, nl as nat) < limbs(m@, nl as nat),
-        mdec(limbs(res.0@, nl as nat), limbs(m@, nl as nat), ri) == pow(mdec(limbs(x@, nl as nat), limbs(m@, nl as nat), ri), os2ip(e@)) % limbs(m@, nl as nat),
-        res.1@ == c_mod_pow(k as nat, nl as nat),
+        limbs(final(r)@, nl as nat) < limbs(m@, nl as nat),
+        mdec(limbs(final(r)@, nl as nat), limbs(m@, nl as nat), ri) == pow(mdec(limbs(x@, nl as nat), limbs(m@, nl as nat), ri), os2ip(e@)) % limbs(m@, nl as nat),
+        w@ == c_mod_pow(k as nat, nl as nat),
 {
     let ghost mut work: nat = 0;
     let ghost n = nl as nat;
@@ -883,7 +886,6 @@ fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[
         lemma_small_mod(1, mm as nat);
         assert(e@.take(0) =~= Seq::<u8>::empty());
     }
-    let mut r = *one;
     let mut j: usize = 0;
     // ct: loop on the public k
     while j < k
@@ -932,8 +934,7 @@ fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[
                 lemma_pow2_unfold((b + 1) as nat);
                 lemma_prefix_step(hi as int, pow2(b as nat) as int);
             }
-            let (r2, Ghost(ws)) = pow_step_ct(&r, x, bit as u64, m, mp, nl, Ghost(ri), Ghost(xd), Ghost(ev));
-            r = r2;
+            let Ghost(ws) = pow_step_ct(r, x, bit as u64, m, mp, nl, Ghost(ri), Ghost(xd), Ghost(ev));
             proof {
                 ev = 2 * ev + bit as nat;
                 lemma_cost_step(b as nat, 1 + c_pow_step(n));
@@ -951,7 +952,7 @@ fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[
         j = j + 1;
     }
     proof { assert(e@.take(e@.len() as int) =~= e@); }
-    (r, Ghost(work))
+    Ghost(work)
 }
 
 proof fn lemma_prime_odd(p: nat, ed: nat)
@@ -1104,8 +1105,10 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize, out: &mut [u8]) -> (w: Gh
         assert(ds@ =~= d_be@.take(k as int));
         assert(es@ =~= em_be@.take(8 * nl as int));
     }
-    let (m, Ghost(w4)) = limbs_from_be_n(ns, nl);
-    let (a, Ghost(w5)) = limbs_from_be_n(es, nl);
+    let mut m = [0u64; 64];
+    let mut a = [0u64; 64];
+    let Ghost(w4) = limbs_from_be_n(ns, nl, &mut m);
+    let Ghost(w5) = limbs_from_be_n(es, nl, &mut a);
     let ghost nn = nl as nat;
     let ghost mm = limbs(m@, nn);
     let ghost aa = os2ip(em@) as int;
@@ -1121,27 +1124,32 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize, out: &mut [u8]) -> (w: Gh
     proof {
         lemma_limbs_one(unit@, nn);
     }
-    let (_rinv, Ghost(w7)) = mont_mul_n(&unit, &unit, &m, mp, nl);
-    let ghost ri = limbs(_rinv@, nn);
+    let mut s = [0u64; 64];
+    let Ghost(w7) = mont_mul_n(&unit, &unit, &m, mp, nl, &mut s);
+    let ghost ri = limbs(s@, nn);
     proof { lemma_ri(ri, rr, mm); }
     // About 0.3 ms at 2048 bits, recomputed per signature (the key caches no R^2).
-    let (r2, Ghost(w8)) = pow2_mod(&m, nl, 128 * nl);
+    let mut r2 = [0u64; 64];
+    let Ghost(w8) = pow2_mod(&m, nl, 128 * nl, &mut r2);
     proof {
         lemma_rsq(nn);
         assert(limbs(r2@, nn) == (rr * rr) % mm);
     }
-    let (one, Ghost(w9)) = mont_mul_n(&unit, &r2, &m, mp, nl);
-    let (x, Ghost(w10)) = mont_mul_n(&a, &r2, &m, mp, nl);
+    // 1 in Montgomery form, then the power
+    let mut rp = [0u64; 64];
+    let mut x = [0u64; 64];
+    let Ghost(w9) = mont_mul_n(&unit, &r2, &m, mp, nl, &mut rp);
+    let Ghost(w10) = mont_mul_n(&a, &r2, &m, mp, nl, &mut x);
     proof {
-        lemma_to_mont(limbs(one@, nn), 1, limbs(r2@, nn), rr, ri, mm);
+        lemma_to_mont(limbs(rp@, nn), 1, limbs(r2@, nn), rr, ri, mm);
         lemma_small_mod(1, mm as nat);
         lemma_to_mont(limbs(x@, nn), aa, limbs(r2@, nn), rr, ri, mm);
     }
-    let (rp, Ghost(w11)) = mod_pow_ct(&x, ds, k, &m, mp, &one, nl, Ghost(ri));
+    let Ghost(w11) = mod_pow_ct(&x, ds, k, &m, mp, &mut rp, nl, Ghost(ri));
     // the padded copy of d (tr-43); the caller owns d
     wipe512(&mut d_be);
     assert(d_be@ == zeroed(512));
-    let (s, Ghost(w12)) = mont_mul_n(&rp, &unit, &m, mp, nl);
+    let Ghost(w12) = mont_mul_n(&rp, &unit, &m, mp, nl, &mut s);
     proof {
         lemma_limbs_bound(s@, nn);
         lemma_from_mont(limbs(s@, nn), limbs(rp@, nn), rr, ri, mm);
