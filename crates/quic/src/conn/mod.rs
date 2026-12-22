@@ -693,6 +693,7 @@ impl Connection {
     //# *  If the packet is from a previously installed encryption level, it
     //# MUST NOT contain data that extends past the end of previously
     //# received data in that flow.
+    // scope: When an endpoint receives a QUIC packet containing a CRYPTO frame from the network: the bytes counted came in CRYPTO frames.
     /// Byte `p` of level `k`'s CRYPTO stream arrived in a CRYPTO frame. The Initial record
     /// survives the space's discard (`CryptoStream::restart`).
     pub closed spec fn crypto_received(&self, k: PacketKind, p: nat) -> bool {

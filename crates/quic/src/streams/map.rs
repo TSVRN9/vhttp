@@ -178,6 +178,7 @@ impl Streams {
     //# Both endpoints MUST maintain flow control state
     //# for the stream in the unterminated direction until that direction
     //# enters a terminal state.
+    // scope: For a bidirectional stream: the entry stays until all its parts are terminal; a unidirectional one has one part.
     /// Removes entry `i` once all its parts are terminal, it is not queued and (a peer stream) the application released it (H34-R1) (so its sending part's teardown slot is
     /// empty, `qinv`); a removed peer stream is re-credited (MAX_STREAMS), and its buffers are dropped: a terminal
     /// receiving part's ring, which holds no page (asserted below), so its slots visited and its vector freed

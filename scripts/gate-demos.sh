@@ -336,6 +336,31 @@ qdemo() {  # qdemo <name> <message> <section of RFC 9000> <quote>
 qdemo "a bare MUST" "under 5 words" section-17.4 "MUST"
 qdemo "a quote cut inside a word" "inside a word" section-17.4 "ndpoint that does not support this feature MUST disable it,"
 qdemo "a MUST quoted without its rule" "stops before its clause ends" section-17.4 "endpoint that does not support this feature MUST"
+# C20: a rule quoted without the words that limit it, the incident's own (the X25519 and X448 zero check) among them; a marker needs a reason.
+qtls() {  # qtls <section of RFC 8446> <quote> [marker]
+    fresh quotes
+    printf '//= https://www.rfc-editor.org/rfc/rfc8446#%s\n//# %s\n%s\npub const Y: u8 = 0;\n' "$1" "$2" "${3:-}" >> "$tmp/quotes/crates/demo/src/lib.rs"
+}
+qzero="Implementations MUST check whether the computed Diffie-Hellman shared secret is the all-zero value and abort if so,"
+qtls section-7.4.2 "$qzero"
+expect_fail "check-quotes: a rule for two curves quoted for all" "scope left out of the quote" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
+qtls section-7.4.2 "$qzero" "// scope: For these curves: ok"
+expect_fail "check-quotes: a scope marker without a reason" "scope left out of the quote" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
+qtls section-7.4.2 "$qzero" "// scope: For secp256r1: the only group negotiated here."
+expect_fail "check-quotes: a marker naming another scope" "scope left out of the quote" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
+qtls section-7.4.2 "$qzero" "// scope: For these curves: the caller has checked the group."
+expect_pass "check-quotes: a scope marker" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
+qtls section-2 "the server's share MUST be in the same group as one of the client's shares."
+expect_fail "check-quotes: a condition cut off its sentence" "scope left out of the quote" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
+fresh quotes
+printf '//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3\n//# *  If the packet is from a previously installed encryption level, it MUST NOT contain data that extends past the end of previously received data in that flow.\npub const Y: u8 = 0;\n' >> "$tmp/quotes/crates/demo/src/lib.rs"
+expect_fail "check-quotes: a list item without its lead-in" "scope left out of the quote" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
+printf 'crates/demo/src/lib.rs\trfc9001#section-4.1.3\tWhen an endpoint receives a QUIC packet containing a CRYPTO frame from the network\tthe caller read the frame\n' > "$tmp/scopes"
+expect_pass "check-quotes: the scope in the table" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates" "$root/.duvet/specifications" "$tmp/scopes"
+fresh quotes
+expect_fail "check-quotes: a table line no quote needs" "no quote needs the line" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates" "$root/.duvet/specifications" "$tmp/scopes"
+qtls section-4.1.2 "In that case, the client MUST send the same ClientHello without modification, except as follows:"
+expect_fail "check-quotes: a case left unnamed" "scope left out of the quote" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
 qdemo "part of a pseudocode line" "not whole lines" appendix-A.3 "largest_pn + 1"
 
 fresh quotes

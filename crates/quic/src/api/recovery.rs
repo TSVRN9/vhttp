@@ -262,6 +262,7 @@ pub open spec fn rec_has_backlog(v: SpecRecovery) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9002#section-5.3
 //# *  MUST use the lesser of the acknowledgment delay and the peer's
 //# max_ack_delay after the handshake is confirmed; and
+// scope: when adjusting an RTT sample using peer-reported acknowledgment delays: `ack_delay` is the one the peer reported in its ACK frame.
 /// The acknowledgment delay a sample of space `k` subtracts (§5.3): none for Initial (the MAY), the peer's delay for
 /// Handshake (the SHOULD: not clamped before confirmation), at most `max_ack_delay` for 1-RTT (confirmed on the server
 /// once 1-RTT is live, RFC 9001 §4.1.2).
@@ -283,6 +284,7 @@ pub open spec fn rtt_ack_delay(k: PacketKind, ack_delay: u64, mad: u64) -> u64 {
 //= https://www.rfc-editor.org/rfc/rfc9002#section-5.3
 //# *  MUST NOT subtract the acknowledgment delay from the RTT sample if
 //# the resulting value is smaller than the min_rtt.
+// scope: when adjusting an RTT sample using peer-reported acknowledgment delays: `d` is the delay the peer reported in its ACK frame.
 /// One RTT sample `latest` with acknowledgment delay `d` at `now` (§5.2, §5.3), in the integer forms of D2:
 /// `smoothed = s - s/8 + adjusted/8`, `var = v - v/4 + |s - adjusted|/4`, so no intermediate exceeds its inputs.
 pub open spec fn rtt_update(r: SpecPathRtt, latest: u64, d: u64, now: u64) -> SpecPathRtt {
