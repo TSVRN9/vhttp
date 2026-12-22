@@ -91,7 +91,7 @@ pub open spec fn send_max(l: Level) -> nat {
 /// `feed_tls`'s charge: TLS's step on `d` bytes of level `l` (the transport parameters' parse among them), its events applied (at most `EV_CAP`, sending at most
 /// `send_max(l)` bytes), and their drop: one unit per allocation (ruling QSG-R7) and the wipe of an event's secrets.
 pub open spec fn x_feed_tls(l: Level, d: nat) -> nat {
-    x_tls_tp(d) + x_apply(EV_CAP as nat, send_max(l)) + EV_CAP as nat * (1 + SEC_LEN as nat) + 1
+    x_tls_tp(l, d) + x_apply(EV_CAP as nat, send_max(l)) + EV_CAP as nat * (1 + SEC_LEN as nat) + 1
 }
 
 /// `x_feed_tls` is monotone.
@@ -496,7 +496,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_core_ok(old(self).view()),
             level_rank(l) >= level_rank(old(self).view().level),
             0 < data@.len() <= MAX_FEED,
-            old(b).n() >= x_tls_tp(data@.len() as nat),
+            old(b).n() >= x_tls_tp(l, data@.len() as nat),
         ensures
             final(self).s == old(self).s,
             final(self).tls.wf(),
@@ -527,7 +527,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             // Acceptance (rule 5): TLS's own clause, RFC 8446 §6.2 by way of `on_crypto`.
             res.0 matches Err(e) ==> allowed_tls_err(old(self).view().tls.cfg, old(self).view().tls.tp,
                 old(self).view().tls.hs, l, data@, r.tls@, e),
-            old(b).n() - final(b).n() <= x_tls_tp(data@.len() as nat),
+            old(b).n() - final(b).n() <= x_tls_tp(l, data@.len() as nat),
     {
         let ghost v0 = self.view();
         let ghost t0 = v0.tls;

@@ -705,6 +705,8 @@ pub trait H3ServerApi: Sized {
         ensures
             final(self).wf(),
             h3s_step_transmit(old(self).view(), final(self).view(), now, h3s_out_view(r)),
+            // one packet a packet number space
+            r matches Some(d) ==> d@.packets.len() <= 3,
             old(b).n() - final(b).n() <= x_h3s_tx(old(self).mem_len()),
     ;
 

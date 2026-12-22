@@ -462,6 +462,7 @@ impl Connection {
                 None => old(self).out_log(),
             },
             r matches Some(d) ==> {
+                &&& d@.packets.len() <= 3
                 &&& transmit_ok(o, *final(self), d@)
                 &&& out_datagram_len(d@) <= MAX_DATAGRAM
                 &&& only_close(d@)

@@ -121,6 +121,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn protect_copy(&mut self, d: &OutDatagram, Tracked(b): Tracked<&mut Budget>) -> (out: CapVec<u8>)
         requires
             out_datagram_len(d@) <= MAX_DATAGRAM,
+            d@.packets.len() <= PKTS_MAX,
             forall|i: int| 0 <= i < d@.packets.len() ==> protect_ok(#[trigger] d@.packets[i]),
             old(self).s.wf(),
             opt_kp_wf(old(self).kp),

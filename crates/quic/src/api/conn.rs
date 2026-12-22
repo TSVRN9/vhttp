@@ -375,6 +375,8 @@ pub trait ConnApi: Sized {
                     None => None,
                 },
             ),
+            // one packet a packet number space
+            r matches Some(d) ==> d@.packets.len() <= 3,
             old(b).n() - final(b).n() <= x_conn_tx(),
     ;
 

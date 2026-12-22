@@ -1231,11 +1231,11 @@ pub closed spec fn c_turn_byte() -> nat {
 
 /// One datagram sent: the connection call that makes it, its `MAX_DATAGRAM` bytes included.
 pub closed spec fn c_turn_dgram() -> nat {
-    0xA00_0000
+    0x100_0000
 }
 
 pub closed spec fn c_turn_unit() -> nat {
-    0x1_1800_0000
+    0xA600_0000
 }
 
 pub closed spec fn c_turn_level() -> nat {
@@ -1314,11 +1314,11 @@ pub open spec fn size_step() -> nat {
 /// backlog step, which refeeds a stash and feeds h3 up to `B_PUMP` bytes. The level share is a quarter of
 /// `c_turn_level()`.
 pub closed spec fn c_unit_share() -> nat {
-    0x4000_0000
+    0x1600_0000
 }
 
 pub closed spec fn c_pump_share() -> nat {
-    0x9000_0000
+    0x7900_0000
 }
 
 pub closed spec fn c_level_share() -> nat {
@@ -1493,11 +1493,11 @@ pub proof fn lemma_theorem_mem_values()
 pub proof fn lemma_turn_values()
     ensures
         c_turn_byte() == 0x23_0000,
-        c_turn_dgram() == 0xA00_0000,
-        c_turn_unit() == 0x1_1800_0000,
+        c_turn_dgram() == 0x100_0000,
+        c_turn_unit() == 0xA600_0000,
         c_turn_level() == 0x1_0000,
-        c_unit_share() == 0x4000_0000,
-        c_pump_share() == 0x9000_0000,
+        c_unit_share() == 0x1600_0000,
+        c_pump_share() == 0x7900_0000,
         c_level_share() == 0x4000,
 {
 }

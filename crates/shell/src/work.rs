@@ -46,8 +46,8 @@ pub open spec fn work_ok(h: Seq<Ev>, parts: nat, spent: nat) -> bool {
 pub proof fn lemma_work_values()
     ensures
         c_turn_byte() == 0x23_0000,
-        c_turn_dgram() == 0xA00_0000,
-        x_idle() == 0x23_0000 + 0x1_1800_0000 + 0x1_0000 * 25,
+        c_turn_dgram() == 0x100_0000,
+        x_idle() == 0x23_0000 + 0xA600_0000 + 0x1_0000 * 25,
 {
     lemma_turn_values();
     lemma_theorem_mem_values();

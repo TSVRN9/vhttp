@@ -212,22 +212,22 @@ pub closed spec fn c_qs_copy() -> nat {
     0x100
 }
 
-/// TLS's fixed work in a call that feeds it (`receive`, `accept`): at most three `on_crypto` calls, each charged its two
-/// flights (a signature and two P-256 multiplications a flight), and the flights' CRYPTO writes. Only those calls and
+/// TLS's fixed work in a call that feeds it (`receive`, `accept`): at most three `on_crypto` calls, one of them at
+/// Initial, which alone makes a flight (a signature and two P-256 multiplications), and the flight's CRYPTO writes. Only those calls and
 /// `pump_backlog` are charged it (finding MC-7: it was in every getter's bound).
 pub closed spec fn c_qs_tls() -> nat {
-    0x2C00_0000
+    0xA00_0000
 }
 
 /// `transmit`: one datagram made and protected (`x_conn_tx`, then `x_protect_copy` on `MAX_DATAGRAM` bytes).
 pub closed spec fn c_qs_tx() -> nat {
-    0x900_0000
+    0x50_0000
 }
 
 /// `pump_backlog`: a Handshake or Initial feed of `B_PUMP` bytes, the stash refed, and h3's pump on what they queued
 /// (one event of `B_PUMP` bytes and the stash's, by weight at `c_h3s_load`).
 pub closed spec fn c_qs_pump() -> nat {
-    0x8000_0000
+    0x6E00_0000
 }
 
 /// Raised by QS-G under ruling QSG-R2 (2026-12-09; RCA cost-callee-fixed): a call's fixed work is its callees' fixed
@@ -252,9 +252,9 @@ pub proof fn lemma_qs_cost_values()
     ensures
         c_qs_byte() == 0x22_0000,
         c_qs_copy() == 0x100,
-        c_qs_tls() == 0x2C00_0000,
-        c_qs_tx() == 0x900_0000,
-        c_qs_pump() == 0x8000_0000,
+        c_qs_tls() == 0xA00_0000,
+        c_qs_tx() == 0x50_0000,
+        c_qs_pump() == 0x6E00_0000,
         c_qs_unit() == 0x80_0000,
         c_qs_level() == 0x1_0000,
         mem_qs() == 0xd2_3000,
