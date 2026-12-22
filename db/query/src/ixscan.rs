@@ -12,6 +12,7 @@ use crate::plan::*;
 use crate::reach::*;
 use crate::schema::*;
 use crate::sem::*;
+use crate::slots::*;
 use crate::sort::*;
 use crate::store::*;
 use crate::val::*;
@@ -26,14 +27,19 @@ pub open spec fn index_at(db: SDb, n: Name, x: SIndex) -> bool {
     db.dom().contains(n) && db[n].schema.idx.contains(x)
 }
 
-/// The key of the `i`-th row in the index `x`.
-pub open spec fn entry_at(db: SDb, n: Name, x: SIndex, i: int) -> Bytes {
-    ix_key(n, db[n].schema, x, db[n].rows[i])
+/// Where the entry of the `i`-th row is.
+pub open spec fn spot_at(db: SDb, n: Name, x: SIndex, i: int) -> Spot {
+    ix_spot(n, db[n].schema, x, db[n].rows[i])
 }
 
-/// The entry of the `i`-th row is not before `from`.
+/// What the entry of the `i`-th row says.
+pub open spec fn says(db: SDb, n: Name, x: SIndex, i: int) -> SRow {
+    ix_vals(db[n].schema, x, db[n].rows[i])
+}
+
+/// The key of the `i`-th row's entry is not before `from`.
 pub open spec fn ahead(db: SDb, n: Name, x: SIndex, from: Bytes, i: int) -> bool {
-    bytes_cmp(from, entry_at(db, n, x, i)) != Ordering::Greater
+    bytes_cmp(from, spot_at(db, n, x, i).0) != Ordering::Greater
 }
 
 /// What lies between two strings that start with `h` starts with `h`.
@@ -60,43 +66,75 @@ proof fn lemma_between(h: Bytes, f: Bytes, g: Bytes, k: Bytes)
     }
 }
 
-/// The entry of a row is in the map.
+/// The entry of a row is in the map, in the list `ts` under its key.
 proof fn lemma_entry_in(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, i: int)
     requires
         stores(m, db),
         index_at(db, n, x),
         0 <= i < db[n].rows.len(),
     ensures
-        m.dom().contains(entry_at(db, n, x, i)),
+        known_spots(db)(spot_at(db, n, x, i)),
+        m.dom().contains(spot_at(db, n, x, i).0),
 {
     lemma_parts(m);
+    let (b, t) = spot_at(db, n, x, i);
     assert(db[n].rows.contains(db[n].rows[i]));
     assert(ix_of(db, n, x, db[n].rows[i]));
-    assert(ix_known(db, entry_at(db, n, x, i)));
-    assert(part(m, 1).dom().contains(entry_at(db, n, x, i)));
+    assert(ix_known(db, (b, t)));
+    assert(known_spots(db)((b, t)));
+    assert(part(m, 1).dom().contains(b));
 }
 
-/// A key under an index's head is the entry of a row.
-proof fn lemma_entry_known(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, s: Bytes) -> (i: int)
+/// The list under a key of the index.
+proof fn lemma_slot(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, s: Bytes) -> (ts: Seq<Bytes>)
     requires
         stores(m, db),
-        index_at(db, n, x),
         m.dom().contains(ix_head(n, x.name) + s),
     ensures
-        0 <= i < db[n].rows.len(),
-        ix_head(n, x.name) + s == entry_at(db, n, x, i),
+        lists(m[ix_head(n, x.name) + s], ix_head(n, x.name) + s, known_spots(db), ts),
 {
     let b = ix_head(n, x.name) + s;
     lemma_ix_head(n, x.name);
     lemma_parts(m);
     assert(part(m, 1).dom().contains(b));
-    assert(ix_known(db, b));
+    choose|ts: Seq<Bytes>| #[trigger] lists(part(m, 1)[b], b, known_spots(db), ts)
+}
+
+/// An entry under an index's head is that of a row, and says what the key and the tail say.
+proof fn lemma_entry_known(db: SDb, n: Name, x: SIndex, s: Bytes, t: Bytes) -> (i: int)
+    requires
+        db_wf(db),
+        index_at(db, n, x),
+        known_spots(db)((ix_head(n, x.name) + s, t)),
+    ensures
+        0 <= i < db[n].rows.len(),
+        spot_at(db, n, x, i) == (ix_head(n, x.name) + s, t),
+        s.len() <= CUT <==> t.len() == 0,
+        s.len() <= CUT ==> enc_vals(says(db, n, x, i)) == s,
+        s.len() > CUT ==> enc_vals(says(db, n, x, i)) == s.take(CUT as int) + t,
+{
+    let h = ix_head(n, x.name);
+    let b = (h + s, t);
     let (n2, y, r) = choose|n2: Name, y: SIndex, r: SRow| #[trigger]
-        ix_of(db, n2, y, r) && b == ix_key(n2, db[n2].schema, y, r);
-    lemma_ix_head_of(n, x.name, s, n2, y.name, enc_vals(ix_vals(db[n2].schema, y, r)));
+        ix_of(db, n2, y, r) && b == ix_spot(n2, db[n2].schema, y, r);
+    let (h2, e, by) = (ix_head(n2, y.name), enc_vals(ix_vals(db[n2].schema, y, r)), ix_by(db[n2].schema, y, r));
+    lemma_spot_key(h2, e, by);
+    lemma_ix_head_of(n, x.name, s, n2, y.name, b.0.skip(h2.len() as int));
     assert(table_wf(db[n]));
     lemma_same_index(db[n].schema, x, y);
+    assert(b.0.skip(h.len() as int) =~= s);
     choose|i: int| 0 <= i < db[n].rows.len() && db[n].rows[i] == r
+}
+
+/// What a key says of its entry, up to the cut.
+proof fn lemma_key_cut(db: SDb, n: Name, x: SIndex, i: int) -> (s: Bytes)
+    ensures
+        spot_at(db, n, x, i).0 == ix_head(n, x.name) + s,
+        front(s) == front(enc_vals(says(db, n, x, i))),
+{
+    let h = ix_head(n, x.name);
+    lemma_spot_key(h, enc_vals(says(db, n, x, i)), ix_by(db[n].schema, x, db[n].rows[i]));
+    spot_at(db, n, x, i).0.skip(h.len() as int)
 }
 
 /// What the next key tells.
@@ -117,40 +155,112 @@ proof fn lemma_entry_found(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, f:
     assert forall|i: int| 0 <= i < db[n].rows.len() && #[trigger] ahead(db, n, x, h + f, i) implies ahead(db, n, x, k, i)
         && k == h + k.skip(h.len() as int) by {
         lemma_entry_in(m, db, n, x, i);
-        lemma_between(h, f, enc_vals(ix_vals(db[n].schema, x, db[n].rows[i])), k);
+        let s = lemma_key_cut(db, n, x, i);
+        lemma_between(h, f, s, k);
     }
 }
 
-/// The next entry of the index at or after `from`: its key, and what it says. `None` when there is none.
-fn next_entry<M: OrderedMap>(m: &mut Meter<M>, ih: &Vec<u8>, from: &Vec<u8>, Ghost(n): Ghost<Name>, Ghost(x): Ghost<SIndex>, Ghost(db): Ghost<
-    SDb,
->) -> (r: Result<Option<(Vec<u8>, Row)>, M::Error>)
+/// From a key on that is past `stop` all are.
+proof fn lemma_all_past(db: SDb, n: Name, x: SIndex, from: Bytes, s: Bytes, stop: Bytes)
+    requires
+        forall|i: int| 0 <= i < db[n].rows.len() && #[trigger] ahead(db, n, x, from, i) ==> ahead(db, n, x, ix_head(n, x.name) + s, i),
+        before(stop, s),
+        stop.len() <= CUT,
+    ensures
+        forall|i: int| 0 <= i < db[n].rows.len() && #[trigger] ahead(db, n, x, from, i) ==> before(stop, enc_vals(says(db, n, x, i))),
+{
+    let h = ix_head(n, x.name);
+    assert forall|i: int| 0 <= i < db[n].rows.len() && #[trigger] ahead(db, n, x, from, i) implies before(stop, enc_vals(says(db, n, x, i))) by {
+        assert(ahead(db, n, x, h + s, i));
+        let t = lemma_key_cut(db, n, x, i);
+        lemma_prefix(h, s, t);
+        lemma_before_mono(stop, s, t);
+        lemma_cut_cmp(stop, t, enc_vals(says(db, n, x, i)));
+    }
+}
+
+/// `at` are the rows whose entries are under the key `k`, and `vs` what the entries say.
+pub open spec fn slot_at(db: SDb, n: Name, x: SIndex, k: Bytes, at: Seq<int>, vs: Seq<Row>) -> bool {
+    &&& at.len() == vs.len()
+    &&& at.no_duplicates()
+    &&& forall|a: int| 0 <= a < at.len() ==> 0 <= #[trigger] at[a] < db[n].rows.len() && spot_at(db, n, x, at[a]).0 == k && vals(vs[a]@)
+        == says(db, n, x, at[a])
+    &&& forall|i: int| 0 <= i < db[n].rows.len() && (#[trigger] spot_at(db, n, x, i)).0 == k ==> at.contains(i)
+}
+
+/// All of a list is read.
+proof fn lemma_slot_read(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, k: Bytes, ts: Seq<Bytes>, at: Seq<int>, vs: Seq<Row>)
+    requires
+        stores(m, db),
+        index_at(db, n, x),
+        lists(m[k], k, known_spots(db), ts),
+        at.len() == ts.len() == vs.len(),
+        forall|a: int| 0 <= a < at.len() ==> 0 <= #[trigger] at[a] < db[n].rows.len() && spot_at(db, n, x, at[a]) == (k, ts[a]) && vals(vs[a]@)
+            == says(db, n, x, at[a]),
+    ensures
+        slot_at(db, n, x, k, at, vs),
+{
+    let (sc, rs) = (db[n].schema, db[n].rows);
+    assert(table_wf(db[n]));
+    assert forall|a: int, b: int| 0 <= a < b < at.len() implies at[a] != at[b] by {
+        assert(bytes_lt(ts[a], ts[b]));
+        lemma_bytes_eq(ts[a], ts[b]);
+    }
+    assert forall|i: int| 0 <= i < rs.len() && (#[trigger] spot_at(db, n, x, i)).0 == k implies at.contains(i) by {
+        let t = spot_at(db, n, x, i).1;
+        lemma_entry_in(m, db, n, x, i);
+        assert(known_spots(db)((k, t)));
+        assert(ts.contains(t));
+        let a = choose|a: int| 0 <= a < ts.len() && ts[a] == t;
+        assert(spot_at(db, n, x, at[a]) == (k, t));
+        lemma_spot_same(n, sc, x, rs[i], n, sc, x, rs[at[a]]);
+        lemma_ix_same(n, sc, x, rs[i], n, sc, x, rs[at[a]]);
+        lemma_one_place(sc, rs, i, at[a]);
+    }
+}
+
+/// The entries under the first key at or after `from`; `None` when there is none, or the key is past `stop`.
+#[verifier::spinoff_prover]
+fn next_slot<M: OrderedMap>(
+    m: &mut Meter<M>,
+    ih: &Vec<u8>,
+    from: &Vec<u8>,
+    stop: &Vec<u8>,
+    Ghost(n): Ghost<Name>,
+    Ghost(x): Ghost<SIndex>,
+    Ghost(db): Ghost<SDb>,
+) -> (r: Result<Option<(Vec<u8>, Vec<Row>, Ghost<Seq<int>>)>, M::Error>)
     requires
         ready(*old(m), db),
         index_at(db, n, x),
         ih@ == ix_head(n, x.name),
         exists|f: Bytes| from@ == #[trigger] (ih@ + f),
+        stop@.len() <= CUT,
     ensures
         final(m).base() == old(m).base(),
         match r {
             Ok(o) => ready(*final(m), db) && final(m).view() == old(m).view() && match o {
-                Some((k, v)) => {
-                    &&& exists|i: int|
-                        {
-                            &&& 0 <= i < db[n].rows.len()
-                            &&& #[trigger] ahead(db, n, x, from@, i)
-                            &&& k@ == entry_at(db, n, x, i)
-                            &&& vals(v@) == ix_vals(db[n].schema, x, db[n].rows[i])
-                        }
+                Some((k, vs, at)) => {
+                    &&& slot_at(db, n, x, k@, at@, vs@)
+                    &&& at@.len() > 0
+                    &&& exists|s: Bytes| k@ == #[trigger] (ih@ + s)
+                    &&& bytes_cmp(from@, k@) != Ordering::Greater
+                    &&& forall|a: int| 0 <= a < at@.len() ==> !before(stop@, enc_vals(says(db, n, x, #[trigger] at@[a])))
                     &&& forall|i: int| 0 <= i < db[n].rows.len() && #[trigger] ahead(db, n, x, from@, i) ==> ahead(db, n, x, k@, i)
                 },
-                None => forall|i: int| 0 <= i < db[n].rows.len() ==> !#[trigger] ahead(db, n, x, from@, i),
+                None => forall|i: int| 0 <= i < db[n].rows.len() && #[trigger] ahead(db, n, x, from@, i) ==> before(
+                    stop@,
+                    enc_vals(says(db, n, x, i)),
+                ),
             },
             Err(_) => broken(*final(m)),
         },
         final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
 {
     hide(stores);
+    hide(spot_at);
+    hide(says);
+    hide(known_spots);
     let ghost f = choose|f: Bytes| from@ == #[trigger] (ih@ + f);
     match m.seek(from.as_slice()) {
         Err(e) => Err(e),
@@ -162,7 +272,7 @@ fn next_entry<M: OrderedMap>(m: &mut Meter<M>, ih: &Vec<u8>, from: &Vec<u8>, Gho
             }
             Ok(None)
         },
-        Ok(Some((k, _))) => {
+        Ok(Some((k, v))) => {
             proof {
                 lemma_entry_found(m.view(), db, n, x, f, k@);
             }
@@ -170,43 +280,188 @@ fn next_entry<M: OrderedMap>(m: &mut Meter<M>, ih: &Vec<u8>, from: &Vec<u8>, Gho
                 return Ok(None);
             }
             let ghost s = choose|s: Bytes| k@ == #[trigger] (ih@ + s);
-            let ghost i = lemma_entry_known(m.view(), db, n, x, s);
-            let ghost row = ix_vals(db[n].schema, x, db[n].rows[i]);
             assert(k@.skip(ih@.len() as int) =~= s);
-            proof {
-                lemma_ix_head_of(n, x.name, s, n, x.name, enc_vals(row));
+            if before_exec(stop, &k, ih.len()) {
+                proof {
+                    lemma_all_past(db, n, x, from@, s, stop@);
+                }
+                return Ok(None);
             }
-            let v = decode(vstd::slice::slice_subrange(k.as_slice(), ih.len(), k.len()), Ghost(row));
-            assert(ahead(db, n, x, from@, i));
-            Ok(Some((k, v)))
+            let ghost ts = lemma_slot(m.view(), db, n, x, s);
+            let (vs, at) = read_slot(ih, &k, &v, Ghost(m.view()), Ghost(s), Ghost(ts), Ghost(n), Ghost(x), Ghost(db));
+            proof {
+                assert forall|a: int| 0 <= a < at@.len() implies !before(stop@, enc_vals(says(db, n, x, #[trigger] at@[a]))) by {
+                    let t = lemma_key_cut(db, n, x, at@[a]);
+                    assert(ih@ + t == ih@ + s);
+                    assert(t =~= (ih@ + t).skip(ih@.len() as int));
+                    lemma_cut_cmp(stop@, s, enc_vals(says(db, n, x, at@[a])));
+                }
+            }
+            Ok(Some((k, vs, at)))
         },
     }
 }
 
+#[verifier::spinoff_prover]
+fn read_slot(
+    ih: &Vec<u8>,
+    k: &Vec<u8>,
+    v: &Vec<u8>,
+    Ghost(m): Ghost<Map<Bytes, Bytes>>,
+    Ghost(s): Ghost<Bytes>,
+    Ghost(ts): Ghost<Seq<Bytes>>,
+    Ghost(n): Ghost<Name>,
+    Ghost(x): Ghost<SIndex>,
+    Ghost(db): Ghost<SDb>,
+) -> (r: (Vec<Row>, Ghost<Seq<int>>))
+    requires
+        stores(m, db),
+        index_at(db, n, x),
+        ih@ == ix_head(n, x.name),
+        k@ == ih@ + s,
+        m[k@] == v@,
+        lists(v@, k@, known_spots(db), ts),
+    ensures
+        slot_at(db, n, x, k@, r.1@, r.0@),
+        r.1@.len() > 0,
+{
+    hide(stores);
+    hide(spot_at);
+    hide(says);
+    hide(known_spots);
+    let mut vs: Vec<Row> = Vec::new();
+    let ghost mut at: Seq<int> = Seq::empty();
+    assert(k@.skip(ih@.len() as int) =~= s);
+    proof {
+        assert(db_wf(db)) by {
+            reveal(stores);
+        }
+        assert(ts.contains(ts[0]));
+        let i = lemma_entry_known(db, n, x, s, ts[0]);
+    }
+    if k.len() - ih.len() <= CUT {
+        proof {
+            assert forall|a: int| 0 <= a < ts.len() implies ts[a].len() == 0 by {
+                assert(ts.contains(ts[a]));
+                let i = lemma_entry_known(db, n, x, s, ts[a]);
+            }
+            if ts.len() > 1 {
+                assert(bytes_lt(ts[0], ts[1]));
+            }
+            let i = lemma_entry_known(db, n, x, s, ts[0]);
+            at = seq![i];
+        }
+        let w = decode(vstd::slice::slice_subrange(k.as_slice(), ih.len(), k.len()), Ghost(says(db, n, x, at[0])));
+        vs.push(w);
+        proof {
+            lemma_slot_read(m, db, n, x, k@, ts, at, vs@);
+        }
+        return (vs, Ghost(at));
+    }
+    assert(ts != seq![Seq::<u8>::empty()]);
+    let tails = read_tails(v, Ghost(ts));
+    let mut j = 0;
+    while j < tails.len()
+        invariant
+            j <= tails@.len() == ts.len(),
+            all_texts(tails@),
+            tailsv(tails@) == ts,
+            db_wf(db),
+            index_at(db, n, x),
+            ih@ == ix_head(n, x.name),
+            k@ == ih@ + s,
+            s == k@.skip(ih@.len() as int),
+            s.len() > CUT,
+            lists(v@, k@, known_spots(db), ts),
+            at.len() == vs@.len() == j,
+            forall|a: int| 0 <= a < j ==> 0 <= #[trigger] at[a] < db[n].rows.len() && spot_at(db, n, x, at[a]) == (k@, ts[a])
+                && vals(vs@[a]@) == says(db, n, x, at[a]),
+        decreases tails@.len() - j,
+    {
+        assert(vals(tails@)[j as int] is Text);
+        assert(ts[j as int] == vals(tails@)[j as int]->Text_0);
+        if let Val::Text(t) = &tails[j] {
+            assert(ts.contains(ts[j as int]));
+            let ghost i = lemma_entry_known(db, n, x, s, t@);
+            let e = whole_exec(k, ih.len(), t);
+            let w = decode(e.as_slice(), Ghost(says(db, n, x, i)));
+            vs.push(w);
+            proof {
+                at = at.push(i);
+            }
+        }
+        j += 1;
+    }
+    proof {
+        lemma_slot_read(m, db, n, x, k@, ts, at, vs@);
+    }
+    (vs, Ghost(at))
+}
+
 // ---- the primary keys of a range ----
 
-/// `ids` are the rows inside the path's bounds whose entry is before `from`; what is ahead is not below the bounds.
+/// `ids` are the rows near the path's bounds whose key is before `from`; what is ahead is not below the bounds.
 spec fn read_to(p: SPath, db: SDb, n: Name, x: SIndex, from: Bytes, ids: Seq<int>) -> bool {
     let (sc, rs) = (db[n].schema, db[n].rows);
     &&& ids.no_duplicates()
-    &&& forall|i: int| 0 <= i < ids.len() ==> 0 <= #[trigger] ids[i] < rs.len() && !ahead(db, n, x, from, ids[i]) && inside(p, sc, rs[ids[i]])
-    &&& forall|j: int| 0 <= j < rs.len() ==> !inside(p, sc, #[trigger] rs[j]) || ids.contains(j) || ahead(db, n, x, from, j)
-    &&& forall|j: int| 0 <= j < rs.len() && #[trigger] ahead(db, n, x, from, j) ==> row_cmp(p.lo, ix_vals(sc, x, rs[j])) != Ordering::Greater
+    &&& forall|i: int| 0 <= i < ids.len() ==> 0 <= #[trigger] ids[i] < rs.len() && !ahead(db, n, x, from, ids[i]) && near(p, sc, rs[ids[i]])
+    &&& forall|j: int| 0 <= j < rs.len() ==> !near(p, sc, #[trigger] rs[j]) || ids.contains(j) || ahead(db, n, x, from, j)
+    &&& forall|j: int| 0 <= j < rs.len() && #[trigger] ahead(db, n, x, from, j) ==> bytes_cmp(front(enc_vals(p.lo)), enc_vals(says(db, n, x, j)))
+        != Ordering::Greater
+}
+
+/// `got` are those of `ids` that are inside the bounds.
+spec fn picked(p: SPath, sc: SSchema, rs: Seq<SRow>, ids: Seq<int>, got: Seq<int>) -> bool {
+    &&& got.no_duplicates()
+    &&& got.len() <= ids.len()
+    &&& forall|i: int| 0 <= i < got.len() ==> ids.contains(#[trigger] got[i]) && 0 <= got[i] < rs.len() && inside(p, sc, rs[got[i]])
+    &&& forall|i: int| 0 <= i < ids.len() ==> !inside(p, sc, rs[#[trigger] ids[i]]) || got.contains(ids[i])
+}
+
+proof fn lemma_pick(p: SPath, sc: SSchema, rs: Seq<SRow>, ids: Seq<int>, got: Seq<int>, i: int)
+    requires
+        picked(p, sc, rs, ids, got),
+        !ids.contains(i),
+        0 <= i < rs.len(),
+    ensures
+        picked(p, sc, rs, ids.push(i), if inside(p, sc, rs[i]) { got.push(i) } else { got }),
+{
+    let ids2 = ids.push(i);
+    let got2 = if inside(p, sc, rs[i]) { got.push(i) } else { got };
+    assert forall|a: int| 0 <= a < got2.len() implies ids2.contains(#[trigger] got2[a]) && 0 <= got2[a] < rs.len() && inside(p, sc, rs[got2[a]]) by {
+        if a < got.len() {
+            assert(ids.contains(got[a]));
+            let b = choose|b: int| 0 <= b < ids.len() && ids[b] == got[a];
+            assert(ids2[b] == got[a]);
+        } else {
+            assert(ids2[ids.len() as int] == i);
+        }
+    }
+    assert forall|a: int, b: int| 0 <= a < got2.len() && 0 <= b < got2.len() && a != b implies got2[a] != got2[b] by {
+        if a < got.len() {
+            assert(ids.contains(got[a]));
+        }
+        if b < got.len() {
+            assert(ids.contains(got[b]));
+        }
+    }
+    assert forall|a: int| 0 <= a < ids2.len() implies !inside(p, sc, rs[#[trigger] ids2[a]]) || got2.contains(ids2[a]) by {
+        if a < ids.len() {
+            assert(ids2[a] == ids[a]);
+            if inside(p, sc, rs[ids[a]]) {
+                assert(got.contains(ids[a]));
+                let b = choose|b: int| 0 <= b < got.len() && got[b] == ids[a];
+                assert(got2[b] == ids[a]);
+            }
+        } else if inside(p, sc, rs[i]) {
+            assert(got2[got.len() as int] == i);
+        }
+    }
 }
 
 /// `p` is a path by the index `x` of table `n`.
 pub open spec fn path_at(p: SPath, db: SDb, n: Name, x: SIndex) -> bool {
     p.ix matches Some(j) && db.dom().contains(n) && 0 <= j < db[n].schema.idx.len() && x == db[n].schema.idx[j]
-}
-
-proof fn lemma_entry_cmp(db: SDb, n: Name, x: SIndex, i: int, j: int)
-    ensures
-        bytes_cmp(entry_at(db, n, x, i), entry_at(db, n, x, j)) == row_cmp(
-            ix_vals(db[n].schema, x, db[n].rows[i]),
-            ix_vals(db[n].schema, x, db[n].rows[j]),
-        ),
-{
-    lemma_ix_cmp(n, x.name, ix_vals(db[n].schema, x, db[n].rows[i]), ix_vals(db[n].schema, x, db[n].rows[j]));
 }
 
 /// A row's place is known by its primary key.
@@ -233,14 +488,25 @@ proof fn lemma_read_start(p: SPath, db: SDb, n: Name, x: SIndex)
         db_wf(db),
         path_at(p, db, n, x),
     ensures
-        read_to(p, db, n, x, ix_head(n, x.name) + enc_vals(p.lo), Seq::empty()),
+        read_to(p, db, n, x, ix_head(n, x.name) + front(enc_vals(p.lo)), Seq::empty()),
 {
     let (sc, rs) = (db[n].schema, db[n].rows);
-    let from = ix_head(n, x.name) + enc_vals(p.lo);
-    assert forall|j: int| 0 <= j < rs.len() implies (row_cmp(p.lo, ix_vals(sc, x, #[trigger] rs[j])) == Ordering::Greater <==> !ahead(db, n, x, from, j)) by {
-        lemma_ix_cmp(n, x.name, p.lo, ix_vals(sc, x, rs[j]));
+    let c = front(enc_vals(p.lo));
+    let h = ix_head(n, x.name);
+    assert forall|j: int| 0 <= j < rs.len() implies (bytes_cmp(c, enc_vals(ix_vals(sc, x, #[trigger] rs[j]))) == Ordering::Greater <==> !ahead(
+        db,
+        n,
+        x,
+        h + c,
+        j,
+    )) by {
+        let s = lemma_key_cut(db, n, x, j);
+        lemma_prefix(h, c, s);
+        lemma_cut_first(enc_vals(p.lo));
+        lemma_cut_cmp(c, s, enc_vals(ix_vals(sc, x, rs[j])));
     }
-    assert forall|j: int| 0 <= j < rs.len() && #[trigger] ahead(db, n, x, from, j) implies row_cmp(p.lo, ix_vals(sc, x, rs[j])) != Ordering::Greater by {
+    assert forall|j: int| 0 <= j < rs.len() && #[trigger] ahead(db, n, x, h + c, j) implies bytes_cmp(c, enc_vals(says(db, n, x, j)))
+        != Ordering::Greater by {
         assert(rs[j] == rs[j]);
     }
 }
@@ -258,28 +524,29 @@ pub proof fn lemma_index_cols(sc: SSchema, x: SIndex)
     }
 }
 
-/// The entry of the row `i`, the first at or after `from`, is read.
-proof fn lemma_read_step(p: SPath, db: SDb, n: Name, x: SIndex, from: Bytes, ids: Seq<int>, i: int)
+/// The rows `at`, whose entries are under the first key at or after `from`, are read.
+#[verifier::spinoff_prover]
+proof fn lemma_read_step(p: SPath, db: SDb, n: Name, x: SIndex, from: Bytes, ids: Seq<int>, k: Bytes, at: Seq<int>, vs: Seq<Row>)
     requires
         db_wf(db),
         path_at(p, db, n, x),
         read_to(p, db, n, x, from, ids),
-        0 <= i < db[n].rows.len(),
-        ahead(db, n, x, from, i),
-        forall|j: int| 0 <= j < db[n].rows.len() && #[trigger] ahead(db, n, x, from, j) ==> ahead(db, n, x, entry_at(db, n, x, i), j),
-        !past(p.hi, ix_vals(db[n].schema, x, db[n].rows[i])),
+        slot_at(db, n, x, k, at, vs),
+        bytes_cmp(from, k) != Ordering::Greater,
+        forall|j: int| 0 <= j < db[n].rows.len() && #[trigger] ahead(db, n, x, from, j) ==> ahead(db, n, x, k, j),
+        forall|a: int| 0 <= a < at.len() ==> !before(front(enc_vals(p.hi)), enc_vals(says(db, n, x, #[trigger] at[a]))),
     ensures
-        read_to(p, db, n, x, entry_at(db, n, x, i) + seq![0u8], ids.push(i)),
+        read_to(p, db, n, x, k + seq![0u8], ids + at),
+        forall|a: int| 0 <= a < at.len() ==> !ids.contains(#[trigger] at[a]),
 {
+    hide(spot_at);
     let (sc, rs) = (db[n].schema, db[n].rows);
-    let k = entry_at(db, n, x, i);
     let k0 = k + seq![0u8];
-    let ids2 = ids.push(i);
-    assert(table_wf(db[n]));
-    assert(!ids.contains(i));
-    assert(inside(p, sc, rs[i]));
-    assert forall|a: int| 0 <= a < ids2.len() implies 0 <= #[trigger] ids2[a] < rs.len() && !ahead(db, n, x, k0, ids2[a]) && inside(p, sc, rs[ids2[a]]) by {
-        let e = entry_at(db, n, x, ids2[a]);
+    let ids2 = ids + at;
+    assert forall|a: int| 0 <= a < at.len() implies ahead(db, n, x, from, #[trigger] at[a]) && !ids.contains(at[a]) by {
+    }
+    assert forall|a: int| 0 <= a < ids2.len() implies 0 <= #[trigger] ids2[a] < rs.len() && !ahead(db, n, x, k0, ids2[a]) && near(p, sc, rs[ids2[a]]) by {
+        let e = spot_at(db, n, x, ids2[a]).0;
         lemma_next_key(k, e);
         if a < ids.len() {
             assert(ids2[a] == ids[a]);
@@ -287,27 +554,40 @@ proof fn lemma_read_step(p: SPath, db: SDb, n: Name, x: SIndex, from: Bytes, ids
                 lemma_bytes_trans(from, k, e);
             }
         } else {
+            assert(ids2[a] == at[a - ids.len()]);
+            assert(says(db, n, x, ids2[a]) == path_key(p, sc, rs[ids2[a]]));
             lemma_bytes_eq(k, k);
         }
     }
-    assert forall|j: int| 0 <= j < rs.len() implies !inside(p, sc, #[trigger] rs[j]) || ids2.contains(j) || ahead(db, n, x, k0, j) by {
+    assert forall|a: int, b: int| 0 <= a < ids2.len() && 0 <= b < ids2.len() && a != b implies ids2[a] != ids2[b] by {
+        if a < ids.len() && b >= ids.len() {
+            assert(ids2[b] == at[b - ids.len()]);
+            assert(ids.contains(ids[a]));
+        }
+        if b < ids.len() && a >= ids.len() {
+            assert(ids2[a] == at[a - ids.len()]);
+            assert(ids.contains(ids[b]));
+        }
+    }
+    assert forall|j: int| 0 <= j < rs.len() implies !near(p, sc, #[trigger] rs[j]) || ids2.contains(j) || ahead(db, n, x, k0, j) by {
         if ids.contains(j) {
             let a = choose|a: int| 0 <= a < ids.len() && ids[a] == j;
             assert(ids2[a] == j);
         } else if ahead(db, n, x, from, j) {
-            let e = entry_at(db, n, x, j);
+            let e = spot_at(db, n, x, j).0;
             assert(ahead(db, n, x, k, j));
             lemma_next_key(k, e);
             lemma_bytes_eq(k, e);
             if k == e {
-                lemma_ix_same(n, sc, x, rs[i], n, sc, x, rs[j]);
-                lemma_one_place(sc, rs, i, j);
-                assert(ids2[ids.len() as int] == j);
+                assert(at.contains(j));
+                let a = choose|a: int| 0 <= a < at.len() && at[a] == j;
+                assert(ids2[ids.len() + a] == j);
             }
         }
     }
-    assert forall|j: int| 0 <= j < rs.len() && #[trigger] ahead(db, n, x, k0, j) implies row_cmp(p.lo, ix_vals(sc, x, rs[j])) != Ordering::Greater by {
-        let e = entry_at(db, n, x, j);
+    assert forall|j: int| 0 <= j < rs.len() && #[trigger] ahead(db, n, x, k0, j) implies bytes_cmp(front(enc_vals(p.lo)), enc_vals(says(db, n, x, j)))
+        != Ordering::Greater by {
+        let e = spot_at(db, n, x, j).0;
         lemma_next_key(k, e);
         lemma_bytes_trans(from, k, e);
         assert(ahead(db, n, x, from, j));
@@ -322,30 +602,44 @@ spec fn read_all(p: SPath, sc: SSchema, rs: Seq<SRow>, ids: Seq<int>) -> bool {
 }
 
 /// What is ahead is past the upper bounds.
-proof fn lemma_read_past(p: SPath, db: SDb, n: Name, x: SIndex, from: Bytes, ids: Seq<int>, i: int)
+proof fn lemma_read_past(p: SPath, db: SDb, n: Name, x: SIndex, from: Bytes, ids: Seq<int>, got: Seq<int>)
     requires
-        db_wf(db),
         path_at(p, db, n, x),
         read_to(p, db, n, x, from, ids),
-        0 <= i < db[n].rows.len(),
-        forall|j: int| 0 <= j < db[n].rows.len() && #[trigger] ahead(db, n, x, from, j) ==> ahead(db, n, x, entry_at(db, n, x, i), j),
-        past(p.hi, ix_vals(db[n].schema, x, db[n].rows[i])),
+        picked(p, db[n].schema, db[n].rows, ids, got),
+        forall|j: int| 0 <= j < db[n].rows.len() && #[trigger] ahead(db, n, x, from, j) ==> before(front(enc_vals(p.hi)), enc_vals(says(db, n, x, j))),
     ensures
-        read_all(p, db[n].schema, db[n].rows, ids),
+        read_all(p, db[n].schema, db[n].rows, got),
 {
     let (sc, rs) = (db[n].schema, db[n].rows);
-    let a = ix_vals(sc, x, rs[i]);
-    assert forall|j: int| 0 <= j < rs.len() implies !inside(p, sc, #[trigger] rs[j]) || ids.contains(j) by {
-        if ahead(db, n, x, from, j) {
-            let b = ix_vals(sc, x, rs[j]);
-            assert(ahead(db, n, x, entry_at(db, n, x, i), j));
-            lemma_entry_cmp(db, n, x, i, j);
-            lemma_row_eq(a, b);
-            if a != b {
-                lemma_past_mono(p.hi, a, b);
-            }
+    assert forall|j: int| 0 <= j < rs.len() implies !inside(p, sc, #[trigger] rs[j]) || got.contains(j) by {
+        lemma_near(p, sc, rs[j]);
+        if ids.contains(j) {
+            let a = choose|a: int| 0 <= a < ids.len() && ids[a] == j;
+            assert(ids[a] == j);
+        } else if near(p, sc, rs[j]) {
+            assert(ahead(db, n, x, from, j));
+            assert(says(db, n, x, j) == path_key(p, sc, rs[j]));
         }
     }
+}
+
+proof fn lemma_read_few(p: SPath, db: SDb, n: Name, x: SIndex, from: Bytes, ids: Seq<int>)
+    requires
+        read_to(p, db, n, x, from, ids),
+    ensures
+        ids.len() <= reached(p, db[n].schema, db[n].rows),
+{
+    broadcast use Seq::to_set_ensures;
+
+    let rs = db[n].rows;
+    ids.unique_seq_to_set();
+    assert forall|i: int| #[trigger] ids.to_set().contains(i) implies 0 <= i < rs.len() && near(p, db[n].schema, rs[i]) by {
+        let a = choose|a: int| 0 <= a < ids.len() && ids[a] == i;
+        assert(ids[a] == i);
+    }
+    lemma_reached_most(p, db[n].schema, rs, 0, ids.to_set());
+    assert(rs.skip(0) =~= rs);
 }
 
 /// The primary keys of rows.
@@ -454,12 +748,86 @@ fn entry_past(hi: &Vec<Value>, v: &Row, Ghost(c): Ghost<int>) -> (r: bool)
     past_exec(hi, &cs, v, Ghost(vals(v@)))
 }
 
-/// What reading the entries costs, `k` of them.
-pub open spec fn entries_cost(k: nat) -> Cost {
-    Cost { reads: k + 1, writes: 0, cmps: sort_cost(k), peak: 0 }
+/// What reading `e` entries costs, when `k` of them are of rows inside the bounds and stay in memory.
+pub open spec fn entries_cost(e: nat, k: nat) -> Cost {
+    Cost { reads: e + 1, writes: 0, cmps: sort_cost(k), peak: (e - k) as nat }
+}
+
+/// Keeps the primary keys of the rows of a slot that are inside.
+#[verifier::spinoff_prover]
+fn take_slot(out: &mut Vec<Row>, vs: &Vec<Row>, p: &Path, c: usize, Ghost(db): Ghost<SDb>, Ghost(n): Ghost<Name>, Ghost(x): Ghost<SIndex>, Ghost(k):
+    Ghost<Bytes>, Ghost(at): Ghost<Seq<int>>, Ghost(ids): Ghost<Seq<int>>, Ghost(got): Ghost<Seq<int>>) -> (r: Ghost<Seq<int>>)
+    requires
+        path_at(p@, db, n, x),
+        slot_at(db, n, x, k, at, vs@),
+        picked(p@, db[n].schema, db[n].rows, ids, got),
+        forall|a: int| 0 <= a < at.len() ==> !ids.contains(#[trigger] at[a]),
+        c == x.cols.len(),
+        p.hi@.len() <= c,
+        wide(old(out)@, db[n].schema.pk.len()),
+        old(out)@.len() == got.len(),
+        forall|i: int| 0 <= i < got.len() ==> vals(#[trigger] old(out)@[i]@) == key_of(db[n].schema, db[n].rows[got[i]]),
+    ensures
+        picked(p@, db[n].schema, db[n].rows, ids + at, r@),
+        wide(final(out)@, db[n].schema.pk.len()),
+        final(out)@.len() == r@.len(),
+        forall|i: int| 0 <= i < r@.len() ==> vals(#[trigger] final(out)@[i]@) == key_of(db[n].schema, db[n].rows[r@[i]]),
+{
+    hide(spot_at);
+    hide(picked);
+    hide(past);
+    let ghost (sc, rs) = (db[n].schema, db[n].rows);
+    let ghost mut got = got;
+    let mut a = 0;
+    assert(ids + at.take(0) =~= ids);
+    while a < vs.len()
+        invariant
+            a <= vs@.len(),
+            path_at(p@, db, n, x),
+            slot_at(db, n, x, k, at, vs@),
+            sc == db[n].schema,
+            rs == db[n].rows,
+            picked(p@, sc, rs, ids + at.take(a as int), got),
+            forall|a: int| 0 <= a < at.len() ==> !ids.contains(#[trigger] at[a]),
+            c == x.cols.len(),
+            p.hi@.len() <= c,
+            wide(out@, sc.pk.len()),
+            out@.len() == got.len(),
+            forall|i: int| 0 <= i < got.len() ==> vals(#[trigger] out@[i]@) == key_of(sc, rs[got[i]]),
+        decreases vs@.len() - a,
+    {
+        let v = &vs[a];
+        let ghost i = at[a as int];
+        proof {
+            let now = ids + at.take(a as int);
+            assert(now.push(i) =~= ids + at.take(a + 1));
+            if now.contains(i) {
+                let b = choose|b: int| 0 <= b < now.len() && now[b] == i;
+                if b < ids.len() {
+                    assert(ids[b] == i);
+                } else {
+                    assert(at[b - ids.len()] == i);
+                }
+            }
+            lemma_pick(p@, sc, rs, now, got, i);
+            assert(vals(v@) == says(db, n, x, i));
+            assert(vals(v@).len() == c + sc.pk.len());
+            assert(vals(v@).skip(c as int) =~= key_of(sc, rs[i]));
+        }
+        if !matches!(row_cmp_exec(&p.lo, v), core::cmp::Ordering::Greater) && !entry_past(&p.hi, v, Ghost(c as int)) {
+            out.push(tail(v, c));
+            proof {
+                got = got.push(i);
+            }
+        }
+        a += 1;
+    }
+    assert(at.take(a as int) =~= at);
+    Ghost(got)
 }
 
 /// The primary keys of the rows inside the bounds of the path `p` by an index, in order.
+#[verifier::spinoff_prover]
 pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p: &Path, j: usize, Ghost(n): Ghost<Name>, Ghost(db): Ghost<
     SDb,
 >) -> (r: Result<Vec<Row>, M::Error>)
@@ -475,7 +843,7 @@ pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p:
         final(m).base() == old(m).base(),
         ({
             let want = wanted(p@, sc@, db[n].rows);
-            &&& spent(old(m).work(), final(m).work(), entries_cost(want.len()), want.len(), r is Ok)
+            &&& spent(old(m).work(), final(m).work(), entries_cost(reached(p@, sc@, db[n].rows), want.len()), want.len(), r is Ok)
             &&& match r {
                 Ok(ks) => {
                     &&& ready(*final(m), db)
@@ -490,23 +858,45 @@ pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p:
     hide(db_wf);
     hide(read_to);
     hide(read_all);
+    hide(picked);
+    hide(slot_at);
     hide(ix_vals);
     hide(past);
     hide(inside);
+    hide(near);
+    hide(reached);
+    hide(wanted);
     hide(sort_cost);
     let ghost x = sc@.idx[j as int];
     let ghost rs = db[n].rows;
     let ghost view0 = m.view();
     let ghost w0 = m.work();
     let ghost want = wanted(p@, sc@, rs);
+    let ghost far = reached(p@, sc@, rs);
     let c = sc.idx[j].cols.len();
     assert(x == sc.idx@[j as int]@);
     assert(sc@.idx.contains(x));
     let ih = ix_head_exec(hd, &sc.idx[j].name, Ghost(n));
     let mut from = copy_bytes(ih.as_slice());
     push_vals(&mut from, &p.lo);
+    proof {
+        assert(from@.skip(ih@.len() as int) =~= enc_vals(vals(p.lo@)));
+        assert(from@.take(ih@.len() as int) =~= ih@);
+    }
+    let mut from = cut_exec(&from, ih.len());
+    let mut stop: Vec<u8> = Vec::new();
+    push_vals(&mut stop, &p.hi);
+    proof {
+        assert(stop@.skip(0) =~= enc_vals(vals(p.hi@)));
+    }
+    let stop = cut_exec(&stop, 0);
+    proof {
+        lemma_cut_first(enc_vals(p@.hi));
+        assert(stop@ =~= front(enc_vals(p@.hi)));
+    }
     let mut out: Vec<Row> = Vec::new();
     let ghost mut ids: Seq<int> = Seq::empty();
+    let ghost mut got: Seq<int> = Seq::empty();
     proof {
         assert(db_wf(db)) by {
             reveal(stores);
@@ -515,10 +905,12 @@ pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p:
             reveal(db_wf);
         }
         lemma_read_start(p@, db, n, x);
+        lemma_reached(p@, sc@, rs);
+        reveal(picked);
     }
     loop
         invariant_except_break
-            m.work().reads == w0.reads + ids.len(),
+            w0.reads <= m.work().reads <= w0.reads + ids.len(),
         invariant
             ready(*m, db),
             w0 == old(m).work(),
@@ -530,85 +922,65 @@ pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p:
             path_at(p@, db, n, x),
             db[n].schema == sc@,
             rs == db[n].rows,
-            want == wanted(p@, sc@, rs),
+            far == reached(p@, sc@, rs),
             c == x.cols.len(),
             p.hi@.len() <= c,
+            stop@ == front(enc_vals(p@.hi)),
+            stop@.len() <= CUT,
             ih@ == ix_head(n, x.name),
             exists|f: Bytes| from@ == #[trigger] (ih@ + f),
             wide(out@, sc@.pk.len()),
-            out@.len() == ids.len() <= want.len(),
-            forall|i: int| 0 <= i < out@.len() ==> vals(#[trigger] out@[i]@) == key_of(sc@, rs[ids[i]]),
+            out@.len() == got.len(),
+            ids.len() <= far,
+            forall|i: int| 0 <= i < out@.len() ==> vals(#[trigger] out@[i]@) == key_of(sc@, rs[got[i]]),
             read_to(p@, db, n, x, from@, ids),
+            picked(p@, sc@, rs, ids, got),
             m.work().writes == w0.writes,
             m.work().cmps == w0.cmps,
             m.work().held == w0.held + ids.len(),
-            w0.peak <= m.work().peak <= most(w0.peak, w0.held + ids.len()),
+            w0.peak <= m.work().peak <= most(w0.peak, w0.held + far),
         ensures
-            ready(*m, db),
-            m.base() == old(m).base(),
-            m.view() == view0,
-            wide(out@, sc@.pk.len()),
-            out@.len() == ids.len(),
-            forall|i: int| 0 <= i < out@.len() ==> vals(#[trigger] out@[i]@) == key_of(sc@, rs[ids[i]]),
-            read_all(p@, sc@, rs, ids),
-            m.work().reads == w0.reads + ids.len() + 1,
-            m.work().writes == w0.writes,
-            m.work().cmps == w0.cmps,
-            m.work().held == w0.held + ids.len(),
-            w0.peak <= m.work().peak <= most(w0.peak, w0.held + ids.len()),
-        decreases want.len() - ids.len(),
+            read_all(p@, sc@, rs, got),
+            w0.reads <= m.work().reads <= w0.reads + ids.len() + 1,
+        decreases far - ids.len(),
     {
-        match next_entry(m, &ih, &from, Ghost(n), Ghost(x), Ghost(db)) {
+        match next_slot(m, &ih, &from, &stop, Ghost(n), Ghost(x), Ghost(db)) {
             Err(e) => return Err(e),
             Ok(None) => {
                 proof {
-                    reveal(read_to);
-                    reveal(read_all);
+                    lemma_read_past(p@, db, n, x, from@, ids, got);
                 }
                 break;
             },
-            Ok(Some((k, v))) => {
-                let ghost i = choose|i: int|
-                    {
-                        &&& 0 <= i < rs.len()
-                        &&& #[trigger] ahead(db, n, x, from@, i)
-                        &&& k@ == entry_at(db, n, x, i)
-                        &&& vals(v@) == ix_vals(sc@, x, rs[i])
-                    };
+            Ok(Some((k, vs, slot))) => {
+                let Ghost(at) = slot;
                 proof {
-                    reveal(ix_vals);
-                    assert(vals(v@).skip(c as int) =~= key_of(sc@, rs[i]));
-                    assert(vals(v@).len() == c + sc@.pk.len());
+                    lemma_read_step(p@, db, n, x, from@, ids, k@, at, vs@);
+                    lemma_read_few(p@, db, n, x, k@ + seq![0u8], ids + at);
                 }
-                if entry_past(&p.hi, &v, Ghost(c as int)) {
-                    proof {
-                        lemma_read_past(p@, db, n, x, from@, ids, i);
-                    }
-                    break;
-                }
-                proof {
-                    lemma_read_step(p@, db, n, x, from@, ids, i);
-                }
-                out.push(tail(&v, c));
-                m.hold(Ghost(1));
+                m.hold(Ghost(at.len()));
+                let Ghost(got2) = take_slot(&mut out, &vs, p, c, Ghost(db), Ghost(n), Ghost(x), Ghost(k@), Ghost(at), Ghost(ids), Ghost(got));
                 from = k;
                 let ghost k0 = from@;
                 from.push(0);
                 proof {
                     assert(from@ =~= k0 + seq![0u8]);
-                    let e = enc_vals(ix_vals(sc@, x, rs[i]));
-                    assert(from@ =~= ih@ + (e + seq![0u8]));
-                    ids = ids.push(i);
-                    reveal(read_to);
-                    lemma_read_keys(p@, sc@, rs, ids, rows(out@));
+                    let s = choose|s: Bytes| k0 == #[trigger] (ih@ + s);
+                    assert(from@ =~= ih@ + (s + seq![0u8]));
+                    ids = ids + at;
+                    got = got2;
                 }
             },
         }
     }
     proof {
-        lemma_read_same(p@, sc@, rs, ids, rows(out@));
+        reveal(read_all);
+        reveal(picked);
+        lemma_read_same(p@, sc@, rs, got, rows(out@));
+        lemma_read_keys(p@, sc@, rs, got, rows(out@));
         lemma_wanted_sorted(p@, sc@, rs);
     }
+    m.free(Ghost((ids.len() - out@.len()) as nat));
     let mut t = Tally::new();
     let out = sort_keys(&mut t, out, sc.pk.len(), Ghost(sc@), Ghost(want));
     m.compared(Ghost(t.n()));

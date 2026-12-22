@@ -25,13 +25,14 @@ impl View for Col {
 pub struct Index {
     pub name: Vec<u8>,
     pub cols: Vec<usize>,
+    pub uniq: bool,
 }
 
 impl View for Index {
     type V = SIndex;
 
     open spec fn view(&self) -> SIndex {
-        SIndex { name: self.name@, cols: self.cols@ }
+        SIndex { name: self.name@, cols: self.cols@, uniq: self.uniq }
     }
 }
 
@@ -352,6 +353,9 @@ pub fn make_index_exec(sc: &Schema, table: &Vec<u8>, name: &Vec<u8>, cols: &Vec<
     if cols.len() == 0 {
         return Err(SqlErr::Syntax);
     }
+    if name.len() > MAX_NAME {
+        return Err(SqlErr::TooMany);
+    }
     if ix_pos_exec(&sc.idx, name) < sc.idx.len() {
         return Err(SqlErr::IndexExists);
     }
@@ -373,7 +377,7 @@ pub fn make_index_exec(sc: &Schema, table: &Vec<u8>, name: &Vec<u8>, cols: &Vec<
     assert(rnames(v@) =~= names(cols@));
     match bind_cols_exec(&scope, &v) {
         Err(e) => Err(e),
-        Ok(cs) => Ok(Index { name: copy_bytes(name.as_slice()), cols: cs }),
+        Ok(cs) => Ok(Index { name: copy_bytes(name.as_slice()), cols: cs, uniq: false }),
     }
 }
 

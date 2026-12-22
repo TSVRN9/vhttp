@@ -181,6 +181,11 @@ proof fn lemma_make_index(sc: SSchema, table: Name, name: Name, cols: Seq<Name>)
                 assert(t[j] == sc.idx[j]);
             }
         }
+        assert forall|i: int| 0 <= i < t.len() implies (#[trigger] t[i]).name.len() <= MAX_NAME by {
+            if i < sc.idx.len() {
+                assert(t[i] == sc.idx[i]);
+            }
+        }
         assert forall|i: int| 0 <= i < t.len() implies 0 < (#[trigger] t[i]).cols.len() <= n by {
             if i < sc.idx.len() {
                 assert(t[i] == sc.idx[i]);
@@ -237,6 +242,9 @@ fn exec_create<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, cols: &Vec<ColDe
         Err(e) => return Err(DbErr::Store(e)),
         Ok(Some(_)) => return Err(DbErr::Sql(SqlErr::TableExists)),
         Ok(None) => {},
+    }
+    if name.len() > MAX_NAME {
+        return Err(DbErr::Sql(SqlErr::TooMany));
     }
     proof {
         lemma_make_schema(defsv(cols@), names(pk@));
@@ -331,7 +339,6 @@ fn exec_drop<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(params): Gho
 {
     hide(sem);
     hide(cost);
-    hide(schema_wf);
     hide(db_wf);
     hide(stores);
     proof {
@@ -365,7 +372,6 @@ fn exec_create_index<M: OrderedMap>(
     hide(schema_wf);
     hide(db_wf);
     hide(stores);
-    hide(make_index);
     hide(idx_wf);
     proof {
         lemma_cost_ddl(name@, table@, Seq::empty(), Seq::empty(), names(cols@), params, db);
@@ -398,8 +404,6 @@ fn exec_drop_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, table: &Vec<
 {
     hide(sem);
     hide(cost);
-    hide(schema_wf);
-    hide(db_wf);
     hide(stores);
     proof {
         lemma_cost_ddl(name@, table@, Seq::empty(), Seq::empty(), Seq::empty(), params, db);
@@ -516,7 +520,11 @@ fn replace_rows<M: OrderedMap>(
         spent(
             old(m).work(),
             final(m).work(),
-            Cost { reads: new@.len(), writes: 2 * ((gone@.len() + new@.len()) * (1 + sc@.idx.len())), ..free_of_charge() },
+            Cost {
+                reads: new@.len() + 2 * ((gone@.len() + new@.len()) * sc@.idx.len()),
+                writes: 2 * ((gone@.len() + new@.len()) * (1 + sc@.idx.len())),
+                ..free_of_charge()
+            },
             0,
             !(r matches Err(DbErr::Store(_))),
         ),
@@ -538,6 +546,9 @@ fn replace_rows<M: OrderedMap>(
     let ghost e = 1 + sc@.idx.len();
     assert((gone@.len() + new@.len()) * e == gone@.len() * e + new@.len() * e) by (nonlinear_arith);
     assert(gone@.len() * e >= 0 && new@.len() * e >= 0) by (nonlinear_arith);
+    let ghost g = sc@.idx.len();
+    assert((gone@.len() + new@.len()) * g == gone@.len() * g + new@.len() * g) by (nonlinear_arith);
+    assert(gone@.len() * g >= 0 && new@.len() * g >= 0) by (nonlinear_arith);
     let ghost rs = db[n].rows;
     let ghost base = kept(pred, rs);
     proof {
@@ -562,6 +573,69 @@ fn replace_rows<M: OrderedMap>(
             Err(DbErr::Sql(e))
         },
     }
+}
+
+/// UPDATE once its names are bound.
+#[verifier::spinoff_prover]
+fn run_update<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: Schema, pred: XExpr, out: Vec<XExpr>, Ghost(b0): Ghost<Work>, Ghost(db): Ghost<
+    SDb,
+>) -> (r: Result<Out, DbErr<M::Error>>)
+    requires
+        ready(*old(m), db),
+        db.dom().contains(table@),
+        at_table(db, table@, sc@, head(true, table@)),
+        out@.len() == sc@.cols.len(),
+        old(m).work() == (Work { reads: b0.reads + 1, ..b0 }),
+    ensures
+        final(m).base() == old(m).base(),
+        ran(
+            *old(m),
+            *final(m),
+            db,
+            match collect(SStage { pred: rv(pred), out: rvs(out@), cap: None }, db[table@].rows) {
+                Err(e) => Err(e),
+                Ok(new) => match insert_all(db[table@].schema, kept(rv(pred), db[table@].rows), new) {
+                    Err(e) => Err(e),
+                    Ok(rows) => Ok((with_rows(db, table@, rows), SOut::Count(new.len()))),
+                },
+            },
+            r,
+        ),
+        paid(b0, final(m).work(), after(1, update_cost(db[table@], rv(pred), rvs(out@))), r),
+{
+    hide(schema_wf);
+    hide(db_wf);
+    hide(stores);
+    hide(update_cost);
+    hide(collect_cost);
+    hide(given);
+    hide(kept_of);
+    hide(insert_all);
+    hide(collect);
+    hide(hits);
+    hide(kept);
+    let ghost n = table@;
+    let ghost p = rv(pred);
+    let ghost o = rvs(out@);
+    let ghost b1 = m.work();
+    let tabs = one_tab(head_exec(true, table), sc, Ghost(n), Ghost(db));
+    let r = pick(m, &tabs, pred, out, Ghost(db));
+    let ghost b2 = m.work();
+    proof {
+        if r is Err {
+            lemma_pick_fails(b0, b1, b2, db[n], p, o, r->Err_0 is Sql);
+        }
+    }
+    let (new, old) = r?;
+    let r = replace_rows(m, &tabs[0].head, &tabs[0].schema, &old, &new, Ghost(p), Ghost(n), Ghost(db));
+    proof {
+        lemma_update_bill(b0, b1, b2, m.work(), db[n], p, o, new@.len(), !(r matches Err(DbErr::Store(_))));
+    }
+    if !matches!(r, Err(DbErr::Store(_))) {
+        m.free(Ghost(2 * new@.len()));
+    }
+    r?;
+    Ok(Out::Count(new.len() as u64))
 }
 
 #[verifier::spinoff_prover]
@@ -591,15 +665,8 @@ fn exec_update<M: OrderedMap>(
     hide(stores);
     hide(sem);
     hide(cost);
-    hide(update_cost);
-    hide(delete_cost);
-    hide(collect_cost);
-    hide(given);
-    hide(kept_of);
-    hide(bind_update);
     hide(insert_all);
     hide(collect);
-    hide(hits);
     hide(kept);
     let ghost n = table@;
     let ghost b0 = m.work();
@@ -612,27 +679,7 @@ fn exec_update<M: OrderedMap>(
         Err(e) => return Err(DbErr::Sql(e)),
         Ok(x) => x,
     };
-    let ghost p = rv(pred);
-    let ghost o = rvs(out@);
-    let ghost b1 = m.work();
-    let tabs = one_tab(head_exec(true, table), sc, Ghost(n), Ghost(db));
-    let r = pick(m, &tabs, pred, out, Ghost(db));
-    let ghost b2 = m.work();
-    proof {
-        if r is Err {
-            lemma_pick_fails(b0, b1, b2, db[n], p, o, r->Err_0 is Sql);
-        }
-    }
-    let (new, old) = r?;
-    let r = replace_rows(m, &tabs[0].head, &tabs[0].schema, &old, &new, Ghost(p), Ghost(n), Ghost(db));
-    proof {
-        lemma_update_bill(b0, b1, b2, m.work(), db[n], p, o, new@.len(), !(r matches Err(DbErr::Store(_))));
-    }
-    if !matches!(r, Err(DbErr::Store(_))) {
-        m.free(Ghost(2 * new@.len()));
-    }
-    r?;
-    Ok(Out::Count(new.len() as u64))
+    run_update(m, table, sc, pred, out, Ghost(b0), Ghost(db))
 }
 
 /// Takes out the rows `gone`, which `pred` picked.
@@ -687,11 +734,6 @@ fn exec_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, wher: &Option<P
     hide(stores);
     hide(sem);
     hide(cost);
-    hide(update_cost);
-    hide(delete_cost);
-    hide(collect_cost);
-    hide(given);
-    hide(kept_of);
     hide(bind_cond);
     hide(collect);
     hide(hits);
@@ -970,6 +1012,36 @@ proof fn lemma_steps_width(q: SStage, acc: Acc, s: Seq<SRow>)
     }
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_sem_update_wf(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, params: Seq<SVal>, db: SDb)
+    requires
+        db_wf(db),
+    ensures
+        sem(SStmt::Update { table, sets, wher }, params, db) matches Ok(w) ==> db_wf(w.0),
+{
+    hide(sem);
+    hide(table_wf);
+    hide(db_wf);
+    hide(insert_all);
+    lemma_wf_at(db);
+    lemma_sem_update(table, sets, wher, params, db);
+    if db.dom().contains(table) {
+        let t = db[table];
+        if let Ok((pred, out)) = bind_update(t, table, sets, wher, params) {
+            assert(out.len() == t.schema.cols.len());
+            let st = SStage { pred, out, cap: None };
+            lemma_steps_width(st, Ok(Seq::empty()), t.rows);
+            lemma_split(t.schema, t.rows, pred);
+            if let Ok(new) = collect(st, t.rows) {
+                lemma_insert_all_wf(t.schema, kept(pred, t.rows), new);
+                if let Ok(rs) = insert_all(t.schema, kept(pred, t.rows), new) {
+                    lemma_db_insert(db, table, tbl(t.schema, rs));
+                }
+            }
+        }
+    }
+}
+
 /// Whatever a statement does, the database after it is well formed: every row has its table's columns, of their types, NULL
 /// only where allowed, and rows are in strict primary-key order, so that no two rows have the same key.
 #[verifier::spinoff_prover]
@@ -981,11 +1053,22 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
 {
     hide(sem);
     hide(table_wf);
+    hide(db_wf);
+    hide(schema_wf);
+    hide(idx_wf);
+    hide(make_schema);
+    hide(make_index);
+    hide(insert_all);
+    hide(bind_update);
+    hide(plan_insert);
+    hide(collect);
+    lemma_wf_at(db);
     match q {
         SStmt::Create { name, cols, pk } => {
             lemma_sem_create(name, cols, pk, params, db);
             lemma_make_schema(cols, pk);
-            if let Ok(schema) = make_schema(cols, pk) {
+            if name.len() > MAX_NAME {
+            } else if let Ok(schema) = make_schema(cols, pk) {
                 let t = STable { schema, rows: Seq::empty() };
                 assert(table_wf(t)) by {
                     reveal(table_wf);
@@ -1020,6 +1103,9 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
                     reveal(table_wf);
                 }
                 lemma_ix_pos(sc.idx, name);
+                assert(idx_wf(sc.idx, sc.cols.len())) by {
+                    reveal(schema_wf);
+                }
                 if i < sc.idx.len() {
                     lemma_remove_idx(sc.idx, i, sc.cols.len());
                     lemma_idx_table(db, table, sc.idx.remove(i));
@@ -1043,22 +1129,7 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
             lemma_sem_select(s, params, db);
         },
         SStmt::Update { table, sets, wher } => {
-            lemma_sem_update(table, sets, wher, params, db);
-            if db.dom().contains(table) {
-                let t = db[table];
-                if let Ok((pred, out)) = bind_update(t, table, sets, wher, params) {
-                    assert(out.len() == t.schema.cols.len());
-                    let st = SStage { pred, out, cap: None };
-                    lemma_steps_width(st, Ok(Seq::empty()), t.rows);
-                    lemma_split(t.schema, t.rows, pred);
-                    if let Ok(new) = collect(st, t.rows) {
-                        lemma_insert_all_wf(t.schema, kept(pred, t.rows), new);
-                        if let Ok(rs) = insert_all(t.schema, kept(pred, t.rows), new) {
-                            lemma_db_insert(db, table, tbl(t.schema, rs));
-                        }
-                    }
-                }
-            }
+            lemma_sem_update_wf(table, sets, wher, params, db);
         },
         SStmt::Delete { table, wher } => {
             lemma_sem_delete(table, wher, params, db);
@@ -1074,6 +1145,21 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => {
             lemma_sem_txn(params, db);
         },
+    }
+}
+
+proof fn lemma_wf_at(db: SDb)
+    requires
+        db_wf(db),
+    ensures
+        forall|n: Name| #[trigger] db.dom().contains(n) ==> table_wf(db[n]) && n.len() <= MAX_NAME,
+        forall|n: Name| db_wf(#[trigger] db.remove(n)),
+{
+    hide(table_wf);
+    assert forall|n: Name| db_wf(#[trigger] db.remove(n)) by {
+        assert forall|x: Name| #[trigger] db.remove(n).dom().contains(x) implies table_wf(db.remove(n)[x]) && x.len() <= MAX_NAME by {
+            assert(db.dom().contains(x));
+        }
     }
 }
 
@@ -1094,11 +1180,12 @@ proof fn lemma_db_insert(db: SDb, n: Name, t: STable)
     requires
         db_wf(db),
         table_wf(t),
+        n.len() <= MAX_NAME,
     ensures
         db_wf(db.insert(n, t)),
 {
     hide(table_wf);
-    assert forall|x: Name| #[trigger] db.insert(n, t).dom().contains(x) implies table_wf(db.insert(n, t)[x]) by {
+    assert forall|x: Name| #[trigger] db.insert(n, t).dom().contains(x) implies table_wf(db.insert(n, t)[x]) && x.len() <= MAX_NAME by {
         if x != n {
             assert(db.dom().contains(x));
         }

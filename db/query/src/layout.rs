@@ -9,6 +9,8 @@ use crate::map::*;
 #[cfg(verus_only)]
 use crate::sem::*;
 #[cfg(verus_only)]
+use crate::slots::*;
+#[cfg(verus_only)]
 use crate::val::*;
 #[cfg(verus_only)]
 use core::cmp::Ordering;
@@ -63,9 +65,18 @@ pub open spec fn schema_fix(sc: SSchema) -> SRow {
     Seq::new(2 + 3 * sc.cols.len() + sc.pk.len(), |i: int| schema_val(sc, i))
 }
 
+/// How many columns an index has; below zero, by one more, for a UNIQUE one.
+pub open spec fn index_len(x: SIndex) -> int {
+    if x.uniq {
+        -1 - x.cols.len()
+    } else {
+        x.cols.len() as int
+    }
+}
+
 /// An index in a schema's row: its name, how many columns, and their numbers.
 pub open spec fn index_row(x: SIndex) -> SRow {
-    seq![Val::Text(x.name), Val::Int(x.cols.len() as i64)] + x.cols.map_values(|c: usize| Val::<Seq<u8>>::Int(c as i64))
+    seq![Val::Text(x.name), Val::Int(index_len(x) as i64)] + x.cols.map_values(|c: usize| Val::<Seq<u8>>::Int(c as i64))
 }
 
 pub open spec fn idx_row(idx: Seq<SIndex>) -> SRow
@@ -121,19 +132,48 @@ pub open spec fn ix_key(n: Name, sc: SSchema, x: SIndex, r: SRow) -> Bytes {
     ix_head(n, x.name) + enc_vals(ix_vals(sc, x, r))
 }
 
+/// The indexed columns.
+pub open spec fn ix_cols(x: SIndex, r: SRow) -> SRow {
+    x.cols.map_values(|c: usize| r[c as int])
+}
+
+pub open spec fn has_null(v: SRow) -> bool {
+    exists|i: int| 0 <= i < v.len() && #[trigger] v[i] == Val::<Seq<u8>>::Null
+}
+
+/// What is hashed of an entry too long for a key. In a UNIQUE index the indexed columns only, so that a row with the same ones is
+/// found under one key.
+pub open spec fn ix_by(sc: SSchema, x: SIndex, r: SRow) -> Bytes {
+    enc_vals(
+        if x.uniq && !has_null(ix_cols(x, r)) {
+            ix_cols(x, r)
+        } else {
+            ix_vals(sc, x, r)
+        },
+    )
+}
+
+/// Where the entry `ix_key(n, sc, x, r)` is: under itself, or cut short (`slots`).
+pub open spec fn ix_spot(n: Name, sc: SSchema, x: SIndex, r: SRow) -> Spot {
+    spot(ix_head(n, x.name), enc_vals(ix_vals(sc, x, r)), ix_by(sc, x, r))
+}
+
 /// `x` is an index of table `n`, and `r` a row.
 pub open spec fn ix_of(db: SDb, n: Name, x: SIndex, r: SRow) -> bool {
     db.dom().contains(n) && db[n].schema.idx.contains(x) && db[n].rows.contains(r)
 }
 
-pub open spec fn ix_known(db: SDb, b: Bytes) -> bool {
-    exists|n: Name, x: SIndex, r: SRow| #[trigger] ix_of(db, n, x, r) && b == ix_key(n, db[n].schema, x, r)
+pub open spec fn ix_known(db: SDb, s: Spot) -> bool {
+    exists|n: Name, x: SIndex, r: SRow| #[trigger] ix_of(db, n, x, r) && s == ix_spot(n, db[n].schema, x, r)
 }
 
-/// `m` holds one entry, without a value, for each index of a table and each row of it, and nothing else.
+pub open spec fn known_spots(db: SDb) -> spec_fn(Spot) -> bool {
+    |s: Spot| ix_known(db, s)
+}
+
+/// `m` holds one entry for each index of a table and each row of it, and nothing else.
 pub open spec fn stores_idx(m: Map<Bytes, Bytes>, db: SDb) -> bool {
-    &&& forall|b: Bytes| #[trigger] m.dom().contains(b) <==> ix_known(db, b)
-    &&& forall|b: Bytes| #[trigger] m.dom().contains(b) ==> m[b] == Seq::<u8>::empty()
+    holds_spots(m, known_spots(db))
 }
 
 /// The entries whose key starts with the byte `t`: with 2, schemas and rows; with 1, indexes.
@@ -154,8 +194,11 @@ pub proof fn lemma_stores_empty()
         stores(Map::empty(), Map::empty()),
 {
     let e = Map::<Bytes, Bytes>::empty();
+    let e2: SDb = Map::empty();
     assert(part(e, 2) =~= e);
     assert(part(e, 1) =~= e);
+    assert forall|b: Bytes, t: Bytes| !(#[trigger] known_spots(e2)((b, t))) by {
+    }
 }
 
 // ---- keys ----
@@ -357,7 +400,7 @@ pub proof fn lemma_with_rows(db: SDb, n: Name, rows: Seq<SRow>)
         db_wf(with_rows(db, n, rows)),
 {
     let d2 = with_rows(db, n, rows);
-    assert forall|x: Name| #[trigger] d2.dom().contains(x) implies table_wf(d2[x]) by {
+    assert forall|x: Name| #[trigger] d2.dom().contains(x) implies table_wf(d2[x]) && x.len() <= MAX_NAME by {
         if x != n {
             assert(db.dom().contains(x));
         }
@@ -573,6 +616,7 @@ pub proof fn lemma_put_table(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc: SSchema
         stores_rows(m, db),
         !db.dom().contains(n),
         schema_wf(sc),
+        n.len() <= MAX_NAME,
     ensures
         stores_rows(m.insert(cat_key(n), enc_vals(schema_row(sc))), db.insert(n, STable { schema: sc, rows: Seq::empty() })),
 {

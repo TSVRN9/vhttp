@@ -15,6 +15,7 @@ use crate::meter::*;
 use crate::scan::lemma_scan_start;
 use crate::schema::*;
 use crate::sem::*;
+use crate::slots::*;
 #[cfg(verus_only)]
 use crate::sort::*;
 use crate::store::*;
@@ -26,8 +27,8 @@ use vstd::prelude::*;
 verus! {
 
 /// The entries of all rows in the index `x`, which the table may or may not have.
-fn all_keys<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (r: Result<
-    Vec<Vec<u8>>,
+fn all_spots<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (r: Result<
+    Vec<(Vec<u8>, Vec<u8>)>,
     M::Error,
 >)
     requires
@@ -38,21 +39,21 @@ fn all_keys<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Inde
         spent(old(m).work(), final(m).work(), Cost { reads: db[n].rows.len() + 1, ..free_of_charge() }, db[n].rows.len(), r is Ok),
         final(m).base() == old(m).base(),
         match r {
-            Ok(ks) => ready(*final(m), db) && final(m).view() == old(m).view() && names(ks@) == rows_keys(n, sc@, x@, db[n].rows),
+            Ok(ks) => ready(*final(m), db) && final(m).view() == old(m).view() && spotsv(ks@) == rows_spots(n, sc@, x@, db[n].rows),
             Err(_) => broken(*final(m)),
         },
 {
     hide(stores);
     hide(db_wf);
     hide(scan_at);
-    hide(ix_key);
+    hide(ix_spot);
     let ghost rs = db[n].rows;
     let ghost view0 = m.view();
     let ghost b0 = m.work();
-    let ghost w = rows_keys(n, sc@, x@, rs);
+    let ghost w = rows_spots(n, sc@, x@, rs);
     let ih = ix_head_exec(hd, &x.name, Ghost(n));
     let mut from = copy_bytes(hd.as_slice());
-    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     proof {
         let i = lemma_scan_start(db, n, Seq::empty(), rs.len() as int);
         assert(enc_vals(Seq::<SVal>::empty()) =~= Seq::<u8>::empty());
@@ -83,17 +84,17 @@ fn all_keys<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Inde
             forall|i: int| 0 <= i < x@.cols.len() ==> #[trigger] x@.cols[i] < sc@.cols.len(),
             ih@ == ix_head(n, x@.name),
             rs == db[n].rows,
-            w == rows_keys(n, sc@, x@, rs),
+            w == rows_spots(n, sc@, x@, rs),
             out@.len() <= rs.len(),
             scan_at(db, n, from@, out@.len() as int),
-            forall|i: int| 0 <= i < out@.len() ==> #[trigger] out@[i]@ == w[i],
+            forall|i: int| 0 <= i < out@.len() ==> spotv(#[trigger] out@[i]) == w[i],
         ensures
             ready(*m, db),
             m.base() == old(m).base(),
             m.view() == view0,
             out@.len() == rs.len(),
             m.work().reads == b0.reads + rs.len() + 1,
-            forall|i: int| 0 <= i < out@.len() ==> #[trigger] out@[i]@ == w[i],
+            forall|i: int| 0 <= i < out@.len() ==> spotv(#[trigger] out@[i]) == w[i],
         decreases rs.len() - out@.len(),
     {
         let ghost i = out@.len() as int;
@@ -104,7 +105,7 @@ fn all_keys<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Inde
                 proof {
                     lemma_scan_next(db, n, i);
                 }
-                out.push(ix_key_exec(&ih, sc, x, &r, Ghost(n)));
+                out.push(ix_spot_exec(&ih, sc, x, &r, Ghost(n)));
                 m.hold(Ghost(1));
                 from = k;
                 let ghost k0 = from@;
@@ -113,7 +114,7 @@ fn all_keys<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Inde
             },
         }
     }
-    assert(names(out@) =~= w);
+    assert(spotsv(out@) =~= w);
     Ok(out)
 }
 
@@ -137,7 +138,7 @@ pub fn add_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, x:
     let ghost sc0 = sc@;
     let hd = head_exec(true, name);
     assert(idx2[sc@.idx.len() as int] == x@);
-    let ks = all_keys(m, &hd, &sc, &x, Ghost(n), Ghost(db))?;
+    let ks = all_spots(m, &hd, &sc, &x, Ghost(n), Ghost(db))?;
     let mut sc = sc;
     sc.idx.push(x);
     assert(sc@.idx =~= idx2);
@@ -147,8 +148,8 @@ pub fn add_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, x:
     let key = head_exec(false, name);
     let val = encode_schema(&sc);
     m.put(key.as_slice(), val.as_slice())?;
-    assert(names(ks@).len() == ks@.len());
-    put_keys(m, &ks)?;
+    assert(spotsv(ks@).len() == ks@.len());
+    set_spots(m, &ks, true, Ghost(known_spots(db)))?;
     m.free(Ghost(ks@.len()));
     Ok(())
 }
@@ -174,7 +175,7 @@ pub fn remove_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema,
     assert forall|k: int| 0 <= k < sc.idx@[i as int]@.cols.len() implies #[trigger] sc.idx@[i as int]@.cols[k] < sc@.cols.len() by {
         assert(sc@.idx[i as int].cols[k] < sc@.cols.len());
     }
-    let ks = all_keys(m, &hd, &sc, &sc.idx[i], Ghost(n), Ghost(db))?;
+    let ks = all_spots(m, &hd, &sc, &sc.idx[i], Ghost(n), Ghost(db))?;
     proof {
         lemma_unstore_index(m.view(), db, n, i as int);
         lemma_remove_idx(sc@.idx, i as int, sc@.cols.len());
@@ -185,8 +186,8 @@ pub fn remove_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema,
     let key = head_exec(false, name);
     let val = encode_schema(&sc);
     m.put(key.as_slice(), val.as_slice())?;
-    assert(names(ks@).len() == ks@.len());
-    del_keys(m, &ks)?;
+    assert(spotsv(ks@).len() == ks@.len());
+    set_spots(m, &ks, false, Ghost(known_spots(db)))?;
     m.free(Ghost(ks@.len()));
     Ok(())
 }

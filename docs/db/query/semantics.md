@@ -40,7 +40,7 @@ are `codec::enc_vals` of a row of values: injective and order-preserving, prefix
 contiguous and in key order. Tables are keyed by name, so there is no id to allocate; renaming a table would rewrite it. The value
 holds the whole row, key columns included: simpler to decode, at the cost of storing the key twice.
 
-An index has one entry per row, `(NULL, table, index, indexed columns, primary key) -> nothing`. So the first byte of a key tells index
+An index has one entry per row, `(NULL, table, index, indexed columns, primary key) -> nothing`; a long one is cut, see below. So the first byte of a key tells index
 entries (1) from schemas and rows (2). The primary key makes entries of equal columns differ and leads to the row. NULLs are indexed.
 The definitions (name, column numbers) are in the table's schema entry. `stores` says that the entries are exactly those of the rows,
 nothing missing and nothing left over; every statement is proved to keep that, and `lemma_stores_map` that a database is held by one
@@ -60,8 +60,16 @@ map only.
   reordering. The choice is proved to be harmless, not to be good.
 - An inner table of a join is found the same way for each outer row, so an index on the join column gives an index nested loop.
   SELECT, UPDATE and DELETE use the same scan.
-- An entry is one key, so the map's limit on keys (511 bytes in `db/btree`) holds for the names, the indexed columns and the primary key
-  together. A longer one is a failure of the map, not a SQL error.
+- **Long entries** (`slots.rs`). The map takes keys of 511 bytes at most, and an indexed text can be longer. SQLite keeps the first bytes of
+  such an entry in the tree and the rest on overflow pages; this does the same with what the map has. Of an entry whose columns and primary
+  key take more than 232 bytes (`CUT`) the key has the first 232 and a hash (FNV-1a, 64 bits) of all, and the value has the other bytes, the
+  tail. Entries that agree in both share a key, and the value lists their tails in order. Nothing in the proof trusts the hash: `stores` says
+  that the entries are exactly those of the rows whatever shares a key, so a collision, also one made on purpose, costs time and never a
+  wrong result. A scan compares up to the cut to find the range, then whole entries. `entries::lemma_index_keys_fit`: no key of an index is
+  longer than 504 bytes, whatever the columns hold.
+- That needs short names: a table's or an index's name has at most 64 bytes (`sem::MAX_NAME`, as in MySQL; PostgreSQL has 63), else
+  `SqlErr::TooMany`. The limit is on CREATE; column names have none.
+- The primary key itself is a key of the map, uncut: a row whose primary key does not fit is a failure of the map, not a SQL error.
 - Not there: `UNIQUE` indexes, indexes on expressions, partial and covering ones.
 
 ## Execution
@@ -86,15 +94,18 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | statement | reads | writes | cmps | peak |
 |---|---|---|---|---|
 | CREATE TABLE | 1 | 1 | | |
-| DROP TABLE of `n` rows | `n + 2` | `n(1 + k) + 1` | | 1 |
-| CREATE INDEX, DROP INDEX | `n + 2` | `n + 1` | | `n` |
-| INSERT of `r` rows | `r + 1` | `2r(1 + k)` | | `r` |
+| DROP TABLE of `n` rows | `n(1 + k) + 2` | `n(1 + k) + 1` | | 1 |
+| CREATE INDEX, DROP INDEX | `2n + 2` | `n + 1` | | `n` |
+| INSERT of `r` rows | `1 + r + 2rk` | `2r(1 + k)` | | `r` |
 | scan of a table by the primary key, `w` rows in range | `w + 1` | | | 1 |
-| the same by an index | `2w + 1` | | `w lg(w)` | `w + 1` |
+| the same by an index, `e` entries in range | `e + 1 + w` | | `w lg(w)` | `e + 1` |
 | SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups |
-| UPDATE | `1 + scan + h` | `4h(1 + k)` | the scan's | the scan's and `2h` |
-| DELETE | `1 + scan` | `h(1 + k)` | the scan's | the scan's and `2h` |
+| UPDATE | `1 + scan + h + 4hk` | `4h(1 + k)` | the scan's | the scan's and `2h` |
+| DELETE | `1 + scan + hk` | `h(1 + k)` | the scan's | the scan's and `2h` |
 
+- **`e` is `w`** when the bounds take at most 232 bytes (`reach::lemma_reached`). Longer bounds are cut, and then the entries that agree with
+  them up to the cut are read too.
+- The reads with a `k` are those of long entries, whose list is read before it is written; short ones need none.
 - **A join** is nested loops: the scan of an inner table is paid once for each row that the tables before it give. With an index or
   primary key on the join column that is the matching rows and 1 more; without one it is the whole inner table each time, so two tables cost
   `n + n m`. That product is in the bound, not hidden: `cost::lemma_query_most` gives it as the most any plan reads. There is no hash or
@@ -112,4 +123,4 @@ which is quadratic in the number of columns (at most 1000) and tables (at most 6
 ## Not in it
 
 `UNIQUE`, `DEFAULT`, `CHECK`, foreign keys, `ALTER`, subqueries, outer joins, `UNION`, `DISTINCT`, `IN`, `BETWEEN`, `LIKE`, `CASE`,
-functions, `AVG`, floating point, dates. Limits: 1000 columns, 64 tables in a FROM clause.
+functions, `AVG`, floating point, dates. Limits: 1000 columns, 64 tables in a FROM clause, 64 bytes in the name of a table or index.

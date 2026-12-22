@@ -67,14 +67,14 @@ pub open spec fn query_cost(q: SQuery, db: SDb) -> Cost {
     }
 }
 
-/// `n` rows put in or taken out, with their entries in every index.
+/// `n` rows put in or taken out, with their entries in every index; an entry too long for a key is read first (`slots`).
 pub open spec fn move_cost(sc: SSchema, n: nat) -> Cost {
-    Cost { writes: n * (1 + sc.idx.len()), ..free_of_charge() }
+    Cost { reads: n * sc.idx.len(), writes: n * (1 + sc.idx.len()), ..free_of_charge() }
 }
 
 /// `n` new rows: the key of each is looked up, and it is put in; those before a wrong one are taken out again.
 pub open spec fn insert_cost(sc: SSchema, n: nat) -> Cost {
-    Cost { reads: n, writes: 2 * (n * (1 + sc.idx.len())), ..free_of_charge() }
+    Cost { reads: n + 2 * (n * sc.idx.len()), writes: 2 * (n * (1 + sc.idx.len())), ..free_of_charge() }
 }
 
 /// What UPDATE and DELETE read a table with: the new row, if any, and the old.
@@ -87,22 +87,25 @@ pub open spec fn update_cost(t: STable, pred: SRExpr, out: Seq<SRExpr>) -> Cost 
     let st = pick_stage(pred, out, t.schema.cols.len());
     let c = collect_cost(st, seq![t]);
     let n = given(st, seq![t]);
-    Cost { reads: c.reads + n, writes: 4 * (n * (1 + t.schema.idx.len())), peak: c.peak + 2 * kept_of(st, seq![t]), ..c }
+    let k = t.schema.idx.len();
+    Cost { reads: c.reads + n + 4 * (n * k), writes: 4 * (n * (1 + k)), peak: c.peak + 2 * kept_of(st, seq![t]), ..c }
 }
 
 pub open spec fn delete_cost(t: STable, pred: SRExpr) -> Cost {
     let st = pick_stage(pred, Seq::empty(), t.schema.cols.len());
     let c = collect_cost(st, seq![t]);
-    Cost { writes: given(st, seq![t]) * (1 + t.schema.idx.len()), peak: c.peak + 2 * kept_of(st, seq![t]), ..c }
+    let (n, k) = (given(st, seq![t]), t.schema.idx.len());
+    Cost { reads: c.reads + n * k, writes: n * (1 + k), peak: c.peak + 2 * kept_of(st, seq![t]), ..c }
 }
 
 /// CREATE INDEX and DROP INDEX read the table once and have its entries in memory.
 pub open spec fn index_cost(t: STable) -> Cost {
-    Cost { reads: t.rows.len() + 1, writes: t.rows.len() + 1, cmps: 0, peak: t.rows.len() }
+    Cost { reads: 2 * t.rows.len() + 1, writes: t.rows.len() + 1, cmps: 0, peak: t.rows.len() }
 }
 
 pub open spec fn drop_cost(t: STable) -> Cost {
-    Cost { reads: t.rows.len() + 1, writes: t.rows.len() * (1 + t.schema.idx.len()) + 1, cmps: 0, peak: 1 }
+    let (n, k) = (t.rows.len(), t.schema.idx.len());
+    Cost { reads: n * (1 + k) + 1, writes: n * (1 + k) + 1, cmps: 0, peak: 1 }
 }
 
 /// The tables of a FROM, whose schemas are read.
@@ -256,7 +259,7 @@ pub proof fn lemma_update_bill(b0: Work, b1: Work, b2: Work, b3: Work, t: STable
             let st = pick_stage(pred, out, t.schema.cols.len());
             n == given(st, seq![t]) && spent(b1, b2, collect_cost(st, seq![t]), 2 * n, true) && kept_of(st, seq![t]) == n
         }),
-        spent(b2, b3, Cost { reads: n, writes: 2 * ((n + n) * (1 + t.schema.idx.len())), ..free_of_charge() }, 0, ok),
+        spent(b2, b3, Cost { reads: n + 2 * ((n + n) * t.schema.idx.len()), writes: 2 * ((n + n) * (1 + t.schema.idx.len())), ..free_of_charge() }, 0, ok),
     ensures
         ok ==> b3.held >= 2 * n && spent(b0, Work { held: (b3.held - 2 * n) as nat, ..b3 }, after(1, update_cost(t, pred, out)), 0, true),
         spent(b0, b3, after(1, update_cost(t, pred, out)), 0, false),
@@ -270,6 +273,8 @@ pub proof fn lemma_update_bill(b0: Work, b1: Work, b2: Work, b3: Work, t: STable
     }
     let e = 1 + t.schema.idx.len();
     assert(2 * ((n + n) * e) == 4 * (n * e)) by (nonlinear_arith);
+    let k = t.schema.idx.len();
+    assert(2 * ((n + n) * k) == 4 * (n * k)) by (nonlinear_arith);
 }
 
 pub proof fn lemma_delete_bill(b0: Work, b1: Work, b2: Work, b3: Work, t: STable, pred: SRExpr, n: nat, ok: bool)
@@ -315,6 +320,7 @@ pub proof fn lemma_pick_fails(b0: Work, b1: Work, b2: Work, t: STable, pred: SRE
     }
     let e = 1 + t.schema.idx.len();
     assert(given(st, seq![t]) * e >= 0) by (nonlinear_arith);
+    assert(given(st, seq![t]) * t.schema.idx.len() >= 0) by (nonlinear_arith);
     assert(out.len() == 0 ==> out =~= Seq::empty());
 }
 

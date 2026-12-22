@@ -62,6 +62,7 @@ fn err(e: SqlErr) -> &'static str {
         SqlErr::DivisionByZero => "zero",
         SqlErr::PrimaryKey => "primary key",
         SqlErr::TxnControl => "txn",
+        SqlErr::TooMany => "too many",
         _ => "other",
     }
 }
@@ -212,4 +213,30 @@ fn a_null_conjunct_hides_an_error_with_an_index_or_without() {
         assert_eq!(db.err("SELECT id FROM t WHERE 1 / (id - 2) < 5 AND n > 0"), "zero");
         let _ = db.run("CREATE INDEX i ON t (n)", vec![]);
     }
+}
+
+#[test]
+fn long_values_in_an_index() {
+    let long = |n: usize, t: &str| format!("{}{t}", "x".repeat(n));
+    let mut db = Db::new(&["CREATE TABLE t (id INT PRIMARY KEY, s TEXT, n INT)", "CREATE INDEX i ON t (s, n)"]);
+    let vals = [long(5000, "b"), long(5000, "a"), long(231, ""), long(232, ""), long(5000, "b"), long(233, "")];
+    for (i, v) in vals.iter().enumerate() {
+        assert_eq!(db.rows(&format!("INSERT INTO t VALUES ({i}, '{v}', {i})")), "1");
+    }
+    for _ in 0..2 {
+        assert_eq!(db.rows(&format!("SELECT id FROM t WHERE s = '{}'", vals[0])), "0;4");
+        assert_eq!(db.rows(&format!("SELECT id FROM t WHERE s = '{}' AND n > 0", vals[0])), "4");
+        assert_eq!(db.rows(&format!("SELECT id FROM t WHERE s < '{}'", vals[0])), "1;2;3;5");
+        assert_eq!(db.rows(&format!("SELECT id FROM t WHERE s <= '{}'", vals[3])), "2;3");
+        assert_eq!(db.rows(&format!("SELECT id FROM t WHERE s > '{}' AND s < 'y'", vals[3])), "0;1;4;5");
+        db.rows("DROP INDEX i ON t");
+        db.rows("CREATE INDEX i ON t (s, n)");
+    }
+    assert_eq!(db.rows("UPDATE t SET s = 'x' WHERE id = 4"), "1");
+    assert_eq!(db.rows(&format!("SELECT id FROM t WHERE s = '{}'", vals[0])), "0");
+    assert_eq!(db.rows(&format!("DELETE FROM t WHERE s = '{}'", vals[1])), "1");
+    assert_eq!(db.rows("SELECT id FROM t WHERE s >= 'x'"), "0;2;3;4;5");
+    let name = "n".repeat(65);
+    assert_eq!(db.err(&format!("CREATE INDEX {name} ON t (s)")), "too many");
+    assert_eq!(db.err(&format!("CREATE TABLE {name} (a INT PRIMARY KEY)")), "too many");
 }

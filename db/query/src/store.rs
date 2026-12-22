@@ -10,6 +10,7 @@ use crate::map::*;
 use crate::meter::*;
 use crate::schema::*;
 use crate::sem::*;
+use crate::slots::*;
 use crate::sort::*;
 #[cfg(verus_only)]
 use crate::syn::lemma_assoc;
@@ -45,13 +46,24 @@ fn ty_code_exec(t: Ty) -> (r: i64)
 
 /// Appends the row of an index.
 fn push_index(v: &mut Vec<Value>, x: &Index)
+    requires
+        x@.cols.len() <= MAX_COLS,
     ensures
         vals(final(v)@) == vals(old(v)@) + index_row(x@),
 {
     let ghost o = vals(v@);
     let ghost w = index_row(x@);
     v.push(Val::Text(copy_bytes(x.name.as_slice())));
-    v.push(Val::Int(x.cols.len() as i64));
+    let len = x.cols.len() as i64;
+    v.push(
+        Val::Int(
+            if x.uniq {
+                -1 - len
+            } else {
+                len
+            },
+        ),
+    );
     let mut i = 0;
     assert(vals(v@) =~= o + w.take(2));
     while i < x.cols.len()
@@ -76,7 +88,6 @@ pub fn encode_schema(sc: &Schema) -> (r: Vec<u8>)
     ensures
         r@ == enc_vals(schema_row(sc@)),
 {
-    hide(schema_wf);
     let ghost fix = schema_fix(sc@);
     let ghost idx = sc@.idx;
     let mut v = encode_fix(sc);
@@ -87,10 +98,12 @@ pub fn encode_schema(sc: &Schema) -> (r: Vec<u8>)
         invariant
             j <= sc.idx@.len(),
             idx == idxv(sc.idx@),
+            forall|i: int| 0 <= i < idx.len() ==> (#[trigger] idx[i]).cols.len() <= MAX_COLS,
             vals(v@) + idx_row(idx.skip(j as int)) == fix + idx_row(idx),
         decreases sc.idx@.len() - j,
     {
         let ghost prev = vals(v@);
+        assert(idx[j as int] == sc.idx@[j as int]@);
         push_index(&mut v, &sc.idx[j]);
         proof {
             let s = idx.skip(j as int);
@@ -328,8 +341,14 @@ fn decode_index(v: &Vec<Value>, p: usize, Ghost(x): Ghost<SIndex>, Ghost(rest): 
     };
     assert(v@[p + 1]@ == w[1]);
     let n = match &v[p + 1] {
-        Val::Int(n) => *n as usize,
+        Val::Int(n) => *n,
         _ => 0,
+    };
+    let uniq = n < 0;
+    let n = if uniq {
+        (-1 - n) as usize
+    } else {
+        n as usize
     };
     let mut cols: Vec<usize> = Vec::new();
     while cols.len() < n
@@ -357,7 +376,7 @@ fn decode_index(v: &Vec<Value>, p: usize, Ghost(x): Ghost<SIndex>, Ghost(rest): 
     assert(cols@ =~= x.cols);
     assert(vals(v@).skip(p + 2 + n) =~= t.skip(w.len() as int));
     assert(t.skip(w.len() as int) =~= rest);
-    (Index { name, cols }, p + 2 + n)
+    (Index { name, cols, uniq }, p + 2 + n)
 }
 
 pub fn head_exec(kind: bool, n: &Vec<u8>) -> (r: Vec<u8>)
@@ -431,6 +450,7 @@ pub fn create_table<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema
         ready(*old(m), db),
         !db.dom().contains(name@),
         schema_wf(sc@),
+        name@.len() <= MAX_NAME,
     ensures
         final(m).work() == (Work { writes: old(m).work().writes + 1, ..old(m).work() }),
         final(m).base() == old(m).base(),
@@ -652,9 +672,9 @@ pub proof fn lemma_row_known(m: Map<Bytes, Bytes>, db: SDb, n: Name, s: Bytes) -
     }
 }
 
-/// What it takes to put one row in or out: the row and its entry in each index.
+/// What it takes to put one row in or out: the row and its entry in each index. An entry too long for a key is read first.
 pub open spec fn row_cost(sc: SSchema) -> Cost {
-    Cost { writes: 1 + sc.idx.len(), ..free_of_charge() }
+    Cost { reads: sc.idx.len(), writes: 1 + sc.idx.len(), ..free_of_charge() }
 }
 
 /// Inserts a row whose key is new, with its index entries.
@@ -685,13 +705,13 @@ pub fn put_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &R
             reveal(row_ok);
         }
         lemma_store_row(m.view(), db, n, vals(r@));
-    }
+            }
     let key = row_key_exec(hd, sc, r, Ghost(n));
     let val = encode(r);
     m.put(key.as_slice(), val.as_slice())?;
-    let ks = row_keys_exec(hd, sc, r, Ghost(n));
-    assert(names(ks@).len() == ks@.len());
-    put_keys(m, &ks)
+    let ks = row_spots_exec(hd, sc, r, Ghost(n));
+    assert(spotsv(ks@).len() == ks@.len());
+    set_spots(m, &ks, true, Ghost(known_spots(db)))
 }
 
 /// Takes the row back out: the map holds `db` with it before, `db` after.
@@ -722,9 +742,9 @@ pub fn del_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &R
     }
     let key = row_key_exec(hd, sc, r, Ghost(n));
     m.delete(key.as_slice())?;
-    let ks = row_keys_exec(hd, sc, r, Ghost(n));
-    assert(names(ks@).len() == ks@.len());
-    del_keys(m, &ks)
+    let ks = row_spots_exec(hd, sc, r, Ghost(n));
+    assert(spotsv(ks@).len() == ks@.len());
+    set_spots(m, &ks, false, Ghost(known_spots(with_rows(db, n, insert_key(sc@, db[n].rows, vals(r@))))))
 }
 
 // ---- scanning ----

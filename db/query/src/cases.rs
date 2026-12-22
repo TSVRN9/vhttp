@@ -159,6 +159,8 @@ pub proof fn lemma_sem_create(name: Name, cols: Seq<SColDef>, pk: Seq<Name>, par
     ensures
         sem(SStmt::Create { name, cols, pk }, params, db) == if db.dom().contains(name) {
             Err(SqlErr::TableExists)
+        } else if name.len() > MAX_NAME {
+            Err(SqlErr::TooMany)
         } else {
             match make_schema(cols, pk) {
                 Err(e) => Err(e),

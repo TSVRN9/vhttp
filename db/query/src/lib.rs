@@ -31,6 +31,7 @@ pub mod refmap;
 pub mod scan;
 pub mod schema;
 pub mod sem;
+pub mod slots;
 pub mod sort;
 pub mod stage;
 pub mod store;

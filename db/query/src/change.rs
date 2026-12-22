@@ -433,6 +433,7 @@ pub fn del_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
     let mut i = k;
     let ghost b0 = m.work();
     let ghost e = 1 + sc@.idx.len();
+    let ghost g = sc@.idx.len();
     let ghost w = rows(hs@);
     while i > 0
         invariant
@@ -441,9 +442,11 @@ pub fn del_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
             i <= k <= hs@.len(),
             b0 == old(m).work(),
             e == 1 + sc@.idx.len(),
+            g == sc@.idx.len(),
+            m.work().reads + i * g <= b0.reads + k * g,
+            b0.reads <= m.work().reads,
             m.work().writes + i * e <= b0.writes + k * e,
             b0.writes <= m.work().writes,
-            m.work().reads == b0.reads,
             m.work().cmps == b0.cmps,
             m.work().held == b0.held,
             b0.peak <= m.work().peak <= most(b0.peak, b0.held),
@@ -459,6 +462,7 @@ pub fn del_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
             lemma_grow_step(sc@, base, w, i as int);
             lemma_grow_wf(sc@, base, w.take(i as int));
             lemma_mul_step(i as nat, e);
+            lemma_mul_step(i as nat, g);
         }
         del_one(m, hd, sc, &hs[i], Ghost(n), Ghost(db), Ghost(grow(sc@, base, w.take(i as int))))?;
     }
@@ -487,6 +491,7 @@ pub fn put_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
     let mut i = 0;
     let ghost b0 = m.work();
     let ghost e = 1 + sc@.idx.len();
+    let ghost g = sc@.idx.len();
     assert(w.take(0) =~= Seq::empty());
     while i < hs.len()
         invariant
@@ -494,8 +499,9 @@ pub fn put_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
             i <= hs@.len(),
             b0 == old(m).work(),
             e == 1 + sc@.idx.len(),
+            g == sc@.idx.len(),
+            b0.reads <= m.work().reads <= b0.reads + i * g,
             b0.writes <= m.work().writes <= b0.writes + i * e,
-            m.work().reads == b0.reads,
             m.work().cmps == b0.cmps,
             m.work().held == b0.held,
             b0.peak <= m.work().peak <= most(b0.peak, b0.held),
@@ -511,6 +517,8 @@ pub fn put_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
             lemma_grow_step(sc@, base, w, i as int);
             lemma_mul_step(i as nat, e);
             lemma_mul_up((i + 1) as nat, hs@.len(), e);
+            lemma_mul_step(i as nat, g);
+            lemma_mul_up((i + 1) as nat, hs@.len(), g);
         }
         put_one(m, hd, sc, &hs[i], Ghost(n), Ghost(db), Ghost(grow(sc@, base, w.take(i as int))))?;
         i += 1;
@@ -528,7 +536,7 @@ fn insert_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Ro
         r@.len() == sc@.cols.len(),
         ready(*old(m), with_rows(db, n, cur)),
     ensures
-        spent(old(m).work(), final(m).work(), Cost { reads: 1, ..row_cost(sc@) }, 0, !(x matches Err(DbErr::Store(_)))),
+        spent(old(m).work(), final(m).work(), Cost { reads: 1 + sc@.idx.len(), ..row_cost(sc@) }, 0, !(x matches Err(DbErr::Store(_)))),
         x matches Err(DbErr::Sql(_)) ==> final(m).work().writes == old(m).work().writes,
         final(m).base() == old(m).base(),
         match x {
@@ -594,6 +602,7 @@ pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, n
     let mut i = 0;
     let ghost b0 = m.work();
     let ghost e = 1 + sc@.idx.len();
+    let ghost g = sc@.idx.len();
     assert(w.take(0) =~= Seq::empty());
     assert(w.skip(0) =~= w);
     while i < new.len()
@@ -603,8 +612,9 @@ pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, n
             i <= new@.len(),
             b0 == old(m).work(),
             e == 1 + sc@.idx.len(),
+            g == sc@.idx.len(),
             b0.writes <= m.work().writes <= b0.writes + i * e,
-            b0.reads <= m.work().reads <= b0.reads + i,
+            b0.reads <= m.work().reads <= b0.reads + i + i * g,
             m.work().cmps == b0.cmps,
             m.work().held == b0.held,
             b0.peak <= m.work().peak <= most(b0.peak, b0.held),
@@ -622,6 +632,8 @@ pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, n
             lemma_grow_step(sc@, base, w, i as int);
             lemma_mul_step(i as nat, e);
             lemma_mul_up((i + 1) as nat, new@.len(), e);
+            lemma_mul_step(i as nat, g);
+            lemma_mul_up((i + 1) as nat, new@.len(), g);
         }
         match insert_one(m, hd, sc, &new[i], Ghost(n), Ghost(db), Ghost(cur)) {
             Ok(_) => {},
@@ -668,7 +680,8 @@ proof fn lemma_ready_db<M: OrderedMap>(m: M, db: SDb)
 proof fn lemma_drop_cost(t: STable)
     ensures
         drop_cost(t).writes == t.rows.len() * (1 + t.schema.idx.len()) + 1,
-        drop_cost(t) == (Cost { reads: t.rows.len() + 1, writes: drop_cost(t).writes, cmps: 0, peak: 1 }),
+        drop_cost(t).reads == drop_cost(t).writes,
+        drop_cost(t) == (Cost { reads: drop_cost(t).writes, writes: drop_cost(t).writes, cmps: 0, peak: 1 }),
 {
 }
 
@@ -709,7 +722,7 @@ pub fn drop_rows<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema, G
     m.hold(Ghost(1));  // the row at hand
     loop
         invariant_except_break
-            m.work().reads + cur.len() == b0.reads + all,
+            m.work().reads + cur.len() * e <= b0.reads + total,
         invariant
             b0 == old(m).work(),
             e == 1 + sc@.idx.len(),
@@ -718,7 +731,8 @@ pub fn drop_rows<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema, G
             cur.len() <= all,
             m.work().writes + cur.len() * e <= b0.writes + total,
             bill == drop_cost(db[name@]),
-            bill == (Cost { reads: all + 1, writes: total + 1, cmps: 0, peak: 1 }),
+            b0.reads <= m.work().reads,
+            bill == (Cost { reads: total + 1, writes: total + 1, cmps: 0, peak: 1 }),
             b0.writes <= m.work().writes,
             m.work().cmps == b0.cmps,
             m.work().held == b0.held + 1,
@@ -729,7 +743,7 @@ pub fn drop_rows<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema, G
             m.base() == old(m).base(),
         ensures
             cur.len() == 0,
-            m.work().reads == b0.reads + all + 1,
+            m.work().reads <= b0.reads + total + 1,
             ready(*m, with_rows(db, n, cur)),
             m.base() == old(m).base(),
         decreases cur.len(),

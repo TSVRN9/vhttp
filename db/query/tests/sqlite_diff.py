@@ -14,6 +14,15 @@ rnd = random.Random(seed)
 COLS = {"t": ["a", "b", "c"], "u": ["a", "d"]}  # c is TEXT, the rest INT
 
 
+TEXTS = ["", "a", "ab", "b", "c"]
+# entries longer than a key: they agree up to the cut (`slots::CUT`) or differ near it
+LONG = ["b" * n + t for n in (225, 232, 600) for t in ("", "a", "b", "c")]
+
+
+def text():
+    return rnd.choice(TEXTS if rnd.random() < 0.8 else LONG)
+
+
 def num(cols, depth=2):
     k = rnd.randrange(7 if depth else 3)
     if k == 0:
@@ -33,7 +42,7 @@ def cond(cols, texts, depth=3):
         return f"{num(cols, 1)} {rnd.choice(['=', '<>', '!=', '<', '<=', '>', '>='])} {num(cols, 1)}"
     if k == 3:
         if texts and rnd.random() < 0.6:
-            return f"{rnd.choice(texts)} {rnd.choice(['=', '<', '>='])} '{rnd.choice(['', 'a', 'ab', 'b'])}'"
+            return f"{rnd.choice(texts)} {rnd.choice(['=', '<', '>='])} '{text()}'"
         return f"{num(cols, 1)} IS {rnd.choice(['', 'NOT '])}NULL"
     if k == 4:
         return f"NOT ({cond(cols, texts, depth - 1)})"
@@ -84,7 +93,7 @@ def change():
         return index()
     k = rnd.randrange(6)
     if k < 3:
-        rows = ", ".join(f"({value()}, {value()}, '{rnd.choice(['', 'a', 'ab', 'b', 'c'])}')" for _ in range(rnd.randrange(1, 4)))
+        rows = ", ".join(f"({value()}, {value()}, '{text()}')" for _ in range(rnd.randrange(1, 4)))
         return f"INSERT INTO t VALUES {rows}"
     if k == 3:
         return f"INSERT INTO u (d, a) VALUES ({value()}, {value()})"

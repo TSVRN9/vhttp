@@ -2,13 +2,19 @@
 #[cfg(verus_only)]
 use crate::ast::Name;
 #[cfg(verus_only)]
+use crate::codec::*;
+#[cfg(verus_only)]
 use crate::layout::*;
+#[cfg(verus_only)]
+use crate::map::Bytes;
 #[cfg(verus_only)]
 use crate::meter::*;
 #[cfg(verus_only)]
 use crate::plan::*;
 #[cfg(verus_only)]
 use crate::sem::*;
+#[cfg(verus_only)]
+use crate::slots::*;
 #[cfg(verus_only)]
 use crate::sort::*;
 #[cfg(verus_only)]
@@ -47,6 +53,132 @@ pub open spec fn wanted(p: SPath, sc: SSchema, rs: Seq<SRow>) -> Seq<SRow>
     }
 }
 
+/// What an index sees of the bounds: their first `CUT` bytes. No row inside is missed, and with bounds of at most `CUT` bytes no other
+/// is read (`lemma_near`).
+pub open spec fn near(p: SPath, sc: SSchema, r: SRow) -> bool {
+    let e = enc_vals(path_key(p, sc, r));
+    bytes_cmp(front(enc_vals(p.lo)), e) != Ordering::Greater && !before(front(enc_vals(p.hi)), e)
+}
+
+/// How many rows an index scan reads the entries of.
+pub open spec fn reached(p: SPath, sc: SSchema, rs: Seq<SRow>) -> nat
+    decreases rs.len(),
+{
+    if rs.len() == 0 {
+        0
+    } else {
+        reached(p, sc, rs.skip(1)) + if near(p, sc, rs[0]) {
+            1nat
+        } else {
+            0
+        }
+    }
+}
+
+/// `past` in terms of the bytes.
+proof fn lemma_past_bytes(b: SRow, k: SRow)
+    ensures
+        past(b, k) <==> before(enc_vals(b), enc_vals(k)),
+    decreases b.len(),
+{
+    let (c, s) = (enc_vals(b), enc_vals(k));
+    if b.len() > 0 && k.len() > 0 {
+        let (c1, s1) = (enc_vals(b.skip(1)), enc_vals(k.skip(1)));
+        lemma_val_flip(b[0], k[0]);
+        lemma_val_eq(b[0], k[0]);
+        match val_cmp(b[0], k[0]) {
+            Ordering::Less => {
+                if !before(c, s) {
+                    let z = lemma_not_before(c, s);
+                    lemma_enc_val_order(b[0], k[0], c1 + z, s1);
+                    assert(c + z =~= enc_val(b[0]) + (c1 + z));
+                }
+            },
+            Ordering::Greater => {
+                if before(c, s) {
+                    lemma_before_lt(c, Seq::empty(), s);
+                    assert(c + Seq::<u8>::empty() =~= c);
+                    lemma_enc_val_order(k[0], b[0], s1, c1);
+                    lemma_bytes_flip(c, s);
+                }
+            },
+            Ordering::Equal => {
+                lemma_past_bytes(b.skip(1), k.skip(1));
+                lemma_before_prefix(enc_val(b[0]), c1, s1);
+            },
+        }
+    }
+}
+
+proof fn lemma_before_prefix(p: Bytes, a: Bytes, b: Bytes)
+    ensures
+        before(p + a, p + b) <==> before(a, b),
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        assert(p + a =~= a);
+        assert(p + b =~= b);
+    } else {
+        lemma_before_prefix(p.skip(1), a, b);
+        assert((p + a).skip(1) =~= p.skip(1) + a);
+        assert((p + b).skip(1) =~= p.skip(1) + b);
+    }
+}
+
+pub proof fn lemma_near(p: SPath, sc: SSchema, r: SRow)
+    ensures
+        inside(p, sc, r) ==> near(p, sc, r),
+        enc_vals(p.lo).len() <= CUT && enc_vals(p.hi).len() <= CUT ==> (near(p, sc, r) <==> inside(p, sc, r)),
+{
+    let k = path_key(p, sc, r);
+    let (e, lo, hi) = (enc_vals(k), enc_vals(p.lo), enc_vals(p.hi));
+    lemma_enc_cmp(p.lo, k);
+    lemma_past_bytes(p.hi, k);
+    lemma_cut_first(lo);
+    lemma_cut_first(hi);
+    if inside(p, sc, r) {
+        lemma_bytes_trans(front(lo), lo, e);
+        if before(front(hi), e) {
+            let z = choose|z: Bytes| hi == #[trigger] (front(hi) + z);
+            let y = lemma_not_before(hi, e);
+            lemma_before_lt(front(hi), z + y, e);
+            assert(hi + y =~= front(hi) + (z + y));
+        }
+    }
+}
+
+/// With bounds that are not cut the scan reads the entries of the rows it wants, and no others.
+pub proof fn lemma_reached(p: SPath, sc: SSchema, rs: Seq<SRow>)
+    ensures
+        wanted(p, sc, rs).len() <= reached(p, sc, rs) <= rs.len(),
+        enc_vals(p.lo).len() <= CUT && enc_vals(p.hi).len() <= CUT ==> reached(p, sc, rs) == wanted(p, sc, rs).len(),
+    decreases rs.len(),
+{
+    if rs.len() > 0 {
+        lemma_near(p, sc, rs[0]);
+        lemma_reached(p, sc, rs.skip(1));
+    }
+}
+
+/// Different rows that are all `near` are no more than `reached`.
+pub proof fn lemma_reached_most(p: SPath, sc: SSchema, rs: Seq<SRow>, a: int, s: Set<int>)
+    requires
+        0 <= a <= rs.len(),
+        forall|i: int| #[trigger] s.contains(i) ==> a <= i < rs.len() && near(p, sc, rs[i]),
+    ensures
+        s.len() <= reached(p, sc, rs.skip(a)),
+    decreases rs.len() - a,
+{
+    if a == rs.len() {
+        assert(s =~= Set::empty());
+    } else {
+        let t = s.remove(a);
+        assert(rs.skip(a)[0] == rs[a]);
+        assert(rs.skip(a).skip(1) =~= rs.skip(a + 1));
+        lemma_reached_most(p, sc, rs, a + 1, t);
+    }
+}
+
 pub open spec fn rows_of(ts: Seq<STable>) -> Seq<Seq<SRow>> {
     ts.map_values(|t: STable| t.rows)
 }
@@ -55,8 +187,8 @@ pub open spec fn rows_of(ts: Seq<STable>) -> Seq<Seq<SRow>> {
 
 /// The most that nested loops over the tables `ts` take, for the row `w` of the tables before them and what is kept so far
 /// (`acc`: once LIMIT is reached, or an error is met, nothing more is read). By the primary key a scan reads the rows its bounds
-/// allow and one entry more, and holds one row; by an index it reads the entries its bounds allow and one more, holds their
-/// primary keys, sorts them, and reads each row. What is kept is not counted here.
+/// allow and one entry more, and holds one row; by an index it reads the entries its bounds allow (`reached`) and one more, holds
+/// the primary keys in them, sorts those of the rows inside, and reads each row. What is kept is not counted here.
 pub open spec fn scan_cost(q: SStage, acc: Acc, w: SRow, ts: Seq<STable>) -> Cost
     decreases ts.len(), 1nat, 0nat,
 {
@@ -66,7 +198,7 @@ pub open spec fn scan_cost(q: SStage, acc: Acc, w: SRow, ts: Seq<STable>) -> Cos
         let sc = ts[0].schema;
         let p = plan(q.pred, w, sc);
         let rs = wanted(p, sc, ts[0].rows);
-        table_cost(p.ix is Some, rs.len(), rows_cost(q, acc, w, rs, ts))
+        table_cost(p.ix is Some, reached(p, sc, ts[0].rows), rs.len(), rows_cost(q, acc, w, rs, ts))
     }
 }
 
@@ -83,15 +215,15 @@ pub proof fn lemma_table_cost(q: SStage, acc: Acc, w: SRow, ts: Seq<STable>)
         scan_cost(q, acc, w, ts) == ({
             let p = plan(q.pred, w, ts[0].schema);
             let rs = wanted(p, ts[0].schema, ts[0].rows);
-            table_cost(p.ix is Some, rs.len(), rows_cost(q, acc, w, rs, ts))
+            table_cost(p.ix is Some, reached(p, ts[0].schema, ts[0].rows), rs.len(), rows_cost(q, acc, w, rs, ts))
         }),
 {
 }
 
-/// The cost of a table given that of its rows.
-pub open spec fn table_cost(by_index: bool, n: nat, c: Cost) -> Cost {
+/// The cost of a table given that of its rows, `n` of them; by an index `e` entries are read to find them.
+pub open spec fn table_cost(by_index: bool, e: nat, n: nat, c: Cost) -> Cost {
     if by_index {
-        Cost { reads: n + 1 + c.reads, cmps: sort_cost(n) + c.cmps, peak: n + 1 + c.peak, ..c }
+        Cost { reads: e + 1 + c.reads, cmps: sort_cost(n) + c.cmps, peak: e + 1 + c.peak, ..c }
     } else {
         Cost { reads: 1 + c.reads, peak: 1 + c.peak, ..c }
     }
@@ -350,6 +482,7 @@ pub proof fn lemma_scan_most(q: SStage, acc: Acc, w: SRow, ts: Seq<STable>)
         let p = plan(q.pred, w, sc);
         let rs = wanted(p, sc, ts[0].rows);
         lemma_wanted_len(p, sc, ts[0].rows);
+        lemma_reached(p, sc, ts[0].rows);
         lemma_rows_most(q, acc, w, rs, ts);
         assert(rs.len() * nested(ts.skip(1)) <= ts[0].rows.len() * nested(ts.skip(1))) by (nonlinear_arith)
             requires

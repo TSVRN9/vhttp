@@ -25,7 +25,8 @@ pub enum SqlErr {
     DuplicateColumn,
     /// A table needs exactly one PRIMARY KEY.
     PrimaryKey,
-    /// More than `MAX_COLS` columns in a table or in a group's row, or `MAX_JOIN` tables in a FROM clause.
+    /// More than `MAX_COLS` columns in a table or in a group's row, or `MAX_JOIN` tables in a FROM clause, or `MAX_NAME` bytes in the
+    /// name of a new table or index.
     TooMany,
     WrongType,
     /// A VALUES row of the wrong length.
@@ -55,6 +56,9 @@ pub const MAX_COLS: usize = 1000;
 
 pub const MAX_JOIN: usize = 64;
 
+/// The names are in the keys of the map, which have a limit.
+pub const MAX_NAME: usize = 64;
+
 // ==== the database ====
 
 pub ghost struct SCol {
@@ -69,6 +73,8 @@ pub ghost struct SCol {
 pub ghost struct SIndex {
     pub name: Name,
     pub cols: Seq<usize>,
+    /// UNIQUE.
+    pub uniq: bool,
 }
 
 pub ghost struct SSchema {
@@ -129,8 +135,9 @@ pub open spec fn check_row(cols: Seq<SCol>, r: SRow) -> Res<()>
     }
 }
 
-/// Index names differ, and each index has columns, all below `n`.
+/// Index names differ and are not too long, and each index has columns, all below `n`.
 pub open spec fn idx_wf(idx: Seq<SIndex>, n: nat) -> bool {
+    &&& forall|i: int| 0 <= i < idx.len() ==> (#[trigger] idx[i]).name.len() <= MAX_NAME
     &&& forall|i: int, j: int| 0 <= i < j < idx.len() ==> (#[trigger] idx[i]).name != (#[trigger] idx[j]).name
     &&& forall|i: int| 0 <= i < idx.len() ==> 0 < (#[trigger] idx[i]).cols.len() <= n
     &&& forall|i: int, k: int| 0 <= i < idx.len() && 0 <= k < idx[i].cols.len() ==> #[trigger] idx[i].cols[k] < n
@@ -161,7 +168,7 @@ pub open spec fn table_wf(t: STable) -> bool {
 }
 
 pub open spec fn db_wf(db: SDb) -> bool {
-    forall|n: Name| #[trigger] db.dom().contains(n) ==> table_wf(db[n])
+    forall|n: Name| #[trigger] db.dom().contains(n) ==> table_wf(db[n]) && n.len() <= MAX_NAME
 }
 
 // ==== expressions over a row ====
@@ -1468,12 +1475,14 @@ pub open spec fn ix_pos(idx: Seq<SIndex>, n: Name) -> int
 pub open spec fn make_index(sc: SSchema, table: Name, name: Name, cols: Seq<Name>) -> Res<SIndex> {
     if cols.len() == 0 {
         Err(SqlErr::Syntax)  // no text says this
+    } else if name.len() > MAX_NAME {
+        Err(SqlErr::TooMany)
     } else if ix_pos(sc.idx, name) < sc.idx.len() {
         Err(SqlErr::IndexExists)
     } else {
         match bind_cols(scope_of(table, sc.cols), cols) {
             Err(e) => Err(e),
-            Ok(cs) => Ok(SIndex { name, cols: cs }),
+            Ok(cs) => Ok(SIndex { name, cols: cs, uniq: false }),
         }
     }
 }
@@ -1504,6 +1513,8 @@ pub open spec fn sem(s: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
     match s {
         SStmt::Create { name, cols, pk } => if db.dom().contains(name) {
             Err(SqlErr::TableExists)
+        } else if name.len() > MAX_NAME {
+            Err(SqlErr::TooMany)
         } else {
             match make_schema(cols, pk) {
                 Err(e) => Err(e),
