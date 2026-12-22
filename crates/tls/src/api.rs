@@ -12,6 +12,8 @@ use crate::flight::{Level, SpecTlsEvent, TlsEvent};
 #[allow(unused_imports)] // spec-only under plain cargo
 use crate::hs_exec::EV_CAP;
 #[allow(unused_imports)]
+use crate::rfc_scope::*;
+#[allow(unused_imports)]
 use crate::server::*;
 use byteq::budget::Budget;
 use byteq::capvec::{CapVec, SlotType};
@@ -143,7 +145,9 @@ pub open spec fn x_tls_on_crypto(d: nat) -> nat {
 //# makes it impossible to continue.
 /// The alerts `on_crypto` may fail with (rule 5, P7): the one RFC 8446 prescribes for this input, as
 /// `spec_on_crypto` transcribes the handshake (each alert cited at its site there; a failed handshake repeats its
-/// alert). Our own key failing to sign is internal_error there (`spec_flight`, exact for every key kind).
+/// alert). Our own key failing to sign is internal_error there (`spec_flight`, exact for every key kind). And
+/// `rfc_server_abort` must allow it: the rule it applies, transcribed with its scope (role, version, curve, transport)
+/// in its model's name, covers this input (C20), so a `spec_on_crypto` stricter than the RFC fails the proof.
 pub open spec fn allowed_tls_err(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
@@ -153,7 +157,8 @@ pub open spec fn allowed_tls_err(
     rand: Seq<u8>,
     e: u64,
 ) -> bool {
-    ||| spec_on_crypto(cfg, tp, hs, level, data, rand).1 == Err::<Seq<SpecTlsEvent>, u64>(e)
+    &&& spec_on_crypto(cfg, tp, hs, level, data, rand).1 == Err::<Seq<SpecTlsEvent>, u64>(e)
+    &&& rfc_server_abort(cfg, tp, hs, level, data, rand, e)
 }
 
 /// `allowed_tls_err` is not vacuous: a failed handshake allows only its own alert, and no internal_error the spec does
@@ -167,6 +172,7 @@ proof fn lemma_allowed_tls_err_rejects(old: SpecTls, data: Seq<u8>, rand: Seq<u8
         !allowed_tls_err(old.cfg, old.tp, old.hs, Level::Handshake, data, rand, ALERT_ILLEGAL_PARAMETER),
         !allowed_tls_err(old.cfg, old.tp, old.hs, Level::Handshake, data, rand, ALERT_INTERNAL_ERROR),
 {
+    theorem_tls_err_in_scope(old.cfg, old.tp, old.hs, Level::Handshake, data, rand);
 }
 
 /// The view `new` starts from (`ServerHandshake::new`'s ensures): phase Start, both readers empty, the
@@ -300,6 +306,7 @@ pub proof fn sat_TlsApi(
         crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN ==> tls_send_bytes(r.3)
             + crate::send_bound::send_pot(r.1.hs.phase) <= crate::send_bound::send_pot(old.hs.phase),
 {
+    theorem_tls_err_in_scope(old.cfg, old.tp, old.hs, level, data, rand);
     theorem_events_bound(old.cfg, old.tp, old.hs, level, data, rand);
     crate::send_bound::theorem_params_fit(old.cfg, old.tp, old.hs, level, data, rand);
     if crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN {
