@@ -52,6 +52,7 @@ pub mod h3s_queue;
 pub mod h3s_relall;
 pub mod h3s_rx;
 pub mod h3s_send;
+pub mod h3s_tx;
 pub mod handshake;
 pub mod header;
 pub mod hp;

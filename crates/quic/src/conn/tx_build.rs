@@ -1038,6 +1038,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx(),
             Connection::streams_tx(*old(self), *final(self)),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             // The frame (G2).
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
@@ -1230,6 +1231,7 @@ impl Connection {
             k is Initial && eliciting ==> length_field(v) >= 64,
             eliciting == exists|i: int| 0 <= i < v.frames.len() && ack_eliciting(spec_frame_type(#[trigger] v.frames[i])),
             self.sent(k).next_pn_spec() == v.pn + 1,
+            writes_kept(c.streams, self.streams),
             self.paths == c.paths,
             self.ids == c.ids,
             self.lc == c.lc,
@@ -1493,6 +1495,7 @@ impl Connection {
         let ghost v = p@;
         Self::push_built(k, p, eliciting, d, pad, n);
         proof {
+            Connection::lemma_stx_writes(*old(self), *self);
             self.lemma_added(*old(self), o, d0, v, d@, k, left, room, budget, *old(pad), *pad, eliciting);
         }
     }

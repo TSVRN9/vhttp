@@ -62,6 +62,7 @@ impl Connection {
         &&& self.rs_view() == o.rs_view()
         // COORD-CT121: nothing recorded (`built_sizes` holds across it).
         &&& self.rs == o.rs
+        &&& writes_kept(o.streams, self.streams)
     }
 
     /// A packet of space `k` that fits `room`, from `collect_frames` on state `self`.
@@ -73,6 +74,7 @@ impl Connection {
         &&& out_packet_len(p) <= room + self.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3
         &&& ack_ok(p.frames, self.recv(k))
         &&& no_path_frames(p.frames)
+        &&& frames_written(self.streams, p.frames)
     }
 
     /// Space `k`'s next packet number (RFC 9000 §12.3), `rs`'s store's.
@@ -205,6 +207,7 @@ impl Connection {
                 ==> r.0@.len() == 1,
             // ruling POLLC-R1: the ACK takes at most `FULL_ACK_LEN` bytes.
             r.1 + FULL_ACK_LEN >= room,
+            no_stream(frames_view(r.0@)),
             forall|i: int|
                 0 <= i < r.0@.len() ==> !ack_eliciting(
                     spec_frame_type(#[trigger] frames_view(r.0@)[i]),
@@ -306,6 +309,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
             final(self).hs_done == old(self).hs_done || (old(self).hs_done is Pending && final(self).hs_done is Sent),
@@ -379,6 +383,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
             (final(fs)@.len() == old(fs)@.len() + 1) <==> (old(self).hs_done is Pending
@@ -425,6 +430,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
             final(self).hs_done == old(self).hs_done,
@@ -449,6 +455,7 @@ impl Connection {
                 self.hs_done == s0.hs_done,
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
                 extends(sf0, frames_view(fs@)),
+                no_stream(sf0) ==> no_stream(frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
                 self.pend == s0.pend,
                 self.local_cids.pending_spec().len() + fs@.len() == total,
@@ -500,6 +507,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
             final(self).hs_done == old(self).hs_done,
@@ -525,6 +533,7 @@ impl Connection {
                 self.hs_done == s0.hs_done,
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
                 extends(sf0, frames_view(fs@)),
+                no_stream(sf0) ==> no_stream(frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
                 self.pend == s0.pend,
                 self.peer_cids.retire_pending_spec().len() + fs@.len() == total,
@@ -685,6 +694,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_crypto(),
@@ -850,6 +860,7 @@ impl Connection {
             final(self).now == old(self).now,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, 0, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            no_stream(frames_view(old(fs)@)) ==> frames_written(old(self).streams, frames_view(final(fs)@)),
             final(self).polled@ == frames_view(final(fs)@).skip(old(fs)@.len() as int),
             final(fs)@.len() == old(fs)@.len() ==> final(fs)@ == old(fs)@,
             pend_kept_but(old(self).pend@, final(self).pend@, PacketKind::OneRtt),
@@ -888,6 +899,18 @@ impl Connection {
                 Connection::lemma_stream_poll(*old(self), *self, out0, fs@, np);
             }
             Connection::lemma_ev_tx(*old(self), *self);
+            Connection::lemma_stx_writes(*old(self), *self);
+            let v0 = frames_view(out0);
+            let v1 = frames_view(fs@);
+            assert forall|i: int| no_stream(v0) && 0 <= i < v1.len() implies frame_written(old(self).streams, #[trigger] v1[i]) by {
+                if i < v0.len() {
+                    assert(v1[i] == v0[i]);
+                } else if old(self).streams is Some {
+                    let new = fs@.skip(out0.len() as int);
+                    assert(new[i - v0.len()] == fs@[i]);
+                    assert(polled_rule(s0, new[i - v0.len()]@));
+                }
+            }
         }
         self.pend = Ghost(np);
         self.polled = Ghost(frames_view(fs@).skip(out0.len() as int));
@@ -973,6 +996,7 @@ impl Connection {
             final(self).now == old(self).now,
             tx_frames(frames_view(final(fs)@), k, old(fs)@.len() as int, 0, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            no_stream(frames_view(old(fs)@)) ==> frames_written(old(self).streams, frames_view(final(fs)@)),
             in_tail(final(self).polled@, frames_view(final(fs)@), old(fs)@.len() as int),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             pend_kept_but(old(self).pend@, final(self).pend@, k),

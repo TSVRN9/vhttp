@@ -52,6 +52,7 @@ impl Streams {
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
             // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
             peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            hist_quiet(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -1526,6 +1527,7 @@ impl Streams {
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
             // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
             peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            hist_quiet(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= c_poll(budget as nat),
             // ruling POLLC-R1: nothing returned with a record slot and `POLL_MIN` bytes of room: nothing is owed.
             old(out)@.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && final(out)@.len() == old(out)@.len()
@@ -1621,6 +1623,7 @@ impl Streams {
         }
         proof {
             lemma_peer_step_same_rx(s0, *self);
+            lemma_hist_quiet_trans(s0, sf, *self);
         }
     }
 

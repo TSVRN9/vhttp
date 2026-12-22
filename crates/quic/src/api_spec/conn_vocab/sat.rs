@@ -20,7 +20,7 @@ use crate::handshake::local_tp_ok;
 use crate::tp::{peer_tp_wf, server_tp_wf, TransportParams};
 use crate::amp::AmpEv;
 use crate::api::recovery::{rec_has_backlog, rec_init, rec_measure, sat_v1, sat_v2, sat_v3};
-use crate::conn::{conn_limits_kept, conn_peer_step, conn_peer_step_by, conn_release_step, conn_rec_step, streams_fresh, v_rec_backlog, v_rec_measure, write_fin, conn_peer_inv};
+use crate::conn::{conn_limits_kept, conn_peer_step, conn_hist_step, conn_peer_step_by, packets_frames, write_of, conn_release_step, conn_rec_step, streams_fresh, v_rec_backlog, v_rec_measure, write_fin, conn_peer_inv};
 use crate::datagram::SpecPlain;
 use crate::frame::{spec_frame_type, SpecFrame};
 use crate::payload::frames_received;
@@ -480,6 +480,7 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& p.s1.wf() && !p.s1.failed_spec() && p.s1.rx_live(0) && !p.s1.is_released(0)
     &&& peer_limits_kept(p.s0, p.s1)
     &&& peer_step(p.s0, p.s1, ev_pushed(Seq::<StreamEvent>::empty(), p.ev1))
+    &&& hist_step(p.s0, p.s1, iset![sat_frame()], None)
     &&& ev_appended(Seq::<StreamEvent>::empty(), p.ev1)
     &&& h3s_events_load(ev_pushed(Seq::<StreamEvent>::empty(), p.ev1)) <= crate::crypto_count::frame_load(sat_frame())
     &&& p.s2.wf() && release_step(p.s1, p.s2, 0)
@@ -487,6 +488,7 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& p.ev1.len() <= EV_CAP && p.evb.len() <= EV_CAP
     &&& p.s3.wf() && !p.s3.failed_spec()
     &&& peer_step(p.se, p.s3, ev_pushed(Seq::empty(), p.evb))
+    &&& hist_quiet(p.se, p.s3)
     &&& ev_appended(Seq::empty(), p.evb)
     // QS-G (G9): the delivery's events weigh at most the pump's budget plus one.
     &&& h3s_events_load(ev_pushed(Seq::<StreamEvent>::empty(), p.evb)) <= crate::conn::B_PUMP as nat + 1
@@ -494,7 +496,7 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& p.s3.measure() <= p.se.measure()
     &&& p.se.stream_backlog_spec() ==> p.s3.measure() < p.se.measure()
     &&& Streams::flush_ensures(p.s3, p.s4, 0) && peer_quiet(p.s3, p.s4)
-    &&& Streams::reset_ensures(p.s4, p.s5, 0, 0) && peer_app(p.s4, p.s5, None, Some(0))
+    &&& Streams::reset_ensures(p.s4, p.s5, 0, 0) && peer_app(p.s4, p.s5, None, Some(0), None)
     &&& Streams::stop_sending_ensures(p.s5, p.s6, 0, 0) && peer_quiet(p.s5, p.s6)
 }
 
@@ -641,7 +643,7 @@ proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
         peer_limits_kept(p.s5, p.s6),
 {
     lemma_peer_quiet(p.s3, p.s4);
-    lemma_peer_app(p.s4, p.s5, None, Some(0));
+    lemma_peer_app(p.s4, p.s5, None, Some(0), None);
     lemma_peer_quiet(p.s5, p.s6);
 }
 
@@ -791,8 +793,12 @@ proof fn lemma_sat_refl(z: SpecConn, s: Streams)
         s.wf(),
     ensures
         conn_peer_step(z, z),
+        forall|src: ISet<SpecFrame>| #[trigger] hist_step(s, s, src, None),
         conn_limits_kept(z, z),
 {
+    assert forall|src: ISet<SpecFrame>| #[trigger] hist_step(s, s, src, None) by {
+        lemma_hist_same(s, s, src);
+    }
     let e = z.streams.events;
     assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
@@ -1090,6 +1096,11 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     // H34F-R3: the frame's step on stream 0, the peer limits kept.
     assert(zo.streams.events =~= Seq::<StreamEvent>::empty());
     assert(conn_peer_step(zo, zs));
+    let src = packets_frames(seq![w.pkt]);
+    assert(src.contains(sat_frame())) by {
+        assert(seq![w.pkt][0].frames[0] == sat_frame());
+    }
+    lemma_hist_more(p.s0, p.s1, iset![sat_frame()], src, None);
     assert(conn_limits_kept(zo, zs));
     // H34F-R14: the one STREAM frame's event, within the packet's load.
     assert(seq![w.pkt].drop_last() =~= Seq::<SpecPlain>::empty());
@@ -1132,6 +1143,10 @@ proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
     assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
     assert(write_fin(0, 0, false, Ok(0)) is None);
     lemma_peer_step_by(p.s3, p.s4, Seq::<SpecStreamEvent>::empty(), None, None);
+    lemma_peer_quiet(p.s3, p.s4);
+    lemma_peer_app(p.s4, p.s5, None, Some(0), None);
+    lemma_peer_quiet(p.s5, p.s6);
+    lemma_hist_empty_write(p.s3, p.s4, write_of(0, Seq::empty(), Ok(0)));
     lemma_peer_step_by(p.s5, p.s6, Seq::<SpecStreamEvent>::empty(), None, None);
 }
 

@@ -198,6 +198,7 @@ impl Streams {
             // QS-4: the events delivered extend the head stream's receive history (RFC 9000 §3.2); a removal follows
             // its terminal event.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            hist_quiet(*old(self), *final(self)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
     {
@@ -846,6 +847,7 @@ impl Streams {
             ),
             // QS-4: the frame's events extend its stream's receive history (RFC 9000 §3.2, §4.6).
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            hist_step(*old(self), *final(self), iset![f@], None),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
@@ -1604,6 +1606,7 @@ impl Streams {
                 + c_dmap() + c_rempty() + c_sfree(),
             // QS-4: as `deliver_some`.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            hist_quiet(*old(self), *final(self)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
     {
@@ -1676,6 +1679,7 @@ impl Streams {
             ),
             // QS-4: as `on_frame`.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            hist_step(*old(self), *final(self), iset![f@], None),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
