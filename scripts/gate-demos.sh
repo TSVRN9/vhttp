@@ -2112,6 +2112,7 @@ else:
 assert d != u.d and len(d) == len(u.d)
 open(u.path, 'wb').write(d)
 PY
+# shellcheck disable=SC2016 # the $ is for the stub script written here
 printf '#!/bin/sh\nset -e\n"%s" "$@"\ncase "$1 $2" in "x "*/libcrypto-*.rlib) python3 -I "%s" "%s" "$CB_EDIT" ;; esac\n' "$ar_real" "$tmp/cb/arbin/edit.py" "$root/tools" > "$tmp/cb/arbin/ar"
 chmod +x "$tmp/cb/arbin/ar"
 cba() { env PATH="$tmp/cb/arbin:$PATH" CB_EDIT="$1" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"; }
