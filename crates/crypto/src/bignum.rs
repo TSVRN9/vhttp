@@ -986,10 +986,10 @@ pub(crate) fn pad_be_into(b: &[u8], len: usize, out: &mut [u8]) -> (w: Ghost<nat
     let ghost r0 = out@;
     // ct: branch on public lengths
     if b.len() >= len {
-        let t = vstd::slice::slice_subrange(b, b.len() - len, b.len());
+        let ghost t = b@.subrange(b@.len() - len, b@.len() as int);
         proof { lemma_os2ip_tail(b@, len as nat); }
-        let Ghost(wc) = copy_at(out, 0, t);
-        proof { assert(out@.take(len as int) =~= t@); work = work + wc; }
+        let Ghost(wc) = copy_part(0, b.len() - len, len, out, b);
+        proof { assert(out@.take(len as int) =~= t); work = work + wc; }
     } else {
         let z = len - b.len();
         let ghost zs = Seq::new(z as nat, |_j: int| 0u8);

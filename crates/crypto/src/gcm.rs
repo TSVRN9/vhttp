@@ -336,15 +336,16 @@ fn store_be128(x: u128) -> (r: [u8; 16])
 }
 
 // SP 800-38D §6.4 GHASH over d || 0^v, d = data[from..to], continuing from y = GHASH_H(s[0..off]). The buffer comes whole,
-// with the two ends, all in registers (a constant on the stack is a `push $0`, which CT-ASM does not decode): each octet read is then compared with the buffer's own length, where a slice's pointer and length
+// with the two ends, and last, since LLVM passes y and h by value and a constant past the sixth register is a `push $0`, which CT-ASM does
+// not decode: each octet read is then compared with the buffer's own length, where a slice's pointer and length
 // would leave CT-ASM a relation of three variables to keep.
 #[ct::secret(y, h, data)] #[ct::public(from, to)]
 fn ghash_padded(
+    from: usize,
+    to: usize,
     y: &u128,
     h: &u128,
     data: &[u8],
-    from: usize,
-    to: usize,
     Ghost(s): Ghost<Seq<u8>>,
     Ghost(off): Ghost<int>,
 ) -> (r: (u128, Ghost<nat>))
@@ -977,7 +978,7 @@ pub(crate) fn gcm_tag_exec(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, nonce: &[
     hide(gcm_tag);
     let (h, mut ks, Ghost(w0)) = gcm_tag_keys(rk, Ghost(key), nonce);
     assert(aad@.take(aad@.len() as int) =~= aad@ && c@.subrange(0, c@.len() as int) =~= c@);
-    let (t, Ghost(w)) = gcm_tag_fin(&h, &ks, Ghost(key), Ghost(nonce@), aad, aad.len(), 0, c.len(), c);
+    let (t, Ghost(w)) = gcm_tag_fin(0, c.len(), &h, &ks, Ghost(key), Ghost(nonce@), aad, aad.len(), c);
     // E_K(J0), the tag's mask (tr-43)
     wipe16(&mut ks);
     assert(ks@ == zeroed(16));
@@ -988,14 +989,14 @@ pub(crate) fn gcm_tag_exec(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, nonce: &[
 #[ct::secret(h, ks, ab, cb)] #[ct::public(al, from, to)]
 #[inline(never)]
 pub(crate) fn gcm_tag_fin(
+    from: usize,
+    to: usize,
     h: &u128,
     ks: &[u8; 16],
     Ghost(key): Ghost<Seq<u8>>,
     Ghost(nonce): Ghost<Seq<u8>>,
     ab: &[u8],
     al: usize,
-    from: usize,
-    to: usize,
     cb: &[u8],
 ) -> (t: ([u8; 16], Ghost<nat>))
     requires
@@ -1033,8 +1034,8 @@ pub(crate) fn gcm_tag_fin(
     }
     assert(ab@.subrange(0, al as int) =~= aad);
     // SP 800-38D §7.1 step 5: GHASH over A || 0^v, then C || 0^u.
-    let (y, Ghost(w3)) = ghash_padded(&0, h, ab, 0, al, Ghost(s), Ghost(0));
-    let (y, Ghost(w4)) = ghash_padded(&y, h, cb, from, to, Ghost(s), Ghost(pa.len() as int));
+    let (y, Ghost(w3)) = ghash_padded(0, al, &0, h, ab, Ghost(s), Ghost(0));
+    let (y, Ghost(w4)) = ghash_padded(from, to, &y, h, cb, Ghost(s), Ghost(pa.len() as int));
     // SP 800-38D §7.1 step 5: the last block, [len(A)]_64 || [len(C)]_64 in bits.
     let la: u64 = 8 * (al as u64);
     let lc: u64 = 8 * ((to - from) as u64);
@@ -1097,17 +1098,17 @@ proof fn bv_ctacc(acc: u8, a: u8, b: u8) by (bit_vector)
 {
 }
 
-/// SP 800-38D §7.2 step 8: whether the 16 bytes of `ct` at `n` differ from the tag `t`, all 16 compared, no early
+/// SP 800-38D §7.2 step 8: whether the 16 bytes of `ct` at `n` are the tag `t`, all 16 compared, no early
 /// exit. The one tag compare of every GCM open in this crate. It releases the verdict, so the caller proves first that
 /// the verdict is its own outcome (`ct::outcome`).
 #[inline(never)]
 #[ct::secret(t, ct)] #[ct::public(n)]
-pub(crate) fn tag_ne(t: &[u8; 16], ct: &[u8], n: usize) -> (r: (bool, Ghost<nat>))
+pub(crate) fn tag_is(t: &[u8; 16], ct: &[u8], n: usize) -> (r: (bool, Ghost<nat>))
     requires
         n + 16 <= ct@.len(),
         crate::ct::released(ct@.subrange(n as int, n + 16) != t@),
     ensures
-        r.0 == (ct@.subrange(n as int, n + 16) != t@),
+        r.0 == (ct@.subrange(n as int, n + 16) == t@),
         r.1@ == 16,
 {
     let ghost mut work: nat = 0;
@@ -1134,7 +1135,7 @@ pub(crate) fn tag_ne(t: &[u8; 16], ct: &[u8], n: usize) -> (r: (bool, Ghost<nat>
                 assert(s1[i as int] == t1[i as int]);
             }
         }
-        diff = diff | (ct[n + i] ^ t[i]);
+        diff = diff | (byte_at(ct, n + i) ^ t[i]);
         i += 1;
         proof {
             work = work + 1;
@@ -1142,7 +1143,8 @@ pub(crate) fn tag_ne(t: &[u8; 16], ct: &[u8], n: usize) -> (r: (bool, Ghost<nat>
     }
     assert(t@.take(16) =~= t@);
     // The only branch on tag bytes; it reveals only accept/reject, which the caller learns anyway.
-    (crate::ct::declassify(diff != 0), Ghost(work))
+    // Negated after the call: as the fn's last act the call would be a jump, where CT-ASM sees no release.
+    (!crate::ct::declassify(diff != 0), Ghost(work))
 }
 
 // aes128_gcm_seal's buffer: C written over its first |C| octets, then T at |C|, makes exactly C || T.
@@ -1238,8 +1240,8 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     proof {
         crate::ct::outcome(crate::ct::Site::GcmOpen { key, nonce, aad, ct });
     }
-    let (ne, _) = tag_ne(&t, ct, n);
-    if ne {
+    let (eq, _) = tag_is(&t, ct, n);
+    if !eq {
         wipe176(&mut rk);
         assert(rk@ == zeroed(176));
         return None;

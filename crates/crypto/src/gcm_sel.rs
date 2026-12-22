@@ -384,10 +384,10 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     }
     // SP 800-38D §7.1 steps 4-7 at each candidate split
     let (h, mut ks, Ghost(wk)) = gcm_tag_keys(&rk, Ghost(key@), nonce);
-    let (t0, Ghost(w0)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 1, 0, n, ys);
-    let (t1, Ghost(w1)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 2, 0, n - 1, ys);
-    let (t2, Ghost(w2)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 3, 0, n - 2, ys);
-    let (t3, Ghost(w3)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 4, 0, n - 3, ys);
+    let (t0, Ghost(w0)) = gcm_tag_fin(0, n, &h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 1, ys);
+    let (t1, Ghost(w1)) = gcm_tag_fin(0, n - 1, &h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 2, ys);
+    let (t2, Ghost(w2)) = gcm_tag_fin(0, n - 2, &h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 3, ys);
+    let (t3, Ghost(w3)) = gcm_tag_fin(0, n - 3, &h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 4, ys);
     // the key schedule holds the key, ks is the tags' mask (tr-43)
     wipe176(&mut rk);
     wipe16(&mut ks);
@@ -494,7 +494,7 @@ proof fn lemma_sel_verdict(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
 /// SP 800-38D §7.2 at the secret split `s = lo + 1 + d` of `w`: `w[..s]` is the associated data and `w[s..]` the
 /// ciphertext and tag. `false` exactly when GCM open fails; otherwise `true`, and `out` gets the plaintext, then `d`
 /// zero bytes, so its length `w.len() - 16 - lo - 1` is public. All four candidate tags are computed at their public
-/// splits and the one for `d` is compared (`tag_ne`); only then is the one ciphertext, selected at public bounds,
+/// splits and the one for `d` is compared (`tag_is`); only then is the one ciphertext, selected at public bounds,
 /// decrypted. No allocation (CTASM-R17): the shifted ciphertext is staged in `out` and GCTR's output in the caller's
 /// `y`, `out.len()` octets of it rewritten.
 #[verifier::spinoff_prover]
@@ -530,10 +530,10 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     let n = e - lo - 1;
     // SP 800-38D §7.2 steps 2, 3, 5-7 at each candidate split
     let (h, mut ks, Ghost(wh)) = gcm_tag_keys(&rk, Ghost(key@), nonce);
-    let (t0, Ghost(w0)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 1, lo + 1, e, w);
-    let (t1, Ghost(w1)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 2, lo + 2, e, w);
-    let (t2, Ghost(w2)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 3, lo + 3, e, w);
-    let (t3, Ghost(w3)) = gcm_tag_fin(&h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 4, lo + 4, e, w);
+    let (t0, Ghost(w0)) = gcm_tag_fin(lo + 1, e, &h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 1, w);
+    let (t1, Ghost(w1)) = gcm_tag_fin(lo + 2, e, &h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 2, w);
+    let (t2, Ghost(w2)) = gcm_tag_fin(lo + 3, e, &h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 3, w);
+    let (t3, Ghost(w3)) = gcm_tag_fin(lo + 4, e, &h, &ks, Ghost(key@), Ghost(nonce@), w, lo + 4, w);
     // the tags' mask (tr-43)
     wipe16(&mut ks);
     assert(ks@ == zeroed(16));
@@ -547,14 +547,13 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     proof {
         lemma_sel_verdict(key, nonce, w, lo, d, t@);
     }
-    let (ne, Ghost(wn)) = tag_ne(&t, w, e);
+    let (ok, Ghost(wn)) = tag_is(&t, w, e);
     let ghost wt = wr + wh + w0 + w1 + w2 + w3 + ws + wn;
     proof {
         lemma_open_work_tag(w@.len() as int, lo as int, n as int, wr, wh, w0, w1, w2, w3, ws, wn);
     }
-    // the verdict is a value, not a constant at each return (ct-check's MIR model has no tuple constants)
-    let ok = !ne;
-    if ne {
+    // the verdict `ok` is returned as a value, not a constant (ct-check's MIR model has no tuple constants)
+    if !ok {
         wipe176(&mut rk);
         assert(rk@ == zeroed(176));
         return (ok, Ghost(wt));

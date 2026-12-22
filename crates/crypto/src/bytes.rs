@@ -236,6 +236,42 @@ pub fn byte_or0(s: &[u8], i: usize) -> (b: u8)
     if i < s.len() { s[i] } else { 0u8 }
 }
 
+/// `x`, which is at most `m`: the bound as a compare in the compiled code. Where a caller's checks are folded into one flag
+/// (`setbe; and`) or the value is read again from the stack, CT-ASM keeps no range for it; the result here has one.
+#[ct::public(x, m)]
+#[inline(never)]
+pub fn at_most(x: usize, m: usize) -> (r: usize)
+    requires
+        x <= m,
+    ensures
+        r == x,
+{
+    if x < m { x } else { m }
+}
+
+/// A length known to be at most 512, compared in the compiled code: an array's bounds check, whose other side is the
+/// panic. CT-ASM then has the bound on the buffer's length itself, where a caller's checks folded into one flag leave none.
+#[ct::public(n)]
+#[inline(never)]
+pub fn at_most_512(n: usize)
+    requires
+        n <= 512,
+{
+    let z = [0u8; 513];
+    let _x = z[n];
+}
+
+/// `at_most_512` for 1024.
+#[ct::public(n)]
+#[inline(never)]
+pub fn at_most_1024(n: usize)
+    requires
+        n <= 1024,
+{
+    let z = [0u8; 1025];
+    let _x = z[n];
+}
+
 /// s[i] := b, out of line, as `byte_at` reads: the bounds compare and the store share one index register. Inlined into a
 /// loop at an offset, LLVM compares the counter with the length less the offset, a relation CT-ASM does not carry.
 #[ct::secret(s, b)] #[ct::public(i)]
@@ -286,6 +322,51 @@ pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
     assert forall|x: int| 0 <= x < dst@.len() implies #[trigger] dst@[x] == want[x] by {
         if at <= x < at + j {
             assert(dst@[at + (x - at)] == src@[x - at]);
+        }
+    }
+    assert(dst@ =~= want);
+    Ghost(work)
+}
+
+/// dst[at..at + n] := src[from..from + n], the rest unchanged: `copy_at` of a part of `src`, whose own length each read is
+/// compared with (a slice's pointer and length would leave CT-ASM a relation of three variables to keep).
+#[ct::secret(dst, src)] #[ct::public(at, from, n)]
+#[inline(never)]
+pub fn copy_part(at: usize, from: usize, n: usize, dst: &mut [u8], src: &[u8]) -> (w: Ghost<nat>)
+    requires
+        from + n <= src@.len(),
+        at + n <= old(dst)@.len(),
+    ensures
+        final(dst)@ == old(dst)@.take(at as int) + src@.subrange(from as int, from + n) + old(dst)@.skip(at + n),
+        w@ == n,
+{
+    // dst's length is a usize
+    let _dl = dst.len();
+    let _sl = src.len();
+    let end = at + n;
+    let ghost mut work: nat = 0;
+    let mut k: usize = at;
+    while k < end
+        invariant
+            at <= k <= end,
+            end == at + n,
+            from + n <= src@.len() == _sl,
+            work == k - at,
+            end <= old(dst)@.len() == _dl,
+            dst@.len() == old(dst)@.len(),
+            forall|x: int| 0 <= x < k - at ==> #[trigger] dst@[at + x] == src@[from + x],
+            forall|x: int| 0 <= x < dst@.len() && !(at <= x < k) ==> #[trigger] dst@[x] == old(dst)@[x],
+        decreases end - k,
+    {
+        byte_put(dst, k, byte_at(src, from + (k - at)));
+        k += 1;
+        proof { work = work + 1; }
+    }
+    let ghost j = k - at;
+    let ghost want = old(dst)@.take(at as int) + src@.subrange(from as int, from + n) + old(dst)@.skip(at + n);
+    assert forall|x: int| 0 <= x < dst@.len() implies #[trigger] dst@[x] == want[x] by {
+        if at <= x < at + j {
+            assert(dst@[at + (x - at)] == src@[from + (x - at)]);
         }
     }
     assert(dst@ =~= want);

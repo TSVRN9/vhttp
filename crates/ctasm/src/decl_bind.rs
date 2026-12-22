@@ -6,7 +6,7 @@
 //!
 //! So each release in the binary is one of the MIR's declassify sites: no other fn's code sits in a reviewed fn's
 //! symbol with a shim call (any fn whose MIR calls one is reviewed, so never inlined). The number of calls is not
-//! bound: a site whose call became a tail `jmp` (`gcm::tag_ne`) releases nothing in the statement, and a call LLVM
+//! bound: a site whose call became a tail `jmp` releases nothing (`gcm::tag_is` works on the result so as not to be one) in the statement, and a call LLVM
 //! duplicated is the same site. Binding a site to its TRUSTED row stays with
 //! scripts/declassify-gate.sh.
 #[cfg(verus_keep_ghost)]

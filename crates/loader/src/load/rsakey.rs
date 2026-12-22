@@ -358,6 +358,13 @@ pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8],
     if e.len() > l || d.len() > l || p.len() > l || q.len() > l || kp.len() > 1024 || kq.len() > 1024 {
         return (!(e.len() > l || d.len() > l || p.len() > l || q.len() > l || kp.len() > 1024 || kq.len() > 1024), Ghost(0));
     }
+    // the checks above come out as one flag, so each bound is restated on its own length
+    at_most_512(e.len());
+    at_most_512(d.len());
+    at_most_512(p.len());
+    at_most_512(q.len());
+    at_most_1024(kp.len());
+    at_most_1024(kq.len());
     // n's top octet: nonzero, and at least 0x80 at 256 octets (n is public; the verdict joins the others)
     let top = (n[0] != 0) & ((l != 256) | (n[0] >= 0x80));
     // the operands' buffers (CTASM-R17: no allocation in the root), past the length checks

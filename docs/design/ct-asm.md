@@ -58,7 +58,7 @@ functions and 10,093 instructions with padding (`int3`) dropped.
   See CTASM-R9, R17 and R18.
 - None: `div`/`idiv`, VEX/EVEX encodings, jump tables, stack realignment, `alloca`.
 - Present: SSE2 only, about 900 instructions, from LLVM's vectorisation of byte loops and the `pmovmskb` compares in
-  `ct_eq32`, `tag_ne` and `reset_scan`.
+  `ct_eq32`, `tag_is` and `reset_scan`.
 
 ### 2.3 Opcode census (the decoder subset)
 

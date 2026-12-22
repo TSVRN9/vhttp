@@ -110,7 +110,7 @@ quic checked crypto::gcm::gf128_mul_exec secret=x,y ret=s
 quic checked crypto::gcm::ghash_padded secret=y,h,data ret=s
 quic checked crypto::gcm::load_be128 secret=src ret=s
 quic checked crypto::gcm::store_be128 secret=x ret=s
-quic checked crypto::gcm::tag_ne secret=t,ct ret=p
+quic checked crypto::gcm::tag_is secret=t,ct ret=p
 quic checked crypto::gcm_sel::aes128_gcm_open_sel secret=key,nonce,w,d,out,y ret=p
 quic checked crypto::gcm_sel::aes128_gcm_seal_sel secret=key,nonce,w,d,out,y ret=p
 quic checked crypto::gcm_sel::eq_mask8 secret=x ret=s

@@ -188,14 +188,13 @@ pub fn rsa_pss_sign_inner_into(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], bits
 {
     // The work equation is syntactic; keeps Z3 from unfolding c_emsa's hashes (c_sha256_cat's block counts).
     hide(c_emsa);
+    hide(c_rsasp1);
+    assert(bits <= 4096);
+    // every length below follows from `bits`
+    let bits = crate::bytes::at_most(bits, 4096);
     proof {
         lemma_wf_odd(ks);
         lemma_bitlen_bound(ks.n);
-    }
-    // Never taken (`rsa_key_wf`): the bound in the compiled code itself, for CT-ASM. Every length below follows from `bits`.
-    if bits > 4096 {
-        assert(false);
-        return Ghost(0);
     }
     let em_len: usize = (bits - 1 + 7) / 8;
     let mut em = [0u8; 512];
