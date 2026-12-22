@@ -2,7 +2,7 @@
 # The differential test of ctmir::sem_eff, the MIR semantics of the whole program. tools/ct-fixtures/eff is run natively, which
 # prints the digest of each program with a defined result and lists those that must be refused; then it is dumped by
 # tools/ct-driver with core, alloc and std from source, and each program is run on its MIR through the semantics' verified
-# twin (crates/ctmir/examples/eff.rs), with and without `strict`. Fails on any difference. Target dirs live under
+# twin (crates/ctmir/examples/eff.rs), in each mode of `EEnv`. Fails on any difference. Target dirs live under
 # EFF_TARGET_DIR (default $root/target/eff).
 set -eu
 set -o pipefail

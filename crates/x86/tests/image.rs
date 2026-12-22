@@ -52,7 +52,7 @@ fn the_body_of_rt_start_can_begin() {
     let (Some((_, s)), Ok(d)) = (image(), std::env::var("TV_STATIC")) else { return };
     std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
         let m = ctmir::schema::decode(ctmir::json::parse(&std::fs::read(format!("{d}/mir/mir-os_static-bin.json")).unwrap()).expect("parse")).expect("decode");
-        let c = ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs: vec![], base: 0, lim: 0, script: vec![], strict: false }).expect("tables");
+        let c = ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs: vec![], base: 0, lim: 0, script: vec![], strict: false, whole: true }).expect("tables");
         let i = m.insts.iter().position(|x| x.name == b"os_static::rt_start").expect("rt_start");
         assert!(check_begin(&c, &boot(&s), i), "rt_start");
         assert!(!check_begin(&c, &Boot { recs: 0, ..boot(&s) }, i) && !check_begin(&c, &boot(&s), m.insts.len()));

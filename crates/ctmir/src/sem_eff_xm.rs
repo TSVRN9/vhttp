@@ -21,7 +21,7 @@ pub struct XRet { pub ret: u64, pub got: Vec<u8> }
 
 /// The addresses of the globals; the lowest address for locals and blocks; the largest block the allocator gives; the
 /// kernel's first answers.
-pub struct XEnv { pub globs: Vec<u64>, pub base: u64, pub lim: u64, pub script: Vec<XRet>, pub strict: bool }
+pub struct XEnv { pub globs: Vec<u64>, pub base: u64, pub lim: u64, pub script: Vec<XRet>, pub strict: bool, pub whole: bool }
 
 /// The end of the highest object.
 pub open spec fn top(s: Seq<BShape>) -> nat
@@ -66,7 +66,7 @@ pub open spec fn ev(x: XEnv) -> EEnv {
         glob: |k: nat| if k < x.globs@.len() { x.globs@[k as int] as nat } else { 0 },
         func: |i: usize| fun_addr(i),
         cmp: |x: Seq<u8>, y: Seq<u8>| { let s = crate::sem_eff_leaf::cmp_bs(x, y, 0); if s == 0 { 0 } else if s > 0 { 1 } else { 0xffff_ffff } },
-        strict: x.strict,
+        strict: x.strict, whole: x.whole,
     }
 }
 

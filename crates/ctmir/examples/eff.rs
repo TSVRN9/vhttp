@@ -1,8 +1,8 @@
 //! `eff DUMP LIST`: every program of `LIST` run through the verified twin of `sem_eff` on its MIR in `DUMP`, for
-//! `scripts/eff-check.sh`. A line of `LIST` is `ok FN DIGEST` (the value, with and without `strict`), `ub FN KIND` (the kind of
-//! undefined behaviour, in both modes) `strict FN KIND` (that kind under `strict`, a value without) or
-//! `gap FN unsup` or `gap FN KIND` (what the semantics gives a program with a value, in both modes). Exits 1 unless all agree.
-//! `eff DUMP FN strict|plain` runs one and says where it stopped.
+//! `scripts/eff-check.sh`. A line of `LIST` is `ok FN DIGEST` (the value, in each mode), `ub FN KIND` (the kind of
+//! undefined behaviour, in each mode), `strict FN KIND` or `whole FN KIND` (that kind in this mode, a value in the others) or
+//! `gap FN unsup` or `gap FN KIND` (what the semantics gives a program with a value, in each mode). The modes are the flags of `EEnv`: `plain`, `strict`,
+//! `whole`. Exits 1 unless all agree. `eff DUMP FN MODE` runs one and says where it stopped.
 use ctmir::json::parse;
 use ctmir::mir::*;
 use ctmir::schema::decode;
@@ -29,7 +29,11 @@ fn globs(m: &MirCrate) -> Vec<u64> {
     }).collect()
 }
 
-fn env(m: &MirCrate, strict: bool, script: Vec<XRet>) -> XEnv { XEnv { globs: globs(m), base: 0x7000_0000_0000, lim: 1 << 32, script, strict } }
+const MODES: [&str; 3] = ["plain", "strict", "whole"];
+
+fn env(m: &MirCrate, mode: &str) -> XEnv {
+    XEnv { globs: globs(m), base: 0x7000_0000_0000, lim: 1 << 32, script: Vec::<XRet>::new(), strict: mode == "strict", whole: mode == "whole" }
+}
 
 fn uk(k: &Uk) -> &'static str {
     match k {
@@ -73,29 +77,31 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let m = decode(parse(&std::fs::read(&a[1]).expect("dump")).expect("parse")).expect("decode");
     if a.len() == 4 {
-        let cx = x_cx(&m, env(&m, a[3] == "strict", Vec::new())).expect("tables");
+        let cx = x_cx(&m, env(&m, &a[3])).expect("tables");
         let (r, at) = go(&cx, &a[2]);
         println!("{} {r} at {at}", a[2]);
         return;
     }
     let list = std::fs::read_to_string(&a[2]).expect("list");
-    let plain = x_cx(&m, env(&m, false, Vec::new())).expect("tables");
-    let strict = x_cx(&m, env(&m, true, Vec::new())).expect("tables");
+    let cxs = MODES.map(|x| (x, x_cx(&m, env(&m, x)).expect("tables")));
     let (mut n, mut bad) = (0, 0);
     for l in list.lines() {
         let w: Vec<&str> = l.split(' ').collect();
         let want = match w[..] {
             ["ok", _, v] => v.to_string(),
-            ["ub" | "strict" | "gap", _, k] if k != "unsup" => format!("ub {k}"),
+            ["ub" | "strict" | "whole" | "gap", _, k] if k != "unsup" => format!("ub {k}"),
             ["gap", _, "unsup"] => "unsup".to_string(),
             _ => panic!("{l}"),
         };
-        let ((p, pat), (s, sat)) = (go(&plain, w[1]), go(&strict, w[1]));
-        let pok = if w[0] == "strict" { p.parse::<u128>().is_ok() } else { p == want };
         n += 1;
-        if !pok { println!("differs: {l}: plain gives {p} at {pat}"); }
-        if s != want { println!("differs: {l}: strict gives {s} at {sat}"); }
-        if !pok || s != want { bad += 1; }
+        let mut ok = true;
+        for (mode, cx) in &cxs {
+            let (r, at) = go(cx, w[1]);
+            let fits = if MODES.contains(&w[0]) && w[0] != *mode { r.parse::<u128>().is_ok() } else { r == want };
+            if !fits { println!("differs: {l}: {mode} gives {r} at {at}"); }
+            ok &= fits;
+        }
+        if !ok { bad += 1; }
     }
     println!("eff: {n} programs, {bad} differ");
     std::process::exit(if n > 0 && bad == 0 { 0 } else { 1 });

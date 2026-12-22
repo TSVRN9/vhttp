@@ -69,7 +69,7 @@ pub struct Side { pub m: MirCrate, pub fx: Fx, pub z: Fix }
 
 /// `e` answers the exchanges `io` as they were answered, and places the objects and mappings of `ch` as it does.
 pub open spec fn follows(fx: Fx, e: EEnv, ch: Ch, io: EIo) -> bool {
-    &&& !e.strict && e.glob == fx.glob && e.func == fx.func && e.cmp == fx.cmp
+    &&& !e.strict && e.whole && e.glob == fx.glob && e.func == fx.func && e.cmp == fx.cmp
     &&& forall|sh: Seq<BShape>, n: nat, al: nat| sh.len() < ch.ob.len() ==> #[trigger] (e.heap)(sh, n, al) == ch.ob[sh.len() as int]
     &&& forall|sh: Seq<BShape>, n: nat, al: nat| sh.len() < ch.ob.len() ==> #[trigger] (e.stack)(sh, n, al) == ch.ob[sh.len() as int]
     &&& forall|sh: Seq<(nat, nat)>, n: nat| sh.len() < ch.mp.len() ==> #[trigger] (e.map)(sh, n) == ch.mp[sh.len() as int]

@@ -268,6 +268,26 @@ pub fn x_inactive(c: &Cx, mem: &XMem, p: &XPV) -> (r: X<()>)
     Ok(())
 }
 
+/// `stripped`.
+fn x_stripped(bs: &Vec<XB>, off: usize, x: &Vec<XB>) -> (r: bool)
+    requires off + x@.len() <= bs@.len(),
+    ensures r == stripped(vbs(bs@).subrange(off as int, off + x@.len()), vbs(x@)),
+{
+    let ghost u = vbs(bs@).subrange(off as int, off + x@.len());
+    let (mut i, z) = (0, bs.len());
+    while i < x.len()
+        invariant
+            0 <= i <= x@.len(), off + x@.len() <= z, z == bs@.len(), u == vbs(bs@).subrange(off as int, off + x@.len()),
+            forall|k: int| 0 <= k < i ==> !(has_prov(#[trigger] u[k]) && vbs(x@)[k] is By && !has_prov(vbs(x@)[k])),
+        decreases x@.len() - i,
+    {
+        proof { assert(u[i as int] == vb(bs@[off + i])); assert(vbs(x@)[i as int] == vb(x@[i as int])); }
+        if let (XB::By(_, Some(_)), XB::By(_, None)) = (&bs[off + i], &x[i]) { return true; }
+        i += 1;
+    }
+    false
+}
+
 /// `get`.
 pub fn x_get(c: &Cx, mem: &XMem, pl: &XPl) -> (r: X<XEV>)
     requires st_ok(*c, *mem),
@@ -281,7 +301,11 @@ pub fn x_get(c: &Cx, mem: &XMem, pl: &XPl) -> (r: X<XEV>)
         proof { assert(vbs(e@) =~= seq![]); }
         x_tnorm(c, pl.ty, &e)?
     } else {
-        match &mem.objs[id as usize] { Some(o) => x_tnorm_at(c, pl.ty, &o.bytes, off, n)?, None => return Err(Halt::Gave) }
+        match &mem.objs[id as usize] { Some(o) => {
+            let x = x_tnorm_at(c, pl.ty, &o.bytes, off, n)?;
+            if c.env.whole { if x_stripped(&o.bytes, off, &x) { return ub(Uk::Invalid); } }
+            x
+        }, None => return Err(Halt::Gave) }
     };
     Ok(XEV { ty: pl.ty, bs })
 }

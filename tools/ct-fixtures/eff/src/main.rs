@@ -15,5 +15,5 @@ fn main() {
     run!(real: r_sha256 r_hmac r_hkdf r_siphash r_gcm r_huffman r_qpack r_client_hello r_ext_list);
     run!(contracts: c_ints c_vec_edit c_vec_make c_vec_refs c_option c_swap);
     for (f, k) in gap::GAP { println!("gap {f} {k}"); }
-    for (f, k, strict) in bad::BAD { println!("{} {f} {k}", if *strict { "strict" } else { "ub" }); }
+    for (f, k, mode) in bad::BAD { println!("{mode} {f} {k}"); }
 }

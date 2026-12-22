@@ -47,7 +47,7 @@ verus! {
 pub open spec fn env0(n: nat) -> EEnv {
     EEnv {
         io: |io: Io, c: IoCall| arbitrary(), map: |ms: Seq<(nat, nat)>, z: nat| 0, heap: crate::sem_eff_room::pick(n), stack: crate::sem_eff_room::pick(n), glob: |k: nat| slot() * (k + 1), func: |i: InstanceDef| 1,
-        cmp: |a: Seq<u8>, b: Seq<u8>| 0, strict: true,
+        cmp: |a: Seq<u8>, b: Seq<u8>| 0, strict: true, whole: false,
     }
 }
 
@@ -226,7 +226,7 @@ pub fn x_ready(m: &MirCrate, pol: &Policy, w: &Wit, rk: &Vec<usize>, i: usize) -
     ensures r ==> can(*m, cpol(*pol), rk@, i as nat),
 {
     // the layouts, the constants, and `sem`'s side
-    let c = match crate::sem_eff_xt::x_cx(m, XEnv { globs: Vec::new(), base: 0, lim: 0, script: Vec::new(), strict: true }) { Some(x) => x, None => return false };
+    let c = match crate::sem_eff_xt::x_cx(m, XEnv { globs: Vec::new(), base: 0, lim: 0, script: Vec::new(), strict: true, whole: false }) { Some(x) => x, None => return false };
     if !x_const_mem(m) || !x_lay(&c) { return false; }
     let (s, rs) = match x_plain_set(&c, pol, i) { Some(x) => x, None => return false };
     // `sem_eff`'s side, and the ranks
@@ -245,7 +245,7 @@ pub fn x_ready(m: &MirCrate, pol: &Policy, w: &Wit, rk: &Vec<usize>, i: usize) -
 pub fn x_int_fn(m: &MirCrate, i: usize, a: &IntTy, b: &IntTy) -> (r: bool)
     ensures r ==> int_fn(*m, i as nat, *a, *b),
 {
-    let c = match crate::sem_eff_xt::x_cx(m, XEnv { globs: Vec::new(), base: 0, lim: 0, script: Vec::new(), strict: true }) { Some(c) => c, None => return false };
+    let c = match crate::sem_eff_xt::x_cx(m, XEnv { globs: Vec::new(), base: 0, lim: 0, script: Vec::new(), strict: true, whole: false }) { Some(c) => c, None => return false };
     let d = match t_inst_body(c.m, &c.tb, i) { Some(d) => d, None => return false };
     d.arg_count == 1 && d.locals.len() > 1 && match (crate::sem_eff_xt::x_prim(&c, d.locals[1].ty), crate::sem_eff_xt::x_prim(&c, d.locals[0].ty)) { (Some(x), Some(y)) => x_same_int(&x, a) && x_same_int(&y, b), _ => false }
 }
