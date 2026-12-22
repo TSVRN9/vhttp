@@ -149,6 +149,8 @@ fn bnd_g_x(a: &AbsState, v: Var, post: bool, out: &mut Vec<LFX>) -> (ok: bool)
                 return false;
             }
             lt_lf_x(out, av.range.lt, x, post);
+        } else if !win1_x(out, x, lo, hi) {
+            return false;
         },
         Kind::Ptr(Region::Len(k)) => {
             if !win_len_x(out, x, ev_x(post, Var::L(k)), lo, hi) {
@@ -178,7 +180,7 @@ fn bnd_x(a: &AbsState, v: Var, post: bool, out: &mut Vec<LFX>) -> (ok: bool)
         Var::S(_) => {
             let av = var_av_x(&a.gpr, &a.stk, v);
             let (lo, hi) = (av.range.lo, av.range.hi);
-            let kind_ok = match av.kind { Kind::Num => lo >= 0, Kind::Ptr(Region::Len(_)) => false, Kind::Ptr(_) => true, _ => false };
+            let kind_ok = match av.kind { Kind::Num => true, Kind::Ptr(Region::Len(_)) => false, Kind::Ptr(_) => true, _ => false };
             if narrow_x(av) && kind_ok {
                 win1_x(out, ev_x(post, v), if lo < 0 { lo } else { 0 }, if hi > 0 { hi } else { 0 })
             } else {

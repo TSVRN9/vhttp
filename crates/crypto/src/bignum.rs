@@ -1151,12 +1151,12 @@ pub(crate) fn limbs_to_be_n_into(l: &[u64; 64], nl: usize, k: usize, out: &mut [
         lemma_os2ip_tail(ob, k as nat);
     }
     let ghost r0 = out@;
-    let t = vstd::slice::slice_subrange(&buf, total - k, total);
-    proof { assert(t@ =~= ob.subrange(ob.len() - k as nat, ob.len() as int)); }
-    let Ghost(wc) = copy_at(out, 0, t);
+    let ghost t = buf@.subrange(total - k, total as int);
+    proof { assert(t =~= ob.subrange(ob.len() - k as nat, ob.len() as int)); }
+    let Ghost(wc) = crate::bytes::copy_part(0, total - k, k, out, &buf);
     proof {
-        assert(out@.take(k as int) =~= t@);
-        lemma_i2osp_os2ip(t@);
+        assert(out@.take(k as int) =~= t);
+        lemma_i2osp_os2ip(t);
         work = work + k as nat + wc;
     }
     Ghost(work)

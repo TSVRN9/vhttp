@@ -262,9 +262,9 @@ pub open spec fn c_p256_ecdsa_sign(ml: nat) -> nat {
     c_sha256(ml) + c_ecdsa_init() + ECDSA_SIGN_MAX_ATTEMPTS as nat * c_ecdsa_attempt() + 32
 }
 
-/// `rfc6979_init_exec`: two HMACs over 97 octets and two over 32, each with its blocks written and wiped.
+/// `rfc6979_init_exec`: two rounds of an HMAC over 97 octets and one over 32, each with its blocks written and wiped.
 pub open spec fn c_ecdsa_init() -> nat {
-    2 * (160 + c_hmac_n(2)) + 2 * (96 + c_hmac_n(1))
+    2 * (1 + (160 + c_hmac_n(2)) + (96 + c_hmac_n(1)))
 }
 
 /// `rfc6979_next`: three one-block HMACs (messages of 32, 33 and 32 octets), each with its block written and wiped.
@@ -937,15 +937,40 @@ fn rfc6979_init_exec(x: &[u8; 32], h1: &[u8; 32]) -> (res: (([u8; 32], [u8; 32])
         assert(v0@ =~= Seq::new(32, |i: int| 0x01u8));
         assert(k0@ =~= Seq::new(32, |i: int| 0x00u8));
     }
-    let (mut k1, Ghost(w0)) = hmac_97(&k0, &v0, 0x00, x, &b);
-    let (mut v1, Ghost(w1)) = hmac_32(&k1, &v0);
-    let (k2, Ghost(w2)) = hmac_97(&k1, &v1, 0x01, x, &b);
-    let (v2, Ghost(w3)) = hmac_32(&k2, &v1);
-    // k1 and v1 are the DRBG state (tr-43).
-    wipe32(&mut k1);
-    wipe32(&mut v1);
-    assert(k1@ == zeroed(32) && v1@ == zeroed(32));
-    ((k2, v2), Ghost(w0 + w1 + w2 + w3))
+    // steps d-e under the separator 0x00, then f-g under 0x01: one loop, since CT-ASM walks a callee once a call site
+    let mut k = k0;
+    let mut v = v0;
+    let mut c: u8 = 0;
+    let ghost mut work: nat = 0;
+    let ghost k1 = spec_hmac_sha256(k0@, v0@ + seq![0x00u8] + x@ + b@);
+    let ghost v1 = spec_hmac_sha256(k1, v0@);
+    while c < 2
+        invariant
+            c <= 2,
+            k1 == spec_hmac_sha256(k0@, v0@ + seq![0x00u8] + x@ + b@),
+            v1 == spec_hmac_sha256(k1, v0@),
+            c == 0 ==> k@ == k0@ && v@ == v0@,
+            c == 1 ==> k@ == k1 && v@ == v1,
+            c == 2 ==> k@ == spec_hmac_sha256(k1, v1 + seq![0x01u8] + x@ + b@) && v@ == spec_hmac_sha256(k@, v1),
+            work == c as nat * (1 + (160 + c_hmac_n(2)) + (96 + c_hmac_n(1))),
+        decreases 2 - c,
+    {
+        let (mut kn, Ghost(w0)) = hmac_97(&k, &v, c, x, &b);
+        let (mut vn, Ghost(w1)) = hmac_32(&kn, &v);
+        k = kn;
+        v = vn;
+        // the DRBG state (tr-43)
+        wipe32(&mut kn);
+        wipe32(&mut vn);
+        assert(kn@ == zeroed(32) && vn@ == zeroed(32));
+        proof {
+            let u = 1 + (160 + c_hmac_n(2)) + (96 + c_hmac_n(1));
+            assert((c as nat + 1) * u == c as nat * u + u) by (nonlinear_arith);
+            work = work + 1 + w0 + w1;
+        }
+        c += 1;
+    }
+    ((k, v), Ghost(work))
 }
 
 // RFC 6979 §3.2 step h from (K, V): h.2 T = V' = HMAC_K(V), then h.3 K' = HMAC_K(T || 0x00) and

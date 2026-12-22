@@ -279,7 +279,7 @@ proof fn lemma_st_slots(e: Env, f: Frame, a: AbsSt, s: MState, t: MState, m: Mem
 
 /// An exact 8-byte load of a stack slot reads the slot.
 #[verifier::spinoff_prover]
-proof fn lemma_ld_slot(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, next: u64, rg: Range)
+pub proof fn lemma_ld_slot(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, next: u64, rg: Range)
     requires desc(e, f, a, s), rel_ok(e, f, a, s), acc(e, a, m, next, 8, false) == Some((Region::Stack, rg)), exact(rg),
     ensures
         in_slot(e, f, rg.lo as int),

@@ -178,89 +178,122 @@ fn block_33(d: &[u8; 32], c: u8) -> (r: [u8; 64])
     b
 }
 
-/// `hmac_key`'s work: the pads' 64 octets, two `compress`, and their wipes.
-pub open spec fn c_hmac_key() -> nat {
-    64 + 2 * c_compress() + 128
-}
-
-/// `hmac_out`'s work: two `words_be`, the inner digest's 32 octets, one `compress`, and the wipes.
-pub open spec fn c_hmac_out() -> nat {
-    2 * 8 + 32 + c_compress() + (8 + 8 + 32 + 64)
-}
-
-/// The work of an HMAC over `n` padded message blocks.
+/// The work of an HMAC over `n` padded message blocks: `n + 3` steps (HMAC's two pads and the digest's block beside the
+/// message's), each one `compress` and at most 64 octets written; the inner digest and the MAC; the wipes.
 pub open spec fn c_hmac_n(n: nat) -> nat {
-    c_hmac_key() + n * c_compress() + c_hmac_out()
+    (n + 3) * (1 + 64 + c_compress()) + 2 * 8 + (8 + 32 + 64)
 }
 
-/// The states after HMAC's two pad blocks.
-#[ct::secret(key)]
+/// HMAC's pad under `key`: K0 xor 64 octets `c`.
+#[ct::secret(key)] #[ct::public(c)]
 #[inline(never)]
-fn hmac_key(key: &[u8; 32]) -> (r: (([u32; 8], [u32; 8]), Ghost<nat>))
+fn pad_key(key: &[u8; 32], c: u8) -> (r: [u8; 64])
     ensures
-        (r.0.0@, r.0.1@) == hmac_pads(key@),
-        r.1@ == c_hmac_key(),
+        r@ == xor_bytes(hmac_k0(key@), Seq::new(64, |i: int| c)),
 {
-    hide(sha256_compress);
-    let mut ip = [0x36u8; 64];
-    let mut op = [0x5cu8; 64];
-    let ghost k0 = hmac_k0(key@);
+    let mut b = [c; 64];
     let mut i: usize = 0;
     while i < 32
         invariant
             i <= 32,
-            forall|j: int| 0 <= j < i ==> ip@[j] == key@[j] ^ 0x36u8,
-            forall|j: int| i <= j < 64 ==> ip@[j] == 0x36u8,
-            forall|j: int| 0 <= j < i ==> op@[j] == key@[j] ^ 0x5cu8,
-            forall|j: int| i <= j < 64 ==> op@[j] == 0x5cu8,
+            forall|j: int| 0 <= j < i ==> b@[j] == key@[j] ^ c,
+            forall|j: int| i <= j < 64 ==> b@[j] == c,
         decreases 32 - i,
     {
-        ip[i] = key[i] ^ 0x36;
-        op[i] = key[i] ^ 0x5c;
+        b[i] = key[i] ^ c;
         i += 1;
     }
     proof {
-        assert(0u8 ^ 0x36u8 == 0x36u8) by (bit_vector);
-        assert(0u8 ^ 0x5cu8 == 0x5cu8) by (bit_vector);
-        assert(ip@ =~= xor_bytes(k0, Seq::new(64, |j: int| 0x36u8)));
-        assert(op@ =~= xor_bytes(k0, Seq::new(64, |j: int| 0x5cu8)));
+        assert(0u8 ^ c == c) by (bit_vector);
+        assert(b@ =~= xor_bytes(hmac_k0(key@), Seq::new(64, |j: int| c)));
     }
-    let mut h = SHA256_H0;
-    let mut g = SHA256_H0;
-    let _ = compress(&mut h, &ip);
-    let _ = compress(&mut g, &op);
-    // The key's pads are forgotten (tr-43); the states are the caller's to wipe.
-    wipe64(&mut ip);
-    wipe64(&mut op);
-    assert(ip@ == zeroed(64) && op@ == zeroed(64));
-    ((h, g), Ghost(c_hmac_key()))
+    b
 }
 
-/// The MAC from the inner and the outer state; both are wiped.
-#[ct::secret(h, g)]
+/// The hash state before step `t` of `hmac_run`: the inner hash's until the outer pad (step `n`), then the outer's.
+spec fn run_st(key: Seq<u8>, a: Seq<u8>, b: Seq<u8>, two: bool, t: int) -> Seq<u32> {
+    let (h, g) = hmac_pads(key);
+    let n: int = if two { 3 } else { 2 };
+    if t <= 0 {
+        SHA256_H0@
+    } else if t == 1 {
+        h
+    } else if t < n {
+        sha256_compress(h, a)
+    } else if t == n {
+        sha256_compress(if two { sha256_compress(h, a) } else { h }, b)
+    } else if t == n + 1 {
+        g
+    } else {
+        sha256_compress(g, pad_block(64, sha256_words_be(run_st_in(key, a, b, two))))
+    }
+}
+
+/// The inner hash's last state.
+spec fn run_st_in(key: Seq<u8>, a: Seq<u8>, b: Seq<u8>, two: bool) -> Seq<u32> {
+    let h = hmac_pads(key).0;
+    sha256_compress(if two { sha256_compress(h, a) } else { h }, b)
+}
+
+/// The MAC under `key` of the padded blocks `a` (if `two`) and `b`. One `compress` a step of one loop, not a run of
+/// calls: CT-ASM walks `compress` once a call site.
+#[ct::secret(key, a, b)] #[ct::public(two)]
+#[verifier::spinoff_prover]
 #[inline(never)]
-fn hmac_out(h: &mut [u32; 8], g: &mut [u32; 8]) -> (r: ([u8; 32], Ghost<nat>))
+fn hmac_run(key: &[u8; 32], a: &[u8; 64], b: &[u8; 64], two: bool) -> (r: ([u8; 32], Ghost<nat>))
     ensures
-        r.0@ == hmac_fin(old(h)@, old(g)@),
-        r.1@ == c_hmac_out(),
+        r.0@ == hmac_fin(run_st_in(key@, a@, b@, two), hmac_pads(key@).1),
+        r.1@ == c_hmac_n(if two { 2 } else { 1 }),
 {
     hide(sha256_compress);
-    let (mut d, _) = words_be(h);
-    let mut db = block_32(&d);
-    let _ = compress(g, &db);
-    let (r, _) = words_be(g);
-    // The hash states and the inner digest with its block are forgotten (tr-43).
-    wipe_u32x8(h);
-    wipe_u32x8(g);
+    hide(sha256_words_be);
+    let n: usize = if two {
+        3
+    } else {
+        2
+    };
+    let mut st = SHA256_H0;
+    let mut d = [0u8; 32];
+    let mut blk = [0u8; 64];
+    let mut t: usize = 0;
+    // ct: a public count
+    while t < n + 2
+        invariant
+            n == if two { 3usize } else { 2usize },
+            t <= n + 2,
+            t == n + 1 ==> d@ == sha256_words_be(run_st_in(key@, a@, b@, two)),
+            st@ == run_st(key@, a@, b@, two, t as int),
+        decreases n + 2 - t,
+    {
+        if t == 0 {
+            blk = pad_key(key, 0x36);
+        } else if t == n {
+            let (v, _) = words_be(&st);
+            d = v;
+            st = SHA256_H0;
+            blk = pad_key(key, 0x5c);
+        } else if t == n + 1 {
+            // `d` from the step before: the outer hash's state is `g`
+            blk = block_32(&d);
+        } else if t == n - 1 {
+            blk = *b;
+        } else {
+            blk = *a;
+        }
+        let _ = compress(&mut st, &blk);
+        t += 1;
+    }
+    let (r, _) = words_be(&st);
+    // The hash state, the key's pads and the inner digest with its block are forgotten (tr-43).
+    wipe_u32x8(&mut st);
     wipe32(&mut d);
-    wipe64(&mut db);
-    assert(d@ == zeroed(32) && db@ == zeroed(64) && (forall|j: int| 0 <= j < 8 ==> h@[j] == 0 && g@[j] == 0));
-    (r, Ghost(c_hmac_out()))
+    wipe64(&mut blk);
+    assert(d@ == zeroed(32) && blk@ == zeroed(64) && (forall|j: int| 0 <= j < 8 ==> st@[j] == 0));
+    (r, Ghost(c_hmac_n(if two { 2 } else { 1 })))
 }
 
 /// HMAC-SHA-256 of the message `m` of at most 55 octets, whose padded block is `b`, with its work.
 #[ct::secret(key, b)]
-#[inline(never)]
 pub fn hmac_1(key: &[u8; 32], Ghost(m): Ghost<Seq<u8>>, b: &[u8; 64]) -> (r: ([u8; 32], Ghost<nat>))
     requires
         m.len() <= 55,
@@ -271,21 +304,17 @@ pub fn hmac_1(key: &[u8; 32], Ghost(m): Ghost<Seq<u8>>, b: &[u8; 64]) -> (r: ([u
 {
     hide(sha256_compress);
     hide(spec_hmac_sha256);
-    let ((mut h, mut g), _) = hmac_key(key);
     proof {
         let e = Seq::<u8>::empty();
         lemma_hmac(key@, e, m);
         assert(e + m =~= m);
-        assert(sha256_blocks(h@, e) == h@);
+        assert(sha256_blocks(hmac_pads(key@).0, e) == hmac_pads(key@).0);
     }
-    let _ = compress(&mut h, b);
-    let (r, _) = hmac_out(&mut h, &mut g);
-    (r, Ghost(c_hmac_n(1)))
+    hmac_run(key, b, b, false)
 }
 
 /// HMAC-SHA-256 of the block `a` and then `m` of at most 55 octets, whose padded block is `b`, with its work.
 #[ct::secret(key, a, b)]
-#[inline(never)]
 pub fn hmac_2(key: &[u8; 32], a: &[u8; 64], Ghost(m): Ghost<Seq<u8>>, b: &[u8; 64]) -> (r: ([u8; 32], Ghost<nat>))
     requires
         m.len() <= 55,
@@ -296,15 +325,11 @@ pub fn hmac_2(key: &[u8; 32], a: &[u8; 64], Ghost(m): Ghost<Seq<u8>>, b: &[u8; 6
 {
     hide(sha256_compress);
     hide(spec_hmac_sha256);
-    let ((mut h, mut g), _) = hmac_key(key);
     proof {
         lemma_hmac(key@, a@, m);
-        lemma_blocks_one(h@, a@);
+        lemma_blocks_one(hmac_pads(key@).0, a@);
     }
-    let _ = compress(&mut h, a);
-    let _ = compress(&mut h, b);
-    let (r, _) = hmac_out(&mut h, &mut g);
-    (r, Ghost(c_hmac_n(2)))
+    hmac_run(key, a, b, true)
 }
 
 /// HMAC-SHA-256 of 32 octets, with its work: HKDF-Extract under a 32-octet salt, the Finished MAC, RFC 6979's `V`.

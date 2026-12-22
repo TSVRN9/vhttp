@@ -199,7 +199,7 @@ proof fn bv_shr_zero() by (bit_vector)
 }
 
 // SP 800-38D §6.1: a 16-byte block as a 128-bit big-endian integer.
-// Not inlined: its bounds compare sits beside its loads (CT-ASM), not in the caller's loop counter.
+// Not inlined, and each octet read by `byte_at`: the bounds compare sits beside the load (CT-ASM), not in a loop counter.
 #[inline(never)]
 #[ct::secret(src)] #[ct::public(off)]
 fn load_be128(src: &[u8], off: usize) -> (r: (u128, Ghost<nat>))
@@ -227,7 +227,7 @@ fn load_be128(src: &[u8], off: usize) -> (r: (u128, Ghost<nat>))
             work == i,
         decreases 16 - i,
     {
-        let b = src[off + i];
+        let b = crate::bytes::byte_at(src, off + i);
         proof {
             bv_be128_step(acc, b, i as u128);
             assert(blk.take(i + 1).drop_last() =~= blk.take(i as int));
@@ -640,7 +640,7 @@ pub(crate) fn gctr_write(
         x@.len() <= old(out)@.len(),
     ensures
         final(out)@ == gctr(key, nonce@ + i2osp(c0 as nat, 4), x@) + old(out)@.skip(x@.len() as int),
-        // per 16-byte block: its iteration, the counter block (12), one AES block (19593), the xor and copy (2 x 16)
+        // per 16-byte block: its iteration, the counter block (12), one AES block (18250), the xor and copy (2 x 16)
         w@ <= c_gctr_w(x@.len() as int),
 {
     hide(spec_aes128_encrypt);
@@ -727,7 +727,7 @@ pub(crate) fn gctr_write_vec(
         x@.len() <= old(out)@.len() <= usize::MAX,
     ensures
         final(out)@ == gctr(key, nonce@ + i2osp(c0 as nat, 4), x@) + old(out)@.skip(x@.len() as int),
-        // per 16-byte block: its iteration, the counter block (12), one AES block (19593), the xor and copy (2 x 16)
+        // per 16-byte block: its iteration, the counter block (12), one AES block (18250), the xor and copy (2 x 16)
         w@ <= c_gctr_w(x@.len() as int),
 {
     hide(spec_aes128_encrypt);

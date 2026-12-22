@@ -293,7 +293,7 @@ fn spill_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, m: Mem, next: u64
     }
 }
 
-fn reload_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, m: Mem, next: u64, d: Gpr) -> (r: Option<(Var, Var)>)
+pub fn reload_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, m: Mem, next: u64, d: Gpr) -> (r: Option<(Var, Var)>)
     requires wf(a@), ranges_ok(a@),
     ensures r == reload(env(*img, *seed, depth as nat), a@, m, next, d),
 {

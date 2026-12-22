@@ -10,7 +10,7 @@ use crate::post_x::ranges_ok_x;
 use crate::rel::Var;
 use crate::rel_alu::{aff_x, alu_cls_x, ex_x, exr_x, p2s_x, shr_t_x, uv_x, wd_x, Aff};
 use crate::rel_keep::{kcls_x, kill_k_x, st_acc_k_x};
-use crate::rel_mem::{eq_mem_x, kill_x, mem_cls_x, st_acc_x};
+use crate::rel_mem::{eq_mem_x, kill_x, mem_cls_x, reload_x, st_acc_x};
 use crate::rel_x::{compat_x, eq_var, var_av_x};
 use crate::seed::Seed;
 use crate::taint::*;
@@ -398,6 +398,35 @@ pub open spec fn xf3(i: Instr, a: AbsSt, b: AbsSt) -> Seq<LF<EV>> {
     }
 }
 
+/// `slot_sum` appended.
+fn slot_sum_x(img: &Image, seed: &Seed, depth: u64, i: Instr, next: u64, a: &AbsState, b: &AbsState, pe: &mut Vec<LFX>)
+    requires crate::taint_ops::wf(a@), crate::post_xm::ranges_ok(a@), b.gpr@.len() == 16,
+    ensures lfs(final(pe)@) == lfs(old(pe)@) + slot_sum(env(*img, *seed, depth as nat), i, next, a@, b@),
+{
+    let ghost e = env(*img, *seed, depth as nat);
+    if let Instr::Alu { op, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Mem(m) } = i {
+        if matches!(op, Alu::Add) || matches!(op, Alu::Sub) {
+            let sz: i64 = if matches!(op, Alu::Add) { 1 } else { -1 };
+            if let Some((g, Var::S(o))) = reload_x(img, seed, depth, a, m, next, d) {
+                if let Some(v) = crate::taint_ops::slot_at_x(&a.stk, o) {
+                    let x = Aff { y: d, sy: 1, z: d, sz, c: 0 };
+                    if crate::rel_alu::ex2_x(b.gpr[crate::infer_call::gx(d)], x, a.gpr[crate::infer_call::gx(d)], v) {
+                        let mut ts: Vec<(EV, i128)> = Vec::new();
+                        ts.push((EV::Post(Var::G(d)), 1));
+                        ts.push((EV::Pre(Var::G(d)), -1));
+                        ts.push((EV::Pre(Var::S(o)), -(sz as i128)));
+                        proof { assert(etsv(ts@) =~= seq![(EV::Post(Var::G(d)), 1int), (EV::Pre(Var::G(d)), -1int), (EV::Pre(Var::S(o)), -(sz as int))]); }
+                        push_f(pe, LFX { ts, c: 0 });
+                        proof { assert(lfs(pe@) =~= lfs(old(pe)@) + slot_sum(e, i, next, a@, b@)); }
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    proof { assert(lfs(pe@) =~= lfs(old(pe)@) + slot_sum(e, i, next, a@, b@)); }
+}
+
 /// `rep_eq(a, b, r, w)` appended.
 fn rep_eq_x(a: &AbsState, b: &AbsState, r: Gpr, w: Width, pe: &mut Vec<LFX>)
     requires a.gpr@.len() == 16, b.gpr@.len() == 16,
@@ -444,10 +473,11 @@ pub fn p_xfer_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64,
         _ => {},
     }
     proof { assert(lfs(pe@) =~= l2 + xf3(i, a@, b@)); }
+    slot_sum_x(img, seed, depth, i, next, a, b, &mut pe);
     let r = PremX { pi: Vec::new(), pe, pc: Vec::new() };
     proof {
         let p = p_xfer(e, i, pc as u64, n as nat, a@, b@);
-        assert(p.pe == xf1(i, a@, b@) + xf2(e, i, pc, n as nat, a@, b@) + xf3(i, a@, b@));
+        assert(p.pe == xf1(i, a@, b@) + xf2(e, i, pc, n as nat, a@, b@) + xf3(i, a@, b@) + slot_sum(e, i, next, a@, b@));
         assert(r@.pi =~= p.pi);
         assert(r@.pc =~= p.pc);
         assert(r@.pe =~= p.pe);

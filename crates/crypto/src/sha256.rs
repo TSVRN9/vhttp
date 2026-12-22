@@ -997,11 +997,11 @@ pub open spec fn c_block() -> nat {
 
 /// `sha256_cat`'s work on a prefix of `plen` (0 or 64) and a message of `mlen` octets: the prefix block, a full block
 /// per 64 octets (the iteration, `load_block` and `compress`: 145), the tail's copy (64 iterations behind a guard), one or two
-/// padded blocks (each `load_block` and `compress`) and `words_be`'s 8.
+/// padded blocks (a loop of 2 behind a guard, each block `load_block` and `compress`) and `words_be`'s 8.
 pub open spec fn c_sha256_cat(plen: nat, mlen: nat) -> nat {
     let r = mlen % 64;
     (if plen == 64 { c_block() } else { 0 }) + (mlen / 64) * 145 + 64
-        + (if r < 56 { 1nat } else { 2nat }) * c_block() + 8
+        + 2 + (if r < 56 { 1nat } else { 2nat }) * c_block() + 8
 }
 
 /// `sha256`'s work on `mlen` octets.
@@ -1037,7 +1037,7 @@ proof fn lemma_sha256_cat_work(plen: nat, mlen: nat, off: nat, full: nat, r: nat
         r < 64,
         n == if r < 56 { 64nat } else { 128nat },
         pc == if plen == 64 { c_block() } else { 0 },
-        work == pc + full * 145 + 64,
+        work == pc + full * 145 + 64 + 2,
         wt0 == c_block(),
         n == 128 ==> wt1 == c_block(),
         ww == 8,
@@ -1185,11 +1185,9 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
         128
     };
     let bits: u64 = (prefix.len() as u64 + msg.len() as u64) * 8;
-    // The length at a constant offset per arm, and each arm compresses its own blocks: `buf[n - 8]` compiles to
-    // `setae; shl $6` as the index, and stores merged after a join become pointer phis; CT-ASM bounds neither.
+    // The length at a constant offset per arm: `buf[n - 8]` compiles to `setae; shl $6` as the index, which CT-ASM
+    // does not bound.
     let ghost h0 = h@;
-    let mut wt0: Ghost<nat> = Ghost(0);
-    let mut wt1: Ghost<nat> = Ghost(0);
     if n == 64 {
         buf[56] = (bits >> 56) as u8;
         buf[57] = (bits >> 48) as u8;
@@ -1199,14 +1197,6 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
         buf[61] = (bits >> 16) as u8;
         buf[62] = (bits >> 8) as u8;
         buf[63] = bits as u8;
-        proof {
-            assert(bits as nat == 8 * m.len());
-            lemma_tail_buf(m, nb, r as int, buf@, n as int, bits);
-            lemma_tail_blocks(h0, buf@, n as int);
-        }
-        let (tb0, Ghost(wl0)) = load_block(buf.as_slice(), 0);
-        let Ghost(wc0) = compress(&mut h, &tb0);
-        wt0 = Ghost(wl0 + wc0);
     } else {
         buf[120] = (bits >> 56) as u8;
         buf[121] = (bits >> 48) as u8;
@@ -1216,17 +1206,43 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
         buf[125] = (bits >> 16) as u8;
         buf[126] = (bits >> 8) as u8;
         buf[127] = bits as u8;
-        proof {
-            assert(bits as nat == 8 * m.len());
-            lemma_tail_buf(m, nb, r as int, buf@, n as int, bits);
-            lemma_tail_blocks(h0, buf@, n as int);
+    }
+    proof {
+        assert(bits as nat == 8 * m.len());
+        lemma_tail_buf(m, nb, r as int, buf@, n as int, bits);
+        lemma_tail_blocks(h0, buf@, n as int);
+    }
+    // The one or two padded blocks, by one `compress` in a loop of a constant count: CT-ASM walks a callee once a call
+    // site, and the offset is a constant per arm.
+    let mut wt0: Ghost<nat> = Ghost(0);
+    let mut wt1: Ghost<nat> = Ghost(0);
+    let mut k: usize = 0;
+    while k < 2
+        invariant
+            k <= 2,
+            n == 64 || n == 128,
+            buf@.len() == 128,
+            k == 0 ==> h@ == h0,
+            k == 1 || (k == 2 && n == 64) ==> h@ == sha256_compress(h0, buf@.subrange(0, 64)),
+            k == 2 && n == 128 ==> h@ == sha256_compress(sha256_compress(h0, buf@.subrange(0, 64)), buf@.subrange(64, 128)),
+            k >= 1 ==> wt0@ == c_block(),
+            k == 2 && n == 128 ==> wt1@ == c_block(),
+            work == pc + full * 145 + 64 + k,
+        decreases 2 - k,
+    {
+        if k == 0 || n == 128 {
+            let (tb, Ghost(wl)) = load_block(buf.as_slice(), 64 * k);
+            let Ghost(wc) = compress(&mut h, &tb);
+            if k == 0 {
+                wt0 = Ghost(wl + wc);
+            } else {
+                wt1 = Ghost(wl + wc);
+            }
         }
-        let (tb0, Ghost(wl0)) = load_block(buf.as_slice(), 0);
-        let Ghost(wc0) = compress(&mut h, &tb0);
-        wt0 = Ghost(wl0 + wc0);
-        let (tb1, Ghost(wl1)) = load_block(buf.as_slice(), 64);
-        let Ghost(wc1) = compress(&mut h, &tb1);
-        wt1 = Ghost(wl1 + wc1);
+        k += 1;
+        proof {
+            work = work + 1;
+        }
     }
     assert(h@ == target);
     let (d, Ghost(ww)) = words_be(&h);
