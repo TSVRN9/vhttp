@@ -63,6 +63,7 @@ pub open spec fn ev(x: XEnv) -> EEnv {
         stack: |s: Seq<BShape>, n: nat, al: nat| pick(x.base, s, n, al),
         glob: |k: nat| if k < x.globs@.len() { x.globs@[k as int] as nat } else { 0 },
         func: |i: usize| fun_addr(i),
+        cmp: |x: Seq<u8>, y: Seq<u8>| { let s = crate::sem_eff_leaf::cmp_bs(x, y, 0); if s == 0 { 0 } else if s > 0 { 1 } else { 0xffff_ffff } },
         strict: x.strict,
     }
 }

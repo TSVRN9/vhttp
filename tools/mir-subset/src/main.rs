@@ -227,8 +227,8 @@ fn main() {
         for t in new { w.nd[t] = r; }
     }
 
-    let mains: Vec<usize> = (0..m.insts.len()).filter(|&j| text(&m.insts[j].name) == "os::main").collect();
-    let [main] = mains[..] else { die(&format!("{} functions are os::main", mains.len())) };
+    let mains: Vec<usize> = (0..m.insts.len()).filter(|&j| matches!(&text(&m.insts[j].name)[..], "os::main" | "os::rt_main")).collect();
+    let [main] = mains[..] else { die(&format!("{} functions are os::main or os::rt_main", mains.len())) };
     let mut f = Found::default();
     f.call(main);
     let c = cx_of(&m, &tb, &w);
@@ -255,7 +255,7 @@ fn main() {
         for s in why.iter().map(|y| &y.0).collect::<BTreeSet<_>>() { table.entry(s.clone()).or_default().0 += 1; }
         for (s, d) in why { *table.get_mut(&s).unwrap().1.entry(d).or_default() += 1; }
     }
-    println!("mir-subset: from os::main {} functions, {} of them named by {} pointers' globals or casts; {good} in the subset, {} outside", f.fns.len(), f.fp.len(), f.ga.len(), f.fns.len() - good);
+    println!("mir-subset: from {} {} functions, {} of them named by {} pointers' globals or casts; {good} in the subset, {} outside", text(&m.insts[main].name), f.fns.len(), f.fp.len(), f.ga.len(), f.fns.len() - good);
     let mut rows: Vec<_> = table.into_iter().collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r.1 .0));
     for (s, (n, d)) in rows {

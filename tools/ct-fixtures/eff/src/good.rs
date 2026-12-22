@@ -535,6 +535,20 @@ pub fn t_statics() -> u64 {
     mix(h, COUNT.fetch_sub(1, SeqCst) as u64 * 10 + COUNT.load(Acquire) as u64)
 }
 
+/// Slices of bytes and of wider integers, equal, different at each end, and one a prefix of the other. The sign of
+/// `compare_bytes` alone reaches the digest.
+pub fn t_compare() -> u64 {
+    let xs: [&[u8]; 6] = [&[], &[1, 2, 3], &[1, 2, 200], &[200, 2, 3], &[1, 2], &[1, 2, 3]];
+    let mut h = 41;
+    for a in id(&xs) {
+        for b in id(&xs) { h = mix(h, (a == b) as u64 + 2 * (a < b) as u64 + 4 * (a.cmp(b) as i8 as u8 as u64)); }
+    }
+    let ys: [&[u32]; 3] = [&[1, 2], &[1, 3], &[1]];
+    for a in id(&ys) { for b in id(&ys) { h = mix(h, (a == b) as u64); } }
+    h = mix(h, id("alphabeta").find(id("eta")).unwrap_or(99) as u64);
+    mix(h, ("abc" == id("abc")) as u64 + 2 * ("abd" > id("abc")) as u64)
+}
+
 pub fn t_format() -> u64 {
     let s = 12345u32.to_string() + &(-7i64).to_string();
     let t = std::format!("{:>6}|{:<4}|{:#x}|{:08b}|{}|{:?}", id(42), "ab", 255, 5, 'c', Some(Dir::E));

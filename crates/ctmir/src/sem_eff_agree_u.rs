@@ -16,7 +16,7 @@ use crate::sem::step_term;
 use crate::sem::{CallPolicy, Out, Step};
 #[allow(unused_imports)]
 use crate::sem_eff::*;
-#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
 use crate::sem_eff_agree::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_agree_b::*;

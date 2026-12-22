@@ -788,6 +788,19 @@ proof fn lemma_l_load(m: MirCrate, w: Wit, e: EEnv, mem: Mem, io: Io, t: Ty, p: 
     lemma_get(m, w, e, mem, pl);
 }
 
+proof fn lemma_l_cmp(m: MirCrate, w: Wit, e: EEnv, mem: Mem, vs: Seq<EV>, ts: Seq<Ty>)
+    requires nd_ok(m, w), minv(m, w, mem), vgs(m, w, vs, ts), ts.len() == 3, psz(m, ts[0]), psz(m, ts[1]),
+    ensures nu(cmp_mem(e, mem, vs[0], vs[1], vs[2])), cmp_mem(e, mem, vs[0], vs[1], vs[2]) matches Ok(bs) ==> bs.len() == 4 && cl(m, w, bs),
+{
+    lemma_arg(m, w, vs[0], ts[0]);
+    lemma_arg(m, w, vs[1], ts[1]);
+    if let (Ok(p), Ok(q), Ok(n)) = (ptr_arg(vs[0]), ptr_arg(vs[1]), num_arg(vs[2])) {
+        lemma_load(m, w, e.strict, mem, p, n, 1);
+        lemma_load(m, w, e.strict, mem, q, n, 1);
+        if let (Ok(x), Ok(y)) = (load(e.strict, mem, p, n, 1), load(e.strict, mem, q, n, 1)) { lemma_cl_enc(m, w, (e.cmp)(nums(x), nums(y)), 4, None); }
+    }
+}
+
 /// **Leaf calls.**
 pub proof fn lemma_leaf(m: MirCrate, w: Wit, e: EEnv, mem: Mem, io: Io, l: Leaf, g: Option<GenericArgs>, vs: Seq<EV>, ts: Seq<Ty>, dt: Ty)
     requires nd_ok(m, w), minv(m, w, mem), vgs(m, w, vs, ts), leaf_st(m, w, l, ty_arg(g), ts, dt),
@@ -802,6 +815,8 @@ pub proof fn lemma_leaf(m: MirCrate, w: Wit, e: EEnv, mem: Mem, io: Io, l: Leaf,
         Leaf::SatAdd | Leaf::SatSub | Leaf::Ctpop | Leaf::Cttz | Leaf::Ctlz | Leaf::Bswap | Leaf::ExactDiv => { lemma_int_leaf(m, w, l, vs, ts, dt); },
         Leaf::Select => { assert(vg(m, w, vs[1], ts[1]) && vg(m, w, vs[2], ts[2])); },
         Leaf::Known => { lemma_cl_enc(m, w, 0, 1, None); },
+        Leaf::Cmp => { lemma_l_cmp(m, w, e, mem, vs, ts); },
+        Leaf::Exit => {},
         Leaf::Inhabited => {},
         Leaf::ZeroValid => {
             let t = ty_arg(g)->Some_0;

@@ -10,13 +10,10 @@ pub const GAP: &[(&str, &str)] = &[
     ("g_bitreverse", "unsup"),
     ("g_cttz", "unsup"),
     ("g_offset_from", "unsup"),
-    ("g_cmp_bytes", "unsup"),
-    ("g_slice_eq", "unsup"),
     ("g_sort_long", "unsup"),
     ("g_rc_dyn", "unsup"),
     ("g_box_fnonce", "unsup"),
-    ("g_str_find", "unsup"),
-    ("g_packed", "Align"),
+    ("g_packed", "unsup"),
 ];
 
 /// `<[T; N]>::into_iter` unsizes a pointer to a struct whose last field is the array.
@@ -37,10 +34,6 @@ pub fn g_offset_from() -> u64 {
     let p = v.as_ptr();
     unsafe { p.offset_from(p.add(id(1))) as u64 }
 }
-
-pub fn g_cmp_bytes() -> u64 { (id(&[1u8, 2][..]) < id(&[1u8, 3][..])) as u64 }
-
-pub fn g_slice_eq() -> u64 { (id(&[1u32, 2][..]) == id(&[1u32, 3][..])) as u64 }
 
 /// More than 20 elements: `sort` takes a logarithm of the length.
 pub fn g_sort_long() -> u64 {
@@ -72,6 +65,3 @@ pub fn g_box_fnonce() -> u64 {
     let o: Box<dyn FnOnce() -> usize> = { let v = std::vec![1u8, 2]; Box::new(move || v.len()) };
     o() as u64
 }
-
-/// A pattern of one `char` or a `&str` compares bytes.
-pub fn g_str_find() -> u64 { id("alphabeta").find(id("eta")).unwrap_or(0) as u64 }

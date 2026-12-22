@@ -538,4 +538,19 @@ pub fn x_sys_leaf(c: &Cx, mem: &mut XMem, io: &mut Vec<(XCall, XRet)>, vs: &Vec<
     res
 }
 
+pub fn x_exit_leaf(c: &Cx, io: &mut Vec<(XCall, XRet)>, v: &XEV, Ghost(mem): Ghost<Mem>) -> (r: X<XL>)
+    ensures r_l(r, mem, vio(final(io)@), exit_leaf(ev(c.env), vio(old(io)@), vev(*v))),
+{
+    let n = x_num_arg(v)?;
+    let mut args: Vec<u64> = Vec::new();
+    args.push(n % 0x1_0000_0000);
+    let q = XCall { nr: 231, args, sent: Vec::new() };
+    let rt = x_answer(&c.env, io, &q);
+    let ghost (h0, vq, vr) = (vio(io@), vcall(q), vret(rt));
+    proof { assert(vq.args =~= seq![u(low32(n as nat))]); assert(vq.sent =~= seq![]); }
+    io.push((q, rt));
+    proof { assert(vio(io@) =~= h0.push((vq, vr))); }
+    Ok(XL::Exit)
+}
+
 } // verus!

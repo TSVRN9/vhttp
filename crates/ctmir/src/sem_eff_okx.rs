@@ -524,7 +524,7 @@ pub fn x_fld_st(cx: &Cx, q: &XP, i: usize, ft: Ty) -> (r: Result<XP, Why>)
             let u = x_unsz(fl);
             let out = XP { ty: ft, meta: q.meta && u, var: None };
             if let Some(k) = q.var { if x_absent(l, k) { return Ok(out); } }
-            if !x_fld_off(cx, l, q, i) || !x_thin(cx, q) { return Err(Why::Field(q.ty)); }
+            if !x_fld_off(cx, l, q, i) || !x_thin(cx, q) || fl.abi_align > l.abi_align { return Err(Why::Field(q.ty)); }
             match x_fld_tys(cx, q.ty, match q.var { Some(k) => k, None => 0 }) { Some(ts) => if i >= ts.len() || ts[i] != ft { return Err(Why::Field(q.ty)); }, None => { return Err(Why::Field(q.ty)); } }
             if u && !(q.meta && x_dsz(cx, ft, true, cx.tf)) { return Err(Why::Tail(q.ty)); }
             Ok(out)
@@ -955,6 +955,7 @@ pub fn x_intrinsic(p: &[u8]) -> (r: Option<Leaf>) ensures r == intrinsic(p@) {
     else if bytes_eq(p, b"::intrinsics::is_val_statically_known") { Some(Leaf::Known) }
     else if bytes_eq(p, b"::intrinsics::cold_path") || bytes_eq(p, b"::intrinsics::atomic_fence") { Some(Leaf::Nop) }
     else if bytes_eq(p, b"::intrinsics::raw_eq") { Some(Leaf::RawEq) }
+    else if bytes_eq(p, b"::intrinsics::compare_bytes") { Some(Leaf::Cmp) }
     else if bytes_eq(p, b"::intrinsics::atomic_load") { Some(Leaf::Load) }
     else if bytes_eq(p, b"::intrinsics::atomic_store") { Some(Leaf::Store) }
     else if bytes_eq(p, b"::intrinsics::atomic_xchg") { Some(Leaf::Xchg) }
@@ -969,14 +970,15 @@ pub fn x_extern_leaf(k: &[u8]) -> (r: Option<Leaf>) ensures r == extern_leaf(k@)
     else if bytes_eq(k, b"alloc::alloc::__rust_realloc") { Some(Leaf::Realloc) }
     else if bytes_eq(k, b"alloc::alloc::__rust_dealloc") { Some(Leaf::Dealloc) }
     else if bytes_eq(k, b"alloc::alloc::__rust_no_alloc_shim_is_unstable_v2") || bytes_eq(k, b"core::core_arch::x86::sse2::pause") { Some(Leaf::Nop) }
-    else if bytes_eq(k, b"os::sys::syscall6") { Some(Leaf::Syscall) }
+    else if bytes_eq(k, b"rt::sys::rt_sys6") { Some(Leaf::Syscall) }
+    else if bytes_eq(k, b"rt::sys::rt_exit") { Some(Leaf::Exit) }
     else { None }
 }
 
 pub fn x_leaf_of(x: &Inst) -> (r: Option<Leaf>) ensures r == leaf_of(*x) {
     match &x.kind {
         InstanceKind::Intrinsic => if bytes_eq(x.krate.as_slice(), b"core") { x_intrinsic(x.path.as_slice()) } else { None },
-        InstanceKind::Item => if x.body.is_none() || bytes_eq(x.key.as_slice(), b"os::sys::syscall6") { x_extern_leaf(x.key.as_slice()) } else { None },
+        InstanceKind::Item => if x.body.is_none() { x_extern_leaf(x.key.as_slice()) } else { None },
         _ => None,
     }
 }
@@ -1023,10 +1025,10 @@ pub fn x_ty_arg(g: &GenericArgs) -> (r: Option<Ty>) ensures r == ty_arg_in(*g) {
 fn x_nargs(l: &Leaf) -> (r: usize) ensures r as nat == nargs_of(*l) {
     match l {
         Leaf::Inhabited | Leaf::ZeroValid | Leaf::Nop => 0,
-        Leaf::SizeOf | Leaf::AlignOf | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::Ctlz | Leaf::Known | Leaf::Load => 1,
+        Leaf::SizeOf | Leaf::AlignOf | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::Ctlz | Leaf::Known | Leaf::Load | Leaf::Exit => 1,
         Leaf::Swap | Leaf::PtrDist | Leaf::ArithOffset | Leaf::SatAdd | Leaf::SatSub | Leaf::ExactDiv | Leaf::RawEq | Leaf::Store | Leaf::Xchg | Leaf::Xsub
         | Leaf::Alloc | Leaf::AllocZ => 2,
-        Leaf::WriteBytes | Leaf::Copy | Leaf::Cxchg | Leaf::Dealloc | Leaf::Select => 3,
+        Leaf::WriteBytes | Leaf::Copy | Leaf::Cxchg | Leaf::Dealloc | Leaf::Select | Leaf::Cmp => 3,
         Leaf::Realloc => 4,
         Leaf::Syscall => 7,
     }
@@ -1048,6 +1050,8 @@ pub fn x_leaf(cx: &Cx, l: &Leaf, g: Option<Ty>, ts: &Vec<Ty>, dt: Ty) -> (r: boo
         Leaf::Bswap => x_prim(cx, ts[0]).is_some() && x_is(cx, ts[0], n),
         Leaf::Select => x_prim(cx, ts[0]).is_some() && x_is(cx, ts[1], n) && x_is(cx, ts[2], n),
         Leaf::Known => n == 1,
+        Leaf::Cmp => x_psz(cx, ts[0]) && x_psz(cx, ts[1]) && n == 4,
+        Leaf::Exit => true,
         _ => {
             let t = match g { Some(t) => t, None => { return false; } };
             match l {

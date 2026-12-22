@@ -444,7 +444,7 @@ pub fn x_fld_pl(c: &Cx, mem: &XMem, pl: XPl, i: usize, ft: Ty) -> (r: X<XPl>)
         (Some(o), Some(fl)) => (o, fl),
         _ => return match pl.var { Some(k) => if x_absent(l, k) { ub(Uk::Invalid) } else { unsup() }, None => unsup() },
     };
-    if !x_fld_is(c, &pl, i, ft) || !x_thin_ok(c, &pl) { return unsup(); }
+    if !x_fld_is(c, &pl, i, ft) || !x_thin_ok(c, &pl) || fl.abi_align > l.abi_align { return unsup(); }
     let uns = x_unsz(fl);
     let al = if uns { x_dsz(c, mem, ft, &pl.meta, c.fuel)?.1 } else { 1 };
     let d = match x_round(o as u64, al) { Some(d) => d, None => return Err(Halt::Gave) };

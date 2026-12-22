@@ -57,6 +57,7 @@ pub fn x_intrinsic(p: &[u8]) -> (r: Option<Leaf>)
     else if bytes_eq(p, b"::intrinsics::is_val_statically_known") { Some(Leaf::Known) }
     else if bytes_eq(p, b"::intrinsics::cold_path") || bytes_eq(p, b"::intrinsics::atomic_fence") { Some(Leaf::Nop) }
     else if bytes_eq(p, b"::intrinsics::raw_eq") { Some(Leaf::RawEq) }
+    else if bytes_eq(p, b"::intrinsics::compare_bytes") { Some(Leaf::Cmp) }
     else if bytes_eq(p, b"::intrinsics::atomic_load") { Some(Leaf::Load) }
     else if bytes_eq(p, b"::intrinsics::atomic_store") { Some(Leaf::Store) }
     else if bytes_eq(p, b"::intrinsics::atomic_xchg") { Some(Leaf::Xchg) }
@@ -73,7 +74,8 @@ pub fn x_extern_leaf(k: &[u8]) -> (r: Option<Leaf>)
     else if bytes_eq(k, b"alloc::alloc::__rust_realloc") { Some(Leaf::Realloc) }
     else if bytes_eq(k, b"alloc::alloc::__rust_dealloc") { Some(Leaf::Dealloc) }
     else if bytes_eq(k, b"alloc::alloc::__rust_no_alloc_shim_is_unstable_v2") || bytes_eq(k, b"core::core_arch::x86::sse2::pause") { Some(Leaf::Nop) }
-    else if bytes_eq(k, b"os::sys::syscall6") { Some(Leaf::Syscall) }
+    else if bytes_eq(k, b"rt::sys::rt_sys6") { Some(Leaf::Syscall) }
+    else if bytes_eq(k, b"rt::sys::rt_exit") { Some(Leaf::Exit) }
     else { None }
 }
 
@@ -82,7 +84,7 @@ pub fn x_leaf_of(x: &Inst) -> (r: Option<Leaf>)
 {
     match &x.kind {
         InstanceKind::Intrinsic => if bytes_eq(x.krate.as_slice(), b"core") { x_intrinsic(x.path.as_slice()) } else { None },
-        InstanceKind::Item => if x.body.is_none() || bytes_eq(x.key.as_slice(), b"os::sys::syscall6") { x_extern_leaf(x.key.as_slice()) } else { None },
+        InstanceKind::Item => if x.body.is_none() { x_extern_leaf(x.key.as_slice()) } else { None },
         _ => None,
     }
 }
@@ -527,10 +529,10 @@ fn x_nargs(l: &Leaf) -> (r: usize)
 {
     match l {
         Leaf::Inhabited | Leaf::ZeroValid | Leaf::Nop => 0,
-        Leaf::SizeOf | Leaf::AlignOf | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::Ctlz | Leaf::Known | Leaf::Load => 1,
+        Leaf::SizeOf | Leaf::AlignOf | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::Ctlz | Leaf::Known | Leaf::Load | Leaf::Exit => 1,
         Leaf::Swap | Leaf::PtrDist | Leaf::ArithOffset | Leaf::SatAdd | Leaf::SatSub | Leaf::ExactDiv | Leaf::RawEq | Leaf::Store | Leaf::Xchg | Leaf::Xsub
         | Leaf::Alloc | Leaf::AllocZ => 2,
-        Leaf::WriteBytes | Leaf::Copy | Leaf::Cxchg | Leaf::Dealloc | Leaf::Select => 3,
+        Leaf::WriteBytes | Leaf::Copy | Leaf::Cxchg | Leaf::Dealloc | Leaf::Select | Leaf::Cmp => 3,
         Leaf::Realloc => 4,
         Leaf::Syscall => 7,
     }
@@ -722,6 +724,47 @@ fn x_select(vs: &Vec<XEV>) -> (r: X<XL>)
     Ok(XL::Val(r))
 }
 
+fn x_b(x: &XB) -> (r: u8)
+    ensures vb(*x) is By ==> r == vb(*x)->By_0,
+{
+    match x { XB::By(b, _) => *b, XB::Un => 0 }
+}
+
+pub fn x_cmp_res(c: &Cx, x: &Vec<XB>, y: &Vec<XB>) -> (r: X<Vec<XB>>)
+    ensures r_bs(r, cmp_res(ev(c.env), vbs(x@), vbs(y@))),
+{
+    if !x_plain(x) || !x_plain(y) { return ub(Uk::Invalid); }
+    let ghost (a, b) = (nums(vbs(x@)), nums(vbs(y@)));
+    let mut i: usize = 0;
+    while i < x.len() && i < y.len()
+        invariant i <= x@.len(), i <= y@.len(), a == nums(vbs(x@)), b == nums(vbs(y@)), plain_bs(vbs(x@)), plain_bs(vbs(y@)), cmp_bs(a, b, 0) == cmp_bs(a, b, i as nat),
+        ensures i >= x@.len() || i >= y@.len(),
+        decreases x.len() - i,
+    {
+        proof { assert(vbs(x@)[i as int] == vb(x@[i as int]) && vbs(y@)[i as int] == vb(y@[i as int])); }
+        let (u, v) = (x_b(&x[i]), x_b(&y[i]));
+        proof { assert(a[i as int] == u && b[i as int] == v); }
+        if u < v { return Ok(x_num(0xffff_ffff, 4)); }
+        if u > v { return Ok(x_num(1, 4)); }
+        i += 1;
+    }
+    Ok(x_num(0, 4))
+}
+
+fn x_cmp_mem(c: &Cx, mem: &XMem, p: &XEV, q: &XEV, n: &XEV) -> (r: X<Vec<XB>>)
+    requires st_ok(*c, *mem),
+    ensures r_bs(r, cmp_mem(ev(c.env), mem.g@, vev(*p), vev(*q), vev(*n))),
+{
+    hide(load);
+    hide(cmp_res);
+    let p = x_ptr_arg(p)?;
+    let q = x_ptr_arg(q)?;
+    let n = x_num_arg(n)?;
+    let x = x_load(c.env.strict, mem, &p, n, 1)?;
+    let y = x_load(c.env.strict, mem, &q, n, 1)?;
+    x_cmp_res(c, &x, &y)
+}
+
 /// **A leaf call.**
 pub fn x_leaf(c: &Cx, mem: &mut XMem, io: &mut Vec<(XCall, XRet)>, l: &Leaf, g: Option<&GenericArgs>, vs: &Vec<XEV>, rt: Ty) -> (r: X<XL>)
     requires st_ok(*c, *old(mem)),
@@ -734,6 +777,8 @@ pub fn x_leaf(c: &Cx, mem: &mut XMem, io: &mut Vec<(XCall, XRet)>, l: &Leaf, g: 
     hide(dsz);
     hide(inhabited);
     hide(sys_leaf);
+    hide(crate::sem_eff_sys::exit_leaf);
+    hide(cmp_mem);
     hide(ty_arg_in);
     if matches!(l, Leaf::Nop) { return unit(Ok(())); }
     if vs.len() != x_nargs(l) { return unsup(); }
@@ -743,6 +788,8 @@ pub fn x_leaf(c: &Cx, mem: &mut XMem, io: &mut Vec<(XCall, XRet)>, l: &Leaf, g: 
         Leaf::SatAdd | Leaf::SatSub | Leaf::Ctpop | Leaf::Cttz | Leaf::Ctlz | Leaf::Bswap | Leaf::ExactDiv => return val(x_int_leaf(c, l, vs)),
         Leaf::Select => return x_select(vs),
         Leaf::Known => return Ok(XL::Val(x_num(0, 1))),
+        Leaf::Cmp => { proof { assert forall|i: int| 0 <= i < 3 implies #[trigger] vevs(vs@)[i] == vev(vs@[i]) by {}; } return val(x_cmp_mem(c, mem, &vs[0], &vs[1], &vs[2])); },
+        Leaf::Exit => { proof { assert(vevs(vs@)[0] == vev(vs@[0])); } return x_exit_leaf(c, io, &vs[0], Ghost(mem.g@)); },
         _ => {},
     }
     x_leaf_ty(c, mem, l, g, vs, rt, Ghost(vio(io@)))

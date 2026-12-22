@@ -196,6 +196,10 @@ pub open spec fn thin_ok(m: MirCrate, pl: Pl) -> bool { pl.meta is None ==> szal
 /// (Reference, "Behavior considered undefined": an invalid value, such as one of an uninhabited type).
 pub open spec fn absent(l: LayoutShape, k: nat) -> bool { match l.variants { VariantsShape::Single { index } => index != k, VariantsShape::Empty => true, _ => false } }
 
+/// A field of layout `fl` in a packed struct of layout `l` may be at an address its own type is not aligned to. An access
+/// through the field needs only the struct's alignment, which a place does not carry: no meaning, and not a misaligned one.
+pub open spec fn packed(l: LayoutShape, fl: LayoutShape) -> bool { fl.abi_align > l.abi_align }
+
 /// Where field `i` of `pl` is. The tail of an unsized struct keeps the metadata; its offset is the layout's, rounded up
 /// to the alignment a vtable gives it.
 pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result<Pl, Er> {
@@ -211,7 +215,7 @@ pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result
                 },
             };
             match (off, layout(m, ft)) {
-                (Some(o), Some(fl)) => if !fld_is(m, pl, i, ft) || !thin_ok(m, pl) { Err(Er::Unsup) } else { match if unsz_lay(fl) { dsz(m, mem, ft, pl.meta, tfuel(m)) } else { Ok((0, 1)) } {
+                (Some(o), Some(fl)) => if !fld_is(m, pl, i, ft) || !thin_ok(m, pl) || packed(l, fl) { Err(Er::Unsup) } else { match if unsz_lay(fl) { dsz(m, mem, ft, pl.meta, tfuel(m)) } else { Ok((0, 1)) } {
                     Ok((_, al)) => match shift(mem, match pl.var { Some(k) => guard(mem, pl.p, pl.ty, k), None => pl.p }, round(o, al) as int) {
                         Ok(p) => Ok(Pl { p, meta: if unsz_lay(fl) { pl.meta } else { None }, ty: ft, var: None }),
                         Err(r) => Err(r),

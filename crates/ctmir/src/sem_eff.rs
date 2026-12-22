@@ -232,7 +232,8 @@ pub type Io = Seq<(IoCall, IoRet)>;
 pub type Place3 = spec_fn(Seq<BShape>, nat, nat) -> Option<nat>;
 
 /// The choices a run depends on: the kernel's answer to a call after the exchanges so far; the address of a heap block
-/// (`None` fails the allocation) and of a local; the address of the global in row `k` of `allocs`, and of a function.
+/// (`None` fails the allocation) and of a local; the address of the global in row `k` of `allocs`, and of a function; what
+/// `compare_bytes` returns, as 32 bits, of which the language fixes only the sign (`cmp_res`).
 /// `strict` adds the checks `Uk::Alias` and `Uk::Inactive`, and one of `Uk::Pointer`: it only turns outcomes into undefined ones
 /// (`sem_eff_agree`), and `eff_run`'s claims are about runs without it.
 pub struct EEnv {
@@ -241,6 +242,7 @@ pub struct EEnv {
     pub stack: Place3,
     pub glob: spec_fn(nat) -> nat,
     pub func: spec_fn(InstanceDef) -> nat,
+    pub cmp: spec_fn(Seq<u8>, Seq<u8>) -> nat,
     pub strict: bool,
 }
 

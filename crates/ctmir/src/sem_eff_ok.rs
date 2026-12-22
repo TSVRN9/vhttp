@@ -184,7 +184,7 @@ pub open spec fn fld_st(m: MirCrate, q: SP, i: nat, ft: Ty) -> Option<SP> {
         (Some(l), Some(fl)) => {
             let out = SP { ty: ft, meta: q.meta && unsz_lay(fl), var: None };
             if q.var matches Some(k) && absent(l, k) { Some(out) }
-            else if fld_off(m, l, q, i) is None || !thin_st(m, q) { None }
+            else if fld_off(m, l, q, i) is None || !thin_st(m, q) || packed(l, fl) { None }
             else if !(fld_tys(m, q.ty, match q.var { Some(k) => k, None => 0 }) matches Some(ts) && i < ts.len() && ts[i as int] == ft) { None }
             else if unsz_lay(fl) && !(q.meta && dsz_st(m, ft, true, tfuel(m))) { None }
             else { Some(out) }
@@ -415,6 +415,8 @@ pub open spec fn leaf_st(m: MirCrate, w: Wit, l: Leaf, g: Option<Ty>, ts: Seq<Ty
             Leaf::Bswap => prim(m, ts[0]) is Some && sz(m, ts[0]) == Some(n),
             Leaf::Select => prim(m, ts[0]) is Some && sz(m, ts[1]) == Some(n) && sz(m, ts[2]) == Some(n),
             Leaf::Known => n == 1,
+            Leaf::Cmp => psz(m, ts[0]) && psz(m, ts[1]) && n == 4,
+            Leaf::Exit => true,
             _ => g matches Some(t) && match l {
                 Leaf::Inhabited => n == 0,
                 Leaf::ZeroValid => rank(w, t) > 0 && n == 0,
