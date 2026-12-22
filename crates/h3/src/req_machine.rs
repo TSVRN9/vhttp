@@ -166,10 +166,12 @@ pub struct ValueS {
     pub ok: bool,
     pub first: bool,
     pub last: bool,
+    /// Every byte is a `tchar` (`rfc_token` when non-empty).
+    pub tok: bool,
 }
 
 pub open spec fn value_init() -> ValueS {
-    ValueS { n: 0, ok: true, first: false, last: false }
+    ValueS { n: 0, ok: true, first: false, last: false, tok: true }
 }
 
 pub open spec fn value_step(s: ValueS, b: u8) -> ValueS {
@@ -182,6 +184,7 @@ pub open spec fn value_step(s: ValueS, b: u8) -> ValueS {
             s.first
         },
         last: vchar_spec(b),
+        tok: s.tok && tchar_spec(b),
     }
 }
 
@@ -199,11 +202,16 @@ pub open spec fn value_result(s: ValueS) -> bool {
     s.n == 0 || (s.first && s.last && s.ok)
 }
 
+pub open spec fn value_tok(s: ValueS) -> bool {
+    s.n > 0 && s.tok
+}
+
 pub proof fn lemma_value_inv(q: Seq<u8>)
     ensures
         value_run(value_init(), q).n == q.len(),
         value_run(value_init(), q).ok == forall|i: int|
             0 <= i < q.len() ==> vchar_spec(#[trigger] q[i]) || q[i] == 32 || q[i] == 9,
+        value_run(value_init(), q).tok == forall|i: int| 0 <= i < q.len() ==> tchar_spec(#[trigger] q[i]),
         q.len() > 0 ==> value_run(value_init(), q).first == vchar_spec(q[0]) && value_run(value_init(), q).last
             == vchar_spec(q[q.len() - 1]),
     decreases q.len(),
@@ -228,13 +236,28 @@ pub proof fn lemma_value_inv(q: Seq<u8>)
                 assert(q[i] == p[i]);
             }
         }
+        if value_run(value_init(), q).tok {
+            assert forall|i: int| 0 <= i < q.len() implies tchar_spec(#[trigger] q[i]) by {
+                if i < p.len() {
+                    assert(p[i] == q[i]);
+                }
+            }
+        }
+        if forall|i: int| 0 <= i < q.len() ==> tchar_spec(#[trigger] q[i]) {
+            assert(tchar_spec(q[p.len() as int]));
+            assert forall|i: int| 0 <= i < p.len() implies tchar_spec(#[trigger] p[i]) by {
+                assert(q[i] == p[i]);
+            }
+        }
     }
 }
 
 pub proof fn theorem_value(q: Seq<u8>)
     ensures
         value_result(value_run(value_init(), q)) == valid_field_value(q),
+        value_tok(value_run(value_init(), q)) == rfc_token(q),
 {
+    lemma_token(q);
     lemma_value_inv(q);
 }
 
@@ -619,7 +642,7 @@ pub open spec fn val_result(s: ValS) -> Result<SpecRequestHead, u64> {
                 }
             } else {
                 match (s.scheme, s.path) {
-                    (Some(scheme), Some(path)) => if meth.len() > 0 && scheme.len() > 0 && path.len() > 0
+                    (Some(scheme), Some(path)) => if rfc_token(meth) && scheme.len() > 0 && rfc_path_ok(meth, path)
                         && authority_ok(scheme, s.authority, s.host) {
                         Ok(
                             SpecRequestHead::Request(

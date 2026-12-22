@@ -322,6 +322,37 @@ pub proof fn lemma_trailers(x: ValX, f: Fields)
     theorem_trailers(f);
 }
 
+/// `rfc_path_ok` for the `:method` line `m` and the `:path` line `p`, off the section. O(1).
+fn path_ok(sec: &Section, m: usize, p: usize) -> (r: bool)
+    requires
+        sec.wf(),
+        m < sec@.len(),
+        p < sec@.len(),
+    ensures
+        r == rfc_path_ok(sec@[m as int].1, sec@[p as int].1),
+{
+    let n = sec.value_len(p);
+    if n == 0 {
+        return false;
+    }
+    let b = sec.value_byte(p, 0);
+    if b == 47 {
+        return true;
+    }
+    if !(n == 1 && b == 42 && sec.value_len(m) == 7) {
+        return false;
+    }
+    let ghost v = sec@[m as int].1;
+    let r = sec.value_byte(m, 0) == 79 && sec.value_byte(m, 1) == 80 && sec.value_byte(m, 2) == 84 && sec.value_byte(m, 3)
+        == 73 && sec.value_byte(m, 4) == 79 && sec.value_byte(m, 5) == 78 && sec.value_byte(m, 6) == 83;
+    proof {
+        if r {
+            assert(v =~= lit_options());
+        }
+    }
+    r
+}
+
 impl ValX {
     pub fn new() -> (r: ValX)
         ensures
@@ -439,7 +470,7 @@ impl ValX {
             (Some(s), Some(p)) => (s, p),
             _ => return None,
         };
-        if sec.value_len(m) == 0 || sec.value_len(s) == 0 || sec.value_len(p) == 0 {
+        if !ms.tok || sec.value_len(s) == 0 || !path_ok(sec, m, p) {
             return None;
         }
         if self.auth_ok(sec, s) {

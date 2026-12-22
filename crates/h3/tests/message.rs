@@ -61,6 +61,36 @@ fn malformed_cases() {
     err(with(vec![fl("host", "a"), fl("host", "a")]));
 }
 
+/// RFC 9114 §4.1.2, §4.3.1: `:method` is a token (RFC 9110 §9.1), `:path` starts with `/` or is an OPTIONS request's `*`.
+#[test]
+fn pseudo_values() {
+    let rq = |m: &str, p: &str| vec![fl(":method", m), fl(":scheme", "https"), fl(":authority", "a"), fl(":path", p)];
+    for (m, p) in [
+        ("GET", "foo"),
+        ("GET", "*"),
+        ("GET", "?q"),
+        ("GET", "https://a/"),
+        ("GET", ""),
+        ("OPTIONS", ""),
+        ("OPTIONS", "**"),
+        ("OPTIONS", "*/"),
+        ("options", "*"),
+        ("OPTION", "*"),
+        ("OPTIONSX", "*"),
+        ("G T", "/"),
+        ("G\tT", "/"),
+        ("GET,", "/"),
+        ("G(T", "/"),
+        ("G\u{e9}T", "/"),
+        ("", "/"),
+    ] {
+        err(rq(m, p));
+    }
+    for (m, p) in [("GET", "/"), ("GET", "/a b?*"), ("OPTIONS", "*"), ("OPTIONS", "/"), ("m-Search!", "//"), ("0", "/*")] {
+        assert!(validate_request(&rq(m, p)).0.is_ok(), "{m} {p}");
+    }
+}
+
 /// RFC 9110 §4.2.1, §4.2.2: an http or https URI with an empty host is invalid, with a port or without; an empty port
 /// (RFC 3986 §3.2.3) and an IP-literal are not.
 #[test]

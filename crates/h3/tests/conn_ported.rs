@@ -481,6 +481,30 @@ fn non_http_scheme_gets_421() {
     assert_eq!(status_of(&fr), b"421");
 }
 
+/// RFC 9114 §4.1.2: an invalid `:method` or `:path` value is a stream error H3_MESSAGE_ERROR, by the stream machine's
+/// fold, whether its line is a literal, a Huffman string or a static entry; `OPTIONS *` is delivered.
+#[test]
+fn invalid_pseudo_values_reset() {
+    let rq = |m: &str, p: &str| headers(&[fl(":method", m), fl(":scheme", "https"), fl(":authority", "a"), fl(":path", p)]);
+    for (m, p) in [("GET", "foo"), ("GET", "*"), ("HEAD", "*"), ("G T", "/"), ("options", "*"), ("OPTIONX", "*"), ("OPTIONS", "*x")] {
+        for step in [1, 7, 4096] {
+            let mut c = ready(&[]);
+            let mut out = Vec::new();
+            for b in rq(m, p).chunks(step) {
+                data(&mut c, 0, b, false, &mut out);
+            }
+            assert_eq!(out.len(), 2, "{m} {p}");
+            assert!(is_reset(&out[0], 0, H3_MESSAGE_ERROR) && is_stop(&out[1], 0, H3_MESSAGE_ERROR));
+        }
+    }
+    for (m, p) in [("OPTIONS", "*"), ("OPTIONS", "/"), ("PURGE", "/x y"), ("DELETE", "/")] {
+        let mut c = ready(&[]);
+        let mut out = Vec::new();
+        data(&mut c, 0, &rq(m, p), true, &mut out);
+        assert!(matches!(&out[0], Output::Request { .. }), "{m} {p}");
+    }
+}
+
 /// RFC 9110 §15.3.6 (205), §15.3.5 (204), §15.4.5 (304): a response head sent with its body to follow admits no content
 /// piece; the refusal changes nothing, and an empty piece still ends the response.
 #[test]

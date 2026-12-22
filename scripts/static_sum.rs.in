@@ -75,6 +75,7 @@ spec fn sum_auto(n: Seq<u8>, v: Seq<u8>) -> LineSum {
         https: lit_ci_ok(lit_https(), v),
         cl: cl_result(cl_run(cl_init(), v)),
         eq_prev: true,
+        tok: value_tok(value_run(value_init(), v)),
     }
 }
 
@@ -173,7 +174,7 @@ pub fn static_sum(i: u8) -> (r: LineSum)
     let r = match i {
 @EXEC@        _ => {
             assert(false);
-            LineSum { class: NC_OTHER, name_ok: false, pseudo: false, value_ok: false, no_at: false, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true }
+            LineSum { class: NC_OTHER, name_ok: false, pseudo: false, value_ok: false, no_at: false, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
         },
     };
     proof {
