@@ -30,9 +30,9 @@ rustflags = [
     # decoder rejects). Core's panic fns are then direct calls, where sem/judge stop at a terminal fn (COORD-CT8).
     "-Zplt=yes",
     # Nothing of more than 4 iterations is unrolled, in full or in part: a partly unrolled loop's second copy reads at an
-    # index whose bound is known only of the first, and CT-ASM walks a callee once
+    # index whose bound is known only of the first (peeling the same), and CT-ASM walks a callee once
     # per call path, so AES's sixteen S-box calls unrolled were 95 % of seal_ct_into (docs/areas/cl-ctasmmerge.md).
-    "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0",
+    "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0 -unroll-allow-peeling=0",
 ]
 
 # verus_builtin registers its tools and enables its features itself under verus_keep_ghost (a second registration or
@@ -53,7 +53,7 @@ rustflags = [
     "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)",
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
-    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0", "-Zalways-encode-mir",
+    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0 -unroll-allow-peeling=0", "-Zalways-encode-mir",
 ]
 
 [profile.release.package.crypto]
@@ -63,7 +63,7 @@ rustflags = [
     "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)",
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
-    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0", "-Zalways-encode-mir",
+    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0 -unroll-allow-peeling=0", "-Zalways-encode-mir",
 ]
 
 [profile.release.package.tls]
@@ -73,7 +73,7 @@ rustflags = [
     "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)",
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
-    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0", "-Zalways-encode-mir",
+    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0 -unroll-allow-peeling=0", "-Zalways-encode-mir",
 ]
 
 [profile.release.package.vest_lib]
@@ -83,7 +83,7 @@ rustflags = [
     "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)",
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
-    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0", "-Zalways-encode-mir",
+    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0 -unroll-allow-peeling=0", "-Zalways-encode-mir",
 ]
 
 [profile.release.package.wire]
@@ -93,7 +93,7 @@ rustflags = [
     "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)",
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
-    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0", "-Zalways-encode-mir",
+    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0 -unroll-allow-peeling=0", "-Zalways-encode-mir",
 ]
 
 # The std crates build-std compiles (crates of the toolchain's library workspace, none of them a dependency of the

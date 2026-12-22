@@ -574,6 +574,24 @@ pub(crate) proof fn lemma_os2ip4(s: Seq<u8>)
     assert(s3 =~= seq![s[0], s[1], s[2]]);
 }
 
+// The 4 octets src[k..k + 4] at blk[4t..]. Out of line, so that `load_block`'s loop counts words by 1: inlined, LLVM counts
+// octets by 4 up to `!= 64`, an end CT-ASM's ranges do not see.
+#[inline(never)]
+#[ct::secret(blk, src)] #[ct::public(t, k)]
+fn load_word(blk: &mut [u8; 64], t: usize, src: &[u8], k: usize)
+    requires
+        t < 16,
+        k + 4 <= src@.len(),
+    ensures
+        forall|j: int| 0 <= j < 64 ==> final(blk)@[j] == (if 4 * t <= j < 4 * t + 4 { src@[k + (j - 4 * t)] } else { old(blk)@[j] }),
+{
+    assert(k + 4 <= src.len());
+    blk[4 * t] = byte_at(src, k);
+    blk[4 * t + 1] = byte_at(src, k + 1);
+    blk[4 * t + 2] = byte_at(src, k + 2);
+    blk[4 * t + 3] = byte_at(src, k + 3);
+}
+
 // The 64 octets src[off..off + 64] as one fixed block (the compression function takes a fixed block); 16 words of 4.
 // Not inlined: its bounds compare sits beside its loads; inlined, the caller's two loop counters guard them, a relation CT-ASM loses.
 #[inline(never)]
@@ -596,11 +614,7 @@ fn load_block(src: &[u8], off: usize) -> (res: ([u8; 64], Ghost<nat>))
         decreases 16 - t,
     {
         assert(off + 64 <= src.len());
-        // read out of line (`byte_at`): each octet's bounds compare is beside its load
-        blk[4 * t] = byte_at(src, off + 4 * t);
-        blk[4 * t + 1] = byte_at(src, off + 4 * t + 1);
-        blk[4 * t + 2] = byte_at(src, off + 4 * t + 2);
-        blk[4 * t + 3] = byte_at(src, off + 4 * t + 3);
+        load_word(&mut blk, t, src, off + 4 * t);
         t += 1;
     }
     assert(blk@ =~= src@.subrange(off as int, off + 64));

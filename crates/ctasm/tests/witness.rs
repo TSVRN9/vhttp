@@ -501,6 +501,73 @@ fn and_mask_loop() {
     assert!(!accepts(&ctl, &sd));
 }
 
+/// AND-IMM (`gdom_prem::andk`): `rdx = rsi & -32`, 32-byte strides up to it. Control: `& -16`, whose last stride passes.
+#[test]
+fn and_imm_neg() {
+    // mov %rsi,%rdx; and $-32,%rdx; je 2f; xor %eax,%eax; 1: movb $0,31(%rdi,%rax,1); add $32,%rax; cmp %rax,%rdx; jne 1b;
+    // 2: ret
+    let code = [
+        0x48, 0x89, 0xf2, 0x48, 0x83, 0xe2, 0xe0, 0x74, 0x10, 0x31, 0xc0, 0xc6, 0x44, 0x07, 0x1f, 0x00, 0x48, 0x83, 0xc0, 0x20,
+        0x48, 0x39, 0xc2, 0x75, 0xf2, 0xc3,
+    ];
+    let mut ctl = code;
+    ctl[6] = 0xf0;
+    let vs = vec![ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: false, writable: true }];
+    let sd = seed(vs);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts_g(&ctl, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// AND-32 (`gdom_prem::andk`, `low32`): the same loop as LLVM narrows it for a length below 2^32. Control: the mask 0x7f0.
+#[test]
+fn and32_mask_loop() {
+    // cmp $0x600,%rsi; ja 2f; mov %esi,%edx; and $0x7e0,%edx; je 2f; the loop of `and_imm_neg`; 2: ret
+    let code = [
+        0x48, 0x81, 0xfe, 0x00, 0x06, 0x00, 0x00, 0x77, 0x1a, 0x89, 0xf2, 0x81, 0xe2, 0xe0, 0x07, 0x00, 0x00, 0x74, 0x10, 0x31,
+        0xc0, 0xc6, 0x44, 0x07, 0x1f, 0x00, 0x48, 0x83, 0xc0, 0x20, 0x48, 0x39, 0xc2, 0x75, 0xf2, 0xc3,
+    ];
+    let mut ctl = code;
+    ctl[13] = 0xf0;
+    let vs = vec![ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: false, writable: true }];
+    let sd = seed(vs);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts_g(&ctl, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// AND-32's `mov`: a 32-bit copy of a number below 2^32 is the number, so `rsi - rdx` is 0. Control: no bound on `rsi`
+/// (the `ja` a 2-byte nop), where the copy drops its high half.
+#[test]
+fn mov32_copy() {
+    // cmp $0x600,%rsi; ja 1f; mov %esi,%edx; sub %rdx,%rsi; movzbl (%rdi,%rsi,1),%eax; 1: ret
+    let code = [0x48, 0x81, 0xfe, 0x00, 0x06, 0x00, 0x00, 0x77, 0x09, 0x89, 0xf2, 0x48, 0x29, 0xd6, 0x0f, 0xb6, 0x04, 0x37, 0xc3];
+    let mut ctl = code;
+    (ctl[7], ctl[8]) = (0x66, 0x90);
+    let sd = seed_p(fixed(1), &[Gpr::Rsi]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts_g(&ctl, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// PUSH-MEM (`rel_mem::eq_mem`): `push` of a named slot copies its number, so `rcx = rdx`, bounded after the copy.
+/// Control: the push reads the return address's slot.
+#[test]
+fn push_mem_copy() {
+    // sub $8,%rsp; mov %rdx,(%rsp); pushq 0(%rsp); pop %rcx; cmp %rsi,%rdx; ja 2f; xor %eax,%eax;
+    // 1: cmp %rcx,%rax; jae 2f; movzbl (%rdi,%rax,1),%edx; inc %rax; jmp 1b; 2: add $8,%rsp; ret
+    let code = [
+        0x48, 0x83, 0xec, 0x08, 0x48, 0x89, 0x14, 0x24, 0xff, 0x74, 0x24, 0x00, 0x59, 0x48, 0x39, 0xf2, 0x77, 0x10, 0x31, 0xc0,
+        0x48, 0x39, 0xc8, 0x73, 0x09, 0x0f, 0xb6, 0x14, 0x07, 0x48, 0xff, 0xc0, 0xeb, 0xf2, 0x48, 0x83, 0xc4, 0x08, 0xc3,
+    ];
+    let mut ctl = code;
+    ctl[11] = 0x08;
+    let sd = seed_p(bytes_at_rsi(), &[Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts_g(&ctl, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
 /// NUM-C `infer_g::win_dead`: `r8 = rdx`, `rdx = 0` on the `jne` fallthrough, so `test %r8,%r8; je`'s fallthrough
 /// (`r8 >= 1`) is dead by the rows `r8' <= rdx'`, `rdx' <= 0`; the store through the unknown `rax` sits on it. The
 /// control's `jne` makes that path `r8 == 0`, feasible.

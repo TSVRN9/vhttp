@@ -1094,13 +1094,7 @@ already carry callee-saved facts through the callee's body. It is added only if 
       (docs/rca/2026-12-22-ctasm-point-links.md).
     - INF-8 (infer only). The link `L(i) + c <= L(j)` of two view lengths is derived at every conditional jump
       (`view_links`) and is the first fact an entry keeps, as no step can end it (docs/rca/2026-12-22-ctasm-view-links.md).
-      Open: hkdf_expand_into, hkdf_expand_label_into and derive_secret stop in the merged `sete`/`seta`/`or` guard of
-      `crypto::bytes::copy_at`. With the guard as two plain branches and the copy in its own function they get past it
-      (not landed). derive_secret then passes, with a chain depth of 4 and ten times the fuel; hkdf_expand_into stops at
-      `byte_at`'s load two calls down for want of `info.len() + 33 <= buf.len()`, and master_secret, which passes on the
-      shipped source, no longer does. The first is a relation between two callers' views that must survive every join
-      between, which 64 ranked facts do not promise; it wants a fact kept per call path (or proved of the function), not
-      one more rank.
+      The three hkdf roots it left open are §17's.
     - INF-9 (infer only). `cong0` also reads a congruence on the `!=` form's variables that two rows give together
       (`cong_in`), and a target fact's repeated variable is summed before its witness is searched (`post_of`)
       (docs/rca/2026-12-22-ctasm-cong-cancel.md). SUB-NB: `n = b - a` with no borrow becomes the equality `n + a = b`
@@ -1111,9 +1105,7 @@ already carry callee-saved facts through the callee's body. It is added only if 
       and a length. `copy_at`, `gcm_sel`'s loops and `seal_ct_into`'s go through them; `sha256::load_block` and
       `gcm::ctr_block` are out of line for the same reason, since a judge that accepts one inlining and not another makes
       a root's verdict hang on LLVM's cost model.
-    - Stops of pending roots, measured 2026-12-22. check_nodes: `lens_ok` walks its range lists by `k * 16 | 8` (an `or`
-      gives no fact; reading each length out of line avoids it), then the outer loop's bound is ranked out of a full entry
-      at 64 facts, then at 128 the node's range is lost across three memset calls. seal_ct_into: the header copy is
+    - Stops of pending roots, measured 2026-12-22 (check_nodes and the hkdf roots: §17). seal_ct_into: the header copy is
       vectorised (`byte_at` avoids it), then `w[0]` is guarded by `cmpq $0, slot`, for which `CmpFact` has no form.
     - LOADER2 (infer only). A span fact FM's capped component misses (many length facts) is found by `chain`, a
       goal-directed search: at most three non-window unit rows, windows first, then rows that shorten the residue,
@@ -1173,3 +1165,61 @@ trait restored 1.76M. The statements as spec predicates freeze the same content,
     here.
 - **G3 also owns Sh-as-Res.** That changes the judge's flag fact for shifts, in `judge_fact.rs` and `fact_x.rs`.
   Those are judge files outside gdom; that is G3's only file outside the gdom set.
+
+## 17. Facts kept per call path (INF-10; infer only)
+
+**The defect.** `byte_at`'s load, two calls below hkdf_expand_into, is in bounds only by `L1 + 33 <= L2` (`info.len() + 33
+<= buf.len()`), which the root's own guard states before the first call. Every entry had it derivable once and lost it on
+the way: (a) on the first path `L1`'s window is `[0, 0]` and gives the fact, so the edge dropped it as redundant, and the
+later joins, which widen that window, had nothing to keep; (b) the projection wrote it over registers equal to the lengths,
+which the next steps kill; (c) a class of `n` equal variables took up to `n(n - 1)` of the entry's 64 rows. Ranking the 64
+differently, or doubling them, moves the stop and does not remove it: the relation has to be stated, not selected.
+
+**What a fact is keyed by.** Entries are already one per `(pc, return chain)` (`chain_eq`), so a fact held at an entry is
+held per call path. Inside an entry two shapes get a key of their own:
+
+- *Zone*: an ordered pair `(i, j)` of views. The entry holds at most one offset `c` for it, `L(i) + c <= L(j)`, and states it
+  also where the windows give it. A length never changes in a run, so no instruction ends the fact.
+- *Star*: a class of variables equal up to constants is written by its longest-lived member (a length, then the highest
+  stack slot, then a callee-saved register, then any other): two rows for each other member, and every other row names the
+  class by that member. A fact between two frames is then over what outlives the callee, whatever registers carry it now.
+
+**How a step keeps them.** Facts and congruences over variables the instruction does not write pass the edge as they are
+(their frame equalities are the witness) and take no part in the projection.
+
+**How a join keeps them.** Zone: the weaker offset of the pair, weakened at most `ZW` = 32 times and then dropped. Star: two
+variables stay in one class where both sides have them in one class at one distance; a class can only split, at most once a
+member, so this needs no widening and loses nothing. Any other fact is first written over the joined classes' names and
+then kept when the other side entails it, so a fact is not lost for being spelt differently on the two paths. The windows
+the join snaps to a congruence are taken only while they hold both sides.
+
+**What bounds their number.** For `n` views and `v` live variables: at most `n(n - 1)` zone facts (30 for the six views of
+the largest root) and `2(v - 1)` star rows. What is left of `FCAP` = 64 goes to the ranked facts as before. Termination:
+each zone offset weakens at most 32 times, each class splits at most once a member, the rest is under the old widening
+(`GW`) and the run's fuel.
+
+**What the judge must check in addition: nothing.** Every row above is an ordinary fact of the certificate, with the Farkas
+witness `gdom_cert` already demands on each edge into the entry; the statement, the rules and the certificate's form are
+unchanged. A wrong inference is a reject.
+
+**By hand, on hkdf_expand_into (the smallest of the four).** Views: `L0` = prk, `L1` = info, `L2` = buf, `L3` = out. The guard
+`info.len() + 33 > buf.len()` returns, so its fall-through has `L1 + 33 <= L2`: zone `(1, 2) = 33`.
+
+| step | facts at the entry | why it holds |
+|---|---|---|
+| call `copy_at(buf, at, info)` | zone 33; star `rcx = L1`, `rsi = L2`, slots of the root's frame `= L1`, `= L2` | the pushes and moves write neither length |
+| `copy_at` loop head, first visit | `k = 0`, `L1` in `[0, 0]`: the window gives zone 33, and it is stated | zone facts are not dropped as redundant |
+| loop head, back edge | `L1` in `[1, 2^47]`, zone 33 on both sides: the join is 33 | the weaker of 33 and 33 |
+| call `byte_at(info, k)`, `k < L1` | zone 33, star in the caller's saved slots | the same entry key: chain root, `copy_at` |
+| return, store `buf[at + k]`, `at <= 33`, `k + 1 <= L1` | `at + k + 1 <= 33 + L1 <= L2` | one zone row and two unit rows |
+| the hmac and sha256_cat calls after it | zone 33 | no step ends it |
+
+Two causes of loss are not joins, and were found on the way: LLVM merged `copy_at`'s redundant guard with the loop test into
+`seta`/`sete`/`or`, and walked `lens_ok`'s two tables by `16 * k | 8`. Neither shape gives a linear fact. The guard is gone (each
+store has its own compare), `copy_at` and `lens_ok`'s `range_len` are functions of their own; a rule for `or` would have been
+new judge code for two sites.
+
+**Other changes the roots needed** (all infer): one fixpoint is run, not two (its certificate is tried at the depth it needs,
+and the second pass is the fallback); a queued entry is queued once, as it stands; the cover test reads a fact over the
+other side's class names before any search, and bounds its chain search (`CFUEL`); two opposite rows with a positive sum make an
+edge dead (`pair_dead`); a widened length window ends at 2^47 (`LEN_MAX`).

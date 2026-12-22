@@ -471,13 +471,27 @@ pub open spec fn andm(i: Instr) -> Option<(Gpr, nat)> {
 /// AND-EFF (NUMC): a register that reads as one constant, an unsigned number's point window.
 pub open spec fn kpt(v: AbsVal) -> bool { v.kind is Num && 0 <= v.range.lo && v.range.lo == v.range.hi && v.range.hi < two64() }
 
+/// A negative immediate's 64-bit value (SDM AND: sign-extended).
+pub open spec fn neg64(k: i64) -> u64 { (k as int + two64()) as u64 }
+
+/// An immediate's low 32 bits, a 32-bit AND's mask.
+pub open spec fn low32(k: i64) -> u64 { (k as int % 0x1_0000_0000) as u64 }
+
 /// AND-EFF: `and y, d` (64-bit registers) with one operand a constant `m` (`kpt` in `a`): `(d, x, m)`, `x` the other.
+/// AND-IMM: also `and $k, d` for `k < 0` (a rounding mask, `and $-8`; `rem_r1` has the low masks).
+/// AND-32: a 32-bit write zero-extends (SDM Vol. 1 §3.4.1.1), so 32-bit `and $k, d` is `d & low32(k)` and 32-bit
+/// `mov y, d` is `y & 0xffffffff`, on the whole registers: LLVM narrows a length it knows is short.
 pub open spec fn andk(i: Instr, a: AbsSt) -> Option<(Gpr, Gpr, u64)> {
     match i {
         Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(y) } =>
             if kpt(a.gpr[gi(y)]) { Some((d, d, a.gpr[gi(y)].range.lo as u64)) }
             else if kpt(a.gpr[gi(d)]) { Some((d, y, a.gpr[gi(d)].range.lo as u64)) }
             else { None },
+        Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } =>
+            if k < 0 { Some((d, d, neg64(k))) } else { None },
+        Instr::Alu { op: Alu::And, w: Width::W4, dst: Opnd::Reg(d), src: Opnd::Imm(k) } =>
+            if andm(i) is None { Some((d, d, low32(k))) } else { None },
+        Instr::Mov { w: Width::W4, dst: Opnd::Reg(d), src: Opnd::Reg(y) } => Some((d, y, 0xffff_ffff)),
         _ => None,
     }
 }

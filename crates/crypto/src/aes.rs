@@ -635,6 +635,9 @@ proof fn lemma_round_key(rk: Seq<u8>, key: Seq<u8>, r: nat)
 }
 
 // FIPS 197 §5.1.4 AddRoundKey with round key `round` read from the expanded key.
+// Out of line: inlined, LLVM steps a pointer into rk by 16 beside the round counter, and CT-ASM keeps no relation between
+// the two, so the pointer has no upper bound.
+#[inline(never)]
 #[ct::secret(s, rk)] #[ct::public(round)]
 fn add_round_key_exec(s: &[u8; 16], rk: &[u8; 176], round: usize, Ghost(key): Ghost<Seq<u8>>) -> (r:
     ([u8; 16], Ghost<nat>))

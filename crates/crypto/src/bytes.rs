@@ -252,6 +252,7 @@ pub fn byte_put(s: &mut [u8], i: usize, b: u8)
 /// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made at its final
 /// length (ruling 12: `vec![0u8; n]`, or a caller's buffer for an `_into` root), at a public offset.
 #[ct::secret(dst, src)] #[ct::public(at)]
+#[inline(never)]
 pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
     requires
         at + src@.len() <= old(dst)@.len(),

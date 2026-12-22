@@ -278,47 +278,31 @@ pub proof fn lemma_c_rsa_arith_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, l
 
 /// `os2ip(x) * os2ip(y) == 1 + os2ip(k) * (os2ip(m) - 1)`, as x y + k = k m + 1 (no subtraction, so no value
 /// precondition: the caller runs it on unchecked secrets).
-/// The scratch buffers' length: the longest operand `rsa_arith_ok` forms, `kp * p + 1` (1024 + 512 + 1 octets).
-pub const SCR: usize = 1537;
-
-/// `x y == 1 + k (m - 1)`; `xy`, `km`, `lhs` and `rhs` hold both sides' terms, `s0`, `s1` and `s2` the operations'
-/// scratch (no allocation, CTASM-R17).
-#[ct::secret(x, y, k, m, xy, km, lhs, rhs, s0, s1, s2)]
+/// `x y == 1 + k (m - 1)`; `xy`, `km`, `lhs` and `rhs` hold both sides' terms, the products' scratch the sums' too (no
+/// allocation, CTASM-R17).
+#[ct::secret(x, y, k, m, xy, km, lhs, rhs)]
 fn congruent(
     x: &[u8],
     y: &[u8],
     k: &[u8],
     m: &[u8],
-    xy: &mut [u8],
-    km: &mut [u8],
+    xy: &mut Prod,
+    km: &mut Prod,
     lhs: &mut [u8],
     rhs: &mut [u8],
-    s0: &mut [u8],
-    s1: &mut [u8],
-    s2: &mut [u8],
 ) -> (r: (bool, Ghost<nat>))
     requires
         x@.len() <= 512,
         y@.len() <= 512,
         k@.len() <= 1024,
         m@.len() <= 512,
-        old(xy)@.len() == SCR,
-        old(km)@.len() == SCR,
-        old(lhs)@.len() == SCR,
-        old(rhs)@.len() == SCR,
-        old(s0)@.len() == SCR,
-        old(s1)@.len() == SCR,
-        old(s2)@.len() == SCR,
+        old(lhs)@.len() == PW,
+        old(rhs)@.len() == PW,
     ensures
         r.0 == (os2ip(x@) * os2ip(y@) == 1 + os2ip(k@) * (os2ip(m@) - 1)),
         r.1@ == c_congruent(x@.len(), y@.len(), k@.len(), m@.len()),
-        final(xy)@.len() == SCR,
-        final(km)@.len() == SCR,
-        final(lhs)@.len() == SCR,
-        final(rhs)@.len() == SCR,
-        final(s0)@.len() == SCR,
-        final(s1)@.len() == SCR,
-        final(s2)@.len() == SCR,
+        final(lhs)@.len() == PW,
+        final(rhs)@.len() == PW,
 {
     // the work is a sum of the callees' named costs: their definitions are not needed here
     hide(c_mul);
@@ -331,10 +315,10 @@ fn congruent(
     }
     let lxy = x.len() + y.len();
     let lkm = k.len() + m.len();
-    let Ghost(w1) = mul_into(x, y, xy, s0, s1, s2);
-    let Ghost(w2) = mul_into(k, m, km, s0, s1, s2);
-    let Ghost(w3) = add_into(vstd::slice::slice_subrange(xy, 0, lxy), k, s0, s1, lhs);
-    let Ghost(w4) = add_into(vstd::slice::slice_subrange(km, 0, lkm), &one, s0, s1, rhs);
+    let Ghost(w1) = mul_into(x, y, xy);
+    let Ghost(w2) = mul_into(k, m, km);
+    let Ghost(w3) = add_into(vstd::slice::slice_subrange(&xy.acc, 0, lxy), k, &mut xy.s, &mut xy.t, lhs);
+    let Ghost(w4) = add_into(vstd::slice::slice_subrange(&km.acc, 0, lkm), &one, &mut km.s, &mut km.t, rhs);
     proof {
         let kk = os2ip(k@) as int;
         let mm = os2ip(m@) as int;
@@ -377,20 +361,17 @@ pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8],
     // n's top octet: nonzero, and at least 0x80 at 256 octets (n is public; the verdict joins the others)
     let top = (n[0] != 0) & ((l != 256) | (n[0] >= 0x80));
     // the operands' buffers (CTASM-R17: no allocation in the root), past the length checks
-    let mut b0 = [0u8; SCR];
-    let mut b1 = [0u8; SCR];
-    let mut b2 = [0u8; SCR];
-    let mut b3 = [0u8; SCR];
-    let mut s0 = [0u8; SCR];
-    let mut s1 = [0u8; SCR];
-    let mut s2 = [0u8; SCR];
-    let Ghost(w1) = mul_into(p, q, &mut b0, &mut s0, &mut s1, &mut s2);
+    let mut b0 = Prod { acc: [0u8; PW], s: [0u8; PW], t: [0u8; PW], tp: [0u8; PW] };
+    let mut b1 = Prod { acc: [0u8; PW], s: [0u8; PW], t: [0u8; PW], tp: [0u8; PW] };
+    let mut b2 = [0u8; PW];
+    let mut b3 = [0u8; PW];
+    let Ghost(w1) = mul_into(p, q, &mut b0);
     let three: [u8; 1] = [3];
     proof {
         assert(three@ =~= seq![3u8]);
         lemma_os2ip_small(3);
     }
-    let (npq, Ghost(w2)) = eqv(n, vstd::slice::slice_subrange(&b0, 0, p.len() + q.len()));
+    let (npq, Ghost(w2)) = eqv(n, vstd::slice::slice_subrange(&b0.acc, 0, p.len() + q.len()));
     let (pq_eq, Ghost(w3)) = eqv(p, q);
     let shape = npq & !pq_eq;
     let (e3, Ghost(w4)) = lt(e, &three);
@@ -400,8 +381,8 @@ pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8],
     let (p3, Ghost(w8)) = lt(p, &three);
     let (q3, Ghost(w9)) = lt(q, &three);
     let range = !e3 & en & !dz & dn & !p3 & !q3;
-    let (cp, Ghost(w10)) = congruent(e, d, kp, p, &mut b0, &mut b1, &mut b2, &mut b3, &mut s0, &mut s1, &mut s2);
-    let (cq, Ghost(w11)) = congruent(e, d, kq, q, &mut b0, &mut b1, &mut b2, &mut b3, &mut s0, &mut s1, &mut s2);
+    let (cp, Ghost(w10)) = congruent(e, d, kp, p, &mut b0, &mut b1, &mut b2, &mut b3);
+    let (cq, Ghost(w11)) = congruent(e, d, kq, q, &mut b0, &mut b1, &mut b2, &mut b3);
     let cong = cp & cq;
     (top & shape & range & cong, Ghost(w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11))
 }

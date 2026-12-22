@@ -3059,7 +3059,8 @@ pub fn reset_scan(toks: &[u8; 128], live: &[u8; 8], tail: &[u8; 16]) -> (r: bool
     {
         let eq = ct_eq16_at(toks.as_slice(), 16 * i, tail);
         let ghost h0 = hit;
-        hit = hit | (eq & (live[i] != 0));
+        // read out of line: LLVM then keeps one counter for both tables
+        hit = hit | (eq & (crypto::bytes::byte_at(live.as_slice(), i) != 0));
         proof {
             if hit && !h0 {
                 assert(live@[i as int] != 0 && toks@.subrange(16 * i, 16 * i + 16) == tail@);
@@ -3093,6 +3094,7 @@ fn ct_eq16_at(a: &[u8], off: usize, b: &[u8; 16]) -> (r: bool)
         proof {
             lemma_or_xor(acc, a@[off + i], b@[i as int]);
         }
+        assert(off + 16 <= a.len());
         acc = acc | (crypto::bytes::byte_at(a, off + i) ^ b[i]);
         i += 1;
     }

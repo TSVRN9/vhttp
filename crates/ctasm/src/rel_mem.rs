@@ -135,12 +135,27 @@ pub open spec fn reload(e: Env, a: AbsSt, m: Mem, next: u64, d: Gpr) -> Option<(
     }
 }
 
+/// PUSH-MEM: `push m` of a slot `stk` names (SDM PUSH: the source is read at the old `rsp`), stored at `rsp - 8` clear of
+/// it: `S(new) = S(o)`.
+pub open spec fn repush(e: Env, a: AbsSt, m: Mem, next: u64) -> Option<(Var, Var)> {
+    match (acc(e, a, m, next, 8, false), acc(e, a, rsp_m(-8i64), next, 8, true)) {
+        (Some((Region::Stack, r)), Some((Region::Stack, w))) => if exact(r) && exact(w) && slot_at(a.stk, r.lo as int) is Some
+            && (r.lo + 8 <= w.lo || w.lo + 8 <= r.lo) {
+            Some((Var::S(w.lo), Var::S(r.lo)))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
 /// The equality `(d, x)`, `d = x`, that `i` makes (§15.2 N4 spill and reload).
 pub open spec fn eq_mem(e: Env, i: Instr, next: u64, a: AbsSt) -> Option<(Var, Var)> {
     match i {
         Instr::Mov { w: Width::W8, dst: Opnd::Mem(m), src: Opnd::Reg(q) } => spill(e, a, m, next, q),
         Instr::Mov { w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Mem(m) } => reload(e, a, m, next, d),
         Instr::Push { src: Opnd::Reg(q) } => if q != Gpr::Rsp { spill(e, a, rsp_m(-8i64), next, q) } else { None },
+        Instr::Push { src: Opnd::Mem(m) } => repush(e, a, m, next),
         Instr::Pop { dst: Opnd::Reg(d) } => if d != Gpr::Rsp { reload(e, a, rsp_m(0i64), next, d) } else { None },
         _ => None,
     }
@@ -292,6 +307,21 @@ fn reload_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, m: Mem, next: u6
     }
 }
 
+fn repush_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, m: Mem, next: u64) -> (r: Option<(Var, Var)>)
+    requires wf(a@), ranges_ok(a@),
+    ensures r == repush(env(*img, *seed, depth as nat), a@, m, next),
+{
+    match (acc_x(img, seed, depth, a, m, next, 8, false), acc_x(img, seed, depth, a, rsp_m_x(-8), next, 8, true)) {
+        (Some((Region::Stack, r)), Some((Region::Stack, w))) => if r.lo == r.hi && w.lo == w.hi && slot_at_x(&a.stk, r.lo).is_some()
+            && (r.lo + 8 <= w.lo || w.lo + 8 <= r.lo) {
+            Some((Var::S(w.lo), Var::S(r.lo)))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
 pub fn eq_mem_x(img: &Image, seed: &Seed, depth: u64, i: Instr, next: u64, a: &AbsState) -> (r: Option<(Var, Var)>)
     requires wf(a@), ranges_ok(a@),
     ensures r == eq_mem(env(*img, *seed, depth as nat), i, next, a@),
@@ -300,6 +330,7 @@ pub fn eq_mem_x(img: &Image, seed: &Seed, depth: u64, i: Instr, next: u64, a: &A
         Instr::Mov { w: Width::W8, dst: Opnd::Mem(m), src: Opnd::Reg(q) } => spill_x(img, seed, depth, a, m, next, q),
         Instr::Mov { w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Mem(m) } => reload_x(img, seed, depth, a, m, next, d),
         Instr::Push { src: Opnd::Reg(q) } => if !eq_gpr(q, Gpr::Rsp) { spill_x(img, seed, depth, a, rsp_m_x(-8), next, q) } else { None },
+        Instr::Push { src: Opnd::Mem(m) } => repush_x(img, seed, depth, a, m, next),
         Instr::Pop { dst: Opnd::Reg(d) } => if !eq_gpr(d, Gpr::Rsp) { reload_x(img, seed, depth, a, rsp_m_x(0), next, d) } else { None },
         _ => None,
     }

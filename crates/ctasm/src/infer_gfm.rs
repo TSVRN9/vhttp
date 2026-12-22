@@ -359,11 +359,18 @@ fn lf_ok(f: &LFX) -> bool {
 /// The premises as rows. `drop(k)`: inequality `k` is left out (a window row the frame makes redundant).
 pub fn sys_of(p: &PremX, skip: &Vec<bool>, fuel: u64) -> Sys {
     let none: Vec<bool> = Vec::new();
-    sys_of2(p, skip, &none, fuel)
+    sys_of2(p, skip, &none, &none, fuel)
 }
 
-/// `sys_of`, skipping the equalities `skip_e` marks as well (`infer_gprune::prune`).
-pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, fuel: u64) -> Sys {
+/// `sys_of`, skipping the equalities `skip_e` and the congruences `skip_c` mark as well (`infer_gprune::prune`).
+/// `r` nearest 0 modulo `2^t`: a fact states its residue in `[0, 2^t)`, where `x - y ≡ -513 (mod 2^64)` is past `LIM`.
+pub fn centered(r: i128, t: u8) -> i128 {
+    if t < 1 || t > 64 { return r; }
+    let m = 1i128 << (t as u32);
+    if r > m / 2 && r < m { r - m } else { r }
+}
+
+pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, skip_c: &Vec<bool>, fuel: u64) -> Sys {
     let mut ri: Vec<Row> = Vec::new();
     let mut k = 0;
     while k < p.pi.len()
@@ -397,8 +404,9 @@ pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, fuel: u64) -> Sy
         decreases p.pc.len() - k,
     {
         let f = &p.pc[k];
-        if f.t <= 64 && sm(f.r) {
-            match merge_ts(&f.ts) { Some(ts) => rc.push(CRow { ts, r: f.r, t: f.t, kc: unit(k), ke: Vec::new() }), None => {} }
+        let r = centered(f.r, f.t);
+        if !(k < skip_c.len() && skip_c[k]) && f.t <= 64 && sm(r) {
+            match merge_ts(&f.ts) { Some(ts) => rc.push(CRow { ts, r, t: f.t, kc: unit(k), ke: Vec::new() }), None => {} }
         }
         k += 1;
     }
@@ -1133,6 +1141,210 @@ fn point_eq(s: &Sys, v: EV) -> bool {
     false
 }
 
+/// Eliminates `v`: from the congruences by one of them, from the rows by an equality held as two of them (exact, and no
+/// row more), else by Fourier-Motzkin.
+fn elim(s: &mut Sys, v: EV, cap: usize) {
+    cpivot(s, v);
+    if !epivot(s, v) { fm(s, v, cap); }
+}
+
+/// A variable's place among names of one value, the longest-lived first: a view's length (no step ends it), a stack
+/// slot, the highest (its frame returns last), a callee-saved register, another register.
+pub fn life(v: Var) -> (u8, i128) {
+    match v {
+        Var::L(k) => (0, k as i128),
+        Var::S(o) => (1, if o > i128::MIN { -o } else { i128::MAX }),
+        Var::G(g) => {
+            let x = crate::infer_call::gx(g);
+            (if x == 3 || x == 5 || x >= 12 { 2 } else { 3 }, x as i128)
+        },
+    }
+}
+
+pub fn longer(x: Var, y: Var) -> bool {
+    let (a, b) = (life(x), life(y));
+    a.0 < b.0 || (a.0 == b.0 && a.1 < b.1)
+}
+
+/// A row `x - y + c <= 0` over `Post`: `(x, y, c)`.
+pub fn diff_of(r: &Row) -> Option<(Var, Var, i128)> {
+    if r.ts.len() != 2 || !smc(r.c) { return None; }
+    match (r.ts[0], r.ts[1]) {
+        ((EV::Post(x), 1), (EV::Post(y), -1)) => Some((x, y, r.c)),
+        ((EV::Post(y), -1), (EV::Post(x), 1)) => Some((x, y, r.c)),
+        _ => None,
+    }
+}
+
+/// The equalities `x = y + c` that two opposite rows hold, `y` the longer-lived: `(x, y, c, x - y - c <= 0's row,
+/// y - x + c <= 0's row)`.
+pub fn eq_pairs(rows: &Vec<Row>) -> Vec<(Var, Var, i128, usize, usize)> {
+    let mut ds: Vec<(Var, Var, i128, usize)> = Vec::new();
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(), forall|q: int| 0 <= q < ds.len() ==> (#[trigger] ds[q]).3 < rows.len(),
+        decreases rows.len() - k,
+    {
+        if let Some((x, y, c)) = diff_of(&rows[k]) { if -CLIM < c && c < CLIM { ds.push((x, y, c, k)); } }
+        k += 1;
+    }
+    let mut out: Vec<(Var, Var, i128, usize, usize)> = Vec::new();
+    let mut k = 0;
+    while k < ds.len()
+        invariant k <= ds.len(),
+        decreases ds.len() - k,
+    {
+        let (x, y, c, r) = ds[k];
+        if longer(y, x) && c > i128::MIN {
+            let mut z = 0;
+            let mut hit = false;
+            while z < ds.len() && !hit
+                invariant z <= ds.len(), c > i128::MIN,
+                decreases ds.len() - z,
+            {
+                let (y2, x2, c2, r2) = ds[z];
+                if c2 == -c && crate::rel_x::eq_var(x, x2) && crate::rel_x::eq_var(y, y2) { out.push((x, y, -c, r, r2)); hit = true; }
+                z += 1;
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// Two opposite rows `x - y + c <= 0` and `y - x + c2 <= 0` with `c + c2 > 0`: no run takes the edge.
+fn pair_dead(rows: &Vec<Row>) -> Option<Row> {
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(),
+        decreases rows.len() - k,
+    {
+        if let Some((x, y, c)) = diff_of(&rows[k]) {
+            let mut z = 0;
+            while z < k
+                invariant z <= k, k < rows.len(),
+                decreases k - z,
+            {
+                if let Some((y2, x2, c2)) = diff_of(&rows[z]) {
+                    if -CLIM < c && c < CLIM && -CLIM < c2 && c2 < CLIM && c + c2 > 0 && crate::rel_x::eq_var(x, x2) && crate::rel_x::eq_var(y, y2) {
+                        if let Some(r) = row_comb(&rows[k], 1, &rows[z], 1) { if r.ts.len() == 0 && r.c > 0 { return Some(r); } }
+                    }
+                }
+                z += 1;
+            }
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Every class of equal variables written by its longest-lived name: `x = y + c` once for each other member (two rows),
+/// and `y` in place of `x` in every other row. A class of `n` takes `2(n - 1)` rows, where a step leaves up to
+/// `n(n - 1)`, and each inequality between two classes one row, not one a pair of members. A row is replaced by a sum
+/// with rows of the system, so it keeps a provenance.
+pub fn star(s: &mut Sys) {
+    let mut round: usize = 0;
+    let mut fresh = true;
+    while round < 256 && s.fuel > 0 && s.dead.is_none()
+        decreases 256 - round,
+    {
+        round += 1;
+        // the shortest-lived `x` with an equality that some row beside its own two still names
+        let es = eq_pairs(&s.ri);
+        let mut best: Option<(Var, usize, usize)> = None;
+        let mut k = 0;
+        while k < es.len()
+            invariant k <= es.len(),
+            decreases es.len() - k,
+        {
+            let (x, _, _, r1, r2) = es[k];
+            let worse = match best { Some((b, _, _)) => longer(b, x), None => true };
+            if worse && named(&s.ri, EV::Post(x), r1, r2) { best = Some((x, r1, r2)); }
+            k += 1;
+        }
+        match best {
+            Some((x, r1, r2)) => { subst(s, EV::Post(x), r1, r2, fresh); fresh = false; },
+            None => { s.dead = pair_dead(&s.ri); return; },
+        }
+    }
+}
+
+/// A row other than `r1` and `r2` names `v`.
+fn named(rows: &Vec<Row>, v: EV, r1: usize, r2: usize) -> bool {
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(),
+        decreases rows.len() - k,
+    {
+        if k != r1 && k != r2 && rows[k].ts.len() > 1 && coef(&rows[k].ts, v) != 0 { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// `v` replaced, by the equality rows `r1` and `r2` (opposite), in every other row of two terms or more. `fresh`: two rows
+/// of `s` may have the same terms; else only a rewritten row is looked up (`put`), and an untouched one among those.
+fn subst(s: &mut Sys, v: EV, r1: usize, r2: usize, fresh: bool) {
+    if r1 >= s.ri.len() || r2 >= s.ri.len() { return; }
+    let (p, m) = (clone_row(&s.ri[r1]), clone_row(&s.ri[r2]));
+    let (bp, bm) = (coef(&p.ts, v), coef(&m.ts, v));
+    if !((bp == 1 && bm == -1) || (bp == -1 && bm == 1)) { return; }
+    let mut out: Vec<Row> = Vec::new();
+    let mut dead: Option<Row> = None;
+    // the rewritten rows of `out`
+    let mut re: Vec<usize> = Vec::new();
+    out.push(clone_row(&p));
+    out.push(clone_row(&m));
+    // the rows in reverse, to move them out in order
+    let mut old: Vec<Row> = Vec::new();
+    let mut rev: Vec<Row> = Vec::new();
+    std::mem::swap(&mut old, &mut s.ri);
+    while old.len() > 0
+        decreases old.len(),
+    {
+        match old.pop() { Some(r) => rev.push(r), None => break }
+    }
+    let mut q: usize = 0;
+    while rev.len() > 0
+        invariant q + rev.len() <= usize::MAX,
+        decreases rev.len(),
+    {
+        let r = match rev.pop() { Some(r) => r, None => break };
+        if q != r1 && q != r2 {
+            let a = coef(&r.ts, v);
+            if a == 0 || a == i128::MIN || r.ts.len() < 2 {
+                if fresh { put(&mut out, r); } else { put_in(&mut out, r, &re); }
+            } else {
+                if s.fuel > 0 { s.fuel = s.fuel - 1; }
+                let side = if (a > 0) == (bp > 0) { &m } else { &p };
+                let n = out.len();
+                match row_comb(&r, 1, side, if a < 0 { -a } else { a }) { Some(x) => keep(&mut out, &mut dead, x), None => out.push(r) }
+                if out.len() > n { re.push(n); }
+            }
+        }
+        q += 1;
+    }
+    s.ri = out;
+    if dead.is_some() { s.dead = dead; }
+}
+
+/// `put` against the rows `at` of `out` alone.
+fn put_in(out: &mut Vec<Row>, r: Row, at: &Vec<usize>) {
+    let mut z = 0;
+    while z < at.len()
+        invariant z <= at.len(),
+        decreases at.len() - z,
+    {
+        let k = at[z];
+        if k < out.len() && scale_of(&out[k].ts, &r.ts) == 1 {
+            if r.c > out[k].c || (r.c == out[k].c && uses_goal(&r.li) && !uses_goal(&out[k].li)) { out.set(k, r); }
+            return;
+        }
+        z += 1;
+    }
+    out.push(r);
+}
+
 /// Eliminates every `Pre` variable: by an equality where one names it, else by Fourier-Motzkin, cheapest first.
 pub fn project(s: &mut Sys, cap: usize) {
     let vs = pre_vars(s);
@@ -1169,7 +1381,7 @@ pub fn project(s: &mut Sys, cap: usize) {
             k += 1;
         }
         let v = left.remove(best);
-        match take_eq(s, v) { Some(e) => pivot(s, &e, v), None => { cpivot(s, v); fm(s, v, cap) } }
+        match take_eq(s, v) { Some(e) => pivot(s, &e, v), None => elim(s, v, cap) }
     }
     // equalities left over `Post`: two inequality rows each, and the congruence mod 2^64 a later pivot can use
     let mut old = Vec::new();
@@ -1234,7 +1446,7 @@ pub fn drop_dead(s: &mut Sys, lo: i128, cap: usize) {
     while vs.len() > 0
         decreases vs.len(),
     {
-        if let Some(v) = vs.pop() { cpivot(s, v); fm(s, v, cap); }
+        if let Some(v) = vs.pop() { elim(s, v, cap); }
     }
 }
 
@@ -1271,6 +1483,120 @@ pub fn scale_of(ts: &Vec<(EV, i128)>, g: &Vec<(EV, i128)>) -> i128 {
         k += 1;
     }
     mu
+}
+
+/// `walk`'s nodes at most.
+const WALK: usize = 512;
+
+/// A residue `walk` still has to bound: `res + need <= 0`, reached from node `up` by taking row `by` off.
+struct Node { res: Vec<(EV, i128)>, need: i128, up: usize, by: usize }
+
+/// The residue `res + need <= 0` from one-variable rows alone, each term by the row bounding it tightest: their indices.
+fn by_wins(rows: &Vec<Row>, ones: &Vec<usize>, res: &Vec<(EV, i128)>, need: i128) -> Option<Vec<usize>> {
+    let mut left = need;
+    let mut out: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < res.len()
+        invariant k <= res.len(),
+        decreases res.len() - k,
+    {
+        let mut b = rows.len();
+        let mut z = 0;
+        while z < ones.len()
+            invariant z <= ones.len(), b <= rows.len(), k < res.len(),
+            decreases ones.len() - z,
+        {
+            let q = ones[z];
+            if q < rows.len() && rows[q].ts.len() == 1 && rows[q].ts[0].1 == res[k].1 && eq_ev(rows[q].ts[0].0, res[k].0)
+                && (b >= rows.len() || rows[q].c > rows[b].c) { b = q; }
+            z += 1;
+        }
+        if b >= rows.len() { return None; }
+        match left.checked_sub(rows[b].c) { Some(l) => { left = l; }, None => return None }
+        out.push(b);
+        k += 1;
+    }
+    if left <= 0 { Some(out) } else { None }
+}
+
+/// `res + need <= 0` as a sum of rows of `rows`, each taken once with coefficient 1: breadth first over the residues left
+/// (three terms at most, each set of terms once unless with a smaller need), the first term cancelled first and the
+/// last terms by the windows. `chain` at any depth, without its repeats: a span's `p + i + 32 <= L` over
+/// `i + 32 <= m`, `m <= n`, `p = q`, `q + n - L - z <= 0` and `z`'s window among 200 rows.
+pub fn walk(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, fuel: &mut u64) -> Option<(Vec<(u64, i128)>, Vec<(u64, i128)>, i128)> {
+    let mut ones: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(),
+        decreases rows.len() - k,
+    {
+        if rows[k].ts.len() == 1 && smc(rows[k].c) { ones.push(k); }
+        k += 1;
+    }
+    let mut ns: Vec<Node> = Vec::new();
+    ns.push(Node { res: clone_ts(g), need: gc, up: 0, by: rows.len() });
+    let mut at = 0;
+    while at < ns.len() && at < WALK
+        invariant at <= ns.len(),
+        decreases WALK - at,
+    {
+        if *fuel < rows.len() as u64 { *fuel = 0; return None; }
+        *fuel = *fuel - rows.len() as u64;
+        if let Some(ws) = by_wins(rows, &ones, &ns[at].res, ns[at].need) {
+            let mut li: Vec<(u64, i128)> = Vec::new();
+            let mut le: Vec<(u64, i128)> = Vec::new();
+            let mut k = 0;
+            while k < ws.len()
+                invariant k <= ws.len(),
+                decreases ws.len() - k,
+            {
+                if ws[k] >= rows.len() { return None; }
+                match (ix_comb(&li, 1, &rows[ws[k]].li, 1), ix_comb(&le, 1, &rows[ws[k]].le, 1)) { (Some(a), Some(b)) => { li = a; le = b; }, _ => return None }
+                k += 1;
+            }
+            let mut n = at;
+            while n > 0
+                invariant n < ns.len(),
+                decreases n,
+            {
+                let q = ns[n].by;
+                if q >= rows.len() || ns[n].up >= n { return None; }
+                match (ix_comb(&li, 1, &rows[q].li, 1), ix_comb(&le, 1, &rows[q].le, 1)) { (Some(a), Some(b)) => { li = a; le = b; }, _ => return None }
+                n = ns[n].up;
+            }
+            return Some((li, le, 1));
+        }
+        if ns[at].res.len() > 0 {
+            let (v, a) = ns[at].res[0];
+            let need = ns[at].need;
+            let mut k = 0;
+            while k < rows.len() && ns.len() < WALK
+                invariant k <= rows.len(), at < ns.len(),
+                decreases rows.len() - k,
+            {
+                if rows[k].ts.len() >= 2 && smc(rows[k].c) && smc(need) && coef(&rows[k].ts, v) == a {
+                    if let Some(res) = ev_comb(&ns[at].res, 1, &rows[k].ts, -1) {
+                        if res.len() <= 3 {
+                            let nd = match need.checked_sub(rows[k].c) { Some(x) => x, None => { return None; } };
+                            let mut seen = false;
+                            let mut z = 0;
+                            while z < ns.len()
+                                invariant z <= ns.len(),
+                                decreases ns.len() - z,
+                            {
+                                if ns[z].need <= nd && ns[z].res.len() == res.len() && scale_of(&ns[z].res, &res) == 1 { seen = true; }
+                                z += 1;
+                            }
+                            if !seen { ns.push(Node { res, need: nd, up: at, by: k }); }
+                        }
+                    }
+                }
+                k += 1;
+            }
+        }
+        at += 1;
+    }
+    None
 }
 
 /// The rows sharing a variable with `seed`'s, transitively (at most `cap`), cloned.
@@ -1408,6 +1734,7 @@ pub fn wit(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, cap: usize, fuel: &mu
         k += 1;
     }
     let comp = component(rows, g, cap);
+    let cut = comp.len() >= cap;
     let neg = match ev_comb(g, -1, g, 0) { Some(x) => x, None => return None };
     let nc = match (1i128).checked_sub(gc) { Some(x) => x, None => return None };
     if !smc(nc) { return None; }
@@ -1468,6 +1795,8 @@ pub fn wit(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, cap: usize, fuel: &mu
         found = goal_of(&s.dead);
     }
     *fuel = s.fuel;
+    // rows were left out of the component: a chain through them
+    if found.is_none() && cut && g.len() <= 3 { found = walk(rows, g, gc, fuel); }
     found
 }
 

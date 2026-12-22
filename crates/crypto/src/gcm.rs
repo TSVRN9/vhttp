@@ -660,15 +660,17 @@ pub(crate) fn gctr_write(
         };
         let mut blk = [0u8; 16];
         let mut j: usize = 0;
-        while j < n
+        // 16 steps whatever n is: the counter's end is then a constant, where CT-ASM would need `j < n <= 16`
+        while j < 16
             invariant
                 n <= 16,
                 off + n <= x.len(),
-                j <= n,
-                forall|k: int| 0 <= k < j ==> #[trigger] blk@[k] == x@[off + k] ^ ks@[k],
-            decreases n - j,
+                j <= 16,
+                forall|k: int| 0 <= k < j && k < n ==> #[trigger] blk@[k] == x@[off + k] ^ ks@[k],
+            decreases 16 - j,
         {
-            blk[j] = byte_at(x, off + j) ^ ks[j];
+            let b = if j < n { byte_at(x, off + j) } else { 0 };
+            blk[j] = b ^ ks[j];
             j += 1;
         }
         let ghost o = out@;
@@ -680,7 +682,7 @@ pub(crate) fn gctr_write(
         c = c.wrapping_add(1);
         off += n;
         proof {
-            work = work + 1 + wc + we + n as nat + wk;
+            work = work + 1 + wc + we + 16 + wk;
             nb = nb + 1;
         }
     }
@@ -743,15 +745,17 @@ pub(crate) fn gctr_write_vec(
         };
         let mut blk = [0u8; 16];
         let mut j: usize = 0;
-        while j < n
+        // 16 steps whatever n is: the counter's end is then a constant, where CT-ASM would need `j < n <= 16`
+        while j < 16
             invariant
                 n <= 16,
                 off + n <= x.len(),
-                j <= n,
-                forall|k: int| 0 <= k < j ==> #[trigger] blk@[k] == x@[off + k] ^ ks@[k],
-            decreases n - j,
+                j <= 16,
+                forall|k: int| 0 <= k < j && k < n ==> #[trigger] blk@[k] == x@[off + k] ^ ks@[k],
+            decreases 16 - j,
         {
-            blk[j] = byte_at(x, off + j) ^ ks[j];
+            let b = if j < n { byte_at(x, off + j) } else { 0 };
+            blk[j] = b ^ ks[j];
             j += 1;
         }
         let ghost o = out@;
@@ -763,7 +767,7 @@ pub(crate) fn gctr_write_vec(
         c = c.wrapping_add(1);
         off += n;
         proof {
-            work = work + 1 + wc + we + n as nat + wk;
+            work = work + 1 + wc + we + 16 + wk;
             nb = nb + 1;
         }
     }

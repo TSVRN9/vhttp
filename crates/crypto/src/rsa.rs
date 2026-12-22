@@ -567,7 +567,7 @@ fn emsa_pss_encode_into(msg: &[u8], em_bits: usize, salt: &[u8], out: &mut [u8])
     let ghost o1 = out@;
     let Ghost(w5) = copy_at(out, em_len - 33, hh.as_slice());
     let ghost o2 = out@;
-    out[em_len - 1] = 0xbcu8;
+    byte_put(out, em_len - 1, 0xbcu8);
     proof {
         lemma_pss_out(o0, o1, o2, out@, masked, hh@, top);
     }
