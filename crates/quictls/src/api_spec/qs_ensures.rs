@@ -348,6 +348,8 @@ pub open spec fn qs_ensures_receive(old: SpecQuicServer, new: SpecQuicServer, d:
 pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, now: u64, r: SpecRand, max: nat) -> bool {
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& v_fed_kept(new.v_conn_spec(), old.v_conn_spec())
+    // Only the connection of the h3-over-QUIC glue moves: h3's state is the one the caller had.
+    &&& h3s_conn_only(old.h3s, new.h3s)
     &&& v_loads_ok(new.v_conn_spec())
     // No 1-RTT key survives a handshake that failed before completion (RFC 8446 §6).
     &&& new.tls.hs.phase is Failed && !(old.tls.hs.phase is Failed) && !old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_keys_spec()[2] is None
@@ -406,6 +408,8 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
     &&& was ==> new.keys[2] == old.keys[2]
     &&& !ok ==> !(new.v_conn_spec().v_phase_spec() is Open)
     &&& v_fed_kept(new.v_conn_spec(), old.v_conn_spec())
+    // Only the connection of the h3-over-QUIC glue moves: h3's state is the one the caller had.
+    &&& h3s_conn_only(old.h3s, new.h3s)
     // A level whose unread bytes fit `max` is drained; else `max` of them went.
     &&& new.v_conn_spec().v_phase_spec() is Open && old.v_conn_spec().v_crypto_contiguous_spec(level_kind(l))
             <= old.v_conn_spec().v_crypto_base_spec(level_kind(l)) + max

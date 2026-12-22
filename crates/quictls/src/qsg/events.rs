@@ -5,6 +5,8 @@
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_kp::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::h3s_conn_only;
 #[allow(unused_imports)]
 use quic::api::p4d::H3sKpApi;
 #[cfg(verus_keep_ghost)]
@@ -117,6 +119,7 @@ pub open spec fn apply_inv(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTls
     &&& kp_step(s, v)
     &&& c.v_phase_spec() is Open
     &&& v_fed_kept(c, o)
+    &&& h3s_conn_only(s.h3s, v.h3s)
     &&& c.v_out_log() == o.v_out_log()
     &&& (v_spec_key_events(dv).0 || v_spec_key_events(dv).1) ==> c.v_crypto_end_spec(PacketKind::Initial)
         <= c.v_crypto_base_spec(PacketKind::Initial) && c.v_crypto_end_spec(PacketKind::Initial) <= v.fed_i
@@ -140,6 +143,7 @@ pub open spec fn apply_stop(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTl
     })
     &&& kp_step(s, v)
     &&& v_fed_kept(c, s.h3s.conn)
+    &&& h3s_conn_only(s.h3s, v.h3s)
     &&& c.v_out_log() == s.h3s.conn.v_out_log()
     &&& c.v_phase_spec() is Closing
     &&& c.v_close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty() && allowed_qs_apply_err(s, dv, code)
@@ -524,6 +528,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 ..old(self).view()
             }),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
             // Acceptance (the 9c lift): a stop only for a refusal `allowed_qs_apply_err` names, with its code.

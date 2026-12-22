@@ -7,6 +7,8 @@ use super::conn_step::*;
 #[allow(unused_imports)]
 use crate::conn::*;
 use super::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use super::h3s_closes::h3s_pump_closes;
 use super::h3s_ensures::*;
 use super::h3s_view::SpecH3Server;
 use super::pipe_step::*;
@@ -38,13 +40,16 @@ pub open spec fn h3s_conn_only(old: SpecH3Server, new: SpecH3Server) -> bool {
     new == (SpecH3Server { conn: new.conn, ..old })
 }
 
-/// `pump`: H3Server's ensures, and the reset-id set (9b4 D12) is not its to change.
+/// `pump`: H3Server's ensures, the closes h3's errors make, and the reset-id set (9b4 D12) is not its to change.
 #[verifier::opaque]
 pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
     &&& h3s_ensures_pump(old, new, a0, a1)
     &&& new.reset_ids == old.reset_ids
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+    // S3 (RFC 9114 §8): an HTTP/3 or QPACK connection error h3 reports closes with exactly its code, and nothing else
+    // the pump does closes but the start gate.
+    &&& h3s_pump_closes(old, new)
 }
 
 /// `on_datagram`: the connection's step on the packets, then `pump` from there.
