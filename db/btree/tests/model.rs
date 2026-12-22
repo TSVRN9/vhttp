@@ -30,6 +30,7 @@ impl Counting {
 
 impl PageStore for Counting {
     type Err = ();
+    type Base = ();
     fn read(&mut self, id: u64) -> Result<Vec<u8>, ()> {
         self.reads += 1;
         self.tick()?;

@@ -130,6 +130,22 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
         self.p.past()
     }
 
+    /// What the two devices are now.
+    pub closed spec fn devices(&self) -> Moment {
+        self.p.devices()
+    }
+
+    pub proof fn lemma_devices(&self)
+        requires
+            self.wf(),
+            !self.dead(),
+        ensures
+            self.past().len() > 0,
+            self.past().last() == self.devices(),
+    {
+        self.p.lemma_devices();
+    }
+
     pub proof fn lemma_hist(&self)
         ensures
             self.hist() == self.past().map_values(|m: Moment| recovers_to(m)),

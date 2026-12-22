@@ -341,6 +341,22 @@ impl<L: Disk, P: Disk> Vol<L, P> {
         self.duo.past()
     }
 
+    /// What the two devices are now.
+    pub closed spec fn devices(&self) -> Moment {
+        self.duo.now()
+    }
+
+    pub proof fn lemma_devices(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            self.past().len() > 0,
+            self.past().last() == self.devices(),
+    {
+        self.duo.lemma_inv();
+    }
+
     pub open spec fn hist(&self) -> History<Pgs> {
         hist_of(self.past())
     }

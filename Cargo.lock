@@ -242,6 +242,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dbkv"
+version = "0.1.0"
+dependencies = [
+ "db-disk",
+ "db-disk-file",
+ "db-query",
+ "db-txn",
+ "dbpager",
+ "dbspec",
+ "vstd",
+]
+
+[[package]]
 name = "dbpager"
 version = "0.1.0"
 dependencies = [

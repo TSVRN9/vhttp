@@ -25,6 +25,7 @@ pub open spec fn atomic<S>(h0: History<S>, h1: History<S>, old: S, new: S) -> bo
 
 /// Why an operation did not happen. After `Io` from a mutating call the object is dead (its outcome is unknown until
 /// the database is opened again); the others change nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DbError {
     Io,
     /// A page could not be read; what is stored is as it was.

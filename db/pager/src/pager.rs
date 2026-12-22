@@ -351,6 +351,22 @@ impl<L: Disk, P: Disk> Pager<L, P> {
         self.vol.past()
     }
 
+    /// What the two devices are now.
+    pub closed spec fn devices(&self) -> Moment {
+        self.vol.devices()
+    }
+
+    pub proof fn lemma_devices(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            self.past().len() > 0,
+            self.past().last() == self.devices(),
+    {
+        self.vol.lemma_devices();
+    }
+
     pub proof fn lemma_past(&self)
         ensures
             self.hist() == hist_of(self.past()),

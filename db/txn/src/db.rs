@@ -112,6 +112,18 @@ impl<S: VersionedStore> TxnDb<S> {
         self.store.hist()
     }
 
+    pub closed spec fn store(&self) -> S {
+        self.store
+    }
+
+    pub proof fn lemma_store(&self)
+        ensures
+            self.hist() == self.store().hist(),
+            self.dead() == self.store().view().dead,
+            self.inv() ==> self.store().inv(),
+    {
+    }
+
     /// The store failed: only `abort` may be called, until the database is opened again.
     pub closed spec fn dead(&self) -> bool {
         self.store.view().dead
