@@ -62,7 +62,7 @@ Read, not yet lemmas:
 
 ## Findings against `master::master` (statement at 2bc0a9be; `turn` ensures its clauses T1, F and G)
 
-Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `rtt.rs`, `timers.rs`, `drops.rs`, `outgoing.rs`, `stuck.rs`):
+Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `rtt.rs`, `timers.rs`, `drops.rs`, `outgoing.rs`, `stuck.rs`, `idlimit.rs`):
 
 | id | What the statement allows | Lemma | RFC |
 |----|---------------------------|-------|-----|
@@ -84,6 +84,7 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-58 | A packet may retire the very ID it is sent to. | `outgoing::lemma_retires_its_own` | 9000 §19.16 |
 | MM-59 | A datagram that elicits nothing (padded ACKs) uses none of what a PTO allows past the window and the burst limit, so any number may go while an acknowledgement is owed. | `outgoing::lemma_probes_unspent` | 9002 §6.2.4, §7 |
 | MM-60 | No move left: a client that moves to a new address with another of our IDs, and has given us no unused ID of its own, can be sent nothing (the statement agrees), but the server may not wait either, nor drop, nor close. The RFC has it wait in silence, which ours does (`assign_dcid`). Any client can bring it about. | `stuck::lemma_no_packet`, `lemma_no_ack_elsewhere`, `lemma_no_wait`, `lemma_no_drop`, `lemma_no_close` | 9000 §9.3 |
+| MM-61 | Too strict: `their_seqs` counts an ID of the client's as active until the client itself has us retire it, so the ID it gives in place of one we retired of our own accord is past the limit and must end the connection. | `idlimit::lemma_replacement_punished` | 9000 §5.1.1 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it.

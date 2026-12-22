@@ -17,6 +17,7 @@ pub mod goaway;
 pub mod goodbye;
 pub mod hello;
 pub mod http;
+pub mod idlimit;
 pub mod keys;
 pub mod master_rejects;
 pub mod master_runs;
