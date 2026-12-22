@@ -61,3 +61,40 @@ One thing leaked in: Verus's enum macro writes accessors in the order of a `Hash
 different text for 282 of 1,486 checks. The key does not leave it out (another order is another query, and may take Z3 another path).
 Instead `tools/incr/fixhash.c`, preloaded by `incr.sh`, gives std the same hash keys in each run. Adding or removing an enum may still
 reorder the enums after it in that crate. `docs/rca/2026-11-16-smt-order-fragility.md`, incident 15.
+
+### On real batches
+
+Whole-batch merges, old text against new (Z3 replaced by a stub that answers nothing, so only the text is compared):
+
+| Merge | Crates it touched | Checks replayed |
+|---|---|---|
+| 07486b9d (45 files, byteq's among them) | all but ctcore, ctmir | 9,258 of 10,208 (91%): byteq 143 of 203, h3 949 of 1,486, tls 849 of 981, quic 4,161 of 4,336, quictls 274 of 320, crypto, loader, wire and shell all |
+| 4c6b2e5d (66 files, 45 of them quic's) | quic (measured), quictls, shell | 2,718 of quic's 4,376 (62%) |
+
+A weaker key per check (its context only, not the queries before it in the process) replayed no check more in either, so the exact key stays.
+It also covers the seeds: a fn whose text is unchanged is answered under all five.
+
+## Which modules a change reaches (`tools/incr/affected.py`)
+
+With Z3 replayed, the front end is what is left: quic alone takes about 355 CPU s, some 2 s for each of its modules, to write
+text of which nearly all is known. A crate's `.vir` file cannot say what changed: it differs between two builds of one source (spans, order).
+So `affected.py` reads the sources. A module's queries come from its own text and from the declarations it reaches; the body of an exec or proof fn is read by
+no other module. It drops comments and those bodies, compares each declaration with the base commit's, and follows names: a declaration that mentions a
+changed one is changed, a module that mentions one is reached. A method name that several types have counts only where its type is named.
+
+| Merge | Modules whose text really changed | Named | Missed |
+|---|---|---|---|
+| 07486b9d, 8 crates, 357 modules | 21 | 22 | 0 |
+| 4c6b2e5d, quic, 170 modules | 76 | 142 (so the whole crate is run) | 2, had it not been |
+
+It is a guess on names, so it may miss a module. That is allowed for `ready.sh` only: the batch gate runs every crate whole.
+
+## Three speeds
+
+| | Runs | Cost |
+|---|---|---|
+| development | `scripts/quick.sh CRATE/MOD` through the cache | seconds to a minute |
+| before a `Ready:` line | `scripts/ready.sh`: reached modules under seed 0, seeds 1 to 4 for the Z3 texts that hold a fn of 4,000,000 rlimit or more (`tools/incr/dear.py`), the build, the tests, the cheap gates, side by side | 143 s for a change to one shell module on a cold cache |
+| batch | every gate, five seeds, through the cache; `verify.sh` without it | the rest |
+
+Not taken: `-V spinoff-all` (a finer unit of replay, but twice the front end: 112 against 53 CPU s on h3). Taken: tcmalloc under every run (18% less CPU in h3's front end).

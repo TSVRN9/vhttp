@@ -126,6 +126,10 @@ crate.
      (`s0 == r[0].0`, the walk's smallest `== r[i].0`, both components of `ack_pairs(r)[i]`, the order facts of
      `ranges_ok`), and keeps the spinoff; seed 1 is then 0.10M. The seeds gate caught it before any commit.
   15. Two runs of one h3 source sent Z3 different text for 282 of its 1,486 checks (cl-incr, 2026-12-22). Verus's macro for enums
+  16. The seed gate never replayed shell or loader: each had five whole Verus runs (cl-incr, 2026-12-22). `tools/rlreplay.py` read the
+      log's module line as `module NAME`, and a crate with a check in its root module logs `root module`; it refused, said so in a
+      line nobody reads in a green run, and Verus judged every seed. So nothing was missed, only paid for. Closed: the root module is read, and
+      the replay's demo fixture (`tools/gate-demos/rlreplay/mk.py`) now has its bit-vector query there, so the demo that wants both seeds replayed fails without it.
      (`verus_builtin_macros`, `enum_synthesize.rs`: a std `HashMap` of the fields) writes an enum's `arrow_*` accessors in
      an order that is random per process, and the order reaches the declarations of every module that uses the enum. So a verdict was
      never quite reproducible: the run of record draws an order nobody ran before, and all five seeds of `rlimit-seeds.sh` share the
