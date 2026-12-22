@@ -283,11 +283,11 @@ pub proof fn lemma_feed_cost_le(l: Level, m: nat)
 {
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x1087719c00);
-    assert(x_apply(EV_CAP as nat, 0) == 0x17d19c00);
-    assert(x_feed(Level::Initial, m) == 0x1095c8be08 + 0x100200 * m);
-    assert(x_feed(Level::Handshake, m) == 0x2628be08 + 0x100200 * m);
-    assert(x_feed(Level::OneRtt, m) == 0x2628be08 + 0x100200 * m);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
+    assert(x_feed(Level::Initial, m) == 0x1089c8b3c8 + 0x100800 * m);
+    assert(x_feed(Level::Handshake, m) == 0x1a28b3c8 + 0x100800 * m);
+    assert(x_feed(Level::OneRtt, m) == 0x1a28b3c8 + 0x100800 * m);
 }
 
 /// The refeed of a stashed datagram costs at most a full UDP payload's.
@@ -299,9 +299,9 @@ pub proof fn lemma_refeed_cost_le(d: nat)
 {
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(x_apply(EV_CAP as nat, 0) == 0x17d19c00);
-    assert(x_feed(Level::OneRtt, d) == 0x2628be08 + 0x100200 * d);
-    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x2628be08 + 0x100200 * MAX_UDP_PAYLOAD);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
+    assert(x_feed(Level::OneRtt, d) == 0x1a28b3c8 + 0x100800 * d);
+    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a28b3c8 + 0x100800 * MAX_UDP_PAYLOAD);
 }
 
 /// `pump_drain`'s charge: the phase, the droppable test and the drain step.
@@ -324,6 +324,14 @@ pub open spec fn x_pump_refeed() -> nat {
     2 * k_h3s() + 1 + x_refeed(MAX_UDP_PAYLOAD as nat, MAX_UDP_PAYLOAD as nat) + x_aead()
 }
 
+/// `pump_run`'s charge on `e` events held: its parts, and `settle`'s pump on those plus what `backlog_step`
+/// (`B_PUMP + 1`) and the refeed (a UDP payload) queued.
+pub open spec fn x_pump_run(e: nat) -> nat {
+    x_pump_drain() + x_pump_step() + x_pump_crypto() + x_pump_refeed() + x_settle(
+        e + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat,
+    )
+}
+
 /// `pump_backlog`'s ledger (ruling QSG-R2): the parts above, and `settle`'s pump on the
 /// events held before plus what `backlog_step` (`B_PUMP + 1`) and the refeed (a UDP payload) queued.
 pub proof fn lemma_ledger_pump(e: nat, n: nat)
@@ -336,11 +344,11 @@ pub proof fn lemma_ledger_pump(e: nat, n: nat)
     lemma_cost_floor(0, 3 * B_PUMP as nat + MAX_UDP_PAYLOAD as nat + e, n);
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2002200);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x1087719c00);
-    assert(x_apply(EV_CAP as nat, 0) == 0x17d19c00);
-    assert(x_feed(Level::Initial, B_PUMP as nat) == 0x1095c8be08 + 0x100200 * 4096);
-    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x2628be08 + 0x100200 * 65535);
+    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
+    assert(x_feed(Level::Initial, B_PUMP as nat) == 0x1089c8b3c8 + 0x100800 * 4096);
+    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a28b3c8 + 0x100800 * 65535);
     assert(x_aead() <= 0x300_0000);
     assert(k_rx(MAX_UDP_PAYLOAD as nat) <= 0x20_0000_0000);
     let l = e + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat;
@@ -924,6 +932,94 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
     }
 
+    /// `pump_backlog` up to TLS's feed: h3's drain, `backlog_step`, one level's CRYPTO. `(drained, was)` and the servers
+    /// after the first two.
+    #[verifier::spinoff_prover]
+    fn pump_front(&mut self, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (res: (
+        bool,
+        bool,
+        Ghost<(SpecQuicServer, SpecQuicServer)>,
+    ))
+        requires
+            old(self).wf(),
+            old(b).n() >= x_pump_drain() + x_pump_step() + x_pump_crypto(),
+        ensures
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            final(self).stash == old(self).stash,
+            opt_kp_wf(final(self).kp),
+            qsg_core_ok(final(self).view()),
+            final(self).view().keys.len() == 3,
+            v_crypto_held_ok(final(self).view().h3s.conn),
+            v_loads_ok(final(self).view().h3s.conn),
+            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + B_PUMP as nat + 1,
+            h3_load_ok(old(self).view().h3s.h3),
+            h3_load_ok(res.2@.1.h3s.h3),
+            h3_load_ok(final(self).view().h3s.h3),
+            drain_post(old(self).view(), res.2@.0, res.0),
+            step_post(res.2@.0, res.2@.1),
+            crypto_post(res.2@.1, final(self).view()),
+            pump_feed(res.2@.1, final(self).view(), now, qs_rand(*r)),
+            res.1 == res.2@.1.h3s.conn.v_live(PacketKind::OneRtt),
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
+            kp_ok(old(self).view()),
+            kp_step(res.2@.0, res.2@.1),
+            kp_step(res.2@.1, final(self).view()),
+            kp_step(old(self).view(), final(self).view()),
+            kp_pre(final(self).view()),
+            old(b).n() - final(b).n() <= x_pump_drain() + x_pump_step() + x_pump_crypto(),
+    {
+        let ghost v0 = self.view();
+        let drained = self.pump_drain(Tracked(b));
+        let ghost va = self.view();
+        let was = self.pump_step(Tracked(b));
+        let ghost v1 = self.view();
+        self.pump_crypto(now, r, was, Tracked(b));
+        let ghost v2 = self.view();
+        proof {
+            lemma_cids_by_trans(v0.h3s.conn, v1.h3s.conn, v2.h3s.conn, qs_rand_cids(qs_rand(*r)));
+            lemma_kp_same(v0, va);
+            lemma_kp_step_trans(v0, va, v1);
+            lemma_kp_step_trans(v0, v1, v2);
+            lemma_kp_step_pre(v0, v2);
+        }
+        (drained, was, Ghost((va, v1)))
+    }
+
+    /// `pump_backlog` within its parts' charges.
+    #[verifier::spinoff_prover]
+    fn pump_run(&mut self, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (res: (
+        CapVec<AppEvent>,
+        Ghost<(nat, nat, nat)>,
+    ))
+        requires
+            old(self).wf(),
+            old(b).n() >= x_pump_run(qs_events(old(self).view())),
+        ensures
+            final(self).wf(),
+            res.0.wf(),
+            res.0.cap() <= qs_ev_cap(),
+            pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
+            old(b).n() - final(b).n() <= x_pump_run(qs_events(old(self).view())),
+    {
+        hide(qs_ensures_settle);
+        let ghost v0 = self.view();
+        let (drained, was, gs) = self.pump_front(now, r, Tracked(b));
+        let ghost v2 = self.view();
+        let refed = self.pump_refeed(was, now, r, Tracked(b));
+        let ghost v3 = self.view();
+        proof {
+            lemma_settle_mono(qs_events(v3), qs_events(v0) + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat);
+            lemma_cids_by_trans(v0.h3s.conn, v2.h3s.conn, v3.h3s.conn, qs_rand_cids(qs_rand(*r)));
+        }
+        let ev = self.settle(Tracked(b));
+        proof {
+            self.s.lemma_wf();
+            lemma_pump_post(v0, gs@.0, gs@.1, v2, v3, self.view(), drained, refed, was, now, qs_rand(*r), ev@);
+        }
+        (ev, Ghost(pump_prog(gs@.0, gs@.1, v2, drained)))
+    }
+
     /// One bounded step of backlog (D13, `QuicServerApi::pump_backlog`): h3's drain, the connection's
     /// `backlog_step`, one level's CRYPTO feed, the stash's refeed, then `settle`.
     #[verifier::spinoff_prover]
@@ -941,36 +1037,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
             old(b).n() - final(b).n() <= x_qs_pump(old(self).view(), old(self).mem_len()),
     {
-        hide(qs_ensures_settle);
-        let ghost v0 = self.view();
+        hide(qsg_inv);
         proof {
-            lemma_ledger_pump(qs_events(v0), self.mem_len());
+            lemma_ledger_pump(qs_events(self.view()), self.mem_len());
         }
-        let drained = self.pump_drain(Tracked(b));
-        let ghost va = self.view();
-        let was = self.pump_step(Tracked(b));
-        let ghost v1 = self.view();
-        self.pump_crypto(now, r, was, Tracked(b));
-        let ghost v2 = self.view();
-        let refed = self.pump_refeed(was, now, r, Tracked(b));
-        let ghost v3 = self.view();
-        proof {
-            lemma_settle_mono(qs_events(v3), qs_events(v0) + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat);
-        }
-        proof {
-            let ks = qs_rand_cids(qs_rand(*r));
-            lemma_cids_by_trans(v0.h3s.conn, v1.h3s.conn, v2.h3s.conn, ks);
-            lemma_cids_by_trans(v0.h3s.conn, v2.h3s.conn, v3.h3s.conn, ks);
-            lemma_kp_same(v0, va);
-            lemma_kp_step_trans(v0, va, v1);
-            lemma_kp_step_trans(v0, v1, v2);
-        }
-        let ev = self.settle(Tracked(b));
-        proof {
-            self.s.lemma_wf();
-            lemma_pump_post(v0, va, v1, v2, v3, self.view(), drained, refed, was, now, qs_rand(*r), ev@);
-        }
-        (ev, Ghost(pump_prog(va, v1, v2, drained)))
+        self.pump_run(now, r, Tracked(b))
     }
 }
 

@@ -545,7 +545,7 @@ pub proof fn lemma_step_facts(
 }
 
 /// The events of one step: the HelloRetryRequest, the five-event flight, or `Complete`.
-proof fn lemma_step_events(
+pub proof fn lemma_step_events(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
     s: SpecServerHs,
