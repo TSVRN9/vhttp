@@ -604,7 +604,7 @@ impl Streams {
                 &&& final(self).rx_uni == old(self).rx_uni
                 &&& qs4_rx_kept(*old(self), *final(self))
                 // QS-4b: the FIN written is recorded.
-                &&& final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ }
+                &&& final(self).fins@ == if r is Ok { hist_write(old(self).fins@, id, data@, fin) } else { old(self).fins@ }
                 &&& final(self).released == old(self).released
                 &&& r is Ok <==> match old(self).tx_part(id) {
                     Some(p) => write_ok(p, data@.len()),
@@ -660,10 +660,9 @@ impl Streams {
         }
         let ghost ne = e;
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
-        if fin {
-            self.fins = Ghost(self.fins@.insert(k));
-        }
+        self.fins = Ghost(hist_write(self.fins@, k, data@, fin));
         proof {
+            lemma_wrote_part(s0.entries@, i as int, s0.resets@, s0.removed@, s0.fins@);
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             assert(ne.recv == s0.entries@[i as int].recv);
             if let Some(r) = ne.recv {
@@ -698,7 +697,7 @@ impl Streams {
             final(self).rx_conn == old(self).rx_conn,
             qs4_rx_kept(*old(self), *final(self)),
             // QS-4b: the FIN written is recorded.
-            final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ },
+            final(self).fins@ == if r is Ok { hist_write(old(self).fins@, id, data@, fin) } else { old(self).fins@ },
             final(self).released == old(self).released,
             final(self).q == old(self).q,
             final(self).rx_bidi == old(self).rx_bidi,
@@ -747,10 +746,10 @@ impl Streams {
             lemma_entries_bound(s0);
         }
         let Ghost(r) = self.entries.em_insert_due_b(e, Tracked(bud));
-        if fin {
-            self.fins = Ghost(self.fins@.insert(id));
-        }
+        self.fins = Ghost(hist_write(self.fins@, id, data@, fin));
         proof {
+            assert(!created(s0.ids, id));
+            lemma_wrote_none(s0.ids, s0.fins@, id);
             lemma_wt(0, 0, 0, 0);
             lemma_push_local(s0, *self, r as int, e);
             lemma_backlog_ins(s0, *self, r as int, e);

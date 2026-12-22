@@ -1501,8 +1501,8 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
         qs4_rx_kept(s0, s1),
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
-        s0.fins@.subset_of(s1.fins@),
-        forall|x: u64| #[trigger] s1.fins@.contains(x) ==> s0.fins@.contains(x) || fin == Some(x),
+        s0.fins@.fins.subset_of(s1.fins@.fins),
+        forall|x: u64| #[trigger] s1.fins@.fins.contains(x) ==> s0.fins@.fins.contains(x) || fin == Some(x),
         forall|x: u64| #[trigger] s0.resets@.contains_key(x) ==> s1.resets@.contains_key(x),
         forall|x: u64| #[trigger] s1.resets@.contains_key(x) ==> s0.resets@.contains_key(x) || rst == Some(x),
         s1.released == s0.released,
@@ -1521,7 +1521,7 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
         assert(s0.rx_spec(x).events + rx_of(n, x) =~= s0.rx_spec(x).events);
     }
     assert forall|x: u64| #[trigger] s0.fin_sent(x) implies s1.fin_sent(x) by {
-        assert(s0.fins@.contains(x));
+        assert(s0.fins@.fins.contains(x));
     }
 }
 
