@@ -898,21 +898,54 @@ pub(crate) open spec fn c_gctr_w(l: int) -> int {
     1228 * l + 18411
 }
 
-/// `gcm_tag_exec`'s work over `l` octets of AAD and ciphertext; opaque, as `c_gctr_w`.
+/// `gcm_tag_fin`'s work over `l` octets of AAD and ciphertext; opaque, as `c_gctr_w`.
 #[verifier::opaque]
 pub(crate) open spec fn c_tag_w(l: int) -> int {
-    10 * l + 39694
+    10 * l + 480
 }
 
-// SP 800-38D §7.1 steps 1, 2, 5, 6: the tag GCTR_K(J0, GHASH_H(A || 0^v || C || 0^u || lengths)).
+/// `gcm_tag_keys`'s work: two AES blocks and two 16-octet loads; opaque, as `c_gctr_w`.
+#[verifier::opaque]
+pub(crate) open spec fn c_tag_keys() -> int {
+    39214
+}
+
+/// The hash subkey H as its 128-bit integer and the tag's mask E_K(J0): what `gcm_tag_fin` needs of the key.
+pub(crate) open spec fn tag_keys_ok(h: u128, ks: Seq<u8>, key: Seq<u8>, nonce: Seq<u8>) -> bool {
+    &&& h as nat == os2ip(spec_aes128_encrypt(key, Seq::new(16, |i: int| 0u8)))
+    &&& ks == spec_aes128_encrypt(key, nonce + i2osp(1, 4))
+}
+
+/// SP 800-38D §7.1 step 1 and step 6's one counter block: two AES blocks, once for all the tags under one key and nonce.
+#[ct::secret(rk, nonce)]
+pub(crate) fn gcm_tag_keys(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, nonce: &[u8]) -> (r: (u128, [u8; 16], Ghost<nat>))
+    requires
+        rk_ok(rk@, key),
+        nonce@.len() == 12,
+    ensures
+        tag_keys_ok(r.0, r.1@, key, nonce@),
+        r.2@ <= c_tag_keys(),
+{
+    hide(spec_aes128_encrypt);
+    hide(key_word);
+    reveal(c_tag_keys);
+    // H = CIPH_K(0^128)
+    let zero = [0u8; 16];
+    assert(zero@ =~= Seq::new(16, |i: int| 0u8));
+    let (mut hb, Ghost(w1)) = encrypt_rk(rk, Ghost(key), &zero);
+    let (h, Ghost(w2)) = load_be128(hb.as_slice(), 0);
+    assert(hb@.subrange(0, 16) =~= hb@);
+    let (cb, Ghost(w3)) = ctr_block(nonce, 1);
+    let (ks, Ghost(w4)) = encrypt_rk(rk, Ghost(key), &cb);
+    // H's octets (tr-43)
+    wipe16(&mut hb);
+    assert(hb@ == zeroed(16));
+    (h, ks, Ghost(w1 + w2 + w3 + w4))
+}
+
+/// SP 800-38D §7.1 steps 1, 2, 5, 6: the tag GCTR_K(J0, GHASH_H(A || 0^v || C || 0^u || lengths)).
 #[ct::secret(rk, nonce, aad, c)]
-pub(crate) fn gcm_tag_exec(
-    rk: &[u8; 176],
-    Ghost(key): Ghost<Seq<u8>>,
-    nonce: &[u8],
-    aad: &[u8],
-    c: &[u8],
-) -> (t: ([u8; 16], Ghost<nat>))
+pub(crate) fn gcm_tag_exec(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, nonce: &[u8], aad: &[u8], c: &[u8]) -> (t: ([u8; 16], Ghost<nat>))
     requires
         rk_ok(rk@, key),
         nonce@.len() == 12,
@@ -920,7 +953,36 @@ pub(crate) fn gcm_tag_exec(
         c@.len() <= GCM_MAX_PT_LEN,
     ensures
         t.0@ == gcm_tag(key, nonce@, aad@, c@),
-        // two AES blocks (H and the J0 block), two GHASH runs, the lengths block, the counter block, the xor
+        t.1@ <= c_tag_keys() + c_tag_w(aad@.len() + c@.len() as int),
+{
+    hide(gcm_tag);
+    let (h, mut ks, Ghost(w0)) = gcm_tag_keys(rk, Ghost(key), nonce);
+    let (t, Ghost(w)) = gcm_tag_fin(h, &ks, Ghost(key), Ghost(nonce@), aad, c);
+    // E_K(J0), the tag's mask (tr-43)
+    wipe16(&mut ks);
+    assert(ks@ == zeroed(16));
+    (t, Ghost(w0 + w))
+}
+
+/// The tag from H and E_K(J0) (`gcm_tag_keys`).
+#[ct::secret(h, ks, aad, c)]
+#[inline(never)]
+pub(crate) fn gcm_tag_fin(
+    h: u128,
+    ks: &[u8; 16],
+    Ghost(key): Ghost<Seq<u8>>,
+    Ghost(nonce): Ghost<Seq<u8>>,
+    aad: &[u8],
+    c: &[u8],
+) -> (t: ([u8; 16], Ghost<nat>))
+    requires
+        tag_keys_ok(h, ks@, key, nonce),
+        nonce.len() == 12,
+        aad@.len() <= MAX_INPUT_LEN,
+        c@.len() <= GCM_MAX_PT_LEN,
+    ensures
+        t.0@ == gcm_tag(key, nonce, aad@, c@),
+        // two GHASH runs, the lengths block, the xor
         t.1@ <= c_tag_w(aad@.len() + c@.len() as int),
 {
     hide(spec_aes128_encrypt);
@@ -929,12 +991,6 @@ pub(crate) fn gcm_tag_exec(
     hide(ghash);
     hide(gctr);
     reveal(c_tag_w);
-    // SP 800-38D §7.1 step 1: H = CIPH_K(0^128).
-    let zero = [0u8; 16];
-    assert(zero@ =~= Seq::new(16, |i: int| 0u8));
-    let (mut hb, Ghost(w1)) = encrypt_rk(rk, Ghost(key), &zero);
-    let (h, Ghost(w2)) = load_be128(hb.as_slice(), 0);
-    assert(hb@.subrange(0, 16) =~= hb@);
     let ghost pa = aad@ + zero_pad16(aad@);
     let ghost pc = c@ + zero_pad16(c@);
     let ghost ls = i2osp(8 * aad@.len(), 8) + i2osp(8 * c@.len(), 8);
@@ -983,16 +1039,14 @@ pub(crate) fn gcm_tag_exec(
     }
     let (y, Ghost(w6)) = gf128_mul_exec(y ^ lbv, h);
     // SP 800-38D §7.1 step 6: T = GCTR_K(J0, S), one full block.
-    let (cb, Ghost(w7)) = ctr_block(nonce, 1);
-    let (mut ks, Ghost(w8)) = encrypt_rk(rk, Ghost(key), &cb);
     let yb = store_be128(y);
-    let ghost mut work: nat = w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8;
+    let ghost mut work: nat = w3 + w4 + w5 + w6;
     let mut t = [0u8; 16];
     let mut i: usize = 0;
     while i < 16
         invariant
             i <= 16,
-            work == w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + i,
+            work == w3 + w4 + w5 + w6 + i,
             forall|k: int| 0 <= k < i ==> #[trigger] t@[k] == yb@[k] ^ ks@[k],
         decreases 16 - i,
     {
@@ -1003,12 +1057,8 @@ pub(crate) fn gcm_tag_exec(
         }
     }
     proof {
-        lemma_tag_gctr(key, nonce@, y, yb@, ks@, t@);
+        lemma_tag_gctr(key, nonce, y, yb@, ks@, t@);
     }
-    // H and E_K(J0): the authentication key and the tag's mask (tr-43)
-    wipe16(&mut hb);
-    wipe16(&mut ks);
-    assert(hb@ == zeroed(16) && ks@ == zeroed(16));
     (t, Ghost(work))
 }
 

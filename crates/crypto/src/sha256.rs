@@ -585,31 +585,25 @@ fn load_block(src: &[u8], off: usize) -> (res: ([u8; 64], Ghost<nat>))
         res.0@ == src@.subrange(off as int, off + 64),
         res.1@ == 16,
 {
-    // One rebound 64-byte view: every load below is then bounded by the constant 64, not by off + i against src.len().
-    assert(off + 64 <= src.len());
-    // A bounds-checked read of src[off]: its compare (off < src.len(), one register) bounds off, so off + 64 below
-    // cannot wrap in CT-ASM's view even where the caller's loop index is widened.
-    let _first = src[off];
-    let e = off + 64;
-    let w = vstd::slice::slice_subrange(src, off, e);
     let mut blk = [0u8; 64];
     let mut t: usize = 0;
     while t < 16
         invariant
             t <= 16,
-            w@.len() == 64,
+            off + 64 <= src@.len(),
             blk@.len() == 64,
-            forall|j: int| 0 <= j < 4 * t ==> blk@[j] == w@[j],
+            forall|j: int| 0 <= j < 4 * t ==> blk@[j] == src@[off + j],
         decreases 16 - t,
     {
-        assert(4 * t + 3 < 64);
-        blk[4 * t] = w[4 * t];
-        blk[4 * t + 1] = w[4 * t + 1];
-        blk[4 * t + 2] = w[4 * t + 2];
-        blk[4 * t + 3] = w[4 * t + 3];
+        assert(off + 64 <= src.len());
+        // read out of line (`byte_at`): each octet's bounds compare is beside its load
+        blk[4 * t] = byte_at(src, off + 4 * t);
+        blk[4 * t + 1] = byte_at(src, off + 4 * t + 1);
+        blk[4 * t + 2] = byte_at(src, off + 4 * t + 2);
+        blk[4 * t + 3] = byte_at(src, off + 4 * t + 3);
         t += 1;
     }
-    assert(blk@ =~= w@);
+    assert(blk@ =~= src@.subrange(off as int, off + 64));
     (blk, Ghost(16))
 }
 

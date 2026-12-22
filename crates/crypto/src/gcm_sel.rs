@@ -224,7 +224,7 @@ fn keep_sel(y: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>, x: &mut [u8]) -> (wk: Gh
 }
 
 /// The sum of `aes128_gcm_seal_sel`'s callees' work before its output loops (private: no object code).
-proof fn lemma_seal_work(e: int, lo: int, n: int, wr: nat, wx: nat, wg: nat, w0: nat, w1: nat, w2: nat, w3: nat, ws: nat)
+proof fn lemma_seal_work(e: int, lo: int, n: int, wr: nat, wx: nat, wg: nat, wk: nat, w0: nat, w1: nat, w2: nat, w3: nat, ws: nat)
     requires
         n == e - lo - 1,
         0 <= lo,
@@ -232,26 +232,29 @@ proof fn lemma_seal_work(e: int, lo: int, n: int, wr: nat, wx: nat, wg: nat, w0:
         wr <= c_expand(),
         wx == e - lo,
         wg <= c_gctr_w(n),
+        wk <= c_tag_keys(),
         w0 <= c_tag_w((lo + 1) + n),
         w1 <= c_tag_w((lo + 2) + (n - 1)),
         w2 <= c_tag_w((lo + 3) + (n - 2)),
         w3 <= c_tag_w((lo + 4) + (n - 3)),
         ws == 16,
     ensures
-        wr + wx + (n + 1) + wg + w0 + w1 + w2 + w3 + ws + 1 + e + 16 <= 1300 * e + 200000,
+        wr + wx + (n + 1) + wg + wk + w0 + w1 + w2 + w3 + ws + 1 + e + 16 <= 1300 * e + 200000,
 {
     reveal(c_gctr_w);
     reveal(c_tag_w);
+    reveal(c_tag_keys);
 }
 
 /// `aes128_gcm_open_sel`'s work at its early return: the key schedule, the four tags, the selection, the compare
 /// (private: no object code).
-proof fn lemma_open_work_tag(l: int, lo: int, n: int, wr: nat, w0: nat, w1: nat, w2: nat, w3: nat, ws: nat, wn: nat)
+proof fn lemma_open_work_tag(l: int, lo: int, n: int, wr: nat, wh: nat, w0: nat, w1: nat, w2: nat, w3: nat, ws: nat, wn: nat)
     requires
         n == l - 16 - lo - 1,
         0 <= lo,
         lo + 20 <= l,
         wr <= c_expand(),
+        wh <= c_tag_keys(),
         w0 <= c_tag_w((lo + 1) + n),
         w1 <= c_tag_w((lo + 2) + (n - 1)),
         w2 <= c_tag_w((lo + 3) + (n - 2)),
@@ -259,9 +262,10 @@ proof fn lemma_open_work_tag(l: int, lo: int, n: int, wr: nat, w0: nat, w1: nat,
         ws == 16,
         wn == 16,
     ensures
-        wr + w0 + w1 + w2 + w3 + ws + wn <= 1300 * l + 200000 - (1232 * l + 18413),
+        wr + wh + w0 + w1 + w2 + w3 + ws + wn <= 1300 * l + 200000 - (1232 * l + 18413),
 {
     reveal(c_tag_w);
+    reveal(c_tag_keys);
 }
 
 /// `aes128_gcm_open_sel`'s work at its last return: then the shift, y's n + 1, GCTR and the keep (private).
@@ -379,18 +383,20 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
         assert(ys@.take(pt.len() as int) == c);
     }
     // SP 800-38D §7.1 steps 4-7 at each candidate split
-    let (t0, Ghost(w0)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 1), vstd::slice::slice_subrange(ys, 0, n));
-    let (t1, Ghost(w1)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 2), vstd::slice::slice_subrange(ys, 0, n - 1));
-    let (t2, Ghost(w2)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 3), vstd::slice::slice_subrange(ys, 0, n - 2));
-    let (t3, Ghost(w3)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 4), vstd::slice::slice_subrange(ys, 0, n - 3));
-    // the key schedule holds the key (tr-43)
+    let (h, mut ks, Ghost(wk)) = gcm_tag_keys(&rk, Ghost(key@), nonce);
+    let (t0, Ghost(w0)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 1), vstd::slice::slice_subrange(ys, 0, n));
+    let (t1, Ghost(w1)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 2), vstd::slice::slice_subrange(ys, 0, n - 1));
+    let (t2, Ghost(w2)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 3), vstd::slice::slice_subrange(ys, 0, n - 2));
+    let (t3, Ghost(w3)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 4), vstd::slice::slice_subrange(ys, 0, n - 3));
+    // the key schedule holds the key, ks is the tags' mask (tr-43)
     wipe176(&mut rk);
-    assert(rk@ == zeroed(176));
+    wipe16(&mut ks);
+    assert(rk@ == zeroed(176) && ks@ == zeroed(16));
     let (t, Ghost(ws)) = sel_block(&m, Ghost(d), &t0, &t1, &t2, &t3);
     // the key schedule, the shift, y's n + 1, GCTR, the four tags, the selection, out's allocation
-    let ghost mut work: nat = wr + wx + (n as nat + 1) + wg + w0 + w1 + w2 + w3 + ws + 1;
+    let ghost mut work: nat = wr + wx + (n as nat + 1) + wg + wk + w0 + w1 + w2 + w3 + ws + 1;
     proof {
-        lemma_seal_work(e as int, lo as int, n as int, wr, wx, wg, w0, w1, w2, w3, ws);
+        lemma_seal_work(e as int, lo as int, n as int, wr, wx, wg, wk, w0, w1, w2, w3, ws);
         assert(ys@.subrange(0, n - d) =~= ys@.take(pt.len() as int));
         assert(w@.subrange(0, s as int) =~= w@.take(s as int));
         assert(t@ == gcm_tag(key@, nonce@, w@.take(s as int), c));
@@ -524,10 +530,14 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     let e = w.len() - 16;
     let n = e - lo - 1;
     // SP 800-38D §7.2 steps 2, 3, 5-7 at each candidate split
-    let (t0, Ghost(w0)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 1), vstd::slice::slice_subrange(w, lo + 1, e));
-    let (t1, Ghost(w1)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 2), vstd::slice::slice_subrange(w, lo + 2, e));
-    let (t2, Ghost(w2)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 3), vstd::slice::slice_subrange(w, lo + 3, e));
-    let (t3, Ghost(w3)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 4), vstd::slice::slice_subrange(w, lo + 4, e));
+    let (h, mut ks, Ghost(wh)) = gcm_tag_keys(&rk, Ghost(key@), nonce);
+    let (t0, Ghost(w0)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 1), vstd::slice::slice_subrange(w, lo + 1, e));
+    let (t1, Ghost(w1)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 2), vstd::slice::slice_subrange(w, lo + 2, e));
+    let (t2, Ghost(w2)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 3), vstd::slice::slice_subrange(w, lo + 3, e));
+    let (t3, Ghost(w3)) = gcm_tag_fin(h, &ks, Ghost(key@), Ghost(nonce@), vstd::slice::slice_subrange(w, 0, lo + 4), vstd::slice::slice_subrange(w, lo + 4, e));
+    // the tags' mask (tr-43)
+    wipe16(&mut ks);
+    assert(ks@ == zeroed(16));
     let (t, Ghost(ws)) = sel_block(&m, Ghost(d), &t0, &t1, &t2, &t3);
     proof {
         assert(w@.subrange(0, s as int) =~= w@.take(s as int));
@@ -540,9 +550,9 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
         lemma_sel_verdict(key, nonce, w, lo, d, t@);
     }
     let (ne, Ghost(wn)) = tag_ne(&t, w, e);
-    let ghost wt = wr + w0 + w1 + w2 + w3 + ws + wn;
+    let ghost wt = wr + wh + w0 + w1 + w2 + w3 + ws + wn;
     proof {
-        lemma_open_work_tag(w@.len() as int, lo as int, n as int, wr, w0, w1, w2, w3, ws, wn);
+        lemma_open_work_tag(w@.len() as int, lo as int, n as int, wr, wh, w0, w1, w2, w3, ws, wn);
     }
     // the verdict is a value, not a constant at each return (ct-check's MIR model has no tuple constants)
     let ok = !ne;

@@ -3070,7 +3070,9 @@ pub fn reset_scan(toks: &[u8; 128], live: &[u8; 8], tail: &[u8; 16]) -> (r: bool
     hit
 }
 
-/// `a[off..off + 16] == b`: every byte is read, no early exit.
+/// `a[off..off + 16] == b`: every byte is read, no early exit. Out of line, with `a`'s octets read by `byte_at`: each
+/// loop then has one counter and one compare (docs/design/ct-asm.md, octets out of line).
+#[inline(never)]
 #[ct::secret(a, b)] #[ct::public(off)]
 fn ct_eq16_at(a: &[u8], off: usize, b: &[u8; 16]) -> (r: bool)
     requires
@@ -3091,7 +3093,7 @@ fn ct_eq16_at(a: &[u8], off: usize, b: &[u8; 16]) -> (r: bool)
         proof {
             lemma_or_xor(acc, a@[off + i], b@[i as int]);
         }
-        acc = acc | (a[off + i] ^ b[i]);
+        acc = acc | (crypto::bytes::byte_at(a, off + i) ^ b[i]);
         i += 1;
     }
     if acc == 0 {

@@ -249,6 +249,8 @@ proof fn bv_xor8(p: u8, q: u8, s: u8) by (bit_vector)
 }
 
 // FIPS 197 §4.2: constant-time-style GF(2^8) multiplication, 8 masked shift-and-xtime steps.
+// Not inlined: MixColumns' loop then holds no other loop, across which CT-ASM's inference loses its column index.
+#[inline(never)]
 #[ct::secret(a, b)]
 fn gmul_ct(a: u8, b: u8) -> (r: (u8, Ghost<nat>))
     ensures
