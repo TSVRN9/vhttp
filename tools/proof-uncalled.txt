@@ -95,6 +95,7 @@ ctmir::lemma_may_be_exact	parked 2026-12-08: uncalled when the gate came (carryo
 ctmir::lemma_not_stub	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::lemma_nv_add	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::lemma_nv_sub	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ctmir::theorem_typed	the verified checker of typed_in and its call in the report come next (carryover tr-49-stuck)
 h3::lemma_bounded_refines	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::lemma_chunks_mono	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS drain steps): a statement for review; pump_backlog's measure proof uses lemma_h3_drain_count per step
