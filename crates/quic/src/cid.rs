@@ -309,13 +309,13 @@ impl LocalCids {
         lemma_distinct_below(self.pending@, self.next_seq, self.active@);
     }
 
-    /// An active entry holds what was drawn for its sequence number.
+    /// An active entry holds the CID issued under its sequence number.
     pub proof fn lemma_active_drawn(&self)
         requires
             self.wf(),
         ensures
-            forall|i: int| 0 <= i < self.active_spec().len() ==> (#[trigger] self.active_spec()[i]).0 < self.draws().len()
-                && self.draws()[self.active_spec()[i].0 as int] == self.active_spec()[i].1@ + self.active_spec()[i].2@,
+            forall|i: int| 0 <= i < self.active_spec().len() ==> (#[trigger] self.active_spec()[i]).0 < self.issued().len()
+                && self.issued()[self.active_spec()[i].0 as int] == self.active_spec()[i].1@,
     {
     }
 

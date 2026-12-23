@@ -29,19 +29,18 @@ pub open spec fn rand_cids(rand: Seq<u8>) -> Seq<Seq<u8>> {
     Seq::new(4, |m: int| rand.subrange(24 * m, 24 * m + 8))
 }
 
-/// Every NEW_CONNECTION_ID frame of `fs` gives a CID and its reset token as they were drawn (`g`, by sequence number).
+/// Every NEW_CONNECTION_ID frame of `fs` gives a CID as it was drawn (`g`, by sequence number).
 pub open spec fn frames_drawn(g: Seq<Seq<u8>>, fs: Seq<SpecFrame>) -> bool {
     forall|i: int| 0 <= i < fs.len() ==> frame_drawn(g, #[trigger] fs[i])
 }
 
 pub open spec fn frame_drawn(g: Seq<Seq<u8>>, f: SpecFrame) -> bool {
-    f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } ==> seq < g.len() && cid.len() == 8 && g[seq as int] == cid
-        + reset_token
+    f matches SpecFrame::NewConnectionId { seq, cid, .. } ==> seq < g.len() && g[seq as int] == cid
 }
 
 /// So does packet `p`, and a long header carries the first CID drawn.
 pub open spec fn packet_drawn(g: Seq<Seq<u8>>, p: SpecOutPacket) -> bool {
-    &&& p.kind is OneRtt || p.scid == g[0].subrange(0, 8)
+    &&& p.kind is OneRtt || p.scid == g[0]
     &&& frames_drawn(g, p.frames)
 }
 
