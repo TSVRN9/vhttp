@@ -313,8 +313,9 @@ pub fn reset_token(key: &[u8; 16], cid: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
         r.1@ <= TOKEN_WORK,
 {
     let (m, w) = hmac_sha256_work(key.as_slice(), cid);
-    let mut t = [0u8; 16];
-    t.copy_from_slice(slice_subrange(m.as_slice(), 0, 16));
+    let t = [
+        m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15],
+    ];
     proof {
         reveal(rfc_reset_token);
         assert(t@ =~= rfc_reset_token(key@, cid@));

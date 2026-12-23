@@ -465,6 +465,20 @@ proof fn lemma_resets_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             theorem_reset_known(run[i].slots[c].q, cfg.reset_key, d, rnd.tls, k);
         }
     }
+    assert forall|i: int, c: ConnId| 0 <= i < run.len() && #[trigger] run[i].slots.contains_key(c) implies tokens_sent(
+        run[i].slots[c].q,
+        run[i].cfg.reset_key,
+    ) by {
+        assert(slots_at(run[i]));
+        lemma_tokens_sent(run[i].slots[c].q, run[i].cfg.reset_key);
+    }
+    assert forall|j: int| #![trigger units[j]] 0 <= j < units.len() implies (units[j] matches Unit::Datagram { rnd, .. }
+        ==> bits_drawn(run[j].hist, rnd)) by {
+        assert(unit_ok(run[j], units[j], run[j + 1]));
+        if let Unit::Datagram { rnd, .. } = units[j] {
+            lemma_reset_drawn(run[j].hist, rnd);
+        }
+    }
 }
 
 /// A step keeps what a stopping server told its clients (`told_kept`), slot by slot: each connection moved by a relation
