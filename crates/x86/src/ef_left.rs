@@ -334,6 +334,7 @@ proof fn lemma_foot_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, 
         assert forall|x: u64| #[trigger] on_stack(we, x) implies !crate::alloc_rep::own(b1.s0, b1.kn.recs, x as int) && !areas(b1.s0, b1.kn.recs, x as int) by { assert(on_stack(we, x)); }
     }
     assert(may_has(b1, t.funs[c0.f as int].hs@));
+    crate::ef_one::lemma_lone_older(b.mem0, p1.c.mem, b.f);
 }
 
 // ---- the machine ----

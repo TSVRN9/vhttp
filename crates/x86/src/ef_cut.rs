@@ -7,6 +7,8 @@ use crate::ef_act::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_leaf::{lemma_extent, lemma_seen_tight};
 #[cfg(verus_keep_ghost)]
+use crate::ef_one::lone_below;
+#[cfg(verus_keep_ghost)]
 use crate::ef_mem::{aside, private, thm_frame};
 use crate::ef_seg::*;
 use crate::ef_sim::*;
@@ -111,7 +113,7 @@ pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     let u = t.funs[f as int];
     &&& f < t.funs.len() && b.kn == we.kn && b.f == we.f && b.sees == u.sees
     &&& b.s0.mem == b.q.mem && stands(t, we, f, b.lay, b.q.vars, b.lent, b.since)
-    &&& texts(t, b) && deep(we, b) && we.top == b.z.rsp0 + 8 && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay) && b.lay.base == we.base && b.l0.heap == we.heap
+    &&& texts(t, b) && deep(we, b) && we.top == b.z.rsp0 + 8 && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay) && b.lay.base == we.base && b.l0.heap == we.heap && lone_below(b.mem0, b.f)
     &&& forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
     &&& forall|i: int, x: int| 0 <= i < b.low.len() && 0 <= x < b.low[i].locs.len() ==> #[trigger] b.low[i].locs[x] < b.since
     &&& may_has(b, u.hs@) && b.q.gs.len() == 0
@@ -519,6 +521,7 @@ proof fn lemma_foot_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts:
     assert forall|i: int| 0 <= i < V_CUT implies #[trigger] b2.q.vars[i] == b.q.vars[i] by { assert(b.q.vars.take(V_CUT as int)[i] == b.q.vars[i]); }
     assert(b2.q.vars[V_GPR + 7] == b.q.vars[V_GPR + 7]);
     assert(may_has(b2, t.funs[f as int].hs@));
+    crate::ef_one::lemma_lone_calm(b, v, b.f);
     assert(stands(t, we, f, b2.lay, b2.q.vars, b2.lent, b2.since)) by { reveal(stands); }
     assert(texts(t, b2)) by {
         assert forall|j: int| 0 <= j < t.funs.len() implies #[trigger] text(t, b2, j) by {

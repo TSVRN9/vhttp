@@ -170,7 +170,8 @@ pub open spec fn mem_rep(kn: Known, mem: Mem, l: Lie, s: MState) -> bool {
     &&& forall|j: nat, k: nat| #[trigger] seen(mem, l, j) && #[trigger] seen(mem, l, k) && j != k ==> off(extent(mem, l, j), extent(mem, l, k))
     &&& forall|k: nat, a: nat| #[trigger] kn.copy.contains((k, a)) ==> frozen(mem, k) && mem.objs[k as int].live && obj_rep(kn, mem, l, mem.objs[k as int], a, s)
         && forall|i: int| 0 <= i < mem.objs[k as int].size ==> !s.wr.contains(#[trigger] wrap(a + i))
-    &&& forall|k: int| 0 <= k < mem.maps.len() && !ctmir::sem_eff_sys::is_err((#[trigger] mem.maps[k]).1) ==> mapped(s, mem.maps[k].1 as u64, page_up(mem.maps[k].0))
+    &&& forall|k: int| 0 <= k < mem.maps.len() && !ctmir::sem_eff_sys::is_err((#[trigger] mem.maps[k]).1) ==> mem.maps[k].1 + page_up(mem.maps[k].0) <= 0x1_0000_0000_0000_0000 && mem.maps[k].1 <= u64::MAX
+        && mapped(s, mem.maps[k].1 as u64, page_up(mem.maps[k].0))
     &&& l.heap ==> housed(mem, l, s, kn.recs)
 }
 

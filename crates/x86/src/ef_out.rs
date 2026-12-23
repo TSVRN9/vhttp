@@ -16,7 +16,7 @@ use crate::state::{mapped, wrap, writable};
 #[cfg(verus_keep_ghost)]
 use crate::sys::{bytes, can_read, can_write};
 #[cfg(verus_keep_ghost)]
-use crate::whole::mem_apart;
+use crate::ef_one::lone;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::room;
 use ctmir::sem_eff::{Mem, Obj, AB};
@@ -64,21 +64,17 @@ proof fn lemma_obj_at(mem: Mem, a: nat, n: nat, w: bool)
 /// Two live objects that share an address are one.
 proof fn lemma_one(mem: Mem, i: nat, j: nat, x: int)
     requires
-        mem_apart(mem), i < mem.objs.len(), j < mem.objs.len(), mem.objs[i as int].live, mem.objs[j as int].live,
+        lone(mem), i < mem.objs.len(), j < mem.objs.len(), mem.objs[i as int].live, mem.objs[j as int].live,
         mem.objs[i as int].addr <= x < mem.objs[i as int].addr + mem.objs[i as int].size, mem.objs[j as int].addr <= x < mem.objs[j as int].addr + mem.objs[j as int].size,
     ensures i == j,
 {
-    if i != j {
-        let (o, q) = (mem.objs[i as int], mem.objs[j as int]);
-        let m1 = Mem { objs: mem.objs.update(i as int, Obj { live: false, ..o }), ..mem };
-        assert(room(m1, o.addr, o.size, o.align));
-        assert(m1.objs[j as int] == q);
-    }
+    reveal(crate::ef_one::lone_below);
+    if i != j { assert(crate::ef_one::apart_at(mem, i as int, j as int)); }
 }
 
 /// The object found at `a` is the one `lies` names.
 pub proof fn lemma_found(kn: Known, mem: Mem, l: Lie, a: nat, m: u64, n: nat, id: nat, w: bool)
-    requires mem_apart(mem), n > 0, lies(kn, mem, l, a, m, n, id), obj_at(mem, a, n, w) is Some,
+    requires lone(mem), n > 0, lies(kn, mem, l, a, m, n, id), obj_at(mem, a, n, w) is Some,
     ensures obj_at(mem, a, n, w) == Some(id), w ==> mem.objs[id as int].wr && !frozen(mem, id),
 {
     lemma_obj_at(mem, a, n, w);
@@ -113,7 +109,7 @@ pub open spec fn plain(mem: Mem, a: nat, n: nat) -> bool {
 
 /// **The kernel reads the same**.
 pub proof fn lemma_kread(kn: Known, mem: Mem, l: Lie, s: MState, a: nat, m: u64, n: nat)
-    requires mem_rep(kn, mem, l, s), mem_apart(mem), buf(kn, mem, l, a, m, n), plain(mem, a, n), kread(mem, a, n) is Some,
+    requires mem_rep(kn, mem, l, s), lone(mem), buf(kn, mem, l, a, m, n), plain(mem, a, n), kread(mem, a, n) is Some,
     ensures can_read(s, m, n), bytes(s, m, n) == kread(mem, a, n)->Some_0,
 {
     hide(mem_rep);
@@ -136,7 +132,7 @@ pub proof fn lemma_kread(kn: Known, mem: Mem, l: Lie, s: MState, a: nat, m: u64,
 
 /// **The kernel may write there**.
 pub proof fn lemma_can_w(kn: Known, mem: Mem, l: Lie, s: MState, a: nat, m: u64, n: nat)
-    requires mem_rep(kn, mem, l, s), mem_apart(mem), buf(kn, mem, l, a, m, n), can_w(mem, a, n),
+    requires mem_rep(kn, mem, l, s), lone(mem), buf(kn, mem, l, a, m, n), can_w(mem, a, n),
     ensures can_write(s, m, n),
 {
     hide(mem_rep);
@@ -173,7 +169,7 @@ pub open spec fn after(mem: Mem, m1: Mem, outs: Seq<(nat, nat)>, ns: Seq<nat>, g
 /// `write_outs`, byte by byte.
 proof fn lemma_write_outs(mem: Mem, outs: Seq<(nat, nat)>, ns: Seq<nat>, got: Seq<u8>, k: nat)
     requires
-        mem_apart(mem), whole_objs(mem), k <= outs.len(), ns.len() == outs.len(), forall|i: int| 0 <= i < outs.len() ==> can_w(mem, (#[trigger] outs[i]).0, outs[i].1),
+        lone(mem), whole_objs(mem), k <= outs.len(), ns.len() == outs.len(), forall|i: int| 0 <= i < outs.len() ==> can_w(mem, (#[trigger] outs[i]).0, outs[i].1),
         forall|i: int| 0 <= i < ns.len() ==> #[trigger] ns[i] <= outs[i].1, got.len() == total(ns, ns.len()),
     ensures after(mem, write_outs(mem, outs, ns, got, k), outs, ns, got, k),
     decreases k,
@@ -255,7 +251,7 @@ pub open spec fn hit_of(mem: Mem, outs: Seq<(nat, nat)>) -> spec_fn(nat, int) ->
 /// Buffer `k` that holds MIR's address `x` of the seen object `j` is in `j`, and the machine has it where it has `x`.
 proof fn lemma_out_in(kn: Known, mem: Mem, l: Lie, s: MState, outs: Seq<(nat, nat)>, ms: Seq<u64>, k: int, j: nat, i: int)
     requires
-        mem_rep(kn, mem, l, s), mem_apart(mem), outs_ok(kn, mem, l, outs, ms), 0 <= k < outs.len(), seen(mem, l, j), 0 <= i < mem.objs[j as int].size,
+        mem_rep(kn, mem, l, s), lone(mem), outs_ok(kn, mem, l, outs, ms), 0 <= k < outs.len(), seen(mem, l, j), 0 <= i < mem.objs[j as int].size,
         in_out(outs[k], mem.objs[j as int].addr + i),
     ensures obj_at(mem, outs[k].0, outs[k].1, true) == Some(j), (l.at)(j)->Some_0 + i == ms[k] + (mem.objs[j as int].addr + i - outs[k].0),
 {
@@ -276,7 +272,7 @@ pub open spec fn outs_left(mem: Mem, l: Lie, m1: Mem, outs: Seq<(nat, nat)>, k: 
 
 /// The object that a buffer with room is found in, also after other writes, is one that the machine has.
 proof fn lemma_out_obj(kn: Known, mem: Mem, l: Lie, outs: Seq<(nat, nat)>, ms: Seq<u64>, ns: Seq<nat>, got: Seq<u8>, m1: Mem, c: nat)
-    requires mem_apart(mem), outs_ok(kn, mem, l, outs, ms), c < outs.len(), outs[c as int].1 > 0, after(mem, m1, outs, ns, got, c),
+    requires lone(mem), outs_ok(kn, mem, l, outs, ms), c < outs.len(), outs[c as int].1 > 0, after(mem, m1, outs, ns, got, c),
     ensures obj_at(m1, outs[c as int].0, outs[c as int].1, true) matches Some(id) && id < mem.objs.len() && (l.at)(id) is Some,
 {
     let (a, n) = outs[c as int];
@@ -294,7 +290,7 @@ proof fn lemma_out_obj(kn: Known, mem: Mem, l: Lie, outs: Seq<(nat, nat)>, ms: S
 /// **What the kernel's writes leave of MIR's memory.**
 pub proof fn lemma_outs_left(kn: Known, mem: Mem, l: Lie, outs: Seq<(nat, nat)>, ms: Seq<u64>, ns: Seq<nat>, got: Seq<u8>, k: nat)
     requires
-        mem_apart(mem), whole_objs(mem), outs_ok(kn, mem, l, outs, ms), k <= outs.len(), ns.len() == outs.len(), forall|i: int| 0 <= i < ns.len() ==> #[trigger] ns[i] <= outs[i].1,
+        lone(mem), whole_objs(mem), outs_ok(kn, mem, l, outs, ms), k <= outs.len(), ns.len() == outs.len(), forall|i: int| 0 <= i < ns.len() ==> #[trigger] ns[i] <= outs[i].1,
         got.len() == total(ns, ns.len()),
     ensures outs_left(mem, l, write_outs(mem, outs, ns, got, k), outs, k),
     decreases k,
@@ -325,7 +321,7 @@ pub proof fn lemma_outs_left(kn: Known, mem: Mem, l: Lie, outs: Seq<(nat, nat)>,
 
 /// The machine's byte `x`, in buffer `k`, is in a seen object that may be written.
 pub proof fn lemma_out_seen(kn: Known, mem: Mem, l: Lie, s: MState, outs: Seq<(nat, nat)>, ms: Seq<u64>, k: int, x: u64) -> (j: nat)
-    requires mem_rep(kn, mem, l, s), mem_apart(mem), outs_ok(kn, mem, l, outs, ms), 0 <= k < outs.len(), ms[k] <= x < ms[k] + outs[k].1,
+    requires mem_rep(kn, mem, l, s), lone(mem), outs_ok(kn, mem, l, outs, ms), 0 <= k < outs.len(), ms[k] <= x < ms[k] + outs[k].1,
     ensures
         seen(mem, l, j), mem.objs[j as int].wr, s.wr.contains(x), within(extent(mem, l, j), x as int), (l.at)(j)->Some_0 <= x < (l.at)(j)->Some_0 + mem.objs[j as int].size,
         in_out(outs[k], mem.objs[j as int].addr + (x - (l.at)(j)->Some_0)),
@@ -341,7 +337,7 @@ pub proof fn lemma_out_seen(kn: Known, mem: Mem, l: Lie, s: MState, outs: Seq<(n
 
 proof fn lemma_outs_obj(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, outs: Seq<(nat, nat)>, ms: Seq<u64>, ns: Seq<nat>, got: Seq<u8>, j: nat)
     requires
-        mem_rep(kn, mem, l, s), mem_apart(mem), whole_objs(mem), outs_ok(kn, mem, l, outs, ms), only_outs(s, t, outs, ms), gets(t, ms, ns, got), ns.len() == outs.len(),
+        mem_rep(kn, mem, l, s), lone(mem), whole_objs(mem), outs_ok(kn, mem, l, outs, ms), only_outs(s, t, outs, ms), gets(t, ms, ns, got), ns.len() == outs.len(),
         after(mem, write_outs(mem, outs, ns, got, ns.len()), outs, ns, got, ns.len()), seen(mem, l, j),
     ensures obj_wrote(kn, mem, l, write_outs(mem, outs, ns, got, ns.len()), s, t, j, hit_of(mem, outs)),
 {
@@ -377,7 +373,7 @@ proof fn lemma_outs_obj(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, outs:
 #[verifier::spinoff_prover]
 pub proof fn thm_outs(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, outs: Seq<(nat, nat)>, ms: Seq<u64>, ns: Seq<nat>, got: Seq<u8>)
     requires
-        mem_rep(kn, mem, l, s), mem_apart(mem), whole_objs(mem), outs_ok(kn, mem, l, outs, ms), only_outs(s, t, outs, ms), gets(t, ms, ns, got),
+        mem_rep(kn, mem, l, s), lone(mem), whole_objs(mem), outs_ok(kn, mem, l, outs, ms), only_outs(s, t, outs, ms), gets(t, ms, ns, got),
         ns.len() == outs.len(), got.len() == total(ns, ns.len()), forall|i: int| 0 <= i < ns.len() ==> #[trigger] ns[i] <= outs[i].1,
     ensures
         ({ let mem2 = write_outs(mem, outs, ns, got, ns.len()); mem_rep(kn, mem2, l, t) && whole_objs(mem2) && forall|top: int| #[trigger] low(mem, l, top) ==> low(mem2, l, top) }),

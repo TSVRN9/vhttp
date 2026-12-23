@@ -531,6 +531,8 @@ proof fn lemma_foot_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
     }
     lemma_stands_in(t, we, c, x, ns, m, st, b, v, p);
     assert(may_has(b2, u2.hs@));
+    assert(calm(b, v)) by { reveal(mir_ok); }
+    crate::ef_one::lemma_lone_calm(b, v, b.f);
     crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
 }
 
