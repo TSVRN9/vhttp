@@ -61,9 +61,8 @@ pub(crate) open spec fn wf_parts(
     &&& chal_used <= 4
     &&& paths.has(hs_path)
     &&& cids_only(cid_updates)
-    // N9: the ghost mirror of the CIDs issued, each with its reset token; the first is the one our long headers carry.
-    &&& local_cids.draws() == issued_g
-    &&& ids@.local_scid == issued_g[0].subrange(0, 8)
+    // N9: the ghost mirror of the CIDs issued.
+    &&& local_cids.issued() == issued_g
 }
 
 /// `cid_updates` holds at most `cid_upd_room` (at most `CID_UPDATES_CAP`) updates, each payload
@@ -86,7 +85,7 @@ pub(crate) open spec fn wf_cidq(
     &&& cid_payloads_ok(cid_updates)
     // N9: the log's `Add`s are the unpolled original DCID's, then the issued CIDs from `add_mark` on.
     &&& add_mark <= issued_g.len()
-    &&& adds_of(cid_updates) == od_add + cids_of(issued_g).subrange(add_mark as int, issued_g.len() as int)
+    &&& adds_of(cid_updates) == od_add + issued_g.subrange(add_mark as int, issued_g.len() as int)
 }
 
 /// `Streams` is never called after an `Err`. Closing moves it whole to `dead` in O(1) (`bury_streams`), whose

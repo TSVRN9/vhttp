@@ -538,20 +538,19 @@ impl Connection {
             let ghost a0 = self.local_cids.active_spec();
             if self.local_cids.issue(s, limit, Tracked(bud)) {
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
-                let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 24);
+                let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {
                     assert(cids_only(self.cid_updates@));
                     assert(self.cid_updates@.last()->Add_0@.len() == 8);
-                    assert(s@.subrange(0, 24) =~= x);
-                    assert(s@.subrange(0, 8) =~= x.subrange(0, 8));
+                    assert(s@.subrange(0, 8) =~= x);
                     assert(rand_cids(rand@).contains(x)) by {
                         assert(rand_cids(rand@)[i as int] == x);
                     }
                     lemma_adds_push(l0, self.cid_updates@.last());
                     assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
-                    assert(cids_of(self.issued_g@).subrange(self.add_mark@ as int, self.issued_g@.len() as int)
-                        =~= cids_of(g0).subrange(self.add_mark@ as int, g0.len() as int).push(x.subrange(0, 8)));
+                    assert(self.issued_g@.subrange(self.add_mark@ as int, self.issued_g@.len() as int)
+                        =~= g0.subrange(self.add_mark@ as int, g0.len() as int).push(x));
                     // N11: the new CID put in use.
                     super::cid_route::lemma_route_issue(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
                         self.ids@.odcid, a0, self.local_cids.active_spec(), self.cid_updates@.last());

@@ -341,7 +341,7 @@ pub struct Connection {
     peer_cids: PeerCids,
     cid_updates: Vec<CidUpdate>,
     tokens_registered: Vec<[u8; 16]>,
-    /// N9 (cid_log.rs): the CIDs issued, each with its reset token (`local_cids.draws()`), written by `issue_cids` only; how many of them a
+    /// N9 (cid_log.rs): the CIDs issued (`local_cids.issued()`), written by `issue_cids` only; how many of them a
     /// poll has taken; the original DCID while its `Add` is unpolled.
     issued_g: Ghost<Seq<Seq<u8>>>,
     add_mark: Ghost<nat>,
