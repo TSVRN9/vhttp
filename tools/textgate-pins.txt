@@ -157,6 +157,7 @@ mod crates/ctmir/src/lib.rs pub claim ;
 mod crates/ctmir/src/lib.rs pub front ;
 mod crates/ctmir/src/lib.rs pub ub ;
 mod crates/ctmir/src/lib.rs pub typed ;
+mod crates/ctmir/src/lib.rs pub typed_loc ;
 mod crates/ctmir/src/lib.rs pub typed_x ;
 mod crates/ctmir/src/lib.rs pub guard ;
 mod crates/ctmir/src/lib.rs pub guard_x ;

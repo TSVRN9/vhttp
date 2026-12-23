@@ -147,14 +147,6 @@ pub proof fn lemma_keep(m: MirCrate, b: Body, f: Fact, f1: Frame, f2: Frame, x: 
     }
 }
 
-/// A fact reads the locals and a slice's length only.
-pub proof fn lemma_locals(m: MirCrate, b: Body, fs: Seq<Fact>, f1: Frame, f2: Frame)
-    requires holds(m, b, fs, f1), f1.locals == f2.locals, slens(m, b, f1, f2),
-    ensures holds(m, b, fs, f2),
-{
-    assert forall|i: int| 0 <= i < fs.len() implies says(m, b, #[trigger] fs[i], f2) by { assert(says(m, b, fs[i], f1)); }
-}
-
 // ------------------------------------------------------------------ places
 
 /// Step `s` is projection `e`.
