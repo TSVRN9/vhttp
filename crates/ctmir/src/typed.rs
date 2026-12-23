@@ -1870,6 +1870,85 @@ proof fn lemma_sig_args(m: MirCrate, b: Body, args: Seq<Operand>, ts: Seq<Ty>, c
     }
 }
 
+/// The run of a typed call's body, and its result written.
+#[verifier::spinoff_prover]
+proof fn lemma_call_run(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>,
+    b: Body, ini: Set<nat>, args: Seq<Operand>, dest: Place, ts: Seq<Ty>, j: nat, cb: Body, vs: Seq<Val>, fr: Frame, fuel: nat)
+    requires fuel > 0, tih(m, pol, s, rs, at, (fuel - 1) as nat), typed(m, pol, s, rs, at), s.contains(j), inst_body(m, j) == Some(cb), fr_ok(m, b, fr, ini),
+        !place_ub(fr, dest), cdest_t(m, b, ini, dest) == Some(cb.locals@[0].ty), vs.len() == args.len(), args.len() == cb.arg_count, vargs(m, b, fr, ts, vs), ts.len() == args.len(),
+        forall|k: int| 0 <= k < args.len() ==> op_ty(m, b, #[trigger] args[k]) == Some(ts[k]), forall|k: int| 0 <= k < args.len() ==> #[trigger] ts[k] == cb.locals@[k + 1].ty,
+        !call_ub(m, pol, j, cb, vs, fr, fuel),
+    ensures match body_call(m, pol, j, cb, vs, fr, fuel) {
+        Ok((v, f2, _, _)) => eval_place(fr, dest) matches Some((PRes::At(l), _)) && (store(f2, l, v) matches Some(f3) && fr_ok(m, b, f3, ini_put(ini, dest)) && slens(m, b, fr, f3)
+            && call_moves(m, b, args, dest, fr, f3)),
+        Err(o) => !(o is Stuck) && !(o is Done),
+    },
+{
+    hide(typed);
+    hide(tih);
+    hide(call_ub);
+    hide(vt);
+    hide(varg);
+    hide(fr_ok);
+    hide(place_ub);
+    hide(op_ty);
+    hide(eval_place);
+    hide(store);
+    hide(cdest_t);
+    hide(steps_to);
+    hide(stays);
+    hide(slens);
+    hide(call_moves);
+    hide(mut_args);
+    hide(mut_sig);
+    hide(inst_body);
+    hide(body_call);
+    assert forall|k: int| 0 <= k < vs.len() implies varg(m, b, fr, cb.locals@[k + 1].ty, #[trigger] vs[k]) by { assert(ts[k] == cb.locals@[k + 1].ty); }
+    lemma_body(m, pol, s, rs, at, b, ini, j, cb, vs, fr, fuel);
+    lemma_bc_done(m, pol, j, cb, vs, fr, fuel);
+    if let Ok((v, f2, _, _)) = body_call(m, pol, j, cb, vs, fr, fuel) {
+        lemma_sig_args(m, b, args, ts, cb);
+        lemma_call_end(m, b, ini, args, dest, fr, f2, v, mut_sig(m, cb, vs.len() as int));
+    }
+}
+
+/// A typed call's leaf, and its result written.
+#[verifier::spinoff_prover]
+proof fn lemma_call_leaf(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, args: Seq<Operand>, dest: Place, ts: Seq<Ty>, key: Seq<u8>, g: GenericArgs, vs: Seq<Val>, fr: Frame, dt: Ty)
+    requires fr_ok(m, b, fr, ini), !place_ub(fr, dest), cdest_t(m, b, ini, dest) == Some(dt), is_leaf(m, pol, key, g), leaf_ok(m, pol, key, g, args.len(), Some(dt)),
+        leaf_t(m, pol, key, g, ts, dt), vargs(m, b, fr, ts, vs), ts.len() == args.len(), forall|k: int| 0 <= k < args.len() ==> op_ty(m, b, #[trigger] args[k]) == Some(ts[k]),
+    ensures match leaf_call(m, pol, key, g, Some(dt), vs, fr) {
+        Some((v, f2, _, _)) => eval_place(fr, dest) matches Some((PRes::At(l), _)) && (store(f2, l, v) matches Some(f3) && fr_ok(m, b, f3, ini_put(ini, dest)) && slens(m, b, fr, f3)
+            && call_moves(m, b, args, dest, fr, f3)),
+        None => leaf_panics(m, pol, key, g, vs, fr),
+    },
+{
+    hide(leaf_call);
+    hide(leaf_ok);
+    hide(leaf_t);
+    hide(leaf_panics);
+    hide(is_leaf);
+    hide(vt);
+    hide(varg);
+    hide(fr_ok);
+    hide(place_ub);
+    hide(op_ty);
+    hide(eval_place);
+    hide(store);
+    hide(cdest_t);
+    hide(steps_to);
+    hide(stays);
+    hide(slens);
+    hide(call_moves);
+    hide(mut_args);
+    hide(has_mut);
+    lemma_leaf(m, b, ini, pol, key, g, ts, vs, fr, dt);
+    if let Some((v, f2, _, _)) = leaf_call(m, pol, key, g, Some(dt), vs, fr) {
+        lemma_has_mut(m, b, args, ts);
+        lemma_call_end(m, b, ini, args, dest, fr, f2, v, has_mut(m, ts));
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_call_step(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>,
     b: Body, ini: Set<nat>, func: Operand, args: Seq<Operand>, dest: Place, tb: nat, fr: Frame, fuel: nat)
@@ -1902,13 +1981,8 @@ proof fn lemma_call_step(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(
     hide(store);
     hide(callee_of);
     hide(cdest_t);
-    hide(steps_to);
-    hide(stays);
     hide(slens);
     hide(call_moves);
-    hide(mut_args);
-    hide(mut_sig);
-    hide(has_mut);
     hide(inst_body);
     hide(mir_entry);
     hide(args_ok);
@@ -1923,20 +1997,10 @@ proof fn lemma_call_step(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(
     let vs = eval_ops(m, fr, args, args.len())->Some_0.0;
     lemma_cdest(m, b, fr, ini, dest);
     if is_leaf(m, pol, key, g) {
-        lemma_leaf(m, b, ini, pol, key, g, ts, vs, fr, dt);
-        if let Some((v, f2, _, _)) = leaf_call(m, pol, key, g, Some(dt), vs, fr) {
-            lemma_has_mut(m, b, args, ts);
-            lemma_call_end(m, b, ini, args, dest, fr, f2, v, has_mut(m, ts));
-        }
+        lemma_call_leaf(m, pol, b, ini, args, dest, ts, key, g, vs, fr, dt);
     } else {
         let cb = inst_body(m, j)->Some_0;
-        assert forall|k: int| 0 <= k < vs.len() implies varg(m, b, fr, cb.locals@[k + 1].ty, #[trigger] vs[k]) by { assert(ts[k] == cb.locals@[k + 1].ty); }
-        lemma_body(m, pol, s, rs, at, b, ini, j, cb, vs, fr, fuel);
-        lemma_bc_done(m, pol, j, cb, vs, fr, fuel);
-        if let Ok((v, f2, _, _)) = body_call(m, pol, j, cb, vs, fr, fuel) {
-            lemma_sig_args(m, b, args, ts, cb);
-            lemma_call_end(m, b, ini, args, dest, fr, f2, v, mut_sig(m, cb, vs.len() as int));
-        }
+        lemma_call_run(m, pol, s, rs, at, b, ini, args, dest, ts, j, cb, vs, fr, fuel);
     }
 }
 
