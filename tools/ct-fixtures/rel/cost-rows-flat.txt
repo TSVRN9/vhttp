@@ -28,6 +28,9 @@ root ct_rel_flat::flat_overwrite
 root ct_rel_flat::paid_drop
 root ct_rel_flat::paid_refill
 root ct_rel_flat::flat_owners
+root ct_rel_flat::flat_slots
+root ct_rel_flat::paid_emptied
+const byteq::drops::emptied
 root ct_rel_flat::flat_fill
 root ct_rel_flat::paid_fill
 const alloc::alloc::__rust_alloc

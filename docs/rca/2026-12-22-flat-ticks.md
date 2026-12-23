@@ -16,8 +16,9 @@
 - **Catch**: `ctmir::cost_ctl`, proved (`ct-front ctl`, the cost stage of `scripts/ct-check.sh`): over the shipped binary's MIR, from
   what the program calls on the server each turn, steps <= 30000 * ticks + K0. A loop, a recursion or a callee whose steps no
   tick pays is refused by name in every body reached, whether or not it takes the Budget and whatever its `cost_rel_mir` verdict.
-  A first check, `paid_loops`, read each budgeted fn alone and needed a policy file of excused callees; `cost_ctl` covers what it
-  covered without that file, so it is gone.
+  A first check, `paid_loops`, read each budgeted fn alone and needed a policy file of excused callees; `cost_ctl` needs
+  no such file and reads every body the turn, a connection's end, the stop and `Server::boot` reach, so it is gone. What it read
+  and `cost_ctl` does not: budgeted fns that none of these reach (start-up before `boot`: carryover sc-boot-outside).
 - **Evidence**: `tools/ct-fixtures/rel/ct_rel_flat`: `flat_*` fns whose contracts hold in Verus and which must be refused, by name
   (`expected-flat.txt`), beside the `paid_*` ones, which must not. The first run over the shipped dumps named the known sites and
   the rest of the sweep's list.
@@ -37,6 +38,18 @@ The first version of the check stopped at a `Drop` and at a library fn, so the s
 Budget. A first check, `paid_drops`, excused library fns and drop glue by policy lines, and one of those hid a leak
 (2026-12-22-owned-slots-leak.md); it is gone with them. In the source, a fill ticks itself (`CapVec::with_slots_b`,
 `ByteQueue::with_slots_b`), and a slot known to be empty is written by `byteq::drops::refill`, whose requires says so.
+
+## Third half: the check's own rows (review, 2026-12-23)
+
+- A `root` line that named nothing in the dump was passed over: rename `Server::part` and the check went on without it. Now each
+  must name an instance (`cost_ctl::roots_ok`, proved).
+- Start-up's rows had four `open` drops, each said to be of an emptied list. One was not: a certificate without a name was refused
+  after the configuration was built, and the drop freed its certificates unpaid and its key unwiped. An `open` row excuses the
+  glue wherever it is reached, so nothing could tell. Now `byteq::drops::emptied`, whose contract takes only an empty list, is the
+  one place where such a drop is let be; the assignment into the caller's slot goes by `refill`, and there is no `open` row left.
+  Class: 2026-12-22-owned-slots-leak.md's, an exception that names a place and not its reason. The fix is the same: the reason is a
+  `requires`, and the row names the fn that has it.
+- `expected-flat.txt` names bodies, and three fixtures shared one: each `flat_*` root is now also run alone, and must be refused.
 
 ## What it does not say
 

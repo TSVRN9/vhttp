@@ -278,7 +278,7 @@ hang $t "$front_bin" ctl "$shp/mir-os-bin.json" "$CT_OUT/cost-nobulk.txt" "$CT_O
 [ "$crc" -eq 3 ] || fail "cost: the rows without the fill's exited $crc (3 expected)"
 grep_hits '^unpaid .*extend_with$' "$CT_OUT/cost-nobulk.txt" > /dev/null || fail "cost: the unpaid fill was not named"
 echo "ct-check: whole-server cost $(tail -1 "$CT_OUT/cost.txt") ($(sed -n 's/^bodies //p' "$CT_OUT/cost.txt") bodies)"
-# Start-up, whose rows leave four drops open that a turn may not have.
+# Start-up, with the one row more that it needs.
 { grep -v '^root ' "$ct/cost-rows.txt"; cat "$ct/cost-rows-boot.txt"; } > "$CT_OUT/cost-boot-rows.txt"
 front $t ctl "$shp/mir-os-bin.json" "$CT_OUT/cost-boot.txt" "$CT_OUT/cost-boot-rows.txt"
 echo "ct-check: start-up's cost $(tail -1 "$CT_OUT/cost-boot.txt") ($(sed -n 's/^bodies //p' "$CT_OUT/cost-boot.txt") bodies)"
@@ -317,6 +317,14 @@ hang $t "$front_bin" ctl "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u.txt" "$rx/co
 [ "$crc" -eq 3 ] || fail "cost: the flat-tick fixtures exited $crc (3 expected)"
 grep '^unpaid \|^unknown ' "$u.txt" | LC_ALL=C sort > "$u-lines.txt" || true
 diff -u "$fx/expected-flat.txt" "$u-lines.txt" || fail "flat-tick fixtures: the refusals differ from expected-flat.txt"
+# each refused root alone, since two may share a line; `flat_fill` is the one not refused yet
+for f in $(sed -n 's/^root ct_rel_flat::\(flat_.*\)$/\1/p' "$rx/cost-rows-flat.txt"); do
+    { grep -v '^root ' "$rx/cost-rows-flat.txt"; echo "root ct_rel_flat::$f"; } > "$u-one-rows.txt"
+    want=3 crc=0
+    [ "$f" != flat_fill ] || want=0
+    hang $t "$front_bin" ctl "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u-one.txt" "$u-one-rows.txt" || crc=$?
+    [ "$crc" -eq "$want" ] || fail "cost: the fixture $f alone exited $crc ($want expected)"
+done
 echo "ct-check: flat-tick fixtures refused $(wc -l < "$fx/expected-flat.txt" | tr -d ' ')"
 # The wrong-marker fixtures (review R2, R3), each a byteq stub in its own workspace: rel-bad's `budget::tick` has
 # another signature (refused), rel-nested's `::budget::tick` is nested in a fn (no marker). Each whole report against
@@ -368,7 +376,7 @@ budget_roots() { sed -nE 's/^cost-rel (.*)$/cost-root \1/p; s/^none (.*) [A-Za-z
 { echo 'translate-crate verus_builtin'; budget_roots < "$xb"; } > "$b/manifest.txt"
 [ "$(grep -c '^cost-root ' "$b/manifest.txt")" -eq "$(wc -l < "$xb")" ] || fail "expected-budget.txt: a line is neither 'cost-rel PATH' nor 'none PATH KIND'"
 # each dump's manifest: the items' roots and that dump's instances
-bc='byteq wire h3 quic quictls tls shell os-bin'
+bc='byteq crypto loader wire h3 quic quictls tls shell os-bin'
 for c in $bc; do
     cp "$b/manifest.txt" "$b/manifest-$c.txt"
     sed -n "s/^$c //p" "$xi" | budget_roots >> "$b/manifest-$c.txt"

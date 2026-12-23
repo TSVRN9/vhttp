@@ -2,5 +2,7 @@
 # these.
 # Start-up's work off the Budget is refused as in a turn; the ticks are bounded by `x_boot` (crates/shell/src/server.rs).
 root shell::server::Server::boot
+# The operator's files forgotten, once it is done with them.
+root loader::load::forget_files
 # The drop of a list whose elements were taken out and freed one by one: its contract takes only an empty one.
 const byteq::drops::emptied
