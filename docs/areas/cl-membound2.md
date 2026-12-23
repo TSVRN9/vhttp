@@ -91,3 +91,16 @@ the Budget, so its clause can be added in place. The rest need the Budget, or a 
 | loader | 4 | 106 | at boot only |
 
 Twins count twice: many fns have a form without the Budget (`x`) beside the one the server runs (`x_b`).
+
+## Where it stopped (2026-12-23): the merge with costmaster is not ready
+
+The last offered commit is `36edc4d8f`, before the merge. The merge has `phase-cl-stage` (70de892bd) and `phase-cl-costmaster` (d0ea5c6d2).
+On `08d71d4d0` `scripts/quick.sh` passes for byteq, crypto, tls, loader, h3, quic, quictls and shell (seed 0). To do before it is offered:
+
+- `scripts/ct-check.sh` stops at the shipped claims: "no vector completes for cost root quic::frame::parse_frame_fields". Not looked into.
+- After that, the pins of tools/ct-driver (budget, steps, labels) hold costmaster's values, not the merged tree's: review the difference, then write them.
+- `scripts/ct-binary.sh`: the digests and shapes are costmaster's too. The changed symbols are to be read and recorded in
+  docs/crypto-binary-audit.md; `tools/doclint.py` fails until its dump digest there is the new one.
+- `cargo test`: ctmir's `row_beside_body` (tests/lower.rs) fails; crates/ctmir is costmaster's, unchanged.
+- Row ct-capvec-index: costmaster pins `RecvPns::is_duplicate` and `EvictedCids::is_gone` as paid; close the row if the merged run agrees.
+- Not run on it: five seeds, ready.sh, prepush.sh, the full quick.sh. `QuicServerG::accept` was at 7,923,810 on seed 1 before the merge.
