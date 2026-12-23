@@ -122,6 +122,10 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     over the run; each lemma of the induction that builds the next witness also ensures `w2 == step(old, u, new, w)`; the fold itself never enters the proofs. A `choose` in the step may read
     only what is before it: take the least candidate, not one for the whole run (`shell::exact::place_of`). Make the step fn `opaque`: `shell::wrote::lemma_wrote_from` took 110% of the cap with it
     open and hidden there, under 24% opaque (dev, seed 0). And bundle what the induction carries under one opaque name: `shell::story::lemma_story_on` 150% to under 23% with `led_at`.
+57. **An exec fn that ends by rebuilding a private `wf` with six quantifiers: a lemma from the old value to the new.** `quic::cid::LocalCids::on_retire` ran
+    away under seed 4 only (1.0M to 1.5M under the others); `assume(false)` before its last `Ok(..)` gave 1.6M, so the return was what ran away.
+    `lemma_retired(o, n, i)`, with `n`'s fields in its requires and `n.wf()` as its ensures: under 1.4M on five seeds. The same for `issue`
+    (2.6M to 6.8M over the seeds, then under 1.4M on three). Making the relation with an `exists` opaque (`order_kept`) did not help.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

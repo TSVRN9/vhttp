@@ -2251,8 +2251,42 @@ proof fn lemma_sat_open_pumped(w: SatOpen, p: SatOpenParts)
     assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
 }
 
-/// The stream ops after the datagram: the release, the events polled, one backlog step (in two for the rlimit).
+/// `lemma_sat_open_app_a`'s first step.
 #[verifier::spinoff_prover]
+proof fn lemma_sat_open_released(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_stream_release(w.zs, w.zr, 0),
+{
+    reveal(crate::api::recovery::burst_ok);
+    lemma_sat_open_limits(w, p);
+    lemma_sat_crypto(w.zs);
+    crate::conn::lemma_rec_kept_same(w.zs, w.zr);
+    crate::api::recovery::lemma_sat_rec_chain();
+    reveal(crate::conn::conn_rec_kept);
+    crate::api_spec::ld_run::lemma_sat_ld();
+}
+
+/// And its second.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_events(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec()),
+{
+    reveal(crate::api::recovery::burst_ok);
+    lemma_sat_open_limits(w, p);
+    lemma_sat_crypto(w.zs);
+    crate::conn::lemma_rec_kept_same(w.zr, w.ze);
+    assert(Seq::<StreamEvent>::empty() + w.zr.v_events_spec() =~= w.zr.v_events_spec());
+    crate::api::recovery::lemma_sat_rec_chain();
+    reveal(crate::conn::conn_rec_kept);
+    crate::api_spec::ld_run::lemma_sat_ld();
+}
+
+/// The stream ops after the datagram: the release, the events polled, one backlog step (each its own lemma, for the rlimit).
 proof fn lemma_sat_open_app_a(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -2261,15 +2295,8 @@ proof fn lemma_sat_open_app_a(w: SatOpen, p: SatOpenParts)
         conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec()),
         conn_step_backlog_step(w.ze, w.zb),
 {
-    reveal(crate::api::recovery::burst_ok);
-    lemma_sat_open_limits(w, p);
-    lemma_sat_crypto(w.zs);
-    crate::conn::lemma_rec_kept_same(w.zs, w.zr);
-    crate::conn::lemma_rec_kept_same(w.zr, w.ze);
-    crate::api::recovery::lemma_sat_rec_chain();
-    reveal(crate::conn::conn_rec_kept);
-    crate::api_spec::ld_run::lemma_sat_ld();
-    assert(Seq::<StreamEvent>::empty() + w.zr.v_events_spec() =~= w.zr.v_events_spec());
+    lemma_sat_open_released(w, p);
+    lemma_sat_open_events(w, p);
     lemma_sat_open_pumped(w, p);
 }
 

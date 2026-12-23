@@ -322,9 +322,29 @@ spec fn pair_of(s: Seq<u64>, x: u64, y: u64) -> bool {
     exists|i: int, j: int| 0 <= i < j < s.len() && #[trigger] s[i] == x && #[trigger] s[j] == y
 }
 
-/// `t` keeps the order of `s`.
+/// `t` keeps the order of `s`. Opaque: its `exists` over `s` feeds the quantifiers of `LocalCids::wf` (`on_retire` ran
+/// away under one seed).
+#[verifier::opaque]
 spec fn order_kept(s: Seq<u64>, t: Seq<u64>) -> bool {
     forall|x: int, y: int| 0 <= x < y < t.len() ==> pair_of(s, #[trigger] t[x], #[trigger] t[y])
+}
+
+/// Past the removal of entry `i`, what is owed is its number or an active ID's.
+proof fn lemma_retired_pending(a0: Seq<LocalEntry>, p0: Seq<u64>, i: int)
+    requires
+        0 <= i < a0.len(),
+        forall|j: int| 0 <= j < p0.len() ==> local_has_seq(a0, #[trigger] p0[j]),
+    ensures
+        forall|j: int| 0 <= j < p0.len() ==> (#[trigger] p0[j]) == a0[i].0 || local_has_seq(a0.remove(i), p0[j]),
+{
+    assert forall|j: int| 0 <= j < p0.len() implies (#[trigger] p0[j]) == a0[i].0
+        || local_has_seq(a0.remove(i), p0[j]) by {
+        let w = choose|w: int| 0 <= w < a0.len() && (#[trigger] a0[w]).0 == p0[j];
+        if w != i {
+            let wn = if w < i { w } else { w - 1 };
+            assert(a0.remove(i)[wn] == a0[w]);
+        }
+    }
 }
 
 /// An active CID is retired, and its frame owed no longer.
@@ -338,6 +358,7 @@ proof fn lemma_sent_retired(a0: Seq<LocalEntry>, p0: Seq<u64>, p: Seq<u64>, m: u
     ensures
         local_sent_ok(a0.remove(i), p, m, t),
 {
+    reveal(order_kept);
     reveal(local_sent_ok);
     let a = a0.remove(i);
     assert forall|j: int| 0 <= j < a.len() implies {
@@ -687,6 +708,96 @@ impl LocalCids {
         None
     }
 
+    /// `issue`'s end: `n` is `o` with one more ID, active and owed (its own lemma: inline its cost ranged from 2M to 6.8M over the
+    /// seeds).
+    #[verifier::spinoff_prover]
+    proof fn lemma_issued(o: LocalCids, n: LocalCids, cid: [u8; 8], token: [u8; 16])
+        requires
+            o.wf(),
+            o.active@.len() < ISSUE_CAP_ACTIVE,
+            o.ever@.len() < ISSUE_CAP_LIFETIME,
+            !ever_has_cid(o.ever@, cid@),
+            !ever_has_token(o.ever@, token@),
+            token@ == rfc_reset_token(o.key@, cid@),
+            n.active@ == o.active@.push((o.next_seq, cid, token)),
+            n.ever@ == o.ever@.push((cid, token)),
+            n.pending@ == o.pending@.push(o.next_seq),
+            n.pending.wf(),
+            n.pending.cap_spec() == ISSUE_CAP_LIFETIME + 1,
+            n.next_seq == o.next_seq + 1,
+            n.max_sent == o.max_sent,
+            n.sent == o.sent,
+            n.key == o.key,
+        ensures
+            n.wf(),
+    {
+        let (a0, e0, p0, seq) = (o.active@, o.ever@, o.pending@, o.next_seq);
+        reveal(tokens_of_key);
+        assert forall|i: int, j: int| 0 <= i < j < n.ever@.len() implies (
+        #[trigger] n.ever@[i]).0@ != (#[trigger] n.ever@[j]).0@ && n.ever@[i].1@
+            != n.ever@[j].1@ by {
+            if j == e0.len() {
+                assert(n.ever@[i] == e0[i]);
+            }
+        }
+        assert forall|i: int| 0 <= i < n.active@.len() implies {
+            &&& (#[trigger] n.active@[i]).0 < n.next_seq
+            &&& n.ever@[n.active@[i].0 as int] == (n.active@[i].1, n.active@[i].2)
+        } by {
+            if i < a0.len() {
+                assert(n.active@[i] == a0[i]);
+            }
+        }
+        assert forall|i: int| 0 <= i < n.pending@.len() implies local_has_seq(
+            n.active@,
+            #[trigger] n.pending@[i],
+        ) by {
+            if i < p0.len() {
+                let w = choose|w: int| 0 <= w < a0.len() && (#[trigger] a0[w]).0 == p0[i];
+                assert(n.active@[w] == a0[w]);
+            } else {
+                assert(n.active@[a0.len() as int].0 == seq);
+            }
+        }
+        assert forall|i: int| 0 <= i < p0.len() implies #[trigger] p0[i] != seq by {
+            let w = choose|w: int| 0 <= w < a0.len() && (#[trigger] a0[w]).0 == p0[i];
+        }
+        assert(n.pending@.no_duplicates()) by {
+            assert forall|i: int, j: int|
+                0 <= i < n.pending@.len() && 0 <= j < n.pending@.len() && i
+                    != j implies n.pending@[i] != n.pending@[j] by {
+                if i < p0.len() && j < p0.len() {
+                    assert(p0[i] != p0[j]);
+                } else if i < p0.len() {
+                    assert(p0[i] != seq);
+                } else {
+                    assert(p0[j] != seq);
+                }
+            }
+        }
+        assert(local_sent_ok(n.active@, n.pending@, n.max_sent, n.sent@)) by {
+            reveal(local_sent_ok);
+            assert forall|i: int| 0 <= i < n.active@.len() && (#[trigger] n.active@[i]).0 > n.max_sent implies n.pending@.contains(n.active@[i].0) by {
+                if i < a0.len() {
+                    let w = choose|w: int| 0 <= w < p0.len() && p0[w] == a0[i].0;
+                    assert(n.pending@[w] == a0[i].0);
+                } else {
+                    assert(n.pending@[p0.len() as int] == seq);
+                }
+            }
+            assert forall|i: int, j: int| 0 <= i < j < n.pending@.len() && #[trigger] n.pending@[j] > n.max_sent implies #[trigger] n.pending@[i] < n.pending@[j] by {
+                assert(local_has_seq(a0, p0[i]));
+            }
+        }
+        assert forall|s: u64| #[trigger] p0.contains(s) implies n.pending@.contains(s) by {
+            let w = choose|w: int| 0 <= w < p0.len() && p0[w] == s;
+            assert(n.pending@[w] == s);
+        }
+        assert(n.pending@[p0.len() as int] == seq);
+        assert(n.ever@.take(e0.len() as int) =~= e0);
+        lemma_steps_kept(p0, n.pending@, e0, n.ever@, n.max_sent, n.sent@);
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
     //# Connection IDs MUST NOT contain any information that can be used by
     //# an external observer (that is, one that does not cooperate with the
@@ -765,8 +876,6 @@ impl LocalCids {
             self.lemma_wf();
         }
         let ghost a0 = self.active@;
-        let ghost e0 = self.ever@;
-        let ghost p0 = self.pending@;
         let seq = self.next_seq;
         tick(Tracked(bud), 3);
         self.active.push((seq, cid, token));
@@ -774,72 +883,9 @@ impl LocalCids {
         self.pending.push(seq);
         self.next_seq = seq + 1;
         proof {
-            reveal(tokens_of_key);
-            assert forall|i: int, j: int| 0 <= i < j < self.ever@.len() implies (
-            #[trigger] self.ever@[i]).0@ != (#[trigger] self.ever@[j]).0@ && self.ever@[i].1@
-                != self.ever@[j].1@ by {
-                if j == e0.len() {
-                    assert(self.ever@[i] == e0[i]);
-                }
-            }
-            assert forall|i: int| 0 <= i < self.active@.len() implies {
-                &&& (#[trigger] self.active@[i]).0 < self.next_seq
-                &&& self.ever@[self.active@[i].0 as int] == (self.active@[i].1, self.active@[i].2)
-            } by {
-                if i < a0.len() {
-                    assert(self.active@[i] == a0[i]);
-                }
-            }
-            assert forall|i: int| 0 <= i < self.pending@.len() implies local_has_seq(
-                self.active@,
-                #[trigger] self.pending@[i],
-            ) by {
-                if i < p0.len() {
-                    let w = choose|w: int| 0 <= w < a0.len() && (#[trigger] a0[w]).0 == p0[i];
-                    assert(self.active@[w] == a0[w]);
-                } else {
-                    assert(self.active@[a0.len() as int].0 == seq);
-                }
-            }
-            assert forall|i: int| 0 <= i < p0.len() implies #[trigger] p0[i] != seq by {
-                let w = choose|w: int| 0 <= w < a0.len() && (#[trigger] a0[w]).0 == p0[i];
-            }
-            assert(self.pending@.no_duplicates()) by {
-                assert forall|i: int, j: int|
-                    0 <= i < self.pending@.len() && 0 <= j < self.pending@.len() && i
-                        != j implies self.pending@[i] != self.pending@[j] by {
-                    if i < p0.len() && j < p0.len() {
-                        assert(p0[i] != p0[j]);
-                    } else if i < p0.len() {
-                        assert(p0[i] != seq);
-                    } else {
-                        assert(p0[j] != seq);
-                    }
-                }
-            }
+            Self::lemma_issued(*old(self), *self, cid, token);
             assert(self.active@.drop_last() =~= a0);
-            assert(local_sent_ok(self.active@, self.pending@, self.max_sent, self.sent@)) by {
-                reveal(local_sent_ok);
-                assert forall|i: int| 0 <= i < self.active@.len() && (#[trigger] self.active@[i]).0 > self.max_sent implies self.pending@.contains(self.active@[i].0) by {
-                    if i < a0.len() {
-                        let w = choose|w: int| 0 <= w < p0.len() && p0[w] == a0[i].0;
-                        assert(self.pending@[w] == a0[i].0);
-                    } else {
-                        assert(self.pending@[p0.len() as int] == seq);
-                    }
-                }
-                assert forall|i: int, j: int| 0 <= i < j < self.pending@.len() && #[trigger] self.pending@[j] > self.max_sent implies #[trigger] self.pending@[i] < self.pending@[j] by {
-                    assert(local_has_seq(a0, p0[i]));
-                }
-            }
             assert(self.issued() =~= old(self).issued().push(rand@.subrange(0, 8)));
-            assert forall|s: u64| #[trigger] p0.contains(s) implies self.pending@.contains(s) by {
-                let w = choose|w: int| 0 <= w < p0.len() && p0[w] == s;
-                assert(self.pending@[w] == s);
-            }
-            assert(self.pending@[p0.len() as int] == seq);
-            assert(self.ever@.take(e0.len() as int) =~= e0);
-            lemma_steps_kept(p0, self.pending@, e0, self.ever@, self.max_sent, self.sent@);
         }
         true
     }
@@ -1134,33 +1180,61 @@ impl LocalCids {
         tick(Tracked(bud), (self.active.len() - i) as u64);
         let e = self.active.remove(i);
         proof {
-            lemma_remove_ascending(a0, i as int);
-            assert forall|j: int| 0 <= j < p0.len() implies (#[trigger] p0[j]) == seq
-                || local_has_seq(self.active@, p0[j]) by {
-                let w = choose|w: int| 0 <= w < a0.len() && (#[trigger] a0[w]).0 == p0[j];
-                if w != i {
-                    let wn = if w < i { w } else { w - 1 };
-                    assert(self.active@[wn] == a0[w]);
-                }
-            }
+            lemma_retired_pending(a0, p0, i as int);
         }
         self.unpend(seq, Tracked(bud));
         proof {
-            lemma_sent_retired(a0, p0, self.pending@, self.max_sent, self.sent@, i as int);
-            assert(self.ever@.take(self.ever@.len() as int) =~= self.ever@);
-            lemma_steps_kept(p0, self.pending@, self.ever@, self.ever@, self.max_sent, self.sent@);
-            assert forall|j: int| 0 <= j < self.active@.len() implies {
-                &&& (#[trigger] self.active@[j]).0 < self.next_seq
-                &&& self.ever@[self.active@[j].0 as int] == (self.active@[j].1, self.active@[j].2)
-            } by {
-                let jo = if j < i { j } else { j + 1 };
-                assert(self.active@[j] == a0[jo]);
-            }
+            Self::lemma_retired(*old(self), *self, i as int);
             assert(old(self).active_spec()[i as int].0 == seq);
             assert(old(self).active_spec()[i as int].1 == e.1);
             assert(self.active_spec() == old(self).active_spec().remove(i as int));
         }
         Ok(Some(e.1))
+    }
+
+    /// `on_retire`'s end: `n` is `o` with entry `i` removed and its number owed no longer (its own lemma: inline it ran away
+    /// under one seed).
+    #[verifier::spinoff_prover]
+    proof fn lemma_retired(o: LocalCids, n: LocalCids, i: int)
+        requires
+            o.wf(),
+            0 <= i < o.active@.len(),
+            o.active@[i].0 <= o.max_sent,
+            n.active@ == o.active@.remove(i),
+            n.ever@ == o.ever@,
+            n.key == o.key,
+            n.next_seq == o.next_seq,
+            n.max_sent == o.max_sent,
+            n.sent == o.sent,
+            n.pending.wf(),
+            n.pending.cap_spec() == ISSUE_CAP_LIFETIME + 1,
+            n.pending@.no_duplicates(),
+            order_kept(o.pending@, n.pending@),
+            forall|x: u64| #[trigger] n.pending@.contains(x) <==> o.pending@.contains(x) && x != o.active@[i].0,
+            forall|k: int| 0 <= k < n.pending@.len() ==> local_has_seq(n.active@, #[trigger] n.pending@[k]),
+        ensures
+            n.wf(),
+            !local_has_seq(n.active@, o.active@[i].0),
+    {
+        let (a0, p0) = (o.active@, o.pending@);
+        lemma_remove_ascending(a0, i);
+        assert forall|j: int| 0 <= j < a0.len() && j != i implies (#[trigger] a0[j]).0 != a0[i].0 by {
+            if j < i {
+                assert(a0[j].0 < a0[i].0);
+            } else {
+                assert(a0[i].0 < a0[j].0);
+            }
+        }
+        lemma_sent_retired(a0, p0, n.pending@, n.max_sent, n.sent@, i);
+        assert(n.ever@.take(n.ever@.len() as int) =~= n.ever@);
+        lemma_steps_kept(p0, n.pending@, n.ever@, n.ever@, n.max_sent, n.sent@);
+        assert forall|j: int| 0 <= j < n.active@.len() implies {
+            &&& (#[trigger] n.active@[j]).0 < n.next_seq
+            &&& n.ever@[n.active@[j].0 as int] == (n.active@[j].1, n.active@[j].2)
+        } by {
+            let jo = if j < i { j } else { j + 1 };
+            assert(n.active@[j] == a0[jo]);
+        }
     }
 
     /// Removes `seq` from `pending` (after `active.remove(i)` with `active[i].0 == seq`).
@@ -1193,6 +1267,9 @@ impl LocalCids {
                     #[trigger] final(self).pending@[i],
                 ),
     {
+        proof {
+            reveal(order_kept);
+        }
         let ghost p0 = self.pending@;
         match index_of_q(&self.pending, seq, Tracked(bud)) {
             Some(k) => {
