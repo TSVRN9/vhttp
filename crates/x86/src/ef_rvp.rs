@@ -479,6 +479,7 @@ pub enum Dw { Zero, Of(usize), Tag { off: usize, n: usize } }
 /// Where the discriminant of a value of type `t` is.
 pub fn discr_at(c: &Dump, t: Ty) -> (r: Option<Dw>)
     requires cx_ok(*c),
+    ensures r matches Some(Dw::Tag { off, n }) ==> layout(*c.m, t) matches Some(l) && l.variants is Multiple && (adt_row(*c.m, t) matches Some(row) && row.kind is Enum) && (tag_at(l) matches Some(x) && x.0 == off && x.1 == n),
 {
     let row = x_row(c, t)?;
     if !matches!(row.kind, AdtKind::Enum) { return Some(Dw::Zero); }

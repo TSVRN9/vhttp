@@ -114,6 +114,7 @@ pub mod ef_state;
 pub mod ef_stir;
 pub mod ef_left;
 pub mod ef_sys;
+pub mod ef_tag;
 pub mod ef_term;
 pub mod ef_leafcall;
 pub mod ef_toleaf;
