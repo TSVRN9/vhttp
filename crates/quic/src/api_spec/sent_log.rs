@@ -41,7 +41,8 @@ pub open spec fn sent_within(v: SpecConn) -> bool {
         let g = s.grants_spec();
         let fs = log_frames(v.out_log);
         &&& rfc_high_all(fs) <= rfc_max_data(g.fs, g.data)
-        &&& forall|id: u64| #[trigger] rfc_high(fs, id) > 0 ==> {
+        // §4.6: a stream we opened is within the count even when its frame carries nothing.
+        &&& forall|id: u64| #[trigger] on_stream(fs, id) ==> {
             &&& rfc_high(fs, id) <= rfc_max_stream_data(g.fs, id, tx_init(id, g.bidi, g.uni))
             &&& id % 4 == 3 ==> id / 4 < rfc_max_streams(g.fs, false, g.streams)
             &&& id % 4 == 0 || id % 4 == 3

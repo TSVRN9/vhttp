@@ -18,7 +18,7 @@ use quic::api_spec::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::credit::{credit_at, credit_ok, rx_till, within_credit};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::grants::{rfc_high, rfc_high_all, rfc_max_data, rfc_max_stream_data, rfc_max_streams};
+use quic::api_spec::grants::{lemma_on_cat, on_stream, rfc_high, rfc_high_all, rfc_max_data, rfc_max_stream_data, rfc_max_streams};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::sent_log::*;
 #[cfg(verus_keep_ghost)]
@@ -312,7 +312,7 @@ pub open spec fn stream_within(t: SpecTp, g: Seq<Fr>, s: Seq<Fr>, x: Fr) -> bool
         let e = offset + data.len();
         &&& e <= max_stream_data(g, id, if id % 4 == 0 { t.initial_max_stream_data_bidi_local } else { t.initial_max_stream_data_uni })
         &&& high_all(s.push(x)) <= max_data(g, t.initial_max_data)
-        &&& id % 4 == 3 && e > 0 ==> id / 4 < max_streams(g, false, t.initial_max_streams_uni)
+        &&& id % 4 == 3 ==> id / 4 < max_streams(g, false, t.initial_max_streams_uni)
     }
 }
 
@@ -348,9 +348,8 @@ pub proof fn lemma_stream_within(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, m: int, t
         lemma_limits(g, id, false, c);
         lemma_limits(g, id, false, t.initial_max_data);
         lemma_limits(g, id, false, t.initial_max_streams_uni);
-        if offset + data.len() > 0 {
-            assert(rfc_high(fs, id) > 0);
-        }
+        assert(on_stream(plain(sx), id));
+        lemma_on_cat(fs.take(n + 1), fs.skip(n + 1), id);
     }
 }
 

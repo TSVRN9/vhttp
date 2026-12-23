@@ -34,7 +34,8 @@ verus! {
 /// stream's data, all streams' together (§19.9: those since ended included), and the streams we opened (§4.6).
 pub open spec fn within_credit(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>) -> bool {
     &&& rfc_high_all(s) <= rfc_max_data(g, p.initial_max_data)
-    &&& forall|id: u64| #[trigger] rfc_high(s, id) > 0 ==> {
+    // The count binds a frame that carries nothing too.
+    &&& forall|id: u64| #[trigger] on_stream(s, id) ==> {
         &&& rfc_high(s, id) <= rfc_max_stream_data(g, id, tx_init(id, p.initial_max_stream_data_bidi_local, p.initial_max_stream_data_uni))
         &&& id % 4 == 3 ==> id / 4 < rfc_max_streams(g, false, p.initial_max_streams_uni)
         &&& id % 4 == 0 || id % 4 == 3
@@ -43,7 +44,7 @@ pub open spec fn within_credit(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>) 
 
 /// `s` carries no stream's data.
 pub open spec fn no_data(s: Seq<SpecFrame>) -> bool {
-    rfc_high_all(s) == 0 && forall|id: u64| #[trigger] rfc_high(s, id) == 0
+    rfc_high_all(s) == 0 && forall|id: u64| !#[trigger] on_stream(s, id)
 }
 
 /// The packets of `l` processed when at most `m` datagrams had been sent.
@@ -142,7 +143,7 @@ proof fn lemma_credit_past(old: SpecConn, new: SpecConn)
         lemma_rx_till_more(old.rx_log, tail, m);
         assert(new.out_log.take(m + 1) =~= old.out_log.take(m + 1));
         if old.hs.peer_tp is None {
-            assert(forall|id: u64| #[trigger] rfc_high(log_frames(new.out_log.take(m + 1)), id) == 0);
+            assert(forall|id: u64| !#[trigger] on_stream(log_frames(new.out_log.take(m + 1)), id));
         }
     }
 }
@@ -184,6 +185,7 @@ proof fn lemma_no_data_more(s: Seq<SpecFrame>, a: Seq<SpecFrame>)
     ensures
         rfc_high_all(s + a) == rfc_high_all(s),
         forall|id: u64| #[trigger] rfc_high(s + a, id) == rfc_high(s, id),
+        forall|id: u64| #[trigger] on_stream(s + a, id) == on_stream(s, id),
     decreases a.len(),
 {
     if a.len() == 0 {
@@ -195,6 +197,9 @@ proof fn lemma_no_data_more(s: Seq<SpecFrame>, a: Seq<SpecFrame>)
         assert((s + a).last() == a[a.len() - 1]);
         assert forall|id: u64| #[trigger] rfc_high(s + a, id) == rfc_high(s, id) by {
             assert(rfc_high(s + q, id) == rfc_high(s, id));
+        }
+        assert forall|id: u64| #[trigger] on_stream(s + a, id) == on_stream(s, id) by {
+            assert(on_stream(s + q, id) == on_stream(s, id));
         }
     }
 }
@@ -211,7 +216,7 @@ proof fn lemma_no_data(s: Seq<SpecFrame>)
     }
     lemma_no_data_more(e, s);
     assert(e + s =~= s);
-    assert(forall|id: u64| rfc_high(e, id) == 0);
+    assert(forall|id: u64| !on_stream(e, id));
 }
 
 /// Nothing sent yet.
@@ -225,7 +230,7 @@ pub proof fn lemma_credit_new(v: SpecConn)
     let s = log_frames(v.out_log);
     assert(no_stream_frame(s));
     lemma_no_data(s);
-    assert(forall|id: u64| #[trigger] rfc_high(s, id) == 0);
+    assert(forall|id: u64| !#[trigger] on_stream(s, id));
 }
 
 /// A step that sends nothing.
@@ -250,7 +255,7 @@ pub proof fn lemma_credit_same(old: SpecConn, new: SpecConn)
         lemma_rx_cat(old.rx_log, tail);
         assert(frames_of(rx_of(new.rx_log)) =~= g + a);
         lemma_limits_more(g, a, 0, false, p@.initial_max_data);
-        assert forall|id: u64| #[trigger] rfc_high(s, id) > 0 implies {
+        assert forall|id: u64| #[trigger] on_stream(s, id) implies {
             &&& rfc_high(s, id) <= rfc_max_stream_data(g + a, id, tx_init(id, p@.initial_max_stream_data_bidi_local, p@.initial_max_stream_data_uni))
             &&& id % 4 == 3 ==> id / 4 < rfc_max_streams(g + a, false, p@.initial_max_streams_uni)
             &&& id % 4 == 0 || id % 4 == 3
@@ -259,7 +264,7 @@ pub proof fn lemma_credit_same(old: SpecConn, new: SpecConn)
             lemma_limits_more(g, a, id, false, p@.initial_max_streams_uni);
         }
     } else {
-        assert(forall|id: u64| #[trigger] rfc_high(s, id) == 0);
+        assert(forall|id: u64| !#[trigger] on_stream(s, id));
     }
 }
 
@@ -299,7 +304,7 @@ proof fn lemma_credit_now(v: SpecConn)
         reveal(sent_within);
         let (p, c) = (v.hs.peer_tp->0@, t.grants_spec());
         lemma_credits_limits(g, 0, false, p.initial_max_data);
-        assert forall|id: u64| #[trigger] rfc_high(s, id) > 0 implies {
+        assert forall|id: u64| #[trigger] on_stream(s, id) implies {
             &&& rfc_high(s, id) <= rfc_max_stream_data(g, id, tx_init(id, p.initial_max_stream_data_bidi_local, p.initial_max_stream_data_uni))
             &&& id % 4 == 3 ==> id / 4 < rfc_max_streams(g, false, p.initial_max_streams_uni)
             &&& id % 4 == 0 || id % 4 == 3
@@ -309,7 +314,7 @@ proof fn lemma_credit_now(v: SpecConn)
         }
     } else {
         lemma_no_data(s);
-        assert(forall|id: u64| #[trigger] rfc_high(s, id) == 0);
+        assert(forall|id: u64| !#[trigger] on_stream(s, id));
     }
 }
 

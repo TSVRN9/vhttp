@@ -4,7 +4,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::rfc_conn::log_frames;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::grants::{end_on, lemma_high_cat, lemma_high_le, rfc_high};
+use crate::api_spec::grants::{end_on, lemma_high_cat, lemma_high_le, lemma_on_where, on_stream, rfc_high};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::sent_log::{reset_of, resets_ok, unblocked};
 
@@ -228,6 +228,31 @@ pub open spec fn sent_on(st: Option<Streams>, id: u64) -> nat {
     match st {
         Some(s) if s.ends_spec().contains_key(id) => s.ends_spec()[id],
         _ => 0,
+    }
+}
+
+/// `st` counts what stream `id` sent.
+pub open spec fn sent_known(st: Option<Streams>, id: u64) -> bool {
+    st matches Some(s) && s.ends_spec().contains_key(id)
+}
+
+/// `within_limits`' packets are on streams `st` counts.
+pub proof fn lemma_within_known(st: Option<Streams>, s: Seq<SpecOutPacket>, id: u64)
+    requires
+        within_limits(st, s),
+        st matches Some(x) ==> x.wf(),
+        on_stream(packets_frames(s), id),
+    ensures
+        sent_known(st, id),
+{
+    lemma_pkts_within(st, s);
+    reveal(frames_within);
+    let i = lemma_on_where(packets_frames(s), id);
+    let f = packets_frames(s)[i];
+    if let Some(x) = st {
+        x.lemma_send_limits();
+        assert(tx_ok(x, f));
+        assert(x.tx_part(id) is Some ==> x.ends_spec().contains_key(id));
     }
 }
 

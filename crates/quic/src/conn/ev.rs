@@ -4,7 +4,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::rfc_conn::log_frames;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::grants::{lemma_high_all, lemma_high_cat, rfc_high};
+use crate::api_spec::grants::{lemma_high_all, lemma_high_cat, lemma_on_cat, on_stream, rfc_high};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::sent_log::{acks_known, pns_once, resets_exact, resets_ok, sent_within};
 
@@ -30,6 +30,10 @@ impl Connection {
                 if let Some(s0) = o.streams {
                     assert(s0.ends_spec().contains_key(id) ==> c.streams->0.ends_spec().contains_key(id));
                 }
+            }
+            assert forall|id: u64| #[trigger] on_stream(log_frames(c.out_log@), id) implies sent_known(c.streams, id) by {
+                assert(sent_known(o.streams, id));
+                assert(o.streams->0.ends_spec().contains_key(id));
             }
         }
     }
@@ -169,6 +173,11 @@ impl Connection {
                 assert(rfc_high(fs, id) <= sent_on(self.streams, id));
             }
             lemma_high_all(fs, s.ends_spec());
+            assert forall|id: u64| #[trigger] on_stream(fs, id) implies s.ends_spec().contains_key(id) && rfc_high(fs, id)
+                <= s.ends_spec()[id] by {
+                assert(sent_known(self.streams, id));
+                assert(rfc_high(fs, id) <= sent_on(self.streams, id));
+            }
         }
     }
 
@@ -199,6 +208,14 @@ impl Connection {
                 assert(rfc_high(log_frames(o.out_log@), id) <= sent_on(o.streams, id));
                 lemma_within_high(o.streams, d.packets, id);
                 lemma_high_cat(log_frames(o.out_log@), packets_frames(d.packets), id);
+            }
+            assert forall|id: u64| #[trigger] on_stream(log_frames(c.out_log@), id) implies sent_known(c.streams, id) by {
+                lemma_on_cat(log_frames(o.out_log@), packets_frames(d.packets), id);
+                if on_stream(log_frames(o.out_log@), id) {
+                    assert(sent_known(o.streams, id));
+                } else {
+                    lemma_within_known(o.streams, d.packets, id);
+                }
             }
         }
     }
@@ -429,6 +446,9 @@ impl Connection {
         reveal(resets_of);
         assert forall|id: u64| #[trigger] rfc_high(log_frames(c.out_log@), id) <= sent_on(c.streams, id) by {
             assert(rfc_high(log_frames(o.out_log@), id) <= sent_on(o.streams, id));
+        }
+        assert forall|id: u64| #[trigger] on_stream(log_frames(c.out_log@), id) implies sent_known(c.streams, id) by {
+            assert(sent_known(o.streams, id));
         }
         assert(o.events@.len() == 0);
         assert(event_views(c.events@) =~= Seq::<SpecStreamEvent>::empty());

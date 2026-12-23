@@ -180,6 +180,54 @@ pub open spec fn rfc_high(fs: Seq<SpecFrame>, id: u64) -> nat
     }
 }
 
+/// `fs` have a STREAM or RESET_STREAM frame of stream `id`, whatever it carries.
+pub open spec fn on_stream(fs: Seq<SpecFrame>, id: u64) -> bool
+    decreases fs.len(),
+{
+    fs.len() > 0 && (stream_of(fs.last()) == Some(id) || on_stream(fs.drop_last(), id))
+}
+
+pub proof fn lemma_on_cat(a: Seq<SpecFrame>, b: Seq<SpecFrame>, id: u64)
+    ensures
+        on_stream(a + b, id) == (on_stream(a, id) || on_stream(b, id)),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        lemma_on_cat(a, b.drop_last(), id);
+    }
+}
+
+/// Some frame is the stream's.
+pub proof fn lemma_on_where(fs: Seq<SpecFrame>, id: u64) -> (i: int)
+    requires
+        on_stream(fs, id),
+    ensures
+        0 <= i < fs.len(),
+        stream_of(fs[i]) == Some(id),
+    decreases fs.len(),
+{
+    if stream_of(fs.last()) == Some(id) {
+        fs.len() - 1
+    } else {
+        lemma_on_where(fs.drop_last(), id)
+    }
+}
+
+/// An offset reached is a frame's.
+pub proof fn lemma_on_high(fs: Seq<SpecFrame>, id: u64)
+    ensures
+        rfc_high(fs, id) > 0 ==> on_stream(fs, id),
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        lemma_on_high(fs.drop_last(), id);
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-19.9
 //# The sum of
 //# the final sizes on all streams -- including streams in terminal

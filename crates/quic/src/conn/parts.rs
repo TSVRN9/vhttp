@@ -8,7 +8,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::rfc_conn::log_frames;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::grants::rfc_high;
+use crate::api_spec::grants::{on_stream, rfc_high};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::sent_log::{acks_sound, resets_ok, unblocked};
 
@@ -146,10 +146,14 @@ pub(crate) open spec fn wf_ev(
 }
 
 /// §4.1: on every stream, the bytes logged as sent end within what the streams count (`Streams::ends_spec`, removed streams
-/// included), which `Streams::lemma_send_limits` holds within the client's credit. None before there are streams.
+/// included), which `Streams::lemma_send_limits` holds within the client's credit; and every stream sent on is one they
+/// count (§4.6). None before there are streams.
 #[verifier::opaque]
 pub(crate) open spec fn wf_ends(streams: Option<Streams>, out_log: Seq<SpecOutDatagram>, no_peer_tp: bool) -> bool {
-    streams is Some || no_peer_tp ==> forall|id: u64| #[trigger] rfc_high(log_frames(out_log), id) <= sent_on(streams, id)
+    streams is Some || no_peer_tp ==> {
+        &&& forall|id: u64| #[trigger] rfc_high(log_frames(out_log), id) <= sent_on(streams, id)
+        &&& forall|id: u64| #[trigger] on_stream(log_frames(out_log), id) ==> sent_known(streams, id)
+    }
 }
 
 /// §4.5, §19.4: what a datagram sent says of a stream's end is exact. `owe` holds the frames polled that `out_log` does not
