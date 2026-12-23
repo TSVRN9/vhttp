@@ -1564,25 +1564,34 @@ proof fn lemma_far_ends(
             &&& on_bill(b0, b, up_cost(tbl(sc, base), n, w, act, cs, args), free_of_charge(), places(log), sc.idx.len())
         },
 {
-    hide(on_bill);
-    hide(chain);
     lemma_up_none(tbl(sc, st.last()), n, w.skip(i), act, cs, args);
-    if i == w.len() {
-        reveal(up_gone);
-        reveal(up_put);
-        reveal(up_wrote);
-        assert(wrotes(log, w) + Seq::<SRow>::empty() =~= wrotes(log, w));
-        assert(gones(log) + Seq::<SRow>::empty() =~= gones(log));
-    }
+    lemma_no_more(gones(log));
+    lemma_no_more(wrotes(log, w));
+}
+
+proof fn lemma_no_more(a: Seq<SRow>)
+    ensures
+        a + Seq::<SRow>::empty() == a,
+{
+    assert(a + Seq::<SRow>::empty() =~= a);
 }
 
 proof fn lemma_up_none(t: STable, name: Name, w: Seq<SRow>, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs)
     ensures
-        w.len() == 0 ==> up_all(t, name, w, act, cs, args) == Ok::<(Seq<SRow>, nat), SqlErr>((t.rows, 0)) && up_cost(t, name, w, act, cs, args)
-            == free_of_charge(),
+        w.len() == 0 ==> {
+            &&& up_all(t, name, w, act, cs, args) == Ok::<(Seq<SRow>, nat), SqlErr>((t.rows, 0))
+            &&& up_cost(t, name, w, act, cs, args) == free_of_charge()
+            &&& up_gone(t, name, w, act, cs, args) == Seq::<SRow>::empty()
+            &&& up_put(t, name, w, act, cs, args) == 0
+            &&& up_wrote(t, name, w, act, cs, args) == Seq::<SRow>::empty()
+        },
 {
+    hide(up_step);
     reveal(up_all);
     reveal(up_cost);
+    reveal(up_gone);
+    reveal(up_put);
+    reveal(up_wrote);
 }
 
 /// `sem::up_all`, and the check at the end.

@@ -239,26 +239,61 @@ proof fn lemma_bound_len(q: SSelect, args: SArgs, cols: Seq<Hidden>, db: SDb)
     }
 }
 
+proof fn lemma_sel_len(q: SSelect, args: SArgs, db: SDb)
+    ensures
+        bind_sel(q, args, db) matches Ok((sc, b)) ==> b.out.len() == b.desc.len() + b.tys.len(),
+{
+    hide(bind_sel);
+    hide(bind_from);
+    hide(hidden_cols);
+    hide(bind_select);
+    hide(bind_reads);
+    lemma_bind_sel(q, args, db);
+    if let Ok(f) = bind_from(q, args, db) {
+        if let Ok(cols) = hidden_cols(args.subs, args.params, args.outer.push(level(f.scope, nulls(f.scope.len()))), f.scope.len(), db) {
+            lemma_bound_len(q, args, cols, db);
+        }
+    }
+}
+
+proof fn lemma_each_wide(b: SQuery, sc: Scope, args: SArgs, db: SDb)
+    requires
+        b.desc.len() <= b.out.len(),
+    ensures
+        each_rows(b, sc, args, db) matches Ok(v) ==> all_wide(v, (b.out.len() - b.desc.len()) as nat),
+{
+    hide(each_rows);
+    hide(widen);
+    hide(first_rows);
+    hide(after_widen);
+    lemma_each_answer(b, sc, args, db);
+    if let Ok(ws) = first_rows(before(b, sc.len()), db) {
+        if let Ok(src) = widen(ws, args, sc, db) {
+            lemma_widened_wide(b, src);
+        }
+    }
+}
+
 /// The rows of one SELECT.
 pub proof fn lemma_select_wide(q: SSelect, u: Option<Use>, args: SArgs, db: SDb)
     ensures
         select_rows(q, u, args, db) matches Ok((b, rs)) ==> all_wide(rs, b.tys.len()),
 {
+    hide(select_rows);
+    hide(select_cost);
+    hide(bind_sel);
+    hide(bind_reads);
+    hide(each_rows);
+    hide(each_cost);
+    hide(run_query);
+    hide(query_cost);
     lemma_select_rows(q, u, args, db);
+    lemma_sel_len(q, args, db);
     if let Ok((sc, b0)) = bind_sel(q, args, db) {
-        lemma_bind_sel(q, args, db);
-        let f = bind_from(q, args, db)->Ok_0;
-        let cols = hidden_cols(args.subs, args.params, args.outer.push(level(f.scope, nulls(f.scope.len()))), f.scope.len(), db)->Ok_0;
-        lemma_bound_len(q, args, cols, db);
         let b = used_as(b0, u);
         assert(b.out.len() == b.desc.len() + b.tys.len());
         if any_waits(args.subs) {
-            lemma_each_rows(b, sc, args, db);
-            if let Ok(ws) = first_rows(before(b, sc.len()), db) {
-                if let Ok(src) = widen(ws, args, sc, db) {
-                    lemma_widened_wide(b, src);
-                }
-            }
+            lemma_each_wide(b, sc, args, db);
         } else {
             lemma_run_wide(b, db);
         }

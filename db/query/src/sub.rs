@@ -1111,7 +1111,7 @@ pub proof fn lemma_each_rows(b: SQuery, sc: Scope, args: SArgs, db: SDb)
 }
 
 /// Its first half.
-proof fn lemma_each_answer(b: SQuery, sc: Scope, args: SArgs, db: SDb)
+pub proof fn lemma_each_answer(b: SQuery, sc: Scope, args: SArgs, db: SDb)
     ensures
         each_rows(b, sc, args, db) == match first_rows(before(b, sc.len()), db) {
             Err(e) => Err(e),

@@ -3298,6 +3298,9 @@ proof fn lemma_update_sound(s: Seq<STok>)
     ensures
         p_update(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
 {
+    hide(y_expr);
+    hide(y_set);
+    hide(wf_expr);
     if let Some((q, z)) = p_update(s) {
         let fs = |x: SSetItem| y_set(x);
         assert(s.skip(2)[0] == s[2]);
@@ -3631,6 +3634,10 @@ proof fn lemma_plain_complete(q: SStmt, z: Seq<STok>)
     hide(p_drop_index);
     hide(wf_comp);
     hide(y_comp);
+    hide(y_expr);
+    hide(y_on);
+    hide(y_where);
+    hide(y_alter);
     let s = y_stmt(q) + z;
     match q {
         SStmt::Create { name, cols, cons } => {
