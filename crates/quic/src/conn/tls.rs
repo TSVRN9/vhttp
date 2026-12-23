@@ -536,12 +536,14 @@ impl Connection {
             let ghost l0 = self.cid_updates@;
             let ghost g0 = self.issued_g@;
             let ghost a0 = self.local_cids.active_spec();
+            proof { self.local_cids.lemma_draws_some(); }
             if self.local_cids.issue(s, limit, Tracked(bud)) {
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 24);
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {
                     assert(cids_only(self.cid_updates@));
+                    assert(self.issued_g@[0] == g0[0]);
                     assert(self.cid_updates@.last()->Add_0@.len() == 8);
                     assert(s@.subrange(0, 24) =~= x);
                     assert(s@.subrange(0, 8) =~= x.subrange(0, 8));
