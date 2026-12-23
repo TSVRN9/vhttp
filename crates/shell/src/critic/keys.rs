@@ -9,7 +9,8 @@ use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_kp::receive_mid_kp;
+use quictls::api_spec::qs_ensures::qs_ensures_settle;
+use quictls::api_spec::qs_kp::{qs_kp_glue, receive_mid_kp};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::receive_step;
 #[cfg(verus_keep_ghost)]
@@ -33,6 +34,36 @@ pub proof fn lemma_receive_any_tls_rejects(
         !receive_step(old, d, path, now, r, new, ev),
 {
     reveal(receive_step);
+}
+
+/// `receive_mid_kp` alone (split from the lemma below for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_mid_any_handshake_keys(
+    old: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    new: SpecQuicServer,
+    n2: SpecQuicServer,
+    ev: Seq<AppEvent>,
+    s1: SpecQuicServer,
+    s2: SpecQuicServer,
+    s2b: SpecQuicServer,
+    s3: SpecQuicServer,
+    s3c: SpecQuicServer,
+)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        n2 == (SpecQuicServer { keys: n2.keys, ..new }),
+        n2.keys[0] == new.keys[0],
+        n2.keys[2] == new.keys[2],
+        new.v_conn_spec().v_phase_spec() is Open,
+    ensures
+        receive_mid_kp(old, d, path, now, r, n2, ev, s1, s2, s2b, s3, s3c),
+{
+    assert(qs_kp_glue(s3c, n2));
+    assert(qs_ensures_settle(SpecQuicServer { stash: n2.stash, ..s3c }, n2, Seq::empty(), ev));
 }
 
 /// MC-16, what is left of it: whatever a datagram did, the connection may come out of it with any Handshake keys (RFC 9001
@@ -64,7 +95,7 @@ pub proof fn lemma_receive_any_handshake_keys(
         s3: SpecQuicServer,
         s3c: SpecQuicServer,
     | #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    assert(receive_mid_kp(old, d, path, now, r, n2, ev, s1, s2, s2b, s3, s3c));
+    lemma_mid_any_handshake_keys(old, d, path, now, r, new, n2, ev, s1, s2, s2b, s3, s3c);
 }
 
 /// MC-17 (closed by phase-cl-tlsland): a connection that had no 1-RTT keys before `settle` comes out of the datagram with

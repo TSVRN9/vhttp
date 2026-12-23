@@ -83,7 +83,7 @@ pub open spec fn tls_error_ended(old: SpecServer, c: ConnId, d: Seq<u8>, now: u6
 /// they name the original DCID): what TLS refused of its CRYPTO bytes ended it (`accept_tls_ok`).
 pub open spec fn accepted_tls_ended(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, q: SpecQuicServer) -> bool {
     exists|tp: quic::tp::TransportParams| tp_for(tp, old.cfg.params, token_od(old, d, from, now)) && #[trigger] accept_tls_ok(
-        d, 0, now, rnd, tp, q)
+        d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, q)
 }
 
 /// The datagram `d` delivered to slot `c`: a connection error h3 reported on what it carried closed the connection
@@ -261,12 +261,13 @@ proof fn lemma_accepted_closes(old: SpecServer, c: ConnId, d: Seq<u8>, from: Add
     assert(accepted(old, d, from, now, rnd, new));
     let (k, tp, ev) = choose|k: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
         new.slots.contains_key(k) && !old.slots.contains_key(k) && tp_for(tp, old.cfg.params, token_od(old, d, from, now))
-            && #[trigger] accepted_ok(d, 0, now, rnd, tp, Some(new.slots[k].q), ev) && units_frame(old, new, Some(k));
+            && #[trigger] accepted_ok(d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, Some(new.slots[k].q), ev) && units_frame(old, new, Some(k));
     assert(c == k);
     let q = new.slots[c].q;
-    lemma_accept_h3_closes(d, 0, now, rnd, tp, q, ev);
-    lemma_accept_tls_closes(d, 0, now, rnd, tp, q, ev);
-    lemma_accept_error(d, 0, now, rnd, tp, q, ev);
+    let r = rand_keyed(rnd, old.cfg.reset_key);
+    lemma_accept_h3_closes(d, 0, now, r, tp, q, ev);
+    lemma_accept_tls_closes(d, 0, now, r, tp, q, ev);
+    lemma_accept_error(d, 0, now, r, tp, q, ev);
 }
 
 /// A Stateless Reset candidate.

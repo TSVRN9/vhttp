@@ -1304,6 +1304,45 @@ impl Connection {
         self.on_arrived_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
     }
 
+    /// `on_arrived_b` on a connection that takes no datagram (split from it for the rlimit): only the clock moved.
+    #[verifier::spinoff_prover]
+    proof fn lemma_arrived_none(o: Connection, c: Connection, path: PathId, len: usize, pv: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, rand: Seq<u8>)
+        requires
+            o.wf(),
+            o.phase_spec() is Draining || o.phase_spec() is Closed,
+            c == (Connection { now: c.now, chal_used: c.chal_used, ..o }),
+            c.chal_used == 0,
+        ensures
+            conn_frames_judged(o.view_spec(), c.view_spec(), path, len, pv, e),
+            Connection::retired_same(o, c) && o.closed_retired() ==> c.closed_retired(),
+            Connection::rx_ended(o, c),
+            Connection::paths_within(o, c, path),
+            Connection::rs_left(o, c),
+            Connection::moved_asked(o, c),
+            Connection::n9_op(o, c, rand),
+            Connection::streams_rx(o, c, packets_frames(pv)),
+            Connection::ev_load(o, c) == 0,
+            Connection::dgram_out(o, c),
+            c.crypto_came(o, pv),
+            Connection::rx_steps(o, c, RxCx { path, packets: pv, now: c.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand }),
+            c.took_n(o, path, pv, e, pv.len()),
+    {
+        Connection::lemma_retired_same(o, c);
+        assert(conn_frames_judged(o.view_spec(), c.view_spec(), path, len, pv, e)) by {
+            reveal(conn_frames_judged);
+            super::bridge::lemma_bridge_phase_spec();
+        }
+        Connection::lemma_ended_same(o, c);
+        Connection::lemma_rx_cut(o, c);
+        reveal(Connection::dgram_frame);
+        let cx = RxCx { path, packets: pv, now: c.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand };
+        Connection::lemma_still_struct(o, c, path);
+        Connection::lemma_work_still(o, c, cx);
+        crate::api_spec::path_heard::lemma_heard_same(o.paths, c.paths, Seq::empty(), o.hs_path, cx, true);
+        Connection::lemma_work_steps(o, c, Seq::<RxRecEv>::empty(), cx);
+        Connection::lemma_n_none(o, c, path, pv, e);
+    }
+
     /// `on_datagram_body_b` after the datagram's charge (split out for the rlimit): the count, then the packets.
     #[verifier::spinoff_prover]
     pub(super) fn on_arrived_b(
@@ -1384,20 +1423,7 @@ impl Connection {
             Some(k) => k,
             None => {
                 proof {
-                    Connection::lemma_retired_same(*old(self), *self);
-                    assert(conn_frames_judged(old(self).view_spec(), self.view_spec(), path, datagram_len, pv, crate::protect::error_view(error))) by {
-                        reveal(conn_frames_judged);
-                        super::bridge::lemma_bridge_phase_spec();
-                    }
-                    Connection::lemma_ended_same(*old(self), *self);
-                    Connection::lemma_rx_cut(*old(self), *self);
-                    reveal(Connection::dgram_frame);
-                    let cx = RxCx { path, packets: pv, now: self.now, tp: old(self).peer_ack_tp_spec(), len: datagram_len as nat, rand: rand@ };
-                    Connection::lemma_still_struct(*old(self), *self, path);
-                    Connection::lemma_work_still(*old(self), *self, cx);
-                    crate::api_spec::path_heard::lemma_heard_same(old(self).paths, self.paths, Seq::empty(), old(self).hs_path, cx, true);
-                    Connection::lemma_work_steps(*old(self), *self, Seq::<RxRecEv>::empty(), cx);
-                    Connection::lemma_n_none(*old(self), *self, path, pv, crate::protect::error_view(error));
+                    Connection::lemma_arrived_none(*old(self), *self, path, datagram_len, pv, crate::protect::error_view(error), rand@);
                 }
                 return;
             },

@@ -53,7 +53,7 @@ pub open spec fn closed_by_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now
         }
     } else {
         exists|tp: TransportParams| tp_for(tp, old.cfg.params, token_od(old, d, from, now)) && #[trigger]
-            accept_why(d, 0, now, rnd, tp, q)
+            accept_why(d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, q)
     }
 }
 
@@ -144,9 +144,9 @@ proof fn lemma_datagram_closed(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
             assert(accepted(old, d, from, now, rnd, new));
             let (k, tp, ev) = choose|k: ConnId, tp: TransportParams, ev: Seq<AppEvent>|
                 new.slots.contains_key(k) && !old.slots.contains_key(k) && tp_for(tp, old.cfg.params, token_od(old, d, from, now))
-                    && #[trigger] accepted_ok(d, 0, now, rnd, tp, Some(new.slots[k].q), ev) && units_frame(old, new, Some(k));
+                    && #[trigger] accepted_ok(d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, Some(new.slots[k].q), ev) && units_frame(old, new, Some(k));
             assert(c == k);
-            lemma_accept_why(d, 0, now, rnd, tp, b, ev);
+            lemma_accept_why(d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, b, ev);
         },
         SpecRoute::Reset(r) => {
             assert(r == c);

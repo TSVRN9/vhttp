@@ -15,6 +15,7 @@ use quic::api_spec::h3s_view::{SpecH3Server, SpecPending};
 #[cfg(verus_keep_ghost)]
 use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_closes::h3s_pump_closes;
 use quic::api_spec::h3s_ensures::h3s_pump_emits;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
@@ -68,6 +69,7 @@ pub proof fn lemma_pump_swaps_queue(
         assert(n2.v_conn_spec() == new.v_conn_spec() && n2.v_started_spec() == new.v_started_spec() && n2.v_h3_spec() == new.v_h3_spec());
         assert forall|j: u64| new.v_emitted(j) == old.v_emitted(j) implies #[trigger] n2.v_emitted(j) == old.v_emitted(j) by {}
     }
+    assert(h3s_pump_closes(old, n2)) by { reveal(h3s_pump_closes); }
 }
 
 /// MC-10 (closed by phase-cl-httpgapsh): a request stream was sent something that is not, whole, the response the bytes heard
