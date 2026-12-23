@@ -51,7 +51,7 @@ verus! {
 pub open spec fn shows(f: Nums, mem: Mem, p: PV, s: MState, x: u64, n: nat) -> bool { forall|i: int| 0 <= i < n ==> #[trigger] f(mem, p)[i] == s.mem[wrap(x + i)] }
 
 /// Bytes read are represented if those in memory are.
-proof fn lemma_read_rep(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, ph: nat, rd: spec_fn(int) -> u8, ns: Seq<u8>, y: Seq<AB>)
+pub proof fn lemma_read_rep(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, ph: nat, rd: spec_fn(int) -> u8, ns: Seq<u8>, y: Seq<AB>)
     requires
         bytes_rep(kn, mem, l, bs, ph, rd), y.len() == bs.len(), forall|i: int| 0 <= i < bs.len() ==> #[trigger] ns[i] == rd(i),
         forall|i: int| 0 <= i < bs.len() ==> read1(bs[i], ns[i], #[trigger] y[i]),
@@ -267,7 +267,7 @@ pub fn read_seen(a: &mut Arena, c: &Cx, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<
     Some(cs)
 }
 
-proof fn lemma_aligned(a: nat, al: nat)
+pub proof fn lemma_aligned(a: nat, al: nat)
     requires al > 0, a % al == 0, al % 8 == 0,
     ensures a % 8 == 0,
 {

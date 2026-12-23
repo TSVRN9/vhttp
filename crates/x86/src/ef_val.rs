@@ -181,6 +181,97 @@ pub open spec fn split_at(ns0: Seq<Node>, ns: Seq<Node>, cs: Seq<Ck>, l: Seq<Ck>
     forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, ns0, q, cs, bs) ==> k <= bs.len() && cks_ok(v, ns, q, l, bs.take(k)) && cks_ok(v, ns, q, r, bs.skip(k))
 }
 
+/// `g`, from byte `o` on, has the bytes of the machine's words in `cs`: the numbers that a read which strips a pointer there gives (`sem_eff_ev::EEnv::num`).
+pub open spec fn tells(ns: Seq<Node>, q: Rho, cs: Seq<Ck>, g: spec_fn(int) -> u8, o: int) -> bool
+    decreases cs.len(),
+{
+    cs.len() == 0 || word_told(ns, q, cs[0], g, o) && tells(ns, q, cs.drop_first(), g, o + cs[0].n)
+}
+
+pub open spec fn word_told(ns: Seq<Node>, q: Rho, c: Ck, g: spec_fn(int) -> u8, o: int) -> bool {
+    c.k matches CK::Word(t) ==> forall|i: int| 0 <= i < 8 ==> g(o + i) == #[trigger] byte_of(val(ns, q, t), i)
+}
+
+/// Such numbers: 0 for the other bytes.
+pub open spec fn word_nums(ns: Seq<Node>, q: Rho, cs: Seq<Ck>) -> Seq<u8>
+    decreases cs.len(),
+{
+    if cs.len() == 0 { seq![] } else { Seq::new(cs[0].n as nat, |i: int| if let CK::Word(t) = cs[0].k { byte_of(val(ns, q, t), i) } else { 0 }) + word_nums(ns, q, cs.drop_first()) }
+}
+
+/// They are such.
+pub proof fn lemma_word_nums(ns: Seq<Node>, q: Rho, cs: Seq<Ck>, g: spec_fn(int) -> u8, o: int)
+    requires forall|i: int| 0 <= i < word_nums(ns, q, cs).len() ==> #[trigger] g(o + i) == word_nums(ns, q, cs)[i], forall|i: int| 0 <= i < cs.len() ==> ((#[trigger] cs[i]).k is Word ==> cs[i].n == 8),
+    ensures tells(ns, q, cs, g, o),
+    decreases cs.len(),
+{
+    if cs.len() > 0 {
+        let (n, d, w) = (cs[0].n as int, word_nums(ns, q, cs.drop_first()), word_nums(ns, q, cs));
+        assert forall|i: int| 0 <= i < d.len() implies #[trigger] g(o + n + i) == d[i] by { assert(g(o + (n + i)) == w[n + i]); }
+        assert forall|i: int| 0 <= i < cs.len() - 1 implies ((#[trigger] cs.drop_first()[i]).k is Word ==> cs.drop_first()[i].n == 8) by { assert(cs[i + 1] == cs.drop_first()[i]); }
+        lemma_word_nums(ns, q, cs.drop_first(), g, o + n);
+        if let CK::Word(t) = cs[0].k { assert forall|i: int| 0 <= i < 8 implies g(o + i) == #[trigger] byte_of(val(ns, q, t), i) by { assert(g(o + i) == w[i]); } }
+    }
+}
+
+/// A cut keeps the numbers.
+pub open spec fn split_told(ns0: Seq<Node>, ns: Seq<Node>, cs: Seq<Ck>, l: Seq<Ck>, r: Seq<Ck>, k: int) -> bool {
+    forall|q: Rho, g: spec_fn(int) -> u8, o: int| #[trigger] tells(ns0, q, cs, g, o) ==> tells(ns, q, l, g, o) && tells(ns, q, r, g, o + k)
+}
+
+/// They mean the same in a larger arena.
+proof fn lemma_told_ext(a: Arena, b: Arena, cs: Seq<Ck>)
+    requires ext(a, b), cks_in(a.ns@, cs),
+    ensures forall|q: Rho, g: spec_fn(int) -> u8, o: int| #[trigger] tells(a.ns@, q, cs, g, o) ==> tells(b.ns@, q, cs, g, o),
+{
+    assert forall|q: Rho, g: spec_fn(int) -> u8, o: int| #[trigger] tells(a.ns@, q, cs, g, o) implies tells(b.ns@, q, cs, g, o) by { lemma_told_ext1(a, b, q, cs, g, o); }
+}
+
+proof fn lemma_told_ext1(a: Arena, b: Arena, q: Rho, cs: Seq<Ck>, g: spec_fn(int) -> u8, o: int)
+    requires ext(a, b), cks_in(a.ns@, cs), tells(a.ns@, q, cs, g, o),
+    ensures tells(b.ns@, q, cs, g, o),
+    decreases cs.len(),
+{
+    if cs.len() > 0 {
+        lemma_ext(a, b);
+        assert(ck_in(a.ns@, cs[0]));
+        lemma_in_skip(a.ns@, cs, 1);
+        assert(cs.skip(1) =~= cs.drop_first());
+        lemma_told_ext1(a, b, q, cs.drop_first(), g, o + cs[0].n);
+    }
+}
+
+/// `lemma_split_in` and `lemma_split_on` for the numbers.
+proof fn lemma_told_in(ns0: Seq<Node>, ns: Seq<Node>, cs: Seq<Ck>, x: Ck, y: Ck, k: int)
+    requires
+        cs.len() > 0, y.n == cs[0].n - k, !(x.k is Word), !(y.k is Word),
+        forall|q: Rho, g: spec_fn(int) -> u8, o: int| #[trigger] tells(ns0, q, cs.drop_first(), g, o) ==> tells(ns, q, cs.drop_first(), g, o),
+    ensures split_told(ns0, ns, cs, seq![x], seq![y] + cs.drop_first(), k),
+{
+    let d = seq![y] + cs.drop_first();
+    assert(d.drop_first() =~= cs.drop_first());
+    assert(seq![x].drop_first() =~= seq![]);
+    assert forall|q: Rho, g: spec_fn(int) -> u8, o: int| #[trigger] tells(ns0, q, cs, g, o) implies tells(ns, q, seq![x], g, o) && tells(ns, q, d, g, o + k) by {
+        assert(tells(ns0, q, cs.drop_first(), g, o + cs[0].n));
+        assert(tells(ns, q, seq![], g, o + x.n));
+        assert(o + k + y.n == o + cs[0].n);
+    }
+}
+
+proof fn lemma_told_on(ns0: Seq<Node>, ns: Seq<Node>, cs: Seq<Ck>, l: Seq<Ck>, r: Seq<Ck>, k: int)
+    requires
+        cs.len() > 0, split_told(ns0, ns, cs.drop_first(), l, r, k - cs[0].n), cs[0].k matches CK::Word(t) ==> forall|q: Rho| #[trigger] val(ns, q, t) == val(ns0, q, t),
+    ensures split_told(ns0, ns, cs, seq![cs[0]] + l, r, k),
+{
+    let d = seq![cs[0]] + l;
+    assert(d.drop_first() =~= l);
+    assert forall|q: Rho, g: spec_fn(int) -> u8, o: int| #[trigger] tells(ns0, q, cs, g, o) implies tells(ns, q, d, g, o) && tells(ns, q, r, g, o + k) by {
+        assert(tells(ns0, q, cs.drop_first(), g, o + cs[0].n));
+        assert(o + cs[0].n + (k - cs[0].n) == o + k);
+        assert(word_told(ns, q, cs[0], g, o));
+    }
+}
+
 /// The chunks from `from` on.
 fn rest(cs: &Vec<Ck>, from: usize) -> (r: Vec<Ck>)
     requires from <= cs@.len(),
@@ -278,11 +369,13 @@ pub fn split(a: &mut Arena, cs: &Vec<Ck>, from: usize, k: usize) -> (r: Option<(
     requires old(a).wf(), cks_in(old(a).ns@, cs@), from <= cs@.len(),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r matches Some((x, y)) ==> cks_in(final(a).ns@, x@) && cks_in(final(a).ns@, y@) && split_at(old(a).ns@, final(a).ns@, cs@.skip(from as int), x@, y@, k as int),
+        r matches Some((x, y)) ==> cks_in(final(a).ns@, x@) && cks_in(final(a).ns@, y@) && split_at(old(a).ns@, final(a).ns@, cs@.skip(from as int), x@, y@, k as int)
+            && split_told(old(a).ns@, final(a).ns@, cs@.skip(from as int), x@, y@, k as int),
     decreases cs@.len() - from,
 {
     hide(cks_ok);
     hide(ck_ok);
+    hide(tells);
     hide(op_val);
     let ghost a0 = *a;
     let ghost cf = cs@.skip(from as int);
@@ -294,6 +387,7 @@ pub fn split(a: &mut Arena, cs: &Vec<Ck>, from: usize, k: usize) -> (r: Option<(
                 reveal_with_fuel(cks_ok, 1);
                 assert(bs.skip(0) =~= bs);
             }
+            assert forall|q: Rho, g: spec_fn(int) -> u8, o: int| #[trigger] tells(a0.ns@, q, cf, g, o) implies tells(a0.ns@, q, seq![], g, o) && tells(a0.ns@, q, y@, g, o + 0) by { reveal_with_fuel(tells, 1); }
         }
         return Some((Vec::new(), y));
     }
@@ -309,6 +403,8 @@ pub fn split(a: &mut Arena, cs: &Vec<Ck>, from: usize, k: usize) -> (r: Option<(
             assert(x@ =~= seq![c] + l);
             lemma_ck_ext(a0, *a, c);
             lemma_split_on(a0.ns@, a.ns@, cf, l, y@, k as int);
+            lemma_ext(a0, *a);
+            lemma_told_on(a0.ns@, a.ns@, cf, l, y@, k as int);
             assert forall|i: int| 0 <= i < x@.len() implies ck_in(a.ns@, #[trigger] x@[i]) by { if i > 0 { assert(x@[i] == l[i - 1]); } }
         }
         return Some((x, y));
@@ -330,6 +426,8 @@ pub fn split(a: &mut Arena, cs: &Vec<Ck>, from: usize, k: usize) -> (r: Option<(
         lemma_in_skip(a0.ns@, cs@, from + 1);
         lemma_all_ext(a0, *a, l);
         lemma_split_in(a0.ns@, a.ns@, cf, e, d, k as int);
+        lemma_told_ext(a0, *a, l);
+        lemma_told_in(a0.ns@, a.ns@, cf, e, d, k as int);
         assert(x@ =~= seq![e] && y@ =~= seq![d] + l);
         assert forall|i: int| 0 <= i < y@.len() implies ck_in(a.ns@, #[trigger] y@[i]) by { if i > 0 { assert(y@[i] == l[i - 1]); } }
     }

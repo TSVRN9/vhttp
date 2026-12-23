@@ -32,7 +32,7 @@ pub open spec fn own_kept(s: MState, t: MState, hp: u64) -> bool {
     &&& forall|a: u64| #[trigger] own(s, hp, a as int) ==> t.mem[a] == s.mem[a]
 }
 
-proof fn lemma_rec_same(s: MState, t: MState, hp: u64, b: int, j: int)
+pub proof fn lemma_rec_same(s: MState, t: MState, hp: u64, b: int, j: int)
     requires own_kept(s, t, hp), hp + 4096 <= u64::MAX, 0 <= b < 64, 0 <= j < 8,
     ensures rec_w(t, hp, b, j) == rec_w(s, hp, b, j),
 {

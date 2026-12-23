@@ -88,6 +88,7 @@ pub mod sem_eff_strict;
 pub mod sem_eff_blank;
 pub mod sem_eff_kept;
 pub mod sem_eff_noptr;
+pub mod sem_eff_whole8;
 pub mod sem_eff_sys;
 pub mod sem_eff_ready;
 pub mod sem_eff_room;
