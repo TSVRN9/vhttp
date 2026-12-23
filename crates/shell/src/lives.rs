@@ -112,10 +112,6 @@ pub proof fn lemma_grows_trans(a: Seq<Life>, b: Seq<Life>, c: Seq<Life>)
                 assert(b[j].acts[i] == c[j].acts.take(b[j].acts.len() as int)[i]);
             }
         }
-        assert forall|m: u64| #[trigger] a[j].tokens.dom().contains(m) implies c[j].tokens.contains_key(m) && a[j].tokens[m] == c[j].tokens[m] by {
-            lemma_sub(a[j].tokens, b[j].tokens, m);
-            lemma_sub(b[j].tokens, c[j].tokens, m);
-        }
         assert forall|m: (int, int)| #[trigger] a[j].chals.dom().contains(m) implies c[j].chals.contains_key(m) && a[j].chals[m] == c[j].chals[m] by {
             lemma_sub(a[j].chals, b[j].chals, m);
             lemma_sub(b[j].chals, c[j].chals, m);

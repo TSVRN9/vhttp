@@ -79,6 +79,7 @@ impl Connection {
         &&& self.crx_1 == o.crx_1
         &&& self.peer_cids.entries() == o.peer_cids.entries()
         &&& self.cid_updates == o.cid_updates
+        &&& self.issued_g == o.issued_g
         &&& self.chal_used == o.chal_used
         &&& self.out_log@ == o.out_log@
         &&& self.tls_out == o.tls_out
@@ -99,6 +100,7 @@ impl Connection {
         &&& no_path_frames(p.frames)
         &&& crypto_of(p.frames, k, self.tls_out@)
         &&& frames_written(self.streams, p.frames)
+        &&& packet_drawn(self.issued_g@, p)
     }
 
     /// Space `k`'s next packet number (RFC 9000 §12.3), `rs`'s store's.
@@ -233,6 +235,7 @@ impl Connection {
             // ruling POLLC-R1: the ACK takes at most `FULL_ACK_LEN` bytes.
             r.1 + FULL_ACK_LEN >= room,
             no_stream(frames_view(r.0@)),
+            frames_drawn(self.issued_g@, frames_view(r.0@)),
             forall|i: int|
                 0 <= i < r.0@.len() ==> !ack_eliciting(
                     spec_frame_type(#[trigger] frames_view(r.0@)[i]),
@@ -312,6 +315,15 @@ impl Connection {
     {
     }
 
+    /// A send issues no connection ID.
+    pub(super) proof fn lemma_tx_issued(a: Connection, b: Connection)
+        requires
+            b.tx_kept(a),
+        ensures
+            b.issued_g == a.issued_g,
+    {
+    }
+
     /// HANDSHAKE_DONE, then the CIDs we owe the peer and the retirements we owe it. Sent is set here,
     /// with the frame: an ACK-only packet can go out while the frame waits for congestion window.
     #[verifier::spinoff_prover]
@@ -341,6 +353,7 @@ impl Connection {
             no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
             crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
                 PacketKind::OneRtt, old(self).tls_out@),
+            frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
             final(self).hs_done == old(self).hs_done || (old(self).hs_done is Pending && final(self).hs_done is Sent),
@@ -396,6 +409,8 @@ impl Connection {
             Connection::lemma_tx_frame_trans(s0, s2, *self);
             Connection::lemma_tx_levels(s0, s1);
             Connection::lemma_tx_levels(s0, s2);
+            Connection::lemma_tx_issued(s0, s1);
+            Connection::lemma_tx_issued(s0, s2);
         }
     }
 
@@ -423,6 +438,7 @@ impl Connection {
             no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
             crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
                 PacketKind::OneRtt, old(self).tls_out@),
+            frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
             (final(fs)@.len() == old(fs)@.len() + 1) <==> (old(self).hs_done is Pending
@@ -490,6 +506,7 @@ impl Connection {
             no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
             crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
                 PacketKind::OneRtt, old(self).tls_out@),
+            frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
             final(self).hs_done == old(self).hs_done,
@@ -520,6 +537,7 @@ impl Connection {
                 no_stream(sf0) ==> no_stream(frames_view(fs@)),
                 crypto_of(sf0, PacketKind::OneRtt, s0.tls_out@) ==> crypto_of(frames_view(fs@), PacketKind::OneRtt, s0.tls_out@),
                 self.tls_out == s0.tls_out,
+                frames_drawn(s0.issued_g@, sf0) ==> frames_drawn(s0.issued_g@, frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
                 self.pend == s0.pend,
                 self.local_cids.pending_spec().len() + fs@.len() == total,
@@ -547,9 +565,14 @@ impl Connection {
                     reveal(parts::wf_written);
                     assert(self.wf_written());
                 }
+                self.local_cids.lemma_active_drawn();
             }
+            let ghost f0 = f@;
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
+            }
+            proof {
+                lemma_drawn_push(self.issued_g@, sf1, frames_view(fs@), f0);
             }
             let ghost c = *self;
             proof { lemma_crypto_push(sf1, frames_view(fs@), PacketKind::OneRtt, self.tls_out@); }
@@ -590,6 +613,7 @@ impl Connection {
             no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
             crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
                 PacketKind::OneRtt, old(self).tls_out@),
+            frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
             final(self).hs_done == old(self).hs_done,
@@ -621,6 +645,7 @@ impl Connection {
                 no_stream(sf0) ==> no_stream(frames_view(fs@)),
                 crypto_of(sf0, PacketKind::OneRtt, s0.tls_out@) ==> crypto_of(frames_view(fs@), PacketKind::OneRtt, s0.tls_out@),
                 self.tls_out == s0.tls_out,
+                frames_drawn(s0.issued_g@, sf0) ==> frames_drawn(s0.issued_g@, frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
                 self.pend == s0.pend,
                 self.peer_cids.retires_owed() + fs@.len() == total,
@@ -707,6 +732,7 @@ impl Connection {
             p@.pn == self.sent(k).next_pn_spec(),
             p@.dcid == self.space_dcid(k),
             p@.frames == frames_view(fs@),
+            p@.kind is OneRtt || p@.scid == self.issued_g@[0],
             out_packet_wf(p@, self.sent(k).largest_acked_spec()),
             out_packet_len(p@) <= room + self.header_bytes_spec(k) + p@.pn_len + AEAD_TAG_LEN + 3,
             // An ACK alone spans the sample (RFC 9001 §5.4.2) unpadded, so it stays out of flight (RFC 9002 §2).
@@ -790,6 +816,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
+            frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_crypto(),
@@ -964,6 +991,7 @@ impl Connection {
                 PacketKind::OneRtt, old(self).tls_out@),
             final(self).polled@ == old(self).polled@ + frames_view(final(fs)@).skip(old(fs)@.len() as int),
             no_stream(frames_view(old(fs)@)) ==> frames_written(old(self).streams, frames_view(final(fs)@)),
+            frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
             final(fs)@.len() == old(fs)@.len() ==> final(fs)@ == old(fs)@,
             pend_kept_but(old(self).pend@, final(self).pend@, PacketKind::OneRtt),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), old(self).pend@.o, final(self).pend@.o),
@@ -1101,6 +1129,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), k, old(fs)@.len() as int, 0, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             no_stream(frames_view(old(fs)@)) ==> frames_written(old(self).streams, frames_view(final(fs)@)),
+            frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
             in_tail(final(self).polled@, frames_view(final(fs)@), old(fs)@.len() as int),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             pend_kept_but(old(self).pend@, final(self).pend@, k),

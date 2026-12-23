@@ -29,6 +29,8 @@ use quic::frame::SpecFrame;
 use quic::pn::pn_len_ok;
 #[cfg(verus_keep_ghost)]
 use quic::protect::{protect_ok, rfc_protect_g};
+#[cfg(verus_keep_ghost)]
+use quic::stateless::rfc_reset_token;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
 
@@ -345,7 +347,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     // everything the account rests on happened before
     &&& forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], at)
     &&& forall|j: int| 0 <= j < ps.len() ==> packet_allowed(h, cfg, l, a, now, to, ps, #[trigger] gens_at(gens, j), j)
-    &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, l, at, #[trigger] ps[j])
+    &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j])
     // sizes (RFC 9000 §14.1)
     &&& d.len() <= quic::datagram::MAX_DATAGRAM && d.len() <= their_tp(tls(h, cfg, l, a).1).max_udp_payload_size
     &&& (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> d.len()
@@ -422,8 +424,6 @@ pub open spec fn roomy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat
 pub enum Use {
     /// A connection ID: 8 bytes, a draw or a spare.
     Id,
-    /// A stateless reset token: the 16 bytes after a connection ID's draw.
-    Token,
     /// PATH_CHALLENGE data.
     Challenge,
 }
@@ -431,7 +431,6 @@ pub enum Use {
 pub open spec fn spot(u: Use, o: int) -> bool {
     match u {
         Use::Id => exists|c: int| 0 <= c < n_cands() && #[trigger] cand_off(c) == o,
-        Use::Token => exists|c: int| 0 <= c < N_RANGES && #[trigger] range_off(c) + 8 == o,
         Use::Challenge => exists|i: int, j: int| 0 <= i < 3 && 0 <= j < 4 && o == #[trigger] chal_off(i, j),
     }
 }
@@ -445,7 +444,7 @@ pub open spec fn drawn_at(h: Seq<Ev>, at: int, u: Use, x: Seq<u8>, q: int, o: in
     // the draw of a turn: the one before every clock read makes the server's own keys (`Server::boot`)
     &&& 0 <= q < at && tick_of(h, q) > 0
     &&& spot(u, o) && 0 <= o && o + x.len() <= ev_rand(h[q]).len()
-    &&& x.len() == if u is Token { 16int } else { 8 }
+    &&& x.len() == 8
     &&& x == ev_rand(h[q]).subrange(o, o + x.len())
 }
 
@@ -465,12 +464,13 @@ pub open spec fn ev_rand(e: Ev) -> Seq<u8> {
 //# The endpoint MUST use unpredictable data in every PATH_CHALLENGE
 //# frame so that it can associate the peer's response with the
 //# corresponding PATH_CHALLENGE.
-/// Connection IDs, reset tokens (RFC 9000 §5.1, §10.3) and path challenges are random; and each draw of challenge data
-/// is for one address (`l.chals`), so that only what that address received can validate it.
-pub open spec fn fresh_ok(h: Seq<Ev>, l: Life, at: int, p: SpecOutPacket) -> bool {
+/// Connection IDs (RFC 9000 §5.1) and path challenges are random; a connection ID goes out with the reset token our static
+/// key gives it (§10.3.2); and each draw of challenge data is for one address (`l.chals`), so that only what that address
+/// received can validate it.
+pub open spec fn fresh_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: SpecOutPacket) -> bool {
     &&& p.kind is OneRtt || was_drawn(h, at, Use::Id, p.scid)
     &&& forall|i: int| 0 <= i < p.frames.len() ==> match #[trigger] p.frames[i] {
-        SpecFrame::NewConnectionId { cid, reset_token, .. } => was_drawn(h, at, Use::Id, cid) && was_drawn(h, at, Use::Token, reset_token),
+        SpecFrame::NewConnectionId { cid, reset_token, .. } => was_drawn(h, at, Use::Id, cid) && reset_token == rfc_reset_token(cfg.reset_key, cid),
         SpecFrame::PathChallenge(x) => exists|q: int, o: int| #[trigger] drawn_at(h, at, Use::Challenge, x, q, o) && l.chals.contains_pair(
             (q, o),
             ev_peer(h[at]),

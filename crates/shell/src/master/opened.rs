@@ -28,7 +28,11 @@ verus! {
 
 /// A connection ID of ours: the client's first choice, the one our long headers carry, or one we issued.
 pub open spec fn ours(h: Seq<Ev>, l: Life, a: Seq<Act>, c: Seq<u8>) -> bool {
-    ||| c == l.odcid
+    c == l.odcid || issued_to(h, a, c)
+}
+
+/// We gave the client the connection ID `c`.
+pub open spec fn issued_to(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>) -> bool {
     ||| exists|i: int, j: int| #![trigger a[i]->Sent_ps[j]]
         0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && !(a[i]->Sent_ps[j].kind is OneRtt)
             && a[i]->Sent_ps[j].scid == c

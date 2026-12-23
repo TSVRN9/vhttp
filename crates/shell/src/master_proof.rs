@@ -236,7 +236,7 @@ pub open spec fn clocked(h: Seq<Ev>, last: u64) -> bool {
 }
 
 /// The last clock read before `h[at]` is no matter of what comes after.
-proof fn lemma_tick_prefix(h0: Seq<Ev>, h1: Seq<Ev>, at: int)
+pub proof fn lemma_tick_prefix(h0: Seq<Ev>, h1: Seq<Ev>, at: int)
     requires
         h0.len() <= h1.len(),
         h1.take(h0.len() as int) == h0,

@@ -35,6 +35,21 @@ pub open spec fn rand_cids(rand: Seq<u8>) -> Seq<Seq<u8>> {
     Seq::new(4, |m: int| rand.subrange(24 * m, 24 * m + 8))
 }
 
+/// Every NEW_CONNECTION_ID frame of `fs` gives a CID as it was drawn (`g`, by sequence number).
+pub open spec fn frames_drawn(g: Seq<Seq<u8>>, fs: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < fs.len() ==> frame_drawn(g, #[trigger] fs[i])
+}
+
+pub open spec fn frame_drawn(g: Seq<Seq<u8>>, f: SpecFrame) -> bool {
+    f matches SpecFrame::NewConnectionId { seq, cid, .. } ==> seq < g.len() && g[seq as int] == cid
+}
+
+/// So does packet `p`, and a long header carries the first CID drawn.
+pub open spec fn packet_drawn(g: Seq<Seq<u8>>, p: SpecOutPacket) -> bool {
+    &&& p.kind is OneRtt || p.scid == g[0]
+    &&& frames_drawn(g, p.frames)
+}
+
 /// `i1` extends `i0` by CIDs of `ks` only.
 pub open spec fn issued_from(i0: Seq<Seq<u8>>, i1: Seq<Seq<u8>>, ks: Seq<Seq<u8>>) -> bool {
     &&& i0.len() <= i1.len()
@@ -151,6 +166,25 @@ pub proof fn lemma_reset_routed(v: SpecConn, x: Seq<u8>)
     super::cid_route::lemma_fold_none(v.cids.routed_g, l);
     let i = choose|i: int| 0 <= i < v.cids.issued_g.len() && v.cids.issued_g[i] == x;
     assert(route_fold(v.cids.routed_g, l).contains(v.cids.issued_g[i]));
+}
+
+/// A frame more, and it was drawn too.
+pub proof fn lemma_drawn_push(g: Seq<Seq<u8>>, a: Seq<SpecFrame>, b: Seq<SpecFrame>, f: SpecFrame)
+    requires
+        a.len() + 1 == b.len(),
+        b.last() == f,
+        forall|i: int| 0 <= i < a.len() ==> #[trigger] b[i] == a[i],
+        frame_drawn(g, f),
+    ensures
+        frames_drawn(g, a) ==> frames_drawn(g, b),
+{
+    if frames_drawn(g, a) {
+        assert forall|i: int| 0 <= i < b.len() implies frame_drawn(g, #[trigger] b[i]) by {
+            if i < a.len() {
+                assert(b[i] == a[i]);
+            }
+        }
+    }
 }
 
 /// `issued_from` composes.
@@ -305,10 +339,10 @@ pub open spec fn conn_accept_cids(first: SpecPlain, rand: Seq<u8>, c: SpecConn) 
     &&& c.v_phase_spec() is Open
 }
 
-/// No N9 state: nothing issued, polled or waiting (the satisfiability witnesses').
+/// The first connection ID (the witnesses': the empty one) issued and polled, none waiting.
 pub open spec fn n9_empty(v: SpecConn) -> bool {
-    &&& v.cids.issued_g.len() == 0
-    &&& v.cids.add_mark == 0
+    &&& v.cids.issued_g == seq![Seq::<u8>::empty()]
+    &&& v.cids.add_mark == 1
     &&& v.cids.od_add.len() == 0
     &&& v.cids.routed_g == Set::<Seq<u8>>::empty()
     &&& v.cids.dirty_g > 0
@@ -316,7 +350,7 @@ pub open spec fn n9_empty(v: SpecConn) -> bool {
     &&& v.tls_out.key == v.cids.local_cids.key_spec()
 }
 
-/// N9's invariant on a view holding no update and no N9 state.
+/// N9's invariant on such a view.
 pub proof fn lemma_cids_inv_empty(v: SpecConn)
     requires
         v.cids.cid_updates.len() == 0,
@@ -324,7 +358,7 @@ pub proof fn lemma_cids_inv_empty(v: SpecConn)
     ensures
         v_cids_inv(v),
 {
-    assert(v.cids.od_add + v.cids.issued_g.subrange(0, 0) =~= Seq::<Seq<u8>>::empty());
+    assert(v.cids.od_add + v.cids.issued_g.subrange(1, 1) =~= Seq::<Seq<u8>>::empty());
     assert(adds_of(v.cids.cid_updates) =~= Seq::<Seq<u8>>::empty());
 }
 

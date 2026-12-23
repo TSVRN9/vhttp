@@ -29,6 +29,7 @@ fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<Recv
         forall|i: int| 0 <= i < old(fs)@.len() ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(final(fs)@)[i])),
         ack_ok(frames_view(final(fs)@), r),
         no_stream(frames_view(final(fs)@)),
+        forall|g: Seq<Seq<u8>>| #[trigger] frames_drawn(g, frames_view(final(fs)@)),
 {
     let mut left = l + 1;
     let ghost sf0 = frames_view(fs@);
@@ -221,6 +222,7 @@ impl Connection {
             r.2 == 1 ==> frames_view(r.0@)[0] is Ack,
             ack_ok(frames_view(r.0@), self.recv(k)),
             no_stream(frames_view(r.0@)),
+            frames_drawn(self.issued_g@, frames_view(r.0@)),
             frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
             crypto_of(frames_view(r.0@), k, self.tls_out@),
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
@@ -268,6 +270,7 @@ impl Connection {
             r.1 == 1 ==> frames_view(r.0@)[0] is Ack,
             ack_ok(frames_view(r.0@), old(self).recv(k)),
             frames_written(old(self).streams, frames_view(r.0@)),
+            frames_drawn(old(self).issued_g@, frames_view(r.0@)),
             in_tail(final(self).polled@, frames_view(r.0@), r.1 as int),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             pend_kept_but(old(self).pend@, final(self).pend@, k),

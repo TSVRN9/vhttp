@@ -335,6 +335,16 @@ impl LocalCids {
         lemma_distinct_below(self.pending@, self.next_seq, self.active@);
     }
 
+    /// An active entry holds the CID issued under its sequence number.
+    pub proof fn lemma_active_drawn(&self)
+        requires
+            self.wf(),
+        ensures
+            forall|i: int| 0 <= i < self.active_spec().len() ==> (#[trigger] self.active_spec()[i]).0 < self.issued().len()
+                && self.issued()[self.active_spec()[i].0 as int] == self.active_spec()[i].1@,
+    {
+    }
+
     /// The CID of the handshake, `cid0`, with its token under the server's static key `key`; and the token's cost. The
     /// key goes straight into the field that is wiped on drop, through no array of its own.
     pub fn new(cid0: [u8; 8], key: &[u8]) -> (o: (LocalCids, [u8; 16], Ghost<nat>))

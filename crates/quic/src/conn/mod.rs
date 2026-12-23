@@ -400,6 +400,11 @@ impl Connection {
         self.tls_out@
     }
 
+    /// Our connection IDs as they were drawn, by sequence number.
+    pub closed spec fn draws_spec(&self) -> Seq<Seq<u8>> {
+        self.issued_g@
+    }
+
     /// Every datagram `poll_transmit` has returned, in order.
     pub closed spec fn out_log(&self) -> Seq<SpecOutDatagram> {
         self.out_log@

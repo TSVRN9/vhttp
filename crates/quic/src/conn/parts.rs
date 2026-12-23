@@ -61,8 +61,9 @@ pub(crate) open spec fn wf_parts(
     &&& chal_used <= 4
     &&& paths.has(hs_path)
     &&& cids_only(cid_updates)
-    // N9: the ghost mirror of the CIDs issued.
+    // N9: the ghost mirror of the CIDs issued; the first is the one our long headers carry.
     &&& local_cids.issued() == issued_g
+    &&& ids@.local_scid == issued_g[0]
 }
 
 /// `cid_updates` holds at most `cid_upd_room` (at most `CID_UPDATES_CAP`) updates, each payload

@@ -1680,6 +1680,7 @@ proof fn lemma_sat_open_rest(w: SatOpen, p: SatOpenParts)
 /// `sat_ping` leaves `n` as `v_transmit_ok` has it.
 proof fn lemma_sat_ping_ok(o: SpecConn, n: SpecConn)
     requires
+        o.cids.issued_g == seq![Seq::<u8>::empty()],
         o.live.live_i,
         o.spaces.sent_i == (SpecPns { next_pn: 0, largest_acked: None }),
         n.spaces.sent_i == (SpecPns { next_pn: 1, largest_acked: None }),

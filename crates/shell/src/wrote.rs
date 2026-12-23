@@ -4,6 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::drawn::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
@@ -331,6 +332,8 @@ proof fn lemma_fill(old: SpecServer, new: SpecServer, w: World, w2: World) -> (f
         sends_told(new, f),
         wrote(new, f),
         grows(w.ls, f.ls),
+        f.ls.len() == w2.ls.len(),
+        forall|j: int| 0 <= j < f.ls.len() ==> (#[trigger] f.ls[j]).acts == w2.ls[j].acts,
 {
     hide(spoke_on);
     let f = filled(new, w2);
@@ -430,6 +433,40 @@ proof fn lemma_said_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
+/// The lives one unit on.
+#[verifier::spinoff_prover]
+proof fn lemma_wrote_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, w: World) -> (f: World)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        sends_told(run[k], w),
+        wrote(run[k], w),
+        slots_said(run[k]),
+        slots_drawn(run[k]),
+        all_drawn(run[k].hist, w.ls),
+    ensures
+        sends_told(run[k + 1], f),
+        wrote(run[k + 1], f),
+        slots_said(run[k + 1]),
+        slots_drawn(run[k + 1]),
+        all_drawn(run[k + 1].hist, f.ls),
+        grows(w.ls, f.ls),
+{
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    assert(unit_ok(old, u, new));
+    let w2 = lemma_told_unit(old, u, new, w);
+    lemma_said_next(h, cfg, run, units, k);
+    let f = lemma_fill(old, new, w, w2);
+    assert(unit_turn(old, u));
+    assert(new.hist.take(old.hist.len() as int) == old.hist);
+    lemma_slots_drawn(old, u, new);
+    lemma_unit_drawn(old, u, new, w, w2);
+    assert forall|j: int| 0 <= j < f.ls.len() implies drawn_in(new.hist, #[trigger] f.ls[j]) by {
+        assert(drawn_in(new.hist, w2.ls[j]));
+    }
+    f
+}
+
 /// The lives of a run at view `k`, from those at an earlier view `k0`: they only grow.
 pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, w0: World, k: int) -> (w: World)
     requires
@@ -438,10 +475,14 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         sends_told(run[k0], w0),
         wrote(run[k0], w0),
         slots_said(run[k0]),
+        slots_drawn(run[k0]),
+        all_drawn(run[k0].hist, w0.ls),
     ensures
         sends_told(run[k], w),
         wrote(run[k], w),
         slots_said(run[k]),
+        slots_drawn(run[k]),
+        all_drawn(run[k].hist, w.ls),
         grows(w0.ls, w.ls),
     decreases k,
 {
@@ -450,10 +491,7 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         w0
     } else {
         let w = lemma_wrote_from(h, cfg, run, units, k0, w0, k - 1);
-        assert(unit_ok(run[k - 1], units[k - 1], run[k - 1 + 1]));
-        let w2 = lemma_told_unit(run[k - 1], units[k - 1], run[k], w);
-        lemma_said_next(h, cfg, run, units, k - 1);
-        let f = lemma_fill(run[k - 1], run[k], w, w2);
+        let f = lemma_wrote_unit(h, cfg, run, units, k - 1, w);
         lemma_grows_trans(w0.ls, w.ls, f.ls);
         f
     }
@@ -466,6 +504,7 @@ pub proof fn lemma_wrote_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         sends_told(run.last(), w),
         wrote(run.last(), w),
+        all_drawn(run.last().hist, w.ls),
 {
     let w0 = World { ls: Seq::empty(), who: Map::empty(), owner: Map::empty() };
     lemma_told_boot(run[0]);

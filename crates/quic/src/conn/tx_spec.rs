@@ -40,6 +40,8 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     // Master clause A: every STREAM frame carries what the application wrote there (RFC 9000 §2.2).
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.streams_view(), #[trigger] d.packets[i].frames[j])
+    // Master clause B: our connection IDs and their reset tokens are the ones drawn (conn/cid_log.rs).
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> packet_drawn(o.draws_spec(), #[trigger] d.packets[i])
     // RFC 9001 §4.9.1: each packet is of a space live before the send (a discarded one sends nothing).
     &&& forall|i: int| 0 <= i < d.packets.len() ==> o.live((#[trigger] d.packets[i]).kind)
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
@@ -584,6 +586,7 @@ pub(super) proof fn lemma_polled_frames(s0: Streams, out0: Seq<Frame>, out1: Seq
         forall|k: int| 0 <= k < out1.skip(out0.len() as int).len() ==> polled_rule(s0, (#[trigger] out1.skip(out0.len() as int)[k])@),
     ensures
         crypto_of(frames_view(out0), PacketKind::OneRtt, w) ==> crypto_of(frames_view(out1), PacketKind::OneRtt, w),
+        forall|g: Seq<Seq<u8>>| frames_drawn(g, frames_view(out0)) ==> #[trigger] frames_drawn(g, frames_view(out1)),
 {
     let (a, b, n) = (frames_view(out0), frames_view(out1), out0.len() as int);
     if crypto_of(a, PacketKind::OneRtt, w) {
@@ -592,6 +595,16 @@ pub(super) proof fn lemma_polled_frames(s0: Streams, out0: Seq<Frame>, out1: Seq
                 assert(out1.subrange(0, n)[j] == out1[j]);
                 assert(a[j] == b[j]);
                 assert(frame_of(a[j], PacketKind::OneRtt, w));
+            } else {
+                assert(polled_rule(s0, out1.skip(n)[j - n]@));
+            }
+        }
+    }
+    assert forall|g: Seq<Seq<u8>>| frames_drawn(g, a) implies #[trigger] frames_drawn(g, b) by {
+        assert forall|j: int| 0 <= j < b.len() implies frame_drawn(g, #[trigger] b[j]) by {
+            if j < n {
+                assert(out1.subrange(0, n)[j] == out1[j]);
+                assert(a[j] == b[j]);
             } else {
                 assert(polled_rule(s0, out1.skip(n)[j - n]@));
             }

@@ -285,6 +285,21 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
         &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_got(a) + 1, largest_opened(a, p.kind)) matches Ok((Some(q), _))
             && q == p
     }
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+    //# An endpoint that successfully removes protection with old
+    //# keys when newer keys were used for packets with lower packet numbers
+    //# MUST treat this as a connection error of type KEY_UPDATE_ERROR.
+    // allowed here and not demanded: a server that picks the keys by the packet number never removes that protection
+    ||| !app && c == KEY_UPDATE_ERROR && exists|at: int, off: nat, g: nat, p: SpecPlain| #[trigger] under_old_keys(h, cfg, l, a, at, off, g, p)
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
+    //# An endpoint that receives an acknowledgment that is carried in a
+    //# packet protected with old keys where any acknowledged packet was
+    //# protected with newer keys MAY treat that as a connection error of
+    //# type KEY_UPDATE_ERROR.
+    ||| !app && c == KEY_UPDATE_ERROR && exists|i: int, j: int, r: int, m: int| #![trigger a[i]->Sent_ps[j], a[r]->Opened_p.frames[m]]
+        0 <= i < r < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt && a[r] is Opened
+            && a[r]->Opened_p.kind is OneRtt && a[r]->Opened_gen < a[i]->Sent_gens[j] && 0 <= m < a[r]->Opened_p.frames.len() && (
+        a[r]->Opened_p.frames[m] matches SpecFrame::Ack(x) && ack_contains(x, a[i]->Sent_ps[j].pn))
     //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
     //# Therefore, the transport parameters sent by both clients
     //# and servers MUST allow the peer to create at least three
@@ -299,6 +314,16 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# the connection.
     // the operator asked the server to stop
     ||| app && c == h3::codes::H3_NO_ERROR && (last_tick(a) matches Some(t) && stopped(h, t))
+}
+
+/// The 1-RTT packet `p` at `off` of `h[at]`, received by now, opens under keys of generation `g`, though the client used newer
+/// ones for a lower packet number.
+pub open spec fn under_old_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain) -> bool {
+    &&& 0 <= at < h.len() && h[at] is Recv && ev_now(h[at]) <= time_of(h, a)
+    &&& packet_at(ev_data(h[at]), off) && ours(h, l, a, p.dcid)
+    &&& p.kind is OneRtt && hs_complete(h, cfg, l, a)
+    &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { gen, p: q, .. } && q.kind is OneRtt && gen > g && q.pn < p.pn)
+    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
 }
 
 /// The packets of `d` from its `n`-th on.
@@ -515,21 +540,24 @@ pub open spec fn ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
     closed_by_us(h, a) is Some || closed_by_them(h, a) || must_close(h, cfg, l, a) || spent(h, cfg, l, a)
 }
 
+/// Code `y`, HTTP/3's if `x`, is a reason an RFC gives to close now, and the one given before.
+pub open spec fn reason_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: bool, y: u64) -> bool {
+    &&& broken(h, cfg, l, a, x, y) || may_close(h, cfg, l, a, x, y) || closed_by_them(h, a) && !x && y == NO_ERROR
+    &&& closed_by_us(h, a) matches Some(z) ==> z == (x, y) || !z.0 && z.1 == APPLICATION_ERROR && x
+    // a violation is never passed over for a milder code
+    &&& must_close(h, cfg, l, a) && !closed_by_them(h, a) ==> broken(h, cfg, l, a, x, y)
+}
+
 /// D: a CONNECTION_CLOSE carries a reason an RFC gives, and the same one each time.
 pub open spec fn close_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
-    let why = |x: bool, y: u64| {
-        &&& broken(h, cfg, l, a, x, y) || may_close(h, cfg, l, a, x, y) || closed_by_them(h, a) && !x && y == NO_ERROR
-        &&& closed_by_us(h, a) matches Some(z) ==> z == (x, y) || !z.0 && z.1 == APPLICATION_ERROR && x
-        // a violation is never passed over for a milder code
-        &&& must_close(h, cfg, l, a) && !closed_by_them(h, a) ==> broken(h, cfg, l, a, x, y)
-    };
     if app {
-        k is OneRtt && why(true, c)
+        k is OneRtt && reason_ok(h, cfg, l, a, true, c)
     } else {
         //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
         //# A CONNECTION_CLOSE of type 0x1d MUST be replaced by a CONNECTION_CLOSE
         //# of type 0x1c when sending the frame in Initial or Handshake packets.
-        why(false, c) || !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] why(true, y)
+        ||| reason_ok(h, cfg, l, a, false, c)
+        ||| !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] reason_ok(h, cfg, l, a, true, y)
     }
 }
 

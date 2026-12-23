@@ -16,8 +16,10 @@ run here, not a fact about one step.
 | 4 | B6, B10's paths, E7's challenge | The same for the paths: every datagram sent within three times the bytes received until the address is validated; each challenge drawn, each response echoed (`path_run.rs`, `path_heard.rs`) | done in quic |
 | 5 | E1's quic half, E7's probe | `poll_transmit` returned `None`: nothing the RFC obliges us to send can go | |
 | 6 | C3 | `log_crypto` lifted to the shell's run | |
-| 7 | B6 to B8 at the top | 3 to 6 through `quictls` and the shell to the server's run (`crates/shell/src/lives.rs`, phase-cl-live) | |
-| 8 | sc-cf-stateless-reset | A reset builder with §10.3.3's size and token ensures, on the no-connection path | |
+| 7a | B6 to B8 at the top | The histories, their validity and the clock (never past the call's time) through every call of `quictls` (`qsg/recs.rs`) | done |
+| 7b | B6 to B8 at the top | For every life of the shell's run a recovery history whose sends are the life's packets in flight, in order, beside `wrote.rs` | next |
+| 7c | B6 to B8 at the top | The statement's changes below, and `act_ok`'s recovery claims from 7b | |
+| 8 | sc-cf-stateless-reset | The server answers a short header no connection owns with a Stateless Reset (`rfc_reset_answer`); the token is HMAC of the connection ID under one static key (§10.3.2) | done; open: sc-reset-restart, sc-reset-cid-reuse, sc-reset-foreign-id |
 | 9 | bind-maxconns, cat-C10 | Tables grow only on a gated packet; the closes of §5.2.2 and §8.1.2 | |
 | 10 | req-12 | Its transport rows (§5.1.1 routing, §14) | |
 
@@ -33,6 +35,10 @@ run here, not a fact about one step.
 - 3: a packet is declared for the window when the pump takes it, not when it is detected. While a lost one waits nothing goes out
   but an owed probe (`cwnd_gate`): until it is declared the window it leaves is not known. The recovery period starts at the
   declaration.
+
+- 8: tokens are a MAC of the connection ID, not draws, so a server that kept nothing of a connection can reset it. The master
+  statement says so: `tokens_ok` and `fresh_ok` ask for the key's token, and `stateless_reset` is the third datagram a server
+  sends without a connection. Only the connection IDs are draws.
 
 ## For cl-live (the master theorem's statement)
 
