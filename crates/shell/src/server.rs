@@ -1682,6 +1682,83 @@ fn timer_step<'a, U: Units<'a>>(
     (t, clash, Ghost(tc), Ghost(vs), Ghost(rt), Ghost(ut))
 }
 
+/// The first half after its timer's unit (`v2` to `u`'s view, with result `r0`): the transmit on the slot served, if any, and what
+/// both make of the half.
+#[verifier::spinoff_prover]
+fn first_sent<'a, U: Units<'a>, I: Io>(
+    u: &mut U,
+    now: u64,
+    r0: UnitOut,
+    Ghost(v2): Ghost<SpecServer>,
+    io: &mut I,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    run3: Ghost<Seq<SpecServer>>,
+    units3: Ghost<Seq<Unit>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<nat>))
+    requires
+        old(u).wf(),
+        timer_due(v2, now),
+        v2.last_now == now && old(u).view().last_now == now,
+        v2.size <= n_max(),
+        explained(v2, run@, units@),
+        explained(old(u).view(), run3@, units3@),
+        ran(run@, units@, run3@, units3@, None),
+        told_kept(v2, old(u).view()),
+        old(u).view().hist == v2.hist,
+        old(u).view().size <= v2.size + size_step(),
+        units_frame(v2, old(u).view(), Some(r0.1@)),
+        r0.0 matches Some(c) ==> c == r0.1@ && old(u).view().slots.contains_key(c),
+        r0.0 is None ==> old(u).view() == v2,
+        ring_kept(v2.backlog, old(u).view().backlog),
+        X_TURN() - old(b).n() <= x_timer(v2.size) + x_clash(),
+    ensures
+        kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
+        forall|w: Seq<Came>| #[trigger]
+            tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(final(io).seen(), final(u).view().hist, w),
+        final(u).wf(),
+        explained(final(u).view(), r.0@, r.1@),
+        ran(run@, units@, r.0@, r.1@, None),
+        told_kept(v2, final(u).view()),
+        final(u).view().cfg == old(u).view().cfg,
+        final(u).view().last_now == now,
+        final(u).view().size <= v2.size + 2 * size_step(),
+        final(u).view().route == old(u).view().route,
+        timer_half(v2, final(u).view()),
+        half_left(v2, final(u).view()),
+        r.2@ == sent_since(v2, final(u).view()),
+        ring_kept(v2.backlog, final(u).view().backlog),
+        now < u64::MAX && timer_ran(v2, now, r0.0, old(u).view()) ==> (r0.0 matches Some(c) && slot_due(v2, c, now) && timer_quiet(
+            final(u).view(),
+            c,
+            now,
+        )),
+        r0.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
+        X_TURN() - final(b).n() <= half_cost(true, v2.size, r.2@),
+        x_half_max() <= final(b).n(),
+        flushed(run@, units@, run@.len() - 1) ==> flushed(r.0@, r.1@, r.0@.len() - 1),
+{
+    let t = r0.0;
+    let ghost v3 = u.view();
+    proof {
+        u.lemma_wf();
+        lemma_half_left(v2.size, v3.size, out_max());
+        lemma_x_mono(v3.size, n_max());
+    }
+    let (Ghost(run4), Ghost(units4), Ghost(out)) = transmit_touched(u, t, now, io, run3, units3, Tracked(b));
+    let ghost v4 = u.view();
+    proof {
+        u.lemma_wf();
+        lemma_first_end(v2, now, r0, v3, v4, out);
+        lemma_first_kept((v2, v3, v4), now, t, run@, units@, run3@, units3@, run4, units4);
+        lemma_half_left(v2.size, v3.size, out);
+        lemma_x_mono(v3.size, v2.size + size_step());
+    }
+    (Ghost(run4), Ghost(units4), Ghost(out))
+}
+
 /// The turn's first half: a due timer's unit on the draw's first pool, a look for that pool's next part among the second
 /// (`more`), then its transmit. `r.0`: the slot served; `r.1`: the pools have an ID in common.
 #[verifier::spinoff_prover]
@@ -1743,44 +1820,24 @@ fn first_half<'a, U: Units<'a>, I: Io>(
     };
     if !due {
         proof {
-            assert(units_frame(v2, v2, None));
-            assert(timer_half(v2, v2)) by {
-                reveal(timer_half);
-            }
-            lemma_told_refl(v2);
-            lemma_half_left_on(v2, v2, v2, None, now);
-            lemma_ran_refl(v2, run@, units@);
-            reveal(ring_kept);
-            assert(v2.backlog.take(v2.backlog.len() as int) =~= v2.backlog);
+            lemma_first_idle(v2, now, run@, units@);
         }
         return (None, false, run, units, Ghost(0));
     }
     assert(timer_due(v2, now));
     let (t, clash, Ghost(tc), Ghost(vs), Ghost(rt), Ghost(ut)) = timer_step(u, at, now, pool, more, run, units, Tracked(b));
-    let ghost v3 = u.view();
-    proof {
-        u.lemma_wf();
-        lemma_half_left(v2.size, v3.size, out_max());
-        lemma_x_mono(v3.size, n_max());
-    }
-    let (Ghost(run4), Ghost(units4), Ghost(out)) = transmit_touched(u, t, now, io, Ghost(rt), Ghost(ut), Tracked(b));
-    let ghost v4 = u.view();
-    proof {
-        u.lemma_wf();
-        lemma_first_end(v2, now, (t, Ghost(tc), Ghost(vs)), v3, v4, out);
-        lemma_told_trans(v2, v3, v4);
-        lemma_half_left_on(v2, v3, v4, t, now);
-        lemma_ran_trans(run@, units@, rt, ut, run4, units4, None, None);
-        if flushed(run@, units@, run@.len() - 1) {
-            lemma_others_frame(v2, t, v3);
-            lemma_others_sent(v2, v3, v3, v4, t, now);
-            lemma_flushed_on(v2, run@, units@, v4, run4, units4, t, None);
-        }
-        lemma_kept_grew(v3.backlog, v4.backlog);
-        lemma_kept_trans(v2.backlog, v3.backlog, v4.backlog);
-        lemma_half_left(v2.size, v3.size, out);
-        lemma_x_mono(v3.size, v2.size + size_step());
-    }
+    let (Ghost(run4), Ghost(units4), Ghost(out)) = first_sent(
+        u,
+        now,
+        (t, Ghost(tc), Ghost(vs)),
+        Ghost(v2),
+        io,
+        run,
+        units,
+        Ghost(rt),
+        Ghost(ut),
+        Tracked(b),
+    );
     (t, clash, Ghost(run4), Ghost(units4), Ghost(out))
 }
 
@@ -1803,6 +1860,79 @@ proof fn lemma_frame_trans(a: SpecServer, b: SpecServer, c: SpecServer, slot: Op
     assert forall|x: ConnId| slot != Some(x) && #[trigger] a.timers.contains_key(x) implies c.timers[x] == a.timers[x] by {
         assert(b.timers.contains_key(x) <==> a.timers.contains_key(x));
     }
+}
+
+/// The first half of a turn with no timer due: nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_first_idle(v: SpecServer, now: u64, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        !timer_due(v, now),
+        v.last_now == now,
+        explained(v, run, units),
+        slots_sound(v),
+    ensures
+        timer_half(v, v),
+        told_kept(v, v),
+        half_left(v, v),
+        ran(run, units, run, units, None),
+        ring_kept(v.backlog, v.backlog),
+{
+    assert(units_frame(v, v, None));
+    assert(v.hist.take(v.hist.len() as int) =~= v.hist);
+    reveal(timer_half);
+    lemma_told_refl(v);
+    lemma_half_left_on(v, v, v, None, now);
+    lemma_ran_refl(v, run, units);
+    lemma_grew_same(v.backlog);
+    lemma_kept_grew(v.backlog, v.backlog);
+}
+
+/// What the first half's two steps keep, its unit on slot `t` (`v.0` to `v.1`) and `t`'s transmit (to `v.2`).
+#[verifier::spinoff_prover]
+proof fn lemma_first_kept(
+    v: (SpecServer, SpecServer, SpecServer),
+    now: u64,
+    t: Option<ConnId>,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    run3: Seq<SpecServer>,
+    units3: Seq<Unit>,
+    run4: Seq<SpecServer>,
+    units4: Seq<Unit>,
+)
+    requires
+        explained(v.0, run, units),
+        explained(v.2, run4, units4),
+        ran(run, units, run3, units3, None) && ran(run3, units3, run4, units4, None),
+        told_kept(v.0, v.1) && told_kept(v.1, v.2),
+        slots_sound(v.2),
+        ring_kept(v.0.backlog, v.1.backlog) && ring_grew(v.1.backlog, v.2.backlog),
+        match t {
+            Some(c) => units_frame(v.0, v.1, t) && v.1.slots.contains_key(c) && sent_ok(v.1, c, now, v.2) && units4.len() > 0
+                && spent_at(run4, units4, units4.len() - 1, c),
+            None => v.1 == v.0 && v.2 == v.1,
+        },
+    ensures
+        told_kept(v.0, v.2),
+        half_left(v.0, v.2),
+        ran(run, units, run4, units4, None),
+        ring_kept(v.0.backlog, v.2.backlog),
+        flushed(run, units, run.len() - 1) ==> flushed(run4, units4, run4.len() - 1),
+{
+    assert(none_new(v.1, v.2));
+    lemma_told_trans(v.0, v.1, v.2);
+    lemma_half_left_on(v.0, v.1, v.2, t, now);
+    lemma_ran_trans(run, units, run3, units3, run4, units4, None, None);
+    if flushed(run, units, run.len() - 1) {
+        match t {
+            Some(_) => lemma_others_frame(v.0, t, v.1),
+            None => lemma_others_same(v.0, v.1),
+        }
+        lemma_others_sent(v.0, v.1, v.1, v.2, t, now);
+        lemma_flushed_on(v.0, run, units, v.2, run4, units4, t, None);
+    }
+    lemma_kept_grew(v.1.backlog, v.2.backlog);
+    lemma_kept_trans(v.0.backlog, v.1.backlog, v.2.backlog);
 }
 
 /// The first half's history and timer, from its unit's (`v2` to `v3`) and its transmit's.
