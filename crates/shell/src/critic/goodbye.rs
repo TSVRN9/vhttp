@@ -273,6 +273,23 @@ proof fn lemma_closed_where(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p
     lemma_close_in_first(a, 2);
 }
 
+/// The closing period is over at the last clock read.
+#[verifier::spinoff_prover]
+proof fn lemma_period_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
+    d: Seq<u8>, w: Seq<u8>)
+    requires
+        parted(h, cfg, l, p, ch, read, later, pool, from, d, w),
+    ensures
+        end_at(h, cfg, l, l.acts.take(4), false) == Some(read + first_closing()),
+        time_of(h, l.acts.take(4)) == later,
+{
+    let a = l.acts.take(3);
+    lemma_closed(h, cfg, l, p, ch, read, pool, from, d, w, false);
+    lemma_end_stays(h, cfg, l, a, l.acts[3], false);
+    assert(l.acts.take(4) =~= a.push(l.acts[3]));
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_dropped(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
     d: Seq<u8>, w: Seq<u8>)
     requires
@@ -281,11 +298,8 @@ proof fn lemma_dropped(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: S
         gone_ok(h, cfg, l, l.acts.take(4)),
         ending(h, cfg, l, l.acts.take(3)),
 {
-    let a = l.acts.take(3);
     lemma_closed(h, cfg, l, p, ch, read, pool, from, d, w, false);
-    lemma_end_stays(h, cfg, l, a, l.acts[3], false);
-    assert(l.acts.take(4) =~= a.push(l.acts[3]));
-    assert(time_of(h, l.acts.take(4)) == later);
+    lemma_period_over(h, cfg, l, p, ch, read, later, pool, from, d, w);
 }
 
 proof fn lemma_last_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life)

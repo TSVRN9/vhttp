@@ -1329,8 +1329,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
-            self.s.lemma_wf();
-            quic::api_spec::conn_on::lemma_has_rec(v0.h3s.conn);
+            assert(v0.h3s.conn.rs is Some) by {
+                self.s.lemma_wf();
+                quic::api_spec::conn_on::lemma_has_rec(v0.h3s.conn);
+            }
             assert(tls::api_spec::tls_left_ok(v0.tls)) by {
                 self.tls.lemma_wf();
             }
