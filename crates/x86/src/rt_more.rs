@@ -22,6 +22,29 @@ use vstd::prelude::*;
 
 verus! {
 
+/// The step of MOV r32, imm.
+#[verifier::spinoff_prover]
+proof fn movi_step(fs: u64, s: MState, r: Gpr, k: i64, l: nat)
+    requires 0 <= k < 0x8000_0000,
+    ensures step_instr(fs, Instr::Mov { w: Width::W4, dst: rg(r), src: Opnd::Imm(k) }, l, s) == Some((put_r(s, l, r, k as u64, s.flags), pc1(s))),
+{
+    hide(step_instr);
+    hide(exec_instr);
+    hide(write_opnd);
+    hide(doit);
+    hide(gpr_index);
+    let i = Instr::Mov { w: Width::W4, dst: rg(r), src: Opnd::Imm(k) };
+    let s1 = at_rip(s, wrap(s.rip + l));
+    let e = Seq::<Leak>::empty();
+    lemma_w4(s1, r, k as u64, s1.rip);
+    let s2 = put_r(s, l, r, k as u64, s.flags);
+    assert(read_opnd(s1, Opnd::Imm(k), Width::W4, s1.rip) == Some((k as u64, e)));
+    assert(e + e =~= e);
+    assert(exec_mov(fs, i, s1) == Some((s2, e + e)));
+    lemma_disp(fs, i, s1);
+    lemma_doit0(fs, i, l, s, s2, e);
+}
+
 /// MOV r32, imm.
 #[verifier::spinoff_prover]
 pub proof fn x_movi(t: Tr, o: int, r: Gpr, k: i64, l: nat) -> (u: Tr)
@@ -32,24 +55,14 @@ pub proof fn x_movi(t: Tr, o: int, r: Gpr, k: i64, l: nat) -> (u: Tr)
         u.s == set_r(t, o + l, r, k as u64, t.s.flags),
 {
     hide(step_instr);
-    hide(exec_instr);
-    hide(write_opnd);
-    hide(doit);
     hide(gpr_index);
     hide(dec0);
-    let (z, s, fs) = (t.z, t.s, t.z.ctx.fs);
+    let (z, s) = (t.z, t.s);
     let i = Instr::Mov { w: Width::W4, dst: rg(r), src: Opnd::Imm(k) };
-    let s1 = at_rip(s, wrap(s.rip + l));
-    let e = Seq::<Leak>::empty();
     assert(inside(z, s)) by { reveal(ok); }
     lemma_rip(z, o, l, 0, o + l);
-    lemma_w4(s1, r, k as u64, s1.rip);
     let s2 = put_r(s, l, r, k as u64, s.flags);
-    assert(read_opnd(s1, Opnd::Imm(k), Width::W4, s1.rip) == Some((k as u64, e)));
-    assert(exec_mov(fs, i, s1) == Some((s2, e + e)));
-    lemma_disp(fs, i, s1);
-    assert(e + e =~= e);
-    lemma_doit0(fs, i, l, s, s2, e);
+    movi_step(z.ctx.fs, s, r, k, l);
     assert(gpr_index(r) != 4) by { reveal(gpr_index); }
     x_one(t, o, i, l, s2, pc1(s));
     lemma_push(t.tr, p(z.at, o), vt0());
