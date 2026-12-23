@@ -137,7 +137,7 @@ proof fn lemma_read_normal(w: Side, bd: Body, ds: Seq<Operand>, d: Place, p: Pt,
     lemma_site_normal(w, bd, ds, d, p, spot(w.fx, ch1, nums_of(ch1)));
 }
 
-proof fn lemma_undef(w: Side, bd: Body, k: TerminatorKind, ns: Seq<Node>, y: Mw, b: Bk, p: Pt, ch1: Ch, r: Er)
+pub proof fn lemma_undef(w: Side, bd: Body, k: TerminatorKind, ns: Seq<Node>, y: Mw, b: Bk, p: Pt, ch1: Ch, r: Er)
     requires r is Ub, ch_le(p.ch, ch1), forall|e: EEnv| #[trigger] under(w, e, ch1) ==> term(w.m, e, p.c, bd, p.c.mem, p.c.stk.last(), k) == stop(p.c, r),
     ensures leaves(w, bd, k, ns, seq![y], false, b, p, ch1, stop(p.c, r)),
 {
@@ -208,7 +208,7 @@ proof fn lemma_runs_on(w: Side, bd: Body, k: TerminatorKind, f: Operand, ds: Seq
 }
 
 /// The end of the call is the block's.
-proof fn lemma_came(w: Side, bd: Body, k: TerminatorKind, tg: Tgt, x: Option<Pl>, next: Option<nat>, ns: Seq<Node>, y: Mw, b: Bk, p: Pt, ch1: Ch, ch2: Ch, r: St)
+pub proof fn lemma_came(w: Side, bd: Body, k: TerminatorKind, tg: Tgt, x: Option<Pl>, next: Option<nat>, ns: Seq<Node>, y: Mw, b: Bk, p: Pt, ch1: Ch, ch2: Ch, r: St)
     requires
         ch_le(p.ch, ch1), call_at(w, tg, x, next, ns, y.st, b, Pt { ch: ch1, ..p }, ch2, r), facts_ok(ns, b.q, y.facts@),
         forall|e: EEnv| #[trigger] under(w, e, ch2) ==> term(w.m, e, p.c, bd, p.c.mem, p.c.stk.last(), k) == r,
@@ -350,8 +350,8 @@ fn x_tidies(c: &Dump, ds: &Vec<Operand>) -> (r: bool)
 }
 
 /// The new state has its terms in the arena.
-proof fn lemma_called_in(ns: Seq<Node>, st: SSt, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<usize>, pl: SPl, to: Option<usize>, r: SSt)
-    requires st_in(ns, st), pl_in(ns, pl), forall|i: int| 0 <= i < cs.len() ==> cks_in(ns, (#[trigger] cs[i])@), called(st, j, cs, zs, Some(pl), to, r),
+pub proof fn lemma_called_in(ns: Seq<Node>, st: SSt, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<usize>, pl: Option<SPl>, to: Option<usize>, r: SSt)
+    requires st_in(ns, st), pl matches Some(d) ==> pl_in(ns, d), forall|i: int| 0 <= i < cs.len() ==> cks_in(ns, (#[trigger] cs[i])@), called(st, j, cs, zs, pl, to, r),
     ensures st_in(ns, r),
 {
     let h = st.obs@.len();
@@ -454,7 +454,7 @@ proof fn lemma_step_in(a0: Arena, a: Arena, st: SSt, z: SSt, fs: Seq<Fact>, j: u
     crate::ef_seg::lemma_st_ext(a0, a, arbitrary(), arbitrary(), st, arbitrary());
     lemma_like_in(a.ns@, st, z);
     lemma_pl_in_ext(a0, a, pl);
-    lemma_called_in(a.ns@, z, j, cs, zs, pl, to, r);
+    lemma_called_in(a.ns@, z, j, cs, zs, Some(pl), to, r);
 }
 
 proof fn lemma_panic_ways(m: MirCrate, f: Operand, ds: Seq<Operand>, t: Ty, j: usize, g: Option<GenericArgs>, n1: Seq<Node>, f1: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: SPl)

@@ -559,6 +559,47 @@ pub proof fn thm_param_bytes(m: MirCrate, b: Body, vs: Seq<EV>, n: nat)
     }
 }
 
+// ---- the argument of drop glue ----
+
+/// `b` takes one raw pointer, with metadata if `w`.
+pub open spec fn raw_param(m: MirCrate, b: Body, w: bool) -> bool {
+    b.spread_arg is None && b.arg_count == 1 && b.locals@.len() > 1 && (rigid(m, b.locals@[1].ty) matches Some(RigidTy::RawPtr(_, _))) && wide(m, b.locals@[1].ty) == Some(w)
+}
+
+pub fn x_raw_param(c: &Cx, b: &Body, w: bool) -> (r: bool)
+    requires cx_ok(*c),
+    ensures r ==> raw_param(*c.m, *b, w),
+{
+    if b.spread_arg.is_some() || b.arg_count != 1 || b.locals.len() < 2 { return false; }
+    let t = b.locals[1].ty;
+    matches!(x_rigid(c, t), Some(RigidTy::RawPtr(_, _))) && (match x_szal(c, t) { Some((n, _)) => n == (if w { 16 } else { 8 }), None => false })
+}
+
+/// **A place's address begins the glue's parameter as it is**, whatever type it is said to have: a raw pointer asks nothing of its bytes.
+pub proof fn thm_raw_param(m: MirCrate, b: Body, ty: Ty, p: PV, d: Option<PV>)
+    requires raw_param(m, b, d is Some), p.addr <= u64::MAX, d matches Some(x) ==> x.addr <= u64::MAX,
+    ensures ({
+        let vs = seq![EV { ty, bs: match d { Some(x) => enc_pv(p) + enc_pv(x), None => enc_pv(p) } }];
+        params(m, b, vs) == Ok::<Seq<EV>, Er>(vs) && param_bytes(m, b, vs, 1) == Ok::<Seq<Seq<AB>>, Er>(seq![vs[0].bs])
+    }),
+{
+    let t = b.locals@[1].ty;
+    let bs = match d { Some(x) => enc_pv(p) + enc_pv(x), None => enc_pv(p) };
+    let vs = seq![EV { ty, bs }];
+    assert(crate::sem_eff_agree_b::cap(8) == 0x1_0000_0000_0000_0000) by (compute_only);
+    crate::sem_eff_agree_b::lemma_enc_pv(p);
+    assert(part(bs, 0, 8) =~= enc_pv(p));
+    if let Some(x) = d {
+        crate::sem_eff_agree_b::lemma_enc_pv(x);
+        assert(part(bs, 8, 8) =~= enc_pv(x));
+    }
+    assert(norm_ptr(m, t, bs) == Ok::<Seq<AB>, Er>(bs));
+    assert(tfuel(m) > 0);
+    assert(tnorm(m, t, bs) == Ok::<Seq<AB>, Er>(bs));
+    assert(param_bytes(m, b, vs, 0) == Ok::<Seq<Seq<AB>>, Er>(seq![]));
+    assert(Seq::<Seq<AB>>::empty().push(bs) =~= seq![bs]);
+}
+
 // ---- the check ----
 
 fn x_tup1(c: &Cx, t: Ty) -> (r: bool)

@@ -88,6 +88,7 @@ pub mod ef_go;
 pub mod ef_seg;
 pub mod ef_leaf;
 pub mod ef_end_call;
+pub mod ef_end_drop;
 pub mod ef_end_ret;
 pub mod ef_inline;
 pub mod ef_into;
