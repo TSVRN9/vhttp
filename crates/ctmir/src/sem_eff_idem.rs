@@ -18,6 +18,11 @@ use crate::sem_eff_agree_b::{lemma_dec, lemma_enc, lemma_over, lemma_part_all};
 use crate::sem_eff_agree_n::{lemma_norm_elems_len, lemma_norm_flds_len, lemma_norm_len};
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_ev::*;
+#[cfg(verus_keep_ghost)]
+use crate::sem_eff_run::{param_bytes, params, untuple};
+use crate::sem_eff_xb::XB;
+#[cfg(verus_keep_ghost)]
+use crate::sem_eff_xb::vbs;
 use crate::sem_eff_lay::{x_flds_ok, x_lay};
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_ty::*;
@@ -201,6 +206,19 @@ proof fn lemma_els_same(m: MirCrate, e: Ty, z: nat, bs: Seq<AB>, u: Seq<AB>, fue
     }
 }
 
+/// The elements once more.
+proof fn lemma_els_again(m: MirCrate, e: Ty, z: nat, bs: Seq<AB>, fuel: nat, n: nat)
+    requires fit(m), norm_elems(m, e, z, bs, fuel, n) is Ok,
+    ensures norm_elems(m, e, z, norm_elems(m, e, z, bs, fuel, n)->Ok_0, fuel, n) == norm_elems(m, e, z, bs, fuel, n),
+    decreases fuel, 1nat,
+{
+    hide(fit);
+    let y = norm_elems(m, e, z, bs, fuel, n)->Ok_0;
+    lemma_els_has(m, e, z, bs, fuel, n);
+    assert forall|i: int| 0 <= i < n implies #[trigger] has_el(m, e, z, bs, fuel, y, i) && has_el(m, e, z, y, fuel, y, i) by { lemma_idem(m, e, part(bs, (i * z) as nat, z), fuel); }
+    lemma_els_same(m, e, z, bs, y, fuel, n);
+}
+
 // ---- values ----
 
 /// **A typed copy of what a typed copy made is the same.**
@@ -224,9 +242,7 @@ pub proof fn lemma_idem(m: MirCrate, t: Ty, bs: Seq<AB>, fuel: nat)
                 RigidTy::Pat(base, _) => { lemma_pat_again(m, t, base, bs, f); },
                 RigidTy::Array(_, _) => {
                     let ((e, z), c) = (elem(m, t)->Some_0, arr_len(m, t)->Some_0);
-                    lemma_els_has(m, e, z, bs, f, c);
-                    assert forall|i: int| 0 <= i < c implies #[trigger] has_el(m, e, z, bs, f, y, i) && has_el(m, e, z, y, f, y, i) by { lemma_idem(m, e, part(bs, (i * z) as nat, z), f); }
-                    lemma_els_same(m, e, z, bs, y, f, c);
+                    lemma_els_again(m, e, z, bs, f, c);
                 },
                 RigidTy::Tuple(_) | RigidTy::Closure(_, _) => {
                     let (ts, os) = (fld_tys(m, t, 0)->Some_0, offs_of(layout(m, t)->Some_0.fields)->Some_0);
@@ -361,6 +377,183 @@ pub proof fn lemma_get_normal(m: MirCrate, e: EEnv, mem: Mem, pl: Pl)
         let x = tnorm(m, pl.ty, bs)->Ok_0;
         thm_idem(m, pl.ty, bs);
         if let Some(f) = e.num { thm_idem(m, pl.ty, as_nums(bs, x, f(mem, pl.p))); }
+    }
+}
+
+// ---- the operands of a call ----
+
+/// The operands' values one by one.
+pub proof fn lemma_opers(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, xs: Seq<Operand>, n: nat)
+    ensures opers(m, e, b, mem, fr, xs, n) matches Ok(vs) ==> vs.len() == n <= xs.len() && forall|i: int| 0 <= i < n ==> oper(m, e, b, mem, fr, #[trigger] xs[i]) == Ok::<EV, Er>(vs[i]),
+    decreases n,
+{
+    hide(oper);
+    if n > 0 { lemma_opers(m, e, b, mem, fr, xs, (n - 1) as nat); }
+}
+
+/// What operand `x` gives is normal at its type.
+pub open spec fn tidy(m: MirCrate, x: Operand) -> bool { forall|e: EEnv, b: Body, mem: Mem, fr: EFr| #[trigger] oper(m, e, b, mem, fr, x) matches Ok(v) ==> normal(m, v.ty, v.bs) }
+
+/// The value of a type without bytes is normal.
+fn x_empty(c: &Cx, t: Ty) -> (r: bool)
+    requires cx_ok(*c),
+    ensures r ==> normal(*c.m, t, seq![]),
+{
+    let e: Vec<XB> = Vec::new();
+    match x_tnorm(c, t, &e) { Ok(y) => { proof { assert(vbs(e@) =~= seq![] && vbs(y@) =~= seq![]); } true }, Err(_) => false }
+}
+
+/// **`tidy`, checked**, in a dump that is `fit`. `RuntimeChecks` is refused.
+pub fn x_tidy(c: &Cx, x: &Operand) -> (r: bool)
+    requires cx_ok(*c), fit(*c.m),
+    ensures r ==> tidy(*c.m, *x),
+{
+    hide(oper);
+    hide(tnorm);
+    hide(fit);
+    let r = match x {
+        Operand::Copy(_) | Operand::Move(_) => true,
+        Operand::Constant(k) => match &k.const_.kind { ConstantKind::Allocated(_) => true, ConstantKind::ZeroSized => x_empty(c, k.const_.ty), _ => false },
+        _ => false,
+    };
+    proof {
+        if r {
+            assert forall|e: EEnv, b: Body, mem: Mem, fr: EFr| (#[trigger] oper(*c.m, e, b, mem, fr, *x) matches Ok(v) ==> normal(*c.m, v.ty, v.bs)) by {
+                if x is Copy || x is Move || (x matches Operand::Constant(k) && k.const_.kind is Allocated) { thm_oper_normal(*c.m, e, b, mem, fr, *x); } else { reveal(oper); }
+            }
+        }
+    }
+    r
+}
+
+// ---- a tuple's fields ----
+
+/// More fuel changes no copy that succeeds.
+proof fn lemma_fuel(m: MirCrate, t: Ty, bs: Seq<AB>, fuel: nat)
+    ensures norm(m, t, bs, fuel) is Ok ==> norm(m, t, bs, fuel + 1) == norm(m, t, bs, fuel),
+    decreases fuel, 0nat, 0nat,
+{
+    hide(norm_ptr);
+    hide(set_tag);
+    hide(active);
+    if fuel > 0 && norm(m, t, bs, fuel) is Ok && prim(m, t) is None {
+        let f = (fuel - 1) as nat;
+        match rigid(m, t)->Some_0 {
+            RigidTy::Pat(base, _) => { lemma_fuel(m, base, bs, f); },
+            RigidTy::Array(_, _) => { lemma_fuel_els(m, elem(m, t)->Some_0.0, elem(m, t)->Some_0.1, bs, f, arr_len(m, t)->Some_0); },
+            RigidTy::Tuple(_) | RigidTy::Closure(_, _) => { let ts = fld_tys(m, t, 0)->Some_0; lemma_fuel_flds(m, ts, offs_of(layout(m, t)->Some_0.fields)->Some_0, bs, f, ts.len()); },
+            RigidTy::Adt(_, _) => {
+                if !(adt_row(m, t)->Some_0.kind is Union) {
+                    let k = active(m, t, bs)->Ok_0;
+                    let ts = fld_tys(m, t, k)->Some_0;
+                    lemma_fuel_flds(m, ts, var_offs(layout(m, t)->Some_0, k)->Some_0, bs, f, ts.len());
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+proof fn lemma_fuel_flds(m: MirCrate, ts: Seq<Ty>, os: Seq<MachineSize>, bs: Seq<AB>, fuel: nat, n: nat)
+    ensures norm_flds(m, ts, os, bs, fuel, n) is Ok ==> norm_flds(m, ts, os, bs, fuel + 1, n) == norm_flds(m, ts, os, bs, fuel, n),
+    decreases fuel, 1nat, n,
+{
+    if n > 0 && norm_flds(m, ts, os, bs, fuel, n) is Ok {
+        let k = (n - 1) as nat;
+        lemma_fuel_flds(m, ts, os, bs, fuel, k);
+        lemma_fuel(m, ts[k as int], part(bs, off_at(os, k)->Some_0, szal(m, ts[k as int])->Some_0.0), fuel);
+    }
+}
+
+proof fn lemma_fuel_els(m: MirCrate, e: Ty, z: nat, bs: Seq<AB>, fuel: nat, n: nat)
+    ensures norm_elems(m, e, z, bs, fuel, n) is Ok ==> norm_elems(m, e, z, bs, fuel + 1, n) == norm_elems(m, e, z, bs, fuel, n),
+    decreases fuel, 1nat, n,
+{
+    if n > 0 && norm_elems(m, e, z, bs, fuel, n) is Ok {
+        let k = (n - 1) as nat;
+        lemma_fuel_els(m, e, z, bs, fuel, k);
+        lemma_fuel(m, e, part(bs, (k * z) as nat, z), fuel);
+    }
+}
+
+/// The fields put together again, where each is what the copy makes of it, are the copy.
+proof fn lemma_build_back(m: MirCrate, ts: Seq<Ty>, os: Seq<MachineSize>, y: Seq<AB>, vs: Seq<EV>, fuel: nat, n: nat)
+    requires
+        flds_ok(m, ts, os, y.len()), n <= ts.len(), vs.len() == ts.len(), norm_flds(m, ts, os, y, fuel, n) is Ok,
+        forall|i: int| 0 <= i < n ==> (#[trigger] szal(m, ts[i])) is Some && off_at(os, i as nat) is Some && vs[i].bs == part(y, off_at(os, i as nat)->Some_0, szal(m, ts[i])->Some_0.0)
+            && fld(m, ts, os, y, fuel, i) == Ok::<Seq<AB>, Er>(vs[i].bs),
+    ensures build(os, vs, y.len(), n) == norm_flds(m, ts, os, y, fuel, n),
+    decreases n,
+{
+    hide(szal);
+    if n > 0 {
+        let k = (n - 1) as nat;
+        lemma_build_back(m, ts, os, y, vs, fuel, k);
+        assert(szal(m, ts[k as int]) is Some);
+        lemma_norm_len(m, ts[k as int], vs[k as int].bs, fuel);
+        assert(off_at(os, k)->Some_0 + szal(m, ts[k as int])->Some_0.0 <= y.len());
+        assert(vs[k as int].bs.len() == szal(m, ts[k as int])->Some_0.0);
+    }
+}
+
+/// **A normal tuple's fields are normal, and put together again they are the tuple.**
+pub proof fn thm_untuple(m: MirCrate, v: EV)
+    requires fit(m), normal(m, v.ty, v.bs), untuple(m, v) is Ok,
+    ensures ({
+        let fs = untuple(m, v)->Ok_0;
+        &&& forall|i: int| 0 <= i < fs.len() ==> normal(m, (#[trigger] fs[i]).ty, fs[i].bs)
+        &&& szal(m, v.ty) matches Some((n, _)) && layout(m, v.ty) matches Some(y) && offs_of(y.fields) matches Some(os) && os.len() == fs.len() && build(os, fs, n, fs.len()) == Ok::<Seq<AB>, Er>(v.bs)
+    }),
+{
+    hide(norm);
+    hide(szal);
+    let (t, y, fs, f) = (v.ty, v.bs, untuple(m, v)->Ok_0, (tfuel(m) - 1) as nat);
+    let (ts, os) = (rigid(m, t)->Some_0->Tuple_0@, offs_of(layout(m, t)->Some_0.fields)->Some_0);
+    assert(prim(m, t) is None && fld_tys(m, t, 0) == Some(ts) && (szal(m, t) matches Some((n, _)) && n == y.len()) && norm_flds(m, ts, os, y, f, ts.len()) == Ok::<Seq<AB>, Er>(y)) by { reveal(norm); }
+    assert(flds_ok(m, ts, os, y.len())) by { assert(tup1(m, t)); }
+    lemma_flds_has(m, ts, os, y, f, ts.len());
+    assert forall|i: int| 0 <= i < fs.len() implies normal(m, (#[trigger] fs[i]).ty, fs[i].bs) by {
+        assert(szal(m, ts[i]) is Some);
+        assert(has(m, ts, os, y, f, y, i));
+        lemma_fuel(m, ts[i], fs[i].bs, f);
+    }
+    assert forall|i: int| 0 <= i < ts.len() implies (#[trigger] szal(m, ts[i])) is Some && off_at(os, i as nat) is Some && fs[i].bs == part(y, off_at(os, i as nat)->Some_0, szal(m, ts[i])->Some_0.0)
+        && fld(m, ts, os, y, f, i) == Ok::<Seq<AB>, Er>(fs[i].bs) by { assert(has(m, ts, os, y, f, y, i)); }
+    lemma_build_back(m, ts, os, y, fs, f, ts.len());
+}
+
+/// **A body that takes its last arguments as one tuple** (`spread_arg`) gets the tuple that its caller passed.
+pub proof fn thm_spread(m: MirCrate, b: Body, vs: Seq<EV>)
+    requires
+        fit(m), vs.len() > 0, vs.len() == b.arg_count, b.arg_count < b.locals@.len(), b.spread_arg == Some(b.arg_count), b.locals@[b.arg_count as int].ty == vs.last().ty,
+        normal(m, vs.last().ty, vs.last().bs), untuple(m, vs.last()) is Ok,
+    ensures params(m, b, vs.drop_last() + untuple(m, vs.last())->Ok_0) == Ok::<Seq<EV>, Er>(vs),
+{
+    hide(tnorm);
+    hide(szal);
+    hide(untuple);
+    hide(fit);
+    let fs = untuple(m, vs.last())->Ok_0;
+    let us = vs.drop_last() + fs;
+    thm_untuple(m, vs.last());
+    assert(us.subrange(vs.len() - 1, us.len() as int) =~= fs);
+    assert(us.take(vs.len() - 1).push(vs.last()) =~= vs);
+}
+
+/// Normal arguments, each of its parameter's type, are what the parameters begin with.
+pub proof fn thm_param_bytes(m: MirCrate, b: Body, vs: Seq<EV>, n: nat)
+    requires n <= vs.len() < b.locals@.len(), forall|i: int| 0 <= i < vs.len() ==> b.locals@[i + 1].ty == (#[trigger] vs[i]).ty && normal(m, vs[i].ty, vs[i].bs),
+    ensures param_bytes(m, b, vs, n) == Ok::<Seq<Seq<AB>>, Er>(Seq::new(n, |i: int| vs[i].bs)),
+    decreases n,
+{
+    hide(norm);
+    let s = |k: nat| Seq::new(k, |i: int| vs[i].bs);
+    if n == 0 { assert(s(0) =~= seq![]); } else {
+        let k = (n - 1) as nat;
+        thm_param_bytes(m, b, vs, k);
+        assert(normal(m, vs[k as int].ty, vs[k as int].bs));
+        assert(szal(m, vs[k as int].ty) matches Some((z, _)) && z == vs[k as int].bs.len()) by { reveal(norm); }
+        assert(s(n) =~= s(k).push(vs[k as int].bs));
     }
 }
 

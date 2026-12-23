@@ -319,7 +319,7 @@ pub fn sizes(c: &Dump, b: &Body) -> (r: Option<Vec<usize>>)
         decreases b.locals@.len() - x,
     {
         let (z, al) = match x_szal(c, b.locals[x].ty) { Some(p) => p, None => return None };
-        if z > 0x8000_0000 || al == 0 || 4096 % al != 0 { return None; }
+        if z > 0x8_0000 || al == 0 || 4096 % al != 0 { return None; }
         zs.push(z);
         x += 1;
     }
