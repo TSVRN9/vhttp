@@ -154,6 +154,20 @@ pub proof fn thm_seg_leaf(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: 
 
 // ---- deciding what is left of it ----
 
+/// **`sends_plain` for a call in which the kernel reads no memory**, and for the other routines. Left are write, bind, setsockopt, sendto, recvfrom, openat and ppoll.
+pub fn silent_x(r: Rou) -> (o: bool)
+    ensures o ==> forall|w: Side, c: LCall, ns: Seq<Node>, fs: Seq<Fact>, st: SSt| #[trigger] sends_plain(w, r, c, ns, fs, st),
+{
+    let o = match r { Rou::Sys { nr, .. } => nr != 1 && nr != 49 && nr != 54 && nr != 44 && nr != 257 && nr != 271 && nr != 45, _ => true };
+    proof {
+        if o {
+            assert(r matches Rou::Sys { nr, .. } ==> forall|k: int| 0 <= k < 6 ==> !#[trigger] crate::ef_sys::takes(nr as nat, k));
+            reveal(sends_plain);
+        }
+    }
+    o
+}
+
 /// `exits` decided, from the instances of the program.
 pub fn exits_x(m: &MirCrate) -> (r: bool)
     ensures r ==> forall|w: Side| w.m == *m ==> #[trigger] exits(w),
