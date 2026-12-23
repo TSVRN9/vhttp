@@ -184,4 +184,29 @@ pub proof fn lemma_lost_stop_forgotten(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     reveal(in_debt);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# A sender SHOULD avoid retransmitting information from packets once
+//# they are acknowledged.  This includes packets that are acknowledged
+//# after being declared lost, which can happen in the presence of
+//# network reordering.
+/// MM-88, too strict: the packet with our HANDSHAKE_DONE was declared lost, and then the client acknowledged it. The server owes the
+/// frame again all the same; so for every frame `carried_by` is asked about.
+pub proof fn lemma_acknowledged_is_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: int)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        may_go(h, cfg, l, a),
+        hs_complete(h, cfg, l, a),
+        0 <= n < frames_out(h, a).len() && frames_out(h, a)[n].f is HandshakeDone,
+        ack_got(h, a, frames_out(h, a)[n].k, frames_out(h, a)[n].pn),
+        forall|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).f is HandshakeDone ==> is_lost(
+            a,
+            frames_out(h, a)[i].k,
+            frames_out(h, a)[i].pn,
+        ),
+    ensures
+        in_debt(h, cfg, l, a, until, Duty::Done),
+{
+    reveal(in_debt);
+}
+
 } // verus!

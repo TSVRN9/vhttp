@@ -11,6 +11,8 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use h3::request::{rfc_request_stream, ReqError};
 #[cfg(verus_keep_ghost)]
+use quic::api::recovery::cc_on_lost;
+#[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
@@ -77,6 +79,25 @@ pub proof fn lemma_replacing_id_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.4
+//# Endpoints MAY ignore the
+//# loss of Handshake, 0-RTT, and 1-RTT packets that might have arrived
+//# before the peer had packet protection keys to process those packets.
+/// MM-89, too strict: the window is NewReno's to the byte. A lost Handshake packet always cuts it, whatever keys the client had, and a
+/// server that ignores the loss, or has another controller (RFC 9002 §7 lets it), is refused once it sends more.
+pub proof fn lemma_early_loss_counts(h: Seq<Ev>, a: Seq<Act>, to: Addr, pn: u64)
+    requires
+        find_pkt(pkts(h, a), PacketKind::Handshake, pn) matches Some(x) && x.to == to && x.counts && !too_old(h, a, x),
+    ensures
+        cc(h, a.push(Act::Lost { k: PacketKind::Handshake, pn }), to) == cc_on_lost(
+            cc(h, a, to),
+            record_of(find_pkt(pkts(h, a), PacketKind::Handshake, pn)->Some_0),
+            time_of(h, a),
+        ),
+{
+    assert(a.push(Act::Lost { k: PacketKind::Handshake, pn }).drop_last() =~= a);
+}
+
 /// The findings of this file, for `account::lemma_account_findings`.
 pub proof fn lemma_closed_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, to: Addr, id: u64, c: u64)
 {
@@ -92,6 +113,14 @@ pub proof fn lemma_closed_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
         SpecFrame::StopSending { stream_id: id, error_code: c },
     ) > 0 {
         lemma_reset_after_all_acked(h, cfg, l, a, s, k, pn, to, id, c);
+    }
+    if find_pkt(pkts(h, a), PacketKind::Handshake, pn) matches Some(x) && x.to == to && x.counts && !too_old(h, a, x) {
+        lemma_early_loss_counts(h, a, to, pn);
+    }
+    if !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && may_go(h, cfg, l, a) && hs_complete(h, cfg, l, a) && (id as int) < s.len()
+        && s[id as int].f is HandshakeDone && ack_got(h, a, s[id as int].k, s[id as int].pn) && (forall|i: int|
+        0 <= i < s.len() && (#[trigger] s[i]).f is HandshakeDone ==> is_lost(a, s[i].k, s[i].pn)) {
+        crate::critic::debt::lemma_acknowledged_is_owed(h, cfg, l, a, Some(c), id as int);
     }
     if stopped_by(s, id) {
         crate::critic::debt::lemma_lost_stop_forgotten(h, cfg, l, a, Some(c), id, 0);
