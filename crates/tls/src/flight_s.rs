@@ -165,7 +165,7 @@ fn c_alpn(out: &mut CapVec<u8>)
     }
 }
 
-/// `lemma_vlen` for callers here.
+/// The octets of a vector (`server_msgs::lemma_vec_len`) and of its length.
 proof fn lemma_vl(ceiling: nat, c: Seq<u8>)
     ensures
         spec_vec_bytes(ceiling, c).len() == len_width(ceiling) + c.len(),
@@ -419,11 +419,11 @@ pub proof fn lemma_evs_push(v: Seq<TlsEvent>, e: TlsEvent)
 pub const FLIGHT_SEND_MAX: usize = SH_LEN + (19 + 1024) + (MAX_CERT_CHAIN + 8) + (8 + CV_SIG_MAX) + 36;
 
 /// Our public key's encoding: 65 bytes, or 1 for the point at infinity.
-proof fn lemma_pk_len(d: Seq<u8>)
+pub(crate) proof fn lemma_pk_len(d: Seq<u8>)
     requires
         spec_p256_public_key(d) is Some,
     ensures
-        spec_p256_public_key(d)->Some_0.len() <= 65,
+        1 <= spec_p256_public_key(d)->Some_0.len() <= 65,
 {
     match scalar_mult(crypto::bytes::os2ip(d), p256_g()) {
         SpecPoint::Infinity => {},

@@ -14,7 +14,7 @@ use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_cry
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_done, acked_largest, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_in_datagram, has_eliciting_initial, initial_padded, known_path, later, mtu_failed_frames, one_if, only_close, owed_cap, packet_refused, packets_pns, path_expanded, path_took, paths_took, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
+use crate::conn::{acked_done, acked_largest, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_in_datagram, has_eliciting_initial, initial_padded, known_path, later, mtu_failed_frames, one_if, only_close, owed_cap, packet_refused, packets_pns, path_expanded, path_took, paths_took, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -106,6 +106,7 @@ pub open spec fn conn_step_accept(
     // No transport parameters yet: TLS delivers them later (`on_peer_params`).
     &&& r matches Some(c) ==> !c.v_peer_tp_known_spec()
     &&& r matches Some(c) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0 && c.v_crypto_base_spec(PacketKind::Handshake) == 0
+        && c.v_crypto_base_spec(PacketKind::OneRtt) == 0
     &&& r matches Some(c) ==> c.v_crypto_backlog() == 0
     // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
     &&& r matches Some(c) ==> c.v_streams_view() is None && c.v_dead_view() is None && c.v_events_spec().len() == 0
@@ -121,6 +122,8 @@ pub open spec fn conn_step_accept(
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_accept_paths(r, path)
     &&& conn_accept_tp(r, first.dcid, local_tp)
+    // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
+    &&& crate::api_spec::crypto_log::hs_fresh(r)
 }
 
 /// `backlog_step` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -525,6 +528,8 @@ pub open spec fn conn_step_on_datagram(
     &&& conn_rx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_within(old, new, path)
+    // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
+    &&& crate::api_spec::crypto_log::hs_moved_by(old, new, packets)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }
@@ -579,6 +584,8 @@ pub open spec fn conn_step_on_handshake_complete(
         && v_crypto_drained(new, PacketKind::Handshake)
     // RFC 9001 §4.1.2: the call that completes owes a HANDSHAKE_DONE; no other touches it.
     &&& new.v_done_state() == if !old.v_live(PacketKind::OneRtt) && new.v_live(PacketKind::OneRtt) { HsDone::Pending } else { old.v_done_state() }
+    &&& !old.v_live(PacketKind::OneRtt) && new.v_live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
+            old.rs->0, new.rs->0, old.v_live(PacketKind::Initial), old.v_live(PacketKind::Handshake))
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_handshake_complete(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
@@ -629,6 +636,7 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
         && new.v_streams_known_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()
         && new.v_close_spec() == old.v_close_spec()
+    &&& new.v_tp_by(old, tp@)
     &&& new.v_crypto_kept_base(old)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
     &&& v_drained_kept(new, old)
@@ -935,6 +943,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r is None ==> new.v_streams_out()
     // RFC 9114 §7.2.4.2: 1-RTT packets go from the first call after our flight, whatever the peer sent since.
     &&& new.v_half_opened(old)
+    // RFC 8446 §4.3.1, RFC 9000 §13.3: nothing more to send, so no CRYPTO byte that fits is lost or was never sent.
+    &&& r is None ==> new.v_crypto_out()
     // RFC 9000 §13.3: an owed HANDSHAKE_DONE counts as sent only in the datagram.
     &&& r matches Some(d) ==> done_sent(old.v_done_state(), new.v_done_state(), d)
     &&& r is None ==> done_kept(old.v_done_state(), new.v_done_state())
@@ -958,6 +968,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& conn_paths_kept(old, new)
     &&& conn_sent_held(old, r)
     &&& conn_limited(new, r)
+    // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
+    &&& crate::api_spec::crypto_log::hs_same(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& close_tx_ok(old, r)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).

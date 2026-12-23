@@ -79,6 +79,9 @@ use tls::api::TLS_SEND_MAX;
 use tls::flight::Level;
 use tls::hs_exec::EV_CAP;
 
+#[cfg(verus_keep_ghost)]
+use tls::rfc8446_run::{lemma_fed_none, lemma_fed_trans, tls_fed_by};
+
 verus! {
 
 /// h3's part of the measure does not rise: once the connection has left Open, a closed h3 is left as it is (G13);
@@ -245,6 +248,7 @@ pub proof fn lemma_refeed_meas(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>
         ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
         v.stash == v0.stash,
         qsg_core_ok(v),
+        ended_ok(v0) ==> ended_ok(v),
 {
     reveal(refeed_post);
     reveal(h3s_step_refeed_kp);
@@ -478,6 +482,35 @@ pub proof fn lemma_pump_progress(v0: SpecQuicServer, va: SpecQuicServer, v1: Spe
     assert(v1.v_pending_unread() == va.v_pending_unread());
 }
 
+/// `pump_backlog` moves TLS by reading CRYPTO bytes alone: the feed's and the refeed's.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_tls(v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand)
+    requires
+        pump_feed(v1, v2, now, r),
+        pump_refeed(v2, v3, now, r),
+    ensures
+        tls_fed_by(v1.tls, v3.tls, r.tls),
+{
+    hide(qs_ensures_feed);
+    reveal(pump_feed);
+    reveal(pump_refeed);
+    lemma_fed_none(v1.tls, r.tls);
+    lemma_fed_none(v2.tls, r.tls);
+    if v2 != v1 {
+        let (l, ok, w, wb) = choose|l: Level, ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(v1, v2, l, now, r, v1.v_conn_spec().v_live(PacketKind::OneRtt), B_PUMP as nat, ok, w, wb);
+        lemma_feed_tls(v1, v2, l, now, r, v1.v_conn_spec().v_live(PacketKind::OneRtt), B_PUMP as nat, ok, w, wb);
+    }
+    if v3.tls != v2.tls {
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, d.len(), ok, w, wb);
+        lemma_feed_tls(s2b, s3, Level::OneRtt, now, r, true, d.len(), ok, w, wb);
+    }
+    lemma_fed_trans(v1.tls, v2.tls, v3.tls, r.tls);
+}
+
 /// An open connection's pump is its three steps, in order (`pump_mid`).
 #[verifier::spinoff_prover]
 proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer,
@@ -525,6 +558,9 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
     ensures
         qs_ensures_pump_backlog(v0, v4, now, r, Seq::empty(), ev, pump_prog(va, v1, v2, drained)),
         was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+        // Only the feeds move TLS.
+        v1.tls == v0.tls,
+        v4.tls == v3.tls,
 {
     reveal(drain_post);
     reveal(step_post);
@@ -576,6 +612,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
     lemma_pump_rel(v0, va, v1, v2, v3, v4, drained, refed, was, now, r, ev);
+    lemma_pump_tls(v1, v2, v3, now, r);
     super::paths::lemma_pump_paths(v0, va, v1, v2, v3, v4, drained, refed, ev);
     if v0.h3s.conn.v_phase_spec() is Open {
         lemma_pump_mid(v0, va, v1, v2, v3, v4, drained, now, r, ev);
@@ -754,6 +791,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             qsg_core_ok(old(self).view()),
             old(self).view().keys.len() == 3,
+            ended_ok(old(self).view()),
             v_crypto_held_ok(old(self).view().h3s.conn),
             old(b).n() >= x_pump_step(),
         ensures
@@ -771,6 +809,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_crypto_held_ok(final(self).view().h3s.conn),
             ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + B_PUMP as nat + 1,
             qsg_core_ok(final(self).view()),
+            ended_ok(final(self).view()),
             qsg_keys_ok(final(self).view()),
             old(b).n() - final(b).n() <= x_pump_step(),
     {
@@ -789,6 +828,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_cost_floor(self.s.mem_len(), 0, 0);
             lemma_backlog_events(c0, c1);
             lemma_kept_elim(c1, c0);
+            assert(ended_ok(self.view())) by {
+                reveal(ended_ok);
+            }
             assert(v_crypto_held_ok(c1)) by {
                 assert forall|k: PacketKind| #[trigger] c1.v_crypto_held(k) <= MAX_CRYPTO_BUFFER
                     && c1.v_crypto_base_spec(k) <= c1.v_crypto_contiguous_spec(k)
@@ -805,6 +847,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.sync_keys(Tracked(b));
         proof {
             lemma_kp_step_trans(v0, vm, self.view());
+            lemma_ended_same(self.view(), vm);
             reveal(step_post);
             self.s.lemma_wf();
         }
@@ -820,6 +863,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             qsg_core_ok(old(self).view()),
             was == old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
+            ended_ok(old(self).view()),
             v_crypto_held_ok(old(self).view().h3s.conn),
             old(b).n() >= x_pump_crypto(),
         ensures
@@ -830,6 +874,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             qsg_core_ok(final(self).view()),
+            ended_ok(final(self).view()),
             final(self).view() == (SpecQuicServer {
                 h3s: final(self).view().h3s,
                 tls: final(self).view().tls,
@@ -942,6 +987,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v0.h3s.conn.v_live(PacketKind::OneRtt),
             v0.h3s.conn.v_phase_spec() is Open,
             qsg_core_ok(old(self).view()),
+            ended_ok(old(self).view()),
             v_crypto_held_ok(v0.h3s.conn),
             v_loads_ok(v0.h3s.conn),
             opt_kp_wf(old(self).kp),
@@ -953,6 +999,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).tls.wf(),
             final(self).stash is None,
             qsg_core_ok(final(self).view()),
+            ended_ok(final(self).view()),
             final(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(final(self).view().h3s.conn),
             v_loads_ok(final(self).view().h3s.conn),
             refeed_post2(v0, final(self).view(), true),
@@ -979,6 +1026,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.aead_close(now, Tracked(b));
         proof {
             self.s.lemma_wf();
+            lemma_ended_kept(self.view(), vf);
             lemma_pump_refed(v0, vf, self.view(), d@, p, was, now, qs_rand(*r));
         }
     }
@@ -992,6 +1040,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             stash_wf(old(self).stash),
             qsg_core_ok(old(self).view()),
+            ended_ok(old(self).view()),
             old(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(old(self).view().h3s.conn),
             v_loads_ok(old(self).view().h3s.conn),
             opt_kp_wf(old(self).kp),
@@ -1004,6 +1053,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).tls.wf(),
             stash_wf(final(self).stash),
             qsg_core_ok(final(self).view()),
+            ended_ok(final(self).view()),
             final(self).view().keys.len() == old(self).view().keys.len(),
             final(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(final(self).view().h3s.conn),
             v_loads_ok(final(self).view().h3s.conn),
@@ -1030,6 +1080,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             return false;
         }
         let st = self.stash.take();
+        proof {
+            lemma_ended_same(self.view(), v0);
+        }
         // The stash's datagram drops at the end of this call: one allocation (ruling QSG-R7).
         tick(Tracked(b), 1);
         match st {
@@ -1075,6 +1128,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(final(self).kp),
             qsg_core_ok(final(self).view()),
+            ended_ok(final(self).view()),
             final(self).view().keys.len() == 3,
             v_crypto_held_ok(final(self).view().h3s.conn),
             v_loads_ok(final(self).view().h3s.conn),
@@ -1098,6 +1152,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v0 = self.view();
         let drained = self.pump_drain(Tracked(b));
         let ghost va = self.view();
+        proof {
+            lemma_ended_same(va, v0);
+        }
         let was = self.pump_step(Tracked(b));
         let ghost v1 = self.view();
         self.pump_crypto(now, r, was, Tracked(b));

@@ -180,20 +180,19 @@ proof fn lemma_sel_parity(e: TlsCall, k: SpecKeyPhase, s: (Seq<u8>, Seq<u8>), g:
 #[verifier::spinoff_prover]
 proof fn lemma_sel_gen(log: Seq<TlsCall>, k: SpecKeyPhase, s: (Seq<u8>, Seq<u8>), bit: bool, pn: u64) -> (r: (nat, SpecKeyPair))
     requires
-        gen_some(log, k, s),
+        gen_at(log, k, s, k.gen),
     ensures
         key_is(log, PacketKind::OneRtt, r.0, r.1),
         r.1.rx == sel_keys(k, key_sel(k, bit, pn)),
         bit == (r.0 % 2 == 1),
-        key_sel(k, bit, pn) is Next ==> r.0 > 0,
+        r.0 == gen_sel(k.gen, key_sel(k, bit, pn)),
 {
     hide(gen_keys);
     hide(gen_of);
     hide(nth_secret);
     hide(sel_keys);
-    reveal(gen_some);
     reveal(gen_at);
-    let g = choose|g: nat| #[trigger] gen_at(log, k, s, g);
+    let g = k.gen;
     let i = choose|i: int| #[trigger] installs(log, i, Level::OneRtt) && gen_of(log[i], k, s, g);
     let sel = key_sel(k, bit, pn);
     lemma_sel_rx(log[i], k, s, g, sel);
@@ -211,6 +210,7 @@ pub open spec fn rx_ready(v: SpecQuicServer) -> bool {
     &&& v.h3s.conn.v_phase_spec() is Open
     &&& held_ok(v.log, v.keys, v.tls.cfg, v.tls.tp)
     &&& gen_ok(v.log, v.kp, v.sec)
+    &&& v.kp matches Some(k) ==> kp_inv(k)
     &&& v.kp is Some <==> v.keys[2] is Some
     &&& v.keys.len() == 3
     &&& ran_ok(v.log, v.tls)
@@ -309,7 +309,50 @@ pub open spec fn key_fits(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
     &&& key_is(v.log, k, r.0, r.1)
     &&& r.1.rx == keys_at(ks, v.kp, d, off, k, lg).rx
     &&& k is OneRtt ==> kp_bit(d.skip(off as int), 1 + LOCAL_CID_LEN as nat, r.1.rx.hp) == (r.0 % 2 == 1)
-    &&& k is OneRtt && v.kp is Some && sel_at(v.kp->Some_0, d, off, lg) is Next ==> r.0 > 0
+    &&& k is OneRtt && v.kp is Some ==> gen_opens(v.kp->Some_0, sel_at(v.kp->Some_0, d, off, lg), r.0)
+}
+
+/// `g` is the generation `sel` names, and what is refused under it (RFC 9001 §6.2, §6.4) is past the first.
+pub open spec fn gen_opens(k: SpecKeyPhase, sel: KeySel, g: nat) -> bool {
+    &&& g == gen_sel(k.gen, sel)
+    &&& sel is Prev ==> k.gen > 0
+    &&& forall|pn: u64| #[trigger] kp_refused(k, sel, pn) ==> g > 0
+}
+
+/// In the first phase no older one has a packet, so nothing is late there.
+proof fn lemma_gen_opens(k: SpecKeyPhase, sel: KeySel)
+    requires
+        kp_inv(k),
+        sel is Prev ==> k.gen > 0,
+    ensures
+        gen_opens(k, sel, gen_sel(k.gen, sel)),
+{
+    reveal(kp_history);
+    reveal(top_of);
+    let g = gen_sel(k.gen, sel);
+    assert forall|pn: u64| #[trigger] kp_refused(k, sel, pn) implies g > 0 by {
+        if g == 0 {
+            assert(sel is Cur ==> k.top_prev == 0);
+            assert(sel is Prev ==> k.top_older == 0);
+        }
+    }
+}
+
+proof fn lemma_gen_opens_at(k: SpecKeyPhase, bit: bool, pn: u64)
+    requires
+        kp_inv(k),
+    ensures
+        ({
+            let sel = key_sel(k, bit, pn);
+            gen_opens(k, sel, gen_sel(k.gen, sel))
+        }),
+{
+    let sel = key_sel(k, bit, pn);
+    assert(sel is Prev ==> k.prev_rx is Some);
+    assert(k.prev_rx is Some ==> k.gen > 0) by {
+        reveal(kp_history);
+    }
+    lemma_gen_opens(k, sel);
 }
 
 #[verifier::spinoff_prover]
@@ -351,6 +394,7 @@ proof fn lemma_key_short(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
     assert(ks[2] == v.keys[2]);
     let lg = largest3(v.h3s.conn)[2];
     let (b, o, hp) = (d.skip(off as int), 1 + LOCAL_CID_LEN as nat, v.kp->Some_0.cur.rx.hp);
+    lemma_gen_opens_at(v.kp->Some_0, kp_bit(b, o, hp), kp_pn(b, o, hp, lg));
     lemma_sel_gen(v.log, v.kp->Some_0, v.sec->Some_0, kp_bit(b, o, hp), kp_pn(b, o, hp, lg))
 }
 
@@ -369,7 +413,7 @@ proof fn lemma_key_at(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8
             let lg = largest3(v.h3s.conn)[space_idx(k)];
             &&& removed(v.log, d, off, v.log.len(), k, r.1) == unprotected_at(d, off, k, keys_at(ks, v.kp, d, off, k, lg), lg)
             &&& forall|p: SpecPlain| p.kind == k && p.pn == pn ==> #[trigger] may_take(v.tls.cfg, v.tls.tp, v.log, d, off, r.0, v.log.len(), p, r.1)
-            &&& k is OneRtt && v.kp is Some && sel_at(v.kp->Some_0, d, off, lg) is Next ==> r.0 > 0
+            &&& k is OneRtt && v.kp is Some ==> gen_opens(v.kp->Some_0, sel_at(v.kp->Some_0, d, off, lg), r.0)
             &&& !was_got(v.log, k, pn)
         }),
 {

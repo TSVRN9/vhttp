@@ -117,6 +117,8 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
             } else {
                 tp_mem_max()
             },
+            tls::rfc8446::rfc8446_server(self.view().cfg, self.view().tp, self.view().wire),
+            tls::api_spec::tls_left_ok(self.view()),
     {
         lemma_held_open(self.tls.view().hs);
         if let Some(Ok(t)) = self.got {

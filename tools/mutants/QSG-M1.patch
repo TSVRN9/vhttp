@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/qsg/apply.rs b/crates/quictls/src/qsg/apply.rs
-index 93d611367..c3d8c86fc 100644
+index 443013331..273eae946 100644
 --- a/crates/quictls/src/qsg/apply.rs
 +++ b/crates/quictls/src/qsg/apply.rs
-@@ -424,7 +424,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+@@ -384,7 +384,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
          }
          match &self.tls.got {
              None | Some(Err(_)) => {
@@ -10,4 +10,4 @@ index 93d611367..c3d8c86fc 100644
 +                self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
                  proof {
                      lemma_kept_base_of(self.view().h3s.conn, c0);
-                 }
+                     lemma_kept_elim(self.view().h3s.conn, c0);

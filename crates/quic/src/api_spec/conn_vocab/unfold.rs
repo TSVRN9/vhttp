@@ -270,6 +270,20 @@ pub proof fn lemma_unfold_v_crypto_contiguous_spec(this: SpecConn, k: PacketKind
 {
 }
 
+/// `v_crypto_due`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_crypto_due(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_crypto_due(k) == ({
+            match k {
+                PacketKind::Initial => ctx_due(this.crypto.ctx_i),
+                PacketKind::Handshake => ctx_due(this.crypto.ctx_h),
+                PacketKind::OneRtt => false,
+            }
+        }),
+{
+}
+
 /// `v_crypto_end_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_end_spec(this: SpecConn, k: PacketKind)
@@ -281,6 +295,20 @@ pub proof fn lemma_unfold_v_crypto_end_spec(this: SpecConn, k: PacketKind)
                 PacketKind::OneRtt => this.crypto.crx_1,
             };
             (s.base_spec() + s.buf_len_spec()) as nat
+        }),
+{
+}
+
+/// `v_crypto_fits`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_crypto_fits(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_crypto_fits(k) == ({
+            &&& this.v_live(k)
+            &&& !this.paths.paths.mtu_failed_spec(this.paths.paths.active_spec())
+            &&& this.v_rec_room_ok(k)
+            &&& this.v_room_spec(k, this.v_left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN
+            &&& k is Initial ==> this.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
         }),
 {
 }
@@ -347,6 +375,7 @@ pub proof fn lemma_unfold_v_crypto_kept_bg(this: SpecConn, o: SpecConn, skip: Op
             &&& this.v_crypto_recv_kept(o, skip, g)
             &&& this.v_tls_left_spec() >= o.v_tls_left_spec()
             &&& this.v_written_same(o)
+            &&& this.v_tls_out() == o.v_tls_out()
         }),
 {
 }
@@ -368,6 +397,7 @@ pub proof fn lemma_unfold_v_crypto_kept_g(this: SpecConn, o: SpecConn, g: nat)
         this.v_crypto_kept_g(o, g) == ({
             &&& this.v_crypto_kept_bg(o, None, g)
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+            &&& this.v_tp_same(o)
         }),
 {
 }
@@ -380,6 +410,7 @@ pub proof fn lemma_unfold_v_crypto_kept_sent(this: SpecConn, o: SpecConn)
             &&& this.v_pns_same(o)
             &&& this.v_crypto_recv_kept(o, None, 0)
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+            &&& this.v_tp_same(o)
         }),
 {
 }
@@ -390,6 +421,16 @@ pub proof fn lemma_unfold_v_crypto_load(this: SpecConn, k: PacketKind)
     ensures
         this.v_crypto_load(k) == ({
             this.v_crx_spec(k).load()
+        }),
+{
+}
+
+/// `v_crypto_out`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_crypto_out(this: SpecConn)
+    ensures
+        this.v_crypto_out() == ({
+            this.lc.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] this.v_crypto_fits(k) ==> !this.v_crypto_due(k)
         }),
 {
 }
@@ -429,6 +470,11 @@ pub proof fn lemma_unfold_v_crypto_recv_kept(this: SpecConn, o: SpecConn, skip: 
             &&& forall|p: nat| #[trigger] o.crypto.crx_i.received(p) ==> this.crypto.crx_i.received(p)
             &&& this.v_frames_kept_in(o)
             &&& g == 0 ==> this.v_frames_same(o)
+            &&& crate::crypto_stream::arrived_kept(this.crypto.crx_i, o.crypto.crx_i)
+            &&& crate::crypto_stream::arrived_kept(this.crypto.crx_h, o.crypto.crx_h)
+            &&& crate::crypto_stream::arrived_kept(this.crypto.crx_1, o.crypto.crx_1)
+            &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_i) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_i, this.crypto.crx_i)
+            &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_h) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_h, this.crypto.crx_h)
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
             &&& this.live.live_i ==> o.live.live_i
             &&& this.live.live_h ==> o.live.live_h
@@ -436,6 +482,7 @@ pub proof fn lemma_unfold_v_crypto_recv_kept(this: SpecConn, o: SpecConn, skip: 
                 == o.crypto.crx_i.base_spec()
             &&& skip != Some(PacketKind::Handshake) && this.lc.lc.phase_spec() is Open && this.live.live_h ==> this.crypto.crx_h.base_spec()
                 == o.crypto.crx_h.base_spec()
+            &&& skip != Some(PacketKind::OneRtt) && this.lc.lc.phase_spec() is Open ==> this.crypto.crx_1.base_spec() == o.crypto.crx_1.base_spec()
         }),
 {
 }
@@ -452,7 +499,9 @@ pub proof fn lemma_unfold_v_crypto_same(this: SpecConn, o: SpecConn)
             &&& this.hs.hs_dl == o.hs.hs_dl
             &&& this.crypto.tls_left == o.crypto.tls_left
             &&& this.v_written_same(o)
+            &&& this.tls_out == o.tls_out
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+            &&& this.v_tp_same(o)
             &&& this.live.live_i == o.live.live_i
             &&& this.live.live_h == o.live.live_h
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
@@ -762,7 +811,7 @@ pub proof fn lemma_unfold_v_hs_known_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_hs_known_same(o) == ({
             &&& this.hs.ids == o.hs.ids
-            &&& this.hs.peer_tp == o.hs.peer_tp
+            &&& this.v_tp_same(o)
             &&& this.streams.streams is Some <==> o.streams.streams is Some
         }),
 {
@@ -1567,6 +1616,28 @@ pub proof fn lemma_unfold_v_tokens_in_sync(this: SpecConn)
                     this.cids.peer_cids.entries(),
                     t@,
                 )
+        }),
+{
+}
+
+/// `v_tp_by`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_tp_by(this: SpecConn, o: SpecConn, tp: crate::tp::SpecTp)
+    ensures
+        this.v_tp_by(o, tp) == ({
+            &&& this.hs.local_tp == o.hs.local_tp
+            &&& this.hs.peer_tp matches Some(t) ==> o.hs.peer_tp == Some(t) || t@ == tp
+        }),
+{
+}
+
+/// `v_tp_same`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_tp_same(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_tp_same(o) == ({
+            &&& this.hs.local_tp == o.hs.local_tp
+            &&& this.hs.peer_tp == o.hs.peer_tp
         }),
 {
 }

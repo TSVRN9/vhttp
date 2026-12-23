@@ -966,17 +966,16 @@ impl Connection {
         requires
             old(bud).n() >= c_rp_add(),
             old(self).wf(),
-            old(self).settled(),
+            old(self).pend@ == pend_empty(),
             !old(self).recv(k).is_duplicate_spec(pn),
             pn <= PN_MAX,
             // RFC 9001 §4.9.1: a Handshake packet is recorded once the Initial space is discarded.
             k is Handshake ==> !old(self).live(PacketKind::Initial),
+            old(self).initial_done() || k is Handshake && old(self).live(k),
         ensures
             old(bud).n() - final(bud).n() <= c_rp_add(),
             final(self).wf(),
-            final(self).pend@ == pend_empty(),
-            // The first Handshake packet still owes the Initial space's discard (`initial_done`).
-            !(k is Handshake) || !old(self).live_i ==> final(self).settled(),
+            final(self).settled(),
             final(self).paths == old(self).paths,
             final(self).out_log() == old(self).out_log(),
             final(self).crypto_kept_g(*old(self), 0),
@@ -1002,6 +1001,9 @@ impl Connection {
             PacketKind::OneRtt => self.recv_1.on_packet_b(pn, eliciting, now, Tracked(bud)),
         }
         self.idle.on_packet_processed(now);
+        proof {
+            assert(k is Handshake ==> self.recv_h.received_pns().contains(pn));
+        }
     }
 
 }
@@ -1043,6 +1045,8 @@ impl Connection {
             crate::api_spec::conn_step::frame_on_datagram(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): at most the datagram's path added.
             conn_paths_within(old(self).view_spec(), final(self).view_spec(), path),
+            // RFC 9001 §4.9: a Handshake packet is processed only if the datagram has one.
+            crate::api_spec::crypto_log::hs_moved_by(old(self).view_spec(), final(self).view_spec(), crate::protect::plains_view(packets@)),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
@@ -1061,6 +1065,8 @@ impl Connection {
             Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@));
             lemma_rx_burst(o_rk.rs_view(), self.rs_view(), path, crate::protect::plains_view(packets@), self.now_spec(),
                 o_rk.peer_ack_tp_spec(), self.rx_rec_req(o_rk, path));
+            Connection::lemma_hs_moved(o_rk, *self, path, crate::protect::plains_view(packets@), self.now_spec(),
+                o_rk.peer_ack_tp_spec());
         }
         r_rk
     }
@@ -1926,7 +1932,7 @@ impl Connection {
             final(self).lc == old(self).lc,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
-            final(self).settled(),
+            final(self).pend@ == pend_empty(),
             final(self).out_log() == old(self).out_log(),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).peer_used_kept(*old(self)),

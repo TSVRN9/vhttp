@@ -353,6 +353,54 @@ pub proof fn lemma_rx_rec_steps_unfold(
     reveal(rx_rec_steps);
 }
 
+/// A packet recorded is one of the datagram's.
+pub proof fn lemma_recorded_among(
+    o: SpecRecovery,
+    n: SpecRecovery,
+    path: PathId,
+    packets: Seq<SpecPlain>,
+    now: u64,
+    tp: AckTp,
+    req: RxRecReq,
+    k: PacketKind,
+    pn: u64,
+)
+    requires
+        rx_rec_steps(Some(o), Some(n), path, packets, now, tp, req),
+        (req.recorded)((k, pn)),
+    ensures
+        exists|i: int| 0 <= i < packets.len() && (#[trigger] packets[i]).kind == k,
+{
+    reveal(rx_rec_steps);
+    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<SpecRecovery>| #[trigger] rx_rec_chain(o, n, evs, t, path, packets, now, tp, req);
+    assert(rx_rec_complete(evs, path, packets, req));
+}
+
+impl Connection {
+    /// `on_datagram` processes a Handshake packet only if the datagram has one (RFC 9001 §4.9.1).
+    pub(super) proof fn lemma_hs_moved(o: Connection, c: Connection, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+        requires
+            Connection::dgram_frame(o, c),
+            rx_rec_steps(o.rs_view(), c.rs_view(), path, packets, now, tp, c.rx_rec_req(o, path)),
+        ensures
+            crate::api_spec::crypto_log::hs_moved_by(o.view_spec(), c.view_spec(), packets),
+    {
+        reveal(Connection::dgram_frame);
+        if forall|i: int| 0 <= i < packets.len() ==> !((#[trigger] packets[i]).kind is Handshake) {
+            let a = o.recv_h.received_pns();
+            let b = c.recv_h.received_pns();
+            assert forall|pn: u64| b.contains(pn) implies a.contains(pn) by {
+                if !a.contains(pn) {
+                    assert(c.recv(PacketKind::Handshake).received_pns().contains(pn)
+                        && !o.recv(PacketKind::Handshake).received_pns().contains(pn));
+                    lemma_recorded_among(o.rs_view()->0, c.rs_view()->0, path, packets, now, tp, c.rx_rec_req(o, path),
+                        PacketKind::Handshake, pn);
+                }
+            }
+        }
+    }
+}
+
 /// Every event but a new allowance and a discard (which opens one, `rec_step_discard`) keeps the burst counted.
 proof fn lemma_ev_burst(o: SpecRecovery, n: SpecRecovery, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
     requires

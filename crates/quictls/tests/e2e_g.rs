@@ -16,7 +16,7 @@ use quic::conn::Connection;
 use quic::h3s_event::AppEvent;
 use quic::h3s_glue::H3ServerG;
 use h3::conn::H3Conn;
-use tls::hs_exec::ServerHandshake;
+use tls::recorded::TlsServer;
 use byteq::capvec::CapVec;
 use vstd::prelude::Tracked;
 use quic::payload::PacketKind;
@@ -474,7 +474,7 @@ impl Client {
 pub type Pkts = Vec<(PacketKind, Vec<Frame>)>;
 /// keyless ack-eliciting packet).
 
-type QuicServer = QuicServerG<'static, Connection, ServerHandshake<'static>, H3Conn, H3ServerG<Connection, H3Conn>>;
+type QuicServer = QuicServerG<'static, Connection, TlsServer<'static>, H3Conn, H3ServerG<Connection, H3Conn>>;
 
 fn est(s: &QuicServer) -> bool {
     s.is_established(Tracked::assume_new())

@@ -41,6 +41,7 @@ impl Connection {
                 > MAX_CID_LEN || !local_tp_ok(local_tp@)),
             r matches Some(c) ==> c.wf() && c.out_log() == Seq::<SpecOutDatagram>::empty(),
             r matches Some(c) ==> c.settled(),
+            crate::api_spec::crypto_log::hs_fresh(match r { Some(c) => Some(c.view_spec()), None => None }),
             r matches Some(c) ==> c.tls_left_spec() == CRYPTO_SEND_CAP,
             r matches Some(c) ==> c.hs_dl_spec() == hs_deadline(now) && !c.live(PacketKind::OneRtt),
             r matches Some(c) ==> c.phase_spec() is Open,
@@ -56,7 +57,8 @@ impl Connection {
             r matches Some(c) ==> c.client_scid_spec() == first.scid@,
             // No transport parameters yet: TLS delivers them later (`on_peer_params`).
             r matches Some(c) ==> !c.peer_tp_known_spec(),
-            r matches Some(c) ==> c.crypto_base_spec(PacketKind::Initial) == 0 && c.crypto_base_spec(PacketKind::Handshake) == 0,
+            r matches Some(c) ==> c.crypto_base_spec(PacketKind::Initial) == 0 && c.crypto_base_spec(PacketKind::Handshake) == 0
+                && c.crypto_base_spec(PacketKind::OneRtt) == 0,
             r matches Some(c) ==> c.crypto_backlog() == 0,
             // H34F-R8: no streams yet, none closed, no stream event.
             r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0,
@@ -246,6 +248,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec_new(),
             // N7 (COORD-R3): the first path only.
             conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
+            crate::api_spec::crypto_log::hs_fresh(match r { Some(c) => Some(c.view_spec()), None => None }),
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
     {
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp, Tracked(bud));

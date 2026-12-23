@@ -135,12 +135,18 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::p4d_pipe::pn_inv(v)
     // RFC 9000 A.3: a packet number is decoded against the highest one processed.
     &&& crate::api_spec::pipe_step::largest_ok(v)
+    // The CRYPTO receive streams are well formed, so `CryptoStream::lemma_read_arrived` applies: what `crypto_read` hands
+    // over is what arrived (RFC 9000 §19.6).
+    &&& forall|k: PacketKind| (#[trigger] v.v_crx_spec(k)).wf()
     // RFC 9001 §4, §4.9: over every datagram ever sent, TLS's bytes only at the level TLS wrote them.
     &&& crate::api_spec::crypto_log::log_crypto(v.out_log, v.tls_out)
+    // RFC 9000 §12.3: over every datagram ever sent, each space's packet numbers only rise.
+    &&& forall|k: PacketKind| #[trigger] crate::conn::pns_ok(crate::conn::log_pns(v.out_log, k), v.v_sent(k).next_pn_spec())
     // RFC 9001 §5.3, §6.6: over every datagram ever sent, each key below 1-RTT within the AEAD's confidentiality limit.
     &&& crate::conn::hs_sealed_ok(v.out_log)
     // RFC 9001 §4.9.1: the first Handshake packet processed ended the Initial space.
     &&& crate::api_spec::crypto_log::initial_ended(v)
+    &&& crate::api_spec::crypto_log::spaces_kept(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
@@ -1276,7 +1282,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
             sent_h: SpecPns { next_pn: 0, largest_acked: None },
             sent_1: SpecPns { next_pn: 0, largest_acked: None },
         },
-        live: SpecLive { live_i: true, live_h: false, complete: false },
+        live: SpecLive { live_i: true, live_h: true, complete: false },
         crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h, tls_left: crate::send_stream::CRYPTO_SEND_CAP as nat },
         streams: SpecStreams { streams: None, dead: None, events: Seq::empty() },
         cids: SpecCids {
@@ -1304,6 +1310,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let ghost zo = SpecConn {
         live: SpecLive { live_i: false, live_h: false, complete: true },
         hs: SpecHs { hs_done: HsDone::Pending, ..zq.hs },
+        rs: Some(crate::api_spec::conn_vocab::sat::sat_rec_done()),
         ..zq
     };
     let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };

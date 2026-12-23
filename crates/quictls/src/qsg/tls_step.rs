@@ -43,6 +43,10 @@ use quic::codes::PROTOCOL_VIOLATION;
 use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use quic::payload::PacketKind;
 use crate::api_spec::qs_view::SpecRand;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_step::lemma_feed_tls;
+#[cfg(verus_keep_ghost)]
+use tls::rfc8446_run::{lemma_fed_none, lemma_fed_trans, tls_fed_by};
 
 verus! {
 
@@ -135,7 +139,7 @@ pub proof fn lemma_hs_stop(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicSe
 
 /// The feeds' outcome from `v0` (`feed_levels`): `was` is whether 1-RTT was complete.
 #[verifier::opaque]
-pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool) -> bool {
+pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool, rt: Seq<u8>) -> bool {
     &&& qsg_core_ok(v)
     &&& v == (SpecQuicServer {
         h3s: h3s_moved(v0.h3s, v.h3s),
@@ -151,8 +155,10 @@ pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool) -
     })
     &&& kp_step(v0, v)
     &&& v_fed_kept(v.h3s.conn, v0.h3s.conn)
+    &&& ended_ok(v0) ==> ended_ok(v)
     &&& v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
     &&& v.tls.cfg == v0.tls.cfg
+    &&& tls_fed_by(v0.tls, v.tls, rt)
     &&& v.tls.hs.phase is Failed && !(v0.tls.hs.phase is Failed) && !was ==> v.keys[2] is None
     &&& was ==> v.keys[2] == v0.keys[2]
     &&& v.h3s.conn.v_phase_spec() is Open ==> forall|k: PacketKind|
@@ -182,7 +188,7 @@ spec fn feed_frame(o: SpecQuicServer, n: SpecQuicServer) -> bool {
 spec fn hs_part(o: SpecQuicServer, n: SpecQuicServer, l: Level, now: u64, r: SpecRand, max: nat, go: bool, ok: bool,
     w: (SpecQuicServer, Seq<u8>)) -> bool {
     if go {
-        qs_ensures_feed(o, n, l, now, r, false, max, ok, w.0, w.1) && kp_step(o, n) && feed_frame(o, n)
+        qs_ensures_feed(o, n, l, now, r, false, max, ok, w.0, w.1) && kp_step(o, n) && feed_frame(o, n) && (ended_ok(o) ==> ended_ok(n))
     } else {
         n == o && ok
     }
@@ -243,7 +249,7 @@ proof fn lemma_hs_post(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer
         held_ok_plus(v0.h3s.conn, max),
         !(v0.level is Initial) ==> v_crypto_drained(v0.h3s.conn, PacketKind::Initial),
     ensures
-        levels_post(v0, v, false),
+        levels_post(v0, v, false, r.tls),
         feed_stop_ok(v0, v, now, r, max, false),
         conn_cids_by(v0.h3s.conn, v.h3s.conn, qs_rand_cids(r)),
 {
@@ -266,6 +272,14 @@ proof fn lemma_hs_post(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer
     }
     if v.h3s.conn.v_phase_spec() is Open {
         lemma_hs_held(v0, v1, v, now, r, max, fed_i, ok1, w1, fed_h, o2, w2);
+    }
+    lemma_fed_none(v0.tls, r.tls);
+    if fed_i {
+        lemma_feed_tls(v0, v1, Level::Initial, now, r, false, max, ok1, w1.0, w1.1);
+    }
+    if fed_h {
+        lemma_feed_tls(v1, v, Level::Handshake, now, r, false, max, o2, w2.0, w2.1);
+        lemma_fed_trans(v0.tls, v1.tls, v.tls, r.tls);
     }
     reveal(levels_post);
 }
@@ -290,18 +304,43 @@ proof fn lemma_kept_frames(c: SpecConn, o: SpecConn)
 }
 
 /// No feed: the outcome is the state itself, closed by `superseded`.
-pub proof fn lemma_levels_refl(va: SpecQuicServer, was: bool)
+pub proof fn lemma_levels_refl(va: SpecQuicServer, was: bool, rt: Seq<u8>)
     requires
         qsg_core_ok(va),
         !(va.h3s.conn.v_phase_spec() is Open),
     ensures
-        levels_post(va, va, was),
+        levels_post(va, va, was, rt),
 {
     reveal(levels_post);
+    lemma_fed_none(va.tls, rt);
     lemma_kept_refl(va.h3s.conn);
     lemma_kp_refl(va);
     lemma_ext_refl(va.log);
     lemma_frames_refl(va.h3s.conn);
+}
+
+/// `superseded` let the step go on, or closed: the Initial half of `ended_ok` holds again, and the feeds keep it.
+#[verifier::spinoff_prover]
+proof fn lemma_ended_again(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicServer, v: SpecQuicServer, was: bool,
+    rt: Seq<u8>, cont: bool)
+    requires
+        qsg_core_ok(v0),
+        ended_hs(v0),
+        conn_inv(v0.h3s.conn),
+        cont ==> va == v0,
+        !cont ==> !(va.h3s.conn.v_phase_spec() is Open),
+        cont && !(v0.level is Initial) ==> v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= v0.init_end,
+        levels_post(va, vb, was, rt),
+        v.h3s == vb.h3s,
+        v.tls == vb.tls,
+    ensures
+        ended_ok(v),
+{
+    reveal(levels_post);
+    reveal(ended_ok);
+    reveal(ended_hs);
+    reveal(qsg_init_ok);
+    reveal(super::rx::qsg_rx_ok);
 }
 
 /// `qs_ensures_tls_step` from its parts: `superseded` (`v0` to `va`), the feeds (`va` to `vb`, or none), the sync.
@@ -317,7 +356,7 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
         va.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v0.level is Initial) && v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) > v0.init_end
             ==> !(va.h3s.conn.v_phase_spec() is Open) && vb == va,
-        levels_post(va, vb, was),
+        levels_post(va, vb, was, r.tls),
         cont ==> va == v0,
         !cont ==> !(v0.level is Initial) && v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) > v0.init_end,
         !cont && v0.h3s.conn.v_phase_spec() is Open ==> va.h3s.conn.v_phase_spec() is Closing
@@ -446,6 +485,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             proof {
                 assert(c0.v_crypto_received(PacketKind::Initial, (e - 1) as nat));
                 lemma_superseded_rfc(v0);
+                reveal(qsg_known_ok);
             }
             self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
             proof {
@@ -481,7 +521,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
-            levels_post(old(self).view(), final(self).view(), true),
+            levels_post(old(self).view(), final(self).view(), true, r.tls@),
             feed_stop_ok(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat, true),
             old(b).n() - final(b).n() <= x_feeds(max as nat),
     {
@@ -496,6 +536,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 assert(qs_ensures_feed(v0, v, Level::OneRtt, now, qs_rand(*r), true, max as nat, ok, wx.0, wx.1));
                 assert(!ok) by { reveal(qs_ensures_feed); }
             }
+            lemma_feed_tls(v0, v, Level::OneRtt, now, qs_rand(*r), true, max as nat, ok, wx.0, wx.1);
             reveal(qs_ensures_feed);
             let c = self.view().h3s.conn;
             self.s.lemma_wf();
@@ -554,7 +595,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
-            levels_post(old(self).view(), final(self).view(), false),
+            levels_post(old(self).view(), final(self).view(), false, r.tls@),
             feed_stop_ok(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat, false),
             old(b).n() - final(b).n() <= x_feeds(max as nat),
     {
@@ -597,7 +638,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
-            levels_post(old(self).view(), final(self).view(), was),
+            levels_post(old(self).view(), final(self).view(), was, r.tls@),
             feed_stop_ok(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat, was),
             !cont ==> final(self).view() == old(self).view(),
             old(b).n() - final(b).n() <= x_feeds(max as nat),
@@ -610,7 +651,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
         } else {
             proof {
-                lemma_levels_refl(self.view(), was);
+                lemma_levels_refl(self.view(), was, r.tls@);
                 reveal(feed_stop_ok);
             }
         }
@@ -649,6 +690,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 ..old(self).view()
             }),
             qs_ensures_tls_step(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat),
+            ended_hs(old(self).view()) ==> ended_ok(final(self).view()),
             kp_step(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_tls_step(max as nat),
     {
@@ -675,6 +717,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.sync_keys(Tracked(b));
         proof {
             lemma_tls_step_post(v0, va, vb, self.view(), now, qs_rand(*r), max as nat, was, cont);
+            if ended_hs(v0) {
+                lemma_ended_again(v0, va, vb, self.view(), was, r.tls@, cont);
+            }
         }
     }
 }

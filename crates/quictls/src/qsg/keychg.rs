@@ -200,6 +200,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             crate::api_spec::qs_tls::told_at(old(self).view(), dv, 0),
+            old(self).view().h3s.conn.v_phase_spec() is Open,
+            !(old(self).view().tls.wire.out is Alert),
             code <= 0x3fff_ffff_ffff_ffff,
             old(b).n() >= k_bytes(0),
         ensures
@@ -247,6 +249,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.wf(),
             qsg_batch_ok(old(self).view()),
             crate::api_spec::qs_tls::told_at(old(self).view(), tls_events(ev@), 0),
+            old(self).view().h3s.conn.v_phase_spec() is Open && !(old(self).view().tls.wire.out is Alert),
             old(b).n() >= 2 * k_h3s() + k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.

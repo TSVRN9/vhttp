@@ -3,9 +3,7 @@
 //! `seal_ct` builds the packet number field and the padded payload, seals and applies header protection. In both,
 //! the packet number and its length are secret: every candidate length is worked at public bounds and the true one
 //! selected under masks (`pn::pick4`, `crypto::gcm_sel`), so no branch, index, length or loop count depends on them.
-//! `open_ct_kp` is `open_ct` under key update (§6.3): the key and iv are also selected under masks, among the current,
-//! next and previous ones, so the Key Phase bit and the selection shape nothing either.
-//! `protect::protect`, `protect::open_one` and `KeyPhase::open_1rtt` are the wrappers the rest of quic calls.
+//! `protect::protect` and `protect::open_one` are the thin wrappers the rest of quic calls.
 #[allow(unused_imports)]
 use crypto::aes::*;
 #[allow(unused_imports)]
@@ -16,8 +14,6 @@ use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
 use crate::aead::*;
-#[allow(unused_imports)]
-use crate::api_spec::p4d::*;
 use crate::codes::*;
 use crate::header::*;
 use crate::hp::*;
@@ -307,212 +303,120 @@ pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>) -> (r
     }
 }
 
-/// `key_sel` as the CT root computes it: 0 the current receive keys, 1 the next, 2 the previous, which are for a packet
-/// number below `lim` (0 when no previous keys are held).
-pub open spec fn kp_choice(phase: bool, lim: u64, bit: bool, pn: u64) -> u8 {
+/// `select_ct`'s work for an `n`-byte packet: header protection's mask and the copy its removal makes, and the 28 bytes
+/// selected.
+pub open spec fn c_select_ct(n: nat) -> nat {
+    n + 36320
+}
+
+/// Which keys `select_ct` returns: 0 the current phase's, 1 the next phase's, 2 the previous ones.
+pub open spec fn rfc_select_ct(bit: bool, pn: u64, phase: bool, prev: Option<SpecKeys>, first: Option<u64>) -> u8 {
     if bit == phase {
         0
-    } else if pn < lim {
+    } else if prev is Some && (first matches Some(f) ==> pn < f) {
         2
     } else {
         1
     }
 }
 
-/// The keys `kp_choice` names; the header protection key is the current one in every case (§6.1).
-pub open spec fn kp_pick(cur: SpecKeys, next: SpecKeys, prev: SpecKeys, s: u8) -> SpecKeys {
-    let k = if s == 0 {
-        cur
-    } else if s == 1 {
-        next
-    } else {
-        prev
-    };
-    SpecKeys { key: k.key, iv: k.iv, hp: cur.hp }
-}
-
-proof fn bv_below(a: u64, b: u64)
-    by (bit_vector)
-    requires
-        a < 0x8000_0000_0000_0000u64,
-    ensures
-        (a.wrapping_sub(b) | b) >> 63u64 == if a < b { 1u64 } else { 0u64 },
-{
-}
-
-/// 1 when the packet number `pn` is below `lim` (any `u64`), else 0, without a branch.
-#[ct::secret(pn, lim)]
-fn below(pn: u64, lim: u64) -> (r: u8)
-    requires
-        pn <= PN_MAX,
-    ensures
-        r == if pn < lim { 1u8 } else { 0u8 },
-{
-    proof {
-        bv_below(pn, lim);
-    }
-    ((pn.wrapping_sub(lim) | lim) >> 63u64) as u8
-}
-
-proof fn bv_choice(b0: u8, p: u8, old: u8)
-    by (bit_vector)
-    requires
-        p <= 1u8,
-        old <= 1u8,
-    ensures
-        ((b0 >> 2u8) & 1u8) ^ p == if (b0 & 4u8 != 0u8) == (p == 1u8) { 0u8 } else { 1u8 },
-        0u8 & old == 0u8,
-        1u8 & old == old,
-{
-}
-
-/// The selection for the unprotected first byte `b0` (`kp_choice`), and its masks: `m[c]` is 0xff when `c` is the
-/// selection, else 0. No branch on the Key Phase bit or the packet number.
-#[ct::secret(b0, phase, pn, lim)]
-fn pick_masks(b0: u8, phase: bool, pn: u64, lim: u64) -> (r: (u8, [u8; 3]))
-    requires
-        pn <= PN_MAX,
-    ensures
-        r.0 == kp_choice(phase, lim, b0 & 4 != 0, pn),
-        pick_masks_ok(r.1@, r.0),
-{
-    let p = phase as u8;
-    let old = below(pn, lim);
-    proof {
-        bv_choice(b0, p, old);
-    }
-    let flip = ((b0 >> 2u8) & 1) ^ p;
-    let prev = flip & old;
-    (flip + prev, [(1 - flip) * 0xff, (flip - prev) * 0xff, prev * 0xff])
-}
-
-proof fn bv_sel3(a: u8, b: u8, c: u8)
+proof fn bv_lt_any(a: u64, b: u64)
     by (bit_vector)
     ensures
-        (0xffu8 & a) | (0u8 & b) | (0u8 & c) == a,
-        (0u8 & a) | (0xffu8 & b) | (0u8 & c) == b,
-        (0u8 & a) | (0u8 & b) | (0xffu8 & c) == c,
+        ((!a & b) | ((!a | b) & a.wrapping_sub(b))) >> 63u64 == (if a < b { 1u64 } else { 0u64 }),
 {
 }
 
-/// The masks `pick_masks` gives for the selection `s`.
-pub open spec fn pick_masks_ok(m: Seq<u8>, s: u8) -> bool {
-    &&& m.len() == 3
-    &&& s < 3
-    &&& forall|c: int| 0 <= c < 3 ==> #[trigger] m[c] == if c == s { 0xffu8 } else { 0u8 }
-}
-
-/// `[a, b, c][s]` under the masks.
-#[ct::secret(m, a, b, c)]
-fn sel3(m: &[u8; 3], Ghost(s): Ghost<u8>, a: u8, b: u8, c: u8) -> (r: u8)
-    requires
-        pick_masks_ok(m@, s),
+/// 1 when `a < b`, else 0, without a branch, for any `a` and `b`: the borrow out of `a - b`.
+#[ct::secret(a, b)]
+fn lt_any(a: u64, b: u64) -> (r: u64)
     ensures
-        r == if s == 0 { a } else if s == 1 { b } else { c },
+        r == if a < b { 1u64 } else { 0u64 },
 {
+    let d = a.wrapping_sub(b);
     proof {
-        bv_sel3(a, b, c);
-        assert(m@[0] == m[0] && m@[1] == m[1] && m@[2] == m[2]);
+        bv_lt_any(a, b);
     }
-    (m[0] & a) | (m[1] & b) | (m[2] & c)
+    ((!a & b) | ((!a | b) & d)) >> 63
 }
 
-/// The key and iv of `kp_pick`, each byte read from all three candidates and selected under the masks.
-#[ct::secret(m, cur, next, prev)]
-fn pick_key(m: &[u8; 3], Ghost(s): Ghost<u8>, cur: &PacketKeys, next: &PacketKeys, prev: &PacketKeys) -> (r: (
-    [u8; 16],
-    [u8; 12],
-    Ghost<nat>,
-))
+/// All ones for 1, zero for 0.
+#[inline]
+fn byte_mask(x: u8) -> (r: u8)
     requires
-        pick_masks_ok(m@, s),
+        x <= 1,
     ensures
-        r.0@ == kp_pick(cur@, next@, prev@, s).key,
-        r.1@ == kp_pick(cur@, next@, prev@, s).iv,
-        r.2@ == 28,
+        r == if x == 1 { 0xffu8 } else { 0u8 },
 {
-    let ghost mut work: nat = 0;
-    let ghost k = kp_pick(cur@, next@, prev@, s);
-    let mut key = [0u8; 16];
-    let mut i: usize = 0;
-    while i < 16
-        invariant
-            i <= 16,
-            work == i,
-            pick_masks_ok(m@, s),
-            k == kp_pick(cur@, next@, prev@, s),
-            forall|j: int| 0 <= j < i ==> #[trigger] key@[j] == k.key[j],
-        decreases 16 - i,
-    {
-        key[i] = sel3(m, Ghost(s), cur.key[i], next.key[i], prev.key[i]);
-        i += 1;
-        proof {
-            work = work + 1;
-        }
-    }
-    let mut iv = [0u8; 12];
-    let mut i: usize = 0;
-    while i < 12
-        invariant
-            i <= 12,
-            work == 16 + i,
-            pick_masks_ok(m@, s),
-            k == kp_pick(cur@, next@, prev@, s),
-            forall|j: int| 0 <= j < i ==> #[trigger] iv@[j] == k.iv[j],
-        decreases 12 - i,
-    {
-        iv[i] = sel3(m, Ghost(s), cur.iv[i], next.iv[i], prev.iv[i]);
-        i += 1;
-        proof {
-            work = work + 1;
-        }
-    }
-    assert(key@ =~= k.key);
-    assert(iv@ =~= k.iv);
-    (key, iv, Ghost(work))
+    assert(0u64.wrapping_sub(1) as u8 == 0xffu8 && 0u64.wrapping_sub(0) as u8 == 0u8) by (bit_vector);
+    0u64.wrapping_sub(x as u64) as u8
+}
+
+proof fn bv_pick3(a: u8, b: u8, c: u8)
+    by (bit_vector)
+    ensures
+        (a & 0xffu8) | (b & 0u8) | (c & 0u8) == a,
+        (a & 0u8) | (b & 0xffu8) | (c & 0u8) == b,
+        (a & 0u8) | (b & 0u8) | (c & 0xffu8) == c,
+{
+}
+
+proof fn bv_phase(b0: u8, p: u8)
+    by (bit_vector)
+    requires
+        p <= 1,
+    ensures
+        ((b0 >> 2u8) & 1u8) ^ p <= 1,
+        (((b0 >> 2u8) & 1u8) ^ p == 0) == ((b0 & 4u8 != 0) == (p == 1)),
+{
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.3
 //# Endpoints responding to an apparent key update MUST NOT generate a
 //# timing side-channel signal that might indicate that the Key Phase bit
 //# was invalid (see Section 9.5).
-/// `open_ct` under key update (a CT root): header protection removed with the current key, the key and iv then
-/// selected under masks among `cur`, `next` and `prev` (`kp_choice`, on the unprotected Key Phase bit and the decoded
-/// packet number), and the packet opened with them. All three candidates are read whatever the selection, one key
-/// schedule and one AEAD open run, and the selection is returned only with a packet AEAD accepted, so nothing before
-/// the accept/reject, nor a reject, depends on the bit, the packet number or the selection.
+/// The receive keys a 1-RTT packet is opened with (a CT root): the Key Phase bit and the packet number, both under header
+/// protection, name the current (`cur`), the next (`next`) or the previous keys (`prev`, read only when `has_prev`; some
+/// key otherwise). All three are read and one is kept under masks, so nothing before the packet's authentication depends on
+/// the bit or on the number. The header protection key is the current one in every case. `first` is the first number opened
+/// in this phase, when `has_first`.
 #[verifier::spinoff_prover]
-#[ct::secret(cur, next, prev, phase, lim)] #[ct::public(pkt, o, largest)]
-pub fn open_ct_kp(
+#[ct::secret(cur, next, prev, phase, first)] #[ct::public(pkt, o, largest, has_prev, has_first)]
+pub fn select_ct(
     pkt: &[u8],
     o: usize,
+    largest: Option<u64>,
     cur: &PacketKeys,
     next: &PacketKeys,
     prev: &PacketKeys,
+    has_prev: bool,
     phase: bool,
-    lim: u64,
-    largest: Option<u64>,
-) -> (r: (Option<(u64, u8, Vec<u8>, u8)>, Ghost<nat>))
+    first: u64,
+    has_first: bool,
+) -> (r: (u8, PacketKeys, Ghost<nat>))
     requires
         o >= 1,
         o + 20 <= pkt@.len() <= MAX_UDP_PAYLOAD,
         largest matches Some(l) ==> l < PN_MAX,
     ensures
-        kp_pn(pkt@, o as nat, cur.hp@, largest) <= PN_MAX,
         ({
-            let s = kp_choice(phase, lim, kp_bit(pkt@, o as nat, cur.hp@), kp_pn(pkt@, o as nat, cur.hp@, largest));
-            match rfc_open_ct(pkt@, o as nat, kp_pick(cur@, next@, prev@, s), largest) {
-                None => r.0 is None,
-                Some((pn, b0, pt)) => r.0 matches Some((p, b, v, c)) && p == pn && b == b0 && c == s && v@ == pt
-                    + zeros((spec_pn_len(b0) - 1) as nat),
-            }
+            let u = rfc_hp_remove(pkt@, o as nat, rfc_hp_mask(cur@.hp, rfc_sample(pkt@, o as nat)));
+            let n = spec_pn_len(u[0]) as nat;
+            let pn = rfc_decode_pn(largest, be_val(u.subrange(o as int, (o + n) as int)) as u64, 8 * n) as u64;
+            r.0 == rfc_select_ct(u[0] & 4u8 != 0, pn, phase, if has_prev { Some(prev@) } else { None }, if has_first {
+                Some(first)
+            } else {
+                None
+            })
         }),
-        r.1@ <= c_open_ct(pkt@.len()),
+        ({
+            let k = if r.0 == 0 { cur@ } else if r.0 == 1 { next@ } else { prev@ };
+            r.1@ == SpecKeys { key: k.key, iv: k.iv, hp: cur@.hp }
+        }),
+        r.2@ <= c_select_ct(pkt@.len()),
 {
     hide(spec_aes128_encrypt);
-    hide(spec_gcm_open);
     hide(rfc_decode_pn);
-    hide(rfc_nonce);
     let (u, Ghost(wu)) = remove_hp(pkt, o, &cur.hp);
     let us = u.as_slice();
     let ghost uv = u@;
@@ -527,17 +431,130 @@ pub fn open_ct_kp(
     let t = read_pn_masked(slice_subrange(us, o, o + 4), n);
     assert(us@.subrange(o as int, o + 4).take(n as int) =~= uv.subrange(o as int, o + n));
     let pn = decode_pn(largest, t, n);
-    let (s, m) = pick_masks(b0, phase, pn, lim);
-    let (key, iv, Ghost(wk)) = pick_key(&m, Ghost(s), cur, next, prev);
-    let nn = nonce(&iv, pn);
-    let (res, Ghost(wa)) = aes128_gcm_open_sel(key.as_slice(), nn.as_slice(), us, o, d);
-    let ghost work = wu + wk + wa;
+    let other = ((b0 >> 2) & 1) ^ (phase as u8);
     proof {
-        assert(uv.skip(o + 1 + d) =~= uv.subrange(o + n, pkt@.len() as int));
+        bv_phase(b0, phase as u8);
     }
-    match res {
-        None => (None, Ghost(work)),
-        Some(v) => (Some((pn, b0, v, s)), Ghost(work)),
+    let older: u8 = if has_first {
+        lt_any(pn, first) as u8
+    } else {
+        1
+    };
+    let old: u8 = if has_prev {
+        older
+    } else {
+        0
+    };
+    let p = other & old;
+    let x = other & (1 - old);
+    proof {
+        let (g, h) = (other, old);
+        assert((g & h) == (if g == 1 && h == 1 { 1u8 } else { 0u8 }) && (g & sub(1u8, h)) == (if g == 1 && h == 0 { 1u8 } else { 0u8 }))
+            by (bit_vector)
+            requires
+                g <= 1,
+                h <= 1,
+        ;
+    }
+    let mp = byte_mask(p);
+    let mx = byte_mask(x);
+    let mc = byte_mask((1 - p) - x);
+    let mut k = PacketKeys { key: [0u8; 16], iv: [0u8; 12], hp: cur.hp };
+    let code = x + 2 * p;
+    let ghost sk = if code == 0 { cur@ } else if code == 1 { next@ } else { prev@ };
+    let mut i: usize = 0;
+    while i < 16
+        invariant
+            i <= 16,
+            code == 0 && mc == 0xff && mx == 0 && mp == 0 || code == 1 && mc == 0 && mx == 0xff && mp == 0 || code == 2 && mc == 0
+                && mx == 0 && mp == 0xff,
+            sk == if code == 0 { cur@ } else if code == 1 { next@ } else { prev@ },
+            k.hp == cur.hp,
+            forall|j: int| 0 <= j < i ==> k.key@[j] == sk.key[j],
+        decreases 16 - i,
+    {
+        proof {
+            bv_pick3(cur.key[i as int], next.key[i as int], prev.key[i as int]);
+        }
+        k.key[i] = (cur.key[i] & mc) | (next.key[i] & mx) | (prev.key[i] & mp);
+        i += 1;
+    }
+    let mut i: usize = 0;
+    while i < 12
+        invariant
+            i <= 12,
+            code == 0 && mc == 0xff && mx == 0 && mp == 0 || code == 1 && mc == 0 && mx == 0xff && mp == 0 || code == 2 && mc == 0
+                && mx == 0 && mp == 0xff,
+            sk == if code == 0 { cur@ } else if code == 1 { next@ } else { prev@ },
+            k.hp == cur.hp,
+            forall|j: int| 0 <= j < 16 ==> k.key@[j] == sk.key[j],
+            forall|j: int| 0 <= j < i ==> k.iv@[j] == sk.iv[j],
+        decreases 12 - i,
+    {
+        proof {
+            bv_pick3(cur.iv[i as int], next.iv[i as int], prev.iv[i as int]);
+        }
+        k.iv[i] = (cur.iv[i] & mc) | (next.iv[i] & mx) | (prev.iv[i] & mp);
+        i += 1;
+    }
+    assert(k.key@ =~= sk.key);
+    assert(k.iv@ =~= sk.iv);
+    (code, k, Ghost(wu + 28))
+}
+
+/// The keys `select_ct`'s code names, under `cur`'s header protection key.
+pub open spec fn selected(code: u8, cur: SpecKeys, next: SpecKeys, prev: SpecKeys) -> SpecKeys {
+    let k = if code == 0 { cur } else if code == 1 { next } else { prev };
+    SpecKeys { key: k.key, iv: k.iv, hp: cur.hp }
+}
+
+/// RFC 9001 §6.3, §6.5, §9.5 on receipt under a key phase (a CT root): `select_ct`, then `open_ct` with the keys it chose.
+/// Which keys those are comes out with an authentic packet alone; of any other there is only that it failed.
+#[verifier::spinoff_prover]
+#[ct::secret(cur, next, prev, phase, first)] #[ct::public(pkt, o, largest, has_prev, has_first)]
+pub fn open_sel_ct(
+    pkt: &[u8],
+    o: usize,
+    largest: Option<u64>,
+    cur: &PacketKeys,
+    next: &PacketKeys,
+    prev: &PacketKeys,
+    has_prev: bool,
+    phase: bool,
+    first: u64,
+    has_first: bool,
+) -> (r: (Option<(u64, u8, Vec<u8>, u8)>, Ghost<nat>))
+    requires
+        o >= 1,
+        o + 20 <= pkt@.len() <= MAX_UDP_PAYLOAD,
+        largest matches Some(l) ==> l < PN_MAX,
+    ensures
+        ({
+            let u = rfc_hp_remove(pkt@, o as nat, rfc_hp_mask(cur@.hp, rfc_sample(pkt@, o as nat)));
+            let n = spec_pn_len(u[0]) as nat;
+            let pn = rfc_decode_pn(largest, be_val(u.subrange(o as int, (o + n) as int)) as u64, 8 * n) as u64;
+            let code = rfc_select_ct(u[0] & 4u8 != 0, pn, phase, if has_prev { Some(prev@) } else { None }, if has_first {
+                Some(first)
+            } else {
+                None
+            });
+            match rfc_open_ct(pkt@, o as nat, selected(code, cur@, next@, prev@), largest) {
+                None => r.0 is None,
+                Some((pn, b0, pt)) => r.0 matches Some((p, b, v, c)) && p == pn && b == b0 && v@ == pt + zeros(
+                    (spec_pn_len(b0) - 1) as nat,
+                ) && c == code,
+            }
+        }),
+        r.1@ <= c_select_ct(pkt@.len()) + c_open_ct(pkt@.len()),
+{
+    hide(rfc_open_ct);
+    hide(rfc_decode_pn);
+    let (code, mut k, Ghost(ws)) = select_ct(pkt, o, largest, cur, next, prev, has_prev, phase, first, has_first);
+    let (r, Ghost(w)) = open_ct(pkt, o, &k, largest);
+    k.wipe();
+    match r {
+        None => (None, Ghost(ws + w)),
+        Some((pn, b0, v)) => (Some((pn, b0, v, code)), Ghost(ws + w)),
     }
 }
 

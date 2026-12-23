@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_done, acked_largest, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_in_datagram, has_eliciting_initial, initial_padded, known_path, later, mtu_failed_frames, one_if, only_close, owed_cap, packet_refused, packets_pns, path_expanded, path_took, paths_took, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
+use crate::conn::{acked_done, acked_largest, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_in_datagram, has_eliciting_initial, initial_padded, known_path, later, mtu_failed_frames, one_if, only_close, owed_cap, packet_refused, packets_pns, path_expanded, path_took, paths_took, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -247,6 +247,16 @@ impl SpecConn {
         }
     }
 
+    /// Level `k` owes the peer handshake bytes a packet may carry now: a lost range, bytes never sent (`dat_due_spec`: the cap
+    /// on ranges and the slots for short pieces let them go), or any of the two while nothing of the level is in flight.
+    pub closed spec fn v_crypto_due(&self, k: PacketKind) -> bool {
+        match k {
+            PacketKind::Initial => ctx_due(self.crypto.ctx_i),
+            PacketKind::Handshake => ctx_due(self.crypto.ctx_h),
+            PacketKind::OneRtt => false,
+        }
+    }
+
     /// The end of the received CRYPTO data at level `k` (RFC 9001 §4.1.3), kept for Initial
     /// across its discard.
     pub closed spec fn v_crypto_end_spec(&self, k: PacketKind) -> nat {
@@ -256,6 +266,16 @@ impl SpecConn {
             PacketKind::OneRtt => self.crypto.crx_1,
         };
         (s.base_spec() + s.buf_len_spec()) as nat
+    }
+
+    /// A CRYPTO frame of level `k` fits the datagram the next `poll_transmit` builds: `stream_fits`'s conditions, and for an
+    /// Initial §14.1's 1200 bytes.
+    pub closed spec fn v_crypto_fits(&self, k: PacketKind) -> bool {
+        &&& self.v_live(k)
+        &&& !self.paths.paths.mtu_failed_spec(self.paths.paths.active_spec())
+        &&& self.v_rec_room_ok(k)
+        &&& self.v_room_spec(k, self.v_left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN
+        &&& k is Initial ==> self.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
     }
 
     /// Level `k`'s CRYPTO context is flushed: every byte written may go as a short piece (D10 (c)).
@@ -296,6 +316,8 @@ impl SpecConn {
         &&& self.v_crypto_recv_kept(o, skip, g)
         &&& self.v_tls_left_spec() >= o.v_tls_left_spec()
         &&& self.v_written_same(o)
+        // Only `crypto_write` moves what TLS wrote.
+        &&& self.v_tls_out() == o.v_tls_out()
     }
 
     /// The frame of `crypto_kept_base`, but level `skip`'s read offset may move (`crypto_read`):
@@ -311,6 +333,7 @@ impl SpecConn {
     pub closed spec fn v_crypto_kept_g(&self, o: SpecConn, g: nat) -> bool {
         &&& self.v_crypto_kept_bg(o, None, g)
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+        &&& self.v_tp_same(o)
     }
 
     /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
@@ -318,11 +341,21 @@ impl SpecConn {
         &&& self.v_pns_same(o)
         &&& self.v_crypto_recv_kept(o, None, 0)
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+        &&& self.v_tp_same(o)
     }
 
     /// Level `k`'s positions held plus its slot's nodes.
     pub closed spec fn v_crypto_load(&self, k: PacketKind) -> nat {
         self.v_crx_spec(k).load()
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
+    //# In all handshakes, the server MUST send the EncryptedExtensions
+    //# message immediately after the ServerHello message.
+    /// A `poll_transmit` that sends nothing leaves no CRYPTO byte that is lost or was never sent and could go: the flight TLS
+    /// handed over leaves as fast as §8.1's budget, the window and the padding rule let it (RFC 9000 §13.3).
+    pub closed spec fn v_crypto_out(&self) -> bool {
+        self.lc.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.v_crypto_fits(k) ==> !self.v_crypto_due(k)
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
@@ -359,6 +392,13 @@ impl SpecConn {
         &&& forall|p: nat| #[trigger] o.crypto.crx_i.received(p) ==> self.crypto.crx_i.received(p)
         &&& self.v_frames_kept_in(o)
         &&& g == 0 ==> self.v_frames_same(o)
+        // No byte that arrived is lost or changed, at any level, through a discard too (RFC 9000 §19.6).
+        &&& crate::crypto_stream::arrived_kept(self.crypto.crx_i, o.crypto.crx_i)
+        &&& crate::crypto_stream::arrived_kept(self.crypto.crx_h, o.crypto.crx_h)
+        &&& crate::crypto_stream::arrived_kept(self.crypto.crx_1, o.crypto.crx_1)
+        // And none is new, but at a level still open, in a step that takes CRYPTO frames (`g`).
+        &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_i) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_i, self.crypto.crx_i)
+        &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_h) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_h, self.crypto.crx_h)
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
         &&& self.live.live_i ==> o.live.live_i
         &&& self.live.live_h ==> o.live.live_h
@@ -366,6 +406,7 @@ impl SpecConn {
             == o.crypto.crx_i.base_spec()
         &&& skip != Some(PacketKind::Handshake) && self.lc.lc.phase_spec() is Open && self.live.live_h ==> self.crypto.crx_h.base_spec()
             == o.crypto.crx_h.base_spec()
+        &&& skip != Some(PacketKind::OneRtt) && self.lc.lc.phase_spec() is Open ==> self.crypto.crx_1.base_spec() == o.crypto.crx_1.base_spec()
     }
 
     /// The three CRYPTO streams, and the handshake's completion, are as in `o`; no transport
@@ -378,7 +419,9 @@ impl SpecConn {
         &&& self.hs.hs_dl == o.hs.hs_dl
         &&& self.crypto.tls_left == o.crypto.tls_left
         &&& self.v_written_same(o)
+        &&& self.tls_out == o.tls_out
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+        &&& self.v_tp_same(o)
         &&& self.live.live_i == o.live.live_i
         &&& self.live.live_h == o.live.live_h
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
@@ -577,11 +620,11 @@ impl SpecConn {
         self.hs.hs_dl
     }
 
-    /// The client's Source Connection ID, whether the peer's parameters are known and whether the stream table exists
+    /// The client's Source Connection ID, both sides' transport parameters and whether the stream table exists
     /// are as in `o`.
     pub closed spec fn v_hs_known_same(&self, o: SpecConn) -> bool {
         &&& self.hs.ids == o.hs.ids
-        &&& self.hs.peer_tp == o.hs.peer_tp
+        &&& self.v_tp_same(o)
         &&& self.streams.streams is Some <==> o.streams.streams is Some
     }
 
@@ -1177,6 +1220,21 @@ impl SpecConn {
                 self.cids.peer_cids.entries(),
                 t@,
             )
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+    //# The quic_transport_parameters extension is carried in the ClientHello
+    //# and the EncryptedExtensions messages during the handshake.
+    /// The peer's transport parameters are `o`'s or, taken now, `tp`; ours are `o`'s.
+    pub closed spec fn v_tp_by(&self, o: SpecConn, tp: crate::tp::SpecTp) -> bool {
+        &&& self.hs.local_tp == o.hs.local_tp
+        &&& self.hs.peer_tp matches Some(t) ==> o.hs.peer_tp == Some(t) || t@ == tp
+    }
+
+    /// The transport parameters, ours and the peer's, are `o`'s.
+    pub closed spec fn v_tp_same(&self, o: SpecConn) -> bool {
+        &&& self.hs.local_tp == o.hs.local_tp
+        &&& self.hs.peer_tp == o.hs.peer_tp
     }
 
     /// A packet of space `k` may be built: the space is live, or it is the 1-RTT one and `tx_open`.

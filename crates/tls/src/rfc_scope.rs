@@ -153,6 +153,15 @@ pub open spec fn rfc_tls13_only_server_version_abort(x: Seq<SpecExt>) -> bool {
     spec_find(x, EXT_SUPPORTED_VERSIONS) matches Some(d) ==> rfc_versions(d) matches Some(v) && !v.contains(TLS13)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6
+//# Peers which receive a message which is syntactically correct but
+//# semantically invalid (e.g., a DHE share of p - 1, or an invalid enum)
+//# MUST terminate the connection with an "illegal_parameter" alert.
+/// RFC 6066 §3: "The ServerNameList MUST NOT contain more than one name of the same name_type", whatever the version.
+pub open spec fn rfc_any_version_ch_two_host_names_abort(x: Seq<SpecExt>) -> bool {
+    ch_two_hosts(x)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
 //# If a
 //# TLS 1.3 ClientHello is received with any other value in this
@@ -167,9 +176,10 @@ pub open spec fn rfc_tls13_ch_compression_abort(x: Seq<SpecExt>, compression: Se
 //# A server SHOULD treat the receipt of a
 //# TLS ClientHello with a non-empty legacy_session_id field as a
 //# connection error of type PROTOCOL_VIOLATION.
-/// TLS over QUIC only: over TCP a non-empty legacy_session_id is legal (RFC 8446 Appendix D.4).
-pub open spec fn rfc_quic_server_session_id_abort(legacy_session_id: Seq<u8>) -> bool {
-    legacy_session_id.len() != 0
+/// TLS over QUIC only: over TCP a non-empty legacy_session_id is legal (RFC 8446 Appendix D.4). And only a TLS 1.3
+/// ClientHello: an older one may resume its session by it, and RFC 8446 §D.2's protocol_version is its alert.
+pub open spec fn rfc_quic_server_session_id_abort(x: Seq<SpecExt>, legacy_session_id: Seq<u8>) -> bool {
+    rfc_tls13_offered(x) && legacy_session_id.len() != 0
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.2
@@ -224,9 +234,10 @@ pub open spec fn rfc_tls13_cert_server_missing_ext_abort(x: Seq<SpecExt>) -> boo
 //# quic_transport_parameters extension MUST close the connection with an
 //# error of type 0x016d (equivalent to a fatal TLS missing_extension
 //# alert, see Section 4.8).
-/// TLS over QUIC only.
+/// TLS over QUIC only, and only a TLS 1.3 ClientHello: another has no QUIC to speak of (RFC 9001 §4.2), and RFC 8446
+/// §D.2's protocol_version is its alert.
 pub open spec fn rfc_quic_ch_no_transport_params_abort(x: Seq<SpecExt>) -> bool {
-    spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is None
+    rfc_tls13_offered(x) && spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is None
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#section-6
@@ -246,6 +257,7 @@ pub open spec fn rfc_server_ch_fields_abort(f: SpecChFields, e: u64) -> bool {
         ||| rfc_any_version_ch_dup_ext_abort(x)
         ||| rfc_server_psk_not_last_abort(x)
         ||| rfc_ch_oid_filters_abort(x)
+        ||| rfc_any_version_ch_two_host_names_abort(x)
         ||| rfc_tls13_ch_compression_abort(x, f.compression)
         ||| rfc_tls13_cookieless_server_cookie_abort(x)
     }
@@ -253,7 +265,7 @@ pub open spec fn rfc_server_ch_fields_abort(f: SpecChFields, e: u64) -> bool {
         ||| rfc_any_version_ch_ssl30_abort(f.legacy_version)
         ||| rfc_tls13_only_server_version_abort(x)
     }
-    ||| e == PROTOCOL_VIOLATION && rfc_quic_server_session_id_abort(f.legacy_session_id)
+    ||| e == PROTOCOL_VIOLATION && rfc_quic_server_session_id_abort(x, f.legacy_session_id)
     ||| e == ALERT_MISSING_EXTENSION && {
         ||| rfc_tls13_cert_server_missing_ext_abort(x)
         ||| rfc_quic_ch_no_transport_params_abort(x)
@@ -398,9 +410,15 @@ pub open spec fn rfc_server_negotiate_abort(cfg: Seq<SpecCertChain>, f: SpecChFi
 //# -  Including a "cookie" extension if one was provided in the
 //# HelloRetryRequest.
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
+//# -  Updating the "pre_shared_key" extension if present by recomputing
+//# the "obfuscated_ticket_age" and binder values and (optionally)
+//# removing any PSKs which are incompatible with the server's
+//# indicated cipher suite.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
 //# -  Optionally adding, removing, or changing the length of the
 //# "padding" extension [RFC7685].
-/// §4.1.2's exceptions, by extension type: key_share, early_data, cookie, pre_shared_key and padding.
+/// §4.1.2's exceptions, by extension type: key_share (its rule is `rfc_after_secp256r1_hrr_share_abort`), early_data,
+/// cookie, pre_shared_key (we select none, so a stale binder is not ours to refuse) and padding.
 pub open spec fn rfc_ch2_exempt_ext(t: u16) -> bool {
     t == EXT_KEY_SHARE || t == EXT_EARLY_DATA || t == EXT_COOKIE || t == EXT_PRE_SHARED_KEY || t == EXT_PADDING
 }
@@ -589,7 +607,7 @@ pub open spec fn rfc_server_abort(
 // Every error of the handshake's spec is in scope
 // =============================================================================
 
-proof fn lemma_ch_fields_scope(body: Seq<u8>, e: u64)
+pub proof fn lemma_ch_fields_scope(body: Seq<u8>, e: u64)
     requires
         rfc_client_hello(body) == Err::<SpecClientHello, u64>(e),
     ensures
@@ -600,7 +618,7 @@ proof fn lemma_ch_fields_scope(body: Seq<u8>, e: u64)
 }
 
 /// An accepted ClientHello's typed fields are its wire fields.
-proof fn lemma_ch_wire(body: Seq<u8>, ch: SpecClientHello)
+pub proof fn lemma_ch_wire(body: Seq<u8>, ch: SpecClientHello)
     requires
         rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
     ensures
@@ -617,21 +635,7 @@ proof fn lemma_ch_wire(body: Seq<u8>, ch: SpecClientHello)
     hide(rfc_ch_fields);
 }
 
-/// No chain from `k` on passes `pass` when the scan finds none.
-proof fn lemma_scan_none(cfg: Seq<SpecCertChain>, ch: SpecClientHello, pass: u8, k: nat, i: int)
-    requires
-        scan_chain(cfg, ch, pass, k) is None,
-        k <= i < cfg.len(),
-    ensures
-        !chain_ok(ch, cfg[i], pass),
-    decreases cfg.len() - k,
-{
-    if k < i {
-        lemma_scan_none(cfg, ch, pass, k + 1, i);
-    }
-}
-
-proof fn lemma_negotiate_scope(body: Seq<u8>, ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool, e: u64)
+pub proof fn lemma_negotiate_scope(body: Seq<u8>, ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool, e: u64)
     requires
         rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
         rfc_negotiate(ch, cfg, h) == Err::<Choice, u64>(e),
@@ -649,13 +653,13 @@ proof fn lemma_negotiate_scope(body: Seq<u8>, ch: SpecClientHello, cfg: Seq<Spec
     let x = rfc_ch_exts(rfc_ch_fields(body)->Some_0);
     if rfc_select_chain(cfg, ch) is None {
         assert forall|i: int| 0 <= i < cfg.len() implies !rfc_server_chain_sendable(#[trigger] cfg[i], x) by {
-            lemma_scan_none(cfg, ch, 2, 0, i);
+            lemma_scan_none(cfg, ch, 3, 0, i);
         }
     }
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_flight_scope(
+pub proof fn lemma_flight_scope(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
     t0: Seq<u8>,
@@ -690,7 +694,7 @@ proof fn lemma_flight_scope(
 }
 
 /// `ch2_kept` is §4.1.2's exception list applied as a filter.
-proof fn lemma_kept_is_fixed(x: Seq<SpecExt>)
+pub proof fn lemma_kept_is_fixed(x: Seq<SpecExt>)
     ensures
         ch2_kept(x) == rfc_ch2_fixed_exts(x),
     decreases x.len(),
@@ -1014,7 +1018,8 @@ proof fn lemma_witness_find(sv: Seq<u8>, ks: Seq<u8>, t: SpecExt)
 ///   0x0301 allow no alert;
 /// - legacy_version 0x0300 allows protocol_version alone;
 /// - a non-null compression allows illegal_parameter alone, and in a TLS 1.2 offer protocol_version alone;
-/// - a cookie allows illegal_parameter alone, a session id PROTOCOL_VIOLATION alone.
+/// - a cookie allows illegal_parameter alone; a session id PROTOCOL_VIOLATION alone, and in a TLS 1.2 offer
+///   protocol_version alone.
 #[verifier::spinoff_prover]
 proof fn lemma_rfc_server_ch_fields_abort_rejects(t: SpecExt, ck: Seq<u8>, e: u64)
     requires
@@ -1039,6 +1044,8 @@ proof fn lemma_rfc_server_ch_fields_abort_rejects(t: SpecExt, ck: Seq<u8>, e: u6
                 == ALERT_ILLEGAL_PARAMETER)
             &&& rfc_server_ch_fields_abort(SpecChFields { legacy_session_id: seq![7u8], ..f }, e) == (e
                 == PROTOCOL_VIOLATION)
+            &&& rfc_server_ch_fields_abort(SpecChFields { legacy_session_id: seq![7u8], ..old }, e) == (e
+                == ALERT_PROTOCOL_VERSION)
         }),
 {
     hide(spec_find);

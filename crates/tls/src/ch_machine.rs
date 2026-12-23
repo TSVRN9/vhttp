@@ -1790,35 +1790,34 @@ pub proof fn lemma_first_secp(l: Seq<SpecKeyShare>)
 }
 
 // =============================================================================
-// Layer 2c: server_name (RFC 6066 §3): ServerName server_name_list<1..2^16-1>, at most one host_name
+// Layer 2c: server_name (RFC 6066 §3): ServerName server_name_list<1..2^16-1>, its host_names
 // =============================================================================
 
-/// The list machine: the entry cursor (1-byte name_type), the current name (ghost payload), the host_name so far,
-/// `d` (ghost) where the current entry starts, and `bad` (skip mode: a second host_name, decided at its type
-/// byte, or an empty host_name).
+/// The list machine: the entry cursor (1-byte name_type), the current name (ghost payload), the first host_name so far and
+/// `dup`, whether another followed it, `d` (ghost) where the current entry starts, and `bad` (skip mode: an empty
+/// host_name).
 /// P4: `rf` is CH1's host_name and `hc` the compare of this list's host_name against it, byte by byte.
-pub struct SnL { pub e: Ec, pub nm: Seq<u8>, pub host: Option<Seq<u8>>, pub d: nat, pub bad: bool, pub rf: Seq<u8>, pub hc: Cm }
+pub struct SnL { pub e: Ec, pub nm: Seq<u8>, pub host: Option<Seq<u8>>, pub dup: bool, pub d: nat, pub bad: bool, pub rf: Seq<u8>, pub hc: Cm }
 
-pub open spec fn snl_init(rf: Seq<u8>) -> SnL { SnL { e: ec_init(), nm: seq![], host: None, d: 0, bad: false, rf, hc: cm_init() } }
+pub open spec fn snl_init(rf: Seq<u8>) -> SnL { SnL { e: ec_init(), nm: seq![], host: None, dup: false, d: 0, bad: false, rf, hc: cm_init() } }
 
 pub open spec fn host_or(h: Option<Seq<u8>>) -> Seq<u8> { match h { Some(x) => x, None => seq![] } }
 
-/// The host compare covers the host_name being read, else the host_name kept.
+/// The host compare covers the first host_name while it is read, then as kept.
 pub open spec fn snl_hc_ok(s: SnL) -> bool {
-    s.hc == cm_fold(s.rf, if s.e.hv.k >= 1 && s.e.hv.n == 0 { s.nm } else { host_or(s.host) })
+    s.hc == cm_fold(s.rf, if s.e.hv.k >= 1 && s.e.hv.n == 0 && s.host is None { s.nm } else { host_or(s.host) })
 }
 
 pub open spec fn snl_step(s: SnL, b: u8) -> SnL {
     if s.bad { s } else {
         let e2 = ec_step(s.e, b, 1);
         let nm2 = if ec_body(s.e, 1) { s.nm.push(b) } else { s.nm };
-        let hc2 = if ec_body(s.e, 1) && s.e.hv.n == 0 { cm_add(s.rf, s.hc, b) } else { s.hc };
-        if s.e.hv.k == 0 && b == 0 && s.host is Some {
-            SnL { bad: true, ..s }
-        } else if e2.hv.k >= 1 && e2.hv.n == 0 && e2.lv.k == 2 && e2.lv.n < 1 {
+        let hc2 = if ec_body(s.e, 1) && s.e.hv.n == 0 && s.host is None { cm_add(s.rf, s.hc, b) } else { s.hc };
+        if e2.hv.k >= 1 && e2.hv.n == 0 && e2.lv.k == 2 && e2.lv.n < 1 {
             SnL { bad: true, ..s }
         } else if ec_done(e2, 1) {
-            SnL { e: ec_init(), nm: seq![], host: if e2.hv.n == 0 { Some(nm2) } else { s.host }, d: s.d + e2.hv.k, bad: false, rf: s.rf, hc: hc2 }
+            SnL { e: ec_init(), nm: seq![], host: if e2.hv.n == 0 && s.host is None { Some(nm2) } else { s.host },
+                dup: s.dup || (e2.hv.n == 0 && s.host is Some), d: s.d + e2.hv.k, bad: false, rf: s.rf, hc: hc2 }
         } else {
             SnL { e: e2, nm: nm2, hc: hc2, ..s }
         }
@@ -1837,31 +1836,31 @@ pub open spec fn snl_ok(s: SnL) -> bool { !s.bad && s.e.hv.k == 0 }
 pub open spec fn snl_inv(s: SnL, q: Seq<u8>) -> bool {
     let r = q.skip(s.d as int);
     &&& s.d <= q.len()
-    &&& rfc_sn_list(q.take(s.d as int)) == Some(s.host)
+    &&& rfc_sn_list(q.take(s.d as int)) matches Some(h) && s.host == sn_first(h) && s.dup == (h.len() > 1)
     &&& !s.bad ==> {
         &&& ec_inv(s.e, r, 1)
         &&& ec_open(s.e, 1)
         &&& (s.e.hv.k >= 1 && s.e.hv.n == 0 && s.e.lv.k >= 2) ==> s.e.lv.n >= 1
-        &&& (s.e.hv.k >= 1 && s.e.hv.n == 0) ==> s.host is None
         &&& s.nm == ec_content(s.e, r, 1)
         &&& snl_hc_ok(s)
     }
-    &&& s.bad ==> r.len() >= 1 && r[0] == 0 && (s.host is Some || (r.len() >= 3 && be(r.skip(1), 2) == 0))
+    &&& s.bad ==> r.len() >= 3 && r[0] == 0 && be(r.skip(1), 2) == 0
 }
 
-/// The host_name of `a + t` combines `a`'s and `t`'s: two host_names fail.
+/// The host_names of `a + t` are `a`'s, then `t`'s.
 pub proof fn lemma_snl_append(a: Seq<u8>, t: Seq<u8>)
     requires rfc_sn_list(a) is Some,
     ensures rfc_sn_list(a + t) == (match rfc_sn_list(t) {
         None => None,
-        Some(ht) => if rfc_sn_list(a)->Some_0 is Some && ht is Some { None }
-            else if rfc_sn_list(a)->Some_0 is Some { Some(rfc_sn_list(a)->Some_0) }
-            else { Some(ht) },
+        Some(ht) => Some(rfc_sn_list(a)->Some_0 + ht),
     }),
     decreases a.len(),
 {
     if a.len() == 0 {
         assert(a + t =~= t);
+        if let Some(ht) = rfc_sn_list(t) {
+            assert(Seq::<Seq<u8>>::empty() + ht =~= ht);
+        }
     } else {
         let q = a + t;
         let fl = if a[0] == 0 { 1nat } else { 0nat };
@@ -1870,12 +1869,15 @@ pub proof fn lemma_snl_append(a: Seq<u8>, t: Seq<u8>)
         lemma_vec_append(a.skip(1), t, fl, 0xffff);
         assert(q[0] == a[0]);
         lemma_snl_append(rest, t);
+        if let (Some(hr), Some(ht)) = (rfc_sn_list(rest), rfc_sn_list(t)) {
+            assert((seq![x] + hr) + ht =~= seq![x] + (hr + ht));
+        }
     }
 }
 
 proof fn lemma_snl_one(e: Ec, r: Seq<u8>)
     requires ec_inv(e, r, 1), ec_done(e, 1), e.hv.n == 0 ==> e.lv.n >= 1,
-    ensures rfc_sn_list(r) == Some(if e.hv.n == 0 { Some(ec_content(e, r, 1)) } else { None }),
+    ensures rfc_sn_list(r) == Some(if e.hv.n == 0 { seq![ec_content(e, r, 1)] } else { seq![] }),
 {
     let c = r.skip(1);
     let fl = if r[0] == 0 { 1nat } else { 0nat };
@@ -1883,7 +1885,8 @@ proof fn lemma_snl_one(e: Ec, r: Seq<u8>)
     lemma_vec_split(c, Seq::<u8>::empty(), fl, 0xffff);
     assert(c + Seq::<u8>::empty() =~= c);
     let x = rfc_vec(c, fl, 0xffff)->Some_0;
-    assert(rfc_sn_list(x.1) == Some(None::<Seq<u8>>));
+    assert(rfc_sn_list(x.1) == Some(Seq::<Seq<u8>>::empty()));
+    assert(seq![x.0] + Seq::<Seq<u8>>::empty() =~= seq![x.0]);
 }
 
 proof fn lemma_snl_step_bad(s: SnL, p: Seq<u8>, b: u8)
@@ -1896,21 +1899,21 @@ proof fn lemma_snl_step_bad(s: SnL, p: Seq<u8>, b: u8)
     assert(q.take(s.d as int) =~= p.take(s.d as int));
     assert(q.skip(s.d as int) =~= r.push(b));
     assert(q.skip(s.d as int)[0] == r[0]);
-    if s.host is None {
-        assert(q.skip(s.d as int).skip(1)[0] == r.skip(1)[0]);
-        assert(q.skip(s.d as int).skip(1)[1] == r.skip(1)[1]);
-    }
+    assert(q.skip(s.d as int).skip(1)[0] == r.skip(1)[0]);
+    assert(q.skip(s.d as int).skip(1)[1] == r.skip(1)[1]);
 }
 
 /// A completed entry extends the parsed list.
 proof fn lemma_snl_done_list(p: Seq<u8>, d: nat, e2: Ec, b: u8)
     requires d <= p.len(), rfc_sn_list(p.take(d as int)) is Some, ec_inv(e2, p.skip(d as int).push(b), 1),
         ec_done(e2, 1), e2.hv.n == 0 ==> e2.lv.n >= 1,
-        e2.hv.n == 0 ==> rfc_sn_list(p.take(d as int))->Some_0 is None,
     ensures
         d + e2.hv.k == p.len() + 1,
-        rfc_sn_list(p.push(b)) == Some(if e2.hv.n == 0 { Some(ec_content(e2, p.skip(d as int).push(b), 1)) }
-            else { rfc_sn_list(p.take(d as int))->Some_0 }),
+        rfc_sn_list(p.push(b)) == Some(rfc_sn_list(p.take(d as int))->Some_0 + (if e2.hv.n == 0 {
+            seq![ec_content(e2, p.skip(d as int).push(b), 1)]
+        } else {
+            seq![]
+        })),
 {
     let q = p.push(b);
     let r2 = p.skip(d as int).push(b);
@@ -1921,7 +1924,8 @@ proof fn lemma_snl_done_list(p: Seq<u8>, d: nat, e2: Ec, b: u8)
 
 /// The invariant at an entry boundary.
 proof fn lemma_snl_idle(t: SnL, q: Seq<u8>)
-    requires t.e == ec_init(), t.nm == Seq::<u8>::empty(), t.d == q.len(), !t.bad, rfc_sn_list(q) == Some(t.host),
+    requires t.e == ec_init(), t.nm == Seq::<u8>::empty(), t.d == q.len(), !t.bad,
+        rfc_sn_list(q) matches Some(h) && t.host == sn_first(h) && t.dup == (h.len() > 1),
         t.hc == cm_fold(t.rf, host_or(t.host)),
     ensures snl_inv(t, q),
 {
@@ -1931,7 +1935,7 @@ proof fn lemma_snl_idle(t: SnL, q: Seq<u8>)
 }
 
 proof fn lemma_snl_step_done(s: SnL, p: Seq<u8>, b: u8)
-    requires snl_inv(s, p), !s.bad, !(s.e.hv.k == 0 && b == 0 && s.host is Some),
+    requires snl_inv(s, p), !s.bad,
         ec_done(ec_step(s.e, b, 1), 1),
         !(ec_step(s.e, b, 1).hv.n == 0 && ec_step(s.e, b, 1).lv.k == 2 && ec_step(s.e, b, 1).lv.n < 1),
     ensures snl_inv(snl_step(s, b), p.push(b)),
@@ -1941,12 +1945,12 @@ proof fn lemma_snl_step_done(s: SnL, p: Seq<u8>, b: u8)
     let e2 = ec_step(s.e, b, 1);
     lemma_ec_step(s.e, r, b, 1);
     lemma_snl_done_list(p, s.d, e2, b);
-    if ec_body(s.e, 1) && s.e.hv.n == 0 { lemma_cm_push(s.rf, s.nm, b); }
+    if ec_body(s.e, 1) && s.e.hv.n == 0 && s.host is None { lemma_cm_push(s.rf, s.nm, b); }
     lemma_snl_idle(snl_step(s, b), p.push(b));
 }
 
 proof fn lemma_snl_step_more(s: SnL, p: Seq<u8>, b: u8)
-    requires snl_inv(s, p), !s.bad, !(s.e.hv.k == 0 && b == 0 && s.host is Some),
+    requires snl_inv(s, p), !s.bad,
         !(ec_step(s.e, b, 1).hv.k >= 1 && ec_step(s.e, b, 1).hv.n == 0 && ec_step(s.e, b, 1).lv.k == 2
             && ec_step(s.e, b, 1).lv.n < 1),
         !ec_done(ec_step(s.e, b, 1), 1),
@@ -1959,13 +1963,13 @@ proof fn lemma_snl_step_more(s: SnL, p: Seq<u8>, b: u8)
     assert(q.skip(s.d as int) =~= r.push(b));
     lemma_ec_step(s.e, r, b, 1);
     if s.e.hv.k == 0 { assert(r.push(b)[0] == b); }
-    if ec_body(s.e, 1) && s.e.hv.n == 0 { lemma_cm_push(s.rf, s.nm, b); }
+    if ec_body(s.e, 1) && s.e.hv.n == 0 && s.host is None { lemma_cm_push(s.rf, s.nm, b); }
 }
 
 proof fn lemma_snl_step_tobad(s: SnL, p: Seq<u8>, b: u8)
     requires snl_inv(s, p), !s.bad,
-        (s.e.hv.k == 0 && b == 0 && s.host is Some) || (ec_step(s.e, b, 1).hv.k >= 1 && ec_step(s.e, b, 1).hv.n == 0
-            && ec_step(s.e, b, 1).lv.k == 2 && ec_step(s.e, b, 1).lv.n < 1),
+        ec_step(s.e, b, 1).hv.k >= 1 && ec_step(s.e, b, 1).hv.n == 0
+            && ec_step(s.e, b, 1).lv.k == 2 && ec_step(s.e, b, 1).lv.n < 1,
     ensures snl_inv(snl_step(s, b), p.push(b)),
 {
     reveal(snl_inv);
@@ -1984,7 +1988,7 @@ proof fn lemma_snl_step(s: SnL, p: Seq<u8>, b: u8)
 {
     let e2 = ec_step(s.e, b, 1);
     if s.bad { lemma_snl_step_bad(s, p, b); }
-    else if (s.e.hv.k == 0 && b == 0 && s.host is Some) || (e2.hv.k >= 1 && e2.hv.n == 0 && e2.lv.k == 2 && e2.lv.n < 1) {
+    else if e2.hv.k >= 1 && e2.hv.n == 0 && e2.lv.k == 2 && e2.lv.n < 1 {
         lemma_snl_step_tobad(s, p, b);
     }
     else if ec_done(e2, 1) { lemma_snl_step_done(s, p, b); }
@@ -2006,16 +2010,11 @@ proof fn lemma_snl_inv(rf: Seq<u8>, q: Seq<u8>)
     }
 }
 
-/// A list that starts with a host_name entry has no host_name-free parse.
-proof fn lemma_snl_host_first(r: Seq<u8>)
-    requires r.len() >= 1, r[0] == 0,
-    ensures rfc_sn_list(r) matches Some(h) ==> h is Some,
-{
-}
-
 proof fn lemma_snl_end(s: SnL, c: Seq<u8>)
     requires snl_inv(s, c),
-    ensures rfc_sn_list(c) == (if snl_ok(s) { Some(s.host) } else { None::<Option<Seq<u8>>> }),
+    ensures
+        (rfc_sn_list(c) is Some) == snl_ok(s),
+        rfc_sn_list(c) matches Some(h) ==> s.host == sn_first(h) && s.dup == (h.len() > 1),
         !s.bad ==> snl_hc_ok(s),
 {
     reveal(snl_inv);
@@ -2024,8 +2023,9 @@ proof fn lemma_snl_end(s: SnL, c: Seq<u8>)
     lemma_snl_append(c.take(s.d as int), r);
     if snl_ok(s) {
         assert(r =~= Seq::<u8>::empty());
+        assert(rfc_sn_list(c.take(s.d as int))->Some_0 + Seq::<Seq<u8>>::empty() =~= rfc_sn_list(c.take(s.d as int))->Some_0);
     } else if s.bad {
-        lemma_snl_host_first(r);
+        assert(rfc_vec(r.skip(1), 1, 0xffff) is None);
     } else if r.len() >= 1 {
         let fl = if r[0] == 0 { 1nat } else { 0nat };
         theorem_vc(s.e.lv, r.skip(1), fl, 0xffff);
@@ -2050,6 +2050,9 @@ pub open spec fn sn_run(s: SnS, q: Seq<u8>) -> SnS
 pub open spec fn sn_result(s: SnS) -> Option<Option<Seq<u8>>> {
     if vc_done(s.v, 2) && s.v.n >= 1 && snl_ok(s.l) { Some(s.l.host) } else { None }
 }
+
+/// The body names two hosts.
+pub open spec fn sn_twice(s: SnS) -> bool { sn_result(s) is Some && s.l.dup }
 
 pub open spec fn sn_inv(rf: Seq<u8>, s: SnS, q: Seq<u8>) -> bool {
     vc_inv(s.v, q, 2) && s.l == snl_run(snl_init(rf), vc_content(q, 2, s.v.n))
@@ -2078,6 +2081,7 @@ proof fn lemma_sn_inv(rf: Seq<u8>, q: Seq<u8>)
 /// (P4) is the compare of its host_name against `rf`.
 pub proof fn theorem_sn(rf: Seq<u8>, d: Seq<u8>)
     ensures sn_result(sn_run(sn_init(rf), d)) == rfc_server_name(d),
+        sn_twice(sn_run(sn_init(rf), d)) == rfc_sn_twice(d),
         sn_result(sn_run(sn_init(rf), d)) is Some ==> sn_run(sn_init(rf), d).l.hc == cm_fold(rf, host_or(sn_run(sn_init(rf), d).l.host)),
 {
     lemma_sn_inv(rf, d);
@@ -3134,6 +3138,8 @@ pub struct ChIn {
     pub comp: Seq<u8>,
     pub ext_bad: bool,
     pub sn: Option<Option<Option<Seq<u8>>>>,
+    /// server_name names two hosts.
+    pub sn2: bool,
     pub sg: Option<Option<Seq<u16>>>,
     pub sa: Option<Option<Seq<u16>>>,
     pub al: Option<Option<Seq<Seq<u8>>>>,
@@ -3162,6 +3168,7 @@ pub open spec fn ch_pick(i: ChIn) -> Result<SpecClientHello, u64> {
     else if i.pm matches Some(r) && r is None { Err(ALERT_DECODE_ERROR) }
     else if i.sc matches Some(r) && r is None { Err(ALERT_DECODE_ERROR) }
     else if i.ks matches Some(r) && r is None { Err(ALERT_DECODE_ERROR) }
+    else if i.sn2 { Err(ALERT_ILLEGAL_PARAMETER) }
     else if i.ver <= SSL30 { Err(ALERT_PROTOCOL_VERSION) }
     else if i.sv is None || !i.sv13 { Err(ALERT_PROTOCOL_VERSION) }
     else if i.comp != seq![0u8] { Err(ALERT_ILLEGAL_PARAMETER) }
@@ -3197,6 +3204,7 @@ pub open spec fn ch_in_spec(f: SpecChFields) -> ChIn {
         comp: f.compression,
         ext_bad: rfc_ch_ext_check(x) is Err,
         sn: match spec_find(x, EXT_SERVER_NAME) { Some(d) => Some(rfc_server_name(d)), None => None },
+        sn2: spec_find(x, EXT_SERVER_NAME) matches Some(d) && rfc_sn_twice(d),
         sg: match spec_find(x, EXT_SUPPORTED_GROUPS) { Some(d) => Some(rfc_groups(d)), None => None },
         sa: match spec_find(x, EXT_SIGNATURE_ALGORITHMS) { Some(d) => Some(rfc_sig_schemes(d)), None => None },
         al: match spec_find(x, EXT_ALPN) { Some(d) => Some(rfc_alpn(d)), None => None },
@@ -3224,6 +3232,7 @@ pub proof fn lemma_pick_spec(body: Seq<u8>)
     }),
 {
     hide(rfc_server_name);
+    hide(rfc_sn_twice);
     hide(rfc_groups);
     hide(rfc_sig_schemes);
     hide(rfc_alpn);
@@ -3253,6 +3262,9 @@ pub open spec fn slot(m: Map<u16, BodyS>, t: u16) -> Option<BodyS> { if m.contai
 
 pub open spec fn sn_of(o: Option<BodyS>) -> Option<Option<Option<Seq<u8>>>> {
     match o { Some(BodyS::Sn(x)) => Some(sn_result(x)), Some(_) => Some(None), None => None }
+}
+pub open spec fn sn2_of(o: Option<BodyS>) -> bool {
+    match o { Some(BodyS::Sn(x)) => sn_twice(x), _ => false }
 }
 pub open spec fn ks_of(o: Option<BodyS>) -> Option<Option<Seq<SpecKeyShare>>> {
     match o { Some(BodyS::Ks(k)) => Some(ks_result(k)), Some(_) => Some(None), None => None }
@@ -3293,6 +3305,7 @@ pub open spec fn ch_in_mach(s: ChS) -> ChIn {
         comp: s.comp,
         ext_bad: s.xb.l.flag,
         sn: sn_of(slot(m, EXT_SERVER_NAME)),
+        sn2: sn2_of(slot(m, EXT_SERVER_NAME)),
         sg: l16_of(EXT_SUPPORTED_GROUPS, slot(m, EXT_SUPPORTED_GROUPS)),
         sa: l16_of(EXT_SIGNATURE_ALGORITHMS, slot(m, EXT_SIGNATURE_ALGORITHMS)),
         al: alpn_of(slot(m, EXT_ALPN)),
@@ -3328,6 +3341,7 @@ proof fn lemma_in_sn_ks(env: ChEnv, x: Seq<SpecExt>)
     ensures
         sn_of(slot(ext_bodies(env, x), EXT_SERVER_NAME))
             == (match spec_find(x, EXT_SERVER_NAME) { Some(d) => Some(rfc_server_name(d)), None => None }),
+        sn2_of(slot(ext_bodies(env, x), EXT_SERVER_NAME)) == (spec_find(x, EXT_SERVER_NAME) matches Some(d) && rfc_sn_twice(d)),
         ks_of(slot(ext_bodies(env, x), EXT_KEY_SHARE))
             == (match spec_find(x, EXT_KEY_SHARE) { Some(d) => Some(rfc_key_shares(d)), None => None }),
 {
@@ -3634,6 +3648,7 @@ pub proof fn lemma_ok_fields(body: Seq<u8>)
     }),
 {
     hide(rfc_server_name);
+    hide(rfc_sn_twice);
     hide(rfc_groups);
     hide(rfc_sig_schemes);
     hide(rfc_alpn);
@@ -3726,6 +3741,7 @@ proof fn lemma_ok_sn_tp(body: Seq<u8>)
 {
     hide(rfc_client_hello);
     hide(rfc_server_name);
+    hide(rfc_sn_twice);
     lemma_ok_fields(body);
 }
 

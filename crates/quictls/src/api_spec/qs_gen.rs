@@ -50,14 +50,9 @@ pub open spec fn gen_at(log: Seq<TlsCall>, k: SpecKeyPhase, s: (Seq<u8>, Seq<u8>
     exists|i: int| #[trigger] installs(log, i, Level::OneRtt) && gen_of(log[i], k, s, g)
 }
 
-#[verifier::opaque]
-pub open spec fn gen_some(log: Seq<TlsCall>, k: SpecKeyPhase, s: (Seq<u8>, Seq<u8>)) -> bool {
-    exists|g: nat| #[trigger] gen_at(log, k, s, g)
-}
-
-/// Whatever key phase there is, is at some generation.
+/// Whatever key phase there is, is at the generation it counts (`gen`).
 pub open spec fn gen_ok(log: Seq<TlsCall>, kp: Option<SpecKeyPhase>, s: Option<(Seq<u8>, Seq<u8>)>) -> bool {
-    kp matches Some(k) ==> s matches Some(x) && gen_some(log, k, x)
+    kp matches Some(k) ==> s matches Some(x) && gen_at(log, k, x, k.gen)
 }
 
 /// The install is generation 0.
@@ -66,11 +61,9 @@ pub proof fn lemma_gen_install(log: Seq<TlsCall>, k: SpecKeyPair, s: (Seq<u8>, S
         one_rtt_from(log, k, s),
     ensures
         gen_at(log, kp_at_install(k, s), s, 0),
-        gen_some(log, kp_at_install(k, s), s),
 {
     reveal(one_rtt_from);
     reveal(gen_at);
-    reveal(gen_some);
     reveal(sec_next);
     reveal(keys_of_sec);
     let i = choose|i: int| #[trigger] installs(log, i, Level::OneRtt) && k == entry_keys(log[i])
@@ -91,9 +84,7 @@ pub proof fn lemma_gen_ext(a: Seq<TlsCall>, b: Seq<TlsCall>, kp: Option<SpecKeyP
         gen_ok(b, kp, s),
 {
     if let Some(k) = kp {
-        reveal(gen_some);
-        let g = choose|g: nat| #[trigger] gen_at(a, k, s->Some_0, g);
-        lemma_gen_ext_at(a, b, k, s->Some_0, g);
+        lemma_gen_ext_at(a, b, k, s->Some_0, k.gen);
     }
 }
 
@@ -111,13 +102,15 @@ pub proof fn lemma_gen_ext_at(a: Seq<TlsCall>, b: Seq<TlsCall>, k: SpecKeyPhase,
     assert(installs(b, i, Level::OneRtt));
 }
 
-/// `b` is `a`, the kept receive keys gone or not, or `a` one key update on.
+/// `b` is `a`, or one rotation on: the keys and the secrets one phase on.
 pub open spec fn kp_shifted(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, nn: SpecKeyPair) -> bool {
     match a {
         None => b is None,
         Some(a) => b matches Some(b) && {
-            ||| b.phase == a.phase && b.cur == a.cur && b.next == a.next && (b.prev_rx == a.prev_rx || b.prev_rx is None)
-            ||| b.phase != a.phase && b.cur == a.next && b.next == nn && (b.prev_rx == Some(a.cur.rx) || b.prev_rx is None)
+            ||| b.phase == a.phase && b.gen == a.gen && b.tx == a.tx && b.cur == a.cur && b.next == a.next && (b.prev_rx is None || b.prev_rx == a.prev_rx)
+            ||| b.phase != a.phase && b.gen == a.gen + 1 && b.tx == a.tx && b.cur == a.next && b.next == nn && b.prev_rx == Some(
+                a.cur.rx,
+            )
         },
     }
 }
@@ -169,6 +162,24 @@ pub proof fn lemma_gen_shift(log: Seq<TlsCall>, a: SpecKeyPhase, b: SpecKeyPhase
     }
 }
 
+/// `gen_ok` once packets were sealed or the old receive keys went: the keys in use stay.
+pub proof fn lemma_gen_sent(log: Seq<TlsCall>, a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, s: Option<(Seq<u8>, Seq<u8>)>)
+    requires
+        gen_ok(log, a, s),
+        b matches Some(k) ==> a matches Some(j) && k.gen == j.gen && k.phase == j.phase && k.cur == j.cur && k.next == j.next && (
+        k.prev_rx is None || k.prev_rx == j.prev_rx),
+    ensures
+        gen_ok(log, b, s),
+{
+    hide(gen_keys);
+    hide(nth_secret);
+    if let Some(k) = b {
+        reveal(gen_at);
+        let i = choose|i: int| #[trigger] installs(log, i, Level::OneRtt) && gen_of(log[i], a->Some_0, s->Some_0, k.gen);
+        assert(gen_of(log[i], k, s->Some_0, k.gen));
+    }
+}
+
 /// `gen_ok` over a step of the key phase.
 pub proof fn lemma_gen_moved(log: Seq<TlsCall>, a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, s: Option<(Seq<u8>, Seq<u8>)>)
     requires
@@ -180,9 +191,7 @@ pub proof fn lemma_gen_moved(log: Seq<TlsCall>, a: Option<SpecKeyPhase>, b: Opti
 {
     hide(gen_at);
     if a is Some {
-        reveal(gen_some);
-        let g = choose|g: nat| #[trigger] gen_at(log, a->Some_0, s->Some_0, g);
-        lemma_gen_shift(log, a->Some_0, b->Some_0, s->Some_0, g);
+        lemma_gen_shift(log, a->Some_0, b->Some_0, s->Some_0, a->Some_0.gen);
     }
 }
 

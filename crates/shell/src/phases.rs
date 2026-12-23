@@ -4,12 +4,15 @@
 use vstd::prelude::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use crate::compose::step_ok;
+use crate::compose::{slots_moved, step_ok};
 use quic::route::ConnId;
 use quictls::api::*;
-use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::p4d_order::KpHist;
+use quictls::api_spec::qs_step::accepted_ok;
+use quic::datagram::PathId;
+use quic::tp::TransportParams;
+use quic::h3s_event::AppEvent;
 
 verus! {
 
@@ -17,108 +20,63 @@ verus! {
 //# Packets with higher packet numbers MUST be protected with either the
 //# same or newer packet protection keys than packets with lower packet
 //# numbers.
-/// The 1-RTT keys over the run: every connection has one history of its key phase (`KpHist`: the keys in order, and for
-/// each packet number sealed or opened, the key it went with) that every view's key phase is at the end of. Between two
-/// views the history grows by seals, opens and key updates only (`key_moved`, `kp_reach`), or starts at the keys' install.
-/// It starts at the one install of the connection's life, from TLS's 1-RTT secrets (`kp_installed`, `held_ok`): keys once
-/// forgotten never come back.
-/// `kp_hist_ok` of it gives §6.4's order over the connection's whole life, and no nonce used twice under one key.
+/// The 1-RTT keys over the run. Between two views of a connection its record only grows: the log of packets taken and of
+/// TLS's calls and keys, the datagrams sent, and the packets opened and sealed under each key phase (`key_moved`), whose
+/// number never falls. A key phase starts at the one install of the connection's life, from TLS's 1-RTT secrets
+/// (`kp_installed`): keys once forgotten never come back.
+/// Every view's record is in order (`kp_inv`, §6.4), so the order holds over the connection's whole life.
 #[verifier::opaque]
 pub open spec fn keys_ok(run: Seq<SpecServer>) -> bool {
-    forall|c: ConnId| #[trigger] has_keys(run, c)
+    &&& forall|i: int| 0 <= i < run.len() ==> #[trigger] slots_installed(run[i])
+    &&& forall|i: int| #![trigger run[i], run[i + 1]] 0 <= i < run.len() - 1 ==> slots_grown(run[i], run[i + 1])
 }
 
-/// Connection `c` has a key history over the run.
-pub open spec fn has_keys(run: Seq<SpecServer>, c: ConnId) -> bool {
-    exists|hs: Seq<KpHist>| #[trigger] conn_keys(run, c, hs)
+/// Every key phase held at `s` was installed.
+pub open spec fn slots_installed(s: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> kp_installed(s.slots[c].q)
 }
 
-/// `hs[i]` is connection `c`'s key history at view `i`.
-pub open spec fn conn_keys(run: Seq<SpecServer>, c: ConnId, hs: Seq<KpHist>) -> bool {
-    &&& hs.len() == run.len()
-    &&& forall|i: int| #![trigger hs[i]] 0 <= i < run.len() ==> view_keys(run[i], c, hs[i])
-    &&& forall|i: int| #![trigger hs[i + 1]] 0 <= i < run.len() - 1 ==> step_keys(run[i], hs[i], run[i + 1], hs[i + 1], c)
-}
-
-/// `h` is the history of connection `c`'s keys at `s`, if it has `c`.
-pub open spec fn view_keys(s: SpecServer, c: ConnId, h: KpHist) -> bool {
-    s.slots.contains_key(c) ==> key_hist_ok(s.slots[c].q, h)
-}
-
-/// The step from `a` to `b` takes connection `c`'s history `h` to `n`, if both have `c`.
-pub open spec fn step_keys(a: SpecServer, h: KpHist, b: SpecServer, n: KpHist, c: ConnId) -> bool {
-    a.slots.contains_key(c) && b.slots.contains_key(c) ==> key_moved(a.slots[c].q, h, b.slots[c].q, n)
+/// From `a` to `b` each connection's record only grows.
+pub open spec fn slots_grown(a: SpecServer, b: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] a.slots.contains_key(c) && b.slots.contains_key(c) ==> key_moved(a.slots[c].q, b.slots[c].q)
 }
 
 /// One more view.
-proof fn lemma_conn_keys_push(run: Seq<SpecServer>, new: SpecServer, c: ConnId, hs: Seq<KpHist>, n: KpHist)
+proof fn lemma_keys_push(run: Seq<SpecServer>, new: SpecServer)
     requires
         run.len() > 0,
-        conn_keys(run, c, hs),
-        view_keys(new, c, n),
-        step_keys(run.last(), hs.last(), new, n, c),
+        keys_ok(run),
+        slots_installed(new),
+        slots_grown(run.last(), new),
     ensures
-        conn_keys(run.push(new), c, hs.push(n)),
-        has_keys(run.push(new), c),
+        keys_ok(run.push(new)),
 {
-    hide(view_keys);
-    hide(step_keys);
-    let (r2, h2) = (run.push(new), hs.push(n));
-    assert forall|i: int| #![trigger h2[i]] 0 <= i < r2.len() implies view_keys(r2[i], c, h2[i]) by {
+    hide(slots_installed);
+    hide(slots_grown);
+    reveal(keys_ok);
+    let r2 = run.push(new);
+    assert forall|i: int| 0 <= i < r2.len() implies #[trigger] slots_installed(r2[i]) by {
         if i < run.len() {
-            assert(h2[i] == hs[i] && r2[i] == run[i]);
+            assert(r2[i] == run[i]);
         }
     }
-    assert forall|i: int| #![trigger h2[i + 1]] 0 <= i < r2.len() - 1 implies step_keys(r2[i], h2[i], r2[i + 1], h2[i + 1], c) by {
-        assert(h2[i] == hs[i] && r2[i] == run[i]);
+    assert forall|i: int| #![trigger r2[i], r2[i + 1]] 0 <= i < r2.len() - 1 implies slots_grown(r2[i], r2[i + 1]) by {
+        assert(r2[i] == run[i]);
         if i + 1 < run.len() {
-            assert(h2[i + 1] == hs[i + 1] && r2[i + 1] == run[i + 1]);
+            assert(r2[i + 1] == run[i + 1]);
         }
     }
-    assert(conn_keys(r2, c, h2));
 }
 
-/// A connection no step moved keeps its history.
-proof fn lemma_same_keys(a: SpecQuicServer, h: KpHist)
-    requires
-        key_hist_ok(a, h),
+/// A connection no step moved.
+proof fn lemma_same_keys(a: SpecQuicServer)
     ensures
-        key_moved(a, h, a, h),
+        key_moved(a, a),
 {
-    quic::api_spec::p4d_order::lemma_kp_reach_refl(h);
     quictls::api_spec::qs_held::lemma_ext_refl(a.log);
 }
 
-proof fn lemma_keys_last(run: Seq<SpecServer>, c: ConnId, hs: Seq<KpHist>)
-    requires
-        run.len() > 0,
-        conn_keys(run, c, hs),
-    ensures
-        view_keys(run.last(), c, hs.last()),
-        hs.len() == run.len(),
-{
-    hide(view_keys);
-    hide(step_keys);
-    assert(view_keys(run[run.len() - 1], c, hs[run.len() - 1]));
-}
-
-proof fn lemma_view_same(a: SpecServer, b: SpecServer, c: ConnId, h: KpHist)
-    requires
-        view_keys(a, c, h),
-        b.slots == a.slots,
-    ensures
-        view_keys(b, c, h),
-        step_keys(a, h, b, h, c),
-{
-    hide(key_hist_ok);
-    hide(key_moved);
-    if a.slots.contains_key(c) {
-        lemma_same_keys(a.slots[c].q, h);
-    }
-}
-
 /// `keys_ok` past a step that moves no slot.
-#[verifier::spinoff_prover]
 pub proof fn lemma_keys_same(run: Seq<SpecServer>, new: SpecServer)
     requires
         run.len() > 0,
@@ -127,18 +85,15 @@ pub proof fn lemma_keys_same(run: Seq<SpecServer>, new: SpecServer)
     ensures
         keys_ok(run.push(new)),
 {
-    hide(conn_keys);
-    hide(view_keys);
-    hide(step_keys);
-    reveal(keys_ok);
     let old = run.last();
-    assert forall|c: ConnId| #[trigger] has_keys(run.push(new), c) by {
-        assert(has_keys(run, c));
-        let hs = choose|hs: Seq<KpHist>| #[trigger] conn_keys(run, c, hs);
-        lemma_keys_last(run, c, hs);
-        lemma_view_same(old, new, c, hs.last());
-        lemma_conn_keys_push(run, new, c, hs, hs.last());
+    assert(slots_installed(old)) by {
+        reveal(keys_ok);
     }
+    assert forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c) implies key_moved(
+        old.slots[c].q, new.slots[c].q) by {
+        lemma_same_keys(old.slots[c].q);
+    }
+    lemma_keys_push(run, new);
 }
 
 /// No connection, no key: `keys_ok` where the run starts.
@@ -149,45 +104,60 @@ pub proof fn lemma_keys_boot(s0: SpecServer)
         keys_ok(seq![s0]),
 {
     reveal(keys_ok);
-    assert forall|c: ConnId| #[trigger] has_keys(seq![s0], c) by {
-        assert(conn_keys(seq![s0], c, seq![arbitrary::<KpHist>()]));
-    }
 }
 
-/// The 1-RTT keys: a connection moved by one of its relations carries its key history (`lemma_key_step`).
-proof fn lemma_moved_keys(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer, h: KpHist) -> (n: KpHist)
+/// A connection moved by one of its relations (`lemma_key_step`).
+proof fn lemma_moved_keys(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(names, a, b),
-        key_hist_ok(a, h),
     ensures
-        key_moved(a, h, b, n),
-        key_hist_ok(b, n),
+        key_carried(a, b),
 {
-    if a == b {
-        lemma_same_keys(a, h);
-        return h;
-    }
+    hide(key_moved);
+    hide(kp_installed);
+    lemma_same_keys(a);
     quictls::api::lemma_key_step(a, b);
-    assert(key_carried(a, b));
-    choose|n: KpHist| #[trigger] key_moved(a, h, b, n)
 }
 
-/// A slot a unit creates has a key history (`dispatch_ok`'s NewInitial: `accepted_ok`).
+/// A slot a unit creates (`dispatch_ok`'s NewInitial: `accepted_ok`).
 proof fn lemma_new_slot_keys(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         new.slots.contains_key(c),
         !old.slots.contains_key(c),
     ensures
-        key_started(new.slots[c].q),
+        kp_installed(new.slots[c].q),
 {
-    hide(key_started);
-    quictls::api::lemma_key_step(new.slots[c].q, new.slots[c].q);
+    hide(kp_installed);
+    let q = new.slots[c].q;
+    assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, ev: Seq<AppEvent>| #[trigger]
+        accepted_ok(d, path, now, r, tp, Some(q), ev) implies kp_installed(q) by {
+        quictls::api::lemma_accept_installed(d, path, now, r, tp, q, ev);
+    }
     match u {
         Unit::Datagram { d, from, now, rnd } => {
             assert(dispatch_ok(old, d, from, now, rnd, new));
         },
         _ => {},
+    }
+}
+
+/// Every connection a step moves (`slots_moved`).
+#[verifier::spinoff_prover]
+proof fn lemma_slots_carried(old: SpecServer, new: SpecServer)
+    requires
+        slots_moved(old, new),
+    ensures
+        forall|c: ConnId| old.slots.contains_key(c) && #[trigger] new.slots.contains_key(c) ==> key_carried(old.slots[c].q,
+            new.slots[c].q),
+{
+    hide(key_carried);
+    hide(conn_moved);
+    let names = cert_names(old.cfg);
+    assert forall|c: ConnId| old.slots.contains_key(c) && #[trigger] new.slots.contains_key(c) implies key_carried(
+        old.slots[c].q, new.slots[c].q) by {
+        assert(conn_moved(names, old.slots[c].q, new.slots[c].q));
+        lemma_moved_keys(names, old.slots[c].q, new.slots[c].q);
     }
 }
 
@@ -200,24 +170,21 @@ pub proof fn lemma_run_push_keys(run: Seq<SpecServer>, u: Unit, new: SpecServer)
     ensures
         keys_ok(run.push(new)),
 {
-    reveal(keys_ok);
+    hide(key_moved);
+    hide(kp_installed);
+    hide(unit_ok);
+    hide(slots_moved);
     let old = run.last();
-    let r2 = run.push(new);
-    assert forall|c: ConnId| #[trigger] has_keys(r2, c) by {
-        assert(has_keys(run, c));
-        let hs = choose|hs: Seq<KpHist>| #[trigger] conn_keys(run, c, hs);
-        assert(view_keys(old, c, hs[run.len() - 1]));
-        let n = if !new.slots.contains_key(c) {
-            arbitrary()
-        } else if old.slots.contains_key(c) {
-            assert(conn_moved(cert_names(old.cfg), old.slots[c].q, new.slots[c].q));
-            lemma_moved_keys(cert_names(old.cfg), old.slots[c].q, new.slots[c].q, hs[run.len() - 1])
-        } else {
-            lemma_new_slot_keys(old, u, new, c);
-            choose|n: KpHist| #[trigger] key_hist_ok(new.slots[c].q, n)
-        };
-        lemma_conn_keys_push(run, new, c, hs, n);
+    assert(slots_installed(old)) by {
+        reveal(keys_ok);
     }
+    lemma_slots_carried(old, new);
+    assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies kp_installed(new.slots[c].q) by {
+        if !old.slots.contains_key(c) {
+            lemma_new_slot_keys(old, u, new, c);
+        }
+    }
+    lemma_keys_push(run, new);
 }
 
 } // verus!

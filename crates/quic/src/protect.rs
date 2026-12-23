@@ -6,10 +6,10 @@
 //! proves that the receive side undoes the send side.
 //!
 //! Timing (RFC 9001 §9.5): the packet number and its length are handled only inside the CT roots of `pkt_ct`
-//! (`seal_ct`, `open_ct`, `open_ct_kp`), checked by scripts/ct-check.sh. On send, `protect` serializes the frames and the header up to
+//! (`seal_ct`, `open_ct`), checked by scripts/ct-check.sh. On send, `protect` serializes the frames and the header up to
 //! the Packet Number field (for a 1-byte packet number 0, with the Length the real length gives) and passes them with
 //! the packet's total length to `seal_ct`; its own work depends on the packet number length only through that public
-//! total. On receipt, `open_one` calls `open_ct` (`KeyPhase::open_1rtt`, under key update, `open_ct_kp`) and, once AEAD has accepted the packet, cuts the plaintext's
+//! total. On receipt, `open_one` calls `open_ct` and, once AEAD has accepted the packet, cuts the plaintext's
 //! `pn_len - 1` trailing zeros, judges the reserved bits and parses the payload.
 #[allow(unused_imports)]
 use crypto::aes::*;
@@ -1512,7 +1512,7 @@ pub proof fn theorem_unprotect_protect(
 // =============================================================================
 
 /// HP removal, packet number recovery and AEAD on the packet `pkt`: the CT root `pkt_ct::open_ct` (RFC 9001
-/// §9.5), then, once AEAD has accepted the packet, the plaintext's own length, the reserved bits and the payload.
+/// §9.5), then, once AEAD has accepted the packet, `parse_opened`.
 #[verifier::spinoff_prover]
 pub(crate) fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, largest: Option<u64>) -> (r:
     (Option<(u64, Result<Vec<Frame>, u64>)>, Ghost<nat>, Ghost<nat>))
@@ -1530,75 +1530,79 @@ pub(crate) fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, l
         r.1@ <= c_open_ct(pkt@.len()),
         r.2@ <= c_payload(pkt@.len()),
 {
-    hide(spec_aes128_encrypt);
-    hide(spec_gcm_open);
-    hide(rfc_payload);
-    hide(rfc_decode_pn);
+    hide(rfc_open);
+    hide(rfc_open_ct);
     let (opened, w) = open_ct(pkt, o, k, largest);
     match opened {
-        // A packet that fails AEAD is discarded (RFC 9001 §5.5); 3e has one key per space, so
-        // the key-update cases of §5.5 are Phase 4's.
-        None => (None, w, Ghost(0)),
-        Some((pn, b0, v)) => {
-            let long = match kind {
-                PacketKind::OneRtt => false,
-                _ => true,
-            };
+        // A packet that fails AEAD is discarded (RFC 9001 §5.5).
+        None => {
             proof {
-                lemma_open_split(pkt@, kind, o as nat, k@, largest);
+                lemma_open_none(pkt@, kind, o as nat, k@, largest);
             }
-            //= https://www.rfc-editor.org/rfc/rfc9000#section-17.2
-            //# An endpoint MUST
-            //# treat receipt of a packet that has a non-zero value for these bits
-            //# after removing both packet and header protection as a connection
-            //# error of type PROTOCOL_VIOLATION.
-            match opened_plain(b0, long, &v, Ghost(rfc_open_ct(pkt@, o as nat, k@, largest)->Some_0.2)) {
-                None => (Some((pn, Err(PROTOCOL_VIOLATION))), w, Ghost(0)),
-                Some(pt) => {
-                    proof { lemma_open_ct_len(pkt@, o as nat, k@, largest); }
-                    let (p, wp) = parse_payload(pt, kind);
-                    (Some((pn, p)), w, wp)
-                },
-            }
+            (None, w, Ghost(0))
+        },
+        Some((pn, b0, v)) => {
+            let (r, wp) = parse_opened(Ghost(pkt@), kind, Ghost(o as nat), Ghost(k@), Ghost(largest), pn, b0, &v);
+            (Some((pn, r)), w, wp)
         },
     }
 }
 
-/// `rfc_open` is what the open roots compute, then the reserved bits and the payload.
-pub(crate) proof fn lemma_open_split(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
+/// No packet where the AEAD refuses it.
+pub(crate) proof fn lemma_open_none(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
     ensures
-        rfc_open(pkt, kind, o, k, largest) == match rfc_open_ct(pkt, o, k, largest) {
-            None => None,
-            Some((pn, b0, pt)) => Some(
-                (
-                    pn,
-                    if !spec_reserved_bits_zero(b0, !(kind is OneRtt)) {
-                        Err(PROTOCOL_VIOLATION)
-                    } else {
-                        rfc_payload(pt, kind)
-                    },
-                ),
-            ),
-        },
+        rfc_open_ct(pkt, o, k, largest) is None ==> rfc_open(pkt, kind, o, k, largest) is None,
 {
 }
 
-/// The plaintext of a packet AEAD accepted, or `None` when its reserved bits are not zero. `v` is what the open roots
-/// return: the plaintext `pt0`, then `pn_len - 1` zero bytes.
-pub(crate) fn opened_plain(b0: u8, long: bool, v: &Vec<u8>, Ghost(pt0): Ghost<Seq<u8>>) -> (r: Option<&[u8]>)
+/// What an open packet holds (`rfc_open` past the AEAD): the plaintext `v`'s own length, the reserved bits of the first byte
+/// `b0`, the payload.
+#[verifier::spinoff_prover]
+pub(crate) fn parse_opened(Ghost(pkt): Ghost<Seq<u8>>, kind: PacketKind, Ghost(o): Ghost<nat>, Ghost(k): Ghost<SpecKeys>,
+    Ghost(largest): Ghost<Option<u64>>, pn: u64, b0: u8, v: &Vec<u8>) -> (r: (Result<Vec<Frame>, u64>, Ghost<nat>))
     requires
-        v@ == pt0 + zeros((spec_pn_len(b0) - 1) as nat),
+        o >= 1,
+        o + 20 <= pkt.len() <= MAX_UDP_PAYLOAD,
+        !pn_exhausted(largest),
+        rfc_open_ct(pkt, o, k, largest) matches Some((p, b, pt)) && p == pn && b == b0 && v@ == pt + zeros(
+            (spec_pn_len(b0) - 1) as nat,
+        ),
     ensures
-        r is None <==> !spec_reserved_bits_zero(b0, long),
-        r matches Some(pt) ==> pt@ == pt0,
+        open_view(Some((pn, r.0))) == rfc_open(pkt, kind, o, k, largest),
+        r.0 matches Err(c) ==> allowed_open_err(pkt, kind, o, k, largest, c),
+        r.1@ <= c_payload(pkt.len()),
 {
+    hide(spec_aes128_encrypt);
+    hide(spec_gcm_open);
+    hide(rfc_payload);
+    hide(rfc_decode_pn);
     let n = first_byte_pn_len(b0);
+    let ghost w = rfc_open_ct(pkt, o, k, largest)->Some_0.2;
+    assert(v@.len() == w.len() + n - 1);
     let pt = slice_subrange(v.as_slice(), 0, v.len() - (n as usize - 1));
-    assert(pt@ =~= pt0);
-    if reserved_bits_zero(b0, long) {
-        Some(pt)
+    proof {
+        assert(pt@ =~= w);
+        lemma_open_ct_len(pkt, o, k, largest);
+    }
+    let long = match kind {
+        PacketKind::OneRtt => false,
+        _ => true,
+    };
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-17.2
+    //# An endpoint MUST
+    //# treat receipt of a packet that has a non-zero value for these bits
+    //# after removing both packet and header protection as a connection
+    //# error of type PROTOCOL_VIOLATION.
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-17.3.1
+    //# An endpoint MUST treat receipt of a
+    //# packet that has a non-zero value for these bits, after removing
+    //# both packet and header protection, as a connection error of type
+    //# PROTOCOL_VIOLATION.
+    if !reserved_bits_zero(b0, long) {
+        (Err(PROTOCOL_VIOLATION), Ghost(0))
     } else {
-        None
+        parse_payload(pt, kind)
     }
 }
 
@@ -1928,10 +1932,10 @@ pub open spec fn c_open_byte() -> nat {
     0x3_C000
 }
 
-/// One packet's opening after its header: the CT root's work and the payload's parse. It leaves `c_open_byte() * n` room
-/// for the header (`lemma_open_ct_per_byte`).
+/// One packet's opening after its header: the CT roots' work, the choice among a key phase's keys included (`select_ct`,
+/// 1-RTT alone), and the payload's parse. It leaves `c_open_byte() * n` room for the header (`lemma_open_ct_per_byte`).
 pub open spec fn c_open_pkt(n: nat) -> nat {
-    c_open_ct(n) + c_payload(n)
+    c_select_ct(n) + c_open_ct(n) + c_payload(n)
 }
 
 /// The cost of a `n`-byte datagram: `open_datagram_b`'s (`x_open_work`), and its caller's own parse of the first header.

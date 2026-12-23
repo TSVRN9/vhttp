@@ -130,7 +130,7 @@ impl Connection {
 }
 
 /// Packet `i`'s number is among its kind's.
-proof fn lemma_packets_pns_has(ps: Seq<SpecOutPacket>, i: int)
+pub(crate) proof fn lemma_packets_pns_has(ps: Seq<SpecOutPacket>, i: int)
     requires
         0 <= i < ps.len(),
     ensures

@@ -230,6 +230,7 @@ pub open spec fn h3s_step_send_body(
     &&& new.v_conn_spec().hs.hs_dl == old.v_conn_spec().hs.hs_dl
     // The peer's transport parameters stay, and the stream table goes only when the connection leaves Open.
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
+    &&& crate::api_spec::crypto_log::hs_same(old.v_conn_spec(), new.v_conn_spec())
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
     &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
     &&& new.reset_ids == old.reset_ids
@@ -278,6 +279,7 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& new.conn.cids == old.conn.cids
     &&& new.conn.hs.hs_dl == old.conn.hs.hs_dl
     &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
+    &&& crate::api_spec::crypto_log::hs_same(old.conn, new.conn)
     &&& conn_no_revival(old.conn, new.conn)
     &&& crate::conn::conn_rx_ended(old.conn, new.conn)
     &&& conn_paths_kept(old.conn, new.conn)

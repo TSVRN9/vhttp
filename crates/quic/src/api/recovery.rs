@@ -899,6 +899,26 @@ pub open spec fn rec_step_discard(old: SpecRecovery, new: SpecRecovery, k: Packe
     }
 }
 
+/// Space `k`'s discard on the recovery when it was still live, nothing otherwise.
+pub open spec fn rec_discard_if(o: SpecRecovery, n: SpecRecovery, k: PacketKind, nodes: nat, live: bool) -> bool {
+    if live {
+        rec_step_discard(o, n, k, nodes)
+    } else {
+        n == o
+    }
+}
+
+/// RFC 9002 §6.2.2 (quoted at `rec_step_discard`): the completed handshake's discards on the recovery, Initial's, then
+/// Handshake's, each of a space still live (`li`, `lh`):
+/// `rec_step_discard` ends the space's loss time, last-sent time and bytes in flight, and the PTO backoff. The node
+/// counts are left open here (`teardown` alone takes them); with neither space live nothing is said, and an open connection whose
+/// handshake is not complete has Handshake live.
+#[verifier::opaque]
+pub open spec fn rec_completed(o: SpecRecovery, n: SpecRecovery, li: bool, lh: bool) -> bool {
+    exists|m: SpecRecovery, a: nat, b: nat|
+        #[trigger] rec_discard_if(o, m, PacketKind::Initial, a, li) && #[trigger] rec_discard_if(m, n, PacketKind::Handshake, b, lh)
+}
+
 /// D6, D18: records of space `k` detected acknowledged or lost join the backlog as one batch; they stay counted in
 /// flight (P-acct) until `pump_step` processes them.
 pub open spec fn rec_step_push(

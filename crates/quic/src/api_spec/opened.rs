@@ -83,16 +83,15 @@ pub open spec fn opened_at(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
     &&& unprotected_at(d, off, k, keys_at(keys, kp, d, off, k, lg), lg) matches Ok((Some(q), _)) && q == p
 }
 
-/// The packet at `off` of `d` opens under a key held and is a connection error `c` (RFC 9000 §12.4), or, a second key update
-/// before the first was acknowledged, KEY_UPDATE_ERROR (RFC 9001 §6.2). `h` is its header and number.
+/// The packet at `off` of `d` opens under a key held and is a connection error `c` (RFC 9000 §12.4), or KEY_UPDATE_ERROR: a second key
+/// update before the first was acknowledged (RFC 9001 §6.2), or keys out of the packet numbers' order (§6.4, `kp_late`). `h` is its header and number.
 pub open spec fn refused_at(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, c: u64, h: SpecPlain) -> bool {
     let (k, lg) = (h.kind, largest[space_idx(h.kind)]);
     let r = unprotected_at(d, off, k, keys_at(keys, kp, d, off, k, lg), lg);
     &&& packet_at(d, off)
     &&& keys[space_idx(k)] is Some
     &&& r == Err::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((c, h)) || {
-        &&& c == KEY_UPDATE_ERROR && k is OneRtt && kp is Some && kp->Some_0.unacked_update is Some
-        &&& sel_at(kp->Some_0, d, off, lg) is Next
+        &&& c == KEY_UPDATE_ERROR && k is OneRtt && kp is Some && kp_refused(kp->Some_0, sel_at(kp->Some_0, d, off, lg), h.pn)
         &&& match r {
             Ok((Some(q), _)) => h == SpecPlain { frames: Seq::empty(), ..q },
             Ok((None, _)) => false,

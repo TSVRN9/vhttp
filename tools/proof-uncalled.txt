@@ -81,5 +81,6 @@ tls::theorem_complete_iff_finished	the only statement that Complete is emitted e
 tls::theorem_failed_absorbing	the only statement that a failed handshake stays failed, repeats its alert and sends nothing (RFC 8446 s6.2); a theorem about spec_on_crypto, no caller
 tls::theorem_hs_roundtrip	the only statement that rfc_next_message frames every serialized message back whole (the converse, theorem_hs_canonical, is called); a theorem about the framing spec, no caller
 tls::theorem_no_unsolicited	the only statement that negotiation succeeds only on a ClientHello with key_share, so no unsolicited extension (RFC 8446 s4.2; docs/requirements.md cites it); a theorem about rfc_negotiate, no caller
+tls::theorem_run_rfc8446	clause C over any run of spec_on_crypto, for the master theorem's fold (crates/shell/src/master.rs, phase-cl-live), which will call it; the shipped server's own is TlsApi::lemma_wf
 tls::theorem_server_no_second_hrr	the only statement that the server never sends a second HelloRetryRequest, by phase or by random (RFC 8446 s4.1.4); a theorem about spec_step, no caller
 tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes RFC 9000 s7.5 requires buffered is never refused CRYPTO_BUFFER_EXCEEDED

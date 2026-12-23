@@ -115,6 +115,55 @@ impl Connection {
         self.lc.phase_spec() is Open && self.stream_fits() ==> self.owed_clear()
     }
 
+    /// Both CRYPTO send contexts are `o`'s.
+    pub open(super) spec fn ctxs_same(&self, o: Connection) -> bool {
+        self.ctx_i == o.ctx_i && self.ctx_h == o.ctx_h
+    }
+
+    /// Level `k` owes the peer handshake bytes a packet may carry now: a lost range, bytes never sent (`dat_due_spec`: the cap
+    /// on ranges and the slots for short pieces let them go), or any of the two while nothing of the level is in flight.
+    pub open(super) spec fn crypto_due(&self, k: PacketKind) -> bool {
+        match k {
+            PacketKind::Initial => ctx_due(self.ctx_i),
+            PacketKind::Handshake => ctx_due(self.ctx_h),
+            PacketKind::OneRtt => false,
+        }
+    }
+
+    /// A CRYPTO frame of level `k` fits the datagram the next `poll_transmit` builds: `stream_fits`'s conditions, and for an
+    /// Initial §14.1's 1200 bytes.
+    pub open(super) spec fn crypto_fits(&self, k: PacketKind) -> bool {
+        &&& self.live(k)
+        &&& !self.paths.mtu_failed_spec(self.paths.active_spec())
+        &&& self.rec_room_ok(k)
+        &&& self.room_spec(k, self.left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN
+        &&& k is Initial ==> self.left_for_ack() >= MIN_INITIAL_DATAGRAM
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
+    //# In all handshakes, the server MUST send the EncryptedExtensions
+    //# message immediately after the ServerHello message.
+    /// A `poll_transmit` that sends nothing leaves no CRYPTO byte that is lost or was never sent and could go: the flight TLS
+    /// handed over leaves as fast as §8.1's budget, the window and the padding rule let it (RFC 9000 §13.3).
+    pub open(super) spec fn crypto_out(&self) -> bool {
+        self.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.crypto_fits(k) ==> !self.crypto_due(k)
+    }
+
+    /// `tx_kept` keeps `crypto_fits`.
+    pub(super) proof fn lemma_crypto_fits_kept(&self, o: Connection)
+        requires
+            self.tx_kept(o),
+        ensures
+            forall|k: PacketKind| #[trigger] self.crypto_fits(k) == o.crypto_fits(k),
+    {
+        self.lemma_probe_kept(o);
+        self.lemma_tx_kept(o);
+        assert forall|k: PacketKind| #[trigger] self.crypto_fits(k) == o.crypto_fits(k) by {
+            assert(self.probe_fits(k) == o.probe_fits(k));
+            assert(self.header_bytes_spec(k) == o.header_bytes_spec(k));
+        }
+    }
+
     /// `tx_kept` keeps `stream_fits`.
     pub(super) proof fn lemma_stream_fits_kept(&self, o: Connection)
         requires
@@ -207,6 +256,7 @@ impl Connection {
 
     /// The packet's leading frames: the ACK (`start_frames`), and with `probe` a PING after it, for which one byte of
     /// `room` was kept back. `r.2` frames come before the ack-eliciting ones; `r.1` bytes are left.
+    #[verifier::spinoff_prover]
     fn ping_start(&self, k: PacketKind, room: usize, probe: bool, now: u64) -> (r: (Vec<Frame>, usize, usize))
         requires
             self.wf(),
@@ -320,6 +370,10 @@ impl Connection {
             // and no ack-eliciting frame, had a stream poll that found nothing owed.
             k is OneRtt && old(self).room_after(k, m as nat) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r.0@.len()
                 == r.1 ==> final(self).owed_clear(),
+            // The same of the CRYPTO poll of an Initial or a Handshake packet (`crypto_out`).
+            k is OneRtt || r.0@.len() == r.1 ==> final(self).ctxs_same(*old(self)),
+            !(k is OneRtt) && old(self).room_after(k, m as nat) && (k is Initial ==> can_pad) && room >= FULL_ACK_LEN + 1
+                + crate::streams::POLL_MIN && r.0@.len() == r.1 ==> !final(self).crypto_due(k),
     {
         // Passed from `ping_start` and `collect_others_b` unopened (rlimit).
         hide(crypto_of);

@@ -106,6 +106,7 @@ pub open spec fn pump_kept(c1: SpecConn, c0: SpecConn) -> bool {
 #[verifier::opaque]
 pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& c1.hs.peer_tp == c0.hs.peer_tp
+    &&& crate::api_spec::crypto_log::hs_same(c0, c1)
     &&& conn_no_revival(c0, c1)
     &&& conn_rx_ended(c0, c1)
     &&& c1.paths == c0.paths
@@ -128,6 +129,8 @@ pub proof fn lemma_pump_kept_trans(c2: SpecConn, c1: SpecConn, c0: SpecConn)
         pump_kept(c2, c0),
 {
     lemma_keeps_later_trans(c2, c1, c0);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(c2);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(c1);
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
 }
@@ -149,6 +152,7 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         c1.cids == c0.cids,
         c1.hs.hs_dl == c0.hs.hs_dl,
         c1.hs.peer_tp == c0.hs.peer_tp,
+        crate::api_spec::crypto_log::hs_same(c0, c1),
         conn_no_revival(c0, c1),
         conn_rx_ended(c0, c1),
         c1.paths == c0.paths,

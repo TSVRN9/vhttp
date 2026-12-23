@@ -1337,6 +1337,10 @@ impl Connection {
             // streams owe nothing.
             final(self).phase_spec() is Open && k is OneRtt && old(self).room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
                 + crate::streams::POLL_MIN && r is None ==> final(self).owed_clear(),
+            // The same of CRYPTO bytes, below 1-RTT (`crypto_out`).
+            final(self).phase_spec() is Open && r is None ==> final(self).ctxs_same(*old(self)),
+            final(self).phase_spec() is Open && !(k is OneRtt) && old(self).room_after(k, n as nat) && (k is Initial ==> can_pad)
+                && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r is None ==> !final(self).crypto_due(k),
             r matches Some((p, eliciting, _)) ==> Connection::packet_added(*old(self), *final(self), k, room as nat, can_pad, n as nat, p@, eliciting),
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),

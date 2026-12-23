@@ -22,7 +22,8 @@ pub(super) proof fn lemma_ctx_both(c: Connection)
             && c.ctx_i.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
             && c.ctx_h.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
             && c.ctx_i.all_written().len() + c.ctx_h.all_written().len() + c.tls_left@
-                <= crate::send_stream::CRYPTO_SEND_CAP),
+                <= crate::send_stream::CRYPTO_SEND_CAP
+            && (c.live_i ==> ctx_free(c.ctx_i)) && (c.live_h ==> ctx_free(c.ctx_h))),
         ctx_done(c.ctx_i, c.live_i) == ((!c.live_i ==> (c.ctx_i.state() is ResetRecvd || c.ctx_i.state() is DataRecvd)
             && c.ctx_i.ranges_held() == 0) && (c.live_i ==> c.ctx_i.reset_spec() is None && !c.ctx_i.fin_written_spec())),
         ctx_done(c.ctx_h, c.live_h) == ((!c.live_h ==> (c.ctx_h.state() is ResetRecvd || c.ctx_h.state() is DataRecvd)
@@ -40,6 +41,19 @@ pub open spec fn ctxs_done(ci: SendStream, li: bool, ch: SendStream, lh: bool, l
     &&& ctx_done(ci, li) && ctx_done(ch, lh)
     &&& ci.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP && ch.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
     &&& ci.all_written().len() + ch.all_written().len() + left <= crate::send_stream::CRYPTO_SEND_CAP
+    &&& (li ==> ctx_free(ci)) && (lh ==> ctx_free(ch))
+}
+
+/// `crypto_due` of a level's send context.
+pub open spec fn ctx_due(c: SendStream) -> bool {
+    ||| c.data_owed_spec()
+    ||| c.dat_due_spec()
+    ||| c.next_off_spec() is Some && c.flight_spec() == Set::<(u64, u64)>::empty()
+}
+
+/// A CRYPTO send context holds nothing back: all it was given is flushed, and it has no flow control (RFC 9000 §7.5, §19.6).
+pub open spec fn ctx_free(c: SendStream) -> bool {
+    c.flush_point() == c.all_written().len() && c.max_spec() == VARINT_MAX
 }
 
 pub proof fn lemma_ctx_done(c: SendStream, live: bool)

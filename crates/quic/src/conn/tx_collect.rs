@@ -320,6 +320,7 @@ impl Connection {
             final(self).tx_kept(*old(self)),
             final(self).now == old(self).now,
             final(self).streams == old(self).streams,
+            final(self).ctxs_same(*old(self)),
             final(self).polled@ == old(self).polled@ || final(self).polled@ == old(self).polled@.push(SpecFrame::HandshakeDone)
                 && old(fs)@.len() < final(fs)@.len() && frames_view(final(fs)@)[old(fs)@.len() as int] is HandshakeDone,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
@@ -411,6 +412,7 @@ impl Connection {
             final(self).tx_kept(*old(self)),
             final(self).now == old(self).now,
             final(self).streams == old(self).streams,
+            final(self).ctxs_same(*old(self)),
             final(self).polled@ == if final(fs)@.len() == old(fs)@.len() { old(self).polled@ } else { old(self).polled@.push(SpecFrame::HandshakeDone) },
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
@@ -475,6 +477,7 @@ impl Connection {
             final(self).tx_kept(*old(self)),
             final(self).now == old(self).now,
             final(self).streams == old(self).streams,
+            final(self).ctxs_same(*old(self)),
             final(self).polled == old(self).polled,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
@@ -502,6 +505,7 @@ impl Connection {
                 self.wf(),
                 self.tx_kept(s0),
                 self.streams == s0.streams,
+                self.ctxs_same(s0),
                 self.polled == s0.polled,
                 self.hs_done == s0.hs_done,
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
@@ -564,6 +568,7 @@ impl Connection {
             final(self).tx_kept(*old(self)),
             final(self).now == old(self).now,
             final(self).streams == old(self).streams,
+            final(self).ctxs_same(*old(self)),
             final(self).polled == old(self).polled,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
@@ -592,6 +597,7 @@ impl Connection {
                 self.wf(),
                 self.tx_kept(s0),
                 self.streams == s0.streams,
+                self.ctxs_same(s0),
                 self.polled == s0.polled,
                 self.hs_done == s0.hs_done,
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
@@ -767,6 +773,10 @@ impl Connection {
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_crypto(),
+            // No frame: the contexts stand, and with a record slot and `POLL_MIN` bytes nothing is due (`crypto_out`).
+            final(fs)@.len() == old(fs)@.len() ==> final(self).ctxs_same(*old(self)),
+            final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && *old(left)
+                >= crate::streams::POLL_MIN ==> !final(self).crypto_due(k),
             crypto_of(frames_view(old(fs)@), k, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@), k, old(self).tls_out@),
     {
         proof { reveal(Connection::tx_frame); }
@@ -776,6 +786,8 @@ impl Connection {
             self.ctx_h.lemma_wf();
             lemma_ctx_room(self.ctx_i);
             lemma_ctx_room(self.ctx_h);
+            self.ctx_i.lemma_due_next();
+            self.ctx_h.lemma_due_next();
         }
         let next = match k {
             PacketKind::Initial => self.ctx_i.next_off_b(Tracked(bud)),
@@ -815,6 +827,7 @@ impl Connection {
             k is Initial ==> final(self).ctx_h == old(self).ctx_h,
             k is Handshake ==> final(self).ctx_i == old(self).ctx_i,
             r is None ==> *final(self) == *old(self),
+            max_len >= 2 * crate::ranges::FLOOR && old(self).crypto_due(k) ==> r is Some,
             r matches Some(c) ==> ({
                 let w = old(self).tls_out@.at(k);
                 c.off + c.data@.len() <= w.len() && c.data@ == w.subrange(c.off as int, c.off + c.data@.len())
@@ -842,6 +855,18 @@ impl Connection {
             lemma_ctx_room(self.ctx_i);
             lemma_ctx_room(self.ctx_h);
             lemma_ctx_both(*self);
+            self.ctx_i.lemma_due_next();
+            self.ctx_h.lemma_due_next();
+            if self.live_i && k is Initial && self.crypto_due(k) {
+                if self.ctx_i.next_off_spec() is Some && self.ctx_i.flight_spec() == Set::<(u64, u64)>::empty() {
+                    self.ctx_i.lemma_idle_due();
+                }
+            }
+            if self.live_h && k is Handshake && self.crypto_due(k) {
+                if self.ctx_h.next_off_spec() is Some && self.ctx_h.flight_spec() == Set::<(u64, u64)>::empty() {
+                    self.ctx_h.lemma_idle_due();
+                }
+            }
         }
         let chunk = match k {
             PacketKind::Initial => self.ctx_i.poll_data_b(max_len as u64, VARINT_MAX, Tracked(bud)),
@@ -951,6 +976,7 @@ impl Connection {
             final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
                 >= crate::streams::POLL_MIN ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
             final(self).hs_done == old(self).hs_done,
+            final(self).ctxs_same(*old(self)),
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1098,6 +1124,10 @@ impl Connection {
             // ruling POLLC-R1: a 1-RTT packet that gained nothing had a stream poll that found nothing owed.
             k is OneRtt && final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
                 >= crate::streams::POLL_MIN ==> final(self).owed_clear(),
+            // The same of an Initial or a Handshake packet's CRYPTO poll (`crypto_out`).
+            k is OneRtt || final(fs)@.len() == old(fs)@.len() ==> final(self).ctxs_same(*old(self)),
+            !(k is OneRtt) && final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
+                >= crate::streams::POLL_MIN ==> !final(self).crypto_due(k),
     {
         proof { reveal(Connection::tx_frame); }
         let n = fs.len();
@@ -1239,6 +1269,10 @@ impl Connection {
             // built unless the streams owe nothing.
             final(self).phase_spec() is Open && k is OneRtt && old(self).room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
                 + crate::streams::POLL_MIN && r is None ==> final(self).owed_clear(),
+            // The same of CRYPTO bytes, below 1-RTT (`crypto_out`).
+            final(self).phase_spec() is Open && r is None ==> final(self).ctxs_same(*old(self)),
+            final(self).phase_spec() is Open && !(k is OneRtt) && old(self).room_after(k, n as nat) && (k is Initial ==> can_pad)
+                && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r is None ==> !final(self).crypto_due(k),
             r matches Some((p, eliciting, ack_only)) ==> {
                 &&& final(self).phase_spec() is Open
                 &&& old(self).packet_ok(p@, k, room as nat)

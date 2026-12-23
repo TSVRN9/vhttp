@@ -120,9 +120,10 @@ impl Connection {
     pub(super) proof fn lemma_tx_levels(o: Connection, c: Connection)
         requires
             Connection::tx_frame(o, c),
+            c.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open,
         ensures
             c.tls_out == o.tls_out,
-            c.initial_done() == o.initial_done(),
+            o.initial_done() ==> c.initial_done(),
             c.live_i == o.live_i,
             c.live_h == o.live_h,
             c.complete == o.complete,

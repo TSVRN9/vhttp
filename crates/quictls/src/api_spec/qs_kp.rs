@@ -25,6 +25,8 @@ use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_compose::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 use quic::api_spec::p4d::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_order::*;
 use quic::api_spec::p4d_pipe::*;
 use quic::api_spec::p9c::*;
 use quic::api_spec::pipe_step::*;
@@ -36,6 +38,7 @@ use quic::h3s_event::*;
 use quic::payload::PacketKind;
 use quic::tp::TransportParams;
 use tls::flight::Level;
+use tls::rfc8446::SpecHsWire;
 
 verus! {
 
@@ -58,7 +61,7 @@ pub open spec fn sec_next(s: (Seq<u8>, Seq<u8>)) -> (Seq<u8>, Seq<u8>) {
 }
 
 /// The key phase at the 1-RTT keys' install: phase 0 under `k`, the next phase from `s`, the secrets TLS gave `k`
-/// one phase on (`s == sec_next((client, server))`; that `client`/`server` are TLS's 1-RTT secrets is `one_rtt_from`).
+/// one phase on (`s == sec_next((client, server))`, which with `k` is TLS's: `qs_slots_ok`).
 pub open spec fn kp_at_install(k: SpecKeyPair, s: (Seq<u8>, Seq<u8>)) -> SpecKeyPhase {
     kp_init(k, keys_of_sec(s, k))
 }
@@ -100,8 +103,111 @@ pub open spec fn sec_synced(keys: Seq<Option<SpecKeyPair>>, s: Option<(Seq<u8>, 
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.1
+//# The keys used for packet protection are computed from the TLS secrets
+//# using the KDF provided by TLS.
+/// The keys of the secrets `s` (client's, server's): the server opens under the client's and seals under its own.
+#[verifier::opaque]
+pub open spec fn pair_of_sec(s: (Seq<u8>, Seq<u8>)) -> SpecKeyPair {
+    SpecKeyPair { rx: rfc_packet_keys(s.0), tx: rfc_packet_keys(s.1) }
+}
+
+/// The secrets `g` key updates after `s` (RFC 9001 §6.1).
+pub open spec fn sec_gen(s: (Seq<u8>, Seq<u8>), g: nat) -> (Seq<u8>, Seq<u8>)
+    decreases g,
+{
+    if g == 0 {
+        s
+    } else {
+        sec_next(sec_gen(s, (g - 1) as nat))
+    }
+}
+
+/// The keys `g` key updates after those of `s`: the header protection keys stay those of `s` (RFC 9001 §6).
+pub open spec fn pair_gen(s: (Seq<u8>, Seq<u8>), g: nat) -> SpecKeyPair {
+    keys_of_sec(sec_gen(s, g), pair_of_sec(s))
+}
+
+/// `k`, with the secrets `sec` held for the update after next, is `g` key updates after the 1-RTT secrets `s`, `g` its
+/// phase's number.
+pub open spec fn kp_gen(k: SpecKeyPhase, sec: (Seq<u8>, Seq<u8>), s: (Seq<u8>, Seq<u8>), g: nat) -> bool {
+    &&& g == k.gen
+    &&& k.phase == (g % 2 == 1)
+    &&& sec == sec_gen(s, g + 1)
+    &&& k.cur == pair_gen(s, g)
+    &&& k.next == pair_gen(s, g + 1)
+    &&& k.prev_rx matches Some(p) ==> g > 0 && p == pair_gen(s, (g - 1) as nat).rx
+}
+
+/// Every Handshake and 1-RTT key held is of the secrets TLS gave (`w`: RFC 8446's record of the handshake), and the 1-RTT
+/// keys in use some number of key updates after them.
+#[verifier::opaque]
+pub open spec fn qs_slots_ok(keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, sec: Option<(Seq<u8>, Seq<u8>)>,
+    w: SpecHsWire) -> bool {
+    &&& keys[1] matches Some(k) ==> w.hs is Some && k == pair_of_sec(w.hs->Some_0)
+    &&& keys[2] matches Some(k) ==> w.ap is Some && k == pair_of_sec(w.ap->Some_0)
+    &&& kp matches Some(k) ==> w.ap is Some && sec is Some && exists|g: nat| #[trigger]
+        kp_gen(k, sec->Some_0, w.ap->Some_0, g)
+}
+
+/// The secrets TLS has given stay (`tls_next`: `lemma_next_secrets`).
+#[verifier::opaque]
+pub open spec fn secrets_kept(o: SpecHsWire, n: SpecHsWire) -> bool {
+    &&& o.hs is Some ==> n.hs == o.hs
+    &&& o.ap is Some ==> n.ap == o.ap
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# Packets with higher packet numbers MUST be protected with either the
+//# same or newer packet protection keys than packets with lower packet
+//# numbers.
+/// Of the packets protected, a higher number went with the same or newer keys.
+pub open spec fn tx_ordered(tx: Seq<(u64, nat)>) -> bool {
+    forall|i: int, j: int| 0 <= i < tx.len() && 0 <= j < tx.len() && (#[trigger] tx[i]).0 < (#[trigger] tx[j]).0 ==> tx[i].1
+        <= tx[j].1
+}
+
+/// RFC 9001 §5.5, §6.1, §6.4 over the connection's life so far. The packets sent and the packets opened are in the order of
+/// keys the RFC asks for, whatever the network did to them. Phase `n`'s keys are those of TLS's 1-RTT secrets after `n` key
+/// updates, so the numbers in the two lists name keys. Old receive keys are gone only once a packet of a newer phase came.
+pub open spec fn v_keys_ordered(v: SpecQuicServer) -> bool {
+    v.kp matches Some(k) ==> {
+        &&& tx_ordered(k.tx)
+        &&& forall|i: int| 0 <= i < k.tx.len() ==> (#[trigger] k.tx[i]).1 <= k.gen
+        &&& forall|i: int| 0 <= i < k.tx.len() ==> quic::conn::log_pns(v.v_conn_spec().v_out_log(), PacketKind::OneRtt).contains(
+            (#[trigger] k.tx[i]).0,
+        )
+        &&& rx_ordered(k.rx)
+        &&& forall|n: nat| n <= k.gen && !#[trigger] rx_held(k.gen, k.prev_rx is Some, n) ==> rx_after(k.rx, n)
+        &&& v.tls.wire.ap matches Some(s) && k.cur == pair_gen(s, k.gen) && k.next == pair_gen(s, k.gen + 1) && (
+        k.prev_rx matches Some(p) ==> k.gen > 0 && p == pair_gen(s, (k.gen - 1) as nat).rx)
+    }
+}
+
+/// RFC 9001 §5.1: the Handshake keys and the first 1-RTT keys held are those of the secrets RFC 8446's schedule gives for
+/// this handshake (`wire.hs`, `wire.ap`, which `rfc8446_server` ties to the bytes exchanged).
+pub open spec fn v_keys_tls(v: SpecQuicServer) -> bool {
+    &&& v.keys[1] matches Some(k) ==> v.tls.wire.hs matches Some(s) && k == pair_of_sec(s)
+    &&& v.keys[2] matches Some(k) ==> v.tls.wire.ap matches Some(s) && k == pair_of_sec(s)
+}
+
+/// `v_keys_ordered` and `v_keys_tls` from the invariant's parts.
+pub proof fn lemma_keys_ordered(v: SpecQuicServer)
+    requires
+        qs_kp_inv(v),
+    ensures
+        v_keys_ordered(v),
+        v_keys_tls(v),
+{
+    reveal(qs_slots_ok);
+    reveal(kp_history);
+    reveal(kp_logged);
+}
+
 /// The glue's key-phase invariant (fill P4D-QSG conjoins it into `qsg_inv` and `qs_inv`).
 pub open spec fn qs_kp_inv(v: SpecQuicServer) -> bool {
+    // each key held is of TLS's secrets
+    &&& qs_slots_ok(v.keys, v.kp, v.sec, v.tls.wire)
     // installed with the 1-RTT keys, forgotten with them; its next phase from `sec`
     &&& v.kp is Some <==> v.keys[2] is Some
     &&& v.kp is Some <==> v.sec is Some
@@ -109,6 +215,8 @@ pub open spec fn qs_kp_inv(v: SpecQuicServer) -> bool {
         v.sec->Some_0,
         k.cur,
     )
+    // the packets protected are the log's
+    &&& kp_logged(v.h3s.conn.v_out_log(), v.kp)
     // once complete, only the 1-RTT keys are held (Initial and Handshake discarded, RFC 9001 §4.9), so a datagram's
     // KEY_UPDATE_ERROR packet is its only opened packet (9c's `error_closes` premise `n_packets == 0`)
     &&& v.h3s.conn.v_live(PacketKind::OneRtt) ==> v.keys[0] is None && v.keys[1] is None

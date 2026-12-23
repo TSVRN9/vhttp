@@ -359,7 +359,7 @@ pub proof fn lemma_ran_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, 
             let (n, res) = spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand);
             let e = fed_entry(l, cur, data, rand, res);
             let b = log.push(e);
-            &&& ran_ok(b, SpecTls { hs: n, ..t })
+            &&& ran_ok(b, tls::api_spec::tls_next(t, l, data, rand))
             &&& forall|k: Level| #[trigger] read_of(b, k) == read_of(log, k) + (if k == l { data } else { Seq::empty() })
             &&& answers(b) == answers(log) + (match res {
                 Ok(evs) => evs,
@@ -373,7 +373,7 @@ pub proof fn lemma_ran_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, 
     let (n, res) = spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand);
     let e = fed_entry(l, cur, data, rand, res);
     let b = log.push(e);
-    let t1 = SpecTls { hs: n, ..t };
+    let t1 = tls::api_spec::tls_next(t, l, data, rand);
     assert(b.drop_last() =~= log);
     assert(b.take(b.len() as int) =~= b);
     assert(log.take(log.len() as int) =~= log);
@@ -696,7 +696,7 @@ pub proof fn lemma_told_fed(o: SpecQuicServer, n: SpecQuicServer, l: Level, cur:
         told_upto(o, l, data, answers(o.log).len() as int),
         data.len() > 0,
         n == (SpecQuicServer {
-            tls: SpecTls { hs: spec_on_crypto(o.tls.cfg, o.tls.tp, o.tls.hs, l, data, rand).0, ..o.tls },
+            tls: tls::api_spec::tls_next(o.tls, l, data, rand),
             log: o.log.push(fed_entry(l, cur, data, rand, spec_on_crypto(o.tls.cfg, o.tls.tp, o.tls.hs, l, data, rand).1)),
             ..o
         }),

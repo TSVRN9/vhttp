@@ -7,17 +7,25 @@ use crate::aead::{KeyPair, PacketKeys, MAX_UDP_PAYLOAD};
 use crate::api::cost::*;
 use crate::api::p4d::KeyPhaseApi;
 use crate::api_spec::p4d::*;
-use crate::codes::{KEY_UPDATE_ERROR, PROTOCOL_VIOLATION};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::p4d_order::*;
+use crate::codes::KEY_UPDATE_ERROR;
 use crate::datagram::{OutPacket, MAX_DATAGRAM};
 use crate::frame::{Frame, SpecFrame};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
 use crate::header::*;
-use crate::payload::{parse_payload, PacketKind};
+use crate::hp::remove_hp;
+use crate::payload::PacketKind;
 #[allow(unused_imports)]
-use crate::pn::*;
+#[cfg(verus_keep_ghost)]
+use crate::payload::c_payload;
 use crate::pkt_ct::*;
+#[cfg(verus_keep_ghost)]
+use crypto::gcm_sel::zeros;
+use crate::pn::*;
+use vstd::slice::slice_subrange;
 use crate::protect::*;
 use crate::protect_b::*;
 use byteq::budget::{tick, Budget};
@@ -42,6 +50,13 @@ pub struct KeyPhase {
     failed: u64,
     failed_g: Ghost<nat>,
     unacked_update: Option<u64>,
+    top: u64,
+    top_prev: u64,
+    top_older: u64,
+    /// `SpecKeyPhase::gen`, `rx` and `tx`: the history `kp_history` orders.
+    gen: Ghost<nat>,
+    rx: Ghost<Seq<(u64, nat)>>,
+    tx: Ghost<Seq<(u64, nat)>>,
 }
 
 pub open spec fn sat_u64(n: nat) -> u64 {
@@ -82,20 +97,28 @@ proof fn lemma_pt_pos(p: crate::datagram::SpecOutPacket)
     crate::codec_c::lemma_vlen(crate::frame::spec_frame_type(p.frames[0]));
 }
 
-/// Sendable frames take at least a byte each (their type).
+/// A sendable frame takes at least one byte, so `fs` at least its number of frames.
 proof fn lemma_frames_len(fs: Seq<SpecFrame>)
     ensures
         fs.len() <= crate::payload::spec_frames_bytes(fs).len(),
     decreases fs.len(),
 {
     if fs.len() > 0 {
-        crate::frame::lemma_frame_type_small(fs[0]);
+        if let SpecFrame::Stream { offset, fin, .. } = fs[0] {
+            let o: u64 = if offset > 0 { 0x04u64 } else { 0 };
+            let e: u64 = if fin { 0x01u64 } else { 0 };
+            assert(0x08u64 | o | 0x02u64 | e <= 0x0f) by (bit_vector)
+                requires
+                    o == 0 || o == 4,
+                    e == 0 || e == 1,
+            ;
+        }
         crate::codec_c::lemma_vlen(crate::frame::spec_frame_type(fs[0]));
         lemma_frames_len(fs.skip(1));
     }
 }
 
-/// The ranges after the first lie below it.
+/// The ranges of an ACK go down from `s0`.
 proof fn lemma_smallest_le(s0: int, r: Seq<(u64, u64)>)
     ensures
         spec_ack_smallest(s0, r) <= s0,
@@ -106,30 +129,29 @@ proof fn lemma_smallest_le(s0: int, r: Seq<(u64, u64)>)
     }
 }
 
-/// An ACK of the packet that began the phase is one of the phase (`update_acked`).
-proof fn lemma_trigger_in_phase(fs: Seq<SpecFrame>, t: u64, first: Option<u64>)
+/// An acknowledged number is at most the ACK's largest, so an acknowledgment of `t` is one from any `f <= t` on.
+proof fn lemma_acks_from(fs: Seq<SpecFrame>, f: u64, t: u64)
     requires
-        first matches Some(f) && f <= t,
+        f <= t,
+        acks_through(fs, t),
     ensures
-        update_acked(fs, t, first) == acks_phase(fs, first),
+        acks_from(fs, f),
 {
-    if acks_through(fs, t) {
-        let i = choose|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::Ack(a) && ack_contains(a, t));
-        let a = fs[i]->Ack_0;
-        let j = choose|j: int| -1 <= j < a.ranges.len() && (#[trigger] ack_range(a, j)).0 <= t <= ack_range(a, j).1;
-        if j >= 0 {
-            lemma_smallest_le(a.largest - a.first_range, a.ranges.take(j));
+    let i = choose|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::Ack(a) && ack_contains(a, t));
+    if let SpecFrame::Ack(a) = fs[i] {
+        let k = choose|k: int| -1 <= k < a.ranges.len() && (#[trigger] ack_range(a, k)).0 <= t <= ack_range(a, k).1;
+        if k >= 0 {
+            lemma_smallest_le(a.largest - a.first_range, a.ranges.take(k));
         }
-        assert(fs[i] matches SpecFrame::Ack(x) && x.largest >= first->Some_0);
     }
 }
 
-/// Whether some ACK frame of `fs` has a Largest Acknowledged at or above `f` (`acks_phase`); a step per frame.
-fn acks_from(fs: &[Frame], f: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+/// Whether any frame of `fs` acknowledges a packet numbered `f` or above (`acks_from`).
+fn acks_from_e(fs: &[Frame], f: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     requires
         old(b).n() >= fs@.len(),
     ensures
-        r == acks_phase(crate::payload::frames_view(fs@), Some(f)),
+        r == acks_from(crate::payload::frames_view(fs@), f),
         old(b).n() - final(b).n() <= fs@.len(),
 {
     let ghost fv = crate::payload::frames_view(fs@);
@@ -139,7 +161,7 @@ fn acks_from(fs: &[Frame], f: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool
             fv == crate::payload::frames_view(fs@),
             fv.len() == fs@.len(),
             i <= fs@.len(),
-            forall|j: int| 0 <= j < i ==> !(#[trigger] fv[j] matches SpecFrame::Ack(a) && a.largest >= f),
+            forall|j: int| 0 <= j < i ==> !(#[trigger] fv[j] matches SpecFrame::Ack(a) && f <= a.largest),
             old(b).n() - b.n() == i,
             old(b).n() >= fs@.len(),
         decreases fs.len() - i,
@@ -147,8 +169,8 @@ fn acks_from(fs: &[Frame], f: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool
         assert(fv[i as int] == fs@[i as int]@);
         tick(Tracked(b), 1);
         if let Frame::Ack(a) = &fs[i] {
-            if a.largest >= f {
-                assert(fv[i as int] matches SpecFrame::Ack(x) && x.largest >= f);
+            if f <= a.largest {
+                assert(fv[i as int] matches SpecFrame::Ack(x) && f <= x.largest);
                 return true;
             }
         }
@@ -198,21 +220,8 @@ fn seal_into(p: &OutPacket, k: &PacketKeys, kp: bool, out: &mut CapVec<u8>, Trac
     let _ = out.push_slice_b(r.as_slice(), Tracked(b));
 }
 
-/// The selection `kp_choice`'s number names.
-pub open spec fn choice_sel(s: u8) -> KeySel {
-    if s == 0 {
-        KeySel::Cur
-    } else if s == 1 {
-        KeySel::Next
-    } else {
-        KeySel::Prev
-    }
-}
-
-fn sel_of(c: u8) -> (r: KeySel)
-    ensures
-        r == choice_sel(c),
-{
+/// The keys `select_ct`'s code names.
+spec fn sel_of_code(c: u8) -> KeySel {
     if c == 0 {
         KeySel::Cur
     } else if c == 1 {
@@ -223,29 +232,37 @@ fn sel_of(c: u8) -> (r: KeySel)
 }
 
 impl KeyPhase {
-    /// The keys to open old packets with, and the packet number they stop at (`open_ct_kp`'s `prev` and `lim`): with no
-    /// previous keys held, none does. It branches only on whether previous keys are held and on whether a packet of the
-    /// current phase has been received, not on the packet at hand.
-    fn old_keys(&self) -> (r: (PacketKeys, u64))
+    /// The packet opened with the receive keys `key_sel` names, chosen and used without a branch on the packet (`open_sel_ct`);
+    /// if it is authentic, which they were (`sel_of_code`).
+    fn open_sel(&self, pkt: &[u8], o: usize, largest: Option<u64>) -> (r: (Option<(u64, u8, Vec<u8>, u8)>, Ghost<nat>))
         requires
             self.wf(),
+            o >= 1,
+            o + 20 <= pkt.len() <= MAX_UDP_PAYLOAD,
+            !pn_exhausted(largest),
         ensures
-            forall|bit: bool, pn: u64| pn <= crate::codes::PN_MAX ==> {
-                let s = #[trigger] kp_choice(self.v().phase, r.1, bit, pn);
-                &&& key_sel(self.v(), bit, pn) == choice_sel(s)
-                &&& sel_keys(self.v(), choice_sel(s)) == kp_pick(self.v().cur.rx, self.v().next.rx, r.0@, s)
-            },
+            ({
+                let hp = self.v().cur.rx.hp;
+                let sel = key_sel(self.v(), kp_bit(pkt@, o as nat, hp), kp_pn(pkt@, o as nat, hp, largest));
+                match rfc_open_ct(pkt@, o as nat, sel_keys(self.v(), sel), largest) {
+                    None => r.0 is None,
+                    Some((pn, b0, pt)) => r.0 matches Some((p, b, v, c)) && p == pn && b == b0 && v@ == pt + zeros(
+                        (spec_pn_len(b0) - 1) as nat,
+                    ) && c <= 2 && sel_of_code(c) == sel,
+                }
+            }),
+            r.1@ <= c_select_ct(pkt@.len()) + c_open_ct(pkt@.len()),
     {
-        match self.prev_rx {
-            Some(k) => (
-                k,
-                match self.first_rx {
-                    Some(f) => f,
-                    None => u64::MAX,
-                },
-            ),
-            None => (self.next.rx, 0),
-        }
+        hide(rfc_open_ct);
+        let (has_prev, prev) = match &self.prev_rx {
+            Some(k) => (true, k),
+            None => (false, &self.cur.rx),
+        };
+        let (has_first, first) = match self.first_rx {
+            Some(f) => (true, f),
+            None => (false, 0),
+        };
+        open_sel_ct(pkt, o, largest, &self.cur.rx, &self.next.rx, prev, has_prev, self.phase, first, has_first)
     }
 
     /// The send step's state (`kp_tx_step`).
@@ -258,22 +275,30 @@ impl KeyPhase {
         ensures
             final(self).wf(),
             kp_tx_step(old(self).v(), final(self).v(), p@),
+            old(self).v().unacked_update matches Some(t) && acks_through(p@.frames, t) ==> final(self).v().unacked_update is None,
             old(b).n() - final(b).n() <= crate::datagram::plaintext_len(p@),
     {
+        assert forall|i: int| 0 <= i < p.frames@.len() implies crate::frame::frame_wf(#[trigger] p.frames@[i]@) by {
+            assert(p@.frames[i] == p.frames@[i]@);
+        }
+        self.tx = Ghost(self.tx@.push((p.pn, self.gen@)));
         proof {
+            lemma_hist_tx(old(self).v(), p@);
             assert(crate::payload::frames_view(p.frames@) =~= p@.frames);
             lemma_frames_len(p@.frames);
+            if let Some(t) = old(self).v().unacked_update {
+                if acks_through(p@.frames, t) {
+                    lemma_acks_from(p@.frames, old(self).v().first_rx->0, t);
+                }
+            }
         }
         self.sent = self.sent + 1;
         if self.first_tx.is_none() {
             self.first_tx = Some(p.pn);
         }
-        if self.unacked_update.is_some() {
-            if let Some(f) = self.first_rx {
-                proof { lemma_trigger_in_phase(p@.frames, self.unacked_update->0, Some(f)); }
-                if acks_from(p.frames.as_slice(), f, Tracked(b)) {
-                    self.unacked_update = None;
-                }
+        if let (Some(_), Some(f)) = (self.unacked_update, self.first_rx) {
+            if acks_from_e(p.frames.as_slice(), f, Tracked(b)) {
+                self.unacked_update = None;
             }
         }
     }
@@ -283,6 +308,7 @@ impl KeyPhase {
         requires
             old(self).wf(),
             hp_same(old(self).v().next, nn@),
+            old(self).v().prev_rx is None || old(self).v().first_rx is Some,
         ensures
             final(self).wf(),
             final(self).v() == rotated(old(self).v(), nn@, now, pto),
@@ -296,19 +322,38 @@ impl KeyPhase {
         self.first_rx = None;
         self.sent = 0;
         self.unacked_update = None;
+        self.top_older = self.top_prev;
+        self.top_prev = self.top;
+        self.gen = Ghost(self.gen@ + 1);
+        proof { lemma_hist_rotate(old(self).v(), nn@, now, pto); }
     }
 
-    /// The receive step after an open (`kp_rx_step`'s `Some` case).
-    fn on_opened(&mut self, pn: u64, sel: &KeySel, nn: &KeyPair, now: u64, pto: u64)
+    /// The receive step after an open (`kp_rx_step`'s `Some` case), and whether the packet ends the connection instead.
+    fn on_opened(&mut self, pn: u64, sel: &KeySel, nn: &KeyPair, now: u64, pto: u64) -> (r: bool)
         requires
             old(self).wf(),
             hp_same(old(self).v().next, nn@),
+            sel_of(old(self).v(), *sel, pn),
         ensures
             final(self).wf(),
             kp_rx_step(old(self).v(), final(self).v(), Some((pn, Err(0), *sel)), nn@, now, pto),
+            r == kp_refused(old(self).v(), *sel, pn),
     {
+        proof {
+            let r = Some((pn, Ok::<Seq<SpecFrame>, u64>(Seq::empty()), *sel));
+            lemma_hist_rx(self.v(), r, nn@, now, pto);
+        }
+        let refused = match sel {
+            KeySel::Cur => pn < self.top_prev,
+            KeySel::Next => self.unacked_update.is_some() || pn < self.top,
+            KeySel::Prev => pn < self.top_older,
+        };
+        if refused {
+            return true;
+        }
         match sel {
             KeySel::Cur => {
+                self.rx = Ghost(self.rx@.push((pn, self.gen@)));
                 if self.first_rx.is_none() {
                     self.prev_until = pto3(now, pto);
                 }
@@ -323,15 +368,23 @@ impl KeyPhase {
                     },
                 );
             },
-            KeySel::Prev => {},
-            KeySel::Next => {
-                if self.unacked_update.is_none() {
-                    self.rotate(nn, now, pto);
-                    self.first_rx = Some(pn);
-                    self.unacked_update = Some(pn);
+            KeySel::Prev => {
+                if self.top_prev < pn {
+                    self.top_prev = pn;
                 }
+                self.rx = Ghost(self.rx@.push((pn, (self.gen@ - 1) as nat)));
+            },
+            KeySel::Next => {
+                self.rotate(nn, now, pto);
+                self.rx = Ghost(self.rx@.push((pn, self.gen@)));
+                self.first_rx = Some(pn);
+                self.unacked_update = Some(pn);
             },
         }
+        if self.top < pn {
+            self.top = pn;
+        }
+        false
     }
 
     fn count_failure(&mut self, n: u64)
@@ -376,6 +429,12 @@ impl KeyPhase {
             sent: self.sent as nat,
             failed: self.failed_g@,
             unacked_update: self.unacked_update,
+            top: self.top,
+            top_prev: self.top_prev,
+            top_older: self.top_older,
+            gen: self.gen@,
+            rx: self.rx@,
+            tx: self.tx@,
         }
     }
 }
@@ -444,6 +503,7 @@ impl KeyPhaseApi for KeyPhase {
     }
 
     fn new(cur: KeyPair, next: KeyPair) -> (r: Self) {
+        proof { lemma_hist_init(cur@, next@); }
         KeyPhase {
             phase: false,
             cur,
@@ -456,6 +516,12 @@ impl KeyPhaseApi for KeyPhase {
             failed: 0,
             failed_g: Ghost(0),
             unacked_update: None,
+            top: 0,
+            top_prev: 0,
+            top_older: 0,
+            gen: Ghost(0),
+            rx: Ghost(Seq::empty()),
+            tx: Ghost(Seq::empty()),
         }
     }
 
@@ -469,61 +535,38 @@ impl KeyPhaseApi for KeyPhase {
         pto: u64,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (Result<Option<(u64, Vec<Frame>)>, (u64, u64)>, KeySel)) {
-        hide(rfc_open);
-        hide(rfc_open_ct);
-        hide(crate::payload::rfc_payload);
-        hide(rfc_decode_pn);
         let ghost v = self.v();
-        let (mut old, lim) = self.old_keys();
-        let (res, Ghost(w)) = open_ct_kp(pkt, o, &self.cur.rx, &self.next.rx, &old, self.phase, lim, largest);
-        old.wipe();
-        assert(old@ == keys_zero());
+        let ghost gsel = key_sel(v, kp_bit(pkt@, o as nat, v.cur.rx.hp), kp_pn(pkt@, o as nat, v.cur.rx.hp, largest));
+        let ghost gk = sel_keys(v, gsel);
+        let (res, Ghost(w)) = self.open_sel(pkt, o, largest);
         // `c_open_pkt`: the CT root's work and the payload's parse
-        tick(Tracked(b), 1421 * (pkt.len() as u64) + 240100);
-        assert(w + crate::payload::c_payload(pkt.len() as nat) <= 1421 * pkt.len() + 240100);
+        tick(Tracked(b), 1422 * (pkt.len() as u64) + 276420);
+        assert(w + c_payload(pkt@.len()) <= 1422 * pkt.len() + 276420);
         let ghost s = rfc_open_1rtt(pkt@, o as nat, v, largest);
-        let ghost sk = kp_choice(v.phase, lim, kp_bit(pkt@, o as nat, v.cur.rx.hp), kp_pn(pkt@, o as nat, v.cur.rx.hp, largest));
-        let ghost sel = key_sel(v, kp_bit(pkt@, o as nat, v.cur.rx.hp), kp_pn(pkt@, o as nat, v.cur.rx.hp, largest));
-        assert(choice_sel(sk) == sel);
-        let ghost ks = sel_keys(v, sel);
-        proof {
-            lemma_open_split(pkt@, PacketKind::OneRtt, o as nat, ks, largest);
-        }
-        assert(s == match rfc_open(pkt@, PacketKind::OneRtt, o as nat, sel_keys(v, sel), largest) {
+        assert(s == match rfc_open(pkt@, PacketKind::OneRtt, o as nat, gk, largest) {
             None => None,
-            Some((pn, r)) => Some((pn, if sel is Next && v.unacked_update is Some { Err(KEY_UPDATE_ERROR) } else { r }, sel)),
+            Some((pn, r)) => Some((pn, if kp_refused(v, gsel, pn) { Err(KEY_UPDATE_ERROR) } else { r }, gsel)),
         });
         match res {
-            // The packet was not authenticated: which keys it named is not known here (RFC 9001 §6.3), and no caller
-            // reads the selection of a dropped packet.
+            // §6.3: which keys failed is not told.
             None => {
+                proof {
+                    lemma_open_none(pkt@, PacketKind::OneRtt, o as nat, gk, largest);
+                }
                 self.count_failure(1);
                 (Ok(None), KeySel::Cur)
             },
-            Some((pn, b0, pt, c)) => {
-                let sel = sel_of(c);
-                //= https://www.rfc-editor.org/rfc/rfc9000#section-17.3.1
-                //# An endpoint MUST treat receipt of a
-                //# packet that has a non-zero value for these bits, after removing
-                //# both packet and header protection, as a connection error of type
-                //# PROTOCOL_VIOLATION.
-                let r = match opened_plain(b0, false, &pt, Ghost(rfc_open_ct(pkt@, o as nat, ks, largest)->Some_0.2)) {
-                    None => Err(PROTOCOL_VIOLATION),
-                    Some(p) => {
-                        let (r, Ghost(wp)) = parse_payload(p, PacketKind::OneRtt);
-                        // AEAD opens `p` to fewer bytes than the packet has: within the parse paid above.
-                        assert(wp <= crate::payload::c_payload(pkt.len() as nat)) by {
-                            lemma_open_ct_len(pkt@, o as nat, ks, largest);
-                        }
-                        r
-                    },
+            // The packet is authentic: which phase it is of may show.
+            Some((pn, b0, pt, code)) => {
+                let (r, _) = parse_opened(Ghost(pkt@), PacketKind::OneRtt, Ghost(o as nat), Ghost(gk), Ghost(largest), pn, b0, &pt);
+                let sel = if code == 0 {
+                    KeySel::Cur
+                } else if code == 1 {
+                    KeySel::Next
+                } else {
+                    KeySel::Prev
                 };
-                let ku = match sel {
-                    KeySel::Next => self.unacked_update.is_some(),
-                    _ => false,
-                };
-                self.on_opened(pn, &sel, nn, now, pto);
-                if ku {
+                if self.on_opened(pn, &sel, nn, now, pto) {
                     (Err((pn, KEY_UPDATE_ERROR)), sel)
                 } else {
                     match r {
@@ -582,6 +625,7 @@ impl KeyPhaseApi for KeyPhase {
 
     fn on_timeout(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) {
         if self.prev_rx.is_some() && self.first_rx.is_some() && now >= self.prev_until {
+            proof { lemma_hist_drop(self.v()); }
             retire(&mut self.prev_rx);
         }
     }

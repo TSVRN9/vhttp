@@ -320,6 +320,9 @@ pub open spec fn rfc_client_hello(body: Seq<u8>) -> Result<SpecClientHello, u64>
                 Err(ALERT_DECODE_ERROR)
             } else if ks matches Some(d) && rfc_key_shares(d) is None {
                 Err(ALERT_DECODE_ERROR)
+            } else if sn matches Some(d) && rfc_sn_twice(d) {
+                // 3b: RFC 6066 §3, one host_name at most.
+                Err(ALERT_ILLEGAL_PARAMETER)
             } else if f.legacy_version <= SSL30 {
                 // 4
                 //= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
@@ -486,6 +489,11 @@ pub open spec fn ch_ext_body_bad(x: Seq<SpecExt>) -> bool {
     ||| ks matches Some(d) && rfc_key_shares(d) is None
 }
 
+/// The server_name extension names two hosts (RFC 6066 §3).
+pub open spec fn ch_two_hosts(x: Seq<SpecExt>) -> bool {
+    spec_find(x, EXT_SERVER_NAME) matches Some(d) && rfc_sn_twice(d)
+}
+
 /// The extension set breaks RFC 8446 §9.2's required-extension rules, or lacks quic_transport_parameters (RFC 9001
 /// §8.2).
 pub open spec fn ch_missing_ext(x: Seq<SpecExt>) -> bool {
@@ -513,7 +521,7 @@ pub open spec fn ch_no_tls13(x: Seq<SpecExt>) -> bool {
 
 /// P3's rule-level reading of `rfc_client_hello`'s errors: a ClientHello is rejected with the alert of the
 /// rule it breaks, stated on the parsed fields and not by the check order: decode_error for syntax; illegal_parameter
-/// for the extension-block rules, a compression other than null, or a cookie (RFC 8446 §4.1.2, §4.2.2 and our
+/// for the extension-block rules, two host_names, a compression other than null, or a cookie (RFC 8446 §4.1.2, §4.2.2 and our
 /// Decision 5: none issued); protocol_version for legacy_version <= 0x0300 or no TLS 1.3 in supported_versions
 /// (RFC 8446 Appendix D.2, §4.2.1); PROTOCOL_VIOLATION for a non-empty legacy_session_id (RFC 9001 §8.4);
 /// missing_extension for a missing required extension (RFC 8446 §9.2, RFC 9001 §8.2).
@@ -524,7 +532,7 @@ pub open spec fn ch_err_rule(body: Seq<u8>, e: u64) -> bool {
             let x = rfc_ch_exts(f);
             ||| e == ALERT_DECODE_ERROR && ch_ext_body_bad(x)
             ||| e == ALERT_ILLEGAL_PARAMETER && (rfc_ch_ext_check(x) is Err || f.compression != seq![0u8]
-                || spec_find(x, EXT_COOKIE) is Some)
+                || spec_find(x, EXT_COOKIE) is Some || ch_two_hosts(x))
             ||| e == ALERT_PROTOCOL_VERSION && (f.legacy_version <= SSL30 || ch_no_tls13(x))
             ||| e == PROTOCOL_VIOLATION && f.legacy_session_id.len() != 0
             ||| e == ALERT_MISSING_EXTENSION && ch_missing_ext(x)
@@ -754,8 +762,8 @@ pub fn parse_client_hello(body: &[u8]) -> (r: Result<ClientHello, u64>)
         return Err(e);
     }
     // 3
-    let server_name = match ext_data(&x, EXT_SERVER_NAME) {
-        None => None,
+    let (server_name, two_hosts) = match ext_data(&x, EXT_SERVER_NAME) {
+        None => (None, false),
         Some(d) => match parse_server_name(d) {
             None => return Err(ALERT_DECODE_ERROR),
             Some(n) => n,
@@ -836,6 +844,10 @@ pub fn parse_client_hello(body: &[u8]) -> (r: Result<ClientHello, u64>)
         None => None,
         Some(d) => Some(slice_to_vec(d)),
     };
+    // 3b
+    if two_hosts {
+        return Err(ALERT_ILLEGAL_PARAMETER);
+    }
     // 4
     if f.legacy_version <= SSL30 {
         return Err(ALERT_PROTOCOL_VERSION);
