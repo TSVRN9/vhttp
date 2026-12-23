@@ -481,6 +481,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 r.view().slots[c].q,
             )),
             r.hist() == s.hist() || turn_events_ok(s.hist(), r.hist(), s.now_spec()),
+            // It receives nothing: after the clock and the pool there are sends alone; and the clock is the one it read.
+            part_quiet(s.hist(), r.hist(), s.now_spec(), r.now_spec()),
             server_ok(r.hist(), r.cfg_spec()),
             r.cfg_spec() == s.cfg_spec(),
             r.mem_len() <= MEM_TOTAL(),
@@ -506,25 +508,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let ghost v0 = u.view();
         proof {
             u.lemma_wf();
-            lemma_told_refl(v0);
-            lemma_explained_server_ok(v0, run@, units@);
-            lemma_explained_held(v0, run@, units@);
-            lemma_rested(v0);
-            lemma_grew_same(v0.backlog);
         }
         let ghost mut sched2 = sched@;
         if !u.stopping() || !u.holds(c) {
             proof {
-                assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
-                sched2 = lemma_sched_aside(sched@, v0, dgrams_next, v0.backlog, v0);
-                lemma_extends_push(run@, v0);
-                lemma_woven_push(sched@, sched2, run@, run@, units@, v0);
-                if placed(sched@) {
-                    reveal(run_aside);
-                    lemma_placed_push(sched@, sched2, v0, dgrams_next);
-                }
-                lemma_one_clock(v0, run@, units@);
-                lemma_mem_bounded(v0, u.mem_len(), u.tables_mem(), steps@);
+                sched2 = lemma_part_none(v0, sched@, dgrams_next, run@, units@, steps@, u.mem_len(), u.tables_mem());
             }
             return Server { u, cfg, last_now, dgrams_next, sched: Ghost(sched2), used: Ghost(0), steps, run, units, rx, held };
         }
@@ -563,6 +551,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             0
         };
         proof {
+            lemma_part_quiet(v0.hist, v4.hist, v0.last_now, now, e1, e2);
             u.lemma_wf();
             sched2 = lemma_part_done(v0, v2, v3, v4, e1, e2, c, end, tout, b3, b.n(), used, steps@, u.mem_len(), u.tables_mem(),
                 sched@, dgrams_next, run@, run2, r3, run4, units4);
@@ -1257,6 +1246,95 @@ proof fn lemma_part_done(
         reveal(run_aside);
         lemma_placed_push(r, q, v0, an);
     }
+    q
+}
+
+/// A stopping server's step in the history: the clock read, the pool, then sends alone.
+#[verifier::opaque]
+pub open spec fn part_quiet(h0: Seq<Ev>, h1: Seq<Ev>, last0: u64, last1: u64) -> bool {
+    if h1 == h0 {
+        last1 == last0
+    } else {
+        &&& h1[h0.len() as int] matches Ev::Clock { now, .. } && now == last1
+        &&& all_sent(h1, (h0.len() + 2) as int, h1.len() as int)
+    }
+}
+
+proof fn lemma_part_quiet(h0: Seq<Ev>, h1: Seq<Ev>, last0: u64, last1: u64, e1: Ev, e2: Ev)
+    requires
+        e1 matches Ev::Clock { now, .. } && now == last1,
+        h1.len() >= h0.len() + 2,
+        h1.take((h0.len() + 2) as int) == h0.push(e1).push(e2),
+        all_sent(h1, (h0.len() + 2) as int, h1.len() as int),
+    ensures
+        part_quiet(h0, h1, last0, last1),
+{
+    reveal(part_quiet);
+    let n = h0.len() as int;
+    assert(h1[n] == h1.take(n + 2)[n]);
+}
+
+proof fn lemma_part_quiet_same(h: Seq<Ev>, last: u64)
+    ensures
+        part_quiet(h, h, last, last),
+{
+    reveal(part_quiet);
+}
+
+/// `Server::part` on a slot that holds no connection: the server stays as it was, and its schedule gets one view more.
+proof fn lemma_part_none(
+    v0: SpecServer,
+    r: Run,
+    an: bool,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    steps: Seq<nat>,
+    mem: nat,
+    tables: nat,
+) -> (q: Run)
+    requires
+        units_inv(v0),
+        timers_armed(v0),
+        crate::theorem::mem_ok(v0),
+        v0.slots.dom().finite(),
+        mem == slots_mem(v0.slots) + tables,
+        tables <= mem_tables(),
+        mem <= MEM_TOTAL(),
+        run_at(r, v0, an),
+        woven(r, run),
+        explained(v0, run, units),
+    ensures
+        part_quiet(v0.hist, v0.hist, v0.last_now, v0.last_now),
+        server_ok(v0.hist, v0.cfg),
+        one_clock(v0.hist),
+        mem_bounded(Res { conns: slot_bytes(v0.slots), mem, steps }),
+        rested(v0),
+        told_kept(v0, v0),
+        run_at(q, v0, an),
+        run_aside(r, q),
+        asks_of(q.ts) == asks_of(r.ts),
+        backlog_served(q),
+        socket_asked(q),
+        woven(q, run),
+        sched_real(q, v0),
+        placed(r) ==> placed(q),
+{
+    lemma_part_quiet_same(v0.hist, v0.last_now);
+    lemma_told_refl(v0);
+    lemma_explained_server_ok(v0, run, units);
+    lemma_explained_held(v0, run, units);
+    lemma_rested(v0);
+    lemma_grew_same(v0.backlog);
+    assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
+    let q = lemma_sched_aside(r, v0, an, v0.backlog, v0);
+    lemma_extends_push(run, v0);
+    lemma_woven_push(r, q, run, run, units, v0);
+    if placed(r) {
+        reveal(run_aside);
+        lemma_placed_push(r, q, v0, an);
+    }
+    lemma_one_clock(v0, run, units);
+    lemma_mem_bounded(v0, mem, tables, steps);
     q
 }
 
