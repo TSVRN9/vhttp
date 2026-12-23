@@ -2020,9 +2020,9 @@ proof fn lemma_bc_done(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: Seq<V
 
 // ------------------------------------------------------------------ runs
 
-/// What a jump does to the locals: a call may change its destination and lent locals (`call_moves`), nothing else any.
+/// What a jump does to a slice behind a parameter (it keeps its length) and to the locals: a call may change its destination and lent locals (`call_moves`), nothing else any.
 pub open spec fn moved(m: MirCrate, b: Body, t: TerminatorKind, f1: Frame, f2: Frame) -> bool {
-    match t { TerminatorKind::Call { args, destination, .. } => call_moves(m, b, args@, destination, f1, f2), _ => f2 == f1 }
+    slens(m, b, f1, f2) && match t { TerminatorKind::Call { args, destination, .. } => call_moves(m, b, args@, destination, f1, f2), _ => f2 == f1 }
 }
 
 /// The place a typed drop names is a location.

@@ -47,6 +47,8 @@ pub enum Fact {
     CZ { c: usize, x: usize },
     Lt { i: Atom, n: Atom },
     Nz { x: usize },
+    /// Local `n` is the length of the slice behind the `&mut` parameter `l`.
+    Param { n: usize, l: usize },
 }
 
 /// The part of `v` after the first `n` steps of `path` (`Unit` where there is none).
@@ -82,8 +84,8 @@ pub open spec fn discr_at(a: Adt, k: int, x: u128) -> bool { 0 <= k < a.variants
 /// `v`'s variant, if it stores one, is `k`.
 pub open spec fn is_var(v: Val, k: int) -> bool { v matches Val::Adt(j, _) ==> j == k }
 
-/// `f` holds of `fr`.
-pub open spec fn says(m: MirCrate, f: Fact, fr: Frame) -> bool {
+/// `f` holds of `fr`, a frame of `b`.
+pub open spec fn says(m: MirCrate, b: Body, f: Fact, fr: Frame) -> bool {
     match f {
         Fact::Var { l, path, k } => l < fr.locals.len() && is_var(part(fr, l, path@), k as int),
         Fact::Len { n, l, path } => l < fr.locals.len() && (part(fr, l, path@) matches Val::Arr(vs) && (aval(fr, Atom::L(n)) matches Some(x) && x as nat == vs.len())),
@@ -93,10 +95,11 @@ pub open spec fn says(m: MirCrate, f: Fact, fr: Frame) -> bool {
         Fact::CZ { c, x } => aval(fr, Atom::L(c)) == Some(0u128) ==> nonzero(fr, Atom::L(x)),
         Fact::Lt { i, n } => less(fr, i, n),
         Fact::Nz { x } => nonzero(fr, Atom::L(x)),
+        Fact::Param { n, l } => mut_par(m, b, l as nat) && is_slice(m, pte(m, b.locals@[l as int].ty)) && (aval(fr, Atom::L(n)) matches Some(x) && x as nat == alen(fr.slots[l - 1])),
     }
 }
 
-pub open spec fn holds(m: MirCrate, fs: Seq<Fact>, fr: Frame) -> bool { forall|i: int| 0 <= i < fs.len() ==> says(m, #[trigger] fs[i], fr) }
+pub open spec fn holds(m: MirCrate, b: Body, fs: Seq<Fact>, fr: Frame) -> bool { forall|i: int| 0 <= i < fs.len() ==> says(m, b, #[trigger] fs[i], fr) }
 
 pub open spec fn atom_on(a: Atom, x: usize) -> bool { a == Atom::L(x) }
 
@@ -110,6 +113,7 @@ pub open spec fn mentions(f: Fact, x: usize) -> bool {
         Fact::CZ { c, x: y } => c == x || y == x,
         Fact::Lt { i, n } => atom_on(i, x) || atom_on(n, x),
         Fact::Nz { x: y } => y == x,
+        Fact::Param { n, .. } => n == x,
     }
 }
 
@@ -126,8 +130,8 @@ pub open spec fn hits(b: Body, f: Fact, x: Option<usize>, mu: bool) -> bool { ex
 
 /// A write that hits no local a fact mentions keeps the fact.
 pub proof fn lemma_keep(m: MirCrate, b: Body, f: Fact, f1: Frame, f2: Frame, x: Option<usize>, mu: bool)
-    requires says(m, f, f1), !hits(b, f, x, mu), rest_same(b, x, mu, f1, f2), f1.locals.len() == b.locals@.len(),
-    ensures says(m, f, f2),
+    requires says(m, b, f, f1), !hits(b, f, x, mu), rest_same(b, x, mu, f1, f2), slens(m, b, f1, f2), f1.locals.len() == b.locals@.len(),
+    ensures says(m, b, f, f2),
 {
     assert forall|k: usize| #[trigger] mentions(f, k) && k < f1.locals.len() implies f2.locals[k as int] == f1.locals[k as int] by {}
     let on = |a: Atom| match a { Atom::L(k) => mentions(f, k), _ => true };
@@ -139,15 +143,16 @@ pub proof fn lemma_keep(m: MirCrate, b: Body, f: Fact, f1: Frame, f2: Frame, x: 
         Fact::CZ { c, x } => assert(mentions(f, c) && mentions(f, x)),
         Fact::Lt { i, n } => assert(on(i) && on(n)),
         Fact::Nz { x } => assert(mentions(f, x)),
+        Fact::Param { n, l } => assert(mentions(f, n) && mut_par(m, b, l as nat)),
     }
 }
 
-/// A fact reads the locals only.
-pub proof fn lemma_locals(m: MirCrate, fs: Seq<Fact>, f1: Frame, f2: Frame)
-    requires holds(m, fs, f1), f1.locals == f2.locals,
-    ensures holds(m, fs, f2),
+/// A fact reads the locals and a slice's length only.
+pub proof fn lemma_locals(m: MirCrate, b: Body, fs: Seq<Fact>, f1: Frame, f2: Frame)
+    requires holds(m, b, fs, f1), f1.locals == f2.locals, slens(m, b, f1, f2),
+    ensures holds(m, b, fs, f2),
 {
-    assert forall|i: int| 0 <= i < fs.len() implies says(m, #[trigger] fs[i], f2) by { assert(says(m, fs[i], f1)); }
+    assert forall|i: int| 0 <= i < fs.len() implies says(m, b, #[trigger] fs[i], f2) by { assert(says(m, b, fs[i], f1)); }
 }
 
 // ------------------------------------------------------------------ places
@@ -174,7 +179,7 @@ pub open spec fn reach_val(fr: Frame, p: Place, n: nat) -> Option<Val> {
 
 /// `p` is readable in a frame where `fs` holds, and its first `n` projections are not UB.
 pub open spec fn at_place(m: MirCrate, b: Body, fs: Seq<Fact>, p: Place, fr: Frame, ini: Set<nat>, n: nat) -> bool {
-    fr_ok(m, b, fr, ini) && place_t(m, b, ini, p) is Some && holds(m, fs, fr) && no_ub_to(fr, p, n) && n <= p.projection@.len()
+    fr_ok(m, b, fr, ini) && place_t(m, b, ini, p) is Some && holds(m, b, fs, fr) && no_ub_to(fr, p, n) && n <= p.projection@.len()
 }
 
 /// Projection `n` of `p` is not UB where `fs` holds.
@@ -262,14 +267,14 @@ pub proof fn lemma_walk_push(v: Val, path: Seq<St>, s: St, n: nat)
 /// Rvalue `rv` is not UB where `fs` holds.
 pub open spec fn rv_g(m: MirCrate, b: Body, fs: Seq<Fact>, rv: Rvalue) -> bool {
     forall|fr: Frame, ini: Set<nat>, t: Ty| #![trigger fr_ok(m, b, fr, ini), arv_t(m, b, ini, rv, t)]
-        fr_ok(m, b, fr, ini) && arv_t(m, b, ini, rv, t) && rv_ok(m, b, rv) && holds(m, fs, fr) ==> !rv_ub(m, b, fr, rv)
+        fr_ok(m, b, fr, ini) && arv_t(m, b, ini, rv, t) && rv_ok(m, b, rv) && holds(m, b, fs, fr) ==> !rv_ub(m, b, fr, rv)
 }
 
 /// Statement `s` is not UB where `f0` holds, and leaves `f1`.
 pub open spec fn stmt_g(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, s: Statement) -> bool {
     forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), stmt_t(m, b, ini, s)]
-        fr_ok(m, b, fr, ini) && stmt_t(m, b, ini, s) && stmt_ok(m, b, s) && holds(m, f0, fr)
-            ==> !stmt_ub(m, b, fr, s) && (exec_stmt(m, b, fr, s) matches Some((f2, _, _)) && holds(m, f1, f2))
+        fr_ok(m, b, fr, ini) && stmt_t(m, b, ini, s) && stmt_ok(m, b, s) && holds(m, b, f0, fr)
+            ==> !stmt_ub(m, b, fr, s) && (exec_stmt(m, b, fr, s) matches Some((f2, _, _)) && holds(m, b, f1, f2))
 }
 
 /// The statements `ss` are typed from `ini` and in the subset.
@@ -280,8 +285,8 @@ pub open spec fn stmts_typed(m: MirCrate, b: Body, ini: Set<nat>, ss: Seq<Statem
 /// The first `n` statements are not UB where `f0` holds, and leave `f1`.
 pub open spec fn stmts_g(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, ss: Seq<Statement>, n: nat) -> bool {
     forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), stmts_typed(m, b, ini, ss)]
-        fr_ok(m, b, fr, ini) && stmts_typed(m, b, ini, ss) && holds(m, f0, fr)
-            ==> !stmts_ub(m, b, fr, ss, n) && (exec_stmts(m, b, fr, ss, n) matches Some((f2, _, _)) && holds(m, f1, f2))
+        fr_ok(m, b, fr, ini) && stmts_typed(m, b, ini, ss) && holds(m, b, f0, fr)
+            ==> !stmts_ub(m, b, fr, ss, n) && (exec_stmts(m, b, fr, ss, n) matches Some((f2, _, _)) && holds(m, b, f1, f2))
 }
 
 pub proof fn lemma_stmts_g(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, f2: Seq<Fact>, ss: Seq<Statement>, n: nat)
@@ -294,8 +299,8 @@ pub proof fn lemma_stmts_g(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, f
     hide(holds);
     hide(stmt_ub);
     assert forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), stmts_typed(m, b, ini, ss)]
-        fr_ok(m, b, fr, ini) && stmts_typed(m, b, ini, ss) && holds(m, f0, fr)
-            implies !stmts_ub(m, b, fr, ss, n + 1) && (exec_stmts(m, b, fr, ss, n + 1) matches Some((g, _, _)) && holds(m, f2, g)) by {
+        fr_ok(m, b, fr, ini) && stmts_typed(m, b, ini, ss) && holds(m, b, f0, fr)
+            implies !stmts_ub(m, b, fr, ss, n + 1) && (exec_stmts(m, b, fr, ss, n + 1) matches Some((g, _, _)) && holds(m, b, f2, g)) by {
         lemma_stmts(m, b, fr, ini, ss, n);
         let f = exec_stmts(m, b, fr, ss, n)->Some_0.0;
         assert(fr_ok(m, b, f, ini_after(ini, ss, n)) && stmt_t(m, b, ini_after(ini, ss, n), ss[n as int]));
@@ -318,31 +323,31 @@ pub open spec fn own_ub(fr: Frame, t: TerminatorKind) -> bool {
 pub type Edge = (usize, Vec<Fact>);
 
 /// Edge `e` goes to `x`, and its facts hold there.
-pub open spec fn edge_to(m: MirCrate, e: Edge, x: nat, fr: Frame) -> bool { e.0 as nat == x && holds(m, e.1@, fr) }
+pub open spec fn edge_to(m: MirCrate, b: Body, e: Edge, x: nat, fr: Frame) -> bool { e.0 as nat == x && holds(m, b, e.1@, fr) }
 
 /// `t` is not UB where `fs` holds, and each jump it makes is an edge of `es`.
 pub open spec fn term_g(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: TerminatorKind, es: Seq<Edge>) -> bool {
     forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), term_t(m, pol, b, ini, t)]
-        fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, fs, fr) ==> term_at(m, pol, b, t, es, fr)
+        fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, b, fs, fr) ==> term_at(m, pol, b, t, es, fr)
 }
 
 /// `term_g` at one frame. A call with no return target is refused.
 pub open spec fn term_at(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, es: Seq<Edge>, fr: Frame) -> bool {
     !own_ub(fr, t) && !(t matches TerminatorKind::Call { target: None, .. }) && forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(x, f2, _, _) && moved(m, b, t, fr, f2))
-        ==> goes(m, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1)
+        ==> goes(m, b, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1)
 }
 
-pub open spec fn goes(m: MirCrate, es: Seq<Edge>, x: nat, fr: Frame) -> bool { exists|i: int| 0 <= i < es.len() && edge_to(m, #[trigger] es[i], x, fr) }
+pub open spec fn goes(m: MirCrate, b: Body, es: Seq<Edge>, x: nat, fr: Frame) -> bool { exists|i: int| 0 <= i < es.len() && edge_to(m, b, #[trigger] es[i], x, fr) }
 
 /// Each edge's target is in `rg`, and the facts there hold wherever the edge's do.
-pub open spec fn edges_in(m: MirCrate, es: Seq<Edge>, rg: Set<nat>, at: spec_fn(nat) -> Seq<Fact>) -> bool {
-    forall|i: int| 0 <= i < es.len() ==> rg.contains((#[trigger] es[i]).0 as nat) && forall|fr: Frame| #[trigger] holds(m, es[i].1@, fr) ==> holds(m, at(es[i].0 as nat), fr)
+pub open spec fn edges_in(m: MirCrate, b: Body, es: Seq<Edge>, rg: Set<nat>, at: spec_fn(nat) -> Seq<Fact>) -> bool {
+    forall|i: int| 0 <= i < es.len() ==> rg.contains((#[trigger] es[i]).0 as nat) && forall|fr: Frame| #[trigger] holds(m, b, es[i].1@, fr) ==> holds(m, b, at(es[i].0 as nat), fr)
 }
 
 /// Block `blk`, entered with `fs`: its statements and terminator are guarded, and each edge gives its target what it needs.
 pub open spec fn block_g(m: MirCrate, pol: CallPolicy, b: Body, blk: BasicBlock, fs: Seq<Fact>, rg: Set<nat>, at: spec_fn(nat) -> Seq<Fact>) -> bool {
-    exists|f1: Seq<Fact>, es: Seq<Edge>| #![trigger stmts_g(m, b, fs, f1, blk.statements@, blk.statements@.len()), edges_in(m, es, rg, at)]
-        stmts_g(m, b, fs, f1, blk.statements@, blk.statements@.len()) && term_g(m, pol, b, f1, blk.terminator.kind, es) && edges_in(m, es, rg, at)
+    exists|f1: Seq<Fact>, es: Seq<Edge>| #![trigger stmts_g(m, b, fs, f1, blk.statements@, blk.statements@.len()), edges_in(m, b, es, rg, at)]
+        stmts_g(m, b, fs, f1, blk.statements@, blk.statements@.len()) && term_g(m, pol, b, f1, blk.terminator.kind, es) && edges_in(m, b, es, rg, at)
 }
 
 /// The blocks `rg` of `insts[j]` are guarded, with the facts `at(bb)` at each one's entry and none at the body's.
@@ -372,7 +377,7 @@ pub open spec fn cx_ok(c: Cx) -> bool { typed(c.m, c.pol, c.s, c.rs, c.at) && gu
 
 /// Block `bb` of `insts[j]` is checked, and `fr` meets the types and facts at its entry.
 pub open spec fn enters(c: Cx, j: nat, bb: nat, fr: Frame) -> bool {
-    c.s.contains(j) && (c.rs)(j).contains(bb) && (c.rg)(j).contains(bb) && fr_ok(c.m, inst_body(c.m, j)->Some_0, fr, (c.at)(j)(bb)) && holds(c.m, (c.fa)(j)(bb), fr)
+    c.s.contains(j) && (c.rs)(j).contains(bb) && (c.rg)(j).contains(bb) && fr_ok(c.m, inst_body(c.m, j)->Some_0, fr, (c.at)(j)(bb)) && holds(c.m, inst_body(c.m, j)->Some_0, (c.fa)(j)(bb), fr)
 }
 
 /// The induction hypothesis at fuel `f`: no run from a checked block meets UB.
@@ -566,18 +571,18 @@ proof fn lemma_ub_join(m: MirCrate, pol: CallPolicy, b: Body, bb: nat, fr: Frame
 }
 
 /// Where the terminator of a checked block jumps, the target is checked and its facts hold.
-proof fn lemma_edge(m: MirCrate, es: Seq<Edge>, rg: Set<nat>, at: spec_fn(nat) -> Seq<Fact>, x: nat, fr: Frame)
-    requires edges_in(m, es, rg, at), goes(m, es, x, fr),
-    ensures rg.contains(x), holds(m, at(x), fr),
+proof fn lemma_edge(m: MirCrate, b: Body, es: Seq<Edge>, rg: Set<nat>, at: spec_fn(nat) -> Seq<Fact>, x: nat, fr: Frame)
+    requires edges_in(m, b, es, rg, at), goes(m, b, es, x, fr),
+    ensures rg.contains(x), holds(m, b, at(x), fr),
 {
     hide(holds);
-    let i = choose|i: int| 0 <= i < es.len() && edge_to(m, #[trigger] es[i], x, fr);
-    assert(holds(m, es[i].1@, fr));
+    let i = choose|i: int| 0 <= i < es.len() && edge_to(m, b, #[trigger] es[i], x, fr);
+    assert(holds(m, b, es[i].1@, fr));
 }
 
 proof fn lemma_stmts_at(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, ss: Seq<Statement>, fr: Frame, ini: Set<nat>)
-    requires stmts_g(m, b, f0, f1, ss, ss.len()), fr_ok(m, b, fr, ini), stmts_typed(m, b, ini, ss), holds(m, f0, fr),
-    ensures !stmts_ub(m, b, fr, ss, ss.len()), exec_stmts(m, b, fr, ss, ss.len()) matches Some((f2, _, _)) && holds(m, f1, f2),
+    requires stmts_g(m, b, f0, f1, ss, ss.len()), fr_ok(m, b, fr, ini), stmts_typed(m, b, ini, ss), holds(m, b, f0, fr),
+    ensures !stmts_ub(m, b, fr, ss, ss.len()), exec_stmts(m, b, fr, ss, ss.len()) matches Some((f2, _, _)) && holds(m, b, f1, f2),
 {
     hide(fr_ok);
     hide(stmts_typed);
@@ -587,7 +592,7 @@ proof fn lemma_stmts_at(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, ss: 
 }
 
 proof fn lemma_term_at(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: TerminatorKind, es: Seq<Edge>, fr: Frame, ini: Set<nat>)
-    requires term_g(m, pol, b, fs, t, es), fr_ok(m, b, fr, ini), term_t(m, pol, b, ini, t), term_ok(m, pol, b, t), holds(m, fs, fr),
+    requires term_g(m, pol, b, fs, t, es), fr_ok(m, b, fr, ini), term_t(m, pol, b, ini, t), term_ok(m, pol, b, t), holds(m, b, fs, fr),
     ensures term_at(m, pol, b, t, es, fr),
 {
     hide(fr_ok);
@@ -612,8 +617,8 @@ proof fn lemma_block_typed(m: MirCrate, pol: CallPolicy, b: Body, blk: BasicBloc
 /// What `block_g` says of a block's run from a frame it may be entered with.
 proof fn lemma_block_at(m: MirCrate, pol: CallPolicy, b: Body, blk: BasicBlock, ini: Set<nat>, iat: spec_fn(nat) -> Set<nat>, fs: Seq<Fact>, rg: Set<nat>,
     at: spec_fn(nat) -> Seq<Fact>, fr: Frame) -> (es: Seq<Edge>)
-    requires block_g(m, pol, b, blk, fs, rg, at), block_ok(m, pol, b, blk), block_t(m, pol, b, blk, ini, iat), fr_ok(m, b, fr, ini), holds(m, fs, fr),
-    ensures edges_in(m, es, rg, at), !stmts_ub(m, b, fr, blk.statements@, blk.statements@.len()),
+    requires block_g(m, pol, b, blk, fs, rg, at), block_ok(m, pol, b, blk), block_t(m, pol, b, blk, ini, iat), fr_ok(m, b, fr, ini), holds(m, b, fs, fr),
+    ensures edges_in(m, b, es, rg, at), !stmts_ub(m, b, fr, blk.statements@, blk.statements@.len()),
         exec_stmts(m, b, fr, blk.statements@, blk.statements@.len()) matches Some((f1, _, _)) && term_at(m, pol, b, blk.terminator.kind, es, f1),
 {
     hide(fr_ok);
@@ -633,8 +638,8 @@ proof fn lemma_block_at(m: MirCrate, pol: CallPolicy, b: Body, blk: BasicBlock, 
     hide(block_t);
     hide(ini_after);
     let ss = blk.statements@;
-    let (f1, es) = choose|f1: Seq<Fact>, es: Seq<Edge>| #![trigger stmts_g(m, b, fs, f1, ss, ss.len()), edges_in(m, es, rg, at)]
-        stmts_g(m, b, fs, f1, ss, ss.len()) && term_g(m, pol, b, f1, blk.terminator.kind, es) && edges_in(m, es, rg, at);
+    let (f1, es) = choose|f1: Seq<Fact>, es: Seq<Edge>| #![trigger stmts_g(m, b, fs, f1, ss, ss.len()), edges_in(m, b, es, rg, at)]
+        stmts_g(m, b, fs, f1, ss, ss.len()) && term_g(m, pol, b, f1, blk.terminator.kind, es) && edges_in(m, b, es, rg, at);
     lemma_block_typed(m, pol, b, blk, ini, iat);
     lemma_stmts_at(m, b, fs, f1, ss, fr, ini);
     lemma_block_stmts(m, pol, b, blk, fr, ini, iat);
@@ -655,8 +660,8 @@ proof fn lemma_guarded_block(c: Cx, j: nat, bb: nat)
 
 /// A jump of a checked terminator goes to a checked block whose facts hold.
 proof fn lemma_jump(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, es: Seq<Edge>, rg: Set<nat>, at: spec_fn(nat) -> Seq<Fact>, f1: Frame, fuel: nat, x: nat, f2: Frame)
-    requires term_at(m, pol, b, t, es, f1), edges_in(m, es, rg, at), step_term(m, pol, b, t, f1, fuel) matches Step::Jump(y, g, _, _) && y == x && g == f2, moved(m, b, t, f1, f2),
-    ensures rg.contains(x), holds(m, at(x), f2),
+    requires term_at(m, pol, b, t, es, f1), edges_in(m, b, es, rg, at), step_term(m, pol, b, t, f1, fuel) matches Step::Jump(y, g, _, _) && y == x && g == f2, moved(m, b, t, f1, f2),
+    ensures rg.contains(x), holds(m, b, at(x), f2),
 {
     hide(holds);
     hide(step_term);
@@ -664,8 +669,8 @@ proof fn lemma_jump(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, es
     hide(goes);
     hide(own_ub);
     hide(moved);
-    assert(goes(m, es, x, f2));
-    lemma_edge(m, es, rg, at, x, f2);
+    assert(goes(m, b, es, x, f2));
+    lemma_edge(m, b, es, rg, at, x, f2);
 }
 
 /// `uih` at one block.
@@ -680,7 +685,7 @@ proof fn lemma_uih_at(c: Cx, j: nat, bb: nat, fr: Frame, f: nat)
 
 /// The rest of the run, after a jump, meets no UB.
 proof fn lemma_rest(c: Cx, j: nat, t: TerminatorKind, es: Seq<Edge>, out: Set<nat>, f1: Frame, fuel: nat, x: nat, f2: Frame)
-    requires fuel > 0, uih(c, (fuel - 1) as nat), c.s.contains(j), term_at(c.m, c.pol, inst_body(c.m, j)->Some_0, t, es, f1), edges_in(c.m, es, (c.rg)(j), (c.fa)(j)),
+    requires fuel > 0, uih(c, (fuel - 1) as nat), c.s.contains(j), term_at(c.m, c.pol, inst_body(c.m, j)->Some_0, t, es, f1), edges_in(c.m, inst_body(c.m, j)->Some_0, es, (c.rg)(j), (c.fa)(j)),
         succs_ini(t, out, (c.at)(j)), succs_in(t, (c.rs)(j)), fr_ok(c.m, inst_body(c.m, j)->Some_0, f2, out), moved(c.m, inst_body(c.m, j)->Some_0, t, f1, f2),
         step_term(c.m, c.pol, inst_body(c.m, j)->Some_0, t, f1, fuel) matches Step::Jump(y, g, _, _) && y == x && g == f2,
     ensures !block_ub(c.m, c.pol, inst_body(c.m, j)->Some_0, x, f2, (fuel - 1) as nat),
@@ -706,7 +711,7 @@ proof fn lemma_rest(c: Cx, j: nat, t: TerminatorKind, es: Seq<Edge>, out: Set<na
 /// A checked terminator and the rest of the run after it meet no UB.
 proof fn lemma_uterm(c: Cx, j: nat, t: TerminatorKind, es: Seq<Edge>, ini: Set<nat>, f1: Frame, fuel: nat)
     requires fuel > 0, cx_ok(c), uih(c, (fuel - 1) as nat), tih(c.m, c.pol, c.s, c.rs, c.at, (fuel - 1) as nat), c.s.contains(j),
-        term_at(c.m, c.pol, inst_body(c.m, j)->Some_0, t, es, f1), edges_in(c.m, es, (c.rg)(j), (c.fa)(j)),
+        term_at(c.m, c.pol, inst_body(c.m, j)->Some_0, t, es, f1), edges_in(c.m, inst_body(c.m, j)->Some_0, es, (c.rg)(j), (c.fa)(j)),
         term_ok(c.m, c.pol, inst_body(c.m, j)->Some_0, t), term_t(c.m, c.pol, inst_body(c.m, j)->Some_0, ini, t),
         callees_in(c.m, c.pol, inst_body(c.m, j)->Some_0, t, c.s), succs_ini(t, ini_term(ini, t), (c.at)(j)), succs_in(t, (c.rs)(j)),
         fr_ok(c.m, inst_body(c.m, j)->Some_0, f1, ini),

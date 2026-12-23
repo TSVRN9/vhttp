@@ -183,7 +183,7 @@ fn x_pstep(m: &MirCrate, tb: &Tabs, b: &Body, ini: &Vec<bool>, st: (Ty, Option<u
     }
 }
 
-fn x_mut_par(m: &MirCrate, tb: &Tabs, b: &Body, k: usize) -> (r: bool)
+pub fn x_mut_par(m: &MirCrate, tb: &Tabs, b: &Body, k: usize) -> (r: bool)
     requires tabs_ok(*m, *tb),
     ensures r == mut_par(*m, *b, k as nat),
 {
@@ -530,7 +530,7 @@ fn x_rv_t(m: &MirCrate, tb: &Tabs, b: &Body, ini: &Vec<bool>, rv: &Rvalue, t: Ty
 }
 
 /// `t` is a `&mut` slice.
-fn x_mslice(m: &MirCrate, tb: &Tabs, t: Option<Ty>) -> (r: bool)
+pub fn x_mslice(m: &MirCrate, tb: &Tabs, t: Option<Ty>) -> (r: bool)
     requires tabs_ok(*m, *tb),
     ensures r == (t matches Some(u) && mslice(*m, u)),
 {
