@@ -6,7 +6,7 @@ use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::p10a::{initial_of, is_token, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet, token_check, Token};
+use quic::api_spec::p10a::{is_token, retry_token, token_check, Token};
 #[cfg(verus_keep_ghost)]
 use quic::codes::*;
 #[cfg(verus_keep_ghost)]
@@ -25,31 +25,21 @@ pub open spec fn plain_key() -> Seq<u8> {
 //# For this design to work,
 //# the token MUST be covered by integrity protection against
 //# modification or falsification by clients.
-/// MM-92: `h[at]` is a Retry whose token is made with a key of zeros. The statement takes it: it never says where `cfg.retry_key` comes
-/// from. (`Server::boot` ensures that it was drawn; a reader of `master` does not see that.)
-pub proof fn lemma_known_key_retry(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, dcid: Seq<u8>, scid: Seq<u8>, tok: Seq<u8>, c: Seq<u8>)
+/// MM-92 (fixed): the key of the Retry tokens is 32 zero bytes, which the random source did not draw before the first clock read.
+pub proof fn lemma_known_key_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res)
     requires
         cfg.retry_key == plain_key(),
-        0 < at < h.len() && h[at - 1] is Recv && ev_peer(h[at]) == ev_peer(h[at - 1]),
-        ev_data(h[at]).len() <= ev_data(h[at - 1]).len(),
-        ev_data(h[at - 1]).len() >= MIN_INITIAL_DATAGRAM,
-        token_in(h, cfg, at - 1) is NotOurs,
-        initial_of(ev_data(h[at - 1])) == Some((dcid, scid, tok)),
-        forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at - 1, dcid),
-        was_drawn(h, at, Use::Id, c) && c != dcid,
-        ev_data(h[at]) == rfc_retry_packet(
-            scid,
-            c,
-            retry_token(plain_key(), (retry_stamp(ev_now(h[at])) + retry_ttl_us()) as u64, ev_peer(h[at - 1]).b@, dcid),
-            dcid,
-        ),
+        forall|q: int| 0 <= q < h.len() && tick_of(h, q) == 0 ==> ((#[trigger] h[q]) matches Ev::Rand { bytes } ==> bytes.len() < 48 || bytes.subrange(
+            16,
+            48,
+        ) != plain_key()),
     ensures
-        sent_for(h, cfg, ls, at),
+        !master(h, cfg, ls, r),
 {
-    assert(retry_ok(h, cfg, ls, at));
+    assert(!key_drawn(h, cfg));
 }
 
-/// MM-92: and with that key a client makes its own token, which is one of ours.
+/// What was wrong with it: with that key a client makes its own token, which is one of ours.
 pub proof fn lemma_forged_token(addr: Seq<u8>, now: u64, e: u64, o: Seq<u8>)
     requires
         o.len() <= 20 && addr.len() <= 32,
@@ -113,7 +103,7 @@ pub proof fn lemma_token_validates_nothing(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     reveal_with_fuel(frames_out, 2);
 }
 
-/// The findings of this file, for `account::lemma_account_findings`: about the datagram `h[at]`, and `h[at - 1]` before it.
+/// The findings of this file, for `account::lemma_account_findings`: about the datagram `h[at]`.
 pub proof fn lemma_retry_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, c: Seq<u8>, e: u64)
 {
     if (forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Refused)) && tls(h, cfg, l, a).2 is None && peer_params(tls(h, cfg, l, a).1) is None {
@@ -127,15 +117,6 @@ pub proof fn lemma_retry_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     }
     if c.len() <= 20 {
         lemma_forged_token(Seq::new(18, |i: int| 0u8), e, e, c);
-    }
-    if initial_of(ev_data(h[at - 1])) is Some {
-        let (dcid, scid, tok) = initial_of(ev_data(h[at - 1]))->Some_0;
-        let t = retry_token(plain_key(), (retry_stamp(ev_now(h[at])) + retry_ttl_us()) as u64, ev_peer(h[at - 1]).b@, dcid);
-        if cfg.retry_key == plain_key() && 0 < at < h.len() && h[at - 1] is Recv && ev_peer(h[at]) == ev_peer(h[at - 1]) && ev_data(h[at]).len()
-            <= ev_data(h[at - 1]).len() && ev_data(h[at - 1]).len() >= MIN_INITIAL_DATAGRAM && token_in(h, cfg, at - 1) is NotOurs
-            && was_drawn(h, at, Use::Id, c) && c != dcid && ev_data(h[at]) == rfc_retry_packet(scid, c, t, dcid) {
-            lemma_known_key_retry(h, cfg, Seq::empty(), at, dcid, scid, tok, c);
-        }
     }
 }
 

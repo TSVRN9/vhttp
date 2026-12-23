@@ -10,95 +10,78 @@ use quic::frame::SpecFrame;
 
 verus! {
 
-/// `d` is owed at each clock read from the `m`-th to the last one it may be, and no turn's pool was at fault.
-pub open spec fn owed_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, d: Duty) -> bool {
+/// From the `m`-th clock read to the `n`-th the connection has `d` to do, and nothing of a stream's bytes goes out meanwhile.
+pub open spec fn long_debt(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty) -> bool {
     let c = clocks(h);
-    let n = m + stall_turns() * rounds(cfg, d);
-    &&& 0 <= m && n < c.len()
-    &&& forall|k: int| m <= k <= n ==> #[trigger] owes_at(h, cfg, ls[j], c[k], d)
-    &&& forall|q: int| c[m] <= q < c[n] ==> !#[trigger] unlucky(h, ls, q)
-}
-
-/// MM-64 (fixed): a server that is never idle ignores a whole request, or a due ACK, probe or close, while it does other things.
-pub proof fn lemma_never_answered_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, d: Duty)
-    requires
-        0 <= j < ls.len(),
-        owed_on(h, cfg, ls, j, m, d),
-    ensures
-        !accounts(h, cfg, ls),
-{
-    let c = clocks(h);
-    assert(owes_at(h, cfg, ls[j], c[m], d));
-    assert(!moves(h, cfg, ls, j, m, d));
-}
-
-/// What `d` waits for is missing at the clock read `h[at]`: bytes of another response wait, or the window is full.
-pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, d: Duty) -> bool {
-    until_tick(l, at) matches Some(a) && match d {
-        Duty::Reply(_) => clogged(h.take(at), l, a),
-        Duty::Stream(..) | Duty::Crypto(..) | Duty::Done | Duty::Challenge | Duty::Reset(_) | Duty::Retire(_) | Duty::Credit(_) | Duty::Echo(
-            ..,
-        ) => !may_go(h.take(at), cfg, l, a),
-        _ => false,
-    }
-}
-
-/// It is, at one clock read of the stretch from the `m`-th.
-pub open spec fn once_held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, d: Duty) -> bool {
-    exists|k: int| m < k <= m + stall_turns() * rounds(cfg, d) && #[trigger] held_up(h, cfg, l, clocks(h)[k], d)
+    &&& 0 <= m <= n < c.len()
+    &&& forall|k: int| m <= k <= n ==> #[trigger] in_debt(h, cfg, ls[j], c[k], d)
+    &&& d is Stream || d is Crypto ==> !sent_between(ls[j], c[m], c[n])
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
 //# The server MUST send a HANDSHAKE_DONE
 //# frame as soon as the handshake is complete.
-/// MM-74: `moves` is content with one clock read at which `d` is not owed, and what cannot go at that moment is not. So a server
-/// need never answer request `id` while the client makes others: one of their responses half sent, once in the stretch, is enough. It
-/// need never send HANDSHAKE_DONE, a reset or credit either, if it fills the window with other data once in the stretch.
-pub proof fn lemma_excused_by_others(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, d: Duty)
+/// MM-74 (fixed): a server was excused by one clock read at which something else, a response half sent or a full window, held `d`
+/// back. Now the turns in which it could have done `d` count, whatever held it back in others of the same stretch.
+pub proof fn lemma_excused_by_others_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty)
     requires
         0 <= j < ls.len(),
-        forall|m: int| 0 <= m && m + stall_turns() * rounds(cfg, d) < clocks(h).len() ==> #[trigger] once_held_up(h, cfg, ls[j], m, d),
-    ensures
-        forall|m: int| 0 <= m < clocks(h).len() ==> #[trigger] moves(h, cfg, ls, j, m, d),
-{
-    assert forall|m: int| 0 <= m < clocks(h).len() implies #[trigger] moves(h, cfg, ls, j, m, d) by {
-        if m + stall_turns() * rounds(cfg, d) < clocks(h).len() {
-            assert(once_held_up(h, cfg, ls[j], m, d));
-            let k = choose|k: int| m < k <= m + stall_turns() * rounds(cfg, d) && #[trigger] held_up(h, cfg, ls[j], clocks(h)[k], d);
-            assert(!owes_at(h, cfg, ls[j], clocks(h)[k], d));
-        }
-    }
-}
-
-/// At the clock read `h[at]` one answer to challenge `x` is on its way: more came than were answered.
-pub open spec fn one_behind(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, x: Seq<u8>, y: Addr) -> bool {
-    until_tick(l, at) matches Some(a) && !(a.last() is Gone) && {
-        let g = h.take(at);
-        &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && may_go(g, cfg, l, a) && roomy(g, cfg, l, a, g.len(), y)
-        &&& times_at(frames_out(g, a), SpecFrame::PathResponse(x), y) + 1 == times_at(frames_in(g, a), SpecFrame::PathChallenge(x), y)
-    }
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
-//# An endpoint SHOULD NOT probe a new path with packets containing a
-//# PATH_CHALLENGE frame more frequently than it would send an Initial
-//# packet.
-/// MM-75, too strict: a duty that comes back is one duty (`Echo(x, y)`; `Credit` and `Probe` likewise). A client that sends the
-/// challenge `x` in every packet, which a server cannot help, is answered each time a turn later, and the server is refused.
-pub proof fn lemma_answered_late_refused(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, x: Seq<u8>, y: Addr)
-    requires
-        0 <= j < ls.len(),
-        0 <= m && m + stall_turns() < clocks(h).len(),
-        forall|k: int| m <= k <= m + stall_turns() ==> one_behind(h, cfg, ls[j], #[trigger] clocks(h)[k], x, y),
-        forall|q: int| clocks(h)[m] <= q < clocks(h)[m + stall_turns()] ==> !#[trigger] unlucky(h, ls, q),
+        long_debt(h, cfg, ls, j, m, n, d),
+        chances(h, cfg, ls, j, m, n, d) > stall_turns() * rounds(cfg, d),
     ensures
         !accounts(h, cfg, ls),
 {
-    let d = Duty::Echo(x, y);
-    assert forall|k: int| m <= k <= m + stall_turns() * rounds(cfg, d) implies #[trigger] owes_at(h, cfg, ls[j], clocks(h)[k], d) by {
-        assert(one_behind(h, cfg, ls[j], clocks(h)[k], x, y));
+    assert(!moves(h, cfg, ls, j, m, n, d));
+}
+
+/// Every turn of a stretch in which `d` is owed, and no pool was at fault, counts.
+proof fn lemma_all_count(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty)
+    requires
+        0 <= m <= n < clocks(h).len(),
+        forall|k: int| m <= k < n ==> #[trigger] owes_at(h, cfg, ls[j], clocks(h)[k], d),
+        forall|k: int, q: int| m <= k < n && #[trigger] clocks(h)[k] <= q < clocks(h)[k + 1] ==> !#[trigger] unlucky(h, ls, q),
+    ensures
+        chances(h, cfg, ls, j, m, n, d) == n - m,
+    decreases n - m,
+{
+    if m < n {
+        lemma_all_count(h, cfg, ls, j, m, n - 1, d);
+        assert(owes_at(h, cfg, ls[j], clocks(h)[n - 1], d));
+        assert(clocks(h)[(n - 1) + 1] == clocks(h)[n]);
     }
-    lemma_never_answered_rejects(h, cfg, ls, j, m, d);
+}
+
+/// MM-64 (fixed): a server that is never idle ignores a whole request, or a due ACK, probe or close, while it does other things.
+pub proof fn lemma_never_answered_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty)
+    requires
+        0 <= j < ls.len(),
+        0 <= m && n == m + stall_turns() * rounds(cfg, d) + 1 && n < clocks(h).len(),
+        !(d is Stream) && !(d is Crypto),
+        forall|k: int| m <= k <= n ==> #[trigger] owes_at(h, cfg, ls[j], clocks(h)[k], d),
+        forall|k: int, q: int| m <= k < n && #[trigger] clocks(h)[k] <= q < clocks(h)[k + 1] ==> !#[trigger] unlucky(h, ls, q),
+    ensures
+        !accounts(h, cfg, ls),
+{
+    lemma_all_count(h, cfg, ls, j, m, n, d);
+    assert forall|k: int| m <= k <= n implies #[trigger] in_debt(h, cfg, ls[j], clocks(h)[k], d) by {
+        assert(owes_at(h, cfg, ls[j], clocks(h)[k], d));
+    }
+    lemma_excused_by_others_rejects(h, cfg, ls, j, m, n, d);
+}
+
+/// MM-75 (fixed), which was too strict: a client that sends the challenge `x` in every packet was one debt never paid. Each packet's
+/// is its own now (act `n`), and the answer act `m` sent ends it.
+pub proof fn lemma_answered_late_rejects(h: Seq<Ev>, a: Seq<Act>, n: int, m: int, x: Seq<u8>)
+    requires
+        0 <= n < m < a.len(),
+        a[n] is Opened,
+        a[m] matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == ev_peer(h[a[n]->Opened_at]) && times_in(
+            frames_of(0, ev_peer(h[at]), ps),
+            SpecFrame::PathResponse(x),
+        ) > 0,
+    ensures
+        !owes_echo(h, a, n, x),
+{
 }
 
 /// MM-66 (fixed): `unlucky` excused a turn whose pool held too few IDs not in use "already", but looked for them among all the
@@ -119,19 +102,6 @@ pub proof fn lemma_excused_later_rejects(h: Seq<Ev>, ls: Seq<Life>, r: int)
             0 <= c2 < n_cands() && c2 != c && #[trigger] cand(bytes, c2) == cand(bytes, c),
     );
     assert(bad =~= Set::<int>::empty());
-}
-
-/// The findings about `moves`, for `lemma_open_findings`.
-pub proof fn lemma_busy_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, d: Duty, x: Seq<u8>, y: Addr) {
-    let ls = Seq::empty().push(l);
-    if forall|m: int| 0 <= m && m + stall_turns() * rounds(cfg, d) < clocks(h).len() ==> #[trigger] once_held_up(h, cfg, l, m, d) {
-        lemma_excused_by_others(h, cfg, ls, 0, d);
-    }
-    if 0 <= m && m + stall_turns() < clocks(h).len() && (forall|k: int|
-        m <= k <= m + stall_turns() ==> one_behind(h, cfg, l, #[trigger] clocks(h)[k], x, y)) && forall|q: int|
-        clocks(h)[m] <= q < clocks(h)[m + stall_turns()] ==> !#[trigger] unlucky(h, ls, q) {
-        lemma_answered_late_refused(h, cfg, ls, 0, m, x, y);
-    }
 }
 
 } // verus!

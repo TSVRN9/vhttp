@@ -1,6 +1,8 @@
 //! A good run with an end (docs/areas, mastercheck): the client Initial of RFC 9001 Appendix A.2 carries bytes that are no
 //! ClientHello, and the server answers with TLS's alert in a CONNECTION_CLOSE. The master statement accepts the history: a packet
 //! opened, TLS fed, the transport parameters with their drawn token, a packet sent and a close with its reason.
+#[cfg(verus_keep_ghost)]
+use vstd::imap::IMap;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -84,8 +86,8 @@ pub open spec fn b_life(cfg: SpecConfig, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8
         odcid: p.dcid,
         tp: b_tp(cfg, pool, p.dcid),
         out: Map::empty(),
-        tokens: Map::empty().insert(0, (2, 8)),
-        chals: Map::empty(),
+        tokens: IMap::empty().insert(0, (2, 8)),
+        chals: IMap::empty(),
         acts: b_acts(p, ch, pool),
     }
 }
@@ -108,7 +110,7 @@ pub open spec fn alert_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain,
     &&& h.len() >= 5 && h[2] == (Ev::Rand { bytes: pool })
     &&& h[4] == (Ev::Sent { now: read, to: from, bytes: w, ok: true })
     &&& l.odcid == p.dcid && l.tp == b_tp(cfg, pool, p.dcid) && l.out == Map::<u64, Seq<u8>>::empty()
-    &&& l.tokens == Map::<u64, (int, int)>::empty().insert(0, (2, 8))
+    &&& l.tokens == IMap::<u64, (int, int)>::empty().insert(0, (2, 8))
     &&& l.acts.len() >= 3
     &&& l.acts[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p })
     &&& l.acts[1] == (Act::Tls { level: Level::Initial, data: ch, rand: 2 })
@@ -319,7 +321,7 @@ pub proof fn lemma_alert_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     assert(closed_by_us(h, a.drop_last()) is None);
 }
 
-proof fn lemma_close_shape(pool: Seq<u8>, to: Seq<u8>)
+pub proof fn lemma_close_shape(pool: Seq<u8>, to: Seq<u8>)
     requires
         pool.len() == crate::io::RAND_POOL,
         to.len() == 0,
@@ -675,6 +677,21 @@ proof fn lemma_none_sent(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
+/// Nor did we close it.
+proof fn lemma_not_closed(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        a.len() == 2,
+        a[0] is Opened,
+        a[1] is Tls,
+    ensures
+        closed_by_us(h, a) is None,
+{
+    let b = a.drop_last();
+    assert(b.last() == a[0]);
+    assert(closed_by_us(h, b.drop_last()) is None);
+    assert(closed_by_us(h, b) is None);
+}
+
 proof fn lemma_alert_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr,
     d: Seq<u8>, w: Seq<u8>, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
@@ -693,6 +710,7 @@ proof fn lemma_alert_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: 
     lemma_alert_owed(h, cfg, l, a);
     lemma_is_ending(h, cfg, l, a);
     lemma_alert_only(h, cfg, l, a, p, ch);
+    lemma_not_closed(h, a);
     lemma_alert_tp(h, cfg, l, p, ch, read, pool, from, d, w);
     lemma_alert_fits(h, cfg, l, a, p, ch, pool, read, from, ps, gens);
     lemma_alert_fresh(h, l, pool, p.scid);
@@ -777,6 +795,7 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
         bytes_to(h, a, ev_peer(h[4])) == 0,
         bytes_from(h, cfg, l, 4, ev_peer(h[4])) >= 1200,
         !closed_by_them(h, a),
+        closed_by_us(h, a) is None,
         !was_reset(a),
         !spent(h, cfg, l, a),
         ending(h, cfg, l, a),
@@ -810,6 +829,7 @@ proof fn lemma_alert_sizes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps
         bytes_to(h, a, from) == 0,
         bytes_from(h, cfg, l, 4, from) >= 1200,
         !closed_by_them(h, a),
+        closed_by_us(h, a) is None,
         !was_reset(a),
         !spent(h, cfg, l, a),
     ensures
@@ -885,6 +905,8 @@ proof fn lemma_tls_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Spe
         act_fine(h, cfg, l, a, Act::Tls { level: Level::Initial, data: ch, rand: 2 }),
 {
     lemma_alert_fed(h, a, p, ch);
+    assert(tls(h, cfg, l, a.drop_last()).1.len() == 0);
+    assert(tls(h, cfg, l, a).1.len() == 0);
     lemma_step(h, cfg, l, a, Act::Tls { level: Level::Initial, data: ch, rand: 2 });
 }
 
@@ -927,7 +949,7 @@ pub proof fn lemma_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     requires
         a.len() > 0,
         !(a.last() is Gone),
-        x matches Act::Tls { level, data, rand } ==> tls_ok(h, a, level, data, rand),
+        x matches Act::Tls { level, data, rand } ==> tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
         x matches Act::Sent { at, ps, gens } ==> sent_allowed(h, cfg, l, a, at, ps, gens),
         x is Tls || x is Sent,
     ensures

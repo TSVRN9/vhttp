@@ -1,6 +1,8 @@
 //! A good run with a client in it (docs/areas, mastercheck): the server boots and receives the client Initial of RFC 9001
 //! Appendix A.2, and the master statement accepts the history. Without such a run a contradiction in what an opened packet
 //! must be would go unseen: every connection's account begins with one.
+#[cfg(verus_keep_ghost)]
+use vstd::imap::IMap;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -281,7 +283,7 @@ proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: S
 proof fn lemma_hello_tokens(h: Seq<Ev>, l: Life, p: SpecPlain)
     requires
         hello_life(l, p),
-        l.tokens == Map::<u64, (int, int)>::empty(),
+        l.tokens == IMap::<u64, (int, int)>::empty(),
     ensures
         tokens_ok(h, l),
 {
@@ -528,7 +530,7 @@ proof fn lemma_good_opening(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>,
         h.len() == 4,
         hello_life(l, p),
         ls.len() == 1 && ls[0] == l,
-        l.tokens == Map::<u64, (int, int)>::empty(),
+        l.tokens == IMap::<u64, (int, int)>::empty(),
         d.len() >= 1200,
         p.kind is Initial,
         p.dcid.len() >= 8,
@@ -556,8 +558,8 @@ pub open spec fn a_life(p: SpecPlain) -> Life {
         odcid: p.dcid,
         tp: Seq::empty(),
         out: Map::empty(),
-        tokens: Map::empty(),
-        chals: Map::empty(),
+        tokens: IMap::empty(),
+        chals: IMap::empty(),
         acts: Seq::empty().push(Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
     }
 }
@@ -567,7 +569,7 @@ proof fn lemma_a_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: S
         a_run(cfg, read, pool, from, d).len() == 4,
         hello(a_run(cfg, read, pool, from, d), cfg, read, from, d),
         hello_life(a_life(p), p),
-        a_life(p).tokens == Map::<u64, (int, int)>::empty(),
+        a_life(p).tokens == IMap::<u64, (int, int)>::empty(),
 {
 }
 

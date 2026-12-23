@@ -161,11 +161,12 @@ proof fn lemma_tokens(r: Run)
     lemma_event(r);
     lemma_turns(r);
     let s = sent(r, 16);
-    assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f is NewConnectionId) by {
-        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6);
+    assert forall|i: int| 0 <= i < s.len() implies ((#[trigger] s[i]).f is NewConnectionId ==> s[i].f == spare(r)) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
     }
-    assert(range_off(0) == 0);
+    assert(range_off(0) == 0 && range_off(1) == 24);
     assert(drawn_at(h, 16, Use::Token, r.pool1.subrange(8, 24), 2, 8));
+    assert(drawn_at(h, 16, Use::Token, r.pool1.subrange(32, 48), 2, 32));
     reveal(tokens_fine);
 }
 
@@ -340,7 +341,7 @@ pub open spec fn seen_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
 /// The connection's own clause of `received_ok`.
 #[verifier::opaque]
 pub open spec fn takes_it(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
-    until_tick(l, tick_of(h, at)) matches Some(a) ==> !known_addr(h, a, ev_peer(h[at])) || {
+    until_tick(l, tick_of(h, at)) matches Some(a) ==> !takes_from(h, a, ev_peer(h[at])) || {
         let a1 = a.push(Act::Tick { at: tick_of(h, at) });
         &&& all_opened(h, cfg, l, a1, in_turn(h, l, at), at)
         &&& errors_seen(h, cfg, l, a1, in_turn(h, l, at), at)
@@ -492,6 +493,37 @@ proof fn lemma_received(r: Run, ls: Seq<Life>, i: nat, b: nat)
     lemma_received_is(hist(r), r.cfg, ls, place(i));
 }
 
+/// No duty waits longer than the history has clock reads.
+proof fn lemma_chances_le(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty)
+    requires
+        m <= n,
+    ensures
+        chances(h, cfg, ls, j, m, n, d) <= n - m,
+    decreases n - m,
+{
+    if m < n {
+        lemma_chances_le(h, cfg, ls, j, m, n - 1, d);
+    }
+}
+
+pub proof fn lemma_moves(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+    requires
+        clocks(h).len() < 1024,
+    ensures
+        forall|j: int, m: int, n: int, d: Duty| #[trigger] moves(h, cfg, ls, j, m, n, d),
+{
+    assert forall|j: int, m: int, n: int, d: Duty| #[trigger] moves(h, cfg, ls, j, m, n, d) by {
+        if 0 <= m <= n < clocks(h).len() {
+            lemma_chances_le(h, cfg, ls, j, m, n, d);
+            assert(rounds(cfg, d) >= 1);
+            assert(stall_turns() * rounds(cfg, d) >= stall_turns()) by (nonlinear_arith)
+                requires
+                    rounds(cfg, d) >= 1,
+            ;
+        }
+    }
+}
+
 /// `accounts` from its clauses.
 pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
@@ -508,6 +540,7 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     reveal(life_fine);
     reveal(received_fine);
     lemma_alone(h, cfg, ls);
+    lemma_moves(h, cfg, ls);
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
         let i = choose|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at);
         assert(takes(ls[0].acts[i], at));

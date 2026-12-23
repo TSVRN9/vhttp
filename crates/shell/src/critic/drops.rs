@@ -16,11 +16,7 @@ use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
-use quic::tp::rfc_transport_params;
-#[cfg(verus_keep_ghost)]
 use h3::codes::H3_REQUEST_CANCELLED;
-#[cfg(verus_keep_ghost)]
-use h3::request::rfc_request_stream;
 
 verus! {
 
@@ -100,6 +96,7 @@ proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
         !was_opened(b, p.kind, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
+        !passed_over(h, cfg, l, a, b, at, p),
     ensures
         !all_opened(h, cfg, l, a, b, at),
 {
@@ -114,6 +111,7 @@ pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
     &&& !was_opened(b, p.kind, p.pn)
     &&& !forgotten(a, p.kind, p.pn)
     &&& !ending(h, cfg, l, b)
+    &&& !passed_over(h, cfg, l, a, b, at, p)
 }
 
 /// No later datagram may be treated so.
@@ -185,7 +183,7 @@ pub proof fn lemma_old_keys_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     requires
         older_keys(h, cfg, l, a, at, off, i, p),
         0 <= at < h.len() && h[at] is Recv && ev_now(h[at]) <= time_of(h, a),
-        packet_at(ev_data(h[at]), off) && ours(h, l, a, p.dcid) && hs_complete(h, cfg, l, a),
+        packet_at(ev_data(h[at]), off) && (p.dcid == l.odcid || issued_id(h, l, p.dcid)) && hs_complete(h, cfg, l, a),
     ensures
         may_close(h, cfg, l, a, false, KEY_UPDATE_ERROR),
 {
@@ -193,92 +191,22 @@ pub proof fn lemma_old_keys_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     assert(under_old_keys(h, cfg, l, a, at, off, (gen_got(a) - 1) as nat, p));
 }
 
-/// Frame `i` received is CRYPTO data in an Initial packet, past all that had come there, and TLS has left that level.
-pub open spec fn late_crypto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
-    let g = frames_in(h, a);
-    &&& 0 <= i < g.len() && g[i].k is Initial
-    &&& g[i].f matches SpecFrame::Crypto { offset, data } && data.len() > 0 && offset >= in_order_of(
-        crypto_chunks(g.take(i), PacketKind::Initial),
-    ).len()
-    &&& secrets(tls(h, cfg, l, a).1, tls::flight::Level::Handshake) is Some
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
-//# *  If the packet is from a previously installed encryption level, it
-//# MUST NOT contain data that extends past the end of previously
-//# received data in that flow.  Implementations MUST treat any
-//# violations of this requirement as a connection error of type
-//# PROTOCOL_VIOLATION.
-/// MM-76, too strict: the close that §4.1.3 demands is refused, for no clause of `broken` or `may_close` is about CRYPTO data at a
-/// level TLS has left. Ours makes that close (`qsg::tls_step::superseded`). And too weak: `frame_broken` finds no fault with any
-/// CRYPTO frame, so a server may pass the violation over.
-pub proof fn lemma_late_crypto_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, i: int)
-    requires
-        late_crypto(h, cfg, l, a, i),
-        !broken(h, cfg, l, a, false, PROTOCOL_VIOLATION),
-        !may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
-    ensures
-        !close_ok(h, cfg, l, a, k, false, PROTOCOL_VIOLATION),
-        forall|no_id: bool, g: Seq<Fr>, s: Seq<Fr>, c: u64| !#[trigger] frame_broken(cfg, no_id, g, s, frames_in(h, a)[i], c),
-{
-}
-
-/// TLS gave keys for a level above one it left bytes of unread (it had them in order), or that has bytes received past a gap.
-pub open spec fn left_behind(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    let (s, ev, _) = tls(h, cfg, l, a);
-    ||| secrets(ev, tls::flight::Level::Handshake) is Some && (s.initial.len() > 0 || past_gap(h, a, PacketKind::Initial))
-    ||| hs_complete(h, cfg, l, a) && (s.handshake.len() > 0 || past_gap(h, a, PacketKind::Handshake))
-}
-
-/// Some CRYPTO byte of `k` was received past the first one missing.
-pub open spec fn past_gap(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool {
-    let xs = crypto_chunks(frames_in(h, a), k);
-    exists|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).1.len() > 0 && xs[i].0 + xs[i].1.len() > in_order_of(xs).len()
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
-//# When TLS
-//# provides keys for a higher encryption level, if there is data from
-//# a previous encryption level that TLS has not consumed, this MUST
-//# be treated as a connection error of type PROTOCOL_VIOLATION.
-/// MM-76's second ground: that close is refused as well. Ours makes it (`qsg::keychg::key_changes`): a client that sends more in the
-/// packet of its ClientHello, or of its Finished.
-pub proof fn lemma_left_behind_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
+/// MM-76 (fixed): CRYPTO bytes came at a level TLS has left, past what it was handed, or it holds them unread (RFC 9001 §4.1.3, quoted at
+/// `left_behind`): the close, which was refused, is demanded, with that code.
+pub proof fn lemma_late_crypto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
         left_behind(h, cfg, l, a),
-        !broken(h, cfg, l, a, false, PROTOCOL_VIOLATION),
-        !may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
+        closed_by_us(h, a) is None,
+        !closed_by_them(h, a) && !spent(h, cfg, l, a) && may_answer(h, cfg, l, a),
+        !close_in(a, k) && keys_of(h, cfg, l, a, k, 0) is Some && !discarded(h, cfg, l, a, k),
+        k is OneRtt ==> hs_complete(h, cfg, l, a),
     ensures
-        !close_ok(h, cfg, l, a, k, false, PROTOCOL_VIOLATION),
+        close_ok(h, cfg, l, a, k, false, PROTOCOL_VIOLATION),
+        !asleep_ok(h, cfg, l, a, until),
 {
-}
-
-/// And TLS finds no fault with bytes behind the last message it waits for, so nothing makes a server close.
-pub proof fn lemma_left_behind_passes(chains: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, s: tls::server::SpecServerHs, rand: Seq<u8>, acc: Seq<
-    tls::flight::SpecTlsEvent,
->)
-    requires
-        s.phase is Complete,
-    ensures
-        tls::server::spec_drain(chains, tp, s, tls::flight::Level::Handshake, rand, acc) == (s, Ok::<_, u64>(acc)),
-{
-}
-
-/// MM-76: and once TLS is handed such bytes in order, the one code allowed is TLS's alert, not the one §4.1.3 names.
-pub proof fn lemma_late_crypto_code(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, data: Seq<u8>, r: int)
-    ensures
-        ({
-            let (s, _, stop) = tls(h, cfg, l, a);
-            data.len() > 0 && stop is None && s.phase is WaitFinished ==> tls(
-                h,
-                cfg,
-                l,
-                a.push(Act::Tls { level: tls::flight::Level::Initial, data, rand: r }),
-            ).2 == Some(tls::codes::ALERT_UNEXPECTED_MESSAGE)
-        }),
-{
-    let b = a.push(Act::Tls { level: tls::flight::Level::Initial, data, rand: r });
-    assert(b.drop_last() =~= a);
+    assert(broken(h, cfg, l, a, false, PROTOCOL_VIOLATION));
+    crate::critic::debt::lemma_close_debt(h, cfg, l, a, until, k);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Close(k));
 }
 
 /// The client sent two different bytes for one place of a stream.
@@ -310,75 +238,36 @@ pub proof fn lemma_changed_data_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 {
 }
 
-/// No NEW_CONNECTION_ID went out.
-proof fn lemma_none_issued(s: Seq<Fr>)
-    requires
-        forall|i: int| 0 <= i < s.len() ==> !((#[trigger] s[i]).f is NewConnectionId),
-    ensures
-        seqs_issued(s) == set![0u64],
-    decreases s.len(),
-{
-    if s.len() > 0 {
-        assert(!(s[s.len() - 1].f is NewConnectionId));
-        assert forall|i: int| 0 <= i < s.drop_last().len() implies !((#[trigger] s.drop_last()[i]).f is NewConnectionId) by {
-            assert(!(s[i].f is NewConnectionId));
-        }
-        lemma_none_issued(s.drop_last());
-    }
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
 //# As a trivial example, this means the same connection ID
 //# MUST NOT be issued more than once on the same connection.
-/// MM-77: the ID our handshake packets carried, number 0, is issued again as number 1: a new ID is compared with those of the
-/// NEW_CONNECTION_ID frames before it only, and is drawn when the first was (`fresh_ok`).
-pub proof fn lemma_id_issued_twice(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, i: int, j: int, to: Addr)
+/// MM-77 (fixed): the ID our handshake packets carried, number 0, is issued again.
+pub proof fn lemma_id_issued_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, i: int, j: int, seq: u64,
+    retire_prior_to: u64, reset_token: Seq<u8>)
     requires
-        p.frames.len() == 1 && p.frames[0] is NewConnectionId,
+        0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && !(a[i]->Sent_ps[j].kind is OneRtt),
     ensures
-        ({
-            let s = frames_out(h, a);
-            let q = a[i]->Sent_ps[j];
-            &&& 0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && !(q.kind is OneRtt)
-            &&& p.kind is OneRtt && (p.frames[0] matches SpecFrame::NewConnectionId { seq, retire_prior_to, cid, .. } && seq == 1
-                && retire_prior_to == 0 && cid == q.scid)
-            &&& forall|n: int| 0 <= n < s.len() ==> !((#[trigger] s[n]).f is NewConnectionId)
-            &&& their_tp(tls(h, cfg, l, a).1).active_connection_id_limit >= 2
-        }) ==> frame_ok(h, cfg, l, a, frames_out(h, a), p.kind, p.pn, to, p.frames[0]),
+        !frame_ok(h, cfg, l, a, s, PacketKind::OneRtt, pn, to, SpecFrame::NewConnectionId {
+            seq,
+            retire_prior_to,
+            cid: a[i]->Sent_ps[j].scid,
+            reset_token,
+        }),
 {
-    let s = frames_out(h, a);
-    let g = frames_in(h, a);
-    if forall|n: int| 0 <= n < s.len() ==> !((#[trigger] s[n]).f is NewConnectionId) {
-        lemma_none_issued(s);
-        let two = set![0u64, 1u64];
-        assert(our_seqs(s, g).insert(1).subset_of(two));
-        vstd::set_lib::lemma_len_subset(our_seqs(s, g).insert(1), two);
-        assert(two.len() == 2);
-        assert(set![0u64].len() == 1);
-    }
-}
-
-/// Only closes, without padding.
-pub open spec fn closes_only(ps: Seq<SpecOutPacket>) -> bool {
-    &&& forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).padding == 0
-    &&& forall|i: int, j: int| #![trigger ps[i].frames[j]] 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose
+    assert(our_id(h, a, 0, a[i]->Sent_ps[j].scid));
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
 //# An endpoint SHOULD limit the rate at which it generates packets in
 //# the closing state.
-/// MM-68: `sent_allowed`'s window and burst limit are over packets that count, and no close without padding does; `ends` asks for no packet from
-/// the client either. So to a validated address a server may repeat its close without end and unprompted.
-pub proof fn lemma_closes_unlimited(now: u64, to: Addr, ps: Seq<SpecOutPacket>)
+/// MM-68 (fixed): a server repeats its close though no datagram that names the connection came since the last.
+pub proof fn lemma_closes_unlimited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        closes_only(ps),
+        closed_by_us(h, a) is Some,
+        !heard_since(h, cfg, l, a, at),
     ensures
-        forall|i: int| 0 <= i < ps.len() ==> !(#[trigger] pkt_of(now, to, ps[i])).counts,
-        forall|i: int| 0 <= i < ps.len() ==> !eliciting((#[trigger] ps[i]).frames),
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
-    assert forall|i: int| 0 <= i < ps.len() implies !eliciting((#[trigger] ps[i]).frames) by {
-        assert forall|j: int| 0 <= j < ps[i].frames.len() implies ps[i].frames[j] is ConnectionClose by {}
-    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
@@ -399,32 +288,15 @@ pub proof fn lemma_unknown_stream_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 //# is known in advance, even if the advance notice is small, so that the
 //# remote peer can know whether or not a request has been partially
 //# processed.
-/// MM-70: as soon as the operator asked it to stop, a server may close every connection with no word of the requests it dropped:
-/// nothing past the SETTINGS was ever written on its control stream.
-pub proof fn lemma_stop_without_goaway(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+/// MM-70 (fixed): asked to stop, a server closes a connection with no word of the requests it dropped: nothing past the SETTINGS was
+/// ever written on its control stream.
+pub proof fn lemma_stop_without_goaway_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
-        last_tick(a) matches Some(t) && stopped(h, t),
-        l.out[3].len() <= h3::conn::spec_control::ctrl_preamble().len(),
-        !must_close(h, cfg, l, a),
-        !(closed_by_us(h, a) is Some),
+        l.out.contains_key(3) ==> l.out[3].len() <= h3::conn::spec_control::ctrl_preamble().len(),
+        hs_complete(h, cfg, l, a),
+        !broken(h, cfg, l, a, true, h3::codes::H3_NO_ERROR),
     ensures
-        close_ok(h, cfg, l, a, PacketKind::OneRtt, true, h3::codes::H3_NO_ERROR),
-{
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-4.2
-//# Therefore, a receiver MUST NOT wait for a
-//# STREAM_DATA_BLOCKED or DATA_BLOCKED frame before sending a
-//# MAX_STREAM_DATA or MAX_DATA frame; doing so could result in the
-//# sender being blocked for the rest of the connection.
-/// MM-71: the client's control stream and its QPACK streams may fill their window and get no more, for ever: credit on a stream is
-/// owed for request streams alone.
-pub proof fn lemma_uni_credit_never(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
-    requires
-        id % 4 == 2,
-        high_all(frames_in(h, a)) < max_data(kept_out(h, a), cfg.params@.initial_max_data),
-    ensures
-        !owes_credit(h, cfg, l, a, id),
+        !close_ok(h, cfg, l, a, PacketKind::OneRtt, true, h3::codes::H3_NO_ERROR),
 {
 }
 
@@ -432,14 +304,12 @@ pub proof fn lemma_uni_credit_never(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 //# Therefore, the transport parameters sent by both clients
 //# and servers MUST allow the peer to create at least three
 //# unidirectional streams.
-/// MM-72: the parameters sent are the configuration's, and no clause asks anything of those: with no unidirectional stream allowed,
-/// no client can open its control stream.
-pub proof fn lemma_no_uni_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, scid: Seq<u8>)
+/// MM-72 (fixed): with fewer unidirectional streams allowed no client can speak HTTP/3.
+pub proof fn lemma_no_uni_streams_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res)
     requires
         cfg.params@.initial_max_streams_uni < 3,
-        tp_ok(h, cfg, l, scid),
     ensures
-        rfc_transport_params(l.tp, false) matches Ok(t) && t.initial_max_streams_uni < 3,
+        !master(h, cfg, ls, r),
 {
 }
 
@@ -448,29 +318,16 @@ pub proof fn lemma_no_uni_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, scid: Se
 //# has received this parameter SHOULD NOT send an HTTP message header
 //# that exceeds the indicated size, as the peer will likely refuse to
 //# process it.
-/// MM-73, too strict, and ours does not meet it: a client whose SETTINGS allow no header as large as the response's gets a
-/// RESET_STREAM with H3_REQUEST_CANCELLED from ours. That frame is refused, whatever the client's SETTINGS say.
-pub proof fn lemma_cancelled_for_size(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, id: u64, n: u64)
+/// MM-73 (fixed), which was too strict: a client whose SETTINGS allow no header as large as the response's gets a RESET_STREAM with
+/// H3_REQUEST_CANCELLED. That frame is lawful, and the response not owed (`debt::lemma_owed_whatever_rejects`).
+pub proof fn lemma_cancelled_for_size_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, id: u64, n: u64)
     requires
-        rfc_request_stream(h3_seen(h, l, a).req[id], h3_read(a, id).1).1 is None,
-        times_in(frames_in(h, a), SpecFrame::StopSending { stream_id: id, error_code: H3_REQUEST_CANCELLED }) == 0,
-        !reset_by(frames_in(h, a), id),
+        over_their_limit(h, cfg, l, a, id) && !was_replied(a, id),
+        id % 4 == 0 && n == high(s, id) && !all_through(h, a, id),
+        !reset_by(s, id),
     ensures
-        !frame_ok(h, cfg, l, a, s, PacketKind::OneRtt, pn, to, SpecFrame::ResetStream { stream_id: id, error_code: H3_REQUEST_CANCELLED, final_size: n }),
+        frame_ok(h, cfg, l, a, s, PacketKind::OneRtt, pn, to, SpecFrame::ResetStream { stream_id: id, error_code: H3_REQUEST_CANCELLED, final_size: n }),
 {
-}
-
-/// And the response is owed all the same.
-pub proof fn lemma_owed_whatever_size(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
-    requires
-        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
-        owed_reply(h, cfg, a, id) is Some,
-        !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id) && !clogged(h, l, a),
-    ensures
-        !asleep_ok(h, cfg, l, a, until),
-{
-    crate::critic::debt::lemma_reply_debt(h, cfg, l, a, until, id);
-    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Reply(id));
 }
 
 } // verus!

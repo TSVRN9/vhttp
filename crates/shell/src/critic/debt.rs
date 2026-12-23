@@ -1,5 +1,5 @@
 //! What a server owes, one duty at a time (docs/areas, mastercheck). `master::owes` is a `match` over all of them, dear to open in a module
-//! that brings in more of the statement; so it is opened here alone, behind `in_debt`.
+//! that brings in more of the statement; so it is opened here alone, behind `owing`.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -7,41 +7,50 @@ use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use h3::request::{rfc_request_stream, ReqError};
-#[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
 verus! {
 
-/// `owes`, opaque.
+/// `owes`, opaque (`master::in_debt` is another thing: `debt` at a clock read).
 #[verifier::opaque]
-pub open spec fn in_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty) -> bool {
+pub open spec fn owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty) -> bool {
     owes(h, cfg, l, a, until, d)
 }
 
 pub proof fn lemma_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
-        in_debt(h, cfg, l, a, until, d),
+        owing(h, cfg, l, a, until, d),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    reveal(in_debt);
+    reveal(owing);
+}
+
+/// A connection whose end has begun owes a close in the spaces it did not close in, and to wake when the end is over: nothing more.
+pub proof fn lemma_ending_owes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int, d: Duty)
+    requires
+        ending(h, cfg, l, a),
+        end_at(h, cfg, l, a, true) == Some(t),
+        0 <= t <= u64::MAX,
+        // it closed in the one space whose keys there are
+        close_in(a, PacketKind::Initial) && tls(h, cfg, l, a).1.len() == 0,
+    ensures
+        !owing(h, cfg, l, a, Some(t as u64), d),
+{
+    reveal(owing);
 }
 
 /// A reset the client is owed is a debt.
 pub proof fn lemma_reset_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, until: Option<u64>)
     requires
-        hs_complete(h, cfg, l, a),
+        free(h, cfg, l, a),
         owes_reset(h, cfg, l, a, id),
-        may_go(h, cfg, l, a),
-        !ending(h, cfg, l, a),
-        !no_path(h, cfg, l, a),
     ensures
-        in_debt(h, cfg, l, a, until, Duty::Reset(id)),
+        owing(h, cfg, l, a, until, Duty::Reset(id)),
 {
-    reveal(in_debt);
+    reveal(owing);
 }
 
 /// A response still to be written is a debt.
@@ -50,10 +59,11 @@ pub proof fn lemma_reply_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
         owed_reply(h, cfg, a, id) is Some,
         !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id) && !clogged(h, l, a),
+        !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id),
     ensures
-        in_debt(h, cfg, l, a, until, Duty::Reply(id)),
+        owing(h, cfg, l, a, until, Duty::Reply(id)),
 {
-    reveal(in_debt);
+    reveal(owing);
 }
 
 /// So is our control stream, once the handshake is complete.
@@ -63,9 +73,9 @@ pub proof fn lemma_control_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         !answered(h, cfg, l, a, 3),
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
     ensures
-        in_debt(h, cfg, l, a, until, Duty::Control),
+        owing(h, cfg, l, a, until, Duty::Control),
 {
-    reveal(in_debt);
+    reveal(owing);
 }
 
 /// To wake by a time it must act at.
@@ -74,22 +84,23 @@ pub proof fn lemma_wake_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         due_at(h, cfg, l, a, t),
         until matches Some(u) ==> u > t,
     ensures
-        in_debt(h, cfg, l, a, until, Duty::Wake(t)),
+        owing(h, cfg, l, a, until, Duty::Wake(t)),
 {
-    reveal(in_debt);
+    reveal(owing);
 }
 
-/// A close.
-pub proof fn lemma_close_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+/// A close, in each space whose keys there are.
+pub proof fn lemma_close_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
         must_close(h, cfg, l, a),
         !closed_by_them(h, a) && !spent(h, cfg, l, a),
         may_answer(h, cfg, l, a),
-        closed_by_us(h, a) is None,
+        !close_in(a, k) && keys_of(h, cfg, l, a, k, 0) is Some && !discarded(h, cfg, l, a, k),
+        k is OneRtt ==> hs_complete(h, cfg, l, a),
     ensures
-        in_debt(h, cfg, l, a, until, Duty::Close),
+        owing(h, cfg, l, a, until, Duty::Close(k)),
 {
-    reveal(in_debt);
+    reveal(owing);
 }
 
 /// A probe.
@@ -100,28 +111,89 @@ pub proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         !discarded(h, cfg, l, a, k),
         owes_probe(a, k),
     ensures
-        in_debt(h, cfg, l, a, until, Duty::Probe(k)),
+        owing(h, cfg, l, a, until, Duty::Probe(k, ptos(a, k))),
 {
-    reveal(in_debt);
+    reveal(owing);
 }
 
-/// The server owes `y` an answer to challenge `x`.
-pub open spec fn owes_answer(h: Seq<Ev>, a: Seq<Act>, x: Seq<u8>, y: Addr) -> bool {
-    times_at(frames_out(h, a), SpecFrame::PathResponse(x), y) < times_at(frames_in(h, a), SpecFrame::PathChallenge(x), y)
+/// What the frames below share: the connection is up, and a full datagram may go to its path.
+pub open spec fn free(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a)
 }
 
-/// The answer to a challenge is a debt.
-pub proof fn lemma_echo_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Seq<u8>, y: Addr, until: Option<u64>)
+/// The answer to a challenge is a debt, where it may go.
+pub proof fn lemma_echo_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Seq<u8>, until: Option<u64>)
     requires
-        !ending(h, cfg, l, a),
-        !no_path(h, cfg, l, a),
-        may_go(h, cfg, l, a),
-        roomy(h, cfg, l, a, h.len(), y),
-        owes_answer(h, a, x, y),
+        free(h, cfg, l, a),
+        owes_echo(h, a, n, x),
+        may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
     ensures
-        in_debt(h, cfg, l, a, until, Duty::Echo(x, y)),
+        owing(h, cfg, l, a, until, Duty::Echo(n, x)),
 {
-    reveal(in_debt);
+    reveal(owing);
+}
+
+/// MM-60 (fixed), which was too strict: where the client left no ID to send with, it is none.
+pub proof fn lemma_echo_not_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Seq<u8>, until: Option<u64>)
+    requires
+        forall|c: Seq<u8>| !#[trigger] cid_for(h, a, c, ev_peer(h[a[n]->Opened_at])),
+    ensures
+        !owing(h, cfg, l, a, until, Duty::Echo(n, x)),
+{
+    reveal(owing);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# An endpoint SHOULD ensure that its peer has a sufficient number of
+//# available and unused connection IDs.
+/// MM-79 (fixed): a server gives its client one connection ID and no more.
+pub proof fn lemma_no_spare_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        free(h, cfg, l, a),
+        owes_id(h, cfg, l, a),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    let d = Duty::NewId(frames_out(h, a).filter(|x: Fr| x.f is NewConnectionId).len());
+    assert(owing(h, cfg, l, a, until, d)) by {
+        reveal(owing);
+    }
+    lemma_debt(h, cfg, l, a, until, d);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.2
+//# Therefore, a receiver MUST NOT wait for a
+//# STREAM_DATA_BLOCKED or DATA_BLOCKED frame before sending a
+//# MAX_STREAM_DATA or MAX_DATA frame; doing so could result in the
+//# sender being blocked for the rest of the connection.
+/// MM-71 (fixed): the client's control stream or a QPACK stream `id` filled its window, and the server sleeps.
+pub proof fn lemma_uni_credit_never_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        free(h, cfg, l, a),
+        id % 4 == 2 && high(frames_in(h, a), id) > 0,
+        bytes_in(frames_in(h, a), id).len() >= max_stream_data(kept_out(h, a), id, cfg.params@.initial_max_stream_data_uni),
+        !(exists|m: nat| #[trigger] final_size(frames_in(h, a), id, m)),
+        !stopped_by(kept_out(h, a), id),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    let n = max_stream_data(kept_out(h, a), id, cfg.params@.initial_max_stream_data_uni);
+    assert(owes_stream_data(h, cfg, a, id, n));
+    assert(owing(h, cfg, l, a, until, Duty::StreamData(id, n))) by {
+        reveal(owing);
+    }
+    lemma_debt(h, cfg, l, a, until, Duty::StreamData(id, n));
+}
+
+/// MM-73, MM-82 (fixed), which were too strict: a response the client's SETTINGS do not allow, or to a request a GOAWAY of ours turned
+/// away, is owed no more.
+pub proof fn lemma_owed_whatever_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        over_their_limit(h, cfg, l, a, id) || turned_away(h, l, a, id),
+    ensures
+        !owing(h, cfg, l, a, until, Duty::Reply(id)),
+{
+    reveal(owing);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
@@ -129,43 +201,17 @@ pub proof fn lemma_echo_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 //# frame, is sent until acknowledged or until all stream data is
 //# acknowledged by the peer (that is, either the "Reset Recvd" or
 //# "Data Recvd" state is reached on the sending part of the stream).
-/// MM-87: the server resets request `id` for a reason of its own (it takes no more requests, or the header section is too large), and
-/// every packet with the reset is lost. Nothing is owed for the stream any more, so the client may wait for ever.
-pub proof fn lemma_lost_reset_forgotten(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, o: nat)
+/// MM-87 (fixed): the server resets request `id` for a reason of its own, every packet with the reset is lost, and it sleeps.
+pub proof fn lemma_lost_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
-        reset_by(frames_out(h, a), id),
+        free(h, cfg, l, a),
+        id % 4 == 0 && reset_by(frames_out(h, a), id) && !all_through(h, a, id),
         !carried_by(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id),
-        !stopped_by(frames_in(h, a), id),
-        !reset_by(frames_in(h, a), id),
-        !(rfc_request_stream(read_bytes(h, a, id), h3_read(a, id).1).1 matches Some(ReqError::Stream(_))),
     ensures
-        !in_debt(h, cfg, l, a, until, Duty::Reply(id)),
-        !in_debt(h, cfg, l, a, until, Duty::Stream(id, o)),
-        !in_debt(h, cfg, l, a, until, Duty::Reset(id)),
+        !asleep_ok(h, cfg, l, a, until),
 {
-    reveal(in_debt);
-    let g = frames_in(h, a);
-    assert forall|c: u64| #[trigger] times_in(g, SpecFrame::StopSending { stream_id: id, error_code: c }) == 0 by {
-        lemma_never_in(g, id, c);
-    }
-}
-
-/// A STOP_SENDING of stream `id` that is not in `g` at all is in it no times.
-proof fn lemma_never_in(g: Seq<Fr>, id: u64, c: u64)
-    requires
-        !stopped_by(g, id),
-    ensures
-        times_in(g, SpecFrame::StopSending { stream_id: id, error_code: c }) == 0,
-    decreases g.len(),
-{
-    if g.len() > 0 {
-        assert forall|i: int| 0 <= i < g.drop_last().len() implies !((#[trigger] g.drop_last()[i]).f matches SpecFrame::StopSending { stream_id, .. }
-            && stream_id == id) by {
-            assert(g.drop_last()[i] == g[i]);
-        }
-        lemma_never_in(g.drop_last(), id, c);
-        assert(g.last() == g[g.len() - 1]);
-    }
+    lemma_reset_owed(h, cfg, l, a, id, until);
+    lemma_debt(h, cfg, l, a, until, Duty::Reset(id));
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
@@ -173,59 +219,53 @@ proof fn lemma_never_in(g: Seq<Fr>, id: u64, c: u64)
 //# a STOP_SENDING frame, is sent until the receiving part of the
 //# stream enters either a "Data Recvd" or "Reset Recvd" state; see
 //# Section 3.5.
-/// MM-87, the other half: a STOP_SENDING sent once, lost or not, ends what is owed for reading the stream, and no `Duty` is about one.
-pub proof fn lemma_lost_stop_forgotten(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: nat)
+/// MM-87 (fixed), the other half: so is a STOP_SENDING.
+pub proof fn lemma_lost_stop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
-        stopped_by(frames_out(h, a), id),
+        free(h, cfg, l, a),
+        owes_stop(h, a, id),
     ensures
-        !in_debt(h, cfg, l, a, until, Duty::Read(id, n)),
-        !in_debt(h, cfg, l, a, until, Duty::Fin(id)),
+        !asleep_ok(h, cfg, l, a, until),
 {
-    reveal(in_debt);
+    assert(owing(h, cfg, l, a, until, Duty::Stop(id))) by {
+        reveal(owing);
+    }
+    lemma_debt(h, cfg, l, a, until, Duty::Stop(id));
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
-//# A sender SHOULD avoid retransmitting information from packets once
-//# they are acknowledged.  This includes packets that are acknowledged
-//# after being declared lost, which can happen in the presence of
-//# network reordering.
-/// MM-88, too strict: the packet with our HANDSHAKE_DONE was declared lost, and then the client acknowledged it. The server owes the
-/// frame again all the same; so for every frame `carried_by` is asked about.
-pub proof fn lemma_acknowledged_is_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: int)
+/// MM-88 (fixed), which was too strict: a packet with our HANDSHAKE_DONE was declared lost, and then the client acknowledged it. The
+/// frame is owed no more (RFC 9000 §13.3, quoted at `missing`); so for every frame `carried_by` is asked about.
+pub proof fn lemma_acknowledged_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: int)
     requires
-        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
-        may_go(h, cfg, l, a),
-        hs_complete(h, cfg, l, a),
         0 <= n < frames_out(h, a).len() && frames_out(h, a)[n].f is HandshakeDone,
         ack_got(h, a, frames_out(h, a)[n].k, frames_out(h, a)[n].pn),
-        forall|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).f is HandshakeDone ==> is_lost(
-            a,
-            frames_out(h, a)[i].k,
-            frames_out(h, a)[i].pn,
-        ),
     ensures
-        in_debt(h, cfg, l, a, until, Duty::Done),
+        !owing(h, cfg, l, a, until, Duty::Done),
 {
-    reveal(in_debt);
+    reveal(owing);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
 //# In response to an apparent migration, endpoints MUST validate the
 //# previously active path using a PATH_CHALLENGE frame.
-/// MM-90: act `m` took the connection from `y` to where it is now, and the server has sent `y` no challenge since. Once the new address is
-/// validated it owes none: an attacker who sends the client's packets on from elsewhere, first, has the connection.
-pub proof fn lemma_left_path_unasked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, m: int, y: Addr)
+/// MM-90 (fixed): act `m` took the connection from `y` to elsewhere, and the server sleeps though it has sent `y` no challenge since and
+/// waits for no answer from there. (An attacker who sends the client's packets on from elsewhere, first, had the connection.)
+pub proof fn lemma_left_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, m: int, y: Addr)
     requires
-        0 <= m < a.len(),
-        current_path(h, cfg, l, a.take(m)) == y,
-        current_path(h, cfg, l, a.take(m + 1)) != y,
-        current_path(h, cfg, l, a) == current_path(h, cfg, l, a.take(m + 1)),
-        validated(h, a, current_path(h, cfg, l, a)),
-        forall|n: int, b: bool| m <= n < a.len() ==> !#[trigger] challenged(h, a, n, y, b),
+        free(h, cfg, l, a),
+        left_by(h, cfg, l, a, m, y),
+        current_path(h, cfg, l, a) != y,
+        may_reach(h, cfg, l, a, y),
+        !challenge_out(h, cfg, l, a, y),
+        forall|n: int, b: bool| m < n < a.len() ==> !#[trigger] challenged(h, a, n, y, b),
     ensures
-        !in_debt(h, cfg, l, a, until, Duty::Challenge),
+        !asleep_ok(h, cfg, l, a, until),
 {
-    reveal(in_debt);
+    assert(owes_left(h, cfg, l, a, y));
+    assert(owing(h, cfg, l, a, until, Duty::Challenge(y))) by {
+        reveal(owing);
+    }
+    lemma_debt(h, cfg, l, a, until, Duty::Challenge(y));
 }
 
 } // verus!

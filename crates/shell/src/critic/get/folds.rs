@@ -70,7 +70,9 @@ pub open spec fn sent(r: Run, n: nat) -> Seq<Fr> {
     let s1 = Seq::empty().push(fr(PacketKind::Initial, 0, r.t1, r, o_hello(r).frames[0])).push(
         fr(PacketKind::Initial, 0, r.t1, r, o_hello(r).frames[1]),
     ).push(fr(PacketKind::Handshake, 0, r.t1, r, o_flight(r).frames[0]));
-    let s2 = s1.push(fr(PacketKind::OneRtt, 0, r.t2, r, o_done(r).frames[0])).push(fr(PacketKind::OneRtt, 0, r.t2, r, o_done(r).frames[1]));
+    let s2 = s1.push(fr(PacketKind::OneRtt, 0, r.t2, r, o_done(r).frames[0])).push(fr(PacketKind::OneRtt, 0, r.t2, r, o_done(r).frames[1])).push(
+        fr(PacketKind::OneRtt, 0, r.t2, r, o_done(r).frames[2]),
+    );
     if n <= 2 {
         Seq::empty()
     } else if n <= 6 {
@@ -222,7 +224,7 @@ pub proof fn lemma_sent(r: Run, n: nat)
         lemma_of_one(r.t3, r.from, o_resp(r));
         lemma_frs_two(PacketKind::Initial, 0, r.t1, r, o_hello(r).frames);
         lemma_frs_one(PacketKind::Handshake, 0, r.t1, r, o_flight(r).frames);
-        lemma_frs_two(PacketKind::OneRtt, 0, r.t2, r, o_done(r).frames);
+        lemma_frs_three(PacketKind::OneRtt, 0, r.t2, r, o_done(r).frames);
         lemma_frs_two(PacketKind::OneRtt, 1, r.t3, r, o_resp(r).frames);
         assert(frames_out(hist(r), upto(r, n)) =~= sent(r, n));
     }

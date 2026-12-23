@@ -10,6 +10,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::compose::*;
 #[cfg(verus_keep_ghost)]
+use crate::draws::unspent;
+#[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use crate::wake::*;
@@ -100,6 +102,38 @@ pub proof fn lemma_as_drawn(h: Seq<Ev>)
     assert(pool_drawn(h, p) && drawn_pool(p, p));
 }
 
+/// A datagram heard extends an idle server's run.
+proof fn lemma_idle_datagram(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq<SpecServer>, units: Seq<Unit>, now: u64, from: Addr, bytes: Seq<u8>)
+    -> (r: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        t == route_empty(),
+        h.len() > 0,
+        explained(idle(h, cfg, t), run, units),
+        unspent(run, units),
+        heard(h.push(Ev::Recv { now, from, bytes }), h.len() as int),
+        tokenless(cfg, Ev::Recv { now, from, bytes }),
+        !(route_spec(t, bytes) is VersionNegotiation),
+    ensures
+        explained(idle(h.push(Ev::Recv { now, from, bytes }), cfg, t), r.0, r.1),
+{
+    let e = Ev::Recv { now, from, bytes };
+    let v = idle(h, cfg, t);
+    let new = idle(h.push(e), cfg, t);
+    assert(h.push(e).take(h.len() as int) =~= h);
+    assert(h.push(e).drop_last() =~= h);
+    assert(v.slots.dom() =~= Set::<ConnId>::empty());
+    assert(h.push(e)[h.len() - 1] == h[h.len() - 1]);
+    assert(drew(h, h.len() - 1));
+    lemma_as_drawn(h);
+    let rnd = crate::io::rand_of(h.last()->Rand_bytes);
+    if route_spec(t, bytes) is NewInitial {
+        super::frames::lemma_no_load(v, bytes, from, now);
+        super::frames::lemma_refused_unasked(v, bytes, from, now, rnd);
+    }
+    lemma_unit_preserves_datagram(v, run, units, bytes, from, now, rnd, new);
+    (run.push(new), units.push(Unit::Datagram { d: bytes, from, now, rnd }))
+}
+
 /// One heard event extends an idle server's run.
 proof fn lemma_idle_step(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq<SpecServer>, units: Seq<Unit>, e: Ev) -> (r: (
     Seq<SpecServer>,
@@ -111,30 +145,18 @@ proof fn lemma_idle_step(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq<Spe
         explained(idle(h, cfg, t), run, units),
         heard(h.push(e), h.len() as int),
         tokenless(cfg, e),
-        e matches Ev::Recv { bytes, .. } ==> !(route_spec(t, bytes) is VersionNegotiation),
+        e matches Ev::Recv { bytes, .. } ==> !(route_spec(t, bytes) is VersionNegotiation) && unspent(run, units),
     ensures
         explained(idle(h.push(e), cfg, t), r.0, r.1),
+        !(e is Recv) ==> unspent(r.0, r.1),
 {
-    let v = idle(h, cfg, t);
-    let new = idle(h.push(e), cfg, t);
-    assert(h.push(e).take(h.len() as int) =~= h);
-    assert(h.push(e).drop_last() =~= h);
-    assert(v.slots.dom() =~= Set::<ConnId>::empty());
     match e {
-        Ev::Recv { now, from, bytes } => {
-            assert(h.push(e).take(h.len() as int) =~= h);
-            assert(h.push(e)[h.len() - 1] == h[h.len() - 1]);
-            assert(drew(h, h.len() - 1));
-            lemma_as_drawn(h);
-            let rnd = crate::io::rand_of(h.last()->Rand_bytes);
-            if route_spec(t, bytes) is NewInitial {
-                super::frames::lemma_no_load(v, bytes, from, now);
-                super::frames::lemma_refused_unasked(v, bytes, from, now, rnd);
-            }
-            lemma_unit_preserves_datagram(v, run, units, bytes, from, now, rnd, new);
-            (run.push(new), units.push(Unit::Datagram { d: bytes, from, now, rnd }))
-        },
+        Ev::Recv { now, from, bytes } => lemma_idle_datagram(h, cfg, t, run, units, now, from, bytes),
         _ => {
+            let v = idle(h, cfg, t);
+            let new = idle(h.push(e), cfg, t);
+            assert(h.push(e).take(h.len() as int) =~= h);
+            assert(h.push(e).drop_last() =~= h);
             lemma_unit_preserves_observe(v, run, units, e, new);
             (run.push(new), units.push(Unit::Observe { e }))
         },
@@ -149,6 +171,7 @@ pub proof fn lemma_mute_run(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable) -> (r: (S
         t == route_empty(),
     ensures
         explained(idle(h, cfg, t), r.0, r.1),
+        !(h.last() is Recv) ==> unspent(r.0, r.1),
     decreases h.len(),
 {
     if h.len() == 1 {
@@ -160,6 +183,7 @@ pub proof fn lemma_mute_run(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable) -> (r: (S
         }
         lemma_boot_run(cfg, s0);
         reveal(explained);
+        reveal(unspent);
         (seq![s0], Seq::empty())
     } else {
         let g = h.drop_last();
@@ -181,6 +205,10 @@ pub proof fn lemma_mute_run(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable) -> (r: (S
             assert(g[i] == h[i]);
         }
         let (run, units) = lemma_mute_run(g, cfg, t);
+        if e is Recv {
+            assert(drew(h, h.len() - 2));
+            assert(g.last() == h[h.len() - 2]);
+        }
         lemma_idle_step(g, cfg, t, run, units, e)
     }
 }
@@ -321,6 +349,7 @@ pub proof fn lemma_stop_dead(v: SpecServer, run: Seq<SpecServer>, units: Seq<Uni
         server_ok(v.hist + g, v.cfg),
         deaf(v, g).slots == v.slots,
         deaf(v, g).timers == v.timers,
+        g.len() > 0 && !(g.last() is Recv) ==> unspent(r.0, r.1),
     decreases g.len(),
 {
     if g.len() == 0 {

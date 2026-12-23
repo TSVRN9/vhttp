@@ -107,17 +107,17 @@ proof fn lemma_shape(q: SpecOutPacket)
     lemma_plain_len(q.frames[0]);
 }
 
-/// The packet with the request, of three frames.
-proof fn lemma_shape_get(r: Run)
+/// A 1-RTT packet of three frames.
+proof fn lemma_shape_three(q: SpecOutPacket)
     requires
-        roomy_run(r),
-        sized(r),
-        forall|i: int| 0 <= i < 3 ==> is_plain(#[trigger] c_get(r).frames[i]) && frame_permitted(spec_frame_type(c_get(r).frames[i]), PacketKind::OneRtt),
+        q.frames.len() == 3 && q.kind is OneRtt,
+        q.pn_len == 4 && q.pn < 10 && q.dcid.len() <= 8 && q.scid.len() == 0 && q.padding == 0,
+        forall|i: int| 0 <= i < 3 ==> is_plain(#[trigger] q.frames[i]) && frame_permitted(spec_frame_type(q.frames[i]), PacketKind::OneRtt),
+        plain_len(q.frames[0]) + plain_len(q.frames[1]) + plain_len(q.frames[2]) <= 1100,
     ensures
-        protect_ok(c_get(r)),
-        out_packet_len(c_get(r)) <= 1200,
+        protect_ok(q),
+        out_packet_len(q) <= 1200,
 {
-    let q = c_get(r);
     let fs = q.frames;
     let t = SpecOutPacket { frames: fs.skip(1), ..q };
     assert(t.frames[0] == fs[1] && t.frames[1] == fs[2]);
@@ -156,7 +156,7 @@ proof fn lemma_client_shapes(r: Run)
     lemma_preamble_len();
     lemma_all_plain(r);
     lemma_shape(c_fin(r));
-    lemma_shape_get(r);
+    lemma_shape_three(c_get(r));
     lemma_shape(c_close(r));
 }
 
@@ -171,7 +171,7 @@ proof fn lemma_late_shapes(r: Run)
 {
     lemma_preamble_len();
     lemma_all_plain(r);
-    lemma_shape(o_done(r));
+    lemma_shape_three(o_done(r));
     lemma_shape(o_resp(r));
 }
 
@@ -347,30 +347,6 @@ pub proof fn lemma_good_get_wire(r: Run)
     lemma_client_bytes(r);
     lemma_bytes_are(r);
     lemma_good_get(r);
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
-//# An endpoint SHOULD ensure that its peer has a sufficient number of
-//# available and unused connection IDs.
-/// MM-79: the good run is one where the client never gets a second connection ID, so that it can go to no other address with an ID
-/// it has not used, and the statement accepts it: no `Duty` is to issue one, or to send one again that was lost (§13.3).
-pub proof fn lemma_no_spare_id(r: Run)
-    requires
-        good_run(r),
-        sized(r),
-        wired_up(r),
-    ensures
-        accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
-        !r.short ==> forall|i: int| 0 <= i < frames_out(hist(r), life(r).acts).len() ==> !((#[trigger] frames_out(hist(r), life(r).acts)[i]).f is NewConnectionId),
-{
-    lemma_good_get_wire(r);
-    if !r.short {
-        crate::critic::get::folds::lemma_sent(r, 16);
-        let s = crate::critic::get::folds::sent(r, 16);
-        assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f is NewConnectionId) by {
-            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6);
-        }
-    }
 }
 
 /// The good run with this GET: what is left to assume is TLS, the sizes, and the certificate's name.

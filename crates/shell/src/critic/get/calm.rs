@@ -19,6 +19,8 @@ use quic::ack::{ack_contains, ack_range};
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use tls::flight::Level;
 
 verus! {
 
@@ -333,12 +335,93 @@ proof fn lemma_act_calm(r: Run, n: nat, i: int, c: u64)
             } else if i == 8 && j == 5 {
                 assert(s[3].k is OneRtt && s[3].pn == 0);
             } else if i == 15 && j == 6 {
-                assert(s[5].k is OneRtt && s[5].pn == 1);
+                assert(s[6].k is OneRtt && s[6].pn == 1);
             } else {
                 assert(i == 0 && j == 0 || i == 4 && j == 2 || i == 15 && j == 7);
             }
         }
     }
+}
+
+/// CRYPTO bytes that end by `n` leave none past it.
+proof fn lemma_chunks_by(fs: Seq<Fr>, k: PacketKind, n: nat)
+    requires
+        forall|i: int| 0 <= i < fs.len() && (#[trigger] fs[i]).k == k ==> (fs[i].f matches SpecFrame::Crypto { offset, data } ==> offset + data.len() <= n),
+    ensures
+        forall|i: int| 0 <= i < crypto_chunks(fs, k).len() ==> (#[trigger] crypto_chunks(fs, k)[i]).0 + crypto_chunks(fs, k)[i].1.len() <= n,
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        let q = fs.drop_last();
+        assert(fs.last() == fs[fs.len() - 1]);
+        assert forall|i: int| 0 <= i < q.len() && (#[trigger] q[i]).k == k implies (q[i].f matches SpecFrame::Crypto { offset, data } ==> offset
+            + data.len() <= n) by {
+            assert(q[i] == fs[i]);
+        }
+        lemma_chunks_by(q, k, n);
+        let (c, d) = (crypto_chunks(q, k), crypto_chunks(fs, k));
+        assert forall|i: int| 0 <= i < d.len() implies (#[trigger] d[i]).0 + d[i].1.len() <= n by {
+            if i < c.len() {
+                assert(d[i] == c[i]);
+            } else {
+                assert(fs[fs.len() - 1].k == k);
+            }
+        }
+    }
+}
+
+/// What TLS was handed by act `n`.
+proof fn lemma_fed_by(r: Run, n: nat)
+    requires
+        n <= 16,
+    ensures
+        tls_fed(upto(r, n), Level::Initial) == if n >= 2 { r.ch.len() } else { 0 },
+        tls_fed(upto(r, n), Level::Handshake) == if n >= 6 { r.fin.len() } else { 0 },
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_upto(r, m);
+        lemma_fed_by(r, m);
+        lemma_each(m as int);
+    }
+}
+
+/// The client sent no CRYPTO bytes past those TLS was handed.
+proof fn lemma_none_past(r: Run, n: nat)
+    requires
+        within(r, n),
+        roomy_run(r),
+    ensures
+        n >= 2 ==> !crypto_past(hist(r), upto(r, n), PacketKind::Initial, tls_fed(upto(r, n), Level::Initial)),
+        n >= 6 ==> !crypto_past(hist(r), upto(r, n), PacketKind::Handshake, tls_fed(upto(r, n), Level::Handshake)),
+{
+    let g = got(r, n);
+    lemma_got(r, n);
+    lemma_fed_by(r, n);
+    assert forall|i: int| 0 <= i < g.len() implies ((#[trigger] g[i]).f is Crypto ==> i == 0 && g[i].f == r.p.frames[0] && g[i].k is Initial || i == 2
+        && g[i].f == c_fin(r).frames[1] && g[i].k is Handshake) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
+    }
+    if n >= 2 {
+        lemma_chunks_by(g, PacketKind::Initial, r.ch.len());
+    }
+    if n >= 6 {
+        lemma_chunks_by(g, PacketKind::Handshake, r.fin.len());
+    }
+}
+
+/// Nor does TLS hold any unread at a level it left.
+proof fn lemma_none_behind(r: Run, n: nat)
+    requires
+        within(r, n),
+        calm_run(r),
+    ensures
+        !left_behind(hist(r), r.cfg, life(r), upto(r, n)),
+{
+    lemma_none_past(r, n);
+    lemma_tls(r, n);
+    reveal(events_good);
 }
 
 proof fn lemma_quic_calm(r: Run, n: nat, c: u64)
@@ -349,6 +432,7 @@ proof fn lemma_quic_calm(r: Run, n: nat, c: u64)
         !broken(hist(r), r.cfg, life(r), upto(r, n), false, c),
 {
     lemma_opened(r, n);
+    lemma_none_behind(r, n);
     lemma_tls(r, n);
     reveal(events_good);
     assert forall|i: int| !#[trigger] act_broken(hist(r), r.cfg, upto(r, n), i, c) by {

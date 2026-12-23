@@ -3,7 +3,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::critic::debt::in_debt;
+use crate::critic::debt::owing;
 #[cfg(verus_keep_ghost)]
 use crate::critic::alert::{b_tp, lemma_one_chunk};
 #[cfg(verus_keep_ghost)]
@@ -176,7 +176,7 @@ proof fn lemma_no_ack_owed(r: Run, i: int)
     if i == 8 {
         lemma_sent(r, 14);
         lemma_one(0);
-        assert(frames_out(hist(r), upto(r, 14))[5] == fr(PacketKind::OneRtt, 1, r.t3, r, o_resp(r).frames[0]));
+        assert(frames_out(hist(r), upto(r, 14))[6] == fr(PacketKind::OneRtt, 1, r.t3, r, o_resp(r).frames[0]));
     }
 }
 
@@ -532,11 +532,11 @@ proof fn lemma_streams_out(r: Run, id: u64, o: nat)
     let c = |x: Fr| x.f matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id == id && offset <= o && (o < offset + data.len() || fin
         && o == offset + data.len());
     let s = sent(r, 14);
-    assert(s[4].f == o_done(r).frames[1] && s[6].f == o_resp(r).frames[1]);
+    assert(s[4].f == o_done(r).frames[1] && s[7].f == o_resp(r).frames[1]);
     if id == 3 && o < ctrl_preamble().len() {
         lemma_carried(r, 4, c);
     } else if id == 0 && o <= r.resp.len() {
-        lemma_carried(r, 6, c);
+        lemma_carried(r, 7, c);
     }
 }
 
@@ -605,7 +605,13 @@ proof fn lemma_no_reset_answered(r: Run)
         !owes_reset(hist(r), r.cfg, life(r), upto(r, 14), 0),
 {
     lemma_sent(r, 14);
-    assert(sent(r, 14)[6].f == o_resp(r).frames[1]);
+    let s = sent(r, 14);
+    assert(s[7].f == o_resp(r).frames[1]);
+    assert(ended_at(s, 0, r.resp.len()));
+    assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f is ResetStream) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
+    }
+    assert(!reset_by(s, 0));
 }
 
 /// Nor is another request's, which the client neither reset nor asked us to stop.
@@ -654,29 +660,156 @@ proof fn lemma_no_retire(r: Run, seq: u64)
     lemma_plain_frames(r);
 }
 
-/// The client has credit left.
-proof fn lemma_no_credit(r: Run, id: u64)
+/// The client has credit left: on the connection,
+proof fn lemma_no_data_owed(r: Run, n: u64)
     requires
         calm_run(r),
         r.short,
     ensures
-        !owes_credit(hist(r), r.cfg, life(r), upto(r, 14), id),
+        !owes_data(hist(r), r.cfg, upto(r, 14), n),
+{
+    lemma_got(r, 14);
+    lemma_limits(kept_out(hist(r), upto(r, 14)), 0, r.cfg.params@.initial_max_data);
+    lemma_high_all(r);
+}
+
+/// on each stream,
+proof fn lemma_no_stream_data_owed(r: Run, id: u64, n: u64)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        !owes_stream_data(hist(r), r.cfg, upto(r, 14), id, n),
 {
     let g = got(r, 14);
-    let s = kept_out(hist(r), upto(r, 14));
-    let p = r.cfg.params@;
     lemma_got(r, 14);
-    lemma_limits(s, id, p.initial_max_data);
-    lemma_limits(s, id, p.initial_max_streams_bidi);
-    lemma_no_data(r);
-    lemma_high_all(r);
-    lemma_other_streams(r, 4);
     if id == 0 {
         assert(g[4].f == c_get(r).frames[1]);
         assert(final_size(g, 0, r.req.len()));
-        assert(!stream_over(hist(r), upto(r, 14), (4 * 1u64) as u64));
-    } else if id != 2 {
+    } else if id == 2 {
+        lemma_ctrl_bytes(r, 14);
+        lemma_limits(kept_out(hist(r), upto(r, 14)), 2, r.cfg.params@.initial_max_stream_data_uni);
+    } else {
         lemma_other_streams(r, id);
+    }
+}
+
+/// and for more requests.
+proof fn lemma_no_streams_owed(r: Run, n: u64)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        !owes_streams(hist(r), r.cfg, upto(r, 14), n),
+{
+    lemma_got(r, 14);
+    lemma_limits(kept_out(hist(r), upto(r, 14)), 0, r.cfg.params@.initial_max_streams_bidi);
+    lemma_other_streams(r, 4);
+    assert(!stream_over(hist(r), upto(r, 14), (4 * 1u64) as u64));
+}
+
+/// We stopped no stream.
+proof fn lemma_no_stop(r: Run, id: u64)
+    requires
+        r.p.kind is Initial,
+        r.short,
+    ensures
+        !owes_stop(hist(r), upto(r, 14), id),
+{
+    lemma_sent(r, 14);
+    let s = sent(r, 14);
+    assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f is StopSending) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
+    }
+}
+
+/// A number issued stays issued.
+proof fn lemma_issued(s: Seq<Fr>, i: int)
+    requires
+        0 <= i < s.len(),
+    ensures
+        seqs_issued(s).contains(0),
+        s[i].f matches SpecFrame::NewConnectionId { seq, .. } ==> seqs_issued(s).contains(seq),
+        seqs_issued(s).finite(),
+    decreases s.len(),
+{
+    if s.len() > 1 {
+        if i < s.len() - 1 {
+            assert(s.drop_last()[i] == s[i]);
+            lemma_issued(s.drop_last(), i);
+        } else {
+            lemma_issued(s.drop_last(), 0);
+        }
+    } else {
+        assert(seqs_issued(s.drop_last()) == set![0u64]);
+    }
+}
+
+/// Both IDs we issued stay so: no packet is lost, and the client retired none.
+proof fn lemma_both_issued(r: Run)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        our_seqs(kept_out(hist(r), upto(r, 14)), got(r, 14)).contains(0),
+        our_seqs(kept_out(hist(r), upto(r, 14)), got(r, 14)).contains(1),
+{
+    let (h, a) = (hist(r), upto(r, 14));
+    let s = kept_out(h, a);
+    let q = |x: Fr| !missing(h, a, x.k, x.pn);
+    let x = sent(r, 14)[5];
+    lemma_sent(r, 14);
+    lemma_opened(r, 14);
+    lemma_plain_frames(r);
+    assert(x.f == spare(r) && q(x));
+    frames_out(h, a).lemma_filter_contains_rev(q, x);
+    let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
+    lemma_issued(s, i);
+}
+
+proof fn lemma_two_in(y: Set<u64>)
+    requires
+        y.contains(0) && y.contains(1),
+        y.finite(),
+    ensures
+        y.len() >= 2,
+{
+    assert(set![0u64, 1].subset_of(y));
+    assert(set![0u64, 1].len() == 2);
+    vstd::set_lib::lemma_len_subset(set![0u64, 1], y);
+}
+
+/// The client has the two IDs it allows.
+proof fn lemma_no_id_owed(r: Run)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        !owes_id(hist(r), r.cfg, life(r), upto(r, 14)),
+{
+    lemma_got(r, 14);
+    lemma_complete(r, 14);
+    lemma_tls(r, 14);
+    lemma_both_issued(r);
+    lemma_two_in(our_seqs(kept_out(hist(r), upto(r, 14)), got(r, 14)));
+}
+
+/// The client never moved, so it left no address.
+proof fn lemma_left_none(r: Run, x: Addr)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        !owes_left(hist(r), r.cfg, life(r), upto(r, 14), x),
+{
+    let (h, a) = (hist(r), upto(r, 14));
+    assert forall|m: int| !#[trigger] left_by(h, r.cfg, life(r), a, m, x) by {
+        if 0 < m < 14 {
+            lemma_take(r, m as nat, 14);
+            lemma_take(r, (m + 1) as nat, 14);
+            lemma_path(r, m as nat);
+            lemma_path(r, (m + 1) as nat);
+        }
     }
 }
 
@@ -697,22 +830,26 @@ proof fn lemma_high_all(r: Run)
     assert(high_all(g1) == 3 + r.req.len());
 }
 
-proof fn lemma_no_response(r: Run, x: Seq<u8>, y: Addr)
+/// No packet of the client's challenges.
+proof fn lemma_no_echo(r: Run, n: int, x: Seq<u8>)
     requires
         calm_run(r),
         r.short,
     ensures
-        times_at(frames_in(hist(r), upto(r, 14)), SpecFrame::PathChallenge(x), y) == 0,
+        !owes_echo(hist(r), upto(r, 14), n, x),
 {
-    lemma_got(r, 14);
-    lemma_plain_frames(r);
-    let g = got(r, 14);
-    let q = |z: Fr| z.peer == y;
-    assert forall|i: int| 0 <= i < g.filter(q).len() implies (#[trigger] g.filter(q)[i]).f != SpecFrame::PathChallenge(x) by {
-        assert(g.filter(q).contains(g.filter(q)[i]));
-        g.lemma_filter_contains_rev(q, g.filter(q)[i]);
+    lemma_opened(r, 14);
+    if 0 <= n < 14 {
+        let a = upto(r, 14);
+        lemma_each(n);
+        assert(a[n] == act(r, n));
+        if a[n] is Opened {
+            let fs = a[n]->Opened_p.frames;
+            assert forall|i: int| 0 <= i < fs.len() implies !((#[trigger] fs[i]) is PathChallenge) by {
+                assert(i == 0 || i == 1 || i == 2);
+            }
+        }
     }
-    lemma_absent(g.filter(q), SpecFrame::PathChallenge(x));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -741,8 +878,13 @@ spec fn all_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& !owes_challenge(h, cfg, l, a)
     &&& forall|id: u64| !#[trigger] owes_reset(h, cfg, l, a, id)
     &&& forall|seq: u64| !#[trigger] owes_retire(h, a, seq)
-    &&& forall|id: u64| !#[trigger] owes_credit(h, cfg, l, a, id)
-    &&& forall|x: Seq<u8>, y: Addr| #[trigger] times_at(frames_in(h, a), SpecFrame::PathChallenge(x), y) == 0
+    &&& forall|x: Addr| !#[trigger] owes_left(h, cfg, l, a, x)
+    &&& forall|id: u64| !#[trigger] owes_stop(h, a, id)
+    &&& !owes_id(h, cfg, l, a)
+    &&& forall|n: u64| !#[trigger] owes_data(h, cfg, a, n)
+    &&& forall|id: u64, n: u64| !#[trigger] owes_stream_data(h, cfg, a, id, n)
+    &&& forall|n: u64| !#[trigger] owes_streams(h, cfg, a, n)
+    &&& forall|n: int, x: Seq<u8>| !#[trigger] owes_echo(h, a, n, x)
 }
 
 proof fn lemma_used(r: Run)
@@ -798,11 +940,24 @@ proof fn lemma_all_out(r: Run)
     assert forall|seq: u64| !#[trigger] owes_retire(h, a, seq) by {
         lemma_no_retire(r, seq);
     }
-    assert forall|id: u64| !#[trigger] owes_credit(h, r.cfg, l, a, id) by {
-        lemma_no_credit(r, id);
+    assert forall|x: Addr| !#[trigger] owes_left(h, r.cfg, l, a, x) by {
+        lemma_left_none(r, x);
     }
-    assert forall|x: Seq<u8>, y: Addr| #[trigger] times_at(frames_in(h, a), SpecFrame::PathChallenge(x), y) == 0 by {
-        lemma_no_response(r, x, y);
+    assert forall|id: u64| !#[trigger] owes_stop(h, a, id) by {
+        lemma_no_stop(r, id);
+    }
+    lemma_no_id_owed(r);
+    assert forall|n: u64| !#[trigger] owes_data(h, r.cfg, a, n) by {
+        lemma_no_data_owed(r, n);
+    }
+    assert forall|id: u64, n: u64| !#[trigger] owes_stream_data(h, r.cfg, a, id, n) by {
+        lemma_no_stream_data_owed(r, id, n);
+    }
+    assert forall|n: u64| !#[trigger] owes_streams(h, r.cfg, a, n) by {
+        lemma_no_streams_owed(r, n);
+    }
+    assert forall|n: int, x: Seq<u8>| !#[trigger] owes_echo(h, a, n, x) by {
+        lemma_no_echo(r, n, x);
     }
 }
 
@@ -813,9 +968,9 @@ proof fn lemma_no_wake(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u64
         !must_close(h, cfg, l, a),
         d is Wake || d is Close,
     ensures
-        !in_debt(h, cfg, l, a, Some(u), d),
+        !owing(h, cfg, l, a, Some(u), d),
 {
-    reveal(in_debt);
+    reveal(owing);
 }
 
 /// Nothing received is unused.
@@ -824,9 +979,9 @@ proof fn lemma_no_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u
         used(h, cfg, l, a),
         d is Tls || d is Read || d is Fin || d is Settle || d is Persist || d is Reply || d is Control || d is Probe,
     ensures
-        !in_debt(h, cfg, l, a, Some(u), d),
+        !owing(h, cfg, l, a, Some(u), d),
 {
-    reveal(in_debt);
+    reveal(owing);
     reveal(used);
 }
 
@@ -834,25 +989,26 @@ proof fn lemma_no_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u
 proof fn lemma_no_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u64, d: Duty)
     requires
         all_out(h, cfg, l, a),
-        d is Stream || d is Crypto || d is Done || d is Challenge || d is Reset || d is Retire || d is Credit || d is Echo,
+        d is Stream || d is Crypto || d is Done || d is Challenge || d is Reset || d is Retire || d is Echo || d is Stop || d is NewId || d is Data
+            || d is StreamData || d is Streams,
     ensures
-        !in_debt(h, cfg, l, a, Some(u), d),
+        !owing(h, cfg, l, a, Some(u), d),
 {
-    reveal(in_debt);
+    reveal(owing);
     reveal(all_out);
 }
 
-/// `asleep_ok` from `in_debt`.
+/// `asleep_ok` from `owing`.
 proof fn lemma_no_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u64)
     requires
-        forall|d: Duty| !#[trigger] in_debt(h, cfg, l, a, Some(u), d),
+        forall|d: Duty| !#[trigger] owing(h, cfg, l, a, Some(u), d),
     ensures
         sleeps_ok(h, cfg, l, a, Some(u)),
 {
     reveal(sleeps_ok);
     assert forall|d: Duty| !#[trigger] owes(h, cfg, l, a, Some(u), d) by {
-        assert(!in_debt(h, cfg, l, a, Some(u), d));
-        reveal(in_debt);
+        assert(!owing(h, cfg, l, a, Some(u), d));
+        reveal(owing);
     }
 }
 
@@ -866,7 +1022,7 @@ proof fn lemma_sleeps_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u
     ensures
         sleeps_ok(h, cfg, l, a, Some(u)),
 {
-    assert forall|d: Duty| !#[trigger] in_debt(h, cfg, l, a, Some(u), d) by {
+    assert forall|d: Duty| !#[trigger] owing(h, cfg, l, a, Some(u), d) by {
         if d is Wake || d is Close {
             lemma_no_wake(h, cfg, l, a, u, d);
         } else if d is Tls || d is Read || d is Fin || d is Settle || d is Persist || d is Reply || d is Control || d is Probe {

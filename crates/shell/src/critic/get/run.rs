@@ -1,4 +1,6 @@
 //! The history of the good run and its one connection, written out.
+#[cfg(verus_keep_ghost)]
+use vstd::imap::IMap;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -83,6 +85,15 @@ pub open spec fn our_cid(r: Run) -> Seq<u8> {
     r.pool1.subrange(0, 8)
 }
 
+/// The spare ID we issue once the handshake is complete: the pool's second draw, and its reset token.
+pub open spec fn spare_cid(r: Run) -> Seq<u8> {
+    r.pool1.subrange(24, 32)
+}
+
+pub open spec fn spare(r: Run) -> SpecFrame {
+    SpecFrame::NewConnectionId { seq: 1, retire_prior_to: 0, cid: spare_cid(r), reset_token: r.pool1.subrange(32, 48) }
+}
+
 pub open spec fn packet(kind: PacketKind, dcid: Seq<u8>, scid: Seq<u8>, pn: u64, frames: Seq<SpecFrame>, padding: nat) -> SpecOutPacket {
     SpecOutPacket { kind, dcid, scid, pn, pn_len: 4, frames, padding, spin: false }
 }
@@ -109,7 +120,7 @@ pub open spec fn o_done(r: Run) -> SpecOutPacket {
         Seq::empty(),
         Seq::empty(),
         0,
-        seq![SpecFrame::HandshakeDone, SpecFrame::Stream { stream_id: 3, offset: 0, data: ctrl_preamble(), fin: false }],
+        seq![SpecFrame::HandshakeDone, SpecFrame::Stream { stream_id: 3, offset: 0, data: ctrl_preamble(), fin: false }, spare(r)],
         0,
     )
 }
@@ -280,8 +291,8 @@ pub open spec fn life(r: Run) -> Life {
         odcid: r.p.dcid,
         tp: b_tp(r.cfg, r.pool1, r.p.dcid),
         out: Map::empty().insert(0, r.resp).insert(3, ctrl_preamble()),
-        tokens: Map::empty().insert(0, (2, 8)),
-        chals: Map::empty(),
+        tokens: IMap::empty().insert(0, (2, 8)).insert(1, (2, 32)),
+        chals: IMap::empty(),
         acts: upto(r, 16),
     }
 }
@@ -348,6 +359,8 @@ pub open spec fn tls_good(r: Run) -> bool {
 #[verifier::opaque]
 pub open spec fn events_good(r: Run) -> bool {
     &&& !(r.s1.phase is Complete) && r.s2.phase is Complete
+    // each flight of the client's ends with a message, so TLS holds nothing unread
+    &&& r.s1.initial.len() == 0 && r.s2.initial.len() == 0 && r.s2.handshake.len() == 0
     &&& tls_messages(r.e1, Level::Initial) == r.sh && tls_messages(r.e1, Level::Handshake) == r.fl
     // no session ticket: the server sends none (`tls::negotiate`)
     &&& tls_messages(r.e1 + r.e2, Level::OneRtt).len() == 0
@@ -365,13 +378,16 @@ pub open spec fn ours_wf(r: Run) -> bool {
 /// The numbers that must have room: the client's limits for us, and ours for the client.
 pub open spec fn roomy_run(r: Run) -> bool {
     &&& r.t1 <= r.t2 <= r.t3 <= r.t4 && r.t3 + 1000 <= u64::MAX
-    &&& r.pool1.len() == crate::io::RAND_POOL
+    // two draws are not the same
+    &&& r.pool1.len() == crate::io::RAND_POOL && spare_cid(r) != our_cid(r)
     &&& r.p.kind is Initial && r.p.pn < 10 && r.p.dcid.len() == 8 && r.p.scid.len() == 0
     &&& r.p.frames == seq![SpecFrame::Crypto { offset: 0, data: r.ch }]
     &&& r.ch.len() > 0 && r.fin.len() > 0 && r.req.len() > 0
     // the client's transport parameters
     &&& r.tp.initial_source_connection_id == Some(r.p.scid)
     &&& r.tp.max_udp_payload_size >= 1200
+    // the least a client may allow (RFC 9000 §18.2)
+    &&& r.tp.active_connection_id_limit == 2
     &&& r.tp.initial_max_streams_uni >= 1
     &&& ctrl_preamble().len() <= r.tp.initial_max_stream_data_uni
     &&& r.resp.len() <= r.tp.initial_max_stream_data_bidi_local
@@ -380,7 +396,7 @@ pub open spec fn roomy_run(r: Run) -> bool {
     &&& ours_wf(r)
     &&& r.cfg.params@.initial_max_streams_bidi >= 2 && r.cfg.params@.initial_max_streams_uni >= 1
     &&& r.req.len() <= r.cfg.params@.initial_max_stream_data_bidi_remote
-    &&& c_ctrl().len() <= r.cfg.params@.initial_max_stream_data_uni
+    &&& c_ctrl().len() < r.cfg.params@.initial_max_stream_data_uni
     &&& c_ctrl().len() + r.req.len() < r.cfg.params@.initial_max_data
 }
 

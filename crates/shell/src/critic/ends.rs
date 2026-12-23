@@ -17,15 +17,16 @@ verus! {
 //# An endpoint MUST
 //# perform path validation (Section 8.2) if it detects any change to a
 //# peer's address, unless it has previously validated that address.
-/// MM-80: no datagram from an address new to a connection need be taken up, whatever it holds and however often it comes. So a
-/// client whose NAT gives it another port has lost its connection, though it may migrate and its packets open.
-pub proof fn lemma_move_ignored(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+/// MM-80 (fixed): a datagram from an address new to connection `j`, which keeps fewer than it may, is not taken up: a client whose NAT
+/// gives it another port had lost its connection.
+pub proof fn lemma_move_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, a: Seq<Act>)
     requires
-        forall|j: int, a: Seq<Act>| 0 <= j < ls.len() && until_tick(#[trigger] ls[j], tick_of(h, at)) == Some(a) ==> !#[trigger] known_addr(h, a, ev_peer(h[at])),
-        forall|j: int| 0 <= j < ls.len() && ls[j].acts.len() > 0 ==> born(#[trigger] ls[j]) != at,
-        !names_none(h, cfg, ls, at) && !opens_conn(h, cfg, ls, at),
+        0 <= j < ls.len() && until_tick(ls[j], tick_of(h, at)) == Some(a),
+        addrs(h, a).len() < quic::path::MAX_PATHS,
+        !all_opened(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), in_turn(h, ls[j], at), at),
+        forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
     ensures
-        received_ok(h, cfg, ls, at),
+        !received_ok(h, cfg, ls, at),
 {
 }
 
@@ -34,24 +35,19 @@ pub proof fn lemma_move_ignored(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: 
 //# circumstances, a server SHOULD send a CONNECTION_CLOSE frame in
 //# both Handshake and Initial packets to ensure that at least one of
 //# them is processable by the client.
-/// MM-81: a close in one packet, of any kind, is all that is owed. In a Handshake packet to a client that never got our Initial, and
-/// so has no Handshake keys, it tells nothing.
-pub proof fn lemma_close_unreadable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p: SpecOutPacket, gens: Seq<nat>, until: Option<u64>)
+/// MM-81 (fixed): `b` ends with a close in packets of kind `k` alone, a Handshake packet say, to a client that has no keys for it; it is
+/// still owed in `q`, an Initial packet.
+pub proof fn lemma_close_unreadable_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, q: PacketKind, until: Option<u64>)
     requires
-        p.kind is Handshake,
-        p.frames.len() == 1 && p.frames[0] is ConnectionClose,
+        must_close(h, cfg, l, b),
+        !closed_by_them(h, b) && !spent(h, cfg, l, b) && may_answer(h, cfg, l, b),
+        q is Initial && !close_in(b, q),
+        keys_of(h, cfg, l, b, q, 0) is Some && !discarded(h, cfg, l, b, q),
     ensures
-        !owes(h, cfg, l, a.push(Act::Sent { at, ps: Seq::empty().push(p), gens }), until, Duty::Close),
+        !asleep_ok(h, cfg, l, b, until),
 {
-    let ps = Seq::<SpecOutPacket>::empty().push(p);
-    let b = a.push(Act::Sent { at, ps, gens });
-    assert(b.drop_last() =~= a);
-    assert(ps.drop_last() =~= Seq::<SpecOutPacket>::empty());
-    let fs = frames_of(0, arbitrary(), ps);
-    assert(frames_of(0, arbitrary(), ps.drop_last()).len() == 0);
-    assert(fs.len() == 1 && fs.last().f == p.frames[0]);
-    assert(last_close(fs) is Some);
-    assert(closed_by_us(h, b) is Some);
+    crate::critic::debt::lemma_close_debt(h, cfg, l, b, until, q);
+    crate::critic::debt::lemma_debt(h, cfg, l, b, until, Duty::Close(q));
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
@@ -74,14 +70,6 @@ pub proof fn lemma_same_close_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 /// The findings of this file, for `account::lemma_account_findings`.
 pub proof fn lemma_end_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p: SpecOutPacket)
 {
-    let ls = Seq::empty().push(l);
-    if until_tick(l, tick_of(h, at)) is Some && !known_addr(h, until_tick(l, tick_of(h, at))->0, ev_peer(h[at])) && born(l) != at && !names_none(h, cfg, ls, at)
-        && !opens_conn(h, cfg, ls, at) {
-        lemma_move_ignored(h, cfg, ls, at);
-    }
-    if p.kind is Handshake && p.frames.len() == 1 && p.frames[0] is ConnectionClose {
-        lemma_close_unreadable(h, cfg, l, a, at, p, Seq::empty().push(0), None);
-    }
     if 0 <= at < pkts(h, a).len() && pkts(h, a)[at].k == p.kind && pkts(h, a)[at].pn == p.pn && p.frames.len() == 1 && p.frames[0] is ConnectionClose {
         lemma_same_close_refused(h, cfg, l, a, 0, arbitrary(), p, 0, at);
     }

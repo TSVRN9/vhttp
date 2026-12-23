@@ -112,9 +112,14 @@ pub open spec fn may_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
     &&& roomy(h, cfg, l, a, h.len(), to) && !mute(h, cfg, l, a)
 }
 
-/// A packet that is not lost carries what `carries` looks for.
+/// A packet that is not `missing` carries what `carries` looks for.
 pub open spec fn carried_by(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> bool) -> bool {
-    exists|i: int| 0 <= i < frames_out(h, a).len() && carries(#[trigger] frames_out(h, a)[i]) && !is_lost(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn)
+    exists|i: int| 0 <= i < frames_out(h, a).len() && carries(#[trigger] frames_out(h, a)[i]) && !missing(
+        h,
+        a,
+        frames_out(h, a)[i].k,
+        frames_out(h, a)[i].pn,
+    )
 }
 
 /// Byte `o` of stream `id` (or its end) is owed: never sent, or sent only in packets that were lost.
@@ -229,22 +234,43 @@ pub open spec fn owes_echo(h: Seq<Ev>, a: Seq<Act>, n: int, x: Seq<u8>) -> bool 
     ) || times_in(frames_of(0, ev_peer(h[at]), ps), SpecFrame::PathResponse(x)) == 0)
 }
 
-/// The client moved to an address not validated, and no challenge to it is out, neither lost nor given up (RFC 9000 §9.3, quoted at `sent_allowed`).
+/// The client moved to an address not validated, and no challenge to it is out (RFC 9000 §9.3, quoted at `sent_allowed`).
 pub open spec fn owes_challenge(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let to = current_path(h, cfg, l, a);
-    !validated(h, a, to) && !(exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, to, false) && time_of(h, a) < waits_until(
+    !validated(h, a, to) && !challenge_out(h, cfg, l, a, to)
+}
+
+/// A challenge to `x` waits for its answer, neither `missing` nor given up.
+pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && time_of(h, a) < waits_until(
         h,
         cfg,
         l,
         a.take(n),
         ev_now(h[a[n]->Sent_at]),
-        to,
-    ) && exists|j: int| 0 <= j < a[n]->Sent_ps.len() && !is_lost(a, (#[trigger] a[n]->Sent_ps[j]).kind, a[n]->Sent_ps[j].pn))
+        x,
+    ) && exists|j: int| 0 <= j < a[n]->Sent_ps.len() && !missing(h, a, (#[trigger] a[n]->Sent_ps[j]).kind, a[n]->Sent_ps[j].pn)
 }
 
-/// The frames sent in packets not lost.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
+//# In response to an apparent migration, endpoints MUST validate the
+//# previously active path using a PATH_CHALLENGE frame.
+/// The client seems to have left `x`, by act `m`, and `x` was sent no challenge since, nor waits for the answer to an earlier one.
+/// (One is asked for, not a second when it is lost: §9.3.3 has the validation time out then.)
+pub open spec fn owes_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    &&& x != current_path(h, cfg, l, a) && !challenge_out(h, cfg, l, a, x)
+    &&& exists|m: int| #[trigger] left_by(h, cfg, l, a, m, x) && forall|n: int, b: bool| m < n < a.len() ==> !#[trigger] challenged(h, a, n, x, b)
+}
+
+/// The packet act `m` opened came from elsewhere than `x`, the path until then, and moved the connection there.
+pub open spec fn left_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, x: Addr) -> bool {
+    &&& 0 < m < a.len() && a[m] is Opened
+    &&& current_path(h, cfg, l, a.take(m)) == x && current_path(h, cfg, l, a.take(m + 1)) != x
+}
+
+/// The frames sent in packets not `missing`.
 pub open spec fn kept_out(h: Seq<Ev>, a: Seq<Act>) -> Seq<Fr> {
-    frames_out(h, a).filter(|x: Fr| !is_lost(a, x.k, x.pn))
+    frames_out(h, a).filter(|x: Fr| !missing(h, a, x.k, x.pn))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.2
@@ -751,7 +777,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         Duty::Stream(id, o) => up && owes_stream(h, cfg, a, l, id, o),
         Duty::Crypto(k, o) => live && owes_crypto(h, cfg, l, a, k, o),
         Duty::Done => up && owes_done(h, cfg, l, a),
-        Duty::Challenge(x) => up && x == current_path(h, cfg, l, a) && owes_challenge(h, cfg, l, a),
+        Duty::Challenge(x) => up && (x == current_path(h, cfg, l, a) && owes_challenge(h, cfg, l, a) || owes_left(h, cfg, l, a, x)),
         Duty::Reset(id) => up && owes_reset(h, cfg, l, a, id),
         Duty::Stop(id) => up && owes_stop(h, a, id),
         Duty::Retire(seq) => up && owes_retire(h, a, seq),
@@ -773,13 +799,17 @@ pub open spec fn able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty
         // the window does not hold these back
         Duty::Close(_) | Duty::Probe(..) => may_answer(h, cfg, l, a),
         Duty::Stream(id, o) => may_go(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o),
-        // it goes where the challenge came from, under an ID that may be used there (§9.5)
-        Duty::Echo(n, _) => {
-            let y = ev_peer(h[a[n]->Opened_at]);
-            may_go(h, cfg, l, a) && roomy(h, cfg, l, a, h.len(), y) && exists|c: Seq<u8>| #[trigger] cid_for(h, a, c, y)
-        },
+        // it goes where the challenge came from
+        Duty::Echo(n, _) => may_go(h, cfg, l, a) && may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
+        // to the path the client is on, or the one it left
+        Duty::Challenge(x) => may_go(h, cfg, l, a) && may_reach(h, cfg, l, a, x),
         _ => may_go(h, cfg, l, a),
     }
+}
+
+/// A full datagram may go to `y`, under an ID that may be used there (RFC 9000 §9.5).
+pub open spec fn may_reach(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Addr) -> bool {
+    roomy(h, cfg, l, a, h.len(), y) && exists|c: Seq<u8>| #[trigger] cid_for(h, a, c, y)
 }
 
 /// E: the connection has something to do now, `d`, and can do it.

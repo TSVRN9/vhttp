@@ -50,6 +50,16 @@ pub open spec fn ack_got(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64) -> boo
         && ack_contains(x, pn))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# A sender SHOULD avoid retransmitting information from packets once
+//# they are acknowledged.  This includes packets that are acknowledged
+//# after being declared lost, which can happen in the presence of
+//# network reordering.
+/// Packet `pn` of `k` was declared lost, and no ACK frame received names it: what it carried is to be sent again.
+pub open spec fn missing(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+    is_lost(a, k, pn) && !ack_got(h, a, k, pn)
+}
+
 /// Packet `x` still counts: not acknowledged, not lost, its keys not discarded (RFC 9002 §6.4).
 pub open spec fn outstanding(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt) -> bool {
     !is_acked(a, x.k, x.pn) && !is_lost(a, x.k, x.pn) && !discarded(h, cfg, l, a, x.k)

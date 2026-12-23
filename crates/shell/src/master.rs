@@ -598,10 +598,22 @@ pub open spec fn params_ok(cfg: SpecConfig) -> bool {
     cfg.params@.initial_max_streams_uni >= 3 && cfg.params@.initial_max_stream_data_uni >= 1024
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.4
+//# For this design to work,
+//# the token MUST be covered by integrity protection against
+//# modification or falsification by clients.
+/// The key of our Retry tokens is 32 bytes the operating system's random source drew for it, before the first clock read: a draw
+/// `drawn_at` gives no other use.
+pub open spec fn key_drawn(h: Seq<Ev>, cfg: SpecConfig) -> bool {
+    exists|q: int| 0 <= q < h.len() && tick_of(h, q) == 0 && ((#[trigger] h[q]) matches Ev::Rand { bytes } && bytes.len() >= 48 && cfg.retry_key
+        == bytes.subrange(16, 48))
+}
+
 /// What the server guarantees of a history `h` under configuration `cfg`, with its own measurements `r`: the connections
 /// `ls` account for every datagram in and out by the RFCs' rules (A to E), within its memory (F) and time (G).
 pub open spec fn master(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res) -> bool {
     &&& params_ok(cfg)
+    &&& key_drawn(h, cfg)
     &&& accounts(h, cfg, ls)
     &&& mem_bounded(r)
     &&& cost_ok(h, r)

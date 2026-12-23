@@ -7,15 +7,11 @@ use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use quic::ack::ack_contains;
-#[cfg(verus_keep_ghost)]
 use quic::ack_track::MAX_ACK_RANGES;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::rtt_base;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::SpecOutPacket;
-#[cfg(verus_keep_ghost)]
-use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
@@ -26,12 +22,12 @@ pub open spec fn elicits_none(ps: Seq<SpecOutPacket>) -> bool {
     forall|i: int| 0 <= i < ps.len() ==> !eliciting((#[trigger] ps[i]).frames)
 }
 
-/// MM-37 (fixed): with every packet acknowledged, a datagram that elicits nothing goes out (RFC 9000 §13.2.1).
+/// MM-37 (fixed): with nothing opened that elicits an acknowledgment, a datagram that elicits nothing goes out (RFC 9000 §13.2.1).
 pub proof fn lemma_ack_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         elicits_none(ps),
         !ending(h, cfg, l, a),
-        forall|i: int| 0 <= i < a.len() ==> !#[trigger] unacked(h, cfg, l, a, i),
+        forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { p, .. } ==> !eliciting(p.frames)),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
@@ -74,44 +70,55 @@ pub proof fn lemma_waits_at_least_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     }
 }
 
+/// An ACK frame with news after act `n`, which sent one for the same space, acknowledges a packet opened later.
+proof fn lemma_news_after(a: Seq<Act>, ps: Seq<SpecOutPacket>, n: int, m: int)
+    requires
+        ps.len() == 1 && acks_news(a, ps),
+        0 <= n < a.len() && a[n] is Sent && 0 <= m < a[n]->Sent_ps.len(),
+        a[n]->Sent_ps[m].kind == ps[0].kind && holds_ack(a[n]->Sent_ps[m]),
+    ensures
+        exists|i: int| n < i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p, .. } && eliciting(p.frames)),
+{
+    let (i, j) = choose|i: int, j: int| #![trigger a[i], ps[j]]
+        0 <= i < a.len() && 0 <= j < ps.len() && holds_ack(ps[j]) && (a[i] matches Act::Opened { p, .. } && p.kind == ps[j].kind && eliciting(
+            p.frames,
+        )) && forall|n: int, m: int| #![trigger a[n]->Sent_ps[m]]
+            i < n < a.len() && a[n] is Sent && 0 <= m < a[n]->Sent_ps.len() && a[n]->Sent_ps[m].kind == ps[j].kind ==> !holds_ack(
+                a[n]->Sent_ps[m],
+            );
+    assert(!(i < n));
+}
+
+/// What a datagram that elicits nothing, of a connection not ending, needs to be sent.
+proof fn lemma_only_news(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        elicits_none(ps),
+        sent_allowed(h, cfg, l, a, at, ps, gens),
+    ensures
+        ending(h, cfg, l, a) || acks_news(a, ps),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
 //# Since packets containing only ACK frames are not congestion
 //# controlled, an endpoint MUST NOT send more than one such packet in
 //# response to receiving an ack-eliciting packet.
-/// MM-78: what lets a packet go that holds nothing but ACKs is that some ack-eliciting packet, act `i`'s, is unacknowledged, whether or
-/// not this ACK names it. If it does not, the same packet lets the next one go, and the next: none counts for the window or the
-/// burst limit.
-pub proof fn lemma_acks_without_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+/// MM-78 (fixed): since act `n` sent an ACK frame for its space nothing came that elicits one, and yet a datagram goes out that elicits
+/// nothing and closes nothing.
+pub proof fn lemma_acks_without_end_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>,
+    n: int, m: int)
     requires
-        0 <= i < a.len() && unacked(h, cfg, l, a, i),
-        forall|j: int|
-            0 <= j < frames_of(ev_now(h[at]), ev_peer(h[at]), ps).len() ==> !((#[trigger] frames_of(ev_now(h[at]), ev_peer(h[at]), ps)[j]).f matches SpecFrame::Ack(
-                x,
-            ) && ack_contains(x, a[i]->Opened_p.pn)),
+        ps.len() == 1 && elicits_none(ps),
+        !ending(h, cfg, l, a),
+        0 <= n < a.len() && a[n] is Sent && 0 <= m < a[n]->Sent_ps.len(),
+        a[n]->Sent_ps[m].kind == ps[0].kind && holds_ack(a[n]->Sent_ps[m]),
+        forall|i: int| n < i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { p, .. } ==> !eliciting(p.frames)),
     ensures
-        unacked(h, cfg, l, a.push(Act::Sent { at, ps, gens }), i),
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
-    let b = a.push(Act::Sent { at, ps, gens });
-    let k = a[i]->Opened_p.kind;
-    assert(b.drop_last() =~= a);
-    assert(tls(h, cfg, l, b) == tls(h, cfg, l, a));
-    if discarded(h, cfg, l, b, k) {
-        if k is Initial {
-            let n = choose|n: int| 0 <= n < b.len() && ((#[trigger] b[n]) matches Act::Opened { p, .. } && p.kind is Handshake);
-            assert(a[n] is Opened);
-        }
-        assert(discarded(h, cfg, l, a, k));
-    }
-    let fs = frames_of(ev_now(h[at]), ev_peer(h[at]), ps);
-    let s = frames_out(h, a);
-    assert(frames_out(h, b) == s + fs);
-    assert forall|j: int| 0 <= j < frames_out(h, b).len() implies !((#[trigger] frames_out(h, b)[j]).k == k && (frames_out(h, b)[j].f matches SpecFrame::Ack(x)
-        && ack_contains(x, a[i]->Opened_p.pn))) by {
-        if j >= s.len() {
-            assert(frames_out(h, b)[j] == fs[j - s.len()]);
-        } else {
-            assert(frames_out(h, b)[j] == s[j]);
-        }
+    if sent_allowed(h, cfg, l, a, at, ps, gens) {
+        lemma_only_news(h, cfg, l, a, at, ps, gens);
+        lemma_news_after(a, ps, n, m);
     }
 }
 

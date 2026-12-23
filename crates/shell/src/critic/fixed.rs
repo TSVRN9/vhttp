@@ -77,22 +77,23 @@ pub proof fn lemma_no_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         !asleep_ok(h, cfg, l, a, until),
 {
     lemma_probe_debt(h, cfg, l, a, until, k);
-    lemma_debt(h, cfg, l, a, until, Duty::Probe(k));
+    lemma_debt(h, cfg, l, a, until, Duty::Probe(k, ptos(a, k)));
 }
 
 /// MM-6: a violation is met by silence.
-pub proof fn lemma_silent_violation_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+pub proof fn lemma_silent_violation_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
         must_close(h, cfg, l, a),
-        closed_by_us(h, a) is None,
+        !close_in(a, k) && keys_of(h, cfg, l, a, k, 0) is Some && !discarded(h, cfg, l, a, k),
+        k is OneRtt ==> hs_complete(h, cfg, l, a),
         !closed_by_them(h, a),
         !spent(h, cfg, l, a),
         may_answer(h, cfg, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    lemma_close_debt(h, cfg, l, a, until);
-    lemma_debt(h, cfg, l, a, until, Duty::Close);
+    lemma_close_debt(h, cfg, l, a, until, k);
+    lemma_debt(h, cfg, l, a, until, Duty::Close(k));
 }
 
 /// MM-6: a packet that opens to a connection error is passed over.
@@ -102,6 +103,7 @@ pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
         tries_gen(h, cfg, l, a, p.kind, g),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
+        !passed_over(h, cfg, l, a, b, at, p),
     ensures
         !errors_seen(h, cfg, l, a, b, at),
 {
@@ -151,6 +153,7 @@ pub proof fn lemma_any_reason_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 /// MM-8: an ACK's delay is not the one that was.
 pub proof fn lemma_any_ack_delay_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, x: SpecAck)
     requires
+        k is OneRtt,
         x.delay != ack_delay_field(time_of(h, a), opened_time(h, a, k, x.largest), cfg.params@.ack_delay_exponent),
     ensures
         !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::Ack(x)),

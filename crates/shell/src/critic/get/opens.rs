@@ -353,6 +353,21 @@ proof fn lemma_take_new(r: Run, i: nat)
     assert(a[2]->Sent_ps[0].scid == our_cid(r));
 }
 
+/// The ID was drawn for the connection, with its first reset token.
+proof fn lemma_issued_first(r: Run)
+    requires
+        good_run(r),
+    ensures
+        issued_id(hist(r), life(r), our_cid(r)),
+{
+    let l = life(r);
+    lemma_event(r);
+    lemma_turns(r);
+    assert(cand_off(0) == 0);
+    assert(l.tokens.contains_key(0) && l.tokens[0] == (2int, 8int));
+    assert(drawn_at(hist(r), hist(r).len() as int, Use::Id, our_cid(r), l.tokens[0].0, 0));
+}
+
 /// It may be taken.
 proof fn lemma_may_take(r: Run, i: nat)
     requires
@@ -370,6 +385,7 @@ proof fn lemma_may_take(r: Run, i: nat)
     lemma_opening(r, i);
     lemma_opened(r, i);
     lemma_take_new(r, i);
+    lemma_issued_first(r);
     lemma_holds_header(d, key_for(r, i), p);
     assert(nth_off(d, 0) == 0);
     assert(packet_at(d, 0));
@@ -501,6 +517,8 @@ pub proof fn lemma_tls_act(r: Run, n: nat)
     lemma_fed(r, n);
     lemma_event(r);
     lemma_turns(r);
+    lemma_complete(r, n);
+    lemma_tls(r, n);
     assert(r.ch =~= r.ch.subrange(0, r.ch.len() as int));
     assert(r.fin =~= r.fin.subrange(0, r.fin.len() as int));
     assert(upto(r, n).last() == act(r, n - 1));

@@ -440,12 +440,13 @@ pub open spec fn sent_before(h: Seq<Ev>, a: Seq<Act>, now: u64, to: Addr, ps: Se
     frames_out(h, a) + frames_of(now, to, ps.take(j)) + frs(ps[j].kind, ps[j].pn, now, to, ps[j].frames.take(i))
 }
 
-/// A packet of one or two frames.
+/// A packet of up to three frames.
 pub proof fn lemma_few_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int)
     requires
-        1 <= ps[j].frames.len() <= 2,
+        1 <= ps[j].frames.len() <= 3,
         frame_fine(h, cfg, l, a, sent_before(h, a, now, to, ps, j, 0), ps[j].kind, ps[j].pn, to, ps[j].frames[0]),
-        ps[j].frames.len() == 2 ==> frame_fine(h, cfg, l, a, sent_before(h, a, now, to, ps, j, 1), ps[j].kind, ps[j].pn, to, ps[j].frames[1]),
+        ps[j].frames.len() >= 2 ==> frame_fine(h, cfg, l, a, sent_before(h, a, now, to, ps, j, 1), ps[j].kind, ps[j].pn, to, ps[j].frames[1]),
+        ps[j].frames.len() == 3 ==> frame_fine(h, cfg, l, a, sent_before(h, a, now, to, ps, j, 2), ps[j].kind, ps[j].pn, to, ps[j].frames[2]),
     ensures
         frames_fine(h, cfg, l, a, now, to, ps, j),
 {
@@ -531,14 +532,15 @@ proof fn lemma_response(r: Run)
 proof fn lemma_highs(r: Run, x: Fr)
     ensures
         x.f == o_done(r).frames[1] ==> high_all(sent(r, 10).take(4).push(x)) == ctrl_preamble().len(),
-        x.f == o_resp(r).frames[1] ==> high_all(sent(r, 14).take(6).push(x)) == ctrl_preamble().len() + r.resp.len(),
+        x.f == o_resp(r).frames[1] ==> high_all(sent(r, 14).take(7).push(x)) == ctrl_preamble().len() + r.resp.len(),
 {
     let s = sent(r, 14);
-    let (s4, s5, s6) = (s.take(4), s.take(5), s.take(6));
+    let (s4, s5, s6, s7) = (s.take(4), s.take(5), s.take(6), s.take(7));
     assert(sent(r, 10).take(4) =~= s4);
     lemma_quiet(s4);
     lemma_quiet_push(s5, s[5]);
-    assert(s5 =~= s4.push(s[4]) && s6 =~= s5.push(s[5]));
+    lemma_quiet_push(s6, s[6]);
+    assert(s5 =~= s4.push(s[4]) && s6 =~= s5.push(s[5]) && s7 =~= s6.push(s[6]));
     lemma_carried(s4, s[4], 3, ctrl_preamble().len());
     if x.f == o_done(r).frames[1] {
         lemma_carried(s4, x, 3, ctrl_preamble().len());
@@ -546,7 +548,8 @@ proof fn lemma_highs(r: Run, x: Fr)
     if x.f == o_resp(r).frames[1] {
         lemma_high_step(s4, s[4], 0);
         lemma_high_step(s5, s[5], 0);
-        lemma_carried(s6, x, 0, r.resp.len());
+        lemma_high_step(s6, s[6], 0);
+        lemma_carried(s7, x, 0, r.resp.len());
     }
 }
 
@@ -620,12 +623,39 @@ proof fn lemma_roomy_for(t: SpecTp, g: Seq<Fr>, id: u64, n: nat, all: nat)
     lemma_unraised(g, id, if id == 0 { t.initial_max_stream_data_bidi_local } else { t.initial_max_stream_data_uni });
 }
 
+/// A stream of which nothing went is not through.
+proof fn lemma_not_through(h: Seq<Ev>, a: Seq<Act>, id: u64)
+    requires
+        forall|i: int| 0 <= i < frames_out(h, a).len() ==> !((#[trigger] frames_out(h, a)[i]).f is ResetStream) && (frames_out(h, a)[i].f matches
+            SpecFrame::Stream { stream_id, .. } ==> stream_id != id),
+    ensures
+        !all_through(h, a, id),
+{
+}
+
+/// Neither our control stream before the packet that begins it, nor the response before its own.
+proof fn lemma_unbegun(r: Run, n: nat, id: u64)
+    requires
+        good_run(r),
+        n == 6 && id == 3 || n == 13 && id == 0,
+    ensures
+        !all_through(hist(r), upto(r, n), id),
+{
+    lemma_sent(r, n);
+    let s = sent(r, n);
+    assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f is ResetStream) && (s[i].f matches SpecFrame::Stream { stream_id, .. }
+        ==> stream_id != id) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
+    }
+    lemma_not_through(hist(r), upto(r, n), id);
+}
+
 /// A whole stream, from its start, within the client's limits.
 pub proof fn lemma_reply_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, data: Seq<u8>, all: nat)
     requires
         said(h, cfg, l, a, 0),
         l.out[0] == data,
-        !reset_by(s, 0),
+        !reset_by(s, 0) && !all_through(h, a, 0),
         roomy_for(their_tp(tls(h, cfg, l, a).1), frames_in(h, a), 0, data.len(), all),
         high_all(s.push(Fr { k: PacketKind::OneRtt, pn, now: 0, peer: arbitrary(), f: SpecFrame::Stream { stream_id: 0, offset: 0, data, fin: true } }))
             == all,
@@ -644,7 +674,7 @@ proof fn lemma_control_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         said(h, cfg, l, a, 3),
         l.out[3] == data,
         data.len() <= ctrl_preamble().len(),
-        !reset_by(s, 3),
+        !reset_by(s, 3) && !all_through(h, a, 3),
         roomy_for(their_tp(tls(h, cfg, l, a).1), frames_in(h, a), 3, data.len(), all),
         high_all(s.push(Fr { k: PacketKind::OneRtt, pn, now: 0, peer: arbitrary(), f: SpecFrame::Stream { stream_id: 3, offset: 0, data, fin: false } }))
             == all,
@@ -675,7 +705,7 @@ proof fn lemma_second(r: Run, n: nat, q: SpecOutPacket)
         n == 6 && q == o_done(r) || n == 13 && q == o_resp(r),
     ensures
         n == 6 ==> sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1) == sent(r, 10).take(4),
-        n == 13 ==> sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1) == sent(r, 14).take(6),
+        n == 13 ==> sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1) == sent(r, 14).take(7),
 {
     reveal(sent_before);
     lemma_sent(r, n);
@@ -689,19 +719,19 @@ proof fn lemma_second(r: Run, n: nat, q: SpecOutPacket)
     if n == 6 {
         assert(b =~= sent(r, 10).take(4));
     } else {
-        assert(b =~= sent(r, 14).take(6));
+        assert(b =~= sent(r, 14).take(7));
     }
 }
 
 proof fn lemma_unreset(r: Run, id: u64)
     ensures
         !reset_by(sent(r, 10).take(4), id),
-        !reset_by(sent(r, 14).take(6), id),
+        !reset_by(sent(r, 14).take(7), id),
 {
-    let s = sent(r, 14).take(6);
+    let s = sent(r, 14).take(7);
     assert(sent(r, 10).take(4) =~= s.take(4));
     assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f is ResetStream) by {
-        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6);
     }
 }
 
@@ -740,6 +770,7 @@ proof fn lemma_second_control(r: Run, n: nat, q: SpecOutPacket, id: u64, data: S
     lemma_limits_theirs(r, n);
     lemma_roomy_for(r.tp, frames_in(hist(r), upto(r, n)), id, data.len(), all);
     lemma_control(r);
+    lemma_unbegun(r, n, id);
     lemma_control_frame(hist(r), r.cfg, life(r), upto(r, n), s, q.pn, r.from, data, all);
 }
 
@@ -768,6 +799,7 @@ proof fn lemma_second_reply(r: Run, n: nat, q: SpecOutPacket, id: u64, data: Seq
     lemma_limits_theirs(r, n);
     lemma_roomy_for(r.tp, frames_in(hist(r), upto(r, n)), id, data.len(), all);
     lemma_response(r);
+    lemma_unbegun(r, n, id);
     lemma_reply_frame(hist(r), r.cfg, life(r), upto(r, n), s, q.pn, r.from, data, all);
 }
 
@@ -795,6 +827,85 @@ proof fn lemma_second_frame(r: Run, n: nat, q: SpecOutPacket, id: u64, data: Seq
     }
 }
 
+/// Until the spare ID went, number 0 was all we issued.
+pub proof fn lemma_none_issued(s: Seq<Fr>)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> !((#[trigger] s[i]).f is NewConnectionId),
+    ensures
+        seqs_issued(s) == set![0u64],
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        assert(s.last() == s[s.len() - 1]);
+        assert forall|i: int| 0 <= i < s.drop_last().len() implies !((#[trigger] s.drop_last()[i]).f is NewConnectionId) by {
+            assert(s.drop_last()[i] == s[i]);
+        }
+        lemma_none_issued(s.drop_last());
+    }
+}
+
+/// The first ID issued after number 0, to a client that allows two.
+proof fn lemma_new_id_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, to: Addr, f: SpecFrame)
+    requires
+        f matches SpecFrame::NewConnectionId { seq, retire_prior_to, cid, .. } && seq == 1 && retire_prior_to == 0 && !our_id(h, a, 0, cid),
+        forall|i: int| 0 <= i < s.len() ==> !((#[trigger] s[i]).f is NewConnectionId),
+        their_tp(tls(h, cfg, l, a).1).active_connection_id_limit == 2,
+    ensures
+        frame_fine(h, cfg, l, a, s, PacketKind::OneRtt, 0, to, f),
+{
+    lemma_none_issued(s);
+    let x = our_seqs(s, frames_in(h, a)).insert(1);
+    assert(x.subset_of(set![0u64, 1]));
+    assert(set![0u64, 1].len() == 2);
+    vstd::set_lib::lemma_len_subset(x, set![0u64, 1]);
+    reveal(frame_fine);
+}
+
+/// The spare ID may go, after HANDSHAKE_DONE and the SETTINGS.
+proof fn lemma_third_frame(r: Run)
+    requires
+        good_run(r),
+    ensures
+        frame_fine(
+            hist(r),
+            r.cfg,
+            life(r),
+            upto(r, 6),
+            sent_before(hist(r), upto(r, 6), when(r, 6), r.from, just(o_done(r)), 0, 2),
+            PacketKind::OneRtt,
+            0,
+            r.from,
+            spare(r),
+        ),
+{
+    let (h, a, q) = (hist(r), upto(r, 6), o_done(r));
+    let s = sent_before(h, a, when(r, 6), r.from, just(q), 0, 2);
+    let e = sent(r, 6);
+    lemma_sent(r, 6);
+    assert(s.len() == 5 && s[0] == e[0] && s[1] == e[1] && s[2] == e[2] && s[3].f == q.frames[0] && s[4].f == q.frames[1]) by {
+        reveal(sent_before);
+        assert(just(q).take(0) =~= Seq::<SpecOutPacket>::empty());
+        assert(frames_of(when(r, 6), r.from, just(q).take(0)) =~= Seq::<Fr>::empty());
+        assert(q.frames.take(2)[0] == q.frames[0] && q.frames.take(2)[1] == q.frames[1]);
+    }
+    assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f is NewConnectionId) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+    }
+    assert(!our_id(h, a, 0, spare_cid(r))) by {
+        assert forall|i: int| 0 <= i < e.len() implies !((#[trigger] e[i]).f is NewConnectionId) by {
+            assert(i == 0 || i == 1 || i == 2);
+        }
+        assert forall|i: int, j: int| #![trigger a[i]->Sent_ps[j]]
+            0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() implies a[i]->Sent_ps[j].scid == our_cid(r) by {
+            lemma_each(i);
+            assert(a[i] == act(r, i));
+            assert(j == 0 || j == 1);
+        }
+    }
+    lemma_limits_theirs(r, 6);
+    lemma_new_id_frame(h, r.cfg, life(r), a, s, r.from, spare(r));
+}
+
 proof fn lemma_frames_done(r: Run)
     requires
         good_run(r),
@@ -805,6 +916,7 @@ proof fn lemma_frames_done(r: Run)
     lemma_complete(r, 6);
     lemma_done_frame(h, r.cfg, life(r), a, sent_before(h, a, when(r, 6), r.from, ps, 0, 0), r.from);
     lemma_second_frame(r, 6, o_done(r), 3, ctrl_preamble());
+    lemma_third_frame(r);
     lemma_few_frames(h, r.cfg, life(r), a, when(r, 6), r.from, ps, 0);
 }
 
@@ -841,6 +953,9 @@ proof fn lemma_fresh(r: Run)
     lemma_turns(r);
     assert(cand_off(0) == 0);
     assert(drawn_at(hist(r), 4, Use::Id, our_cid(r), 2, 0));
+    assert(cand_off(1) == 24 && range_off(1) == 24);
+    assert(drawn_at(hist(r), 8, Use::Id, spare_cid(r), 2, 24));
+    assert(drawn_at(hist(r), 8, Use::Token, r.pool1.subrange(32, 48), 2, 32));
 }
 
 /// The keys our packet of kind `k` is protected with.

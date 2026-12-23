@@ -3,8 +3,6 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::critic::debt::owes_answer;
-#[cfg(verus_keep_ghost)]
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
@@ -56,22 +54,29 @@ pub proof fn lemma_no_wait_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 //# An endpoint that exhausts available connection IDs cannot probe new
 //# paths or initiate migration, nor can it respond to probes or attempts
 //# by its peer to migrate.
-/// MM-60's rest, without a move: the client probes from `y`, with no ID left for there. The answer may not go (it is no close,
-/// `lemma_no_packet`'s reason), and the server may not wait. MM-63, where there is an ID: ours keeps four answers for an address
-/// (`MAX_RESPONSES`), so after a fifth challenge in one turn it sleeps in this debt; quiche keeps a few too, but the RFC has no such
-/// limit (§8.2.2).
-pub proof fn lemma_no_wait_probed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Seq<u8>, y: Addr, until: Option<u64>)
+/// MM-60's rest (fixed), which was too strict: the client probes from `y`, with no ID left for there. The answer may not go (it is no
+/// close, `lemma_no_packet`'s reason), and it is not owed.
+pub proof fn lemma_no_wait_probed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Seq<u8>, until: Option<u64>)
     requires
-        !ending(h, cfg, l, a),
-        !no_path(h, cfg, l, a),
-        may_go(h, cfg, l, a),
-        roomy(h, cfg, l, a, h.len(), y),
-        owes_answer(h, a, x, y),
+        forall|c: Seq<u8>| !#[trigger] cid_for(h, a, c, ev_peer(h[a[n]->Opened_at])),
+    ensures
+        !owes(h, cfg, l, a, until, Duty::Echo(n, x)),
+{
+    crate::critic::debt::lemma_echo_not_owed(h, cfg, l, a, n, x, until);
+    reveal(crate::critic::debt::owing);
+}
+
+/// A challenge from an address the server can reach is owed its answer (§8.2.2).
+pub proof fn lemma_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Seq<u8>, until: Option<u64>)
+    requires
+        crate::critic::debt::free(h, cfg, l, a),
+        owes_echo(h, a, n, x),
+        may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    crate::critic::debt::lemma_echo_owed(h, cfg, l, a, x, y, until);
-    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Echo(x, y));
+    crate::critic::debt::lemma_echo_owed(h, cfg, l, a, n, x, until);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Echo(n, x));
 }
 
 /// No packet of that answer is allowed.
@@ -86,16 +91,12 @@ pub proof fn lemma_no_answer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// The finding of this file, for `account::lemma_account_findings`.
-pub proof fn lemma_stuck_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, c: Seq<u8>, now: u64, ps: Seq<SpecOutPacket>, gens: Seq<nat>,
-    until: Option<u64>)
+pub proof fn lemma_stuck_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, c: Seq<u8>, now: u64, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
 {
     if stranded(h, cfg, l, a, x, c) {
         if 0 < ps.len() && 0 < ps[0].frames.len() && !(ps[0].frames[0] is ConnectionClose) {
             lemma_no_packet(h, cfg, l, a, x, c, now, ps, gens, 0, 0);
         }
-    }
-    if !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && may_go(h, cfg, l, a) && roomy(h, cfg, l, a, h.len(), x) && owes_answer(h, a, c, x) {
-        lemma_no_wait_probed(h, cfg, l, a, c, x, until);
     }
     if (forall|d: Seq<u8>| !#[trigger] cid_for(h, a, d, x)) && 0 < ps.len() && 0 < ps[0].frames.len() && ps[0].frames[0] is PathResponse {
         lemma_no_answer(h, cfg, l, a, now, x, ps, gens, 0, 0);

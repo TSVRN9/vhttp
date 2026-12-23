@@ -218,11 +218,59 @@ proof fn lemma_sleeps(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Se
     ensures
         asleep_fine(h.take(5), cfg, l, l.acts.take(3), Some((read + first_closing()) as u64)),
 {
-    reveal(asleep_fine);
     let g = h.take(5);
+    let a = l.acts.take(3);
     assert(alert_first(g, cfg, l, p, ch, read, pool, from, d, w));
     lemma_closed(g, cfg, l, p, ch, read, pool, from, d, w, true);
-    assert(ending(g, cfg, l, l.acts.take(3)));
+    assert(ending(g, cfg, l, a));
+    lemma_closed_where(g, cfg, l, a, p, ch, pool);
+    assert(asleep_fine(g, cfg, l, a, Some((read + first_closing()) as u64))) by {
+        reveal(asleep_fine);
+        reveal(crate::critic::debt::owing);
+        assert forall|x: Duty| !#[trigger] owes(g, cfg, l, a, Some((read + first_closing()) as u64), x) by {
+            crate::critic::debt::lemma_ending_owes(g, cfg, l, a, read + first_closing(), x);
+        }
+    }
+}
+
+/// A datagram sent hands TLS nothing.
+proof fn lemma_sent_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() > 0,
+        a.last() is Sent,
+    ensures
+        tls(h, cfg, l, a) == tls(h, cfg, l, a.drop_last()),
+{
+}
+
+proof fn lemma_close_in_first(a: Seq<Act>, i: int)
+    requires
+        0 <= i < a.len() && a[i] is Sent,
+        a[i]->Sent_ps.len() > 0 && a[i]->Sent_ps[0].frames.len() > 0 && a[i]->Sent_ps[0].frames[0] is ConnectionClose,
+    ensures
+        close_in(a, a[i]->Sent_ps[0].kind),
+{
+}
+
+/// The close went out in the one space whose keys there are.
+proof fn lemma_closed_where(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8>)
+    requires
+        a.len() == 3,
+        a[0] is Opened,
+        a[1] == (Act::Tls { level: Level::Initial, data: ch, rand: 2 }),
+        a[2] matches Act::Sent { ps, .. } && ps.len() == 1 && ps[0] == b_close(pool, p.scid),
+        ch.len() == 241 && ch[0] != tls::codes::HT_CLIENT_HELLO,
+        pool.len() == crate::io::RAND_POOL && p.scid.len() == 0,
+    ensures
+        close_in(a, PacketKind::Initial),
+        tls(h, cfg, l, a).1.len() == 0,
+{
+    let b = a.drop_last();
+    assert(b[0] == a[0] && b[1] == a[1]);
+    lemma_alert_stops(h, cfg, l, b, ch);
+    lemma_sent_tls(h, cfg, l, a);
+    lemma_close_shape(pool, p.scid);
+    lemma_close_in_first(a, 2);
 }
 
 proof fn lemma_dropped(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
