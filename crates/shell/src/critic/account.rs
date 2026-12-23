@@ -109,6 +109,13 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         crate::critic::acks::lemma_acks_without_end(h, cfg, l, a, at.0, at.1, Seq::empty().push(p), Seq::empty().push(0));
     }
     crate::critic::ends::lemma_end_findings(h, cfg, l, a, at.1, p);
+    if goaways_ok(h, l) && l.out.contains_key(3) && l.out[3] == h3::conn::spec_control::ctrl_preamble() + h3::conn::spec_control::goaway_frames(Seq::empty().push(n.0)) && n.0
+        <= n.1 && owed_reply(h, cfg, a, n.1) is Some && !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !stream_stopped(h, a, n.1) && !reset_by(
+        frames_in(h, a),
+        n.1,
+    ) && !clogged(h, l, a) {
+        crate::critic::goaway::lemma_rejected_is_owed(h, cfg, l, a, Some(n.0), Seq::empty().push(n.0), 0, n.1);
+    }
     if a.len() > 0 && a.last() is Tls {
         crate::critic::drops::lemma_late_crypto_code(h, cfg, l, a.drop_last(), a.last()->Tls_data, a.last()->Tls_rand);
     }
