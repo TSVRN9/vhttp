@@ -31,6 +31,10 @@ branch is all of them: phase-cl-incr's split proofs, phase-cl-mastercheck (c2184
   keys (`phases::keys_ok`) as a conjunct of `server_ok_run`. `unit_turn` (each unit a part of the draw) stays in place of its `unit_in_turn`, and `aside_events` in place of
   `part_quiet`: both say as much, and `draws_once` needs the first. HANDSHAKE_DONE's step is stated once (`v_done_step(c, o)`). What the TLS clauses now give rows
   C1, C2, C4, B1, B2, B4 and B5, and what is missing for each, is in the rows: the lives have no act for what TLS did, so lifting them is new work.
+- **Our key update comes after the poll and before the seal, and is proved from the state before the poll.** tlsland updates only with a datagram to send; the
+  log of what was sent (B1's record) holds that datagram from the poll on, before a packet of it is sealed. So `initiate_kp` asks its invariant of the
+  state before the poll, and `settle_sealed` has it back once the packets are sealed.
+- **MC-16 and MC-17 fell with the join**, but for the Handshake keys, which the glue's invariant has and the statement does not (docs/areas/cl-mastercheck.md).
 - **A datagram that closes a connection must have earned the code** (tlsland's `v_closed_for`), so MC-20 is open for draining only.
 - **The automaton's struct has a private field in its public wrapper** (`Uri`): open, its 25 nested fields cost every query of the section decoder.
 
