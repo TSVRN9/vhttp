@@ -37,21 +37,6 @@ pub open spec fn lone_below(mem: Mem, f: nat) -> bool {
     f <= mem.objs.len() && forall|i: int, j: int| 0 <= i < f && 0 <= j < f && i != j ==> #[trigger] apart_at(mem, i, j)
 }
 
-pub proof fn lemma_lone_apart(mem: Mem)
-    requires mem_apart(mem),
-    ensures lone(mem),
-{
-    reveal(lone_below);
-    assert forall|i: int, j: int| 0 <= i < mem.objs.len() && 0 <= j < mem.objs.len() && i != j implies #[trigger] apart_at(mem, i, j) by {
-        let o = mem.objs[i];
-        if o.live && mem.objs[j].live {
-            let m1 = Mem { objs: mem.objs.update(i, Obj { live: false, ..o }), ..mem };
-            assert(room(m1, o.addr, o.size, o.align));
-            assert(m1.objs[j] == mem.objs[j]);
-        }
-    }
-}
-
 /// Objects that stay where they are, or die, stay apart.
 pub proof fn lemma_lone_kept(mem: Mem, m2: Mem, f: nat)
     requires

@@ -174,7 +174,7 @@ fn mach_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, m: &MS) -> (r: b
 /// The cut's term is the node's plus `d`.
 pub open spec fn term_off(cs: Seq<Node>, i: usize, ids: Seq<usize>, ns: Seq<Node>, x: usize, d: u64) -> bool { forall|q: Rho| #[trigger] val(cs, sq(ns, q, ids), i) == wrap(val(ns, q, x) + d) }
 
-fn term_off_x(cs: &Arena, i: usize, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, Ghost(fs): Ghost<Seq<Fact>>, x: usize, d: u64) -> (r: bool)
+pub fn term_off_x(cs: &Arena, i: usize, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, Ghost(fs): Ghost<Seq<Fact>>, x: usize, d: u64) -> (r: bool)
     requires jn_ok(*cs, ids@, a0, *old(a), fs), a0.has(x),
     ensures jn_ok(*cs, ids@, a0, *final(a), fs), r ==> term_off(cs.ns@, i, ids@, a0.ns@, x, d),
 {
