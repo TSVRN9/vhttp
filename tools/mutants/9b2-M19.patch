@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
-index def69aa1..9111e0fa 100644
+index c21da45d2..d25e19421 100644
 --- a/crates/quic/src/send_stream.rs
 +++ b/crates/quic/src/send_stream.rs
-@@ -2918,7 +2918,7 @@ impl SendStream {
+@@ -2965,7 +2965,7 @@ impl SendStream {
              }
          }
          self.acked_base = b;

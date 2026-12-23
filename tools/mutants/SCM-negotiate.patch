@@ -1,8 +1,8 @@
 diff --git a/crates/tls/src/negotiate.rs b/crates/tls/src/negotiate.rs
-index 3bddeaac..275561e3 100644
+index ede270e5..f1fa9a0a 100644
 --- a/crates/tls/src/negotiate.rs
 +++ b/crates/tls/src/negotiate.rs
-@@ -236,7 +236,7 @@ pub open spec fn p256_share(ch: SpecClientHello) -> Option<nat> {
+@@ -242,7 +242,7 @@ pub open spec fn p256_share(ch: SpecClientHello) -> Option<nat> {
  /// Rule 5: a negotiation error is `rfc_negotiate`'s (RFC 8446 §4.1.1, §9.1, §4.2.8; RFC 9001 §8.1, each cited at
  /// its branch there).
  pub open spec fn allowed_negotiate_err(ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool, e: u64) -> bool {

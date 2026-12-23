@@ -328,7 +328,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 
 **C20 RFC SCOPE** (an RFC requirement quoted or encoded outside the scope its text gives it: curve, role, version, packet type or extension; the result is an error path or behaviour stricter than the RFC).
  EXISTING NOW: at the one known site, the scoped model `tls::flight::rfc_dh_zero_abort` (RFC 8446 §7.4.2, X25519/X448 only), which `flight_kx_allowed_err` goes through, so a secp256r1 zero-secret rejection fails the proof (mutant SC4-V2); a one-off survey of every non-exception `//=` quote (docs/rca/2026-11-23-rfc-quote-out-of-scope.md) found no other out-of-scope use; for the whole TLS handshake, `tls::rfc_scope`: every alert `allowed_tls_err` admits is one `rfc_server_abort` allows (`theorem_tls_err_in_scope`, `TlsApi::on_crypto`'s ensures), over models named for their role, version, curve or transport, so a stricter `spec_on_crypto` fails the proof (mutants TLSSC-M1..M4; witnesses TLSSC-V1, V2).
- REMAINING GAP: a clause written straight from a quote can repeat it; the quotes gate and duvet check text identity only.
+ REMAINING GAP: a clause written straight from a quote can repeat it; the quotes gate checks the scope words of the quote's own sentence, paragraph and list lead-in (`scopes`, tools/check_quotes.py; cl-halfrtt, 2026-12-22), not a scope given by a section title or an earlier paragraph.
  PROPOSED: every acceptance clause states the RFC rule as a transcribed `rfc_*` model with its scope in the definition (h3/quic practice), and duvet quotes carry the scope they apply to (rca-rfc-scope, owner 9c).
  STATUS: partial
 

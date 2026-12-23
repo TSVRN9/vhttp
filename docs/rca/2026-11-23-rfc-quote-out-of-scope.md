@@ -86,5 +86,17 @@ than the RFC, or one the RFC does not require.
   inside and a case outside each scope they cover, and that the bytes of `witness_ch` are accepted.
 - One reading to note: RFC 8446 Appendix D.5 orders the receiver to abort on legacy_version 0x0300 alone, and forbids a
   client to send "0x0300 or less". The server refuses all of the latter. The model allows it, citing both sentences.
-- Still open in `rca-rfc-scope`: a checked scope for duvet quotes. The wire grammars the models share with the spec
+- The wire grammars the models share with the spec
   (`rfc_ch_fields`, ch_ext.rs) are outside this catch.
+
+## Follow-up: the quotes (cl-halfrtt, 2026-12-22)
+
+- `tools/check_quotes.py` (`scopes`) finds the words that limit a quoted rule and that the quote leaves out: an earlier
+  `For <group>,` of the same paragraph, the start of the rule's own sentence, the condition in the sentence that leads its list in, and
+  an opening `In that case,`. The quote then takes those words in, or a line `// scope: <those words>: <why they hold here>` follows it.
+- The incident's quote ("Implementations MUST check whether ... all-zero value", after "For these curves,") fails it. That case, a
+  marker without a reason and a marker for another scope are demos in `scripts/gate-demos.sh`.
+- 29 of the 1397 citations left such words out. None was applied outside its scope: 18 now quote more or carry a marker, and 11
+  are items of RFC 9001 §4.1.3's and RFC 9002 §5.3's lists, marked.
+- Not seen by the gate: a scope given only by a section's title or by an earlier paragraph, and whether a marker's reason is true.
+  Both are for review.

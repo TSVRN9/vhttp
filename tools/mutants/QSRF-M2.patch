@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/api_spec/qs_refused.rs b/crates/quictls/src/api_spec/qs_refused.rs
-index 3d9d5294..6b981d01 100644
+index 53575c849..dd72bbb6e 100644
 --- a/crates/quictls/src/api_spec/qs_refused.rs
 +++ b/crates/quictls/src/api_spec/qs_refused.rs
-@@ -35,7 +35,7 @@ pub open spec fn initial_trace(s: SpecQuicServer) -> RfcCryptoTrace {
+@@ -36,7 +36,7 @@ pub open spec fn initial_trace(s: SpecQuicServer) -> RfcCryptoTrace {
          before: if s.v_level_spec() is Initial {
              None
          } else {

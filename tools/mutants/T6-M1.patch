@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/reassembly.rs b/crates/quic/src/reassembly.rs
-index e45b1d1d..7a3a499a 100644
+index f450517d3..120fe9e82 100644
 --- a/crates/quic/src/reassembly.rs
 +++ b/crates/quic/src/reassembly.rs
-@@ -587,7 +587,7 @@ impl Reassembly {
+@@ -665,7 +665,7 @@ impl Reassembly {
          } else {
              Ghost(0)
          };

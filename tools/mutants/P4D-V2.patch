@@ -1,15 +1,17 @@
 diff --git a/crates/quic/src/api_spec/p4d.rs b/crates/quic/src/api_spec/p4d.rs
-index 4c46d531..3aee5ce2 100644
+index 3cd67aa63..8151ecf9f 100644
 --- a/crates/quic/src/api_spec/p4d.rs
 +++ b/crates/quic/src/api_spec/p4d.rs
-@@ -197,10 +197,7 @@ pub open spec fn allowed_key_update_err(unacked: bool, next: bool) -> bool {
+@@ -311,12 +311,7 @@ pub open spec fn allowed_key_update_err(unacked: bool, next: bool) -> bool {
  /// `KeyPhaseApi::open_1rtt`'s errors: the packet's own (`rfc_open`'s transcription of RFC 9000 §12.4, §17.3.1, passed
- /// as `payload`) or a consecutive key update.
- pub open spec fn allowed_open_1rtt_err(c: u64, payload: Option<u64>, unacked: bool, next: bool) -> bool {
+ /// as `payload`), a consecutive key update, or a packet number out of the keys' order.
+ pub open spec fn allowed_open_1rtt_err(c: u64, payload: Option<u64>, unacked: bool, next: bool, late: bool) -> bool {
 -    ||| payload  // rfc-quantity: payload: the error rfc_open gives the packet (RFC 9000 §12.4 frame errors, §17.3.1 reserved bits), the RFC transcription the pipeline already returns
 -        == Some(c)  // rfc-quantity: c: the code returned, which must be the packet's own error (RFC 9000 §12.4, §17.3.1)
 -    ||| c == KEY_UPDATE_ERROR  // rfc-quantity: c: the code returned, RFC 9001 §6.2's KEY_UPDATE_ERROR (0x0e, §20.1 of RFC 9000)
 -        && allowed_key_update_err(unacked, next)
+-    ||| c == KEY_UPDATE_ERROR  // rfc-quantity: c: the code returned, RFC 9001 §6.4's KEY_UPDATE_ERROR (0x0e, §20.1 of RFC 9000)
+-        && late  // rfc-quantity: late: RFC 9001 §6.4's "newer keys were used for packets with lower packet numbers", the packet opened is numbered below one opened with older keys (kp_late, SpecKeyPhase::top_prev, top, top_older)
 +    true
  }
  

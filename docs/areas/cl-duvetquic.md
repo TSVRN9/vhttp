@@ -14,7 +14,7 @@ Goal: every MUST of RFC 8446, 9000, 9001 and 9002 has a proved statement as stro
    Fixed: the peer's ACK Delay was used without its ack_delay_exponent (RFC 9000 §19.3).
 2. `dq-df`: done, `Server::boot` refuses to run without the DF bit.
 3. RFC 9846 (below): `dq-9846-legacy-version`, then its other new sentences.
-4. The `dq-*` rows, the bugs first (`dq-migrate-zero-cid`, `dq-pto-no-room`, `dq-second-probe`, `dq-kp-dropped-trigger`,
+4. The `dq-*` rows, the bugs first (`dq-migrate-zero-cid`, `dq-pto-no-room`, `dq-second-probe`, `dq-kp-dropped-trigger` (done, cl-tls8446),
    `dq-evict-as-lost`), then the lifts to `conn_step_*`. In other areas: `dq-pto-over-loss` (ptoloss), `dq-handshake-done`, `dq-crypto-level`, `dq-keyphase-timing`,
    `dq-aead-limit-hs` (halfrtt, closes) are fed there; `dq-retry-token` goes with the Retry wiring (retrywire).
 5. requirements.md: each `proved:` names the statement the audit found to carry the row.

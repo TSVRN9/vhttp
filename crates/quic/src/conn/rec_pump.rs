@@ -132,6 +132,7 @@ impl Connection {
                 self.wf(),
                 pre == *old(self),
                 Connection::rec_kept(pre, *self),
+                self.hs_done == pre.hs_done || self.hs_done is Acked,
                 Connection::streams_quiet(pre, *self),
                 self.events == pre.events,
                 pend_of(self.pend@, k) == desc_pieces(fs.subrange(j as int, fs.len() as int)),
@@ -218,6 +219,7 @@ impl Connection {
                 self.wf(),
                 pre == *old(self),
                 Connection::rec_kept(pre, *self),
+                self.hs_done == pre.hs_done || (self.hs_done is Pending && !(pre.hs_done is Acked)),
                 Connection::streams_quiet(pre, *self),
                 self.events == pre.events,
                 pend_of(self.pend@, k) == desc_pieces(fs.subrange(j as int, fs.len() as int)),
@@ -449,6 +451,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_pump_rec(),
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection {
@@ -461,6 +464,7 @@ impl Connection {
                 rs: final(self).rs,
                 ..*old(self)
             }),
+            old(self).tx_open() ==> final(self).tx_open(),
             done_kept(old(self).hs_done, final(self).hs_done),
             final(self).peer_cids.entries() == old(self).peer_cids.entries(),
             final(self).hs_done == done_report(old(self).hs_done, pump_report(old(self).rs.view())),

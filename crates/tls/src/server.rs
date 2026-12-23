@@ -476,6 +476,18 @@ pub open spec fn spec_flight_shaped(f: Seq<SpecTlsEvent>) -> bool {
     &&& f[4] matches SpecTlsEvent::Secrets { level: Level::OneRtt, .. }
 }
 
+/// `f` is the events of a server flight on certificates `cfg` and transport parameters `tp`.
+pub open spec fn flight_events(cfg: Seq<SpecCertChain>, tp: Seq<u8>, f: Seq<SpecTlsEvent>) -> bool {
+    exists|t0: Seq<u8>, ch: SpecClientHello, chain: nat, scheme: u16, share: nat, rand: Seq<u8>|
+        (#[trigger] spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand)) matches Ok(r) && r.events == f
+}
+
+/// `client` and `server` are the traffic secrets a server flight on `cfg` and `tp` gives level `l` (RFC 8446 §7.1).
+pub open spec fn secrets_of_flight(cfg: Seq<SpecCertChain>, tp: Seq<u8>, l: Level, client: Seq<u8>, server: Seq<u8>) -> bool {
+    exists|f: Seq<SpecTlsEvent>, i: int| #[trigger] flight_events(cfg, tp, f) && 0 <= i < f.len()
+        && #[trigger] f[i] == (SpecTlsEvent::Secrets { level: l, client, server })
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_flight_shape(
     cfg: Seq<SpecCertChain>,
@@ -494,6 +506,7 @@ proof fn lemma_flight_shape(
             let f = spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand)->Ok_0;
             &&& spec_flight_shaped(f.events)
             &&& f.events[0] == SpecTlsEvent::PeerParams(ch.transport_params)
+            &&& flight_events(cfg, tp, f.events)
         }),
 {
     hide(spec_sha256);
@@ -510,6 +523,7 @@ proof fn lemma_flight_shape(
     hide(spec_finished_bytes);
     hide(spec_cv_signature);
     hide(spec_server_hello_bytes);
+    assert(flight_events(cfg, tp, spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand)->Ok_0.events));
     reveal(spec_flight);
 }
 
@@ -549,7 +563,7 @@ pub proof fn lemma_step_events(
             ||| s.phase is Start && s2.phase is HrrSent && evs.len() == 1
                 && (evs[0] matches SpecTlsEvent::Send { level: Level::Initial, .. })
             ||| (s.phase is Start || s.phase is HrrSent) && s2.phase is WaitFinished
-                && spec_flight_shaped(evs) && rfc_client_hello(m.skip(4)) is Ok
+                && spec_flight_shaped(evs) && flight_events(cfg, tp, evs) && rfc_client_hello(m.skip(4)) is Ok
                 && evs[0] == SpecTlsEvent::PeerParams(rfc_client_hello(m.skip(4))->Ok_0.transport_params)
             ||| s.phase is WaitFinished && s2.phase is Complete && evs == seq![SpecTlsEvent::Complete]
         },
@@ -580,14 +594,15 @@ pub proof fn lemma_step_events(
 }
 
 /// What one call's events look like, after `acc`.
-spec fn spec_call_shape(x: Seq<SpecTlsEvent>, p: SpecPhase, p2: SpecPhase) -> bool {
+spec fn spec_call_shape(cfg: Seq<SpecCertChain>, tp: Seq<u8>, x: Seq<SpecTlsEvent>, p: SpecPhase, p2: SpecPhase) -> bool {
     ||| x.len() == 0 && p2 == p
     ||| x == seq![SpecTlsEvent::Complete] && p is WaitFinished && p2 is Complete
     ||| x.len() == 1 && (x[0] matches SpecTlsEvent::Send { level: Level::Initial, .. }) && p is Start
         && p2 is HrrSent
-    ||| spec_flight_shaped(x) && (p is Start || p is HrrSent) && p2 is WaitFinished
+    ||| spec_flight_shaped(x) && flight_events(cfg, tp, x) && (p is Start || p is HrrSent) && p2 is WaitFinished
     ||| x.len() == 6 && (x[0] matches SpecTlsEvent::Send { level: Level::Initial, .. })
-        && spec_flight_shaped(x.subrange(1, 6)) && p is Start && p2 is WaitFinished
+        && spec_flight_shaped(x.subrange(1, 6)) && flight_events(cfg, tp, x.subrange(1, 6)) && p is Start
+        && p2 is WaitFinished
 }
 
 #[verifier::spinoff_prover]
@@ -604,7 +619,7 @@ proof fn lemma_drain_events(
     ensures
         match spec_drain(cfg, tp, s, level, rand, acc) {
             (s2, Ok(evs)) => evs.len() >= acc.len() && evs.subrange(0, acc.len() as int) == acc
-                && spec_call_shape(evs.subrange(acc.len() as int, evs.len() as int), s.phase, s2.phase),
+                && spec_call_shape(cfg, tp, evs.subrange(acc.len() as int, evs.len() as int), s.phase, s2.phase),
             (s2, Err(_)) => s2.phase is Failed,
         },
     decreases spec_rank(s.phase),
@@ -886,6 +901,58 @@ pub proof fn theorem_event_discipline(
     }
 }
 
+/// Each level's traffic secrets come once in a connection (RFC 9001 §4.1.4): only from the call that leaves the ClientHello
+/// phases, which the phase never re-enters, once there, for Handshake and 1-RTT, and they are those of a flight on the
+/// server's own certificates and transport parameters.
+pub proof fn theorem_secrets_once(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    s: SpecServerHs,
+    level: Level,
+    data: Seq<u8>,
+    rand: Seq<u8>,
+)
+    ensures
+        ({
+            let (s2, res) = spec_on_crypto(cfg, tp, s, level, data, rand);
+            res matches Ok(evs) ==> {
+                &&& forall|i: int|
+                    0 <= i < evs.len() ==> (#[trigger] evs[i] matches SpecTlsEvent::Secrets { level: l, client, server } ==> {
+                        &&& s.phase is Start || s.phase is HrrSent
+                        &&& s2.phase is WaitFinished
+                        &&& !(l is Initial)
+                        &&& secrets_of_flight(cfg, tp, l, client, server)
+                    })
+                &&& forall|i: int, j: int, l: Level|
+                    0 <= i < evs.len() && 0 <= j < evs.len() && #[trigger] spec_secrets_level(evs[i], l)
+                        && #[trigger] spec_secrets_level(evs[j], l) ==> i == j
+            }
+        }),
+{
+    hide(spec_step);
+    if !(s.phase is Failed) && !(data.len() > 0 && !(spec_expected(s.phase) matches Some((l, _)) && l == level)) {
+        let s0 = spec_with_reader(s, level, spec_reader(s, level) + data);
+        lemma_drain_events(cfg, tp, s0, level, rand, seq![]);
+        let (s2, res) = spec_drain(cfg, tp, s0, level, rand, seq![]);
+        if let Ok(evs) = res {
+            assert(evs.subrange(0, evs.len() as int) =~= evs);
+            // The flight, after a HelloRetryRequest or on its own: its events 2 and 4.
+            let o: int = if evs.len() == 6 { 1 } else { 0 };
+            if evs.len() >= 5 {
+                let f = evs.subrange(o, evs.len() as int);
+                assert(o == 0 ==> f =~= evs);
+                assert forall|i: int| o <= i < evs.len() implies evs[i] == #[trigger] f[i - o] by {}
+                assert forall|i: int| 0 <= i < evs.len() implies (#[trigger] evs[i] is Secrets ==> i == o + 2 || i == o + 4) by {
+                    if i >= o {
+                        assert(evs[i] == f[i - o]);
+                    }
+                }
+                assert(evs[o + 2] == f[2] && evs[o + 4] == f[4]);
+            }
+        }
+    }
+}
+
 /// The order of the levels.
 pub open spec fn spec_level_rank(l: Level) -> nat {
     match l {
@@ -957,16 +1024,16 @@ pub proof fn theorem_new_data_level(
         let (s2, res) = spec_drain(cfg, tp, s0, level, rand, seq![]);
         if let Ok(evs) = res {
             assert(evs.subrange(0, evs.len() as int) =~= evs);
-            lemma_shape_highest(evs, s0.phase, s2.phase);
+            lemma_shape_highest(cfg, tp, evs, s0.phase, s2.phase);
         }
     }
 }
 
 /// `spec_sends_highest` of each shape a call has.
 #[verifier::spinoff_prover]
-proof fn lemma_shape_highest(x: Seq<SpecTlsEvent>, p: SpecPhase, p2: SpecPhase)
+proof fn lemma_shape_highest(cfg: Seq<SpecCertChain>, tp: Seq<u8>, x: Seq<SpecTlsEvent>, p: SpecPhase, p2: SpecPhase)
     requires
-        spec_call_shape(x, p, p2),
+        spec_call_shape(cfg, tp, x, p, p2),
     ensures
         spec_sends_highest(x),
 {

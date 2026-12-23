@@ -389,6 +389,8 @@ def one(crate, want, env, plain, left):
                 break
             idle.append(m.group(1))
             put(memo, ' '.join(idle))
+        for name in idle:
+            print('dev: %s: a target\'s hide(%s) reaches nothing here and was left out; if the whole crate has the same, quick.sh crashes on it ("undeclared variable fuel%%"): remove it' % (crate, name), flush=True)
         if code is None:
             return 3
         diags = list(show(err))

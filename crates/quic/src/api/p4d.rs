@@ -100,6 +100,7 @@ pub trait KeyPhaseApi: Sized {
                 },
                 old(self).view().unacked_update is Some,
                 r.1 is Next,
+                r.0 matches Err(e) && kp_late(old(self).view(), r.1, e.0),
             ),
             old(b).n() - final(b).n() <= crate::protect::x_open_datagram(pkt.len() as nat),
             // the CT root and the payload's parse (tr-51), which leaves `x_open_datagram` room for the packet's header
@@ -135,6 +136,9 @@ pub trait KeyPhaseApi: Sized {
             final(out).cap() == old(out).cap(),
             final(out)@ == old(out)@ + rfc_protect_kp(p@, old(self).view().cur.tx, old(self).view().phase),
             kp_tx_step(old(self).view(), final(self).view(), p@),
+            // RFC 9001 §6.2's own acknowledgment, of the packet that initiated the update, ends the wait too
+            old(self).view().unacked_update matches Some(t) && acks_through(p@.frames, t)
+                ==> final(self).view().unacked_update is None,
             old(b).n() - final(b).n() <= crate::protect_b::c_protect_pkt() + crate::protect_b::c_protect_byte()
                 * crate::datagram::plaintext_len(p@),
     ;

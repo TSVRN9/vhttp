@@ -1,8 +1,8 @@
 diff --git a/crates/tls/src/rfc_scope.rs b/crates/tls/src/rfc_scope.rs
-index 6fad550..8f5835c 100644
+index dd44b607b..6354b140f 100644
 --- a/crates/tls/src/rfc_scope.rs
 +++ b/crates/tls/src/rfc_scope.rs
-@@ -337,8 +337,8 @@ pub open spec fn rfc_sha1_scheme(s: u16) -> bool {
+@@ -349,8 +349,8 @@ pub open spec fn rfc_sha1_scheme(s: u16) -> bool {
  pub open spec fn rfc_server_chain_sendable(c: SpecCertChain, x: Seq<SpecExt>) -> bool {
      &&& rfc_ch_sig_algs(x).contains(key_scheme(c.key))
      &&& forall|k: int|

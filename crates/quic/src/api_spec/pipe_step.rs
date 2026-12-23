@@ -37,6 +37,21 @@ pub open spec fn largest3(c: SpecConn) -> Seq<Option<u64>> {
     ]
 }
 
+/// `m` is the highest number in `s`.
+pub open spec fn is_top(s: Set<u64>, m: Option<u64>) -> bool {
+    match m {
+        Some(l) => s.contains(l) && forall|p: u64| #[trigger] s.contains(p) ==> p <= l,
+        None => s == Set::<u64>::empty(),
+    }
+}
+
+/// What packet numbers are decoded against (RFC 9000 A.3): the highest number processed in the space, while
+/// the connection is open.
+#[verifier::opaque]
+pub open spec fn largest_ok(c: SpecConn) -> bool {
+    forall|k: PacketKind| c.v_phase_spec() is Open && #[trigger] c.v_live(k) ==> is_top(c.v_recv(k).received_pns(), c.v_recv(k).largest_spec())
+}
+
 /// `pipeline::open_for`: the datagram opened with the 1-RTT keys gated on completion (RFC 9001 §5.7).
 pub open spec fn rx_of(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>) -> SpecRx {
     rfc_open_datagram(d, rx_keys(keys, c.v_live(PacketKind::OneRtt)), largest3(c))

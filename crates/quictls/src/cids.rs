@@ -21,8 +21,9 @@ use quic::aead::SpecKeyPair;
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_vocab::unfold::{
-    lemma_unfold_v_hs_dl_spec, lemma_unfold_v_live, lemma_unfold_v_phase_spec, lemma_unfold_v_timed_out,
-    lemma_unfold_v_updates_spec,
+    lemma_unfold_v_crypto_kept, lemma_unfold_v_crypto_kept_bg, lemma_unfold_v_crypto_kept_g, lemma_unfold_v_hs_dl_spec,
+    lemma_unfold_v_live, lemma_unfold_v_written_same, lemma_unfold_v_phase_spec, lemma_unfold_v_timed_out,
+    lemma_unfold_v_out_log, lemma_unfold_v_tls_out, lemma_unfold_v_updates_spec,
 };
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p10a::hs_deadline;
@@ -42,7 +43,7 @@ use quic::conn::{
     conn_rx_ended,
 };
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::conn::{lemma_fold_tokens, log_fresh, route_fold, route_valid};
+use quic::conn::{lemma_fold_tokens, log_fresh, log_grown, route_fold, route_valid};
 use quic::datagram::PathId;
 use quic::h3_server_api::SendError;
 use quic::payload::PacketKind;
@@ -133,6 +134,28 @@ pub proof fn lemma_cids_by_rand(a: SpecConn, b: SpecConn, part: Seq<u8>, r: Spec
     lemma_cids_by_mono(a, b, rand_cids(part), qs_rand_cids(r));
 }
 
+/// A step that keeps the CIDs' record, the datagrams sent and what each CRYPTO stream was written keeps the CIDs.
+proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
+    requires
+        b.cids == a.cids,
+        b.hs.hs_dl == a.hs.hs_dl,
+        b.v_out_log() == a.v_out_log(),
+        b.v_crypto_kept(a),
+        conn_close_kept(a, b),
+        quic::conn::conn_rx_ended(a, b),
+    ensures
+        cids_kept(a, b),
+{
+    lemma_unfold_v_crypto_kept(b, a);
+    lemma_unfold_v_crypto_kept_g(b, a, 0);
+    lemma_unfold_v_crypto_kept_bg(b, a, None, 0);
+    lemma_unfold_v_written_same(b, a);
+    lemma_unfold_v_tls_out(a);
+    lemma_unfold_v_tls_out(b);
+    lemma_unfold_v_out_log(a);
+    lemma_unfold_v_out_log(b);
+}
+
 /// h3's pump keeps the CIDs.
 pub proof fn lemma_pump_cids(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
@@ -141,6 +164,7 @@ pub proof fn lemma_pump_cids(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>
         cids_kept(o.conn, n.conn),
 {
     reveal(h3s_step_pump);
+    lemma_kept_cids(o.conn, n.conn);
 }
 
 /// `settle` keeps the CIDs: h3's pump, then `crypto_drop`.
@@ -153,6 +177,9 @@ pub proof fn lemma_settle_cids(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<App
     let m = choose|m: SpecH3Server| #[trigger] h3s_step_pump(o.h3s, m, a0, a1) && h3s_start_ok(o.h3s, m) && (n.h3s == m
         || !(m.conn.v_phase_spec() is Open) && conn_step_crypto_drop(m.conn, n.h3s.conn) && h3s_conn_only(m, n.h3s));
     lemma_pump_cids(o.h3s, m, a0, a1);
+    if n.h3s != m {
+        lemma_kept_cids(m.conn, n.h3s.conn);
+    }
 }
 
 /// The pipeline's refeed issues from its draw only.
@@ -404,6 +431,7 @@ pub proof fn lemma_issues_respond(old: SpecQuicServer, id: u64, resp: SpecRespon
 {
     reveal(respond_step);
     reveal(h3s_step_send_response);
+    lemma_kept_cids(old.h3s.conn, new.h3s.conn);
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
@@ -419,6 +447,7 @@ pub proof fn lemma_issues_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin:
 {
     reveal(send_body_step);
     reveal(h3s_step_send_body);
+    lemma_kept_cids(old.h3s.conn, new.h3s.conn);
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
@@ -432,6 +461,7 @@ pub proof fn lemma_issues_goaway(old: SpecQuicServer, new: SpecQuicServer, ev: S
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
     reveal(h3s_step_shutdown);
+    lemma_kept_cids(old.h3s.conn, new.h3s.conn);
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
@@ -463,6 +493,8 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         c0.cids.dirty_g == 0,
         c0.hs.hs_dl == hs_deadline(now),
         conn_issued_by(c0, c, rand_cids(rand)),
+        c0.v_out_log() == Seq::<quic::datagram::SpecOutDatagram>::empty(),
+        c0.out_log.len() == 0,
         conn_close_kept(c0, c),
         quic::conn::conn_rx_ended(c0, c),
         c0.v_phase_spec() is Open,
@@ -471,6 +503,7 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
     reveal(accept_datagram_step);
     let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
     lemma_unfold_v_hs_dl_spec(c0);
+    lemma_unfold_v_out_log(c0);
     c0
 }
 
@@ -512,10 +545,13 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qs_rand_cids(r) == rand_ranges(r),
         qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
         new.h3s.conn.hs.hs_dl == hs_deadline(now),
+        // Nothing sent yet.
+        quic::conn::crypto_carried(new.h3s.conn),
         new.h3s.conn.v_phase_spec() is Closed ==> quic::conn::conn_stranded(new.h3s.conn),
 {
     let (k, c) = lemma_accept_glue(d, path, now, r, tp, new, ev);
     let c0 = lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
+    assert(quic::conn::crypto_carried(c0));
     let ks = qs_rand_cids(r);
     lemma_rand_cids_in(r);
     lemma_cids_by_mono(c0, c, rand_cids(r.conn), ks);
@@ -693,6 +729,9 @@ pub open spec fn qs_clean(v: SpecQuicServer) -> bool {
 pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& qs_routed(b) == qs_routed(a) && qs_clean(b) == qs_clean(a)
     &&& b.h3s.conn.hs.hs_dl == a.h3s.conn.hs.hs_dl
+    // Nothing sent leaves the log.
+    &&& log_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log())
+    &&& quic::conn::crypto_step(a.v_conn_spec(), b.v_conn_spec())
     &&& conn_close_kept(a.h3s.conn, b.h3s.conn)
 }
 

@@ -3,6 +3,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
 #[allow(unused_imports)]
 use quic::api::p4d::H3sKpApi;
@@ -29,6 +31,7 @@ use quic::codes::PROTOCOL_VIOLATION;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use tls::api::tls_events;
+use tls::api_spec::SpecTls;
 use tls::flight::{SpecTlsEvent, TlsEvent};
 #[cfg(verus_keep_ghost)]
 use tls::server::{spec_reader, spec_secrets_level};
@@ -88,7 +91,7 @@ pub proof fn lemma_log_key_change(log: Seq<TlsCall>, lower: Level)
 {
     reveal(qsg_log_ok);
     let l2 = log.push(TlsCall::KeyChange { lower, unread: 0 });
-    assert forall|i: int| 0 <= i < l2.len() implies (#[trigger] l2[i] matches TlsCall::Fed { level, current }
+    assert forall|i: int| 0 <= i < l2.len() implies (#[trigger] l2[i] matches TlsCall::Fed { level, current, .. }
         ==> level_rank(level) >= level_rank(current)) by {
         if i < log.len() {
             assert(l2[i] == log[i]);
@@ -159,11 +162,81 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.tls.pending(l) || e > f
     }
 
+    /// The key change past `lower`, whose bytes TLS has all read, in the log.
+    fn log_change(&mut self, lower: Level, Ghost(dv): Ghost<Seq<SpecTlsEvent>>)
+        requires
+            qsg_batch_ok(old(self).view()),
+            crate::api_spec::qs_tls::told_at(old(self).view(), dv, 0),
+        ensures
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            final(self).keys == old(self).keys,
+            final(self).view() == (SpecQuicServer { log: final(self).view().log, ..old(self).view() }),
+            qsg_batch_ok(final(self).view()),
+            crate::api_spec::qs_tls::told_at(final(self).view(), dv, 0),
+            kp_step(old(self).view(), final(self).view()),
+            forall|t: SpecTls, x: Seq<SpecTlsEvent>| #[trigger]
+                secrets_new(old(self).view().log, t, x) ==> secrets_new(final(self).view().log, t, x),
+            log_no_secrets(old(self).view().log) ==> log_no_secrets(final(self).view().log),
+    {
+        let ghost va = self.view();
+        let ghost e = TlsCall::KeyChange { lower, unread: 0 };
+        self.log = Ghost(self.log@.push(e));
+        proof {
+            lemma_log_key_change(va.log, lower);
+            lemma_new_data_push(va.log, va.tls, va.tls, e);
+            crate::api_spec::qs_tls::lemma_told_change(va, self.view(), dv, 0, lower);
+            lemma_kp_logged(va, self.view(), e);
+            lemma_other_kept(va.log, e, va.keys, va.tls.cfg, va.tls.tp);
+        }
+    }
+
+    /// `key_changes`' close on unread bytes: nothing of the batch `dv` is applied (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    fn close_unread(&mut self, code: u64, Ghost(dv): Ghost<Seq<SpecTlsEvent>>, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            qsg_batch_ok(old(self).view()),
+            crate::api_spec::qs_tls::told_at(old(self).view(), dv, 0),
+            old(self).view().h3s.conn.v_phase_spec() is Open,
+            !(old(self).view().tls.wire.out is Alert),
+            code <= 0x3fff_ffff_ffff_ffff,
+            old(b).n() >= k_bytes(0),
+        ensures
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            final(self).keys == old(self).keys,
+            final(self).view() == (SpecQuicServer { h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s), ..old(self).view() }),
+            qsg_calls_ok(final(self).view()),
+            crate::api_spec::qs_tls::told_at(final(self).view(), dv, 0),
+            kp_step(old(self).view(), final(self).view()),
+            final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
+            v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
+            !(final(self).view().h3s.conn.v_phase_spec() is Open),
+            old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_phase_spec() is Closing
+                && final(self).view().h3s.conn.v_close_spec() == Some((false, code, Seq::<u8>::empty())),
+            old(b).n() - final(b).n() <= k_bytes(0),
+    {
+        let ghost v0 = self.view();
+        self.shut(code, now, Tracked(b));
+        proof {
+            lemma_kp_same(v0, self.view());
+            lemma_upto_kept(v0, self.view(), crate::api_spec::qs_tls::answers(v0.log).len() - dv.len());
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
     //# When TLS
     //# provides keys for a higher encryption level, if there is data from
     //# a previous encryption level that TLS has not consumed, this MUST
     //# be treated as a connection error of type PROTOCOL_VIOLATION.
+    // scope: When an endpoint receives a QUIC packet containing a CRYPTO frame from the network: the unread bytes came in such frames.
     //= https://www.rfc-editor.org/rfc/rfc8446#section-5.1
     //# - Handshake messages MUST NOT span key changes.
     /// The pre-checks: none of `ev` is applied if TLS moves past a level with bytes unread there.
@@ -175,6 +248,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             ev.wf(),
             qsg_batch_ok(old(self).view()),
+            crate::api_spec::qs_tls::told_at(old(self).view(), tls_events(ev@), 0),
+            old(self).view().h3s.conn.v_phase_spec() is Open && !(old(self).view().tls.wire.out is Alert),
             old(b).n() >= 2 * k_h3s() + k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
@@ -192,6 +267,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_batch_ok(final(self).view()),
             ok ==> final(self).s == old(self).s,
             !ok ==> final(self).view().log == old(self).view().log,
+            !ok ==> qsg_calls_ok(final(self).view()),
+            crate::api_spec::qs_tls::told_at(final(self).view(), tls_events(ev@), 0),
+            // Nothing is installed yet, whatever the batch gives.
+            kp_step(old(self).view(), final(self).view()),
+            forall|t: SpecTls, dv: Seq<SpecTlsEvent>| #[trigger]
+                secrets_new(old(self).view().log, t, dv) ==> secrets_new(final(self).view().log, t, dv),
             log_no_secrets(old(self).view().log) ==> log_no_secrets(final(self).view().log),
             ok && (v_spec_key_events(tls_events(ev@)).0 || v_spec_key_events(tls_events(ev@)).1) ==> !v_tls_unconsumed(
                 old(self).view(),
@@ -215,29 +296,29 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v0 = self.view();
         let (to_hs, done) = key_events(ev);
         if (to_hs || done) && self.unconsumed(Level::Initial, PacketKind::Initial, Tracked(b)) {
-            self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
+            self.close_unread(PROTOCOL_VIOLATION, Ghost(tls_events(ev@)), now, Tracked(b));
             return false;
         }
         if done && self.unconsumed(Level::Handshake, PacketKind::Handshake, Tracked(b)) {
-            self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
+            self.close_unread(PROTOCOL_VIOLATION, Ghost(tls_events(ev@)), now, Tracked(b));
             return false;
         }
         proof {
             lemma_kept_refl(v0.h3s.conn);
+            lemma_kp_same(v0, v0);
         }
         if to_hs || done {
+            self.log_change(Level::Initial, Ghost(tls_events(ev@)));
             proof {
-                lemma_log_key_change(self.log@, Level::Initial);
-                lemma_new_data_push(self.log@, v0.tls, v0.tls, TlsCall::KeyChange { lower: Level::Initial, unread: 0 });
+                lemma_kp_step_trans(v0, v0, self.view());
             }
-            self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Initial, unread: 0 }));
         }
         if done {
+            let ghost va = self.view();
+            self.log_change(Level::Handshake, Ghost(tls_events(ev@)));
             proof {
-                lemma_log_key_change(self.log@, Level::Handshake);
-                lemma_new_data_push(self.log@, v0.tls, v0.tls, TlsCall::KeyChange { lower: Level::Handshake, unread: 0 });
+                lemma_kp_step_trans(v0, va, self.view());
             }
-            self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Handshake, unread: 0 }));
         }
         true
     }

@@ -440,13 +440,14 @@ impl Connection {
         self.lemma_hist_same(o);
     }
 
-    /// The active path holds the DCID of every packet of data or close (`tx_dcid`), while the connection may send.
+    /// The active path holds the DCID of every packet of data or close (`space_dcid`), while the connection may send.
     pub(super) proof fn lemma_tx_held(&self)
         requires
             self.wf(),
             !self.closed_spec(),
         ensures
-            cid_held(self.paths, self.paths.active_spec(), self.tx_dcid()),
+            cid_held(self.paths, self.paths.active_spec(), self.active_dcid_spec()),
+            !self.complete ==> cid_held(self.paths, self.paths.active_spec(), self.ids@.client_scid),
             forall|q: PathId| #[trigger] self.paths.has(q) && self.paths.path(q).dcid is Some ==> cid_held(self.paths, q, self.paths.path(q).dcid->0),
     {
         reveal(parts::wf_hist);
@@ -489,6 +490,29 @@ impl Connection {
             self.complete,
     {
         reveal(parts::wf_parts);
+    }
+
+    /// `pn_inv` of the view, from `wf_pn`.
+    pub(super) proof fn lemma_pn_inv(&self)
+        requires
+            self.wf(),
+        ensures
+            crate::api_spec::p4d_pipe::pn_inv(self.view_spec()),
+    {
+        reveal(crate::api_spec::p4d_pipe::pn_inv);
+        reveal(parts::wf_parts);
+        reveal(parts::wf_pn);
+        let v = self.view_spec();
+        super::bridge::lemma_bridge_sent();
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+        assert(self.wf_pn());
+        assert forall|k: PacketKind| #[trigger] v.v_sent(k).next_pn_spec() <= pn_end(k) && pns_ok(
+            log_pns(v.v_out_log(), k),
+            v.v_sent(k).next_pn_spec(),
+        ) by {
+            reveal(Connection::sent);
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5

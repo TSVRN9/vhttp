@@ -164,11 +164,21 @@ proof fn lemma_allowed_finished_err_rejects(body: Seq<u8>)
 {
 }
 
-proof fn lemma_vec_len(ceiling: nat, c: Seq<u8>)
+pub(crate) proof fn lemma_vec_len(ceiling: nat, c: Seq<u8>)
     ensures
         spec_vec_bytes(ceiling, c).len() == len_width(ceiling) + c.len(),
+        len_width(ceiling) <= 3,
 {
     assert(spec_be_bytes(c.len(), len_width(ceiling)).len() == len_width(ceiling));
+}
+
+/// An extension's octets: its type, a two-octet length, its content.
+pub(crate) proof fn lemma_ext_len(ty: u16, data: Seq<u8>)
+    ensures
+        spec_ext_bytes(ty, data).len() == 4 + data.len(),
+{
+    assert(spec_be_bytes(ty as nat, 2).len() == 2);
+    lemma_vec_len(0xffff, data);
 }
 
 /// An entry's octets: a three-octet length, the certificate, and the empty extensions' two.
