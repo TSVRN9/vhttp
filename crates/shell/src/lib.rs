@@ -18,6 +18,7 @@ pub mod ended;
 pub mod fair;
 pub mod flushed;
 pub mod handler;
+pub mod fed;
 pub mod heard;
 pub mod heard_fold;
 pub mod heard_step;

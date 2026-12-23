@@ -6,6 +6,7 @@ pub mod qs_acts;
 pub mod qs_link;
 pub mod qs_taken;
 pub mod qs_heard;
+pub mod qs_fed;
 pub mod qs_late;
 pub mod qs_gen;
 pub mod qs_held;

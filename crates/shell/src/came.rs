@@ -54,6 +54,18 @@ pub open spec fn all_came(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& forall|i: int| 0 <= i < l.acts.len() ==> came(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
 }
 
+pub proof fn lemma_came_ticks(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        all_came(h, cfg, l),
+    ensures
+        forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tls { rand, .. } ==> tick_of(h, rand) > 0),
+{
+    reveal(all_came);
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Tls { rand, .. } ==> tick_of(h, rand) > 0) by {
+        assert(came(h, cfg, l, l.acts.take(i), l.acts[i]));
+    }
+}
+
 /// `h[r]` is the draw of the turn that is on, whose datagram, if one comes, is still to come.
 pub open spec fn turn_at(h: Seq<Ev>, r: int) -> bool {
     &&& 2 <= r < h.len() && h[r] is Rand && h[r - 1] is Clock

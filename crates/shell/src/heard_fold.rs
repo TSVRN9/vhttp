@@ -3,6 +3,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::came::*;
+use crate::fed::*;
 use crate::heard::*;
 use crate::master::handshake::*;
 use crate::master::opened::*;
@@ -662,23 +664,25 @@ proof fn lemma_act_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>
     requires
         told_by(h, cfg.chains, l, log),
         0 <= i < l.acts.len(),
+        l.acts[i] matches Act::Tls { rand, .. } ==> tick_of(h, rand) > 0,
     ensures
         match l.acts[i] {
             Act::Opened { at, off, gen, seen, p } => opened_heard(h, cfg, l, l.acts.take(i), at, off, gen, seen, p),
             Act::Refused { at, off, gen, seen, p, code } => refused_heard(h, cfg, l, l.acts.take(i), at, off, gen, seen, p, code),
-            Act::Tls { rand, .. } => 0 <= rand < h.len() && h[rand] is Rand,
+            Act::Tls { level, data, rand } => tls_heard(h, cfg, l, l.acts.take(i), level, data, rand),
             _ => true,
         },
 {
     hide(taken_heard);
     hide(unprotected);
     hide(removed);
+    hide(tls_heard);
     reveal(told_by);
     reveal(acts_in);
     let (x, a) = (raw(h, l.acts), l.acts.take(i));
     let e = l.acts[i];
     assert(x[i] == raw1(h, e));
-    if e is Opened || e is Refused {
+    if e is Opened || e is Refused || e is Tls {
         let m = lemma_twin(x, log, i);
         lemma_raw_take(h, l.acts, i);
         let y = log.take(m);
@@ -714,6 +718,7 @@ proof fn lemma_act_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>
                 assert(t <= m) by { reveal(may_take) }
                 lemma_taken(h, cfg, l, a, log, m, at, off, gen, s, t, p, key);
             },
+            Act::Tls { rand, .. } => lemma_tls_heard(h, cfg, l, a, y, log[m], rand),
             _ => {},
         }
     }
@@ -722,16 +727,19 @@ proof fn lemma_act_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>
 pub proof fn lemma_acts_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>)
     requires
         told_by(h, cfg.chains, l, log),
+        all_came(h, cfg, l),
     ensures
         acts_heard(h, cfg, l),
 {
     hide(opened_heard);
     hide(refused_heard);
+    hide(tls_heard);
     reveal(acts_heard);
+    lemma_came_ticks(h, cfg, l);
     assert forall|i: int| 0 <= i < l.acts.len() implies match #[trigger] l.acts[i] {
         Act::Opened { at, off, gen, seen, p } => opened_heard(h, cfg, l, l.acts.take(i), at, off, gen, seen, p),
         Act::Refused { at, off, gen, seen, p, code } => refused_heard(h, cfg, l, l.acts.take(i), at, off, gen, seen, p, code),
-        Act::Tls { rand, .. } => 0 <= rand < h.len() && h[rand] is Rand,
+        Act::Tls { level, data, rand } => tls_heard(h, cfg, l, l.acts.take(i), level, data, rand),
         _ => true,
     } by {
         lemma_act_heard(h, cfg, l, log, i);
