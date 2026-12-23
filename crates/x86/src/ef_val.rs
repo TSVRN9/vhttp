@@ -547,7 +547,7 @@ pub fn joined(a: &mut Arena, cs: &Vec<Ck>, from: usize, n: usize) -> (r: Option<
 }
 
 /// The number that bytes of a word hold.
-proof fn lemma_ints_dec(bs: Seq<AB>, w: u64)
+pub proof fn lemma_ints_dec(bs: Seq<AB>, w: u64)
     requires ints(bs, w), bs.len() <= 8, dec(bs) is Some,
     ensures dec(bs) == Some(w as nat % pow2(8 * bs.len())), forall|i: int| 0 <= i < bs.len() ==> (#[trigger] bs[i]) is By,
     decreases bs.len(),

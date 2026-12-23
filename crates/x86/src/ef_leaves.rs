@@ -162,7 +162,7 @@ proof fn lemma_left(we: We, w: Side, need: u64, b: Bk, v: Vw, pm: Pt, m1: Mid, l
 }
 
 /// The result is the pointer that rax stands for.
-pub open spec fn ptr_got(we: We, g: Got) -> bool { exists|q: PV| g.bs == #[trigger] enc_pv(q) && ptr_rep(we.kn, g.m1.mem, g.l1, q, g.m1.s.gpr[0] as nat) }
+pub open spec fn ptr_got(we: We, g: Got) -> bool { exists|q: PV| g.bs == #[trigger] enc_pv(q) && q.addr <= u64::MAX && ptr_rep(we.kn, g.m1.mem, g.l1, q, g.m1.s.gpr[0] as nat) }
 
 /// **`__rust_alloc` and `__rust_alloc_zeroed`.**
 #[verifier::spinoff_prover]
