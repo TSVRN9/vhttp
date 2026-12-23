@@ -8,11 +8,11 @@ index 9df8552c5..1c40f154e 100644
          } else {
 +            self.shut(0x1, now, Tracked(b));
              proof {
-+                self.s.lemma_wf();
-+                lemma_ev_fed(self.view().h3s.conn, c0);
                  lemma_frames_refl(c0);
                  lemma_kp_same(v0, self.view());
 -                lemma_held_fed(c0, c0);
++                self.s.lemma_wf();
++                lemma_ev_fed(self.view().h3s.conn, c0);
 +                lemma_held_fed(self.view().h3s.conn, c0);
              }
          }

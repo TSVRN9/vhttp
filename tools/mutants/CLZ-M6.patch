@@ -1,8 +1,8 @@
 diff --git a/crates/shell/src/server.rs b/crates/shell/src/server.rs
-index f57501802..fd4ad22cc 100644
+index 5c293c573..57baba6f1 100644
 --- a/crates/shell/src/server.rs
 +++ b/crates/shell/src/server.rs
-@@ -537,7 +537,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
+@@ -525,7 +525,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
              run,
              units,
          );
