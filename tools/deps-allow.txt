@@ -2,6 +2,7 @@ byteq: vstd@0.0.0-2026-10-04-0306
 byteq dev: byteq
 crypto: byteq vstd@0.0.0-2026-10-04-0306
 crypto dev: aes-gcm@0.11.1 aes@0.9.3 hkdf@0.13.0 hmac@0.13.0 p256@0.14.0 primeorder@0.14.0 rsa@0.10.0-rc.19 sha2@0.11.1
+ctasm: ctmir vstd@0.0.0-2026-10-04-0306
 ctcore: vstd@0.0.0-2026-10-04-0306
 ctmir: ctcore vstd@0.0.0-2026-10-04-0306
 h3: byteq vstd@0.0.0-2026-10-04-0306 wire

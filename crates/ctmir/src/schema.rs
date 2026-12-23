@@ -675,6 +675,62 @@ pub open spec fn decode_wrapping_range(j: Json, x: WrappingRange) -> bool {
     && key(j, 1) == b"end"@ && decode_u128(fld(j, 1), x.end)
 }
 
+// ------------------------------------------------------------------ fn ABIs (abi.rs)
+
+pub open spec fn decode_opt_fn_abi_row(j: Json, x: Option<FnAbiRow>) -> bool {
+    if j == Json::Null { x is None } else { x matches Some(a) && decode_fn_abi_row(j, a) }
+}
+
+pub open spec fn decode_fn_abi_row(j: Json, x: FnAbiRow) -> bool {
+    obj(j, 4)
+    && key(j, 0) == b"args"@ && decode_arg_abi_rows(fld(j, 0), x.args@)
+    && key(j, 1) == b"ret"@ && decode_arg_abi_row(fld(j, 1), x.ret)
+    && key(j, 2) == b"c_variadic"@ && decode_bool(fld(j, 2), x.c_variadic)
+    && key(j, 3) == b"conv"@ && x.conv == fld(j, 3)
+}
+
+pub open spec fn decode_arg_abi_rows(j: Json, xs: Seq<ArgAbiRow>) -> bool {
+    decode_list(j, xs, |j: Json, x: ArgAbiRow| decode_arg_abi_row(j, x))
+}
+
+pub open spec fn decode_arg_abi_row(j: Json, x: ArgAbiRow) -> bool {
+    obj(j, 3)
+    && key(j, 0) == b"mode"@ && decode_pass_mode(fld(j, 0), x.mode)
+    && key(j, 1) == b"size"@ && decode_machine_size(fld(j, 1), x.size)
+    && key(j, 2) == b"abi"@ && decode_value_abi(fld(j, 2), x.abi)
+}
+
+pub open spec fn decode_pass_mode(j: Json, x: PassMode) -> bool {
+    let (n, p) = (tag(j), fld(j, 0));
+    is_enum(j) && if n == b"Ignore"@ { unit(j) && x == PassMode::Ignore
+    } else if n == b"Direct"@ { x matches PassMode::Direct(a) && !unit(j) && a == p
+    } else if n == b"Pair"@ { x matches PassMode::Pair(a, b) && !unit(j) && arr(p, 2) && a == at(p, 0) && b == at(p, 1)
+    } else if n == b"Cast"@ {
+        x matches PassMode::Cast { pad_i32, cast } && !unit(j) && obj(p, 2)
+        && key(p, 0) == b"pad_i32"@ && decode_bool(fld(p, 0), pad_i32)
+        && key(p, 1) == b"cast"@ && cast == fld(p, 1)
+    } else if n == b"Indirect"@ {
+        x matches PassMode::Indirect { attrs, meta_attrs, on_stack } && !unit(j) && obj(p, 3)
+        && key(p, 0) == b"attrs"@ && attrs == fld(p, 0)
+        && key(p, 1) == b"meta_attrs"@ && meta_attrs == fld(p, 1)
+        && key(p, 2) == b"on_stack"@ && decode_bool(fld(p, 2), on_stack)
+    } else { x == PassMode::Unknown(j) }
+}
+
+pub open spec fn decode_value_abi(j: Json, x: ValueAbi) -> bool {
+    let (n, p) = (tag(j), fld(j, 0));
+    is_enum(j) && if n == b"Scalar"@ { x matches ValueAbi::Scalar(a) && !unit(j) && decode_scalar(p, a)
+    } else if n == b"ScalarPair"@ {
+        x matches ValueAbi::ScalarPair(a, b) && !unit(j) && arr(p, 2) && decode_scalar(at(p, 0), a) && decode_scalar(at(p, 1), b)
+    } else if n == b"Vector"@ {
+        x matches ValueAbi::Vector { element, count } && !unit(j) && obj(p, 2)
+        && key(p, 0) == b"element"@ && decode_scalar(fld(p, 0), element)
+        && key(p, 1) == b"count"@ && decode_u64(fld(p, 1), count)
+    } else if n == b"Aggregate"@ {
+        x matches ValueAbi::Aggregate { sized } && !unit(j) && obj(p, 1) && key(p, 0) == b"sized"@ && decode_bool(fld(p, 0), sized)
+    } else { x == ValueAbi::Unknown(j) }
+}
+
 // ------------------------------------------------------------------ the dump's tables (spec §Dump)
 
 /// The dump's last member (`e9`) is E9's record, decoded by `e9_rec::decode_e9`; here only its key.
@@ -714,7 +770,7 @@ pub open spec fn decode_item(j: Json, x: Item) -> bool {
 }
 
 pub open spec fn decode_inst(j: Json, x: Inst) -> bool {
-    obj(j, 10)
+    obj(j, 12)
     && key(j, 0) == b"id"@ && decode_usize(fld(j, 0), x.id)
     && key(j, 1) == b"def"@ && decode_usize(fld(j, 1), x.def)
     && key(j, 2) == b"name"@ && decode_str(fld(j, 2), x.name)
@@ -725,6 +781,8 @@ pub open spec fn decode_inst(j: Json, x: Inst) -> bool {
     && key(j, 7) == b"kind"@ && decode_instance_kind(fld(j, 7), x.kind)
     && key(j, 8) == b"body"@ && decode_opt_body(fld(j, 8), x.body)
     && key(j, 9) == b"fn_sig"@ && decode_opt_fn_sig(fld(j, 9), x.fn_sig)
+    && key(j, 10) == b"fn_abi"@ && decode_opt_fn_abi_row(fld(j, 10), x.fn_abi)
+    && key(j, 11) == b"mangled"@ && decode_opt_str(fld(j, 11), x.mangled)
 }
 
 pub open spec fn decode_call(j: Json, x: Call) -> bool {
@@ -2285,12 +2343,123 @@ fn dec_item(j: Json) -> (r: Option<Item>)
     Some(Item { def, name, inst, attrs })
 }
 
+// ------------------------------------------------------------------ fn ABIs
+
+fn dec_opt_fn_abi_row(j: Json) -> (r: Option<Option<FnAbiRow>>)
+    ensures match r { Some(x) => decode_opt_fn_abi_row(j, x), None => forall|x: Option<FnAbiRow>| !decode_opt_fn_abi_row(j, x) },
+{
+    if is_null(&j) { return Some(None); }
+    Some(Some(dec_fn_abi_row(j)?))
+}
+
+fn dec_fn_abi_row(j: Json) -> (r: Option<FnAbiRow>)
+    ensures match r { Some(x) => decode_fn_abi_row(j, x), None => forall|x: FnAbiRow| !decode_fn_abi_row(j, x) },
+{
+    if !(is_obj(&j, 4) && key_is(&j, 0, b"args") && key_is(&j, 1, b"ret") && key_is(&j, 2, b"c_variadic")
+        && key_is(&j, 3, b"conv")) { return None; }
+    let mut f = into_members(j);
+    let args = dec_arg_abi_rows(take_fld(&mut f, 0))?;
+    let ret = dec_arg_abi_row(take_fld(&mut f, 1))?;
+    let c_variadic = dec_bool(take_fld(&mut f, 2))?;
+    let conv = take_fld(&mut f, 3);
+    Some(FnAbiRow { args, ret, c_variadic, conv })
+}
+
+dec_list!(dec_arg_abi_rows, ArgAbiRow, decode_arg_abi_rows, decode_arg_abi_row, dec_arg_abi_row);
+
+fn dec_arg_abi_row(j: Json) -> (r: Option<ArgAbiRow>)
+    ensures match r { Some(x) => decode_arg_abi_row(j, x), None => forall|x: ArgAbiRow| !decode_arg_abi_row(j, x) },
+{
+    if !(is_obj(&j, 3) && key_is(&j, 0, b"mode") && key_is(&j, 1, b"size") && key_is(&j, 2, b"abi")) { return None; }
+    let mut f = into_members(j);
+    let mode = dec_pass_mode(take_fld(&mut f, 0))?;
+    let size = dec_machine_size(take_fld(&mut f, 1))?;
+    let abi = dec_value_abi(take_fld(&mut f, 2))?;
+    Some(ArgAbiRow { mode, size, abi })
+}
+
+fn dec_pass_mode(j: Json) -> (r: Option<PassMode>)
+    ensures match r { Some(x) => decode_pass_mode(j, x), None => forall|x: PassMode| !decode_pass_mode(j, x) },
+{
+    if !is_enum_x(&j) { return None; }
+    let u = is_str(&j);
+    let t = tag_x(&j);
+    if bytes_eq(t, b"Ignore") {
+        if u { Some(PassMode::Ignore) } else { None }
+    } else if bytes_eq(t, b"Direct") {
+        if u { return None; }
+        Some(PassMode::Direct(payload(j)))
+    } else if bytes_eq(t, b"Pair") {
+        if u { return None; }
+        let mut a = into_arr(payload(j), 2)?;
+        let x = take(&mut a, 0);
+        let y = take(&mut a, 1);
+        Some(PassMode::Pair(x, y))
+    } else if bytes_eq(t, b"Cast") {
+        if u { return None; }
+        let p = payload(j);
+        if !(is_obj(&p, 2) && key_is(&p, 0, b"pad_i32") && key_is(&p, 1, b"cast")) { return None; }
+        let mut f = into_members(p);
+        let pad_i32 = dec_bool(take_fld(&mut f, 0))?;
+        let cast = take_fld(&mut f, 1);
+        Some(PassMode::Cast { pad_i32, cast })
+    } else if bytes_eq(t, b"Indirect") {
+        if u { return None; }
+        let p = payload(j);
+        if !(is_obj(&p, 3) && key_is(&p, 0, b"attrs") && key_is(&p, 1, b"meta_attrs") && key_is(&p, 2, b"on_stack")) {
+            return None;
+        }
+        let mut f = into_members(p);
+        let attrs = take_fld(&mut f, 0);
+        let meta_attrs = take_fld(&mut f, 1);
+        let on_stack = dec_bool(take_fld(&mut f, 2))?;
+        Some(PassMode::Indirect { attrs, meta_attrs, on_stack })
+    } else {
+        Some(PassMode::Unknown(j))
+    }
+}
+
+fn dec_value_abi(j: Json) -> (r: Option<ValueAbi>)
+    ensures match r { Some(x) => decode_value_abi(j, x), None => forall|x: ValueAbi| !decode_value_abi(j, x) },
+{
+    if !is_enum_x(&j) { return None; }
+    let u = is_str(&j);
+    let t = tag_x(&j);
+    if bytes_eq(t, b"Scalar") {
+        if u { return None; }
+        Some(ValueAbi::Scalar(dec_scalar(payload(j))?))
+    } else if bytes_eq(t, b"ScalarPair") {
+        if u { return None; }
+        let mut a = into_arr(payload(j), 2)?;
+        let x = dec_scalar(take(&mut a, 0))?;
+        let y = dec_scalar(take(&mut a, 1))?;
+        Some(ValueAbi::ScalarPair(x, y))
+    } else if bytes_eq(t, b"Vector") {
+        if u { return None; }
+        let p = payload(j);
+        if !(is_obj(&p, 2) && key_is(&p, 0, b"element") && key_is(&p, 1, b"count")) { return None; }
+        let mut f = into_members(p);
+        let element = dec_scalar(take_fld(&mut f, 0))?;
+        let count = dec_u64(take_fld(&mut f, 1))?;
+        Some(ValueAbi::Vector { element, count })
+    } else if bytes_eq(t, b"Aggregate") {
+        if u { return None; }
+        let p = payload(j);
+        if !(is_obj(&p, 1) && key_is(&p, 0, b"sized")) { return None; }
+        let mut f = into_members(p);
+        let sized = dec_bool(take_fld(&mut f, 0))?;
+        Some(ValueAbi::Aggregate { sized })
+    } else {
+        Some(ValueAbi::Unknown(j))
+    }
+}
+
 fn dec_inst(j: Json) -> (r: Option<Inst>)
     ensures match r { Some(x) => decode_inst(j, x), None => forall|x: Inst| !decode_inst(j, x) },
 {
-    if !(is_obj(&j, 10) && key_is(&j, 0, b"id") && key_is(&j, 1, b"def") && key_is(&j, 2, b"name") && key_is(&j, 3, b"key")
+    if !(is_obj(&j, 12) && key_is(&j, 0, b"id") && key_is(&j, 1, b"def") && key_is(&j, 2, b"name") && key_is(&j, 3, b"key")
         && key_is(&j, 4, b"krate") && key_is(&j, 5, b"path") && key_is(&j, 6, b"parent_kind") && key_is(&j, 7, b"kind")
-        && key_is(&j, 8, b"body") && key_is(&j, 9, b"fn_sig")) {
+        && key_is(&j, 8, b"body") && key_is(&j, 9, b"fn_sig") && key_is(&j, 10, b"fn_abi") && key_is(&j, 11, b"mangled")) {
         return None;
     }
     let mut f = into_members(j);
@@ -2304,7 +2473,9 @@ fn dec_inst(j: Json) -> (r: Option<Inst>)
     let kind = dec_instance_kind(take_fld(&mut f, 7))?;
     let body = dec_opt_body(take_fld(&mut f, 8))?;
     let fn_sig = dec_opt_fn_sig(take_fld(&mut f, 9))?;
-    Some(Inst { id, def, name, key, krate, path, parent_kind, kind, body, fn_sig })
+    let fn_abi = dec_opt_fn_abi_row(take_fld(&mut f, 10))?;
+    let mangled = dec_opt_str(take_fld(&mut f, 11))?;
+    Some(Inst { id, def, name, key, krate, path, parent_kind, kind, body, fn_sig, fn_abi, mangled })
 }
 
 fn dec_call(j: Json) -> (r: Option<Call>)

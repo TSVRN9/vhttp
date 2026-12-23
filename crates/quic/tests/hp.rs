@@ -19,12 +19,12 @@ fn a3_input() -> Vec<u8> {
 
 #[test]
 fn a2_mask() {
-    assert_eq!(hp_mask(&CLIENT.hp, &hex(A2_SAMPLE)).0.to_vec(), hex("437b9aec36"));
+    assert_eq!(hp_mask(&CLIENT.hp, &hex(A2_SAMPLE).try_into().unwrap()).0.to_vec(), hex("437b9aec36"));
 }
 
 #[test]
 fn a3_mask() {
-    assert_eq!(hp_mask(&SERVER.hp, &hex("2cd0991cd25b0aac406a5816b6394100")).0.to_vec(), hex("2ec0d8356a"));
+    assert_eq!(hp_mask(&SERVER.hp, &hex("2cd0991cd25b0aac406a5816b6394100").try_into().unwrap()).0.to_vec(), hex("2ec0d8356a"));
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn short_header_bits() {
 // SERVER.hp over the A.2 sample gives mask[0] = 0x16, whose 0x10 bit tells 0x0f from 0x1f.
 #[test]
 fn mask_bit_0x10() {
-    assert_eq!(hp_mask(&SERVER.hp, &hex(A2_SAMPLE)).0.to_vec(), hex("165287d918"));
+    assert_eq!(hp_mask(&SERVER.hp, &hex(A2_SAMPLE).try_into().unwrap()).0.to_vec(), hex("165287d918"));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! ct-front's `main` (`fmain::main_x`) over an OS that lives in memory: the calls it makes, in order, and its exit code.
 //! `main_ok` is proved for every OS; these runs pin what the calls look like from outside.
-use ctmir::fmain::{main_x, Os};
+use ctmir::fmain::{main_x, Ct, Os};
 use std::cell::RefCell;
 
 const TINY: &[u8] = include_bytes!("data/tiny.json");
@@ -31,7 +31,7 @@ impl Os for Mem<'_> {
 
 fn go(args: &[&str], files: &[(&str, &[u8])], fail: &str) -> (u8, Vec<String>) {
     let log = RefCell::new(Vec::new());
-    let c = main_x(Mem { args, files, fail, log: &log }).0;
+    let c = main_x::<Ct, _>(Mem { args, files, fail, log: &log }).0;
     (c, log.into_inner())
 }
 

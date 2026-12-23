@@ -93,14 +93,15 @@ pub open spec fn read_name(root: Seq<u8>, out: Seq<u8>, i: int) -> Seq<u8> {
     else { out + b"/"@ + text_name(i - ND) }
 }
 
-/// Report `q`'s file under `CT_OUT`: 15 is E9's, 16 the secret-reach check's.
+/// Report `q`'s file under `CT_OUT`: 17 is E9's, 18 the secret-reach check's.
 pub open spec fn out_name(q: int) -> Seq<u8> {
     if q == 0 { b"/crypto/selftest-crypto.txt"@ } else if q == 1 { b"/parsers/selftest-wire.txt"@ } else if q == 2 { b"/parsers/selftest-h3.txt"@ }
     else if q == 3 { b"/parsers/selftest-quic.txt"@ } else if q == 4 { b"/glue/selftest-tls.txt"@ } else if q == 5 { b"/glue/selftest-quictls.txt"@ }
     else if q == 6 { b"/glue/selftest-loader.txt"@ } else if q == 7 { b"/parsers/cost-wire.txt"@ } else if q == 8 { b"/parsers/cost-h3.txt"@ }
     else if q == 9 { b"/parsers/cost-quic.txt"@ } else if q == 10 { b"/crypto/report-crypto.txt"@ } else if q == 11 { b"/glue/report-tls.txt"@ }
     else if q == 12 { b"/glue/report-quictls.txt"@ } else if q == 13 { b"/glue/report-quic.txt"@ } else if q == 14 { b"/glue/report-loader.txt"@ }
-    else if q == 15 { b"/shipped/e9.txt"@ } else { b"/taint.txt"@ }
+    else if q == 15 { b"/glue/report-byteq.txt"@ } else if q == 16 { b"/glue/selftest-byteq.txt"@ }
+    else if q == 17 { b"/shipped/e9.txt"@ } else { b"/taint.txt"@ }
 }
 
 /// The files `claim <root> <out>` writes, in order.
@@ -109,20 +110,27 @@ pub open spec fn writes_spec(out: Seq<u8>) -> Seq<Seq<u8>> { Seq::new((NR + 2) a
 /// The files `claim <root> <out>` reads: the dumps, then the texts.
 pub open spec fn reads_spec(root: Seq<u8>, out: Seq<u8>) -> Seq<Seq<u8>> { Seq::new((ND + NT) as nat, |i: int| read_name(root, out, i)) }
 
-/// The reports: the selftests (0..7), the step bounds (7..10), the CT checks of crypto (10) and of the glue (11..15), E9's
-/// (15) and the secret-reach check's (16).
-pub const NR: usize = 15;
+/// The reports: the selftests (0..7), the step bounds (7..10), the CT checks of crypto (10) and of the glue (11..16, byteq's
+/// wipes last), byteq's selftest (16), E9's (17) and the secret-reach check's (18).
+pub const NR: usize = 17;
 pub const CHECK: usize = 10;
+pub const CHECKS: usize = 16;
+pub const BYTEQ_RUN: usize = 16;
+
+/// Report `q` is a selftest's.
+pub open spec fn is_run(q: int) -> bool { 0 <= q < 7 || q == BYTEQ_RUN }
 
 /// Report `q`'s dump.
 pub open spec fn dq(q: int) -> int {
     if q == 0 || q == 10 { 2 } else if q == 1 || q == 7 { 10 } else if q == 2 || q == 8 { 3 } else if q == 3 || q == 9 || q == 13 { 6 }
-    else if q == 4 || q == 11 { 9 } else if q == 5 || q == 12 { 7 } else { 4 }
+    else if q == 4 || q == 11 { 9 } else if q == 5 || q == 12 { 7 }
+    else if q == 15 || q == 16 { 1 } else { 4 }
 }
 
 /// Report `q`'s manifests. A CT check also reads the `label` lines of the crates its crate calls.
 pub open spec fn mq(t: Seq<Seq<u8>>, q: int) -> Seq<Seq<u8>> {
-    if q == 0 { seq![t[CM as int]] } else if q == 10 { seq![t[CM as int], t[LAB_BYTEQ as int]] } else if q < 7 { seq![t[CM as int], t[PM as int]] }
+    if q == 0 { seq![t[CM as int]] } else if q == 10 { seq![t[CM as int], t[LAB_BYTEQ as int]] }
+    else if q < 7 || q >= 15 { seq![t[CM as int], t[PM as int]] }
     else if q < 10 { seq![t[CM as int], t[PM as int], t[TARGETS as int]] }
     else if q == 12 { seq![t[CM as int], t[PM as int], t[LAB_TLS as int]] }
     else { seq![t[CM as int], t[PM as int], t[LAB_CRYPTO as int]] }
@@ -130,7 +138,8 @@ pub open spec fn mq(t: Seq<Seq<u8>>, q: int) -> Seq<Seq<u8>> {
 
 /// The selftest over report `q`'s dump (cost reports and glue checks).
 pub open spec fn sq(q: int) -> int {
-    if q == 7 { 1 } else if q == 8 { 2 } else if q == 9 || q == 13 { 3 } else if q == 11 { 4 } else if q == 12 { 5 } else if q == 14 { 6 } else { 0 }
+    if q == 7 { 1 } else if q == 8 { 2 } else if q == 9 || q == 13 { 3 } else if q == 11 { 4 } else if q == 12 { 5 } else if q == 14 { 6 }
+    else if q == 15 { 16 } else { 0 }
 }
 
 // ------------------------------------------------------------------ the claims
@@ -201,7 +210,7 @@ pub open spec fn cost_claimed(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>
 /// One of the glue checks claims root `p`.
 #[verifier::opaque]
 pub open spec fn glue_claimed(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>, p: Seq<u8>) -> bool {
-    exists|q: int| 11 <= q < 15 && #[trigger] root_claimed(ds, t, os, q, p)
+    exists|q: int| 11 <= q < CHECKS && #[trigger] root_claimed(ds, t, os, q, p)
 }
 
 /// One of the cost reports bounds root `p`.
@@ -358,8 +367,8 @@ pub open spec fn run_manifest(man: Seq<u8>, run: Seq<u8>) -> bool {
 pub open spec fn runs_claimed(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>) -> bool {
     &&& forall|q: int| 0 <= q < NR ==> report_of(ds[dq(q)], mq(t, q), #[trigger] os[q])
     &&& roots_ok(ds, t, os) && costs_ok(ds, t, os)
-    &&& forall|q: int| 0 <= q < 7 ==> #[trigger] steps_pinned(t, os, q)
-    &&& forall|q: int| CHECK <= q < NR ==> #[trigger] labels_pinned(t, os, q)
+    &&& forall|q: int| is_run(q) ==> #[trigger] steps_pinned(t, os, q)
+    &&& forall|q: int| CHECK <= q < CHECKS ==> #[trigger] labels_pinned(t, os, q)
 }
 
 /// **What `claim` claims** of the dumps `ds` and texts `t`, `os` the reports it writes. The three generated label files hold
@@ -369,7 +378,7 @@ pub open spec fn claim_ok(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>) -
     &&& only(t[LAB_CRYPTO as int], b"label"@) && only(t[LAB_TLS as int], b"label"@) && only(t[LAB_BYTEQ as int], b"label"@)
     &&& runs_claimed(ds, t, os.subrange(0, NR as int))
     &&& run_manifest(t[E9_CRATES as int], t[E9_RUN as int])
-    &&& exists|all: bool| #[trigger] e9_report_sound(ds, t[E9_RUN as int], os[15], all) && e9_pinned(t, os[15], all)
+    &&& exists|all: bool| #[trigger] e9_report_sound(ds, t[E9_RUN as int], os[NR as int], all) && e9_pinned(t, os[NR as int], all)
     &&& taint_sound(ds, t[TAINT as int], seq![t[CM as int], t[PM as int]], true)
 }
 
@@ -885,13 +894,13 @@ pub fn reads(root: &Vec<u8>, out: &Vec<u8>) -> (r: Vec<Vec<u8>>)
 fn dq_x(q: usize) -> (r: usize)
     ensures r as int == dq(q as int), r < ND,
 {
-    match q { 0 | 10 => 2, 1 | 7 => 10, 2 | 8 => 3, 3 | 9 | 13 => 6, 4 | 11 => 9, 5 | 12 => 7, _ => 4 }
+    match q { 0 | 10 => 2, 1 | 7 => 10, 2 | 8 => 3, 3 | 9 | 13 => 6, 4 | 11 => 9, 5 | 12 => 7, 15 | 16 => 1, _ => 4 }
 }
 
 fn sq_x(q: usize) -> (r: usize)
-    ensures r as int == sq(q as int), r < 7,
+    ensures r as int == sq(q as int), r < NR,
 {
-    match q { 7 => 1, 8 => 2, 9 | 13 => 3, 11 => 4, 12 => 5, 14 => 6, _ => 0 }
+    match q { 7 => 1, 8 => 2, 9 | 13 => 3, 11 => 4, 12 => 5, 14 => 6, 15 => 16, _ => 0 }
 }
 
 fn mq_x(t: &Vec<Vec<u8>>, q: usize) -> (r: Vec<Vec<u8>>)
@@ -904,7 +913,7 @@ fn mq_x(t: &Vec<Vec<u8>>, q: usize) -> (r: Vec<Vec<u8>>)
         v.push(copy(&t[LAB_BYTEQ]));
     } else if q != 0 {
         v.push(copy(&t[PM]));
-        if q >= 7 {
+        if q >= 7 && q < 15 {
             let k = if q < 10 { TARGETS } else if q == 12 { LAB_TLS } else { LAB_CRYPTO };
             v.push(copy(&t[k]));
         }
@@ -922,7 +931,8 @@ pub fn out_name_x(q: usize) -> (r: &'static [u8])
         3 => b"/parsers/selftest-quic.txt", 4 => b"/glue/selftest-tls.txt", 5 => b"/glue/selftest-quictls.txt",
         6 => b"/glue/selftest-loader.txt", 7 => b"/parsers/cost-wire.txt", 8 => b"/parsers/cost-h3.txt", 9 => b"/parsers/cost-quic.txt",
         10 => b"/crypto/report-crypto.txt", 11 => b"/glue/report-tls.txt", 12 => b"/glue/report-quictls.txt",
-        13 => b"/glue/report-quic.txt", 14 => b"/glue/report-loader.txt", 15 => b"/shipped/e9.txt", _ => b"/taint.txt",
+        13 => b"/glue/report-quic.txt", 14 => b"/glue/report-loader.txt", 15 => b"/glue/report-byteq.txt",
+        16 => b"/glue/selftest-byteq.txt", 17 => b"/shipped/e9.txt", _ => b"/taint.txt",
     }
 }
 
@@ -955,11 +965,11 @@ pub fn rep_new(out: Vec<u8>) -> (r: Rep)
 fn mode_x(t: &Vec<Vec<u8>>, q: usize) -> Mode
     requires t@.len() == NT,
 {
-    if q < 7 { Mode::Selftest(copy(&t[VECTORS])) } else if q < 10 { Mode::Cost } else { Mode::Check }
+    if q < 7 || q == BYTEQ_RUN { Mode::Selftest(copy(&t[VECTORS])) } else if q < 10 { Mode::Cost } else { Mode::Check }
 }
 
 fn named(q: usize, e: &[u8]) -> Vec<u8> {
-    let kind: &[u8] = if q < 7 { b"selftest " } else if q < 10 { b"cost " } else { b"check " };
+    let kind: &[u8] = if q < 7 || q == BYTEQ_RUN { b"selftest " } else if q < 10 { b"cost " } else { b"check " };
     let h = cat3(kind, dump_name_x(dq_x(q)), b": ");
     cat(h.as_slice(), e)
 }
@@ -1039,7 +1049,7 @@ fn nosp_x(p: &Vec<u8>) -> (r: bool)
 
 /// Whether check `q` claims root `p`: 0 it does and a vector completes, 1 no `root <p> ok` line, 2 no vector.
 fn root_x(Ghost(ds): Ghost<Seq<Seq<u8>>>, Ghost(t): Ghost<Seq<Seq<u8>>>, rs: &Vec<Rep>, q: usize, p: &Vec<u8>) -> (r: u8)
-    requires runs_ok(ds, t, rs@), rs@.len() >= NR, CHECK <= q < NR, lits_ok(), nosp(p@),
+    requires runs_ok(ds, t, rs@), rs@.len() >= NR, CHECK <= q < CHECKS, lits_ok(), nosp(p@),
     ensures r == 0 ==> root_claimed(ds, t, outs(rs@), q as int, p@),
 {
     let l = cat3(b"root ", p.as_slice(), b" ok");
@@ -1121,9 +1131,9 @@ fn glue_root(Ghost(ds): Ghost<Seq<Seq<u8>>>, Ghost(t): Ghost<Seq<Seq<u8>>>, rs: 
 {
     if !nosp_x(p) { return Err(cat(b"coverage: a root's path holds a space: ", p.as_slice())); }
     let mut q: usize = 11;
-    while q < NR
-        invariant 11 <= q <= NR, runs_ok(ds, t, rs@), rs@.len() >= NR, lits_ok(), nosp(p@),
-        decreases NR - q,
+    while q < CHECKS
+        invariant 11 <= q <= CHECKS, runs_ok(ds, t, rs@), rs@.len() >= NR, lits_ok(), nosp(p@),
+        decreases CHECKS - q,
     {
         let c = root_x(Ghost(ds), Ghost(t), rs, q, p);
         if c == 0 { proof { reveal(glue_claimed); } return Ok(()); }
@@ -1439,32 +1449,44 @@ pub fn labels_x(c: &[u8], ls: &Vec<Vec<u8>>, want: &Vec<Vec<u8>>, cr: &Vec<Vec<u
     Ok(())
 }
 
+/// Selftest `q` against its pins, and its summary line.
+fn steps_q(Ghost(ds): Ghost<Seq<Seq<u8>>>, t: &Vec<Vec<u8>>, rs: &Vec<Rep>, q: usize, say: &mut Vec<u8>) -> (r: Result<(), Vec<u8>>)
+    requires runs_ok(ds, views(t@), rs@), rs@.len() >= NR, q < NR,
+    ensures r is Ok ==> steps_pinned(views(t@), outs(rs@), q as int),
+{
+    let ghost (tv, os) = (views(t@), outs(rs@));
+    proof { assert(t@.len() == NT); assert(forall|i: int| 0 <= i < NT ==> tv[i] == t@[i]@); }
+    let c = dump_name_x(dq_x(q));
+    proof { assert(rep_wf(rs@[q as int])); assert(os[q as int] == rs@[q as int].out@); }
+    let n = steps_x(c, &rs[q].ls, &t[STEPS], &t[BUDGET], &t[VECTORS])?;
+    let m = dec(n as u64);
+    put(say, b"ct-check: selftest "); put(say, c); put(say, b" "); put(say, m.as_slice()); put(say, b"/"); put(say, m.as_slice()); put(say, b"\n");
+    Ok(())
+}
+
 fn pins(Ghost(ds): Ghost<Seq<Seq<u8>>>, t: &Vec<Vec<u8>>, rs: &Vec<Rep>, say: &mut Vec<u8>) -> (r: Result<(), Vec<u8>>)
     requires runs_ok(ds, views(t@), rs@), rs@.len() >= NR,
-    ensures r is Ok ==> (forall|q: int| 0 <= q < 7 ==> #[trigger] steps_pinned(views(t@), outs(rs@), q))
-        && (forall|q: int| CHECK <= q < NR ==> #[trigger] labels_pinned(views(t@), outs(rs@), q)),
+    ensures r is Ok ==> (forall|q: int| is_run(q) ==> #[trigger] steps_pinned(views(t@), outs(rs@), q))
+        && (forall|q: int| CHECK <= q < CHECKS ==> #[trigger] labels_pinned(views(t@), outs(rs@), q)),
 {
     let ghost (tv, os) = (views(t@), outs(rs@));
     proof { assert(t@.len() == NT); assert(forall|i: int| 0 <= i < NT ==> tv[i] == t@[i]@); }
     let mut q: usize = 0;
     while q < 7
-        invariant q <= 7, runs_ok(ds, tv, rs@), rs@.len() >= NR, os == outs(rs@), t@.len() == NT, tv == views(t@),
+        invariant q <= 7, runs_ok(ds, tv, rs@), rs@.len() >= NR, os == outs(rs@), tv == views(t@),
             forall|z: int| 0 <= z < q ==> #[trigger] steps_pinned(tv, os, z),
         decreases 7 - q,
     {
-        let c = dump_name_x(dq_x(q));
-        proof { assert(rep_wf(rs@[q as int])); assert(os[q as int] == rs@[q as int].out@); }
-        let n = steps_x(c, &rs[q].ls, &t[STEPS], &t[BUDGET], &t[VECTORS])?;
-        proof { assert(steps_pinned(tv, os, q as int)); }
-        let m = dec(n as u64);
-        put(say, b"ct-check: selftest "); put(say, c); put(say, b" "); put(say, m.as_slice()); put(say, b"/"); put(say, m.as_slice()); put(say, b"\n");
+        steps_q(Ghost(ds), t, rs, q, say)?;
         q += 1;
     }
+    steps_q(Ghost(ds), t, rs, BYTEQ_RUN, say)?;
     let mut q: usize = CHECK;
-    while q < NR
-        invariant CHECK <= q <= NR, runs_ok(ds, tv, rs@), rs@.len() >= NR, os == outs(rs@), t@.len() == NT, tv == views(t@),
+    while q < CHECKS
+        invariant CHECK <= q <= CHECKS, runs_ok(ds, tv, rs@), rs@.len() >= NR, os == outs(rs@), t@.len() == NT, tv == views(t@),
+            forall|z: int| is_run(z) ==> #[trigger] steps_pinned(tv, os, z),
             forall|z: int| CHECK <= z < q ==> #[trigger] labels_pinned(tv, os, z),
-        decreases NR - q,
+        decreases CHECKS - q,
     {
         let c = dump_name_x(dq_x(q));
         let want = if q == CHECK { keep_x(&split_exec(t[LABELS].as_slice(), 10u8), b"checked ") } else {
@@ -1596,8 +1618,8 @@ fn e9_x(ds: &Vec<Vec<u8>>, t: &Vec<Vec<u8>>, rs: &mut Vec<Rep>, say: &mut Vec<u8
     requires ds@.len() == ND, t@.len() == NT, runs_ok(views(ds@), views(t@), old(rs)@), old(rs)@.len() == NR,
     ensures r is Ok ==> runs_ok(views(ds@), views(t@), final(rs)@) && final(rs)@.len() == NR + 1
         && outs(final(rs)@).subrange(0, NR as int) == outs(old(rs)@)
-        && exists|all: bool| #[trigger] e9_report_sound(views(ds@), t@[E9_RUN as int]@, final(rs)@[15].out@, all)
-            && e9_pinned(views(t@), final(rs)@[15].out@, all),
+        && exists|all: bool| #[trigger] e9_report_sound(views(ds@), t@[E9_RUN as int]@, final(rs)@[NR as int].out@, all)
+            && e9_pinned(views(t@), final(rs)@[NR as int].out@, all),
         r is Ok ==> run_manifest(t@[E9_CRATES as int]@, t@[E9_RUN as int]@),
 {
     e9_man(&t[E9_CRATES], &t[E9_RUN])?;
@@ -1612,9 +1634,9 @@ fn e9_x(ds: &Vec<Vec<u8>>, t: &Vec<Vec<u8>>, rs: &mut Vec<Rep>, say: &mut Vec<u8
     e9_pins_x(&rs[NR].ls, &pin, all)?;
     if !os_seen(&rs[NR].ls) { return Err(cat(b"e9: no os line or no e9-entry line for os::main", b"")); }
     proof {
-        assert(rep_wf(rs@[15]));
+        assert(rep_wf(rs@[NR as int]));
         assert(views(t@)[E9_PIN as int] == t@[E9_PIN as int]@);
-        assert(e9_pinned(views(t@), rs@[15].out@, all));
+        assert(e9_pinned(views(t@), rs@[NR as int].out@, all));
     }
     let n = dec(count_ok(&rs[NR].ls) as u64);
     let c = dec(full_x(&pin).len() as u64);
@@ -1687,7 +1709,7 @@ fn say_runs(rs: &Vec<Rep>, say: &mut Vec<u8>, a: usize, g: usize, n: usize, nt: 
     say_n(say, b"ct-check: cost ", n, b"/"); say_n(say, b"", nt, b" bounded\n");
     say_n(say, b"ct-check: crypto ok (", count(&rs[CHECK].ls, b"checked "), b" fns, ");
     say_n(say, b"", a, b" roots, "); say_n(say, b"", count(&rs[CHECK].ls, b"declassify "), b" declassify)\n");
-    say_n(say, b"ct-check: glue ok (", g, b" roots: tls, quictls, quic, loader)\n");
+    say_n(say, b"ct-check: glue ok (", g, b" roots: tls, quictls, quic, loader, byteq)\n");
     say_n(say, b"ct-check: done roots ", a, b"/"); say_n(say, b"", a, b", bounded "); say_n(say, b"", n, b"/"); say_n(say, b"", n, b", glue ");
     say_n(say, b"", g, b"/"); say_n(say, b"", g, b"\n");
 }
@@ -1698,12 +1720,12 @@ proof fn lemma_claim(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, o0: Seq<Seq<u8>>, o1: Se
         o1.subrange(0, NR as int) == o0, os.subrange(0, NR + 1) == o1, runs_claimed(ds, t, o0),
         only(t[LAB_CRYPTO as int], b"label"@) && only(t[LAB_TLS as int], b"label"@) && only(t[LAB_BYTEQ as int], b"label"@),
         run_manifest(t[E9_CRATES as int], t[E9_RUN as int]),
-        exists|all: bool| #[trigger] e9_report_sound(ds, t[E9_RUN as int], o1[15], all) && e9_pinned(t, o1[15], all),
+        exists|all: bool| #[trigger] e9_report_sound(ds, t[E9_RUN as int], o1[NR as int], all) && e9_pinned(t, o1[NR as int], all),
         taint_sound(ds, t[TAINT as int], seq![t[CM as int], t[PM as int]], true),
     ensures claim_ok(ds, t, os),
 {
     assert(os.subrange(0, NR as int) =~= os.subrange(0, NR + 1).subrange(0, NR as int));
-    assert(os[15] == os.subrange(0, NR + 1)[15]);
+    assert(os[NR as int] == os.subrange(0, NR + 1)[NR as int]);
 }
 
 /// Decides every claim over dumps `ds` and texts `t`; `rs` takes the reports, `say` the summary.
@@ -1719,7 +1741,7 @@ fn claim(ds: &Vec<Vec<u8>>, t: &Vec<Vec<u8>>, rs: &mut Vec<Rep>, say: &mut Vec<u
     let ghost o0 = outs(rs@);
     e9_x(ds, t, rs, say)?;
     let ghost o1 = outs(rs@);
-    proof { assert(o1[15] == rs@[15].out@); }
+    proof { assert(o1[NR as int] == rs@[NR as int].out@); }
     taint_x(ds, t, rs, say)?;
     proof {
         let tv = views(t@);

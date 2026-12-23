@@ -6,6 +6,8 @@
 //! selftest=<vectors> <dump> <out> <manifest>..          the same over a vectors file
 //! e9=<manifest> <dump> <out> <dump>..                   E9 over one run's dumps: exit 0 if it holds, 3 if the report holds a failure
 //! taint=<taint file>,<manifest>,.. <dump> <out> <dump>..  the secret-reach check: exit codes as e9's
+//! reach=<paths file> <dump> <out> <dump>..              which listed paths no code of the build can run (`reach`): exit 0
+//! cover=<roots file> <dump> <out> <dump>..              the secret-labelled fns the build runs outside the roots (`reach_cover`): exit 0
 //! claim <repo root> <CT_OUT>                            the shipped build's CT, cost, E9 and secret-reach claims (`ctmir::claim`)
 //! ```
 use crate::e9_run::e9_pipeline;
@@ -23,6 +25,12 @@ use crate::rel::views;
 #[cfg(verus_keep_ghost)]
 use crate::taint::taint_sound;
 use crate::taint_vd::taint_pipeline;
+use crate::reach::reach_pipeline;
+use crate::reach_cover::cover_pipeline;
+#[cfg(verus_keep_ghost)]
+use crate::reach_cover::cover_report_sound;
+#[cfg(verus_keep_ghost)]
+use crate::reach::reach_report_sound;
 use crate::text::copy;
 use vstd::prelude::*;
 
@@ -30,13 +38,15 @@ verus! {
 
 /// What a call does.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Cmd { Check, Cost, CostRel, Selftest, E9, Taint, Claim, Usage }
+pub enum Cmd { Check, Cost, CostRel, Selftest, E9, Taint, Reach, Cover, Claim, Usage }
 
 /// The command `args` (without the program's name) names.
 pub open spec fn cmd_of(args: Seq<Seq<u8>>) -> Cmd {
     if args.len() < 3 { Cmd::Usage }
     else if starts(args[0], b"e9="@) { Cmd::E9 }
     else if starts(args[0], b"taint="@) { Cmd::Taint }
+    else if starts(args[0], b"reach="@) { Cmd::Reach }
+    else if starts(args[0], b"cover="@) { Cmd::Cover }
     else if args.len() == 3 { if args[0] == b"claim"@ { Cmd::Claim } else { Cmd::Usage } }
     else if args[0] == b"check"@ { Cmd::Check }
     else if args[0] == b"cost"@ { Cmd::Cost }
@@ -57,6 +67,7 @@ pub open spec fn reads_spec(args: Seq<Seq<u8>>) -> Seq<Seq<u8>> {
         Cmd::Selftest => seq![after(args[0], 9)] + rest_files(args),
         Cmd::E9 => seq![after(args[0], 3)] + rest_files(args),
         Cmd::Taint => split(after(args[0], 6), 44u8) + rest_files(args),
+        Cmd::Reach | Cmd::Cover => seq![after(args[0], 6)] + rest_files(args),
         Cmd::Claim => crate::claim::reads_spec(args[1], args[2]),
         Cmd::Usage => seq![],
     }
@@ -102,6 +113,8 @@ pub open spec fn run_ok(args: Seq<Seq<u8>>, fs: Seq<Seq<u8>>, o: Outcome) -> boo
         Cmd::E9 => exists|r: Seq<u8>| #[trigger] wrote(args, o, r) && e9_report_sound(cut(fs, 1, n), fs[0], r, o.code == 0),
         Cmd::Taint => (exists|r: Seq<u8>| #[trigger] wrote(args, o, r))
             && taint_sound(cut(fs, listed(args), n), fs[0], cut(fs, 1, listed(args)), o.code == 0),
+        Cmd::Reach => exists|r: Seq<u8>| #[trigger] wrote(args, o, r) && reach_report_sound(cut(fs, 1, n), r),
+        Cmd::Cover => exists|r: Seq<u8>| #[trigger] wrote(args, o, r) && cover_report_sound(cut(fs, 1, n), split(fs[0], 10u8), r),
         Cmd::Claim => crate::claim::claimed(args[2], fs, o.writes@),
         Cmd::Usage => false,
     }
@@ -116,6 +129,8 @@ fn cmd(args: &Vec<Vec<u8>>) -> (r: Cmd)
     proof { assert(views(args@)[0] == a@); }
     if starts_pub(a, b"e9=") { Cmd::E9 }
     else if starts_pub(a, b"taint=") { Cmd::Taint }
+    else if starts_pub(a, b"reach=") { Cmd::Reach }
+    else if starts_pub(a, b"cover=") { Cmd::Cover }
     else if n == 3 { if bytes_eq(a.as_slice(), b"claim") { Cmd::Claim } else { Cmd::Usage } }
     else if bytes_eq(a.as_slice(), b"check") { Cmd::Check }
     else if bytes_eq(a.as_slice(), b"cost") { Cmd::Cost }
@@ -125,7 +140,7 @@ fn cmd(args: &Vec<Vec<u8>>) -> (r: Cmd)
 }
 
 /// Appends `rest_files(args)` to `out`.
-fn add_rest(args: &Vec<Vec<u8>>, out: &mut Vec<Vec<u8>>)
+pub fn add_rest(args: &Vec<Vec<u8>>, out: &mut Vec<Vec<u8>>)
     requires args@.len() >= 3,
     ensures views(final(out)@) == views(old(out)@) + rest_files(views(args@)),
 {
@@ -179,13 +194,18 @@ pub fn reads(args: &Vec<Vec<u8>>) -> (r: Vec<Vec<u8>>)
             out = split_exec(l.as_slice(), 44u8);
             add_rest(args, &mut out);
         },
+        Cmd::Reach | Cmd::Cover => {
+            out.push(sub(w.as_slice(), 6, w.len()));
+            proof { assert(views(out@) =~= seq![after(a[0], 6)]); }
+            add_rest(args, &mut out);
+        },
         Cmd::Claim => { out = crate::claim::reads(&args[1], &args[2]); },
         Cmd::Usage => { proof { assert(views(out@) =~= seq![]); } },
     }
     out
 }
 
-fn failed(e: &[u8]) -> (o: Outcome)
+pub fn failed(e: &[u8]) -> (o: Outcome)
     ensures o.code == 1, o.writes@.len() == 0,
 {
     let mut t = cat(b"ct-front: ", e);
@@ -193,7 +213,7 @@ fn failed(e: &[u8]) -> (o: Outcome)
     Outcome { code: 1, writes: Vec::new(), out: Vec::new(), err: t }
 }
 
-fn report(args: &Vec<Vec<u8>>, r: Vec<u8>, code: u8) -> (o: Outcome)
+pub fn report(args: &Vec<Vec<u8>>, r: Vec<u8>, code: u8) -> (o: Outcome)
     requires args@.len() >= 3,
     ensures o.code == code, wrote(views(args@), o, r@),
 {
@@ -203,7 +223,7 @@ fn report(args: &Vec<Vec<u8>>, r: Vec<u8>, code: u8) -> (o: Outcome)
 }
 
 /// `v` cut at `n`: the first `n`, the rest.
-fn cut_at(v: Vec<Vec<u8>>, n: usize) -> (r: (Vec<Vec<u8>>, Vec<Vec<u8>>))
+pub fn cut_at(v: Vec<Vec<u8>>, n: usize) -> (r: (Vec<Vec<u8>>, Vec<Vec<u8>>))
     requires n <= v@.len(),
     ensures views(r.0@) == views(v@).subrange(0, n as int), views(r.1@) == views(v@).subrange(n as int, v@.len() as int),
         r.0@.len() == n, r.1@.len() == v@.len() - n,
@@ -303,13 +323,50 @@ fn run_taint(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
     }
 }
 
+/// `reach=`: `fs` is `paths file, dumps..`.
+fn run_reach(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
+    requires cmd_of(views(args@)) == Cmd::Reach, fs@.len() == reads_spec(views(args@)).len(),
+    ensures run_ok(views(args@), views(fs@), o),
+{
+    let (p, ds) = cut_at(fs, 1);
+    match reach_pipeline(&ds, p[0].as_slice()) {
+        Ok(r) => {
+            let ghost rv = r@;
+            let o = report(args, r, 0);
+            proof { assert(wrote(views(args@), o, rv)); }
+            o
+        },
+        Err(e) => failed(e.as_slice()),
+    }
+}
+
+/// `cover=`: `fs` is `roots file, dumps..`, the file one path a line.
+fn run_cover(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
+    requires cmd_of(views(args@)) == Cmd::Cover, fs@.len() == reads_spec(views(args@)).len(),
+    ensures run_ok(views(args@), views(fs@), o),
+{
+    let ghost f = views(fs@);
+    let (p, ds) = cut_at(fs, 1);
+    proof { assert(p[0]@ == views(p@)[0]); assert(p[0]@ == f[0]); }
+    let cs = split_exec(p[0].as_slice(), 10u8);
+    match cover_pipeline(&ds, &cs) {
+        Ok(r) => {
+            let ghost rv = r@;
+            let o = report(args, r, 0);
+            proof { assert(wrote(views(args@), o, rv)); }
+            o
+        },
+        Err(e) => failed(e.as_slice()),
+    }
+}
+
 /// **ct-front's decisions**: `fs` holds the bytes of the files `reads(args)` names, in order.
 pub fn run(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
     ensures run_ok(views(args@), views(fs@), o),
 {
     let c = cmd(args);
     if matches!(c, Cmd::Usage) {
-        return failed(b"usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>... | taint=<taint-file>,<manifest>,... <dump.json> <out-file> <dump.json>... | claim <repo root> <CT_OUT>");
+        return failed(b"usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>... | taint=<taint-file>,<manifest>,... <dump.json> <out-file> <dump.json>... | reach=<paths-file> <dump.json> <out-file> <dump.json>... | cover=<roots-file> <dump.json> <out-file> <dump.json>... | claim <repo root> <CT_OUT>");
     }
     let want = reads(args);
     proof { assert(views(want@).len() == want@.len()); }
@@ -317,6 +374,8 @@ pub fn run(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
     match c {
         Cmd::E9 => run_e9(args, fs),
         Cmd::Taint => run_taint(args, fs),
+        Cmd::Reach => run_reach(args, fs),
+        Cmd::Cover => run_cover(args, fs),
         Cmd::Claim => crate::claim::run_claim_cmd(&args[2], fs),
         _ => run_pipe(args, fs, c),
     }

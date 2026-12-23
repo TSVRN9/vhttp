@@ -34,7 +34,28 @@ fn seal_open_ct_every_pn_len() {
 fn reset_scan_vectors() {
     let t1 = hex("00112233445566778899aabbccddeeff");
     let t2 = hex("0f0e0d0c0b0a09080706050403020100");
-    let toks = [t1.clone(), t2.clone()].concat();
-    assert!(reset_scan(&toks, &[0, 1], &t2.clone().try_into().unwrap()));
-    assert!(!reset_scan(&toks, &[0, 1], &t1.try_into().unwrap()));
+    let mut toks = [0u8; 128];
+    toks[..32].copy_from_slice(&[t1.clone(), t2.clone()].concat());
+    let live = [0, 1, 0, 0, 0, 0, 0, 0];
+    assert!(reset_scan(&toks, &live, &t2.clone().try_into().unwrap()));
+    assert!(!reset_scan(&toks, &live, &t1.try_into().unwrap()));
+}
+
+// The `_into` roots' vectors (tools/ct-driver/selftest.txt): seal_ct_into's packet, its staging buffer u (the header
+// with the pn length bits, pn 0002, the PING, the padding) and GCTR's buffer y (the 2 sealed bytes, then the keystream
+// byte over the d = 1 zero); open_ct_into's plaintext, the unmasked packet and y, and on a bad tag the unmasked packet
+// with out and y untouched.
+#[test]
+fn seal_open_ct_into_vectors() {
+    let (mut out, mut u, mut y) = (vec![0u8; 22], vec![0u8; 6], vec![0u8; 3]);
+    let _ = seal_ct_into(&CLIENT, 2, 2, &[0x40, 0xaa], &[0x01], 22, &mut out, &mut u, &mut y);
+    assert_eq!((out.clone(), u, y), (hex("47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d"), hex("41aa00020100"), hex("d6b189")));
+    let (mut o2, mut u2, mut y2) = (vec![0u8; 3], vec![0u8; 22], vec![0u8; 3]);
+    let r = open_ct_into(&out, 2, &CLIENT, Some(1), &mut o2, &mut u2, &mut y2).0;
+    assert_eq!((r, o2, u2, y2), (Some((2, 0x41)), hex("010000"), hex("41aa0002d6b15579df8a2bf1561cac87ed0d5585ea2d"), hex("010089")));
+    let mut bad = out.clone();
+    bad[21] ^= 1;
+    let (mut o3, mut u3, mut y3) = (vec![0u8; 3], vec![0u8; 22], vec![0u8; 3]);
+    let r = open_ct_into(&bad, 2, &CLIENT, Some(1), &mut o3, &mut u3, &mut y3).0;
+    assert_eq!((r, o3, u3, y3), (None, hex("000000"), hex("5caa97a9d6b15579df8a2bf1561cac87ed0d5585ea2c"), hex("000000")));
 }

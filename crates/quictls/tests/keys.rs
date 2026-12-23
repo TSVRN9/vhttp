@@ -9,25 +9,16 @@ use quic::payload::PacketKind;
 use quic::datagram::OutPacket;
 use quic::protect::protect;
 use tls::codes::*;
-use tls::hkdf_label::*;
+use tls::label_block::label_1;
 use quictls::keys::*;
-
-#[test]
-fn a1_labels() {
-    assert_eq!(hkdf_label(b"client in", &[], 32), hex("00200f746c73313320636c69656e7420696e00"));
-    assert_eq!(hkdf_label(b"server in", &[], 32), hex("00200f746c7331332073657276657220696e00"));
-    assert_eq!(hkdf_label(b"quic key", &[], 16), hex("00100e746c7331332071756963206b657900"));
-    assert_eq!(hkdf_label(b"quic iv", &[], 12), hex("000c0d746c733133207175696320697600"));
-    assert_eq!(hkdf_label(b"quic hp", &[], 16), hex("00100d746c733133207175696320687000"));
-}
 
 #[test]
 fn a1_secrets() {
     let init = crypto::hkdf::hkdf_extract(&INITIAL_SALT, &qc::S1);
     assert_eq!(init.to_vec(), hex("7db5df06e7a69e432496adedb00851923595221596ae2ae9fb8115c1e9ed0a44"));
-    let c = hkdf_expand_label_32(&init, &LABEL_CLIENT_IN, &[]);
+    let c = label_1(&init, &LABEL_CLIENT_IN, 32).0;
     assert_eq!(c.to_vec(), hex("c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea"));
-    let s = hkdf_expand_label_32(&init, &LABEL_SERVER_IN, &[]);
+    let s = label_1(&init, &LABEL_SERVER_IN, 32).0;
     assert_eq!(s.to_vec(), hex("3c199828fd139efd216c155ad844cc81fb82fa8d7446fa7d78be803acdda951b"));
 }
 
@@ -111,6 +102,6 @@ fn any_dcid() {
 fn a5_next_secret() {
     let s = hex("9ac312a7f877468ebe69422748ad00a15443f18203a07d6060f688f30f21632b");
     let s: [u8; 32] = s.try_into().unwrap();
-    let ku = hkdf_expand_label_32(&s, &LABEL_QUIC_KU, &[]);
+    let ku = label_1(&s, &LABEL_QUIC_KU, 32).0;
     assert_eq!(ku.to_vec(), hex("1223504755036d556342ee9361d253421a826c9ecdf3c7148684b36b714881f9"));
 }

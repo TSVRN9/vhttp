@@ -28,7 +28,7 @@ cd "$root"
 tdir=$(cargo metadata --no-deps --format-version 1 | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])') || fail "cargo metadata gave no target_directory"
 # Dependency order, so a crate is verified once (its dependencies are already built and cached); a crate dir missing from
 # this list, or a name here with no dir, fails.
-order="wire byteq crypto ctcore ctmir h3 tls loader quic quictls shell textgate os"
+order="wire byteq crypto ctcore ctmir ctasm h3 tls loader quic quictls shell textgate os"
 have=$(for d in crates/*/; do [ -d "$d" ] && basename "$d"; done | LC_ALL=C sort | tr '\n' ' ')
 want=$(printf '%s\n' "$order" | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ')
 [ -n "$have" ] || fail "no crates under crates/"

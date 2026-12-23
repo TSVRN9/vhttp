@@ -1,7 +1,8 @@
 diff --git a/crates/crypto/src/ct.rs b/crates/crypto/src/ct.rs
+index 70451d1c0..9216a4de5 100644
 --- a/crates/crypto/src/ct.rs
 +++ b/crates/crypto/src/ct.rs
-@@ -28,7 +28,7 @@
+@@ -41,7 +41,7 @@ pub(crate) open spec fn shows(s: Site) -> bool {
      match s {
          Site::GcmOpen { key, nonce, aad, ct } => spec_gcm_open(key@, nonce@, aad@, ct@) is Some,
          Site::GcmOpenSel { key, nonce, w, lo, d } => spec_gcm_open(key@, nonce@, w@.take(lo + 1 + d), w@.skip(lo + 1 + d)) is Some,

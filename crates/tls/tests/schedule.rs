@@ -4,7 +4,7 @@ use common::*;
 use crypto::hkdf::hkdf_extract;
 use crypto::p256::{p256_ecdh, p256_public_key};
 use crypto::sha256::sha256;
-use tls::hkdf_label::derive_secret;
+use tls::label_block::label_ctx;
 use tls::schedule::*;
 
 fn h(parts: &[&[u8]]) -> [u8; 32] {
@@ -74,7 +74,7 @@ fn rfc8448_s5_hrr() {
 fn early_secret_constant() {
     let early = s32("33ad0a1c607ec03b09e6cd9893680ce210adf300aa1f2660e1b22e10f170f92a");
     assert_eq!(hkdf_extract(&[0; 32], &[0; 32]), early);
-    let derived = derive_secret(&early, b"derived", &sha256(b""));
+    let derived = label_ctx(&early, b"derived", &sha256(b""));
     assert_eq!(derived, s32("6f2615a108c702c5678f54fc9dbab69716c076189c48250cebeac3576c3611ba"));
     let s = handshake_secrets(&[0; 32], &[0; 32]);
     assert_eq!(s.hs, hkdf_extract(&derived, &[0; 32]));

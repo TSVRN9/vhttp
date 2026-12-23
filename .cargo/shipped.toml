@@ -6,24 +6,39 @@
 # ever named with --config (in .cargo/config.toml every cargo command in the tree would need RUSTC_BOOTSTRAP=1).
 [unstable]
 profile-rustflags = true
+build-std = ["std", "panic_unwind"]
+build-std-features = ["compiler-builtins-mem"]
+
+# build-std needs an explicit target; the output moves to <target dir>/x86_64-unknown-linux-gnu/release.
+[build]
+target = "x86_64-unknown-linux-gnu"
 
 # Every crate but verus_builtin: the cfg and the crate attributes Verus's own driver gives its Erase-mode compile, and
 # -Zinline-mir=no, so a callee stays a call in the MIR ctmir reads (LLVM still inlines: P-CPU).
+# LLVM's loop and SLP vectorisers are off (docs/x86/design.md §8.3): the binary checker then meets no SSE lanes.
 [profile.release]
 rustflags = [
-    "--cfg", "verus_keep_ghost", "-Zinline-mir=no",
+    "--cfg", "verus_keep_ghost", "-Cno-vectorize-loops", "-Cno-vectorize-slp", "-Zinline-mir=no",
     "-Zcrate-attr=feature(register_tool)", "-Zcrate-attr=register_tool(verus)", "-Zcrate-attr=register_tool(verifier)",
     "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)", "-Zcrate-attr=feature(rustc_attrs)",
     "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)", "-Zcrate-attr=feature(negative_impls)",
     "-Zcrate-attr=feature(try_trait_v2)",
     # Erase mode leaves ghost stubs unused (thousands of warnings); lint levels do not change codegen.
     "-Aunused", "-Ainternal_features", "-Aunexpected_cfgs",
+    # PLT32 calls, so the linker binds a call to a locally defined fn directly (`call foo`): -Zplt=no, rustc's default, makes
+    # it `call *foo@GOTPCREL(%rip)`, which -Zrelax-elf-relocations=yes only turns into `addr32 call foo` under LLD (a 0x67 prefix the
+    # decoder rejects). Core's panic fns are then direct calls, where sem/judge stop at a terminal fn (COORD-CT8).
+    "-Zplt=yes",
+    # Nothing of more than 4 iterations is unrolled, in full or in part: a partly unrolled loop's second copy reads at an
+    # index whose bound is known only of the first (peeling the same), and CT-ASM walks a callee once
+    # per call path, so AES's sixteen S-box calls unrolled were 95 % of seal_ct_into (docs/areas/cl-ctasmmerge.md).
+    "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0 -unroll-allow-peeling=0",
 ]
 
 # verus_builtin registers its tools and enables its features itself under verus_keep_ghost (a second registration or
 # feature is an error). A package entry replaces the profile's flags.
 [profile.release.package.verus_builtin]
-rustflags = ["--cfg", "verus_keep_ghost", "-Zinline-mir=no"]
+rustflags = ["--cfg", "verus_keep_ghost", "-Cno-vectorize-loops", "-Cno-vectorize-slp", "-Zinline-mir=no"]
 
 # The `translate-crate` crates of tools/ct-driver/manifest-parsers.txt: the profile's flags (a package entry replaces
 # them, so they are repeated) plus -Zalways-encode-mir, so the crates compiled after them see all their bodies. For wire
@@ -33,50 +48,120 @@ rustflags = ["--cfg", "verus_keep_ghost", "-Zinline-mir=no"]
 # are exactly that set and each list is exactly the profile's plus that one flag (ct-lib.sh `shipped_check`).
 [profile.release.package.byteq]
 rustflags = [
-    "--cfg", "verus_keep_ghost", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
+    "--cfg", "verus_keep_ghost", "-Cno-vectorize-loops", "-Cno-vectorize-slp", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
     "-Zcrate-attr=register_tool(verus)", "-Zcrate-attr=register_tool(verifier)",
     "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)",
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
-    "-Aunexpected_cfgs", "-Zalways-encode-mir",
+    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0 -unroll-allow-peeling=0", "-Zalways-encode-mir",
 ]
 
 [profile.release.package.crypto]
 rustflags = [
-    "--cfg", "verus_keep_ghost", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
+    "--cfg", "verus_keep_ghost", "-Cno-vectorize-loops", "-Cno-vectorize-slp", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
     "-Zcrate-attr=register_tool(verus)", "-Zcrate-attr=register_tool(verifier)",
     "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)",
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
-    "-Aunexpected_cfgs", "-Zalways-encode-mir",
+    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0 -unroll-allow-peeling=0", "-Zalways-encode-mir",
 ]
 
 [profile.release.package.tls]
 rustflags = [
-    "--cfg", "verus_keep_ghost", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
+    "--cfg", "verus_keep_ghost", "-Cno-vectorize-loops", "-Cno-vectorize-slp", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
     "-Zcrate-attr=register_tool(verus)", "-Zcrate-attr=register_tool(verifier)",
     "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)",
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
-    "-Aunexpected_cfgs", "-Zalways-encode-mir",
+    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0 -unroll-allow-peeling=0", "-Zalways-encode-mir",
 ]
 
 [profile.release.package.vest_lib]
 rustflags = [
-    "--cfg", "verus_keep_ghost", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
+    "--cfg", "verus_keep_ghost", "-Cno-vectorize-loops", "-Cno-vectorize-slp", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
     "-Zcrate-attr=register_tool(verus)", "-Zcrate-attr=register_tool(verifier)",
     "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)",
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
-    "-Aunexpected_cfgs", "-Zalways-encode-mir",
+    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0 -unroll-allow-peeling=0", "-Zalways-encode-mir",
 ]
 
 [profile.release.package.wire]
 rustflags = [
-    "--cfg", "verus_keep_ghost", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
+    "--cfg", "verus_keep_ghost", "-Cno-vectorize-loops", "-Cno-vectorize-slp", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
     "-Zcrate-attr=register_tool(verus)", "-Zcrate-attr=register_tool(verifier)",
     "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)",
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
-    "-Aunexpected_cfgs", "-Zalways-encode-mir",
+    "-Aunexpected_cfgs", "-Zplt=yes", "-Cllvm-args=-unroll-full-max-count=4 -unroll-allow-partial=0 -unroll-runtime=0 -unroll-allow-peeling=0", "-Zalways-encode-mir",
 ]
+
+# The std crates build-std compiles (crates of the toolchain's library workspace, none of them a dependency of the
+# workspace's own): only the PLT calls, so that core's calls to its panic fns link as direct calls (the asm step
+# stops at a direct call to a terminal fn), and the MIR flags rustbuild gives the dist std (src/bootstrap cargo.rs), so the
+# generic MIR the workspace's dumps instantiate (Vec::push, copy_nonoverlapping, abs_diff) is the dist std's. Not the
+# profile's flags (nor its overflow-checks, which the dist std is built without, so `len + 1` stays an unchecked add): -Zinline-mir=no leaves their ub_checks and push_mut calls in, and the crate-attr features are core's own.
+
+[profile.release.package.alloc]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.cfg_if]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.compiler_builtins]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.core]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.hashbrown]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.libc]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.panic_abort]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.panic_unwind]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.proc_macro]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.rustc_demangle]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.rustc_literal_escaper]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.rustc_std_workspace_alloc]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.rustc_std_workspace_core]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.std]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.std_detect]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]
+
+[profile.release.package.unwind]
+overflow-checks = false
+rustflags = ["-Zplt=yes", "-Zinline-mir", "-Zinline-mir-preserve-debug", "-Zmir_strip_debuginfo=locals-in-tiny-functions"]

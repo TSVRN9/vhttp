@@ -730,6 +730,7 @@ pub proof fn lemma_plc_stmts(p: Program, ls: Seq<FnLab>, f: nat, ss: Seq<Stmt>, 
     requires
         plc(p, ls, f, fr), k <= ss.len(),
         forall|i: int| 0 <= i < ss.len() ==> ok_stmt(p.fns@[f as int], ls[f as int], #[trigger] ss[i]),
+        forall|i: int| 0 <= i < ss.len() ==> bor_stmt(p.fns@[f as int], #[trigger] ss[i]),
     ensures plc(p, ls, f, exec_stmts(ss, k, fr).0),
     decreases ss.len() - k,
 {
@@ -752,6 +753,7 @@ pub proof fn lemma_plc_block(p: Program, ls: Seq<FnLab>, f: nat, b: nat, fr: Fra
     assert(ok_block(p, ls, f, blk));
     assert(wf_body(p, f));
     assert(wf_block(p, f, blk));
+    lemma_bor_block(p.fns@[f as int], b as int);
     lemma_plc_stmts(p, ls, f, blk.stmts@, 0, fr);
 }
 

@@ -1540,7 +1540,7 @@ pub(crate) fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, l
         // the key-update cases of §5.5 are Phase 4's.
         None => (None, w, Ghost(0)),
         Some((pn, b0, v)) => {
-            let n = first_byte_pn_len(b0);
+            let n = opened_pn_len(b0);
             let pt = slice_subrange(v.as_slice(), 0, v.len() - (n as usize - 1));
             proof {
                 let ghost w = rfc_open_ct(pkt@, o as nat, k@, largest)->Some_0.2;

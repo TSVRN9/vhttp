@@ -7,7 +7,7 @@ use crate::codes::*;
 use crate::header::*;
 #[cfg(verus_keep_ghost)]
 use crate::protect::lemma_header_bounds;
-use crypto::bytes::copy_at;
+use crypto::bytes::copy_at_vec;
 
 verus! {
 
@@ -94,9 +94,9 @@ fn vn_packet(dcid: &[u8], scid: &[u8]) -> (out: Vec<u8>)
     let mut out: Vec<u8> = vec![0u8; 11 + sl + dl];
     out.set(0, 0xc0);
     out.set(5, sl as u8);
-    copy_at(&mut out, 6, scid);
+    copy_at_vec(&mut out, 6, scid);
     out.set(6 + sl, dl as u8);
-    copy_at(&mut out, 7 + sl, dcid);
+    copy_at_vec(&mut out, 7 + sl, dcid);
     out.set(10 + sl + dl, 1);
     proof {
         assert(QUIC_V1 >> 24u32 == 0 && QUIC_V1 >> 16u32 == 0 && QUIC_V1 >> 8u32 == 0) by (compute_only);

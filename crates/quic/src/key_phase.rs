@@ -14,7 +14,7 @@ use crate::frame::{Frame, SpecFrame};
 use crate::ack::*;
 #[allow(unused_imports)]
 use crate::header::*;
-use crate::hp::remove_hp;
+use crate::hp::remove_hp_into;
 use crate::payload::PacketKind;
 #[allow(unused_imports)]
 use crate::pn::*;
@@ -93,13 +93,30 @@ fn peek(pkt: &[u8], o: usize, hp: &[u8; 16], largest: Option<u64>) -> (r: (bool,
         r.0 == kp_bit(pkt@, o as nat, hp@),
         r.1 == kp_pn(pkt@, o as nat, hp@, largest),
 {
+    let mut u: Vec<u8> = vec![0u8; pkt.len()];
+    peek_into(pkt, o, hp, largest, u.as_mut_slice())
+}
+
+/// `peek`, unmasking into `u`, a buffer of the packet's length: a CT root (CTASM-R17, no allocation).
+#[ct::secret(hp, u)] #[ct::public(pkt, o, largest)]
+#[inline(never)]
+pub fn peek_into(pkt: &[u8], o: usize, hp: &[u8; 16], largest: Option<u64>, u: &mut [u8]) -> (r: (bool, u64))
+    requires
+        o >= 1,
+        o + 20 <= pkt.len() <= MAX_UDP_PAYLOAD,
+        !pn_exhausted(largest),
+        old(u)@.len() == pkt@.len(),
+    ensures
+        r.0 == kp_bit(pkt@, o as nat, hp@),
+        r.1 == kp_pn(pkt@, o as nat, hp@, largest),
+{
     hide(rfc_decode_pn);
-    let (u, _) = remove_hp(pkt, o, hp);
+    let _ = remove_hp_into(pkt, o, hp, u);
     let ghost uv = u@;
     assert(uv == unmasked(pkt@, o as nat, hp@));
     let b0 = u[0];
     let n = first_byte_pn_len(b0);
-    let t = read_pn_masked(slice_subrange(u.as_slice(), o, o + 4), n);
+    let t = read_pn_masked(slice_subrange(&*u, o, o + 4), n);
     assert(u@.subrange(o as int, o + 4).take(n as int) =~= uv.subrange(o as int, o + n));
     let pn = decode_pn(largest, t, n);
     (b0 & 4 != 0, pn)

@@ -177,10 +177,10 @@ pub(crate) proof fn lemma_os2ip_tail(s: Seq<u8>, k: nat)
     }
 }
 
-/// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made by
-/// `vec![0u8; n]` at its final length (ruling 12), at a public offset.
+/// `copy_at` on a `Vec`: the form for code ct-check's MIR model runs on a `Vec` (it has no `&mut Vec` to `&mut [u8]`
+/// conversion), the GCM roots' outputs.
 #[ct::secret(dst, src)] #[ct::public(at)]
-pub fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8]) -> (w: Ghost<nat>)
+pub fn copy_at_vec(dst: &mut Vec<u8>, at: usize, src: &[u8]) -> (w: Ghost<nat>)
     requires
         at + src@.len() <= old(dst)@.len() <= usize::MAX,
     ensures
@@ -213,6 +213,166 @@ pub fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8]) -> (w: Ghost<nat>)
     Ghost(work)
 }
 
+/// s[i], out of line: its bounds compare and its load share one index register. Inlined into a copy loop, LLVM
+/// vectorises it or unrolls it with `i + 1` compared and a base advanced by 1, forms CT-ASM does not bound.
+#[ct::secret(s)] #[ct::public(i)]
+#[inline(never)]
+pub fn byte_at(s: &[u8], i: usize) -> (b: u8)
+    requires
+        i < s@.len(),
+    ensures
+        b == s@[i as int],
+{
+    s[i]
+}
+
+/// s[i], or 0 past s's end, out of line for `byte_at`'s reason.
+#[ct::secret(s)] #[ct::public(i)]
+#[inline(never)]
+pub fn byte_or0(s: &[u8], i: usize) -> (b: u8)
+    ensures
+        b == if i < s@.len() { s@[i as int] } else { 0u8 },
+{
+    if i < s.len() { s[i] } else { 0u8 }
+}
+
+/// `x`, which is at most `m`: the bound as a compare in the compiled code. Where a caller's checks are folded into one flag
+/// (`setbe; and`) or the value is read again from the stack, CT-ASM keeps no range for it; the result here has one.
+#[ct::public(x, m)]
+#[inline(never)]
+pub fn at_most(x: usize, m: usize) -> (r: usize)
+    requires
+        x <= m,
+    ensures
+        r == x,
+{
+    if x < m { x } else { m }
+}
+
+/// A length known to be at most 512, compared in the compiled code: an array's bounds check, whose other side is the
+/// panic. CT-ASM then has the bound on the buffer's length itself, where a caller's checks folded into one flag leave none.
+#[ct::public(n)]
+#[inline(never)]
+pub fn at_most_512(n: usize)
+    requires
+        n <= 512,
+{
+    let z = [0u8; 513];
+    let _x = z[n];
+}
+
+/// `at_most_512` for 1024.
+#[ct::public(n)]
+#[inline(never)]
+pub fn at_most_1024(n: usize)
+    requires
+        n <= 1024,
+{
+    let z = [0u8; 1025];
+    let _x = z[n];
+}
+
+/// s[i] := b, out of line, as `byte_at` reads: the bounds compare and the store share one index register. Inlined into a
+/// loop at an offset, LLVM compares the counter with the length less the offset, a relation CT-ASM does not carry.
+#[ct::secret(s, b)] #[ct::public(i)]
+#[inline(never)]
+pub fn byte_put(s: &mut [u8], i: usize, b: u8)
+    requires
+        i < old(s)@.len(),
+    ensures
+        final(s)@ == old(s)@.update(i as int, b),
+{
+    s[i] = b;
+}
+
+/// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made at its final
+/// length (ruling 12: `vec![0u8; n]`, or a caller's buffer for an `_into` root), at a public offset.
+#[ct::secret(dst, src)] #[ct::public(at)]
+#[inline(never)]
+pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
+    requires
+        at + src@.len() <= old(dst)@.len(),
+    ensures
+        final(dst)@ == old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len()),
+        w@ == src@.len(),
+{
+    // dst's length is a usize
+    let _dl = dst.len();
+    let end = at + src.len();
+    let ghost mut work: nat = 0;
+    let mut k: usize = at;
+    while k < end
+        invariant
+            at <= k <= end,
+            end == at + src@.len(),
+            work == k - at,
+            end <= old(dst)@.len() == _dl,
+            dst@.len() == old(dst)@.len(),
+            forall|x: int| 0 <= x < k - at ==> #[trigger] dst@[at + x] == src@[x],
+            forall|x: int| 0 <= x < dst@.len() && !(at <= x < k) ==> #[trigger] dst@[x] == old(dst)@[x],
+        decreases end - k,
+    {
+        // both out of line, each with its own bounds compare: CT-ASM needs no relation of k, dst's length and src's
+        byte_put(dst, k, byte_at(src, k - at));
+        k += 1;
+        proof { work = work + 1; }
+    }
+    let ghost j = k - at;
+    let ghost want = old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len());
+    assert forall|x: int| 0 <= x < dst@.len() implies #[trigger] dst@[x] == want[x] by {
+        if at <= x < at + j {
+            assert(dst@[at + (x - at)] == src@[x - at]);
+        }
+    }
+    assert(dst@ =~= want);
+    Ghost(work)
+}
+
+/// dst[at..at + n] := src[from..from + n], the rest unchanged: `copy_at` of a part of `src`, whose own length each read is
+/// compared with (a slice's pointer and length would leave CT-ASM a relation of three variables to keep).
+#[ct::secret(dst, src)] #[ct::public(at, from, n)]
+#[inline(never)]
+pub fn copy_part(at: usize, from: usize, n: usize, dst: &mut [u8], src: &[u8]) -> (w: Ghost<nat>)
+    requires
+        from + n <= src@.len(),
+        at + n <= old(dst)@.len(),
+    ensures
+        final(dst)@ == old(dst)@.take(at as int) + src@.subrange(from as int, from + n) + old(dst)@.skip(at + n),
+        w@ == n,
+{
+    // dst's length is a usize
+    let _dl = dst.len();
+    let _sl = src.len();
+    let end = at + n;
+    let ghost mut work: nat = 0;
+    let mut k: usize = at;
+    while k < end
+        invariant
+            at <= k <= end,
+            end == at + n,
+            from + n <= src@.len() == _sl,
+            work == k - at,
+            end <= old(dst)@.len() == _dl,
+            dst@.len() == old(dst)@.len(),
+            forall|x: int| 0 <= x < k - at ==> #[trigger] dst@[at + x] == src@[from + x],
+            forall|x: int| 0 <= x < dst@.len() && !(at <= x < k) ==> #[trigger] dst@[x] == old(dst)@[x],
+        decreases end - k,
+    {
+        byte_put(dst, k, byte_at(src, from + (k - at)));
+        k += 1;
+        proof { work = work + 1; }
+    }
+    let ghost j = k - at;
+    let ghost want = old(dst)@.take(at as int) + src@.subrange(from as int, from + n) + old(dst)@.skip(at + n);
+    assert forall|x: int| 0 <= x < dst@.len() implies #[trigger] dst@[x] == want[x] by {
+        if at <= x < at + j {
+            assert(dst@[at + (x - at)] == src@[from + (x - at)]);
+        }
+    }
+    assert(dst@ =~= want);
+    Ghost(work)
+}
+
 /// A left-to-right fill: when dst's first pos octets are pre, copying t's first k octets in at pos makes its first
 /// pos + k octets those of pre + t (o2 is copy_at's result on o).
 pub(crate) proof fn lemma_copy_at_prefix(o: Seq<u8>, o2: Seq<u8>, pre: Seq<u8>, t: Seq<u8>, pos: int, k: int)
@@ -228,21 +388,6 @@ pub(crate) proof fn lemma_copy_at_prefix(o: Seq<u8>, o2: Seq<u8>, pre: Seq<u8>, 
 {
     assert(o2.take(pos + k) =~= (pre + t).take(pos + k));
     assert((pre + t).take(pos + t.len()) =~= pre + t);
-}
-
-/// A copy that ends at dst's end leaves dst as its untouched prefix then src (o2 is copy_at's result on o).
-pub(crate) proof fn lemma_copy_at_end(o: Seq<u8>, o2: Seq<u8>, s: Seq<u8>, at: int)
-    requires
-        0 <= at,
-        at + s.len() == o.len(),
-        o2 == o.take(at) + s + o.skip(at + s.len()),
-    ensures
-        o2 == o.take(at) + s,
-        at == 0 ==> o2 == s,
-{
-    assert(o.skip(at + s.len()) =~= Seq::<u8>::empty());
-    assert(o2 =~= o.take(at) + s);
-    assert(o.take(0) + s =~= s);
 }
 
 } // verus!

@@ -208,6 +208,8 @@ proof fn lemma_monos_c(fr: Frame, ms: Seq<Mono>)
         lemma_monos_c(fr, d);
         assert(ms[0].atoms@ =~= Seq::<Atom>::empty());
         assert(atoms_val(fr, ms[0].atoms@) == 1);
+        assert(mono_val(fr, ms[0]) == ms[0].coef as nat) by (nonlinear_arith)
+            requires mono_val(fr, ms[0]) == ms[0].coef as nat * atoms_val(fr, ms[0].atoms@), atoms_val(fr, ms[0].atoms@) == 1;
     }
 }
 

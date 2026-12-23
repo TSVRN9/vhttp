@@ -157,7 +157,8 @@ ct_driver() {
 # shipped_check <shipped.toml> <manifest-parsers.txt>: every flag that shapes what the analysis sees is in the shipped config,
 # so its per-package copies must not drift (a package entry replaces the profile's rustflags): the package entries other
 # than verus_builtin's are exactly the manifest's `translate-crate` crates, each one's rustflags exactly the profile's plus
-# -Zalways-encode-mir, and verus_builtin's exactly the profile's `--cfg verus_keep_ghost` and `-Zinline-mir=no`.
+# -Zalways-encode-mir, and verus_builtin's exactly the profile's `--cfg verus_keep_ghost`,
+# the two that turn the vectorisers off, and `-Zinline-mir=no`.
 shipped_check() {
     [ $# -eq 2 ] || fail "shipped_check: usage: shipped_check SHIPPED_TOML MANIFEST"
     python3 -I - "$1" "$2" "$root" <<'PY' || fail "shipped_check: $1 and $2 disagree (above)"
@@ -165,14 +166,20 @@ import os, re, sys, tomllib
 cfg, man, root = sys.argv[1], sys.argv[2], sys.argv[3]
 rel = tomllib.load(open(cfg, 'rb'))['profile']['release']
 want = {m.group(1) for m in re.finditer(r'(?m)^[ \t]*translate-crate[ \t]+([^\s#]+)', open(man).read())}
-pk = {k: v for k, v in rel.get('package', {}).items() if k != 'verus_builtin'}
+# The std crates build-std compiles carry the dist std's MIR flags and -Zplt=yes, not the profile's (-Zinline-mir=no would change the MIR
+# their generics hand the workspace's dumps).
+STD = ['-Zplt=yes', '-Zinline-mir', '-Zinline-mir-preserve-debug', '-Zmir_strip_debuginfo=locals-in-tiny-functions']
+std = {k for k, v in rel.get('package', {}).items() if v.get('rustflags') == STD}
+pk = {k: v for k, v in rel.get('package', {}).items() if k != 'verus_builtin' and k not in std}
 bad = []
+if std & want:
+    bad.append('%s: workspace crates %s carry the std flags' % (cfg, sorted(std & want)))
 if set(pk) != want:
     bad.append('%s: per-package entries %s, translate-crate crates %s' % (cfg, sorted(pk), sorted(want)))
-# verus_builtin registers its tools and features itself: it keeps only the profile's cfg and -Zinline-mir=no.
+# verus_builtin registers its tools and features itself: it keeps only the profile's cfg, no vectorisers and -Zinline-mir=no.
 vb = rel.get('package', {}).get('verus_builtin', {}).get('rustflags')
-if vb != [f for f in rel['rustflags'] if f in ('--cfg', 'verus_keep_ghost', '-Zinline-mir=no')]:
-    bad.append("%s: [profile.release.package.verus_builtin] rustflags are not the profile's --cfg verus_keep_ghost and -Zinline-mir=no" % cfg)
+if vb != [f for f in rel['rustflags'] if f in ('--cfg', 'verus_keep_ghost', '-Cno-vectorize-loops', '-Cno-vectorize-slp', '-Zinline-mir=no')]:
+    bad.append("%s: [profile.release.package.verus_builtin] rustflags are not the profile's --cfg verus_keep_ghost, -Cno-vectorize-* and -Zinline-mir=no" % cfg)
 for k, v in sorted(pk.items()):
     if v.get('rustflags') != rel['rustflags'] + ['-Zalways-encode-mir']:
         bad.append("%s: [profile.release.package.%s] rustflags are not the profile's plus -Zalways-encode-mir" % (cfg, k))
@@ -180,6 +187,18 @@ for b in bad:
     print('shipped_check: ' + b, file=sys.stderr)
 sys.exit(1 if bad else 0)
 PY
+}
+
+# shipped_mem_check <executable>: the image carries its own mem* (build-std with compiler-builtins-mem, .cargo/shipped.toml),
+# so the asm judgement follows every memcpy call into it: no mem*/bcmp is imported from libc and each is defined.
+shipped_mem_check() {
+    [ $# -eq 1 ] || fail "shipped_mem_check: usage: shipped_mem_check EXECUTABLE"
+    smc_u=$(nm -u "$1" | { grep -E '(^|[ _])(memcpy|memmove|memset|memcmp|bcmp)(@|$)' || [ $? -eq 1 ]; }) || fail "shipped_mem_check: nm -u failed on $1"
+    [ -z "$smc_u" ] || fail "shipped_mem_check: $1 imports $smc_u"
+    smc_d=$(nm "$1") || fail "shipped_mem_check: nm failed on $1"
+    for smc_f in memcpy memmove memset bcmp; do
+        printf '%s\n' "$smc_d" | grep -E " [Tt] $smc_f\$" >/dev/null || fail "shipped_mem_check: $1 defines no $smc_f"
+    done
 }
 
 # shipped <driver dir> <out> <crates> <cargo subcommand> <args..>: cargo with the shipped build's configuration and

@@ -1,0 +1,679 @@
+diff --git a/crates/ctasm/src/gdbg.rs b/crates/ctasm/src/gdbg.rs
+index 24c9050b5..834d2d5d9 100644
+--- a/crates/ctasm/src/gdbg.rs
++++ b/crates/ctasm/src/gdbg.rs
+@@ -19,3 +19,23 @@ pub fn dump(pc: u64, a: &AbsState, g: &GRel) {
+     for f in g.fs.iter() { eprintln!("  F {} + {} <= 0", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join(" + "), f.c); }
+     for f in g.cs.iter() { eprintln!("  C {} == {} mod 2^{}", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join(" + "), f.r, f.t); }
+ }
++
++pub fn diff(a: &AbsState, b: &AbsState, f: &GRel, g: &GRel) -> String {
++    let mut o = String::new();
++    for r in 0..16 { let (x, y) = (&a.gpr[r], &b.gpr[r]); if x.range.lo != y.range.lo || x.range.hi != y.range.hi { o += &format!("r{}[{},{}>{},{}] ", r, x.range.lo, x.range.hi, y.range.lo, y.range.hi); } }
++    for (q, x) in a.stk.iter() { match b.stk.iter().find(|z| z.0 == *q) { None => { o += &format!("s{} gone ", q); }, Some((_, y)) => if x.range.lo != y.range.lo || x.range.hi != y.range.hi { o += &format!("s{}[{},{}>{},{}] ", q, x.range.lo, x.range.hi, y.range.lo, y.range.hi); } } }
++    if o.is_empty() || true {
++        let h = |x: &AbsVal| format!("{:x}{}{:?}", x.sec, match &x.kind { Kind::Num => "N".to_string(), Kind::Ptr(r) => rg(r), Kind::Code(_) => "C".into(), Kind::RetAddr(_) => "R".into() }, x.range.lt.as_ref().map(|l| match l { (Sym::ViewLen(k), c) => (*k, *c) }));
++        for r in 0..16 { let (x, y) = (h(&a.gpr[r]), h(&b.gpr[r])); if x != y { o += &format!("Tr{}:{}>{} ", r, x, y); } }
++        for (q, x) in a.stk.iter() { if let Some((_, y)) = b.stk.iter().find(|z| z.0 == *q) { let (x, y) = (h(x), h(y)); if x != y { o += &format!("Ts{}:{}>{} ", q, x, y); } } }
++        for r in 0..a.xmm.len().min(b.xmm.len()) { if a.xmm[r] != b.xmm[r] { o += &format!("Tx{} ", r); } }
++        let m = |x: &AbsState| x.mem.iter().map(|m| format!("{}:{}", rg(&m.region), m.ivs.iter().map(|i| format!("{}..{}{}", i.0, i.1, if i.2 { "s" } else { "p" })).collect::<Vec<_>>().join(","))).collect::<Vec<_>>();
++        let (x, y) = (m(a), m(b)); for k in 0..x.len().max(y.len()) { let (p, q) = (x.get(k).cloned().unwrap_or_default(), y.get(k).cloned().unwrap_or_default()); if p != q { o += &format!("M {} => {} ", p, q); } }
++        if a.cmp.is_some() != b.cmp.is_some() { o += "cmp "; }
++    }
++    let sh = |f: &GRel| { let mut v: Vec<String> = f.fs.iter().map(|f| format!("{}+{}<=0", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join("+"), f.c)).collect(); v.extend(f.cs.iter().map(|f| format!("{}=={}%{}", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join("+"), f.r, f.t))); v };
++    let (x, y) = (sh(f), sh(g));
++    for z in x.iter() { if !y.contains(z) { o += &format!("-{} ", z); } }
++    for z in y.iter() { if !x.contains(z) { o += &format!("+{} ", z); } }
++    o
++}
+diff --git a/crates/ctasm/src/gdom_edge_x.rs b/crates/ctasm/src/gdom_edge_x.rs
+index 50b7aa356..a3abaafda 100644
+--- a/crates/ctasm/src/gdom_edge_x.rs
++++ b/crates/ctasm/src/gdom_edge_x.rs
+@@ -323,6 +323,16 @@ pub fn p_bound_x(a: &AbsState, b: &AbsState) -> (r: Option<PremX>)
+     Some(r)
+ }
+ 
++/// `p_bound`'s part over `Post` for the state `a` alone (the inference's; nothing is said of it).
++pub fn p_win_x(a: &AbsState) -> Option<PremX> {
++    if a.gpr.len() != 16 { return None; }
++    let mut pi: Vec<LFX> = Vec::with_capacity(if a.stk.len() < 1000 { 2 * a.stk.len() + 40 } else { 0 });
++    if !bnds_x(a, true, &mut pi) { return None; }
++    let mut pe: Vec<LFX> = Vec::new();
++    if !beqs_x(a, true, &mut pe) { return None; }
++    Some(PremX { pi, pe, pc: Vec::new() })
++}
++
+ // ---- L4: the entry's facts ----
+ 
+ /// `ts` over `Pre`.
+diff --git a/crates/ctasm/src/gdom_prem_x.rs b/crates/ctasm/src/gdom_prem_x.rs
+index 63905c505..cff4b5925 100644
+--- a/crates/ctasm/src/gdom_prem_x.rs
++++ b/crates/ctasm/src/gdom_prem_x.rs
+@@ -33,6 +33,13 @@ pub fn pcat_x(x: PremX, y: PremX) -> (r: PremX)
+ /// `gprem` (`None`: a part's builder refused).
+ pub fn gprem_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64, a: &AbsState, g: &GRel, j: usize, b: &AbsState) -> (r: Option<PremX>)
+     ensures r matches Some(p) ==> p@ == gprem(env(*img, *seed, depth as nat), i, pc, n as nat, a@, g@, j as int, b@),
++{
++    match gprem_at_x(img, seed, depth, i, pc, n, a, g, j, b) { Some((p, _, _)) => Some(p), None => None }
++}
++
++/// `gprem_x`, and where in `pi` the windows (`p_bound`) begin and end: a hint for the inference, nothing is said of it.
++pub fn gprem_at_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64, a: &AbsState, g: &GRel, j: usize, b: &AbsState) -> (r: Option<(PremX, usize, usize)>)
++    ensures r matches Some(p) ==> p.0@ == gprem(env(*img, *seed, depth as nat), i, pc, n as nat, a@, g@, j as int, b@),
+ {
+     let pp = match p_pre_x(g) { Some(p) => p, None => { return None; } };
+     let pf = match p_frame_x(img, seed, depth, i, pc, n, a, b) { Some(p) => p, None => { return None; } };
+@@ -42,7 +49,9 @@ pub fn gprem_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64,
+     let po = crate::gdom_bor::p_bor_x(i, pc, n, a, g, j);
+     let pb = match p_bound_x(a, b) { Some(p) => p, None => { return None; } };
+     let pr = match p_rem_x(i, a, b) { Some(p) => p, None => { return None; } };
+-    Some(pcat_x(pp, pcat_x(pf, pcat_x(px, pcat_x(pe, pcat_x(po, pcat_x(pb, pr)))))))
++    let lo = pp.pi.len().saturating_add(pf.pi.len()).saturating_add(px.pi.len()).saturating_add(pe.pi.len()).saturating_add(po.pi.len());
++    let hi = lo.saturating_add(pb.pi.len());
++    Some((pcat_x(pp, pcat_x(pf, pcat_x(px, pcat_x(pe, pcat_x(po, pcat_x(pb, pr)))))), lo, hi))
+ }
+ 
+ } // verus!
+diff --git a/crates/ctasm/src/infer.rs b/crates/ctasm/src/infer.rs
+index a3cc6517f..d596ac54e 100644
+--- a/crates/ctasm/src/infer.rs
++++ b/crates/ctasm/src/infer.rs
+@@ -15,7 +15,7 @@
+ //! (`rel_x::rel_meet_x`, recomputed after the thresholds and R-W5's re-normalisation move the windows): an entry's
+ //! facts only shrink, and a fact whose constant changed is dropped, so the chains stay finite.
+ use crate::decode::decode;
+-use crate::isa::{Alu, Instr, Opnd};
++use crate::isa::{Alu, Gpr, Instr, Mem, Opnd, Unary};
+ use crate::elf::Image;
+ use crate::infer_call::*;
+ use crate::infer_norm::{close_x, norm_x};
+@@ -312,33 +312,317 @@ pub fn thr_ctx_x(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, pc: u64, s: &Ab
+     thr2_x(img, &own, &fb, jn, w)
+ }
+ 
+-/// Each register a `cmp $K, %r` of `[lo, hi)` (a loop's body) names, with `K` and its two neighbours.
+-pub fn loop_consts(img: &Image, lo: u64, hi: u64) -> (r: Vec<(usize, i128)>) {
+-    let mut r: Vec<(usize, i128)> = Vec::new();
++/// A place as a loop's head finds it: register `.1`, or (`.0`) the 8-byte slot at `rsp + .1`.
++type Loc = (bool, i128);
++
++/// What a walk over a loop's body knows: the head place (and what was added to it) each register and written slot holds,
++/// and how far `rsp` moved.
++struct Track { regs: Vec<Option<(Loc, i128)>>, slots: Vec<(i128, Option<(Loc, i128)>)>, sp: i128 }
++
++/// One `cmp` of a loop: the head place `at` plus `d` against `k`, or against the head place `other` plus `k`.
++pub struct LoopCmp { at: Loc, d: i128, other: Option<Loc>, k: i128 }
++
++/// A loop's compares, and for each place what it holds after one turn: a head place and what was added to it.
++/// `calls`: the body calls, so what lay below `rsp` is gone.
++pub struct LoopInfo { cmps: Vec<LoopCmp>, turn: Vec<(Loc, Loc, i128)>, calls: bool }
++
++fn eq_loc(a: Loc, b: Loc) -> bool { a.0 == b.0 && a.1 == b.1 }
++
++/// The slot offset (from the head's `rsp`) a memory operand names.
++fn tr_slot(t: &Track, m: Mem) -> Option<i128> {
++    match m.base { Some(Gpr::Rsp) => if m.index.is_none() && !m.rip { (m.disp as i128).checked_add(t.sp) } else { None }, _ => None }
++}
++
++fn tr_get(t: &Track, o: Opnd) -> Option<(Loc, i128)> {
++    match o {
++        Opnd::Reg(g) => { let k = crate::taint_ops::gi(g) as usize; if k < t.regs.len() { t.regs[k] } else { None } },
++        Opnd::Mem(m) => match tr_slot(t, m) {
++            Some(s) => {
++                let mut k = 0;
++                while k < t.slots.len()
++                    invariant k <= t.slots.len(),
++                    decreases t.slots.len() - k,
++                {
++                    if t.slots[k].0 == s { return t.slots[k].1; }
++                    k += 1;
++                }
++                Some(((true, s), 0))
++            },
++            None => None,
++        },
++        _ => None,
++    }
++}
++
++fn tr_set(t: &mut Track, o: Opnd, v: Option<(Loc, i128)>) {
++    match o {
++        Opnd::Reg(g) | Opnd::RegH(g) => { let k = crate::taint_ops::gi(g) as usize; if k < t.regs.len() { t.regs.set(k, v); } },
++        Opnd::Mem(m) => if let Some(s) = tr_slot(t, m) {
++            let mut k = 0;
++            while k < t.slots.len()
++                invariant k <= t.slots.len(),
++                decreases t.slots.len() - k,
++            {
++                if t.slots[k].0 == s { t.slots.set(k, (s, v)); return; }
++                k += 1;
++            }
++            t.slots.push((s, v));
++        },
++        _ => {},
++    }
++}
++
++fn tr_add(v: Option<(Loc, i128)>, k: i128) -> Option<(Loc, i128)> {
++    match v { Some((l, d)) => match d.checked_add(k) { Some(e) => Some((l, e)), None => None }, None => None }
++}
++
++/// The registers `g..` a call or a string instruction leaves unknown.
++fn tr_lose(t: &mut Track, gs: &[usize]) {
++    let mut k = 0;
++    while k < gs.len()
++        invariant k <= gs.len(),
++        decreases gs.len() - k,
++    {
++        if gs[k] < t.regs.len() { t.regs.set(gs[k], None); }
++        k += 1;
++    }
++}
++
++fn tr_step(t: &mut Track, i: Instr, out: &mut Vec<LoopCmp>) {
++    match i {
++        Instr::Alu { op: Alu::Test, .. } => {},
++        Instr::Alu { op: Alu::Cmp, dst, src, .. } => match (tr_get(t, dst), src) {
++            (Some((at, d)), Opnd::Imm(k)) => out.push(LoopCmp { at, d, other: None, k: k as i128 }),
++            (x, _) => if let (Some((at, d)), Some((o, e))) = (x, tr_get(t, src)) {
++                out.push(LoopCmp { at, d, other: Some(o), k: e });
++                out.push(LoopCmp { at: o, d: e, other: Some(at), k: d });
++            },
++        },
++        Instr::Alu { op, dst, src, .. } => {
++            let k: Option<i128> = match (op, src) { (Alu::Add, Opnd::Imm(k)) => Some(k as i128), (Alu::Sub, Opnd::Imm(k)) => Some(-(k as i128)), _ => None };
++            if matches!(dst, Opnd::Reg(Gpr::Rsp)) {
++                if let Some(k) = k { if let Some(s) = t.sp.checked_add(k) { t.sp = s; } }
++            } else {
++                let v = match k { Some(k) => tr_add(tr_get(t, dst), k), None => None };
++                tr_set(t, dst, v);
++            }
++        },
++        Instr::Mov { dst, src, .. } => { let v = tr_get(t, src); tr_set(t, dst, v); },
++        Instr::Movx { signed, dst, src, .. } => { let v = if signed { None } else { tr_get(t, src) }; tr_set(t, Opnd::Reg(dst), v); },
++        Instr::Lea { dst, m, .. } => {
++            let v = match m.base { Some(g) => if m.index.is_none() && !m.rip && !matches!(g, Gpr::Rsp) { tr_add(tr_get(t, Opnd::Reg(g)), m.disp as i128) } else { None }, None => None };
++            tr_set(t, Opnd::Reg(dst), v);
++        },
++        Instr::Un { op, dst, .. } => {
++            let v = match op { Unary::Inc => tr_add(tr_get(t, dst), 1), Unary::Dec => tr_add(tr_get(t, dst), -1), _ => None };
++            tr_set(t, dst, v);
++        },
++        Instr::Sh { dst, .. } | Instr::Shd { dst, .. } | Instr::Bit { dst, .. } | Instr::Setcc { dst, .. } | Instr::Sse { dst, .. } => tr_set(t, dst, None),
++        Instr::Imul { dst, .. } | Instr::Cmov { dst, .. } => tr_set(t, Opnd::Reg(dst), None),
++        Instr::Xchg { a, b, .. } => { let (x, y) = (tr_get(t, a), tr_get(t, Opnd::Reg(b))); tr_set(t, a, y); tr_set(t, Opnd::Reg(b), x); },
++        Instr::MulDiv { .. } => tr_lose(t, &[0, 2]),
++        Instr::Push { src } => { let v = tr_get(t, src); if let Some(s) = t.sp.checked_sub(8) { t.sp = s; } tr_set(t, Opnd::Mem(Mem { base: Some(Gpr::Rsp), index: None, scale: 1, disp: 0, rip: false }), v); },
++        Instr::Pop { dst } => {
++            let v = tr_get(t, Opnd::Mem(Mem { base: Some(Gpr::Rsp), index: None, scale: 1, disp: 0, rip: false }));
++            if let Some(s) = t.sp.checked_add(8) { t.sp = s; }
++            tr_set(t, dst, v);
++        },
++        Instr::Call { .. } => tr_lose(t, &[0, 1, 2, 6, 7, 8, 9, 10, 11]),
++        Instr::RepMovs { .. } | Instr::RepStos { .. } => tr_lose(t, &[1, 6, 7]),
++        Instr::Jmp { .. } | Instr::Jcc { .. } | Instr::Ret | Instr::Ud2 | Instr::Nop => {},
++    }
++}
++
++/// No loop: nothing known.
++pub fn no_loop() -> LoopInfo { LoopInfo { cmps: Vec::new(), turn: Vec::new(), calls: false } }
++
++/// The compares of a loop's body `[lo, hi)`, read in address order as straight code, each on the place that held the value at
++/// the head: a counter is as often in a slot (its body calls) as in the register the `cmp` names.
++pub fn loop_info(img: &Image, lo: u64, hi: u64) -> (r: LoopInfo) {
++    let mut t = Track { regs: Vec::new(), slots: Vec::new(), sp: 0 };
++    let mut k: usize = 0;
++    while k < 16
++        invariant k <= 16,
++        decreases 16 - k,
++    {
++        t.regs.push(if k == 4 { None } else { Some(((false, k as i128), 0)) });
++        k += 1;
++    }
++    let mut cmps: Vec<LoopCmp> = Vec::new();
++    let mut calls = false;
+     let mut p = lo;
+     while p < hi
+-        invariant true,
+         decreases hi - p,
+     {
+         let (i, n) = match fetch(img, p) { Some(x) => x, None => { break; } };
+         if n == 0 || n as u64 > hi - p { break; }
+-        if let Instr::Alu { op: Alu::Cmp, dst: Opnd::Reg(g), src: Opnd::Imm(k), .. } = i {
+-            let v = (k as u64) as i128;
+-            let q = crate::taint_ops::gi(g) as usize;
+-            if v > 0 { r.push((q, v - 1)); }
+-            r.push((q, v));
+-            if v < 0xffff_ffff_ffff_ffffi128 { r.push((q, v + 1)); }
+-        }
++        if matches!(i, Instr::Call { .. }) { calls = true; }
++        tr_step(&mut t, i, &mut cmps);
+         p += n as u64;
+     }
+-    r
++    let mut turn: Vec<(Loc, Loc, i128)> = Vec::new();
++    let mut k = 0;
++    while k < t.regs.len()
++        invariant k <= t.regs.len(),
++        decreases t.regs.len() - k,
++    {
++        if let Some((l, d)) = t.regs[k] { turn.push(((false, k as i128), l, d)); }
++        k += 1;
++    }
++    let mut k = 0;
++    while k < t.slots.len()
++        invariant k <= t.slots.len(),
++        decreases t.slots.len() - k,
++    {
++        if let Some((l, d)) = t.slots[k].1 { turn.push(((true, t.slots[k].0), l, d)); }
++        k += 1;
++    }
++    LoopInfo { cmps, turn, calls }
++}
++
++/// The range of the number the state `j` holds at place `l`, if it is one.
++fn loc_num(j: &AbsState, l: Loc) -> Option<Range> {
++    let v = if l.0 {
++        let sp = if j.gpr.len() == 16 { j.gpr[4].range.lo } else { return None };
++        match sp.checked_add(l.1) { Some(o) => crate::taint_ops::slot_at_x(&j.stk, o), None => None }
++    } else if 0 <= l.1 && l.1 < j.gpr.len() as i128 { Some(j.gpr[l.1 as usize]) } else { None };
++    match v { Some(v) => if matches!(v.kind, Kind::Num) { Some(v.range) } else { None }, None => None }
++}
++
++/// The ends the loop's own compares give the place `l` at the head, from the turn before: `l` got the head place `p` plus `e`,
++/// and the loop went on, so `p + d` was short of the `k` it was compared with (`up`) or past it. The nearest beyond `end`.
++fn loop_end(li: &LoopInfo, j: &AbsState, l: Loc, end: i128, up: bool) -> Option<i128> {
++    let mut p = l;
++    let mut e: Option<i128> = None;
++    let mut q = 0;
++    while q < li.turn.len()
++        invariant q <= li.turn.len(),
++        decreases li.turn.len() - q,
++    {
++        if eq_loc(li.turn[q].0, l) { p = li.turn[q].1; e = Some(li.turn[q].2); }
++        q += 1;
++    }
++    let mut best: Option<i128> = None;
++    let mut soft: Option<i128> = None;
++    let mut k = 0;
++    while k < li.cmps.len()
++        invariant k <= li.cmps.len(),
++        decreases li.cmps.len() - k,
++    {
++        let c = &li.cmps[k];
++        if eq_loc(c.at, p) {
++            let kv = match c.other { None => Some(c.k), Some(o) => match loc_num(j, o) { Some(v) => (if up { v.hi } else { v.lo }).checked_add(c.k), None => None } };
++            let rest = match e { Some(e) => e.checked_sub(c.d), None => Some(0) };
++            if let (Some(kv), Some(rest)) = (kv, rest) { if let Some(t) = kv.checked_add(rest) {
++                if -0x1_0000_0000_0000_0000 < t && t < 0x1_0000_0000_0000_0000 {
++                    let a = if up { t - 1 } else { t + 1 };
++                    let x = if (up && a >= end) || (!up && a <= end) { Some(a) } else if (up && t >= end) || (!up && t <= end) { Some(t) } else { None };
++                    if let Some(x) = x {
++                        let b = if c.other.is_none() { best } else { soft };
++                        if match b { None => true, Some(y) => if up { x < y } else { x > y } } { if c.other.is_none() { best = Some(x); } else { soft = Some(x); } }
++                    }
++                }
++            } }
++        }
++        k += 1;
++    }
++    // a place compared with may move itself: a constant goes first
++    if best.is_some() { best } else { soft }
++}
++
++/// What one turn adds to the place `l`, if it only adds.
++fn step_of(li: &LoopInfo, l: Loc) -> Option<i128> {
++    let mut q = 0;
++    while q < li.turn.len()
++        invariant q <= li.turn.len(),
++        decreases li.turn.len() - q,
++    {
++        if eq_loc(li.turn[q].0, l) { return if eq_loc(li.turn[q].1, l) { Some(li.turn[q].2) } else { None }; }
++        q += 1;
++    }
++    None
++}
++
++/// The most turns the loop takes by a counter it compares: from the join's far end to the end of `loop_end`.
++fn turns(li: &LoopInfo, j: &AbsState) -> Option<i128> {
++    let mut best: Option<i128> = None;
++    let mut k = 0;
++    while k < li.cmps.len()
++        invariant k <= li.cmps.len(),
++        decreases li.cmps.len() - k,
++    {
++        let l = li.cmps[k].at;
++        if let (Some(d), Some(v)) = (step_of(li, l), loc_num(j, l)) {
++            if d != 0 && -0x1000 < d && d < 0x1000 && -0x1_0000_0000_0000_0000 < v.lo && v.hi < 0x1_0000_0000_0000_0000 && v.lo <= v.hi {
++                if let Some(e) = loop_end(li, j, l, if d > 0 { v.hi } else { v.lo }, d > 0) {
++                    if -0x2_0000_0000_0000_0000 < e && e < 0x2_0000_0000_0000_0000 {
++                        let t = if d > 0 { (e - v.lo) / d } else { (v.hi - e) / (-d) };
++                        if t >= 0 && (match best { Some(b) => t < b, None => true }) { best = Some(t); }
++                    }
++                }
++            }
++        }
++        k += 1;
++    }
++    best
++}
++
++/// The end of a place no compare names but that moves in step with a counter: its first value plus a step for each turn.
++fn step_end(li: &LoopInfo, jn: &AbsState, l: Loc, j: Range, up: bool) -> Option<i128> {
++    match (step_of(li, l), turns(li, jn)) {
++        (Some(d), Some(t)) => if (d > 0) == up && d != 0 {
++            match t.checked_mul(d) { Some(m) => match (if up { j.lo } else { j.hi }).checked_add(m) {
++                Some(e) => if (up && e >= j.hi) || (!up && e <= j.lo) { Some(e) } else { None },
++                None => None,
++            }, None => None }
++        } else { None },
++        _ => None,
++    }
++}
++
++/// One turn of the loop leaves the place `l` as it was at the head.
++fn kept(li: &LoopInfo, l: Loc) -> bool {
++    let mut q = 0;
++    while q < li.turn.len()
++        invariant q <= li.turn.len(),
++        decreases li.turn.len() - q,
++    {
++        if eq_loc(li.turn[q].0, l) { return eq_loc(li.turn[q].1, l) && li.turn[q].2 == 0; }
++        q += 1;
++    }
++    // a slot the body names nowhere, or a register it lost
++    l.0
++}
++
++/// `joins` (of the head so far) below which a place the loop leaves alone is joined and not widened.
++const STILL: u64 = 12;
++/// `joins` below which an upper bound no compare of the loop ends tries the function's other constants, one a join.
++const CLIMB: u64 = 2;
++
++fn own_end(li: &LoopInfo, jn: &AbsState, l: Loc, j: Range, up: bool) -> Option<i128> {
++    match loop_end(li, jn, l, if up { j.hi } else { j.lo }, up) { Some(x) => Some(x), None => step_end(li, jn, l, j, up) }
+ }
+ 
+-/// `thr_ctx_x`'s result `t` for the widening `w` of the join `jn` at a loop's head: a register's upper bound that `w`
+-/// lost goes to the nearest constant the loop itself compares that register with (`lp`), if there is one. The function's
+-/// other constants are other loops' bounds, and each one below the loop's own costs every callee a walk
+-/// (sha256's round counter climbed 60, 64, 252; docs/rca/2026-12-22-ctasm-creeping-bounds.md).
+-pub fn loop_pull(lp: &Vec<(usize, i128)>, jn: &AbsState, w: &AbsState, t: AbsState) -> (r: AbsState) {
++/// The bounds at place `l`: `t` so far, `j` the join's, `w` the widening's. `again`: `t` has its facts' ends (`fact_thr`), and only
++/// the loop's own compares may move them (a fact between a counter and its copy at rest holds the counter back otherwise).
++fn pull1(li: &LoopInfo, jn: &AbsState, l: Loc, t: Range, j: Range, w: Range, joins: u64, again: bool) -> (r: Range) {
++    if li.calls && l.0 && l.1 < 0 { return if again { t } else { w }; }
++    if joins < STILL && kept(li, l) { return if again { t } else { j }; }
++    let lost = if again { t.lo } else { w.lo };
++    let up = if again || joins < CLIMB { t.hi } else { w.hi };
++    let hi = if w.hi > j.hi { match own_end(li, jn, l, j, true) { Some(x) => if x < w.hi { x } else { up }, None => up } } else { t.hi };
++    let lo = if w.lo < j.lo { match own_end(li, jn, l, j, false) { Some(x) => if x > w.lo { x } else { lost }, None => lost } } else { t.lo };
++    Range { lo, hi, lt: t.lt }
++}
++
++/// `thr_ctx_x`'s result `t` for the widening `w` of the join `jn` at a loop's head: a number's upper bound that `w` lost goes
++/// to the end the loop's own compares give it (`loop_info`), if they give one, and a lost lower bound to theirs or to the
++/// least number. The function's other constants are other loops' bounds, and each one tried costs every callee a walk
++/// (a scalar multiplication's bit counter climbed 1, 3, 4, 5, 7, 8, 9, 31 and `mont_mul` was walked at each;
++/// docs/rca/2026-12-22-ctasm-creeping-bounds.md). For the first `STILL` joins a place the loop leaves
++/// alone is not widened at all: it is a caller's counter, or an outer loop's, and moves by that loop's turns. After `CLIMB`
++/// joins an upper bound the loop itself gives no end is lost at once.
++pub fn loop_pull(li: &LoopInfo, jn: &AbsState, w: &AbsState, t: AbsState, joins: u64, again: bool) -> (r: AbsState) {
+     let mut t = t;
+     let n = t.gpr.len();
+     let mut k = 0;
+@@ -347,17 +631,22 @@ pub fn loop_pull(lp: &Vec<(usize, i128)>, jn: &AbsState, w: &AbsState, t: AbsSta
+         decreases n - k,
+     {
+         let (v, j, x) = (t.gpr[k], jn.gpr[k], w.gpr[k]);
+-        if v.kind == Kind::Num && j.kind == Kind::Num && x.kind == Kind::Num && x.range.hi > j.range.hi {
+-            let mut hi = x.range.hi;
+-            let mut q = 0;
+-            while q < lp.len()
+-                invariant q <= lp.len(),
+-                decreases lp.len() - q,
+-            {
+-                if lp[q].0 == k && lp[q].1 >= j.range.hi && lp[q].1 < hi { hi = lp[q].1; }
+-                q += 1;
+-            }
+-            if hi < x.range.hi { t.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: Range { lo: v.range.lo, hi, lt: v.range.lt } }); }
++        if v.kind == Kind::Num && j.kind == Kind::Num && x.kind == Kind::Num {
++            t.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: pull1(li, jn, (false, k as i128), v.range, j.range, x.range, joins, again) });
++        }
++        k += 1;
++    }
++    if n != 16 { return t; }
++    let sp = t.gpr[4].range.lo;
++    let ns = t.stk.len();
++    let mut k = 0;
++    while k < ns && k < jn.stk.len() && k < w.stk.len()
++        invariant k <= ns, t.stk.len() == ns,
++        decreases ns - k,
++    {
++        let ((o, v), (oj, j), (ow, x)) = (t.stk[k], jn.stk[k], w.stk[k]);
++        if o == oj && o == ow && v.kind == Kind::Num && j.kind == Kind::Num && x.kind == Kind::Num {
++            if let Some(d) = o.checked_sub(sp) { t.stk.set(k, (o, AbsVal { sec: v.sec, kind: v.kind, range: pull1(li, jn, (true, d), v.range, j.range, x.range, joins, again) })); }
+         }
+         k += 1;
+     }
+diff --git a/crates/ctasm/src/infer_g.rs b/crates/ctasm/src/infer_g.rs
+index 191f56b4b..6497b1712 100644
+--- a/crates/ctasm/src/infer_g.rs
++++ b/crates/ctasm/src/infer_g.rs
+@@ -13,8 +13,8 @@ use crate::elf::Image;
+ use crate::gdom::*;
+ use crate::gdom_cert::{cpost_x, ctgt_ok_x, lpost_x, tgt_ok_x, wnar_x};
+ use crate::gdom_check_x::{cwit_x, dead_x, farkas_x, j2_prem_x, jprem_x};
+-use crate::gdom_edge_x::{ne_lin_x, p_bound_x};
+-use crate::gdom_prem_x::gprem_x;
++use crate::gdom_edge_x::ne_lin_x;
++use crate::gdom_prem_x::{gprem_at_x, gprem_x};
+ use crate::infer_call::*;
+ use crate::infer_gfm::*;
+ use crate::infer_norm::norm_x;
+@@ -137,7 +137,7 @@ fn var_of(ts: &Vec<(EV, i128)>, g: i128) -> Option<Vec<(Var, i128)>>
+ 
+ /// Facts as rows (no provenance).
+ fn rows_of(g: &GRel) -> Vec<Row> {
+-    let mut out: Vec<Row> = Vec::new();
++    let mut out: Vec<Row> = Vec::with_capacity(g.fs.len());
+     let mut k = 0;
+     while k < g.fs.len()
+         invariant k <= g.fs.len(),
+@@ -150,20 +150,35 @@ fn rows_of(g: &GRel) -> Vec<Row> {
+     out
+ }
+ 
+-/// A state's windows as rows over `Post` (`p_bound` of the state with itself).
++/// `sm` of every coefficient, none zero.
++fn plain(ts: &Vec<(EV, i128)>) -> bool {
++    let mut k = 0;
++    while k < ts.len()
++        invariant k <= ts.len(),
++        decreases ts.len() - k,
++    {
++        if ts[k].1 == 0 || !(-LIM < ts[k].1 && ts[k].1 < LIM) { return false; }
++        k += 1;
++    }
++    true
++}
++
++/// A state's windows as rows over `Post` (`p_bound` of the state with itself, less `Pre`).
+ fn wins(a: &AbsState) -> Vec<Row> {
+-    let mut out: Vec<Row> = Vec::new();
+-    let p = match p_bound_x(a, a) { Some(p) => p, None => return out };
++    let mut p = match crate::gdom_edge_x::p_win_x(a) { Some(p) => p, None => return Vec::new() };
++    let mut out: Vec<Row> = Vec::with_capacity(p.pi.len());
++    let n = p.pi.len();
+     let mut k = 0;
+-    while k < p.pi.len()
+-        invariant k <= p.pi.len(),
+-        decreases p.pi.len() - k,
++    while k < n
++        invariant k <= n, n == p.pi.len(),
++        decreases n - k,
+     {
+-        if !has_pre(&p.pi[k].ts) && smc(p.pi[k].c) {
+-            match ev_comb(&p.pi[k].ts, 1, &p.pi[k].ts, 0) {
+-                Some(ts) => { if ts.len() > 0 { out.push(Row { ts, c: p.pi[k].c, li: Vec::new(), le: Vec::new() }); } },
+-                None => {},
+-            }
++        let c = p.pi[k].c;
++        if smc(c) && p.pi[k].ts.len() > 0 && plain(&p.pi[k].ts) {
++            // its own terms: each names a variable once
++            let mut ts: Vec<(EV, i128)> = Vec::new();
++            std::mem::swap(&mut ts, &mut p.pi[k].ts);
++            out.push(Row { ts, c, li: Vec::new(), le: Vec::new() });
+         }
+         k += 1;
+     }
+@@ -951,19 +966,15 @@ fn single_marks(p: &PremX, passc: &Vec<bool>, n: usize) -> Vec<bool> {
+ 
+ /// Edge `j` of entry `(pc, a, ga)` to `b`: its premises projected onto `Post`.
+ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsState, ga: &GRel, j: usize, b: &AbsState, fuel: &mut u64) -> Option<Edge> {
+-    let p = match gprem_x(img, seed, d, i, pc, n, a, ga, j, b) { Some(p) => p, None => return None };
++    let (p, blo, bhi) = match gprem_at_x(img, seed, d, i, pc, n, a, ga, j, b) { Some(x) => x, None => return None };
+     let dl = match ne_lin_x(i, pc, n, a, j, b) { Some(x) => x, None => return None };
+     // INF-2: skip the windows and frame equalities of variables no other premise names (infer_gprune)
+-    let nb = match p_bound_x(a, b) { Some(x) => x.pi.len(), None => 0 };
+-    let nr = match crate::gdom_eff_x::p_rem_x(i, a, b) { Some(x) => x.pi.len(), None => 0 };
+-    let bhi = if nr <= p.pi.len() { p.pi.len() - nr } else { 0 };
+-    let blo = if nb <= bhi { bhi - nb } else { bhi };
+     let dts = match &dl { Some(x) => Some(clone_ts(&x.ts)), None => None };
+     let (skip, skip_e, pass, passc) = crate::infer_gprune::prune(&p, a, b, blo, bhi, &dts, ga.fs.len(), ga.cs.len());
+     // J before the projection: C8's equalities from bounded forms of two premises (`pair_snaps`)
+     let s0 = sys_of2(&p, &skip, &skip_e, &passc, *fuel);
+     let js1 = pair_snaps(&s0);
+-    let (p, js1) = if js1.len() == 0 { (p, js1) } else { match jprem_x(clone_prem(&p), &js1) { Some(q) => (q, js1), None => (p, Vec::new()) } };
++    let (p, js1) = if js1.len() == 0 { (p, js1) } else { match jprem_x(p, &js1) { Some(q) => (q, js1), None => match gprem_at_x(img, seed, d, i, pc, n, a, ga, j, b) { Some((p, _, _)) => (p, Vec::new()), None => return None } } };
+     // the system again only when J's premises changed `p` (INF-6: else `s0` is it)
+     let mut s = if js1.len() == 0 { s0 } else { sys_of2(&p, &skip, &skip_e, &passc, *fuel) };
+     s.dead = const_dead(&p);
+@@ -3091,8 +3102,9 @@ fn var_end(j: &AbsState, ws: &Vec<Row>, v: Var, up: bool) -> Option<i128> {
+ 
+ /// The widened `j`'s windows (a pointer's too: memset's end `rdi <= s + 3`) pulled in to the ends its kept one-term facts, or two-term ones and the other term's window, give, where
+ /// those are beyond the join `jn`'s: thresholds like the function's constants (`thr2_x`), which no `cmp $K` names (a
+-/// vectorized loop's `rax <= r13 - 32`, `r13 <= 480`: a store through `rax` keeps the return address only by it).
+-fn fact_thr(j: AbsState, jn: &AbsState, g: &GRel) -> AbsState {
++/// vectorized loop's `rax <= r13 - 32`, `r13 <= 480`: a store through `rax` keeps the return address only by it). One-term
++/// facts only when `one`: until a join drops the facts it loosens (`GW`), they restate the join's own window.
++fn fact_thr(j: AbsState, jn: &AbsState, g: &GRel, one: bool) -> AbsState {
+     let mut j = j;
+     let wj = wins(&j);
+     let mut k = 0;
+@@ -3109,7 +3121,7 @@ fn fact_thr(j: AbsState, jn: &AbsState, g: &GRel) -> AbsState {
+                 decreases g.fs.len() - z,
+             {
+                 let f = &g.fs[z];
+-                if f.ts.len() == 1 && unit(f.ts[0].1) && crate::rel_x::eq_var(f.ts[0].0, x) && -LIM < f.c && f.c < LIM {
++                if one && f.ts.len() == 1 && unit(f.ts[0].1) && crate::rel_x::eq_var(f.ts[0].0, x) && -LIM < f.c && f.c < LIM {
+                     // `a·x + c <= 0`
+                     if f.ts[0].1 == 1 && v.range.hi > n.range.hi && -f.c >= n.range.hi && -f.c < r.hi { r = Range { lo: r.lo, hi: -f.c, lt: r.lt }; }
+                     if f.ts[0].1 != 1 && v.range.lo < n.range.lo && f.c <= n.range.lo && f.c > r.lo { r = Range { lo: f.c, hi: r.hi, lt: r.lt }; }
+@@ -4330,6 +4342,21 @@ fn ptr_tops(j: AbsState, u: &AbsState) -> AbsState {
+     j
+ }
+ 
++/// `fs` without the one-term facts the entry (`old`) did not have: at a widening join they are the join's own window, which
++/// the widening is to lose, and would hold the loop's next turn to it.
++fn no_new1(fs: Vec<GF>, old: &Vec<GF>) -> Vec<GF> {
++    let mut out: Vec<GF> = Vec::with_capacity(fs.len());
++    let mut k = 0;
++    while k < fs.len()
++        invariant k <= fs.len(),
++        decreases fs.len() - k,
++    {
++        if fs[k].ts.len() != 1 || has_same(old, &fs[k].ts, fs[k].c) { out.push(clone_gf(&fs[k])); }
++        k += 1;
++    }
++    out
++}
++
+ /// Record successor `b` (facts `f`) at `pc`: covered, joined into an entry, or a new entry; the changed entry is queued.
+ /// Over a backward jump, `end_lp` is the address after it: `[pc, end_lp)` is the loop (else it is `pc`).
+ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, end_lp: u64, b: AbsState, f: GRel) {
+@@ -4356,13 +4383,14 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, end_lp: u64,
+             // Widened over a backward jump alone: every cycle of a call path takes one, and any other entry's ends are those
+             // of the loops around it. A window widened in straight code is lost for good (AES's round key address,
+             // `16 * round`, whose end no `cmp` names, where the round's own is known).
+-            let wd = dd >= 3 && pc < end_lp;
++            let wd = dd >= wdn() && pc < end_lp;
+             let mut j = join_x(&st.at[k].1, &s, wd);
++            let li = if wd { crate::infer::loop_info(img, pc, end_lp) } else { crate::infer::no_loop() };
+             if wd {
+                 let jn = join_x(&st.at[k].1, &s, false);
+                 let w = clone_state(&j);
+                 j = crate::infer::thr_ctx_x(img, &mut st.cache, pc, &s, &jn, j);
+-                j = crate::infer::loop_pull(&crate::infer::loop_consts(img, pc, end_lp), &jn, &w, j);
++                j = crate::infer::loop_pull(&li, &jn, &w, j, dd, false);
+                 j = below_zero(j, &st.at[k].1);
+                 j = ptr_tops(j, &jn);
+             }
+@@ -4372,10 +4400,13 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, end_lp: u64,
+                 j = norm_x(j);
+                 j.rel = none();
+                 let mut fuel = st.fuel;
+-                let mut g = gjoin(&st.gs[k], &st.at[k].1, &f, &b, &j, dd >= GW, &mut fuel);
++                let mut g = gjoin(&st.gs[k], &st.at[k].1, &f, &b, &j, dd >= gwn(), &mut fuel);
+                 if wd && wf_x(&st.at[k].1) {
+                     let jn = norm_x(join_x(&st.at[k].1, &s, false));
+-                    j = fact_thr(j, &jn, &g);
++                    j = fact_thr(j, &jn, &g, dd >= gwn());
++                    let w = norm_x(join_x(&st.at[k].1, &s, true));
++                    j = crate::infer::loop_pull(&li, &jn, &w, j, dd, true);
++                    g.fs = no_new1(g.fs, &st.gs[k].fs);
+                 }
+                 // the snapped windows stand only while they hold both sides: an edge that cannot narrow into them
+                 // would find no entry at emission (sha256_cat's `byte_at` argument, INF-10)
+@@ -4389,6 +4420,8 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, end_lp: u64,
+                 let same = le_base_x(&j, &st.at[k].1) && le_base_x(&st.at[k].1, &j) && gsub(&g, &st.gs[k]) && gsub(&st.gs[k], &g);
+                 // the entry stays as its edges were last taken: the same facts in another order may elect other witnesses
+                 if same { return; }
++                #[cfg(not(verus_keep_ghost))]
++                if std::env::var("CT_V").is_ok() { eprintln!("C {:x} {} {} dd{} s{} f{}/{} {}", pc, crate::infer_call::chain_key(&j), j.gpr[4].range.lo, dd, le_base_x(&j, &st.at[k].1) as u8, st.gs[k].fs.len(), g.fs.len(), crate::gdbg::diff(&st.at[k].1, &j, &st.gs[k], &g)); }
+                 let c = clone_state(&j);
+                 let gc = clone_grel(&g);
+                 st.at.set(k, (pc, j));
+@@ -4541,6 +4574,8 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used:
+         if !wf_x(&s) || !ranges_ok_x(&s) { return Err(fail(b"ctasm: ill-formed state", pc)); }
+         if too_deep(&s) { return Err(fail(b"ctasm: recursion or stack bound", pc)); }
+         need = stack_need(&s, need);
++        #[cfg(not(verus_keep_ghost))]
++        if std::env::var("CT_V").is_ok() { eprintln!("V {:x} {} {}", pc, s.gpr[4].range.lo, st.work.len()); }
+         let (i, n) = match insn_at_x(img, pc) { Some(p) => p, None => { return Err(fail(b"ctasm: undecodable", pc)); } };
+         if n as u64 > u64::MAX - pc { return Err(fail(b"ctasm: pc overflow", pc)); }
+         let succ = match post_x(img, seed, d, i, pc, n as u64, &s) {
+@@ -5081,11 +5116,17 @@ pub fn ginfer(img: &Image, sym: u64, seed: &Seed, fuel: u64) -> Result<Cert, Vec
+ /// entry's facts lean on narrowed windows that the edges' snaps do not see, so a root that fails with them is
+ /// inferred again without when it used them (`used`).
+ fn ginfer1(img: &Image, sym: u64, seed: &Seed, fuel: u64, caps: bool, used: &mut bool) -> Result<Cert, Vec<u8>> {
++    #[cfg(not(verus_keep_ghost))]
++    { use std::io::Write; let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(); let _ = writeln!(std::io::stderr(), "TT start {} {}", t, 0); }
+     let (mut st, need, left) = match run(img, sym, seed, fuel, MAX_STACK as u64 + 128, caps, used) { Ok(x) => x, Err(e) => { return Err(e); } };
+     // the fixpoint at the widest stack mostly holds at the depth it needs as well: the witnesses are tried on it first
++    #[cfg(not(verus_keep_ghost))]
++    { use std::io::Write; let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(); let _ = writeln!(std::io::stderr(), "TT run {} {}", t, format!("visits {} entries {}", fuel - left, st.at.len())); }
+     st.fuel = GFUEL;
+     match emit(img, sym, seed, need, &mut st) {
+         Ok((g, g0)) => {
++            #[cfg(not(verus_keep_ghost))]
++    { use std::io::Write; let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(); let _ = writeln!(std::io::stderr(), "TT emit {} {}", t, 0); }
+             if st.used { *used = true; }
+             return Ok(Cert { at: st.at, depth: need, g, g0: Some(g0) });
+         },
+@@ -5108,3 +5149,13 @@ fn ginfer1(img: &Image, sym: u64, seed: &Seed, fuel: u64, caps: bool, used: &mut
+ 
+ } // verus!
+ 
++
++#[cfg(not(verus_keep_ghost))]
++pub fn envn(n: &str, d: u64) -> u64 { std::env::var(n).ok().and_then(|x| x.parse().ok()).unwrap_or(d) }
++#[cfg(not(verus_keep_ghost))]
++pub fn wdn() -> u64 { static X: std::sync::OnceLock<u64> = std::sync::OnceLock::new(); *X.get_or_init(|| envn("XW", 0)) }
++#[cfg(not(verus_keep_ghost))]
++pub fn gwn() -> u64 { static X: std::sync::OnceLock<u64> = std::sync::OnceLock::new(); *X.get_or_init(|| envn("XG", 1)) }
++
++#[cfg(not(verus_keep_ghost))]
++pub fn lzn() -> u64 { static X: std::sync::OnceLock<u64> = std::sync::OnceLock::new(); *X.get_or_init(|| envn("XL", 12)) }

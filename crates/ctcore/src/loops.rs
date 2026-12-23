@@ -287,7 +287,7 @@ fn stmt_place(s: &Stmt) -> &Place {
     match s { Stmt::Assign(q, _) => q, Stmt::SetDiscr(q, _) => q }
 }
 
-/// A block whose write may land in any local: `cost_sym`'s writer rule.
+/// A block that writes through a `&mut`: `cost_sym`'s writer rule (`writer_rels`).
 fn block_writer(b: &Body, blk: &Block) -> bool {
     let mut i: usize = 0;
     while i < blk.stmts.len()
@@ -360,6 +360,26 @@ fn block_has_inc(blk: &Block, x: usize, ty: &IntTy) -> bool {
     term_is_inc(&blk.term, x, ty)
 }
 
+/// A write through a `&mut` may change `x`, or what it targets.
+fn exposed(b: &Body, x: usize) -> bool {
+    if mut_local(b, x) { return true; }
+    let mut i: usize = 0;
+    while i < b.blocks.len()
+        decreases b.blocks.len() - i,
+    {
+        let ss = &b.blocks[i].stmts;
+        let mut k: usize = 0;
+        while k < ss.len()
+            decreases ss.len() - k,
+        {
+            if let Stmt::Assign(_, Rvalue::RefMut(q)) = &ss[k] { if q.local == x { return true; } }
+            k += 1;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// The one block of `lp` writing `x`, if that one write is the increment.
 fn find_inc(b: &Body, lp: &Vec<bool>, x: usize, ty: &IntTy) -> Option<usize> {
     let mut writes: u8 = 0;
@@ -389,12 +409,13 @@ fn unwritten(b: &Body, lp: &Vec<bool>, x: usize) -> bool {
     true
 }
 
-fn stable(b: &Body, lp: &Vec<bool>, bound: &Atom) -> bool {
+/// `wr`: a block of `lp` writes through a `&mut`.
+fn stable(b: &Body, lp: &Vec<bool>, bound: &Atom, wr: bool) -> bool {
     match bound {
         Atom::Const(_) => true,
-        Atom::Val(y, _) => unwritten(b, lp, *y),
-        Atom::Len(y) => unwritten(b, lp, *y),
-        Atom::Elems(y) => unwritten(b, lp, *y),
+        Atom::Val(y, _) => unwritten(b, lp, *y) && !(wr && exposed(b, *y)),
+        Atom::Len(y) => unwritten(b, lp, *y) && !(wr && exposed(b, *y)),
+        Atom::Elems(y) => unwritten(b, lp, *y) && !(wr && exposed(b, *y)),
         Atom::Gap(_, _) => false,
     }
 }
@@ -451,8 +472,8 @@ fn path_avoids(b: &Body, lp: &Vec<bool>, header: usize, inc: usize) -> bool {
 }
 
 /// The edge `test -> s` has `Lt(Val(c, ty), bound)`.
-fn counted_at(b: &Body, lp: &Vec<bool>, header: usize, dom: &Vec<Vec<bool>>, test: usize, s: usize, c: usize, ty: &IntTy, bound: &Atom) -> Option<Counted> {
-    if !unsigned(ty) || s == header || !get(lp, s) || !stable(b, lp, bound) { return None; }
+fn counted_at(b: &Body, lp: &Vec<bool>, header: usize, dom: &Vec<Vec<bool>>, test: usize, s: usize, c: usize, ty: &IntTy, bound: &Atom, wr: bool) -> Option<Counted> {
+    if !unsigned(ty) || s == header || !get(lp, s) || !stable(b, lp, bound, wr) || (wr && exposed(b, c)) { return None; }
     let inc = match find_inc(b, lp, c, ty) { Some(i) => i, None => return None };
     if inc == header || inc >= dom.len() || !get(&dom[inc], s) || path_avoids(b, lp, header, inc) { return None; }
     let mut body: Vec<bool> = Vec::new();
@@ -469,7 +490,7 @@ fn counted_at(b: &Body, lp: &Vec<bool>, header: usize, dom: &Vec<Vec<bool>>, tes
 /// The test edges of block `t`, read off `exec_sym_block`, so the bound and the temp copy are as
 /// `cmp_atom` normalises them.
 #[verifier::loop_isolation(false)]
-fn counted_from(b: &Body, lp: &Vec<bool>, header: usize, dom: &Vec<Vec<bool>>, t: usize, e: &Eff) -> Option<Counted> {
+fn counted_from(b: &Body, lp: &Vec<bool>, header: usize, dom: &Vec<Vec<bool>>, t: usize, e: &Eff, wr: bool) -> Option<Counted> {
     let mut i: usize = 0;
     while i < e.edge.len()
         decreases e.edge.len() - i,
@@ -480,7 +501,7 @@ fn counted_from(b: &Body, lp: &Vec<bool>, header: usize, dom: &Vec<Vec<bool>>, t
             decreases fs.len() - j,
         {
             if let Fact::Lt(Atom::Val(c, ty), bound) = &fs[j] {
-                if let Some(ct) = counted_at(b, lp, header, dom, t, e.edge[i].0, *c, ty, bound) { return Some(ct); }
+                if let Some(ct) = counted_at(b, lp, header, dom, t, e.edge[i].0, *c, ty, bound, wr) { return Some(ct); }
             }
             j += 1;
         }
@@ -493,12 +514,13 @@ fn counted_from(b: &Body, lp: &Vec<bool>, header: usize, dom: &Vec<Vec<bool>>, t
 // One increment per loop, so `if c { i += 1; continue; } i += 1;` isn't counted; one increment per latch path would count it.
 pub fn recognize(b: &Body, lp: &Vec<bool>, header: usize) -> Option<Counted> {
     let n = b.blocks.len();
+    let mut wr = false;
     let mut x: usize = 0;
     while x < n
         invariant n == b.blocks@.len(),
         decreases n - x,
     {
-        if get(lp, x) && block_writer(b, &b.blocks[x]) { return None; }
+        if get(lp, x) && block_writer(b, &b.blocks[x]) { wr = true; }
         x += 1;
     }
     let dom = dominators(b);
@@ -510,7 +532,7 @@ pub fn recognize(b: &Body, lp: &Vec<bool>, header: usize) -> Option<Counted> {
     {
         if get(lp, t) {
             let e = exec_sym_block(b, &b.blocks[t], &none);
-            if let Some(ct) = counted_from(b, lp, header, &dom, t, &e) { return Some(ct); }
+            if let Some(ct) = counted_from(b, lp, header, &dom, t, &e, wr) { return Some(ct); }
         }
         t += 1;
     }

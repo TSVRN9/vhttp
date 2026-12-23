@@ -692,7 +692,8 @@ proof fn lemma_len_bound(s: Seq<(Seq<u8>, ConnId)>, conns: Seq<ConnId>)
 /// Constant-time style comparison of a stored token with 16 bytes of a datagram: every byte
 /// is read, no early exit (a CT root, tools/ct-driver/manifest-parsers.txt).
 #[ct::secret(a, b)]
-fn ct_eq_token(a: &[u8; 16], b: &[u8]) -> (r: bool)
+#[inline(never)]
+pub fn ct_eq_token(a: &[u8; 16], b: &[u8]) -> (r: bool)
     requires
         b@.len() == 16,
     ensures

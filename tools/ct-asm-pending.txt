@@ -1,0 +1,22 @@
+# CT-ASM roots whose asm= reject is known and owned (my convention for the coordinator, modelled on the stub gate):
+# <root path><TAB><blocking task>. ct-check's asm step fails on a reject of a root not listed here, on a listed root that
+# no longer rejects (remove its line) and on a listed root no manifest names; verify.sh fails while any line remains.
+# Tasks: A10b allocating root (_into; done: the 8 `_into` roots reach no allocator, no line carries it now); A10c the same
+# for the five loader roots (done: b64_dec_into, pem_text_into, pkcs8_fill_into, key_cert_fill_into and rsa_arith_ok, on
+# stack scratch, reach no allocator past the judge's terminal calls; each rejects at a numeric site); A10d the same for
+# check_nodes and prime_listed (done: big's scratch-free `lt`, fixw's and pratt's `_into` forms on stack buffers; both reach
+# no allocator and reject at a numeric site, DOM-ELEM); A11 (done: build-std with compiler-builtins-mem and -Zplt=yes, .cargo/shipped.toml; no line
+# carries it now); DOM-SHIFT judge: shifts by an immediate drop the operand's range (closed by CT-ASM DOM; no line left);
+# DOM-LEN judge: an access in bounds only through a relation the domain does not keep. CT-ASM DOM (b) keeps `len_k + c`
+# (mod 2^64, a byte view's length word) and per-state length ranges, which folds LLVM's `len - a > b - a` checks; still
+# open: a register offset or sum compared with the length, then the access through the other register (`lea c(%r)` or
+# `lea (%a,%b)`; cmp; `(%base,%r)`: p256 load_be64, b64_dec_into, pkcs8_fill_into's copy, sha256 compress, hmac/hkdf key[i + 1]), and
+# trip counts under a min chain (rsa big::lt `movups`, memcpy's `rep movsq` count);
+# DOM-ELEM judge: an element index or offset scaled by a `&[T]` view's element size (`shl $4`
+# then `(base,idx,1)`, or an offset stepping by the size) against the view's element count, which the judge bounds only
+# by the byte extent (CT-ASM DEC-HI8 task). DEC-HI8, SEED-SLICE and SEED-CAST (integer-class `Cast` returns) are done
+# (COORD-CT11, COORD-CT12, COORD-CT15).
+# STMT-<gap> (CTASM-STMT): a root the strengthened statement rejects, the claim having been false before. STMT-3 (a
+# terminal call observing all 6 argument registers) is closed by CTASM-STMT2: the callee's dumped FnAbi gives its arity.
+# INF-REG (COORD-CT110): a root that passed on one branch and fails on the merge of infer changes (infer precision,
+# not a statement gap); owned by the next infer lane.

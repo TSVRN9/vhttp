@@ -373,13 +373,28 @@ pub open spec fn root_ok(b: Body, fr: Frame, r: Root) -> bool {
     }
 }
 
-/// A `Mut` target with root label `s`.
+/// `s` takes `&mut` of a place rooted at local `z`.
+pub open spec fn borrows(s: Stmt, z: nat) -> bool {
+    match s { Stmt::Assign(_, Rvalue::RefMut(q)) => q.local as nat == z, _ => false }
+}
+
+/// Some statement of `b` takes `&mut` of a place rooted at local `z`.
+pub open spec fn borrowed(b: Body, z: nat) -> bool {
+    exists|i: int, j: int| 0 <= i < b.blocks@.len() && 0 <= j < b.blocks@[i].stmts@.len() && borrows(#[trigger] b.blocks@[i].stmts@[j], z)
+}
+
+/// What `s` borrows, `b` borrows: true of `b`'s own statements (`lemma_bor_block`).
+pub open spec fn bor_stmt(b: Body, s: Stmt) -> bool {
+    match s { Stmt::Assign(_, Rvalue::RefMut(q)) => borrowed(b, q.local as nat), _ => true }
+}
+
+/// A `Mut` target with root label `s`; a local it is rooted at is one the body borrows.
 pub open spec fn tgt_ok(b: Body, l: FnLab, fr: Frame, loc: Loc, s: bool) -> bool {
-    root_lab(l, loc.root) == s && root_ok(b, fr, loc.root)
+    root_lab(l, loc.root) == s && root_ok(b, fr, loc.root) && (loc.root matches Root::Local(z) ==> borrowed(b, z))
 }
 
 /// `Mut` label consistency: a `Mut(loc)` sits only at the top of a `Mut`-typed local `x`, and
-/// its target's root label equals `lab(x)`; every other local and every slot holds no `Mut`.
+/// its target's root label equals `lab(x)`, its target's root is borrowed; every other local and every slot holds no `Mut`.
 pub open spec fn plc(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame) -> bool {
     let b = p.fns@[f as int];
     let l = ls[f as int];

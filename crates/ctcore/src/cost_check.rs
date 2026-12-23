@@ -487,6 +487,82 @@ fn ex_all_unknown(n: usize) -> (r: Vec<Rel>)
     r
 }
 
+/// The locals `b` borrows, one scan of its statements.
+fn ex_borrowed(b: &Body, n: usize) -> (r: Vec<bool>)
+    ensures r@.len() == n, forall|z: int| 0 <= z < n ==> r@[z] == borrowed(*b, z as nat),
+{
+    let mut r: Vec<bool> = Vec::new();
+    while r.len() < n
+        invariant r@.len() <= n, forall|z: int| 0 <= z < r@.len() ==> !r@[z],
+        decreases n - r.len(),
+    {
+        r.push(false);
+    }
+    let mut i: usize = 0;
+    while i < b.blocks.len()
+        invariant
+            i <= b.blocks@.len(), r@.len() == n, forall|z: int| 0 <= z < n && #[trigger] r@[z] ==> borrowed(*b, z as nat),
+            forall|z: int, i2: int, j: int| 0 <= z < n && 0 <= i2 < i && 0 <= j < b.blocks@[i2].stmts@.len()
+                && borrows(#[trigger] b.blocks@[i2].stmts@[j], z as nat) ==> #[trigger] r@[z],
+        decreases b.blocks.len() - i,
+    {
+        let ss = &b.blocks[i].stmts;
+        let mut k: usize = 0;
+        while k < ss.len()
+            invariant
+                i < b.blocks@.len(), *ss == b.blocks@[i as int].stmts, k <= ss@.len(), r@.len() == n,
+                forall|z: int| 0 <= z < n && #[trigger] r@[z] ==> borrowed(*b, z as nat),
+                forall|z: int, i2: int, j: int| 0 <= z < n && 0 <= i2 < i && 0 <= j < b.blocks@[i2].stmts@.len()
+                    && borrows(#[trigger] b.blocks@[i2].stmts@[j], z as nat) ==> #[trigger] r@[z],
+                forall|z: int, j: int| 0 <= z < n && 0 <= j < k && borrows(#[trigger] ss@[j], z as nat) ==> #[trigger] r@[z],
+            decreases ss.len() - k,
+        {
+            if let Stmt::Assign(_, Rvalue::RefMut(q)) = &ss[k] {
+                if q.local < n {
+                    assert(borrows(b.blocks@[i as int].stmts@[k as int], q.local as nat));
+                    r.set(q.local, true);
+                }
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    r
+}
+
+fn ex_writer_rels(b: &Body, rels: &Vec<Rel>) -> (r: Vec<Rel>)
+    ensures r@ == writer_rels(*b, rels@),
+{
+    let bor = ex_borrowed(b, rels.len());
+    let ghost w = writer_rels(*b, rels@);
+    let mut out: Vec<Rel> = Vec::new();
+    let mut i: usize = 0;
+    while i < rels.len()
+        invariant
+            i <= rels@.len(), bor@.len() == rels@.len(), w == writer_rels(*b, rels@), w.len() == rels@.len(),
+            forall|z: int| 0 <= z < bor@.len() ==> bor@[z] == borrowed(*b, z as nat),
+            out@.len() == i, forall|j: int| 0 <= j < i ==> out@[j] == #[trigger] w[j],
+        decreases rels.len() - i,
+    {
+        let x = if ex_mut_local(b, i) || bor[i] { Rel::Unknown } else { rel_clone(&rels[i]) };
+        out.push(x);
+        i += 1;
+    }
+    assert(out@ =~= w);
+    out
+}
+
+fn ex_call_rels(b: &Body, rels: &Vec<Rel>, wr: bool, dst: &Place) -> (r: Vec<Rel>)
+    ensures r@ == call_rels(*b, rels@, wr, *dst),
+{
+    if wr && dst.proj.len() != 0 {
+        ex_all_unknown(rels.len())
+    } else {
+        let w = ex_writer_rels(b, rels);
+        ex_write_root(b, &w, dst.local, &Rel::Unknown)
+    }
+}
+
 fn ex_write_root(b: &Body, rels: &Vec<Rel>, r: usize, rnew: &Rel) -> (out: Vec<Rel>)
     ensures out@ == write_root(*b, rels@, r, *rnew),
 {
@@ -588,7 +664,7 @@ fn ex_st_write(b: &Body, rels: &Vec<Rel>, cmp: &Option<Cmp>, pl: &Place, rnew: &
     ensures st_view(r.0, r.1) == st_write(*b, st_view(*rels, *cmp), *pl, *rnew),
 {
     if ex_writer_place(b, pl) {
-        return (ex_all_unknown(rels.len()), None);
+        return (ex_writer_rels(b, rels), None);
     }
     let r = if pl.proj.len() == 0 { rel_clone(rnew) } else { Rel::Unknown };
     let out = ex_write_root(b, rels, pl.local, &r);
@@ -689,14 +765,14 @@ fn ex_term_rels(b: &Body, rels: &Vec<Rel>, t: &Term, facts: &Vec<Fact>) -> (r: V
     match t {
         Term::Call(Callee::Intr(k), args, dst, _) =>
             if ex_intr_writer(b, k, args) || ex_writer_place(b, dst) {
-                ex_all_unknown(rels.len())
+                ex_call_rels(b, rels, ex_intr_writer(b, k, args), dst)
             } else {
                 let rnew = if dst.proj.len() == 0 { ex_rule_intr(rels, facts, dst.local, k, args) } else { Rel::Unknown };
                 ex_write_root(b, rels, dst.local, &rnew)
             },
         Term::Call(Callee::Fn(_), args, dst, _) =>
             if ex_call_writer(b, args) || ex_writer_place(b, dst) {
-                ex_all_unknown(rels.len())
+                ex_call_rels(b, rels, ex_call_writer(b, args), dst)
             } else {
                 ex_write_root(b, rels, dst.local, &Rel::Unknown)
             },
