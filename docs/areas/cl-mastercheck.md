@@ -86,6 +86,7 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-81 | One close in one packet meets `Duty::Close`, whatever its kind: in a Handshake packet alone, a client that lacks our Initial cannot read it. Ours closes in every packet number space it still has. | `ends::lemma_close_unreadable` | 9000 §10.2.3 |
 | MM-82 | Too strict, and **ours does not meet it**: a request that crosses our GOAWAY, on a stream at or past its identifier, may have no response (`goaways_ok`) and is owed one all the same, though the reset with H3_REQUEST_REJECTED is allowed. Ours goes on for `DRAIN` (5 s) after its GOAWAY, resets such a request and sleeps. | `goaway::lemma_rejected_is_owed` | 9114 §5.2 |
 | MM-83 | Too strict, small: a server that keeps only the bytes of its close may not send them again, as the packet number was used. Ours takes a new number each time, so it is not touched. | `ends::lemma_same_close_refused` | 9000 §10.2.1 |
+| MM-84 | Too strict: a server that closes with PROTOCOL_VIOLATION on a client that sent different bytes for one place of a stream is refused; the RFC allows that. Ours makes no such close, so it is not touched. | `drops::lemma_changed_data_close` | 9000 §2.2 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it.

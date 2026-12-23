@@ -240,6 +240,35 @@ pub proof fn lemma_late_crypto_code(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     assert(b.drop_last() =~= a);
 }
 
+/// The client sent two different bytes for one place of a stream.
+pub open spec fn data_changed(g: Seq<Fr>, i: int, j: int, o: nat) -> bool {
+    &&& 0 <= i < j < g.len()
+    &&& g[i].f matches SpecFrame::Stream { stream_id, offset, data, .. } && offset <= o < offset + data.len() && (g[j].f matches SpecFrame::Stream {
+        stream_id: x,
+        offset: q,
+        data: d,
+        ..
+    } && x == stream_id && q <= o < q + d.len() && d[o - q] != data[o - offset])
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-2.2
+//# The data at a given offset MUST NOT change if it is sent
+//# multiple times; an endpoint MAY treat receipt of different data at
+//# the same offset within a stream as a connection error of type
+//# PROTOCOL_VIOLATION.
+/// MM-84, too strict: that close is refused, of a client that breaks no other rule and sent no frame about connection IDs.
+pub proof fn lemma_changed_data_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, i: int, j: int, o: nat)
+    requires
+        data_changed(frames_in(h, a), i, j, o),
+        !broken(h, cfg, l, a, false, PROTOCOL_VIOLATION),
+        forall|n: int| 0 <= n < frames_in(h, a).len() ==> !((#[trigger] frames_in(h, a)[n]).f is NewConnectionId),
+        forall|n: int, m: int| 0 <= n < a.len() && a[n] is Opened && 0 <= m < a[n]->Opened_p.frames.len() ==> !(#[trigger] a[n]->Opened_p.frames[m]
+            is RetireConnectionId),
+    ensures
+        !close_ok(h, cfg, l, a, k, false, PROTOCOL_VIOLATION),
+{
+}
+
 /// No NEW_CONNECTION_ID went out.
 proof fn lemma_none_issued(s: Seq<Fr>)
     requires

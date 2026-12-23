@@ -100,6 +100,11 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     ) {
         crate::critic::drops::lemma_late_crypto_close(h, cfg, l, a, p.kind, at.0);
     }
+    if crate::critic::drops::data_changed(frames_in(h, a), at.0, at.1, n.0 as nat) && !broken(h, cfg, l, a, false, quic::codes::PROTOCOL_VIOLATION) && (
+    forall|x: int| 0 <= x < frames_in(h, a).len() ==> !((#[trigger] frames_in(h, a)[x]).f is NewConnectionId)) && (forall|x: int, y: int|
+        0 <= x < a.len() && a[x] is Opened && 0 <= y < a[x]->Opened_p.frames.len() ==> !(#[trigger] a[x]->Opened_p.frames[y] is RetireConnectionId)) {
+        crate::critic::drops::lemma_changed_data_close(h, cfg, l, a, p.kind, at.0, at.1, n.0 as nat);
+    }
     if 0 <= at.0 < a.len() && unacked(h, cfg, l, a, at.0) && forall|j: int|
         0 <= j < frames_of(ev_now(h[at.1]), ev_peer(h[at.1]), Seq::empty().push(p)).len() ==> !((#[trigger] frames_of(
             ev_now(h[at.1]),
