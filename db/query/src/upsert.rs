@@ -1971,7 +1971,19 @@ pub proof fn lemma_not_bound(src: SStmt, on: SOn, args: SArgs, db: SDb)
     reveal(upsert_cost);
 }
 
+/// The `k` rows that cost `c` were put in for `d`, and went.
+proof fn lemma_put_bill(b0: Work, b1: Work, b2: Work, c: Cost, d: Cost, k: nat, ok: bool)
+    requires
+        spent(b0, b1, c, k, true),
+        spent(b1, Work { held: b2.held + k, ..b2 }, and_back(d, 0), 0, ok),
+        ok ==> b2.held + k == b1.held,
+    ensures
+        spent(b0, b2, Cost { peak: c.peak + k + d.peak, ..then(c, d) }, 0, ok),
+{
+}
+
 /// The rows of an INSERT .. ON CONFLICT, which began with the bill `b0`.
+#[verifier::spinoff_prover]
 fn put_proposed<M: OrderedMap>(
     m: &mut Meter<M>,
     name: &Vec<u8>,
@@ -2006,7 +2018,17 @@ fn put_proposed<M: OrderedMap>(
     proof {
         lemma_at_table(*m, db, n);
     }
+    let ghost b1 = m.work();
+    let ghost k = new@.len();
+    let ghost c = proposed_cost(sv, args@, db);
+    let ghost d = then_up(
+        up_cost(db[n], n, rows(new@), on@.act, colsof(*cs), args@),
+        up_ends(db, n, rows(new@), on@.act, colsof(*cs), args@),
+    );
     let r = put_all(m, name, sc, new, on, cs, args, None, Ghost(db));
+    proof {
+        lemma_put_bill(b0, b1, m.work(), c, d, k, !(r matches Err(DbErr::Store(_))));
+    }
     match r {
         Ok((k, _)) => Ok(Out::Count(k as u64)),
         Err(e) => Err(e),

@@ -344,6 +344,32 @@ fn all_good(c: &XExpr, pred: &XExpr, row: &Row, sc: &Schema, s0: usize) -> (r: b
     }
 }
 
+/// `split` of an expression that runs, one step.
+proof fn lemma_split_at(c: XExpr, pred: SRExpr, row: SRow, sc: SSchema, s0: nat)
+    ensures
+        split(rv(c), pred, row, sc, s0) == match c {
+            RExpr::Bin(BinOp::And, a, b) => match split(rv(*a), pred, row, sc, s0) {
+                Some(x) => Some(x),
+                None => split(rv(*b), pred, row, sc, s0),
+            },
+            _ => if several(rv(c)) && good_ways(rv(c), pred, row, sc, s0) {
+                Some(rv(c))
+            } else {
+                None
+            },
+        },
+        several(rv(c)) == match c {
+            RExpr::Among(x, _) => *x is Col,
+            RExpr::Bin(BinOp::Or, _, _) => true,
+            _ => false,
+        },
+{
+    hide(good_ways);
+    if let RExpr::Among(x, _) = c {
+        assert(rv(*x) is Col <==> *x is Col);
+    }
+}
+
 /// `split`
 fn split_exec<'a>(c: &'a XExpr<'a>, pred: &XExpr, row: &Row, sc: &Schema, s0: usize) -> (r: Option<&'a XExpr<'a>>)
     requires
@@ -358,8 +384,10 @@ fn split_exec<'a>(c: &'a XExpr<'a>, pred: &XExpr, row: &Row, sc: &Schema, s0: us
     hide(schema_wf);
     hide(good_ways);
     hide(sound_ways);
+    hide(split);
+    hide(rv);
     proof {
-        reveal_with_fuel(rv, 3);
+        lemma_split_at(*c, rv(*pred), vals(row@), sc@, s0 as nat);
     }
     match c {
         RExpr::Bin(BinOp::And, a, b) => match split_exec(a, pred, row, sc, s0) {

@@ -355,7 +355,9 @@ proof fn lemma_expr_code(a: SRExpr, b: SRExpr)
         a is Among <==> b is Among,
         a is Fun <==> b is Fun,
         a is Bin <==> b is Bin,
+        a is Fun3 <==> b is Fun3,
         a is Fun ==> a->Fun_0 == b->Fun_0,
+        a is Fun3 ==> a->Fun3_0 == b->Fun3_0,
         a is Bin ==> a->Bin_0 == b->Bin_0,
 {
 }
@@ -367,7 +369,7 @@ spec fn size(e: SRExpr) -> nat
     match e {
         RExpr::Not(a) | RExpr::Neg(a) | RExpr::IsNull(a) | RExpr::Fun(_, a) => 1 + size(*a),
         RExpr::Bin(_, a, b) | RExpr::Coalesce(a, b) => 1 + size(*a) + size(*b),
-        RExpr::If(a, b, c) => 1 + size(*a) + size(*b) + size(*c),
+        RExpr::If(a, b, c) | RExpr::Fun3(_, a, b, c) => 1 + size(*a) + size(*b) + size(*c),
         _ => 1,
     }
 }
@@ -377,7 +379,7 @@ spec fn parts(e: SRExpr) -> Seq<SRExpr> {
     match e {
         RExpr::Not(a) | RExpr::Neg(a) | RExpr::IsNull(a) | RExpr::Fun(_, a) => seq![*a],
         RExpr::Bin(_, a, b) | RExpr::Coalesce(a, b) => seq![*a, *b],
-        RExpr::If(a, b, c) => seq![*a, *b, *c],
+        RExpr::If(a, b, c) | RExpr::Fun3(_, a, b, c) => seq![*a, *b, *c],
         _ => Seq::empty(),
     }
 }

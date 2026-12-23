@@ -24,7 +24,6 @@ use crate::query::*;
 #[cfg(verus_only)]
 use crate::reach::*;
 use crate::refs::*;
-#[cfg(verus_only)]
 use crate::scan::*;
 use crate::schema::*;
 use crate::sem::*;
@@ -200,6 +199,121 @@ proof fn lemma_no_rows(b0: Work, b1: Work, s: SStmt, args: SArgs, db: SDb, ok: b
     reveal(returning_cost);
 }
 
+/// The rows were had, and as many made of them to give back.
+proof fn lemma_rows_had(b0: Work, b1: Work, b2: Work, s: SStmt, args: SArgs, db: SDb, n: nat)
+    requires
+        s is Insert || s is InsertSelect,
+        spent(Work { reads: b0.reads + 1, ..b0 }, b1, proposed_cost(s, args, db), n, true),
+        s is Insert ==> spent(Work { reads: b0.reads + 1, ..b0 }, b1, free_of_charge(), n, true),
+        b2 == (Work { held: b1.held + n, peak: b2.peak, ..b1 }),
+        b1.peak <= b2.peak <= most(b1.peak, b1.held + n),
+    ensures
+        spent(raised(b0, n), b2, after(1, if s is Insert { free_of_charge() } else { proposed_cost(s, args, db) }), n, true),
+{
+    let c = if s is Insert { free_of_charge() } else { proposed_cost(s, args, db) };
+    assert(spent(b0, b1, after(1, c), n, true));
+    lemma_raised(b0, b1, b2, after(1, c), n, n);
+}
+
+/// The rows were had, but what is given back failed on one of them.
+proof fn lemma_not_given(b0: Work, b1: Work, b2: Work, s: SStmt, args: SArgs, db: SDb, n: nat)
+    requires
+        s is Insert || s is InsertSelect,
+        db.dom().contains(into_table(s)),
+        proposed(s, args, db) matches Ok(new) && new.len() == n,
+        spent(Work { reads: b0.reads + 1, ..b0 }, b1, proposed_cost(s, args, db), n, true),
+        s is Insert ==> spent(Work { reads: b0.reads + 1, ..b0 }, b1, free_of_charge(), n, true),
+        b2 == (Work { held: b1.held, peak: b2.peak, ..b1 }),
+        b1.peak <= b2.peak <= most(b1.peak, b1.held + n),
+    ensures
+        b2.held >= n,
+        spent(b0, Work { held: (b2.held - n) as nat, ..b2 }, returning_cost(s, args, db), 0, true),
+{
+    hide(touched);
+    hide(insert_cost);
+    hide(checked);
+    hide(inserted);
+    hide(sem_one);
+    hide(insert_all);
+    hide(ended);
+    lemma_insert_known(s, args, db);
+    reveal(returning_cost);
+}
+
+proof fn lemma_insert_touches(s: SStmt, args: SArgs, db: SDb)
+    requires
+        s is Insert || s is InsertSelect,
+        db.dom().contains(into_table(s)),
+    ensures
+        touched(s, args, db) == proposed(s, args, db),
+        proposed(s, args, db) matches Err(e) ==> sem_one(s, args, db) == Err::<(SDb, SOut), SqlErr>(e),
+{
+    hide(touched);
+    hide(checked);
+    hide(inserted);
+    hide(sem_one);
+    lemma_insert_known(s, args, db);
+}
+
+/// The rows `new` of an INSERT are put in, and `out` is given back, which was made of them.
+#[verifier::spinoff_prover]
+fn back_put<M: OrderedMap>(
+    m: &mut Meter<M>,
+    table: &Vec<u8>,
+    sc: Schema,
+    new: Pile<Row>,
+    out: Pile<Row>,
+    ns: Vec<Vec<u8>>,
+    Ghost(s): Ghost<SStmt>,
+    Ghost(st): Ghost<SStage>,
+    Ghost(args): Ghost<SArgs>,
+    Ghost(b0): Ghost<Work>,
+    Ghost(db): Ghost<SDb>,
+) -> (r: Result<Out, DbErr<M::Error>>)
+    requires
+        s is Insert || s is InsertSelect,
+        table@ == into_table(s),
+        ready(*old(m), db),
+        tied(db),
+        at_table(db, table@, sc@, head(true, table@)),
+        proposed(s, args, db) == Ok::<Seq<SRow>, SqlErr>(rows(new@)),
+        collect(st, rows(new@)) == Ok::<Seq<SRow>, SqlErr>(rows(out@)),
+        wide(new@, sc@.cols.len()),
+        out@.len() == new@.len(),
+        spent(
+            raised(b0, new@.len()),
+            old(m).work(),
+            after(1, if s is Insert { free_of_charge() } else { proposed_cost(s, args, db) }),
+            new@.len(),
+            true,
+        ),
+    ensures
+        final(m).base() == old(m).base(),
+        ran(*old(m), *final(m), db, once_bound(s, st, names(ns@), args, db), r),
+        paid(b0, final(m).work(), returning_cost(s, args, db), r),
+{
+    hide(touched);
+    hide(schema_wf);
+    hide(table_wf);
+    hide(insert_cost);
+    hide(checked);
+    hide(inserted);
+    hide(sem_one);
+    hide(collect);
+    let ghost m0 = *m;
+    let ghost n = table@;
+    let ghost k = new@.len();
+    let ghost c = if s is Insert { free_of_charge() } else { proposed_cost(s, args, db) };
+    proof {
+        reveal(returning_cost);
+        lemma_insert_known(s, args, db);
+        lemma_table_at(db, n);
+        assert(rows(new@).len() == k);
+    }
+    let r = put_new(m, table, &sc, new, Ghost(raised(b0, k)), Ghost(c), Ghost(db));
+    answer(m, r, ns, out, Ghost(b0), Ghost(cost_one(s, args, db)), Ghost(m0), Ghost(sem_one(s, args, db)), Ghost(db))
+}
+
 /// INSERT with the schema at hand, which was read since `b0`.
 #[verifier::spinoff_prover]
 fn back_insert<M: OrderedMap>(
@@ -229,20 +343,13 @@ fn back_insert<M: OrderedMap>(
 {
     hide(touched);
     hide(schema_wf);
-    hide(table_wf);
-    hide(insert_cost);
     hide(bind_update);
-    hide(checked);
-    hide(inserted);
     hide(sem_one);
     hide(collect);
     let ghost m0 = *m;
-    let ghost n = table@;
     let ghost s = q@;
-    let ghost c = if s is Insert { free_of_charge() } else { proposed_cost(s, args@, db) };
     proof {
-        reveal(returning_cost);
-        lemma_insert_known(s, args@, db);
+        lemma_insert_touches(s, args@, db);
     }
     let new = proposed_exec(m, &sc, q, args, Ghost(db));
     let ghost b1 = m.work();
@@ -257,7 +364,11 @@ fn back_insert<M: OrderedMap>(
     };
     let out = match collect_exec(m, st, new.all()) {
         Err(e) => {
+            let ghost b2 = m.work();
             m.give(new.free());
+            proof {
+                lemma_not_given(b0, b1, b2, s, args@, db, new@.len());
+            }
             return Err(DbErr::Sql(e));
         },
         Ok(x) => x,
@@ -265,13 +376,9 @@ fn back_insert<M: OrderedMap>(
     proof {
         lemma_every(st@.out, rows(new@));
         assert(st@ == SStage { pred: always(), out: st@.out, cap: None });
-        assert(spent(b0, b1, after(1, c), new@.len(), true));
-        lemma_raised(b0, b1, m.work(), after(1, c), new@.len(), new@.len());
-        lemma_table_at(db, n);
+        lemma_rows_had(b0, b1, m.work(), s, args@, db, new@.len());
     }
-    let ghost k = out@.len();
-    let r = put_new(m, table, &sc, new, Ghost(raised(b0, k)), Ghost(c), Ghost(db));
-    answer(m, r, ns, out, Ghost(b0), Ghost(cost_one(s, args@, db)), Ghost(m0), Ghost(sem_one(s, args@, db)), Ghost(db))
+    back_put(m, table, sc, new, out, ns, Ghost(s), Ghost(st@), Ghost(args@), Ghost(b0), Ghost(db))
 }
 
 /// What an INSERT .. ON CONFLICT does and costs, once it is bound.
@@ -460,6 +567,37 @@ proof fn lemma_read_only(b0: Work, b1: Work, t: STable, p: SRExpr, o: Seq<SRExpr
     assert(o.len() == 0 ==> o =~= Seq::empty());
 }
 
+/// What costs no more than a part `c` of the statement costs no more than it does with RETURNING.
+proof fn lemma_back_costs(b0: Work, b2: Work, s: SStmt, args: SArgs, db: SDb, c: Cost, d: Cost, ok: bool)
+    requires
+        spent(b0, b2, after(1, c), 0, ok),
+        no_more(c, d),
+        cost_one(s, args, db) == after(1, d),
+    ensures
+        spent(b0, b2, returning_cost(s, args, db), 0, ok),
+{
+    hide(touched);
+    reveal(returning_cost);
+}
+
+/// The rows of an UPDATE or DELETE were read, but what is given back failed on one of the `n`.
+proof fn lemma_none_back(b0: Work, b2: Work, b3: Work, s: SStmt, args: SArgs, db: SDb, c: Cost, d: Cost, n: nat)
+    requires
+        spent(b0, Work { held: b0.held, ..b2 }, after(1, c), 0, true),
+        c.peak >= 2 * n,
+        b2.held == b0.held + 2 * n,
+        b3 == (Work { peak: b3.peak, ..b2 }),
+        b2.peak <= b3.peak <= most(b2.peak, b2.held + n),
+        touched(s, args, db) matches Ok(rs) && rs.len() == n,
+        no_more(c, d),
+        cost_one(s, args, db) == after(1, d),
+    ensures
+        spent(b0, Work { held: b0.held, ..b3 }, returning_cost(s, args, db), 0, true),
+{
+    hide(touched);
+    reveal(returning_cost);
+}
+
 /// UPDATE, bound. The new rows are given back.
 #[verifier::spinoff_prover]
 fn back_update<M: OrderedMap>(
@@ -548,6 +686,67 @@ fn back_update<M: OrderedMap>(
     answer(m, r, ns, back, Ghost(b0), Ghost(cost_one(s, args, db)), Ghost(m0), Ghost(sem_one(s, args, db)), Ghost(db))
 }
 
+/// The rows `gone` go, and `back` is given back, which was made of them.
+#[verifier::spinoff_prover]
+fn delete_back<M: OrderedMap>(
+    m: &mut Meter<M>,
+    table: &Vec<u8>,
+    tabs: Vec<Tab>,
+    new: Pile<Row>,
+    gone: Pile<Row>,
+    back: Pile<Row>,
+    ns: Vec<Vec<u8>>,
+    Ghost(p): Ghost<SRExpr>,
+    Ghost(s): Ghost<SStmt>,
+    Ghost(st): Ghost<SStage>,
+    Ghost(args): Ghost<SArgs>,
+    Ghost(b0): Ghost<Work>,
+    Ghost(db): Ghost<SDb>,
+) -> (r: Result<Out, DbErr<M::Error>>)
+    requires
+        ready(*old(m), db),
+        db.dom().contains(table@),
+        tabs@.len() == 1,
+        at_table(db, table@, tabs@[0].schema@, tabs@[0].head@),
+        tied(db),
+        picked(db[table@], p, Seq::empty(), new@, gone@),
+        touched(s, args, db) == Ok::<Seq<SRow>, SqlErr>(rows(gone@)),
+        sem_one(s, args, db) == out_count(checked(deleted(db, table@, p))),
+        cost_one(s, args, db) == after(1, delete_ends(db[table@], table@, p, db)),
+        collect(st, rows(gone@)) == Ok::<Seq<SRow>, SqlErr>(rows(back@)),
+        back@.len() == new@.len(),
+        spent(
+            Work { reads: b0.reads + 1, ..raised(b0, new@.len()) },
+            old(m).work(),
+            collect_cost(pick_stage(p, Seq::empty(), db[table@].schema.cols.len()), seq![db[table@]]),
+            2 * new@.len(),
+            true,
+        ),
+    ensures
+        final(m).base() == old(m).base(),
+        ran(*old(m), *final(m), db, once_bound(s, st, names(ns@), args, db), r),
+        paid(b0, final(m).work(), returning_cost(s, args, db), r),
+{
+    hide(checked);
+    hide(deleted);
+    hide(sem_one);
+    hide(touched);
+    hide(schema_wf);
+    hide(collect_cost);
+    hide(given);
+    hide(kept_of);
+    hide(collect);
+    hide(hits);
+    let ghost m0 = *m;
+    let ghost k = back@.len();
+    proof {
+        reveal(returning_cost);
+        assert(rows(gone@).len() == gone@.len());
+    }
+    let r = finish_delete(m, table, tabs, new, gone, Ghost(p), Ghost(raised(b0, k)), Ghost(db));
+    answer(m, r, ns, back, Ghost(b0), Ghost(cost_one(s, args, db)), Ghost(m0), Ghost(sem_one(s, args, db)), Ghost(db))
+}
+
 /// DELETE, bound. The rows that go are given back.
 #[verifier::spinoff_prover]
 fn back_delete<M: OrderedMap>(
@@ -600,9 +799,6 @@ fn back_delete<M: OrderedMap>(
     let ghost n = table@;
     let ghost p = rv(pred);
     let ghost b1 = m.work();
-    proof {
-        reveal(returning_cost);
-    }
     let tabs = one_tab(head_exec(true, table), sc, Ghost(n), Ghost(db));
     let none: Vec<XExpr> = Vec::new();
     assert(rvs(none@) =~= Seq::empty());
@@ -611,6 +807,7 @@ fn back_delete<M: OrderedMap>(
     proof {
         if r is Err {
             lemma_pick_fails(b0, b1, b2, db[n], p, Seq::empty(), r->Err_0 is Sql);
+            lemma_back_costs(b0, b2, s, args, db, delete_cost(db[n], p), delete_ends(db[n], n, p, db), r->Err_0 is Sql);
         }
     }
     let (new, old) = match r {
@@ -622,8 +819,12 @@ fn back_delete<M: OrderedMap>(
     }
     let back = match collect_exec(m, st, old.all()) {
         Err(e) => {
+            let ghost b3 = m.work();
             m.give(old.free());
             m.give(new.free());
+            proof {
+                lemma_none_back(b0, b2, b3, s, args, db, delete_cost(db[n], p), delete_ends(db[n], n, p, db), new@.len());
+            }
             return Err(DbErr::Sql(e));
         },
         Ok(x) => x,
@@ -633,9 +834,7 @@ fn back_delete<M: OrderedMap>(
         assert(st@ == SStage { pred: always(), out: st@.out, cap: None });
         lemma_raised(b1, b2, m.work(), collect_cost(pick_stage(p, Seq::empty(), db[n].schema.cols.len()), seq![db[n]]), 2 * new@.len(), new@.len());
     }
-    let ghost k = back@.len();
-    let r = finish_delete(m, table, tabs, new, old, Ghost(p), Ghost(raised(b0, k)), Ghost(db));
-    answer(m, r, ns, back, Ghost(b0), Ghost(cost_one(s, args, db)), Ghost(m0), Ghost(sem_one(s, args, db)), Ghost(db))
+    delete_back(m, table, tabs, new, old, back, ns, Ghost(p), Ghost(s), Ghost(st@), Ghost(args), Ghost(b0), Ghost(db))
 }
 
 /// The schema at least is read.
