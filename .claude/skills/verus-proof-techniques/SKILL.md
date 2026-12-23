@@ -25,11 +25,15 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 
 11. **Facts over a concrete run: folds by name, clauses by generic lemma.** When: a history of a dozen events is written out and a large predicate over it must hold (`shell::critic::get`). Move: give each fold's value after `n` acts a closed form (`got(r, n)`, `packets(r, n)`) and prove it by induction with one `lemma_each(i)` that lists the indices; prove each clause from those; and go from clauses to the predicate in a lemma generic in history, config and account, with the clauses under `#[verifier::opaque]` names. To talk about a prefix of the same history, put the cut into the run's own record (`cut(r)`) and let the fold lemmas ask for `within(r, n)`: every lemma then serves both. Three lemmas of `get::asleep` ran out at rlimit 4 where one body held both the concrete run and the spec's unfolding, and passed once the step was a generic lemma (`lemma_newest`, `lemma_sent_active`, one `reveal` per lemma in `lemma_cut_*`). Not measured: how close they were.
 
+12. **To refute `forall|d| !p(.., d)`, name the witness, behind an opaque copy of `p`.** When: `!asleep_ok(..)` must follow from one owed thing, and `p` (`master::owes`) is a `match` over twenty large specs; asserting `p(.., d)` where the facts are costs 8M to 12M. Move: an `#[verifier::opaque]` spec `in_debt == p`, one lemma that reveals it and gives `!forall`, and one tiny lemma per case that reveals it and proves `in_debt(.., Case)` (`shell::critic::fixed::lemma_debt`, `lemma_reply_debt`). Put the tiny lemma in a module with few imports: the same body was over 12M in `critic::drops`, whose `use`s bring in more triggers, and under the cap in `critic::fixed`.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
 - Always measure the parent and every new helper. A split that moves cost into a helper only relocates it.
 - Check the exit code, never the output tail.
+
+- A seed run can fail with no Verus error: a fn between 8M and the hard limit verifies and is still over the cap. The gate's tail may cut the names off; `python3 -I tools/rlseeds.py <crate> --pin tools/verus-pin.txt --ceilings tools/rlimit-ceilings.txt target/rlimit-seeds/<crate>/seed-{0,1,2,3,4}.json` prints them, and the first seeds' files can be read while the rest still run.
 
 ## Adding to this file
 Found a move that worked and is not here, or a pitfall in one that is? Add it: when it applies, the move, one example with its fn, commit and
