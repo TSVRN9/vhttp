@@ -108,6 +108,7 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         )[j]).f is Ack) {
         crate::critic::acks::lemma_acks_without_end(h, cfg, l, a, at.0, at.1, Seq::empty().push(p), Seq::empty().push(0));
     }
+    crate::critic::ends::lemma_end_findings(h, cfg, l, a, at.1, p);
     if a.len() > 0 && a.last() is Tls {
         crate::critic::drops::lemma_late_crypto_code(h, cfg, l, a.drop_last(), a.last()->Tls_data, a.last()->Tls_rand);
     }

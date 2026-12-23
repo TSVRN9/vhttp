@@ -82,6 +82,8 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-77 | The ID of our handshake packets, number 0, may be issued again as number 1: a new ID is compared with those of NEW_CONNECTION_ID frames only. Ours never does it (`fresh_pool`). | `drops::lemma_id_issued_twice` | 9000 §5.1 |
 | MM-78 | A packet that holds nothing but ACKs may go while some ack-eliciting packet is unacknowledged, whether or not it acknowledges that one. So until the ACK is due any number may go in answer to one packet, past window and burst limit; one is allowed. | `acks::lemma_acks_without_end` | 9000 §13.2.1 |
 | MM-79 | No `Duty` issues a connection ID, or sends one again that was lost: the client may never get a second one, and cannot move to another address with an unused ID. The good run is such a run. Ours issues and resends them. | `get::built::lemma_no_spare_id` | 9000 §5.1.1, §13.3 |
+| MM-80 | A datagram from an address new to the connection (`known_addr`) need never be taken up. A client whose NAT gives it another port, or that moves, has lost its connection, though we never sent `disable_active_migration`. Ours validates the path and goes on. | `ends::lemma_move_ignored` | 9000 §9 |
+| MM-81 | One close in one packet meets `Duty::Close`, whatever its kind: in a Handshake packet alone, a client that lacks our Initial cannot read it. Ours closes in every packet number space it still has. | `ends::lemma_close_unreadable` | 9000 §10.2.3 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it.

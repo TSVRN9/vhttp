@@ -598,6 +598,7 @@ mod crates/shell/src/critic/mod.rs pub busy ;
 mod crates/shell/src/critic/mod.rs pub conns ;
 mod crates/shell/src/critic/mod.rs pub cost ;
 mod crates/shell/src/critic/mod.rs pub drops ;
+mod crates/shell/src/critic/mod.rs pub ends ;
 mod crates/shell/src/critic/mod.rs pub fixed ;
 mod crates/shell/src/critic/mod.rs pub frames ;
 mod crates/shell/src/critic/mod.rs pub get ;
