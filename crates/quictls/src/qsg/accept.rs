@@ -284,6 +284,18 @@ pub proof fn lemma_accepted_ok(
     reveal(accepted_ok);
 }
 
+/// A datagram that does not begin with a client Initial is refused.
+proof fn lemma_unnamed_refused(d: Seq<u8>, tp: TransportParams)
+    requires
+        !(quic::header::rfc_long_header(d) matches Some(
+            quic::header::SpecHeader::Long { ty: quic::header::LongType::Initial, .. },
+        )),
+    ensures
+        allowed_accept_err(d, tp, accept_keys(d)),
+{
+    reveal(allowed_accept_err);
+}
+
 /// The accepting datagram's failures are at most its bytes.
 pub proof fn lemma_accept_failed_le(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>)
     ensures
@@ -331,33 +343,17 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_qs_cost_values();
             lemma_ledger_accept_refused(d@.len() as nat);
         }
-        let (dcid, Ghost(w)) = initial_dcid(d);
-        // the header's parse, `c_header(d)`
-        if d.len() > 0 {
-            tick(Tracked(b), 24);
-            tick(Tracked(b), d.len() as u64);
-        }
-        assert(w <= d.len() + 24);
-        let dcid = match dcid {
+        let dcid = match Self::first_dcid(d, Tracked(b)) {
             Some(x) => x,
             None => {
                 proof {
-                    reveal(allowed_accept_err);
+                    lemma_unnamed_refused(d@, *tp);
                     lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
                 }
                 tick(Tracked(b), 1);
                 return (None, CapVec::new(0));
             },
         };
-        if dcid.len() > MAX_CID_LEN {
-            // `rfc_long_header` has no longer one
-            assert(false);
-            tick(Tracked(b), 1);
-            return (None, CapVec::new(0));
-        }
-        proof {
-            lemma_ledger_accept_refused(d@.len() as nat);
-        }
         let mut keys = Self::initial_slots(dcid.as_slice(), Tracked(b));
         let ghost k = keys.deep_view();
         proof { lemma_accept_keys(d@, dcid@, k); }
@@ -391,6 +387,30 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_accepted_ok(d@, path, now, qs_rand(*r), *tp, q.view(), ev@, k, c, s1, s2);
         }
         (Some(q), ev)
+    }
+
+    /// The Destination Connection ID of the client Initial `d`, the header's parse paid for (`c_header(d)`).
+    fn first_dcid(d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
+        requires
+            old(b).n() >= d@.len() + 24,
+        ensures
+            match r {
+                Some(c) => quic::header::rfc_long_header(d@) matches Some(
+                    quic::header::SpecHeader::Long { ty: quic::header::LongType::Initial, dcid, .. },
+                ) && dcid == c@ && c@.len() <= MAX_CID_LEN,
+                None => !(quic::header::rfc_long_header(d@) matches Some(
+                    quic::header::SpecHeader::Long { ty: quic::header::LongType::Initial, .. },
+                )),
+            },
+            old(b).n() - final(b).n() <= d@.len() + 24,
+    {
+        let (dcid, Ghost(w)) = initial_dcid(d);
+        if d.len() > 0 {
+            tick(Tracked(b), 24);
+            tick(Tracked(b), d.len() as u64);
+        }
+        assert(w <= d.len() + 24);
+        dcid
     }
 
     /// The key slots of a fresh connection: the Initial keys of `dcid` (`initial_keys_b`), none at the other levels.
