@@ -60,10 +60,13 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 39. **"Resource limit exceeded" on a small lemma over a big spec: look for a missing fact first.** When: a merge or an edit gave the spec a clause. A proof that lacks a fact searches until it runs out. Move: compare the spec's clauses with the lemma's `requires` before splitting. After the cl-theorem merge 16 of 19 such failures in `shell::critic` were a `requires` without the new clause; with it they passed as they were.
 40. **Name what an `exists` with a `forall` inside is about.** When: its negation is in a query. `!acks_news(a, ps)`, with trigger `a[i], ps[j]`, gives a new `a[n]` for each `a[i]`: a matching loop. Move: a named spec fn of the witnesses as the trigger (`master::news_at(a, ps, i, j)`), and in a lemma's premise the witness itself, not the negation (`critic::acks::lemma_acks_without_end_rejects`). Not measured.
 41. **A nested struct in a field costs every query that sees the outer one.** Move: a wrapper whose field is private to its module, with `closed` specs; the attribute `opaque` on the predicates alone is not enough. `h3::uri::Uri` in `section_dec::ValAuto`: `str_start_b` over 12M to 4.5M, `va_push_num` 8.6M to under 3.8M (seed 0). Pitfall: `hide` of a fn that is `opaque` already can make Verus panic.
-19. **After a merge, `diff` the contracts before the proofs.** A merge that verifies can have dropped an `ensures` both parents' callers no longer read. Compare every
+42. **After a merge, `diff` the contracts before the proofs.** A merge that verifies can have dropped an `ensures` both parents' callers no longer read. Compare every
     fn's requires and ensures with both parents by a script and account for each line gone: the join of phase-cl-tlsland had lost `hs_done == old.hs_done` in nine fns.
-20. **A concrete lemma in its own query.** `shell::critic::alert::lemma_a_plain_header`, two lemma calls on a constant datagram, took 8.26M in the module's shared
+43. **A concrete lemma in its own query.** `shell::critic::alert::lemma_a_plain_header`, two lemma calls on a constant datagram, took 8.26M in the module's shared
     process and 3.5M with `spinoff_prover` (seed 0); `quictls tls_step` went from 7.09M to 6.81M by dropping its only `hide`.
+44. **An exec fn's end in its own fn, the old state passed as a ghost.** When: `assume(false)` (move 29) shows no one statement dear but a long `ensures`, each clause adding
+    its part. Move: a private fn for what follows the last effect, that takes `Ghost(s): Ghost<Self>` and has the same clauses word for word, its `requires` the invariant of `s` and
+    the last callees' ensures. `shell::server::Server::turn` 7.7M (seed 3) to 1.9M, its end `turned` 2.0M (seed 0); `spinoff_prover` alone had made it 7.4M from 6.3M.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
