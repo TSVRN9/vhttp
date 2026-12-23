@@ -520,23 +520,6 @@ proof fn lemma_log_self(t: Tab, a: Act, y: Rets, s: MState, q: Rho, log: Seq<Wr>
     }
 }
 
-/// One write puts what is there.
-proof fn lemma_wr_self(t: Tab, a: Act, y: Rets, s: MState, q: Rho, w: Wr)
-    requires
-        takes_t(t, a, y), act_ok(t, a), to_q(t, a, ex_of(t.funs[site(t, a).to as int].res@, s, tv(t, a, site(t, a).area)), q), q.mem == s.mem,
-        forall|x: u64| #[trigger] lent(t, a, x) ==> s.mem.dom().contains(x), t.funs[site(t, a).to as int].area matches Some(z) ==> tv(t, a, site(t, a).area) + z <= u64::MAX,
-        wr_back(site(t, a), t.funs[site(t, a).to as int], y.r.a.ns@, q, w),
-    ensures put_bytes(s.mem, val(y.r.a.ns@, q, w.at), w.n as nat, val(y.r.a.ns@, q, w.t) as nat) == s.mem,
-{
-    let (rn, c, u2) = (y.r.a.ns@, site(t, a), t.funs[site(t, a).to as int]);
-    let p = val(rn, q, w.at);
-    let i = choose|i: int| #[trigger] in_area(c, u2, rn, q, i, w.n, w.t, p as int);
-    lemma_area_word(t, a, y, s, q, i, w.n, w.t, p as int);
-    lemma_terms(t, a, y, ex_of(u2.res@, s, tv(t, a, c.area)), q);
-    assert forall|k: int| 0 <= k < w.n implies s.mem.dom().contains(#[trigger] wrap(p + k)) by { assert(wrap(p + k) == p + k); assert(lent(t, a, wrap(p + k))); }
-    lemma_put_self(s.mem, p, w.n as nat);
-}
-
 proof fn lemma_gone_mach(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
     requires gone(t, we, f, b, v1, acts, stk, s),
     ensures
