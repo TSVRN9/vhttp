@@ -117,6 +117,8 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
             } else {
                 tp_mem_max()
             },
+            tls::rfc8446::rfc8446_server(self.view().cfg, self.view().tp, self.view().wire),
+            tls::api_spec::tls_left_ok(self.view()),
     {
         lemma_held_open(self.tls.view().hs);
         if let Some(Ok(t)) = self.got {
@@ -236,6 +238,8 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
             tls_send_bytes(tls_events(r.1@)) + tls::send_bound::send_pot(final(self).view().hs.phase)
                 <= tls::send_bound::send_pot(old(self).view().hs.phase),
             tls_params_fit(tls_events(r.1@)),
+            tls_send_bytes(tls_events(r.1@)) + tls::send_bound::send_pot(final(self).view().hs.phase)
+                <= tls::send_bound::send_pot(old(self).view().hs.phase),
             final(self).ready(tls_events(r.1@)),
             old(b).n() - final(b).n() <= x_tls_tp(data@.len()),
     {

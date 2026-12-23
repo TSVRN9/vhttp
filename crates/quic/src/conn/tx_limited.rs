@@ -7,6 +7,8 @@ use super::rec_room::{rs_freed, timer_same};
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_api::SpecRecovery;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::evict::{path_slot, lemma_slots};
 
 verus! {
@@ -63,6 +65,23 @@ impl Connection {
         )
     }
 
+    /// The burst gate reads the window's use and what is in flight, which the mark leaves.
+    proof fn lemma_burst_marked(v: SpecRecovery, w: SpecRecovery)
+        requires
+            w.burst_sent == v.burst_sent,
+            forall|k: PacketKind| #[trigger] rec_flight(w, k) == rec_flight(v, k),
+        ensures
+            forall|full: bool| #[trigger] burst_ok(v, full) ==> burst_ok(w, full),
+    {
+        reveal(burst_ok);
+        assert forall|full: bool| #[trigger] burst_ok(v, full) implies burst_ok(w, full) by {
+            if burst_spent(w) {
+                let k = choose|k: PacketKind| #[trigger] rec_timed(v, k, full);
+                assert(rec_timed(w, k, full));
+            }
+        }
+    }
+
     /// The mark keeps `poll_transmit`'s postcondition for a poll that sent nothing.
     #[verifier::spinoff_prover]
     pub(super) proof fn lemma_marked_tx(o: Connection, m: Connection, n: Connection, now: u64)
@@ -83,19 +102,9 @@ impl Connection {
         let (v, w) = (m.rs.view(), n.rs.view());
         let q = path_slot(m.paths.active_spec());
         assert(forall|k: PacketKind| #[trigger] rec_flight(w, k) == rec_flight(v, k));
-        assert(burst_ok(v) == burst_ok(w)) by {
-            reveal(burst_ok);
-            if exists|k: PacketKind| #[trigger] rec_flight(v, k) {
-                let k = choose|k: PacketKind| #[trigger] rec_flight(v, k);
-                assert(rec_flight(w, k));
-            }
-            if exists|k: PacketKind| #[trigger] rec_flight(w, k) {
-                let k = choose|k: PacketKind| #[trigger] rec_flight(w, k);
-                assert(rec_flight(v, k));
-            }
-        }
+        Connection::lemma_burst_marked(v, w);
+        Connection::lemma_burst_marked(w, v);
         assert(timer_same(v, w));
-        assert(crate::api::recovery::burst_ok(v) ==> crate::api::recovery::burst_ok(w));
         assert(w.backlog == v.backlog);
         assert(acked_done(Some(w)) ==> acked_done(Some(v))) by {
             reveal(acked_done);
@@ -119,6 +128,11 @@ impl Connection {
         }
         assert(n.stream_fits() == m.stream_fits());
         assert(n.streams_out());
+        assert(n.crypto_out()) by {
+            assert forall|k: PacketKind| #[trigger] n.crypto_fits(k) && n.lc.phase_spec() is Open implies !n.crypto_due(k) by {
+                assert(m.crypto_fits(k));
+            }
+        }
         assert(n.done_state() == m.done_state());
         assert(n.crypto_kept(o));
         assert(drained_kept(n, o));

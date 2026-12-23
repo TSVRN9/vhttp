@@ -608,7 +608,9 @@ impl Connection {
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).pend@ == pend_empty(),
-            old(self).settled() || k is Initial ==> final(self).settled(),
+            (old(self).settled() || k is Initial) && (old(self).phase_spec() is Open && !old(self).complete ==> k is Initial
+                && old(self).live(PacketKind::Handshake) && old(self).recv(PacketKind::Handshake).received_pns()
+                != Set::<u64>::empty()) ==> final(self).settled(),
             !final(self).live(k),
             k is Initial ==> final(self).live(PacketKind::Handshake) == old(self).live(
                 PacketKind::Handshake,
@@ -616,6 +618,7 @@ impl Connection {
             k is Handshake ==> final(self).live(PacketKind::Initial) == old(self).live(
                 PacketKind::Initial,
             ),
+            k is Initial ==> final(self).recv_h == old(self).recv_h,
             final(self).out_log() == old(self).out_log(),
             final(self).paths == old(self).paths,
             final(self).lc == old(self).lc,

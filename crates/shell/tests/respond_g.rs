@@ -1192,9 +1192,11 @@ fn sleep_deadline(r: &mut Rig) -> Option<u64> {
 fn datagram_touches_only_its_connection() {
     let mut r = Rig::new();
     let (a, b) = (addr(50001), addr(50002));
-    let (mut ca, mut cb, mut got) = (Client::with_odcid([0xa1; 8]), Client::with_odcid([0xb2; 8]), Vec::new());
-    handshake(&mut r, &mut ca, &a, &mut got);
-    handshake(&mut r, &mut cb, &b, &mut got);
+    let (mut ca, mut cb) = (Client::with_odcid([0xa1; 8]), Client::with_odcid([0xb2; 8]));
+    // stream IDs repeat across connections, and each gets SETTINGS in its handshake (0.5-RTT)
+    let (mut got_a, mut got_b) = (Vec::new(), Vec::new());
+    handshake(&mut r, &mut ca, &a, &mut got_a);
+    handshake(&mut r, &mut cb, &b, &mut got_b);
     let before = sleep_deadline(&mut r);
     assert!(before.is_some());
     for i in 0..50u8 {

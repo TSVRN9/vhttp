@@ -95,10 +95,12 @@ impl Connection {
         &&& c.live_i == o.live_i
         &&& c.live_h == o.live_h
         &&& c.complete == o.complete
+        &&& c.tx_open() == o.tx_open()
         &&& c.crx_i == o.crx_i
         &&& c.crx_h == o.crx_h
         &&& c.crx_1 == o.crx_1
         &&& c.tls_left == o.tls_left
+        &&& c.written_same(o)
         &&& c.events == o.events
         &&& c.cid_updates == o.cid_updates
         &&& c.tokens_registered == o.tokens_registered
@@ -114,13 +116,19 @@ impl Connection {
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
     }
 
-    /// What `tx_frame` keeps of `tls_out`'s two facts.
+    /// What `tx_frame` keeps of the levels: TLS's bytes, and what `live` and `tx_live` read.
     pub(super) proof fn lemma_tx_levels(o: Connection, c: Connection)
         requires
             Connection::tx_frame(o, c),
+            c.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open,
         ensures
             c.tls_out == o.tls_out,
-            c.initial_done() == o.initial_done(),
+            o.initial_done() ==> c.initial_done(),
+            c.live_i == o.live_i,
+            c.live_h == o.live_h,
+            c.complete == o.complete,
+            c.tx_open() == o.tx_open(),
+            c.written_same(o),
     {
         reveal(Connection::tx_frame);
     }
@@ -135,18 +143,6 @@ impl Connection {
     pub(super) proof fn lemma_tx_frame_refl(a: Connection)
         ensures
             Connection::tx_frame(a, a),
-    {
-        reveal(Connection::tx_frame);
-    }
-
-    /// `tx_frame` keeps what `live` reads of the handshake.
-    pub(super) proof fn lemma_tx_frame_live(o: Connection, c: Connection)
-        requires
-            Connection::tx_frame(o, c),
-        ensures
-            c.live_i == o.live_i,
-            c.live_h == o.live_h,
-            c.complete == o.complete,
     {
         reveal(Connection::tx_frame);
     }
@@ -167,12 +163,15 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn dgram_frame(o: Connection, c: Connection) -> bool {
         &&& c.hs_path == o.hs_path
+        &&& c.ids == o.ids
         &&& c.local_tp == o.local_tp
         &&& c.peer_tp == o.peer_tp
         &&& c.complete == o.complete
         &&& c.hs_dl == o.hs_dl
         &&& c.hs_done == o.hs_done
         &&& c.tls_left == o.tls_left
+        &&& c.written_same(o)
+        &&& c.hs_done == o.hs_done
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled

@@ -42,6 +42,14 @@ A citation sits beside the spec fn, ensures or branch that carries the requireme
 `check-quotes.sh` checks the words, and refuses a quote that stops before its clause ends or has under 5 words (whole lines of code or a
 table apart). Quote the whole sentence that holds the MUST.
 
+It also refuses a MUST quoted without the words that limit it (C20): the start of its own sentence, an earlier `For X25519 and X448,`
+of its paragraph, the condition in the sentence that leads its list in, or a bare `In that case,`. Quote those words too, or say
+right under the quote why they hold where the code is:
+
+    // scope: For secp256r1: the only group this server negotiates.
+
+Where a digest of `tools/rfc-quantity-allow.txt` pins the text, the reason goes into `tools/quote-scopes.tsv` instead.
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
     //# An
     //# endpoint that does not support this feature MUST disable it, as

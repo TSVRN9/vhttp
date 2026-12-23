@@ -2,7 +2,13 @@
 //! today's `QuicServer` ensures over it (qs_ensures.rs, written by tools/sc_rel.py from tools/sc_rel/qs.json), and
 //! `QuicServerApi`'s step relations (qs_step.rs). Spec only: no exec fn lives here.
 pub mod qs_ensures;
+pub mod qs_acts;
+pub mod qs_link;
+pub mod qs_taken;
+pub mod qs_gen;
+pub mod qs_held;
 pub mod qs_kp;
 pub mod qs_refused;
 pub mod qs_step;
+pub mod qs_tls;
 pub mod qs_view;

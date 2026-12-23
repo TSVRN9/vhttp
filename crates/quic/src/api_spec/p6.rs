@@ -118,16 +118,6 @@ pub proof fn lemma_resp_count_absent(log: Seq<SpecOutDatagram>, q: PathId)
     }
 }
 
-/// Nothing logged: `resp_ratio_ok` holds.
-pub proof fn lemma_resp_ratio_empty(v: SpecConn)
-    requires
-        v.out_log.len() == 0,
-    ensures
-        resp_ratio_ok(v),
-{
-    reveal(resp_ratio_ok);
-}
-
 /// Path state `a` became `b` with its trace kept or continued: `resp_ok` holds still if `b` owes a response only
 /// where `a` did or had the slack for one.
 pub proof fn lemma_resp_edit(log: Seq<SpecOutDatagram>, a: SpecPath, b: SpecPath, q: PathId)

@@ -1,9 +1,9 @@
 //! `QuicServerG<'a, C, T, H, S>` (fill QT-7, `impl QuicServerApi`): one QUIC+TLS+HTTP/3 connection over any
 //! `H3ServerApi` (the connection's and h3's only door) and any `TlsApi`. `C` and `H` are the connection and h3 types
 //! `S` is built over; the glue never names them (ruling QSG-R1: they stay as parameters, so the shell's
-//! instantiation reads `QuicServerG<Connection, ServerHandshake, H3Conn, H3ServerG<Connection, H3Conn>>`).
+//! instantiation reads `QuicServerG<Connection, TlsServer, H3Conn, H3ServerG<Connection, H3Conn>>`).
 //!
-//! The fields are legacy `QuicServer`'s, with `S` for `H3Server` and `T` for `ServerHandshake`; the view is
+//! The fields are legacy `QuicServer`'s, with `S` for `H3Server` and `T` for `TlsServer`; the view is
 //! `SpecQuicServer`, and `wf` is the callees' `wf` with the glue's invariant over the view (`inv::qsg_inv`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -41,18 +41,26 @@ pub mod inv;
 pub mod keychg;
 pub mod keys;
 pub mod kp;
+pub mod logrx;
 pub mod ops;
+/// The bytes TLS sent are the bytes QUIC was given.
+#[cfg(verus_keep_ghost)]
+pub mod out;
 /// N7 (COORD-R3).
 pub mod paths;
 pub mod pipe;
 pub mod pump;
 pub mod receive;
+#[cfg(verus_keep_ghost)]
+pub mod rx;
 pub mod settle;
 pub mod steps;
 pub mod tls_step;
 pub mod tls_tp;
 
 use inv::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_kp::{lemma_keys_ordered, v_keys_ordered, v_keys_tls};
 
 verus! {
 
@@ -149,13 +157,36 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qs_events(self.view()) <= qs_events_cap(),
             self.view().v_conn_spec().v_updates_spec().len() <= quic::conn::CID_UPDATES_CAP as nat,
             quic::api::conn::conn_inv(self.view().v_conn_spec()),
+            // Clause C (`TlsApi::lemma_wf`).
+            tls::rfc8446::rfc8446_server(self.view().tls.cfg, self.view().tls.tp, self.view().tls.wire),
+            v_tls_fed(self.view()),
+            v_tls_sent(self.view()),
+            // Both sides' transport parameters are those of the handshake (RFC 9001 §8.2).
+            tp_told(self.view().v_conn_spec(), self.view().tls),
+            // The alert TLS failed with is the code the connection closed with (RFC 9001 §4.8).
+            v_tls_failed(self.view()),
+            // The keys of a level that ended are gone (RFC 9001 §4.9.1, §4.9.2).
+            v_keys_dropped(self.view()),
+            // Higher packet numbers go with the same or newer keys, each phase's of TLS's secrets (RFC 9001 §5.5, §6.1, §6.4).
+            v_keys_ordered(self.view()),
+            v_keys_tls(self.view()),
+            self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
     {
         self.s.lemma_wf();
+        reveal(inv::qsg_done_ok);
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(self.s.view().conn);
         let ev = self.s.view().conn.v_events_spec();
         quic::streams::lemma_events_load_eq(quic::recv_stream::event_views(ev));
         assert(quic::recv_stream::event_views(ev).len() == ev.len());
         self.tls.lemma_wf();
+        reveal(rx::qsg_rx_ok);
+        reveal(inv::qsg_known_ok);
+        reveal(inv::ended_ok);
+        out::lemma_out_wf(self.view());
+        lemma_keys_ordered(self.view());
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_tp_known_spec(self.s.view().conn);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(self.s.view().conn, quic::payload::PacketKind::Initial);
+        tls::rfc8446_run::lemma_alert_code(self.view().tls.cfg, self.view().tls.tp, self.view().tls.wire);
         lemma_qs_mem_parts();
         if crate::qsg::tls_tp::tp_open(self.tls.view().hs) {
             // No streams yet, so the parser's bytes are in their share.
@@ -167,11 +198,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
 
 } // verus!
 
-type OwnProbe = QuicServerG<'static, quic::conn::Connection, tls::hs_exec::ServerHandshake<'static>, h3::conn::H3Conn,
+type OwnProbe = QuicServerG<'static, quic::conn::Connection, tls::recorded::TlsServer<'static>, h3::conn::H3Conn,
     quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>;
 const _: () = assert!(
     core::mem::size_of::<OwnProbe>() <= core::mem::size_of::<quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>()
-        + core::mem::size_of::<tls::hs_exec::ServerHandshake<'static>>() + QSG_OWN_BYTES
+        + core::mem::size_of::<tls::recorded::TlsServer<'static>>() + QSG_OWN_BYTES
 );
 
 // Duvet exceptions the old `quictls::server` carried (moved here by the cutover, unchanged): what RFC 8446 and RFC 9001

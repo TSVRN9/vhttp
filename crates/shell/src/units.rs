@@ -109,15 +109,14 @@ pub open spec fn hs_slot_ok(s: SpecSlot, c: ConnId, timers: Map<ConnId, u64>) ->
 /// The view `boot` leaves: the history `[Start { cfg }]`, no slot, the clock at 0 (`lemma_server_ok_boot`'s start).
 pub open spec fn booted(s: SpecServer) -> bool {
     &&& s.hist == seq![Ev::Start { cfg: s.cfg }]
-    &&& s.slots == Map::<ConnId, SpecSlot>::empty()
-    &&& s.last_now == 0
+    &&& first_view(s)
     &&& !s.stop
 }
 
 /// What `record` takes: an `Io` observation `observe_ok` admits, a clock read with its monotone `now`.
 pub open spec fn observable(e: Ev, last_now: u64) -> bool {
     match e {
-        Ev::Clock { read, now } => now == if read > last_now {
+        Ev::Clock { read, now, .. } => now == if read > last_now {
             read
         } else {
             last_now
@@ -577,11 +576,11 @@ pub open spec fn sat_hs(q: SpecQuicServer) -> SpecQuicServer {
 /// (`sat_QuicServerApi`). `slots_sound` is each connection's own invariant (`QuicServerApi::lemma_wf`), so with a slot it
 /// is met where that connection meets it; `pump_less` binds only a pump of an ended connection.
 #[allow(non_snake_case)]
-pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Addr, q: SpecQuicServer, c: ConnId)
+pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId)
     ensures
         ({
-            let s0 = sat_boot_view(cfg, route);
-            let e = Ev::Clock { read: 7, now: 7 };
+            let s0 = sat_boot_view(cfg, quic::api::route::route_empty());
+            let e = Ev::Clock { read: 7, now: 7, slept: None };
             let s1 = SpecServer { hist: s0.hist.push(e), last_now: 7, ..s0 };
             let rnd = Seq::new(RAND_POOL as nat, |i: int| 0u8);
             let s2 = SpecServer { hist: s0.hist.push(Ev::Recv { now: 0, from, bytes: Seq::empty() }), ..s0 };
@@ -624,8 +623,9 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
                 }
         }),
 {
+    let route = quic::api::route::route_empty();
     let s0 = sat_boot_view(cfg, route);
-    let e = Ev::Clock { read: 7, now: 7 };
+    let e = Ev::Clock { read: 7, now: 7, slept: None };
     let s1 = SpecServer { hist: s0.hist.push(e), last_now: 7, ..s0 };
     let rnd = Seq::new(RAND_POOL as nat, |i: int| 0u8);
     let s2 = SpecServer { hist: s0.hist.push(Ev::Recv { now: 0, from, bytes: Seq::empty() }), ..s0 };

@@ -62,9 +62,22 @@ pub struct SpecKeyPhase {
     pub sent: nat,
     /// Received packets that failed authentication, all keys and levels, the connection's lifetime (§6.6).
     pub failed: nat,
-    /// The peer's update this phase began with, not yet acknowledged in a packet under the current keys: its
-    /// triggering packet number (§6.2).
+    /// The peer's update this phase began with, while no packet under the current keys has acknowledged a packet of the
+    /// phase: its triggering packet number (§6.2).
     pub unacked_update: Option<u64>,
+    /// The number of key updates before this phase, so `gen % 2` is the Key Phase bit (RFC 9001 §6).
+    pub gen: nat,
+    /// The highest number opened so far, 0 before any,
+    pub top: u64,
+    /// the highest opened with keys before the current ones,
+    pub top_prev: u64,
+    /// and the highest opened with keys before the previous ones.
+    pub top_older: u64,
+    /// Every packet opened and accepted, in the order they came: its number, and the phase whose receive keys opened it. (One
+    /// refused with KEY_UPDATE_ERROR ends the connection and is not among them.)
+    pub rx: Seq<(u64, nat)>,
+    /// Every packet protected, in the order they went: its number, and the phase whose send keys protected it.
+    pub tx: Seq<(u64, nat)>,
 }
 
 /// The header protection key never changes across phases (RFC 9001 §6: "The header protection keys are not
@@ -73,11 +86,71 @@ pub open spec fn hp_same(a: SpecKeyPair, b: SpecKeyPair) -> bool {
     a.rx.hp == b.rx.hp && a.tx.hp == b.tx.hp
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.5
+//# Once an endpoint successfully receives a packet with a given packet
+//# number, it MUST discard all packets in the same packet number space
+//# with higher packet numbers if they cannot be successfully unprotected
+//# with either the same key, or -- if there is a key update -- a
+//# subsequent packet protection key; see Section 6.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# An endpoint that successfully removes protection with old
+//# keys when newer keys were used for packets with lower packet numbers
+//# MUST treat this as a connection error of type KEY_UPDATE_ERROR.
+/// Of the packets opened, whatever order they came in, a higher number went with the same or newer keys: §5.5's discard, and
+/// §6.4's case is refused (`kp_late`).
+pub open spec fn rx_ordered(rx: Seq<(u64, nat)>) -> bool {
+    forall|i: int, j: int| 0 <= i < rx.len() && 0 <= j < rx.len() && (#[trigger] rx[i]).0 < (#[trigger] rx[j]).0 ==> rx[i].1
+        <= rx[j].1
+}
+
+/// `t` is the highest number of `rx` opened with the keys of a phase before `g`, 0 if none was.
+#[verifier::opaque]
+pub open spec fn top_of(rx: Seq<(u64, nat)>, t: u64, g: int) -> bool {
+    &&& forall|i: int| 0 <= i < rx.len() && (#[trigger] rx[i]).1 < g ==> rx[i].0 <= t
+    &&& t > 0 ==> exists|i: int| 0 <= i < rx.len() && (#[trigger] rx[i]).1 < g && rx[i].0 == t
+}
+
+/// The receive keys of phase `i` are held in phase `gen` (`prev`: the previous phase's are).
+pub open spec fn rx_held(gen: nat, prev: bool, i: nat) -> bool {
+    i == gen || i + 1 == gen && prev
+}
+
+/// Some packet of a phase after `i` was opened.
+pub open spec fn rx_after(rx: Seq<(u64, nat)>, i: nat) -> bool {
+    exists|j: int| 0 <= j < rx.len() && (#[trigger] rx[j]).1 > i
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST retain old keys until it has successfully
+//# unprotected a packet sent using the new keys.
+/// The packets opened (`rx`) and protected (`tx`) up to phase `gen`, its Key Phase bit `phase` and its lowest number received
+/// `first_rx`; `prev`: the receive keys of the phase before are held; `t`: `top`, `top_prev` and `top_older`. Receive keys are gone only once a packet of a newer
+/// phase was opened (§6.1), and a packet is protected with the keys of the newest phase so far (§6.4).
+#[verifier::opaque]
+pub open spec fn kp_history(phase: bool, gen: nat, prev: bool, first_rx: Option<u64>, t: (u64, u64, u64), rx: Seq<(u64, nat)>,
+    tx: Seq<(u64, nat)>) -> bool {
+    &&& phase == (gen % 2 == 1)
+    &&& prev ==> gen >= 1
+    &&& rx_ordered(rx)
+    &&& top_of(rx, t.0, gen as int + 1)
+    &&& top_of(rx, t.1, gen as int)
+    &&& top_of(rx, t.2, gen - 1)
+    &&& forall|i: int| 0 <= i < rx.len() ==> (#[trigger] rx[i]).1 <= gen && (rx[i].1 == gen ==> (first_rx matches Some(f) && f
+        <= rx[i].0))
+    &&& first_rx is Some ==> exists|i: int| 0 <= i < rx.len() && (#[trigger] rx[i]).1 == gen
+    &&& forall|i: nat| i <= gen && !#[trigger] rx_held(gen, prev, i) ==> rx_after(rx, i)
+    &&& forall|i: int| 0 <= i < tx.len() ==> (#[trigger] tx[i]).1 <= gen
+    &&& forall|i: int, j: int| 0 <= i < j < tx.len() ==> (#[trigger] tx[i]).1 <= (#[trigger] tx[j]).1
+}
+
 /// The invariants every `KeyPhaseApi` state keeps.
 pub open spec fn kp_inv(v: SpecKeyPhase) -> bool {
     &&& hp_same(v.cur, v.next)
     &&& v.prev_rx matches Some(k) ==> k.hp == v.cur.rx.hp
     &&& v.sent < conf_limit()
+    // the packet that began the phase is one of the phase
+    &&& v.unacked_update matches Some(t) ==> (v.first_rx matches Some(f) && f <= t)
+    &&& kp_history(v.phase, v.gen, v.prev_rx is Some, v.first_rx, (v.top, v.top_prev, v.top_older), v.rx, v.tx)
 }
 
 /// The state at the handshake's end: phase 0, nothing sent or received in it.
@@ -93,6 +166,12 @@ pub open spec fn kp_init(cur: SpecKeyPair, next: SpecKeyPair) -> SpecKeyPhase {
         sent: 0,
         failed: 0,
         unacked_update: None,
+        gen: 0,
+        top: 0,
+        top_prev: 0,
+        top_older: 0,
+        rx: Seq::empty(),
+        tx: Seq::empty(),
     }
 }
 
@@ -130,6 +209,35 @@ pub open spec fn sel_keys(v: SpecKeyPhase, sel: KeySel) -> SpecKeys {
     SpecKeys { key: k.key, iv: k.iv, hp: v.cur.rx.hp }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# An endpoint that successfully removes protection with old
+//# keys when newer keys were used for packets with lower packet numbers
+//# MUST treat this as a connection error of type KEY_UPDATE_ERROR.
+/// §6.4's error, whichever of the two packets came first: packet `pn`, opened with the keys `sel` names, is numbered below one
+/// opened with older keys. (The other order, a higher number with older keys, is never opened: `key_sel` tries the previous keys
+/// only below every number of the current phase.)
+pub open spec fn kp_late(v: SpecKeyPhase, sel: KeySel, pn: u64) -> bool {
+    pn < match sel {
+        KeySel::Cur => v.top_prev,
+        KeySel::Next => v.top,
+        KeySel::Prev => v.top_older,
+    }
+}
+
+/// A packet opened that ends the connection with KEY_UPDATE_ERROR: §6.2's second update, or §6.4's order (`kp_late`).
+pub open spec fn kp_refused(v: SpecKeyPhase, sel: KeySel, pn: u64) -> bool {
+    sel is Next && v.unacked_update is Some || kp_late(v, sel, pn)
+}
+
+/// The higher of two packet numbers.
+pub open spec fn pn_max(a: u64, b: u64) -> u64 {
+    if a < b {
+        b
+    } else {
+        a
+    }
+}
+
 /// A 1-RTT packet's header with protection removed (Packet Number field at `o`).
 pub open spec fn unmasked(pkt: Seq<u8>, o: nat, hp: Seq<u8>) -> Seq<u8> {
     crate::hp::rfc_hp_remove(pkt, o, crate::hp::rfc_hp_mask(hp, crate::hp::rfc_sample(pkt, o)))
@@ -157,9 +265,11 @@ pub open spec fn kp_pn(pkt: Seq<u8>, o: nat, hp: Seq<u8>, largest: Option<u64>) 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.3
 //# For this reason, endpoints MUST be able to retain two sets of packet
 //# protection keys for receiving packets: the current and the next.
+// scope: For this reason: the peer may update its keys at any time once the last update is acknowledged.
 /// `rfc_unprotect_at`'s 1-RTT case under key update (4d replaces its `rfc_open(.., kp.rx, ..)` with this): the packet
 /// opened with `key_sel`'s keys, with the selection; a packet that opens with the next keys while the peer's last
-/// update is unacknowledged is the MAY above, taken (ruling CONN-IF2-R3, quinn's choice): `Err(KEY_UPDATE_ERROR)`.
+/// update is unacknowledged is the MAY above, taken (ruling CONN-IF2-R3, quinn's choice): `Err(KEY_UPDATE_ERROR)`, as is one
+/// out of §6.4's order.
 pub open spec fn rfc_open_1rtt(pkt: Seq<u8>, o: nat, v: SpecKeyPhase, largest: Option<u64>) -> Option<
     (u64, Result<Seq<SpecFrame>, u64>, KeySel),
 > {
@@ -169,7 +279,7 @@ pub open spec fn rfc_open_1rtt(pkt: Seq<u8>, o: nat, v: SpecKeyPhase, largest: O
         Some((pn, r)) => Some(
             (
                 pn,
-                if sel is Next && v.unacked_update is Some {
+                if kp_refused(v, sel, pn) {
                     Err(KEY_UPDATE_ERROR)
                 } else {
                     r
@@ -194,13 +304,19 @@ pub open spec fn allowed_key_update_err(unacked: bool, next: bool) -> bool {
 //# Packets with higher packet numbers MUST be protected with either the
 //# same or newer packet protection keys than packets with lower packet
 //# numbers.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# An endpoint that successfully removes protection with old
+//# keys when newer keys were used for packets with lower packet numbers
+//# MUST treat this as a connection error of type KEY_UPDATE_ERROR.
 /// `KeyPhaseApi::open_1rtt`'s errors: the packet's own (`rfc_open`'s transcription of RFC 9000 §12.4, §17.3.1, passed
-/// as `payload`) or a consecutive key update.
-pub open spec fn allowed_open_1rtt_err(c: u64, payload: Option<u64>, unacked: bool, next: bool) -> bool {
+/// as `payload`), a consecutive key update, or a packet number out of the keys' order.
+pub open spec fn allowed_open_1rtt_err(c: u64, payload: Option<u64>, unacked: bool, next: bool, late: bool) -> bool {
     ||| payload  // rfc-quantity: payload: the error rfc_open gives the packet (RFC 9000 §12.4 frame errors, §17.3.1 reserved bits), the RFC transcription the pipeline already returns
         == Some(c)  // rfc-quantity: c: the code returned, which must be the packet's own error (RFC 9000 §12.4, §17.3.1)
     ||| c == KEY_UPDATE_ERROR  // rfc-quantity: c: the code returned, RFC 9001 §6.2's KEY_UPDATE_ERROR (0x0e, §20.1 of RFC 9000)
         && allowed_key_update_err(unacked, next)
+    ||| c == KEY_UPDATE_ERROR  // rfc-quantity: c: the code returned, RFC 9001 §6.4's KEY_UPDATE_ERROR (0x0e, §20.1 of RFC 9000)
+        && late  // rfc-quantity: late: RFC 9001 §6.4's "newer keys were used for packets with lower packet numbers", the packet opened is numbered below one opened with older keys (kp_late, SpecKeyPhase::top_prev, top, top_older)
 }
 
 /// `now` plus three times the PTO.
@@ -233,6 +349,12 @@ pub open spec fn rotated(v: SpecKeyPhase, nn: SpecKeyPair, now: u64, pto: u64) -
         sent: 0,
         failed: v.failed,
         unacked_update: None,
+        gen: v.gen + 1,
+        top: v.top,
+        top_prev: v.top,
+        top_older: v.top_prev,
+        rx: v.rx,
+        tx: v.tx,
     }
 }
 
@@ -249,8 +371,8 @@ pub open spec fn rotated(v: SpecKeyPhase, nn: SpecKeyPair, now: u64, pto: u64) -
 /// The receive step of one 1-RTT packet whose open gave `r` (`rfc_open_1rtt`): a failure counts (§6.6); a packet of the
 /// current keys sets the phase's first received number; one of the next keys rotates (both directions, so the next
 /// packet we send, and so the next ACK, is under the new keys: §6.2's "MUST be updated before sending an
-/// acknowledgment") and records the update as unacknowledged; a KEY_UPDATE_ERROR or a previous-key packet changes
-/// nothing.
+/// acknowledgment") and records the update as unacknowledged; a previous-key packet only joins the history. Each raises the
+/// highest number opened with its keys; a KEY_UPDATE_ERROR (`kp_refused`) changes nothing.
 pub open spec fn kp_rx_step(
     old: SpecKeyPhase,
     new: SpecKeyPhase,
@@ -261,8 +383,12 @@ pub open spec fn kp_rx_step(
 ) -> bool {
     match r {
         None => new == SpecKeyPhase { failed: old.failed + 1, ..old },
-        Some((pn, res, sel)) => match sel {
+        Some((pn, res, sel)) => if kp_refused(old, sel, pn) {
+            new == old
+        } else {
+            match sel {
             KeySel::Cur => new == SpecKeyPhase {
+                top: pn_max(old.top, pn),
                 first_rx: Some(
                     match old.first_rx {
                         Some(f) => if pn < f {
@@ -278,14 +404,23 @@ pub open spec fn kp_rx_step(
                 } else {
                     old.prev_until
                 },
+                rx: old.rx.push((pn, old.gen)),
                 ..old
             },
-            KeySel::Prev => new == old,
-            KeySel::Next => if old.unacked_update is Some {
-                new == old
-            } else {
-                new == SpecKeyPhase { first_rx: Some(pn), unacked_update: Some(pn), ..rotated(old, nn, now, pto) }
+            KeySel::Prev => new == SpecKeyPhase {
+                top: pn_max(old.top, pn),
+                top_prev: pn_max(old.top_prev, pn),
+                rx: old.rx.push((pn, (old.gen - 1) as nat)),
+                ..old
             },
+            KeySel::Next => new == SpecKeyPhase {
+                first_rx: Some(pn),
+                unacked_update: Some(pn),
+                top: pn_max(old.top, pn),
+                rx: old.rx.push((pn, old.gen + 1)),
+                ..rotated(old, nn, now, pto)
+            },
+            }
         },
     }
 }
@@ -314,13 +449,24 @@ pub open spec fn acks_through(fs: Seq<SpecFrame>, t: u64) -> bool {
     exists|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::Ack(a) && crate::ack::ack_contains(a, t))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST NOT initiate a subsequent key update
+//# unless it has received an acknowledgment for a packet that was sent
+//# protected with keys from the current key phase.
+/// A packet's frames acknowledge a packet numbered `f` or above. With `f` the lowest number received under the current
+/// keys that is a packet of the phase (§6.4: no higher number is under older keys), so from here on the peer may update
+/// again. The packet that began the phase need not be the one: it may never be acknowledged (the connection drops it, or
+/// its range is not sent), and the peer may not wait for it.
+pub open spec fn acks_from(fs: Seq<SpecFrame>, f: u64) -> bool {
+    exists|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::Ack(a) && f <= a.largest)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
 //# Endpoints MUST count the number of encrypted packets for each set of
 //# keys.
 /// For the 1-RTT keys only: the Initial and Handshake keys' count is their packet number, which ends at 2^23 (`pn_end`).
 /// The send step of one 1-RTT packet `p` under the current keys: counted, the phase's first sent number set, and the
-/// peer's update acknowledged once `p` carries an ACK of its trigger (§6.2: "the endpoint signals that the key update
-/// is complete").
+/// peer's update acknowledged once `p` acknowledges a packet of the phase (`acks_from`).
 pub open spec fn kp_tx_step(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPacket) -> bool {
     new == SpecKeyPhase {
         sent: old.sent + 1,
@@ -331,13 +477,14 @@ pub open spec fn kp_tx_step(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPack
             },
         ),
         unacked_update: match old.unacked_update {
-            Some(t) => if acks_through(p.frames, t) {
+            Some(t) => if old.first_rx matches Some(f) && acks_from(p.frames, f) {
                 None
             } else {
                 Some(t)
             },
             None => None,
         },
+        tx: old.tx.push((p.pn, old.gen)),
         ..old
     }
 }
@@ -443,9 +590,10 @@ pub proof fn lemma_allowed_key_update_err_rejects()
 
 pub proof fn lemma_allowed_open_1rtt_err_rejects()
     ensures
-        !allowed_open_1rtt_err(KEY_UPDATE_ERROR, None, false, true),
-        !allowed_open_1rtt_err(0x0a, Some(0x07), true, true),
-        allowed_open_1rtt_err(0x0a, Some(0x0a), false, false),
+        !allowed_open_1rtt_err(KEY_UPDATE_ERROR, None, false, true, false),
+        !allowed_open_1rtt_err(0x0a, Some(0x07), true, true, true),
+        allowed_open_1rtt_err(0x0a, Some(0x0a), false, false, false),
+        allowed_open_1rtt_err(KEY_UPDATE_ERROR, None, false, false, true),
 {
 }
 
@@ -478,7 +626,7 @@ pub proof fn lemma_may_initiate_rejects(cur: SpecKeyPair, next: SpecKeyPair, nn:
     ensures
         ({
             let w = SpecKeyPhase { first_tx: Some(7), sent: ku_close_at(), ..rotated(kp_init(cur, next), nn, 0, 1) };
-            let x = SpecKeyPhase { first_rx: Some(5), prev_until: 9, ..w };
+            let x = SpecKeyPhase { first_rx: Some(5), prev_until: 9, top: 5, rx: seq![(5, 1)], ..w };
             &&& kp_inv(w)
             &&& !may_initiate(w, true, Some(7), 3)
             &&& may_initiate_by_clock(w, true, Some(7), 3, 3)
@@ -509,6 +657,11 @@ pub proof fn lemma_may_initiate_rejects(cur: SpecKeyPair, next: SpecKeyPair, nn:
                 &&& kp_timeout_step(r, r, t)
             },
 {
+    reveal(kp_history);
+    reveal(top_of);
+    assert(seq![(5u64, 1nat)][0] == (5u64, 1nat));
+    let x = seq![(5u64, 1nat)];
+    assert(x[0].1 == 1);
 }
 
 /// `key_sel` reaches every key: the current bit, an old packet with previous keys held, a new packet otherwise.

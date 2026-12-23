@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/reassembly.rs b/crates/quic/src/reassembly.rs
-index f7b22324c..595861a8e 100644
+index c7ed19670..c560a7954 100644
 --- a/crates/quic/src/reassembly.rs
 +++ b/crates/quic/src/reassembly.rs
-@@ -823,7 +823,7 @@ impl Reassembly {
+@@ -901,7 +901,7 @@ impl Reassembly {
          if data.len() > 0 {
              self.r.insert_bytes_b(off, data, Tracked(bud));
          }

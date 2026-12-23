@@ -122,14 +122,12 @@ pub open spec fn rfc_alpn(d: Seq<u8>) -> Option<Seq<Seq<u8>>> {
 
 // RFC 6066 §3: `ServerName server_name_list<1..2^16-1>`, each `NameType name_type;` then
 // `opaque HostName<1..2^16-1>` for host_name(0); any other type is `opaque<0..2^16-1>`.
-// RFC 6066 §3: "The ServerNameList MUST NOT contain more than one name of the same name_type."
-// A second host_name is rejected here (decode_error upstream).
-/// The host_name in the `ServerName`s filling `b`, if the list is well formed.
-pub open spec fn rfc_sn_list(b: Seq<u8>) -> Option<Option<Seq<u8>>>
+/// The host_names in the `ServerName`s filling `b`, in order, if the list is well formed.
+pub open spec fn rfc_sn_list(b: Seq<u8>) -> Option<Seq<Seq<u8>>>
     decreases b.len(),
 {
     if b.len() == 0 {
-        Some(None)
+        Some(seq![])
     } else {
         match rfc_vec(b.skip(1), if b[0] == 0 { 1nat } else { 0nat }, 0xffff) {
             None => None,
@@ -137,14 +135,40 @@ pub open spec fn rfc_sn_list(b: Seq<u8>) -> Option<Option<Seq<u8>>>
                 None => None,
                 Some(tail) => if b[0] != 0 {
                     Some(tail)
-                } else if tail is Some {
-                    None
                 } else {
-                    Some(Some(x))
+                    Some(seq![x] + tail)
                 },
             },
         }
     }
+}
+
+/// The host_names of a server_name body, if it is well formed.
+pub open spec fn rfc_host_names(d: Seq<u8>) -> Option<Seq<Seq<u8>>> {
+    match rfc_vec_exact(d, 1, 0xffff) {
+        Some(c) => rfc_sn_list(c),
+        None => None,
+    }
+}
+
+/// The first of the host_names `h`.
+pub open spec fn sn_first(h: Seq<Seq<u8>>) -> Option<Seq<u8>> {
+    if h.len() == 0 {
+        None
+    } else {
+        Some(h[0])
+    }
+}
+
+// RFC 6066 §3: "The ServerNameList MUST NOT contain more than one name of the same name_type."
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6
+//# Peers which receive a message which is syntactically correct but
+//# semantically invalid (e.g., a DHE share of p - 1, or an invalid enum)
+//# MUST terminate the connection with an "illegal_parameter" alert.
+/// A well formed server_name body with two host_names, the one name_type RFC 6066 defines: the syntax holds, so this is
+/// illegal_parameter and not decode_error. Names of an unknown type are skipped, however many.
+pub open spec fn rfc_sn_twice(d: Seq<u8>) -> bool {
+    rfc_host_names(d) matches Some(h) && h.len() > 1
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
@@ -153,8 +177,8 @@ pub open spec fn rfc_sn_list(b: Seq<u8>) -> Option<Option<Seq<u8>>>
 // by construction: parsed and exposed as ClientHello.server_name; a single-certificate
 // server is not capable of using it, so nothing is acknowledged (Decision 11).
 pub open spec fn rfc_server_name(d: Seq<u8>) -> Option<Option<Seq<u8>>> {
-    match rfc_vec_exact(d, 1, 0xffff) {
-        Some(c) => rfc_sn_list(c),
+    match rfc_host_names(d) {
+        Some(h) => Some(sn_first(h)),
         None => None,
     }
 }
@@ -391,52 +415,98 @@ pub fn parse_alpn(d: &[u8]) -> (r: Option<Vec<Vec<u8>>>)
     }
 }
 
-fn parse_sn_list(b: &[u8]) -> (r: Option<Option<Vec<u8>>>)
+/// `b`'s host_names, of which `hs` are read up to `pos`.
+#[verifier::opaque]
+spec fn sn_from(b: Seq<u8>, pos: int, hs: Seq<Seq<u8>>) -> Option<Seq<Seq<u8>>> {
+    match rfc_sn_list(b.skip(pos)) {
+        None => None,
+        Some(t) => Some(hs + t),
+    }
+}
+
+/// The first host_name and whether there is another.
+#[verifier::spinoff_prover]
+fn parse_sn_list(b: &[u8]) -> (r: Option<(Option<Vec<u8>>, bool)>)
     ensures
-        r.deep_view() == rfc_sn_list(b@),
+        match r {
+            None => rfc_sn_list(b@) is None,
+            Some((first, twice)) => rfc_sn_list(b@) matches Some(h) && first.deep_view() == sn_first(h) && twice == (h.len()
+                > 1),
+        },
 {
+    hide(rfc_sn_list);
+    hide(rfc_vec);
     let mut first: Option<Vec<u8>> = None;
+    let mut twice = false;
     let mut pos: usize = 0;
-    assert(b@.skip(0) =~= b@);
+    let ghost mut hs: Seq<Seq<u8>> = seq![];
+    assert(rfc_sn_list(b@) == sn_from(b@, 0, hs)) by {
+        reveal(sn_from);
+        assert(b@.skip(0) =~= b@);
+        if let Some(t) = rfc_sn_list(b@) {
+            assert(hs + t =~= t);
+        }
+    }
     while pos < b.len()
         invariant
             pos <= b@.len(),
-            rfc_sn_list(b@) == match rfc_sn_list(b@.skip(pos as int)) {
-                None => None,
-                Some(t) => if first is Some {
-                    if t is Some {
-                        None
-                    } else {
-                        Some(first.deep_view())
-                    }
-                } else {
-                    Some(t)
-                },
-            },
+            first.deep_view() == sn_first(hs),
+            twice == (hs.len() > 1),
+            rfc_sn_list(b@) == sn_from(b@, pos as int, hs),
         decreases b@.len() - pos,
     {
-        let ghost t = b@.skip(pos as int);
         let is_host = b[pos] == 0;
-        assert(t.skip(1) =~= b@.skip(pos + 1));
+        let ghost w = rfc_vec(b@.skip(pos + 1), if is_host { 1nat } else { 0nat }, 0xffff);
+        // one ServerName of `rfc_sn_list`
+        assert(match w {
+            None => sn_from(b@, pos as int, hs) is None,
+            Some((x, rest)) => forall|e: int|
+                0 <= e <= b@.len() && rest == #[trigger] b@.skip(e) ==> sn_from(b@, pos as int, hs) == sn_from(
+                    b@,
+                    e,
+                    if is_host { hs.push(x) } else { hs },
+                ),
+        }) by {
+            reveal(sn_from);
+            reveal_with_fuel(rfc_sn_list, 1);
+            assert(b@.skip(pos as int).skip(1) =~= b@.skip(pos + 1));
+            if let Some((x, rest)) = w {
+                if let Some(u) = rfc_sn_list(rest) {
+                    assert(hs + (seq![x] + u) =~= hs.push(x) + u);
+                }
+            }
+        }
         let (s, e) = match read_vec(b, pos + 1, if is_host { 1 } else { 0 }, 0xffff) {
             Some(se) => se,
             None => return None,
         };
         if is_host {
             if first.is_some() {
-                return None;
+                twice = true;
+            } else {
+                first = Some(slice_to_vec(slice_subrange(b, s, e)));
             }
-            first = Some(slice_to_vec(slice_subrange(b, s, e)));
+            proof {
+                hs = hs.push(b@.subrange(s as int, e as int));
+            }
         }
         pos = e;
     }
-    assert(b@.skip(pos as int) =~= seq![]);
-    Some(first)
+    assert(sn_from(b@, pos as int, hs) == Some(hs)) by {
+        reveal(sn_from);
+        reveal_with_fuel(rfc_sn_list, 1);
+        assert(b@.skip(pos as int) =~= seq![]);
+        assert(hs + seq![] =~= hs);
+    }
+    Some((first, twice))
 }
 
-pub fn parse_server_name(d: &[u8]) -> (r: Option<Option<Vec<u8>>>)
+pub fn parse_server_name(d: &[u8]) -> (r: Option<(Option<Vec<u8>>, bool)>)
     ensures
-        r.deep_view() == rfc_server_name(d@),
+        match r {
+            None => rfc_server_name(d@) is None,
+            Some((first, twice)) => rfc_server_name(d@) == Some(first.deep_view()) && twice == rfc_sn_twice(d@),
+        },
 {
     match read_exact(d, 1, 0xffff) {
         None => None,

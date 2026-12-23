@@ -1090,6 +1090,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             g.q.lemma_wf();
             assert(quic::h3_server_api::h3s_held_ok(g.q.view().h3s));
             quictls::api::lemma_hs_dl(q0, g.q.view());
+            quictls::api::lemma_key_step(q0, g.q.view());
             lemma_slot_hs(v0, cc, g.q.view());
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);

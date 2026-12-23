@@ -2424,7 +2424,7 @@ impl RecSpaces {
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
             rec_step_burst_reset(old(self).view(), final(self).view()),
-            burst_ok(final(self).view()),
+            forall|full: bool| #[trigger] burst_ok(final(self).view(), full),
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= x_rec(0),
     {

@@ -6,6 +6,79 @@ use super::*;
 
 verus! {
 
+/// At most an ACK, which is no HANDSHAKE_DONE, and what it leaves of `room`.
+proof fn lemma_start_ok(a: Seq<SpecFrame>, k: PacketKind, left: nat, room: nat)
+    requires
+        tx_frames(a, k, a.len() as int, left, room),
+        a.len() <= 1,
+        a.len() == 1 ==> a[0] is Ack,
+    ensures
+        hd_ok(a, false),
+        left <= room,
+{
+}
+
+/// `tx_frames` with less left, or more room.
+proof fn lemma_tx_slack(a: Seq<SpecFrame>, k: PacketKind, base: int, left: nat, room: nat, left2: nat, room2: nat)
+    requires
+        tx_frames(a, k, base, left, room),
+        left2 + room <= left + room2,
+    ensures
+        tx_frames(a, k, base, left2, room2),
+{
+}
+
+/// A PING after the frames `a` is no HANDSHAKE_DONE.
+proof fn lemma_ping_hd(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
+    requires
+        hd_ok(a, false),
+        extends(a, b),
+        b.len() == a.len() + 1,
+        b.last() == SpecFrame::Ping,
+    ensures
+        hd_ok(b, false),
+{
+    assert forall|i: int| 0 <= i < b.len() implies !(#[trigger] b[i] is HandshakeDone) by {
+        if i < a.len() {
+            assert(b[i] == a[i]);
+        }
+    }
+}
+
+/// A PING after the packet's ACK, if it has one: one byte of `left`, no piece (split from `ping_start` for the rlimit).
+#[verifier::spinoff_prover]
+fn place_ping(fs: &mut Vec<Frame>, left: &mut usize, Ghost(k): Ghost<PacketKind>, Ghost(rp): Ghost<RecvPns>, Ghost(room): Ghost<nat>)
+    requires
+        old(fs)@.len() <= 1,
+        *old(left) >= 1,
+        tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, *old(left) as nat, room),
+        ack_ok(frames_view(old(fs)@), rp),
+        hd_ok(frames_view(old(fs)@), false),
+    ensures
+        tx_frames(frames_view(final(fs)@), k, old(fs)@.len() as int, *final(left) as nat, room),
+        extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+        frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
+        final(fs)@.len() == old(fs)@.len() + 1,
+        frames_view(final(fs)@).last() is Ping,
+        *final(left) + 1 == *old(left),
+        ack_ok(frames_view(final(fs)@), rp),
+        hd_ok(frames_view(final(fs)@), false),
+{
+    hide(hd_ok);
+    let ghost sf0 = frames_view(fs@);
+    proof {
+        wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_PING);
+        assert(spec_frame_bytes(SpecFrame::Ping).len() == 1);
+    }
+    let placed = try_place(Frame::Ping, left, fs, Ghost(k), Ghost(fs@.len() as int), Ghost(room));
+    proof {
+        assert(placed);
+        lemma_tx_slack(frames_view(fs@), k, sf0.len() as int, *left as nat, room, 0, room);
+        lemma_ack_ok_extends(sf0, frames_view(fs@), rp, k, room);
+        lemma_ping_hd(sf0, frames_view(fs@));
+    }
+}
+
 impl Connection {
     /// QC6CUT5-R1: an owed probe of space `k` fits the datagram the next `poll_transmit` builds: the space is live with
     /// a packet number left (§12.3), the active path's MTU did not fail, its amplification budget leaves a byte of
@@ -32,12 +105,12 @@ impl Connection {
         self.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.probe_fits(k) ==> !self.probe_owed_spec(k)
     }
 
-    /// ruling POLLC-R1: an owed stream frame fits the datagram the next `poll_transmit` builds: the 1-RTT space live
-    /// with a packet number left (§12.3), the active path's MTU not failed, a record slot with the window's room
-    /// (`rec_room_ok`), and room at the active path's budget for the largest ACK, a PING and `POLL_MIN` bytes (in which
+    /// ruling POLLC-R1: an owed stream frame fits the datagram the next `poll_transmit` builds: 1-RTT packets may be sent
+    /// (`tx_open`, before the handshake completes too), with a packet number left (§12.3), the active path's MTU not
+    /// failed, a record slot with the window's room (`rec_room_ok`), and room at the active path's budget for the largest ACK, a PING and `POLL_MIN` bytes (in which
     /// `Streams::poll_frames` always sends an owed frame).
     pub open(super) spec fn stream_fits(&self) -> bool {
-        &&& self.live(PacketKind::OneRtt)
+        &&& self.tx_open()
         &&& self.sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX
         &&& !self.paths.mtu_failed_spec(self.paths.active_spec())
         &&& self.rec_room_ok(PacketKind::OneRtt)
@@ -56,7 +129,7 @@ impl Connection {
     /// No owed HANDSHAKE_DONE and no owed stream frame (`Streams::tx_clear`): what a `poll_transmit` that sends nothing
     /// leaves when a 1-RTT packet fits (`streams_out`).
     pub open(super) spec fn owed_clear(&self) -> bool {
-        &&& !(self.hs_done is Pending)
+        &&& self.complete ==> !(self.hs_done is Pending)
         &&& self.streams matches Some(s) ==> s.tx_clear()
     }
 
@@ -71,9 +144,58 @@ impl Connection {
     /// §4.1.2, RFC 9000 §13.3) and no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
-    /// 9000 §3.1, §3.5, §4, §13.3).
+    /// 9000 §3.1, §3.5, §4, §13.3). Nor, on the same condition, an owed HANDSHAKE_DONE (`owed_clear`).
     pub open(super) spec fn streams_out(&self) -> bool {
         self.lc.phase_spec() is Open && self.stream_fits() ==> self.owed_clear()
+    }
+
+    /// Both CRYPTO send contexts are `o`'s.
+    pub open(super) spec fn ctxs_same(&self, o: Connection) -> bool {
+        self.ctx_i == o.ctx_i && self.ctx_h == o.ctx_h
+    }
+
+    /// Level `k` owes the peer handshake bytes a packet may carry now: a lost range, bytes never sent (`dat_due_spec`: the cap
+    /// on ranges and the slots for short pieces let them go), or any of the two while nothing of the level is in flight.
+    pub open(super) spec fn crypto_due(&self, k: PacketKind) -> bool {
+        match k {
+            PacketKind::Initial => ctx_due(self.ctx_i),
+            PacketKind::Handshake => ctx_due(self.ctx_h),
+            PacketKind::OneRtt => false,
+        }
+    }
+
+    /// A CRYPTO frame of level `k` fits the datagram the next `poll_transmit` builds: `stream_fits`'s conditions, and for an
+    /// Initial §14.1's 1200 bytes.
+    pub open(super) spec fn crypto_fits(&self, k: PacketKind) -> bool {
+        &&& self.live(k)
+        &&& !self.paths.mtu_failed_spec(self.paths.active_spec())
+        &&& self.rec_room_ok(k)
+        &&& self.room_spec(k, self.left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN
+        &&& k is Initial ==> self.left_for_ack() >= MIN_INITIAL_DATAGRAM
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
+    //# In all handshakes, the server MUST send the EncryptedExtensions
+    //# message immediately after the ServerHello message.
+    /// A `poll_transmit` that sends nothing leaves no CRYPTO byte that is lost or was never sent and could go: the flight TLS
+    /// handed over leaves as fast as §8.1's budget, the window and the padding rule let it (RFC 9000 §13.3).
+    pub open(super) spec fn crypto_out(&self) -> bool {
+        self.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.crypto_fits(k) ==> !self.crypto_due(k)
+    }
+
+    /// `tx_kept` keeps `crypto_fits`.
+    pub(super) proof fn lemma_crypto_fits_kept(&self, o: Connection)
+        requires
+            self.tx_kept(o),
+        ensures
+            forall|k: PacketKind| #[trigger] self.crypto_fits(k) == o.crypto_fits(k),
+    {
+        self.lemma_probe_kept(o);
+        self.lemma_tx_kept(o);
+        assert forall|k: PacketKind| #[trigger] self.crypto_fits(k) == o.crypto_fits(k) by {
+            assert(self.probe_fits(k) == o.probe_fits(k));
+            assert(self.header_bytes_spec(k) == o.header_bytes_spec(k));
+        }
     }
 
     /// `tx_kept` keeps `stream_fits`.
@@ -168,6 +290,7 @@ impl Connection {
 
     /// The packet's leading frames: the ACK (`start_frames`), and with `probe` a PING after it, for which one byte of
     /// `room` was kept back. `r.2` frames come before the ack-eliciting ones; `r.1` bytes are left.
+    #[verifier::spinoff_prover]
     fn ping_start(&self, k: PacketKind, room: usize, probe: bool, now: u64) -> (r: (Vec<Frame>, usize, usize))
         requires
             self.wf(),
@@ -180,6 +303,7 @@ impl Connection {
             r.2 == 1 ==> frames_view(r.0@)[0] is Ack,
             ack_ok(frames_view(r.0@), self.recv(k)),
             frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
+            hd_ok(frames_view(r.0@), false),
             crypto_of(frames_view(r.0@), k, self.tls_out@),
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
             !probe && self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
@@ -187,18 +311,41 @@ impl Connection {
             // ruling POLLC-R1: the ACK and the PING take at most `FULL_ACK_LEN + 1` bytes.
             r.1 + FULL_ACK_LEN + 1 >= room,
     {
+        hide(Connection::wf);
+        hide(tx_frames);
+        hide(ack_ok);
+        hide(hd_ok);
+        hide(spec_frame_bytes);
+        hide(spec_frame_type);
         let (mut fs, mut left) = if probe {
             let (f, l) = self.start_frames(k, room - 1, now);
+            proof {
+                lemma_start_ok(frames_view(f@), k, l as nat, (room - 1) as nat);
+                lemma_tx_slack(frames_view(f@), k, f@.len() as int, l as nat, (room - 1) as nat, (l + 1) as nat, room as nat);
+            }
             (f, l + 1)
         } else {
-            self.start_frames(k, room, now)
+            let (f, l) = self.start_frames(k, room, now);
+            proof {
+                lemma_start_ok(frames_view(f@), k, l as nat, room as nat);
+            }
+            (f, l)
         };
         let n = fs.len();
+        let ghost sf0 = frames_view(fs@);
         proof {
-            lemma_frame_pieces_none(frames_view(fs@));
+            lemma_frame_pieces_none(sf0);
         }
         if probe {
-            place_ping(&mut left, &mut fs, Ghost(self.recv(k)), Ghost(self.tls_out@), Ghost(k), Ghost(room as nat));
+            place_ping(&mut fs, &mut left, Ghost(k), Ghost(self.recv(k)), Ghost(room as nat));
+        }
+        proof {
+            let sf = frames_view(fs@);
+            assert forall|i: int| 0 <= i < sf.len() implies !(#[trigger] sf[i] is Crypto) by {
+                if i < sf0.len() {
+                    assert(sf[i] == sf0[i]);
+                }
+            }
         }
         (fs, left, n)
     }
@@ -226,6 +373,7 @@ impl Connection {
             tx_frames(frames_view(r.0@), k, r.1 as int, 0, room as nat),
             forall|i: int| 0 <= i < r.1 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.1 == 1 ==> frames_view(r.0@)[0] is Ack,
+            hd_ok(frames_view(r.0@), old(self).complete),
             ack_ok(frames_view(r.0@), old(self).recv(k)),
             in_tail(final(self).polled@, frames_view(r.0@), r.1 as int),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
@@ -237,8 +385,8 @@ impl Connection {
             // §13.2.1: an ACK that fits goes in, or the packet elicits anyway.
             old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(now, old(self).local_tp.ack_delay_exponent, room as int)
                 ==> r.1 == 1 || r.0@.len() > r.1,
-            // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
-            old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total + m < crate::api::recovery::MAX_RECORDS
+            // QC6CUT5-R1: an owed probe of a live space with a record slot and a byte of room goes out.
+            old(self).live(k) && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total + m < crate::api::recovery::MAX_RECORDS
                 && room >= 1 && (k is Initial ==> can_pad) ==> r.0@.len() > r.1,
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
@@ -247,6 +395,10 @@ impl Connection {
             // and no ack-eliciting frame, had a stream poll that found nothing owed.
             k is OneRtt && old(self).room_after(k, m as nat) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r.0@.len()
                 == r.1 ==> final(self).owed_clear(),
+            // The same of the CRYPTO poll of an Initial or a Handshake packet (`crypto_out`).
+            k is OneRtt || r.0@.len() == r.1 ==> final(self).ctxs_same(*old(self)),
+            !(k is OneRtt) && old(self).room_after(k, m as nat) && (k is Initial ==> can_pad) && room >= FULL_ACK_LEN + 1
+                + crate::streams::POLL_MIN && r.0@.len() == r.1 ==> !final(self).crypto_due(k),
     {
         // Passed from `ping_start` and `collect_others_b` unopened (rlimit).
         hide(crypto_of);
@@ -277,35 +429,6 @@ impl Connection {
             }
         }
         (fs, n)
-    }
-}
-
-/// `ping_start`'s PING, after at most an ACK: the byte kept back for it is there.
-fn place_ping(left: &mut usize, fs: &mut Vec<Frame>, Ghost(rx): Ghost<RecvPns>, Ghost(out): Ghost<SpecTlsOut>, Ghost(k): Ghost<PacketKind>, Ghost(room): Ghost<nat>)
-    requires
-        old(fs)@.len() <= 1,
-        old(fs)@.len() == 1 ==> frames_view(old(fs)@)[0] is Ack,
-        *old(left) >= 1,
-        tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, *old(left) as nat, room),
-        ack_ok(frames_view(old(fs)@), rx),
-    ensures
-        final(fs)@.len() == old(fs)@.len() + 1,
-        *final(left) == *old(left) - 1,
-        extends(frames_view(old(fs)@), frames_view(final(fs)@)),
-        tx_frames(frames_view(final(fs)@), k, old(fs)@.len() as int, *final(left) as nat, room),
-        ack_ok(frames_view(final(fs)@), rx),
-        frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
-        crypto_of(frames_view(final(fs)@), k, out),
-{
-    let ghost sf0 = frames_view(fs@);
-    proof {
-        wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_PING);
-        assert(spec_frame_bytes(SpecFrame::Ping).len() == 1);
-    }
-    let placed = try_place(Frame::Ping, left, fs, Ghost(k), Ghost(fs@.len() as int), Ghost(room));
-    proof {
-        assert(placed);
-        lemma_ack_ok_extends(sf0, frames_view(fs@), rx, k, room);
     }
 }
 

@@ -165,7 +165,7 @@ fn c_alpn(out: &mut CapVec<u8>)
     }
 }
 
-/// `lemma_vlen` for callers here.
+/// The octets of a vector (`server_msgs::lemma_vec_len`) and of its length.
 proof fn lemma_vl(ceiling: nat, c: Seq<u8>)
     ensures
         spec_vec_bytes(ceiling, c).len() == len_width(ceiling) + c.len(),
@@ -419,11 +419,11 @@ pub proof fn lemma_evs_push(v: Seq<TlsEvent>, e: TlsEvent)
 pub const FLIGHT_SEND_MAX: usize = SH_LEN + (19 + 1024) + (MAX_CERT_CHAIN + 8) + (8 + CV_SIG_MAX) + 36;
 
 /// Our public key's encoding: 65 bytes, or 1 for the point at infinity.
-proof fn lemma_pk_len(d: Seq<u8>)
+pub(crate) proof fn lemma_pk_len(d: Seq<u8>)
     requires
         spec_p256_public_key(d) is Some,
     ensures
-        spec_p256_public_key(d)->Some_0.len() <= 65,
+        1 <= spec_p256_public_key(d)->Some_0.len() <= 65,
 {
     match scalar_mult(crypto::bytes::os2ip(d), p256_g()) {
         SpecPoint::Infinity => {},
@@ -894,6 +894,7 @@ fn flight_kx_b(
     //# by FE2OSP (the Field Element to Octet String Conversion Primitive) has
     //# constant length for any given field; leading zeros found in this octet
     //# string MUST NOT be truncated.
+    // scope: For secp256r1: the exchange here is the P-256 one.
     // The shared secret is the full 32-octet x-coordinate, a [u8; 32].
     let (z, Ghost(w2)) = p256_ecdh(d, peer);
     proof {
@@ -1177,8 +1178,8 @@ fn flight_events_b(
     //= https://www.rfc-editor.org/rfc/rfc8446#section-2
     //# Application Data MUST NOT be sent prior to sending the Finished
     //# message, except as specified in Section 2.3.
-    // The 1-RTT secrets are the last event, after the Finished; 3d sends no 1-RTT packet before
-    // on_handshake_complete.
+    // The 1-RTT secrets are the last event, after the Finished; QUIC sends no 1-RTT packet before the
+    // whole flight went out (quic conn/half_rtt.rs).
     let e4 = TlsEvent::Secrets { level: Level::OneRtt, client: *c_ap, server: *s_ap };
     let ghost (s0, s1, s2, s3, s4) = (e0.deep_view(), e1.deep_view(), e2.deep_view(), e3.deep_view(), e4.deep_view());
     evs.push(e0);

@@ -27,6 +27,14 @@ use quic::datagram::PathId;
 use quic::payload::PacketKind;
 use tls::api_spec::SpecTls;
 use tls::flight::Level;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use tls::rfc8446::rfc_levels_read;
+use tls::rfc8446::{SpecHsOut, SpecHsWire};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::tp::{rfc_transport_params, SpecTp};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::crypto_log::log_crypto;
+use quic::api_spec::crypto_log::SpecTlsOut;
 
 verus! {
 
@@ -170,12 +178,47 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k)
     &&& forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k)
     &&& c.v_crypto_backlog() <= o.v_crypto_backlog()
+    // No CRYPTO frame arrives in the glue's own steps (RFC 9000 §19.6): only the pipeline's.
+    &&& c.v_frames_same(o)
+    &&& c.v_pns_same(o)
+    // No CRYPTO byte arrives in them.
+    &&& forall|p: nat| #[trigger] c.v_crypto_received(PacketKind::Initial, p) ==> o.v_crypto_received(PacketKind::Initial, p)
+    &&& forall|p: nat| #[trigger] c.v_crypto_received(PacketKind::Handshake, p) ==> o.v_crypto_received(PacketKind::Handshake, p)
     // Recovery's weight does not rise (QSG-R10: `pump_backlog`'s measure, D13).
     &&& v_rec_measure(c) <= v_rec_measure(o)
     // The TLS glue's steps queue no stream event: `receive`'s pump is bounded by what the pipeline queued (QSG-R8).
     &&& c.streams.events == o.streams.events
     // N7 (COORD-R3): nor move a path in or out.
     &&& conn_paths_kept(o, c)
+    // RFC 9001 §4.1.2: the call that completes the handshake owes HANDSHAKE_DONE.
+    &&& c.v_done_step(o)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.7
+//# Endpoints in either role MUST NOT decrypt 1-RTT packets from
+//# their peer prior to completing the handshake.
+/// While the connection is open, its 1-RTT space is live (1-RTT packets are opened and processed) exactly when TLS's
+/// handshake is complete.
+pub open spec fn qs_complete_ok(v: SpecQuicServer) -> bool {
+    v.h3s.conn.v_phase_spec() is Open ==> (v.h3s.conn.v_live(PacketKind::OneRtt) <==> v.tls.hs.phase is Complete)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2
+//# An endpoint MUST discard its Handshake keys when the TLS handshake is
+//# confirmed (Section 4.1.2).
+//
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# Thus, a client MUST discard Initial keys when it first sends a
+//# Handshake packet and a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.
+/// No key of a discarded space is held: Initial's and Handshake's go with their spaces, both by the handshake's
+/// completion, which confirms it for a server (RFC 9001 §4.1.2), and Initial's once a Handshake packet was processed (one
+/// is in the space's received history).
+pub open spec fn qs_keys_discarded(v: SpecQuicServer) -> bool {
+    &&& v.keys[0] is Some ==> v.h3s.conn.v_live(PacketKind::Initial)
+        && v.h3s.conn.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty()
+    &&& v.keys[1] is Some ==> v.h3s.conn.v_live(PacketKind::Handshake)
+    &&& v.h3s.conn.v_live(PacketKind::OneRtt) ==> v.keys[0] is None && v.keys[1] is None
 }
 
 /// N7 (COORD-R3, COORD-R3b): the paths the connection has received on: those it holds, and the stashed datagram's
@@ -185,6 +228,95 @@ pub open spec fn qs_paths(v: SpecQuicServer) -> Set<PathId> {
         Some((_, p)) => set![p],
         None => Set::<PathId>::empty(),
     }
+}
+
+/// `b` is what arrived at the start of level `k`'s CRYPTO stream (RFC 9000 §19.6), byte for byte.
+pub open spec fn v_crypto_starts(c: SpecConn, k: PacketKind, b: Seq<u8>) -> bool {
+    forall|p: nat| p < b.len() ==> #[trigger] c.v_crx_spec(k).arrived().contains_key(p) && c.v_crx_spec(k).arrived()[p]
+        == b[p as int]
+}
+
+/// The bytes TLS's record holds as received are the CRYPTO bytes that arrived, each level's from its first on (RFC 9001
+/// §4.1.3).
+pub open spec fn v_tls_fed(v: SpecQuicServer) -> bool {
+    &&& v_crypto_starts(v.h3s.conn, PacketKind::Initial, v.tls.wire.rx_i)
+    &&& v_crypto_starts(v.h3s.conn, PacketKind::Handshake, v.tls.wire.rx_h)
+    &&& v_crypto_starts(v.h3s.conn, PacketKind::OneRtt, v.tls.wire.rx_1)
+}
+
+/// Level `k`, if it has `ended`, ended with the `n` bytes of it TLS read: no CRYPTO byte at or past them ever arrived.
+pub open spec fn v_ended_at(c: SpecConn, k: PacketKind, ended: bool, n: nat) -> bool {
+    ended ==> !super::qs_ensures::v_past_received(c, k, n)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
+//# When TLS
+//# provides keys for a higher encryption level, if there is data from
+//# a previous encryption level that TLS has not consumed, this MUST
+//# be treated as a connection error of type PROTOCOL_VIOLATION.
+// scope: When an endpoint receives a QUIC packet containing a CRYPTO frame from the network: the bytes that ever arrived came in such frames.
+/// TLS has not failed (RFC 9001 §4.8: an alert closes the connection); no level it has left has a byte unread, in what
+/// it was handed (`rfc_levels_read`) or in what arrived (`v_ended_at`: Initial ends with the Handshake keys, Handshake
+/// with the client's Finished); and the connection took every handshake byte TLS sent (what it still owes the peer it sends and resends, §4). It takes the
+/// handshake for complete exactly when TLS has the client's Finished verified (§4.1.1): only then does it process 1-RTT
+/// packets (§5.7), and then it holds no Initial or Handshake keys (§4.9). Once TLS has answered the ClientHello, the
+/// connection goes by the client's transport parameters (§8.2; which they are, `tp_told`).
+pub open spec fn v_tls_going(v: SpecQuicServer) -> bool {
+    &&& !(v.tls.wire.out is Alert)
+    &&& rfc_levels_read(v.tls.wire)
+    &&& v_ended_at(v.h3s.conn, PacketKind::Initial, v.tls.wire.hs is Some, v.tls.wire.rx_i.len())
+    &&& v_ended_at(v.h3s.conn, PacketKind::Handshake, v.tls.wire.out is Done, v.tls.wire.rx_h.len())
+    &&& v.h3s.conn.v_tls_out() == tls_out_of(v.tls.wire)
+    &&& v.h3s.conn.v_live(PacketKind::OneRtt) <==> v.tls.wire.out is Done
+    &&& v.tls.wire.hs is Some ==> v.h3s.conn.hs.peer_tp is Some
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
+//# QUIC is only able to convey an alert level of "fatal".
+/// The code TLS ended the handshake with (an alert's, 0x0100 plus its AlertDescription, or the RFC 9000 code of a
+/// violation it found) is the code the connection closed with; every datagram it sends from then on is a
+/// CONNECTION_CLOSE with it (closing.rs `lemma_close_dgram`).
+pub open spec fn v_tls_failed(v: SpecQuicServer) -> bool {
+    v.tls.wire.out matches SpecHsOut::Alert(e) ==> !(v.h3s.conn.v_phase_spec() is Open) && v.h3s.conn.v_close_spec()
+        == Some((false, e, Seq::<u8>::empty()))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.  Endpoints MUST NOT send
+//# Initial packets after this point.
+// scope: Thus, a client MUST discard Initial keys when it first sends a Handshake packet and: the client's half; this is the server.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2
+//# An endpoint MUST discard its Handshake keys when the TLS handshake is
+//# confirmed (Section 4.1.2).
+/// No Initial keys once a Handshake packet was processed, and neither Initial nor Handshake keys once the handshake is
+/// complete, which at a server confirms it (§4.1.2).
+pub open spec fn v_keys_dropped(v: SpecQuicServer) -> bool {
+    let c = v.h3s.conn;
+    &&& c.spaces.recv_h.received_pns() != Set::<u64>::empty() ==> v.keys[0] is None
+    &&& c.v_live(PacketKind::OneRtt) ==> v.keys[0] is None && v.keys[1] is None
+}
+
+/// The bytes on TLS's record as sent, per level.
+pub open spec fn tls_out_of(w: SpecHsWire) -> SpecTlsOut {
+    SpecTlsOut { i: w.tx_i, h: w.tx_h }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+//# The quic_transport_parameters extension is carried in the ClientHello
+//# and the EncryptedExtensions messages during the handshake.
+/// RFC 9000 §18 reads the connection's own transport parameters in the bytes TLS sends, and the client's, those the
+/// connection goes by, in the bytes of the ClientHello's extension on TLS's record.
+pub open spec fn tp_told(c: SpecConn, t: SpecTls) -> bool {
+    &&& rfc_transport_params(t.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@)
+    &&& c.hs.peer_tp matches Some(p) ==> t.wire.peer_tp matches Some(b) && rfc_transport_params(b, true) == Ok::<SpecTp, u64>(p@)
+}
+
+/// Every CRYPTO frame of every datagram the connection ever sent, first copy or retransmission, carries at its offset
+/// the bytes TLS's record holds as sent at the packet's own level: the peer reads the flight `rfc8446_server` speaks of,
+/// and nothing else (RFC 9001 §4, §4.9).
+pub open spec fn v_tls_sent(v: SpecQuicServer) -> bool {
+    log_crypto(v.h3s.conn.v_out_log(), tls_out_of(v.tls.wire))
 }
 
 /// quictls's `loads_ok`, over the view.

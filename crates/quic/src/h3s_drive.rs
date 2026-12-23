@@ -1,7 +1,7 @@
 //! `H3ServerG`'s driving calls (fill H34F6): `pump`, and `on_datagram` and `on_timeout`, which are the connection's
 //! call then `pump`, each with the trait's signature and ensures plus the queue's round-robin trace (`pq_call`, ruling
 //! H34F6-R1).
-//! - `pump` starts h3 once the connection can carry it (1-RTT keys live, phase Open) and the peer allows the
+//! - `pump` starts h3 once the connection can hold its streams (`h3s_can_start`) and the peer allows the
 //!   unidirectional streams HTTP/3 needs (ruling H34F6-R2: else the connection closes, RFC 9114 §6.2), takes the held
 //!   events (`poll_stream_events`), feeds them to h3 (`feed_all`), and flushes last, so h3's answers go out in the
 //!   same call and the queue's change is order-keeping operations then one flush.
@@ -45,6 +45,8 @@ use crate::h3s_event::*;
 use wire::varint::VARINT_MAX;
 use crate::h3s_ans::*;
 use crate::h3s_g1::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_bytes::*;
 use crate::h3s_glue::*;
 use crate::h3s_pend::*;
 use crate::h3s_pump::*;
@@ -170,9 +172,9 @@ pub open spec fn x_start() -> nat {
 //# Therefore, the transport parameters sent by both clients
 //# and servers MUST allow the peer to create at least three
 //# unidirectional streams.
-/// Starts h3 once the connection can carry it (1-RTT keys live, phase Open): its SETTINGS preamble joins the queue
+/// Starts h3 once the connection can hold its streams (`h3s_can_start`): its SETTINGS preamble joins the queue
 /// as our control stream's entry. A peer that allows fewer than three of our unidirectional streams is refused
-/// with H3_GENERAL_PROTOCOL_ERROR (ruling H34F6-R2, `allowed_h3s_start_err`), and h3 stays unstarted.
+/// once the handshake completes, with H3_GENERAL_PROTOCOL_ERROR (ruling H34F6-R2, `allowed_h3s_start_err`), and h3 stays unstarted.
 fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&mut Budget>) -> (closed: bool)
     requires
         old(g).wf(),
@@ -183,9 +185,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         h3s_talked(old(g).emitted@, old(g).heard@, final(g).emitted@, final(g).heard@),
         pump_kept(final(g).conn.view(), old(g).conn.view()),
         final(g).conn.view().v_events_spec() == old(g).conn.view().v_events_spec(),
-        final(g).started ==> old(g).conn.view().v_live(PacketKind::OneRtt)
-            && old(g).conn.view().v_phase_spec() is Open && final(g).h3.view().v_ctrl_bytes()
-            == ctrl_preamble(),
+        final(g).started ==> h3s_can_start(old(g).conn.view()) && final(g).h3.view().v_ctrl_bytes() == ctrl_preamble(),
         !final(g).started ==> final(g).h3.view() == old(g).h3.view(),
         // Ruling H34F6-R2, both ways: the close only when the peer's limit is short, the start whenever it is not.
         closed ==> !final(g).started && old(g).conn.view().v_phase_spec() is Open && (h3s_peer_uni(old(g).conn.view())
@@ -193,9 +193,8 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
             && final(g).conn.view().v_phase_spec() is Closing
             && final(g).conn.view().v_close_spec() == Some((true, H3_GENERAL_PROTOCOL_ERROR, Seq::<u8>::empty())),
         !closed ==> final(g).conn.view() == old(g).conn.view(),
-        (old(g).conn.view().v_live(PacketKind::OneRtt) && old(g).conn.view().v_phase_spec() is Open && (h3s_peer_uni(
-            old(g).conn.view(),
-        ) matches Some(l) && l >= MIN_PEER_UNI_STREAMS)) ==> final(g).started,
+        (old(g).conn.view().v_phase_spec() is Open && (h3s_peer_uni(old(g).conn.view()) matches Some(l) && l
+            >= MIN_PEER_UNI_STREAMS)) ==> final(g).started,
         exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(g).pend.view(), final(g).pend.view(), path),
         old(b).n() - final(b).n() <= x_start(),
 {
@@ -211,23 +210,19 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         lemma_path_refl(p0);
         g.conn.lemma_wf();
     }
-    let live = g.conn.is_live(PacketKind::OneRtt, Tracked(b));
     let ph = g.conn.phase(Tracked(b));
-    if !live || !matches!(ph, Phase::Open) {
+    if !matches!(ph, Phase::Open) {
         return false;
     }
     let limit = match g.conn.peer_uni_limit(Tracked(b)) {
         Some(l) => l,
-        None => {
-            // `conn_inv`: live 1-RTT keys in phase Open have the streams.
-            proof {
-                assert(false);
-            }
-            return false;
-        },
+        None => return false,
     };
     match h3s_start_gate(limit) {
         Err(code) => {
+            if !g.conn.is_live(PacketKind::OneRtt, Tracked(b)) {
+                return false;
+            }
             let now = g.conn.now(Tracked(b));
             let none: Vec<u8> = Vec::new();
             g.conn.close(code, true, none.as_slice(), now, Tracked(b));
@@ -253,6 +248,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     }
     let outs = g.h3.start(Tracked(b));
     let ghost h1 = g.h3.view();
+    let ghost oa = outs_view(outs@);
     proof {
         g.h3.lemma_wf();
         lemma_start_wf(c0, h0, h1, g.es@, p0, outs@);
@@ -296,6 +292,10 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
             }
             g.pend.push_new(e);
             proof {
+                assert forall|j: u64| #[trigger] g.emitted@(j) == grown(e0, 3, ctrl_preamble())(j) by {
+                    lemma_writes_one(oa, j);
+                }
+                lemma_ledger_push(e0, g.emitted@, g.written@, g.dropped@, p0, g.pend.view().last());
                 lemma_path_one(p0, g.pend.view());
             }
         },
@@ -470,8 +470,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(app_grew(Seq::empty(), app@));
                 assert(!v4.v_started_spec() ==> v4.v_h3_spec() == v0.v_h3_spec()
                     && v4.v_conn_spec().v_events_spec() == v0.v_conn_spec().v_events_spec());
-                assert(!v0.v_started_spec() && !(v0.v_conn_spec().v_live(PacketKind::OneRtt)
-                    && v0.v_conn_spec().v_phase_spec() is Open) ==> !v4.v_started_spec());
+                assert(!v0.v_started_spec() && !h3s_can_start(v0.v_conn_spec()) ==> !v4.v_started_spec());
                 assert(v0.v_started_spec() ==> v4.v_started_spec());
                 assert(v4.v_started_spec() ==> v4.v_conn_spec().v_events_spec().len() == 0);
                 assert(v0.v_started_spec() ==> v_fed(

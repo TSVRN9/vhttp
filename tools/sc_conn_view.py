@@ -88,7 +88,7 @@ VIEW_ARGS = {
                   ('count_ch(p.frames@)', 'count_ch(p.frames)')],
     'count_ch': [('s: Seq<Frame>', 's: Seq<SpecFrame>')],
 }
-SKIP = {'wf', 'settled', 'wf_parts', 'wf_streams', 'wf_amp', 'wf_pn', 'wf_log_paths', 'wf_dcids', 'wf_pieces',
+SKIP = {'frame_refused', 'wf', 'settled', 'wf_parts', 'wf_streams', 'wf_amp', 'wf_pn', 'wf_log_paths', 'wf_dcids', 'wf_pieces',
         'pieces_with', 'pend_empty', 'rs_view'}
 # QC6-CUT4 (ruling QC6CUT4-R1): `rs_view()`, `rs` by its view, is EXTRA_VIEW's `rs` itself: a body reads the budgeted
 # chain's recovery only through it (the liveness clause's timers), and the transcription reads the view's field.
@@ -231,7 +231,7 @@ PARAMS = [
     ('r: Option<Connection>', 'r: Option<SpecConn>'),
 ]
 TEXT = [
-    ('crate::protect::plains_view(packets@)', 'packets'), ('packets@', 'packets'), (', &h)', ', h)'),
+    ('crate::protect::plains_view(packets@)', 'packets'), ('crate::protect::error_view(error)', 'error'), ('packets@', 'packets'), (', &h)', ', h)'),
     ('first.dcid@', 'first.dcid'), ('first.scid@', 'first.scid'), ('data@', 'data'), ('alpn@', 'alpn'),
     ('reason@', 'reason'), ('tail@', 'tail'), ('old_out@', 'old_out'), ('new_out@', 'new_out'), ('(d@', '(d'),
     (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'), ('rand@', 'rand'),
@@ -295,6 +295,13 @@ PATHS_STEP = {
     'on_timeout': ['conn_paths_kept(old, new)'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)', 'conn_limited(new, r)'],
 }
+# RFC 9001 §4.9 (api_spec/crypto_log.rs): which ops end the handshake or process a Handshake packet, so that the CRYPTO
+# bytes TLS writes find their space live. Every other op's frame keeps `live.complete` and `recv_h`.
+HS_STEP = {
+    'accept': ['crate::api_spec::crypto_log::hs_fresh(r)'],
+    'on_datagram': ['crate::api_spec::crypto_log::hs_moved_by(old, new, packets)'],
+    'poll_transmit': ['crate::api_spec::crypto_log::hs_same(old, new)'],
+}
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).
 CLOSE_STEP = {
@@ -307,6 +314,10 @@ CLOSE_STEP = {
 CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_datagram', 'on_timeout',
                                                                            'on_handshake_complete')}
 CIDS_STEP['discard_closed'] = ['conn_issued_by(old, new, Seq::empty())']
+# conn/crypto_out.rs: every CRYPTO frame sent stays a piece of its own level's bytes. `conn_issued_by` holds it for the ops
+# above; the rest of the ops whose frame leaves a send context or the log open state it alone.
+for _op in ('backlog_step', 'free_teardown', 'crypto_write', 'poll_transmit'):
+    CIDS_STEP[_op] = ['crypto_step(old, new)']
 # N11 (SCT-R10, ruling COORD-R5, conn/cid_route.rs): a poll folds the log into the routed CIDs, keeps the clean mark only
 # for a fresh log (then the log was valid), and appends token updates only after the log.
 CIDS_STEP['poll_cid_updates'] = [
@@ -381,6 +392,9 @@ def step_of(name, text, frames):
     if op in PATHS_STEP:
         kept.append('    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).\n' +
                     '\n'.join('    &&& ' + c for c in PATHS_STEP[op]))
+    if op in HS_STEP:
+        kept.append('    // RFC 9001 §4.9: the handshake\'s spaces (api_spec/crypto_log.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in HS_STEP[op]))
     if op in CLOSE_STEP:
         kept.append('    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).\n' +
                     '\n'.join('    &&& ' + c for c in CLOSE_STEP[op]))
@@ -492,12 +506,12 @@ def header(lines, what, frees=(), conn_names=()):
         # quic::conn's own free spec fns by name: some (`covers`) shadow a glob the source also imports
         o += ['#[allow(unused_imports)]', '#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build', 'use crate::conn::{%s};' % ', '.join(conn_names)]
     # the source's own imports (its crate-relative globs), so every name in a copied body resolves as it did there
-    for ln in lines[:200]:
+    for prev, ln in zip([''] + lines[:200], lines[:200]):
         if ln.startswith('verus!'):
             break
-        # conn_view's names come in through the glob above (a copied `use` would drop its `#[cfg]`)
+        # conn_view's names come in through the glob above (a copied `use` would come twice)
         if re.match(r'use (crate|byteq|wire)::', ln) and not ln.startswith('use crate::api_spec::conn_view::'):
-            o += ['#[allow(unused_imports)]', ln]
+            o += ['#[allow(unused_imports)]'] + ([prev] if prev.startswith('#[cfg(') else []) + [ln]
     if 'step' in what:
         o += ['#[allow(unused_imports)]', 'use crate::datagram::SpecPlain;']
     return o + ['', 'verus! {', '']
@@ -735,7 +749,7 @@ def step_lemmas(d, step_text, frames, names):
         if op in frames:
             req.append('        frame_%s(old.view_spec(), new.view_spec()),' % op)
         sub = {vn: a for (vn, _), a in zip(vps, args)}
-        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + PATHS_STEP.get(op, []) + \
+        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + PATHS_STEP.get(op, []) + HS_STEP.get(op, []) + \
                 CLOSE_STEP.get(op, []) + CIDS_STEP.get(op, []):
             req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
         o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op), '#[verifier::spinoff_prover]',
@@ -873,7 +887,7 @@ def main():
     # the step relations and their frames
     fns = exec_fns(lines)
     ops = sorted(n[:-len('_ensures')] for n in d if n.endswith('_ensures'))
-    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(CLOSE_STEP) + list(CIDS_STEP) + \
+    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(HS_STEP) + list(CLOSE_STEP) + list(CIDS_STEP) + \
             list(FRAME_WRITES):
         if op not in ops:
             sys.exit('sc_conn_view: STREAMS_STEP names %s, which has no Connection::%s_ensures' % (op, op))
