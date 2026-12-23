@@ -65,8 +65,8 @@ pub proof fn lemma_rejected_is_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         assert(gs[i] <= id && goaway_frames(gs).len() >= 0);
     }
     assert(!answered(h, cfg, l, a, id));
-    crate::critic::fixed::lemma_reply_debt(h, cfg, l, a, until, id);
-    crate::critic::fixed::lemma_debt(h, cfg, l, a, until, Duty::Reply(id));
+    crate::critic::debt::lemma_reply_debt(h, cfg, l, a, until, id);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Reply(id));
 }
 
 } // verus!

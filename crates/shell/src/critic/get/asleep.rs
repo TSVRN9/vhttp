@@ -3,7 +3,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::critic::fixed::in_debt;
+use crate::critic::debt::in_debt;
 #[cfg(verus_keep_ghost)]
 use crate::critic::alert::{b_tp, lemma_one_chunk};
 #[cfg(verus_keep_ghost)]

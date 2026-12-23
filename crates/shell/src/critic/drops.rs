@@ -469,8 +469,8 @@ pub proof fn lemma_owed_whatever_size(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    crate::critic::fixed::lemma_reply_debt(h, cfg, l, a, until, id);
-    crate::critic::fixed::lemma_debt(h, cfg, l, a, until, Duty::Reply(id));
+    crate::critic::debt::lemma_reply_debt(h, cfg, l, a, until, id);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Reply(id));
 }
 
 } // verus!

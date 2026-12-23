@@ -261,7 +261,8 @@ pub proof fn lemma_sleeps_on_request_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    crate::critic::fixed::lemma_owing(h, cfg, l, a, until, Duty::Reply(id));
+    crate::critic::debt::lemma_reply_debt(h, cfg, l, a, until, id);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Reply(id));
 }
 
 /// The server sleeps past a time at which it must act.
@@ -272,7 +273,8 @@ pub proof fn lemma_oversleeps_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    crate::critic::fixed::lemma_owing(h, cfg, l, a, until, Duty::Wake(t));
+    crate::critic::debt::lemma_wake_debt(h, cfg, l, a, until, t);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Wake(t));
 }
 
 } // verus!

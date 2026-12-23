@@ -3,6 +3,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::critic::debt::*;
+#[cfg(verus_keep_ghost)]
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
@@ -62,30 +64,6 @@ pub proof fn lemma_idle_act_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 {
 }
 
-/// `owes`, opaque.
-#[verifier::opaque]
-pub open spec fn in_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty) -> bool {
-    owes(h, cfg, l, a, until, d)
-}
-
-pub proof fn lemma_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
-    requires
-        in_debt(h, cfg, l, a, until, d),
-    ensures
-        !asleep_ok(h, cfg, l, a, until),
-{
-    reveal(in_debt);
-}
-
-/// A server that waits owes nothing.
-pub proof fn lemma_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
-    requires
-        owes(h, cfg, l, a, until, d),
-    ensures
-        !asleep_ok(h, cfg, l, a, until),
-{
-}
-
 /// MM-4: the probe timeout expired and the server sleeps without a probe.
 pub proof fn lemma_no_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, until: Option<u64>)
     requires
@@ -98,7 +76,8 @@ pub proof fn lemma_no_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    lemma_owing(h, cfg, l, a, until, Duty::Probe(k));
+    lemma_probe_debt(h, cfg, l, a, until, k);
+    lemma_debt(h, cfg, l, a, until, Duty::Probe(k));
 }
 
 /// MM-6: a violation is met by silence.
@@ -112,7 +91,8 @@ pub proof fn lemma_silent_violation_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    lemma_owing(h, cfg, l, a, until, Duty::Close);
+    lemma_close_debt(h, cfg, l, a, until);
+    lemma_debt(h, cfg, l, a, until, Duty::Close);
 }
 
 /// MM-6: a packet that opens to a connection error is passed over.
@@ -186,31 +166,6 @@ pub proof fn lemma_unused_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 {
 }
 
-proof fn lemma_reset_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, until: Option<u64>)
-    requires
-        hs_complete(h, cfg, l, a),
-        owes_reset(h, cfg, l, a, id),
-        may_go(h, cfg, l, a),
-        !ending(h, cfg, l, a),
-        !no_path(h, cfg, l, a),
-    ensures
-        in_debt(h, cfg, l, a, until, Duty::Reset(id)),
-{
-    reveal(in_debt);
-}
-
-/// A response still to be written is a debt.
-pub proof fn lemma_reply_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
-    requires
-        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
-        owed_reply(h, cfg, a, id) is Some,
-        !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id) && !clogged(h, l, a),
-    ensures
-        in_debt(h, cfg, l, a, until, Duty::Reply(id)),
-{
-    reveal(in_debt);
-}
-
 /// MM-9: a stop the client asked for is not answered with a reset.
 pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, until: Option<u64>)
     requires
@@ -267,7 +222,8 @@ pub proof fn lemma_no_settings_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    lemma_owing(h, cfg, l, a, until, Duty::Control);
+    lemma_control_debt(h, cfg, l, a, until);
+    lemma_debt(h, cfg, l, a, until, Duty::Control);
 }
 
 /// MM-16: a client that a NAT gave a new address, with one ID of ours before and after and the first of its own, is reached at

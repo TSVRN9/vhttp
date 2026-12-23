@@ -621,7 +621,7 @@ proof fn lemma_roomy_for(t: SpecTp, g: Seq<Fr>, id: u64, n: nat, all: nat)
 }
 
 /// A whole stream, from its start, within the client's limits.
-proof fn lemma_reply_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, data: Seq<u8>, all: nat)
+pub proof fn lemma_reply_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, data: Seq<u8>, all: nat)
     requires
         said(h, cfg, l, a, 0),
         l.out[0] == data,

@@ -3,6 +3,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::critic::debt::owes_answer;
+#[cfg(verus_keep_ghost)]
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
@@ -50,24 +52,6 @@ pub proof fn lemma_no_wait_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
     assert(mute(h, cfg, l, a));
 }
 
-/// The server owes `y` an answer to challenge `x`.
-pub open spec fn owes_answer(h: Seq<Ev>, a: Seq<Act>, x: Seq<u8>, y: Addr) -> bool {
-    times_at(frames_out(h, a), SpecFrame::PathResponse(x), y) < times_at(frames_in(h, a), SpecFrame::PathChallenge(x), y)
-}
-
-proof fn lemma_echo_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Seq<u8>, y: Addr, until: Option<u64>)
-    requires
-        !ending(h, cfg, l, a),
-        !no_path(h, cfg, l, a),
-        may_go(h, cfg, l, a),
-        roomy(h, cfg, l, a, h.len(), y),
-        owes_answer(h, a, x, y),
-    ensures
-        crate::critic::fixed::in_debt(h, cfg, l, a, until, Duty::Echo(x, y)),
-{
-    reveal(crate::critic::fixed::in_debt);
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
 //# An endpoint that exhausts available connection IDs cannot probe new
 //# paths or initiate migration, nor can it respond to probes or attempts
@@ -86,8 +70,8 @@ pub proof fn lemma_no_wait_probed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    lemma_echo_owed(h, cfg, l, a, x, y, until);
-    crate::critic::fixed::lemma_debt(h, cfg, l, a, until, Duty::Echo(x, y));
+    crate::critic::debt::lemma_echo_owed(h, cfg, l, a, x, y, until);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Echo(x, y));
 }
 
 /// No packet of that answer is allowed.
