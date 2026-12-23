@@ -748,6 +748,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(self).wf_at(rest, ex),
             ex == Some(stream_id),
+            stream_id != 3,
             h3s_batch_ok(old(self).es@, rest),
             h3s_batch_pend(old(self).h3.view(), old(self).pend.view(), tail),
             h3s_write_ok(old(self).conn.view(), old(self).h3.view(), old(self).es@, old(self).pend.view(), tail, nw),
@@ -1242,26 +1243,32 @@ pub proof fn lemma_closed_iff(h0: SpecH3, h1: SpecH3, o1: Seq<Output>)
 /// `v_one_call`, from h3's own ensures for each event kind (one event, the call's outputs).
 pub proof fn lemma_one_call_data(h0: SpecH3, h1: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
     requires
+        h3::api::h3_writes_new(h0, h1, outs_view(o1)),
         h3_step_on_stream_data(h0, h1, id, data, fin, Seq::empty(), o1),
     ensures
         v_one_call(h0, h1, SpecStreamEvent::Data { id, data, fin }, Seq::empty(), o1),
 {
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
 }
 
 pub proof fn lemma_one_call_reset(h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1: Seq<Output>)
     requires
+        h3::api::h3_writes_new(h0, h1, outs_view(o1)),
         h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
     ensures
         v_one_call(h0, h1, SpecStreamEvent::Reset { id, code }, Seq::empty(), o1),
 {
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
 }
 
 pub proof fn lemma_one_call_stop(h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1: Seq<Output>)
     requires
+        h3::api::h3_writes_new(h0, h1, outs_view(o1)),
         h3_step_on_stop_sending(h0, h1, id, code, Seq::empty(), o1),
     ensures
         v_one_call(h0, h1, SpecStreamEvent::StopSending { id, code }, Seq::empty(), o1),
 {
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
 }
 
 /// A skipped call (h3 closed, or a STOP_SENDING h3 has no state for) meets `v_one_call` with h3 unchanged.
@@ -2028,22 +2035,24 @@ proof fn lemma_feed_cost(rest: Seq<SpecStreamEvent>, k: int)
     assert(rest.take(rest.len() as int) =~= rest);
 }
 
-/// `feed_all`'s records of h3 and of what it wrote over event `k` (split from `feed_all` for the rlimit): the calls so far,
-/// then this one.
-proof fn lemma_fed_em_next(h0: SpecH3, rest: Seq<SpecStreamEvent>, k: int, hm: SpecH3, h1: SpecH3, e0: spec_fn(u64) -> Seq<u8>, em: spec_fn(u64) -> Seq<u8>, e1: spec_fn(u64) -> Seq<u8>)
+/// Event `k`'s call after the batch's first `k` (split from `feed_all` for the rlimit).
+proof fn lemma_fed_one(h0: SpecH3, m0: spec_fn(u64) -> Seq<u8>, rest: Seq<SpecStreamEvent>, k: int, h: SpecH3, m: spec_fn(u64) -> Seq<u8>,
+    h1: SpecH3, m1: spec_fn(u64) -> Seq<u8>)
     requires
         0 <= k < rest.len(),
-        v_fed(h0, rest.take(k), hm),
-        h3s_fed_em(h0, e0, rest.take(k), hm, em),
-        exists|o0: Seq<Output>, o1: Seq<Output>| #[trigger] v_one_call(hm, h1, rest[k], o0, o1) && h3s_em_step(em, added(o0, o1), e1),
+        v_fed(h0, rest.take(k), h),
+        h3s_fed_em(h0, m0, rest.take(k), h, m),
+        exists|o0: Seq<Output>, o1: Seq<Output>| #[trigger] v_one_call(h, h1, rest[k], o0, o1) && h3s_em_step(m, added(o0, o1), m1),
     ensures
         v_fed(h0, rest.take(k + 1), h1),
-        h3s_fed_em(h0, e0, rest.take(k + 1), h1, e1),
+        h3s_fed_em(h0, m0, rest.take(k + 1), h1, m1),
 {
+    hide(v_one_call);
     assert(rest.take(k + 1) =~= rest.take(k).push(rest[k]));
-    let (o0, o1) = choose|o0: Seq<Output>, o1: Seq<Output>| #[trigger] v_one_call(hm, h1, rest[k], o0, o1) && h3s_em_step(em, added(o0, o1), e1);
-    crate::h3_server_compose::lemma_h3s_fed_push(h0, rest.take(k), hm, rest[k], h1, o0, o1);
-    crate::h3_server_compose::lemma_h3s_fed_em_push(h0, e0, rest.take(k), hm, em, rest[k], h1, e1, o0, o1);
+    let (o0, o1) = choose|o0: Seq<Output>, o1: Seq<Output>|
+        #[trigger] v_one_call(h, h1, rest[k], o0, o1) && h3s_em_step(m, added(o0, o1), m1);
+    crate::h3_server_compose::lemma_h3s_fed_push(h0, rest.take(k), h, rest[k], h1, o0, o1);
+    crate::h3_server_compose::lemma_h3s_fed_em_push(h0, m0, rest.take(k), h, m, rest[k], h1, m1, o0, o1);
 }
 
 /// `feed_all`'s record of the queue over one event: the steps so far, then this event's.
@@ -2101,6 +2110,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
             old(b).n() - final(b).n() <= x_feedall(rest),
     {
+        hide(v_one_call);
         let ghost h_start = self.h3.view();
         let ghost mut path = seq![self.pend.view()];
         let ghost a0 = app@;
@@ -2189,7 +2199,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             proof {
                 lemma_pump_kept_trans(self.conn.view(), c0, old(self).conn.view());
                 lemma_app_trans(a0, a1, app@);
-                lemma_fed_em_next(h_start, rest, k as int, h_cur, self.h3.view(), old(self).emitted@, m_cur, self.emitted@);
+                lemma_fed_one(h_start, old(self).emitted@, rest, k as int, h_cur, m_cur, self.h3.view(), self.emitted@);
                 lemma_pump_kept_ensures(self.conn.view(), c0);
             }
             let ghost h_new = self.h3.view();

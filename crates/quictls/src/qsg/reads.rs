@@ -267,7 +267,7 @@ pub proof fn lemma_reads_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
         conn_rx_run(old.h3s.conn, new.h3s.conn, Seq::empty()),
 {
     reveal(transmit_step);
-    let i = qs_initiate(old, now);
+    let i = qs_updated(old, now, p is Some);
     let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     lemma_reads_aead(i, m, now);
     reveal(qs_tx_kp);

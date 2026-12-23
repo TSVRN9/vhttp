@@ -67,11 +67,16 @@ pub open spec fn owed_reply(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: u64) -
     }
 }
 
+/// The response to the request on stream `id` was written.
+pub open spec fn was_replied(a: Seq<Act>, id: u64) -> bool {
+    exists|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id })
+}
+
 /// A: what stream `id` may hold. A request stream holds the one response its request has; stream 3 is our control stream; we
 /// open no other.
 pub open spec fn answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     l.out.contains_key(id) && if id % 4 == 0 {
-        owed_reply(h, cfg, a, id) matches Some(r) && response_wire(l.out[id], r)
+        was_replied(a, id) && (owed_reply(h, cfg, a, id) matches Some(r) && response_wire(l.out[id], r))
     } else {
         id == 3 && exists|gs: Seq<u64>| #[trigger] nonincreasing(gs) && l.out[3] == ctrl_preamble() + goaway_frames(gs)
     }

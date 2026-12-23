@@ -460,7 +460,7 @@ impl Connection {
                 // The refusal is `write_ensures`' `Ok <==>` at the `n` bytes the room allows.
                 assert(data@.subrange(0, n as int).len() == n);
                 assert(n as int <= s0.send_room_spec(id));
-                if id % 4 == 0 && w is Ok {
+                if w is Ok {
                     lemma_written_open(s0, id, n as nat);
                 }
             }

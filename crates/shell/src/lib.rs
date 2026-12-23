@@ -10,6 +10,7 @@
 pub mod backlog;
 pub mod compose;
 pub mod cost;
+pub mod dry;
 pub mod ended;
 pub mod fair;
 pub mod handler;
@@ -22,6 +23,8 @@ pub mod master_proof;
 mod rfc9110;
 pub mod reads;
 pub mod requests;
+pub mod goaway;
+pub mod said;
 pub mod server;
 pub mod sockaddr;
 pub mod sys;
@@ -33,6 +36,7 @@ pub mod units;
 pub mod units_g;
 pub mod wake;
 pub mod wire;
+pub mod wrote;
 
 use quic::route::MAX_CONNS;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build

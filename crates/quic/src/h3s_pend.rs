@@ -499,6 +499,7 @@ pub proof fn lemma_g_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         h3s_es_inv(c1, h, h3s_es_next(c0, c1, es)),
         h3s_pend_ok(c1, h, h3s_es_next(c0, c1, es), p),
         h3s_fin_ok(c1, h, h3s_es_next(c0, c1, es)),
+        ctrl_ready(es) ==> ctrl_ready(h3s_es_next(c0, c1, es)),
         // Ruling H3W-R18a: the release invariant, at any batch and exemption.
         forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
             h3s_rel_all(c0, h, es, p, bt, ex) ==> #[trigger] h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, ex),
@@ -668,6 +669,7 @@ pub proof fn lemma_es_release_drained(c0: SpecConn, c1: SpecConn, h: SpecH3, es:
         !h3s_tracks(h, id),
     ensures
         h3s_es_inv(c1, h, h3s_es_next(c0, c1, es)),
+        ctrl_ready(es) ==> ctrl_ready(h3s_es_next(c0, c1, es)),
 {
     let s0 = es->0;
     let v = event_views(c0.streams.events);
@@ -854,6 +856,7 @@ pub proof fn lemma_g_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         h3s_rel_all(c0, h, es, p, Seq::empty(), None),
     ensures
         h3s_es_inv(c1, h, h3s_es_next(c0, c1, es)),
+        ctrl_ready(es) ==> ctrl_ready(h3s_es_next(c0, c1, es)),
         h3s_batch_ok(h3s_es_next(c0, c1, es), event_views(c0.streams.events)),
         h3s_pend_ok(c1, h, h3s_es_next(c0, c1, es), p),
         h3s_fin_ok(c1, h, h3s_es_next(c0, c1, es)),

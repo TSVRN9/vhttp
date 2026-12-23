@@ -62,12 +62,13 @@ pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<App
 }
 
 /// An application call on stream `id`, for the rest of h3: every other stream's state and history kept, `id`'s history
-/// too, our control stream, and h3 neither closed nor reopened.
+/// too, our control stream, and h3 neither closed nor reopened, with no GOAWAY sent.
 pub open spec fn h3s_app_call(h0: SpecH3, h1: SpecH3, id: u64) -> bool {
     &&& v_frame(h0, h1, Some(id))
     &&& h1.v_req_hist(id) == h0.v_req_hist(id)
     &&& h1.v_closed() == h0.v_closed()
     &&& h1.v_ctrl_bytes() == h0.v_ctrl_bytes()
+    &&& h1.v_goaways() == h0.v_goaways()
 }
 
 /// `on_datagram`: the connection's step on the packets, then `pump` from there.
@@ -293,11 +294,14 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     // A GOAWAY touches no request.
     &&& v_frame(old.h3, new.h3, None)
     &&& new.started ==> h3s_h3_told(new.h3)
+    // What h3 wrote on our control stream was emitted there, nothing else.
+    &&& h3s_own_kept(old, new)
     &&& old.started && !h3s_h3_told(old.h3) ==> {
         let id = goaway_id(old.h3.v_highest_accepted(), Seq::empty());
         &&& new.h3.v_goaways() == seq![id as u64]
         &&& new.v_emitted(3) == old.v_emitted(3) + h3s_goaway_bytes(id as u64)
     }
+    &&& old.v_emitted(3).is_prefix_of(new.v_emitted(3))
     // Nothing is written on any other stream.
     &&& forall|j: u64| j != 3 ==> #[trigger] new.v_emitted(j) == old.v_emitted(j)
     // The connection's frame.

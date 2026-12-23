@@ -2143,6 +2143,8 @@ pub open spec fn hist_write(h: TxHist, id: u64, data: Seq<u8>, fin: bool) -> TxH
 spec fn hist_grown(h0: TxHist, h1: TxHist, id: u64) -> bool {
     &&& h0.fins.subset_of(h1.fins)
     &&& forall|x: u64| x != id ==> #[trigger] wrote_at(h1, x) == wrote_at(h0, x)
+    &&& forall|x: u64| x != id ==> #[trigger] h1.wrote.contains_key(x) == h0.wrote.contains_key(x)
+    &&& h0.wrote.contains_key(id) ==> h1.wrote.contains_key(id)
 }
 
 /// An entry's sending part has written what the history records for its stream.
@@ -2155,10 +2157,12 @@ spec fn wrote_kept(e0: Entry, e1: Entry) -> bool {
     e1.send matches Some(p1) ==> (e0.send matches Some(p0) && p1.all_written() == p0.all_written())
 }
 
-/// `Streams::wf`: nothing was written on a stream not created yet.
+/// `Streams::wf`: nothing was written on a stream not created yet, and our own streams' writes are recorded.
 #[verifier::opaque]
 spec fn wf_wrote(ids: StreamIds, h: TxHist) -> bool {
-    forall|x: u64| !created(ids, x) ==> #[trigger] wrote_at(h, x) == Seq::<u8>::empty()
+    &&& forall|x: u64| !created(ids, x) ==> #[trigger] wrote_at(h, x) == Seq::<u8>::empty()
+    // Our own stream is created by its first write.
+    &&& forall|x: u64| #[trigger] ids.local_uni_created_spec(x) ==> h.wrote.contains_key(x)
 }
 
 /// More streams created, and writes only on created ones, keep `wf_wrote`.
@@ -2166,10 +2170,34 @@ proof fn lemma_wrote_ids(i0: StreamIds, i1: StreamIds, h: TxHist)
     requires
         wf_wrote(i0, h),
         forall|x: u64| #[trigger] created(i0, x) ==> created(i1, x),
+        forall|x: u64| #[trigger] i1.local_uni_created_spec(x) ==> i0.local_uni_created_spec(x) || h.wrote.contains_key(x),
     ensures
         wf_wrote(i1, h),
 {
     reveal(wf_wrote);
+}
+
+/// Our stream `id` created by its first write.
+proof fn lemma_wrote_new(i0: StreamIds, i1: StreamIds, h0: TxHist, h1: TxHist, id: u64)
+    requires
+        i0.wf(),
+        i1.wf(),
+        wf_wrote(i0, h0),
+        hist_grown(h0, h1, id),
+        h1.wrote.contains_key(id),
+        i1.local_uni_created_spec(id),
+        i1.local_uni_spec().used_spec() == id / 4 + 1,
+        i0.local_uni_spec().used_spec() == id / 4,
+        forall|x: u64| #[trigger] created(i0, x) ==> created(i1, x),
+    ensures
+        wf_wrote(i1, h1),
+{
+    reveal(wf_wrote);
+    i0.lemma_wf();
+    i1.lemma_wf();
+    assert forall|x: u64| #[trigger] i1.local_uni_created_spec(x) implies h1.wrote.contains_key(x) by {
+        assert(x == id || i0.local_uni_created_spec(x));
+    }
 }
 
 proof fn lemma_wrote_grown(i: StreamIds, h0: TxHist, h1: TxHist, id: u64)
@@ -2226,6 +2254,12 @@ spec fn wf_fins(entries: Seq<Entry>, resets: Map<u64, u64>, removed: Set<u64>, h
     &&& forall|k: int| 0 <= k < entries.len() ==> wrote_ok(#[trigger] entries[k], h)
     &&& forall|k: int| 0 <= k < entries.len() && fin_of(#[trigger] entries[k]) ==> ended_rec(fins, resets, entries[k].id)
     &&& forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 ==> ended_rec(fins, resets, x)
+    &&& own_ended(entries, resets, h)
+}
+
+/// A stream of ours that was written and has no entry any more ended through a recorded cause (RFC 9000 §3.1).
+spec fn own_ended(entries: Seq<Entry>, resets: Map<u64, u64>, h: TxHist) -> bool {
+    forall|x: u64| x % 4 == 3 && #[trigger] h.wrote.contains_key(x) && !has_id(entries, x) ==> ended_rec(h.fins, resets, x)
 }
 
 /// `Streams::wf`'s release record (H34-R1): an entry whose flag is set has its id in `released`, and every removed
@@ -4805,12 +4839,23 @@ proof fn lemma_fins_update(
     assert forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 implies ended_rec(f1.fins, r1, x) by {
         assert(ended_rec(f0.fins, r0, x));
     }
+    assert forall|x: u64| x % 4 == 3 && #[trigger] f1.wrote.contains_key(x) && !has_id(t, x) implies ended_rec(f1.fins, r1, x) by {
+        assert(t[i].id == ne.id);
+        assert(!has_id(a, x)) by {
+            if has_id(a, x) {
+                let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == x;
+                assert(t[k].id == x);
+            }
+        }
+        assert(ended_rec(f0.fins, r0, x));
+    }
 }
 
-/// QS-4b: an entry inserted whose FIN, if written, is recorded: `wf_fins` holds.
-proof fn lemma_fins_insert(a: Seq<Entry>, r: int, e: Entry, resets: Map<u64, u64>, removed: Set<u64>, f: TxHist)
+/// QS-4b: an entry inserted whose FIN, if written, is recorded, the history grown at most by its writes: `wf_fins` holds.
+proof fn lemma_fins_insert(a: Seq<Entry>, r: int, e: Entry, resets: Map<u64, u64>, removed: Set<u64>, f0: TxHist, f: TxHist)
     requires
-        wf_fins(a, resets, removed, f),
+        wf_fins(a, resets, removed, f0),
+        f == f0 || (hist_grown(f0, f, e.id) && forall|k: int| 0 <= k < a.len() ==> (#[trigger] a[k]).id != e.id),
         0 <= r <= a.len(),
         fin_of(e) ==> ended_rec(f.fins, resets, e.id),
         wrote_ok(e, f),
@@ -4819,6 +4864,16 @@ proof fn lemma_fins_insert(a: Seq<Entry>, r: int, e: Entry, resets: Map<u64, u64
 {
     reveal(wf_fins);
     let t = a.insert(r, e);
+    assert(t[r] == e);
+    assert forall|k: int| 0 <= k < a.len() implies wrote_ok(#[trigger] a[k], f) && (fin_of(a[k]) ==> ended_rec(f.fins, resets, a[k].id)) by {
+        assert(wrote_ok(a[k], f0));
+        if fin_of(a[k]) {
+            assert(ended_rec(f0.fins, resets, a[k].id));
+        }
+    }
+    assert forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 implies ended_rec(f.fins, resets, x) by {
+        assert(ended_rec(f0.fins, resets, x));
+    }
     assert forall|k: int| 0 <= k < t.len() implies wrote_ok(#[trigger] t[k], f) by {
         if k < r {
             assert(t[k] == a[k]);
@@ -4833,15 +4888,26 @@ proof fn lemma_fins_insert(a: Seq<Entry>, r: int, e: Entry, resets: Map<u64, u64
             assert(t[k] == a[k - 1]);
         }
     }
+    assert forall|x: u64| x % 4 == 3 && #[trigger] f.wrote.contains_key(x) && !has_id(t, x) implies ended_rec(f.fins, resets, x) by {
+        if has_id(a, x) {
+            let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == x;
+            let kk = if k < r { k } else { k + 1 };
+            assert(t[kk] == a[k]);
+        }
+        assert(x != e.id);
+        assert(f0.wrote.contains_key(x));
+        assert(ended_rec(f0.fins, resets, x));
+    }
 }
 
-/// QS-4b: entry `i` removed, its id joining `removed` only if its sending part ended through a recorded cause
+/// QS-4b: entry `i` removed, its id joining `removed` (a peer stream's), only if its sending part ended through a recorded cause
 /// (RFC 9000 §3.1: "Data Recvd" follows the FIN, "Reset Recvd" a reset).
 proof fn lemma_fins_remove(a: Seq<Entry>, i: int, resets: Map<u64, u64>, m0: Set<u64>, m1: Set<u64>, f: TxHist)
     requires
         wf_fins(a, resets, m0, f),
         0 <= i < a.len(),
-        m1 == m0 || (m1 == m0.insert(a[i].id) && (a[i].id % 4 == 0 ==> fin_of(a[i]) || resets.contains_key(a[i].id))),
+        m1 == m0 || m1 == m0.insert(a[i].id),
+        a[i].id % 4 == 0 || a[i].id % 4 == 3 ==> fin_of(a[i]) || resets.contains_key(a[i].id),
     ensures
         wf_fins(a.remove(i), resets, m1, f),
 {
@@ -4863,27 +4929,16 @@ proof fn lemma_fins_remove(a: Seq<Entry>, i: int, resets: Map<u64, u64>, m0: Set
             }
         }
     }
-}
-
-/// QS-4b: more records keep `wf_fins`.
-proof fn lemma_fins_grow(a: Seq<Entry>, r0: Map<u64, u64>, r1: Map<u64, u64>, removed: Set<u64>, f0: TxHist, f1: TxHist)
-    requires
-        wf_fins(a, r0, removed, f0),
-        forall|x: u64| #[trigger] r0.contains_key(x) ==> r1.contains_key(x),
-        f0.fins.subset_of(f1.fins),
-        forall|k: int| 0 <= k < a.len() ==> wrote_at(f1, (#[trigger] a[k]).id) == wrote_at(f0, a[k].id),
-    ensures
-        wf_fins(a, r1, removed, f1),
-{
-    reveal(wf_fins);
-    assert forall|k: int| 0 <= k < a.len() implies wrote_ok(#[trigger] a[k], f1) by {
-        assert(wrote_ok(a[k], f0));
-    }
-    assert forall|k: int| 0 <= k < a.len() && fin_of(#[trigger] a[k]) implies ended_rec(f1.fins, r1, a[k].id) by {
-        assert(ended_rec(f0.fins, r0, a[k].id));
-    }
-    assert forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 implies ended_rec(f1.fins, r1, x) by {
-        assert(ended_rec(f0.fins, r0, x));
+    assert forall|x: u64| x % 4 == 3 && #[trigger] f.wrote.contains_key(x) && !has_id(t, x) implies ended_rec(f.fins, resets, x) by {
+        if has_id(a, x) {
+            let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == x;
+            if k != i {
+                let kk = if k < i { k } else { k - 1 };
+                assert(t[kk] == a[k]);
+            } else if fin_of(a[i]) {
+                assert(ended_rec(f.fins, resets, a[i].id));
+            }
+        }
     }
 }
 
@@ -5263,7 +5318,7 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
     assert forall|y: u64| #[trigger] created(s0.ids, y) implies created(s1.ids, y) && y != x by {}
     lemma_wrote_none(s0.ids, s0.fins@, x);
     lemma_wrote_ids(s0.ids, s1.ids, s0.fins@);
-    lemma_fins_insert(a, r, e, s0.resets@, s0.removed@, s0.fins@);
+    lemma_fins_insert(a, r, e, s0.resets@, s0.removed@, s0.fins@, s0.fins@);
     assert forall|y: u64| #[trigger] s1.ids.peer_created_spec(y) == (s0.ids.peer_created_spec(y) || y == x)
         by {}
     assert(!s0.rtr@.contains_key(x));
@@ -5339,6 +5394,8 @@ pub open spec fn stream_from(s: Streams, id: u64, offset: u64, data: Seq<u8>, fi
     &&& offset + data.len() <= s.wrote(id).len()
     &&& data == s.wrote(id).subrange(offset as int, offset + data.len())
     &&& fin ==> offset + data.len() == s.wrote(id).len() && s.fin_sent(id)
+    // A frame says something: bytes, or the end.
+    &&& data.len() > 0 || fin
 }
 
 /// `p` is stream `id`'s sending part as `s` records it.
@@ -6988,6 +7045,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
         s1.ids.wf(),
         s1.ids.local_uni_created_spec(e.id),
         s1.ids.local_uni_spec().used_spec() == e.id / 4 + 1,
+        s0.ids.local_uni_spec().used_spec() == e.id / 4,
         forall|x: u64| #[trigger] s0.ids.local_uni_created_spec(x) ==> s1.ids.local_uni_created_spec(x),
         forall|b: bool|
             {
@@ -7000,6 +7058,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
         e.send matches Some(p) && p.wf() && p.reset_spec() is None && p.sent_end_spec() == 0 && p.td_nodes() == 0,
         // QS-4b: a FIN written is recorded.
         hist_grown(s0.fins@, s1.fins@, e.id),
+        s1.fins@.wrote.contains_key(e.id),
         wrote_ok(e, s1.fins@),
         fin_of(e) ==> s1.fins@.fins.contains(e.id),
         sum(s0.entries@, 9) + val(e, 9) <= MAX_SEND_BUFFER,
@@ -7017,12 +7076,10 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
     reveal(wf_flow);
     reveal(wf_send_buf);
     reveal(wf_entries);
-    assert forall|k: int| 0 <= k < s0.entries@.len() implies wrote_at(s1.fins@, (#[trigger] s0.entries@[k]).id)
-        == wrote_at(s0.fins@, s0.entries@[k].id) by {
+    assert forall|k: int| 0 <= k < s0.entries@.len() implies (#[trigger] s0.entries@[k]).id != e.id by {
         assert(created(s0.ids, s0.entries@[k].id));
     }
-    lemma_fins_grow(s0.entries@, s0.resets@, s0.resets@, s0.removed@, s0.fins@, s1.fins@);
-    lemma_fins_insert(s0.entries@, r, e, s0.resets@, s0.removed@, s1.fins@);
+    lemma_fins_insert(s0.entries@, r, e, s0.resets@, s0.removed@, s0.fins@, s1.fins@);
     lemma_rel_insert(s0.entries@, r, e, s0.removed@, s0.released@);
     lemma_sum_insert(s0.entries@, r, e, 11);
     lemma_ins_idx(s0.entries@, r, e);
@@ -7052,8 +7109,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
         assert(s1.ids.peer_opened_spec(false) == s0.ids.peer_opened_spec(false));
     }
     assert forall|x: u64| #[trigger] created(s0.ids, x) implies created(s1.ids, x) by {}
-    lemma_wrote_ids(s0.ids, s1.ids, s0.fins@);
-    lemma_wrote_grown(s1.ids, s0.fins@, s1.fins@, e.id);
+    lemma_wrote_new(s0.ids, s1.ids, s0.fins@, s1.fins@, e.id);
     assert forall|y: u64| #[trigger] created(s0.ids, y) implies created(s1.ids, y) by {}
     assert(!s0.resets@.contains_key(e.id));
     assert(!s0.rtr@.contains_key(e.id));
