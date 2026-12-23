@@ -8,6 +8,7 @@ pub mod acks;
 pub mod acts;
 pub mod alert;
 pub mod busy;
+pub mod closed;
 pub mod conns;
 pub mod cost;
 pub mod drops;
