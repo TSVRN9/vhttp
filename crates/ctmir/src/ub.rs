@@ -6,7 +6,8 @@
 //! - `/` or `%` by 0 or `MIN / -1`, or an unchecked operator past its range (`!bin_ok`);
 //! - the `Unreachable` terminator.
 //! rustc puts a check before each (`Assert`, a `SwitchInt` on the discriminant); `guard_x` checks that it did in a
-//! `bounded` root's bodies. An ill-typed or uninitialized value is none of these: `ctmir::typed` proves a checked body has none.
+//! constant-time or `bounded` root's bodies. UB in a callee that a call with no return target runs is `Out::Stuck` (`sem::diverge_step`), not
+//! told here: `typed` refuses such a call. An ill-typed or uninitialized value is none of these: `ctmir::typed` proves a checked body has none.
 #[cfg(verus_keep_ghost)]
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]

@@ -5,7 +5,8 @@
 //!   well-typed arguments that agree on the parameters the root's `checked` line does not list as
 //!   secret, have the same trace and steps and agree on the outputs the line does not mark secret,
 //!   unless the traces first differ at two declassify events (`theorem_ct` carried by
-//!   `theorem_sim`).
+//!   `theorem_sim`); and no run on well-typed arguments meets UB or gets stuck (`crate::guard::never_ub`,
+//!   `never_stuck`). Of a run that panics or never ends the line says that, and nothing of its trace.
 //! - **Cost** (`cost_mir`): a `bounded <path> deg=<d> steps <= <text>` line means every completed
 //!   run of the root on well-typed arguments takes at most `p` steps at its entry frame, `<text>`
 //!   being `poly_text_spec(p)` (`theorem_cost` carried by `theorem_sim` and
@@ -192,11 +193,12 @@ pub open spec fn declared(m: MirCrate, pol: Policy, i: nat) -> Option<Option<Seq
 /// theorem hold; every parameter the root's `ct::` attributes (or `label` line) declare secret is
 /// secret in `lab`; such a parameter's shape is public only where `shapes_ok` says; and the report prints `lab` in
 /// `i`'s `checked` line, with the `ct::secret_shape_public` parameters (which fixes the return's and the other
-/// parameters' labels, conclusions of label inference).
+/// parameters' labels, conclusions of label inference); and no run of the root meets UB, gets stuck or leaves the
+/// model, so `ct_mir` speaks of every run that ends without a panic.
 pub open spec fn root_ok(m: MirCrate, pol: Policy, path: Seq<u8>, lines: Seq<Seq<u8>>) -> bool {
     exists|i: nat, lab: Seq<bool>| #![trigger root_of(m, path, i), ct_mir(m, cpol(pol), i, lab)]
         root_of(m, path, i) && inst_body(m, i) is Some && lab.len() > inst_body(m, i)->Some_0.arg_count
-        && ct_mir(m, cpol(pol), i, lab)
+        && ct_mir(m, cpol(pol), i, lab) && crate::guard::never_ub(m, cpol(pol), i) && crate::guard::never_stuck(m, cpol(pol), i)
         && lines.contains(checked_line(fn_path(m, i), pnames(inst_body(m, i)->Some_0), lab, shape_declared(m, pol, i)))
         && secrets_in(declared(m, pol, i), lab) && shapes_ok(m, pol, i) && declass_listed(m, pol, i, lines)
 }
@@ -1289,10 +1291,21 @@ fn by_context(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, p: &c::P
     Some((q, is, d, sh))
 }
 
+/// No run of the root meets UB or gets stuck; else why the rules do not show it.
+fn no_ub_root(m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Vec<u8>, p: &c::Program, infos: &Vec<FnInfo>) -> (res: Result<(), Vec<u8>>)
+    requires tabs_ok(*m, *tb), lowers(*m, *pol, r@, *p, infos@),
+    ensures res is Ok ==> infos@.len() > 0 && crate::guard::never_ub(*m, cpol(*pol), infos@[0].inst as nat) && crate::guard::never_stuck(*m, cpol(*pol), infos@[0].inst as nat),
+{
+    if !crate::typed_x::typed_root(m, tb, pol, infos, Ghost(r@), Ghost(*p)) { return Err(cat(b"MirNotTyped", b"")); }
+    if !crate::guard_x::guarded_root(m, tb, Ghost(cpol(*pol)), infos) { return Err(cat(b"MirUnguarded", b"")); }
+    proof { crate::lower_fn::theorem_lowers_in_subset(*m, *pol, r@, *p, infos@, 0); crate::guard::lemma_never_stuck(*m, cpol(*pol), infos@[0].inst as nat); }
+    Ok(())
+}
+
 /// One CT root's lines.
-fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut Vec<Vec<u8>>,
+fn check_root(m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut Vec<Vec<u8>>,
     cks: &mut Vec<(Vec<u8>, Vec<u8>)>) -> (res: Result<(), Vec<u8>>)
-    requires acc_ok(*m, *pol, old(acc)@),
+    requires tabs_ok(*m, *tb), acc_ok(*m, *pol, old(acc)@),
     ensures res is Ok ==> acc_ok(*m, *pol, final(acc)@),
 {
     let (p, infos) = match lower(m, pol, r.as_slice(), keys) {
@@ -1306,9 +1319,13 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
         },
     };
     let (decl, shs) = match decls(Ghost(*m), Ghost(r@), &p, pol, &infos) { Ok(d) => d, Err(ts) => return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts) };
+    // told only of a root whose labels hold: a leak is the better reason
+    let ub = no_ub_root(m, tb, pol, r, &p, &infos);
+    let i0 = infos[0].inst;
     // the fns the `checked` lines are for: each under all its declared secrets
     let nf = infos.len();
     let (p, infos, decl, shs) = match by_context(m, pol, r, keys, &p, &infos, &decl) { Some(x) => x, None => (p, infos, decl, shs) };
+    if infos.len() == 0 || infos[0].inst != i0 { return Err(cat(b"a root with two instances: ", r.as_slice())); }
     // CTMIR-A1: a declared secret's variants are public only by `ct::secret_shape_public`
     proof { lemma_root_shape(*m, *pol, r@, p, infos@); lemma_info0(*m, infos@, inst_body(*m, infos@[0].inst as nat)->Some_0); }
     let b0 = match crate::look::x_inst_body(m, infos[0].inst) { Some(b) => b, None => return Err(cat(b"a root without a body: ", r.as_slice())) };
@@ -1336,6 +1353,11 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
             return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
         },
     };
+    if let Err(why) = ub {
+        let mut ts = Vec::new();
+        ts.push(why);
+        return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
+    }
     if let Some(path) = root_clash(cks, &infos, nf, &ls, &shs) {
         let mut ts = Vec::new();
         ts.push(cat(b"AmbiguousLabels two different checked lines for ", path.as_slice()));
@@ -2265,15 +2287,16 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
     match mode {
         Mode::Check => {
             let mut cks: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+            let tb = match tabs(&m) { Some(t) => t, None => return Err(cat(b"dump: a table id past ID_CAP", b"")) };
             let mut any = false;
             let mut k: usize = 0;
             while k < pol.roots.len()
-                invariant acc_ok(m, pol, acc@),
+                invariant acc_ok(m, pol, acc@), tabs_ok(m, tb),
                 decreases pol.roots.len() - k,
             {
                 if has_prefix_root(&pol.roots[k], &m.crate_name) {
                     any = true;
-                    check_root(&m, &pol, &pol.roots[k], &mut keys, &mut acc, &mut cks)?;
+                    check_root(&m, &tb, &pol, &pol.roots[k], &mut keys, &mut acc, &mut cks)?;
                 }
                 k += 1;
             }

@@ -24,9 +24,9 @@
 //!      constant, place, operator, cast and terminator of the body, reached or not, has a rule, and there is no loop.
 //! - `sem`'s values do not hold which fn item or unit struct a constant is, the type of a constant or of a struct built here, or which of
 //!   `&mut`, `&raw const` and `&raw mut` an address is. The body's types do: each step has the types the body gives what it hands over,
-//!   and every name printed is the name of its type (`shaped`), but two: `x`'s own type in a conversion `(x: T as U)` and in
-//!   `tag(x: T)`. The value shown is the one a `T` gives (`fits`), and that `x` is a `T` is the printer's word (carryover
-//!   ct-fwd-plain). A term whose names no type settles is refused.
+//!   and every name printed is the name of its type (`shaped`). In a conversion `(x: T as U)` and in `tag(x: T)`, `T` is the type the
+//!   body gives `x` (`ty_of`): its parameter's, that of the local a call's result went to, the lent local's, or a part of one. A term
+//!   whose names no type settles is refused.
 //! - What the reader must see:
 //!   - A lent local is shown as it was when lent, `/k` calls having been made. Calls `k` and later came between, and rule 1 lets each
 //!     write it: that one which was not given its address did not, is to be seen from what they are.
@@ -157,7 +157,8 @@ pub ghost struct Env {
 }
 
 /// The state: `sem`'s frame, how many calls were made, the lent locals in the order of their first loan, each loan (the local, how many
-/// calls had been made and what it held), the locals whose raw address was taken, and whether one of these was written or went out of scope since.
+/// calls had been made and what it held), the locals whose raw address was taken, whether one of these was written or went out of scope
+/// since, and the local each call's result went to.
 pub ghost struct Con {
     pub fr: Frame,
     pub n: nat,
@@ -165,6 +166,7 @@ pub ghost struct Con {
     pub loans: Seq<(usize, nat, Val)>,
     pub raws: Seq<usize>,
     pub over: bool,
+    pub rets: Seq<Option<usize>>,
 }
 
 /// What a call or a drop was given, the types the body gives that, and whether a raw-addressed local was written or gone by then.
@@ -173,7 +175,7 @@ pub ghost enum Did { Call(nat, Seq<Val>, Option<Seq<Ty>>, bool), Drop(Val, Optio
 /// `Returned`: the value, and the fn's return type.
 pub ghost enum End { Returned(Val, Ty), /** The last call did not come back. */ Stopped }
 
-pub ghost struct Out { pub did: Seq<Did>, pub end: End, pub lent: Seq<usize>, pub loans: Seq<(usize, nat, Val)> }
+pub ghost struct Out { pub did: Seq<Did>, pub end: End, pub lent: Seq<usize>, pub loans: Seq<(usize, nat, Val)>, pub rets: Seq<Option<usize>> }
 
 /// The number of `l` among the lent, from `k` on.
 pub open spec fn lent_at(lent: Seq<usize>, l: usize, k: nat) -> Option<usize>
@@ -247,19 +249,20 @@ pub open spec fn cstmts(m: MirCrate, b: Body, c: Con, ss: Seq<Statement>, k: nat
     if k >= ss.len() { Some(c) } else { match cstmt(m, b, c, ss[k as int]) { Some(d) => cstmts(m, b, d, ss, k + 1), None => None } }
 }
 
-/// After call `n` came back: whatever is lent, and whatever the arguments' references point to, is anything.
-pub open spec fn shaken(w: Env, c: Con) -> Con {
+/// After call `n` came back, its result for local `d`: whatever is lent, and whatever the arguments' references point to, is anything.
+pub open spec fn shaken(w: Env, c: Con, d: Option<usize>) -> Con {
     Con {
         fr: with_slots(
             with_locals(c.fr, Seq::new(c.fr.locals.len(), |i: int| if lent_at(c.lent, i as usize, 0) is Some { (w.left)(i, c.n) } else { c.fr.locals[i] })),
             (w.slots)(c.n),
         ),
         n: c.n + 1,
+        rets: c.rets.push(d),
         ..c
     }
 }
 
-pub open spec fn over(c: Con, did: Seq<Did>, end: End) -> Out { Out { did, end, lent: c.lent, loans: c.loans } }
+pub open spec fn over(c: Con, did: Seq<Did>, end: End) -> Out { Out { did, end, lent: c.lent, loans: c.loans, rets: c.rets } }
 
 pub open spec fn first(a: Did, o: Out) -> Out { Out { did: seq![a] + o.did, ..o } }
 
@@ -282,7 +285,7 @@ pub open spec fn crun(m: MirCrate, b: Body, w: Env, c: Con, bb: nat, fuel: nat) 
                     Some((v, _)) => {
                         let a = Did::Drop(v, place_ty(m, b, place), c.over);
                         if (w.ret)(c.n) is None { Some(over(c, seq![a], End::Stopped)) } else {
-                            match crun(m, b, w, shaken(w, c), target as nat, f) { Some(o) => Some(first(a, o)), None => None }
+                            match crun(m, b, w, shaken(w, c, None), target as nat, f) { Some(o) => Some(first(a, o)), None => None }
                         }
                     },
                     None => None,
@@ -293,7 +296,7 @@ pub open spec fn crun(m: MirCrate, b: Body, w: Env, c: Con, bb: nat, fuel: nat) 
                             let a = Did::Call(i, vs, op_tys(m, b, args@, 0), c.over);
                             match ((w.ret)(c.n), target) {
                                 (Some(r), Some(t)) => if destination.projection@.len() == 0 && destination.local < c.fr.locals.len() {
-                                    let d = shaken(w, c);
+                                    let d = shaken(w, c, Some(destination.local));
                                     let d = Con {
                                         fr: with_locals(d.fr, d.fr.locals.update(destination.local as int, r)),
                                         over: d.over || d.raws.contains(destination.local),
@@ -316,7 +319,7 @@ pub open spec fn crun(m: MirCrate, b: Body, w: Env, c: Con, bb: nat, fuel: nat) 
 pub open spec fn start(b: Body, w: Env) -> Con {
     Con {
         fr: Frame { locals: Seq::new(b.locals@.len(), w.start), slots: (w.slots)(0) },
-        n: 0, lent: seq![], loans: seq![], raws: seq![], over: false,
+        n: 0, lent: seq![], loans: seq![], raws: seq![], over: false, rets: seq![],
     }
 }
 
@@ -381,8 +384,8 @@ pub open spec fn konst(m: MirCrate, c: MirConst) -> Option<Term> {
 
 // ------------------------------------------------------------------ what a tree says of a run
 
-/// What terms are read in: the outside, and the run's loans.
-pub ghost struct Cx { pub w: Env, pub lent: Seq<usize>, pub loans: Seq<(usize, nat, Val)> }
+/// What terms are read in: the outside, the run's loans, and the locals its calls' results went to.
+pub ghost struct Cx { pub w: Env, pub lent: Seq<usize>, pub loans: Seq<(usize, nat, Val)>, pub rets: Seq<Option<usize>> }
 
 /// Names the value an `exists` is about: always true.
 pub open spec fn pick<A>(a: A) -> bool { true }
@@ -472,10 +475,58 @@ pub open spec fn plain(t: Term) -> bool
     }
 }
 
+/// The types of what a body's plain names stand for: its locals', where each call's result went, and the lent.
+pub ghost struct Nm { pub b: Body, pub lent: Seq<usize>, pub rets: Seq<Option<usize>> }
+
+pub open spec fn nm(b: Body, x: Cx) -> Nm { Nm { b, lent: x.lent, rets: x.rets } }
+
+pub open spec fn loc_ty(b: Body, l: usize) -> Option<(Ty, Option<usize>)> { if l < b.locals@.len() { Some((b.locals@[l as int].ty, None)) } else { None } }
+
+/// The type of field `i` of a `t`, of its variant `v` if it is an enum.
+pub open spec fn part_ty(m: MirCrate, t: Ty, v: Option<usize>, i: usize) -> Option<Ty> {
+    match (rigid(m, t), v) {
+        (Some(RigidTy::Tuple(us)), None) => if i < us@.len() { Some(us@[i as int]) } else { None },
+        _ => match adt_idx(m, t) {
+            Some(a) => if a < m.adts@.len() && (v is Some || m.adts@[a as int].kind is Struct) {
+                let k = match v { Some(k) => k, None => 0 };
+                let vs = m.adts@[a as int].variants@;
+                if k < vs.len() && i < vs[k as int].fields@.len() { Some(vs[k as int].fields@[i as int]) } else { None }
+            } else { None },
+            None => None,
+        },
+    }
+}
+
+/// The type the body gives a plain name, and the variant it is read as: a parameter's, that of the local a call's result went to, the
+/// lent local's, and through references and parts what these types say.
+pub open spec fn ty_of(m: MirCrate, n: Nm, t: Term) -> Option<(Ty, Option<usize>)>
+    decreases t,
+{
+    match t {
+        Term::Par(j) => loc_ty(n.b, j),
+        Term::Res(k) => if k < n.rets.len() { match n.rets[k as int] { Some(l) => loc_ty(n.b, l), None => None } } else { None },
+        Term::Kept(q, _) => if q < n.lent.len() { loc_ty(n.b, n.lent[q as int]) } else { None },
+        Term::Fld(b, i) => match ty_of(m, n, *b) { Some((u, v)) => match part_ty(m, u, v, i) { Some(f) => Some((f, None)), None => None }, None => None },
+        Term::As(b, k) => match ty_of(m, n, *b) { Some((u, None)) => Some((u, Some(k))), _ => None },
+        Term::Elem(b, _) => match ty_of(m, n, *b) {
+            Some((u, None)) => match rigid(m, u) { Some(RigidTy::Array(e, _)) => Some((e, None)), Some(RigidTy::Slice(e)) => Some((e, None)), _ => None },
+            _ => None,
+        },
+        Term::Star(b) => match ty_of(m, n, *b) { Some((u, None)) => match rigid(m, u) { Some(RigidTy::Ref(_, p, _)) => Some((p, None)), _ => None }, _ => None },
+        _ => None,
+    }
+}
+
+/// The body's `t` is an integer of type `f`.
+pub open spec fn is_int(m: MirCrate, n: Nm, t: Term, f: CTy) -> bool { ty_of(m, n, t) matches Some((u, None)) && int_ty(m, u) == Some(f) }
+
+/// The body's `t` is an `adts[a]`.
+pub open spec fn is_adt(m: MirCrate, n: Nm, t: Term, a: usize) -> bool { ty_of(m, n, t) matches Some((u, None)) && adt_idx(m, u) == Some(a as nat) }
+
 /// **Every name in `t` is that of a type**: `ty`, the type the body has at this place, and those in it. So a struct is printed under its
 /// own name, a reference as the kind it is, and a constant (`konst` keeps its type) is one of this type, whose text tells a fn item or a
 /// unit struct from any other.
-pub open spec fn shaped(m: MirCrate, t: Term, ty: Ty) -> bool
+pub open spec fn shaped(m: MirCrate, n: Nm, t: Term, ty: Ty) -> bool
     decreases t,
 {
     match t {
@@ -484,72 +535,72 @@ pub open spec fn shaped(m: MirCrate, t: Term, ty: Ty) -> bool
         Term::Lit(_, c) => c == ty,
         Term::Fn(_, c) => c == ty,
         Term::Unit(_, c) => c == ty,
-        Term::Tuple(ts) => rigid(m, ty) matches Some(RigidTy::Tuple(us)) && shapes(m, *ts, us@),
-        Term::Array(ts) => rigid(m, ty) matches Some(RigidTy::Array(u, _)) && shaped_all(m, *ts, u),
+        Term::Tuple(ts) => rigid(m, ty) matches Some(RigidTy::Tuple(us)) && shapes(m, n, *ts, us@),
+        Term::Array(ts) => rigid(m, ty) matches Some(RigidTy::Array(u, _)) && shaped_all(m, n, *ts, u),
         Term::Adt(a, k, ts) => adt_idx(m, ty) == Some(a as nat) && a < m.adts@.len() && k < m.adts@[a as int].variants@.len()
-            && shapes(m, *ts, m.adts@[a as int].variants@[k as int].fields@),
-        Term::Ref(b) => rigid(m, ty) matches Some(RigidTy::Ref(_, p, Mutability::Not)) && if far(*b) { plain(*b) } else { shaped(m, *b, p) },
+            && shapes(m, n, *ts, m.adts@[a as int].variants@[k as int].fields@),
+        Term::Ref(b) => rigid(m, ty) matches Some(RigidTy::Ref(_, p, Mutability::Not)) && if far(*b) { plain(*b) } else { shaped(m, n, *b, p) },
         Term::Mut(b) => rigid(m, ty) matches Some(RigidTy::Ref(_, _, Mutability::Mut)) && plain(*b),
-        Term::MutAt(_, _, b) => rigid(m, ty) matches Some(RigidTy::Ref(_, p, Mutability::Mut)) && shaped(m, *b, p),
-        Term::RawAt(_, _, b) => rigid(m, ty) matches Some(RigidTy::RawPtr(p, Mutability::Not)) && shaped(m, *b, p),
-        Term::RawMutAt(_, _, b) => rigid(m, ty) matches Some(RigidTy::RawPtr(p, Mutability::Mut)) && shaped(m, *b, p),
-        Term::Cast(b, f) => to_slice(m, Some(f), ty) && shaped(m, *b, f),
-        Term::Conv(b, _, g) => int_ty(m, ty) == Some(g) && plain(*b),
-        Term::Tag(b, _) => int_ty(m, ty) is Some && plain(*b),
+        Term::MutAt(_, _, b) => rigid(m, ty) matches Some(RigidTy::Ref(_, p, Mutability::Mut)) && shaped(m, n, *b, p),
+        Term::RawAt(_, _, b) => rigid(m, ty) matches Some(RigidTy::RawPtr(p, Mutability::Not)) && shaped(m, n, *b, p),
+        Term::RawMutAt(_, _, b) => rigid(m, ty) matches Some(RigidTy::RawPtr(p, Mutability::Mut)) && shaped(m, n, *b, p),
+        Term::Cast(b, f) => to_slice(m, Some(f), ty) && shaped(m, n, *b, f),
+        Term::Conv(b, f, g) => int_ty(m, ty) == Some(g) && plain(*b) && is_int(m, n, *b, f),
+        Term::Tag(b, a) => int_ty(m, ty) is Some && plain(*b) && is_adt(m, n, *b, a),
         Term::Meta(b) => int_ty(m, ty) is Some && plain(*b),
         _ => plain(t),
     }
 }
 
-pub open spec fn shapes(m: MirCrate, ts: Terms, tys: Seq<Ty>) -> bool
+pub open spec fn shapes(m: MirCrate, n: Nm, ts: Terms, tys: Seq<Ty>) -> bool
     decreases ts,
 {
-    match ts { Terms::Nil => tys.len() == 0, Terms::Cons(t, r) => tys.len() > 0 && shaped(m, *t, tys[0]) && shapes(m, *r, tys.drop_first()) }
+    match ts { Terms::Nil => tys.len() == 0, Terms::Cons(t, r) => tys.len() > 0 && shaped(m, n, *t, tys[0]) && shapes(m, n, *r, tys.drop_first()) }
 }
 
-pub open spec fn shaped_all(m: MirCrate, ts: Terms, ty: Ty) -> bool
+pub open spec fn shaped_all(m: MirCrate, n: Nm, ts: Terms, ty: Ty) -> bool
     decreases ts,
 {
-    match ts { Terms::Nil => true, Terms::Cons(t, r) => shaped(m, *t, ty) && shaped_all(m, *r, ty) }
+    match ts { Terms::Nil => true, Terms::Cons(t, r) => shaped(m, n, *t, ty) && shaped_all(m, n, *r, ty) }
 }
 
 /// What a tree may branch on: a value from outside, or its discriminant, length or conversion. No other name is in it.
-pub open spec fn asked(t: Term) -> bool {
-    match t { Term::Tag(b, _) => plain(*b), Term::Conv(b, _, _) => plain(*b), Term::Meta(b) => plain(*b), _ => plain(t) }
+pub open spec fn asked(m: MirCrate, n: Nm, t: Term) -> bool {
+    match t { Term::Tag(b, a) => plain(*b) && is_adt(m, n, *b, a), Term::Conv(b, f, _) => plain(*b) && is_int(m, n, *b, f), Term::Meta(b) => plain(*b), _ => plain(t) }
 }
 
 /// Step `d` is the one `a` tells, and every raw-addressed local is still there, unwritten by the body.
-pub open spec fn act_fits(m: MirCrate, x: Cx, a: Act, d: Did) -> bool {
+pub open spec fn act_fits(m: MirCrate, b: Body, x: Cx, a: Act, d: Did) -> bool {
     match (a, d) {
-        (Act::Call(i, ts), Did::Call(j, vs, tys, late)) => j == i && fit(m, x, *ts, vs) && (tys matches Some(us) && shapes(m, *ts, us)) && !late,
-        (Act::Drop(t), Did::Drop(v, ty, late)) => fits(m, x, *t, v) && (ty matches Some(u) && shaped(m, *t, u)) && !late,
+        (Act::Call(i, ts), Did::Call(j, vs, tys, late)) => j == i && fit(m, x, *ts, vs) && (tys matches Some(us) && shapes(m, nm(b, x), *ts, us)) && !late,
+        (Act::Drop(t), Did::Drop(v, ty, late)) => fits(m, x, *t, v) && (ty matches Some(u) && shaped(m, nm(b, x), *t, u)) && !late,
         _ => false,
     }
 }
 
 /// The steps `did`, and the end after them, are a way through tree `t`, `n` calls having been made.
-pub open spec fn path(m: MirCrate, x: Cx, t: Tree, n: nat, did: Seq<Did>, end: End) -> bool
+pub open spec fn path(m: MirCrate, b: Body, x: Cx, t: Tree, n: nat, did: Seq<Did>, end: End) -> bool
     decreases t,
 {
     match t {
-        Tree::Do(a, t2) => did.len() > 0 && act_fits(m, x, a, did[0]) && if (x.w.ret)(n) is None { did.len() == 1 && end is Stopped }
-            else { path(m, x, *t2, n + 1, did.drop_first(), end) },
-        Tree::Stop(a) => did.len() == 1 && act_fits(m, x, a, did[0]) && end is Stopped,
-        Tree::Match(b, cs) => asked(*b) && exists|v: u128| #[trigger] pick(v) && fits(m, x, *b, Val::Int(v)) && path_at(m, x, v, *cs, n, did, end),
+        Tree::Do(a, t2) => did.len() > 0 && act_fits(m, b, x, a, did[0]) && if (x.w.ret)(n) is None { did.len() == 1 && end is Stopped }
+            else { path(m, b, x, *t2, n + 1, did.drop_first(), end) },
+        Tree::Stop(a) => did.len() == 1 && act_fits(m, b, x, a, did[0]) && end is Stopped,
+        Tree::Match(d, cs) => asked(m, nm(b, x), *d) && exists|v: u128| #[trigger] pick(v) && fits(m, x, *d, Val::Int(v)) && path_at(m, b, x, v, *cs, n, did, end),
         Tree::Return(None) => did.len() == 0 && (end matches End::Returned(v, _) && v == (x.w.start)(0)),
-        Tree::Return(Some(b)) => did.len() == 0 && (end matches End::Returned(v, u) && fits(m, x, b, v) && shaped(m, b, u)),
+        Tree::Return(Some(r)) => did.len() == 0 && (end matches End::Returned(v, u) && fits(m, x, r, v) && shaped(m, nm(b, x), r, u)),
         Tree::Never => false,
     }
 }
 
 /// The first case that names `v`, else the rest.
-pub open spec fn path_at(m: MirCrate, x: Cx, v: u128, cs: Cases, n: nat, did: Seq<Did>, end: End) -> bool
+pub open spec fn path_at(m: MirCrate, b: Body, x: Cx, v: u128, cs: Cases, n: nat, did: Seq<Did>, end: End) -> bool
     decreases cs,
 {
-    match cs { Cases::Else(t) => path(m, x, *t, n, did, end), Cases::Case(k, t, r) => if v == k { path(m, x, *t, n, did, end) } else { path_at(m, x, v, *r, n, did, end) } }
+    match cs { Cases::Else(t) => path(m, b, x, *t, n, did, end), Cases::Case(k, t, r) => if v == k { path(m, b, x, *t, n, did, end) } else { path_at(m, b, x, v, *r, n, did, end) } }
 }
 
-pub open spec fn told(m: MirCrate, w: Env, t: Tree, n: nat, o: Out) -> bool { path(m, Cx { w, lent: o.lent, loans: o.loans }, t, n, o.did, o.end) }
+pub open spec fn told(m: MirCrate, b: Body, w: Env, t: Tree, n: nat, o: Out) -> bool { path(m, b, Cx { w, lent: o.lent, loans: o.loans, rets: o.rets }, t, n, o.did, o.end) }
 
 // ------------------------------------------------------------------ no step is missing
 
@@ -696,7 +747,7 @@ pub open spec fn quiet(b: Body) -> bool { exists|q: Seq<bool>| closed(b, q) }
 /// a panic the body only drops.
 pub open spec fn behaves(m: MirCrate, i: nat, t: Tree) -> bool {
     inst_body(m, i) matches Some(b) && b.spread_arg is None && quiet(b) && known(m, b)
-        && forall|w: Env, fuel: nat| (#[trigger] crun(m, b, w, start(b, w), 0, fuel)) matches Some(o) ==> told(m, w, t, 0, o)
+        && forall|w: Env, fuel: nat| (#[trigger] crun(m, b, w, start(b, w), 0, fuel)) matches Some(o) ==> told(m, b, w, t, 0, o)
 }
 
 // ------------------------------------------------------------------ the text

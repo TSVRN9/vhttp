@@ -22,12 +22,14 @@ use crate::sem::*;
 use crate::sim_entry::wt_args;
 #[cfg(verus_keep_ghost)]
 use crate::typed::*;
+#[cfg(verus_keep_ghost)]
+use crate::typed_loc::*;
 use crate::typed_x::*;
 #[cfg(verus_keep_ghost)]
 use crate::ub::*;
 use ctcore::syntax::IntTy as CTy;
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{bits, binop, ival, signed, Frame, Val};
+use ctcore::sem::{bits, binop, ival, read_at, signed, Frame, Val, PE};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 use vstd::prelude::*;
@@ -80,7 +82,7 @@ fn p_copy(a: &Vec<St>) -> (r: Vec<St>)
 }
 
 /// The facts say the same of every frame.
-pub open spec fn same(a: Fact, b: Fact) -> bool { forall|m: MirCrate, fr: Frame| #![trigger says(m, a, fr)] #![trigger says(m, b, fr)] says(m, a, fr) == says(m, b, fr) }
+pub open spec fn same(a: Fact, b: Fact) -> bool { forall|m: MirCrate, c: Body, fr: Frame| #![trigger says(m, c, a, fr)] #![trigger says(m, c, b, fr)] says(m, c, a, fr) == says(m, c, b, fr) }
 
 fn f_eq(a: &Fact, b: &Fact) -> (r: bool)
     ensures r ==> same(*a, *b),
@@ -93,6 +95,7 @@ fn f_eq(a: &Fact, b: &Fact) -> (r: bool)
         (Fact::CZ { c, x }, Fact::CZ { c: c2, x: x2 }) => *c == *c2 && *x == *x2,
         (Fact::Lt { i, n }, Fact::Lt { i: i2, n: n2 }) => a_eq(i, i2) && a_eq(n, n2),
         (Fact::Nz { x }, Fact::Nz { x: x2 }) => *x == *x2,
+        (Fact::Param { n, l }, Fact::Param { n: n2, l: l2 }) => *n == *n2 && *l == *l2,
         _ => false,
     }
 }
@@ -108,6 +111,7 @@ fn f_copy(a: &Fact) -> (r: Fact)
         Fact::CZ { c, x } => Fact::CZ { c: *c, x: *x },
         Fact::Lt { i, n } => Fact::Lt { i: *i, n: *n },
         Fact::Nz { x } => Fact::Nz { x: *x },
+        Fact::Param { n, l } => Fact::Param { n: *n, l: *l },
     }
 }
 
@@ -128,11 +132,12 @@ fn x_mentions(f: &Fact, x: usize) -> (r: bool)
         Fact::CZ { c, x: y } => *c == x || *y == x,
         Fact::Lt { i, n } => x_atom_on(i, x) || x_atom_on(n, x),
         Fact::Nz { x: y } => *y == x,
+        Fact::Param { n, .. } => *n == x,
     }
 }
 
 /// Where `a` holds, so does `b`.
-pub open spec fn gives(a: Seq<Fact>, b: Seq<Fact>) -> bool { forall|m: MirCrate, fr: Frame| #[trigger] holds(m, a, fr) ==> holds(m, b, fr) }
+pub open spec fn gives(a: Seq<Fact>, b: Seq<Fact>) -> bool { forall|m: MirCrate, c: Body, fr: Frame| #[trigger] holds(m, c, a, fr) ==> holds(m, c, b, fr) }
 
 /// Whether `f` is one of `fs`.
 fn x_in(f: &Fact, fs: &Vec<Fact>) -> (r: bool)
@@ -162,10 +167,10 @@ fn x_sub(need: &Vec<Fact>, fs: &Vec<Fact>) -> (r: bool)
         k += 1;
     }
     proof {
-        assert forall|m: MirCrate, fr: Frame| #[trigger] holds(m, fs@, fr) implies holds(m, need@, fr) by {
-            assert forall|j: int| 0 <= j < need@.len() implies says(m, #[trigger] need@[j], fr) by {
+        assert forall|m: MirCrate, b: Body, fr: Frame| #[trigger] holds(m, b, fs@, fr) implies holds(m, b, need@, fr) by {
+            assert forall|j: int| 0 <= j < need@.len() implies says(m, b, #[trigger] need@[j], fr) by {
                 let i = choose|i: int| 0 <= i < fs@.len() && same(need@[j], #[trigger] fs@[i]);
-                assert(says(m, fs@[i], fr));
+                assert(says(m, b, fs@[i], fr));
             }
         }
     }
@@ -184,38 +189,65 @@ fn fs_copy(fs: &Vec<Fact>) -> (r: Vec<Fact>)
         r.push(f_copy(&fs[k]));
     }
     proof {
-        assert forall|m: MirCrate, fr: Frame| #[trigger] holds(m, fs@, fr) implies holds(m, r@, fr) by {
-            assert forall|j: int| 0 <= j < r@.len() implies says(m, #[trigger] r@[j], fr) by { assert(says(m, fs@[j], fr)); }
+        assert forall|m: MirCrate, b: Body, fr: Frame| #[trigger] holds(m, b, fs@, fr) implies holds(m, b, r@, fr) by {
+            assert forall|j: int| 0 <= j < r@.len() implies says(m, b, #[trigger] r@[j], fr) by { assert(says(m, b, fs@[j], fr)); }
         }
     }
     r
 }
 
-/// Where `a` held before a write of local `x`, `b` holds after it.
-pub open spec fn survive(a: Seq<Fact>, b: Seq<Fact>, x: usize) -> bool {
-    forall|m: MirCrate, f1: Frame, f2: Frame| #[trigger] holds(m, a, f1) && #[trigger] same_but(f1, f2, x as nat) ==> holds(m, b, f2)
+/// Where `a` held before a write (`rest_same`), `r` holds after it.
+pub open spec fn survive(b: Body, a: Seq<Fact>, r: Seq<Fact>, x: Option<usize>, mu: bool) -> bool {
+    forall|m: MirCrate, f1: Frame, f2: Frame| #[trigger] holds(m, b, a, f1) && #[trigger] rest_same(b, x, mu, f1, f2) && slens(m, b, f1, f2) && f1.locals.len() == b.locals@.len() ==> holds(m, b, r, f2)
 }
 
-/// The facts that do not mention local `x`.
-fn kill(fs: &Vec<Fact>, x: usize) -> (r: Vec<Fact>)
-    ensures survive(fs@, r@, x),
+/// Whether a write hits a local `f` mentions.
+fn x_hits(Ghost(b): Ghost<Body>, lb: &Vec<bool>, f: &Fact, x: Option<usize>, mu: bool) -> (r: bool)
+    requires lent_is(b, lb@),
+    ensures !r ==> !hits(b, *f, x, mu),
 {
+    if let Some(y) = x { if x_mentions(f, y) { return true; } }
+    if mu {
+        let mut k: usize = 0;
+        while k < lb.len()
+            invariant k <= lb@.len(), forall|j: usize| j < k && lb@[j as int] ==> !#[trigger] mentions(*f, j),
+            decreases lb.len() - k,
+        {
+            if lb[k] && x_mentions(f, k) { return true; }
+            k += 1;
+        }
+        proof {
+            assert forall|j: usize| #[trigger] mentions(*f, j) && j < b.locals@.len() implies !lent(b, j as nat) by { lemma_marks(lb@, j as nat); }
+        }
+    }
+    false
+}
+
+/// The facts that mention no local a write hits.
+fn kill(Ghost(b): Ghost<Body>, lb: &Vec<bool>, fs: &Vec<Fact>, x: Option<usize>, mu: bool) -> (r: Vec<Fact>)
+    requires lent_is(b, lb@),
+    ensures survive(b, fs@, r@, x, mu),
+{
+    hide(rest_same);
+    hide(hits);
+    hide(lent_is);
     let mut r: Vec<Fact> = Vec::new();
     let mut k: usize = 0;
     while k < fs.len()
-        invariant k <= fs@.len(), survive(fs@, r@, x),
+        invariant k <= fs@.len(), survive(b, fs@, r@, x, mu), lent_is(b, lb@),
         decreases fs.len() - k,
     {
-        if !x_mentions(&fs[k], x) {
+        if !x_hits(Ghost(b), lb, &fs[k], x, mu) {
             let ghost r0 = r@;
             let f = f_copy(&fs[k]);
             r.push(f);
             proof {
-                assert forall|m: MirCrate, f1: Frame, f2: Frame| #[trigger] holds(m, fs@, f1) && #[trigger] same_but(f1, f2, x as nat) implies holds(m, r@, f2) by {
-                    assert(says(m, fs@[k as int], f1));
-                    lemma_keep(m, fs@[k as int], f1, f2, x);
-                    assert(holds(m, r0, f2));
-                    lemma_push(m, r0, f, f2);
+                assert forall|m: MirCrate, f1: Frame, f2: Frame| #[trigger] holds(m, b, fs@, f1) && #[trigger] rest_same(b, x, mu, f1, f2) && slens(m, b, f1, f2) && f1.locals.len() == b.locals@.len()
+                    implies holds(m, b, r@, f2) by {
+                    assert(says(m, b, fs@[k as int], f1));
+                    lemma_keep(m, b, fs@[k as int], f1, f2, x, mu);
+                    assert(holds(m, b, r0, f2));
+                    lemma_push(m, b, r0, f, f2);
                 }
             }
         }
@@ -224,11 +256,11 @@ fn kill(fs: &Vec<Fact>, x: usize) -> (r: Vec<Fact>)
     r
 }
 
-proof fn lemma_push(m: MirCrate, fs: Seq<Fact>, f: Fact, fr: Frame)
-    requires holds(m, fs, fr), says(m, f, fr),
-    ensures holds(m, fs.push(f), fr),
+proof fn lemma_push(m: MirCrate, b: Body, fs: Seq<Fact>, f: Fact, fr: Frame)
+    requires holds(m, b, fs, fr), says(m, b, f, fr),
+    ensures holds(m, b, fs.push(f), fr),
 {
-    assert forall|i: int| 0 <= i < fs.push(f).len() implies says(m, #[trigger] fs.push(f)[i], fr) by { if i < fs.len() { assert(says(m, fs[i], fr)); } }
+    assert forall|i: int| 0 <= i < fs.push(f).len() implies says(m, b, #[trigger] fs.push(f)[i], fr) by { if i < fs.len() { assert(says(m, b, fs[i], fr)); } }
 }
 
 // ------------------------------------------------------------------ places
@@ -307,8 +339,24 @@ proof fn lemma_len_fact(m: MirCrate, b: Body, fs: Seq<Fact>, p: Place, n: nat, i
     hide(place_t);
     assert forall|fr: Frame, ini: Set<nat>| #[trigger] at_place(m, b, fs, p, fr, ini, n)
         implies (reach_val(fr, p, n) matches Some(Val::Arr(vs)) ==> (aval(fr, Atom::L(y)) matches Some(x) && x as nat == vs.len())) by {
-        assert(says(m, fs[i], fr));
+        assert(says(m, b, fs[i], fr));
         lemma_part(m, b, fs, p, fr, ini, path@);
+    }
+}
+
+/// The slice behind a `&mut` parameter is as long as its fact says.
+proof fn lemma_len_param(m: MirCrate, b: Body, fs: Seq<Fact>, p: Place, i: int, y: usize)
+    requires 0 <= i < fs.len(), fs[i] == (Fact::Param { n: y, l: p.local }), p.projection@.len() > 0, p.projection@[0] is Deref,
+    ensures len_is(m, b, fs, p, 1, Atom::L(y)),
+{
+    hide(place_t);
+    assert forall|fr: Frame, ini: Set<nat>| #[trigger] at_place(m, b, fs, p, fr, ini, 1)
+        implies (reach_val(fr, p, 1) matches Some(Val::Arr(vs)) ==> (aval(fr, Atom::L(y)) matches Some(x) && x as nat == vs.len())) by {
+        assert(says(m, b, fs[i], fr));
+        assert(mut_par(m, b, p.local as nat));
+        reveal_with_fuel(places, 2);
+        assert(fr.locals[p.local as int] == Val::Mut(slot_loc(p.local as nat)));
+        assert(read_at(fr.slots[p.local - 1], Seq::<PE>::empty()) == fr.slots[p.local - 1]);
     }
 }
 
@@ -342,8 +390,24 @@ fn x_len(m: &MirCrate, tb: &Tabs, b: &Body, fs: &Vec<Fact>, p: &Place, n: usize)
             }
         }
     }
-    if t_is_mut_ref(m, tb, b.locals[p.local].ty) { return r; }
     let mut i: usize = 0;
+    if t_is_mut_ref(m, tb, b.locals[p.local].ty) {
+        if n != 1 || !matches!(p.projection[0], ProjectionElem::Deref) { return r; }
+        while i < fs.len()
+            invariant i <= fs@.len(), n == 1, n <= p.projection@.len(), p.projection@[0] is Deref,
+                forall|j: int| 0 <= j < r@.len() ==> len_is(*m, *b, fs@, *p, n as nat, #[trigger] r@[j]),
+            decreases fs.len() - i,
+        {
+            if let Fact::Param { n: y, l } = &fs[i] {
+                if *l == p.local {
+                    proof { lemma_len_param(*m, *b, fs@, *p, i as int, *y); }
+                    r.push(Atom::L(*y));
+                }
+            }
+            i += 1;
+        }
+        return r;
+    }
     while i < fs.len()
         invariant i <= fs@.len(), n <= p.projection@.len(), !is_mut_ref(*m, b.locals@[p.local as int].ty),
             forall|j: int| 0 <= j < r@.len() ==> len_is(*m, *b, fs@, *p, n as nat, #[trigger] r@[j]),
@@ -361,11 +425,11 @@ fn x_len(m: &MirCrate, tb: &Tabs, b: &Body, fs: &Vec<Fact>, p: &Place, n: usize)
 }
 
 /// `less(i, y)` where `fs` holds.
-pub open spec fn lt_g(m: MirCrate, fs: Seq<Fact>, i: Atom, y: Atom) -> bool { forall|fr: Frame| #[trigger] holds(m, fs, fr) ==> less(fr, i, y) }
+pub open spec fn lt_g(m: MirCrate, b: Body, fs: Seq<Fact>, i: Atom, y: Atom) -> bool { forall|fr: Frame| #[trigger] holds(m, b, fs, fr) ==> less(fr, i, y) }
 
 /// An `Lt` fact, or two constants, put `i` below `y`.
-fn x_lt(Ghost(m): Ghost<MirCrate>, fs: &Vec<Fact>, i: &Atom, y: &Atom) -> (r: bool)
-    ensures r ==> lt_g(m, fs@, *i, *y),
+fn x_lt(Ghost(m): Ghost<MirCrate>, Ghost(b): Ghost<Body>, fs: &Vec<Fact>, i: &Atom, y: &Atom) -> (r: bool)
+    ensures r ==> lt_g(m, b, fs@, *i, *y),
 {
     if let (Atom::C(a), Atom::C(c)) = (i, y) { return *a < *c; }
     let mut k: usize = 0;
@@ -375,7 +439,7 @@ fn x_lt(Ghost(m): Ghost<MirCrate>, fs: &Vec<Fact>, i: &Atom, y: &Atom) -> (r: bo
     {
         if let Fact::Lt { i: i2, n } = &fs[k] {
             if a_eq(i, i2) && a_eq(n, y) {
-                proof { assert forall|fr: Frame| #[trigger] holds(m, fs@, fr) implies less(fr, *i, *y) by { assert(says(m, fs@[k as int], fr)); } }
+                proof { assert forall|fr: Frame| #[trigger] holds(m, b, fs@, fr) implies less(fr, *i, *y) by { assert(says(m, b, fs@[k as int], fr)); } }
                 return true;
             }
         }
@@ -391,7 +455,7 @@ pub open spec fn below(m: MirCrate, b: Body, fs: Seq<Fact>, p: Place, n: nat, i:
 }
 
 proof fn lemma_below(m: MirCrate, b: Body, fs: Seq<Fact>, p: Place, n: nat, i: Atom, y: Atom)
-    requires len_is(m, b, fs, p, n, y), lt_g(m, fs, i, y),
+    requires len_is(m, b, fs, p, n, y), lt_g(m, b, fs, i, y),
     ensures below(m, b, fs, p, n, i),
 {
     hide(fr_ok);
@@ -409,7 +473,7 @@ fn x_below(m: &MirCrate, tb: &Tabs, b: &Body, fs: &Vec<Fact>, p: &Place, n: usiz
         invariant k <= ys@.len(), forall|j: int| 0 <= j < ys@.len() ==> len_is(*m, *b, fs@, *p, n as nat, #[trigger] ys@[j]),
         decreases ys.len() - k,
     {
-        if x_lt(Ghost(*m), fs, i, &ys[k]) {
+        if x_lt(Ghost(*m), Ghost(*b), fs, i, &ys[k]) {
             proof { lemma_below(*m, *b, fs@, *p, n as nat, *i, ys@[k as int]); }
             return true;
         }
@@ -447,7 +511,7 @@ proof fn lemma_var_fact(m: MirCrate, b: Body, fs: Seq<Fact>, p: Place, n: nat, i
     hide(place_t);
     assert forall|fr: Frame, ini: Set<nat>| #[trigger] at_place(m, b, fs, p, fr, ini, n)
         implies !proj_ub(fr, places(fr, place_base(p), p.projection@, n)->Some_0.0, p.projection@[n as int]) by {
-        assert(says(m, fs[i], fr));
+        assert(says(m, b, fs[i], fr));
         lemma_part(m, b, fs, p, fr, ini, path@);
     }
 }
@@ -541,8 +605,8 @@ fn x_place_g(m: &MirCrate, tb: &Tabs, b: &Body, fs: &Vec<Fact>, p: &Place) -> (r
 
 /// Operand `x` is not UB where `fs` holds.
 pub open spec fn op_g(m: MirCrate, b: Body, fs: Seq<Fact>, x: Operand) -> bool {
-    forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), op_t(m, b, ini, x)]
-        fr_ok(m, b, fr, ini) && op_t(m, b, ini, x) is Some && holds(m, fs, fr) ==> !op_ub(fr, x)
+    forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), aop_t(m, b, ini, x)]
+        fr_ok(m, b, fr, ini) && aop_t(m, b, ini, x) is Some && holds(m, b, fs, fr) ==> !op_ub(fr, x)
 }
 
 proof fn lemma_op_g(m: MirCrate, b: Body, fs: Seq<Fact>, x: Operand)
@@ -553,14 +617,22 @@ proof fn lemma_op_g(m: MirCrate, b: Body, fs: Seq<Fact>, x: Operand)
     hide(place_t);
     hide(place_ub);
     hide(holds);
-    assert forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), op_t(m, b, ini, x)]
-        fr_ok(m, b, fr, ini) && op_t(m, b, ini, x) is Some && holds(m, fs, fr) implies !op_ub(fr, x) by {
-        match x {
+    assert forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), aop_t(m, b, ini, x)]
+        fr_ok(m, b, fr, ini) && aop_t(m, b, ini, x) is Some && holds(m, b, fs, fr) implies !op_ub(fr, x) by {
+        if mop_t(m, b, ini, x) is Some { lemma_mop(m, b, fr, ini, x); }
+        else { match x {
             Operand::Copy(p) => assert(at_place(m, b, fs, p, fr, ini, 0)),
             Operand::Move(p) => assert(at_place(m, b, fs, p, fr, ini, 0)),
             _ => {},
-        }
+        } }
     }
+}
+
+/// A whole `&mut` local is no UB to read.
+proof fn lemma_whole_ub(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place)
+    requires mwhole(m, b, ini, p) is Some,
+    ensures !place_ub(fr, p),
+{
 }
 
 fn x_op_g(m: &MirCrate, tb: &Tabs, b: &Body, fs: &Vec<Fact>, x: &Operand) -> (r: bool)
@@ -656,10 +728,10 @@ proof fn lemma_uns(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, x: Operand, y
 }
 
 /// The value `a` stands for is not 0 where `fs` holds.
-pub open spec fn nz_g(m: MirCrate, fs: Seq<Fact>, a: Atom) -> bool { forall|fr: Frame| #[trigger] holds(m, fs, fr) ==> nonzero(fr, a) }
+pub open spec fn nz_g(m: MirCrate, b: Body, fs: Seq<Fact>, a: Atom) -> bool { forall|fr: Frame| #[trigger] holds(m, b, fs, fr) ==> nonzero(fr, a) }
 
-fn x_nz(Ghost(m): Ghost<MirCrate>, fs: &Vec<Fact>, a: &Atom) -> (r: bool)
-    ensures r ==> nz_g(m, fs@, *a),
+fn x_nz(Ghost(m): Ghost<MirCrate>, Ghost(b): Ghost<Body>, fs: &Vec<Fact>, a: &Atom) -> (r: bool)
+    ensures r ==> nz_g(m, b, fs@, *a),
 {
     match a {
         Atom::C(c) => *c != 0,
@@ -671,7 +743,7 @@ fn x_nz(Ghost(m): Ghost<MirCrate>, fs: &Vec<Fact>, a: &Atom) -> (r: bool)
             {
                 if let Fact::Nz { x } = &fs[k] {
                     if *x == *y {
-                        proof { assert forall|fr: Frame| #[trigger] holds(m, fs@, fr) implies nonzero(fr, *a) by { assert(says(m, fs@[k as int], fr)); } }
+                        proof { assert forall|fr: Frame| #[trigger] holds(m, b, fs@, fr) implies nonzero(fr, *a) by { assert(says(m, b, fs@[k as int], fr)); } }
                         return true;
                     }
                 }
@@ -685,7 +757,7 @@ fn x_nz(Ghost(m): Ghost<MirCrate>, fs: &Vec<Fact>, a: &Atom) -> (r: bool)
 /// A division of unsigned ints by a nonzero one is defined; so is any operator but `/`, `%` and the unchecked ones.
 proof fn lemma_bin_g(m: MirCrate, b: Body, fs: Seq<Fact>, op: BinOp, x: Operand, y: Operand, a: Atom)
     requires op_g(m, b, fs, x), op_g(m, b, fs, y), match op {
-        BinOp::Div | BinOp::Rem => uns2(m, b, x, y) && atom_is(m, y, a) && nz_g(m, fs, a),
+        BinOp::Div | BinOp::Rem => uns2(m, b, x, y) && atom_is(m, y, a) && nz_g(m, b, fs, a),
         BinOp::AddUnchecked | BinOp::SubUnchecked | BinOp::MulUnchecked | BinOp::ShlUnchecked | BinOp::ShrUnchecked => false,
         _ => true,
     },
@@ -700,9 +772,10 @@ proof fn lemma_bin_g(m: MirCrate, b: Body, fs: Seq<Fact>, op: BinOp, x: Operand,
     hide(ival);
     hide(aval);
     let rv = Rvalue::BinaryOp(op, x, y);
-    assert forall|fr: Frame, ini: Set<nat>, t: Ty| #![trigger fr_ok(m, b, fr, ini), rv_t(m, b, ini, rv, t)]
-        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, t) && rv_ok(m, b, rv) && holds(m, fs, fr) implies !rv_ub(m, b, fr, rv) by {
+    assert forall|fr: Frame, ini: Set<nat>, t: Ty| #![trigger fr_ok(m, b, fr, ini), arv_t(m, b, ini, rv, t)]
+        fr_ok(m, b, fr, ini) && arv_t(m, b, ini, rv, t) && rv_ok(m, b, rv) && holds(m, b, fs, fr) implies !rv_ub(m, b, fr, rv) by {
         assert(op_t(m, b, ini, x) is Some && op_t(m, b, ini, y) is Some);
+        assert(aop_t(m, b, ini, x) is Some && aop_t(m, b, ini, y) is Some);
         if op is Div || op is Rem {
             lemma_uns(m, b, fr, ini, x, y);
             assert(nonzero(fr, a));
@@ -732,22 +805,23 @@ proof fn lemma_rv_g(m: MirCrate, b: Body, fs: Seq<Fact>, rv: Rvalue)
     hide(place_ub);
     hide(holds);
     hide(unit_like);
-    assert forall|fr: Frame, ini: Set<nat>, t: Ty| #![trigger fr_ok(m, b, fr, ini), rv_t(m, b, ini, rv, t)]
-        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, t) && rv_ok(m, b, rv) && holds(m, fs, fr) implies !rv_ub(m, b, fr, rv) by {
+    assert forall|fr: Frame, ini: Set<nat>, t: Ty| #![trigger fr_ok(m, b, fr, ini), arv_t(m, b, ini, rv, t)]
+        fr_ok(m, b, fr, ini) && arv_t(m, b, ini, rv, t) && rv_ok(m, b, rv) && holds(m, b, fs, fr) implies !rv_ub(m, b, fr, rv) by {
         match rv {
             Rvalue::Aggregate(_, xs) => {
                 assert forall|k: int| 0 <= k < xs@.len() implies !op_ub(fr, #[trigger] xs@[k]) by {
                     assert(op_t(m, b, ini, xs@[k]) is Some);
+                    assert(aop_t(m, b, ini, xs@[k]) is Some);
                     assert(op_g(m, b, fs, xs@[k]));
                 }
             },
             Rvalue::Ref(_, _, p) => assert(at_place(m, b, fs, p, fr, ini, 0)),
             Rvalue::Discriminant(p) => assert(at_place(m, b, fs, p, fr, ini, 0)),
-            Rvalue::CopyForDeref(p) => assert(at_place(m, b, fs, p, fr, ini, 0)),
-            Rvalue::Use(x, _) => assert(op_t(m, b, ini, x) is Some),
-            Rvalue::UnaryOp(_, x) => assert(op_t(m, b, ini, x) is Some),
-            Rvalue::Cast(_, x, _) => assert(op_t(m, b, ini, x) is Some),
-            Rvalue::Repeat(x, _) => assert(op_t(m, b, ini, x) is Some),
+            Rvalue::CopyForDeref(p) => if place_t(m, b, ini, p) is Some { assert(at_place(m, b, fs, p, fr, ini, 0)); } else { lemma_whole_ub(m, b, fr, ini, p); },
+            Rvalue::Use(x, _) => assert(aop_t(m, b, ini, x) is Some),
+            Rvalue::UnaryOp(_, x) => assert(aop_t(m, b, ini, x) is Some),
+            Rvalue::Cast(_, x, _) => assert(aop_t(m, b, ini, x) is Some),
+            Rvalue::Repeat(x, _) => assert(aop_t(m, b, ini, x) is Some),
             _ => {},
         }
     }
@@ -767,7 +841,7 @@ fn x_bin_g(m: &MirCrate, tb: &Tabs, b: &Body, fs: &Vec<Fact>, op: &BinOp, x: &Op
             if !x_uns2(m, tb, b, x, y) { return false; }
             match x_atom(m, tb, y) {
                 Some(a) => {
-                    if !x_nz(Ghost(*m), fs, &a) { return false; }
+                    if !x_nz(Ghost(*m), Ghost(*b), fs, &a) { return false; }
                     proof { lemma_bin_g(*m, *b, fs@, *op, *x, *y, a); }
                     true
                 },
@@ -803,8 +877,8 @@ fn x_rv_g(m: &MirCrate, tb: &Tabs, b: &Body, fs: &Vec<Fact>, rv: &Rvalue) -> (r:
 /// After local `c` takes `rv`'s value, evaluated where it is typed and not UB, `f` holds.
 pub open spec fn tells(m: MirCrate, b: Body, rv: Rvalue, c: usize, f: Fact) -> bool {
     forall|fr: Frame, ini: Set<nat>, t: Ty, f2: Frame| #![trigger rv_t(m, b, ini, rv, t), same_but(fr, f2, c as nat)]
-        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, t) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && c < f2.locals.len()
-            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) ==> says(m, f, f2)
+        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, t) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && slens(m, b, fr, f2) && c < f2.locals.len()
+            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) ==> says(m, b, f, f2)
 }
 
 /// A read place's value is `part`'s along its path.
@@ -835,8 +909,8 @@ proof fn lemma_tell_dis(m: MirCrate, b: Body, p: Place, c: usize, path: Vec<St>,
     let rv = Rvalue::Discriminant(p);
     let f = Fact::Dis { d: c, l: p.local, path, t };
     assert forall|fr: Frame, ini: Set<nat>, u: Ty, f2: Frame| #![trigger rv_t(m, b, ini, rv, u), same_but(fr, f2, c as nat)]
-        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, u) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && c < f2.locals.len()
-            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) implies says(m, f, f2) by {
+        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, u) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && slens(m, b, fr, f2) && c < f2.locals.len()
+            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) implies says(m, b, f, f2) by {
         lemma_read(m, b, fr, ini, p, path@);
         lemma_place(m, b, fr, ini, p);
         let a = adt_row(m, t)->Some_0;
@@ -862,8 +936,8 @@ proof fn lemma_tell_len(m: MirCrate, b: Body, x: Operand, p: Place, c: usize, pa
     let q = path@.drop_last();
     assert(path@ =~= q.push(St::D));
     assert forall|fr: Frame, ini: Set<nat>, u: Ty, f2: Frame| #![trigger rv_t(m, b, ini, rv, u), same_but(fr, f2, c as nat)]
-        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, u) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && c < f2.locals.len()
-            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) implies says(m, f, f2) by {
+        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, u) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && slens(m, b, fr, f2) && c < f2.locals.len()
+            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) implies says(m, b, f, f2) by {
         lemma_read(m, b, fr, ini, p, q);
         lemma_op(m, b, fr, ini, x);
         let v = eval_op(m, fr, x)->Some_0.0;
@@ -873,6 +947,52 @@ proof fn lemma_tell_len(m: MirCrate, b: Body, x: Operand, p: Place, c: usize, pa
         lemma_walk_push(fr.locals[p.local as int], q, St::D, q.len());
         assert(f2.locals[p.local as int] == fr.locals[p.local as int]);
         assert(part(fr, p.local, path@) == *v->Shr_0);
+    }
+}
+
+/// The metadata of a `&mut` parameter to a slice is the slice's length.
+#[verifier::spinoff_prover]
+proof fn lemma_param_meta(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, x: Operand, p: Place)
+    requires fr_ok(m, b, fr, ini), x == Operand::Copy(p) || x == Operand::Move(p), p.projection@.len() == 0, mut_par(m, b, p.local as nat), is_slice(m, pte(m, b.locals@[p.local as int].ty)),
+        eval_rv(m, b, fr, Rvalue::UnaryOp(UnOp::PtrMetadata, x)) is Some,
+    ensures eval_rv(m, b, fr, Rvalue::UnaryOp(UnOp::PtrMetadata, x))->Some_0.0 == Val::Int(alen(fr.slots[p.local - 1]) as u128), alen(fr.slots[p.local - 1]) <= USZ,
+{
+    hide(vt);
+    hide(rigid);
+    let l = p.local as int;
+    assert(fr.locals[l] == Val::Mut(slot_loc(l as nat)) && vt(m, pte(m, b.locals@[l].ty), fr.slots[l - 1]));
+    lemma_seq_val(m, pte(m, b.locals@[l].ty), fr.slots[l - 1]);
+    lemma_whole(fr, p);
+    assert(read_at(fr.slots[l - 1], Seq::<PE>::empty()) == fr.slots[l - 1]);
+}
+
+proof fn lemma_whole(fr: Frame, p: Place)
+    requires p.projection@.len() == 0, p.local < fr.locals.len(),
+    ensures read_place(fr, p) matches Some((v, _)) && v == fr.locals[p.local as int],
+{
+    assert(read_at(fr.locals[p.local as int], Seq::<PE>::empty()) == fr.locals[p.local as int]);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_tell_param(m: MirCrate, b: Body, x: Operand, p: Place, c: usize)
+    requires x == Operand::Copy(p) || x == Operand::Move(p), p.projection@.len() == 0, mut_par(m, b, p.local as nat), is_slice(m, pte(m, b.locals@[p.local as int].ty)),
+    ensures tells(m, b, Rvalue::UnaryOp(UnOp::PtrMetadata, x), c, Fact::Param { n: c, l: p.local }),
+{
+    hide(fr_ok);
+    hide(rv_t);
+    hide(rv_ub);
+    hide(eval_rv);
+    hide(same_but);
+    hide(is_slice);
+    let rv = Rvalue::UnaryOp(UnOp::PtrMetadata, x);
+    assert forall|fr: Frame, ini: Set<nat>, u: Ty, f2: Frame| #![trigger rv_t(m, b, ini, rv, u), same_but(fr, f2, c as nat)]
+        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, u) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && slens(m, b, fr, f2) && c < f2.locals.len()
+            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) implies says(m, b, Fact::Param { n: c, l: p.local }, f2) by {
+        lemma_param_meta(m, b, fr, ini, x, p);
+        let l = p.local as nat;
+        assert(mut_par(m, b, l));
+        assert(alen(f2.slots[l - 1]) == alen(fr.slots[l - 1]));
+        assert(aval(f2, Atom::L(c)) == Some(alen(fr.slots[l - 1]) as u128));
     }
 }
 
@@ -894,8 +1014,8 @@ proof fn lemma_tell_lt(m: MirCrate, b: Body, x: Operand, y: Operand, i: Atom, n:
     hide(ival);
     let rv = Rvalue::BinaryOp(BinOp::Lt, x, y);
     assert forall|fr: Frame, ini: Set<nat>, u: Ty, f2: Frame| #![trigger rv_t(m, b, ini, rv, u), same_but(fr, f2, c as nat)]
-        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, u) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && c < f2.locals.len()
-            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) implies says(m, Fact::CLt { c, i, n }, f2) by {
+        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, u) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && slens(m, b, fr, f2) && c < f2.locals.len()
+            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) implies says(m, b, Fact::CLt { c, i, n }, f2) by {
         reveal(ctcore::sem::binop);
         lemma_uns(m, b, fr, ini, x, y);
         assert(aval(fr, i) == aval(f2, i) && aval(fr, n) == aval(f2, n));
@@ -914,8 +1034,8 @@ proof fn lemma_tell_eq(m: MirCrate, b: Body, x: Operand, y: Operand, i: usize, c
     hide(ival);
     let rv = Rvalue::BinaryOp(BinOp::Eq, x, y);
     assert forall|fr: Frame, ini: Set<nat>, u: Ty, f2: Frame| #![trigger rv_t(m, b, ini, rv, u), same_but(fr, f2, c as nat)]
-        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, u) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && c < f2.locals.len()
-            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) implies says(m, Fact::CZ { c, x: i }, f2) by {
+        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, u) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && slens(m, b, fr, f2) && c < f2.locals.len()
+            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) implies says(m, b, Fact::CZ { c, x: i }, f2) by {
         reveal(ctcore::sem::binop);
         lemma_uns(m, b, fr, ini, x, y);
         assert(aval(fr, Atom::C(0)) == Some(0u128));
@@ -941,7 +1061,12 @@ fn x_tell(m: &MirCrate, tb: &Tabs, b: &Body, rv: &Rvalue, c: usize) -> (r: Optio
         },
         Rvalue::UnaryOp(UnOp::PtrMetadata, x) => match x {
             Operand::Copy(p) | Operand::Move(p) => {
-                if p.local == c || p.local >= b.locals.len() || t_is_mut_ref(m, tb, b.locals[p.local].ty) { return None; }
+                if p.local == c || p.local >= b.locals.len() { return None; }
+                if t_is_mut_ref(m, tb, b.locals[p.local].ty) {
+                    if p.projection.len() > 0 || !x_mut_par(m, tb, b, p.local) || !x_mslice(m, tb, Some(b.locals[p.local].ty)) { return None; }
+                    proof { lemma_tell_param(*m, *b, *x, *p, c); }
+                    return Some(Fact::Param { n: c, l: p.local });
+                }
                 let mut path = x_path(p)?;
                 let ghost q = path@;
                 path.push(St::D);
@@ -973,51 +1098,92 @@ fn x_tell(m: &MirCrate, tb: &Tabs, b: &Body, rv: &Rvalue, c: usize) -> (r: Optio
 
 // ------------------------------------------------------------------ statements
 
-/// An assignment to a destination: the rvalue's guard, then what `f1` keeps and gains.
-proof fn lemma_assign_g(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, s: Statement, p: Place, rv: Rvalue)
-    requires s.kind == StatementKind::Assign(p, rv), rv_g(m, b, f0, rv), if p.projection@.len() == 0 { leaves(m, b, f0, f1, rv, p.local) } else { gives(f0, f1) },
-    ensures stmt_g(m, b, f0, f1, s),
+/// What an assignment to `p` of a typed value needs, and what it leaves of `f0`: the rvalue's and the place's guards.
+pub open spec fn assign_g(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, p: Place, rv: Rvalue) -> bool {
+    &&& rv_g(m, b, f0, rv) && place_g(m, b, f0, p)
+    &&& if p.projection@.len() == 0 && !is_mut_ref(m, b.locals@[p.local as int].ty) { leaves(m, b, f0, f1, rv, p.local) }
+        else { survive(b, f0, f1, if starts_deref(p) { None } else { Some(p.local) }, starts_deref(p)) }
+}
+
+proof fn lemma_dest_g(m: MirCrate, b: Body, fs: Seq<Fact>, fr: Frame, ini: Set<nat>, p: Place)
+    requires fr_ok(m, b, fr, ini), dest_t(m, b, ini, p) is Some, holds(m, b, fs, fr), place_g(m, b, fs, p),
+    ensures !place_ub(fr, p),
+{
+    hide(fr_ok);
+    hide(holds);
+    if p.projection@.len() > 0 { assert(at_place(m, b, fs, p, fr, ini, 0)); }
+}
+
+/// What a write (`wrote`) leaves unchanged.
+proof fn lemma_wrote_rest(b: Body, f1: Frame, f2: Frame, p: Place, v: Val)
+    requires wrote(b, f1, f2, p, v),
+    ensures rest_same(b, if starts_deref(p) { None } else { Some(p.local) }, starts_deref(p), f1, f2),
+{
+}
+
+proof fn lemma_assign_at(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, s: Statement, p: Place, rv: Rvalue, fr: Frame, ini: Set<nat>)
+    requires s.kind == StatementKind::Assign(p, rv), assign_g(m, b, f0, f1, p, rv), fr_ok(m, b, fr, ini), stmt_t(m, b, ini, s), stmt_ok(m, b, s), holds(m, b, f0, fr),
+    ensures !stmt_ub(m, b, fr, s), exec_stmt(m, b, fr, s) matches Some((f2, _, _)) && holds(m, b, f1, f2),
 {
     hide(fr_ok);
     hide(rv_t);
+    hide(mrv_t);
     hide(rv_ok);
     hide(rv_ub);
     hide(place_ub);
+    hide(place_g);
+    hide(rv_g);
     hide(dest_t);
     hide(holds);
     hide(eval_rv);
-    hide(eval_place);
-    hide(store);
-    hide(vt);
-    hide(same_but);
-    assert forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), stmt_t(m, b, ini, s)]
-        fr_ok(m, b, fr, ini) && stmt_t(m, b, ini, s) && stmt_ok(m, b, s) && holds(m, f0, fr)
-            implies !stmt_ub(m, b, fr, s) && (exec_stmt(m, b, fr, s) matches Some((f2, _, _)) && holds(m, f1, f2)) by {
-        reveal(exec_stmt);
-        let t = dest_t(m, b, p)->Some_0;
+    hide(survive);
+    hide(leaves);
+    hide(rest_same);
+    let t = if mut_dest(m, b, p) { b.locals@[p.local as int].ty } else { dest_t(m, b, ini, p)->Some_0 };
+    assert(arv_t(m, b, ini, rv, t));
+    assert(!rv_ub(m, b, fr, rv)) by { reveal(rv_g); }
+    if mut_dest(m, b, p) { assert(!place_ub(fr, p)) by { reveal(place_ub); } } else { lemma_dest_g(m, b, f0, fr, ini, p); }
+    lemma_stmt(m, b, fr, ini, s);
+    let f2 = exec_stmt(m, b, fr, s)->Some_0.0;
+    lemma_wrote_rest(b, fr, f2, p, eval_rv(m, b, fr, rv)->Some_0.0);
+    assert(fr.locals.len() == b.locals@.len()) by { reveal(fr_ok); }
+    if p.projection@.len() == 0 && !is_mut_ref(m, b.locals@[p.local as int].ty) {
+        reveal(leaves);
         assert(rv_t(m, b, ini, rv, t));
-        lemma_rv(m, b, fr, ini, rv, t);
-        lemma_store(m, b, fr, ini, p, eval_rv(m, b, fr, rv)->Some_0.0);
-        let f2 = exec_stmt(m, b, fr, s)->Some_0.0;
-        if p.projection@.len() == 0 {
-            assert(same_but(fr, f2, p.local as nat));
-        } else {
-            lemma_locals(m, f1, fr, f2);
-        }
+        assert(same_but(fr, f2, p.local as nat));
+    } else { reveal(survive); }
+}
+
+/// An assignment to a destination: its guards, then what `f1` keeps and gains.
+proof fn lemma_assign_g(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, s: Statement, p: Place, rv: Rvalue)
+    requires s.kind == StatementKind::Assign(p, rv), assign_g(m, b, f0, f1, p, rv),
+    ensures stmt_g(m, b, f0, f1, s),
+{
+    hide(fr_ok);
+    hide(stmt_t);
+    hide(stmt_ok);
+    hide(stmt_ub);
+    hide(holds);
+    hide(assign_g);
+    hide(exec_stmt);
+    assert forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), stmt_t(m, b, ini, s)]
+        fr_ok(m, b, fr, ini) && stmt_t(m, b, ini, s) && stmt_ok(m, b, s) && holds(m, b, f0, fr)
+            implies !stmt_ub(m, b, fr, s) && (exec_stmt(m, b, fr, s) matches Some((f2, _, _)) && holds(m, b, f1, f2)) by {
+        lemma_assign_at(m, b, f0, f1, s, p, rv, fr, ini);
     }
 }
 
 /// Where `f0` held and `rv` was typed, `f1` holds once local `c` has taken its value.
 pub open spec fn leaves(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, rv: Rvalue, c: usize) -> bool {
     forall|fr: Frame, ini: Set<nat>, t: Ty, f2: Frame| #![trigger rv_t(m, b, ini, rv, t), same_but(fr, f2, c as nat)]
-        holds(m, f0, fr) && fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, t) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && c < f2.locals.len()
-            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) ==> holds(m, f1, f2)
+        holds(m, b, f0, fr) && fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, t) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && slens(m, b, fr, f2) && c < f2.locals.len()
+            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) ==> holds(m, b, f1, f2)
 }
 
 pub open spec fn plus(fs: Seq<Fact>, f: Option<Fact>) -> Seq<Fact> { match f { Some(g) => fs.push(g), None => fs } }
 
 proof fn lemma_leaves(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, rv: Rvalue, c: usize, f: Option<Fact>)
-    requires survive(f0, f1, c), f matches Some(g) ==> tells(m, b, rv, c, g),
+    requires survive(b, f0, f1, Some(c), false), f matches Some(g) ==> tells(m, b, rv, c, g),
     ensures leaves(m, b, f0, plus(f1, f), rv, c),
 {
     hide(fr_ok);
@@ -1029,10 +1195,12 @@ proof fn lemma_leaves(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, rv: Rv
     hide(holds);
     let fz = plus(f1, f);
     assert forall|fr: Frame, ini: Set<nat>, t: Ty, f2: Frame| #![trigger rv_t(m, b, ini, rv, t), same_but(fr, f2, c as nat)]
-        holds(m, f0, fr) && fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, t) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && c < f2.locals.len()
-            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) implies holds(m, fz, f2) by {
-        assert(holds(m, f1, f2));
-        if let Some(g) = f { lemma_push(m, f1, g, f2); }
+        holds(m, b, f0, fr) && fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, t) && !rv_ub(m, b, fr, rv) && same_but(fr, f2, c as nat) && slens(m, b, fr, f2) && c < f2.locals.len()
+            && (eval_rv(m, b, fr, rv) matches Some((v, _, _)) && f2.locals[c as int] == v) implies holds(m, b, fz, f2) by {
+        assert(fr.locals.len() == b.locals@.len()) by { reveal(fr_ok); }
+        assert(rest_same(b, Some(c), false, fr, f2)) by { reveal(same_but); }
+        assert(holds(m, b, f1, f2));
+        if let Some(g) = f { lemma_push(m, b, f1, g, f2); }
     }
 }
 
@@ -1046,23 +1214,26 @@ proof fn lemma_other_g(m: MirCrate, b: Body, f0: Seq<Fact>, s: Statement)
 }
 
 /// Statement `s` after `fs`: guarded, and the facts it leaves.
-fn x_stmt(m: &MirCrate, tb: &Tabs, b: &Body, fs: Vec<Fact>, s: &Statement) -> (r: Option<Vec<Fact>>)
-    requires tabs_ok(*m, *tb),
+fn x_stmt(m: &MirCrate, tb: &Tabs, b: &Body, lb: &Vec<bool>, fs: Vec<Fact>, s: &Statement) -> (r: Option<Vec<Fact>>)
+    requires tabs_ok(*m, *tb), lent_is(*b, lb@),
     ensures r matches Some(f1) ==> stmt_g(*m, *b, fs@, f1@, *s),
 {
     hide(rv_g);
+    hide(place_g);
     hide(stmt_g);
     hide(survive);
     hide(leaves);
     hide(tells);
+    hide(lent_is);
     match &s.kind {
         StatementKind::Assign(p, rv) => {
-            if !x_rv_g(m, tb, b, &fs, rv) { return None; }
-            if p.projection.len() > 0 {
-                proof { lemma_assign_g(*m, *b, fs@, fs@, *s, *p, *rv); }
-                return Some(fs);
+            if p.local >= b.locals.len() || !x_rv_g(m, tb, b, &fs, rv) || !x_place_g(m, tb, b, &fs, p) { return None; }
+            let mu = p.projection.len() > 0 && matches!(p.projection[0], ProjectionElem::Deref);
+            let mut f1 = kill(Ghost(*b), lb, &fs, if mu { None } else { Some(p.local) }, mu);
+            if p.projection.len() > 0 || t_is_mut_ref(m, tb, b.locals[p.local].ty) {
+                proof { lemma_assign_g(*m, *b, fs@, f1@, *s, *p, *rv); }
+                return Some(f1);
             }
-            let mut f1 = kill(&fs, p.local);
             let f = x_tell(m, tb, b, rv, p.local);
             proof {
                 lemma_leaves(*m, *b, fs@, f1@, *rv, p.local, f);
@@ -1086,22 +1257,23 @@ proof fn lemma_stmts_0(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, ss: S
 }
 
 /// The block's statements from `f0`: guarded, and the facts they leave.
-fn x_stmts(m: &MirCrate, tb: &Tabs, b: &Body, f0: &Vec<Fact>, ss: &Vec<Statement>) -> (r: Option<Vec<Fact>>)
-    requires tabs_ok(*m, *tb),
+fn x_stmts(m: &MirCrate, tb: &Tabs, b: &Body, lb: &Vec<bool>, f0: &Vec<Fact>, ss: &Vec<Statement>) -> (r: Option<Vec<Fact>>)
+    requires tabs_ok(*m, *tb), lent_is(*b, lb@),
     ensures r matches Some(f1) ==> stmts_g(*m, *b, f0@, f1@, ss@, ss@.len()),
 {
     hide(stmts_g);
     hide(stmt_g);
     hide(gives);
+    hide(lent_is);
     let mut fs = fs_copy(f0);
     proof { lemma_stmts_0(*m, *b, f0@, fs@, ss@); }
     let mut n: usize = 0;
     while n < ss.len()
-        invariant n <= ss@.len(), tabs_ok(*m, *tb), stmts_g(*m, *b, f0@, fs@, ss@, n as nat),
+        invariant n <= ss@.len(), tabs_ok(*m, *tb), lent_is(*b, lb@), stmts_g(*m, *b, f0@, fs@, ss@, n as nat),
         decreases ss.len() - n,
     {
         let ghost g0 = fs@;
-        match x_stmt(m, tb, b, fs, &ss[n]) {
+        match x_stmt(m, tb, b, lb, fs, &ss[n]) {
             Some(f1) => { proof { lemma_stmts_g(*m, *b, f0@, g0, f1@, ss@, n as nat); } fs = f1; },
             None => return None,
         }
@@ -1113,8 +1285,8 @@ fn x_stmts(m: &MirCrate, tb: &Tabs, b: &Body, f0: &Vec<Fact>, ss: &Vec<Statement
 // ------------------------------------------------------------------ terminators
 
 /// Where `fs` holds and local `d` (if known) is `v`, so does `out`.
-pub open spec fn arm(m: MirCrate, fs: Seq<Fact>, d: Option<usize>, v: u128, out: Seq<Fact>) -> bool {
-    forall|fr: Frame| #[trigger] holds(m, fs, fr) && (d matches Some(x) ==> aval(fr, Atom::L(x)) == Some(v)) ==> holds(m, out, fr)
+pub open spec fn arm(m: MirCrate, b: Body, fs: Seq<Fact>, d: Option<usize>, v: u128, out: Seq<Fact>) -> bool {
+    forall|fr: Frame| #[trigger] holds(m, b, fs, fr) && (d matches Some(x) ==> aval(fr, Atom::L(x)) == Some(v)) ==> holds(m, b, out, fr)
 }
 
 /// The one variant with discriminant `v`.
@@ -1139,9 +1311,9 @@ fn x_only(a: &Adt, v: u128) -> (r: Option<usize>)
 }
 
 /// What fact `f` adds once local `d` is `v`.
-fn x_learn(m: &MirCrate, tb: &Tabs, f: &Fact, d: usize, v: u128) -> (r: Option<Fact>)
+fn x_learn(m: &MirCrate, tb: &Tabs, Ghost(b): Ghost<Body>, f: &Fact, d: usize, v: u128) -> (r: Option<Fact>)
     requires tabs_ok(*m, *tb),
-    ensures r matches Some(g) ==> forall|fr: Frame| #[trigger] says(*m, *f, fr) && aval(fr, Atom::L(d)) == Some(v) ==> says(*m, g, fr),
+    ensures r matches Some(g) ==> forall|fr: Frame| #[trigger] says(*m, b, *f, fr) && aval(fr, Atom::L(d)) == Some(v) ==> says(*m, b, g, fr),
 {
     match f {
         Fact::Dis { d: d2, l, path, t } => {
@@ -1156,29 +1328,29 @@ fn x_learn(m: &MirCrate, tb: &Tabs, f: &Fact, d: usize, v: u128) -> (r: Option<F
     }
 }
 
-proof fn lemma_arm(m: MirCrate, fs: Seq<Fact>, d: usize, v: u128, out: Seq<Fact>, k: int, g: Fact)
-    requires arm(m, fs, Some(d), v, out), 0 <= k < fs.len(), forall|fr: Frame| #[trigger] says(m, fs[k], fr) && aval(fr, Atom::L(d)) == Some(v) ==> says(m, g, fr),
-    ensures arm(m, fs, Some(d), v, out.push(g)),
+proof fn lemma_arm(m: MirCrate, b: Body, fs: Seq<Fact>, d: usize, v: u128, out: Seq<Fact>, k: int, g: Fact)
+    requires arm(m, b, fs, Some(d), v, out), 0 <= k < fs.len(), forall|fr: Frame| #[trigger] says(m, b, fs[k], fr) && aval(fr, Atom::L(d)) == Some(v) ==> says(m, b, g, fr),
+    ensures arm(m, b, fs, Some(d), v, out.push(g)),
 {
-    assert forall|fr: Frame| #[trigger] holds(m, fs, fr) && aval(fr, Atom::L(d)) == Some(v) implies holds(m, out.push(g), fr) by {
-        assert(says(m, fs[k], fr));
-        lemma_push(m, out, g, fr);
+    assert forall|fr: Frame| #[trigger] holds(m, b, fs, fr) && aval(fr, Atom::L(d)) == Some(v) implies holds(m, b, out.push(g), fr) by {
+        assert(says(m, b, fs[k], fr));
+        lemma_push(m, b, out, g, fr);
     }
 }
 
-fn x_arm(m: &MirCrate, tb: &Tabs, fs: &Vec<Fact>, d: Option<usize>, v: u128) -> (r: Vec<Fact>)
+fn x_arm(m: &MirCrate, tb: &Tabs, Ghost(b): Ghost<Body>, fs: &Vec<Fact>, d: Option<usize>, v: u128) -> (r: Vec<Fact>)
     requires tabs_ok(*m, *tb),
-    ensures arm(*m, fs@, d, v, r@),
+    ensures arm(*m, b, fs@, d, v, r@),
 {
     let mut r = fs_copy(fs);
     if let Some(x) = d {
         let mut k: usize = 0;
         while k < fs.len()
-            invariant k <= fs@.len(), tabs_ok(*m, *tb), arm(*m, fs@, Some(x), v, r@),
+            invariant k <= fs@.len(), tabs_ok(*m, *tb), arm(*m, b, fs@, Some(x), v, r@),
             decreases fs.len() - k,
         {
-            if let Some(g) = x_learn(m, tb, &fs[k], x, v) {
-                proof { lemma_arm(*m, fs@, x, v, r@, k as int, g); }
+            if let Some(g) = x_learn(m, tb, Ghost(b), &fs[k], x, v) {
+                proof { lemma_arm(*m, b, fs@, x, v, r@, k as int, g); }
                 r.push(g);
             }
             k += 1;
@@ -1205,8 +1377,8 @@ fn x_taken(bs: &Vec<(u128, BasicBlockIdx)>, v: u128) -> (r: bool)
 }
 
 /// Where `fs` holds, local `d` is one of the branches' values.
-pub open spec fn covered(m: MirCrate, fs: Seq<Fact>, d: usize, bs: Seq<(u128, BasicBlockIdx)>) -> bool {
-    forall|fr: Frame| #[trigger] holds(m, fs, fr) ==> (aval(fr, Atom::L(d)) matches Some(v) && taken(bs, v))
+pub open spec fn covered(m: MirCrate, b: Body, fs: Seq<Fact>, d: usize, bs: Seq<(u128, BasicBlockIdx)>) -> bool {
+    forall|fr: Frame| #[trigger] holds(m, b, fs, fr) ==> (aval(fr, Atom::L(d)) matches Some(v) && taken(bs, v))
 }
 
 /// Each variant's discriminant is a branch's.
@@ -1224,9 +1396,9 @@ fn x_all_taken(a: &Adt, bs: &Vec<(u128, BasicBlockIdx)>) -> (r: bool)
     true
 }
 
-fn x_covered(m: &MirCrate, tb: &Tabs, fs: &Vec<Fact>, d: usize, bs: &Vec<(u128, BasicBlockIdx)>) -> (r: bool)
+fn x_covered(m: &MirCrate, tb: &Tabs, Ghost(b): Ghost<Body>, fs: &Vec<Fact>, d: usize, bs: &Vec<(u128, BasicBlockIdx)>) -> (r: bool)
     requires tabs_ok(*m, *tb),
-    ensures r ==> covered(*m, fs@, d, bs@),
+    ensures r ==> covered(*m, b, fs@, d, bs@),
 {
     let mut k: usize = 0;
     while k < fs.len()
@@ -1238,8 +1410,8 @@ fn x_covered(m: &MirCrate, tb: &Tabs, fs: &Vec<Fact>, d: usize, bs: &Vec<(u128, 
                 if let Some(a) = t_adt_row(m, tb, *t) {
                     if x_all_taken(a, bs) {
                         proof {
-                            assert forall|fr: Frame| #[trigger] holds(*m, fs@, fr) implies (aval(fr, Atom::L(d)) matches Some(v) && taken(bs@, v)) by {
-                                assert(says(*m, fs@[k as int], fr));
+                            assert forall|fr: Frame| #[trigger] holds(*m, b, fs@, fr) implies (aval(fr, Atom::L(d)) matches Some(v) && taken(bs@, v)) by {
+                                assert(says(*m, b, fs@[k as int], fr));
                             }
                         }
                         return true;
@@ -1263,16 +1435,16 @@ fn x_var_of(m: &MirCrate, tb: &Tabs, x: &Operand) -> (r: Option<usize>)
 }
 
 /// The edges of a switch: each branch's, then the default one unless the branches cover every value.
-pub open spec fn arms(m: MirCrate, fs: Seq<Fact>, d: Option<usize>, tg: SwitchTargets, es: Seq<Edge>) -> bool {
+pub open spec fn arms(m: MirCrate, b: Body, fs: Seq<Fact>, d: Option<usize>, tg: SwitchTargets, es: Seq<Edge>) -> bool {
     &&& es.len() >= tg.branches@.len()
-    &&& forall|j: int| 0 <= j < tg.branches@.len() ==> (#[trigger] es[j]).0 == tg.branches@[j].1 && arm(m, fs, d, tg.branches@[j].0, es[j].1@)
-    &&& if es.len() == tg.branches@.len() { d matches Some(y) && covered(m, fs, y, tg.branches@) }
+    &&& forall|j: int| 0 <= j < tg.branches@.len() ==> (#[trigger] es[j]).0 == tg.branches@[j].1 && arm(m, b, fs, d, tg.branches@[j].0, es[j].1@)
+    &&& if es.len() == tg.branches@.len() { d matches Some(y) && covered(m, b, fs, y, tg.branches@) }
         else { es[tg.branches@.len() as int].0 == tg.otherwise && gives(fs, es[tg.branches@.len() as int].1@) }
 }
 
-fn x_arms(m: &MirCrate, tb: &Tabs, fs: &Vec<Fact>, d: Option<usize>, tg: &SwitchTargets) -> (es: Vec<Edge>)
+fn x_arms(m: &MirCrate, tb: &Tabs, Ghost(b): Ghost<Body>, fs: &Vec<Fact>, d: Option<usize>, tg: &SwitchTargets) -> (es: Vec<Edge>)
     requires tabs_ok(*m, *tb),
-    ensures arms(*m, fs@, d, *tg, es@),
+    ensures arms(*m, b, fs@, d, *tg, es@),
 {
     hide(arm);
     hide(covered);
@@ -1280,13 +1452,13 @@ fn x_arms(m: &MirCrate, tb: &Tabs, fs: &Vec<Fact>, d: Option<usize>, tg: &Switch
     let mut es: Vec<Edge> = Vec::new();
     while es.len() < tg.branches.len()
         invariant es@.len() <= tg.branches@.len(), tabs_ok(*m, *tb),
-            forall|j: int| 0 <= j < es@.len() ==> (#[trigger] es@[j]).0 == tg.branches@[j].1 && arm(*m, fs@, d, tg.branches@[j].0, es@[j].1@),
+            forall|j: int| 0 <= j < es@.len() ==> (#[trigger] es@[j]).0 == tg.branches@[j].1 && arm(*m, b, fs@, d, tg.branches@[j].0, es@[j].1@),
         decreases tg.branches.len() - es.len(),
     {
         let (v, x) = tg.branches[es.len()];
-        es.push((x, x_arm(m, tb, fs, d, v)));
+        es.push((x, x_arm(m, tb, Ghost(b), fs, d, v)));
     }
-    if let Some(y) = d { if x_covered(m, tb, fs, y, &tg.branches) { return es; } }
+    if let Some(y) = d { if x_covered(m, tb, Ghost(b), fs, y, &tg.branches) { return es; } }
     es.push((tg.otherwise, fs_copy(fs)));
     es
 }
@@ -1300,7 +1472,7 @@ proof fn lemma_find_none<T>(s: Seq<T>, p: spec_fn(T) -> bool, k: nat, j: int)
 }
 
 proof fn lemma_switch(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, x: Operand, tg: SwitchTargets, d: Option<usize>, es: Seq<Edge>)
-    requires op_g(m, b, fs, x), var_is(m, x, d), arms(m, fs, d, tg, es),
+    requires op_g(m, b, fs, x), var_is(m, x, d), arms(m, b, fs, d, tg, es),
     ensures term_g(m, pol, b, fs, TerminatorKind::SwitchInt { discr: x, targets: tg }, es),
 {
     hide(fr_ok);
@@ -1312,17 +1484,18 @@ proof fn lemma_switch(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, x: O
     let t = TerminatorKind::SwitchInt { discr: x, targets: tg };
     let bs = tg.branches@;
     assert forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), term_t(m, pol, b, ini, t)]
-        fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, fs, fr) implies term_at(m, pol, b, t, es, fr) by {
+        fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, b, fs, fr) implies term_at(m, pol, b, t, es, fr) by {
         assert(op_t(m, b, ini, x) is Some);
-        assert forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(z, f2, _, _) && moved(t, fr, f2))
-            implies goes(m, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1) by {
+        assert(aop_t(m, b, ini, x) is Some);
+        assert forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(z, f2, _, _) && moved(m, b, t, fr, f2))
+            implies goes(m, b, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1) by {
             let v = eval_op(m, fr, x)->Some_0.0->Int_0;
             let p = |br: (u128, BasicBlockIdx)| br.0 == v;
             crate::sem_subset::lemma_find(bs, p, 0);
             match find(bs, p) {
                 Some(j) => {
                     assert(bs[j as int].0 == v);
-                    assert(edge_to(m, es[j as int], bs[j as int].1 as nat, fr));
+                    assert(edge_to(m, b, es[j as int], bs[j as int].1 as nat, fr));
                 },
                 None => {
                     if es.len() == bs.len() {
@@ -1330,7 +1503,7 @@ proof fn lemma_switch(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, x: O
                         let j = choose|j: int| 0 <= j < bs.len() && (#[trigger] bs[j]).0 == v;
                         lemma_find_none(bs, p, 0, j);
                     } else {
-                        assert(edge_to(m, es[bs.len() as int], tg.otherwise as nat, fr));
+                        assert(edge_to(m, b, es[bs.len() as int], tg.otherwise as nat, fr));
                     }
                 },
             }
@@ -1340,7 +1513,7 @@ proof fn lemma_switch(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, x: O
 
 proof fn lemma_assert(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: TerminatorKind, d: Option<usize>, es: Seq<Edge>)
     requires t matches TerminatorKind::Assert { cond, expected, msg: _, target, unwind: _ } && op_g(m, b, fs, cond) && var_is(m, cond, d)
-        && es.len() == 1 && es[0].0 == target && arm(m, fs, d, if expected { 1 } else { 0 }, es[0].1@),
+        && es.len() == 1 && es[0].0 == target && arm(m, b, fs, d, if expected { 1 } else { 0 }, es[0].1@),
     ensures term_g(m, pol, b, fs, t, es),
 {
     hide(fr_ok);
@@ -1351,21 +1524,22 @@ proof fn lemma_assert(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: T
     hide(aval);
     let x = t->Assert_cond;
     assert forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), term_t(m, pol, b, ini, t)]
-        fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, fs, fr) implies term_at(m, pol, b, t, es, fr) by {
+        fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, b, fs, fr) implies term_at(m, pol, b, t, es, fr) by {
         assert(op_t(m, b, ini, x) is Some);
-        assert forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(z, f2, _, _) && moved(t, fr, f2))
-            implies goes(m, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1) by {
-            assert(edge_to(m, es[0], es[0].0 as nat, fr));
+        assert(aop_t(m, b, ini, x) is Some);
+        assert forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(z, f2, _, _) && moved(m, b, t, fr, f2))
+            implies goes(m, b, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1) by {
+            assert(edge_to(m, b, es[0], es[0].0 as nat, fr));
         }
     }
 }
 
-/// `Goto` and `Drop` change nothing; `Return` and `Abort` make no jump.
+/// `Goto` and a `Drop` without glue change nothing; `Return` and `Abort` make no jump.
 proof fn lemma_plain(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: TerminatorKind, es: Seq<Edge>)
     requires match t {
         TerminatorKind::Return | TerminatorKind::Abort => true,
         TerminatorKind::Goto { target } => es.len() == 1 && es[0].0 == target && gives(fs, es[0].1@),
-        TerminatorKind::Drop { target, .. } => es.len() == 1 && es[0].0 == target && gives(fs, es[0].1@),
+        TerminatorKind::Drop { place, target, .. } => es.len() == 1 && es[0].0 == target && gives(fs, es[0].1@) && place_g(m, b, fs, place) && !runs_glue(m, b, place),
         _ => false,
     },
     ensures term_g(m, pol, b, fs, t, es),
@@ -1375,11 +1549,76 @@ proof fn lemma_plain(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: Te
     hide(unit_like);
     hide(vec_flat);
     hide(body_call);
+    hide(place_t);
+    hide(place_ub);
+    hide(direct);
     assert forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), term_t(m, pol, b, ini, t)]
-        fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, fs, fr) implies term_at(m, pol, b, t, es, fr) by {
-        assert forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(z, f2, _, _) && moved(t, fr, f2))
-            implies goes(m, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1) by {
-            assert(edge_to(m, es[0], es[0].0 as nat, fr));
+        fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, b, fs, fr) implies term_at(m, pol, b, t, es, fr) by {
+        if let TerminatorKind::Drop { place, .. } = t {
+            if place.projection@.len() > 0 { assert(at_place(m, b, fs, place, fr, ini, 0)); } else { assert(!place_ub(fr, place)) by { reveal(place_ub); } }
+        }
+        assert forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(z, f2, _, _) && moved(m, b, t, fr, f2))
+            implies goes(m, b, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1) by {
+            assert(edge_to(m, b, es[0], es[0].0 as nat, fr));
+        }
+    }
+}
+
+proof fn lemma_drop_to(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, fr: Frame, fuel: nat)
+    ensures t matches TerminatorKind::Drop { target, .. } ==> (step_term(m, pol, b, t, fr, fuel) matches Step::Jump(x, _, _, _) ==> x == target),
+{
+    hide(body_call);
+    hide(eval_place);
+    hide(place_ty);
+    hide(drop_row);
+    hide(vec_flat);
+    hide(glue_of);
+}
+
+/// A typed drop of a guarded place finds it.
+proof fn lemma_drop_g(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: TerminatorKind, p: Place, fr: Frame, ini: Set<nat>)
+    requires t matches TerminatorKind::Drop { place, .. } && place == p, place_g(m, b, fs, p), runs_glue(m, b, p), fr_ok(m, b, fr, ini), term_t(m, pol, b, ini, t), holds(m, b, fs, fr),
+    ensures !place_ub(fr, p),
+{
+    hide(fr_ok);
+    hide(holds);
+    hide(place_t);
+    hide(runs_glue);
+    hide(glue_of);
+    hide(drop_row);
+    hide(place_ty);
+    hide(place_ub);
+    hide(steady_at);
+    if p.projection@.len() > 0 { assert(at_place(m, b, fs, p, fr, ini, 0)); } else { reveal(place_ub); }
+}
+
+/// A drop that runs glue changes lent locals only.
+proof fn lemma_glue_term(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: TerminatorKind, es: Seq<Edge>)
+    requires t matches TerminatorKind::Drop { place, target, .. } && es.len() == 1 && es[0].0 == target && survive(b, fs, es[0].1@, None, true) && place_g(m, b, fs, place)
+        && runs_glue(m, b, place),
+    ensures term_g(m, pol, b, fs, t, es),
+{
+    hide(fr_ok);
+    hide(holds);
+    hide(place_ub);
+    hide(place_g);
+    hide(runs_glue);
+    hide(rest_same);
+    hide(term_t);
+    hide(term_ok);
+    hide(step_term);
+    if let TerminatorKind::Drop { place, target, .. } = t {
+        assert forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), term_t(m, pol, b, ini, t)]
+            fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, b, fs, fr) implies term_at(m, pol, b, t, es, fr) by {
+            lemma_drop_g(m, pol, b, fs, t, place, fr, ini);
+            assert(fr.locals.len() == b.locals@.len()) by { reveal(fr_ok); }
+            assert forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(z, f2, _, _) && moved(m, b, t, fr, f2))
+                implies goes(m, b, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1) by {
+                let f2 = step_term(m, pol, b, t, fr, fuel)->Jump_1;
+                lemma_drop_to(m, pol, b, t, fr, fuel);
+                assert(rest_same(b, None, true, fr, f2)) by { reveal(rest_same); }
+                assert(edge_to(m, b, es[0], target as nat, f2));
+            }
         }
     }
 }
@@ -1394,37 +1633,74 @@ proof fn lemma_call_to(m: MirCrate, pol: CallPolicy, b: Body, func: Operand, arg
     hide(eval_ops);
 }
 
-proof fn lemma_call_term(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: TerminatorKind, es: Seq<Edge>)
+/// What a call leaves of the facts: the locals `call_moves` may change are hit.
+pub open spec fn call_mu(m: MirCrate, b: Body, args: Seq<Operand>, dest: Place) -> bool { mut_args(m, b, args) || starts_deref(dest) }
+
+proof fn lemma_moves_rest(m: MirCrate, b: Body, args: Seq<Operand>, dest: Place, mu: bool, f1: Frame, f2: Frame)
+    requires call_moves(m, b, args, dest, f1, f2), call_mu(m, b, args, dest) ==> mu,
+    ensures rest_same(b, if starts_deref(dest) { None } else { Some(dest.local) }, mu, f1, f2),
+{
+    hide(mut_args);
+}
+
+proof fn lemma_call_term(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: TerminatorKind, es: Seq<Edge>, mu: bool)
     requires t matches TerminatorKind::Call { func: _, args, destination, target: Some(x), unwind: _ } && (forall|k: int| 0 <= k < args@.len() ==> op_g(m, b, fs, #[trigger] args@[k]))
-        && es.len() == 1 && es[0].0 == x && survive(fs, es[0].1@, destination.local),
+        && place_g(m, b, fs, destination) && (call_mu(m, b, args@, destination) ==> mu)
+        && es.len() == 1 && es[0].0 == x && survive(b, fs, es[0].1@, if starts_deref(destination) { None } else { Some(destination.local) }, mu),
     ensures term_g(m, pol, b, fs, t, es),
 {
     hide(fr_ok);
-    hide(op_t);
+    hide(aop_t);
     hide(op_ub);
     hide(op_g);
+    hide(place_g);
+    hide(place_ub);
+    hide(steady);
+    hide(dest_t);
     hide(holds);
     hide(term_ok);
     hide(call_step);
     hide(leaf_t);
     hide(is_leaf);
-    hide(same_but);
+    hide(call_moves);
+    hide(call_mu);
+    hide(rest_same);
     if let TerminatorKind::Call { func, args, destination, target: Some(x), unwind: _ } = t {
         assert forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), term_t(m, pol, b, ini, t)]
-            fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, fs, fr) implies term_at(m, pol, b, t, es, fr) by {
+            fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, b, fs, fr) implies term_at(m, pol, b, t, es, fr) by {
             assert forall|k: int| 0 <= k < args@.len() implies !op_ub(fr, #[trigger] args@[k]) by {
-                assert(op_t(m, b, ini, args@[k]) is Some);
+                assert(aop_t(m, b, ini, args@[k]) is Some);
                 assert(op_g(m, b, fs, args@[k]));
                 reveal(op_g);
             }
-            assert(!place_ub(fr, destination));
-            assert forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(z, f2, _, _) && moved(t, fr, f2))
-                implies goes(m, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1) by {
+            lemma_dest_g(m, b, fs, fr, ini, destination);
+            assert(fr.locals.len() == b.locals@.len()) by { reveal(fr_ok); }
+            assert forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(z, f2, _, _) && moved(m, b, t, fr, f2))
+                implies goes(m, b, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1) by {
+                let f2 = step_term(m, pol, b, t, fr, fuel)->Jump_1;
                 lemma_call_to(m, pol, b, func, args@, destination, x as nat, fr, fuel);
-                assert(edge_to(m, es[0], x as nat, step_term(m, pol, b, t, fr, fuel)->Jump_1));
+                lemma_moves_rest(m, b, args@, destination, mu, fr, f2);
+                assert(edge_to(m, b, es[0], x as nat, f2));
             }
         }
     }
+}
+
+/// Whether an argument may be a `&mut`.
+fn x_mut_args(m: &MirCrate, tb: &Tabs, b: &Body, args: &Vec<Operand>) -> (r: bool)
+    requires tabs_ok(*m, *tb),
+    ensures !r ==> !mut_args(*m, *b, args@),
+{
+    hide(op_ty);
+    let mut k: usize = 0;
+    while k < args.len()
+        invariant k <= args@.len(), tabs_ok(*m, *tb), forall|j: int| 0 <= j < k ==> !(op_ty(*m, *b, #[trigger] args@[j]) matches Some(t) && is_mut_ref(*m, t)),
+        decreases args.len() - k,
+    {
+        match t_op_ty(m, tb, b, &args[k]) { Some(t) => if t_is_mut_ref(m, tb, t) { return true; }, None => return true }
+        k += 1;
+    }
+    false
 }
 
 fn one(x: usize, fs: Vec<Fact>) -> (es: Vec<Edge>)
@@ -1436,8 +1712,8 @@ fn one(x: usize, fs: Vec<Fact>) -> (es: Vec<Edge>)
 }
 
 /// Terminator `t` after `fs`: guarded, and its edges.
-fn x_term(m: &MirCrate, tb: &Tabs, Ghost(pol): Ghost<CallPolicy>, b: &Body, fs: &Vec<Fact>, t: &TerminatorKind) -> (r: Option<Vec<Edge>>)
-    requires tabs_ok(*m, *tb),
+fn x_term(m: &MirCrate, tb: &Tabs, Ghost(pol): Ghost<CallPolicy>, b: &Body, lb: &Vec<bool>, fs: &Vec<Fact>, t: &TerminatorKind) -> (r: Option<Vec<Edge>>)
+    requires tabs_ok(*m, *tb), lent_is(*b, lb@),
     ensures r matches Some(es) ==> term_g(*m, pol, *b, fs@, *t, es@),
 {
     hide(op_g);
@@ -1447,13 +1723,23 @@ fn x_term(m: &MirCrate, tb: &Tabs, Ghost(pol): Ghost<CallPolicy>, b: &Body, fs: 
     hide(gives);
     hide(survive);
     hide(atom_is);
+    hide(place_g);
+    hide(lent_is);
+    hide(mut_args);
     match t {
         TerminatorKind::Return | TerminatorKind::Abort => {
             let es: Vec<Edge> = Vec::new();
             proof { lemma_plain(*m, pol, *b, fs@, *t, es@); }
             Some(es)
         },
-        TerminatorKind::Goto { target } | TerminatorKind::Drop { target, .. } => {
+        TerminatorKind::Drop { place, target, .. } => {
+            if !x_place_g(m, tb, b, fs, place) { return None; }
+            let glue = x_runs_glue(m, tb, b, place)?;
+            let es = one(*target, if glue { kill(Ghost(*b), lb, fs, None, true) } else { fs_copy(fs) });
+            proof { if glue { lemma_glue_term(*m, pol, *b, fs@, *t, es@); } else { lemma_plain(*m, pol, *b, fs@, *t, es@); } }
+            Some(es)
+        },
+        TerminatorKind::Goto { target } => {
             let es = one(*target, fs_copy(fs));
             proof { lemma_plain(*m, pol, *b, fs@, *t, es@); }
             Some(es)
@@ -1461,21 +1747,23 @@ fn x_term(m: &MirCrate, tb: &Tabs, Ghost(pol): Ghost<CallPolicy>, b: &Body, fs: 
         TerminatorKind::SwitchInt { discr, targets } => {
             if !x_op_g(m, tb, b, fs, discr) { return None; }
             let d = x_var_of(m, tb, discr);
-            let es = x_arms(m, tb, fs, d, targets);
+            let es = x_arms(m, tb, Ghost(*b), fs, d, targets);
             proof { lemma_switch(*m, pol, *b, fs@, *discr, *targets, d, es@); }
             Some(es)
         },
         TerminatorKind::Assert { cond, expected, target, .. } => {
             if !x_op_g(m, tb, b, fs, cond) { return None; }
             let d = x_var_of(m, tb, cond);
-            let es = one(*target, x_arm(m, tb, fs, d, if *expected { 1 } else { 0 }));
+            let es = one(*target, x_arm(m, tb, Ghost(*b), fs, d, if *expected { 1 } else { 0 }));
             proof { lemma_assert(*m, pol, *b, fs@, *t, d, es@); }
             Some(es)
         },
         TerminatorKind::Call { args, destination, target: Some(x), .. } => {
-            if !x_ops_g(m, tb, b, fs, args) { return None; }
-            let es = one(*x, kill(fs, destination.local));
-            proof { lemma_call_term(*m, pol, *b, fs@, *t, es@); }
+            if !x_ops_g(m, tb, b, fs, args) || !x_place_g(m, tb, b, fs, destination) { return None; }
+            let sd = destination.projection.len() > 0 && matches!(destination.projection[0], ProjectionElem::Deref);
+            let mu = x_mut_args(m, tb, b, args) || sd;
+            let es = one(*x, kill(Ghost(*b), lb, fs, if sd { None } else { Some(destination.local) }, mu));
+            proof { lemma_call_term(*m, pol, *b, fs@, *t, es@, mu); }
             Some(es)
         },
         _ => None,
@@ -1491,18 +1779,18 @@ pub open spec fn block_e(m: MirCrate, pol: CallPolicy, b: Body, blk: BasicBlock,
     exists|f1: Seq<Fact>| #[trigger] stmts_g(m, b, fs, f1, blk.statements@, blk.statements@.len()) && term_g(m, pol, b, f1, blk.terminator.kind, es)
 }
 
-fn x_edges(m: &MirCrate, tb: &Tabs, Ghost(pol): Ghost<CallPolicy>, b: &Body, blk: &BasicBlock, fs: &Vec<Fact>) -> (r: Option<Vec<Edge>>)
-    requires tabs_ok(*m, *tb),
+fn x_edges(m: &MirCrate, tb: &Tabs, Ghost(pol): Ghost<CallPolicy>, b: &Body, lb: &Vec<bool>, blk: &BasicBlock, fs: &Vec<Fact>) -> (r: Option<Vec<Edge>>)
+    requires tabs_ok(*m, *tb), lent_is(*b, lb@),
     ensures r matches Some(es) ==> block_e(*m, pol, *b, *blk, fs@, es@),
 {
     hide(stmts_g);
     hide(term_g);
-    let f1 = x_stmts(m, tb, b, fs, &blk.statements)?;
-    x_term(m, tb, Ghost(pol), b, &f1, &blk.terminator.kind)
+    let f1 = x_stmts(m, tb, b, lb, fs, &blk.statements)?;
+    x_term(m, tb, Ghost(pol), b, lb, &f1, &blk.terminator.kind)
 }
 
-fn x_edges_in(Ghost(m): Ghost<MirCrate>, es: &Vec<Edge>, r: &Vec<bool>, ats: &Vec<Vec<Fact>>) -> (ok: bool)
-    ensures ok ==> edges_in(m, es@, marks(r@), fa_of(ats@)),
+fn x_edges_in(Ghost(m): Ghost<MirCrate>, Ghost(b): Ghost<Body>, es: &Vec<Edge>, r: &Vec<bool>, ats: &Vec<Vec<Fact>>) -> (ok: bool)
+    ensures ok ==> edges_in(m, b, es@, marks(r@), fa_of(ats@)),
 {
     let mut k: usize = 0;
     while k < es.len()
@@ -1522,14 +1810,14 @@ pub open spec fn block_gx(m: MirCrate, pol: CallPolicy, b: Body, r: Seq<bool>, a
     bb < b.blocks@.len() && block_g(m, pol, b, b.blocks@[bb as int], fa_of(ats)(bb), marks(r), fa_of(ats))
 }
 
-fn x_block_g(m: &MirCrate, tb: &Tabs, Ghost(pol): Ghost<CallPolicy>, b: &Body, r: &Vec<bool>, ats: &Vec<Vec<Fact>>, i: usize) -> (ok: bool)
-    requires tabs_ok(*m, *tb), i < b.blocks@.len(), i < ats@.len(),
+fn x_block_g(m: &MirCrate, tb: &Tabs, Ghost(pol): Ghost<CallPolicy>, b: &Body, lb: &Vec<bool>, r: &Vec<bool>, ats: &Vec<Vec<Fact>>, i: usize) -> (ok: bool)
+    requires tabs_ok(*m, *tb), lent_is(*b, lb@), i < b.blocks@.len(), i < ats@.len(),
     ensures ok ==> block_gx(*m, pol, *b, r@, ats@, i as nat),
 {
     hide(stmts_g);
     hide(term_g);
     hide(edges_in);
-    match x_edges(m, tb, Ghost(pol), b, &b.blocks[i], &ats[i]) { Some(es) => x_edges_in(Ghost(*m), &es, r, ats), None => false }
+    match x_edges(m, tb, Ghost(pol), b, lb, &b.blocks[i], &ats[i]) { Some(es) => x_edges_in(Ghost(*m), Ghost(*b), &es, r, ats), None => false }
 }
 
 /// What `x_body_g` checks: `r` marks the blocks it checked, `ats` the facts at each one's entry.
@@ -1563,8 +1851,8 @@ fn meet_to(r: &mut Vec<bool>, ats: &mut Vec<Vec<Fact>>, x: usize, out: &Vec<Fact
 
 /// The facts at each reached block's entry. A block it cannot check leaves its successors unreached, and `x_body_g` refuses
 /// it; so does an unsettled answer (the pass bound).
-fn flow(m: &MirCrate, tb: &Tabs, b: &Body) -> (o: (Vec<bool>, Vec<Vec<Fact>>))
-    requires tabs_ok(*m, *tb), b.blocks@.len() > 0,
+fn flow(m: &MirCrate, tb: &Tabs, b: &Body, lb: &Vec<bool>) -> (o: (Vec<bool>, Vec<Vec<Fact>>))
+    requires tabs_ok(*m, *tb), lent_is(*b, lb@), b.blocks@.len() > 0,
     ensures o.0@.len() == b.blocks@.len(), o.1@.len() == b.blocks@.len(),
 {
     let mut r: Vec<bool> = Vec::new();
@@ -1580,17 +1868,17 @@ fn flow(m: &MirCrate, tb: &Tabs, b: &Body) -> (o: (Vec<bool>, Vec<Vec<Fact>>))
     let mut n: usize = 0;
     let mut ch = true;
     while ch && n < 4096
-        invariant r@.len() == b.blocks@.len(), ats@.len() == b.blocks@.len(), n <= 4096, tabs_ok(*m, *tb),
+        invariant r@.len() == b.blocks@.len(), ats@.len() == b.blocks@.len(), n <= 4096, tabs_ok(*m, *tb), lent_is(*b, lb@),
         decreases 4096 - n,
     {
         ch = false;
         let mut i: usize = 0;
         while i < b.blocks.len()
-            invariant i <= b.blocks@.len(), r@.len() == b.blocks@.len(), ats@.len() == b.blocks@.len(), tabs_ok(*m, *tb),
+            invariant i <= b.blocks@.len(), r@.len() == b.blocks@.len(), ats@.len() == b.blocks@.len(), tabs_ok(*m, *tb), lent_is(*b, lb@),
             decreases b.blocks.len() - i,
         {
             if r[i] {
-                if let Some(es) = x_edges(m, tb, Ghost(arbitrary()), b, &b.blocks[i], &ats[i]) {
+                if let Some(es) = x_edges(m, tb, Ghost(arbitrary()), b, lb, &b.blocks[i], &ats[i]) {
                     let mut k: usize = 0;
                     while k < es.len()
                         invariant k <= es@.len(), r@.len() == b.blocks@.len(), ats@.len() == b.blocks@.len(),
@@ -1614,16 +1902,17 @@ fn x_body_g(m: &MirCrate, tb: &Tabs, Ghost(pol): Ghost<CallPolicy>, b: &Body) ->
 {
     hide(block_gx);
     if b.blocks.len() == 0 { return None; }
-    let (r, ats) = flow(m, tb, b);
+    let lb = x_lent(b);
+    let (r, ats) = flow(m, tb, b, &lb);
     if !r[0] || ats[0].len() != 0 { return None; }
     let mut bb: usize = 0;
     while bb < b.blocks.len()
-        invariant bb <= b.blocks@.len(), tabs_ok(*m, *tb), r@.len() == b.blocks@.len(), ats@.len() == b.blocks@.len(),
+        invariant bb <= b.blocks@.len(), tabs_ok(*m, *tb), lent_is(*b, lb@), r@.len() == b.blocks@.len(), ats@.len() == b.blocks@.len(),
             forall|i: nat| i < bb && #[trigger] marks(r@).contains(i) ==> block_gx(*m, pol, *b, r@, ats@, i),
         decreases b.blocks.len() - bb,
     {
         proof { lemma_marks(r@, bb as nat); }
-        if r[bb] && !x_block_g(m, tb, Ghost(pol), b, &r, &ats, bb) { return None; }
+        if r[bb] && !x_block_g(m, tb, Ghost(pol), b, &lb, &r, &ats, bb) { return None; }
         bb += 1;
     }
     proof {

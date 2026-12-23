@@ -20,8 +20,8 @@ verus! {
 // ------------------------------------------------------------------ the symbolic state
 
 /// The state: each local's value, how many calls were made, the lent locals, in the order of their first loan, those whose raw
-/// address was taken, and whether one of these is out of scope.
-pub ghost struct St { pub l: Seq<Option<Term>>, pub n: nat, pub lent: Seq<usize>, pub raws: Seq<usize>, pub over: bool }
+/// address was taken, whether one of these is out of scope, and the local each call's result went to.
+pub ghost struct St { pub l: Seq<Option<Term>>, pub n: nat, pub lent: Seq<usize>, pub raws: Seq<usize>, pub over: bool, pub rets: Seq<Option<usize>> }
 
 /// The locals after call `n`, which may have written each of the first `k` lent.
 pub open spec fn after(l: Seq<Option<Term>>, lent: Seq<usize>, k: nat, n: nat) -> Seq<Option<Term>>
@@ -198,6 +198,8 @@ pub open spec fn target(bs: Seq<(u128, usize)>, k: nat, v: u128, d: usize) -> us
     if k >= bs.len() { d } else if bs[k as int].0 == v { bs[k as int].1 } else { target(bs, k + 1, v, d) }
 }
 
+pub open spec fn sn(b: Body, s: St) -> Nm { Nm { b, lent: s.lent, rets: s.rets } }
+
 /// Block `bb` run from `s`.
 pub open spec fn block(m: MirCrate, b: Body, s: St, bb: usize) -> Option<(St, Next)> {
     if bb >= b.blocks@.len() { None } else {
@@ -207,19 +209,19 @@ pub open spec fn block(m: MirCrate, b: Body, s: St, bb: usize) -> Option<(St, Ne
                 TerminatorKind::Goto { target } => Some((s, Next::Go(target))),
                 TerminatorKind::SwitchInt { discr, targets } => match operand(m, s, discr) {
                     Some(Term::Num(_, v)) => Some((s, Next::Go(target(targets.branches@, 0, v as u128, targets.otherwise)))),
-                    Some(t) => if asked(t) { Some((s, Next::Switch(t, targets.branches@, targets.otherwise))) } else { None },
+                    Some(t) => if asked(m, sn(b, s), t) { Some((s, Next::Switch(t, targets.branches@, targets.otherwise))) } else { None },
                     None => None,
                 },
-                TerminatorKind::Return => if s.l.len() > 0 && b.locals@.len() > 0 && (s.l[0] matches Some(x) ==> shaped(m, x, b.locals@[0].ty)) { Some((s, Next::Return(s.l[0]))) } else { None },
+                TerminatorKind::Return => if s.l.len() > 0 && b.locals@.len() > 0 && (s.l[0] matches Some(x) ==> shaped(m, sn(b, s), x, b.locals@[0].ty)) { Some((s, Next::Return(s.l[0]))) } else { None },
                 TerminatorKind::Unreachable => Some((s, Next::Never)),
                 TerminatorKind::Drop { place, target, .. } => if s.over { None } else { match read(s, place) {
-                    Some(x) => if place_ty(m, b, place) matches Some(u) && shaped(m, x, u) { Some((s, Next::Do(Act::Drop(Box::new(x)), None, Some(target)))) } else { None },
+                    Some(x) => if place_ty(m, b, place) matches Some(u) && shaped(m, sn(b, s), x, u) { Some((s, Next::Do(Act::Drop(Box::new(x)), None, Some(target)))) } else { None },
                     None => None,
                 } },
                 TerminatorKind::Call { func: Operand::Constant(c), args, destination, target, .. } =>
                     if !s.over && c.const_.kind is ZeroSized && destination.projection@.len() == 0 {
                         match (item(m, c.const_.ty), operands(m, s, args@, 0)) {
-                            (Some(i), Some(ts)) => if op_tys(m, b, args@, 0) matches Some(us) && shapes(m, ts, us) {
+                            (Some(i), Some(ts)) => if op_tys(m, b, args@, 0) matches Some(us) && shapes(m, sn(b, s), ts, us) {
                                 Some((s, Next::Do(Act::Call(i as usize, Box::new(ts)), Some(destination.local), target)))
                             } else { None },
                             _ => None,
@@ -231,9 +233,12 @@ pub open spec fn block(m: MirCrate, b: Body, s: St, bb: usize) -> Option<(St, Ne
     }
 }
 
+/// The state after a call that came back, but for its result, which goes to `d`.
+pub open spec fn moved_on(s: St, d: Option<usize>) -> St { St { n: s.n + 1, l: after(s.l, s.lent, s.lent.len(), s.n), rets: s.rets.push(d), ..s } }
+
 /// The state after a call that came back.
 pub open spec fn came_back(s: St, d: Option<usize>) -> Option<St> {
-    let s2 = St { n: s.n + 1, l: after(s.l, s.lent, s.lent.len(), s.n), ..s };
+    let s2 = moved_on(s, d);
     match d { Some(l) => write(s2, l, Term::Res(s.n as usize)), None => Some(s2) }
 }
 
@@ -241,19 +246,82 @@ pub open spec fn came_back(s: St, d: Option<usize>) -> Option<St> {
 pub open spec fn entry(b: Body) -> St {
     St {
         l: Seq::new(b.locals@.len(), |j: int| if 1 <= j <= b.arg_count { Some(Term::Par(j as usize)) } else { None }),
-        n: 0, lent: seq![], raws: seq![], over: false,
+        n: 0, lent: seq![], raws: seq![], over: false, rets: seq![],
     }
 }
 
 // ------------------------------------------------------------------ names keep what they name
 
-pub open spec fn cx(w: Env, c: Con) -> Cx { Cx { w, lent: c.lent, loans: c.loans } }
+pub open spec fn cx(w: Env, c: Con) -> Cx { Cx { w, lent: c.lent, loans: c.loans, rets: c.rets } }
 
 /// `y` has every loan `x` has, under the same number.
 pub open spec fn grows(x: Cx, y: Cx) -> bool {
     &&& x.w == y.w
     &&& x.lent.len() <= y.lent.len() && forall|i: int| 0 <= i < x.lent.len() ==> x.lent[i] == #[trigger] y.lent[i]
     &&& x.loans.len() <= y.loans.len() && forall|i: int| 0 <= i < x.loans.len() ==> x.loans[i] == #[trigger] y.loans[i]
+    &&& x.rets.len() <= y.rets.len() && forall|i: int| 0 <= i < x.rets.len() ==> x.rets[i] == #[trigger] y.rets[i]
+}
+
+/// A plain name keeps its type as the run goes on.
+proof fn lemma_ty_grow(m: MirCrate, b: Body, x: Cx, y: Cx, t: Term)
+    requires grows(x, y), ty_of(m, nm(b, x), t) is Some,
+    ensures ty_of(m, nm(b, y), t) == ty_of(m, nm(b, x), t),
+    decreases t,
+{
+    match t {
+        Term::Res(k) => assert(x.rets[k as int] == y.rets[k as int]),
+        Term::Kept(q, _) => assert(x.lent[q as int] == y.lent[q as int]),
+        Term::Fld(u, _) => lemma_ty_grow(m, b, x, y, *u),
+        Term::As(u, _) => lemma_ty_grow(m, b, x, y, *u),
+        Term::Elem(u, _) => lemma_ty_grow(m, b, x, y, *u),
+        Term::Star(u) => lemma_ty_grow(m, b, x, y, *u),
+        _ => {},
+    }
+}
+
+proof fn lemma_asked_grow(m: MirCrate, b: Body, x: Cx, y: Cx, t: Term)
+    requires grows(x, y), asked(m, nm(b, x), t),
+    ensures asked(m, nm(b, y), t),
+{
+    match t { Term::Tag(u, _) => lemma_ty_grow(m, b, x, y, *u), Term::Conv(u, _, _) => lemma_ty_grow(m, b, x, y, *u), _ => {} }
+}
+
+proof fn lemma_shaped_grow(m: MirCrate, b: Body, x: Cx, y: Cx, t: Term, ty: Ty)
+    requires grows(x, y), shaped(m, nm(b, x), t, ty),
+    ensures shaped(m, nm(b, y), t, ty),
+    decreases t,
+{
+    hide(grows);
+    match t {
+        Term::Tuple(ts) => lemma_shapes_grow(m, b, x, y, *ts, rigid(m, ty)->Some_0->Tuple_0@),
+        Term::Array(ts) => lemma_shaped_all_grow(m, b, x, y, *ts, rigid(m, ty)->Some_0->Array_0),
+        Term::Adt(a, k, ts) => lemma_shapes_grow(m, b, x, y, *ts, m.adts@[a as int].variants@[k as int].fields@),
+        Term::Ref(u) => if !far(*u) { lemma_shaped_grow(m, b, x, y, *u, rigid(m, ty)->Some_0->Ref_1); },
+        Term::MutAt(_, _, u) => lemma_shaped_grow(m, b, x, y, *u, rigid(m, ty)->Some_0->Ref_1),
+        Term::RawAt(_, _, u) | Term::RawMutAt(_, _, u) => lemma_shaped_grow(m, b, x, y, *u, rigid(m, ty)->Some_0->RawPtr_0),
+        Term::Cast(u, f) => lemma_shaped_grow(m, b, x, y, *u, f),
+        Term::Conv(u, _, _) => lemma_ty_grow(m, b, x, y, *u),
+        Term::Tag(u, _) => lemma_ty_grow(m, b, x, y, *u),
+        _ => {},
+    }
+}
+
+proof fn lemma_shapes_grow(m: MirCrate, b: Body, x: Cx, y: Cx, ts: Terms, tys: Seq<Ty>)
+    requires grows(x, y), shapes(m, nm(b, x), ts, tys),
+    ensures shapes(m, nm(b, y), ts, tys),
+    decreases ts,
+{
+    hide(grows);
+    if let Terms::Cons(t, r) = ts { lemma_shaped_grow(m, b, x, y, *t, tys[0]); lemma_shapes_grow(m, b, x, y, *r, tys.drop_first()); }
+}
+
+proof fn lemma_shaped_all_grow(m: MirCrate, b: Body, x: Cx, y: Cx, ts: Terms, ty: Ty)
+    requires grows(x, y), shaped_all(m, nm(b, x), ts, ty),
+    ensures shaped_all(m, nm(b, y), ts, ty),
+    decreases ts,
+{
+    hide(grows);
+    if let Terms::Cons(t, r) = ts { lemma_shaped_grow(m, b, x, y, *t, ty); lemma_shaped_all_grow(m, b, x, y, *r, ty); }
 }
 
 pub proof fn lemma_fits_grow(m: MirCrate, x: Cx, y: Cx, t: Term, v: Val)
@@ -452,7 +520,7 @@ proof fn lemma_along(m: MirCrate, x: Cx, fr: Frame, base: PRes, t: Term, ps: Seq
 
 /// Every local with a name holds a value of it. A name in the state is of a value, not of a place behind an unknown reference.
 pub open spec fn rel(m: MirCrate, w: Env, s: St, c: Con) -> bool {
-    &&& c.n == s.n && c.lent == s.lent && c.raws == s.raws && c.over == s.over && c.fr.locals.len() == s.l.len()
+    &&& c.n == s.n && c.lent == s.lent && c.raws == s.raws && c.over == s.over && c.rets == s.rets && c.fr.locals.len() == s.l.len()
     &&& s.l.len() <= usize::MAX && s.lent.len() <= 1000 && s.n <= 1000
     &&& forall|i: int| 0 <= i < s.l.len() && (#[trigger] s.l[i]) is None ==> c.fr.locals[i] == (w.start)(i)
     &&& forall|i: int| 0 <= i < s.l.len() && (#[trigger] s.l[i]) is Some ==> !far(s.l[i]->Some_0) && fits(m, cx(w, c), s.l[i]->Some_0, c.fr.locals[i])
@@ -703,7 +771,7 @@ proof fn lemma_put(m: MirCrate, w: Env, s: St, c: Con, s2: St, c2: Con, l: usize
     requires
         rel(m, w, s, c), grows(cx(w, c), cx(w, c2)), l < s.l.len(), s2.n <= 1000, !far(t), fits(m, cx(w, c2), t, v),
         s2.l == s.l.update(l as int, Some(t)), c2.fr.locals == c.fr.locals.update(l as int, v),
-        c2.n == s2.n, c2.lent == s2.lent, c2.lent.len() <= 1000, c2.raws == s2.raws, c2.over == s2.over,
+        c2.n == s2.n, c2.lent == s2.lent, c2.lent.len() <= 1000, c2.raws == s2.raws, c2.over == s2.over, c2.rets == s2.rets,
     ensures rel(m, w, s2, c2),
 {
     assert forall|i: int| 0 <= i < s2.l.len() && (#[trigger] s2.l[i]) is Some implies
@@ -876,12 +944,12 @@ proof fn lemma_after(l: Seq<Option<Term>>, lent: Seq<usize>, k: nat, n: nat)
 }
 
 /// Call `s.n` came back.
-proof fn lemma_shaken(m: MirCrate, w: Env, s: St, c: Con)
+proof fn lemma_shaken(m: MirCrate, w: Env, s: St, c: Con, l: Option<usize>)
     requires rel(m, w, s, c), s.n < 1000,
-    ensures rel(m, w, came_back(s, None)->Some_0, shaken(w, c)), grows(cx(w, c), cx(w, shaken(w, c))),
+    ensures rel(m, w, moved_on(s, l), shaken(w, c, l)), grows(cx(w, c), cx(w, shaken(w, c, l))),
 {
-    let s2 = came_back(s, None)->Some_0;
-    let d = shaken(w, c);
+    let s2 = moved_on(s, l);
+    let d = shaken(w, c, l);
     lemma_after(s.l, s.lent, s.lent.len(), s.n);
     assert forall|i: int| 0 <= i < s2.l.len() && (#[trigger] s2.l[i]) is Some implies !far(s2.l[i]->Some_0) && fits(m, cx(w, d), s2.l[i]->Some_0, d.fr.locals[i]) by {
         lemma_lent_at(s.lent, i as usize, 0);
@@ -923,7 +991,7 @@ proof fn lemma_cstmts_grow(m: MirCrate, b: Body, w: Env, c: Con, ss: Seq<Stateme
     }
 }
 
-pub open spec fn ox(w: Env, o: Out) -> Cx { Cx { w, lent: o.lent, loans: o.loans } }
+pub open spec fn ox(w: Env, o: Out) -> Cx { Cx { w, lent: o.lent, loans: o.loans, rets: o.rets } }
 
 proof fn lemma_crun_grows(m: MirCrate, b: Body, w: Env, c: Con, bb: nat, fuel: nat)
     requires crun(m, b, w, c, bb, fuel) is Some,
@@ -937,9 +1005,9 @@ proof fn lemma_crun_grows(m: MirCrate, b: Body, w: Env, c: Con, bb: nat, fuel: n
     match b.blocks@[bb as int].terminator.kind {
         TerminatorKind::Goto { target } => lemma_crun_grows(m, b, w, d, target as nat, f),
         TerminatorKind::SwitchInt { discr, targets } => lemma_crun_grows(m, b, w, d, switch_step(m, d.fr, discr, targets)->Jump_0, f),
-        TerminatorKind::Drop { target, .. } => if (w.ret)(d.n) is Some { lemma_crun_grows(m, b, w, shaken(w, d), target as nat, f); },
+        TerminatorKind::Drop { target, .. } => if (w.ret)(d.n) is Some { lemma_crun_grows(m, b, w, shaken(w, d, None), target as nat, f); },
         TerminatorKind::Call { destination, target, .. } => if (w.ret)(d.n) is Some && target is Some {
-            let e = shaken(w, d);
+            let e = shaken(w, d, Some(destination.local));
             let e = Con { fr: with_locals(e.fr, e.fr.locals.update(destination.local as int, (w.ret)(d.n)->Some_0)), over: e.over || e.raws.contains(destination.local), ..e };
             lemma_crun_grows(m, b, w, e, target->Some_0 as nat, f);
         },
@@ -951,13 +1019,13 @@ proof fn lemma_crun_grows(m: MirCrate, b: Body, w: Env, c: Con, bb: nat, fuel: n
 
 /// `t` is what every run from `s` at `bb` does.
 pub open spec fn tells(m: MirCrate, b: Body, s: St, bb: usize, t: Tree) -> bool {
-    forall|w: Env, c: Con, fuel: nat| rel(m, w, s, c) ==> (#[trigger] crun(m, b, w, c, bb as nat, fuel) matches Some(o) ==> told(m, w, t, s.n, o))
+    forall|w: Env, c: Con, fuel: nat| rel(m, w, s, c) ==> (#[trigger] crun(m, b, w, c, bb as nat, fuel) matches Some(o) ==> told(m, b, w, t, s.n, o))
 }
 
 /// `cs` is what every run from `s` does that goes to the target of a value, the branches before `k` aside.
 pub open spec fn tells_at(m: MirCrate, b: Body, s: St, bs: Seq<(u128, usize)>, k: nat, d: usize, cs: Cases) -> bool {
     forall|w: Env, c: Con, v: u128, fuel: nat| rel(m, w, s, c) ==>
-        (#[trigger] crun(m, b, w, c, target(bs, k, v, d) as nat, fuel) matches Some(o) ==> path_at(m, ox(w, o), v, cs, s.n, o.did, o.end))
+        (#[trigger] crun(m, b, w, c, target(bs, k, v, d) as nat, fuel) matches Some(o) ==> path_at(m, b, ox(w, o), v, cs, s.n, o.did, o.end))
 }
 
 /// The state both runs are in at the end of block `bb`'s statements.
@@ -986,9 +1054,9 @@ proof fn lemma_rest_grows(m: MirCrate, b: Body, w: Env, c: Con, d: Con, bb: usiz
     match b.blocks@[bb as int].terminator.kind {
         TerminatorKind::Goto { target } => lemma_crun_grows(m, b, w, d, target as nat, f),
         TerminatorKind::SwitchInt { discr, targets } => lemma_crun_grows(m, b, w, d, switch_step(m, d.fr, discr, targets)->Jump_0, f),
-        TerminatorKind::Drop { target, .. } => if (w.ret)(d.n) is Some { lemma_crun_grows(m, b, w, shaken(w, d), target as nat, f); },
+        TerminatorKind::Drop { target, .. } => if (w.ret)(d.n) is Some { lemma_crun_grows(m, b, w, shaken(w, d, None), target as nat, f); },
         TerminatorKind::Call { destination, target, .. } => if (w.ret)(d.n) is Some && target is Some {
-            let e = shaken(w, d);
+            let e = shaken(w, d, Some(destination.local));
             let e = Con { fr: with_locals(e.fr, e.fr.locals.update(destination.local as int, (w.ret)(d.n)->Some_0)), over: e.over || e.raws.contains(destination.local), ..e };
             lemma_crun_grows(m, b, w, e, target->Some_0 as nat, f);
         },
@@ -1016,7 +1084,7 @@ pub proof fn lemma_go(m: MirCrate, b: Body, s0: St, s1: St, bb: usize, t: usize,
     ensures tells(m, b, s0, bb, r),
 {
     assert forall|w: Env, c: Con, fuel: nat| rel(m, w, s0, c) implies
-        (#[trigger] crun(m, b, w, c, bb as nat, fuel) matches Some(o) ==> told(m, w, r, s0.n, o)) by {
+        (#[trigger] crun(m, b, w, c, bb as nat, fuel) matches Some(o) ==> told(m, b, w, r, s0.n, o)) by {
         if crun(m, b, w, c, bb as nat, fuel) is Some {
             lemma_body(m, b, w, s0, c, bb, fuel);
             let d = cstmts(m, b, c, b.blocks@[bb as int].statements@, 0)->Some_0;
@@ -1035,7 +1103,7 @@ pub proof fn lemma_switch(m: MirCrate, b: Body, s0: St, s1: St, bb: usize, x: Te
 {
     let r = Tree::Match(Box::new(x), Box::new(cs));
     assert forall|w: Env, c: Con, fuel: nat| rel(m, w, s0, c) implies
-        (#[trigger] crun(m, b, w, c, bb as nat, fuel) matches Some(o) ==> told(m, w, r, s0.n, o)) by {
+        (#[trigger] crun(m, b, w, c, bb as nat, fuel) matches Some(o) ==> told(m, b, w, r, s0.n, o)) by {
         if crun(m, b, w, c, bb as nat, fuel) is Some {
             let o = crun(m, b, w, c, bb as nat, fuel)->Some_0;
             lemma_body(m, b, w, s0, c, bb, fuel);
@@ -1045,8 +1113,9 @@ pub proof fn lemma_switch(m: MirCrate, b: Body, s0: St, s1: St, bb: usize, x: Te
                 lemma_operand(m, w, s1, e, discr);
                 let v = eval_op(m, e.fr, discr)->Some_0.0->Int_0;
                 lemma_fits_grow(m, cx(w, e), ox(w, o), x, Val::Int(v));
+                lemma_asked_grow(m, b, cx(w, e), ox(w, o), x);
                 assert(crun(m, b, w, e, target(bs, 0, v, d) as nat, (fuel - 1) as nat) == Some(o));
-                assert(path_at(m, ox(w, o), v, cs, s1.n, o.did, o.end));
+                assert(path_at(m, b, ox(w, o), v, cs, s1.n, o.did, o.end));
                 assert(pick(v));
             }
         }
@@ -1059,7 +1128,7 @@ pub proof fn lemma_case(m: MirCrate, b: Body, s: St, bs: Seq<(u128, usize)>, k: 
 {
     let cs = Cases::Case(x, Box::new(t), Box::new(r));
     assert forall|w: Env, c: Con, v: u128, fuel: nat| rel(m, w, s, c) implies
-        (#[trigger] crun(m, b, w, c, target(bs, k, v, d) as nat, fuel) matches Some(o) ==> path_at(m, ox(w, o), v, cs, s.n, o.did, o.end)) by {
+        (#[trigger] crun(m, b, w, c, target(bs, k, v, d) as nat, fuel) matches Some(o) ==> path_at(m, b, ox(w, o), v, cs, s.n, o.did, o.end)) by {
         if v == x { assert(target(bs, k, v, d) == bs[k as int].1); }
         else { assert(target(bs, k, v, d) == target(bs, k + 1, v, d)); let z = crun(m, b, w, c, target(bs, k + 1, v, d) as nat, fuel); }
     }
@@ -1082,7 +1151,7 @@ pub proof fn lemma_end(m: MirCrate, b: Body, s0: St, s1: St, bb: usize, n: Next,
     ensures tells(m, b, s0, bb, r),
 {
     assert forall|w: Env, c: Con, fuel: nat| rel(m, w, s0, c) implies
-        (#[trigger] crun(m, b, w, c, bb as nat, fuel) matches Some(o) ==> told(m, w, r, s0.n, o)) by {
+        (#[trigger] crun(m, b, w, c, bb as nat, fuel) matches Some(o) ==> told(m, b, w, r, s0.n, o)) by {
         if crun(m, b, w, c, bb as nat, fuel) is Some {
             match n {
                 Next::Return(x) => lemma_end_return(m, b, w, s0, s1, c, bb, fuel, x),
@@ -1095,19 +1164,19 @@ pub proof fn lemma_end(m: MirCrate, b: Body, s0: St, s1: St, bb: usize, n: Next,
 
 proof fn lemma_end_return(m: MirCrate, b: Body, w: Env, s0: St, s1: St, c: Con, bb: usize, fuel: nat, x: Option<Term>)
     requires block(m, b, s0, bb) == Some((s1, Next::Return(x))), rel(m, w, s0, c), crun(m, b, w, c, bb as nat, fuel) is Some,
-    ensures told(m, w, Tree::Return(x), s0.n, crun(m, b, w, c, bb as nat, fuel)->Some_0),
+    ensures told(m, b, w, Tree::Return(x), s0.n, crun(m, b, w, c, bb as nat, fuel)->Some_0),
 {
     hide(shaped);
     hide(fits);
     let o = crun(m, b, w, c, bb as nat, fuel)->Some_0;
     lemma_body(m, b, w, s0, c, bb, fuel);
     let d = cstmts(m, b, c, b.blocks@[bb as int].statements@, 0)->Some_0;
-    if let Some(x) = x { lemma_fits_grow(m, cx(w, d), ox(w, o), x, d.fr.locals[0]); }
+    if let Some(x) = x { lemma_fits_grow(m, cx(w, d), ox(w, o), x, d.fr.locals[0]); lemma_shaped_grow(m, b, cx(w, d), ox(w, o), x, b.locals@[0].ty); }
 }
 
 proof fn lemma_end_stop(m: MirCrate, b: Body, w: Env, s0: St, s1: St, c: Con, bb: usize, fuel: nat, a: Act, l: Option<usize>)
     requires block(m, b, s0, bb) == Some((s1, Next::Do(a, l, None))), rel(m, w, s0, c), crun(m, b, w, c, bb as nat, fuel) is Some,
-    ensures told(m, w, Tree::Stop(a), s0.n, crun(m, b, w, c, bb as nat, fuel)->Some_0),
+    ensures told(m, b, w, Tree::Stop(a), s0.n, crun(m, b, w, c, bb as nat, fuel)->Some_0),
 {
     hide(act_fits);
     hide(rel);
@@ -1121,27 +1190,29 @@ proof fn lemma_end_stop(m: MirCrate, b: Body, w: Env, s0: St, s1: St, c: Con, bb
 proof fn lemma_act(m: MirCrate, b: Body, w: Env, s: St, d: Con, bb: usize, a: Act, l: Option<usize>, t: Option<usize>, o: Out)
     requires bb < b.blocks@.len(), rel(m, w, s, d), grows(cx(w, d), ox(w, o)), o.did.len() > 0,
         match b.blocks@[bb as int].terminator.kind {
-            TerminatorKind::Drop { place, .. } => !s.over && read(s, place) is Some && (place_ty(m, b, place) matches Some(u) && shaped(m, read(s, place)->Some_0, u)) && a == Act::Drop(Box::new(read(s, place)->Some_0))
+            TerminatorKind::Drop { place, .. } => !s.over && read(s, place) is Some && (place_ty(m, b, place) matches Some(u) && shaped(m, sn(b, s), read(s, place)->Some_0, u)) && a == Act::Drop(Box::new(read(s, place)->Some_0))
                 && read_place(d.fr, place) is Some && o.did[0] == Did::Drop(read_place(d.fr, place)->Some_0.0, place_ty(m, b, place), d.over),
             TerminatorKind::Call { func: Operand::Constant(c), args, .. } => !s.over && item(m, c.const_.ty) is Some && operands(m, s, args@, 0) is Some
-                && (op_tys(m, b, args@, 0) matches Some(us) && shapes(m, operands(m, s, args@, 0)->Some_0, us))
+                && (op_tys(m, b, args@, 0) matches Some(us) && shapes(m, sn(b, s), operands(m, s, args@, 0)->Some_0, us))
                 && a == Act::Call(item(m, c.const_.ty)->Some_0 as usize, Box::new(operands(m, s, args@, 0)->Some_0))
                 && callee_of(m, Operand::Constant(c)) is Some && eval_ops(m, d.fr, args@, args@.len()) is Some
                 && o.did[0] == Did::Call(callee_of(m, Operand::Constant(c))->Some_0.0, eval_ops(m, d.fr, args@, args@.len())->Some_0.0, op_tys(m, b, args@, 0), d.over),
             _ => false,
         },
-    ensures act_fits(m, ox(w, o), a, o.did[0]),
+    ensures act_fits(m, b, ox(w, o), a, o.did[0]),
 {
     match b.blocks@[bb as int].terminator.kind {
         TerminatorKind::Drop { place, .. } => {
             lemma_read(m, w, s, d, place);
             lemma_fits_grow(m, cx(w, d), ox(w, o), read(s, place)->Some_0, read_place(d.fr, place)->Some_0.0);
+            lemma_shaped_grow(m, b, cx(w, d), ox(w, o), read(s, place)->Some_0, place_ty(m, b, place)->Some_0);
         },
         TerminatorKind::Call { func: Operand::Constant(c), args, .. } => {
             lemma_operands(m, w, s, d, args@, 0);
             let vs = eval_ops(m, d.fr, args@, args@.len())->Some_0.0;
             assert(vs.subrange(0, args@.len() as int) =~= vs);
             lemma_fit_grow(m, cx(w, d), ox(w, o), operands(m, s, args@, 0)->Some_0, vs);
+            lemma_shapes_grow(m, b, cx(w, d), ox(w, o), operands(m, s, args@, 0)->Some_0, op_tys(m, b, args@, 0)->Some_0);
             crate::look::lemma_find_spec(m.calls@, |r: Call| r.fn_ty == c.const_.ty);
             let k = find(m.calls@, |r: Call| r.fn_ty == c.const_.ty)->Some_0;
             let id = m.calls@[k as int].resolved->Some_0;
@@ -1161,9 +1232,9 @@ proof fn lemma_back(m: MirCrate, w: Env, s: St, s2: St, d: Con, l: Option<usize>
     hide(rel);
     hide(shaken);
     hide(fits);
-    lemma_shaken(m, w, s, d);
-    let e = shaken(w, d);
-    let s3 = came_back(s, None)->Some_0;
+    lemma_shaken(m, w, s, d, l);
+    let e = shaken(w, d, l);
+    let s3 = moved_on(s, l);
     if let Some(l) = l {
         let v = (w.ret)(d.n)->Some_0;
         lemma_res(m, w, s, d);
@@ -1180,7 +1251,7 @@ proof fn lemma_res(m: MirCrate, w: Env, s: St, d: Con)
 }
 
 pub open spec fn resumed(w: Env, d: Con, l: Option<usize>) -> Con {
-    let e = shaken(w, d);
+    let e = shaken(w, d, l);
     match l { None => e, Some(l) => Con { fr: with_locals(e.fr, e.fr.locals.update(l as int, (w.ret)(d.n)->Some_0)), over: e.over || e.raws.contains(l), ..e } }
 }
 
@@ -1195,7 +1266,7 @@ proof fn lemma_crun_do(m: MirCrate, b: Body, w: Env, s: St, s0: St, c: Con, bb: 
         &&& match (w.ret)(d.n) {
             None => o.did.len() == 1 && o.end is Stopped,
             Some(_) => crun(m, b, w, resumed(w, d, l), t as nat, (fuel - 1) as nat) matches Some(p) && p.did == o.did.drop_first() && p.end == o.end
-                && p.lent == o.lent && p.loans == o.loans,
+                && p.lent == o.lent && p.loans == o.loans && p.rets == o.rets,
         }
     }),
 {
@@ -1226,7 +1297,7 @@ pub proof fn lemma_do(m: MirCrate, b: Body, s0: St, s1: St, s2: St, bb: usize, a
 {
     let tr = Tree::Do(a, Box::new(r));
     assert forall|w: Env, c: Con, fuel: nat| rel(m, w, s0, c) implies
-        (#[trigger] crun(m, b, w, c, bb as nat, fuel) matches Some(o) ==> told(m, w, tr, s0.n, o)) by {
+        (#[trigger] crun(m, b, w, c, bb as nat, fuel) matches Some(o) ==> told(m, b, w, tr, s0.n, o)) by {
         if crun(m, b, w, c, bb as nat, fuel) is Some { lemma_do1(m, b, w, s0, s1, s2, c, bb, fuel, a, l, t, r); }
     }
 }
@@ -1234,7 +1305,7 @@ pub proof fn lemma_do(m: MirCrate, b: Body, s0: St, s1: St, s2: St, bb: usize, a
 proof fn lemma_do1(m: MirCrate, b: Body, w: Env, s0: St, s1: St, s2: St, c: Con, bb: usize, fuel: nat, a: Act, l: Option<usize>, t: usize, r: Tree)
     requires block(m, b, s0, bb) == Some((s1, Next::Do(a, l, Some(t)))), s1.n < 1000, came_back(s1, l) == Some(s2), tells(m, b, s2, t, r),
         rel(m, w, s0, c), crun(m, b, w, c, bb as nat, fuel) is Some,
-    ensures told(m, w, Tree::Do(a, Box::new(r)), s0.n, crun(m, b, w, c, bb as nat, fuel)->Some_0),
+    ensures told(m, b, w, Tree::Do(a, Box::new(r)), s0.n, crun(m, b, w, c, bb as nat, fuel)->Some_0),
 {
     hide(came_back);
     hide(rel);
@@ -1249,7 +1320,7 @@ proof fn lemma_do1(m: MirCrate, b: Body, w: Env, s0: St, s1: St, s2: St, c: Con,
     if (w.ret)(d.n) is Some {
         lemma_back(m, w, s1, s2, d, l);
         let e = resumed(w, d, l);
-        assert(told(m, w, r, s2.n, crun(m, b, w, e, t as nat, (fuel - 1) as nat)->Some_0));
+        assert(told(m, b, w, r, s2.n, crun(m, b, w, e, t as nat, (fuel - 1) as nat)->Some_0));
     }
 }
 
@@ -1257,7 +1328,7 @@ proof fn lemma_do1(m: MirCrate, b: Body, w: Env, s0: St, s1: St, s2: St, c: Con,
 proof fn lemma_did(m: MirCrate, b: Body, w: Env, s0: St, s: St, c: Con, d: Con, bb: usize, fuel: nat, a: Act, l: Option<usize>, t: Option<usize>)
     requires crun(m, b, w, c, bb as nat, fuel) is Some, block(m, b, s0, bb) == Some((s, Next::Do(a, l, t))), rel(m, w, s, d),
         cstmts(m, b, c, b.blocks@[bb as int].statements@, 0) == Some(d), grows(cx(w, d), ox(w, crun(m, b, w, c, bb as nat, fuel)->Some_0)),
-    ensures act_fits(m, ox(w, crun(m, b, w, c, bb as nat, fuel)->Some_0), a, crun(m, b, w, c, bb as nat, fuel)->Some_0.did[0]),
+    ensures act_fits(m, b, ox(w, crun(m, b, w, c, bb as nat, fuel)->Some_0), a, crun(m, b, w, c, bb as nat, fuel)->Some_0.did[0]),
 {
     hide(act_fits);
     hide(fits);

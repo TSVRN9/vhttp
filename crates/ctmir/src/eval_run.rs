@@ -846,7 +846,7 @@ fn e_call_step(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>,
     St::Jump(tgt, 1 + k1 + x)
 }
 
-fn t_vec_flat(m: &MirCrate, tb: &Tabs, t: Ty) -> (r: bool)
+pub fn t_vec_flat(m: &MirCrate, tb: &Tabs, t: Ty) -> (r: bool)
     requires tabs_ok(*m, *tb),
     ensures r == vec_flat(*m, t),
 {

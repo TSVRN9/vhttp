@@ -10,6 +10,7 @@ use ctmir::text::poly_text;
 
 const TINY: &[u8] = include_bytes!("data/tiny.json");
 const ATTACK: &[u8] = include_bytes!("data/attack.json");
+const MUTS: &[u8] = include_bytes!("data/muts.json");
 
 fn v(x: &str) -> Vec<u8> { x.as_bytes().to_vec() }
 
@@ -281,6 +282,31 @@ fn cost_needs_guards() {
     for to in [r#""branches":[[0,3],[1,2]],"otherwise":1"#, r#""branches":[[0,2],[1,1]],"otherwise":3"#, r#""branches":[[0,2]],"otherwise":1"#] {
         assert_eq!(cost(edit(ATTACK, at, sw, to), opt), format!("none {opt} MirUnguarded\n"));
     }
+}
+
+/// A constant-time root needs the same guards and types: `tiny::tiny` as above; and `muts::put` (data/muts.rs), which writes `b[0]`
+/// and `a[i]` behind two `&mut [u8]`, with `a`'s index checked against `b`'s length, `b`'s against `a`'s, or a check of the wrong
+/// side. A leak is told before either.
+#[test]
+fn ct_needs_guards() {
+    let edit = |src: &[u8], from: &str, to: &str| {
+        let t = std::str::from_utf8(src).unwrap();
+        assert!(t.contains(from), "{from}");
+        t.replacen(from, to, 1).into_bytes()
+    };
+    let ct = |t: &[u8], m: &str| run(t, &[m], Mode::Check).unwrap();
+    let t = "root tiny::tiny\nlabel tiny::tiny secret(a) public(i)\n";
+    assert_eq!(ct(&edit(TINY, r#"["Lt","#, r#"["Le","#), t), "reject tiny::tiny MirUnguarded\n");
+    let untyped = edit(TINY, r#"{"Assign":[{"local":5,"projection":[]},{"BinaryOp":["BitAnd""#, r#"{"Assign":[{"local":2,"projection":[]},{"BinaryOp":["BitAnd""#);
+    assert_eq!(ct(&untyped, t), "reject tiny::tiny MirNotTyped\n");
+    let m = "root muts::put\nlabel muts::put secret(a,b,x) public(i)\n";
+    let len = |l: u32| format!(r#"["PtrMetadata",{{"Copy":{{"local":{l},"projection":[]}}"#);
+    assert!(ct(MUTS, m).contains("root muts::put ok\n"));
+    assert_eq!(ct(&edit(MUTS, &len(1), &len(2)), m), "reject muts::put MirUnguarded\n");
+    assert_eq!(ct(&edit(MUTS, &len(2), &len(1)), m), "reject muts::put MirUnguarded\n");
+    assert_eq!(ct(&edit(MUTS, r#""expected":true"#, r#""expected":false"#), m), "reject muts::put MirUnguarded\n");
+    let leak = ct(&edit(MUTS, &len(1), &len(2)), "root muts::put\nlabel muts::put secret(a,b,x,i)\n");
+    assert!(leak.contains("reject muts::put Secret") && !leak.contains("MirUnguarded"), "{leak}");
 }
 
 // ------------------------------------------------------------------ report helpers (review M5)

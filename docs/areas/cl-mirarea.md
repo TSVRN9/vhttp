@@ -6,7 +6,9 @@ cl-taintsem's, the cost relation's payments are cl-costtls's.)
 
 ## Where it stands (2026-12-22)
 
-- Bounded roots have no undefined behaviour and always end (`guard::theorem_guarded`, `theorem_ends`).
+- Constant-time and bounded roots have no undefined behaviour and never get stuck; bounded ones always end
+  (`guard::never_ub`, `never_stuck`, `theorem_ends`). `&mut` locals, and writes and calls through them, are typed (`typed_loc.rs`).
+  All 46 shipped constant-time roots pass; a root that drops something with glue is refused (ct-glue-typed).
 - The model equals native on generated fns (`scripts/sem-fuzz.sh`, a sanity check): seeds 1 to 10 agree on every vector the
   translator takes, 95% or more of each.
 - `Box`, `!` locals and `assume` are in the model; semconf runs box code natively and in the model with equal results.
@@ -25,6 +27,11 @@ What is offered (branch wip-mirarea-pin, the last `Ready:` line) stands so:
   that is not, so this is less than `sem::in_subset` for the whole server, which needs std's bodies.
 - The taint claim reads each crate's dump by itself, where the key loader's bodies are not in the binary's. With them in it (tried on
   2026-12-22), the key's reach goes through the whole concrete server and 1,469 fns are unlisted. That is cl-taintsem's to decide.
+
+- Constant-time roots meet no undefined behaviour and never get stuck, as bounded roots do; a drop that runs glue is typed as a call.
+- This branch does not pass ct-check: its taint stage fails since cl-costmaster's code was merged (`loader::load::{chains_drop,
+  key_drop}` have no line in `taint.txt`, two lines there are stale, and with all crates' MIR encoded the claim on the binary's
+  dump is the open ct-taint-binary). cl-taintsem's and cl-costmaster's to settle. The stages after it have not run on this tree.
 
 ## Open: rules that would widen the MIR model
 
@@ -72,8 +79,9 @@ docs/rca/2026-12-22-box-two-names.md).
    arguments and the result, that `tools/ct-driver/expected-forward.txt` lists. It prints a body's whole behaviour and compares
    the text with that file, instead of holding a table of expected traces in Verus: one thing to read, and no fn can be left out.
    The claim is about runs of `sem`'s own steps; the symbolic run that prints the text is proved against them (`fwd_sym`).
-   Every name printed is proved from the body's types, but the type of `x` in a conversion or `tag(x: T)` (ct-fwd-plain). Left: ct-front's file reads and writes should rest on the premises there are, or go away (ct-front-os-forward); no premise is added.
-7. tr-42's fns that still touch a secret outside a constant-time root; the guards on constant-time roots, not only bounded ones.
+   Every name printed is proved from the body's types. Left: ct-front's file reads and writes should rest on the premises there are,
+   or go away (ct-front-os-forward); no premise is added.
+7. Done: the guards on constant-time roots, not only bounded ones. Left: tr-42's fns that still touch a secret outside one; ct-glue-typed.
 8. cat-C14 and mem-binary-ct as far as MIR goes; the x86 sessions take the binary.
 
 **Scripts.** A check that a claim rests on is written and proved in Verus (owner, 2026-12-22). `ct-zarr.py` and `sem-fuzz.sh` are
