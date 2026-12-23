@@ -179,7 +179,7 @@ proof fn lemma_keeps_flds(m: MirCrate, ts: Seq<Ty>, os: Seq<MachineSize>, bs: Se
 }
 
 /// The element at stride `z` that has byte `off` is number `off / z`.
-proof fn lemma_which(k: nat, z: nat, off: nat)
+pub proof fn lemma_which(k: nat, z: nat, off: nat)
     requires z > 0, off % z + 8 <= z,
     ensures k * z >= 0, (k + 1) * z == k * z + z, !clear(off, (k * z) as nat, z) ==> k * z <= off && off + 8 <= k * z + z && off - k * z == off % z,
 {
@@ -235,7 +235,7 @@ pub proof fn thm_keeps(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, off: nat, g: nat)
 
 // ---- decided ----
 
-fn x_clear(off: usize, o: usize, z: usize) -> (r: bool)
+pub fn x_clear(off: usize, o: usize, z: usize) -> (r: bool)
     ensures r ==> clear(off as nat, o as nat, z as nat),
 {
     z == 0 || (o >= 8 && off <= o - 8) || (off >= z && o <= off - z)

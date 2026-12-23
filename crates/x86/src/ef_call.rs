@@ -682,6 +682,7 @@ proof fn lemma_mir_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st:
     assert(r2 == q_of(entry_vars(ns, b.q, m, wrap(b.q.vars[V_BASE as int] + t.sites[x.t as int].m.pc), x.ids2@)));
     assert(vals_same(ca, b2.q, r2)) by { assert forall|i: usize| #[trigger] val(ca, b2.q, i) == val(ca, r2, i) by { lemma_plain(ca, b2.q, r2, i); } }
     lemma_obs_next(v, x.ps2@, ca, b2.q, r2, c.st, ns, b.q, st);
+    crate::ef_told::lemma_own_next(v, x.ps2@, ca, b2.q, r2, c.st, ns, b.q, st, p.ch.nu);
     lemma_old_in(t, we, c, x, ns, m, st, b, v, p);
     assert forall|i: int| 0 <= i < c.st.frs@.len() implies fr_ok(v2, ca, b2.q, #[trigger] c.st.frs@[i], p.c.stk[b2.low.len() + i]) by {
         assert(fr_ok(v, ns, b.q, st.frs@[n + i], p.c.stk[lo + (n + i)]) && fr_same(ca, r2, c.st.frs@[i], ns, b.q, st.frs@[n + i], x.ps2@));
