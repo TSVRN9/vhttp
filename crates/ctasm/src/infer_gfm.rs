@@ -789,7 +789,8 @@ fn take_eq(s: &mut Sys, v: EV) -> Option<Row> {
         decreases s.re.len() - k,
     {
         let a = coef(&s.re[k].ts, v);
-        // a unit pivot first, one of two terms before a longer (which mixes into every row: `L5 = 16 n` became `L5 + L4 = 16 n + 16 m`), else the least power of 2 in `v`'s coefficient: its congruence keeps the most (NUMB5:
+        // a unit pivot first, one of two terms before a longer (which mixes into every row: `L5 = 16 n` became
+        // `L5 + L4 = 16 n + 16 m`), else the least power of 2 in `v`'s coefficient: its congruence keeps the most (NUMB5:
         // `r15 = 2·rsi` before `L0 = 16·rsi` leaves `r15 ≡ 0 (mod 2)`, not only `8·r15 ≡ 0 (mod 16)`)
         let r: u8 = if a == 0 || nz(&s.re[k].ts) < 2 { 0 } else if a == 1 || a == -1 { if s.re[k].ts.len() <= 2 { 70 } else { 69 } } else { 65 - tz(a) };
         if r > rank { rank = r; best = k; }
@@ -811,27 +812,6 @@ fn take_eq(s: &mut Sys, v: EV) -> Option<Row> {
         }
     }
     None
-}
-
-/// `v` occurs in some row.
-fn occurs(s: &Sys, v: EV) -> bool {
-    let mut k = 0;
-    while k < s.ri.len()
-        invariant k <= s.ri.len(),
-        decreases s.ri.len() - k,
-    {
-        if coef(&s.ri[k].ts, v) != 0 { return true; }
-        k += 1;
-    }
-    let mut k = 0;
-    while k < s.rc.len()
-        invariant k <= s.rc.len(),
-        decreases s.rc.len() - k,
-    {
-        if coef(&s.rc[k].ts, v) != 0 { return true; }
-        k += 1;
-    }
-    false
 }
 
 /// Every `Pre` variable of the system, once each.
@@ -1245,6 +1225,8 @@ fn pair_dead(rows: &Vec<Row>) -> Option<Row> {
 pub fn star(s: &mut Sys) {
     let mut round: usize = 0;
     let mut fresh = true;
+    // the variables replaced: only their own two rows name them
+    let mut done: Vec<Var> = Vec::new();
     while round < 256 && s.fuel > 0 && s.dead.is_none()
         decreases 256 - round,
     {
@@ -1259,14 +1241,26 @@ pub fn star(s: &mut Sys) {
         {
             let (x, _, _, r1, r2) = es[k];
             let worse = match best { Some((b, _, _)) => longer(b, x), None => true };
-            if worse && named(&s.ri, EV::Post(x), r1, r2) { best = Some((x, r1, r2)); }
+            if worse && !in_vars(&done, x) && named(&s.ri, EV::Post(x), r1, r2) { best = Some((x, r1, r2)); }
             k += 1;
         }
         match best {
-            Some((x, r1, r2)) => { subst(s, EV::Post(x), r1, r2, fresh); fresh = false; },
+            Some((x, r1, r2)) => { subst(s, EV::Post(x), r1, r2, fresh); fresh = false; done.push(x); },
             None => { s.dead = pair_dead(&s.ri); return; },
         }
     }
+}
+
+fn in_vars(vs: &Vec<Var>, x: Var) -> bool {
+    let mut k = 0;
+    while k < vs.len()
+        invariant k <= vs.len(),
+        decreases vs.len() - k,
+    {
+        if crate::rel_x::eq_var(vs[k], x) { return true; }
+        k += 1;
+    }
+    false
 }
 
 /// A row other than `r1` and `r2` names `v`.

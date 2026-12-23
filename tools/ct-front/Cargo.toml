@@ -10,6 +10,11 @@ ctasm = { path = "../../crates/ctasm" }
 # own workspace, like tools/ct-driver: the root workspace never builds this binary
 [workspace]
 
+# the asm stage's inference is most of its time: 10 to 15 % less with one unit and LTO
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
 # verified: Verus proves exec arithmetic does not overflow
 [profile.release.package.ctcore]
 overflow-checks = false

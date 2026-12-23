@@ -46,6 +46,8 @@ pub const GW: u64 = 2;
 /// Joins before a zone fact (`zone_join`) that the other side has only weaker is dropped instead of weakened.
 pub const CFUEL: u64 = 8000;
 const JFUEL: u64 = 10_000;
+/// The joins of one entry that search for a fact (`join_facts`).
+const SEARCHES: u64 = 5;
 
 const ZW: u64 = 32;
 /// Rounds `emit` may take: a dropped fact reaches the entries that lean on it one backward jump a round.
@@ -91,7 +93,7 @@ fn gnone() -> GRel { GRel { fs: Vec::new(), cs: Vec::new() } }
 /// `ts` over `Post`, zero terms dropped and a variable named twice summed (`add %r9,%r9`'s no-wrap fact `r9 + r9 <= ..`:
 /// a row matches a target by one term a variable, so emission found no witness and cut the fact).
 fn post_of(ts: &Vec<(Var, i128)>) -> Vec<(EV, i128)> {
-    let mut out: Vec<(EV, i128)> = Vec::with_capacity(ts.len());
+    let mut out: Vec<(EV, i128)> = Vec::new();
     let mut k = 0;
     while k < ts.len()
         invariant k <= ts.len(),
@@ -121,7 +123,7 @@ fn has_var(ts: &Vec<(Var, i128)>, v: EV) -> bool {
 fn var_of(ts: &Vec<(EV, i128)>, g: i128) -> Option<Vec<(Var, i128)>>
     requires g > 0,
 {
-    let mut out: Vec<(Var, i128)> = Vec::with_capacity(ts.len());
+    let mut out: Vec<(Var, i128)> = Vec::new();
     let mut k = 0;
     while k < ts.len()
         invariant k <= ts.len(), g > 0,
@@ -970,8 +972,6 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     if s.dead.is_none() { pass_rows(&p, &zone_marks(ga, &pass), &mut s.ri); pass_crows(&p, &single_marks(&p, &passc, ga.cs.len()), &mut s.rc); }
     if s.dead.is_none() { drop_dead(&mut s, crate::infer_norm::dead_lo(b), CAP); *fuel = s.fuel; }
     if s.dead.is_none() { s.dead = win_dead(&s.ri, a, b); }
-    #[cfg(not(verus_keep_ghost))]
-    if std::env::var("CT_ROWS").ok().and_then(|x| u64::from_str_radix(&x, 16).ok()) == Some(pc) { eprintln!("ROWS d{}", a.depth); for r in &s.rc { eprintln!("   C {} == {} mod 2^{}", r.ts.iter().map(|(v, a)| match v { EV::Pre(v) => format!("{}*pre {}", a, crate::gdbg::vs(v)), EV::Post(v) => format!("{}*{}", a, crate::gdbg::vs(v)) }).collect::<Vec<_>>().join(" "), r.r, r.t); } for r in &s.ri { eprintln!("   {} + {}", r.ts.iter().map(|(v, a)| match v { EV::Pre(v) => format!("{}*pre {}", a, crate::gdbg::vs(v)), EV::Post(v) => format!("{}*{}", a, crate::gdbg::vs(v)) }).collect::<Vec<_>>().join(" "), r.c); } }
     let (p, js2, ws, nb) = jsnap(p, &mut s, b);
     let mut js = js1;
     let mut js2 = js2;
@@ -2652,16 +2652,15 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
     let mut cap = usize::MAX;
     let mut xg = join_cands(g, &cg, &cj, c, b, j, &wj);
     let mut xf = if widen { join_cands(&at_points(f, g, c, b), &cf, &cj, c, b, j, &wj) } else { join_cands(f, &cf, &cj, c, b, j, &wj) };
-    let mut back = c.depth < 5;
-    #[cfg(not(verus_keep_ghost))]
-    if let Some(n) = std::env::var("CT_N").ok().and_then(|x| x.parse::<u64>().ok()) { back = c.depth < n; }
+    // the entry's first joins search; later ones look one row away
+    let early = c.depth < SEARCHES;
     let mut now: usize = 0;
     while now < TURNS
         invariant c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
         decreases TURNS - now,
     {
         xg = join_facts(xg, now, f, &rb, &cf, &wj, if widen { usize::MAX } else { cap }, &mut out, fuel, true);
-        xf = join_facts(xf, now, g, &rc, &cg, &wj, cap, &mut out, fuel, back);
+        xf = join_facts(xf, now, g, &rc, &cg, &wj, cap, &mut out, fuel, early);
         if now == 0 {
             end_links(&rb, &cf, c, b, j, cap, &mut out);
             if !widen { end_links(&rc, &cg, b, c, j, cap, &mut out); }
@@ -3976,29 +3975,6 @@ fn zmod(ts: &Vec<(EV, i128)>, m: i128) -> bool {
     true
 }
 
-/// `x - y` is zero (`m == 0`) or has every coefficient a multiple of `m`: `ev_comb`'s answer without the sum (most
-/// pairs `pair_bound` tries fail here).
-fn sub_zero(x: &Vec<(EV, i128)>, y: &Vec<(EV, i128)>, m: i128) -> bool {
-    if m < 0 { return false; }
-    let mut k = 0;
-    while k < x.len()
-        invariant k <= x.len(), m >= 0,
-        decreases x.len() - k,
-    {
-        match x[k].1.checked_sub(coef(y, x[k].0)) { Some(d) => if d != 0 && (m == 0 || d % m != 0) { return false; }, None => return false }
-        k += 1;
-    }
-    let mut k = 0;
-    while k < y.len()
-        invariant k <= y.len(), m >= 0,
-        decreases y.len() - k,
-    {
-        if y[k].1 != 0 && (m == 0 || y[k].1 % m != 0) && coef(x, y[k].0) == 0 { return false; }
-        k += 1;
-    }
-    true
-}
-
 /// `x` and `y` share a variable.
 fn meets(x: &Vec<(EV, i128)>, y: &Vec<(EV, i128)>) -> bool {
     let mut k = 0;
@@ -4037,14 +4013,20 @@ fn pair_bound(rows: &Vec<Row>, g: &Vec<(EV, i128)>, m: i128, budget: &mut u64) -
                             *budget = *budget - 1;
                             let rb = &rows[bb];
                             if meets(&rb.ts, &rr) && -CLIM < rb.c && rb.c < CLIM {
-                                if sub_zero(&rr, &rb.ts, m) {
-                                    match (ev_comb(&ra.ts, 1, &rb.ts, 1), ix_comb(&ra.li, 1, &rb.li, 1), ix_comb(&ra.le, 1, &rb.le, 1)) {
-                                        (Some(d), Some(li), Some(le)) => match ra.c.checked_add(rb.c) {
-                                            Some(c) => { if d.len() > 0 && c > i128::MIN { out.push((d, -c, li, le)); } },
-                                            None => {},
-                                        },
-                                        _ => {},
-                                    }
+                                match ev_comb(&rr, 1, &rb.ts, -1) {
+                                    Some(r2) => {
+                                        let ok2 = if m == 0 { r2.len() == 0 } else { zmod(&r2, m) };
+                                        if ok2 {
+                                            match (ev_comb(&ra.ts, 1, &rb.ts, 1), ix_comb(&ra.li, 1, &rb.li, 1), ix_comb(&ra.le, 1, &rb.le, 1)) {
+                                                (Some(d), Some(li), Some(le)) => match ra.c.checked_add(rb.c) {
+                                                    Some(c) => { if d.len() > 0 && c > i128::MIN { out.push((d, -c, li, le)); } },
+                                                    None => {},
+                                                },
+                                                _ => {},
+                                            }
+                                        }
+                                    },
+                                    None => {},
                                 }
                             }
                             bb += 1;
@@ -4374,8 +4356,6 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, end_lp: u64, 
                 j.rel = none();
                 let mut fuel = st.fuel;
                 let mut g = gjoin(&st.gs[k], &st.at[k].1, &f, &b, &j, dd >= GW, &mut fuel);
-                #[cfg(not(verus_keep_ghost))]
-                if std::env::var("CT_PROF").is_ok() { eprintln!("J {:x} {} {}", pc, st.fuel - fuel, dd); }
                 if wd && wf_x(&st.at[k].1) {
                     let jn = norm_x(join_x(&st.at[k].1, &s, false));
                     j = fact_thr(j, &jn, &g);
@@ -4481,9 +4461,8 @@ fn gover_mem(st: &GSt) -> bool {
 
 fn fail(msg: &[u8], pc: u64) -> Vec<u8> { cat(&cat(msg, b" at pc 0x"), &crate::infer::hex(pc)) }
 
-/// The work item to take next (INF-5): the deepest frame (lowest `rsp`), so a call is walked to its returns before its
-/// caller goes on, then the lowest address, so a loop's body is settled before the code after it (a quarter fewer visits
-/// than the shallowest frame first).
+/// The work item to take next (INF-5): the shallowest frame (highest `rsp`), latest first among equals, so a
+/// caller's pending paths reach a callee's entry before the callee is walked again.
 fn pick_work(w: &Vec<(u64, AbsState, GRel)>) -> usize {
     if w.len() == 0 { return 0; }
     let mut best = w.len() - 1;
@@ -4495,7 +4474,7 @@ fn pick_work(w: &Vec<(u64, AbsState, GRel)>) -> usize {
     {
         k -= 1;
         let x = rsp_lo(&w[k].1);
-        if x < key || (x == key && w[k].0 < w[best].0) { key = x; best = k; }
+        if x > key { key = x; best = k; }
     }
     best
 }
@@ -4531,8 +4510,6 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
     while st.work.len() > 0
         decreases fuel,
     {
-        #[cfg(not(verus_keep_ghost))]
-        if fuel % 4096 == 0 && std::env::var("CT_PROF").is_ok() { eprintln!("PROF steps {} gfuel {} ents {} work {} t {:?}", fuel, st.fuel, st.at.len(), st.work.len(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()); }
         if st.used { *used = true; }
         if fuel == 0 { return Err(cat(b"fuel", b"")); }
         if st.fuel == 0 { return Err(cat(b"gdom fuel", b"")); }
@@ -4543,10 +4520,6 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
         let (pc, s, ga) = st.work.remove(wi);
         #[cfg(not(verus_keep_ghost))]
         if let Ok(v) = std::env::var("CT_DUMPAT") { if v.split(',').any(|x| u64::from_str_radix(x, 16) == Ok(pc)) { crate::gdbg::dump(pc, &s, &ga); } }
-        #[cfg(not(verus_keep_ghost))]
-        if std::env::var("CT_PROF").is_ok() { eprintln!("V {:x} {} {} {}", pc, s.depth, st.fuel, s.gpr[4].range.lo); }
-        #[cfg(not(verus_keep_ghost))]
-        if let Ok(w) = std::env::var("CT_WATCH") { let f = crate::gdbg::facts(&ga); eprintln!("W {:x} d{} sp{} n{} {:?} {}", pc, s.depth, s.gpr[4].range.lo, ga.fs.len(), s.lens, f.split(" | ").filter(|x| x.contains(&w)).collect::<Vec<_>>().join(" | ")); }
         if !wf_x(&s) || !ranges_ok_x(&s) { return Err(fail(b"ctasm: ill-formed state", pc)); }
         if too_deep(&s) { return Err(fail(b"ctasm: recursion or stack bound", pc)); }
         need = stack_need(&s, need);
@@ -4568,8 +4541,6 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
             let end_lp = if succ[j].0 <= pc && matches!(i, Instr::Jcc { .. } | Instr::Jmp { .. }) { pc.saturating_add(n as u64) } else { succ[j].0 };
             let mut fz = st.fuel;
             let e = edge(img, seed, d, i, pc, n as u64, &s, &ga, j, b, &mut fz);
-            #[cfg(not(verus_keep_ghost))]
-            if std::env::var("CT_PROF").is_ok() { eprintln!("E {:x} {} {}", pc, st.fuel - fz, ga.fs.len()); }
             st.fuel = fz;
             match e {
                 Some(e) => {
@@ -4609,8 +4580,6 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
         }
     }
     if st.used { *used = true; }
-    #[cfg(not(verus_keep_ghost))]
-    crate::gdbg::stat("run", &st, GFUEL - st.fuel);
     Ok((st, need, fuel))
 }
 
@@ -4798,8 +4767,8 @@ fn target(at: &Vec<(u64, AbsState)>, gs: &Vec<GRel>, q: &PremX, rows: &Vec<Row>,
         decreases at.len() - k,
     {
         let (ws2, nb2, xr2) = if caps { pick(ws, rows, nb, b, &at[k].1) } else { (clone_nars(ws), clone_state(nb), Vec::new()) };
+        let rows2 = cat_rows(rows, &xr2);
         if k < gs.len() && le_base_x(&nb2, &at[k].1) {
-            let rows2 = cat_rows(rows, &xr2);
             let mut bad: Vec<usize> = Vec::new();
             let mut badc: Vec<usize> = Vec::new();
             // NUMB3: compare with the narrowed successor; CONG3's pick may narrow further (ws2, nb2)
@@ -4875,9 +4844,6 @@ fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize, cuts: &mut 
                         let j2 = match &e.j2 { Some(x) => Some(clone_j2(x)), None => None };
                         wits.push(EdgeWit::To { k: k2 as u64, j2, js: clone_snaps(&e.js), ws, fw, cw });
                         if bad.len() > 0 || badc.len() > 0 {
-                            #[cfg(not(verus_keep_ghost))]
-                            if std::env::var("CT_DUMP").is_ok() { let mut g = GRel { fs: Vec::new(), cs: Vec::new() }; for x in 0..bad.len() { g.fs.push(clone_gf(&st.gs[k2].fs[bad[x]])); } for x in 0..badc.len() { g.cs.push(clone_gc(&st.gs[k2].cs[badc[x]])); }
-                                eprintln!("DROP from {:x} into {:x}#{} {}", pc, succ[j].0, k2, crate::gdbg::facts(&g)); }
                             drop_at(st, k2, &bad, &badc);
                             // an earlier successor's witnesses into the same entry
                             let q = wits.len() - 1;
@@ -4886,11 +4852,6 @@ fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize, cuts: &mut 
                         }
                     },
                     None => {
-                        #[cfg(not(verus_keep_ghost))]
-                        if std::env::var("CT_DUMP").is_ok() {
-                            crate::gdbg::dump(pc, &a, &ga); crate::gdbg::dump(succ[j].0, &e.nb, &GRel { fs: Vec::new(), cs: Vec::new() });
-                            for t in 0..st.at.len() { if st.at[t].0 == succ[j].0 && crate::infer_call::chain_eq(&e.nb, &st.at[t].1) { eprintln!("TARGET"); crate::gdbg::dump(succ[j].0, &st.at[t].1, &st.gs[t]); } }
-                        }
                         return Err(fail(b"gdom: uncovered successor of", pc)); },
                 }
             },
@@ -5087,8 +5048,6 @@ pub fn ginfer(img: &Image, sym: u64, seed: &Seed, fuel: u64) -> Result<Cert, Vec
     let mut used = false;
     match ginfer1(img, sym, seed, fuel, true, &mut used) {
         Ok(c) => Ok(c),
-        #[cfg(not(verus_keep_ghost))]
-        Err(e) if std::env::var("CT_ONCE").is_ok() => Err(e),
         Err(e) => if used {
             let mut u2 = false;
             match ginfer1(img, sym, seed, fuel, false, &mut u2) {
@@ -5105,16 +5064,15 @@ pub fn ginfer(img: &Image, sym: u64, seed: &Seed, fuel: u64) -> Result<Cert, Vec
 /// inferred again without when it used them (`used`).
 fn ginfer1(img: &Image, sym: u64, seed: &Seed, fuel: u64, caps: bool, used: &mut bool) -> Result<Cert, Vec<u8>> {
     let (mut st, need, left) = match run(img, sym, seed, fuel, MAX_STACK as u64 + 128, caps, used) { Ok(x) => x, Err(e) => { return Err(e); } };
-    // The depth bounds the stack accesses and shapes no state, so the fixpoint of the deepest stack is as a rule the one
-    // of the stack it needs: its witnesses are made at that depth, and only where they fail is it run again.
+    // the fixpoint at the widest stack mostly holds at the depth it needs as well: the witnesses are tried on it first
     st.fuel = GFUEL;
-    if let Ok((g, g0)) = emit(img, sym, seed, need, &mut st) {
-        if st.used { *used = true; }
-        #[cfg(not(verus_keep_ghost))]
-        crate::gdbg::stat("emit at once", &st, GFUEL - st.fuel);
-        return Ok(Cert { at: st.at, depth: need, g, g0: Some(g0) });
+    match emit(img, sym, seed, need, &mut st) {
+        Ok((g, g0)) => {
+            if st.used { *used = true; }
+            return Ok(Cert { at: st.at, depth: need, g, g0: Some(g0) });
+        },
+        Err(_) => {},
     }
-    if st.fuel == 0 { if st.used { *used = true; } return Err(cat(b"gdom fuel (witnesses)", b"")); }
     match run(img, sym, seed, left, need, caps, used) {
         Ok((mut st, need2, _)) => {
             let depth = if need2 > need { need2 } else { need };
@@ -5123,8 +5081,6 @@ fn ginfer1(img: &Image, sym: u64, seed: &Seed, fuel: u64, caps: bool, used: &mut
             st.fuel = GFUEL;
             let r = emit(img, sym, seed, depth, &mut st);
             if st.used { *used = true; }
-            #[cfg(not(verus_keep_ghost))]
-            crate::gdbg::stat("emit", &st, GFUEL - st.fuel);
             let (g, g0) = match r { Ok(x) => x, Err(e) => { return Err(e); } };
             Ok(Cert { at: st.at, depth, g, g0: Some(g0) })
         },
