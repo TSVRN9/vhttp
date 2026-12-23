@@ -2103,6 +2103,8 @@ pub proof fn theorem_wire_step(
             reveal_with_fuel(wire_events, 1);
             lemma_drain_wire(cfg, tp, s1, level, rand, seq![], w1);
         }
+    } else {
+        theorem_failed_absorbing(cfg, tp, s, level, data, rand);
     }
 }
 

@@ -138,22 +138,6 @@ pub proof fn lemma_took_idle_at(o: crate::path::Paths, c: crate::path::Paths, hs
     }
 }
 
-/// No packet taken: no frame.
-pub proof fn lemma_taken_none(ps: Seq<SpecPlain>, took: Seq<bool>)
-    requires
-        forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i],
-    ensures
-        taken_frames(ps, took) == Seq::<SpecFrame>::empty(),
-    decreases took.len(),
-{
-    if took.len() > 0 {
-        assert forall|i: int| 0 <= i < took.drop_last().len() implies !#[trigger] took.drop_last()[i] by {
-            assert(!took[i]);
-        }
-        lemma_taken_none(ps, took.drop_last());
-    }
-}
-
 /// `lemma_took_idle_at` from a well-formed table.
 pub(super) proof fn lemma_took_idle(o: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId)
     requires

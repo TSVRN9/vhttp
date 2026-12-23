@@ -65,16 +65,6 @@ pub open spec fn cid_reuse_ok(v: SpecConn) -> bool {
             cid_chain(v.paths.paths, v.out_log[i].packets[a].dcid, ch, v.out_log[i].path, v.out_log[j].path)
 }
 
-/// Nothing sent: `cid_reuse_ok` holds.
-pub proof fn lemma_cid_reuse_empty(v: SpecConn)
-    requires
-        v.out_log.len() == 0,
-    ensures
-        cid_reuse_ok(v),
-{
-    reveal(cid_reuse_ok);
-}
-
 /// `cid_reuse_ok` in use, and its non-vacuity: once a packet went to `p` under a CID, none went under it to another
 /// address, unless the peer used one of our CIDs on `p` and on some other path.
 pub proof fn lemma_cid_reuse_rejects(v: SpecConn, i: int, a: int, j: int, b: int)

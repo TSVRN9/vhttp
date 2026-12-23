@@ -339,30 +339,6 @@ impl Connection {
         }
     }
 
-    /// A packet before the one that joined: its space is another, so nothing it rests on moved.
-    #[verifier::spinoff_prover]
-    proof fn lemma_unrec_at_kept(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, i: int)
-        requires
-            0 <= i < s.len(),
-            o.unrec_at(s, i),
-            sp(s[i].kind) < sp(p.kind),
-            self.live_i == o.live_i && self.live_h == o.live_h && self.complete == o.complete && self.tx_open() == o.tx_open(),
-            rs_pn(o.rs, self.rs, p.kind),
-            self.out_log@ == o.out_log@,
-            self.paths == o.paths,
-            pend_kept_but(o.pend@, self.pend@, p.kind),
-        ensures
-            self.unrec_at(s.push(p), i),
-    {
-        hide(out_packet_sized);
-        let t = s.push(p);
-        assert(t[i] == s[i]);
-        assert(t.take(i) =~= s.take(i));
-        let j = s[i].kind;
-        assert(self.rs.store(j) == o.rs.store(j));
-        assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
-    }
-
     /// `lemma_unrec_push`'s spaces without a packet: they hold no piece (split for the rlimit).
     #[verifier::spinoff_prover]
     proof fn lemma_unrec_push_pend(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind)

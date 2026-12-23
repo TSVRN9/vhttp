@@ -464,18 +464,6 @@ pub open spec fn pn_inv(v: SpecConn) -> bool {
     )
 }
 
-/// Nothing sent: `pn_inv` holds.
-pub proof fn lemma_pn_inv_empty(v: SpecConn)
-    requires
-        v.out_log.len() == 0,
-        forall|k: PacketKind| #[trigger] v.v_sent(k).next_pn_spec() <= pn_end(k),
-    ensures
-        pn_inv(v),
-{
-    reveal(pn_inv);
-    super::conn_vocab::unfold::lemma_unfold_v_out_log(v);
-}
-
 // ---- transmit ------------------------------------------------------------------------------------------------------
 
 /// The 1-RTT packets of `ps`.
