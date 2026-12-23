@@ -218,18 +218,6 @@ pub open spec fn no_close(old: SpecQuicServer, new: SpecQuicServer) -> bool {
 // The steps
 // =====================================================================================================================
 
-/// A Closing connection that a kept close reached was Closing with the same close.
-proof fn lemma_back(c: SpecConn, n: SpecConn, app: bool, code: u64)
-    requires
-        conn_close_kept(c, n),
-        n.v_phase_spec() is Closing,
-        !(c.v_phase_spec() is Open),
-    ensures
-        closing_with(c, app, code) ==> closing_with(n, app, code),
-        c.v_phase_spec() is Closing,
-{
-}
-
 /// The pipeline, from the open `c0` to `c1`, then a reset tail to `c2`.
 #[verifier::spinoff_prover]
 proof fn lemma_pipe_why(c0: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn) -> (code: u64)
