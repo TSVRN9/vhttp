@@ -364,7 +364,11 @@ pub proof fn lemma_reset_exact(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, m: int, now
     ensures
         ({
             let (f, s) = (ps[j].frames[i], before(h, a, now, to, ps, j, i));
-            &&& f matches SpecFrame::ResetStream { stream_id, final_size, .. } ==> final_size == high(s, stream_id)
+            &&& f matches SpecFrame::ResetStream { stream_id, final_size, error_code } ==> {
+                &&& final_size == high(s, stream_id)
+                &&& forall|x: int| 0 <= x < s.len() ==> ((#[trigger] s[x]).f matches SpecFrame::ResetStream { stream_id: d, error_code: e, .. }
+                    ==> d == stream_id ==> e == error_code)
+            }
             &&& f matches SpecFrame::Stream { stream_id, .. } ==> !reset_by(s, stream_id)
             &&& !(f is DataBlocked) && !(f is StreamDataBlocked) && !(f is StreamsBlocked)
         }),
@@ -381,8 +385,13 @@ pub proof fn lemma_reset_exact(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, m: int, now
             assert(all[x] == fs[x] && fs.take(n)[x] == fs[x]);
         }
     }
-    if let SpecFrame::ResetStream { stream_id, .. } = f {
+    if let SpecFrame::ResetStream { stream_id, error_code, .. } = f {
         lemma_high(s, stream_id);
+        assert forall|x: int| 0 <= x < s.len() implies ((#[trigger] s[x]).f matches SpecFrame::ResetStream { stream_id: d, error_code: e, .. }
+            ==> d == stream_id ==> e == error_code) by {
+            assert(all[x] == plain(s)[x]);
+            assert(quic::api_spec::sent_log::same_code(all[x], all[n]));
+        }
     }
     if let SpecFrame::Stream { stream_id, .. } = f {
         assert forall|x: int| 0 <= x < s.len() implies !((#[trigger] s[x]).f matches SpecFrame::ResetStream { stream_id: d, .. } && d == stream_id) by {

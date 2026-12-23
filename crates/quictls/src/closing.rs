@@ -45,7 +45,7 @@ use quic::cid::LOCAL_CID_LEN;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::rfc_conn::conn_frames_lawful;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::conn::{conn_close_kept, conn_close_refused, conn_error_ends, conn_frames_judged, conn_pn_spent, conn_stranded, error_code_v};
+use quic::conn::{cids_of, conn_close_kept, conn_close_refused, conn_error_ends, conn_frames_judged, conn_pn_spent, conn_stranded, error_code_v};
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::h3_server_api::SendError;
 use quic::api_spec::h3s_view::SpecH3Server;
@@ -222,7 +222,7 @@ pub proof fn lemma_close_kept(old: SpecQuicServer, new: SpecQuicServer)
     assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
         pump_step(old, now, r, new, ev, p) implies conn_close_kept(o, n) by {
         reveal(pump_step);
-        lemma_issues_of(old, new, qs_rand_cids(r), qs_rand_cids(r));
+        lemma_issues_of(old, new, qs_rand_cids(r), cids_of(qs_rand_cids(r)));
     }
     assert forall|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
         qs_reset_step(old, d, now, new, ev) implies conn_close_kept(o, n) by {
@@ -386,6 +386,23 @@ pub open spec fn accept_error_ok(d: Seq<u8>, path: PathId, q: SpecQuicServer) ->
     ) && k.len() == 3 && k[1] is None && k[2] is None && c0.v_phase_spec() is Open && conn_close_kept(c1, q.v_conn_spec())
 }
 
+/// `receive`'s refeed, whichever its steps were (split from `lemma_receive_error` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_refeed_errors(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, new: SpecQuicServer)
+    ensures
+        forall|r: SpecRand, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
+            s3: SpecQuicServer, s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b,
+            s3, s3c) && !old.h3s.conn.v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)
+            ==> refeed_error_ok(s2, d, path, now, new),
+{
+    assert forall|r: SpecRand, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
+        s3: SpecQuicServer, s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b,
+        s3, s3c) && !old.h3s.conn.v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)
+        implies refeed_error_ok(s2, d, path, now, new) by {
+        lemma_receive_refeed_error(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    }
+}
+
 pub proof fn lemma_receive_error(
     old: SpecQuicServer,
     d: Seq<u8>,
@@ -411,12 +428,7 @@ pub proof fn lemma_receive_error(
     let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, r.conn, c1, s1.h3s.conn);
     assert(error_stops(c0, c1, rx, path, d.len() as usize));
     assert(conn_close_kept(c1, new.h3s.conn));
-    assert forall|r: SpecRand, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
-        s3: SpecQuicServer, s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b,
-        s3, s3c) && !c0.v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)
-        implies refeed_error_ok(s2, d, path, now, new) by {
-        lemma_receive_refeed_error(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    }
+    lemma_refeed_errors(old, d, path, now, new);
     if rx.error is Some && rx.packets.len() == 0 {
         reveal(quic::conn::datagram_refused);
     }

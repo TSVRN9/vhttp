@@ -6,7 +6,7 @@ use crate::rfc_conn::log_frames;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::{end_on, lemma_high_cat, lemma_high_le, lemma_on_where, on_stream, rfc_high};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::sent_log::{reset_of, resets_ok, unblocked};
+use crate::api_spec::sent_log::{reset_of, same_code, resets_ok, unblocked};
 
 verus! {
 
@@ -287,12 +287,12 @@ pub proof fn lemma_within_high(st: Option<Streams>, s: Seq<SpecOutPacket>, id: u
     }
 }
 
-/// Every RESET_STREAM of `fs` is of a stream `st` has reset.
+/// Every RESET_STREAM of `fs` is of a stream `st` has reset, with its code.
 #[verifier::opaque]
 pub open spec fn resets_of(st: Option<Streams>, fs: Seq<SpecFrame>) -> bool {
-    forall|i: int| 0 <= i < fs.len() ==> (#[trigger] fs[i] matches SpecFrame::ResetStream { stream_id, .. } ==> (st matches Some(s) && s.send_reset(
+    forall|i: int| 0 <= i < fs.len() ==> (#[trigger] fs[i] matches SpecFrame::ResetStream { stream_id, error_code, .. } ==> (st matches Some(s) && s.send_reset(
         stream_id,
-    )))
+    ) && s.reset_code(stream_id) == Some(error_code)))
 }
 
 /// A frame of one of the packets is a frame of theirs.
@@ -457,13 +457,15 @@ pub(super) proof fn lemma_sent_push(
                 }
             }
         }
-        assert forall|i: int| 0 <= i < fs.len() implies (#[trigger] fs[i] matches SpecFrame::ResetStream { stream_id, .. } ==> s.send_reset(stream_id)) by {
+        assert forall|i: int| 0 <= i < fs.len() implies (#[trigger] fs[i] matches SpecFrame::ResetStream { stream_id, error_code, .. } ==> s.send_reset(stream_id)
+            && s.reset_code(stream_id) == Some(error_code)) by {
             if i < a.len() {
                 assert(fs[i] == a[i]);
             } else {
                 assert(tx_ok(s, b[i - a.len()]));
             }
         }
+        assert forall|i: int, k: int| 0 <= k < i < fs.len() implies same_code(#[trigger] fs[k], #[trigger] fs[i]) by {}
     } else {
         assert forall|i: int| a.len() <= i < fs.len() implies !(#[trigger] fs[i] is ResetStream) && !(fs[i] is Stream) by {
             assert(fs[i] == b[i - a.len()]);

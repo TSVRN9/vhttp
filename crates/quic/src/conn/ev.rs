@@ -81,7 +81,11 @@ impl Connection {
             c.polled@ == o.polled@ + fresh,
             c.owe@ == o.owe@ + fresh,
             match (o.streams, c.streams) {
-                (Some(s0), Some(s1)) => tx_gained(s0, s1, fresh) && forall|x: u64| #[trigger] s1.send_reset(x) == s0.send_reset(x),
+                (Some(s0), Some(s1)) => {
+                    &&& tx_gained(s0, s1, fresh)
+                    &&& forall|x: u64| #[trigger] s1.send_reset(x) == s0.send_reset(x)
+                    &&& forall|x: u64| #[trigger] s0.reset_code(x) is Some ==> s1.reset_code(x) == s0.reset_code(x)
+                },
                 (None, None) => true,
                 _ => false,
             },

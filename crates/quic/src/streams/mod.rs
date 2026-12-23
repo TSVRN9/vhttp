@@ -2415,6 +2415,9 @@ pub proof fn lemma_ends_up_trans(a: Streams, b: Streams, c: Streams)
         <= c.ends_spec()[j] by {
         assert(b.ends_spec().contains_key(j));
     }
+    assert forall|j: u64| #[trigger] a.reset_code(j) is Some implies c.reset_code(j) == a.reset_code(j) by {
+        assert(b.reset_code(j) == a.reset_code(j));
+    }
 }
 
 /// `grants_kept` composes.
@@ -2460,9 +2463,10 @@ spec fn wf_grants(entries: Seq<Entry>, ids: StreamIds, conn_send: SendCredit, tx
         <= rfc_max_stream_data(g.fs, j, tx_init(j, txb, txu))
 }
 
-/// The bytes sent on a stream are never forgotten, and only grow.
+/// The bytes sent on a stream are never forgotten, and only grow; nor is the code one was reset with, which never changes.
 pub open spec fn ends_up(s0: Streams, s1: Streams) -> bool {
-    forall|j: u64| #[trigger] s0.ends_spec().contains_key(j) ==> s1.ends_spec().contains_key(j) && s0.ends_spec()[j] <= s1.ends_spec()[j]
+    &&& forall|j: u64| #[trigger] s0.ends_spec().contains_key(j) ==> s1.ends_spec().contains_key(j) && s0.ends_spec()[j] <= s1.ends_spec()[j]
+    &&& forall|j: u64| #[trigger] s0.reset_code(j) is Some ==> s1.reset_code(j) == s0.reset_code(j)
 }
 
 /// Entry `i` becomes `ne`, its sending part's limit and the credit frames as they were, or both moved by a MAX_STREAM_DATA.
@@ -2497,6 +2501,7 @@ proof fn lemma_grants_update(s0: Streams, s1: Streams, i: int, ne: Entry)
         swap_grants(s0, s1, s0.entries@[i], ne),
         ne.send matches Some(p) ==> p.wf(),
         s1.conn_send.used_spec() + val(s0.entries@[i], 8) == s0.conn_send.used_spec() + val(ne, 8),
+        forall|j: u64| #[trigger] s0.reset_code(j) is Some ==> s1.reset_code(j) == s0.reset_code(j),
     ensures
         wf_grants(s1.entries@, s1.ids, s1.conn_send, s1.tx_bidi, s1.tx_uni, s1.grants@, s1.ends@),
         ends_up(s0, s1),
@@ -2548,6 +2553,7 @@ proof fn lemma_grants_insert(s0: Streams, s1: Streams, r: int, e: Entry)
         e.send matches Some(p) ==> p.max_spec() == tx_init(e.id, s0.tx_bidi, s0.tx_uni) && p.sent_end_spec() == 0,
         s1.ends@ == if e.send is Some { s0.ends@.insert(e.id, 0) } else { s0.ends@ },
         e.send is Some ==> created(s1.ids, e.id) && (e.id % 4 == 0 || e.id % 4 == 3),
+        forall|j: u64| #[trigger] s0.reset_code(j) is Some ==> s1.reset_code(j) == s0.reset_code(j),
     ensures
         wf_grants(s1.entries@, s1.ids, s1.conn_send, s1.tx_bidi, s1.tx_uni, s1.grants@, s1.ends@),
         ends_same(s0, s1),
@@ -6026,8 +6032,9 @@ pub open spec fn tx_ok(s: Streams, f: SpecFrame) -> bool {
             Some(q) => offset + data.len() <= q.sent_end_spec() && q.sent_end_spec() <= q.max_spec() && !s.send_reset(stream_id),
             None => false,
         },
-        SpecFrame::ResetStream { stream_id, final_size, .. } => match s.tx_part(stream_id) {
-            Some(q) => final_size == q.sent_end_spec() && s.send_reset(stream_id),
+        // §13.3: the same each time it is sent.
+        SpecFrame::ResetStream { stream_id, final_size, error_code } => match s.tx_part(stream_id) {
+            Some(q) => final_size == q.sent_end_spec() && s.send_reset(stream_id) && s.reset_code(stream_id) == Some(error_code),
             None => false,
         },
         _ => !is_blocked(f),

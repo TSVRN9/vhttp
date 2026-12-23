@@ -65,6 +65,18 @@ pub open spec fn resets_ok(fs: Seq<SpecFrame>) -> bool {
     &&& forall|i: int| 0 <= i < fs.len() ==> (#[trigger] fs[i] matches SpecFrame::ResetStream { stream_id, final_size, .. } ==> final_size
         == rfc_high(fs.take(i), stream_id))
     &&& forall|i: int, k: int| 0 <= k < i < fs.len() ==> (#[trigger] fs[i] matches SpecFrame::Stream { stream_id, .. } ==> !reset_of(#[trigger] fs[k], stream_id))
+    &&& forall|i: int, k: int| 0 <= k < i < fs.len() ==> same_code(#[trigger] fs[k], #[trigger] fs[i])
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# The content of a RESET_STREAM frame MUST NOT change when it is
+//# sent again.
+/// Two RESET_STREAM frames of one stream carry one code; `resets_ok` has their final sizes, each the bytes sent.
+pub open spec fn same_code(f: SpecFrame, g: SpecFrame) -> bool {
+    match (f, g) {
+        (SpecFrame::ResetStream { stream_id: x, error_code: a, .. }, SpecFrame::ResetStream { stream_id: y, error_code: b, .. }) => x == y ==> a == b,
+        _ => true,
+    }
 }
 
 /// `f` resets stream `id`.
