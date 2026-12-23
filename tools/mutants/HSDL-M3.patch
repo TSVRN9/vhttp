@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 2584a8678..5a481b069 100644
+index 6378dc847..241167f3c 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -1102,6 +1102,7 @@ impl Connection {
+@@ -1109,6 +1109,7 @@ impl Connection {
          self.rx_open = Ghost(true);
          proof { self.lemma_acks_grew(*old(self)); }
          self.idle.on_packet_processed(now);
