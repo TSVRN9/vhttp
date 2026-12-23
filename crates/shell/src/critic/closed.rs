@@ -9,6 +9,8 @@ use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
+use h3::request::{rfc_request_stream, ReqError};
+#[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
@@ -90,6 +92,15 @@ pub proof fn lemma_closed_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
         SpecFrame::StopSending { stream_id: id, error_code: c },
     ) > 0 {
         lemma_reset_after_all_acked(h, cfg, l, a, s, k, pn, to, id, c);
+    }
+    if stopped_by(s, id) {
+        crate::critic::debt::lemma_lost_stop_forgotten(h, cfg, l, a, Some(c), id, 0);
+    }
+    if reset_by(s, id) && !carried_by(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id) && !stopped_by(
+        frames_in(h, a),
+        id,
+    ) && !reset_by(frames_in(h, a), id) && !(rfc_request_stream(read_bytes(h, a, id), h3_read(a, id).1).1 matches Some(ReqError::Stream(_))) {
+        crate::critic::debt::lemma_lost_reset_forgotten(h, cfg, l, a, Some(c), id, 0);
     }
     if our_seqs(s, frames_in(h, a)).len() >= their_tp(ev).active_connection_id_limit && !our_seqs(s, frames_in(h, a)).contains(id) {
         lemma_replacing_id_refused(h, cfg, l, a, s, k, pn, to, id, Seq::empty(), Seq::empty());
