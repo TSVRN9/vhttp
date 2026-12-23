@@ -46,6 +46,8 @@ pub const GW: u64 = 2;
 /// Joins before a zone fact (`zone_join`) that the other side has only weaker is dropped instead of weakened.
 pub const CFUEL: u64 = 8000;
 const JFUEL: u64 = 10_000;
+/// The joins of one entry that search for a fact (`join_facts`).
+const SEARCHES: u64 = 5;
 
 const ZW: u64 = 32;
 /// Rounds `emit` may take: a dropped fact reaches the entries that lean on it one backward jump a round.
@@ -970,8 +972,6 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     if s.dead.is_none() { pass_rows(&p, &zone_marks(ga, &pass), &mut s.ri); pass_crows(&p, &single_marks(&p, &passc, ga.cs.len()), &mut s.rc); }
     if s.dead.is_none() { drop_dead(&mut s, crate::infer_norm::dead_lo(b), CAP); *fuel = s.fuel; }
     if s.dead.is_none() { s.dead = win_dead(&s.ri, a, b); }
-    #[cfg(not(verus_keep_ghost))]
-    if std::env::var("CT_ROWS").ok().and_then(|x| u64::from_str_radix(&x, 16).ok()) == Some(pc) { eprintln!("ROWS d{}", a.depth); for r in &s.rc { eprintln!("   C {} == {} mod 2^{}", r.ts.iter().map(|(v, a)| match v { EV::Pre(v) => format!("{}*pre {}", a, crate::gdbg::vs(v)), EV::Post(v) => format!("{}*{}", a, crate::gdbg::vs(v)) }).collect::<Vec<_>>().join(" "), r.r, r.t); } for r in &s.ri { eprintln!("   {} + {}", r.ts.iter().map(|(v, a)| match v { EV::Pre(v) => format!("{}*pre {}", a, crate::gdbg::vs(v)), EV::Post(v) => format!("{}*{}", a, crate::gdbg::vs(v)) }).collect::<Vec<_>>().join(" "), r.c); } }
     let (p, js2, ws, nb) = jsnap(p, &mut s, b);
     let mut js = js1;
     let mut js2 = js2;
@@ -2652,16 +2652,15 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
     let mut cap = usize::MAX;
     let mut xg = join_cands(g, &cg, &cj, c, b, j, &wj);
     let mut xf = if widen { join_cands(&at_points(f, g, c, b), &cf, &cj, c, b, j, &wj) } else { join_cands(f, &cf, &cj, c, b, j, &wj) };
-    let mut back = c.depth < 5;
-    #[cfg(not(verus_keep_ghost))]
-    if let Some(n) = std::env::var("CT_N").ok().and_then(|x| x.parse::<u64>().ok()) { back = c.depth < n; }
+    // the entry's first joins search; later ones look one row away
+    let early = c.depth < SEARCHES;
     let mut now: usize = 0;
     while now < TURNS
         invariant c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
         decreases TURNS - now,
     {
         xg = join_facts(xg, now, f, &rb, &cf, &wj, if widen { usize::MAX } else { cap }, &mut out, fuel, true);
-        xf = join_facts(xf, now, g, &rc, &cg, &wj, cap, &mut out, fuel, back);
+        xf = join_facts(xf, now, g, &rc, &cg, &wj, cap, &mut out, fuel, early);
         if now == 0 {
             end_links(&rb, &cf, c, b, j, cap, &mut out);
             if !widen { end_links(&rc, &cg, b, c, j, cap, &mut out); }
@@ -4357,8 +4356,6 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, end_lp: u64, 
                 j.rel = none();
                 let mut fuel = st.fuel;
                 let mut g = gjoin(&st.gs[k], &st.at[k].1, &f, &b, &j, dd >= GW, &mut fuel);
-                #[cfg(not(verus_keep_ghost))]
-                if std::env::var("CT_PROF").is_ok() { eprintln!("J {:x} {} {}", pc, st.fuel - fuel, dd); }
                 if wd && wf_x(&st.at[k].1) {
                     let jn = norm_x(join_x(&st.at[k].1, &s, false));
                     j = fact_thr(j, &jn, &g);
@@ -4513,8 +4510,6 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
     while st.work.len() > 0
         decreases fuel,
     {
-        #[cfg(not(verus_keep_ghost))]
-        if fuel % 4096 == 0 && std::env::var("CT_PROF").is_ok() { eprintln!("PROF steps {} gfuel {} ents {} work {} t {:?}", fuel, st.fuel, st.at.len(), st.work.len(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()); }
         if st.used { *used = true; }
         if fuel == 0 { return Err(cat(b"fuel", b"")); }
         if st.fuel == 0 { return Err(cat(b"gdom fuel", b"")); }
@@ -4525,10 +4520,6 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
         let (pc, s, ga) = st.work.remove(wi);
         #[cfg(not(verus_keep_ghost))]
         if let Ok(v) = std::env::var("CT_DUMPAT") { if v.split(',').any(|x| u64::from_str_radix(x, 16) == Ok(pc)) { crate::gdbg::dump(pc, &s, &ga); } }
-        #[cfg(not(verus_keep_ghost))]
-        if std::env::var("CT_PROF").is_ok() { eprintln!("V {:x} {} {} {}", pc, s.depth, st.fuel, s.gpr[4].range.lo); }
-        #[cfg(not(verus_keep_ghost))]
-        if let Ok(w) = std::env::var("CT_WATCH") { let f = crate::gdbg::facts(&ga); eprintln!("W {:x} d{} sp{} n{} {:?} {}", pc, s.depth, s.gpr[4].range.lo, ga.fs.len(), s.lens, f.split(" | ").filter(|x| x.contains(&w)).collect::<Vec<_>>().join(" | ")); }
         if !wf_x(&s) || !ranges_ok_x(&s) { return Err(fail(b"ctasm: ill-formed state", pc)); }
         if too_deep(&s) { return Err(fail(b"ctasm: recursion or stack bound", pc)); }
         need = stack_need(&s, need);
@@ -4550,8 +4541,6 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
             let end_lp = if succ[j].0 <= pc && matches!(i, Instr::Jcc { .. } | Instr::Jmp { .. }) { pc.saturating_add(n as u64) } else { succ[j].0 };
             let mut fz = st.fuel;
             let e = edge(img, seed, d, i, pc, n as u64, &s, &ga, j, b, &mut fz);
-            #[cfg(not(verus_keep_ghost))]
-            if std::env::var("CT_PROF").is_ok() { eprintln!("E {:x} {} {}", pc, st.fuel - fz, ga.fs.len()); }
             st.fuel = fz;
             match e {
                 Some(e) => {
@@ -4855,9 +4844,6 @@ fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize, cuts: &mut 
                         let j2 = match &e.j2 { Some(x) => Some(clone_j2(x)), None => None };
                         wits.push(EdgeWit::To { k: k2 as u64, j2, js: clone_snaps(&e.js), ws, fw, cw });
                         if bad.len() > 0 || badc.len() > 0 {
-                            #[cfg(not(verus_keep_ghost))]
-                            if std::env::var("CT_DUMP").is_ok() { let mut g = GRel { fs: Vec::new(), cs: Vec::new() }; for x in 0..bad.len() { g.fs.push(clone_gf(&st.gs[k2].fs[bad[x]])); } for x in 0..badc.len() { g.cs.push(clone_gc(&st.gs[k2].cs[badc[x]])); }
-                                eprintln!("DROP from {:x} into {:x}#{} {}", pc, succ[j].0, k2, crate::gdbg::facts(&g)); }
                             drop_at(st, k2, &bad, &badc);
                             // an earlier successor's witnesses into the same entry
                             let q = wits.len() - 1;
@@ -4866,11 +4852,6 @@ fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize, cuts: &mut 
                         }
                     },
                     None => {
-                        #[cfg(not(verus_keep_ghost))]
-                        if std::env::var("CT_DUMP").is_ok() {
-                            crate::gdbg::dump(pc, &a, &ga); crate::gdbg::dump(succ[j].0, &e.nb, &GRel { fs: Vec::new(), cs: Vec::new() });
-                            for t in 0..st.at.len() { if st.at[t].0 == succ[j].0 && crate::infer_call::chain_eq(&e.nb, &st.at[t].1) { eprintln!("TARGET"); crate::gdbg::dump(succ[j].0, &st.at[t].1, &st.gs[t]); } }
-                        }
                         return Err(fail(b"gdom: uncovered successor of", pc)); },
                 }
             },
@@ -5067,8 +5048,6 @@ pub fn ginfer(img: &Image, sym: u64, seed: &Seed, fuel: u64) -> Result<Cert, Vec
     let mut used = false;
     match ginfer1(img, sym, seed, fuel, true, &mut used) {
         Ok(c) => Ok(c),
-        #[cfg(not(verus_keep_ghost))]
-        Err(e) if std::env::var("CT_ONCE").is_ok() => Err(e),
         Err(e) => if used {
             let mut u2 = false;
             match ginfer1(img, sym, seed, fuel, false, &mut u2) {
@@ -5092,9 +5071,6 @@ fn ginfer1(img: &Image, sym: u64, seed: &Seed, fuel: u64, caps: bool, used: &mut
             if st.used { *used = true; }
             return Ok(Cert { at: st.at, depth: need, g, g0: Some(g0) });
         },
-        #[cfg(not(verus_keep_ghost))]
-        Err(e) => if std::env::var("CT_PROF").is_ok() { eprintln!("EMIT1 {}", String::from_utf8_lossy(&e)); if std::env::var("CT_ONCE").is_ok() { return Err(e); } },
-        #[cfg(verus_keep_ghost)]
         Err(_) => {},
     }
     match run(img, sym, seed, left, need, caps, used) {

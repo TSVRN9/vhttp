@@ -2,7 +2,7 @@
 use crate::taint::*;
 use crate::gdom::*;
 use crate::rel::Var;
-pub fn vs(v: &Var) -> String { match v { Var::G(r) => format!("r{}", crate::taint_ops::gi(*r)), Var::S(o) => format!("s{}", o), Var::L(i) => format!("L{}", i) } }
+fn vs(v: &Var) -> String { match v { Var::G(r) => format!("r{}", crate::taint_ops::gi(*r)), Var::S(o) => format!("s{}", o), Var::L(i) => format!("L{}", i) } }
 fn rg(r: &Region) -> String { match r { Region::View(k) => format!("V{}", k), Region::Stack => "Stk".into(), Region::Image => "Img".into(), Region::Len(k) => format!("Len{}", k) } }
 pub fn dump(pc: u64, a: &AbsState, g: &GRel) {
     eprintln!("DUMP pc {:x} depth {}", pc, a.depth);
@@ -18,10 +18,4 @@ pub fn dump(pc: u64, a: &AbsState, g: &GRel) {
     for (i, l) in a.lens.iter().enumerate() { eprintln!("  len{} {:?}", i, l); }
     for f in g.fs.iter() { eprintln!("  F {} + {} <= 0", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join(" + "), f.c); }
     for f in g.cs.iter() { eprintln!("  C {} == {} mod 2^{}", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join(" + "), f.r, f.t); }
-}
-pub fn facts(g: &GRel) -> String {
-    let mut o = String::new();
-    for f in g.fs.iter() { o += &format!(" | F {} + {} <= 0", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join(" + "), f.c); }
-    for f in g.cs.iter() { o += &format!(" | C {} == {} mod 2^{}", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join(" + "), f.r, f.t); }
-    o
 }
