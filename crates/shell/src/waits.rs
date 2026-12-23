@@ -89,8 +89,8 @@ pub open spec fn socket_in(r: Run, m: int, n: int) -> bool {
 
 /// Connection `c`, as it was at view `m`, had its turn by view `n` at each of the three things a turn chooses between: its place in
 /// the backlog, if it had one, came up and it was served there; no timer of its stayed due; and the socket, where its datagrams
-/// are, was asked. Its output is not one of them: at every view the last step that moved a connection is a transmit poll that found
-/// nothing to send (`flushed`), and that such a poll keeps nothing back unduly is clause E1's.
+/// are, was asked. Its output is not one of them: at every view a connection is as a transmit poll left it that found nothing to
+/// send (`flushed`), and that such a poll keeps nothing back unduly is clause E1's.
 pub open spec fn served_in(r: Run, m: int, n: int, c: ConnId) -> bool {
     &&& r.views[m].backlog.contains(c) ==> pumped_in(r, m, n, c)
     &&& undue_in(r, m, n, c)

@@ -15,7 +15,7 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 | 3b | A turn's label names a step of `server_ok`'s run (`compose::stretch`) | proved; offered |
 | 4 | Every socket wait on record (`Seen::asks`), tied to the turns (`carried`, `host::turns_fair`); a turn waits only with an empty backlog and no timer due, past no timer (`fair::sleep_ok`) | approved at a68dd6dc |
 | 5 | E6 as one statement: a bound, in turns, on how long any connection waits (`waits::no_wait_over`) | proved; offered |
-| 6 | The shell's half of E1: between turns no connection is left with output it could send (`flushed`) | proved |
+| 6 | The shell's half of E1: between turns every connection is as a transmit poll left it that found nothing to send (`flushed`) | proved |
 
 ## Decisions (step 1b)
 
@@ -98,6 +98,9 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
   the connection is as that step left it.
 - **The poll is a step of the run.** The old `polled_out` had the state before the poll from nowhere; now it is the one the unit's sends
   left (`sends_chain`), and `spent_at` reads both sides of the poll off the run.
+- **No unit moves the clock** (`units_frame`). A review found that the run's views inside a turn had a free clock, so a poll at a false
+  time, when an ACK was not yet due, would have done.
+- The poll may be older than the view. What time has released since is the timers' (step 3).
 - A transmit step of the run either sends or makes that poll. It could do neither, which let a unit end before it began.
 - quic's half stays open and is not this area's: that a poll returns nothing only when a limit an RFC names holds the output back, or
   there is none, and that a limit which time lifts has a timer.

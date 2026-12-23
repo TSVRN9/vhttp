@@ -1,6 +1,6 @@
-//! Between two steps of the server no connection is left with output it could send (the shell's half of clause E1): in the run
-//! that explains the history, the last step that moved each connection is a transmit poll, at the server's clock, that returned
-//! no datagram (`flushed`). A unit breaks it for the slot it touched alone (`others_kept`), and the turn transmits on that slot
+//! Between two turns every connection is as a transmit poll left it that found nothing to send (the shell's half of clause E1):
+//! that poll is a step of the run that explains the history, at the server's clock then, and returned no datagram (`flushed`).
+//! What time has released since is its timers' (`fair::timers_looked`). A unit breaks it for the slot it touched alone (`others_kept`), and the turn transmits on that slot
 //! before it ends. What a poll that returns nothing says of the connection, that a limit an RFC names holds its output back or
 //! a timer is set for it, is quic's half.
 use vstd::prelude::*;

@@ -1077,7 +1077,7 @@ pub open spec fn view_sound(v: SpecServer) -> bool {
 
 /// The schedule is the server's own: `r.views` are views of `run`, in its order, the last its last, and the steps between two
 /// of them are those of the turn between them (`compose::stretch`): its work is the one its label names, and no other. At each of
-/// them no connection has output it could send (`flushed`).
+/// them every connection is as a transmit poll left it that found nothing to send (`flushed`).
 #[verifier::opaque]
 pub open spec fn woven(r: Run, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     &&& exists|at: Seq<int>| #[trigger] woven_at(r, run, units, at)

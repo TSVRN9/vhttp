@@ -217,6 +217,7 @@ pub open spec fn units_frame(old: SpecServer, new: SpecServer, slot: Option<Conn
     &&& forall|c: ConnId| slot != Some(c) && #[trigger] old.timers.contains_key(c) ==> new.timers[c] == old.timers[c]
     &&& new.cfg == old.cfg
     &&& new.stop == old.stop
+    &&& new.last_now == old.last_now
 }
 
 /// Handshakes in progress: slots whose connection has not completed.

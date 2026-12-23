@@ -494,6 +494,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
 
     /// A stopping server's step on slot `c`, if it holds a connection: the client told, or with `end` its connection ended
     /// (`Unit::Part`), at the last turn's clock; then `transmit` on that slot. Its cost is within a turn's.
+    #[verifier::spinoff_prover]
     pub fn part<I: Io>(s: Self, c: u64, end: bool, io: &mut I) -> (r: Self)
         ensures
             kept(*old(io), *final(io)),
