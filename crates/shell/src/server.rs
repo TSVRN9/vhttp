@@ -710,6 +710,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 r.view().slots[c].q,
             )),
             r.hist() == s.hist() || turn_events_ok(s.hist(), r.hist(), s.now_spec()),
+            // It receives nothing: after the clock and the draw there are sends alone; and the clock is the one it read.
+            part_quiet(s.hist(), r.hist(), s.now_spec(), r.now_spec()),
             server_ok(r.hist(), r.cfg_spec()),
             r.cfg_spec() == s.cfg_spec(),
             r.mem_len() <= MEM_TOTAL(),
@@ -754,6 +756,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
                 lemma_ran_refl(v0, run@, units@);
                 lemma_ran_idle(run@, units@, run@, units@, aside());
+                lemma_part_quiet_same(v0.hist, v0.last_now);
                 sched2 = lemma_sched_part(sched@, run@, units@, run@, units@, run@, units@, v0, dgrams_next, v0.backlog, v0);
                 lemma_accounted(v0, run@, units@);
                 lemma_mem_bounded(v0, u.mem_len(), u.tables_mem(), steps@);
@@ -856,6 +859,7 @@ fn part_work<'a, U: Units<'a>, I: Io>(
         )),
         ring_grew(old(u).view().backlog, r.7@) && ring_grew(r.7@, final(u).view().backlog),
         aside_events(old(u).view().hist, final(u).view().hist, last_now, r.0),
+        part_quiet(old(u).view().hist, final(u).view().hist, last_now, r.0),
         server_ok(final(u).view().hist, final(u).view().cfg),
         turn_events_ok(old(u).view().hist, final(u).view().hist, last_now),
         r.8@ <= x_turn(
@@ -1103,6 +1107,24 @@ proof fn lemma_turn_kept(
     lemma_told_ended(v0, v4);
 }
 
+/// A stopping server's step in the history: the clock read, the pool, then sends alone.
+#[verifier::opaque]
+pub open spec fn part_quiet(h0: Seq<Ev>, h1: Seq<Ev>, last0: u64, last1: u64) -> bool {
+    if h1 == h0 {
+        last1 == last0
+    } else {
+        &&& h1[h0.len() as int] matches Ev::Clock { now, .. } && now == last1
+        &&& all_sent(h1, (h0.len() + 2) as int, h1.len() as int)
+    }
+}
+
+proof fn lemma_part_quiet_same(h: Seq<Ev>, last: u64)
+    ensures
+        part_quiet(h, h, last, last),
+{
+    reveal(part_quiet);
+}
+
 /// The events of a step of `Server::part`: the two observations, then the transmit's sends.
 proof fn lemma_part_events(v0: SpecServer, v2: SpecServer, v3: SpecServer, v4: SpecServer, e1: Ev, e2: Ev)
     requires
@@ -1115,7 +1137,9 @@ proof fn lemma_part_events(v0: SpecServer, v2: SpecServer, v3: SpecServer, v4: S
         all_sent(v4.hist, v3.hist.len() as int, v4.hist.len() as int),
     ensures
         aside_events(v0.hist, v4.hist, v0.last_now, v4.last_now),
+        part_quiet(v0.hist, v4.hist, v0.last_now, v4.last_now),
 {
+    reveal(part_quiet);
     let n = v0.hist.len() as int;
     assert(v4.hist.take(n) =~= v4.hist.take(n + 2).take(n));
     assert(v4.hist.take(n) =~= v0.hist);
