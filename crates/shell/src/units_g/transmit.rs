@@ -252,7 +252,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             sent_later(old(self).v@, slot, now, final(self).v@),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).v@, final(self).v@), old(self).v@.size),
     {
-        hide(quic::conn::crypto_carried);
         let ghost a = *self;
         let ghost v0 = self.v@;
         let ghost b0 = b.n();
