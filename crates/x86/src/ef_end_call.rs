@@ -278,15 +278,6 @@ proof fn lemma_pl_ext(a: Arena, c: Arena, v: Vw, q: Rho, pl: SPl, x: Pl)
     lemma_ext(a, c);
 }
 
-/// A copy of the state is as good.
-proof fn lemma_mir_like(ns: Seq<Node>, st: SSt, z: SSt, b: Bk, v: Vw, p: Pt)
-    requires st_like(st, z), mir_ok(ns, st, b, v, p),
-    ensures mir_ok(ns, z, b, v, p),
-{
-    hide(st_ok);
-    lemma_like(cx_of(b, v), ns, b.q, st, z, p.c);
-}
-
 /// A call that never comes back, of a function of the standard library that panics.
 pub open spec fn gives_up(m: MirCrate, j: usize, svs: Seq<SV>) -> bool {
     j < m.insts@.len() && panics(m.insts@[j as int]) && forall|v: Vw, ns: Seq<Node>, q: Rho, xs: Seq<EV>| #[trigger] svs_ok(v, ns, q, svs, xs) ==> given(m, j as nat, xs) is Ok
