@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index 5bf97b256..23f7081c9 100644
+index f3691ffe5..d8bb4f657 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -472,7 +472,6 @@ impl Connection {
+@@ -485,7 +485,6 @@ impl Connection {
          if now > self.now {
              self.now = now;
          }

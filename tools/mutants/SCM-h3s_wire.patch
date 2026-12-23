@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/h3s_pump.rs b/crates/quic/src/h3s_pump.rs
-index 115510361..a6457641e 100644
+index 94c6e2387..5e9fb97ce 100644
 --- a/crates/quic/src/h3s_pump.rs
 +++ b/crates/quic/src/h3s_pump.rs
-@@ -635,6 +635,7 @@ pub open spec fn x_apply() -> nat {
+@@ -639,6 +639,7 @@ pub open spec fn x_apply() -> nat {
  pub open spec fn allowed_h3s_wire_err(c: u64, r: u64) -> bool {
      ||| c <= VARINT_MAX && r == c
      ||| c > VARINT_MAX && r == H3_INTERNAL_ERROR
