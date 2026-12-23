@@ -657,7 +657,7 @@ pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
                     Err(_) => free_of_charge(),
                 },
         ),
-        SStmt::Begin | SStmt::Commit | SStmt::Rollback | SStmt::With { .. } => free_of_charge(),
+        SStmt::Begin | SStmt::Commit | SStmt::Rollback | SStmt::With { .. } | SStmt::IfNeeded { .. } => free_of_charge(),
     }
 }
 
@@ -679,6 +679,7 @@ pub open spec fn cost_with(subs: Seq<SSubQ>, main: SStmt, params: Seq<SVal>, db:
 pub open spec fn cost(s: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
     match s {
         SStmt::With { subs, main } => cost_with(subs, *main, params, db),
+        SStmt::IfNeeded { stmt: main } => cost_one(*main, no_subs(params), db),
         _ => cost_one(s, no_subs(params), db),
     }
 }

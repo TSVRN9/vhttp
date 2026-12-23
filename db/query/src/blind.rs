@@ -699,6 +699,7 @@ pub proof fn lemma_indexes_do_not_show(q: SStmt, params: Seq<SVal>, a: SDb, b: S
         !(q is CreateIndex),
         !(q is DropIndex),
         q matches SStmt::With { main, .. } ==> !(*main is CreateIndex) && !(*main is DropIndex),
+        q matches SStmt::IfNeeded { stmt: main } ==> !(*main is CreateIndex) && !(*main is DropIndex),
     ensures
         alike_ends(sem(q, params, a), sem(q, params, b)),
 {
@@ -708,6 +709,8 @@ pub proof fn lemma_indexes_do_not_show(q: SStmt, params: Seq<SVal>, a: SDb, b: S
         if let Ok(v) = known_subs(subs, params, a) {
             lemma_blind_one(*main, top_args(params, v), a, b);
         }
+    } else if let SStmt::IfNeeded { stmt: main } = q {
+        lemma_blind_one(*main, no_subs(params), a, b);
     } else {
         lemma_blind_one(q, no_subs(params), a, b);
     }
@@ -1071,7 +1074,7 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
             lemma_sem_txn(args, a);
             lemma_sem_txn(args, b);
         },
-        SStmt::With { .. } => {
+        SStmt::With { .. } | SStmt::IfNeeded { .. } => {
             reveal(sem_one);
         },
         _ => {},

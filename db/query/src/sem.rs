@@ -3565,7 +3565,7 @@ pub open spec fn sem_one(s: SStmt, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
         SStmt::Update { table, sets, wher } => out_count(checked(update_sem(table, sets, wher, args, db))),
         SStmt::Delete { table, wher } => out_count(checked(delete_sem(table, wher, args, db))),
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => Err(SqlErr::TxnControl),
-        SStmt::With { .. } => Err(SqlErr::Syntax),
+        SStmt::With { .. } | SStmt::IfNeeded { .. } => Err(SqlErr::Syntax),
     }
 }
 
@@ -3579,10 +3579,30 @@ pub open spec fn sem_with(subs: Seq<SSubQ>, main: SStmt, params: Seq<SVal>, db: 
     }
 }
 
+/// The error says that there is nothing to do: what is to be made is there, or what is to go is not.
+pub open spec fn needless(s: SStmt, e: SqlErr) -> bool {
+    match s {
+        SStmt::Create { .. } => e is TableExists,
+        SStmt::CreateIndex { .. } => e is IndexExists,
+        SStmt::Drop { .. } => e is NoSuchTable,
+        SStmt::DropIndex { .. } => e is NoSuchIndex,
+        _ => false,
+    }
+}
+
+/// `IF [NOT] EXISTS`: a statement that fails for no more than that is done.
+pub open spec fn if_needed(s: SStmt, r: Res<(SDb, SOut)>, db: SDb) -> Res<(SDb, SOut)> {
+    match r {
+        Err(e) if needless(s, e) => Ok((db, SOut::Done)),
+        _ => r,
+    }
+}
+
 /// The meaning of a statement with the parameters `params`, on the database `db`. All of it, subqueries too, sees `db` as it was.
 pub open spec fn sem(s: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
     match s {
         SStmt::With { subs, main } => sem_with(subs, *main, params, db),
+        SStmt::IfNeeded { stmt: main } => if_needed(*main, sem_one(*main, no_subs(params), db), db),
         _ => sem_one(s, no_subs(params), db),
     }
 }

@@ -274,9 +274,11 @@ def index():
     t = rnd.choice("tuv")
     n = f"{t}{rnd.randrange(3)}"  # SQLite's index names are global, ours the table's own
     if rnd.random() < 0.4:
-        return f"DROP INDEX {n} ON {t}"
+        return f"DROP INDEX {rnd.choice(['', 'IF EXISTS '])}{n} ON {t}"
+    if rnd.random() < 0.05:
+        return rnd.choice([f"CREATE TABLE IF NOT EXISTS {t} (b INT PRIMARY KEY)", "DROP TABLE IF EXISTS absent"])
     cols = rnd.sample(COLS[t], rnd.randrange(1, len(COLS[t]) + 1))
-    return f"CREATE {rnd.choice(['', '', 'UNIQUE '])}INDEX {n} ON {t} ({', '.join(cols)})"
+    return f"CREATE {rnd.choice(['', '', 'UNIQUE '])}INDEX {rnd.choice(['', 'IF NOT EXISTS '])}{n} ON {t} ({', '.join(cols)})"
 
 
 def small(cols):

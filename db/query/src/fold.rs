@@ -254,7 +254,7 @@ fn put_sub(f: &mut Frame, k: u64) -> (u: Use)
     }
 }
 
-fn copy_tok(t: &Token) -> (r: Token)
+pub fn copy_tok(t: &Token) -> (r: Token)
     ensures
         r@ == t@,
 {

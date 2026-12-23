@@ -497,6 +497,8 @@ pub enum Stmt {
     Rollback,
     /// A statement with subqueries: `main` has `Expr::Sub(i)` and so on for the `i`-th, and a subquery may have those before it.
     With { subs: Vec<SubQ>, main: Box<Stmt> },
+    /// `CREATE .. IF NOT EXISTS` and `DROP .. IF EXISTS`, of a table or an index.
+    IfNeeded { stmt: Box<Stmt> },
 }
 
 #[allow(inconsistent_fields)]
@@ -517,6 +519,7 @@ pub enum SStmt {
     Commit,
     Rollback,
     With { subs: Seq<SSubQ>, main: Box<SStmt> },
+    IfNeeded { stmt: Box<SStmt> },
 }
 
 // ---- views ----
@@ -760,6 +763,7 @@ pub open spec fn stmtv(s: Stmt) -> SStmt
         Stmt::Commit => SStmt::Commit,
         Stmt::Rollback => SStmt::Rollback,
         Stmt::With { subs, main } => SStmt::With { subs: subqs(subs@), main: Box::new(stmtv(*main)) },
+        Stmt::IfNeeded { stmt: main } => SStmt::IfNeeded { stmt: Box::new(stmtv(*main)) },
     }
 }
 

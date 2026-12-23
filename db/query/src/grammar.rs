@@ -546,6 +546,32 @@ pub open spec fn wf_on(on: SOn) -> bool {
         0 <= i < sets.len() ==> wf_set(#[trigger] sets[i])
 }
 
+/// `IF NOT EXISTS`, or `IF EXISTS`. IF is no keyword.
+pub open spec fn y_if(create: bool) -> Seq<STok> {
+    if create {
+        seq![Tok::Id(w_if()), Tok::K(K::Not), Tok::K(K::Exists)]
+    } else {
+        seq![Tok::Id(w_if()), Tok::K(K::Exists)]
+    }
+}
+
+pub open spec fn w_if() -> Name {
+    b"if"@
+}
+
+pub open spec fn makes(s: SStmt) -> bool {
+    s is Create || s is CreateIndex
+}
+
+/// The number of tokens before IF: those up to TABLE or INDEX.
+pub open spec fn if_place(s: SStmt) -> int {
+    if s matches SStmt::CreateIndex { uniq, .. } && uniq {
+        3
+    } else {
+        2
+    }
+}
+
 pub open spec fn y_stmt(s: SStmt) -> Seq<STok>
     decreases s,
 {
@@ -600,6 +626,7 @@ pub open spec fn y_stmt(s: SStmt) -> Seq<STok>
         SStmt::Rollback => k(K::Rollback),
         // `parse_stmt::is_text`: it is said by more than one sequence of tokens
         SStmt::With { .. } => Seq::empty(),
+        SStmt::IfNeeded { stmt: main } => y_stmt(*main).take(if_place(*main)) + (y_if(makes(*main)) + y_stmt(*main).skip(if_place(*main))),
     }
 }
 
@@ -620,6 +647,7 @@ pub open spec fn wf_stmt(s: SStmt) -> bool
             0 <= i < sets.len() ==> wf_set(#[trigger] sets[i]),
         SStmt::Delete { table, wher } => wf_opt(wher),
         SStmt::With { .. } => false,
+        SStmt::IfNeeded { stmt: main } => (*main is Create || *main is Drop || *main is CreateIndex || *main is DropIndex) && wf_stmt(*main),
         _ => true,
     }
 }

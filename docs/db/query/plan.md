@@ -14,10 +14,15 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | 7 | `ALTER TABLE .. RENAME`, `DROP COLUMN` | done |
 | 8 | `CHECK`, foreign keys: a new form of the schema's row, not a new version | done, without `ON DELETE` actions |
 | 9 | the planner: IN and OR by the primary key and by indexes (`ways.rs`); the order of joins (`order.rs`) | done |
-| 10 | prepared statements: bound once and run with many parameters | |
-| 11 | errors that name the table, the column and the place in the text | |
-| 12 | `EXPLAIN` | |
-| 13 | `JOIN .. USING`, `INTERSECT`, `EXCEPT`, IN on two columns | |
+| 10 | `IF [NOT] EXISTS` | done |
+| 11 | `RETURNING` | |
+| 12 | `\|\|`, `SUBSTR`, `REPLACE`, `TRIM`, `CAST` | |
+| 13 | correlated subqueries in UPDATE and DELETE; in IN and ON | |
+| 14 | errors that name the table, the column and the place in the text | |
+| 15 | `ON DELETE CASCADE` and `SET NULL` | |
+| 16 | `EXPLAIN` | |
+| 17 | `INTERSECT`, `EXCEPT`, `JOIN .. USING`, IN on two columns | |
+| 18 | prepared statements | parsing is 0.5 to 1.7 us of the 4.5 to 21 us that a small statement takes without a file under it (2026-12-23), so this saves a tenth, for a new call in five layers. `$1` is there without it |
 
 Later, seen by `phase-db-engine`: an UPDATE writes all index entries of a row again though no indexed column changed (3.9 times SQLite's bytes).
 
@@ -35,4 +40,4 @@ Waits for `phase-db-cursor`: a read counts the deleted entries it passes over, a
 whole statement. Neither is stated today.
 
 File ownership is a courtesy (the owner, 2026-12-22): a piece edits `store.rs`, `map.rs`, `db/kvdb` or `db/cli` where it needs to, and its commit says so.
-A new error (8, 11) needs a line in `db/cli/src/shell.rs`, which lists every `SqlErr`.
+A new error (8, 14) needs a line in `db/cli/src/shell.rs`, which lists every `SqlErr`.

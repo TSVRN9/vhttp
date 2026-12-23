@@ -802,3 +802,34 @@ fn foreign_keys_of_several_columns() {
     assert_eq!(db.rows("INSERT INTO e VALUES (1, 2, 2), (2, NULL, 1)"), "2");
     db.rows("DROP TABLE e");
 }
+
+#[test]
+fn if_needed() {
+    let mut db = Db::new(T);
+    let n = db.rows("SELECT COUNT(*) FROM t");
+    assert_eq!(db.rows("CREATE TABLE IF NOT EXISTS t (id INT PRIMARY KEY)"), "done");
+    assert_eq!(db.rows("SELECT COUNT(*) FROM t"), n);
+    assert_eq!(db.rows("create table if not exists u (id INT PRIMARY KEY);"), "done");
+    assert_eq!(db.rows("SELECT * FROM u"), "");
+    assert_eq!(db.rows("DROP TABLE IF EXISTS u"), "done");
+    assert_eq!(db.rows("DROP TABLE IF EXISTS u"), "done");
+    assert_eq!(db.err("DROP TABLE u"), "table");
+    for u in ["", "UNIQUE "] {
+        assert_eq!(db.rows(&format!("CREATE {u}INDEX IF NOT EXISTS i ON t (id)")), "done");
+        assert_eq!(db.rows(&format!("CREATE {u}INDEX IF NOT EXISTS i ON t (id)")), "done");
+        assert_eq!(db.err(&format!("CREATE {u}INDEX i ON t (id)")), "index exists");
+        assert_eq!(db.rows("DROP INDEX IF EXISTS i ON t"), "done");
+        assert_eq!(db.rows("DROP INDEX IF EXISTS i ON t"), "done");
+    }
+    // only what the words say is forgiven
+    assert_eq!(db.err("DROP INDEX IF EXISTS i ON u"), "table");
+    assert_eq!(db.err("CREATE INDEX IF NOT EXISTS i ON t (x)"), "column");
+    assert_eq!(db.err("CREATE TABLE IF NOT EXISTS u (id INT)"), "primary key");
+    for s in ["CREATE TABLE IF EXISTS t (id INT PRIMARY KEY)", "DROP TABLE IF NOT EXISTS t", "DROP TABLE t IF EXISTS", "CREATE TABLE IF NOT t (id INT PRIMARY KEY)", "DELETE IF EXISTS FROM t"] {
+        assert_eq!(db.err(s), "syntax", "{s}");
+    }
+    // `if` can be a name
+    assert_eq!(db.rows("CREATE TABLE if (if INT PRIMARY KEY)"), "done");
+    assert_eq!(db.rows("DROP TABLE IF EXISTS if"), "done");
+    assert_eq!(db.err("DROP TABLE if"), "table");
+}

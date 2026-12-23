@@ -1671,6 +1671,8 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
         if let Ok(v) = known_subs(subs, params, db) {
             lemma_sem_one_wf(*main, top_args(params, v), db);
         }
+    } else if let SStmt::IfNeeded { stmt: main } = q {
+        lemma_sem_one_wf(*main, no_subs(params), db);
     } else {
         lemma_sem_one_wf(q, no_subs(params), db);
     }
@@ -1899,7 +1901,7 @@ proof fn lemma_sem_one_wf(q: SStmt, args: SArgs, db: SDb)
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => {
             lemma_sem_txn(args, db);
         },
-        SStmt::With { .. } => {
+        SStmt::With { .. } | SStmt::IfNeeded { .. } => {
             reveal(sem_one);
         },
     }
@@ -2009,6 +2011,20 @@ pub fn execute_on<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, params: &Vec<Value>
             m.give(places);
             r
         },
+        Stmt::IfNeeded { stmt: main } => {
+            let none: Vec<Sub> = Vec::new();
+            let args = Args { params, subs: &none, outer: None };
+            assert(subsv(none@) =~= Seq::empty());
+            assert(args@ == no_subs(vals(params@)));
+            match execute_one(m, main, args, Ghost(db)) {
+                Err(DbErr::Sql(e)) => if needless_exec(main, &e) {
+                    Ok(Out::Done)
+                } else {
+                    Err(DbErr::Sql(e))
+                },
+                r => r,
+            }
+        },
         _ => {
             let none: Vec<Sub> = Vec::new();
             let args = Args { params, subs: &none, outer: None };
@@ -2019,9 +2035,22 @@ pub fn execute_on<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, params: &Vec<Value>
     }
 }
 
+fn needless_exec(q: &Stmt, e: &SqlErr) -> (r: bool)
+    ensures
+        r == needless(q@, *e),
+{
+    match q {
+        Stmt::Create { .. } => matches!(e, SqlErr::TableExists),
+        Stmt::CreateIndex { .. } => matches!(e, SqlErr::IndexExists),
+        Stmt::Drop { .. } => matches!(e, SqlErr::NoSuchTable),
+        Stmt::DropIndex { .. } => matches!(e, SqlErr::NoSuchIndex),
+        _ => false,
+    }
+}
+
 proof fn lemma_with_alone(q: SStmt, args: SArgs, db: SDb)
     requires
-        q is With,
+        q is With || q is IfNeeded,
     ensures
         sem_one(q, args, db) == Err::<(SDb, SOut), SqlErr>(SqlErr::Syntax),
         cost_one(q, args, db) == free_of_charge(),
@@ -2059,7 +2088,7 @@ fn execute_one<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, args: Args, Ghost(db):
         Stmt::Update { table, sets, wher } => exec_update(m, table, sets, wher, args, Ghost(db)),
         Stmt::Delete { table, wher } => exec_delete(m, table, wher, args, Ghost(db)),
         Stmt::Begin | Stmt::Commit | Stmt::Rollback => Err(DbErr::Sql(SqlErr::TxnControl)),
-        Stmt::With { .. } => {
+        Stmt::With { .. } | Stmt::IfNeeded { .. } => {
             proof {
                 lemma_with_alone(q@, args@, db);
             }

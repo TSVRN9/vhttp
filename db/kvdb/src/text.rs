@@ -55,6 +55,7 @@ proof fn lemma_sem_rows(q: SStmt, params: Seq<SVal>, db: SDb)
                 lemma_one_rows(*main, top_args(params, v), db);
             }
         },
+        SStmt::IfNeeded { stmt: main } => lemma_one_rows(*main, no_subs(params), db),
         _ => lemma_one_rows(q, no_subs(params), db),
     }
 }
