@@ -456,12 +456,17 @@ impl Connection {
         proof { reveal(parts::wf_parts); }
         match f {
             Frame::RetireConnectionId(s) => {
-                proof { reveal(Connection::frame_judged); reveal(frame_stop); reveal(frame_moves); reveal(Connection::moved_cids); }
                 let ghost a0 = self.local_cids.active_spec();
-                proof { reveal(frame_fx); reveal(parts::wf_parts); self.local_cids.lemma_wf(); }
+                proof { self.local_cids.lemma_wf(); }
                 match self.local_cids.on_retire(*s, dcid, Tracked(bud)) {
-                Err(c) => Err(c),
-                Ok(None) => Ok(()),
+                Err(c) => {
+                    proof { reveal(Connection::frame_judged); reveal(frame_stop); reveal(frame_moves); reveal(frame_fx); }
+                    Err(c)
+                },
+                Ok(None) => {
+                    proof { reveal(Connection::frame_judged); reveal(frame_stop); reveal(frame_moves); reveal(frame_fx); }
+                    Ok(())
+                },
                 Ok(Some(c)) => {
                     let ghost l0 = self.cid_updates@;
                     tick(Tracked(bud), 1);
@@ -483,18 +488,22 @@ impl Connection {
                     let ghost l1 = self.local_cids;
                     self.issue_cids(rand, Tracked(bud));
                     proof {
-                        assert(*s < l1.next_seq_spec());
-                        assert(!local_has_seq(l1.active_spec(), *s));
-                        assert(!local_has_seq(self.local_cids.active_spec(), *s));
-                        assert(frame_fx(old(self).view_spec(), self.view_spec(), path, dcid@, f@));
-                    }
-                    proof {
                         reveal(parts::wf_cidq);
                         old(self).local_cids.lemma_wf();
                         assert(self.issued_g@[0] == s1.issued_g@[0]);
                         old(self).local_cids.lemma_drawn();
                         self.local_cids.lemma_drawn();
                         self.local_cids.lemma_wf();
+                    }
+                    proof {
+                        assert(*s < l1.next_seq_spec());
+                        assert(!local_has_seq(l1.active_spec(), *s));
+                        assert(!local_has_seq(self.local_cids.active_spec(), *s));
+                        reveal(Connection::moved_cids);
+                        assert(frame_fx(old(self).view_spec(), self.view_spec(), path, dcid@, f@)) by { reveal(frame_fx); }
+                        reveal(Connection::frame_judged);
+                        reveal(frame_stop);
+                        reveal(frame_moves);
                     }
                     Ok(())
                 },

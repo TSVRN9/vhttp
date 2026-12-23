@@ -1923,6 +1923,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_pkts(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        hide(Connection::wf);
         proof { reveal(parts::wf_parts); }
         let ghost s00 = *self;
         proof { Connection::lemma_tx_frame_refl(s00); }
@@ -1932,6 +1933,7 @@ impl Connection {
         // One datagram per call (the shell loops), one CRYPTO frame per space per packet.
         let q = self.paths.active();
         proof {
+            assert(self.paths.wf()) by { reveal(Connection::wf); }
             self.paths.lemma_wf();
         }
         //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1

@@ -247,6 +247,7 @@ pub proof fn lemma_fed_data(
         !h0.v_closed(),
         h3_step_on_stream_data(h0, h1, id, data, fin, Seq::empty(), o),
         h3_must_close(h0, h1, id, data, fin, outs_view(o)),
+        h3::api::h3_writes_new(h0, h1, outs_view(o)),
         outs_close_last(outs_view(o)) ==> h3s_outs_conn(c0, c1, outs_view(o)),
     ensures
         h3s_fed_one(h0, h1, SpecStreamEvent::Data { id, data, fin }, c0, c1),
