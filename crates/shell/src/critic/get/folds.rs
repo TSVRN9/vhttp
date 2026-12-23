@@ -24,7 +24,7 @@ pub open spec fn when(r: Run, n: nat) -> u64 {
         r.t1
     } else if n <= 7 {
         r.t2
-    } else if n <= 13 {
+    } else if n <= 14 {
         r.t3
     } else {
         r.t4
@@ -36,7 +36,7 @@ pub open spec fn tick_at(n: nat) -> Option<int> {
         None
     } else if n <= 7 {
         Some(5)
-    } else if n <= 13 {
+    } else if n <= 14 {
         Some(9)
     } else {
         Some(13)
@@ -51,14 +51,14 @@ pub open spec fn fr(k: PacketKind, pn: u64, now: u64, r: Run, f: SpecFrame) -> F
 pub open spec fn got(r: Run, n: nat) -> Seq<Fr> {
     let g1 = Seq::empty().push(fr(PacketKind::Initial, r.p.pn, r.t1, r, r.p.frames[0]));
     let g2 = g1.push(fr(PacketKind::Handshake, 0, r.t2, r, c_fin(r).frames[0])).push(fr(PacketKind::Handshake, 0, r.t2, r, c_fin(r).frames[1]));
-    let g3 = g2.push(fr(PacketKind::OneRtt, 0, r.t3, r, c_get(r).frames[0])).push(fr(PacketKind::OneRtt, 0, r.t3, r, c_get(r).frames[1]));
+    let g3 = g2.push(fr(PacketKind::OneRtt, 0, r.t3, r, c_get(r).frames[0])).push(fr(PacketKind::OneRtt, 0, r.t3, r, c_get(r).frames[1])).push(fr(PacketKind::OneRtt, 0, r.t3, r, c_get(r).frames[2]));
     if n == 0 {
         Seq::empty()
     } else if n <= 4 {
         g1
     } else if n <= 8 {
         g2
-    } else if n <= 14 {
+    } else if n <= 15 {
         g3
     } else {
         g3.push(fr(PacketKind::OneRtt, 1, r.t4, r, c_close(r).frames[0])).push(fr(PacketKind::OneRtt, 1, r.t4, r, c_close(r).frames[1]))
@@ -75,7 +75,7 @@ pub open spec fn sent(r: Run, n: nat) -> Seq<Fr> {
         Seq::empty()
     } else if n <= 6 {
         s1
-    } else if n <= 12 {
+    } else if n <= 13 {
         s2
     } else {
         s2.push(fr(PacketKind::OneRtt, 1, r.t3, r, o_resp(r).frames[0])).push(fr(PacketKind::OneRtt, 1, r.t3, r, o_resp(r).frames[1]))
@@ -90,7 +90,7 @@ pub open spec fn packets(r: Run, n: nat) -> Seq<Pkt> {
         Seq::empty()
     } else if n <= 6 {
         x1
-    } else if n <= 12 {
+    } else if n <= 13 {
         x2
     } else {
         x2.push(pkt_of(r.t3, r.from, o_resp(r)))
@@ -121,13 +121,13 @@ pub proof fn lemma_when(r: Run, n: nat)
     }
 }
 
-/// An act is one of the fifteen.
+/// An act is one of the sixteen.
 pub proof fn lemma_each(i: int)
     requires
-        0 <= i < 15,
+        0 <= i < 16,
     ensures
         i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8 || i == 9 || i == 10 || i == 11 || i == 12 || i
-            == 13 || i == 14,
+            == 13 || i == 14 || i == 15,
 {
 }
 
@@ -147,6 +147,15 @@ proof fn lemma_frs_two(k: PacketKind, pn: u64, now: u64, r: Run, fs: Seq<SpecFra
         frs(k, pn, now, r.from, fs) == Seq::empty().push(fr(k, pn, now, r, fs[0])).push(fr(k, pn, now, r, fs[1])),
 {
     assert(frs(k, pn, now, r.from, fs) =~= Seq::empty().push(fr(k, pn, now, r, fs[0])).push(fr(k, pn, now, r, fs[1])));
+}
+
+proof fn lemma_frs_three(k: PacketKind, pn: u64, now: u64, r: Run, fs: Seq<SpecFrame>)
+    requires
+        fs.len() == 3,
+    ensures
+        frs(k, pn, now, r.from, fs) == Seq::empty().push(fr(k, pn, now, r, fs[0])).push(fr(k, pn, now, r, fs[1])).push(fr(k, pn, now, r, fs[2])),
+{
+    assert(frs(k, pn, now, r.from, fs) =~= Seq::empty().push(fr(k, pn, now, r, fs[0])).push(fr(k, pn, now, r, fs[1])).push(fr(k, pn, now, r, fs[2])));
 }
 
 pub proof fn lemma_got(r: Run, n: nat)
@@ -169,7 +178,7 @@ pub proof fn lemma_got(r: Run, n: nat)
         lemma_each(m as int);
         lemma_frs_one(PacketKind::Initial, r.p.pn, r.t1, r, r.p.frames);
         lemma_frs_two(PacketKind::Handshake, 0, r.t2, r, c_fin(r).frames);
-        lemma_frs_two(PacketKind::OneRtt, 0, r.t3, r, c_get(r).frames);
+        lemma_frs_three(PacketKind::OneRtt, 0, r.t3, r, c_get(r).frames);
         lemma_frs_two(PacketKind::OneRtt, 1, r.t4, r, c_close(r).frames);
         assert(frames_in(hist(r), upto(r, n)) =~= got(r, n));
     }

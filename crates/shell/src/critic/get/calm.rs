@@ -52,7 +52,7 @@ pub proof fn lemma_req_bytes(r: Run, n: nat)
     if n >= 9 {
         lemma_got(r, n);
         let g = got(r, n);
-        reveal_with_fuel(stream_chunks, 8);
+        reveal_with_fuel(stream_chunks, 9);
         assert(g.drop_last().len() == g.len() - 1);
         lemma_one_chunk(r.req);
         let e = Seq::<(nat, Seq<u8>)>::empty();
@@ -72,7 +72,7 @@ pub proof fn lemma_ctrl_bytes(r: Run, n: nat)
     if n >= 9 {
         lemma_got(r, n);
         let g = got(r, n);
-        reveal_with_fuel(stream_chunks, 8);
+        reveal_with_fuel(stream_chunks, 9);
         assert(g.drop_last().len() == g.len() - 1);
         lemma_one_chunk(c_ctrl());
         let e = Seq::<(nat, Seq<u8>)>::empty();
@@ -171,7 +171,7 @@ proof fn lemma_uncritical(r: Run, n: nat)
     lemma_got(r, n);
     let g = got(r, n);
     assert forall|i: int| 0 <= i < g.len() implies !((#[trigger] g[i]).f is ResetStream) && !(g[i].f is StopSending) by {
-        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6);
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
     }
 }
 
@@ -330,10 +330,12 @@ proof fn lemma_act_calm(r: Run, n: nat, i: int, c: u64)
             } else if i == 8 && j == 4 {
                 assert(all.take(4) =~= got(r, 8).push(got(r, 12)[3]));
                 lemma_req_fine(r, no_id, c);
-            } else if i == 14 && j == 5 {
+            } else if i == 8 && j == 5 {
+                assert(s[3].k is OneRtt && s[3].pn == 0);
+            } else if i == 15 && j == 6 {
                 assert(s[5].k is OneRtt && s[5].pn == 1);
             } else {
-                assert(i == 0 && j == 0 || i == 4 && j == 2 || i == 14 && j == 6);
+                assert(i == 0 && j == 0 || i == 4 && j == 2 || i == 15 && j == 7);
             }
         }
     }
@@ -360,7 +362,7 @@ proof fn lemma_quic_calm(r: Run, n: nat, c: u64)
 /// The connection is not ending until the client's close is opened.
 pub proof fn lemma_calm(r: Run, n: nat)
     requires
-        n <= 14,
+        n <= 15,
         within(r, n),
         calm_run(r),
     ensures

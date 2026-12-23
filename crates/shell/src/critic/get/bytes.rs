@@ -89,6 +89,17 @@ pub proof fn lemma_unpadded_two(fs: Seq<SpecFrame>)
     assert(non_padding(fs) =~= fs);
 }
 
+pub proof fn lemma_unpadded_three(fs: Seq<SpecFrame>)
+    requires
+        fs.len() == 3,
+        !(fs[0] is Padding) && !(fs[1] is Padding) && !(fs[2] is Padding),
+    ensures
+        non_padding(fs) == fs,
+{
+    lemma_unpadded_two(fs.skip(1));
+    assert(non_padding(fs) =~= fs);
+}
+
 /// A packet the client protected is `p` to us.
 pub proof fn lemma_holds_one(q: SpecOutPacket, key: SpecKeyPair, p: SpecPlain)
     requires
@@ -136,15 +147,19 @@ pub proof fn lemma_holds(q: SpecOutPacket, key: SpecKeyPair)
     requires
         protect_ok(q),
         q.pn < 10 && q.pn_len == 4,
-        q.frames.len() == 2,
-        forall|i: int| 0 <= i < 2 ==> !((#[trigger] q.frames[i]) is Padding) && !(q.frames[i] is HandshakeDone),
+        2 <= q.frames.len() <= 3,
+        forall|i: int| 0 <= i < q.frames.len() ==> !((#[trigger] q.frames[i]) is Padding) && !(q.frames[i] is HandshakeDone),
         q.kind is OneRtt ==> q.dcid.len() == LOCAL_CID_LEN,
         out_packet_len(q) <= 1200,
     ensures
         holds(rfc_protect(q, key.rx), key, crate::critic::get::run::plain(q)),
         rfc_protect(q, key.rx).len() == out_packet_len(q),
 {
-    lemma_unpadded_two(q.frames);
+    if q.frames.len() == 2 {
+        lemma_unpadded_two(q.frames);
+    } else {
+        lemma_unpadded_three(q.frames);
+    }
     lemma_holds_one(q, key, crate::critic::get::run::plain(q));
 }
 

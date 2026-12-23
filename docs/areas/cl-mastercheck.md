@@ -134,7 +134,7 @@ Against `master::accounts` (`critic/master_runs.rs`), whatever account is offere
 | Boot, clock, pool, the client Initial of RFC 9001 Appendix A.2 (its packet, keys and size; any 241 bytes of CRYPTO data) | accepted, with the connection it begins | `hello::lemma_good_first_packet` |
 | That run with CRYPTO data that begins no ClientHello, and the server's answer: one Initial with the alert 0x10a in a CONNECTION_CLOSE, its IDs and reset token drawn from the pool | accepted | `alert::lemma_good_alert` |
 | That run, then the closing period of 3,072,000 µs (three probe timeouts, no round trip measured yet) slept through and the state dropped: a connection from birth to end | accepted | `goodbye::lemma_good_end` |
-| A whole connection (`critic/get/`): Appendix A.2's Initial, the server's flight in 1200 bytes, the client's Finished, HANDSHAKE_DONE with the SETTINGS, the client's control stream and one GET, its response, a sleep of up to 1 ms, the client's close with H3_NO_ERROR; 16 events, 15 acts, every datagram the protection of its packets | accepted | `get::built::lemma_good_get_wire`, `get::built::lemma_good_get_page` |
+| A whole connection (`critic/get/`): Appendix A.2's Initial, the server's flight in 1200 bytes, the client's Finished, HANDSHAKE_DONE with the SETTINGS, the client's control stream, one GET and its ACK of HANDSHAKE_DONE, which is counted (`Acked`), its response, a sleep of up to 1 ms, the client's close with H3_NO_ERROR; 16 events, 16 acts, every datagram the protection of its packets | accepted | `get::built::lemma_good_get_wire`, `get::built::lemma_good_get_page` |
 | A datagram sent before any of 1200 bytes came, and no Version Negotiation answer | rejected | `lemma_master_unprompted_send_rejects` |
 | A clock that runs back | rejected | `lemma_master_clock_back_rejects` |
 | A datagram whose time is not its turn's | rejected | `lemma_master_free_time_rejects` |
@@ -144,7 +144,8 @@ the ClientHello and the Finished, and puts out the keys: no proof can run X25519
 request is one `reply_to` answers with those bytes) and room within both sides' limits. `http_good` holds of ten real bytes, `GET
 https://a/`, and the 200 with the page, for a certificate that names `a` (`get::built::lemma_good_get_page`). It sleeps once, on
 an open connection, for at most 1 ms (`get::asleep::lemma_asleep`: every clause of `asleep_ok` can be met at once); a sleep to
-the real probe timeout is not shown. The client sends no ACK that the server counts (`Acked`).
+the real probe timeout is not shown. No packet is lost and no probe goes: `Lost`,
+`Pto` and `Persist` have no accepting run.
 
 After a client has connected, one bad step per rule (`critic/master_rejects.rs`), rejected whatever the connection's account
 was: a replayed packet, a packet number used twice, more than three times the bytes of an unvalidated address, bytes that are

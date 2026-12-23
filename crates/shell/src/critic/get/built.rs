@@ -107,6 +107,32 @@ proof fn lemma_shape(q: SpecOutPacket)
     lemma_plain_len(q.frames[0]);
 }
 
+/// The packet with the request, of three frames.
+proof fn lemma_shape_get(r: Run)
+    requires
+        roomy_run(r),
+        sized(r),
+        forall|i: int| 0 <= i < 3 ==> is_plain(#[trigger] c_get(r).frames[i]) && frame_permitted(spec_frame_type(c_get(r).frames[i]), PacketKind::OneRtt),
+    ensures
+        protect_ok(c_get(r)),
+        out_packet_len(c_get(r)) <= 1200,
+{
+    let q = c_get(r);
+    let fs = q.frames;
+    let t = SpecOutPacket { frames: fs.skip(1), ..q };
+    assert(t.frames[0] == fs[1] && t.frames[1] == fs[2]);
+    assert forall|i: int| 0 <= i < 2 implies is_plain(#[trigger] t.frames[i]) && frame_permitted(spec_frame_type(t.frames[i]), q.kind) by {
+        assert(t.frames[i] == fs[i + 1]);
+    }
+    lemma_two_len(t);
+    lemma_plain_len(fs[0]);
+    assert(spec_frames_bytes(fs) == spec_frame_bytes(fs[0]) + spec_frames_bytes(fs.skip(1)));
+    assert forall|i: int| 0 <= i < 3 implies quic::frame::frame_wf(#[trigger] fs[i]) by {
+        lemma_plain_len(fs[i]);
+    }
+    assert(quic::payload::frames_sendable(fs, q.kind));
+}
+
 /// The frame types of the run, where they stand.
 proof fn lemma_permitted(k: PacketKind, f: SpecFrame)
     requires
@@ -130,7 +156,7 @@ proof fn lemma_client_shapes(r: Run)
     lemma_preamble_len();
     lemma_all_plain(r);
     lemma_shape(c_fin(r));
-    lemma_shape(c_get(r));
+    lemma_shape_get(r);
     lemma_shape(c_close(r));
 }
 
@@ -178,7 +204,7 @@ proof fn lemma_all_plain(r: Run)
     assert forall|q: SpecOutPacket, i: int| #![trigger q.frames[i]]
         (q == o_hello(r) || q == o_flight(r) || q == o_done(r) || q == o_resp(r) || q == c_fin(r) || q == c_get(r) || q == c_close(r)) && 0 <= i
             < q.frames.len() implies is_plain(q.frames[i]) && frame_permitted(spec_frame_type(q.frames[i]), q.kind) && plain_len(q.frames[i]) <= 1100 by {
-        assert(i == 0 || i == 1);
+        assert(i == 0 || i == 1 || i == 2);
         assert(is_plain(q.frames[i]));
         lemma_permitted(q.kind, q.frames[i]);
     }
@@ -235,8 +261,8 @@ proof fn lemma_holds_as(d: Seq<u8>, q: SpecOutPacket, key: quic::aead::SpecKeyPa
         shut_as(d, q, key),
         protect_ok(q),
         q.pn < 10 && q.pn_len == 4,
-        q.frames.len() == 2,
-        forall|i: int| 0 <= i < 2 ==> !((#[trigger] q.frames[i]) is Padding) && !(q.frames[i] is HandshakeDone),
+        2 <= q.frames.len() <= 3,
+        forall|i: int| 0 <= i < q.frames.len() ==> !((#[trigger] q.frames[i]) is Padding) && !(q.frames[i] is HandshakeDone),
         q.kind is OneRtt ==> q.dcid.len() == quic::cid::LOCAL_CID_LEN,
         out_packet_len(q) <= 1200,
     ensures

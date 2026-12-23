@@ -144,6 +144,7 @@ pub open spec fn c_get(r: Run) -> SpecOutPacket {
         seq![
             SpecFrame::Stream { stream_id: 2, offset: 0, data: c_ctrl(), fin: false },
             SpecFrame::Stream { stream_id: 0, offset: 0, data: r.req, fin: true },
+            one(0),
         ],
         0,
     )
@@ -216,7 +217,7 @@ pub open spec fn cut(r: Run) -> Run {
 
 /// The history has what the first `n` acts are about.
 pub open spec fn within(r: Run, n: nat) -> bool {
-    n <= 15 && (r.short ==> n <= 13)
+    n <= 16 && (r.short ==> n <= 14)
 }
 
 /// How long the server sleeps at most once the response is out: a millisecond, which no timer of RFC 9002 §6 is shorter than.
@@ -259,11 +260,13 @@ pub open spec fn act(r: Run, i: int) -> Act {
     } else if i == 11 {
         Act::Reply { id: 0 }
     } else if i == 12 {
-        Act::Sent { at: 12, ps: just(o_resp(r)), gens: Seq::empty().push(0) }
+        Act::Acked { k: PacketKind::OneRtt, pn: 0, grow: false }
     } else if i == 13 {
+        Act::Sent { at: 12, ps: just(o_resp(r)), gens: Seq::empty().push(0) }
+    } else if i == 14 {
         Act::Tick { at: 13 }
     } else {
-        Act::Opened { at: 15, off: 0, gen: 0, seen: 14, p: plain(c_close(r)) }
+        Act::Opened { at: 15, off: 0, gen: 0, seen: 15, p: plain(c_close(r)) }
     }
 }
 
@@ -279,7 +282,7 @@ pub open spec fn life(r: Run) -> Life {
         out: Map::empty().insert(0, r.resp).insert(3, ctrl_preamble()),
         tokens: Map::empty().insert(0, (2, 8)),
         chals: Map::empty(),
-        acts: upto(r, 15),
+        acts: upto(r, 16),
     }
 }
 
@@ -288,11 +291,11 @@ pub proof fn lemma_upto(r: Run, n: nat)
         upto(r, n + 1).len() == n + 1,
         upto(r, n + 1).last() == act(r, n as int),
         upto(r, n + 1).drop_last() == upto(r, n),
-        n <= 15 ==> life(r).acts.take(n as int) == upto(r, n),
+        n <= 16 ==> life(r).acts.take(n as int) == upto(r, n),
 {
     assert(upto(r, n + 1).drop_last() =~= upto(r, n));
-    if n <= 15 {
-        assert(upto(r, 15).take(n as int) =~= upto(r, n));
+    if n <= 16 {
+        assert(upto(r, 16).take(n as int) =~= upto(r, n));
     }
 }
 
