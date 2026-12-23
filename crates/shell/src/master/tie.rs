@@ -271,6 +271,23 @@ proof fn lemma_packets_split(ps: Seq<SpecOutPacket>, j: int)
     }
 }
 
+/// The item at `i` of `f` stands in `a + (b + f + r)` right after `a + b + f.take(i)`.
+#[verifier::spinoff_prover]
+proof fn lemma_at_cat(a: Seq<SpecFrame>, b: Seq<SpecFrame>, f: Seq<SpecFrame>, r: Seq<SpecFrame>, i: int)
+    requires
+        0 <= i < f.len(),
+    ensures
+        ({
+            let (s, fs) = (a + b + f.take(i), a + (b + f + r));
+            s.len() < fs.len() && fs.take(s.len() as int) == s && fs[s.len() as int] == f[i]
+        }),
+{
+    let (s, fs) = (a + b + f.take(i), a + (b + f + r));
+    assert(fs =~= s + (f.skip(i) + r));
+    assert(f.skip(i)[0] == f[i]);
+    assert(fs.take(s.len() as int) =~= s);
+}
+
 /// Where frame `i` of packet `j` of datagram `m` stands among the frames sent: after exactly those before it.
 pub proof fn lemma_place(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, m: int, now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int, i: int)
     requires
@@ -299,9 +316,7 @@ pub proof fn lemma_place(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, m: int, now: u64,
     assert(fs == log_frames(log) + packets_frames(ps));
     lemma_packets_split(ps, j);
     let r = choose|r: Seq<SpecFrame>| packets_frames(ps) == #[trigger] (packets_frames(ps.take(j)) + f + r);
-    assert(fs =~= s + (f.skip(i) + r));
-    assert(f.skip(i)[0] == f[i]);
-    assert(fs.take(s.len() as int) =~= s);
+    lemma_at_cat(log_frames(log), packets_frames(ps.take(j)), f, r, i);
 }
 
 // ---- B9: the client's limits (RFC 9000 §4) ----
