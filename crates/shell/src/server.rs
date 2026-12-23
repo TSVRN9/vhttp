@@ -406,29 +406,136 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         wipe579(&mut pool);
         wipe579(&mut more);
         assert(pool@ == zeroed(579) && more@ == zeroed(579));
-        let ghost v4 = u.view();
         let ghost used: nat = if X_TURN() >= b.n() {
             (X_TURN() - b.n()) as nat
         } else {
             0
         };
-        let ghost mut sched2 = sched@;
+        proof {
+            lemma_reads_tied(old(io).seen(), v0.hist, s.held_spec());
+        }
+        Self::turned(
+            Ghost(s), u, cfg, now, dgrams_next2, timer_at, Ghost(used), Ghost(run2), Ghost(runt), Ghost(run4), Ghost(units2), Ghost(unitst), Ghost(units4),
+            Ghost(v2), Ghost(vt), Ghost(e1), Ghost(e2), Ghost(p0), Ghost(q0), Ghost(last), rx, held,
+        )
+    }
+
+    /// A turn's end: the server after its two halves, and what the turn did, each clause as `turn` has it.
+    #[verifier::spinoff_prover]
+    fn turned(
+        Ghost(s): Ghost<Self>,
+        u: U,
+        cfg: core::marker::PhantomData<&'a ServerConfig>,
+        now: u64,
+        dgrams_next2: bool,
+        timer_at: u64,
+        Ghost(used): Ghost<nat>,
+        Ghost(run2): Ghost<Seq<SpecServer>>,
+        Ghost(runt): Ghost<Seq<SpecServer>>,
+        Ghost(run4): Ghost<Seq<SpecServer>>,
+        Ghost(units2): Ghost<Seq<Unit>>,
+        Ghost(unitst): Ghost<Seq<Unit>>,
+        Ghost(units4): Ghost<Seq<Unit>>,
+        Ghost(v2): Ghost<SpecServer>,
+        Ghost(vt): Ghost<SpecServer>,
+        Ghost(e1): Ghost<Ev>,
+        Ghost(e2): Ghost<Ev>,
+        Ghost(p0): Ghost<Seq<u8>>,
+        Ghost(q0): Ghost<Seq<u8>>,
+        Ghost(last): Ghost<Turn>,
+        rx: Box<[u8; MAX_RECV]>,
+        held: Option<(usize, Addr)>,
+    ) -> (r: Self)
+        requires
+            s.inv(),
+            timer_at == s.timer_at,
+            u.wf(),
+            held matches Some((len, _)) ==> len <= MAX_RECV,
+            // the run through the turn's two halves
+            ran(s.run@, s.units@, run2, units2, None) && ran(run2, units2, runt, unitst, None),
+            ran(runt, unitst, run4, units4, Some(last)),
+            explained(u.view(), run4, units4),
+            flushed(run4, units4, run4.len() - 1),
+            v2 == (SpecServer { hist: s.view().hist.push(e1).push(e2), last_now: now, ..s.view() }),
+            e1 matches Ev::Clock { now: at, .. } && at == now,
+            e1 matches Ev::Clock { slept, .. } && slept_ok(s.view(), slept),
+            e2 == (Ev::Rand { bytes: p0 + q0 }),
+            p0.len() == RAND_POOL && q0.len() == RAND_POOL,
+            timer_half(v2, vt),
+            half_left(v2, vt),
+            cids_after(v2.route, vt.route, p0),
+            if last.src is Timer {
+                u.view() == vt && last.pumped is None && !last.starved && pools_clash(p0, q0)
+            } else {
+                work_tied(vt, u.view(), now, q0, last, timer_due(v2, now))
+            },
+            // what they keep
+            told_kept(s.view(), u.view()),
+            u.view().cfg == s.view().cfg,
+            u.view().last_now == now,
+            turn_fair(s.view().backlog, s.dgrams_next, timer_due(s.view(), now), last, u.view().backlog, dgrams_next2),
+            timer_due(s.view(), now) && now < u64::MAX ==> woke_ok(s.view(), u.view()),
+            slot_looked(s.view(), u.view(), timer_at),
+            server_ok(u.view().hist, u.view().cfg),
+            turn_events_ok(s.view().hist, u.view().hist, s.view().last_now),
+            u.view().hist[s.view().hist.len() as int] == e1,
+            sleep_ok(s.view(), last.ask),
+            used <= x_turn(turn_in(s.view().hist, u.view().hist), turn_out(s.view().hist, u.view().hist), s.view().size),
+            used <= X_TURN(),
+        ensures
+            r.hist().len() >= s.hist().len(),
+            r.hist().take(s.hist().len() as int) == s.hist(),
+            server_ok(r.hist(), r.cfg_spec()),
+            r.cfg_spec() == s.cfg_spec(),
+            turn_events_ok(s.hist(), r.hist(), s.now_spec()),
+            r.mem_len() <= MEM_TOTAL(),
+            mem_shipped(r.view(), r.mem_len()),
+            r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
+            r.last_used() <= X_TURN(),
+            accounted(r.hist(), r.cfg_spec()),
+            mem_bounded(r.res()),
+            params_ok(r.cfg_spec()),
+            key_drawn(r.hist(), r.cfg_spec()),
+            cost_ok(r.hist(), r.res()),
+            timers_armed(r.view()),
+            rested(r.view()),
+            r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
+            r.hist()[s.hist().len() as int] matches Ev::Clock { slept, .. } && slept_ok(s.view(), slept),
+            sleep_ok(s.view(), r.sched().ts.last().ask),
+            run_step(s.sched(), r.sched(), timer_due(s.view(), r.now_spec())),
+            turn_tied(s.view(), r.view(), r.sched().ts.last()),
+            run_at(r.sched(), r.view(), r.next_spec()),
+            sched_real(r.sched(), r.view()),
+            backlog_served(r.sched()),
+            ended_dropped(r.sched()),
+            socket_asked(r.sched()),
+            told_kept(s.view(), r.view()),
+            forall|c: ConnId| #[trigger] r.view().slots.contains_key(c) ==> c < MAX_CONNS,
+            // what `turn` says of `io` rests on these
+            r.view() == u.view(),
+            r.held_spec() == waiting(held, rx@),
+            r.sched().ts.last() == last,
+            asks_of(r.sched().ts) == asks_of(s.sched().ts) + ask_seq(last.ask),
+            placed(s.sched()) && (last.ask matches Some(a) ==> a.after == reads_of(s.hist()).len()) ==> placed(r.sched()),
+    {
+        let ghost (v0, v4) = (s.view(), u.view());
+        let ghost mut sched2 = s.sched@;
         proof {
             u.lemma_wf();
-            lemma_slot_push(sched@.ts, last);
-            lemma_turn_kept(v0, v4, run4, units4, steps@, used, u.mem_len(), u.tables_mem());
+            s.u.lemma_wf();
+            lemma_slot_push(s.sched@.ts, last);
+            lemma_turn_kept(v0, v4, run4, units4, s.steps@, used, u.mem_len(), u.tables_mem());
             sched2 = lemma_sched_turn(
-                sched@, run@, run2, runt, run4, units@, units2, unitst, units4, v0, v2, vt, v4, e1, e2, now, p0, q0, last, dgrams_next, dgrams_next2,
+                s.sched@, s.run@, run2, runt, run4, s.units@, units2, unitst, units4, v0, v2, vt, v4, e1, e2, now, p0, q0, last, s.dgrams_next, dgrams_next2,
             );
-            lemma_turn_src(v0.backlog, dgrams_next, timer_due(v0, now), last, v4.backlog, dgrams_next2);
-            lemma_reads_tied(old(io).seen(), v0.hist, s.held_spec());
+            lemma_turn_src(v0.backlog, s.dgrams_next, timer_due(v0, now), last, v4.backlog, dgrams_next2);
         }
         let timer_at2 = if timer_at + 1 >= MAX_CONNS as u64 {
             0
         } else {
             timer_at + 1
         };
-        Self::seated(u, cfg, now, dgrams_next2, timer_at2, Ghost(sched2), Ghost(used), Ghost(steps@.push(used)), Ghost(run4), Ghost(units4), rx, held)
+        Self::seated(u, cfg, now, dgrams_next2, timer_at2, Ghost(sched2), Ghost(used), Ghost(s.steps@.push(used)), Ghost(run4), Ghost(units4), rx, held)
     }
 
     /// The server of these parts: the type invariant, proved apart from what a turn says of them.
