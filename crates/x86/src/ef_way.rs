@@ -79,7 +79,7 @@ pub open spec fn leaves(w: Side, bd: Body, t: TerminatorKind, n1: Seq<Node>, ws:
 /// **The terminator on terms**: undefined, one of the ways `ws`, or, if `die`, a panic.
 #[verifier::opaque]
 pub open spec fn term_goes(w: Side, bd: Body, t: TerminatorKind, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, ws: Seq<Mw>, die: bool) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) ==> exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, t, n1, ws, die, b, p, ch1, o)
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && roomy(b) ==> exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, t, n1, ws, die, b, p, ch1, o)
 }
 
 // ---- the statements ----
@@ -178,7 +178,7 @@ proof fn lemma_block_at(w: Side, bd: Body, k: BasicBlock, n1: Seq<Node>, f1: Seq
     requires
         p.c.stk.len() > 0, ({ let f = p.c.stk.last(); f.inst < w.m.insts@.len() && w.m.insts@[f.inst as int].body == Some(bd) && f.bb < bd.blocks@.len() && bd.blocks@[f.bb as int] == k }),
         comes(w, ran(w, bd, p, k.statements@, k.statements@.len()), n1, f1, st1, b, p, ch1, v1, o),
-        term_goes(w, bd, k.terminator.kind, n1, f1, st1, n2, ws, die),
+        term_goes(w, bd, k.terminator.kind, n1, f1, st1, n2, ws, die), roomy(b),
     ensures exists|ch2: Ch| ch_le(p.ch, ch2) && #[trigger] mir_end(w, n2, ws, die, b, p, ch2),
 {
     let r0 = ran(w, bd, p, k.statements@, k.statements@.len());
@@ -227,7 +227,7 @@ pub proof fn thm_block(w: Side, bd: Body, k: BasicBlock, n0: Seq<Node>, f0: Seq<
 {
     reveal(mir_goes);
     reveal(stmts_go);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] mir_end(w, n2, ws, die, b, p, ch1) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && roomy(b) implies exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] mir_end(w, n2, ws, die, b, p, ch1) by {
         let (ch1, v1, o) = choose|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
             #[trigger] comes(w, ran(w, bd, p, k.statements@, k.statements@.len()), n1, f1, st1, b, p, ch1, v1, o);
         assert(fr_ok(v, n0, b.q, st.frs@[st.frs@.len() - 1], p.c.stk[b.low.len() + (st.frs@.len() - 1)]));

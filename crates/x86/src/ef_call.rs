@@ -1,6 +1,8 @@
 //! **A call** (docs/x86/calls.md §2.4): a piece ends at the entry of a function that the code called. CALL is a step of the machine like any other (`tv_step_call::sym_call`), and so
 //! is MIR's call, which puts an activation on the stack. The end of the piece is then a pair of two states: that of the caller, which waits from now on (`Site`), and that of the
 //! callee's entry (`Stop`). The mark of `SSt` divides MIR's activations and private objects into theirs.
+#[cfg(verus_keep_ghost)]
+use crate::ef_place::lemma_owned;
 use crate::abi::Layout;
 use crate::ef_act::*;
 use crate::ef_cut::*;
@@ -204,17 +206,15 @@ proof fn lemma_area_parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt
 {
 }
 
-/// The area lent to the caller lies above its return address.
-proof fn lemma_area_top(t: Tab, we: We, f: nat, b: Bk)
-    requires footing(t, we, f, b),
-    ensures ({
-        let u = t.funs[f as int];
-        &&& b.lay.stk == u.g.stk && b.lay.stk <= b.lay.rsp && b.lay.rsp + 8 <= u64::MAX && b.sees == u.sees && (u.area matches Some(n) ==> b.q.vars[V_GPR + 7] + n <= u64::MAX)
-        &&& forall|x: u64| #[trigger] b.lent.contains(x) <==> (u.area matches Some(n) && b.q.vars[V_GPR + 7] <= x < b.q.vars[V_GPR + 7] + n)
-        &&& forall|x: u64| #[trigger] b.lent.contains(x) ==> x >= b.lay.rsp + 8
-    }),
+proof fn lemma_stands_of(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
+    ensures
+        sizes(t, c, x, m, st), parts(t, c, x, ns, b.q, m, st), stands(t, we, t.sites[x.t as int].f as nat, b.lay, b.q.vars, b.lent, b.since),
+        val(ns, b.q, m.g@[4]) == b.lay.rsp - x.d, b.q.vars[V_RSP as int] == b.lay.rsp, b.sees == t.funs[t.sites[x.t as int].f as int].sees, b.lay.rsp + 8 <= u64::MAX,
 {
-    reveal(stands);
+    hide(crate::elf::loaded);
+    hide(sizes);
+    hide(parts);
 }
 
 /// The bytes lent: where the check says.
@@ -227,22 +227,11 @@ proof fn lemma_area(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: S
         &&& t.funs[c.f as int].area matches Some(k) ==> tv(t, a, site(t, a).area) == ar && area_right(fun(t, a), x, b, ar, k)
     }),
 {
-    let vs = next_vars(ns, b.q, x.ids@);
-    lemma_area_vals(t, we, c, x, ns, m, st, b);
-    assert(vars_at(ns, b.q, x.ids@) == q_of(vs));
-}
-
-proof fn lemma_area_vals(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk)
-    requires
-        sizes(t, c, x, m, st), parts(t, c, x, ns, b.q, m, st), footing(t, we, t.sites[x.t as int].f as nat, b), val(ns, b.q, m.g@[4]) == b.lay.rsp - x.d, b.q.vars[V_RSP as int] == b.lay.rsp,
-    ensures ({
-        let (s, u, ar) = (t.sites[x.t as int], t.funs[t.sites[x.t as int].f as int], val(ns, b.q, m.g@[7]));
-        &&& val(s.a.ns@, vars_at(ns, b.q, x.ids@), s.m.g@[4]) == b.lay.rsp - x.d + 8 && c.f == s.to
-        &&& t.funs[c.f as int].area matches Some(k) ==> val(s.a.ns@, vars_at(ns, b.q, x.ids@), s.area) == ar && area_right(u, x, b, ar, k)
-    }),
-{
+    hide(enters_x);
+    lemma_stands_of(t, we, c, x, ns, m, st, b, v, p);
     lemma_area_parts(t, c, x, ns, m, st, b.q);
-    lemma_area_top(t, we, t.sites[x.t as int].f as nat, b);
+    reveal(stands);
+    assert(t.funs[t.sites[x.t as int].f as int].g.stk <= t.funs[t.sites[x.t as int].f as int].need) by { reveal(fun_ok); }
     if let Some(k) = t.funs[c.f as int].area { lemma_area_in(t.funs[t.sites[x.t as int].f as int], x, b, val(ns, b.q, m.g@[7]), k); }
 }
 
@@ -266,6 +255,9 @@ proof fn lemma_act_slots(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, 
     requires enters_x(t, we, c, x, ns, m, st, b, v, p),
     ensures ({ let a = act_of(x, ns, st, b, v); forall|i: int| 0 <= i < site(t, a).m.stk@.len() ==> slot_apart(t, a, #[trigger] site(t, a).m.stk@[i]) }),
 {
+    hide(parts);
+    hide(mir_ok);
+    hide(footing);
     let a = act_of(x, ns, st, b, v);
     lemma_lent(t, we, c, x, ns, m, st, b, v, p);
     lemma_area(t, we, c, x, ns, m, st, b, v, p);
@@ -318,6 +310,7 @@ proof fn lemma_act_mir(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
         lemma_fr_next(v, x.ps@, sa, r1, r1, s.st.frs@[i], ns, b.q, st.frs@[i], p.c.stk[lo + i]);
     }
     lemma_obs_next(v, x.ps@, sa, r1, r1, s.st, ns, b.q, st);
+    lemma_owned(v, v_next(v, x.ps@));
     assert(fr_ok(v, ns, b.q, st.frs@[n], p.c.stk[lo + n]));
 }
 
@@ -679,7 +672,7 @@ proof fn lemma_mac_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, m
 
 /// MIR is at the callee's first block.
 proof fn lemma_mir_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
-    requires enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s), told(v, p.ch.nu, p.s.mem),
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s), told(v, p.ch.nu, p.s.mem), pinned(b_in(t, x, ns, m, st, b, v, p)),
     ensures mir_ok(c.a.ns@, c.st, b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), p), facts_ok(c.a.ns@, b_in(t, x, ns, m, st, b, v, p).q, c.facts@),
 {
     let (b2, v2, ca) = (b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), c.a.ns@);
@@ -706,6 +699,7 @@ proof fn lemma_calm_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
     let (b2, v2, a) = (b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), act_of(x, ns, st, b, v));
     let o = st.mark.1 as int;
     assert forall|i: int| 0 <= i < v2.ob.len() implies #[trigger] v2.ob[i] >= b2.since && v.ob.contains(v2.ob[i]) by { assert(v2.ob[i] == v.ob[x.ps2@[i] as int] && x.ps2@[i] >= o); }
+    lemma_owned(v, v2);
     assert forall|k: nat| #[trigger] b2.rest.contains(k) implies k < v.mem.objs.len() && private(v.mem, v.l, k) && !v2.ob.contains(k) by {
         if a.ob.contains(k) {
             let i = choose|i: int| 0 <= i < a.ob.len() && a.ob[i] == k;
@@ -758,6 +752,7 @@ pub proof fn thm_enter(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, 
     lemma_foot_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_may_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_mac_in(t, we, w, c, x, ns, m, st, b, v, p);
+    lemma_pinned(w, t.funs[c.f as int].g, c.a.ns@, c.m, b2, p);
     lemma_mir_in(t, we, c, x, ns, m, st, b, v, p);
     let (acts, stk) = choose|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts);
     assert(starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts)) by { reveal(begun); }

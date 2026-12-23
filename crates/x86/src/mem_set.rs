@@ -558,7 +558,25 @@ proof fn set1_body(z: Fix, s: MState, x: nat) -> (s4: MState)
     s4
 }
 
+/// The first byte, then the rest: all.
+#[verifier::spinoff_prover]
+proof fn fill_more(s: MState, h: MState, b: MState, e: MState, x: nat)
+    requires
+        s.gpr[2] >= 1, s.gpr[7] + s.gpr[2] <= 0x1_0000_0000_0000_0000, s.gpr.len() == 16, h == (MState { rip: h.rip, flags: h.flags, ..s }),
+        filled(h, b, s.gpr[7], 1, x, wrap(s.gpr[7] + 1), (s.gpr[2] - 1) as u64), filled(b, e, b.gpr[7], b.gpr[2] as nat, x, wrap(b.gpr[7] + b.gpr[2]), 0),
+    ensures filled(s, e, s.gpr[7], s.gpr[2] as nat, x, wrap(s.gpr[7] + s.gpr[2]), 0),
+{
+    let (d, n) = (s.gpr[7], s.gpr[2]);
+    assert(b.gpr[7] == wrap(d + 1) && b.gpr[2] == n - 1);
+    assert(wrap(wrap(d + 1) + (n - 1)) == wrap(d + n));
+    assert(e.gpr =~= s.gpr.update(7, wrap(d + n)).update(2, 0));
+    assert forall|w: u64| #[trigger] e.mem[w] == if d <= w < d + n { x as u8 } else { s.mem[w] } by {
+        assert(b.mem[w] == if d <= w < d + 1 { x as u8 } else { h.mem[w] });
+    }
+}
+
 /// The byte loop: it fills the `n` bytes left and leaves at the RET.
+#[verifier::spinoff_prover]
 proof fn loop1(z: Fix, s: MState, x: nat) -> (r: (nat, MState))
     requires loop_ok(z, s, x), s.rip == pc(z, 0x28),
     ensures
@@ -567,6 +585,10 @@ proof fn loop1(z: Fix, s: MState, x: nat) -> (r: (nat, MState))
         filled(s, r.1, s.gpr[7], s.gpr[2] as nat, x, wrap(s.gpr[7] + s.gpr[2]), 0),
     decreases s.gpr[2],
 {
+    hide(code_in);
+    hide(set_code);
+    hide(writable);
+    hide(mapped);
     let (d, n) = (s.gpr[7], s.gpr[2]);
     let h = set1_head(z, s);
     let th = seq![lp(z.at, 0x28), lp(z.at, 0x2b), taken(n == 0)];
@@ -581,7 +603,7 @@ proof fn loop1(z: Fix, s: MState, x: nat) -> (r: (nat, MState))
         lemma_goesa_trans(z, s, h, b, th, 2, tb, 4);
         lemma_goesa_trans(z, s, b, e, th + tb, 6, set1(z.at, wrap(d + 1), (n - 1) as u64), m);
         assert(th + tb + set1(z.at, wrap(d + 1), (n - 1) as u64) =~= set1(z.at, d, n));
-        assert(e.gpr =~= s.gpr.update(7, wrap(d + n)).update(2, 0));
+        fill_more(s, h, b, e, x);
         ((6 + m) as nat, e)
     }
 }
@@ -766,72 +788,21 @@ proof fn set_entry(z: Fix, s: MState) -> (s4: MState)
     s4
 }
 
-/// The leaks of the five parts.
+/// Both loops' bytes are all.
 #[verifier::spinoff_prover]
-proof fn set_trace(z: Fix, s: MState, a: MState, b: MState, c: MState, t: MState, m8: nat, m1: nat)
+proof fn set_bytes(s: MState, a: MState, b: MState, c: MState, d: u64, n: u64, x: nat)
     requires
-        ({
-            let (d, n) = (s.gpr[7], s.gpr[2]);
-            &&& goesa(z, s, a, seq![lp(z.at, 0x0), lp(z.at, 0x3), lp(z.at, 0x7), lp(z.at, 0x11)], 4) && goesa(z, a, b, set8(z.at, d, n), m8)
-            &&& goesa(z, b, c, set1(z.at, wrap(d + 8 * (n / 8)), n % 8), m1) && goesa(z, c, t, seq![lp(z.at, 0x3a), Leak::Vt(seq![]), Leak::Rd(s.gpr[4], 8)], 1)
-        }),
-    ensures goesa(z, s, t, set_leak(z.at, s.gpr[4], s.gpr[7], s.gpr[2]), (4 + m8 + m1 + 1) as nat),
+        a.mem == s.mem, a.gpr[7] == d, a.gpr[2] == n, a.gpr.len() == 16, d + n <= 0x1_0000_0000_0000_0000, filled(a, b, d, (8 * (n / 8)) as nat, x, wrap(d + 8 * (n / 8)), n % 8),
+        filled(b, c, b.gpr[7], b.gpr[2] as nat, x, wrap(b.gpr[7] + b.gpr[2]), 0),
+    ensures forall|w: u64| #[trigger] c.mem[w] == if d <= w < d + n { x as u8 } else { s.mem[w] },
 {
-    let (d, n) = (s.gpr[7], s.gpr[2]);
-    let t0 = seq![lp(z.at, 0x0), lp(z.at, 0x3), lp(z.at, 0x7), lp(z.at, 0x11)];
-    let t8 = set8(z.at, d, n);
-    let t1 = set1(z.at, wrap(d + 8 * (n / 8)), n % 8);
-    lemma_goesa_trans(z, s, a, b, t0, 4, t8, m8);
-    lemma_goesa_trans(z, s, b, c, t0 + t8, 4 + m8, t1, m1);
-    lemma_goesa_trans(z, s, c, t, t0 + t8 + t1, 4 + m8 + m1, seq![lp(z.at, 0x3a), Leak::Vt(seq![]), Leak::Rd(s.gpr[4], 8)], 1);
-}
-
-/// `[d, d + n)` holds the byte, and the return address is outside of it.
-#[verifier::spinoff_prover]
-proof fn set_mem(s: MState, a: MState, b: MState, c: MState, x: nat)
-    requires
-        mem_pre(MemFn::Memset, s), a.mem == s.mem,
-        ({
-            let (d, n) = (s.gpr[7], s.gpr[2]);
-            &&& filled(a, b, d, (8 * (n / 8)) as nat, x, wrap(d + 8 * (n / 8)), n % 8)
-            &&& filled(b, c, wrap(d + 8 * (n / 8)), (n % 8) as nat, x, wrap(wrap(d + 8 * (n / 8)) + n % 8), 0)
-        }),
-    ensures
-        forall|w: u64| #[trigger] c.mem[w] == if s.gpr[7] <= w < s.gpr[7] + s.gpr[2] { x as u8 } else { s.mem[w] },
-        le_bytes(c.mem, s.gpr[4], 8) == le_bytes(s.mem, s.gpr[4], 8),
-{
-    hide(le_bytes);
-    hide(writable);
-    let (d, n, sp) = (s.gpr[7], s.gpr[2], s.gpr[4]);
-    let k = (8 * (n / 8)) as nat;
+    let k = 8 * (n / 8);
+    assert(b.gpr[7] == wrap(d + k) && b.gpr[2] == n % 8);
     assert forall|w: u64| #[trigger] c.mem[w] == if d <= w < d + n { x as u8 } else { s.mem[w] } by { assert(b.mem[w] == if d <= w < d + k { x as u8 } else { a.mem[w] }); }
-    assert forall|j: int| 0 <= j < 8 implies c.mem[#[trigger] wrap(sp + j)] == s.mem[wrap(sp + j)] by { assert(!within(wrap(sp + j) as int, d, n)); }
-    lemma_le_frame(c.mem, s.mem, sp, 8);
-}
-
-/// What the parts leave is what `memset` promises.
-#[verifier::spinoff_prover]
-proof fn set_post(s: MState, a: MState, b: MState, c: MState, t: MState)
-    requires
-        ({
-            let (d, n, x) = (s.gpr[7], s.gpr[2], (s.gpr[6] % 0x100) as nat);
-            &&& state_ok(s) && !s.df && a == (MState { rip: a.rip, flags: a.flags, gpr: a.gpr, ..s })
-            &&& a.gpr == s.gpr.update(0, d).update(6, fill(x, 8) as u64).update(1, 0x0101010101010101)
-            &&& filled(a, b, d, (8 * (n / 8)) as nat, x, wrap(d + 8 * (n / 8)), n % 8)
-            &&& filled(b, c, wrap(d + 8 * (n / 8)), (n % 8) as nat, x, wrap(wrap(d + 8 * (n / 8)) + n % 8), 0)
-            &&& t == after_ret(c) && le_bytes(c.mem, s.gpr[4], 8) == le_bytes(s.mem, s.gpr[4], 8)
-            &&& forall|w: u64| #[trigger] c.mem[w] == if d <= w < d + n { x as u8 } else { s.mem[w] }
-        }),
-    ensures state_ok(t), mem_post(MemFn::Memset, s, t),
-{
-    hide(le_bytes);
-    hide(fill);
-    crate::xops::lemma_le_bound(s.mem, s.gpr[4], 8);
-    assert(vstd::arithmetic::power2::pow2(64) == 0x1_0000_0000_0000_0000) by { vstd::arithmetic::power2::lemma2_to64(); }
-    assert forall|w: u64| #[trigger] t.mem[w] == mem_byte(MemFn::Memset, s, w) by {}
 }
 
 /// `memset`, from its entry to its return.
+#[verifier::spinoff_prover]
 pub proof fn lemma_set(z: Fix, s: MState) -> (r: (nat, MState))
     requires
         inside(z, s), z.bs == set_code(), s.rip == z.at, mem_pre(MemFn::Memset, s),
@@ -856,12 +827,29 @@ pub proof fn lemma_set(z: Fix, s: MState) -> (r: (nat, MState))
     lemma_sub_range(a, d, n as nat, k, (n % 8) as nat);
     assert(loop_ok(z, b, x)) by { reveal(writable); reveal(mapped); }
     let (m1, c) = loop1(z, b, x);
-    set_mem(s, a, b, c, x);
+    // memory: [d, d + n) holds the byte
+    set_bytes(s, a, b, c, d, n, x);
+    // the return address is outside what was written
+    assert forall|j: int| 0 <= j < 8 implies c.mem[#[trigger] wrap(sp + j)] == s.mem[wrap(sp + j)] by {
+        assert(!within(wrap(sp + j) as int, d, n));
+        assert(s.mem.dom().contains(wrap(sp + j))) by { reveal(mapped); }
+    }
+    lemma_le_frame(c.mem, s.mem, sp, 8);
     assert(mapped(c, sp, 8)) by { reveal(mapped); }
     set_dec(0x3a);
     let t = h_ret(z, c, 0x3a);
-    set_trace(z, s, a, b, c, t, m8, m1);
-    set_post(s, a, b, c, t);
+    let t0 = seq![lp(z.at, 0x0), lp(z.at, 0x3), lp(z.at, 0x7), lp(z.at, 0x11)];
+    let t8 = set8(z.at, d, n);
+    let t1 = set1(z.at, wrap(d + 8 * (n / 8)), n % 8);
+    let tr = seq![lp(z.at, 0x3a), Leak::Vt(seq![]), Leak::Rd(sp, 8)];
+    lemma_goesa_trans(z, s, a, b, t0, 4, t8, m8);
+    lemma_goesa_trans(z, s, b, c, t0 + t8, 4 + m8, t1, m1);
+    lemma_goesa_trans(z, s, c, t, t0 + t8 + t1, 4 + m8 + m1, tr, 1);
+    crate::xops::lemma_le_bound(s.mem, sp, 8);
+    assert(vstd::arithmetic::power2::pow2(64) == 0x1_0000_0000_0000_0000) by { vstd::arithmetic::power2::lemma2_to64(); }
+    assert(mem_post(MemFn::Memset, s, t)) by {
+        assert forall|w: u64| #[trigger] t.mem[w] == mem_byte(MemFn::Memset, s, w) by {}
+    }
     ((4 + m8 + m1 + 1) as nat, t)
 }
 
