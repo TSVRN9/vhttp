@@ -79,9 +79,9 @@ fn x_far(t: &Term) -> (r: bool)
 
 // ------------------------------------------------------------------ the state
 
-pub struct StX { pub l: Vec<Option<Term>>, pub n: usize, pub lent: Vec<usize>, pub raws: Vec<usize>, pub over: bool }
+pub struct StX { pub l: Vec<Option<Term>>, pub n: usize, pub lent: Vec<usize>, pub raws: Vec<usize>, pub over: bool, pub rets: Vec<Option<usize>> }
 
-pub open spec fn sv(s: StX) -> St { St { l: s.l@, n: s.n as nat, lent: s.lent@, raws: s.raws@, over: s.over } }
+pub open spec fn sv(s: StX) -> St { St { l: s.l@, n: s.n as nat, lent: s.lent@, raws: s.raws@, over: s.over, rets: s.rets@ } }
 
 fn cp_opt(t: &Option<Term>) -> (r: Option<Term>)
     ensures r == *t,
@@ -102,7 +102,23 @@ fn cp_st(s: &StX) -> (r: StX)
         i += 1;
     }
     proof { assert(l@ =~= s.l@); }
-    StX { l, n: s.n, lent: cp_ix(&s.lent), raws: cp_ix(&s.raws), over: s.over }
+    StX { l, n: s.n, lent: cp_ix(&s.lent), raws: cp_ix(&s.raws), over: s.over, rets: cp_rets(&s.rets) }
+}
+
+fn cp_rets(v: &Vec<Option<usize>>) -> (r: Vec<Option<usize>>)
+    ensures r@ == v@,
+{
+    let mut r: Vec<Option<usize>> = Vec::new();
+    let mut i: usize = 0;
+    while i < v.len()
+        invariant i <= v@.len(), r@ =~= v@.subrange(0, i as int),
+        decreases v.len() - i,
+    {
+        r.push(v[i]);
+        i += 1;
+    }
+    proof { assert(r@ =~= v@); }
+    r
 }
 
 fn cp_ix(v: &Vec<usize>) -> (r: Vec<usize>)
@@ -512,10 +528,63 @@ fn x_plain(t: &Term) -> (r: bool)
     }
 }
 
-fn x_asked(t: &Term) -> (r: bool)
-    ensures r == asked(*t),
+fn x_loc_ty(b: &Body, l: usize) -> (r: Option<(Ty, Option<usize>)>)
+    ensures r == loc_ty(*b, l),
 {
-    match t { Term::Tag(b, _) => x_plain(b), Term::Conv(b, _, _) => x_plain(b), Term::Meta(b) => x_plain(b), t => x_plain(t) }
+    if l < b.locals.len() { Some((b.locals[l].ty, None)) } else { None }
+}
+
+fn x_part_ty(m: &MirCrate, t: Ty, v: Option<usize>, i: usize) -> (r: Option<Ty>)
+    ensures r matches Some(f) ==> part_ty(*m, t, v, i) == Some(f),
+{
+    if let (Some(RigidTy::Tuple(us)), None) = (x_rigid(m, t), v) { return if i < us.len() { Some(us[i]) } else { None }; }
+    let a = x_adt_idx(m, t)?;
+    if a >= m.adts.len() { return None; }
+    let k = match v { Some(k) => k, None => if matches!(m.adts[a].kind, AdtKind::Struct) { 0 } else { return None; } };
+    let vs = &m.adts[a].variants;
+    if k < vs.len() && i < vs[k].fields.len() { Some(vs[k].fields[i]) } else { None }
+}
+
+fn x_ty_of(m: &MirCrate, b: &Body, s: &StX, t: &Term) -> (r: Option<(Ty, Option<usize>)>)
+    ensures r matches Some(u) ==> ty_of(*m, sn(*b, sv(*s)), *t) == Some(u),
+    decreases t,
+{
+    match t {
+        Term::Par(j) => x_loc_ty(b, *j),
+        Term::Res(k) => if *k < s.rets.len() { match s.rets[*k] { Some(l) => x_loc_ty(b, l), None => None } } else { None },
+        Term::Kept(q, _) => if *q < s.lent.len() { x_loc_ty(b, s.lent[*q]) } else { None },
+        Term::Fld(c, i) => match x_ty_of(m, b, s, c) { Some((u, v)) => match x_part_ty(m, u, v, *i) { Some(f) => Some((f, None)), None => None }, None => None },
+        Term::As(c, k) => match x_ty_of(m, b, s, c) { Some((u, None)) => Some((u, Some(*k))), _ => None },
+        Term::Elem(c, _) => match x_ty_of(m, b, s, c) {
+            Some((u, None)) => match x_rigid(m, u) { Some(RigidTy::Array(e, _)) => Some((*e, None)), Some(RigidTy::Slice(e)) => Some((*e, None)), _ => None },
+            _ => None,
+        },
+        Term::Star(c) => match x_ty_of(m, b, s, c) { Some((u, None)) => match x_rigid(m, u) { Some(RigidTy::Ref(_, p, _)) => Some((*p, None)), _ => None }, _ => None },
+        _ => None,
+    }
+}
+
+fn x_is_int(m: &MirCrate, b: &Body, s: &StX, t: &Term, f: &CTy) -> (r: bool)
+    ensures r ==> is_int(*m, sn(*b, sv(*s)), *t, *f),
+{
+    match x_ty_of(m, b, s, t) { Some((u, None)) => match x_int_ty(m, u) { Some(g) => ity_eq(&g, f), None => false }, _ => false }
+}
+
+fn x_is_adt(m: &MirCrate, b: &Body, s: &StX, t: &Term, a: usize) -> (r: bool)
+    ensures r ==> is_adt(*m, sn(*b, sv(*s)), *t, a),
+{
+    match x_ty_of(m, b, s, t) { Some((u, None)) => match x_adt_idx(m, u) { Some(i) => i == a, None => false }, _ => false }
+}
+
+fn x_asked(m: &MirCrate, b: &Body, s: &StX, t: &Term) -> (r: bool)
+    ensures r ==> asked(*m, sn(*b, sv(*s)), *t),
+{
+    match t {
+        Term::Tag(c, a) => x_plain(c) && x_is_adt(m, b, s, c, *a),
+        Term::Conv(c, f, _) => x_plain(c) && x_is_int(m, b, s, c, f),
+        Term::Meta(c) => x_plain(c),
+        t => x_plain(t),
+    }
 }
 
 fn ity_eq(a: &CTy, b: &CTy) -> (r: bool)
@@ -529,8 +598,8 @@ fn ity_eq(a: &CTy, b: &CTy) -> (r: bool)
     }
 }
 
-fn x_shaped(m: &MirCrate, t: &Term, ty: Ty) -> (r: bool)
-    ensures r ==> shaped(*m, *t, ty),
+fn x_shaped(m: &MirCrate, bd: &Body, s: &StX, t: &Term, ty: Ty) -> (r: bool)
+    ensures r ==> shaped(*m, sn(*bd, sv(*s)), *t, ty),
     decreases t,
 {
     match t {
@@ -539,60 +608,60 @@ fn x_shaped(m: &MirCrate, t: &Term, ty: Ty) -> (r: bool)
         Term::Lit(_, c) => *c == ty,
         Term::Fn(_, c) => *c == ty,
         Term::Unit(_, c) => *c == ty,
-        Term::Tuple(ts) => match x_rigid(m, ty) { Some(RigidTy::Tuple(us)) => x_shapes(m, ts, us, 0), _ => false },
-        Term::Array(ts) => match x_rigid(m, ty) { Some(RigidTy::Array(u, _)) => x_shaped_all(m, ts, *u), _ => false },
+        Term::Tuple(ts) => match x_rigid(m, ty) { Some(RigidTy::Tuple(us)) => x_shapes(m, bd, s, ts, us, 0), _ => false },
+        Term::Array(ts) => match x_rigid(m, ty) { Some(RigidTy::Array(u, _)) => x_shaped_all(m, bd, s, ts, *u), _ => false },
         Term::Adt(a, k, ts) => match x_adt_idx(m, ty) {
-            Some(i) => i == *a && i < m.adts.len() && *k < m.adts[i].variants.len() && x_shapes(m, ts, &m.adts[i].variants[*k].fields, 0),
+            Some(i) => i == *a && i < m.adts.len() && *k < m.adts[i].variants.len() && x_shapes(m, bd, s, ts, &m.adts[i].variants[*k].fields, 0),
             None => false,
         },
-        Term::Ref(b) => match x_rigid(m, ty) { Some(RigidTy::Ref(_, p, Mutability::Not)) => if x_far(b) { x_plain(b) } else { x_shaped(m, b, *p) }, _ => false },
+        Term::Ref(b) => match x_rigid(m, ty) { Some(RigidTy::Ref(_, p, Mutability::Not)) => if x_far(b) { x_plain(b) } else { x_shaped(m, bd, s, b, *p) }, _ => false },
         Term::Mut(b) => match x_rigid(m, ty) { Some(RigidTy::Ref(_, _, Mutability::Mut)) => x_plain(b), _ => false },
-        Term::MutAt(_, _, b) => match x_rigid(m, ty) { Some(RigidTy::Ref(_, p, Mutability::Mut)) => x_shaped(m, b, *p), _ => false },
-        Term::RawAt(_, _, b) => match x_rigid(m, ty) { Some(RigidTy::RawPtr(p, Mutability::Not)) => x_shaped(m, b, *p), _ => false },
-        Term::RawMutAt(_, _, b) => match x_rigid(m, ty) { Some(RigidTy::RawPtr(p, Mutability::Mut)) => x_shaped(m, b, *p), _ => false },
-        Term::Cast(b, f) => x_to_slice(m, Some(*f), ty) && x_shaped(m, b, *f),
-        Term::Conv(b, _, g) => (match x_int_ty(m, ty) { Some(it) => ity_eq(&it, g), None => false }) && x_plain(b),
-        Term::Tag(b, _) => x_int_ty(m, ty).is_some() && x_plain(b),
+        Term::MutAt(_, _, b) => match x_rigid(m, ty) { Some(RigidTy::Ref(_, p, Mutability::Mut)) => x_shaped(m, bd, s, b, *p), _ => false },
+        Term::RawAt(_, _, b) => match x_rigid(m, ty) { Some(RigidTy::RawPtr(p, Mutability::Not)) => x_shaped(m, bd, s, b, *p), _ => false },
+        Term::RawMutAt(_, _, b) => match x_rigid(m, ty) { Some(RigidTy::RawPtr(p, Mutability::Mut)) => x_shaped(m, bd, s, b, *p), _ => false },
+        Term::Cast(b, f) => x_to_slice(m, Some(*f), ty) && x_shaped(m, bd, s, b, *f),
+        Term::Conv(b, f, g) => (match x_int_ty(m, ty) { Some(it) => ity_eq(&it, g), None => false }) && x_plain(b) && x_is_int(m, bd, s, b, f),
+        Term::Tag(b, a) => x_int_ty(m, ty).is_some() && x_plain(b) && x_is_adt(m, bd, s, b, *a),
         Term::Meta(b) => x_int_ty(m, ty).is_some() && x_plain(b),
         t => x_plain(t),
     }
 }
 
-fn x_shapes(m: &MirCrate, ts: &Terms, tys: &Vec<Ty>, k: usize) -> (r: bool)
+fn x_shapes(m: &MirCrate, bd: &Body, s: &StX, ts: &Terms, tys: &Vec<Ty>, k: usize) -> (r: bool)
     requires k <= tys@.len(),
-    ensures r ==> shapes(*m, *ts, tys@.subrange(k as int, tys@.len() as int)),
-        r && k == 0 ==> shapes(*m, *ts, tys@),
+    ensures r ==> shapes(*m, sn(*bd, sv(*s)), *ts, tys@.subrange(k as int, tys@.len() as int)),
+        r && k == 0 ==> shapes(*m, sn(*bd, sv(*s)), *ts, tys@),
     decreases ts,
 {
-    let ghost s = tys@.subrange(k as int, tys@.len() as int);
-    proof { if k == 0 { assert(s =~= tys@); } }
+    let ghost q = tys@.subrange(k as int, tys@.len() as int);
+    proof { if k == 0 { assert(q =~= tys@); } }
     match ts {
         Terms::Nil => k == tys.len(),
         Terms::Cons(t, r) => k < tys.len() && {
-            proof { assert(s.drop_first() =~= tys@.subrange(k + 1, tys@.len() as int)); }
-            x_shaped(m, t, tys[k]) && x_shapes(m, r, tys, k + 1)
+            proof { assert(q.drop_first() =~= tys@.subrange(k + 1, tys@.len() as int)); }
+            x_shaped(m, bd, s, t, tys[k]) && x_shapes(m, bd, s, r, tys, k + 1)
         },
     }
 }
 
-fn x_shaped_all(m: &MirCrate, ts: &Terms, ty: Ty) -> (r: bool)
-    ensures r ==> shaped_all(*m, *ts, ty),
+fn x_shaped_all(m: &MirCrate, bd: &Body, s: &StX, ts: &Terms, ty: Ty) -> (r: bool)
+    ensures r ==> shaped_all(*m, sn(*bd, sv(*s)), *ts, ty),
     decreases ts,
 {
-    match ts { Terms::Nil => true, Terms::Cons(t, r) => x_shaped(m, t, ty) && x_shaped_all(m, r, ty) }
+    match ts { Terms::Nil => true, Terms::Cons(t, r) => x_shaped(m, bd, s, t, ty) && x_shaped_all(m, bd, s, r, ty) }
 }
 
 /// The operands from `k` on, whose names are `ts`, have the types these are of.
-fn x_args_shaped(m: &MirCrate, b: &Body, ts: &Terms, os: &Vec<Operand>, k: usize) -> (r: bool)
+fn x_args_shaped(m: &MirCrate, b: &Body, s: &StX, ts: &Terms, os: &Vec<Operand>, k: usize) -> (r: bool)
     requires k <= os@.len(),
-    ensures r ==> (op_tys(*m, *b, os@, k as nat) matches Some(us) && shapes(*m, *ts, us)),
+    ensures r ==> (op_tys(*m, *b, os@, k as nat) matches Some(us) && shapes(*m, sn(*b, sv(*s)), *ts, us)),
     decreases ts,
 {
     match ts {
         Terms::Nil => k == os.len(),
         Terms::Cons(t, r) => k < os.len() && match x_op_ty(m, b, &os[k]) {
             Some(u) => {
-                let ok = x_shaped(m, t, u) && x_args_shaped(m, b, r, os, k + 1);
+                let ok = x_shaped(m, b, s, t, u) && x_args_shaped(m, b, s, r, os, k + 1);
                 proof { if ok { let us = op_tys(*m, *b, os@, (k + 1) as nat)->Some_0; assert((seq![u] + us).drop_first() =~= us); } }
                 ok
             },
@@ -642,19 +711,19 @@ fn x_block(m: &MirCrate, b: &Body, s: &mut StX, bb: usize) -> (r: Option<NextX>)
         TerminatorKind::Goto { target } => Some(NextX::Go(*target)),
         TerminatorKind::SwitchInt { discr, targets } => match x_operand(m, s, discr) {
             Some(Term::Num(_, v)) => Some(NextX::Go(x_target(&targets.branches, 0, v as u128, targets.otherwise))),
-            Some(t) => if x_asked(&t) { Some(NextX::Switch(t)) } else { None },
+            Some(t) => if x_asked(m, b, s, &t) { Some(NextX::Switch(t)) } else { None },
             None => None,
         },
         TerminatorKind::Return => {
             if s.l.len() == 0 || b.locals.len() == 0 { return None; }
             let r = cp_opt(&s.l[0]);
-            if let Some(x) = &r { if !x_shaped(m, x, b.locals[0].ty) { return None; } }
+            if let Some(x) = &r { if !x_shaped(m, b, s, x, b.locals[0].ty) { return None; } }
             Some(NextX::Return(r))
         },
         TerminatorKind::Unreachable => Some(NextX::Never),
         TerminatorKind::Drop { place, target, .. } => if s.over { None } else { match x_read(s, place) {
             Some(x) => match x_place_ty(m, b, place) {
-                Some(u) => if x_shaped(m, &x, u) { Some(NextX::Do(Act::Drop(Box::new(x)), None, Some(*target))) } else { None },
+                Some(u) => if x_shaped(m, b, s, &x, u) { Some(NextX::Do(Act::Drop(Box::new(x)), None, Some(*target))) } else { None },
                 None => None,
             },
             None => None,
@@ -663,7 +732,7 @@ fn x_block(m: &MirCrate, b: &Body, s: &mut StX, bb: usize) -> (r: Option<NextX>)
             if s.over || !matches!(c.const_.kind, ConstantKind::ZeroSized) || destination.projection.len() != 0 { return None; }
             let i = match x_item(m, c.const_.ty) { Some(i) => i, None => { return None; } };
             match x_operands(m, s, args, 0) {
-                Some(ts) => if x_args_shaped(m, b, &ts, args, 0) { Some(NextX::Do(Act::Call(i, Box::new(ts)), Some(destination.local), *target)) } else { None },
+                Some(ts) => if x_args_shaped(m, b, s, &ts, args, 0) { Some(NextX::Do(Act::Call(i, Box::new(ts)), Some(destination.local), *target)) } else { None },
                 None => None,
             }
         },
@@ -711,6 +780,7 @@ pub fn explore(m: &MirCrate, b: &Body, s: StX, bb: usize, fuel: usize) -> (r: Re
             let k = s.n;
             x_after(&mut s);
             s.n = k + 1;
+            s.rets.push(d);
             if let Some(l) = d { if !x_write(&mut s, l, Term::Res(k)) { return Err(bb); } }
             let ghost s2 = sv(s);
             proof { assert(came_back(s1, d) == Some(s2)); }
@@ -871,16 +941,16 @@ fn x_entry(b: &Body) -> (s: StX)
         l.push(if 1 <= j && j <= b.arg_count { Some(Term::Par(j)) } else { None });
         j += 1;
     }
-    let s = StX { l, n: 0, lent: Vec::new(), raws: Vec::new(), over: false };
-    proof { assert(sv(s).l =~= entry(*b).l); assert(sv(s).raws =~= entry(*b).raws); assert(sv(s).lent =~= entry(*b).lent); }
+    let s = StX { l, n: 0, lent: Vec::new(), raws: Vec::new(), over: false, rets: Vec::new() };
+    proof { assert(sv(s).l =~= entry(*b).l); assert(sv(s).raws =~= entry(*b).raws); assert(sv(s).lent =~= entry(*b).lent); assert(sv(s).rets =~= entry(*b).rets); }
     s
 }
 
 proof fn lemma_told(m: MirCrate, b: Body, t: Tree)
     requires tells(m, b, entry(b), 0, t),
-    ensures forall|w: Env, fuel: nat| (#[trigger] crun(m, b, w, start(b, w), 0, fuel)) matches Some(o) ==> told(m, w, t, 0, o),
+    ensures forall|w: Env, fuel: nat| (#[trigger] crun(m, b, w, start(b, w), 0, fuel)) matches Some(o) ==> told(m, b, w, t, 0, o),
 {
-    assert forall|w: Env, fuel: nat| (#[trigger] crun(m, b, w, start(b, w), 0, fuel)) matches Some(o) implies told(m, w, t, 0, crun(m, b, w, start(b, w), 0, fuel)->Some_0) by {
+    assert forall|w: Env, fuel: nat| (#[trigger] crun(m, b, w, start(b, w), 0, fuel)) matches Some(o) implies told(m, b, w, t, 0, crun(m, b, w, start(b, w), 0, fuel)->Some_0) by {
         assert(b.locals.len() == b.locals@.len());
         lemma_entry(m, b, w);
     }
