@@ -262,20 +262,6 @@ proof fn lemma_does_mmap(w: Side, we: We, sym: u64, b: Bk, v: Vw, pm: Pt, nr: na
         forall|i: int| 0 <= i < 7 ==> #[trigger] num_arg(tg.vs[i]) is Ok,
     ensures match r { Ok(g) => does(w, we, 0, Leaf::Syscall, v, pm, tg, rt, g) && num_got(g), Err(u) => halts(w, Leaf::Syscall, pm, tg, rt, u) },
 {
-    hide(holds);
-    hide(enters_leaf);
-    hide(env_ok);
-    hide(num_arg);
-    hide(leaf);
-    hide(mem_rep);
-    hide(at_asm);
-    hide(tied);
-    hide(crate::ef_realloc::clear);
-    hide(lone);
-    hide(args_ok);
-    hide(stirred);
-    hide(ptr_is);
-    hide(is_buf);
     let (a, c, vs) = (mid_of(pm), sys6_call(pm.s), tg.vs);
     let n = nums_of(vs);
     assert(num_arg(vs[0]) is Ok);
@@ -303,21 +289,6 @@ proof fn lemma_does_other(w: Side, we: We, sym: u64, b: Bk, v: Vw, pm: Pt, nr: n
         forall|i: int| 0 <= i < 7 ==> #[trigger] num_arg(tg.vs[i]) is Ok,
     ensures match r { Ok(g) => does(w, we, 0, Leaf::Syscall, v, pm, tg, rt, g) && num_got(g), Err(u) => halts(w, Leaf::Syscall, pm, tg, rt, u) },
 {
-    hide(holds);
-    hide(enters_leaf);
-    hide(env_ok);
-    hide(num_arg);
-    hide(leaf);
-    hide(mem_rep);
-    hide(at_asm);
-    hide(tied);
-    hide(crate::ef_realloc::clear);
-    hide(lone);
-    hide(es::scall);
-    hide(es::named);
-    hide(args_ok);
-    hide(sent_plain);
-    hide(stirred);
     let (a, c, vs) = (mid_of(pm), sys6_call(pm.s), tg.vs);
     let n = nums_of(vs);
     assert(num_arg(vs[0]) is Ok);

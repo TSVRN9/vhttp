@@ -139,7 +139,7 @@ proof fn lemma_tied(z: crate::mem_run::Fix, lay: Layout, a: Mid, g: MState, kn: 
 /// What a request leaves: `b` related by `l2`, the caller's registers, the result a pointer that rax stands for.
 pub open spec fn granted_at(lay: Layout, kn: Known, l: Lie, top: int, a: Mid, b: Mid, l2: Lie, q: PV, bs: Seq<AB>) -> bool {
     &&& tied(kn, l2, top, b) && ptrs_stay(kn, a.mem, l, b.mem, l2) && restored(lay, a.s, b.s)
-    &&& bs == enc_pv(q) && ptr_rep(kn, b.mem, l2, q, b.s.gpr[0] as nat)
+    &&& bs == enc_pv(q) && ptr_rep(kn, b.mem, l2, q, b.s.gpr[0] as nat) && q.addr <= u64::MAX
 }
 
 /// MIR's part of a request.
@@ -267,6 +267,7 @@ proof fn lemma_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid,
     assert((e1.heap)(mshape(a.mem), n, al) == v);
     assert(heap_alloc(e1, a.mem, n, al, fill) == Ok::<(Mem, PV), Er>((mem2, q)));
     lemma_one_more(e1, a.mem, n, al, fill, mem2, q);
+    lemma_addr(e1, a.mem, n, al, fill, mem2, q);
     let b = Mid { ch: ch_ob(a.ch, v), mem: mem2, io: a.io, s: g, k: a.k };
     assert(l.heap && l2.heap && reaches(w.z, a.s, g) && ptr_rep(kn, mem2, l2, q, g.gpr[0] as nat)) by { reveal(back_ef); reveal(enters_ef); lemma_result(kn, a.mem, l, mem2, l2, g, top, x); }
     lemma_tied(w.z, lay, a, g, kn, l, mem2, l2, top, x, b);
@@ -274,6 +275,25 @@ proof fn lemma_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid,
     let h = lemma_quiet(w, a, b.ch, mem2, g);
     lemma_alloc_served(w, a, b, h, t, y is None, rt, n, al, v, q);
     (b, l2, q, enc_pv(q), h)
+}
+
+/// The address of a block that MIR handed out is in the address space.
+proof fn lemma_addr(e: EEnv, mem: Mem, n: nat, al: nat, fill: Seq<AB>, mem2: Mem, q: PV)
+    requires heap_alloc(e, mem, n, al, fill) == Ok::<(Mem, PV), Er>((mem2, q)),
+    ensures q.addr <= u64::MAX,
+{
+}
+
+proof fn lemma_addr_re(e: EEnv, mem: Mem, r: PV, n: nat, al: nat, n2: nat, mem2: Mem, q: PV)
+    requires realloc(e, mem, r, n, al, n2) == Ok::<(Mem, PV), Er>((mem2, q)),
+    ensures q.addr <= u64::MAX,
+{
+    hide(heap_alloc);
+    if let Ok(id) = block_of(e, mem, r, n, al) {
+        let old = mem.objs[id as int].bytes;
+        let f = Seq::new(n2, |i: int| if i < n { old[i] } else { AB::Un });
+        if let Ok((m1, q1)) = heap_alloc(e, kill(mem, id), n2, al, f) { lemma_addr(e, kill(mem, id), n2, al, f, m1, q1); }
+    }
 }
 
 /// rax stands for the result: null, or the new block.
@@ -428,6 +448,7 @@ pub proof fn thm_piece_realloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
             lemma_blocks(env1(None), a.mem, q, n, al);
             assert(realloc(e1, a.mem, q, n, al, n2) == Ok::<(Mem, PV), Er>((mem2, p)));
             lemma_one_more_re(e1, a.mem, q, n, al, n2, mem2, p);
+            lemma_addr_re(e1, a.mem, q, n, al, n2, mem2, p);
             let b = Mid { ch: ch_ob(a.ch, v), mem: mem2, io: a.io, s: g, k: a.k };
             assert(l.heap && l2.heap && reaches(w.z, a.s, g) && ptr_rep(kn, mem2, l2, p, g.gpr[0] as nat)) by { reveal(back_ef); lemma_result(kn, a.mem, l, mem2, l2, g, top, x); }
             lemma_tied(w.z, lay, a, g, kn, l, mem2, l2, top, x, b);
