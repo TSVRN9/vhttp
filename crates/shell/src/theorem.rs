@@ -407,10 +407,11 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         SpecRoute::NewInitial => initial_ok(old, d, from, now, rnd, new),
         SpecRoute::VersionNegotiation(v) => units_frame(old, new, None) && new.slots == old.slots && new.hist.len()
             == recv.len() + 1 && new.hist.take(recv.len() as int) == recv && (new.hist.last() matches Ev::Sent {
+            now: t,
             to,
             bytes,
             ..
-        } && to == from && bytes == v),
+        } && t == now && to == from && bytes == v),
         SpecRoute::Reset(c) => new.hist == recv && if old.slots.contains_key(c) {
             new.slots.contains_key(c) && units_frame(old, new, Some(c)) && new.slots[c].addrs == old.slots[c].addrs
                 && new.slots[c].started == old.slots[c].started && exists|ev: Seq<AppEvent>| #[trigger]
