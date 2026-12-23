@@ -71,6 +71,11 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     (a log), with entries the other lacks. Move: a `norm` that drops those and blanks the fields no fold reads; prove each fold blind to it, by induction, once; then carry one opaque
     equation (`norm(raw(acts)) == norm(log)`) through the steps, never the clauses. `shell::heard_fold`, `heard_step::told_by`. A lemma that ran out there (`lemma_keys`, 98% of
     the cap in dev, seed 0) needed one lemma per arm of its `match`, the folds out of sight: 14%.
+46. **Measured again: take the hides out before splitting (moves 14, 24).** `shell::story::lemma_story_on` 98% of the cap in dev with three hides and two `reveal`s, 3% with one hide;
+    `lemma_after` 75% to 43% with none; `quictls::pump_run` 92% to 75%. The other way: `shell::heard_step::lemma_key_initial` ran out until the three key derivations were hidden (seed 0).
+47. **A ghost kept across calls, not chosen again.** When: each call proves an `exists` anew, and the next must extend the last one's witness. A witness built on a `choose` over the whole run
+    changes when the run grows. Move: keep the witness in the struct under one `#[verifier::opaque]` fact in the type invariant, and restate the step lemma from any start
+    (`shell::wrote::lemma_wrote_from`, `bound`). It cost the exec fns of `shell::server` nothing (`Server::part` 64% in dev, seed 0).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

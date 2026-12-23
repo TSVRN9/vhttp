@@ -101,6 +101,12 @@ pub open spec fn is_rx(x: Act) -> bool {
     x is Opened || x is Refused || x is Tls
 }
 
+/// `xs` are acts that a step's entries are: of `h[at]` alone.
+pub open spec fn rx_acts(xs: Seq<Act>, at: int) -> bool {
+    forall|i: int| 0 <= i < xs.len() ==> is_rx(#[trigger] xs[i]) && (xs[i] matches Act::Opened { at: b, .. } ==> b == at) && (xs[i] matches
+        Act::Refused { at: b, .. } ==> b == at)
+}
+
 /// The datagram `h[at]` was received, act `i` of `a` is of it, and so is every packet since the datagram was taken up.
 pub open spec fn since_ok(h: Seq<Ev>, a: Seq<Act>, i: int, at: int, seen: nat) -> bool {
     &&& 0 <= at < h.len() && h[at] is Recv
@@ -185,14 +191,14 @@ pub proof fn lemma_heard_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 {
 }
 
-/// Every packet and every call of TLS of life `l` is as the RFC allows after the acts before it, but for `taken_rest`; of a call of
-/// TLS, that its draw is in the history.
+/// Every packet and every call of TLS of life `l` is as the RFC allows after the acts before it, but for `taken_rest` and 1-RTT's
+/// CRYPTO bytes (`tls_heard`).
 #[verifier::opaque]
 pub open spec fn acts_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() ==> match #[trigger] l.acts[i] {
         Act::Opened { at, off, gen, seen, p } => opened_heard(h, cfg, l, l.acts.take(i), at, off, gen, seen, p),
         Act::Refused { at, off, gen, seen, p, code } => refused_heard(h, cfg, l, l.acts.take(i), at, off, gen, seen, p, code),
-        Act::Tls { rand, .. } => 0 <= rand < h.len() && h[rand] is Rand,
+        Act::Tls { level, data, rand } => crate::fed::tls_heard(h, cfg, l, l.acts.take(i), level, data, rand),
         _ => true,
     }
 }

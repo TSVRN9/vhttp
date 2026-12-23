@@ -11,6 +11,7 @@ use super::qs_acts::*;
 use super::qs_ensures::*;
 use super::qs_heard::*;
 use super::qs_kp::*;
+use super::qs_late::*;
 #[allow(unused_imports)]
 use super::qs_taken::*;
 use super::qs_view::*;
@@ -149,6 +150,8 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& forall|i: int| 0 <= i < s.log.len() ==> !crate::api_spec::qs_acts::is_tls(#[trigger] s.log[i])
     // TLS is at its start with the transport parameters this server sends (RFC 9001 §8.2).
     &&& tls_start(s.tls, s.tls.cfg, spec_server_tp_bytes(c.hs.local_tp@))
+    // and RFC 9000 §18 reads them back
+    &&& quic::tp::rfc_transport_params(spec_server_tp_bytes(c.hs.local_tp@), false) == Ok::<quic::tp::SpecTp, u64>(c.hs.local_tp@)
     // Nothing heard on any stream, nothing written, h3 new.
     &&& quic::h3_server_api::h3s_fresh(s.h3s)
     &&& forall|j: u64| #[trigger] s.h3s.v_heard(j) == Seq::<u8>::empty()
@@ -356,6 +359,8 @@ pub open spec fn pump_refed(v2: SpecQuicServer, s3: SpecQuicServer, now: u64, r:
     &&& s2b.sec == sec_after(v2.kp, s2b.kp, v2.sec)
     &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, stash: None, ..v2 })
     &&& crate::api_spec::qs_taken::rx_logged(v2, s2b, d)
+    // under the 1-RTT keys alone
+    &&& only_app(v2.log, s2b.log)
     &&& qs_kp_glue(s2b, s3)
     &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
         qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, d.len(), ok, w, wb)
@@ -416,6 +421,8 @@ pub open spec fn pump_step(
     // The log stays one the RFC allows: its new packets are the stash's, its new calls of TLS drew `r.tls`.
     &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
     &&& log_by(old.log, new.log, stashed(old), r.tls)
+    // They are 1-RTT packets, taken as the handshake completed in this call (RFC 9001 §5.7).
+    &&& late(old.tls.cfg, old.tls.tp, old.log, new.log)
     // No datagram is kept but the one kept before.
     &&& new.stash == old.stash || new.stash is None
     // Open never comes back.

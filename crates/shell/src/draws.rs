@@ -367,7 +367,7 @@ pub proof fn lemma_drawn_refl(p: Seq<u8>)
 /// The turn's draw, just recorded.
 pub proof fn lemma_draw_start(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, p: Seq<u8>, m: Seq<u8>)
     requires
-        h.len() > 0 && clock_read(h.take(h.len() - 1)),
+        h.len() > 1 && h[h.len() - 2] is Clock,
         h.last() == (Ev::Rand { bytes: p + m }),
         p.len() == crate::io::RAND_POOL && m.len() == crate::io::RAND_POOL,
         taken(run, units, 3 * (h.len() - 1)),
@@ -393,8 +393,7 @@ pub proof fn lemma_draw_seen(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>,
 {
     reveal(at_draw);
     let q = choose|q: int| #[trigger] draw_by(h, run, units, q, z, p, m);
-    let i = choose|i: int| 0 <= i < h.take(q).len() && #[trigger] h.take(q)[i] is Clock;
-    assert(h[i] is Clock);
+    assert(h[q - 1] is Clock);
 }
 
 /// Steps that draw nothing keep the draw; what is left of it may be given up (`z2`), and `p` be redrawn with it (`p2`).

@@ -236,6 +236,28 @@ proof fn lemma_hs_held(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer
     lemma_held_levels(c);
 }
 
+/// The Initial feed did not complete the handshake.
+#[verifier::spinoff_prover]
+proof fn lemma_initial_on(v0: SpecQuicServer, v1: SpecQuicServer, now: u64, r: SpecRand, max: nat, go: bool, ok: bool, w: (SpecQuicServer, Seq<u8>))
+    requires
+        hs_part(v0, v1, Level::Initial, now, r, max, go, ok, w),
+        ok,
+        qsg_core_ok(v0),
+        qsg_core_ok(v1),
+        !v0.h3s.conn.v_live(PacketKind::OneRtt),
+    ensures
+        on_level(v1, Level::Handshake),
+{
+    hide(tls::server::spec_on_crypto);
+    reveal(hs_part);
+    reveal(qs_ensures_feed);
+    reveal(qsg_done_ok);
+    let t = v0.tls;
+    if go && v1.h3s.conn.v_phase_spec() is Open && w.1.len() > 0 {
+        crate::api_spec::qs_fed::lemma_initial_goes_on(t.cfg, t.tp, t.hs, w.1, r.tls);
+    }
+}
+
 /// `feed_hs_levels`' outcome from its two feeds.
 #[verifier::spinoff_prover]
 proof fn lemma_hs_post(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer, now: u64, r: SpecRand, max: nat,
@@ -561,6 +583,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             qsg_core_ok(old(self).view()),
             go ==> level_rank(l) >= level_rank(old(self).view().level),
+            go ==> on_level(old(self).view(), l),
             !(l is OneRtt),
             max <= MAX_FEED,
             old(b).n() >= x_feed(l, max as nat),
@@ -614,6 +637,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let (ok1, Ghost(w1)) = self.feed_hs_part(gi, Level::Initial, now, r, max, Tracked(b));
         let ghost v1 = self.view();
         let gh = ok1 && !matches!(self.level, Level::OneRtt);
+        proof {
+            if gh {
+                self.s.lemma_wf();
+                lemma_initial_on(v0, v1, now, qs_rand(*r), max as nat, gi, ok1, w1);
+            }
+        }
         let (o2, Ghost(w2)) = self.feed_hs_part(gh, Level::Handshake, now, r, max, Tracked(b));
         proof {
             self.s.lemma_wf();

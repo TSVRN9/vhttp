@@ -6,6 +6,8 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_heard::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_late::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_kp::*;
 #[allow(unused_imports)]
@@ -555,6 +557,78 @@ proof fn lemma_pump_heard(v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicSe
     lemma_by_trans(v1.log, v2.log, v3.log, stashed(v2), r.tls);
 }
 
+/// TLS's run is under way on an open connection whose 1-RTT space is not live.
+#[verifier::spinoff_prover]
+proof fn lemma_undone(v: SpecQuicServer)
+    requires
+        qsg_core_ok(v),
+        tls::api_spec::tls_left_ok(v.tls),
+        v.h3s.conn.v_phase_spec() is Open,
+        !v.h3s.conn.v_live(PacketKind::OneRtt),
+    ensures
+        undone(v.tls.cfg, v.tls.tp, v.log),
+{
+    reveal(qsg_known_ok);
+    reveal(qsg_done_ok);
+    reveal(crate::api_spec::qs_tls::ran_ok);
+}
+
+/// And so at a pump's start, if it is after the pump's first steps, which leave TLS alone.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_undone(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, drained: bool)
+    requires
+        qsg_core_ok(v0),
+        tls::api_spec::tls_left_ok(v0.tls),
+        drain_post(v0, va, drained),
+        step_post(va, v1),
+        v1.h3s.conn.v_phase_spec() is Open,
+        !v1.h3s.conn.v_live(PacketKind::OneRtt),
+    ensures
+        undone(v0.tls.cfg, v0.tls.tp, v0.log),
+{
+    reveal(drain_post);
+    reveal(step_post);
+    lemma_kept_elim(v1.h3s.conn, va.h3s.conn);
+    lemma_undone(v0);
+}
+
+/// The packets a pump logs are 1-RTT packets of a datagram kept until the handshake completed.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_late(v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer, was: bool, now: u64, r: SpecRand)
+    requires
+        pump_feed(v1, v2, now, r),
+        pump_refeed(v2, v3, now, r),
+        crypto_post(v1, v2),
+        exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger] pump_refeed_post(was, v2, now, r, s2b, s3, v3),
+        !was && v1.h3s.conn.v_phase_spec() is Open ==> undone(v1.tls.cfg, v1.tls.tp, v1.log),
+    ensures
+        late(v1.tls.cfg, v1.tls.tp, v1.log, v3.log),
+{
+    reveal(pump_feed);
+    reveal(pump_refeed);
+    lemma_by_refl(v1.log, None, r.tls);
+    lemma_app_refl(v2.log);
+    crate::api_spec::qs_held::lemma_ext_refl(v2.log);
+    if !was && v2.h3s.conn.v_live(PacketKind::OneRtt) && v2.h3s.conn.v_phase_spec() is Open && v2.stash is Some && !(v3 == (SpecQuicServer {
+        stash: v3.stash,
+        ..v2
+    })) {
+        assert(v1.h3s.conn.v_phase_spec() is Open) by {
+            reveal(crypto_post);
+        }
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        reveal(crate::api_spec::qs_taken::rx_logged);
+        reveal(crate::api_spec::qs_taken::rx_ext);
+        lemma_app_tls(v2.log, s2b.log, s3.log, r.tls);
+        assert(crate::api_spec::qs_held::log_ext(v2.log, s3.log)) by {
+            reveal(log_by);
+            crate::api_spec::qs_held::lemma_ext_trans(v2.log, s2b.log, s3.log);
+        }
+    }
+    lemma_late(v1.tls.cfg, v1.tls.tp, v1.log, v2.log, v3.log, r.tls);
+}
+
 /// An open connection's pump is its three steps, in order (`pump_mid`).
 #[verifier::spinoff_prover]
 proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer,
@@ -634,6 +708,8 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         drain_post(v0, va, drained),
         step_post(va, v1),
         crypto_post(v1, v2),
+        qsg_core_ok(v0),
+        tls::api_spec::tls_left_ok(v0.tls),
         refeed_post2(v2, v3, refed),
         pump_feed(v1, v2, now, r),
         pump_refeed(v2, v3, now, r),
@@ -666,6 +742,10 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     lemma_pump_rel(v0, va, v1, v2, v3, v4, drained, refed, was, now, r, ev);
     lemma_pump_tls(v1, v2, v3, now, r);
     lemma_pump_heard(v1, v2, v3, now, r);
+    if !was && v1.h3s.conn.v_phase_spec() is Open {
+        lemma_pump_undone(v0, va, v1, drained);
+    }
+    lemma_pump_late(v1, v2, v3, was, now, r);
     assert(kp_ok(v4));
     assert(v4.stash == v0.stash || v4.stash is None) by {
         reveal(refeed_post2);
@@ -1245,8 +1325,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
             old(b).n() - final(b).n() <= x_pump_run(qs_events(old(self).view())),
     {
-        hide(qs_ensures_settle);
         let ghost v0 = self.view();
+        proof {
+            assert(tls::api_spec::tls_left_ok(v0.tls)) by {
+                self.tls.lemma_wf();
+            }
+        }
         let (drained, was, gs) = self.pump_front(now, r, Tracked(b));
         let ghost v2 = self.view();
         let refed = self.pump_refeed(was, now, r, Tracked(b));

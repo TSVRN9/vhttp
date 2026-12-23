@@ -3,6 +3,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::came::*;
 use crate::heard::*;
 use crate::heard_fold::*;
 use crate::lives::*;
@@ -11,12 +12,14 @@ use crate::master::handshake::tls_rand;
 use crate::master::*;
 use crate::theorem::*;
 use quic::codes::KEY_UPDATE_ERROR;
-use quic::datagram::PathId;
+use quic::aead::SpecKeyPair;
+use quic::datagram::{PathId, SpecPlain};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::route::ConnId;
 use quictls::api_spec::qs_acts::*;
 use quictls::api_spec::qs_heard::*;
+use quictls::api_spec::qs_late::*;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_held::log_ext;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
@@ -46,8 +49,10 @@ pub open spec fn stash_told(h: Seq<Ev>, owner: Map<int, int>, j: int, q: SpecQui
     stashed(q) matches Some(d) ==> exists|at: int| #[trigger] held_at(h, owner, j, d, at)
 }
 
+/// Life `l` received what a connection did, each packet when it may.
 pub open spec fn life_told(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    unheard(l) || exists|log: Seq<TlsCall>| #[trigger] told_by(h, cfg.chains, l, log)
+    &&& all_came(h, cfg, l)
+    &&& unheard(l) || exists|log: Seq<TlsCall>| #[trigger] told_by(h, cfg.chains, l, log)
 }
 
 /// Every life received what its connection did, while a slot leads it and after.
@@ -143,10 +148,66 @@ spec fn act_of(e: TlsCall, at: int, r: int, s: nat) -> Act {
     }
 }
 
-/// `xs` are acts that a step's entries are: of `h[at]` alone.
-pub open spec fn rx_acts(xs: Seq<Act>, at: int) -> bool {
-    forall|i: int| 0 <= i < xs.len() ==> is_rx(#[trigger] xs[i]) && (xs[i] matches Act::Opened { at: b, .. } ==> b == at) && (xs[i] matches
-        Act::Refused { at: b, .. } ==> b == at)
+/// Act `x` is a packet that the log names after its first `n` entries.
+pub open spec fn named(log: Seq<TlsCall>, n: int, x: Act) -> bool {
+    exists|k: int| n <= k < log.len() && is_entry(#[trigger] log[k], x)
+}
+
+pub open spec fn is_entry(e: TlsCall, x: Act) -> bool {
+    match x {
+        Act::Opened { p, .. } => e is Got && e->Got_p == p,
+        Act::Refused { p, code, .. } => e is Bad && e->Bad_p == p && code != KEY_UPDATE_ERROR,
+        _ => false,
+    }
+}
+
+/// The acts `xs` of a step whose new entries are `log`'s after `n`: each packet one of them, and TLS's draw `h[r]`.
+pub open spec fn step_acts(log: Seq<TlsCall>, n: int, r: int, xs: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < xs.len() ==> if let Act::Tls { rand, .. } = #[trigger] xs[i] {
+        rand == r
+    } else {
+        named(log, n, xs[i])
+    }
+}
+
+/// The act of one more entry `e`, that the logs keep.
+#[verifier::spinoff_prover]
+proof fn lemma_grow_one(h: Seq<Ev>, a0: Seq<Act>, ys: Seq<Act>, log0: Seq<TlsCall>, y: Seq<TlsCall>, e: TlsCall, d: Option<Seq<u8>>, rt: Seq<u8>,
+    at: int, r: int) -> (x: Act)
+    requires
+        log0.is_prefix_of(y),
+        norm(raw(h, a0)) == norm(log0),
+        norm(raw(h, a0 + ys)) == norm(y),
+        acts_in(h, a0 + ys),
+        rx_acts(ys, at),
+        kept(e),
+        heard(e, log0.len(), d, rt),
+        d matches Some(v) ==> 0 <= at < h.len() && h[at] is Recv && ev_data(h[at]) == v,
+        drew_tls(h, r, rt),
+        e matches TlsCall::Got { seen, .. } ==> seen <= y.len(),
+        e matches TlsCall::Bad { seen, .. } ==> seen <= y.len(),
+    ensures
+        norm(raw(h, (a0 + ys).push(x))) == norm(y.push(e)),
+        acts_in(h, (a0 + ys).push(x)),
+        rx_acts(seq![x], at),
+        x matches Act::Tls { rand, .. } ==> rand == r,
+        x is Tls || is_entry(e, x),
+        d is None ==> x is Tls,
+{
+    let b = a0 + ys;
+    let s = if e is Fed {
+        0
+    } else {
+        let t = if e is Got { e->Got_seen } else { e->Bad_seen };
+        lemma_seen_at(h, a0, ys, log0, y, t)
+    };
+    let x = act_of(e, at, r, s as nat);
+    lemma_norm_push(y, e);
+    assert(raw(h, b.push(x)) =~= raw(h, b).push(raw1(h, x)));
+    lemma_norm_push(raw(h, b), raw1(h, x));
+    assert(plain(raw1(h, x), seen_in(raw(h, b), raw1(h, x))) == plain(e, seen_in(y, e)));
+    lemma_in_push(h, a0, ys, x, at);
+    x
 }
 
 /// What the acts `a0` were to the log `log0`, `a0` and those of the step's entries are to `log`, up to entry `n`.
@@ -166,6 +227,7 @@ proof fn lemma_grow(h: Seq<Ev>, a0: Seq<Act>, log0: Seq<TlsCall>, log: Seq<TlsCa
         norm(raw(h, a0 + xs)) == norm(log.take(n)),
         acts_in(h, a0 + xs),
         rx_acts(xs, at),
+        step_acts(log, log0.len() as int, r, xs),
         d is None ==> forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Tls,
     decreases n,
 {
@@ -184,19 +246,17 @@ proof fn lemma_grow(h: Seq<Ev>, a0: Seq<Act>, log0: Seq<TlsCall>, log: Seq<TlsCa
         if !kept(e) {
             ys
         } else {
-            let s = if e is Fed {
-                0
-            } else {
-                let t = if e is Got { e->Got_seen } else { e->Bad_seen };
-                lemma_seen_at(h, a0, ys, log0, y, t)
-            };
-            let x = act_of(e, at, r, s as nat);
+            let x = lemma_grow_one(h, a0, ys, log0, y, e, d, rt, at, r);
             let xs = ys.push(x);
             assert(a0 + xs =~= b.push(x));
-            assert(raw(h, b.push(x)) =~= raw(h, b).push(raw1(h, x)));
-            lemma_norm_push(raw(h, b), raw1(h, x));
-            assert(plain(raw1(h, x), seen_in(raw(h, b), raw1(h, x))) == plain(e, seen_in(y, e)));
-            lemma_in_push(h, a0, ys, x, at);
+            assert(rx_acts(xs, at)) by {
+                assert(seq![x][0] == x);
+                assert forall|i: int| 0 <= i < ys.len() implies xs[i] == #[trigger] ys[i] by {}
+            }
+            assert(step_acts(log, log0.len() as int, r, xs)) by {
+                assert(x is Tls || is_entry(log[n - 1], x));
+                assert forall|i: int| 0 <= i < ys.len() implies xs[i] == #[trigger] ys[i] by {}
+            }
             xs
         }
     }
@@ -286,6 +346,7 @@ pub proof fn lemma_told_more(h: Seq<Ev>, h2: Seq<Ev>, chains: Seq<SpecCertChain>
     ensures
         told_by(h2, chains, more(l, xs), log),
         rx_acts(xs, at),
+        step_acts(log, log0.len() as int, r, xs),
         d is None ==> forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Tls,
 {
     lemma_told_idle(h, h2, chains, l, l, log0);
@@ -329,13 +390,17 @@ pub proof fn lemma_told_first(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8
         born_by(log, ev_data(h[at]), rt),
         drew_tls(h, r, rt),
         begun(log),
+        tp.len() > 0,
+        quictls::cids::initial_od(ev_data(h[at])) matches Some(od) && od.len() >= 8,
     ensures
         told_by(h, chains, l, log),
+        begins(h, l, l.acts[0]),
         l.tp == tp,
         l.out == Map::<u64, Seq<u8>>::empty(),
         l.tokens == vstd::imap::IMap::<u64, (int, int)>::empty(),
         l.chals == vstd::imap::IMap::<(int, int), Addr>::empty(),
         rx_acts(l.acts, at),
+        forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tls { rand, .. } ==> rand == r),
         l.acts.len() > 0,
         l.acts[0] is Opened || l.acts[0] is Refused,
 {
@@ -372,20 +437,122 @@ pub proof fn lemma_told_first(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8
         reveal(log_ext);
     }
     assert(told_by(h, chains, l, log)) by { reveal(told_by) }
-    lemma_first_kept(h, xs, at, log);
+    lemma_first_kept(h, xs, at, log, r);
+    lemma_first_kind(chains, tp, log);
+    lemma_od_named(d);
     l
 }
 
+/// The datagram that opens a connection names the ID its header has.
+proof fn lemma_od_named(d: Seq<u8>)
+    requires
+        quictls::cids::initial_od(d) is Some,
+    ensures
+        dcid_of(d) == quictls::cids::initial_od(d),
+{
+}
+
+/// Before TLS gave a secret there are Initial keys only.
+proof fn lemma_only_initial(chains: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, off: nat, gen: nat, seen: nat, p: SpecPlain,
+    key: SpecKeyPair)
+    requires
+        may_take(chains, tp, a, d, off, gen, seen, p, key),
+        a.len() == 1 && a[0] is Born,
+    ensures
+        p.kind is Initial,
+{
+    lemma_take_key(chains, tp, a, d, off, gen, seen, p, key);
+    lemma_key_initial(a, p.kind, gen, key);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_take_key(chains: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, off: nat, gen: nat, seen: nat, p: SpecPlain,
+    key: SpecKeyPair)
+    requires
+        may_take(chains, tp, a, d, off, gen, seen, p, key),
+    ensures
+        key_is(a, p.kind, gen, key),
+{
+    reveal(may_take);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_key_initial(a: Seq<TlsCall>, k: quic::payload::PacketKind, gen: nat, key: SpecKeyPair)
+    requires
+        key_is(a, k, gen, key),
+        a.len() == 1 && a[0] is Born,
+    ensures
+        k is Initial,
+{
+    hide(quictls::keys::rfc_initial_keys);
+    hide(quictls::api_spec::qs_held::entry_keys);
+    hide(quictls::api_spec::qs_gen::gen_keys);
+    assert(forall|i: int, l: tls::flight::Level| !(#[trigger] quictls::api_spec::qs_held::installs(a, i, l)));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_first_kind(chains: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>)
+    requires
+        acts_ok(chains, tp, log),
+        log.len() > 1,
+    ensures
+        log[1] matches TlsCall::Got { p, .. } ==> p.kind is Initial,
+        log[1] matches TlsCall::Bad { p, .. } ==> p.kind is Initial,
+{
+    let a = log.take(1);
+    assert(may_follow(chains, tp, a, log[1]) && a[0] is Born) by { reveal(acts_ok) }
+    match log[1] {
+        TlsCall::Got { d, off, gen, seen, p } => {
+            assert(got_ok(chains, tp, a, d, off, gen, seen, p));
+            lemma_got_first(chains, tp, a, d, off, gen, seen, p);
+        },
+        TlsCall::Bad { d, off, gen, seen, code, p } => {
+            assert(bad_ok(chains, tp, a, d, off, gen, seen, code, p));
+            lemma_bad_first(chains, tp, a, d, off, gen, seen, code, p);
+        },
+        _ => {},
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_got_first(chains: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, off: nat, gen: nat, seen: nat, p: SpecPlain)
+    requires
+        got_ok(chains, tp, a, d, off, gen, seen, p),
+        a.len() == 1 && a[0] is Born,
+    ensures
+        p.kind is Initial,
+{
+    reveal(got_ok);
+    let key = choose|key: SpecKeyPair| #[trigger] may_take(chains, tp, a, d, off, gen, seen, p, key);
+    lemma_only_initial(chains, tp, a, d, off, gen, seen, p, key);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_bad_first(chains: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, off: nat, gen: nat, seen: nat, code: u64,
+    p: SpecPlain)
+    requires
+        bad_ok(chains, tp, a, d, off, gen, seen, code, p),
+        a.len() == 1 && a[0] is Born,
+    ensures
+        p.kind is Initial,
+{
+    reveal(bad_ok);
+    let key = choose|key: SpecKeyPair| #[trigger] may_take(chains, tp, a, d, off, gen, seen, p, key);
+    lemma_only_initial(chains, tp, a, d, off, gen, seen, p, key);
+}
+
 /// The first act is the first entry after the birth.
-proof fn lemma_first_kept(h: Seq<Ev>, xs: Seq<Act>, at: int, log: Seq<TlsCall>)
+proof fn lemma_first_kept(h: Seq<Ev>, xs: Seq<Act>, at: int, log: Seq<TlsCall>, r: int)
     requires
         rx_acts(xs, at),
         norm(raw(h, xs)) == norm(log),
         begun(log),
         log[0] is Born,
+        step_acts(log, 1, r, xs),
     ensures
         xs.len() > 0,
         xs[0] is Opened || xs[0] is Refused,
+        is_entry(log[1], xs[0]),
 {
     let x = raw(h, xs);
     lemma_norm_here(log, 1);
@@ -407,6 +574,15 @@ proof fn lemma_first_kept(h: Seq<Ev>, xs: Seq<Act>, at: int, log: Seq<TlsCall>)
         lemma_norm_here(x, 0);
         assert(x.take(0).len() == 0);
         assert(norm(x)[0] is Fed);
+    } else {
+        assert(xs[0] is Opened || xs[0] is Refused);
+        assert(x[0] == raw1(h, xs[0]));
+        assert(named(log, 1, xs[0]));
+        assert(kept(x[0]));
+        lemma_norm_here(x, 0);
+        assert(x.take(0) =~= Seq::empty());
+        assert(count(x.take(0)) == 0);
+        assert(norm(x)[0] == plain(x[0], seen_in(x.take(0), x[0])));
     }
 }
 
@@ -422,6 +598,8 @@ proof fn lemma_life_idle(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: L
     ensures
         life_told(h2, cfg, m),
 {
+    assert(l.acts.len() > 0) by { reveal(all_came) }
+    lemma_came_on(h, h2, cfg, l, m);
     if !unheard(l) {
         let log = choose|log: Seq<TlsCall>| #[trigger] told_by(h, cfg.chains, l, log);
         lemma_told_idle(h, h2, cfg.chains, l, m, log);
@@ -504,10 +682,13 @@ pub proof fn lemma_heard_acts(old: SpecServer, new: SpecServer, w: World, c: Con
         rx_stepped(old.slots[c].q, new.slots[c].q, d, rt),
         d matches Some(x) ==> 0 <= at < new.hist.len() && new.hist[at] is Recv && ev_data(new.hist[at]) == x,
         drew_tls(new.hist, r, rt),
+        at >= old.hist.len() || late(old.slots[c].q.tls.cfg, old.slots[c].q.tls.tp, old.slots[c].q.log, new.slots[c].q.log),
     ensures
         slot_told(new.hist, new.cfg, more(w.ls[w.who[c]], xs), new.slots[c].q),
         rx_acts(xs, at),
         d is None ==> forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Tls,
+        step_acts(new.slots[c].q.log, old.slots[c].q.log.len() as int, r, xs),
+        forall|i: int| 0 <= i < xs.len() ==> taken_now(old.hist, old.cfg, w.ls[w.who[c]], at, #[trigger] xs[i]),
 {
     reveal(heard_ok);
     let l = w.ls[w.who[c]];
@@ -515,7 +696,32 @@ pub proof fn lemma_heard_acts(old: SpecServer, new: SpecServer, w: World, c: Con
     if unheard(l) {
         Seq::empty()
     } else {
-        lemma_told_more(old.hist, new.hist, old.cfg.chains, l, a.log, b.log, d, rt, at, r)
+        let xs = lemma_told_more(old.hist, new.hist, old.cfg.chains, l, a.log, b.log, d, rt, at, r);
+        if at < old.hist.len() {
+            lemma_late_acts(old.hist, old.cfg, l, a.log, b.log, xs, at, r);
+        }
+        xs
+    }
+}
+
+/// The packets of a pump are held back.
+#[verifier::spinoff_prover]
+proof fn lemma_late_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<TlsCall>, b: Seq<TlsCall>, xs: Seq<Act>, at: int, r: int)
+    requires
+        told_by(h, cfg.chains, l, a),
+        late(cfg.chains, l.tp, a, b),
+        step_acts(b, a.len() as int, r, xs),
+        rx_acts(xs, at),
+    ensures
+        forall|i: int| 0 <= i < xs.len() ==> taken_now(h, cfg, l, at, #[trigger] xs[i]),
+{
+    assert forall|i: int| 0 <= i < xs.len() implies taken_now(h, cfg, l, at, #[trigger] xs[i]) by {
+        if !(xs[i] is Tls) {
+            let k = choose|k: int| a.len() <= k < b.len() && is_entry(#[trigger] b[k], xs[i]);
+            reveal(late);
+            assert(b[k] is Got || b[k] is Bad);
+            crate::came::lemma_undone_before(h, cfg, l, a);
+        }
     }
 }
 
@@ -586,6 +792,7 @@ pub proof fn lemma_pump_rx(a: SpecQuicServer, now: u64, r: SpecRand, b: SpecQuic
         pump_step(a, now, r, b, ev, prog),
     ensures
         rx_stepped(a, b, stashed(a), r.tls),
+        late(a.tls.cfg, a.tls.tp, a.log, b.log),
         b.stash == a.stash || b.stash is None,
 {
     reveal(pump_step);
@@ -697,9 +904,13 @@ pub proof fn lemma_lives_heard(s: SpecServer, w: World)
     requires
         heard_ok(s, w),
     ensures
+        forall|j: int| 0 <= j < w.ls.len() ==> all_came(s.hist, s.cfg, #[trigger] w.ls[j]),
         forall|j: int| 0 <= j < w.ls.len() ==> unheard(#[trigger] w.ls[j]) || acts_heard(s.hist, s.cfg, w.ls[j]),
 {
     reveal(heard_ok);
+    assert forall|j: int| 0 <= j < w.ls.len() implies all_came(s.hist, s.cfg, #[trigger] w.ls[j]) by {
+        assert(life_told(s.hist, s.cfg, w.ls[j]));
+    }
     assert forall|j: int| 0 <= j < w.ls.len() implies unheard(#[trigger] w.ls[j]) || acts_heard(s.hist, s.cfg, w.ls[j]) by {
         assert(life_told(s.hist, s.cfg, w.ls[j]));
         if !unheard(w.ls[j]) {

@@ -743,10 +743,10 @@ pub open spec fn clock_read(h: Seq<Ev>) -> bool {
     exists|i: int| 0 <= i < h.len() && #[trigger] h[i] is Clock
 }
 
-/// `h[q]` is the turn's draw: after a clock read, and since then neither another draw nor another turn.
+/// `h[q]` is the turn's draw: right after the turn's clock read, and since then neither another draw nor another turn.
 pub open spec fn turn_draw(h: Seq<Ev>, q: int) -> bool {
     &&& 0 <= q < h.len() && h[q] is Rand && h[q]->Rand_bytes.len() == crate::io::RAND_DRAW
-    &&& clock_read(h.take(q))
+    &&& q > 0 && h[q - 1] is Clock
     &&& forall|i: int| q < i < h.len() ==> !(#[trigger] h[i] is Rand) && !(h[i] is Clock)
 }
 
