@@ -151,8 +151,9 @@ the ClientHello and the Finished, and puts out the keys: no proof can run X25519
 request is one `reply_to` answers with those bytes) and room within both sides' limits. `http_good` holds of ten real bytes, `GET
 https://a/`, and the 200 with the page, for a certificate that names `a` (`get::built::lemma_good_get_page`). It sleeps once, on
 an open connection, for at most 1 ms (`get::asleep::lemma_asleep`: every clause of `asleep_ok` can be met at once); and at that point it
-may sleep up to the very time of its probe timeout or idle timeout, whichever is first (`lemma_asleep_until`). No packet is lost and no probe goes: `Lost`,
-`Pto` and `Persist` have no accepting run.
+may sleep up to the very time of its probe timeout or idle timeout, whichever is first (`lemma_asleep_until`). If the client stays silent
+past that time, the server may count the probe timeout (`get::probe::lemma_good_pto`); the probe itself, `Lost` and `Persist` have no
+accepting run.
 
 After a client has connected, one bad step per rule (`critic/master_rejects.rs`), rejected whatever the connection's account
 was: a replayed packet, a packet number used twice, more than three times the bytes of an unvalidated address, bytes that are

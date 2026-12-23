@@ -88,7 +88,7 @@ proof fn lemma_last(r: Run, k: PacketKind)
 }
 
 /// A packet with a STREAM frame second elicits an acknowledgement.
-proof fn lemma_stream_elicits(fs: Seq<SpecFrame>)
+pub proof fn lemma_stream_elicits(fs: Seq<SpecFrame>)
     requires
         fs.len() == 2,
         fs[1] is Stream,

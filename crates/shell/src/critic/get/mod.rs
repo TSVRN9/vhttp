@@ -11,6 +11,7 @@ pub mod calm;
 pub mod folds;
 pub mod http;
 pub mod opens;
+pub mod probe;
 pub mod run;
 pub mod sends;
 pub mod state;

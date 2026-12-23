@@ -586,6 +586,7 @@ mod crates/shell/src/critic/get/mod.rs pub calm ;
 mod crates/shell/src/critic/get/mod.rs pub folds ;
 mod crates/shell/src/critic/get/mod.rs pub http ;
 mod crates/shell/src/critic/get/mod.rs pub opens ;
+mod crates/shell/src/critic/get/mod.rs pub probe ;
 mod crates/shell/src/critic/get/mod.rs pub run ;
 mod crates/shell/src/critic/get/mod.rs pub sends ;
 mod crates/shell/src/critic/get/mod.rs pub state ;
