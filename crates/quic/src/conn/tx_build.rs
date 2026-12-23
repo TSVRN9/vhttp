@@ -1671,6 +1671,66 @@ impl Connection {
         }
     }
 
+    /// `add_spaces_b`'s end when no space (Initial to `s01`, Handshake to `s02`, 1-RTT to `self`) added a packet: nothing was ready.
+    #[verifier::spinoff_prover]
+    proof fn lemma_nothing_added(&self, s00: Connection, s01: Connection, s02: Connection, budget: usize, can_pad: bool, now: u64)
+        requires
+            budget == s00.left_for_ack(),
+            s01.tx_kept(s00),
+            s02.tx_kept(s01),
+            self.tx_kept(s02),
+            s02.now == s01.now,
+            self.now == s02.now,
+            s01.ctxs_same(s00),
+            s02.ctxs_same(s01),
+            self.ctxs_same(s02),
+            later(s01.ack_term(PacketKind::Initial), now),
+            budget == s01.left_for_ack() ==> later(s02.ack_term(PacketKind::Handshake), now),
+            budget == s02.left_for_ack() ==> later(self.ack_term(PacketKind::OneRtt), now),
+            can_pad ==> !s00.probe_ready(PacketKind::Initial),
+            budget == s01.left_for_ack() ==> !s01.probe_ready(PacketKind::Handshake),
+            budget == s02.left_for_ack() ==> !s02.probe_ready(PacketKind::OneRtt),
+            budget == s02.left_for_ack() && s02.stream_fits() ==> self.owed_clear(),
+            can_pad && s00.crypto_fits(PacketKind::Initial) ==> !s01.crypto_due(PacketKind::Initial),
+            budget == s01.left_for_ack() && s01.crypto_fits(PacketKind::Handshake) ==> !s02.crypto_due(PacketKind::Handshake),
+            budget == s02.left_for_ack() && s02.crypto_fits(PacketKind::OneRtt) ==> !self.crypto_due(PacketKind::OneRtt),
+        ensures
+            self.acks_later(now),
+            self.tx_kept(s00),
+            s00.stream_fits() ==> self.owed_clear(),
+            (budget >= MIN_INITIAL_DATAGRAM ==> can_pad) ==> forall|k: PacketKind| !#[trigger] s00.probe_ready(k),
+            (budget >= MIN_INITIAL_DATAGRAM ==> can_pad) ==> forall|k: PacketKind| #[trigger] s00.crypto_fits(k) ==> !self.crypto_due(k),
+    {
+        s01.lemma_probe_kept(s00);
+        s02.lemma_probe_kept(s01);
+        self.lemma_no_packet_acks(s01, s02, now);
+        Connection::lemma_tx_kept_trans(s00, s01, s02);
+        Connection::lemma_tx_kept_trans(s00, s02, *self);
+        s02.lemma_stream_fits_kept(s00);
+        s01.lemma_crypto_fits_kept(s00);
+        s02.lemma_crypto_fits_kept(s00);
+        if budget >= MIN_INITIAL_DATAGRAM ==> can_pad {
+            assert forall|k: PacketKind| #[trigger] s00.crypto_fits(k) implies !self.crypto_due(k) by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => assert(s01.crypto_fits(k)),
+                    PacketKind::OneRtt => {},
+                }
+            }
+        }
+        s02.lemma_probe_kept(s00);
+        if budget >= MIN_INITIAL_DATAGRAM ==> can_pad {
+            assert(s00.probe_ready(PacketKind::Initial) ==> can_pad);
+            assert forall|k: PacketKind| !#[trigger] s00.probe_ready(k) by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn add_spaces_b(
         &mut self,
@@ -1777,6 +1837,7 @@ impl Connection {
         }
         proof {
             self.lemma_tx_trans(s01, s00, now);
+            assert(d@.packets.len() > 0 && *n == 0 ==> self.acks_due() < s00.acks_due());
         }
         let ghost s02 = *self;
         let ghost l1 = d@.packets.len();
@@ -1784,8 +1845,6 @@ impl Connection {
         proof {
             Connection::lemma_stx_trans(s00, s02, *self);
             Connection::lemma_tx_frame_trans(s00, s02, *self);
-            Connection::lemma_left_kept(s02, *self);
-            Connection::lemma_tx_levels(s02, *self);
         }
         if !matches!(self.lc.phase(), Phase::Open) {
             proof {
@@ -1799,34 +1858,7 @@ impl Connection {
         proof {
             if d@.packets.len() == 0 {
                 assert(l0 == 0 && l1 == 0);
-                self.lemma_no_packet_acks(s01, s02, now);
-                s01.lemma_probe_kept(s00);
-                s02.lemma_probe_kept(s01);
-                Connection::lemma_tx_kept_trans(s00, s01, s02);
-                Connection::lemma_tx_kept_trans(s00, s02, *self);
-                s02.lemma_stream_fits_kept(s00);
-                s01.lemma_crypto_fits_kept(s00);
-                s02.lemma_crypto_fits_kept(s00);
-                if budget >= MIN_INITIAL_DATAGRAM ==> can_pad {
-                    assert forall|k: PacketKind| #[trigger] s00.crypto_fits(k) implies !self.crypto_due(k) by {
-                        match k {
-                            PacketKind::Initial => {},
-                            PacketKind::Handshake => assert(s01.crypto_fits(k)),
-                            PacketKind::OneRtt => {},
-                        }
-                    }
-                }
-                s02.lemma_probe_kept(s00);
-                if budget >= MIN_INITIAL_DATAGRAM ==> can_pad {
-                    assert(s00.probe_ready(PacketKind::Initial) ==> can_pad);
-                    assert forall|k: PacketKind| !#[trigger] s00.probe_ready(k) by {
-                        match k {
-                            PacketKind::Initial => {},
-                            PacketKind::Handshake => {},
-                            PacketKind::OneRtt => {},
-                        }
-                    }
-                }
+                self.lemma_nothing_added(s00, s01, s02, budget, can_pad, now);
             }
         }
     }

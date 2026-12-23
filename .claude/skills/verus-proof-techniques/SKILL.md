@@ -52,6 +52,10 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     cost. Move: one lemma per arm, stated over the two states and nothing of the call (`lemma_gated_dropped(o, ..)`, where the state did not change, has one state).
     `quic::Connection::on_gated_one_b` 5.8M to 4.4M in dev (seed 0; 7.6M on seed 2 before). The end of a long fn is such an arm too: `Server::turn` had 7% of the
     cap before its closing proof block and 71% after it; the block in `lemma_turn_end` leaves 47%. Not measured: what the lemma's long `requires` costs under other seeds.
+24. **A fact that survives several steps, stated after each.** When: a fn runs the same step two or three times, and an `ensures` compares its end with its
+    start (`acks_due` fell). At the exit Z3 tries every combination of which steps did something. Move: assert the fact against the start after the middle step, and
+    drop the lemma calls after the last step that no `ensures` needs. `quic::Connection::add_spaces_b` 79% to 27% of the cap in dev (seed 0; 7.4M on seed 2 before).
+    Moving its longest proof block into a lemma alone gained nothing: `assume(<one exit's condition>)` (move 15) named the exit that cost.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
