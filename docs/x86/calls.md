@@ -174,7 +174,7 @@ the machine goes from `a` to `b` in `h`, and under every environment that follow
 | `exits` | the instance called for `rt_exit` is not one that panics | `exits_x`, once for a program |
 | `row` | the image has the routine there | the checks of the image (`runtime.md` §6) |
 | `stmts_go`, `leaf_goes` | the block's step of MIR up to the call. The result's place takes a write (`fits`), an 8-byte argument has one provenance (`whole_args`) | nothing yet: the producer is E4's |
-| `sends_plain` | where MIR gives the system call a meaning, no byte sent to the kernel is part of a pointer | nothing yet |
+| `sends_plain` | where MIR gives the system call a meaning, no byte sent to the kernel is part of a pointer | `silent_x` where the kernel reads no memory; for write, bind, setsockopt, sendto, recvfrom, openat and ppoll nothing yet |
 | `holds_at` | the next cut has the invariant | the walk |
 | `we.heap`, `recs`, `env_ok` | the heap is set up, and its table where the image has it | hypotheses on where the simulation begins |
 
