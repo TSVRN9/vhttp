@@ -12,7 +12,7 @@ use crate::sem_eff_ev::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_run::*;
 #[cfg(verus_keep_ghost)]
-use crate::sem_eff_ty::int_val;
+use crate::sem_eff_ty::{int_val, szal, tnorm};
 #[cfg(verus_keep_ghost)]
 use crate::sem_heap::BShape;
 use vstd::prelude::*;
@@ -245,6 +245,85 @@ pub proof fn lemma_step(m: MirCrate, e: EEnv, c: Cfg, b: Body)
 {
     hide(stmts);
     hide(term);
+}
+
+// ---- a return ----
+
+/// `d` reads the place of the result.
+pub open spec fn is_res(d: Operand) -> bool { d matches Operand::Copy(p) && p.local == 0 && p.projection@.len() == 0 }
+
+/// A write where no reference is watched.
+pub open spec fn set0(m: MirCrate, mem: Mem, pl: Pl, bs: Seq<AB>) -> Result<Mem, Er> {
+    match szal(m, pl.ty) { Some((n, al)) => if bs.len() != n || pl.meta is Some { Err(Er::Unsup) } else { store(false, mem, pl.p, bs, al) }, None => Err(Er::Unsup) }
+}
+
+pub proof fn lemma_set0(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, bs: Seq<AB>)
+    requires !e.strict,
+    ensures set(m, e, mem, pl, bs) == set0(m, mem, pl, bs), pl.meta is None && (szal(m, pl.ty) matches Some((n, _)) && n == bs.len()) ==> (set0(m, mem, pl, bs) matches Err(r) ==> r is Ub),
+{
+    hide(szal);
+}
+
+/// The caller of `fr` goes on in the memory `mem`.
+pub open spec fn back(c: Cfg, fr: EFr, mem: Mem) -> St {
+    match fr.next { Some(k) => at(Cfg { mem, stk: c.stk.drop_last(), io: c.io }, mem, c.stk.drop_last().last(), k), None => stop(c, Er::Ub(Uk::Unreachable)) }
+}
+
+/// The result, of the type `v.ty`, goes where `fr` says; `mem` has the locals dead.
+pub open spec fn hand(m: MirCrate, c: Cfg, fr: EFr, mem: Mem, v: EV) -> St {
+    match fr.dest { Some(d) => if d.ty != v.ty { stop(c, Er::Ub(Uk::Abi)) } else { match set0(m, mem, d, v.bs) { Ok(m2) => back(c, fr, m2), Err(r) => stop(c, r) } }, None => back(c, fr, mem) }
+}
+
+proof fn lemma_get_ty(m: MirCrate, e: EEnv, mem: Mem, pl: Pl)
+    ensures get(m, e, mem, pl) matches Ok(v) ==> v.ty == pl.ty,
+{
+    hide(szal);
+    hide(tnorm);
+    hide(load);
+}
+
+proof fn lemma_oper_res(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, d: Operand)
+    requires is_res(d),
+    ensures oper(m, e, b, mem, fr, d) == match loc_pl(b, mem, fr, 0) { Ok(p0) => get(m, e, mem, p0), Err(r) => Err(r) }, loc_pl(b, mem, fr, 0) matches Ok(p0) ==> p0.ty == b.locals@[0].ty && p0.var is None,
+{
+    hide(get);
+    let p = d->Copy_0;
+    let q = loc_pl(b, mem, fr, 0);
+    if let Ok(p0) = q { assert(projs(m, e, b, mem, fr, p0, p.projection@, 0) == Ok::<Pl, Er>(p0)); }
+}
+
+/// What is left once the result is read.
+proof fn lemma_hand(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr, v: EV)
+    requires !e.strict, c.stk.len() > 1, loc_pl(b, mem, fr, 0) matches Ok(p0) && get(m, e, mem, p0) == Ok::<EV, Er>(v), v.ty == b.locals@[0].ty,
+    ensures ret(m, e, c, b, mem, fr) == hand(m, c, fr, kill_all(mem, fr.locs, fr.locs.len()), v),
+{
+    hide(get);
+    hide(set);
+    hide(set0);
+    hide(loc_pl);
+    hide(kill_all);
+    let m1 = kill_all(mem, fr.locs, fr.locs.len());
+    if let Some(q) = fr.dest { lemma_set0(m, e, m1, q, v.bs); }
+}
+
+/// **`Return`** to a caller.
+pub proof fn lemma_return(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr, d: Operand)
+    requires !e.strict, c.stk.len() > 1, is_res(d),
+    ensures term(m, e, c, b, mem, fr, TerminatorKind::Return) == match oper(m, e, b, mem, fr, d) { Ok(v) => hand(m, c, fr, kill_all(mem, fr.locs, fr.locs.len()), v), Err(r) => stop(c, r) },
+{
+    hide(call);
+    hide(drop);
+    hide(get);
+    hide(oper);
+    hide(hand);
+    hide(loc_pl);
+    hide(kill_all);
+    lemma_oper_res(m, e, b, mem, fr, d);
+    assert(term(m, e, c, b, mem, fr, TerminatorKind::Return) == ret(m, e, c, b, mem, fr));
+    if let Ok(p0) = loc_pl(b, mem, fr, 0) {
+        lemma_get_ty(m, e, mem, p0);
+        if let Ok(v) = get(m, e, mem, p0) { lemma_hand(m, e, c, b, mem, fr, v); }
+    }
 }
 
 } // verus!
