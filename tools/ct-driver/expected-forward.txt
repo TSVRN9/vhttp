@@ -10,8 +10,8 @@
 #                  #0 names the local, so two loans of one local share it. That no call from r2 to this one wrote x is to be seen here
 #   #0@r5          what that local holds once call 5 is back: a call may write through any address lent before it
 #   (x: i32 as i64)  x, an i32, as an i64;  1+2:16 a constant of 16 bytes, its two halves
-#   7:4            the number 7, 4 bytes wide (a bool is 0:1 or 1:1); cast(x) unsized or pointer-cast; len(x) a slice's length
-#   match x        one case per value, `else` the rest; tag(x: T) is the discriminant of x, a T: Option 0 None, 1 Some; Result 0 Ok, 1 Err
+#   7:4            the number 7, 4 bytes wide (a bool is 0:1 or 1:1); cast(x) a reference to an array as one to a slice; len(x) a slice's length
+#   match x        one case per value, `else` the rest; tag(x) is the discriminant of x: Option 0 None, 1 Some; Result 0 Ok, 1 Err
 #   never returns  no way back is compiled in. Any other call may also not return (a panic): then only drops follow.
 # To change an adapter: change it, read the difference ct-check prints, and edit this file. `#` lines are not compared.
 #
@@ -36,7 +36,7 @@ fn <ct_front::Std as ctmir::fmain::Os>::out
  r0 = std::io::stdout()
  r1 = <std::vec::Vec<u8> as std::ops::Deref>::deref(p2)
  r2 = <std::io::Stdout as std::io::Write>::write_all(&mut#0/1 r0, r1)
- match tag(r2: std::result::Result)
+ match tag(r2)
   0
    r3 = <std::io::Stdout as std::io::Write>::flush(&mut#0/3 #0@r2)
    r4 = ct_front::why::<()>(r3)
@@ -109,7 +109,7 @@ fn <os::Os as shell::sys::Sys>::open
  r1 = std::slice::<impl [&[u8]]>::concat::<u8>(cast(&[r0, cast(&"\x00")]))
  r2 = <std::vec::Vec<u8> as std::ops::Deref>::deref(&r1)
  r3 = std::ffi::CStr::from_bytes_with_nul(r2)
- match tag(r3: std::result::Result)
+ match tag(r3)
   0
    r4 = std::ffi::CStr::as_ptr((r3 as #0).0)
    r5 = libc::open(r4, 524288:4)
@@ -233,7 +233,7 @@ fn ct_front::main
 #
 # the error as text; `Ok` as it is
 fn ct_front::why::<()>
- match tag(p1: std::result::Result)
+ match tag(p1)
   0
    return std::result::Result#0((p1 as #0).0)
   1
@@ -245,7 +245,7 @@ fn ct_front::why::<()>
    unreachable
 #
 fn ct_front::why::<std::vec::Vec<u8>>
- match tag(p1: std::result::Result)
+ match tag(p1)
   0
    return std::result::Result#0((p1 as #0).0)
   1

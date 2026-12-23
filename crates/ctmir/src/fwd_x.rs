@@ -15,6 +15,7 @@ use crate::lower::{x_op_ty, x_place_ty, x_proj_ty};
 use crate::lower_const::x_ibytes;
 use crate::lower_fn::succs;
 use crate::mir::*;
+use ctcore::syntax::IntTy as CTy;
 #[cfg(verus_keep_ghost)]
 use crate::sem::{ibytes, inst_body, int_ty, op_ty};
 use vstd::prelude::*;
@@ -32,10 +33,10 @@ pub fn cp(t: &Term) -> (r: Term)
         Term::Res(a) => Term::Res(*a),
         Term::Kept(a, b) => Term::Kept(*a, *b),
         Term::Num(a, b) => Term::Num(*a, *b),
-        Term::Two(a, b) => Term::Two(*a, *b),
-        Term::Lit(a) => Term::Lit(*a),
-        Term::Fn(a) => Term::Fn(*a),
-        Term::Unit(a) => Term::Unit(*a),
+        Term::Two(a, b, t) => Term::Two(*a, *b, *t),
+        Term::Lit(a, t) => Term::Lit(*a, *t),
+        Term::Fn(a, t) => Term::Fn(*a, *t),
+        Term::Unit(a, t) => Term::Unit(*a, *t),
         Term::Tuple(a) => Term::Tuple(Box::new(cps(a))),
         Term::Array(a) => Term::Array(Box::new(cps(a))),
         Term::Adt(a, b, c) => Term::Adt(*a, *b, Box::new(cps(c))),
@@ -49,7 +50,7 @@ pub fn cp(t: &Term) -> (r: Term)
         Term::RawAt(q, k, a) => Term::RawAt(*q, *k, Box::new(cp(a))),
         Term::RawMutAt(q, k, a) => Term::RawMutAt(*q, *k, Box::new(cp(a))),
         Term::Conv(a, f, b) => Term::Conv(Box::new(cp(a)), cp_ity(f), cp_ity(b)),
-        Term::Cast(a) => Term::Cast(Box::new(cp(a))),
+        Term::Cast(a, f) => Term::Cast(Box::new(cp(a)), *f),
         Term::Tag(a, b) => Term::Tag(Box::new(cp(a)), *b),
         Term::Meta(a) => Term::Meta(Box::new(cp(a))),
     }
@@ -191,8 +192,8 @@ fn x_le(bs: &Vec<Option<u8>>, a: usize, b: usize) -> (r: u64)
     match bs[a] { Some(x) => x as u64 + 256 * r, None => 0 }
 }
 
-fn x_lit(m: &MirCrate, a: &Allocation) -> (r: Option<Term>)
-    ensures r is Some ==> r == lit(*m, *a),
+fn x_lit(m: &MirCrate, a: &Allocation, t: Ty) -> (r: Option<Term>)
+    ensures r is Some ==> r == lit(*m, *a, t),
 {
     let bs = &a.bytes;
     if !(a.provenance.ptrs.len() == 1 && a.provenance.ptrs[0].0 == 0 && (bs.len() == 8 || bs.len() == 16) && x_all_set(bs)) { return None; }
@@ -201,7 +202,7 @@ fn x_lit(m: &MirCrate, a: &Allocation) -> (r: Option<Term>)
     match x_alloc_mem(m, id) {
         Some(x) => {
             if x.provenance.ptrs.len() == 0 && x_all_set(&x.bytes) && (bs.len() == 8 || x_le(bs, 8, 16) == x.bytes.len() as u64) {
-                Some(Term::Lit(id))
+                Some(Term::Lit(id, t))
             } else { None }
         },
         None => None,
@@ -254,18 +255,18 @@ fn x_konst(m: &MirCrate, c: &MirConst) -> (r: Option<Term>)
 {
     match &c.kind {
         ConstantKind::ZeroSized => match x_rigid(m, c.ty) {
-            Some(RigidTy::FnDef(_, _)) => match x_item(m, c.ty) { Some(i) => Some(Term::Fn(i)), None => None },
-            Some(RigidTy::Adt(_, _)) => match x_adt_idx(m, c.ty) { Some(a) => Some(Term::Unit(a)), None => None },
+            Some(RigidTy::FnDef(_, _)) => match x_item(m, c.ty) { Some(i) => Some(Term::Fn(i, c.ty)), None => None },
+            Some(RigidTy::Adt(_, _)) => match x_adt_idx(m, c.ty) { Some(a) => Some(Term::Unit(a, c.ty)), None => None },
             _ => None,
         },
         ConstantKind::Allocated(a) => {
-            if a.provenance.ptrs.len() > 0 { return x_lit(m, a); }
+            if a.provenance.ptrs.len() > 0 { return x_lit(m, a, c.ty); }
             let n = a.bytes.len();
             if 1 <= n && n <= 8 && x_all_set(&a.bytes) && int_of_size(m, c.ty, n) {
                 proof { assert(a.bytes@.subrange(0, n as int) =~= a.bytes@); }
                 Some(Term::Num(n, x_le(&a.bytes, 0, n)))
             } else if n == 16 && x_all_set(&a.bytes) {
-                Some(Term::Two(x_le(&a.bytes, 0, 8), x_le(&a.bytes, 8, 16)))
+                Some(Term::Two(x_le(&a.bytes, 0, 8), x_le(&a.bytes, 8, 16), c.ty))
             } else { None }
         },
         _ => None,
@@ -450,12 +451,11 @@ fn x_rvalue(m: &MirCrate, b: &Body, s: &mut StX, rv: &Rvalue, t: Ty) -> (r: Opti
                 };
             }
             let ok = match k {
-                CastKind::PtrToPtr => true,
                 CastKind::PointerCoercion(PointerCoercion::Unsize) => x_to_slice(m, x_op_ty(m, b, o), *to),
                 _ => false,
             };
             if !ok { return None; }
-            match x_operand(m, s, o) { Some(x) => Some(Term::Cast(Box::new(x))), None => None }
+            match (x_operand(m, s, o), x_op_ty(m, b, o)) { (Some(x), Some(f)) => Some(Term::Cast(Box::new(x), f)), _ => None }
         },
         Rvalue::Aggregate(k, os) => {
             match x_operands(m, s, os, 0) { Some(ts) => x_gather(m, k, ts, t), None => None }
@@ -498,6 +498,109 @@ fn x_stmts(m: &MirCrate, b: &Body, s: &mut StX, ss: &Vec<Statement>, k: usize) -
 
 // ------------------------------------------------------------------ blocks
 
+fn x_plain(t: &Term) -> (r: bool)
+    ensures r == plain(*t),
+    decreases t,
+{
+    match t {
+        Term::Par(_) | Term::Res(_) | Term::Kept(_, _) => true,
+        Term::Fld(b, _) => x_plain(b),
+        Term::As(b, _) => x_plain(b),
+        Term::Elem(b, _) => x_plain(b),
+        Term::Star(b) => x_plain(b),
+        _ => false,
+    }
+}
+
+fn x_asked(t: &Term) -> (r: bool)
+    ensures r == asked(*t),
+{
+    match t { Term::Tag(b, _) => x_plain(b), Term::Conv(b, _, _) => x_plain(b), Term::Meta(b) => x_plain(b), t => x_plain(t) }
+}
+
+fn ity_eq(a: &CTy, b: &CTy) -> (r: bool)
+    ensures r ==> *a == *b,
+{
+    match (a, b) {
+        (CTy::U8, CTy::U8) | (CTy::U16, CTy::U16) | (CTy::U32, CTy::U32) | (CTy::U64, CTy::U64) | (CTy::U128, CTy::U128) | (CTy::Usize, CTy::Usize)
+        | (CTy::I8, CTy::I8) | (CTy::I16, CTy::I16) | (CTy::I32, CTy::I32) | (CTy::I64, CTy::I64) | (CTy::I128, CTy::I128) | (CTy::Isize, CTy::Isize)
+        | (CTy::Bool, CTy::Bool) => true,
+        _ => false,
+    }
+}
+
+fn x_shaped(m: &MirCrate, t: &Term, ty: Ty) -> (r: bool)
+    ensures r ==> shaped(*m, *t, ty),
+    decreases t,
+{
+    match t {
+        Term::Num(w, _) => int_of_size(m, ty, *w),
+        Term::Two(_, _, c) => *c == ty,
+        Term::Lit(_, c) => *c == ty,
+        Term::Fn(_, c) => *c == ty,
+        Term::Unit(_, c) => *c == ty,
+        Term::Tuple(ts) => match x_rigid(m, ty) { Some(RigidTy::Tuple(us)) => x_shapes(m, ts, us, 0), _ => false },
+        Term::Array(ts) => match x_rigid(m, ty) { Some(RigidTy::Array(u, _)) => x_shaped_all(m, ts, *u), _ => false },
+        Term::Adt(a, k, ts) => match x_adt_idx(m, ty) {
+            Some(i) => i == *a && i < m.adts.len() && *k < m.adts[i].variants.len() && x_shapes(m, ts, &m.adts[i].variants[*k].fields, 0),
+            None => false,
+        },
+        Term::Ref(b) => match x_rigid(m, ty) { Some(RigidTy::Ref(_, p, Mutability::Not)) => if x_far(b) { x_plain(b) } else { x_shaped(m, b, *p) }, _ => false },
+        Term::Mut(b) => match x_rigid(m, ty) { Some(RigidTy::Ref(_, _, Mutability::Mut)) => x_plain(b), _ => false },
+        Term::MutAt(_, _, b) => match x_rigid(m, ty) { Some(RigidTy::Ref(_, p, Mutability::Mut)) => x_shaped(m, b, *p), _ => false },
+        Term::RawAt(_, _, b) => match x_rigid(m, ty) { Some(RigidTy::RawPtr(p, Mutability::Not)) => x_shaped(m, b, *p), _ => false },
+        Term::RawMutAt(_, _, b) => match x_rigid(m, ty) { Some(RigidTy::RawPtr(p, Mutability::Mut)) => x_shaped(m, b, *p), _ => false },
+        Term::Cast(b, f) => x_to_slice(m, Some(*f), ty) && x_shaped(m, b, *f),
+        Term::Conv(b, _, g) => (match x_int_ty(m, ty) { Some(it) => ity_eq(&it, g), None => false }) && x_plain(b),
+        Term::Tag(b, _) => x_int_ty(m, ty).is_some() && x_plain(b),
+        Term::Meta(b) => x_int_ty(m, ty).is_some() && x_plain(b),
+        t => x_plain(t),
+    }
+}
+
+fn x_shapes(m: &MirCrate, ts: &Terms, tys: &Vec<Ty>, k: usize) -> (r: bool)
+    requires k <= tys@.len(),
+    ensures r ==> shapes(*m, *ts, tys@.subrange(k as int, tys@.len() as int)),
+        r && k == 0 ==> shapes(*m, *ts, tys@),
+    decreases ts,
+{
+    let ghost s = tys@.subrange(k as int, tys@.len() as int);
+    proof { if k == 0 { assert(s =~= tys@); } }
+    match ts {
+        Terms::Nil => k == tys.len(),
+        Terms::Cons(t, r) => k < tys.len() && {
+            proof { assert(s.drop_first() =~= tys@.subrange(k + 1, tys@.len() as int)); }
+            x_shaped(m, t, tys[k]) && x_shapes(m, r, tys, k + 1)
+        },
+    }
+}
+
+fn x_shaped_all(m: &MirCrate, ts: &Terms, ty: Ty) -> (r: bool)
+    ensures r ==> shaped_all(*m, *ts, ty),
+    decreases ts,
+{
+    match ts { Terms::Nil => true, Terms::Cons(t, r) => x_shaped(m, t, ty) && x_shaped_all(m, r, ty) }
+}
+
+/// The operands from `k` on, whose names are `ts`, have the types these are of.
+fn x_args_shaped(m: &MirCrate, b: &Body, ts: &Terms, os: &Vec<Operand>, k: usize) -> (r: bool)
+    requires k <= os@.len(),
+    ensures r ==> (op_tys(*m, *b, os@, k as nat) matches Some(us) && shapes(*m, *ts, us)),
+    decreases ts,
+{
+    match ts {
+        Terms::Nil => k == os.len(),
+        Terms::Cons(t, r) => k < os.len() && match x_op_ty(m, b, &os[k]) {
+            Some(u) => {
+                let ok = x_shaped(m, t, u) && x_args_shaped(m, b, r, os, k + 1);
+                proof { if ok { let us = op_tys(*m, *b, os@, (k + 1) as nat)->Some_0; assert((seq![u] + us).drop_first() =~= us); } }
+                ok
+            },
+            None => false,
+        },
+    }
+}
+
 /// `Next`, for the reader.
 pub enum NextX {
     Go(usize),
@@ -539,20 +642,28 @@ fn x_block(m: &MirCrate, b: &Body, s: &mut StX, bb: usize) -> (r: Option<NextX>)
         TerminatorKind::Goto { target } => Some(NextX::Go(*target)),
         TerminatorKind::SwitchInt { discr, targets } => match x_operand(m, s, discr) {
             Some(Term::Num(_, v)) => Some(NextX::Go(x_target(&targets.branches, 0, v as u128, targets.otherwise))),
-            Some(t) => Some(NextX::Switch(t)),
+            Some(t) => if x_asked(&t) { Some(NextX::Switch(t)) } else { None },
             None => None,
         },
-        TerminatorKind::Return => Some(NextX::Return(if s.l.len() > 0 { cp_opt(&s.l[0]) } else { None })),
+        TerminatorKind::Return => {
+            if s.l.len() == 0 || b.locals.len() == 0 { return None; }
+            let r = cp_opt(&s.l[0]);
+            if let Some(x) = &r { if !x_shaped(m, x, b.locals[0].ty) { return None; } }
+            Some(NextX::Return(r))
+        },
         TerminatorKind::Unreachable => Some(NextX::Never),
         TerminatorKind::Drop { place, target, .. } => if s.over { None } else { match x_read(s, place) {
-            Some(x) => Some(NextX::Do(Act::Drop(Box::new(x)), None, Some(*target))),
+            Some(x) => match x_place_ty(m, b, place) {
+                Some(u) => if x_shaped(m, &x, u) { Some(NextX::Do(Act::Drop(Box::new(x)), None, Some(*target))) } else { None },
+                None => None,
+            },
             None => None,
         } },
         TerminatorKind::Call { func: Operand::Constant(c), args, destination, target, .. } => {
             if s.over || !matches!(c.const_.kind, ConstantKind::ZeroSized) || destination.projection.len() != 0 { return None; }
             let i = match x_item(m, c.const_.ty) { Some(i) => i, None => { return None; } };
             match x_operands(m, s, args, 0) {
-                Some(ts) => Some(NextX::Do(Act::Call(i, Box::new(ts)), Some(destination.local), *target)),
+                Some(ts) => if x_args_shaped(m, b, &ts, args, 0) { Some(NextX::Do(Act::Call(i, Box::new(ts)), Some(destination.local), *target)) } else { None },
                 None => None,
             }
         },
@@ -878,14 +989,12 @@ fn slice_ref_x(m: &MirCrate, b: &Body, o: &Operand) -> (r: bool)
 
 fn known_cast_x(m: &MirCrate, b: &Body, k: &CastKind, o: &Operand, to: Ty) -> (r: bool)
     ensures r ==> match *k {
-        CastKind::PtrToPtr => true,
         CastKind::IntToInt => int_op(*m, *b, *o) && int_ty(*m, to) is Some,
         CastKind::PointerCoercion(PointerCoercion::Unsize) => to_slice(*m, op_ty(*m, *b, *o), to),
         _ => false,
     },
 {
     match k {
-        CastKind::PtrToPtr => true,
         CastKind::IntToInt => int_op_x(m, b, o) && x_int_ty(m, to).is_some(),
         CastKind::PointerCoercion(PointerCoercion::Unsize) => x_to_slice(m, x_op_ty(m, b, o), to),
         _ => false,

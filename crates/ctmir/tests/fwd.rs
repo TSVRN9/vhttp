@@ -40,7 +40,7 @@ fn a_swapped_argument() { differs(dump!("swapped"), &[" r0 = out::set(p2, p3)"],
 fn a_dropped_call() { differs(dump!("dropped"), &[" r0 = out::send(7:4, p2, p3)"], &[" return 0:8"]); }
 
 #[test]
-fn an_extra_call() { differs(dump!("extra"), &[" match tag(r0: std::result::Result)"], &[" r1 = out::send(7:4, p2, p3)"]); }
+fn an_extra_call() { differs(dump!("extra"), &[" match tag(r0)"], &[" r1 = out::send(7:4, p2, p3)"]); }
 
 #[test]
 fn a_changed_result() { differs(dump!("result"), &["   return 0:8"], &["   return 1:8"]); }

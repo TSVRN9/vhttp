@@ -4,7 +4,7 @@ fn fwdfx::A::opt
  return r0
 fn fwdfx::A::send
  r0 = out::send(7:4, p2, p3)
- match tag(r0: std::result::Result)
+ match tag(r0)
   0
    return (r0 as #0).0
   1

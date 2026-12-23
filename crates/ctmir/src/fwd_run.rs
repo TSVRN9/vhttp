@@ -106,19 +106,6 @@ fn put_in(m: &MirCrate, pre: &[u8], b: &Term, post: &[u8], out: &mut Vec<u8>)
     proof { assert(out@ =~= o + (pre@ + term_text(*m, *b) + post@)); }
 }
 
-fn put_tag(m: &MirCrate, b: &Term, a: usize, out: &mut Vec<u8>)
-    ensures final(out)@ == old(out)@ + (b"tag("@ + term_text(*m, *b) + b": "@ + adt_name(*m, a) + b")"@),
-    decreases b, 2nat,
-{
-    let ghost o = out@;
-    put(out, b"tag(");
-    put_term(m, b, out);
-    put(out, b": ");
-    put_adt(m, a, out);
-    put(out, b")");
-    proof { assert(out@ =~= o + (b"tag("@ + term_text(*m, *b) + b": "@ + adt_name(*m, a) + b")"@)); }
-}
-
 /// `pre`, `q`, a slash, `k`, a space, `b`.
 fn put_at(m: &MirCrate, pre: &[u8], q: usize, k: usize, b: &Term, out: &mut Vec<u8>)
     ensures final(out)@ == old(out)@ + (pre@ + digits(q as nat) + b"/"@ + digits(k as nat) + b" "@ + term_text(*m, *b)),
@@ -170,10 +157,10 @@ fn put_leaf(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
         Term::Res(j) => { put(out, b"r"); put_dec(*j, out); },
         Term::Kept(q, k) => { put(out, b"#"); put_dec(*q, out); put(out, b"@r"); put_dec(*k, out); },
         Term::Num(w, v) => { let d = dec(*v); put(out, d.as_slice()); put(out, b":"); put_dec(*w, out); },
-        Term::Two(x, y) => { let d = dec(*x); let e = dec(*y); put(out, d.as_slice()); put(out, b"+"); put(out, e.as_slice()); put(out, b":16"); },
-        Term::Lit(id) => { put(out, b"&\""); put_lit(m, *id, out); put(out, b"\""); },
-        Term::Fn(i) => { put(out, b"fn "); put_inst(m, *i, out); },
-        Term::Unit(a) => { put_adt(m, *a, out); },
+        Term::Two(x, y, _) => { let d = dec(*x); let e = dec(*y); put(out, d.as_slice()); put(out, b"+"); put(out, e.as_slice()); put(out, b":16"); },
+        Term::Lit(id, _) => { put(out, b"&\""); put_lit(m, *id, out); put(out, b"\""); },
+        Term::Fn(i, _) => { put(out, b"fn "); put_inst(m, *i, out); },
+        Term::Unit(a, _) => { put_adt(m, *a, out); },
         _ => {},
     }
     proof { assert(out@ =~= o + term_text(*m, *t)); }
@@ -217,7 +204,7 @@ fn put_term(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
     let ghost o = out@;
     let ghost tt = term_text(*m, *t);
     match t {
-        Term::Par(_) | Term::Res(_) | Term::Kept(_, _) | Term::Num(_, _) | Term::Two(_, _) | Term::Lit(_) | Term::Fn(_) | Term::Unit(_) => put_leaf(m, t, out),
+        Term::Par(_) | Term::Res(_) | Term::Kept(_, _) | Term::Num(_, _) | Term::Two(..) | Term::Lit(..) | Term::Fn(..) | Term::Unit(..) => put_leaf(m, t, out),
         Term::Tuple(ts) => put_list(m, b"(", ts, b")", out),
         Term::Array(ts) => put_list(m, b"[", ts, b"]", out),
         Term::Adt(a, v, ts) => put_adt_term(m, *a, *v, ts, out),
@@ -230,8 +217,8 @@ fn put_term(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
         Term::MutAt(q, k, b) => put_at(m, b"&mut#", *q, *k, b, out),
         Term::RawAt(q, k, b) => put_at(m, b"&raw#", *q, *k, b, out),
         Term::RawMutAt(q, k, b) => put_at(m, b"&raw mut#", *q, *k, b, out),
-        Term::Cast(b) => put_in(m, b"cast(", b, b")", out),
-        Term::Tag(b, a) => put_tag(m, b, *a, out),
+        Term::Cast(b, _) => put_in(m, b"cast(", b, b")", out),
+        Term::Tag(b, _) => put_in(m, b"tag(", b, b")", out),
         Term::Meta(b) => put_in(m, b"len(", b, b")", out),
         Term::Conv(_, _, _) => put_conv(m, t, out),
     }
