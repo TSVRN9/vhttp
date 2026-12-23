@@ -1105,8 +1105,8 @@ already carry callee-saved facts through the callee's body. It is added only if 
       and a length. `copy_at`, `gcm_sel`'s loops and `seal_ct_into`'s go through them; `sha256::load_block` and
       `gcm::ctr_block` are out of line for the same reason, since a judge that accepts one inlining and not another makes
       a root's verdict hang on LLVM's cost model.
-    - Stops of pending roots, measured 2026-12-22 (check_nodes and the hkdf roots: §17). seal_ct_into: the header copy is
-      vectorised (`byte_at` avoids it), then `w[0]` is guarded by `cmpq $0, slot`, for which `CmpFact` has no form.
+    - Stops of pending roots, 2026-12-23: none is known on the newest build; docs/areas/cl-ctasmmerge.md, "Where it stopped", has each
+      heavy root's verdict and time (check_nodes and the hkdf roots: §17).
     - LOADER2 (infer only). A span fact FM's capped component misses (many length facts) is found by `chain`, a
       goal-directed search: at most three non-window unit rows, windows first, then rows that shorten the residue,
       then two-term rows (16 tries a step). `mirror` uses it after FM, also with each two- or three-term congruence its

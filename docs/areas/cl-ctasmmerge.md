@@ -18,11 +18,11 @@ the merge with the stage and the judge's lanes. The design is `docs/design/ct-as
 
 | | Step | State |
 |-|------|-------|
-| 1 | Merge the stage; Verus, step pins, labels, digests, gates | merged and pushed; `ct-check.sh` in full and the object digests are left |
+| 1 | Merge the stage; Verus, step pins, labels, digests, gates | merged and pushed; `ct-check.sh` in full, the object digests and the 5 seeds are left |
 | 2 | The key schedule on fixed blocks: every HKDF label and MAC in TLS and QUIC keys is one `hmac_1` (four compressions) | done; the multi-block HKDF-Expand had no caller left and is deleted with its three roots |
 | 3 | `seal_ct_into`, `open_ct_into`: GHASH and GCTR octet loops | both ok on the last build |
-| 4 | `p256_ecdsa_sign` (RFC 6979 on fixed HMAC blocks), `rsa_pss_sign_inner_into`, `rsa_arith_ok`, `check_nodes` (with ctasmpath) | `p256_ecdsa_sign` ok; `rsa_pss_sign_inner_into` refused on the newest build (see below); `rsa_arith_ok` runs out of fuel (see below); `check_nodes` stops in `sel_into`, called from `lucas_one` |
-| 5 | Lanes: judge the roots side by side in `ct-check.sh`, CPU under 1000 s in all | open |
+| 4 | `p256_ecdsa_sign` (RFC 6979 on fixed HMAC blocks), `rsa_pss_sign_inner_into`, `rsa_arith_ok`, `check_nodes` (with ctasmpath) | all accepted on the newest build by one front, run by hand, see "Where it stopped" |
+| 5 | Lanes: judge the roots side by side in `ct-check.sh`, CPU under 1000 s in all | `ct-check.sh` runs them in 12 groups, 4 at a time (written, never run); CPU about 3000 s in all, see "Where it stopped" |
 | 6 | Roots derived: from the `ct::secret` labels and the call graph, every shipped function a secret reaches is a root or below one; the hand-written lists go | `ctmir::reach_cover` finds every labelled fn outside the roots; `ct-check.sh` calls it and refuses any; none is left; the lists stay until `ct-check.sh` passes in full |
 | 7 | TRUSTED.md: the "Compiler and CPU preserve" row's compiler half goes, with ct-binary's digests, once 0 roots are pending | open |
 | 8 | One machine model with `crates/x86`: compare the decoder, step and leakage relation, keep one | open |
@@ -31,21 +31,6 @@ the merge with the stage and the judge's lanes. The design is `docs/design/ct-as
 
 - `seal_ct_into` branched on the secret packet number length in the shipped code (docs/rca/2026-12-22-pn-len-unswitched.md).
 - SHA-256's schedule left a copy on the stack (docs/rca/2026-12-22-schedule-copy-unwiped.md).
-- Most of the inference's time is the Fourier-Motzkin search at joins (`join_facts` in `infer_g.rs`): 4.5 G of
-  `rsa_arith_ok`'s fuel, against 57 M on edges. Trial: no search once an entry has joined N times (`CT_X=B<N>`, to be
-  replaced by a constant or a retry; `infer_g.rs` does not verify with it). User seconds, runs side by side:
-
-  | N | `rsa_arith_ok` | `open_ct_into` | `rsa_pss_sign_inner_into` |
-  |---|---|---|---|
-  | 4 | ok, 243 | ok, 128 | rejected |
-  | 8 | rejected, 393 | ok, 182 | rejected |
-  | 12 | rejected, 364 | ok, 194 | rejected |
-  | 16 | rejected, 519 | ok, 185 | rejected |
-  | none | rejected (fuel) | ok, 326 wall | rejected |
-
-  N = 4 is the only one that serves `rsa_arith_ok`. `rsa_pss_sign_inner_into` stops at the same place with and without
-  the trial, `rsasp1`'s `k - len` after a `jae` on `len - k`: the build changed under it (it passed on an older one), so
-  the trial is not the cause. The other large roots have not been run with it.
 - The coverage step's first run on the stage's newer server found labelled functions that ran outside every root: byteq's
   wipes (called by the drops and the forgets of four crates), HMAC under the Retry token's key, AES-GCM over the Retry
   packet, and `first_byte_pn_len` on an opened packet's first byte. The wipes are roots now, with a check and a selftest
@@ -58,3 +43,20 @@ the merge with the stage and the judge's lanes. The design is `docs/design/ct-as
   through a `&mut` inside their loops, and `ctcore::cost_sym` dropped every local at such a write, the counter too. `plc`
   now also says that a `&mut`'s target is a local the body borrows, so `writer_rels` keeps the others; witness and
   control are the fixtures `ct_rel::rel_loop_out` and `rel_counter_lent`. All 11 are paid again and no pin changed.
+
+## Where it stopped (2026-12-23)
+
+With one front, on the newest build, all 68 roots were judged one by one: 62 accepted, 6 absent, none rejected (3025 s of CPU,
+of it `check_nodes` 1477, `p256_ecdsa_sign` 515, `rsa_arith_ok` 229, `seal_ct_into` 201, `open_ct_into` 157,
+`rsa_pss_sign_inner_into` 65). So `tools/ct-asm-pending.txt` is empty. That was by hand (`scripts/ct-asm-one.sh`): the asm
+stage of `ct-check.sh`, with `reach` and `cover` after it, has not run on this commit.
+
+The judge itself takes about 1 s a root and the witnesses a tenth of the time; the rest is the fixpoint, at 5 to 10 visits
+an entry. What made the visits: a loop's counter crept to its end through every constant of the function and its callers
+(1, 3, 4, 5, 7, 8, 9, 31), and each step walked every callee again. `cl-ctasmmerge-widening.patch` beside this file takes
+a counter to the end its own loop's compares give it, followed through stack slots and copies (`infer.rs`: `loop_info`,
+`loop_pull`), and does not widen a caller's counter at a callee's loop heads. It applies to this commit and is NOT applied:
+it is not verified, it still has its debug switches (`XW`, `XG`, `CT_V`), and `check_nodes` is rejected with it (a relation
+of two counters, one up and one down, is lost at `byte_at`'s caller). Same verdict and half the work elsewhere:
+`rsa_pss_sign_inner_into` 32217 to 16978 visits, 45 to 33 s; `p256_ecdsa_sign` 198420 to 119381 visits, 350 to 258 s.
+A second cost is allocation, 45 % of the samples: `edge` built every window premise twice (the patch builds them once).

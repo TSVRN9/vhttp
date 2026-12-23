@@ -20,5 +20,3 @@
 # terminal call observing all 6 argument registers) is closed by CTASM-STMT2: the callee's dumped FnAbi gives its arity.
 # INF-REG (COORD-CT110): a root that passed on one branch and fails on the merge of infer changes (infer precision,
 # not a statement gap); owned by the next infer lane.
-loader::load::pratt::check_nodes	DOM-ELEM
-loader::load::rsakey::rsa_arith_ok	DOM-LEN
