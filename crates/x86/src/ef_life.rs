@@ -50,7 +50,7 @@ verus! {
 /// ones are private to this activation.
 pub open spec fn grown(b: Bk, v: Vw, v2: Vw) -> bool {
     let n = v.mem.objs.len();
-    &&& v2.kn == v.kn && v2.l == v.l && n <= v2.mem.objs.len() && v2.mem.maps == v.mem.maps && before(v.mem, v2.mem) && (v2.mem == v.mem || !before(v2.mem, v.mem))
+    &&& v2.kn == v.kn && v2.l == v.l && n <= v2.mem.objs.len() && v2.mem.maps == v.mem.maps && older(v.mem, v2.mem)
     &&& forall|k: int| 0 <= k < n ==> same_shape(v.mem.objs[k], #[trigger] v2.mem.objs[k]) && (b.rest.contains(k as nat) ==> v2.mem.objs[k] == v.mem.objs[k])
     &&& forall|k: int| n <= k < v2.mem.objs.len() ==> (#[trigger] v2.mem.objs[k]).kind is Stack
     &&& forall|i: int| 0 <= i < v2.ob.len() ==> v.ob.contains(#[trigger] v2.ob[i]) || v2.ob[i] >= n
@@ -75,7 +75,7 @@ pub proof fn lemma_grown(ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, v2: Vw, p
     lemma_at_old(cx_of(b, v), ns, b.q, st, p.c);
     assert forall|k: nat| #[trigger] seen(v2.mem, v2.l, k) implies k < n && seen(v.mem, v.l, k) && v2.mem.objs[k as int].wr == v.mem.objs[k as int].wr by { assert((v.l.at)(k) is Some); }
     assert(told(v2, ch1.nu, crate::tv_mem::lmem(ns, b.q, r.log@))) by {
-        if v2.mem != v.mem { lemma_new(p.ch.nu, v.mem, v2.mem); }
+        lemma_new(p.ch.nu, v.mem, v2.mem);
     }
     assert(calm(b, v2)) by { lemma_grown_calm(b, v, v2); }
     assert(reach(b, v2)) by {
@@ -166,7 +166,7 @@ proof fn lemma_grown_kill(b: Bk, v: Vw, id: nat)
     ensures grown(b, v, Vw { mem: kill(v.mem, id), ..v }),
 {
     let v2 = Vw { mem: kill(v.mem, id), ..v };
-    if v.mem.objs[id as int].live { lemma_new_kill(v.mem, id); } else { assert(v2.mem.objs =~= v.mem.objs); }
+    lemma_older_kill(v.mem, id);
     assert forall|i: int| 0 <= i < v2.ob.len() implies v.ob.contains(#[trigger] v2.ob[i]) || v2.ob[i] >= v.mem.objs.len() by { assert(v.ob[i] == v2.ob[i]); }
 }
 
@@ -177,7 +177,9 @@ proof fn lemma_grown_live(b: Bk, v: Vw, id: nat, o: Obj)
 {
     let v2 = Vw { mem: Mem { objs: kill(v.mem, id).objs.push(o), ..v.mem }, ob: v.ob.push(v.mem.objs.len()), ..v };
     let n = v.mem.objs.len();
-    assert(before(v.mem, v2.mem)) by { assert forall|k: int| 0 <= k < n implies ((#[trigger] v2.mem.objs[k]).live ==> v.mem.objs[k].live) by { assert(v2.mem.objs[k] == kill(v.mem, id).objs[k]); } }
+    lemma_older_kill(v.mem, id);
+    lemma_older_more(kill(v.mem, id), v2.mem, o);
+    lemma_older_trans(v.mem, kill(v.mem, id), v2.mem);
     assert forall|k: int| 0 <= k < n implies same_shape(v.mem.objs[k], #[trigger] v2.mem.objs[k]) && (b.rest.contains(k as nat) ==> v2.mem.objs[k] == v.mem.objs[k]) by {
         assert(v2.mem.objs[k] == kill(v.mem, id).objs[k]);
         if k == id && b.rest.contains(id) { assert(v2.mem.objs[k] == v.mem.objs[k]); }
@@ -262,7 +264,7 @@ pub fn st_live(c: &Dump, bd: &Body, st: SSt, n: usize) -> (o: Option<SSt>)
     assert(st.obs@.len() <= usize::MAX) by { let l = st.obs.len(); }
     if n >= bd.locals.len() { return None; }
     let (z, al) = match x_szal(c, bd.locals[n].ty) { Some(p) => p, None => return None };
-    if z > 0x8000_0000 || al == 0 || 4096 % al != 0 { return None; }
+    if z > 0x8_0000 || al == 0 || 4096 % al != 0 { return None; }
     let r = match alive(st, n, z) { Some(r) => r, None => return None };
     proof {
         assert forall|w: Side, ns: Seq<Node>, f0: Seq<Fact>| w.m == *c.m implies #[trigger] stmt_goes(w, *bd, StatementKind::StorageLive(n), ns, f0, s0, ns, f0, r) by {

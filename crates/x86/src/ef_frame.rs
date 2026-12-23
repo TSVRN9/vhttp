@@ -1,5 +1,5 @@
 //! **Where the locals of all activations lie** (docs/x86/calls.md §2.1, stage E4). The stack's locals are numbered through, the oldest activation's first,
-//! and local `i` has stretch `f + i` of `ef_begin`'s 2^32 addresses to itself, `f` the number of objects before the first local. So a call always finds
+//! and local `i` has stretch `f + i` of `ef_begin`'s 2^20 addresses to itself, `f` the number of objects before the first local. So a call always finds
 //! room for its locals (`thm_locals`), a loop that makes a local anew each time around uses the same stretch again (`thm_live`), and a return gives the
 //! callee's stretches back (`thm_gone`). Heap blocks lie elsewhere (`eff_abi::mir_at`).
 #[cfg(verus_keep_ghost)]
@@ -79,7 +79,7 @@ proof fn lemma_addr(q: nat, r: nat, n: nat, al: nat)
     requires small(n, al), r < 4096, r % al == 0,
     ensures addr_in(q, r) % al == 0, addr_in(q, r) % 4096 == r, addr_in(q, r) > 0, r + n <= SLOT,
 {
-    let (a, c) = (addr_in(q, r) as int, 0x2000_0000_0000int + q * 0x10_0000);
+    let (a, c) = (addr_in(q, r) as int, 0x2000_0000_0000int + q * 0x100);
     let (al, r) = (al as int, r as int);
     assert(a == 4096 * c + r);
     vstd::arithmetic::div_mod::lemma_fundamental_div_mod(4096int, al);
@@ -197,12 +197,23 @@ pub proof fn thm_locals(kn: Known, mem: Mem, l: Lie, s: MState, f: nat, all: Seq
             lemma_one_local(kn, m1, l, s, f, all + ls, m, e, b, args, r, k, mem.objs.len(), f + all.len());
             assert(next(mem.objs.len(), n) =~= ls.push(m1.objs.len()));
             assert(all + ls.push(m1.objs.len()) =~= (all + ls).push(m1.objs.len()));
-            if let Ok((mem2, locs)) = new_locals(m, e, mem, b, args, n) {
-                assert forall|x: nat| x < n implies #[trigger] private(mem2, l, mem.objs.len() + x) by { if x < k { assert(private(m1, l, mem.objs.len() + x)); } }
-                assert forall|x: nat| x < n implies mem2.objs[(mem.objs.len() + x) as int] == #[trigger] local_at(m, b, args, f + all.len(), r, x) by { if x < k { assert(mem2.objs[(mem.objs.len() + x) as int] == m1.objs[(mem.objs.len() + x) as int]); } }
-            }
+            if let Ok((mem2, locs)) = new_locals(m, e, mem, b, args, n) { lemma_locals_more(l, m, b, args, f + all.len(), r, mem.objs.len(), k, m1, mem2); }
         }
     }
+}
+
+proof fn lemma_locals_more(l: Lie, m: MirCrate, b: Body, args: Seq<Seq<AB>>, q: nat, r: spec_fn(nat) -> nat, len: nat, k: nat, m1: Mem, mem2: Mem)
+    requires
+        m1.objs.len() == len + k, mem2.objs.len() == len + k + 1, forall|i: int| 0 <= i < len + k ==> #[trigger] mem2.objs[i] == m1.objs[i],
+        forall|x: nat| x < k ==> m1.objs[(len + x) as int] == #[trigger] local_at(m, b, args, q, r, x), mem2.objs[(len + k) as int] == local_at(m, b, args, q, r, k),
+        forall|x: nat| x < k ==> #[trigger] private(m1, l, len + x), private(mem2, l, len + k),
+    ensures
+        forall|x: nat| x < k + 1 ==> mem2.objs[(len + x) as int] == #[trigger] local_at(m, b, args, q, r, x),
+        forall|x: nat| x < k + 1 ==> #[trigger] private(mem2, l, len + x),
+{
+    hide(local_at);
+    assert forall|x: nat| x < k + 1 implies #[trigger] private(mem2, l, len + x) by { if x < k { assert(private(m1, l, len + x)); assert(mem2.objs[(len + x) as int] == m1.objs[(len + x) as int]); } }
+    assert forall|x: nat| x < k + 1 implies mem2.objs[(len + x) as int] == #[trigger] local_at(m, b, args, q, r, x) by { if x < k { assert(mem2.objs[(len + x) as int] == m1.objs[(len + x) as int]); } }
 }
 
 /// Local `k`, after those before it: `len` objects were there before the call, and `q` is its first stretch.
@@ -436,15 +447,14 @@ pub proof fn thm_call(kn: Known, mem: Mem, l: Lie, s: MState, f: nat, m: MirCrat
 {
     hide(rel);
     hide(new_locals);
-    hide(param_bytes);
-    hide(params);
-    hide(muts_of);
+    hide(call);
     hide(leaf_of);
     hide(panics);
     hide(words_kept);
     hide(private);
     hide(local_at);
     let n = b.locals@.len();
+    ctmir::sem_eff_jump::lemma_call_body(m, e, c, mem, fr, t, dest, next_bb, b, call_bytes(m, b, t.vs)->Some_0);
     thm_locals(kn, mem, l, s, f, locs_at(c.stk, fr), m, e, b, call_bytes(m, b, t.vs)->Some_0, r, n);
     if let St::Go(c2) = call(m, e, c, mem, fr, t, dest, next_bb) {
         let below = c.stk.update(c.stk.len() - 1, fr);

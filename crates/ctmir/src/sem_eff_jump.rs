@@ -6,11 +6,15 @@ use crate::sem::find_from;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff::*;
 #[cfg(verus_keep_ghost)]
+use crate::sem_eff_leaf::{leaf, leaf_of};
+#[cfg(verus_keep_ghost)]
 use crate::sem_eff_ev::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_run::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_ty::int_val;
+#[cfg(verus_keep_ghost)]
+use crate::sem_heap::BShape;
 use vstd::prelude::*;
 
 verus! {
@@ -100,6 +104,67 @@ pub proof fn lemma_assume(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, d: O
         Ok(v) => if int_val(v.bs) == Ok::<u128, Er>(1) { Ok::<(Mem, EFr), Er>((mem, fr)) } else { Err(Er::Ub(Uk::Unreachable)) }, Err(r) => Err(r) },
 {
     hide(oper);
+}
+
+/// A call of a function with a body, on arguments that fit its parameters, as `args` has them.
+pub proof fn lemma_call_body(m: MirCrate, e: EEnv, c: Cfg, mem: Mem, fr: EFr, t: Tgt, dest: Option<Pl>, next: Option<nat>, b: Body, args: Seq<Seq<AB>>)
+    requires
+        !e.strict, t.j < m.insts@.len(), ({ let x = m.insts@[t.j as int]; (x.kind is Item || x.kind is Shim) && x.body == Some(b) && leaf_of(x) is None && !(panics(x) && next is None) }),
+        params(m, b, t.vs) matches Ok(ps) && ps.len() == b.arg_count && b.arg_count < b.locals@.len() && param_bytes(m, b, ps, ps.len()) == Ok::<Seq<Seq<AB>>, Er>(args),
+    ensures
+        call(m, e, c, mem, fr, t, dest, next) == match new_locals(m, e, mem, b, args, b.locals@.len()) {
+            Ok((m1, locs)) => St::Go(Cfg { mem: m1, stk: c.stk.update(c.stk.len() - 1, fr).push(EFr { inst: t.j, bb: 0, locs, muts: muts_of(m, b, params(m, b, t.vs)->Ok_0), dest, next }), io: c.io }),
+            Err(r) => stop(c, r),
+        },
+{
+    hide(leaf);
+    hide(leaf_of);
+    hide(panics);
+    hide(params);
+    hide(param_bytes);
+    hide(new_locals);
+    hide(muts_of);
+    hide(set);
+}
+
+/// The locals of a call: what was there stays, and the new ones are on the stack.
+pub proof fn lemma_locals_new(m: MirCrate, e: EEnv, mem: Mem, b: Body, args: Seq<Seq<AB>>, n: nat)
+    ensures new_locals(m, e, mem, b, args, n) matches Ok((m1, _)) ==> m1.objs.len() == mem.objs.len() + n && m1.log == mem.log && m1.maps == mem.maps
+        && (forall|k: int| 0 <= k < mem.objs.len() ==> #[trigger] m1.objs[k] == mem.objs[k]) && forall|k: int| mem.objs.len() <= k < m1.objs.len() ==> (#[trigger] m1.objs[k]).kind is Stack,
+    decreases n,
+{
+    if n > 0 { lemma_locals_new(m, e, mem, b, args, (n - 1) as nat); }
+}
+
+/// Where they lie is all that they take from the environment.
+pub proof fn lemma_locals_env(m: MirCrate, e: EEnv, e2: EEnv, mem: Mem, b: Body, args: Seq<Seq<AB>>, n: nat)
+    requires forall|sh: Seq<BShape>, z: nat, al: nat| mem.objs.len() <= sh.len() < mem.objs.len() + n ==> #[trigger] (e.stack)(sh, z, al) == (e2.stack)(sh, z, al),
+    ensures new_locals(m, e, mem, b, args, n) == new_locals(m, e2, mem, b, args, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_locals_env(m, e, e2, mem, b, args, (n - 1) as nat);
+        lemma_locals_new(m, e, mem, b, args, (n - 1) as nat);
+    }
+}
+
+/// A call whose callee and arguments have a value.
+pub proof fn lemma_call_term(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr, k: TerminatorKind)
+    requires k is Call,
+    ensures term(m, e, c, b, mem, fr, k) == match (oper(m, e, b, mem, fr, k->Call_func), opers(m, e, b, mem, fr, k->Call_args@, k->Call_args@.len()), place(m, e, b, mem, fr, k->Call_destination)) {
+        (Ok(f), Ok(vs), Ok(d)) => match target_of(m, e, mem, f, vs) { Ok(g) => call(m, e, c, mem, fr, g, Some(d), match k->Call_target { Some(k) => Some(k as nat), None => None }), Err(r) => stop(c, r) },
+        (Err(r), _, _) => stop(c, r),
+        (_, Err(r), _) => stop(c, r),
+        (_, _, Err(r)) => stop(c, r),
+    },
+{
+    hide(call);
+    hide(ret);
+    hide(drop);
+    hide(place);
+    hide(oper);
+    hide(opers);
+    hide(target_of);
 }
 
 proof fn lemma_call_top(m: MirCrate, e: EEnv, c: Cfg, d: Cfg, mem: Mem, fr: EFr, t: Tgt, dest: Option<Pl>, next: Option<nat>)

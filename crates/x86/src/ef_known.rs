@@ -449,7 +449,7 @@ fn seated_x(c: &Cx, k: usize) -> (r: bool)
     requires k < c.m.allocs@.len(), k < c.env.globs@.len() <= 0x800_0000, c.env.globs@.len() == c.m.allocs@.len(),
     ensures r ==> seated_at(*c.m, c.env, k as nat),
 {
-    let lo = 0x200_0000_0000_0000u64 + k as u64 * 0x1_0000_0000;
+    let lo = 0x200_0000_0000_0000u64 + k as u64 * 0x10_0000;
     let g = c.env.globs[k];
     if g < lo || g - lo >= 4096 { return false; }
     match &c.m.allocs[k].alloc { GlobalAlloc::Memory(a) => a.align > 0 && (g - lo) % a.align == 0, _ => true }
