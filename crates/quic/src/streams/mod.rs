@@ -6956,7 +6956,7 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
         forall|y: u64|
             y != ne.id ==> #[trigger] s1.resets@.contains_key(y) == s0.resets@.contains_key(y)
                 && s1.resets@[y] == s0.resets@[y],
-        s0.resets@.contains_key(ne.id) ==> s1.resets@.contains_key(ne.id),
+        s0.resets@.contains_key(ne.id) ==> s1.resets@.contains_key(ne.id) && s1.resets@[ne.id] == s0.resets@[ne.id],
         ne.send matches Some(p) ==> (p.reset_spec() matches Some(c) ==> s1.resets@.contains_key(
             ne.id,
         ) && s1.resets@[ne.id] == c.0) && (s1.resets@.contains_key(ne.id) ==> p.reset_spec()
@@ -7014,6 +7014,7 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
     lemma_fins_update(a, i, ne, s0.resets@, s1.resets@, s0.removed@, s0.fins@, s1.fins@);
     lemma_rel_flag(a, i, s0.removed@, s0.released@);
     lemma_rel_update(a, i, ne, s0.removed@, s0.released@, s1.released@);
+    assert forall|j: u64| #[trigger] s0.reset_code(j) is Some implies s1.reset_code(j) == s0.reset_code(j) by {}
     lemma_grants_update(s0, s1, i, ne);
     lemma_sum_update(a, i, ne, 0);
     lemma_sum_update(a, i, ne, 1);

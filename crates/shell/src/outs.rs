@@ -642,14 +642,7 @@ proof fn lemma_told_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         },
         SpecRoute::Reset(c) if old.slots.contains_key(c) => {
             let tail = d.subrange(d.len() - 16, d.len() as int);
-            let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(
-                old.slots[c].q,
-                new.slots[c].q,
-                tail,
-                now,
-                Seq::empty(),
-                ev,
-            ) && qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
             lemma_sent_reset(old.slots[c].q, tail, now, new.slots[c].q, ev);
             lemma_told_slot(old, new, w, c)
         },

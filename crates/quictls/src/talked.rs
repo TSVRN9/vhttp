@@ -250,16 +250,30 @@ proof fn lemma_answered_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: Spec
         answered(ans, n),
 {
     reveal(answered);
-    reveal(h3s_talked);
     assert forall|x: u64| x % 4 == 0 implies #[trigger] said(ans, n.v_heard(x), n.v_emitted(x)) by {
-        let (h0, h1) = (o.v_heard(x), n.v_heard(x));
-        assert(said(ans, h0, o.v_emitted(x)));
-        assert(h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)));
-        let d = h1.skip(h0.len() as int);
-        assert(h1 =~= h0 + d);
-        lemma_own_status_stays(h0, d);
-        lemma_request_head_stays(h0, d);
+        assert(said(ans, o.v_heard(x), o.v_emitted(x)));
+        lemma_said_quiet(ans, o, n, x);
     }
+}
+
+/// `lemma_answered_quiet` on stream `x` (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_said_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: SpecH3Server, n: SpecH3Server, x: u64)
+    requires
+        x % 4 == 0,
+        said(ans, o.v_heard(x), o.v_emitted(x)),
+        h3s_talked(o.emitted, o.heard, n.emitted, n.heard),
+        h3s_own_kept(o, n),
+    ensures
+        said(ans, n.v_heard(x), n.v_emitted(x)),
+{
+    reveal(h3s_talked);
+    let (h0, h1) = (o.v_heard(x), n.v_heard(x));
+    assert(h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)));
+    let d = h1.skip(h0.len() as int);
+    assert(h1 =~= h0 + d);
+    lemma_own_status_stays(h0, d);
+    lemma_request_head_stays(h0, d);
 }
 
 /// The application's response `ans` of the request held on stream `id`, sent whole, keeps `answered`.
@@ -346,6 +360,8 @@ pub proof fn lemma_goaways_step(old: SpecQuicServer, new: SpecQuicServer)
         forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
             qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev) ==> new.h3s.h3.v_goaways()
                 == old.h3s.h3.v_goaways(),
+        forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+            qs_reset_step(old, tail, now, new, ev) ==> new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways(),
         forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
             transmit_step(old, now, new, p, o) ==> new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways(),
         forall|out: Seq<CidUpdate>| #[trigger]
@@ -376,6 +392,9 @@ pub proof fn lemma_goaways_step(old: SpecQuicServer, new: SpecQuicServer)
         respond_step(old, id, resp, fin, new, ev, r) implies n.h3.v_goaways() == o.h3.v_goaways() by {
         reveal(respond_step);
         lemma_own_respond(o, n, id, resp, fin, Seq::empty(), ev, r);
+    }
+    assert forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, tail, now, new, ev) implies new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways() by {
+        assert(qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev)) by { reveal(qs_reset_step); }
     }
 }
 
@@ -515,6 +534,8 @@ pub proof fn lemma_spoke_step(old: SpecQuicServer, new: SpecQuicServer)
             pump_step(old, now, r, new, ev, p) ==> spoke_on(old.h3s, new.h3s),
         forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
             qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev) ==> spoke_on(old.h3s, new.h3s),
+        forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+            qs_reset_step(old, tail, now, new, ev) ==> spoke_on(old.h3s, new.h3s),
         forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
             transmit_step(old, now, new, p, o) ==> spoke_on(old.h3s, new.h3s),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> spoke_on(old.h3s, new.h3s),
@@ -558,6 +579,9 @@ pub proof fn lemma_spoke_step(old: SpecQuicServer, new: SpecQuicServer)
     assert forall|id: u64, resp: SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>| #[trigger]
         respond_step(old, id, resp, fin, new, ev, r) implies spoke_on(o, n) by {
         lemma_spoke_respond(old, id, resp, fin, new, ev, r);
+    }
+    assert forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, tail, now, new, ev) implies spoke_on(old.h3s, new.h3s) by {
+        assert(qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev)) by { reveal(qs_reset_step); }
     }
 }
 

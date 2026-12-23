@@ -247,8 +247,7 @@ proof fn lemma_dgram_took(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
         SpecRoute::Reset(c1) => {
             let tail = d.subrange(d.len() - 16, d.len() as int);
             let ev = choose|ev: Seq<AppEvent>| #[trigger]
-                quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(old.slots[c1].q, new.slots[c1].q, tail, now, Seq::empty(), ev)
-                    && qs_reset_step(old.slots[c1].q, tail, now, new.slots[c1].q, ev);
+                qs_reset_step(old.slots[c1].q, tail, now, new.slots[c1].q, ev);
             assert(c1 == c);
             lemma_reads_reset(a, tail, now, b, ev);
             Seq::empty()
