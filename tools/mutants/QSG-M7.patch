@@ -1,13 +1,13 @@
 diff --git a/crates/quictls/src/qsg/keychg.rs b/crates/quictls/src/qsg/keychg.rs
-index 7dd9aaa6d..c0f534dba 100644
+index 29e2ca34b..44b1df163 100644
 --- a/crates/quictls/src/qsg/keychg.rs
 +++ b/crates/quictls/src/qsg/keychg.rs
-@@ -300,7 +300,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+@@ -309,7 +309,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
              return false;
          }
          if done && self.unconsumed(Level::Handshake, PacketKind::Handshake, Tracked(b)) {
 -            self.close_unread(PROTOCOL_VIOLATION, Ghost(tls_events(ev@)), now, Tracked(b));
 +            self.close_unread(0x1, Ghost(tls_events(ev@)), now, Tracked(b));
-             return false;
-         }
-         proof {
+             proof {
+                 lemma_only_refl(v0.log);
+             }
