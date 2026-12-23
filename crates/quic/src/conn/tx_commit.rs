@@ -317,6 +317,7 @@ impl Connection {
         &&& self.paths.path(q).peer_used == o.paths.path(q).peer_used
         &&& self.paths.path(q).dcids == o.paths.path(q).dcids
         &&& self.paths.path(q).peer_dcids == o.paths.path(q).peer_dcids
+        &&& self.paths.path(q).chals == o.paths.path(q).chals
         &&& self.paths.path(q).responses == o.paths.path(q).responses
         &&& self.paths.path(q).responses_taken == o.paths.path(q).responses_taken
         &&& self.paths.path(q).challenge == o.paths.path(q).challenge
@@ -941,6 +942,19 @@ impl Connection {
                 &&& a.challenge is Some
                 &&& y == a.challenge.unwrap().0@
             })
+    }
+
+    /// `challenges_recorded` over the log of challenges started.
+    pub(super) proof fn lemma_chals_sent(&self, d: SpecOutDatagram)
+        requires
+            self.wf(),
+            self.paths.has(d.path),
+            self.challenges_recorded(d),
+        ensures
+            conn_chals_sent(self.view_spec(), Some(d)),
+    {
+        assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+        self.paths.lemma_wf();
     }
 
     /// Path `q` holds DCID `c`, and any other path holding `c` has the `peer_used` `q` has.

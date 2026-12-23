@@ -1474,6 +1474,7 @@ pub(super) proof fn lemma_step_accept(first: &PlainPacket, datagram_len: usize, 
     requires
         Connection::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
         conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
+        conn_accept_chals(match r { Some(c) => Some(c.view_spec()), None => None }),
         conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
     ensures
         conn_step_accept(first@, datagram_len, path, now, rand@, *local_tp, match r { Some(c) => Some(c.view_spec()), None => None }),
@@ -1675,6 +1676,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
         conn_paths_within(old.view_spec(), new.view_spec(), path),
+        conn_chals_drawn(old.view_spec(), new.view_spec(), rand@),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),
@@ -1863,6 +1865,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
         conn_tx_ended(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
+        conn_chals_sent(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         conn_sent_held(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         conn_limited(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         close_tx_ok(old.view_spec(), match r { Some(d) => Some(d@), None => None }),

@@ -2,6 +2,7 @@
 //! acts are, packet by packet, what each connection has sent (`v_out_log`), and every datagram of the history that was sent is
 //! an act of one of them, a Version Negotiation packet, or a Retry (`all_sent`).
 #![allow(unused_imports)]
+use vstd::imap::*;
 use vstd::prelude::*;
 
 use crate::lives::*;
@@ -89,7 +90,7 @@ pub open spec fn sends_told(s: SpecServer, w: World) -> bool {
     &&& all_sent(s.hist, s.cfg, w.ls)
 }
 
-/// From `w` to `w2`, one unit on: a slot leads the life it led, or a new one that wrote nothing yet; no life's `out` changed; and
+/// From `w` to `w2`, one unit on: a slot leads the life it led, or a new one that wrote nothing yet; no life's `out`, `chals` or `tokens` changed; and
 /// one that no slot leads sent nothing.
 pub open spec fn carried(w: World, w2: World) -> bool {
     &&& forall|c: ConnId| #[trigger] w2.who.contains_key(c) ==> if w.who.contains_key(c) {
@@ -98,9 +99,10 @@ pub open spec fn carried(w: World, w2: World) -> bool {
         w2.who[c] >= w.ls.len()
     }
     &&& forall|j: int| 0 <= j < w2.ls.len() ==> if j < w.ls.len() {
-        (#[trigger] w2.ls[j]).out == w.ls[j].out && (led(w2, j) || sents(w2.ls[j].acts) == sents(w.ls[j].acts))
+        (#[trigger] w2.ls[j]).out == w.ls[j].out && w2.ls[j].chals == w.ls[j].chals && w2.ls[j].tokens == w.ls[j].tokens && (led(w2, j) || sents(w2.ls[j].acts) == sents(w.ls[j].acts))
     } else {
-        w2.ls[j].out == Map::<u64, Seq<u8>>::empty() && led(w2, j)
+        w2.ls[j].out == Map::<u64, Seq<u8>>::empty() && w2.ls[j].chals == IMap::<(int, int), Addr>::empty() && w2.ls[j].tokens
+            == IMap::<u64, (int, int)>::empty() && led(w2, j)
     }
 }
 
@@ -108,13 +110,15 @@ pub open spec fn carried(w: World, w2: World) -> bool {
 pub open spec fn sends_new(old: SpecServer, new: SpecServer, w: World, w2: World) -> bool {
     forall|j: int, i: int| #![trigger w2.ls[j].acts[i]]
         0 <= j < w2.ls.len() && (if j < w.ls.len() { w.ls[j].acts.len() } else { 0 }) <= i < w2.ls[j].acts.len() ==> (w2.ls[j].acts[i] matches
-            Act::Sent { at, ps, .. } ==> old.hist.len() <= at && exists|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, ps))
+            Act::Sent { at, ps, .. } ==> old.hist.len() <= at && exists|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, at, ps) && w2.who.contains_key(c)
+            && w2.who[c] == j)
 }
 
-/// `ps` are the packets of the `m`th datagram connection `c` sent, none of `old`'s.
-pub open spec fn logged_since(old: SpecServer, new: SpecServer, c: ConnId, m: int, ps: Seq<SpecOutPacket>) -> bool {
+/// `ps` are the packets of the `m`th datagram connection `c` sent, none of `old`'s, and `at` is where in the history.
+pub open spec fn logged_since(old: SpecServer, new: SpecServer, c: ConnId, m: int, at: int, ps: Seq<SpecOutPacket>) -> bool {
     &&& old.slots.contains_key(c) && new.slots.contains_key(c)
     &&& sent_log(old.slots[c].q).len() <= m < sent_log(new.slots[c].q).len()
+    &&& at == old.hist.len() + m - sent_log(old.slots[c].q).len()
     &&& ps == sent_log(new.slots[c].q)[m]
 }
 
@@ -433,11 +437,11 @@ proof fn lemma_told_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
     }
     assert forall|e: int, i: int| #![trigger w2.ls[e].acts[i]] 0 <= e < w2.ls.len() && (if e < w.ls.len() { w.ls[e].acts.len() } else { 0 })
         <= i < w2.ls[e].acts.len() implies (w2.ls[e].acts[i] matches Act::Sent { at, ps, .. } ==> n <= at && exists|c: ConnId, m: int|
-        #[trigger] logged_since(old, new, c, m, ps)) by {
+        #[trigger] logged_since(old, new, c, m, at, ps) && w2.who.contains_key(c) && w2.who[c] == e) by {
         assert(e == j);
         let x = i - l.acts.len();
         assert(w2.ls[j].acts[i] == xs[x]);
-        assert(logged_since(old, new, c, q0.h3s.conn.v_out_log().len() + x, xs[x]->Sent_ps));
+        assert(logged_since(old, new, c, q0.h3s.conn.v_out_log().len() + x, n + x, xs[x]->Sent_ps));
     }
     w2
 }
@@ -448,8 +452,8 @@ spec fn first_life(n: int, off: nat, p: SpecPlain, code: Option<u64>) -> Life {
         odcid: p.dcid,
         tp: Seq::empty(),
         out: Map::empty(),
-        tokens: Map::empty(),
-        chals: Map::empty(),
+        tokens: IMap::empty(),
+        chals: IMap::empty(),
         acts: seq![match code {
             None => Act::Opened { at: n, off, gen: 0, seen: 0, p },
             Some(code) => Act::Refused { at: n, off, gen: 0, seen: 0, p, code },
@@ -506,6 +510,8 @@ proof fn lemma_told_made(old: SpecServer, new: SpecServer, w: World, c: ConnId, 
         new.hist.last() is Recv,
         l.acts.len() == 1,
         l.out == Map::<u64, Seq<u8>>::empty(),
+        l.chals == IMap::<(int, int), Addr>::empty(),
+        l.tokens == IMap::<u64, (int, int)>::empty(),
         l.acts[0] is Opened || l.acts[0] is Refused,
         born(l) == old.hist.len(),
         sent_log(new.slots[c].q) == Seq::<Seq<SpecOutPacket>>::empty(),
@@ -783,12 +789,40 @@ pub open spec fn owned_once(ls: Seq<Life>) -> bool {
         ) ==> j == k
 }
 
+/// What life `l` sent of its random draws is as `fresh_ok` has it.
+pub open spec fn all_fresh(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int|
+        0 <= i < l.acts.len() ==> (#[trigger] l.acts[i] matches Act::Sent { at, ps, .. } ==> forall|k: int|
+            0 <= k < ps.len() ==> fresh_ok(h, l, at, #[trigger] ps[k]))
+}
+
+/// The two halves of `fresh_ok`: IDs and tokens (`drawn.rs`), path challenges (`challenged.rs`).
+proof fn lemma_all_fresh(h: Seq<Ev>, l: Life)
+    requires
+        crate::drawn::drawn_in(h, l),
+        crate::challenged::chals_in(h, l),
+    ensures
+        all_fresh(h, l),
+{
+    assert forall|i: int| 0 <= i < l.acts.len() implies (#[trigger] l.acts[i] matches Act::Sent { at, ps, .. } ==> forall|k: int|
+        0 <= k < ps.len() ==> fresh_ok(h, l, at, #[trigger] ps[k])) by {
+        if let Act::Sent { at, ps, .. } = l.acts[i] {
+            assert forall|k: int| 0 <= k < ps.len() implies fresh_ok(h, l, at, #[trigger] ps[k]) by {
+                assert(crate::drawn::ids_fresh(h, at, ps[k]));
+                assert(crate::challenged::chals_fresh(h, l, at, ps[k]));
+            }
+        }
+    }
+}
+
 pub open spec fn lives_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& all_sent(h, cfg, ls)
     &&& ticks_told(h, ls)
     &&& owned_once(ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::wrote::said_all(#[trigger] ls[j]) && crate::wrote::out_formed(ls[j])
-        && crate::drawn::drawn_in(h, ls[j])
+        && all_fresh(h, ls[j]) && crate::tokens::toks_in(h, ls[j])
+    &&& crate::challenged::chals_apart(ls)
+    &&& crate::tokens::tokens_apart(ls)
 }
 
 /// What is proved of `accounts` so far: one clock, and lives that every clock read ticks and that own every datagram sent
@@ -811,6 +845,9 @@ pub proof fn lemma_accounted(v: SpecServer, run: Seq<SpecServer>, units: Seq<Uni
     reveal(crate::compose::explained);
     let w = crate::wrote::lemma_wrote_run(v.hist, v.cfg, run, units);
     lemma_world_accounts(v, w);
+    assert forall|j: int| 0 <= j < w.ls.len() implies all_fresh(v.hist, #[trigger] w.ls[j]) by {
+        lemma_all_fresh(v.hist, w.ls[j]);
+    }
     assert(lives_told(v.hist, v.cfg, w.ls));
 }
 

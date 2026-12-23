@@ -599,6 +599,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
 {
     lemma_pump_rel(v0, va, v1, v2, v3, v4, drained, refed, was, now, r, ev);
     super::paths::lemma_pump_paths(v0, va, v1, v2, v3, v4, drained, refed, ev);
+    assert(pump_chals(v0, now, r, v4, v2, v3));
     if v0.h3s.conn.v_phase_spec() is Open {
         lemma_pump_mid(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     }

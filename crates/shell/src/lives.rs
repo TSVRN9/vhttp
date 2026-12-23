@@ -113,12 +113,10 @@ pub proof fn lemma_grows_trans(a: Seq<Life>, b: Seq<Life>, c: Seq<Life>)
             }
         }
         assert forall|m: u64| #[trigger] a[j].tokens.dom().contains(m) implies c[j].tokens.contains_key(m) && a[j].tokens[m] == c[j].tokens[m] by {
-            lemma_sub(a[j].tokens, b[j].tokens, m);
-            lemma_sub(b[j].tokens, c[j].tokens, m);
+            assert(b[j].tokens.dom().contains(m) && a[j].tokens[m] == b[j].tokens[m]);
         }
         assert forall|m: (int, int)| #[trigger] a[j].chals.dom().contains(m) implies c[j].chals.contains_key(m) && a[j].chals[m] == c[j].chals[m] by {
-            lemma_sub(a[j].chals, b[j].chals, m);
-            lemma_sub(b[j].chals, c[j].chals, m);
+            assert(b[j].chals.dom().contains(m) && a[j].chals[m] == b[j].chals[m]);
         }
         assert forall|id: u64| #[trigger] a[j].out.contains_key(id) implies c[j].out.contains_key(id) && a[j].out[id].is_prefix_of(c[j].out[id]) by {
             assert(b[j].out.contains_key(id));

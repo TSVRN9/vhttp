@@ -8,6 +8,7 @@
 #![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
 #![register_tool(ct)]
 pub mod backlog;
+pub mod challenged;
 pub mod compose;
 pub mod cost;
 pub mod dry;
@@ -32,11 +33,13 @@ pub mod turns;
 pub mod timers;
 pub mod taken;
 pub mod theorem;
+pub mod tokens;
 pub mod units;
 pub mod units_g;
 pub mod wake;
 pub mod wire;
 pub mod drawn;
+pub mod draws;
 pub mod wrote;
 
 use quic::route::MAX_CONNS;

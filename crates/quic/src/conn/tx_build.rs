@@ -1063,6 +1063,7 @@ impl Connection {
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_chals_sent(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             conn_sent_held(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // RFC 9002 §7.8: nothing more to send, so the window's use is known.
             conn_limited(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -1086,6 +1087,7 @@ impl Connection {
             Connection::lemma_close_tx_view(*old(self), m, r);
             assert(self.paths.ids() == old(self).paths.ids());
             if r is Some {
+                old(self).lemma_chals_sent(r->Some_0@);
                 Connection::lemma_sent_held(*old(self), *self, r->Some_0@);
             }
         }

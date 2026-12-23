@@ -768,6 +768,9 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     reveal(pump_step);
     quic::h3s_ans::lemma_talked_refl(q.h3s.emitted, q.h3s.heard);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
+    assert(pump_chals(q, now, r, q, q, q)) by {
+        reveal(pump_refeed);
+    }
     q
 }
 

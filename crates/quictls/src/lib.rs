@@ -6,6 +6,7 @@
 #![register_tool(ct)]
 pub mod api;
 pub mod api_spec;
+pub mod chals;
 pub mod cids;
 pub mod closing;
 pub mod compose;

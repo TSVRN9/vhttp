@@ -1567,7 +1567,7 @@ impl Connection {
         ensures
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
-            Connection::n9_kept(*old(self), *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1624,7 +1624,7 @@ impl Connection {
             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
             response_data(old(self).paths, final(self).paths, data),
             final(self).lc == old(self).lc,
-            Connection::n9_kept(*old(self), *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand@),
             // QC6CUT6-R7: `r` is the path this response newly validated, if any (§9.4's trigger).
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r == Some(q),
             final(self).rs == old(self).rs,
@@ -1650,6 +1650,7 @@ impl Connection {
             }
             if self.chal_used < 2 && self.paths.needs_mtu_probe(q) {
                 self.challenge_path(q, now, rand);
+                proof { Connection::lemma_n9_trans(s0, s1, *self, rand@); }
             }
             proof {
                 assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p) <==> res == Some(p) by {
@@ -1759,7 +1760,7 @@ impl Connection {
             response_data(old(self).paths, final(self).paths, data),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
-            Connection::n9_kept(*old(self), *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1798,6 +1799,7 @@ impl Connection {
             }
             self.rs.on_path_validated_b(slot_of(q), Tracked(bud));
             proof {
+                Connection::lemma_n9_trans(s0, s1, *self, rand@);
                 Connection::lemma_validated_conn(s1, *self, q);
                 assert(self.rs.wf() && s1.rs.wf()) by { reveal(parts::wf_pn); assert(s1.wf_pn()); }
                 crate::recovery::spaces::RecSpaces::lemma_burst_stores(s1.rs, self.rs);
@@ -1867,7 +1869,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
-            Connection::n9_kept(*old(self), *final(self)),
+            *final(self) == (Connection { chal_used: final(self).chal_used, ..*old(self) }),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1907,7 +1909,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
         ensures
-            Connection::n9_kept(*old(self), *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1931,10 +1933,12 @@ impl Connection {
             Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
+        let ghost o = *self;
         if let Some(c) = self.next_challenge(rand) {
             let ghost s0 = *self;
-            self.paths.start_challenge(q, c, now);
+            self.paths.start_challenge(q, c, now, Ghost(o.chal_used as int));
             proof {
+                lemma_chals_push(o.paths, self.paths, rand@, o.chal_used as int, q);
                 self.lemma_path_edit(s0, q);
                 self.lemma_dcids_same(s0, q);
             }
@@ -1960,7 +1964,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
-            Connection::n9_kept(*old(self), *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1978,10 +1982,12 @@ impl Connection {
             return;
         }
         self.assign_dcid(path, rand, Tracked(bud));
+        let ghost s1 = *self;
         if non_probing {
             if let Some(l) = self.recv_1.largest() {
                 if l == pn {
                     self.migrate(path, now, rand);
+                    proof { Connection::lemma_n9_trans(*old(self), s1, *self, rand@); }
                 }
             }
         }
@@ -1997,7 +2003,7 @@ impl Connection {
             old(self).paths.path(path).dcid is Some,
         ensures
             final(self).lc == old(self).lc,
-            Connection::n9_kept(*old(self), *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -2097,7 +2103,7 @@ impl Connection {
             old(self).paths.has(path),
         ensures
             final(self).lc == old(self).lc,
-            Connection::n9_kept(*old(self), *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -2150,7 +2156,7 @@ impl Connection {
             !old(self).paths.path(path).mtu_failed,
         ensures
             final(self).lc == old(self).lc,
-            Connection::n9_kept(*old(self), *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -2193,6 +2199,9 @@ impl Connection {
             proof { assert(Connection::rx_quiet(s1, *self)) by { reveal(Connection::rx_quiet); } }
         }
         proof {
+            if s1.paths.path(path).state is Unvalidated {
+                Connection::lemma_n9_trans(s0, s1, *self, rand@);
+            }
             Connection::lemma_rx_quiet_trans(s0, s1, *self);
             self.lemma_grew_trans(s1, s0);
             s0.paths.lemma_wf();
@@ -2207,6 +2216,9 @@ impl Connection {
             proof { assert(Connection::rx_quiet(s2, *self)) by { reveal(Connection::rx_quiet); } }
         }
         proof {
+            if s2.paths.path(old_path).state is Validated {
+                Connection::lemma_n9_trans(s0, s2, *self, rand@);
+            }
             Connection::lemma_rx_quiet_trans(s0, s2, *self);
             self.lemma_grew_trans(s2, s0);
             assert(self.paths.has(path));

@@ -9,9 +9,12 @@ use super::conn_view::SpecConn;
 use super::evict::path_slot;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::rec_limited;
+#[cfg(verus_keep_ghost)]
+use crate::conn::{chals_from, chals_same};
 use crate::datagram::{PathId, SpecOutDatagram};
 #[cfg(verus_keep_ghost)]
 use crate::handshake::{tp_odcid, tp_retry_scid};
+use crate::frame::SpecFrame;
 use crate::tp::TransportParams;
 
 verus! {
@@ -29,14 +32,42 @@ pub proof fn lemma_conn_paths(v: SpecConn)
     v.paths.paths.ids().to_set_ensures();
 }
 
-/// A step keeps the paths held.
+/// A step keeps the paths held, and starts no challenge on them.
 pub open spec fn conn_paths_kept(old: SpecConn, new: SpecConn) -> bool {
-    forall|q: PathId| #[trigger] new.paths.paths.has(q) == old.paths.paths.has(q)
+    &&& forall|q: PathId| #[trigger] new.paths.paths.has(q) == old.paths.paths.has(q)
+    &&& conn_chals_kept(old, new)
 }
 
 /// A step holds at most path `p` more.
 pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> bool {
     forall|q: PathId| #[trigger] new.paths.paths.has(q) ==> old.paths.paths.has(q) || q == p
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# The endpoint MUST use unpredictable data in every PATH_CHALLENGE
+//# frame so that it can associate the peer's response with the
+//# corresponding PATH_CHALLENGE.
+/// The challenges a step starts are distinct slices of `rand`, its random input.
+pub open spec fn conn_chals_drawn(old: SpecConn, new: SpecConn, rand: Seq<u8>) -> bool {
+    &&& new.paths.chal_used <= 4
+    &&& chals_from(old.paths.paths, new.paths.paths, rand, 0, new.paths.chal_used as int)
+}
+
+/// A step starts no challenge.
+pub open spec fn conn_chals_kept(old: SpecConn, new: SpecConn) -> bool {
+    chals_same(old.paths.paths, new.paths.paths)
+}
+
+/// An accepted connection has started no challenge.
+pub open spec fn conn_accept_chals(r: Option<SpecConn>) -> bool {
+    r matches Some(c) ==> forall|q: PathId| #[trigger] c.paths.paths.chals(q) == Seq::<(int, Seq<u8>)>::empty()
+}
+
+/// Every PATH_CHALLENGE a datagram carries has the data of the latest challenge started on its path.
+pub open spec fn conn_chals_sent(old: SpecConn, r: Option<SpecOutDatagram>) -> bool {
+    r matches Some(d) ==> forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (#[trigger] d.packets[i].frames[j] matches SpecFrame::PathChallenge(y)
+            ==> old.paths.paths.chals(d.path).len() > 0 && old.paths.paths.chals(d.path).last().1 == y)
 }
 
 /// A datagram sent goes out on a path held before the send.

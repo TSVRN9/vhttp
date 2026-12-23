@@ -133,7 +133,7 @@ proof fn lemma_tick_pos(h: Seq<Ev>, at: int, i: int)
 }
 
 /// The bytes after the ID in range `j` are no range's ID.
-proof fn lemma_token_kept(p2: Seq<u8>, p: Seq<u8>, j: int)
+pub proof fn lemma_token_kept(p2: Seq<u8>, p: Seq<u8>, j: int)
     requires
         drawn_pool(p2, p),
         0 <= j < N_RANGES,
@@ -262,7 +262,7 @@ proof fn lemma_call_drew(a: SpecQuicServer, b: SpecQuicServer)
 
 /// Along a transmit unit's chain nothing is issued, and each datagram is made of what was.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_drawn(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, n: int)
+pub proof fn lemma_chain_drawn(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, n: int)
     requires
         sends_chain(old, slot, now, new, chain, paths),
         0 <= n < chain.len(),
@@ -452,7 +452,7 @@ proof fn lemma_datagram_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
 
 /// A transmit unit: what each of its datagrams gives was drawn before it.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_drawn(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
+pub proof fn lemma_sent_drawn(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         slots_drawn(old),
         sent_ok(old, slot, now, new),
@@ -544,7 +544,7 @@ pub proof fn lemma_unit_drawn(old: SpecServer, u: Unit, new: SpecServer, w: Worl
                         lemma_act_before(old, w, j, i, at);
                         lemma_fresh_later(old.hist, new.hist, at, ps[k]);
                     } else {
-                        let (c, m) = choose|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, ps);
+                        let (c, m) = choose|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, at, ps);
                         assert(u is Transmit);
                         lemma_transmit_fresh(old, u, new, c, m, at, k);
                     }

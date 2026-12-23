@@ -206,6 +206,8 @@ impl Connection {
             r is None ==> final(self).paths == old(self).paths,
             *final(self) == (Connection { now: final(self).now, chal_used: final(self).chal_used, paths: final(self).paths, ..*old(self) }),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).chal_used == 0,
+            chals_same(old(self).paths, final(self).paths),
             // QC6-LIFT (CONN-ACK): no path added, every path's state kept.
             final(self).amp_grew(*old(self)),
             final(self).paths.ids() == old(self).paths.ids(),
@@ -1002,6 +1004,7 @@ impl Connection {
             crate::api_spec::conn_step::frame_on_datagram(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): at most the datagram's path added.
             conn_paths_within(old(self).view_spec(), final(self).view_spec(), path),
+            conn_chals_drawn(old(self).view_spec(), final(self).view_spec(), rand@),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
@@ -1019,7 +1022,7 @@ impl Connection {
         proof {
             lemma_rs_kept_view(o_rk, *self);
             reveal(Connection::dgram_frame);
-            Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@));
+            Connection::lemma_op_fields(o_rk, *self, rand@);
             lemma_rx_burst(o_rk.rs_view(), self.rs_view(), path, crate::protect::plains_view(packets@), self.now_spec(),
                 o_rk.peer_ack_tp_spec(), self.rx_rec_req(o_rk, path));
         }
@@ -1092,7 +1095,7 @@ impl Connection {
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_op(*old(self), *final(self), rand@),
     {
         let ghost pv = crate::protect::plains_view(packets@);
         proof {
@@ -1168,7 +1171,7 @@ impl Connection {
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_op(*old(self), *final(self), rand@),
     {
         let ghost pv = crate::protect::plains_view(packets@);
         let known = match self.arrive(path, datagram_len, now) {
@@ -1271,7 +1274,7 @@ impl Connection {
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         proof {
             reveal(parts::wf_streams);
@@ -1382,7 +1385,7 @@ impl Connection {
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         let ghost g = plains_crypto(crate::protect::plains_view(packets@));
         let mut known = known;
@@ -1514,7 +1517,7 @@ impl Connection {
             final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), None, c)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         let ghost s1 = *self;
         let ghost b0 = bud.n();
@@ -1572,7 +1575,7 @@ impl Connection {
                 s1 == *old(self),
                 forall|j: int| 0 <= j < it.seq().len() ==> plain_wf(#[trigger] it.seq()[j]@),
                 s1.crypto_room(g),
-                Connection::n9_from(s1, *self, rand_cids(rand@)),
+                Connection::n9_from(s1, *self, rand@),
         {
             let ghost i = it.index() as int;
             let ghost b = *self;
@@ -1593,7 +1596,7 @@ impl Connection {
             }
             let r = self.on_counted_one_b(path, datagram_len, known, first, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
             proof {
-                Connection::lemma_n9_trans(s1, b, *self, rand_cids(rand@));
+                Connection::lemma_n9_trans(s1, b, *self, rand@);
                 Connection::lemma_dgram_frame_trans(s1, b, *self);
                 Connection::lemma_dgram_frame_keys(b, *self);
                 let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(b, *self, e, cx, i);
@@ -1693,7 +1696,7 @@ impl Connection {
             r is None && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && packet_refused(old(self).out_log(), p@, c)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         let ghost g = frames_crypto(p@.frames);
         proof {
@@ -1914,7 +1917,7 @@ impl Connection {
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             r matches Err(c) ==> packet_refused(old(self).out_log(), p@, c),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         let ghost g = frames_crypto(p@.frames);
         let k = p.kind;
@@ -2041,7 +2044,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK): the record's events (the new burst allowance, the Initial discard).
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), *final(self), e, cx, i),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         proof {
             reveal(parts::wf_parts);
@@ -2175,7 +2178,7 @@ impl Connection {
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             r matches Err(c) ==> packet_refused(old(self).out_log(), cx.packets[i], c),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         let ghost fs = frames@;
         let ghost b0 = bud.n();
@@ -2223,7 +2226,7 @@ impl Connection {
                 dcid@.len() <= MAX_CID_LEN,
                 k is OneRtt ==> self.complete,
                 self.live(k),
-                Connection::n9_from(*old(self), *self, rand_cids(rand@)),
+                Connection::n9_from(*old(self), *self, rand@),
         {
             let ghost x = it.index() as int;
             let ghost s0 = *self;
@@ -2244,7 +2247,7 @@ impl Connection {
             tick(Tracked(bud), 1);
             let r = self.on_frame_b(k, path, dcid, &f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(x));
             proof {
-                Connection::lemma_n9_trans(*old(self), s0, *self, rand_cids(rand@));
+                Connection::lemma_n9_trans(*old(self), s0, *self, rand@);
                 Connection::lemma_dgram_frame_trans(*old(self), s0, *self);
                 Connection::lemma_dgram_frame_keys(s0, *self);
                 let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(s0, *self, e, cx, i, x, r is Ok);
@@ -2347,7 +2350,7 @@ impl Connection {
             r matches Err(c) ==> super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c),
             (exists|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c)) ==> r is Err,
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         // Each arm's verdict comes from its lemma (`lemma_verdict_*`); unfolded over every kind at once the rules are
         // what this fn's rlimit went on.
@@ -2480,7 +2483,7 @@ impl Connection {
             Connection::rx_frame_work(*old(self), *final(self), Seq::<RxRecEv>::empty(), cx, i, j, true),
             f@ is ConnectionClose ==> final(self).phase_spec() is Draining,
             final(self).close_carried(Ok::<(), u64>(())),
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         proof {
             reveal(parts::wf_streams);
@@ -2572,7 +2575,7 @@ impl Connection {
                 old(self).sent(k).next_pn_spec(),
             ),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         proof {

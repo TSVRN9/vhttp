@@ -113,8 +113,8 @@ pub struct Life {
     pub odcid: Seq<u8>,
     pub tp: Seq<u8>,
     pub out: Map<u64, Seq<u8>>,
-    pub tokens: Map<u64, (int, int)>,
-    pub chals: Map<(int, int), Addr>,
+    pub tokens: vstd::imap::IMap<u64, (int, int)>,
+    pub chals: vstd::imap::IMap<(int, int), Addr>,
     pub acts: Seq<Act>,
 }
 

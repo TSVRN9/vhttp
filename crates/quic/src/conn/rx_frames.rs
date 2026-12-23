@@ -254,7 +254,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         proof { reveal(parts::wf_parts); }
         let ghost a0 = self.local_cids.active_spec();
@@ -311,7 +311,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         proof { reveal(parts::wf_parts); }
         match f {

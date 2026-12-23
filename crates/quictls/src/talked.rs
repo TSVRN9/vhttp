@@ -239,6 +239,31 @@ pub proof fn lemma_quiet_backlog(v0: SpecQuicServer, v1: SpecQuicServer, v2: Spe
     lemma_quiet_trans(v0.h3s, v3.h3s, v4.h3s);
 }
 
+/// `said` of one request stream over calls in which the application answered nothing.
+proof fn lemma_said_stays(ans: spec_fn(SpecRequest) -> SpecResponse, em0: Seq<u8>, hd0: Seq<u8>, em1: Seq<u8>, hd1: Seq<u8>)
+    requires
+        said(ans, hd0, em0),
+        h3s_talk_one(em0, hd0, em1, hd1),
+    ensures
+        said(ans, hd1, em1),
+{
+    hide(response_wire);
+    let d = hd1.skip(hd0.len() as int);
+    assert(hd1 =~= hd0 + d);
+    lemma_own_status_stays(hd0, d);
+    lemma_request_head_stays(hd0, d);
+}
+
+/// Our own streams over such calls.
+proof fn lemma_own_stays(o: SpecH3Server, n: SpecH3Server)
+    requires
+        h3s_own_ok(o),
+        h3s_own_kept(o, n),
+    ensures
+        h3s_own_ok(n),
+{
+}
+
 /// A step in which the application answers nothing keeps `answered`: the bytes heard only grow, so the answer they ask
 /// for stays, and h3 writes nothing, or its own answer.
 proof fn lemma_answered_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: SpecH3Server, n: SpecH3Server)
@@ -249,16 +274,18 @@ proof fn lemma_answered_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: Spec
     ensures
         answered(ans, n),
 {
+    hide(said);
+    hide(h3s_talk_one);
+    hide(h3s_own_ok);
+    hide(h3s_own_kept);
+    hide(h3s_em_grew);
     reveal(answered);
     reveal(h3s_talked);
+    lemma_own_stays(o, n);
     assert forall|x: u64| x % 4 == 0 implies #[trigger] said(ans, n.v_heard(x), n.v_emitted(x)) by {
-        let (h0, h1) = (o.v_heard(x), n.v_heard(x));
-        assert(said(ans, h0, o.v_emitted(x)));
+        assert(said(ans, o.v_heard(x), o.v_emitted(x)));
         assert(h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)));
-        let d = h1.skip(h0.len() as int);
-        assert(h1 =~= h0 + d);
-        lemma_own_status_stays(h0, d);
-        lemma_request_head_stays(h0, d);
+        lemma_said_stays(ans, o.v_emitted(x), o.v_heard(x), n.v_emitted(x), n.v_heard(x));
     }
 }
 
