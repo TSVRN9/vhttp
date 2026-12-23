@@ -1168,6 +1168,77 @@ proof fn lemma_judged_after(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, a:
     }
 }
 
+/// `credit_ok` past the packets `a`, and maybe the one that ended the connection, all taken after what was sent.
+proof fn lemma_credit_rx(old: SpecConn, new: SpecConn, a: Seq<RxPkt>)
+    requires
+        credit_ok(old),
+        new.out_log == old.out_log,
+        old.rx_log.len() + a.len() <= new.rx_log.len() <= old.rx_log.len() + a.len() + 1,
+        new.rx_log.take((old.rx_log.len() + a.len()) as int) =~= old.rx_log + a,
+        forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).sent == old.out_log.len(),
+        new.rx_log.len() > old.rx_log.len() + a.len() ==> new.rx_log.last().sent == old.out_log.len(),
+        conn_tp_kept(old, new),
+    ensures
+        credit_ok(new),
+{
+    let (l0, l1) = (old.rx_log, new.rx_log);
+    let t = l1.take((l0.len() + a.len()) as int);
+    assert(l1.take(l0.len() as int) =~= l0) by {
+        assert forall|j: int| 0 <= j < l0.len() implies l1[j] == l0[j] by {
+            assert(t[j] == l1[j]);
+        }
+    }
+    assert forall|j: int| l0.len() <= j < l1.len() implies (#[trigger] l1[j]).sent >= old.out_log.len() by {
+        if j < l0.len() + a.len() {
+            assert(t[j] == l1[j]);
+            assert(l1[j] == a[j - l0.len()]);
+        }
+    }
+    lemma_credit_same(old, new);
+}
+
+/// `lemma_dgram_tied` of a datagram whose packet `n` ended the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_ended(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<u64>, v: SpecConn, n: int, a: Seq<RxPkt>) -> (j: int)
+    requires
+        old.v_phase_spec() is Open,
+        !(new.v_phase_spec() is Open),
+        0 <= n < ps.len(),
+        packet_stops(v, path, len, ps[0].dcid, ps[n], new),
+        new.rx_log == old.rx_log + a.push(RxPkt { path, now, sent: old.out_log.len(), p: ps[n] }),
+        new.out_log == old.out_log,
+        ends_of(new) == ends_of(old),
+        all_judged(ends_of(old), old.rx_log, old.out_log),
+        q_tied(ends_of(old), rx_of(old.rx_log + a), old.out_log, rxq_of(v)),
+        none_must(ends_of(old), rx_of(old.rx_log), old.out_log, rx_of(old.rx_log + a)),
+        forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).sent == old.out_log.len(),
+    ensures
+        rx_step_ok(old, new, err, Some(j)),
+        lawful_at(new, Some(j)),
+{
+    let (p, log, l0, l1) = (ends_of(old), old.out_log, old.rx_log, new.rx_log);
+    reveal(packet_stops);
+    let y = ps[n];
+    let x = if new.v_phase_spec() is Closing { Some((new.v_close_spec()->0).1) } else { None };
+    let g = rx_of(l0 + a);
+    lemma_taken_opens(v, path, len, ps[0].dcid, y);
+    let j = lemma_frames_ended(p, g, log, rxq_of(v), y.kind, y.dcid, y.frames, x);
+    let last = RxPkt { path, now, sent: log.len(), p: y };
+    let c = pkt_cut(last, j + 1);
+    lemma_rx_cat(l0, a);
+    lemma_judged_after(p, rx_of(l0), log, rx_of(a), pkt_frames(c), x);
+    assert(l1.skip(l0.len() as int).drop_last() =~= a);
+    assert(a.push(c).drop_last() =~= a);
+    assert(l1.last() == last);
+    assert(l1.take(l0.len() as int) =~= l0);
+    assert(rx_step_ok(old, new, err, Some(j)));
+    assert(l1.drop_last() =~= l0 + a);
+    lemma_judged_more(p, l0, a, log);
+    assert(log.take(log.len() as int) =~= log);
+    assert(lawful_at(new, Some(j)));
+    j
+}
+
 /// `on_datagram`: the frames taken are judged as the RFCs say, and the next frame after them will be.
 pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<u64>) -> (j: Option<int>)
     requires
@@ -1201,32 +1272,14 @@ pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: u
     let now = new.v_now_spec();
     let first = ps[0].dcid;
     assert(l1.take(l0.len() as int) =~= l0);
-    lemma_credit_same(old, new);
     lemma_acks_after_rx(log, l0, l1, old.hs.local_tp.ack_delay_exponent);
     lemma_lawful_open(old);
     lemma_packets_ran(p, l0, log, v0, path, len, now, log.len(), first, ps.take(n), v, a);
-    reveal(packet_stops);
+    lemma_credit_rx(old, new, a);
     if n < ps.len() && !(new.v_phase_spec() is Open) {
-        let y = ps[n];
-        let x = if new.v_phase_spec() is Closing { Some((new.v_close_spec()->0).1) } else { None };
-        let g = rx_of(l0 + a);
-        lemma_taken_opens(v, path, len, first, y);
-        let j = lemma_frames_ended(p, g, log, rxq_of(v), y.kind, y.dcid, y.frames, x);
-        let last = RxPkt { path, now, sent: log.len(), p: y };
-        let c = pkt_cut(last, j + 1);
-        lemma_rx_cat(l0, a);
-        lemma_judged_after(p, rx_of(l0), log, rx_of(a), pkt_frames(c), x);
-        assert(l1.skip(l0.len() as int).drop_last() =~= a);
-        assert(a.push(c).drop_last() =~= a);
-        assert(l1.last() == last);
-        assert(l1.take(l0.len() as int) =~= l0);
-        assert(rx_step_ok(old, new, err, Some(j)));
-        assert(l1.drop_last() =~= l0 + a);
-        lemma_judged_more(p, l0, a, log);
-        assert(log.take(log.len() as int) =~= log);
-        assert(lawful_at(new, Some(j)));
-        Some(j)
+        Some(lemma_dgram_ended(old, new, path, len, now, ps, err, v, n, a))
     } else {
+        reveal(packet_stops);
         assert(l1.take(l0.len() as int) =~= l0);
         assert(rx_step_ok(old, new, err, None));
         lemma_judged_more(p, l0, a, log);
@@ -1584,10 +1637,10 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
     ensures
         conn_tied(new),
 {
+    lemma_rx_sent(old);
     if !(new.v_phase_spec() is Open) {
         lemma_credit_close(old, new, d);
     }
-    lemma_rx_sent(old);
     lemma_sent_retires(old, new, d);
     lemma_acks_after_tx(new, old.out_log, d);
     assert(new.out_log.take(old.out_log.len() as int) =~= old.out_log);
@@ -1614,7 +1667,7 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
             lemma_tied_plain(p.us, g1, s, t, a);
             lemma_tied_sent(p.us, g1, s + a, t, new.streams.streams->0, new.polled);
         }
-        lemma_credit_open(new);
+        lemma_credit_open(old, new);
     }
 }
 

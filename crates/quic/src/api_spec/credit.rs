@@ -46,13 +46,118 @@ pub open spec fn no_data(s: Seq<SpecFrame>) -> bool {
     rfc_high_all(s) == 0 && forall|id: u64| #[trigger] rfc_high(s, id) == 0
 }
 
-/// Everything ever sent is within the client's credit; before its transport parameters are known, no data was sent.
+/// The packets of `l` processed when at most `m` datagrams had been sent.
+pub open spec fn rx_till(l: Seq<RxPkt>, m: int) -> Seq<RxPkt>
+    decreases l.len(),
+{
+    if l.len() == 0 {
+        Seq::empty()
+    } else if l.last().sent <= m {
+        rx_till(l.drop_last(), m).push(l.last())
+    } else {
+        rx_till(l.drop_last(), m)
+    }
+}
+
+pub proof fn lemma_rx_till_more(l: Seq<RxPkt>, a: Seq<RxPkt>, m: int)
+    requires
+        forall|j: int| 0 <= j < a.len() ==> (#[trigger] a[j]).sent > m,
+    ensures
+        rx_till(l + a, m) == rx_till(l, m),
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(l + a =~= l);
+    } else {
+        let q = a.drop_last();
+        assert forall|j: int| 0 <= j < q.len() implies (#[trigger] q[j]).sent > m by {
+            assert(q[j] == a[j]);
+        }
+        lemma_rx_till_more(l, q, m);
+        assert((l + a).drop_last() =~= l + q);
+        assert((l + a).last() == a[a.len() - 1]);
+    }
+}
+
+pub proof fn lemma_rx_till_all(l: Seq<RxPkt>, m: int)
+    requires
+        forall|j: int| 0 <= j < l.len() ==> (#[trigger] l[j]).sent <= m,
+    ensures
+        rx_till(l, m) == l,
+    decreases l.len(),
+{
+    if l.len() > 0 {
+        let q = l.drop_last();
+        assert forall|j: int| 0 <= j < q.len() implies (#[trigger] q[j]).sent <= m by {
+            assert(q[j] == l[j]);
+        }
+        lemma_rx_till_all(q, m);
+        assert(l[l.len() - 1].sent <= m);
+        assert(q.push(l.last()) =~= l);
+    } else {
+        assert(rx_till(l, m) =~= l);
+    }
+}
+
+/// The datagrams `log` are within the credit that the packets `l` gave; before the client's transport parameters are
+/// known, they carry no data.
+pub open spec fn credit_by(v: SpecConn, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>) -> bool {
+    match v.hs.peer_tp {
+        Some(p) => within_credit(p@, frames_of(rx_of(l)), log_frames(log)),
+        None => no_data(log_frames(log)),
+    }
+}
+
+/// `credit_by` when datagram `m` was sent: the datagrams up to it, by the packets processed before it.
+pub open spec fn credit_at(v: SpecConn, m: int) -> bool {
+    credit_by(v, rx_till(v.rx_log, m), v.out_log.take(m + 1))
+}
+
+/// Everything ever sent is within the client's credit, and was when it was sent.
 #[verifier::opaque]
 pub open spec fn credit_ok(v: SpecConn) -> bool {
-    match v.hs.peer_tp {
-        Some(p) => within_credit(p@, frames_of(rx_of(v.rx_log)), log_frames(v.out_log)),
-        None => no_data(log_frames(v.out_log)),
+    &&& credit_by(v, v.rx_log, v.out_log)
+    &&& forall|m: int| 0 <= m < v.out_log.len() ==> #[trigger] credit_at(v, m)
+}
+
+/// What was sent before datagram `n0` was within the credit when it was: no packet taken since came before it.
+proof fn lemma_credit_past(old: SpecConn, new: SpecConn)
+    requires
+        credit_ok(old),
+        old.out_log.len() <= new.out_log.len() && new.out_log.take(old.out_log.len() as int) == old.out_log,
+        old.rx_log.len() <= new.rx_log.len() && new.rx_log.take(old.rx_log.len() as int) == old.rx_log,
+        forall|j: int| old.rx_log.len() <= j < new.rx_log.len() ==> (#[trigger] new.rx_log[j]).sent >= old.out_log.len(),
+        conn_tp_kept(old, new),
+    ensures
+        forall|m: int| 0 <= m < old.out_log.len() ==> #[trigger] credit_at(new, m),
+{
+    reveal(credit_ok);
+    let tail = new.rx_log.skip(old.rx_log.len() as int);
+    assert(old.rx_log + tail =~= new.rx_log);
+    assert forall|m: int| 0 <= m < old.out_log.len() implies #[trigger] credit_at(new, m) by {
+        assert(credit_at(old, m));
+        assert forall|j: int| 0 <= j < tail.len() implies (#[trigger] tail[j]).sent > m by {
+            assert(tail[j] == new.rx_log[old.rx_log.len() + j]);
+        }
+        lemma_rx_till_more(old.rx_log, tail, m);
+        assert(new.out_log.take(m + 1) =~= old.out_log.take(m + 1));
+        if old.hs.peer_tp is None {
+            assert(forall|id: u64| #[trigger] rfc_high(log_frames(new.out_log.take(m + 1)), id) == 0);
+        }
     }
+}
+
+/// The datagram just sent, the last, is within the credit of every packet processed.
+proof fn lemma_credit_last(v: SpecConn)
+    requires
+        v.out_log.len() > 0,
+        credit_by(v, v.rx_log, v.out_log),
+        forall|j: int| 0 <= j < v.rx_log.len() ==> (#[trigger] v.rx_log[j]).sent < v.out_log.len(),
+    ensures
+        credit_at(v, v.out_log.len() - 1),
+{
+    lemma_rx_till_all(v.rx_log, v.out_log.len() - 1);
+    assert(v.out_log.take(v.out_log.len() as int) =~= v.out_log);
 }
 
 /// More frames received only raise the limits.
@@ -129,11 +234,14 @@ pub proof fn lemma_credit_same(old: SpecConn, new: SpecConn)
         credit_ok(old),
         new.out_log == old.out_log,
         old.rx_log.len() <= new.rx_log.len() && new.rx_log.take(old.rx_log.len() as int) == old.rx_log,
+        forall|j: int| old.rx_log.len() <= j < new.rx_log.len() ==> (#[trigger] new.rx_log[j]).sent >= old.out_log.len(),
         conn_tp_kept(old, new),
     ensures
         credit_ok(new),
 {
     reveal(credit_ok);
+    assert(new.out_log.take(old.out_log.len() as int) =~= old.out_log);
+    lemma_credit_past(old, new);
     let s = log_frames(new.out_log);
     if let Some(p) = old.hs.peer_tp {
         let tail = new.rx_log.skip(old.rx_log.len() as int);
@@ -156,8 +264,13 @@ pub proof fn lemma_credit_same(old: SpecConn, new: SpecConn)
 }
 
 /// An open connection sends by the credit its streams count, which is that of the frames received (`streams_tied`).
-pub proof fn lemma_credit_open(v: SpecConn)
+pub proof fn lemma_credit_open(old: SpecConn, v: SpecConn)
     requires
+        credit_ok(old),
+        v.out_log.len() == old.out_log.len() + 1 && v.out_log.take(old.out_log.len() as int) == old.out_log,
+        v.rx_log == old.rx_log,
+        forall|j: int| 0 <= j < v.rx_log.len() ==> (#[trigger] v.rx_log[j]).sent <= old.out_log.len(),
+        conn_tp_kept(old, v),
         q_tied(ends_of(v), rx_of(v.rx_log), v.out_log, rxq_of(v)),
         sent_within(v),
         conn_peer_inv(v),
@@ -165,6 +278,20 @@ pub proof fn lemma_credit_open(v: SpecConn)
         credit_ok(v),
 {
     reveal(credit_ok);
+    lemma_credit_now(v);
+    assert(v.rx_log.take(old.rx_log.len() as int) =~= old.rx_log);
+    lemma_credit_past(old, v);
+    lemma_credit_last(v);
+}
+
+proof fn lemma_credit_now(v: SpecConn)
+    requires
+        q_tied(ends_of(v), rx_of(v.rx_log), v.out_log, rxq_of(v)),
+        sent_within(v),
+        conn_peer_inv(v),
+    ensures
+        credit_by(v, v.rx_log, v.out_log),
+{
     reveal(q_tied);
     let (g, s) = (frames_of(rx_of(v.rx_log)), log_frames(v.out_log));
     if let Some(t) = v.streams.streams {
@@ -220,6 +347,7 @@ pub proof fn lemma_credit_close(old: SpecConn, new: SpecConn, d: SpecOutDatagram
         new.out_log == old.out_log.push(d),
         new.rx_log == old.rx_log,
         new.hs.peer_tp == old.hs.peer_tp,
+        forall|j: int| 0 <= j < new.rx_log.len() ==> (#[trigger] new.rx_log[j]).sent <= old.out_log.len(),
     ensures
         credit_ok(new),
 {
@@ -229,6 +357,10 @@ pub proof fn lemma_credit_close(old: SpecConn, new: SpecConn, d: SpecOutDatagram
     lemma_close_frames(d.packets, old.v_close_spec()->0);
     lemma_no_data_more(s, a);
     assert(log_frames(new.out_log) == s + a);
+    assert(new.out_log.take(old.out_log.len() as int) =~= old.out_log);
+    assert(new.rx_log.take(old.rx_log.len() as int) =~= old.rx_log);
+    lemma_credit_past(old, new);
+    lemma_credit_last(new);
 }
 
 } // verus!
