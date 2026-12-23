@@ -70,6 +70,7 @@ pub mod contract_row;
 pub mod contract_int;
 pub mod refined_table;
 pub mod ef_act;
+pub mod ef_assign;
 pub mod ef_back;
 pub mod ef_begin;
 pub mod ef_branch;
