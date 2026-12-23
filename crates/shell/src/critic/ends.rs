@@ -54,6 +54,23 @@ pub proof fn lemma_close_unreadable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     assert(closed_by_us(h, b) is Some);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# To minimize the state that an endpoint
+//# maintains for a closing connection, endpoints MAY send the exact same
+//# packet in response to any received packet.
+/// MM-83, too strict: a server that keeps only the bytes of its close may not send them again, as their packet number was used.
+pub proof fn lemma_same_close_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, p: SpecOutPacket, g: nat, i: int)
+    requires
+        0 <= i < pkts(h, a).len(),
+        pkts(h, a)[i].k == p.kind && pkts(h, a)[i].pn == p.pn,
+        p.frames.len() == 1 && p.frames[0] is ConnectionClose,
+    ensures
+        !packet_allowed(h, cfg, l, a, now, to, Seq::empty().push(p), Seq::empty().push(g), 0),
+{
+    let ps = Seq::<SpecOutPacket>::empty().push(p);
+    assert(ps[0] == p);
+}
+
 /// The findings of this file, for `account::lemma_account_findings`.
 pub proof fn lemma_end_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p: SpecOutPacket)
 {
@@ -64,6 +81,9 @@ pub proof fn lemma_end_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     }
     if p.kind is Handshake && p.frames.len() == 1 && p.frames[0] is ConnectionClose {
         lemma_close_unreadable(h, cfg, l, a, at, p, Seq::empty().push(0), None);
+    }
+    if 0 <= at < pkts(h, a).len() && pkts(h, a)[at].k == p.kind && pkts(h, a)[at].pn == p.pn && p.frames.len() == 1 && p.frames[0] is ConnectionClose {
+        lemma_same_close_refused(h, cfg, l, a, 0, arbitrary(), p, 0, at);
     }
 }
 
