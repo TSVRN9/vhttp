@@ -43,12 +43,17 @@ pub open spec fn drew(h: Seq<Ev>, i: int) -> bool {
     0 <= i < h.len() && (h[i] matches Ev::Rand { bytes } && bytes.len() == crate::io::RAND_DRAW)
 }
 
+/// The event before the last is a clock read, as `turn` has it: the pool is drawn right after.
+pub open spec fn turn_drew(h: Seq<Ev>) -> bool {
+    h.len() > 1 && h[h.len() - 2] is Clock
+}
+
 /// What `Io` can hand a server, and nothing the server did: no `Sent` among it. A datagram comes at the last time read,
 /// just after a pool was drawn.
 pub open spec fn heard(h: Seq<Ev>, i: int) -> bool {
     match h[i] {
         Ev::Recv { now, bytes, .. } => bytes.len() <= MAX_RECV && now == clock_after(h.take(i)) && drew(h, i - 1)
-            && clock_read(h.take(i)),
+            && turn_drew(h.take(i)),
         Ev::Clock { read, now, .. } => now == if read > clock_after(h.take(i)) { read } else { clock_after(h.take(i)) },
         Ev::Rand { .. } => true,
         Ev::DfRequested { .. } => true,
@@ -103,11 +108,12 @@ pub proof fn lemma_as_drawn(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, 
     requires
         h.len() > 0,
         drew(h, h.len() - 1),
-        clock_read(h),
+        turn_drew(h),
         run.len() == units.len() + 1 && run.last().hist == h,
         taken(run, units, 3 * (h.len() - 1)),
         turn_on(h, new.hist),
     ensures
+        clock_read(h),
         ({
             let u = Unit::Datagram { d, from, now, rnd: work_rand(h) };
             &&& exists|at: (int, int)| #[trigger] drew_at(h, u, at)
@@ -116,11 +122,7 @@ pub proof fn lemma_as_drawn(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, 
 {
     let bytes = h.last()->Rand_bytes;
     let (p, m) = (crate::io::first_of(bytes), crate::io::second_of(bytes));
-    let g = h.take(h.len() - 1);
-    assert(clock_read(g)) by {
-        let i = choose|i: int| 0 <= i < h.len() && #[trigger] h[i] is Clock;
-        assert(g[i] is Clock);
-    }
+    assert(h[h.len() - 2] is Clock);
     assert(p + m =~= bytes);
     lemma_draw_start(h, run, units, p, m);
     lemma_drawn_refl(p);
@@ -354,7 +356,7 @@ pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
         Ev::Recv { now, from, bytes } => bytes.len() <= MAX_RECV && route_spec(v.route, bytes) is NewInitial && now == later_clock(
             v.last_now,
             g.take(i),
-        ) && drew(g, i - 1) && clock_read(v.hist + g.take(i)) && super::frames::refusable(v.cfg, bytes, from, now) && !(initial_adm(
+        ) && drew(g, i - 1) && turn_drew(v.hist + g.take(i)) && super::frames::refusable(v.cfg, bytes, from, now) && !(initial_adm(
             v,
             bytes,
             from,

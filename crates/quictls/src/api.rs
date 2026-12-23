@@ -820,6 +820,9 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     tls::rfc8446_run::lemma_fed_none(t, r.tls);
     crate::api_spec::qs_heard::lemma_by_refl(q.log, crate::api_spec::qs_heard::stashed(q), r.tls);
     assert(crate::api_spec::qs_acts::acts_ok(q.tls.cfg, q.tls.tp, q.log));
+    assert(crate::api_spec::qs_late::late(q.tls.cfg, q.tls.tp, q.log, q.log)) by {
+        reveal(crate::api_spec::qs_late::late);
+    }
     quic::h3s_ans::lemma_talked_refl(q.h3s.emitted, q.h3s.heard);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     assert(pump_chals(q, now, r, q, q, q)) by {

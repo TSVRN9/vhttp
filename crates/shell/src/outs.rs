@@ -5,9 +5,11 @@
 use vstd::imap::*;
 use vstd::prelude::*;
 
+use crate::came::*;
 use crate::heard::*;
 use crate::heard_step::*;
 use crate::lives::*;
+use crate::master::opened::*;
 use crate::master::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -25,6 +27,8 @@ use quic::route::{CidUpdate, ConnId, SpecRoute};
 use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_heard::stashed;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_late::late;
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[cfg(verus_keep_ghost)]
@@ -553,6 +557,35 @@ spec fn first_life(n: int, off: nat, p: SpecPlain, code: Option<u64>) -> Life {
     }
 }
 
+/// The first packet names the ID its datagram does.
+#[verifier::spinoff_prover]
+proof fn lemma_first_named(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: quic::tp::TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
+    -> (x: (SpecPlain, nat, Option<u64>))
+    requires
+        accepted_ok(d, path, now, r, tp, Some(q), ev),
+    ensures
+        x.0.kind is Initial,
+        x.0.dcid.len() >= 8,
+        dcid_of(d) == Some(x.0.dcid),
+        quictls::cids::initial_od(d) == Some(x.0.dcid),
+{
+    let x = lemma_first_packet(d, path, now, r, tp, q, ev);
+    lemma_names(d, x.0, x.1, x.2);
+    x
+}
+
+proof fn lemma_names(d: Seq<u8>, p: SpecPlain, off: nat, code: Option<u64>)
+    requires
+        first_packet(d, p, off, code),
+    ensures
+        p.kind is Initial,
+        p.dcid.len() >= 8,
+        dcid_of(d) == Some(p.dcid),
+        quictls::cids::initial_od(d) == Some(p.dcid),
+{
+    reveal(first_packet);
+}
+
 /// The life of the connection `accept` made, and that it received what the connection did: from its log, or, where that names no
 /// packet of the datagram, the first packet that opens (`unheard`).
 #[verifier::spinoff_prover]
@@ -560,10 +593,12 @@ proof fn lemma_accepted_life(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     requires
         accepted(old, d, from, now, rnd, new),
         drew_tls(old.hist, r, rnd.tls),
+        turn_at(old.hist, r),
     ensures
         new.slots.contains_key(x.0) && !old.slots.contains_key(x.0) && units_frame(old, new, Some(x.0)),
         sent_log(new.slots[x.0].q) == Seq::<Seq<SpecOutPacket>>::empty(),
         life_begun(new.hist, new.cfg, old.hist.len() as int, x.1, new.slots[x.0].q),
+        forall|i: int| 0 <= i < x.1.acts.len() ==> ((#[trigger] x.1.acts[i]) matches Act::Tls { rand, .. } ==> rand == r),
 {
     let (c, tp, ev) = choose|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
         new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(d, 0, now, rnd, tp, Some(new.slots[c].q), ev)
@@ -575,10 +610,10 @@ proof fn lemma_accepted_life(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     let n = old.hist.len() as int;
     assert(new.hist[n] == (Ev::Recv { now, from, bytes: d }));
     assert(new.hist[r] == old.hist[r]);
+    let (p, off, code) = lemma_first_named(d, 0, now, rnd, tp, q, ev);
     if begun(q.log) {
         (c, lemma_told_first(new.hist, new.cfg.chains, q.tls.tp, q.log, rnd.tls, n, r))
     } else {
-        let (p, off, code) = lemma_first_packet(d, 0, now, rnd, tp, q, ev);
         (c, first_life(n, off, p, code))
     }
 }
@@ -592,6 +627,7 @@ spec fn life_begun(h: Seq<Ev>, cfg: SpecConfig, n: int, l: Life, q: SpecQuicServ
     &&& l.tokens == IMap::<u64, (int, int)>::empty()
     &&& l.acts[0] is Opened || l.acts[0] is Refused
     &&& slot_told(h, cfg, l, q)
+    &&& begins(h, l, l.acts[0])
     &&& unheard(l) ==> !begun(q.log)
     &&& q.stash is None
 }
@@ -603,6 +639,7 @@ proof fn lemma_told_born(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd:
         sends_told(old, w),
         accepted(old, d, from, now, rnd, new),
         drew_tls(old.hist, r, rnd.tls),
+        turn_at(old.hist, r),
     ensures
         sends_told(new, w2),
         grows(w.ls, w2.ls),
@@ -612,6 +649,8 @@ proof fn lemma_told_born(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd:
 {
     let (c, l) = lemma_accepted_life(old, d, from, now, rnd, new, r);
     assert(new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }));
+    lemma_turn_tick(old.hist, new.hist, r);
+    lemma_came_first(new.hist, new.cfg, l, old.hist.len() as int, r);
     lemma_told_made(old, new, w, c, l)
 }
 
@@ -625,6 +664,7 @@ proof fn lemma_told_made(old: SpecServer, new: SpecServer, w: World, c: ConnId, 
         old.hist.is_prefix_of(new.hist),
         new.hist.last() is Recv,
         life_begun(new.hist, new.cfg, old.hist.len() as int, l, new.slots[c].q),
+        all_came(new.hist, new.cfg, l),
         sent_log(new.slots[c].q) == Seq::<Seq<SpecOutPacket>>::empty(),
     ensures
         sends_told(new, w2),
@@ -660,6 +700,7 @@ proof fn lemma_heard_made(old: SpecServer, new: SpecServer, w: World, w2: World,
         units_frame(old, new, Some(c)),
         old.hist.is_prefix_of(new.hist),
         life_begun(new.hist, new.cfg, old.hist.len() as int, l, new.slots[c].q),
+        all_came(new.hist, new.cfg, l),
         w2.who == w.who.insert(c, w.ls.len() as int),
         w.owner.submap_of(w2.owner),
         w2.ls == w.ls.push(l),
@@ -700,7 +741,9 @@ proof fn lemma_told_rx(old: SpecServer, new: SpecServer, w: World, c: ConnId, d:
         sent_none(old.slots[c].q, new.slots[c].q),
         rx_stepped(old.slots[c].q, new.slots[c].q, d, rt),
         drew_tls(old.hist, r, rt),
+        turn_at(old.hist, r),
         d matches Some(x) ==> held_at(new.hist, owned(w.owner, old.hist.len() as int, new.hist.len() as int, w.who[c]), w.who[c], x, at),
+        at >= old.hist.len() || late(old.slots[c].q.tls.cfg, old.slots[c].q.tls.tp, old.slots[c].q.log, new.slots[c].q.log),
         new.slots[c].q.stash == old.slots[c].q.stash || stashed(new.slots[c].q) is None || stashed(new.slots[c].q) == d,
     ensures
         sends_told(new, w2),
@@ -716,6 +759,7 @@ proof fn lemma_told_rx(old: SpecServer, new: SpecServer, w: World, c: ConnId, d:
     assert(w.who.contains_key(c));
     assert(new.hist[r] == old.hist[r]);
     let xs = lemma_heard_acts(old, new, w, c, d, rt, at, r);
+    lemma_came_step(old, new, w, c, xs, at, r);
     let w2 = lemma_touch(old, new, w, c, xs);
     lemma_all_sent_more(old.hist, new.hist, old.cfg, w.ls, w2.ls);
     lemma_sents_more(l.acts, xs);
@@ -738,6 +782,32 @@ proof fn lemma_told_rx(old: SpecServer, new: SpecServer, w: World, c: ConnId, d:
     w2
 }
 
+/// The step's acts came in the turn, or were held back.
+#[verifier::spinoff_prover]
+proof fn lemma_came_step(old: SpecServer, new: SpecServer, w: World, c: ConnId, xs: Seq<Act>, at: int, r: int)
+    requires
+        world_ok(old, w),
+        heard_ok(old, w),
+        w.who.contains_key(c),
+        old.hist.is_prefix_of(new.hist),
+        new.cfg == old.cfg,
+        turn_at(old.hist, r),
+        forall|i: int| old.hist.len() <= i < new.hist.len() ==> !(#[trigger] new.hist[i] is Clock),
+        rx_acts(xs, at),
+        step_acts(new.slots[c].q.log, old.slots[c].q.log.len() as int, r, xs),
+        forall|i: int| 0 <= i < xs.len() ==> ((#[trigger] xs[i]) is Tls || 0 <= at < new.hist.len() && new.hist[at] is Recv),
+        forall|i: int| 0 <= i < xs.len() ==> taken_now(old.hist, old.cfg, w.ls[w.who[c]], at, #[trigger] xs[i]),
+    ensures
+        all_came(new.hist, new.cfg, more(w.ls[w.who[c]], xs)),
+{
+    let l = w.ls[w.who[c]];
+    assert(all_came(old.hist, old.cfg, l)) by {
+        reveal(heard_ok);
+        assert(life_told(old.hist, old.cfg, l));
+    }
+    lemma_came_more(old.hist, new.hist, old.cfg, l, xs, at, r);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_heard_rx(old: SpecServer, new: SpecServer, w: World, w2: World, c: ConnId, d: Option<Seq<u8>>, at: int, xs: Seq<Act>)
     requires
@@ -750,6 +820,7 @@ proof fn lemma_heard_rx(old: SpecServer, new: SpecServer, w: World, w2: World, c
         w2.owner == owned(w.owner, old.hist.len() as int, new.hist.len() as int, w.who[c]),
         w2.ls == w.ls.update(w.who[c], more(w.ls[w.who[c]], xs)),
         slot_told(new.hist, new.cfg, more(w.ls[w.who[c]], xs), new.slots[c].q),
+        all_came(new.hist, new.cfg, more(w.ls[w.who[c]], xs)),
         d matches Some(x) ==> held_at(new.hist, w2.owner, w.who[c], x, at),
         new.slots[c].q.stash == old.slots[c].q.stash || stashed(new.slots[c].q) is None || stashed(new.slots[c].q) == d,
     ensures
@@ -783,6 +854,7 @@ proof fn lemma_told_delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr
     requires
         sends_told(old, w),
         drew_tls(old.hist, r, rnd.tls),
+        turn_at(old.hist, r),
         delivered(old, c, d, from, now, rnd, new),
         new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }),
     ensures
@@ -809,6 +881,7 @@ proof fn lemma_told_initial(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
         sends_told(old, w),
         initial_ok(old, d, from, now, rnd, new),
         drew_tls(old.hist, r, rnd.tls),
+        turn_at(old.hist, r),
     ensures
         sends_told(new, w2),
         grows(w.ls, w2.ls),
@@ -878,6 +951,7 @@ proof fn lemma_told_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         sends_told(old, w),
         dispatch_ok(old, d, from, now, rnd, new),
         drew_tls(old.hist, r, rnd.tls),
+        turn_at(old.hist, r),
     ensures
         sends_told(new, w2),
         grows(w.ls, w2.ls),
@@ -951,6 +1025,7 @@ proof fn lemma_told_pump(old: SpecServer, c: ConnId, now: u64, rnd: SpecRand, ne
         units_frame(old, new, Some(c)),
         new.hist == old.hist,
         drew_tls(old.hist, r, rnd.tls),
+        turn_at(old.hist, r),
     ensures
         sends_told(new, w2),
         grows(w.ls, w2.ls),
@@ -986,6 +1061,7 @@ proof fn lemma_told_dgram(old: SpecServer, u: Unit, new: SpecServer, w: World) -
         sends_told(old, w),
         unit_step(old, u, new),
         unit_turn(old, u),
+        old.hist.len() > 0 && old.hist[0] is Start,
         u is Datagram,
     ensures
         sends_told(new, w2),
@@ -997,6 +1073,7 @@ proof fn lemma_told_dgram(old: SpecServer, u: Unit, new: SpecServer, w: World) -
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     let at = choose|at: (int, int)| #[trigger] drew_at(old.hist, u, at);
     lemma_drew_tls(old.hist, u, at, rnd);
+    lemma_turn_at(old.hist, u, at);
     lemma_told_datagram(old, d, from, now, rnd, new, w, at.0)
 }
 
@@ -1032,6 +1109,7 @@ proof fn lemma_told_pumped(old: SpecServer, u: Unit, new: SpecServer, w: World) 
         sends_told(old, w),
         unit_step(old, u, new),
         unit_turn(old, u),
+        old.hist.len() > 0 && old.hist[0] is Start,
         u is Pump,
     ensures
         sends_told(new, w2),
@@ -1047,6 +1125,7 @@ proof fn lemma_told_pumped(old: SpecServer, u: Unit, new: SpecServer, w: World) 
     lemma_sent_pump(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
     let at = choose|at: (int, int)| #[trigger] drew_at(old.hist, u, at);
     lemma_drew_tls(old.hist, u, at, rnd);
+    lemma_turn_at(old.hist, u, at);
     lemma_told_pump(old, c, now, rnd, new, ev, prog, w, at.0)
 }
 
@@ -1057,6 +1136,7 @@ pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World
         sends_told(old, w),
         unit_ok(old, u, new),
         unit_turn(old, u),
+        old.hist.len() > 0 && old.hist[0] is Start,
     ensures
         sends_told(new, w2),
         grows(w.ls, w2.ls),
@@ -1169,7 +1249,7 @@ pub open spec fn lives_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool 
     &&& ticks_told(h, ls)
     &&& owned_once(ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::wrote::said_all(#[trigger] ls[j]) && crate::wrote::out_formed(ls[j])
-        && all_fresh(h, ls[j]) && crate::tokens::toks_in(h, ls[j])
+        && all_fresh(h, ls[j]) && crate::tokens::toks_in(h, ls[j]) && all_came(h, cfg, ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> unheard(#[trigger] ls[j]) || acts_heard(h, cfg, ls[j])
     &&& crate::challenged::chals_apart(ls)
     &&& crate::tokens::tokens_apart(ls)

@@ -223,7 +223,7 @@ proof fn lemma_fold_norm(cfg: Seq<SpecCertChain>, tp: Seq<u8>, x: Seq<TlsCall>)
 }
 
 /// Two logs that keep the same are one run of TLS.
-proof fn lemma_fold_same(cfg: Seq<SpecCertChain>, tp: Seq<u8>, x: Seq<TlsCall>, y: Seq<TlsCall>)
+pub proof fn lemma_fold_same(cfg: Seq<SpecCertChain>, tp: Seq<u8>, x: Seq<TlsCall>, y: Seq<TlsCall>)
     requires
         norm(x) == norm(y),
     ensures
@@ -429,7 +429,7 @@ proof fn lemma_raw_take(h: Seq<Ev>, a: Seq<Act>, n: int)
     assert(raw(h, a.take(n)) =~= raw(h, a).take(n));
 }
 
-proof fn lemma_tls_raw(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_tls_raw(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
         tls(h, cfg, l, a) == tls_fold(cfg.chains, l.tp, raw(h, a)),
     decreases a.len(),

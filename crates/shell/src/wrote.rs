@@ -472,7 +472,7 @@ proof fn lemma_said_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
-        run[k].hist.len() > 0,
+        run[k].hist.len() > 0 && run[k].hist[0] is Start,
         slots_said(run[k]),
         sends_told(run[k], w),
     ensures
@@ -493,7 +493,7 @@ proof fn lemma_lives_head(s: SpecServer, b: int, r: Led)
     requires
         lives_at(s, b, r),
     ensures
-        s.hist.len() > 0,
+        s.hist.len() > 0 && s.hist[0] is Start,
         slots_said(s),
         sends_told(s, r.0),
 {

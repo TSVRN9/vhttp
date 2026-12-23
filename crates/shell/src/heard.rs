@@ -101,6 +101,12 @@ pub open spec fn is_rx(x: Act) -> bool {
     x is Opened || x is Refused || x is Tls
 }
 
+/// `xs` are acts that a step's entries are: of `h[at]` alone.
+pub open spec fn rx_acts(xs: Seq<Act>, at: int) -> bool {
+    forall|i: int| 0 <= i < xs.len() ==> is_rx(#[trigger] xs[i]) && (xs[i] matches Act::Opened { at: b, .. } ==> b == at) && (xs[i] matches
+        Act::Refused { at: b, .. } ==> b == at)
+}
+
 /// The datagram `h[at]` was received, act `i` of `a` is of it, and so is every packet since the datagram was taken up.
 pub open spec fn since_ok(h: Seq<Ev>, a: Seq<Act>, i: int, at: int, seen: nat) -> bool {
     &&& 0 <= at < h.len() && h[at] is Recv

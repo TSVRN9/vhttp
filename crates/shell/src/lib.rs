@@ -8,6 +8,7 @@
 #![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
 #![register_tool(ct)]
 pub mod backlog;
+pub mod came;
 pub mod challenged;
 pub mod compose;
 pub mod cost;
