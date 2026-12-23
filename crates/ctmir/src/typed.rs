@@ -1,7 +1,7 @@
 //! Never `Stuck` on a typed body: static type and initialization rules over MIR (`typed_in`), and the proof that a run of
 //! a body that meets them, from well-typed arguments, ends in `Out::Stuck` only if it met UB (`ub::run_ub`).
 //!
-//! The rules are the ones rustc's output meets on every `bounded` root: a value's type equals its destination's, by type
+//! The rules are the ones rustc's output meets on every shipped constant-time and `bounded` root: a value's type equals its destination's, by type
 //! id; a local is assigned before it is read, on every path (`ini`, the locals surely initialized at each block's entry);
 //! a location is held by a `&mut` local alone, whole, and leads by a stable path (`typed_loc::sty`) to a local the body lends or to
 //! what a `&mut` parameter points to. So any other value a run holds is free of locations, and the invariant is one line per
@@ -288,7 +288,7 @@ pub open spec fn stmt_t(m: MirCrate, b: Body, ini: Set<nat>, s: Statement) -> bo
     match s.kind {
         StatementKind::Assign(p, rv) => if mut_dest(m, b, p) { mrv_t(m, b, ini, rv, b.locals@[p.local as int].ty) }
             else { dest_t(m, b, ini, p) matches Some(t) && rv_t(m, b, ini, rv, t) },
-        // no rule shows that what an `Assume` promises holds, so a root with one is not `bounded`
+        // no rule shows that what an `Assume` promises holds, so a root with one gets no `ok` and no `bounded` line
         StatementKind::Intrinsic(_) => false,
         _ => true,
     }

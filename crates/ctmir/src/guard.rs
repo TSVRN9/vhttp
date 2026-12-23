@@ -835,20 +835,22 @@ pub open spec fn never_ub(m: MirCrate, pol: CallPolicy, i: nat) -> bool {
     forall|args: Seq<Val>, slots: Seq<Val>, fuel: nat| wt_args(m, i, args, slots) ==> !(#[trigger] run_ub(m, pol, i, mir_entry(m, i, args, slots), fuel))
 }
 
-/// No run of `insts[i]` from well-typed arguments gets stuck.
+/// No run of `insts[i]` from well-typed arguments gets stuck or leaves the model: at any fuel it returns, panics or runs out of it.
 pub open spec fn never_stuck(m: MirCrate, pol: CallPolicy, i: nat) -> bool {
     forall|args: Seq<Val>, slots: Seq<Val>, fuel: nat| wt_args(m, i, args, slots) ==> !(#[trigger] mir_run(m, pol, i, mir_entry(m, i, args, slots), fuel) is Stuck)
+        && !(mir_run(m, pol, i, mir_entry(m, i, args, slots), fuel) is Unsup)
 }
 
 pub proof fn lemma_never_stuck(m: MirCrate, pol: CallPolicy, i: nat)
-    requires crate::typed_x::stuck_ub(m, pol, i), never_ub(m, pol, i),
+    requires crate::typed_x::stuck_ub(m, pol, i), never_ub(m, pol, i), forall|fr: Frame, fuel: nat| !(#[trigger] mir_run(m, pol, i, fr, fuel) is Unsup),
     ensures never_stuck(m, pol, i),
 {
     hide(mir_run);
     hide(run_ub);
     hide(wt_args);
     hide(mir_entry);
-    assert forall|args: Seq<Val>, slots: Seq<Val>, fuel: nat| wt_args(m, i, args, slots) implies !(#[trigger] mir_run(m, pol, i, mir_entry(m, i, args, slots), fuel) is Stuck) by {
+    assert forall|args: Seq<Val>, slots: Seq<Val>, fuel: nat| wt_args(m, i, args, slots) implies !(#[trigger] mir_run(m, pol, i, mir_entry(m, i, args, slots), fuel) is Stuck)
+        && !(mir_run(m, pol, i, mir_entry(m, i, args, slots), fuel) is Unsup) by {
         assert(crate::typed_x::stuck_ub_at(m, pol, i, args, slots, fuel));
         assert(!run_ub(m, pol, i, mir_entry(m, i, args, slots), fuel));
     }
