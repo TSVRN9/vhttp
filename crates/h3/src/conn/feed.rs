@@ -1055,6 +1055,16 @@ pub(super) open spec fn c_dlh() -> nat {
     3 + c_ans() + c_section_drop() + crate::head::c_index_drop()
 }
 
+/// `deliver_b`: no event asks for the connection's own answer when neither the head nor what follows it does.
+proof fn lemma_none_internal(a: Seq<SpecReqEvent>, b: Seq<SpecReqEvent>)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !internal_head(#[trigger] a[i]),
+        forall|i: int| 0 <= i < b.len() ==> !internal_head(#[trigger] b[i]),
+    ensures
+        forall|i: int| 0 <= i < (a + b).len() ==> !internal_head(#[trigger] (a + b)[i]),
+{
+}
+
 /// Outputs what one call's `ReqOut` means, in order (its events `ro.events()`): the head (or the connection's own
 /// answer to it, `true`, after which everything else of the call is dropped), the content, the trailers (held), the
 /// end (with the held trailers). Otherwise (`false`) the outputs followed by the error's are `req_outs` (`owes_err`). O(1).
@@ -1138,13 +1148,7 @@ pub(super) fn deliver_b(
     }
     dlv_tail_b(e, body, trailers, end, Ghost(o0), Ghost(ev), Ghost(tr0), Ghost(err), Ghost(cx), out, Tracked(bud));
     proof {
-        assert forall|i: int| 0 <= i < ev.len() implies !internal_head(#[trigger] ev[i]) by {
-            if i < hv.len() {
-                assert(ev[i] == hv[i]);
-            } else {
-                assert(ev[i] == (bv + tv + nv)[i - hv.len()]);
-            }
-        }
+        lemma_none_internal(hv, bv + tv + nv);
     }
     false
 }
@@ -1307,13 +1311,6 @@ pub(super) fn feed_req_b(
         req_entry_ok(*final(e)),
         old(bud).n() - final(bud).n() <= c_fr(data@.len() as nat),
 {
-    hide(request::rfc_req);
-    hide(request::rfc_request_stream);
-    hide(req_outs);
-    hide(err_outs);
-    hide(has_request);
-    hide(head_req);
-    hide(req_only);
     let ghost id = e.id;
     let ghost o0 = out@;
     let ghost oc0 = *out;
@@ -1393,12 +1390,6 @@ fn fed_tail_b(
         req_entry_ok(*final(e)),
         old(bud).n() - final(bud).n() <= c_ans() + 2,
 {
-    hide(request::rfc_req);
-    hide(request::rfc_request_stream);
-    hide(req_outs);
-    hide(err_outs);
-    hide(has_request);
-    hide(head_req);
     let ghost o2 = out@;
     // `push_err`'s outputs, at most 2.
     tick(Tracked(bud), 2);

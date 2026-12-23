@@ -2352,9 +2352,6 @@ impl Connection {
             final(self).lc.phase_spec() is Open ==> forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==>
                 final(self).now < expiry(final(self).paths.path(q), r.0),
     {
-        hide(Connection::timed_out);
-        hide(Connection::reverted);
-        hide(Connection::deadline_passed);
         let ghost o = *self;
         if now > self.now {
             self.now = now;
@@ -2430,9 +2427,6 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
-        hide(Connection::timed_out);
-        hide(Connection::burst_timed);
-        hide(pto_ran);
         let ghost o = *self;
         let (pto0, Ghost(s2)) = self.timeout_ends(now, Tracked(bud));
         let ghost s5 = *self;

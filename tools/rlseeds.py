@@ -5,7 +5,9 @@
 # any fn has a FAIL row under any seed, every log has the same {fn: rlimit} map (with two or more logs: the seed option
 # had no effect), a run's rows are not for the same fns as seed 0's (a result is missing), the ceilings FILE has a malformed line for NAME, or a fn of NAME exceeds, under any seed, its line in
 # the ceilings FILE (if it has one) or N (default 8,000,000). Prints each fn of NAME above 3,000,000 with its max over seeds and the seed of the max,
-# then `rlimit-seeds: NAME <k> seeds ok (max <fn> <n>)`.
+# then `rlimit-seeds: NAME <k> seeds ok (max <fn> <n>)`. Before that line, a report and no limit: `rlimit-seeds: near: ..` for
+# each fn that another branch's merge may push over (above 5,000,000 under some seed, or above 3,000,000 with a max at least
+# 1.25 times its min over the seeds: a steady proof stays within 1.10, a loose one is how three batches went red on a seed).
 import collections, json, sys
 
 def fail(m):
@@ -55,6 +57,7 @@ except OSError as e:
     fail('cannot read the ceilings file %s: %s' % (ceil, e))
 
 mx = {}  # fn -> (max rlimit, seed of the max)
+least = {}  # fn -> the least of its per-seed maxima
 maps = []  # per seed: {fn: rlimit}, to check the seed changed the runs
 fns = []  # per seed: how often each (module, fn) has a row
 errs = []
@@ -82,6 +85,7 @@ for s, lg in enumerate(a):
         fail('seed %d: 0 verification-results objects in %s' % (s, lg))
     own = 0
     seen = {}
+    top = {}
     maps.append(seen)
     fns.append(collections.Counter())
     for o in objs:
@@ -113,8 +117,11 @@ for s, lg in enumerate(a):
                 errs.append('seed %d: FAIL row %s at %d' % (s, fn, r))
             if mine:
                 own += 1
+                top[fn] = max(r, top.get(fn, 0))
                 if r > mx.get(fn, (-1, 0))[0]:
                     mx[fn] = (r, s)
+    for fn, r in top.items():
+        least[fn] = min(r, least.get(fn, r))
     if not own:
         fail('seed %d: no rows for fns of %s in %s' % (s, name, lg))
 if len(maps) >= 2 and all(m == maps[0] for m in maps[1:]):
@@ -130,6 +137,9 @@ for fn, (r, s) in sorted(mx.items()):
 for fn, (r, s) in sorted(mx.items(), key=lambda x: -x[1][0]):
     if r > 3000000:
         print('rlimit-seeds: %s max %d (seed %d)' % (fn, r, s))
+for fn, (r, s) in sorted(mx.items(), key=lambda x: -x[1][0]):
+    if r > 5000000 or (r > 3000000 and r >= 1.25 * least[fn]):
+        print('rlimit-seeds: near: %s takes %d under seed %d, %d under its best seed: a merge may push it over; split it' % (fn, r, s, least[fn]))
 if errs:
     for m in errs:
         print('rlimit-seeds: %s' % m, file=sys.stderr)

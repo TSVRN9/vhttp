@@ -1291,9 +1291,6 @@ proof fn lemma_rest_allowed(m: Mode, ph: Phase, acc: Seq<SpecReqEvent>, b: Seq<u
             (forall|t: Seq<u8>, f: bool| (#[trigger] rest(m, ph, acc, b + t, f)).1 == Some(e))
                 ==> #[trigger] allowed_rest_err(smode(m), Seq::empty(), ph, acc, b, e),
 {
-    hide(rfc_req);
-    hide(rfc_skip);
-    hide(rfc_data);
     assert forall|e: ReqError|
         (forall|t: Seq<u8>, f: bool| (#[trigger] rest(m, ph, acc, b + t, f)).1 == Some(e)) implies #[trigger] allowed_rest_err(
         smode(m),
@@ -2143,10 +2140,43 @@ fn step_frame_b(
     Ok(Some(hdr_len))
 }
 
+/// `run_b`: a step of `k` bytes at `pos` keeps what the rest of the stream reads as (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_run_step(
+    s: Seq<u8>,
+    pos: int,
+    k: int,
+    m0: Mode,
+    ph0: Phase,
+    a0: Seq<SpecReqEvent>,
+    m1: Mode,
+    ph1: Phase,
+    a1: Seq<SpecReqEvent>,
+    m2: Mode,
+    ph2: Phase,
+    a2: Seq<SpecReqEvent>,
+)
+    requires
+        0 <= pos <= s.len(),
+        0 <= k <= s.len() - pos,
+        forall|t: Seq<u8>, f: bool| #[trigger] rest(m0, ph0, a0, s + t, f) == rest(m1, ph1, a1, s.skip(pos) + t, f),
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rest(m1, ph1, a1, s.skip(pos) + t, f) == rest(m2, ph2, a2, s.skip(pos).skip(k) + t, f),
+    ensures
+        forall|t: Seq<u8>, f: bool| #[trigger] rest(m0, ph0, a0, s + t, f) == rest(m2, ph2, a2, s.skip(pos + k) + t, f),
+{
+    hide(rest);
+    assert(s.skip(pos).skip(k) =~= s.skip(pos + k));
+    assert forall|t: Seq<u8>, f: bool| #[trigger] rest(m0, ph0, a0, s + t, f) == rest(m2, ph2, a2, s.skip(pos + k) + t, f) by {
+        assert(rest(m1, ph1, a1, s.skip(pos) + t, f) == rest(m2, ph2, a2, s.skip(pos).skip(k) + t, f));
+    }
+}
+
 /// `run` on the Budget API: consumes `s` from `(mode, ph)`: payload bytes are skipped or passed on straight from `s` into the call's one
 /// pending `body`, complete frames are processed, and it stops at a partial frame header or a partial HEADERS frame,
 /// returning where. `more`: the bytes of this call after `s`. `lo`: `s`'s first `lo` bytes are the buffer the call
 /// began with, never content.
+#[verifier::spinoff_prover]
 fn run_b(
     s: &[u8],
     ph: &mut Phase,
@@ -2356,23 +2386,7 @@ fn run_b(
             },
             Ok(Some(k)) => {
                 proof {
-                    assert(r@.skip(k as int) =~= s@.skip(pos + k));
-                    assert forall|t: Seq<u8>, f: bool| #[trigger]
-                        rest(m0, ph0, add_body(acc0, p0), s@ + t, f) == rest(
-                            *mode,
-                            *ph,
-                            add_body(acc, pend(*body)),
-                            s@.skip(pos + k) + t,
-                            f,
-                        ) by {
-                        assert(rest(m1, ph1, add_body(acc1, pend(b1)), r@ + t, f) == rest(
-                            *mode,
-                            *ph,
-                            add_body(acc, pend(*body)),
-                            r@.skip(k as int) + t,
-                            f,
-                        ));
-                    }
+                    lemma_run_step(s@, pos as int, k as int, m0, ph0, add_body(acc0, p0), m1, ph1, add_body(acc1, pend(b1)), *mode, *ph, add_body(acc, pend(*body)));
                     lemma_fc_mono(*body, *ph, (s@.len() - (pos + k) + more) as nat, rem);
                     let ghost q2 = fill_credit(*body, *ph, rem);
                     // the credit this step spent
@@ -2842,7 +2856,6 @@ impl RequestStream {
             r matches Err(e) ==> allowed_req_err(final(self).all(), fin, e),
             old(bud).n() - final(bud).n() <= c_req() * (data@.len() + 16) + c_frame() * old(self).buffered(),
     {
-        hide(rfc_req);
         hide(rfc_skip);
         hide(rfc_data);
         hide(rfc_headers);

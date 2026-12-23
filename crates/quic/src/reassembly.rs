@@ -683,7 +683,34 @@ impl Reassembly {
 // ---- The budget forms (FD-7, T17-template.md): each `NAME_b` is `NAME` with its ghost cost replaced by ticks on
 // `bud`; the old fns above stay for the callers that have not converted.
 
+/// The numbers in `lo..p + 1` that `f` holds of are those in `lo..p`, and `p` if `f` holds of it.
+#[verifier::spinoff_prover]
+proof fn lemma_range_step(lo: nat, p: nat, f: spec_fn(nat) -> bool)
+    requires
+        lo <= p,
+    ensures
+        Set::<nat>::range(lo, (p + 1) as nat).filter(f) == if f(p) {
+            Set::<nat>::range(lo, p).filter(f).insert(p)
+        } else {
+            Set::<nat>::range(lo, p).filter(f)
+        },
+        !Set::<nat>::range(lo, p).filter(f).contains(p),
+{
+    let s0 = Set::<nat>::range(lo, p).filter(f);
+    let s1 = Set::<nat>::range(lo, (p + 1) as nat).filter(f);
+    assert forall|q: nat| #[trigger] s1.contains(q) == (s0.contains(q) || (q == p && f(q))) by {
+        assert(Set::<nat>::range(lo, (p + 1) as nat).contains(q) == (lo <= q < p + 1));
+        assert(Set::<nat>::range(lo, p).contains(q) == (lo <= q < p));
+    }
+    if f(p) {
+        assert(s1 =~= s0.insert(p));
+    } else {
+        assert(s1 =~= s0);
+    }
+}
+
 impl Reassembly {
+    #[verifier::spinoff_prover]
     fn count_new_b(&self, lo: u64, end: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
         requires
             self.wf(),
@@ -724,19 +751,16 @@ impl Reassembly {
                 assert(from(m, self.base()).contains_key(p as nat) == m.contains_key(p as nat));
                 assert(!s0.contains(p as nat));
                 assert(nf(p as nat) == !h);
-                assert forall|q: nat| #[trigger] s1.contains(q) == (s0.contains(q) || (q == p && nf(q))) by {
-                    assert(Set::<nat>::range(lo as nat, (p + 1) as nat).contains(q) == (lo <= q < p + 1));
-                    assert(Set::<nat>::range(lo as nat, p as nat).contains(q) == (lo <= q < p));
-                }
+                lemma_range_step(lo as nat, p as nat, nf);
             }
             if !h {
                 proof {
-                    assert(s1 =~= s0.insert(p as nat));
+                    assert(s1 == s0.insert(p as nat));
                 }
                 fresh = fresh + 1;
             } else {
                 proof {
-                    assert(s1 =~= s0);
+                    assert(s1 == s0);
                 }
             }
             p = p + 1;

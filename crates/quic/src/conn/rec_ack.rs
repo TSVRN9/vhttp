@@ -100,6 +100,7 @@ pub open spec fn raised(l: Option<u64>, a: u64) -> Option<u64> {
 /// the Largest Acknowledged is newly acknowledged (it is held, so it is in flight and ack-eliciting; on the path it was
 /// sent on, and only if it was sent in that path's current epoch, RFC 9000 §9.4), the PTO backoff reset (§6.2.1; a server has no exception), and the loss pass with the active path's delay:
 /// `rec_ack_step` (conn/rx_rec.rs).
+#[verifier::spinoff_prover]
 pub fn rs_on_ack(
     r: &mut RecSpaces,
     k: PacketKind,

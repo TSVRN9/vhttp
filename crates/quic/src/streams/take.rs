@@ -155,6 +155,72 @@ proof fn lemma_poll_post(s0: Streams, s2: Streams, e: SpecStreamEvent)
     assert forall|x: u64| #[trigger] s0.send_reset(x) implies s2.send_reset(x) by {}
 }
 
+/// `lemma_take_step`: the measure (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_take_measure(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, enq: bool, stop: bool)
+    requires
+        s0.wf(),
+        s1.entries.wf(),
+        0 <= i < s0.entries@.len(),
+        s0.entries@[i].recv is Some,
+        ne == (Entry { recv: ne.recv, queued: ne.queued, ..s0.entries@[i] }),
+        ne.recv is Some,
+        ne.recv->0.wf(),
+        ne.recv->0.id_spec() == s0.entries@[i].recv->0.id_spec(),
+        ne.recv->0.window_spec() == s0.entries@[i].recv->0.window_spec(),
+        ne.recv->0.buffered_len_spec() == s0.entries@[i].recv->0.buffered_len_spec(),
+        ne.recv->0.buffered_phys() == s0.entries@[i].recv->0.buffered_phys(),
+        stop ==> k == 0 && ne.recv->0.rfc() == (SpecRecv { stop_ev: false, ..s0.entries@[i].recv->0.rfc() }),
+        !stop ==> recv_queued(s0.entries@[i].recv->0.rfc()).len() > 0 && ne.recv->0.rfc() == recv_take(
+            s0.entries@[i].recv->0.rfc(),
+        ) && credited(ne.recv->0.rfc()) == credited(s0.entries@[i].recv->0.rfc()) + k,
+        enq == (!stop && !s0.entries@[i].queued && eready(ne)),
+        ne.queued == (s0.entries@[i].queued || enq),
+        s1.entries@ == s0.entries@.update(i, ne),
+        s1.rtr@ == s0.rtr@.insert(ne.id, ne.recv->0.trace()),
+        s1.conn_recv.wf(),
+        s1.conn_recv.consumed_spec() == s0.conn_recv.consumed_spec() + k,
+        s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec(),
+        s1.conn_recv.window_spec() == s0.conn_recv.window_spec(),
+        s1.conn_recv.cap_spec() == s0.conn_recv.cap_spec(),
+        s1.q.wf(),
+        s1.q@ == (if enq {
+            s0.q@.push(ne.id)
+        } else {
+            s0.q@
+        }),
+        s1 == (Streams { entries: s1.entries, rtr: s1.rtr, conn_recv: s1.conn_recv, q: s1.q, ..s0 }),
+    ensures
+        s1.measure() <= s0.measure(),
+{
+    reveal(wf_entries);
+    let a = s0.entries@;
+    let t = s1.entries@;
+    let e0 = a[i];
+    let r0 = e0.recv->0;
+    let r1 = ne.recv->0;
+    assert(entry_ok(e0, s0.rx_bidi, s0.rx_uni));
+    r0.lemma_wf();
+    r1.lemma_wf();
+    if !stop {
+        lemma_take_wt(r0.id_spec(), r0.rfc());
+    }
+    assert(etd(ne) == etd(e0));
+    // The measure: the part's weight falls by one with each take, and the queue grows by at most that one.
+    assert(ids_distinct(a));
+    assert forall|kk: int| 0 <= kk < a.len() implies #[trigger] t[kk].id == a[kk].id by {}
+    assert forall|kk: int| 0 <= kk < a.len() && kk != i implies (s0.rxw())(#[trigger] a[kk].id) == (s1.rxw())(
+        a[kk].id,
+    ) by {
+        assert(a[kk].id != a[i].id);
+        assert(s1.rx_trace(a[kk].id) == s0.rx_trace(a[kk].id));
+    }
+    lemma_ew_one(s0.rxw(), s1.rxw(), a, t, i);
+    lemma_sum_update(a, i, ne, 11);
+    assert(val(ne, 11) == val(e0, 11));
+    lemma_entries_bound(s0);
+}
+
 /// Entry `i`'s receiving part took its next queued event (`k` bytes, credit returned to `conn_recv`) or cleared its
 /// `StopSending` pendency (`k == 0`); its id joined the queue (`enq`) as the part became ready again. `wf` holds and
 /// the measure does not rise: the take lowers the part's delivery weight by one (`lemma_take_wt`), which pays for the
@@ -234,19 +300,7 @@ proof fn lemma_take_step(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, en
     assert(s1.rx_spec(ne.id) == r1.rfc());
     assert(wf_flow(t, s1.ids, s1.conn_recv, s1.conn_send, s1.conn_counted, s1.gone@, s1.tx_gone@));
     assert(wf_send_buf(t));
-    // The measure: the part's weight falls by one with each take, and the queue grows by at most that one.
-    assert(ids_distinct(a));
-    assert forall|kk: int| 0 <= kk < a.len() implies #[trigger] t[kk].id == a[kk].id by {}
-    assert forall|kk: int| 0 <= kk < a.len() && kk != i implies (s0.rxw())(#[trigger] a[kk].id) == (s1.rxw())(
-        a[kk].id,
-    ) by {
-        assert(a[kk].id != a[i].id);
-        assert(s1.rx_trace(a[kk].id) == s0.rx_trace(a[kk].id));
-    }
-    lemma_ew_one(s0.rxw(), s1.rxw(), a, t, i);
-    lemma_sum_update(a, i, ne, 11);
-    assert(val(ne, 11) == val(e0, 11));
-    lemma_entries_bound(s0);
+    lemma_take_measure(s0, s1, i, ne, k, enq, stop);
 }
 
 /// The take's credit fits the connection's limit: what is returned is at most what was counted.

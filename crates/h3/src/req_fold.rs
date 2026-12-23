@@ -322,6 +322,42 @@ pub proof fn lemma_trailers(x: ValX, f: Fields)
     theorem_trailers(f);
 }
 
+/// `pf` says the pseudo-headers come first.
+proof fn lemma_pf(x: ValX, f: Fields)
+    requires
+        valx_abs(x, f),
+        x.pf,
+    ensures
+        pseudo_first(f),
+{
+    lemma_val_inv(f);
+}
+
+/// `pseudo_first`: the `:authority` line `a` comes before the `host` line `h`, so `eq_prev` compares the two.
+#[verifier::spinoff_prover]
+proof fn lemma_host_prev(f: Fields, a: int, h: int, sh: LineSum)
+    requires
+        pseudo_first(f),
+        0 <= a < f.len(),
+        0 <= h < f.len(),
+        f[a].0 == lit_authority(),
+        f[h].0 == lit_host(),
+        find_name(f, lit_authority()) == Some(a),
+        line_sum_ok(f, h, sh),
+    ensures
+        sh.eq_prev == (f[h].1 == f[a].1),
+{
+    // `pseudo_first`: the `:authority` line comes before the `host` line.
+    assert(is_pseudo(lit_authority()));
+    assert(!is_pseudo(lit_host()));
+    if h < a {
+        assert(!is_pseudo(f[h].0) ==> !is_pseudo(f[a].0));
+    }
+    assert(lit_host().len() != lit_authority().len());
+    lemma_find_take(f, lit_authority(), a, h);
+    lemma_class(f[h].0);
+}
+
 /// `rfc_path_ok` for the `:method` line `m` and the `:path` line `p`, off the section. O(1).
 fn path_ok(sec: &Section, m: usize, p: usize) -> (r: bool)
     requires
@@ -494,7 +530,7 @@ impl ValX {
         let ghost f = sec@;
         proof {
             sec.lemma_wf();
-            lemma_val_inv(f);
+            lemma_pf(*self, f);
             lemma_find(f, lit_scheme());
             lemma_find(f, lit_authority());
             lemma_find(f, lit_host());
@@ -528,15 +564,7 @@ impl ValX {
                 proof {
                     assert(line_sum_ok(f, a as int, sa));
                     assert(line_sum_ok(f, h as int, sh));
-                    // `pseudo_first`: the `:authority` line comes before the `host` line.
-                    assert(is_pseudo(lit_authority()));
-                    assert(!is_pseudo(lit_host()));
-                    if (h as int) < (a as int) {
-                        assert(!is_pseudo(f[h as int].0) ==> !is_pseudo(f[a as int].0));
-                    }
-                    assert(lit_host().len() != lit_authority().len());
-                    lemma_find_take(f, lit_authority(), a as int, h as int);
-                    lemma_class(f[h as int].0);
+                    lemma_host_prev(f, a as int, h as int, sh);
                 }
                 sec.value_len(a) > 0 && sec.value_byte(a, 0) != 58 && sh.eq_prev && sa.no_at
             },

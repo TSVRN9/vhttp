@@ -259,6 +259,47 @@ pub proof fn lemma_refused_ok(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     reveal(accepted_ok);
 }
 
+/// What `start_tls` takes from the connection `accept_kp` made: opaque, so `accept` only passes it on (rlimit).
+#[verifier::opaque]
+spec fn start_ready(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, k: Seq<Option<SpecKeyPair>>,
+    s: quic::api_spec::h3s_view::SpecH3Server, c: SpecConn, failed: u64) -> bool {
+    &&& s.conn == c
+    &&& quic::h3_server_api::h3s_fresh(s)
+    &&& k == accept_keys(d)
+    &&& k.len() == 3 && k[1] is None && k[2] is None
+    &&& accept_datagram_step(d, path, now, r.conn, tp, k, Some(c))
+    &&& d.len() <= MAX_UDP_PAYLOAD
+    &&& failed as nat == accept_failed(d, k)
+    &&& failed <= d.len()
+    &&& forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= d.len()
+    &&& forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= d.len()
+    &&& ev_load(c) <= d.len()
+    &&& !c.v_peer_tp_known_spec()
+    &&& c.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP
+    &&& c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0
+    &&& c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
+            == 0
+}
+
+/// What `accept_kp` made is ready for `start_tls`.
+#[verifier::spinoff_prover]
+proof fn lemma_start_ready(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, k: Seq<Option<SpecKeyPair>>,
+    s: quic::api_spec::h3s_view::SpecH3Server, failed: u64)
+    requires
+        quic::h3_server_api::h3s_fresh(s),
+        k == accept_keys(d),
+        k.len() == 3 && k[1] is None && k[2] is None,
+        accept_datagram_step(d, path, now, r.conn, tp, k, Some(s.conn)),
+        failed as nat == accept_failed(d, k),
+    ensures
+        start_ready(d, path, now, r, tp, k, s, s.conn, failed),
+        d.len() <= MAX_UDP_PAYLOAD,
+{
+    reveal(start_ready);
+    lemma_accept_pipe(d, path, now, r.conn, tp, k, s.conn);
+    lemma_accept_failed_le(d, k);
+}
+
 /// An accepted connection's outcome, from its witness.
 pub proof fn lemma_accepted_ok(
     d: Seq<u8>,
@@ -376,20 +417,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         };
         let ghost c = s.view().conn;
         proof {
-            lemma_accept_pipe(d@, path, now, r.conn@, *tp, k, c);
-            lemma_accept_failed_le(d@, k);
+            lemma_start_ready(d@, path, now, qs_rand(*r), *tp, k, s.view(), failed);
             lemma_ledger_accept(d@.len() as nat);
         }
-        let (q, ev, gs) = Self::start_tls(cfg, s, keys, failed, d, now, r, Ghost(path), Ghost(*tp), Ghost(c),
+        let (q, ev) = Self::start_tls(cfg, s, keys, failed, d, now, r, Ghost(path), Ghost(*tp), Ghost(c),
             Tracked(b));
         // the connection holds its own copy
         forget_pair(&mut keys[0]);
-        let ghost s1 = gs@.0;
-        let ghost s2 = gs@.1;
-        proof {
-            q.s.lemma_wf();
-            lemma_accepted_ok(d@, path, now, qs_rand(*r), *tp, q.view(), ev@, k, c, s1, s2);
-        }
         (Some(q), ev)
     }
 
@@ -420,26 +454,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         Ghost(tp): Ghost<TransportParams>,
         Ghost(c): Ghost<SpecConn>,
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (res: (Self, CapVec<AppEvent>, Ghost<(SpecQuicServer, SpecQuicServer)>))
+    ) -> (res: (Self, CapVec<AppEvent>))
         requires
             cfg.wf(),
             s.wf(),
-            s.view().conn == c,
-            quic::h3_server_api::h3s_fresh(s.view()),
-            keys.deep_view() == accept_keys(d@),
-            keys.deep_view().len() == 3 && keys.deep_view()[1] is None && keys.deep_view()[2] is None,
-            accept_datagram_step(d@, path, now, r.conn@, tp, keys.deep_view(), Some(c)),
-            d@.len() <= MAX_UDP_PAYLOAD,
-            failed as nat == accept_failed(d@, keys.deep_view()),
-            failed <= d@.len(),
-            forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= d@.len(),
-            forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= d@.len(),
-            ev_load(c) <= d@.len(),
-            !c.v_peer_tp_known_spec(),
-            c.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
-            c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
-            c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
-                == 0,
+            start_ready(d@, path, now, qs_rand(*r), tp, keys.deep_view(), s.view(), c, failed),
             old(b).n() >= x_accept_run(d@.len() as nat),
         ensures
             res.0.wf(),
@@ -447,12 +466,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             res.1.wf(),
             res.1@.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
             res.1.cap() <= quic::h3_server_api::h3s_pump_ev_cap(),
-            qs_ensures_accept(d@, path, now, qs_rand(*r), tp, Seq::empty(), res.1@, Some(res.0.view())),
-            accept_mid_kp(d@, path, now, qs_rand(*r), tp, res.0.view(), res.1@,
-                keys.deep_view(), c, res.2@.0, res.2@.1),
+            accepted_ok(d@, path, now, qs_rand(*r), tp, Some(res.0.view()), res.1@),
             old(b).n() - final(b).n() <= x_accept_run(d@.len() as nat),
     {
         hide(quic::tp::spec_server_tp_bytes);
+        proof { reveal(start_ready); }
         let ghost k = keys.deep_view();
         proof {
             s.lemma_wf();
@@ -507,8 +525,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(crate::api_spec::qs_step::accept_mid(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, s1, s2));
             reveal(accept_mid_kp);
             assert(accept_mid_kp(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, s1, s2));
+            q.s.lemma_wf();
+            lemma_accepted_ok(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, s1, s2);
         }
-        (q, ev, Ghost((s1, s2)))
+        (q, ev)
     }
 }
 

@@ -986,6 +986,18 @@ cp -r "$tmp/pc" "$tmp/pcm"; over=$(($(sed -n 's/^MAX_UNSHIPPED = \([0-9]*\).*/\1
 seq -f 'd::l%g' "$over" > "$tmp/pcm/tools/proof-unshipped.txt"
 expect_fail "proof-callers: one lemma more named as open than the cap" "proof-callers: tools/proof-unshipped.txt has $over lines, more than MAX_UNSHIPPED" python3 -I "$root/tools/proof_callers.py" "$tmp/pcm"
 expect_fail "proof-callers: a lemma named as open that ships now" "d::lemma_a no longer hangs on unshipped exec fns alone" pck
+# A requirement's `proved:` names an exec fn that ships, or one listed in tools/proved-unshipped.txt.
+cp -r "$tmp/pc" "$tmp/pcp"; pckp() { python3 -I "$root/tools/proof_callers.py" "$tmp/pcp"; }
+: > "$tmp/pcp/tools/proof-unshipped.txt"
+printf 'proof fn top() { }\npub trait T { fn viat(&self); }\npub struct U;\nimpl T for U { fn viat(&self) { } }\npub fn step() { let u = U; u.viat(); }\npub fn twin() { }\n' > "$tmp/pcp/crates/d/src/lib.rs"
+printf '| 1 | t | 1 | y | 2 | n | proved:step,T::viat |\n' > "$tmp/pcp/docs/requirements.md"
+expect_pass "proof-callers: proved: names a fn that ships and a trait's fn whose impl does" pckp
+printf '| 1 | t | 1 | y | 2 | n | proved:step,twin |\n' > "$tmp/pcp/docs/requirements.md"
+expect_fail "proof-callers: proved: names an exec fn no main reaches" "docs/requirements.md:1: proved:twin is an exec fn that does not ship" pckp
+printf 'twin\n' > "$tmp/pcp/tools/proved-unshipped.txt"
+expect_pass "proof-callers: the same fn, listed as open" pckp
+printf '| 1 | t | 1 | y | 2 | n | proved:step |\n' > "$tmp/pcp/docs/requirements.md"
+expect_fail "proof-callers: a listed fn no row cites" "no row cites twin as an unshipped fn any more" pckp
 printf 'proof fn top() {}\n' > "$tmp/pc/crates/d/src/lib.rs"; printf 'proof fn lemma_x() {}\n' > "$tmp/pc/crates/d/src/dead.rs"
 expect_fail "proof-callers: a file no mod reaches" "no \`mod\` reaches this file" pck
 gaccept() { "$tmp/$1/scripts/acceptance.sh"; }
@@ -1292,6 +1304,18 @@ printf 'h3 h3::conn::edge 8000000\n' > "$tmp/rs-ceil.txt"
 rs() { python3 -I "$root/tools/rlseeds.py" h3 --pin "$pin" --ceilings "$tmp/rs-ceil.txt" "$tmp/rs-0.json" "$tmp/rs-1.json"; }
 cp "$tmp/rs-base.json" "$tmp/rs-0.json"; rs1
 expect_pass "rlimit-seeds" rs
+# the `near` report: a fn above 5,000,000, and one whose cost swings with the seed; a cheap one is not named
+rs1; sed -i 's/"rlimit": 120001, "success": true/"rlimit": 3000001, "success": true/' "$tmp/rs-1.json"
+near() { rs > "$tmp/rs-near"; }
+near_has() { awk -v p="rlimit-seeds: near: h3::conn::$1" 'index($0, p) == 1 { f = 1 } END { exit !f }' "$tmp/rs-near"; }
+near_not() { awk -v p="near: h3::conn::$1" 'index($0, p) { print "near names a cheap fn"; f = 1 } END { exit f }' "$tmp/rs-near"; }
+near
+expect_pass "rlimit-seeds: near names a dear fn" near_has 'poll_max_data takes 7630000 '
+expect_pass "rlimit-seeds: near names a loose fn" near_has 'small takes 3000001 under seed 1, 120000 '
+rs1
+near
+expect_pass "rlimit-seeds: near names the dear fn alone" near_has 'poll_max_data takes 7630000 '
+expect_pass "rlimit-seeds: near leaves a cheap fn out" near_not small
 cp "$tmp/rs-base.json" "$tmp/rs-1.json"
 expect_fail "rlimit-seeds: identical runs (the seed had no effect)" "the seed option had no effect" rs
 rs1; sed -i 's/"rlimit": 120001, "success": true/"rlimit": 12000000, "success": false/' "$tmp/rs-1.json"

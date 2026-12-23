@@ -11,4 +11,12 @@ Goal: a change to one fn costs the checking of what it can affect. Design, measu
 | `scripts/ready.sh`, a few minutes before a `Ready:` line, on the modules a change can reach (`tools/incr/affected.py`) | done, self-test in `tools/incr/selftest.sh` |
 | Skip a crate's whole run, front end too, when its code and the declarations below it are unchanged (`tools/incr/cratekey.py`; prepush.sh, ready.sh) | done |
 | tls's budget-less twins (unused, 17% of the crate's rlimit) | gone |
-| Slowest fns and modules, and every fn above 5,000,000 rlimit: shell, quictls and quic first | shell's `UnitsG` done (7.3M to 5.6M at most); quictls next |
+| tls's `build_flight` path (unused) and its lemmas | gone |
+| Every fn of the shipped crates under 5,000,000 rlimit on 5 seeds, contracts unchanged | tls, crypto, quictls, quic, h3 split (`lemma_frame_step` was 8.2M, `accept` 7.6M, `rewrite_active` 7.4M); left to their owners: `poll_transmit_body_b`, `on_counted_one_b` (closes), `open_conn` (costmaster) |
+| `hide` only where it pays: each one costs a quantifier over every spec fn | in work: measured fn by fn with and without, then on 5 seeds |
+| quic's budget-less twins | left to costmaster, which deletes them and pays `on_polled_all` (01e03960, 2ada047d) |
+| h3's budget-less twins (48M of the crate's 400M rlimit) | in work |
+| tls's `parse_client_hello` and `negotiate` paths (unused) | after the TLS area lands: it edits those files |
+| `proved:` rows that name unshipped fns | gate and 60 rows done (`docs/rca/2026-12-23-proved-of-unshipped-code.md`); 17 names left, in h3 and quic's streams |
+| ct-check's time (7 min, 2.5 of them a linear type lookup in ct-front) | beside the seeds in prepush.sh; the lookup is fixed on costmaster's branch |
+| After that: the front end's time | open |

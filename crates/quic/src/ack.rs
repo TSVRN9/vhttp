@@ -448,7 +448,32 @@ proof fn lemma_ranges_parse(b: Seq<u8>, p: int, r: Seq<(u64, u64)>, tail: Seq<u8
     }
 }
 
+/// The three ECN counts read back at `q` (split from `lemma_ack_layout` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_ecn_layout(b: Seq<u8>, q: int, e0: u64, e1: u64, ce: u64, rest: Seq<u8>)
+    requires
+        e0 <= VARINT_MAX,
+        e1 <= VARINT_MAX,
+        ce <= VARINT_MAX,
+        0 <= q <= b.len(),
+        b.skip(q) == spec_ecn_bytes(Some((e0, e1, ce))) + rest,
+    ensures
+        rfc_ecn(b, q) == Some(((e0, e1, ce), q + spec_ecn_bytes(Some((e0, e1, ce))).len())),
+{
+    hide(rfc_varint_decode);
+    let (v0, v1, v2) = (spec_varint(e0), spec_varint(e1), spec_varint(ce));
+    lemma_assoc(v0 + v1, v2, rest);
+    lemma_assoc(v0, v1, v2 + rest);
+    lemma_varint_at(b, q, e0, v1 + (v2 + rest));
+    let m1 = q + v0.len();
+    assert(b.skip(q).len() == b.len() - q);
+    assert(b.skip(q).len() == v0.len() + v1.len() + v2.len() + rest.len());
+    lemma_varint_at(b, m1, e1, v2 + rest);
+    lemma_varint_at(b, m1 + v1.len(), ce, rest);
+}
+
 /// Every field of `spec_ack_body(a) + rest` reads back where `rfc_ack` looks for it.
+#[verifier::spinoff_prover]
 proof fn lemma_ack_layout(a: SpecAck, rest: Seq<u8>)
     requires
         ack_encodable(a),
@@ -502,13 +527,7 @@ proof fn lemma_ack_layout(a: SpecAck, rest: Seq<u8>)
     let q = p + rb.len();
     match a.ecn {
         Some((e0, e1, ce)) => {
-            let (v0, v1, v2) = (spec_varint(e0), spec_varint(e1), spec_varint(ce));
-            lemma_assoc(v0 + v1, v2, rest);
-            lemma_assoc(v0, v1, v2 + rest);
-            lemma_varint_at(b, q, e0, v1 + (v2 + rest));
-            let m1 = q + v0.len();
-            lemma_varint_at(b, m1, e1, v2 + rest);
-            lemma_varint_at(b, m1 + v1.len(), ce, rest);
+            lemma_ecn_layout(b, q, e0, e1, ce, rest);
         },
         None => {
             lemma_empty_add(rest);

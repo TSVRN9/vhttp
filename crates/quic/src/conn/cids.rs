@@ -1235,6 +1235,68 @@ impl Connection {
         }
     }
 
+    /// `rewrite_active`'s last case: no DCID and no home are left, so the connection closes silently and `a` keeps `cur`
+    /// (split for the rlimit).
+    #[verifier::spinoff_prover]
+    fn strand_active(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_path_walk(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            a == old(self).paths.active_spec(),
+            !old(self).not_stale(a),
+            old(self).stranded(),
+            cur@.len() <= MAX_CID_LEN,
+            peer_has_cid(old(self).peer_cids.entries(), cur@),
+        ensures
+            old(bud).n() - final(bud).n() <= c_path_walk(),
+            // C8: a close here is silent (`close_silently`), so it sends no code.
+            final(self).phase_spec() is Closed,
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == a,
+            final(self).not_stale(a),
+            final(self).paths.ids() == old(self).paths.ids(),
+            final(self).stranded(),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+            self.peer_cids.lemma_wf();
+        }
+        let ghost s2 = *self;
+        // Closed first: `cur` is never sent with here.
+        self.lc.close_silently();
+        let ghost cs = *self;
+        self.bury_streams();
+        proof {
+            Connection::lemma_streams_conn(cs, *self);
+        }
+        self.put_dcid(a, Some(cur));
+        proof {
+            self.lemma_unheld_edit(s2, a);
+            assert forall|q1: PathId, q2: PathId|
+                #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) && q1 != a && q2 != a implies self.pair_ok(q1, q2) by {
+                assert(s2.paths.has(q1));
+                assert(s2.paths.has(q2));
+                assert(s2.pair_ok(q1, q2));
+            }
+        }
+        let ghost s3 = *self;
+        self.repair_pairs(a, Tracked(bud));
+        proof {
+            assert(peer_has_cid(self.peer_cids.entries(), cur@));
+            Connection::lemma_still_stranded(s2, s3, *self);
+        }
+    }
+
     /// The active path holds a retired CID: it takes `current()`, unless another path holds that
     /// under another peer CID; then it takes an unused CID. With none left, neither §5.1.2 nor §9.5
     /// can be met by sending on it (only the peer's exact-repeat NEW_CONNECTION_ID with a raised Retire
@@ -1322,30 +1384,7 @@ impl Connection {
                 assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
             }
         }
-        let ghost s2 = *self;
-        // Closed first: `cur` is never sent with here.
-        self.lc.close_silently();
-        let ghost cs = *self;
-        self.bury_streams();
-        proof {
-            Connection::lemma_streams_conn(cs, *self);
-        }
-        self.put_dcid(a, Some(cur.as_slice()));
-        proof {
-            self.lemma_unheld_edit(s0, a);
-            assert forall|q1: PathId, q2: PathId|
-                #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) && q1 != a && q2 != a implies self.pair_ok(q1, q2) by {
-                assert(s0.paths.has(q1));
-                assert(s0.paths.has(q2));
-                assert(s0.pair_ok(q1, q2));
-            }
-        }
-        let ghost s3 = *self;
-        self.repair_pairs(a, Tracked(bud));
-        proof {
-            assert(peer_has_cid(self.peer_cids.entries(), cur@));
-            Connection::lemma_still_stranded(s2, s3, *self);
-        }
+        self.strand_active(a, cur.as_slice(), Tracked(bud));
         a
     }
 
@@ -2084,6 +2123,52 @@ impl Connection {
         self.migrate_to(path, now, rand);
     }
 
+    /// The connection's paths that carry one CID agree on whether the peer has used it (`wf_dcids`).
+    #[verifier::spinoff_prover]
+    proof fn lemma_dcid_used(&self, path: PathId)
+        requires
+            self.wf(),
+            self.paths.has(path),
+        ensures
+            self.paths.path(path).dcid is Some ==> forall|q: PathId|
+                #[trigger] self.paths.has(q) && q != path && self.paths.path(q).dcid == self.paths.path(path).dcid
+                    ==> self.paths.path(q).peer_used == self.paths.path(path).peer_used,
+    {
+        reveal(parts::wf_dcids);
+    }
+
+    /// `migrate_to`'s move: `path` active, nothing else changed.
+    #[verifier::spinoff_prover]
+    fn go_active(&mut self, path: PathId)
+        requires
+            old(self).wf(),
+            old(self).paths.has(path),
+            old(self).paths.path(path).dcid is Some,
+        ensures
+            final(self).wf(),
+            *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
+            final(self).paths.active_spec() == path,
+            forall|q: PathId| #[trigger] final(self).paths.has(q) == old(self).paths.has(q),
+            forall|q: PathId| #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).frames_kept(*old(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rx_quiet(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        let ghost s0 = *self;
+        self.paths.set_active(path);
+        proof {
+            self.lemma_active_set(s0, path);
+            self.lemma_grew_same(s0);
+            assert forall|q: PathId| #[trigger] self.paths.state_spec(q) == s0.paths.state_spec(q) by {
+                assert(self.paths.path(q) == s0.paths.path(q));
+            }
+            reveal(Connection::rx_quiet);
+        }
+    }
+
     /// `migrate` to a path that holds a DCID and has not failed its MTU check: made active, with the challenges §9.3
     /// asks for (split from `migrate` for the rlimit).
     #[verifier::spinoff_prover]
@@ -2116,20 +2201,10 @@ impl Connection {
     {
         // `rx_quiet` passes through as an atom (rlimit): `lemma_rx_quiet_trans` composes it.
         hide(Connection::rx_quiet);
-        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
-        let old_path = self.paths.active();
         let ghost s0 = *self;
-        self.paths.set_active(path);
-        proof {
-            self.lemma_active_set(s0, path);
-            self.lemma_grew_same(s0);
-            assert(Connection::rx_quiet(s0, *self)) by {
-                reveal(Connection::rx_quiet);
-                assert forall|q: PathId| #[trigger] self.paths.state_spec(q) == s0.paths.state_spec(q) by {
-                    assert(self.paths.path(q) == s0.paths.path(q));
-                }
-            }
-        }
+        proof { reveal(parts::wf_parts); }
+        let old_path = self.paths.active();
+        self.go_active(path);
         let ghost s1 = *self;
         // §9, §9.3: not if validation is already underway (preflight M9).
         if matches!(self.paths.state(path), PathState::Unvalidated) {
@@ -2154,13 +2229,7 @@ impl Connection {
         proof {
             Connection::lemma_rx_quiet_trans(s0, s2, *self);
             self.lemma_grew_trans(s2, s0);
-            assert(self.paths.has(path));
-            assert forall|q: PathId|
-                #[trigger] self.paths.has(q) && q != path && self.paths.path(q).dcid
-                    == self.paths.path(path).dcid && self.paths.path(path).dcid is Some implies self.paths.path(q).peer_used
-                == self.paths.path(path).peer_used by {
-                assert(self.paths.has(path));
-            }
+            self.lemma_dcid_used(path);
         }
     }
 

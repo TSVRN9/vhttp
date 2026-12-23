@@ -65,7 +65,6 @@ impl Connection {
             b.crypto_backlog() + n == a.crypto_backlog(),
             b.pend == a.pend,
     {
-        hide(crate::reassembly::rfc_received);
         hide(crate::reassembly::rfc_contiguous);
         reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);
@@ -821,8 +820,6 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
     {
-        hide(crate::reassembly::rfc_received);
-        hide(crate::reassembly::rfc_contiguous);
         let ghost o_rk = *self;
         let r_rk = {
             proof { reveal(parts::wf_parts); }
@@ -896,9 +893,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             Connection::rs_kept(*old(self), *final(self)),
     {
-        // The bound needs only `lemma_wf`; unfolded, these make a missing fact an rlimit failure.
-        hide(crate::reassembly::rfc_received);
-        hide(crate::reassembly::rfc_contiguous);
         if !matches!(self.lc.phase(), Phase::Open) {
             proof {
                 reveal(Connection::read_same);

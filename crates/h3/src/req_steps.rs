@@ -130,8 +130,90 @@ pub proof fn lemma_empty_header()
     wire::varint::lemma_decode_len_bounds(Seq::empty());
 }
 
+/// `tok_step_b`: a byte that completes no frame header joins the token.
+proof fn lemma_tok_more(t0: Seq<u8>, x: u8, ph: Phase, q: Seq<u8>, acc: Seq<SpecReqEvent>)
+    ensures
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rest2(SMode::Frames, q, ph, acc, t0 + (seq![x] + t), f) == rest2(
+                SMode::Frames,
+                Seq::empty(),
+                ph,
+                acc,
+                t0.push(x) + t,
+                f,
+            ),
+{
+    assert forall|t: Seq<u8>, f: bool| #[trigger]
+        rest2(SMode::Frames, q, ph, acc, t0 + (seq![x] + t), f) == rest2(
+            SMode::Frames,
+            Seq::empty(),
+            ph,
+            acc,
+            t0.push(x) + t,
+            f,
+        ) by {
+        assert(t0 + (seq![x] + t) =~= t0.push(x) + t);
+    }
+}
+
+/// `tok_step_b`: a byte that completes a frame header leaves what follows to `dispatch`.
+#[verifier::spinoff_prover]
+proof fn lemma_tok_header(t0: Seq<u8>, x: u8, ph: Phase, q: Seq<u8>, acc: Seq<SpecReqEvent>, ty: u64, len: u64)
+    requires
+        rfc_frame_header(t0.push(x)) == Some((t0.push(x).len(), ty, len)),
+    ensures
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rest2(SMode::Frames, q, ph, acc, t0 + (seq![x] + t), f) == dispatch(ty, len, ph, acc, t, f),
+        rfc_req_header_error(ph, ty, len) matches Some(e) ==> forall|t: Seq<u8>, f: bool| #[trigger]
+            dispatch(ty, len, ph, acc, t, f) == (acc, Some(e)),
+{
+    assert forall|t: Seq<u8>, f: bool| #[trigger]
+        rest2(SMode::Frames, q, ph, acc, t0 + (seq![x] + t), f) == dispatch(ty, len, ph, acc, t, f) by {
+        assert(t0 + (seq![x] + t) =~= t0.push(x) + t);
+        lemma_dispatch(t0.push(x), ph, acc, ty, len, t, f);
+    }
+}
+
+/// The mode the payload of a frame allowed here is read in; an empty payload is over at once, but for HEADERS.
+spec fn mode_for(ty: u64, len: u64) -> SMode {
+    if ty == FRAME_DATA {
+        if len == 0 {
+            SMode::Frames
+        } else {
+            SMode::Data(len)
+        }
+    } else if ty == FRAME_HEADERS {
+        SMode::Headers(len)
+    } else if len == 0 {
+        SMode::Frames
+    } else {
+        SMode::Unknown(len)
+    }
+}
+
+/// `tok_step_b`: `dispatch` is that mode's reading.
+#[verifier::spinoff_prover]
+proof fn lemma_tok_mode(ty: u64, len: u64, ph: Phase, acc: Seq<SpecReqEvent>)
+    requires
+        rfc_req_header_error(ph, ty, len) is None,
+    ensures
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            dispatch(ty, len, ph, acc, t, f) == rest2(mode_for(ty, len), Seq::empty(), ph, acc, Seq::empty() + t, f),
+{
+    assert forall|t: Seq<u8>, f: bool| #[trigger]
+        dispatch(ty, len, ph, acc, t, f) == rest2(mode_for(ty, len), Seq::empty(), ph, acc, Seq::empty() + t, f) by {
+        assert(Seq::<u8>::empty() + t =~= t);
+        if ty == FRAME_DATA && len == 0 {
+            lemma_data_zero(t, ph, acc, f);
+        } else if ty != FRAME_DATA && ty != FRAME_HEADERS && len == 0 {
+            lemma_skip_zero(t, ph, acc, f);
+        }
+    }
+}
+
 /// One frame-header byte: on a complete header, the frame's error or the mode its payload is read in (`Headers(n)`
 /// may be `Headers(0)`: an empty HEADERS payload, complete at once).
+#[verifier::spinoff_prover]
 pub fn tok_step_b(
     tok: &mut [u8; 16],
     tlen: &mut usize,
@@ -187,28 +269,14 @@ pub fn tok_step_b(
         FrameHeader::Incomplete => {
             proof {
                 lemma_frame_header_bounds(t1);
-                assert forall|t: Seq<u8>, f: bool| #[trigger]
-                    rest2(SMode::Frames, q, *ph, acc, t0 + (seq![x] + t), f) == rest2(
-                        *mode,
-                        Seq::empty(),
-                        *ph,
-                        acc,
-                        t1 + t,
-                        f,
-                    ) by {
-                    assert(t0 + (seq![x] + t) =~= t1 + t);
-                }
+                lemma_tok_more(t0, x, *ph, q, acc);
             }
             Ok(())
         },
         FrameHeader::Complete { ty, len, .. } => {
             proof {
                 lemma_tok_push(t0, x);
-                assert forall|t: Seq<u8>, f: bool| #[trigger]
-                    rest2(SMode::Frames, q, *ph, acc, t0 + (seq![x] + t), f) == dispatch(ty, len, *ph, acc, t, f) by {
-                    assert(t0 + (seq![x] + t) =~= t1 + t);
-                    lemma_dispatch(t1, *ph, acc, ty, len, t, f);
-                }
+                lemma_tok_header(t0, x, *ph, q, acc, ty, len);
             }
             *tlen = 0;
             let ghost te = tok@.take(0);
@@ -239,15 +307,7 @@ pub fn tok_step_b(
                         SMode::Unknown(len)
                     };
                     proof {
-                        assert forall|t: Seq<u8>, f: bool| #[trigger]
-                            dispatch(ty, len, *ph, acc, t, f) == rest2(*mode, Seq::empty(), *ph, acc, te + t, f) by {
-                            assert(te + t =~= t);
-                            if ty == FRAME_DATA && len == 0 {
-                                lemma_data_zero(t, *ph, acc, f);
-                            } else if ty != FRAME_DATA && ty != FRAME_HEADERS && len == 0 {
-                                lemma_skip_zero(t, *ph, acc, f);
-                            }
-                        }
+                        lemma_tok_mode(ty, len, *ph, acc);
                         lemma_empty_header();
                     }
                     Ok(())

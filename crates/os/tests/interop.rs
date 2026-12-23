@@ -3,41 +3,12 @@
 //! Both pass: curl 8.18.0 and quiche-client from cloudflare/quiche 0.30.0 (be47c50; build with
 //! `cargo build --release --bin quiche-client`, then set `QUICHE_CLIENT` to it). Each test
 //! skips without its client (curl with HTTP3, `QUICHE_CLIENT`), and panics instead if `INTEROP_STRICT` is set.
-use std::net::UdpSocket;
-use std::process::{Child, Command};
+#[path = "common/serve.rs"]
+mod serve;
+use std::process::Command;
 
 /// The shipped handler's body (`shell::handler::RESPONSE_BODY`).
 const RESPONSE_BODY: &[u8] = shell::handler::RESPONSE_BODY;
-
-/// The shipped binary, killed when the test ends.
-struct Server(Child);
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-/// Starts the shipped binary on a free loopback port and returns once it holds the port.
-fn start() -> (Server, u16) {
-    let port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let data = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
-    let child = Command::new(env!("CARGO_BIN_EXE_os"))
-        .args(["--cert", &format!("{data}cert.pem"), "--key", &format!("{data}key.pem"), &format!("127.0.0.1:{port}")])
-        .spawn()
-        .unwrap();
-    let mut s = Server(child);
-    // hang guard only: the server holds the port once our own bind of it fails
-    for _ in 0..1000 {
-        if UdpSocket::bind(("127.0.0.1", port)).is_err() {
-            return (s, port);
-        }
-        assert!(s.0.try_wait().unwrap().is_none(), "the server exited at startup");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    panic!("the server did not bind 127.0.0.1:{port}");
-}
 
 fn curl_has_http3() -> bool {
     Command::new("curl").arg("--version").output().map_or(false, |o| String::from_utf8_lossy(&o.stdout).contains("HTTP3"))
@@ -57,7 +28,8 @@ fn curl_fetches() {
         eprintln!("skipped: curl lacks HTTP3");
         return;
     }
-    let (_srv, port) = start();
+    let srv = serve::serve("127.0.0.1");
+    let port = srv.1;
     let o = curl(&["-o", "-", "-w", "\n%{http_code} %{http_version}", &format!("https://127.0.0.1:{port}/")]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let mut want = RESPONSE_BODY.to_vec();
@@ -74,7 +46,8 @@ fn curl_two_requests() {
         eprintln!("skipped: curl lacks HTTP3");
         return;
     }
-    let (_srv, port) = start();
+    let srv = serve::serve("127.0.0.1");
+    let port = srv.1;
     let u = format!("https://127.0.0.1:{port}/");
     let o = curl(&["-o", "-", "-w", "\n%{http_code} %{http_version} %{num_connects}\n", &u, "-o", "-", "-w", "\n%{http_code} %{http_version} %{num_connects}\n", &u]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -90,7 +63,8 @@ fn quiche_fetches() {
         eprintln!("skipped: QUICHE_CLIENT unset");
         return;
     };
-    let (_srv, port) = start();
+    let srv = serve::serve("127.0.0.1");
+    let port = srv.1;
     let o = Command::new(bin).args(["--no-verify", &format!("https://127.0.0.1:{port}/")]).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(o.stdout, RESPONSE_BODY);

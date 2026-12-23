@@ -324,9 +324,6 @@ pub fn seal_packet(k: &PacketKeys, pn: u64, header: &[u8], payload: &[u8]) -> (c
         c@ == spec_gcm_seal(k.key@, rfc_nonce(k.iv@, pn), header@, payload@),
         c@.len() == payload@.len() + 16,
 {
-    hide(spec_gcm_seal);
-    hide(spec_gcm_open);
-    hide(rfc_nonce);
     let n = nonce(&k.iv, pn);
     let c = aes128_gcm_seal(k.key.as_slice(), n.as_slice(), header, payload);
     proof {
@@ -346,9 +343,6 @@ pub fn open_packet(k: &PacketKeys, pn: u64, header: &[u8], ct: &[u8]) -> (r: Opt
     ensures
         r.deep_view() == spec_gcm_open(k.key@, rfc_nonce(k.iv@, pn), header@, ct@),
 {
-    hide(spec_gcm_seal);
-    hide(spec_gcm_open);
-    hide(rfc_nonce);
     let n = nonce(&k.iv, pn);
     aes128_gcm_open(k.key.as_slice(), n.as_slice(), header, ct)
 }

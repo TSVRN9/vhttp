@@ -493,6 +493,59 @@ pub proof fn lemma_pres_validated(old: SpecRecovery, new: SpecRecovery, q: PathI
     lemma_acct_frame(old, new);
 }
 
+/// `lemma_pres_sent`: the sums, for a packet in flight (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sent_acct(
+    old: SpecRecovery,
+    new: SpecRecovery,
+    k: PacketKind,
+    pn: u64,
+    time: u64,
+    q: PathId,
+    size: u64,
+    in_flight: bool,
+    probe: bool,
+)
+    requires
+        rec_inv(old),
+        rec_acct(old),
+        old.cc.contains_key(q),
+        size <= MAX_DATAGRAM,
+        in_flight ==> old.records_total < MAX_RECORDS,
+        in_flight ==> old.space_gen[sp(k)] == 0,
+        rec_step_sent(old, new, k, pn, time, q, size, in_flight, probe),
+        in_flight,
+    ensures
+        rec_acct(new),
+{
+    let i = sp(k);
+    assert(new.cc.dom() =~= old.cc.dom());
+    assert forall|j: int, q2: PathId| #[trigger] sb(new, j, q2) == if j == i && q2 == q {
+        (sb(old, j, q2) + size) as u64
+    } else {
+        sb(old, j, q2)
+    } by {
+        if j == i {
+            assert(new.space_bytes[j] == old.space_bytes[j].insert(q, (sb(old, i, q) + size) as u64));
+        }
+    }
+    assert forall|k2: PacketKind| #[trigger] bl_count(new, k2) == bl_count(old, k2) by {}
+    assert forall|k2: PacketKind, q2: PathId| #[trigger] bl_bytes(new, k2, q2) == bl_bytes(old, k2, q2) by {}
+    assert(stale_left(new) == stale_left(old));
+    assert(disc(new) == disc(old));
+    assert forall|k2: PacketKind, q2: PathId|
+        sb(new, sp(k2), q2) - #[trigger] bl_bytes(new, k2, q2) <= MAX_DATAGRAM * (new.space_count[sp(k2)] - bl_count(
+            new,
+            k2,
+        )) by {
+        assert(sb(old, sp(k2), q2) - bl_bytes(old, k2, q2) <= MAX_DATAGRAM * (old.space_count[sp(k2)] - bl_count(
+            old,
+            k2,
+        )));
+    }
+    assert(rec_acct(new));
+}
+
 /// D4: a packet sent. In flight: its bytes and count join its space and path.
 #[verifier::spinoff_prover]
 pub proof fn lemma_pres_sent(
@@ -522,37 +575,58 @@ pub proof fn lemma_pres_sent(
         lemma_acct_frame(old, new);
         return;
     }
-    let i = sp(k);
     assert(new.cc.dom() =~= old.cc.dom());
-    assert forall|j: int, q2: PathId| #[trigger] sb(new, j, q2) == if j == i && q2 == q {
-        (sb(old, j, q2) + size) as u64
-    } else {
-        sb(old, j, q2)
-    } by {
-        if j == i {
-            assert(new.space_bytes[j] == old.space_bytes[j].insert(q, (sb(old, i, q) + size) as u64));
-        }
-    }
-    assert forall|k2: PacketKind| #[trigger] bl_count(new, k2) == bl_count(old, k2) by {}
-    assert forall|k2: PacketKind, q2: PathId| #[trigger] bl_bytes(new, k2, q2) == bl_bytes(old, k2, q2) by {}
-    assert(stale_left(new) == stale_left(old));
-    assert(disc(new) == disc(old));
-    assert forall|k2: PacketKind, q2: PathId|
-        sb(new, sp(k2), q2) - #[trigger] bl_bytes(new, k2, q2) <= MAX_DATAGRAM * (new.space_count[sp(k2)] - bl_count(
-            new,
-            k2,
-        )) by {
-        assert(sb(old, sp(k2), q2) - bl_bytes(old, k2, q2) <= MAX_DATAGRAM * (old.space_count[sp(k2)] - bl_count(
-            old,
-            k2,
-        )));
-    }
-    assert(rec_acct(new));
+    lemma_sent_acct(old, new, k, pn, time, q, size, in_flight, probe);
     assert forall|q2: PathId| #[trigger] new.cc.contains_key(q2) implies new.cc[q2].bytes_in_flight <= MAX_RECORDS
         * MAX_DATAGRAM by {
         lemma_bif_bound(new, q2);
         assert(new.cc[q2].bytes_in_flight == sb(new, 0, q2) + sb(new, 1, q2) + sb(new, 2, q2));
     }
+}
+
+/// `lemma_pres_discard`: what the backlog's sums lose (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_discard_sums(old: SpecRecovery, new: SpecRecovery, k: PacketKind, nodes: nat)
+    requires
+        rec_inv(old),
+        rec_acct(old),
+        old.space_gen[sp(k)] == 0,
+        nodes + bl_count(old, k) <= old.space_count[sp(k)],
+        rec_step_discard(old, new, k, nodes),
+    ensures
+        forall|k2: PacketKind| #[trigger] bl_count(new, k2) == if sp(k2) == sp(k) {
+            0nat
+        } else {
+            bl_count(old, k2)
+        },
+        forall|k2: PacketKind, q2: PathId| #[trigger] bl_bytes(new, k2, q2) == if sp(k2) == sp(k) {
+            0nat
+        } else {
+            bl_bytes(old, k2, q2)
+        },
+        stale_left(new) == stale_left(old) + bl_count(old, k),
+{
+    let i = sp(k);
+    assert forall|j: int| 0 <= j < old.backlog.len() implies (#[trigger] old.backlog[j]).space < old.space_gen.len()
+        && old.backlog[j].gen <= old.space_gen[old.backlog[j].space as int] by {
+        let b = old.backlog[j];
+    }
+    assert forall|k2: PacketKind| #[trigger] bl_count(new, k2) == if sp(k2) == i {
+        0nat
+    } else {
+        bl_count(old, k2)
+    } by {
+        lemma_sums_discard(old.backlog, old.space_gen, i, sp(k2) as nat, 0);
+    }
+    assert forall|k2: PacketKind, q2: PathId| #[trigger] bl_bytes(new, k2, q2) == if sp(k2) == i {
+        0nat
+    } else {
+        bl_bytes(old, k2, q2)
+    } by {
+        lemma_sums_discard(old.backlog, old.space_gen, i, sp(k2) as nat, q2);
+    }
+    lemma_sums_discard(old.backlog, old.space_gen, i, 0, 0);
+    assert(stale_left(new) == stale_left(old) + bl_count(old, k));
 }
 
 /// D11: space `k` discarded: its bytes and count leave at once; its live batches turn stale; its store's nodes join
@@ -571,31 +645,12 @@ pub proof fn lemma_pres_discard(old: SpecRecovery, new: SpecRecovery, k: PacketK
 {
     let i = sp(k);
     assert(new.cc.dom() =~= old.cc.dom());
-    assert forall|j: int| 0 <= j < old.backlog.len() implies (#[trigger] old.backlog[j]).space < old.space_gen.len()
-        && old.backlog[j].gen <= old.space_gen[old.backlog[j].space as int] by {
-        let b = old.backlog[j];
-    }
+    lemma_discard_sums(old, new, k, nodes);
     assert forall|j: int, q2: PathId| #[trigger] sb(new, j, q2) == if j == i {
         0u64
     } else {
         sb(old, j, q2)
     } by {}
-    assert forall|k2: PacketKind| #[trigger] bl_count(new, k2) == if sp(k2) == i {
-        0nat
-    } else {
-        bl_count(old, k2)
-    } by {
-        lemma_sums_discard(old.backlog, old.space_gen, i, sp(k2) as nat, 0);
-    }
-    assert forall|k2: PacketKind, q2: PathId| #[trigger] bl_bytes(new, k2, q2) == if sp(k2) == i {
-        0nat
-    } else {
-        bl_bytes(old, k2, q2)
-    } by {
-        lemma_sums_discard(old.backlog, old.space_gen, i, sp(k2) as nat, q2);
-    }
-    lemma_sums_discard(old.backlog, old.space_gen, i, 0, 0);
-    assert(stale_left(new) == stale_left(old) + bl_count(old, k));
     assert(disc(new) == disc(old) + 1);
     assert(old.space_count[i] <= old.records_total);
     assert forall|q2: PathId| #[trigger] new.cc.contains_key(q2) implies {
@@ -654,9 +709,9 @@ pub proof fn lemma_push_room(v: SpecRecovery, k: PacketKind, n: nat)
     assert(bl_count(v, PacketKind::OneRtt) == bl_count_s(v.backlog, v.space_gen, 2));
 }
 
-/// D6, D18: a batch of counted records joins the backlog (R2's requires).
+/// `lemma_pres_push`: what the pushed batch adds to the backlog's sums (split for the rlimit).
 #[verifier::spinoff_prover]
-pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
+proof fn lemma_push_sums(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
     requires
         rec_inv(old),
         rec_acct(old),
@@ -672,8 +727,21 @@ pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind
             old.space_count[sp(k)] - bl_count(old, k) - recs.len()),
         rec_step_push(old, new, k, lost, recs),
     ensures
-        rec_inv(new),
-        rec_acct(new),
+        new.backlog == old.backlog.push(
+            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(old, k) },
+        ),
+        forall|k2: PacketKind| #[trigger] bl_count(new, k2) == bl_count(old, k2) + if sp(k2) == sp(k) {
+            recs.len()
+        } else {
+            0
+        },
+        forall|k2: PacketKind, q2: PathId| #[trigger] bl_bytes(new, k2, q2) == bl_bytes(old, k2, q2) + if sp(k2) == sp(k) {
+            bytes_on(recs, q2)
+        } else {
+            0
+        },
+        stale_left(new) == stale_left(old),
+        backlog_left(new.backlog) == backlog_left(old.backlog) + recs.len(),
 {
     let i = sp(k);
     let x = SpecRecBatch { lost, space: i as nat, gen: old.space_gen[i], records: recs, next: 0, floor: pc_floor(old, k) };
@@ -696,6 +764,30 @@ pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind
     }
     lemma_sums_push(old.backlog, x, old.space_gen, 0, 0);
     assert(stale_left(new) == stale_left(old));
+}
+
+/// `lemma_pres_push`'s `rec_inv`.
+#[verifier::spinoff_prover]
+proof fn lemma_push_inv(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
+    requires
+        rec_inv(old),
+        rec_acct(old),
+        old.backlog.len() < MAX_RECORDS,
+        0 < recs.len(),
+        forall|j: int|
+            0 <= j < recs.len() ==> old.cc.contains_key(#[trigger] recs[j].path) && recs[j].size <= MAX_DATAGRAM,
+        forall|j: int| 0 <= j < recs.len() ==> (#[trigger] recs[j]).epoch <= old.cc[recs[j].path].epoch,
+        bl_count(old, k) + recs.len() <= old.space_count[sp(k)],
+        forall|q: PathId| bl_bytes(old, k, q) + bytes_on(recs, q) <= #[trigger] sb(old, sp(k), q),
+        forall|q: PathId|
+            #[trigger] sb(old, sp(k), q) - bl_bytes(old, k, q) - bytes_on(recs, q) <= MAX_DATAGRAM * (
+            old.space_count[sp(k)] - bl_count(old, k) - recs.len()),
+        rec_step_push(old, new, k, lost, recs),
+    ensures
+        rec_inv(new),
+{
+    lemma_push_sums(old, new, k, lost, recs);
+    let i = sp(k);
     assert forall|j: int| 0 <= j < new.backlog.len() implies {
         let b = #[trigger] new.backlog[j];
         &&& b.space < 3
@@ -735,7 +827,36 @@ pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind
         assert(old.cc.contains_key(q2));
         assert(sb(new, 0, q2) == sb(old, 0, q2));
     }
-    assert(rec_inv(new));
+}
+
+/// D6: what is in flight and not counted stays within a datagram a record (split from `lemma_pres_push` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_push_slack(old: SpecRecovery, new: SpecRecovery, k: PacketKind, recs: Seq<SpecRecord>)
+    requires
+        rec_acct(old),
+        new.space_bytes == old.space_bytes,
+        new.space_count == old.space_count,
+        forall|q: PathId|
+            #[trigger] sb(old, sp(k), q) - bl_bytes(old, k, q) - bytes_on(recs, q) <= MAX_DATAGRAM * (
+            old.space_count[sp(k)] - bl_count(old, k) - recs.len()),
+        forall|k2: PacketKind| #[trigger] bl_count(new, k2) == bl_count(old, k2) + if sp(k2) == sp(k) {
+            recs.len()
+        } else {
+            0
+        },
+        forall|k2: PacketKind, q2: PathId| #[trigger] bl_bytes(new, k2, q2) == bl_bytes(old, k2, q2) + if sp(k2) == sp(k) {
+            bytes_on(recs, q2)
+        } else {
+            0
+        },
+    ensures
+        forall|k2: PacketKind, q2: PathId|
+            sb(new, sp(k2), q2) - #[trigger] bl_bytes(new, k2, q2) <= MAX_DATAGRAM * (new.space_count[sp(k2)] - bl_count(
+            new,
+            k2,
+        )),
+{
+    let i = sp(k);
     assert forall|k2: PacketKind, q2: PathId|
         sb(new, sp(k2), q2) - #[trigger] bl_bytes(new, k2, q2) <= MAX_DATAGRAM * (new.space_count[sp(k2)] - bl_count(
             new,
@@ -753,6 +874,33 @@ pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind
             )));
         }
     }
+}
+
+/// D6, D18: a batch of counted records joins the backlog (R2's requires).
+#[verifier::spinoff_prover]
+pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
+    requires
+        rec_inv(old),
+        rec_acct(old),
+        old.backlog.len() < MAX_RECORDS,
+        0 < recs.len(),
+        forall|j: int|
+            0 <= j < recs.len() ==> old.cc.contains_key(#[trigger] recs[j].path) && recs[j].size <= MAX_DATAGRAM,
+        forall|j: int| 0 <= j < recs.len() ==> (#[trigger] recs[j]).epoch <= old.cc[recs[j].path].epoch,
+        bl_count(old, k) + recs.len() <= old.space_count[sp(k)],
+        forall|q: PathId| bl_bytes(old, k, q) + bytes_on(recs, q) <= #[trigger] sb(old, sp(k), q),
+        forall|q: PathId|
+            #[trigger] sb(old, sp(k), q) - bl_bytes(old, k, q) - bytes_on(recs, q) <= MAX_DATAGRAM * (
+            old.space_count[sp(k)] - bl_count(old, k) - recs.len()),
+        rec_step_push(old, new, k, lost, recs),
+    ensures
+        rec_inv(new),
+        rec_acct(new),
+{
+    lemma_push_sums(old, new, k, lost, recs);
+    lemma_push_inv(old, new, k, lost, recs);
+    let i = sp(k);
+    lemma_push_slack(old, new, k, recs);
     assert forall|k2: PacketKind, q2: PathId| #[trigger] bl_bytes(new, k2, q2) <= sb(new, sp(k2), q2) by {
         if sp(k2) == i {
             assert(bl_bytes(old, k, q2) + bytes_on(recs, q2) <= sb(old, i, q2));
