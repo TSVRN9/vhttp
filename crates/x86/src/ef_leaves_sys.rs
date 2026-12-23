@@ -91,6 +91,11 @@ pub open spec fn sent_plain(mem: Mem, nr: nat, a: Seq<nat>) -> bool {
     forall|k: int| 0 <= k < 6 && #[trigger] takes(nr, k) ==> (ptr_len(mem, nr, a, k) matches Some(n) ==> plain(mem, a[k], n))
 }
 
+/// The same, asked for only where MIR gives the call a meaning.
+pub open spec fn sent_if(mem: Mem, nr: nat, vs: Seq<EV>) -> bool {
+    (forall|i: int| 0 <= i < 7 ==> #[trigger] num_arg(vs[i]) is Ok) && es::scall(mem, nr, nums_of(vs)) is Some && es::named(mem, nr, nums_of(vs), vs) ==> sent_plain(mem, nr, nums_of(vs))
+}
+
 /// A pointer to a live object, whose bytes `[a, a + n)` are in it, is where the machine has them.
 proof fn lemma_lies_at(kn: Known, mem: Mem, l: Lie, s: MState, p: PV, x: u64, n: nat, id: nat)
     requires
@@ -284,7 +289,7 @@ proof fn lemma_does_mmap(w: Side, we: We, sym: u64, b: Bk, v: Vw, pm: Pt, nr: na
 proof fn lemma_does_other(w: Side, we: We, sym: u64, b: Bk, v: Vw, pm: Pt, nr: nat, tg: Tgt, rt: Ty) -> (r: Result<Got, Uk>)
     requires
         holds(we.img, sym, sys6_code()), enters_leaf(we, w, 0, b, v, pm), we.heap, pm.s.rip == wrap(we.base + sym), env_ok(w.z.e), pm.s.gpr[4] + 16 <= u64::MAX, mapped(pm.s, pm.s.gpr[4], 16),
-        args_in(we, v, tg.vs, nr, sys6_call(pm.s)), nr != es::nr_exit(), sent_plain(pm.c.mem, nr, nums_of(tg.vs)),
+        args_in(we, v, tg.vs, nr, sys6_call(pm.s)), nr != es::nr_exit(), sent_if(pm.c.mem, nr, tg.vs),
         nr != es::nr_mmap(),
         forall|i: int| 0 <= i < 7 ==> #[trigger] num_arg(tg.vs[i]) is Ok,
     ensures match r { Ok(g) => does(w, we, 0, Leaf::Syscall, v, pm, tg, rt, g) && num_got(g), Err(u) => halts(w, Leaf::Syscall, pm, tg, rt, u) },
@@ -315,7 +320,7 @@ proof fn lemma_does_other(w: Side, we: We, sym: u64, b: Bk, v: Vw, pm: Pt, nr: n
 pub proof fn thm_does_sys(w: Side, we: We, sym: u64, b: Bk, v: Vw, pm: Pt, nr: nat, tg: Tgt, rt: Ty) -> (r: Result<Got, Uk>)
     requires
         holds(we.img, sym, sys6_code()), enters_leaf(we, w, 0, b, v, pm), we.heap, pm.s.rip == wrap(we.base + sym), env_ok(w.z.e), pm.s.gpr[4] + 16 <= u64::MAX, mapped(pm.s, pm.s.gpr[4], 16),
-        args_in(we, v, tg.vs, nr, sys6_call(pm.s)), nr != es::nr_exit(), sent_plain(pm.c.mem, nr, nums_of(tg.vs)),
+        args_in(we, v, tg.vs, nr, sys6_call(pm.s)), nr != es::nr_exit(), sent_if(pm.c.mem, nr, tg.vs),
     ensures match r { Ok(g) => does(w, we, 0, Leaf::Syscall, v, pm, tg, rt, g) && num_got(g), Err(u) => halts(w, Leaf::Syscall, pm, tg, rt, u) },
 {
     hide(enters_leaf);

@@ -1,6 +1,6 @@
 //! **The check of a call of one of the runtime's routines** (docs/x86/calls.md §2.5, stage E7), and what it proves: `thm_routine`, for every pair at the block, the goal of the simulation.
 //! `rou_x` decides what `ef_routine`'s theorems ask of the terms. That the image has the routine there (`row`) comes from the check of the image's bytes; that no byte sent is part of a
-//! pointer (`sent_plain`) is not decided here and stays a hypothesis of the runs.
+//! pointer (`sent_if`) is not decided here and stays a hypothesis of the runs.
 #[cfg(verus_keep_ghost)]
 use crate::ef_act::Tab;
 #[cfg(verus_keep_ghost)]
@@ -17,7 +17,7 @@ use crate::ef_join::one_val;
 #[cfg(verus_keep_ghost)]
 use crate::ef_leafcall::{holds_at, Way};
 #[cfg(verus_keep_ghost)]
-use crate::ef_leaves_sys::{is_buf, nums_of, sent_plain};
+use crate::ef_leaves_sys::{is_buf, sent_if};
 use crate::ef_routine::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_seg::Bk;
@@ -110,7 +110,7 @@ pub proof fn thm_routine(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: W
         if r is Exit { !panics(w.m.insts@[tg.j as int]) } else {
             there(w, t, we, leaf_is(r), ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d) && holds_at(t, we, w, x.c2, inv) && x.y.cs == res_of(r, x.c1.m.g@[0]) && x.y.n == res_of(r, 0).len() * 8
         },
-        r matches Rou::Sys { nr, .. } ==> sent_plain(mem, nr as nat, nums_of(tg.vs)),
+        r matches Rou::Sys { nr, .. } ==> sent_if(mem, nr as nat, tg.vs),
     ensures goal(w, inv, p, g),
 {
     reveal(rou_ok);

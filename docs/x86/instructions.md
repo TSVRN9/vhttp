@@ -17,7 +17,7 @@ The area: every instruction form of the shipped image, the rules that make compi
 
 ## 2. What is left, in this order
 
-1. The walk of E6 calls the checks of `calls.md` §2.5 at a leaf. Until then nothing calls them. Nothing decides `sends_plain` yet, and `leaf_goes` waits for its producer (E4).
+1. The walk of E6 calls `leaf_x` (`calls.md` §2.5) at a leaf. Until then nothing calls them. Nothing decides `sends_plain` yet, and `leaf_goes` waits for its producer (E4).
 2. The 49 loops without cuts are counted on the `fn_refines` rows, over `ctmir::sem`. 17 of them stop at `cold_path`, which has no meaning there and is a no-op in `sem_eff`, so the count says little of the
    simulation. The producer to write is the one for `ef_cut::Stop`, and it needs the walk to propose to. Still open for both: loops with more than one cut, and loops whose invariant is no sum of what arrives.
 3. The 11 returns that differ. By hand they were terms that LLVM built in a way no rule covers, or a result area that the code leaves as the psABI does not have it.
