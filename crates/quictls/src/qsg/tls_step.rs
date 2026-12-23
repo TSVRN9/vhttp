@@ -693,7 +693,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_tls_step(max as nat),
     {
-        hide(qs_ensures_tls_step);
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
