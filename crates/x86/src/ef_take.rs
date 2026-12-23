@@ -52,9 +52,6 @@ pub open spec fn get_at(w: Side, n1: Seq<Node>, f1: Seq<Fact>, st: SSt, cs: Seq<
     &&& match o { Ok(x) => facts_ok(n1, b.q, f1) && mir_ok(n1, st, b, v, Pt { ch: ch1, ..p }) && x.ty == pl.ty && cks_ok(v, n1, b.q, cs, x.bs), Err(r) => r is Ub }
 }
 
-/// The permissions that a read of a seen object may use.
-pub open spec fn may_read(b: Bk) -> bool { pin(b.q, b.lay, b.s0) && b.q.gs.len() == 0 }
-
 proof fn lemma_under_env(w: Side, ch: Ch)
     ensures under(w, spot(w.fx, ch, nums_of(ch)), ch), forall|e: EEnv| #[trigger] under(w, e, ch) ==> !e.strict && e.num is Some,
 {
@@ -165,6 +162,7 @@ proof fn lemma_no_other(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, r: Er)
     requires get(m, e, mem, pl) == Err::<EV, Er>(r), !(r is Unsup),
     ensures r is Ub,
 {
+    ctmir::sem_eff_noenv::lemma_get(m, e, mem, pl);
     if let Some((n, al)) = szal(m, pl.ty) {
         if let Ok(bs) = load(e.strict, mem, pl.p, n, al) {
             ctmir::sem_eff_agree_n::lemma_norm_len(m, pl.ty, bs, ctmir::sem::tfuel(m));
@@ -178,7 +176,7 @@ proof fn lemma_no_other(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, r: Er)
 /// **The claim of a read from the place `d`.**
 #[verifier::opaque]
 pub open spec fn get_goes(w: Side, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, d: SPl, n1: Seq<Node>, cs: Seq<Ck>) -> bool {
-    forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && may_read(b) && #[trigger] pl_ok(v, n0, b.q, d, pl)
+    forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && #[trigger] pl_ok(v, n0, b.q, d, pl)
         ==> exists|ch1: Ch, o: Result<EV, Er>| #[trigger] get_at(w, n1, f0, st, cs, b, v, p, pl, ch1, o)
 }
 
@@ -200,11 +198,12 @@ pub fn take(a: &mut Arena, c: &ctmir::sem_eff_xt::Cx, fs: &Vec<Fact>, st: &SSt, 
     };
     proof {
         assert forall|w: Side| w.m == *c.m && means(*c.m, d.ty) implies #[trigger] get_goes(w, a0.ns@, fs@, *st, *d, a.ns@, cs@) by {
-            assert forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(a0.ns@, *st, b, v, p) && facts_ok(a0.ns@, b.q, fs@) && may_read(b) && #[trigger] pl_ok(v, a0.ns@, b.q, *d, pl)
+            assert forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(a0.ns@, *st, b, v, p) && facts_ok(a0.ns@, b.q, fs@) && #[trigger] pl_ok(v, a0.ns@, b.q, *d, pl)
                 implies exists|ch1: Ch, o: Result<EV, Er>| #[trigger] get_at(w, a.ns@, fs@, *st, cs@, b, v, p, pl, ch1, o) by {
                 let s = virt(cx_of(b, v), a0.ns@, b.q, st.log@);
                 assert(st_ok(cx_of(b, v), a0.ns@, b.q, *st, p.c));
                 lemma_st_facts(cx_of(b, v), a0.ns@, b.q, *st, p.c);
+                reveal(pinned);
                 assert(b.q.gs =~= gs@);
                 assert forall|e: EEnv| #[trigger] reads(w.m, a0.ns@, a.ns@, *st, *d, cs@, b, v, pl, e) by {
                     if n == 0 && get(w.m, e, v.mem, pl) is Ok { lemma_nothing(w.m, e, v.mem, pl); }
