@@ -166,7 +166,7 @@ proof fn lemma_allowed_finished_err_rejects(body: Seq<u8>)
 {
 }
 
-proof fn lemma_vec_len(ceiling: nat, c: Seq<u8>)
+pub(crate) proof fn lemma_vec_len(ceiling: nat, c: Seq<u8>)
     ensures
         spec_vec_bytes(ceiling, c).len() == len_width(ceiling) + c.len(),
 {

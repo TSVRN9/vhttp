@@ -99,7 +99,7 @@ pub struct ServerConfig {
     pub(crate) chains: Vec<CertChain>,
     pub(crate) tab: SchemeTable,
     /// Per chain: its chain-signature schemes as a mask over `d`, and the SHA-1 ones among them. Pairs, since ctmir models
-    /// `Vec<(u64, u64)>`'s reads and neither `Vec<u64>`'s nor `chains`' (sc-budget-unticked): the scan over the chains
+    /// `Vec<(u64, u64)>`'s reads and neither `Vec<u64>`'s nor `chains`': the scan over the chains
     /// reads only `cs` and `ks`.
     pub(crate) cs: Vec<(u64, u64)>,
     /// Per chain: its key's scheme bit, and the scheme.
@@ -690,39 +690,74 @@ fn build_table(seen: &Vec<bool>, Tracked(b): Tracked<&mut Budget>) -> (r: Option
 }
 
 /// The chains `build_config` takes: one to `MAX_CHAINS`, each a Certificate message can hold, and their schemes.
-pub open spec fn chains_fit(chains: Vec<CertChain>) -> bool {
-    &&& 1 <= chains@.len() <= MAX_CHAINS
-    &&& forall|i: int|
-        0 <= i < chains@.len() ==> cert_chain_ok(#[trigger] chains@[i].der.deep_view()) && chain_capped(chains@[i].der.deep_view())
-    &&& n_schemes(chains.deep_view()) <= MAX_SCHEMES
+pub open spec fn chains_fit(cs: Seq<SpecCertChain>) -> bool {
+    &&& 1 <= cs.len() <= MAX_CHAINS
+    &&& forall|i: int| 0 <= i < cs.len() ==> cert_chain_ok((#[trigger] cs[i]).der) && chain_capped(cs[i].der)
+    &&& n_schemes(cs) <= MAX_SCHEMES
+}
+
+/// What `build_config` gives: the configuration, or the chains back, refused.
+pub enum Built {
+    Config(ServerConfig),
+    Refused(Vec<CertChain>),
+}
+
+/// Flags set at `k` alone count at most one.
+proof fn lemma_n_set_one(f: Seq<bool>, x: nat, k: int)
+    requires
+        x <= f.len(),
+        forall|y: int| 0 <= y < x && #[trigger] f[y] ==> y == k,
+    ensures
+        n_set(f, x) <= if 0 <= k < x { 1nat } else { 0nat },
+    decreases x,
+{
+    if x > 0 {
+        lemma_n_set_one(f, (x - 1) as nat, k);
+    }
+}
+
+/// One chain of one certificate of one byte is no reason to refuse.
+pub proof fn lemma_chains_fit_some()
+    ensures
+        chains_fit(seq![SpecCertChain { der: seq![seq![0u8]], chain_schemes: Seq::empty(), key: SpecSigningKey::EcdsaP256(Seq::empty()) }]),
+{
+    let der = seq![seq![0u8]];
+    let c = SpecCertChain { der, chain_schemes: Seq::empty(), key: SpecSigningKey::EcdsaP256(Seq::empty()) };
+    let cs = seq![c];
+    let f = uses_flags(cs);
+    let k = key_scheme(c.key) as int;
+    assert forall|y: int| 0 <= y < 0x1_0000 && #[trigger] f[y] implies y == k by {
+        assert(cfg_uses(cs, y as u16));
+        assert(!c.chain_schemes.contains(y as u16));
+    }
+    lemma_n_set_one(f, 0x1_0000, k);
+    assert(der.drop_last() =~= Seq::<Seq<u8>>::empty());
+    reveal_with_fuel(spec_cert_entries_bytes, 2);
+    crate::server_msgs::lemma_vec_len(0xff_ffff, seq![0u8]);
+    crate::server_msgs::lemma_vec_len(0xffff, Seq::empty());
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
 //# The server's certificate_list MUST always be non-empty.
-/// What `build_config` may refuse with: the chains it was given (`v`), when they do not fit.
-pub open spec fn allowed_config_err(chains: Vec<CertChain>, v: Vec<CertChain>) -> bool {
-    !chains_fit(chains) && v@ == chains@
-}
-
 /// Checks every chain's size (`cert_chain_fits`, the `serialize_certificate` precondition, and `MAX_CERT_CHAIN`), the
 /// number of chains and of schemes, and builds the scheme table; the keys arrive well formed from the trusted loader.
 /// Refused chains are given back: they hold the key, which the caller wipes (tr-43).
-pub fn build_config(chains: Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) -> (r: Result<ServerConfig, Vec<CertChain>>)
+pub fn build_config(chains: Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) -> (r: Built)
     requires
         old(b).n() >= c_build_config(chains.deep_view()),
         forall|i: int| 0 <= i < chains@.len() ==> key_wf(#[trigger] chains@[i].key@),
     ensures
-        r is Ok <==> chains_fit(chains),
-        r matches Ok(c) ==> c@ == chains.deep_view() && c.wf() && c.held() == chains@,
-        r matches Err(v) ==> allowed_config_err(chains, v),
+        r is Config <==> chains_fit(chains.deep_view()),
+        r matches Built::Config(c) ==> c@ == chains.deep_view() && c.wf() && c.held() == chains@,
+        r matches Built::Refused(v) ==> v@ == chains@,
         // T7: one chain of the sizes the loader gives.
-        r matches Ok(c) ==> (chains@.len() == 1 && chains@[0].small() ==> c.mem_len() <= CFG_MEM),
+        r matches Built::Config(c) ==> (chains@.len() == 1 && chains@[0].small() ==> c.mem_len() <= CFG_MEM),
         0 <= old(b).n() - final(b).n() <= c_build_config(chains.deep_view()),
-        r is Ok ==> old(b).n() - final(b).n() == c_build_config(chains.deep_view()),
+        r is Config ==> old(b).n() - final(b).n() == c_build_config(chains.deep_view()),
 {
     let ghost cs = chains.deep_view();
     if chains.len() == 0 || chains.len() > MAX_CHAINS {
-        return Err(chains);
+        return Built::Refused(chains);
     }
     let ghost b0 = b.n();
     proof {
@@ -749,10 +784,10 @@ pub fn build_config(chains: Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) ->
         }
         tick(Tracked(b), 1);
         if !cert_chain_fits(&chains[i].der, Tracked(b)) {
-            return Err(chains);
+            return Built::Refused(chains);
         }
         if cert_entries_len(&chains[i].der, Tracked(b)) > MAX_CERT_CHAIN {
-            return Err(chains);
+            return Built::Refused(chains);
         }
         i += 1;
     }
@@ -765,7 +800,7 @@ pub fn build_config(chains: Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) ->
     let tab = match build_table(&seen, Tracked(b)) {
         Some(t) => t,
         None => {
-            return Err(chains);
+            return Built::Refused(chains);
         },
     };
     // the invariant is checked at the construction, so `wf` is proved of `chains` first
@@ -782,7 +817,7 @@ pub fn build_config(chains: Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) ->
             c.lemma_cfg_mem();
         }
     }
-    Ok(c)
+    Built::Config(c)
 }
 
 proof fn lemma_s_check_mono(cs: Seq<SpecCertChain>, i: int)

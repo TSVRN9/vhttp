@@ -6733,7 +6733,7 @@ proof fn lemma_gc_one_b(b0: nat, b1: nat, n0: nat, n1: nat)
 
 /// What an ACK (op 0) or loss (op 2) costs stream `id`'s sending part: its worker's `c_ss1() * (h + 1) + c_ss2() *
 /// MAX_FLUSH` (D10 (e)), 0 for no such entry, for no sending part and for the reset ops. The old `send_op` left it out of
-/// its cost (the callee's cost was dropped, `sc-budget-unticked`); the budget form states it.
+/// its cost (the callee's cost was dropped); the budget form states it.
 spec fn entry_ack_cost(e: Entry) -> nat {
     match e.send {
         Some(p) => (c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH) as nat,

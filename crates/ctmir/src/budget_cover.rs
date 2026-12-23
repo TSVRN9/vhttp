@@ -1,4 +1,4 @@
-//! Coverage of the relative-cost run (carryover sc-budget-unticked): every body of the dump that takes `byteq`'s
+//! Coverage of the relative-cost run: every body of the dump that takes `byteq`'s
 //! Budget, an item's or a generic fn's instance, is a `cost-root` of the policy, so a budgeted fn cannot be left out of
 //! the run: `pipeline` refuses the dump and names it. A type carries the Budget if any type it is made of does (references, tuples, generic arguments, fields), or if the
 //! dump does not say what it is made of. The run then says of each root whether its ticks pay its steps (`cost_rel_mir`) or why not.

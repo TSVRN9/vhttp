@@ -385,12 +385,12 @@ pub fn eq_bytes_w(a: &[u8], b: &[u8]) -> (r: (bool, Ghost<nat>))
         decreases a.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
+            // this iteration's unit, charged before any exit in it
             work = work + 1;
         }
         if a[i] != b[i] {
             proof {
-                // this iteration's unit is in what the exit returns (sc-budget-unticked)
+                // this iteration's unit is in what the exit returns
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (false, Ghost(work));
@@ -530,12 +530,12 @@ pub fn field_name_ok_w(n: &[u8]) -> (r: (bool, Ghost<nat>))
         decreases n.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
+            // this iteration's unit, charged before any exit in it
             work = work + 1;
         }
         if !tchar_lc(n[i]) {
             proof {
-                // this iteration's unit is in what the exit returns (sc-budget-unticked)
+                // this iteration's unit is in what the exit returns
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (false, Ghost(work));
@@ -574,12 +574,12 @@ pub fn field_value_ok_w(v: &[u8]) -> (r: (bool, Ghost<nat>))
         decreases v.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
+            // this iteration's unit, charged before any exit in it
             work = work + 1;
         }
         if !(vchar(v[i]) || v[i] == 32 || v[i] == 9) {
             proof {
-                // this iteration's unit is in what the exit returns (sc-budget-unticked)
+                // this iteration's unit is in what the exit returns
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (false, Ghost(work));
@@ -1360,7 +1360,7 @@ fn syntax_ok_x(fields: &[FieldLine]) -> (r: (bool, Ghost<nat>))
         }
         if !((p || nm) && vl) {
             proof {
-                // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                // the iteration's charges are in what the exit returns
                 crate::frame::lemma_paid(w_it, w1 + w2 + w3 + 1, work);
             }
             return (false, Ghost(work));
@@ -1393,7 +1393,7 @@ fn pseudo_first_x(fields: &[FieldLine]) -> (r: (bool, Ghost<nat>))
         decreases fields.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
+            // this iteration's unit, charged before any exit in it
             work = work + 1;
         }
         proof {
@@ -1410,7 +1410,7 @@ fn pseudo_first_x(fields: &[FieldLine]) -> (r: (bool, Ghost<nat>))
                 }
             }
             proof {
-                // this iteration's unit is in what the exit returns (sc-budget-unticked)
+                // this iteration's unit is in what the exit returns
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (false, Ghost(work));
@@ -1480,7 +1480,7 @@ fn no_conn_x(fields: &[FieldLine]) -> (r: (bool, Ghost<nat>))
         }
         if cs || (te && !tr) {
             proof {
-                // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                // the iteration's charges are in what the exit returns
                 crate::frame::lemma_paid(w_it, w1 + w2 + w3 + 11, work);
             }
             return (false, Ghost(work));
@@ -1535,13 +1535,13 @@ fn parse_cl_w(v: &[u8]) -> (r: (Option<u64>, Ghost<nat>))
         decreases v.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
+            // this iteration's unit, charged before any exit in it
             work = work + 1;
         }
         let b = v[i];
         if b < 48 || b > 57 {
             proof {
-                // this iteration's unit is in what the exit returns (sc-budget-unticked)
+                // this iteration's unit is in what the exit returns
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (None, Ghost(work));
@@ -1557,7 +1557,7 @@ fn parse_cl_w(v: &[u8]) -> (r: (Option<u64>, Ghost<nat>))
                 assert(v@.take(v@.len() as int) =~= v@);
             }
             proof {
-                // this iteration's unit is in what the exit returns (sc-budget-unticked)
+                // this iteration's unit is in what the exit returns
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (None, Ghost(work));
@@ -1652,7 +1652,7 @@ fn cl_ok_x(fields: &[FieldLine]) -> (r: (bool, Ghost<nat>))
             }
             if !ok {
                 proof {
-                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                    // the iteration's charges are in what the exit returns
                     crate::frame::lemma_paid(w_it, we + 15 + cq + wp, work);
                 }
                 return (false, Ghost(work));
@@ -1745,7 +1745,7 @@ fn eq_ci_x(s: &[u8], lit: &[u8]) -> (r: (bool, Ghost<nat>))
         decreases s.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
+            // this iteration's unit, charged before any exit in it
             work = work + 1;
         }
         let c = if 65 <= s[i] && s[i] <= 90 {
@@ -1755,7 +1755,7 @@ fn eq_ci_x(s: &[u8], lit: &[u8]) -> (r: (bool, Ghost<nat>))
         };
         if c != lit[i] {
             proof {
-                // this iteration's unit is in what the exit returns (sc-budget-unticked)
+                // this iteration's unit is in what the exit returns
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (false, Ghost(work));
@@ -1799,12 +1799,12 @@ fn no_at_x(s: &[u8]) -> (r: (bool, Ghost<nat>))
         decreases s.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
+            // this iteration's unit, charged before any exit in it
             work = work + 1;
         }
         if s[i] == 64 {
             proof {
-                // this iteration's unit is in what the exit returns (sc-budget-unticked)
+                // this iteration's unit is in what the exit returns
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (false, Ghost(work));
@@ -2543,14 +2543,14 @@ fn token_x(v: &[u8]) -> (r: (bool, Ghost<nat>))
         decreases v.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
+            // this iteration's unit, charged before any exit in it
             work = work + 1;
         }
         if !tchar(v[i]) {
             proof {
                 lemma_token(v@);
                 assert(!tchar_spec(v@[i as int]));
-                // this iteration's unit is in what the exit returns (sc-budget-unticked)
+                // this iteration's unit is in what the exit returns
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (false, Ghost(work));
@@ -2757,7 +2757,7 @@ pub fn validate_trailers(fields: &[FieldLine]) -> (r: (bool, Ghost<nat>))
         }
         if is_pseudo_x(&f.name) || !nm || !vl || cs || te {
             proof {
-                // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                // the iteration's charges are in what the exit returns
                 crate::frame::lemma_paid(w_it, w1 + w2 + w3 + w4 + 3, work);
             }
             return (false, Ghost(work));

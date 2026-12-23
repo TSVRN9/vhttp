@@ -976,7 +976,7 @@ pub fn huffman_decode(input: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
                     crate::frame::lemma_paid(work, c_hfree(), ret);
                 }
                 proof {
-                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                    // the iteration's charges are in what the exit returns
                     crate::frame::lemma_paid(w_it, 2 + cf, work);
                 }
                 return (None, Ghost(ret));

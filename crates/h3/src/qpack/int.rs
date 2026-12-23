@@ -459,7 +459,7 @@ pub fn parse_prefix_int(n: u8, buf: &[u8]) -> (r: (PrefixInt, Ghost<nat>))
         }
         let byte = buf[i];
         proof {
-            // byte i's unit, charged before the exits that follow its read (sc-budget-unticked)
+            // byte i's unit, charged before the exits that follow its read
             work = work + 1;
         }
         let d: u64 = (byte & 127) as u64;
@@ -485,7 +485,7 @@ pub fn parse_prefix_int(n: u8, buf: &[u8]) -> (r: (PrefixInt, Ghost<nat>))
                 ;
             }
             proof {
-                // byte i's unit is in what the exit returns (sc-budget-unticked)
+                // byte i's unit is in what the exit returns
                 crate::frame::lemma_paid(i as nat, 1, work);
             }
             return (PrefixInt::TooLarge, Ghost(work));

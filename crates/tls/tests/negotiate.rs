@@ -116,8 +116,8 @@ fn curl_ch() {
 #[test]
 fn build_config_checks() {
     let chain = |der: Vec<Vec<u8>>| CertChain { der, chain_schemes: vec![], key: ecdsa() };
-    assert!(build_config(vec![], vstd::prelude::Tracked::assume_new()).is_err());
-    assert!(build_config(vec![chain(vec![])], vstd::prelude::Tracked::assume_new()).is_err());
-    assert!(build_config(vec![chain(vec![vec![]])], vstd::prelude::Tracked::assume_new()).is_err());
-    assert!(build_config(vec![chain(vec![vec![0x30; 10]])], vstd::prelude::Tracked::assume_new()).is_ok());
+    assert!(matches!(build_config(vec![], vstd::prelude::Tracked::assume_new()), tls::config::Built::Refused(_)));
+    assert!(matches!(build_config(vec![chain(vec![])], vstd::prelude::Tracked::assume_new()), tls::config::Built::Refused(_)));
+    assert!(matches!(build_config(vec![chain(vec![vec![]])], vstd::prelude::Tracked::assume_new()), tls::config::Built::Refused(_)));
+    assert!(matches!(build_config(vec![chain(vec![vec![0x30; 10]])], vstd::prelude::Tracked::assume_new()), tls::config::Built::Config(_)));
 }

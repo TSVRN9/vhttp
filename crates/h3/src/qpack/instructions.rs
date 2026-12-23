@@ -160,12 +160,11 @@ pub fn process_encoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
         let ghost w_it: nat = work;
         proof {
             // this iteration's unit and, below, its parse's cost, each charged before the exits after it
-            // (sc-budget-unticked)
             work = work + 1;
         }
         if buf[pos] & 0xE0 != 0x20 {
             proof {
-                // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                // the iteration's charges are in what the exit returns
                 crate::frame::lemma_paid(w_it, 1, work);
             }
             return (Err(QPACK_ENCODER_STREAM_ERROR), Ghost(work));
@@ -182,14 +181,14 @@ pub fn process_encoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
         match pi {
             PrefixInt::Incomplete => {
                 proof {
-                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                    // the iteration's charges are in what the exit returns
                     crate::frame::lemma_paid(w_it, 1 + cp, work);
                 }
                 return (Ok(pos), Ghost(work));
             },
             PrefixInt::TooLarge => {
                 proof {
-                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                    // the iteration's charges are in what the exit returns
                     crate::frame::lemma_paid(w_it, 1 + cp, work);
                 }
                 return (Err(QPACK_ENCODER_STREAM_ERROR), Ghost(work));
@@ -197,7 +196,7 @@ pub fn process_encoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
             PrefixInt::Value { value, consumed } => {
                 if value > 0 {
                     proof {
-                        // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                        // the iteration's charges are in what the exit returns
                         crate::frame::lemma_paid(w_it, 1 + cp, work);
                     }
                     return (Err(QPACK_ENCODER_STREAM_ERROR), Ghost(work));
@@ -381,12 +380,11 @@ pub fn process_decoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
         let ghost w_it: nat = work;
         proof {
             // this iteration's unit and, below, its parse's cost, each charged before the exits after it
-            // (sc-budget-unticked)
             work = work + 1;
         }
         if buf[pos] & 0xC0 != 0x40 {
             proof {
-                // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                // the iteration's charges are in what the exit returns
                 crate::frame::lemma_paid(w_it, 1, work);
             }
             return (Err(QPACK_DECODER_STREAM_ERROR), Ghost(work));
@@ -403,14 +401,14 @@ pub fn process_decoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
         match pi {
             PrefixInt::Incomplete => {
                 proof {
-                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                    // the iteration's charges are in what the exit returns
                     crate::frame::lemma_paid(w_it, 1 + cp, work);
                 }
                 return (Ok(pos), Ghost(work));
             },
             PrefixInt::TooLarge => {
                 proof {
-                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                    // the iteration's charges are in what the exit returns
                     crate::frame::lemma_paid(w_it, 1 + cp, work);
                 }
                 return (Err(QPACK_DECODER_STREAM_ERROR), Ghost(work));

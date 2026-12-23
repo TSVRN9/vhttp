@@ -2348,7 +2348,7 @@ fn run_b(
             },
             Ok(None) => {
                 proof {
-                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                    // the iteration's charges are in what the exit returns
                     let w: int = work - w_it - 1;
                     lemma_fc_mono(*body, *ph, more as nat, rem);
                     lemma_run_none_b(w_it, w, pos as nat, fill, q1, fill_credit(*body, *ph, rem), fill_credit(*body, *ph, more as nat), q0);

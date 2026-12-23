@@ -2163,11 +2163,11 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         assert(cfg_cand(sa, sf) == seq![ccv]);
     }
     match build_config(v, Tracked(bu)) {
-        Err(cs) => {
+        Built::Refused(cs) => {
             chains_drop(cs, Tracked(bu));
             Err(LoadErr::ChainSize)
         },
-        Ok(cfg) => {
+        Built::Config(cfg) => {
             proof {
                 assert(cfg@ =~= seq![ccv]);
             }

@@ -1142,7 +1142,7 @@ pub proof fn lemma_decode_extend(b: Seq<u8>)
 }
 
 /// `parse_varint_w`'s cost: one unit for the length checks and the result, and one per byte read after the first (at
-/// most 7: `exec_len` is at most 8). Its link to MIR steps is carryover sc-budget-unticked's.
+/// most 7: `exec_len` is at most 8). `ctmir::cost_ctl` ties it to MIR steps.
 pub open spec fn c_varint() -> nat {
     8
 }

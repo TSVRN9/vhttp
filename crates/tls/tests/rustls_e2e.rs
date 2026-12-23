@@ -120,7 +120,10 @@ fn cfg(chains: Vec<(Vec<u8>, SigningKey)>) -> ServerConfig {
         .into_iter()
         .map(|(der, key)| CertChain { der: vec![der], chain_schemes: vec![], key })
         .collect();
-    build_config(chains, vstd::prelude::Tracked::assume_new()).ok().unwrap()
+    match build_config(chains, vstd::prelude::Tracked::assume_new()) {
+        tls::config::Built::Config(c) => c,
+        tls::config::Built::Refused(_) => panic!("chains refused"),
+    }
 }
 
 fn ecdsa_chain() -> (Vec<u8>, SigningKey) {

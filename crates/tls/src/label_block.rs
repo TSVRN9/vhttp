@@ -1,7 +1,7 @@
 //! The key schedule's HMACs (RFC 8446 §7.1, RFC 9001 §5.2) over fixed blocks: HKDF-Expand-Label to at most one hash, its
 //! label and context at most 44 octets together, and HMAC or HKDF-Extract of at most 55 octets under a key of at most 64.
 //! Each is one HMAC, four SHA-256 blocks. Every loop has a constant bound, so `ctmir`'s relative-cost run bounds a
-//! budgeted caller by a constant (sc-budget-unticked), which `hkdf_expand_label_w`'s and `hmac_sha256`'s length-driven
+//! budgeted caller by a constant, which `hkdf_expand_label_w`'s and `hmac_sha256`'s length-driven
 //! loops do not allow.
 use crate::codes::*;
 use crate::hkdf_label::*;
