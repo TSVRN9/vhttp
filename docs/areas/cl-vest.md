@@ -34,4 +34,5 @@ the erased ghost constructors), and `libc`, under `crates/os` alone (its system 
 3. The single-use `Option`, `Result` and `Deref` items: done.
 4. The list and its gate: done.
 5. ctmir's std model rows no shipped body uses (carryover cth-std-rows; the area "the verified MIR analyser" owns those files).
-6. What is left of h3 after vest_lib (h3tail's row): look at which of its std items another crate already covers.
+6. h3 after vest_lib: done. What it still takes from outside is on the list, all of it kept above: `Vec`'s and `Option`'s
+   primitives, indexing, `Box`, `mem::swap`, `slice_subrange`, `vec![x; n]`. No carryover row names more.
