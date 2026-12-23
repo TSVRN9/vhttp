@@ -435,6 +435,19 @@ pub proof fn lemma_send_le(dv: Seq<SpecTlsEvent>, i: int)
     assert(dv.take(i) + dv.skip(i) =~= dv);
 }
 
+/// An event that is not `PeerParams` leaves `no_pp_before` as it was.
+proof fn lemma_pp_before(dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        0 <= i < dv.len(),
+        !(dv[i] is PeerParams),
+    ensures
+        no_pp_before(dv, i + 1) == no_pp_before(dv, i),
+{
+    if no_pp_before(dv, i) {
+        assert forall|j: int| 0 <= j < i + 1 implies !(#[trigger] dv[j] is PeerParams) by {}
+    }
+}
+
 /// An event that is not `Complete` leaves `no_done_before` as it was.
 proof fn lemma_done_before(dv: Seq<SpecTlsEvent>, i: int)
     requires
@@ -635,11 +648,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_batch_installs(s.log, v0.log, self.view().log, dv, i);
             lemma_done_before(dv, i);
             lemma_batch_out_send(c, c0, s.h3s.conn, dv, i, l, data@);
-            assert(no_pp_before(dv, i + 1) == no_pp_before(dv, i)) by {
-                if no_pp_before(dv, i) {
-                    assert forall|j: int| 0 <= j < i + 1 implies !(#[trigger] dv[j] is PeerParams) by {}
-                }
-            }
+            lemma_pp_before(dv, i);
             reveal(apply_inv);
         }
     }

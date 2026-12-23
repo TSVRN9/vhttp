@@ -178,16 +178,19 @@ proof fn lemma_starts_read(c: SpecConn, o: SpecConn, k: PacketKind, b: Seq<u8>, 
     lemma_unfold_v_crx_spec(o, k);
     lemma_unfold_v_crypto_frames(o, k);
     let s = o.v_crx_spec(k);
+    let t = b + data;
     s.lemma_read_arrived(data.len());
-    assert forall|p: nat| p < (b + data).len() implies #[trigger] c.v_crx_spec(k).arrived().contains_key(p)
-        && c.v_crx_spec(k).arrived()[p] == (b + data)[p as int] by {
-        if p < b.len() {
-            assert(s.arrived().contains_key(p));
-        } else {
-            assert(s.arrived().contains_key(p));
-            assert(data[p - b.len()] == s.arrived()[p]);
+    assert(v_crypto_starts(o, k, t)) by {
+        assert forall|p: nat| p < t.len() implies #[trigger] o.v_crx_spec(k).arrived().contains_key(p)
+            && o.v_crx_spec(k).arrived()[p] == t[p as int] by {
+            if p < b.len() {
+                assert(t[p as int] == b[p as int]);
+            } else {
+                assert(t[p as int] == data[p - b.len()]);
+            }
         }
     }
+    lemma_starts_kept(c, o, k, t);
 }
 
 /// A CRYPTO read of `data` at `l`: the tie holds of the record once TLS is handed it.
