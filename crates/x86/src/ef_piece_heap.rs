@@ -241,7 +241,7 @@ proof fn lemma_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid,
         t.vs.len() == 2, num_at(t.vs, 0, a.s.gpr[7] as nat), num_at(t.vs, 1, a.s.gpr[6] as nat),
     ensures ({
         let (b, l2, q, bs, h) = r;
-        served(w, a, t, if y is None { Leaf::Alloc } else { Leaf::AllocZ }, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, q, bs) && b.io == a.io && b.k == a.k
+        served(w, a, t, if y is None { Leaf::Alloc } else { Leaf::AllocZ }, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, q, bs) && b.io == a.io && b.k == a.k && b.ch.nu == a.ch.nu
         && stirs(kn.recs, true, frame(lay.rsp, if y is None { 0 } else { 16 }), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem
     }),
 {
@@ -311,7 +311,7 @@ pub proof fn thm_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mi
         let lf = if y is None { Leaf::Alloc } else { Leaf::AllocZ };
         match r {
             None => undefined(w, a, t, lf, rt),
-            Some((b, l2, q, bs, h)) => served(w, a, t, lf, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, q, bs) && b.io == a.io && b.k == a.k
+            Some((b, l2, q, bs, h)) => served(w, a, t, lf, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, q, bs) && b.io == a.io && b.k == a.k && b.ch.nu == a.ch.nu
                 && stirs(kn.recs, true, frame(lay.rsp, if y is None { 0 } else { 16 }), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem,
         }
     }),
@@ -350,7 +350,7 @@ pub proof fn thm_piece_dealloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
         match r {
             None => undefined(w, a, t, Leaf::Dealloc, rt),
             Some((b, h)) => served(w, a, t, Leaf::Dealloc, rt, b, seq![], h) && tied(kn, l, top, b) && ptrs_stay(kn, a.mem, l, b.mem, l) && restored(lay, a.s, b.s)
-                && b.io == a.io && b.k == a.k && stirs(kn.recs, true, frame(lay.rsp, 0), a.s, b.s) && stays(a.mem, l, b.mem, l) && b.mem != a.mem,
+                && b.io == a.io && b.k == a.k && b.ch.nu == a.ch.nu && stirs(kn.recs, true, frame(lay.rsp, 0), a.s, b.s) && stays(a.mem, l, b.mem, l) && b.mem != a.mem,
         },
 {
     hide(de_row);
@@ -395,7 +395,7 @@ pub proof fn thm_piece_realloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
     ensures
         match r {
             None => undefined(w, a, t, Leaf::Realloc, rt),
-            Some((b, l2, p, bs, h)) => served(w, a, t, Leaf::Realloc, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, p, bs) && b.io == a.io && b.k == a.k
+            Some((b, l2, p, bs, h)) => served(w, a, t, Leaf::Realloc, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, p, bs) && b.io == a.io && b.k == a.k && b.ch.nu == a.ch.nu
                 && stirs(kn.recs, true, frame(lay.rsp, 48), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem,
         },
 {
