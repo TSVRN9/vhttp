@@ -203,6 +203,25 @@ fn ch_errors() {
         ("key_share 00", with(A2_CH, |e| set(e, 0x33, vec![0])), 0x132),
         ("early_data [0]", with(A2_CH, |e| e.push((0x2a, vec![0]))), 0x132),
         ("alpn empty name", with(A2_CH, |e| set(e, 0x10, hex("0003000141"))), 0x132),
+        // RFC 6066 §3 and RFC 8446 §6: two host_names parse, and may not be sent.
+        ("two host_names", with(A2_CH, |e| set(e, 0, hex("0008000001610000 0162"))), 0x12f),
+        ("a second host_name cut off", with(A2_CH, |e| set(e, 0, hex("0007 00000161 000002"))), 0x132),
+        (
+            "order: a body that does not parse before two host_names",
+            with(A2_CH, |e| {
+                set(e, 0, hex("0008000001610000 0162"));
+                set(e, 0x33, vec![0]);
+            }),
+            0x132,
+        ),
+        (
+            "order: two host_names before version",
+            with(A2_CH, |e| {
+                set(e, 0, hex("0008000001610000 0162"));
+                remove(e, 0x2b);
+            }),
+            0x12f,
+        ),
         ("no extension block", hs(&h), 0x146),
         ("legacy_version 0x0300", with_head(A2_CH, head(0x0300, &[], &[0x1301], &[0])), 0x146),
         ("versions [0x0303]", with(A2_CH, |e| set(e, 0x2b, hex("020303"))), 0x146),

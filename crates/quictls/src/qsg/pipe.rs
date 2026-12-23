@@ -24,6 +24,14 @@ use quic::api_spec::pipe_step::*;
 use quic::api_spec::p4d::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::open_kinds::{kinds_keyed, lemma_open_datagram_kinds, lemma_open_datagram_kp_kinds};
+#[cfg(verus_keep_ghost)]
+use quic::conn::space_idx;
+#[cfg(verus_keep_ghost)]
+use quic::datagram::SpecPlain;
+#[cfg(verus_keep_ghost)]
+use tls::server::spec_rank;
 use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]
@@ -74,6 +82,9 @@ pub proof fn lemma_kept_g_then(c2: SpecConn, c1: SpecConn, c0: SpecConn, g: nat)
     ensures
         c2.v_crypto_kept_g(c0, g),
 {
+    lemma_unfold_v_tp_same(c2, c0);
+    lemma_unfold_v_tp_same(c2, c1);
+    lemma_unfold_v_tp_same(c1, c0);
     lemma_unfold_v_crypto_kept(c2, c1);
     lemma_unfold_v_crypto_kept_g(c2, c1, 0);
     lemma_unfold_v_crypto_kept_bg(c2, c1, None, 0);
@@ -84,6 +95,19 @@ pub proof fn lemma_kept_g_then(c2: SpecConn, c1: SpecConn, c0: SpecConn, g: nat)
     lemma_unfold_v_crypto_kept_g(c2, c0, g);
     lemma_unfold_v_crypto_kept_bg(c2, c0, None, g);
     lemma_unfold_v_crypto_recv_kept(c2, c0, None, g);
+    lemma_unfold_v_written_same(c2, c1);
+    lemma_unfold_v_written_same(c1, c0);
+    lemma_unfold_v_written_same(c2, c0);
+    lemma_unfold_v_frames_kept_in(c2, c1);
+    lemma_unfold_v_frames_kept_in(c1, c0);
+    lemma_unfold_v_frames_kept_in(c2, c0);
+    lemma_unfold_v_frames_same(c2, c1);
+    lemma_unfold_v_frames_same(c1, c0);
+    lemma_unfold_v_frames_same(c2, c0);
+    let (a, b, c) = (c0.crypto, c1.crypto, c2.crypto);
+    quic::reassembly::lemma_grown_trans(a.crx_i.history(), b.crx_i.history(), c.crx_i.history());
+    quic::reassembly::lemma_grown_trans(a.crx_h.history(), b.crx_h.history(), c.crx_h.history());
+    quic::reassembly::lemma_grown_trans(a.crx_1.history(), b.crx_1.history(), c.crx_1.history());
 }
 
 /// A step that moves nothing is `v_crypto_kept_g`.
@@ -91,9 +115,34 @@ pub proof fn lemma_kept_g_refl(c: SpecConn, g: nat)
     ensures
         c.v_crypto_kept_g(c, g),
 {
+    lemma_unfold_v_tp_same(c, c);
     lemma_unfold_v_crypto_kept_g(c, c, g);
     lemma_unfold_v_crypto_kept_bg(c, c, None, g);
     lemma_unfold_v_crypto_recv_kept(c, c, None, g);
+    lemma_unfold_v_written_same(c, c);
+    lemma_unfold_v_frames_kept_in(c, c);
+    lemma_unfold_v_frames_same(c, c);
+}
+
+/// `hs_moved_by` packets none of which is of the Handshake space.
+pub proof fn lemma_quiet_moved(c: SpecConn, o: SpecConn, packets: Seq<SpecPlain>, keys: Seq<Option<SpecKeyPair>>)
+    requires
+        quic::api_spec::crypto_log::hs_moved_by(o, c, packets),
+        kinds_keyed(packets, keys),
+        c.v_live(PacketKind::OneRtt) ==> o.v_live(PacketKind::OneRtt),
+    ensures
+        keys[1] is None ==> quiet_kept(c, o),
+        done_kept(c, o),
+{
+    lemma_unfold_v_live(c, PacketKind::OneRtt);
+    lemma_unfold_v_live(o, PacketKind::OneRtt);
+    lemma_unfold_v_phase_spec(c);
+    if c.v_phase_spec() is Open && hs_quiet(o) && keys[1] is None {
+        assert forall|i: int| 0 <= i < packets.len() implies !((#[trigger] packets[i]).kind is Handshake) by {
+            assert(keys[space_idx(packets[i].kind)] is Some);
+        }
+        assert(c.spaces.recv_h.received_pns() =~= Set::<u64>::empty());
+    }
 }
 
 /// `pipeline::receive`'s step with the key phase: the positions grow by at most `dgram_g(d)`, the events' load by at
@@ -115,7 +164,10 @@ pub proof fn lemma_pipe_step(
         pipe_receive_rx(c0, rx_of_kp(c0, keys, kp, f, nn, d, now).0, d, path, now, rand, c2),
     ensures
         c2.v_crypto_kept_g(c0, dgram_g(d)),
-        tp_kept(c2, c0),
+        tp_base(c2, c0),
+        done_kept(c2, c0),
+        // RFC 9001 §4.9.1: without Handshake keys, no Handshake packet is processed.
+        keys.len() == 3 && keys[1] is None ==> quiet_kept(c2, c0),
         ev_load(c2) <= ev_load(c0) + d.len(),
 {
     hide(rfc_open_datagram_kp);
@@ -127,6 +179,10 @@ pub proof fn lemma_pipe_step(
     lemma_events_on_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
     lemma_kept_g_mono(c1, c0, quic::crypto_count::plains_crypto(rx.packets), dgram_g(d));
     lemma_tp_kept_of(c1, c0);
+    lemma_open_datagram_kp_kinds(d, ks, kp, f, largest3(c0), nn, now, c0.v_pto_spec());
+    lemma_unfold_v_live(c1, PacketKind::OneRtt);
+    lemma_unfold_v_live(c0, PacketKind::OneRtt);
+    lemma_quiet_moved(c1, c0, rx.packets, ks);
     if rx.reset_tail is Some {
         lemma_tp_kept_of(c2, c1);
         lemma_kept_g_then(c2, c1, c0, dgram_g(d));
@@ -169,6 +225,8 @@ pub proof fn lemma_refeed_pipe(
     lemma_open_datagram_kp_load(d, ks, kp, f, largest3(c), nn, now, c.v_pto_spec());
     if n != c {
         lemma_tp_kept_of(n, c);
+        lemma_open_datagram_kp_kinds(d, ks, kp, f, largest3(c), nn, now, c.v_pto_spec());
+        lemma_quiet_moved(n, c, rx.packets, ks);
         lemma_events_on_datagram(c, n, path, 0, rx.packets, rx.error, now, rand);
         lemma_kept_g_mono(n, c, quic::crypto_count::plains_crypto(rx.packets), dgram_g(d));
     }
@@ -203,7 +261,13 @@ pub proof fn lemma_kept_g_elim(c: SpecConn, o: SpecConn, g: nat)
         c.v_peer_tp_known_spec() ==> o.v_peer_tp_known_spec(),
         c.v_crypto_backlog() <= o.v_crypto_backlog() + g,
         c.v_tls_left_spec() >= o.v_tls_left_spec(),
+        c.v_tls_out() == o.v_tls_out(),
+        c.hs.local_tp == o.hs.local_tp,
+        c.hs.peer_tp == o.hs.peer_tp,
 {
+    lemma_unfold_v_tp_same(c, o);
+    lemma_unfold_v_tls_out(c);
+    lemma_unfold_v_tls_out(o);
     lemma_unfold_v_crypto_kept_g(c, o, g);
     lemma_unfold_v_crypto_kept_bg(c, o, None, g);
     lemma_unfold_v_crypto_recv_kept(c, o, None, g);
@@ -266,18 +330,32 @@ pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
         qsg_core_ok(v0),
         v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, failed_lh: v1.failed_lh, ..v0 }),
         v1.h3s.conn.v_crypto_kept_g(v0.h3s.conn, g),
-        tp_kept(v1.h3s.conn, v0.h3s.conn),
+        tp_base(v1.h3s.conn, v0.h3s.conn),
+        done_kept(v1.h3s.conn, v0.h3s.conn),
+        spec_rank(v0.tls.hs.phase) > 1 ==> quiet_kept(v1.h3s.conn, v0.h3s.conn),
     ensures
         qsg_core_ok(v1),
 {
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
     lemma_kept_g_elim(c, o, g);
+    lemma_unfold_v_crypto_kept_g(c, o, g);
+    lemma_kept_told(c, o, None, g);
+    crate::api_spec::qs_tls::lemma_told_kept(v0, v1, tls::flight::Level::Initial, Seq::empty(), crate::api_spec::qs_tls::answers(
+        v0.log,
+    ).len() as int);
+    super::rx::lemma_rx_kept_g(c, o, g);
+    super::rx::lemma_rx_kept(c, o, v0.tls.wire, v0.fed_i, v0.fed_h);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
     reveal(qsg_send_ok);
     reveal(qsg_known_ok);
+    reveal(qsg_done_ok);
+    super::out::lemma_out_kept(c, o, v0.tls);
+    if c.v_phase_spec() is Open {
+        super::out::lemma_open_kept(c, o, v0.tls);
+    }
     assert(qsg_init_ok(c, v0.level, v0.init_end, v0.fed_i, v0.init_rx));
     assert(qsg_fed_ok(c, v0.fed_i, v0.fed_h));
     assert(qsg_phase_ok(c, v0.tls));

@@ -6,7 +6,7 @@ mod qc;
 #[path = "../../tls/tests/common/mod.rs"]
 mod tc;
 
-use quic::aead::{open_packet, KeyPair};
+use quic::aead::{open_packet, KeyPair, PacketKeys};
 use quic::datagram::OutPacket;
 use quic::frame::{parse_frame_body, parse_frame_type, Frame};
 use quic::header::{parse_header, Header, LongType};
@@ -16,7 +16,7 @@ use quic::conn::Connection;
 use quic::h3s_event::AppEvent;
 use quic::h3s_glue::H3ServerG;
 use h3::conn::H3Conn;
-use tls::hs_exec::ServerHandshake;
+use tls::recorded::TlsServer;
 use byteq::capvec::CapVec;
 use vstd::prelude::Tracked;
 use quic::payload::PacketKind;
@@ -474,7 +474,7 @@ impl Client {
 pub type Pkts = Vec<(PacketKind, Vec<Frame>)>;
 /// keyless ack-eliciting packet).
 
-type QuicServer = QuicServerG<'static, Connection, ServerHandshake<'static>, H3Conn, H3ServerG<Connection, H3Conn>>;
+type QuicServer = QuicServerG<'static, Connection, TlsServer<'static>, H3Conn, H3ServerG<Connection, H3Conn>>;
 
 fn est(s: &QuicServer) -> bool {
     s.is_established(Tracked::assume_new())
@@ -600,6 +600,30 @@ fn rustls_quic_handshake() {
     for (_, p) in &after {
         assert!(p.iter().all(|(k, _)| *k == PacketKind::OneRtt), "{:?}", p);
     }
+}
+
+/// RFC 9114 §7.2.4.2: h3's SETTINGS (stream 3) go out after our flight, before anything of the client's Finished; alone in
+/// their datagram, and with no HANDSHAKE_DONE before the handshake completes.
+#[test]
+fn settings_before_client_finished() {
+    let (s, _c, log) = flight();
+    assert!(!s.s.conn.handshake_complete());
+    let first = |k: PacketKind| log.iter().position(|(_, p)| p.iter().any(|(pk, _)| *pk == k));
+    let early: Vec<_> = log.iter().filter(|(_, p)| p.iter().any(|(k, _)| *k == PacketKind::OneRtt)).collect();
+    assert!(!early.is_empty(), "no 1-RTT packet: {:?}", log);
+    assert!(first(PacketKind::Handshake) < first(PacketKind::OneRtt), "{:?}", log);
+    assert!(
+        early.iter().any(|(_, p)| has(p, PacketKind::OneRtt, |f| {
+            // The control stream's type 0x00, then the SETTINGS frame's 0x04.
+            matches!(f, Frame::Stream { stream_id: 3, offset: 0, data, .. } if data.starts_with(&[0, 4]))
+        })),
+        "{:?}",
+        early
+    );
+    for (complete, p) in &early {
+        assert!(!complete && p.len() == 1, "{:?}", p);
+    }
+    assert!(!done(&log));
 }
 
 #[test]
@@ -946,4 +970,126 @@ fn handshake_through_every_call_then_retire() {
     assert!(!s.is_closed(Tracked::assume_new()));
     s.retire(Tracked::assume_new());
     assert!(est(&s));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Key update (RFC 9001 §6): the client's side by hand, from rustls's traffic secrets
+// ---------------------------------------------------------------------------------------------
+
+/// The client's 1-RTT secrets and Key Phase bit; `update` moves both directions one phase on.
+struct Phases {
+    rx: [u8; 32],
+    tx: [u8; 32],
+    bit: bool,
+}
+
+impl Phases {
+    fn new(c: &Client) -> Phases {
+        Phases { rx: c.log.get("SERVER_TRAFFIC_SECRET_0"), tx: c.log.get("CLIENT_TRAFFIC_SECRET_0"), bit: false }
+    }
+
+    fn update(&mut self, c: &mut Client) {
+        self.rx = quictls::keys::next_secret(&self.rx, Tracked::assume_new());
+        self.tx = quictls::keys::next_secret(&self.tx, Tracked::assume_new());
+        self.bit = !self.bit;
+        let old = c.keys[2].as_ref().unwrap();
+        let (rx, tx) = (packet_keys(&self.rx), packet_keys(&self.tx));
+        let (rh, th) = (old.rx.hp, old.tx.hp);
+        c.keys[2] = Some(KeyPair { rx: PacketKeys { hp: rh, ..rx }, tx: PacketKeys { hp: th, ..tx } });
+    }
+
+    /// A 1-RTT packet of the current phase.
+    fn seal(&self, c: &mut Client, frames: Vec<Frame>) -> Vec<u8> {
+        let pn = c.pn[2];
+        c.pn[2] += 1;
+        let k = &c.keys[2].as_ref().unwrap().tx;
+        let mut v = vec![0x43 | if self.bit { 4 } else { 0 }];
+        v.extend_from_slice(&c.dcid);
+        let o = v.len();
+        v.extend_from_slice(&(pn as u32).to_be_bytes());
+        let mut pt = Vec::new();
+        quic::payload::serialize_payload(&frames, PacketKind::OneRtt, &mut pt);
+        pt.resize(pt.len().max(8), 0);
+        let ct = quic::aead::seal_packet(k, pn, &v, &pt);
+        v.extend(ct);
+        quic::hp::apply_hp(&mut v, 0, o, &k.hp);
+        v
+    }
+}
+
+/// The server's answer to `d`, opened with the client's current keys.
+fn answer(s: &mut QuicServer, c: &mut Client, d: &[u8]) -> Vec<(bool, Pkts)> {
+    send(s, d, 40);
+    let mut log = Vec::new();
+    pull_server(s, c, &mut log);
+    log
+}
+
+/// Two PINGs, the second one's packet number and the server's answer: it acknowledges every second packet at once (RFC 9000
+/// §13.2.2).
+fn pings(s: &mut QuicServer, c: &mut Client, ph: &Phases) -> (u64, Vec<(bool, Pkts)>) {
+    let d = ph.seal(c, vec![Frame::Ping]);
+    let mut log = answer(s, c, &d);
+    let pn = c.pn[2];
+    let d = ph.seal(c, vec![Frame::Ping]);
+    log.extend(answer(s, c, &d));
+    (pn, log)
+}
+
+fn acked(log: &[(bool, Pkts)], pn: u64) -> bool {
+    log.iter().any(|(_, p)| has(p, PacketKind::OneRtt, |f| matches!(f, Frame::Ack(a) if a.largest == pn)))
+}
+
+/// §6.2: every update of a client that waits for an acknowledgment in the current phase is followed, both directions.
+#[test]
+fn key_updates_followed() {
+    let (mut s, mut c, _) = established();
+    let mut ph = Phases::new(&c);
+    for _ in 0..4 {
+        ph.update(&mut c);
+        // the client opens with the new phase's keys alone: the server's send keys moved with the client's
+        let (pn, log) = pings(&mut s, &mut c, &ph);
+        assert!(acked(&log, pn));
+        assert_eq!(phase(&s), Phase::Open);
+    }
+}
+
+/// A packet the server opens and then drops (more PATH_CHALLENGEs than it answers) begins the update and is never
+/// acknowledged; once another packet of the phase is, the client may update again.
+#[test]
+fn key_update_begun_by_a_dropped_packet() {
+    let (mut s, mut c, _) = established();
+    let mut ph = Phases::new(&c);
+    ph.update(&mut c);
+    let begins = c.pn[2];
+    let d = ph.seal(&mut c, (0..=quic::path::MAX_RESPONSES as u8).map(|i| Frame::PathChallenge([i; 8])).collect());
+    answer(&mut s, &mut c, &d);
+    let (pn, log) = pings(&mut s, &mut c, &ph);
+    // the ACK covers the two PINGs and leaves the dropped packet out
+    assert_eq!(pn, begins + 2);
+    assert!(log.iter().any(|(_, p)| has(p, PacketKind::OneRtt, |f| {
+        matches!(f, Frame::Ack(a) if a.largest == pn && a.first_range == 1)
+    })));
+    ph.update(&mut c);
+    let (pn, log) = pings(&mut s, &mut c, &ph);
+    assert!(acked(&log, pn));
+    assert_eq!(phase(&s), Phase::Open);
+}
+
+/// §6.2: a second update with nothing of the first one's phase acknowledged is KEY_UPDATE_ERROR.
+#[test]
+fn consecutive_key_updates_refused() {
+    let (mut s, mut c, _) = established();
+    let mut ph = Phases::new(&c);
+    ph.update(&mut c);
+    let d = ph.seal(&mut c, (0..=quic::path::MAX_RESPONSES as u8).map(|i| Frame::PathChallenge([i; 8])).collect());
+    answer(&mut s, &mut c, &d);
+    // the server's close comes under the first update's keys
+    let first = c.keys[2].as_ref().unwrap().rx;
+    ph.update(&mut c);
+    let d = ph.seal(&mut c, vec![Frame::Ping]);
+    c.keys[2].as_mut().unwrap().rx = first;
+    let log = answer(&mut s, &mut c, &d);
+    assert!(close_in(&log, PacketKind::OneRtt, 0x0e));
+    assert_eq!(phase(&s), Phase::Closing);
 }

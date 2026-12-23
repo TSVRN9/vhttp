@@ -37,8 +37,10 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
             is HandshakeDone ==> c.live(PacketKind::OneRtt)
-    // RFC 9001 §4.9.1: each packet is of a space live before the send (a discarded one sends nothing).
-    &&& forall|i: int| 0 <= i < d.packets.len() ==> o.live((#[trigger] d.packets[i]).kind)
+    // RFC 9001 §4.1.3, §4.9.1: a packet goes under a level whose send keys exist (a discarded one sends nothing). The 1-RTT
+    // level may open in this very step (half_rtt.rs), so it is `c`'s that counts.
+    &&& forall|i: int|
+        0 <= i < d.packets.len() ==> o.tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.tx_open())
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
     &&& dgram_crypto(d, c.tls_out())
 }
@@ -68,17 +70,17 @@ pub(super) proof fn lemma_pns_member(s: Seq<SpecOutPacket>, i: int)
     }
 }
 
-/// Every packet of a datagram `transmit_ok` accepts has a packet number below `PN_MAX`: P4
-/// puts it below its space's `next_pn`, which `wf_pn` bounds by `PN_MAX`.
+/// Every packet of a datagram `transmit_ok` accepts has a packet number below its space's `pn_end`: P4
+/// puts it below its space's `next_pn`, which `wf_pn` bounds by it.
 pub(super) proof fn lemma_transmit_pn_max(o: Connection, c: Connection, d: SpecOutDatagram)
     requires
         c.wf(),
         transmit_ok(o, c, d),
     ensures
-        forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < PN_MAX,
+        forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < pn_end(d.packets[i].kind),
 {
     reveal(parts::wf_parts);
-    assert forall|i: int| 0 <= i < d.packets.len() implies (#[trigger] d.packets[i]).pn < PN_MAX by {
+    assert forall|i: int| 0 <= i < d.packets.len() implies (#[trigger] d.packets[i]).pn < pn_end(d.packets[i].kind) by {
         let k = d.packets[i].kind;
         lemma_pns_member(d.packets, i);
         reveal(parts::wf_pn);
@@ -238,6 +240,8 @@ pub open spec fn frame_in_datagram(d: SpecOutDatagram, f: SpecFrame) -> bool {
 pub open spec fn done_kept(o: HsDone, c: HsDone) -> bool {
     match o {
         HsDone::No => true,
+        // The send-only 1-RTT level stays open (half_rtt.rs).
+        HsDone::Early => !(c is No),
         HsDone::Pending => c is Pending || c is Acked,
         HsDone::Sent => !(c is No),
         HsDone::Acked => c is Acked,
@@ -292,10 +296,12 @@ pub open spec fn acked_done(v: Option<SpecRecovery>) -> bool {
 }
 
 /// HANDSHAKE_DONE's state across some reports out of recovery `v`: as it was, a sent one lost (owed again), or one
-/// acknowledged by a record `v` held that carried it.
+/// acknowledged by a record `v` held that carried it; or, before any, the level that will carry it opened.
 pub open spec fn done_moved(v: Option<SpecRecovery>, o: HsDone, c: HsDone) -> bool {
     ||| c == o
     ||| c is Pending && !(o is Acked)
+    // The send-only 1-RTT level opened (half_rtt.rs): nothing owed before or after.
+    ||| c is Early && o is No
     ||| c is Acked && acked_done(v)
 }
 
@@ -504,6 +510,28 @@ pub(super) proof fn lemma_polled_eliciting(s: Streams, f: SpecFrame)
 {
     if let SpecFrame::Stream { offset, fin, .. } = f {
         lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
+    }
+}
+
+/// P9: the streams' polled frames hold no HANDSHAKE_DONE.
+pub(super) proof fn lemma_polled_no_hd(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>)
+    requires
+        out1.len() >= out0.len(),
+        out1.subrange(0, out0.len() as int) == out0,
+        forall|k: int| 0 <= k < out1.len() - out0.len() ==> polled_rule(s0, (#[trigger] out1.skip(out0.len() as int)[k])@),
+    ensures
+        hd_ok(frames_view(out0), false) ==> hd_ok(frames_view(out1), false),
+{
+    let (a, b) = (frames_view(out0), frames_view(out1));
+    let new = out1.skip(out0.len() as int);
+    assert forall|i: int| hd_ok(a, false) && 0 <= i < b.len() implies !(#[trigger] b[i] is HandshakeDone) by {
+        if i < a.len() {
+            assert(out1.subrange(0, out0.len() as int)[i] == out1[i]);
+            assert(b[i] == a[i]);
+        } else {
+            assert(new[i - out0.len()]@ == b[i]);
+            assert(polled_rule(s0, new[i - out0.len()]@));
+        }
     }
 }
 

@@ -416,16 +416,21 @@ pub proof fn lemma_unit_fair(
 }
 
 /// `Server::stop` or `Server::part`, from `v0` to `v1`: connections are queued and none taken out, whose turn it is stays,
-/// and the history gains sends and the stop.
+/// and the history gains sends and the stop, and `part`'s clock read and pool.
 #[verifier::opaque]
 pub open spec fn aside_ok(v0: SpecServer, an: bool, t: Turn, v1: SpecServer, zn: bool) -> bool {
     let n = v0.hist.len() as int;
     &&& t.src is Aside && t.pumped is None && !t.starved && t.ask is None
     &&& ring_grew(v0.backlog, t.mid) && ring_grew(t.mid, v1.backlog)
     &&& zn == an
-    &&& v1.last_now == v0.last_now
+    &&& v0.last_now <= v1.last_now
     &&& v1.hist.len() >= n && v1.hist.take(n) == v0.hist
-    &&& forall|i: int| n <= i < v1.hist.len() ==> #[trigger] v1.hist[i] is Sent || v1.hist[i] is Stop
+    &&& forall|i: int| n <= i < v1.hist.len() ==> aside_event(#[trigger] v1.hist[i])
+}
+
+/// What an aside may add to the history: no datagram received.
+pub open spec fn aside_event(e: Ev) -> bool {
+    e is Sent || e is Stop || e is Clock || e is Rand
 }
 
 /// One step of the run, from `v0` to `v1`: a turn, at the clock it read, with its schedule, what its labels mean and its
@@ -854,10 +859,10 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
         run_at(r, v0, an),
         ring_grew(v0.backlog, mid),
         ring_grew(mid, v1.backlog),
-        v1.last_now == v0.last_now,
+        v0.last_now <= v1.last_now,
         v1.hist.len() >= v0.hist.len(),
         v1.hist.take(v0.hist.len() as int) == v0.hist,
-        forall|i: int| v0.hist.len() <= i < v1.hist.len() ==> #[trigger] v1.hist[i] is Sent || v1.hist[i] is Stop,
+        forall|i: int| v0.hist.len() <= i < v1.hist.len() ==> aside_event(#[trigger] v1.hist[i]),
     ensures
         run_at(q, v1, an),
         run_aside(r, q),

@@ -1286,7 +1286,7 @@ impl PeerCids {
         requires
             self.wf(),
         ensures
-            self.drop_work() <= 4 * PEER_CID_CAP + 4 + crate::cid_evict::EVICT_RETIRE_CAP + 4,
+            self.drop_work() <= 4 * PEER_CID_CAP + 8 + crate::cid_evict::EVICT_RETIRE_CAP,
     {
         reveal(rings_of);
         self.lemma_wf();

@@ -170,8 +170,10 @@ impl Connection {
     /// What a free round leaves of the connection: `rs`, the pump's report's targets (`rec_kept`) and nothing else.
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
         &&& Connection::pns_kept(c, o)
+        &&& o.tx_open() ==> c.tx_open()
         &&& done_kept(o.hs_done, c.hs_done)
         &&& done_moved(o.rs_view(), o.hs_done, c.hs_done)
+        &&& c.written_same(o)
         &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,
@@ -402,6 +404,7 @@ impl Connection {
             rs_freed(o.rs, m.rs),
             Connection::poll_transmit_ensures(m, n, now, r),
             Connection::streams_tx(m, n),
+            n.half_opened(o),
         ensures
             Connection::poll_transmit_ensures(o, n, now, r),
             Connection::streams_tx(o, n),
@@ -414,6 +417,11 @@ impl Connection {
         assert(m.poll_left() == o.poll_left());
         assert forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k) by {}
         if let Some(d) = r {
+            assert(m.tx_open() ==> n.tx_open());
+            assert forall|i: int| 0 <= i < d@.packets.len() implies o.tx_live((#[trigger] d@.packets[i]).kind) || (
+            d@.packets[i].kind is OneRtt && n.tx_open()) by {
+                assert(m.live(d@.packets[i].kind) == o.live(d@.packets[i].kind));
+            }
             assert(transmit_ok(o, n, d@));
             assert(n.responses_echoed(o, d@));
             assert(o.challenges_recorded(d@));
@@ -527,7 +535,18 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
             r2.lemma_flight_store(i);
             r2.lemma_flight_store(h);
             r2.lemma_flight_store(o);
-            reveal(burst_ok);
+            assert(burst_kept(r0.view(), r2.view())) by {
+                reveal(burst_ok);
+                r0.lemma_flight_store(i);
+                r0.lemma_flight_store(h);
+                r0.lemma_flight_store(o);
+                assert forall|full: bool| #[trigger] burst_ok(r0.view(), full) implies burst_ok(r2.view(), full) by {
+                    if burst_spent(r2.view()) {
+                        let x = choose|x: PacketKind| #[trigger] rec_timed(r0.view(), x, full);
+                        assert(rec_timed(r2.view(), i, full) || rec_timed(r2.view(), h, full) || rec_timed(r2.view(), o, full));
+                    }
+                }
+            }
             assert forall|k2: PacketKind| (#[trigger] r2.store(k2).ents().len() > 0) == (r0.store(k2).ents().len() > 0) by {
                 if sp(k2) != sp(k) {
                     assert(r2.store(k2) == r0.store(k2));

@@ -67,6 +67,10 @@ use quic::tp::{allowed_tp_err, lemma_allowed_tp_err_rejects, rfc_transport_param
 use super::qs_refused::{initial_trace, rfc_crypto_late};
 #[allow(unused_imports)]
 use tls::api_spec::SpecTls;
+#[cfg(verus_keep_ghost)]
+use tls::api_spec::tls_next;
+#[cfg(verus_keep_ghost)]
+use tls::rfc8446_run::tls_fed_by;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use tls::api::allowed_tls_err;
@@ -366,6 +370,8 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& v_fed_kept(new.v_conn_spec(), old.v_conn_spec())
     &&& v_loads_ok(new.v_conn_spec())
+    // TLS moved by reading CRYPTO bytes alone.
+    &&& tls_fed_by(old.tls, new.tls, r.tls)
     // No 1-RTT key survives a handshake that failed before completion (RFC 8446 §6).
     &&& new.tls.hs.phase is Failed && !(old.tls.hs.phase is Failed) && !old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_keys_spec()[2] is None
     // After completion the 1-RTT keys stay, so a CONNECTION_CLOSE for a TLS failure goes
@@ -429,6 +435,12 @@ pub open spec fn qs_ensures_refeed(old: SpecQuicServer, new: SpecQuicServer, d: 
 /// The witness `w`, `wb`: the server after the read and the bytes read, which the acceptance clause names (QT-2).
 pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat, ok: bool, w: SpecQuicServer, wb: Seq<u8>) -> bool {
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
+    // TLS takes one step, on the bytes read; none, it stands still.
+    &&& new.tls == if wb.len() == 0 {
+        old.tls
+    } else {
+        tls_next(old.tls, l, wb, r.tls)
+    }
     &&& ok && !(old.tls.hs.phase is Failed) ==> !(new.tls.hs.phase is Failed)
     &&& new.tls.hs.phase is Failed && !(old.tls.hs.phase is Failed) && !was
             ==> new.keys[2] is None
@@ -449,14 +461,14 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
             <= MAX_CRYPTO_BUFFER + max ==> new.v_conn_spec().v_crypto_held(level_kind(l)) <= MAX_CRYPTO_BUFFER
     &&& ok && old.v_conn_spec().v_phase_spec() is Open ==> new.v_conn_spec().v_phase_spec() is Open
     // Acceptance (P7 at `feed`): a stop only for a refusal `feed_allowed_err` names, on the witness: the server
-    // after the read and the bytes read. That they are the level's next CRYPTO bytes is the transcript relation
-    // (QT-7, the interface's named gap).
+    // after the read and the bytes read. They join TLS's record, which `QuicServerApi::lemma_wf` says holds the
+    // level's CRYPTO bytes in order (`v_tls_fed`).
     &&& !ok && old.v_conn_spec().v_phase_spec() is Open ==> new.v_conn_spec().v_phase_spec() is Closing
             && (new.v_conn_spec().v_close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty()
             && allowed_qs_feed_err(w, new.tls.hs, old.tls.cfg, old.tls.tp, l, wb, r.tls, code))
     // The witness: TLS's state and level as `feed` found them, its connection as `feed` found it but for the
     // read (`read_same`), at most `max` bytes, counted at their level.
-    &&& w.tls.hs == old.tls.hs && w.level == old.level && wb.len() <= max
+    &&& w.tls == old.tls && w.level == old.level && wb.len() <= max
     &&& w.v_conn_spec().v_phase_spec() == old.v_conn_spec().v_phase_spec()
     &&& w.v_conn_spec().v_read_same(old.v_conn_spec())
     &&& w.v_fed_spec(l) == old.v_fed_spec(l) + (if l is OneRtt { 0 } else { wb.len() })
@@ -478,6 +490,7 @@ pub open spec fn qs_ensures_settle(old: SpecQuicServer, new: SpecQuicServer, a0:
     &&& new.v_conn_spec().v_rx_measure() <= old.v_conn_spec().v_rx_measure()
     &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     &&& new.stash == old.stash
+    &&& new.tls == old.tls
     // QSG-G8: h3's pump ran (`m`, its h3 start gate kept), then `crypto_drop` once the connection had left Open.
     &&& exists|m: SpecH3Server| #[trigger] h3s_step_pump(old.h3s, m, a0, a1) && h3s_start_ok(old.h3s, m) && (new.h3s == m
         || !(m.conn.v_phase_spec() is Open) && conn_step_crypto_drop(m.conn, new.h3s.conn) && h3s_conn_only(m, new.h3s))

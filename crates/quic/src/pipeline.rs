@@ -150,6 +150,7 @@ pub fn accept_datagram_b(
         r matches Some(c) ==> !c.peer_tp_known_spec(),
         r matches Some(c) ==> (c.phase_spec() is Open && c.live(PacketKind::Initial) ==> c.crypto_base_spec(PacketKind::Initial) == 0),
         r matches Some(c) ==> (c.phase_spec() is Open && c.live(PacketKind::Handshake) ==> c.crypto_base_spec(PacketKind::Handshake) == 0),
+        r matches Some(c) ==> (c.phase_spec() is Open ==> c.crypto_base_spec(PacketKind::OneRtt) == 0),
         // The CRYPTO positions held come from `d`'s packets: at most `d.len()`, and the datagram fits a UDP payload.
         r matches Some(c) ==> d.len() <= MAX_UDP_PAYLOAD && c.crypto_backlog() <= d.len() && (forall|k: PacketKind| #[trigger]
             c.crypto_held(k) <= d.len()) && (forall|k: PacketKind| #[trigger] c.crypto_load(k) <= d.len()),
@@ -242,7 +243,7 @@ pub fn receive_b(
         // The CRYPTO positions held grow by at most `d.len()`: none past a UDP payload (no packet opens), none
         // unless open.
         final(c).crypto_kept_g(*old(c), d.len() as nat),
-        d.len() > MAX_UDP_PAYLOAD ==> final(c).crypto_kept(*old(c)),
+        d.len() > MAX_UDP_PAYLOAD ==> final(c).crypto_kept_g(*old(c), 0),
         !(old(c).phase_spec() is Open) ==> final(c).crypto_kept(*old(c)),
         // The pipeline half (`Connection::on_datagram_b`, 9b2 Task 10d): `c_pipe(d)`, `c_unit() + 4` per byte of `d`
         // with the drops. The datagram's opening (`open_for_b`, AEAD-COST). Excluded: its packets' and frames' builders (Q22-Q25 of
@@ -286,10 +287,9 @@ pub fn receive_b(
     }
     proof {
         Connection::lemma_crypto_kept_g_zero(*c, c1);
-        Connection::lemma_crypto_kept_g_zero(c1, *old(c));
         Connection::lemma_crypto_kept_g_trans(*old(c), c1, *c, g, 0);
         Connection::lemma_crypto_kept_g_mono(*c, *old(c), g, d.len() as nat);
-        if !(old(c).phase_spec() is Open) || d.len() > MAX_UDP_PAYLOAD {
+        if !(old(c).phase_spec() is Open) {
             Connection::lemma_crypto_kept_trans(*old(c), c1, *c);
         }
     }
@@ -320,7 +320,7 @@ pub fn refeed_one_rtt_b(
         !(old(c).phase_spec() is Open) ==> *final(c) == *old(c),
         // As `receive_b`: at most `d.len()` CRYPTO positions more, none past a UDP payload.
         final(c).crypto_kept_g(*old(c), d.len() as nat),
-        d.len() > MAX_UDP_PAYLOAD ==> final(c).crypto_kept(*old(c)),
+        d.len() > MAX_UDP_PAYLOAD ==> final(c).crypto_kept_g(*old(c), 0),
         // The refeed's pipeline half (`Connection::on_datagram_b`, 9b2 Task 10d item 3): `c_pipe(d)`, `c_unit() + 4`
         // per byte of `d` with the drops, nothing past a UDP payload (no packet opens). The datagram's opening
         // (`open_for_b`, AEAD-COST). Excluded: its packets' and frames' builders (Q22-Q25, 9b4).
@@ -331,6 +331,7 @@ pub fn refeed_one_rtt_b(
     hide(rfc_open_datagram);
     proof {
         Connection::lemma_crypto_kept_refl(*c);
+        Connection::lemma_crypto_kept_g_refl(*c, 0);
         Connection::lemma_crypto_kept_g_refl(*c, d.len() as nat);
         Connection::lemma_rs_kept_refl(*c);
     }
@@ -396,7 +397,6 @@ pub fn refeed_one_rtt_b(
         c.on_datagram_b(path, 0, rx.packets, rx.error, now, rand, Tracked(bud));
         proof {
             Connection::lemma_crypto_kept_g_mono(*c, c0, g, d.len() as nat);
-            Connection::lemma_crypto_kept_g_zero(*c, c0);
         }
     }
 }

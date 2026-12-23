@@ -100,6 +100,7 @@ pub open spec fn slots_moved(old: SpecServer, new: SpecServer) -> bool {
 /// What a run step needs of its unit: `unit_ok`, the history extended, every connection moved by a relation.
 pub open spec fn step_ok(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     &&& unit_ok(old, u, new)
+    &&& unit_in_turn(old, u)
     &&& new.hist.len() >= old.hist.len()
     &&& new.hist.take(old.hist.len() as int) == old.hist
     &&& slots_moved(old, new)
@@ -118,6 +119,11 @@ proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     assert forall|i: int| 0 <= i < units2.len() implies unit_ok(run2[i], #[trigger] units2[i], run2[i + 1]) by {
         if i < n {
             assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < units2.len() implies unit_in_turn(run2[i], #[trigger] units2[i]) by {
+        if i < n {
+            assert(run2[i] == run[i] && units2[i] == units[i]);
         }
     }
     assert forall|i: int| 0 <= i < units2.len() implies (#[trigger] run2[i + 1]).hist.take(
@@ -419,6 +425,7 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     lemma_run_push_req(run, u, new);
     lemma_run_push_ans(run, u, new);
     lemma_run_push_hs(run, units, u, new);
+    crate::phases::lemma_run_push_keys(run, u, new);
 }
 
 /// A step keeps what a stopping server told its clients (`told_kept`), slot by slot: each connection moved by a relation
@@ -538,6 +545,7 @@ pub proof fn lemma_unit_preserves_deferred(v: SpecServer, run: Seq<SpecServer>, 
     requires
         explained(v, run, units),
         unit_ok(v, Unit::Deferred { pool }, new),
+        pool_drawn(v.hist, pool),
     ensures
         explained(new, run.push(new), units.push(Unit::Deferred { pool })),
         told_kept(v, new),
@@ -561,6 +569,9 @@ pub proof fn lemma_unit_preserves_dropped(
     requires
         explained(v, run, units),
         unit_ok(v, Unit::Dropped { d, from, now, pool }, new),
+        now == v.last_now,
+        clock_read(v.hist),
+        pool_drawn(v.hist, pool),
     ensures
         explained(new, run.push(new), units.push(Unit::Dropped { d, from, now, pool })),
         told_kept(v, new),
@@ -647,6 +658,9 @@ pub proof fn lemma_unit_preserves_datagram(
         d.len() <= MAX_RECV,
         dispatch_ok(v, d, from, now, rnd, new),
         admitted_ok(v, new),
+        now == v.last_now,
+        clock_read(v.hist),
+        rnd_drawn(v.hist, rnd),
     ensures
         explained(new, run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
         told_kept(v, new),
@@ -670,6 +684,9 @@ pub proof fn lemma_unit_preserves_timer(
     requires
         explained(v, run, units),
         unit_ok(v, Unit::Timer { now, rnd }, new),
+        now == v.last_now,
+        clock_read(v.hist),
+        rnd_drawn(v.hist, rnd),
     ensures
         explained(new, run.push(new), units.push(Unit::Timer { now, rnd })),
         told_kept(v, new),
@@ -699,6 +716,9 @@ pub proof fn lemma_unit_preserves_pump(
     requires
         explained(v, run, units),
         unit_ok(v, Unit::Pump { now, rnd }, new),
+        now == v.last_now,
+        clock_read(v.hist),
+        rnd_drawn(v.hist, rnd),
     ensures
         explained(new, run.push(new), units.push(Unit::Pump { now, rnd })),
         told_kept(v, new),
@@ -731,6 +751,8 @@ pub proof fn lemma_unit_preserves_part(
     requires
         explained(v, run, units),
         unit_ok(v, Unit::Part { c, end, now }, new),
+        now == v.last_now,
+        clock_read(v.hist),
     ensures
         explained(new, run.push(new), units.push(Unit::Part { c, end, now })),
         told_kept(v, new),
@@ -828,6 +850,8 @@ proof fn lemma_send_step(
         sent_ok(old, slot, now, new),
         sends_chain(old, slot, now, new, chain, paths),
         old.slots.dom().len() <= MAX_CONNS,
+        now == old.last_now,
+        clock_read(old.hist),
         0 <= i,
         i < new.hist.len() - old.hist.len(),
     ensures
@@ -894,6 +918,8 @@ proof fn lemma_send_last(
         sent_ok(old, slot, now, new),
         sends_chain(old, slot, now, new, chain, paths),
         admitted_ok(old, new),
+        now == old.last_now,
+        clock_read(old.hist),
     ensures
         step_ok(
             send_view(old, slot, new, chain, new.hist.len() - old.hist.len()),
@@ -943,6 +969,8 @@ proof fn lemma_sends_prefix(
         sent_ok(v, slot, now, new),
         sends_chain(v, slot, now, new, chain, paths),
         v.slots.dom().len() <= MAX_CONNS,
+        now == v.last_now,
+        clock_read(v.hist),
         0 <= i <= new.hist.len() - v.hist.len(),
     ensures
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
@@ -984,6 +1012,8 @@ pub proof fn lemma_unit_preserves_transmit(
         sent_ok(v, slot, now, new),
         admitted_ok(v, new),
         v.slots.dom().len() <= MAX_CONNS,
+        now == v.last_now,
+        clock_read(v.hist),
     ensures
         explained(new, r.0, r.1),
         extends(run, r.0),
@@ -1009,19 +1039,21 @@ pub proof fn lemma_unit_preserves_transmit(
 
 /// A unit touching slot `s` leaves every other slot's view, `mem_len`, addresses and timer unchanged: every unit's
 /// relation implies `units_frame` for some slot (an accepted connection's new slot, the routed one, the due one, the
-/// pumped one, the transmitted one), and an observation touches none.
+/// pumped one, the transmitted one); an observation touches none and moves only the clock.
 pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (slot: Option<ConnId>)
     requires
         unit_ok(old, u, new),
     ensures
-        // the request to stop is the one thing outside the slots that a unit moves, and only by recording it
-        units_frame(SpecServer { stop: new.stop, ..old }, new, slot),
+        // the clock and the request to stop are the things outside the slots that a unit moves, and only by recording them
+        units_frame(SpecServer { stop: new.stop, last_now: new.last_now, ..old }, new, slot),
+        u is Observe || units_frame(old, new, slot),
         new.stop == (old.stop || u == Unit::Observe { e: Ev::Stop }),
         forall|c: ConnId|
             slot != Some(c) && #[trigger] old.slots.contains_key(c) ==> new.slots.contains_key(c) && new.slots[c]
                 == old.slots[c],
         u is Observe ==> slot is None,
 {
+    reveal(backlog_kept);
     match u {
         Unit::Datagram { d, from, now, rnd } => {
             match route_spec(old.route, d) {
@@ -1154,7 +1186,7 @@ pub open spec fn turn_shape(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64) -> bool {
     let n = h0.len() as int;
     &&& h1.len() >= n + 2
     &&& h1.take(n) == h0
-    &&& h1[n] matches Ev::Clock { read, now } && now == if read > last_now {
+    &&& h1[n] matches Ev::Clock { read, now, .. } && now == if read > last_now {
         read
     } else {
         last_now
@@ -1296,7 +1328,7 @@ pub proof fn lemma_turn_accounting(
 )
     requires
         h2 == h0.push(e1).push(e2),
-        e1 matches Ev::Clock { read, now } && now == if read > last_now {
+        e1 matches Ev::Clock { read, now, .. } && now == if read > last_now {
             read
         } else {
             last_now
@@ -1380,7 +1412,7 @@ pub proof fn lemma_turn_preserves(
     requires
         explained(v4, run, units),
         v2.hist == v0.hist.push(e1).push(e2),
-        e1 matches Ev::Clock { read, now } && now == if read > v0.last_now {
+        e1 matches Ev::Clock { read, now, .. } && now == if read > v0.last_now {
             read
         } else {
             v0.last_now
@@ -1399,9 +1431,11 @@ pub proof fn lemma_turn_preserves(
         server_ok(v4.hist, v4.cfg),
         turn_events_ok(v0.hist, v4.hist, v0.last_now),
         turn_in(v0.hist, v4.hist) == din,
+        v4.hist[v0.hist.len() as int] == e1,
         X_TURN() - b4 <= x_turn(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
 {
     lemma_explained_server_ok(v4, run, units);
+    lemma_turn_prefix(v0.hist, v2.hist, v3.hist, v4.hist, din, e1, e2);
     lemma_turn_accounting(v0.hist, v2.hist, v3.hist, v4.hist, v0.last_now, din, e1, e2);
     lemma_turn_used(din, tout, turn_out(v0.hist, v4.hist), v0.size, v3.size, X_TURN(), b3, b4);
 }

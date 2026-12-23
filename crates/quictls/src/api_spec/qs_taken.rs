@@ -1,0 +1,333 @@
+//! One datagram's entries in the log (`qs_acts`): the packets the connection processed, in order, then the one that closed it.
+//! `lemma_took_run`: from a valid log they give a valid log, whose packets taken are those before and these.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::qs_acts::*;
+use super::qs_gen::*;
+use super::qs_held::*;
+use super::qs_tls::*;
+use super::qs_view::*;
+use quic::api_spec::conn_vocab::*;
+use crate::glue::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{crypto_chunks, packet_refused, taken_crypto, took_pn};
+use quic::aead::SpecKeyPair;
+use quic::datagram::SpecPlain;
+use quic::payload::PacketKind;
+use tls::config::SpecCertChain;
+use tls::flight::Level;
+use tls::server::*;
+
+verus! {
+
+/// `p` is a packet of `d` that may be taken after the log `a`, `d` just taken up.
+#[verifier::opaque]
+pub open spec fn takes(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, p: SpecPlain) -> bool {
+    exists|off: nat, gen: nat| #[trigger] got_ok(cfg, tp, a, d, off, gen, a.len(), p)
+}
+
+/// Its header `p`, for the connection error `code`.
+#[verifier::opaque]
+pub open spec fn refuses(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, code: u64, p: SpecPlain) -> bool {
+    exists|off: nat, gen: nat| #[trigger] bad_ok(cfg, tp, a, d, off, gen, a.len(), code, p)
+}
+
+pub open spec fn got_entry(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, p: SpecPlain) -> TlsCall {
+    let (off, gen) = choose|off: nat, gen: nat| #[trigger] got_ok(cfg, tp, a, d, off, gen, a.len(), p);
+    TlsCall::Got { d, off, gen, seen: a.len(), p }
+}
+
+pub open spec fn bad_entry(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, code: u64, p: SpecPlain) -> TlsCall {
+    let (off, gen) = choose|off: nat, gen: nat| #[trigger] bad_ok(cfg, tp, a, d, off, gen, a.len(), code, p);
+    TlsCall::Bad { d, off, gen, seen: a.len(), code, p }
+}
+
+/// The log after the packets of `ps` that `took` marks.
+pub open spec fn got_run(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>) -> Seq<TlsCall>
+    decreases took.len(),
+{
+    if took.len() == 0 {
+        a
+    } else {
+        let r = got_run(cfg, tp, a, d, ps, took.drop_last());
+        if took.last() { r.push(got_entry(cfg, tp, a, d, ps[took.len() - 1])) } else { r }
+    }
+}
+
+/// `b` is `a` and then packets taken from `d`.
+#[verifier::opaque]
+pub open spec fn gots_of(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>) -> bool {
+    &&& log_ext(a, b)
+    &&& forall|i: int| a.len() <= i < b.len() ==> got_from(#[trigger] b[i], d)
+}
+
+/// A packet taken is no TLS call.
+proof fn lemma_fold_gots(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>)
+    requires
+        gots_of(a, b, d),
+    ensures
+        tls_fold(cfg, tp, b) == tls_fold(cfg, tp, a),
+    decreases b.len(),
+{
+    hide(spec_on_crypto);
+    reveal(gots_of);
+    reveal(log_ext);
+    if b.len() == a.len() {
+        assert(a =~= b);
+    } else {
+        let c = b.drop_last();
+        assert(gots_of(a, c, d)) by {
+            assert forall|i: int| a.len() <= i < c.len() implies got_from(#[trigger] c[i], d) by {
+                assert(b[i] == c[i]);
+            }
+        }
+        lemma_fold_gots(cfg, tp, a, c, d);
+        assert(got_from(b[b.len() - 1], d));
+    }
+}
+
+/// The keys of the log are the same after packets taken.
+proof fn lemma_key_gots(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, k: PacketKind, g: nat, key: SpecKeyPair)
+    requires
+        gots_of(a, b, d),
+        a.len() > 0,
+        key_is(a, k, g, key),
+    ensures
+        key_is(b, k, g, key),
+{
+    hide(gen_keys);
+    reveal(gots_of);
+    reveal(log_ext);
+    match k {
+        PacketKind::Initial => {
+            assert(b[0] == a[0]);
+        },
+        PacketKind::Handshake => {
+            let i = choose|i: int| #[trigger] installs(a, i, Level::Handshake) && key == entry_keys(a[i]);
+            assert(b[i] == a[i]);
+            assert(installs(b, i, Level::Handshake));
+        },
+        PacketKind::OneRtt => {
+            let i = choose|i: int| #[trigger]
+                installs(a, i, Level::OneRtt) && key == gen_keys(a[i]->client, a[i]->server, g);
+            assert(b[i] == a[i]);
+            assert(installs(b, i, Level::OneRtt));
+        },
+    }
+}
+
+/// What may be taken when `d` is taken up may be after other packets of `d`, unless it was one of them.
+proof fn lemma_take_later(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, off: nat, gen: nat, p: SpecPlain,
+    key: SpecKeyPair)
+    requires
+        a.len() > 0,
+        gots_of(a, b, d),
+        may_take(cfg, tp, a, d, off, gen, a.len(), p, key),
+        !was_got(b, p.kind, p.pn),
+    ensures
+        may_take(cfg, tp, b, d, off, gen, a.len(), p, key),
+        b.take(a.len() as int) == a.take(a.len() as int),
+{
+    hide(key_is);
+    hide(gone);
+    reveal(may_take);
+    lemma_fold_gots(cfg, tp, a, b, d);
+    lemma_key_gots(a, b, d, p.kind, gen, key);
+    reveal(gots_of);
+    reveal(log_ext);
+    assert(b.take(a.len() as int) =~= a.take(a.len() as int));
+}
+
+pub proof fn lemma_got_later(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, p: SpecPlain)
+    requires
+        a.len() > 0,
+        gots_of(a, b, d),
+        takes(cfg, tp, a, d, p),
+        !was_got(b, p.kind, p.pn),
+    ensures
+        may_follow(cfg, tp, b, got_entry(cfg, tp, a, d, p)),
+{
+    hide(removed);
+    reveal(takes);
+    reveal(got_ok);
+    let (off, gen) = choose|off: nat, gen: nat| #[trigger] got_ok(cfg, tp, a, d, off, gen, a.len(), p);
+    let key = choose|key: SpecKeyPair| #[trigger] may_take(cfg, tp, a, d, off, gen, a.len(), p, key) && (removed(a, d, off, a.len(), p.kind,
+        key) matches Ok((Some(q), _)) && q == p);
+    lemma_take_later(cfg, tp, a, b, d, off, gen, p, key);
+    assert(removed(b, d, off, a.len(), p.kind, key) == removed(a, d, off, a.len(), p.kind, key)) by {
+        reveal(removed);
+    }
+}
+
+pub proof fn lemma_bad_later(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, code: u64, p: SpecPlain)
+    requires
+        a.len() > 0,
+        gots_of(a, b, d),
+        refuses(cfg, tp, a, d, code, p),
+        !was_got(b, p.kind, p.pn),
+    ensures
+        may_follow(cfg, tp, b, bad_entry(cfg, tp, a, d, code, p)),
+{
+    hide(removed);
+    hide(is_bad);
+    reveal(refuses);
+    reveal(bad_ok);
+    let (off, gen) = choose|off: nat, gen: nat| #[trigger] bad_ok(cfg, tp, a, d, off, gen, a.len(), code, p);
+    let key = choose|key: SpecKeyPair| #[trigger] may_take(cfg, tp, a, d, off, gen, a.len(), p, key) && is_bad(removed(a, d, off, a.len(), p.kind, key), gen, code,
+        p);
+    lemma_take_later(cfg, tp, a, b, d, off, gen, p, key);
+    assert(removed(b, d, off, a.len(), p.kind, key) == removed(a, d, off, a.len(), p.kind, key)) by {
+        reveal(removed);
+    }
+}
+
+pub proof fn lemma_gots_refl(a: Seq<TlsCall>, d: Seq<u8>)
+    ensures
+        gots_of(a, a, d),
+{
+    reveal(gots_of);
+    lemma_ext_refl(a);
+}
+
+/// The packets of `ps` marked by `took` are of `d`, none taken before, no two of one number: they give a valid log.
+#[verifier::spinoff_prover]
+pub proof fn lemma_took_run(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        acts_ok(cfg, tp, a),
+        a.len() > 0,
+        took.len() <= ps.len(),
+        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> takes(cfg, tp, a, d, ps[i]) && !was_got(a, ps[i].kind, ps[i].pn),
+        forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
+            && ps[i].pn == ps[j].pn),
+    ensures
+        ({
+            let b = got_run(cfg, tp, a, d, ps, took);
+            &&& acts_ok(cfg, tp, b)
+            &&& gots_of(a, b, d)
+            &&& forall|k: PacketKind, pn: u64| #[trigger] was_got(b, k, pn) <==> was_got(a, k, pn) || took_pn(ps, took, k, pn)
+            &&& forall|k: PacketKind| #[trigger] got_crypto(b, k) == got_crypto(a, k) + taken_crypto(ps, took, k)
+        }),
+    decreases took.len(),
+{
+    hide(got_entry);
+    hide(may_follow);
+    let b = got_run(cfg, tp, a, d, ps, took);
+    if took.len() == 0 {
+        lemma_gots_refl(a, d);
+        assert forall|k: PacketKind| #[trigger] got_crypto(b, k) == got_crypto(a, k) + taken_crypto(ps, took, k) by {
+            assert(got_crypto(a, k) + Seq::<(nat, Seq<u8>)>::empty() =~= got_crypto(a, k));
+        }
+    } else {
+        let t = took.drop_last();
+        let n = took.len() - 1;
+        let c = got_run(cfg, tp, a, d, ps, t);
+        assert forall|i: int| 0 <= i < t.len() && #[trigger] t[i] implies takes(cfg, tp, a, d, ps[i]) && !was_got(a, ps[i].kind, ps[i].pn) by {
+            assert(took[i]);
+        }
+        assert forall|i: int, j: int| 0 <= i < j < t.len() && #[trigger] t[i] && #[trigger] t[j] implies !(ps[i].kind == ps[j].kind
+            && ps[i].pn == ps[j].pn) by {
+            assert(took[i] && took[j]);
+        }
+        lemma_took_run(cfg, tp, a, d, ps, t);
+        assert forall|k: PacketKind, pn: u64| #[trigger] took_pn(ps, took, k, pn) <==> took_pn(ps, t, k, pn) || (took[n] && ps[n].kind == k
+            && ps[n].pn == pn) by {
+            if took_pn(ps, t, k, pn) {
+                let i = choose|i: int| 0 <= i < t.len() && #[trigger] t[i] && ps[i].kind == k && ps[i].pn == pn;
+                assert(took[i]);
+            }
+            if took_pn(ps, took, k, pn) {
+                let i = choose|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind == k && ps[i].pn == pn;
+                if i < n {
+                    assert(t[i]);
+                }
+            }
+        }
+        if took[n] {
+            let p = ps[n];
+            let e = got_entry(cfg, tp, a, d, p);
+            assert(!took_pn(ps, t, p.kind, p.pn)) by {
+                if took_pn(ps, t, p.kind, p.pn) {
+                    let i = choose|i: int| 0 <= i < t.len() && #[trigger] t[i] && ps[i].kind == p.kind && ps[i].pn == p.pn;
+                    assert(took[i] && took[n]);
+                }
+            }
+            lemma_got_later(cfg, tp, a, c, d, p);
+            lemma_acts_push(cfg, tp, c, e);
+            assert(e matches TlsCall::Got { d: x, p: q, .. } && x == d && q == p) by {
+                reveal(got_entry);
+            }
+            lemma_got_push(c, e);
+            lemma_gots_push(a, c, d, e);
+            assert forall|k: PacketKind| #[trigger] got_crypto(b, k) == got_crypto(a, k) + taken_crypto(ps, took, k) by {
+                assert(got_crypto(a, k) + taken_crypto(ps, t, k) + crypto_chunks(p.frames) =~= got_crypto(a, k) + (taken_crypto(ps, t, k)
+                    + crypto_chunks(p.frames)));
+                assert(got_crypto(c, k) + Seq::<(nat, Seq<u8>)>::empty() =~= got_crypto(c, k));
+            }
+        }
+    }
+}
+
+proof fn lemma_gots_push(a: Seq<TlsCall>, c: Seq<TlsCall>, d: Seq<u8>, e: TlsCall)
+    requires
+        gots_of(a, c, d),
+        got_from(e, d),
+    ensures
+        gots_of(a, c.push(e), d),
+{
+    reveal(gots_of);
+    reveal(log_ext);
+    let b = c.push(e);
+    assert forall|i: int| 0 <= i < a.len() implies b[i] == #[trigger] a[i] by {
+        assert(c[i] == a[i]);
+    }
+    assert forall|i: int| a.len() <= i < b.len() implies got_from(#[trigger] b[i], d) by {
+        if i < c.len() {
+            assert(b[i] == c[i]);
+        }
+    }
+}
+
+/// `b` is `a` and then packets of `d`, taken or refused.
+#[verifier::opaque]
+pub open spec fn rx_ext(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>) -> bool {
+    &&& log_ext(a, b)
+    &&& forall|i: int| a.len() <= i < b.len() ==> rx_from(#[trigger] b[i], d)
+}
+
+/// Entry `e` is a packet of `d`, taken or refused.
+pub open spec fn rx_from(e: TlsCall, d: Seq<u8>) -> bool {
+    ||| got_from(e, d)
+    ||| e matches TlsCall::Bad { d: x, .. } && x == d
+}
+
+/// Entry `e` is why a connection that had sent `sent` closed with `code`: a packet's frames, or the packet itself.
+pub open spec fn closes_for(sent: Seq<quic::datagram::SpecOutDatagram>, e: TlsCall, code: u64) -> bool {
+    ||| e matches TlsCall::Got { p, .. } && packet_refused(sent, p, code)
+    ||| e matches TlsCall::Bad { code: x, .. } && x == code
+}
+
+/// The log over the datagram `d`, from `o` to `n`: entries of `d` only, and if the datagram closed the connection, the reason.
+#[verifier::opaque]
+pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> bool {
+    &&& rx_ext(o.log, n.log, d)
+    &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
+        && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c))
+}
+
+/// `sent` and the log's new entries give the reason a connection closed.
+pub open spec fn reason_in(sent: Seq<quic::datagram::SpecOutDatagram>, a: Seq<TlsCall>, b: Seq<TlsCall>, code: u64) -> bool {
+    exists|i: int| a.len() <= i < b.len() && closes_for(sent, #[trigger] b[i], code)
+}
+
+/// The log of the connection the client's datagram `d` opened, before TLS's first step: its first Destination Connection
+/// ID, then `d`'s packets; and why it closed, if it did.
+#[verifier::opaque]
+pub open spec fn born_logged(n: SpecQuicServer, d: Seq<u8>) -> bool {
+    let a = seq![TlsCall::Born { odcid: crate::cids::initial_od(d)->Some_0 }];
+    let c = n.h3s.conn;
+    &&& rx_ext(a, n.log, d)
+    &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app && reason_in(Seq::empty(), a, n.log, x))
+}
+
+} // verus!

@@ -65,7 +65,7 @@ fn a2_bodies() {
         Some(vec![0x0403, 0x0503, 0x0603, 0x0203, 0x0804, 0x0805, 0x0806])
     );
     assert_eq!(parse_alpn(&b(EXT_ALPN)), Some(vec![b"alpn".to_vec()]));
-    assert_eq!(parse_server_name(&b(EXT_SERVER_NAME)), Some(Some(b"example.com".to_vec())));
+    assert_eq!(parse_server_name(&b(EXT_SERVER_NAME)), Some((Some(b"example.com".to_vec()), false)));
     let x = hex("9370b2c9caa47fbabaf4559fedba753de171fa71f50f1ce15d43e994ec74d748");
     assert_eq!(b(EXT_KEY_SHARE).len(), 38);
     assert_eq!(parse_key_shares(&b(EXT_KEY_SHARE)), Some(vec![ks_entry(0x1d, &x)]));
@@ -96,7 +96,7 @@ fn curl_bodies() {
         parse_alpn(&b(EXT_ALPN)),
         Some(vec![b"h3".to_vec(), b"h3-29".to_vec()])
     );
-    assert_eq!(parse_server_name(&b(EXT_SERVER_NAME)), Some(Some(b"localhost".to_vec())));
+    assert_eq!(parse_server_name(&b(EXT_SERVER_NAME)), Some((Some(b"localhost".to_vec()), false)));
     assert_eq!(parse_psk_modes(&b(EXT_PSK_KEY_EXCHANGE_MODES)), Some(vec![1]));
     let k = parse_key_shares(&b(EXT_KEY_SHARE)).unwrap();
     let shape: Vec<(u16, usize)> = k.iter().map(|e| (e.group, e.key_exchange.len())).collect();
@@ -223,9 +223,10 @@ fn alpn_bounds() {
 #[test]
 fn server_name_bounds() {
     let sn = |c: &[u8]| parse_server_name(&vec2(c));
-    assert_eq!(parse_server_name(&hex("0005 01 0002 abcd")), Some(None));
-    assert_eq!(parse_server_name(&hex("0003 01 0000")), Some(None));
-    assert_eq!(sn(&hex("00 0001 61")), Some(Some(b"a".to_vec())));
+    let one = |h: &[u8]| Some((Some(h.to_vec()), false));
+    assert_eq!(parse_server_name(&hex("0005 01 0002 abcd")), Some((None, false)));
+    assert_eq!(parse_server_name(&hex("0003 01 0000")), Some((None, false)));
+    assert_eq!(sn(&hex("00 0001 61")), one(b"a"));
     for b in [
         "",
         "0000",
@@ -249,21 +250,26 @@ fn server_name_bounds() {
     let mut e = vec![0u8];
     e.extend(vec2(&big));
     assert_eq!(e.len(), 65535);
-    assert_eq!(sn(&e), Some(Some(big.clone())));
+    assert_eq!(sn(&e), one(&big));
     // one more byte: inner overruns outer
     let mut e = vec![0u8];
     e.extend(vec2_claim(65533, &big));
     assert_eq!(parse_server_name(&vec2_claim(65535, &e)), None);
-    // a second host_name is rejected; unknown types are skipped; validation covers the whole list
+    // unknown types are skipped; a second host_name is reported beside the first; validation covers the whole list
     assert_eq!(
         sn(&hex("07 0001 aa 00 0001 61")),
-        Some(Some(b"a".to_vec()))
+        one(b"a")
     );
-    assert_eq!(sn(&hex("00 0001 61 00 0001 62")), None);
+    let two = Some((Some(b"a".to_vec()), true));
+    assert_eq!(sn(&hex("00 0001 61 00 0001 62")), two);
+    assert_eq!(sn(&hex("00 0001 61 00 0001 61")), two);
+    assert_eq!(sn(&hex("00 0001 61 07 0001 aa 00 0001 62 00 0001 63")), two);
+    assert_eq!(sn(&hex("07 0001 aa 07 0001 bb")), Some((None, false)));
+    assert_eq!(sn(&hex("00 0001 61 00 0000")), None);
     assert_eq!(sn(&hex("00 0001 61 00 0002 62")), None);
     assert_eq!(sn(&hex("00 0001 61 07")), None);
     // unknown type, empty body, then a host_name
-    assert_eq!(sn(&hex("07 0000 00 0001 61")), Some(Some(b"a".to_vec())));
+    assert_eq!(sn(&hex("07 0000 00 0001 61")), one(b"a"));
 }
 
 #[test]
@@ -395,6 +401,6 @@ fn r4_bodies() {
     assert_eq!(psk.len(), 221);
     assert!(offered_psks_ok(&psk));
     assert!(early_data_ok(&body(R4_CH, EXT_EARLY_DATA)));
-    assert_eq!(parse_server_name(&body(R4_CH, EXT_SERVER_NAME)), Some(Some(b"server".to_vec())));
+    assert_eq!(parse_server_name(&body(R4_CH, EXT_SERVER_NAME)), Some((Some(b"server".to_vec()), false)));
     assert_eq!(bodies(R4_CH).last().unwrap().0, EXT_PRE_SHARED_KEY);
 }

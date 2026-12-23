@@ -24,7 +24,7 @@ use quic::api_spec::p10a::{
 #[allow(unused_imports)]
 use quic::api_spec::p10a::{Admission, Token};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{hs_dl_kept, hs_open};
+use quictls::api::{hs_dl_kept, hs_open, key_carried};
 #[allow(unused_imports)]
 use quic::datagram::{PathId, MAX_DATAGRAM};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
@@ -96,7 +96,9 @@ pub struct SpecConfig {
 pub enum Ev {
     Recv { now: u64, from: Addr, bytes: Seq<u8> },
     Sent { now: u64, to: Addr, bytes: Seq<u8>, ok: bool },
-    Clock { read: u64, now: u64 },
+    /// A turn's clock read. `slept`: the turn waited for a datagram first, at most until the time given (`Some(None)`: with
+    /// no limit); `None`: it did not wait.
+    Clock { read: u64, now: u64, slept: Option<Option<u64>> },
     Rand { bytes: Seq<u8> },
     Start { cfg: SpecConfig },
     DfRequested { ok: bool },
@@ -196,7 +198,7 @@ pub open spec fn all_ended(s: SpecServer) -> bool {
 /// the DF request's result changes nothing else. Every other part of the view is unchanged.
 pub open spec fn observe_ok(old: SpecServer, e: Ev, new: SpecServer) -> bool {
     &&& match e {
-        Ev::Clock { read, now } => now == (if read > old.last_now { read } else { old.last_now }) && new.last_now == now,
+        Ev::Clock { read, now, .. } => now == (if read > old.last_now { read } else { old.last_now }) && new.last_now == now,
         Ev::Rand { .. } => new.last_now == old.last_now,
         Ev::DfRequested { .. } => new.last_now == old.last_now,
         Ev::Stop => new.last_now == old.last_now,
@@ -205,15 +207,23 @@ pub open spec fn observe_ok(old: SpecServer, e: Ev, new: SpecServer) -> bool {
     &&& new == SpecServer { hist: old.hist.push(e), last_now: new.last_now, stop: old.stop || e is Stop, ..old }
 }
 
-/// The frame of a unit touching `slot` (Review Focus 2): every other slot keeps its view, `mem_len`, addresses and
-/// timer; with `None`, every slot does.
+/// The two rings hold the same slots but for `slot`.
+#[verifier::opaque]
+pub open spec fn backlog_kept(a: Seq<ConnId>, b: Seq<ConnId>, slot: Option<ConnId>) -> bool {
+    forall|c: ConnId| slot != Some(c) ==> (#[trigger] b.contains(c) <==> a.contains(c))
+}
+
+/// The frame of a unit touching `slot` (Review Focus 2): every other slot keeps its view, `mem_len`, addresses,
+/// timer and place in the backlog; with `None`, every slot does. The clock and the configuration stay.
 pub open spec fn units_frame(old: SpecServer, new: SpecServer, slot: Option<ConnId>) -> bool {
     &&& forall|c: ConnId| slot != Some(c) ==> (#[trigger] new.slots.contains_key(c) <==> old.slots.contains_key(c))
     &&& forall|c: ConnId|
         slot != Some(c) && #[trigger] old.slots.contains_key(c) ==> new.slots[c] == old.slots[c]
     &&& forall|c: ConnId| slot != Some(c) ==> (#[trigger] new.timers.contains_key(c) <==> old.timers.contains_key(c))
     &&& forall|c: ConnId| slot != Some(c) && #[trigger] old.timers.contains_key(c) ==> new.timers[c] == old.timers[c]
+    &&& new.backlog == old.backlog || backlog_kept(old.backlog, new.backlog, slot)
     &&& new.cfg == old.cfg
+    &&& new.last_now == old.last_now
     &&& new.stop == old.stop
 }
 
@@ -404,10 +414,11 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         SpecRoute::NewInitial => initial_ok(old, d, from, now, rnd, new),
         SpecRoute::VersionNegotiation(v) => units_frame(old, new, None) && new.slots == old.slots && new.hist.len()
             == recv.len() + 1 && new.hist.take(recv.len() as int) == recv && (new.hist.last() matches Ev::Sent {
+            now: t,
             to,
             bytes,
             ..
-        } && to == from && bytes == v),
+        } && t == now && to == from && bytes == v),
         SpecRoute::Reset(c) => new.hist == recv && if old.slots.contains_key(c) {
             new.slots.contains_key(c) && units_frame(old, new, Some(c)) && new.slots[c].addrs == old.slots[c].addrs
                 && new.slots[c].started == old.slots[c].started && exists|ev: Seq<AppEvent>| #[trigger]
@@ -419,6 +430,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
                 Seq::empty(),
                 ev,
             ) && h3s_held_ok(new.slots[c].q.h3s) && hs_dl_kept(old.slots[c].q, new.slots[c].q)
+                && key_carried(old.slots[c].q, new.slots[c].q)
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
@@ -533,7 +545,7 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
             new.slots[c].q,
             ev,
         ) && units_frame(old, new, Some(c)) && new.hist == old.hist && new.route == old.route
-            && new.slots[c].started == old.slots[c].started,
+            && new.slots[c].started == old.slots[c].started && new.slots[c].addrs == old.slots[c].addrs,
         Unit::Pump { now, rnd } => exists|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
             old.backlog.contains(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] pump_step(
             old.slots[c].q,
@@ -543,7 +555,7 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
             ev,
             prog,
         ) && units_frame(old, new, Some(c)) && new.hist == old.hist && new.route == old.route
-            && new.slots[c].started == old.slots[c].started,
+            && new.slots[c].started == old.slots[c].started && new.slots[c].addrs == old.slots[c].addrs,
         Unit::Transmit { slot, now } => sent_ok(old, slot, now, new),
         Unit::Observe { e } => observe_ok(old, e, new),
         Unit::Slot { c } => slot_step(old, c, new),
@@ -674,7 +686,7 @@ pub open spec fn slot_step(old: SpecServer, c: ConnId, new: SpecServer) -> bool 
 pub open spec fn turn_events_ok(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64) -> bool {
     &&& h1.len() > h0.len()
     &&& h1.take(h0.len() as int) == h0
-    &&& h1[h0.len() as int] matches Ev::Clock { read, now } && now == if read > last_now { read } else { last_now }
+    &&& h1[h0.len() as int] matches Ev::Clock { read, now, .. } && now == if read > last_now { read } else { last_now }
     &&& forall|i: int, j: int|
         h0.len() < i < j < h1.len() && #[trigger] h1[i] is Recv && #[trigger] h1[j] is Recv ==> false
     &&& forall|i: int, j: int|
@@ -686,13 +698,53 @@ pub open spec fn turn_events_ok(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64) -> bool
 // The run, and T1-T6
 // =====================================================================================================================
 
+/// The view boot builds: no connection, no timer, no backlog, an empty table, the clock at 0.
+pub open spec fn first_view(s: SpecServer) -> bool {
+    &&& s.slots == Map::<ConnId, SpecSlot>::empty()
+    &&& s.timers == Map::<ConnId, u64>::empty()
+    &&& s.backlog == Seq::<ConnId>::empty()
+    &&& s.route == quic::api::route::route_empty()
+    &&& s.last_now == 0
+}
+
+/// Unit `u` runs at the turn's clock (the last one read), on the random pool the turn drew just before it: its
+/// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`).
+pub open spec fn unit_in_turn(old: SpecServer, u: Unit) -> bool {
+    match u {
+        Unit::Datagram { now, rnd, .. } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
+        Unit::Timer { now, rnd } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
+        Unit::Pump { now, rnd } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
+        Unit::Transmit { now, .. } => now == old.last_now && clock_read(old.hist),
+        Unit::Part { now, .. } => now == old.last_now && clock_read(old.hist),
+        Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && pool_drawn(old.hist, pool),
+        Unit::Deferred { pool } => pool_drawn(old.hist, pool),
+        Unit::Observe { .. } => true,
+        Unit::Slot { .. } => true,
+    }
+}
+
+/// The clock was read in `h`.
+pub open spec fn clock_read(h: Seq<Ev>) -> bool {
+    exists|i: int| 0 <= i < h.len() && #[trigger] h[i] is Clock
+}
+
+/// `pool` is what the last event of `h` drew.
+pub open spec fn pool_drawn(h: Seq<Ev>, pool: Seq<u8>) -> bool {
+    h.len() > 0 && h.last() == (Ev::Rand { bytes: pool })
+}
+
+pub open spec fn rnd_drawn(h: Seq<Ev>, rnd: SpecRand) -> bool {
+    exists|p: Seq<u8>, p2: Seq<u8>| pool_drawn(h, p) && #[trigger] drawn_pool(p2, p) && rnd == crate::io::rand_of(p2)
+}
+
 /// `run` (the server's views, `run.len() == units.len() + 1`) explains `h`: it starts booted with `cfg` (history
 /// `[Start { cfg }]`, no slot), each step is one unit, and the last view's history is `h`.
 pub open spec fn run_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     &&& run.len() == units.len() + 1
     &&& run[0].hist == seq![Ev::Start { cfg }]
     &&& run[0].cfg == cfg
-    &&& run[0].slots == Map::<ConnId, SpecSlot>::empty()
+    &&& first_view(run[0])
+    &&& forall|i: int| 0 <= i < units.len() ==> unit_in_turn(run[i], #[trigger] units[i])
     &&& forall|i: int| 0 <= i < units.len() ==> unit_ok(run[i], #[trigger] units[i], run[i + 1])
     &&& forall|i: int| 0 <= i < units.len() ==> (#[trigger] run[i + 1]).hist.take(run[i].hist.len() as int)
         == run[i].hist
@@ -735,7 +787,7 @@ pub open spec fn conn_moved(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicS
     ||| request_answered(names, a, b)
     ||| exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
         quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), ev)
-        && h3s_held_ok(b.h3s) && hs_dl_kept(a, b)
+        && h3s_held_ok(b.h3s) && hs_dl_kept(a, b) && key_carried(a, b)
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
     ||| exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(a, b, ev)
@@ -779,6 +831,7 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& requests_ok(run)  // C34
     &&& answers_ok(run)  // every byte sent on a request stream
     &&& handshakes_ok(run, units)  // the handshake deadline
+    &&& crate::phases::keys_ok(run)  // the 1-RTT keys
 }
 
 /// C34 (ruling COORD-R6), per view: every request a connection's h3 lets the application answer is held for it
@@ -966,12 +1019,13 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     requires
         s0.hist == seq![Ev::Start { cfg }],
         s0.cfg == cfg,
-        s0.slots == Map::<ConnId, SpecSlot>::empty(),
+        first_view(s0),
     ensures
         server_ok(seq![Ev::Start { cfg }], cfg),
 {
     let run = seq![s0];
     let units = Seq::<Unit>::empty();
+    crate::phases::lemma_keys_boot(s0);
     reveal(route_ok);
     reveal(conn_ok);
     reveal(admission_ok);
@@ -1014,10 +1068,11 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     requires
         s0.hist == seq![Ev::Start { cfg }],
         s0.cfg == cfg,
-        s0.slots == Map::<ConnId, SpecSlot>::empty(),
+        first_view(s0),
     ensures
         server_ok_run(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()),
 {
+    crate::phases::lemma_keys_boot(s0);
     reveal(route_ok);
     reveal(conn_ok);
     reveal(admission_ok);
@@ -1110,6 +1165,11 @@ pub proof fn lemma_run_observe(
             assert(new.hist.take(last.hist.len() as int) =~= last.hist);
         }
     }
+    assert forall|i: int| 0 <= i < units2.len() implies unit_in_turn(run2[i], #[trigger] units2[i]) by {
+        if i < n {
+            assert(run2[i] == run[i] && units2[i] == units[i]);
+        }
+    }
     assert(run_ok(new.hist, cfg, run2, units2));
     assert forall|i: int| #![trigger units2[i]] 0 <= i < units2.len() implies (units2[i] matches Unit::Datagram {
         d,
@@ -1158,6 +1218,7 @@ pub proof fn lemma_run_observe(
             assert(run2[i] == run[i]);
         }
     }
+    crate::phases::lemma_keys_same(run, new);
     reveal(answers_ok);
     assert(slots_answered(last));
     assert forall|i: int| 0 <= i < run2.len() implies #[trigger] slots_answered(run2[i]) by {
@@ -1173,7 +1234,7 @@ pub proof fn lemma_server_ok_boot_observe(cfg: SpecConfig, s0: SpecServer, e: Ev
     requires
         s0.hist == seq![Ev::Start { cfg }],
         s0.cfg == cfg,
-        s0.slots == Map::<ConnId, SpecSlot>::empty(),
+        first_view(s0),
         observe_ok(s0, e, s1),
     ensures
         server_ok(s1.hist, cfg),
@@ -1191,14 +1252,13 @@ pub proof fn lemma_turn_satisfiable(cfg: SpecConfig, s0: SpecServer)
     requires
         s0.hist == seq![Ev::Start { cfg }],
         s0.cfg == cfg,
-        s0.slots == Map::<ConnId, SpecSlot>::empty(),
-        s0.last_now == 0,
+        first_view(s0),
     ensures
         server_ok(seq![Ev::Start { cfg }], cfg),
-        server_ok(seq![Ev::Start { cfg }, Ev::Clock { read: 0, now: 0 }], cfg),
-        turn_events_ok(seq![Ev::Start { cfg }], seq![Ev::Start { cfg }, Ev::Clock { read: 0, now: 0 }], 0),
+        server_ok(seq![Ev::Start { cfg }, Ev::Clock { read: 0, now: 0, slept: None }], cfg),
+        turn_events_ok(seq![Ev::Start { cfg }], seq![Ev::Start { cfg }, Ev::Clock { read: 0, now: 0, slept: None }], 0),
 {
-    let e = Ev::Clock { read: 0, now: 0 };
+    let e = Ev::Clock { read: 0, now: 0, slept: None };
     let s1 = SpecServer { hist: s0.hist.push(e), last_now: 0, ..s0 };
     lemma_server_ok_boot(cfg, s0);
     lemma_server_ok_boot_observe(cfg, s0, e, s1);
@@ -1263,6 +1323,28 @@ proof fn lemma_log2_mono(a: nat, b: nat)
     if a > 1 {
         lemma_log2_mono(a / 2, b / 2);
     }
+}
+
+/// `x_turn` at the largest size.
+pub proof fn lemma_x_turn_size(d_in: nat, d_out: nat, n: nat)
+    requires
+        n <= n_max(),
+    ensures
+        x_turn(d_in, d_out, n) <= x_turn(d_in, d_out, n_max()),
+{
+    lemma_log2_mono(n, n_max());
+    let b = c_turn_level();
+    assert(b * (log2(n) + 1) <= b * (log2(n_max()) + 1)) by (nonlinear_arith)
+        requires
+            log2(n) <= log2(n_max()),
+    ;
+    let x = c_turn_unit() + b * (log2(n) + 1);
+    let y = c_turn_unit() + b * (log2(n_max()) + 1);
+    let k = MAX_POLLS as nat + 2;
+    assert(k * x <= k * y) by (nonlinear_arith)
+        requires
+            x <= y,
+    ;
 }
 
 pub proof fn lemma_x_turn_max(d_in: nat, d_out: nat, n: nat)

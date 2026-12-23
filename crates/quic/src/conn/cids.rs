@@ -1102,7 +1102,7 @@ impl Connection {
     /// A live space can number no packet more, so the connection can send no word of its end.
     #[verifier::opaque]
     pub(super) open(super) spec fn pn_out(&self) -> bool {
-        exists|k: PacketKind| #[trigger] self.live(k) && self.pn_spent(k)
+        exists|k: PacketKind| #[trigger] self.tx_live(k) && self.pn_spent(k)
     }
 
     /// A connection Closed by what it received is `stranded`. It composes: a Closed connection keeps its paths and the
@@ -1118,13 +1118,13 @@ impl Connection {
 
     pub(super) proof fn lemma_spent_ground(&self, k: PacketKind)
         requires
-            self.live(k),
+            self.tx_live(k),
             self.pn_spent(k),
         ensures
             self.pn_out(),
     {
         reveal(Connection::pn_out);
-        assert(self.live(k) && self.pn_spent(k));
+        assert(self.tx_live(k) && self.pn_spent(k));
     }
 
     /// An op that keeps the phase, and what the grounds read, ends nothing.
@@ -1137,6 +1137,7 @@ impl Connection {
             c.live_i == o.live_i,
             c.live_h == o.live_h,
             c.complete == o.complete,
+            o.tx_open() ==> c.tx_open(),
         ensures
             Connection::rx_ended(o, c),
             Connection::tx_ended(o, c),
@@ -1146,8 +1147,9 @@ impl Connection {
         Connection::lemma_pns_sent(c, o);
         assert(forall|q: PathId| #[trigger] c.is_home(q) == o.is_home(q));
         if o.pn_out() {
-            let k = choose|k: PacketKind| #[trigger] o.live(k) && o.pn_spent(k);
-            assert(c.live(k) && c.pn_spent(k));
+            let k = choose|k: PacketKind| #[trigger] o.tx_live(k) && o.pn_spent(k);
+            assert(c.live(k) == o.live(k));
+            assert(c.tx_live(k) && c.pn_spent(k));
         }
     }
 
@@ -1573,7 +1575,11 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
-            f@ is PathChallenge ==> Connection::rx_quiet(*old(self), *final(self)),
+            f@ is PathChallenge ==> Connection::rx_hush(*old(self), *final(self)),
+            // §8.2.2, §19.17: the response is owed on the path the frame came on, with its data, once.
+            f@ matches SpecFrame::PathChallenge(y) ==> challenge_taken(old(self).paths.path(path), final(self).paths.path(path), y)
+                && kept(old(self).paths, final(self).paths, path),
+            f@ matches SpecFrame::PathResponse(y) ==> response_taken(old(self).paths, final(self).paths, y),
     {
         proof { reveal(parts::wf_parts); }
         match f {
@@ -1583,6 +1589,7 @@ impl Connection {
                 proof {
                     self.lemma_path_edit(s0, path);
                     self.lemma_dcids_same(s0, path);
+                    assert(s0.paths.path(path).challenges_rcvd.push(*d) == self.paths.path(path).challenges_rcvd);
                 }
             },
             Frame::PathResponse(d) => {
@@ -1613,6 +1620,9 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            paths_idle(old(self).paths, final(self).paths),
+            // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
+            response_data(old(self).paths, final(self).paths, data),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             // QC6CUT6-R7: `r` is the path this response newly validated, if any (§9.4's trigger).
@@ -1660,6 +1670,9 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            paths_idle(old(self).paths, final(self).paths),
+            // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
+            response_data(old(self).paths, final(self).paths, data),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r.1 == Some(q),
@@ -1741,6 +1754,9 @@ impl Connection {
             old(self).wf(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            paths_idle(old(self).paths, final(self).paths),
+            // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
+            response_data(old(self).paths, final(self).paths, data),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -2360,6 +2376,7 @@ impl Connection {
             !(f is Crypto),
             piece_of(f) matches Some(key) ==> pend_of(o.pend@, k).count(key) > 0,
             c == (Connection { hs_done: c.hs_done, peer_cids: c.peer_cids, pend: c.pend, ..o }),
+            o.tx_open() ==> c.tx_open(),
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.entries() == o.peer_cids.entries(),
@@ -2371,6 +2388,10 @@ impl Connection {
         reveal(parts::wf_parts); reveal(parts::wf_dcids);
         Connection::lemma_report_conn(o, c, k, f, c.pend@);
         Connection::lemma_parts_kept(o, c);
+        assert(c.wf_pn()) by {
+            reveal(parts::wf_pn);
+            assert(o.wf_pn());
+        }
         Connection::lemma_rx_measure_le(o, c);
     }
 
@@ -2385,6 +2406,7 @@ impl Connection {
             !(f is Crypto),
             piece_of(f) matches Some(key) ==> pend_of(o.pend@, k).count(key) > 0,
             c == (Connection { hs_done: c.hs_done, peer_cids: c.peer_cids, local_cids: c.local_cids, pend: c.pend, ..o }),
+            o.tx_open() ==> c.tx_open(),
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.entries() == o.peer_cids.entries(),
@@ -2401,6 +2423,10 @@ impl Connection {
         reveal(parts::wf_parts); reveal(parts::wf_dcids);
         Connection::lemma_report_conn(o, c, k, f, c.pend@);
         Connection::lemma_parts_kept(o, c);
+        assert(c.wf_pn()) by {
+            reveal(parts::wf_pn);
+            assert(o.wf_pn());
+        }
         Connection::lemma_rx_measure_le(o, c);
     }
 
@@ -2508,7 +2534,8 @@ fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): 
 // ---- QC6-CUT: the handlers on a record's descriptor (`RecFrame`), what the pump reports: twins of the `_b` handlers above.
 impl Connection {
     /// What reporting one record descriptor writes: the streams, the CRYPTO send contexts, the HANDSHAKE_DONE state,
-    /// the connection-ID tables and `pend`; every other field is as it was (the frame `backlog_step` keeps).
+    /// the connection-ID tables and `pend`; every other field is as it was (the frame `backlog_step` keeps), and the
+    /// 1-RTT level that may send stays open.
     #[verifier::opaque]
     pub(super) open(super) spec fn rec_kept(o: Connection, c: Connection) -> bool {
         &&& done_kept(o.hs_done, c.hs_done)
@@ -2524,6 +2551,8 @@ impl Connection {
             pend: c.pend,
             ..o
         })
+        &&& o.tx_open() ==> c.tx_open()
+        &&& c.written_same(o)
     }
 
     /// `rec_kept` leaves `rs` as it was.

@@ -76,6 +76,7 @@ pub open spec fn base_ok(old: SpecServer, base: SpecServer, c: ConnId) -> bool {
     &&& forall|d: ConnId| d != c && #[trigger] old.slots.contains_key(d) ==> base.slots[d] == old.slots[d]
     &&& forall|d: ConnId| d != c ==> (#[trigger] base.timers.contains_key(d) <==> old.timers.contains_key(d))
     &&& forall|d: ConnId| d != c && #[trigger] old.timers.contains_key(d) ==> base.timers[d] == old.timers[d]
+    &&& backlog_kept(old.backlog, base.backlog, Some(c))
 }
 
 /// The removal's premises: droppable, its timer gone, its table entries dropped, and the ring not naming it.

@@ -1,0 +1,558 @@
+//! RFC 9000 §8.2.2, §8.2.3, §19.17 over a datagram (req-11): what the path table took of the PATH_CHALLENGE and
+//! PATH_RESPONSE frames of the packets it processed. A packet may be dropped (its DCID, `gate_packet`), so the statement
+//! names the packets taken (`took`): exactly those whose numbers were recorded (§13.1). Of their frames, in order, every
+//! PATH_CHALLENGE is recorded on the path the datagram came on and a response owed for each, up to `MAX_RESPONSES`; no
+//! other path gains one; and a path newly validated (but the handshake's, which a Handshake packet validates, §8.1) had
+//! a sent challenge that one of the PATH_RESPONSEs answers, whatever path that frame came on.
+use super::*;
+
+verus! {
+
+/// Path `q` of `o`, a fresh one if the table has none.
+pub open spec fn known_path(o: crate::path::Paths, q: PathId) -> SpecPath {
+    if o.has(q) { o.path(q) } else { crate::path::fresh_path(q) }
+}
+
+pub open spec fn data_views(s: Seq<[u8; 8]>) -> Seq<Seq<u8>> {
+    s.map_values(|a: [u8; 8]| a@)
+}
+
+/// The data of the PATH_CHALLENGEs of `fs`, in order.
+pub open spec fn challenges_in(fs: Seq<SpecFrame>) -> Seq<Seq<u8>>
+    decreases fs.len(),
+{
+    if fs.len() == 0 {
+        Seq::empty()
+    } else {
+        match fs.last() {
+            SpecFrame::PathChallenge(y) => challenges_in(fs.drop_last()).push(y),
+            _ => challenges_in(fs.drop_last()),
+        }
+    }
+}
+
+/// The first `MAX_RESPONSES`: a path owes no more at a time (the peer retransmits, RFC 9000 §8.2.1).
+pub open spec fn owed_cap(s: Seq<Seq<u8>>) -> Seq<Seq<u8>> {
+    if s.len() <= MAX_RESPONSES { s } else { s.take(MAX_RESPONSES as int) }
+}
+
+/// A PATH_RESPONSE of `fs` carries the data of `p`'s sent challenge (§8.2.3).
+pub open spec fn answered_in(p: SpecPath, fs: Seq<SpecFrame>) -> bool {
+    exists|j: int| 0 <= j < fs.len() && (#[trigger] fs[j] matches SpecFrame::PathResponse(y) && (p.challenge matches Some((d, _, _))
+        && d@ == y) && !p.owed)
+}
+
+/// `r`'s sent challenge, if any, is `p`'s: one drawn since is owed.
+pub open spec fn chal_same(p: SpecPath, r: SpecPath) -> bool {
+    r.challenge is Some && !r.owed ==> p.challenge == r.challenge && !p.owed
+}
+
+/// A path `p` left alone by the PATH frames' rules: nothing recorded, nothing owed, no new sent challenge.
+pub open spec fn path_idle(p: SpecPath, r: SpecPath) -> bool {
+    &&& r.challenges_rcvd == p.challenges_rcvd
+    &&& r.responses == p.responses
+    &&& chal_same(p, r)
+}
+
+pub open spec fn paths_idle(o: crate::path::Paths, c: crate::path::Paths) -> bool {
+    forall|q: PathId| #[trigger] c.has(q) ==> path_idle(known_path(o, q), c.path(q))
+}
+
+/// Path `p` became `r` by the frames `fs`, whose challenges `ch` came on it; `hs`: it may be validated otherwise.
+pub open spec fn path_took(p: SpecPath, r: SpecPath, ch: Seq<Seq<u8>>, fs: Seq<SpecFrame>, hs: bool) -> bool {
+    &&& data_views(r.challenges_rcvd) == data_views(p.challenges_rcvd) + ch
+    &&& data_views(r.responses) == owed_cap(data_views(p.responses) + ch)
+    &&& chal_same(p, r)
+    &&& !hs && r.state is Validated && !(p.state is Validated) ==> answered_in(p, fs)
+}
+
+/// The table `o` took the frames `fs`, received on `path`, and became `c`; `hs` is the handshake's path.
+#[verifier::opaque]
+pub open spec fn paths_took(o: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, fs: Seq<SpecFrame>) -> bool {
+    // No frame of a packet on an unknown path is taken: its packet adds the path first.
+    &&& !c.has(path) ==> fs.len() == 0
+    &&& forall|q: PathId| #[trigger] c.has(q) ==> path_took(known_path(o, q), c.path(q), if q == path {
+        challenges_in(fs)
+    } else {
+        Seq::empty()
+    }, fs, q == hs)
+}
+
+/// The frames of the packets of `ps` that `took` marks, in order.
+pub open spec fn taken_frames(ps: Seq<SpecPlain>, took: Seq<bool>) -> Seq<SpecFrame>
+    decreases took.len(),
+{
+    if took.len() == 0 {
+        Seq::empty()
+    } else {
+        let n = took.len() - 1;
+        if took[n] { taken_frames(ps, took.drop_last()) + ps[n].frames } else { taken_frames(ps, took.drop_last()) }
+    }
+}
+
+/// Packet number `pn` of space `k` is one of the marked packets'.
+pub open spec fn took_pn(ps: Seq<SpecPlain>, took: Seq<bool>, k: PacketKind, pn: u64) -> bool {
+    exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind == k && ps[i].pn == pn
+}
+
+pub(super) proof fn lemma_challenges_cat(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
+    ensures
+        challenges_in(a + b) == challenges_in(a) + challenges_in(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+        assert(challenges_in(a) + challenges_in(b) =~= challenges_in(a));
+    } else {
+        lemma_challenges_cat(a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        assert(challenges_in(a + b) =~= challenges_in(a) + challenges_in(b));
+    }
+}
+
+proof fn lemma_cap_cat(x: Seq<Seq<u8>>, a: Seq<Seq<u8>>, b: Seq<Seq<u8>>)
+    ensures
+        owed_cap(owed_cap(x + a) + b) == owed_cap(x + (a + b)),
+{
+    assert(owed_cap(owed_cap(x + a) + b) =~= owed_cap(x + (a + b)));
+}
+
+/// Nothing taken: a table left alone took no frame. `wf` bounds the responses owed.
+pub proof fn lemma_took_idle_at(o: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId)
+    requires
+        forall|q: PathId| #[trigger] o.has(q) ==> o.path(q).responses.len() <= MAX_RESPONSES,
+        paths_idle(o, c),
+        forall|q: PathId| q != hs && #[trigger] c.has(q) && c.state_spec(q) is Validated ==> known_path(o, q).state is Validated,
+    ensures
+        paths_took(o, c, hs, path, Seq::empty()),
+{
+    reveal(paths_took);
+    assert(challenges_in(Seq::<SpecFrame>::empty()) =~= Seq::<Seq<u8>>::empty());
+    assert forall|q: PathId| #[trigger] c.has(q) implies path_took(known_path(o, q), c.path(q), Seq::empty(), Seq::empty(), q == hs) by {
+        let p = known_path(o, q);
+        assert(data_views(p.challenges_rcvd) + Seq::<Seq<u8>>::empty() =~= data_views(p.challenges_rcvd));
+        assert(data_views(p.responses) + Seq::<Seq<u8>>::empty() =~= data_views(p.responses));
+        assert(data_views(p.responses).len() == p.responses.len());
+        assert(c.state_spec(q) == c.path(q).state);
+    }
+}
+
+/// No packet taken: no frame.
+pub proof fn lemma_taken_none(ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i],
+    ensures
+        taken_frames(ps, took) == Seq::<SpecFrame>::empty(),
+    decreases took.len(),
+{
+    if took.len() > 0 {
+        assert forall|i: int| 0 <= i < took.drop_last().len() implies !#[trigger] took.drop_last()[i] by {
+            assert(!took[i]);
+        }
+        lemma_taken_none(ps, took.drop_last());
+    }
+}
+
+/// `lemma_took_idle_at` from a well-formed table.
+pub(super) proof fn lemma_took_idle(o: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId)
+    requires
+        o.wf(),
+        paths_idle(o, c),
+        forall|q: PathId| q != hs && #[trigger] c.has(q) && c.state_spec(q) is Validated ==> known_path(o, q).state is Validated,
+    ensures
+        paths_took(o, c, hs, path, Seq::empty()),
+{
+    o.lemma_wf();
+    assert forall|q: PathId| #[trigger] o.has(q) implies o.path(q).responses.len() <= MAX_RESPONSES by {
+        assert(crate::path::path_ok(o.path(q)));
+    }
+    lemma_took_idle_at(o, c, hs, path);
+}
+
+/// A PATH_CHALLENGE taken on `path`, every other path left.
+pub(super) proof fn lemma_took_challenge(o: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, y: Seq<u8>)
+    requires
+        o.wf(),
+        o.has(path),
+        kept(o, c, path),
+        challenge_taken(o.path(path), c.path(path), y),
+    ensures
+        paths_took(o, c, hs, path, seq![SpecFrame::PathChallenge(y)]),
+{
+    reveal(paths_took);
+    o.lemma_wf();
+    let fs = seq![SpecFrame::PathChallenge(y)];
+    assert(fs.drop_last() =~= Seq::<SpecFrame>::empty());
+    assert(challenges_in(fs.drop_last()) =~= Seq::<Seq<u8>>::empty());
+    assert(challenges_in(fs) =~= seq![y]);
+    let a = choose|a: [u8; 8]| a@ == y && c.path(path) == (SpecPath {
+        responses: if o.path(path).responses.len() < MAX_RESPONSES { o.path(path).responses.push(a) } else { o.path(path).responses },
+        challenges_rcvd: #[trigger] o.path(path).challenges_rcvd.push(a),
+        ..o.path(path)
+    });
+    assert forall|q: PathId| #[trigger] c.has(q) implies path_took(known_path(o, q), c.path(q), if q == path {
+        challenges_in(fs)
+    } else {
+        Seq::empty()
+    }, fs, q == hs) by {
+        let p = known_path(o, q);
+        assert(o.has(q));
+        assert(crate::path::path_ok(o.path(q)));
+        if q == path {
+            assert(data_views(p.challenges_rcvd.push(a)) =~= data_views(p.challenges_rcvd) + seq![y]);
+            if p.responses.len() < MAX_RESPONSES {
+                assert(data_views(p.responses.push(a)) =~= data_views(p.responses) + seq![y]);
+            } else {
+                assert(owed_cap(data_views(p.responses) + seq![y]) =~= data_views(p.responses));
+            }
+        } else {
+            assert(c.path(q) == o.path(q));
+            assert(data_views(p.challenges_rcvd) + Seq::<Seq<u8>>::empty() =~= data_views(p.challenges_rcvd));
+            assert(data_views(p.responses) + Seq::<Seq<u8>>::empty() =~= data_views(p.responses));
+        }
+    }
+}
+
+/// A frame that is no PATH_CHALLENGE: as nothing taken.
+pub(super) proof fn lemma_took_other(o: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, f: SpecFrame)
+    requires
+        paths_took(o, c, hs, path, Seq::empty()),
+        c.has(path),
+        !(f is PathChallenge),
+    ensures
+        paths_took(o, c, hs, path, seq![f]),
+{
+    reveal(paths_took);
+    let fs = seq![f];
+    assert(fs.drop_last() =~= Seq::<SpecFrame>::empty());
+    assert(fs.last() == f);
+    assert(challenges_in(fs) == challenges_in(Seq::<SpecFrame>::empty()));
+}
+
+/// A PATH_RESPONSE with data `y`: only paths whose sent challenge it answers are newly validated.
+pub(super) proof fn lemma_took_response(o: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, y: Seq<u8>)
+    requires
+        o.wf(),
+        c.ids() == o.ids(),
+        c.has(path),
+        paths_idle(o, c),
+        response_taken(o, c, y),
+    ensures
+        paths_took(o, c, hs, path, seq![SpecFrame::PathResponse(y)]),
+{
+    reveal(paths_took);
+    o.lemma_wf();
+    let fs = seq![SpecFrame::PathResponse(y)];
+    assert(fs.drop_last() =~= Seq::<SpecFrame>::empty());
+    assert(fs.last() == SpecFrame::PathResponse(y));
+    assert(challenges_in(fs.drop_last()) =~= Seq::<Seq<u8>>::empty());
+    assert(challenges_in(fs) =~= Seq::<Seq<u8>>::empty());
+    let a = choose|a: [u8; 8]| a@ == y && #[trigger] response_data(o, c, a);
+    assert forall|q: PathId| #[trigger] c.has(q) implies path_took(known_path(o, q), c.path(q), Seq::empty(), fs, q == hs) by {
+        let p = known_path(o, q);
+        assert(o.has(q));
+        assert(crate::path::path_ok(o.path(q)));
+        assert(data_views(p.challenges_rcvd) + Seq::<Seq<u8>>::empty() =~= data_views(p.challenges_rcvd));
+        assert(data_views(p.responses) + Seq::<Seq<u8>>::empty() =~= data_views(p.responses));
+        if c.path(q).state is Validated && !(p.state is Validated) {
+            assert(o.state_spec(q) == p.state && c.state_spec(q) == c.path(q).state);
+            assert(answers(o.path(q), a));
+            assert(fs[0] is PathResponse);
+        }
+    }
+}
+
+/// Frames taken one stretch after another. No path is ever removed.
+pub(super) proof fn lemma_took_cat(a: crate::path::Paths, b: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, f1: Seq<SpecFrame>, f2: Seq<SpecFrame>)
+    requires
+        paths_took(a, b, hs, path, f1),
+        paths_took(b, c, hs, path, f2),
+        forall|q: PathId| #[trigger] a.has(q) ==> b.has(q),
+        forall|q: PathId| #[trigger] b.has(q) ==> c.has(q),
+        forall|q: PathId| #[trigger] c.has(q) && !b.has(q) ==> !a.has(q),
+    ensures
+        paths_took(a, c, hs, path, f1 + f2),
+{
+    reveal(paths_took);
+    lemma_challenges_cat(f1, f2);
+    let fs = f1 + f2;
+    assert forall|q: PathId| #[trigger] c.has(q) implies path_took(known_path(a, q), c.path(q), if q == path {
+        challenges_in(fs)
+    } else {
+        Seq::empty()
+    }, fs, q == hs) by {
+        let (p, m, r) = (known_path(a, q), known_path(b, q), c.path(q));
+        let e = Seq::<Seq<u8>>::empty();
+        let h1 = if q == path { challenges_in(f1) } else { e };
+        let h2 = if q == path { challenges_in(f2) } else { e };
+        let h = if q == path { challenges_in(fs) } else { e };
+        assert(h =~= h1 + h2);
+        if b.has(q) {
+            assert(path_took(p, m, h1, f1, q == hs));
+        } else {
+            // Not in `b`, so not in `a`: fresh in both, and `f1` is empty if it is the datagram's.
+            assert(p == m);
+            assert(challenges_in(Seq::<SpecFrame>::empty()) =~= e);
+            assert(h1 =~= e) by {
+                if q == path {
+                    assert(f1 =~= Seq::<SpecFrame>::empty());
+                }
+            }
+            assert(h =~= h2);
+        }
+        assert(path_took(m, r, h2, f2, q == hs));
+        if b.has(q) {
+            assert((data_views(p.challenges_rcvd) + h1) + h2 =~= data_views(p.challenges_rcvd) + h);
+            lemma_cap_cat(data_views(p.responses), h1, h2);
+            if q != hs && r.state is Validated && !(p.state is Validated) {
+                if m.state is Validated {
+                    let j = choose|j: int| 0 <= j < f1.len() && (#[trigger] f1[j] matches SpecFrame::PathResponse(y) && (p.challenge
+                        matches Some((d, _, _)) && d@ == y) && !p.owed);
+                    assert(fs[j] == f1[j]);
+                } else {
+                    let j = choose|j: int| 0 <= j < f2.len() && (#[trigger] f2[j] matches SpecFrame::PathResponse(y) && (m.challenge
+                        matches Some((d, _, _)) && d@ == y) && !m.owed);
+                    assert(fs[f1.len() + j] == f2[j]);
+                }
+            }
+        }
+    }
+}
+
+impl Connection {
+    /// A frame that is no PATH frame, or no frame: the paths left alone.
+    pub(super) proof fn lemma_quiet_took(a: Connection, b: Connection, path: PathId, f: SpecFrame)
+        requires
+            a.paths.wf(),
+            Connection::rx_quiet(a, b),
+            b.paths.ids() == a.paths.ids(),
+        ensures
+            paths_took(a.paths, b.paths, a.hs_path, path, Seq::empty()),
+            a.paths.has(path) && !(f is PathChallenge) ==> paths_took(a.paths, b.paths, a.hs_path, path, seq![f]),
+    {
+        assert forall|q: PathId| q != a.hs_path && #[trigger] b.paths.has(q) && b.paths.state_spec(q) is Validated implies known_path(
+            a.paths, q).state is Validated by {
+            assert(a.paths.has(q));
+        }
+        lemma_took_idle(a.paths, b.paths, a.hs_path, path);
+        if a.paths.has(path) && !(f is PathChallenge) {
+            assert(b.paths.has(path));
+            lemma_took_other(a.paths, b.paths, a.hs_path, path, f);
+        }
+    }
+
+    /// The path admitted for a packet (`b`), then the packet.
+    pub(super) proof fn lemma_admit_took(a: Connection, b: Connection, c: Connection, path: PathId, p: SpecPlain, t: bool)
+        requires
+            Connection::packet_took(a, b, path, p, false),
+            Connection::packet_took(b, c, path, p, t),
+            b.hs_path == a.hs_path,
+            b.amp_grew(a),
+            c.amp_grew(b),
+        ensures
+            Connection::packet_took(a, c, path, p, t),
+    {
+        reveal(Connection::packet_took);
+        let f2 = if t { p.frames } else { Seq::<SpecFrame>::empty() };
+        lemma_took_cat(a.paths, b.paths, c.paths, a.hs_path, path, Seq::empty(), f2);
+        assert(Seq::<SpecFrame>::empty() + f2 =~= f2);
+        assert(b.recv(p.kind).received_pns() == a.recv(p.kind).received_pns());
+        assert forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == if t && k == p.kind {
+            a.recv(k).received_pns().insert(p.pn)
+        } else {
+            a.recv(k).received_pns()
+        } by {
+            assert(b.recv(k).received_pns() == a.recv(k).received_pns());
+        }
+    }
+
+    /// The frames, then the packet's record.
+    pub(super) proof fn lemma_packet_took(a: Connection, b: Connection, c: Connection, path: PathId, p: SpecPlain)
+        requires
+            paths_took(a.paths, b.paths, a.hs_path, path, p.frames),
+            paths_took(b.paths, c.paths, b.hs_path, path, Seq::empty()),
+            b.hs_path == a.hs_path,
+            b.paths.ids() == a.paths.ids(),
+            c.paths.ids() == b.paths.ids(),
+            forall|k: PacketKind| #[trigger] b.recv(k) == a.recv(k),
+            forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == if k == p.kind {
+                b.recv(k).received_pns().insert(p.pn)
+            } else {
+                b.recv(k).received_pns()
+            },
+            !a.recv(p.kind).received_pns().contains(p.pn),
+        ensures
+            Connection::packet_took(a, c, path, p, true),
+    {
+        reveal(Connection::packet_took);
+        lemma_took_cat(a.paths, b.paths, c.paths, a.hs_path, path, p.frames, Seq::empty());
+        assert(p.frames + Seq::<SpecFrame>::empty() =~= p.frames);
+        assert forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == if k == p.kind {
+            a.recv(k).received_pns().insert(p.pn)
+        } else {
+            a.recv(k).received_pns()
+        } by {
+            assert(b.recv(k) == a.recv(k));
+        }
+    }
+
+    /// A path admitted, or nothing: no packet's.
+    pub(super) proof fn lemma_admitted_took(a: Connection, b: Connection, path: PathId, p: SpecPlain)
+        requires
+            a.paths.wf(),
+            paths_idle(a.paths, b.paths),
+            forall|q: PathId| #[trigger] b.paths.has(q) && b.paths.state_spec(q) is Validated ==> known_path(a.paths, q).state is Validated,
+            forall|k: PacketKind| #[trigger] b.recv(k) == a.recv(k),
+        ensures
+            Connection::packet_took(a, b, path, p, false),
+    {
+        reveal(Connection::packet_took);
+        lemma_took_idle(a.paths, b.paths, a.hs_path, path);
+    }
+
+    /// The datagram `ps` received on `path` moved `o` to `self`: `took` marks the packets processed, each with a number new
+    /// to its space, and no other number was recorded; the path table took their frames (`paths_took`).
+    #[verifier::opaque]
+    pub open(super) spec fn dgram_took(&self, o: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
+        &&& paths_took(o.paths, self.paths, o.hs_path, path, taken_frames(ps, took))
+        &&& forall|k: PacketKind, pn: u64| #[trigger] self.recv(k).received_pns().contains(pn) <==> o.recv(k).received_pns().contains(pn)
+            || took_pn(ps, took, k, pn)
+        &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !o.recv(ps[i].kind).received_pns().contains(ps[i].pn)
+        &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
+            && ps[i].pn == ps[j].pn)
+    }
+
+    /// `dgram_took`'s step for one packet `p`: processed and recorded (`t`), or dropped.
+    #[verifier::opaque]
+    pub(super) open(super) spec fn packet_took(o: Connection, c: Connection, path: PathId, p: SpecPlain, t: bool) -> bool {
+        &&& paths_took(o.paths, c.paths, o.hs_path, path, if t { p.frames } else { Seq::empty() })
+        &&& forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == if t && k == p.kind {
+            o.recv(k).received_pns().insert(p.pn)
+        } else {
+            o.recv(k).received_pns()
+        }
+        &&& t ==> !o.recv(p.kind).received_pns().contains(p.pn)
+    }
+
+    pub(super) proof fn lemma_took_nil(o: Connection, path: PathId, ps: Seq<SpecPlain>)
+        requires
+            o.paths.wf(),
+        ensures
+            o.dgram_took(o, path, ps, Seq::empty()),
+            forall|p: SpecPlain| #[trigger] Connection::packet_took(o, o, path, p, false),
+    {
+        reveal(Connection::dgram_took);
+        reveal(Connection::packet_took);
+        lemma_took_idle(o.paths, o.paths, o.hs_path, path);
+        assert(taken_frames(ps, Seq::<bool>::empty()) =~= Seq::<SpecFrame>::empty());
+    }
+
+    pub(super) proof fn lemma_took_step(o: Connection, b: Connection, c: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>, t: bool)
+        requires
+            b.dgram_took(o, path, ps, took),
+            took.len() < ps.len(),
+            Connection::packet_took(b, c, path, ps[took.len() as int], t),
+            b.hs_path == o.hs_path,
+            b.amp_grew(o),
+            c.amp_grew(b),
+        ensures
+            c.dgram_took(o, path, ps, took.push(t)),
+    {
+        reveal(Connection::dgram_took);
+        reveal(Connection::packet_took);
+        let n = took.len() as int;
+        let took2 = took.push(t);
+        let p = ps[n];
+        assert(took2.drop_last() =~= took);
+        let f2 = if t { p.frames } else { Seq::<SpecFrame>::empty() };
+        assert(taken_frames(ps, took2) =~= taken_frames(ps, took) + f2);
+        lemma_took_cat(o.paths, b.paths, c.paths, o.hs_path, path, taken_frames(ps, took), f2);
+        assert forall|k: PacketKind, pn: u64| #[trigger] c.recv(k).received_pns().contains(pn) <==> o.recv(k).received_pns().contains(pn)
+            || took_pn(ps, took2, k, pn) by {
+            assert(b.recv(k).received_pns().contains(pn) <==> o.recv(k).received_pns().contains(pn) || took_pn(ps, took, k, pn));
+            if took_pn(ps, took, k, pn) {
+                let i = choose|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind == k && ps[i].pn == pn;
+                assert(took2[i]);
+            }
+            if t && k == p.kind && pn == p.pn {
+                assert(took2[n]);
+            }
+            if took_pn(ps, took2, k, pn) {
+                let i = choose|i: int| 0 <= i < took2.len() && #[trigger] took2[i] && ps[i].kind == k && ps[i].pn == pn;
+                if i < n {
+                    assert(took[i]);
+                }
+            }
+        }
+        assert forall|i: int| 0 <= i < took2.len() && #[trigger] took2[i] implies !o.recv(ps[i].kind).received_pns().contains(ps[i].pn) by {
+            if i < n {
+                assert(took[i]);
+            } else {
+                assert(!b.recv(p.kind).received_pns().contains(p.pn));
+            }
+        }
+        assert forall|i: int, j: int| 0 <= i < j < took2.len() && #[trigger] took2[i] && #[trigger] took2[j] implies !(ps[i].kind
+            == ps[j].kind && ps[i].pn == ps[j].pn) by {
+            assert(took[i]);
+            if j < n {
+                assert(took[j]);
+            } else if ps[i].kind == p.kind && ps[i].pn == p.pn {
+                assert(took_pn(ps, took, p.kind, p.pn));
+                assert(b.recv(p.kind).received_pns().contains(p.pn));
+            }
+        }
+    }
+
+    /// The packets after a stop that left the connection open (no room for the path) are not taken.
+    pub(super) proof fn lemma_took_pad(o: Connection, b: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>, more: Seq<bool>)
+        requires
+            b.dgram_took(o, path, ps, took),
+            took.len() + more.len() <= ps.len(),
+            forall|i: int| 0 <= i < more.len() ==> !#[trigger] more[i],
+            b.paths.wf(),
+            b.hs_path == o.hs_path,
+            b.amp_grew(o),
+        ensures
+            b.dgram_took(o, path, ps, took + more),
+        decreases more.len(),
+    {
+        if more.len() == 0 {
+            assert(took + more =~= took);
+        } else {
+            let m = more.drop_last();
+            assert forall|i: int| 0 <= i < m.len() implies !#[trigger] m[i] by {
+                assert(!more[i]);
+            }
+            Connection::lemma_took_pad(o, b, path, ps, took, m);
+            Connection::lemma_took_nil(b, path, ps);
+            assert(Connection::packet_took(b, b, path, ps[(took + m).len() as int], false));
+            b.lemma_grew_same(b);
+            Connection::lemma_took_step(o, b, b, path, ps, took + m, false);
+            assert(!more[m.len() as int]);
+            assert((took + m).push(false) =~= took + more);
+        }
+    }
+
+    /// The datagram's count on its path (`arrive`) before the packets.
+    pub(super) proof fn lemma_took_arrive(o: Connection, b: Connection, c: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>)
+        requires
+            o.paths.wf(),
+            paths_idle(o.paths, b.paths),
+            b.paths.ids() == o.paths.ids(),
+            forall|q: PathId| #[trigger] b.paths.state_spec(q) == o.paths.state_spec(q),
+            forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == o.recv(k).received_pns(),
+            b.hs_path == o.hs_path,
+            c.dgram_took(b, path, ps, took),
+            c.amp_grew(b),
+        ensures
+            c.dgram_took(o, path, ps, took),
+    {
+        reveal(Connection::dgram_took);
+        lemma_took_idle(o.paths, b.paths, o.hs_path, path);
+        lemma_took_cat(o.paths, b.paths, c.paths, o.hs_path, path, Seq::empty(), taken_frames(ps, took));
+        assert(Seq::<SpecFrame>::empty() + taken_frames(ps, took) =~= taken_frames(ps, took));
+    }
+}
+
+} // verus!

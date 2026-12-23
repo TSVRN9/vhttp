@@ -178,7 +178,6 @@ fn hrr_then_ch2() {
 /// ClientHello1's through ClientHello2.
 #[test]
 fn tp_held_grows() {
-    use tls::api::TlsApi;
     let cfg = ecdsa_cfg();
     let want = a2_tp();
     let ch = direct_ch();
@@ -186,7 +185,7 @@ fn tp_held_grows() {
     let mut have: Option<usize> = None;
     for (i, x) in ch.iter().enumerate() {
         assert_eq!(feed(&mut hs, Level::Initial, &[*x]).0, Ok(()));
-        let held = TlsApi::tp_held(&hs).map(|(t, n)| (t.to_vec(), n));
+        let held = hs.tp_held().map(|(t, n)| (t.to_vec(), n));
         if i + 1 == ch.len() {
             assert_eq!(held, None);
         } else if let Some((t, n)) = held {
@@ -202,7 +201,7 @@ fn tp_held_grows() {
     assert_eq!(have, Some(want.len() - 1));
     let mut hs = after_hrr(&cfg);
     for x in &ch[..ch.len() - 1] {
-        assert_eq!(TlsApi::tp_held(&hs), Some((&want[..], want.len())));
+        assert_eq!(hs.tp_held(), Some((&want[..], want.len())));
         assert_eq!(feed(&mut hs, Level::Initial, &[*x]).0, Ok(()));
     }
 }

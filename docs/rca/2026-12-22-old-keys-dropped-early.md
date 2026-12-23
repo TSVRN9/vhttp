@@ -12,11 +12,10 @@ more than three times the PTO after having received a packet protected using the
 point. The MUST of §6.1 had no quote in the tree; its row in docs/requirements.md stayed open:4d.
 
 Class: C7 (a MUST with no clause). Catch: §6.1's sentence is quoted at `kp_prev_due`, which `KeyPhaseApi::on_timeout`
-and `initiate` ensure through `kp_timeout_step` and `may_initiate`. `lemma_kp_order`
-(crates/quic/src/api_spec/p4d_order.rs) proves one step of the history form, that receive keys leave only once a packet
-of a newer phase was opened, and does not verify against the old relations. It is not yet connected to the server: no
-`QuicServerG` step is proved to meet its premise `kp_ev_ok`, so it is no catch for the server until carryover req-4d
-closes.
+and `initiate` ensure through `kp_timeout_step` and `may_initiate`. The history form, that receive keys leave only once a
+packet of a newer phase was opened, is `v_keys_ordered` (crates/quictls/src/api_spec/qs_kp.rs), which
+`QuicServerApi::lemma_wf` ensures of the server at every moment. Its invariant `kp_history` does not verify against the
+old relations.
 
 Fix: `kp_prev_due`: a packet under the current keys was opened (`first_rx`), 3 PTO ago; `prev_until` is set by that
 packet. Until then there is no deadline and no further update of ours.

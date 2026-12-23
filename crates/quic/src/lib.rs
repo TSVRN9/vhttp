@@ -45,6 +45,7 @@ pub mod h3s_g1;
 pub mod h3s_impl;
 pub mod h3s_glue;
 pub mod h3s_kp;
+pub mod h3s_bytes;
 pub mod h3s_held;
 pub mod h3s_ans;
 pub mod h3s_pend;

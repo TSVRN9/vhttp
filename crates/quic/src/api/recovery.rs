@@ -345,6 +345,7 @@ pub fn decode_ack_delay(field: u64, exp: u64) -> (d: u64)
 //= https://www.rfc-editor.org/rfc/rfc9002#section-5.3
 //# *  MUST use the lesser of the acknowledgment delay and the peer's
 //# max_ack_delay after the handshake is confirmed; and
+// scope: when adjusting an RTT sample using peer-reported acknowledgment delays: `ack_delay` is the one the peer reported in its ACK frame.
 /// The acknowledgment delay a sample of space `k` subtracts (§5.3): none for Initial (the MAY), the peer's delay for
 /// Handshake (the SHOULD: not clamped before confirmation), at most `max_ack_delay` for 1-RTT (confirmed on the server
 /// once 1-RTT is live, RFC 9001 §4.1.2).
@@ -366,6 +367,7 @@ pub open spec fn rtt_ack_delay(k: PacketKind, ack_delay: u64, mad: u64) -> u64 {
 //= https://www.rfc-editor.org/rfc/rfc9002#section-5.3
 //# *  MUST NOT subtract the acknowledgment delay from the RTT sample if
 //# the resulting value is smaller than the min_rtt.
+// scope: when adjusting an RTT sample using peer-reported acknowledgment delays: `d` is the delay the peer reported in its ACK frame.
 /// One RTT sample `latest` with acknowledgment delay `d` at `now` (§5.2, §5.3), in the integer forms of D2:
 /// `smoothed = s - s/8 + adjusted/8`, `var = v - v/4 + |s - adjusted|/4`, so no intermediate exceeds its inputs.
 pub open spec fn rtt_update(r: SpecPathRtt, latest: u64, d: u64, now: u64) -> SpecPathRtt {
@@ -493,21 +495,42 @@ pub open spec fn burst_spent(v: SpecRecovery) -> bool {
     v.burst_sent + MAX_DATAGRAM > BURST
 }
 
-/// The burst gate's liveness: while the limit blocks a packet, a record is in flight, so an ACK or the loss detection
-/// timer is still to come, and each opens a new allowance (docs/design/burst-allowance.md).
+/// A record in flight that the loss detection timer covers: any, but a 1-RTT one only once the handshake completed
+/// (`full`; RFC 9002 §6.2.1: no PTO runs for the application data space before).
+pub open spec fn rec_timed(v: SpecRecovery, k: PacketKind, full: bool) -> bool {
+    rec_flight(v, k) && (full || !(k is OneRtt))
+}
+
+/// The burst gate's liveness: while the limit blocks a packet, a timed record is in flight, so an ACK or the loss
+/// detection timer is still to come, and each opens a new allowance (docs/design/burst-allowance.md). `full`: the
+/// handshake is complete.
 #[verifier::opaque]
-pub open spec fn burst_ok(v: SpecRecovery) -> bool {
-    burst_spent(v) ==> exists|k: PacketKind| #[trigger] rec_flight(v, k)
+pub open spec fn burst_ok(v: SpecRecovery, full: bool) -> bool {
+    burst_spent(v) ==> exists|k: PacketKind| #[trigger] rec_timed(v, k, full)
+}
+
+/// A completed handshake times more records, never fewer.
+pub proof fn lemma_burst_full(v: SpecRecovery, full: bool)
+    requires
+        burst_ok(v, full),
+    ensures
+        burst_ok(v, true),
+{
+    reveal(burst_ok);
+    if burst_spent(v) {
+        let k = choose|k: PacketKind| #[trigger] rec_timed(v, k, full);
+        assert(rec_timed(v, k, true));
+    }
 }
 
 /// From `old` to `new`, the burst gate's liveness is kept.
 pub open spec fn burst_kept(old: SpecRecovery, new: SpecRecovery) -> bool {
-    burst_ok(old) ==> burst_ok(new)
+    forall|full: bool| #[trigger] burst_ok(old, full) ==> burst_ok(new, full)
 }
 
 /// `burst_ok` of the connection view's recovery (`None`: no recovery, no gate).
-pub open spec fn burst_ok_opt(v: Option<SpecRecovery>) -> bool {
-    v matches Some(r) ==> burst_ok(r)
+pub open spec fn burst_ok_opt(v: Option<SpecRecovery>, full: bool) -> bool {
+    v matches Some(r) ==> burst_ok(r, full)
 }
 
 /// An allowance just opened leaves room.
@@ -515,7 +538,7 @@ pub proof fn lemma_burst_open(v: SpecRecovery)
     requires
         v.burst_sent == 0,
     ensures
-        burst_ok(v),
+        forall|full: bool| #[trigger] burst_ok(v, full),
 {
     reveal(burst_ok);
 }
@@ -529,9 +552,16 @@ pub proof fn lemma_burst_flight(old: SpecRecovery, new: SpecRecovery)
         burst_kept(old, new),
 {
     reveal(burst_ok);
+    assert forall|full: bool| #[trigger] burst_ok(old, full) implies burst_ok(new, full) by {
+        if burst_spent(new) {
+            let k = choose|k: PacketKind| #[trigger] rec_timed(old, k, full);
+            assert(rec_timed(new, k, full));
+        }
+    }
 }
 
-/// A packet in flight just sent is a record in flight; an ACK-only one is not counted.
+/// A packet in flight just sent is a record in flight; an ACK-only one is not counted. A 1-RTT packet sent before the
+/// handshake completes (`!full`) is not timed, so it must leave the allowance room.
 pub proof fn lemma_burst_sent(
     old: SpecRecovery,
     new: SpecRecovery,
@@ -542,17 +572,20 @@ pub proof fn lemma_burst_sent(
     size: u64,
     in_flight: bool,
     probe: bool,
+    full: bool,
 )
     requires
+        k is OneRtt && in_flight ==> full || !burst_spent(new),
         old.space_count.len() == 3,
         bl_count(old, k) <= old.space_count[sp(k)],
         rec_step_sent(old, new, k, pn, time, q, size, in_flight, probe),
     ensures
-        burst_kept(old, new),
+        burst_ok(old, full) ==> burst_ok(new, full),
 {
     reveal(burst_ok);
     if in_flight {
         assert(rec_flight(new, k));
+        assert(burst_spent(new) ==> rec_timed(new, k, full));
     } else {
         lemma_burst_flight(old, new);
     }
@@ -864,6 +897,26 @@ pub open spec fn rec_step_discard(old: SpecRecovery, new: SpecRecovery, k: Packe
         burst_sent: 0,
         ..old
     }
+}
+
+/// Space `k`'s discard on the recovery when it was still live, nothing otherwise.
+pub open spec fn rec_discard_if(o: SpecRecovery, n: SpecRecovery, k: PacketKind, nodes: nat, live: bool) -> bool {
+    if live {
+        rec_step_discard(o, n, k, nodes)
+    } else {
+        n == o
+    }
+}
+
+/// RFC 9002 §6.2.2 (quoted at `rec_step_discard`): the completed handshake's discards on the recovery, Initial's, then
+/// Handshake's, each of a space still live (`li`, `lh`):
+/// `rec_step_discard` ends the space's loss time, last-sent time and bytes in flight, and the PTO backoff. The node
+/// counts are left open here (`teardown` alone takes them); with neither space live nothing is said, and an open connection whose
+/// handshake is not complete has Handshake live.
+#[verifier::opaque]
+pub open spec fn rec_completed(o: SpecRecovery, n: SpecRecovery, li: bool, lh: bool) -> bool {
+    exists|m: SpecRecovery, a: nat, b: nat|
+        #[trigger] rec_discard_if(o, m, PacketKind::Initial, a, li) && #[trigger] rec_discard_if(m, n, PacketKind::Handshake, b, lh)
 }
 
 /// D6, D18: records of space `k` detected acknowledged or lost join the backlog as one batch; they stay counted in
@@ -1566,6 +1619,11 @@ proof fn lemma_sat_rec_v0()
     }
 }
 
+/// `rec_init(0)` once the Initial and Handshake spaces were discarded (`rec_completed`).
+pub open spec fn sat_rec_done() -> SpecRecovery {
+    SpecRecovery { space_gen: seq![1, 1, 0], ..rec_init(0) }
+}
+
 pub proof fn lemma_sat_rec_chain()
     ensures
         rec_weight(sat_v1()) == rec_weight(sat_v2()),
@@ -1583,9 +1641,37 @@ pub proof fn lemma_sat_rec_chain()
         pump_report(sat_v2()) == Some((false, sat_rec())),
         rec_measure(sat_v3()) < rec_measure(sat_v2()),
         rec_inv(sat_v3()),
+        // RFC 9002 §6.2.2: the handshake's completion, from `rec_init(0)`.
+        rec_completed(rec_init(0), sat_rec_done(), true, true),
+        rec_measure(sat_rec_done()) == rec_measure(rec_init(0)),
+        rec_measure(sat_v1()) == rec_measure(sat_rec_done()),
+        burst_ok(sat_rec_done(), true),
 {
     lemma_sat_rec_v0();
     let v0 = rec_init(0);
+    let vd = sat_rec_done();
+    lemma_burst_open(vd);
+    assert(rec_completed(v0, vd, true, true)) by {
+        reveal(rec_completed);
+        let m = SpecRecovery { space_gen: seq![1, 0, 0], ..v0 };
+        let cc = |v: SpecRecovery, i: int| Map::new(
+            v.cc.dom(),
+            |q: PathId| SpecPathCc { bytes_in_flight: sub0(v.cc[q].bytes_in_flight, sb(v, i, q)), ..v.cc[q] },
+        );
+        assert(cc(v0, 0) =~= v0.cc);
+        assert(cc(m, 1) =~= m.cc);
+        assert forall|i: int| 0 <= i < 2 implies #[trigger] v0.space_bytes.update(i, Map::empty()) =~= v0.space_bytes by {
+            assert(v0.space_bytes[i] == Map::<PathId, u64>::empty());
+        }
+        assert forall|i: int| 0 <= i < 2 implies #[trigger] v0.loss_time.update(i, None) =~= v0.loss_time
+            && v0.last_sent.update(i, 0) =~= v0.last_sent && v0.probes_owed.update(i, 0) =~= v0.probes_owed
+            && v0.ack_only_last.update(i, None) =~= v0.ack_only_last && v0.mark_next.update(i, false) =~= v0.mark_next
+            && v0.space_count.update(i, 0) =~= v0.space_count by {}
+        assert(v0.space_gen.update(0, 1) =~= m.space_gen);
+        assert(m.space_gen.update(1, 1) =~= vd.space_gen);
+        assert(rec_discard_if(v0, m, PacketKind::Initial, 0, true));
+        assert(rec_discard_if(m, vd, PacketKind::Handshake, 0, true));
+    }
     assert(!lost_pending(v0));
     let v1 = sat_v1();
     assert(v1.cc.dom() =~= v0.cc.dom());

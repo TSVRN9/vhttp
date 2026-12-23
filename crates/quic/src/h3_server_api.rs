@@ -273,13 +273,22 @@ pub open spec fn h3s_peer_uni(c: SpecConn) -> Option<u64> {
     }
 }
 
-/// `pump`'s start (ruling H34F6-R2), both ways: h3 starts once the connection can carry it (1-RTT keys live, phase
-/// Open) and the peer allows our three unidirectional streams; and a pump that leaves h3 unstarted moves the
+/// The connection can hold h3's streams: Open, its stream table made from the peer's transport parameters. That is when
+/// our flight is built (RFC 9114 §7.2.4.2: SETTINGS wait for no data of the peer's), not when the handshake completes;
+/// what h3 writes waits in the streams until 1-RTT packets can be sent (docs/design/half-rtt.md). A peer that allows too
+/// few streams is refused only then, so the handshake completes and the close carries h3's code (RFC 9000 §10.2.3).
+pub open spec fn h3s_can_start(c: SpecConn) -> bool {
+    c.v_phase_spec() is Open && (h3s_peer_uni(c) matches Some(l) && (l >= MIN_PEER_UNI_STREAMS || c.v_live(
+        PacketKind::OneRtt,
+    )))
+}
+
+/// `pump`'s start (ruling H34F6-R2), both ways: h3 starts once the connection can hold its streams (`h3s_can_start`) and
+/// the peer allows our three unidirectional streams; and a pump that leaves h3 unstarted moves the
 /// connection's lifecycle only by the start gate's close (`allowed_h3s_start_err`, an application close).
 pub open spec fn h3s_start_ok(old: SpecH3Server, new: SpecH3Server) -> bool {
-    &&& (!old.started && old.conn.v_live(PacketKind::OneRtt) && old.conn.v_phase_spec() is Open && (h3s_peer_uni(
-        old.conn,
-    ) matches Some(l) && l >= MIN_PEER_UNI_STREAMS)) ==> new.started
+    &&& (!old.started && old.conn.v_phase_spec() is Open && (h3s_peer_uni(old.conn) matches Some(l) && l
+        >= MIN_PEER_UNI_STREAMS)) ==> new.started
     &&& !new.started ==> ((new.conn.v_phase_spec() == old.conn.v_phase_spec() && new.conn.v_close_spec()
         == old.conn.v_close_spec()) || (old.conn.v_phase_spec() is Open && (h3s_peer_uni(old.conn) matches Some(l)
         && allowed_h3s_start_err(l, H3_GENERAL_PROTOCOL_ERROR)) && new.conn.v_phase_spec() is Closing
@@ -1195,7 +1204,7 @@ pub proof fn sat_h3s_refeed(
 pub proof fn sat_h3s_pump(c: SpecConn) -> (r: SpecH3Server)
     requires
         h3s_conn_refl(c),
-        !(c.v_live(PacketKind::OneRtt) && c.v_phase_spec() is Open),
+        !h3s_can_start(c),
     ensures
         r == h3s_around(c),
         h3s_inv(r),
@@ -1222,7 +1231,7 @@ pub proof fn sat_h3s_on_datagram(
     requires
         conn_step_on_datagram(c, c1, path, datagram_len, packets, error, now, rand),
         h3s_conn_refl(c1),
-        !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
+        !h3s_can_start(c1),
     ensures
         r == (h3s_around(c), h3s_around(c1)),
         h3s_inv(r.0) && h3s_inv(r.1),
@@ -1242,7 +1251,7 @@ pub proof fn sat_h3s_on_timeout(c: SpecConn, c1: SpecConn, now: u64, rand: Seq<u
     requires
         conn_step_on_timeout(c, c1, now, rand),
         h3s_conn_refl(c1),
-        !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
+        !h3s_can_start(c1),
     ensures
         r == (h3s_around(c), h3s_around(c1)),
         h3s_inv(r.0) && h3s_inv(r.1),
@@ -1346,8 +1355,8 @@ pub proof fn sat_H3ServerApi(
         conn_step_poll_transmit(c, cp, now, None),
         conn_step_on_timeout(c, ct, now, rand),
         h3s_conn_refl(ct),
-        !(c.v_live(PacketKind::OneRtt) && c.v_phase_spec() is Open),
-        !(ct.v_live(PacketKind::OneRtt) && ct.v_phase_spec() is Open),
+        !h3s_can_start(c),
+        !h3s_can_start(ct),
     ensures
         h3s_fresh(h3s_around(c)) && h3s_inv(h3s_around(c)),
         h3s_step_pump(h3s_around(c), h3s_around(c), Seq::empty(), Seq::empty()),
@@ -1362,16 +1371,14 @@ pub proof fn sat_H3ServerApi(
         ),
         h3s_step_shutdown(h3s_around(c), h3s_around(c), Seq::empty(), Seq::empty()),
         // `on_datagram` and `refeed`, wherever the connection's relation is met.
-        conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && !(cd.v_live(
-        PacketKind::OneRtt) && cd.v_phase_spec() is Open) ==> h3s_step_on_datagram(
+        conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && !h3s_can_start(cd) ==> h3s_step_on_datagram(
             h3s_around(c), h3s_around(cd), path, datagram_len, packets, error, now, rand, Seq::empty(), Seq::empty(),
         ),
         crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, cr) ==> h3s_step_refeed(
             h3s_around(c), keys, d, path, now, rand, h3s_around(cr),
         ),
 {
-    if conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && !(cd.v_live(
-        PacketKind::OneRtt) && cd.v_phase_spec() is Open) {
+    if conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && !h3s_can_start(cd) {
         let _ = sat_h3s_on_datagram(c, cd, path, datagram_len, packets, error, now, rand);
     }
     if crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, cr) {
