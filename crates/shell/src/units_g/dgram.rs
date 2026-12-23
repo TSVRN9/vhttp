@@ -16,7 +16,7 @@ use super::needs::*;
 use super::state::*;
 #[cfg(verus_keep_ghost)]
 use crate::io::rand_of;
-use crate::io::{Io, RAND_POOL};
+use crate::io::{Io, Pool, RAND_POOL};
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::units::*;
@@ -41,7 +41,6 @@ use quic::path::MAX_PATHS;
 use quic::route::{ConnId, Route, MAX_CONNS};
 use quic::tp::TransportParams;
 use quictls::api::QuicServerApi;
-use tls::codes::TLS_RAND_LEN;
 #[cfg(verus_keep_ghost)]
 use quictls::api::qs_rand;
 
@@ -287,7 +286,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &mut [u8; RAND_POOL],
+        rnd: &mut Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -347,15 +346,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     }
 
     /// A datagram that names no connection and opens none: the Stateless Reset for its connection ID, or nothing
-    /// (`unmatched_ok`, RFC 9000 §10.3). The reset's unpredictable bits are the pool's TLS bytes, which this unit draws
-    /// nothing else from.
+    /// (`unmatched_ok`, RFC 9000 §10.3). The reset's unpredictable bits are the pool's ServerHello random, which this unit
+    /// sends in no other place: none of the pool's secrets.
     #[verifier::spinoff_prover]
     fn unmatched<I: Io>(
         &mut self,
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &[u8; RAND_POOL],
+        rnd: &Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -380,13 +379,16 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     {
         let ghost v0 = self.v@;
         let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d@ });
-        let bits = slice_subrange(array_as_slice(rnd), 3 * RAND_LEN, 3 * RAND_LEN + TLS_RAND_LEN);
+        let bits = slice_subrange(array_as_slice(&rnd.open), 3 * RAND_LEN, SPARE_OFF);
         let (a, Ghost(w)) = self.rst.answer(d, bits);
         tick(Tracked(b), X_RESET);
         assert(w <= X_RESET);
         proof {
             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d@ });
-            assert(bits@ =~= rand_of(rnd@).tls);
+            let rest = rnd@.subrange(crate::io::OPEN_LEN as int, RAND_POOL as int);
+            assert(bits@ =~= rnd@.subrange(3 * RAND_LEN as int, SPARE_OFF as int));
+            lemma_reset_open(self.rst.key(), d@, bits@, rest);
+            assert(rand_of(rnd@).tls == bits@ + rest);
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             if quic::stateless::rfc_reset_dcid(d@) is Some {
                 lemma_slots_at(v0);
@@ -487,7 +489,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &[u8; RAND_POOL],
+        rnd: &Pool,
         Ghost(a): Ghost<Self>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -618,7 +620,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &mut [u8; RAND_POOL],
+        rnd: &mut Pool,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
         requires
@@ -709,7 +711,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &mut [u8; RAND_POOL],
+        rnd: &mut Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -818,7 +820,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Ghost(d): Ghost<Seq<u8>>,
         from: Addr,
         now: u64,
-        rnd: &mut [u8; RAND_POOL],
+        rnd: &mut Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -879,7 +881,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Ghost(d): Ghost<Seq<u8>>,
         from: Addr,
         now: u64,
-        rnd: &[u8; RAND_POOL],
+        rnd: &Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -914,7 +916,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d });
             self.route.lemma_wf();
         }
-        let scid = slice_subrange(array_as_slice(rnd), 0, 8);
+        let scid = slice_subrange(array_as_slice(&rnd.open), 0, 8);
         let ghost rs = rand_of(rnd@);
         proof {
             assert(scid@ =~= retry_scid(rs));
@@ -958,7 +960,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         dcid: Vec<u8>,
         from: Addr,
         now: u64,
-        rnd: &mut [u8; RAND_POOL],
+        rnd: &mut Pool,
         tp: Option<TransportParams>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)

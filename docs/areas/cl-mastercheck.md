@@ -121,7 +121,7 @@ and sends it at every move, and the lift to the lives is what is left (carryover
 `stop` and `part` ensure it.
 
 Rows marked proved, by reading (2026-12-22): T1 has no gap I found (the wait comes before the clock read, and all of a turn has
-its read's time). F is as MM-10 says. G leaves out the work of `wait`, `observe`, `wipe579` and `boot`, which take no meter.
+its read's time). F is as MM-10 says. G leaves out the work of `wait`, `observe`, `Pool::wipe` and `boot`, which take no meter.
 
 Read against the statement with no finding but those above: RFC 9000; RFC 9001 §4 to §9; RFC 9002 §5 to
 §7; RFC 9114 §4 to §7; RFC 9204; RFC 9110 as far as `reply_to` goes; and `tls::server::spec_on_crypto` (ClientHello, negotiation, retry,
