@@ -399,6 +399,11 @@ impl Connection {
         self.tls_out@
     }
 
+    /// What was drawn for each of our connection IDs, by sequence number: the ID, then its reset token.
+    pub closed spec fn draws_spec(&self) -> Seq<Seq<u8>> {
+        self.issued_g@
+    }
+
     /// Every datagram `poll_transmit` has returned, in order.
     pub closed spec fn out_log(&self) -> Seq<SpecOutDatagram> {
         self.out_log@

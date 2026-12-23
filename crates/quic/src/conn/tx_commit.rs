@@ -450,6 +450,7 @@ impl Connection {
         &&& self.live(p.kind)
         &&& crypto_of(p.frames, p.kind, self.tls_out@)
         &&& frames_written(self.streams, p.frames)
+        &&& packet_drawn(self.issued_g@, p)
     }
 
     /// `self` is `o` with the packets `s` built, not yet sent.
@@ -461,6 +462,7 @@ impl Connection {
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
         &&& self.tls_out == o.tls_out
+        &&& self.issued_g == o.issued_g
         &&& self.out_log@ == o.out_log@
         &&& writes_kept(o.streams, self.streams)
         &&& forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == o.sent(j).largest_acked_spec()
@@ -551,6 +553,8 @@ impl Connection {
             crypto_of(p.frames, p.kind, c.tls_out@),
             self.tls_out == c.tls_out,
             frames_written(c.streams, p.frames),
+            packet_drawn(c.issued_g@, p),
+            self.issued_g == c.issued_g,
             writes_kept(c.streams, self.streams),
             self.paths == c.paths,
             self.ids == c.ids,
@@ -780,6 +784,9 @@ impl Connection {
         assert forall|i: int, j: int|
             0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
                 is HandshakeDone implies self.live(PacketKind::OneRtt) by {
+            assert(o.packet_built(d.packets[i]));
+        }
+        assert forall|i: int| 0 <= i < d.packets.len() implies packet_drawn(o.issued_g@, #[trigger] d.packets[i]) by {
             assert(o.packet_built(d.packets[i]));
         }
         assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies frame_written(

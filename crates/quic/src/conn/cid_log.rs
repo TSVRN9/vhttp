@@ -34,6 +34,22 @@ pub open spec fn cids_of(g: Seq<Seq<u8>>) -> Seq<Seq<u8>> {
     g.map_values(|x: Seq<u8>| x.subrange(0, 8))
 }
 
+/// Every NEW_CONNECTION_ID frame of `fs` gives a CID and its reset token as they were drawn (`g`, by sequence number).
+pub open spec fn frames_drawn(g: Seq<Seq<u8>>, fs: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < fs.len() ==> frame_drawn(g, #[trigger] fs[i])
+}
+
+pub open spec fn frame_drawn(g: Seq<Seq<u8>>, f: SpecFrame) -> bool {
+    f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } ==> seq < g.len() && cid.len() == 8 && g[seq as int] == cid
+        + reset_token
+}
+
+/// So does packet `p`, and a long header carries the first CID drawn.
+pub open spec fn packet_drawn(g: Seq<Seq<u8>>, p: SpecOutPacket) -> bool {
+    &&& p.kind is OneRtt || p.scid == g[0].subrange(0, 8)
+    &&& frames_drawn(g, p.frames)
+}
+
 /// `i1` extends `i0` by CIDs of `ks` only.
 pub open spec fn issued_from(i0: Seq<Seq<u8>>, i1: Seq<Seq<u8>>, ks: Seq<Seq<u8>>) -> bool {
     &&& i0.len() <= i1.len()
@@ -65,6 +81,25 @@ pub open spec fn v_cids_inv(v: SpecConn) -> bool {
         v.cids.issued_g.len() as int,
     )
     &&& cids_of(v.cids.issued_g).no_duplicates()
+}
+
+/// A frame more, and it was drawn too.
+pub proof fn lemma_drawn_push(g: Seq<Seq<u8>>, a: Seq<SpecFrame>, b: Seq<SpecFrame>, f: SpecFrame)
+    requires
+        a.len() + 1 == b.len(),
+        b.last() == f,
+        forall|i: int| 0 <= i < a.len() ==> #[trigger] b[i] == a[i],
+        frame_drawn(g, f),
+    ensures
+        frames_drawn(g, a) ==> frames_drawn(g, b),
+{
+    if frames_drawn(g, a) {
+        assert forall|i: int| 0 <= i < b.len() implies frame_drawn(g, #[trigger] b[i]) by {
+            if i < a.len() {
+                assert(b[i] == a[i]);
+            }
+        }
+    }
 }
 
 /// `issued_from` composes.

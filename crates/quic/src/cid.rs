@@ -314,6 +314,16 @@ impl LocalCids {
         lemma_distinct_below(self.pending@, self.next_seq, self.active@);
     }
 
+    /// An active entry holds what was drawn for its sequence number.
+    pub proof fn lemma_active_drawn(&self)
+        requires
+            self.wf(),
+        ensures
+            forall|i: int| 0 <= i < self.active_spec().len() ==> (#[trigger] self.active_spec()[i]).0 < self.draws().len()
+                && self.draws()[self.active_spec()[i].0 as int] == self.active_spec()[i].1@ + self.active_spec()[i].2@,
+    {
+    }
+
     pub fn new(cid0: [u8; 8], token0: [u8; 16]) -> (r: LocalCids)
         ensures
             r.wf(),

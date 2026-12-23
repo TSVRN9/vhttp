@@ -9,6 +9,7 @@ pub mod api_spec;
 pub mod cids;
 pub mod closing;
 pub mod compose;
+pub mod drawn;
 pub mod keys;
 pub mod qsg;
 pub mod glue;

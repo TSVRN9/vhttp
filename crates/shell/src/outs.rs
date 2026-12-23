@@ -104,6 +104,20 @@ pub open spec fn carried(w: World, w2: World) -> bool {
     }
 }
 
+/// The datagrams that `w2`'s lives sent and `w`'s had not are ones after `old`'s history that a connection logged since `old`.
+pub open spec fn sends_new(old: SpecServer, new: SpecServer, w: World, w2: World) -> bool {
+    forall|j: int, i: int| #![trigger w2.ls[j].acts[i]]
+        0 <= j < w2.ls.len() && (if j < w.ls.len() { w.ls[j].acts.len() } else { 0 }) <= i < w2.ls[j].acts.len() ==> (w2.ls[j].acts[i] matches
+            Act::Sent { at, ps, .. } ==> old.hist.len() <= at && exists|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, ps))
+}
+
+/// `ps` are the packets of the `m`th datagram connection `c` sent, none of `old`'s.
+pub open spec fn logged_since(old: SpecServer, new: SpecServer, c: ConnId, m: int, ps: Seq<SpecOutPacket>) -> bool {
+    &&& old.slots.contains_key(c) && new.slots.contains_key(c)
+    &&& sent_log(old.slots[c].q).len() <= m < sent_log(new.slots[c].q).len()
+    &&& ps == sent_log(new.slots[c].q)[m]
+}
+
 /// No connection's log moved.
 pub open spec fn logs_same(old: SpecServer, new: SpecServer) -> bool {
     forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c) ==> sent_log(new.slots[c].q) == sent_log(old.slots[c].q)
@@ -196,6 +210,7 @@ proof fn lemma_told_quiet(old: SpecServer, new: SpecServer, w: World) -> (w2: Wo
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
+        sends_new(old, new, w, w2),
         logs_same(old, new),
 {
     lemma_quiet(old, new, w);
@@ -223,6 +238,7 @@ proof fn lemma_told_slot(old: SpecServer, new: SpecServer, w: World, c: ConnId) 
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
+        sends_new(old, new, w, w2),
         logs_same(old, new),
 {
     assert(new.slots.dom() =~= old.slots.dom());
@@ -240,6 +256,7 @@ proof fn lemma_told_clock(old: SpecServer, e: Ev, new: SpecServer, w: World) -> 
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
+        sends_new(old, new, w, w2),
         logs_same(old, new),
 {
     let w2 = lemma_tick(old, e, new, w);
@@ -279,6 +296,7 @@ proof fn lemma_told_gone(old: SpecServer, new: SpecServer, w: World, c: ConnId) 
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
+        sends_new(old, new, w, w2),
         logs_same(old, new),
 {
     assert(new.slots.dom() =~= old.slots.dom().remove(c));
@@ -357,6 +375,7 @@ proof fn lemma_told_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
+        sends_new(old, new, w, w2),
 {
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
     let (n, m) = (old.hist.len() as int, new.hist.len() as int);
@@ -412,6 +431,14 @@ proof fn lemma_told_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
     assert(led(w2, j)) by {
         assert(w2.who.contains_key(c) && w2.who[c] == j);
     }
+    assert forall|e: int, i: int| #![trigger w2.ls[e].acts[i]] 0 <= e < w2.ls.len() && (if e < w.ls.len() { w.ls[e].acts.len() } else { 0 })
+        <= i < w2.ls[e].acts.len() implies (w2.ls[e].acts[i] matches Act::Sent { at, ps, .. } ==> n <= at && exists|c: ConnId, m: int|
+        #[trigger] logged_since(old, new, c, m, ps)) by {
+        assert(e == j);
+        let x = i - l.acts.len();
+        assert(w2.ls[j].acts[i] == xs[x]);
+        assert(logged_since(old, new, c, q0.h3s.conn.v_out_log().len() + x, xs[x]->Sent_ps));
+    }
     w2
 }
 
@@ -460,6 +487,7 @@ proof fn lemma_told_born(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd:
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
+        sends_new(old, new, w, w2),
         logs_same(old, new),
 {
     let (c, (p, off, code)) = lemma_accepted_first(old, d, from, now, rnd, new);
@@ -485,6 +513,7 @@ proof fn lemma_told_made(old: SpecServer, new: SpecServer, w: World, c: ConnId, 
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
+        sends_new(old, new, w, w2),
         logs_same(old, new),
 {
     assert(new.slots.dom() =~= old.slots.dom().insert(c));
@@ -514,6 +543,7 @@ proof fn lemma_told_delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
+        sends_new(old, new, w, w2),
         logs_same(old, new),
 {
     let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
@@ -532,6 +562,7 @@ proof fn lemma_told_initial(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
+        sends_new(old, new, w, w2),
         logs_same(old, new),
 {
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
@@ -554,6 +585,7 @@ proof fn lemma_told_retry(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
+        sends_new(old, new, w, w2),
         logs_same(old, new),
 {
     hide(retry_sent);
@@ -598,6 +630,7 @@ proof fn lemma_told_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
+        sends_new(old, new, w, w2),
         logs_same(old, new),
 {
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
@@ -663,6 +696,7 @@ pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
+        sends_new(old, new, w, w2),
         u is Transmit || logs_same(old, new),
 {
     match u {
@@ -754,6 +788,7 @@ pub open spec fn lives_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool 
     &&& ticks_told(h, ls)
     &&& owned_once(ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::wrote::said_all(#[trigger] ls[j]) && crate::wrote::out_formed(ls[j])
+        && crate::drawn::drawn_in(h, ls[j])
 }
 
 /// What is proved of `accounts` so far: one clock, and lives that every clock read ticks and that own every datagram sent

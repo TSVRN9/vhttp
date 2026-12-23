@@ -84,6 +84,11 @@ pub open spec fn issues_from(l0: Seq<CidUpdate>, l1: Seq<CidUpdate>, ks: Seq<Seq
     }
 }
 
+/// The call issued CIDs drawn as `ks` only (`issued_g`, by sequence number, holds each draw: the CID and its reset token).
+pub open spec fn drew(a: SpecQuicServer, b: SpecQuicServer, ks: Seq<Seq<u8>>) -> bool {
+    quic::conn::issued_from(a.h3s.conn.cids.issued_g, b.h3s.conn.cids.issued_g, ks)
+}
+
 /// The client's original DCID: the first header's, when it is a long-header Initial.
 pub open spec fn initial_od(d: Seq<u8>) -> Option<Seq<u8>> {
     match rfc_long_header(d) {
@@ -217,6 +222,7 @@ pub proof fn lemma_issues_of(a: SpecQuicServer, b: SpecQuicServer, ks: Seq<Seq<u
         conn_cids_ran(a.h3s.conn, b.h3s.conn, ks),
         cids_of(ks) == ks2,
     ensures
+        drew(a, b, ks),
         issues_from(qlog(a), qlog(b), ks2),
         ks.len() == 0 ==> ks2 == Seq::<Seq<u8>>::empty(),
         routed_kept(a, b),
@@ -236,6 +242,7 @@ pub proof fn lemma_issues_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId,
     requires
         receive_step(old, d, path, now, r, new, ev),
     ensures
+        drew(old, new, qs_rand_cids(r)),
         issues_from(qlog(old), qlog(new), rand_ranges(r)),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
@@ -274,6 +281,7 @@ pub proof fn lemma_issues_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, 
     requires
         timeout_step(old, now, rand, new, ev),
     ensures
+        drew(old, new, rand_cids(rand)),
         issues_from(qlog(old), qlog(new), part_ranges(rand)),
         routed_kept(old, new),
 {
@@ -292,6 +300,7 @@ pub proof fn lemma_issues_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: 
     requires
         qs_reset_step(old, d, now, new, ev),
     ensures
+        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
@@ -319,6 +328,7 @@ pub proof fn lemma_issues_transmit(old: SpecQuicServer, now: u64, new: SpecQuicS
     requires
         transmit_step(old, now, new, p, o),
     ensures
+        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
 {
@@ -340,6 +350,7 @@ pub proof fn lemma_issues_retire(old: SpecQuicServer, new: SpecQuicServer)
     requires
         qs_retire_step(old, new),
     ensures
+        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
@@ -353,6 +364,7 @@ pub proof fn lemma_issues_respond(old: SpecQuicServer, id: u64, resp: SpecRespon
     requires
         respond_step(old, id, resp, fin, new, ev, r),
     ensures
+        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
@@ -368,6 +380,7 @@ pub proof fn lemma_issues_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin:
     requires
         send_body_step(old, id, data, fin, new, ev, r),
     ensures
+        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
@@ -382,6 +395,7 @@ pub proof fn lemma_issues_goaway(old: SpecQuicServer, new: SpecQuicServer, ev: S
     requires
         qs_goaway_step(old, new, ev),
     ensures
+        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
@@ -395,6 +409,7 @@ pub proof fn lemma_issues_end(old: SpecQuicServer, new: SpecQuicServer, now: u64
     requires
         qs_end_step(old, new, now),
     ensures
+        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
