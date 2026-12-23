@@ -69,6 +69,10 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     if n.1 % 4 == 2 {
         crate::critic::drops::lemma_unknown_stream_kept(h, cfg, l, a, frames_out(h, a), p.pn, to, n.1, n.0);
     }
+    if (last_tick(a) matches Some(t) && stopped(h, t)) && l.out[3].len() <= h3::conn::spec_control::ctrl_preamble().len() && !must_close(h, cfg, l, a)
+        && !(closed_by_us(h, a) is Some) {
+        crate::critic::drops::lemma_stop_without_goaway(h, cfg, l, a);
+    }
     crate::critic::acts::lemma_act_findings(h, cfg, l, l.acts[0], at.0, Seq::empty().push(p), Seq::empty().push(0));
 }
 

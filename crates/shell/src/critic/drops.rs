@@ -221,4 +221,22 @@ pub proof fn lemma_unknown_stream_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+//# Servers SHOULD send a GOAWAY frame when the closing of a connection
+//# is known in advance, even if the advance notice is small, so that the
+//# remote peer can know whether or not a request has been partially
+//# processed.
+/// MM-70: as soon as the operator asked it to stop, a server may close every connection with no word of the requests it dropped:
+/// nothing past the SETTINGS was ever written on its control stream.
+pub proof fn lemma_stop_without_goaway(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        last_tick(a) matches Some(t) && stopped(h, t),
+        l.out[3].len() <= h3::conn::spec_control::ctrl_preamble().len(),
+        !must_close(h, cfg, l, a),
+        !(closed_by_us(h, a) is Some),
+    ensures
+        close_ok(h, cfg, l, a, PacketKind::OneRtt, true, h3::codes::H3_NO_ERROR),
+{
+}
+
 } // verus!
