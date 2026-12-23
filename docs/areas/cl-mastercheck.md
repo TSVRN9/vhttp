@@ -126,10 +126,14 @@ Closed by b6a5faba (live): MM-64 (a server never idle owes no answer; `busy::lem
 Rows marked proved, by reading (2026-12-22): T1 has no gap I found (the wait comes before the clock read, and all of a turn has
 its read's time). F is as MM-10 says. G leaves out the work of `wait`, `observe`, `wipe579` and `boot`, which take no meter.
 
-Read against the statement with no finding but those above: RFC 9000 §2 to §5, §7 to §14, §17 to §19, §21; RFC 9001 §4 to §9; RFC 9002 §5 to
+Read against the statement with no finding but those above: RFC 9000; RFC 9001 §4 to §9; RFC 9002 §5 to
 §7; RFC 9114 §4 to §7; RFC 9204; RFC 9110 as far as `reply_to` goes; and `tls::server::spec_on_crypto` (ClientHello, negotiation, retry,
 transcript, key schedule, Finished) against RFC 8446 §4, §7 and §9. That TLS function takes secp256r1 and TLS_AES_128_GCM_SHA256 alone, and picks
 no certificate by server name; the RFC allows each.
+
+Compared with the RFC texts by a script or by eye, all equal: `spec_huff_code` (257 codes, from the bit column of RFC 7541 Appendix B),
+`spec_static_entry` (the 99 entries of RFC 9204 Appendix A), the initial salt, the HelloRetryRequest random, the labels, the numbers of
+frames, streams, settings, transport parameters and HTTP/3 errors.
 
 ## Witnesses (`crates/shell/src/critic/runs.rs`)
 
