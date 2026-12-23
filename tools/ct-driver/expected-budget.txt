@@ -74,6 +74,8 @@ cost-rel quictls::keys::next_keys
 cost-rel quictls::keys::next_secret
 cost-rel quictls::keys::packet_keys_b
 cost-rel quictls::qsg::kp::derive_next
+cost-rel shell::units_g::draw::among
+cost-rel shell::units_g::draw::clash
 cost-rel tls::flight_s::c_vec_b
 cost-rel tls::flight_s::concat4_b
 cost-rel tls::flight_s::ser_36_b
