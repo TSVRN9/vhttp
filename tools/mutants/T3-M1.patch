@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index d55df0b0e..cb522f1e3 100644
+index fec887b4e..af3f6a633 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -721,9 +721,8 @@ impl CryptoStream {
+@@ -753,9 +753,8 @@ impl CryptoStream {
              r.0 is Err <==> crypto_allowed_err(*old(self), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
              r.0 is Err ==> r.0 == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED),
              r.0 matches Err(c) ==> crypto_allowed_err(*old(self), offset, data@.len(), c),
@@ -14,7 +14,7 @@ index d55df0b0e..cb522f1e3 100644
                  &&& final(self).inserted_frames() == old(self).inserted_frames().push((offset as nat, data@))
                  &&& final(self).history() == old(self).history().push((offset as nat, data@))
                  &&& final(self).base_spec() == old(self).base_spec()
-@@ -754,11 +753,6 @@ impl CryptoStream {
+@@ -787,11 +786,6 @@ impl CryptoStream {
              }
              return (Ok(()), Ghost(work));
          }

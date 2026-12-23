@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/api_spec/p4d.rs b/crates/quic/src/api_spec/p4d.rs
-index b155f3fa7..14732f92d 100644
+index 3cd67aa63..8151ecf9f 100644
 --- a/crates/quic/src/api_spec/p4d.rs
 +++ b/crates/quic/src/api_spec/p4d.rs
-@@ -310,12 +310,7 @@ pub open spec fn allowed_key_update_err(unacked: bool, next: bool) -> bool {
+@@ -311,12 +311,7 @@ pub open spec fn allowed_key_update_err(unacked: bool, next: bool) -> bool {
  /// `KeyPhaseApi::open_1rtt`'s errors: the packet's own (`rfc_open`'s transcription of RFC 9000 §12.4, §17.3.1, passed
  /// as `payload`), a consecutive key update, or a packet number out of the keys' order.
  pub open spec fn allowed_open_1rtt_err(c: u64, payload: Option<u64>, unacked: bool, next: bool, late: bool) -> bool {
