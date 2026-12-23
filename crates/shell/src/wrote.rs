@@ -913,6 +913,17 @@ pub proof fn lemma_wrote_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         led_at(run, units, units.len() as int),
 {
+    lemma_wrote_upto(h, cfg, run, units, units.len() as int);
+}
+
+/// ... and at any view of it.
+pub proof fn lemma_wrote_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        led_at(run, units, k),
+{
     let w0 = led_none().0;
     lemma_told_boot(run[0]);
     assert(acts_logged(run, w0.ls)) by { reveal(acts_logged) }
@@ -920,7 +931,7 @@ pub proof fn lemma_wrote_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     assert(led_of(run, units, 0) == led_none());
     assert(recs_are(run[0].hist, w0.ls, recs_of(run, units, 0))) by { reveal(recs_are) }
     assert(led_at(run, units, 0)) by { reveal(led_at) }
-    lemma_wrote_from(h, cfg, run, units, 0, units.len() as int);
+    lemma_wrote_from(h, cfg, run, units, 0, k);
 }
 
 /// What was drawn before rank `b` was drawn before the end of the history.
