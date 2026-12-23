@@ -970,10 +970,12 @@ proof fn lemma_gone_base(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, 
 /// All of the stack is below its top.
 proof fn lemma_under_top(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
     requires gone(t, we, f, b, v1, acts, stk, s),
-    ensures ({ let b2 = b_to(t, b, v1, acts, stk, s); b2.lay.rsp <= b2.z.rsp0 && forall|i: int| 0 <= i < acts.drop_last().len() ==> (#[trigger] acts.drop_last()[i]).lay.rsp <= b2.z.rsp0 }),
+    ensures ({ let b2 = b_to(t, b, v1, acts, stk, s); b2.lay.rsp <= b2.z.rsp0 && below(acts.drop_last(), b2.z.rsp0 + 8) }),
 {
-    reveal(stands);
-    assert forall|i: int| 0 <= i < acts.len() implies (#[trigger] acts[i]).lay.rsp <= b.z.rsp0 by { assert(stood(t, we, acts, i)); }
+    lemma_below(t, we, acts);
+    let dl = acts.drop_last();
+    assert(acts.last() == acts[acts.len() - 1]);
+    assert forall|i: int| 0 <= i < dl.len() implies (#[trigger] dl[i]) == acts[i] by {}
 }
 
 /// **The caller's piece begins as any does.**
