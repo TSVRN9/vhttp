@@ -17,8 +17,8 @@
   what the program calls on the server each turn, steps <= 30000 * ticks + K0. A loop, a recursion or a callee whose steps no
   tick pays is refused by name in every body reached, whether or not it takes the Budget and whatever its `cost_rel_mir` verdict.
   A first check, `paid_loops`, read each budgeted fn alone and needed a policy file of excused callees; `cost_ctl` needs
-  no such file and reads every body the turn, a connection's end, the stop and `Server::boot` reach, so it is gone. What it read
-  and `cost_ctl` does not: budgeted fns that none of these reach (start-up before `boot`: carryover sc-boot-outside).
+  no such file and reads every body the turn, a connection's end, the stop and start-up reach, so it is gone. What it read
+  and `cost_ctl` does not: a budgeted fn that none of these reach, which the server does not run.
 - **Evidence**: `tools/ct-fixtures/rel/ct_rel_flat`: `flat_*` fns whose contracts hold in Verus and which must be refused, by name
   (`expected-flat.txt`), beside the `paid_*` ones, which must not. The first run over the shipped dumps named the known sites and
   the rest of the sweep's list.
