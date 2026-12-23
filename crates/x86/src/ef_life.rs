@@ -83,8 +83,8 @@ pub proof fn lemma_grown(ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, v2: Vw, p
     let n = v.mem.objs.len();
     lemma_at_old(cx_of(b, v), ns, b.q, st, p.c);
     assert forall|k: nat| #[trigger] seen(v2.mem, v2.l, k) implies k < n && seen(v.mem, v.l, k) && v2.mem.objs[k as int].wr == v.mem.objs[k as int].wr by { assert((v.l.at)(k) is Some); }
+    lemma_older_new(v.mem, v2.mem);
     assert(told(v2, ch1.nu, crate::tv_mem::lmem(ns, b.q, r.log@))) by {
-        lemma_older_new(v.mem, v2.mem);
         if v2.mem != v.mem { lemma_new(p.ch.nu, v.mem, v2.mem); }
         assert forall|k: int| 0 <= k < v.mem.objs.len() && k < v2.mem.objs.len() implies (#[trigger] v2.mem.objs[k]).size == v.mem.objs[k].size by { assert(same_shape(v.mem.objs[k], v2.mem.objs[k])); }
         let s1 = virt(cx_of(b, v), ns, b.q, st.log@);

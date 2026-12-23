@@ -53,7 +53,7 @@ proof fn lemma_find<T>(s: Seq<T>, p: spec_fn(T) -> bool, k: nat)
     if k < s.len() && !p(s[k as int]) { lemma_find(s, p, k + 1); }
 }
 
-proof fn lemma_obj_at(mem: Mem, a: nat, n: nat, w: bool)
+pub proof fn lemma_obj_at(mem: Mem, a: nat, n: nat, w: bool)
     ensures match obj_at(mem, a, n, w) { Some(k) => k < mem.objs.len() && holds(mem.objs[k as int], a, n, w), None => forall|k: int| 0 <= k < mem.objs.len() ==> !holds(#[trigger] mem.objs[k], a, n, w) },
 {
     let p = |o: Obj| holds(o, a, n, w);
@@ -62,7 +62,7 @@ proof fn lemma_obj_at(mem: Mem, a: nat, n: nat, w: bool)
 }
 
 /// Two live objects that share an address are one.
-proof fn lemma_one(mem: Mem, i: nat, j: nat, x: int)
+pub proof fn lemma_one(mem: Mem, i: nat, j: nat, x: int)
     requires
         lone(mem), i < mem.objs.len(), j < mem.objs.len(), mem.objs[i as int].live, mem.objs[j as int].live,
         mem.objs[i as int].addr <= x < mem.objs[i as int].addr + mem.objs[i as int].size, mem.objs[j as int].addr <= x < mem.objs[j as int].addr + mem.objs[j as int].size,

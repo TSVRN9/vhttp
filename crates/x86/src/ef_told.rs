@@ -49,14 +49,25 @@ pub proof fn lemma_own_less(v: Vw, v2: Vw, nu: Map<(Mem, PV), Seq<u8>>, ns: Seq<
 }
 
 pub proof fn lemma_own_ext(a: Arena, b: Arena, v: Vw, nu: Map<(Mem, PV), Seq<u8>>, q: Rho, obs: Seq<Ob>)
-    requires ext(a, b), forall|i: int| 0 <= i < obs.len() ==> cks_in(a.ns@, (#[trigger] obs[i]).cs@), told_own(v, nu, a.ns@, q, obs),
-    ensures told_own(v, nu, b.ns@, q, obs),
+    requires ext(a, b), forall|i: int| 0 <= i < obs.len() ==> cks_in(a.ns@, (#[trigger] obs[i]).cs@),
+    ensures told_own(v, nu, b.ns@, q, obs) == told_own(v, nu, a.ns@, q, obs),
+{
+    hide(tells);
+    reveal(told_own);
+    assert forall|i: int, g: Told| 0 <= i < obs.len() implies #[trigger] tells(b.ns@, q, obs[i].cs@, g, 0) == tells(a.ns@, q, obs[i].cs@, g, 0) by { lemma_told_ext1(a, b, q, obs[i].cs@, g, 0); }
+    if told_own(v, nu, a.ns@, q, obs) { lemma_own_to(a.ns@, b.ns@, v, nu, q, obs); }
+    if told_own(v, nu, b.ns@, q, obs) { lemma_own_to(b.ns@, a.ns@, v, nu, q, obs); }
+}
+
+proof fn lemma_own_to(n0: Seq<Node>, n1: Seq<Node>, v: Vw, nu: Map<(Mem, PV), Seq<u8>>, q: Rho, obs: Seq<Ob>)
+    requires told_own(v, nu, n0, q, obs), forall|i: int, g: Told| 0 <= i < obs.len() ==> tells(n1, q, #[trigger] obs[i].cs@, g, 0) == #[trigger] tells(n0, q, obs[i].cs@, g, 0),
+    ensures told_own(v, nu, n1, q, obs),
 {
     hide(tells);
     reveal(told_own);
     assert forall|p: PV, i: int| #![trigger nu.contains_key((v.mem, p)), v.ob[i]] nu.contains_key((v.mem, p)) && 0 <= i < obs.len() && obs[i].live
-        implies (target(v.mem, p, 0) matches Some((id, d)) ==> (id == v.ob[i] ==> tells(b.ns@, q, obs[i].cs@, mask(v.mem.objs[id as int].bytes, nu[(v.mem, p)], d), 0))) by {
-        if let Some((id, d)) = target(v.mem, p, 0) { if id == v.ob[i] { lemma_told_ext1(a, b, q, obs[i].cs@, mask(v.mem.objs[id as int].bytes, nu[(v.mem, p)], d), 0); } }
+        implies (target(v.mem, p, 0) matches Some((id, d)) ==> (id == v.ob[i] ==> tells(n1, q, obs[i].cs@, mask(v.mem.objs[id as int].bytes, nu[(v.mem, p)], d), 0))) by {
+        if let Some((id, d)) = target(v.mem, p, 0) { if id == v.ob[i] { assert(tells(n0, q, obs[i].cs@, mask(v.mem.objs[id as int].bytes, nu[(v.mem, p)], d), 0)); } }
     }
 }
 

@@ -106,7 +106,7 @@ proof fn lemma_rval_two(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, op: Bi
     hide(rchecked);
 }
 
-proof fn lemma_rval_one(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, x: Operand, j: Json, op: UnOp, ck: CastKind, dt: Ty)
+pub proof fn lemma_rval_one(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, x: Operand, j: Json, op: UnOp, ck: CastKind, dt: Ty)
     requires !e.strict,
     ensures
         rval(m, e, b, mem, fr, Rvalue::UnaryOp(op, x), dt) == (match oper(m, e, b, mem, fr, x) { Ok(v) => runary(m, op, v, dt), Err(r) => Err(r) }),

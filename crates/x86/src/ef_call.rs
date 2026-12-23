@@ -206,15 +206,17 @@ proof fn lemma_area_parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt
 {
 }
 
-proof fn lemma_stands_of(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
-    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
-    ensures
-        sizes(t, c, x, m, st), parts(t, c, x, ns, b.q, m, st), stands(t, we, t.sites[x.t as int].f as nat, b.lay, b.q.vars, b.lent, b.since),
-        val(ns, b.q, m.g@[4]) == b.lay.rsp - x.d, b.q.vars[V_RSP as int] == b.lay.rsp, b.sees == t.funs[t.sites[x.t as int].f as int].sees, b.lay.rsp + 8 <= u64::MAX,
+/// The area lent to the caller lies above its return address.
+proof fn lemma_area_top(t: Tab, we: We, f: nat, b: Bk)
+    requires footing(t, we, f, b),
+    ensures ({
+        let u = t.funs[f as int];
+        &&& b.lay.stk == u.g.stk && b.lay.stk <= b.lay.rsp && b.lay.rsp + 8 <= u64::MAX && b.sees == u.sees && (u.area matches Some(n) ==> b.q.vars[V_GPR + 7] + n <= u64::MAX)
+        &&& forall|x: u64| #[trigger] b.lent.contains(x) <==> (u.area matches Some(n) && b.q.vars[V_GPR + 7] <= x < b.q.vars[V_GPR + 7] + n)
+        &&& forall|x: u64| #[trigger] b.lent.contains(x) ==> x >= b.lay.rsp + 8
+    }),
 {
-    hide(crate::elf::loaded);
-    hide(sizes);
-    hide(parts);
+    reveal(stands);
 }
 
 /// The bytes lent: where the check says.
@@ -227,11 +229,22 @@ proof fn lemma_area(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: S
         &&& t.funs[c.f as int].area matches Some(k) ==> tv(t, a, site(t, a).area) == ar && area_right(fun(t, a), x, b, ar, k)
     }),
 {
-    hide(enters_x);
-    lemma_stands_of(t, we, c, x, ns, m, st, b, v, p);
+    let vs = next_vars(ns, b.q, x.ids@);
+    lemma_area_vals(t, we, c, x, ns, m, st, b);
+    assert(vars_at(ns, b.q, x.ids@) == q_of(vs));
+}
+
+proof fn lemma_area_vals(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk)
+    requires
+        sizes(t, c, x, m, st), parts(t, c, x, ns, b.q, m, st), footing(t, we, t.sites[x.t as int].f as nat, b), val(ns, b.q, m.g@[4]) == b.lay.rsp - x.d, b.q.vars[V_RSP as int] == b.lay.rsp,
+    ensures ({
+        let (s, u, ar) = (t.sites[x.t as int], t.funs[t.sites[x.t as int].f as int], val(ns, b.q, m.g@[7]));
+        &&& val(s.a.ns@, vars_at(ns, b.q, x.ids@), s.m.g@[4]) == b.lay.rsp - x.d + 8 && c.f == s.to
+        &&& t.funs[c.f as int].area matches Some(k) ==> val(s.a.ns@, vars_at(ns, b.q, x.ids@), s.area) == ar && area_right(u, x, b, ar, k)
+    }),
+{
     lemma_area_parts(t, c, x, ns, m, st, b.q);
-    reveal(stands);
-    assert(t.funs[t.sites[x.t as int].f as int].g.stk <= t.funs[t.sites[x.t as int].f as int].need) by { reveal(fun_ok); }
+    lemma_area_top(t, we, t.sites[x.t as int].f as nat, b);
     if let Some(k) = t.funs[c.f as int].area { lemma_area_in(t.funs[t.sites[x.t as int].f as int], x, b, val(ns, b.q, m.g@[7]), k); }
 }
 

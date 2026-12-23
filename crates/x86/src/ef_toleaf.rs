@@ -13,6 +13,8 @@ use crate::ef_seg::*;
 use crate::ef_sim::*;
 use crate::ef_sim::{Ch, Pt, Side};
 use crate::ef_state::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_val::one_prov;
 use crate::ef_val::Vw;
 #[cfg(verus_keep_ghost)]
 use crate::ef_way::*;
@@ -34,19 +36,24 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The call of a leaf on terms: its arguments, the place of its result, and the block after it.
-pub struct LCall { pub args: Vec<SV>, pub d: SPl, pub k: usize }
+/// The call of a leaf on terms: its arguments, the place of its result, and the block after it, if it returns.
+pub struct LCall { pub args: Vec<SV>, pub d: SPl, pub k: Option<usize> }
+
+pub open spec fn after(c: LCall) -> Option<nat> { match c.k { Some(k) => Some(k as nat), None => None } }
+
+/// An argument of eight bytes is one number or one pointer: it is normal at its type (`ctmir::sem_eff_idem::tidy`), and that is a scalar.
+pub open spec fn whole_args(vs: Seq<EV>) -> bool { forall|i: int| 0 <= i < vs.len() && (#[trigger] vs[i]).bs.len() == 8 ==> one_prov(vs[i].bs) }
 
 /// The leaf is called with these values and this place, in the state `st` where `fs` holds.
 pub open spec fn calls_leaf(w: Side, l: Leaf, c: LCall, ns: Seq<Node>, fs: Seq<Fact>, st: SSt, b: Bk, v: Vw, p: Pt, t: Tgt, d: Pl) -> bool {
     &&& facts_ok(ns, b.q, fs) && mir_ok(ns, st, b, v, p) && is_leaf_of(w, t, l)
-    &&& svs_ok(v, ns, b.q, c.args@, t.vs) && pl_ok(v, ns, b.q, c.d, d) && fits(w.m, p.c.mem, d)
+    &&& svs_ok(v, ns, b.q, c.args@, t.vs) && pl_ok(v, ns, b.q, c.d, d) && fits(w.m, p.c.mem, d) && whole_args(t.vs)
 }
 
 /// What the terminator comes to from `p` under the choices `ch1`: undefined, or the call.
 pub open spec fn leafs(w: Side, bd: Body, t: TerminatorKind, l: Leaf, c: LCall, n1: Seq<Node>, f1: Seq<Fact>, st1: SSt, b: Bk, p: Pt, ch1: Ch, v1: Vw, o: Result<(Tgt, Pl, Option<nat>), Er>) -> bool {
     &&& ch_le(p.ch, ch1) && forall|e: EEnv| #[trigger] under(w, e, ch1) ==> calls_to(w.m, e, bd, p.c.mem, p.c.stk.last(), t) == o
-    &&& match o { Ok((g, d, k)) => k == Some(c.k as nat) && calls_leaf(w, l, c, n1, f1, st1, b, v1, Pt { ch: ch1, ..p }, g, d), Err(x) => x is Ub }
+    &&& match o { Ok((g, d, k)) => k == after(c) && calls_leaf(w, l, c, n1, f1, st1, b, v1, Pt { ch: ch1, ..p }, g, d), Err(x) => x is Ub }
 }
 
 /// **The call of a leaf on terms**, from every pair that `st` describes where `f0` holds.
@@ -60,7 +67,7 @@ pub open spec fn leaf_goes(w: Side, bd: Body, t: TerminatorKind, l: Leaf, c: LCa
 pub open spec fn to_leaf(w: Side, l: Leaf, c: LCall, n1: Seq<Node>, f1: Seq<Fact>, st1: SSt, b: Bk, p: Pt, ch1: Ch, v1: Vw, o: Result<(Mem, EFr, Tgt, Pl), Er>) -> bool {
     &&& ch_le(p.ch, ch1)
     &&& match o {
-        Ok((mem, fr, t, d)) => calls_leaf(w, l, c, n1, f1, st1, b, v1, amid(p, ch1, mem, fr), t, d) && forall|e: EEnv| #[trigger] follows(w.fx, e, ch1, p.c.io) ==> comes_to(w, p, e, mem, fr, t, d, Some(c.k as nat)),
+        Ok((mem, fr, t, d)) => calls_leaf(w, l, c, n1, f1, st1, b, v1, amid(p, ch1, mem, fr), t, d) && forall|e: EEnv| #[trigger] follows(w.fx, e, ch1, p.c.io) ==> comes_to(w, p, e, mem, fr, t, d, after(c)),
         Err(x) => x is Ub && forall|e: EEnv| #[trigger] follows(w.fx, e, ch1, p.c.io) ==> step(w.m, e, p.c) == St::Halt(EOut::Stop(x, p.c.io)),
     }
 }

@@ -251,8 +251,8 @@ proof fn lemma_told_ext(a: Arena, b: Arena, cs: Seq<Ck>)
 }
 
 pub proof fn lemma_told_ext1(a: Arena, b: Arena, q: Rho, cs: Seq<Ck>, g: Told, o: int)
-    requires ext(a, b), cks_in(a.ns@, cs), tells(a.ns@, q, cs, g, o),
-    ensures tells(b.ns@, q, cs, g, o),
+    requires ext(a, b), cks_in(a.ns@, cs),
+    ensures tells(b.ns@, q, cs, g, o) == tells(a.ns@, q, cs, g, o),
     decreases cs.len(),
 {
     if cs.len() > 0 {
@@ -570,7 +570,7 @@ pub fn joined(a: &mut Arena, cs: &Vec<Ck>, from: usize, n: usize) -> (r: Option<
 }
 
 /// The number that bytes of a word hold.
-proof fn lemma_ints_dec(bs: Seq<AB>, w: u64)
+pub proof fn lemma_ints_dec(bs: Seq<AB>, w: u64)
     requires ints(bs, w), bs.len() <= 8, dec(bs) is Some,
     ensures dec(bs) == Some(w as nat % pow2(8 * bs.len())), forall|i: int| 0 <= i < bs.len() ==> (#[trigger] bs[i]) is By,
     decreases bs.len(),
