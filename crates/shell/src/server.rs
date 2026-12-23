@@ -355,13 +355,14 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let ghost seen0 = io.seen();
         let Tracked(mut b) = mint(Ghost(X_TURN()));
         // the wait comes first: the only `recv`, before the clock is read
-        let (held, Ghost(ask)) = wait_turn(&u, last_now, held, dgrams_next, &mut rx, io, Tracked(&mut b));
+        // (`rx` is lent `&mut` and first, here and to the unit: ctmir's model of a box refuses a `&` that a write may pass, `names_ok`)
+        let (held, Ghost(ask)) = wait_turn(&mut rx, &u, last_now, held, dgrams_next, io, Tracked(&mut b));
         let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, run, units, Tracked(&mut b));
         let (held, dgrams_next2, Ghost(run4), Ghost(units4), Ghost(sched2)) = turn_step(
             &mut u,
             now,
             &mut pool,
-            &rx,
+            &mut rx,
             held,
             dgrams_next,
             io,
@@ -721,11 +722,11 @@ proof fn lemma_turn_done(
 /// `r.1`: what the socket was asked. Nothing is recorded here:
 /// the datagram's `Recv` is the datagram unit's, in the turn that dispatches it, at that turn's clock.
 fn wait_turn<'a, U: Units<'a>, I: Io>(
+    rx: &mut [u8; MAX_RECV],
     u: &U,
     last_now: u64,
     held: Option<(usize, Addr)>,
     dgrams_next: bool,
-    rx: &mut [u8; MAX_RECV],
     io: &mut I,
     Tracked(b): Tracked<&mut Budget>,
 ) -> (r: (Option<(usize, Addr)>, Ghost<Option<Ask>>))
@@ -939,7 +940,7 @@ fn turn_step<'a, U: Units<'a>, I: Io>(
     u: &mut U,
     now: u64,
     pool: &mut [u8; RAND_POOL],
-    rx: &[u8; MAX_RECV],
+    rx: &mut [u8; MAX_RECV],
     held: Option<(usize, Addr)>,
     dgrams_next: bool,
     io: &mut I,
@@ -972,12 +973,13 @@ fn turn_step<'a, U: Units<'a>, I: Io>(
         sleep_ok(t.0, ask),
         X_TURN() - old(b).n() <= TURN_OPS,
     ensures
+        final(rx)@ == old(rx)@,
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
-        tallies(old(io).seen(), old(u).view().hist, waiting(held, rx@)) ==> tallies(
+        tallies(old(io).seen(), old(u).view().hist, waiting(held, old(rx)@)) ==> tallies(
             final(io).seen(),
             final(u).view().hist,
-            waiting(r.0, rx@),
+            waiting(r.0, final(rx)@),
         ),
         final(u).wf(),
         r.0 matches Some((len, _)) ==> len <= MAX_RECV,
@@ -1517,7 +1519,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
     u: &mut U,
     now: u64,
     pool: &mut [u8; RAND_POOL],
-    rx: &[u8; MAX_RECV],
+    rx: &mut [u8; MAX_RECV],
     held: Option<(usize, Addr)>,
     dgrams_next: bool,
     Ghost(ask): Ghost<Option<Ask>>,
@@ -1541,12 +1543,13 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         old(b).n() >= X_TURN() - TURN_OPS,
         !timer_due(old(u).view(), now) && (dgrams_next || old(u).view().backlog.len() == 0) ==> held is Some || nothing_came(ask),
     ensures
+        final(rx)@ == old(rx)@,
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
-        tallies(old(io).seen(), old(u).view().hist, waiting(held, rx@)) ==> tallies(
+        tallies(old(io).seen(), old(u).view().hist, waiting(held, old(rx)@)) ==> tallies(
             final(io).seen(),
             final(u).view().hist,
-            waiting(r.1, rx@),
+            waiting(r.1, final(rx)@),
         ),
         final(u).wf(),
         explained(final(u).view(), r.2@, r.3@),

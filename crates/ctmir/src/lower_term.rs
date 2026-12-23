@@ -289,7 +289,7 @@ pub fn lower_term(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
             proof { assert(lowers_term_at(*m, *pol, order@, *b, nloc, tbase(*tmp), t.kind, tmp.pre@, ct, tbase(t0))); }
             Ok((ct, false))
         },
-        TerminatorKind::Unreachable => {
+        TerminatorKind::Unreachable | TerminatorKind::Abort => {
             let ct = c::Term::Abort;
             proof { assert(lowers_term_at(*m, *pol, order@, *b, nloc, tbase(*tmp), t.kind, tmp.pre@, ct, tbase(t0))); }
             Ok((ct, false))
@@ -299,7 +299,7 @@ pub fn lower_term(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
             if target.is_none() { return lower_diverge(m, pol, order, b, tmp, s, t); }
             lower_call(m, pol, order, keys, b, tmp, s, t, w)
         },
-        _ => Err(uns(s, msg(b"terminator outside the subset (Resume, Abort, InlineAsm, ..)"))),
+        _ => Err(uns(s, msg(b"terminator outside the subset (Resume, InlineAsm, ..)"))),
     }
 }
 

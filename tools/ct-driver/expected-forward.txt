@@ -10,7 +10,7 @@
 #                  #0 names the local, so two loans of one local share it. That no call from r2 to this one wrote x is to be seen here
 #   #0@r5          what that local holds once call 5 is back: a call may write through any address lent before it
 #   (x: i32 as i64)  x, an i32, as an i64;  1+2:16 a constant of 16 bytes, its two halves
-#   7:4            the number 7, 4 bytes wide (a bool is 0:1 or 1:1); cast(x) unsized or pointer-cast; len(x) a slice's length
+#   7:4            the number 7, 4 bytes wide (a bool is 0:1 or 1:1); cast(x) a reference to an array as one to a slice; len(x) a slice's length
 #   match x        one case per value, `else` the rest; tag(x: T) is the discriminant of x, a T: Option 0 None, 1 Some; Result 0 Ok, 1 Err
 #   never returns  no way back is compiled in. Any other call may also not return (a panic): then only drops follow.
 # To change an adapter: change it, read the difference ct-check prints, and edit this file. `#` lines are not compared.

@@ -803,8 +803,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         assert(due == qs_close_due(v0, now));
         let ph = self.s.phase(Tracked(b));
         if due && matches!(ph, Phase::Open) {
-            let e: [u8; 0] = [];
-            self.s.close(AEAD_LIMIT_REACHED, false, &e, now, Tracked(b));
+            let e: &[u8] = &[];
+            self.s.close(AEAD_LIMIT_REACHED, false, e, now, Tracked(b));
             proof {
                 self.s.lemma_wf();
                 assert(e@ =~= Seq::<u8>::empty());

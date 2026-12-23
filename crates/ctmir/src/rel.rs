@@ -48,6 +48,8 @@ pub open spec fn lowers_ty(m: MirCrate, t: Ty, ct: c::Ty, fuel: nat) -> bool
                 RigidTy::Array(e, n) => ct is Array && const_usize(m, n.id) == Some(ct->Array_1) && lowers_ty(m, e, *ct->Array_0, f)
                     && (ct->Array_1 == 0 || unit_like(m, e, tfuel(m), true) is None),
                 RigidTy::Slice(e) => ct is Slice && lowers_ty(m, e, *ct->Slice_0, f),
+                // its values are its base's (`dec`)
+                RigidTy::Pat(e, _) => rigid(m, e) matches Some(b) && int_of(b) matches Some(it) && ct is Int && ct->Int_0 == it,
                 RigidTy::Str => ct is Unit,
                 RigidTy::Ref(_, p, mu) => if rigid(m, p) matches Some(RigidTy::Str) { mu is Not && ct is Unit } else {
                     match mu {
@@ -501,7 +503,7 @@ pub open spec fn lowers_term_at(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Bo
         TerminatorKind::Assert { cond, expected, msg: _, target, unwind: _ } => ct is Assert && lowers_op(m, b, cond, ct->Assert_0, pre, base)
             && ct->Assert_1 == expected && ct->Assert_2 == target,
         TerminatorKind::Return => pre.len() == 0 && ct is Return,
-        TerminatorKind::Unreachable => pre.len() == 0 && ct is Abort,
+        TerminatorKind::Unreachable | TerminatorKind::Abort => pre.len() == 0 && ct is Abort,
         TerminatorKind::Drop { place, target, unwind: _ } => lowers_drop(m, ord, b, nloc, ncore, place, target, pre, ct),
         TerminatorKind::Call { func, args, destination, target: Some(tb), unwind: _ } =>
             lowers_call(m, pol, ord, b, func, args@, destination, tb, pre, base, ct),

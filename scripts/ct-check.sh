@@ -8,8 +8,8 @@
 # the shipped build's claims (`ct-front claim`, decided in verified code, ctmir::claim: the selftests, the step bounds, the CT
 # roots of crypto and of the glue crates, E9 over the real tree, the secret-reach check, their pins under tools/ct-driver and
 # the coverage join); what every fn of the unverified adapters (crates/os, tools/ct-front) does against
-# tools/ct-driver/expected-forward.txt (ctmir::fwd); the cost of the whole server under tools/ct-driver/cost-rows.txt
-# (ctmir::cost_ctl); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
+# tools/ct-driver/expected-forward.txt (ctmir::fwd); the fns of the binary outside the MIR model, tools/ct-driver/expected-cover.txt (ctmir::cover); the cost of the whole server under
+# tools/ct-driver/cost-rows.txt (ctmir::cost_ctl); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
 # (tools/ct-fixtures/rel) against expected-cost-rel.txt; every shipped fn that takes the Budget against
 # tools/ct-driver/expected-budget.txt; the negative control (--cfg ct_negative; exactly its one reject); and
 # the semconf conformance check: its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against
@@ -278,6 +278,15 @@ hang $t "$front_bin" ctl "$shp/mir-os-bin.json" "$CT_OUT/cost-nobulk.txt" "$CT_O
 [ "$crc" -eq 3 ] || fail "cost: the rows without the fill's exited $crc (3 expected)"
 grep_hits '^unpaid .*extend_with$' "$CT_OUT/cost-nobulk.txt" > /dev/null || fail "cost: the unpaid fill was not named"
 echo "ct-check: whole-server cost $(tail -1 "$CT_OUT/cost.txt") ($(sed -n 's/^bodies //p' "$CT_OUT/cost.txt") bodies)"
+
+# Every fn the dump shows the server's binary running is in the MIR model or named in expected-cover.txt. Its dump is of the same
+# build but for one flag, which gives it the bodies of every crate.
+cover_config "$root/.cargo/shipped.toml" "$CT_OUT/cover.toml"
+zarr=none shp_config=$CT_OUT/cover.toml
+dump cover os -p shell -p os
+unset zarr shp_config
+cover_same "$shp/mir-os-bin.json" "$CT_OUT/cover/mir-os-bin.json"
+cover_stage "$front_bin" "$ct/expected-cover.txt" "$CT_OUT/cover.txt" "$CT_OUT/cover/mir-os-bin.json" "$pm" "$ct/manifest-cover.txt"
 
 # The fixtures' step bounds.
 r=$CT_OUT/fixtures/cost-ct_fixtures.txt

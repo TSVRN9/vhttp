@@ -983,7 +983,9 @@ pub fn negotiate_ch(
     assert(ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256));
     assert(ch.alpn matches Some(a) && a.contains(H3_ALPN@));
     if after_hrr {
-        if p256 && cnt == 1 && sec == Some(0usize) {
+        // (a match: `== Some(0)` compares with a constant in memory, which ctmir's model has no value for)
+        let first = match sec { Some(i) => i == 0, None => false };
+        if p256 && cnt == 1 && first {
             assert(offers_p256(ch));
             assert(ch.key_shares matches Some(ks) && ks.len() == 1 && ks[0].group == SECP256R1);
             return Ok(Choice::Proceed { chain: i, scheme, share: 0 });
@@ -1151,10 +1153,8 @@ pub fn negotiate_ch_b(
     assert(ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256));
     assert(ch.alpn matches Some(a) && a.contains(H3_ALPN@));
     if after_hrr {
-        let first = match sec {
-            Some(j) => j == 0,
-            None => false,
-        };
+        // (a match: `== Some(0)` compares with a constant in memory, which ctmir's model has no value for)
+        let first = match sec { Some(i) => i == 0, None => false };
         if p256 && cnt == 1 && first {
             assert(offers_p256(ch));
             assert(ch.key_shares matches Some(ks) && ks.len() == 1 && ks[0].group == SECP256R1);

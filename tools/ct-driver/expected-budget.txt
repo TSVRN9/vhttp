@@ -814,7 +814,7 @@ none shell::timers::TimerIndex::set Unresolved
 none shell::timers::TimerIndex::sift_down Unresolved
 none shell::timers::TimerIndex::sift_up Unresolved
 none shell::units_g::events::drop_event Unresolved
-none shell::units_g::events::drop_events Unsupported
+none shell::units_g::events::drop_events Unresolved
 none shell::units_g::impl_units::path_for Unresolved
 none tls::flight_s::build_flight_s_b Unresolved
 none tls::flight_s::flight_events_b Unresolved

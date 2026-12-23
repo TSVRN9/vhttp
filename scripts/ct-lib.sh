@@ -189,7 +189,7 @@ PY
 # ct-driver as the workspace wrapper, dumping each of the comma-separated <crates> to <out>/mir-<crate>.json. The wrapper is named `ct-driver`, found through PATH with <driver dir> put
 # first: cargo hashes the wrapper's path into every crate's -C metadata, so an absolute path would make the object code
 # (and ct-binary's digests) depend on where the driver was built. Fails unless the name resolves to <driver dir>'s binary
-# (no other ct-driver on PATH may stand in for the dumper); the resolved path goes to stderr, the build log. Its variables
+# (no other ct-driver on PATH may stand in for the dumper). A caller may set shp_config to another config (cover_config's); the resolved path goes to stderr, the build log. Its variables
 # are shp_*: a sourced fn shares the caller's globals.
 shipped() {
     [ $# -ge 4 ] || fail "shipped: usage: shipped DRIVER_DIR OUT CRATES SUBCOMMAND [ARGS..]"
@@ -199,7 +199,7 @@ shipped() {
     [ "$shp_path" = "$shp_dir/ct-driver" ] || fail "shipped: ct-driver resolves to $shp_path, not $shp_dir/ct-driver"
     echo "shipped: ct-driver is $shp_path" >&2
     PATH=$shp_dir:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_CRATES=$shp_crates CT_OUT=$shp_out \
-        cargo --config "$root/.cargo/shipped.toml" "$@"
+        cargo --config "${shp_config:-$root/.cargo/shipped.toml}" "$@"
 }
 
 # ct_front <driver dir> <target dir> <out>: builds tools/ct-front once, under the dumper, so that <out>/ct-front (a copy: a later
@@ -235,6 +235,58 @@ forward_stage() {
     fi
     [ "$fw_rc" -eq 0 ] && [ -s "$fw_r" ] || fail "forward: ct-front fwd= failed (exit $fw_rc, or hit its CPU hang guard)"
     echo "ct-check: forward $(grep -c '^fn ' "$fw_r") adapter fns as reviewed"
+}
+
+# cover_config <shipped.toml> <out>: the shipped config, and for every crate of the server without an entry of its own there one
+# with the profile's rustflags plus -Zalways-encode-mir. The flag is to change which MIR a dump holds, never what it is (TRUSTED.md, the
+# dump's row; cover_same compares what the builds generate). The shipped build does without it, so the coverage report reads a dump
+# of a build of its own.
+cover_config() {
+    [ $# -eq 2 ] || fail "cover_config: usage: cover_config SHIPPED_TOML OUT"
+    python3 -I - "$1" "$shipped_crates" > "$2" <<'PY' || fail "cover_config: failed"
+import json, sys, tomllib
+text = open(sys.argv[1]).read()
+rel = tomllib.loads(text)['profile']['release']
+print(text)
+for k in sys.argv[2].split(','):
+    if k not in rel.get('package', {}):
+        print('[profile.release.package.%s]\nrustflags = %s' % (k, json.dumps(rel['rustflags'] + ['-Zalways-encode-mir'])))
+PY
+}
+
+# cover_same <shipped dump> <cover dump>: the two builds generate the same fn instances for the binary.
+cover_same() {
+    [ $# -eq 2 ] || fail "cover_same: usage: cover_same SHIPPED_DUMP COVER_DUMP"
+    python3 -I - "$1" "$2" <<'PY' || fail "cover: the coverage build is not the shipped one (above)"
+import json, sys
+def gen(p):
+    d = json.load(open(p))
+    ids = {x['id']: x for x in d['insts']}
+    return sorted((ids[r['inst']]['name'], str(ids[r['inst']]['kind']), len(r['uses'])) for r in d['e9']['mono'])
+a, b = gen(sys.argv[1]), gen(sys.argv[2])
+if not a or a != b:
+    print('cover: fn instances generated for only one of the two builds:', sorted(set(a) ^ set(b))[:10], file=sys.stderr)
+    sys.exit(1)
+print('ct-check: cover, the two builds generate the same %d fn instances' % len(a))
+PY
+}
+
+# cover_stage <ct-front> <reviewed file> <report> <dump> <manifest>..: the fn instances the binary's <dump> shows it calling that
+# the MIR model does not hold are the ones the reviewed file names (ct-front cover=, ctmir::cover); prints the difference if not.
+cover_stage() {
+    [ $# -ge 5 ] || fail "cover_stage: usage: cover_stage CT_FRONT REVIEWED REPORT DUMP MANIFEST.."
+    cv_bin=$1 cv_pin=$2 cv_r=$3 cv_d=$4
+    shift 4
+    rm -f "$cv_r" "$cv_r.want"
+    cv_rc=0
+    hang 300 "$cv_bin" "cover=$cv_pin" "$cv_d" "$cv_r" "$@" || cv_rc=$?
+    if [ "$cv_rc" -eq 3 ] && [ -f "$cv_r" ]; then
+        sed '/^#/d' "$cv_pin" > "$cv_r.want"
+        diff -u "$cv_r.want" "$cv_r" >&2 || true
+        fail "cover: the fns outside the MIR model are not the ones ${cv_pin##*/} names (above; bring a new one inside, or name it there with the reason)"
+    fi
+    [ "$cv_rc" -eq 0 ] && [ -f "$cv_r" ] || fail "cover: ct-front cover= failed (exit $cv_rc, or hit its CPU hang guard)"
+    echo "ct-check: cover, $(grep -c '^out ' "$cv_r") fn instances the binary runs are outside the MIR model, each named"
 }
 
 # vrun <driver dir> <out> <target dir> <packages> <cargo args> <dir>..: the Verus-configuration record that E9's feature

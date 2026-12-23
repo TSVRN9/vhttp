@@ -72,6 +72,7 @@ pub mod taint_er;
 pub mod taint_lp;
 pub mod taint_lk;
 pub mod shape;
+pub mod cover;
 pub mod declass;
 // `decode_crate` is functional, last for the same reason
 pub mod schema_fun;

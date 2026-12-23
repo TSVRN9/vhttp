@@ -77,6 +77,10 @@ pub fn lower_ty(m: &MirCrate, t: Ty, fuel: usize) -> (r: Result<c::Ty, Vec<u8>>)
             None => Err(msg(b"array length")),
         },
         RigidTy::Slice(e) => Ok(c::Ty::Slice(Box::new(lower_ty(m, *e, f)?))),
+        RigidTy::Pat(e, _) => {
+            let b = match x_rigid(m, *e) { Some(b) => b, None => return Err(msg(b"non-rigid type")) };
+            match x_int_of(b) { Some(it) => Ok(c::Ty::Int(it)), None => Err(msg(b"a pattern type of a pointer")) }
+        },
         // `str` is opaque: nothing in the subset reads one
         RigidTy::Str => Ok(c::Ty::Unit),
         RigidTy::Ref(_, p, mu) => {
@@ -89,7 +93,7 @@ pub fn lower_ty(m: &MirCrate, t: Ty, fuel: usize) -> (r: Result<c::Ty, Vec<u8>>)
         },
         // ZST fn items, closures, and fn pointers (code values are the opaque `Unit`)
         RigidTy::FnDef(_, _) | RigidTy::Closure(_, _) | RigidTy::FnPtr(_) | RigidTy::Never => Ok(c::Ty::Unit),
-        _ => Err(msg(b"type outside the subset (float, char, raw pointer, dyn, pattern, ..)")),
+        _ => Err(msg(b"type outside the subset (float, char, raw pointer, dyn, ..)")),
     }
 }
 

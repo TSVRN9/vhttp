@@ -136,8 +136,8 @@ pub open spec fn rvalue(m: MirCrate, b: Body, s: St, rv: Rvalue, t: Ty) -> Optio
     match rv {
         Rvalue::Use(o, _) => match operand(m, s, o) { Some(x) => Some((s, x)), None => None },
         Rvalue::CopyForDeref(p) => match read(s, p) { Some(x) => Some((s, x)), None => None },
-        Rvalue::Cast(k, o, to) => if k is PtrToPtr || (k matches CastKind::PointerCoercion(c) && c is Unsize && to_slice(m, op_ty(m, b, o), to)) {
-            match operand(m, s, o) { Some(x) => Some((s, Term::Cast(Box::new(x)))), None => None }
+        Rvalue::Cast(k, o, to) => if k matches CastKind::PointerCoercion(c) && c is Unsize && to_slice(m, op_ty(m, b, o), to) {
+            match (operand(m, s, o), op_ty(m, b, o)) { (Some(x), Some(f)) => Some((s, Term::Cast(Box::new(x), f))), _ => None }
         } else if k is IntToInt {
             match (operand(m, s, o), op_ty(m, b, o)) {
                 (Some(x), Some(f)) => match (int_ty(m, f), int_ty(m, to)) {
@@ -207,19 +207,21 @@ pub open spec fn block(m: MirCrate, b: Body, s: St, bb: usize) -> Option<(St, Ne
                 TerminatorKind::Goto { target } => Some((s, Next::Go(target))),
                 TerminatorKind::SwitchInt { discr, targets } => match operand(m, s, discr) {
                     Some(Term::Num(_, v)) => Some((s, Next::Go(target(targets.branches@, 0, v as u128, targets.otherwise)))),
-                    Some(t) => Some((s, Next::Switch(t, targets.branches@, targets.otherwise))),
+                    Some(t) => if asked(t) { Some((s, Next::Switch(t, targets.branches@, targets.otherwise))) } else { None },
                     None => None,
                 },
-                TerminatorKind::Return => Some((s, Next::Return(if s.l.len() > 0 { s.l[0] } else { None }))),
+                TerminatorKind::Return => if s.l.len() > 0 && b.locals@.len() > 0 && (s.l[0] matches Some(x) ==> shaped(m, x, b.locals@[0].ty)) { Some((s, Next::Return(s.l[0]))) } else { None },
                 TerminatorKind::Unreachable => Some((s, Next::Never)),
                 TerminatorKind::Drop { place, target, .. } => if s.over { None } else { match read(s, place) {
-                    Some(x) => Some((s, Next::Do(Act::Drop(Box::new(x)), None, Some(target)))),
+                    Some(x) => if place_ty(m, b, place) matches Some(u) && shaped(m, x, u) { Some((s, Next::Do(Act::Drop(Box::new(x)), None, Some(target)))) } else { None },
                     None => None,
                 } },
                 TerminatorKind::Call { func: Operand::Constant(c), args, destination, target, .. } =>
                     if !s.over && c.const_.kind is ZeroSized && destination.projection@.len() == 0 {
                         match (item(m, c.const_.ty), operands(m, s, args@, 0)) {
-                            (Some(i), Some(ts)) => Some((s, Next::Do(Act::Call(i as usize, Box::new(ts)), Some(destination.local), target))),
+                            (Some(i), Some(ts)) => if op_tys(m, b, args@, 0) matches Some(us) && shapes(m, ts, us) {
+                                Some((s, Next::Do(Act::Call(i as usize, Box::new(ts)), Some(destination.local), target)))
+                            } else { None },
                             _ => None,
                         }
                     } else { None },
@@ -280,7 +282,7 @@ pub proof fn lemma_fits_grow(m: MirCrate, x: Cx, y: Cx, t: Term, v: Val)
             assert(y.loans[j] == x.loans[j]);
             assert(y.lent[q as int] == x.lent[q as int]);
         },
-        Term::Cast(b) => lemma_fits_grow(m, x, y, *b, v),
+        Term::Cast(b, _) => lemma_fits_grow(m, x, y, *b, v),
         Term::Conv(b, f, g) => { let n = choose|n: u128| #[trigger] pick(n) && fits(m, x, *b, Val::Int(n)) && v == Val::Int(cast(f, g, n)); lemma_fits_grow(m, x, y, *b, Val::Int(n)); },
         Term::Tag(b, a) => { let u = choose|u: Val| #[trigger] pick(u) && fits(m, x, *b, u) && discr_of(m, a, u, v); lemma_fits_grow(m, x, y, *b, u); },
         Term::Meta(b) => {
@@ -599,7 +601,7 @@ proof fn lemma_cast(m: MirCrate, b: Body, w: Env, s: St, c: Con, k: CastKind, o:
     if k is IntToInt {
         let (f, g) = (int_ty(m, op_ty(m, b, o)->Some_0)->Some_0, int_ty(m, to)->Some_0);
         lemma_conv(m, x, y, f, g, v->Int_0);
-    } else { lemma_same(m, x, y, v); }
+    } else { lemma_same(m, x, y, v, op_ty(m, b, o)->Some_0); }
 }
 
 proof fn lemma_conv(m: MirCrate, x: Cx, y: Term, f: CTy, g: CTy, n: u128)
@@ -609,9 +611,9 @@ proof fn lemma_conv(m: MirCrate, x: Cx, y: Term, f: CTy, g: CTy, n: u128)
     assert(pick(n));
 }
 
-proof fn lemma_same(m: MirCrate, x: Cx, y: Term, v: Val)
+proof fn lemma_same(m: MirCrate, x: Cx, y: Term, v: Val, f: Ty)
     requires fits(m, x, y, v),
-    ensures fits(m, x, Term::Cast(Box::new(y)), v),
+    ensures fits(m, x, Term::Cast(Box::new(y), f), v),
 {
 }
 
@@ -761,22 +763,6 @@ proof fn lemma_stmt_raw(m: MirCrate, b: Body, w: Env, s: St, c: Con, k: Statemen
     }
 }
 
-proof fn lemma_stmt_ptr(m: MirCrate, b: Body, w: Env, s: St, c: Con, k: Statement)
-    requires rel(m, w, s, c), stmt(m, b, s, k.kind) is Some, cstep(m, b, c, k) is Some,
-        k.kind matches StatementKind::Assign(_, Rvalue::Cast(CastKind::PtrToPtr, _, _)),
-    ensures rel(m, w, stmt(m, b, s, k.kind)->Some_0, cstep(m, b, c, k)->Some_0),
-{
-    hide(fits);
-    hide(operand);
-    hide(eval_op);
-    if let StatementKind::Assign(p, Rvalue::Cast(_, o, _)) = k.kind {
-        let v = eval_op(m, c.fr, o)->Some_0.0;
-        lemma_operand(m, w, s, c, o);
-        lemma_same(m, cx(w, c), operand(m, s, o)->Some_0, v);
-        lemma_put(m, w, s, c, stmt(m, b, s, k.kind)->Some_0, cstep(m, b, c, k)->Some_0, p.local, Term::Cast(Box::new(operand(m, s, o)->Some_0)), v);
-    }
-}
-
 proof fn lemma_stmt_mut(m: MirCrate, b: Body, w: Env, s: St, c: Con, k: Statement)
     requires rel(m, w, s, c), stmt(m, b, s, k.kind) is Some, cstep(m, b, c, k) is Some,
         k.kind matches StatementKind::Assign(_, Rvalue::Ref(_, BorrowKind::Mut { .. }, _)),
@@ -807,7 +793,6 @@ proof fn lemma_stmt_mut(m: MirCrate, b: Body, w: Env, s: St, c: Con, k: Statemen
 proof fn lemma_stmt_pure(m: MirCrate, b: Body, w: Env, s: St, c: Con, k: Statement, p: Place, rv: Rvalue)
     requires rel(m, w, s, c), stmt(m, b, s, k.kind) is Some, cstep(m, b, c, k) is Some,
         k.kind == StatementKind::Assign(p, rv), !(rv matches Rvalue::Ref(_, BorrowKind::Mut { .. }, _)), !(rv is AddressOf),
-        !(rv matches Rvalue::Cast(CastKind::PtrToPtr, _, _)),
     ensures rel(m, w, stmt(m, b, s, k.kind)->Some_0, cstep(m, b, c, k)->Some_0),
 {
     hide(fits);
@@ -829,7 +814,6 @@ pub proof fn lemma_stmt(m: MirCrate, b: Body, w: Env, s: St, c: Con, k: Statemen
         StatementKind::Assign(p, rv) => {
             match rv {
                 Rvalue::AddressOf(_, _) => lemma_stmt_raw(m, b, w, s, c, k),
-                Rvalue::Cast(CastKind::PtrToPtr, _, _) => lemma_stmt_ptr(m, b, w, s, c, k),
                 Rvalue::Ref(_, BorrowKind::Mut { .. }, _) => lemma_stmt_mut(m, b, w, s, c, k),
                 _ => lemma_stmt_pure(m, b, w, s, c, k, p, rv),
             }
@@ -1100,28 +1084,50 @@ pub proof fn lemma_end(m: MirCrate, b: Body, s0: St, s1: St, bb: usize, n: Next,
     assert forall|w: Env, c: Con, fuel: nat| rel(m, w, s0, c) implies
         (#[trigger] crun(m, b, w, c, bb as nat, fuel) matches Some(o) ==> told(m, w, r, s0.n, o)) by {
         if crun(m, b, w, c, bb as nat, fuel) is Some {
-            let o = crun(m, b, w, c, bb as nat, fuel)->Some_0;
-            lemma_body(m, b, w, s0, c, bb, fuel);
-            let d = cstmts(m, b, c, b.blocks@[bb as int].statements@, 0)->Some_0;
             match n {
-                Next::Return(Some(x)) => lemma_fits_grow(m, cx(w, d), ox(w, o), x, d.fr.locals[0]),
-                Next::Do(a, _, _) => lemma_act(m, b, w, s1, d, bb, a, None, None, o),
+                Next::Return(x) => lemma_end_return(m, b, w, s0, s1, c, bb, fuel, x),
+                Next::Do(a, l, _) => lemma_end_stop(m, b, w, s0, s1, c, bb, fuel, a, l),
                 _ => {},
             }
         }
     }
 }
 
+proof fn lemma_end_return(m: MirCrate, b: Body, w: Env, s0: St, s1: St, c: Con, bb: usize, fuel: nat, x: Option<Term>)
+    requires block(m, b, s0, bb) == Some((s1, Next::Return(x))), rel(m, w, s0, c), crun(m, b, w, c, bb as nat, fuel) is Some,
+    ensures told(m, w, Tree::Return(x), s0.n, crun(m, b, w, c, bb as nat, fuel)->Some_0),
+{
+    hide(shaped);
+    hide(fits);
+    let o = crun(m, b, w, c, bb as nat, fuel)->Some_0;
+    lemma_body(m, b, w, s0, c, bb, fuel);
+    let d = cstmts(m, b, c, b.blocks@[bb as int].statements@, 0)->Some_0;
+    if let Some(x) = x { lemma_fits_grow(m, cx(w, d), ox(w, o), x, d.fr.locals[0]); }
+}
+
+proof fn lemma_end_stop(m: MirCrate, b: Body, w: Env, s0: St, s1: St, c: Con, bb: usize, fuel: nat, a: Act, l: Option<usize>)
+    requires block(m, b, s0, bb) == Some((s1, Next::Do(a, l, None))), rel(m, w, s0, c), crun(m, b, w, c, bb as nat, fuel) is Some,
+    ensures told(m, w, Tree::Stop(a), s0.n, crun(m, b, w, c, bb as nat, fuel)->Some_0),
+{
+    hide(act_fits);
+    hide(rel);
+    hide(fits);
+    lemma_body(m, b, w, s0, c, bb, fuel);
+    let d = cstmts(m, b, c, b.blocks@[bb as int].statements@, 0)->Some_0;
+    lemma_did(m, b, w, s0, s1, c, d, bb, fuel, a, l, None);
+}
+
 /// What block `bb` calls or drops, named and done.
 proof fn lemma_act(m: MirCrate, b: Body, w: Env, s: St, d: Con, bb: usize, a: Act, l: Option<usize>, t: Option<usize>, o: Out)
     requires bb < b.blocks@.len(), rel(m, w, s, d), grows(cx(w, d), ox(w, o)), o.did.len() > 0,
         match b.blocks@[bb as int].terminator.kind {
-            TerminatorKind::Drop { place, .. } => !s.over && read(s, place) is Some && a == Act::Drop(Box::new(read(s, place)->Some_0))
-                && read_place(d.fr, place) is Some && o.did[0] == Did::Drop(read_place(d.fr, place)->Some_0.0, d.over),
+            TerminatorKind::Drop { place, .. } => !s.over && read(s, place) is Some && (place_ty(m, b, place) matches Some(u) && shaped(m, read(s, place)->Some_0, u)) && a == Act::Drop(Box::new(read(s, place)->Some_0))
+                && read_place(d.fr, place) is Some && o.did[0] == Did::Drop(read_place(d.fr, place)->Some_0.0, place_ty(m, b, place), d.over),
             TerminatorKind::Call { func: Operand::Constant(c), args, .. } => !s.over && item(m, c.const_.ty) is Some && operands(m, s, args@, 0) is Some
+                && (op_tys(m, b, args@, 0) matches Some(us) && shapes(m, operands(m, s, args@, 0)->Some_0, us))
                 && a == Act::Call(item(m, c.const_.ty)->Some_0 as usize, Box::new(operands(m, s, args@, 0)->Some_0))
                 && callee_of(m, Operand::Constant(c)) is Some && eval_ops(m, d.fr, args@, args@.len()) is Some
-                && o.did[0] == Did::Call(callee_of(m, Operand::Constant(c))->Some_0.0, eval_ops(m, d.fr, args@, args@.len())->Some_0.0, d.over),
+                && o.did[0] == Did::Call(callee_of(m, Operand::Constant(c))->Some_0.0, eval_ops(m, d.fr, args@, args@.len())->Some_0.0, op_tys(m, b, args@, 0), d.over),
             _ => false,
         },
     ensures act_fits(m, ox(w, o), a, o.did[0]),

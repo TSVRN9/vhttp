@@ -208,8 +208,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_cost_floor(self.s.mem_len(), 0, 0);
             lemma_h3s_cost_values();
         }
-        let e: [u8; 0] = [];
-        self.s.close(code, false, &e, now, Tracked(b));
+        let e: &[u8] = &[];
+        self.s.close(code, false, e, now, Tracked(b));
         proof {
             self.s.lemma_wf();
             assert(e@ =~= Seq::<u8>::empty());
