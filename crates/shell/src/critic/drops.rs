@@ -223,6 +223,47 @@ pub proof fn lemma_late_crypto_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
 {
 }
 
+/// TLS gave keys for a level above one it left bytes of unread (it had them in order), or that has bytes received past a gap.
+pub open spec fn left_behind(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    let (s, ev, _) = tls(h, cfg, l, a);
+    ||| secrets(ev, tls::flight::Level::Handshake) is Some && (s.initial.len() > 0 || past_gap(h, a, PacketKind::Initial))
+    ||| hs_complete(h, cfg, l, a) && (s.handshake.len() > 0 || past_gap(h, a, PacketKind::Handshake))
+}
+
+/// Some CRYPTO byte of `k` was received past the first one missing.
+pub open spec fn past_gap(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool {
+    let xs = crypto_chunks(frames_in(h, a), k);
+    exists|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).1.len() > 0 && xs[i].0 + xs[i].1.len() > in_order_of(xs).len()
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
+//# When TLS
+//# provides keys for a higher encryption level, if there is data from
+//# a previous encryption level that TLS has not consumed, this MUST
+//# be treated as a connection error of type PROTOCOL_VIOLATION.
+/// MM-76's second ground: that close is refused as well. Ours makes it (`qsg::keychg::key_changes`): a client that sends more in the
+/// packet of its ClientHello, or of its Finished.
+pub proof fn lemma_left_behind_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
+    requires
+        left_behind(h, cfg, l, a),
+        !broken(h, cfg, l, a, false, PROTOCOL_VIOLATION),
+        !may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
+    ensures
+        !close_ok(h, cfg, l, a, k, false, PROTOCOL_VIOLATION),
+{
+}
+
+/// And TLS finds no fault with bytes behind the last message it waits for, so nothing makes a server close.
+pub proof fn lemma_left_behind_passes(chains: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, s: tls::server::SpecServerHs, rand: Seq<u8>, acc: Seq<
+    tls::flight::SpecTlsEvent,
+>)
+    requires
+        s.phase is Complete,
+    ensures
+        tls::server::spec_drain(chains, tp, s, tls::flight::Level::Handshake, rand, acc) == (s, Ok::<_, u64>(acc)),
+{
+}
+
 /// MM-76: and once TLS is handed such bytes in order, the one code allowed is TLS's alert, not the one §4.1.3 names.
 pub proof fn lemma_late_crypto_code(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, data: Seq<u8>, r: int)
     ensures

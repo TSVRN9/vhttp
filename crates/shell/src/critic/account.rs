@@ -100,6 +100,19 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     ) {
         crate::critic::drops::lemma_late_crypto_close(h, cfg, l, a, p.kind, at.0);
     }
+    if crate::critic::drops::left_behind(h, cfg, l, a) && !broken(h, cfg, l, a, false, quic::codes::PROTOCOL_VIOLATION) && !may_close(
+        h,
+        cfg,
+        l,
+        a,
+        false,
+        quic::codes::PROTOCOL_VIOLATION,
+    ) {
+        crate::critic::drops::lemma_left_behind_close(h, cfg, l, a, p.kind);
+    }
+    if tls(h, cfg, l, a).0.phase is Complete {
+        crate::critic::drops::lemma_left_behind_passes(Seq::empty(), l.tp, tls(h, cfg, l, a).0, Seq::empty(), Seq::empty());
+    }
     if crate::critic::drops::data_changed(frames_in(h, a), at.0, at.1, n.0 as nat) && !broken(h, cfg, l, a, false, quic::codes::PROTOCOL_VIOLATION) && (
     forall|x: int| 0 <= x < frames_in(h, a).len() ==> !((#[trigger] frames_in(h, a)[x]).f is NewConnectionId)) && (forall|x: int, y: int|
         0 <= x < a.len() && a[x] is Opened && 0 <= y < a[x]->Opened_p.frames.len() ==> !(#[trigger] a[x]->Opened_p.frames[y] is RetireConnectionId)) {
