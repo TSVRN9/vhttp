@@ -228,8 +228,11 @@ pub fn load_own(a: &mut Arena, obs: &Vec<Ob>, ob: usize, off: usize, n: usize) -
         r matches Some(x) ==> cks_in(final(a).ns@, x@) && forall|v: Vw, q: Rho, p: PV, al: nat|
             #[trigger] pk_ok(v, old(a).ns@, q, PK::Own { ob, off }, p) && obs_ok(v, old(a).ns@, q, obs@)
                 ==> (#[trigger] load(false, v.mem, p, n as nat, al) matches Ok(bs) ==> cks_ok(v, final(a).ns@, q, x@, bs)),
+        r is Some ==> ob < obs@.len() && obs@[ob as int].live && forall|q: Rho, g: spec_fn(int) -> u8, o: int| #[trigger] tells(old(a).ns@, q, obs@[ob as int].cs@, g, o)
+            ==> tells(final(a).ns@, q, r->Some_0@, g, o + val(old(a).ns@, q, off)),
 {
     hide(cks_ok);
+    hide(tells);
     if ob >= obs.len() || !obs[ob].live { return None; }
     let c = as_const(a, off)?;
     let o = c as usize;
@@ -243,6 +246,9 @@ pub fn load_own(a: &mut Arena, obs: &Vec<Ob>, ob: usize, off: usize, n: usize) -
     proof {
         lemma_ext_trans(a0, a1, *a);
         assert(cs@.skip(0) =~= cs@ && y@.skip(0) =~= y@);
+        assert forall|q: Rho, g: spec_fn(int) -> u8, i: int| #[trigger] tells(a0.ns@, q, cs@, g, i) implies tells(a.ns@, q, x@, g, i + val(a0.ns@, q, off)) by {
+            assert(tells(a1.ns@, q, y@, g, i + o));
+        }
         assert forall|v: Vw, q: Rho, p: PV, al: nat| #[trigger] pk_ok(v, a0.ns@, q, PK::Own { ob, off }, p) && obs_ok(v, a0.ns@, q, obs@) implies
             (#[trigger] load(false, v.mem, p, n as nat, al) matches Ok(bs) ==> cks_ok(v, a.ns@, q, x@, bs)) by {
             if load(false, v.mem, p, n as nat, al) is Ok {

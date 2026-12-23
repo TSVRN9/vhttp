@@ -1,6 +1,7 @@
 //! **What a leaf changes of the machine's memory** (docs/x86/calls.md §2.5): bytes of its own frame, or of the objects that a system call writes to (`d`), and the allocator's own
 //! bytes and areas. The activations that wait, the code and the image's constants are none of these.
 use crate::alloc_rep::*;
+#[cfg(verus_keep_ghost)]
 use crate::ef_cut::areas;
 #[cfg(verus_keep_ghost)]
 use crate::ef_leaf::{heap_call, lie_with, with_obj};
