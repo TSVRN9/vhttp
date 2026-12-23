@@ -121,8 +121,6 @@ proof fn lemma_end_existing(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
     ensures
         ends_said(old, Unit::Datagram { d, from, now, rnd }, new),
 {
-    hide(quictls::api::accept_kept);
-    hide(unmatched_ok);
     if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
         let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
             path_of(old.slots[c], from, path, new.slots[c]) && #[trigger]
@@ -160,8 +158,6 @@ proof fn lemma_end_reset(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd:
     ensures
         ends_said(old, Unit::Datagram { d, from, now, rnd }, new),
 {
-    hide(quictls::api::accept_kept);
-    hide(unmatched_ok);
     if old.slots.contains_key(c) {
         let tail = d.subrange(d.len() - 16, d.len() as int);
         let ev = choose|ev: Seq<AppEvent>| #[trigger]

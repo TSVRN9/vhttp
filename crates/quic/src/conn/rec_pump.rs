@@ -324,7 +324,7 @@ impl Connection {
                 Some((l, k, p)) => p.rec_ok() && final(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
             },
             super::rec_room::pump_round(old(self).rs, final(self).rs),
-            crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(), crate::api_spec::ld_run::LdAct::Pump { mad: old(self).peer_mad_spec(), now: old(self).rs.ld().last().clock }),
+            crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(), crate::api_spec::ld_run::LdAct::Pump { mad: old(self).peer_mad_spec(), now: old(self).rs.ld().now_state().clock }),
             match (r, pump_report(old(self).rs.view())) {
                 (None, None) => true,
                 (Some((l, _, p)), Some((l2, rec))) => l == l2 && p.frames@ == rec.frames,
@@ -480,7 +480,7 @@ impl Connection {
             old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
             final(self).rx_measure() <= old(self).rx_measure(),
             super::rec_room::pump_round(old(self).rs, final(self).rs),
-            crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(), crate::api_spec::ld_run::LdAct::Pump { mad: old(self).peer_mad_spec(), now: old(self).rs.ld().last().clock }),
+            crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(), crate::api_spec::ld_run::LdAct::Pump { mad: old(self).peer_mad_spec(), now: old(self).rs.ld().now_state().clock }),
             Connection::pns_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= c_pump_rec(),
     {

@@ -1580,7 +1580,7 @@ impl RecSpaces {
     /// The run is one RFC 9002 allows, and led here.
     spec fn wf_ld(&self) -> bool {
         &&& ld_ok(self.ld@)
-        &&& self.ld@.last() == self.ld_state()
+        &&& self.ld@.now_state() == self.ld_state()
     }
 
     /// `act` led from `o` here: it joins the run.
@@ -1909,9 +1909,9 @@ impl RecSpaces {
         requires
             self.wf(),
         ensures
-            self.ld().last().fl[sp(k)] == recs_view(self.store(k).ents()),
+            self.ld().now_state().fl[sp(k)] == recs_view(self.store(k).ents()),
             forall|x: int| 0 <= x < self.store(k).ents().len() ==> (#[trigger] self.store(k).ents()[x]).0 == self.store(k).ents()[x].1.pn,
-            self.ld().last().clock == self.clock(),
+            self.ld().now_state().clock == self.clock(),
     {
         self.lemma_wf();
         self.store(k).lemma_wf();
@@ -2053,7 +2053,7 @@ impl RecSpaces {
             forall|k: PacketKind| (#[trigger] self.store(k)).t_last_spec() <= self.clock(),
             backlog_by(self.view(), self.clock()),
             ld_ok(self.ld()),
-            self.ld().last() == self.ld_state(),
+            self.ld().now_state() == self.ld_state(),
             forall|k: PacketKind| self.view().space_gen[sp(k)] > 0 ==> (#[trigger] self.store(k)).ents().len() == 0,
     {
         self.rec.lemma_wf_r();

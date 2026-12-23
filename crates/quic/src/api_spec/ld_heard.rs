@@ -20,7 +20,7 @@ pub open spec fn did_one(o: LdRun, n: LdRun, act: LdAct) -> bool {
 /// One detected packet declared, or a discarded one freed; then, only on a `closed` connection, the 1-RTT space may be
 /// discarded.
 pub open spec fn pumped(o: LdRun, n: LdRun, mad: u64, closed: bool) -> bool {
-    exists|m: LdRun| #[trigger] did_one(o, m, LdAct::Pump { mad, now: o.last().clock })
+    exists|m: LdRun| #[trigger] did_one(o, m, LdAct::Pump { mad, now: o.now_state().clock })
         && (n == m || closed && did_one(m, n, LdAct::Discard { k: PacketKind::OneRtt }))
 }
 
@@ -31,7 +31,7 @@ pub open spec fn ld_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64,
     &&& exists|q: u64| #[trigger] ld_by(o, n, LdCause::Ack { k, a, now, q, mad })
     &&& o.steps.len() < n.steps.len()
     &&& n.steps[o.steps.len() as int].act == LdAct::Named { k, largest: a.largest }
-    &&& forall|x: int| 0 <= x < n.last().fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] n.last().fl[sp(k)][x]).pn)
+    &&& forall|x: int| 0 <= x < n.now_state().fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] n.now_state().fl[sp(k)][x]).pn)
 }
 
 /// The loss pass of space `k` at `now`, by path `q`'s time threshold, then its loss time, led from `o` to `n`.
@@ -80,15 +80,15 @@ pub open spec fn sample_due(s: LdState, k: PacketKind, a: SpecAck) -> bool {
 /// reset, then the packets §6.1 names declared lost and the loss time set.
 #[verifier::opaque]
 pub open spec fn ld_ran(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
-    acks_new(o.last(), k, a) ==> {
+    acks_new(o.now_state(), k, a) ==> {
         &&& exists|q: u64| #[trigger] ended(n.steps, k, now, q)
-        &&& sample_due(o.last(), k, a) ==> sampled(n.steps, n.steps.len() - 4, k, a, now, tp)
+        &&& sample_due(o.now_state(), k, a) ==> sampled(n.steps, n.steps.len() - 4, k, a, now, tp)
     }
 }
 
 /// `ld_ack` and `ld_ran` at the call's time `now`, or at the latest send's if the clock went back.
 pub open spec fn ld_acked(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
-    let t = clamped(now, o.last().clock);
+    let t = clamped(now, o.now_state().clock);
     ld_ack(o, n, k, a, t, tp.mad) && ld_ran(o, n, k, a, t, tp)
 }
 
@@ -113,7 +113,7 @@ pub proof fn lemma_ld_ack(o: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAc
         did_one(o, m, LdAct::Named { k, largest: a.largest }),
         n.grew(m),
         ld_by(o, n, LdCause::Ack { k, a, now, q, mad }),
-        forall|x: int| 0 <= x < n.last().fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] n.last().fl[sp(k)][x]).pn),
+        forall|x: int| 0 <= x < n.now_state().fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] n.now_state().fl[sp(k)][x]).pn),
     ensures
         ld_ack(o, n, k, a, now, mad),
 {
@@ -183,7 +183,7 @@ proof fn lemma_heard_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
             reveal(ld_by);
             let a = rx_frame(packets, i, j)->0->Ack_0;
             let k = packets[i as int].kind;
-            let t = clamped(now, o.ld.last().clock);
+            let t = clamped(now, o.ld.now_state().clock);
             let q = choose|q: u64| #[trigger] ld_by(o.ld, n.ld, LdCause::Ack { k, a, now: t, q, mad: tp.mad });
             assert forall|x: int| o.ld.steps.len() <= x < n.ld.steps.len() implies heard(packets, (#[trigger] n.ld.steps[x]).act) by {
                 assert(caused(LdCause::Ack { k, a, now: t, q, mad: tp.mad }, n.ld.steps[x].act));

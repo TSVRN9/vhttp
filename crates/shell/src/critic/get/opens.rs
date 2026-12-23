@@ -508,6 +508,7 @@ proof fn lemma_fed(r: Run, n: nat)
     }
 }
 
+#[verifier::spinoff_prover]
 pub proof fn lemma_tls_act(r: Run, n: nat)
     requires
         n == 1 || n == 5,

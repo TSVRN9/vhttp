@@ -66,7 +66,7 @@ impl Connection {
         assert(crate::api_spec::ld_run::ld_sent(m.rs.ld(), n.rs.ld(), mad));
         assert(crate::api_spec::ld_run::ld_sent(n.rs.ld(), f.rs.ld(), mad));
         assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), f.rs.ld(), mad));
-        assert(o.rs.ld().last().clock == o.rs.clock());
+        assert(o.rs.ld().now_state().clock == o.rs.clock());
         assert(f.now == n.now);
     }
 

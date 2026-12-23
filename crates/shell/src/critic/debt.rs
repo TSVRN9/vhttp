@@ -122,6 +122,15 @@ pub open spec fn free(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool
     !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a)
 }
 
+pub proof fn lemma_free(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a),
+    ensures
+        free(h, cfg, l, a),
+{
+    reveal(free);
+}
+
 /// What `d` asks beside `free`, for each debt the lemmas below name.
 pub open spec fn frame_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     match d {

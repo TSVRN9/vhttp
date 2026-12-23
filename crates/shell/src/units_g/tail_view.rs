@@ -159,7 +159,6 @@ pub proof fn lemma_chain_push(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: 
         ts.push(t)[0] == ts[0],
 {
     hide(route_by_poll);
-    hide(authority_judged);
     let q2 = qs.push(q);
     let t2 = ts.push(t);
     let n = qs.len() as int;

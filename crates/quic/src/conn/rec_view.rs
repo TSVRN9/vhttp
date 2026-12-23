@@ -70,7 +70,7 @@ pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
 /// theorem every reachable view has by `conn_inv`.
 #[verifier::opaque]
 pub open spec fn conn_ld_ok(v: SpecConn) -> bool {
-    let s = v.ld.last();
+    let s = v.ld.now_state();
     v.rs matches Some(r) && {
         &&& ld_ok(v.ld)
         &&& s.v == r

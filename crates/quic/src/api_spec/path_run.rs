@@ -373,20 +373,4 @@ pub proof fn theorem_amp_rfc9000_8_1(t: Seq<AmpEv>, n: int)
     assert(!validated_in(u));
 }
 
-/// The hypotheses above are met: a path asked, answered and validated.
-pub proof fn sat_path_run(x: [u8; 8])
-    ensures
-        run_may(seq![AmpEv::Started { data: x, now: 1 }, AmpEv::Asked { data: x, padded: true, now: 2 }, AmpEv::Answered(x)]),
-        val_run(seq![AmpEv::Started { data: x, now: 1 }, AmpEv::Asked { data: x, padded: true, now: 2 }, AmpEv::Answered(x)]).state is Validated,
-{
-    let c = seq![AmpEv::Started { data: x, now: 1 }, AmpEv::Asked { data: x, padded: true, now: 2 }, AmpEv::Answered(x)];
-    let b = c.drop_last();
-    let a = b.drop_last();
-    assert(a.drop_last() =~= Seq::<AmpEv>::empty());
-    reveal_with_fuel(val_run, 5);
-    reveal_with_fuel(run_may, 5);
-    assert(a.last() == (AmpEv::Started { data: x, now: 1 }));
-    assert(b.last() == (AmpEv::Asked { data: x, padded: true, now: 2 }));
-}
-
 } // verus!

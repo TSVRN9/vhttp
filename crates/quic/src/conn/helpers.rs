@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::lemma_by_refl, crate::api_spec::ld_run::lemma_by_quiet, crate::api_spec::ld_run::lemma_sent_refl, crate::api_spec::ld_run::lemma_sent_chain, crate::api_spec::ld_run::lemma_dry_refl, crate::api_spec::ld_run::lemma_dry_chain, crate::api_spec::ld_run::lemma_dry_sent, crate::api_spec::ld_run::lemma_quiet_refl, crate::api_spec::ld_run::lemma_quiet_chain, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 /// A discarded space's CRYPTO send context was retired at its discard: terminal, its sets moved to its slot. A live one
 /// was never reset and has no FIN (CRYPTO has neither, RFC 9000 §19.6), so it takes every write that fits.

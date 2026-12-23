@@ -1100,6 +1100,8 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
     &&& plain_wf(w.pkt)
     &&& conn_step_on_datagram(w.zq, w.zd, 0, 400, Seq::empty(), None, 0, sat_rand())
     &&& conn_step_poll_transmit(w.zd, w.zy, 0, Some(sat_ping()))
+    // Nothing more goes until the client sends again (RFC 9000 §8.1).
+    &&& conn_step_poll_transmit(w.zo, w.zo, 0, None)
     &&& conn_step_on_datagram(w.zo, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand())
     &&& conn_step_stream_release(w.zs, w.zr, 0)
     &&& conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec())

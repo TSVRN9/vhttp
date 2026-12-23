@@ -326,9 +326,9 @@ proof fn lemma_none_new(o: RecSpaces, r: RecSpaces, k: PacketKind, a: crate::ack
     o.lemma_fl(k);
     r.lemma_fl(k);
     let (e0, n) = (o.store(k).ents(), r.store(k).ents());
-    if crate::api_spec::ld_heard::acks_new(o.ld().last(), k, a) {
-        let x = choose|x: int| 0 <= x < o.ld().last().fl[crate::api::recovery::sp(k)].len()
-            && ack_contains(a, (#[trigger] o.ld().last().fl[crate::api::recovery::sp(k)][x]).pn);
+    if crate::api_spec::ld_heard::acks_new(o.ld().now_state(), k, a) {
+        let x = choose|x: int| 0 <= x < o.ld().now_state().fl[crate::api::recovery::sp(k)].len()
+            && ack_contains(a, (#[trigger] o.ld().now_state().fl[crate::api::recovery::sp(k)][x]).pn);
         assert(e0[x].0 == e0[x].1.pn);
         assert(held(n, crate::sent_store::rec_view(e0[x].1)));
         let y = choose|y: int| 0 <= y < n.len() && crate::sent_store::rec_view((#[trigger] n[y]).1) == crate::sent_store::rec_view(e0[x].1);
@@ -353,7 +353,7 @@ proof fn lemma_ran(o: RecSpaces, m: SpecRecovery, r: RecSpaces, k: PacketKind, a
 {
     reveal(crate::api_spec::ld_heard::ld_ran);
     o.lemma_fl(k);
-    let s = o.ld().last();
+    let s = o.ld().now_state();
     let ents = o.store(k).ents();
     if crate::api_spec::ld_heard::sample_due(s, k, a) {
         let x = choose|x: int| 0 <= x < s.fl[crate::api::recovery::sp(k)].len() && (#[trigger] s.fl[crate::api::recovery::sp(k)][x]).pn == a.largest
@@ -393,7 +393,7 @@ proof fn lemma_ack_heard(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpace
     r1.lemma_did_one(o, LdAct::Named { k, largest: a.largest });
     r.lemma_fl(k);
     let s = r.store(k).ents();
-    assert forall|x: int| 0 <= x < r.ld().last().fl[crate::api::recovery::sp(k)].len() implies !ack_contains(a, (#[trigger] r.ld().last().fl[crate::api::recovery::sp(k)][x]).pn) by {
+    assert forall|x: int| 0 <= x < r.ld().now_state().fl[crate::api::recovery::sp(k)].len() implies !ack_contains(a, (#[trigger] r.ld().now_state().fl[crate::api::recovery::sp(k)][x]).pn) by {
         assert(!ack_contains(a, s[x].0));
     }
     crate::api_spec::ld_heard::lemma_ld_ack(o.ld(), r1.ld(), r.ld(), k, a, now, q, mad);

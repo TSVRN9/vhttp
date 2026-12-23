@@ -1499,6 +1499,8 @@ pub proof fn lemma_probes_out_nonvacuous(w: SatOpen, p: SatOpenParts, pp: crate:
             &&& z.v_probe_owed_spec(PacketKind::OneRtt)
             &&& forall|o: SpecConn, now: u64| !conn_step_poll_transmit(o, z, now, None)
         }),
+        // The view is the last of a trace that every op of `ConnApi` allows, from `accept` on.
+        conn_sat_open(w),
 {
     let z = SpecConn { paths: SpecPaths { paths: pp, ..w.zu.paths }, rs: Some(sat_rec_probe()), ..w.zu };
     lemma_sat_open_evidence(w, p);
@@ -1519,6 +1521,22 @@ pub proof fn lemma_probes_out_nonvacuous(w: SatOpen, p: SatOpenParts, pp: crate:
     assert(z.v_header_bytes_spec(k) == 1);
     assert(z.v_probe_fits(k));
     assert(!z.v_probes_out());
+    lemma_sat_open(w, p);
+}
+
+/// The address is not validated and its budget is spent: nothing goes from the view after completion.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_quiet(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_poll_transmit(w.zo, w.zo, 0, None),
+{
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_evidence(w, p);
+    lemma_sat_open_limits(w, p);
+    assert(sat_open_ready(w.zo, w.tp_peer));
+    lemma_sat_open_tx(w.zo, w.tp_peer);
 }
 
 /// The witnesses that leave a ready view as it is.
@@ -2020,7 +2038,7 @@ proof fn lemma_sat_open_app_a(w: SatOpen, p: SatOpenParts)
     assert(conn_ld_pumped(w.ze, w.zb)) by {
         reveal(conn_ld_pumped);
         super::unfold::lemma_unfold_v_peer_mad_spec(w.ze);
-        assert(sat_ldb().last().clock == 0);
+        assert(sat_ldb().now_state().clock == 0);
         assert(crate::api_spec::ld_heard::did_one(sat_ldb(), sat_ld3(), crate::api_spec::ld_run::LdAct::Pump { mad: 25_000, now: 0 }));
     }
     // The record the pump reports carried no frame.
@@ -2092,6 +2110,7 @@ proof fn lemma_sat_open_trace(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_first(w, p);
     lemma_sat_open_dgram(w, p);
     lemma_sat_open_send(w, p);
+    lemma_sat_open_quiet(w, p);
     lemma_sat_open_app_a(w, p);
     lemma_sat_open_app_b(w, p);
     lemma_sat_open_close(w, p);

@@ -432,20 +432,6 @@ pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2:
     }
 }
 
-/// The step read with more of the packets' work, which holds no challenge.
-pub proof fn lemma_heard_more(a: Paths, b: Paths, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool)
-    requires
-        paths_heard(a, b, e1, hs, cx, first),
-        forall|x: int| 0 <= x < e2.len() ==> !(#[trigger] e2[x] is Challenge),
-        first ==> a.ever(cx.path) || !b.ever(cx.path),
-    ensures
-        paths_heard(a, b, e1 + e2, hs, cx, first),
-{
-    lemma_tr_refl(b);
-    lemma_heard_same(b, b, e2, hs, cx, false);
-    lemma_heard_cat(a, b, b, e1, e2, hs, cx, first);
-}
-
 /// One event `e` more on `id`, caused by the work already counted.
 pub proof fn lemma_heard_then(a: Paths, b: Paths, c: Paths, id: PathId, e: AmpEv, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool)
     requires
@@ -560,31 +546,6 @@ proof fn lemma_unsent(t: Seq<AmpEv>, es: Seq<AmpEv>)
         assert((t + es).last() == es[es.len() - 1]);
         assert((t + es).drop_last() =~= t + es.drop_last());
         lemma_unsent(t, es.drop_last());
-    }
-}
-
-/// The table as it was before the call and after it, for the same step.
-pub proof fn lemma_sent_around(a0: Paths, a: Paths, b: Paths, b1: Paths, r: Option<SpecOutDatagram>, now: u64)
-    requires
-        tr_same(a0, a),
-        paths_sent(a, b, r, now),
-        tr_same(b, b1),
-    ensures
-        paths_sent(a0, b1, r, now),
-{
-    reveal(paths_sent);
-    if let Some(d) = r {
-        reveal(tr_same);
-        assert(tr(b1, d.path) == tr(b, d.path) && tr(a0, d.path) == tr(a, d.path));
-        assert forall|q: PathId| #[trigger] b1.ever(q) == a0.ever(q) by {
-            assert(b.ever(q) == a.ever(q));
-        }
-        assert forall|q: PathId| q != d.path implies #[trigger] tr(b1, q) == tr(a0, q) by {
-            assert(tr(b, q) == tr(a, q));
-        }
-    } else {
-        lemma_tr_trans(a0, a, b);
-        lemma_tr_trans(a0, b, b1);
     }
 }
 

@@ -111,7 +111,7 @@ pub open spec fn conn_sent_counted(old: SpecConn, new: SpecConn, r: Option<SpecO
     let (a, b) = (sents(old.ld.steps), sents(new.ld.steps));
     if old.lc.lc.phase_spec() is Open {
         match r {
-            Some(d) => sent_more(a, b, d.packets, path_slot(d.path), clamped(new.now, old.ld.last().clock)),
+            Some(d) => sent_more(a, b, d.packets, path_slot(d.path), clamped(new.now, old.ld.now_state().clock)),
             None => new.lc.lc.phase_spec() is Open ==> b == a,
         }
     } else {

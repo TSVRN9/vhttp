@@ -26,6 +26,8 @@ pub proof fn lemma_validation_resets_nothing_rejects(h: Seq<Ev>, cfg: SpecConfig
     assert(fs.take(fs.len() as int) =~= fs);
     assert(cut_to(x, fs.len() as int) == x);
     assert(confirms(h, a.push(x), to));
+    assert(a.push(cut_to(x, fs.len() as int)) == a.push(x));
+    assert(rtt_acked(h, cfg, l, a, x, fs.len() as int, to) == rtt_init());
 }
 
 /// MM-36 (fixed), which was too strict: the loss of a packet that only probes a path leaves the window.

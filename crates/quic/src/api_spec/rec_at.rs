@@ -17,7 +17,7 @@ pub open spec fn rec_at(c: SpecConn, t: u64) -> bool {
     &&& c.rs is Some
     &&& ld_ok(c.ld)
     &&& c.now <= t
-    &&& c.ld.last().clock <= t
+    &&& c.ld.now_state().clock <= t
 }
 
 /// The clock moves to the time of each packet sent, and only then.
@@ -41,7 +41,7 @@ proof fn lemma_grew_clock(o: LdRun, n: LdRun, i: int)
         n.at(i).clock == if sents(n.steps.take(i)).len() > sents(o.steps).len() {
             sents(n.steps.take(i)).last().1.time
         } else {
-            o.last().clock
+            o.now_state().clock
         },
     decreases i,
 {

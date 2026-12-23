@@ -80,16 +80,14 @@ proof fn lemma_append(h: Seq<Ev>, g: Seq<Ev>, now: u64)
 }
 
 /// What `initial_ok` adds to the history: the datagram, then at most datagrams sent at its time.
-proof fn lemma_initial_hist(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, t: SpecServer)
+proof fn lemma_answered(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, t: SpecServer)
     requires
-        initial_ok(s, d, from, now, rnd, t),
+        crate::master_proof::one_answer(s.hist.push(Ev::Recv { now, from, bytes: d }), t.hist, now),
     ensures
         dispatched(s, d, from, now, t),
 {
     let r = s.hist.push(Ev::Recv { now, from, bytes: d });
-    if t.hist == r {
-        assert(r.take(r.len() as int) =~= r);
-    }
+    assert(r.take(r.len() as int) =~= r);
 }
 
 /// `t`'s history is `s`'s, the datagram, and datagrams sent at its time.
@@ -108,7 +106,8 @@ proof fn lemma_dispatched(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: 
 {
     let r = s.hist.push(Ev::Recv { now, from, bytes: d });
     if quic::api_spec::conn_api::route_spec(s.route, d) is NewInitial {
-        lemma_initial_hist(s, d, from, now, rnd, t);
+        crate::master_proof::lemma_initial_hist(s, d, from, now, rnd, t);
+        lemma_answered(s, d, from, now, t);
     } else {
         assert(r.take(r.len() as int) =~= r);
     }

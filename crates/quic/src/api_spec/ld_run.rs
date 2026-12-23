@@ -294,7 +294,7 @@ impl LdRun {
         if i <= 0 { ld_init(self.first) } else { self.steps[i - 1].to }
     }
 
-    pub open spec fn last(&self) -> LdState {
+    pub open spec fn now_state(&self) -> LdState {
         self.at(self.steps.len() as int)
     }
 
@@ -512,7 +512,7 @@ pub proof fn lemma_ld_init_fit(first: PathId)
 pub proof fn lemma_ld_init(first: PathId)
     ensures
         ld_ok(LdRun { first, steps: Seq::empty() }),
-        (LdRun { first, steps: Seq::empty() }).last() == ld_init(first),
+        (LdRun { first, steps: Seq::empty() }).now_state() == ld_init(first),
 {
     reveal(ld_ok);
 }
@@ -521,11 +521,11 @@ pub proof fn lemma_ld_then(r: LdRun, act: LdAct, to: LdState)
     requires
         ld_ok(r),
         ready(r.steps, act),
-        ld_step(r.last(), act, to),
+        ld_step(r.now_state(), act, to),
         ld_fit(to),
     ensures
         ld_ok(r.then(act, to)),
-        r.then(act, to).last() == to,
+        r.then(act, to).now_state() == to,
         r.then(act, to).grew(r),
 {
     reveal(ld_ok);
@@ -542,17 +542,6 @@ pub proof fn lemma_ld_then(r: LdRun, act: LdAct, to: LdState)
         }
     }
     assert(n.steps.subrange(0, r.steps.len() as int) =~= r.steps);
-}
-
-/// `grew` composes by itself in the connection's proofs: each op's frame says it, and a call's steps chain.
-pub broadcast proof fn lemma_grew_chain(a: LdRun, b: LdRun, c: LdRun)
-    requires
-        #[trigger] b.grew(a),
-        #[trigger] c.grew(b),
-    ensures
-        c.grew(a),
-{
-    lemma_grew_trans(a, b, c);
 }
 
 pub broadcast proof fn lemma_grew_refl(a: LdRun)
@@ -748,24 +737,6 @@ proof fn lemma_none_sent(s: Seq<LdStep>, i: int)
     }
 }
 
-pub broadcast proof fn lemma_sent_grew(o: LdRun, n: LdRun, mad: u64)
-    requires
-        #[trigger] ld_sent(o, n, mad),
-    ensures
-        n.grew(o),
-{
-    reveal(ld_sent);
-}
-
-pub broadcast proof fn lemma_quiet_grew(o: LdRun, n: LdRun)
-    requires
-        #[trigger] ld_quiet(o, n),
-    ensures
-        n.grew(o),
-{
-    reveal(ld_quiet);
-}
-
 /// The timer and an ACK send nothing.
 pub broadcast proof fn lemma_by_quiet(o: LdRun, n: LdRun, c: LdCause)
     requires
@@ -910,7 +881,7 @@ proof fn lemma_sat_gone_step(gi: u32, gh: u32, k: PacketKind)
 pub proof fn lemma_sat_ldg()
     ensures
         ld_ok(sat_ldg()),
-        sat_ldg().last() == (LdState { v: sat_gone(1, 1), ..ld_init(0) }),
+        sat_ldg().now_state() == (LdState { v: sat_gone(1, 1), ..ld_init(0) }),
 {
     let (i, h) = (PacketKind::Initial, PacketKind::Handshake);
     let (a, b, c) = (ld_init(0), LdState { v: sat_gone(1, 0), ..ld_init(0) }, LdState { v: sat_gone(1, 1), ..ld_init(0) });
@@ -931,10 +902,10 @@ proof fn lemma_sat_fit()
     ensures
         ld_fit(ld_init(0)),
         ld_fit(sat_numbered()),
-        ld_fit(sat_ld1().last()),
-        ld_fit(sat_ldi().last()),
-        ld_fit(sat_ld2().last()),
-        ld_fit(sat_ld3().last()),
+        ld_fit(sat_ld1().now_state()),
+        ld_fit(sat_ldi().now_state()),
+        ld_fit(sat_ld2().now_state()),
+        ld_fit(sat_ld3().now_state()),
 {
     reveal(ld_fit);
     reveal(sat_d1);
@@ -955,21 +926,21 @@ pub proof fn lemma_sat_ld()
         sat_ld1().grew(sat_ld0()) && sat_ld2().grew(sat_ld1()) && sat_ldb().grew(sat_ld2()) && sat_ld3().grew(sat_ldb()),
         ld_dry(sat_ld0(), sat_ld1()) && ld_sent(sat_ld0(), sat_ld1(), 25_000) && ld_quiet(sat_ld1(), sat_ld2())
             && ld_quiet(sat_ld2(), sat_ldb()) && ld_quiet(sat_ldb(), sat_ld3()),
-        sat_ldb().last() == sat_ld2().last(),
+        sat_ldb().now_state() == sat_ld2().now_state(),
         crate::api::recovery::rec_step_burst_reset(sat_d2(), sat_d2()),
-        sat_ld0().last() == ld_init(0),
-        sat_ld1().last().v == sat_v1() && sat_ld2().last().v == sat_d2() && sat_ld3().last().v == sat_d3(),
-        sat_ld1().last().next == sat_numbered().next && sat_ld2().last().next == sat_numbered().next
-            && sat_ld3().last().next == sat_numbered().next,
-        sat_ld1().last().la == ld_init(0).la && sat_ld2().last().la == ld_init(0).la && sat_ld3().last().la == ld_init(0).la,
+        sat_ld0().now_state() == ld_init(0),
+        sat_ld1().now_state().v == sat_v1() && sat_ld2().now_state().v == sat_d2() && sat_ld3().now_state().v == sat_d3(),
+        sat_ld1().now_state().next == sat_numbered().next && sat_ld2().now_state().next == sat_numbered().next
+            && sat_ld3().now_state().next == sat_numbered().next,
+        sat_ld1().now_state().la == ld_init(0).la && sat_ld2().now_state().la == ld_init(0).la && sat_ld3().now_state().la == ld_init(0).la,
         rec_weight(sat_d2()) <= rec_weight(sat_v1()) && rec_weight(sat_d3()) < rec_weight(sat_d2()),
         rec_measure(sat_d3()) < rec_measure(sat_d2()),
         sat_ldi().grew(sat_ld1()) && sat_ld2().grew(sat_ldi()),
         rec_has_backlog(sat_d2()),
         // The Initial space's generation ended, and the Handshake space's.
         sat_v1().space_gen == seq![0u32, 0, 0] && sat_d2().space_gen == seq![1u32, 1, 0] && sat_d3().space_gen == seq![1u32, 1, 0],
-        sat_ld1().last().fl[1].len() == 0 && sat_ld1().last().fl[2].len() == 0,
-        sat_ld2().last().fl == ld_init(0).fl && sat_ld3().last().fl == ld_init(0).fl,
+        sat_ld1().now_state().fl[1].len() == 0 && sat_ld1().now_state().fl[2].len() == 0,
+        sat_ld2().now_state().fl == ld_init(0).fl && sat_ld3().now_state().fl == ld_init(0).fl,
         rec_step_pump(sat_d2(), sat_d3(), 0, 0),
         crate::api::recovery::rec_completed(sat_v1(), sat_d2(), true, true),
         pump_report(sat_d2()) is None,
@@ -996,7 +967,7 @@ pub proof fn lemma_sat_ld()
     lemma_facts_then(sat_ld0(), num, n);
     lemma_ld_then(sat_ld0(), num, n);
     let m = sat_ld0().then(num, n);
-    let s1 = sat_ld1().last();
+    let s1 = sat_ld1().now_state();
     assert(s1 == LdState { v: sat_v1(), fl: seq![seq![sat_rec()], e, e], ..n });
     assert(n.fl.update(0, n.fl[0].push(sat_rec())) =~= s1.fl) by {
         assert(e.push(sat_rec()) =~= seq![sat_rec()]);
@@ -1012,7 +983,7 @@ pub proof fn lemma_sat_ld()
     let h = PacketKind::Handshake;
     assert(sat_v1().space_gen =~= seq![0u32, 0, 0]);
     assert(sat_d2().space_gen =~= seq![1u32, 1, 0]);
-    let (si, s2) = (sat_ldi().last(), sat_ld2().last());
+    let (si, s2) = (sat_ldi().now_state(), sat_ld2().now_state());
     assert(s1.fl.update(0, e) =~= n.fl);
     assert(rec_step_discard(sat_v1(), sat_d1(), k, 1));
     lemma_ld_then(sat_ld1(), LdAct::Discard { k }, si);
@@ -1040,8 +1011,8 @@ pub proof fn lemma_sat_ld()
     assert(rec_step_pump(sat_d2(), sat_d3(), 0, 0));
     lemma_ld_then(sat_ld2(), LdAct::Burst, s2);
     lemma_kind_then(sat_ld2(), LdAct::Burst, s2);
-    lemma_ld_then(sat_ldb(), LdAct::Pump { mad: 25_000, now: 0 }, sat_ld3().last());
-    lemma_kind_then(sat_ldb(), LdAct::Pump { mad: 25_000, now: 0 }, sat_ld3().last());
+    lemma_ld_then(sat_ldb(), LdAct::Pump { mad: 25_000, now: 0 }, sat_ld3().now_state());
+    lemma_kind_then(sat_ldb(), LdAct::Pump { mad: 25_000, now: 0 }, sat_ld3().now_state());
 }
 
 } // verus!

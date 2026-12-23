@@ -46,6 +46,8 @@ pub mod path_run;
 pub mod path_heard;
 #[cfg(verus_keep_ghost)]
 pub mod ld_thm;
+#[cfg(verus_keep_ghost)]
+pub mod run_thm;
 pub mod p10a;
 pub mod p4d;
 /// Proof only.

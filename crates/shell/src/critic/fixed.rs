@@ -181,6 +181,7 @@ pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
+    crate::critic::debt::lemma_free(h, cfg, l, a);
     lemma_reset_owed(h, cfg, l, a, id, until);
     lemma_debt(h, cfg, l, a, until, Duty::Reset(id));
 }

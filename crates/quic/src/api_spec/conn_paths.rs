@@ -48,7 +48,8 @@ pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> b
 //# previously active path using a PATH_CHALLENGE frame.
 //
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
-//# MUST initiate path validation
+//# If the recipient permits the migration, it MUST send subsequent
+//# packets to the new peer address and MUST initiate path validation
 //# (Section 8.2) to verify the peer's ownership of the address if
 //# validation is not already underway.
 /// The table after a move from `before`: a challenge to it is owed, and the active path's validation is underway or done.

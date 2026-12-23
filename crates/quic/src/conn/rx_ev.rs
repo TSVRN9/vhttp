@@ -152,18 +152,6 @@ impl Connection {
         reveal(Connection::rx_still);
     }
 
-    pub(super) proof fn lemma_still_parts(a: Connection, b: Connection, path: PathId)
-        requires
-            b.rs == a.rs,
-            crate::api_spec::path_heard::tr_same(a.paths, b.paths),
-            Connection::rx_owes_base(a, b, path),
-            Connection::rx_no_validated(a, b),
-        ensures
-            Connection::rx_still(a, b, path),
-    {
-        reveal(Connection::rx_still);
-    }
-
     /// No path newly validated (`newly_validated`, cids.rs) is `rx_no_validated`.
     pub(super) proof fn lemma_no_validated(a: Connection, b: Connection)
         requires
@@ -363,24 +351,6 @@ impl Connection {
         assert(rx_rec_chain(o, n, e, t, cx.path, cx.packets, cx.now, cx.tp, r));
         assert(rx_paths_ok(w, e, cx.path, cx.packets, cx.now, cx.tp));
         lemma_rx_rec_steps_unfold(a.rs_view(), c.rs_view(), a.ld_run(), c.ld_run(), cx.path, cx.packets, cx.now, cx.tp, r, w);
-    }
-
-    /// `a` to `c` through a step that owes nothing (`arrive`'s count) and the work after it.
-    pub(super) proof fn lemma_work_pre(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx)
-        requires
-            Connection::rx_still(a, b, cx.path),
-            Connection::rx_work(b, c, e, cx),
-            b.amp_grew(a),
-            b.hs_path == a.hs_path,
-        ensures
-            Connection::rx_work(a, c, e, cx),
-    {
-        reveal(Connection::rx_still);
-        reveal(Connection::rx_owes_base);
-        reveal(Connection::rx_no_validated);
-        Connection::lemma_work_still(a, b, cx);
-        Connection::lemma_work_cat(a, b, c, Seq::<RxRecEv>::empty(), e, cx);
-        assert(Seq::<RxRecEv>::empty() + e =~= e);
     }
 
     // ---- One frame (`on_frame_b`).
