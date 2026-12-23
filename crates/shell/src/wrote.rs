@@ -498,6 +498,7 @@ proof fn lemma_lives_head(s: SpecServer, b: int, r: Led)
         s.hist.len() > 0 && s.hist[0] is Start,
         slots_said(s),
         sends_told(s, r.0),
+        recs_told(s, r.0),
 {
 }
 
@@ -562,6 +563,7 @@ proof fn lemma_wrote_on(run: Seq<SpecServer>, u: Unit, k: int, r1: Led, r: Led)
         run[k].hist.is_prefix_of(run[k + 1].hist),
         sends_told(run[k], r1.0),
         sends_told(run[k + 1], r.0),
+        recs_told(run[k + 1], r.0),
         grows(r1.0.ls, r.0.ls),
         sends_new(run[k], run[k + 1], r1.0, r.0),
     ensures
