@@ -1,7 +1,7 @@
 //! Typed reads from a private object (docs/x86/bytes.md §2): `ctmir::sem_eff_ev::get` over its chunks.
 //!
 //! A read may take the provenance of a pointer's bytes and leave a number, `EEnv::num`. For a word that the machine has (`CK::Word`) the number is that word, if the
-//! checker chose it so (`shows_own`). A pointer to a private object has no number: it is read only where the type surely keeps it (`sem_eff_whole8::x_keeps`).
+//! checker chose it so (`tells`; `lemma_chosen` says that it can). A pointer to a private object has no number: it is read only where the type surely keeps it (`sem_eff_whole8::x_keeps`).
 #[cfg(verus_keep_ghost)]
 use crate::abi_pass::byte_of;
 #[cfg(verus_keep_ghost)]
@@ -48,7 +48,7 @@ pub open spec fn reads(m: MirCrate, t: Ty, g: nat, np: bool, bs: Seq<AB>, h: Seq
 /// One chunk after the read, from byte `o` on.
 proof fn lemma_one(v: Vw, ns: Seq<Node>, q: Rho, m: MirCrate, t: Ty, g: nat, np: bool, bs: Seq<AB>, h: Seq<u8>, y: Seq<AB>, o: nat, c: Ck, d: Ck)
     requires
-        reads(m, t, g, np, bs, h, y), o + c.n <= bs.len(), ck_ok(v, ns, q, c, bs.subrange(o as int, (o + c.n) as int)), word_told(ns, q, c, |i: int| h[i], o as int), d.n == c.n,
+        reads(m, t, g, np, bs, h, y), o + c.n <= bs.len(), ck_ok(v, ns, q, c, bs.subrange(o as int, (o + c.n) as int)), word_told(ns, q, c, mask(bs, h, 0), o as int), d.n == c.n,
         match c.k { CK::Un => d.k is Un, CK::Int(_) => d.k == c.k, CK::Word(w) => d.k == if np { CK::Int(w) } else { c.k }, CK::Own { .. } => d.k == c.k && keeps(m, t, o, g) },
     ensures ck_ok(v, ns, q, d, y.subrange(o as int, (o + c.n) as int)),
 {
@@ -63,8 +63,11 @@ proof fn lemma_one(v: Vw, ns: Seq<Node>, q: Rho, m: MirCrate, t: Ty, g: nat, np:
         CK::Int(w) => { assert forall|i: int| 0 <= i < n implies #[trigger] z[i] is Un || z[i] == AB::By(byte_of(val(ns, q, w), i), None) by { assert(b[i] is Un || b[i] == AB::By(byte_of(val(ns, q, w), i), None)); } },
         CK::Word(w) => {
             let rd = |i: int| byte_of(val(ns, q, w), i);
-            let k = Seq::new(8, |i: int| h[o + i]);
-            assert forall|i: int| 0 <= i < 8 implies #[trigger] k[i] == rd(i) by { assert((|i: int| h[i])(o + i) == byte_of(val(ns, q, w), i)); }
+            let k = Seq::new(8, |i: int| rd(i));
+            assert forall|i: int| 0 <= i < 8 implies read1(b[i], k[i], #[trigger] z[i]) by {
+                assert(read1(b[i], h[o + i], z[i]));
+                if has_prov(b[i]) { assert(mask(bs, h, 0)(o + i) == Some(h[o + i])); }
+            }
             lemma_read_rep(v.kn, v.mem, v.l, b, 0, rd, k, z);
             if np {
                 assert forall|i: int| 0 <= i < n implies #[trigger] z[i] is Un || z[i] == AB::By(byte_of(val(ns, q, w), i), None) by {
@@ -87,7 +90,7 @@ proof fn lemma_one(v: Vw, ns: Seq<Node>, q: Rho, m: MirCrate, t: Ty, g: nat, np:
 /// The chunks `ds` are `cs`, those of the value from byte `o` on, after the read.
 pub open spec fn retyped(m: MirCrate, t: Ty, g: nat, np: bool, cs: Seq<Ck>, ds: Seq<Ck>, o: nat) -> bool {
     forall|v: Vw, ns: Seq<Node>, q: Rho, bs: Seq<AB>, h: Seq<u8>, y: Seq<AB>| #![trigger cks_ok(v, ns, q, cs, bs.skip(o as int)), reads(m, t, g, np, bs, h, y)]
-        o <= bs.len() && cks_ok(v, ns, q, cs, bs.skip(o as int)) && tells(ns, q, cs, |i: int| h[i], o as int) && reads(m, t, g, np, bs, h, y)
+        o <= bs.len() && cks_ok(v, ns, q, cs, bs.skip(o as int)) && tells(ns, q, cs, mask(bs, h, 0), o as int) && reads(m, t, g, np, bs, h, y)
             ==> cks_ok(v, ns, q, ds, y.skip(o as int))
 }
 
@@ -104,7 +107,7 @@ proof fn lemma_retyped(m: MirCrate, t: Ty, g: nat, np: bool, cs: Seq<Ck>, d: Ck,
     let (c, n, e) = (cs[0], cs[0].n as int, seq![d] + ds);
     assert(e.drop_first() =~= ds);
     assert forall|v: Vw, ns: Seq<Node>, q: Rho, bs: Seq<AB>, h: Seq<u8>, y: Seq<AB>| #![trigger cks_ok(v, ns, q, cs, bs.skip(o as int)), reads(m, t, g, np, bs, h, y)]
-        o <= bs.len() && cks_ok(v, ns, q, cs, bs.skip(o as int)) && tells(ns, q, cs, |i: int| h[i], o as int) && reads(m, t, g, np, bs, h, y)
+        o <= bs.len() && cks_ok(v, ns, q, cs, bs.skip(o as int)) && tells(ns, q, cs, mask(bs, h, 0), o as int) && reads(m, t, g, np, bs, h, y)
             implies cks_ok(v, ns, q, e, y.skip(o as int)) by {
         assert(y.len() == bs.len()) by { reveal(reads); }
         assert(bs.skip(o as int).take(n) =~= bs.subrange(o as int, o + n));
@@ -148,8 +151,19 @@ fn retype(c: &Cx, t: Ty, np: bool, cs: &Vec<Ck>, from: usize, o: usize) -> (r: O
     Some(ds)
 }
 
-/// The numbers `f` for a read of `n` bytes at `p`, `off` bytes into a private object with the chunks `cs`, are the bytes of the words there.
-pub open spec fn shows_own(f: spec_fn(Mem, PV) -> Seq<u8>, mem: Mem, p: PV, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, off: nat) -> bool { f(mem, p) == word_nums(ns, q, cs).skip(off as int) }
+/// **The numbers of the words themselves do.**
+pub proof fn lemma_chosen(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>, d: nat)
+    requires cks_ok(v, ns, q, cs, bs), d <= bs.len(),
+    ensures tells(ns, q, cs, mask(bs, word_nums(ns, q, cs).skip(d as int), d), 0),
+{
+    let w = word_nums(ns, q, cs);
+    lemma_words8(v, ns, q, cs, bs);
+    assert forall|i: int| 0 <= i < w.len() implies ((#[trigger] mask(bs, w.skip(d as int), d)(0 + i)) matches Some(x) ==> x == w[i]) by {}
+    lemma_word_nums(ns, q, cs, mask(bs, w.skip(d as int), d), 0);
+}
+
+/// The numbers `f` for a read at `p`, `off` bytes into a private object with the chunks `cs`, are the bytes of the words there.
+pub open spec fn shows_own(f: spec_fn(Mem, PV) -> Seq<u8>, mem: Mem, p: PV, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>, off: nat) -> bool { tells(ns, q, cs, mask(bs, f(mem, p), off), 0) }
 
 /// **`sem_eff_ev::get` at `off` (a term) in private object `ob`**, of type `t`: the chunks of the value.
 pub fn read_own(a: &mut Arena, c: &Cx, obs: &Vec<Ob>, ob: usize, off: usize, t: Ty) -> (r: Option<Vec<Ck>>)
@@ -159,7 +173,7 @@ pub fn read_own(a: &mut Arena, c: &Cx, obs: &Vec<Ob>, ob: usize, off: usize, t: 
         r matches Some(x) ==> ob < obs@.len() && cks_in(final(a).ns@, x@) && forall|v: Vw, q: Rho, e: EEnv, p: Pl|
             #![trigger pk_ok(v, old(a).ns@, q, PK::Own { ob, off }, p.p), get(*c.m, e, v.mem, p)]
             pk_ok(v, old(a).ns@, q, PK::Own { ob, off }, p.p) && obs_ok(v, old(a).ns@, q, obs@) && p.ty == t && get(*c.m, e, v.mem, p) is Ok
-                && (e.num matches Some(f) && shows_own(f, v.mem, p.p, old(a).ns@, q, obs@[ob as int].cs@, val(old(a).ns@, q, off) as nat))
+                && (e.num matches Some(f) && shows_own(f, v.mem, p.p, old(a).ns@, q, obs@[ob as int].cs@, v.mem.objs[v.ob[ob as int] as int].bytes, val(old(a).ns@, q, off) as nat))
                 ==> cks_ok(v, final(a).ns@, q, x@, get(*c.m, e, v.mem, p)->Ok_0.bs),
 {
     let (n, _) = x_szal(c, t)?;
@@ -180,7 +194,7 @@ pub fn read_own(a: &mut Arena, c: &Cx, obs: &Vec<Ob>, ob: usize, off: usize, t: 
         assert(cs@.skip(0) =~= cs@);
         assert forall|v: Vw, q: Rho, e: EEnv, p: Pl| #![trigger pk_ok(v, a0.ns@, q, PK::Own { ob, off }, p.p), get(*c.m, e, v.mem, p)]
             pk_ok(v, a0.ns@, q, PK::Own { ob, off }, p.p) && obs_ok(v, a0.ns@, q, obs@) && p.ty == t && get(*c.m, e, v.mem, p) is Ok
-                && (e.num matches Some(f) && shows_own(f, v.mem, p.p, a0.ns@, q, obs@[ob as int].cs@, val(a0.ns@, q, off) as nat))
+                && (e.num matches Some(f) && shows_own(f, v.mem, p.p, a0.ns@, q, obs@[ob as int].cs@, v.mem.objs[v.ob[ob as int] as int].bytes, val(a0.ns@, q, off) as nat))
                 implies cks_ok(v, a.ns@, q, ds@, get(*c.m, e, v.mem, p)->Ok_0.bs) by {
             lemma_read_own(v, q, *c.m, e, p, a0.ns@, a.ns@, obs@, ob, off, np, c.fuel as nat, n, cs@, ds@);
         }
@@ -192,10 +206,10 @@ pub fn read_own(a: &mut Arena, c: &Cx, obs: &Vec<Ob>, ob: usize, off: usize, t: 
 proof fn lemma_read_own(v: Vw, q: Rho, m: MirCrate, e: EEnv, p: Pl, n0: Seq<Node>, ns: Seq<Node>, obs: Seq<Ob>, ob: usize, off: usize, np: bool, g: nat, n: usize, cs: Seq<Ck>, ds: Seq<Ck>)
     requires
         pk_ok(v, n0, q, PK::Own { ob, off }, p.p), obs_ok(v, n0, q, obs), get(m, e, v.mem, p) is Ok, ob < obs.len(), obs[ob as int].live,
-        e.num matches Some(f) && shows_own(f, v.mem, p.p, n0, q, obs[ob as int].cs@, val(n0, q, off) as nat),
+        e.num matches Some(f) && shows_own(f, v.mem, p.p, n0, q, obs[ob as int].cs@, v.mem.objs[v.ob[ob as int] as int].bytes, val(n0, q, off) as nat),
         szal(m, p.ty) matches Some((z, _)) && z == n && n > 0, np ==> noptr(m, p.ty, g), retyped(m, p.ty, g, np, cs, ds, 0),
         load(false, v.mem, p.p, n as nat, szal(m, p.ty)->Some_0.1) matches Ok(bs) ==> cks_ok(v, ns, q, cs, bs),
-        forall|h: spec_fn(int) -> u8, o: int| #[trigger] tells(n0, q, obs[ob as int].cs@, h, o) ==> tells(ns, q, cs, h, o + val(n0, q, off)),
+        forall|h: Told, o: int| #[trigger] tells(n0, q, obs[ob as int].cs@, h, o) ==> tells(ns, q, cs, h, o + val(n0, q, off)),
     ensures cks_ok(v, ns, q, ds, get(m, e, v.mem, p)->Ok_0.bs),
 {
     hide(tells);
@@ -212,17 +226,11 @@ proof fn lemma_read_own(v: Vw, q: Rho, m: MirCrate, e: EEnv, p: Pl, n0: Seq<Node
     if np { thm_noptr(m, e, v.mem, p, g); }
     assert forall|i: nat| #[trigger] keeps(m, p.ty, i, g) && ptr8(bs, i) implies same8(bs, y, i) by { thm_keeps(m, e, v.mem, p, i, g); }
     assert(reads(m, p.ty, g, np, bs, h, y));
-    let w = word_nums(n0, q, c0);
-    let f0 = |i: int| if i < 0 { 0u8 } else { w[i] };
-    let f1 = |i: int| h[i];
-    assert(tells(ns, q, cs, f1, 0)) by {
-        let id = v.ob[ob as int];
-        assert(d + n <= v.mem.objs[id as int].bytes.len());
-        lemma_words8(v, n0, q, c0, v.mem.objs[id as int].bytes);
-        lemma_word_nums(n0, q, c0, f0, 0);
-        assert(tells(ns, q, cs, f0, 0 + d));
-        lemma_shown_nums(ns, q, cs, w, h, f0, f1, d, bs.len() as int, v, bs);
-    }
+    let b = v.mem.objs[v.ob[ob as int] as int].bytes;
+    let (g0, g1) = (mask(b, h, d as nat), mask(bs, h, 0));
+    assert(tells(ns, q, cs, g0, 0 + d));
+    assert forall|i: int| 0 <= i < bs.len() implies ((#[trigger] g1(0 + i)) is Some ==> g1(0 + i) == g0(d + i)) by { assert(bs[i] == b[d + i]); }
+    lemma_tells_part(v, ns, q, cs, bs, g0, d, g1, 0);
     assert(bs.skip(0) =~= bs && y.skip(0) =~= y);
 }
 
@@ -236,26 +244,6 @@ proof fn lemma_words8(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>)
     if cs.len() > 0 {
         lemma_words8(v, ns, q, cs.drop_first(), bs.skip(cs[0].n as int));
         assert forall|i: int| 0 <= i < cs.len() implies ((#[trigger] cs[i]).k is Word ==> cs[i].n == 8) by { if i > 0 { assert(cs[i] == cs.drop_first()[i - 1]); } }
-    }
-}
-
-/// The numbers of the object are those of the read.
-proof fn lemma_shown_nums(ns: Seq<Node>, q: Rho, cs: Seq<Ck>, w: Seq<u8>, h: Seq<u8>, f0: spec_fn(int) -> u8, f1: spec_fn(int) -> u8, d: int, n: int, v: Vw, bs: Seq<AB>)
-    requires tells(ns, q, cs, f0, d), 0 <= d, d + n <= w.len(), h == w.skip(d), bs.len() == n, cks_ok(v, ns, q, cs, bs), f0 == (|i: int| if i < 0 { 0u8 } else { w[i] }), f1 == (|i: int| h[i]),
-    ensures tells(ns, q, cs, f1, 0),
-{
-    lemma_shown_at(ns, q, cs, w, h, f0, f1, d, 0, v, bs);
-}
-
-proof fn lemma_shown_at(ns: Seq<Node>, q: Rho, cs: Seq<Ck>, w: Seq<u8>, h: Seq<u8>, f0: spec_fn(int) -> u8, f1: spec_fn(int) -> u8, d: int, k: int, v: Vw, bs: Seq<AB>)
-    requires tells(ns, q, cs, f0, d + k), 0 <= d, 0 <= k, d + k + bs.len() <= w.len(), h == w.skip(d), cks_ok(v, ns, q, cs, bs), f0 == (|i: int| if i < 0 { 0u8 } else { w[i] }), f1 == (|i: int| h[i]),
-    ensures tells(ns, q, cs, f1, k),
-    decreases cs.len(),
-{
-    hide(bytes_rep);
-    if cs.len() > 0 {
-        if let CK::Word(t) = cs[0].k { assert forall|i: int| 0 <= i < 8 implies f1(k + i) == #[trigger] byte_of(val(ns, q, t), i) by { assert(f0(d + k + i) == byte_of(val(ns, q, t), i)); assert(h[k + i] == w[d + k + i]); } }
-        lemma_shown_at(ns, q, cs.drop_first(), w, h, f0, f1, d, k + cs[0].n, v, bs.skip(cs[0].n as int));
     }
 }
 
