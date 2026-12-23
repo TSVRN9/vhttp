@@ -17,11 +17,13 @@ ensured on its own before the rest is.
 
 Ensured today by `boot` and by every turn: all of `master` but `accounts`: `params_ok`, `key_drawn`, `mem_bounded`, `cost_ok`; and
 `accounted` (shell/outs.rs), which is what is proved of `accounts` so far: `one_clock`, and lives that every clock read ticks until they
-are over and that own every datagram sent but the Version Negotiation packets and the Retries, each datagram one life's. Their
+are over and that own every datagram sent but the Version Negotiation packets, the Retries and the Stateless Resets, each datagram one life's. Their
 `Sent` acts are, packet by packet, what a connection of a run of the server (`server_ok_run`) logged in the step that sent the
 datagram (`acts_logged`); `out` is what HTTP/3 gave each connection's
-streams, of which every STREAM frame sent is a piece (shell/wrote.rs: `said_all`, `out_formed`); and their connection IDs, reset
-tokens and path challenges were drawn (T2). Every connection of every view of the run has the life
+streams, of which every STREAM frame sent is a piece (shell/wrote.rs: `said_all`, `out_formed`); and their connection IDs and
+path challenges were drawn (T2), their reset tokens made of those IDs by the static key. Each life has a history of loss recovery that RFC
+9002 allows, whose sends are the life's packets in flight, in order (`acts_rec`), and an open connection's own history is such a one of its
+life's (`conn_told`). Every connection of every view of the run has the life
 that its first datagram began, which has, in order, one act for each packet the connection's log has as taken or refused and each call of TLS
 (`conns_told`), at the index of its datagram, or of its draw, in the history. Each packet is checked against the history's bytes (`acts_heard`,
 shell/heard.rs): B1's row says which clauses of `opened_ok` that leaves out. Of a call of TLS it is checked only that its draw is in the history.
@@ -32,6 +34,9 @@ What this does not say:
   takes later need not be said. Such a life is one that a step of the run began (`unheard_in`). That ours has none is not proved.
 - A packet that opens and that the connection dropped, so did not log, is in no act, and nothing says that it was dropped (`received_ok`, E4).
 - A key update that came too early closes the connection and has no act.
+- The acknowledgments and losses in a life's recovery history are not matched with the packets the life received: `acts_rec` alone would hold
+  of a history with acknowledgments nobody sent, so of a server that sends past its window. What a step did to an open connection's history is
+  said by the run (`server_ok_run`), not by the acts. The `addrs` of `acts_rec` may give two paths one address (`mm-rec-acts`).
 
 ## Reading it
 
@@ -71,8 +76,8 @@ not), **missing**.
 | B4 key generations | `gen_ok`, `taken_ok` | `rfc_next_secret`, `kp_bit` | quictls, ensured by `lemma_wf` (`v_keys_ordered`): the keys of update `n` are those of the `n`th secret after TLS's (`pair_gen`), a higher packet number never goes with older keys, sent or received, and the packets sealed are the out-log's. Over the run the generation never falls and the 1-RTT keys are installed once (`keys_ok`). Left: that we update only when `gen_ok` lets us is proved per step (`qs_initiate`, `transmit_step`), not over the run; the generations as fields of acts | halfrtt | partial |
 | B5 keys discarded when RFC 9001 §4.9 says | `discarded` | | quictls, ensured by `lemma_wf` (`v_keys_dropped`) at every view: no Initial key once a Handshake packet was processed, no Initial or Handshake key once the handshake is complete; over the run (`keys_ok`) 1-RTT keys once dropped do not come back. That no packet was taken under a discarded key is `may_take` in `acts_ok` (B1). Of the acts it is in `acts_heard` (B1): no packet was opened under a key that `discarded` says was gone when its datagram was taken up. Left: B1's `unheard` lives | halfrtt | partial |
 | B6 amplification | `sent_allowed`, `bytes_from`, `bytes_to`, `validated` | | quic: over any connection's whole life each path sent at most three times what it received until its address was validated (`path_life` in `theorem_conn_life`, from `conn_inv` and the path table's `wf`), and each poll and datagram adds to a path's history what it did there (path_heard.rs). Left: the same events read off the shell's lives | ptoloss | partial |
-| B7 congestion window | `sent_allowed`, `cc`, `flight_bytes`, `probes` | `cc_on_acked`, `cc_on_lost` | quic: over any connection's whole life the window is RFC 9002's fold of the recovery's events, and nothing but a probe that a PTO owes went out beyond it (`recovery_life` in `theorem_conn_life`); shell: every life has one such history, and its sends are the life's packets in flight, in order (`recs_told`, recs.rs), in `lives_told`. Left: the `Acked`, `Counted`, `Lost` and `Persist` acts made from that history's steps, and `act_ok` of them | ptoloss | partial |
-| B8 loss, RTT, PTO, persistent congestion | `lost_ok`, `rtt`, `pto_at`, `persistent_loss` | `rtt_update`, `rtt_base`, `loss_delay_spec` | as B7: the RTT estimate and the PTO backoff are the RFC's folds, a packet is lost only by one of the two thresholds, each fate is detected once and counted once, in order, and what a datagram did is what its ACK frames say (`all_heard`). Left: as B7 | ptoloss | partial |
+| B7 congestion window | `sent_allowed`, `cc`, `flight_bytes`, `probes` | `cc_on_acked`, `cc_on_lost` | quic: over any connection's whole life the window is RFC 9002's fold of the recovery's events, and nothing but a probe that a PTO owes went out beyond it (`recovery_life` in `theorem_conn_life`); shell: every life has one such history, and its sends are the life's packets in flight, in order (`acts_rec`, recs.rs, in `lives_told`); an open connection's own is its life's (`conn_told`). Left: the `Acked`, `Counted`, `Lost` and `Persist` acts made from that history's steps, and `act_ok` of them | ptoloss | partial |
+| B8 loss, RTT, PTO, persistent congestion | `lost_ok`, `rtt`, `pto_at`, `persistent_loss` | `rtt_update`, `rtt_base`, `loss_delay_spec` | as B7: the RTT estimate and the PTO backoff are the RFC's folds, a packet is lost only by one of the two thresholds, or given up unproved lost when a PTO owes a probe and the record table has no room for it (`LdAct::Evicted`, `dq-evict-as-lost`), each fate is detected once and counted once, in order, and what a datagram did is what its ACK frames say (`all_heard`). Left: as B7 | ptoloss | partial |
 | B9 the client's limits | `may_send`, `may_send_all` | `rfc_transport_params` | quic: send streams' limits = the largest received | cl-live | partial |
 | B10 the other frames: ACK, IDs, paths, credit | `frame_ok` | | quic: one invariant over `out_log` per frame kind. Proved over the run: each RESET_STREAM and STOP_SENDING had a reason (`resets_reasoned`, shell/reads.rs), in a wider form than the clause: any request stream on which HTTP/3 can send no more counts as a reason. quic, over any connection's whole life: a PATH_CHALLENGE has the data drawn for it and goes once, and a path is validated only by the handshake or the echo of the challenge last sent there (`path_life`) | cl-live, ptoloss (paths) | partial |
 | B11 a datagram without a connection is a Version Negotiation, a Retry or a Stateless Reset | `sent_for`, `retry_ok`, `token_in`, `stateless_reset` | `rfc_version_negotiation`, `rfc_retry_packet`, `retry_token`, `rfc_reset_answer` | shell: `datagrams_ok`, `sent_on` in taken.rs; the step owes the reset too, when a datagram names no connection (`unmatched_ok`) | httpgapsh, cl-live (lift) | partial: proved over the run; the lift to `ls` is open |
@@ -284,7 +289,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-90 the path the client left was owed no challenge | `owes_left` in `Duty::Challenge` (RFC 9000 §9.3.3): one since the move, none while an earlier one is out or once the client is back. Our server sends it; the duty over the lives is not proved, see E7 |
 | MM-92 the key of the Retry tokens could be known | `key_drawn` in `master` (RFC 9000 §8.1.4), proved |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
-| (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as a reset token of this connection's (`tokens`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
+| (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |
 | (ours) a request had to be answered though bytes of other responses waited for the client's credit | - | `clogged`: it may wait then; see Choices |
 

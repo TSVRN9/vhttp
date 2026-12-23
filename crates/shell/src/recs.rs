@@ -104,6 +104,14 @@ pub open spec fn acts_rec(h: Seq<Ev>, a: Seq<Act>) -> bool {
     exists|r: LdRun, addrs: Map<PathId, Addr>, n: int| #[trigger] rec_told(h, a, r, addrs, n)
 }
 
+/// The recovery history `r` of a connection is one RFC 9002 allows, of the packets in flight the first `n` acts sent.
+#[verifier::opaque]
+pub open spec fn rec_upto(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, n: int) -> bool {
+    &&& 0 <= n <= a.len()
+    &&& ld_ok(r)
+    &&& tied(quic::api_spec::ld_run::sents(r.steps), flights(h, a.take(n)), addrs)
+}
+
 /// ... and while its connection `c` is open, `c`'s own is one, up to now.
 #[verifier::opaque]
 pub open spec fn conn_rec(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, addrs: Map<PathId, Addr>, t: u64) -> bool {
@@ -775,6 +783,49 @@ proof fn lemma_now_on(old: SpecServer, u: Unit, new: SpecServer)
     ensures
         old.last_now <= new.last_now,
 {
+}
+
+/// `rec_upto` over a longer history and more acts.
+pub proof fn lemma_upto_on(s: SpecServer, w: World, j: int, h2: Seq<Ev>, l2: Life, r: LdRun, addrs: Map<PathId, Addr>, n: int)
+    requires
+        world_ok(s, w),
+        0 <= j < w.ls.len(),
+        rec_upto(s.hist, w.ls[j].acts, r, addrs, n),
+        s.hist.is_prefix_of(h2),
+        life_grows(w.ls[j], l2),
+    ensures
+        rec_upto(h2, l2.acts, r, addrs, n),
+{
+    reveal(rec_upto);
+    let a = w.ls[j].acts;
+    lemma_owned_in(s, w, j);
+    let x = a.take(n);
+    assert(l2.acts.take(n) =~= x) by {
+        assert forall|i: int| 0 <= i < n implies a[i] == l2.acts[i] by {
+            assert(l2.acts.take(a.len() as int)[i] == l2.acts[i]);
+        }
+    }
+    assert(x.take(x.len() as int) =~= x);
+    assert forall|i: int, at: int| 0 <= i < x.len() && #[trigger] takes(x[i], at) implies 0 <= at < s.hist.len() by {
+        assert(takes(a[i], at));
+    }
+    lemma_flights_on(s.hist, h2, x, x);
+}
+
+/// The life of the open connection in slot `c` has all of its recovery history.
+pub proof fn lemma_upto_now(s: SpecServer, w: World, c: ConnId)
+    requires
+        recs_told(s, w),
+        w.who.contains_key(c),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let a = w.ls[w.who[c]].acts;
+            rec_upto(s.hist, a, s.slots[c].q.h3s.conn.ld, s.slots[c].addrs, a.len() as int)
+        }),
+{
+    reveal(conn_rec);
+    reveal(rec_upto);
 }
 
 /// The same lives with what they wrote filled in (`wrote.rs`).

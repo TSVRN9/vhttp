@@ -12,6 +12,8 @@ use crate::lives::*;
 use crate::master::opened::*;
 use crate::master::*;
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use crate::recs::{lemma_upto_now, lemma_upto_on, rec_upto, recs_told};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]
@@ -1480,12 +1482,14 @@ pub open spec fn upto(l: Life, n: int) -> Life {
 
 /// Life `l` is that of the connection in slot `c` at view `k`, made by the step from view `b`: it began with that step's datagram, and its
 /// first acts have received, act for entry, all that the connection's log has at view `k`. Of a connection whose `accept` logged no
-/// packet that is not said, then or later.
+/// packet that is not said, then or later. While the connection is open, its own recovery history is one RFC 9002 allows, of the
+/// packets in flight that the life's first acts sent.
 pub open spec fn conn_told(run: Seq<SpecServer>, h: Seq<Ev>, cfg: SpecConfig, l: Life, b: int, k: int, c: ConnId) -> bool {
     let q = run[k].slots[c].q;
     &&& made_at(run, b, k, c)
     &&& l.acts.len() > 0 && born(l) == run[b].hist.len()
     &&& begun(run[b + 1].slots[c].q.log) ==> l.tp == q.tls.tp && exists|n: int| 0 <= n <= l.acts.len() && #[trigger] told_by(h, cfg.chains, upto(l, n), q.log)
+    &&& q.h3s.conn.v_phase_spec() is Open ==> exists|n: int| #[trigger] rec_upto(h, l.acts, q.h3s.conn.ld, run[k].slots[c].addrs, n)
 }
 
 /// Every connection of views 0 to `m` has a life that received what it did. So no account leaves out what a connection logged.
@@ -1544,14 +1548,22 @@ proof fn lemma_leads_next(run: Seq<SpecServer>, m: int, w: World, w2: World)
 }
 
 /// What a life is said to have received stays said of a longer one.
-proof fn lemma_conn_grows(run: Seq<SpecServer>, h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, l2: Life, b: int, k: int, c: ConnId)
+proof fn lemma_conn_grows(run: Seq<SpecServer>, s: SpecServer, w: World, j: int, h2: Seq<Ev>, cfg: SpecConfig, l2: Life, b: int, k: int, c: ConnId)
     requires
-        conn_told(run, h, cfg, l, b, k, c),
-        h.is_prefix_of(h2),
-        life_grows(l, l2),
+        world_ok(s, w),
+        0 <= j < w.ls.len(),
+        conn_told(run, s.hist, cfg, w.ls[j], b, k, c),
+        s.hist.is_prefix_of(h2),
+        life_grows(w.ls[j], l2),
     ensures
         conn_told(run, h2, cfg, l2, b, k, c),
 {
+    let (h, l) = (s.hist, w.ls[j]);
+    let (r, addrs) = (run[k].slots[c].q.h3s.conn.ld, run[k].slots[c].addrs);
+    if run[k].slots[c].q.h3s.conn.v_phase_spec() is Open {
+        let n = choose|n: int| #[trigger] rec_upto(h, l.acts, r, addrs, n);
+        lemma_upto_on(s, w, j, h2, l2, r, addrs, n);
+    }
     assert(l.acts[0] == l2.acts[0]);
     let log = run[k].slots[c].q.log;
     if begun(run[b + 1].slots[c].q.log) {
@@ -1571,6 +1583,7 @@ pub proof fn lemma_conns_next(run: Seq<SpecServer>, m: int, w: World, w2: World)
         leads_told(run, m, w),
         world_ok(run[m], w),
         sends_told(run[m + 1], w2),
+        recs_told(run[m + 1], w2),
         run[m].hist.is_prefix_of(run[m + 1].hist),
         run[m + 1].cfg == run[m].cfg,
         grows(w.ls, w2.ls),
@@ -1587,7 +1600,7 @@ pub proof fn lemma_conns_next(run: Seq<SpecServer>, m: int, w: World, w2: World)
         if k <= m {
             let (j, b) = choose|j: int, b: int| 0 <= j < w.ls.len() && #[trigger] conn_told(run, h, cfg, w.ls[j], b, k, c);
             assert(life_grows(w.ls[j], w2.ls[j]));
-            lemma_conn_grows(run, h, h2, cfg, w.ls[j], w2.ls[j], b, k, c);
+            lemma_conn_grows(run, run[m], w, j, h2, cfg, w2.ls[j], b, k, c);
         } else {
             reveal(leads_told);
             reveal(heard_ok);
@@ -1597,6 +1610,9 @@ pub proof fn lemma_conns_next(run: Seq<SpecServer>, m: int, w: World, w2: World)
             let b = choose|b: int| #[trigger] made_at(run, b, k, c) && begun_as(run[b], run[b + 1], c, l);
             assert(upto(l, l.acts.len() as int).acts =~= l.acts);
             assert(upto(l, l.acts.len() as int) == l);
+            if run[k].slots[c].q.h3s.conn.v_phase_spec() is Open {
+                lemma_upto_now(run[k], w2, c);
+            }
             assert(conn_told(run, h2, cfg, l, b, k, c));
         }
     }
@@ -1604,8 +1620,8 @@ pub proof fn lemma_conns_next(run: Seq<SpecServer>, m: int, w: World, w2: World)
 
 /// What is proved of `accounts` so far: one clock, and lives that every clock read ticks and that own every datagram sent
 /// but the Version Negotiation packets, the Retries and the Stateless Resets, each datagram one life's; every STREAM frame sent
-/// is a piece of what its life wrote on the stream (`wrote.rs`); each life's loss recovery took only steps RFC 9002 allows, on
-/// the packets it sent (`recs.rs`); and what they sent and received is what the connections of a run of the server did
+/// is a piece of what its life wrote on the stream (`wrote.rs`); each life has a history of loss
+/// recovery that RFC 9002 allows of the packets it sent, and an open connection's own is its life's (`recs.rs`); and what they sent and received is what the connections of a run of the server did
 /// (`acts_logged`, `conns_told`).
 #[verifier::opaque]
 pub open spec fn accounted(h: Seq<Ev>, cfg: SpecConfig) -> bool {
