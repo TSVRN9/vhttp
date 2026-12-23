@@ -57,4 +57,4 @@ the merge with the stage and the judge's lanes. The design is `docs/design/ct-as
 - The relative step bounds (`ct-check.sh`'s `budget` step) lost 11 functions that hash: the constant-time forms write
   through a `&mut` inside their loops, and `ctcore::cost_sym` dropped every local at such a write, the counter too. `plc`
   now also says that a `&mut`'s target is a local the body borrows, so `writer_rels` keeps the others; witness and
-  control are `sanity_writer_keeps` and `sanity_writer_loses`. All 11 are paid again and no pin changed.
+  control are the fixtures `ct_rel::rel_loop_out` and `rel_counter_lent`. All 11 are paid again and no pin changed.

@@ -64,6 +64,47 @@ pub fn rel_loop_counted(n: usize) -> (r: usize) {
     i
 }
 
+#[inline(never)]
+fn rel_put(out: &mut [u8; 16], i: usize, x: u8)
+    requires i < 16,
+{
+    out[i] = x;
+}
+
+/// 2c: a constant count whose loop writes through a `&mut` and lends it on; the counter is never borrowed, so it is counted.
+#[inline(never)]
+pub fn rel_loop_out(k: &[u8; 16], out: &mut [u8; 16]) {
+    let mut i: usize = 0;
+    while i < 16
+        invariant i <= 16,
+        decreases 16 - i,
+    {
+        out[i] = 1;
+        rel_put(out, i, k[i]);
+        i += 1;
+    }
+}
+
+#[inline(never)]
+fn rel_same(i: &mut usize)
+    ensures *final(i) == *old(i),
+{
+}
+
+/// 2d: 2c's control: the counter is lent, and a write through a `&mut` could set it back.
+#[inline(never)]
+pub fn rel_counter_lent(k: &[u8; 16], out: &mut [u8; 16]) {
+    let mut i: usize = 0;
+    while i < 16
+        invariant i <= 16,
+        decreases 16 - i,
+    {
+        out[i] = k[i];
+        rel_same(&mut i);
+        i += 1;
+    }
+}
+
 /// 3r: path recursion on a depth, a tick per level.
 #[inline(never)]
 pub fn rel_rec_path(Tracked(b): Tracked<&mut Budget>, d: u64)
