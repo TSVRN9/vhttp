@@ -250,20 +250,6 @@ pub open spec fn frame_in_datagram(d: SpecOutDatagram, f: SpecFrame) -> bool {
         0 <= m < d.packets.len() && 0 <= n < d.packets[m].frames.len() && #[trigger] d.packets[m].frames[n] == f
 }
 
-/// Every frame polled is in `d`.
-pub(super) proof fn lemma_placed_has(polled: Seq<SpecFrame>, d: SpecOutDatagram, f: SpecFrame)
-    requires
-        polled_placed(polled, d),
-        polled.contains(f),
-    ensures
-        frame_in_datagram(d, f),
-{
-    let m = d.packets.len() - 1;
-    lemma_in_tail_has(polled, d.packets[m].frames, 0, f);
-    let n = choose|n: int| 0 <= n < d.packets[m].frames.len() && #[trigger] d.packets[m].frames[n] == f;
-    assert(d.packets[m].frames[n] == f);
-}
-
 /// The (sequence number, CID) of each NEW_CONNECTION_ID frame in `sf`, in order.
 pub open spec fn ids_of(sf: Seq<SpecFrame>) -> Seq<(u64, Seq<u8>)>
     decreases sf.len(),

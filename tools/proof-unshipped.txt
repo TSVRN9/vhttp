@@ -137,7 +137,6 @@ quic::lemma_ans_body
 quic::lemma_body_state
 quic::lemma_cat4
 quic::lemma_cid_reuse_empty
-quic::lemma_cids_inv_empty
 quic::lemma_complete_initial_ack
 quic::lemma_conn_evicts
 quic::lemma_count_removed

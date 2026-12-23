@@ -405,7 +405,7 @@ proof fn lemma_accept_dgram(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
     requires
         accept_datagram_step(d, path, now, r.conn, tp, k, Some(c)),
     ensures
-        exists|c0: SpecConn| accept_first(d, now, r, c0) && #[trigger] conn_issued_by(c0, c, qs_rand_cids(r)) && conn_close_kept(c0, c),
+        exists|c0: SpecConn| accept_first(d, now, r, c0) && #[trigger] conn_issued_by(c0, c, qs_rand_cids(r)) && conn_close_kept(c0, c) && conn_rx_ended(c0, c),
 {
     reveal(accept_datagram_step);
     let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c);
@@ -448,7 +448,7 @@ proof fn lemma_accept_first(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
     lemma_accept_tail(d, path, now, r, tp, new, ev, k, c, s1, s2);
     lemma_accept_dgram(d, path, now, r, tp, k, c);
     let ks = qs_rand_cids(r);
-    let c0 = choose|c0: SpecConn| accept_first(d, now, r, c0) && #[trigger] conn_issued_by(c0, c, ks) && conn_close_kept(c0, c);
+    let c0 = choose|c0: SpecConn| accept_first(d, now, r, c0) && #[trigger] conn_issued_by(c0, c, ks) && conn_close_kept(c0, c) && conn_rx_ended(c0, c);
     lemma_cids_by_trans(c0, c, s2.h3s.conn, ks);
     lemma_cids_by_trans(c0, s2.h3s.conn, new.h3s.conn, ks);
     assert(accept_first(d, now, r, c0) && conn_issued_by(c0, new.h3s.conn, ks));
