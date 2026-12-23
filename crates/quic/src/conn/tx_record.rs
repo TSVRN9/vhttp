@@ -12,7 +12,7 @@ use crate::api::recovery::{cwnd_gate, lost_pending, rec_step_sent, send_room_spe
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, byteq::list::lemma_len};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 /// The packet carries an ack-eliciting frame (RFC 9002 §2).
 pub(crate) open spec fn elic(p: SpecOutPacket) -> bool {

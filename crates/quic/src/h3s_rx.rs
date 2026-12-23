@@ -47,7 +47,6 @@ use crate::pipeline::rx_keys;
 
 verus! {
 
-broadcast use byteq::list::lemma_len;
 
 /// Whether every packet of `rx`, and its error's header, has Destination Connection ID `dcid`.
 fn all_to_g(rx: &Rx, dcid: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: bool)
@@ -185,7 +184,7 @@ fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tra
         old(b).n() >= 4 * x_conn(0) + x_open_datagram(d@.len()),
     ensures
         rx@ == rx_of(conn.view(), seq![None, None, keys.deep_view()[2]], d@),
-        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= 4 * x_conn(0) + x_open_datagram(d@.len()),
 {
@@ -201,7 +200,7 @@ fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked
         old(b).n() >= 4 * x_conn(0) + x_open_datagram(d@.len()),
     ensures
         rx@ == rx_of(conn.view(), keys.deep_view(), d@),
-        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= 4 * x_conn(0) + x_open_datagram(d@.len()),
 {
@@ -254,7 +253,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     )
         requires
             old(self).wf(),
-            forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+            forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
             rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
             v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
             old(b).n() >= x_conn_rx(plains_load(rx@.packets)) + x_conn(0),
@@ -304,7 +303,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     )
         requires
             old(self).wf(),
-            forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+            forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
             rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
             v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
             old(b).n() >= x_conn_rx(plains_load(rx@.packets)) + rx.packets@.len(),

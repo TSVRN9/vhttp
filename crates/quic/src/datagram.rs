@@ -18,7 +18,6 @@ use crate::pn::*;
 
 verus! {
 
-broadcast use byteq::list::lemma_len;
 
 pub type PathId = u64;
 
@@ -611,7 +610,7 @@ fn pick_step(ps: &List<OutPacket>, j: usize, best_i: usize, best: usize, total: 
 ))
     requires
         old(b).n() >= 1 + frames_len(ps@[j as int]@),
-        1 <= ps.len() <= 3,
+        1 <= ps@.len() <= 3,
         forall|k: int| 0 <= k < ps.len() ==> out_packet_sized(#[trigger] ps@[k]@),
         1 <= j < ps.len(),
         best_i < ps.len(),
@@ -650,7 +649,7 @@ fn pick_step(ps: &List<OutPacket>, j: usize, best_i: usize, best: usize, total: 
 fn pick(ps: &List<OutPacket>, Tracked(b): Tracked<&mut Budget>) -> (r: (usize, usize, usize))
     requires
         old(b).n() >= c_dgram_len(packets_view(ps@)),
-        1 <= ps.len() <= 3,
+        1 <= ps@.len() <= 3,
         forall|k: int| 0 <= k < ps.len() ==> out_packet_sized(#[trigger] ps@[k]@),
     ensures
         old(b).n() - final(b).n() <= c_dgram_len(packets_view(ps@)),

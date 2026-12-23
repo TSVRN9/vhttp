@@ -28,6 +28,7 @@ external hashbrown
 external memchr
 external miniz_oxide
 external object
+external panic_abort
 external panic_unwind
 external rustc_demangle
 external rustc_std_workspace_alloc

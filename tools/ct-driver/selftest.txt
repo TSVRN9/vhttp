@@ -115,6 +115,11 @@ quic::frame::stream_data_at ffffffffffffffff00 0x9usize 0x3fffffffffffffffu64 0x
 quic::frame::parse_stream 0x8u64 046162 () => Some((#6(0x4u64,0x0u64,6162,false),0x3usize))
 # small_frames: parse_frame([10 05]) is MAX_DATA (type 0x10), body 05
 quic::frame::parse_one_varint 0x10u64 05 => Some((#7(0x5u64),0x1usize))
+quic::frame::parse_frame_fields 0x10u64 05 () => Some((#7(0x5u64),0x1usize))
+# path_frames: parse_frame([1a 01 .. 08]) is PATH_CHALLENGE (type 0x1a), body 01 .. 08
+quic::frame::parse_path 0x1au64 0102030405060708 => Some((#15(0102030405060708),0x8usize))
+# ncid_rules: NEW_CONNECTION_ID with seq 1, retire_prior_to 0, the ID 11 x 8 and the token 22 x 16, after its type byte
+quic::frame::parse_new_connection_id 010008111111111111111122222222222222222222222222222222 () => Some((#13(0x1u64,0x0u64,1111111111111111,22222222222222222222222222222222),0x1busize))
 # close_frames in crates/quic/tests/frame.rs: parse_frame([1c 0a 06 02 68 69]) is type 0x1c, body 0a 06 02 68 69
 quic::frame::parse_close 0x1cu64 0a06026869 () => Some((#17(false,0xau64,0x6u64,6869),0x5usize))
 # frame_type_encoding in crates/quic/tests/frame.rs: parse_frame_type([01]) == Ok((1, 1))

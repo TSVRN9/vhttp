@@ -74,6 +74,9 @@ quictls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
 quictls checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p
 quic checked byteq::budget::tick secret= ret=p
 quic checked byteq::list::copied secret= ret=p
+quic checked byteq::paid::Room::new secret= ret=p
+quic checked byteq::paid::into_secret secret=r ret=s
+quic checked byteq::paid::push_secret secret=r,x ret=p
 quic checked byteq::wipe::wipe16 secret=a ret=p
 quic checked byteq::wipe::wipe176 secret=a ret=p
 quic checked crypto::aes::add_round_key_exec secret=s,rk ret=s
@@ -96,10 +99,13 @@ quic checked crypto::gcm::load_be128 secret=src ret=s
 quic checked crypto::gcm::store_be128 secret=x ret=s
 quic checked crypto::gcm::tag_ne secret=t,ct ret=p
 quic checked crypto::gcm_sel::aes128_gcm_open_sel secret=key,nonce,w,d ret=s
+quic checked crypto::gcm_sel::aes128_gcm_seal_sel secret=key,nonce,w,d ret=s
 quic checked crypto::gcm_sel::eq_mask8 secret=x ret=s
 quic checked crypto::gcm_sel::keep_sel secret=y,m ret=s
 quic checked crypto::gcm_sel::masks secret=d ret=s
 quic checked crypto::gcm_sel::open_tag_sel secret=rk,nonce,w,m ret=s
+quic checked crypto::gcm_sel::out_sel secret=w,ys,t,m ret=s
+quic checked crypto::gcm_sel::seal_tag_sel secret=rk,nonce,w,ys,m ret=s
 quic checked crypto::gcm_sel::sel4 secret=m,a0,a1,a2,a3 ret=s
 quic checked crypto::gcm_sel::sel_block secret=m,t0,t1,t2,t3 ret=s
 quic checked crypto::gcm_sel::shift_sel secret=w,m ret=s
@@ -108,11 +114,13 @@ quic checked quic::aead::nonce secret=iv,pn ret=s
 quic checked quic::cid::ct_dif4 secret=a,b ret=s
 quic checked quic::cid::ct_eq16_at secret=a,b ret=s
 quic checked quic::cid::reset_scan secret=toks,live,tail ret=s
+quic checked quic::hp::apply_hp secret=buf,hp ret=p
 quic checked quic::hp::first_byte secret=b,m ret=s
 quic checked quic::hp::hp_mask secret=hp,sample ret=s
 quic checked quic::hp::remove_hp secret=hp ret=s
 quic checked quic::hp::xor_header secret=buf,m,b0,p ret=p
 quic checked quic::pkt_ct::open_ct secret=k ret=s
+quic checked quic::pkt_ct::seal_ct secret=k,pn,pn_len,frames ret=s
 quic checked quic::pn::decode_pn secret=truncated,pn_len ret=s
 quic checked quic::pn::eq_mask secret=x,k ret=s
 quic checked quic::pn::lt_bit secret=a,b ret=s

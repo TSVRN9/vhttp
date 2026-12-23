@@ -47,7 +47,6 @@ use crate::pn::*;
 
 verus! {
 
-broadcast use byteq::list::lemma_len;
 
 // =============================================================================
 // Specs
@@ -558,7 +557,7 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud): T
     }
     while i < d.packets.len()
         invariant
-            i <= d.packets.len() == ps.len(),
+            i <= d.packets@.len() == ps.len(),
             old(bud).n() >= c_dgram_len(ps),
             old(bud).n() - bud.n() <= c_dgram_len(ps.take(i as int)),
             ps == d@.packets,
@@ -566,7 +565,7 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud): T
             all ==> forall|j: int| 0 <= j < i ==> (#[trigger] kd[space_idx(ps[j].kind)]) is Some,
             !all ==> !all_keyed(ps, kd),
             elic == exists|j: int| 0 <= j < i && elicits(#[trigger] ps[j]),
-        decreases d.packets.len() - i,
+        decreases d.packets@.len() - i,
     {
         proof {
             lemma_scan_step(ps, i as int);
@@ -1797,12 +1796,12 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
     ensures
         ({
             &&& r@ == rfc_open_datagram(d@, keys.deep_view(), largest@)
-            &&& (forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@))
+            &&& (forall|i: int| 0 <= i < r.packets@.len() ==> plain_wf(#[trigger] r.packets@[i]@))
             &&& (r.error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@))
             // 3d2 binding: a short header runs to the end of the datagram.
             &&& (forall|i: int|
-                0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i
-                    == r.packets.len() - 1)
+                0 <= i < r.packets@.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i
+                    == r.packets@.len() - 1)
         }),
         // at most c_open_byte() per byte of d (AEAD-R2)
         old(bud).n() - final(bud).n() <= x_open_work(d@.len()),

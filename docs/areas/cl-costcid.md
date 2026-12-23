@@ -15,12 +15,13 @@ Two halves, both verified:
 2. `ctmir::cost_ctl`: over the MIR of the whole shipped program from `Server::turn`, every loop and every recursion passes a
    `tick`, so steps are at most `k1 * ticks + k0`. It reads the control graph only: no value, no type, so no construct is
    outside it. What it does not read is a line of a rows file: `const` (constant cost, by reading), `bulk` (one fill or
-   copy of a length it ticks itself), `open` (not shown). costtls' and costmaster's `paid_loops`/`cost_rel` stay beside it.
+   copy of a length it ticks itself), `open` (not shown). The per-fn runs (`paid_loops`, `cost_rel` over the shipped dumps with its 1,438 pinned verdicts) read a subset of these bodies
+   and are gone; `cost_rel` is run on its fixtures alone.
 
 Buffers have no drop glue: they leave through a ticked `free`, `clear`, `pop` or `feed`, or `gone` when empty, and their
 `Drop` calls `budget::unpaid`, which `cost_ctl` refuses. So a free nothing paid is refused too.
 
-Wired into `scripts/ct-check.sh` on 2026-12-22 with `tools/ct-driver/cost-rows.txt`: nothing is refused, over the 4,086 bodies
+Wired into `scripts/ct-check.sh` on 2026-12-22 with `tools/ct-driver/cost-rows.txt`: nothing is refused, over the 4,145 bodies
 that `Server::turn`, `part` and `stop` reach. The debt is the rows file's five `open` rows and the statement
 `copy_nonoverlapping`: a copy or fill inside std whose length no tick is checked against (79 fns call one).
 

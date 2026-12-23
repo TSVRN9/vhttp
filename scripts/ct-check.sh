@@ -10,13 +10,11 @@
 # the coverage join); what every fn of the unverified adapters (crates/os, tools/ct-front) does against
 # tools/ct-driver/expected-forward.txt (ctmir::fwd); the cost of the whole server under tools/ct-driver/cost-rows.txt
 # (ctmir::cost_ctl); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
-# (tools/ct-fixtures/rel) against expected-cost-rel.txt; every shipped fn that takes the Budget against
-# tools/ct-driver/expected-budget.txt; the negative control (--cfg ct_negative; exactly its one reject); and
+# (tools/ct-fixtures/rel) against expected-cost-rel.txt; the negative control (--cfg ct_negative; exactly its one reject); and
 # the semconf conformance check: its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against
 # vectors.txt, and every vector must pass ct-front's verified selftest (which runs ctmir::sem through the verified evaluator)
 # within a MIR step budget; finally every dump must parse and decode with no `Unknown` (ctmir's `dumps` tests). What this
-# script still decides is about tests of the checker (fixtures, controls, semconf), how the dumps are built and, not yet moved to
-# claim (sc-budget-unticked), the budget verdicts' comparison and cap. Every ct-front
+# script still decides is about tests of the checker (fixtures, controls, semconf) and how the dumps are built. Every ct-front
 # run is under a CPU-time hang guard and must exit 0 and write its report into a freshly emptied run dir. Target
 # dirs live under CT_TARGET_DIR (default $root/target/ct), one subdir per run; dumps and reports
 # under $CT_OUT/<run>.
@@ -347,58 +345,6 @@ for f in rel_alloc rel_held_ref rel_held_tuple rel_held_field; do
     fi
     grep -qF "a fn that takes the Budget is no cost-root: ct_rel::$f" "$u.log" || fail "costrel: the run without $f failed for another reason: $(cat "$u.log")"
 done
-
-# Every shipped fn that takes the Budget (carryover sc-budget-unticked), as a relative-cost root over the shipped dumps.
-# The verified pipeline refuses a dump with a budgeted body that is no cost-root (budget_cover::budget_covered), so a new
-# one must be added: an item to expected-budget.txt, an instance of a generic fn to expected-budget-inst.txt with its dump in
-# front (`os-bin` is the server's binary: the bodies it runs). Their lines are both the roots and their pinned verdicts: `cost-rel <path>`
-# (its ticks pay its steps, `cost_rel_mir`: an unticked loop or a budget-less callee's work makes it `none .. Unpaid*`),
-# or `none <path> <kind>`: `Unresolved` and `Unsupported` are bodies the MIR model does not cover (sc-budget-roots), and
-# `Unpaid*` work no tick pays. The unpaid lines are capped at zero: tick the work, never raise the cap.
-xb=$ct/expected-budget.txt
-b=$CT_OUT/budget
-rm -rf "${b:?}"
-mkdir -p "$b"
-xi=$ct/expected-budget-inst.txt
-budget_roots() { sed -nE 's/^cost-rel (.*)$/cost-root \1/p; s/^none (.*) [A-Za-z]+$/cost-root \1/p'; }
-{ echo 'translate-crate verus_builtin'; budget_roots < "$xb"; } > "$b/manifest.txt"
-[ "$(grep -c '^cost-root ' "$b/manifest.txt")" -eq "$(wc -l < "$xb")" ] || fail "expected-budget.txt: a line is neither 'cost-rel PATH' nor 'none PATH KIND'"
-# each dump's manifest: the items' roots and that dump's instances
-bc='byteq wire h3 quic quictls tls shell os-bin'
-for c in $bc; do
-    cp "$b/manifest.txt" "$b/manifest-$c.txt"
-    sed -n "s/^$c //p" "$xi" | budget_roots >> "$b/manifest-$c.txt"
-done
-[ "$(for c in $bc; do sed -n "s/^$c //p" "$xi"; done | budget_roots | wc -l)" -eq "$(wc -l < "$xi")" ] || fail "expected-budget-inst.txt: a line is neither 'DUMP cost-rel NAME' nor 'DUMP none NAME KIND'"
-# one front per dump, side by side (quic's is the longest, 95 s of CPU)
-pids=
-for c in $bc; do
-    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$b/manifest-$c.txt" &
-    pids="$pids $!"
-done
-bad=0
-for p in $pids; do wait "$p" || bad=1; done
-[ "$bad" -eq 0 ] || fail "budget: a costrel run failed (above)"
-# the lines, the instances' (a root the instance file names for that dump) apart from the items'
-: > "$b/all.txt"
-: > "$b/inst.txt"
-for c in $bc; do
-    sed -n "s/^$c //p" "$xi" | budget_roots > "$b/roots-$c.txt"
-    sed -E 's/^(cost-rel .*) k1=[0-9]+ k0=[0-9]+$/\1/; s/^(none .*) (Unsupported|Unresolved) .*$/\1 \2/' "$b/$c.txt" \
-        | awk -v c="$c" -v items="$b/all.txt" -v insts="$b/inst.txt" -v roots="$b/roots-$c.txt" '
-            BEGIN { while ((getline l < roots) > 0) { sub(/^cost-root /, "", l); inst[l] = 1 } }
-            { n = $0; sub(/^cost-rel /, "", n) || (sub(/^none /, "", n) && sub(/ [A-Za-z]+$/, "", n)) }
-            n in inst { print c " " $0 >> insts; next }
-            { print >> items }'
-done
-# an item called from another crate has a body, and so the same verdict, in that dump too
-LC_ALL=C sort -u "$b/all.txt" > "$b/verdicts.txt"
-LC_ALL=C sort "$b/inst.txt" > "$b/verdicts-inst.txt"
-diff -u "$xb" "$b/verdicts.txt" || fail "budget: verdicts differ from expected-budget.txt (a cost-rel line that became Unpaid has work no tick pays: tick it)"
-diff -u "$xi" "$b/verdicts-inst.txt" || fail "budget: verdicts differ from expected-budget-inst.txt (a cost-rel line that became Unpaid has work no tick pays: tick it)"
-nu=$(cat "$xb" "$xi" | grep -c ' Unpaid[A-Za-z]*$' || true)
-[ "$nu" -eq 0 ] || fail "budget: $nu unpaid fns, none allowed"
-echo "ct-check: budget $(grep -c '^cost-rel ' "$xb")/$(wc -l < "$xb" | tr -d ' ') budgeted fns paid by their ticks ($nu unpaid); of the generic instances $(grep -c '^[a-z-]* cost-rel ' "$xi")/$(wc -l < "$xi" | tr -d ' '), of the binary's $(grep -c '^os-bin cost-rel ' "$xi")/$(grep -c '^os-bin ' "$xi")"
 
 # The secret-reach check's fixtures (tools/ct-fixtures/taint; the shipped dumps' own run is one of claim's): the passing input
 # exits 0, and with one exclusion dropped (a fn that indexes by a secret) ct-front must exit 3 naming that fn (the live

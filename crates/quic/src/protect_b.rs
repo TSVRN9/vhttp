@@ -28,7 +28,6 @@ use byteq::capvec::CapVec;
 
 verus! {
 
-broadcast use byteq::list::lemma_len;
 
 /// The send side's work per byte written (AEAD-COST): `c_seal_ct(t)`'s and the copy into the datagram.
 pub open spec fn c_protect_byte() -> nat {

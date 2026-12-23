@@ -29,7 +29,6 @@ use crate::protect_b::*;
 
 verus! {
 
-broadcast use byteq::list::lemma_len;
 
 /// `rx_over(kp, f)` from `f` and the key phase's saturated count `kpf` (0 without a key phase).
 fn over(f: u64, kpf: u64) -> (r: bool)

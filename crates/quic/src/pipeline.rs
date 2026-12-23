@@ -25,7 +25,6 @@ use wire::varint::*;
 
 verus! {
 
-broadcast use byteq::list::lemma_len;
 
 /// The receive keys `open_datagram` gets: no 1-RTT keys before the handshake completes.
 pub open spec fn rx_keys(keys: Seq<Option<SpecKeyPair>>, complete: bool) -> Seq<Option<SpecKeyPair>> {
@@ -68,7 +67,7 @@ fn open_for_b(c: &Connection, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud
                 c.recv(PacketKind::OneRtt).largest_spec(),
             ],
         ),
-        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
         old(bud).n() - final(bud).n() <= x_open_work(d@.len()),
@@ -97,7 +96,7 @@ pub(crate) fn open_first_b(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud): 
         old(bud).n() >= x_open_work(d@.len()),
     ensures
         rx@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
-        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
         old(bud).n() - final(bud).n() <= x_open_work(d@.len()),

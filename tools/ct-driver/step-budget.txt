@@ -7,7 +7,7 @@
 crypto	910345094
 wire	64
 h3	462
-quic	16834026
+quic	16834444
 tls	612303
 quictls	1573090
 semconf	100316

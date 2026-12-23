@@ -167,15 +167,7 @@ pub fn rel_box_new(x: u64) -> (r: u64) {
     *bx
 }
 
-/// 6: the in-tree verified copy: `CapVec::push_slice_b`, one tick per byte (what `copy_from_slice` is replaced by).
-#[inline(never)]
-pub fn rel_copy(Tracked(b): Tracked<&mut Budget>, dst: &mut CapVec<u8>, src: &[u8])
-    requires 1 <= src@.len() <= old(b).n(), old(dst).wf(), old(dst)@.len() + src@.len() <= old(dst).cap(),
-{
-    let _ = dst.push_slice_b(src, Tracked(b));
-}
-
-/// 6': a tick of the slice's length, then the modelled linear `extend_from_slice`.
+/// 6: a tick of the slice's length, then the modelled linear `extend_from_slice`.
 #[inline(never)]
 pub fn rel_extend(Tracked(b): Tracked<&mut Budget>, dst: &mut Vec<u8>, src: &[u8])
     requires 1 <= src@.len() <= old(b).n(), src@.len() <= u64::MAX,
@@ -184,7 +176,7 @@ pub fn rel_extend(Tracked(b): Tracked<&mut Budget>, dst: &mut Vec<u8>, src: &[u8
     dst.extend_from_slice(src);
 }
 
-/// 6'': the budgeted allocation: its fill is ticked in the fn that does it.
+/// 6': the budgeted allocation: its fill is ticked in the fn that does it.
 #[inline(never)]
 pub fn rel_alloc(Tracked(b): Tracked<&mut Budget>, n: usize) -> (r: CapVec<u8>)
     requires old(b).n() >= n + 1,
