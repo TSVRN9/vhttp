@@ -62,7 +62,7 @@ pub trait Reads {
 }
 
 /// A step's state in the larger arena.
-proof fn lemma_st_in(a: Arena, b: Arena, st: SSt)
+pub proof fn lemma_st_in(a: Arena, b: Arena, st: SSt)
     requires ext(a, b), st_in(a.ns@, st),
     ensures st_in(b.ns@, st),
 {
@@ -390,7 +390,7 @@ fn stmt_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: SSt,
 }
 
 /// The statements of a block, in turn.
-fn stmts_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: SSt, ss: &Vec<Statement>) -> (r: Option<(Vec<Fact>, SSt)>)
+pub fn stmts_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: SSt, ss: &Vec<Statement>) -> (r: Option<(Vec<Fact>, SSt)>)
     requires old(a).wf(), cx_ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, st),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),

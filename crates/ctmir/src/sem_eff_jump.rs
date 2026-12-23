@@ -12,7 +12,7 @@ use crate::sem_eff_ev::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_run::*;
 #[cfg(verus_keep_ghost)]
-use crate::sem_eff_ty::{int_val, szal, tnorm};
+use crate::sem_eff_ty::{int_val, norm, szal, tnorm};
 #[cfg(verus_keep_ghost)]
 use crate::sem_heap::BShape;
 use vstd::prelude::*;
@@ -290,6 +290,34 @@ proof fn lemma_oper_res(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, d: Ope
     let p = d->Copy_0;
     let q = loc_pl(b, mem, fr, 0);
     if let Ok(p0) = q { assert(projs(m, e, b, mem, fr, p0, p.projection@, 0) == Ok::<Pl, Er>(p0)); }
+}
+
+/// **`Return`**, whoever is below: once the result is read as an operand the step is what `ret` makes of it, and an undefined read ends the run. A result that has bytes was in a live object.
+pub proof fn lemma_res(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr, d: Operand)
+    requires !e.strict, is_res(d),
+    ensures
+        oper(m, e, b, mem, fr, d) matches Ok(v) ==> loc_pl(b, mem, fr, 0) is Ok && get(m, e, mem, loc_pl(b, mem, fr, 0)->Ok_0) == Ok::<EV, Er>(v) && v.ty == b.locals@[0].ty
+            && term(m, e, c, b, mem, fr, TerminatorKind::Return) == ret(m, e, c, b, mem, fr) && (v.bs.len() > 0 ==> fr.locs.len() > 0 && fr.locs[0] < mem.objs.len() && mem.objs[fr.locs[0] as int].live),
+        oper(m, e, b, mem, fr, d) matches Err(r) ==> term(m, e, c, b, mem, fr, TerminatorKind::Return) == stop(c, r),
+{
+    hide(call);
+    hide(drop);
+    hide(oper);
+    hide(get);
+    lemma_oper_res(m, e, b, mem, fr, d);
+    if let Ok(v) = oper(m, e, b, mem, fr, d) { lemma_get_live(m, e, mem, loc_pl(b, mem, fr, 0)->Ok_0, v); }
+}
+
+proof fn lemma_get_live(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, v: EV)
+    requires get(m, e, mem, pl) == Ok::<EV, Er>(v),
+    ensures v.ty == pl.ty, v.bs.len() > 0 ==> (pl.p.prov matches Some(Prov::Obj { id, .. }) ==> id < mem.objs.len() && mem.objs[id as int].live),
+{
+    hide(szal);
+    hide(norm);
+    let (n, al) = szal(m, pl.ty)->Some_0;
+    let (bs, k) = (load(e.strict, mem, pl.p, n, al)->Ok_0, crate::sem::tfuel(m));
+    crate::sem_eff_agree_n::lemma_norm_len(m, pl.ty, bs, k);
+    if let Some(f) = e.num { crate::sem_eff_agree_n::lemma_norm_len(m, pl.ty, as_nums(bs, tnorm(m, pl.ty, bs)->Ok_0, f(mem, pl.p)), k); }
 }
 
 /// What is left once the result is read.
