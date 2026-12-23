@@ -12,6 +12,7 @@ branch is all of them: phase-cl-incr's split proofs, phase-cl-mastercheck (c2184
 | MM-88, 90 and 92 are clauses (`missing`, `owes_left`, `key_drawn`); `key_drawn` is proved, `owes_left` is open | `master/recovery.rs`, `master/progress.rs`, `master.rs` |
 | `:scheme` and `:authority` are checked against RFC 3986 §3.1 and §3.2 (rfcgap-authority-chars) | `h3::uri` |
 | Every row of docs/master-theorem.md says what is proved | |
+| `tools/incr/selftest.sh` failed now and then with no change: a new cache is made by one process now | docs/rca/2026-12-23-new-cache-race.md |
 
 ## Decisions
 
