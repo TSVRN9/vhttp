@@ -11,7 +11,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 
 ## Statements
 
-`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`, `CHECK`, `REFERENCES`, `FOREIGN KEY`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `.. RENAME TO u`, `.. RENAME [COLUMN] a TO b`, `.. DROP [COLUMN] a`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, all four CREATE and DROP with `IF [NOT] EXISTS`, `INSERT .. VALUES`, `INSERT .. SELECT`, both with `ON CONFLICT [(cols)] DO NOTHING` or `DO UPDATE SET .. [WHERE ..]`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `{LEFT | RIGHT | FULL} [OUTER] JOIN .. ON`, `WHERE`,
+`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`, `CHECK`, `REFERENCES`, `FOREIGN KEY`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `.. RENAME TO u`, `.. RENAME [COLUMN] a TO b`, `.. DROP [COLUMN] a`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, all four CREATE and DROP with `IF [NOT] EXISTS`, `INSERT .. VALUES`, `INSERT .. SELECT`, both with `ON CONFLICT [(cols)] DO NOTHING` or `DO UPDATE SET .. [WHERE ..]`, `SELECT`, `UPDATE`, `DELETE`, and `RETURNING` after all that write rows; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `{LEFT | RIGHT | FULL} [OUTER] JOIN .. ON`, `WHERE`,
 `GROUP BY`, `HAVING`, `COUNT/SUM/AVG/MIN/MAX`, `COUNT/SUM/AVG(DISTINCT x)`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
 `CASE` in both forms, `SELECT DISTINCT`, `UNION [ALL]`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
@@ -44,6 +44,7 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | `ON CONFLICT` (`sem::upsert_sem`): the proposed rows go in one by one, each with the table as those before it left it, so one row can be changed twice. The count is of the proposed rows that wrote something | SQLite. PostgreSQL refuses to change a row twice in one statement; the result here is fixed by the order of the rows |
 | The columns of `ON CONFLICT (cols)` are, in any order, the primary key or those of a UNIQUE index, else `NoSuchIndex`; without columns only `DO NOTHING`, for any row in the way. A row in the way in other columns only is the error `Unique` | PostgreSQL's rules and SQLite's; SQLite's `DO UPDATE` without columns has no one row that it means |
 | `excluded` is a query around that has the proposed row (`sem::beside`), so `excluded.c` is a constant in `DO UPDATE`, which is an UPDATE with one more condition (`sem::agrees`); a name alone is the table's own | no second rule for names or for what an UPDATE does; `DO UPDATE` is bound once with NULLs before any row, so its errors do not depend on the rows |
+| `RETURNING` gives one row for each row that the statement puts in, in the order of VALUES or the query, or of the table for UPDATE; for DELETE the rows that go. It is computed before anything is written, so its errors come before UNIQUE and FOREIGN KEY (with ON CONFLICT, whose rows are known one by one, between the two), and its subqueries see the database as it was | PostgreSQL; SQLite leaves the order and the subqueries open. The answer is another kind (`Returned`) than that of SELECT (`Rows`), which still promises that nothing was written |
 | `IF NOT EXISTS` and `IF EXISTS` turn one error into `Done`: that the table or index is there, or is not (`sem::if_needed`). It is not looked at whether the one that is there is the same. DROP INDEX still needs the table | all engines. As the meaning of the statement without the words, there is nothing else to prove for it |
 | `IF`, `CONFLICT`, `DO`, `NOTHING` and `excluded` are no keywords | they can still name columns and tables |
 | Every table has a primary key, which is NOT NULL | the row's key in the map; there are no hidden row ids |
@@ -204,6 +205,7 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups, `4h` with a `(DISTINCT x)` |
 | UPDATE | `1 + scan + h + 5hk` | `4h(1 + k)` | the scan's | the scan's and `2h` |
 | DELETE | `1 + scan + hk` | `h(1 + k)` | the scan's | the scan's and `2h` |
+| RETURNING, for `r` rows changed | | | | `r` more |
 
 - **`e` is `w`** when the bounds take at most 232 bytes (`reach::lemma_reached`). Longer bounds are cut, and then the entries that agree with
   them up to the cut are read too.

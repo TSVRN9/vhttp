@@ -200,9 +200,9 @@ fn table(out: &mut impl Write, names: &[Vec<u8>], rows: &[Vec<Value>]) -> io::Re
 /// Writes an answer. The list and quote modes write rows only, as the `sqlite3` shell does.
 pub fn show(out: &mut impl Write, mode: Mode, r: &Out) -> io::Result<()> {
     match (r, mode) {
-        (Out::Rows(names, rows), Mode::Table) => table(out, names, rows),
-        (Out::Rows(_, rows), Mode::List) => rows.iter().try_for_each(|r| joined(out, r, plain, b"|")),
-        (Out::Rows(_, rows), Mode::Quote) => rows.iter().try_for_each(|r| joined(out, r, literal, b",")),
+        (Out::Rows(names, rows) | Out::Returned(names, rows), Mode::Table) => table(out, names, rows),
+        (Out::Rows(_, rows) | Out::Returned(_, rows), Mode::List) => rows.iter().try_for_each(|r| joined(out, r, plain, b"|")),
+        (Out::Rows(_, rows) | Out::Returned(_, rows), Mode::Quote) => rows.iter().try_for_each(|r| joined(out, r, literal, b",")),
         (Out::Count(n), Mode::Table) => writeln!(out, "({n} row{} changed)", if *n == 1 { "" } else { "s" }),
         _ => Ok(()),
     }

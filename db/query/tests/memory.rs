@@ -8,8 +8,9 @@ use std::path::Path;
 const DATA: [&str; 5] = ["Vec<Row>", "Vec<Vec<Value>>", "Vec<(Vec<u8>, Vec<u8>)>", "Vec<Pile<", "Vec<(Row"];
 
 /// Owned lists of them that are not piles: the file, what the line starts with, why.
-const LISTED: [(&str, &str, &str); 9] = [
+const LISTED: [(&str, &str, &str); 10] = [
     ("exec.rs", "Rows(Vec<Vec<u8>>, Vec<Row>),", "the result, the caller's: `Pile::hand_over`, still counted at the end"),
+    ("exec.rs", "Returned(Vec<Vec<u8>>, Vec<Row>),", "the result, the caller's: `Pile::hand_over`, still counted at the end"),
     ("pile.rs", "", "the pile itself"),
     ("cursor.rs", "rows: Vec<(Vec<u8>, Vec<u8>)>,", "one batch, at most `cursor::LARGEST` entries whatever the data"),
     ("cursor.rs", "fn reversed(v: Vec<(Vec<u8>, Vec<u8>)>)", "the same batch, turned"),

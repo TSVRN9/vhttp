@@ -1193,6 +1193,30 @@ fn bind_items_exec<'a>(items: &Vec<Item>, cx: &Env<'_, 'a>, l: &mut OutList<'a>,
     Ok(())
 }
 
+/// `sem::bind_back`
+pub fn bind_back_exec<'a>(items: &Vec<Item>, scope: &Vec<ScopeCol>, args: Args<'a>) -> (r: Result<OutList<'a>, SqlErr>)
+    ensures
+        match r {
+            Ok(l) => bind_back(itemsv(items@), scopev(scope@), args@) matches Ok(w) && w.es == rvs(l.es@) && w.names == names(l.names@),
+            Err(e) => bind_back(itemsv(items@), scopev(scope@), args@) == Err::<SOutList, SqlErr>(e),
+        },
+{
+    let mut aggs: Vec<Agg> = Vec::new();
+    assert(aggsv(aggs@) =~= Seq::empty());
+    let mut l = OutList { es: Vec::new(), tys: Vec::new(), names: Vec::new() };
+    assert(rvs(l.es@) =~= Seq::empty());
+    assert(names(l.names@) =~= Seq::empty());
+    assert(l.tys@ =~= Seq::empty());
+    if items.len() == 0 {
+        star_exec(scope, &mut l, Ghost(aggs@));
+    } else {
+        let cx = Env { scope, args, group: None, cols: None };
+        assert(cx@ == Cx { scope: scopev(scope@), args: args@, group: None, cols: Seq::empty() });
+        bind_items_exec(items, &cx, &mut l, &mut aggs)?;
+    }
+    Ok(l)
+}
+
 fn star_exec(sc: &Vec<ScopeCol>, l: &mut OutList, Ghost(aggs): Ghost<Seq<Agg>>)
     ensures
         final(l).with(aggs) == star_items(scopev(sc@), old(l).with(aggs)),

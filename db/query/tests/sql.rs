@@ -21,7 +21,7 @@ impl Db {
         match self.0.run(sql.as_bytes(), &params) {
             Ok(Out::Done) => Ok("done".into()),
             Ok(Out::Count(n)) => Ok(n.to_string()),
-            Ok(Out::Rows(_, rows)) => Ok(rows.iter().map(|r| r.iter().map(show).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(";")),
+            Ok(Out::Rows(_, rows) | Out::Returned(_, rows)) => Ok(rows.iter().map(|r| r.iter().map(show).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(";")),
             Err(DbErr::Sql(e)) => Err(err(e).into()),
             Err(DbErr::Store(())) => Err("store".into()),
         }
@@ -832,4 +832,48 @@ fn if_needed() {
     assert_eq!(db.rows("CREATE TABLE if (if INT PRIMARY KEY)"), "done");
     assert_eq!(db.rows("DROP TABLE IF EXISTS if"), "done");
     assert_eq!(db.err("DROP TABLE if"), "table");
+}
+
+#[test]
+fn returning() {
+    let mut db = Db::new(&["CREATE TABLE t (id INT PRIMARY KEY, n INT DEFAULT 7, s TEXT)", "CREATE UNIQUE INDEX t_s ON t (s)"]);
+    assert_eq!(db.rows("INSERT INTO t (id, s) VALUES (2, 'b'), (1, 'a') RETURNING *"), "2,7,b;1,7,a");
+    assert_eq!(db.rows("INSERT INTO t SELECT id + 2, n, UPPER(s) FROM t ORDER BY id RETURNING id, t.n * 2 AS d"), "3,14;4,14");
+    // the new rows of UPDATE, the old ones of DELETE
+    assert_eq!(db.rows("UPDATE t SET n = n + id WHERE id < 3 RETURNING id, n"), "1,8;2,9");
+    assert_eq!(db.rows("UPDATE t SET id = id + 10 WHERE id = 4 RETURNING id"), "14");
+    assert_eq!(db.rows("DELETE FROM t WHERE id > 2 returning s, id;"), "A,3;B,14");
+    assert_eq!(db.rows("DELETE FROM t WHERE id > 2 RETURNING *"), "");
+    // subqueries see what was before
+    assert_eq!(db.rows("DELETE FROM t WHERE id = 1 RETURNING (SELECT COUNT(*) FROM t)"), "2");
+    assert_eq!(db.rows("SELECT * FROM t"), "2,9,b");
+    // whatever is wrong, nothing is written
+    for (s, e) in [
+        ("INSERT INTO t VALUES (5, 5, 'e') RETURNING 1 / (id - 5)", "zero"),
+        ("UPDATE t SET n = 0 RETURNING 1 / n", "zero"),
+        ("DELETE FROM t RETURNING 1 / (n - 9)", "zero"),
+        ("INSERT INTO t VALUES (5, 5, 'e') RETURNING x", "column"),
+        ("INSERT INTO t VALUES (5, 5, 'b') RETURNING id", "unique"),
+        ("DELETE FROM u RETURNING *", "table"),
+        ("DELETE FROM t RETURNING COUNT(*)", "other"),
+        ("DELETE FROM t RETURNING", "syntax"),
+        ("DELETE FROM t RETURNING *, id", "syntax"),
+        ("SELECT * FROM t RETURNING id", "syntax"),
+        ("DROP TABLE t RETURNING id", "syntax"),
+    ] {
+        assert_eq!(db.err(s), e, "{s}");
+        assert_eq!(db.rows("SELECT * FROM t"), "2,9,b");
+    }
+}
+
+#[test]
+fn returning_from_an_upsert() {
+    let mut db = Db::new(&["CREATE TABLE t (id INT PRIMARY KEY, n INT)", "INSERT INTO t VALUES (1, 1), (2, 2)"]);
+    // the rows as they are written: those that DO NOTHING passes over, or WHERE, are not among them
+    assert_eq!(db.rows("INSERT INTO t VALUES (1, 5), (3, 3) ON CONFLICT DO NOTHING RETURNING *"), "3,3");
+    assert_eq!(db.rows("INSERT INTO t VALUES (2, 5), (4, 4), (4, 6) ON CONFLICT (id) DO UPDATE SET n = t.n + excluded.n RETURNING id, n"), "2,7;4,4;4,10");
+    assert_eq!(db.rows("INSERT INTO t VALUES (1, 5), (2, 5) ON CONFLICT (id) DO UPDATE SET n = 0 WHERE n > 1 RETURNING id"), "2");
+    // all is undone when a row cannot be given back
+    assert_eq!(db.err("INSERT INTO t VALUES (9, 9), (1, 5) ON CONFLICT (id) DO UPDATE SET n = 0 RETURNING 1 / n"), "zero");
+    assert_eq!(db.rows("SELECT * FROM t"), "1,1;2,0;3,3;4,10");
 }

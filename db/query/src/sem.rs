@@ -2810,6 +2810,8 @@ pub ghost enum SOut {
     Count(nat),
     /// SELECT: column names and rows.
     Rows(Seq<Name>, Seq<SRow>),
+    /// INSERT, UPDATE and DELETE with RETURNING: the same, of the rows that were changed.
+    Returned(Seq<Name>, Seq<SRow>),
 }
 
 /// What the row `r` has where the parent has its primary key.
@@ -3450,6 +3452,49 @@ pub open spec fn up_all(t: STable, name: Name, new: Seq<SRow>, act: SOnAct, cs: 
     }
 }
 
+/// The rows that one proposed row puts in: itself, or the new ones of the UPDATE.
+pub open spec fn step_wrote(t: STable, name: Name, r: SRow, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Seq<SRow> {
+    if !taken(t.schema, t.rows, r) {
+        seq![r]
+    } else {
+        match (cs, act) {
+            (Some(cs), SOnAct::Update { sets, wher }) => match bind_update(t, name, sets, wher, beside(args, t.schema, r)) {
+                Err(_) => Seq::empty(),
+                Ok((w, out)) => match collect(
+                    SStage { pred: RExpr::Bin(BinOp::And, Box::new(agrees(cs, r)), Box::new(w)), out, cap: None },
+                    t.rows,
+                ) {
+                    Err(_) => Seq::empty(),
+                    Ok(v) => v,
+                },
+            },
+            _ => Seq::empty(),
+        }
+    }
+}
+
+/// The rows that `up_all` puts in, in the order of the proposed ones.
+#[verifier::opaque]
+pub open spec fn up_wrote(t: STable, name: Name, new: Seq<SRow>, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Seq<SRow>
+    decreases new.len(),
+{
+    if new.len() == 0 {
+        Seq::empty()
+    } else {
+        match up_step(t, name, new[0], act, cs, args) {
+            Err(_) => Seq::empty(),
+            Ok((rs, _)) => step_wrote(t, name, new[0], act, cs, args) + up_wrote(
+                STable { schema: t.schema, rows: rs },
+                name,
+                new.skip(1),
+                act,
+                cs,
+                args,
+            ),
+        }
+    }
+}
+
 /// The table that an INSERT names.
 pub open spec fn into_table(src: SStmt) -> Name {
     match src {
@@ -3565,7 +3610,104 @@ pub open spec fn sem_one(s: SStmt, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
         SStmt::Update { table, sets, wher } => out_count(checked(update_sem(table, sets, wher, args, db))),
         SStmt::Delete { table, wher } => out_count(checked(delete_sem(table, wher, args, db))),
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => Err(SqlErr::TxnControl),
-        SStmt::With { .. } | SStmt::IfNeeded { .. } => Err(SqlErr::Syntax),
+        SStmt::With { .. } | SStmt::IfNeeded { .. } | SStmt::Returning { .. } => Err(SqlErr::Syntax),
+    }
+}
+
+// ---- RETURNING ----
+
+/// The table whose rows a statement changes.
+pub open spec fn changed_table(s: SStmt) -> Name {
+    match s {
+        SStmt::Update { table, .. } => table,
+        SStmt::Delete { table, .. } => table,
+        SStmt::Upsert { src, .. } => into_table(*src),
+        _ => into_table(s),
+    }
+}
+
+/// The rows that a statement puts into its table; those that DELETE takes out.
+pub open spec fn touched(s: SStmt, args: SArgs, db: SDb) -> Res<Seq<SRow>> {
+    let t = db[changed_table(s)];
+    match s {
+        SStmt::Update { table, sets, wher } => match bind_update(t, table, sets, wher, args) {
+            Err(e) => Err(e),
+            Ok((pred, out)) => collect(SStage { pred, out, cap: None }, t.rows),
+        },
+        SStmt::Delete { table, wher } => match bind_cond(
+            wher,
+            Cx { scope: scope_of(table, t.schema.cols), args, group: None, cols: Seq::empty() },
+            Seq::empty(),
+        ) {
+            Err(e) => Err(e),
+            Ok(w) => match collect(SStage { pred: w.e, out: Seq::empty(), cap: None }, t.rows) {
+                Err(e) => Err(e),
+                Ok(_) => Ok(t.rows.filter(|r: SRow| is_hit(w.e, r))),
+            },
+        },
+        SStmt::Upsert { src, on } => match bind_on(t, into_table(*src), on, args) {
+            Err(e) => Err(e),
+            Ok(cs) => match proposed(*src, args, db) {
+                Err(e) => Err(e),
+                Ok(new) => match up_all(t, into_table(*src), new, on.act, cs, args) {
+                    Err(e) => Err(e),
+                    Ok(_) => Ok(up_wrote(t, into_table(*src), new, on.act, cs, args)),
+                },
+            },
+        },
+        _ => proposed(s, args, db),
+    }
+}
+
+/// The columns after RETURNING, of a table with the columns `sc`.
+pub open spec fn bind_back(items: Seq<SItem>, sc: Scope, args: SArgs) -> Res<SOutList> {
+    let l = SOutList { es: Seq::empty(), tys: Seq::empty(), names: Seq::empty(), aggs: Seq::empty() };
+    if items.len() == 0 {
+        Ok(star_items(sc, l))
+    } else {
+        bind_items(items, Cx { scope: sc, args, group: None, cols: Seq::empty() }, l)
+    }
+}
+
+/// What RETURNING gives, for a statement whose table there is: one row for each that it changes.
+pub open spec fn given_back(s: SStmt, items: Seq<SItem>, args: SArgs, db: SDb) -> Res<(Seq<Name>, Seq<SRow>)> {
+    let n = changed_table(s);
+    match bind_back(items, scope_of(n, db[n].schema.cols), args) {
+        Err(e) => Err(e),
+        Ok(l) => match touched(s, args, db) {
+            Err(e) => Err(e),
+            Ok(rs) => match collect(SStage { pred: always(), out: l.es, cap: None }, rs) {
+                Err(e) => Err(e),
+                Ok(out) => Ok((l.names, out)),
+            },
+        },
+    }
+}
+
+/// The statement does what it does without RETURNING, but answers with the rows. A row that cannot be
+/// given back is an error like one that cannot be written.
+#[verifier::opaque]
+pub open spec fn returning_sem(s: SStmt, items: Seq<SItem>, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
+    if !gives_back(s) {
+        Err(SqlErr::Syntax)
+    } else if !db.dom().contains(changed_table(s)) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        match given_back(s, items, args, db) {
+            Err(e) => Err(e),
+            Ok((ns, rs)) => match sem_one(s, args, db) {
+                Err(e) => Err(e),
+                Ok((d, _)) => Ok((d, SOut::Returned(ns, rs))),
+            },
+        }
+    }
+}
+
+/// A statement once its subqueries are run.
+pub open spec fn sem_main(s: SStmt, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
+    match s {
+        SStmt::Returning { stmt: main, items } => returning_sem(*main, items, args, db),
+        _ => sem_one(s, args, db),
     }
 }
 
@@ -3575,7 +3717,7 @@ pub open spec fn sem_one(s: SStmt, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
 pub open spec fn sem_with(subs: Seq<SSubQ>, main: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
     match known_subs(subs, params, db) {
         Err(e) => Err(e),
-        Ok(v) => sem_one(main, top_args(params, v), db),
+        Ok(v) => sem_main(main, top_args(params, v), db),
     }
 }
 
@@ -3603,7 +3745,7 @@ pub open spec fn sem(s: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
     match s {
         SStmt::With { subs, main } => sem_with(subs, *main, params, db),
         SStmt::IfNeeded { stmt: main } => if_needed(*main, sem_one(*main, no_subs(params), db), db),
-        _ => sem_one(s, no_subs(params), db),
+        _ => sem_main(s, no_subs(params), db),
     }
 }
 

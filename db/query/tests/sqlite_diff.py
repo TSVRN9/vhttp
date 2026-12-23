@@ -306,6 +306,20 @@ def upsert():
     return f"INSERT INTO {t} {src} ON CONFLICT {at} DO UPDATE SET {', '.join(sets)}{w}"
 
 
+def back(sql):
+    """RETURNING, now and then. SQLite says nothing of the order of the rows, nor of what a subquery there sees of the table."""
+    m = re.match("(?:INSERT INTO|UPDATE|DELETE FROM) (\\w+)", sql)
+    if not m or rnd.random() < 0.6:
+        return sql, True
+    t = m[1]
+    cols = {**COLS, "w": ["a"], "x": ["a"], "par": ["a", "b"], "two": ["a", "b"], "kid": ["a", "p", "k"], "far": ["a", "x"]}[t]
+    n = [c for c in cols if c != "c"]
+    e = lambda: rnd.choice([rnd.choice(cols), f"{t}.a", num(n, 1) + " AS k"])
+    if t in "tuv" and rnd.random() < 0.1:
+        return f"{sql} RETURNING a, (SELECT COUNT(*) FROM par)", False
+    return f"{sql} RETURNING " + ("*" if rnd.random() < 0.3 else ", ".join(e() for _ in range(rnd.randrange(1, 4)))), False
+
+
 def change():
     if rnd.random() < 0.1:
         return index()
@@ -409,6 +423,7 @@ def family():
 stmts = [(s, True) for s in setup] + [
     family() if rnd.random() < 0.2 else grow() if rnd.random() < 0.08 else select() if rnd.random() < 0.6 else (change(), True) for _ in range(count)
 ]
+stmts = [back(s) if s.startswith(("INSERT", "UPDATE", "DELETE")) else (s, o) for s, o in stmts]
 ours = subprocess.run([shell], input="\n".join(re.sub("[⟦⟧]", "", s) for s, _ in stmts) + "\n", capture_output=True, text=True, check=True)
 ours = ours.stdout.splitlines()
 assert len(ours) == len(stmts), (len(ours), len(stmts))
@@ -422,17 +437,27 @@ def show(v):
     return "null" if v is None else f"'{v}'" if isinstance(v, str) else str(v)
 
 
+class Answer:
+    """All of it at once: a RETURNING that is not read to its end is still open."""
+
+    def __init__(self, cur):
+        self.description, self.rows, self.rowcount = cur.description, cur.fetchall(), cur.rowcount
+
+    def fetchall(self):
+        return self.rows
+
+
 def run(sql):
     """SQLite checks UNIQUE row by row within an UPDATE, we at its end: so there the UNIQUE indexes are off during it."""
     sql = re.sub("AVG\\((.*?)⟦(.*?)⟧\\)", r"(SUM(\1\2) / COUNT(\1\2))", sql)
     uniq = db.execute("SELECT name, sql FROM sqlite_master WHERE sql LIKE 'CREATE UNIQUE%'").fetchall()
     if not sql.startswith("UPDATE") or not uniq:
-        return db.execute(sql)
+        return Answer(db.execute(sql))
     db.execute("BEGIN")
     try:
         for n, _ in uniq:
             db.execute(f"DROP INDEX {n}")
-        cur = db.execute(sql)
+        cur = Answer(db.execute(sql))
         for _, s in uniq:
             db.execute(s)
         db.execute("COMMIT")

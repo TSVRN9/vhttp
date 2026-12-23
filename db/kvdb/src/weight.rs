@@ -61,7 +61,7 @@ pub open spec fn names_weight(ns: Seq<Name>) -> nat
 
 pub open spec fn out_weight(o: Res<SOut>) -> nat {
     match o {
-        Ok(SOut::Rows(n, r)) => names_weight(n) + rows_weight(r),
+        Ok(SOut::Rows(n, r)) | Ok(SOut::Returned(n, r)) => names_weight(n) + rows_weight(r),
         _ => 0,
     }
 }
@@ -259,7 +259,7 @@ pub fn weigh(room: usize, sql: &[u8], params: &Vec<Value>, out: &Result<&Out, Sq
     let left = less(less(room, HEAD)?, sql.len())?;
     let left = weigh_row(left, params)?;
     match out {
-        Ok(Out::Rows(n, v)) => weigh_rows(weigh_names(left, n)?, v),
+        Ok(Out::Rows(n, v)) | Ok(Out::Returned(n, v)) => weigh_rows(weigh_names(left, n)?, v),
         _ => Some(left),
     }
 }

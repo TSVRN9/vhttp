@@ -17,7 +17,7 @@ fn show(r: Result<Out, DbErr<()>>) -> String {
     match r {
         Ok(Out::Done) => "done".into(),
         Ok(Out::Count(n)) => format!("count {n}"),
-        Ok(Out::Rows(_, rows)) => {
+        Ok(Out::Rows(_, rows) | Out::Returned(_, rows)) => {
             let rows: Vec<String> = rows
                 .iter()
                 .map(|r| {

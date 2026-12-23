@@ -10,7 +10,7 @@ verus! {
 pub enum K {
     All, Alter, AddColumn, Column,
     And, As, Asc, Avg, Begin, Between, Boolean, By, Case, Check, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, Exists, False, Foreign, From, Group, Having,
-    Full, In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, References, Right, Rollback,
+    Full, In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, References, Returning, Right, Rollback,
     Select, Set, Sum, Table, Text, Then, True, Union, Unique, Update, Values, When, Where,
     LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
 }
@@ -499,6 +499,8 @@ pub enum Stmt {
     With { subs: Vec<SubQ>, main: Box<Stmt> },
     /// `CREATE .. IF NOT EXISTS` and `DROP .. IF EXISTS`, of a table or an index.
     IfNeeded { stmt: Box<Stmt> },
+    /// `INSERT`, `UPDATE` or `DELETE`, and `RETURNING items`. No items is `*`.
+    Returning { stmt: Box<Stmt>, items: Vec<Item> },
 }
 
 #[allow(inconsistent_fields)]
@@ -520,6 +522,7 @@ pub enum SStmt {
     Rollback,
     With { subs: Seq<SSubQ>, main: Box<SStmt> },
     IfNeeded { stmt: Box<SStmt> },
+    Returning { stmt: Box<SStmt>, items: Seq<SItem> },
 }
 
 // ---- views ----
@@ -731,6 +734,11 @@ impl View for Stmt {
     }
 }
 
+/// It can say RETURNING.
+pub open spec fn gives_back(s: SStmt) -> bool {
+    s is Insert || s is InsertSelect || s is Upsert || s is Update || s is Delete
+}
+
 pub open spec fn stmtv(s: Stmt) -> SStmt
     decreases s,
 {
@@ -764,6 +772,7 @@ pub open spec fn stmtv(s: Stmt) -> SStmt
         Stmt::Rollback => SStmt::Rollback,
         Stmt::With { subs, main } => SStmt::With { subs: subqs(subs@), main: Box::new(stmtv(*main)) },
         Stmt::IfNeeded { stmt: main } => SStmt::IfNeeded { stmt: Box::new(stmtv(*main)) },
+        Stmt::Returning { stmt: main, items } => SStmt::Returning { stmt: Box::new(stmtv(*main)), items: items@.map_values(|x: Item| x@) },
     }
 }
 

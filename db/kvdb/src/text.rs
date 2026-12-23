@@ -52,11 +52,23 @@ proof fn lemma_sem_rows(q: SStmt, params: Seq<SVal>, db: SDb)
     match q {
         SStmt::With { subs, main } => {
             if let Ok(v) = known_subs(subs, params, db) {
-                lemma_one_rows(*main, top_args(params, v), db);
+                lemma_main_rows(*main, top_args(params, v), db);
             }
         },
         SStmt::IfNeeded { stmt: main } => lemma_one_rows(*main, no_subs(params), db),
-        _ => lemma_one_rows(q, no_subs(params), db),
+        _ => lemma_main_rows(q, no_subs(params), db),
+    }
+}
+
+proof fn lemma_main_rows(q: SStmt, args: SArgs, db: SDb)
+    ensures
+        sem_main(q, args, db) matches Ok(w) ==> w.1 is Rows ==> w.0 == db,
+{
+    hide(sem_one);
+    if q is Returning {
+        reveal(returning_sem);
+    } else {
+        lemma_one_rows(q, args, db);
     }
 }
 

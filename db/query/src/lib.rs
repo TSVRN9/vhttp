@@ -44,6 +44,7 @@ pub mod refmap;
 pub mod refs;
 pub mod reorder;
 pub mod reshape;
+pub mod returning;
 pub mod scan;
 pub mod schema;
 pub mod sem;

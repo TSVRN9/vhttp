@@ -179,8 +179,42 @@ fn same_out(a: &Out, b: &Out) -> (r: bool)
         (Out::Done, Out::Done) => true,
         (Out::Count(x), Out::Count(y)) => *x == *y,
         (Out::Rows(n, x), Out::Rows(m, y)) => same_names(n, m) && same_rows(x, y),
+        (Out::Returned(n, x), Out::Returned(m, y)) => same_names(n, m) && same_rows(x, y),
         _ => false,
     }
+}
+
+/// The names and rows of an answer.
+fn copy_answer(n: &Vec<Vec<u8>>, x: &Vec<Vec<Value>>) -> (r: (Vec<Vec<u8>>, Vec<Vec<Value>>))
+    ensures
+        names(r.0@) == names(n@),
+        rows(r.1@) == rows(x@),
+{
+    let mut m: Vec<Vec<u8>> = Vec::with_capacity(n.len());
+    let mut i = 0;
+    while i < n.len()
+        invariant
+            i == m@.len() <= n@.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] m@[j]@ == n@[j]@,
+        decreases n@.len() - i,
+    {
+        m.push(copy_bytes(n[i].as_slice()));
+        i += 1;
+    }
+    let mut y: Vec<Vec<Value>> = Vec::with_capacity(x.len());
+    let mut i = 0;
+    while i < x.len()
+        invariant
+            i == y@.len() <= x@.len(),
+            forall|j: int| 0 <= j < i ==> vals(#[trigger] y@[j]@) == vals(x@[j]@),
+        decreases x@.len() - i,
+    {
+        y.push(copy_row(&x[i]));
+        i += 1;
+    }
+    assert(names(m@) =~= names(n@));
+    assert(rows(y@) =~= rows(x@));
+    (m, y)
 }
 
 pub fn copy_out(a: &Out) -> (r: Out)
@@ -191,31 +225,12 @@ pub fn copy_out(a: &Out) -> (r: Out)
         Out::Done => Out::Done,
         Out::Count(n) => Out::Count(*n),
         Out::Rows(n, x) => {
-            let mut m: Vec<Vec<u8>> = Vec::with_capacity(n.len());
-            let mut i = 0;
-            while i < n.len()
-                invariant
-                    i == m@.len() <= n@.len(),
-                    forall|j: int| 0 <= j < i ==> #[trigger] m@[j]@ == n@[j]@,
-                decreases n@.len() - i,
-            {
-                m.push(copy_bytes(n[i].as_slice()));
-                i += 1;
-            }
-            let mut y: Vec<Vec<Value>> = Vec::with_capacity(x.len());
-            let mut i = 0;
-            while i < x.len()
-                invariant
-                    i == y@.len() <= x@.len(),
-                    forall|j: int| 0 <= j < i ==> vals(#[trigger] y@[j]@) == vals(x@[j]@),
-                decreases x@.len() - i,
-            {
-                y.push(copy_row(&x[i]));
-                i += 1;
-            }
-            assert(names(m@) =~= names(n@));
-            assert(rows(y@) =~= rows(x@));
+            let (m, y) = copy_answer(n, x);
             Out::Rows(m, y)
+        },
+        Out::Returned(n, x) => {
+            let (m, y) = copy_answer(n, x);
+            Out::Returned(m, y)
         },
     }
 }

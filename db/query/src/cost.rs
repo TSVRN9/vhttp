@@ -657,7 +657,26 @@ pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
                     Err(_) => free_of_charge(),
                 },
         ),
-        SStmt::Begin | SStmt::Commit | SStmt::Rollback | SStmt::With { .. } | SStmt::IfNeeded { .. } => free_of_charge(),
+        SStmt::Begin | SStmt::Commit | SStmt::Rollback | SStmt::With { .. } | SStmt::IfNeeded { .. } | SStmt::Returning { .. } => free_of_charge(),
+    }
+}
+
+/// RETURNING: the statement, and what is given back is in memory all the while.
+#[verifier::opaque]
+pub open spec fn returning_cost(s: SStmt, args: SArgs, db: SDb) -> Cost {
+    let c = cost_one(s, args, db);
+    let k = match touched(s, args, db) {
+        Err(_) => 0,
+        Ok(rs) => rs.len(),
+    };
+    Cost { peak: k + c.peak, ..c }
+}
+
+/// `sem::sem_main`
+pub open spec fn cost_main(s: SStmt, args: SArgs, db: SDb) -> Cost {
+    match s {
+        SStmt::Returning { stmt: main, items } => returning_cost(*main, args, db),
+        _ => cost_one(s, args, db),
     }
 }
 
@@ -668,7 +687,7 @@ pub open spec fn cost_with(subs: Seq<SSubQ>, main: SStmt, params: Seq<SVal>, db:
     match known_subs(subs, params, db) {
         Err(_) => c,
         Ok(v) => {
-            let d = cost_one(main, top_args(params, v), db);
+            let d = cost_main(main, top_args(params, v), db);
             then(c, Cost { peak: vals_held(v) + d.peak, ..d })
         },
     }
@@ -680,7 +699,7 @@ pub open spec fn cost(s: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
     match s {
         SStmt::With { subs, main } => cost_with(subs, *main, params, db),
         SStmt::IfNeeded { stmt: main } => cost_one(*main, no_subs(params), db),
-        _ => cost_one(s, no_subs(params), db),
+        _ => cost_main(s, no_subs(params), db),
     }
 }
 

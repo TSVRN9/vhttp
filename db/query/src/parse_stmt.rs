@@ -1790,7 +1790,8 @@ pub open spec fn cl(t: STok) -> int {
         // of UNION and ON CONFLICT
         Tok::K(K::Union) => 8,
         Tok::K(K::On) => 9,
-        Tok::K(K::Semi) => 10,
+        Tok::K(K::Returning) => 10,
+        Tok::K(K::Semi) => 11,
         _ => 0,
     }
 }
@@ -2695,7 +2696,7 @@ pub open spec fn p_delete(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     }
 }
 
-/// All but `IF [NOT] EXISTS`.
+/// Without `IF [NOT] EXISTS` and RETURNING.
 pub open spec fn p_plain(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     if s.len() == 0 {
         None
@@ -2727,6 +2728,21 @@ pub open spec fn p_plain(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     }
 }
 
+/// Without `IF [NOT] EXISTS`.
+pub open spec fn p_back(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    match p_plain(s) {
+        Some((q, r)) => if gives_back(q) && starts(r, K::Returning) {
+            match p_items(r.skip(1)) {
+                Some((items, u)) => Some((SStmt::Returning { stmt: Box::new(q), items }, u)),
+                None => None,
+            }
+        } else {
+            Some((q, r))
+        },
+        None => None,
+    }
+}
+
 /// Where `IF [NOT] EXISTS` stands, and how many tokens it is.
 pub open spec fn p_if(s: Seq<STok>) -> Option<(int, int)> {
     if tok_at(s, 0, Tok::K(K::Create)) {
@@ -2745,7 +2761,7 @@ pub open spec fn p_if(s: Seq<STok>) -> Option<(int, int)> {
 
 pub open spec fn p_stmt(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     match p_if(s) {
-        None => p_plain(s),
+        None => p_back(s),
         Some((n, k)) => match p_plain(s.take(n) + s.skip(n + k)) {
             Some((q, r)) => Some((SStmt::IfNeeded { stmt: Box::new(q) }, r)),
             None => None,
@@ -3598,6 +3614,7 @@ proof fn lemma_plain_complete(q: SStmt, z: Seq<STok>)
     requires
         wf_stmt(q),
         !(q is IfNeeded),
+        !(q is Returning),
         fol(z, 10),
     ensures
         p_plain(y_stmt(q) + z) == Some((q, z)),
@@ -3720,12 +3737,73 @@ proof fn lemma_put_in(s: Seq<STok>, y: Seq<STok>, r: Seq<STok>, w: Seq<STok>, n:
     assert(s =~= v);
 }
 
+proof fn lemma_back_sound(s: Seq<STok>)
+    ensures
+        p_back(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
+{
+    hide(p_plain);
+    hide(p_items);
+    hide(y_items);
+    lemma_plain_sound(s);
+    if let Some((q, r)) = p_plain(s) {
+        if gives_back(q) && starts(r, K::Returning) {
+            lemma_items_sound(r.skip(1));
+            if let Some((items, u)) = p_items(r.skip(1)) {
+                lemma_uncons(r);
+                lemma_y_back(q, items);
+                assert(s =~= y_stmt(q) + (k(K::Returning) + y_items(items)) + u);
+            }
+        }
+    }
+}
+
+proof fn lemma_y_back(q: SStmt, items: Seq<SItem>)
+    ensures
+        y_stmt(SStmt::Returning { stmt: Box::new(q), items }) == y_stmt(q) + (k(K::Returning) + y_items(items)),
+        gives_back(q) && wf_stmt(q) && all_wf::<Item>(items) ==> wf_stmt(SStmt::Returning { stmt: Box::new(q), items }),
+        wf_stmt(SStmt::Returning { stmt: Box::new(q), items }) ==> gives_back(q) && wf_stmt(q) && all_wf::<Item>(items),
+{
+    hide(y_items);
+    reveal_with_fuel(wf_stmt, 2);
+    assert(all_wf::<Item>(items) ==> forall|i: int| 0 <= i < items.len() ==> wf_item(#[trigger] items[i]));
+    assert((forall|i: int| 0 <= i < items.len() ==> wf_item(#[trigger] items[i])) ==> all_wf::<Item>(items));
+}
+
+proof fn lemma_back_complete(q: SStmt, z: Seq<STok>)
+    requires
+        wf_stmt(q),
+        !(q is IfNeeded),
+        fol(z, 11),
+    ensures
+        p_back(y_stmt(q) + z) == Some((q, z)),
+        p_if(y_stmt(q) + z) is None,
+{
+    hide(p_plain);
+    hide(p_items);
+    hide(p_if);
+    hide(y_items);
+    if let SStmt::Returning { stmt: main, items } = q {
+        lemma_y_back(*main, items);
+        let r = k(K::Returning) + y_items(items) + z;
+        assert(y_stmt(q) + z =~= y_stmt(*main) + r);
+        assert(r[0] == Tok::<Name>::K(K::Returning));
+        assert(r.skip(1) =~= y_items(items) + z);
+        lemma_plain_complete(*main, r);
+        lemma_no_if(*main, r);
+        lemma_items_complete(items, z);
+    } else {
+        lemma_plain_complete(q, z);
+        lemma_no_if(q, z);
+    }
+}
+
 proof fn lemma_stmt_sound(s: Seq<STok>)
     ensures
         p_stmt(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
 {
     hide(p_plain);
-    lemma_plain_sound(s);
+    hide(p_back);
+    lemma_back_sound(s);
     if let Some((n, k)) = p_if(s) {
         let u = s.take(n) + s.skip(n + k);
         lemma_plain_sound(u);
@@ -3744,6 +3822,7 @@ proof fn lemma_no_if(q: SStmt, z: Seq<STok>)
     requires
         wf_stmt(q),
         !(q is IfNeeded),
+        !(q is Returning),
         fol(z, 10),
     ensures
         p_if(y_stmt(q) + z) is None,
@@ -3772,32 +3851,47 @@ proof fn lemma_first_word(q: SStmt, z: Seq<STok>)
     hide(y_cat);
 }
 
+proof fn lemma_if_complete(q: SStmt, z: Seq<STok>)
+    requires
+        wf_stmt(SStmt::IfNeeded { stmt: Box::new(q) }),
+        fol(z, 11),
+    ensures
+        p_stmt(y_stmt(SStmt::IfNeeded { stmt: Box::new(q) }) + z) == Some((SStmt::IfNeeded { stmt: Box::new(q) }, z)),
+{
+    hide(p_plain);
+    hide(p_back);
+    hide(y_stmt);
+    let w0 = SStmt::IfNeeded { stmt: Box::new(q) };
+    assert(wf_stmt(q) && (q is Create || q is Drop || q is CreateIndex || q is DropIndex));
+    let y = y_stmt(q);
+    let u = y + z;
+    lemma_plain_complete(q, z);
+    lemma_first_word(q, z);
+    lemma_plain_kind(u);
+    let n = if_place(q);
+    let w = y_if(makes(q));
+    let k = w.len() as int;
+    lemma_y_if(q);
+    let s = y_stmt(w0) + z;
+    assert(s[0] == u[0] && s[1] == u[1]);
+    assert(s[n] == w[0] && s[n + 1] == w[1] && s[n + k - 1] == w[k - 1]);
+    assert(p_if(s) == Some((n, k)));
+    assert(s.take(n) + s.skip(n + k) =~= u);
+}
+
 proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
     requires
         wf_stmt(q),
-        fol(z, 10),
+        fol(z, 11),
     ensures
         p_stmt(y_stmt(q) + z) == Some((q, z)),
 {
     hide(p_plain);
+    hide(p_back);
     if let SStmt::IfNeeded { stmt: main } = q {
-        let y = y_stmt(*main);
-        let u = y + z;
-        lemma_plain_complete(*main, z);
-        lemma_first_word(*main, z);
-        lemma_plain_kind(u);
-        let n = if_place(*main);
-        let w = y_if(makes(*main));
-        let k = w.len() as int;
-        lemma_y_if(*main);
-        let s = y_stmt(q) + z;
-        assert(s[0] == u[0] && s[1] == u[1]);
-        assert(s[n] == w[0] && s[n + 1] == w[1] && s[n + k - 1] == w[k - 1]);
-        assert(p_if(s) == Some((n, k)));
-        assert(s.take(n) + s.skip(n + k) =~= u);
+        lemma_if_complete(*main, z);
     } else {
-        lemma_plain_complete(q, z);
-        lemma_no_if(q, z);
+        lemma_back_complete(q, z);
     }
 }
 
@@ -4296,11 +4390,11 @@ fn parse_stmt(t: &Vec<Token>) -> (r: Option<(Stmt, usize)>)
 {
     hide(p_plain);
     match find_if(t) {
-        None => parse_plain(t),
+        None => parse_back(t),
         Some((n, k)) => {
             let u = cut(t, n, k);
-            let len = t.len();
-            assert(toks(u@).len() == len - k);
+            let _len = t.len();
+            assert(toks(u@).len() == _len - k);
             match parse_plain(&u) {
                 Some((q, j)) => {
                     proof {
@@ -4318,6 +4412,55 @@ fn parse_stmt(t: &Vec<Token>) -> (r: Option<(Stmt, usize)>)
             }
         },
     }
+}
+
+/// `p_items`
+fn parse_items(t: &Vec<Token>, i: usize) -> (r: Option<(Vec<Item>, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => j <= t@.len() && p_items(rest(t@, i as int)) == Some((vws(v@), rest(t@, j as int))),
+            None => p_items(rest(t@, i as int)) is None,
+        },
+{
+    if at(t, i, K::Star) {
+        let v: Vec<Item> = Vec::new();
+        assert(vws(v@) =~= Seq::empty());
+        assert(rest(t@, i as int).skip(1) =~= rest(t@, i + 1));
+        Some((v, i + 1))
+    } else {
+        parse_list::<Item>(t, i)
+    }
+}
+
+fn parse_back(t: &Vec<Token>) -> (r: Option<(Stmt, usize)>)
+    ensures
+        match r {
+            Some((v, j)) => j <= t@.len() && p_back(toks(t@)) == Some((v@, rest(t@, j as int))),
+            None => p_back(toks(t@)) is None,
+        },
+{
+    hide(p_plain);
+    hide(p_items);
+    let (q, j) = match parse_plain(t) {
+        Some(x) => x,
+        None => return None,
+    };
+    let back = match &q {
+        Stmt::Insert { .. } | Stmt::InsertSelect { .. } | Stmt::Upsert { .. } | Stmt::Update { .. } | Stmt::Delete { .. } => true,
+        _ => false,
+    };
+    if !back || !at(t, j, K::Returning) {
+        return Some((q, j));
+    }
+    assert(rest(t@, j as int).skip(1) =~= rest(t@, j + 1));
+    let (items, u) = match parse_items(t, j + 1) {
+        Some(x) => x,
+        None => return None,
+    };
+    assert(vws(items@) =~= items@.map_values(|x: Item| x@));
+    Some((Stmt::Returning { stmt: Box::new(q), items }, u))
 }
 
 fn parse_plain(t: &Vec<Token>) -> (r: Option<(Stmt, usize)>)

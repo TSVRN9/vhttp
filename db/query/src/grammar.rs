@@ -626,6 +626,7 @@ pub open spec fn y_stmt(s: SStmt) -> Seq<STok>
         SStmt::Rollback => k(K::Rollback),
         // `parse_stmt::is_text`: it is said by more than one sequence of tokens
         SStmt::With { .. } => Seq::empty(),
+        SStmt::Returning { stmt: main, items } => y_stmt(*main) + (k(K::Returning) + y_items(items)),
         SStmt::IfNeeded { stmt: main } => y_stmt(*main).take(if_place(*main)) + (y_if(makes(*main)) + y_stmt(*main).skip(if_place(*main))),
     }
 }
@@ -647,6 +648,8 @@ pub open spec fn wf_stmt(s: SStmt) -> bool
             0 <= i < sets.len() ==> wf_set(#[trigger] sets[i]),
         SStmt::Delete { table, wher } => wf_opt(wher),
         SStmt::With { .. } => false,
+        SStmt::Returning { stmt: main, items } => gives_back(*main) && wf_stmt(*main) && forall|i: int|
+            0 <= i < items.len() ==> wf_item(#[trigger] items[i]),
         SStmt::IfNeeded { stmt: main } => (*main is Create || *main is Drop || *main is CreateIndex || *main is DropIndex) && wf_stmt(*main),
         _ => true,
     }

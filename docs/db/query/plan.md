@@ -15,7 +15,7 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | 8 | `CHECK`, foreign keys: a new form of the schema's row, not a new version | done, without `ON DELETE` actions |
 | 9 | the planner: IN and OR by the primary key and by indexes (`ways.rs`); the order of joins (`order.rs`) | done |
 | 10 | `IF [NOT] EXISTS` | done |
-| 11 | `RETURNING` | |
+| 11 | `RETURNING` | done |
 | 12 | `\|\|`, `SUBSTR`, `REPLACE`, `TRIM`, `CAST` | |
 | 13 | correlated subqueries in UPDATE and DELETE; in IN and ON | |
 | 14 | errors that name the table, the column and the place in the text | |

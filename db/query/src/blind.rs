@@ -691,6 +691,78 @@ proof fn lemma_blind_drop(name: Name, args: SArgs, a: SDb, b: SDb)
     }
 }
 
+/// The rows that a statement changes.
+proof fn lemma_blind_touched(q: SStmt, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+        gives_back(q),
+        a.dom().contains(changed_table(q)),
+    ensures
+        touched(q, args, a) == touched(q, args, b),
+        b.dom().contains(changed_table(q)),
+        a[changed_table(q)].schema.cols == b[changed_table(q)].schema.cols,
+{
+    hide(comp_rows);
+    hide(bind_cond);
+    hide(bind_comp);
+    hide(bind_update);
+    reveal(proposed);
+    let n = changed_table(q);
+    let (s, t) = (a[n], b[n]);
+    assert(a.dom().contains(n) <==> b.dom().contains(n));
+    match q {
+        SStmt::Update { table, sets, wher } => {
+            lemma_blind_bind_update(s, t, table, sets, wher, args);
+        },
+        SStmt::Insert { table, cols, rows } => {
+            assert(plan_insert(s, table, cols, rows, args) == plan_insert(t, table, cols, rows, args)) by {
+                reveal(plan_insert);
+            }
+        },
+        SStmt::InsertSelect { table, cols, q } => {
+            lemma_blind_plan_select(s.schema, t.schema, table, cols, q, args, a, b);
+        },
+        SStmt::Upsert { src, on } => {
+            assert(proposed(*src, args, a) == proposed(*src, args, b)) by {
+                reveal(plan_insert);
+                if let SStmt::InsertSelect { table, cols, q } = *src {
+                    lemma_blind_plan_select(s.schema, t.schema, table, cols, q, args, a, b);
+                }
+            }
+            lemma_blind_bind_on(s, t, n, on, args);
+            if let Ok(cs) = bind_on(s, n, on, args) {
+                if let Ok(new) = proposed(*src, args, a) {
+                    lemma_blind_up_all(s, t, n, new, on.act, cs, args);
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_blind_main(q: SStmt, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+        tied(a),
+        !(q is CreateIndex),
+        !(q is DropIndex),
+    ensures
+        alike_ends(sem_main(q, args, a), sem_main(q, args, b)),
+{
+    hide(sem_one);
+    hide(touched);
+    if let SStmt::Returning { stmt: main, items } = q {
+        reveal(returning_sem);
+        assert(a.dom().contains(changed_table(*main)) <==> b.dom().contains(changed_table(*main)));
+        if gives_back(*main) && a.dom().contains(changed_table(*main)) {
+            lemma_blind_touched(*main, args, a, b);
+            lemma_blind_one(*main, args, a, b);
+        }
+    } else {
+        lemma_blind_one(q, args, a, b);
+    }
+}
+
 /// Of a database whose foreign keys hold: indexes that are not UNIQUE cannot be told from what statements do.
 pub proof fn lemma_indexes_do_not_show(q: SStmt, params: Seq<SVal>, a: SDb, b: SDb)
     requires
@@ -707,12 +779,12 @@ pub proof fn lemma_indexes_do_not_show(q: SStmt, params: Seq<SVal>, a: SDb, b: S
     if let SStmt::With { subs, main } = q {
         lemma_blind_subs(subs, params, a, b);
         if let Ok(v) = known_subs(subs, params, a) {
-            lemma_blind_one(*main, top_args(params, v), a, b);
+            lemma_blind_main(*main, top_args(params, v), a, b);
         }
     } else if let SStmt::IfNeeded { stmt: main } = q {
         lemma_blind_one(*main, no_subs(params), a, b);
     } else {
-        lemma_blind_one(q, no_subs(params), a, b);
+        lemma_blind_main(q, no_subs(params), a, b);
     }
 }
 
@@ -748,6 +820,18 @@ proof fn lemma_blind_unique_cols(a: SSchema, b: SSchema, cs: Seq<usize>)
     }
 }
 
+/// Binding an UPDATE looks at the columns only.
+proof fn lemma_blind_bind_update(s: STable, t: STable, name: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs)
+    requires
+        s.schema.cols == t.schema.cols,
+    ensures
+        bind_update(s, name, sets, wher, args) == bind_update(t, name, sets, wher, args),
+{
+    hide(bind_cols);
+    hide(bind_vals);
+    hide(bind_cond);
+}
+
 proof fn lemma_blind_bind_on(s: STable, t: STable, name: Name, on: SOn, args: SArgs)
     requires
         alike_schemas(s.schema, t.schema),
@@ -755,9 +839,12 @@ proof fn lemma_blind_bind_on(s: STable, t: STable, name: Name, on: SOn, args: SA
         bind_on(s, name, on, args) == bind_on(t, name, on, args),
 {
     hide(bind_cols);
-    hide(bind_vals);
-    hide(bind_cond);
+    hide(bind_update);
     hide(unique_cols);
+    if let SOnAct::Update { sets, wher } = on.act {
+        let x = beside(args, s.schema, Seq::new(s.schema.cols.len(), |i: int| Val::Null));
+        lemma_blind_bind_update(s, t, name, sets, wher, x);
+    }
     reveal(bind_on);
     if let Ok(cs) = bind_cols(scope_of(name, s.schema.cols), on.cols) {
         if unique_cols(s.schema, cs) {
@@ -775,10 +862,10 @@ proof fn lemma_blind_up_step(s: STable, t: STable, name: Name, r: SRow, act: SOn
         s.rows == t.rows,
     ensures
         up_step(s, name, r, act, cs, args) == up_step(t, name, r, act, cs, args),
+        step_wrote(s, name, r, act, cs, args) == step_wrote(t, name, r, act, cs, args),
 {
-    hide(bind_vals);
-    hide(bind_cond);
-    hide(bind_cols);
+    hide(bind_update);
+    hide(check_new);
     hide(taken);
     hide(insert_all);
     hide(collect);
@@ -796,11 +883,13 @@ proof fn lemma_blind_up_step(s: STable, t: STable, name: Name, r: SRow, act: SOn
     assert(s.schema.cols == t.schema.cols && s.schema.checks == t.schema.checks) by {
         reveal(alike_schemas);
     }
-    assert(check_new(s.schema, r) == check_new(t.schema, r));
+    assert(check_new(s.schema, r) == check_new(t.schema, r)) by {
+        reveal(check_new);
+    }
     if let SOnAct::Update { sets, wher } = act {
         if let Some(cs) = cs {
             let x = beside(args, s.schema, r);
-            assert(bind_update(s, name, sets, wher, x) == bind_update(t, name, sets, wher, x));
+            lemma_blind_bind_update(s, t, name, sets, wher, x);
             if let Ok((w, out)) = bind_update(s, name, sets, wher, x) {
                 let pred = RExpr::Bin(BinOp::And, Box::new(agrees(cs, r)), Box::new(w));
                 if let Ok(new) = collect(SStage { pred, out, cap: None }, s.rows) {
@@ -817,11 +906,14 @@ proof fn lemma_blind_up_all(s: STable, t: STable, name: Name, new: Seq<SRow>, ac
         s.rows == t.rows,
     ensures
         up_all(s, name, new, act, cs, args) == up_all(t, name, new, act, cs, args),
+        up_wrote(s, name, new, act, cs, args) == up_wrote(t, name, new, act, cs, args),
     decreases new.len(),
 {
     hide(alike_schemas);
     hide(up_step);
+    hide(step_wrote);
     reveal(up_all);
+    reveal(up_wrote);
     if new.len() > 0 {
         lemma_blind_up_step(s, t, name, new[0], act, cs, args);
         if let Ok((rs, _)) = up_step(s, name, new[0], act, cs, args) {
@@ -1074,7 +1166,7 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
             lemma_sem_txn(args, a);
             lemma_sem_txn(args, b);
         },
-        SStmt::With { .. } | SStmt::IfNeeded { .. } => {
+        SStmt::With { .. } | SStmt::IfNeeded { .. } | SStmt::Returning { .. } => {
             reveal(sem_one);
         },
         _ => {},

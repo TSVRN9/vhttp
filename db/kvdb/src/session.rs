@@ -852,7 +852,7 @@ impl<D: Disk> Sql<D> {
         let mut z = idle(State::Idle, 0);
         self.conns.set_and_swap(c, &mut z);
         z.script = Ghost(x.script@.push(y));
-        z.wrote = z.wrote || matches!(out, Ok(Out::Done | Out::Count(_)));
+        z.wrote = z.wrote || matches!(out, Ok(Out::Done | Out::Count(_) | Out::Returned(..)));
         if let (Some(l), Some(room)) = (z.said.take(), room) {
             z.room = room;
             let mut l = l;
@@ -953,7 +953,7 @@ impl<D: Disk> Sql<D> {
         let e = match r {
             Ok(o) => {
                 let room = self.left_for(c, sql, params, Ok(&o), Ghost(y));
-                if room.is_some() || !go_on || !(self.conns[c].wrote || matches!(o, Out::Done | Out::Count(_))) {
+                if room.is_some() || !go_on || !(self.conns[c].wrote || matches!(o, Out::Done | Out::Count(_) | Out::Returned(..))) {
                     self.note(c, sql, params, Ok(&o), room, Ghost(y));
                     proof {
                         lemma_run_say(s0, x.script@, d, sql@, vals(params@), want, rel(self.db.seen(t as nat)));

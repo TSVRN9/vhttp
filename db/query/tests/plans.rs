@@ -70,7 +70,7 @@ impl Db {
     fn ask(&mut self, sql: &str) -> (Vec<i64>, usize) {
         self.n.set(0);
         let r = match self.s.run(sql.as_bytes(), &vec![]) {
-            Ok(Out::Rows(_, rows)) => rows.iter().map(|r| if let Val::Int(i) = r[0] { i } else { -1 }).collect(),
+            Ok(Out::Rows(_, rows) | Out::Returned(_, rows)) => rows.iter().map(|r| if let Val::Int(i) = r[0] { i } else { -1 }).collect(),
             Ok(Out::Count(n)) => vec![n as i64],
             Ok(Out::Done) => vec![],
             Err(_) => panic!("{sql}"),

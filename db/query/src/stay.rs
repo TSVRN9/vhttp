@@ -466,7 +466,7 @@ pub proof fn lemma_one_tied(q: SStmt, args: SArgs, db: SDb)
         SStmt::Delete { table, wher } => lemma_delete_tied(table, wher, args, db),
         SStmt::Select(s) => lemma_sem_select(s, args, db),
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => lemma_sem_txn(args, db),
-        SStmt::With { .. } | SStmt::IfNeeded { .. } => {
+        SStmt::With { .. } | SStmt::IfNeeded { .. } | SStmt::Returning { .. } => {
             reveal(sem_one);
         },
     }
