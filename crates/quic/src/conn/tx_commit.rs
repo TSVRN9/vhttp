@@ -1038,6 +1038,25 @@ impl Connection {
     }
 }
 
+/// `r1` is `r0` with packet `n` of space `k` recorded, whose frames hold the pieces `m`: what `lemma_commit_ends` reads of
+/// `rs_record_b`, closed to its caller (rlimit).
+#[verifier::opaque]
+spec fn rec_after(r0: RecSpaces, r1: RecSpaces, k: PacketKind, n: u64, m: Multiset<PieceKey>) -> bool {
+    &&& r1.wf()
+    &&& crate::api_spec::ld_run::ld_dry(r0.ld(), r1.ld())
+    &&& forall|j: PacketKind| #[trigger] r1.store(j).next_pn_spec() == r0.store(j).next_pn_spec()
+    &&& forall|j: PacketKind| #[trigger] r1.store(j).largest_acked_spec() == r0.store(j).largest_acked_spec()
+    &&& forall|j: PacketKind| sp(j) != sp(k) ==> #[trigger] r1.store(j) == r0.store(j)
+    &&& r1.store(k).ents() == r0.store(k).ents().push(r1.store(k).ents().last())
+    &&& n <= r1.store(k).ents().last().0
+    &&& r1.view().space_gen == r0.view().space_gen
+    &&& r1.view().cc.dom() == r0.view().cc.dom()
+    &&& r1.view().loss_time == r0.view().loss_time
+    &&& r1.pieces(k) == msum(r0.pieces(k), m)
+    &&& forall|j: PacketKind| sp(j) != sp(k) ==> #[trigger] r1.pieces(j) == r0.pieces(j)
+    &&& crate::recovery::spaces::epochs_kept(r0.view(), r1.view())
+}
+
 /// `commit_record_b`'s work on `rs` alone (split for the rlimit): packet `p` of space `k` recorded as sent on `q` at
 /// `max(now, clock)`, which it returns, with its descriptors (D19); an owed probe of `k` is consumed (A.9), unless `p` is a
 /// path datagram's (`pd`), which is never a probe: the window's room holds it (§7).
@@ -1086,6 +1105,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         final(rs).pieces(k) == old(rs).pieces(k).add(frame_pieces(p@.frames)),
         forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] final(rs).pieces(j)
             == old(rs).pieces(j),
+        rec_after(*old(rs), *final(rs), k, p@.pn, frame_pieces(p@.frames)),
         old(bud).n() - final(bud).n() <= c_tx_com(),
 {
     proof {
@@ -1137,6 +1157,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
                 }
             }
         }
+        assert(rec_after(r0, *rs, k, p@.pn, frame_pieces(p@.frames))) by { reveal(rec_after); }
     }
     t
 }
@@ -1163,10 +1184,40 @@ impl Connection {
         reveal(Connection::tx_frame);
     }
 
+    /// What `commit_record_b` leaves: the invariant, and all but the record, the pieces and the idle timer.
+    proof fn lemma_commit_ends(c0: Connection, c1: Connection, k: PacketKind, n: u64)
+        requires
+            c0.wf(),
+            c0.tx_live(k),
+            c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
+            c1.pend@ == pend_with(c0.pend@, k, Multiset::empty()),
+            crate::conn::sizes::log_below(c0.out_log@, k, n),
+            rec_after(c0.rs, c1.rs, k, n, pend_of(c0.pend@, k)),
+            rec_left(c1.rs.view()) <= rec_left(c0.rs.view()),
+        ensures
+            c1.wf(),
+            Connection::tx_frame(c0, c1),
+            c1.sends_kept(c0),
+            c1.seen_kept(c0),
+            forall|j: PacketKind| #[trigger] c1.recv(j) == c0.recv(j),
+            Connection::streams_cut(c0, c1),
+            Connection::pns_kept(c1, c0),
+    {
+        reveal(rec_after);
+        Connection::lemma_commit_kept(c0, c1);
+        assert(parts::sizes_ok(c0.out_log@, c0.rs)) by {
+            reveal(parts::wf_pn);
+            reveal(parts::wf_parts);
+        }
+        super::sizes::lemma_sizes_ok_rec(c0.out_log@, c0.rs, c1.rs, k, n);
+        Connection::lemma_sent_conn(c0, c1, k);
+    }
+
     /// QC6-CUT5: records ack-eliciting packet `p`, final (`record_built_b`), on `rs` (RFC 9002 A.5 `OnPacketSent`): its
     /// descriptors (D19), sent on path `q` at `max(now, clock)` (QC6A2-R4); an owed probe of its space is
     /// consumed (A.9), else `q`'s window pays for its length (§7), as always for a path datagram (`pd`). The mirrors keep
     /// no record (QC6CUT4-R5).
+    #[verifier::spinoff_prover]
     #[verifier::spinoff_prover]
     pub(super) fn commit_record_b(
         &mut self,
@@ -1225,6 +1276,8 @@ impl Connection {
                 reveal(Connection::sent);
                 match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
             }
+            assert(c0.tx_live(k) && crate::conn::sizes::log_below(c0.out_log@, k, p@.pn));
+            assert(frame_pieces(p@.frames) == pend_of(c0.pend@, k));
         }
         let t = rs_record_b(&mut self.rs, k, p, now, slot_of(q), pd, Tracked(bud));
         proof {
@@ -1235,9 +1288,7 @@ impl Connection {
         self.pend = Ghost(pend_with(self.pend@, k, Multiset::empty()));
         self.idle.on_eliciting_sent(now);
         proof {
-            Connection::lemma_commit_kept(c0, *self);
-            super::sizes::lemma_sizes_ok_rec(c0.out_log@, r0, self.rs, k, p@.pn);
-            Connection::lemma_sent_conn(c0, *self, k);
+            Connection::lemma_commit_ends(c0, *self, k, p@.pn);
             self.lemma_sent_timers(c0, k, now, p@.pn, t, path_slot(q), out_packet_len(p@) as u64, !pd && r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
         }
     }

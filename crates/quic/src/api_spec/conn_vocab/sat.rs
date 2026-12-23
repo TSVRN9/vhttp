@@ -2016,6 +2016,33 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     assert(crate::conn::conn_rec_kept(zo, zs));
 }
 
+/// `lemma_sat_open_app_a`'s last step.
+proof fn lemma_sat_open_pumped(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_backlog_step(w.ze, w.zb),
+{
+    reveal(crate::api::recovery::burst_ok);
+    lemma_sat_open_limits(w, p);
+    crate::api::recovery::lemma_sat_rec_chain();
+    reveal(crate::conn::conn_rec_kept);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    assert(conn_ld_pumped(w.ze, w.zb)) by {
+        reveal(conn_ld_pumped);
+        super::unfold::lemma_unfold_v_peer_mad_spec(w.ze);
+        assert(sat_ldb().now_state().clock == 0);
+        assert(crate::api_spec::ld_heard::did_one(sat_ldb(), sat_ld3(), crate::api_spec::ld_run::LdAct::Pump { mad: 25_000, now: 0 }));
+    }
+    // The record the pump reports carried no frame.
+    super::unfold::lemma_unfold_v_done_state(w.ze);
+    super::unfold::lemma_unfold_v_done_state(w.zb);
+    reveal(done_rec_to);
+    let eb = p.evb;
+    assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
+    assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
+}
+
 /// The stream ops after the datagram: the release, the events polled, one backlog step (in two for the rlimit).
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_app_a(w: SatOpen, p: SatOpenParts)
@@ -2035,19 +2062,7 @@ proof fn lemma_sat_open_app_a(w: SatOpen, p: SatOpenParts)
     reveal(crate::conn::conn_rec_kept);
     crate::api_spec::ld_run::lemma_sat_ld();
     assert(Seq::<StreamEvent>::empty() + w.zr.v_events_spec() =~= w.zr.v_events_spec());
-    assert(conn_ld_pumped(w.ze, w.zb)) by {
-        reveal(conn_ld_pumped);
-        super::unfold::lemma_unfold_v_peer_mad_spec(w.ze);
-        assert(sat_ldb().now_state().clock == 0);
-        assert(crate::api_spec::ld_heard::did_one(sat_ldb(), sat_ld3(), crate::api_spec::ld_run::LdAct::Pump { mad: 25_000, now: 0 }));
-    }
-    // The record the pump reports carried no frame.
-    super::unfold::lemma_unfold_v_done_state(w.ze);
-    super::unfold::lemma_unfold_v_done_state(w.zb);
-    reveal(done_rec_to);
-    let eb = p.evb;
-    assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
-    assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
+    lemma_sat_open_pumped(w, p);
 }
 
 /// The stream ops after those: an empty write, a reset and a STOP_SENDING.

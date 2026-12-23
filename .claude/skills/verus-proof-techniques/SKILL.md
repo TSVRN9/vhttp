@@ -85,6 +85,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 48. **After an exec call, `requires` with a `forall` or a map equality are what costs.** When: `assume(false)` before and after a lemma call shows the call itself dear. Move: prove
     those facts before the exec call, over ghosts it cannot touch, and give the lemma the record they are about in place of the whole state. `UnitsG::deliver` 9.2M in the
     whole crate; in dev 77% of 8M, 69% with the callee's `requires` scoped in one `assert .. by`, 52% with this. One `hide` more gained nothing.
+49. **When premises are cheap apart and dear together, let the callee hand them over closed.** When: `assume(false)` after each `requires` of a lemma alone shows 1% each and the
+    call 30%. Move: one `#[verifier::opaque]` spec fn of them, ensured by the exec callee that makes them and required by the lemma. `quic::Connection::commit_record_b` 64% to 53% in dev
+    (7.0M on seed 3 before). What failed first: the lemma calls scoped in an `assert .. by` 67%, `spinoff_prover` no change, the premises asserted one by one 84%.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

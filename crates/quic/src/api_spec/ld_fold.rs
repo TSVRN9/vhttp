@@ -155,6 +155,37 @@ proof fn lemma_runs_cat(a: Seq<RecEv>, b: Seq<RecEv>, q: PathId)
     }
 }
 
+/// `lemma_pump_evs` for the RTT estimate.
+proof fn lemma_pump_rtt(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64, q: PathId)
+    requires
+        rec_inv(v),
+        rec_step_pump(v, w, mad, now),
+    ensures
+        v.cc.contains_key(q) ==> w.rtt[q] == rtt_evs(v.rtt[q], q, act_evs(v, LdAct::Pump { mad, now })),
+{
+    hide(pc_declared);
+    if v.teardown == 0 && v.backlog.len() > 0 {
+        let b = v.backlog[0];
+        assert(v.cc.contains_key(b.records[b.next as int].path));
+    }
+}
+
+/// `lemma_pump_evs` for the window.
+proof fn lemma_pump_window(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64, q: PathId)
+    requires
+        rec_inv(v),
+        rec_step_pump(v, w, mad, now),
+    ensures
+        w.cc.contains_key(q) == v.cc.contains_key(q),
+        v.cc.contains_key(q) ==> window(w.cc[q]) == window_evs(window(v.cc[q]), q, act_evs(v, LdAct::Pump { mad, now })),
+{
+    hide(pc_declared);
+    if v.teardown == 0 && v.backlog.len() > 0 {
+        let b = v.backlog[0];
+        assert(v.cc.contains_key(b.records[b.next as int].path));
+    }
+}
+
 /// A pump step moves the windows and estimates by its events.
 #[verifier::spinoff_prover]
 proof fn lemma_pump_evs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64, q: PathId)
@@ -166,11 +197,8 @@ proof fn lemma_pump_evs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64, q:
         v.cc.contains_key(q) ==> window(w.cc[q]) == window_evs(window(v.cc[q]), q, act_evs(v, LdAct::Pump { mad, now })),
         v.cc.contains_key(q) ==> w.rtt[q] == rtt_evs(v.rtt[q], q, act_evs(v, LdAct::Pump { mad, now })),
 {
-    hide(pc_declared);
-    if v.teardown == 0 && v.backlog.len() > 0 {
-        let b = v.backlog[0];
-        assert(v.cc.contains_key(b.records[b.next as int].path));
-    }
+    lemma_pump_rtt(v, w, mad, now, q);
+    lemma_pump_window(v, w, mad, now, q);
 }
 
 /// What a step that is a packet's leaves alone.
