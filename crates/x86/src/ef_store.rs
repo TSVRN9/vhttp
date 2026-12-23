@@ -15,7 +15,7 @@ use crate::ef_mem::{base, lemma_rd_moved, lemma_target, private, put_rep, thm_st
 #[cfg(verus_keep_ghost)]
 use crate::ef_past::{all_past, lemma_new, lemma_new_put};
 #[cfg(verus_keep_ghost)]
-use crate::ef_seg::{calm, cx_of, lemma_st_ext, mir_ok, on_copy, on_obj, reach, settled, told, Bk};
+use crate::ef_seg::{calm, cx_of, lemma_st_ext, mir_ok, on_copy, on_obj, reach, settled, told, told_own, twins, Bk};
 #[cfg(verus_keep_ghost)]
 use crate::ef_sim::Pt;
 use crate::ef_state::SSt;
@@ -541,6 +541,15 @@ proof fn lemma_seen_obs(v: Vw, m2: Mem, ns: Seq<Node>, q: Rho, st: SSt, id: nat,
     }
 }
 
+/// The bytes of a seen object that MIR may write, the machine may write.
+proof fn lemma_seen_wr(kn: crate::eff_abi::Known, mem: Mem, l: crate::eff_abi::Lie, s: MState, id: nat, y: u64)
+    requires mem_rep(kn, mem, l, s), seen(mem, l, id), mem.objs[id as int].wr, (l.at)(id)->Some_0 <= y < (l.at)(id)->Some_0 + mem.objs[id as int].size,
+    ensures s.wr.contains(y),
+{
+    let a = (l.at)(id)->Some_0;
+    assert(wrap(a as u64 + (y - a)) == y);
+}
+
 /// What `mir_ok` says beside `st_ok`.
 proof fn lemma_seen_rest(n0: Seq<Node>, ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, p: Pt, id: nat, d: nat, bs: Seq<AB>, x: u64, n: nat, src: Seq<Ck>)
     requires
@@ -551,7 +560,7 @@ proof fn lemma_seen_rest(n0: Seq<Node>, ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v
     ensures ({
         let m2 = put_bytes(v.mem, id, d, bs);
         let v2 = Vw { mem: m2, ..v };
-        crate::ef_seg::kept(ns, r, b) && told(v2, p.ch.nu, lmem(ns, b.q, r.log@)) && calm(b, v2) && reach(b, v2) && settled(b.f, v2, p.ch, Cfg { mem: m2, ..p.c })
+        crate::ef_seg::kept(ns, r, b) && told(v2, p.ch.nu, lmem(ns, b.q, r.log@)) && told_own(v2, p.ch.nu, ns, b.q, r.obs@) && calm(b, v2) && reach(b, v2) && settled(b.f, v2, p.ch, Cfg { mem: m2, ..p.c })
     }),
 {
     hide(lmem);
@@ -562,6 +571,12 @@ proof fn lemma_seen_rest(n0: Seq<Node>, ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v
     let s = virt(cx_of(b, v), n0, b.q, st.log@);
     lemma_new_put(v.mem, id, d, bs);
     lemma_new(p.ch.nu, v.mem, m2);
+    crate::ef_told::lemma_own_new(v2, p.ch.nu, ns, b.q, r.obs@);
+    let t = virt(cx_of(b, v), ns, b.q, r.log@);
+    assert(twins(v2.kn, m2, t.mem)) by {
+        assert forall|y: u64| s.mem.dom().contains(y) && #[trigger] t.mem[y] != s.mem[y] implies s.wr.contains(y) by { lemma_seen_wr(v.kn, v.mem, v.l, s, id, y); }
+        crate::ef_told::lemma_twins(v.kn, v.mem, v.l, s, m2, t);
+    }
     assert forall|k: nat| #[trigger] is_block(m2, v.l, k) == is_block(v.mem, v.l, k) by {}
     thm_laid(v.mem, v.l, b.f, locs_of(p.c.stk), m2, v.l);
     assert forall|k: nat| #[trigger] seen(m2, v.l, k) == seen(v.mem, v.l, k) by {}

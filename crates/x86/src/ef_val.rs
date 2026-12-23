@@ -250,7 +250,7 @@ proof fn lemma_told_ext(a: Arena, b: Arena, cs: Seq<Ck>)
     assert forall|q: Rho, g: Told, o: int| #[trigger] tells(a.ns@, q, cs, g, o) implies tells(b.ns@, q, cs, g, o) by { lemma_told_ext1(a, b, q, cs, g, o); }
 }
 
-proof fn lemma_told_ext1(a: Arena, b: Arena, q: Rho, cs: Seq<Ck>, g: Told, o: int)
+pub proof fn lemma_told_ext1(a: Arena, b: Arena, q: Rho, cs: Seq<Ck>, g: Told, o: int)
     requires ext(a, b), cks_in(a.ns@, cs), tells(a.ns@, q, cs, g, o),
     ensures tells(b.ns@, q, cs, g, o),
     decreases cs.len(),
