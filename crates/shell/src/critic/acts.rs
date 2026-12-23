@@ -66,6 +66,51 @@ pub proof fn lemma_opened_early_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
     }
 }
 
+/// The datagram `h[at]` is of this turn, or its packet `p` was kept for it.
+#[verifier::opaque]
+spec fn in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p: SpecPlain) -> bool {
+    this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)
+}
+
+proof fn lemma_opened_in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+    ensures
+        act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }) == (in_time(h, cfg, l, a, at, p) && opened_ok(h, cfg, l, a, at, off, gen, seen, p)),
+{
+    reveal(in_time);
+}
+
+proof fn lemma_not_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    ensures
+        a.len() > 0 && a.last() is Gone ==> !act_ok(h, cfg, l, a, x),
+        last_tick(a) is Some ==> a.len() > 0,
+{
+}
+
+proof fn lemma_kept_in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int, at: int, p: SpecPlain)
+    requires
+        last_tick(a) == Some(t),
+        at < t,
+        p.kind is OneRtt,
+        !hs_complete(h, cfg, l, before_tick(a)),
+    ensures
+        in_time(h, cfg, l, a, at, p),
+{
+    reveal(in_time);
+}
+
+proof fn lemma_kept_not_in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int, at: int, p: SpecPlain)
+    requires
+        last_tick(a) == Some(t),
+        tick_of(h, at) != t,
+        hs_complete(h, cfg, l, before_tick(a)),
+    ensures
+        !in_time(h, cfg, l, a, at, p),
+{
+    reveal(in_time);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.7
 //# Received
 //# packets protected with 1-RTT keys MAY be stored and later decrypted
@@ -84,6 +129,8 @@ pub proof fn lemma_kept_packet_lost_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     ensures
         act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
 {
+    lemma_kept_in_time(h, cfg, l, a, t, at, p);
+    lemma_opened_in_time(h, cfg, l, a, at, off, gen, seen, p);
 }
 
 /// It may be kept no longer: once a turn began with the handshake complete, only what that turn received is opened.
@@ -96,6 +143,11 @@ pub proof fn lemma_kept_too_long_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     ensures
         !act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
 {
+    lemma_kept_not_in_time(h, cfg, l, a, t, at, p);
+    lemma_not_gone(h, cfg, l, a, Act::Opened { at, off, gen, seen, p });
+    if a.len() > 0 && !(a.last() is Gone) {
+        lemma_opened_in_time(h, cfg, l, a, at, off, gen, seen, p);
+    }
 }
 
 /// The end of a life that a refused packet began: due at once, and over three PTOs later.
