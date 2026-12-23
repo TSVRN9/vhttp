@@ -5,14 +5,20 @@
 use crate::ef_assign::{place_rv, set_st};
 #[cfg(verus_keep_ghost)]
 use crate::ef_assign::{of_place, place_of, thm_rval_deref, thm_rval_place, thm_st_assign, writes};
-use crate::ef_callee::*;
-use crate::ef_drop::end_drop;
 #[cfg(verus_keep_ghost)]
-use crate::ef_drop::is_drop;
+use crate::ef_back::mir_rets;
+use crate::ef_callee::*;
 use crate::ef_end::*;
 use crate::ef_end_call::end_call;
 #[cfg(verus_keep_ghost)]
 use crate::ef_end_call::call_ways;
+use crate::ef_drop::end_drop;
+#[cfg(verus_keep_ghost)]
+use crate::ef_drop::is_drop;
+use crate::ef_end_ret::end_ret;
+use crate::ef_end_rets::end_rets;
+#[cfg(verus_keep_ghost)]
+use crate::ef_end_rets::{rets_as, thm_rets};
 use crate::ef_life::{st_dead, st_live};
 #[cfg(verus_keep_ghost)]
 use crate::ef_rval::{args, rval_goes, rval_of, thm_rval_vals};
@@ -38,7 +44,10 @@ use ctmir::json::Json;
 use ctmir::mir::{BasicBlock, Body, NonDivergingIntrinsic, Operand, Place, Rvalue, Statement, StatementKind, TerminatorKind, Ty};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::*;
+#[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_idem::fit;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_jump::is_res;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
 use ctmir::sem_eff_xt::Cx as Dump;
@@ -62,7 +71,7 @@ pub trait Reads {
 }
 
 /// A step's state in the larger arena.
-pub proof fn lemma_st_in(a: Arena, b: Arena, st: SSt)
+proof fn lemma_st_in(a: Arena, b: Arena, st: SSt)
     requires ext(a, b), st_in(a.ns@, st),
     ensures st_in(b.ns@, st),
 {
@@ -390,7 +399,7 @@ fn stmt_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: SSt,
 }
 
 /// The statements of a block, in turn.
-pub fn stmts_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: SSt, ss: &Vec<Statement>) -> (r: Option<(Vec<Fact>, SSt)>)
+fn stmts_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: SSt, ss: &Vec<Statement>) -> (r: Option<(Vec<Fact>, SSt)>)
     requires old(a).wf(), cx_ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, st),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -502,6 +511,35 @@ fn call_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt
     Some((ws, die))
 }
 
+/// The operand that reads the result.
+fn result_op() -> (r: Operand)
+    ensures is_res(r),
+{
+    Operand::Copy(Place { local: 0, projection: Vec::new() })
+}
+
+/// The return of an activation that was unfolded in this piece.
+fn return_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt) -> (r: Option<(Vec<Mw>, bool)>)
+    requires old(a).wf(), cx_ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
+    ensures final(a).wf(), ext(*old(a), *final(a)), tm_done(*c.m, *bd, TerminatorKind::Return, old(a).ns@, fs@, *st, *final(a), r),
+{
+    hide(is_res);
+    let ghost a0 = *a;
+    let x = result_op();
+    let (f1, sv) = R::oper_x(a, c, bd, fs, st, &x)?;
+    let ghost a1 = *a;
+    proof { lemma_st_in(a0, a1, *st); }
+    let r = end_ret(a, c, &f1, st, &sv);
+    proof { lemma_ext_trans(a0, a1, *a); }
+    let ws = r?;
+    proof {
+        assert forall|w: Side| w.m == *c.m implies #[trigger] term_goes(w, *bd, TerminatorKind::Return, a0.ns@, fs@, *st, a.ns@, ws@, false) by {
+            assert(oper_goes(w, *bd, x, a0.ns@, fs@, *st, a1.ns@, f1@, sv));
+        }
+    }
+    Some((ws, false))
+}
+
 fn drop_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, d: &Place, to: usize, Ghost(t): Ghost<TerminatorKind>) -> (r: Option<(Vec<Mw>, bool)>)
     requires old(a).wf(), cx_ok(*c), fit(*c.m), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), is_drop(t, *d, to),
     ensures final(a).wf(), ext(*old(a), *final(a)), tm_done(*c.m, *bd, t, old(a).ns@, fs@, *st, *final(a), r),
@@ -522,7 +560,7 @@ fn drop_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt
     Some((ws, false))
 }
 
-/// **The terminator.** A return is not a step of its own (`ef_ret` takes it with the machine's).
+/// **The terminator.** The return of the piece's first activation is no step of its own (`ret_block_x`, for `ef_ret`): `end_ret` refuses it.
 fn term_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, t: &TerminatorKind) -> (r: Option<(Vec<Mw>, bool)>)
     requires old(a).wf(), cx_ok(*c), fit(*c.m), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
     ensures final(a).wf(), ext(*old(a), *final(a)), tm_done(*c.m, *bd, *t, old(a).ns@, fs@, *st, *final(a), r),
@@ -543,9 +581,57 @@ fn term_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt
             proof { assert forall|w: Side| w.m == *c.m implies #[trigger] term_goes(w, *bd, *t, a.ns@, fs@, *st, a.ns@, ws@, die) by { assert(ws@ =~= seq![]); thm_end_none(w, *bd, *t, a.ns@, fs@, *st); } }
             Some((ws, die))
         },
+        TerminatorKind::Return => return_x::<R>(a, c, bd, fs, st),
         TerminatorKind::Drop { place, target, .. } => drop_x::<R>(a, c, bd, fs, st, place, *target, Ghost(*t)),
         _ => None,
     }
+}
+
+/// The body and the block that `st` is at.
+fn here_x<'a>(c: &Dump<'a>, st: &SSt) -> (r: Option<(&'a Body, &'a BasicBlock)>)
+    ensures r matches Some((bd, k)) ==> forall|w: Side| w.m == *c.m ==> #[trigger] at_block(w, *st, *bd, *k),
+{
+    if st.frs.len() == 0 { return None; }
+    let (i, bb) = { let f = &st.frs[st.frs.len() - 1]; (f.inst, f.bb) };
+    if i >= c.m.insts.len() { return None; }
+    let bd = match &c.m.insts[i].body { Some(b) => b, None => return None };
+    if bb >= bd.blocks.len() { return None; }
+    Some((bd, &bd.blocks[bb]))
+}
+
+/// **The block with which the piece's first activation returns**: the state after its statements, the result's chunks and their type. `None` for a block with another end.
+pub fn ret_block_x<R: Reads>(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: SSt) -> (r: Option<(Mw, Vec<Ck>, Ty)>)
+    requires old(a).wf(), cx_ok(*c), fit(*c.m), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, st),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some((y, cs, rt)) ==> facts_in(final(a).ns@, y.facts@) && st_in(final(a).ns@, y.st) && cks_in(final(a).ns@, cs@)
+            && forall|w: Side| w.m == *c.m ==> #[trigger] mir_rets(w, old(a).ns@, fs@, st, final(a).ns@, y, cs@, rt),
+{
+    hide(is_res);
+    hide(at_block);
+    hide(rets_as);
+    let ghost (a0, s0) = (*a, st);
+    proof { lemma_ext_refl(*a); }
+    if st.frs.len() != 1 { return None; }
+    let (bd, k) = here_x(c, &st)?;
+    match k.terminator.kind { TerminatorKind::Return => {}, _ => return None }
+    let (f1, s1) = stmts_x::<R>(a, c, bd, fs, st, &k.statements)?;
+    let ghost a1 = *a;
+    let x = result_op();
+    let r = R::oper_x(a, c, bd, &f1, &s1, &x);
+    let ghost a2 = *a;
+    proof { lemma_ext_trans(a0, a1, a2); lemma_st_in(a1, a2, s1); }
+    let (f2, sv) = r?;
+    let (y, cs) = end_rets(a, &f2, &s1, &sv)?;
+    proof {
+        assert forall|w: Side| w.m == *c.m implies #[trigger] mir_rets(w, a0.ns@, fs@, s0, a.ns@, y, cs@, sv.ty) by {
+            assert(stmts_go(w, *bd, k.statements@, k.statements@.len(), a0.ns@, fs@, s0, a1.ns@, f1@, s1));
+            assert(oper_goes(w, *bd, x, a1.ns@, f1@, s1, a2.ns@, f2@, sv));
+            assert(at_block(w, s0, *bd, *k));
+            thm_rets(w, *bd, *k, x, a0.ns@, fs@, s0, a1.ns@, f1@, s1, a2.ns@, f2@, sv, y, cs@, sv.ty);
+        }
+    }
+    Some((y, cs, sv.ty))
 }
 
 /// **One block**: from `st`, which is at the start of block `st.frs.last().bb` of `bd`, the ways it can go.
@@ -557,12 +643,7 @@ pub fn block_x<R: Reads>(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: SSt) -> (r
 {
     let ghost (a0, s0) = (*a, st);
     proof { lemma_ext_refl(*a); }
-    if st.frs.len() == 0 { return None; }
-    let (i, bb) = { let f = &st.frs[st.frs.len() - 1]; (f.inst, f.bb) };
-    if i >= c.m.insts.len() { return None; }
-    let bd = match &c.m.insts[i].body { Some(b) => b, None => return None };
-    if bb >= bd.blocks.len() { return None; }
-    let k = &bd.blocks[bb];
+    let (bd, k) = here_x(c, &st)?;
     let (f1, s1) = stmts_x::<R>(a, c, bd, fs, st, &k.statements)?;
     let ghost a1 = *a;
     let r = term_x::<R>(a, c, bd, &f1, &s1, &k.terminator.kind);

@@ -1,5 +1,8 @@
 //! **`Return` of an activation that was unfolded in place** (docs/x86/calls.md §2.3, stage E4): the result is read, the locals die, the result goes where the caller wants it, and the
 //! caller goes on. The return of the activation that the machine's own began with ends the piece, and is `ef_back`'s.
+use crate::ef_assign::set_st;
+#[cfg(verus_keep_ghost)]
+use crate::ef_assign::{write_at, writes};
 use crate::ef_branch::{straight, Br};
 #[cfg(verus_keep_ghost)]
 use crate::ef_branch::open_to;
@@ -9,7 +12,6 @@ use crate::ef_end::*;
 use crate::ef_frame::{laid, left, locs_at, locs_of};
 #[cfg(verus_keep_ghost)]
 use crate::ef_go::*;
-use crate::ef_into::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_life::*;
 #[cfg(verus_keep_ghost)]
@@ -30,9 +32,9 @@ use ctmir::mir::{Body, MirCrate, Operand, TerminatorKind};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::*;
 #[cfg(verus_keep_ghost)]
-use ctmir::sem_eff_ev::oper;
+use ctmir::sem_eff_ev::{oper, set};
 #[cfg(verus_keep_ghost)]
-use ctmir::sem_eff_jump::{back, hand, is_res, lemma_return, set0};
+use ctmir::sem_eff_jump::{back, hand, is_res, lemma_return, lemma_set0, set0};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_run::{at, stop, term};
 #[cfg(verus_keep_ghost)]
@@ -348,6 +350,14 @@ proof fn lemma_handed(w: Side, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, r: SSt
     }
 }
 
+/// The write of `bs` to `pl` from `p` is undefined, or `r` describes the pair after it.
+spec fn put_end(m: MirCrate, n1: Seq<Node>, r: SSt, b: Bk, p: Pt, pl: Pl, bs: Seq<AB>) -> bool {
+    match set0(m, p.c.mem, pl, bs) { Ok(m2) => exists|v2: Vw| #[trigger] mir_ok(n1, r, b, v2, amid(p, p.ch, m2, p.c.stk.last())), Err(x) => x is Ub }
+}
+
+/// An environment in which no reference is watched.
+spec fn plain_env() -> EEnv { EEnv { strict: false, ..arbitrary() } }
+
 proof fn lemma_put_end(m: MirCrate, n1: Seq<Node>, r: SSt, d: SPl, cs: Seq<Ck>, n2: Seq<Node>, z: SSt, b: Bk, v2: Vw, p: Pt, pl: Pl, bs: Seq<AB>)
     requires writes(m, n1, r, d, cs, n2, z), mir_ok(n1, r, b, v2, p), pl_ok(v2, n1, b.q, d, pl), cks_ok(v2, n1, b.q, cs, bs),
     ensures put_end(m, n2, z, b, p, pl, bs),
@@ -356,8 +366,18 @@ proof fn lemma_put_end(m: MirCrate, n1: Seq<Node>, r: SSt, d: SPl, cs: Seq<Ck>, 
     hide(set0);
     hide(cks_ok);
     hide(pl_ok);
-    hide(put_end);
+    hide(set);
     reveal(writes);
+    let e = plain_env();
+    lemma_have(n1, r, b, v2, p);
+    lemma_set0(m, e, p.c.mem, pl, bs);
+    assert(set(m, e, v2.mem, pl, bs) == set0(m, p.c.mem, pl, bs));
+    assert(write_at(m, e, n2, z, b, v2, p, pl, bs));
+    if let Ok(m2) = set0(m, p.c.mem, pl, bs) {
+        lemma_mid_self(p.c);
+        assert(p.c.stk.update(p.c.stk.len() - 1, p.c.stk.last()) =~= p.c.stk);
+        assert(mir_ok(n2, z, b, Vw { mem: m2, ..v2 }, amid(p, p.ch, m2, p.c.stk.last())));
+    }
 }
 
 /// The result is written, and the caller goes on.
@@ -406,7 +426,7 @@ proof fn lemma_on(w: Side, n: Seq<Node>, f1: Seq<Fact>, z: SSt, rs: Seq<Br>, ws:
     reveal(got);
 }
 
-/// **The way of a `Return`** whose result, the value of local 0, is `sv`. Refused: the activation that the piece began with, and what `ef_into::write_to` refuses.
+/// **The way of a `Return`** whose result, the value of local 0, is `sv`. Refused: the activation that the piece began with, and what `ef_assign::set_st` refuses.
 pub fn end_ret(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, sv: &SV) -> (o: Option<Vec<Mw>>)
     requires old(a).wf(), cx_ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), cks_in(old(a).ns@, sv.cs@),
     ensures
@@ -427,7 +447,7 @@ pub fn end_ret(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, sv: &SV) -> (o
         lemma_like_in(a.ns@, *st, s);
         lemma_in_popped(a.ns@, s, r);
     }
-    let z = match &f.dest { Some(d) => if d.ty != sv.ty { return None; } else { write_to(a, c, r, d, &sv.cs)? }, None => r };
+    let z = match &f.dest { Some(d) => if d.ty != sv.ty { return None; } else { set_st(a, c, r, d, &sv.cs)? }, None => r };
     let rs = straight(to);
     proof { lemma_facts_ext(a0, *a, fs@); }
     let ws = ways(a, fs, &z, &rs)?;
