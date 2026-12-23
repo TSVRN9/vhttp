@@ -78,6 +78,38 @@ pub proof fn lemma_other_turn_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: i
     }
 }
 
+/// A packet taken after the life's clock went back: a late one passed off as of an earlier turn.
+pub proof fn lemma_ticks_back_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, k: int, at: int, b: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < k < ls[j].acts.len(),
+        ls[j].acts[i] == (Act::Tick { at }),
+        ls[j].acts[k] == (Act::Tick { at: b }),
+        b <= at,
+    ensures
+        !lives_told(h, cfg, ls),
+{
+    if lives_told(h, cfg, ls) {
+        assert(crate::lives::ticks_ok(h, ls[j]));
+    }
+}
+
+/// A packet of a later datagram, before any clock read of the life, whose first packet was refused.
+pub proof fn lemma_untimed_packet_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
+    requires
+        0 <= i < l.acts.len(),
+        l.acts[i] == (Act::Opened { at, off, gen, seen, p }),
+        last_tick(l.acts.take(i)) is None,
+        at != born(l),
+    ensures
+        !all_came(h, cfg, l),
+{
+    reveal(all_came);
+    if all_came(h, cfg, l) {
+        assert(came(h, cfg, l, l.acts.take(i), l.acts[i]));
+    }
+}
+
 /// TLS was given bytes that are not the next of the level's stream: some were left out, or given twice.
 pub proof fn lemma_skipped_crypto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, level: Level, data: Seq<u8>, rand: int)
     requires

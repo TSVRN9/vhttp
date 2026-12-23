@@ -325,8 +325,10 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     ensures
         accounted_by(v.hist, v.cfg, Story { run, units, ls: r.0.ls }),
         accounted(v.hist, v.cfg),
+        run.last() == v,
 {
     hide(server_ok_run);
+    reveal(explained);
     reveal(accounted_by);
     reveal(led_ok);
     lemma_accounted(v, run, units, r);
