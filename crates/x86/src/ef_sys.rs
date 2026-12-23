@@ -30,6 +30,8 @@ use ctmir::sem_eff_leaf::{num_arg, LRes};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_sys as es;
 use ctmir::sem_eff_sys::SCall;
+#[cfg(verus_keep_ghost)]
+use crate::ef_stir::*;
 use vstd::prelude::*;
 
 verus! {
@@ -311,6 +313,20 @@ proof fn lemma_bounds(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MSta
     assert(arg_ok(kn, mem, l, nr, a, c, 1) && arg_ok(kn, mem, l, nr, a, c, 2));
 }
 
+/// What was delivered to three buffers, the second of four bytes.
+#[verifier::spinoff_prover]
+proof fn lemma_three(d: MState, x: u64, y: u64, z: u64, r: nat, m: nat)
+    ensures gets(d, seq![x, y, z], seq![r, 4nat, m], bytes(d, x, r) + bytes(d, y, 4) + bytes(d, z, m)),
+{
+    let (ms, ns, g1, g2, g3) = (seq![x, y, z], seq![r, 4nat, m], bytes(d, x, r), bytes(d, y, 4), bytes(d, z, m));
+    let got = g1 + g2 + g3;
+    reveal_with_fuel(es::total, 4);
+    assert(es::total(ns, 0) == 0 && es::total(ns, 1) == r && es::total(ns, 2) == r + 4);
+    assert forall|k: int, i: int| 0 <= k < ns.len() && 0 <= i < ns[k] implies #[trigger] d.mem[wrap(#[trigger] ms[k] + i)] == got[es::total(ns, k as nat) + i] by {
+        if k == 0 { assert(got[i] == g1[i]); } else if k == 1 { assert(got[r + i] == g2[i]); } else { assert(got[r + 4 + i] == g3[i]); }
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_got_recv(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MState, d: MState) -> (ns: Seq<nat>)
     requires
@@ -338,11 +354,8 @@ proof fn lemma_got_recv(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MS
     assert(es::delivered(nr, sc.outs, q) == Some(ns));
     reveal_with_fuel(es::total, 4);
     assert(es::total(ns, 0) == 0 && es::total(ns, 1) == r && es::total(ns, 2) == r + 4 && es::total(ns, 3) == r + 4 + m);
-    assert(gets(d, outs_at(nr, c), ns, q.got)) by {
-        assert forall|k: int, i: int| 0 <= k < ns.len() && 0 <= i < ns[k] implies #[trigger] d.mem[wrap(#[trigger] outs_at(nr, c)[k] + i)] == q.got[es::total(ns, k as nat) + i] by {
-            if k == 0 { assert(q.got[i] == g1[i]); } else if k == 1 { assert(q.got[r + i] == g2[i]); } else { assert(q.got[r + 4 + i] == g3[i]); }
-        }
-    }
+    assert(outs_at(nr, c) =~= seq![arg(c, 1), arg(c, 5), arg(c, 4)]);
+    lemma_three(d, arg(c, 1), arg(c, 5), arg(c, 4), r as nat, m);
     ns
 }
 
@@ -474,7 +487,7 @@ pub proof fn thm_sys(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::se
     ensures
         io_abs(c, d) == Some((call_in(call_of(mem, nr, a)), IoRet { ret: d.gpr[0], got: ret_of(c, d).got })),
         es::sys_leaf(e, mem, io, vs) == LRes::Val(mem2, io.push((call_of(mem, nr, a), ret_of(c, d))), enc(d.gpr[0] as nat, 8, None)),
-        mem_rep(kn, mem2, l, d), whole_objs(mem2), forall|top: int| #[trigger] low(mem, l, top) ==> low(mem2, l, top), reshaped(mem, mem2),
+        mem_rep(kn, mem2, l, d), whole_objs(mem2), forall|top: int| #[trigger] low(mem, l, top) ==> low(mem2, l, top), reshaped(mem, mem2), stirred(kn, l, mem, mem2, c, d),
 {
     hide(mem_rep);
     hide(whole_objs);
@@ -500,6 +513,9 @@ pub proof fn thm_sys(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::se
     let got = ret_of(c, d).got;
     thm_outs(kn, mem, l, c, d, sc.outs, ms, ns, got);
     lemma_reshaped(mem, sc.outs, ns, got, ns.len());
+    lemma_outs_left(kn, mem, l, sc.outs, ms, ns, got, ns.len());
+    lemma_stays_outs(mem, l, es::write_outs(mem, sc.outs, ns, got, ns.len()), sc.outs, ns.len());
+    thm_stir_outs(kn, mem, l, c, d, sc.outs, ms);
     es::write_outs(mem, sc.outs, ns, got, ns.len())
 }
 
@@ -583,7 +599,7 @@ pub proof fn thm_mmap(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::s
     ensures
         sys_pre(c), io_abs(c, d) is None, a[1] == arg(c, 1),
         es::sys_leaf(e, mem, io, vs) == LRes::Val(with_map(mem, a[1], d.gpr[0] as nat), io, enc(d.gpr[0] as nat, 8, None)),
-        mem_rep(kn, with_map(mem, a[1], d.gpr[0] as nat), l, d), maps_low(with_map(mem, a[1], d.gpr[0] as nat)),
+        mem_rep(kn, with_map(mem, a[1], d.gpr[0] as nat), l, d), maps_low(with_map(mem, a[1], d.gpr[0] as nat)), stirred(kn, l, mem, with_map(mem, a[1], d.gpr[0] as nat), c, d),
 {
     hide(mem_rep);
     hide(num_arg);
@@ -600,6 +616,8 @@ pub proof fn thm_mmap(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::s
     assert(es::map_ok(mem, a[1], r as nat));
     assert forall|x: u64| c.mem.dom().contains(x) && #[trigger] d.wr.contains(x) implies c.wr.contains(x) by {}
     lemma_more(kn, mem, l, c, d);
+    thm_stir_more(kn, mem, l, writables(mem, l), c, d);
+    lemma_stays_map(mem, l, mem2, (a[1], d.gpr[0] as nat));
     lemma_with_map(kn, mem, l, c, d, a[1]);
     assert(page_up(arg(c, 1)) == es::page_up(a[1]));
 }

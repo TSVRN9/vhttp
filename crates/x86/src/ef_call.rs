@@ -589,7 +589,7 @@ proof fn lemma_may_byte(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
 }
 
 /// Nothing may write a copy of a constant.
-proof fn lemma_copy_ro(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, a: nat, y: u64)
+pub proof fn lemma_copy_ro(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, a: nat, y: u64)
     requires mem_rep(kn, mem, l, s), on_copy(kn, mem, k, a, y),
     ensures !s.wr.contains(y),
 {
@@ -797,7 +797,7 @@ proof fn lemma_rest_in(acts: Seq<Act>, a: Act)
 }
 
 /// `may_next` is made of nothing else.
-proof fn lemma_may_made(b1: Bk, hs: Seq<Hole>, v: Vw)
+pub proof fn lemma_may_made(b1: Bk, hs: Seq<Hole>, v: Vw)
     ensures may_is(may_next(b1, hs, v), hs, b1.lay, v.kn, v.mem, v.l, b1.lent),
 {
     assert forall|y: u64, wr: bool| #[trigger] may_next(b1, hs, v).contains((y, wr)) implies (exists|k: nat| #[trigger] on_obj(v.mem, v.l, k, y) && (wr ==> v.mem.objs[k as int].wr))
@@ -822,6 +822,7 @@ proof fn lemma_starts_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>
     let (b2, a, hs, hs2) = (b_in(t, x, ns, m, st, b, v, p), act_of(x, ns, st, b, v), t.funs[f as int].hs@, t.funs[c.f as int].hs@);
     let all = acts.push(a);
     lemma_wrote(t, we, w, f, ns, facts, m, st, b, v, p);
+    lemma_reach_up(b, v);
     thm_chain(t, acts, me(f, b), hs, b, stk, v, p.c.stk, p.s.mem);
     lemma_deep_next(t, we, f, b, v);
     lemma_waits_in(t, we, c, x, ns, m, st, b, v, p, acts);

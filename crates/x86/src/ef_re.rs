@@ -27,6 +27,8 @@ use ctmir::sem_eff_leaf::{block_of, heap_alloc, realloc, refused};
 use heap::model::*;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
+#[cfg(verus_keep_ghost)]
+use crate::ef_stir::*;
 use vstd::prelude::*;
 
 verus! {
@@ -65,6 +67,14 @@ pub open spec fn answered(g: MState, x: nat) -> Option<nat> { if g.gpr[0] == 0 {
 
 pub open spec fn result(g: MState, mem: Mem, x: nat) -> PV { if g.gpr[0] == 0 { word(0) } else { obj_pv(x, mem.objs.len()) } }
 
+/// The frame is none of the allocator's.
+proof fn lemma_calm_own(s: MState, hp: u64, r: u64, stk: u64)
+    requires calm(s, hp, r, stk),
+    ensures crate::alloc_rep::heap_ok(s, hp), no_own(s, hp, frame(r, stk)),
+{
+    assert forall|x: int| #[trigger] frame(r, stk)(x) implies !crate::alloc_rep::own(s, hp, x) by { assert(!loose(s, hp, x)); }
+}
+
 /// **`__rust_alloc_zeroed`.**
 #[verifier::spinoff_prover]
 pub proof fn thm_zeroed_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MState, sym: u64, b: u64, kn: Known, mem: Mem, l: Lie, top: int, k: nat) -> (r: (MState, nat, Mem, Lie))
@@ -72,7 +82,7 @@ pub proof fn thm_zeroed_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MSta
     ensures ({
         let (g, x, mem2, l2) = r;
         let (n, al) = (s.gpr[7] as nat, s.gpr[6] as nat);
-        &&& back_ef(z, lay, s, g, kn, mem, l, mem2, l2, top, x)
+        &&& back_ef(z, lay, s, g, kn, mem, l, mem2, l2, top, x) && stirs(kn.recs, true, frame(lay.rsp, 16), s, g) && stays(mem, l, mem2, l2) && mem2 != mem
         &&& forall|e: EEnv| (#[trigger] e.heap)(ctmir::sem_eff::mshape(mem), n, al) == answered(g, x) ==>
                 heap_alloc(e, mem, n, al, zeros(n)) == Ok::<(Mem, PV), Er>((mem2, result(g, mem, x)))
     }),
@@ -90,10 +100,14 @@ pub proof fn thm_zeroed_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MSta
     vstd::arithmetic::power2::lemma_pow2_pos(k);
     lemma_enters(img, tab, z, lay, 16, s, sym, kn, mem, l, top);
     let w = thm_ze(img, tab, z, lay, s, sym, b, hp);
+    lemma_calm_own(s, hp, lay.rsp, 16);
     if w.a == 0 {
+        thm_stir_down(hp, d, s, w.u, w.t, w.g, Req::Alloc { size: n, align: al });
         thm_down(kn, mem, l, s, w.u, w.t, w.g, top, n, al, d);
+        lemma_stays_refused(mem, l);
         (w.g, 0, refused(mem), l)
     } else {
+        thm_stir_got(hp, d, s, w.u, w.t, w.v, w.g, n, al, w.a);
         let (x, mem2, l2) = thm_zeroed(kn, mem, l, s, w.u, w.t, w.v, w.g, top, n, al, k, w.a, d);
         (w.g, x, mem2, l2)
     }
@@ -109,7 +123,7 @@ pub proof fn thm_realloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MSt
     ensures ({
         let (g, x, mem2, l2) = r;
         let (n, al, n2) = (s.gpr[6] as nat, s.gpr[2] as nat, s.gpr[1] as nat);
-        &&& back_ef(z, lay, s, g, kn, mem, l, mem2, l2, top, x)
+        &&& back_ef(z, lay, s, g, kn, mem, l, mem2, l2, top, x) && stirs(kn.recs, true, frame(lay.rsp, 48), s, g) && stays(mem, l, mem2, l2) && mem2 != mem
         &&& forall|e: EEnv| block_of(e, mem, q, n, al) == Ok::<nat, Er>(id) && (#[trigger] e.heap)(ctmir::sem_eff::mshape(kill(mem, id)), n2, al) == answered(g, x) ==>
                 realloc(e, mem, q, n, al, n2) == Ok::<(Mem, PV), Er>((mem2, result(g, mem, x)))
     }),
@@ -130,14 +144,18 @@ pub proof fn thm_realloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MSt
     lemma_enters(img, tab, z, lay, 48, s, sym, kn, mem, l, top);
     lemma_block_live(kn, mem, l, s, id);
     let w = thm_re(img, tab, z, lay, s, sym, b, hp);
+    lemma_calm_own(s, hp, lay.rsp, 48);
     if w.a == 0 {
+        thm_stir_down(hp, d, s, w.u, w.t, w.g, Req::Alloc { size: n2, align: al });
         thm_down(kn, mem, l, s, w.u, w.t, w.g, top, n2, al, d);
         assert forall|e: EEnv| block_of(e, mem, q, n as nat, al as nat) == Ok::<nat, Er>(id) && (#[trigger] e.heap)(ctmir::sem_eff::mshape(kill(mem, id)), n2 as nat, al as nat) is None
             implies realloc(e, mem, q, n as nat, al as nat, n2 as nat) == Ok::<(Mem, PV), Er>((refused(mem), word(0))) by {
             lemma_mir_refused(e, mem, q, n as nat, al as nat, n2 as nat, id);
         }
+        lemma_stays_refused(mem, l);
         (w.g, 0, refused(mem), l)
     } else {
+        thm_stir_moved(hp, d, s, w.u, w.t, w.v, w.w, w.y, w.f, w.g, p, n, al, n2, w.a);
         let (x, mem2, l2) = thm_realloc(kn, mem, l, s, w.u, w.t, w.v, w.w, w.y, w.f, top, q, p, n, al, n2, k, w.a, id, d);
         thm_aside(kn, mem2, l2, w.f, w.g, d);
         (w.g, x, mem2, l2)

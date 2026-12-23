@@ -21,6 +21,8 @@ use crate::rt_al::*;
 use crate::rt_mid::reaches;
 use crate::rt_re::ReTab;
 #[cfg(verus_keep_ghost)]
+use crate::ef_stir::*;
+#[cfg(verus_keep_ghost)]
 use crate::rt_re::*;
 use crate::state::MState;
 #[cfg(verus_keep_ghost)]
@@ -45,7 +47,7 @@ pub proof fn thm_alloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MStat
     ensures ({
         let (g, x, mem2, l2) = r;
         let (n, al) = (s.gpr[7] as nat, s.gpr[6] as nat);
-        &&& back_ef(z, lay, s, g, kn, mem, l, mem2, l2, top, x)
+        &&& back_ef(z, lay, s, g, kn, mem, l, mem2, l2, top, x) && stirs(kn.recs, true, frame(lay.rsp, 0), s, g) && stays(mem, l, mem2, l2) && mem2 != mem
         &&& forall|e: EEnv| (#[trigger] e.heap)(mshape(mem), n, al) == answered(g, x) ==> heap_alloc(e, mem, n, al, blank(n)) == Ok::<(Mem, PV), Er>((mem2, result(g, mem, x)))
     }),
 {
@@ -53,12 +55,15 @@ pub proof fn thm_alloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MStat
     vstd::arithmetic::power2::lemma_pow2_pos(k);
     lemma_enters(img, tab, z, lay, 0, s, sym, kn, mem, l, top);
     let t = thm_al(img, tab, z, lay, s, sym, hp);
+    thm_stir_one(hp, frame(lay.rsp, 0), s, t, Req::Alloc { size: n, align: al });
     if t.gpr[0] == 0 {
         thm_refused(kn, mem, l, s, t, top, n, al);
+        lemma_stays_refused(mem, l);
         (t, 0, refused(mem), l)
     } else {
         thm_alloc(kn, mem, l, s, t, top, n, al, k, blank(n as nat));
         let x = mir_at(view(t, hp), cls_of(n, al), t.gpr[0]) as nat;
+        lemma_stays_made(mem, l, x, n as nat, al as nat, blank(n as nat), t.gpr[0]);
         (t, x, with_obj(mem, x, n as nat, al as nat, blank(n as nat)), lie_with(l, mem.objs.len(), t.gpr[0]))
     }
 }
@@ -70,13 +75,15 @@ pub proof fn thm_dealloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MSt
         de_row(img, tab, sym), enters_ef(img, tab, z, lay, 0, s, sym, kn, mem, l, top), is_block(mem, l, id), (l.at)(id) == Some(s.gpr[7] as nat), (l.block)(id) == Some(s.gpr[7]),
         mem.objs[id as int].size == s.gpr[6], mem.objs[id as int].align == s.gpr[2],
     ensures
-        restored(lay, s, g) && state_ok(g) && reaches(z, s, g), mem_rep(kn, kill(mem, id), l, g), whole_objs(kill(mem, id)), low(kill(mem, id), l, top),
+        restored(lay, s, g) && state_ok(g) && reaches(z, s, g), stirs(kn.recs, true, frame(lay.rsp, 0), s, g), stays(mem, l, kill(mem, id), l), kill(mem, id) != mem, mem_rep(kn, kill(mem, id), l, g), whole_objs(kill(mem, id)), low(kill(mem, id), l, top),
         forall|p: PV, y: nat| #[trigger] ptr_rep(kn, mem, l, p, y) ==> ptr_rep(kn, kill(mem, id), l, p, y),
 {
     lemma_enters(img, tab, z, lay, 0, s, sym, kn, mem, l, top);
     assert(req_ok(view(s, kn.recs), Req::Free { ptr: s.gpr[7], size: s.gpr[6], align: s.gpr[2] })) by { lemma_block_live(kn, mem, l, s, id); }
     let t = thm_de(img, tab, z, lay, s, sym, kn.recs);
+    thm_stir_one(kn.recs, frame(lay.rsp, 0), s, t, Req::Free { ptr: s.gpr[7], size: s.gpr[6], align: s.gpr[2] });
     thm_free(kn, mem, l, s, t, top, id);
+    lemma_stays_killed(mem, l, id);
     t
 }
 

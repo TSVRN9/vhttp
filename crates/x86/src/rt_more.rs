@@ -22,6 +22,34 @@ use vstd::prelude::*;
 
 verus! {
 
+/// The constant.
+#[verifier::spinoff_prover]
+proof fn movi_src(fs: u64, s1: MState, k: i64)
+    requires 0 <= k < 0x8000_0000,
+    ensures mov_src(fs, s1, Opnd::Imm(k), Width::W4) == Some((k as u64, Seq::<Leak>::empty())),
+{
+    assert(wmod(Width::W4) == 0x1_0000_0000);
+    assert(k as int % 0x1_0000_0000 == k);
+}
+
+/// What it does to the state.
+#[verifier::spinoff_prover]
+proof fn movi_exec(fs: u64, s1: MState, r: Gpr, k: i64)
+    requires state_ok(s1), r != Gpr::Rsp, 0 <= k < 0x8000_0000,
+    ensures
+        write_opnd(s1, rg(r), Width::W4, k as u64, s1.rip) is Some ==>
+            exec_mov(fs, Instr::Mov { w: Width::W4, dst: rg(r), src: Opnd::Imm(k) }, s1) == Some((write_opnd(s1, rg(r), Width::W4, k as u64, s1.rip)->Some_0.0, write_opnd(s1, rg(r), Width::W4, k as u64, s1.rip)->Some_0.1)),
+{
+    hide(write_opnd);
+    hide(read_opnd);
+    hide(mov_src);
+    hide(ea);
+    hide(gpr_index);
+    let e = Seq::<Leak>::empty();
+    movi_src(fs, s1, k);
+    if let Some((_, w)) = write_opnd(s1, rg(r), Width::W4, k as u64, s1.rip) { assert(e + w =~= w); }
+}
+
 /// MOV r32, imm.
 #[verifier::spinoff_prover]
 pub proof fn x_movi(t: Tr, o: int, r: Gpr, k: i64, l: nat) -> (u: Tr)
@@ -45,10 +73,9 @@ pub proof fn x_movi(t: Tr, o: int, r: Gpr, k: i64, l: nat) -> (u: Tr)
     lemma_rip(z, o, l, 0, o + l);
     lemma_w4(s1, r, k as u64, s1.rip);
     let s2 = put_r(s, l, r, k as u64, s.flags);
-    assert(read_opnd(s1, Opnd::Imm(k), Width::W4, s1.rip) == Some((k as u64, e)));
-    assert(exec_mov(fs, i, s1) == Some((s2, e + e)));
+    movi_exec(fs, s1, r, k);
+    assert(exec_mov(fs, i, s1) == Some((s2, e))) by { reveal(state_ok); }
     lemma_disp(fs, i, s1);
-    assert(e + e =~= e);
     lemma_doit0(fs, i, l, s, s2, e);
     assert(gpr_index(r) != 4) by { reveal(gpr_index); }
     x_one(t, o, i, l, s2, pc1(s));
