@@ -675,22 +675,6 @@ proof fn lemma_sat_accept(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     assert(z.v_out_log() =~= Seq::<crate::datagram::SpecOutDatagram>::empty());
 }
 
-/// A view that has neither sent nor received ties its judge to its logs.
-proof fn lemma_sat_new_tied(z: SpecConn)
-    requires
-        crate::conn::conn_cids_ok(z),
-        z.cids.local_cids.sent_spec().len() == 0,
-        z.out_log.len() == 0,
-        z.rx_log.len() == 0,
-        !(z.v_phase_spec() is Open),
-    ensures
-        crate::rfc_conn::conn_tied(z),
-{
-    crate::rfc_conn::lemma_lawful_new(z);
-    reveal(crate::rfc_conn::ids_logged);
-    assert(z.cids.local_cids.sent_spec() =~= crate::conn::ids_of(crate::rfc_conn::log_frames(z.out_log)));
-}
-
 /// Every conjunct of `conn_sat`.
 pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams)
     requires
@@ -705,8 +689,12 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         lemma_sat_quiet(zc);
         lemma_sat_crypto(z);
         lemma_sat_crypto(zc);
-        lemma_sat_new_tied(z);
-        lemma_sat_new_tied(zc);
+        // Neither has sent or received, which ties its judge to its logs.
+        assert forall|v: SpecConn| v == z || v == zc implies #[trigger] crate::rfc_conn::conn_tied(v) by {
+            crate::rfc_conn::lemma_lawful_new(v);
+            reveal(crate::rfc_conn::ids_logged);
+            assert(v.cids.local_cids.sent_spec() =~= crate::conn::ids_of(crate::rfc_conn::log_frames(v.out_log)));
+        }
         super::trans::lemma_v_pto_pos(z);
         super::trans::lemma_v_pto_pos(zc);
         reveal(crate::conn::conn_left_ok);

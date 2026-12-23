@@ -10,6 +10,7 @@ use quic::datagram::PathId;
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_ensures::qs_ensures_settle;
+#[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::{qs_kp_glue, receive_mid_kp};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::receive_step;

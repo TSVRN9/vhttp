@@ -422,43 +422,6 @@ pub open spec fn packets_run(v: SpecConn, path: PathId, len: usize, first: Seq<u
     }
 }
 
-/// No frame moves the packet numbers.
-pub proof fn lemma_frames_run_pns(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, q2: RxQ)
-    requires
-        frames_run(q, k, dcid, fs, q2),
-    ensures
-        q2.pn_i == q.pn_i && q2.pn_h == q.pn_h && q2.pn_1 == q.pn_1,
-    decreases fs.len(),
-{
-    reveal(frames_run);
-    reveal(frame_moves);
-    if fs.len() > 0 {
-        let m = choose|m: RxQ| frames_run(q, k, dcid, fs.drop_last(), m) && #[trigger] frame_runs(m, k, dcid, fs.last(), q2);
-        lemma_frames_run_pns(q, k, dcid, fs.drop_last(), m);
-    }
-}
-
-/// Nor does a packet that leaves the datagram running.
-pub proof fn lemma_packets_run_pns(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn)
-    requires
-        packets_run(v, path, len, first, ps, v2),
-    ensures
-        rxq_of(v2).pn_i == rxq_of(v).pn_i && rxq_of(v2).pn_h == rxq_of(v).pn_h && rxq_of(v2).pn_1 == rxq_of(v).pn_1,
-    decreases ps.len(),
-{
-    reveal(packets_run);
-    if ps.len() > 0 {
-        let m = choose|m: SpecConn| packets_run(v, path, len, first, ps.drop_last(), m) && #[trigger] packet_runs(m, path, len, first, ps.last(), v2);
-        lemma_packets_run_pns(v, path, len, first, ps.drop_last(), m);
-        reveal(packet_runs);
-        let p = ps.last();
-        if packet_taken(m, path, len, first, p) {
-            let x = choose|x: RxQ| #[trigger] frames_run(rxq_of(m), p.kind, p.dcid, p.frames, x) && packet_settles(p.kind, x, rxq_of(v2));
-            lemma_frames_run_pns(rxq_of(m), p.kind, p.dcid, p.frames, x);
-        }
-    }
-}
-
 /// `v0` is `old` with the datagram counted (§8.1): it takes and judges as `old` does.
 pub open spec fn conn_counted(old: SpecConn, path: PathId, len: usize, v0: SpecConn) -> bool {
     &&& rxq_of(v0) == rxq_of(old)

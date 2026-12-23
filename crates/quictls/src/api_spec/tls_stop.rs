@@ -32,6 +32,7 @@ verus! {
 //# provides keys for a higher encryption level, if there is data from
 //# a previous encryption level that TLS has not consumed, this MUST
 //# be treated as a connection error of type PROTOCOL_VIOLATION.
+// scope: When an endpoint receives a QUIC packet containing a CRYPTO frame from the network: the unread bytes came in such frames.
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.4
 //# An endpoint MUST treat receipt of a transport parameter with an
 //# invalid value as a connection error of type

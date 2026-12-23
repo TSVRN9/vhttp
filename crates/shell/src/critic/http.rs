@@ -16,6 +16,7 @@ use quic::api_spec::h3s_view::{SpecH3Server, SpecPending};
 use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::h3s_closes::h3s_pump_closes;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::h3s_ensures::h3s_pump_emits;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
