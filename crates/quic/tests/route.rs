@@ -112,7 +112,7 @@ fn cid(c: u64, i: u64) -> Vec<u8> {
 /// Admission counts connections: `MAX_CONNS` of them, each with `PER_CONN` CIDs, all fit.
 #[test]
 fn table_full() {
-    assert_eq!((PER_CONN, MAX_CONNS, MAX_TABLE), (5, 102, 512));
+    assert_eq!((PER_CONN, MAX_CONNS, MAX_TABLE), (17, 102, 1734));
     let mut t = CidTable::new();
     for c in 0..MAX_CONNS as u64 {
         assert!(t.has_room());
@@ -127,7 +127,7 @@ fn table_full() {
     let mut known = hex(A2H);
     known[6..14].copy_from_slice(&cid(9, 4));
     assert_eq!(route(&padded(known, 1200), &t), Route::Existing(9));
-    // A new connection is refused, and so is a 6th entry.
+    // A new connection is refused, and so is an 18th entry.
     assert!(!t.apply(500, &CidUpdate::Add(vec![0xbb; 8])));
     assert!(!t.apply(3, &CidUpdate::Add(vec![0xbc; 8])));
     assert_eq!(t.lookup(&[0xbb; 8]), None);

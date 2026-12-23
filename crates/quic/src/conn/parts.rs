@@ -61,9 +61,9 @@ pub(crate) open spec fn wf_parts(
     &&& chal_used <= 4
     &&& paths.has(hs_path)
     &&& cids_only(cid_updates)
-    // N9: the ghost mirror of the CIDs issued, each with its reset token; the first is the one our long headers carry.
-    &&& local_cids.draws() == issued_g
-    &&& ids@.local_scid == issued_g[0].subrange(0, 8)
+    // N9: the ghost mirror of the CIDs issued; the first is the one our long headers carry.
+    &&& local_cids.issued() == issued_g
+    &&& ids@.local_scid == issued_g[0]
 }
 
 /// `cid_updates` holds at most `cid_upd_room` (at most `CID_UPDATES_CAP`) updates, each payload
@@ -82,11 +82,11 @@ pub(crate) open spec fn wf_cidq(
 ) -> bool {
     &&& cid_updates.len() <= cid_upd_room(live_i, local_cids)
     // N11: the log applied to the routed CIDs gives those in use (cid_route.rs).
-    &&& super::cid_route::routed_inv(routed_g, dirty_g == 0, cid_updates, super::cid_route::routed_seq(live_i, ids@.odcid, local_cids.active_spec()))
+    &&& super::cid_route::routed_inv(routed_g, dirty_g == 0, cid_updates, super::cid_route::routed_seq(live_i, ids@.odcid, issued_g))
     &&& cid_payloads_ok(cid_updates)
     // N9: the log's `Add`s are the unpolled original DCID's, then the issued CIDs from `add_mark` on.
     &&& add_mark <= issued_g.len()
-    &&& adds_of(cid_updates) == od_add + cids_of(issued_g).subrange(add_mark as int, issued_g.len() as int)
+    &&& adds_of(cid_updates) == od_add + issued_g.subrange(add_mark as int, issued_g.len() as int)
 }
 
 /// `Streams` is never called after an `Err`. Closing moves it whole to `dead` in O(1) (`bury_streams`), whose
@@ -164,8 +164,9 @@ pub(crate) open spec fn wf_pn(
     // RFC 9001 §6.6: a space's packets, one a number, stay within its key's limit.
     &&& forall|k: PacketKind| #[trigger] r.store(k).next_pn_spec() <= pn_end(k)
     &&& r.wf()
-    &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
-    &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
+    // RFC 9002 §6.4: a space's recovery state goes with its keys, and not before.
+    &&& live_i == (r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0)
+    &&& live_h == (r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0)
     // Records are in flight only in spaces that may send (§6.4; 1-RTT from our flight on, `tx_open`).
     &&& !live_i ==> r.store(PacketKind::Initial).ents().len() == 0
     &&& !live_h ==> r.store(PacketKind::Handshake).ents().len() == 0
@@ -257,10 +258,11 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
 }
 
 /// RFC 9001 §4, §4.9: each send context was written exactly what TLS wrote at its level, and every CRYPTO
-/// frame logged is its level's bytes (api_spec/crypto_log.rs).
+/// frame logged is its level's bytes; every NEW_CONNECTION_ID frame logged has the token of its ID under the static
+/// `key` (api_spec/crypto_log.rs).
 #[verifier::opaque]
-pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: Seq<u8>, h: Seq<u8>) -> bool {
-    &&& w == SpecTlsOut { i, h }
+pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: Seq<u8>, h: Seq<u8>, key: Seq<u8>) -> bool {
+    &&& w == SpecTlsOut { i, h, key }
     &&& log_crypto(log, w)
 }
 

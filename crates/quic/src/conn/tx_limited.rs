@@ -13,6 +13,8 @@ use crate::api_spec::evict::{path_slot, lemma_slots};
 
 verus! {
 
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
+
 impl Connection {
     /// The active path's mark, in an open connection.
     #[verifier::spinoff_prover]
@@ -43,6 +45,7 @@ impl Connection {
         }
         self.rs.mark_limited_b(slot_of(q), Tracked(bud));
         proof {
+            self.rs.lemma_did_facts(c0.rs, crate::api_spec::ld_run::LdAct::Limited { q: path_slot(q) });
             assert forall|k: PacketKind| #[trigger] self.rs.store(k).ents() == c0.rs.store(k).ents() by {}
             assert(self.rs.view().cc.dom() =~= c0.rs.view().cc.dom());
             super::sizes::lemma_rs_sub_eq(c0.rs, self.rs);
@@ -54,6 +57,8 @@ impl Connection {
     /// `n` is `m` but for the active path's mark.
     pub open(super) spec fn marked(m: Connection, n: Connection) -> bool {
         &&& n == (Connection { rs: n.rs, ..m })
+        &&& crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld())
+        &&& crate::api_spec::ld_run::sents(n.rs.ld().steps) == crate::api_spec::ld_run::sents(m.rs.ld().steps)
         &&& forall|k: PacketKind| #[trigger] n.rs.store(k) == m.rs.store(k)
         &&& forall|k: PacketKind| #[trigger] n.rs.pieces(k) == m.rs.pieces(k)
         &&& n.rs.clock() == m.rs.clock()
@@ -131,6 +136,12 @@ impl Connection {
         assert(n.crypto_out()) by {
             assert forall|k: PacketKind| #[trigger] n.crypto_fits(k) && n.lc.phase_spec() is Open implies !n.crypto_due(k) by {
                 assert(m.crypto_fits(k));
+            }
+        }
+        assert(n.paths_out()) by {
+            assert forall|p: PathId| #[trigger] n.path_owes(p) && n.lc.phase_spec() is Open && n.complete implies !n.path_fits(p) by {
+                assert(m.path_owes(p));
+                assert(n.path_packet_len(p, 4) == m.path_packet_len(p, 4));
             }
         }
         assert(n.done_state() == m.done_state());

@@ -116,8 +116,8 @@ history that showed the hole:
 - `acks`: MM-78 (`lemma_acks_without_end_rejects`). `ends`: MM-80 (`lemma_move_ignored_rejects`), MM-81 (`lemma_close_unreadable_rejects`).
   `goaway`: MM-82 (`lemma_rejected_is_owed_rejects`). `closed`: MM-85 (`lemma_sent_after_all_acked_rejects`). `retry`: MM-92 (`lemma_known_key_rejects`).
 
-Closed in the statement is not proved of the server. MM-90's duty, a challenge to the path the client left, is an open obligation: ours skips it where
-that path is not validated yet or the turn's challenges are used up (carryover `mm-left-path`). MM-92's `key_drawn` is proved: `Server::boot`, `turn`,
+Closed in the statement is not proved of the server. MM-90's duty, a challenge to the path the client left, is an open obligation: quic now owes
+and sends it at every move, and the lift to the lives is what is left (carryover `mm-left-path`). MM-92's `key_drawn` is proved: `Server::boot`, `turn`,
 `stop` and `part` ensure it.
 
 Rows marked proved, by reading (2026-12-22): T1 has no gap I found (the wait comes before the clock read, and all of a turn has

@@ -16,6 +16,10 @@ use quic::route::{count_of, drop_id, find_key, keys_unique, member, table_wf, MA
 #[cfg(verus_keep_ghost)]
 use quic::api::route::route_step_apply;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::route_spec;
+#[cfg(verus_keep_ghost)]
+use quic::stateless::rfc_reset_dcid;
+#[cfg(verus_keep_ghost)]
 use quic::route::lemma_drop_find;
 #[cfg(verus_keep_ghost)]
 use quic::header::rfc_long_header;
@@ -926,6 +930,31 @@ pub proof fn lemma_routes_q<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, w: Spe
             assert(no_adds(qlog(v.slots[x].q)) && S::cid_clean(v.slots[x].q));
         } else {
             assert(S::cid_clean(v.slots[c].q));
+        }
+    }
+}
+
+/// A datagram the table drops names no connection ID a slot has issued: each one is routed (N12), so the table would
+/// have found it.
+pub proof fn lemma_unissued<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>)
+    requires
+        routes_ok::<S>(v.slots, v.route),
+        slots_at(v),
+        route_spec(v.route, d) == quic::route::SpecRoute::Drop,
+        rfc_reset_dcid(d) is Some,
+    ensures
+        unissued(v, rfc_reset_dcid(d)->Some_0),
+{
+    let x = rfc_reset_dcid(d)->Some_0;
+    reveal(routes_ok);
+    assert(find_key(v.route.cids, x) is None);
+    assert forall|c: ConnId| #[trigger] v.slots.contains_key(c) implies !quictls::api::qs_issued(v.slots[c].q).contains(
+        x,
+    ) by {
+        if quictls::api::qs_issued(v.slots[c].q).contains(x) {
+            assert(no_adds(qlog(v.slots[c].q)) && S::cid_clean(v.slots[c].q));
+            S::lemma_issued_routed(v.slots[c].q, v.cfg.reset_key, x);
+            assert(S::cid_routed(v.slots[c].q).contains(x));
         }
     }
 }

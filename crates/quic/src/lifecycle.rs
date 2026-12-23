@@ -303,14 +303,8 @@ pub open spec fn phase_le(a: Phase, b: Phase) -> bool {
     phase_rank(a) <= phase_rank(b)
 }
 
-// §11: a stateless reset is for a connection with no state; this one keeps its state in
-// Closing and Draining.
-//= https://www.rfc-editor.org/rfc/rfc9000#section-11
-//= type=exception
-//= reason=We never send a Stateless Reset.
-//# A
-//# stateless reset MUST NOT be used by an endpoint that has the state
-//# necessary to send a frame on the connection.
+// §11: a stateless reset is for a connection with no state; this one keeps its state, and its
+// connection IDs routed, in Closing and Draining (conn/cid_route.rs; shell's `unmatched_ok`).
 /// The connection's lifecycle. `budget` counts only the closing state's own receives and
 /// repeat sends; the first CONNECTION_CLOSE is covered by the connection's budget (3d2).
 pub struct Lifecycle {

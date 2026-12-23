@@ -39,21 +39,21 @@ pub open spec fn out_sent(w: SpecTlsOut, dv: Seq<SpecTlsEvent>) -> SpecTlsOut
 
 /// Each level of `a` begins `b`'s.
 pub open spec fn out_prefix(a: SpecTlsOut, b: SpecTlsOut) -> bool {
-    a.i.is_prefix_of(b.i) && a.h.is_prefix_of(b.h)
+    a.i.is_prefix_of(b.i) && a.h.is_prefix_of(b.h) && a.key == b.key
 }
 
 /// Whatever became of the connection, what it was given to send begins what TLS's record has: a close cuts the flight
 /// short, and nothing else is ever sent.
 #[verifier::opaque]
 pub open spec fn qsg_out_ok(c: SpecConn, w: SpecHsWire) -> bool {
-    out_prefix(c.v_tls_out(), tls_out_of(w))
+    out_prefix(c.v_tls_out(), tls_out_of(w, c.v_tls_out().key))
 }
 
 /// An open connection was given the whole of it, and completes the handshake with TLS. Until TLS leaves its ClientHello phases it gave no handshake secrets,
 /// so the connection processed no Handshake packet, and both handshake spaces are live for the flight to come.
 #[verifier::opaque]
 pub open spec fn qsg_out_open(c: SpecConn, t: SpecTls) -> bool {
-    &&& c.v_tls_out() == tls_out_of(t.wire)
+    &&& c.v_tls_out() == tls_out_of(t.wire, c.v_tls_out().key)
     &&& c.live.complete == (t.wire.out is Done)
     &&& spec_rank(t.hs.phase) > 1 ==> t.wire.hs is None && hs_quiet(c)
 }
@@ -73,7 +73,7 @@ pub open spec fn has_send(dv: Seq<SpecTlsEvent>) -> bool {
 /// record, and they come while both handshake spaces are live and stay so; its `Complete` is the record's end.
 #[verifier::opaque]
 pub open spec fn events_out(c: SpecConn, t: SpecTls, dv: Seq<SpecTlsEvent>) -> bool {
-    &&& out_sent(c.v_tls_out(), dv) == tls_out_of(t.wire)
+    &&& out_sent(c.v_tls_out(), dv) == tls_out_of(t.wire, c.v_tls_out().key)
     &&& has_send(dv) || spec_rank(t.hs.phase) > 1 ==> hs_quiet(c) && no_complete(dv, 0)
     &&& spec_rank(t.hs.phase) > 1 ==> t.wire.hs is None
     &&& (t.wire.out is Done) == (c.live.complete || !no_complete(dv, 0))
@@ -141,9 +141,9 @@ proof fn lemma_complete_step(dv: Seq<SpecTlsEvent>, i: int)
 }
 
 /// TLS's record over a batch is its `Send`s appended, its end a `Complete`, and the handshake secrets come only as `Secrets`.
-pub proof fn lemma_wire_out(w: SpecHsWire, dv: Seq<SpecTlsEvent>)
+pub proof fn lemma_wire_out(w: SpecHsWire, key: Seq<u8>, dv: Seq<SpecTlsEvent>)
     ensures
-        tls_out_of(wire_events(w, dv)) == out_sent(tls_out_of(w), dv),
+        tls_out_of(wire_events(w, dv), key) == out_sent(tls_out_of(w, key), dv),
         (forall|k: int| 0 <= k < dv.len() ==> !(#[trigger] dv[k] is Secrets)) ==> wire_events(w, dv).hs == w.hs,
         wire_events(w, dv).out == if no_complete(dv, 0) { w.out } else { SpecHsOut::Done },
         wire_events(w, dv).hs is Some ==> w.hs is Some || v_spec_key_events(dv).0,
@@ -151,7 +151,7 @@ pub proof fn lemma_wire_out(w: SpecHsWire, dv: Seq<SpecTlsEvent>)
 {
     if dv.len() > 0 {
         let p = dv.drop_last();
-        lemma_wire_out(w, p);
+        lemma_wire_out(w, key, p);
         assert(forall|k: int| 0 <= k < p.len() ==> p[k] == dv[k]);
         assert(dv.last() == dv[dv.len() - 1]);
         lemma_complete_step(dv, dv.len() - 1);
@@ -176,7 +176,7 @@ pub proof fn lemma_call_ends(t0: SpecTls, l: Level, data: Seq<u8>, rand: Seq<u8>
         tls_next(t0, l, data, rand).wire.hs is Some ==> t0.wire.hs is Some || v_spec_key_events(dv).0,
         tls_next(t0, l, data, rand).wire.out is Done ==> t0.wire.out is Done || v_spec_key_events(dv).1,
 {
-    lemma_wire_out(wire_rx(t0.wire, l, data, rand), dv);
+    lemma_wire_out(wire_rx(t0.wire, l, data, rand), Seq::empty(), dv);
 }
 
 /// The clauses `QuicServerApi::lemma_wf` states.
@@ -189,7 +189,7 @@ pub proof fn lemma_out_wf(v: SpecQuicServer)
     ensures
         v_tls_sent(v),
         tp_told(v.h3s.conn, v.tls),
-        v.h3s.conn.v_phase_spec() is Open ==> v.h3s.conn.v_tls_out() == tls_out_of(v.tls.wire) && (v.h3s.conn.v_live(
+        v.h3s.conn.v_phase_spec() is Open ==> v.h3s.conn.v_tls_out() == tls_out_of(v.tls.wire, v.h3s.conn.v_tls_out().key) && (v.h3s.conn.v_live(
             PacketKind::OneRtt,
         ) <==> v.tls.wire.out is Done),
 {
@@ -200,7 +200,7 @@ pub proof fn lemma_out_wf(v: SpecQuicServer)
     lemma_unfold_v_tls_out(c);
     lemma_unfold_v_out_log(c);
     lemma_unfold_v_live(c, PacketKind::OneRtt);
-    lemma_log_prefix(c.out_log, c.tls_out, tls_out_of(v.tls.wire));
+    lemma_log_prefix(c.out_log, c.tls_out, tls_out_of(v.tls.wire, c.tls_out.key));
 }
 
 /// `qsg_out_ok` and `qsg_tp_ok` over a step that leaves what TLS wrote and the transport parameters.
@@ -281,7 +281,7 @@ pub proof fn lemma_send_live(c: SpecConn, o: SpecConn, t: SpecTls, dv: Seq<SpecT
         spaces_kept(c),
     ensures
         c.v_live(level_kind(l)),
-        out_prefix(c.v_tls_out().wrote(level_kind(l), data), tls_out_of(t.wire)),
+        out_prefix(c.v_tls_out().wrote(level_kind(l), data), tls_out_of(t.wire, c.v_tls_out().key)),
 {
     reveal(events_out);
     reveal(batch_out);
@@ -402,8 +402,8 @@ pub proof fn lemma_out_called(c: SpecConn, t0: SpecTls, l: Level, data: Seq<u8>,
     reveal(qsg_out_open);
     reveal(events_out);
     if let Ok(dv) = r {
-        lemma_wire_out(w, dv);
-        assert(tls_out_of(w) == tls_out_of(t0.wire));
+        lemma_wire_out(w, c.v_tls_out().key, dv);
+        assert(tls_out_of(w, c.v_tls_out().key) == tls_out_of(t0.wire, c.v_tls_out().key));
         lemma_sent_prefix(c.v_tls_out(), dv, 0);
         lemma_called_sends(t0, l, data, rand);
     }

@@ -20,6 +20,8 @@
 //!   poll took a fresh log (each `Add` of a CID not routed at its point: `cid_clean`, which the shell's fresh draws
 //!   keep), the updates are valid: each `Remove` unroutes a routed CID and at most `PER_CONN` are routed after every
 //!   update (`route_valid`). `accept` starts with none, clean; no other call moves them.
+//! - N12 `lemma_issued_routed`: a connection ID the connection has issued, retired or not, is one of `cid_routed` once
+//!   its log is polled, so a Stateless Reset is never made for it (`lemma_unissued`, RFC 9000 §11, §21.11).
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -52,7 +54,7 @@ verus! {
 pub const QS_EVENTS_CAP: u64 = 0x10_0150;
 
 /// The CID log one poll takes, at most `CID_UPDATES_CAP` (`QuicServerApi::lemma_wf`).
-pub const UPDATES_CAP: u64 = 34;
+pub const UPDATES_CAP: u64 = 18;
 
 /// The updates one poll returns: the log and at most `2 * PEER_CID_CAP` token updates (`polled_out`).
 pub const POLL_OUT_CAP: u64 = UPDATES_CAP + 2 * quic::cid::PEER_CID_CAP;
@@ -68,7 +70,7 @@ pub open spec fn no_adds(l: Seq<CidUpdate>) -> bool {
 
 /// N9's ranges of one 129-byte part.
 pub open spec fn part_ranges(part: Seq<u8>) -> Seq<Seq<u8>> {
-    Seq::new(4, |m: int| part.subrange(24 * m, 24 * m + 24).subrange(0, 8))
+    Seq::new(4, |m: int| part.subrange(24 * m, 24 * m + 8))
 }
 
 /// N9's ranges of a call's random input: the connection's part, the refeed's, the completion's.
@@ -222,6 +224,17 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
                 prog,
             ) || quictls::api::qs_reset_step(old, d, now, new, ev) || transmit_step(old, now, new, p, o) || shell_sent(old, new) ==> Self::cid_routed(new)
                 == Self::cid_routed(old) && Self::cid_clean(new) == Self::cid_clean(old),
+    ;
+
+    /// N12.
+    proof fn lemma_issued_routed(v: SpecQuicServer, key: Seq<u8>, x: Seq<u8>)
+        requires
+            quictls::api::qs_resets_with(v, key),
+            Self::cid_clean(v),
+            no_adds(qlog(v)),
+            quictls::api::qs_issued(v).contains(x),
+        ensures
+            Self::cid_routed(v).contains(x),
     ;
 }
 

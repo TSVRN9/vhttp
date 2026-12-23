@@ -10,6 +10,8 @@ use crate::smallq::SmallQ;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::p10a::first_evictable;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::path_run::{lemma_ran_new, lemma_ran_same, lemma_ran_step, path_ran};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::evict::{path_id_max, path_slot, paths_replace, slot_free};
 use crate::amp::*;
 #[allow(unused_imports)]
@@ -297,6 +299,7 @@ pub open spec fn challenge_taken(o: SpecPath, c: SpecPath, y: Seq<u8>) -> bool {
     exists|a: [u8; 8]| a@ == y && c == (SpecPath {
         responses: if o.responses.len() < MAX_RESPONSES { o.responses.push(a) } else { o.responses },
         challenges_rcvd: #[trigger] o.challenges_rcvd.push(a),
+        amp_trace: o.amp_trace.push(AmpEv::Challenged(a)),
         ..o
     })
 }
@@ -319,6 +322,8 @@ pub open spec fn response_data(o: Paths, c: Paths, a: [u8; 8]) -> bool {
 
 pub open spec fn path_ok(p: SpecPath) -> bool {
     &&& amp_ok(p.amp_trace)
+    // Its state is what its history says, and its history is allowed (RFC 9000 §8, §9).
+    &&& path_ran(p)
     &&& p.responses.len() <= MAX_RESPONSES
     &&& is_subseq(p.responses_taken + p.responses, p.challenges_rcvd)
     &&& (p.state is Validated) == validated_in(p.amp_trace)
@@ -1035,6 +1040,7 @@ impl Paths {
             assert(p@.amp_trace.len() == 0);
             assert(!validated_in(p@.amp_trace));
             assert(p@ =~= fresh_path(id));
+            lemma_ran_new(p@);
         }
         p
     }
@@ -1434,6 +1440,8 @@ impl Paths {
         proof {
             let t = a.paths@[i as int].amp.trace();
             assert(t.push(AmpEv::Recv(n as nat)).drop_last() =~= t);
+            assert(path_wf(a.paths@[i as int]));
+            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Recv(n as nat));
             Paths::lemma_set(a, *self, i as int);
         }
     }
@@ -1483,6 +1491,7 @@ impl Paths {
         proof {
             let t = a.paths@[i as int].amp.trace();
             assert(t.push(AmpEv::Sent(n as nat)).drop_last() =~= t);
+            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Sent(n as nat));
             Paths::lemma_set(a, *self, i as int);
         }
     }
@@ -1530,6 +1539,7 @@ impl Paths {
         proof {
             let t = a.paths@[i as int].amp.trace();
             assert(t.push(AmpEv::Validated).drop_last() =~= t);
+            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Validated);
             Paths::lemma_set(a, *self, i as int);
         }
     }
@@ -1555,6 +1565,7 @@ impl Paths {
                     old(self).path(id).responses
                 },
                 challenges_rcvd: old(self).path(id).challenges_rcvd.push(data),
+                amp_trace: old(self).path(id).amp_trace.push(AmpEv::Challenged(data)),
                 ..old(self).path(id)
             }),
     {
@@ -1578,7 +1589,9 @@ impl Paths {
             }
         }
         self.paths[i].challenges_rcvd = Ghost(c.push(data));
+        self.paths[i].amp.note(Ghost(AmpEv::Challenged(data)));
         proof {
+            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Challenged(data));
             Paths::lemma_set(a, *self, i as int);
         }
     }
@@ -1606,6 +1619,7 @@ impl Paths {
                 &&& final(self).path(id) == (SpecPath {
                     responses: old(self).path(id).responses.drop_first(),
                     responses_taken: old(self).path(id).responses_taken.push(x),
+                    amp_trace: old(self).path(id).amp_trace.push(AmpEv::Echoed(x)),
                     ..old(self).path(id)
                 })
             },
@@ -1623,9 +1637,11 @@ impl Paths {
         let ghost r0 = self.paths[i as int].responses@;
         let x = self.paths[i].responses.pop_front();
         self.paths[i].responses_taken = Ghost(t.push(x));
+        self.paths[i].amp.note(Ghost(AmpEv::Echoed(x)));
         proof {
             assert(t.push(x) + r0.drop_first() =~= t + r0);
             assert(self.paths@[i as int].responses@ =~= r0.drop_first());
+            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Echoed(x));
             Paths::lemma_set(a, *self, i as int);
         }
         Some(x)
@@ -1658,6 +1674,7 @@ impl Paths {
                     old(self).path(id).state
                 },
                 chals: old(self).path(id).chals.push((slice, data@)),
+                amp_trace: old(self).path(id).amp_trace.push(AmpEv::Started { data, now }),
                 ..old(self).path(id)
             }),
     {
@@ -1672,7 +1689,9 @@ impl Paths {
         if let PathState::Unvalidated = self.paths[i].state {
             self.paths[i].state = PathState::Validating;
         }
+        self.paths[i].amp.note(Ghost(AmpEv::Started { data, now }));
         proof {
+            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Started { data, now });
             Paths::lemma_set(a, *self, i as int);
         }
     }
@@ -1701,6 +1720,7 @@ impl Paths {
                 &&& final(self).path(id) == (SpecPath {
                     owed: false,
                     challenge: Some((d, now, padded)),
+                    amp_trace: old(self).path(id).amp_trace.push(AmpEv::Asked { data: d, padded, now }),
                     ..old(self).path(id)
                 })
             },
@@ -1718,7 +1738,9 @@ impl Paths {
             Some((d, _, _)) => {
                 self.paths[i].challenge = Some((d, now, padded));
                 self.paths[i].challenge_owed = false;
+                self.paths[i].amp.note(Ghost(AmpEv::Asked { data: d, padded, now }));
                 proof {
+                    lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Asked { data: d, padded, now });
                     Paths::lemma_set(a, *self, i as int);
                 }
                 Some(d)
@@ -1754,7 +1776,7 @@ impl Paths {
                 &&& final(self).hist_spec() == hist_note(old(self).hist_spec(), q)
                 &&& final(self).path(q) == (SpecPath {
                     state: PathState::Validated,
-                    amp_trace: old(self).path(q).amp_trace.push(AmpEv::Validated),
+                    amp_trace: old(self).path(q).amp_trace.push(AmpEv::Answered(data)),
                     budget: final(self).path(q).budget,
                     challenge: None,
                     mtu_ok: old(self).path(q).mtu_ok || old(self).path(q).challenge.unwrap().2,
@@ -1788,14 +1810,15 @@ impl Paths {
                             assert(answers(a.paths@[i as int]@, data));
                         }
                         self.note_validated(id);
-                        self.paths[i].amp.validate();
+                        self.paths[i].amp.answered(Ghost(data));
                         self.paths[i].state = PathState::Validated;
                         self.paths[i].challenge = None;
                         self.paths[i].mtu_ok = self.paths[i].mtu_ok || padded;
                         self.paths[i].mtu_failed = false;
                         proof {
                             let t = a.paths@[i as int].amp.trace();
-                            assert(t.push(AmpEv::Validated).drop_last() =~= t);
+                            assert(t.push(AmpEv::Answered(data)).drop_last() =~= t);
+                            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Answered(data));
                             Paths::lemma_set(a, *self, i as int);
                         }
                         return Some(id);
@@ -1840,7 +1863,7 @@ impl Paths {
 
     /// `abandon_at`: path `i`'s challenge given up and its state settled (split for the rlimit).
     #[verifier::spinoff_prover]
-    proof fn lemma_abandoned(a: Paths, b: Paths, i: int)
+    proof fn lemma_abandoned(a: Paths, b: Paths, i: int, e: AmpEv)
         requires
             a.wf(),
             0 <= i < a.paths@.len(),
@@ -1856,6 +1879,7 @@ impl Paths {
                     PathState::Unvalidated
                 },
                 mtu_failed: a.paths@[i]@.mtu_failed || mtu_fail(a.paths@[i]@),
+                amp_trace: a.paths@[i]@.amp_trace.push(e),
                 ..a.paths@[i]@
             }),
             path_wf(b.paths@[i]),
@@ -1890,6 +1914,7 @@ impl Paths {
                     PathState::Unvalidated
                 },
                 mtu_failed: a.path(a.paths@[i].id).mtu_failed || mtu_fail(a.path(a.paths@[i].id)),
+                amp_trace: a.path(a.paths@[i].id).amp_trace.push(e),
                 ..a.path(a.paths@[i].id)
             }),
             b.timed_count() < a.timed_count(),
@@ -1939,6 +1964,7 @@ impl Paths {
                     PathState::Unvalidated
                 },
                 mtu_failed: old(self).path(q).mtu_failed || mtu_fail(old(self).path(q)),
+                amp_trace: old(self).path(q).amp_trace.push(AmpEv::Expired { now, pto_us }),
                 ..old(self).path(q)
             }),
             final(self).timed_count() < old(self).timed_count(),
@@ -1961,8 +1987,10 @@ impl Paths {
                 self.paths[i].state = PathState::Unvalidated;
             },
         }
+        self.paths[i].amp.note(Ghost(AmpEv::Expired { now, pto_us }));
         proof {
-            Paths::lemma_abandoned(a, *self, i as int);
+            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Expired { now, pto_us });
+            Paths::lemma_abandoned(a, *self, i as int, AmpEv::Expired { now, pto_us });
         }
         id
     }
@@ -2035,6 +2063,7 @@ impl Paths {
                         PathState::Unvalidated
                     },
                     mtu_failed: old(self).path(q).mtu_failed || mtu_fail(old(self).path(q)),
+                    amp_trace: old(self).path(q).amp_trace.push(AmpEv::Expired { now, pto_us }),
                     ..old(self).path(q)
                 })
                 &&& final(self).timed_count() < old(self).timed_count()
@@ -2243,6 +2272,7 @@ impl Paths {
         };
         self.paths[i].dcids = Ghost(dcid_set(a.path(id), opt_slice_view(d), rec).dcids);
         proof {
+            lemma_ran_same(a.paths@[i as int]@, self.paths@[i as int]@);
             Paths::lemma_set(a, *self, i as int);
         }
     }
@@ -2287,6 +2317,7 @@ impl Paths {
         self.paths[i].peer_dcids = Ghost(a.path(id).peer_dcids.push(d@));
         proof {
             assert(a.path(id).peer_dcids.push(d@).last() == d@);
+            lemma_ran_same(a.paths@[i as int]@, self.paths@[i as int]@);
             Paths::lemma_set(a, *self, i as int);
         }
     }

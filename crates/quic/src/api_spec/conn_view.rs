@@ -112,7 +112,7 @@ pub struct SpecCids {
     pub peer_cids: PeerCids,
     pub cid_updates: Seq<CidUpdate>,
     pub tokens_registered: Seq<[u8; 16]>,
-    /// N9 (conn/cid_log.rs): the CIDs issued, each with its reset token; how many a poll has taken, the unpolled original DCID.
+    /// N9 (conn/cid_log.rs): the CIDs issued, how many a poll has taken, the unpolled original DCID.
     pub issued_g: Seq<Seq<u8>>,
     pub add_mark: nat,
     pub od_add: Seq<Seq<u8>>,
@@ -141,6 +141,8 @@ pub struct SpecConn {
     /// The recovery by its D18 view (`RecSpaces::view`; CONN-IF, ruling QC6A2-R10: `conn_has_backlog` and
     /// `backlog_step`'s progress read its backlog). No frame names it. `Some` on every connection (QC-6b).
     pub rs: Option<SpecRecovery>,
+    /// Every step loss recovery took (RFC 9002; `ld_run`), which led to `rs` (`conn_ld_ok`).
+    pub ld: super::ld_run::LdRun,
 }
 
 } // verus!

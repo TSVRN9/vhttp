@@ -72,13 +72,20 @@ spec fn in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p: S
     this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)
 }
 
+/// What the last packet's ACK frames decided is done, or nothing more is asked of the connection.
+#[verifier::opaque]
+pub open spec fn may_go_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    settled(h, cfg, l, a) || ending(h, cfg, l, a)
+}
+
 proof fn lemma_opened_in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
     requires
         a.len() > 0 && !(a.last() is Gone),
     ensures
-        act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }) == (in_time(h, cfg, l, a, at, p) && opened_ok(h, cfg, l, a, at, off, gen, seen, p)),
+        act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }) == (may_go_on(h, cfg, l, a) && in_time(h, cfg, l, a, at, p) && opened_ok(h, cfg, l, a, at, off, gen, seen, p)),
 {
     reveal(in_time);
+    reveal(may_go_on);
 }
 
 proof fn lemma_not_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
@@ -125,6 +132,7 @@ pub proof fn lemma_kept_packet_lost_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         a.len() > 0 && !(a.last() is Gone),
         p.kind is OneRtt,
         !hs_complete(h, cfg, l, before_tick(a)),
+        may_go_on(h, cfg, l, a),
         opened_ok(h, cfg, l, a, at, off, gen, seen, p),
     ensures
         act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),

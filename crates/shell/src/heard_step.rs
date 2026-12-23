@@ -397,7 +397,7 @@ pub proof fn lemma_told_first(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8
         begins(h, l, l.acts[0]),
         l.tp == tp,
         l.out == Map::<u64, Seq<u8>>::empty(),
-        l.tokens == vstd::imap::IMap::<u64, (int, int)>::empty(),
+        l.ids == vstd::imap::IMap::<u64, (int, int)>::empty(),
         l.chals == vstd::imap::IMap::<(int, int), Addr>::empty(),
         rx_acts(l.acts, at),
         forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tls { rand, .. } ==> rand == r),
@@ -428,7 +428,7 @@ pub proof fn lemma_told_first(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8
         odcid: od,
         tp,
         out: Map::empty(),
-        tokens: vstd::imap::IMap::empty(),
+        ids: vstd::imap::IMap::empty(),
         chals: vstd::imap::IMap::empty(),
         acts: xs,
     };
@@ -617,7 +617,9 @@ pub proof fn lemma_stash_kept(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map
 {
     if let Some(d) = stashed(b) {
         let at = choose|at: int| #[trigger] held_at(h, o, j, d, at);
-        assert(o.dom().contains(at) && o2.dom().contains(at) && o2[at] == o[at]);
+        assert(held_at(h, o, j, d, at));
+        assert(o.dom().contains(at));
+        assert(o2.dom().contains(at) && o2[at] == o[at]);
         assert(h2[at] == h[at]);
         assert(held_at(h2, o2, j, d, at));
     }

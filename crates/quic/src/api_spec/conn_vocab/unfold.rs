@@ -616,7 +616,7 @@ pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPl
                 && this.v_closed_for(o, ps, took, e, c))
             &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> o.v_live(ps[i].kind) && !o.v_recv(ps[i].kind).received_pns().contains(
                 ps[i].pn,
-            ) && (ps[i].dcid == o.v_odcid_spec() || cids_of(this.cids.issued_g).contains(ps[i].dcid))
+            ) && (ps[i].dcid == o.v_odcid_spec() || this.cids.issued_g.contains(ps[i].dcid))
             &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
                 && ps[i].pn == ps[j].pn)
             &&& this.v_phase_spec() is Open ==> forall|k: PacketKind| carries_also(
@@ -1022,12 +1022,68 @@ pub proof fn lemma_unfold_v_owed_clear(this: SpecConn)
 {
 }
 
+/// `v_path_fits`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_path_fits(this: SpecConn, q: PathId)
+    ensures
+        this.v_path_fits(q) == ({
+            match this.rs {
+                Some(v) => {
+                    let room = crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(q));
+                    &&& this.paths.paths.path(q).dcid is Some
+                    &&& v.space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0
+                    &&& v.records_total < crate::api::recovery::MAX_RECORDS
+                    &&& if this.paths.paths.budget_spec(q) >= 1200 {
+                        room >= 1200
+                    } else {
+                        &&& !this.paths.paths.mtu_failed_spec(q)
+                        &&& this.v_path_packet_len(q, 4) <= this.paths.paths.budget_spec(q)
+                        &&& this.v_path_packet_len(q, 4) <= room
+                    }
+                },
+                None => false,
+            }
+        }),
+{
+}
+
+/// `v_path_owes`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_path_owes(this: SpecConn, q: PathId)
+    ensures
+        this.v_path_owes(q) == ({
+            this.paths.paths.has(q) && (this.paths.paths.path(q).owed || this.paths.paths.path(q).responses.len() > 0)
+        }),
+{
+}
+
+/// `v_path_packet_len`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_path_packet_len(this: SpecConn, q: PathId, n: nat)
+    ensures
+        this.v_path_packet_len(q, n) == ({
+            let p = this.paths.paths.path(q);
+            (1 + p.dcid->0.len() + n + 9 * v_n_path_frames(p) + AEAD_TAG_LEN) as nat
+        }),
+{
+}
+
 /// `v_paths_kept`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_paths_kept(this: SpecConn, o: SpecConn)
     ensures
         this.v_paths_kept(o) == ({
             this.paths.paths == o.paths.paths
+        }),
+{
+}
+
+/// `v_paths_out`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_paths_out(this: SpecConn)
+    ensures
+        this.v_paths_out() == ({
+            this.lc.lc.phase_spec() is Open && this.live.complete ==> forall|q: PathId| #[trigger] this.v_path_owes(q) ==> !this.v_path_fits(q)
         }),
 {
 }
@@ -1299,7 +1355,7 @@ pub proof fn lemma_unfold_v_refused_new(this: SpecConn, o: SpecConn, ps: Seq<Spe
         this.v_refused_new(o, ps, took, h) == ({
             &&& o.v_live(h.kind)
             &&& !o.v_recv(h.kind).received_pns().contains(h.pn)
-            &&& h.dcid == o.v_odcid_spec() || cids_of(this.cids.issued_g).contains(h.dcid)
+            &&& h.dcid == o.v_odcid_spec() || this.cids.issued_g.contains(h.dcid)
             &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind == h.kind && ps[i].pn == h.pn)
         }),
 {
@@ -1369,6 +1425,16 @@ pub proof fn lemma_unfold_v_rx_measure(this: SpecConn)
     ensures
         this.v_rx_measure() == ({
             this.v_streams_measure() + this.v_dead_measure() + this.v_open_weight() + this.v_ctx_weight()
+        }),
+{
+}
+
+/// `v_rx_paths`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_rx_paths(this: SpecConn, old: SpecConn, len: nat, rand: Seq<u8>)
+    ensures
+        this.v_rx_paths(old, len, rand) == ({
+            RxPaths { a: old.paths.paths, b: this.paths.paths, hs: old.hs.hs_path, len, rand }
         }),
 {
 }
@@ -1777,6 +1843,16 @@ pub proof fn lemma_unfold_v_drained_kept(c: SpecConn, o: SpecConn)
     ensures
         v_drained_kept(c, o) == ({
             forall|k: PacketKind| #[trigger] v_crypto_drained(o, k) ==> v_crypto_drained(c, k)
+        }),
+{
+}
+
+/// `v_n_path_frames`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_n_path_frames(a: SpecPath)
+    ensures
+        v_n_path_frames(a) == ({
+            a.responses.len() + if a.owed { 1nat } else { 0 }
         }),
 {
 }

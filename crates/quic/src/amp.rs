@@ -6,14 +6,26 @@ use vstd::prelude::*;
 
 verus! {
 
-/// One event in a connection's life, for the amplification limit.
+/// One event of a path (`api_spec/path_run.rs` folds them; the amplification limit reads the first four).
 pub enum AmpEv {
     /// A datagram of this many bytes was received and attributed to the connection.
     Recv(nat),
     /// This many bytes were sent.
     Sent(nat),
-    /// The client's address was validated.
+    /// The handshake validated the client's address (§8.1).
     Validated,
+    /// A PATH_RESPONSE with this data answered the path's challenge: the address is validated (§8.2.3).
+    Answered([u8; 8]),
+    /// A PATH_CHALLENGE with this data arrived on the path.
+    Challenged([u8; 8]),
+    /// A PATH_RESPONSE with this data went out on the path.
+    Echoed([u8; 8]),
+    /// A validation of the path started with this data, drawn at `now`.
+    Started { data: [u8; 8], now: u64 },
+    /// Its PATH_CHALLENGE went out at `now`, `padded` in a datagram of at least 1200 bytes.
+    Asked { data: [u8; 8], padded: bool, now: u64 },
+    /// It was given up at `now`, `pto_us` being the PTO then (§8.2.4).
+    Expired { now: u64, pto_us: u64 },
 }
 
 pub open spec fn recv_sum(t: Seq<AmpEv>) -> nat
@@ -45,7 +57,7 @@ pub open spec fn sent_sum(t: Seq<AmpEv>) -> nat
 pub open spec fn validated_in(t: Seq<AmpEv>) -> bool
     decreases t.len(),
 {
-    t.len() > 0 && (t.last() is Validated || validated_in(t.drop_last()))
+    t.len() > 0 && (t.last() is Validated || t.last() is Answered || validated_in(t.drop_last()))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
@@ -289,6 +301,46 @@ impl AmpBudget {
             let u = t.push(AmpEv::Validated);
             assert(u.drop_last() =~= t);
             lemma_amp_push(t, AmpEv::Validated);
+        }
+    }
+
+    /// A PATH_RESPONSE with `data` validated the address (§8.2.3).
+    pub fn answered(&mut self, Ghost(data): Ghost<[u8; 8]>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).trace() == old(self).trace().push(AmpEv::Answered(data)),
+            amp_ok(final(self).trace()),
+    {
+        let ghost t = self.trace@;
+        self.validated = true;
+        self.trace = Ghost(t.push(AmpEv::Answered(data)));
+        proof {
+            let u = t.push(AmpEv::Answered(data));
+            assert(u.drop_last() =~= t);
+            lemma_amp_push(t, AmpEv::Answered(data));
+        }
+    }
+
+    /// An event of the path that moves no byte count and validates nothing.
+    pub fn note(&mut self, Ghost(e): Ghost<AmpEv>)
+        requires
+            old(self).wf(),
+            !(e is Recv) && !(e is Sent) && !(e is Validated) && !(e is Answered),
+        ensures
+            final(self).wf(),
+            final(self).trace() == old(self).trace().push(e),
+            final(self).budget_spec() == old(self).budget_spec(),
+            validated_in(final(self).trace()) == validated_in(old(self).trace()),
+            amp_ok(final(self).trace()),
+    {
+        let ghost t = self.trace@;
+        self.trace = Ghost(t.push(e));
+        proof {
+            assert(t.take(t.len() as int) =~= t);
+            assert(t.push(e).drop_last() =~= t);
+            lemma_amp_push(t, e);
         }
     }
 

@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_done, acked_largest, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, cids_of, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_in_datagram, frames_drawn, has_eliciting_initial, initial_padded, known_path, later, mtu_failed_frames, one_if, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
+use crate::conn::{acked_done, acked_largest, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_in_datagram, frames_drawn, has_eliciting_initial, initial_padded, known_path, later, mtu_failed_frames, one_if, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -494,7 +494,7 @@ impl SpecConn {
             && self.v_closed_for(o, ps, took, e, c))
         &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> o.v_live(ps[i].kind) && !o.v_recv(ps[i].kind).received_pns().contains(
             ps[i].pn,
-        ) && (ps[i].dcid == o.v_odcid_spec() || cids_of(self.cids.issued_g).contains(ps[i].dcid))
+        ) && (ps[i].dcid == o.v_odcid_spec() || self.cids.issued_g.contains(ps[i].dcid))
         &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
             && ps[i].pn == ps[j].pn)
         &&& self.v_phase_spec() is Open ==> forall|k: PacketKind| carries_also(
@@ -523,7 +523,7 @@ impl SpecConn {
         self.hs.hs_done
     }
 
-    /// What was drawn for each of our connection IDs, by sequence number: the ID, then its reset token.
+    /// Our connection IDs as they were drawn, by sequence number.
     pub closed spec fn v_draws_spec(&self) -> Seq<Seq<u8>> {
         self.cids.issued_g
     }
@@ -779,9 +779,51 @@ impl SpecConn {
         &&& self.streams.streams matches Some(s) ==> s.tx_clear()
     }
 
+    /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200
+    /// bytes, or where §8.1's budget is less the packet's own (at the longest packet number), within the budget, the
+    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2).
+    pub closed spec fn v_path_fits(&self, q: PathId) -> bool {
+        match self.rs {
+            Some(v) => {
+                let room = crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(q));
+                &&& self.paths.paths.path(q).dcid is Some
+                &&& v.space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0
+                &&& v.records_total < crate::api::recovery::MAX_RECORDS
+                &&& if self.paths.paths.budget_spec(q) >= 1200 {
+                    room >= 1200
+                } else {
+                    &&& !self.paths.paths.mtu_failed_spec(q)
+                    &&& self.v_path_packet_len(q, 4) <= self.paths.paths.budget_spec(q)
+                    &&& self.v_path_packet_len(q, 4) <= room
+                }
+            },
+            None => false,
+        }
+    }
+
+    /// Path `q` is owed a PATH_RESPONSE or a PATH_CHALLENGE.
+    pub closed spec fn v_path_owes(&self, q: PathId) -> bool {
+        self.paths.paths.has(q) && (self.paths.paths.path(q).owed || self.paths.paths.path(q).responses.len() > 0)
+    }
+
+    /// The length of the 1-RTT packet of PATH frames owed on `q`, with packet number length `n`.
+    pub closed spec fn v_path_packet_len(&self, q: PathId, n: nat) -> nat {
+        let p = self.paths.paths.path(q);
+        (1 + p.dcid->0.len() + n + 9 * v_n_path_frames(p) + AEAD_TAG_LEN) as nat
+    }
+
     /// The path table is `o`'s.
     pub closed spec fn v_paths_kept(&self, o: SpecConn) -> bool {
         self.paths.paths == o.paths.paths
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
+    //# In response to an apparent migration, endpoints MUST validate the
+    //# previously active path using a PATH_CHALLENGE frame.
+    /// A `poll_transmit` that sends nothing leaves no PATH_CHALLENGE and no PATH_RESPONSE that fits: the challenges a move
+    /// started (`ask_moved`) went out, unless the budget, the window or a missing connection ID holds them.
+    pub closed spec fn v_paths_out(&self) -> bool {
+        self.lc.lc.phase_spec() is Open && self.live.complete ==> forall|q: PathId| #[trigger] self.v_path_owes(q) ==> !self.v_path_fits(q)
     }
 
     /// What the peer's parameters say of its ACK frames (`AckTp`); the defaults (§18.2) until TLS delivers them.
@@ -981,7 +1023,7 @@ impl SpecConn {
     pub closed spec fn v_refused_new(&self, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain) -> bool {
         &&& o.v_live(h.kind)
         &&& !o.v_recv(h.kind).received_pns().contains(h.pn)
-        &&& h.dcid == o.v_odcid_spec() || cids_of(self.cids.issued_g).contains(h.dcid)
+        &&& h.dcid == o.v_odcid_spec() || self.cids.issued_g.contains(h.dcid)
         &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind == h.kind && ps[i].pn == h.pn)
     }
 
@@ -1027,6 +1069,11 @@ impl SpecConn {
     /// twice (a key discard's `retire` moves them to the slot).
     pub closed spec fn v_rx_measure(&self) -> nat {
         self.v_streams_measure() + self.v_dead_measure() + self.v_open_weight() + self.v_ctx_weight()
+    }
+
+    /// The paths' step of a call on a datagram of `len` bytes with the random bytes `rand`, from `old` to `self`.
+    pub closed spec fn v_rx_paths(&self, old: SpecConn, len: nat, rand: Seq<u8>) -> RxPaths {
+        RxPaths { a: old.paths.paths, b: self.paths.paths, hs: old.hs.hs_path, len, rand }
     }
 
     /// The events `on_datagram` owes on `rs` (`RxRecReq`), read from the connection before (`old`) and after (`self`)
@@ -1334,6 +1381,11 @@ pub open spec fn v_crypto_read_len(c: SpecConn, k: PacketKind, max: u64) -> nat 
 /// Every level drained in `o` is drained in `c`.
 pub open spec fn v_drained_kept(c: SpecConn, o: SpecConn) -> bool {
     forall|k: PacketKind| #[trigger] v_crypto_drained(o, k) ==> v_crypto_drained(c, k)
+}
+
+/// How many frames a path is owed.
+pub open spec fn v_n_path_frames(a: SpecPath) -> nat {
+    a.responses.len() + if a.owed { 1nat } else { 0 }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2

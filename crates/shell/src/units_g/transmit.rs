@@ -41,7 +41,7 @@ use crate::wake::{armed, lemma_ready_timer, lemma_transmit_later, ready, sent_la
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[cfg(verus_keep_ghost)]
-use quictls::api::hs_dl_kept;
+use quictls::api::accept_kept;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
@@ -306,7 +306,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& a.v@.slots.contains_key(slot)
         &&& a.slots@[slot as int] matches Some(g0) && g.addrs == g0.addrs && g.hshake == g0.hshake
         &&& self.slots@ == a.slots@.update(slot as int, None)
-        &&& self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.tp == a.tp && self.adm == a.adm
+        &&& self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm
         &&& self.free == a.free && self.route == a.route && self.timers == a.timers && self.backlog == a.backlog
         &&& self.hs == a.hs && self.v == a.v
         &&& g.q.wf()
@@ -314,7 +314,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& S::cid_routed(g.q.view()) == S::cid_routed(s0.q)
         &&& S::cid_clean(g.q.view()) == S::cid_clean(s0.q)
         &&& no_adds(qlog(g.q.view()))
-        &&& hs_dl_kept(s0.q, g.q.view())
+        &&& accept_kept(s0.q, g.q.view())
         &&& 0 <= k <= MAX_POLL_DGRAMS
         &&& now < u64::MAX && ready(s0.q, now) ==> ready(g.q.view(), now)
         &&& g.q.view().v_conn_spec().v_acks_later(now)
@@ -330,7 +330,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         requires
             self.inv(),
             self.v@.slots.contains_key(c),
-            hs_dl_kept(self.v@.slots[c].q, q),
+            accept_kept(self.v@.slots[c].q, q),
         ensures
             c < MAX_CONNS && self.slots@.len() == MAX_CONNS,
             self.timers.wf() && self.timers.cap() == MAX_CONNS,
@@ -340,11 +340,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.slots@[c as int]->Some_0.hshake ==> self.hs >= 1,
             addrs_ok(self.slots@[c as int]->Some_0.addrs, self.v@.slots[c].addrs),
             S::qs_paths(self.v@.slots[c].q).subset_of(self.v@.slots[c].addrs.dom()),
-            hs_at(SpecSlot { q, ..self.v@.slots[c] }),
+            slot_from(self.v@.cfg.reset_key, SpecSlot { q, ..self.v@.slots[c] }),
             self.v@.backlog == ring_view(self.backlog.items()),
     {
         super::impl_units::lemma_hs_cap(self.v@);
-        lemma_slot_hs(self.v@, c, q);
+        lemma_slot_at(self.v@, c, q);
         assert(slot_ok(self.slots@[c as int]->Some_0, self.v@.slots[c]));
         if handshakes(self.v@).contains(c) {
             vstd::set_lib::lemma_len_subset(set![c], handshakes(self.v@));
@@ -438,7 +438,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_ring_popped(mid.backlog.items(), self.backlog.items(), c as u32, false);
             assert(self.slots@ =~= a.slots@.update(slot as int, Some(g1)));
             assert(slot_base(g1, self.v@.slots[slot]));
-            assert(hs_slot_ok(self.v@.slots[slot], slot, self.v@.timers));
+            assert(slot_inv(self.v@.cfg.reset_key, self.v@.slots[slot], slot, self.v@.timers));
             self.lemma_transmit_end(a, slot, Some(g1), chain, paths, now, k as nat, mid.backlog.items(), g0.hshake);
             if now < u64::MAX && ready(s0.q, now) {
                 lemma_ready_timer(g1.q.view(), idx_of(self.timers.view(), c as u32), now);
@@ -477,7 +477,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::cid_routed(final(g).q.view()) == S::cid_routed(s0.q),
             S::cid_clean(final(g).q.view()) == S::cid_clean(s0.q),
             no_adds(qlog(final(g).q.view())),
-            hs_dl_kept(s0.q, final(g).q.view()),
+            accept_kept(s0.q, final(g).q.view()),
             r.0 <= MAX_POLL_DGRAMS,
             r.0 < MAX_POLLS,
             // the timers later than `now` stay so, and the last call leaves the ACK timers later too.
@@ -517,7 +517,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 no_adds(qlog(g.q.view())),
                 now < u64::MAX && ready(s0.q, now) ==> ready(g.q.view(), now),
                 done ==> g.q.view().v_conn_spec().v_acks_later(now),
-                hs_dl_kept(s0.q, g.q.view()),
+                accept_kept(s0.q, g.q.view()),
                 k + polls_left(g.q.view()) <= MAX_POLL_DGRAMS || done && k <= MAX_POLL_DGRAMS,
                 chain.len() == k + 1,
                 paths.len() == k,
@@ -544,7 +544,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     arbitrary(), arbitrary(), arbitrary(), p, out@);
                 S::lemma_issues(a1, g.q.view(), arbitrary(), arbitrary(), now, arbitrary(), arbitrary(), arbitrary(),
                     arbitrary(), arbitrary(), p, out@);
-                quictls::api::lemma_hs_dl(a1, g.q.view());
+                quictls::api::lemma_accept_kept(a1, g.q.view());
                 lemma_tx(a1, now, g.q.view(), p, out@);
                 lemma_transmit_later(a1, now, g.q.view(), p, out@);
                 if p is Some {
@@ -620,7 +620,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             a.inv(),
             a.v@.slots.contains_key(slot),
             self.slots@ == a.slots@.update(slot as int, x),
-            self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.tp == a.tp && self.adm == a.adm,
+            self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm,
             self.route == a.route,
             self.free == a.free,
             x matches Some(g) && slot_base(g, self.v@.slots[slot]) && g.hshake == !self.v@.slots[slot].q.v_conn_spec().v_live(
@@ -652,7 +652,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::cid_routed(chain.last()) == S::cid_routed(a.v@.slots[slot].q),
             S::cid_clean(chain.last()) == S::cid_clean(a.v@.slots[slot].q),
             no_adds(qlog(chain.last())),
-            hs_slot_ok(self.v@.slots[slot], slot, self.v@.timers),
+            slot_inv(a.v@.cfg.reset_key, self.v@.slots[slot], slot, self.v@.timers),
             gh0 == handshakes(a.v@).contains(slot),
             self.hs as int == a.hs as int - (if gh0 { 1int } else { 0int }) + (if !chain.last().v_conn_spec().v_live(
                 PacketKind::OneRtt,

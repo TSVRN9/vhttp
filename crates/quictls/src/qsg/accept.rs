@@ -119,7 +119,7 @@ pub proof fn lemma_accept_pipe(
         c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
         c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
             == 0,
-        c.v_tls_out() == SpecTlsOut::none(),
+        c.v_tls_out() == SpecTlsOut::none(c.v_tls_out().key),
         keys.len() == 3 && keys[1] is None && c.v_phase_spec() is Open ==> hs_quiet(c),
 {
     // The header and packet parses stay atoms: the lemmas below state what this proof uses of them.
@@ -203,7 +203,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         v.tls.hs.phase is Start,
         v.tls.wire == tls::rfc8446::wire_start(),
         rfc_transport_params(v.tls.tp, false) == Ok::<SpecTp, u64>(v.h3s.conn.hs.local_tp@),
-        v.h3s.conn.v_tls_out() == SpecTlsOut::none(),
+        v.h3s.conn.v_tls_out() == SpecTlsOut::none(v.h3s.conn.v_tls_out().key),
         v.h3s.conn.v_phase_spec() is Open ==> hs_quiet(v.h3s.conn),
         v.h3s.conn.v_phase_spec() is Open ==> v.h3s.conn.v_crypto_base_spec(PacketKind::OneRtt) == 0,
         v.h3s.conn.v_phase_spec() is Open && v.h3s.conn.v_live(PacketKind::Initial) ==> v.h3s.conn.v_crypto_base_spec(
@@ -399,7 +399,7 @@ pub open spec fn conn_fresh(c: SpecConn, n: nat) -> bool {
     &&& c.v_crypto_written_spec(PacketKind::Handshake) == Seq::<u8>::empty()
     &&& !c.v_live(PacketKind::OneRtt)
     &&& !c.v_peer_tp_known_spec()
-    &&& c.v_tls_out() == SpecTlsOut::none()
+    &&& c.v_tls_out() == SpecTlsOut::none(c.v_tls_out().key)
     &&& c.v_phase_spec() is Open ==> hs_quiet(c)
     &&& c.v_phase_spec() is Open ==> c.v_crypto_base_spec(PacketKind::OneRtt) == 0
     &&& c.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP
@@ -564,6 +564,7 @@ proof fn lemma_fresh_start(s0: SpecQuicServer, q: SpecQuicServer, c: SpecConn)
         s0.stash is None,
         s0.tls.hs == tls::whole::hs_start(),
         s0.tls.wire == tls::rfc8446::wire_start(),
+        rfc_transport_params(s0.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@),
         s0.tls.tp == quic::tp::spec_server_tp_bytes(c.hs.local_tp@),
         rfc_transport_params(s0.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@),
         q == (SpecQuicServer { log: q.log, ..s0 }),

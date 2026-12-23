@@ -64,7 +64,7 @@ pub open spec fn some_count(h: Seq<Ev>, at: int, ps: Seq<SpecOutPacket>) -> bool
 pub proof fn lemma_burst_unlimited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         some_count(h, at, ps),
-        burst(h, a, false) + ev_data(h[at]).len() > BURST,
+        burst(h, a, false) + ps_flight(ps) > BURST,
         probes(h, a) == 0,
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),

@@ -112,6 +112,67 @@ proof fn lemma_end_send(old: SpecServer, slot: ConnId, now: u64, new: SpecServer
     }
 }
 
+/// A datagram for a connection of the server's.
+#[verifier::spinoff_prover]
+proof fn lemma_end_existing(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        route_spec(old.route, d) == SpecRoute::Existing(c),
+    ensures
+        ends_said(old, Unit::Datagram { d, from, now, rnd }, new),
+{
+    if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
+        let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+            path_of(old.slots[c], from, path, new.slots[c]) && #[trigger]
+            receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+        lemma_end_ground(old.slots[c].q, new.slots[c].q, d, path, now, rnd, Seq::empty(), ev, (0, 0, 0), None, Seq::empty());
+    }
+}
+
+/// A datagram that opens a connection, or is refused one.
+#[verifier::spinoff_prover]
+proof fn lemma_end_initial(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        route_spec(old.route, d) == SpecRoute::NewInitial,
+    ensures
+        ends_said(old, Unit::Datagram { d, from, now, rnd }, new),
+{
+    hide(quictls::api::accept_kept);
+    hide(unmatched_ok);
+    if accepted(old, d, from, now, rnd, new) {
+        let k = rand_keyed(rnd, old.cfg.reset_key);
+        let (c, tp, ev) = choose|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
+            new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger]
+            accepted_ok(d, 0, now, k, tp, Some(new.slots[c].q), ev) && units_frame(old, new, Some(c));
+        lemma_accept_end(d, 0, now, k, tp, new.slots[c].q, ev);
+    }
+}
+
+/// A datagram that ends in a token of a connection's.
+#[verifier::spinoff_prover]
+proof fn lemma_end_reset(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        route_spec(old.route, d) == SpecRoute::Reset(c),
+    ensures
+        ends_said(old, Unit::Datagram { d, from, now, rnd }, new),
+{
+    if old.slots.contains_key(c) {
+        let tail = d.subrange(d.len() - 16, d.len() as int);
+        let ev = choose|ev: Seq<AppEvent>| #[trigger]
+            quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(
+                old.slots[c].q,
+                new.slots[c].q,
+                tail,
+                now,
+                Seq::empty(),
+                ev,
+            );
+        lemma_end_ground(old.slots[c].q, new.slots[c].q, tail, 0, now, rnd, Seq::empty(), ev, (0, 0, 0), None, Seq::empty());
+    }
+}
+
 proof fn lemma_end_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
         dispatch_ok(old, d, from, now, rnd, new),
@@ -119,38 +180,12 @@ proof fn lemma_end_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
         ends_said(old, Unit::Datagram { d, from, now, rnd }, new),
 {
     match route_spec(old.route, d) {
-        SpecRoute::Existing(c) => {
-            if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
-                let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
-                    path_of(old.slots[c], from, path, new.slots[c]) && #[trigger]
-                    receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
-                lemma_end_ground(old.slots[c].q, new.slots[c].q, d, path, now, rnd, Seq::empty(), ev, (0, 0, 0), None, Seq::empty());
-            }
+        SpecRoute::Existing(c) => lemma_end_existing(old, d, from, now, rnd, new, c),
+        SpecRoute::NewInitial => lemma_end_initial(old, d, from, now, rnd, new),
+        SpecRoute::Reset(c) => lemma_end_reset(old, d, from, now, rnd, new, c),
+        _ => {
+            assert(new.slots == old.slots);
         },
-        SpecRoute::NewInitial => {
-            if accepted(old, d, from, now, rnd, new) {
-                let (c, tp, ev) = choose|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
-                    new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger]
-                    accepted_ok(d, 0, now, rnd, tp, Some(new.slots[c].q), ev) && units_frame(old, new, Some(c));
-                lemma_accept_end(d, 0, now, rnd, tp, new.slots[c].q, ev);
-            }
-        },
-        SpecRoute::Reset(c) => {
-            if old.slots.contains_key(c) {
-                let tail = d.subrange(d.len() - 16, d.len() as int);
-                let ev = choose|ev: Seq<AppEvent>| #[trigger]
-                    quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(
-                        old.slots[c].q,
-                        new.slots[c].q,
-                        tail,
-                        now,
-                        Seq::empty(),
-                        ev,
-                    );
-                lemma_end_ground(old.slots[c].q, new.slots[c].q, tail, 0, now, rnd, Seq::empty(), ev, (0, 0, 0), None, Seq::empty());
-            }
-        },
-        _ => {},
     }
 }
 

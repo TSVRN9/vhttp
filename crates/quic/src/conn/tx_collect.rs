@@ -9,7 +9,7 @@ pub(super) open spec fn no_crypto_from(sf: Seq<SpecFrame>, n: int) -> bool {
     forall|i: int| n <= i < sf.len() ==> !(#[trigger] sf[i] is Crypto)
 }
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 /// Frames that held no STREAM frame, and those a poll added: every STREAM frame carries what was written.
 proof fn lemma_polled_written(o: Option<Streams>, a: Seq<Frame>, b: Seq<Frame>)
@@ -425,6 +425,8 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
+            crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
+                PacketKind::OneRtt, old(self).tls_out@),
             frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             no_crypto_from(frames_view(final(fs)@), old(fs)@.len() as int),
@@ -451,6 +453,7 @@ impl Connection {
     {
         // The steps' relations are composed unopened (rlimit).
         hide(tx_frames);
+        hide(crypto_of);
         hide(Connection::tx_kept);
         let ghost n0 = fs@.len();
         let ghost s0 = *self;
@@ -494,6 +497,8 @@ impl Connection {
             Connection::lemma_tx_levels(s1, s2);
             Connection::lemma_tx_frame_trans(s0, s1, s2);
             Connection::lemma_tx_frame_trans(s0, s2, *self);
+            Connection::lemma_tx_levels(s0, s1);
+            Connection::lemma_tx_levels(s0, s2);
         }
     }
 
@@ -520,6 +525,8 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
+            crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
+                PacketKind::OneRtt, old(self).tls_out@),
             frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             no_crypto_from(frames_view(final(fs)@), old(fs)@.len() as int),
@@ -548,6 +555,7 @@ impl Connection {
             }
             if try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 self.hs_done = HsDone::Sent;
+                proof { lemma_crypto_push(frames_view(old(fs)@), frames_view(fs@), PacketKind::OneRtt, self.tls_out@); }
                 let ghost p = self.polled@.push(SpecFrame::HandshakeDone);
                 proof {
                     assert(p[p.len() - 1] == SpecFrame::HandshakeDone);
@@ -587,6 +595,8 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
+            crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
+                PacketKind::OneRtt, old(self).tls_out@),
             frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             no_crypto_from(frames_view(final(fs)@), old(fs)@.len() as int),
@@ -618,6 +628,8 @@ impl Connection {
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
                 extends(sf0, frames_view(fs@)),
                 no_stream(sf0) ==> no_stream(frames_view(fs@)),
+                crypto_of(sf0, PacketKind::OneRtt, s0.tls_out@) ==> crypto_of(frames_view(fs@), PacketKind::OneRtt, s0.tls_out@),
+                self.tls_out == s0.tls_out,
                 frames_drawn(s0.issued_g@, sf0) ==> frames_drawn(s0.issued_g@, frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
                 no_crypto_from(frames_view(fs@), sf0.len() as int),
@@ -639,12 +651,16 @@ impl Connection {
                 Some(f) => f,
                 None => break,
             };
+            let ghost sf1 = frames_view(fs@);
             proof {
                 assert(f@ is NewConnectionId);
                 self.local_cids.lemma_wf();
+                assert(frame_of(f@, PacketKind::OneRtt, self.tls_out@)) by {
+                    reveal(parts::wf_written);
+                    assert(self.wf_written());
+                }
                 self.local_cids.lemma_active_drawn();
             }
-            let ghost sf1 = frames_view(fs@);
             let ghost f0 = f@;
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
@@ -653,6 +669,7 @@ impl Connection {
                 lemma_drawn_push(self.issued_g@, sf1, frames_view(fs@), f0);
             }
             let ghost c = *self;
+            proof { lemma_crypto_push(sf1, frames_view(fs@), PacketKind::OneRtt, self.tls_out@); }
             self.local_cids.commit_pending();
             proof {
                 assert(self.wf_cidq()) by {
@@ -689,6 +706,8 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
+            crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
+                PacketKind::OneRtt, old(self).tls_out@),
             frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             no_crypto_from(frames_view(final(fs)@), old(fs)@.len() as int),
@@ -721,6 +740,8 @@ impl Connection {
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
                 extends(sf0, frames_view(fs@)),
                 no_stream(sf0) ==> no_stream(frames_view(fs@)),
+                crypto_of(sf0, PacketKind::OneRtt, s0.tls_out@) ==> crypto_of(frames_view(fs@), PacketKind::OneRtt, s0.tls_out@),
+                self.tls_out == s0.tls_out,
                 frames_drawn(s0.issued_g@, sf0) ==> frames_drawn(s0.issued_g@, frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
                 no_crypto_from(frames_view(fs@), sf0.len() as int),
@@ -742,9 +763,11 @@ impl Connection {
                 Some(f) => f,
                 None => break,
             };
+            let ghost sf1 = frames_view(fs@);
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
             }
+            proof { lemma_crypto_push(sf1, frames_view(fs@), PacketKind::OneRtt, self.tls_out@); }
             self.peer_cids.commit_retire();
         }
     }
@@ -807,7 +830,7 @@ impl Connection {
             p@.pn == self.sent(k).next_pn_spec(),
             p@.dcid == self.space_dcid(k),
             p@.frames == frames_view(fs@),
-            p@.kind is OneRtt || p@.scid == self.issued_g@[0].subrange(0, 8),
+            p@.kind is OneRtt || p@.scid == self.issued_g@[0],
             out_packet_wf(p@, self.sent(k).largest_acked_spec()),
             out_packet_len(p@) <= room + self.header_bytes_spec(k) + p@.pn_len + AEAD_TAG_LEN + 3,
             // An ACK alone spans the sample (RFC 9001 §5.4.2) unpadded, so it stays out of flight (RFC 9002 §2).
@@ -1088,6 +1111,8 @@ impl Connection {
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             // P9: the streams give no HANDSHAKE_DONE.
             hd_ok(frames_view(old(fs)@), false) ==> hd_ok(frames_view(final(fs)@), false),
+            crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
+                PacketKind::OneRtt, old(self).tls_out@),
             final(self).polled@ == old(self).polled@ + frames_view(final(fs)@).skip(old(fs)@.len() as int),
             no_stream(frames_view(old(fs)@)) ==> frames_written(old(self).streams, frames_view(final(fs)@)),
             frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
@@ -1113,6 +1138,7 @@ impl Connection {
                 proof {
                     lemma_polled(s0, out0, fs@, base, left as nat, room);
                     lemma_polled_no_hd(s0, out0, fs@);
+                    lemma_polled_frames(s0, out0, fs@, old(self).tls_out@);
                 }
             },
             None => {

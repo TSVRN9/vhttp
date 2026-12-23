@@ -43,6 +43,27 @@ pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> b
     forall|q: PathId| #[trigger] new.paths.paths.has(q) ==> old.paths.paths.has(q) || q == p
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
+//# In response to an apparent migration, endpoints MUST validate the
+//# previously active path using a PATH_CHALLENGE frame.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# If the recipient permits the migration, it MUST send subsequent
+//# packets to the new peer address and MUST initiate path validation
+//# (Section 8.2) to verify the peer's ownership of the address if
+//# validation is not already underway.
+/// The table after a move from `before`: a challenge to it is owed, and the active path's validation is underway or done.
+pub open spec fn paths_asked(c: crate::path::Paths, before: PathId) -> bool {
+    &&& c.has(before) && c.path(before).owed && c.path(before).challenge is Some
+    &&& !(c.path(c.active_spec()).state is Unvalidated)
+}
+
+/// A datagram that moved the connection to another path, and left it open, left both paths asked.
+pub open spec fn conn_moved_asked(old: SpecConn, new: SpecConn) -> bool {
+    old.lc.lc.phase_spec() is Open && new.lc.lc.phase_spec() is Open && new.paths.paths.active_spec() != old.paths.paths.active_spec()
+        ==> paths_asked(new.paths.paths, old.paths.paths.active_spec())
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
 //# The endpoint MUST use unpredictable data in every PATH_CHALLENGE
 //# frame so that it can associate the peer's response with the
@@ -68,6 +89,18 @@ pub open spec fn conn_chals_sent(old: SpecConn, r: Option<SpecOutDatagram>) -> b
     r matches Some(d) ==> forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (#[trigger] d.packets[i].frames[j] matches SpecFrame::PathChallenge(y)
             ==> old.paths.paths.chals(d.path).len() > 0 && old.paths.paths.chals(d.path).last().1 == y)
+}
+
+/// What a poll that sent `r` did to the paths' histories (`path_heard::paths_sent`): RFC 9000 §8.1's count, §8.2.2's
+/// response to each challenge and §8.2.1's challenge, each as it went out.
+pub open spec fn conn_paths_sent(old: SpecConn, new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
+    super::path_heard::paths_sent(old.paths.paths, new.paths.paths, r, new.now)
+}
+
+/// What the timer did to the paths' histories: it only abandoned validations, each at least three PTOs after its
+/// challenge went out (`path_run`'s `Expired`; RFC 9000 §8.2.4).
+pub open spec fn conn_paths_timed(old: SpecConn, new: SpecConn) -> bool {
+    super::path_heard::paths_step(old.paths.paths, new.paths.paths, super::path_heard::PathWhy::Timer(old.v_pto_spec()), new.now, Seq::empty())
 }
 
 /// A datagram sent goes out on a path held before the send.
@@ -99,9 +132,14 @@ pub open spec fn conn_accept_tp(r: Option<SpecConn>, dcid: Seq<u8>, tp: Transpor
     }
 }
 
-/// An accepted connection holds its first path only.
+/// An accepted connection holds its first path only, to which nothing has happened yet: its first datagram is
+/// `on_datagram`'s to count.
 pub open spec fn conn_accept_paths(r: Option<SpecConn>, p: PathId) -> bool {
-    r matches Some(c) ==> forall|q: PathId| #[trigger] c.paths.paths.has(q) == (q == p)
+    r matches Some(c) ==> {
+        &&& forall|q: PathId| #[trigger] c.paths.paths.has(q) == (q == p)
+        &&& forall|q: PathId| #[trigger] c.paths.paths.ever(q) == (q == p)
+        &&& c.paths.paths.amp_trace(p).len() == 0
+    }
 }
 
 } // verus!

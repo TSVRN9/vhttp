@@ -334,10 +334,10 @@ proof fn lemma_act_calm(r: Run, n: nat, i: int, c: u64)
                 lemma_req_fine(r, no_id, c);
             } else if i == 8 && j == 5 {
                 assert(s[3].k is OneRtt && s[3].pn == 0);
-            } else if i == 15 && j == 6 {
+            } else if i == 16 && j == 6 {
                 assert(s[6].k is OneRtt && s[6].pn == 1);
             } else {
-                assert(i == 0 && j == 0 || i == 4 && j == 2 || i == 15 && j == 7);
+                assert(i == 0 && j == 0 || i == 4 && j == 2 || i == 16 && j == 7);
             }
         }
     }
@@ -373,7 +373,7 @@ proof fn lemma_chunks_by(fs: Seq<Fr>, k: PacketKind, n: nat)
 /// What TLS was handed by act `n`.
 proof fn lemma_fed_by(r: Run, n: nat)
     requires
-        n <= 16,
+        n <= 17,
     ensures
         tls_fed(upto(r, n), Level::Initial) == if n >= 2 { r.ch.len() } else { 0 },
         tls_fed(upto(r, n), Level::Handshake) == if n >= 6 { r.fin.len() } else { 0 },
@@ -446,7 +446,7 @@ proof fn lemma_quic_calm(r: Run, n: nat, c: u64)
 /// The connection is not ending until the client's close is opened.
 pub proof fn lemma_calm(r: Run, n: nat)
     requires
-        n <= 15,
+        n <= 16,
         within(r, n),
         calm_run(r),
     ensures

@@ -546,6 +546,14 @@ pub fn datagram_len(d: &OutDatagram) -> (n: usize)
     total
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+//= type=exception
+//= reason=Not done for a packet with a client CID and frames under 9 bytes together (our CIDs are 8 bytes, so 30 are asked; ours is 21 with neither): mostly a bare ACK, which PADDING would put in flight (RFC 9002 section 2). A reset the peer sends for such a packet still works, but is easier to tell from a packet.
+//# To achieve that end,
+//# the endpoint SHOULD ensure that all packets it sends are at least 22
+//# bytes longer than the minimum connection ID length that it requests
+//# the peer to include in its packets, adding PADDING frames as
+//# necessary.
 /// Pads `p` so its packet number and payload span at least 4 bytes (`MIN_PN_AND_PAYLOAD`):
 /// `padding = max(padding, 4 - pn_len - frames_len)`.
 pub fn add_sample_padding(p: &mut OutPacket)

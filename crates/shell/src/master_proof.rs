@@ -336,7 +336,7 @@ pub open spec fn one_answer(h: Seq<Ev>, new: Seq<Ev>, now: u64) -> bool {
     new == h || new.len() == h.len() + 1 && new.take(h.len() as int) == h && (new.last() matches Ev::Sent { now: t, .. } && t == now)
 }
 
-proof fn lemma_initial_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)
+pub proof fn lemma_initial_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)
     requires
         initial_ok(old, d, from, now, rnd, new),
     ensures

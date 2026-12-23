@@ -3,11 +3,11 @@
 //! - `lemma_good_vn`: a client offers a version we do not speak and gets one Version Negotiation packet. Every byte is
 //!   given.
 //! - `lemma_sent_before_a_client`: until a datagram that can open a connection has come, the server sends nothing but the
-//!   Version Negotiation packet a datagram asked for, once, to its sender; the `*_rejects` lemmas are its instances.
+//!   Version Negotiation packet or the Stateless Reset a datagram asked for, once, to its sender; the `*_rejects` lemmas are its instances.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::silent::{idle, lemma_mute_run, mute, no_vn};
+use super::silent::{idle, lemma_mute_run, mute, asks_nothing};
 #[cfg(verus_keep_ghost)]
 use crate::compose::*;
 #[cfg(verus_keep_ghost)]
@@ -27,7 +27,7 @@ use quic::route::{ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::SpecRand;
 #[cfg(verus_keep_ghost)]
-use quic::stateless::{rfc_version_negotiation, spec_vn_bytes};
+use quic::stateless::{rfc_reset_answer, rfc_reset_dcid, rfc_version_negotiation, spec_vn_bytes};
 
 verus! {
 
@@ -207,18 +207,38 @@ pub open spec fn vn_answer(h: Seq<Ev>, i: int) -> bool {
         && rfc_version_negotiation(d) == Some(bytes))
 }
 
-/// The run's `k`-th view while no client came: no slot, and every event so far heard or a Version Negotiation answer.
+/// Event `i` of `h` is the Stateless Reset (RFC 9000 §10.3) event `i - 1` is answered with, its unpredictable bits `r`,
+pub open spec fn resets_with(h: Seq<Ev>, cfg: SpecConfig, i: int, r: Seq<u8>) -> bool {
+    &&& i >= 1
+    &&& h[i - 1] matches Ev::Recv { from, bytes: d, .. } && (h[i] matches Ev::Sent { to, bytes, .. } && to == from && rfc_reset_answer(
+        cfg.reset_key,
+        d,
+        r,
+    ) == Some(bytes))
+}
+
+/// whatever they are.
+pub open spec fn reset_answer(h: Seq<Ev>, cfg: SpecConfig, i: int) -> bool {
+    exists|r: Seq<u8>| #[trigger] resets_with(h, cfg, i, r)
+}
+
+/// The run's `k`-th view while no client came: no slot, and every event so far heard, a Version Negotiation answer or a reset.
 spec fn clean(h: Seq<Ev>, s: SpecServer) -> bool {
     let n = s.hist.len() as int;
-    &&& 1 <= n <= h.len() && s.hist == h.take(n)
+    &&& 1 <= n <= h.len() && s.hist == h.take(n) && h[0] == (Ev::Start { cfg: s.cfg })
     &&& no_client(h, n) ==> s.slots == Map::<ConnId, SpecSlot>::empty() && s.route == route_empty()
-    &&& forall|i: int| 1 <= i < n && no_client(h, i) ==> !(#[trigger] h[i] is Start) && (h[i] is Sent ==> vn_answer(h, i))
+    &&& forall|i: int| 1 <= i < n && no_client(h, i) ==> !(#[trigger] h[i] is Start) && (h[i] is Sent ==> vn_answer(h, i) || reset_answer(h, s.cfg, i))
     &&& forall|i: int| 1 <= i < n && no_client(h, i) && asks_vn(#[trigger] h[i]) ==> i + 1 < n && vn_answer(h, i + 1)
 }
 
 /// A datagram that asks a server with no connection for Version Negotiation.
 pub open spec fn asks_vn(e: Ev) -> bool {
     e matches Ev::Recv { bytes, .. } && route_spec(route_empty(), bytes) is VersionNegotiation
+}
+
+/// A datagram such a server answers with a Stateless Reset.
+pub open spec fn asks_reset(e: Ev) -> bool {
+    e matches Ev::Recv { bytes, .. } && route_spec(route_empty(), bytes) is Drop && rfc_reset_dcid(bytes) is Some
 }
 
 /// A datagram that opens no connection leaves a server that has none with none.
@@ -231,8 +251,21 @@ proof fn lemma_clean_datagram(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
     ensures
         t.slots == s.slots,
         t.route == s.route,
-        !(route_spec(route_empty(), d) is VersionNegotiation) ==> t.hist == s.hist.push(Ev::Recv { now, from, bytes: d }),
+        !(route_spec(route_empty(), d) is VersionNegotiation) && !asks_reset(Ev::Recv { now, from, bytes: d }) ==> t.hist == s.hist.push(
+            Ev::Recv { now, from, bytes: d },
+        ),
+        asks_reset(Ev::Recv { now, from, bytes: d }) ==> t.hist.len() == s.hist.len() + 2 && resets_with(
+            t.hist,
+            s.cfg,
+            s.hist.len() as int + 1,
+            rnd.tls,
+        ),
 {
+    let e = Ev::Recv { now, from, bytes: d };
+    let n = s.hist.len() as int;
+    if asks_reset(e) {
+        assert(t.hist.take(n + 1)[n] == e);
+    }
 }
 
 /// Nor does any other unit make one.
@@ -258,6 +291,8 @@ spec fn adds_clean(s: SpecServer, t: SpecServer) -> bool {
     &&& !(g.len() > n && g[n] is Start) && !(g.len() > n && g[n] is Sent)
     &&& g.len() > n && !(g[n] matches Ev::Recv { bytes, .. } && opener(bytes)) ==> if asks_vn(g[n]) {
         g.len() == n + 2 && vn_answer(g, n + 1)
+    } else if asks_reset(g[n]) {
+        g.len() == n + 2 && reset_answer(g, s.cfg, n + 1)
     } else {
         g.len() == n + 1
     }
@@ -308,6 +343,7 @@ proof fn lemma_clean_events(h: Seq<Ev>, s: SpecServer, t: SpecServer)
         clean(h, s),
         no_client(h, s.hist.len() as int),
         adds_clean(s, t),
+        t.cfg == s.cfg,
         t.hist.take(s.hist.len() as int) == s.hist,
         s.hist.len() < t.hist.len() <= h.len(),
         t.hist == h.take(t.hist.len() as int),
@@ -321,10 +357,15 @@ proof fn lemma_clean_events(h: Seq<Ev>, s: SpecServer, t: SpecServer)
     if m > n + 1 {
         assert(t.hist[n + 1] == h[n + 1]);
     }
-    assert forall|i: int| 1 <= i < m && no_client(h, i) implies !(#[trigger] h[i] is Start) && (h[i] is Sent ==> vn_answer(h, i)) && (asks_vn(h[i])
+    assert forall|i: int| 1 <= i < m && no_client(h, i) implies !(#[trigger] h[i] is Start) && (h[i] is Sent ==> vn_answer(h, i) || reset_answer(h, s.cfg, i)) && (asks_vn(h[i])
         ==> i + 1 < m && vn_answer(h, i + 1)) by {
         if i > n {
             assert(!(h[n] matches Ev::Recv { bytes, .. } && opener(bytes)));
+            assert(i == n + 1);
+            if reset_answer(t.hist, s.cfg, i) {
+                let r = choose|r: Seq<u8>| #[trigger] resets_with(t.hist, s.cfg, i, r);
+                assert(resets_with(h, s.cfg, i, r));
+            }
         }
     }
 }
@@ -334,6 +375,7 @@ proof fn lemma_clean_step(h: Seq<Ev>, s: SpecServer, u: Unit, t: SpecServer)
     requires
         clean(h, s),
         unit_ok(s, u, t),
+        t.cfg == s.cfg,
         t.hist.take(s.hist.len() as int) == s.hist,
         s.hist.len() <= t.hist.len() <= h.len(),
         t.hist == h.take(t.hist.len() as int),
@@ -377,7 +419,7 @@ proof fn lemma_heard(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecR
 }
 
 /// What the statement promises before a client comes: an event `i` with no opener before it is no second `Start`, and if
-/// it is a `Sent` it is the Version Negotiation answer to the event before it.
+/// it is a `Sent` it is the Version Negotiation answer to the event before it, or the reset.
 pub proof fn lemma_sent_before_a_client(h: Seq<Ev>, cfg: SpecConfig, i: int)
     requires
         server_ok(h, cfg),
@@ -385,7 +427,7 @@ pub proof fn lemma_sent_before_a_client(h: Seq<Ev>, cfg: SpecConfig, i: int)
         no_client(h, i),
     ensures
         !(h[i] is Start),
-        h[i] is Sent ==> vn_answer(h, i),
+        h[i] is Sent ==> vn_answer(h, i) || reset_answer(h, cfg, i),
 {
     reveal_server_ok(h, cfg);
     let (run, units) = choose|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] server_ok_run(h, cfg, run, units);
@@ -413,12 +455,13 @@ pub proof fn lemma_run_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     }
 }
 
-/// A unit's history only grows.
+/// A unit's history only grows, and its configuration stays.
 pub proof fn lemma_grows(s: SpecServer, u: Unit, t: SpecServer)
     requires
         unit_ok(s, u, t),
     ensures
         t.hist.len() >= s.hist.len(),
+        t.cfg == s.cfg,
 {
 }
 
@@ -431,7 +474,10 @@ proof fn lemma_clean_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     decreases k,
 {
     lemma_run_prefix(h, cfg, run, units, k);
-    if k > 0 {
+    if k == 0 {
+        assert(run[0].hist[0] == h[0]);
+        assert(clean(h, run[0]));
+    } else {
         lemma_clean_run(h, cfg, run, units, k - 1);
         assert(unit_ok(run[k - 1], units[k - 1], run[k]));
         lemma_grows(run[k - 1], units[k - 1], run[k]);

@@ -22,6 +22,8 @@ use quic::api_spec::conn_paths::{conn_paths, conn_paths_kept};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_rx::conn_rx_run;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_on::conn_on;
+#[cfg(verus_keep_ghost)]
 use h3::api::{h3_droppable, h3_load};
 #[cfg(verus_keep_ghost)]
 use h3::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
@@ -204,6 +206,10 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& v_done_step(c, o)
     // Master clause A1: no frame received, and what was read of each stream is still read (qsg/reads.rs).
     &&& conn_rx_run(o, c, Seq::empty())
+    // RFC 9002, RFC 9000 §8: the histories of loss recovery and of the paths go on, and nothing is sent.
+    &&& conn_on(o, c)
+    // The clock stays while the connection is open.
+    &&& c.v_phase_spec() is Open ==> c.now == o.now
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.7
@@ -278,7 +284,7 @@ pub open spec fn v_tls_going(v: SpecQuicServer) -> bool {
     &&& rfc_levels_read(v.tls.wire)
     &&& v_ended_at(v.h3s.conn, PacketKind::Initial, v.tls.wire.hs is Some, v.tls.wire.rx_i.len())
     &&& v_ended_at(v.h3s.conn, PacketKind::Handshake, v.tls.wire.out is Done, v.tls.wire.rx_h.len())
-    &&& v.h3s.conn.v_tls_out() == tls_out_of(v.tls.wire)
+    &&& v.h3s.conn.v_tls_out() == tls_out_of(v.tls.wire, v.h3s.conn.v_tls_out().key)
     &&& v.h3s.conn.v_live(PacketKind::OneRtt) <==> v.tls.wire.out is Done
     &&& v.tls.wire.hs is Some ==> v.h3s.conn.hs.peer_tp is Some
 }
@@ -309,9 +315,9 @@ pub open spec fn v_keys_dropped(v: SpecQuicServer) -> bool {
     &&& c.v_live(PacketKind::OneRtt) ==> v.keys[0] is None && v.keys[1] is None
 }
 
-/// The bytes on TLS's record as sent, per level.
-pub open spec fn tls_out_of(w: SpecHsWire) -> SpecTlsOut {
-    SpecTlsOut { i: w.tx_i, h: w.tx_h }
+/// The bytes on TLS's record as sent, per level, beside the static key of the connection's reset tokens (`key`).
+pub open spec fn tls_out_of(w: SpecHsWire, key: Seq<u8>) -> SpecTlsOut {
+    SpecTlsOut { i: w.tx_i, h: w.tx_h, key }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
@@ -326,9 +332,9 @@ pub open spec fn tp_told(c: SpecConn, t: SpecTls) -> bool {
 
 /// Every CRYPTO frame of every datagram the connection ever sent, first copy or retransmission, carries at its offset
 /// the bytes TLS's record holds as sent at the packet's own level: the peer reads the flight `rfc8446_server` speaks of,
-/// and nothing else (RFC 9001 §4, §4.9).
+/// and nothing else (RFC 9001 §4, §4.9); and a NEW_CONNECTION_ID frame its CID's reset token (RFC 9000 §10.3).
 pub open spec fn v_tls_sent(v: SpecQuicServer) -> bool {
-    log_crypto(v.h3s.conn.v_out_log(), tls_out_of(v.tls.wire))
+    log_crypto(v.h3s.conn.v_out_log(), tls_out_of(v.tls.wire, v.h3s.conn.v_tls_out().key))
 }
 
 /// quictls's `loads_ok`, over the view.

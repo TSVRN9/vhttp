@@ -21,6 +21,8 @@ use quic::datagram::{SpecOutPacket, SpecPlain};
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::stateless::rfc_reset_token;
 #[allow(unused_imports)]
 use quic::tp::SpecTp;
 #[cfg(verus_keep_ghost)]
@@ -85,13 +87,13 @@ pub open spec fn our_cid(r: Run) -> Seq<u8> {
     r.pool1.subrange(0, 8)
 }
 
-/// The spare ID we issue once the handshake is complete: the pool's second draw, and its reset token.
+/// The spare ID we issue once the handshake is complete: the pool's second draw.
 pub open spec fn spare_cid(r: Run) -> Seq<u8> {
     r.pool1.subrange(24, 32)
 }
 
 pub open spec fn spare(r: Run) -> SpecFrame {
-    SpecFrame::NewConnectionId { seq: 1, retire_prior_to: 0, cid: spare_cid(r), reset_token: r.pool1.subrange(32, 48) }
+    SpecFrame::NewConnectionId { seq: 1, retire_prior_to: 0, cid: spare_cid(r), reset_token: rfc_reset_token(r.cfg.reset_key, spare_cid(r)) }
 }
 
 pub open spec fn packet(kind: PacketKind, dcid: Seq<u8>, scid: Seq<u8>, pn: u64, frames: Seq<SpecFrame>, padding: nat) -> SpecOutPacket {
@@ -228,7 +230,7 @@ pub open spec fn cut(r: Run) -> Run {
 
 /// The history has what the first `n` acts are about.
 pub open spec fn within(r: Run, n: nat) -> bool {
-    n <= 16 && (r.short ==> n <= 14)
+    n <= 17 && (r.short ==> n <= 15)
 }
 
 /// How long the server sleeps at most once the response is out: a millisecond, which no timer of RFC 9002 §6 is shorter than.
@@ -271,13 +273,15 @@ pub open spec fn act(r: Run, i: int) -> Act {
     } else if i == 11 {
         Act::Reply { id: 0 }
     } else if i == 12 {
-        Act::Acked { k: PacketKind::OneRtt, pn: 0, grow: false }
+        Act::Acked { k: PacketKind::OneRtt, pn: 0 }
     } else if i == 13 {
         Act::Sent { at: 12, ps: just(o_resp(r)), gens: Seq::empty().push(0) }
     } else if i == 14 {
+        Act::Counted { k: PacketKind::OneRtt, pn: 0, grow: false }
+    } else if i == 15 {
         Act::Tick { at: 13 }
     } else {
-        Act::Opened { at: 15, off: 0, gen: 0, seen: 15, p: plain(c_close(r)) }
+        Act::Opened { at: 15, off: 0, gen: 0, seen: 16, p: plain(c_close(r)) }
     }
 }
 
@@ -291,9 +295,9 @@ pub open spec fn life(r: Run) -> Life {
         odcid: r.p.dcid,
         tp: b_tp(r.cfg, r.pool1, r.p.dcid),
         out: Map::empty().insert(0, r.resp).insert(3, ctrl_preamble()),
-        tokens: IMap::empty().insert(0, (2, crate::io::RAND_POOL + 8)).insert(1, (2, crate::io::RAND_POOL + 32)),
+        ids: IMap::empty().insert(0, (2, crate::io::RAND_POOL as int)).insert(1, (2, crate::io::RAND_POOL + 24)),
         chals: IMap::empty(),
-        acts: upto(r, 16),
+        acts: upto(r, 17),
     }
 }
 
@@ -302,11 +306,11 @@ pub proof fn lemma_upto(r: Run, n: nat)
         upto(r, n + 1).len() == n + 1,
         upto(r, n + 1).last() == act(r, n as int),
         upto(r, n + 1).drop_last() == upto(r, n),
-        n <= 16 ==> life(r).acts.take(n as int) == upto(r, n),
+        n <= 17 ==> life(r).acts.take(n as int) == upto(r, n),
 {
     assert(upto(r, n + 1).drop_last() =~= upto(r, n));
-    if n <= 16 {
-        assert(upto(r, 16).take(n as int) =~= upto(r, n));
+    if n <= 17 {
+        assert(upto(r, 17).take(n as int) =~= upto(r, n));
     }
 }
 
@@ -381,6 +385,8 @@ pub open spec fn roomy_run(r: Run) -> bool {
     &&& r.t1 <= r.t2 <= r.t3 <= r.t4 && r.t3 + 1000 <= u64::MAX
     // two draws are not the same
     &&& r.pool1.len() == crate::io::RAND_POOL && r.pool2.len() == crate::io::RAND_POOL && spare_cid(r) != our_cid(r)
+    // nor are the MACs of two (HMAC-SHA256 has no collision here)
+    &&& rfc_reset_token(r.cfg.reset_key, spare_cid(r)) != rfc_reset_token(r.cfg.reset_key, our_cid(r))
     &&& r.p.kind is Initial && r.p.pn < 10 && r.p.dcid.len() == 8 && r.p.scid.len() == 0
     &&& r.p.frames == seq![SpecFrame::Crypto { offset: 0, data: r.ch }]
     &&& r.ch.len() > 0 && r.fin.len() > 0 && r.req.len() > 0

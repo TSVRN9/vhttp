@@ -12,7 +12,7 @@ use crate::api::conn::conn_inv;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 /// Level `k`'s CRYPTO receive facts (`crypto_end`'s ensures): read <= in order <= end, nothing received at or past the
 /// end, the last byte before the end received.
@@ -45,6 +45,11 @@ pub proof fn lemma_conn_inv(c: Connection)
     ensures
         conn_inv(c.view_spec()),
 {
+    assert(c.rs.wf()) by {
+        reveal(super::parts::wf_parts);
+        reveal(super::parts::wf_pn);
+    }
+    lemma_conn_ld_ok(c);
     lemma_bridge_burst_live();
     lemma_bridge_crypto_base_spec();
     lemma_bridge_crypto_contiguous_spec();
@@ -143,7 +148,7 @@ pub closed spec fn view_of(c: Connection) -> SpecConn {
 /// trait's cost ensures.
 pub proof fn lemma_api_costs()
     ensures
-        2 + crate::api::cost::x_rec_new() <= crate::api::cost::x_conn(0),
+        c_accept() <= crate::api::cost::x_conn(0),
         c_timeout() <= crate::api::cost::x_conn(0),
         2 * c_disc() <= crate::api::cost::x_conn(0),
         c_complete() <= crate::api::cost::x_conn(0),

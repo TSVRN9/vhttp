@@ -2,7 +2,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::critic::alert::{act_fine, b_params, b_tp, fits, frames_fine, lemma_no_token, lemma_packet_is, lemma_unacked_len};
+use crate::critic::alert::{act_fine, b_params, b_tp, fits, frames_fine, lemma_no_token, lemma_packet_is};
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::bytes::*;
 #[cfg(verus_keep_ghost)]
@@ -80,8 +80,8 @@ pub open spec fn pkt_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
 }
 
 #[verifier::opaque]
-pub open spec fn fresh_fine(h: Seq<Ev>, l: Life, at: int, p: SpecOutPacket) -> bool {
-    fresh_ok(h, l, at, p)
+pub open spec fn fresh_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: SpecOutPacket) -> bool {
+    fresh_ok(h, cfg, l, at, p)
 }
 
 /// The frames hold no path data.
@@ -98,21 +98,54 @@ pub open spec fn path_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     &&& validated(h, a, to) || bytes_to(h, a, to) == 0 && bytes_from(h, cfg, l, at as nat, to) >= 1200
     &&& flight_bytes(h, cfg, l, a, to) + 1200 <= cc(h, a, to).cwnd
     &&& burst(h, a, false) + 1200 <= BURST
+    &&& losses_counted(h, cfg, l, a)
+}
+
+/// Where nothing was declared lost, no loss is kept from the controller.
+proof fn lemma_none_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Lost),
+    ensures
+        losses_counted(h, cfg, l, a),
+{
+    assert forall|to: Addr, i: int, j: int| #[trigger] persistent_seen(h, cfg, l, a, to, i, j) implies persisted(h, a, to, i, j) by {
+        let n = choose|n: int| 0 < n <= a.len() && #[trigger] persistent_judged(h, cfg, l, a.take(n), to, i, j);
+        let b = a.take(n);
+        let x = pkts(h, b)[i];
+        assert(is_lost(b, x.k, x.pn));
+        let m = choose|m: int| 0 <= m < b.len() && ((#[trigger] b[m]) matches Act::Lost { k, pn } && k == x.k && pn == x.pn);
+        assert(a[m] is Lost);
+    }
+}
+
+/// The bytes in flight of a datagram of one packet, or two.
+proof fn lemma_ps_flight(p: SpecOutPacket, q: SpecOutPacket)
+    ensures
+        ps_flight(just(p)) <= out_packet_len(p),
+        ps_flight(two(p, q)) <= out_packet_len(p) + out_packet_len(q),
+{
+    let e = Seq::<SpecOutPacket>::empty();
+    assert(just(p).drop_last() =~= e && just(p).last() == p);
+    assert(two(p, q).drop_last() =~= just(p) && two(p, q).last() == q);
+    assert(ps_flight(e) == 0);
+    assert(ps_flight(just(p)) <= out_packet_len(p));
 }
 
 /// `sent_allowed` of a datagram on the validated or still small path of a connection that is not ending.
+#[verifier::spinoff_prover]
 proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         0 <= at < h.len() && h[at] is Sent && ev_now(h[at]) == time_of(h, a),
         ps.len() > 0 && gens.len() == ps.len(),
         wired(h, cfg, l, a, ps, gens, ev_data(h[at])),
         ev_data(h[at]).len() <= 1200,
+        ps_flight(ps) <= 1200,
         ps[0].kind is Initial ==> ev_data(h[at]).len() == 1200,
         forall|i: int| 0 < i < ps.len() ==> !((#[trigger] ps[i]).kind is Initial),
         their_tp(tls(h, cfg, l, a).1).max_udp_payload_size >= 1200,
         forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], at),
         fits(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens),
-        forall|j: int| 0 <= j < ps.len() ==> fresh_fine(h, l, at, #[trigger] ps[j]),
+        forall|j: int| 0 <= j < ps.len() ==> fresh_fine(h, cfg, l, at, #[trigger] ps[j]),
         pathless(ps),
         path_open(h, cfg, l, a, at, ev_peer(h[at])),
         exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames),
@@ -317,30 +350,54 @@ proof fn lemma_newer(r: Run, n: nat, q: SpecOutPacket)
     lemma_unspent(r, n);
 }
 
-/// What is acknowledged when a packet of ours goes: nothing, but HANDSHAKE_DONE's packet before the response's.
-proof fn lemma_top(r: Run, n: nat, k: PacketKind)
-    requires
-        n <= 16,
+/// The largest number an ACK named, after one more frame.
+proof fn lemma_top_push(s: Seq<Fr>, f: Fr, k: PacketKind)
     ensures
-        top_acked(upto(r, n), k) == if n >= 13 && k is OneRtt { Some(0u64) } else { None },
-    decreases n,
+        top_named(s.push(f), k) == match f.f {
+            SpecFrame::Ack(x) if f.k == k => top_of(top_named(s, k), Some(x.largest)),
+            _ => top_named(s, k),
+        },
 {
-    if n > 0 {
-        let m = (n - 1) as nat;
-        lemma_upto(r, m);
-        lemma_top(r, m, k);
-        lemma_each(m as int);
+    assert(s.push(f).drop_last() =~= s);
+}
+
+/// What ACKs named when a packet of ours goes: nothing of its space, but HANDSHAKE_DONE's packet before the response's.
+proof fn lemma_top(r: Run, n: nat)
+    requires
+        r.p.frames.len() == 1 && r.p.frames[0] is Crypto,
+        sending(n),
+    ensures
+        top_named(got(r, n), PacketKind::OneRtt) == if n == 13 { Some(0u64) } else { None },
+        n == 2 ==> top_named(got(r, n), PacketKind::Initial) is None && top_named(got(r, n), PacketKind::Handshake) is None,
+{
+    let e = Seq::<Fr>::empty();
+    let k = PacketKind::OneRtt;
+    let g1 = got(r, 2);
+    let f1 = fr(PacketKind::Initial, r.p.pn, r.t1, r, r.p.frames[0]);
+    assert forall|j: PacketKind| #[trigger] top_named(g1, j) is None by {
+        lemma_top_push(e, f1, j);
     }
+    let (f2, f3) = (fr(PacketKind::Handshake, 0, r.t2, r, c_fin(r).frames[0]), fr(PacketKind::Handshake, 0, r.t2, r, c_fin(r).frames[1]));
+    lemma_top_push(g1, f2, k);
+    lemma_top_push(g1.push(f2), f3, k);
+    let g2 = g1.push(f2).push(f3);
+    let t = PacketKind::OneRtt;
+    let (f4, f5, f6) = (fr(t, 0, r.t3, r, c_get(r).frames[0]), fr(t, 0, r.t3, r, c_get(r).frames[1]), fr(t, 0, r.t3, r, c_get(r).frames[2]));
+    lemma_top_push(g2, f4, k);
+    lemma_top_push(g2.push(f4), f5, k);
+    lemma_top_push(g2.push(f4).push(f5), f6, k);
 }
 
 proof fn lemma_len_ok(r: Run, n: nat, q: SpecOutPacket)
     requires
         sending(n),
         numbered(n, q),
+        good_run(r),
     ensures
-        quic::pn::pn_len_ok(q.pn, top_acked(upto(r, n), q.kind), 4),
+        quic::pn::pn_len_ok(q.pn, top_named(frames_in(hist(r), upto(r, n)), q.kind), 4),
 {
-    lemma_top(r, n, q.kind);
+    lemma_got(r, n);
+    lemma_top(r, n);
     vstd::arithmetic::power2::lemma2_to64();
 }
 
@@ -691,7 +748,7 @@ proof fn lemma_control_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 proof fn lemma_limits_theirs(r: Run, n: nat)
     requires
         good_run(r),
-        2 <= n <= 16,
+        2 <= n <= 17,
     ensures
         their_tp(tls(hist(r), r.cfg, life(r), upto(r, n)).1) == r.tp,
 {
@@ -943,19 +1000,18 @@ proof fn lemma_fresh(r: Run)
         !r.short,
         r.pool1.len() == crate::io::RAND_POOL,
     ensures
-        fresh_fine(hist(r), life(r), 4, o_hello(r)),
-        fresh_fine(hist(r), life(r), 4, o_flight(r)),
-        fresh_fine(hist(r), life(r), 8, o_done(r)),
-        fresh_fine(hist(r), life(r), 12, o_resp(r)),
+        fresh_fine(hist(r), r.cfg, life(r), 4, o_hello(r)),
+        fresh_fine(hist(r), r.cfg, life(r), 4, o_flight(r)),
+        fresh_fine(hist(r), r.cfg, life(r), 8, o_done(r)),
+        fresh_fine(hist(r), r.cfg, life(r), 12, o_resp(r)),
 {
     reveal(fresh_fine);
     lemma_event(r);
     lemma_turns(r);
     assert(cand_off(0) == 0);
     crate::critic::hello::lemma_drawn_two(hist(r), 4, Use::Id, r.pool1, 2, 0);
-    assert(cand_off(1) == 24 && range_off(1) == 24);
+    assert(cand_off(1) == 24);
     crate::critic::hello::lemma_drawn_two(hist(r), 8, Use::Id, r.pool1, 2, 24);
-    crate::critic::hello::lemma_drawn_two(hist(r), 8, Use::Token, r.pool1, 2, 32);
 }
 
 /// The keys our packet of kind `k` is protected with.
@@ -1112,6 +1168,8 @@ proof fn lemma_path_open(r: Run, n: nat)
     }
     lemma_room(r, n);
     lemma_no_burst(r, n);
+    lemma_opened(r, n);
+    lemma_none_lost(hist(r), r.cfg, life(r), upto(r, n));
     assert(upto(r, n)[0] == act(r, 0));
     assert(ev_peer(hist(r)[3]) == r.from);
     reveal(path_open);
@@ -1127,11 +1185,12 @@ proof fn lemma_datagram(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
         hist(r)[out_at(n)] == (Ev::Sent { now: when(r, n), to: r.from, bytes: w, ok: true }),
         wired(hist(r), r.cfg, life(r), upto(r, n), ps, gens, w),
         w.len() <= 1200,
+        ps_flight(ps) <= 1200,
         ps.len() > 0 && gens.len() == ps.len(),
         ps[0].kind is Initial ==> w.len() == 1200,
         forall|i: int| 0 < i < ps.len() ==> !((#[trigger] ps[i]).kind is Initial),
         fits(hist(r), r.cfg, life(r), upto(r, n), when(r, n), r.from, ps, gens),
-        forall|j: int| 0 <= j < ps.len() ==> fresh_fine(hist(r), life(r), out_at(n), #[trigger] ps[j]),
+        forall|j: int| 0 <= j < ps.len() ==> fresh_fine(hist(r), r.cfg, life(r), out_at(n), #[trigger] ps[j]),
         pathless(ps),
         eliciting(ps[0].frames),
     ensures
@@ -1217,6 +1276,10 @@ proof fn lemma_sent_hello(r: Run)
     lemma_fresh(r);
     lemma_fits_hello(r);
     lemma_asks(ps[0].frames, 1);
+    assert(ps_flight(ps) <= 1200) by {
+        reveal(shapes_good);
+        lemma_ps_flight(o_hello(r), o_flight(r));
+    }
     lemma_datagram(r, 2, ps, gens, r.w1);
     lemma_is_sent(r, 2);
 }
@@ -1302,6 +1365,10 @@ proof fn lemma_sent_done(r: Run)
     lemma_fresh(r);
     lemma_fits_done(r);
     lemma_asks(ps[0].frames, 1);
+    assert(ps_flight(ps) <= 1200) by {
+        reveal(shapes_good);
+        lemma_ps_flight(o_done(r), o_done(r));
+    }
     lemma_datagram(r, 6, ps, gens, r.w2);
     lemma_is_sent(r, 6);
 }
@@ -1366,6 +1433,10 @@ proof fn lemma_sent_resp(r: Run)
     lemma_fresh(r);
     lemma_fits_resp(r);
     lemma_asks(ps[0].frames, 1);
+    assert(ps_flight(ps) <= 1200) by {
+        reveal(shapes_good);
+        lemma_ps_flight(o_resp(r), o_resp(r));
+    }
     lemma_datagram(r, 13, ps, gens, r.w3);
     lemma_is_sent(r, 13);
 }
@@ -1392,6 +1463,7 @@ pub proof fn lemma_sent_act(r: Run, n: nat)
 proof fn lemma_sendable_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         a.len() > 0 && !(a.last() is Gone),
+        settled(h, cfg, l, a),
         sendable(h, cfg, l, a, at, ps, gens),
     ensures
         act_fine(h, cfg, l, a, Act::Sent { at, ps, gens }),
@@ -1403,6 +1475,7 @@ proof fn lemma_sendable_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 proof fn lemma_is_sent(r: Run, n: nat)
     requires
         sending(n),
+        good_run(r),
         sendable(hist(r), r.cfg, life(r), upto(r, n), out_at(n), act(r, n as int)->Sent_ps, act(r, n as int)->Sent_gens),
     ensures
         act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
@@ -1410,6 +1483,7 @@ proof fn lemma_is_sent(r: Run, n: nat)
     assert(!(upto(r, n).last() is Gone)) by {
         assert(upto(r, n)[n - 1] == act(r, n - 1));
     }
+    crate::critic::get::settles::lemma_settled(r, n);
     lemma_sendable_act(hist(r), r.cfg, life(r), upto(r, n), out_at(n), act(r, n as int)->Sent_ps, act(r, n as int)->Sent_gens);
 }
 

@@ -430,6 +430,7 @@ proof fn lemma_rel_sent(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: SpecR
         h3s_step_send_response(v0, v1, id, resp, fin, Seq::empty(), Seq::empty(), Ok(())),
 {
     lemma_pump_kept_ensures(v1.conn, v0.conn);
+    lemma_pump_on(v1.conn, v0.conn);
     reveal(h3s_step_send_response);
 }
 
@@ -451,6 +452,7 @@ proof fn lemma_rel_cancelled(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: 
         h3s_step_send_response(v0, v1, id, resp, fin, Seq::empty(), Seq::empty(), Err(SendError::Rejected)),
 {
     lemma_pump_kept_ensures(v1.conn, v0.conn);
+    lemma_pump_on(v1.conn, v0.conn);
     reveal(h3s_step_send_response);
 }
 
@@ -947,6 +949,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.h3.lemma_wf();
             lemma_pump_kept_refl(v0.conn);
             lemma_pump_kept_ensures(v0.conn, v0.conn);
+            lemma_pump_on(v0.conn, v0.conn);
         }
         tick(Tracked(b), 1);
         let ev: CapVec<AppEvent> = CapVec::new(0);
@@ -1322,6 +1325,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.h3.lemma_wf();
             lemma_pump_kept_refl(v0.conn);
             lemma_pump_kept_ensures(v0.conn, v0.conn);
+            lemma_pump_on(v0.conn, v0.conn);
             reveal(h3s_step_send_body);
         }
         tick(Tracked(b), 1);
@@ -1348,6 +1352,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let r = self.body_h3(id, piece, last, Tracked(b));
         proof {
             lemma_pump_kept_ensures(self.conn.view(), v0.conn);
+            lemma_pump_on(self.conn.view(), v0.conn);
         }
         match r {
             Ok(()) => {
@@ -1583,6 +1588,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_call_of(v0.pending, m, self.pend.view(), path, att@);
             lemma_pump_kept_trans(self.conn.view(), c1, v0.conn);
             lemma_pump_kept_ensures(self.conn.view(), v0.conn);
+            lemma_pump_on(self.conn.view(), v0.conn);
             let v1 = self.view();
             assert(h3s_ensures_shutdown(v0, v1, Seq::empty(), ev@));
             assert(v1.held == v0.held && v1.reset_ids == v0.reset_ids);

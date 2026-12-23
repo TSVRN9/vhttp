@@ -22,7 +22,7 @@ use quic::api_spec::p4d::*;
 use quic::api_spec::p4d_order::*;
 use quic::api_spec::p4d_pipe::*;
 use quic::api_spec::pipe_step::largest3;
-use quic::conn::{cids_of, conn_cids_by, crypto_carried, crypto_step, log_grown, log_pns, packets_pns, pns_ok};
+use quic::conn::{conn_cids_by, crypto_carried, crypto_step, log_grown, log_pns, packets_pns, pns_ok};
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
@@ -317,6 +317,7 @@ proof fn lemma_pump_mids(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQu
         qs_kp_glue(old, s.0),
         tail_mid(s.1, old.stash->Some_0.0, old.stash->Some_0.1, now, r.refeed, s.0, s.2, s.3, s.4, new),
         conn_cids_by(old.h3s.conn, new.h3s.conn, qs_rand_cids(r)),
+        new.tls.tp == old.tls.tp,
 {
     reveal(pump_step);
     let (s2, s2b, s3, s3c) = choose|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
@@ -354,7 +355,7 @@ proof fn lemma_pump_carried(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
 {
     if kp_installed(old) {
         let (s2, refed, s2b, s3, s3c) = lemma_pump_mids(old, now, r, new, ev, p);
-        crate::cids::lemma_issues_of(old, new, qs_rand_cids(r), cids_of(qs_rand_cids(r)));
+        crate::cids::lemma_issues_of(old, new, qs_rand_cids(r), qs_rand_cids(r));
         lemma_ext_refl(old.log);
         lemma_glue_next(old.kp, old.log, old, s2);
         lemma_tail_later(old.kp, old.log, refed, old.stash->Some_0.0, old.stash->Some_0.1, now, r.refeed, s2, s2b, s3, s3c, new);

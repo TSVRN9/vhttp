@@ -39,7 +39,7 @@ Rows B1, C1, C2 and C4 of docs/master-theorem.md, and of A1 that the packets are
 | Gap | What closes it |
 |---|---|
 | Lives of which only the first packet is told, whatever the connection takes later (`unheard`, pinned to the run by `unheard_in`): those whose `accept` logged no packet of the datagram | An ensures of quic's `conn_step_on_datagram` for the first datagram of a connection: one of its packets is taken (`took` has a true entry), or it closed for one of them |
-| `taken_rest`: the packet went to an ID of ours | `v_dgram_in` (quic) has it of the packets taken, against `v_odcid_spec` and the IDs issued; the log must carry it, and the shell tie issued IDs to `l.tokens` |
+| `taken_rest`: the packet went to an ID of ours | `v_dgram_in` (quic) has it of the packets taken, against `v_odcid_spec` and the IDs issued; the log must carry it, and the shell tie issued IDs to `l.ids` |
 | `taken_rest`: an Initial's datagram has 1200 bytes, and its Source Connection ID is the first's | An ensures of quic's receive step over the packets taken; then a clause of `may_take` |
 | `taken_rest`: generations rise with the packet numbers (RFC 9001 §6.4) | `v_keys_ordered` (`lemma_wf`) has it of the connection; the log must carry it per entry |
 | `act_ok` beside them: not `ending` | quic's `conn_step_on_datagram` should ensure that it takes no packet, and closes for none, unless the connection was `Open` with no packet of the peer's that closes it taken before (`frames_in`'s CONNECTION_CLOSE, a reset) |

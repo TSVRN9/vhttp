@@ -94,7 +94,7 @@ pub proof fn lemma_envelope_values()
         c_resp() == 0x1_0000,
         x_tail() <= 910_000_000_000,
         x_finish() <= 1_600_000_000_000,
-        quic::api::route::x_route_remove(ROUTE_N as nat) == 14 * x_rt(),
+        quic::api::route::x_route_remove(ROUTE_N as nat) == 26 * x_rt(),
 {
     quictls::api::lemma_qs_cost_values();
     quic::api::cost::lemma_conn_cost_values();
@@ -107,11 +107,11 @@ pub proof fn lemma_envelope_values()
     assert(quictls::api::x_qs_call(quictls::api::mem_qs()) == u);
     assert(x_q(0) == a + u);
     assert(x_q(RESP_MAX as nat + B_PUMP as nat) == a * 5121 + u);
-    assert(UPDATES_CAP == 34 && POLL_OUT_CAP == 50 && MAX_CID_LEN == 20 && B_PUMP == 4096);
-    assert(poll_bytes() == 1224) by (compute);
-    assert(x_q(poll_bytes()) == a * 1225 + u);
+    assert(UPDATES_CAP == 18 && POLL_OUT_CAP == 34 && MAX_CID_LEN == 20 && B_PUMP == 4096);
+    assert(poll_bytes() == 648) by (compute);
+    assert(x_q(poll_bytes()) == a * 649 + u);
     assert(x_rt() == 0x400 * 20 * 34 + 0x1_0000);
-    assert(quic::api::route::x_route_remove(ROUTE_N as nat) == 14 * x_rt());
+    assert(quic::api::route::x_route_remove(ROUTE_N as nat) == 26 * x_rt());
 }
 
 /// `x_q` and the route and timer costs at a smaller state are at most at the largest.
@@ -159,7 +159,7 @@ pub proof fn lemma_rt_mono(n: nat)
             quic::api::cost::log2(n + 1) <= quic::api::cost::log2(ROUTE_N as nat + 1),
     ;
     let x = quic::api::cost::x_route_op(n);
-    assert(14 * x <= 14 * x_rt()) by (nonlinear_arith)
+    assert(26 * x <= 26 * x_rt()) by (nonlinear_arith)
         requires
             x <= x_rt(),
     ;

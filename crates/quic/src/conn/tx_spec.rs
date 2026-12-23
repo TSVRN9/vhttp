@@ -10,7 +10,7 @@ use crate::api_spec::p6::has_response;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 /// What `poll_transmit` guarantees of a datagram it returns, `o` the connection before it and `c`
 /// after.
@@ -593,6 +593,59 @@ pub(super) proof fn lemma_polled_no_hd(s0: Streams, out0: Seq<Frame>, out1: Seq<
     }
 }
 
+/// One frame `frame_of` accepts joins `a`.
+pub(super) proof fn lemma_crypto_push(a: Seq<SpecFrame>, b: Seq<SpecFrame>, k: PacketKind, w: SpecTlsOut)
+    requires
+        extends(a, b),
+        b.len() == a.len() + 1,
+        frame_of(b.last(), k, w),
+    ensures
+        crypto_of(a, k, w) ==> crypto_of(b, k, w),
+{
+    if crypto_of(a, k, w) {
+        assert forall|j: int| 0 <= j < b.len() implies frame_of(#[trigger] b[j], k, w) by {
+            if j < a.len() {
+                assert(b[j] == a[j]);
+                assert(frame_of(a[j], k, w));
+            }
+        }
+    }
+}
+
+/// Polled frames are the streams': none is a CRYPTO or a NEW_CONNECTION_ID frame.
+pub(super) proof fn lemma_polled_frames(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>, w: SpecTlsOut)
+    requires
+        out1.len() >= out0.len(),
+        out1.subrange(0, out0.len() as int) == out0,
+        forall|k: int| 0 <= k < out1.skip(out0.len() as int).len() ==> polled_rule(s0, (#[trigger] out1.skip(out0.len() as int)[k])@),
+    ensures
+        crypto_of(frames_view(out0), PacketKind::OneRtt, w) ==> crypto_of(frames_view(out1), PacketKind::OneRtt, w),
+        forall|g: Seq<Seq<u8>>| frames_drawn(g, frames_view(out0)) ==> #[trigger] frames_drawn(g, frames_view(out1)),
+{
+    let (a, b, n) = (frames_view(out0), frames_view(out1), out0.len() as int);
+    if crypto_of(a, PacketKind::OneRtt, w) {
+        assert forall|j: int| 0 <= j < b.len() implies frame_of(#[trigger] b[j], PacketKind::OneRtt, w) by {
+            if j < n {
+                assert(out1.subrange(0, n)[j] == out1[j]);
+                assert(a[j] == b[j]);
+                assert(frame_of(a[j], PacketKind::OneRtt, w));
+            } else {
+                assert(polled_rule(s0, out1.skip(n)[j - n]@));
+            }
+        }
+    }
+    assert forall|g: Seq<Seq<u8>>| frames_drawn(g, a) implies #[trigger] frames_drawn(g, b) by {
+        assert forall|j: int| 0 <= j < b.len() implies frame_drawn(g, #[trigger] b[j]) by {
+            if j < n {
+                assert(out1.subrange(0, n)[j] == out1[j]);
+                assert(a[j] == b[j]);
+            } else {
+                assert(polled_rule(s0, out1.skip(n)[j - n]@));
+            }
+        }
+    }
+}
+
 /// `tx_frames` after `poll_frames`, which appended `out1.skip(out0.len())`.
 pub(super) proof fn lemma_polled(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>, base: int, left: nat, room: nat)
     requires
@@ -1078,7 +1131,7 @@ pub(super) proof fn lemma_kept_chals(a: Paths, c: Paths, id: PathId)
 }
 
 /// PATH_RESPONSE frames echoing `r`, in order.
-pub(super) open spec fn resp_frames(r: Seq<[u8; 8]>) -> Seq<SpecFrame> {
+pub open spec fn resp_frames(r: Seq<[u8; 8]>) -> Seq<SpecFrame> {
     Seq::new(r.len(), |j: int| SpecFrame::PathResponse(r[j]@))
 }
 
@@ -1088,7 +1141,7 @@ pub(super) open spec fn n_path_frames(a: SpecPath) -> nat {
 }
 
 /// The frames owed on a path, in the order they go: its responses, oldest first, then its owed challenge.
-pub(super) open spec fn path_frames_of(a: SpecPath) -> Seq<SpecFrame> {
+pub open spec fn path_frames_of(a: SpecPath) -> Seq<SpecFrame> {
     resp_frames(a.responses) + (if a.owed {
         seq![SpecFrame::PathChallenge(a.challenge.unwrap().0@)]
     } else {

@@ -77,6 +77,30 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     changes when the run grows. Move: keep the witness in the struct under one `#[verifier::opaque]` fact in the type invariant, and restate the step lemma from any start
     (`shell::wrote::lemma_wrote_from`, `bound`). It cost the exec fns of `shell::server` nothing (`Server::part` 64% in dev, seed 0).
 
+10. **An opaque history relation with its own broadcast group.** When: a ghost history must be shown to go on through dozens of
+    frames. Move: one opaque relation (`ld_sent(o, n)`, `ld_quiet(o, n)`, crates/quic/src/api_spec/ld_run.rs) named in each frame,
+    with `broadcast` refl and chain lemmas and one from the leaf step, grouped (`group_ld_grew`). Frames then compose by themselves.
+    Pitfall: `broadcast use` at the top of a module is paid by every fn in it. In conn/tx_build.rs moving it into the seven fns that
+    need it took `add_spaces_b` from 98% to 77% of the cap and `data_datagram_b` from 90% to 79% (dev.sh, seed 0 only).
+11. **Take the last step out of `&self`.** When: an exec fn requires `self.wf()` only to call one method, then works on local values.
+    Move: the work on the locals goes to a free fn that takes the facts it needs as ghost arguments. `ping_start`
+    (conn/tx_probe.rs) was over 8M in any order; with `place_ping` out of it both are under 25% (dev.sh, seed 0 only).
+45. **Let-bind the witness of an `exists` over a pair or a tuple.** `assert(exists..)` on `made_at(h, c, l.ids[i])` failed until the pair had a name:
+    `let w: (int, int) = ..; assert(l.ids[0] == w); assert(made_at(h, c, w));` (`shell::critic::get::whole`).
+46. **One opaque premise, split by the goal's halves.** When: many tiny lemmas show `owes(.., D)` from the same five facts, and the goal is `debt && able`. Move: those
+    facts in one opaque spec (`critic::debt::free`), one lemma for each half, a third that joins them; the tiny lemmas call that. 112% of 8M to under 49% (dev.sh, seed 0).
+47. **A closure in a lemma must be the callee's text.** `filter(|x| ..)` over let-bound values is another function to Z3 than the same filter inside a spec fn. Move: a
+    generic lemma whose arguments are the values, so that both sides hold one closure (`critic::get::asleep::lemma_kept`).
+48. **After an exec call, `requires` with a `forall` or a map equality are what costs.** When: `assume(false)` before and after a lemma call shows the call itself dear. Move: prove
+    those facts before the exec call, over ghosts it cannot touch, and give the lemma the record they are about in place of the whole state. `UnitsG::deliver` 9.2M in the
+    whole crate; in dev 77% of 8M, 69% with the callee's `requires` scoped in one `assert .. by`, 52% with this. One `hide` more gained nothing.
+49. **When premises are cheap apart and dear together, let the callee hand them over closed.** When: `assume(false)` after each `requires` of a lemma alone shows 1% each and the
+    call 30%. Move: one `#[verifier::opaque]` spec fn of them, ensured by the exec callee that makes them and required by the lemma. `quic::Connection::commit_record_b` 64% to 53% in dev
+    (7.0M on seed 3 before). What failed first: the lemma calls scoped in an `assert .. by` 67%, `spinoff_prover` no change, the premises asserted one by one 84%.
+50. **After a join, look for what each side put first in a body.** Two parents that each added a cheap fact to one fn leave both in scope. `quictls::pump_run` 7.13M to 5.49M (seed 0,
+    whole crate) with one parent's `lemma_wf` call scoped in an `assert .. by`. And a fn that passed on both sides can run out on one seed in the join alone (`shell::outs::lemma_told_sent`,
+    seed 2; `critic::random::lemma_clocked_datagram`, 8.43M on seed 4 only): seed 0 of the joined crate says nothing of them.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.

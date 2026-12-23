@@ -1079,6 +1079,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         s
     }
 
+    #[verifier::spinoff_prover]
     pub fn accept(
         d: &[u8],
         path: PathId,

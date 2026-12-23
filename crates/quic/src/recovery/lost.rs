@@ -1,4 +1,4 @@
-//! D9's reduced window needs `lost_pending` in O(1): per space, the count of its live lost batches in the backlog.
+//! D9's gate (nothing new goes out while a lost packet is not declared yet) needs `lost_pending` in O(1): per space, the count of its live lost batches in the backlog.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

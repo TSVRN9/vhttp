@@ -367,7 +367,7 @@ impl Connection {
         self.local_cids.lemma_drop_work();
         self.peer_cids.lemma_drop_work();
         self.rs.lemma_heap();
-        assert(CID_UPDATES_CAP == 34) by (compute_only);
+        assert(CID_UPDATES_CAP == 18) by (compute_only);
     }
 }
 
@@ -405,11 +405,11 @@ pub proof fn lemma_conn_mem_sum()
     ensures
         conn_mem_sum() <= crate::api::cost::conn_mem_cap(),
 {
-    assert(small_mem() == 5828) by (compute_only);
+    assert(small_mem() == 5508) by (compute_only);
     assert(ctx_mem() == 156608) by (compute_only);
     assert(crate::recovery::spaces::rec_spaces_mem() == 655360) by (compute_only);
-    assert(CID_UPDATES_CAP == 34) by (compute_only);
-    assert(conn_mem_sum() == 2152193 + 2147848) by (compute_only);
+    assert(CID_UPDATES_CAP == 18) by (compute_only);
+    assert(conn_mem_sum() == 2152193 + 2147016) by (compute_only);
     crate::api::cost::lemma_conn_cost_values();
 }
 
