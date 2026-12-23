@@ -196,10 +196,10 @@ mod crates/h3/src/conn/mod.rs api_impl ;
 mod crates/h3/src/conn/mod.rs drain ;
 attr crates/h3/src/frame.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 attr crates/h3/src/frame.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
-mod crates/h3/src/lib.rs pub ask ;
 mod crates/h3/src/lib.rs pub codes ;
 mod crates/h3/src/lib.rs pub api ;
 mod crates/h3/src/lib.rs pub api_spec ;
+mod crates/h3/src/lib.rs pub ask ;
 mod crates/h3/src/lib.rs pub conn ;
 mod crates/h3/src/lib.rs pub frame ;
 mod crates/h3/src/lib.rs pub head ;
@@ -379,7 +379,6 @@ debug crates/quic/src/header.rs enum LongType
 attr crates/quic/src/header.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/header.rs enum Header
 attr crates/quic/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
-mod crates/quic/src/lib.rs pub ask ;
 mod crates/quic/src/lib.rs pub ack ;
 mod crates/quic/src/lib.rs pub codec_c ;
 mod crates/quic/src/lib.rs pub ack_track ;
@@ -389,6 +388,7 @@ mod crates/quic/src/lib.rs pub amp ;
 mod crates/quic/src/lib.rs pub bits ;
 mod crates/quic/src/lib.rs pub api ;
 mod crates/quic/src/lib.rs pub api_spec ;
+mod crates/quic/src/lib.rs pub ask ;
 mod crates/quic/src/lib.rs pub cid ;
 mod crates/quic/src/lib.rs pub cid_evict ;
 mod crates/quic/src/lib.rs pub codes ;
