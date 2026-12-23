@@ -27,7 +27,7 @@ use crate::tv_sym::{n_ok, pin};
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
 use crate::tv_wrote::lemma_le_byte;
-use ctmir::mir::MirCrate;
+use ctmir::mir::{MirCrate, Ty};
 use ctmir::sem_eff::{EEnv, Mem, Pl, PV};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::{dec_pv, load, AB};
@@ -37,6 +37,12 @@ use ctmir::sem_eff_ev::{get, has_prov};
 use ctmir::sem_eff_kept::{read1, thm_get};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_ty::szal;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_noptr::{noptr, thm_noptr};
+use ctmir::sem_eff_noptr::x_noptr;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_xt::cx_ok;
+use ctmir::sem_eff_xt::{x_szal, Cx};
 use vstd::prelude::*;
 
 verus! {
@@ -97,8 +103,13 @@ proof fn lemma_le_rd(m: Map<u64, u8>, a: u64, off: nat, k: nat, w: u64, i: int)
     requires 0 <= i < k <= 8, w == le_bytes(m, wrap(a + off), k),
     ensures byte_of(w, i) == mem_rd(m, a as int)(off + i),
 {
+    hide(wrap);
+    hide(byte_of);
+    hide(le_bytes);
     lemma_le_byte(m, wrap(a + off), k, i);
-    assert(wrap(wrap(a + off) + i) == wrap(a + (off + i)));
+    crate::ef_place::lemma_wrap_id(i as u64);
+    crate::ef_place::lemma_wraps(a + off, i);
+    assert(a + off + i == a + (off + i));
 }
 
 /// The `k` bytes from `off` on are the term `t`.
@@ -197,6 +208,72 @@ proof fn lemma_facts(a: Arena, b: Arena, fs: Seq<Fact>)
     ensures facts_in(b.ns@, fs), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) ==> facts_ok(b.ns@, q, fs),
 {
     crate::tv_cut::lemma_facts_ext(a, b, fs);
+}
+
+// ---- a typed read ----
+
+/// The value read is what `loaded` asks for.
+proof fn lemma_read_src(m: MirCrate, e: EEnv, v: Vw, ns: Seq<Node>, q: Rho, log: Seq<Wr>, x: usize, s: MState, p: Pl, np: bool, g: nat)
+    requires
+        mem_rep(v.kn, v.mem, v.l, s), s.mem == lmem(ns, q, log), ptr_rep(v.kn, v.mem, v.l, p.p, val(ns, q, x) as nat), get(m, e, v.mem, p) is Ok,
+        szal(m, p.ty) matches Some((n, al)) && n > 0 && (np || (al > 0 && al % 8 == 0)), np ==> noptr(m, p.ty, g),
+        e.num matches Some(f) && shows(f, v.mem, p.p, s, val(ns, q, x), szal(m, p.ty)->Some_0.0),
+    ensures get(m, e, v.mem, p)->Ok_0.bs.len() == szal(m, p.ty)->Some_0.0, src(v, ns, q, log, x, get(m, e, v.mem, p)->Ok_0.bs, p.p.addr, np),
+{
+    hide(mem_rep);
+    hide(ptr_rep);
+    hide(bytes_rep);
+    hide(lmem);
+    hide(get);
+    let (n, al) = szal(m, p.ty)->Some_0;
+    thm_read(v.kn, v.l, s, m, e, v.mem, p, val(ns, q, x));
+    thm_get(m, e, v.mem, p);
+    if np { thm_noptr(m, e, v.mem, p, g); } else {
+        assert(p.p.addr % al == 0);
+        lemma_aligned(p.p.addr, al);
+    }
+}
+
+/// **`sem_eff_ev::get` at the machine's word `x`**, of type `ty`: the chunks of the value. Refused: a type of size 0; one that may hold a pointer and is not aligned to 8 bytes;
+/// more than `fuel` chunks; bytes that no permission of the path covers.
+pub fn read_seen(a: &mut Arena, c: &Cx, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, x: usize, ty: Ty, fuel: usize) -> (r: Option<Vec<Ck>>)
+    requires old(a).wf(), old(a).has(x), cx_ok(*c), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, log@),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(cs) ==> cks_in(final(a).ns@, cs@) && forall|v: Vw, q: Rho, lay: Layout, s0: MState, s: MState, e: EEnv, p: Pl|
+            #![trigger pin(q, lay, s0), mem_rep(v.kn, v.mem, v.l, s), get(*c.m, e, v.mem, p)]
+            pin(q, lay, s0) && q.gs == gs@ && facts_ok(old(a).ns@, q, fs@) && mem_rep(v.kn, v.mem, v.l, s) && s.mem == lmem(old(a).ns@, q, log@)
+                && p.ty == ty && ptr_rep(v.kn, v.mem, v.l, p.p, val(old(a).ns@, q, x) as nat) && get(*c.m, e, v.mem, p) is Ok
+                && (e.num matches Some(f) && shows(f, v.mem, p.p, s, val(old(a).ns@, q, x), szal(*c.m, ty)->Some_0.0))
+                ==> cks_ok(v, final(a).ns@, q, cs@, get(*c.m, e, v.mem, p)->Ok_0.bs),
+{
+    let (n, al) = x_szal(c, ty)?;
+    let np = x_noptr(c, ty, c.fuel);
+    if n == 0 || !np && al % 8 != 0 { return None; }
+    let ghost a0 = *a;
+    let cs = loaded(a, gs, fs, log, x, 0, n, np, fuel)?;
+    proof {
+        assert forall|v: Vw, q: Rho, lay: Layout, s0: MState, s: MState, e: EEnv, p: Pl|
+            #![trigger pin(q, lay, s0), mem_rep(v.kn, v.mem, v.l, s), get(*c.m, e, v.mem, p)]
+            pin(q, lay, s0) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@) && mem_rep(v.kn, v.mem, v.l, s) && s.mem == lmem(a0.ns@, q, log@)
+                && p.ty == ty && ptr_rep(v.kn, v.mem, v.l, p.p, val(a0.ns@, q, x) as nat) && get(*c.m, e, v.mem, p) is Ok
+                && (e.num matches Some(f) && shows(f, v.mem, p.p, s, val(a0.ns@, q, x), szal(*c.m, ty)->Some_0.0))
+                implies cks_ok(v, a.ns@, q, cs@, get(*c.m, e, v.mem, p)->Ok_0.bs) by {
+            lemma_read_src(*c.m, e, v, a0.ns@, q, log@, x, s, p, np, c.fuel as nat);
+            let bs = get(*c.m, e, v.mem, p)->Ok_0.bs;
+            assert(bs.skip(0) =~= bs);
+        }
+    }
+    Some(cs)
+}
+
+proof fn lemma_aligned(a: nat, al: nat)
+    requires al > 0, a % al == 0, al % 8 == 0,
+    ensures a % 8 == 0,
+{
+    let (k, j) = (a / al, al / 8);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(a as int, al as int);
+    assert(a == 8 * (j * k)) by (nonlinear_arith) requires a == al * k, al == 8 * j;
 }
 
 } // verus!

@@ -7,13 +7,16 @@ use crate::ef_state::{obs_ok, pk_in, pl_in, pl_ok};
 use crate::ef_state::{Ob, SPl};
 use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
-use crate::eff_abi::{frozen, ptr_rep};
+use crate::eff_abi::{bytes_rep, frozen, mem_rep, ptr_rep, seen};
+use crate::eff_abi::{Known, Lie};
 #[cfg(verus_keep_ghost)]
 use crate::state::wrap;
+use crate::state::MState;
 use crate::tv_term::*;
 use ctmir::mir::{FieldsShape, Ty};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::{load, shift, target, Pl, Prov, AB, PV};
+use ctmir::sem_eff::Mem;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_ev::{elem_pl, fld_pl, round};
 use ctmir::sem_eff_xe::x_is_union;
@@ -25,14 +28,50 @@ use vstd::prelude::*;
 verus! {
 
 /// A private object is no larger than the address space (`sem_eff::room` at its birth).
-pub open spec fn sized(v: Vw) -> bool { forall|i: int| 0 <= i < v.ob.len() && (#[trigger] v.ob[i]) < v.mem.objs.len() ==> v.mem.objs[v.ob[i] as int].size <= u64::MAX }
+pub open spec fn sized(v: Vw) -> bool {
+    &&& forall|i: int| 0 <= i < v.ob.len() && (#[trigger] v.ob[i]) < v.mem.objs.len() ==> v.mem.objs[v.ob[i] as int].size <= u64::MAX
+    &&& seats(v.kn, v.mem, v.l)
+}
+
+/// No object but a dead global is at address 0, in MIR or in the machine, or goes round the end of the machine's addresses.
+#[verifier::opaque]
+pub open spec fn seats(kn: Known, mem: Mem, l: Lie) -> bool {
+    &&& forall|k: int| 0 <= k < mem.objs.len() && ((#[trigger] mem.objs[k]).live || !(mem.objs[k].kind is Global)) ==> mem.objs[k].addr > 0
+    &&& forall|k: nat| #[trigger] seen(mem, l, k) ==> 0 < (l.at)(k)->Some_0 && (l.at)(k)->Some_0 + mem.objs[k as int].size <= u64::MAX
+    &&& forall|k: nat, a: nat| #[trigger] kn.copy.contains((k, a)) ==> k < mem.objs.len() && 0 < a && a + mem.objs[k as int].size <= u64::MAX
+}
+
+/// The memory relation says so, but for MIR's addresses.
+pub proof fn lemma_seats(kn: Known, mem: Mem, l: Lie, s: MState)
+    requires mem_rep(kn, mem, l, s), forall|k: int| 0 <= k < mem.objs.len() && ((#[trigger] mem.objs[k]).live || !(mem.objs[k].kind is Global)) ==> mem.objs[k].addr > 0,
+    ensures seats(kn, mem, l),
+{
+    hide(bytes_rep);
+    reveal(seats);
+}
+
+/// The objects of `mem` are where they were, dead perhaps; the new ones are not seen.
+pub open spec fn grown(mem: Mem, mem2: Mem, l: Lie) -> bool {
+    &&& mem.objs.len() <= mem2.objs.len()
+    &&& forall|k: int| 0 <= k < mem.objs.len() ==> (#[trigger] mem2.objs[k]).addr == mem.objs[k].addr && mem2.objs[k].size == mem.objs[k].size && mem2.objs[k].kind == mem.objs[k].kind && (mem2.objs[k].live ==> mem.objs[k].live)
+    &&& forall|k: int| mem.objs.len() <= k < mem2.objs.len() ==> (#[trigger] mem2.objs[k]).addr > 0 && (l.at)(k as nat) is None
+}
+
+pub proof fn lemma_seats_grown(kn: Known, mem: Mem, mem2: Mem, l: Lie)
+    requires seats(kn, mem, l), grown(mem, mem2, l),
+    ensures seats(kn, mem2, l),
+{
+    reveal(seats);
+    assert forall|k: nat| #[trigger] seen(mem2, l, k) implies 0 < (l.at)(k)->Some_0 && (l.at)(k)->Some_0 + mem2.objs[k as int].size <= u64::MAX by { assert(k < mem.objs.len()); assert(seen(mem, l, k)); }
+}
 
 /// `shift` of a pointer that the machine has as a word.
 proof fn lemma_shift_word(v: Vw, p: PV, d: nat, x: u64, y: u64)
-    requires ptr_rep(v.kn, v.mem, v.l, p, x as nat), shift(v.mem, p, d as int) is Ok, y == wrap(x + wrap(d as int)),
+    requires seats(v.kn, v.mem, v.l), ptr_rep(v.kn, v.mem, v.l, p, x as nat), shift(v.mem, p, d as int) is Ok, y == wrap(x + wrap(d as int)),
     ensures ptr_rep(v.kn, v.mem, v.l, shift(v.mem, p, d as int)->Ok_0, y as nat),
 {
     hide(wrap);
+    reveal(seats);
     assert(y == wrap(x + d)) by { lemma_wrap_id(x); lemma_wraps(x as int, d as int); }
     if d == 0 { lemma_wrap_id(x); } else {
         let id = p.prov->Some_0->id;
@@ -46,10 +85,13 @@ proof fn lemma_shift_word(v: Vw, p: PV, d: nat, x: u64, y: u64)
             assert(x == wrap(to(a)));
             assert(to(a) + d == a + p2.addr - o.addr);
             assert(v.kn.copy.contains((id, a)));
+            lemma_wrap_id((to(a) + d) as u64);
         } else {
             let a = (v.l.at)(id)->Some_0;
             assert(x == wrap(to(a)));
             assert(to(a) + d == a + p2.addr - o.addr);
+            assert(seen(v.mem, v.l, id));
+            lemma_wrap_id((to(a) + d) as u64);
         }
     }
 }
@@ -75,12 +117,12 @@ proof fn lemma_shift(v: Vw, ns0: Seq<Node>, ns: Seq<Node>, q: Rho, k: PK, r: PK,
     }
 }
 
-proof fn lemma_wrap_id(x: u64)
+pub proof fn lemma_wrap_id(x: u64)
     ensures wrap(x as int) == x,
 {
 }
 
-proof fn lemma_wraps(a: int, d: int)
+pub proof fn lemma_wraps(a: int, d: int)
     ensures wrap(wrap(a) + wrap(d)) == wrap(a + d),
 {
     vstd::arithmetic::div_mod::lemma_add_mod_noop(a, d, 0x1_0000_0000_0000_0000);

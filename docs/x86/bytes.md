@@ -37,6 +37,10 @@ those read: two reads at `p` can have different lengths.
 
 - A pointer read has bytes of one provenance, or gives a pointer without provenance whose address is the machine's word: the case `one_prov` excludes needs no premise then.
 - An enum's tag read from the bytes of a pointer is still undefined, if with the chosen number the variant has other pointers than with the address (`shown`).
+- `Discriminant` reads the tag without a typed read. It is undefined for a tag that has provenance, unless the layout says the tag is a pointer and it is one whole pointer
+  (`sem_eff_ev::clean`, checked by `clean_at` and by the interpreter): of a part of a pointer the machine has another number.
+- A niche over a pointer (`Option<&T>`) asks only whether the word is 0. So `ptr_rep` says of every pointer, to dead objects too, that the machine's word is 0 exactly if MIR's address is.
+  It stays so because no object is at 0 or goes round the end of the address space (`ef_place::seats`, from `mem_rep` by `lemma_seats`; every step of `ef_term` keeps it).
 - `ptr.addr()` and casts of a pointer value read no memory: they give MIR's address. Refuse all but its value modulo 4096.
 
 Two ways not taken: such a read undefined under a flag, which left `main_refines` silent about the server from the first one on unless a check excludes them; and an invariant at
@@ -51,9 +55,9 @@ machine's bytes there (`thm_read`), if the numbers chosen for the read are those
 |---|---|---|
 | The state (defined: `SSt`, meaning `st_ok`; `local` proved): private objects as chunks, seen ones by the machine's address (a term), activations, MIR's writes to seen objects as a log on the machine's memory at the cut, with `mem_rep` to that | `ef_state.rs` | `Cfg`, `EFr`, `Mem` |
 | Places. Proved on both kinds of pointer: a move by a displacement (`moved` = `shift`), `field`, `element`, and `load_own`, a load from a private object. To do: derefs, downcasts, subslices, stores, loads from seen objects | `ef_place.rs` | `sem_eff_ev::place`, `get`, `set` |
-| Typed reads from seen objects: the theorem is proved (`thm_read`). So are the chunks (`loaded`, by `tv_log::log_read` under a permission `Can`): `Word` for the words of a value at an address that is a multiple of 8, `Int` where the type has no pointer. To do: the function that decides the latter; `get` of a private object; the numbers in `Ch::nu` and that they still show the machine's bytes at the next cut; the facts a valid value gives | `ef_load.rs` | `sem_eff_ev::get` |
-| Operands and rvalues | `ef_rv.rs` | `oper`, `rval` |
+| Typed reads from seen objects: the theorem is proved (`thm_read`). So are the chunks (`loaded`, by `tv_log::log_read` under a permission `Can`): `Word` for the words of a value at an address that is a multiple of 8, `Int` where the type has no pointer. `read_seen` is `get` at any type: the chunks of the value, `ctmir::sem_eff_noptr` deciding whether the type holds a pointer. Refused: size 0, a type that may hold a pointer with an alignment below 8 (a union of bytes). To do: `get` of a private object; the numbers in `Ch::nu` and that they still show the machine's bytes at the next cut; the facts a valid value gives | `ef_load.rs` | `sem_eff_ev::get` |
+| Rvalues of values are proved: operators, casts and pointer coercions (`ef_rv.rs`), aggregates with their tag (`ef_agg.rs`), references, raw addresses, lengths and discriminants from a place and its tag (`ef_rvp.rs`). Each says `done`: the chunks are the bytes that the semantics gives, or it is undefined there. Refused: numbers over 64 bits, floats, an address as a number, `Transmute`, `ReifyFnPointer`, unsizing to a trait object, `Repeat`. To do: operands | `ef_rv.rs`, `ef_agg.rs`, `ef_rvp.rs` | `rbin`, `rchecked`, `runary`, `rcast`, `ragg`, `rref`, `rdiscr` |
 | Statements | `ef_stmt.rs` | `sem_eff_run::stmts` |
-| Terminators: calls, returns, storage, jumps, callees, drops are proved, over values that come as chunks (`calls.md`, E4). To do with E3: intrinsics, switches and asserts from an operand's number | `ef_term.rs`, `ef_callee.rs` | `sem_eff_run::term` |
+| Terminators: calls, returns, storage, jumps, callees, drops are proved, over values that come as chunks (`calls.md`, E4). So are switches and asserts, from the operand's number. To do with E3: intrinsics | `ef_term.rs`, `ef_callee.rs`, `ef_branch.rs` | `sem_eff_run::term` |
 
 Loads and stores of seen objects use `ef_mem::{thm_load, thm_store}`. `thm_load` gives `bytes_rep` at the address read: words are counted by address (`eff_abi::word_of`). Also a load of `[p, p + n)` gives E5 the fact that the machine may read there.

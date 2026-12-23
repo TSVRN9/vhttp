@@ -14,6 +14,7 @@ use crate::ef_leaf::{lemma_bytes_kept, lemma_extent, ptrs_kept, whole_objs};
 #[cfg(verus_keep_ghost)]
 use crate::ef_mem::private;
 #[cfg(verus_keep_ghost)]
+use crate::ef_past::before;
 use crate::ef_seg::*;
 use crate::ef_sim::*;
 use crate::ef_state::*;
@@ -25,6 +26,8 @@ use crate::ef_wrote::lemma_own_same;
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::{byte_rep, extent, is_block, mem_rep, ptr_rep, seen, within};
 use crate::eff_abi::{Known, Lie};
+#[cfg(verus_keep_ghost)]
+use crate::elf::loaded;
 use crate::state::MState;
 #[cfg(verus_keep_ghost)]
 use crate::mem_run::{code_in, Fix};
@@ -302,7 +305,7 @@ pub open spec fn gone(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk
     &&& rel(b.kn, v1.mem, v1.l, s, b.f, locs_of(b.low)) && v1.kn == b.kn && b.rest == rest_of(acts) && b.lent == lent_of(t, acts) && since_ok(acts, b.since)
     &&& calm(b, v1) && reach(b, v1) && may_ok(b.q.may, b.lay, b.s0) && s.mem.dom() == b.s0.mem.dom() && s.wr == b.s0.wr && state_ok(s) && !s.df
     &&& stk.len() == b.low.len() + 1 && stk.drop_last() == b.low
-    &&& forall|x: u64| !b.s0.wr.contains(x) ==> #[trigger] s.mem[x] == b.s0.mem[x]
+    &&& loaded(we.img, b.lay.base, s) && forall|x: u64| !b.s0.wr.contains(x) ==> #[trigger] s.mem[x] == b.s0.mem[x]
     &&& b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(s, b.kn.recs, x as int) && !areas(s, b.kn.recs, x as int)
     &&& forall|k: nat, x: u64| #[trigger] on_obj(v1.mem, v1.l, k, x) && on_stack(we, x) ==> k < b.since && x >= b.lay.rsp + 8
     // the registers
@@ -912,6 +915,8 @@ proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
         assert(stk[i].locs[x] < a.from);
     }
     if b.l0.heap { lemma_heap_to(we, b.kn, v1.mem, v1.l, s, b2.s0); }
+    assert(a.lay.base == b.lay.base && a.lay.fs == b.lay.fs) by { reveal(link); }
+    crate::tv_callee::lemma_loaded_same(we.img, b.lay.base, s, b2.s0);
 }
 
 proof fn lemma_gone_base(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
@@ -936,6 +941,8 @@ proof fn lemma_begun_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, s
     lemma_low_to(t, we, f, b, v1, acts, stk, s);
     lemma_gone_base(t, we, f, b, v1, acts, stk, s);
     assert(forall|j: int| 0 <= j < hs.len() ==> (#[trigger] hs[j]).n <= hs[j].off) by { reveal(act_ok); }
+    assert(a.lay.rsp <= b.z.rsp0 && all_stood(t, we, dl)) by { assert(footing(t, we, fa, b2)); reveal(stands); assert forall|i: int| 0 <= i < dl.len() implies #[trigger] stood(t, we, dl, i) by { assert(stood(t, we, acts, i)); } }
+    lemma_below(t, we, dl);
     assert(starts(t, dl, me(fa, b2), hs, b2, c0.stk));
     reveal(begun);
 }
@@ -962,7 +969,7 @@ proof fn lemma_regs_kept(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: 
 
 /// The machine wrote only what it may.
 proof fn lemma_unwritten(t: Tab, we: We, f: nat, b: Bk, mm: Map<u64, u8>)
-    requires footing(t, we, f, b), wrote(b, mm), may_ok(b.q.may, b.lay, b.s0),
+    requires footing(t, we, f, b), same_off(b.q.gs, b.q.may, b.lay, b.s0, mm), may_ok(b.q.may, b.lay, b.s0),
     ensures forall|x: u64| !b.s0.wr.contains(x) ==> #[trigger] mm[x] == b.s0.mem[x],
 {
     reveal(stands);
@@ -993,6 +1000,8 @@ proof fn lemma_gone(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<F
     lemma_left(ns, st, b, v, p);
     lemma_wrote(t, we, w, f, ns, facts, m, st, b, v, p);
     lemma_unwritten(t, we, f, b, p.s.mem);
+    lemma_reach_up(b, v1);
+    crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
     thm_chain(t, acts, me(f, b), hs, b, stk, v1, p.c.stk, p.s.mem);
     lemma_deep_next(t, we, f, b, v1);
     assert(v1.l.heap == b.l0.heap) by { reveal(calm); }

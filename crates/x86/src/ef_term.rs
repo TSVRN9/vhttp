@@ -14,7 +14,7 @@ use crate::ef_leaf::whole_objs;
 #[cfg(verus_keep_ghost)]
 use crate::ef_mem::{private, thm_local};
 #[cfg(verus_keep_ghost)]
-use crate::ef_place::sized;
+use crate::ef_place::{grown, lemma_seats_grown, seats, sized};
 use crate::ef_state::*;
 use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
@@ -296,7 +296,7 @@ proof fn lemma_obs_called(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, m: MirC
 }
 
 /// One chunk without a value is that many uninitialised bytes.
-proof fn lemma_un(v: Vw, ns: Seq<Node>, q: Rho, z: usize)
+pub proof fn lemma_un(v: Vw, ns: Seq<Node>, q: Rho, z: usize)
     ensures cks_ok(v, ns, q, seq![Ck { n: z, k: CK::Un }], blank(z as nat)),
 {
     let (cs, bs) = (seq![Ck { n: z, k: CK::Un }], blank(z as nat));
@@ -412,6 +412,24 @@ proof fn lemma_new_fr(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, c2: Cfg, n:
     assert forall|y: int| 0 <= y < n implies loc_ok(v2, ns, q, #[trigger] a.locs@[y], f.locs[y]) by { assert(v2.ob[st.obs@.len() + y] == x.v.mem.objs.len() + y); }
 }
 
+/// Objects have died.
+proof fn lemma_sized_less(v: Vw, mem2: Mem)
+    requires sized(v), grown(v.mem, mem2, v.l), v.mem.objs.len() == mem2.objs.len(),
+    ensures sized(Vw { mem: mem2, ..v }),
+{
+    lemma_seats_grown(v.kn, v.mem, mem2, v.l);
+}
+
+/// One has, and a new one is there that is not seen.
+proof fn lemma_sized_born(v: Vw, m0: Mem, mem2: Mem, id: nat, o: Obj)
+    requires sized(v), m0 == kill(v.mem, id), born(m0, mem2, o), o.addr > 0, o.size <= u64::MAX, (v.l.at)(v.mem.objs.len()) is None,
+    ensures sized(Vw { mem: mem2, ob: v.ob.push(v.mem.objs.len()), ..v }),
+{
+    let v2 = Vw { mem: mem2, ob: v.ob.push(v.mem.objs.len()), ..v };
+    lemma_seats_grown(v.kn, v.mem, mem2, v.l);
+    assert forall|i: int| 0 <= i < v2.ob.len() && (#[trigger] v2.ob[i]) < mem2.objs.len() implies mem2.objs[v2.ob[i] as int].size <= u64::MAX by { if i < v.ob.len() { assert(v2.ob[i] == v.ob[i]); } }
+}
+
 proof fn lemma_sized_called(x: Cx, m: MirCrate, b: Body, args: Seq<Seq<AB>>, p: nat, r: spec_fn(nat) -> nat, mem2: Mem)
     requires sized(x.v), locals_fit(m, b), entered(m, b, x.v.mem, x.v.l, args, p, r, mem2),
     ensures sized(more(x, mem2, b.locals@.len()).v),
@@ -425,6 +443,14 @@ proof fn lemma_sized_called(x: Cx, m: MirCrate, b: Body, args: Seq<Seq<AB>>, p: 
             lemma_local_size(m, b, args, p, r, y);
         }
     }
+    assert(grown(x.v.mem, mem2, x.v.l)) by {
+        assert forall|k: int| len <= k < mem2.objs.len() implies (#[trigger] mem2.objs[k]).addr > 0 && (x.v.l.at)(k as nat) is None by {
+            let y = (k - len) as nat;
+            assert(mem2.objs[(len + y) as int] == local_at(m, b, args, p, r, y));
+            assert(private(mem2, x.v.l, len + y));
+        }
+    }
+    lemma_seats_grown(x.v.kn, x.v.mem, mem2, x.v.l);
 }
 
 proof fn lemma_local_size(m: MirCrate, b: Body, args: Seq<Seq<AB>>, p: nat, r: spec_fn(nat) -> nat, y: nat)
@@ -528,6 +554,7 @@ pub proof fn thm_popped(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, c
         &&& fr_ok(x2.v, ns, q, st.frs@.last(), fr)
     }),
 {
+    hide(sized);
     hide(mark_ok);
     hide(mem_rep);
     hide(laid);
@@ -547,6 +574,7 @@ pub proof fn thm_popped(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, c
     assert(c1.stk[w + st.frs@.len() - 1] == fr);
     assert(fr_ok(v, ns, q, st.frs@.last(), fr));
     lemma_fr_kept(v, x2.v, ns, q, st.frs@.last(), fr);
+    if sized(v) { lemma_sized_less(v, mem2); }
     assert(less_obs(v, st.obs@, r.obs@, g)) by {
         assert(v.ob.len() == st.obs@.len()) by { reveal(obs_ok); }
         assert forall|i: int| 0 <= i < st.obs@.len() implies ((#[trigger] r.obs@[i]).live ==> r.obs@[i].cs@ == st.obs@[i].cs@) && r.obs@[i].live == (st.obs@[i].live && !g(v.ob[i])) by {
@@ -642,6 +670,7 @@ pub proof fn thm_dead_st(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, 
         n < c.stk.last().locs.len() && st_ok(x2, ns, q, r, Cfg { mem: mem2, ..c }) && laid(mem2, x.v.l, f, locs_of(c.stk)) && kept(x.v, x2.v) && (sized(x.v) ==> sized(x2.v))
     }),
 {
+    hide(sized);
     hide(mark_ok);
     hide(mem_rep);
     hide(laid);
@@ -658,6 +687,7 @@ pub proof fn thm_dead_st(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, 
     assert(locs_of(c.stk)[h + n] == id);
     thm_dead(v.kn, v.mem, v.l, virt(x, ns, q, st.log@), f, locs_of(c.stk), h + n);
     lemma_kill_less(v.mem, id);
+    if sized(v) { lemma_sized_less(v, mem2); }
     assert(kept(v, x2.v));
     assert(loc_ok(v, ns, q, a.locs@[n as int], id));
     lemma_unloc_less(v, ns, q, st.obs@, r.obs@, a.locs@[n as int], id);
@@ -737,7 +767,7 @@ proof fn lemma_born_kept(v: Vw, v2: Vw, s: MState, a: nat, al: nat, o: Obj)
 }
 
 /// `StorageLive` in MIR, where `e` places the next object in local `n`'s own stretch.
-proof fn lemma_live(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, n: nat, a: nat, z: nat, al: nat)
+pub proof fn lemma_live(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, n: nat, a: nat, z: nat, al: nat)
     requires
         n < fr.locs.len(), n < b.locals@.len(), szal(m, b.locals@[n as int].ty) == Some((z, al)),
         forall|sh: Seq<BShape>| sh.len() == mem.objs.len() ==> #[trigger] (e.stack)(sh, z, al) == Some(a),
@@ -761,6 +791,7 @@ pub proof fn thm_alive(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, m:
             st_ok(x2, ns, q, r, c2) && laid(mem2, x.v.l, f, locs_of(c2.stk)) && kept(x.v, x2.v) && (sized(x.v) ==> sized(x2.v))
         }),
 {
+    hide(sized);
     hide(mark_ok);
     hide(mem_rep);
     hide(laid);
@@ -790,6 +821,7 @@ pub proof fn thm_alive(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, m:
     let x2 = Cx { v: Vw { mem: mem2, ob: v.ob.push(c.mem.objs.len()), ..v }, ..x };
     let c2 = mid(c, mem2, f2);
     assert(born(m0, mem2, o));
+    if sized(v) { lemma_sized_born(v, m0, mem2, id, o); }
     assert(kept(v, x2.v));
     lemma_born_kept(v0, x2.v, s, a, al, o);
     lemma_obs_born(v0, mem2, ns, q, ob1, r.obs@, o, z);

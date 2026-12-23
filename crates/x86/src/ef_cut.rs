@@ -1,6 +1,8 @@
 //! **Arriving at a cut** (docs/x86/calls.md §2.4): a piece ends where the state that it came to is that of a cut, over the cut's variables. What the piece has done to memory is
 //! then the memory of the next one: the machine's writes are in it, and MIR's writes to seen objects must be the same ones (`logs`).
 use crate::abi::Layout;
+#[cfg(verus_keep_ghost)]
+use crate::abi::ctx_of;
 use crate::ef_act::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_leaf::{lemma_extent, lemma_seen_tight};
@@ -13,6 +15,9 @@ use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_wrote::{lemma_own_same, own_kept};
 use crate::eff_abi::{Known, Lie};
+use crate::elf::Image;
+#[cfg(verus_keep_ghost)]
+use crate::elf::loaded;
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::{cls, extent, is_block, mem_rep, seen, within};
 #[cfg(verus_keep_ghost)]
@@ -40,8 +45,9 @@ use vstd::prelude::*;
 
 verus! {
 
-/// What is the same for the whole run: the addresses fixed before it, the number of objects MIR begins with, and the stack: from `floor` up to `top`.
-pub struct We { pub kn: Known, pub f: nat, pub floor: u64, pub top: u64 }
+/// What is the same for the whole run: the addresses fixed before it, the number of objects MIR begins with, the stack, from `floor` up to `top`, which is past the return address
+/// of the first function of the run; and the image.
+pub struct We { pub kn: Known, pub f: nat, pub floor: u64, pub top: u64, pub img: Image }
 
 /// A place in the code of `funs[f]` where a piece begins, over an arena of its own whose variables past the entry's are `nv` in number. No term of it reads memory.
 pub struct Stop { pub f: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize }
@@ -92,12 +98,20 @@ pub open spec fn stood(t: Tab, we: We, acts: Seq<Act>, i: int) -> bool { stands(
 
 pub open spec fn all_stood(t: Tab, we: We, acts: Seq<Act>) -> bool { forall|i: int| 0 <= i < acts.len() ==> #[trigger] stood(t, we, acts, i) }
 
+pub proof fn lemma_below(t: Tab, we: We, acts: Seq<Act>)
+    requires all_stood(t, we, acts),
+    ensures below(acts, we.top as int),
+{
+    reveal(stands);
+    assert forall|i: int| 0 <= i < acts.len() implies (#[trigger] acts[i]).lay.rsp + 8 <= we.top && forall|x: u64| #[trigger] acts[i].given.contains(x) ==> acts[i].lay.rsp + 8 <= x < we.top by { assert(stood(t, we, acts, i)); }
+}
+
 /// What of the beginning concerns no activation below.
 pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     let u = t.funs[f as int];
     &&& f < t.funs.len() && b.kn == we.kn && b.f == we.f && b.sees == u.sees
     &&& b.s0.mem == b.q.mem && stands(t, we, f, b.lay, b.q.vars, b.lent, b.since)
-    &&& texts(t, b) && deep(we, b) && we.top <= b.z.rsp0 + 8
+    &&& texts(t, b) && deep(we, b) && we.top == b.z.rsp0 + 8 && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay)
     &&& forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
     &&& forall|i: int, x: int| 0 <= i < b.low.len() && 0 <= x < b.low[i].locs.len() ==> #[trigger] b.low[i].locs[x] < b.since
     &&& may_has(b, u.hs@) && b.q.gs.len() == 0
@@ -477,7 +491,7 @@ pub proof fn lemma_link_up(t: Tab, a: Act, u: Up, u2: Up)
 }
 
 /// What waits below `u` waits below `u2`, the same activation with other values of the variables past the entry's.
-proof fn lemma_same_up(t: Tab, acts: Seq<Act>, u: Up, u2: Up, kn: Known, mem: Mem, l: Lie, stk: Seq<EFr>, mm: Map<u64, u8>)
+pub proof fn lemma_same_up(t: Tab, acts: Seq<Act>, u: Up, u2: Up, kn: Known, mem: Mem, l: Lie, stk: Seq<EFr>, mm: Map<u64, u8>)
     requires chain(t, acts, u), waits(t, acts, u, kn, mem, l, stk, mm), u2 == (Up { vs: u2.vs, ..u }), forall|i: int| 0 <= i < V_CUT ==> #[trigger] u2.vs[i] == u.vs[i],
     ensures chain(t, acts, u2), waits(t, acts, u2, kn, mem, l, stk, mm),
 {
@@ -514,6 +528,7 @@ proof fn lemma_foot_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts:
     }
     lemma_deep_next(t, we, f, b, v);
     assert(deep(we, b2));
+    assert(loaded(we.img, b2.lay.base, b2.s0)) by { crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s); }
 }
 
 /// What a piece makes seen is no lower than its frame.

@@ -178,9 +178,20 @@ proof fn lemma_apart(hs: Seq<Rg>, stk: u64, off: u64, ns: Seq<Node>, m: MS, q: R
     }
 }
 
+pub proof fn lemma_loaded_same(img: crate::elf::Image, base: u64, s: MState, s2: MState)
+    requires loaded(img, base, s), s2.mem == s.mem, s2.wr == s.wr,
+    ensures loaded(img, base, s2),
+{
+    hide(crate::elf::rel_byte);
+    hide(crate::elf::file_byte);
+    hide(crate::elf::seg_loadable);
+    assert forall|k: int, a: u64| 0 <= k < img.segs@.len() && #[trigger] seg_hit(img.segs@[k], base, a as int) implies {
+        s2.mem.dom().contains(a) && s2.mem[a] == s.mem[a] && s2.wr.contains(a) == s.wr.contains(a) } by {}
+}
+
 /// The image is in place in every state the function reaches.
 #[verifier::spinoff_prover]
-proof fn lemma_loaded(img: crate::elf::Image, gs: Seq<Rg>, may: ISet<(u64, bool)>, lay: Layout, s0: MState, s: MState)
+pub proof fn lemma_loaded(img: crate::elf::Image, gs: Seq<Rg>, may: ISet<(u64, bool)>, lay: Layout, s0: MState, s: MState)
     requires loaded(img, lay.base, s0), mem_rel(lay, s0, s), rgs_ok(gs, lay, s0), same_off(gs, may, lay, s0, s.mem), may_ok(may, lay, s0),
     ensures loaded(img, lay.base, s),
 {

@@ -515,6 +515,7 @@ proof fn lemma_foot_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
     }
     lemma_stands_in(t, we, c, x, ns, m, st, b, v, p);
     assert(may_has(b2, u2.hs@));
+    crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
 }
 
 /// Why a byte is in the callee's `may`.
@@ -771,6 +772,7 @@ proof fn lemma_starts_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>
     let (b2, a, hs, hs2) = (b_in(t, x, ns, m, st, b, v, p), act_of(x, ns, st, b, v), t.funs[f as int].hs@, t.funs[c.f as int].hs@);
     let all = acts.push(a);
     lemma_wrote(t, we, w, f, ns, facts, m, st, b, v, p);
+    lemma_reach_up(b, v);
     thm_chain(t, acts, me(f, b), hs, b, stk, v, p.c.stk, p.s.mem);
     lemma_deep_next(t, we, f, b, v);
     lemma_waits_in(t, we, c, x, ns, m, st, b, v, p, acts);
@@ -781,6 +783,11 @@ proof fn lemma_starts_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>
     lemma_old_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_may_made(b2, hs2, v);
     assert(b2.q.may == may_next(b2, hs2, v)) by { reveal(may_next); }
+    assert(below(all, b.z.rsp0 + 8)) by {
+        assert(footing(t, we, f, b)) by { reveal(begun); }
+        reveal(stands);
+        assert forall|i: int| 0 <= i < all.len() implies (#[trigger] all[i]).lay.rsp + 8 <= b.z.rsp0 + 8 && forall|x: u64| #[trigger] all[i].given.contains(x) ==> all[i].lay.rsp + 8 <= x < b.z.rsp0 + 8 by { if i < acts.len() { assert(all[i] == acts[i]); } }
+    }
 }
 
 } // verus!

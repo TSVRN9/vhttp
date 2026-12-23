@@ -221,7 +221,7 @@ pub fn x_rbin(c: &Cx, mem: &XMem, op: &BinOp, x: &XEV, y: &XEV, dt: Ty) -> (r: X
     }
 }
 
-fn x_pair_of(c: &Cx, dt: Ty, t: Ty) -> (r: bool)
+pub fn x_pair_of(c: &Cx, dt: Ty, t: Ty) -> (r: bool)
     requires cx_ok(*c),
     ensures r == pair_of(*c.m, dt, t),
 {
@@ -459,7 +459,7 @@ fn x_typed(c: &Cx, t: Ty, k: usize, vs: &Vec<XEV>) -> (r: bool)
     true
 }
 
-fn x_agg_of(c: &Cx, ak: &AggregateKind, dt: Ty) -> (r: bool)
+pub fn x_agg_of(c: &Cx, ak: &AggregateKind, dt: Ty) -> (r: bool)
     requires cx_ok(*c),
     ensures r == agg_of(*c.m, *ak, dt),
 {
@@ -575,6 +575,50 @@ pub fn x_ragg(c: &Cx, ak: &AggregateKind, vs: Vec<XEV>, dt: Ty) -> (r: X<Vec<XB>
     }
 }
 
+/// No byte of the `n` at `off` has provenance.
+fn x_no_prov(bs: &Vec<XB>, off: usize, n: usize) -> (r: bool)
+    requires off + n <= bs@.len(),
+    ensures r == (forall|i: int| 0 <= i < n ==> ((#[trigger] vbs(bs@).subrange(off as int, off + n)[i]) matches AB::By(_, p) ==> p is None)),
+{
+    let ghost y = vbs(bs@).subrange(off as int, off + n);
+    let _ = bs.len();
+    let mut i: usize = 0;
+    while i < n
+        invariant bs@.len() <= usize::MAX, i <= n, off + n <= bs@.len(), y == vbs(bs@).subrange(off as int, off + n), forall|j: int| 0 <= j < i ==> ((#[trigger] y[j]) matches AB::By(_, p) ==> p is None),
+        decreases n - i,
+    {
+        if let XB::By(_, Some(_)) = &bs[off + i] { proof { assert(y[i as int] == vb(bs@[off + i])); } return false; }
+        proof { assert(y[i as int] == vb(bs@[off + i])); }
+        i += 1;
+    }
+    true
+}
+
+/// `clean_at`, once the variant is known.
+fn x_tag_ok(c: &Cx, mem: &XMem, pl: &XPl) -> (r: X<bool>)
+    requires st_ok(*c, *mem), pl_active(*c.m, ev(c.env), mem.g@, vpl(*pl)) is Ok,
+    ensures match r { Ok(b) => b == clean_at(*c.m, ev(c.env), mem.g@, vpl(*pl)), Err(h) => h is Gave },
+{
+    let ((n, al), l) = match (x_szal(c, pl.ty), x_layout(c, pl.ty)) { (Some(x), Some(l)) => (x, l), _ => return Err(Halt::Gave) };
+    let (o, k) = match x_tag_at(l) { Some((o, k, _)) => (o, k), None => { proof { reveal(clean_at); } return Ok(true) } };
+    reveal(clean_at);
+    let ptr = match &l.variants { VariantsShape::Multiple { tag: Scalar::Initialized { value: Primitive::Pointer(_), .. }, .. } => true, _ => false };
+    let (id, off) = match x_loc(c.env.strict, mem, &pl.p, n as u64, al) { Ok(x) => x, Err(_) => return Err(Halt::Gave) };
+    if o > n || k > n - o || n == 0 { return Err(Halt::Gave); }
+    match &mem.objs[id as usize] {
+        Some(b) => {
+            let _ = b.bytes.len();
+            let ghost bs = vbs(b.bytes@).subrange(off as int, off + n);
+            proof { assert(part(bs, o as nat, k as nat) =~= vbs(b.bytes@).subrange(off + o, off + o + k)); }
+            if x_no_prov(&b.bytes, off + o, k) { return Ok(true); }
+            if !ptr { return Ok(false); }
+            if k != 8 { return Err(Halt::Gave); }
+            match x_dec_pv(&b.bytes, off + o) { Some(p) => Ok(p.prov.is_some()), None => Err(Halt::Gave) }
+        },
+        None => Err(Halt::Gave),
+    }
+}
+
 pub fn x_rdiscr(c: &Cx, mem: &XMem, pl: &XPl, dt: Ty) -> (r: X<Vec<XB>>)
     requires st_ok(*c, *mem),
     ensures r_bs(r, rdiscr(*c.m, ev(c.env), mem.g@, vpl(*pl), dt)),
@@ -583,6 +627,7 @@ pub fn x_rdiscr(c: &Cx, mem: &XMem, pl: &XPl, dt: Ty) -> (r: X<Vec<XB>>)
     if !matches!(x_rigid(c, pl.ty), Some(RigidTy::Adt(_, _))) { return unsup(); }
     if !matches!(row.kind, AdtKind::Enum) { return Ok(x_num(0, x_pbytes(&it))); }
     let k = x_pl_active(c, mem, pl)?;
+    if !x_tag_ok(c, mem, pl)? { return ub(Uk::Invalid); }
     if k >= row.variants.len() { return unsup(); }
     let d = match row.variants[k].discr { Some(d) => d, None => return unsup() };
     let b = x_enc_int(&it, d);
@@ -666,6 +711,9 @@ fn x_rval_at(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, rv: &Rvalue, dt: Ty) -> (r:
     hide(rref);
     hide(get);
     hide(rdiscr);
+    hide(clean);
+    hide(ptr_tag);
+    hide(prov_of);
     match rv {
         Rvalue::Len(p) => { let pl = x_place(c, b, mem, fr, p)?; let n = x_pl_len(c, &pl)?; x_int_res(c, dt, &CTy::Usize, n as u128) },
         Rvalue::Discriminant(p) => { let pl = x_place(c, b, mem, fr, p)?; x_rdiscr(c, mem, &pl, dt) },
@@ -691,6 +739,9 @@ fn x_rval_pl(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, rv: &Rvalue, dt: Ty) -> (r:
     hide(rref);
     hide(get);
     hide(rdiscr);
+    hide(clean);
+    hide(ptr_tag);
+    hide(prov_of);
     match rv {
         Rvalue::Ref(_, bk, p) => {
             let pl = x_place(c, b, mem, fr, p)?;
@@ -721,6 +772,9 @@ pub fn x_rval(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, rv: &Rvalue, dt: Ty) -> (r
     hide(gd_ok);
     hide(get);
     hide(rdiscr);
+    hide(clean);
+    hide(ptr_tag);
+    hide(prov_of);
     match rv {
         Rvalue::Use(Operand::RuntimeChecks(j), _) => {
             let ok = match j { Json::Str(s) => bytes_eq(s.as_slice(), b"UbChecks"), _ => false };

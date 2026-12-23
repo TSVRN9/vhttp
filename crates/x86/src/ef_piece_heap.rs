@@ -22,6 +22,8 @@ use crate::eff_abi::*;
 use crate::eff_abi::{Known, Lie};
 use crate::elf::Image;
 #[cfg(verus_keep_ghost)]
+use crate::ef_stir::*;
+#[cfg(verus_keep_ghost)]
 use crate::rt_al::*;
 #[cfg(verus_keep_ghost)]
 use crate::rt_mid::*;
@@ -65,7 +67,7 @@ pub open spec fn num_at(vs: Seq<EV>, i: int, x: nat) -> bool { 0 <= i < vs.len()
 pub open spec fn ptr_at(vs: Seq<EV>, i: int, p: PV) -> bool { 0 <= i < vs.len() && ptr_arg(vs[i]) == Ok::<PV, Er>(p) }
 
 /// The placement with the answer to one more request.
-pub open spec fn ch_ob(ch: Ch, x: Option<nat>) -> Ch { Ch { ob: ch.ob.push(x), mp: ch.mp, nu: ch.nu } }
+pub open spec fn ch_ob(ch: Ch, x: Option<nat>) -> Ch { Ch { ob: ch.ob.push(x), ..ch } }
 
 pub proof fn lemma_ch_ob(w: Side, ch: Ch, x: Option<nat>, io: ctmir::sem_eff::Io)
     ensures ch_le(ch, ch_ob(ch, x)), forall|e: EEnv, sh: Seq<ctmir::sem_heap::BShape>, n: nat, al: nat| #[trigger] follows(w.fx, e, ch_ob(ch, x), io) && sh.len() == ch.ob.len() ==> #[trigger] (e.heap)(sh, n, al) == x,
@@ -140,9 +142,98 @@ pub open spec fn granted_at(lay: Layout, kn: Known, l: Lie, top: int, a: Mid, b:
     &&& bs == enc_pv(q) && ptr_rep(kn, b.mem, l2, q, b.s.gpr[0] as nat)
 }
 
-/// **`__rust_alloc`** and **`__rust_alloc_zeroed`** (`y`, where its call returns), asked for `n` bytes at a power of two.
+/// MIR's part of a request.
 #[verifier::spinoff_prover]
-pub proof fn thm_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid, sym: u64, y: Option<u64>, kn: Known, l: Lie, top: int, j: nat, t: Tgt, rt: Ty)
+proof fn lemma_alloc_served(w: Side, a: Mid, b: Mid, h: How, t: Tgt, raw: bool, rt: Ty, n: nat, al: nat, v: Option<nat>, q: PV)
+    requires
+        moves(w, a, b, h), b.ch == ch_ob(a.ch, v), b.io == a.io, tally(a.ch, a.mem), t.vs.len() == 2, num_at(t.vs, 0, n), num_at(t.vs, 1, al),
+        forall|e: EEnv| (#[trigger] e.heap)(mshape(a.mem), n, al) == v ==> heap_alloc(e, a.mem, n, al, if raw { blank(n) } else { crate::ef_realloc::zeros(n) }) == Ok::<(Mem, PV), Er>((b.mem, q)),
+    ensures served(w, a, t, if raw { Leaf::Alloc } else { Leaf::AllocZ }, rt, b, enc_pv(q), h),
+{
+    hide(moves);
+    hide(heap_alloc);
+    hide(num_arg);
+    hide(follows);
+    hide(leaf);
+    let lf = if raw { Leaf::Alloc } else { Leaf::AllocZ };
+    lemma_ch_ob(w, a.ch, v, a.io);
+    reveal(served);
+    assert forall|e: EEnv| #[trigger] follows(w.fx, e, b.ch, b.io) implies leaf(w.m, e, a.mem, a.io, lf, t.g, t.vs, rt) == LRes::Val(b.mem, a.io, enc_pv(q)) by {
+        lemma_is_heap(w.m, e, a.mem, a.io, lf, t.g, t.vs, rt);
+        assert((e.heap)(mshape(a.mem), n, al) == v);
+        assert(heap_alloc(e, a.mem, n, al, if raw { blank(n) } else { crate::ef_realloc::zeros(n) }) == Ok::<(Mem, PV), Er>((b.mem, q)));
+    }
+}
+
+/// MIR's part of a block given back.
+#[verifier::spinoff_prover]
+proof fn lemma_dealloc_served(w: Side, a: Mid, b: Mid, h: How, t: Tgt, rt: Ty, q: PV, n: nat, al: nat, id: nat)
+    requires
+        moves(w, a, b, h), b.mem == kill(a.mem, id), b.io == a.io, t.vs.len() == 3, ptr_at(t.vs, 0, q), num_at(t.vs, 1, n), num_at(t.vs, 2, al),
+        some_block(a.mem, q, n, al) == Some(id),
+    ensures served(w, a, t, Leaf::Dealloc, rt, b, seq![], h),
+{
+    hide(moves);
+    hide(block_of);
+    hide(num_arg);
+    hide(ptr_arg);
+    hide(leaf);
+    hide(some_block);
+    reveal(served);
+    assert forall|e: EEnv| #[trigger] follows(w.fx, e, b.ch, b.io) implies leaf(w.m, e, a.mem, a.io, Leaf::Dealloc, t.g, t.vs, rt) == LRes::Val(b.mem, a.io, seq![]) by {
+        lemma_is_heap(w.m, e, a.mem, a.io, Leaf::Dealloc, t.g, t.vs, rt);
+        lemma_blocks(e, a.mem, q, n, al);
+    }
+}
+
+/// MIR's part of a block moved.
+#[verifier::spinoff_prover]
+proof fn lemma_realloc_served(w: Side, a: Mid, b: Mid, h: How, t: Tgt, rt: Ty, q: PV, n: nat, al: nat, n2: nat, id: nat, v: Option<nat>, p: PV)
+    requires
+        moves(w, a, b, h), b.ch == ch_ob(a.ch, v), b.io == a.io, tally(a.ch, a.mem), n2 >= 1,
+        t.vs.len() == 4, ptr_at(t.vs, 0, q), num_at(t.vs, 1, n), num_at(t.vs, 2, al), num_at(t.vs, 3, n2), some_block(a.mem, q, n, al) == Some(id),
+        forall|e: EEnv| block_of(e, a.mem, q, n, al) == Ok::<nat, Er>(id) && (#[trigger] e.heap)(mshape(kill(a.mem, id)), n2, al) == v ==> realloc(e, a.mem, q, n, al, n2) == Ok::<(Mem, PV), Er>((b.mem, p)),
+    ensures served(w, a, t, Leaf::Realloc, rt, b, enc_pv(p), h),
+{
+    hide(moves);
+    hide(block_of);
+    hide(realloc);
+    hide(num_arg);
+    hide(ptr_arg);
+    hide(leaf);
+    hide(some_block);
+    lemma_ch_ob(w, a.ch, v, a.io);
+    reveal(served);
+    assert forall|e: EEnv| #[trigger] follows(w.fx, e, b.ch, b.io) implies leaf(w.m, e, a.mem, a.io, Leaf::Realloc, t.g, t.vs, rt) == LRes::Val(b.mem, a.io, enc_pv(p)) by {
+        lemma_is_heap(w.m, e, a.mem, a.io, Leaf::Realloc, t.g, t.vs, rt);
+        lemma_blocks(e, a.mem, q, n, al);
+        assert(mshape(kill(a.mem, id)).len() == a.ch.ob.len());
+        assert((e.heap)(mshape(kill(a.mem, id)), n2, al) == v);
+    }
+}
+
+/// MIR's part where there is no such block.
+#[verifier::spinoff_prover]
+proof fn lemma_no_block(w: Side, a: Mid, t: Tgt, l: Leaf, rt: Ty, q: PV, n: nat, al: nat, n2: nat)
+    requires
+        some_block(a.mem, q, n, al) is None, ptr_at(t.vs, 0, q), num_at(t.vs, 1, n), num_at(t.vs, 2, al),
+        (l is Dealloc && t.vs.len() == 3) || (l is Realloc && t.vs.len() == 4 && num_at(t.vs, 3, n2) && n2 >= 1),
+    ensures undefined(w, a, t, l, rt),
+{
+    hide(block_of);
+    hide(num_arg);
+    hide(ptr_arg);
+    hide(leaf);
+    hide(some_block);
+    assert forall|e: EEnv| !e.strict implies #[trigger] leaf(w.m, e, a.mem, a.io, l, t.g, t.vs, rt) == LRes::Err(Er::Ub(Uk::Alloc)) by {
+        lemma_is_heap(w.m, e, a.mem, a.io, l, t.g, t.vs, rt);
+        lemma_blocks(e, a.mem, q, n, al);
+    }
+}
+
+/// The defined case.
+#[verifier::spinoff_prover]
+proof fn lemma_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid, sym: u64, y: Option<u64>, kn: Known, l: Lie, top: int, j: nat, t: Tgt, rt: Ty)
     -> (r: (Mid, Lie, PV, Seq<AB>, How))
     requires
         match y { None => al_row(img, tab, sym), Some(y) => ze_row(img, tab, sym, y) }, tally(a.ch, a.mem),
@@ -151,6 +242,7 @@ pub proof fn thm_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mi
     ensures ({
         let (b, l2, q, bs, h) = r;
         served(w, a, t, if y is None { Leaf::Alloc } else { Leaf::AllocZ }, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, q, bs) && b.io == a.io && b.k == a.k
+        && stirs(kn.recs, true, frame(lay.rsp, if y is None { 0 } else { 16 }), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem
     }),
 {
     hide(al_row);
@@ -162,9 +254,8 @@ pub proof fn thm_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mi
     hide(heap_alloc);
     hide(enters_ef);
     hide(back_ef);
+    hide(stays);
     hide(num_arg);
-    hide(follows);
-    hide(leaf);
     let (n, al) = (a.s.gpr[7] as nat, a.s.gpr[6] as nat);
     let (g, x, mem2, l2) = match y {
         None => thm_alloc_run(img, tab, w.z, lay, a.s, sym, kn, a.mem, l, top, j),
@@ -181,13 +272,7 @@ pub proof fn thm_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mi
     lemma_tied(w.z, lay, a, g, kn, l, mem2, l2, top, x, b);
     lemma_ch_ob(w, a.ch, v, a.io);
     let h = lemma_quiet(w, a, b.ch, mem2, g);
-    let lf = if y is None { Leaf::Alloc } else { Leaf::AllocZ };
-    reveal(served);
-    assert forall|e: EEnv| #[trigger] follows(w.fx, e, b.ch, b.io) implies leaf(w.m, e, a.mem, a.io, lf, t.g, t.vs, rt) == LRes::Val(mem2, a.io, enc_pv(q)) by {
-        lemma_is_heap(w.m, e, a.mem, a.io, lf, t.g, t.vs, rt);
-        assert((e.heap)(mshape(a.mem), n, al) == v);
-        assert(heap_alloc(e, a.mem, n, al, fill) == Ok::<(Mem, PV), Er>((mem2, q)));
-    }
+    lemma_alloc_served(w, a, b, h, t, y is None, rt, n, al, v, q);
     (b, l2, q, enc_pv(q), h)
 }
 
@@ -203,15 +288,45 @@ pub open spec fn undefined(w: Side, a: Mid, t: Tgt, l: Leaf, rt: Ty) -> bool {
     forall|e: EEnv| !e.strict ==> #[trigger] leaf(w.m, e, a.mem, a.io, l, t.g, t.vs, rt) == LRes::Err(Er::Ub(Uk::Alloc))
 }
 
-/// A request for no bytes, or at an alignment of 0.
-pub proof fn lemma_none_asked(w: Side, a: Mid, t: Tgt, l: Leaf, rt: Ty, n: nat, al: nat)
-    requires l is Alloc || l is AllocZ, t.vs.len() == 2, num_at(t.vs, 0, n), num_at(t.vs, 1, al), n == 0 || al == 0,
+/// A request for no bytes.
+proof fn lemma_none_asked(w: Side, a: Mid, t: Tgt, l: Leaf, rt: Ty, al: nat)
+    requires l is Alloc || l is AllocZ, t.vs.len() == 2, num_at(t.vs, 0, 0), num_at(t.vs, 1, al),
     ensures undefined(w, a, t, l, rt),
 {
     hide(num_arg);
     assert forall|e: EEnv| !e.strict implies #[trigger] leaf(w.m, e, a.mem, a.io, l, t.g, t.vs, rt) == LRes::Err(Er::Ub(Uk::Alloc)) by {
         lemma_is_heap(w.m, e, a.mem, a.io, l, t.g, t.vs, rt);
     }
+}
+
+/// **`__rust_alloc`** and **`__rust_alloc_zeroed`** (`y`, where its call returns), asked for `n` bytes at a power of two: undefined for none.
+#[verifier::spinoff_prover]
+pub proof fn thm_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid, sym: u64, y: Option<u64>, kn: Known, l: Lie, top: int, j: nat, t: Tgt, rt: Ty)
+    -> (r: Option<(Mid, Lie, PV, Seq<AB>, How)>)
+    requires
+        match y { None => al_row(img, tab, sym), Some(y) => ze_row(img, tab, sym, y) }, tally(a.ch, a.mem),
+        enters_ef(img, tab, w.z, lay, if y is None { 0 } else { 16 }, a.s, sym, kn, a.mem, l, top), a.s.gpr[6] == pow2(j), j <= 40,
+        t.vs.len() == 2, num_at(t.vs, 0, a.s.gpr[7] as nat), num_at(t.vs, 1, a.s.gpr[6] as nat),
+    ensures ({
+        let lf = if y is None { Leaf::Alloc } else { Leaf::AllocZ };
+        match r {
+            None => undefined(w, a, t, lf, rt),
+            Some((b, l2, q, bs, h)) => served(w, a, t, lf, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, q, bs) && b.io == a.io && b.k == a.k
+                && stirs(kn.recs, true, frame(lay.rsp, if y is None { 0 } else { 16 }), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem,
+        }
+    }),
+{
+    hide(al_row);
+    hide(ze_row);
+    hide(enters_ef);
+    hide(granted_at);
+    hide(undefined);
+    hide(num_arg);
+    hide(tally);
+    if a.s.gpr[7] == 0 {
+        lemma_none_asked(w, a, t, if y is None { Leaf::Alloc } else { Leaf::AllocZ }, rt, a.s.gpr[6] as nat);
+        None
+    } else { Some(lemma_piece_alloc(w, img, tab, lay, a, sym, y, kn, l, top, j, t, rt)) }
 }
 
 /// The block that `q` points to the start of, if there is one of that size and alignment.
@@ -235,7 +350,7 @@ pub proof fn thm_piece_dealloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
         match r {
             None => undefined(w, a, t, Leaf::Dealloc, rt),
             Some((b, h)) => served(w, a, t, Leaf::Dealloc, rt, b, seq![], h) && tied(kn, l, top, b) && ptrs_stay(kn, a.mem, l, b.mem, l) && restored(lay, a.s, b.s)
-                && b.io == a.io && b.k == a.k,
+                && b.io == a.io && b.k == a.k && stirs(kn.recs, true, frame(lay.rsp, 0), a.s, b.s) && stays(a.mem, l, b.mem, l) && b.mem != a.mem,
         },
 {
     hide(de_row);
@@ -245,22 +360,14 @@ pub proof fn thm_piece_dealloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
     hide(ptr_rep);
     hide(block_of);
     hide(enters_at);
+    hide(stays);
     hide(num_arg);
     hide(ptr_arg);
-    hide(follows);
     hide(crate::ef_realloc::clear);
-    hide(leaf);
     let (n, al) = (a.s.gpr[6] as nat, a.s.gpr[2] as nat);
-    assert forall|e: EEnv| !e.strict implies match some_block(a.mem, q, n, al) {
-        Some(id) => #[trigger] block_of(e, a.mem, q, n, al) == Ok::<nat, Er>(id),
-        None => block_of(e, a.mem, q, n, al) == Err::<nat, Er>(Er::Ub(Uk::Alloc)),
-    } by { lemma_blocks(e, a.mem, q, n, al); }
     match some_block(a.mem, q, n, al) {
         None => {
-            assert forall|e: EEnv| !e.strict implies #[trigger] leaf(w.m, e, a.mem, a.io, Leaf::Dealloc, t.g, t.vs, rt) == LRes::Err(Er::Ub(Uk::Alloc)) by {
-                lemma_is_heap(w.m, e, a.mem, a.io, Leaf::Dealloc, t.g, t.vs, rt);
-                assert(block_of(e, a.mem, q, n, al) == Err::<nat, Er>(Er::Ub(Uk::Alloc)));
-            }
+            lemma_no_block(w, a, t, Leaf::Dealloc, rt, q, n, al, 0);
             None
         },
         Some(_) => {
@@ -270,12 +377,8 @@ pub proof fn thm_piece_dealloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
             lemma_prefix_refl(a.ch.ob);
             lemma_prefix_refl(a.ch.mp);
             let h = lemma_quiet(w, a, b.ch, b.mem, g);
-            reveal(served);
-            assert forall|e: EEnv| #[trigger] follows(w.fx, e, b.ch, b.io) implies leaf(w.m, e, a.mem, a.io, Leaf::Dealloc, t.g, t.vs, rt) == LRes::Val(b.mem, a.io, seq![]) by {
-                lemma_is_heap(w.m, e, a.mem, a.io, Leaf::Dealloc, t.g, t.vs, rt);
-                assert(!e.strict) by { reveal(follows); }
-                assert(block_of(e, a.mem, q, n, al) == Ok::<nat, Er>(id));
-            }
+            lemma_blocks(env1(None), a.mem, q, n, al);
+            lemma_dealloc_served(w, a, b, h, t, rt, q, n, al, id);
             Some((b, h))
         },
     }
@@ -292,7 +395,8 @@ pub proof fn thm_piece_realloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
     ensures
         match r {
             None => undefined(w, a, t, Leaf::Realloc, rt),
-            Some((b, l2, p, bs, h)) => served(w, a, t, Leaf::Realloc, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, p, bs) && b.io == a.io && b.k == a.k,
+            Some((b, l2, p, bs, h)) => served(w, a, t, Leaf::Realloc, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, p, bs) && b.io == a.io && b.k == a.k
+                && stirs(kn.recs, true, frame(lay.rsp, 48), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem,
         },
 {
     hide(re_row);
@@ -304,23 +408,14 @@ pub proof fn thm_piece_realloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
     hide(realloc);
     hide(enters_at);
     hide(back_ef);
+    hide(stays);
     hide(num_arg);
     hide(ptr_arg);
-    hide(follows);
     hide(crate::ef_realloc::clear);
-    hide(leaf);
     let (n, al, n2) = (a.s.gpr[6] as nat, a.s.gpr[2] as nat, a.s.gpr[1] as nat);
-    assert forall|e: EEnv| !e.strict implies match some_block(a.mem, q, n, al) {
-        Some(id) => #[trigger] block_of(e, a.mem, q, n, al) == Ok::<nat, Er>(id),
-        None => block_of(e, a.mem, q, n, al) == Err::<nat, Er>(Er::Ub(Uk::Alloc)),
-    } by { lemma_blocks(e, a.mem, q, n, al); }
     match some_block(a.mem, q, n, al) {
         None => {
-            assert forall|e: EEnv| !e.strict implies #[trigger] leaf(w.m, e, a.mem, a.io, Leaf::Realloc, t.g, t.vs, rt) == LRes::Err(Er::Ub(Uk::Alloc)) by {
-                lemma_is_heap(w.m, e, a.mem, a.io, Leaf::Realloc, t.g, t.vs, rt);
-                assert(block_of(e, a.mem, q, n, al) == Err::<nat, Er>(Er::Ub(Uk::Alloc)));
-                assert(realloc(e, a.mem, q, n, al, n2) == Err::<(Mem, PV), Er>(Er::Ub(Uk::Alloc))) by { reveal(realloc); }
-            }
+            lemma_no_block(w, a, t, Leaf::Realloc, rt, q, n, al, n2);
             None
         },
         Some(_) => {
@@ -329,7 +424,8 @@ pub proof fn thm_piece_realloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
             let (v, p, m0) = (answered(g, x), result(g, a.mem, x), kill(a.mem, id));
             let e1 = env1(v);
             assert((e1.heap)(mshape(m0), n2, al) == v);
-            assert(block_of(e1, a.mem, q, n, al) == Ok::<nat, Er>(id));
+            lemma_blocks(e1, a.mem, q, n, al);
+            lemma_blocks(env1(None), a.mem, q, n, al);
             assert(realloc(e1, a.mem, q, n, al, n2) == Ok::<(Mem, PV), Er>((mem2, p)));
             lemma_one_more_re(e1, a.mem, q, n, al, n2, mem2, p);
             let b = Mid { ch: ch_ob(a.ch, v), mem: mem2, io: a.io, s: g, k: a.k };
@@ -337,14 +433,7 @@ pub proof fn thm_piece_realloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
             lemma_tied(w.z, lay, a, g, kn, l, mem2, l2, top, x, b);
             lemma_ch_ob(w, a.ch, v, a.io);
             let h = lemma_quiet(w, a, b.ch, mem2, g);
-            reveal(served);
-            assert forall|e: EEnv| #[trigger] follows(w.fx, e, b.ch, b.io) implies leaf(w.m, e, a.mem, a.io, Leaf::Realloc, t.g, t.vs, rt) == LRes::Val(mem2, a.io, enc_pv(p)) by {
-                lemma_is_heap(w.m, e, a.mem, a.io, Leaf::Realloc, t.g, t.vs, rt);
-                assert(!e.strict) by { reveal(follows); }
-                assert(block_of(e, a.mem, q, n, al) == Ok::<nat, Er>(id));
-                assert((e.heap)(mshape(m0), n2, al) == v);
-                assert(realloc(e, a.mem, q, n, al, n2) == Ok::<(Mem, PV), Er>((mem2, p)));
-            }
+            lemma_realloc_served(w, a, b, h, t, rt, q, n, al, n2, id, v, p);
             Some((b, l2, p, enc_pv(p), h))
         },
     }

@@ -135,13 +135,14 @@ belongs to a writable and to another segment, and that `_start`'s bytes are the 
 `external_body`, no `assume_specification` and no `unsafe` (`#![forbid(unsafe_code)]`). What it needs from outside is the trait `rt::sys::Wrap`, as the
 shell needs `Io`. The five items below have no Verus body of their own. Each is one call, and for four of them the call is now a theorem about the
 image's bytes: the function the compiler made is walked by `tv`'s own steps (`tv_glue::walk`) to the assembly's entry, where the proved contract takes over.
-`crates/x86/tests/glue.rs` runs the five checks on the static executable, and on it with bytes changed.
+`crates/x86/tests/glue.rs` runs the checks on the static executable, and on it with bytes changed.
 
 | Item, in `crates/rt/src` | Theorem of the image | What it says |
 |---|---|---|
 | `glue.rs`: `Asm::sys6` | `rt_glue6::calls6`, by `check_sys6` | from every entry with six references to arguments that may be passed (`sys6_may`), one system call is made, `sys6_did` holds, the run returns as the psABI has it, and no byte changes but the function's frame and the `Out` slices. The leaks are a function of the load base, `rsp`, the references, their tags and what the kernel is told |
 | `glue.rs`: `Asm::exit` | `rt_glue_end::gone`, by `check_gone` | the run makes one system call, `exit_group` with the argument, and gets no further |
 | `glue.rs`: `Heap::alloc`, `Heap::dealloc` | `rt_glue::tails_ok`, by `check_tails` | `__rust_alloc` and `__rust_dealloc` do what `alloc_contract` says on the records, with Rust's arguments |
+| the same, with MIR's step | `rt_al::al_row`, `de_row`, by `check_alloc`, `check_dealloc` | a jump into `rt_alloc` or `rt_free` with the records and the arguments; `ef_al.rs` and `ef_piece_heap.rs` make of it a step of the simulation (`calls.md` §2.5) |
 | `main.rs`: `rt_start` | `rt_boot_main::main_ok`, by `check_main` | from every state the kernel hands over, the run comes to `rt::start::main` with the records zero, mapped and writable, and the ABI's alignment |
 | `main.rs`: the panic handler | none | it hands the place to `rt::sys::die`, which is verified and exits. No row is needed once `tv` shows that no panic is reached |
 

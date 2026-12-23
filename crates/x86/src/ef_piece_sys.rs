@@ -20,6 +20,8 @@ use crate::ef_run::*;
 use crate::ef_sim::*;
 use crate::ef_sim::{Ch, How, Pt, Side};
 #[cfg(verus_keep_ghost)]
+use crate::ef_stir::{lemma_stirred_regs, stirred};
+#[cfg(verus_keep_ghost)]
 use crate::ef_sys::*;
 #[cfg(verus_keep_ghost)]
 use crate::eff::{call_in, io_in, io_of};
@@ -144,7 +146,7 @@ proof fn lemma_reshaped_ptrs(kn: Known, mem: Mem, l: Lie, mem2: Mem)
 }
 
 /// The placement with the answer to one more `mmap`.
-pub open spec fn ch_mp(ch: Ch, x: nat) -> Ch { Ch { ob: ch.ob, mp: ch.mp.push(x), nu: ch.nu } }
+pub open spec fn ch_mp(ch: Ch, x: nat) -> Ch { Ch { mp: ch.mp.push(x), ..ch } }
 
 /// What a system call leaves: the relation, the caller's registers, the kernel's answer as the result.
 pub open spec fn answered_at(kn: Known, l: Lie, top: int, a: Mid, b: Mid, bs: Seq<AB>) -> bool {
@@ -313,11 +315,13 @@ proof fn lemma_sys_after(kn: Known, l: Lie, top: int, a: Mid, nr: nat, v: Seq<na
     requires
         tied(kn, l, top, a), mem_apart(a.mem), args_ok(kn, a.mem, l, nr, v, c), asked(vs, nr, v), es::scall(a.mem, nr, v) is Some, nr != es::nr_mmap(), nr != es::nr_exit(),
         es::named(a.mem, nr, v, vs), sys_post(c, d), (e.io)(a.io, call_of(a.mem, nr, v)) == ret_of(c, d), mem_rep(kn, a.mem, l, c), g == after_ret(d), sysv_ret(a.s, g), state_ok(g),
+        c.mem == a.s.mem, c.wr == a.s.wr,
     ensures
         b.ch == a.ch, b.io == a.io.push((call_of(a.mem, nr, v), ret_of(c, d))), b.k == a.k + 1, b.s == g, answered_at(kn, l, top, a, b, enc(d.gpr[0] as nat, 8, None)),
         es::sys_leaf(e, a.mem, a.io, vs) == LRes::Val(b.mem, b.io, enc(d.gpr[0] as nat, 8, None)),
-        io_abs(c, d) == Some((call_in(call_of(a.mem, nr, v)), IoRet { ret: ret_of(c, d).ret, got: ret_of(c, d).got })),
+        io_abs(c, d) == Some((call_in(call_of(a.mem, nr, v)), IoRet { ret: ret_of(c, d).ret, got: ret_of(c, d).got })), stirred(kn, l, a.mem, b.mem, a.s, b.s),
 {
+    hide(stirred);
     hide(mem_rep);
     hide(whole_objs);
     hide(low);
@@ -333,6 +337,7 @@ proof fn lemma_sys_after(kn: Known, l: Lie, top: int, a: Mid, nr: nat, v: Seq<na
     hide(call_of);
     let mem2 = thm_sys(kn, e, a.mem, a.io, l, vs, nr, v, c, d);
     lemma_same_mem(kn, mem2, l, d, g);
+    lemma_stirred_regs(kn, l, a.mem, mem2, a.s, c, d, g);
     lemma_reshaped_ptrs(kn, a.mem, l, mem2);
     let b = Mid { ch: a.ch, mem: mem2, io: a.io.push((call_of(a.mem, nr, v), ret_of(c, d))), s: g, k: a.k + 1 };
     assert(tally(b.ch, b.mem));
@@ -344,8 +349,9 @@ proof fn lemma_sys_after(kn: Known, l: Lie, top: int, a: Mid, nr: nat, v: Seq<na
 proof fn lemma_piece_sys(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, kn: Known, l: Lie, top: int, nr: nat, v: Seq<nat>, t: Tgt, rt: Ty) -> (r: (Mid, Seq<AB>, How))
     requires enters_sys(img, w, lay, sym, a, kn, l, top, nr, v, t), nr != es::nr_mmap(), nr != es::nr_exit(), es::scall(a.mem, nr, v) is Some, es::named(a.mem, nr, v, t.vs),
     ensures
-        served(w, a, t, Leaf::Syscall, rt, r.0, r.1, r.2) && answered_at(kn, l, top, a, r.0, r.1) && r.0.ch == a.ch,
+        served(w, a, t, Leaf::Syscall, rt, r.0, r.1, r.2) && answered_at(kn, l, top, a, r.0, r.1) && r.0.ch == a.ch && stirred(kn, l, a.mem, r.0.mem, a.s, r.0.s),
 {
+    hide(stirred);
     hide(mem_apart);
     hide(args_ok);
     hide(at_asm);
@@ -379,9 +385,10 @@ pub proof fn thm_piece_sys(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, k
     ensures
         match r {
             None => undefined_sys(w, a, t, rt),
-            Some((b, bs, h)) => served(w, a, t, Leaf::Syscall, rt, b, bs, h) && answered_at(kn, l, top, a, b, bs) && b.ch == a.ch,
+            Some((b, bs, h)) => served(w, a, t, Leaf::Syscall, rt, b, bs, h) && answered_at(kn, l, top, a, b, bs) && b.ch == a.ch && stirred(kn, l, a.mem, b.mem, a.s, b.s),
         },
 {
+    hide(stirred);
     hide(mem_apart);
     hide(args_ok);
     hide(at_asm);
@@ -466,8 +473,9 @@ pub open spec fn bad_map(v: Seq<nat>) -> bool { v[0] != 0 || v[2] != 3 || v[3] !
 proof fn lemma_piece_mmap(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, kn: Known, l: Lie, top: int, v: Seq<nat>, t: Tgt, rt: Ty) -> (r: (Mid, Seq<AB>, How))
     requires enters_sys(img, w, lay, sym, a, kn, l, top, es::nr_mmap(), v, t), maps_low(a.mem), !bad_map(v),
     ensures
-        served(w, a, t, Leaf::Syscall, rt, r.0, r.1, r.2), answered_at(kn, l, top, a, r.0, r.1), maps_low(r.0.mem), r.0.io == a.io, r.0.ch == ch_mp(a.ch, r.0.s.gpr[0] as nat),
+        served(w, a, t, Leaf::Syscall, rt, r.0, r.1, r.2), answered_at(kn, l, top, a, r.0, r.1), maps_low(r.0.mem), r.0.io == a.io, r.0.ch == ch_mp(a.ch, r.0.s.gpr[0] as nat), stirred(kn, l, a.mem, r.0.mem, a.s, r.0.s),
 {
+    hide(stirred);
     hide(mem_rep);
     hide(whole_objs);
     hide(low);
@@ -491,6 +499,7 @@ proof fn lemma_piece_mmap(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, kn
     let mem2 = with_map(a.mem, v[1], x);
     lemma_mapped_ptrs(kn, a.mem, l, v[1], x, top);
     lemma_same_mem(kn, mem2, l, d, g);
+    lemma_stirred_regs(kn, l, a.mem, mem2, s, c, d, g);
     let b = Mid { ch: ch_mp(a.ch, x), mem: mem2, io: a.io, s: g, k: a.k + 1 };
     lemma_map_moves(w, a, b, h, c, d, x);
     let bs = enc(x, 8, None);
@@ -506,9 +515,11 @@ pub proof fn thm_piece_mmap(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, 
     ensures
         match r {
             None => undefined_sys(w, a, t, rt),
-            Some((b, bs, h)) => served(w, a, t, Leaf::Syscall, rt, b, bs, h) && answered_at(kn, l, top, a, b, bs) && maps_low(b.mem) && b.io == a.io && b.ch == ch_mp(a.ch, b.s.gpr[0] as nat),
+            Some((b, bs, h)) => served(w, a, t, Leaf::Syscall, rt, b, bs, h) && answered_at(kn, l, top, a, b, bs) && maps_low(b.mem) && b.io == a.io && b.ch == ch_mp(a.ch, b.s.gpr[0] as nat)
+                && stirred(kn, l, a.mem, b.mem, a.s, b.s),
         },
 {
+    hide(stirred);
     hide(mem_apart);
     hide(args_ok);
     hide(at_asm);

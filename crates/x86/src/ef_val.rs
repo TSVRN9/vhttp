@@ -528,7 +528,7 @@ pub proof fn lemma_word_rd(w: u64)
 pub open spec fn one_prov(bs: Seq<AB>) -> bool { forall|i: int, j: int| 0 <= i < bs.len() && 0 <= j < bs.len() && bs[i] is By && bs[j] is By ==> (#[trigger] bs[i])->By_1 == (#[trigger] bs[j])->By_1 }
 
 /// A word chunk is its pointer.
-proof fn lemma_word_ptr(v: Vw, bs: Seq<AB>, w: u64)
+pub proof fn lemma_word_ptr(v: Vw, bs: Seq<AB>, w: u64)
     requires bs.len() == 8, one_prov(bs), bytes_rep(v.kn, v.mem, v.l, bs, 0, |i: int| byte_of(w, i)),
     ensures dec_pv(bs) matches Some(p) ==> ptr_rep(v.kn, v.mem, v.l, p, w as nat),
 {

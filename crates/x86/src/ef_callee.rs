@@ -54,7 +54,7 @@ pub open spec fn svs_ok(v: Vw, ns: Seq<Node>, q: Rho, a: Seq<SV>, x: Seq<EV>) ->
 
 pub open spec fn svs_in(ns: Seq<Node>, a: Seq<SV>) -> bool { forall|i: int| 0 <= i < a.len() ==> cks_in(ns, (#[trigger] a[i]).cs@) }
 
-proof fn lemma_svs_ext(a: Arena, b: Arena, vs: Seq<SV>)
+pub proof fn lemma_svs_ext(a: Arena, b: Arena, vs: Seq<SV>)
     requires ext(a, b), svs_in(a.ns@, vs),
     ensures svs_in(b.ns@, vs), forall|v: Vw, q: Rho, xs: Seq<EV>| #[trigger] svs_ok(v, a.ns@, q, vs, xs) ==> svs_ok(v, b.ns@, q, vs, xs),
 {
@@ -78,7 +78,7 @@ pub fn ptr_ck(k: PK) -> (r: Ck)
 pub open spec fn pck(k: PK) -> Ck { match k { PK::Word(t) => Ck { n: 8, k: CK::Word(t) }, PK::Own { ob, off } => Ck { n: 8, k: CK::Own { ob, off } } } }
 
 /// The bytes of a number are those of the word.
-proof fn lemma_enc_bytes(w: u64, n: nat)
+pub proof fn lemma_enc_bytes(w: u64, n: nat)
     requires n <= 8,
     ensures enc(w as nat, n, None).len() == n, forall|i: int| 0 <= i < n ==> #[trigger] enc(w as nat, n, None)[i] == AB::By(byte_of(w, i), None),
     decreases n,
@@ -120,7 +120,7 @@ pub proof fn lemma_ptr_ck(v: Vw, ns: Seq<Node>, q: Rho, k: PK, p: PV)
 // ---- the callee ----
 
 /// `sem_eff::part` of a value.
-fn cut_out(a: &mut Arena, cs: &Vec<Ck>, o: usize, z: usize) -> (r: Option<Vec<Ck>>)
+pub fn cut_out(a: &mut Arena, cs: &Vec<Ck>, o: usize, z: usize) -> (r: Option<Vec<Ck>>)
     requires old(a).wf(), cks_in(old(a).ns@, cs@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),

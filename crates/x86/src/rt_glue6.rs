@@ -559,6 +559,17 @@ pub open spec fn at6(img: Image, to: u64, back: u64, lay: Layout, s: MState, u: 
     &&& word_at(u, u.gpr[4] as int) == wrap(lay.base + back) && word_at(u, s.gpr[4] as int) == lay.ret
 }
 
+/// Off the frame nothing changes.
+#[verifier::spinoff_prover]
+proof fn lemma_unframed(gs: Seq<Rg>, lay: Layout, s: MState, ns: Seq<Node>, m: MS, u: MState)
+    requires frame_ok(s), lay.rsp == s.gpr[4], mrel(ns, q6(gs, lay, s), lay6(lay, s), s6(s), m, u), m.log@.len() == 0,
+    ensures forall|x: u64| !framed(s, x) ==> #[trigger] u.mem[x] == s.mem[x],
+{
+    hide(le_bytes);
+    let l = lay6(lay, s);
+    assert forall|x: u64| !framed(s, x) implies #[trigger] u.mem[x] == s.mem[x] by { assert(!own(l, x)); }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_way6(img: Image, to: u64, back: u64, lay: Layout, s: MState, a: Seq<Val>, gs: Seq<Rg>, ns: Seq<Node>, w: Way, u: MState)
     requires
@@ -593,7 +604,7 @@ proof fn lemma_way6(img: Image, to: u64, back: u64, lay: Layout, s: MState, a: S
             && q.vars[V_GPR + 8] == t.gpr[8] && q.vars[V_GPR + 9] == t.gpr[9] && q.vars[V_GPR + 11] == t.gpr[11]);
         assert(t.gpr[11] == c_arg(s, 6));
     }
-    assert forall|x: u64| !framed(s, x) implies #[trigger] u.mem[x] == s.mem[x] by { assert(!own(l, x)); }
+    lemma_unframed(gs, lay, s, ns, w.m, u);
     assert forall|x: u64| !s.wr.contains(x) implies #[trigger] u.mem[x] == s.mem[x] by { reveal(frame_ok); if framed(s, x) { assert(s.mem.dom().contains(x)); } }
     lemma_still_loaded(img, lay.base, s, u);
 }

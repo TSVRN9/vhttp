@@ -15,6 +15,8 @@ use crate::eff_abi::{Known, Lie};
 #[cfg(verus_keep_ghost)]
 use crate::ef_mem::private;
 #[cfg(verus_keep_ghost)]
+use crate::ef_past::all_past;
+#[cfg(verus_keep_ghost)]
 use crate::mem_run::goes;
 use crate::mem_run::Fix;
 #[cfg(verus_keep_ghost)]
@@ -95,16 +97,10 @@ pub open spec fn kept(ns: Seq<Node>, st: SSt, b: Bk) -> bool {
     &&& b.l0.heap ==> forall|x: u64| #[trigger] crate::alloc_rep::own(b.s0, b.kn.recs, x as int) ==> lmem(ns, b.q, st.log@)[x] == b.s0.mem[x]
 }
 
-/// The memory `a` was before `b`, or is `b`: writes, objects and mappings only become more, and what is dead stays dead. So a memory never comes back.
-pub open spec fn before(a: Mem, b: Mem) -> bool {
-    &&& a.log.len() <= b.log.len() && a.maps.len() <= b.maps.len() && a.objs.len() <= b.objs.len()
-    &&& forall|k: int| 0 <= k < a.objs.len() ==> ((#[trigger] b.objs[k]).live ==> a.objs[k].live)
-}
-
 /// The numbers settled for reads (`Ch::nu`) were settled in memories that there were, and those for the present one are the machine's bytes: each is of a seen object, from the
 /// place read to the object's end.
 pub open spec fn told(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, mm: Map<u64, u8>) -> bool {
-    &&& forall|mem: Mem, p: PV| #[trigger] nu.contains_key((mem, p)) ==> before(mem, v.mem)
+    &&& all_past(nu, v.mem)
     &&& forall|p: PV| #[trigger] nu.contains_key((v.mem, p)) ==> (target(v.mem, p, 0) matches Some((id, d)) && seen(v.mem, v.l, id)
         && nu[(v.mem, p)] == bytes_at(mm, (v.l.at)(id)->Some_0 + d, (v.mem.objs[id as int].size - d) as nat))
 }
