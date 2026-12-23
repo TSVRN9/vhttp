@@ -2,11 +2,20 @@
 //! makes the connection (`H3ServerApi::accept`), TLS starts on the connection's own transport parameters, TLS's
 //! first step runs on the datagram's CRYPTO bytes, then `settle`.
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_order::*;
 use vstd::prelude::*;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::*;
+use crate::api_spec::qs_acts::*;
 use crate::api_spec::qs_kp::*;
+use crate::api_spec::qs_taken::*;
+use super::logrx::*;
 #[allow(unused_imports)]
 use quic::api::p4d::{H3sKpApi};
+#[cfg(verus_keep_ghost)]
+use quic::api::p4d::opt_kp_wf;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::*;
 #[cfg(verus_keep_ghost)]
@@ -61,6 +70,12 @@ use quic::header::initial_dcid;
 #[cfg(verus_keep_ghost)]
 use quic::pipeline::rx_keys;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::crypto_log::SpecTlsOut;
+#[cfg(verus_keep_ghost)]
+use quic::tp::{rfc_transport_params, SpecTp};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::open_kinds::lemma_open_datagram_kinds;
+#[cfg(verus_keep_ghost)]
 use quic::protect::rfc_open_datagram;
 #[cfg(verus_keep_ghost)]
 use quic::recv_stream::event_views;
@@ -95,11 +110,17 @@ pub proof fn lemma_accept_pipe(
         forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= d.len(),
         forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= d.len(),
         ev_load(c) <= d.len(),
+        c.v_crypto_written_spec(PacketKind::Initial) == Seq::<u8>::empty(),
+        c.v_crypto_written_spec(PacketKind::Handshake) == Seq::<u8>::empty(),
+        !c.v_live(PacketKind::OneRtt),
         !c.v_peer_tp_known_spec(),
+        c.v_phase_spec() is Open ==> c.v_crypto_base_spec(PacketKind::OneRtt) == 0,
         c.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
         c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
         c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
             == 0,
+        c.v_tls_out() == SpecTlsOut::none(),
+        keys.len() == 3 && keys[1] is None && c.v_phase_spec() is Open ==> hs_quiet(c),
 {
     // The header and packet parses stay atoms: the lemmas below state what this proof uses of them.
     hide(rfc_open_datagram);
@@ -119,6 +140,23 @@ pub proof fn lemma_accept_pipe(
     let g = quic::crypto_count::plains_crypto(rx.packets);
     lemma_kept_g_mono(c, c0, g, d.len());
     lemma_kept_g_elim(c, c0, d.len());
+    lemma_unfold_v_crypto_kept_g(c, c0, d.len());
+    lemma_unfold_v_crypto_kept_bg(c, c0, None, d.len());
+    lemma_unfold_v_written_same(c, c0);
+    lemma_unfold_v_live(c, PacketKind::OneRtt);
+    lemma_unfold_v_live(c0, PacketKind::OneRtt);
+    assert forall|k: PacketKind| c.v_crypto_written_spec(k) == #[trigger] c0.v_crypto_written_spec(k) by {
+        lemma_unfold_v_crypto_written_spec(c, k);
+        lemma_unfold_v_crypto_written_spec(c0, k);
+    }
+    assert(c0.v_crypto_written_spec(PacketKind::Initial) == Seq::<u8>::empty());
+    assert(c0.v_crypto_written_spec(PacketKind::Handshake) == Seq::<u8>::empty());
+    super::rx::lemma_rx_kept_g(c, c0, d.len());
+    lemma_unfold_v_tls_out(c0);
+    if keys.len() == 3 && keys[1] is None {
+        lemma_open_datagram_kinds(d, ks, none3);
+        lemma_quiet_moved(c, c0, rx.packets, ks);
+    }
 }
 
 /// A fresh connection (no backlog, no event) holds and loads no CRYPTO byte and no event byte.
@@ -157,9 +195,17 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         v.stash is None,
         v.log == Seq::<TlsCall>::empty(),
         !v.h3s.conn.v_peer_tp_known_spec(),
-        v.h3s.conn.v_phase_spec() is Open ==> !v.h3s.conn.v_live(PacketKind::OneRtt),
         v.h3s.conn.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
+        !v.h3s.conn.v_live(PacketKind::OneRtt),
+        v.tls.hs == tls::whole::hs_start(),
+        v.h3s.conn.v_crypto_written_spec(PacketKind::Initial) == Seq::<u8>::empty(),
+        v.h3s.conn.v_crypto_written_spec(PacketKind::Handshake) == Seq::<u8>::empty(),
         v.tls.hs.phase is Start,
+        v.tls.wire == tls::rfc8446::wire_start(),
+        rfc_transport_params(v.tls.tp, false) == Ok::<SpecTp, u64>(v.h3s.conn.hs.local_tp@),
+        v.h3s.conn.v_tls_out() == SpecTlsOut::none(),
+        v.h3s.conn.v_phase_spec() is Open ==> hs_quiet(v.h3s.conn),
+        v.h3s.conn.v_phase_spec() is Open ==> v.h3s.conn.v_crypto_base_spec(PacketKind::OneRtt) == 0,
         v.h3s.conn.v_phase_spec() is Open && v.h3s.conn.v_live(PacketKind::Initial) ==> v.h3s.conn.v_crypto_base_spec(
             PacketKind::Initial,
         ) == 0,
@@ -167,8 +213,15 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
             ==> v.h3s.conn.v_crypto_base_spec(PacketKind::Handshake) == 0,
     ensures
         qsg_core_ok(v),
+        ended_ok(v),
+        ended_hs(v),
 {
+    crate::api_spec::qs_tls::lemma_told_start(v);
+    reveal(ended_ok);
+    reveal(ended_hs);
     reveal(qsg_log_ok);
+    reveal(unkeyed_ok);
+    reveal(installed);
     reveal(qsg_new_data_ok);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
@@ -176,12 +229,22 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
     reveal(qsg_send_ok);
     reveal(qsg_known_ok);
     reveal(qsg_done_ok);
+    reveal(super::rx::qsg_rx_ok);
+    reveal(super::out::qsg_out_ok);
+    reveal(super::out::qsg_out_open);
+    reveal(super::out::qsg_tp_ok);
+    lemma_unfold_v_peer_tp_known_spec(v.h3s.conn);
 }
 
 /// `accept`'s charge past the connection: its parameters' getter and encoding, TLS's start, TLS's first step and
 /// `settle`.
 pub open spec fn x_accept_run(d: nat) -> nat {
-    k_h3s() + (MAX_SERVER_TP_LEN + 1) as nat + x_tp_ser() + tls::api::x_tls_new(MAX_SERVER_TP_LEN as nat) + x_tls_step(d) + x_settle(d)
+    x_fresh() + x_tls_step(d) + x_settle(d)
+}
+
+/// `fresh_server`'s part of it.
+pub open spec fn x_fresh() -> nat {
+    k_h3s() + (MAX_SERVER_TP_LEN + 1) as nat + x_tp_ser() + tls::api::x_tls_new(MAX_SERVER_TP_LEN as nat)
 }
 
 /// `accept`'s ledger (ruling QSG-R2): the connection (`x_h3s_accept`) and the rest, or a refusal's empty events.
@@ -242,10 +305,12 @@ proof fn lemma_accept_keys(d: Seq<u8>, dcid: Seq<u8>, k: Seq<Option<SpecKeyPair>
         k.len() == 3 && k[0] == Some(crate::keys::rfc_initial_keys(dcid)) && k[1] is None && k[2] is None,
     ensures
         k == accept_keys(d),
+        accept_keys_ok(d, k),
 {
     hide(quic::header::rfc_long_header);
     hide(crate::keys::rfc_initial_keys);
     reveal(accept_keys);
+    reveal(accept_keys_ok);
     let a = accept_keys(d);
     assert(a.len() == 3 && a[0] == k[0] && a[1] == k[1] && a[2] == k[2]);
     assert(k =~= a);
@@ -261,45 +326,30 @@ pub proof fn lemma_refused_ok(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     reveal(accepted_ok);
 }
 
-/// What `start_tls` takes from the connection `accept_kp` made: opaque, so `accept` only passes it on (rlimit).
-#[verifier::opaque]
-spec fn start_ready(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, k: Seq<Option<SpecKeyPair>>,
-    s: quic::api_spec::h3s_view::SpecH3Server, c: SpecConn, failed: u64) -> bool {
-    &&& s.conn == c
-    &&& quic::h3_server_api::h3s_fresh(s)
-    &&& k == accept_keys(d)
-    &&& k.len() == 3 && k[1] is None && k[2] is None
-    &&& accept_datagram_step(d, path, now, r.conn, tp, k, Some(c))
-    &&& d.len() <= MAX_UDP_PAYLOAD
-    &&& failed as nat == accept_failed(d, k)
-    &&& failed <= d.len()
-    &&& forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= d.len()
-    &&& forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= d.len()
-    &&& ev_load(c) <= d.len()
-    &&& !c.v_peer_tp_known_spec()
-    &&& c.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP
-    &&& c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0
-    &&& c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
-            == 0
+/// Refused at the header: `d` begins with no Initial.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_header(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams)
+    requires
+        !(quic::header::rfc_long_header(d) matches Some(
+            quic::header::SpecHeader::Long { ty: quic::header::LongType::Initial, .. },
+        )),
+    ensures
+        accepted_ok(d, path, now, r, tp, None, Seq::<AppEvent>::empty()),
+{
+    reveal(allowed_accept_err);
+    lemma_refused_ok(d, path, now, r, tp);
 }
 
-/// What `accept_kp` made is ready for `start_tls`.
+/// Refused by the connection's `accept_datagram`.
 #[verifier::spinoff_prover]
-proof fn lemma_start_ready(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, k: Seq<Option<SpecKeyPair>>,
-    s: quic::api_spec::h3s_view::SpecH3Server, failed: u64)
+proof fn lemma_refused_step(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams)
     requires
-        quic::h3_server_api::h3s_fresh(s),
-        k == accept_keys(d),
-        k.len() == 3 && k[1] is None && k[2] is None,
-        accept_datagram_step(d, path, now, r.conn, tp, k, Some(s.conn)),
-        failed as nat == accept_failed(d, k),
+        accept_datagram_step(d, path, now, r.conn, tp, accept_keys(d), None),
     ensures
-        start_ready(d, path, now, r, tp, k, s, s.conn, failed),
-        d.len() <= MAX_UDP_PAYLOAD,
+        accepted_ok(d, path, now, r, tp, None, Seq::<AppEvent>::empty()),
 {
-    reveal(start_ready);
-    lemma_accept_pipe(d, path, now, r.conn, tp, k, s.conn);
-    lemma_accept_failed_le(d, k);
+    reveal(accept_datagram_step);
+    lemma_refused_ok(d, path, now, r, tp);
 }
 
 /// An accepted connection's outcome, from its witness.
@@ -324,6 +374,7 @@ pub proof fn lemma_accepted_ok(
     ensures
         accepted_ok(d, path, now, r, tp, Some(q), ev),
 {
+    lemma_accept_tls(d, path, now, r, tp, q, ev, k, c, s1, s2);
     reveal(accepted_ok);
 }
 
@@ -333,12 +384,298 @@ pub proof fn lemma_accept_failed_le(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>)
         accept_failed(d, k) <= d.len(),
 {
     hide(rfc_open_datagram_kp);
+    reveal(accept_failed);
     lemma_rx_moved(d, rx_keys(k, false), None, 0, seq![None, None, None], k[0]->Some_0, 0, 0);
+}
+
+/// What a just accepted connection holds for the glue: its datagram's CRYPTO bytes (at most `n`), and no trace of TLS.
+#[verifier::opaque]
+pub open spec fn conn_fresh(c: SpecConn, n: nat) -> bool {
+    &&& forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= n
+    &&& forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= n
+    &&& ev_load(c) <= n
+    &&& c.v_crypto_written_spec(PacketKind::Initial) == Seq::<u8>::empty()
+    &&& c.v_crypto_written_spec(PacketKind::Handshake) == Seq::<u8>::empty()
+    &&& !c.v_live(PacketKind::OneRtt)
+    &&& !c.v_peer_tp_known_spec()
+    &&& c.v_tls_out() == SpecTlsOut::none()
+    &&& c.v_phase_spec() is Open ==> hs_quiet(c)
+    &&& c.v_phase_spec() is Open ==> c.v_crypto_base_spec(PacketKind::OneRtt) == 0
+    &&& c.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP
+    &&& c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0
+    &&& c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake) == 0
+}
+
+/// `first_step` from `fresh_server`'s and `tls_step`'s ensures, and what `settle` may cost after it.
+proof fn lemma_first_step(c: SpecConn, k: Seq<Option<SpecKeyPair>>, failed: nat, s1: SpecQuicServer, s2: SpecQuicServer,
+    now: u64, r: SpecRand, d: Seq<u8>)
+    requires
+        conn_fresh(c, d.len()),
+        born_logged(s1, d),
+        accept_fresh(s1, c),
+        s1.keys == k && k.len() == 3,
+        s1.kp is None && s1.sec is None && s1.failed_lh == failed,
+        qs_ensures_tls_step(s1, s2, now, r, d.len()),
+        s2.stash == s1.stash,
+        kp_pre(s1),
+        kp_step(s1, s2),
+    ensures
+        first_step(c, k, failed, s1, s2, now, r, d),
+        kp_pre(s2),
+        qs_events(s2) <= d.len(),
+{
+    reveal(conn_fresh);
+    reveal(first_step);
+    lemma_kp_step_pre(s1, s2);
+    lemma_ev_fed(s2.h3s.conn, c);
+}
+
+/// The connection `accept_kp` gives for `d` under the Initial keys `k`, `failed` of its packets not opened.
+#[verifier::opaque]
+pub open spec fn conn_from(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
+    k: Seq<Option<SpecKeyPair>>, c: SpecConn, failed: nat) -> bool {
+    &&& k.len() == 3 && k[1] is None && k[2] is None
+    &&& k == accept_keys(d)
+    &&& accept_keys_ok(d, k)
+    &&& accept_datagram_step(d, path, now, rand, tp, k, Some(c))
+    &&& failed == accept_failed(d, k)
+}
+
+/// What `accept_kp` ensures gives both.
+proof fn lemma_conn_fresh(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
+    keys: Seq<Option<SpecKeyPair>>, c: SpecConn, failed: nat)
+    requires
+        keys.len() == 3 && keys[1] is None && keys[2] is None,
+        keys == accept_keys(d),
+        accept_keys_ok(d, keys),
+        accept_datagram_step(d, path, now, rand, tp, keys, Some(c)),
+        failed == accept_failed(d, keys),
+    ensures
+        d.len() <= MAX_UDP_PAYLOAD,
+        failed <= d.len(),
+        conn_fresh(c, d.len()),
+        conn_from(d, path, now, rand, tp, keys, c, failed),
+{
+    lemma_accept_pipe(d, path, now, rand, tp, keys, c);
+    lemma_accept_failed_le(d, keys);
+    reveal(conn_fresh);
+    reveal(conn_from);
+}
+
+/// What `accept` was given.
+pub ghost struct Accepting {
+    pub d: Seq<u8>,
+    pub path: PathId,
+    pub now: u64,
+    pub rand: Seq<u8>,
+    pub tp: TransportParams,
+}
+
+/// The glue around the accepted connection before its log: `lemma_fresh_core` and the key slots.
+#[verifier::spinoff_prover]
+proof fn lemma_fresh_held(s0: SpecQuicServer, c: SpecConn, n: nat)
+    requires
+        s0.h3s.conn == c,
+        quic::h3_server_api::h3s_fresh(s0.h3s),
+        s0.level is Initial && s0.init_end == 0 && s0.fed_i == 0 && s0.fed_h == 0,
+        s0.stash is None && s0.kp is None && s0.sec is None,
+        s0.log == Seq::<TlsCall>::empty(),
+        s0.keys.len() == 3 && s0.keys[1] is None && s0.keys[2] is None,
+        s0.tls.hs == tls::whole::hs_start(),
+        s0.tls.wire == tls::rfc8446::wire_start(),
+        rfc_transport_params(s0.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@),
+        conn_fresh(c, n),
+        n <= MAX_UDP_PAYLOAD,
+    ensures
+        qsg_core_ok(s0),
+        ended_ok(s0),
+        ended_hs(s0),
+        kp_held(s0),
+        held_ok_plus(c, n),
+        v_loads_ok(c),
+{
+    reveal(conn_fresh);
+    lemma_fresh_core(s0);
+    lemma_held_start(s0.keys, s0.tls.cfg, s0.tls.tp);
+    reveal(crate::api_spec::qs_gen::gen_ok);
+    lemma_slots_none(s0);
+    lemma_logged_none(c.v_out_log(), s0.kp);
+}
+
+/// `lemma_accept_log` on the connection `conn_from` names.
+proof fn lemma_fresh_log(s0: SpecQuicServer, c: SpecConn, failed: nat, x: Accepting) -> (log: Seq<TlsCall>)
+    requires
+        s0.h3s.conn == c,
+        s0.kp is None && s0.sec is None,
+        s0.tls.hs == tls::whole::hs_start(),
+        conn_from(x.d, x.path, x.now, x.rand, x.tp, s0.keys, c, failed),
+        x.d.len() <= MAX_UDP_PAYLOAD,
+    ensures
+        crate::api_spec::qs_link::link_ok(SpecQuicServer { log, ..s0 }),
+        born_logged(SpecQuicServer { log, ..s0 }, x.d),
+{
+    reveal(conn_from);
+    lemma_accept_log(s0, x.d, x.path, x.now, x.rand, x.tp)
+}
+
+/// The entries of the accepting datagram keep what the glue knows, and none is a call of TLS.
+#[verifier::spinoff_prover]
+proof fn lemma_fresh_entries(s0: SpecQuicServer, q: SpecQuicServer, d: Seq<u8>)
+    requires
+        s0.log == Seq::<TlsCall>::empty(),
+        q == (SpecQuicServer { log: q.log, ..s0 }),
+        born_logged(q, d),
+        qsg_core_ok(s0),
+        kp_held(s0),
+    ensures
+        qsg_core_ok(q),
+        kp_held(q),
+        forall|i: int| 0 <= i < q.log.len() ==> !is_tls(#[trigger] q.log[i]),
+{
+    hide(qsg_core_ok);
+    hide(kp_held);
+    let e = TlsCall::Born { odcid: crate::cids::initial_od(d)->Some_0 };
+    let m = SpecQuicServer { log: seq![e], ..s0 };
+    assert(s0.log.push(e) =~= m.log);
+    lemma_quiet_one(s0, m, e);
+    assert(rx_ext(m.log, q.log, d)) by {
+        reveal(born_logged);
+    }
+    lemma_quiet(m, q, d);
+    assert forall|i: int| 0 <= i < q.log.len() implies !is_tls(#[trigger] q.log[i]) by {
+        reveal(rx_ext);
+        reveal(crate::api_spec::qs_held::log_ext);
+        if i >= 1 {
+            assert(rx_from(q.log[i], d));
+        } else {
+            assert(q.log[0] == m.log[0]);
+        }
+    }
+}
+
+/// `accept_fresh`, of the glue with a log that holds no call of TLS.
+#[verifier::spinoff_prover]
+proof fn lemma_fresh_start(s0: SpecQuicServer, q: SpecQuicServer, c: SpecConn)
+    requires
+        s0.h3s.conn == c,
+        quic::h3_server_api::h3s_fresh(s0.h3s),
+        s0.level is Initial && s0.init_end == 0 && s0.fed_i == 0 && s0.fed_h == 0,
+        s0.stash is None,
+        s0.tls.hs == tls::whole::hs_start(),
+        s0.tls.wire == tls::rfc8446::wire_start(),
+        s0.tls.tp == quic::tp::spec_server_tp_bytes(c.hs.local_tp@),
+        q == (SpecQuicServer { log: q.log, ..s0 }),
+        forall|i: int| 0 <= i < q.log.len() ==> !is_tls(#[trigger] q.log[i]),
+    ensures
+        accept_fresh(q, c),
+{
+    hide(quic::tp::spec_server_tp_bytes);
+}
+
+/// The glue around the accepted connection, `s0` but for its log, and that log.
+#[verifier::spinoff_prover]
+proof fn lemma_fresh_server(s0: SpecQuicServer, c: SpecConn, n: nat, failed: nat, x: Accepting) -> (log: Seq<TlsCall>)
+    requires
+        s0.h3s.conn == c,
+        quic::h3_server_api::h3s_fresh(s0.h3s),
+        s0.level is Initial && s0.init_end == 0 && s0.fed_i == 0 && s0.fed_h == 0,
+        s0.stash is None && s0.kp is None && s0.sec is None,
+        s0.log == Seq::<TlsCall>::empty(),
+        s0.keys.len() == 3 && s0.keys[1] is None && s0.keys[2] is None,
+        s0.tls.hs == tls::whole::hs_start(),
+        s0.tls.wire == tls::rfc8446::wire_start(),
+        rfc_transport_params(s0.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@),
+        s0.tls.tp == quic::tp::spec_server_tp_bytes(c.hs.local_tp@),
+        conn_fresh(c, n),
+        conn_from(x.d, x.path, x.now, x.rand, x.tp, s0.keys, c, failed),
+        conn_inv(c),
+        n <= MAX_UDP_PAYLOAD,
+        failed <= n,
+        s0.failed_lh == failed,
+        x.d.len() <= MAX_UDP_PAYLOAD,
+    ensures
+        ({
+            let q = SpecQuicServer { log, ..s0 };
+            &&& accept_fresh(q, c)
+            &&& qsg_core_ok(q)
+            &&& ended_ok(q) && ended_hs(q)
+            &&& kp_pre(q)
+            &&& born_logged(q, x.d)
+        }),
+        held_ok_plus(c, n),
+        v_loads_ok(c),
+{
+    hide(qsg_core_ok);
+    hide(kp_held);
+    hide(crate::api_spec::qs_link::link_ok);
+    hide(accept_fresh);
+    hide(rfc_transport_params);
+    hide(quic::tp::spec_server_tp_bytes);
+    hide(quic::h3_server_api::h3s_fresh);
+    hide(conn_inv);
+    hide(held_ok_plus);
+    hide(v_loads_ok);
+    lemma_fresh_held(s0, c, n);
+    let log = lemma_fresh_log(s0, c, failed, x);
+    let q = SpecQuicServer { log, ..s0 };
+    lemma_fresh_entries(s0, q, x.d);
+    lemma_fresh_start(s0, q, c);
+    lemma_ended_same(q, s0);
+    lemma_ended_hs_same(q, s0);
+    log
+}
+
+proof fn lemma_ended_hs_same(q: SpecQuicServer, s0: SpecQuicServer)
+    requires
+        ended_hs(s0),
+        q.h3s == s0.h3s,
+        q.tls == s0.tls,
+    ensures
+        ended_hs(q),
+{
+    reveal(ended_hs);
+}
+
+/// The glue before TLS's first step, `s1`, and after it, `s2`.
+#[verifier::opaque]
+pub open spec fn first_step(c: SpecConn, k: Seq<Option<SpecKeyPair>>, failed: nat, s1: SpecQuicServer, s2: SpecQuicServer,
+    now: u64, r: SpecRand, d: Seq<u8>) -> bool {
+    &&& accept_fresh(s1, c)
+    &&& s1.keys == k
+    &&& s1.kp is None && s1.sec is None && s1.failed_lh == failed
+    &&& born_logged(s1, d)
+    &&& qs_ensures_tls_step(s1, s2, now, r, d.len())
+    &&& s2.stash == s1.stash
+    &&& kp_ok(s1)
+    &&& kp_step(s1, s2)
+}
+
+/// `accepted_ok` from its parts.
+proof fn lemma_started(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer,
+    ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c: SpecConn, failed: nat, s1: SpecQuicServer, s2: SpecQuicServer)
+    requires
+        conn_from(d, path, now, r.conn, tp, k, c, failed),
+        first_step(c, k, failed, s1, s2, now, r, d),
+        qs_ensures_settle(s2, q, Seq::empty(), ev),
+        kp_ok(s2),
+        kp_step(s2, q),
+        ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
+        quic::h3_server_api::h3s_held_ok(q.h3s),
+        qs_ensures_accept(d, path, now, r, tp, Seq::empty(), ev, Some(q)),
+    ensures
+        accepted_ok(d, path, now, r, tp, Some(q), ev),
+{
+    reveal(conn_from);
+    reveal(first_step);
+    lemma_kp_step_glue(s1, s2);
+    lemma_kp_step_glue(s2, q);
+    assert(crate::api_spec::qs_step::accept_mid(d, path, now, r, tp, q, ev, k, c, s1, s2));
+    reveal(accept_mid_kp);
+    lemma_accepted_ok(d, path, now, r, tp, q, ev, k, c, s1, s2);
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// The connection for the client Initial `d` (`QuicServerApi::accept`; RFC 9000 §7.2, §14.1).
-    #[verifier::spinoff_prover]
     pub fn accept(
         cfg: &'a ServerConfig,
         d: &[u8],
@@ -368,7 +705,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             old(b).n() - final(b).n() <= x_qs_accept(d@.len() as nat),
     {
-        hide(quic::api_spec::p4d_pipe::accept_failed);
+        hide(crate::keys::rfc_initial_keys);
         proof {
             lemma_cost_floor(0, d@.len() as nat, 0);
             lemma_qs_cost_values();
@@ -381,52 +718,99 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             tick(Tracked(b), d.len() as u64);
         }
         assert(w <= d.len() + 24);
-        let dcid = match dcid {
+        let mut keys = match Self::first_keys(Ghost(d@), dcid, Tracked(b)) {
             Some(x) => x,
             None => {
                 proof {
-                    reveal(allowed_accept_err);
-                    lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
+                    lemma_refused_header(d@, path, now, qs_rand(*r), *tp);
                 }
                 tick(Tracked(b), 1);
                 return (None, CapVec::new(0));
             },
         };
-        if dcid.len() > MAX_CID_LEN {
-            // `rfc_long_header` has no longer one
-            assert(false);
-            tick(Tracked(b), 1);
-            return (None, CapVec::new(0));
-        }
         proof {
             lemma_ledger_accept_refused(d@.len() as nat);
         }
-        let mut keys = Self::initial_slots(dcid.as_slice(), Tracked(b));
-        let ghost k = keys.deep_view();
-        proof { lemma_accept_keys(d@, dcid@, k); }
-        let (s, failed) = match S::accept_kp(d, path, now, &r.conn, tp, &keys, Tracked(b)) {
+        let (s, failed) = match Self::first_conn(d, path, now, r, tp, &keys, Tracked(b)) {
             Some(x) => x,
             None => {
                 forget_pair(&mut keys[0]);
                 proof {
                     lemma_ledger_accept_refused(d@.len() as nat);
-                    reveal(accept_datagram_step);
-                    lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
+                    lemma_refused_step(d@, path, now, qs_rand(*r), *tp);
                 }
                 tick(Tracked(b), 1);
                 return (None, CapVec::new(0));
             },
         };
-        let ghost c = s.view().conn;
         proof {
-            lemma_start_ready(d@, path, now, qs_rand(*r), *tp, k, s.view(), failed);
             lemma_ledger_accept(d@.len() as nat);
         }
-        let (q, ev) = Self::start_tls(cfg, s, keys, failed, d, now, r, Ghost(path), Ghost(*tp), Ghost(c),
-            Tracked(b));
+        let (q, ev) = Self::start_tls(cfg, s, keys, failed, d, now, r, Ghost(path), Ghost(*tp), Tracked(b));
         // the connection holds its own copy
         forget_pair(&mut keys[0]);
         (Some(q), ev)
+    }
+
+    /// The key slots of the connection a client Initial `d` opens: its Destination Connection ID `dcid`'s Initial keys. None if
+    /// `d` is no Initial or its connection ID is too long.
+    fn first_keys(Ghost(d): Ghost<Seq<u8>>, dcid: Option<Vec<u8>>, Tracked(b): Tracked<&mut Budget>) -> (k: Option<[Option<KeyPair>; 3]>)
+        requires
+            match dcid {
+                Some(c) => crate::cids::initial_od(d) == Some(c@),
+                None => crate::cids::initial_od(d) is None,
+            },
+            old(b).n() >= x_initial_keys(MAX_CID_LEN as nat),
+        ensures
+            k matches Some(k) ==> k.deep_view().len() == 3 && k.deep_view()[1] is None && k.deep_view()[2] is None
+                && k.deep_view() == accept_keys(d) && accept_keys_ok(d, k.deep_view()),
+            k is None ==> crate::cids::initial_od(d) is None,
+            old(b).n() - final(b).n() <= if k is Some {
+                x_initial_keys(MAX_CID_LEN as nat)
+            } else {
+                0
+            },
+    {
+        let dcid = dcid?;
+        if dcid.len() > MAX_CID_LEN {
+            // `rfc_long_header` has no longer one
+            assert(false);
+            return None;
+        }
+        let k = Self::initial_slots(dcid.as_slice(), Tracked(b));
+        proof {
+            lemma_accept_keys(d, dcid@, k.deep_view());
+        }
+        Some(k)
+    }
+
+    /// The connection for `d` under its Initial keys, and how many of its packets did not open.
+    fn first_conn(d: &[u8], path: PathId, now: u64, r: &Rand, tp: &TransportParams, keys: &[Option<KeyPair>; 3],
+        Tracked(b): Tracked<&mut Budget>) -> (res: Option<(S, u64)>)
+        requires
+            keys.deep_view().len() == 3 && keys.deep_view()[1] is None && keys.deep_view()[2] is None,
+            keys.deep_view() == accept_keys(d@),
+            accept_keys_ok(d@, keys.deep_view()),
+            old(b).n() >= x_h3s_accept(d@.len() as nat) + quic::protect::x_open_datagram(d@.len() as nat),
+        ensures
+            res matches Some((s, n)) ==> {
+                &&& s.wf()
+                &&& quic::h3_server_api::h3s_fresh(s.view())
+                &&& d@.len() <= MAX_UDP_PAYLOAD
+                &&& conn_from(d@, path, now, r.conn@, *tp, keys.deep_view(), s.view().conn, n as nat)
+                &&& conn_fresh(s.view().conn, d@.len())
+                &&& n <= d@.len()
+            },
+            res is None ==> accept_datagram_step(d@, path, now, r.conn@, *tp, keys.deep_view(), None),
+            old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat) + quic::protect::x_open_datagram(d@.len() as nat),
+    {
+        let res = S::accept_kp(d, path, now, &r.conn, tp, keys, Tracked(b));
+        proof {
+            if let Some((s, n)) = &res {
+                lemma_conn_fresh(d@, path, now, r.conn@, *tp, keys.deep_view(), s.view().conn, *n as nat);
+            }
+        }
+        res
     }
 
     /// The key slots of a fresh connection: the Initial keys of `dcid` (`initial_keys_b`), none at the other levels.
@@ -435,45 +819,48 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             dcid@.len() <= MAX_CID_LEN,
             old(b).n() >= x_initial_keys(MAX_CID_LEN as nat),
         ensures
-            k.deep_view().len() == 3 && k.deep_view()[0] == Some(crate::keys::rfc_initial_keys(dcid@)) && k.deep_view()[1] is None && k.deep_view()[2] is None,
+            k.deep_view().len() == 3 && k.deep_view()[1] is None && k.deep_view()[2] is None,
+            k.deep_view()[0] == Some(crate::keys::rfc_initial_keys(dcid@)),
             old(b).n() - final(b).n() <= x_initial_keys(MAX_CID_LEN as nat),
     {
         hide(crate::keys::rfc_initial_keys);
         [Some(initial_keys_b(dcid, Tracked(b))), None, None]
     }
 
-    /// `accept` past the connection `s`: TLS starts on its parameters, TLS's first step, then `settle`.
+    /// The glue around the accepted connection `s`: TLS started on its parameters, nothing fed.
     #[verifier::spinoff_prover]
-    fn start_tls(
-        cfg: &'a ServerConfig,
-        s: S,
-        keys: [Option<KeyPair>; 3],
-        failed: u64,
-        d: &[u8],
-        now: u64,
-        r: &Rand,
-        Ghost(path): Ghost<PathId>,
-        Ghost(tp): Ghost<TransportParams>,
-        Ghost(c): Ghost<SpecConn>,
-        Tracked(b): Tracked<&mut Budget>,
-    ) -> (res: (Self, CapVec<AppEvent>))
+    fn fresh_server(cfg: &'a ServerConfig, s: S, keys: [Option<KeyPair>; 3], failed: u64, Ghost(n): Ghost<nat>,
+        Ghost(c): Ghost<SpecConn>, Ghost(x): Ghost<Accepting>, Tracked(b): Tracked<&mut Budget>) -> (q: Self)
         requires
             cfg.wf(),
             s.wf(),
-            start_ready(d@, path, now, qs_rand(*r), tp, keys.deep_view(), s.view(), c, failed),
-            old(b).n() >= x_accept_run(d@.len() as nat),
+            s.view().conn == c,
+            quic::h3_server_api::h3s_fresh(s.view()),
+            keys.deep_view().len() == 3 && keys.deep_view()[1] is None && keys.deep_view()[2] is None,
+            n <= MAX_UDP_PAYLOAD,
+            failed <= n,
+            conn_fresh(c, n),
+            conn_from(x.d, x.path, x.now, x.rand, x.tp, keys.deep_view(), c, failed as nat),
+            x.d.len() <= MAX_UDP_PAYLOAD,
+            old(b).n() >= x_fresh(),
         ensures
-            res.0.wf(),
-            res.0.view().tls.cfg == cfg@,
-            res.1.wf(),
-            res.1@.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
-            res.1.cap() <= quic::h3_server_api::h3s_pump_ev_cap(),
-            accepted_ok(d@, path, now, qs_rand(*r), tp, Some(res.0.view()), res.1@),
-            old(b).n() - final(b).n() <= x_accept_run(d@.len() as nat),
+            q.s.wf(),
+            q.tls.wf(),
+            stash_wf(q.stash),
+            opt_kp_wf(q.kp),
+            q.view().tls.cfg == cfg@,
+            accept_fresh(q.view(), c),
+            q.view().keys == keys.deep_view(),
+            q.view().kp is None && q.view().sec is None && q.view().failed_lh == failed,
+            qsg_core_ok(q.view()),
+            ended_ok(q.view()) && ended_hs(q.view()),
+            kp_pre(q.view()),
+            born_logged(q.view(), x.d),
+            conn_inv(c),
+            held_ok_plus(c, n),
+            v_loads_ok(c),
+            old(b).n() - final(b).n() <= x_fresh(),
     {
-        hide(quic::tp::spec_server_tp_bytes);
-        proof { reveal(start_ready); }
-        let ghost k = keys.deep_view();
         proof {
             s.lemma_wf();
             lemma_cost_floor(s.mem_len(), 0, 0);
@@ -503,32 +890,96 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             failed_lh: failed,
             _p: PhantomData,
         };
+        let ghost s0 = q.view();
+        let ghost log = lemma_fresh_server(s0, c, n, failed as nat, x);
+        q.log = Ghost(log);
+        q
+    }
+
+    /// The glue around `s`, past TLS's first step.
+    fn first_tls(cfg: &'a ServerConfig, s: S, keys: [Option<KeyPair>; 3], failed: u64, d: &[u8], now: u64, r: &Rand,
+        Ghost(x): Ghost<Accepting>, Tracked(b): Tracked<&mut Budget>) -> (res: (Self, Ghost<SpecQuicServer>))
+        requires
+            cfg.wf(),
+            s.wf(),
+            keys.deep_view().len() == 3 && keys.deep_view()[1] is None && keys.deep_view()[2] is None,
+            d@.len() <= MAX_UDP_PAYLOAD,
+            failed <= d@.len(),
+            conn_fresh(s.view().conn, d@.len()),
+            x.d == d@,
+            quic::h3_server_api::h3s_fresh(s.view()),
+            conn_from(x.d, x.path, x.now, x.rand, x.tp, keys.deep_view(), s.view().conn, failed as nat),
+            old(b).n() >= x_fresh() + x_tls_step(d@.len() as nat),
+        ensures
+            res.0.s.wf(),
+            res.0.tls.wf(),
+            stash_wf(res.0.stash),
+            opt_kp_wf(res.0.kp),
+            res.0.view().tls.cfg == cfg@,
+            qsg_core_ok(res.0.view()),
+            ended_ok(res.0.view()),
+            res.0.view().keys.len() == 3,
+            kp_pre(res.0.view()),
+            res.0.view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(res.0.view().h3s.conn),
+            v_loads_ok(res.0.view().h3s.conn),
+            qs_events(res.0.view()) <= d@.len(),
+            first_step(s.view().conn, keys.deep_view(), failed as nat, res.1@, res.0.view(), now, qs_rand(*r), d@),
+            old(b).n() - final(b).n() <= x_fresh() + x_tls_step(d@.len() as nat),
+    {
+        let ghost c = s.view().conn;
+        let ghost k = keys.deep_view();
+        let mut q = Self::fresh_server(cfg, s, keys, failed, Ghost(d@.len() as nat), Ghost(c), Ghost(x), Tracked(b));
         let ghost s1 = q.view();
-        proof {
-            lemma_fresh_core(s1);
-            assert(accept_fresh(s1, c));
-            assert(s1.keys.len() == 3);
-            assert(held_ok_plus(c, d@.len() as nat));
-            assert(v_loads_ok(c));
-            assert(kp_pre(s1));
-        }
         q.tls_step(now, r, d.len(), Tracked(b));
+        proof {
+            lemma_first_step(c, k, failed as nat, s1, q.view(), now, qs_rand(*r), d@);
+        }
+        (q, Ghost(s1))
+    }
+
+    /// `accept` past the connection `s`: TLS starts on its parameters, TLS's first step, then `settle`.
+    fn start_tls(
+        cfg: &'a ServerConfig,
+        s: S,
+        keys: [Option<KeyPair>; 3],
+        failed: u64,
+        d: &[u8],
+        now: u64,
+        r: &Rand,
+        Ghost(path): Ghost<PathId>,
+        Ghost(tp): Ghost<TransportParams>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (res: (Self, CapVec<AppEvent>))
+        requires
+            cfg.wf(),
+            s.wf(),
+            keys.deep_view().len() == 3 && keys.deep_view()[1] is None && keys.deep_view()[2] is None,
+            conn_from(d@, path, now, r.conn@, tp, keys.deep_view(), s.view().conn, failed as nat),
+            conn_fresh(s.view().conn, d@.len()),
+            quic::h3_server_api::h3s_fresh(s.view()),
+            d@.len() <= MAX_UDP_PAYLOAD,
+            failed <= d@.len(),
+            old(b).n() >= x_accept_run(d@.len() as nat),
+        ensures
+            res.0.wf(),
+            res.0.view().tls.cfg == cfg@,
+            res.1.wf(),
+            res.1.cap() <= qs_ev_cap(),
+            accepted_ok(d@, path, now, qs_rand(*r), tp, Some(res.0.view()), res.1@),
+            old(b).n() - final(b).n() <= x_accept_run(d@.len() as nat),
+    {
+        let ghost c = s.view().conn;
+        let ghost k = keys.deep_view();
+        let (mut q, s1) = Self::first_tls(cfg, s, keys, failed, d, now, r,
+            Ghost(Accepting { d: d@, path, now, rand: r.conn@, tp }), Tracked(b));
         let ghost s2 = q.view();
         proof {
-            lemma_kp_step_pre(s1, s2);
-            lemma_ev_fed(s2.h3s.conn, c);
-            assert(qs_events(s2) <= d@.len());
             lemma_settle_mono(qs_events(s2), d@.len() as nat);
         }
         let ev = q.settle(Tracked(b));
         proof {
-            lemma_kp_step_glue(s1, s2);
-            lemma_kp_step_glue(s2, q.view());
-            assert(crate::api_spec::qs_step::accept_mid(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, s1, s2));
-            reveal(accept_mid_kp);
-            assert(accept_mid_kp(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, s1, s2));
             q.s.lemma_wf();
-            lemma_accepted_ok(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, s1, s2);
+            lemma_started(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, failed as nat, s1@, s2);
         }
         (q, ev)
     }

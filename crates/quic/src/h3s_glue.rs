@@ -884,7 +884,6 @@ pub fn accept_conn<C: ConnApi>(
         old(b).n() - final(b).n() <= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
 {
     hide(rfc_open_datagram);
-    hide(accept_failed);
     proof {
         reveal(accept_datagram_step);
         reveal(allowed_accept_err);

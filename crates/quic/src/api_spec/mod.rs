@@ -27,11 +27,15 @@ pub mod h3s_rr;
 pub mod h3s_view;
 /// CONN-IF-2: the spec layer of Phases 4d, 6, 9c and 10a.
 pub mod evict;
+/// Proof only: a packet opens only under its own level's keys (RFC 9001 §4.9.1).
+#[cfg(verus_keep_ghost)]
+pub mod open_kinds;
 pub mod p10a;
 pub mod p4d;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod p4d_order;
+pub mod opened;
 pub mod p4d_pipe;
 pub mod p6;
 pub mod p9c;

@@ -449,6 +449,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_pump_rec(),
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection {
@@ -461,6 +462,7 @@ impl Connection {
                 rs: final(self).rs,
                 ..*old(self)
             }),
+            old(self).tx_open() ==> final(self).tx_open(),
             done_kept(old(self).hs_done, final(self).hs_done),
             final(self).peer_cids.entries() == old(self).peer_cids.entries(),
             final(self).hs_done == done_report(old(self).hs_done, pump_report(old(self).rs.view())),

@@ -1,6 +1,6 @@
 cost-rel <quic::key_phase::KeyPhase as quic::api::p4d::KeyPhaseApi>::can_seal
 cost-rel <quic::key_phase::KeyPhase as quic::api::p4d::KeyPhaseApi>::on_auth_failures
-cost-rel <tls::hs_exec::ServerHandshake<'_> as tls::api::TlsApi<'_>>::drop_empty
+cost-rel <tls::recorded::TlsServer<'_> as tls::api::TlsApi<'_>>::drop_empty
 cost-rel byteq::budget::tick
 cost-rel byteq::capvec::CapVec::push_slice_b
 cost-rel byteq::queue::ByteQueue::drop_front_b
@@ -70,6 +70,7 @@ cost-rel quic::cid_evict::EvictedCids::is_gone
 cost-rel quic::codec_c::put_long_head_c
 cost-rel quic::codec_c::put_s
 cost-rel quic::codec_c::put_u8
+cost-rel quic::key_phase::acks_from_e
 cost-rel quic::protect_b::short_prefix_c
 cost-rel quic::recovery::state::helpers::fold_all
 cost-rel quic::recovery::state::helpers::reset_runs
@@ -115,8 +116,8 @@ none <quic::route::table::RouteTable as quic::api::route::RouteApi>::new Unsuppo
 none <quic::route::table::RouteTable as quic::api::route::RouteApi>::remove_conn Unsupported
 none <quic::route::table::RouteTable as quic::api::route::RouteApi>::reset_owner Unsupported
 none <shell::handler::StaticHandler as shell::handler::Handler>::respond Unresolved
-none <tls::hs_exec::ServerHandshake<'_> as tls::api::TlsApi<'_>>::new Unsupported
-none <tls::hs_exec::ServerHandshake<'_> as tls::api::TlsApi<'_>>::on_crypto Unsupported
+none <tls::recorded::TlsServer<'_> as tls::api::TlsApi<'_>>::new Unsupported
+none <tls::recorded::TlsServer<'_> as tls::api::TlsApi<'_>>::on_crypto Unsupported
 none byteq::arena::Arena::push_b Unsupported
 none byteq::arena::Arena::push_slice_b Unsupported
 none h3::conn::H3Conn::start_b Unsupported
@@ -436,12 +437,13 @@ none quic::conn::rx::<impl quic::conn::Connection>::on_datagram_body_b Unsupport
 none quic::conn::rx::<impl quic::conn::Connection>::on_frame_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_frame_rec_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_frames_b Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::on_gated_one_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_packet_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::record_packet Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::validate_hs_path_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_cid_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_crypto_frame_b Unsupported
-none quic::conn::rx_frames::<impl quic::conn::Connection>::on_retire_cid Unsupported
+none quic::conn::rx_frames::<impl quic::conn::Connection>::on_retire_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_stream_frame_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::store_crypto_b Unsupported
 none quic::conn::rx_rec::sat_cack_r1 Unresolved
@@ -494,6 +496,8 @@ none quic::conn::tx_build::<impl quic::conn::Connection>::build_path_datagram Un
 none quic::conn::tx_build::<impl quic::conn::Connection>::choose_path Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::data_datagram_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_open_b Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::poll_ready Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::poll_run Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_body_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::send_built_b Unsupported
@@ -556,8 +560,6 @@ none quic::h3s_kp::open_accept Unsupported
 none quic::h3s_queue::<impl quic::h3s_glue::PendQ>::new Unsupported
 none quic::h3s_send::resp_over Unsupported
 none quic::key_phase::KeyPhase::note_sent Unresolved
-none quic::key_phase::ack_has Unresolved
-none quic::key_phase::acks_through_e Unresolved
 none quic::key_phase::seal_into Unsupported
 none quic::path::Paths::evict_at Unresolved
 none quic::path::Paths::replace_path Unsupported

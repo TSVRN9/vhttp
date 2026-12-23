@@ -87,6 +87,7 @@ quictls checked tls::label_block::label_block secret= ret=p
 quictls checked tls::transcript::put_len secret=b ret=p
 quictls checked tls::transcript::words_be secret=h ret=s
 quictls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
+quic checked byteq::wipe::wipe12 secret=a ret=p
 quic checked byteq::wipe::wipe16 secret=a ret=p
 quic checked byteq::wipe::wipe176 secret=a ret=p
 quictls checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p
@@ -118,6 +119,7 @@ quic checked crypto::gcm_sel::sel4 secret=m,a0,a1,a2,a3 ret=s
 quic checked crypto::gcm_sel::sel_block secret=m,t0,t1,t2,t3 ret=s
 quic checked crypto::gcm_sel::shift_sel secret=w,m ret=s
 quic checked quic::admission::mac_eq secret=a,b ret=s
+quic checked quic::aead::PacketKeys::wipe secret=self ret=p
 quic checked quic::aead::nonce secret=iv,pn ret=s
 quic checked quic::cid::ct_eq16_at secret=a,b ret=s
 quic checked quic::cid::reset_scan secret=toks,live,tail ret=s
@@ -126,8 +128,12 @@ quic checked quic::hp::first_byte secret=b,m ret=s
 quic checked quic::hp::hp_mask secret=hp,sample ret=s
 quic checked quic::hp::remove_hp secret=hp ret=s
 quic checked quic::hp::xor_header secret=buf,m,b0,p ret=p
+quic checked quic::pkt_ct::byte_mask secret=x ret=s
+quic checked quic::pkt_ct::lt_any secret=a,b ret=s
 quic checked quic::pkt_ct::open_ct secret=k ret=s
+quic checked quic::pkt_ct::open_sel_ct secret=cur,next,prev,phase,first ret=s
 quic checked quic::pkt_ct::seal_ct secret=k,pn,pn_len,frames ret=s
+quic checked quic::pkt_ct::select_ct secret=cur,next,prev,phase,first ret=s
 quic checked quic::pn::decode_pn secret=truncated,pn_len ret=s
 quic checked quic::pn::eq_mask secret=x,k ret=s
 quic checked quic::pn::lt_bit secret=a,b ret=s

@@ -208,7 +208,7 @@ pub open spec fn conn_stranded(c: SpecConn) -> bool {
 /// not acknowledged (§17.1).
 pub open spec fn conn_pn_spent(c: SpecConn, k: PacketKind) -> bool {
     let s = c.v_sent(k);
-    c.v_live(k) && (s.next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(s.next_pn_spec(), s.largest_acked_spec(), 4))
+    c.v_tx_live(k) && (s.next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(s.next_pn_spec(), s.largest_acked_spec(), 4))
 }
 
 /// A Closed connection stays Closed, and what is left to free of it (`backlog_step`'s measure) never grows, so the pumps
@@ -675,12 +675,12 @@ impl Connection {
     {
         reveal(Connection::pn_out);
         super::bridge::lemma_bridge_phase_spec();
-        super::bridge::lemma_bridge_live();
+        super::bridge::lemma_bridge_tx_live();
         super::bridge::lemma_bridge_sent();
         super::bridge::lemma_bridge_closed_retired();
         Connection::lemma_ended_less_view(o, c);
         if c.phase_spec() is Closed && !(o.phase_spec() is Closed) {
-            let k = choose|k: PacketKind| #[trigger] c.live(k) && c.pn_spent(k);
+            let k = choose|k: PacketKind| #[trigger] c.tx_live(k) && c.pn_spent(k);
             assert(conn_pn_spent(c.view_spec(), k)) by {
                 match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
             }
@@ -986,8 +986,8 @@ impl Connection {
     {
         reveal(Connection::pn_out);
         let u = Connection::unpolled(o);
-        assert forall|k: PacketKind| #[trigger] u.live(k) == o.live(k) && u.pn_spent(k) == o.pn_spent(k) by {}
-        assert forall|k: PacketKind| #[trigger] o.live(k) == u.live(k) && u.pn_spent(k) == o.pn_spent(k) by {}
+        assert forall|k: PacketKind| #[trigger] u.tx_live(k) == o.tx_live(k) && u.pn_spent(k) == o.pn_spent(k) by {}
+        assert forall|k: PacketKind| #[trigger] o.tx_live(k) == u.tx_live(k) && u.pn_spent(k) == o.pn_spent(k) by {}
         assert(u.pn_out() == o.pn_out());
         Connection::lemma_retired_same(o, u);
         Connection::lemma_retired_same(u, o);

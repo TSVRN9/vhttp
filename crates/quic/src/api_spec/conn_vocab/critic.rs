@@ -97,16 +97,36 @@ pub proof fn lemma_datagram_rewinds_numbers(
     reveal(crate::conn::conn_rec_kept);
     assert forall|k: PacketKind| #[trigger] c2.v_crypto_held(k) == new.v_crypto_held(k) by {}
     assert(new.v_closed_retired() ==> c2.v_closed_retired());
+    let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_in(old, packets, took, error) && (
+        new.v_phase_spec() is Open ==> new.v_dgram_took(old, path, packets, took));
+    lemma_same_in(old, new, c2, packets, took, error);
     if new.v_phase_spec() is Open {
-        let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_took(old, path, packets, took);
         lemma_same_took(old, new, c2, path, packets, took);
-        assert(c2.v_dgram_took(old, path, packets, took));
     }
 }
 
-/// MC-20: any datagram with a packet that authenticated may close an open connection, with any code, or drain it. (Not end it
-/// without a word: `conn_rx_ended`.)
-pub proof fn lemma_datagram_closes(
+/// Why a datagram was taken in, and its CRYPTO bytes, do not read the send numbers.
+proof fn lemma_same_in(old: SpecConn, m: SpecConn, n: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>)
+    requires
+        m.v_dgram_in(old, ps, took, e),
+        m.v_crypto_came(old, ps),
+        m.lc == n.lc,
+        m.cids == n.cids,
+        m.crypto == n.crypto,
+    ensures
+        n.v_dgram_in(old, ps, took, e),
+        n.v_crypto_came(old, ps),
+{
+    reveal(SpecConn::v_dgram_in);
+    assert forall|k: PacketKind| #[trigger] n.v_crypto_frames(k) == m.v_crypto_frames(k) by {}
+    if let Some((_, h)) = e {
+        assert(n.v_refused_new(old, ps, took, h) == m.v_refused_new(old, ps, took, h));
+    }
+}
+
+/// MC-20: any datagram with a packet that authenticated may drain an open connection. (Not end it without a word:
+/// `conn_rx_ended`; nor close it with a code no packet earned: `lemma_datagram_closes_ungrounded_rejects`.)
+pub proof fn lemma_datagram_drains(
     old: SpecConn,
     new: SpecConn,
     path: PathId,
@@ -121,12 +141,40 @@ pub proof fn lemma_datagram_closes(
         conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
         packets.len() > 0,
         old.v_phase_spec() is Open,
-        !(lc.phase_spec() is Open) && !(lc.phase_spec() is Closed),
+        lc.phase_spec() is Draining,
     ensures
         conn_step_on_datagram(old, relived(new, lc), path, len, packets, error, now, rand),
 {
-    lemma_same_req(old, new, relived(new, lc), path);
+    let c2 = relived(new, lc);
+    lemma_same_req(old, new, c2, path);
     reveal(crate::conn::conn_rec_kept);
+    let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_in(old, packets, took, error);
+    assert forall|k: PacketKind| #[trigger] c2.v_crypto_frames(k) == new.v_crypto_frames(k) by {}
+    assert(c2.v_dgram_in(old, packets, took, error)) by {
+        reveal(SpecConn::v_dgram_in);
+    }
+}
+
+/// The half of MC-20 that is fixed: a datagram closes an open connection with a code that neither a packet taken nor the
+/// error handed over is the ground of (RFC 9000 §10.2, `v_closed_for`).
+pub proof fn lemma_datagram_closes_ungrounded_rejects(
+    old: SpecConn,
+    new: SpecConn,
+    path: PathId,
+    len: usize,
+    packets: Seq<SpecPlain>,
+    error: Option<(u64, SpecPlain)>,
+    now: u64,
+    rand: Seq<u8>,
+)
+    requires
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Closing,
+        new.v_close_spec() matches Some((_, c, _)) && forall|took: Seq<bool>| !#[trigger] new.v_closed_for(old, packets, took, error, c),
+    ensures
+        !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
+{
+    reveal(SpecConn::v_dgram_in);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-2.2

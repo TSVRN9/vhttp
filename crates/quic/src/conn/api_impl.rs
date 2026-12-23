@@ -80,7 +80,7 @@ impl ConnApi for Connection {
         proof { lemma_conn_cost_values(); lemma_tx_fits(); }
         let ghost o = *self;
         let r = self.poll_transmit_b(now, Tracked(b));
-        proof { lemma_bridge_polled(); lemma_bridge_streams_view(); lemma_step_poll_transmit(o, *self, now, r); }
+        proof { Connection::lemma_crypto_step(o, *self); lemma_bridge_polled(); lemma_bridge_streams_view(); lemma_step_poll_transmit(o, *self, now, r); }
         r
     }
 
@@ -116,7 +116,7 @@ impl ConnApi for Connection {
         proof { lemma_conn_cost_values(); self.lemma_crypto_cap_le(level); lemma_bridge_tls_left_spec(); }
         let ghost o = *self;
         self.crypto_write_b(level, data, Tracked(b));
-        proof { lemma_step_crypto_write(o, *self, level, data); }
+        proof { Connection::lemma_crypto_step(o, *self); lemma_step_crypto_write(o, *self, level, data); }
     }
 
     fn crypto_drop(&mut self, Tracked(b): Tracked<&mut Budget>) {
@@ -225,7 +225,7 @@ impl ConnApi for Connection {
         proof { lemma_conn_cost_values(); lemma_bstep_fits(); }
         let ghost o = *self;
         self.backlog_step_b(Tracked(b));
-        proof { lemma_step_backlog_step(o, *self, Ghost(0)); }
+        proof { Connection::lemma_crypto_step(o, *self); lemma_step_backlog_step(o, *self, Ghost(0)); }
     }
 
     fn retire(&mut self, Tracked(b): Tracked<&mut Budget>) {

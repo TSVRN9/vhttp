@@ -25,6 +25,7 @@ pub open spec fn plain_key() -> Seq<u8> {
 //# For this design to work,
 //# the token MUST be covered by integrity protection against
 //# modification or falsification by clients.
+// scope: For this design to work: our Retry tokens are checked by their seal alone, so its key is the design.
 /// MM-92 (fixed): the key of the Retry tokens is 32 zero bytes, which the random source did not draw before the first clock read.
 pub proof fn lemma_known_key_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res)
     requires

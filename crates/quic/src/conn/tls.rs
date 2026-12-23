@@ -44,10 +44,12 @@ impl Connection {
             }),
             b.crx_spec(level).wf(),
             n == crypto_take(a.crx_spec(level), max),
+            forall|p: nat| a.crx_spec(level).base_spec() <= p < a.crx_spec(level).base_spec() + n ==> #[trigger] a.crx_spec(level).received(p),
             b.crx_spec(level).base_spec() == a.crx_spec(level).base_spec() + n,
             b.crx_spec(level).end_spec() == a.crx_spec(level).end_spec(),
             b.crx_spec(level).inserted_frames() == a.crx_spec(level).inserted_frames(),
             b.crx_spec(level).history() == a.crx_spec(level).history(),
+            b.crx_spec(level).arrived() == a.crx_spec(level).arrived(),
             forall|p: nat| #[trigger] b.crx_spec(level).received(p) == a.crx_spec(level).received(p),
             b.crx_spec(level).held_spec() + n == a.crx_spec(level).held_spec(),
             b.crx_spec(level).td_nodes() == a.crx_spec(level).td_nodes(),
@@ -69,6 +71,10 @@ impl Connection {
         reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);
         a.crx_spec(level).lemma_wf();
+        if a.live(level) || level is OneRtt {
+            assert(a.crx_spec(level).reads_got());
+            CryptoStream::lemma_reads_step(a.crx_spec(level), b.crx_spec(level), n);
+        }
         lemma_backlog3(a.crx_i, a.crx_h, a.crx_1);
         lemma_backlog3(b.crx_i, b.crx_h, b.crx_1);
     }
@@ -78,7 +84,7 @@ impl Connection {
         requires
             out.len() == n,
             out == crate::reassembly::rfc_prefix(
-                crate::reassembly::rfc_received(a.crx_spec(level).inserted_frames()),
+                crate::reassembly::rfc_received(a.crx_spec(level).history()),
                 a.crx_spec(level).base_spec() + n,
             ).subrange(a.crx_spec(level).base_spec() as int, (a.crx_spec(level).base_spec() + n) as int),
             a.wf(),
@@ -90,10 +96,12 @@ impl Connection {
             }),
             b.crx_spec(level).wf(),
             n == crypto_take(a.crx_spec(level), max),
+            forall|p: nat| a.crx_spec(level).base_spec() <= p < a.crx_spec(level).base_spec() + n ==> #[trigger] a.crx_spec(level).received(p),
             b.crx_spec(level).base_spec() == a.crx_spec(level).base_spec() + n,
             b.crx_spec(level).end_spec() == a.crx_spec(level).end_spec(),
             b.crx_spec(level).inserted_frames() == a.crx_spec(level).inserted_frames(),
             b.crx_spec(level).history() == a.crx_spec(level).history(),
+            b.crx_spec(level).arrived() == a.crx_spec(level).arrived(),
             forall|p: nat| #[trigger] b.crx_spec(level).received(p) == a.crx_spec(level).received(p),
             b.crx_spec(level).held_spec() + n == a.crx_spec(level).held_spec(),
             b.crx_spec(level).td_nodes() == a.crx_spec(level).td_nodes(),
@@ -204,6 +212,7 @@ impl Connection {
                 rs: c1.rs,
                 ..c0
             }),
+            c1.written_same(c0),
         ensures
             c1.crypto_kept(c0),
             drained_kept(c1, c0),
@@ -249,6 +258,8 @@ impl Connection {
             c1.ctx_h.all_written() == c0.ctx_h.all_written(),
             c1.ctx_i.reset_spec() == c0.ctx_i.reset_spec() && c1.ctx_i.fin_written_spec() == c0.ctx_i.fin_written_spec(),
             c1.ctx_h.reset_spec() == c0.ctx_h.reset_spec() && c1.ctx_h.fin_written_spec() == c0.ctx_h.fin_written_spec(),
+            c1.ctx_i.flush_point() == c0.ctx_i.flush_point() && c1.ctx_i.max_spec() == c0.ctx_i.max_spec(),
+            c1.ctx_h.flush_point() == c0.ctx_h.flush_point() && c1.ctx_h.max_spec() == c0.ctx_h.max_spec(),
             c1.dead matches Some(d) ==> d.wf(),
             c1.dead is Some ==> c0.dead is Some,
             Connection::dead_kept(c0, c1),
@@ -279,6 +290,7 @@ impl Connection {
     pub(super) proof fn lemma_td_frame(c0: Connection, c1: Connection)
         requires
             c1 == (Connection { ctx_i: c1.ctx_i, ctx_h: c1.ctx_h, dead: c1.dead, ..c0 }),
+            c1.written_same(c0),
         ensures
             c1.crypto_kept(c0),
             drained_kept(c1, c0),
@@ -380,6 +392,7 @@ impl Connection {
                 ==> final(self).peer_tp_known_spec() && final(self).streams_known_spec(),
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
                 && final(self).close_spec() == old(self).close_spec(),
+            final(self).tp_by(*old(self), tp@),
             final(self).crypto_kept_base(*old(self)),
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             drained_kept(*final(self), *old(self)),
@@ -589,7 +602,7 @@ impl Connection {
         let r_rk = {
             self.discard_closed_body_b(Tracked(bud))
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); o_rk.lemma_cids_inv(); self.lemma_cids_inv(); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); o_rk.lemma_cids_inv(); self.lemma_cids_inv(); super::bridge::lemma_bridge_out_log(); Connection::lemma_crypto_step(o_rk, *self); }
         r_rk
     }
 
@@ -681,6 +694,7 @@ impl Connection {
         };
         proof {
             lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self);
+            Connection::lemma_crypto_step(o_rk, *self);
             super::bridge::lemma_step_free_teardown(o_rk, *self, Ghost(0));
         }
         r_rk
@@ -871,6 +885,8 @@ impl Connection {
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
             final(out)@ == crypto_read_bytes(*old(self), level, final(out)@.len()),
+            forall|p: nat| old(self).crypto_base_spec(level) <= p < old(self).crypto_base_spec(level) + final(out)@.len()
+                ==> #[trigger] old(self).crypto_received(level, p),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { crx_i: final(self).crx_i, crx_h: final(self).crx_h, crx_1: final(self).crx_1, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -938,17 +954,20 @@ impl Connection {
             final(out).cap() == old(out).cap(),
             final(out)@.len() == crypto_take(old(self).crx_spec(level), max),
             final(out)@ == crate::reassembly::rfc_prefix(
-                crate::reassembly::rfc_received(old(self).crx_spec(level).inserted_frames()),
+                crate::reassembly::rfc_received(old(self).crx_spec(level).history()),
                 old(self).crx_spec(level).base_spec() + final(out)@.len(),
             ).subrange(
                 old(self).crx_spec(level).base_spec() as int,
                 (old(self).crx_spec(level).base_spec() + final(out)@.len()) as int,
             ),
+            forall|p: nat| old(self).crx_spec(level).base_spec() <= p < old(self).crx_spec(level).base_spec() + final(out)@.len()
+                ==> #[trigger] old(self).crx_spec(level).received(p),
             final(self).crx_spec(level).wf(),
             final(self).crx_spec(level).base_spec() == old(self).crx_spec(level).base_spec() + final(out)@.len(),
             final(self).crx_spec(level).end_spec() == old(self).crx_spec(level).end_spec(),
             final(self).crx_spec(level).inserted_frames() == old(self).crx_spec(level).inserted_frames(),
             final(self).crx_spec(level).history() == old(self).crx_spec(level).history(),
+            final(self).crx_spec(level).arrived() == old(self).crx_spec(level).arrived(),
             forall|p: nat| #[trigger] final(self).crx_spec(level).received(p) == old(self).crx_spec(level).received(p),
             final(self).crx_spec(level).held_spec() + final(out)@.len() == old(self).crx_spec(level).held_spec(),
             final(self).crx_spec(level).td_nodes() == old(self).crx_spec(level).td_nodes(),
@@ -973,6 +992,8 @@ impl Connection {
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
             final(out)@ == crypto_read_bytes(*old(self), level, final(out)@.len()),
+            forall|p: nat| old(self).crypto_base_spec(level) <= p < old(self).crypto_base_spec(level) + final(out)@.len()
+                ==> #[trigger] old(self).crypto_received(level, p),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { crx_i: final(self).crx_i, crx_h: final(self).crx_h, crx_1: final(self).crx_1, ..*old(self) }),
             final(self).wf(),
@@ -1257,6 +1278,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= B_PUMP,
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
@@ -1287,6 +1309,7 @@ impl Connection {
             old(self).ctx_i.td_nodes() > 0,
             old(bud).n() >= B_PUMP,
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
@@ -1320,6 +1343,7 @@ impl Connection {
             old(self).ctx_h.td_nodes() > 0,
             old(bud).n() >= B_PUMP,
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
@@ -1353,6 +1377,7 @@ impl Connection {
             old(self).ctx_h.td_nodes() == 0,
             old(bud).n() >= B_PUMP,
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
@@ -1384,6 +1409,7 @@ impl Connection {
             old(self).dead matches Some(d) && d.len_spec() == 0,
             old(bud).n() >= B_PUMP,
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
@@ -1420,6 +1446,7 @@ impl Connection {
             !(old(self).dead matches Some(d) && d.len_spec() == 0),
             old(bud).n() >= B_PUMP,
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
@@ -1489,6 +1516,8 @@ impl Connection {
                 local_cids: final(self).local_cids,
                 ..*old(self)
             }),
+            !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
+                old(self).rs_view()->0, final(self).rs_view()->0, old(self).live(PacketKind::Initial), old(self).live(PacketKind::Handshake)),
             final(self).hs_done == if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) { HsDone::Pending } else { old(self).hs_done },
             // CONN-IF (G1): the streams kept, or closed with no event (a close).
             Connection::streams_opened(*old(self), *final(self)),
@@ -1585,6 +1614,8 @@ impl Connection {
                 local_cids: final(self).local_cids,
                 ..o
             }),
+            !o.live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
+                o.rs_view()->0, final(self).rs_view()->0, o.live(PacketKind::Initial), o.live(PacketKind::Handshake)),
             final(self).hs_done == if !o.live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) { HsDone::Pending } else { o.hs_done },
             // CONN-IF (G1): the streams kept, or closed with no event (a close).
             Connection::streams_opened(o, *final(self)),
@@ -1681,6 +1712,8 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             final(self).live(PacketKind::OneRtt),
             final(self).hs_done is Pending,
+            crate::api::recovery::rec_completed(old(self).rs_view()->0, final(self).rs_view()->0,
+                old(self).live(PacketKind::Initial), old(self).live(PacketKind::Handshake)),
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
             old(bud).n() - final(bud).n() <= c_complete(),
             Connection::rs_kept(*old(self), *final(self)),
@@ -1713,6 +1746,20 @@ impl Connection {
             }
             Connection::lemma_pns_trans(s0, s1, s2);
             assert(self.rs == s2.rs);
+            if s0.burst_live() {
+                assert(s2.burst_live());
+                crate::api::recovery::lemma_burst_full(s2.rs.view(), s2.complete);
+            }
+            assert(crate::api::recovery::rec_completed(s0.rs_view()->0, s2.rs_view()->0, s0.live(PacketKind::Initial),
+                s0.live(PacketKind::Handshake))) by {
+                reveal(crate::api::recovery::rec_completed);
+                let a = s0.rs.store(PacketKind::Initial).ents().len();
+                let b = s1.rs.store(PacketKind::Handshake).ents().len();
+                assert(crate::api::recovery::rec_discard_if(s0.rs_view()->0, s1.rs_view()->0, PacketKind::Initial, a,
+                    s0.live(PacketKind::Initial)));
+                assert(crate::api::recovery::rec_discard_if(s1.rs_view()->0, s2.rs_view()->0, PacketKind::Handshake, b,
+                    s0.live(PacketKind::Handshake)));
+            }
         }
     }
 }
@@ -1891,6 +1938,9 @@ impl Connection {
             final(self).ctx_h.reset_spec() == old(self).ctx_h.reset_spec(),
             final(self).ctx_h.fin_written_spec() == old(self).ctx_h.fin_written_spec(),
             final(self).crypto_flushed(level),
+            final(self).ctx_i.max_spec() == old(self).ctx_i.max_spec() && final(self).ctx_h.max_spec() == old(self).ctx_h.max_spec(),
+            ctx_free(old(self).ctx_i) ==> ctx_free(final(self).ctx_i),
+            ctx_free(old(self).ctx_h) ==> ctx_free(final(self).ctx_h),
             old(self).tls_out@ == (SpecTlsOut { i: old(self).ctx_i.all_written(), h: old(self).ctx_h.all_written() })
                 ==> final(self).tls_out@ == (SpecTlsOut { i: final(self).ctx_i.all_written(), h: final(self).ctx_h.all_written() }),
             final(self).ctx_i.all_written().len() + final(self).ctx_h.all_written().len()
@@ -1954,6 +2004,9 @@ impl Connection {
             final(self).ctx_h.reset_spec() == old(self).ctx_h.reset_spec(),
             final(self).ctx_h.fin_written_spec() == old(self).ctx_h.fin_written_spec(),
             final(self).crypto_flushed(level),
+            final(self).ctx_i.max_spec() == old(self).ctx_i.max_spec() && final(self).ctx_h.max_spec() == old(self).ctx_h.max_spec(),
+            !(level is Initial) ==> final(self).ctx_i == old(self).ctx_i,
+            !(level is Handshake) ==> final(self).ctx_h == old(self).ctx_h,
             final(self).ctx_i.all_written() == old(self).ctx_i.all_written(),
             final(self).ctx_h.all_written() == old(self).ctx_h.all_written(),
             Connection::rs_kept(*old(self), *final(self)),

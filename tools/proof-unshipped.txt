@@ -135,7 +135,6 @@ h3::lemma_wlen_send_body
 quic::amp::AmpBudget::lemma_budget_open
 quic::lemma_ans_body
 quic::lemma_cat4
-quic::lemma_cid_reuse_empty
 quic::lemma_cids_inv_empty
 quic::lemma_complete_initial_ack
 quic::lemma_conn_evicts
@@ -161,7 +160,6 @@ quic::lemma_removed
 quic::lemma_removed_at
 quic::lemma_removed_entries
 quic::lemma_replaced
-quic::lemma_resp_ratio_empty
 quic::lemma_room_held
 quic::lemma_rx_rec_steps_quiet
 quic::lemma_sat_accept
@@ -188,6 +186,7 @@ quic::lemma_sat_open_send
 quic::lemma_sat_open_timers
 quic::lemma_sat_open_trace
 quic::lemma_sat_open_tx
+quic::lemma_sat_quiet
 quic::lemma_sat_rec_amended
 quic::lemma_sat_rec_chain
 quic::lemma_sat_rec_full

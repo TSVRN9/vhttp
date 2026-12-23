@@ -200,8 +200,8 @@ proof fn lemma_open_conn_findings(
 ) {
     if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
         conn::lemma_datagram_rewinds_numbers(old, new, path, len, packets, error, now, rand, old.spaces.sent_1);
-        if packets.len() > 0 && old.v_phase_spec() is Open && !(lc.phase_spec() is Open) && !(lc.phase_spec() is Closed) {
-            conn::lemma_datagram_closes(old, new, path, len, packets, error, now, rand, lc);
+        if packets.len() > 0 && old.v_phase_spec() is Open && lc.phase_spec() is Draining {
+            conn::lemma_datagram_drains(old, new, path, len, packets, error, now, rand, lc);
         }
     }
 }

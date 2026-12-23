@@ -879,6 +879,7 @@ impl RecvPns {
     //# that case, an endpoint MUST NOT send an ack-eliciting frame in all
     //# packets that would otherwise be non-ack-eliciting, to avoid an
     //# infinite feedback loop of acknowledgments.
+    // scope: In that case: every ACK-only packet, which covers the ones sent while only non-ack-eliciting packets arrive.
     /// An ACK frame from this space was sent; `ack_only` when its packet was ACK-only.
     /// An ACK-only packet needs an ack-eliciting packet since the last ACK, so
     /// `ack_only_sent() <= eliciting_rcvd()` (both MUST NOTs above). Nothing here adds an

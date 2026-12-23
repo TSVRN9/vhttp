@@ -15,7 +15,7 @@ use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_g1::{h3s_batch_ok, h3s_es_inv, h3s_rx_step, h3s_suf_one};
 #[cfg(verus_keep_ghost)]
-use crate::h3s_rxall::{h3s_rx_all, lemma_rx_next, rx_bt, rx_fed, rx_gone, rx_left, rx_one, rx_over, rx_upto};
+use crate::h3s_rxall::{h3s_rx_all, lemma_rx_next, rx_bt, rx_fed, rx_gone, rx_h3, rx_left, rx_one, rx_over, rx_upto};
 #[cfg(verus_keep_ghost)]
 use crate::h3_server_api::h3s_held_at;
 use crate::recv_stream::SpecStreamEvent;
@@ -411,6 +411,65 @@ pub proof fn lemma_why_stopped(c0: SpecConn, c1: SpecConn, gs: Seq<u64>, id: u64
 // Where h3's resets and stops come from
 // =============================================================================
 
+/// h3's output `i` of a call on request stream `id` refuses it with `code`: h3 was reading the stream, or a GOAWAY of ours
+/// excluded it, and then the code says so.
+proof fn lemma_why_refused(h0: SpecH3, h1: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>, i: int, code: u64)
+    requires
+        !h0.v_closed(),
+        id % 4 == 0,
+        h3_step_on_stream_data(h0, h1, id, data, fin, Seq::empty(), o1),
+        0 <= i < o1.len(),
+        ({
+            let x = h3::conn::outs_view(o1)[i];
+            x == (SpecOutput::ResetStream { stream_id: id, code }) || x == (SpecOutput::StopSending { stream_id: id, code })
+        }),
+    ensures
+        h1.v_goaways() == h0.v_goaways(),
+        h0.v_req_receiving(id) || !h0.v_req_known(id) && (h3::api_spec::h3_vocab::v_rejected_id(h0, id) ==> code == h3::codes::H3_REQUEST_REJECTED),
+{
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
+    let o = h3::conn::outs_view(o1);
+    if !h0.v_req_receiving(id) {
+        if h0.v_req_known(id) {
+            assert(o.len() == o1.len());
+            assert(o =~= Seq::<SpecOutput>::empty());
+        } else if h3::api_spec::h3_vocab::v_rejected_id(h0, id) {
+            assert(o == h3::conn::rejected_outs(id, fin));
+        }
+    }
+}
+
+/// What h3 refused stream `id` for is said by the events fed, the last of them this one.
+#[verifier::spinoff_prover]
+proof fn lemma_why_code(h0: SpecH3, f0: Seq<SpecStreamEvent>, f1: Seq<SpecStreamEvent>, id: u64, data: Seq<u8>, fin: bool, code: u64)
+    requires
+        rx_h3(h0, f0, id),
+        !rx_over(f0),
+        f1 == f0.push(SpecStreamEvent::Data { id, data, fin }),
+        data_of(f1) == data_of(f0) + data,
+        id % 4 == 0,
+        h0.v_req_receiving(id) || !h0.v_req_known(id) && (h3::api_spec::h3_vocab::v_rejected_id(h0, id) ==> code == h3::codes::H3_REQUEST_REJECTED),
+        rfc_h3_abort(h3_trace(h0, id, data), id, fin, code),
+    ensures
+        code <= VARINT_MAX,
+        stop_why(f1, h0.v_goaways(), id, code),
+{
+    let gs = h0.v_goaways();
+    let t = h3_trace(h0, id, data);
+    assert(f1.last() == (SpecStreamEvent::Data { id, data, fin }));
+    h3::api_spec::h3_codes::lemma_req_code(t.req[id], h3::request::Phase::AwaitHeaders, Seq::empty(), fin);
+    let w = why_trace(f1, gs, id);
+    assert(w.req[id] == data_of(f1));
+    if h0.v_req_receiving(id) || !h3::api_spec::h3_vocab::v_rejected_id(h0, id) {
+        if !h0.v_req_receiving(id) {
+            assert(f0.len() == 0);
+            assert(data_of(f0) == Seq::<u8>::empty());
+        }
+        assert(t.req[id] =~= data_of(f1));
+    }
+    assert(rfc_h3_abort(w, id, fin, code));
+}
+
 /// `on_stream_data` on the batch's first event: each reset and stop it outputs has a reason in the events fed.
 pub proof fn lemma_why_data(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, bt: Seq<SpecStreamEvent>, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
     requires
@@ -453,25 +512,8 @@ pub proof fn lemma_why_data(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Stre
         };
         if let Some((stream_id, code)) = cause {
             assert(id % 4 == 0 && stream_id == id);
-            h3::api_spec::h3_codes::lemma_req_code(t.req[id], h3::request::Phase::AwaitHeaders, Seq::empty(), fin);
-            assert(code <= VARINT_MAX);
-            let w = why_trace(f1, gs, id);
-            assert(w.req[id] == data_of(f1));
-            let live = h0.v_req_receiving(id) || (!h0.v_req_known(id) && !h3::api_spec::h3_vocab::v_rejected_id(h0, id));
-            if live {
-                if !h0.v_req_receiving(id) {
-                    assert(f0.len() == 0);
-                    assert(data_of(f0) == Seq::<u8>::empty());
-                }
-                assert(t.req[id] =~= data_of(f1));
-                assert(rfc_h3_abort(w, id, fin, code));
-            } else if h0.v_req_known(id) {
-                assert(o =~= Seq::<SpecOutput>::empty());
-            } else {
-                assert(o == h3::conn::rejected_outs(id, fin));
-                assert(rfc_h3_abort(w, id, fin, code));
-            }
-            assert(stop_why(f1, gs, id, code));
+            lemma_why_refused(h0, h1, id, data, fin, o1, i, code);
+            lemma_why_code(h0, f0, f1, id, data, fin, code);
             assert(f1.is_prefix_of(s.rx_spec(id).events));
             assert(recv_events_ok(s.rx_spec(id).events, id));
             lemma_why_more(f1, s.rx_spec(id).events, gs, gs, id, code);

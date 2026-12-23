@@ -201,11 +201,13 @@ pub open spec fn level_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, l
 //# received data in that flow.  Implementations MUST treat any
 //# violations of this requirement as a connection error of type
 //# PROTOCOL_VIOLATION.
+// scope: When an endpoint receives a QUIC packet containing a CRYPTO frame from the network: the bytes are those of the packets opened.
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
 //# When TLS
 //# provides keys for a higher encryption level, if there is data from
 //# a previous encryption level that TLS has not consumed, this MUST
 //# be treated as a connection error of type PROTOCOL_VIOLATION.
+// scope: When an endpoint receives a QUIC packet containing a CRYPTO frame from the network: the bytes are those of the packets opened.
 /// The client sent CRYPTO bytes at a level TLS has left, and TLS did not consume them: it holds them unread, or they lie past
 /// what it was handed.
 pub open spec fn left_behind(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {

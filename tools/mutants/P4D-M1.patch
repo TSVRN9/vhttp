@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/key_phase.rs b/crates/quic/src/key_phase.rs
-index e6777aed..488585bd 100644
+index 3ca5d3875..6626e8c42 100644
 --- a/crates/quic/src/key_phase.rs
 +++ b/crates/quic/src/key_phase.rs
-@@ -581,7 +581,7 @@ impl KeyPhaseApi for KeyPhase {
-             },
-             Some((pn, r)) => {
-                 let ku = match sel {
--                    KeySel::Next => self.unacked_update.is_some(),
-+                    KeySel::Next => true,
-                     _ => false,
+@@ -566,7 +566,7 @@ impl KeyPhaseApi for KeyPhase {
+                 } else {
+                     KeySel::Prev
                  };
-                 self.on_opened(pn, &sel, nn, now, pto);
+-                if self.on_opened(pn, &sel, nn, now, pto) {
++                if self.on_opened(pn, &sel, nn, now, pto) || code == 1 {
+                     (Err((pn, KEY_UPDATE_ERROR)), sel)
+                 } else {
+                     match r {

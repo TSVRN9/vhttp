@@ -1,13 +1,12 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 3e62ac9..a6698a5 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -1772,7 +1772,7 @@ impl Connection {
-             }
-             if let Err(c) = r {
-                 let ghost b3 = *self;
--                self.close_internal(c);
-+                self.close_internal(crate::codes::INTERNAL_ERROR);
-                 proof {
-                     Connection::lemma_n9_trans(*old(self), b3, *self, rand@);
-                     assert(Connection::dgram_frame(b3, *self)) by { reveal(Connection::dgram_frame); }
+@@ -1983,7 +1983,7 @@
+         }
+         if let Err(c) = r {
+             let ghost b3 = *self;
+-            self.close_internal(c);
++            self.close_internal(crate::codes::INTERNAL_ERROR);
+             proof {
+                 Connection::lemma_gated_shut(*old(self), b3, *self, path, g, e_add + e1, cx, i, rand@);
+                 Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);

@@ -37,6 +37,25 @@ pub open spec fn x_settle(load: nat) -> nat {
     pump_cap(load) + k_h3s() + (0x10_0000 * (quic::conn::B_PUMP as nat + 1) + k_h3s()) + 4 * k_h3s()
 }
 
+/// `settle`'s pump and `crypto_drop` take no CRYPTO frame in.
+proof fn lemma_settle_frames(v0: SpecQuicServer, v1: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        exists|m: SpecH3Server| #[trigger] h3s_step_pump(v0.h3s, m, Seq::empty(), ev) && h3s_start_ok(v0.h3s, m) && (v1.h3s == m
+            || !(m.conn.v_phase_spec() is Open) && conn_step_crypto_drop(m.conn, v1.h3s.conn) && h3s_conn_only(m, v1.h3s)),
+    ensures
+        v1.h3s.conn.v_frames_same(v0.h3s.conn),
+        v1.h3s.conn.v_pns_same(v0.h3s.conn),
+{
+    let m = choose|m: SpecH3Server| #[trigger] h3s_step_pump(v0.h3s, m, Seq::empty(), ev) && h3s_start_ok(v0.h3s, m) && (v1.h3s
+        == m || !(m.conn.v_phase_spec() is Open) && conn_step_crypto_drop(m.conn, v1.h3s.conn) && h3s_conn_only(m, v1.h3s));
+    reveal(h3s_step_pump);
+    lemma_kept_elim(m.conn, v0.h3s.conn);
+    if v1.h3s != m {
+        lemma_kept_elim(v1.h3s.conn, m.conn);
+        super::events::lemma_frames_same_trans(v1.h3s.conn, m.conn, v0.h3s.conn);
+    }
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// `settle`'s connection half: the pump, then `crypto_drop` unless open.
     #[verifier::spinoff_prover]
@@ -44,6 +63,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         requires
             old(self).s.wf(),
             qsg_core_ok(old(self).view()),
+            ended_ok(old(self).view()),
             old(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(old(self).view().h3s.conn),
             v_loads_ok(old(self).view().h3s.conn),
             old(b).n() >= x_settle(qs_events(old(self).view())),
@@ -59,6 +79,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
             qsg_conn_ok(final(self).view()),
             quic::h3s_event::app_grew(Seq::empty(), ev@),
+            final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             final(self).view().h3s.conn.v_crypto_backlog() <= old(self).view().h3s.conn.v_crypto_backlog(),
             final(self).view().h3s.conn.v_rx_measure() <= old(self).view().h3s.conn.v_rx_measure(),
             final(self).view().h3s.conn.v_phase_spec() is Open ==> old(self).view().h3s.conn.v_phase_spec() is Open,
@@ -99,6 +120,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(h3s_step_pump(v0.h3s, v1.h3s, Seq::empty(), ev@));
             self.s.lemma_wf();
             lemma_settle_held(v2.h3s.conn, v0.h3s.conn);
+            assert(ended_ok(v2)) by {
+                lemma_kept_elim(v2.h3s.conn, v0.h3s.conn);
+                reveal(ended_ok);
+            }
             lemma_kept_backlog(v2.h3s.conn, v0.h3s.conn);
             lemma_cost_floor(self.s.mem_len(), 0, 0);
         }
@@ -112,6 +137,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             stash_wf(old(self).stash),
             qsg_core_ok(old(self).view()),
+            ended_ok(old(self).view()),
             old(self).view().keys.len() == 3,
             opt_kp_wf(old(self).kp),
             kp_pre(old(self).view()),
@@ -138,10 +164,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.sync_keys(Tracked(b));
         proof {
             self.s.lemma_wf();
+            lemma_settle_frames(v0, v1, ev@);
             lemma_kp_same(v0, v1);
             lemma_kp_step_trans(v0, v1, self.view());
             lemma_kp_step_pre(v0, self.view());
             lemma_kp_inv_of(self.view());
+            lemma_ended_same(self.view(), v1);
         }
         ev
     }

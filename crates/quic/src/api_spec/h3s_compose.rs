@@ -251,6 +251,7 @@ pub open spec fn h3s_step_send_body(
     &&& new.v_conn_spec().hs.hs_dl == old.v_conn_spec().hs.hs_dl
     // The peer's transport parameters stay, and the stream table goes only when the connection leaves Open.
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
+    &&& crate::api_spec::crypto_log::hs_same(old.v_conn_spec(), new.v_conn_spec())
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
     &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
     // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
@@ -309,6 +310,7 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& new.conn.cids == old.conn.cids
     &&& new.conn.hs.hs_dl == old.conn.hs.hs_dl
     &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
+    &&& crate::api_spec::crypto_log::hs_same(old.conn, new.conn)
     &&& conn_no_revival(old.conn, new.conn)
     &&& crate::conn::conn_rx_ended(old.conn, new.conn)
     // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).

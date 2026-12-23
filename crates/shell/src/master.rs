@@ -602,6 +602,7 @@ pub open spec fn params_ok(cfg: SpecConfig) -> bool {
 //# For this design to work,
 //# the token MUST be covered by integrity protection against
 //# modification or falsification by clients.
+// scope: For this design to work: our Retry tokens are checked by their seal alone, so its key is the design.
 /// The key of our Retry tokens is 32 bytes the operating system's random source drew for it, before the first clock read: a draw
 /// `drawn_at` gives no other use.
 pub open spec fn key_drawn(h: Seq<Ev>, cfg: SpecConfig) -> bool {

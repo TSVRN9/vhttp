@@ -24,6 +24,7 @@ pub struct RfcCryptoTrace {
 //# *  If the packet is from a previously installed encryption level, it
 //# MUST NOT contain data that extends past the end of previously
 //# received data in that flow.
+// scope: When an endpoint receives a QUIC packet containing a CRYPTO frame from the network: both sets of offsets are those of CRYPTO frames received.
 /// The level is a previously installed one, and data arrived past the end of all it had received when TLS left it.
 pub open spec fn rfc_crypto_late(t: RfcCryptoTrace) -> bool {
     t.before matches Some(before) && exists|p: nat| #[trigger] (t.now)(p) && forall|q: nat| #[trigger] before(q) ==> q < p

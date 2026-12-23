@@ -4,7 +4,13 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_ensures::v_report_code;
 use crate::api_spec::qs_view::*;
+#[cfg(verus_keep_ghost)]
+use super::rx::*;
 use crate::glue::TlsCall;
 #[cfg(verus_keep_ghost)]
 use crate::glue::level_rank;
@@ -19,10 +25,15 @@ use quic::datagram::PathId;
 use quic::payload::PacketKind;
 use tls::api_spec::SpecTls;
 use tls::flight::Level;
+use tls::server::SpecServerHs;
 #[cfg(verus_keep_ghost)]
 use tls::server::{spec_rank, SpecPhase};
 #[cfg(verus_keep_ghost)]
 use quic::conn::conn_no_revival;
+
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_tls::*;
 
 verus! {
 
@@ -40,20 +51,20 @@ pub open spec fn tp_known(c: SpecConn) -> bool {
 /// Not so between TLS's step and the application of the `PeerParams` it returned (`qsg_batch_ok`).
 #[verifier::opaque]
 pub open spec fn qsg_known_ok(c: SpecConn, t: SpecTls) -> bool {
-    c.v_phase_spec() is Open && past_hello(t.hs.phase) ==> tp_known(c)
+    &&& c.v_phase_spec() is Open && past_hello(t.hs.phase) ==> tp_known(c)
+    // An alert has closed the connection (RFC 9001 §4.8).
+    &&& c.v_phase_spec() is Open ==> !(t.wire.out is Alert)
+    &&& c.v_phase_spec() is Open ==> readers_empty(t.hs)
+    // The connection was given every byte TLS sent, and has the room for the flight to come (out.rs).
+    &&& c.v_phase_spec() is Open ==> super::out::qsg_out_open(c, t)
+    // And with that alert (out.rs).
+    &&& alert_closed(c, t.wire)
 }
 
 /// `qs_complete_ok` over its parts. As `qsg_known_ok`, not so while the events of TLS's last step are being applied.
 #[verifier::opaque]
 pub open spec fn qsg_done_ok(c: SpecConn, t: SpecTls) -> bool {
     c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete)
-}
-
-/// A step that neither reopens the connection, nor loses the parameters or the streams of one still open, nor completes
-/// the handshake.
-pub open spec fn tp_kept(c: SpecConn, o: SpecConn) -> bool {
-    &&& c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && (tp_known(o) ==> tp_known(c))
-    &&& c.v_live(PacketKind::OneRtt) == o.v_live(PacketKind::OneRtt)
 }
 
 /// 1-RTT's space is live once the connection's `complete` is set, and only then.
@@ -91,6 +102,47 @@ pub proof fn lemma_done_trans(c: SpecConn, b: SpecConn, a: SpecConn)
 {
 }
 
+/// The connection closed with the code TLS ended the handshake with, if it did.
+pub open spec fn alert_closed(c: SpecConn, w: tls::rfc8446::SpecHsWire) -> bool {
+    w.out matches tls::rfc8446::SpecHsOut::Alert(e) ==> !(c.v_phase_spec() is Open) && c.v_close_spec() == Some(
+        (false, v_report_code(e), Seq::<u8>::empty()),
+    )
+}
+
+/// No Handshake packet processed, and the handshake not complete.
+pub open spec fn hs_quiet(c: SpecConn) -> bool {
+    !c.live.complete && c.spaces.recv_h.received_pns() == Set::<u64>::empty()
+}
+
+/// Every level TLS has left was read to its end (RFC 9001 §4.1.3, RFC 8446 §5.1): nothing is left in its reader.
+pub open spec fn readers_empty(s: SpecServerHs) -> bool {
+    &&& past_hello(s.phase) ==> s.initial.len() == 0
+    &&& s.phase is Complete ==> s.handshake.len() == 0
+}
+
+/// A step that neither reopens the connection, nor changes the close it recorded, nor loses the parameters or the streams
+/// of one still open.
+pub open spec fn tp_base(c: SpecConn, o: SpecConn) -> bool {
+    &&& quic::conn::conn_close_kept(o, c)
+    &&& c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && (tp_known(o) ==> tp_known(c))
+}
+
+/// A step that, on a connection still open, processed no Handshake packet and did not complete the handshake.
+pub open spec fn quiet_kept(c: SpecConn, o: SpecConn) -> bool {
+    c.v_phase_spec() is Open ==> hs_quiet(o) ==> hs_quiet(c)
+}
+
+/// A step that, on a connection still open, neither completes the handshake nor undoes that.
+pub open spec fn done_kept(c: SpecConn, o: SpecConn) -> bool {
+    &&& c.v_phase_spec() is Open ==> c.live.complete == o.live.complete
+    &&& c.v_live(PacketKind::OneRtt) ==> o.v_live(PacketKind::OneRtt)
+}
+
+/// All three.
+pub open spec fn tp_kept(c: SpecConn, o: SpecConn) -> bool {
+    tp_base(c, o) && quiet_kept(c, o) && done_kept(c, o)
+}
+
 /// `tp_kept` from what the connection's steps state: the parameters unchanged, no streams lost while open.
 pub proof fn lemma_tp_kept_of(c: SpecConn, o: SpecConn)
     requires
@@ -98,11 +150,12 @@ pub proof fn lemma_tp_kept_of(c: SpecConn, o: SpecConn)
         conn_no_revival(o, c),
         c.live.complete == o.live.complete || c.v_live(PacketKind::OneRtt) == o.v_live(PacketKind::OneRtt),
     ensures
-        tp_kept(c, o),
+        tp_base(c, o),
+        quic::api_spec::crypto_log::hs_same(o, c) ==> tp_kept(c, o),
 {
-    if c.live.complete == o.live.complete {
-        lemma_live_same(c, o);
-    }
+    lemma_unfold_v_live(c, PacketKind::OneRtt);
+    lemma_unfold_v_live(o, PacketKind::OneRtt);
+    lemma_unfold_v_phase_spec(c);
     lemma_unfold_v_peer_tp_known_spec(c);
     lemma_unfold_v_peer_tp_known_spec(o);
     lemma_unfold_v_streams_known_spec(c);
@@ -116,12 +169,14 @@ pub proof fn lemma_tp_kept_same(c: SpecConn, o: SpecConn)
         c.streams.streams == o.streams.streams,
         c.live.complete == o.live.complete || c.v_live(PacketKind::OneRtt) == o.v_live(PacketKind::OneRtt),
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        quic::conn::conn_close_kept(o, c),
+        quic::api_spec::crypto_log::hs_same(o, c),
     ensures
         tp_kept(c, o),
 {
-    if c.live.complete == o.live.complete {
-        lemma_live_same(c, o);
-    }
+    lemma_unfold_v_live(c, PacketKind::OneRtt);
+    lemma_unfold_v_live(o, PacketKind::OneRtt);
+    lemma_unfold_v_phase_spec(c);
     lemma_unfold_v_peer_tp_known_spec(c);
     lemma_unfold_v_peer_tp_known_spec(o);
     lemma_unfold_v_streams_known_spec(c);
@@ -132,7 +187,7 @@ pub proof fn lemma_tp_kept_same(c: SpecConn, o: SpecConn)
 #[verifier::opaque]
 pub open spec fn qsg_log_ok(log: Seq<TlsCall>) -> bool {
     &&& forall|i: int|
-        0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Fed { level, current }
+        0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Fed { level, current, .. }
             ==> level_rank(level) >= level_rank(current))
     &&& forall|i: int|
         0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::KeyChange { unread, .. } ==> unread == 0)
@@ -140,31 +195,31 @@ pub open spec fn qsg_log_ok(log: Seq<TlsCall>) -> bool {
 
 /// TLS gave no packet keys.
 pub open spec fn log_no_secrets(log: Seq<TlsCall>) -> bool {
-    forall|i: int| 0 <= i < log.len() ==> !(#[trigger] log[i] is Secrets)
+    forall|i: int| 0 <= i < log.len() ==> !(#[trigger] log[i] is Installed)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9
 //# Though an endpoint might retain older keys, new data MUST be sent at
 //# the highest currently available encryption level.
 /// Over the whole connection, TLS's new bytes went to the highest level whose keys it had given: no `Sent` after a higher
-/// level's `Secrets`, and above Initial only after its own level's. No keys while TLS waits for a ClientHello.
+/// level's keys, and above Initial only after its own level's. No keys while TLS waits for a ClientHello.
 #[verifier::opaque]
 pub open spec fn qsg_new_data_ok(log: Seq<TlsCall>, t: SpecTls) -> bool {
     &&& forall|i: int, j: int|
-        0 <= i < j < log.len() ==> (#[trigger] log[i] matches TlsCall::Secrets { level: a } ==> (#[trigger] log[j] matches TlsCall::Sent {
+        0 <= i < j < log.len() ==> (#[trigger] log[i] matches TlsCall::Installed { level: a, .. } ==> (#[trigger] log[j] matches TlsCall::Sent {
             level: b,
         } ==> level_rank(a) <= level_rank(b)))
     &&& forall|j: int|
         0 <= j < log.len() ==> (#[trigger] log[j] matches TlsCall::Sent { level: b } ==> b is Initial || exists|i: int|
-            0 <= i < j && #[trigger] log[i] == (TlsCall::Secrets { level: b }))
+            0 <= i < j && #[trigger] installs(log, i, b))
     &&& spec_rank(t.hs.phase) > 1 ==> log_no_secrets(log)
 }
 
 /// `Sent { level: l }` may join `log`.
 pub open spec fn log_may_send(log: Seq<TlsCall>, l: Level) -> bool {
     &&& forall|i: int|
-        0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Secrets { level: a } ==> level_rank(a) <= level_rank(l))
-    &&& l is Initial || exists|i: int| 0 <= i < log.len() && #[trigger] log[i] == (TlsCall::Secrets { level: l })
+        0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Installed { level: a, .. } ==> level_rank(a) <= level_rank(l))
+    &&& l is Initial || exists|i: int| 0 <= i < log.len() && #[trigger] installs(log, i, l)
 }
 
 /// `qsg_new_data_ok` as `c` joins the log and TLS goes on to `t1`.
@@ -174,7 +229,7 @@ pub proof fn lemma_new_data_push(log: Seq<TlsCall>, t0: SpecTls, t1: SpecTls, c:
         qsg_new_data_ok(log, t0),
         spec_rank(t1.hs.phase) <= spec_rank(t0.hs.phase),
         c matches TlsCall::Sent { level } ==> log_may_send(log, level),
-        c is Secrets ==> spec_rank(t1.hs.phase) <= 1,
+        c is Installed ==> spec_rank(t1.hs.phase) <= 1,
     ensures
         qsg_new_data_ok(log.push(c), t1),
 {
@@ -183,21 +238,22 @@ pub proof fn lemma_new_data_push(log: Seq<TlsCall>, t0: SpecTls, t1: SpecTls, c:
     let n = log.len() as int;
     assert(forall|i: int| 0 <= i < n ==> l2[i] == log[i]);
     assert(l2[n] == c);
-    assert forall|i: int, j: int| 0 <= i < j < l2.len() implies (#[trigger] l2[i] matches TlsCall::Secrets { level: a }
+    assert forall|i: int, j: int| 0 <= i < j < l2.len() implies (#[trigger] l2[i] matches TlsCall::Installed { level: a, .. }
         ==> (#[trigger] l2[j] matches TlsCall::Sent { level: b } ==> level_rank(a) <= level_rank(b))) by {
         assert(l2[i] == log[i]);
     }
     assert forall|j: int| 0 <= j < l2.len() implies (#[trigger] l2[j] matches TlsCall::Sent { level: b } ==> b is Initial
-        || exists|i: int| 0 <= i < j && #[trigger] l2[i] == (TlsCall::Secrets { level: b })) by {
+        || exists|i: int| 0 <= i < j && #[trigger] installs(l2, i, b)) by {
         if let TlsCall::Sent { level: b } = l2[j] {
             if !(b is Initial) {
                 let i = if j < n {
                     assert(log[j] == l2[j]);
-                    choose|i: int| 0 <= i < j && #[trigger] log[i] == (TlsCall::Secrets { level: b })
+                    choose|i: int| 0 <= i < j && #[trigger] installs(log, i, b)
                 } else {
-                    choose|i: int| 0 <= i < n && #[trigger] log[i] == (TlsCall::Secrets { level: b })
+                    choose|i: int| 0 <= i < n && #[trigger] installs(log, i, b)
                 };
                 assert(l2[i] == log[i]);
+                assert(installs(l2, i, b));
             }
         }
     }
@@ -207,7 +263,7 @@ pub proof fn lemma_new_data_push(log: Seq<TlsCall>, t0: SpecTls, t1: SpecTls, c:
 pub proof fn lemma_log_push_other(log: Seq<TlsCall>, c: TlsCall)
     requires
         qsg_log_ok(log),
-        c is Secrets || c is Sent,
+        c is Installed || c is Sent,
     ensures
         qsg_log_ok(log.push(c)),
 {
@@ -268,26 +324,177 @@ pub open spec fn qsg_keys_ok(v: SpecQuicServer) -> bool {
 /// `qsg_conn_ok` less the held bound, which a datagram's CRYPTO frames may break until TLS reads them (D6): what the
 /// steps inside `receive`, `accept` and `pump_backlog` carry.
 pub open spec fn qsg_core_ok(v: SpecQuicServer) -> bool {
+    &&& qsg_calls_ok(v)
+    &&& told(v)
+    &&& level_told(v)
+}
+
+/// The glue's receive level is past Initial once TLS has given the Handshake keys and they were applied.
+pub open spec fn level_told(v: SpecQuicServer) -> bool {
+    v.h3s.conn.v_phase_spec() is Open && v.tls.wire.hs is Some ==> !(v.level is Initial)
+}
+
+/// While the connection is open, every level TLS has left ended with what TLS read of it (`v_ended_at`).
+#[verifier::opaque]
+pub open spec fn ended_ok(v: SpecQuicServer) -> bool {
+    v.h3s.conn.v_phase_spec() is Open ==> v_ended_at(v.h3s.conn, PacketKind::Initial, v.tls.wire.hs is Some, v.tls.wire.rx_i.len())
+        && v_ended_at(v.h3s.conn, PacketKind::Handshake, v.tls.wire.out is Done, v.tls.wire.rx_h.len())
+}
+
+/// The Handshake half of `ended_ok`, which a datagram cannot break; the Initial half waits for `superseded`.
+#[verifier::opaque]
+pub open spec fn ended_hs(v: SpecQuicServer) -> bool {
+    v.h3s.conn.v_phase_spec() is Open ==> v_ended_at(v.h3s.conn, PacketKind::Handshake, v.tls.wire.out is Done, v.tls.wire.rx_h.len())
+}
+
+/// The pipeline takes a datagram's CRYPTO frames (`g` bytes at most): none at Handshake once the handshake is complete,
+/// and none at Initial then either.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ended_pipe(n: SpecQuicServer, o: SpecQuicServer, g: nat)
+    requires
+        ended_ok(o),
+        qsg_known_ok(o.h3s.conn, o.tls),
+        conn_inv(o.h3s.conn),
+        n.h3s.conn.v_crypto_kept_g(o.h3s.conn, g),
+        n.tls.wire == o.tls.wire,
+    ensures
+        ended_hs(n),
+        o.h3s.conn.v_live(PacketKind::OneRtt) ==> ended_ok(n),
+{
+    let c = n.h3s.conn;
+    let c0 = o.h3s.conn;
+    reveal(ended_ok);
+    reveal(ended_hs);
+    reveal(qsg_known_ok);
+    reveal(super::out::qsg_out_open);
+    lemma_unfold_v_crypto_kept_g(c, c0, g);
+    lemma_unfold_v_crypto_kept_bg(c, c0, None, g);
+    lemma_none_new(c, c0, None, g);
+    lemma_unfold_v_crypto_recv_kept(c, c0, None, g);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_phase_spec(c0);
+    lemma_unfold_v_live(c0, PacketKind::OneRtt);
+}
+
+/// `ended_ok` reads the connection and TLS's record alone.
+pub proof fn lemma_ended_same(n: SpecQuicServer, o: SpecQuicServer)
+    requires
+        ended_ok(o),
+        n.h3s.conn == o.h3s.conn,
+        n.tls.wire == o.tls.wire,
+    ensures
+        ended_ok(n),
+{
+    reveal(ended_ok);
+}
+
+/// A step of the connection alone that receives nothing keeps `ended_ok`.
+pub proof fn lemma_ended_kept(n: SpecQuicServer, o: SpecQuicServer)
+    requires
+        ended_ok(o),
+        v_fed_kept(n.h3s.conn, o.h3s.conn),
+        n.tls.wire == o.tls.wire,
+    ensures
+        ended_ok(n),
+{
+    reveal(ended_ok);
+}
+
+/// `qsg_core_ok` less `told`: what holds between the read of a level's bytes and TLS's step on them.
+pub open spec fn qsg_calls_ok(v: SpecQuicServer) -> bool {
     &&& qsg_batch_ok(v)
     &&& qsg_known_ok(v.h3s.conn, v.tls)
     &&& qsg_done_ok(v.h3s.conn, v.tls)
 }
 
+/// What `told` reads of a step that keeps the CRYPTO state.
+pub proof fn lemma_kept_told(c: SpecConn, o: SpecConn, skip: Option<PacketKind>, g: nat)
+    requires
+        c.v_crypto_kept_bg(o, skip, g),
+    ensures
+        c.v_frames_kept_in(o),
+        c.v_written_same(o),
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
+        c.v_live(PacketKind::Handshake) ==> o.v_live(PacketKind::Handshake),
+{
+    lemma_unfold_v_crypto_kept_bg(c, o, skip, g);
+    lemma_recv_told(c, o, skip, g);
+}
+
+/// `lemma_kept_told` of the receive side.
+pub proof fn lemma_recv_told(c: SpecConn, o: SpecConn, skip: Option<PacketKind>, g: nat)
+    requires
+        c.v_crypto_recv_kept(o, skip, g),
+    ensures
+        c.v_frames_kept_in(o),
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
+        c.v_live(PacketKind::Handshake) ==> o.v_live(PacketKind::Handshake),
+{
+    lemma_unfold_v_crypto_recv_kept(c, o, skip, g);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_phase_spec(o);
+    lemma_unfold_v_live(c, PacketKind::Initial);
+    lemma_unfold_v_live(o, PacketKind::Initial);
+    lemma_unfold_v_live(c, PacketKind::Handshake);
+    lemma_unfold_v_live(o, PacketKind::Handshake);
+}
+
+/// A step that keeps the CRYPTO state keeps `told_upto`.
+pub proof fn lemma_upto_kept(o: SpecQuicServer, n: SpecQuicServer, m: int)
+    requires
+        told_upto(o, Level::Initial, Seq::empty(), m),
+        n == (SpecQuicServer { h3s: n.h3s, keys: n.keys, kp: n.kp, sec: n.sec, failed_lh: n.failed_lh, level: n.level,
+            init_end: n.init_end, init_rx: n.init_rx, ..o }),
+        n.h3s.conn.v_crypto_kept(o.h3s.conn),
+        n.h3s.conn.v_live(PacketKind::OneRtt) ==> o.h3s.conn.v_live(PacketKind::OneRtt) || answers(o.log).contains(
+            tls::flight::SpecTlsEvent::Complete,
+        ),
+    ensures
+        told_upto(n, Level::Initial, Seq::empty(), m),
+{
+    let (c, b) = (n.h3s.conn, o.h3s.conn);
+    lemma_unfold_v_crypto_kept(c, b);
+    lemma_unfold_v_crypto_kept_g(c, b, 0);
+    lemma_kept_told(c, b, None, 0);
+    lemma_told_kept(o, n, Level::Initial, Seq::empty(), m);
+}
+
 /// `qsg_core_ok` less `qsg_known_ok` and `qsg_done_ok`: what holds while the events of TLS's last step are being applied.
 pub open spec fn qsg_batch_ok(v: SpecQuicServer) -> bool {
+    &&& qsg_glue_ok(v)
+    &&& qsg_rx_ok(v.h3s.conn, v.tls.wire, v.fed_i, v.fed_h)
+}
+
+/// `qsg_core_ok` while `data`, read at level `l`, is owed to TLS.
+pub open spec fn qsg_owed_ok(v: SpecQuicServer, l: Level, data: Seq<u8>) -> bool {
+    &&& qsg_glue_ok(v)
+    &&& qsg_rx_ok(v.h3s.conn, rx_owed(v.tls.wire, l, data), v.fed_i, v.fed_h)
+    &&& qsg_known_ok(v.h3s.conn, v.tls)
+    &&& qsg_done_ok(v.h3s.conn, v.tls)
+    &&& level_told(v)
+}
+
+/// `qsg_batch_ok` less the tie of TLS's record to the CRYPTO streams.
+pub open spec fn qsg_glue_ok(v: SpecQuicServer) -> bool {
     &&& qsg_log_ok(v.log)
+    &&& unkeyed_ok(v.log, v.tls.hs.phase)
     &&& qsg_new_data_ok(v.log, v.tls)
     &&& qsg_init_ok(v.h3s.conn, v.level, v.init_end, v.fed_i, v.init_rx)
     &&& qsg_fed_ok(v.h3s.conn, v.fed_i, v.fed_h)
     &&& qsg_phase_ok(v.h3s.conn, v.tls)
     &&& qsg_send_ok(v.h3s.conn, v.tls)
     &&& qsg_stash_ok(v.stash)
+    &&& super::out::qsg_out_ok(v.h3s.conn, v.tls.wire)
+    &&& super::out::qsg_tp_ok(v.h3s.conn, v.tls)
 }
 
 /// The parts a connection step must carry (everything but the key slots, which the sync re-establishes).
 pub open spec fn qsg_conn_ok(v: SpecQuicServer) -> bool {
     &&& qsg_core_ok(v)
     &&& v_crypto_held_ok(v.h3s.conn)
+    &&& ended_ok(v)
 }
 
 /// The glue's invariant over its view.
@@ -295,6 +502,39 @@ pub open spec fn qsg_inv(v: SpecQuicServer) -> bool {
     &&& qsg_conn_ok(v)
     &&& qsg_keys_ok(v)
     &&& crate::api_spec::qs_kp::qs_kp_inv(v)
+}
+
+/// No byte is new at Initial or Handshake in a step that takes no CRYPTO frame, nor in any once neither level is live.
+pub proof fn lemma_none_new(c: SpecConn, o: SpecConn, skip: Option<PacketKind>, g: nat)
+    ensures
+        c.v_crypto_recv_kept(o, skip, g) && (g == 0 || !o.v_live(PacketKind::Initial)) ==> forall|p: nat| #[trigger]
+            c.v_crypto_received(PacketKind::Initial, p) ==> o.v_crypto_received(PacketKind::Initial, p),
+        c.v_crypto_recv_kept(o, skip, g) && (g == 0 || !o.v_live(PacketKind::Handshake)) ==> forall|p: nat| #[trigger]
+            c.v_crypto_received(PacketKind::Handshake, p) ==> o.v_crypto_received(PacketKind::Handshake, p),
+{
+    lemma_unfold_v_crypto_recv_kept(c, o, skip, g);
+    assert forall|k: PacketKind, p: nat| #[trigger] c.v_crypto_received(k, p) == c.v_crx_spec(k).arrived().contains_key(p) by {
+        lemma_received_arrived(c, k, p);
+    }
+    assert forall|k: PacketKind, p: nat| #[trigger] o.v_crypto_received(k, p) == o.v_crx_spec(k).arrived().contains_key(p) by {
+        lemma_received_arrived(o, k, p);
+    }
+    lemma_unfold_v_live(o, PacketKind::Initial);
+    lemma_unfold_v_live(o, PacketKind::Handshake);
+    lemma_unfold_v_crx_spec(c, PacketKind::Initial);
+    lemma_unfold_v_crx_spec(o, PacketKind::Initial);
+    lemma_unfold_v_crx_spec(c, PacketKind::Handshake);
+    lemma_unfold_v_crx_spec(o, PacketKind::Handshake);
+}
+
+/// `v_crypto_received` is `CryptoStream::arrived`'s domain.
+proof fn lemma_received_arrived(c: SpecConn, k: PacketKind, p: nat)
+    ensures
+        c.v_crypto_received(k, p) == c.v_crx_spec(k).arrived().contains_key(p),
+{
+    lemma_unfold_v_crypto_received(c, k, p);
+    lemma_unfold_v_crx_spec(c, k);
+    c.v_crx_spec(k).lemma_received(p);
 }
 
 /// `v_crypto_kept_sent` (a CRYPTO write's frame) opened over the vocabulary: the Initial read offset and end do not go
@@ -305,10 +545,16 @@ pub proof fn lemma_sent_elim(c: SpecConn, o: SpecConn)
     requires
         c.v_crypto_kept_sent(o),
     ensures
+        c.v_frames_same(o),
+        c.v_pns_same(o),
         c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
         c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
         forall|p: nat| #[trigger]
             o.v_crypto_received(PacketKind::Initial, p) ==> c.v_crypto_received(PacketKind::Initial, p),
+        forall|p: nat| #[trigger]
+            c.v_crypto_received(PacketKind::Initial, p) ==> o.v_crypto_received(PacketKind::Initial, p),
+        forall|p: nat| #[trigger]
+            c.v_crypto_received(PacketKind::Handshake, p) ==> o.v_crypto_received(PacketKind::Handshake, p),
         o.v_live(PacketKind::OneRtt) ==> c.v_live(PacketKind::OneRtt),
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
@@ -322,6 +568,7 @@ pub proof fn lemma_sent_elim(c: SpecConn, o: SpecConn)
         c.v_peer_tp_known_spec() ==> o.v_peer_tp_known_spec(),
         c.v_crypto_backlog() <= o.v_crypto_backlog(),
 {
+    lemma_none_new(c, o, None, 0);
     lemma_unfold_v_crypto_kept_sent(c, o);
     lemma_unfold_v_crypto_recv_kept(c, o, None, 0);
     lemma_unfold_v_peer_tp_known_spec(c);
@@ -376,10 +623,16 @@ pub proof fn lemma_kept_elim(c: SpecConn, o: SpecConn)
     requires
         c.v_crypto_kept(o),
     ensures
+        c.v_frames_same(o),
+        c.v_pns_same(o),
         c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
         c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
         forall|p: nat| #[trigger]
             o.v_crypto_received(PacketKind::Initial, p) ==> c.v_crypto_received(PacketKind::Initial, p),
+        forall|p: nat| #[trigger]
+            c.v_crypto_received(PacketKind::Initial, p) ==> o.v_crypto_received(PacketKind::Initial, p),
+        forall|p: nat| #[trigger]
+            c.v_crypto_received(PacketKind::Handshake, p) ==> o.v_crypto_received(PacketKind::Handshake, p),
         o.v_live(PacketKind::OneRtt) ==> c.v_live(PacketKind::OneRtt),
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
@@ -393,7 +646,13 @@ pub proof fn lemma_kept_elim(c: SpecConn, o: SpecConn)
         c.v_peer_tp_known_spec() ==> o.v_peer_tp_known_spec(),
         c.v_crypto_backlog() <= o.v_crypto_backlog(),
         c.v_tls_left_spec() >= o.v_tls_left_spec(),
+        c.v_tls_out() == o.v_tls_out(),
+        c.hs.local_tp == o.hs.local_tp,
+        c.hs.peer_tp == o.hs.peer_tp,
 {
+    lemma_unfold_v_tp_same(c, o);
+    lemma_unfold_v_tls_out(c);
+    lemma_unfold_v_tls_out(o);
     lemma_unfold_v_crypto_kept(c, o);
     lemma_unfold_v_crypto_kept_g(c, o, 0);
     lemma_unfold_v_crypto_kept_bg(c, o, None, 0);
@@ -415,6 +674,9 @@ pub proof fn lemma_batch_kept(v0: SpecQuicServer, v1: SpecQuicServer)
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
     lemma_kept_elim(c, o);
+    super::out::lemma_out_kept(c, o, v0.tls);
+    lemma_rx_kept_of(c, o);
+    lemma_rx_kept(c, o, v0.tls.wire, v0.fed_i, v0.fed_h);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
@@ -432,6 +694,7 @@ pub proof fn lemma_batch_sent(v0: SpecQuicServer, v1: SpecQuicServer)
         v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, ..v0 }),
         v1.h3s.conn.v_crypto_kept_sent(v0.h3s.conn),
         tls::send_bound::send_pot(v0.tls.hs.phase) <= v1.h3s.conn.v_tls_left_spec(),
+        super::out::qsg_out_ok(v1.h3s.conn, v1.tls.wire),
         conn_inv(v1.h3s.conn),
     ensures
         qsg_batch_ok(v1),
@@ -439,6 +702,11 @@ pub proof fn lemma_batch_sent(v0: SpecQuicServer, v1: SpecQuicServer)
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
     lemma_sent_elim(c, o);
+    lemma_unfold_v_crypto_kept_sent(c, o);
+    lemma_unfold_v_tp_same(c, o);
+    reveal(super::out::qsg_tp_ok);
+    lemma_rx_kept_sent(c, o);
+    lemma_rx_kept(c, o, v0.tls.wire, v0.fed_i, v0.fed_h);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
@@ -460,8 +728,13 @@ pub proof fn lemma_core_kept(v0: SpecQuicServer, v1: SpecQuicServer)
         qsg_core_ok(v1),
 {
     lemma_batch_kept(v0, v1);
+    lemma_upto_kept(v0, v1, answers(v0.log).len() as int);
     reveal(qsg_known_ok);
     reveal(qsg_done_ok);
+    if v1.h3s.conn.v_phase_spec() is Open {
+        lemma_kept_elim(v1.h3s.conn, v0.h3s.conn);
+        super::out::lemma_open_kept(v1.h3s.conn, v0.h3s.conn, v0.tls);
+    }
 }
 
 /// A connection step that keeps the CRYPTO state (`v_crypto_kept`) keeps every part but the key slots; the new
@@ -481,6 +754,9 @@ pub proof fn lemma_conn_ok_kept(v0: SpecQuicServer, v1: SpecQuicServer)
     let o = v0.h3s.conn;
     lemma_core_kept(v0, v1);
     lemma_kept_elim(c, o);
+    assert(ended_ok(v1)) by {
+        reveal(ended_ok);
+    }
     assert forall|k: PacketKind|
         #[trigger] c.v_crypto_held(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER && c.v_crypto_base_spec(k)
             <= c.v_crypto_contiguous_spec(k) && c.v_crypto_load(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER
@@ -537,6 +813,8 @@ pub proof fn lemma_read_elim(c: SpecConn, o: SpecConn, skip: Option<PacketKind>)
         c.v_crypto_kept_but(o, skip),
         c.v_read_same(o),
     ensures
+        c.v_frames_same(o),
+        c.v_pns_same(o),
         c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
         c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
         forall|k: PacketKind, p: nat| #[trigger] c.v_crypto_received(k, p) == o.v_crypto_received(k, p),
@@ -552,7 +830,13 @@ pub proof fn lemma_read_elim(c: SpecConn, o: SpecConn, skip: Option<PacketKind>)
         c.v_peer_tp_known_spec() == o.v_peer_tp_known_spec(),
         c.v_crypto_backlog() <= o.v_crypto_backlog(),
         c.v_tls_left_spec() >= o.v_tls_left_spec(),
+        c.v_tls_out() == o.v_tls_out(),
+        c.hs.local_tp == o.hs.local_tp,
+        c.hs.peer_tp == o.hs.peer_tp,
 {
+    lemma_unfold_v_tp_same(c, o);
+    lemma_unfold_v_tls_out(c);
+    lemma_unfold_v_tls_out(o);
     lemma_unfold_v_crypto_kept_but(c, o, skip);
     lemma_unfold_v_crypto_kept_bg(c, o, skip, 0);
     lemma_unfold_v_crypto_recv_kept(c, o, skip, 0);
@@ -600,11 +884,12 @@ pub proof fn lemma_read_elim(c: SpecConn, o: SpecConn, skip: Option<PacketKind>)
     }
 }
 
-/// A CRYPTO read of `n` bytes at `l` (at or above TLS's level), counted in the fed counts, keeps `qsg_core_ok`.
+/// A CRYPTO read of `n` bytes at `l` (at or above TLS's level), counted in the fed counts, keeps `qsg_core_ok`'s parts but
+/// the record's tie (`lemma_rx_read`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n: nat)
     requires
-        qsg_core_ok(v0),
+        qsg_calls_ok(v0),
         level_rank(l) >= level_rank(v0.level),
         v1 == (SpecQuicServer { h3s: v1.h3s, fed_i: v1.fed_i, fed_h: v1.fed_h, ..v0 }),
         v1.v_fed_spec(Level::Initial) == v0.v_fed_spec(Level::Initial) + (if l is Initial { n } else { 0 }),
@@ -619,11 +904,18 @@ pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n
         conn_inv(v0.h3s.conn),
         conn_inv(v1.h3s.conn),
     ensures
-        qsg_core_ok(v1),
+        qsg_glue_ok(v1),
+        qsg_known_ok(v1.h3s.conn, v1.tls),
+        qsg_done_ok(v1.h3s.conn, v1.tls),
 {
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
     lemma_read_elim(c, o, Some(crate::glue::level_kind(l)));
+    reveal(qsg_known_ok);
+    super::out::lemma_out_kept(c, o, v0.tls);
+    if c.v_phase_spec() is Open {
+        super::out::lemma_open_kept(c, o, v0.tls);
+    }
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
@@ -663,10 +955,16 @@ pub proof fn lemma_base_elim(c: SpecConn, o: SpecConn)
     requires
         c.v_crypto_kept_base(o),
     ensures
+        c.v_frames_same(o),
+        c.v_pns_same(o),
         c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
         c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
         forall|p: nat| #[trigger]
             o.v_crypto_received(PacketKind::Initial, p) ==> c.v_crypto_received(PacketKind::Initial, p),
+        forall|p: nat| #[trigger]
+            c.v_crypto_received(PacketKind::Initial, p) ==> o.v_crypto_received(PacketKind::Initial, p),
+        forall|p: nat| #[trigger]
+            c.v_crypto_received(PacketKind::Handshake, p) ==> o.v_crypto_received(PacketKind::Handshake, p),
         o.v_live(PacketKind::OneRtt) ==> c.v_live(PacketKind::OneRtt),
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
@@ -679,7 +977,11 @@ pub proof fn lemma_base_elim(c: SpecConn, o: SpecConn)
         forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k),
         c.v_crypto_backlog() <= o.v_crypto_backlog(),
         c.v_tls_left_spec() >= o.v_tls_left_spec(),
+        c.v_tls_out() == o.v_tls_out(),
 {
+    lemma_none_new(c, o, None, 0);
+    lemma_unfold_v_tls_out(c);
+    lemma_unfold_v_tls_out(o);
     lemma_unfold_v_crypto_kept_base(c, o);
     lemma_unfold_v_crypto_kept_but(c, o, None);
     lemma_unfold_v_crypto_kept_bg(c, o, None, 0);
@@ -739,12 +1041,17 @@ pub proof fn lemma_batch_kept_base(v0: SpecQuicServer, v1: SpecQuicServer)
         v1.h3s.conn.v_crypto_kept_base(v0.h3s.conn),
         conn_inv(v1.h3s.conn),
         spec_rank(v0.tls.hs.phase) <= 1,
+        // the client's transport parameters may be new
+        super::out::qsg_tp_ok(v1.h3s.conn, v1.tls),
     ensures
         qsg_batch_ok(v1),
 {
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
     lemma_base_elim(c, o);
+    reveal(super::out::qsg_out_ok);
+    lemma_rx_kept_base(c, o);
+    lemma_rx_kept(c, o, v0.tls.wire, v0.fed_i, v0.fed_h);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
@@ -801,14 +1108,19 @@ pub proof fn lemma_kept_refl(c: SpecConn)
         v_fed_kept(c, c),
 {
     quic::api_spec::conn_rx::lemma_rx_run_refl(c);
+    lemma_unfold_v_tp_same(c, c);
     lemma_unfold_v_crypto_kept(c, c);
     lemma_unfold_v_crypto_kept_g(c, c, 0);
     lemma_unfold_v_crypto_kept_bg(c, c, None, 0);
     lemma_unfold_v_crypto_recv_kept(c, c, None, 0);
+    lemma_unfold_v_frames_kept_in(c, c);
+    lemma_unfold_v_written_same(c, c);
     lemma_unfold_v_phase_spec(c);
     lemma_unfold_v_crypto_base_spec(c, PacketKind::Handshake);
     lemma_unfold_v_crypto_base_spec(c, PacketKind::Initial);
     lemma_unfold_v_crypto_end_spec(c, PacketKind::Initial);
+    lemma_unfold_v_frames_same(c, c);
+    lemma_unfold_v_pns_same(c, c);
     lemma_done_same(c, c);
     assert forall|p: nat| #[trigger] c.crypto.crx_i.received(p) implies c.crypto.crx_i.received(p) by {}
 }

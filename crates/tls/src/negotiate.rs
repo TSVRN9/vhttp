@@ -111,12 +111,15 @@ pub open spec fn sha1_ok(c: SpecCertChain, offered: Seq<u16>) -> bool {
 /// The chain test of selection pass `pass`:
 /// 0. signed only with offered schemes, none of them SHA-1;
 /// 1. signed only with offered schemes;
-/// 2. (the fallback) every SHA-1 scheme in it is offered.
+/// 2. (the fallback, §4.4.2.2) no SHA-1 scheme in it;
+/// 3. (the last resort) every SHA-1 scheme in it is offered.
 pub open spec fn chain_ok(ch: SpecClientHello, c: SpecCertChain, pass: u8) -> bool {
     key_usable(ch, c) && if pass == 0 {
         chain_fits(c, cert_offered(ch)) && no_sha1(c)
     } else if pass == 1 {
         chain_fits(c, cert_offered(ch))
+    } else if pass == 2 {
+        no_sha1(c)
     } else {
         sha1_ok(c, cert_offered(ch))
     }
@@ -193,7 +196,10 @@ pub open spec fn rfc_select_chain(cfg: Seq<SpecCertChain>, ch: SpecClientHello) 
         Some(i) => Some(i),
         None => match scan_chain(cfg, ch, 1, 0) {
             Some(i) => Some(i),
-            None => scan_chain(cfg, ch, 2, 0),
+            None => match scan_chain(cfg, ch, 2, 0) {
+                Some(i) => Some(i),
+                None => scan_chain(cfg, ch, 3, 0),
+            },
         },
     }
 }
@@ -367,6 +373,77 @@ proof fn lemma_scan_chain(cfg: Seq<SpecCertChain>, ch: SpecClientHello, pass: u8
     }
 }
 
+/// No chain from `k` on passes `pass` when the scan finds none.
+pub proof fn lemma_scan_none(cfg: Seq<SpecCertChain>, ch: SpecClientHello, pass: u8, k: nat, i: int)
+    requires
+        scan_chain(cfg, ch, pass, k) is None,
+        k <= i < cfg.len(),
+    ensures
+        !chain_ok(ch, cfg[i], pass),
+    decreases cfg.len() - k,
+{
+    if k < i {
+        lemma_scan_none(cfg, ch, pass, k + 1, i);
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2.2
+//# All certificates provided by the server MUST be signed by a signature
+//# algorithm advertised by the client if it is able to provide such a
+//# chain (see Section 4.2.3).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2.2
+//# This fallback chain SHOULD NOT use the deprecated SHA-1 hash
+//# algorithm in general, but MAY do so if the client's advertisement
+//# permits it, and MUST NOT do so otherwise.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.3
+//# TLS 1.3 servers MUST NOT offer a SHA-1 signed certificate unless
+//# no valid certificate chain can be produced without it (see
+//# Section 4.4.2.2).
+/// Chain `i` may answer the client, said of the chains and not of the search: its key signs with an offered scheme; it is
+/// signed only with offered schemes if some usable chain is; any SHA-1 in it was offered; and it has SHA-1 only where
+/// every usable chain without SHA-1 would break the first rule (it uses a scheme not offered, and chain `i` does not).
+/// `sig`: the client's signature_algorithms; `off`: its schemes for certificates.
+pub open spec fn rfc_chain_choice(cfg: Seq<SpecCertChain>, sig: Seq<u16>, off: Seq<u16>, i: int) -> bool {
+    &&& 0 <= i < cfg.len()
+    &&& sig.contains(key_scheme(cfg[i].key))
+    &&& sha1_ok(cfg[i], off)
+    &&& forall|j: int|
+        0 <= j < cfg.len() && sig.contains(key_scheme((#[trigger] cfg[j]).key)) ==> {
+            &&& chain_fits(cfg[j], off) ==> chain_fits(cfg[i], off)
+            &&& no_sha1(cfg[j]) && !no_sha1(cfg[i]) ==> chain_fits(cfg[i], off) && !chain_fits(cfg[j], off)
+        }
+}
+
+/// `rfc_select_chain` meets §4.4.2.2 and §4.2.3, and finds no chain only when none may be sent.
+pub proof fn theorem_select_chain(cfg: Seq<SpecCertChain>, ch: SpecClientHello)
+    ensures
+        match rfc_select_chain(cfg, ch) {
+            Some(i) => rfc_chain_choice(cfg, ch.sig_algs, cert_offered(ch), i as int),
+            None => forall|j: int|
+                0 <= j < cfg.len() ==> !(key_usable(ch, #[trigger] cfg[j]) && sha1_ok(cfg[j], cert_offered(ch))),
+        },
+{
+    hide(cert_offered);
+    let off = cert_offered(ch);
+    lemma_scan_chain(cfg, ch, 0, 0);
+    lemma_scan_chain(cfg, ch, 1, 0);
+    lemma_scan_chain(cfg, ch, 2, 0);
+    lemma_scan_chain(cfg, ch, 3, 0);
+    assert forall|j: int, p: u8| 0 <= j < cfg.len() && scan_chain(cfg, ch, p, 0) is None implies !#[trigger] chain_ok(
+        ch,
+        cfg[j],
+        p,
+    ) by {
+        lemma_scan_none(cfg, ch, p, 0, j);
+    }
+    assert forall|j: int| 0 <= j < cfg.len() implies {
+        &&& scan_chain(cfg, ch, 0, 0) is None ==> !chain_ok(ch, #[trigger] cfg[j], 0)
+        &&& scan_chain(cfg, ch, 1, 0) is None ==> !chain_ok(ch, cfg[j], 1)
+        &&& scan_chain(cfg, ch, 2, 0) is None ==> !chain_ok(ch, cfg[j], 2)
+        &&& scan_chain(cfg, ch, 3, 0) is None ==> !chain_ok(ch, cfg[j], 3)
+    } by {}
+}
+
 proof fn lemma_scan_share(ks: Seq<SpecKeyShare>, k: nat)
     ensures
         scan_share(ks, k) matches Some(j) ==> k <= j < ks.len() && ks[j as int].group == SECP256R1,
@@ -405,6 +482,7 @@ pub proof fn theorem_proceed_facts(ch: SpecClientHello, cfg: Seq<SpecCertChain>,
     lemma_scan_chain(cfg, ch, 0, 0);
     lemma_scan_chain(cfg, ch, 1, 0);
     lemma_scan_chain(cfg, ch, 2, 0);
+    lemma_scan_chain(cfg, ch, 3, 0);
     if let Some(ks) = ch.key_shares {
         lemma_scan_share(ks, 0);
     }
@@ -419,6 +497,7 @@ pub proof fn theorem_proceed_chain(ch: SpecClientHello, cfg: Seq<SpecCertChain>,
     lemma_scan_chain(cfg, ch, 0, 0);
     lemma_scan_chain(cfg, ch, 1, 0);
     lemma_scan_chain(cfg, ch, 2, 0);
+    lemma_scan_chain(cfg, ch, 3, 0);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.2
@@ -481,6 +560,8 @@ pub open spec fn scheme_ok(pass: u8, offered: Seq<u16>, s: u16) -> bool {
         offered.contains(s) && !is_sha1(s)
     } else if pass == 1 {
         offered.contains(s)
+    } else if pass == 2 {
+        !is_sha1(s)
     } else {
         is_sha1(s) ==> offered.contains(s)
     }
@@ -503,6 +584,8 @@ fn schemes_ok(schemes: &Vec<u16>, offered: &Vec<u16>, pass: u8) -> (r: bool)
             !sha1 && has_u16(offered, s)
         } else if pass == 1 {
             has_u16(offered, s)
+        } else if pass == 2 {
+            !sha1
         } else {
             !sha1 || has_u16(offered, s)
         };
@@ -600,7 +683,10 @@ pub fn negotiate(ch: &ClientHello, cfg: &ServerConfig, after_hrr: bool) -> (r: R
             Some(i) => i,
             None => match select_chain(ch, cfg, 2) {
                 Some(i) => i,
-                None => return Err(ALERT_HANDSHAKE_FAILURE),
+                None => match select_chain(ch, cfg, 3) {
+                    Some(i) => i,
+                    None => return Err(ALERT_HANDSHAKE_FAILURE),
+                },
             },
         },
     };
@@ -829,6 +915,8 @@ fn chain_ok_x(cfg: &ServerConfig, i: usize, pass: u8, sa: u64, o: u64, Ghost(ch)
         cm & !o == 0 && sm == 0
     } else if pass == 1 {
         cm & !o == 0
+    } else if pass == 2 {
+        sm == 0
     } else {
         sm & !o == 0
     }
@@ -867,7 +955,7 @@ fn scan_m(cfg: &ServerConfig, pass: u8, sa: u64, o: u64, Ghost(ch): Ghost<SpecCl
     None
 }
 
-/// `rfc_select_chain` over the masks: three passes.
+/// `rfc_select_chain` over the masks: four passes.
 fn select_chain_m(cfg: &ServerConfig, sa: u64, o: u64, Ghost(ch): Ghost<SpecClientHello>) -> (r: Option<usize>)
     requires
         cfg.wf(),
@@ -883,12 +971,16 @@ fn select_chain_m(cfg: &ServerConfig, sa: u64, o: u64, Ghost(ch): Ghost<SpecClie
         lemma_scan_chain(cfg@, ch, 0, 0);
         lemma_scan_chain(cfg@, ch, 1, 0);
         lemma_scan_chain(cfg@, ch, 2, 0);
+        lemma_scan_chain(cfg@, ch, 3, 0);
     }
     match scan_m(cfg, 0, sa, o, Ghost(ch)) {
         Some(i) => Some(i),
         None => match scan_m(cfg, 1, sa, o, Ghost(ch)) {
             Some(i) => Some(i),
-            None => scan_m(cfg, 2, sa, o, Ghost(ch)),
+            None => match scan_m(cfg, 2, sa, o, Ghost(ch)) {
+                Some(i) => Some(i),
+                None => scan_m(cfg, 3, sa, o, Ghost(ch)),
+            },
         },
     }
 }
@@ -1064,7 +1156,7 @@ fn select_chain_m_b(
 ) -> (r: Option<usize>)
     requires
         cfg.wf(),
-        old(b).n() >= 3 * MAX_CHAINS,
+        old(b).n() >= 4 * MAX_CHAINS,
         forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(sa, k) == ch.sig_algs.contains(cfg.d()[k as int]),
         forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(o, k) == cert_offered(ch).contains(cfg.d()[k as int]),
     ensures
@@ -1072,18 +1164,22 @@ fn select_chain_m_b(
             Some(x) => rfc_select_chain(cfg@, ch) == Some(x as nat) && x < cfg@.len(),
             None => rfc_select_chain(cfg@, ch) is None,
         },
-        old(b).n() - final(b).n() <= 3 * MAX_CHAINS,
+        old(b).n() - final(b).n() <= 4 * MAX_CHAINS,
 {
     proof {
         lemma_scan_chain(cfg@, ch, 0, 0);
         lemma_scan_chain(cfg@, ch, 1, 0);
         lemma_scan_chain(cfg@, ch, 2, 0);
+        lemma_scan_chain(cfg@, ch, 3, 0);
     }
     match scan_m_b(cfg, 0, sa, o, Ghost(ch), Tracked(b)) {
         Some(i) => Some(i),
         None => match scan_m_b(cfg, 1, sa, o, Ghost(ch), Tracked(b)) {
             Some(i) => Some(i),
-            None => scan_m_b(cfg, 2, sa, o, Ghost(ch), Tracked(b)),
+            None => match scan_m_b(cfg, 2, sa, o, Ghost(ch), Tracked(b)) {
+                Some(i) => Some(i),
+                None => scan_m_b(cfg, 3, sa, o, Ghost(ch), Tracked(b)),
+            },
         },
     }
 }
@@ -1117,12 +1213,12 @@ pub fn negotiate_ch_b(
 ) -> (r: Result<Choice, u64>)
     requires
         cfg.wf(),
-        old(b).n() >= 3 * MAX_CHAINS,
+        old(b).n() >= 4 * MAX_CHAINS,
         sums_ok(ch, cfg.d(), aes, h3, p256, sa, sc_some, sc, cnt, sec),
     ensures
         r == rfc_negotiate(ch, cfg@, after_hrr),
         r matches Err(e) ==> allowed_negotiate_err(ch, cfg@, after_hrr, e),
-        old(b).n() - final(b).n() <= 3 * MAX_CHAINS,
+        old(b).n() - final(b).n() <= 4 * MAX_CHAINS,
 {
     if !aes {
         return Err(ALERT_HANDSHAKE_FAILURE);

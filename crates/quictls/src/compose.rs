@@ -1,14 +1,14 @@
 //! `QuicServerApi`'s composition (design §7.1, §9.10; SC-4, Task 23): the relations of the calls `QuicServerG` makes,
 //! in order, imply `QuicServerApi`'s step relations (api_spec/qs_step.rs). The calls are `H3ServerApi`'s (the
 //! connection's only door, `h3s_step_*`) and the glue's own steps. The glue's own steps are today's private
-//! `QuicServer` fns, whose ensures stand in as `qs_ensures_*` (TLS through `TlsApi`, the 9c lift: fill QT-*):
+//! `QuicServer` fns, whose ensures stand in as `qs_ensures_*` (TLS through `TlsApi`):
 //! `tls_step`, `refeed`, `feed`, `settle`, and the key sync after an `H3ServerApi` call. A step relation that does not
 //! follow from its calls fails here, before `QuicServerG`'s body (a fill) exists.
 //!
 //! Each lemma derives the step relation's own `qs_ensures_<op>` clauses from the calls (`settle`'s or the key
 //! sync's postcondition, and `H3ServerApi`'s relation), so none takes its conclusion as a premise. A named premise that
 //! is the fill's, not a trait's: the protection of `transmit`'s datagram under the held keys (`qs_ensures_transmit`'s
-//! clauses: fill QT-*). `accept`, `receive` and `pump_backlog` compose over the glue's own steps, so their step
+//! clauses). `accept`, `receive` and `pump_backlog` compose over the glue's own steps, so their step
 //! relations are derived where those are proved: `qsg::accept::lemma_accepted_ok`, `qsg::receive`'s `receive`,
 //! `qsg::pump::lemma_pump_post`.
 use vstd::prelude::*;
@@ -89,6 +89,7 @@ pub proof fn lemma_transmit_composes(
         tx_pre(old, m, now, r is Some),
         qs_tx_kp(m, now, new, r, out),
         h3s_held_ok(new.h3s),
+        quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec()),
     ensures
         transmit_step(old, now, new, r, out),
 {

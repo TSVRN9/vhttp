@@ -41,6 +41,7 @@ impl Connection {
                 > MAX_CID_LEN || !local_tp_ok(local_tp@)),
             r matches Some(c) ==> c.wf() && c.out_log() == Seq::<SpecOutDatagram>::empty(),
             r matches Some(c) ==> c.settled(),
+            crate::api_spec::crypto_log::hs_fresh(match r { Some(c) => Some(c.view_spec()), None => None }),
             r matches Some(c) ==> c.tls_left_spec() == CRYPTO_SEND_CAP,
             r matches Some(c) ==> c.hs_dl_spec() == hs_deadline(now) && !c.live(PacketKind::OneRtt),
             r matches Some(c) ==> c.phase_spec() is Open,
@@ -57,7 +58,8 @@ impl Connection {
             r matches Some(c) ==> c.client_scid_spec() == first.scid@,
             // No transport parameters yet: TLS delivers them later (`on_peer_params`).
             r matches Some(c) ==> !c.peer_tp_known_spec(),
-            r matches Some(c) ==> c.crypto_base_spec(PacketKind::Initial) == 0 && c.crypto_base_spec(PacketKind::Handshake) == 0,
+            r matches Some(c) ==> c.crypto_base_spec(PacketKind::Initial) == 0 && c.crypto_base_spec(PacketKind::Handshake) == 0
+                && c.crypto_base_spec(PacketKind::OneRtt) == 0,
             r matches Some(c) ==> c.crypto_backlog() == 0,
             // H34F-R8: no streams yet, none closed, no stream event.
             r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0,
@@ -68,6 +70,10 @@ impl Connection {
             // QC-6a1 (T24C-R1): the recovery, fresh (RFC 9002 §6.1, A.4).
             r matches Some(c) ==> c.rs_view() == Some(crate::api::recovery::rec_init(crate::api_spec::evict::path_slot(path))),
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
+            r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_written_spec(k) == Seq::<u8>::empty(),
+            r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_frames(k) == Seq::<(nat, Seq<u8>)>::empty(),
+            r matches Some(c) ==> c.phase_spec() is Open,
+            r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.recv(k)).received_pns() == Set::<u64>::empty() && c.recv(k).largest_spec() is None,
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(parts::wf_epoch); }
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
@@ -175,6 +181,9 @@ impl Connection {
             assert(ids_seq =~= seq![path]);
             assert(c.wf_parts()) by {
                 reveal(crate::crx::crx_ok);
+                c.crx_i.lemma_reads_none();
+                c.crx_h.lemma_reads_none();
+                c.crx_1.lemma_reads_none();
                 lemma_ctx_both(c);
             }
             assert(c.wf_cidq()) by {
@@ -243,6 +252,7 @@ impl Connection {
             // N7 (COORD-R3): the first path only.
             conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
             conn_accept_chals(match r { Some(c) => Some(c.view_spec()), None => None }),
+            crate::api_spec::crypto_log::hs_fresh(match r { Some(c) => Some(c.view_spec()), None => None }),
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
     {
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp, Tracked(bud));

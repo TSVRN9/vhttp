@@ -24,6 +24,7 @@ proof fn lemma_crypto_facts(c: Connection, k: PacketKind)
         c.crypto_base_spec(k) <= c.crypto_contiguous_spec(k) <= c.crypto_end_spec(k),
         forall|p: nat| #[trigger] c.crypto_received(k, p) ==> p < c.crypto_end_spec(k),
         c.crypto_end_spec(k) > 0 ==> c.crypto_received(k, (c.crypto_end_spec(k) - 1) as nat),
+        c.crx_spec(k).wf(),
 {
     reveal(parts::wf_parts);
     reveal(crate::crx::crx_ok);
@@ -66,6 +67,11 @@ pub proof fn lemma_conn_inv(c: Connection)
     ) by {
         lemma_crypto_facts(c, k);
     }
+    lemma_bridge_crx_spec();
+    assert forall|k: PacketKind| (#[trigger] v.v_crx_spec(k)).wf() by {
+        lemma_crypto_facts(c, k);
+        assert(v.v_crx_spec(k) == c.crx_spec(k));
+    }
     Connection::lemma_parts_facts(c);
     reveal(parts::wf_parts);
     c.lemma_conn_peer_inv();
@@ -90,6 +96,18 @@ pub proof fn lemma_conn_inv(c: Connection)
     c.lemma_left_ok();
     c.lemma_resp_ratio();
     c.lemma_cid_reuse();
+    c.lemma_pn_inv();
+    assert(crate::api_spec::pipe_step::largest_ok(v)) by {
+        reveal(crate::api_spec::pipe_step::largest_ok);
+        assert forall|k: PacketKind| v.v_phase_spec() is Open && #[trigger] v.v_live(k) implies crate::api_spec::pipe_step::is_top(
+            v.v_recv(k).received_pns(),
+            v.v_recv(k).largest_spec(),
+        ) by {
+            assert(c.live(k));
+            c.recv(k).lemma_wf();
+            assert(c.recv(k).whole());
+        }
+    }
     reveal(parts::wf_written);
     assert(c.wf_written());
     reveal(parts::wf_pn);
@@ -102,6 +120,9 @@ pub proof fn lemma_conn_inv(c: Connection)
         assert(!c.live(k));
     }
     lemma_bridge_sent();
+    assert forall|k: PacketKind| #[trigger] pns_ok(log_pns(v.out_log, k), v.v_sent(k).next_pn_spec()) by {
+        assert(v.v_sent(k).next_pn_spec() == c.sent(k).next_pn_spec());
+    }
     assert forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_load(k) by {
         assert(c.crypto_load(k) == c.crypto_held(k) + c.crypto_td(k));
     }

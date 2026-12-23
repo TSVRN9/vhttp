@@ -412,6 +412,45 @@ impl CryptoStream {
         rfc_received(self.hist@).contains_key(p)
     }
 
+    pub proof fn lemma_received(&self, p: nat)
+        ensures
+            self.received(p) == rfc_received(self.history()).contains_key(p),
+            self.received(p) == self.arrived().contains_key(p),
+    {
+    }
+
+    /// Every byte read arrived in a CRYPTO frame (so none was skipped by `retire`).
+    #[verifier::opaque]
+    pub open spec fn reads_got(&self) -> bool {
+        forall|p: nat| p < self.base_spec() ==> #[trigger] self.received(p)
+    }
+
+    /// Nothing read yet.
+    pub proof fn lemma_reads_none(&self)
+        requires
+            self.base_spec() == 0,
+        ensures
+            self.reads_got(),
+    {
+        reveal(CryptoStream::reads_got);
+    }
+
+    /// `b` is `a` read `n` further, over bytes that arrived, or with more bytes in.
+    pub proof fn lemma_reads_step(a: CryptoStream, b: CryptoStream, n: nat)
+        requires
+            a.reads_got(),
+            b.base_spec() == a.base_spec() + n,
+            forall|p: nat| #[trigger] a.received(p) ==> b.received(p),
+            forall|p: nat| a.base_spec() <= p < a.base_spec() + n ==> #[trigger] a.received(p),
+        ensures
+            b.reads_got(),
+    {
+        reveal(CryptoStream::reads_got);
+        assert forall|p: nat| p < b.base_spec() implies #[trigger] b.received(p) by {
+            assert(a.received(p));
+        }
+    }
+
     /// Read to the contiguous end: no in-order byte is left unread.
     pub open spec fn drained(&self) -> bool {
         self.base_spec() == crypto_contiguous(*self)
@@ -450,6 +489,38 @@ impl CryptoStream {
         &&& self.core()
         &&& self.end_spec() > 0 ==> self.received((self.end_spec() - 1) as nat)
         &&& forall|p: nat| #[trigger] self.received(p) ==> rfc_received(self.ins@).contains_key(p)
+        // Past the read offset both records hold the same bytes, so what is read is what arrived (`lemma_read_arrived`).
+        &&& forall|p: nat| #[trigger] rfc_received(self.ins@).contains_key(p) && p >= self.base ==> self.received(p)
+            && rfc_received(self.hist@)[p] == rfc_received(self.ins@)[p]
+    }
+
+    /// The bytes that arrived in CRYPTO frames, by offset: the first to arrive at each (RFC 9000 §19.6).
+    pub closed spec fn arrived(&self) -> Map<nat, u8> {
+        rfc_received(self.hist@)
+    }
+
+    /// The next `n` in-order bytes, as `read` hands them over, are those that arrived.
+    pub proof fn lemma_read_arrived(&self, n: nat)
+        requires
+            self.wf(),
+            self.base_spec() + n <= crypto_contiguous(*self),
+        ensures
+            forall|p: nat|
+                self.base_spec() <= p < self.base_spec() + n ==> #[trigger] self.arrived().contains_key(p) && rfc_prefix(
+                    rfc_received(self.history()),
+                    self.base_spec() + n,
+                ).subrange(self.base_spec() as int, (self.base_spec() + n) as int)[p - self.base_spec()]
+                    == self.arrived()[p],
+    {
+        self.lemma_core();
+        assert forall|p: nat| self.base_spec() <= p < self.base_spec() + n implies #[trigger] self.arrived().contains_key(p)
+            && rfc_prefix(rfc_received(self.history()), self.base_spec() + n).subrange(
+            self.base_spec() as int,
+            (self.base_spec() + n) as int,
+        )[p - self.base_spec()] == self.arrived()[p] by {
+            assert(rfc_received(self.ins@).contains_key(p));
+            assert(self.received(p));
+        }
     }
 
     /// `core`'s consequences: the received bytes end at `hi`, and the byte before it was received;
@@ -505,6 +576,7 @@ impl CryptoStream {
         ensures
             r.wf(),
             r.inserted_frames() == Seq::<(nat, Seq<u8>)>::empty(),
+            r.history() == Seq::<(nat, Seq<u8>)>::empty(),
             r.base_spec() == 0,
             crypto_contiguous(r) == 0,
             r.held_spec() == 0,
@@ -547,6 +619,7 @@ impl CryptoStream {
             final(self).base_spec() == old(self).end_spec(),
             final(self).buf_len_spec() == 0,
             final(self).history() == old(self).history(),
+            final(self).arrived() == old(self).arrived(),
             forall|p: nat| #[trigger] final(self).received(p) == old(self).received(p),
             crypto_contiguous(*final(self)) == old(self).end_spec(),
             final(self).held_spec() == 0,
@@ -649,10 +722,12 @@ impl CryptoStream {
                 ==> *final(self) == *old(self),
             (r is Ok && offset + data@.len() > old(self).base_spec() && data@.len() > 0) ==> {
                 &&& final(self).inserted_frames() == old(self).inserted_frames().push((offset as nat, data@))
+                &&& final(self).history() == old(self).history().push((offset as nat, data@))
                 &&& final(self).base_spec() == old(self).base_spec()
             },
             // The record of what arrived only grows, and so does its end.
             forall|p: nat| #[trigger] old(self).received(p) ==> final(self).received(p),
+            arrived_kept(*final(self), *old(self)),
             final(self).end_spec() >= old(self).end_spec(),
             // At most one position held per byte of the frame.
             final(self).held_spec() <= old(self).held_spec() + data@.len(),
@@ -682,10 +757,12 @@ impl CryptoStream {
                 ==> *final(self) == *old(self),
             (r.0 is Ok && offset + data@.len() > old(self).base_spec() && data@.len() > 0) ==> {
                 &&& final(self).inserted_frames() == old(self).inserted_frames().push((offset as nat, data@))
+                &&& final(self).history() == old(self).history().push((offset as nat, data@))
                 &&& final(self).base_spec() == old(self).base_spec()
             },
             // The record of what arrived only grows, and so does its end.
             forall|p: nat| #[trigger] old(self).received(p) ==> final(self).received(p),
+            arrived_kept(*final(self), *old(self)),
             final(self).end_spec() >= old(self).end_spec(),
             // At most one position held per byte of the frame.
             final(self).held_spec() <= old(self).held_spec() + data@.len(),
@@ -882,9 +959,17 @@ impl CryptoStream {
                 rfc_received(old(self).inserted_frames()),
                 old(self).base_spec() + crypto_take(*old(self), max),
             ).subrange(old(self).base_spec() as int, (old(self).base_spec() + crypto_take(*old(self), max)) as int),
+            // They arrived, in the frames of `history`.
+            forall|p: nat| old(self).base_spec() <= p < old(self).base_spec() + crypto_take(*old(self), max)
+                ==> #[trigger] old(self).received(p),
+            final(out)@ == rfc_prefix(
+                rfc_received(old(self).history()),
+                old(self).base_spec() + crypto_take(*old(self), max),
+            ).subrange(old(self).base_spec() as int, (old(self).base_spec() + crypto_take(*old(self), max)) as int),
             final(self).end_spec() == old(self).end_spec(),
             final(self).inserted_frames() == old(self).inserted_frames(),
             final(self).history() == old(self).history(),
+            final(self).arrived() == old(self).arrived(),
             forall|p: nat| #[trigger] final(self).received(p) == old(self).received(p),
             final(self).held_spec() + crypto_take(*old(self), max) == old(self).held_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
@@ -914,6 +999,15 @@ impl CryptoStream {
                 assert(a.st.view().contains_key((a.base + i) as nat));
             }
             assert(out@ =~= rfc_prefix(m, (a.base + k) as nat).subrange(a.base as int, a.base + k));
+            let h = rfc_received(self.hist@);
+            assert forall|p: nat| a.base <= p < a.base + k implies #[trigger] a.received(p) && h[p] == m[p] by {
+                assert(a.st.view().contains_key(p));
+                assert(m.contains_key(p));
+            }
+            assert forall|i: int| 0 <= i < k implies #[trigger] out@[i] == h[(a.base + i) as nat] by {
+                assert(a.received((a.base + i) as nat));
+            }
+            assert(out@ =~= rfc_prefix(h, (a.base + k) as nat).subrange(a.base as int, a.base + k));
             self.st.lemma_wf();
             a.st.lemma_wf();
             self.st.lemma_nodes_le_held();
@@ -973,6 +1067,7 @@ impl CryptoStream {
             final(self).buf_len_spec() == old(self).buf_len_spec(),
             final(self).inserted_frames() == old(self).inserted_frames(),
             final(self).history() == old(self).history(),
+            final(self).arrived() == old(self).arrived(),
             final(self).held_spec() == old(self).held_spec(),
             crypto_contiguous(*final(self)) == crypto_contiguous(*old(self)),
             forall|p: nat| #[trigger] final(self).received(p) == old(self).received(p),
@@ -1170,13 +1265,20 @@ proof fn lemma_walk_chunks(w: nat, d: nat)
     vstd::arithmetic::div_mod::lemma_hoist_over_denominator(d as int, 128, K as nat);
 }
 
+/// Every byte that had arrived in `a` has arrived in `b`, unchanged.
+pub open spec fn arrived_kept(b: CryptoStream, a: CryptoStream) -> bool {
+    forall|p: nat| #[trigger] a.arrived().contains_key(p) ==> b.arrived().contains_key(p) && b.arrived()[p] == a.arrived()[p]
+}
+
 /// `b` is `a` after taking `d` at `off`: `wf`, the insertion recorded, the read offset kept, the
 /// record of what arrived and its end only grown, at most one position held per byte, the slot kept.
 spec fn stepped(b: CryptoStream, a: CryptoStream, off: u64, d: Seq<u8>) -> bool {
     &&& b.wf()
     &&& b.ins@ == a.ins@.push((off as nat, d))
+    &&& b.hist@ == a.hist@.push((off as nat, d))
     &&& b.base == a.base
     &&& forall|p: nat| #[trigger] a.received(p) ==> b.received(p)
+    &&& arrived_kept(b, a)
     &&& b.end_spec() >= a.end_spec()
     &&& b.st.held_spec() <= a.st.held_spec() + d.len()
     &&& b.td == a.td
@@ -1479,6 +1581,7 @@ proof fn lemma_hist_step(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
     ensures
         b.wf(),
         forall|p: nat| #[trigger] a.received(p) ==> b.received(p),
+        arrived_kept(b, a),
         b.end_spec() >= a.end_spec(),
 {
     a.lemma_core();
@@ -1499,6 +1602,16 @@ proof fn lemma_hist_step(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
             assert(a.received(p));
         }
     }
+    assert forall|p: nat| #[trigger] rfc_received(b.ins@).contains_key(p) && p >= b.base implies b.received(p)
+        && rfc_received(b.hist@)[p] == rfc_received(b.ins@)[p] by {
+        if a.received(p) {
+            assert(rfc_received(a.ins@).contains_key(p));
+        }
+        if rfc_received(a.ins@).contains_key(p) {
+            assert(a.received(p));
+        }
+        assert(rfc_received(b.hist@).contains_key(p));
+    }
 }
 
 // ---- The budget forms (FD-7 T17, L-QB): twins of the cost carriers above, ticking a `Budget` in place of the `Ghost<nat>`.
@@ -1517,6 +1630,7 @@ impl CryptoStream {
             final(self).base_spec() == old(self).end_spec(),
             final(self).buf_len_spec() == 0,
             final(self).history() == old(self).history(),
+            final(self).arrived() == old(self).arrived(),
             forall|p: nat| #[trigger] final(self).received(p) == old(self).received(p),
             crypto_contiguous(*final(self)) == old(self).end_spec(),
             final(self).held_spec() == 0,
@@ -1614,9 +1728,11 @@ impl CryptoStream {
             (r is Err || offset + data@.len() <= old(self).base_spec() || data@.len() == 0) ==> *final(self) == *old(self),
             (r is Ok && offset + data@.len() > old(self).base_spec() && data@.len() > 0) ==> {
                 &&& final(self).inserted_frames() == old(self).inserted_frames().push((offset as nat, data@))
+                &&& final(self).history() == old(self).history().push((offset as nat, data@))
                 &&& final(self).base_spec() == old(self).base_spec()
             },
             forall|p: nat| #[trigger] old(self).received(p) ==> final(self).received(p),
+            arrived_kept(*final(self), *old(self)),
             final(self).end_spec() >= old(self).end_spec(),
             final(self).held_spec() <= old(self).held_spec() + data@.len(),
             final(self).td_nodes() == old(self).td_nodes(),
@@ -1797,9 +1913,17 @@ impl CryptoStream {
                 rfc_received(old(self).inserted_frames()),
                 old(self).base_spec() + crypto_take(*old(self), max),
             ).subrange(old(self).base_spec() as int, (old(self).base_spec() + crypto_take(*old(self), max)) as int),
+            // They arrived, in the frames of `history`.
+            forall|p: nat| old(self).base_spec() <= p < old(self).base_spec() + crypto_take(*old(self), max)
+                ==> #[trigger] old(self).received(p),
+            final(out)@ == rfc_prefix(
+                rfc_received(old(self).history()),
+                old(self).base_spec() + crypto_take(*old(self), max),
+            ).subrange(old(self).base_spec() as int, (old(self).base_spec() + crypto_take(*old(self), max)) as int),
             final(self).end_spec() == old(self).end_spec(),
             final(self).inserted_frames() == old(self).inserted_frames(),
             final(self).history() == old(self).history(),
+            final(self).arrived() == old(self).arrived(),
             forall|p: nat| #[trigger] final(self).received(p) == old(self).received(p),
             final(self).held_spec() + crypto_take(*old(self), max) == old(self).held_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
@@ -1829,6 +1953,15 @@ impl CryptoStream {
                 assert(a.st.view().contains_key((a.base + i) as nat));
             }
             assert(out@ =~= rfc_prefix(m, (a.base + k) as nat).subrange(a.base as int, a.base + k));
+            let h = rfc_received(self.hist@);
+            assert forall|p: nat| a.base <= p < a.base + k implies #[trigger] a.received(p) && h[p] == m[p] by {
+                assert(a.st.view().contains_key(p));
+                assert(m.contains_key(p));
+            }
+            assert forall|i: int| 0 <= i < k implies #[trigger] out@[i] == h[(a.base + i) as nat] by {
+                assert(a.received((a.base + i) as nat));
+            }
+            assert(out@ =~= rfc_prefix(h, (a.base + k) as nat).subrange(a.base as int, a.base + k));
             self.st.lemma_wf();
             a.st.lemma_wf();
             self.st.lemma_nodes_le_held();
@@ -1862,6 +1995,7 @@ impl CryptoStream {
             final(self).buf_len_spec() == old(self).buf_len_spec(),
             final(self).inserted_frames() == old(self).inserted_frames(),
             final(self).history() == old(self).history(),
+            final(self).arrived() == old(self).arrived(),
             final(self).held_spec() == old(self).held_spec(),
             crypto_contiguous(*final(self)) == crypto_contiguous(*old(self)),
             forall|p: nat| #[trigger] final(self).received(p) == old(self).received(p),

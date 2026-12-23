@@ -2,7 +2,7 @@
 
 The master statement (`crates/shell/src/master.rs`, docs/master-theorem.md) lay on several branches that held most of each other. This
 branch is all of them: phase-cl-incr's split proofs, phase-cl-mastercheck (c218407c), phase-cl-live (c64f8006), phase-cl-httpgaph3
-(06cc125a) and phase-srv-int (1806fbf4d). Left out: phase-cl-ptoloss2, phase-cl-halfrtt, phase-cl-duvetquic. No new part of the theorem is proved here.
+(06cc125a), phase-srv-int (42a451568) and phase-cl-tlsland (c0e392360, the TLS work of phase-cl-halfrtt). Left out: phase-cl-ptoloss2, phase-cl-duvetquic. No new part of the theorem is proved here.
 
 ## Done
 
@@ -27,6 +27,11 @@ branch is all of them: phase-cl-incr's split proofs, phase-cl-mastercheck (c2184
   section fold, proved equal to the grammars read at their delimiters (`theorem_uri`), tested against the standard library's IPv6 parser. The full
   grammar trusts nothing behind it to parse again. What quiche, nghttp3 and hyperium's h3 accept here was not looked up.
 - **`host` alone is checked for http and https only.** The ruling is about the two pseudo-header fields; a request of another scheme is answered 421.
+- **phase-cl-tlsland joined:** the statement and its proofs (`master.rs`, `fair.rs`, `server.rs`, `compose.rs`) are this branch's, with tlsland's clause over the
+  keys (`phases::keys_ok`) as a conjunct of `server_ok_run`. `unit_turn` (each unit a part of the draw) stays in place of its `unit_in_turn`, and `aside_events` in place of
+  `part_quiet`: both say as much, and `draws_once` needs the first. HANDSHAKE_DONE's step is stated once (`v_done_step(c, o)`). What the TLS clauses now give rows
+  C1, C2, C4, B1, B2, B4 and B5, and what is missing for each, is in the rows: the lives have no act for what TLS did, so lifting them is new work.
+- **A datagram that closes a connection must have earned the code** (tlsland's `v_closed_for`), so MC-20 is open for draining only.
 - **The automaton's struct has a private field in its public wrapper** (`Uri`): open, its 25 nested fields cost every query of the section decoder.
 
 ## Open

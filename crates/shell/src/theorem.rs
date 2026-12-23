@@ -24,7 +24,7 @@ use quic::api_spec::p10a::{
 #[allow(unused_imports)]
 use quic::api_spec::p10a::{Admission, Token};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{hs_dl_kept, hs_open};
+use quictls::api::{hs_dl_kept, hs_open, key_carried};
 #[allow(unused_imports)]
 use quic::conn::MAX_POLL_DGRAMS;
 #[allow(unused_imports)]
@@ -445,7 +445,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
                 ev,
             ) && qs_reset_step(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q, ev) && h3s_held_ok(
                 new.slots[c].q.h3s,
-            ) && hs_dl_kept(old.slots[c].q, new.slots[c].q)
+            ) && hs_dl_kept(old.slots[c].q, new.slots[c].q) && key_carried(old.slots[c].q, new.slots[c].q)
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
@@ -860,7 +860,7 @@ pub open spec fn conn_moved(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicS
     ||| request_answered(names, a, b)
     ||| exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
         quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), ev)
-        && h3s_held_ok(b.h3s) && hs_dl_kept(a, b)
+        && h3s_held_ok(b.h3s) && hs_dl_kept(a, b) && key_carried(a, b)
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
     ||| exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(a, b, ev)
@@ -908,6 +908,7 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& goaways_ok(run)  // what each GOAWAY promises
     &&& resets_sent(run)  // a RESET_STREAM ends what is sent of its stream
     &&& handshakes_ok(run, units)  // the handshake deadline
+    &&& crate::phases::keys_ok(run)  // the 1-RTT keys
 }
 
 /// C34 (ruling COORD-R6), per view: every request a connection's h3 lets the application answer is held for it
@@ -1155,6 +1156,7 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     lemma_draws_none(run);
     assert(run_ok(seq![Ev::Start { cfg }], cfg, run, units));
     lemma_wire_ok(run, units);
+    crate::phases::lemma_keys_boot(s0);
     lemma_goaways_ok(run, units);
     lemma_resets_sent(run);
     assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
@@ -1206,6 +1208,7 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     lemma_draws_none(seq![s0]);
     assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
     lemma_wire_ok(seq![s0], Seq::<Unit>::empty());
+    crate::phases::lemma_keys_boot(s0);
     lemma_goaways_ok(seq![s0], Seq::<Unit>::empty());
     lemma_resets_sent(seq![s0]);
 }
@@ -1359,6 +1362,7 @@ pub proof fn lemma_run_observe(
         }
     }
     lemma_wire_ok(run2, units2);
+    crate::phases::lemma_keys_same(run, new);
     lemma_goaways_ok(run2, units2);
     lemma_resets_sent(run2);
     lemma_handshakes_push(run, units, Unit::Observe { e }, new);

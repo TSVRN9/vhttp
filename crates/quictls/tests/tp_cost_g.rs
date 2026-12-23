@@ -21,9 +21,9 @@ use quictls::qsg::QuicServerG;
 use quic::conn::Connection;
 use quic::h3s_glue::H3ServerG;
 use h3::conn::H3Conn;
-use tls::hs_exec::ServerHandshake;
+use tls::recorded::TlsServer;
 use vstd::prelude::Tracked;
-type QuicServer = QuicServerG<'static, Connection, ServerHandshake<'static>, H3Conn, H3ServerG<Connection, H3Conn>>;
+type QuicServer = QuicServerG<'static, Connection, TlsServer<'static>, H3Conn, H3ServerG<Connection, H3Conn>>;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 

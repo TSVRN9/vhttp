@@ -1,9 +1,9 @@
 diff --git a/crates/quictls/src/api_spec/qs_refused.rs b/crates/quictls/src/api_spec/qs_refused.rs
-index 3d9d5294..63dec026 100644
+index 53575c849..9867b27ad 100644
 --- a/crates/quictls/src/api_spec/qs_refused.rs
 +++ b/crates/quictls/src/api_spec/qs_refused.rs
-@@ -26,7 +26,7 @@ pub struct RfcCryptoTrace {
- //# received data in that flow.
+@@ -27,7 +27,7 @@ pub struct RfcCryptoTrace {
+ // scope: When an endpoint receives a QUIC packet containing a CRYPTO frame from the network: both sets of offsets are those of CRYPTO frames received.
  /// The level is a previously installed one, and data arrived past the end of all it had received when TLS left it.
  pub open spec fn rfc_crypto_late(t: RfcCryptoTrace) -> bool {
 -    t.before matches Some(before) && exists|p: nat| #[trigger] (t.now)(p) && forall|q: nat| #[trigger] before(q) ==> q < p

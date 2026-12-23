@@ -155,22 +155,21 @@ pub(crate) open spec fn wf_pn(
     r: RecSpaces,
     live_i: bool,
     live_h: bool,
-    complete: bool,
+    tx_open: bool,
     path_ids: Seq<PathId>,
 ) -> bool {
     &&& pns_ok(log_pns(out_log, PacketKind::Initial), r.store(PacketKind::Initial).next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::Handshake), r.store(PacketKind::Handshake).next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::OneRtt), r.store(PacketKind::OneRtt).next_pn_spec())
-    // RFC 9001 §5.3: the keys below 1-RTT seal at most the confidentiality limit.
-    &&& r.store(PacketKind::Initial).next_pn_spec() <= pn_end(PacketKind::Initial)
-    &&& r.store(PacketKind::Handshake).next_pn_spec() <= pn_end(PacketKind::Handshake)
+    // RFC 9001 §6.6: a space's packets, one a number, stay within its key's limit.
+    &&& forall|k: PacketKind| #[trigger] r.store(k).next_pn_spec() <= pn_end(k)
     &&& r.wf()
     &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
     &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
-    // Records are in flight in live spaces only (§6.4; 1-RTT once the handshake completes), so each has its timer.
+    // Records are in flight only in spaces that may send (§6.4; 1-RTT from our flight on, `tx_open`).
     &&& !live_i ==> r.store(PacketKind::Initial).ents().len() == 0
     &&& !live_h ==> r.store(PacketKind::Handshake).ents().len() == 0
-    &&& !complete ==> r.store(PacketKind::OneRtt).ents().len() == 0
+    &&& !tx_open ==> r.store(PacketKind::OneRtt).ents().len() == 0
     // QC-6a2 (QC6A2-R4): every path has its slot (`path_slot`) in the recovery and no other has (the slots are added
     // as the paths are, `ensure_path`), so `add_path` has room whenever `Paths::insert` does.
     &&& (forall|s: PathId| #[trigger] slots(path_ids).contains(s) <==> r.view().cc.contains_key(s))

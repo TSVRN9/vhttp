@@ -33,7 +33,7 @@ use tls::negotiate::{rfc_negotiate, Choice};
 use tls::server::SpecServerHs;
 #[cfg(verus_keep_ghost)]
 use tls::server::{
-    lemma_drain_off, lemma_step_facts, spec_drain, spec_expected, spec_on_crypto, spec_reader, spec_step, spec_with_reader,
+    lemma_drain_off, lemma_step_events, lemma_step_facts, spec_secrets_level, spec_drain, spec_expected, spec_on_crypto, spec_reader, spec_step, spec_with_reader,
 };
 
 verus! {
@@ -41,6 +41,11 @@ verus! {
 /// `evs` from index `a` on gives the parameters.
 pub open spec fn gives_params(evs: Seq<SpecTlsEvent>, a: int) -> bool {
     exists|i: int| a <= i < evs.len() && #[trigger] evs[i] is PeerParams
+}
+
+/// `evs` from index `a` on gives the Handshake keys.
+pub open spec fn gives_keys(evs: Seq<SpecTlsEvent>, a: int) -> bool {
+    exists|i: int| a <= i < evs.len() && #[trigger] spec_secrets_level(evs[i], Level::Handshake)
 }
 
 /// `evs` from index `a` on does not complete the handshake.
@@ -62,7 +67,7 @@ proof fn lemma_flight_hello(
 )
     ensures
         spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand) matches Ok(f) ==> f.events.len() == 5
-            && f.events[0] is PeerParams && no_complete(f.events, 0),
+            && f.events[0] is PeerParams && spec_secrets_level(f.events[2], Level::Handshake) && no_complete(f.events, 0),
 {
     hide(spec_sha256);
     hide(spec_hkdf_expand_label);
@@ -88,7 +93,7 @@ proof fn lemma_step_hello(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs,
         s.phase is Start || s.phase is HrrSent,
     ensures
         spec_step(cfg, tp, s, m, rand) matches Ok((s2, evs)) ==> no_complete(evs, 0) && (past_hello(s2.phase)
-            ==> gives_params(evs, 0)),
+            ==> gives_params(evs, 0) && gives_keys(evs, 0)),
 {
     if let Ok((s2, evs)) = spec_step(cfg, tp, s, m, rand) {
         let ch = rfc_client_hello(m.skip(4))->Ok_0;
@@ -101,6 +106,7 @@ proof fn lemma_step_hello(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs,
         if let Ok(Choice::Proceed { chain, scheme, share }) = rfc_negotiate(ch, cfg, hrr) {
             lemma_flight_hello(cfg, tp, t0, ch, chain as nat, scheme, share as nat, rand);
             assert(evs[0] is PeerParams);
+            assert(spec_secrets_level(evs[2], Level::Handshake));
         }
     }
 }
@@ -122,7 +128,7 @@ proof fn lemma_drain_hello(
             &&& acc.len() <= evs.len()
             &&& !(s2.phase is Complete)
             &&& no_complete(evs, acc.len() as int)
-            &&& past_hello(s2.phase) ==> gives_params(evs, acc.len() as int)
+            &&& past_hello(s2.phase) ==> gives_params(evs, acc.len() as int) && gives_keys(evs, acc.len() as int)
         },
     decreases tls::server::spec_rank(s.phase),
 {
@@ -145,6 +151,8 @@ proof fn lemma_drain_hello(
                         lemma_drain_off(cfg, tp, s2, level, rand, acc2);
                         let i = choose|i: int| 0 <= i < evs.len() && #[trigger] evs[i] is PeerParams;
                         assert(acc2[acc.len() + i] is PeerParams);
+                        let j = choose|j: int| 0 <= j < evs.len() && #[trigger] spec_secrets_level(evs[j], Level::Handshake);
+                        assert(spec_secrets_level(acc2[acc.len() + j], Level::Handshake));
                     } else {
                         lemma_drain_acc(cfg, tp, s2, level, rand, acc2);
                         lemma_drain_hello(cfg, tp, s2, level, rand, acc2);
@@ -237,15 +245,76 @@ proof fn lemma_drain_finished(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServe
     }
 }
 
-/// A call that succeeds: `Complete` only if it began past the ClientHello phases, and the parameters if it left them; TLS
-/// is complete after it exactly when it was before or the call gave `Complete`.
+/// A call past the ClientHello phases: Initial's reader stays, `Complete` completes, and a complete handshake reads no more.
+#[verifier::spinoff_prover]
+proof fn lemma_drain_past(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, l: Level, data: Seq<u8>, rand: Seq<u8>)
+    requires
+        past_hello(s.phase),
+    ensures
+        ({
+            let (s2, res) = spec_on_crypto(cfg, tp, s, l, data, rand);
+            res matches Ok(evs) ==> {
+                &&& s2.initial == s.initial
+                &&& s.phase is WaitFinished && s2.phase is Complete ==> exists|i: int| #![trigger evs[i]]
+                    0 <= i < evs.len() && evs[i] is Complete
+                &&& s.phase is Complete ==> s2.handshake == s.handshake
+            }
+        }),
+{
+    hide(spec_step);
+    let z = Seq::<u8>::empty();
+    let s0 = spec_with_reader(s, l, spec_reader(s, l) + data);
+    if data.len() == 0 {
+        assert(spec_reader(s, l) + data =~= spec_reader(s, l));
+    }
+    let at = match spec_expected(s.phase) {
+        Some((lv, _)) => lv == l,
+        None => false,
+    };
+    if at {
+        let ty = spec_expected(s.phase)->Some_0.1;
+        let buf = spec_reader(s0, l);
+        if let Ok(Some(n)) = rfc_next_message(buf, ty) {
+            let s1 = spec_with_reader(s0, l, buf.skip(n as int));
+            let m = buf.take(n as int);
+            lemma_step_facts(cfg, tp, s1, m, rand);
+            lemma_step_events(cfg, tp, s1, m, rand);
+            if let Ok((s2, evs)) = spec_step(cfg, tp, s1, m, rand) {
+                let acc = seq![] + evs;
+                assert(evs[0] is Complete);
+                assert(acc[0] is Complete);
+                lemma_drain_off(cfg, tp, s2, l, rand, acc);
+                assert(spec_drain(cfg, tp, s0, l, rand, seq![]) == (s2, Ok::<Seq<SpecTlsEvent>, u64>(acc)));
+            }
+        }
+    } else {
+        lemma_drain_off(cfg, tp, s0, l, rand, seq![]);
+        if data.len() == 0 {
+            assert(s0 == s);
+        }
+    }
+    let (r2, res) = spec_on_crypto(cfg, tp, s, l, data, rand);
+    if let Ok(evs) = res {
+        assert(data.len() > 0 ==> at);
+        assert((r2, res) == spec_drain(cfg, tp, s0, l, rand, seq![]));
+        assert(r2.initial == s.initial);
+        assert(s.phase is WaitFinished && r2.phase is Complete ==> exists|i: int| #![trigger evs[i]]
+            0 <= i < evs.len() && evs[i] is Complete);
+    }
+}
+
+/// A call that succeeds: `Complete` only if it began past the ClientHello phases, and the parameters if it left them.
 pub proof fn lemma_hello_order(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, l: Level, data: Seq<u8>, rand: Seq<u8>)
     ensures
         ({
             let (s2, res) = spec_on_crypto(cfg, tp, s, l, data, rand);
             res matches Ok(evs) ==> {
                 &&& !past_hello(s.phase) ==> no_complete(evs, 0)
-                &&& !past_hello(s.phase) && past_hello(s2.phase) ==> gives_params(evs, 0)
+                &&& !past_hello(s.phase) && past_hello(s2.phase) ==> gives_params(evs, 0) && gives_keys(evs, 0)
+                &&& past_hello(s.phase) ==> s2.initial == s.initial
+                &&& s.phase is WaitFinished && s2.phase is Complete ==> exists|i: int| #![trigger evs[i]]
+                    0 <= i < evs.len() && evs[i] is Complete
+                &&& s.phase is Complete ==> s2.handshake == s.handshake
                 &&& s2.phase is Complete <==> s.phase is Complete || !no_complete(evs, 0)
             }
         }),
@@ -255,6 +324,7 @@ pub proof fn lemma_hello_order(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServ
         lemma_drain_hello(cfg, tp, spec_with_reader(s, l, spec_reader(s, l) + data), l, rand, seq![]);
     } else if past_hello(s.phase) {
         lemma_drain_finished(cfg, tp, spec_with_reader(s, l, spec_reader(s, l) + data), l, rand);
+        lemma_drain_past(cfg, tp, s, l, data, rand);
     }
 }
 

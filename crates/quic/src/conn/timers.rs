@@ -334,7 +334,7 @@ impl Connection {
         reveal(crate::api::recovery::burst_ok);
         let v = self.rs.view();
         if self.phase_spec() is Open && self.burst_live() && crate::api::recovery::burst_spent(v) {
-            let k = choose|k: PacketKind| #[trigger] crate::api::recovery::rec_flight(v, k);
+            let k = choose|k: PacketKind| #[trigger] crate::api::recovery::rec_timed(v, k, self.complete);
             self.rs.lemma_flight_store(k);
             assert(self.live(k)) by {
                 match k {
@@ -416,6 +416,7 @@ impl Connection {
     /// What a send leaves alone among what the timer terms read, and the Initial CRYPTO stream.
     pub(super) open(super) spec fn tx_fixed(&self, o: Connection) -> bool {
         &&& self.crypto_same(o)
+        &&& self.pns_same(o)
         &&& self.idle == o.idle
         &&& self.local_tp == o.local_tp
         &&& self.peer_tp == o.peer_tp
@@ -443,6 +444,7 @@ impl Connection {
     pub(super) open(super) spec fn tx_timers(&self, o: Connection, t: u64) -> bool {
         &&& self.crypto_same(o)
         &&& self.lc.phase_spec() is Closed || {
+            &&& self.pns_same(o)
             &&& self.lc.phase_spec() == o.lc.phase_spec()
             &&& self.paths.ids() == o.paths.ids()
             &&& self.local_tp == o.local_tp
@@ -531,6 +533,8 @@ impl Connection {
             *self == (Connection { rs: self.rs, pend: self.pend, idle: self.idle, ..o }),
             self.idle.last == o.idle.last || now <= self.idle.last,
             now <= t,
+            // A 1-RTT packet sent before the handshake completes leaves the burst allowance room (docs/design/half-rtt.md).
+            k is OneRtt ==> o.complete || !crate::api::recovery::burst_spent(self.rs_view()->0),
             crate::api::recovery::rec_step_sent(o.rs_view()->0, self.rs_view()->0, k, pn, t, q, size, true, probe),
         ensures
             self.tx_timers(o, now),
@@ -543,7 +547,9 @@ impl Connection {
         assert(v1.rtt == v0.rtt && v1.pto_count == v0.pto_count);
         lemma_pto_max_same(v0, v1, slots(o.paths.ids()), o.peer_mad_spec());
         o.rs.lemma_wf();
-        crate::api::recovery::lemma_burst_sent(v0, v1, k, pn, t, q, size, true, probe);
+        assert(crate::rec_link::store_link(v0, k, crate::sent_store::recs_view(o.rs.store(k).ents())));
+        crate::api::recovery::lemma_burst_sent(v0, v1, k, pn, t, q, size, true, probe, o.complete);
+        assert(lt_ok(o.rs));
         let e = self.ld_env();
         self.lemma_blocked_less(o);
         o.lemma_blocked_less(*self);
@@ -700,6 +706,7 @@ impl Connection {
         &&& o.now <= self.now
         &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.timers_later(t) ==> self.timers_later(t)
         &&& self.crypto_same(o)
+        &&& self.pns_same(o)
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
         // Nothing received: the STREAM backlog does not grow (D13).
         &&& self.rx_measure() <= o.rx_measure()
@@ -2323,6 +2330,16 @@ impl Connection {
     }
 
     /// `burst_timed` of a timeout with a timer due: the allowance is new wherever the connection stays open.
+    /// A timeout processes no packet.
+    proof fn lemma_timeout_pns(o: Connection, c: Connection)
+        requires
+            Connection::moved_timeout(o, c),
+        ensures
+            c.pns_same(o),
+    {
+        reveal(Connection::moved_timeout);
+    }
+
     proof fn lemma_fired_burst(o: Connection, c: Connection, now: u64)
         requires
             o.lc.phase_spec() is Open ==> !o.timers_later(if now > o.now_spec() { now } else { o.now_spec() }),
@@ -2467,6 +2484,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_fired_burst(o, *self, now);
+            Connection::lemma_timeout_pns(o, *self);
         }
     }
 

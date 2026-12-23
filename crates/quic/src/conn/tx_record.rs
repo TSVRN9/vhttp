@@ -278,7 +278,7 @@ impl Connection {
     pub(super) open(super) spec fn unrec_at(&self, s: Seq<SpecOutPacket>, i: int) -> bool {
         let (p, k) = (s[i], s[i].kind);
         let st = self.rs.store(k);
-        &&& self.live(k)
+        &&& self.tx_live(k)
         &&& out_packet_sized(p)
         &&& p.frames.len() <= MAX_REC_FRAMES
         &&& p.pn + 1 == st.next_pn_spec()
@@ -329,7 +329,7 @@ impl Connection {
             self.pend@ == o.pend@,
             self.out_log@ == o.out_log@,
             self.paths == o.paths,
-            self.live_i == o.live_i && self.live_h == o.live_h && self.complete == o.complete,
+            self.live_i == o.live_i && self.live_h == o.live_h && self.complete == o.complete && self.tx_open() == o.tx_open(),
         ensures
             self.unrec(s),
     {
@@ -371,8 +371,8 @@ impl Connection {
             o.unrec(s),
             kinds_to(s, sp(k)),
             p.kind == k,
-            o.live(k),
-            self.live_i == o.live_i && self.live_h == o.live_h && self.complete == o.complete,
+            o.tx_live(k),
+            self.live_i == o.live_i && self.live_h == o.live_h && self.complete == o.complete && self.tx_open() == o.tx_open(),
             rs_pn(o.rs, self.rs, k),
             p.pn + 1 == self.rs.store(k).next_pn_spec(),
             self.out_log@ == o.out_log@,
@@ -411,8 +411,8 @@ impl Connection {
             o.unrec(s),
             kinds_to(s, sp(k)),
             p.kind == k,
-            o.live(k),
-            self.live_i == o.live_i && self.live_h == o.live_h && self.complete == o.complete,
+            o.tx_live(k),
+            self.live_i == o.live_i && self.live_h == o.live_h && self.complete == o.complete && self.tx_open() == o.tx_open(),
             rs_pn(o.rs, self.rs, k),
             p.pn + 1 == self.rs.store(k).next_pn_spec(),
             self.out_log@ == o.out_log@,
@@ -447,8 +447,8 @@ impl Connection {
             c.unrec(s),
             kinds_to(s, sp(k)),
             v.kind == k,
-            c.live(k),
-            self.live_i == c.live_i && self.live_h == c.live_h && self.complete == c.complete,
+            c.tx_live(k),
+            self.live_i == c.live_i && self.live_h == c.live_h && self.complete == c.complete && self.tx_open() == c.tx_open(),
             v.pn == c.sent(k).next_pn_spec(),
             self.sent(k).next_pn_spec() == v.pn + 1,
             rs_pn(c.rs, self.rs, k),
@@ -480,6 +480,9 @@ impl Connection {
         ensures
             self.built_ok(o, s),
     {
+        assert(self.tx_open() == c.tx_open()) by {
+            reveal(Connection::tx_frame);
+        }
         Connection::lemma_tx_levels(c, *self);
         Connection::lemma_pns_sent(*self, c);
         Connection::lemma_stx_writes(c, *self);
@@ -616,7 +619,7 @@ impl Connection {
             Connection::rec_mid(o, c, s, i),
             elic(s[i]),
             c.paths == o.paths,
-            c.live_i == o.live_i && c.live_h == o.live_h && c.complete == o.complete,
+            c.live_i == o.live_i && c.live_h == o.live_h && c.complete == o.complete && c.tx_open() == o.tx_open(),
             c.paths.has(c.paths.active_spec()),
             c.out_log@ == o.out_log@,
         ensures
@@ -627,13 +630,19 @@ impl Connection {
         reveal(Connection::rec_mid);
         assert(o.unrec_at(s, i));
         lemma_flight_room(s, i);
+        if s[i].kind is OneRtt && !o.complete {
+            let (v0, v1, q) = (o.rs.view(), c.rs.view(), path_slot(o.paths.active_spec()));
+            assert(send_room_spec(v0, q) >= 2 * MAX_DATAGRAM);
+            assert(v1.records_total == v0.records_total);
+            assert(send_room_spec(v1, q) + flight_len(s.take(i)) >= send_room_spec(v0, q));
+        }
     }
 
     /// What `commit_record_b` needs of packet `p`, to send on `q` (`pd`: as a path datagram, never a probe).
     pub(super) open(super) spec fn unrec_fits(&self, p: SpecOutPacket, q: PathId, pd: bool) -> bool {
         let (st, v) = (self.rs.store(p.kind), self.rs.view());
         &&& self.paths.has(q)
-        &&& self.live(p.kind)
+        &&& self.tx_live(p.kind)
         &&& elic(p)
         &&& out_packet_sized(p)
         &&& out_packet_len(p) <= MAX_DATAGRAM
@@ -646,6 +655,8 @@ impl Connection {
         &&& v.space_gen[sp(p.kind)] == 0
         &&& v.records_total < MAX_RECORDS
         &&& !pd && v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= send_room_spec(v, path_slot(q))
+        // Before the handshake completes a 1-RTT packet leaves the burst allowance room (`rec_room_ok`).
+        &&& p.kind is OneRtt ==> self.complete || out_packet_len(p) + MAX_DATAGRAM <= send_room_spec(v, path_slot(q))
     }
 
     /// Packet `i` recorded.
@@ -861,6 +872,7 @@ impl Connection {
         if is_ack_eliciting(p.frames.as_slice()) {
             let ghost c = *self;
             proof {
+                Connection::lemma_tx_levels(o, c);
                 c.lemma_active_flight();
                 Connection::lemma_mid_ready(o, c, s, i as int);
             }
@@ -880,6 +892,7 @@ impl Connection {
                 assert(self.recv(PacketKind::OneRtt) == c.recv(PacketKind::OneRtt));
                 Connection::lemma_tx_frame_trans(o, c, *self);
                 self.lemma_tx_trans(c, o, now);
+                Connection::lemma_tx_levels(c, *self);
                 Connection::lemma_ended_same(c, *self);
                 Connection::lemma_stx_cut(c, *self);
                 Connection::lemma_stx_in_trans(o, c, *self);

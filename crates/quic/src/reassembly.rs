@@ -53,6 +53,84 @@ pub open spec fn rfc_prefix(m: Map<nat, u8>, n: nat) -> Seq<u8> {
     Seq::new(n, |i: int| m[i as nat])
 }
 
+/// `s` is the start of the stream the frames `ins` carry: every byte of it arrived, and is the first that did at its offset.
+pub open spec fn rfc_carries(ins: Seq<(nat, Seq<u8>)>, s: Seq<u8>) -> bool {
+    forall|p: nat| p < s.len() ==> #[trigger] rfc_received(ins).contains_key(p) && rfc_received(ins)[p] == s[p as int]
+}
+
+/// `n` is the frames `o` and later ones.
+pub open spec fn frames_grown(o: Seq<(nat, Seq<u8>)>, n: Seq<(nat, Seq<u8>)>) -> bool {
+    &&& o.len() <= n.len()
+    &&& forall|i: int| 0 <= i < o.len() ==> n[i] == #[trigger] o[i]
+}
+
+pub proof fn lemma_grown_trans(a: Seq<(nat, Seq<u8>)>, b: Seq<(nat, Seq<u8>)>, c: Seq<(nat, Seq<u8>)>)
+    requires
+        frames_grown(a, b),
+        frames_grown(b, c),
+    ensures
+        frames_grown(a, c),
+{
+    assert forall|i: int| 0 <= i < a.len() implies c[i] == #[trigger] a[i] by {
+        assert(b[i] == a[i]);
+    }
+}
+
+/// A byte that arrived is not changed by later frames.
+pub proof fn lemma_received_grown(o: Seq<(nat, Seq<u8>)>, n: Seq<(nat, Seq<u8>)>)
+    requires
+        frames_grown(o, n),
+    ensures
+        forall|p: nat| #[trigger] rfc_received(o).contains_key(p) ==> rfc_received(n).contains_key(p) && rfc_received(n)[p]
+            == rfc_received(o)[p],
+    decreases n.len(),
+{
+    if o.len() < n.len() {
+        let m = n.drop_last();
+        assert(frames_grown(o, m)) by {
+            assert forall|i: int| 0 <= i < o.len() implies m[i] == #[trigger] o[i] by {
+                assert(n[i] == o[i]);
+            }
+        }
+        lemma_received_grown(o, m);
+        lemma_received_push(m, n.last().0, n.last().1);
+        assert(m.push((n.last().0, n.last().1)) =~= n);
+        assert forall|p: nat| #[trigger] rfc_received(o).contains_key(p) implies rfc_received(n).contains_key(p)
+            && rfc_received(n)[p] == rfc_received(o)[p] by {
+            assert(rfc_received(m).contains_key(p));
+            assert(rfc_received(n).contains_key(p));
+        }
+    } else {
+        assert(o =~= n);
+    }
+}
+
+/// `rfc_carries` under later frames, and past `d`, the next bytes that arrived.
+pub proof fn lemma_carries_next(o: Seq<(nat, Seq<u8>)>, n: Seq<(nat, Seq<u8>)>, s: Seq<u8>, d: Seq<u8>)
+    requires
+        rfc_carries(o, s),
+        frames_grown(o, n),
+        d == rfc_prefix(rfc_received(o), s.len() + d.len()).subrange(s.len() as int, (s.len() + d.len()) as int),
+        forall|p: nat| s.len() <= p < s.len() + d.len() ==> #[trigger] rfc_received(o).contains_key(p),
+    ensures
+        rfc_carries(n, s),
+        rfc_carries(n, s + d),
+{
+    lemma_received_grown(o, n);
+    assert(forall|p: nat| p < s.len() ==> #[trigger] rfc_received(o).contains_key(p) && rfc_received(o)[p] == s[p as int]);
+    assert forall|p: nat| p < (s + d).len() implies #[trigger] rfc_received(n).contains_key(p) && rfc_received(n)[p] == (s
+        + d)[p as int] by {
+        assert(rfc_received(o).contains_key(p));
+        if p >= s.len() {
+            let q = rfc_prefix(rfc_received(o), s.len() + d.len());
+            assert(q.subrange(s.len() as int, (s.len() + d.len()) as int)[p - s.len()] == q[p as int]);
+        }
+    }
+    assert forall|p: nat| p < s.len() implies #[trigger] rfc_received(n).contains_key(p) && rfc_received(n)[p] == s[p as int] by {
+        assert(rfc_received(o).contains_key(p));
+    }
+}
+
 /// One step of `rfc_received`.
 pub proof fn lemma_received_push(ins: Seq<(nat, Seq<u8>)>, o: nat, d: Seq<u8>)
     ensures
