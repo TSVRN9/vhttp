@@ -304,6 +304,7 @@ pub proof fn lemma_tick(old: SpecServer, e: Ev, new: SpecServer, w: World) -> (w
         world_ok(new, w2),
         grows(w.ls, w2.ls),
         w2.who == w.who,
+        w2.owner == w.owner,
         w2.ls.len() == w.ls.len(),
         forall|j: int| 0 <= j < w.ls.len() ==> #[trigger] w2.ls[j] == if over(w.ls[j]) {
             w.ls[j]
@@ -428,6 +429,7 @@ pub proof fn lemma_touch(old: SpecServer, new: SpecServer, w: World, c: ConnId, 
         world_ok(new, w2),
         grows(w.ls, w2.ls),
         w2.who == w.who,
+        w2.owner == owned(w.owner, old.hist.len() as int, new.hist.len() as int, w.who[c]),
         w2.ls == w.ls.update(w.who[c], more(w.ls[w.who[c]], xs)),
 {
     let k = w.who[c];
@@ -467,6 +469,7 @@ pub proof fn lemma_gone(old: SpecServer, new: SpecServer, w: World, c: ConnId) -
         world_ok(new, w2),
         grows(w.ls, w2.ls),
         w2.who == w.who.remove(c),
+        w2.owner == w.owner,
         w2.ls == w.ls.update(w.who[c], more(w.ls[w.who[c]], seq![Act::Gone])),
 {
     let k = w.who[c];
@@ -510,6 +513,8 @@ pub proof fn lemma_born(old: SpecServer, new: SpecServer, w: World, c: ConnId, l
         world_ok(new, w2),
         grows(w.ls, w2.ls),
         w2.who == w.who.insert(c, w.ls.len() as int),
+        w2.owner == w.owner.insert(old.hist.len() as int, w.ls.len() as int),
+        w.owner.submap_of(w2.owner),
         w2.ls == w.ls.push(l),
 {
     let n = old.hist.len() as int;

@@ -67,6 +67,10 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 44. **An exec fn's end in its own fn, the old state passed as a ghost.** When: `assume(false)` (move 29) shows no one statement dear but a long `ensures`, each clause adding
     its part. Move: a private fn for what follows the last effect, that takes `Ghost(s): Ghost<Self>` and has the same clauses word for word, its `requires` the invariant of `s` and
     the last callees' ensures. `shell::server::Server::turn` 7.7M (seed 3) to 1.9M, its end `turned` 2.0M (seed 0); `spinoff_prover` alone had made it 7.4M from 6.3M.
+45. **Two logs of one run: compare what both keep, and move the clauses over once.** When: a statement folds over its own list (acts) and the code's invariant folds over another
+    (a log), with entries the other lacks. Move: a `norm` that drops those and blanks the fields no fold reads; prove each fold blind to it, by induction, once; then carry one opaque
+    equation (`norm(raw(acts)) == norm(log)`) through the steps, never the clauses. `shell::heard_fold`, `heard_step::told_by`. A lemma that ran out there (`lemma_keys`, 98% of
+    the cap in dev, seed 0) needed one lemma per arm of its `match`, the folds out of sight: 14%.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

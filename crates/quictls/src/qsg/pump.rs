@@ -455,7 +455,7 @@ pub open spec fn crypto_post(v1: SpecQuicServer, v2: SpecQuicServer) -> bool {
 #[verifier::opaque]
 pub open spec fn refeed_post2(v2: SpecQuicServer, v3: SpecQuicServer, refed: bool) -> bool {
     &&& refed ==> refeed_kept(v2, v3)
-    &&& !refed ==> m_kept(v2, v3) && v3 == (SpecQuicServer { stash: v3.stash, ..v2 })
+    &&& !refed ==> m_kept(v2, v3) && v3 == (SpecQuicServer { stash: v3.stash, ..v2 }) && (v3.stash == v2.stash || v3.stash is None)
     // N7 (COORD-R3b): at most the stash's path more, the stash then gone.
     &&& qs_paths(v3).subset_of(qs_paths(v2))
 }
@@ -667,6 +667,9 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     lemma_pump_tls(v1, v2, v3, now, r);
     lemma_pump_heard(v1, v2, v3, now, r);
     assert(kp_ok(v4));
+    assert(v4.stash == v0.stash || v4.stash is None) by {
+        reveal(refeed_post2);
+    }
     super::paths::lemma_pump_paths(v0, va, v1, v2, v3, v4, drained, refed, ev);
     assert(pump_chals(v0, now, r, v4, v2, v3));
     if v0.h3s.conn.v_phase_spec() is Open {

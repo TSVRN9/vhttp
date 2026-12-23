@@ -359,6 +359,7 @@ proof fn lemma_fill(old: SpecServer, new: SpecServer, w: World, w2: World, ch: C
     }
     lemma_grows_trans(w.ls, w2.ls, f.ls);
     assert(new.hist.take(new.hist.len() as int) =~= new.hist);
+    crate::heard_step::lemma_heard_filled(new, w2, f);
     lemma_all_sent_more(new.hist, new.hist, new.cfg, w2.ls, f.ls);
     assert forall|j: int| 0 <= j < f.ls.len() implies said_all(#[trigger] f.ls[j]) && out_formed(f.ls[j]) by {
         if led(w2, j) {
@@ -589,7 +590,7 @@ spec fn led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, r
     &&& grows(w.ls, f.ls)
     &&& f.who == w2.who
     &&& f.ls.len() == w2.ls.len()
-    &&& forall|j: int| 0 <= j < f.ls.len() ==> (#[trigger] f.ls[j]).acts == w2.ls[j].acts
+    &&& forall|j: int| 0 <= j < f.ls.len() ==> (#[trigger] f.ls[j]).acts == w2.ls[j].acts && f.ls[j].tp == w2.ls[j].tp
     &&& chals_told(new, f, r.1, b2)
     &&& toks_told(new, f, r.2, b2)
 }
@@ -645,7 +646,7 @@ proof fn lemma_led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: W
     reveal(led_on);
     let f = filled(new, w2, ch, tk);
     assert(f.who == w2.who && f.ls.len() == w2.ls.len());
-    assert forall|j: int| 0 <= j < f.ls.len() implies (#[trigger] f.ls[j]).acts == w2.ls[j].acts && f.ls[j].tokens == given_of(tk, j) by {
+    assert forall|j: int| 0 <= j < f.ls.len() implies (#[trigger] f.ls[j]).acts == w2.ls[j].acts && f.ls[j].tp == w2.ls[j].tp && f.ls[j].tokens == given_of(tk, j) by {
         assert(f.ls[j] == fill_one(new, w2, ch, tk, j));
     }
     assert(toks_told(new, f, tk, b2));

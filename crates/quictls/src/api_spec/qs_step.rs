@@ -416,6 +416,8 @@ pub open spec fn pump_step(
     // The log stays one the RFC allows: its new packets are the stash's, its new calls of TLS drew `r.tls`.
     &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
     &&& log_by(old.log, new.log, stashed(old), r.tls)
+    // No datagram is kept but the one kept before.
+    &&& new.stash == old.stash || new.stash is None
     // Open never comes back.
     &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
