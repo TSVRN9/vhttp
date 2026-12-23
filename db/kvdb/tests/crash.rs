@@ -290,7 +290,7 @@ fn ask<D: Disk>(db: &mut Sql<D>, c: usize, sql: &str) -> String {
     match db.run(c, sql.as_bytes(), &vec![]) {
         Ok(Out::Done) => "done".into(),
         Ok(Out::Count(n)) => format!("{n}"),
-        Ok(Out::Rows(_, rows)) => {
+        Ok(Out::Rows(_, rows)) | Ok(Out::Returned(_, rows)) => {
             let one = |v: &Value| match v {
                 Val::Null => "null".into(),
                 Val::Bool(b) => b.to_string(),
