@@ -26,11 +26,11 @@ use crate::fair::{asks_of, backlog_served, lemma_run_in, placed, run_at, run_in,
 use crate::taken::{datagrams_ok, lemma_datagrams};
 use crate::units_g::qsg_needs::ShippedUnits;
 use byteq::budget::{mint, tick, Budget};
-use loader::load::args::args;
+use loader::load::args::args_x;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::args::{lemma_args_in, spec_args};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::{allowed_load_err, config_of, spec_listen, tot};
+use loader::load::{allowed_load_err, config_of, lemma_tot_ge, spec_listen, tot};
 use loader::load::{listen, LoadErr};
 
 verus! {
@@ -479,15 +479,35 @@ pub proof fn lemma_allowed_start_err_rejects(argv: Strs, calls: Seq<Call>)
 // Start-up
 // =====================================================================================================================
 
+/// `read_file`'s ticks for a file of `n` bytes, less its path: a unit a byte, one a read that got some, one for the last, one
+/// for the open, and the wipe.
+pub open spec fn c_read_file(n: nat) -> nat {
+    2 * n + 2 + CHUNK as nat
+}
+
+/// `start`'s ticks: the arguments read for the files' names and once more by `listen`, a slot an argument, two files and
+/// their paths.
+pub open spec fn x_start(argv: Strs) -> nat {
+    25 * argv.len() + 8 * tot(argv) + 4 + 2 * c_read_file(MAX_FILE as nat)
+}
+
 /// The whole file at `path`: exactly the bytes the reads returned up to the one that returned none.
-fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Option<i64>>, Ghost<(i32, Strs)>))
+fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: (
+    Result<Vec<u8>, Option<i64>>,
+    Ghost<(i32, Strs)>,
+))
+    requires
+        old(b).n() >= path@.len() + c_read_file(MAX_FILE as nat),
     ensures
+        0 <= old(b).n() - final(b).n() <= path@.len() + c_read_file(MAX_FILE as nat),
+        r.0 matches Ok(f) ==> old(b).n() - final(b).n() <= path@.len() + c_read_file(f@.len()),
         r.0 matches Ok(b) ==> b@ == joined(r.1@.1) && final(h).log() == old(h).log() + file_calls(path@, r.1@.0, r.1@.1),
         r.0 matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
             == old(h).log() && allowed_file_err(path@, final(h).log().skip(old(h).log().len() as int), e),
 {
     let ghost l0 = h.log();
-    let r = h.open(path);
+    let r = h.open_file(path, Tracked(b));
+    let ghost b0 = b.n();
     if r < 0 || r > i32::MAX as i64 {
         proof {
             assert(h.log().take(l0.len() as int) =~= l0);
@@ -499,11 +519,18 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
     // at its full length from the start: no growing buffer leaves a copy of the key behind
     let mut out: Vec<u8> = Vec::with_capacity(MAX_FILE);
     let mut buf = [0u8; CHUNK];
+    // the wipe of `buf`, a unit a byte
+    tick(Tracked(b), CHUNK as u64);
+    let ghost b1 = b.n();
     let ghost mut c: Strs = Seq::empty();
     let ghost first = seq![Call::Open { path: path@, fd: r }];
     assert(h.log() =~= l0 + first + c.map_values(|b: Seq<u8>| Call::Read { fd, got: b }));
     loop
         invariant
+            b1 >= 2 * MAX_FILE + 1,
+            0 <= b1 - b.n() <= 2 * out@.len(),
+            b0 == b1 + CHUNK,
+            old(b).n() == b0 + path@.len() + 1,
             out@.len() <= MAX_FILE,
             out@ == joined(c),
             l0 == old(h).log(),
@@ -511,6 +538,7 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
             h.log() == l0 + first + c.map_values(|b: Seq<u8>| Call::Read { fd, got: b }),
         decreases MAX_FILE - out@.len(),
     {
+        tick(Tracked(b), 1);
         let n = h.read(fd, &mut buf);
         if n < 0 || n > CHUNK as i64 {
             h.close_fd(fd);
@@ -547,14 +575,18 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
             return (Err(None), Ghost((fd, c)));
         }
         let ghost o0 = out@;
+        let ghost b2 = b.n();
         let mut i: usize = 0;
         while i < n
             invariant
+                b2 >= n,
+                b2 - b.n() == i,
                 i <= n <= CHUNK,
                 o0.len() + n <= MAX_FILE,
                 out@ == o0 + buf@.take(i as int),
             decreases n - i,
         {
+            tick(Tracked(b), 1);
             out.push(buf[i]);
             i += 1;
             assert(out@ =~= o0 + buf@.take(i as int));
@@ -758,8 +790,11 @@ proof fn lemma_key_failed(l0: Seq<Call>, l1: Seq<Call>, l: Seq<Call>, cert: Seq<
 }
 
 /// The files as the loader takes them, one per argument (`n`): the certificate's at `ci`, the key's at `ki`, the rest empty.
-fn place(cert: Vec<u8>, key: Vec<u8>, ci: usize, ki: usize, n: usize) -> (files: Vec<Vec<u8>>)
+fn place(cert: Vec<u8>, key: Vec<u8>, ci: usize, ki: usize, n: usize, Tracked(b): Tracked<&mut Budget>) -> (files: Vec<Vec<u8>>)
+    requires
+        old(b).n() >= n,
     ensures
+        old(b).n() - final(b).n() == n,
         files@.len() == n,
         forall|j: int| 0 <= j < n ==> (#[trigger] files@[j])@ == if j == ci {
             cert@
@@ -777,6 +812,8 @@ fn place(cert: Vec<u8>, key: Vec<u8>, ci: usize, ki: usize, n: usize) -> (files:
     while i < n
         invariant
             i <= n,
+            old(b).n() >= n,
+            old(b).n() - b.n() == i,
             files@.len() == i,
             i <= ci ==> (cert matches Some(b) && b@ == cb),
             i <= ki ==> (key matches Some(b) && b@ == kb),
@@ -789,6 +826,7 @@ fn place(cert: Vec<u8>, key: Vec<u8>, ci: usize, ki: usize, n: usize) -> (files:
             },
         decreases n - i,
     {
+        tick(Tracked(b), 1);
         let f = if i == ci {
             cert.take()
         } else if i == ki {
@@ -821,14 +859,14 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
 {
     let ghost l0 = h.log();
     let ghost sa = strs(argv@);
-    let a = match args(argv.as_slice()).0 {
+    let Tracked(mut lb) = mint(Ghost(x_start(sa)));
+    let a = match args_x(argv.as_slice(), Tracked(&mut lb)) {
         Some(a) => a,
         None => {
             return Err(Refusal::Load(LoadErr::Usage));
         },
     };
-    let Tracked(mut lb) = mint(Ghost(6 * tot(sa) + 4));
-    let at = match listen(argv.as_slice(), Tracked(&mut lb)).0 {
+    let at = match listen(argv.as_slice(), Tracked(&mut lb)) {
         Some(at) => at,
         None => {
             return Err(Refusal::Load(LoadErr::Address));
@@ -837,8 +875,10 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
     let n = argv.len();
     proof {
         lemma_args_in(sa);
+        lemma_tot_ge(sa, a.cert as int);
+        lemma_tot_ge(sa, a.key as int);
     }
-    let (cert, Ghost(cg)) = read_file(h, &argv[a.cert]);
+    let (cert, Ghost(cg)) = read_file(h, &argv[a.cert], Tracked(&mut lb));
     let cert = match cert {
         Ok(b) => b,
         Err(r) => {
@@ -850,7 +890,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
         },
     };
     let ghost l1 = h.log();
-    let (key, Ghost(kg)) = read_file(h, &argv[a.key]);
+    let (key, Ghost(kg)) = read_file(h, &argv[a.key], Tracked(&mut lb));
     let key = match key {
         Ok(b) => b,
         Err(r) => {
@@ -889,7 +929,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
             return Err(e);
         },
     };
-    let files = place(cert, key, a.cert, a.key, n);
+    let files = place(cert, key, a.cert, a.key, n, Tracked(&mut lb));
     let ghost calls = file_calls(argv@[a.cert as int]@, cg.0, cg.1) + file_calls(argv@[a.key as int]@, kg.0, kg.1) + socket_calls(
         sock,
         at,
@@ -1313,39 +1353,62 @@ impl<S: Sys> Io for Host<S> {
 // =====================================================================================================================
 
 /// `-n` in decimal: an errno, or whatever else the call returned, held at 0.
-fn put_errno(out: &mut Vec<u8>, r: i64) {
+fn put_errno(out: &mut Vec<u8>, r: i64, Tracked(b): Tracked<&mut Budget>)
+    requires
+        old(b).n() >= 40,
+    ensures
+        0 <= old(b).n() - final(b).n() <= 40,
+{
     let mut n: u64 = if r < 0 && r > i64::MIN {
         (-r) as u64
     } else {
         0
     };
-    let mut b = [0u8; 20];
+    let mut d = [0u8; 20];
     let mut k: usize = 20;
     loop
         invariant
             k <= 20,
+            old(b).n() >= 40,
+            old(b).n() - b.n() == 20 - k,
         decreases k,
     {
         if k == 0 {
             break ;
         }
+        tick(Tracked(b), 1);
         k -= 1;
-        b[k] = 48 + (n % 10) as u8;
+        d[k] = 48 + (n % 10) as u8;
         n = n / 10;
         if n == 0 {
             break ;
         }
     }
     while k < 20
+        invariant
+            k <= 20,
+            old(b).n() >= 40,
+            0 <= old(b).n() - b.n() <= 20 + k,
         decreases 20 - k,
     {
-        out.push(b[k]);
+        tick(Tracked(b), 1);
+        out.push(d[k]);
         k += 1;
     }
 }
 
+/// `refusal_line`'s ticks: the argument it names, an errno's digits.
+pub open spec fn c_refusal(e: Refusal, argv: Seq<Vec<u8>>) -> nat {
+    40 + if e is File && e->i < argv.len() { argv[e->i as int]@.len() } else { 0 }
+}
+
 /// The line that tells the operator why the server does not start.
-fn refusal_line(e: &Refusal, argv: &Vec<Vec<u8>>) -> (v: Vec<u8>) {
+fn refusal_line(e: &Refusal, argv: &Vec<Vec<u8>>, Tracked(b): Tracked<&mut Budget>) -> (v: Vec<u8>)
+    requires
+        old(b).n() >= c_refusal(*e, argv@),
+    ensures
+        0 <= old(b).n() - final(b).n() <= c_refusal(*e, argv@),
+{
     let mut v: Vec<u8> = Vec::new();
     v.extend_from_slice(b"server: ");
     match e {
@@ -1353,31 +1416,34 @@ fn refusal_line(e: &Refusal, argv: &Vec<Vec<u8>>) -> (v: Vec<u8>) {
         Refusal::File { i, r } => {
             v.extend_from_slice(b"cannot read ");
             if *i < argv.len() {
+                if argv[*i].len() > 0 {
+                    tick(Tracked(b), argv[*i].len() as u64);
+                }
                 v.extend_from_slice(argv[*i].as_slice());
             }
             match r {
                 Some(r) => {
                     v.extend_from_slice(b": errno ");
-                    put_errno(&mut v, *r);
+                    put_errno(&mut v, *r, Tracked(b));
                 },
                 None => v.extend_from_slice(b": longer than 1 MiB"),
             }
         },
         Refusal::Socket(r) => {
             v.extend_from_slice(b"cannot make a UDP socket: errno ");
-            put_errno(&mut v, *r);
+            put_errno(&mut v, *r, Tracked(b));
         },
         Refusal::Option(r) => {
             v.extend_from_slice(b"cannot set the socket's options (don't fragment, IPv4 peers): errno ");
-            put_errno(&mut v, *r);
+            put_errno(&mut v, *r, Tracked(b));
         },
         Refusal::Bind(r) => {
             v.extend_from_slice(b"cannot bind the address: errno ");
-            put_errno(&mut v, *r);
+            put_errno(&mut v, *r, Tracked(b));
         },
         Refusal::Signals(r) => {
             v.extend_from_slice(b"cannot watch for SIGTERM and SIGINT: errno ");
-            put_errno(&mut v, *r);
+            put_errno(&mut v, *r, Tracked(b));
         },
     }
     v.push(10);
@@ -1442,7 +1508,8 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
         Ok(x) => x,
         Err(e) => {
             let ghost l1 = h.log();
-            h.write(2, refusal_line(&e, &argv).as_slice());
+            let Tracked(mut wb) = mint(Ghost(c_refusal(e, argv@)));
+            h.write(2, refusal_line(&e, &argv, Tracked(&mut wb)).as_slice());
             let ghost l = h.log();
             proof {
                 assert(l1[0] == l1.take(1)[0]);
@@ -1468,7 +1535,8 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     }
     let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), files.as_slice(), true, &mut io, &mut cfg, Tracked(&mut sb));
     // the key file's octets are done with (tr-43): the configuration has its own key
-    let _ = loader::load::forget_files(&mut files);
+    let Tracked(mut fb) = mint(Ghost(files@.len() + tot(files.deep_view())));
+    loader::load::forget_files(&mut files, Tracked(&mut fb));
     let ghost (sock, sig) = (io.t.sock(), io.t.sig());
     let _ = io.t.history();
     match booted {
@@ -1492,7 +1560,9 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
             (1, io.t.history())
         },
         Err(Some(e)) => {
-            io.t.write(refusal_line(&Refusal::Load(e), &argv).as_slice());
+            let e2 = Refusal::Load(e);
+            let Tracked(mut wb) = mint(Ghost(c_refusal(e2, argv@)));
+            io.t.write(refusal_line(&e2, &argv, Tracked(&mut wb)).as_slice());
             let ghost l = io.t.log();
             proof {
                 assert(b.ok(sock, sig) && turned(b.log(), l, sock) && allowed_load_err(b.argv, b.files, e));

@@ -28,7 +28,7 @@ use crate::rel::views;
 use crate::sem::{callee_of, drop_row, inst_body, inst_idx, adt_row, proj_ty, rigid};
 use crate::policy::{split_exec, starts_pub, sub};
 #[cfg(verus_keep_ghost)]
-use crate::policy::split;
+use crate::policy::{split, starts};
 use crate::pipeline::cat;
 use crate::schema::decode;
 #[cfg(verus_keep_ghost)]
@@ -918,8 +918,14 @@ fn solve(gs: &Vec<Vec<Node>>, lv: &Vec<Vec<bool>>, ord: &Vec<usize>, k1: u64) ->
 /// `bound K1 K0`.
 pub open spec fn bound_line(k1: nat, k0: nat) -> Seq<u8> { b"bound "@ + digits(k1) + b" "@ + digits(k0) }
 
-/// Every `root` line's instances, and there is one, keep `ctl_ok`.
+/// `l` is a `root` line that names an instance of the dump.
+pub open spec fn met(m: MirCrate, l: Seq<u8>) -> bool {
+    exists|i: int| 0 <= i < m.insts@.len() && listed(seq![l], b"root "@, #[trigger] m.insts@[i])
+}
+
+/// Every `root` line's instances keep `ctl_ok`; there is one, and no `root` line names nothing (a renamed fn is not lost).
 pub open spec fn roots_ok(m: MirCrate, ls: Seq<Seq<u8>>, k1: nat, k0: nat) -> bool {
+    &&& forall|k: int| 0 <= k < ls.len() && starts(#[trigger] ls[k], b"root "@) ==> met(m, ls[k])
     &&& exists|i: int| 0 <= i < m.insts@.len() && listed(ls, b"root "@, #[trigger] m.insts@[i])
     &&& forall|i: int| 0 <= i < m.insts@.len() && listed(ls, b"root "@, #[trigger] m.insts@[i]) ==> ctl_ok(m, ls, i as nat, k1, k0)
 }
@@ -1001,6 +1007,39 @@ fn roots(m: &MirCrate, ls: &Vec<Vec<u8>>) -> (r: Vec<usize>)
         i += 1;
     }
     r
+}
+
+/// The first `root` line that names nothing.
+fn unmet(m: &MirCrate, ls: &Vec<Vec<u8>>) -> (r: Option<usize>)
+    ensures
+        r is None ==> forall|k: int| 0 <= k < ls@.len() && starts(#[trigger] views(ls@)[k], b"root "@) ==> met(*m, views(ls@)[k]),
+        r matches Some(k) ==> k < ls@.len(),
+{
+    let mut k: usize = 0;
+    while k < ls.len()
+        invariant
+            k <= ls@.len(),
+            forall|z: int| 0 <= z < k && starts(#[trigger] views(ls@)[z], b"root "@) ==> met(*m, views(ls@)[z]),
+        decreases ls.len() - k,
+    {
+        if starts_pub(&ls[k], b"root ") {
+            let mut one: Vec<Vec<u8>> = Vec::new();
+            one.push(join2(ls[k].as_slice(), b""));
+            assert(views(one@) =~= seq![views(ls@)[k as int]]) by { assert(one@[0]@ =~= ls@[k as int]@); }
+            let mut i: usize = 0;
+            while i < m.insts.len() && !x_listed(&one, b"root ", &m.insts[i])
+                invariant
+                    i <= m.insts@.len(),
+                decreases m.insts.len() - i,
+            {
+                i += 1;
+            }
+            if i == m.insts.len() { return Some(k); }
+            assert(met(*m, views(ls@)[k as int]));
+        }
+        k += 1;
+    }
+    None
 }
 
 /// The graphs of every instance entered from `roots`.
@@ -1102,6 +1141,7 @@ pub fn ctl_pipeline(dump: &[u8], rows: &[u8]) -> (r: Result<(Vec<u8>, bool), Vec
     let (k1, k0) = match bound(&lv) { Some(x) => x, None => return Err(cat(b"rows: no line `bound K1 K0`", b"")) };
     let rs = roots(&m, &lv);
     if rs.len() == 0 { return Err(cat(b"rows: no `root` line names an instance", b"")); }
+    if let Some(k) = unmet(&m, &lv) { return Err(cat(b"rows: names nothing in the dump: ", lv[k].as_slice())); }
     let en = enters(&m, &lv);
     let gs = graphs(&m, &tb, Ghost(ls), &en, &rs);
     let al = lives(&gs);

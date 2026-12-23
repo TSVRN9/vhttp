@@ -265,6 +265,30 @@ pub fn flat_owners(Tracked(b): Tracked<&mut Budget>, l: byteq::list::List<Vec<u8
     tick(Tracked(b), 1);
 }
 
+/// Refused: the same of a `CapVec` (its `Owner` mark).
+#[inline(never)]
+pub fn flat_slots(Tracked(b): Tracked<&mut Budget>, l: byteq::capvec::CapVec<byteq::capvec::CapVec<u8>>)
+    requires old(b).n() >= 1,
+{
+    tick(Tracked(b), 1);
+}
+
+/// Accepted: an emptied list (`byteq::drops`).
+#[inline(never)]
+pub fn paid_emptied(Tracked(b): Tracked<&mut Budget>, v: Vec<Vec<u8>>)
+    requires old(b).n() >= v@.len(),
+{
+    let mut v = v;
+    while v.len() > 0
+        invariant b.n() >= v@.len(),
+        decreases v@.len(),
+    {
+        tick(Tracked(b), 1);
+        let _x = v.pop();
+    }
+    byteq::drops::emptied(v);
+}
+
 /// Not refused yet: a library fn's fill, which nothing ticks (the `open` rows, carryover cat-C15-semantic-cost).
 #[inline(never)]
 pub fn flat_fill(Tracked(b): Tracked<&mut Budget>, n: usize) -> (r: Vec<u8>)

@@ -365,7 +365,7 @@ pub open spec fn c_ser_cert(cs: Seq<Seq<u8>>) -> nat {
 }
 
 /// Each entry takes at least its two length fields.
-pub(crate) proof fn lemma_entries_ge(cs: Seq<Seq<u8>>)
+proof fn lemma_entries_ge(cs: Seq<Seq<u8>>)
     ensures
         spec_cert_entries_bytes(cs).len() >= 5 * cs.len(),
     decreases cs.len(),

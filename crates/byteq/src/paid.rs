@@ -131,6 +131,31 @@ impl Room<u8> {
     }
 }
 
+/// `Room::push` for a byte that may be secret. A plain fn, since a label (`#[ct::secret]`) is matched by the fn's name and a
+/// generic type's method has none of its own.
+#[ct::secret(w, x)]
+pub fn push_ct(w: &mut Room<u8>, x: u8, Tracked(b): Tracked<&mut Budget>)
+    requires
+        old(w)@.len() < old(w).cap(),
+        old(b).n() >= 1,
+    ensures
+        final(w)@ == old(w)@.push(x),
+        final(w).cap() == old(w).cap(),
+        old(b).n() - final(b).n() == 1,
+{
+    tick(Tracked(b), 1);
+    w.v.push(x);
+}
+
+/// `Room::into_vec` for bytes that may be secret.
+#[ct::secret(w)]
+pub fn bytes(w: Room<u8>) -> (r: Vec<u8>)
+    ensures
+        r@ == w@,
+{
+    w.v
+}
+
 /// The 8 bytes of `s` from `at`: no loop, so nothing to pay.
 pub fn eight(s: &[u8], at: usize) -> (r: [u8; 8])
     requires

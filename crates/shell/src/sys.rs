@@ -8,6 +8,7 @@
 use vstd::prelude::*;
 
 use crate::theorem::MAX_RECV;
+use byteq::budget::{tick, Budget};
 
 verus! {
 
@@ -183,10 +184,18 @@ impl<S: Sys> Rec<S> {
         r
     }
 
-    pub fn open(&mut self, path: &Vec<u8>) -> (r: i64)
+    /// A tick a byte of the path, which `Sys::open` copies once to end it with a zero.
+    pub fn open_file(&mut self, path: &Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: i64)
+        requires
+            old(b).n() >= path@.len() + 1,
         ensures
+            old(b).n() - final(b).n() == path@.len() + 1,
             final(self).log() == old(self).log().push(Call::Open { path: path@, fd: r }),
     {
+        tick(Tracked(b), 1);
+        if path.len() > 0 {
+            tick(Tracked(b), path.len() as u64);
+        }
         let r = self.s.open(path);
         self.log = Ghost(self.log@.push(Call::Open { path: path@, fd: r }));
         r

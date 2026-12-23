@@ -1,12 +1,13 @@
 # The cost of the whole server, read by `ct-front ctl` (ctmir::cost_ctl, whose header states the model) over the shipped
 # binary's own MIR in scripts/ct-check.sh: every run of a `root`, ended or not, takes at most K1 steps per tick of the Budget and
-# K0 more (`bound K1 K0`). So no loop, recursion, allocation or free the server reaches goes unpaid, whatever fn it is in.
+# K0 more (`bound K1 K0`). So no loop, recursion, allocation or free the server reaches goes unpaid, whatever fn it is in,
+# but for what the `open` rows name.
 # Grammar: `bound`, `root NAME`, `tick NAME`, and one line per body that is read by a person and not by the check:
 #   const NAME   takes a constant number of steps, whatever its arguments
 #   bulk NAME    one fill or copy, of a length it ticks itself
 #   open NAME    NOT SHOWN: its time grows with a length nobody checks against a tick (a debt; the list only shrinks)
-# A body that no line names is read; one the dump does not have is refused. `#` lines are not read.
-bound 1000000 100000000
+# A body that no line names is read; one the dump does not have is refused, and so is a `root` line that names nothing. `#` lines are not read.
+bound 30000 100000000
 # What `shell::run` calls after start-up: a turn, a connection's last words, the stop.
 root shell::server::Server::turn
 root shell::server::Server::part

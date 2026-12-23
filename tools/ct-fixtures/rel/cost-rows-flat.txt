@@ -1,7 +1,7 @@
 # The flat-tick fixtures' rows (grammar: tools/ct-driver/cost-rows.txt), read by scripts/ct-check.sh's `ct-front ctl` run over
 # mir-ct_rel_flat.json, which must refuse exactly tools/ct-fixtures/expected-flat.txt's bodies: those a `flat_*` root reaches with
 # steps that no tick pays, and nothing of a `paid_*` root's.
-bound 1000000 100000000
+bound 30000 100000000
 tick byteq::budget::tick
 bulk ct_rel_flat::paid_fill
 # a loop of 8 rounds
@@ -28,6 +28,9 @@ root ct_rel_flat::flat_overwrite
 root ct_rel_flat::paid_drop
 root ct_rel_flat::paid_refill
 root ct_rel_flat::flat_owners
+root ct_rel_flat::flat_slots
+root ct_rel_flat::paid_emptied
+const byteq::drops::emptied
 root ct_rel_flat::flat_fill
 root ct_rel_flat::paid_fill
 const alloc::alloc::__rust_alloc

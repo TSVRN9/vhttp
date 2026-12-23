@@ -30,4 +30,12 @@ pub fn spent<T>(o: Option<T>)
     }
 }
 
+/// The end of an emptied `v`: one free. The drop of a `Vec<T>` whose `T` owns memory walks the elements, here none. The one
+/// fn where `cost_ctl` lets such a drop go unread (its `const` row); any other is refused.
+pub fn emptied<T>(v: Vec<T>)
+    requires
+        v@.len() == 0,
+{
+}
+
 } // verus!

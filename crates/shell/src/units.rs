@@ -221,6 +221,7 @@ pub trait Units<'a>: Sized + private::Sealed {
     ) -> (r: Result<Self, LoadErr>)
         requires
             old(b).n() >= x_units_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
+            *old(cfg) is None,
         ensures
             0 <= old(b).n() - final(b).n() <= x_units_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
             r matches Ok(u) ==> u.view().cfg.retry_key == rkey@,
