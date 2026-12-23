@@ -15,6 +15,7 @@ use crate::issued::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
+use crate::recovered::*;
 use crate::theorem::*;
 use crate::wrote::*;
 
@@ -30,7 +31,7 @@ pub struct Story {
 /// `y` explains `h` and accounts for it: `server_ok` and `accounted`, of this run and its lives.
 #[verifier::opaque]
 pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
-    server_ok_run(h, cfg, y.run, y.units) && lives_told(h, cfg, y.ls) && lives_are(y.run, y.units, y.ls) && acts_logged(y.run, y.ls) && conns_told(
+    server_ok_run(h, cfg, y.run, y.units) && lives_told(h, cfg, y.ls) && lives_are(y.run, y.units, y.ls) && recovered(y.run, y.units, h, y.ls) && acts_logged(y.run, y.ls) && conns_told(
         y.run,
         y.run.len() - 1,
         h,
@@ -47,12 +48,8 @@ pub open spec fn goes_on(y: Story, z: Story) -> bool {
 
 /// What the server knows of the lives `r` of its run between two turns.
 #[verifier::opaque]
-pub open spec fn led_ok(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, r: Led) -> bool {
-    &&& r == led_of(run, units, units.len() as int)
-    &&& lives_at(v, drawn_to(run, units, units.len() as int), r)
-    &&& acts_logged(run, r.0.ls)
-    &&& conns_told(run, run.len() - 1, v.hist, v.cfg, r.0.ls)
-    &&& leads_told(run, run.len() - 1, r.0)
+pub open spec fn led_ok(run: Seq<SpecServer>, units: Seq<Unit>, r: Led) -> bool {
+    r == led_of(run, units, units.len() as int) && led_at(run, units, units.len() as int)
 }
 
 /// The units after `units0` begin with a clock read.
@@ -107,7 +104,7 @@ pub proof fn lemma_story_boot(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     requires
         explained(v, run, units),
     ensures
-        led_ok(v, run, units, r),
+        led_ok(run, units, r),
 {
     hide(server_ok_run);
     reveal(explained);
@@ -191,30 +188,48 @@ proof fn lemma_made_on(run0: Seq<SpecServer>, run: Seq<SpecServer>, b: int, k: i
     }
 }
 
+/// What is known of the lives of a run is known of them in a longer one.
+#[verifier::spinoff_prover]
+proof fn lemma_led_on_longer(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        run0.is_prefix_of(run),
+        units0.is_prefix_of(units),
+        run0.len() == units0.len() + 1,
+        led_at(run0, units0, units0.len() as int),
+    ensures
+        led_at(run, units, units0.len() as int),
+        led_of(run, units, units0.len() as int) == led_of(run0, units0, units0.len() as int),
+{
+    hide(lives_at);
+    reveal(led_at);
+    let k0 = units0.len() as int;
+    let r0 = led_of(run0, units0, k0);
+    assert(run[k0] == run0[k0]);
+    lemma_led_prefix(run0, units0, run, units, k0);
+    lemma_recs_prefix(run0, units0, run, units, k0);
+    lemma_logged_on(run0, run, r0.0.ls);
+    lemma_conns_on(run0, run, k0, run0[k0].hist, run0[k0].cfg, r0.0);
+}
+
 /// The lives a turn on: those there were, and what the turn added.
 #[verifier::spinoff_prover]
 pub proof fn lemma_story_on(v0: SpecServer, run0: Seq<SpecServer>, units0: Seq<Unit>, r0: Led, v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
     -> (r: Led)
     requires
         explained(v0, run0, units0),
-        led_ok(v0, run0, units0, r0),
+        led_ok(run0, units0, r0),
         explained(v, run, units),
         run0.is_prefix_of(run) && units0.is_prefix_of(units),
     ensures
-        led_ok(v, run, units, r),
+        led_ok(run, units, r),
         goes_on(Story { run: run0, units: units0, ls: r0.0.ls }, Story { run, units, ls: r.0.ls }),
 {
-    hide(lives_at);
     reveal(explained);
     reveal(led_ok);
-    let k0 = units0.len() as int;
     lemma_shape(v0.hist, v0.cfg, run0, units0);
     lemma_shape(v.hist, v.cfg, run, units);
-    assert(run[k0] == v0);
-    lemma_led_prefix(run0, units0, run, units, k0);
-    lemma_logged_on(run0, run, r0.0.ls);
-    lemma_conns_on(run0, run, k0, v0.hist, v0.cfg, r0.0);
-    lemma_wrote_from(v.hist, v.cfg, run, units, k0, units.len() as int);
+    lemma_led_on_longer(run0, units0, run, units);
+    lemma_wrote_from(v.hist, v.cfg, run, units, units0.len() as int, units.len() as int);
     let r = led_of(run, units, units.len() as int);
     reveal(goes_on);
     r
@@ -228,12 +243,12 @@ pub proof fn lemma_story_turn(v0: SpecServer, run0: Seq<SpecServer>, units0: Seq
     >, c: Option<crate::fair::Turn>) -> (r: Led)
     requires
         explained(v0, run0, units0),
-        led_ok(v0, run0, units0, r0),
+        led_ok(run0, units0, r0),
         explained(v, run, units),
         ran(run0, units0, run2, units2, a) && ran(run2, units2, runt, unitst, b) && ran(runt, unitst, run, units, c),
         clocked_first(units0, units2),
     ensures
-        led_ok(v, run, units, r),
+        led_ok(run, units, r),
         goes_on(Story { run: run0, units: units0, ls: r0.0.ls }, Story { run, units, ls: r.0.ls }),
 {
     lemma_ran_prefix(run0, units0, run2, units2, a);
@@ -249,7 +264,7 @@ pub proof fn lemma_story_turn(v0: SpecServer, run0: Seq<SpecServer>, units0: Seq
 pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, r: Led)
     requires
         explained(v, run, units),
-        led_ok(v, run, units, r),
+        led_ok(run, units, r),
     ensures
         accounted_by(v.hist, v.cfg, Story { run, units, ls: r.0.ls }),
         accounted(v.hist, v.cfg),
@@ -260,6 +275,9 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     reveal(accounted_by);
     reveal(led_ok);
     reveal(lives_are);
+    reveal(recovered);
+    reveal(led_at);
+    lemma_shape(v.hist, v.cfg, run, units);
     lemma_lives_late(v, drawn_to(run, units, units.len() as int), r);
     lemma_accounted(v, run, units, r);
 }

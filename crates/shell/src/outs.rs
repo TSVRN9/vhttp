@@ -1666,12 +1666,14 @@ pub proof fn lemma_conns_next(run: Seq<SpecServer>, m: int, w: World, w2: World)
 /// but the Version Negotiation packets, the Retries and the Stateless Resets, each datagram one life's; every STREAM frame sent
 /// is a piece of what its life wrote on the stream (`wrote.rs`); each life has a history of loss
 /// recovery that RFC 9002 allows of the packets it sent, and an open connection's own is its life's (`recs.rs`); and what they sent and received is what the connections of a run of the server did
-/// (`acts_logged`, `conns_told`): the lives are the run's own, all of them, whole and nothing else (`lives_are`).
+/// (`acts_logged`, `conns_told`): the lives are the run's own, all of them, whole and nothing else (`lives_are`), and each one's recovery history is its own connection's
+/// (`recovered`).
 #[verifier::opaque]
 pub open spec fn accounted(h: Seq<Ev>, cfg: SpecConfig) -> bool {
     &&& one_clock(h)
     &&& exists|run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>| #[trigger]
-        server_ok_run(h, cfg, run, units) && #[trigger] lives_told(h, cfg, ls) && lives_are(run, units, ls) && acts_logged(run, ls) && conns_told(run, run.len() - 1, h, cfg, ls)
+        server_ok_run(h, cfg, run, units) && #[trigger] lives_told(h, cfg, ls) && lives_are(run, units, ls)
+            && crate::recovered::recovered(run, units, h, ls) && acts_logged(run, ls) && conns_told(run, run.len() - 1, h, cfg, ls)
 }
 
 /// The lives `r` that the server keeps account for its history.
@@ -1682,6 +1684,7 @@ pub proof fn lemma_accounted(v: SpecServer, run: Seq<SpecServer>, units: Seq<Uni
         acts_logged(run, r.0.ls),
         conns_told(run, run.len() - 1, v.hist, v.cfg, r.0.ls),
         lives_are(run, units, r.0.ls),
+        crate::recovered::recovered(run, units, v.hist, r.0.ls),
     ensures
         server_ok_run(v.hist, v.cfg, run, units),
         lives_told(v.hist, v.cfg, r.0.ls),

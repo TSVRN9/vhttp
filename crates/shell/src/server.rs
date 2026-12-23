@@ -132,7 +132,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         &&& self.u.wf()
         &&& self.last_now == self.u.view().last_now
         &&& explained(self.u.view(), self.run@, self.units@)
-        &&& led_ok(self.u.view(), self.run@, self.units@, self.led@)
+        &&& led_ok(self.run@, self.units@, self.led@)
         &&& cost_ok(self.u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: self.steps@ })
         &&& run_at(self.sched@, self.u.view(), self.dgrams_next)
         &&& self.timer_at == slot_at(self.sched@.ts)
@@ -594,7 +594,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             u.wf(),
             now == u.view().last_now,
             explained(u.view(), run@, units@),
-            led_ok(u.view(), run@, units@, led@),
+            led_ok(run@, units@, led@),
             cost_ok(u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: steps@ }),
             run_at(sched@, u.view(), dgrams_next),
             timer_at == slot_at(sched@.ts),
