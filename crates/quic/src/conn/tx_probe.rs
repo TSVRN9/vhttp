@@ -6,6 +6,35 @@ use super::*;
 
 verus! {
 
+/// A PING after the packet's ACK, if it has one: one byte of `left`, no piece (split from `ping_start` for the rlimit).
+#[verifier::spinoff_prover]
+fn place_ping(fs: &mut Vec<Frame>, left: &mut usize, Ghost(k): Ghost<PacketKind>, Ghost(rp): Ghost<RecvPns>, Ghost(room): Ghost<nat>)
+    requires
+        old(fs)@.len() <= 1,
+        *old(left) >= 1,
+        tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, *old(left) as nat, room),
+        ack_ok(frames_view(old(fs)@), rp),
+    ensures
+        tx_frames(frames_view(final(fs)@), k, old(fs)@.len() as int, *final(left) as nat, room),
+        extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+        frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
+        final(fs)@.len() == old(fs)@.len() + 1,
+        frames_view(final(fs)@).last() is Ping,
+        *final(left) + 1 == *old(left),
+        ack_ok(frames_view(final(fs)@), rp),
+{
+    let ghost sf0 = frames_view(fs@);
+    proof {
+        wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_PING);
+        assert(spec_frame_bytes(SpecFrame::Ping).len() == 1);
+    }
+    let placed = try_place(Frame::Ping, left, fs, Ghost(k), Ghost(fs@.len() as int), Ghost(room));
+    proof {
+        assert(placed);
+        lemma_ack_ok_extends(sf0, frames_view(fs@), rp, k, room);
+    }
+}
+
 impl Connection {
     /// QC6CUT5-R1: an owed probe of space `k` fits the datagram the next `poll_transmit` builds: the space is live with
     /// a packet number left (§12.3), the active path's MTU did not fail, its amplification budget leaves a byte of
@@ -237,6 +266,11 @@ impl Connection {
             // ruling POLLC-R1: the ACK and the PING take at most `FULL_ACK_LEN + 1` bytes.
             r.1 + FULL_ACK_LEN + 1 >= room,
     {
+        // Passed on unopened (rlimit).
+        hide(Connection::wf);
+        hide(ack_ok);
+        hide(spec_frame_bytes);
+        hide(spec_frame_type);
         let (mut fs, mut left) = if probe {
             let (f, l) = self.start_frames(k, room - 1, now);
             (f, l + 1)
@@ -249,15 +283,7 @@ impl Connection {
             lemma_frame_pieces_none(sf0);
         }
         if probe {
-            proof {
-                wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_PING);
-                assert(spec_frame_bytes(SpecFrame::Ping).len() == 1);
-            }
-            let placed = try_place(Frame::Ping, &mut left, &mut fs, Ghost(k), Ghost(n as int), Ghost(room as nat));
-            proof {
-                assert(placed);
-                lemma_ack_ok_extends(sf0, frames_view(fs@), self.recv(k), k, room as nat);
-            }
+            place_ping(&mut fs, &mut left, Ghost(k), Ghost(self.recv(k)), Ghost(room as nat));
         }
         (fs, left, n)
     }
