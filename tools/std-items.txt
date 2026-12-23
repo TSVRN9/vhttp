@@ -2,88 +2,71 @@
 # ITEM<TAB>CRATES<TAB>what is trusted about it. Sorted; `_` is any element type or length. A drop of a std type (its free) is no line.
 <std::boxed::Box<_> as std::ops::Drop>::drop	byteq h3 quic	the allocator's free of a box or vector; no spec names it
 <std::env::ArgsOs as std::iter::Iterator>::skip	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-<std::fs::File as std::io::Read>::read_exact	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::as_bytes	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+<std::ffi::OsString as std::ops::Deref>::deref	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 <std::iter::Map<_> as std::iter::Iterator>::collect	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-<std::iter::Skip<_> as std::iter::Iterator>::collect	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-<std::net::Ipv6Addr as std::convert::From<_>>::from	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-<std::net::SocketAddr as std::convert::From<_>>::from	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-<std::option::Option<_> as std::ops::FromResidual<_>>::from_residual	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-<std::option::Option<_> as std::ops::Try>::branch	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-<std::result::Result<_> as std::ops::FromResidual<_>>::from_residual	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-<std::result::Result<_> as std::ops::Try>::branch	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-<std::slice::Iter<_> as std::iter::Iterator>::map	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-<std::vec::IntoIter<_> as std::iter::Iterator>::map	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-<std::vec::Vec<_> as std::iter::IntoIterator>::into_iter	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+<std::iter::Skip<_> as std::iter::Iterator>::map	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 <std::vec::Vec<_> as std::ops::Deref>::deref	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 <std::vec::Vec<_> as std::ops::Index<usize>>::index	byteq h3 loader quic shell tls	vstd assume_specification: the element at an index in bounds
 <std::vec::Vec<_> as std::ops::IndexMut<usize>>::index_mut	loader quic	vstd assume_specification: the element at an index in bounds
 <std::vec::Vec<_> as vstd::pervasive::VecAdditionalExecFns<_>>::set	byteq crypto h3 loader quic shell tls	vstd external_body: an indexed write or swap in bounds
 <std::vec::Vec<_> as vstd::pervasive::VecAdditionalExecFns<_>>::set_and_swap	byteq quic shell	vstd external_body: an indexed write or swap in bounds
-<str as std::string::ToString>::to_string	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-<u64 as std::cmp::Ord>::max	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-core::fmt::rt::Argument::new_display	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-core::num::<impl u16>::from_be_bytes	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-core::num::<impl u16>::to_be_bytes	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+<usize as std::cmp::Ord>::min	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 core::num::<impl u32>::wrapping_add	crypto	vstd assume_specification: the operation modulo 2^N, one machine instruction
-core::num::<impl u64>::saturating_sub	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 core::num::<impl u64>::wrapping_add	crypto	vstd assume_specification: the operation modulo 2^N, one machine instruction
 core::num::<impl u64>::wrapping_sub	crypto loader quic	vstd assume_specification: the operation modulo 2^N, one machine instruction
 core::panicking::panic	byteq crypto h3 loader quic quictls shell tls wire	diverges; Verus proves the index and arithmetic checks before it never fail
-core::slice::<impl [std::ffi::OsString]>::iter	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-core::slice::<impl [u8]>::copy_from_slice	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-os::setsockopt	os	libc, foreign: declared in crates/os/src/lib.rs with its constants; sets one socket option from a c_int
+core::slice::<impl [libc::pollfd]>::as_mut_ptr	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+core::slice::<impl [u8]>::as_mut_ptr	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+core::slice::<impl [u8]>::as_ptr	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+libc::bind	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
+libc::clock_gettime	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
+libc::close	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
+libc::getrandom	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
+libc::open	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
+libc::ppoll	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
+libc::read	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
+libc::recvmsg	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
+libc::sendmsg	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
+libc::setsockopt	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
+libc::sigaction	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
+libc::socket	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
+libc::syscall	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
+libc::write	os	libc, foreign: the system call of that name (the libc crate gives its declaration)
 std::array::<impl [_; _]>::as_slice	crypto h3 loader quic shell tls	vstd: the same elements, no copy
-std::array::<impl std::ops::Index<std::ops::Range<usize>> for [_; _]>::index	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::array::<impl std::ops::IndexMut<std::ops::Range<usize>> for [_; _]>::index_mut	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::array::<impl [_; _]>::map	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::boxed::Box::new	byteq h3 quic shell	vstd assume_specification: a box holding the value
-std::convert::num::<impl std::convert::TryFrom<u128> for u64>::try_from	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::boxed::Box::new_uninit	loader	vstd assume_specification: a box holding the value
+std::boxed::box_assume_init_into_vec_unsafe	loader	vstd assume_specification: half of `vec![x, ..]`, the vector of the elements written
 std::env::args_os	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::ffi::OsString::into_encoded_bytes	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::fmt::Arguments::new	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::fmt::format	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::fs::File::open	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::fs::Metadata::is_file	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::fs::metadata	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::fs::read	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::hint::must_use	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::io::_eprint	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::mem::size_of	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::ffi::CStr::as_ptr	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::ffi::CStr::from_bytes_with_nul	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::io::Error::raw_os_error	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::io::error::<impl std::io::Error>::last_os_error	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::mem::size_of_val	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::mem::swap	byteq h3 quic quictls	vstd assume_specification: the two values exchanged
-std::net::Ipv4Addr::to_ipv6_mapped	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::net::Ipv6Addr::octets	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::net::Ipv6Addr::to_ipv4_mapped	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::net::SocketAddr::is_ipv6	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::net::SocketAddr::port	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::net::SocketAddrV4::ip	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::net::SocketAddrV6::ip	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::net::UdpSocket::bind	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::net::UdpSocket::recv_from	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::net::UdpSocket::send_to	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::net::UdpSocket::set_read_timeout	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::mem::zeroed	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::option::Option::as_ref	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::option::Option::is_none	byteq h3 loader quic quictls shell tls	vstd assume_specification: core's one-line match
-std::option::Option::is_some	byteq h3 loader quic shell tls	vstd assume_specification: core's one-line match
+std::option::Option::is_some	byteq h3 loader quic quictls shell tls	vstd assume_specification: core's one-line match
 std::option::Option::map	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::option::Option::ok_or	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::option::Option::ok_or_else	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::option::Option::take	byteq h3 quic quictls	vstd assume_specification: core's one-line match
+std::option::Option::map_or	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::option::Option::take	byteq h3 quic quictls shell	vstd assume_specification: core's one-line match
 std::option::Option::unwrap	byteq h3 quic	vstd assume_specification: core's one-line match
-std::os::fd::net::<impl std::os::fd::AsRawFd for std::net::UdpSocket>::as_raw_fd	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::process::abort	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::option::Option::unwrap_or	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::process::exit	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::result::Result::is_err	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::result::Result::map_err	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::result::Result::ok	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::result::Result::unwrap_or	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::result::Result::unwrap_or_default	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::time::Duration::as_micros	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::time::Duration::from_micros	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::time::Instant::elapsed	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::time::Instant::now	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::ptr::const_ptr::<impl *const i32>::cast	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::ptr::const_ptr::<impl *const u8>::cast	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::ptr::const_ptr::<impl *const u8>::cast_mut	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::ptr::mut_ptr::<impl *mut u8>::cast	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::ptr::null	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::slice::<impl [&[u8]]>::concat	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+std::slice::<impl [u8]>::to_vec	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::vec::Vec::as_mut_slice	loader	vstd assume_specification: the same elements, no copy
-std::vec::Vec::as_slice	byteq crypto h3 loader quic quictls shell tls	vstd assume_specification: the same elements, no copy
+std::vec::Vec::as_slice	byteq crypto h3 loader os quic quictls shell tls	vstd assume_specification: the same elements, no copy
 std::vec::Vec::extend_from_slice	byteq	vstd assume_specification: the slice's elements appended
 std::vec::Vec::len	byteq crypto h3 loader quic quictls shell tls	vstd assume_specification: the sequence operation of that name
-std::vec::Vec::new	byteq h3 loader os quic quictls shell tls	vstd assume_specification: the empty vector
+std::vec::Vec::new	byteq h3 loader quic quictls shell tls	vstd assume_specification: the empty vector
 std::vec::Vec::pop	byteq quic	vstd assume_specification: the sequence operation of that name
 std::vec::Vec::push	byteq crypto loader quic shell tls wire	vstd assume_specification: the sequence operation of that name
 std::vec::Vec::truncate	byteq h3 quic	vstd assume_specification: the prefix of that length
@@ -91,6 +74,6 @@ std::vec::Vec::with_capacity	byteq crypto loader quic shell	vstd assume_specific
 std::vec::from_elem	byteq crypto h3 loader quic shell tls	vstd assume_specification: n copies of a value; for bytes, one zeroed allocation
 vstd::pervasive::unreached	byteq quic	vstd external_body with `requires false`: never called
 vstd::prelude::Ghost::assume_new_fallback	byteq crypto h3 loader quic quictls shell tls wire	vstd: erased; a no-op returning a zero-sized value
-vstd::prelude::Tracked::assume_new_fallback	byteq h3 quic quictls shell tls wire	vstd: erased; a no-op returning a zero-sized value
+vstd::prelude::Tracked::assume_new_fallback	byteq h3 loader quic quictls shell tls wire	vstd: erased; a no-op returning a zero-sized value
 vstd::slice::slice_subrange	byteq crypto h3 loader quic quictls shell tls	vstd external_body: the subslice, for ordered bounds inside the slice
 vstd::slice::slice_to_vec	byteq	vstd external_body: std's to_vec, the same elements

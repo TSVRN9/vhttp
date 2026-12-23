@@ -1379,8 +1379,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                             let ghost q = self.pend.view();
                             let cur = self.pend.at(i);
                             let mut nd: Vec<u8> = Vec::with_capacity(cur.data.len() + data.len());
-                            nd.extend_from_slice(cur.data.as_slice());
-                            nd.extend_from_slice(data.as_slice());
+                            byteq::vecs::extend(&mut nd, cur.data.as_slice());
+                            byteq::vecs::extend(&mut nd, data.as_slice());
                             proof {
                                 let e = SpecPending { data: nd@, ..q[i as int] };
                                 assert(q[i as int].data.len() <= h3s_ctrl_cap(g0));

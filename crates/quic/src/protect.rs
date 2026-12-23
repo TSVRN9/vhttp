@@ -426,7 +426,7 @@ pub fn protect(p: &OutPacket, k: &PacketKeys, out: &mut Vec<u8>)
         rfc_protect(p@, k@).len() == out_packet_len(p@),
 {
     let (r, _) = protect_bytes(p, k);
-    out.extend_from_slice(r.as_slice());
+    byteq::vecs::extend(out, r.as_slice());
 }
 
 /// `rfc_protect(p, k)` as a fresh buffer, with the CT root's work. The frames' and the header prefix's serializers

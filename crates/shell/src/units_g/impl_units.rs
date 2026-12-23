@@ -1623,7 +1623,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
     }
 
     fn holds(&self, c: ConnId) -> (r: bool) {
-        (c as usize) < self.slots.len() && self.slots[c as usize].is_some()
+        // compared before the cast, which drops high bits where usize is 32 bits
+        c < MAX_CONNS as u64 && self.slots[c as usize].is_some()
     }
 
     fn is_empty(&self) -> (r: bool) {
@@ -1638,6 +1639,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
 
     fn part(&mut self, c: ConnId, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
         proof {
+            assert(c < MAX_CONNS && (c as usize) as u64 == c);
             lemma_unit_covers(0, self.v@.size);
         }
         self.part_unit(c as usize, end, now, Tracked(b))

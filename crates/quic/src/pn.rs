@@ -732,7 +732,7 @@ pub fn put_pn(full: u64, pn_len: u8, out: &mut Vec<u8>)
         (full % 256) as u8,
     ];
     let tail = slice_subrange(be.as_slice(), 4 - pn_len as usize, 4);
-    out.extend_from_slice(tail);
+    byteq::vecs::extend(out, tail);
     proof {
         let n = pn_len as nat;
         reveal_with_fuel(pn_be, 5);

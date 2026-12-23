@@ -31,6 +31,8 @@ cost-rel h3::message::no_at_x_b
 cost-rel h3::message::parse_cl_w_b
 cost-rel h3::message::path_ok_x_b
 cost-rel h3::message::request_authority_x_b
+cost-rel h3::message::resp_cl_ok_x_b
+cost-rel h3::message::resp_header_ok_x_b
 cost-rel h3::message::token_x_b
 cost-rel h3::qpack::field_section::copy_bytes_b
 cost-rel h3::qpack::field_section::copy_entry_b
@@ -66,6 +68,7 @@ cost-rel quic::codec_c::put_long_head_c
 cost-rel quic::codec_c::put_s
 cost-rel quic::codec_c::put_u8
 cost-rel quic::recovery::state::helpers::fold_all
+cost-rel quic::recovery::state::helpers::pc_all
 cost-rel quic::recovery::state::helpers::reset_runs
 cost-rel quic::ring::Page::write_new_b
 cost-rel quictls::keys::key_pair_b
@@ -190,8 +193,6 @@ none h3::message::no_conn_x_b Unresolved
 none h3::message::pseudo_first_x_b Unresolved
 none h3::message::pseudo_once_x_b Unresolved
 none h3::message::request_x_b Unresolved
-none h3::message::resp_cl_ok_x_b Unresolved
-none h3::message::resp_header_ok_x_b Unresolved
 none h3::message::syntax_ok_x_b Unresolved
 none h3::message::validate_request_b Unresolved
 none h3::message::validate_trailers_b Unresolved
@@ -240,13 +241,14 @@ none h3::request::step_frame_b Unresolved
 none h3::settings_machine::SetsExec::step_b Unsupported
 none h3::uni::UniStream::consume_b Unsupported
 none h3::uni::UniStream::consume_control_b Unsupported
-none h3::uni::UniStream::on_data_b Unresolved
+none h3::uni::UniStream::on_data_b Unsupported
 none h3::uni::UniStream::parse_direct_b Unsupported
 none h3::uni::UniStream::settle_b Unsupported
 none h3::uni::UniStream::step_b Unsupported
 none h3::uni::UniStream::step_held_b Unsupported
 none h3::uni::control_frame_b Unsupported
 none h3::uni::control_frames_b Unsupported
+none h3::uni::control_payload_b Unresolved
 none h3::uni_tok::UniTok::consume_b Unsupported
 none h3::uni_tok::UniTok::consume_control_b Unsupported
 none h3::uni_tok::UniTok::consume_qpack_b Unsupported
@@ -296,7 +298,7 @@ none quic::cid::index_of_u64 Unsupported
 none quic::cid::match_scan Unsupported
 none quic::cid_evict::EvictedCids::prune Unsupported
 none quic::cid_evict::EvictedCids::retire Unsupported
-none quic::cid_evict::EvictedCids::settle Unresolved
+none quic::cid_evict::EvictedCids::settle Unsupported
 none quic::codec_c::put_ack_head_c Unresolved
 none quic::codec_c::put_close_body_c Unresolved
 none quic::codec_c::put_ecn_c Unresolved
@@ -444,7 +446,6 @@ none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unsupport
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_quiet Unsupported
 none quic::conn::timers::rs_loss_all Unsupported
 none quic::conn::timers::rs_loss_pass Unsupported
-none quic::conn::timers::rs_lost Unsupported
 none quic::conn::timers::rs_pto_pass Unsupported
 none quic::conn::timers::rs_timeout_r Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_b Unsupported
@@ -545,7 +546,7 @@ none quic::key_phase::KeyPhase::note_sent Unresolved
 none quic::key_phase::ack_has Unresolved
 none quic::key_phase::acks_through_e Unresolved
 none quic::key_phase::seal_into Unsupported
-none quic::path::Paths::evict_at Unresolved
+none quic::path::Paths::evict_at Unsupported
 none quic::path::Paths::replace_path Unsupported
 none quic::pipeline::accept_datagram_b Unsupported
 none quic::pipeline::open_first_b Unsupported
@@ -636,7 +637,6 @@ none quic::recovery::state::Recovery::window_room Unsupported
 none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::on_discard Unsupported
 none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::push_batch Unsupported
 none quic::recovery::state::helpers::find_slot Unresolved
-none quic::recovery::state::helpers::pc_all Unresolved
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::ack_only_clear Unsupported
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::add_path Unsupported
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::burst_reset Unsupported
@@ -796,6 +796,7 @@ none quic::tp_ids::Words::new Unsupported
 none quic::tp_ids::Words::push Unresolved
 none quic::tp_ids::Words::set Unsupported
 none quictls::keys::initial_keys_b UnpaidCycle
+none quictls::qsg::accept::accept_dcid Unresolved
 none shell::backlog::IdRing::pop Unresolved
 none shell::backlog::IdRing::push Unresolved
 none shell::handler::answer Unresolved
@@ -823,7 +824,7 @@ none tls::flight_s::flight_tail_b UnpaidCycle
 none tls::hs_exec::ServerHandshake::ch1_done_b Unresolved
 none tls::hs_exec::ServerHandshake::ch1_nego_b Unresolved
 none tls::hs_exec::ServerHandshake::ch2_done_b Unresolved
-none tls::hs_exec::ServerHandshake::ch2_nego_b Unresolved
+none tls::hs_exec::ServerHandshake::ch2_nego_b Unsupported
 none tls::hs_exec::ServerHandshake::complete_b Unresolved
 none tls::hs_exec::ServerHandshake::feed_b Unsupported
 none tls::hs_exec::ServerHandshake::feed_loop_b Unsupported

@@ -1054,22 +1054,57 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             held: None,
         };
         proof {
-            lemma_held_empty();
-            assert(s.pend.view() =~= Seq::<SpecPending>::empty());
-            lemma_accept_mid_fresh(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv);
-            s.conn.lemma_wf();
-            lemma_rx_step_of(c0, cv);
-            assert(h3s_tracks_none(s.h3.view()));
-            assert forall|x: u64| !(#[trigger] s.h3.view().v_req_known(x)) by {
-                assert(!h3s_tracks(s.h3.view(), x));
-            }
-            lemma_es_init(c0, s.h3.view());
-            crate::h3s_ans::lemma_ans_accept(c0, cv, s.h3.view(), s.emitted@, s.heard@);
-            lemma_ra_accept(c0, cv, s.h3.view(), s.pend.view());
-            lemma_fresh_sizes(s.h3.view(), s.pend.view());
-            lemma_held_fresh(s.h3.view());
+            s.lemma_accepted(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv);
         }
         Some((s, failed))
+    }
+
+    /// `accept`'s server is well formed and fresh (split from it for the rlimit).
+    proof fn lemma_accepted(
+        &self,
+        d: Seq<u8>,
+        path: PathId,
+        now: u64,
+        rand: Seq<u8>,
+        tp: TransportParams,
+        keys: Seq<Option<crate::aead::SpecKeyPair>>,
+        c0: SpecConn,
+        cv: SpecConn,
+    )
+        requires
+            accept_mid(d, path, now, rand, tp, keys, c0, cv),
+            self.conn.wf(),
+            self.conn.view() == cv,
+            self.h3.wf(),
+            h3_fresh(self.h3.view()),
+            self.pend.wf(),
+            self.pend.view().len() == 0,
+            !self.started && !self.h3_closed && self.goaways == 0,
+            self.held is None,
+            self.es@ == h3s_es_next(c0, cv, None),
+            self.heard@ == (|j: u64| Seq::<u8>::empty()),
+            self.emitted@ == (|j: u64| Seq::<u8>::empty()),
+            self.written@ == (|j: u64| Seq::<u8>::empty()),
+            self.dropped@ == Set::<u64>::empty(),
+        ensures
+            self.wf(),
+            h3s_fresh(self.view()),
+    {
+        let s = *self;
+        lemma_held_empty();
+        assert(s.pend.view() =~= Seq::<SpecPending>::empty());
+        lemma_accept_mid_fresh(d, path, now, rand, tp, keys, c0, cv);
+        s.conn.lemma_wf();
+        lemma_rx_step_of(c0, cv);
+        assert(h3s_tracks_none(s.h3.view()));
+        assert forall|x: u64| !(#[trigger] s.h3.view().v_req_known(x)) by {
+            assert(!h3s_tracks(s.h3.view(), x));
+        }
+        lemma_es_init(c0, s.h3.view());
+        crate::h3s_ans::lemma_ans_accept(c0, cv, s.h3.view(), s.emitted@, s.heard@);
+        lemma_ra_accept(c0, cv, s.h3.view(), s.pend.view());
+        lemma_fresh_sizes(s.h3.view(), s.pend.view());
+        lemma_held_fresh(s.h3.view());
     }
 }
 

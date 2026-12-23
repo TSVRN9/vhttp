@@ -9,7 +9,7 @@ from one of our crates to a fn of another crate is an item of `tools/std-items.t
 std items (sockets, files, clock, exit) are the OS boundary and stay.
 
 Linked besides our crates: `vstd` and `verus_builtin` (exec wrappers `slice_subrange`, `set`, `set_and_swap`, `unreached`, and
-the erased ghost constructors). Gone: `vest_lib` (tr-28) and the `libc` crate (std still links libc.so.6).
+the erased ghost constructors), and `libc`, under `crates/os` alone (its system calls). Gone: `vest_lib` (tr-28).
 
 ## Decisions
 - `byteq::vecs` holds our bodies for std helpers whose vstd spec is only assumed; its ensures are vstd's or stronger.
@@ -20,13 +20,17 @@ the erased ghost constructors). Gone: `vest_lib` (tr-28) and the `libc` crate (s
   (`alloc_zeroed` leaves fresh pages untouched), and `CapVec`'s one exact allocation then rests on `with_capacity`'s promise.
 - Also kept: `Vec::{new, with_capacity, push, pop, len, as_slice, truncate}` (`truncate` is O(1) in `CapVec::into_vec`; a pop loop
   would be unticked work), indexing, `Box`, `mem::swap` (no safe body exists), `slice_subrange`, wrapping arithmetic.
-- `crates/os` declares setsockopt itself: seven kernel constants in place of a crate.
+- `crates/os` is back on the `libc` crate: it is now one system call a method (`shell::sys::Sys`), 14 of them, so the crate's
+  declarations are worth more than our own.
+- `vest_lib` set `global size_of usize == 8` for every proof that saw it. No crate declares a width now: `shell`'s `holds`
+  compares its `u64` slot number before the cast, `IdRing::push` compares the room before the wrap.
+- `vec![x]` stays in loader's `load_end`: `with_capacity` and `push` there made the drop of the configuration look secret.
 - `Option`'s `is_some`, `is_none`, `take` and `unwrap` are core's, a line each; not worth a wrapper.
 
 ## Order
 1. h3, wire, quic off vest_lib: done.
 2. The cold helpers: append, insert, remove, copy_from_slice, saturating_add, `Vec::into_iter`, array
-   and `Option` `==`, `Vec::clone`; the `libc` crate.
-3. The single-use `Option`, `Result` and `Deref` items.
-4. The list and its gate.
+   and `Option` `==`, `Vec::clone`: done.
+3. The single-use `Option`, `Result` and `Deref` items: done.
+4. The list and its gate: done.
 5. ctmir's std model rows no shipped body uses (carryover cth-std-rows; the area "the verified MIR analyser" owns those files).

@@ -10,6 +10,7 @@ mod crates/byteq/src/lib.rs pub budget ;
 mod crates/byteq/src/lib.rs pub capvec ;
 mod crates/byteq/src/lib.rs pub chunks ;
 mod crates/byteq/src/lib.rs pub queue ;
+mod crates/byteq/src/lib.rs pub vecs ;
 mod crates/byteq/src/lib.rs pub wipe ;
 attr crates/byteq/src/queue.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/crypto/src/bignum.rs # [ cfg ( test ) ]
@@ -663,4 +664,3 @@ attr crates/tls/src/negotiate.rs # [ cfg_attr ( feature = "test-support" , deriv
 debug crates/tls/src/negotiate.rs enum Choice
 mod crates/wire/src/lib.rs pub rfcq ;
 mod crates/wire/src/lib.rs pub varint ;
-mod crates/wire/src/varint.rs derived_specs {

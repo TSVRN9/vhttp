@@ -1286,7 +1286,7 @@ impl<S: Sys> Io for Host<S> {
         broadcast use {group_wire, lemma_asked_more};
 
         let mut v: Vec<u8> = Vec::new();
-        v.extend_from_slice(line);
+        byteq::vecs::extend(&mut v, line);
         v.push(10);
         let ghost l0 = self.t.log();
         self.t.write(v.as_slice());
@@ -1336,36 +1336,36 @@ fn put_errno(out: &mut Vec<u8>, r: i64) {
 /// The line that tells the operator why the server does not start.
 fn refusal_line(e: &Refusal, argv: &Vec<Vec<u8>>) -> (v: Vec<u8>) {
     let mut v: Vec<u8> = Vec::new();
-    v.extend_from_slice(b"server: ");
+    byteq::vecs::extend(&mut v, b"server: ".as_slice());
     match e {
-        Refusal::Load(e) => v.extend_from_slice(load_text(e)),
+        Refusal::Load(e) => byteq::vecs::extend(&mut v, load_text(e)),
         Refusal::File { i, r } => {
-            v.extend_from_slice(b"cannot read ");
+            byteq::vecs::extend(&mut v, b"cannot read ".as_slice());
             if *i < argv.len() {
-                v.extend_from_slice(argv[*i].as_slice());
+                byteq::vecs::extend(&mut v, argv[*i].as_slice());
             }
             match r {
                 Some(r) => {
-                    v.extend_from_slice(b": errno ");
+                    byteq::vecs::extend(&mut v, b": errno ".as_slice());
                     put_errno(&mut v, *r);
                 },
-                None => v.extend_from_slice(b": longer than 1 MiB"),
+                None => byteq::vecs::extend(&mut v, b": longer than 1 MiB".as_slice()),
             }
         },
         Refusal::Socket(r) => {
-            v.extend_from_slice(b"cannot make a UDP socket: errno ");
+            byteq::vecs::extend(&mut v, b"cannot make a UDP socket: errno ".as_slice());
             put_errno(&mut v, *r);
         },
         Refusal::Option(r) => {
-            v.extend_from_slice(b"cannot set the socket's options (don't fragment, IPv4 peers): errno ");
+            byteq::vecs::extend(&mut v, b"cannot set the socket's options (don't fragment, IPv4 peers): errno ".as_slice());
             put_errno(&mut v, *r);
         },
         Refusal::Bind(r) => {
-            v.extend_from_slice(b"cannot bind the address: errno ");
+            byteq::vecs::extend(&mut v, b"cannot bind the address: errno ".as_slice());
             put_errno(&mut v, *r);
         },
         Refusal::Signals(r) => {
-            v.extend_from_slice(b"cannot watch for SIGTERM and SIGINT: errno ");
+            byteq::vecs::extend(&mut v, b"cannot watch for SIGTERM and SIGINT: errno ".as_slice());
             put_errno(&mut v, *r);
         },
     }
