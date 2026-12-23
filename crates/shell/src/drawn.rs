@@ -144,9 +144,7 @@ pub proof fn lemma_half(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>)
         p.len() == RAND_POOL && ev_rand(h[q]).len() == 2 * RAND_POOL,
         forall|a: int, b: int| 0 <= a <= b <= RAND_POOL ==> #[trigger] p.subrange(a, b) == ev_rand(h[q]).subrange(half_off(first) + a, half_off(first) + b),
 {
-    let i = choose|i: int| 0 <= i < h.take(q).len() && #[trigger] h.take(q)[i] is Clock;
-    assert(h[i] is Clock);
-    lemma_tick_pos(h, q, i);
+    lemma_tick_pos(h, q, q - 1);
     assert forall|a: int, b: int| 0 <= a <= b <= RAND_POOL implies #[trigger] p.subrange(a, b) == ev_rand(h[q]).subrange(
         half_off(first) + a,
         half_off(first) + b,

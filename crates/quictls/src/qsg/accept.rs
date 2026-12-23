@@ -566,12 +566,14 @@ proof fn lemma_fresh_start(s0: SpecQuicServer, q: SpecQuicServer, c: SpecConn)
         s0.tls.wire == tls::rfc8446::wire_start(),
         rfc_transport_params(s0.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@),
         s0.tls.tp == quic::tp::spec_server_tp_bytes(c.hs.local_tp@),
+        rfc_transport_params(s0.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@),
         q == (SpecQuicServer { log: q.log, ..s0 }),
         forall|i: int| 0 <= i < q.log.len() ==> !is_tls(#[trigger] q.log[i]),
     ensures
         accept_fresh(q, c),
 {
     hide(quic::tp::spec_server_tp_bytes);
+    hide(rfc_transport_params);
 }
 
 /// The glue around the accepted connection, `s0` but for its log, and that log.
