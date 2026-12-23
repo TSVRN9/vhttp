@@ -148,7 +148,6 @@ pub open spec fn plain_wf(p: SpecPlain) -> bool {
 
 /// A packet to protect and send. `padding` zero bytes (PADDING frames) follow the frames;
 /// `spin` is the 1-RTT spin bit, ignored for long headers.
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct OutPacket {
     pub kind: PacketKind,
     pub dcid: Vec<u8>,
@@ -866,3 +865,30 @@ proof fn lemma_packets_ge_first(s: Seq<SpecOutPacket>)
 }
 
 } // verus!
+
+#[cfg(feature = "test-support")]
+impl OutPacket {
+    /// Everything but `at`, which no build holds.
+    #[allow(clippy::type_complexity)]
+    fn parts(&self) -> (&PacketKind, &Vec<u8>, &Vec<u8>, u64, u8, &Vec<Frame>, usize, bool) {
+        let OutPacket { kind, dcid, scid, pn, pn_len, frames, padding, spin, at: _ } = self;
+        (kind, dcid, scid, *pn, *pn_len, frames, *padding, *spin)
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl PartialEq for OutPacket {
+    fn eq(&self, o: &OutPacket) -> bool {
+        self.parts() == o.parts()
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl Eq for OutPacket {}
+
+#[cfg(feature = "test-support")]
+impl core::fmt::Debug for OutPacket {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("OutPacket").field(&self.parts()).finish()
+    }
+}

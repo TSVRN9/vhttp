@@ -359,9 +359,12 @@ attr crates/quic/src/crypto_stream.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/datagram.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/datagram.rs struct PlainPacket
 attr crates/quic/src/datagram.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
-debug crates/quic/src/datagram.rs struct OutPacket
-attr crates/quic/src/datagram.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/datagram.rs struct OutDatagram
+attr crates/quic/src/datagram.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/datagram.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/datagram.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/datagram.rs # [ cfg ( feature = "test-support" ) ]
+debug crates/quic/src/datagram.rs for OutPacket
 mod crates/quic/src/frags/mod.rs runs ;
 mod crates/quic/src/frags/mod.rs lemmas ;
 mod crates/quic/src/frags/mod.rs after ;
