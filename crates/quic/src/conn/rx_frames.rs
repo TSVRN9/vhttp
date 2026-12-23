@@ -257,26 +257,13 @@ impl Connection {
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         proof { reveal(parts::wf_parts); }
-        let ghost a0 = self.local_cids.active_spec();
         match self.local_cids.on_retire(seq, dcid, Tracked(bud)) {
         Err(c) => Err(c),
         Ok(None) => Ok(()),
-        Ok(Some(c)) => {
-            let ghost l0 = self.cid_updates@;
-            tick(Tracked(bud), 1);
-            self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
-            proof {
-                reveal(parts::wf_cidq);
-                lemma_adds_push(l0, self.cid_updates@.last());
-                assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
-                assert(cids_only(self.cid_updates@));
-                assert(self.cid_updates@.last()->Remove_0@.len() == 8);
-                // N11: the retired CID put out of use.
-                let ghost i = choose|i: int| 0 <= i < a0.len() && (#[trigger] a0[i]).0 == seq && a0[i].1 == c
-                    && self.local_cids.active_spec() == a0.remove(i);
-                super::cid_route::lemma_route_retire(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
-                    self.ids@.odcid, a0, i, self.cid_updates@.last());
-            }
+        Ok(Some(_)) => {
+            // The CID stays routed: while the connection lives, a packet to it comes here and is dropped (`is_active`),
+            // never answered with a Stateless Reset (RFC 9000 §11, §21.11).
+            proof { reveal(parts::wf_cidq); }
             // §5.1.1 SHOULD replace.
             self.issue_cids(rand, Tracked(bud));
             Ok(())

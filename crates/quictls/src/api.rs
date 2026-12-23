@@ -20,9 +20,11 @@ use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_view::*;
 use crate::glue::{Rand, TlsCall};
 #[cfg(verus_keep_ghost)]  // N9 and N11 (SCT-R10): the shell's `QsNeeds::lemma_issues` and `lemma_routed`, one call each
-pub use crate::cids::{lemma_hs_dl, lemma_hs_timeout, lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
+pub use crate::cids::{lemma_accept_kept, lemma_hs_timeout, lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
 #[cfg(verus_keep_ghost)]  // the handshake deadline
-pub use crate::cids::{hs_dl_kept, hs_open};
+pub use crate::cids::{accept_kept, hs_open};
+#[cfg(verus_keep_ghost)]  // the reset tokens
+pub use crate::cids::{lemma_issued_routed, lemma_issued_token, lemma_sent_token, qs_issued, qs_reset_key, qs_resets_with, tp_token};
 #[cfg(verus_keep_ghost)]  // why a connection ended in silence
 pub use crate::closing::{conn_ended, end_ground, end_ok, lemma_accept_end, lemma_end_ground, lemma_end_transmit, timer_ground};
 #[cfg(verus_keep_ghost)]  // the graceful shutdown (RFC 9114 §5.2)

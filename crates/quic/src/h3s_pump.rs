@@ -124,6 +124,7 @@ pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& c1.now == c0.now
     // Master clause A1: no frame received, and what was read of each stream is still read.
     &&& conn_rx_run(c0, c1, Seq::empty())
+    &&& crate::conn::sent_same(c0, c1)
 }
 
 pub proof fn lemma_pump_kept_refl(c: SpecConn)
@@ -174,6 +175,7 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         conn_rx_ended(c0, c1),
         c1.paths == c0.paths,
         conn_rx_run(c0, c1, Seq::empty()),
+        crate::conn::sent_same(c0, c1),
 {
     lemma_keeps_later_crypto_kept(c1, c0);
     lemma_keeps_later_live_drained(c1, c0);

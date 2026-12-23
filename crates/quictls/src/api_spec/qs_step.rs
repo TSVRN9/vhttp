@@ -32,6 +32,8 @@ use quic::h3_server_api::SendError;
 use quic::h3_server_api::h3s_held_ok;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::tp::{rfc_transport_params, SpecTp};
 use quic::tp::TransportParams;
 use tls::flight::Level;
 
@@ -114,9 +116,11 @@ pub open spec fn transmit_step(
     &&& h3s_held_ok(new.h3s)
 }
 
-/// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, nothing fed, no stash, no log.
+/// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, its transport parameters the
+/// connection's own as a client reads them, nothing fed, no stash, no log.
 pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& s.v_conn_spec() == c
+    &&& rfc_transport_params(s.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@)
     &&& s.level is Initial
     &&& s.init_end == 0
     &&& s.fed_i == 0

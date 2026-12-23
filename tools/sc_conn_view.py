@@ -79,6 +79,11 @@ FRAME_WRITES = {
     'stream_stop_sending': {'streams'},
     'stream_write': {'streams'},
 }
+# Per op, what it keeps of a field it writes, by accessor: these move the connection IDs' bookkeeping in `local_cids` (one
+# retired, pending again or sent) but neither issue one nor move the reset tokens' key (RFC 9000 §10.3.2). The ops that may
+# issue say it by `conn_cids_by`.
+KEPT_CIDS = ('cids.local_cids.key_spec()', 'cids.local_cids.ever_spec()')
+FRAME_KEPT = {op: KEPT_CIDS for op in ('backlog_step', 'discard_closed', 'poll_transmit')}
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
@@ -484,6 +489,7 @@ def frame_of(op, w):
             cl.append('    &&& new.%s == old.%s' % (d, d))
         else:
             cl.extend('    &&& new.%s.%s == old.%s.%s' % (d, f, d, f) for f in fs if f not in w)
+    cl.extend('    &&& new.%s == old.%s' % (k, k) for k in FRAME_KEPT.get(op, ()))
     body = '\n'.join(cl) if cl else '    true'
     return ('/// `%s` writes none of these (tools/sc_conn_view.py, from its body; ConnApi\'s fill proves it).\n'
             'pub open spec fn frame_%s(old: SpecConn, new: SpecConn) -> bool {\n%s\n}\n' % (op, op, body))

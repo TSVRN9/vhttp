@@ -192,6 +192,7 @@ pub open spec fn frame_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::crypto_drop`'s postcondition over the view (today's ensures, transcribed by the vocabulary's names;
@@ -868,7 +869,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
     let crx_1 = CryptoStream::new();
     let ctx_i = SendStream::new(0);
     let ctx_h = SendStream::new(0);
-    let local_cids = LocalCids::new([0u8; 8], [0u8; 16]);
+    let (local_cids, _t, _w) = LocalCids::new([0u8; 8], [0u8; 16].as_slice());
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
     let peer_cids = PeerCids::new(scid);
@@ -942,7 +943,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         },
         out_log: Seq::empty(),
         polled: Seq::empty(),
-        tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(),
+        tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(local_cids.key_spec()),
         rs: Some(rec_init(0)),
         ld: sat_ld0(),
     };
@@ -954,6 +955,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         ..z
     };
     proof {
+        local_cids.lemma_wf();
         crx_i.lemma_wf();
         crx_h.lemma_wf();
         crx_1.lemma_wf();
@@ -1277,7 +1279,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
     let crx_1 = CryptoStream::new();
     let ctx_i = SendStream::new(0);
     let ctx_h = SendStream::new(0);
-    let local_cids = LocalCids::new([0u8; 8], [0u8; 16]);
+    let (local_cids, _t, _w) = LocalCids::new([0u8; 8], [0u8; 16].as_slice());
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
     let peer_cids = PeerCids::new(scid);
@@ -1361,7 +1363,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         },
         out_log: Seq::empty(),
         polled: Seq::empty(),
-        tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(),
+        tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(local_cids.key_spec()),
         rs: Some(rec_init(0)),
         ld: sat_ld0(),
     };
@@ -1420,6 +1422,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
     };
     let ghost w = SatOpen { zp, zq, zo, zd, zy, zx, zs, zr, ze, zb, zw, zt, zu, zc, za, tp, tp_peer, pkt };
     proof {
+        local_cids.lemma_wf();
         crx_i.lemma_wf();
         crx_h.lemma_wf();
         crx_1.lemma_wf();

@@ -470,6 +470,8 @@ impl Connection {
             done_kept(old(self).hs_done, final(self).hs_done),
             final(self).peer_cids.entries() == old(self).peer_cids.entries(),
             final(self).hs_done == done_report(old(self).hs_done, pump_report(old(self).rs.view())),
+            final(self).local_cids.key_spec() == old(self).local_cids.key_spec(),
+            final(self).local_cids.ever_spec() == old(self).local_cids.ever_spec(),
             done_moved(old(self).rs_view(), old(self).hs_done, final(self).hs_done),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).rec_w() <= old(self).rec_w(),

@@ -114,8 +114,9 @@ pub open spec fn qs_kp_inv(v: SpecQuicServer) -> bool {
 }
 
 /// A step that opens and seals nothing (TLS's step, a CRYPTO feed, `settle`): the count kept; the key phase kept but
-/// forgotten with the 1-RTT keys, or installed with them.
+/// forgotten with the 1-RTT keys, or installed with them; and the transport parameters TLS sends kept.
 pub open spec fn qs_kp_glue(old: SpecQuicServer, new: SpecQuicServer) -> bool {
+    &&& new.tls.tp == old.tls.tp
     &&& new.failed_lh == old.failed_lh
     &&& if old.kp is Some {
         new.kp == kp_synced(new.keys, old.kp) && new.sec == sec_synced(new.keys, old.sec)

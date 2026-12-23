@@ -99,7 +99,7 @@ proof fn lemma_be64_inj(x: u64, y: u64)
 }
 
 /// An HMAC-SHA256 is 32 bytes.
-proof fn lemma_mac_len(key: Seq<u8>, m: Seq<u8>)
+pub proof fn lemma_mac_len(key: Seq<u8>, m: Seq<u8>)
     ensures
         spec_hmac_sha256(key, m).len() == 32,
 {

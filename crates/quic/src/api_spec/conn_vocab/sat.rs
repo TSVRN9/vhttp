@@ -1568,6 +1568,9 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         conn_step_poll_transmit(o, n, 0, Some(sat_ping())),
 {
     lemma_sat_send_ping(o, n);
+    lemma_sat_ping_log(o.out_log, o.tls_out);
+    super::unfold::lemma_unfold_v_out_log(o);
+    super::unfold::lemma_unfold_v_out_log(n);
 }
 
 /// What the send does to path 0: the datagram's bytes counted, and no PATH frame out.
@@ -1622,6 +1625,16 @@ proof fn lemma_sat_open_first(w: SatOpen, p: SatOpenParts)
     let e = o.streams.events;
     assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
+}
+
+/// `sat_ping` has no CRYPTO or NEW_CONNECTION_ID frame, so a log keeps what it says of them.
+proof fn lemma_sat_ping_log(log: Seq<SpecOutDatagram>, w: crate::api_spec::crypto_log::SpecTlsOut)
+    ensures
+        crate::api_spec::crypto_log::log_crypto(log, w) ==> crate::api_spec::crypto_log::log_crypto(log.push(sat_ping()), w),
+{
+    if crate::api_spec::crypto_log::log_crypto(log, w) {
+        crate::api_spec::crypto_log::lemma_log_push(log, w, sat_ping());
+    }
 }
 
 /// What the send does to loss recovery: `sat_ping` is what its history sent.

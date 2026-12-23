@@ -557,6 +557,48 @@ pub(super) proof fn lemma_polled_eliciting(s: Streams, f: SpecFrame)
     }
 }
 
+/// One frame `frame_of` accepts joins `a`.
+pub(super) proof fn lemma_crypto_push(a: Seq<SpecFrame>, b: Seq<SpecFrame>, k: PacketKind, w: SpecTlsOut)
+    requires
+        extends(a, b),
+        b.len() == a.len() + 1,
+        frame_of(b.last(), k, w),
+    ensures
+        crypto_of(a, k, w) ==> crypto_of(b, k, w),
+{
+    if crypto_of(a, k, w) {
+        assert forall|j: int| 0 <= j < b.len() implies frame_of(#[trigger] b[j], k, w) by {
+            if j < a.len() {
+                assert(b[j] == a[j]);
+                assert(frame_of(a[j], k, w));
+            }
+        }
+    }
+}
+
+/// Polled frames are the streams': none is a CRYPTO or a NEW_CONNECTION_ID frame.
+pub(super) proof fn lemma_polled_frames(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>, w: SpecTlsOut)
+    requires
+        out1.len() >= out0.len(),
+        out1.subrange(0, out0.len() as int) == out0,
+        forall|k: int| 0 <= k < out1.skip(out0.len() as int).len() ==> polled_rule(s0, (#[trigger] out1.skip(out0.len() as int)[k])@),
+    ensures
+        crypto_of(frames_view(out0), PacketKind::OneRtt, w) ==> crypto_of(frames_view(out1), PacketKind::OneRtt, w),
+{
+    let (a, b, n) = (frames_view(out0), frames_view(out1), out0.len() as int);
+    if crypto_of(a, PacketKind::OneRtt, w) {
+        assert forall|j: int| 0 <= j < b.len() implies frame_of(#[trigger] b[j], PacketKind::OneRtt, w) by {
+            if j < n {
+                assert(out1.subrange(0, n)[j] == out1[j]);
+                assert(a[j] == b[j]);
+                assert(frame_of(a[j], PacketKind::OneRtt, w));
+            } else {
+                assert(polled_rule(s0, out1.skip(n)[j - n]@));
+            }
+        }
+    }
+}
+
 /// `tx_frames` after `poll_frames`, which appended `out1.skip(out0.len())`.
 pub(super) proof fn lemma_polled(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>, base: int, left: nat, room: nat)
     requires

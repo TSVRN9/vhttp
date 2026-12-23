@@ -175,6 +175,8 @@ impl Connection {
         &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
         &&& done_kept(o.hs_done, c.hs_done)
         &&& done_moved(o.rs_view(), o.hs_done, c.hs_done)
+        &&& c.local_cids.key_spec() == o.local_cids.key_spec()
+        &&& c.local_cids.ever_spec() == o.local_cids.ever_spec()
         &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,

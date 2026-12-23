@@ -81,7 +81,7 @@ pub(crate) open spec fn wf_cidq(
 ) -> bool {
     &&& cid_updates.len() <= cid_upd_room(live_i, local_cids)
     // N11: the log applied to the routed CIDs gives those in use (cid_route.rs).
-    &&& super::cid_route::routed_inv(routed_g, dirty_g == 0, cid_updates, super::cid_route::routed_seq(live_i, ids@.odcid, local_cids.active_spec()))
+    &&& super::cid_route::routed_inv(routed_g, dirty_g == 0, cid_updates, super::cid_route::routed_seq(live_i, ids@.odcid, issued_g))
     &&& cid_payloads_ok(cid_updates)
     // N9: the log's `Add`s are the unpolled original DCID's, then the issued CIDs from `add_mark` on.
     &&& add_mark <= issued_g.len()
@@ -258,10 +258,11 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
 }
 
 /// RFC 9001 §4, §4.9: each send context was written exactly what TLS wrote at its level, and every CRYPTO
-/// frame logged is its level's bytes (api_spec/crypto_log.rs).
+/// frame logged is its level's bytes; every NEW_CONNECTION_ID frame logged has the token of its ID under the static
+/// `key` (api_spec/crypto_log.rs).
 #[verifier::opaque]
-pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: Seq<u8>, h: Seq<u8>) -> bool {
-    &&& w == SpecTlsOut { i, h }
+pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: Seq<u8>, h: Seq<u8>, key: Seq<u8>) -> bool {
+    &&& w == SpecTlsOut { i, h, key }
     &&& log_crypto(log, w)
 }
 

@@ -1,6 +1,7 @@
 //! Which TLS bytes a connection sends at which encryption level, over every datagram it ever sent (RFC
 //! 9001 §4, §4.9, §4.9.1). `tls_out` is a ghost of the bytes TLS wrote per level: only `crypto_write` moves it (every other
-//! op's frame keeps it), so the log's claim is about TLS's own bytes, not about a buffer another op could edit.
+//! op's frame keeps it), so the log's claim is about TLS's own bytes, not about a buffer another op could edit. It also holds
+//! the static key the connection was accepted with, for the reset token each NEW_CONNECTION_ID frame carries (RFC 9000 §10.3).
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
@@ -9,20 +10,24 @@ use crate::datagram::SpecOutDatagram;
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use crate::stateless::rfc_reset_token;
 use vstd::prelude::*;
 
 verus! {
 
-/// The bytes TLS wrote at each encryption level, in order. This server's TLS writes none at 1-RTT.
+/// The bytes TLS wrote at each encryption level, in order (this server's TLS writes none at 1-RTT), and the static key
+/// the connection's reset tokens are made with (`quic::stateless`), fixed at accept.
 pub struct SpecTlsOut {
     pub i: Seq<u8>,
     pub h: Seq<u8>,
+    pub key: Seq<u8>,
 }
 
 impl SpecTlsOut {
     /// Nothing written.
-    pub open spec fn none() -> SpecTlsOut {
-        SpecTlsOut { i: Seq::empty(), h: Seq::empty() }
+    pub open spec fn none(key: Seq<u8>) -> SpecTlsOut {
+        SpecTlsOut { i: Seq::empty(), h: Seq::empty(), key }
     }
 
     /// The bytes written at `k`'s level.
@@ -44,14 +49,27 @@ impl SpecTlsOut {
     }
 }
 
-/// Each CRYPTO frame of `fs`, in a packet of kind `k`, is what TLS wrote at `k`'s level, at the frame's offset; a 1-RTT
-/// packet has none.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+//# An endpoint issues a stateless reset token by including the value in
+//# the Stateless Reset Token field of a NEW_CONNECTION_ID frame.
+/// A CRYPTO frame in a packet of kind `k` is what TLS wrote at `k`'s level, at the frame's offset, and a 1-RTT packet has
+/// none; a NEW_CONNECTION_ID frame carries the token its connection ID has under the connection's static key, the one a
+/// Stateless Reset for that ID carries (`rfc_reset_answer`).
+pub open spec fn frame_of(f: SpecFrame, k: PacketKind, w: SpecTlsOut) -> bool {
+    match f {
+        SpecFrame::Crypto { offset, data } => {
+            &&& !(k is OneRtt)
+            &&& offset + data.len() <= w.at(k).len()
+            &&& data == w.at(k).subrange(offset as int, offset + data.len())
+        },
+        SpecFrame::NewConnectionId { cid, reset_token, .. } => reset_token == rfc_reset_token(w.key, cid),
+        _ => true,
+    }
+}
+
+/// `frame_of` each frame of `fs`, in a packet of kind `k`.
 pub open spec fn crypto_of(fs: Seq<SpecFrame>, k: PacketKind, w: SpecTlsOut) -> bool {
-    forall|j: int| 0 <= j < fs.len() ==> (#[trigger] fs[j] matches SpecFrame::Crypto { offset, data } ==> {
-        &&& !(k is OneRtt)
-        &&& offset + data.len() <= w.at(k).len()
-        &&& data == w.at(k).subrange(offset as int, offset + data.len())
-    })
+    forall|j: int| 0 <= j < fs.len() ==> frame_of(#[trigger] fs[j], k, w)
 }
 
 /// `crypto_of` each packet of `d`.
@@ -68,7 +86,8 @@ pub open spec fn dgram_crypto(d: SpecOutDatagram, w: SpecTlsOut) -> bool {
 //# CRYPTO frames, frames that retransmit that data MUST be sent at the
 //# same encryption level.
 /// The theorem (`conn_inv` holds it of every reachable view): in every datagram ever sent, first copy or retransmission,
-/// a CRYPTO frame carries the bytes TLS wrote at its own packet's encryption level.
+/// a CRYPTO frame carries the bytes TLS wrote at its own packet's encryption level, and a NEW_CONNECTION_ID frame the reset
+/// token of its connection ID.
 pub open spec fn log_crypto(log: Seq<SpecOutDatagram>, w: SpecTlsOut) -> bool {
     forall|i: int| 0 <= i < log.len() ==> dgram_crypto(#[trigger] log[i], w)
 }
@@ -97,11 +116,8 @@ pub proof fn lemma_log_wrote(log: Seq<SpecOutDatagram>, w: SpecTlsOut, k: Packet
         assert forall|a: int| 0 <= a < d.packets.len() implies crypto_of((#[trigger] d.packets[a]).frames, d.packets[a].kind, w2) by {
             let p = d.packets[a];
             assert(crypto_of(p.frames, p.kind, w));
-            assert forall|j: int| 0 <= j < p.frames.len() implies (#[trigger] p.frames[j] matches SpecFrame::Crypto { offset, data } ==> {
-                &&& !(p.kind is OneRtt)
-                &&& offset + data.len() <= w2.at(p.kind).len()
-                &&& data == w2.at(p.kind).subrange(offset as int, offset + data.len())
-            }) by {
+            assert forall|j: int| 0 <= j < p.frames.len() implies frame_of(#[trigger] p.frames[j], p.kind, w2) by {
+                assert(frame_of(p.frames[j], p.kind, w));
                 if let SpecFrame::Crypto { offset, data } = p.frames[j] {
                     let e = offset + data.len();
                     assert(w2.at(p.kind).subrange(offset as int, e) =~= w.at(p.kind).subrange(offset as int, e));
@@ -142,7 +158,25 @@ pub proof fn lemma_log_crypto_rejects(log: Seq<SpecOutDatagram>, w: SpecTlsOut, 
     if log_crypto(log, w) {
         assert(dgram_crypto(log[i], w));
         assert(crypto_of(log[i].packets[a].frames, log[i].packets[a].kind, w));
+        assert(frame_of(log[i].packets[a].frames[j], log[i].packets[a].kind, w));
     }
+}
+
+/// What the log says of one NEW_CONNECTION_ID frame ever sent: its token is its connection ID's under the static key. So
+/// a log with a frame whose token is any other is refused.
+pub proof fn lemma_log_token(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: int, a: int, j: int)
+    requires
+        log_crypto(log, w),
+        0 <= i < log.len(),
+        0 <= a < log[i].packets.len(),
+        0 <= j < log[i].packets[a].frames.len(),
+    ensures
+        log[i].packets[a].frames[j] matches SpecFrame::NewConnectionId { cid, reset_token, .. } ==> reset_token
+            == rfc_reset_token(w.key, cid),
+{
+    assert(dgram_crypto(log[i], w));
+    assert(crypto_of(log[i].packets[a].frames, log[i].packets[a].kind, w));
+    assert(frame_of(log[i].packets[a].frames[j], log[i].packets[a].kind, w));
 }
 
 } // verus!
