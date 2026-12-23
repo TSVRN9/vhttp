@@ -324,6 +324,15 @@ impl LocalCids {
     {
     }
 
+    /// One CID was issued at the start, and none is ever taken back.
+    pub proof fn lemma_draws_some(&self)
+        requires
+            self.wf(),
+        ensures
+            self.draws().len() > 0,
+    {
+    }
+
     pub fn new(cid0: [u8; 8], token0: [u8; 16]) -> (r: LocalCids)
         ensures
             r.wf(),
