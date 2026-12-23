@@ -100,6 +100,14 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     ) {
         crate::critic::drops::lemma_late_crypto_close(h, cfg, l, a, p.kind, at.0);
     }
+    if 0 <= at.0 < a.len() && unacked(h, cfg, l, a, at.0) && forall|j: int|
+        0 <= j < frames_of(ev_now(h[at.1]), ev_peer(h[at.1]), Seq::empty().push(p)).len() ==> !((#[trigger] frames_of(
+            ev_now(h[at.1]),
+            ev_peer(h[at.1]),
+            Seq::empty().push(p),
+        )[j]).f is Ack) {
+        crate::critic::acks::lemma_acks_without_end(h, cfg, l, a, at.0, at.1, Seq::empty().push(p), Seq::empty().push(0));
+    }
     if a.len() > 0 && a.last() is Tls {
         crate::critic::drops::lemma_late_crypto_code(h, cfg, l, a.drop_last(), a.last()->Tls_data, a.last()->Tls_rand);
     }

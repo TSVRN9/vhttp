@@ -349,6 +349,30 @@ pub proof fn lemma_good_get_wire(r: Run)
     lemma_good_get(r);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# An endpoint SHOULD ensure that its peer has a sufficient number of
+//# available and unused connection IDs.
+/// MM-79: the good run is one where the client never gets a second connection ID, so that it can go to no other address with an ID
+/// it has not used, and the statement accepts it: no `Duty` is to issue one, or to send one again that was lost (§13.3).
+pub proof fn lemma_no_spare_id(r: Run)
+    requires
+        good_run(r),
+        sized(r),
+        wired_up(r),
+    ensures
+        accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
+        !r.short ==> forall|i: int| 0 <= i < frames_out(hist(r), life(r).acts).len() ==> !((#[trigger] frames_out(hist(r), life(r).acts)[i]).f is NewConnectionId),
+{
+    lemma_good_get_wire(r);
+    if !r.short {
+        crate::critic::get::folds::lemma_sent(r, 16);
+        let s = crate::critic::get::folds::sent(r, 16);
+        assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f is NewConnectionId) by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6);
+        }
+    }
+}
+
 /// The good run with this GET: what is left to assume is TLS, the sizes, and the certificate's name.
 pub proof fn lemma_good_get_page(r: Run)
     requires
