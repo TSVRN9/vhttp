@@ -464,6 +464,59 @@ proof fn lemma_timer_end(v0: SpecServer, s1: SpecServer, cc: ConnId, now: u64, r
     }
 }
 
+/// The template a unit on held slot `cc` runs against once its main step left the connection at `q`.
+pub open spec fn slot_at(v0: SpecServer, cc: ConnId, q: SpecQuicServer, mem: nat) -> SpecServer {
+    SpecServer { slots: v0.slots.insert(cc, SpecSlot { q, mem, ..v0.slots[cc] }), ..v0 }
+}
+
+/// `holed`, for a slot taken out (`take_slot`) and nothing else moved.
+#[verifier::spinoff_prover]
+proof fn lemma_taken_holed<'a, S: QsNeeds<'a>, R: RouteApi>(a: UnitsG<'a, S, R>, z: UnitsG<'a, S, R>, c: usize, g0: SlotG<S>, g: SlotG<S>)
+    requires
+        a.inv(),
+        a.v@.slots.contains_key(c as u64),
+        c < a.slots@.len(),
+        a.slots@[c as int] == Some(g0),
+        z == (UnitsG { slots: z.slots, ..a }),
+        z.slots@ == a.slots@.update(c as int, None),
+        g.hshake == g0.hshake && g.addrs == g0.addrs,
+        g.q.wf(),
+        hs_at(SpecSlot { q: g.q.view(), ..a.v@.slots[c as u64] }),
+        S::qs_paths(g.q.view()).subset_of(S::qs_paths(a.v@.slots[c as u64].q)),
+    ensures
+        holed(a, z, c as u64, g, false, slot_at(a.v@, c as u64, g.q.view(), g.q.mem_len())),
+{
+    let v0 = a.v@;
+    let cc = c as u64;
+    let base0 = slot_at(v0, cc, g.q.view(), g.q.mem_len());
+    assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
+    assert(v0.slots.dom().insert(cc) =~= v0.slots.dom());
+    assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
+}
+
+/// A stopping server's step (`unit_step`'s `Part` arm) from its main step's view `s1`.
+#[verifier::spinoff_prover]
+proof fn lemma_part_end(v0: SpecServer, s1: SpecServer, cc: ConnId, end: bool, now: u64)
+    requires
+        v0.stop,
+        v0.slots.dom().finite(),
+        v0.slots.dom().len() <= MAX_CONNS,
+        v0.slots.contains_key(cc),
+        s1.slots.dom() == v0.slots.dom().insert(cc),
+        part_step(v0.slots[cc].q, end, now, s1.slots[cc].q),
+        units_frame(v0, s1, Some(cc)),
+        s1.slots[cc].started == v0.slots[cc].started,
+        s1.slots[cc].addrs == v0.slots[cc].addrs,
+        s1.hist == v0.hist,
+        s1.route == v0.route,
+    ensures
+        unit_ok(v0, Unit::Part { c: cc, end, now }, s1),
+{
+    hide(part_step);
+    assert(s1.slots.dom() =~= v0.slots.dom());
+    assert(s1.slots.contains_key(cc));
+}
+
 /// The backlog unit's step (`unit_step`'s `Pump` arm) from its main step's view `s1`.
 proof fn lemma_pump_end(
     v0: SpecServer,
@@ -1363,7 +1416,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 return self.no_slot(Ghost(v0.hist));
             },
         };
-        let ghost q0 = g.q.view();
+        let ghost g0 = g;
         proof {
             g.q.lemma_wf();
         }
@@ -1372,16 +1425,17 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_part_pre::<S>(v0, cc, g.q.view(), end, now);
             g.q.lemma_wf();
         }
-        let ghost base0 = SpecServer {
-            slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..v0.slots[cc] }),
-            ..v0
-        };
+        let ghost base0 = slot_at(v0, cc, g.q.view(), g.q.mem_len());
         proof {
-            assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
-            assert(v0.slots.dom().insert(cc) =~= v0.slots.dom());
-            assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
+            lemma_taken_holed(a, *self, c, g0, g);
         }
-        self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(Seq::empty()), Tracked(b))
+        let ghost qe = g.q.view();
+        let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(Seq::empty()), Tracked(b));
+        proof {
+            assert(r.2@[0].slots[cc].q == qe);
+            lemma_part_end(v0, r.2@[0], cc, end, now);
+        }
+        r
     }
 
     /// The backlog unit once its pool is drawn fresh (`draw`): the ring's first slot's `pump_backlog`, then `finish`.

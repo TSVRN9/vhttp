@@ -110,6 +110,7 @@ pub proof fn lemma_run_add(v: SpecTls, a: Seq<SpecTlsFeed>, b: Seq<SpecTlsFeed>)
         tls_run(v, a + b) == tls_run(tls_run(v, a), b),
     decreases b.len(),
 {
+    hide(tls_next);
     if b.len() == 0 {
         assert(a + b =~= a);
     } else {
