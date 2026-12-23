@@ -279,6 +279,14 @@ Stricter than an RFC on purpose, since ours never does it: MM-69, MM-83, MM-84, 
 Open:
 - MM-10: `Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements.
 - MM-15 (read): a datagram taken while a timer was due is held and in no event until its turn comes.
+- MM-88 to MM-93, from phase-cl-mastercheck (d364322a4), reported there and not yet taken into the statement:
+  - MM-90, too weak: after a migration the path left behind must be challenged (RFC 9000 §9.3.3); `owes_challenge` asks only for
+    `current_path`. By their reading ours does it only while `chal_used < 3`.
+  - MM-92, too weak: nothing says that `cfg.retry_key` was drawn at random, so a known key would pass. `Server::boot` ensures it.
+  - MM-88, too strict: the frames of a packet declared lost and acknowledged afterwards are still owed.
+  - MM-91: a close with INVALID_TOKEN for an expired token of ours is refused (RFC 9000 §8.1.2 allows it).
+  - MM-89, MM-93, too strict for another server, not for ours: the congestion controller is NewReno's to the byte; an address
+    that returned our Retry's token is not counted as validated.
 - MM-62: what the literal `H3_ALPN` and the labels of quictls/keys.rs hold is read, not proved.
 - An ID we give up (`evict_cid`) leaves the server's count at once, the statement's when its RETIRE_CONNECTION_ID is sent: a
   client that sends one ID too many in between is not closed. To be closed in quic, by counting it until then.
