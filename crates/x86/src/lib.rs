@@ -140,6 +140,7 @@ pub mod ef_term;
 pub mod ef_leafcall;
 pub mod ef_toleaf;
 pub mod ef_val;
+pub mod ef_drop;
 pub mod ef_end;
 pub mod ef_way;
 pub mod ef_wrote;

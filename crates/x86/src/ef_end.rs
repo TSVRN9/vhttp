@@ -134,7 +134,7 @@ pub open spec fn way_is(fs: Seq<Fact>, st: SSt, r: Br, y: Mw) -> bool { y.facts@
 
 pub open spec fn ways_are(fs: Seq<Fact>, st: SSt, rs: Seq<Br>, ws: Seq<Mw>) -> bool { ws.len() == rs.len() && forall|j: int| 0 <= j < rs.len() ==> way_is(fs, st, #[trigger] rs[j], ws[j]) }
 
-fn ways(a: &Arena, fs: &Vec<Fact>, st: &SSt, rs: &Vec<Br>) -> (o: Option<Vec<Mw>>)
+pub fn ways(a: &Arena, fs: &Vec<Fact>, st: &SSt, rs: &Vec<Br>) -> (o: Option<Vec<Mw>>)
     requires facts_in(a.ns@, fs@), st_in(a.ns@, *st), brs_in(a.ns@, rs@),
     ensures o matches Some(ws) ==> ways_are(fs@, *st, rs@, ws@) && mws_in(a.ns@, ws@),
 {
@@ -170,7 +170,7 @@ fn ways(a: &Arena, fs: &Vec<Fact>, st: &SSt, rs: &Vec<Br>) -> (o: Option<Vec<Mw>
 }
 
 /// **The run goes on at block `k`** by a way that is open and leads there.
-proof fn lemma_way(w: Side, n: Seq<Node>, f1: Seq<Fact>, st: SSt, rs: Seq<Br>, ws: Seq<Mw>, b: Bk, v: Vw, p: Pt, ch1: Ch, k: nat)
+pub proof fn lemma_way(w: Side, n: Seq<Node>, f1: Seq<Fact>, st: SSt, rs: Seq<Br>, ws: Seq<Mw>, b: Bk, v: Vw, p: Pt, ch1: Ch, k: nat)
     requires ways_are(f1, st, rs, ws), facts_ok(n, b.q, f1), mir_ok(n, st, b, v, Pt { ch: ch1, ..p }), open_to(n, b.q, rs, k),
     ensures at(p.c, p.c.mem, p.c.stk.last(), k) matches St::Go(c1) && exists|j: int, v1: Vw| #[trigger] took_at(w, n, ws, j, b, p, ch1, c1, v1),
 {

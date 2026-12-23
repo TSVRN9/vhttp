@@ -6,6 +6,9 @@ use crate::ef_assign::{place_rv, set_st};
 #[cfg(verus_keep_ghost)]
 use crate::ef_assign::{of_place, place_of, thm_rval_deref, thm_rval_place, thm_st_assign, writes};
 use crate::ef_callee::*;
+use crate::ef_drop::end_drop;
+#[cfg(verus_keep_ghost)]
+use crate::ef_drop::is_drop;
 use crate::ef_end::*;
 use crate::ef_end_call::end_call;
 #[cfg(verus_keep_ghost)]
@@ -499,7 +502,27 @@ fn call_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt
     Some((ws, die))
 }
 
-/// **The terminator.** A return is not a step of its own (`ef_ret` takes it with the machine's); a drop is refused.
+fn drop_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, d: &Place, to: usize, Ghost(t): Ghost<TerminatorKind>) -> (r: Option<(Vec<Mw>, bool)>)
+    requires old(a).wf(), cx_ok(*c), fit(*c.m), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), is_drop(t, *d, to),
+    ensures final(a).wf(), ext(*old(a), *final(a)), tm_done(*c.m, *bd, t, old(a).ns@, fs@, *st, *final(a), r),
+{
+    hide(is_drop);
+    let ghost a0 = *a;
+    let (f1, pl) = R::place_x(a, c, bd, fs, st, d)?;
+    let ghost a1 = *a;
+    proof { lemma_st_in(a0, a1, *st); }
+    let r = end_drop(a, c, &f1, st, &pl, to);
+    proof { lemma_ext_trans(a0, a1, *a); }
+    let ws = r?;
+    proof {
+        assert forall|w: Side| w.m == *c.m implies #[trigger] term_goes(w, *bd, t, a0.ns@, fs@, *st, a.ns@, ws@, false) by {
+            assert(place_goes(w, *bd, *d, a0.ns@, fs@, *st, a1.ns@, f1@, pl));
+        }
+    }
+    Some((ws, false))
+}
+
+/// **The terminator.** A return is not a step of its own (`ef_ret` takes it with the machine's).
 fn term_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, t: &TerminatorKind) -> (r: Option<(Vec<Mw>, bool)>)
     requires old(a).wf(), cx_ok(*c), fit(*c.m), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
     ensures final(a).wf(), ext(*old(a), *final(a)), tm_done(*c.m, *bd, *t, old(a).ns@, fs@, *st, *final(a), r),
@@ -520,6 +543,7 @@ fn term_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt
             proof { assert forall|w: Side| w.m == *c.m implies #[trigger] term_goes(w, *bd, *t, a.ns@, fs@, *st, a.ns@, ws@, die) by { assert(ws@ =~= seq![]); thm_end_none(w, *bd, *t, a.ns@, fs@, *st); } }
             Some((ws, die))
         },
+        TerminatorKind::Drop { place, target, .. } => drop_x::<R>(a, c, bd, fs, st, place, *target, Ghost(*t)),
         _ => None,
     }
 }
