@@ -1,23 +1,37 @@
-//! What of the shipped binary the MIR model holds (`ct-front cover=`). The binary's `main` and every fn a call or a drop
-//! in any block of theirs names make a set, unwinding's blocks and std's fns included. For each fn of it, the model has a rule for
-//! all its own body does (`modelled`), or there is a line `out <name>: <why>`, and the lines are the reviewed file's
+//! What of the shipped binary the MIR model holds (`ct-front cover=`). The binary's `main`, every fn a call or a drop in any
+//! block of theirs names, and every fn rustc's collector says their code uses (directly, by a vtable, a fn pointer or a constant)
+//! make a set, std's fns included. For each fn of it, the model has a rule for all its own body does when nothing panics
+//! (`modelled`), or there is a line `out <name>: <why>`, and the lines are the reviewed file's
 //! (tools/ct-driver/expected-cover.txt).
+//!
+//! A fn that at once calls one that never returns, with constants, has no line either (`ends`, `ends_by`): the compiler leaves that of every ghost
+//! closure, and what is called is in the set.
 //!
 //! What this does not say:
 //! - a fn in the model may call one that is outside; that one has a line. So no line of its own does not mean that `sem` can run
 //!   it to the end (`sem::in_subset` is that);
+//! - the blocks a body reaches by unwinding only are not judged (the model has no unwinding: a panic ends its run). What they call
+//!   and drop is in the set;
 //! - a line's reasons are the translator's words, which nothing proves. A fn that a row of the std model stands for
 //!   (`sem::std_model`) is judged by its body like any other, and so mostly has a line;
-//! - a call through `dyn` or a fn pointer names no fn. The fn that makes it has a line; the fn it runs may have none. What a
-//!   fn without a MIR body, such as an intrinsic or a system call, runs in its turn is not in the dump;
+//! - a fn whose code is in std's own object files has no collector's record: what it runs through `dyn` or a fn pointer that std
+//!   made is not in the set (one the server's code made is), nor what a system call or a compiler-made intrinsic does;
 //! - what a failed `assert` runs (std's panic), and what std runs before `main` and after it, are not in the set.
 #[allow(unused_imports)]
 use crate::boxes::*;
+#[cfg(verus_keep_ghost)]
+use crate::e9::{mono_row, static_row};
+use crate::e9_check::{x_mono_row, x_static_row};
+use crate::e9_rec::{dec_e9, E9Rec};
+#[cfg(verus_keep_ghost)]
+use crate::e9_rec::decode_e9;
 #[cfg(verus_keep_ghost)]
 use crate::fwd::bare;
 use crate::fwd_run::{same, x_bare};
 #[cfg(verus_keep_ghost)]
 use crate::json::{print, Json};
+#[cfg(verus_keep_ghost)]
+use crate::schema::{fld, key, obj};
 use crate::json::{bytes_eq, parse};
 use crate::look::*;
 use crate::lower::*;
@@ -30,7 +44,7 @@ use crate::pipeline::read_as;
 use crate::policy::*;
 #[cfg(verus_keep_ghost)]
 use crate::rel::*;
-use crate::schema::decode;
+use crate::schema::decode_parts;
 #[cfg(verus_keep_ghost)]
 use crate::sem::*;
 use crate::text::{copy, put};
@@ -58,7 +72,42 @@ pub open spec fn modelled(m: MirCrate, pol: Policy, i: nat) -> bool {
         && exists|r: Seq<bool>| #[trigger] live(b, r) && forall|x: int| 0 <= x < r.len() && #[trigger] r[x] ==> block_ok(m, cpol(pol), b, b.blocks@[x])
 }
 
-pub open spec fn out_head(m: MirCrate, i: nat) -> Seq<u8> { b"out "@ + m.insts@[i as int].name@ + b": "@ }
+/// `t` calls insts[`j`], which it does not come back from (`stop`), or whatever.
+pub open spec fn calls(m: MirCrate, t: TerminatorKind, j: nat, stop: bool) -> bool {
+    t matches TerminatorKind::Call { func, target, .. } && callee_of(m, func) matches Some((k, _)) && k == j && (stop ==> target is None)
+}
+
+pub open spec fn all_const(t: TerminatorKind) -> bool {
+    t matches TerminatorKind::Call { args, .. } && forall|k: int| 0 <= k < args@.len() ==> #[trigger] args@[k] is Constant
+}
+
+/// All fn `i` does is to call one that never returns, with constants: what the compiler leaves of a ghost closure (a panic).
+pub open spec fn ends(m: MirCrate, i: nat) -> bool {
+    inst_body(m, i) matches Some(b) && b.blocks@.len() > 0 && b.blocks@[0].statements@.len() == 0
+        && all_const(b.blocks@[0].terminator.kind) && exists|j: nat| calls(m, b.blocks@[0].terminator.kind, j, true)
+}
+
+/// Before anything else fn `i` calls one that `ends`: the shim through which a pointer to a ghost closure is called.
+pub open spec fn ends_by(m: MirCrate, i: nat) -> bool {
+    inst_body(m, i) matches Some(b) && b.blocks@.len() > 0
+        && (forall|k: int| 0 <= k < b.blocks@[0].statements@.len() ==> borrow_of_local((#[trigger] b.blocks@[0].statements@[k]).kind))
+        && exists|j: nat| #[trigger] ends(m, j) && calls(m, b.blocks@[0].terminator.kind, j, false)
+}
+
+pub open spec fn borrow_of_local(s: StatementKind) -> bool {
+    s matches StatementKind::Assign(p, Rvalue::Ref(_, _, q)) && p.projection@.len() == 0 && q.projection@.len() == 0
+}
+
+/// `out <name>: `, or `out intrinsic <name>: ` for the call of an intrinsic (its fallback body is a fn of the same name).
+pub open spec fn out_head(m: MirCrate, i: nat) -> Seq<u8> {
+    b"out "@ + (if m.insts@[i as int].kind is Intrinsic { b"intrinsic "@ } else { b""@ }) + m.insts@[i as int].name@ + b": "@
+}
+
+/// No fn of `s` but `i` has `i`'s name and kind.
+pub open spec fn alone(m: MirCrate, s: Set<nat>, i: nat) -> bool {
+    forall|j: nat| #[trigger] s.contains(j) && j < m.insts@.len() && m.insts@[j as int].name@ == m.insts@[i as int].name@
+        && (m.insts@[j as int].kind is Intrinsic) == (m.insts@[i as int].kind is Intrinsic) ==> j == i
+}
 
 /// A line of `ls` names fn `i` as outside.
 pub open spec fn told(m: MirCrate, i: nat, ls: Seq<Seq<u8>>) -> bool {
@@ -95,25 +144,45 @@ pub open spec fn all_known(m: MirCrate, b: Body) -> bool { forall|x: int| 0 <= x
 
 pub open spec fn all_met(m: MirCrate, b: Body, s: Set<nat>) -> bool { forall|x: int| 0 <= x < b.blocks@.len() ==> met(m, b, #[trigger] b.blocks@[x].terminator.kind, s) }
 
-/// Fn `i` has a line, or the model has a rule for all it does and the dump names whatever it calls.
-pub open spec fn covered_fn(m: MirCrate, pol: Policy, s: Set<nat>, ls: Seq<Seq<u8>>, i: nat) -> bool {
-    &&& i < m.insts@.len() && (told(m, i, ls) || modelled(m, pol, i) && all_known(m, inst_body(m, i)->Some_0))
-    &&& inst_body(m, i) matches Some(b) ==> all_met(m, b, s)
+/// The dump has the fns with ids `us`, and they are in `s`.
+pub open spec fn ids_met(m: MirCrate, us: Seq<usize>, s: Set<nat>) -> bool {
+    forall|y: int| 0 <= y < us.len() ==> (inst_idx(m, #[trigger] us[y]) matches Some(k) && s.contains(k))
 }
 
-/// **No fn the dump shows the server calling is left out**: `s` holds `main` and whatever fn a body of it calls or drops with,
-/// and each is in the model or named by a line of `ls`.
-pub open spec fn covers(m: MirCrate, pol: Policy, s: Set<nat>, ls: Seq<Seq<u8>>) -> bool {
+/// The fns that static `d`'s initial value points to are in `s`.
+pub open spec fn static_met(m: MirCrate, e: E9Rec, d: DefId, s: Set<nat>) -> bool { static_row(e, d) matches Some(q) && ids_met(m, q.raw@, s) }
+
+/// If fn `i`'s code is generated for the binary, what rustc's collector found it to use is in `s`: calls, drops, fns made into
+/// pointers, and those its constants, vtables and statics point to.
+pub open spec fn gen_met(m: MirCrate, e: E9Rec, i: nat, s: Set<nat>) -> bool {
+    mono_row(e, m.insts@[i as int].id) matches Some(r) ==> {
+        &&& r.uses matches Some(us) && ids_met(m, us@, s)
+        &&& ids_met(m, r.raw@, s)
+        &&& forall|y: int| 0 <= y < r.statics@.len() ==> static_met(m, e, #[trigger] r.statics@[y], s)
+    }
+}
+
+/// Fn `i` has a line, or it only calls a fn that does not return (`ends`), or the model has a rule for all it does and the dump names
+/// whatever it calls.
+pub open spec fn covered_fn(m: MirCrate, e: E9Rec, pol: Policy, s: Set<nat>, ls: Seq<Seq<u8>>, i: nat) -> bool {
+    &&& i < m.insts@.len() && (told(m, i, ls) && alone(m, s, i) || ends(m, i) || ends_by(m, i) || modelled(m, pol, i) && all_known(m, inst_body(m, i)->Some_0))
+    &&& inst_body(m, i) matches Some(b) ==> all_met(m, b, s)
+    &&& gen_met(m, e, i, s)
+}
+
+/// **No fn the dump shows the server running is left out**: `s` holds `main` and whatever fn a body of it calls or drops with or
+/// its code uses, and each is in the model or named by a line of `ls`.
+pub open spec fn covers(m: MirCrate, e: E9Rec, pol: Policy, s: Set<nat>, ls: Seq<Seq<u8>>) -> bool {
     &&& exists|i: int| 0 <= i < m.insts@.len() && (#[trigger] m.insts@[i]).key@ == main_key()
     &&& forall|i: int| 0 <= i < m.insts@.len() && (#[trigger] m.insts@[i]).key@ == main_key() ==> s.contains(i as nat)
-    &&& forall|i: nat| #[trigger] s.contains(i) ==> covered_fn(m, pol, s, ls, i)
+    &&& forall|i: nat| #[trigger] s.contains(i) ==> covered_fn(m, e, pol, s, ls, i)
 }
 
 /// **What the check claims** of the binary's dump: report `out` covers it, and is the reviewed file `pin` (its `#` lines
 /// aside) when `ok`.
 pub open spec fn cover_ok(dump: Seq<u8>, manifests: Seq<Seq<u8>>, pin: Seq<u8>, out: Seq<u8>, ok: bool) -> bool {
-    &&& exists|j: Json, m: MirCrate, pol: Policy, s: Set<nat>| print(j) == dump && #[trigger] read_as(dump, j, m)
-        && #[trigger] policy_of(manifests, pol) && #[trigger] covers(m, pol, s, split(out, 10u8))
+    &&& exists|j: Json, m: MirCrate, e: E9Rec, pol: Policy, s: Set<nat>| print(j) == dump && #[trigger] read_as(dump, j, m)
+        && decode_e9(j, e) && #[trigger] policy_of(manifests, pol) && #[trigger] covers(m, e, pol, s, split(out, 10u8))
     &&& ok ==> bare(split(pin, 10u8)) == split(out, 10u8)
 }
 
@@ -221,6 +290,161 @@ fn meet_all(m: &MirCrate, b: &Body, seen: &mut Vec<bool>, todo: &mut Vec<usize>)
     all
 }
 
+/// The fns with ids `us`, met; `ids_met`.
+fn meet_ids(m: &MirCrate, us: &Vec<usize>, seen: &mut Vec<bool>, todo: &mut Vec<usize>) -> (r: bool)
+    requires walk(*m, old(seen)@, old(todo)@),
+    ensures walk(*m, final(seen)@, final(todo)@), on(old(seen)@, old(todo)@, final(seen)@, final(todo)@),
+        r ==> ids_met(*m, us@, marks(final(seen)@)),
+{
+    proof { assert(todo@.subrange(0, todo@.len() as int) =~= todo@); }
+    let mut y: usize = 0;
+    while y < us.len()
+        invariant y <= us@.len(), walk(*m, seen@, todo@), on(old(seen)@, old(todo)@, seen@, todo@),
+            forall|z: int| 0 <= z < y ==> (inst_idx(*m, #[trigger] us@[z]) matches Some(k) && marks(seen@).contains(k)),
+        decreases us.len() - y,
+    {
+        let ghost (a, z) = (seen@, todo@);
+        let j = match x_inst_idx(m, us[y]) { Some(j) => j, None => return false };
+        meet(Ghost(*m), seen, todo, j);
+        proof { lemma_on_trans(old(seen)@, old(todo)@, a, z, seen@, todo@); lemma_marks_on(a, seen@); }
+        y += 1;
+    }
+    true
+}
+
+/// What the collector found fn `i` to use, met; `gen_met`.
+fn meet_gen(m: &MirCrate, e: &E9Rec, i: usize, seen: &mut Vec<bool>, todo: &mut Vec<usize>) -> (r: bool)
+    requires walk(*m, old(seen)@, old(todo)@), i < m.insts@.len(),
+    ensures walk(*m, final(seen)@, final(todo)@), on(old(seen)@, old(todo)@, final(seen)@, final(todo)@),
+        r ==> gen_met(*m, *e, i as nat, marks(final(seen)@)),
+{
+    let ghost (a0, z0) = (seen@, todo@);
+    proof { assert(todo@.subrange(0, todo@.len() as int) =~= todo@); }
+    let q = match x_mono_row(e, m.insts[i].id) { Some(q) => q, None => return true };
+    let row = &e.mono[q];
+    let us = match &row.uses { Some(us) => us, None => return false };
+    if !meet_ids(m, us, seen, todo) { return false; }
+    let ghost (a1, z1) = (seen@, todo@);
+    let ok = meet_ids(m, &row.raw, seen, todo);
+    proof { lemma_on_trans(a0, z0, a1, z1, seen@, todo@); lemma_marks_on(a1, seen@); }
+    if !ok { return false; }
+    let mut y: usize = 0;
+    while y < row.statics.len()
+        invariant y <= row.statics@.len(), walk(*m, seen@, todo@), on(a0, z0, seen@, todo@), a0 == old(seen)@, z0 == old(todo)@,
+            ids_met(*m, us@, marks(seen@)), ids_met(*m, row.raw@, marks(seen@)),
+            forall|z: int| 0 <= z < y ==> static_met(*m, *e, #[trigger] row.statics@[z], marks(seen@)),
+        decreases row.statics.len() - y,
+    {
+        let ghost (a, z) = (seen@, todo@);
+        let sq = match x_static_row(e, row.statics[y]) { Some(sq) => sq, None => return false };
+        let ok = meet_ids(m, &e.statics[sq].raw, seen, todo);
+        proof { lemma_on_trans(a0, z0, a, z, seen@, todo@); lemma_marks_on(a, seen@); }
+        if !ok { return false; }
+        y += 1;
+    }
+    true
+}
+
+proof fn lemma_gen_grow(m: MirCrate, e: E9Rec, i: nat, s: Set<nat>, t: Set<nat>)
+    requires gen_met(m, e, i, s), forall|k: nat| #[trigger] s.contains(k) ==> t.contains(k),
+    ensures gen_met(m, e, i, t),
+{
+    if let Some(r) = mono_row(e, m.insts@[i as int].id) {
+        assert forall|y: int| 0 <= y < r.statics@.len() implies static_met(m, e, #[trigger] r.statics@[y], t) by {
+            assert(static_met(m, e, r.statics@[y], s));
+        }
+    }
+}
+
+/// `alone` in the set the walk made.
+fn x_alone(m: &MirCrate, Ghost(seen): Ghost<Seq<bool>>, todo: &Vec<usize>, i: usize) -> (r: bool)
+    requires walk(*m, seen, todo@), i < m.insts@.len(),
+    ensures r ==> alone(*m, marks(seen), i as nat),
+{
+    let x = &m.insts[i];
+    let n = m.insts.len();
+    let intr = matches!(x.kind, InstanceKind::Intrinsic);
+    let mut k: usize = 0;
+    while k < todo.len()
+        invariant k <= todo@.len(), walk(*m, seen, todo@), *x == m.insts@[i as int], intr == (x.kind is Intrinsic),
+            forall|z: int| 0 <= z < k && m.insts@[(#[trigger] todo@[z]) as int].name@ == x.name@ && (m.insts@[todo@[z] as int].kind is Intrinsic) == intr
+                ==> todo@[z] == i,
+        decreases todo.len() - k,
+    {
+        let j = todo[k];
+        if j != i && bytes_eq(m.insts[j].name.as_slice(), x.name.as_slice()) && matches!(m.insts[j].kind, InstanceKind::Intrinsic) == intr { return false; }
+        k += 1;
+    }
+    proof {
+        assert forall|j: nat| #[trigger] marks(seen).contains(j) && j < m.insts@.len() && m.insts@[j as int].name@ == x.name@
+            && (m.insts@[j as int].kind is Intrinsic) == intr implies j == i by {
+            lemma_marks(seen, j);
+            let k = choose|k: int| 0 <= k < todo@.len() && todo@[k] == j as usize;
+            assert(j < n && (todo@[k] as int) == j);
+            assert(m.insts@[todo@[k] as int].name@ == x.name@);
+        }
+    }
+    true
+}
+
+/// `ends`.
+fn x_ends(m: &MirCrate, i: usize) -> (r: bool)
+    ensures r ==> ends(*m, i as nat),
+{
+    let b = match x_inst_body(m, i) { Some(b) => b, None => return false };
+    if b.blocks.len() == 0 || b.blocks[0].statements.len() != 0 { return false; }
+    match &b.blocks[0].terminator.kind {
+        TerminatorKind::Call { func, args, target: None, .. } => match x_callee_of(m, func) {
+            Some((j, _)) => {
+                let mut k: usize = 0;
+                while k < args.len()
+                    invariant k <= args@.len(), forall|z: int| 0 <= z < k ==> #[trigger] args@[z] is Constant,
+                    decreases args.len() - k,
+                {
+                    if !matches!(&args[k], Operand::Constant(_)) { return false; }
+                    k += 1;
+                }
+                proof { assert(calls(*m, b.blocks@[0].terminator.kind, j as nat, true)); }
+                true
+            },
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// `ends_by`.
+fn x_ends_by(m: &MirCrate, i: usize) -> (r: bool)
+    ensures r ==> ends_by(*m, i as nat),
+{
+    let b = match x_inst_body(m, i) { Some(b) => b, None => return false };
+    if b.blocks.len() == 0 { return false; }
+    let ss = &b.blocks[0].statements;
+    let mut k: usize = 0;
+    while k < ss.len()
+        invariant k <= ss@.len(), b.blocks@.len() > 0, *ss == b.blocks@[0].statements,
+            forall|z: int| 0 <= z < k ==> borrow_of_local((#[trigger] ss@[z]).kind),
+        decreases ss.len() - k,
+    {
+        match &ss[k].kind {
+            StatementKind::Assign(p, Rvalue::Ref(_, _, q)) => if p.projection.len() != 0 || q.projection.len() != 0 { return false; },
+            _ => return false,
+        }
+        k += 1;
+    }
+    match &b.blocks[0].terminator.kind {
+        TerminatorKind::Call { func, .. } => match x_callee_of(m, func) {
+            Some((j, _)) => {
+                if !x_ends(m, j) { return false; }
+                proof { assert(ends(*m, j as nat) && calls(*m, b.blocks@[0].terminator.kind, j as nat, false)); }
+                true
+            },
+            None => false,
+        },
+        _ => false,
+    }
+}
+
 proof fn lemma_modelled(m: MirCrate, pol: Policy, i: nat, cb: c::Body, r: Seq<bool>)
     requires lowers_body(m, pol, every(m), i, cb, r),
     ensures modelled(m, pol, i),
@@ -256,7 +480,7 @@ fn line(m: &MirCrate, i: usize, es: &Vec<Reject>) -> (l: Vec<u8>)
     requires i < m.insts@.len(),
 {
     let x = &m.insts[i];
-    let mut l = cat(b"out ", x.name.as_slice());
+    let mut l = cat(if matches!(x.kind, InstanceKind::Intrinsic) { b"out intrinsic " } else { b"out " }, x.name.as_slice());
     let mut ws: Vec<Vec<u8>> = Vec::new();
     why(es, &mut ws);
     let mut k: usize = 0;
@@ -278,6 +502,7 @@ fn x_told(m: &MirCrate, i: usize, ls: &Vec<Vec<u8>>) -> (r: bool)
     let x = &m.insts[i];
     let mut h: Vec<u8> = Vec::new();
     put(&mut h, b"out ");
+    if matches!(x.kind, InstanceKind::Intrinsic) { put(&mut h, b"intrinsic "); }
     put(&mut h, x.name.as_slice());
     put(&mut h, b": ");
     proof { assert(h@ =~= out_head(*m, i as nat)); }
@@ -346,8 +571,8 @@ fn mains(m: &MirCrate) -> (r: (Vec<bool>, Vec<usize>))
 }
 
 /// The set and the lines (`covers`), or what stops it.
-fn cover(m: &MirCrate, pol: &Policy) -> (r: Result<(Vec<u8>, Ghost<Set<nat>>), Vec<u8>>)
-    ensures r matches Ok((out, s)) ==> covers(*m, *pol, s@, split(out@, 10u8)),
+fn cover(m: &MirCrate, e: &E9Rec, pol: &Policy) -> (r: Result<(Vec<u8>, Ghost<Set<nat>>), Vec<u8>>)
+    ensures r matches Ok((out, s)) ==> covers(*m, *e, *pol, s@, split(out@, 10u8)),
 {
     let order = x_every(m);
     let (mut seen, mut todo) = mains(m);
@@ -362,9 +587,10 @@ fn cover(m: &MirCrate, pol: &Policy) -> (r: Result<(Vec<u8>, Ghost<Set<nat>>), V
         invariant q <= todo@.len(), order@ == every(*m), walk(*m, seen@, todo@), memo_ok(*m, w), start.len() == seen@.len(),
             forall|i: int| 0 <= i < start.len() && start[i] ==> #[trigger] seen@[i],
             forall|k: int| 0 <= k < bad@.len() ==> (#[trigger] bad@[k]) < m.insts@.len(),
-            forall|k: int| 0 <= k < q ==> bad@.contains(#[trigger] todo@[k])
+            forall|k: int| 0 <= k < q ==> bad@.contains(#[trigger] todo@[k]) || ends(*m, todo@[k] as nat) || ends_by(*m, todo@[k] as nat)
                 || modelled(*m, *pol, todo@[k] as nat) && all_known(*m, inst_body(*m, todo@[k] as nat)->Some_0),
             forall|k: int| 0 <= k < q ==> (inst_body(*m, (#[trigger] todo@[k]) as nat) matches Some(b) ==> all_met(*m, b, marks(seen@))),
+            forall|k: int| 0 <= k < q ==> gen_met(*m, *e, (#[trigger] todo@[k]) as nat, marks(seen@)),
         decreases m.insts.len() - q,
     {
         let i = todo[q];
@@ -381,7 +607,10 @@ fn cover(m: &MirCrate, pol: &Policy) -> (r: Result<(Vec<u8>, Ghost<Set<nat>>), V
                 es.push(Reject::Root { path: copy(&m.insts[i].name), msg: cat(b"a call or drop the dump names no fn for", b"") });
             }
         } else { proof { assert(todo@.subrange(0, x.len() as int) =~= x); } }
-        if !fits {
+        let ghost (a1, x1) = (seen@, todo@);
+        if !meet_gen(m, e, i, &mut seen, &mut todo) { return Err(cat(b"cover: the dump's record of what this fn uses is not whole: ", m.insts[i].name.as_slice())); }
+        proof { lemma_marks_on(a1, seen@); lemma_on_trans(a, x, a1, x1, seen@, todo@); }
+        if !fits && !x_ends(m, i) && !x_ends_by(m, i) {
             insert_sorted(&mut lines, line(m, i, &es));
             bad.push(i);
             proof {
@@ -399,6 +628,9 @@ fn cover(m: &MirCrate, pol: &Policy) -> (r: Result<(Vec<u8>, Ghost<Set<nat>>), V
             assert forall|k: int| 0 <= k < q + 1 implies (inst_body(*m, (#[trigger] todo@[k]) as nat) matches Some(b) ==> all_met(*m, b, marks(seen@))) by {
                 if k < q && inst_body(*m, todo@[k] as nat) is Some { assert(todo@[k] == x[k]); assert(all_met(*m, inst_body(*m, x[k] as nat)->Some_0, marks(a))); }
             }
+            assert forall|k: int| 0 <= k < q + 1 implies gen_met(*m, *e, (#[trigger] todo@[k]) as nat, marks(seen@)) by {
+                if k < q { assert(todo@[k] == x[k]); lemma_gen_grow(*m, *e, x[k] as nat, marks(a), marks(seen@)); }
+            }
         }
         q += 1;
     }
@@ -415,16 +647,17 @@ fn cover(m: &MirCrate, pol: &Policy) -> (r: Result<(Vec<u8>, Ghost<Set<nat>>), V
     k = 0;
     while k < bad.len()
         invariant k <= bad@.len(), forall|z: int| 0 <= z < bad@.len() ==> (#[trigger] bad@[z]) < m.insts@.len(),
-            forall|z: int| 0 <= z < k ==> told(*m, (#[trigger] bad@[z]) as nat, views(ls@)),
+            walk(*m, seen@, todo@), forall|z: int| 0 <= z < k ==> told(*m, (#[trigger] bad@[z]) as nat, views(ls@)) && alone(*m, marks(seen@), bad@[z] as nat),
         decreases bad.len() - k,
     {
         if !x_told(m, bad[k], &ls) { return Err(cat(b"cover: a fn name with a newline: ", m.insts[bad[k]].name.as_slice())); }
+        if !x_alone(m, Ghost(seen@), &todo, bad[k]) { return Err(cat(b"cover: two fns have one name: ", m.insts[bad[k]].name.as_slice())); }
         k += 1;
     }
     let ghost s = marks(seen@);
     proof {
         lemma_marks_on(start, seen@);
-        assert forall|i: nat| #[trigger] s.contains(i) implies covered_fn(*m, *pol, s, split(out@, 10u8), i) by {
+        assert forall|i: nat| #[trigger] s.contains(i) implies covered_fn(*m, *e, *pol, s, split(out@, 10u8), i) by {
             lemma_marks(seen@, i);
             assert(todo@.contains(i as usize));
             let k = choose|k: int| 0 <= k < todo@.len() && todo@[k] == i as usize;
@@ -440,7 +673,8 @@ pub fn cover_pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, pin: &[u8]) -> (r: 
 {
     let j = match parse(dump) { Some(j) => j, None => return Err(cat(b"dump: not JSON in the dump's subset", b"")) };
     let ghost jj = j;
-    let m = match decode(j) { Some(m) => m, None => return Err(cat(b"dump: does not decode as a MIR crate", b"")) };
+    let (m, o) = match decode_parts(j) { Some(p) => p, None => return Err(cat(b"dump: does not decode as a MIR crate", b"")) };
+    let e = match dec_e9(Ghost(jj), o) { Some(e) => e, None => return Err(cat(b"dump: its e9 record does not decode", b"")) };
     let ghost m0 = m;
     let pol = parse_manifests(manifests)?;
     let m = match crate::unbox::unbox(m) { Some(m) => m, None => return Err(cat(b"dump: no type ()", b"")) };
@@ -448,9 +682,9 @@ pub fn cover_pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, pin: &[u8]) -> (r: 
         crate::schema_fun::lemma_dump_crate(jj, m0);
         assert(read_as(dump@, jj, m));
     }
-    let (out, Ghost(s)) = cover(&m, &pol)?;
+    let (out, Ghost(s)) = cover(&m, &e, &pol)?;
     let ok = same(&x_bare(&split_exec(pin, 10u8)), &split_exec(out.as_slice(), 10u8));
-    proof { assert(covers(m, pol, s, split(out@, 10u8))); }
+    proof { assert(covers(m, e, pol, s, split(out@, 10u8))); }
     Ok((out, ok))
 }
 

@@ -218,7 +218,12 @@ fn put_term(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
         Term::RawAt(q, k, b) => put_at(m, b"&raw#", *q, *k, b, out),
         Term::RawMutAt(q, k, b) => put_at(m, b"&raw mut#", *q, *k, b, out),
         Term::Cast(b, _) => put_in(m, b"cast(", b, b")", out),
-        Term::Tag(b, _) => put_in(m, b"tag(", b, b")", out),
+        Term::Tag(b, a) => {
+            put_in(m, b"tag(", b, b": ", out);
+            put_adt(m, *a, out);
+            put(out, b")");
+            proof { assert(out@ =~= o + (b"tag("@ + term_text(*m, **b) + b": "@ + adt_name(*m, *a) + b")"@)); }
+        },
         Term::Meta(b) => put_in(m, b"len(", b, b")", out),
         Term::Conv(_, _, _) => put_conv(m, t, out),
     }

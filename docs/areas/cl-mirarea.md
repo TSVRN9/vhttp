@@ -14,8 +14,9 @@ cl-taintsem's, the cost relation's payments are cl-costtls's.)
   `vstd` bodies yet: it would show more fns whose work no tick pays than its cap of 3. cl-costmaster pays them; then the three
   `translate-crate` lines go in.
 - `tools/ct-driver/expected-cover.txt` names the fn instances outside the MIR model among those `os::main` leads to through the
-  calls and drops the dump names: 1,067, of which 49 are ours, `Vec`'s fills at our types aside. `ctmir::cover::covers` proves
-  that the model has a rule for all that each other one's own body does, and ct-check fails on any difference. Ours are
+  calls and drops the dump names and what rustc's collector found their code to use: 1,087, of which 49 are ours, `Vec`'s fills
+  at our types aside. `ctmir::cover::covers` proves that the model has a rule for all that each other one's own body does when
+  nothing panics (the blocks only unwinding reaches are not judged; what they call is in the set), and ct-check fails on any difference. Ours are
   `os::Os`'s system calls and what ends the process (expected-forward.txt says what they do); `loader`'s start-up fns and wipes;
   `quic::path` and `quic::smallq`, which write `v[i]` of a `Vec` of our own type; two loops over a `Vec` by value in
   `quic::conn::rx`; `byteq::avl::free_nodes_b` of an empty map; the budget's two markers. A fn in the model may still call one
@@ -52,7 +53,7 @@ docs/rca/2026-12-22-box-two-names.md).
    arguments and the result, that `tools/ct-driver/expected-forward.txt` lists. It prints a body's whole behaviour and compares
    the text with that file, instead of holding a table of expected traces in Verus: one thing to read, and no fn can be left out.
    The claim is about runs of `sem`'s own steps; the symbolic run that prints the text is proved against them (`fwd_sym`).
-   Every name printed is proved from the body's types. Left: ct-front's file reads and writes should rest on the premises there are, or go away (ct-front-os-forward); no premise is added.
+   Every name printed is proved from the body's types, but the type of `x` in a conversion or `tag(x: T)` (ct-fwd-plain). Left: ct-front's file reads and writes should rest on the premises there are, or go away (ct-front-os-forward); no premise is added.
 7. tr-42's fns that still touch a secret outside a constant-time root; the guards on constant-time roots, not only bounded ones.
 8. cat-C14 and mem-binary-ct as far as MIR goes; the x86 sessions take the binary.
 

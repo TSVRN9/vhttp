@@ -24,7 +24,9 @@
 //!      constant, place, operator, cast and terminator of the body, reached or not, has a rule, and there is no loop.
 //! - `sem`'s values do not hold which fn item or unit struct a constant is, the type of a constant or of a struct built here, or which of
 //!   `&mut`, `&raw const` and `&raw mut` an address is. The body's types do: each step has the types the body gives what it hands over,
-//!   and every name printed is the name of its type (`shaped`). A term whose names no type settles is refused.
+//!   and every name printed is the name of its type (`shaped`), but two: `x`'s own type in a conversion `(x: T as U)` and in
+//!   `tag(x: T)`. The value shown is the one a `T` gives (`fits`), and that `x` is a `T` is the printer's word (carryover
+//!   ct-fwd-plain). A term whose names no type settles is refused.
 //! - What the reader must see:
 //!   - A lent local is shown as it was when lent, `/k` calls having been made. Calls `k` and later came between, and rule 1 lets each
 //!     write it: that one which was not given its address did not, is to be seen from what they are.
@@ -756,7 +758,7 @@ pub open spec fn term_text(m: MirCrate, t: Term) -> Seq<u8>
         Term::RawMutAt(q, k, b) => b"&raw mut#"@ + digits(q as nat) + b"/"@ + digits(k as nat) + b" "@ + term_text(m, *b),
         Term::Conv(b, f, it) => b"("@ + term_text(m, *b) + b": "@ + ity_text(f) + b" as "@ + ity_text(it) + b")"@,
         Term::Cast(b, _) => b"cast("@ + term_text(m, *b) + b")"@,
-        Term::Tag(b, _) => b"tag("@ + term_text(m, *b) + b")"@,
+        Term::Tag(b, a) => b"tag("@ + term_text(m, *b) + b": "@ + adt_name(m, a) + b")"@,
         Term::Meta(b) => b"len("@ + term_text(m, *b) + b")"@,
     }
 }
