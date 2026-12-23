@@ -16,6 +16,7 @@ use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, r
 use quic::stateless::{rfc_reset_answer, rfc_version_negotiation};
 use h3::message::SpecResponse;
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket, SpecPlain};
+use quic::frame::SpecFrame;
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::route::{CidUpdate, ConnId, SpecRoute};
@@ -837,27 +838,80 @@ pub open spec fn owned_once(ls: Seq<Life>) -> bool {
         ) ==> j == k
 }
 
-/// What life `l` sent of its random draws is as `fresh_ok` has it.
-pub open spec fn all_fresh(h: Seq<Ev>, l: Life) -> bool {
+/// What life `l` sent of its random draws, and the reset tokens with them, is as `fresh_ok` has it.
+pub open spec fn all_fresh(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|i: int|
         0 <= i < l.acts.len() ==> (#[trigger] l.acts[i] matches Act::Sent { at, ps, .. } ==> forall|k: int|
-            0 <= k < ps.len() ==> fresh_ok(h, l, at, #[trigger] ps[k]))
+            0 <= k < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[k]))
 }
 
-/// The two halves of `fresh_ok`: IDs and tokens (`drawn.rs`), path challenges (`challenged.rs`).
-proof fn lemma_all_fresh(h: Seq<Ev>, l: Life)
+/// Packet `p` gives each new connection ID the token the server's static key gives it (`fresh_ok`'s).
+pub open spec fn keyed(cfg: SpecConfig, p: SpecOutPacket) -> bool {
+    forall|i: int|
+        0 <= i < p.frames.len() ==> (#[trigger] p.frames[i] matches SpecFrame::NewConnectionId { cid, reset_token, .. } ==> reset_token
+            == quic::stateless::rfc_reset_token(cfg.reset_key, cid))
+}
+
+/// So of every datagram life `l` sent.
+pub open spec fn keyed_in(cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int|
+        0 <= i < l.acts.len() ==> (#[trigger] l.acts[i] matches Act::Sent { ps, .. } ==> forall|k: int|
+            0 <= k < ps.len() ==> keyed(cfg, #[trigger] ps[k]))
+}
+
+/// The lives' packets are the run's (`acts_logged`), and every token in those is the key's (`theorem::tokens_sent`).
+#[verifier::spinoff_prover]
+proof fn lemma_keyed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        acts_logged(run, ls),
+        0 <= j < ls.len(),
+    ensures
+        keyed_in(cfg, ls[j]),
+{
+    reveal(acts_logged);
+    assert forall|i: int| 0 <= i < ls[j].acts.len() implies (#[trigger] ls[j].acts[i] matches Act::Sent { ps, .. } ==> forall|k: int|
+        0 <= k < ps.len() ==> keyed(cfg, #[trigger] ps[k])) by {
+        if let Act::Sent { at, ps, .. } = ls[j].acts[i] {
+            assert(logged_in(run, at, ps));
+            let (n, c, m) = choose|n: int, c: ConnId, m: int| 0 <= n < run.len() - 1 && #[trigger] logged_since(run[n], run[n + 1], c, m, at, ps);
+            crate::compose::lemma_slot_tokens(h, cfg, run, units, n + 1, c);
+            assert forall|k: int| 0 <= k < ps.len() implies keyed(cfg, #[trigger] ps[k]) by {
+                lemma_keyed_packet(run[n + 1].slots[c].q, cfg, m, k);
+            }
+        }
+    }
+}
+
+proof fn lemma_keyed_packet(q: SpecQuicServer, cfg: SpecConfig, m: int, k: int)
+    requires
+        tokens_sent(q, cfg.reset_key),
+        0 <= m < sent_log(q).len() && 0 <= k < sent_log(q)[m].len(),
+    ensures
+        keyed(cfg, sent_log(q)[m][k]),
+{
+    reveal(tokens_sent);
+    let log = q.v_conn_spec().out_log;
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(q.h3s.conn);
+    assert(sent_log(q)[m][k] == log[m].packets[k]);
+}
+
+/// The halves of `fresh_ok`: connection IDs (`drawn.rs`), path challenges (`challenged.rs`) and reset tokens.
+proof fn lemma_all_fresh(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         crate::drawn::drawn_in(h, l),
         crate::challenged::chals_in(h, l),
+        keyed_in(cfg, l),
     ensures
-        all_fresh(h, l),
+        all_fresh(h, cfg, l),
 {
     assert forall|i: int| 0 <= i < l.acts.len() implies (#[trigger] l.acts[i] matches Act::Sent { at, ps, .. } ==> forall|k: int|
-        0 <= k < ps.len() ==> fresh_ok(h, l, at, #[trigger] ps[k])) by {
+        0 <= k < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[k])) by {
         if let Act::Sent { at, ps, .. } = l.acts[i] {
-            assert forall|k: int| 0 <= k < ps.len() implies fresh_ok(h, l, at, #[trigger] ps[k]) by {
+            assert forall|k: int| 0 <= k < ps.len() implies fresh_ok(h, cfg, l, at, #[trigger] ps[k]) by {
                 assert(crate::drawn::ids_fresh(h, at, ps[k]));
                 assert(crate::challenged::chals_fresh(h, l, at, ps[k]));
+                assert(keyed(cfg, ps[k]));
             }
         }
     }
@@ -868,7 +922,7 @@ pub open spec fn lives_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool 
     &&& ticks_told(h, ls)
     &&& owned_once(ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::wrote::said_all(#[trigger] ls[j]) && crate::wrote::out_formed(ls[j])
-        && all_fresh(h, ls[j]) && crate::issued::ids_placed(h, ls[j])
+        && all_fresh(h, cfg, ls[j]) && crate::issued::ids_placed(h, ls[j])
         && crate::recs::acts_rec(h, ls[j].acts)
     &&& crate::challenged::chals_apart(ls)
     &&& crate::issued::ranges_apart(ls)
@@ -929,8 +983,9 @@ pub proof fn lemma_accounted(v: SpecServer, run: Seq<SpecServer>, units: Seq<Uni
     reveal(crate::compose::explained);
     let w = crate::wrote::lemma_wrote_run(v.hist, v.cfg, run, units);
     lemma_world_accounts(v, w);
-    assert forall|j: int| 0 <= j < w.ls.len() implies all_fresh(v.hist, #[trigger] w.ls[j]) by {
-        lemma_all_fresh(v.hist, w.ls[j]);
+    assert forall|j: int| 0 <= j < w.ls.len() implies all_fresh(v.hist, v.cfg, #[trigger] w.ls[j]) by {
+        lemma_keyed(v.hist, v.cfg, run, units, w.ls, j);
+        lemma_all_fresh(v.hist, v.cfg, w.ls[j]);
     }
     assert(lives_told(v.hist, v.cfg, w.ls));
 }

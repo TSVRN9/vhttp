@@ -109,7 +109,7 @@ pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 {
 }
 
-/// MM-7: a connection ID, a reset token or a challenge has a byte of what TLS makes its secrets from.
+/// MM-7: a connection ID or a challenge has a byte of what TLS makes its secrets from.
 pub proof fn lemma_secret_on_the_wire_rejects(h: Seq<Ev>, at: int, u: Use, x: Seq<u8>, q: int, o: int)
     requires
         o + x.len() > 3 * quic::conn::RAND_LEN,
@@ -119,8 +119,9 @@ pub proof fn lemma_secret_on_the_wire_rejects(h: Seq<Ev>, at: int, u: Use, x: Se
 {
 }
 
-/// MM-7b: two connections were given the reset token of one draw.
-pub proof fn lemma_token_twice_rejects(x: Life, y: Life, m: u64, n: u64)
+/// MM-7b: two connections were given connection IDs made at one place of a draw. (A reset token is the MAC of its ID, so two that
+/// are equal come from equal IDs, or a collision of the MAC.)
+pub proof fn lemma_id_twice_rejects(x: Life, y: Life, m: u64, n: u64)
     requires
         x.ids.contains_key(m),
         y.ids.contains_key(n),
@@ -130,11 +131,11 @@ pub proof fn lemma_token_twice_rejects(x: Life, y: Life, m: u64, n: u64)
 {
 }
 
-/// MM-12: the token in our transport parameters was never drawn.
-pub proof fn lemma_any_reset_token_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Seq<u8>)
+/// MM-12: a reset token in our transport parameters, or a NEW_CONNECTION_ID frame, is not the one our static key gives its ID.
+pub proof fn lemma_any_reset_token_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, cid: Seq<u8>, x: Seq<u8>)
     requires
-        token_given(h, l, 0, x),
-        !was_drawn(h, h.len() as int, Use::Token, x),
+        token_given(h, l, cid, x),
+        x != quic::stateless::rfc_reset_token(cfg.reset_key, cid),
     ensures
         !life_ok(h, cfg, l),
 {
@@ -165,7 +166,7 @@ pub proof fn lemma_unused_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     requires
         !window_used(h, cfg, l, a, k, pn),
     ensures
-        !act_ok(h, cfg, l, a, Act::Acked { k, pn, grow: true }),
+        !act_ok(h, cfg, l, a, Act::Counted { k, pn, grow: true }),
 {
 }
 
@@ -198,6 +199,18 @@ pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 {
 }
 
+/// The last act declared nothing lost.
+proof fn lemma_lost_before(a: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        a.len() > 0 && !(a.last() is Lost),
+        is_lost(a, k, pn),
+    ensures
+        is_lost(a.take(a.len() - 1), k, pn),
+{
+    let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Lost { k: k2, pn: n } && k2 == k && n == pn);
+    assert(a.take(a.len() - 1)[i] == a[i]);
+}
+
 /// MM-13: persistent congestion is counted again for the same lost packets.
 pub proof fn lemma_persist_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
@@ -210,8 +223,11 @@ pub proof fn lemma_persist_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
         assert(pkts(h, a) =~= pkts(h, a.drop_last()));
     }
     assert(a.take(a.len() - 1) =~= a.drop_last());
-    assert forall|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) implies persisted(h, a, to, j) by {
+    assert forall|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) implies persisted(h, a, to, i, j) by {
         assert(a[a.len() - 1] == (Act::Persist { to }));
+        let xs = pkts(h, a);
+        lemma_lost_before(a, xs[i].k, xs[i].pn);
+        lemma_lost_before(a, xs[j].k, xs[j].pn);
     }
 }
 
@@ -244,14 +260,14 @@ pub proof fn lemma_rebound_unreached_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 }
 
 /// MM-17: one draw is the challenge of two addresses.
-pub proof fn lemma_challenge_twice_rejects(h: Seq<Ev>, l: Life, at: int, p: SpecOutPacket, i: int, d: Seq<u8>)
+pub proof fn lemma_challenge_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: SpecOutPacket, i: int, d: Seq<u8>)
     requires
         0 <= i < p.frames.len(),
         p.frames[i] == SpecFrame::PathChallenge(d),
         forall|q: int, o: int| #[trigger] drawn_at(h, at, Use::Challenge, d, q, o) ==> l.chals.contains_key((q, o)) && l.chals[(q, o)]
             != ev_peer(h[at]),
     ensures
-        !fresh_ok(h, l, at, p),
+        !fresh_ok(h, cfg, l, at, p),
 {
 }
 

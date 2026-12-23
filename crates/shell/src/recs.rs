@@ -601,7 +601,7 @@ proof fn lemma_unsent(old: SpecServer, new: SpecServer, w: World, w2: World, j: 
     }
     assert forall|i: int| a.len() <= i < w2.ls[j].acts.len() implies !(#[trigger] w2.ls[j].acts[i] is Sent) by {
         if let Act::Sent { at, ps, .. } = w2.ls[j].acts[i] {
-            let (c, m) = choose|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, ps);
+            let (c, m) = choose|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, at, ps);
             assert(old.slots.contains_key(c));
         }
     }

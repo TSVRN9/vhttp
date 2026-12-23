@@ -178,12 +178,12 @@ pub proof fn lemma_drawn_two(h: Seq<Ev>, at: int, u: Use, pool: Seq<u8>, q: int,
         pool.len() == crate::io::RAND_POOL,
         0 <= q < at && q < h.len() && tick_of(h, q) > 0,
         h[q] == (Ev::Rand { bytes: two_pools(pool) }),
-        pool_spot(u, a) && 0 <= a && a + (if u is Token { 16int } else { 8 }) <= crate::io::RAND_POOL,
+        pool_spot(u, a) && 0 <= a && a + (8) <= crate::io::RAND_POOL,
     ensures
-        drawn_at(h, at, u, pool.subrange(a, a + if u is Token { 16int } else { 8 }), q, crate::io::RAND_POOL + a),
+        drawn_at(h, at, u, pool.subrange(a, a + 8), q, crate::io::RAND_POOL + a),
 {
     lemma_two_pools(pool);
-    let n = if u is Token { 16int } else { 8 };
+    let n = 8;
     let o = crate::io::RAND_POOL + a;
     let x = pool.subrange(a, a + n);
     assert(o - crate::io::RAND_POOL == a);
@@ -313,12 +313,12 @@ proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: S
 }
 
 /// It has given no reset token yet.
-proof fn lemma_hello_tokens(h: Seq<Ev>, l: Life, p: SpecPlain)
+proof fn lemma_hello_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain)
     requires
         hello_life(l, p),
         l.ids == IMap::<u64, (int, int)>::empty(),
     ensures
-        tokens_ok(h, l),
+        tokens_ok(h, cfg, l) && ids_drawn_for(h, l),
 {
     let a = l.acts;
     assert(frames_out(h, a).len() == 0) by {
@@ -334,11 +334,11 @@ proof fn lemma_hello_tokens(h: Seq<Ev>, l: Life, p: SpecPlain)
 proof fn lemma_one_act(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         l.acts.len() == 1,
-        tokens_ok(h, l),
+        tokens_ok(h, cfg, l) && ids_drawn_for(h, l),
         crate::critic::alert::act_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
     ensures
         crate::critic::alert::acts_fine(h, cfg, l),
-        crate::critic::alert::tokens_fine(h, l),
+        crate::critic::alert::tokens_fine(h, cfg, l),
 {
     reveal(crate::critic::alert::acts_fine);
     reveal(crate::critic::alert::tokens_fine);
@@ -349,7 +349,7 @@ proof fn lemma_hello_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, re
         hello(h, cfg, read, from, d),
         h.len() == 4,
         hello_life(l, p),
-        tokens_ok(h, l),
+        tokens_ok(h, cfg, l) && ids_drawn_for(h, l),
         crate::critic::alert::act_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
     ensures
         life_ok(h, cfg, l),
@@ -542,7 +542,7 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
         h.len() == 4,
         hello_life(l, p),
         ls.len() == 1 && ls[0] == l,
-        tokens_ok(h, l),
+        tokens_ok(h, cfg, l) && ids_drawn_for(h, l),
         crate::critic::alert::act_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
         !names_none(h, cfg, ls, 3),
         first_whole(h, cfg, l, 3),
@@ -574,7 +574,7 @@ proof fn lemma_good_opening(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>,
 {
     lemma_hello_act(h, cfg, l, l.acts.take(0), p, read, from, d, n);
     lemma_no_name(h, cfg, ls, 3);
-    lemma_hello_tokens(h, l, p);
+    lemma_hello_tokens(h, cfg, l, p);
     crate::critic::get::opens::lemma_first_whole(h, cfg, l, 3, d, p, n);
     lemma_good_first(h, cfg, l, ls, p, read, from, d);
 }

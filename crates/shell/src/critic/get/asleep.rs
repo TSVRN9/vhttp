@@ -60,14 +60,14 @@ proof fn lemma_last_one_rtt(r: Run)
         calm_run(r),
         r.short,
     ensures
-        last_eliciting(hist(r), r.cfg, life(r), upto(r, 14), packets(r, 14), PacketKind::OneRtt) == Some(pkt_of(r.t3, r.from, o_resp(r))),
+        last_eliciting(hist(r), r.cfg, life(r), upto(r, 15), packets(r, 15), PacketKind::OneRtt) == Some(pkt_of(r.t3, r.from, o_resp(r))),
 {
-    let xs = packets(r, 14);
-    lemma_discarded(r, 14);
-    lemma_opened(r, 14);
+    let xs = packets(r, 15);
+    lemma_discarded(r, 15);
+    lemma_opened(r, 15);
     assert(xs.last() == pkt_of(r.t3, r.from, o_resp(r)));
     lemma_stream_elicits(o_resp(r).frames);
-    lemma_newest(hist(r), r.cfg, life(r), upto(r, 14), xs, PacketKind::OneRtt);
+    lemma_newest(hist(r), r.cfg, life(r), upto(r, 15), xs, PacketKind::OneRtt);
 }
 
 /// Only the 1-RTT packets count then.
@@ -76,14 +76,14 @@ proof fn lemma_last(r: Run, k: PacketKind)
         calm_run(r),
         r.short,
     ensures
-        last_eliciting(hist(r), r.cfg, life(r), upto(r, 14), pkts(hist(r), upto(r, 14)), k) matches Some(x) ==> x.time == r.t3,
+        last_eliciting(hist(r), r.cfg, life(r), upto(r, 15), pkts(hist(r), upto(r, 15)), k) matches Some(x) ==> x.time == r.t3,
 {
-    lemma_packets(r, 14);
+    lemma_packets(r, 15);
     if k is OneRtt {
         lemma_last_one_rtt(r);
     } else {
-        lemma_discarded(r, 14);
-        lemma_none_left(hist(r), r.cfg, life(r), upto(r, 14), packets(r, 14), k);
+        lemma_discarded(r, 15);
+        lemma_none_left(hist(r), r.cfg, life(r), upto(r, 15), packets(r, 15), k);
     }
 }
 
@@ -132,11 +132,11 @@ proof fn lemma_no_pto(r: Run, k: PacketKind, t: int)
     requires
         calm_run(r),
         r.short,
-        pto_at(hist(r), r.cfg, life(r), upto(r, 14), k) == Some(t),
+        pto_at(hist(r), r.cfg, life(r), upto(r, 15), k) == Some(t),
     ensures
         nap(r) <= t,
 {
-    let (h, a) = (hist(r), upto(r, 14));
+    let (h, a) = (hist(r), upto(r, 15));
     lemma_last(r, k);
     let b = rtt_base(rtt(h, r.cfg, life(r), a, current_path(h, r.cfg, life(r), a)), their_mad(tls(h, r.cfg, life(r), a).1), k);
     let n = pto_count(h, r.cfg, life(r), a);
@@ -155,10 +155,10 @@ proof fn lemma_no_loss(r: Run, t: int)
         r.p.kind is Initial,
         r.short,
     ensures
-        !lost_at(hist(r), r.cfg, life(r), upto(r, 14), t),
+        !lost_at(hist(r), r.cfg, life(r), upto(r, 15), t),
 {
-    lemma_opened(r, 14);
-    assert(upto(r, 14)[12] == act(r, 12));
+    lemma_opened(r, 15);
+    assert(upto(r, 15)[12] == act(r, 12));
 }
 
 /// No acknowledgement is owed.
@@ -166,17 +166,17 @@ proof fn lemma_no_ack_owed(r: Run, i: int)
     requires
         calm_run(r),
         r.short,
-        0 <= i < 14,
+        0 <= i < 15,
     ensures
-        !unacked(hist(r), r.cfg, life(r), upto(r, 14), i),
+        !unacked(hist(r), r.cfg, life(r), upto(r, 15), i),
 {
-    lemma_opened(r, 14);
-    lemma_discarded(r, 14);
-    assert(upto(r, 14)[i] == act(r, i));
+    lemma_opened(r, 15);
+    lemma_discarded(r, 15);
+    assert(upto(r, 15)[i] == act(r, i));
     if i == 8 {
-        lemma_sent(r, 14);
+        lemma_sent(r, 15);
         lemma_one(0);
-        assert(frames_out(hist(r), upto(r, 14))[6] == fr(PacketKind::OneRtt, 1, r.t3, r, o_resp(r).frames[0]));
+        assert(frames_out(hist(r), upto(r, 15))[6] == fr(PacketKind::OneRtt, 1, r.t3, r, o_resp(r).frames[0]));
     }
 }
 
@@ -207,14 +207,15 @@ proof fn lemma_active(r: Run)
     requires
         r.short,
     ensures
-        last_active(hist(r), upto(r, 14)) == r.t3,
+        last_active(hist(r), upto(r, 15)) == r.t3,
 {
-    let a = upto(r, 14);
+    let a = upto(r, 15);
     lemma_event(r);
     assert(a[13] == act(r, 13) && a[12] == act(r, 12) && a[11] == act(r, 11) && a[10] == act(r, 10) && a[9] == act(r, 9) && a[8] == act(r, 8));
     assert(act(r, 13)->Sent_ps[0] == o_resp(r));
     lemma_stream_elicits(o_resp(r).frames);
-    lemma_sent_active(hist(r), a);
+    assert(a.last() == act(r, 14));
+    lemma_sent_active(hist(r), a.drop_last());
 }
 
 /// An idle timeout is a millisecond or more after the last activity.
@@ -231,18 +232,18 @@ proof fn lemma_not_idle(r: Run, t: int)
     requires
         calm_run(r),
         r.short,
-        idle_at(hist(r), r.cfg, life(r), upto(r, 14), true) == Some(t),
+        idle_at(hist(r), r.cfg, life(r), upto(r, 15), true) == Some(t),
     ensures
         nap(r) <= t,
 {
     lemma_active(r);
-    lemma_idle_late(hist(r), r.cfg, life(r), upto(r, 14), t);
+    lemma_idle_late(hist(r), r.cfg, life(r), upto(r, 15), t);
 }
 
 /// `u` is no later than the two timers that run once the response is out: its probe timeout and the idle timeout.
 pub open spec fn in_time(r: Run, u: u64) -> bool {
-    &&& pto_at(hist(r), r.cfg, life(r), upto(r, 14), PacketKind::OneRtt) matches Some(t) ==> u <= t
-    &&& idle_at(hist(r), r.cfg, life(r), upto(r, 14), true) matches Some(t) ==> u <= t
+    &&& pto_at(hist(r), r.cfg, life(r), upto(r, 15), PacketKind::OneRtt) matches Some(t) ==> u <= t
+    &&& idle_at(hist(r), r.cfg, life(r), upto(r, 15), true) matches Some(t) ==> u <= t
 }
 
 /// A millisecond is.
@@ -253,10 +254,10 @@ proof fn lemma_nap_in_time(r: Run)
     ensures
         in_time(r, nap(r)),
 {
-    if let Some(t) = pto_at(hist(r), r.cfg, life(r), upto(r, 14), PacketKind::OneRtt) {
+    if let Some(t) = pto_at(hist(r), r.cfg, life(r), upto(r, 15), PacketKind::OneRtt) {
         lemma_no_pto(r, PacketKind::OneRtt, t);
     }
-    if let Some(t) = idle_at(hist(r), r.cfg, life(r), upto(r, 14), true) {
+    if let Some(t) = idle_at(hist(r), r.cfg, life(r), upto(r, 15), true) {
         lemma_not_idle(r, t);
     }
 }
@@ -268,10 +269,10 @@ proof fn lemma_wakes(r: Run, u: u64)
         r.short,
         in_time(r, u),
     ensures
-        forall|t: int| #[trigger] due_at(hist(r), r.cfg, life(r), upto(r, 14), t) ==> u <= t,
+        forall|t: int| #[trigger] due_at(hist(r), r.cfg, life(r), upto(r, 15), t) ==> u <= t,
 {
-    let (h, l, a) = (hist(r), life(r), upto(r, 14));
-    lemma_calm(r, 14);
+    let (h, l, a) = (hist(r), life(r), upto(r, 15));
+    lemma_calm(r, 15);
     assert forall|t: int| #[trigger] due_at(h, r.cfg, l, a, t) implies u <= t by {
         lemma_no_loss(r, t);
         if idle_at(h, r.cfg, l, a, true) == Some(t) {
@@ -281,7 +282,7 @@ proof fn lemma_wakes(r: Run, u: u64)
         } else {
             let k = choose|k: PacketKind| #[trigger] pto_at(h, r.cfg, l, a, k) == Some(t);
             if !(k is OneRtt) {
-                lemma_discarded(r, 14);
+                lemma_discarded(r, 15);
                 lemma_none_left(h, r.cfg, l, a, pkts(h, a), k);
             }
         }
@@ -298,12 +299,12 @@ proof fn lemma_all_fed(r: Run, lv: Level)
         calm_run(r),
         r.short,
     ensures
-        tls_fed(upto(r, 14), lv) == in_order_of(crypto_chunks(frames_in(hist(r), upto(r, 14)), kind_at(lv))).len(),
+        tls_fed(upto(r, 15), lv) == in_order_of(crypto_chunks(frames_in(hist(r), upto(r, 15)), kind_at(lv))).len(),
 {
-    lemma_got(r, 14);
-    let g = got(r, 14);
+    lemma_got(r, 15);
+    let g = got(r, 15);
     reveal_with_fuel(crypto_chunks, 7);
-    lemma_fed_so_far(r, 14, lv);
+    lemma_fed_so_far(r, 15, lv);
     let e = Seq::<(nat, Seq<u8>)>::empty();
     let c = crypto_chunks(g, kind_at(lv));
     assert(g.len() == 6);
@@ -325,7 +326,7 @@ proof fn lemma_all_fed(r: Run, lv: Level)
 
 proof fn lemma_fed_so_far(r: Run, n: nat, lv: Level)
     requires
-        n <= 16,
+        n <= 17,
     ensures
         tls_fed(upto(r, n), lv) == match lv {
             Level::Initial => if n >= 2 { r.ch.len() } else { 0 },
@@ -360,12 +361,12 @@ proof fn lemma_other_streams(r: Run, id: u64)
         r.short,
         id != 0 && id != 2,
     ensures
-        bytes_in(got(r, 14), id) == Seq::<u8>::empty(),
-        high(got(r, 14), id) == 0,
-        forall|n: nat| !#[trigger] final_size(got(r, 14), id, n),
-        forall|n: nat| !#[trigger] ended_at(got(r, 14), id, n),
+        bytes_in(got(r, 15), id) == Seq::<u8>::empty(),
+        high(got(r, 15), id) == 0,
+        forall|n: nat| !#[trigger] final_size(got(r, 15), id, n),
+        forall|n: nat| !#[trigger] ended_at(got(r, 15), id, n),
 {
-    let g = got(r, 14);
+    let g = got(r, 15);
     assert(g.len() == 6);
     reveal_with_fuel(stream_chunks, 7);
     reveal_with_fuel(high, 7);
@@ -382,15 +383,15 @@ proof fn lemma_all_read(r: Run, id: u64)
         calm_run(r),
         r.short,
     ensures
-        h3_read(upto(r, 14), id).0 == bytes_in(frames_in(hist(r), upto(r, 14)), id).len(),
-        ended_at(frames_in(hist(r), upto(r, 14)), id, h3_read(upto(r, 14), id).0) ==> h3_read(upto(r, 14), id).1,
+        h3_read(upto(r, 15), id).0 == bytes_in(frames_in(hist(r), upto(r, 15)), id).len(),
+        ended_at(frames_in(hist(r), upto(r, 15)), id, h3_read(upto(r, 15), id).0) ==> h3_read(upto(r, 15), id).1,
 {
-    lemma_got(r, 14);
-    lemma_read(r, 14);
-    lemma_req_bytes(r, 14);
-    lemma_ctrl_bytes(r, 14);
+    lemma_got(r, 15);
+    lemma_read(r, 15);
+    lemma_req_bytes(r, 15);
+    lemma_ctrl_bytes(r, 15);
     if id == 2 {
-        let g = got(r, 14);
+        let g = got(r, 15);
         assert forall|i: int| 0 <= i < g.len() implies !((#[trigger] g[i]).f matches SpecFrame::Stream { stream_id, fin, .. } && stream_id == 2 && fin) by {
             assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
         }
@@ -415,11 +416,11 @@ proof fn lemma_get_answered(r: Run)
         calm_run(r),
         r.short,
     ensures
-        answered(hist(r), r.cfg, life(r), upto(r, 14), 0),
+        answered(hist(r), r.cfg, life(r), upto(r, 15), 0),
 {
-    lemma_got(r, 14);
-    lemma_read(r, 14);
-    assert(upto(r, 14)[11] == act(r, 11));
+    lemma_got(r, 15);
+    lemma_read(r, 15);
+    assert(upto(r, 15)[11] == act(r, 11));
     reveal(http_good);
 }
 
@@ -429,11 +430,11 @@ proof fn lemma_others_unasked(r: Run, id: u64)
         r.short,
         id != 0,
     ensures
-        owed_reply(hist(r), r.cfg, upto(r, 14), id) is None,
+        owed_reply(hist(r), r.cfg, upto(r, 15), id) is None,
 {
     if id % 4 == 0 {
-        lemma_got(r, 14);
-        lemma_read(r, 14);
+        lemma_got(r, 15);
+        lemma_read(r, 15);
         lemma_other_streams(r, id);
         assert(Seq::<u8>::empty().take(0) =~= Seq::<u8>::empty());
         lemma_unasked(r.cfg);
@@ -442,7 +443,7 @@ proof fn lemma_others_unasked(r: Run, id: u64)
 
 proof fn lemma_control_answered(r: Run)
     ensures
-        answered(hist(r), r.cfg, life(r), upto(r, 14), 3),
+        answered(hist(r), r.cfg, life(r), upto(r, 15), 3),
 {
     let gs = Seq::<u64>::empty();
     assert(goaway_frames(gs) =~= Seq::empty());
@@ -455,8 +456,8 @@ proof fn lemma_all_answered(r: Run, id: u64)
         calm_run(r),
         r.short,
     ensures
-        owed_reply(hist(r), r.cfg, upto(r, 14), id) is Some ==> answered(hist(r), r.cfg, life(r), upto(r, 14), id),
-        answered(hist(r), r.cfg, life(r), upto(r, 14), 3),
+        owed_reply(hist(r), r.cfg, upto(r, 15), id) is Some ==> answered(hist(r), r.cfg, life(r), upto(r, 15), id),
+        answered(hist(r), r.cfg, life(r), upto(r, 15), 3),
 {
     lemma_control_answered(r);
     if id == 0 {
@@ -466,32 +467,29 @@ proof fn lemma_all_answered(r: Run, id: u64)
     }
 }
 
-/// The acknowledgements that came are of packets whose keys are gone, and of HANDSHAKE_DONE's, which is counted.
+/// Every packet acknowledged is counted: HANDSHAKE_DONE's.
 proof fn lemma_acks_used(r: Run)
     requires
         calm_run(r),
         r.short,
     ensures
-        forall|i: int| 0 <= i < pkts(hist(r), upto(r, 14)).len() && ack_got(hist(r), upto(r, 14), (#[trigger] pkts(hist(r), upto(r, 14))[i]).k, pkts(
+        forall|i: int| 0 <= i < pkts(hist(r), upto(r, 15)).len() ==> !uncounted(
             hist(r),
-            upto(r, 14),
-        )[i].pn) ==> !outstanding(hist(r), r.cfg, life(r), upto(r, 14), pkts(hist(r), upto(r, 14))[i]),
+            r.cfg,
+            life(r),
+            upto(r, 15),
+            #[trigger] pkts(hist(r), upto(r, 15))[i],
+        ),
 {
-    lemma_got(r, 14);
-    lemma_discarded(r, 14);
-    let g = got(r, 14);
-    lemma_one(0);
-    assert(upto(r, 14)[12] == act(r, 12));
-    assert(is_acked(upto(r, 14), PacketKind::OneRtt, 0));
-    assert forall|j: int| 0 <= j < g.len() implies ((#[trigger] g[j]).f is Ack ==> g[j].k is Handshake || g[j].k is OneRtt && g[j].f == one(0)) by {
-        assert(j == 0 || j == 1 || j == 2 || j == 3 || j == 4 || j == 5);
-    }
+    lemma_opened(r, 15);
+    assert(upto(r, 15)[12] == act(r, 12) && upto(r, 15)[14] == act(r, 14));
+    assert(is_counted(upto(r, 15), PacketKind::OneRtt, 0));
 }
 
 /// No probe is owed.
 proof fn lemma_no_probe(r: Run, n: nat, k: PacketKind)
     requires
-        n <= 16,
+        n <= 17,
     ensures
         !owes_probe(upto(r, n), k),
     decreases n,
@@ -512,13 +510,13 @@ proof fn lemma_carried(r: Run, i: int, carries: spec_fn(Fr) -> bool)
     requires
         r.p.kind is Initial,
         r.short,
-        0 <= i < sent(r, 14).len(),
-        carries(sent(r, 14)[i]),
+        0 <= i < sent(r, 15).len(),
+        carries(sent(r, 15)[i]),
     ensures
-        carried_by(hist(r), upto(r, 14), carries),
+        carried_by(hist(r), upto(r, 15), carries),
 {
-    lemma_sent(r, 14);
-    lemma_opened(r, 14);
+    lemma_sent(r, 15);
+    lemma_opened(r, 15);
 }
 
 /// Every byte of the two streams went, and the response's end.
@@ -527,11 +525,11 @@ proof fn lemma_streams_out(r: Run, id: u64, o: nat)
         calm_run(r),
         r.short,
     ensures
-        !owes_stream(hist(r), r.cfg, upto(r, 14), life(r), id, o),
+        !owes_stream(hist(r), r.cfg, upto(r, 15), life(r), id, o),
 {
     let c = |x: Fr| x.f matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id == id && offset <= o && (o < offset + data.len() || fin
         && o == offset + data.len());
-    let s = sent(r, 14);
+    let s = sent(r, 15);
     assert(s[4].f == o_done(r).frames[1] && s[7].f == o_resp(r).frames[1]);
     if id == 3 && o < ctrl_preamble().len() {
         lemma_carried(r, 4, c);
@@ -545,10 +543,10 @@ proof fn lemma_crypto_out(r: Run, k: PacketKind, o: nat)
         calm_run(r),
         r.short,
     ensures
-        !owes_crypto(hist(r), r.cfg, life(r), upto(r, 14), k, o),
+        !owes_crypto(hist(r), r.cfg, life(r), upto(r, 15), k, o),
 {
-    lemma_discarded(r, 14);
-    lemma_tls(r, 14);
+    lemma_discarded(r, 15);
+    lemma_tls(r, 15);
     reveal(events_good);
 }
 
@@ -557,10 +555,10 @@ proof fn lemma_done_out(r: Run)
         calm_run(r),
         r.short,
     ensures
-        !owes_done(hist(r), r.cfg, life(r), upto(r, 14)),
+        !owes_done(hist(r), r.cfg, life(r), upto(r, 15)),
 {
     let c = |x: Fr| x.f is HandshakeDone;
-    assert(sent(r, 14)[3].f == o_done(r).frames[0]);
+    assert(sent(r, 15)[3].f == o_done(r).frames[0]);
     lemma_carried(r, 3, c);
 }
 
@@ -569,12 +567,12 @@ proof fn lemma_plain_frames(r: Run)
     requires
         calm_run(r),
     ensures
-        forall|i: int| 0 <= i < got(r, 14).len() ==> (#[trigger] got(r, 14)[i]).f is Crypto || got(r, 14)[i].f is Ack || got(r, 14)[i].f is Ping || got(
+        forall|i: int| 0 <= i < got(r, 15).len() ==> (#[trigger] got(r, 15)[i]).f is Crypto || got(r, 15)[i].f is Ack || got(r, 15)[i].f is Ping || got(
             r,
-            14,
+            15,
         )[i].f is Stream,
 {
-    let g = got(r, 14);
+    let g = got(r, 15);
     assert forall|i: int| 0 <= i < g.len() implies (#[trigger] g[i]).f is Crypto || g[i].f is Ack || g[i].f is Ping || g[i].f is Stream by {
         assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
     }
@@ -602,10 +600,10 @@ proof fn lemma_no_reset_answered(r: Run)
         calm_run(r),
         r.short,
     ensures
-        !owes_reset(hist(r), r.cfg, life(r), upto(r, 14), 0),
+        !owes_reset(hist(r), r.cfg, life(r), upto(r, 15), 0),
 {
-    lemma_sent(r, 14);
-    let s = sent(r, 14);
+    lemma_sent(r, 15);
+    let s = sent(r, 15);
     assert(s[7].f == o_resp(r).frames[1]);
     assert(ended_at(s, 0, r.resp.len()));
     assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f is ResetStream) by {
@@ -621,16 +619,16 @@ proof fn lemma_no_reset_other(r: Run, id: u64)
         r.short,
         id % 4 == 0 && id != 0,
     ensures
-        !owes_reset(hist(r), r.cfg, life(r), upto(r, 14), id),
+        !owes_reset(hist(r), r.cfg, life(r), upto(r, 15), id),
 {
-    lemma_got(r, 14);
+    lemma_got(r, 15);
     lemma_plain_frames(r);
-    lemma_read(r, 14);
+    lemma_read(r, 15);
     lemma_other_streams(r, id);
     assert(Seq::<u8>::empty().take(0) =~= Seq::<u8>::empty());
     lemma_unasked(r.cfg);
-    assert forall|c: u64| #[trigger] times_in(got(r, 14), SpecFrame::StopSending { stream_id: id, error_code: c }) == 0 by {
-        lemma_absent(got(r, 14), SpecFrame::StopSending { stream_id: id, error_code: c });
+    assert forall|c: u64| #[trigger] times_in(got(r, 15), SpecFrame::StopSending { stream_id: id, error_code: c }) == 0 by {
+        lemma_absent(got(r, 15), SpecFrame::StopSending { stream_id: id, error_code: c });
     }
 }
 
@@ -640,7 +638,7 @@ proof fn lemma_no_reset(r: Run, id: u64)
         calm_run(r),
         r.short,
     ensures
-        !owes_reset(hist(r), r.cfg, life(r), upto(r, 14), id),
+        !owes_reset(hist(r), r.cfg, life(r), upto(r, 15), id),
 {
     if id == 0 {
         lemma_no_reset_answered(r);
@@ -654,9 +652,9 @@ proof fn lemma_no_retire(r: Run, seq: u64)
         calm_run(r),
         r.short,
     ensures
-        !owes_retire(hist(r), upto(r, 14), seq),
+        !owes_retire(hist(r), upto(r, 15), seq),
 {
-    lemma_got(r, 14);
+    lemma_got(r, 15);
     lemma_plain_frames(r);
 }
 
@@ -666,10 +664,10 @@ proof fn lemma_no_data_owed(r: Run, n: u64)
         calm_run(r),
         r.short,
     ensures
-        !owes_data(hist(r), r.cfg, upto(r, 14), n),
+        !owes_data(hist(r), r.cfg, upto(r, 15), n),
 {
-    lemma_got(r, 14);
-    lemma_limits(kept_out(hist(r), upto(r, 14)), 0, r.cfg.params@.initial_max_data);
+    lemma_got(r, 15);
+    lemma_limits(kept_out(hist(r), upto(r, 15)), 0, r.cfg.params@.initial_max_data);
     lemma_high_all(r);
 }
 
@@ -679,16 +677,16 @@ proof fn lemma_no_stream_data_owed(r: Run, id: u64, n: u64)
         calm_run(r),
         r.short,
     ensures
-        !owes_stream_data(hist(r), r.cfg, upto(r, 14), id, n),
+        !owes_stream_data(hist(r), r.cfg, upto(r, 15), id, n),
 {
-    let g = got(r, 14);
-    lemma_got(r, 14);
+    let g = got(r, 15);
+    lemma_got(r, 15);
     if id == 0 {
         assert(g[4].f == c_get(r).frames[1]);
         assert(final_size(g, 0, r.req.len()));
     } else if id == 2 {
-        lemma_ctrl_bytes(r, 14);
-        lemma_limits(kept_out(hist(r), upto(r, 14)), 2, r.cfg.params@.initial_max_stream_data_uni);
+        lemma_ctrl_bytes(r, 15);
+        lemma_limits(kept_out(hist(r), upto(r, 15)), 2, r.cfg.params@.initial_max_stream_data_uni);
     } else {
         lemma_other_streams(r, id);
     }
@@ -700,12 +698,12 @@ proof fn lemma_no_streams_owed(r: Run, n: u64)
         calm_run(r),
         r.short,
     ensures
-        !owes_streams(hist(r), r.cfg, upto(r, 14), n),
+        !owes_streams(hist(r), r.cfg, upto(r, 15), n),
 {
-    lemma_got(r, 14);
-    lemma_limits(kept_out(hist(r), upto(r, 14)), 0, r.cfg.params@.initial_max_streams_bidi);
+    lemma_got(r, 15);
+    lemma_limits(kept_out(hist(r), upto(r, 15)), 0, r.cfg.params@.initial_max_streams_bidi);
     lemma_other_streams(r, 4);
-    assert(!stream_over(hist(r), upto(r, 14), (4 * 1u64) as u64));
+    assert(!stream_over(hist(r), upto(r, 15), (4 * 1u64) as u64));
 }
 
 /// We stopped no stream.
@@ -714,10 +712,10 @@ proof fn lemma_no_stop(r: Run, id: u64)
         r.p.kind is Initial,
         r.short,
     ensures
-        !owes_stop(hist(r), upto(r, 14), id),
+        !owes_stop(hist(r), upto(r, 15), id),
 {
-    lemma_sent(r, 14);
-    let s = sent(r, 14);
+    lemma_sent(r, 15);
+    let s = sent(r, 15);
     assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f is StopSending) by {
         assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
     }
@@ -751,15 +749,15 @@ proof fn lemma_both_issued(r: Run)
         calm_run(r),
         r.short,
     ensures
-        our_seqs(kept_out(hist(r), upto(r, 14)), got(r, 14)).contains(0),
-        our_seqs(kept_out(hist(r), upto(r, 14)), got(r, 14)).contains(1),
+        our_seqs(kept_out(hist(r), upto(r, 15)), got(r, 15)).contains(0),
+        our_seqs(kept_out(hist(r), upto(r, 15)), got(r, 15)).contains(1),
 {
-    let (h, a) = (hist(r), upto(r, 14));
+    let (h, a) = (hist(r), upto(r, 15));
     let s = kept_out(h, a);
     let q = |x: Fr| !missing(h, a, x.k, x.pn);
-    let x = sent(r, 14)[5];
-    lemma_sent(r, 14);
-    lemma_opened(r, 14);
+    let x = sent(r, 15)[5];
+    lemma_sent(r, 15);
+    lemma_opened(r, 15);
     lemma_plain_frames(r);
     assert(x.f == spare(r) && q(x));
     frames_out(h, a).lemma_filter_contains_rev(q, x);
@@ -785,13 +783,13 @@ proof fn lemma_no_id_owed(r: Run)
         calm_run(r),
         r.short,
     ensures
-        !owes_id(hist(r), r.cfg, life(r), upto(r, 14)),
+        !owes_id(hist(r), r.cfg, life(r), upto(r, 15)),
 {
-    lemma_got(r, 14);
-    lemma_complete(r, 14);
-    lemma_tls(r, 14);
+    lemma_got(r, 15);
+    lemma_complete(r, 15);
+    lemma_tls(r, 15);
     lemma_both_issued(r);
-    lemma_two_in(our_seqs(kept_out(hist(r), upto(r, 14)), got(r, 14)));
+    lemma_two_in(our_seqs(kept_out(hist(r), upto(r, 15)), got(r, 15)));
 }
 
 /// The client never moved, so it left no address.
@@ -800,13 +798,13 @@ proof fn lemma_left_none(r: Run, x: Addr)
         calm_run(r),
         r.short,
     ensures
-        !owes_left(hist(r), r.cfg, life(r), upto(r, 14), x),
+        !owes_left(hist(r), r.cfg, life(r), upto(r, 15), x),
 {
-    let (h, a) = (hist(r), upto(r, 14));
+    let (h, a) = (hist(r), upto(r, 15));
     assert forall|m: int| !#[trigger] left_by(h, r.cfg, life(r), a, m, x) by {
-        if 0 < m < 14 {
-            lemma_take(r, m as nat, 14);
-            lemma_take(r, (m + 1) as nat, 14);
+        if 0 < m < 15 {
+            lemma_take(r, m as nat, 15);
+            lemma_take(r, (m + 1) as nat, 15);
             lemma_path(r, m as nat);
             lemma_path(r, (m + 1) as nat);
         }
@@ -818,9 +816,9 @@ proof fn lemma_high_all(r: Run)
     requires
         calm_run(r),
     ensures
-        high_all(got(r, 14)) == 3 + r.req.len(),
+        high_all(got(r, 15)) == 3 + r.req.len(),
 {
-    let g = got(r, 14);
+    let g = got(r, 15);
     let q = got(r, 8).push(got(r, 12)[3]);
     lemma_no_data(r);
     let g1 = g.drop_last();
@@ -836,11 +834,11 @@ proof fn lemma_no_echo(r: Run, n: int, x: Seq<u8>)
         calm_run(r),
         r.short,
     ensures
-        !owes_echo(hist(r), upto(r, 14), n, x),
+        !owes_echo(hist(r), upto(r, 15), n, x),
 {
-    lemma_opened(r, 14);
-    if 0 <= n < 14 {
-        let a = upto(r, 14);
+    lemma_opened(r, 15);
+    if 0 <= n < 15 {
+        let a = upto(r, 15);
         lemma_each(n);
         assert(a[n] == act(r, n));
         if a[n] is Opened {
@@ -862,7 +860,7 @@ spec fn used(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let g = frames_in(h, a);
     &&& forall|lv: Level| #[trigger] tls_fed(a, lv) == in_order_of(crypto_chunks(g, kind_at(lv))).len()
     &&& forall|id: u64| (#[trigger] h3_read(a, id)).0 == bytes_in(g, id).len() && (ended_at(g, id, h3_read(a, id).0) ==> h3_read(a, id).1)
-    &&& forall|i: int| 0 <= i < pkts(h, a).len() && ack_got(h, a, (#[trigger] pkts(h, a)[i]).k, pkts(h, a)[i].pn) ==> !outstanding(h, cfg, l, a, pkts(h, a)[i])
+    &&& forall|i: int| 0 <= i < pkts(h, a).len() ==> !uncounted(h, cfg, l, a, #[trigger] pkts(h, a)[i])
     &&& forall|to: Addr, i: int, j: int| !#[trigger] persistent_seen(h, cfg, l, a, to, i, j)
     &&& forall|id: u64| (#[trigger] owed_reply(h, cfg, a, id)) is Some ==> answered(h, cfg, l, a, id)
     &&& forall|k: PacketKind| !#[trigger] owes_probe(a, k)
@@ -887,14 +885,38 @@ spec fn all_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& forall|n: int, x: Seq<u8>| !#[trigger] owes_echo(h, a, n, x)
 }
 
+/// Without a loss there is no persistent congestion.
+proof fn lemma_none_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int, j: int)
+    requires
+        forall|m: int| 0 <= m < a.len() ==> !((#[trigger] a[m]) is Lost),
+    ensures
+        !persistent_seen(h, cfg, l, a, to, i, j),
+{
+    assert forall|n: int| 0 < n <= a.len() implies !#[trigger] persistent_judged(h, cfg, l, a.take(n), to, i, j) by {
+        let b = a.take(n);
+        assert forall|m: int| 0 <= m < b.len() implies !((#[trigger] b[m]) is Lost) by {
+            assert(b[m] == a[m]);
+        }
+        lemma_none_lost(h, cfg, l, b, to, i, j);
+    }
+}
+
+proof fn lemma_none_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, to: Addr, i: int, j: int)
+    requires
+        forall|m: int| 0 <= m < b.len() ==> !((#[trigger] b[m]) is Lost),
+    ensures
+        !persistent_judged(h, cfg, l, b, to, i, j),
+{
+}
+
 proof fn lemma_used(r: Run)
     requires
         calm_run(r),
         r.short,
     ensures
-        used(hist(r), r.cfg, life(r), upto(r, 14)),
+        used(hist(r), r.cfg, life(r), upto(r, 15)),
 {
-    let (h, l, a) = (hist(r), life(r), upto(r, 14));
+    let (h, l, a) = (hist(r), life(r), upto(r, 15));
     reveal(used);
     assert forall|lv: Level| #[trigger] tls_fed(a, lv) == in_order_of(crypto_chunks(frames_in(h, a), kind_at(lv))).len() by {
         lemma_all_fed(r, lv);
@@ -905,14 +927,15 @@ proof fn lemma_used(r: Run)
     }
     lemma_acks_used(r);
     assert forall|to: Addr, i: int, j: int| !#[trigger] persistent_seen(h, r.cfg, l, a, to, i, j) by {
-        lemma_opened(r, 14);
+        lemma_opened(r, 15);
+        lemma_none_judged(h, r.cfg, l, a, to, i, j);
     }
     assert forall|id: u64| (#[trigger] owed_reply(h, r.cfg, a, id)) is Some implies answered(h, r.cfg, l, a, id) by {
         lemma_all_answered(r, id);
     }
     lemma_all_answered(r, 3);
     assert forall|k: PacketKind| !#[trigger] owes_probe(a, k) by {
-        lemma_no_probe(r, 14, k);
+        lemma_no_probe(r, 15, k);
     }
 }
 
@@ -921,9 +944,9 @@ proof fn lemma_all_out(r: Run)
         calm_run(r),
         r.short,
     ensures
-        all_out(hist(r), r.cfg, life(r), upto(r, 14)),
+        all_out(hist(r), r.cfg, life(r), upto(r, 15)),
 {
-    let (h, l, a) = (hist(r), life(r), upto(r, 14));
+    let (h, l, a) = (hist(r), life(r), upto(r, 15));
     reveal(all_out);
     assert forall|id: u64, o: nat| !#[trigger] owes_stream(h, r.cfg, a, l, id, o) by {
         lemma_streams_out(r, id, o);
@@ -932,8 +955,8 @@ proof fn lemma_all_out(r: Run)
         lemma_crypto_out(r, k, o);
     }
     lemma_done_out(r);
-    lemma_path(r, 14);
-    lemma_validated(r, 14);
+    lemma_path(r, 15);
+    lemma_validated(r, 15);
     assert forall|id: u64| !#[trigger] owes_reset(h, r.cfg, l, a, id) by {
         lemma_no_reset(r, id);
     }
@@ -1040,7 +1063,7 @@ pub proof fn lemma_asleep(r: Run)
         calm_run(r),
         !r.short,
     ensures
-        sleeps_ok(hist(r).take(13), r.cfg, life(r), upto(r, 14), Some(nap(r))),
+        sleeps_ok(hist(r).take(13), r.cfg, life(r), upto(r, 15), Some(nap(r))),
 {
     lemma_cut(r);
     lemma_nap_in_time(cut(r));
@@ -1054,15 +1077,15 @@ pub proof fn lemma_asleep_until(r: Run, u: u64)
         !r.short,
         in_time(cut(r), u),
     ensures
-        sleeps_ok(hist(r).take(13), r.cfg, life(r), upto(r, 14), Some(u)),
+        sleeps_ok(hist(r).take(13), r.cfg, life(r), upto(r, 15), Some(u)),
 {
     let q = cut(r);
     lemma_cut(r);
     lemma_wakes(q, u);
-    lemma_calm(q, 14);
+    lemma_calm(q, 15);
     lemma_used(q);
     lemma_all_out(q);
-    lemma_sleeps_is(hist(q), q.cfg, life(q), upto(q, 14), u);
+    lemma_sleeps_is(hist(q), q.cfg, life(q), upto(q, 15), u);
 }
 
 /// The cut run is the same run as far as it goes.
@@ -1074,12 +1097,12 @@ proof fn lemma_cut(r: Run)
         calm_run(cut(r)),
         hist(cut(r)) == hist(r).take(13),
         life(cut(r)) == life(r),
-        upto(cut(r), 14) == upto(r, 14),
+        upto(cut(r), 15) == upto(r, 15),
 {
     let q = cut(r);
     assert(hist(q) =~= hist(r).take(13));
-    assert(upto(q, 16) =~= upto(r, 16));
-    assert(upto(q, 14) =~= upto(r, 14));
+    assert(upto(q, 17) =~= upto(r, 17));
+    assert(upto(q, 15) =~= upto(r, 15));
     lemma_cut_tls(r);
     lemma_cut_events(r);
     lemma_cut_http(r);

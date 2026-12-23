@@ -79,9 +79,9 @@ pub proof fn lemma_opened(r: Run, n: nat)
         r.p.kind is Initial,
     ensures
         forall|i: int| 0 <= i < n ==> #[trigger] upto(r, n)[i] == act(r, i),
-        forall|i: int| 0 <= i < n && (#[trigger] upto(r, n)[i]) is Opened ==> i == 0 || i == 4 || i == 8 || i == 15,
+        forall|i: int| 0 <= i < n && (#[trigger] upto(r, n)[i]) is Opened ==> i == 0 || i == 4 || i == 8 || i == 16,
         forall|i: int| 0 <= i < n && (#[trigger] upto(r, n)[i]) is Sent ==> i == 2 || i == 6 || i == 13,
-        forall|i: int| 0 <= i < n && (#[trigger] upto(r, n)[i]) is Tick ==> i == 3 || i == 7 || i == 14,
+        forall|i: int| 0 <= i < n && (#[trigger] upto(r, n)[i]) is Tick ==> i == 3 || i == 7 || i == 15,
         forall|i: int| 0 <= i < n ==> !((#[trigger] upto(r, n)[i]) is Refused) && !(upto(r, n)[i] is Reset) && ((upto(r, n)[i]) is Acked ==> i == 12) && !(upto(
             r,
             n,
@@ -249,7 +249,7 @@ pub proof fn lemma_window(r: Run, n: nat)
 
 pub proof fn lemma_still_open(r: Run, n: nat)
     requires
-        n <= 15,
+        n <= 16,
         within(r, n),
         r.p.frames.len() == 1,
         r.p.frames[0] is Crypto,
@@ -319,7 +319,7 @@ pub proof fn lemma_unspent(r: Run, n: nat)
         within(r, n),
     ensures
         !spent(hist(r), r.cfg, life(r), upto(r, n)),
-        forall|k: PacketKind, g: nat| #[trigger] sealed(upto(r, n), k, g) <= 16,
+        forall|k: PacketKind, g: nat| #[trigger] sealed(upto(r, n), k, g) <= 17,
 {
     let h = hist(r);
     let a = upto(r, n);
@@ -331,7 +331,7 @@ pub proof fn lemma_unspent(r: Run, n: nat)
     assert forall|k: PacketKind| #[trigger] sent_since_ack(h, a, k) <= 4 by {
         pkts(h, a).lemma_filter_len(|x: Pkt| x.k == k && forall|n: u64| #[trigger] is_acked(a, k, n) ==> n < x.pn);
     }
-    assert forall|k: PacketKind, g: nat| #[trigger] sealed(a, k, g) <= 16 by {
+    assert forall|k: PacketKind, g: nat| #[trigger] sealed(a, k, g) <= 17 by {
         lemma_sealed_le(a, k, g);
     }
     lemma_count_le(pkts(h, a), PacketKind::OneRtt);

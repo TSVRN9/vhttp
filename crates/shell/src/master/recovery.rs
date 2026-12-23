@@ -111,9 +111,8 @@ pub open spec fn flies(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt
 /// The path to `to` may be forgotten: it was never validated, the connection is not on it, and it knows as many addresses as
 /// it keeps paths. RFC 9000 §9.3 leaves the number of paths kept to the server.
 pub open spec fn drop_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
-    &&& known_addr(h, a, to) && !validated(h, a, to) && to != current_path(h, cfg, l, a)
-    &&& exists|xs: Seq<Addr>| #![trigger xs.no_duplicates()]
-        xs.no_duplicates() && xs.len() == quic::path::MAX_PATHS && forall|i: int| 0 <= i < xs.len() ==> known_addr(h, a, #[trigger] xs[i])
+    &&& addrs(h, a).contains(to) && !validated(h, a, to) && to != current_path(h, cfg, l, a)
+    &&& addrs(h, a).len() >= quic::path::MAX_PATHS
 }
 
 /// Packet `x` left before its path was last forgotten.
@@ -576,11 +575,19 @@ pub open spec fn persistent_loss(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 //# across packet number spaces MAY use state for just the packet number
 //# space that was acknowledged.
 /// The pairs a server must find: of one space, declared lost together, and sent after the last packet came that acknowledged one
-/// of another space.
+/// of another space. A pair is judged once, when the controller takes the second of the two, by the estimate held then: a later
+/// packet's sample neither judges it again nor lifts what it showed.
 pub open spec fn persistent_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int, j: int) -> bool {
-    let xs = pkts(h, a);
-    &&& persistent_loss(h, cfg, l, a, to, i, j) && xs[i].k == xs[j].k && lost_together(a, xs[i], xs[j])
-    &&& forall|n: int| 0 <= n < a.len() && ((#[trigger] a[n]) matches Act::Acked { k, .. } && k != xs[i].k) ==> time_of(h, a.take(n))
+    exists|n: int| 0 < n <= a.len() && #[trigger] persistent_judged(h, cfg, l, a.take(n), to, i, j)
+}
+
+/// The last act of `b` counted the second of packets `i` and `j`, and they showed persistent congestion then.
+pub open spec fn persistent_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, to: Addr, i: int, j: int) -> bool {
+    let xs = pkts(h, b);
+    &&& persistent_loss(h, cfg, l, b, to, i, j) && xs[i].k == xs[j].k && lost_together(b, xs[i], xs[j])
+    &&& b.last() matches Act::Counted { k, pn, .. } && k == xs[i].k && (pn == xs[i].pn || pn == xs[j].pn)
+    &&& is_counted(b, xs[i].k, xs[i].pn) && is_counted(b, xs[j].k, xs[j].pn)
+    &&& forall|n: int| 0 <= n < b.len() && ((#[trigger] b[n]) matches Act::Acked { k, .. } && k != xs[i].k) ==> time_of(h, b.take(n))
         < xs[i].time
 }
 

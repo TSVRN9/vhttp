@@ -72,7 +72,7 @@ proof fn lemma_unmeasured(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to:
     let b = if a.len() == 2 { a.drop_last() } else { a };
     assert(b.len() == 1 && b.last() == a[0]);
     assert(rtt(h, cfg, l, b.drop_last(), to) == rtt_init());
-    crate::critic::rtt::lemma_no_sample(h, cfg, l, b.drop_last(), to, p, p.frames.len(), rtt_init(), time_of(h, b));
+    crate::critic::rtt::lemma_no_sample(h, cfg, l, b.drop_last(), a[0], p.frames.len(), to);
     assert(rtt(h, cfg, l, b, to) == rtt_init());
 }
 
@@ -333,13 +333,13 @@ proof fn lemma_parted_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain,
         parted(h, cfg, l, p, ch, read, later, pool, from, d, w),
         plain_header(d, p),
     ensures
-        tokens_fine(h, l),
+        tokens_fine(h, cfg, l),
 {
     lemma_alert_tp(h, cfg, l, p, ch, read, pool, from, d, w);
     lemma_parted_out(h, l, b_close(pool, p.scid));
     lemma_turn_draw(h);
-    assert(range_off(0) == 0);
-    lemma_drawn_two(h, 6, Use::Token, pool, 2, 8);
+    assert(cand_off(0) == 0);
+    lemma_drawn_two(h, 6, Use::Id, pool, 2, 0);
     reveal(tokens_fine);
 }
 
@@ -430,13 +430,13 @@ proof fn lemma_parted_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         ticks_fine(h, cfg, l),
         l.acts.len() == 5,
         forall|i: int| 0 <= i < 5 && i != 3 ==> !((#[trigger] l.acts[i]) is Tick),
-        tokens_fine(h, l),
+        tokens_fine(h, cfg, l),
         !l.out.contains_key(3),
         acts_fine(h, cfg, l),
     ensures
         life_fine(h, cfg, l),
 {
-    assert(tokens_ok(h, l)) by {
+    assert(tokens_ok(h, cfg, l) && ids_drawn_for(h, l)) by {
         reveal(tokens_fine);
     }
     assert forall|i: int| 0 <= i < l.acts.len() implies act_ok(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {

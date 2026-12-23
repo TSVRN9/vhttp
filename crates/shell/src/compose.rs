@@ -691,6 +691,19 @@ proof fn lemma_run_cfg(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     }
 }
 
+/// Slot `c` of view `n` of a run sent no reset token but the key's.
+pub proof fn lemma_slot_tokens(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= n < run.len(),
+        run[n].slots.contains_key(c),
+    ensures
+        tokens_sent(run[n].slots[c].q, cfg.reset_key),
+{
+    lemma_run_cfg(h, cfg, run, units, n);
+    reveal(resets_known);
+}
+
 /// `resets_known` of a run: every slot at every view makes its tokens with the one key (`handshakes_ok`).
 proof fn lemma_resets_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires

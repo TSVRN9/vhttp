@@ -24,7 +24,7 @@ pub open spec fn when(r: Run, n: nat) -> u64 {
         r.t1
     } else if n <= 7 {
         r.t2
-    } else if n <= 14 {
+    } else if n <= 15 {
         r.t3
     } else {
         r.t4
@@ -36,7 +36,7 @@ pub open spec fn tick_at(n: nat) -> Option<int> {
         None
     } else if n <= 7 {
         Some(5)
-    } else if n <= 14 {
+    } else if n <= 15 {
         Some(9)
     } else {
         Some(13)
@@ -58,7 +58,7 @@ pub open spec fn got(r: Run, n: nat) -> Seq<Fr> {
         g1
     } else if n <= 8 {
         g2
-    } else if n <= 15 {
+    } else if n <= 16 {
         g3
     } else {
         g3.push(fr(PacketKind::OneRtt, 1, r.t4, r, c_close(r).frames[0])).push(fr(PacketKind::OneRtt, 1, r.t4, r, c_close(r).frames[1]))
@@ -123,13 +123,13 @@ pub proof fn lemma_when(r: Run, n: nat)
     }
 }
 
-/// An act is one of the sixteen.
+/// An act is one of the seventeen.
 pub proof fn lemma_each(i: int)
     requires
-        0 <= i < 16,
+        0 <= i < 17,
     ensures
         i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8 || i == 9 || i == 10 || i == 11 || i == 12 || i
-            == 13 || i == 14 || i == 15,
+            == 13 || i == 14 || i == 15 || i == 16,
 {
 }
 

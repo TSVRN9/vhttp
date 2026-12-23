@@ -44,7 +44,7 @@ pub proof fn lemma_after_short_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 pub proof fn lemma_short_number_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, m: u64)
     requires
         ps[j].pn_len == 1,
-        top_acked(a, ps[j].kind) == Some(m),
+        top_named(frames_in(h, a), ps[j].kind) == Some(m),
         ps[j].pn >= m + 128,
     ensures
         !packet_allowed(h, cfg, l, a, now, to, ps, gens, j),

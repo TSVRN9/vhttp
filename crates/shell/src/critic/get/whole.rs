@@ -18,6 +18,8 @@ use crate::critic::get::run::*;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::sends::*;
 #[cfg(verus_keep_ghost)]
+use crate::critic::get::settles::*;
+#[cfg(verus_keep_ghost)]
 use crate::critic::hello::{lemma_alone, lemma_no_name, lemma_received_by_birth};
 #[cfg(verus_keep_ghost)]
 use crate::master::*;
@@ -40,7 +42,7 @@ verus! {
 
 proof fn lemma_until_one(r: Run, at: int, n: nat)
     requires
-        at == 5 && n == 3 || at == 9 && n == 7 || at == 13 && n == 14,
+        at == 5 && n == 3 || at == 9 && n == 7 || at == 13 && n == 15,
     ensures
         until_tick(life(r), at) == Some(upto(r, n)),
 {
@@ -49,7 +51,7 @@ proof fn lemma_until_one(r: Run, at: int, n: nat)
     assert forall|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at }) implies i == n by {
         lemma_each(i);
     }
-    lemma_take(r, n, 16);
+    lemma_take(r, n, 17);
 }
 
 proof fn lemma_until_none(r: Run, at: int)
@@ -67,7 +69,7 @@ proof fn lemma_until_none(r: Run, at: int)
 /// The acts done by the end of each turn.
 proof fn lemma_in_turn(r: Run, i: nat, b: nat)
     requires
-        i == 4 && b == 7 || i == 8 && b == 14 || i == 15 && b == 16,
+        i == 4 && b == 7 || i == 8 && b == 15 || i == 16 && b == 17,
     ensures
         in_turn(hist(r), life(r), place(i)) == upto(r, b),
 {
@@ -79,7 +81,7 @@ proof fn lemma_in_turn(r: Run, i: nat, b: nat)
         lemma_until_one(r, 9, 7);
     } else if i == 8 {
         assert(next_clock(h, 11) == 13);
-        lemma_until_one(r, 13, 14);
+        lemma_until_one(r, 13, 15);
     } else {
         assert(next_clock(h, 15) == 16);
         lemma_until_none(r, 16);
@@ -153,7 +155,7 @@ proof fn lemma_tokens(r: Run)
         good_run(r),
         bytes_good(r),
     ensures
-        tokens_fine(hist(r), life(r)),
+        tokens_fine(hist(r), r.cfg, life(r)),
 {
     let h = hist(r);
     lemma_params(r);
@@ -164,9 +166,9 @@ proof fn lemma_tokens(r: Run)
     assert forall|i: int| 0 <= i < s.len() implies ((#[trigger] s[i]).f is NewConnectionId ==> s[i].f == spare(r)) by {
         assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
     }
-    assert(range_off(0) == 0 && range_off(1) == 24);
-    crate::critic::hello::lemma_drawn_two(h, 16, Use::Token, r.pool1, 2, 8);
-    crate::critic::hello::lemma_drawn_two(h, 16, Use::Token, r.pool1, 2, 32);
+    assert(cand_off(0) == 0 && cand_off(1) == 24);
+    crate::critic::hello::lemma_drawn_two(h, 16, Use::Id, r.pool1, 2, 0);
+    crate::critic::hello::lemma_drawn_two(h, 16, Use::Id, r.pool1, 2, 24);
     reveal(tokens_fine);
 }
 
@@ -182,14 +184,14 @@ proof fn lemma_acts(r: Run)
     let l = life(r);
     reveal(acts_fine);
     assert forall|i: int| 0 <= i < l.acts.len() implies act_fine(hist(r), r.cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {
-        lemma_take(r, i as nat, 16);
+        lemma_take(r, i as nat, 17);
         lemma_one_act(r, i as nat);
     }
 }
 
 proof fn lemma_one_act(r: Run, i: nat)
     requires
-        i < 16,
+        i < 17,
         good_run(r),
         bytes_good(r),
         shapes_good(r),
@@ -213,6 +215,8 @@ proof fn lemma_one_act(r: Run, i: nat)
         lemma_reply_act(r);
     } else if i == 12 {
         lemma_acked_act(r);
+    } else if i == 14 {
+        lemma_counted_act(r);
     } else {
         lemma_tick_act(r, i);
     }
@@ -223,15 +227,15 @@ proof fn lemma_ticks(r: Run)
     requires
         !r.short,
     ensures
-        forall|i: int, j: int| 0 <= i < j < 16 ==> ((#[trigger] life(r).acts[i]) matches Act::Tick { at } ==> ((#[trigger] life(r).acts[j]) matches
+        forall|i: int, j: int| 0 <= i < j < 17 ==> ((#[trigger] life(r).acts[i]) matches Act::Tick { at } ==> ((#[trigger] life(r).acts[j]) matches
             Act::Tick { at: b } ==> at < b)),
         forall|at: int| 3 < at < 16 && #[trigger] hist(r)[at] is Clock ==> until_tick(life(r), at) is Some,
 {
     lemma_kinds(r);
     lemma_until_one(r, 5, 3);
     lemma_until_one(r, 9, 7);
-    lemma_until_one(r, 13, 14);
-    assert forall|i: int, j: int| 0 <= i < j < 16 implies ((#[trigger] life(r).acts[i]) matches Act::Tick { at } ==> ((#[trigger] life(r).acts[j]) matches
+    lemma_until_one(r, 13, 15);
+    assert forall|i: int, j: int| 0 <= i < j < 17 implies ((#[trigger] life(r).acts[i]) matches Act::Tick { at } ==> ((#[trigger] life(r).acts[j]) matches
         Act::Tick { at: b } ==> at < b)) by {
         lemma_each(i);
         lemma_each(j);
@@ -242,7 +246,7 @@ proof fn lemma_ticks(r: Run)
 pub proof fn lemma_life_is(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         l.acts.len() > 0,
-        tokens_fine(h, l),
+        tokens_fine(h, cfg, l),
         goaways_ok(h, l),
         acts_fine(h, cfg, l),
         forall|i: int, j: int| 0 <= i < j < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tick { at } ==> ((#[trigger] l.acts[j]) matches
@@ -275,7 +279,7 @@ proof fn lemma_life(r: Run)
     lemma_ticks(r);
     lemma_kinds(r);
     assert(life(r).acts[0] == act(r, 0));
-    lemma_until_one(r, 13, 14);
+    lemma_until_one(r, 13, 15);
     lemma_asleep(r);
     lemma_life_is(hist(r), r.cfg, life(r));
 }
@@ -382,7 +386,7 @@ proof fn lemma_received_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 
 proof fn lemma_named(r: Run, n: nat)
     requires
-        n == 3 || n == 7 || n == 14,
+        n == 3 || n == 7 || n == 15,
         roomy_run(r),
         !r.short,
     ensures
@@ -430,7 +434,7 @@ proof fn lemma_heading(r: Run, i: nat)
 /// The connection takes up datagram `i`.
 proof fn lemma_run_takes(r: Run, i: nat, b: nat)
     requires
-        i == 4 && b == 7 || i == 8 && b == 14 || i == 15 && b == 16,
+        i == 4 && b == 7 || i == 8 && b == 15 || i == 16 && b == 17,
         good_run(r),
         bytes_good(r),
     ensures
@@ -480,7 +484,7 @@ proof fn lemma_names_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, a: Seq<Ac
 
 proof fn lemma_received(r: Run, ls: Seq<Life>, i: nat, b: nat)
     requires
-        i == 4 && b == 7 || i == 8 && b == 14 || i == 15 && b == 16,
+        i == 4 && b == 7 || i == 8 && b == 15 || i == 16 && b == 17,
         good_run(r),
         bytes_good(r),
         ls.len() == 1 && ls[0] == life(r),
@@ -567,8 +571,8 @@ pub proof fn lemma_good_get(r: Run)
     lemma_kinds(r);
     lemma_birth(r, ls);
     lemma_received(r, ls, 4, 7);
-    lemma_received(r, ls, 8, 14);
-    lemma_received(r, ls, 15, 16);
+    lemma_received(r, ls, 8, 15);
+    lemma_received(r, ls, 16, 17);
     assert(takes(l.acts[2], 4) && takes(l.acts[6], 8) && takes(l.acts[13], 12));
     lemma_accounts_is(h, r.cfg, l, ls);
 }
