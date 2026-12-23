@@ -83,7 +83,7 @@ proof fn lemma_projs(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, b
     }
 }
 
-proof fn lemma_place(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, p: Place)
+pub proof fn lemma_place(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, p: Place)
     ensures place(m, e, b, mem, f, p) == place(m, alt(e, u), b, mem, f, p),
 {
     hide(projs);
@@ -104,7 +104,7 @@ proof fn lemma_abytes(m: MirCrate, e: EEnv, u: EEnv, a: Allocation)
     if let (Ok(x), Ok(y)) = (alloc_bytes(m, e, a), alloc_bytes(m, alt(e, u), a)) { assert(x =~= y); }
 }
 
-proof fn lemma_oper(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, x: Operand)
+pub proof fn lemma_oper(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, x: Operand)
     ensures oper(m, e, b, mem, f, x) == oper(m, alt(e, u), b, mem, f, x),
 {
     hide(place); hide(get); hide(norm); hide(alloc_bytes); hide(bool_ty);
@@ -115,7 +115,7 @@ proof fn lemma_oper(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, x:
     }
 }
 
-proof fn lemma_opers(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, xs: Seq<Operand>, n: nat)
+pub proof fn lemma_opers(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, xs: Seq<Operand>, n: nat)
     ensures opers(m, e, b, mem, f, xs, n) == opers(m, alt(e, u), b, mem, f, xs, n),
     decreases n,
 {
@@ -262,7 +262,7 @@ proof fn lemma_stmt(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, s:
     }
 }
 
-proof fn lemma_stmts(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, ss: Seq<Statement>, n: nat, k0: nat)
+pub proof fn lemma_stmts(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, f: EFr, ss: Seq<Statement>, n: nat, k0: nat)
     requires up(e, u, k0),
     ensures upr(stmts(m, e, b, mem, f, ss, n), stmts(m, alt(e, u), b, mem, f, ss, n)),
     decreases n,
@@ -395,7 +395,7 @@ proof fn lemma_ret(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, b: Body, mem: Mem, f: 
     }
 }
 
-proof fn lemma_target(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, func: EV, vs: Seq<EV>)
+pub proof fn lemma_target(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, func: EV, vs: Seq<EV>)
     ensures target_of(m, e, mem, func, vs) == target_of(m, alt(e, u), mem, func, vs),
 {
     hide(crate::sem::find); hide(untuple); hide(vt_word); hide(split_ptr); hide(rust_call); hide(crate::sem::inst_idx); hide(dec_pv); hide(fun_at); hide(devirt);
