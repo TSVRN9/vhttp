@@ -261,13 +261,6 @@ pub proof fn thm_call_at(w: Side, bd: Body, t: Tgt, dest: Option<Pl>, next: Opti
     assert(call_at(w, t, dest, next, ns, r, b, p, ch1, o));
 }
 
-/// A body that a call runs has a local, that of the result.
-proof fn lemma_has_local(m: MirCrate, bd: Body, vs: Seq<EV>)
-    requires call_bytes(m, bd, vs) is Some,
-    ensures bd.locals@.len() > 0,
-{
-}
-
 /// The configuration after the call is again the piece's.
 pub proof fn lemma_go_on(m: MirCrate, bd: Body, t: Tgt, ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, p: Pt, ch1: Ch, e0: EEnv, c2: Cfg)
     requires

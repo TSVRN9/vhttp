@@ -36,24 +36,4 @@ pub proof fn lemma_new_put(mem: Mem, id: nat, off: nat, bs: Seq<AB>)
 {
 }
 
-/// The death of a live object.
-pub proof fn lemma_new_kill(mem: Mem, id: nat)
-    requires id < mem.objs.len(), mem.objs[id as int].live,
-    ensures before(mem, kill(mem, id)), !before(kill(mem, id), mem),
-{
-    assert(!kill(mem, id).objs[id as int].live);
-}
-
-/// One more object.
-pub proof fn lemma_new_more(mem: Mem, o: Obj)
-    ensures before(mem, Mem { objs: mem.objs.push(o), ..mem }), !before(Mem { objs: mem.objs.push(o), ..mem }, mem),
-{
-}
-
-/// One more mapping.
-pub proof fn lemma_new_map(mem: Mem, x: (nat, nat))
-    ensures before(mem, Mem { maps: mem.maps.push(x), ..mem }), !before(Mem { maps: mem.maps.push(x), ..mem }, mem),
-{
-}
-
 } // verus!

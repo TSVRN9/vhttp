@@ -122,23 +122,6 @@ proof fn lemma_at(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, ws: Seq<Br>, c: Cfg, fr
     assert(gone(x, ns, q, st, ws, c2, j));
 }
 
-/// **`SwitchInt` on terms**: undefined, or on along an open way.
-pub proof fn thm_switch(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, m: MirCrate, e: EEnv, c: Cfg, b: Body, fr: EFr, d: Operand, tg: SwitchTargets, t: usize, ws: Seq<Br>, v: EV)
-    requires
-        c.stk.len() > 0, st_ok(x, ns, q, st, mid(c, x.v.mem, fr)), oper(m, e, b, x.v.mem, fr, d) == Ok::<EV, Er>(v), numbered(ns, q, t, v), switched(ns, t, tg, ws),
-    ensures
-        match term(m, e, c, b, x.v.mem, fr, TerminatorKind::SwitchInt { discr: d, targets: tg }) {
-            St::Go(c2) => exists|j: int| #[trigger] gone(x, ns, q, st, ws, c2, j),
-            St::Halt(o) => o == EOut::Stop(Er::Ub(Uk::Invalid), c.io),
-        },
-{
-    lemma_switch(m, e, c, b, x.v.mem, fr, d, tg, v);
-    if let Some(n) = dec(v.bs) {
-        assert(open_to(ns, q, ws, pick(tg, val(ns, q, t) as u128)));
-        lemma_at(x, ns, q, st, ws, c, fr, pick(tg, n as u128));
-    }
-}
-
 /// `Goto`, and any end without a condition: one way, no facts.
 pub fn straight(to: usize) -> (ws: Vec<Br>)
     ensures brs_in(seq![], ws@), forall|ns: Seq<Node>, q: Rho| #[trigger] open_to(ns, q, ws@, to as nat), ws@.len() == 1,
@@ -147,13 +130,6 @@ pub fn straight(to: usize) -> (ws: Vec<Br>)
     ws.push(Br { facts: Vec::new(), to });
     proof { assert forall|ns: Seq<Node>, q: Rho| #[trigger] open_to(ns, q, ws@, to as nat) by { assert(facts_ok(ns, q, ws@[0].facts@)); } }
     ws
-}
-
-pub proof fn thm_goto(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, m: MirCrate, e: EEnv, c: Cfg, b: Body, fr: EFr, to: usize, ws: Seq<Br>)
-    requires c.stk.len() > 0, st_ok(x, ns, q, st, mid(c, x.v.mem, fr)), open_to(ns, q, ws, to as nat),
-    ensures term(m, e, c, b, x.v.mem, fr, TerminatorKind::Goto { target: to }) matches St::Go(c2) && exists|j: int| #[trigger] gone(x, ns, q, st, ws, c2, j),
-{
-    lemma_at(x, ns, q, st, ws, c, fr, to as nat);
 }
 
 /// Where `t` is as the assertion expects it: the fact of that. The facts of the panic are those of `held(.., !expected)`.
@@ -169,21 +145,6 @@ pub fn asserted(a: &mut Arena, t: usize, expected: bool) -> (f: Fact)
     let e = bin_c(a, Op::Eq, t, 0, 2);
     proof { assert forall|q: Rho| (#[trigger] val(a.ns@, q, e) == 0) == held(a.ns@, q, t, expected) by { lemma_ext_val(a0, *a, q, t); } }
     Fact { t: e, v: 0 }
-}
-
-/// **`Assert` on terms**: undefined, a panic where the operand is not as expected, or on to the target.
-pub proof fn thm_assert(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, m: MirCrate, e: EEnv, c: Cfg, b: Body, fr: EFr, k: TerminatorKind, d: Operand, expected: bool, to: usize, t: usize, ws: Seq<Br>, v: EV)
-    requires
-        k matches TerminatorKind::Assert { cond, expected: y, target, .. } && cond == d && y == expected && target == to,
-        c.stk.len() > 0, st_ok(x, ns, q, st, mid(c, x.v.mem, fr)), oper(m, e, b, x.v.mem, fr, d) == Ok::<EV, Er>(v), numbered(ns, q, t, v), open_to(ns, q, ws, to as nat),
-    ensures
-        match term(m, e, c, b, x.v.mem, fr, k) {
-            St::Go(c2) => held(ns, q, t, expected) && exists|j: int| #[trigger] gone(x, ns, q, st, ws, c2, j),
-            St::Halt(o) => o == EOut::Stop(Er::Ub(Uk::Invalid), c.io) || (o == EOut::Stop(Er::Panic, c.io) && !held(ns, q, t, expected)),
-        },
-{
-    lemma_assert(m, e, c, b, x.v.mem, fr, k, d, v, expected, to);
-    lemma_at(x, ns, q, st, ws, c, fr, to as nat);
 }
 
 } // verus!
