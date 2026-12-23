@@ -715,6 +715,62 @@ proof fn lemma_done_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
 }
 
 /// The STREAM frame of the one packet sent after act `n`.
+proof fn lemma_second_control(r: Run, n: nat, q: SpecOutPacket, id: u64, data: Seq<u8>)
+    requires
+        good_run(r),
+        n == 6 && q == o_done(r) && id == 3 && data == ctrl_preamble(),
+    ensures
+        frame_fine(
+            hist(r),
+            r.cfg,
+            life(r),
+            upto(r, n),
+            sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1),
+            PacketKind::OneRtt,
+            q.pn,
+            r.from,
+            SpecFrame::Stream { stream_id: id, offset: 0, data, fin: id == 0 },
+        ),
+{
+    let s = sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1);
+    let all = ctrl_preamble().len();
+    lemma_second(r, n, q);
+    lemma_unreset(r, id);
+    lemma_highs(r, Fr { k: PacketKind::OneRtt, pn: q.pn, now: 0, peer: arbitrary(), f: q.frames[1] });
+    lemma_limits_theirs(r, n);
+    lemma_roomy_for(r.tp, frames_in(hist(r), upto(r, n)), id, data.len(), all);
+    lemma_control(r);
+    lemma_control_frame(hist(r), r.cfg, life(r), upto(r, n), s, q.pn, r.from, data, all);
+}
+
+proof fn lemma_second_reply(r: Run, n: nat, q: SpecOutPacket, id: u64, data: Seq<u8>)
+    requires
+        good_run(r),
+        n == 13 && q == o_resp(r) && id == 0 && data == r.resp,
+    ensures
+        frame_fine(
+            hist(r),
+            r.cfg,
+            life(r),
+            upto(r, n),
+            sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1),
+            PacketKind::OneRtt,
+            q.pn,
+            r.from,
+            SpecFrame::Stream { stream_id: id, offset: 0, data, fin: id == 0 },
+        ),
+{
+    let s = sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1);
+    let all = ctrl_preamble().len() + r.resp.len();
+    lemma_second(r, n, q);
+    lemma_unreset(r, id);
+    lemma_highs(r, Fr { k: PacketKind::OneRtt, pn: q.pn, now: 0, peer: arbitrary(), f: q.frames[1] });
+    lemma_limits_theirs(r, n);
+    lemma_roomy_for(r.tp, frames_in(hist(r), upto(r, n)), id, data.len(), all);
+    lemma_response(r);
+    lemma_reply_frame(hist(r), r.cfg, life(r), upto(r, n), s, q.pn, r.from, data, all);
+}
+
 proof fn lemma_second_frame(r: Run, n: nat, q: SpecOutPacket, id: u64, data: Seq<u8>)
     requires
         good_run(r),
@@ -732,19 +788,10 @@ proof fn lemma_second_frame(r: Run, n: nat, q: SpecOutPacket, id: u64, data: Seq
             SpecFrame::Stream { stream_id: id, offset: 0, data, fin: id == 0 },
         ),
 {
-    let s = sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1);
-    let all = if n == 6 { ctrl_preamble().len() } else { ctrl_preamble().len() + r.resp.len() };
-    lemma_second(r, n, q);
-    lemma_unreset(r, id);
-    lemma_highs(r, Fr { k: PacketKind::OneRtt, pn: q.pn, now: 0, peer: arbitrary(), f: q.frames[1] });
-    lemma_limits_theirs(r, n);
-    lemma_roomy_for(r.tp, frames_in(hist(r), upto(r, n)), id, data.len(), all);
     if n == 6 {
-        lemma_control(r);
-        lemma_control_frame(hist(r), r.cfg, life(r), upto(r, n), s, q.pn, r.from, data, all);
+        lemma_second_control(r, n, q, id, data);
     } else {
-        lemma_response(r);
-        lemma_reply_frame(hist(r), r.cfg, life(r), upto(r, n), s, q.pn, r.from, data, all);
+        lemma_second_reply(r, n, q, id, data);
     }
 }
 

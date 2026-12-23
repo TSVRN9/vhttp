@@ -106,6 +106,19 @@ pub proof fn lemma_discarded(r: Run, n: nat)
     }
 }
 
+proof fn lemma_keys_hs(r: Run, n: nat)
+    requires
+        within(r, n),
+        tls_good(r),
+        events_good(r),
+        2 <= n <= 5,
+    ensures
+        keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Handshake, 0) == Some(r.hk),
+{
+    lemma_tls(r, n);
+    reveal(events_good);
+}
+
 proof fn lemma_keys_early(r: Run, n: nat)
     requires
         within(r, n),
@@ -115,8 +128,9 @@ proof fn lemma_keys_early(r: Run, n: nat)
         keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Initial, 0) == Some(rfc_initial_keys(r.p.dcid)),
         2 <= n <= 5 ==> keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Handshake, 0) == Some(r.hk),
 {
-    lemma_tls(r, n);
-    reveal(events_good);
+    if 2 <= n <= 5 {
+        lemma_keys_hs(r, n);
+    }
 }
 
 proof fn lemma_keys_late(r: Run, n: nat)

@@ -519,14 +519,23 @@ pub proof fn lemma_read_act(r: Run)
     reveal(act_fine);
 }
 
+proof fn lemma_read_ctrl_ok(r: Run)
+    requires
+        good_run(r),
+    ensures
+        read_ok(hist(r), upto(r, 10), act(r, 10)->Read_id, act(r, 10)->Read_n, act(r, 10)->Read_fin),
+{
+    lemma_ctrl_bytes(r, 10);
+    lemma_read(r, 10);
+}
+
 pub proof fn lemma_read_ctrl_act(r: Run)
     requires
         good_run(r),
     ensures
         act_fine(hist(r), r.cfg, life(r), upto(r, 10), act(r, 10)),
 {
-    lemma_ctrl_bytes(r, 10);
-    lemma_read(r, 10);
+    lemma_read_ctrl_ok(r);
     assert(upto(r, 10).last() == act(r, 9));
     reveal(act_fine);
 }

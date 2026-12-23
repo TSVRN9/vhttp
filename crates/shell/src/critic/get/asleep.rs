@@ -382,6 +382,46 @@ proof fn lemma_unasked(cfg: SpecConfig)
 }
 
 /// The request has its response, and the control stream is open.
+proof fn lemma_get_answered(r: Run)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        answered(hist(r), r.cfg, life(r), upto(r, 14), 0),
+{
+    lemma_got(r, 14);
+    lemma_read(r, 14);
+    assert(upto(r, 14)[11] == act(r, 11));
+    reveal(http_good);
+}
+
+proof fn lemma_others_unasked(r: Run, id: u64)
+    requires
+        calm_run(r),
+        r.short,
+        id != 0,
+    ensures
+        owed_reply(hist(r), r.cfg, upto(r, 14), id) is None,
+{
+    if id % 4 == 0 {
+        lemma_got(r, 14);
+        lemma_read(r, 14);
+        lemma_other_streams(r, id);
+        assert(Seq::<u8>::empty().take(0) =~= Seq::<u8>::empty());
+        lemma_unasked(r.cfg);
+    }
+}
+
+proof fn lemma_control_answered(r: Run)
+    ensures
+        answered(hist(r), r.cfg, life(r), upto(r, 14), 3),
+{
+    let gs = Seq::<u64>::empty();
+    assert(goaway_frames(gs) =~= Seq::empty());
+    assert(ctrl_preamble() + goaway_frames(gs) =~= ctrl_preamble());
+    assert(nonincreasing(gs));
+}
+
 proof fn lemma_all_answered(r: Run, id: u64)
     requires
         calm_run(r),
@@ -390,20 +430,12 @@ proof fn lemma_all_answered(r: Run, id: u64)
         owed_reply(hist(r), r.cfg, upto(r, 14), id) is Some ==> answered(hist(r), r.cfg, life(r), upto(r, 14), id),
         answered(hist(r), r.cfg, life(r), upto(r, 14), 3),
 {
-    lemma_got(r, 14);
-    lemma_read(r, 14);
+    lemma_control_answered(r);
     if id == 0 {
-        assert(upto(r, 14)[11] == act(r, 11));
-        reveal(http_good);
-    } else if id != 2 {
-        lemma_other_streams(r, id);
-        assert(Seq::<u8>::empty().take(0) =~= Seq::<u8>::empty());
-        lemma_unasked(r.cfg);
+        lemma_get_answered(r);
+    } else {
+        lemma_others_unasked(r, id);
     }
-    let gs = Seq::<u64>::empty();
-    assert(goaway_frames(gs) =~= Seq::empty());
-    assert(ctrl_preamble() + goaway_frames(gs) =~= ctrl_preamble());
-    assert(nonincreasing(gs));
 }
 
 /// The acknowledgements that came are of packets whose keys are gone, and of HANDSHAKE_DONE's, which is counted.
