@@ -1,9 +1,17 @@
 diff --git a/crates/quic/src/h3s_drive.rs b/crates/quic/src/h3s_drive.rs
+<<<<<<< HEAD
 index a76706884..fdcd04af1 100644
 --- a/crates/quic/src/h3s_drive.rs
 +++ b/crates/quic/src/h3s_drive.rs
 @@ -225,13 +225,13 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
              }
+=======
+index 8f5c48ae8..c69718889 100644
+--- a/crates/quic/src/h3s_drive.rs
++++ b/crates/quic/src/h3s_drive.rs
+@@ -234,13 +234,13 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
+         Err(code) => {
+>>>>>>> origin/phase-cl-live
              let now = g.conn.now(Tracked(b));
              let none: Vec<u8> = Vec::new();
 -            g.conn.close(code, true, none.as_slice(), now, Tracked(b));

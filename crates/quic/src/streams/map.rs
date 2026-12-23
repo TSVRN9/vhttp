@@ -299,6 +299,8 @@ impl Streams {
         }
         proof {
             lemma_gc_measure(s0, *self, i as int);
+            s0.ids.lemma_wf();
+            self.ids.lemma_wf();
         }
         (cr, Ghost(work))
     }
@@ -419,6 +421,8 @@ impl Streams {
         }
         proof {
             lemma_gc_measure(s0, *self, i as int);
+            s0.ids.lemma_wf();
+            self.ids.lemma_wf();
         }
     }
 

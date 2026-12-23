@@ -1,8 +1,15 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
+<<<<<<< HEAD
 index a2301af5b..945207eb0 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
 @@ -595,7 +595,7 @@ impl Connection {
+=======
+index 789caaf50..86aa6b9f2 100644
+--- a/crates/quic/src/conn/rx_frames.rs
++++ b/crates/quic/src/conn/rx_frames.rs
+@@ -601,7 +601,7 @@ impl Connection {
+>>>>>>> origin/phase-cl-live
              proof {
                  assert(none@.take(0) =~= Seq::<u8>::empty());
              }

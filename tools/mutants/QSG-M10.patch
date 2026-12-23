@@ -1,4 +1,5 @@
 diff --git a/crates/quictls/src/qsg/pump.rs b/crates/quictls/src/qsg/pump.rs
+<<<<<<< HEAD
 index cef78f9f2..c6ac0ca2b 100644
 --- a/crates/quictls/src/qsg/pump.rs
 +++ b/crates/quictls/src/qsg/pump.rs
@@ -6,6 +7,15 @@ index cef78f9f2..c6ac0ca2b 100644
          }
          let ph = self.s.phase(Tracked(b));
          if !matches!(ph, Phase::Open) {
+=======
+index c0a48243e..9e1f1d59c 100644
+--- a/crates/quictls/src/qsg/pump.rs
++++ b/crates/quictls/src/qsg/pump.rs
+@@ -934,8 +934,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+                 lemma_held_fed(self.view().h3s.conn, c0);
+             }
+         } else {
+>>>>>>> origin/phase-cl-live
 +            self.shut(0x1, now, Tracked(b));
              proof {
 -                lemma_held_fed(c0, c0);

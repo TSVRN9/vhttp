@@ -1,8 +1,15 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
+<<<<<<< HEAD
 index 4801cc871..fa4175842 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
 @@ -2057,6 +2057,7 @@ impl Connection {
+=======
+index 56b5c2211..3092feb80 100644
+--- a/crates/quic/src/conn/rx.rs
++++ b/crates/quic/src/conn/rx.rs
+@@ -1930,6 +1930,7 @@ impl Connection {
+>>>>>>> origin/phase-cl-live
              Connection::lemma_dgram_frame_keys(*old(self), s1);
          }
          if f.is_err() {

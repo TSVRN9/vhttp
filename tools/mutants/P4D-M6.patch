@@ -1,8 +1,15 @@
 diff --git a/crates/quictls/src/qsg/ops.rs b/crates/quictls/src/qsg/ops.rs
+<<<<<<< HEAD
 index 63f7b8ed4..da2a92db6 100644
 --- a/crates/quictls/src/qsg/ops.rs
 +++ b/crates/quictls/src/qsg/ops.rs
 @@ -208,7 +208,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+=======
+index b639c81ff..c8266ae16 100644
+--- a/crates/quictls/src/qsg/ops.rs
++++ b/crates/quictls/src/qsg/ops.rs
+@@ -229,7 +229,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+>>>>>>> origin/phase-cl-live
                  proof {
                      assert(hp_same(k0.next, nn@));
                  }

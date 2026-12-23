@@ -97,6 +97,7 @@ pub open spec fn qs_poll_cids_step(old: SpecQuicServer, new: SpecQuicServer, out
     &&& qs_h3s_only(old, new)
     &&& conn_step_poll_cid_updates(old.h3s.conn, new.h3s.conn, Seq::empty(), out)
     &&& h3s_conn_only(old.h3s, new.h3s)
+    &&& h3s_held_ok(new.h3s)
 }
 
 /// `on_reset_candidate(tail, now) -> ev`: today's ensures; the connection's step on the tail, then h3's `pump`; only
@@ -118,7 +119,7 @@ pub open spec fn qs_reset_step(
 }
 
 /// `retire()`: today's `retire_closed` ensures (a Closed connection's structures to its teardown slots, the backlog
-/// measure not raised); only the glue and the key slots move.
+/// measure not raised); only the connection and the key slots move, and those of a connection not Closed stay.
 pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& qs_ensures_retire_closed(old, new)
     &&& qs_h3s_only(old, new)
@@ -127,6 +128,8 @@ pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> boo
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
+    // Nothing moves but under a Closed connection.
+    &&& !(old.v_conn_spec().v_phase_spec() is Closed) ==> new.h3s == old.h3s
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
@@ -667,6 +670,7 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     requires
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
+        h3s_silent(c),
     ensures
         r == qs_around(h3s_around(c), t),
         qs_inv(r),
@@ -704,10 +708,12 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         conn_step_poll_transmit(c, c2, now, None),
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
+        h3s_silent(c),
         v_crypto_held_ok(c2),
         sat_tls_ok(c2, t),
         // `conn_inv(c2)`'s conjunct.
         quic::api_spec::p4d_pipe::pn_inv(c2),
+        h3s_silent(c2),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         transmit_step(r.0, now, r.1, None, Seq::empty()),
@@ -717,7 +723,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     let q2 = sat_qs_inv(c2, t);
     let q2 = SpecQuicServer { h3s: h2, ..q };
     assert(h3s_step_transmit(q.h3s, q2.h3s, now, None));
-    assert(qs_aead_close(qs_initiate(q, now), q, now));
+    assert(qs_aead_close(qs_updated(q, now, false), q, now));
     reveal(qs_tx_kp);
     assert(qs_tx_kp(q, now, q2, None, Seq::empty()));
     reveal(transmit_step);
@@ -735,8 +741,10 @@ pub proof fn sat_qs_on_timeout(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64, 
         !h3s_can_start(c1),
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
+        h3s_silent(c),
         v_crypto_held_ok(c1),
         sat_tls_ok(c1, t),
+        h3s_silent(c1),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         timeout_step(r.0, now, rand, r.1, Seq::empty()),
@@ -755,6 +763,7 @@ pub proof fn sat_qs_send_response(c: SpecConn, t: SpecTls, id: u64, resp: SpecRe
         h3s_conn_refl(c),
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
+        h3s_silent(c),
     ensures
         qs_inv(r),
         respond_step(r, id, resp, fin, r, Seq::empty(), Err(SendError::Busy)),
@@ -773,6 +782,7 @@ pub proof fn sat_qs_send_body(c: SpecConn, t: SpecTls, id: u64, data: Seq<u8>, f
         h3s_conn_refl(c),
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
+        h3s_silent(c),
     ensures
         qs_inv(r),
         send_body_step(r, id, data, fin, r, Seq::empty(), Err(SendError::Busy)),
@@ -790,6 +800,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     requires
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
+        h3s_silent(c),
         !(c.v_phase_spec() is Open),
         !c.v_td_pending(),
         !quic::conn::v_rec_backlog(c),
@@ -848,8 +859,10 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         pipe_receive_step(c0, seq![None, None, None], d, path, now, r.conn, c1),
         v_crypto_held_ok(c0),
         sat_tls_ok(c0, t),
+        h3s_silent(c0),
         v_crypto_held_ok(c1),
         sat_tls_ok(c1, t),
+        h3s_silent(c1),
         v_loads_ok(c1),
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
         // no packet of the datagram closes it: the log has none
@@ -878,6 +891,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     crate::qsg::logrx::lemma_logged_refl(old, s1, d);
     crate::qsg::kp::lemma_frames_refl(c1);
     tls::rfc8446_run::lemma_fed_none(t, r.tls);
+    quic::api_spec::conn_rx::lemma_rx_run_refl(c1);
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(receive_step);
     (old, new)
@@ -892,8 +906,10 @@ pub proof fn sat_qs_poll_cid_updates(c: SpecConn, c2: SpecConn, t: SpecTls, out:
         conn_step_poll_cid_updates(c, c2, Seq::empty(), out),
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
+        h3s_silent(c),
         v_crypto_held_ok(c2),
         sat_tls_ok(c2, t),
+        h3s_silent(c2),
         v_drained_kept(c2, c),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
@@ -914,8 +930,10 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         !h3s_can_start(c1),
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
+        h3s_silent(c),
         v_crypto_held_ok(c1),
         sat_tls_ok(c1, t),
+        h3s_silent(c1),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         qs_ensures_on_reset_candidate(r.0, r.1, tail, now, Seq::empty(), Seq::empty()),
@@ -943,6 +961,8 @@ proof fn sat_qs_forward(c: SpecConn, c2: SpecConn, t: SpecTls) -> (r: SpecQuicSe
         sat_tls_ok(c, t),
         v_crypto_held_ok(c2),
         sat_tls_ok(c2, t),
+        h3s_silent(c),
+        h3s_silent(c2),
     ensures
         r.h3s.conn == c2,
         h3s_conn_only(h3s_around(c), r.h3s),
@@ -951,7 +971,7 @@ proof fn sat_qs_forward(c: SpecConn, c2: SpecConn, t: SpecTls) -> (r: SpecQuicSe
 {
     let q = sat_qs_inv(c, t);
     sat_qs_inv(c2, t);
-    SpecQuicServer { h3s: sat_h3s_forward(q.h3s, c2), ..q }
+    SpecQuicServer { h3s: sat_h3s_forward(c, c2), ..q }
 }
 
 /// `retire` on a connection that is not Closed, or already retired: nothing moves.
@@ -959,6 +979,7 @@ pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     requires
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
+        h3s_silent(c),
         c.v_phase_spec() is Closed ==> c.v_closed_retired(),
     ensures
         r == qs_around(h3s_around(c), t),
@@ -973,6 +994,7 @@ pub proof fn sat_qs_goaway(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     requires
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
+        h3s_silent(c),
     ensures
         r == qs_around(h3s_around(c), t),
         qs_inv(r),
@@ -991,6 +1013,8 @@ pub proof fn sat_qs_end(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64) -> (r: 
         v_crypto_held_ok(c1),
         sat_tls_ok(c1, t),
         conn_step_close(c, c1, H3_NO_ERROR, true, Seq::empty(), now),
+        h3s_silent(c),
+        h3s_silent(c1),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         qs_end_step(r.0, r.1, now),
@@ -1033,6 +1057,7 @@ pub proof fn sat_QuicServerApi(
         d.len() <= integ_limit(),
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
+        h3s_silent(c),
         h3s_conn_refl(c),
         !(c.v_phase_spec() is Open),
         !c.v_td_pending(),
@@ -1041,6 +1066,7 @@ pub proof fn sat_QuicServerApi(
         pipe_receive_step(c, seq![None, None, None], d, path, now, rnd.conn, cr),
         v_crypto_held_ok(cr),
         sat_tls_ok(cr, t),
+        h3s_silent(cr),
         v_loads_ok(cr),
         c.v_live(PacketKind::OneRtt) || !cr.v_live(PacketKind::OneRtt),
         !h3s_can_start(cr),
@@ -1049,14 +1075,17 @@ pub proof fn sat_QuicServerApi(
         v_crypto_held_ok(cp),
         quic::api_spec::p4d_pipe::pn_inv(cp),
         sat_tls_ok(cp, t),
+        h3s_silent(cp),
         conn_step_on_timeout(c, ct, now, rnd.conn),
         h3s_conn_refl(ct),
         !h3s_can_start(ct),
         v_crypto_held_ok(ct),
         sat_tls_ok(ct, t),
+        h3s_silent(ct),
         conn_step_poll_cid_updates(c, cu, Seq::empty(), out),
         v_crypto_held_ok(cu),
         sat_tls_ok(cu, t),
+        h3s_silent(cu),
         v_drained_kept(cu, c),
         conn_step_on_reset_candidate(c, cx, tail, now),
         h3s_conn_refl(cx),
@@ -1066,6 +1095,8 @@ pub proof fn sat_QuicServerApi(
         conn_step_close(c, ce, H3_NO_ERROR, true, Seq::empty(), now),
         v_crypto_held_ok(ce),
         sat_tls_ok(ce, t),
+        h3s_silent(cx),
+        h3s_silent(ce),
     ensures
         qs_inv(qs_around(h3s_around(c), t)),
         allowed_accept_err(d, tp, accept_keys(d)) ==> accepted_ok(d, path, now, rnd, tp, None, Seq::empty()),

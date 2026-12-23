@@ -1,8 +1,15 @@
 diff --git a/crates/quic/src/h3s_pump.rs b/crates/quic/src/h3s_pump.rs
+<<<<<<< HEAD
 index 0aa92e866..838191216 100644
 --- a/crates/quic/src/h3s_pump.rs
 +++ b/crates/quic/src/h3s_pump.rs
 @@ -923,7 +923,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+=======
+index c232d4642..149606ccc 100644
+--- a/crates/quic/src/h3s_pump.rs
++++ b/crates/quic/src/h3s_pump.rs
+@@ -930,7 +930,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+>>>>>>> origin/phase-cl-live
                  self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
              },
              Output::CloseConnection { code } => {

@@ -1,8 +1,15 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
+<<<<<<< HEAD
 index 4801cc871..520430231 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
 @@ -2188,7 +2188,6 @@ impl Connection {
+=======
+index 56b5c2211..cf9268e82 100644
+--- a/crates/quic/src/conn/rx.rs
++++ b/crates/quic/src/conn/rx.rs
+@@ -2062,7 +2062,6 @@ impl Connection {
+>>>>>>> origin/phase-cl-live
          let ghost s00 = *self;
          self.record_packet(k, pn, eliciting, now, Tracked(bud));
          let ghost s01 = *self;

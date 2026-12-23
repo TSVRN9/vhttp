@@ -1,8 +1,15 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
+<<<<<<< HEAD
 index 0dc0c5f26..5d1bd9839 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
 @@ -406,7 +406,6 @@ impl Connection {
+=======
+index b2fbbd1f1..b539d6cb7 100644
+--- a/crates/quic/src/conn/tls.rs
++++ b/crates/quic/src/conn/tls.rs
+@@ -394,7 +394,6 @@ impl Connection {
+>>>>>>> origin/phase-cl-live
              return;
          }
          if let Err(c) = self.ids.check_peer_tp(tp) {

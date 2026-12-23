@@ -236,7 +236,7 @@ pub open spec fn clocked(h: Seq<Ev>, last: u64) -> bool {
 }
 
 /// The last clock read before `h[at]` is no matter of what comes after.
-proof fn lemma_tick_prefix(h0: Seq<Ev>, h1: Seq<Ev>, at: int)
+pub proof fn lemma_tick_prefix(h0: Seq<Ev>, h1: Seq<Ev>, at: int)
     requires
         h0.len() <= h1.len(),
         h1.take(h0.len() as int) == h0,
@@ -412,7 +412,7 @@ proof fn lemma_clocked_unit(old: SpecServer, u: Unit, new: SpecServer)
     requires
         clocked(old.hist, old.last_now),
         unit_ok(old, u, new),
-        unit_in_turn(old, u),
+        unit_turn(old, u),
         new.hist.len() >= old.hist.len(),
         new.hist.take(old.hist.len() as int) == old.hist,
     ensures
@@ -460,7 +460,7 @@ proof fn lemma_clocked_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         lemma_clocked_run(h, cfg, run, units, k - 1);
         let i = k - 1;
         assert(unit_ok(run[i], units[i], run[i + 1]));
-        assert(unit_in_turn(run[i], units[i]));
+        assert(unit_turn(run[i], units[i]));
         assert(run[i + 1].hist.take(run[i].hist.len() as int) == run[i].hist);
         assert(run[i].hist.len() <= run[i + 1].hist.len());
         lemma_clocked_unit(run[i], units[i], run[i + 1]);

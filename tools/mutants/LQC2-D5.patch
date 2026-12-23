@@ -1,8 +1,15 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
+<<<<<<< HEAD
 index 0dc0c5f26..add589c14 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
 @@ -1643,7 +1643,6 @@ impl Connection {
+=======
+index b2fbbd1f1..24fdbd8e7 100644
+--- a/crates/quic/src/conn/tls.rs
++++ b/crates/quic/src/conn/tls.rs
+@@ -1614,7 +1614,6 @@ impl Connection {
+>>>>>>> origin/phase-cl-live
          proof { reveal(parts::wf_parts); }
          // ALPN first: §8.1's close is owed whatever else is wrong.
          if let Err(c) = check_alpn(alpn) {

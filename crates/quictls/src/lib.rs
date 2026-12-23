@@ -9,11 +9,13 @@ pub mod api_spec;
 pub mod cids;
 pub mod closing;
 pub mod compose;
+pub mod drawn;
 pub mod keys;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod keys_run;
 pub mod qsg;
 pub mod glue;
+pub mod said;
 pub mod talked;
 pub mod told;

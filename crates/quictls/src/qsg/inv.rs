@@ -84,24 +84,22 @@ pub proof fn lemma_done_same(c: SpecConn, o: SpecConn)
         c.live.complete == o.live.complete,
         c.hs.hs_done == o.hs.hs_done,
     ensures
-        c.v_done_step(o),
+        v_done_step(c, o),
         c.v_live(PacketKind::OneRtt) == o.v_live(PacketKind::OneRtt),
 {
     lemma_live_same(c, o);
-    lemma_unfold_v_done_step(c, o);
+    lemma_unfold_v_done_state(c);
+    lemma_unfold_v_done_state(o);
 }
 
 /// `v_done_step` composes.
 pub proof fn lemma_done_trans(c: SpecConn, b: SpecConn, a: SpecConn)
     requires
-        c.v_done_step(b),
-        b.v_done_step(a),
+        v_done_step(c, b),
+        v_done_step(b, a),
     ensures
-        c.v_done_step(a),
+        v_done_step(c, a),
 {
-    lemma_unfold_v_done_step(c, b);
-    lemma_unfold_v_done_step(b, a);
-    lemma_unfold_v_done_step(c, a);
 }
 
 /// The connection closed with the code TLS ended the handshake with, if it did.
@@ -1110,6 +1108,7 @@ pub proof fn lemma_kept_refl(c: SpecConn)
         v_fed_kept(c, c),
 {
     lemma_unfold_v_tp_same(c, c);
+    quic::api_spec::conn_rx::lemma_rx_run_refl(c);
     lemma_unfold_v_crypto_kept(c, c);
     lemma_unfold_v_crypto_kept_g(c, c, 0);
     lemma_unfold_v_crypto_kept_bg(c, c, None, 0);
