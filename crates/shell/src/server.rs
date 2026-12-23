@@ -428,7 +428,47 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         } else {
             timer_at + 1
         };
-        Server { u, cfg, last_now: now, dgrams_next: dgrams_next2, timer_at: timer_at2, sched: Ghost(sched2), used: Ghost(used), steps: Ghost(steps@.push(used)), run: Ghost(run4), units: Ghost(units4), rx, held }
+        Self::seated(u, cfg, now, dgrams_next2, timer_at2, Ghost(sched2), Ghost(used), Ghost(steps@.push(used)), Ghost(run4), Ghost(units4), rx, held)
+    }
+
+    /// The server of these parts: the type invariant, proved apart from what a turn says of them.
+    #[verifier::spinoff_prover]
+    fn seated(
+        u: U,
+        cfg: core::marker::PhantomData<&'a ServerConfig>,
+        now: u64,
+        dgrams_next: bool,
+        timer_at: u64,
+        sched: Ghost<Run>,
+        used: Ghost<nat>,
+        steps: Ghost<Seq<nat>>,
+        run: Ghost<Seq<SpecServer>>,
+        units: Ghost<Seq<Unit>>,
+        rx: Box<[u8; MAX_RECV]>,
+        held: Option<(usize, Addr)>,
+    ) -> (r: Self)
+        requires
+            u.wf(),
+            now == u.view().last_now,
+            explained(u.view(), run@, units@),
+            cost_ok(u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: steps@ }),
+            run_at(sched@, u.view(), dgrams_next),
+            timer_at == slot_at(sched@.ts),
+            woven(sched@, run@, units@),
+            flushed(run@, units@, run@.len() - 1),
+            held matches Some((len, _)) ==> len <= MAX_RECV,
+            key_drawn(u.view().hist, u.view().cfg),
+        ensures
+            r.view() == u.view(),
+            r.now_spec() == now,
+            r.mem_len() == u.mem_len(),
+            r.res() == (Res { conns: slot_bytes(u.view().slots), mem: u.mem_len(), steps: steps@ }),
+            r.last_used() == used@,
+            r.sched() == sched@,
+            r.next_spec() == dgrams_next,
+            r.held_spec() == waiting(held, rx@),
+    {
+        Server { u, cfg, last_now: now, dgrams_next, timer_at, sched, used, steps, run, units, rx, held }
     }
 
     /// The last turn's clock.
