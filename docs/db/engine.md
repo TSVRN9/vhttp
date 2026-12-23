@@ -24,7 +24,7 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | a file from anywhere as a SQL database, or a refusal (`dbkv::session::adopt`, below) | *done* |
 | what a reader of `README.md` could believe that `dbkv::db::theorem` does not say (below) | *done* |
 
-**State** (whoever picks this up): a commit with a line `Ready: <sha>` passed the gate on five seeds; what is after it may not have. Last: `22950556`.  Verify whole crates after a change to a trait of `dbspec::seams` or `db_txn::store`, not only the modules touched.
+**State** (whoever picks this up): a commit with a line `Ready: <sha>` passed the gate on five seeds; what is after it may not have. Last: `65a9f16d`.  Verify whole crates after a change to a trait of `dbspec::seams` or `db_txn::store`, not only the modules touched.
 
 **Left, and why:**
 
