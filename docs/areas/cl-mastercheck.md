@@ -186,3 +186,14 @@ with no ground, and a server that sleeps on an unanswered request or past a dead
 1. Findings on what exists; report each to cl-live. 2. Read the connection relations against the RFCs (TLS, QUIC, HTTP).
 3. What boot, `crates/os` and `main` add. 4. The witnesses: a full good run (handshake, GET, response, close) and a bad
 run per clause. 5. Check each fix and the new `master.rs` the same way, clause by clause.
+
+## Where it stopped (2026-12-23)
+
+Not begun or not finished:
+
+- An accepting run for the probe itself. A start: `Run` gets a field `probe: Option<Seq<u8>>`, event 15 is then a `Sent` with a PING packet in
+  place of the client's close, and `within` allows 15 acts. The change alone broke nine proofs of `critic/get` (five by rlimit), so it is not here.
+  `Lost` and `Persist` have no accepting run either.
+- Lemmas for what is marked "by reading" above, MC-26's accepting witness, and the rest of MM-62.
+- A second reader of `master` who has not seen this list was stopped before it reported.
+- MM-60 to MM-93 as listed above wait for the statement; where ours does not meet it (MM-63, MM-73, MM-76, MM-82) one of the two must change.
