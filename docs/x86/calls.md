@@ -189,6 +189,7 @@ What it finds missing:
 
 - `ef_seg::dead_end` has no `hy`, so nothing can show it: that the image is loaded, which `ef_die::panics` asks, follows from `begun` alone. `dead_end` and `thm_seg_mir` need `hy`, and `roomy` may then use `pinned` for `rsp % 16 == 8`.
 - `ef_block::Reads` (places and operands) has no implementation: places are `ef_path::place_x`, `oper_x` is not written.
+  The trait has to change first: its functions have no `self`, and `place_x` needs the table of readable types (`rd`, with `ef_means::rd_ok`). Give both `&self` and a spec fn `ok(&self, m)` that both require.
 - `tv_glue::one` and `facts_clone` are private. A way of a `SwitchInt` whose facts contradict those of the machine needs a check (`tv_case::decide` of each new fact under the old ones).
 - A slice whose length was loaded from memory: `ctmir`'s `norm_ptr` lets the length keep a pointer's provenance, so it need not be the machine's word, and elements behind such a slice are refused. A change
   there is a change of the MIR semantics, which is trusted: the owner's decision.
