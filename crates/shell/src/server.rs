@@ -848,6 +848,7 @@ fn part_unit<'a, U: Units<'a>>(
 ) -> (r: (Option<ConnId>, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>))
     requires
         old(u).wf(),
+        old(u).view().last_now == now,
         explained(old(u).view(), run@, units@),
         old(u).view().stop,
         old(u).view().slots.contains_key(c),
@@ -1025,6 +1026,7 @@ proof fn lemma_transmit_budget(v0: SpecServer, v3: SpecServer, din: nat, b3: nat
 #[verifier::spinoff_prover]
 proof fn lemma_timer_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, now: u64, rnd: SpecRand, p0: Seq<u8>, c: ConnId, vs: Seq<SpecServer>) -> (r: (Seq<SpecServer>, Seq<Unit>))
     requires
+        now == v.last_now,
         explained(v, run, units),
         unit_ok(v, Unit::Timer { now, rnd }, vs[0]) || unit_ok(v, Unit::Deferred { pool: p0 }, vs[0]),
         slot_tail(c, vs),
@@ -1052,6 +1054,7 @@ proof fn lemma_timer_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
 #[verifier::spinoff_prover]
 proof fn lemma_part_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, end: bool, now: u64, tc: ConnId, vs: Seq<SpecServer>) -> (r: (Seq<SpecServer>, Seq<Unit>))
     requires
+        now == v.last_now,
         explained(v, run, units),
         unit_ok(v, Unit::Part { c, end, now }, vs[0]),
         slot_tail(tc, vs),
@@ -1076,6 +1079,7 @@ proof fn lemma_part_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c
 #[verifier::spinoff_prover]
 proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, now: u64, rnd: SpecRand, p0: Seq<u8>, c: ConnId, vs: Seq<SpecServer>, t: Turn) -> (r: (Seq<SpecServer>, Seq<Unit>))
     requires
+        now == v.last_now,
         explained(v, run, units),
         match t.pumped {
             Some(x) => x == c && unit_ok(v, Unit::Pump { now, rnd }, vs[0]) && works_as(v, Unit::Pump { now, rnd }, vs[0], t)
@@ -1111,6 +1115,7 @@ proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, n
 #[verifier::spinoff_prover]
 proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, p0: Seq<u8>, c: ConnId, vs: Seq<SpecServer>, t: Turn) -> (r: (Seq<SpecServer>, Seq<Unit>))
     requires
+        now == v.last_now,
         explained(v, run, units),
         dispatch_ok(v, d, from, now, rnd, vs[0]) || unit_ok(v, Unit::Dropped { d, from, now, pool: p0 }, vs[0]),
         slot_tail(c, vs),
@@ -1157,6 +1162,7 @@ fn backlog_step<'a, U: Units<'a>>(
 ) -> (r: (Option<ConnId>, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Turn>))
     requires
         old(u).wf(),
+        old(u).view().last_now == now,
         explained(old(u).view(), run@, units@),
         old(b).n() >= x_half_max(),
         old(u).view().backlog.len() > 0,
@@ -1232,6 +1238,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
 ) -> (r: (Option<ConnId>, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Turn>))
     requires
         old(u).wf(),
+        old(u).view().last_now == now,
         explained(old(u).view(), run@, units@),
         old(b).n() >= x_half_max(),
         len <= MAX_RECV,
@@ -1325,6 +1332,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
 ))
     requires
         old(u).wf(),
+        old(u).view().last_now == now,
         held matches Some((len, _)) ==> len <= MAX_RECV,
         explained(old(u).view(), run@, units@),
         old(b).n() >= x_half_max(),
@@ -1576,6 +1584,7 @@ fn timer_step<'a, U: Units<'a>>(
 ) -> (r: (Option<ConnId>, bool, Ghost<ConnId>, Ghost<Seq<SpecServer>>, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>))
     requires
         old(u).wf(),
+        old(u).view().last_now == now,
         explained(old(u).view(), run, units),
         timer_due(old(u).view(), now),
         old(b).n() == X_TURN(),
@@ -1813,6 +1822,7 @@ fn serve_again<'a, U: Units<'a>>(
 ) -> (r: (bool, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>))
     requires
         old(u).wf(),
+        old(u).view().last_now == now,
         explained(old(u).view(), run@, units@),
         old(b).n() >= x_timer(old(u).view().size),
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),

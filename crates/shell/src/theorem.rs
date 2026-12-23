@@ -208,7 +208,7 @@ pub open spec fn observe_ok(old: SpecServer, e: Ev, new: SpecServer) -> bool {
 }
 
 /// The frame of a unit touching `slot` (Review Focus 2): every other slot keeps its view, `mem_len`, addresses and
-/// timer; with `None`, every slot does.
+/// timer; with `None`, every slot does. No unit moves the clock.
 pub open spec fn units_frame(old: SpecServer, new: SpecServer, slot: Option<ConnId>) -> bool {
     &&& forall|c: ConnId| slot != Some(c) ==> (#[trigger] new.slots.contains_key(c) <==> old.slots.contains_key(c))
     &&& forall|c: ConnId|
@@ -690,14 +690,28 @@ pub open spec fn turn_events_ok(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64) -> bool
 // The run, and T1-T6
 // =====================================================================================================================
 
+/// A unit runs at the server's clock: the last one the history has read (`observe_ok`).
+pub open spec fn on_clock(s: SpecServer, u: Unit) -> bool {
+    match u {
+        Unit::Datagram { now, .. } => now == s.last_now,
+        Unit::Timer { now, .. } => now == s.last_now,
+        Unit::Pump { now, .. } => now == s.last_now,
+        Unit::Transmit { now, .. } => now == s.last_now,
+        Unit::Dropped { now, .. } => now == s.last_now,
+        Unit::Part { now, .. } => now == s.last_now,
+        Unit::Observe { .. } | Unit::Slot { .. } | Unit::Deferred { .. } => true,
+    }
+}
+
 /// `run` (the server's views, `run.len() == units.len() + 1`) explains `h`: it starts booted with `cfg` (history
-/// `[Start { cfg }]`, no slot), each step is one unit, and the last view's history is `h`.
+/// `[Start { cfg }]`, no slot), each step is one unit, run at the server's clock, and the last view's history is `h`.
 pub open spec fn run_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     &&& run.len() == units.len() + 1
     &&& run[0].hist == seq![Ev::Start { cfg }]
     &&& run[0].cfg == cfg
     &&& run[0].slots == Map::<ConnId, SpecSlot>::empty()
     &&& forall|i: int| 0 <= i < units.len() ==> unit_ok(run[i], #[trigger] units[i], run[i + 1])
+    &&& forall|i: int| 0 <= i < units.len() ==> on_clock(run[i], #[trigger] units[i])
     &&& forall|i: int| 0 <= i < units.len() ==> (#[trigger] run[i + 1]).hist.take(run[i].hist.len() as int)
         == run[i].hist
     &&& run.last().hist == h

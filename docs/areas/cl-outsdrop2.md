@@ -98,7 +98,7 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
   the connection is as that step left it.
 - **The poll is a step of the run.** The old `polled_out` had the state before the poll from nowhere; now it is the one the unit's sends
   left (`sends_chain`), and `spent_at` reads both sides of the poll off the run.
-- **No unit moves the clock** (`units_frame`). A review found that the run's views inside a turn had a free clock, so a poll at a false
+- **No unit moves the clock, and each runs at it** (`units_frame`, `on_clock`). A review found that the run's views inside a turn had a free clock, so a poll at a false
   time, when an ACK was not yet due, would have done.
 - The poll may be older than the view. What time has released since is the timers' (step 3).
 - A transmit step of the run either sends or makes that poll. It could do neither, which let a unit end before it began.

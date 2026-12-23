@@ -304,9 +304,10 @@ pub open spec fn slots_moved(old: SpecServer, new: SpecServer) -> bool {
         )
 }
 
-/// What a run step needs of its unit: `unit_ok`, the history extended, every connection moved by a relation.
+/// What a run step needs of its unit: `unit_ok`, the server's clock, the history extended, every connection moved by a relation.
 pub open spec fn step_ok(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     &&& unit_ok(old, u, new)
+    &&& on_clock(old, u)
     &&& new.hist.len() >= old.hist.len()
     &&& new.hist.take(old.hist.len() as int) == old.hist
     &&& slots_moved(old, new)
@@ -325,6 +326,11 @@ proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     assert forall|i: int| 0 <= i < units2.len() implies unit_ok(run2[i], #[trigger] units2[i], run2[i + 1]) by {
         if i < n {
             assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < units2.len() implies on_clock(run2[i], #[trigger] units2[i]) by {
+        if i < n {
+            assert(run2[i] == run[i] && units2[i] == units[i]);
         }
     }
     assert forall|i: int| 0 <= i < units2.len() implies (#[trigger] run2[i + 1]).hist.take(
@@ -766,6 +772,7 @@ pub proof fn lemma_unit_preserves_dropped(
     new: SpecServer,
 )
     requires
+        now == v.last_now,
         explained(v, run, units),
         unit_ok(v, Unit::Dropped { d, from, now, pool }, new),
     ensures
@@ -850,6 +857,7 @@ pub proof fn lemma_unit_preserves_datagram(
     new: SpecServer,
 )
     requires
+        now == v.last_now,
         explained(v, run, units),
         d.len() <= MAX_RECV,
         dispatch_ok(v, d, from, now, rnd, new),
@@ -875,6 +883,7 @@ pub proof fn lemma_unit_preserves_timer(
     new: SpecServer,
 )
     requires
+        now == v.last_now,
         explained(v, run, units),
         unit_ok(v, Unit::Timer { now, rnd }, new),
     ensures
@@ -904,6 +913,7 @@ pub proof fn lemma_unit_preserves_pump(
     new: SpecServer,
 )
     requires
+        now == v.last_now,
         explained(v, run, units),
         unit_ok(v, Unit::Pump { now, rnd }, new),
     ensures
@@ -936,6 +946,7 @@ pub proof fn lemma_unit_preserves_part(
     new: SpecServer,
 )
     requires
+        now == v.last_now,
         explained(v, run, units),
         unit_ok(v, Unit::Part { c, end, now }, new),
     ensures
@@ -1042,6 +1053,7 @@ proof fn lemma_send_step(
     i: int,
 )
     requires
+        now == old.last_now,
         sent_ok(old, slot, now, new),
         sends_chain(old, slot, now, new, chain, paths),
         old.slots.dom().len() <= MAX_CONNS,
@@ -1108,6 +1120,7 @@ proof fn lemma_send_last(
     paths: Seq<PathId>,
 )
     requires
+        now == old.last_now,
         sent_ok(old, slot, now, new),
         sends_chain(old, slot, now, new, chain, paths),
         transmit_step(chain[chain.len() - 2], now, chain.last(), None, Seq::empty()),
@@ -1157,6 +1170,7 @@ proof fn lemma_sends_prefix(
     i: int,
 ) -> (r: (Seq<SpecServer>, Seq<Unit>))
     requires
+        now == v.last_now,
         explained(v, run, units),
         sent_ok(v, slot, now, new),
         sends_chain(v, slot, now, new, chain, paths),
@@ -1198,6 +1212,7 @@ pub proof fn lemma_unit_preserves_transmit(
     new: SpecServer,
 ) -> (r: (Seq<SpecServer>, Seq<Unit>))
     requires
+        now == v.last_now,
         explained(v, run, units),
         sent_ok(v, slot, now, new),
         polled_out(v, slot, now, new),
@@ -1206,7 +1221,7 @@ pub proof fn lemma_unit_preserves_transmit(
     ensures
         explained(new, r.0, r.1),
         ran(run, units, r.0, r.1, None),
-        now == v.last_now ==> r.1.len() > 0 && spent_at(r.0, r.1, r.1.len() - 1, slot),
+        r.1.len() > 0 && spent_at(r.0, r.1, r.1.len() - 1, slot),
         told_kept(v, new),
         all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
 {
