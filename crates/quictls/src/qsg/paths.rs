@@ -254,6 +254,28 @@ proof fn lemma_paths_receive_end(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     }
 }
 
+/// `receive`'s refeed and the feed after it, from a state within `path` of `c0`.
+#[verifier::spinoff_prover]
+proof fn lemma_paths_receive_refeed(c0: SpecConn, s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    s2b: SpecQuicServer, s3: SpecQuicServer)
+    requires
+        conn_paths_within(c0, s2.h3s.conn, path),
+        h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp,
+            s2b.failed_lh),
+        exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true,
+            feed_max(d), ok, w, wb),
+    ensures
+        conn_paths_within(c0, s3.h3s.conn, path),
+{
+    reveal(h3s_step_refeed_kp);
+    let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(s2b, s3,
+        Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
+    assert(v_fed_kept(s3.h3s.conn, s2b.h3s.conn));
+    assert forall|x: PathId| #[trigger] s3.h3s.conn.paths.paths.has(x) implies c0.paths.paths.has(x) || x == path by {
+        assert(s2b.h3s.conn.paths.paths.has(x));
+    }
+}
+
 /// `receive`: at most its path more.
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
@@ -274,14 +296,7 @@ pub proof fn lemma_paths_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     }
     if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(
         quic::payload::PacketKind::OneRtt) {
-        reveal(h3s_step_refeed_kp);
-        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(s2b, s3,
-            Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
-        assert(v_fed_kept(s3.h3s.conn, s2b.h3s.conn));
-        assert forall|x: PathId| #[trigger] s3.h3s.conn.paths.paths.has(x) implies old.h3s.conn.paths.paths.has(x)
-            || x == path by {
-            assert(s2b.h3s.conn.paths.paths.has(x));
-        }
+        lemma_paths_receive_refeed(old.h3s.conn, s2, d, path, now, r, s2b, s3);
     }
     lemma_paths_receive_end(old, d, path, now, new, ev, s3, s3c);
 }

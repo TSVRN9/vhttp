@@ -413,6 +413,30 @@ proof fn lemma_ended_again(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicS
     reveal(super::rx::qsg_rx_ok);
 }
 
+/// S4's two clauses of `qs_ensures_tls_step`, from `feeds_stopped` (split from `lemma_tls_step_post` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_tls_step_stops(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicServer, v: SpecQuicServer, now: u64,
+    r: SpecRand, max: nat, was: bool, cont: bool)
+    requires
+        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+        !cont && v0.h3s.conn.v_phase_spec() is Open ==> rfc_crypto_late(initial_trace(v0)),
+        !cont ==> vb == va,
+        cont ==> va == v0,
+        cont && v0.h3s.conn.v_phase_spec() is Open ==> !(!(v0.level is Initial) && v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) > v0.init_end),
+        !cont ==> !(v0.level is Initial) && v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) > v0.init_end,
+        !cont && v0.h3s.conn.v_phase_spec() is Open ==> va.h3s.conn.v_phase_spec() is Closing
+            && va.h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty())),
+        feeds_stopped(va, vb, now, r, max, was),
+        v.h3s == vb.h3s,
+    ensures
+        v0.h3s.conn.v_phase_spec() is Open ==> stopped(v.h3s.conn, tls_stop(v0, max, r.tls)),
+        v0.h3s.conn.v_phase_spec() is Open && !was && v0.level is Initial && tls_stop(v0, max, r.tls) is None
+            ==> exists|m: SpecQuicServer| #[trigger] initial_fed(v0, m, now, r, max) && (!(m.level is OneRtt)
+            ==> stopped(v.h3s.conn, feed_stop(m, Level::Handshake, max, r.tls))),
+{
+    reveal(feeds_stopped);
+}
+
 /// `qs_ensures_tls_step` from its parts: `superseded` (`v0` to `va`), the feeds (`va` to `vb`, or none), the sync.
 #[verifier::spinoff_prover]
 pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicServer, v: SpecQuicServer,
@@ -463,7 +487,7 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
     reveal(levels_post);
     reveal(feed_stop_ok);
     lemma_kept_frames(va.h3s.conn, v0.h3s.conn);
-    reveal(feeds_stopped);
+    lemma_tls_step_stops(v0, va, vb, v, now, r, max, was, cont);
     lemma_kp_same(v0, va);
     lemma_kp_step_trans(v0, va, vb);
     lemma_kp_step_trans(v0, vb, v);

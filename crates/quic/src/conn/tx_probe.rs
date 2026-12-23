@@ -376,9 +376,6 @@ impl Connection {
             !(k is OneRtt) && old(self).room_after(k, m as nat) && (k is Initial ==> can_pad) && room >= FULL_ACK_LEN + 1
                 + crate::streams::POLL_MIN && r.0@.len() == r.1 ==> !final(self).crypto_due(k),
     {
-        hide(ids_of);
-        // Passed from `ping_start` and `collect_others_b` unopened (rlimit).
-        hide(crypto_of);
         broadcast use crate::api_spec::ld_run::group_ld_grew;
         proof {
             reveal(Connection::tx_frame);

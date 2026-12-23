@@ -112,6 +112,11 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 54. **A step made opaque by one parent is a missing `reveal` in the other's lemmas.** "postcondition not satisfied" at a call of a step lemma, in one
     arm only: look whether the merged relation names an opaque step there (`qs_reset_step`: shell goaway, wrote, dropped). And a witness that
     gained a wrapper (`rand_keyed(rnd, key)` for `rnd`) shows as an rlimit failure, not as a type error (shell closes, closed_why).
+55. **What one exec helper hands the next, as one opaque fact.** When: a fn calls two helpers and the first's ensures are the second's requires, up to
+    a `match`. `quictls` `seal`: per-arm calls or per-arm asserts made it dearer (7.06M to 8.43M and 7.54M); an opaque `sealed_as` ensured by
+    `seal_one` and required by `settle_sealed` 4.47M, and `seal` lost its `hide` (which it could not lose before: over 12M).
+56. **The `choose` of a step in the middle of a chain goes with that step.** `lemma_paths_receive`, whose optional refeed opened two big relations in one
+    branch: 11.62M to 1.69M with the branch in `lemma_paths_receive_refeed`. Module runs, seed 0.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

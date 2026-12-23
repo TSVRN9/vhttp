@@ -119,6 +119,20 @@ proof fn lemma_recs_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
     }
 }
 
+/// The feed after the refeed (split from `lemma_recs_receive` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_recs_feed(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+    requires
+        exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(o, n, Level::OneRtt, now, r, true, max, ok, w, wb),
+    ensures
+        timed_to(o.h3s.conn, n.h3s.conn, 0),
+        recs_on(o, n),
+{
+    let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(o, n, Level::OneRtt, now, r, true, max, ok, w, wb);
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_recs_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
@@ -142,8 +156,7 @@ pub proof fn lemma_recs_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
         lemma_on_some(c0, c2);
         lemma_recs_refeed(s2, d, path, now, r.refeed, s2b);
-        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
-            qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
+        lemma_recs_feed(s2b, s3, now, r, feed_max(d));
         lemma_on_trans(c0, c2, s2b.h3s.conn);
         lemma_on_trans(c0, s2b.h3s.conn, s3.h3s.conn);
     }
