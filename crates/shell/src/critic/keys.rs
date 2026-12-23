@@ -1,6 +1,5 @@
-//! RFC 8446 and RFC 9001 in the statement: after a datagram, any TLS state and any keys. `receive_step` ends in
-//! `settle`, whose relation speaks of the connection and h3 alone, and in `qs_kp_glue`, which installs whatever 1-RTT
-//! keys it finds. So no clause says the server's flight, its keys or its view of the client's Finished are TLS's.
+//! RFC 8446 and RFC 9001 in the statement: what a datagram may leave of TLS and of the keys. TLS moves by reading CRYPTO bytes
+//! alone and the 1-RTT keys are those of an install in the log; which Handshake keys are held no clause says.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -10,19 +9,16 @@ use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_kp::{kp_at_install, receive_mid_kp};
+use quictls::api_spec::qs_kp::receive_mid_kp;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::receive_step;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
-#[cfg(verus_keep_ghost)]
-use tls::api_spec::SpecTls;
 
 verus! {
 
-/// MC-16: whatever a datagram did, the connection may come out of it with any TLS state (its transcript, its phase, its
-/// certificate chains) and any Initial and Handshake keys (RFC 8446 §4, §7.1; RFC 9001 §5.1).
-pub proof fn lemma_receive_any_tls(
+/// MC-16 (closed for TLS by phase-cl-tlsland): a datagram leaves TLS in a state that reading CRYPTO bytes does not give.
+pub proof fn lemma_receive_any_tls_rejects(
     old: SpecQuicServer,
     d: Seq<u8>,
     path: PathId,
@@ -30,18 +26,37 @@ pub proof fn lemma_receive_any_tls(
     r: SpecRand,
     new: SpecQuicServer,
     ev: Seq<AppEvent>,
-    tls: SpecTls,
+)
+    requires
+        !tls::rfc8446_run::tls_fed_by(old.tls, new.tls, r.tls),
+    ensures
+        !receive_step(old, d, path, now, r, new, ev),
+{
+    reveal(receive_step);
+}
+
+/// MC-16, what is left of it: whatever a datagram did, the connection may come out of it with any Handshake keys (RFC 9001
+/// §5.1): `receive_step` ends in `qs_kp_glue`, which speaks of the Initial and the 1-RTT keys alone.
+pub proof fn lemma_receive_any_handshake_keys(
+    old: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    new: SpecQuicServer,
+    ev: Seq<AppEvent>,
     keys: Seq<Option<SpecKeyPair>>,
 )
     requires
         receive_step(old, d, path, now, r, new, ev),
         new.v_conn_spec().v_phase_spec() is Open,
+        keys[0] == new.keys[0],
         keys[2] == new.keys[2],
     ensures
-        receive_step(old, d, path, now, r, SpecQuicServer { tls, keys, ..new }, ev),
+        receive_step(old, d, path, now, r, SpecQuicServer { keys, ..new }, ev),
 {
     reveal(receive_step);
-    let n2 = SpecQuicServer { tls, keys, ..new };
+    let n2 = SpecQuicServer { keys, ..new };
     let (s1, s2, s2b, s3, s3c) = choose|
         s1: SpecQuicServer,
         s2: SpecQuicServer,
@@ -52,9 +67,9 @@ pub proof fn lemma_receive_any_tls(
     assert(receive_mid_kp(old, d, path, now, r, n2, ev, s1, s2, s2b, s3, s3c));
 }
 
-/// MC-17: a connection that had no 1-RTT keys before `settle` may come out of the datagram with any at all, made of no
-/// handshake: `k` and `sec` are free. Every later 1-RTT packet, sent and received, is protected under them.
-pub proof fn lemma_receive_any_one_rtt_keys(
+/// MC-17 (closed by phase-cl-tlsland): a connection that had no 1-RTT keys before `settle` comes out of the datagram with
+/// some that no install in its log of TLS's calls gives.
+pub proof fn lemma_receive_any_one_rtt_keys_rejects(
     old: SpecQuicServer,
     d: Seq<u8>,
     path: PathId,
@@ -67,35 +82,13 @@ pub proof fn lemma_receive_any_one_rtt_keys(
     sec: (Seq<u8>, Seq<u8>),
 )
     requires
-        receive_step(old, d, path, now, r, new, ev),
-        receive_mid_kp(old, d, path, now, r, new, ev, mids.0, mids.1, mids.2, mids.3, mids.4),
         mids.4.kp is None,
-        new.v_conn_spec().v_phase_spec() is Open,
-        new.keys.len() == 3,
+        new.keys[2] == Some(k),
+        new.sec == Some(sec),
+        !quictls::api_spec::qs_held::one_rtt_from(new.log, k, sec),
     ensures
-        receive_step(
-            old,
-            d,
-            path,
-            now,
-            r,
-            SpecQuicServer {
-                keys: new.keys.update(2, Some(k)),
-                kp: Some(kp_at_install(k, sec)),
-                sec: Some(sec),
-                ..new
-            },
-            ev,
-        ),
+        !receive_mid_kp(old, d, path, now, r, new, ev, mids.0, mids.1, mids.2, mids.3, mids.4),
 {
-    reveal(receive_step);
-    let n2 = SpecQuicServer {
-        keys: new.keys.update(2, Some(k)),
-        kp: Some(kp_at_install(k, sec)),
-        sec: Some(sec),
-        ..new
-    };
-    assert(receive_mid_kp(old, d, path, now, r, n2, ev, mids.0, mids.1, mids.2, mids.3, mids.4));
 }
 
 } // verus!

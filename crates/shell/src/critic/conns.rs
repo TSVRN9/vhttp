@@ -80,7 +80,8 @@ pub open spec fn rekeyed(q: SpecQuicServer, o: SpecQuicServer, keys: Seq<Option<
 }
 
 /// MC-14, what is left of it: any datagram that may be a stateless reset, though it is none of the client's, may leave an open
-/// connection with any keys, 1-RTT ones too: `qs_h3s_only` takes the keys from the state after.
+/// connection with any keys in its slots, 1-RTT ones too: `qs_h3s_only` takes them from the state after. (A key phase it does not
+/// start: `key_carried`.)
 pub proof fn lemma_reset_swaps_keys(
     s: SpecServer,
     c: ConnId,
@@ -109,6 +110,13 @@ pub proof fn lemma_reset_swaps_keys(
     }
     assert(qs_reset_step(q, tail, now, r2, ev)) by {
         reveal(qs_reset_step);
+    }
+    assert(quictls::api::key_carried(q, r2)) by {
+        reveal(qs_reset_step);
+        assert(r2.log == q.log && r2.h3s == r.h3s);
+        if let Some(k) = q.kp {
+            assert(k.rx.is_prefix_of(k.rx) && k.tx.is_prefix_of(k.tx));
+        }
     }
     assert(units_frame(s, swapped(t, c, r2), Some(c)));
 }

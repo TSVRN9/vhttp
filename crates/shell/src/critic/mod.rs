@@ -68,8 +68,6 @@ use quic::aead::SpecKeyPair;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_kp::receive_mid_kp;
-#[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::receive_step;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::*;
@@ -93,8 +91,7 @@ pub proof fn lemma_open_findings(
     rnd: SpecRand,
     t: SpecServer,
     c: ConnId,
-    x: (u64, PathId, SpecQuicServer, Seq<AppEvent>, SpecKeyPair, (Seq<u8>, Seq<u8>)),
-    mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
+    x: (u64, PathId, SpecQuicServer, Seq<AppEvent>, SpecKeyPair),
     y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, Lifecycle),
     w: (Life, Seq<Act>, (int, int), (u64, u64), SpecOutPacket, Life),
     r: get::run::Run,
@@ -107,7 +104,7 @@ pub proof fn lemma_open_findings(
         get::built::lemma_good_get_page(r);
     }
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
-    lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, mids, x.4, x.5);
+    lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, x.4);
     lemma_open_conn_findings(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);
     if silent::mute(h, cfg) && silent::no_vn(h, route_empty()) {
         silent::lemma_silent_deaf(h, cfg);
@@ -148,7 +145,7 @@ pub proof fn lemma_open_findings(
     }
 }
 
-/// `lemma_open_findings` for a slot's relations (MC-14 to MC-17, MC-28).
+/// `lemma_open_findings` for a slot's relations (MC-14, MC-16, MC-28).
 proof fn lemma_open_slot_findings(
     s: SpecServer,
     t: SpecServer,
@@ -160,9 +157,7 @@ proof fn lemma_open_slot_findings(
     path: PathId,
     new: SpecQuicServer,
     ev: Seq<AppEvent>,
-    mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
     k: SpecKeyPair,
-    sec: (Seq<u8>, Seq<u8>),
 ) {
     if h3s_step_pump(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev) {
         http::lemma_pump_swaps_queue(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev, Seq::empty(), new.h3s.held);
@@ -177,11 +172,7 @@ proof fn lemma_open_slot_findings(
     if conns::open_slot(s, c) {
         let q = s.slots[c].q;
         if receive_step(q, d, path, now, rnd, new, ev) && new.v_conn_spec().v_phase_spec() is Open {
-            keys::lemma_receive_any_tls(q, d, path, now, rnd, new, ev, q.tls, new.keys);
-            if receive_mid_kp(q, d, path, now, rnd, new, ev, mids.0, mids.1, mids.2, mids.3, mids.4) && mids.4.kp is None
-                && new.keys.len() == 3 {
-                keys::lemma_receive_any_one_rtt_keys(q, d, path, now, rnd, new, ev, mids, k, sec);
-            }
+            keys::lemma_receive_any_handshake_keys(q, d, path, now, rnd, new, ev, new.keys.update(1, Some(k)));
         }
     }
 }

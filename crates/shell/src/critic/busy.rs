@@ -44,6 +44,7 @@ proof fn lemma_all_count(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: 
         chances(h, cfg, ls, j, m, n, d) == n - m,
     decreases n - m,
 {
+    hide(owes_at);
     if m < n {
         lemma_all_count(h, cfg, ls, j, m, n - 1, d);
         assert(owes_at(h, cfg, ls[j], clocks(h)[n - 1], d));
