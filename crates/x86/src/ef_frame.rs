@@ -75,7 +75,7 @@ pub proof fn lemma_slot_end(q: nat)
     assert(MOST * SLOT == 0x1000_0000_0000_0000) by (compute);
 }
 
-proof fn lemma_slots_apart(o: Obj, q: nat, u: Obj, p: nat)
+pub proof fn lemma_slots_apart(o: Obj, q: nat, u: Obj, p: nat)
     requires in_slot(o, q), in_slot(u, p), p != q,
     ensures apart(o.addr, o.size, u.addr, u.size),
 {

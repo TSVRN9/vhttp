@@ -6,8 +6,6 @@
 use crate::ef_place::{lemma_owned, owned};
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
-use crate::abi::ctx_of;
-#[cfg(verus_keep_ghost)]
 use crate::abi_pass::byte_of;
 use crate::ef_act::*;
 use crate::ef_cut::*;
@@ -130,7 +128,7 @@ pub open spec fn gives(t: Tab, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, s
     let u = t.funs[f as int];
     &&& f < t.funs.len() && !u.never && m.hs@ == u.hs@ && m.g@.len() == 16 && st.frs@.len() == 1 && cs.len() == u.res@.len()
     &&& forall|i: int| 0 <= i < cs.len() ==> ((#[trigger] u.res@[i]).at matches Rl::Area(o) ==> u.area matches Some(n) && o + u.res@[i].n <= n)
-    &&& forall|q: Rho| q.vars.len() >= V_CUT && #[trigger] facts_ok(ns, q, facts) ==> {
+    &&& forall|q: Rho| sane(u, q) && #[trigger] facts_ok(ns, q, facts) ==> {
         &&& logs(ns, q, m.log@, st.log@, but(u)) && (u.area is Some ==> val(ns, q, m.g@[0]) == q.vars[V_GPR + 7])
         &&& forall|r: int| 0 <= r < 16 && saved(r) ==> val(ns, q, #[trigger] m.g@[r]) == q.vars[V_GPR + r]
         &&& forall|i: int| 0 <= i < cs.len() ==> part_is(u.res@[i], part_at(u.res@[i], regs(ns, q, m), lmem(ns, q, m.log@), q.vars[V_GPR + 7]), #[trigger] cs[i], ns, q)
@@ -141,7 +139,7 @@ pub open spec fn regs(ns: Seq<Node>, q: Rho, m: MS) -> Seq<u64> { Seq::new(16, |
 
 /// The machine has returned from `funs[f]`, and MIR is at the end of the block that returns, before the activation's locals die (`p`); `m`, `st`: the states there.
 pub open spec fn done(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, cs: Seq<Ck>, bs: Seq<AB>, b: Bk, v: Vw, p: Pt) -> bool {
-    &&& ended(t, we, w, f, ns, facts, m, st, b, v, p) && gives(t, f, ns, facts, m, st, cs) && cks_ok(v, ns, b.q, cs, bs)
+    &&& ended(t, we, w, f, ns, facts, m, st, b, v, p) && gives(t, f, ns, facts, m, st, cs) && cks_ok(v, ns, b.q, cs, bs) && mem_r(p) != p.c.mem
     &&& p.s.rip == b.lay.ret && p.s.gpr[4] == wrap(b.lay.rsp + 8)
 }
 
@@ -150,11 +148,16 @@ pub open spec fn mem_r(p: Pt) -> Mem { left(p.c.mem, p.c.stk.last()) }
 
 pub open spec fn v_r(v: Vw, p: Pt) -> Vw { Vw { mem: mem_r(p), ..v } }
 
+/// No number is settled for `mem`.
+#[verifier::opaque]
+pub open spec fn none_for(nu: Map<(Mem, PV), Seq<u8>>, mem: Mem) -> bool { forall|p: PV| !#[trigger] nu.contains_key((mem, p)) }
+
 /// What dies is the callee's: its private objects and what it made seen.
 proof fn lemma_left(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
     requires mir_ok(ns, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s), told(v, p.ch.nu, p.s.mem), st.frs@.len() == 1,
     ensures
         rel(b.kn, mem_r(p), v.l, p.s, b.f, locs_of(b.low)), words_kept(b.kn, v.mem, v.l, mem_r(p), v.l), calm(b, v_r(v, p)), reach(b, v_r(v, p)), told(v_r(v, p), p.ch.nu, p.s.mem),
+        mem_r(p) != p.c.mem ==> none_for(p.ch.nu, mem_r(p)),
         mem_r(p).objs.len() == v.mem.objs.len(), mem_r(p).maps == v.mem.maps, p.c.stk.drop_last() == b.low, p.c.stk.len() == b.low.len() + 1,
 {
     let (fr, m1, v1) = (p.c.stk.last(), mem_r(p), v_r(v, p));
@@ -198,8 +201,10 @@ proof fn lemma_told_left(v: Vw, m1: Mem, nu: Map<(Mem, PV), Seq<u8>>, mm: Map<u6
     requires
         told(v, nu, mm), m1.log == v.mem.log, m1.maps == v.mem.maps, m1.objs.len() == v.mem.objs.len(),
         forall|k: int| 0 <= k < m1.objs.len() ==> (#[trigger] m1.objs[k]).live ==> v.mem.objs[k].live, forall|k: int| 0 <= k < m1.objs.len() ==> #[trigger] m1.objs[k] == (ctmir::sem_eff::Obj { live: m1.objs[k].live, ..v.mem.objs[k] }),
-    ensures told(Vw { mem: m1, ..v }, nu, mm),
+    ensures told(Vw { mem: m1, ..v }, nu, mm), m1 != v.mem ==> none_for(nu, m1),
 {
+    reveal(none_for);
+    assert(twins(v.kn, m1, mm)) by { assert forall|k: int| 0 <= k < m1.objs.len() implies (#[trigger] m1.objs[k]).size == v.mem.objs[k].size by {} }
     assert forall|mem: Mem, p: PV| #[trigger] nu.contains_key((mem, p)) implies before(mem, m1) by { assert(before(mem, v.mem)); }
     if exists|p: PV| #[trigger] nu.contains_key((m1, p)) {
         let p = choose|p: PV| #[trigger] nu.contains_key((m1, p));
@@ -744,7 +749,7 @@ proof fn lemma_calm_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
 /// MIR is in the caller, but for the write of the result.
 proof fn lemma_mir_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y: Rets, stk: Seq<EFr>, p: Pt)
     requires
-        gone(t, we, f, b, v1, acts, stk, p.s), takes_t(t, acts.last(), y), told(v1, p.ch.nu, p.s.mem), p.ch.ob.len() == v1.mem.objs.len(), p.ch.mp.len() == v1.mem.maps.len(), pinned(b_to(t, b, v1, acts, stk, p.s)),
+        gone(t, we, f, b, v1, acts, stk, p.s), takes_t(t, acts.last(), y), told(v1, p.ch.nu, p.s.mem), none_for(p.ch.nu, v1.mem), p.ch.ob.len() == v1.mem.objs.len(), p.ch.mp.len() == v1.mem.maps.len(), pinned(b_to(t, b, v1, acts, stk, p.s)),
     ensures mir_ok(y.r.a.ns@, y.st0, b_to(t, b, v1, acts, stk, p.s), v_to(v1, acts.last()), Pt { c: c_to(t, acts, b, v1.mem), ..p }),
 {
     let (a, b2, c0) = (acts.last(), b_to(t, b, v1, acts, stk, p.s), c_to(t, acts, b, v1.mem));
@@ -769,6 +774,7 @@ proof fn lemma_mir_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y: 
     }
     lemma_st_ext(c.a, y.r.a, x, q, y.st0, c0);
     lemma_locs_same(b.low, c0.stk.last());
+    assert(told_own(v2, p.ch.nu, y.r.a.ns@, q, y.st0.obs@)) by { reveal(none_for); crate::ef_told::lemma_own_new(v2, p.ch.nu, y.r.a.ns@, q, y.st0.obs@); }
 }
 
 proof fn lemma_virt_to(kn: Known, mem: Mem, l: Lie, s: MState, s2: MState)
@@ -924,18 +930,6 @@ proof fn lemma_heap_to(we: We, kn: Known, mem: Mem, l: Lie, s: MState, s2: MStat
     lemma_own_same(s, s2, kn.recs);
 }
 
-/// The image is still in place.
-proof fn lemma_image_to(we: We, b: Bk, b2: Bk)
-    requires
-        loaded(we.img, b.lay.base, b.s0), b.z.ctx == ctx_of(we.img, b.lay), b2.lay.base == b.lay.base, b2.lay.fs == b.lay.fs, b2.z.ctx == b.z.ctx, b2.s0.mem.dom() == b.s0.mem.dom(),
-        b2.s0.wr == b.s0.wr, forall|x: u64| !b.s0.wr.contains(x) ==> #[trigger] b2.s0.mem[x] == b.s0.mem[x],
-    ensures loaded(we.img, b2.lay.base, b2.s0), b2.z.ctx == ctx_of(we.img, b2.lay),
-{
-    hide(crate::elf::stays_w);
-    hide(crate::elf::rel_byte);
-    hide(crate::elf::file_byte);
-}
-
 /// The caller's own stack and area.
 proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
     requires gone(t, we, f, b, v1, acts, stk, s), b.z.rsp0 + 8 <= u64::MAX, b.z.ctx.fs == b.lay.fs,
@@ -946,6 +940,7 @@ proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
     lemma_last_ok(t, we, f, b, v1, acts, stk, s);
     lemma_gone_foot(t, we, f, b, v1, acts, stk, s);
     lemma_deep_to(t, we, f, b, v1, acts, stk, s);
+    crate::ef_one::lemma_lone_calm(b, v1, b.f);
     lemma_put_to(t, we, f, b, v1, acts, stk, s, ex_of(t.funs[c.to as int].res@, s, tv(t, a, c.area)));
     lemma_virt_to(b.kn, v1.mem, v1.l, s, b2.s0);
     assert(b2.q.vars[V_GPR + 7] == a.vs[V_GPR + 7]) by { reveal(act_ok); }
@@ -956,8 +951,8 @@ proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
         assert(stk[i].locs[x] < a.from);
     }
     if b.l0.heap { lemma_heap_to(we, b.kn, v1.mem, v1.l, s, b2.s0); }
-    assert(b.lay.base == a.lay.base && b.lay.fs == a.lay.fs) by { reveal(link); }
-    lemma_image_to(we, b, b2);
+    assert(a.lay.base == b.lay.base && a.lay.fs == b.lay.fs) by { reveal(link); }
+    crate::tv_callee::lemma_loaded_same(we.img, b.lay.base, s, b2.s0);
 }
 
 proof fn lemma_gone_base(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
@@ -1008,6 +1003,7 @@ proof fn lemma_regs_kept(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: 
         p.s.mem.dom() == b.s0.mem.dom() && p.s.wr == b.s0.wr && may_ok(b.q.may, b.lay, b.s0),
 {
     reveal(gives);
+    lemma_sane(t, we, w, f, ns, m, b, p);
     assert(facts_ok(ns, b.q, facts) && b.q.vars.len() >= V_CUT);
     assert forall|r: int| 0 <= r < 16 && (saved(r) || r == 4) implies #[trigger] p.s.gpr[r] == tv(t, a, site(t, a).m.g@[r]) by {
         reveal(link);
@@ -1024,7 +1020,7 @@ proof fn lemma_unwritten(t: Tab, we: We, f: nat, b: Bk, mm: Map<u64, u8>)
     ensures forall|x: u64| !b.s0.wr.contains(x) ==> #[trigger] mm[x] == b.s0.mem[x],
 {
     reveal(stands);
-    assert forall|x: u64| !b.s0.wr.contains(x) implies #[trigger] mm[x] == b.s0.mem[x] by { if own(b.lay, x) { assert(we.floor <= x < we.top); } assert(!xset(b.q.gs, b.s0, x)); }
+    assert forall|x: u64| !b.s0.wr.contains(x) implies #[trigger] mm[x] == b.s0.mem[x] by { if own(b.lay, x) { assert(we.floor <= x < we.top); } }
 }
 
 proof fn lemma_some_wait(t: Tab, we: We, f: nat, b: Bk, acts: Seq<Act>, stk: Seq<EFr>)
@@ -1038,7 +1034,7 @@ proof fn lemma_some_wait(t: Tab, we: We, f: nat, b: Bk, acts: Seq<Act>, stk: Seq
 
 proof fn lemma_gone(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, cs: Seq<Ck>, bs: Seq<AB>, b: Bk, v: Vw, p: Pt) -> (acts: Seq<Act>)
     requires done(t, we, w, f, ns, facts, m, st, cs, bs, b, v, p),
-    ensures gone(t, we, f, b, v_r(v, p), acts, p.c.stk, p.s), told(v_r(v, p), p.ch.nu, p.s.mem), words_kept(b.kn, v.mem, v.l, mem_r(p), v.l), mem_r(p).objs.len() == v.mem.objs.len(), mem_r(p).maps == v.mem.maps,
+    ensures gone(t, we, f, b, v_r(v, p), acts, p.c.stk, p.s), told(v_r(v, p), p.ch.nu, p.s.mem), none_for(p.ch.nu, mem_r(p)), words_kept(b.kn, v.mem, v.l, mem_r(p), v.l), mem_r(p).objs.len() == v.mem.objs.len(), mem_r(p).maps == v.mem.maps,
 {
     let (hs, v1) = (t.funs[f as int].hs@, v_r(v, p));
     assert(footing(t, we, f, b)) by { reveal(begun); }
@@ -1050,7 +1046,6 @@ proof fn lemma_gone(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<F
     lemma_mem_next(t, we, w, f, ns, facts, m, st, b, v, p, p.s);
     lemma_left(ns, st, b, v, p);
     lemma_wrote(t, we, w, f, ns, facts, m, st, b, v, p);
-    assert(same_off(b.q.gs, b.q.may, b.lay, b.s0, p.s.mem));
     lemma_unwritten(t, we, f, b, p.s.mem);
     lemma_reach_up(b, v1);
     crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
@@ -1077,6 +1072,7 @@ proof fn lemma_ex(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fac
     let ar = tv(t, a, c.area);
     let ex = ex_of(u2.res@, p.s, ar);
     reveal(gives);
+    lemma_sane(t, we, w, f, ns, m, b, p);
     assert(facts_ok(ns, b.q, facts) && b.q.vars.len() >= V_CUT);
     assert(c.to == f && (u2.area is Some ==> b.q.vars[V_GPR + 7] == ar)) by { reveal(link); }
     assert(regs(ns, b.q, m) =~= p.s.gpr) by { assert forall|i: int| 0 <= i < 16 implies p.s.gpr[i] == val(ns, b.q, m.g@[i]) by {} }

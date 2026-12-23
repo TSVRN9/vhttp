@@ -50,6 +50,19 @@ proof fn lemma_apart_there(h: HeapV, b: int, a: u64, d: int, c: u64)
     }
 }
 
+/// The same of two blocks of `mem`.
+pub proof fn lemma_blocks_apart(mem: Mem, l: Lie, s: MState, hp: u64, i: nat, j: nat)
+    requires housed(mem, l, s, hp), is_block(mem, l, i), is_block(mem, l, j), i != j,
+    ensures ctmir::sem_heap::apart(mem.objs[i as int].addr, mem.objs[i as int].size, mem.objs[j as int].addr, mem.objs[j as int].size),
+{
+    let h = view(s, hp);
+    let (o, u, a, c) = (mem.objs[i as int], mem.objs[j as int], (l.block)(i)->Some_0, (l.block)(j)->Some_0);
+    assert((l.block)(i) != (l.block)(j));
+    lemma_cls(o.size as u64, o.align as u64);
+    lemma_cls(u.size as u64, u.align as u64);
+    lemma_apart_there(h, cls(o), a, cls(u), c);
+}
+
 /// A live block ends in its area.
 proof fn lemma_in_area(h: HeapV, b: int, a: u64)
     requires heap_inv(h), live(h, b, a),

@@ -62,9 +62,9 @@ pub proof fn lemma_ret_to(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: E
 /// `p` with MIR at the end of the statements of the block, in the memory `mem`, its last activation `fr`.
 pub open spec fn p_end(p: Pt, ch1: Ch, mem: Mem, fr: EFr) -> Pt { Pt { ch: ch1, c: Cfg { mem, stk: p.c.stk.update(p.c.stk.len() - 1, fr), io: p.c.io }, ..p } }
 
-/// The step returns from the state `y` with the result `cs`.
+/// The step returns from the state `y` with the result `cs`. A local lives until then (the result's, if it has bytes), so the memory after is a new one, and no number is settled for it.
 pub open spec fn went_back(w: Side, n1: Seq<Node>, y: Mw, cs: Seq<Ck>, rt: Ty, b: Bk, p: Pt, ch1: Ch, v1: Vw, mem: Mem, fr: EFr, bs: Seq<AB>) -> bool {
-    &&& facts_ok(n1, b.q, y.facts@) && mir_ok(n1, y.st, b, v1, p_end(p, ch1, mem, fr)) && cks_ok(v1, n1, b.q, cs, bs)
+    &&& facts_ok(n1, b.q, y.facts@) && mir_ok(n1, y.st, b, v1, p_end(p, ch1, mem, fr)) && cks_ok(v1, n1, b.q, cs, bs) && left(mem, fr) != mem
     &&& end_of(w, ch1, p.c) == ret_to(w.m, spot(w.fx, ch1, nums_of(ch1)), p.c, left(mem, fr), fr, rt, bs)
 }
 
@@ -198,7 +198,7 @@ proof fn lemma_gives_pc(t: Tab, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, 
 {
     reveal(gives);
     let m2 = to_pc(m, pc);
-    assert forall|q: Rho| q.vars.len() >= V_CUT && #[trigger] facts_ok(ns, q, facts) implies regs(ns, q, m2) == regs(ns, q, m) by { assert(regs(ns, q, m2) =~= regs(ns, q, m)); }
+    assert forall|q: Rho| sane(t.funs[f as int], q) && #[trigger] facts_ok(ns, q, facts) implies regs(ns, q, m2) == regs(ns, q, m) by { assert(regs(ns, q, m2) =~= regs(ns, q, m)); }
 }
 
 /// The pair right after RET.
@@ -221,7 +221,8 @@ proof fn lemma_ret_pair(
     lemma_mac_ext(w, g, a1, a2, m2, b, p);
     assert(mac_ok(w, g, ns, m2, b, pe)) by { reveal(mac_ok); }
     lemma_gives_pc(t, f, ns, y.facts@, m1, y.st, cs, m2.pc);
-    assert(m2.hs@ == t.funs[f as int].hs@ && logs(ns, b.q, m2.log@, y.st.log@, but(t.funs[f as int]))) by { reveal(gives); assert(b.q.vars.len() >= V_CUT); }
+    lemma_sane(t, we, w, f, ns, m2, b, pe);
+    assert(m2.hs@ == t.funs[f as int].hs@ && logs(ns, b.q, m2.log@, y.st.log@, but(t.funs[f as int]))) by { reveal(gives); }
     assert(done(t, we, w, f, ns, y.facts@, m2, y.st, cs, bs, b, v1, pe));
     lemma_in_caller(t, we, w, f, rt, inv, ns, y, cs, ty, m2, b, p, ch1, v1, mem, fr, bs, h);
 }

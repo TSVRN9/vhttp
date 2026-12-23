@@ -21,7 +21,7 @@ use crate::state::{le_bytes, mapped, state_ok, wrap, writable};
 #[cfg(verus_keep_ghost)]
 use crate::sys::*;
 #[cfg(verus_keep_ghost)]
-use crate::whole::mem_apart;
+use crate::ef_one::lone;
 use ctmir::sem_eff::{Mem, EV};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::enc;
@@ -106,7 +106,7 @@ proof fn lemma_le4(s: MState, p: u64)
 // ---- strings ----
 
 proof fn lemma_less(kn: Known, mem: Mem, l: Lie, a: nat, m: u64, n: nat)
-    requires mem_apart(mem), buf(kn, mem, l, a, m, n + 1), plain(mem, a, n + 1), es::kread(mem, a, n + 1) is Some, es::kread(mem, a, n) is Some,
+    requires lone(mem), buf(kn, mem, l, a, m, n + 1), plain(mem, a, n + 1), es::kread(mem, a, n + 1) is Some, es::kread(mem, a, n) is Some,
     ensures buf(kn, mem, l, a, m, n), plain(mem, a, n),
 {
     let id = choose|id: nat| #[trigger] lies(kn, mem, l, a, m, n + 1, id);
@@ -122,7 +122,7 @@ proof fn lemma_less(kn: Known, mem: Mem, l: Lie, a: nat, m: u64, n: nat)
 /// The path has the same length on both sides.
 proof fn lemma_path(kn: Known, mem: Mem, l: Lie, s: MState, a: nat, m: u64)
     requires
-        mem_rep(kn, mem, l, s), mem_apart(mem), exists|n: nat| es::cstr(mem, a, n),
+        mem_rep(kn, mem, l, s), lone(mem), exists|n: nat| es::cstr(mem, a, n),
         buf(kn, mem, l, a, m, (choose|n: nat| es::cstr(mem, a, n)) + 1), plain(mem, a, (choose|n: nat| es::cstr(mem, a, n)) + 1),
     ensures
         cstr_at(s, m, cstr_len(s, m)), es::kread(mem, a, choose|n: nat| es::cstr(mem, a, n)) matches Some(q) ==> bytes(s, m, cstr_len(s, m)) == q,
@@ -149,7 +149,7 @@ proof fn lemma_path(kn: Known, mem: Mem, l: Lie, s: MState, a: nat, m: u64)
 /// The calls with one buffer to write.
 proof fn lemma_pre_out(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MState)
     requires
-        mem_rep(kn, mem, l, c), mem_apart(mem), args_ok(kn, mem, l, nr, a, c), es::scall(mem, nr, a) is Some,
+        mem_rep(kn, mem, l, c), lone(mem), args_ok(kn, mem, l, nr, a, c), es::scall(mem, nr, a) is Some,
         nr == es::nr_read() || nr == es::nr_fstat() || nr == es::nr_clock() || nr == es::nr_random(),
     ensures sent_ok(kn, mem, l, nr, c, es::scall(mem, nr, a)->Some_0),
 {
@@ -171,7 +171,7 @@ proof fn lemma_pre_out(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MSt
 /// The calls that read at most, and those without a buffer.
 proof fn lemma_pre_in(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MState)
     requires
-        mem_rep(kn, mem, l, c), mem_apart(mem), args_ok(kn, mem, l, nr, a, c), es::scall(mem, nr, a) is Some,
+        mem_rep(kn, mem, l, c), lone(mem), args_ok(kn, mem, l, nr, a, c), es::scall(mem, nr, a) is Some,
         nr == es::nr_write() || nr == es::nr_close() || nr == es::nr_exit() || nr == es::nr_socket() || nr == es::nr_bind() || nr == es::nr_setsockopt() || nr == es::nr_sendto(),
     ensures sent_ok(kn, mem, l, nr, c, es::scall(mem, nr, a)->Some_0),
 {
@@ -192,7 +192,7 @@ proof fn lemma_pre_in(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MSta
 }
 
 proof fn lemma_pre_open(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MState)
-    requires mem_rep(kn, mem, l, c), mem_apart(mem), args_ok(kn, mem, l, nr, a, c), es::scall(mem, nr, a) is Some, nr == es::nr_openat(),
+    requires mem_rep(kn, mem, l, c), lone(mem), args_ok(kn, mem, l, nr, a, c), es::scall(mem, nr, a) is Some, nr == es::nr_openat(),
     ensures sent_ok(kn, mem, l, nr, c, es::scall(mem, nr, a)->Some_0),
 {
     hide(mem_rep);
@@ -210,7 +210,7 @@ proof fn lemma_pre_open(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MS
 }
 
 proof fn lemma_pre_recv(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MState)
-    requires mem_rep(kn, mem, l, c), mem_apart(mem), args_ok(kn, mem, l, nr, a, c), es::scall(mem, nr, a) is Some, nr == es::nr_recvfrom(),
+    requires mem_rep(kn, mem, l, c), lone(mem), args_ok(kn, mem, l, nr, a, c), es::scall(mem, nr, a) is Some, nr == es::nr_recvfrom(),
     ensures sent_ok(kn, mem, l, nr, c, es::scall(mem, nr, a)->Some_0), addr_ok(mem, a, c),
 {
     hide(mem_rep);
@@ -241,7 +241,7 @@ proof fn lemma_pre_recv(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MS
 }
 
 proof fn lemma_pre_poll(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MState)
-    requires mem_rep(kn, mem, l, c), mem_apart(mem), args_ok(kn, mem, l, nr, a, c), es::scall(mem, nr, a) is Some, nr == es::nr_ppoll(),
+    requires mem_rep(kn, mem, l, c), lone(mem), args_ok(kn, mem, l, nr, a, c), es::scall(mem, nr, a) is Some, nr == es::nr_ppoll(),
     ensures sent_ok(kn, mem, l, nr, c, es::scall(mem, nr, a)->Some_0),
 {
     hide(mem_rep);
@@ -271,7 +271,7 @@ proof fn lemma_pre_poll(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MS
 
 /// **A call that MIR may make the machine may make**, and both hand over the same.
 pub proof fn thm_sys_pre(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MState)
-    requires mem_rep(kn, mem, l, c), mem_apart(mem), args_ok(kn, mem, l, nr, a, c), es::scall(mem, nr, a) is Some,
+    requires mem_rep(kn, mem, l, c), lone(mem), args_ok(kn, mem, l, nr, a, c), es::scall(mem, nr, a) is Some,
     ensures sent_ok(kn, mem, l, nr, c, es::scall(mem, nr, a)->Some_0), nr == es::nr_recvfrom() ==> addr_ok(mem, a, c),
 {
     hide(mem_rep);
@@ -482,7 +482,7 @@ proof fn lemma_reshaped(mem: Mem, outs: Seq<(nat, nat)>, ns: Seq<nat>, got: Seq<
 #[verifier::spinoff_prover]
 pub proof fn thm_sys(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::sem_eff::Io, l: Lie, vs: Seq<EV>, nr: nat, a: Seq<nat>, c: MState, d: MState) -> (mem2: Mem)
     requires
-        mem_rep(kn, mem, l, c), mem_apart(mem), whole_objs(mem), args_ok(kn, mem, l, nr, a, c), asked(vs, nr, a), es::scall(mem, nr, a) is Some,
+        mem_rep(kn, mem, l, c), lone(mem), whole_objs(mem), args_ok(kn, mem, l, nr, a, c), asked(vs, nr, a), es::scall(mem, nr, a) is Some,
         nr != es::nr_mmap(), nr != es::nr_exit(), es::named(mem, nr, a, vs), sys_post(c, d), (e.io)(io, call_of(mem, nr, a)) == ret_of(c, d),
     ensures
         io_abs(c, d) == Some((call_in(call_of(mem, nr, a)), IoRet { ret: d.gpr[0], got: ret_of(c, d).got })),
@@ -491,7 +491,7 @@ pub proof fn thm_sys(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::se
 {
     hide(mem_rep);
     hide(whole_objs);
-    hide(mem_apart);
+    hide(lone);
     hide(args_ok);
     hide(es::scall);
     hide(es::named);
@@ -568,7 +568,6 @@ pub proof fn lemma_more(kn: Known, mem: Mem, l: Lie, s: MState, t: MState)
 proof fn lemma_map_ok(kn: Known, mem: Mem, l: Lie, c: MState, d: MState)
     requires
         mem_rep(kn, mem, l, c), !is_err(d.gpr[0]), mmap_ok(c, d),
-        forall|k: int| 0 <= k < mem.maps.len() && !es::is_err((#[trigger] mem.maps[k]).1) ==> mem.maps[k].1 <= u64::MAX && mem.maps[k].1 + es::page_up(mem.maps[k].0) <= 0x1_0000_0000_0000_0000,
     ensures es::map_ok(mem, arg(c, 1) as nat, d.gpr[0] as nat),
 {
     let (r, n) = (d.gpr[0], arg(c, 1));
@@ -585,21 +584,16 @@ proof fn lemma_map_ok(kn: Known, mem: Mem, l: Lie, c: MState, d: MState)
     }
 }
 
-/// Every mapping MIR has lies in the address space (`map_ok` when it was made).
-pub open spec fn maps_low(mem: Mem) -> bool {
-    forall|k: int| 0 <= k < mem.maps.len() && !es::is_err((#[trigger] mem.maps[k]).1) ==> mem.maps[k].1 <= u64::MAX && mem.maps[k].1 + es::page_up(mem.maps[k].0) <= 0x1_0000_0000_0000_0000
-}
-
 /// **`mmap`**: it makes no exchange. Where MIR's environment gives the address that the kernel gave, `sys_leaf` returns it, and the memories are related.
 #[verifier::spinoff_prover]
 pub proof fn thm_mmap(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::sem_eff::Io, l: Lie, vs: Seq<EV>, a: Seq<nat>, c: MState, d: MState)
     requires
-        mem_rep(kn, mem, l, c), whole_objs(mem), maps_low(mem), args_ok(kn, mem, l, es::nr_mmap(), a, c), asked(vs, es::nr_mmap(), a),
+        mem_rep(kn, mem, l, c), whole_objs(mem), args_ok(kn, mem, l, es::nr_mmap(), a, c), asked(vs, es::nr_mmap(), a),
         !(es::map_leaf(e, mem, io, a) == LRes::Err(ctmir::sem_eff::Er::Ub(ctmir::sem_eff::Uk::Sys))), sys_post(c, d), (e.map)(mem.maps, a[1]) == d.gpr[0],
     ensures
         sys_pre(c), io_abs(c, d) is None, a[1] == arg(c, 1),
         es::sys_leaf(e, mem, io, vs) == LRes::Val(with_map(mem, a[1], d.gpr[0] as nat), io, enc(d.gpr[0] as nat, 8, None)),
-        mem_rep(kn, with_map(mem, a[1], d.gpr[0] as nat), l, d), maps_low(with_map(mem, a[1], d.gpr[0] as nat)), stirred(kn, l, mem, with_map(mem, a[1], d.gpr[0] as nat), c, d),
+        mem_rep(kn, with_map(mem, a[1], d.gpr[0] as nat), l, d), stirred(kn, l, mem, with_map(mem, a[1], d.gpr[0] as nat), c, d),
 {
     hide(mem_rep);
     hide(num_arg);

@@ -108,7 +108,7 @@ pub open spec fn sizes(t: Tab, c: Stop, x: Ent, m: MS, st: SSt) -> bool {
 /// **What the check of a call shows**: the node is the site of the call and the callee's entry.
 #[verifier::opaque]
 pub open spec fn calls(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt) -> bool {
-    sizes(t, c, x, m, st) && forall|q: Rho| q.vars.len() >= V_CUT && #[trigger] facts_ok(ns, q, facts) ==> parts(t, c, x, ns, q, m, st)
+    sizes(t, c, x, m, st) && forall|q: Rho| sane(t.funs[t.sites[x.t as int].f as int], q) && #[trigger] facts_ok(ns, q, facts) ==> parts(t, c, x, ns, q, m, st)
 }
 
 // ---- the new pair ----
@@ -150,7 +150,7 @@ pub open spec fn enters_x(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS,
 }
 
 proof fn lemma_known(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, q: Rho)
-    requires calls(t, c, x, ns, facts, m, st), q.vars.len() >= V_CUT, facts_ok(ns, q, facts),
+    requires calls(t, c, x, ns, facts, m, st), sane(t.funs[t.sites[x.t as int].f as int], q), facts_ok(ns, q, facts),
     ensures sizes(t, c, x, m, st), parts(t, c, x, ns, q, m, st),
 {
     reveal(calls);
@@ -167,6 +167,7 @@ proof fn lemma_unfold(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, f
     ensures enters_x(t, we, c, x, ns, m, st, b, v, p),
 {
     assert(footing(t, we, t.sites[x.t as int].f as nat, b)) by { reveal(begun); }
+    lemma_sane(t, we, w, t.sites[x.t as int].f as nat, ns, m, b, p);
     lemma_known(t, c, x, ns, facts, m, st, b.q);
     assert(b.lay.stk == t.funs[t.sites[x.t as int].f as int].g.stk && we.floor + x.d + t.funs[c.f as int].g.stk <= b.lay.rsp && b.lay.rsp + 8 <= we.top) by { reveal(stands); reveal(sizes); }
     assert(b.q.vars[V_RSP as int] == b.lay.rsp && b.lay.stk <= b.lay.rsp);
@@ -205,15 +206,17 @@ proof fn lemma_area_parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt
 {
 }
 
-proof fn lemma_stands_of(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
-    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
-    ensures
-        sizes(t, c, x, m, st), parts(t, c, x, ns, b.q, m, st), stands(t, we, t.sites[x.t as int].f as nat, b.lay, b.q.vars, b.lent, b.since),
-        val(ns, b.q, m.g@[4]) == b.lay.rsp - x.d, b.q.vars[V_RSP as int] == b.lay.rsp, b.sees == t.funs[t.sites[x.t as int].f as int].sees, b.lay.rsp + 8 <= u64::MAX,
+/// The area lent to the caller lies above its return address.
+proof fn lemma_area_top(t: Tab, we: We, f: nat, b: Bk)
+    requires footing(t, we, f, b),
+    ensures ({
+        let u = t.funs[f as int];
+        &&& b.lay.stk == u.g.stk && b.lay.stk <= b.lay.rsp && b.lay.rsp + 8 <= u64::MAX && b.sees == u.sees && (u.area matches Some(n) ==> b.q.vars[V_GPR + 7] + n <= u64::MAX)
+        &&& forall|x: u64| #[trigger] b.lent.contains(x) <==> (u.area matches Some(n) && b.q.vars[V_GPR + 7] <= x < b.q.vars[V_GPR + 7] + n)
+        &&& forall|x: u64| #[trigger] b.lent.contains(x) ==> x >= b.lay.rsp + 8
+    }),
 {
-    hide(crate::elf::loaded);
-    hide(sizes);
-    hide(parts);
+    reveal(stands);
 }
 
 /// The bytes lent: where the check says.
@@ -226,11 +229,22 @@ proof fn lemma_area(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: S
         &&& t.funs[c.f as int].area matches Some(k) ==> tv(t, a, site(t, a).area) == ar && area_right(fun(t, a), x, b, ar, k)
     }),
 {
-    hide(enters_x);
-    lemma_stands_of(t, we, c, x, ns, m, st, b, v, p);
+    let vs = next_vars(ns, b.q, x.ids@);
+    lemma_area_vals(t, we, c, x, ns, m, st, b);
+    assert(vars_at(ns, b.q, x.ids@) == q_of(vs));
+}
+
+proof fn lemma_area_vals(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk)
+    requires
+        sizes(t, c, x, m, st), parts(t, c, x, ns, b.q, m, st), footing(t, we, t.sites[x.t as int].f as nat, b), val(ns, b.q, m.g@[4]) == b.lay.rsp - x.d, b.q.vars[V_RSP as int] == b.lay.rsp,
+    ensures ({
+        let (s, u, ar) = (t.sites[x.t as int], t.funs[t.sites[x.t as int].f as int], val(ns, b.q, m.g@[7]));
+        &&& val(s.a.ns@, vars_at(ns, b.q, x.ids@), s.m.g@[4]) == b.lay.rsp - x.d + 8 && c.f == s.to
+        &&& t.funs[c.f as int].area matches Some(k) ==> val(s.a.ns@, vars_at(ns, b.q, x.ids@), s.area) == ar && area_right(u, x, b, ar, k)
+    }),
+{
     lemma_area_parts(t, c, x, ns, m, st, b.q);
-    reveal(stands);
-    assert(t.funs[t.sites[x.t as int].f as int].g.stk <= t.funs[t.sites[x.t as int].f as int].need) by { reveal(fun_ok); }
+    lemma_area_top(t, we, t.sites[x.t as int].f as nat, b);
     if let Some(k) = t.funs[c.f as int].area { lemma_area_in(t.funs[t.sites[x.t as int].f as int], x, b, val(ns, b.q, m.g@[7]), k); }
 }
 
@@ -535,6 +549,8 @@ proof fn lemma_foot_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
     }
     lemma_stands_in(t, we, c, x, ns, m, st, b, v, p);
     assert(may_has(b2, u2.hs@));
+    assert(calm(b, v)) by { reveal(mir_ok); }
+    crate::ef_one::lemma_lone_calm(b, v, b.f);
     crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
 }
 
@@ -679,6 +695,7 @@ proof fn lemma_mir_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st:
     assert(r2 == q_of(entry_vars(ns, b.q, m, wrap(b.q.vars[V_BASE as int] + t.sites[x.t as int].m.pc), x.ids2@)));
     assert(vals_same(ca, b2.q, r2)) by { assert forall|i: usize| #[trigger] val(ca, b2.q, i) == val(ca, r2, i) by { lemma_plain(ca, b2.q, r2, i); } }
     lemma_obs_next(v, x.ps2@, ca, b2.q, r2, c.st, ns, b.q, st);
+    crate::ef_told::lemma_own_next(v, x.ps2@, ca, b2.q, r2, c.st, ns, b.q, st, p.ch.nu);
     lemma_old_in(t, we, c, x, ns, m, st, b, v, p);
     assert forall|i: int| 0 <= i < c.st.frs@.len() implies fr_ok(v2, ca, b2.q, #[trigger] c.st.frs@[i], p.c.stk[b2.low.len() + i]) by {
         assert(fr_ok(v, ns, b.q, st.frs@[n + i], p.c.stk[lo + (n + i)]) && fr_same(ca, r2, c.st.frs@[i], ns, b.q, st.frs@[n + i], x.ps2@));
