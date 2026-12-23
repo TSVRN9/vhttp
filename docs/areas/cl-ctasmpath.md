@@ -1,0 +1,38 @@
+# Area: path-sensitivity and the analyser of crates/ctasm
+
+Goal, with `phase-ctasmmerge` (docs/areas/cl-ctasmmerge.md: the roots, the stage merge, the lanes): every root that touches a
+secret is constant time in the shipped binary, by the proved judge. This session has the inference (`infer_*.rs`), the facts it
+keeps per call path, and the judge rules those facts need. The design is docs/design/ct-asm.md §17.
+
+## What others do
+
+BoringSSL (under quiche) marks secrets undefined and runs its tests under Valgrind; Ledger's cargo-checkct runs a symbolic
+check of compiled code in CI. The first covers only the paths a test takes, the second trusts its engine and its bounds. A
+study of eight libraries over several compilers (arXiv 2410.13489) finds source patterns taken for safe turned into
+secret-dependent code in the binary. So: the linked executable, every path, a certificate, and a small proved checker. The search
+may be as clever as it likes; a wrong one is a reject.
+
+## Steps
+
+| | Step | State |
+|-|------|-------|
+| 1 | Zone facts of view lengths, one name for a class of equal variables (§17): the three hkdf roots | accepted at 10681e80; phase-ctasmmerge has since deleted them, no shipped caller being left |
+| 2 | `check_nodes`: numeric loops, points kept apart, the judge rules of §17.2 | accepted on one build, refused on a newer one; see below |
+| 3 | `rsa_arith_ok`: the end of memset's `rep stos` from the facts' bounds | accepted at 326d2dff, on an unpushed merge with dd83c667 |
+| 4 | A witness and a control for each judge rule | done; the judge before them refuses each witness |
+| 5 | Verus on 5 seeds, the merge with phase-ctasmmerge, `ct-check.sh` in full | open |
+| 6 | Time: `check_nodes` takes about 2000 s of CPU | open; see below |
+| 7 | One machine model with `crates/x86` | open, after the pending list is empty |
+
+## Choices
+
+- Facts are stated, not ranked: three attempts that ranked 64 facts moved the stop and did not remove it.
+- The judge changes only where no fact over its terms could say what an instruction does; each such rule is proved and has a witness.
+- A join searches for a fact for at most 10,000 steps: 99.9 % of those found took under 5,500, those not found 88,000 on average.
+
+## Where the time goes
+
+`check_nodes` has 12,000 entries and ten visits an entry, because loops are nested over calls and each call path has its own
+entries. An entry carries about 200 facts and 110 stack slots, most of them of the outer frames, which the instruction does not
+touch. The next step is to carry those beside the system and not through it. No single function is above a quarter of the time, and
+the machine's own timing varies by half, so smaller changes cannot be told from noise without running both builds side by side.
