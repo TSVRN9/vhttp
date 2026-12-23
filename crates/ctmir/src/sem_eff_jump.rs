@@ -99,7 +99,7 @@ pub proof fn lemma_idle(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, k: Sta
 }
 
 /// `Assume` is undefined unless its operand is 1.
-pub proof fn lemma_assume(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, d: Operand)
+pub proof fn lemma_hint(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, d: Operand)
     ensures stmt(m, e, b, mem, fr, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d))) == match oper(m, e, b, mem, fr, d) {
         Ok(v) => if int_val(v.bs) == Ok::<u128, Er>(1) { Ok::<(Mem, EFr), Er>((mem, fr)) } else { Err(Er::Ub(Uk::Unreachable)) }, Err(r) => Err(r) },
 {
