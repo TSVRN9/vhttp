@@ -241,6 +241,7 @@ pub proof fn lemma_quiet_backlog(v0: SpecQuicServer, v1: SpecQuicServer, v2: Spe
 
 /// A step in which the application answers nothing keeps `answered`: the bytes heard only grow, so the answer they ask
 /// for stays, and h3 writes nothing, or its own answer.
+#[verifier::spinoff_prover]
 proof fn lemma_answered_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: SpecH3Server, n: SpecH3Server)
     requires
         answered(ans, o),
@@ -249,17 +250,31 @@ proof fn lemma_answered_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: Spec
     ensures
         answered(ans, n),
 {
+    hide(said);
+    hide(h3s_talk_one);
+    hide(h3s_own_ok);
+    hide(quic::api_spec::h3s_ensures::h3s_em_grew);
     reveal(answered);
     reveal(h3s_talked);
     assert forall|x: u64| x % 4 == 0 implies #[trigger] said(ans, n.v_heard(x), n.v_emitted(x)) by {
-        let (h0, h1) = (o.v_heard(x), n.v_heard(x));
-        assert(said(ans, h0, o.v_emitted(x)));
+        assert(said(ans, o.v_heard(x), o.v_emitted(x)));
         assert(h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)));
-        let d = h1.skip(h0.len() as int);
-        assert(h1 =~= h0 + d);
-        lemma_own_status_stays(h0, d);
-        lemma_request_head_stays(h0, d);
+        lemma_said_quiet(ans, o.v_heard(x), o.v_emitted(x), n.v_heard(x), n.v_emitted(x));
     }
+}
+
+/// `lemma_answered_quiet` on one stream.
+proof fn lemma_said_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, h0: Seq<u8>, e0: Seq<u8>, h1: Seq<u8>, e1: Seq<u8>)
+    requires
+        said(ans, h0, e0),
+        h3s_talk_one(e0, h0, e1, h1),
+    ensures
+        said(ans, h1, e1),
+{
+    let d = h1.skip(h0.len() as int);
+    assert(h1 =~= h0 + d);
+    lemma_own_status_stays(h0, d);
+    lemma_request_head_stays(h0, d);
 }
 
 /// The application's response `ans` of the request held on stream `id`, sent whole, keeps `answered`.

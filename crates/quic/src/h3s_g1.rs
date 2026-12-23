@@ -9,6 +9,8 @@ use vstd::prelude::*;
 
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
+use crate::h3s_why::{h3s_why, lemma_outs_kept_step, lemma_why_step, outs_kept, why_at};
+#[cfg(verus_keep_ghost)]
 use crate::h3s_resets::{lemma_resets_log, lemma_resets_step, log_said, resets_ok};
 #[cfg(verus_keep_ghost)]
 use crate::streams::Streams;
@@ -341,6 +343,10 @@ pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
         (exists|src: ISet<SpecFrame>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, None, out)) ==> conn_tx_kept(c0, c1),
         resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> resets_ok(c1),
         resets_ok(c0) && conn_peer_inv(c1) && log_said(c0, c1) ==> resets_ok(c1),
+        // Why each stream of ours was reset (`crate::h3s_why`): none is reset here.
+        conn_peer_inv(c1) && (exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out))
+            ==> forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
+        conn_peer_inv(c1) && (c0.streams.streams is Some || conn_ended(c0)) ==> outs_kept(c0, c1),
 {
     if exists|src: ISet<SpecFrame>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, None, out) {
         let (src, out) = choose|src: ISet<SpecFrame>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, None, out);
@@ -366,6 +372,15 @@ pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
         },
         _ => {},
     }
+    assert(h3s_rx_step(c0, c1));
+    if conn_peer_inv(c1) && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out) {
+        assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
+            lemma_why_step(c0, c1, gs, None);
+        }
+    }
+    if conn_peer_inv(c1) && (c0.streams.streams is Some || conn_ended(c0)) {
+        lemma_outs_kept_step(c0, c1);
+    }
 }
 
 pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, rst: Option<u64>)
@@ -375,6 +390,10 @@ pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, r
         h3s_rx_step(c0, c1),
         fin is None && (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> conn_tx_kept(c0, c1),
         resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && (exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w)) ==> resets_ok(c1),
+        // `crate::h3s_why`: only `rst` may be reset here, and then with a reason.
+        conn_peer_inv(c1) && (exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out))
+            ==> forall|gs: Seq<u64>| h3s_why(c0, gs) && (rst matches Some(id) ==> why_at(c1, gs, id)) ==> #[trigger] h3s_why(c1, gs),
+        conn_peer_inv(c1) && (c0.streams.streams is Some || conn_ended(c0)) ==> outs_kept(c0, c1),
 {
     if resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w) {
         let (src, w) = choose|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w);
@@ -397,6 +416,15 @@ pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, r
             assert(streams_fresh(s) && peer_rx(s, s1, n));
         },
         _ => {},
+    }
+    assert(h3s_rx_step(c0, c1));
+    if conn_peer_inv(c1) && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out) {
+        assert forall|gs: Seq<u64>| h3s_why(c0, gs) && (rst matches Some(id) ==> why_at(c1, gs, id)) implies #[trigger] h3s_why(c1, gs) by {
+            lemma_why_step(c0, c1, gs, rst);
+        }
+    }
+    if conn_peer_inv(c1) && (c0.streams.streams is Some || conn_ended(c0)) {
+        lemma_outs_kept_step(c0, c1);
     }
 }
 

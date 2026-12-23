@@ -250,7 +250,7 @@ STREAMS_STEP = {
                      'conn_hist_step(old, new, ISet::empty(), write_of(id, data, r))',
                      'write_open(old.streams.streams, id, data.len(), fin, r)', 'conn_limits_kept(old, new)'],
     'stream_reset': ['conn_peer_step_by(old, new, None, Some(id))', 'conn_hist_step(old, new, ISet::empty(), None)', 'conn_limits_kept(old, new)',
-                     'conn_reset_queued(old, new, id, code)'],
+                     'conn_reset_queued(old, new, id, code)', 'conn_reset_recorded(old, new, id, code)'],
 }
 # Master clause A: `conn_hist_step` is each op's step on the received and written stream bytes (streams/hist.rs); the
 # relations `conn_release_step` and `conn_poll_step` hold it already (`release_step`, `poll_steps`).

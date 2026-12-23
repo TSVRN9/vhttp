@@ -112,6 +112,9 @@ pub proof fn lemma_chain_push(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: 
         && authority_judged(names, q2[i], q2[i + 1]) by {
         if i < qs.len() - 1 {
             assert(route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1]));
+            assert(q2[i] == qs[i] && q2[i + 1] == qs[i + 1] && t2[i] == ts[i] && t2[i + 1] == ts[i + 1]);
+        } else {
+            assert(q2[i] == qs.last() && q2[i + 1] == q && t2[i] == ts.last() && t2[i + 1] == t);
         }
     }
 }

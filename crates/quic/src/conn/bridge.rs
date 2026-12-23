@@ -1912,6 +1912,7 @@ pub(super) proof fn lemma_step_stream_reset(old: Connection, new: Connection, id
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
         conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_reset_queued(old.view_spec(), new.view_spec(), id, code),
+        conn_reset_recorded(old.view_spec(), new.view_spec(), id, code),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
     ensures

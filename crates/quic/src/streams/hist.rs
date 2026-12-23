@@ -26,6 +26,11 @@ pub open spec fn ins_from(i0: Seq<(nat, Seq<u8>)>, i1: Seq<(nat, Seq<u8>)>, id: 
     forall|k: int| 0 <= k < i1.len() ==> i0.contains(#[trigger] i1[k]) || frame_in(src, id, i1[k])
 }
 
+/// The record `r` of stream `x`'s reset, if the application's word did not make it, is of a STOP_SENDING in `src`.
+pub open spec fn stop_rec(r: Option<(u64, bool)>, x: u64, src: ISet<SpecFrame>) -> bool {
+    r matches Some(c) ==> !c.1 ==> src.contains(SpecFrame::StopSending { stream_id: x, error_code: c.0 })
+}
+
 /// The bytes `w` writes on stream `x`.
 pub open spec fn write_on(w: Option<(u64, Seq<u8>)>, x: u64) -> Seq<u8> {
     match w {
@@ -40,7 +45,21 @@ pub open spec fn write_on(w: Option<(u64, Seq<u8>)>, x: u64) -> Seq<u8> {
 
 /// A sending part once reset stays reset, with the same code.
 pub open spec fn codes_kept(s0: Streams, s1: Streams) -> bool {
-    forall|x: u64| s0.reset_code(x) is Some ==> #[trigger] s1.reset_code(x) == s0.reset_code(x)
+    forall|x: u64| s0.reset_rec(x) is Some ==> #[trigger] s1.reset_rec(x) == s0.reset_rec(x)
+}
+
+/// The resets on record are the same.
+pub open spec fn codes_same(s0: Streams, s1: Streams) -> bool {
+    forall|x: u64| #[trigger] s1.reset_rec(x) == s0.reset_rec(x)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
+//# An endpoint that receives a STOP_SENDING frame
+//# MUST send a RESET_STREAM frame if the stream is in the "Ready" or
+//# "Send" state.
+/// A sending part the op reset, if not on the application's word, was reset by a STOP_SENDING among `src`, with its code.
+pub open spec fn stops_from(s0: Streams, s1: Streams, src: ISet<SpecFrame>) -> bool {
+    forall|x: u64| s0.reset_rec(x) is None ==> stop_rec(#[trigger] s1.reset_rec(x), x, src)
 }
 
 /// The frames `out` take the most sent on stream `x` from `e0` to `e1`: each STREAM frame of `x` ends at or before `e1`, and
@@ -115,7 +134,7 @@ pub proof fn lemma_hist_poll(s0: Streams, s1: Streams, sf: Seq<SpecFrame>)
     requires
         rx_same(s0, s1),
         s1.tx_hist() == s0.tx_hist(),
-        codes_kept(s0, s1),
+        codes_same(s0, s1),
         tops_moved(s0, s1, frame_set(sf)),
     ensures
         hist_sent(s0, s1, ISet::empty(), None, frame_set(sf)),
@@ -222,6 +241,19 @@ pub proof fn lemma_wf_tops(s: Streams)
         tops_within(s),
 {
     lemma_tops_within(s);
+}
+
+/// A receiving part of no known final size is in the "Recv" state (RFC 9000 §3.2).
+pub proof fn lemma_wf_recv(s: Streams)
+    requires
+        s.wf(),
+    ensures
+        forall|x: u64| (#[trigger] s.rx_spec(x)).final_size is None ==> s.rx_spec(x).state is Recv,
+{
+    s.lemma_rx_history();
+    assert forall|x: u64| (#[trigger] s.rx_spec(x)).final_size is None implies s.rx_spec(x).state is Recv by {
+        crate::recv_stream::lemma_recv_inv(x, s.rx_window(x), s.rx_trace(x));
+    }
 }
 
 pub(super) proof fn lemma_tops_refl(s0: Streams, s1: Streams)
@@ -362,6 +394,7 @@ pub open spec fn hist_sent(s0: Streams, s1: Streams, src: ISet<SpecFrame>, w: Op
     &&& forall|x: u64| #[trigger] s1.wrote(x) == s0.wrote(x) + write_on(w, x)
     &&& w is None ==> s1.tx_hist() == s0.tx_hist()
     &&& codes_kept(s0, s1)
+    &&& stops_from(s0, s1, src)
     // An op given no frame leaves every receiving part's pieces, final size and state.
     &&& src == ISet::<SpecFrame>::empty() ==> rx_same(s0, s1)
 }
@@ -508,10 +541,11 @@ pub open spec fn hist_quiet(s0: Streams, s1: Streams) -> bool {
     hist_step(s0, s1, ISet::empty(), None)
 }
 
-/// Fresh streams: nothing held, nothing written, nothing sent.
+/// Fresh streams: nothing held, nothing written, nothing sent, none reset.
 pub open spec fn hist_fresh(s: Streams) -> bool {
-    &&& forall|x: u64| (#[trigger] s.rx_spec(x)).ins.len() == 0 && s.rx_spec(x).final_size is None && s.wrote(x).len() == 0
+    &&& forall|x: u64| (#[trigger] s.rx_spec(x)).ins.len() == 0 && s.rx_spec(x).final_size is None && s.rx_spec(x).state is Recv && s.wrote(x).len() == 0
     &&& tops_within(s)
+    &&& forall|x: u64| #[trigger] s.reset_rec(x) is None
 }
 
 /// The same pieces and the same writes: a quiet step.
@@ -519,7 +553,7 @@ pub proof fn lemma_hist_same(s0: Streams, s1: Streams, src: ISet<SpecFrame>)
     requires
         rx_same(s0, s1),
         s1.tx_hist() == s0.tx_hist(),
-        codes_kept(s0, s1),
+        codes_same(s0, s1),
         tops_kept(s0, s1),
     ensures
         hist_step(s0, s1, src, None),
@@ -566,6 +600,7 @@ pub proof fn lemma_hist_app(s0: Streams, s1: Streams, w: Option<(u64, Seq<u8>)>)
         forall|x: u64| #[trigger] s1.wrote(x) == s0.wrote(x) + write_on(w, x),
         w is None ==> s1.tx_hist() == s0.tx_hist(),
         codes_kept(s0, s1),
+        stops_from(s0, s1, ISet::empty()),
         tops_kept(s0, s1),
     ensures
         hist_step(s0, s1, ISet::empty(), w),
@@ -650,8 +685,15 @@ pub proof fn lemma_sent_trans(
             assert(rx_part_same(s0.rx_spec(x), s1.rx_spec(x)));
         }
     }
-    assert forall|x: u64| s0.reset_code(x) is Some implies #[trigger] s2.reset_code(x) == s0.reset_code(x) by {
-        assert(s1.reset_code(x) == s0.reset_code(x));
+    assert(codes_kept(s0, s2) && stops_from(s0, s2, src)) by {
+        assert forall|x: u64| s0.reset_rec(x) is Some implies #[trigger] s2.reset_rec(x) == s0.reset_rec(x) by {
+            assert(s1.reset_rec(x) == s0.reset_rec(x));
+        }
+        assert forall|x: u64| s0.reset_rec(x) is None implies stop_rec(#[trigger] s2.reset_rec(x), x, src) by {
+            if s1.reset_rec(x) is Some {
+                assert(s2.reset_rec(x) == s1.reset_rec(x));
+            }
+        }
     }
     let w = if w1 is Some { w1 } else { w2 };
     assert forall|x: u64| #[trigger] s2.wrote(x) == s0.wrote(x) + write_on(w, x) by {
@@ -721,6 +763,9 @@ pub proof fn lemma_hist_more(s0: Streams, s1: Streams, a: ISet<SpecFrame>, b: IS
     reveal(hist_sent);
     if b == ISet::<SpecFrame>::empty() {
         assert(a =~= b);
+    }
+    assert forall|x: u64| s0.reset_rec(x) is None implies stop_rec(#[trigger] s1.reset_rec(x), x, b) by {
+        assert(stop_rec(s1.reset_rec(x), x, a));
     }
     assert forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, b) by {
         let i1 = s1.rx_spec(x).ins;

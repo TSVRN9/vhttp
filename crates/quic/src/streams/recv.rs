@@ -393,10 +393,9 @@ impl Streams {
             forall|j: u64| #[trigger]
                 final(self).send_reset(j) && !old(self).send_reset(j) ==> f@ is StopSending
                     && frame_stream_id(f@) == Some(j),
-            forall|j: u64| #[trigger]
-                old(self).reset_code(j) is Some ==> final(self).reset_code(j) == old(
-                    self,
-                ).reset_code(j),
+            codes_kept(*old(self), *final(self)),
+            stops_from(*old(self), *final(self), iset![f@]),
+            forall|j: u64| #[trigger] final(self).reset_ours(j) ==> old(self).reset_ours(j),
             ({
                 let e = old(self).entries@[i as int];
                 match f@ {
@@ -450,7 +449,7 @@ impl Streams {
                     }
                     if fresh {
                         ev.push(StreamEvent::StopSending { id: *stream_id, code: *error_code });
-                        self.resets = Ghost(self.resets@.insert(*stream_id, *error_code));
+                        self.resets = Ghost(self.resets@.insert(*stream_id, (*error_code, false)));
                         // EVCAP-R2b: the event waits for the application on the receiving part, so `gc` keeps the
                         // entry until it is taken.
                         peer_stop_entry(&mut e);
@@ -755,6 +754,9 @@ impl Streams {
                     assert(stop_ins(s0, s1, f@, j) =~= Seq::<SpecRecvIn>::empty());
                     assert(s0.rx_trace(j) + Seq::<SpecRecvIn>::empty() =~= s0.rx_trace(j));
                 }
+            }
+            assert forall|j: u64| #[trigger] s1.reset_ours(j) implies s0.reset_ours(j) by {
+                assert(s1.reset_rec(j) is Some);
             }
             assert(post_rest(s0, s1, f@, event_views(ev0), event_views(ev@), r));
             assert(tops_kept(s0, s1));
@@ -1217,10 +1219,9 @@ impl Streams {
             forall|j: u64| #[trigger]
                 final(self).send_reset(j) && !old(self).send_reset(j) ==> f@ is StopSending
                     && frame_stream_id(f@) == Some(j),
-            forall|j: u64| #[trigger]
-                old(self).reset_code(j) is Some ==> final(self).reset_code(j) == old(
-                    self,
-                ).reset_code(j),
+            codes_kept(*old(self), *final(self)),
+            stops_from(*old(self), *final(self), iset![f@]),
+            forall|j: u64| #[trigger] final(self).reset_ours(j) ==> old(self).reset_ours(j),
             ({
                 let e = old(self).entries@[i as int];
                 match f@ {
@@ -1270,7 +1271,7 @@ impl Streams {
                     let fresh = p.on_stop_sending_b(*error_code, Tracked(bud));
                     if fresh {
                         ev.push(StreamEvent::StopSending { id: *stream_id, code: *error_code });
-                        self.resets = Ghost(self.resets@.insert(*stream_id, *error_code));
+                        self.resets = Ghost(self.resets@.insert(*stream_id, (*error_code, false)));
                         // EVCAP-R2b: the event waits for the application on the receiving part, so `gc` keeps the
                         // entry until it is taken.
                         peer_stop_entry(&mut e);
@@ -1558,6 +1559,9 @@ impl Streams {
                     assert(stop_ins(s0, s1, f@, j) =~= Seq::<SpecRecvIn>::empty());
                     assert(s0.rx_trace(j) + Seq::<SpecRecvIn>::empty() =~= s0.rx_trace(j));
                 }
+            }
+            assert forall|j: u64| #[trigger] s1.reset_ours(j) implies s0.reset_ours(j) by {
+                assert(s1.reset_rec(j) is Some);
             }
             assert(post_rest(s0, s1, f@, event_views(ev0), event_views(ev@), r));
             assert(tops_kept(s0, s1));

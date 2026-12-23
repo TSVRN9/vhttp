@@ -259,6 +259,13 @@ pub open spec fn conn_reset_queued(old: SpecConn, new: SpecConn, id: u64, code: 
     }
 }
 
+/// The reset of stream `id` goes on record with `code`, as our application's (`reset_ours`), unless its sending part had
+/// already ended.
+pub open spec fn conn_reset_recorded(old: SpecConn, new: SpecConn, id: u64, code: u64) -> bool {
+    (old.streams.streams, new.streams.streams) matches (Some(s0), Some(s1)) ==> s1.reset_rec(id) == s0.reset_rec(id)
+        || s1.reset_rec(id) == Some((code, true))
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
 //# If an application is no longer interested in the data it is
 //# receiving on a stream, it can abort reading the stream and specify an

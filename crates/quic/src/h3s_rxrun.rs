@@ -48,7 +48,7 @@ pub proof fn lemma_received_later(a: Seq<(nat, Seq<u8>)>, b: Seq<(nat, Seq<u8>)>
 }
 
 /// The first `n` bytes of `a`'s pieces are those of `b`'s, which came later.
-proof fn lemma_prefix_later(a: Seq<(nat, Seq<u8>)>, b: Seq<(nat, Seq<u8>)>, n: nat)
+pub proof fn lemma_prefix_later(a: Seq<(nat, Seq<u8>)>, b: Seq<(nat, Seq<u8>)>, n: nat)
     requires
         a.is_prefix_of(b),
         n <= rfc_contiguous(rfc_received(a)),

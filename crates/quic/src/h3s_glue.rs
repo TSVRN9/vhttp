@@ -44,6 +44,8 @@ use crate::h3_server_api::*;
 use crate::h3s_ans::ans_ok;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_resets::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_why::*;
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
 use crate::h3s_held::*;
@@ -205,6 +207,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& self.conn.wf()
         // RFC 9000 §3.3, §13.3: a stream's RESET_STREAM is the last it sends, and always the same.
         &&& resets_ok(self.conn.view())
+        // RFC 9114 §4.1, §4.1.1: each stream we reset, we had a reason to.
+        &&& h3s_why(self.conn.view(), self.h3.view().v_goaways())
         &&& self.h3.wf()
         &&& self.pend.wf()
         &&& h3s_es_inv(self.conn.view(), self.h3.view(), self.es@)

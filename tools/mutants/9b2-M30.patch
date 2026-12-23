@@ -19,6 +19,6 @@ index 76a105470..0f5bf2c14 100644
 -                if enq {
 -                    self.q.push(id);
 -                }
-                 self.resets = Ghost(self.resets@.insert(id, code));
+                 self.resets = Ghost(self.resets@.insert(id, (code, true)));
                  proof {
                      assert(self.entries@ == s0.entries@.update(i as int, ne));

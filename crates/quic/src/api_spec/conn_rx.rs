@@ -10,7 +10,7 @@ use super::conn_step::conn_step_on_datagram;
 #[cfg(verus_keep_ghost)]
 use super::conn_vocab::unfold::lemma_unfold_v_dgram_took;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_hist_step, conn_no_revival, conn_peer_step, conn_peer_step_by, conn_poll_step, conn_release_step,
+use crate::conn::{conn_hist_sent, conn_no_revival, conn_peer_step, conn_peer_step_by, conn_poll_step, conn_release_step,
     streams_fresh, taken_frames};
 use crate::datagram::{PathId, SpecPlain};
 use crate::frame::SpecFrame;
@@ -20,8 +20,8 @@ use crate::h3s_g1::lemma_rx_of_add;
 use crate::recv_stream::{event_views, rfc_recv, SpecRecvIn};
 use crate::recv_stream::{SpecRecv, SpecStreamEvent};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{chunks_in, ev_pushed, hist_quiet, hist_sent, hist_step, lemma_chunks_none, lemma_part_trans, no_chunk, part_took,
-    peer_rx, peer_step, peer_step_by, poll_steps, release_step, rx_of, rx_took, streams_took};
+use crate::streams::{chunks_in, codes_kept, ev_pushed, hist_quiet, hist_sent, hist_step, lemma_chunks_none, lemma_part_trans, lemma_reset_trans, no_chunk, part_took, reset_took, stop_rec,
+    peer_rx, peer_step, peer_step_by, poll_steps, release_step, rx_of, rx_took, stops_from, streams_took};
 
 verus! {
 
@@ -49,9 +49,19 @@ pub open spec fn conn_read_ok(c: SpecConn, x: u64) -> bool {
     conn_unread(c, x) <= conn_rx(c, x).events.len()
 }
 
-/// `conn_rx_run` of stream `x`: it took the frames `fs`, and what was read of it is still read.
+/// The record of our reset of stream `x` (`Streams::reset_rec`): the code, and whether our application made it.
+pub open spec fn conn_rst(c: SpecConn, x: u64) -> Option<(u64, bool)> {
+    match c.streams.streams {
+        Some(s) => s.reset_rec(x),
+        None => None,
+    }
+}
+
+/// `conn_rx_run` of stream `x`: it took the frames `fs`, what was read of it is still read, and a STOP_SENDING of `fs`
+/// is behind a reset our application did not make.
 pub open spec fn rx_run_one(o: SpecConn, c: SpecConn, fs: Seq<SpecFrame>, x: u64) -> bool {
     &&& part_took(conn_rx(o, x), conn_rx(c, x), fs, x)
+    &&& reset_took(conn_rst(o, x), conn_rst(c, x), fs, x)
     &&& conn_read_ok(o, x) ==> conn_read_ok(c, x) && conn_read(o, x).is_prefix_of(conn_read(c, x))
 }
 
@@ -90,6 +100,7 @@ pub proof fn lemma_rx_run_trans(a: SpecConn, b: SpecConn, c: SpecConn, f1: Seq<S
             assert(rx_run_one(a, b, f1, x));
             assert(rx_run_one(b, c, f2, x));
             lemma_part_trans(conn_rx(a, x), conn_rx(b, x), conn_rx(c, x), f1, f2, x);
+            lemma_reset_trans(conn_rst(a, x), conn_rst(b, x), conn_rst(c, x), f1, f2, x);
         }
     }
 }
@@ -138,6 +149,17 @@ proof fn lemma_read_pushed(o: SpecConn, c: SpecConn, n: Seq<SpecStreamEvent>, x:
     }
 }
 
+/// A step given no frame, over the streams (`hist_sent`'s two reset clauses): `reset_took` of none.
+proof fn lemma_reset_quiet(s0: crate::streams::Streams, s1: crate::streams::Streams, x: u64)
+    requires
+        codes_kept(s0, s1),
+        stops_from(s0, s1, ISet::empty()),
+    ensures
+        reset_took(s0.reset_rec(x), s1.reset_rec(x), Seq::empty(), x),
+{
+    assert(stop_rec(s1.reset_rec(x), x, ISet::empty()) || s0.reset_rec(x) is Some);
+}
+
 /// A receiving part with no new piece, final size or end took no frame.
 proof fn lemma_part_quiet(a: SpecRecv, b: SpecRecv, x: u64)
     requires
@@ -152,7 +174,7 @@ proof fn lemma_part_quiet(a: SpecRecv, b: SpecRecv, x: u64)
 /// A connection op given no frame (every one but `on_datagram`, `poll_stream_events` and a release).
 pub proof fn lemma_rx_run_op(o: SpecConn, c: SpecConn, w: Option<(u64, Seq<u8>)>, fin: Option<u64>, rst: Option<u64>)
     requires
-        conn_hist_step(o, c, ISet::empty(), w),
+        exists|out: ISet<SpecFrame>| #[trigger] conn_hist_sent(o, c, ISet::empty(), w, out),
         conn_peer_step(o, c) || conn_peer_step_by(o, c, fin, rst),
     ensures
         conn_rx_run(o, c, Seq::empty()),
@@ -168,6 +190,7 @@ pub proof fn lemma_rx_run_op(o: SpecConn, c: SpecConn, w: Option<(u64, Seq<u8>)>
             match (o.streams.streams, c.streams.streams) {
                 (Some(s0), Some(s1)) => {
                     assert(peer_rx(s0, s1, n));
+                    lemma_reset_quiet(s0, s1, x);
                     assert(crate::streams::rx_part_same(s0.rx_spec(x), s1.rx_spec(x)));
                 },
                 (None, Some(s1)) => {
@@ -230,6 +253,7 @@ pub proof fn lemma_rx_run_poll(o: SpecConn, c: SpecConn)
             assert(event_views(c.streams.events) =~= Seq::<SpecStreamEvent>::empty());
             assert(rx_of(event_views(c.streams.events), x) =~= Seq::<SpecStreamEvent>::empty());
             if let (Some(s0), Some(s1)) = (o.streams.streams, c.streams.streams) {
+                lemma_reset_quiet(s0, s1, x);
                 assert(crate::streams::rx_same_but_take(s0.rx_spec(x), s1.rx_spec(x)));
             }
             lemma_part_quiet(conn_rx(o, x), conn_rx(c, x), x);
@@ -252,6 +276,7 @@ pub proof fn lemma_rx_run_release(o: SpecConn, c: SpecConn, id: u64)
         assert forall|x: u64| #[trigger] rx_run_one(o, c, Seq::empty(), x) by {
             if let (Some(s0), Some(s1)) = (o.streams.streams, c.streams.streams) {
                 assert(release_step(s0, s1, id));
+                lemma_reset_quiet(s0, s1, x);
                 assert(crate::streams::rx_part_same(s0.rx_spec(x), s1.rx_spec(x)));
                 assert(s1.rx_spec(x).events == s0.rx_spec(x).events);
             }
@@ -292,6 +317,7 @@ pub proof fn lemma_rx_run_dgram(
                 (Some(s0), Some(s1)) => {
                     assert(peer_rx(s0, s1, n));
                     assert(part_took(s0.rx_spec(x), s1.rx_spec(x), fs, x));
+                    assert(reset_took(s0.reset_rec(x), s1.reset_rec(x), fs, x));
                 },
                 _ => {
                     assert(n =~= Seq::<SpecStreamEvent>::empty());

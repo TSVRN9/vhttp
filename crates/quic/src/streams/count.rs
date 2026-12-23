@@ -131,6 +131,7 @@ pub open spec fn send_step(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>, fi
     &&& forall|x: u64| #[trigger] s1.fin_sent(x) ==> s0.fin_sent(x) || fin == Some(x)
     &&& forall|x: u64| #[trigger] s0.send_reset(x) ==> s1.send_reset(x)
     &&& forall|x: u64| #[trigger] s1.send_reset(x) ==> s0.send_reset(x) || rst == Some(x) || stop_in(n, x)
+    &&& forall|x: u64| #[trigger] s1.reset_ours(x) ==> s0.reset_ours(x) || rst == Some(x)
     &&& forall|x: u64| #[trigger] s1.is_removed(x) ==> (x % 4 == 0 ==> s1.send_ended(x))
     &&& stop_fresh(s0, s1, n)
 }
@@ -259,6 +260,7 @@ pub open spec fn send_kept(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>) ->
     &&& forall|x: u64| #[trigger] s1.fin_sent(x) == s0.fin_sent(x)
     &&& forall|x: u64| #[trigger] s0.send_reset(x) ==> s1.send_reset(x)
     &&& forall|x: u64| #[trigger] s1.send_reset(x) ==> s0.send_reset(x) || stop_in(n, x)
+    &&& forall|x: u64| #[trigger] s1.reset_ours(x) ==> s0.reset_ours(x)
     &&& forall|b: bool| #[trigger] s1.peer_limit(b) >= s0.peer_limit(b)
     &&& s1.ids_spec().local_uni_limit_spec() >= s0.ids_spec().local_uni_limit_spec()
 }
@@ -1592,6 +1594,7 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
         s0.fins@.fins.subset_of(s1.fins@.fins),
         forall|x: u64| #[trigger] s1.fins@.fins.contains(x) ==> s0.fins@.fins.contains(x) || fin == Some(x),
         codes_kept(s0, s1),
+        stops_from(s0, s1, ISet::empty()),
         forall|x: u64| #[trigger] s1.resets@.contains_key(x) ==> s0.resets@.contains_key(x) || rst == Some(x),
         s1.released == s0.released,
         forall|x: u64| #[trigger] s1.wrote(x) == s0.wrote(x) + write_on(w, x),

@@ -1027,6 +1027,7 @@ pub open spec fn conn_step_stream_reset(old: SpecConn, new: SpecConn, id: u64, c
     &&& conn_hist_step(old, new, ISet::empty(), None)
     &&& conn_limits_kept(old, new)
     &&& conn_reset_queued(old, new, id, code)
+    &&& conn_reset_recorded(old, new, id, code)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).

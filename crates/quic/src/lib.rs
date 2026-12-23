@@ -61,6 +61,8 @@ pub mod h3s_rxall;
 pub mod h3s_rxrun;
 pub mod h3s_send;
 pub mod h3s_tx;
+pub mod h3s_why;
+pub mod h3s_whyrun;
 pub mod handshake;
 pub mod header;
 pub mod hp;

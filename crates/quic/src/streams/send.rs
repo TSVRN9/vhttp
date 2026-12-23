@@ -102,7 +102,7 @@ impl Streams {
             }) + data@ && q.fin_written_spec() == fin,
             None => false,
         }
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         // D10 (b): no flight changes, a new part's included (re-review F2, F3).
@@ -117,16 +117,16 @@ impl Streams {
         &&& !new.failed_spec()
         &&& new.tx_held() <= old.tx_held()
         &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
-        &&& new.reset_code(id) == match old.tx_part(id) {
+        &&& new.reset_rec(id) == match old.tx_part(id) {
             Some(p) => if p.state() is Ready || p.state() is Send || p.state() is DataSent {
-                Some(code)
+                Some((code, true))
             } else {
-                old.reset_code(id)
+                old.reset_rec(id)
             },
-            None => old.reset_code(id),
+            None => old.reset_rec(id),
         }
         &&& forall|j: u64|
-            j != id ==> #[trigger] new.reset_code(j) == old.reset_code(j)
+            j != id ==> #[trigger] new.reset_rec(j) == old.reset_rec(j)
         //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
         //# From any state that is one of "Ready", "Send", or "Data Sent", an
         //# application can signal that it wishes to abandon transmission of
@@ -223,7 +223,7 @@ impl Streams {
                 if enq {
                     self.q.push(id);
                 }
-                self.resets = Ghost(self.resets@.insert(id, code));
+                self.resets = Ghost(self.resets@.insert(id, (code, true)));
                 proof {
                     assert(self.entries@ == s0.entries@.update(i as int, ne));
                     assert(ne.recv == s0.entries@[i as int].recv);
@@ -239,7 +239,7 @@ impl Streams {
                     assert(codes_kept(s0, *self)) by {
                         lemma_send_pre(s0, i as int);
                         e0.send->0.lemma_wf();
-                        assert(s0.reset_code(id) is None);
+                        assert(s0.reset_rec(id) is None);
                     }
                     lemma_tops_swap(s0, *self, i as int);
                     lemma_reset_measure(s0, *self, i as int, ne, enq);
@@ -272,7 +272,7 @@ impl Streams {
         &&& forall|j: u64| #[trigger] new.tx_flight(j) == old.tx_flight(j)
         &&& tx_kept_but(old, new, None)
         &&& forall|j: u64| #[trigger] new.send_room_spec(j) == old.send_room_spec(j)
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         &&& new.measure() == old.measure()
@@ -425,7 +425,7 @@ impl Streams {
         // ruling RSF-R2: no stream's RESET_STREAM is lost, and no other stream's STOP_SENDING.
         &&& forall|j: u64| #[trigger] new.reset_pending(j) == old.reset_pending(j)
         &&& forall|j: u64| j != id ==> #[trigger] new.stop_pending(j) == old.stop_pending(j)
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         &&& forall|j: u64| #[trigger] new.tx_flight(j) == old.tx_flight(j)
         &&& tx_kept_but(old, new, None)
@@ -586,7 +586,7 @@ impl Streams {
         }
         proof {
             assert forall|x: u64| #[trigger] self.resets@.contains_key(x) == s0.resets@.contains_key(x) by {
-                assert(self.reset_code(x) == s0.reset_code(x));
+                assert(self.reset_rec(x) == s0.reset_rec(x));
             }
             let ghost w = if r is Ok { Some((id, data@)) } else { None };
             assert forall|x: u64| #[trigger] self.wrote(x) == s0.wrote(x) + write_on(w, x) by {
@@ -636,7 +636,7 @@ impl Streams {
                     }) + data@ && q.fin_written_spec() == fin,
                     None => false,
                 }
-                &&& forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j)
+                &&& forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j)
                 &&& forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j)
                 &&& forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j)
                 &&& forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j)
@@ -730,7 +730,7 @@ impl Streams {
                 None => false,
             },
             old(self).tx_part(id) is None,
-            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
+            forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
@@ -860,7 +860,7 @@ impl Streams {
                 if enq {
                     self.q.push(id);
                 }
-                self.resets = Ghost(self.resets@.insert(id, code));
+                self.resets = Ghost(self.resets@.insert(id, (code, true)));
                 proof {
                     assert(self.entries@ == s0.entries@.update(i as int, ne));
                     assert(ne.recv == s0.entries@[i as int].recv);
@@ -876,7 +876,7 @@ impl Streams {
                     assert(codes_kept(s0, *self)) by {
                         lemma_send_pre(s0, i as int);
                         e0.send->0.lemma_wf();
-                        assert(s0.reset_code(id) is None);
+                        assert(s0.reset_rec(id) is None);
                     }
                     lemma_tops_swap(s0, *self, i as int);
                     lemma_reset_measure(s0, *self, i as int, ne, enq);

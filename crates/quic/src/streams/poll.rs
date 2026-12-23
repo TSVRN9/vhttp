@@ -61,7 +61,7 @@ impl Streams {
         })
         &&& new.conn_send_spec().used_spec() == new.tx_sent()
             <= new.conn_send_spec().max_spec()
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         &&& forall|j: u64| #[trigger] new.rx_spec(j).events == old.rx_spec(j).events
         // D10 (b): each stream's flight gains exactly the pieces of the STREAM frames returned for it.
@@ -117,7 +117,7 @@ impl Streams {
             ));
             lemma_poll_post(s0, *self, pre, b, out@, room);
             assert forall|j: u64| #[trigger] self.send_reset(j) == s0.send_reset(j) by {
-                assert(self.reset_code(j) == s0.reset_code(j));
+                assert(self.reset_rec(j) == s0.reset_rec(j));
             }
         }
         proof {
@@ -223,7 +223,7 @@ impl Streams {
                 proof {
                     let p = self.entries@[i as int].send->0;
                     p.lemma_wf();
-                    assert(self.resets@.contains_key(id) && self.resets@[id] == code);
+                    assert(self.resets@.contains_key(id) && self.resets@[id].0 == code);
                     lemma_part_at(*self, i as int);
                 }
                 let ghost oo = out@;
@@ -1622,7 +1622,7 @@ impl Streams {
             lemma_poll_joined(s0, sm, sa, *self, pre, om, oa, out@);
             lemma_poll_post(s0, *self, pre, b, out@, room);
             assert forall|j: u64| #[trigger] self.send_reset(j) == s0.send_reset(j) by {
-                assert(self.reset_code(j) == s0.reset_code(j));
+                assert(self.reset_rec(j) == s0.reset_rec(j));
             }
             if pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out@.len() == pre.len() {
                 // Nothing sent: each step left the state as it found it, and found nothing owed.
@@ -2214,7 +2214,7 @@ impl Streams {
             proof {
                 let p = self.entries@[i as int].send->0;
                 p.lemma_wf();
-                assert(self.resets@.contains_key(id) && self.resets@[id] == code);
+                assert(self.resets@.contains_key(id) && self.resets@[id].0 == code);
                 lemma_part_at(*self, i as int);
             }
             proof {

@@ -10,6 +10,8 @@ use h3::api_spec::h3_refused::rfc_h3_abort;
 #[cfg(verus_keep_ghost)]
 use h3::conn::ctrl_preamble;
 #[cfg(verus_keep_ghost)]
+use h3::req_head::rfc_request_head;
+#[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
 #[cfg(verus_keep_ghost)]
 use quic::ack_track::ack_delay_field;
@@ -112,6 +114,9 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
                 error_code,
             ) || reset_by(g, stream_id) && (error_code == h3::codes::H3_REQUEST_INCOMPLETE || error_code
                 == h3::codes::H3_REQUEST_CANCELLED)
+            // or the application was given the request and its response was refused (ruling REJ-R1): more than the client's
+            // SETTINGS_MAX_FIELD_SECTION_SIZE allows, or not one HTTP/3 can send
+            || error_code == h3::codes::H3_REQUEST_CANCELLED && rfc_request_head(read_bytes(h, a, stream_id)) is Some
         },
         SpecFrame::StopSending { stream_id, error_code } => stream_id % 4 == 0 && h3_read(a, stream_id).0 > 0 && (
         error_code == h3::codes::H3_NO_ERROR && answered(h, cfg, l, a, stream_id) || rfc_h3_abort(
@@ -119,7 +124,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             stream_id,
             h3_read(a, stream_id).1,
             error_code,
-        )),
+        ) || error_code == h3::codes::H3_REQUEST_CANCELLED && rfc_request_head(read_bytes(h, a, stream_id)) is Some),
         // credit never shrinks (RFC 9000 §4.1); what we grant is ours to choose, and `asleep_ok` has it granted in time
         SpecFrame::MaxData(m) => m >= max_data(s, cfg.params@.initial_max_data),
         // the client has opened the stream, by a frame that names it or a later one of its type (RFC 9000 §3.2)

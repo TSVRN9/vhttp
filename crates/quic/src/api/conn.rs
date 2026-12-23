@@ -1125,6 +1125,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
     let ghost s1 = s;
     proof {
         crate::streams::lemma_wf_tops(s0);
+        crate::streams::lemma_wf_recv(s0);
         assert(ev0 =~= Seq::<StreamEvent>::empty());
         lemma_sat_open_frame(s0, s1, f@, ev0, ev@, fr);
     }

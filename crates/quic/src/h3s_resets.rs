@@ -20,6 +20,8 @@ use crate::recv_stream::StreamEvent;
 #[cfg(verus_keep_ghost)]
 use crate::lifecycle::Phase;
 #[cfg(verus_keep_ghost)]
+use crate::h3s_why::{h3s_why, lemma_why_same};
+#[cfg(verus_keep_ghost)]
 use crate::streams::{codes_kept, ends_at, frame_held, frame_set, frame_written, hist_sent, hist_step, lemma_frame_set_empty, top_moved, tops_at, tx_data, Streams};
 
 verus! {
@@ -500,7 +502,12 @@ pub proof fn lemma_resets_release(c0: SpecConn, c1: SpecConn, id: u64)
         c1.streams.streams matches Some(s) ==> s.wf(),
     ensures
         resets_ok(c1),
+        forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
 {
+    assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
+        reveal(hist_sent);
+        lemma_why_same(c0, c1, gs);
+    }
     lemma_unfold_v_phase_spec(c0);
     lemma_unfold_v_phase_spec(c1);
     lemma_unfold_v_out_log(c0);
@@ -516,7 +523,12 @@ pub proof fn lemma_resets_poll(c0: SpecConn, c1: SpecConn, out: Seq<StreamEvent>
         c1.streams.streams matches Some(s) ==> s.wf(),
     ensures
         resets_ok(c1),
+        forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
 {
+    assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
+        reveal(hist_sent);
+        lemma_why_same(c0, c1, gs);
+    }
     lemma_unfold_v_phase_spec(c0);
     lemma_unfold_v_phase_spec(c1);
     lemma_unfold_v_out_log(c0);
@@ -569,7 +581,9 @@ pub proof fn lemma_resets_init(c: SpecConn)
         c.streams.streams is None,
     ensures
         resets_ok(c),
+        forall|gs: Seq<u64>| #[trigger] h3s_why(c, gs),
 {
+    reveal(h3s_why);
     reveal(resets_final);
     reveal(resets_held);
     reveal(resets_sized);

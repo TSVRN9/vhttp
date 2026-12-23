@@ -36,6 +36,8 @@ use crate::h3s_rr::*;
 use crate::h3s_relall::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_rxall::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_why::*;
 use crate::streams::Streams;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
@@ -1074,6 +1076,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     {
         let ghost c0 = self.conn.view();
         let ghost h0 = self.h3.view();
+        let ghost es0 = self.es@;
         let ghost hv0 = held_view(self.held);
         proof {
             self.h3.lemma_wf();
@@ -1118,6 +1121,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             self.conn.lemma_wf();
             lemma_rx_step_of_by(c0, ca, None, Some(id));
+            lemma_why_answerable(c0, h0, hv0, es0, id);
+            lemma_why_reset(c0, ca, h0.v_goaways(), id, H3_REQUEST_CANCELLED);
             lemma_g_step(c0, ca, h1, self.es@, self.pend.view());
             lemma_req_entry_step(c0, ca, h1, self.es@, id);
             lemma_pump_kept_reset(c0, ca, id, H3_REQUEST_CANCELLED);
@@ -1418,6 +1423,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_qsize_more(p0, g0);
             lemma_ra_h3(c0, h0, h1, self.es@, p0, Seq::empty(), None);
             lemma_rx_goaway(h0, h1);
+            self.conn.lemma_wf();
+            lemma_why_goaway(c0, h0.v_goaways(), h1.v_goaways());
             lemma_rx_frame(c0, h0, h1, self.es@, Seq::empty());
             lemma_tx_ctrl(c0, h0, h1, self.es@, p0, e0);
             assert forall|j: u64| j != 3 implies e0(j) + #[trigger] writes_on(outs_view(outs@), j) == e0(j) by {

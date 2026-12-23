@@ -476,6 +476,7 @@ impl Connection {
             Self::stream_reset_ensures(*old(self), *final(self), id, code),
             // ruling RSF-R1: RESET_STREAM with `code` pending (RFC 9000 §19.4).
             conn_reset_queued(old(self).view_spec(), final(self).view_spec(), id, code),
+            conn_reset_recorded(old(self).view_spec(), final(self).view_spec(), id, code),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
             // QS-4b (G1): the streams take a step that may end `id`'s sending part by our reset (`conn_peer_step_by`),
             // the peer limits kept.
@@ -517,6 +518,7 @@ impl Connection {
             Connection::streams_app(*old(self), *final(self), None, Some(id), None),
             Connection::rs_kept(*old(self), *final(self)),
             conn_reset_queued(old(self).view_spec(), final(self).view_spec(), id, code),
+            conn_reset_recorded(old(self).view_spec(), final(self).view_spec(), id, code),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;

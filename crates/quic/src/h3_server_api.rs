@@ -192,6 +192,8 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& crate::h3s_tops::tops_ok(v.h3, v.emitted, v.heard)
     &&& !v.started ==> h3_fresh(v.h3)
     &&& crate::h3s_resets::resets_ok(v.conn)
+    // RFC 9114 §4.1, §4.1.1: each stream we reset, we had a reason to.
+    &&& crate::h3s_why::h3s_why(v.conn, v.h3.v_goaways())
 }
 
 /// h3 closes only with the connection (RFC 9114 §8: an HTTP/3 connection error closes the QUIC connection), so an open
@@ -1148,6 +1150,7 @@ pub open spec fn h3s_silent(c: SpecConn) -> bool {
         &&& forall|x: u64| (#[trigger] s.rx_spec(x)).events.len() == rx_left(c, Seq::empty(), x)
     }
     &&& crate::h3s_resets::resets_ok(c)
+    &&& crate::h3s_why::h3s_why(c, Seq::empty())
 }
 
 /// A glue view around connection `c`: h3 fresh, not started, nothing pending.
