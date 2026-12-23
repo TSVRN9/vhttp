@@ -511,12 +511,12 @@ def header(lines, what, frees=(), conn_names=()):
         # quic::conn's own free spec fns by name: some (`covers`) shadow a glob the source also imports
         o += ['#[allow(unused_imports)]', '#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build', 'use crate::conn::{%s};' % ', '.join(conn_names)]
     # the source's own imports (its crate-relative globs), so every name in a copied body resolves as it did there
-    for ln in lines[:200]:
+    for prev, ln in zip([''] + lines, lines[:200]):
         if ln.startswith('verus!'):
             break
         # conn_view's names come in through the glob above (a copied `use` would drop its `#[cfg]`)
         if re.match(r'use (crate|byteq|wire)::', ln) and not ln.startswith('use crate::api_spec::conn_view::'):
-            o += ['#[allow(unused_imports)]', ln]
+            o += ['#[allow(unused_imports)]'] + ([prev] if prev.startswith('#[cfg(verus_keep_ghost)]') else []) + [ln]
     if 'step' in what:
         o += ['#[allow(unused_imports)]', 'use crate::datagram::SpecPlain;']
     return o + ['', 'verus! {', '']
