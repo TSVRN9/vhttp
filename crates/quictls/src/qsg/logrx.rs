@@ -84,7 +84,7 @@ pub proof fn lemma_quiet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
         let b = n.log.drop_last();
         let m = SpecQuicServer { log: b, ..o };
         assert(rx_ext(o.log, b, d)) by {
-            assert forall|i: int| o.log.len() <= i < b.len() implies rx_from(#[trigger] b[i], d) by {
+            assert forall|i: int| o.log.len() <= i < b.len() implies rx_from(#[trigger] b[i], d) && seen_from(b[i], o.log.len()) by {
                 assert(b[i] == n.log[i]);
             }
         }
@@ -157,6 +157,7 @@ proof fn lemma_rx_push(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, e: TlsCall)
     requires
         rx_ext(a, b, d),
         rx_from(e, d),
+        seen_from(e, a.len()),
     ensures
         rx_ext(a, b.push(e), d),
 {
@@ -164,7 +165,7 @@ proof fn lemma_rx_push(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, e: TlsCall)
     lemma_ext_push(b, e);
     lemma_ext_trans(a, b, b.push(e));
     let c = b.push(e);
-    assert forall|i: int| a.len() <= i < c.len() implies rx_from(#[trigger] c[i], d) by {
+    assert forall|i: int| a.len() <= i < c.len() implies rx_from(#[trigger] c[i], d) && seen_from(c[i], a.len()) by {
         if i < b.len() {
             assert(c[i] == b[i]);
         }
@@ -278,7 +279,7 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
     }
     lemma_bad_later(cfg, tp, a, g, d, code, h);
     let x = bad_entry(cfg, tp, a, d, code, h);
-    assert(rx_from(x, d)) by {
+    assert(rx_from(x, d) && seen_from(x, a.len())) by {
         reveal(rx_from);
     }
     lemma_acts_push(cfg, tp, g, x);

@@ -253,6 +253,7 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
     assert(SpecQuicServer { stash: v.stash, ..v3c } == v4);
     assert(receive_mid_kp(v0, d, path, now, r, v, ev, s1, s2, s2b, v3, v3c));
     lemma_receive_tls(v0, d, path, now, r, v, ev, s1, s2, s2b, v3, v3c);
+    lemma_receive_heard(v0, d, path, now, r, v, ev, s1, s2, s2b, v3, v3c);
 }
 
 /// `receive_tls`'s charge: the completion getter twice, the pipeline, TLS's step and the refeed.

@@ -818,6 +818,8 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     crate::api_spec::qs_acts::lemma_no_rx_refl(q.log);
     crate::qsg::kp::lemma_frames_refl(c);
     tls::rfc8446_run::lemma_fed_none(t, r.tls);
+    crate::api_spec::qs_heard::lemma_by_refl(q.log, crate::api_spec::qs_heard::stashed(q), r.tls);
+    assert(crate::api_spec::qs_acts::acts_ok(q.tls.cfg, q.tls.tp, q.log));
     quic::h3s_ans::lemma_talked_refl(q.h3s.emitted, q.h3s.heard);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     assert(pump_chals(q, now, r, q, q, q)) by {
@@ -894,6 +896,9 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     crate::qsg::logrx::lemma_logged_refl(old, s1, d);
     crate::qsg::kp::lemma_frames_refl(c1);
     tls::rfc8446_run::lemma_fed_none(t, r.tls);
+    crate::api_spec::qs_heard::lemma_by_refl(old.log, Some(d), r.tls);
+    crate::api_spec::qs_heard::lemma_by_refl(old.log, None, r.tls);
+    assert(crate::api_spec::qs_acts::acts_ok(old.tls.cfg, old.tls.tp, old.log));
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(receive_step);
     (old, new)

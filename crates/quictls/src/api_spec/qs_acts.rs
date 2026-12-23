@@ -22,7 +22,7 @@ use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::reassembly::rfc_carries;
 use tls::config::SpecCertChain;
-use tls::flight::Level;
+use tls::flight::{Level, SpecTlsEvent};
 use tls::server::*;
 
 verus! {
@@ -173,8 +173,15 @@ pub open spec fn may_follow(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall
         TlsCall::Bad { d, off, gen, seen, code, p } => bad_ok(cfg, tp, a, d, off, gen, seen, code, p),
         // At 1-RTT TLS refuses any byte (RFC 9001 §8.3), whatever it is.
         TlsCall::Fed { level, data, .. } => level is OneRtt || next_ok(a, level, data),
+        TlsCall::Installed { level, client, server } => gave(cfg, tp, a, level, client, server),
         _ => true,
     }
+}
+
+/// TLS's run over the calls of `a` gave these secrets for `l` (RFC 9001 §4.1.4).
+#[verifier::opaque]
+pub open spec fn gave(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, l: Level, client: Seq<u8>, server: Seq<u8>) -> bool {
+    tls_fold(cfg, tp, a).1.contains(SpecTlsEvent::Secrets { level: l, client, server })
 }
 
 /// Every entry of the log may follow those before it, from the connection's birth.

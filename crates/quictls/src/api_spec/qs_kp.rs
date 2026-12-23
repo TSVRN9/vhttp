@@ -240,6 +240,8 @@ pub open spec fn qs_kp_glue(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& log_ext(old.log, new.log)
     // No packet is entered in the log.
     &&& no_rx(old.log, new.log)
+    // The log is one the RFC allows.
+    &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
     // Nothing opened, so no CRYPTO frame arrived.
     &&& new.h3s.conn.v_frames_same(old.h3s.conn)
     &&& new.h3s.conn.v_pns_same(old.h3s.conn)

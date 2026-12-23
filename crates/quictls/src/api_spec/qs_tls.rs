@@ -236,6 +236,21 @@ pub proof fn lemma_told_install(o: SpecQuicServer, n: SpecQuicServer, dv: Seq<Sp
     lemma_told_other(n, m + i);
 }
 
+/// The `Secrets` event at `i` is among what TLS's run over the log gave.
+pub proof fn lemma_told_gave(v: SpecQuicServer, dv: Seq<SpecTlsEvent>, i: int, l: Level, client: Seq<u8>, server: Seq<u8>)
+    requires
+        told_at(v, dv, i),
+        0 <= i < dv.len(),
+        dv[i] == (SpecTlsEvent::Secrets { level: l, client, server }),
+    ensures
+        super::qs_acts::gave(v.tls.cfg, v.tls.tp, v.log, l, client, server),
+{
+    reveal(super::qs_acts::gave);
+    reveal(ran_ok);
+    let m = answers(v.log).len() - dv.len();
+    assert(answers(v.log)[m + i] == dv[i]);
+}
+
 /// A key change is logged, and nothing else moves.
 pub proof fn lemma_told_change(o: SpecQuicServer, n: SpecQuicServer, dv: Seq<SpecTlsEvent>, i: int, lower: Level)
     requires
