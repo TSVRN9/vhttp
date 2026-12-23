@@ -779,9 +779,51 @@ impl SpecConn {
         &&& self.streams.streams matches Some(s) ==> s.tx_clear()
     }
 
+    /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200
+    /// bytes, or where §8.1's budget is less the packet's own (at the longest packet number), within the budget, the
+    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2).
+    pub closed spec fn v_path_fits(&self, q: PathId) -> bool {
+        match self.rs {
+            Some(v) => {
+                let room = crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(q));
+                &&& self.paths.paths.path(q).dcid is Some
+                &&& v.space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0
+                &&& v.records_total < crate::api::recovery::MAX_RECORDS
+                &&& if self.paths.paths.budget_spec(q) >= 1200 {
+                    room >= 1200
+                } else {
+                    &&& !self.paths.paths.mtu_failed_spec(q)
+                    &&& self.v_path_packet_len(q, 4) <= self.paths.paths.budget_spec(q)
+                    &&& self.v_path_packet_len(q, 4) <= room
+                }
+            },
+            None => false,
+        }
+    }
+
+    /// Path `q` is owed a PATH_RESPONSE or a PATH_CHALLENGE.
+    pub closed spec fn v_path_owes(&self, q: PathId) -> bool {
+        self.paths.paths.has(q) && (self.paths.paths.path(q).owed || self.paths.paths.path(q).responses.len() > 0)
+    }
+
+    /// The length of the 1-RTT packet of PATH frames owed on `q`, with packet number length `n`.
+    pub closed spec fn v_path_packet_len(&self, q: PathId, n: nat) -> nat {
+        let p = self.paths.paths.path(q);
+        (1 + p.dcid->0.len() + n + 9 * v_n_path_frames(p) + AEAD_TAG_LEN) as nat
+    }
+
     /// The path table is `o`'s.
     pub closed spec fn v_paths_kept(&self, o: SpecConn) -> bool {
         self.paths.paths == o.paths.paths
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
+    //# In response to an apparent migration, endpoints MUST validate the
+    //# previously active path using a PATH_CHALLENGE frame.
+    /// A `poll_transmit` that sends nothing leaves no PATH_CHALLENGE and no PATH_RESPONSE that fits: the challenges a move
+    /// started (`ask_moved`) went out, unless the budget, the window or a missing connection ID holds them.
+    pub closed spec fn v_paths_out(&self) -> bool {
+        self.lc.lc.phase_spec() is Open && self.live.complete ==> forall|q: PathId| #[trigger] self.v_path_owes(q) ==> !self.v_path_fits(q)
     }
 
     /// What the peer's parameters say of its ACK frames (`AckTp`); the defaults (§18.2) until TLS delivers them.
@@ -1339,6 +1381,11 @@ pub open spec fn v_crypto_read_len(c: SpecConn, k: PacketKind, max: u64) -> nat 
 /// Every level drained in `o` is drained in `c`.
 pub open spec fn v_drained_kept(c: SpecConn, o: SpecConn) -> bool {
     forall|k: PacketKind| #[trigger] v_crypto_drained(o, k) ==> v_crypto_drained(c, k)
+}
+
+/// How many frames a path is owed.
+pub open spec fn v_n_path_frames(a: SpecPath) -> nat {
+    a.responses.len() + if a.owed { 1nat } else { 0 }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2

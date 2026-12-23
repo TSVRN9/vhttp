@@ -9,7 +9,7 @@ use super::conn_vocab::*;
 use super::conn_paths::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_same_dcid, v_transmit_ok};
+use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_n_path_frames, v_same_dcid, v_transmit_ok};
 #[allow(unused_imports)]
 use crate::conn::*;
 #[allow(unused_imports)]
@@ -557,6 +557,7 @@ pub open spec fn conn_step_on_datagram(
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_within(old, new, path)
     &&& conn_chals_drawn(old, new, rand)
+    &&& conn_moved_asked(old, new)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
     &&& crate::api_spec::crypto_log::hs_moved_by(old, new, packets)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
@@ -1004,6 +1005,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& new.v_half_opened(old)
     // RFC 8446 §4.3.1, RFC 9000 §13.3: nothing more to send, so no CRYPTO byte that fits is lost or was never sent.
     &&& r is None ==> new.v_crypto_out()
+    // RFC 9000 §8.2, §9.3.3: nothing more to send, so no PATH_CHALLENGE or PATH_RESPONSE owed fits.
+    &&& r is None ==> new.v_paths_out()
     // RFC 9000 §13.3: an owed HANDSHAKE_DONE counts as sent only in the datagram.
     &&& r matches Some(d) ==> done_sent(old.v_done_state(), new.v_done_state(), d)
     &&& r is None ==> done_kept(old.v_done_state(), new.v_done_state())

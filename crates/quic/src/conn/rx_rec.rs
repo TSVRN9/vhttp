@@ -418,7 +418,7 @@ impl Connection {
     /// `on_datagram` processes a Handshake packet only if the datagram has one (RFC 9001 §4.9.1).
     pub(super) proof fn lemma_hs_moved(o: Connection, c: Connection, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, len: nat, rand: Seq<u8>)
         requires
-            Connection::dgram_frame(o, c),
+            Connection::dgram_out(o, c),
             rx_rec_steps(o.rs_view(), c.rs_view(), o.ld_run(), c.ld_run(), path, packets, now, tp, c.rx_rec_req(o, path), c.rx_paths(o, len, rand)),
         ensures
             crate::api_spec::crypto_log::hs_moved_by(o.view_spec(), c.view_spec(), packets),

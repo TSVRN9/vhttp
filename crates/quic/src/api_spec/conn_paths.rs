@@ -43,6 +43,26 @@ pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> b
     forall|q: PathId| #[trigger] new.paths.paths.has(q) ==> old.paths.paths.has(q) || q == p
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
+//# In response to an apparent migration, endpoints MUST validate the
+//# previously active path using a PATH_CHALLENGE frame.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# MUST initiate path validation
+//# (Section 8.2) to verify the peer's ownership of the address if
+//# validation is not already underway.
+/// The table after a move from `before`: a challenge to it is owed, and the active path's validation is underway or done.
+pub open spec fn paths_asked(c: crate::path::Paths, before: PathId) -> bool {
+    &&& c.has(before) && c.path(before).owed && c.path(before).challenge is Some
+    &&& !(c.path(c.active_spec()).state is Unvalidated)
+}
+
+/// A datagram that moved the connection to another path, and left it open, left both paths asked.
+pub open spec fn conn_moved_asked(old: SpecConn, new: SpecConn) -> bool {
+    old.lc.lc.phase_spec() is Open && new.lc.lc.phase_spec() is Open && new.paths.paths.active_spec() != old.paths.paths.active_spec()
+        ==> paths_asked(new.paths.paths, old.paths.paths.active_spec())
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
 //# The endpoint MUST use unpredictable data in every PATH_CHALLENGE
 //# frame so that it can associate the peer's response with the

@@ -360,6 +360,42 @@ impl Connection {
         }
     }
 
+    /// The validations a datagram starts, after its packets (`ask_moved`): none of the frames'.
+    pub(super) proof fn lemma_n_calm(o: Connection, b: Connection, c: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
+        requires
+            b.took_n(o, path, ps, e, ps.len()),
+            b.wf(),
+            b.phase_spec() is Open,
+            c.lc == b.lc,
+            c.streams == b.streams,
+            Connection::rx_calm(b, c),
+            c.frames_kept(b),
+            c.issued_g@ == b.issued_g@,
+            b.hs_path == o.hs_path,
+            b.amp_grew(o),
+            c.amp_grew(b),
+        ensures
+            c.took_n(o, path, ps, e, ps.len()),
+    {
+        reveal(Connection::took_n);
+        let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] b.dgram_in(o, ps, took, e) && b.dgram_took(o, path, ps, took);
+        assert(c.dgram_in(o, ps, took, e)) by {
+            reveal(Connection::dgram_in);
+            assert forall|k: PacketKind| carries_also(o.crypto_frames(k), #[trigger] c.crypto_frames(k), taken_crypto(ps, took, k)) by {
+                assert(c.crypto_frames(k) == b.crypto_frames(k));
+            }
+        }
+        assert(c.dgram_took(o, path, ps, took)) by {
+            reveal(Connection::dgram_took);
+            assert(b.paths.wf()) by { reveal(parts::wf_parts); }
+            Connection::lemma_quiet_took(b, c, path, SpecFrame::Ping);
+            let fs = taken_frames(ps, took);
+            lemma_took_cat(o.paths, b.paths, c.paths, o.hs_path, path, fs, Seq::empty());
+            assert(fs + Seq::<SpecFrame>::empty() =~= fs);
+            assert forall|k: PacketKind| #[trigger] c.recv(k) == b.recv(k) by {}
+        }
+    }
+
     pub(super) proof fn lemma_n_nil(o: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
         requires
             o.wf(),

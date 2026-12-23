@@ -1391,6 +1391,25 @@ impl Connection {
         }
     }
 
+    /// Ruling P6F3-R1: a 2-byte Length on an eliciting Initial `p`, so `pad_first` can fill any gap to 1200 exactly (split
+    /// from `build_space_packet_b` for the rlimit).
+    #[verifier::spinoff_prover]
+    fn pad_initial(p: &mut OutPacket, k: PacketKind, eliciting: bool, Ghost(s0): Ghost<Connection>, Ghost(room): Ghost<nat>)
+        requires
+            s0.packet_ok(old(p)@, k, room),
+            k is Initial && eliciting ==> room + s0.header_bytes_spec(k) + 1 + AEAD_TAG_LEN + 3 >= 114,
+        ensures
+            s0.packet_ok(final(p)@, k, room),
+            !(k is Initial && eliciting) ==> final(p)@ == old(p)@,
+            k is Initial && eliciting ==> length_field(final(p)@) >= 64,
+            final(p)@.frames == old(p)@.frames && final(p)@.pn == old(p)@.pn && final(p)@.pn_len == old(p)@.pn_len && final(p)@.kind == old(p)@.kind,
+    {
+        if matches!(k, PacketKind::Initial) && eliciting {
+            add_len_padding(p);
+            proof { assert(out_packet_wf(p@, s0.sent(k).largest_acked_spec())); }
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn build_space_packet_b(
         &mut self,
@@ -1469,20 +1488,7 @@ impl Connection {
                 return None;
             },
         };
-        // Ruling P6F3-R1: a 2-byte Length, so `pad_first` can fill any gap to 1200 exactly.
-        let ghost p0 = p@;
-        if matches!(k, PacketKind::Initial) && eliciting {
-            add_len_padding(&mut p);
-        }
-        proof {
-            if k is Initial && eliciting {
-                assert(out_packet_wf(p@, s0.sent(k).largest_acked_spec()));
-            } else {
-                assert(p@ == p0);
-            }
-            assert(p@.frames == p0.frames && p@.pn == p0.pn && p@.pn_len == p0.pn_len && p@.kind == p0.kind);
-            assert(s0.packet_ok(p@, k, room as nat));
-        }
+        Connection::pad_initial(&mut p, k, eliciting, Ghost(s0), Ghost(room as nat));
         proof {
             self.lemma_tx_kept_timers(s0, now);
             assert(self.recv(k) == s0.recv(k));

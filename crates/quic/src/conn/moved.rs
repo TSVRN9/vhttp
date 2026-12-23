@@ -166,6 +166,13 @@ impl Connection {
     /// `on_datagram_b`'s frame (G2): the fields a datagram never writes (ConnApi's `frame_on_datagram`).
     #[verifier::opaque]
     pub(super) open(super) spec fn dgram_frame(o: Connection, c: Connection) -> bool {
+        &&& Connection::dgram_out(o, c)
+        // RFC 9000 §9.3: the packets draw at most two of the turn's four challenges; `ask_moved` has the others.
+        &&& o.chal_used <= 2 ==> c.chal_used <= 2
+    }
+
+    /// `dgram_frame` of the whole datagram, `ask_moved` included.
+    pub(super) open(super) spec fn dgram_out(o: Connection, c: Connection) -> bool {
         &&& c.hs_path == o.hs_path
         &&& c.ids == o.ids
         &&& c.local_tp == o.local_tp

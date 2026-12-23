@@ -172,18 +172,48 @@ impl Connection {
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if self.peer_cids.matches_reset(tail) {
-            if now > self.now {
-                self.now = now;
-            }
-            let pto = self.pto();
-            self.lc.enter_draining(self.now, pto);
-            let ghost cs = *self;
-            self.bury_streams();
-            proof {
-                Connection::lemma_streams_conn(cs, *self);
-            }
+            self.drain_on_reset(now);
+        } else {
+            proof { Connection::lemma_retired_same(*old(self), *self); }
         }
+    }
+
+    /// `on_reset_candidate_body` once the token matched (split from it for the rlimit): §10.2.2's draining period from
+    /// `now`, and the streams buried.
+    #[verifier::spinoff_prover]
+    fn drain_on_reset(&mut self, now: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            final(self).phase_spec() is Open ==> final(self).now == old(self).now,
+            *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
+            !(final(self).phase_spec() is Open),
+            final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
+            final(self).close_spec() == old(self).close_spec(),
+            final(self).phase_spec() is Closing ==> old(self).phase_spec() is Closing,
+            forall|q: PathId| #[trigger] final(self).amp_trace(q) == old(self).amp_trace(q),
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
+            final(self).streams is None || final(self).streams == old(self).streams,
+            Connection::ended_less(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        if now > self.now {
+            self.now = now;
+        }
+        let pto = self.pto();
+        self.lc.enter_draining(self.now, pto);
+        let ghost cs = *self;
+        self.bury_streams();
         proof {
+            Connection::lemma_streams_conn(cs, *self);
             Connection::lemma_retired_same(*old(self), *self);
         }
     }

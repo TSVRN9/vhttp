@@ -12,7 +12,7 @@ use crate::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_same_dcid, v_transmit_ok};
+use crate::api_spec::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_n_path_frames, v_same_dcid, v_transmit_ok};
 
 verus! {
 
@@ -1319,6 +1319,17 @@ pub(super) proof fn lemma_bridge_mtu_failed_at()
     }
 }
 
+/// `v_n_path_frames` is `n_path_frames` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_n_path_frames()
+    ensures
+        forall|a: SpecPath| #![trigger v_n_path_frames(a)] #![trigger super::tx_spec::n_path_frames(a)] v_n_path_frames(a) == super::tx_spec::n_path_frames(a),
+{
+    assert forall|a: SpecPath| #![trigger v_n_path_frames(a)] #![trigger super::tx_spec::n_path_frames(a)] v_n_path_frames(a) == super::tx_spec::n_path_frames(a) by {
+        lemma_unfold_v_n_path_frames(a);
+    }
+}
+
 /// `v_owed_clear` is `owed_clear` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_owed_clear()
@@ -1330,6 +1341,41 @@ pub(super) proof fn lemma_bridge_owed_clear()
     }
 }
 
+/// `v_path_packet_len` is `path_packet_len` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_path_packet_len()
+    ensures
+        forall|cn: Connection, q: PathId, n: nat| #![trigger cn.view_spec().v_path_packet_len(q, n)] #![trigger cn.path_packet_len(q, n)] cn.view_spec().v_path_packet_len(q, n) == cn.path_packet_len(q, n),
+{
+    lemma_bridge_n_path_frames();
+    assert forall|cn: Connection, q: PathId, n: nat| #![trigger cn.view_spec().v_path_packet_len(q, n)] #![trigger cn.path_packet_len(q, n)] cn.view_spec().v_path_packet_len(q, n) == cn.path_packet_len(q, n) by {
+        lemma_unfold_v_path_packet_len(cn.view_spec(), q, n);
+    }
+}
+
+/// `v_path_fits` is `path_fits` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_path_fits()
+    ensures
+        forall|cn: Connection, q: PathId| #![trigger cn.view_spec().v_path_fits(q)] #![trigger cn.path_fits(q)] cn.view_spec().v_path_fits(q) == cn.path_fits(q),
+{
+    lemma_bridge_path_packet_len();
+    assert forall|cn: Connection, q: PathId| #![trigger cn.view_spec().v_path_fits(q)] #![trigger cn.path_fits(q)] cn.view_spec().v_path_fits(q) == cn.path_fits(q) by {
+        lemma_unfold_v_path_fits(cn.view_spec(), q);
+    }
+}
+
+/// `v_path_owes` is `path_owes` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_path_owes()
+    ensures
+        forall|cn: Connection, q: PathId| #![trigger cn.view_spec().v_path_owes(q)] #![trigger cn.path_owes(q)] cn.view_spec().v_path_owes(q) == cn.path_owes(q),
+{
+    assert forall|cn: Connection, q: PathId| #![trigger cn.view_spec().v_path_owes(q)] #![trigger cn.path_owes(q)] cn.view_spec().v_path_owes(q) == cn.path_owes(q) by {
+        lemma_unfold_v_path_owes(cn.view_spec(), q);
+    }
+}
+
 /// `v_paths_kept` is `paths_kept` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_paths_kept()
@@ -1338,6 +1384,19 @@ pub(super) proof fn lemma_bridge_paths_kept()
 {
     assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_paths_kept(o.view_spec())] #![trigger cn.paths_kept(o)] cn.view_spec().v_paths_kept(o.view_spec()) == cn.paths_kept(o) by {
         lemma_unfold_v_paths_kept(cn.view_spec(), o.view_spec());
+    }
+}
+
+/// `v_paths_out` is `paths_out` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_paths_out()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_paths_out()] #![trigger cn.paths_out()] cn.view_spec().v_paths_out() == cn.paths_out(),
+{
+    lemma_bridge_path_owes();
+    lemma_bridge_path_fits();
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_paths_out()] #![trigger cn.paths_out()] cn.view_spec().v_paths_out() == cn.paths_out() by {
+        lemma_unfold_v_paths_out(cn.view_spec());
     }
 }
 
@@ -1949,6 +2008,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         conn_rx_ended(old.view_spec(), new.view_spec()),
         conn_paths_within(old.view_spec(), new.view_spec(), path),
         conn_chals_drawn(old.view_spec(), new.view_spec(), rand@),
+        conn_moved_asked(old.view_spec(), new.view_spec()),
         crate::api_spec::crypto_log::hs_moved_by(old.view_spec(), new.view_spec(), crate::protect::plains_view(packets@)),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
@@ -2189,6 +2249,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_streams_out();
     lemma_bridge_half_opened();
     lemma_bridge_crypto_out();
+    lemma_bridge_paths_out();
     lemma_bridge_done_state();
     lemma_bridge_poll_left();
     lemma_bridge_burst_live();

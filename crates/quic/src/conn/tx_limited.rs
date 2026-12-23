@@ -138,6 +138,12 @@ impl Connection {
                 assert(m.crypto_fits(k));
             }
         }
+        assert(n.paths_out()) by {
+            assert forall|p: PathId| #[trigger] n.path_owes(p) && n.lc.phase_spec() is Open && n.complete implies !n.path_fits(p) by {
+                assert(m.path_owes(p));
+                assert(n.path_packet_len(p, 4) == m.path_packet_len(p, 4));
+            }
+        }
         assert(n.done_state() == m.done_state());
         assert(n.crypto_kept(o));
         assert(drained_kept(n, o));

@@ -143,7 +143,7 @@ impl Connection {
     }
 
     /// The length of the 1-RTT packet of PATH frames owed on `q`, with packet number length `n`.
-    pub(super) open(super) spec fn path_packet_len(&self, q: PathId, n: nat) -> nat {
+    pub open(super) spec fn path_packet_len(&self, q: PathId, n: nat) -> nat {
         let p = self.paths.path(q);
         (1 + p.dcid->0.len() + n + 9 * n_path_frames(p) + AEAD_TAG_LEN) as nat
     }
@@ -157,6 +157,42 @@ impl Connection {
         &&& (if padded { MIN_INITIAL_DATAGRAM as nat } else { self.path_packet_len(q, n) }) <= send_room_spec(v, path_slot(q))
     }
 
+    /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200
+    /// bytes, or where §8.1's budget is less the packet's own (at the longest packet number), within the budget, the
+    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2).
+    pub open(super) spec fn path_fits(&self, q: PathId) -> bool {
+        match self.rs_view() {
+            Some(v) => {
+                let room = crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(q));
+                &&& self.paths.path(q).dcid is Some
+                &&& v.space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0
+                &&& v.records_total < crate::api::recovery::MAX_RECORDS
+                &&& if self.paths.budget_spec(q) >= 1200 {
+                    room >= 1200
+                } else {
+                    &&& !self.paths.mtu_failed_spec(q)
+                    &&& self.path_packet_len(q, 4) <= self.paths.budget_spec(q)
+                    &&& self.path_packet_len(q, 4) <= room
+                }
+            },
+            None => false,
+        }
+    }
+
+    /// Path `q` is owed a PATH_RESPONSE or a PATH_CHALLENGE.
+    pub open(super) spec fn path_owes(&self, q: PathId) -> bool {
+        self.paths.has(q) && (self.paths.path(q).owed || self.paths.path(q).responses.len() > 0)
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
+    //# In response to an apparent migration, endpoints MUST validate the
+    //# previously active path using a PATH_CHALLENGE frame.
+    /// A `poll_transmit` that sends nothing leaves no PATH_CHALLENGE and no PATH_RESPONSE that fits: the challenges a move
+    /// started (`ask_moved`) went out, unless the budget, the window or a missing connection ID holds them.
+    pub open(super) spec fn paths_out(&self) -> bool {
+        self.lc.phase_spec() is Open && self.complete ==> forall|q: PathId| #[trigger] self.path_owes(q) ==> !self.path_fits(q)
+    }
+
     /// The first path in table order with a PATH frame owed, a DCID to send it under, and room for all it is owed in
     /// its §8.1 budget, its congestion window and the burst limit:
     /// the path, whether to expand to 1200, and the packet number length, which is None if the next
@@ -168,6 +204,7 @@ impl Connection {
             old(bud).n() >= c_paths(),
         ensures
             r matches Some((_, _, None)) ==> self.pn_spent(PacketKind::OneRtt),
+            r is None ==> forall|q: PathId| #[trigger] self.path_owes(q) ==> !self.path_fits(q),
             r matches Some((q, padded, Some(n))) ==> {
                 &&& self.paths.has(q)
                 &&& self.paths.path(q).dcid is Some
@@ -196,6 +233,7 @@ impl Connection {
                 self.wf(),
                 n == self.paths.ids().len(),
                 i <= n <= MAX_PATHS,
+                forall|j: int| 0 <= j < i ==> (self.path_owes(#[trigger] self.paths.ids()[j]) ==> !self.path_fits(self.paths.ids()[j])),
                 old(bud).n() >= c_paths(),
                 old(bud).n() - bud.n() <= i * crate::api::cost::x_rec(0),
             decreases n - i,
@@ -267,6 +305,11 @@ impl Connection {
             }
         }
         proof {
+            assert forall|q: PathId| #[trigger] self.path_owes(q) implies !self.path_fits(q) by {
+                assert(self.paths.ids().contains(q));
+                let j = choose|j: int| 0 <= j < self.paths.ids().len() && self.paths.ids()[j] == q;
+                assert(self.path_owes(self.paths.ids()[j]));
+            }
             assert(i * crate::api::cost::x_rec(0) <= MAX_PATHS * crate::api::cost::x_rec(0)) by (nonlinear_arith)
                 requires
                     i <= MAX_PATHS,
@@ -1012,6 +1055,7 @@ impl Connection {
                 None => old(self).out_log(),
             },
             r is None && final(self).phase_spec() is Open ==> final(self).tx_kept(o),
+            r is None ==> final(self).paths_out(),
             r matches Some(d) ==> {
                 &&& transmit_ok(o, *final(self), d@)
                 &&& initial_padded(d@)
@@ -2205,6 +2249,7 @@ impl Connection {
             },
             final(self).tx_timers(*old(self), now),
             r is None ==> final(self).acks_later(now),
+            r is None && final(self).phase_spec() is Open ==> final(self).tx_kept(*old(self)),
             r is None && final(self).phase_spec() is Open ==> sents(final(self).rs.ld().steps) == sents(old(self).rs.ld().steps),
             // QC6CUT5-R1.
             r is None && !old(self).room_short() ==> final(self).probes_out(),
@@ -2340,6 +2385,8 @@ impl Connection {
             r is None ==> final(self).streams_out(),
             // Every CRYPTO byte due that fits went out.
             r is None ==> final(self).crypto_out(),
+            // RFC 9000 §8.2, §9.3.3: every PATH frame owed that fits went out.
+            r is None ==> final(self).paths_out(),
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, old(self).now),
             Connection::sent_counted(*old(self), *final(self), r),
@@ -2408,6 +2455,7 @@ impl Connection {
                 self.lemma_tx_later(o, now, n0);
             }
             if r is None && self.lc.phase_spec() is Open {
+                self.lemma_paths_out_kept(s1);
                 assert forall|k: PacketKind| later(#[trigger] self.ack_term(k), n0) by {
                     assert(later(self.ack_term(k), now));
                 }
@@ -2417,6 +2465,21 @@ impl Connection {
             }
         }
         r
+    }
+
+    proof fn lemma_paths_out_kept(&self, o: Connection)
+        requires
+            self.tx_kept(o),
+            o.paths_out(),
+        ensures
+            self.paths_out(),
+    {
+        self.lemma_tx_kept(o);
+        assert(self.rs.view() == o.rs.view());
+        assert forall|q: PathId| #[trigger] self.path_owes(q) && self.lc.phase_spec() is Open && self.complete implies !self.path_fits(q) by {
+            assert(o.path_owes(q));
+            assert(self.path_packet_len(q, 4) == o.path_packet_len(q, 4));
+        }
     }
 
     /// `poll_transmit_body_b` from Closing (split for the rlimit): the CONNECTION_CLOSE datagram, when one is due
@@ -2674,6 +2737,8 @@ impl Connection {
             r is None ==> final(self).streams_out(),
             // Every CRYPTO byte due that fits went out.
             r is None ==> final(self).crypto_out(),
+            // RFC 9000 §8.2, §9.3.3: every PATH frame owed that fits went out.
+            r is None ==> final(self).paths_out(),
             // Every datagram lowers `poll_left`.
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),

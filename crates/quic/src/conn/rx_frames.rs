@@ -243,6 +243,8 @@ impl Connection {
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             // RFC 9000 §10: it closes only with no path left to send on.
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            // §9.3: the challenges of the datagram's end (`ask_moved`) keep their slices.
+            old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -300,6 +302,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_frame(SpecFrame::RetireConnectionId(s)),
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -319,7 +322,7 @@ impl Connection {
         Ok(Some(_)) => {
             // The CID stays routed: while the connection lives, a packet to it comes here and is dropped (`is_active`),
             // never answered with a Stateless Reset (RFC 9000 §11, §21.11).
-            proof { reveal(parts::wf_cidq); }
+            proof { reveal(parts::wf_cidq); reveal(Connection::moved_cids); }
             // §5.1.1 SHOULD replace.
             self.issue_cids(rand, Tracked(bud));
             Ok(())

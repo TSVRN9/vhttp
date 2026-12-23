@@ -400,6 +400,7 @@ impl Connection {
     pub(super) proof fn lemma_frame_quiet(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, g: nat)
         requires
             Connection::rx_quiet(a, b),
+            a.chal_used <= 2 ==> b.chal_used <= 2,
             b.frames_kept_g(a, g),
             g == 0,
             !(cx.packets[i].frames[j] is Ack) && !(cx.packets[i].frames[j] is PathChallenge),
@@ -417,6 +418,7 @@ impl Connection {
     pub(super) proof fn lemma_frame_crypto(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, offset: u64, data: Seq<u8>)
         requires
             Connection::rx_quiet(a, b),
+            a.chal_used <= 2 ==> b.chal_used <= 2,
             b.frames_kept_g(a, data.len()),
             0 <= i < cx.packets.len(),
             0 <= j < cx.packets[i].frames.len(),
@@ -833,6 +835,34 @@ impl Connection {
         assert(e + Seq::<RxRecEv>::empty() =~= e);
         assert(r.new_path ==> r1.new_path);
         assert(r.discarded ==> r1.discarded);
+    }
+
+    /// The validations a datagram starts, after its packets.
+    pub(super) proof fn lemma_work_asked(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx)
+        requires
+            Connection::rx_work(a, b, e, cx),
+            c.rs == b.rs,
+            Connection::rx_owes_base(b, c, cx.path),
+            Connection::rx_no_validated(b, c),
+            crate::api_spec::path_heard::paths_heard(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false),
+            b.amp_grew(a),
+        ensures
+            Connection::rx_work(a, c, e, cx),
+    {
+        reveal(Connection::rx_owes_base);
+        reveal(Connection::rx_no_validated);
+        reveal(Connection::rx_work);
+        let (r1, r) = (b.rx_rec_req(a, cx.path), c.rx_rec_req(a, cx.path));
+        assert forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) <==> (r1.recorded)(x) by {
+            assert(c.recv(x.0).received_pns() == b.recv(x.0).received_pns());
+        }
+        assert forall|q: PathId| #[trigger] (r.validated)(q) implies (r1.validated)(q) by {
+            assert(b.paths.has(q));
+        }
+        crate::api_spec::path_heard::lemma_heard_cat(a.paths, b.paths, c.paths, e, Seq::empty(), a.hs_path, cx, false);
+        assert(e + Seq::<RxRecEv>::empty() =~= e);
+        Connection::lemma_came_same(b, c, cx.packets);
+        Connection::lemma_came_trans(a, b, c, cx.packets);
     }
 
     // ---- A packet (`on_packet_b`).

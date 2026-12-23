@@ -1722,7 +1722,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
-            // §9.3.3: a probe never takes the two slices `migrate` needs.
+            // §9.3.3: a probe never takes the two slices `ask_moved` needs.
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
@@ -1732,7 +1732,7 @@ impl Connection {
         let (v, res) = self.on_path_response_v(data);
         if let Some(q) = v {
             // A probe takes one of the datagram's 4 challenge slices only while `chal_used < 2`, so the last two stay for
-            // `migrate`'s §9.3.3 challenges (new path, then the old one, which has no retry).
+            // `ask_moved`'s §9.3.3 challenges (new path, then the old one, which has no retry).
             let ghost s1 = *self;
             proof {
                 assert(self.paths.wf()) by { reveal(parts::wf_parts); }
@@ -1866,6 +1866,7 @@ impl Connection {
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             Connection::n9_from(*old(self), *final(self), rand@),
+            old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -2025,6 +2026,7 @@ impl Connection {
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).rs == old(self).rs,
             final(self).lc == old(self).lc,
+            final(self).issued_g == old(self).issued_g,
             final(self).paths.path(q).mtu_failed == old(self).paths.path(q).mtu_failed,
             final(self).peer_used_kept(*old(self)),
             forall|r: PathId| r != q ==> #[trigger] final(self).paths.path(r) == old(self).paths.path(r),
@@ -2093,6 +2095,8 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // §9.3: at most two slices go to MTU probes; the two left are `ask_moved`'s.
+            old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_calm(*old(self), *final(self)),
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
@@ -2141,6 +2145,8 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // §9.3: at most two slices go to MTU probes; the two left are `ask_moved`'s.
+            old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_calm(*old(self), *final(self)),
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
@@ -2148,7 +2154,8 @@ impl Connection {
     {
         // The peer is sending from here: probe again, at most one a 3·PTO (§14.2 allows it).
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
-        if self.paths.needs_mtu_probe(path) {
+        // Two of the turn's four challenge slices stay for `ask_moved`.
+        if self.chal_used < 2 && self.paths.needs_mtu_probe(path) {
             self.challenge_path(path, now, rand);
         } else {
             proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
@@ -2168,11 +2175,6 @@ impl Connection {
     //# violates this requirement, the endpoint MUST either drop the incoming
     //# packets on that path without generating a Stateless Reset or proceed
     //# with path validation and allow the peer to migrate.
-    //
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-9
-    //# An endpoint MUST
-    //# perform path validation (Section 8.2) if it detects any change to a
-    //# peer's address, unless it has previously validated that address.
     //
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9
     //= type=exception
@@ -2207,10 +2209,6 @@ impl Connection {
     //# An endpoint MAY send data to an unvalidated peer address, but it MUST
     //# protect against potential attacks as described in Sections 9.3.1 and
     //# 9.3.2.
-    //
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
-    //# In response to an apparent migration, endpoints MUST validate the
-    //# previously active path using a PATH_CHALLENGE frame.
     //
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
     //= type=exception
@@ -2248,16 +2246,11 @@ impl Connection {
             } else {
                 old(self).paths.active_spec()
             },
-            old(self).paths.path(path).dcid is Some && !old(self).paths.path(path).mtu_failed ==> {
-                &&& old(self).paths.path(path).state is Unvalidated && old(self).chal_used < 4
-                    ==> final(self).paths.path(path).owed
-                &&& old(self).paths.path(old(self).paths.active_spec()).state is Validated && old(
-                    self,
-                ).chal_used < 3 ==> final(self).paths.path(old(self).paths.active_spec()).owed
-            },
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // §9.3: at most two slices go to MTU probes; the two left are `ask_moved`'s.
+            old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_calm(*old(self), *final(self)),
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
@@ -2274,7 +2267,12 @@ impl Connection {
             self.reprobe_failed(path, now, rand);
             return;
         }
-        self.migrate_to(path, now, rand);
+        let ghost s0 = *self;
+        self.go_active(path);
+        proof {
+            crate::api_spec::path_heard::lemma_step_same(s0.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+            self.lemma_dcid_used(path);
+        }
     }
 
     /// The connection's paths that carry one CID agree on whether the peer has used it (`wf_dcids`).
@@ -2323,85 +2321,106 @@ impl Connection {
         }
     }
 
-    /// `migrate` to a path that holds a DCID and has not failed its MTU check: made active, with the challenges §9.3
-    /// asks for (split from `migrate` for the rlimit).
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9
+    //# An endpoint MUST
+    //# perform path validation (Section 8.2) if it detects any change to a
+    //# peer's address, unless it has previously validated that address.
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+    //# If the recipient permits the migration, it MUST send subsequent
+    //# packets to the new peer address and MUST initiate path validation
+    //# (Section 8.2) to verify the peer's ownership of the address if
+    //# validation is not already underway.
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
+    //# In response to an apparent migration, endpoints MUST validate the
+    //# previously active path using a PATH_CHALLENGE frame.
+    //
+    /// The datagram moved the connection from `before` to the path now active: both are challenged, once the packets are
+    /// done, so that no order of them leaves either out (docs/rca/2026-12-23-left-path-unasked.md). The new path unless a
+    /// validation of it is underway or done; the old one always, but for a challenge drawn and not sent yet, which goes in
+    /// place of a new one.
     #[verifier::spinoff_prover]
-    fn migrate_to(&mut self, path: PathId, now: u64, rand: &[u8; RAND_LEN])
+    pub(super) fn ask_moved(&mut self, before: PathId, now: u64, rand: &[u8; RAND_LEN])
         requires
             old(self).wf(),
-            old(self).paths.has(path),
-            old(self).paths.path(path).dcid is Some,
-            !old(self).paths.path(path).mtu_failed,
+            old(self).chal_used <= 2,
+            old(self).paths.has(before),
+            old(self).paths.active_spec() != before,
         ensures
-            final(self).lc == old(self).lc,
+            final(self).asked(before),
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
-            final(self).paths.path(path).dcid is Some ==> forall|q: PathId|
-                #[trigger] final(self).paths.has(q) && q != path && final(self).paths.path(q).dcid
-                    == final(self).paths.path(path).dcid ==> final(self).paths.path(q).peer_used
-                    == final(self).paths.path(path).peer_used,
-            final(self).peer_used_kept(*old(self)),
-            final(self).paths.active_spec() == path,
-            old(self).paths.path(path).state is Unvalidated && old(self).chal_used < 4 ==> final(self).paths.path(path).owed,
-            old(self).paths.path(old(self).paths.active_spec()).state is Validated && old(self).chal_used < 3
-                ==> final(self).paths.path(old(self).paths.active_spec()).owed,
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
+            final(self).rs == old(self).rs,
+            final(self).lc == old(self).lc,
+            final(self).issued_g == old(self).issued_g,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
-            // QC6-LIFT (CONN-ACK).
             Connection::rx_calm(*old(self), *final(self)),
-            // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
+            // RFC 9000 §8.2.1: validations started, each with fresh random data.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
     {
-        // `rx_calm` passes through as an atom (rlimit): `lemma_calm_trans` composes it.
-        hide(Connection::rx_calm);
         let ghost s0 = *self;
-        proof { reveal(parts::wf_parts); }
-        let old_path = self.paths.active();
-        self.go_active(path);
-        proof { crate::api_spec::path_heard::lemma_step_same(s0.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
-        let ghost s1 = *self;
+        proof {
+            assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+            self.paths.lemma_wf();
+        }
+        let path = self.paths.active();
         // §9, §9.3: not if validation is already underway (preflight M9).
         if matches!(self.paths.state(path), PathState::Unvalidated) {
             self.challenge_path(path, now, rand);
         } else {
-            proof {
-                assert(Connection::rx_calm(s1, *self)) by { reveal(Connection::rx_calm); }
-                crate::api_spec::path_heard::lemma_step_same(s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
-            }
+            proof { self.lemma_calm_same(now, rand@); }
         }
+        let ghost s1 = *self;
         proof {
-            if s1.paths.path(path).state is Unvalidated {
-                Connection::lemma_n9_trans(s0, s1, *self, rand@);
-            }
-            Connection::lemma_calm_trans(s0, s1, *self);
-            crate::api_spec::path_heard::lemma_step_trans(s0.paths, s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
-            self.lemma_grew_trans(s1, s0);
-            s0.paths.lemma_wf();
-            assert(self.paths.has(old_path)) by {
-                assert(s0.paths.has(old_path));
-            }
+            assert(s1.paths.has(before));
+            assert(self.paths.wf()) by { reveal(parts::wf_parts); }
         }
-        let ghost s2 = *self;
-        if matches!(self.paths.state(old_path), PathState::Validated) {
-            self.challenge_path(old_path, now, rand);
+        if !self.paths.challenge_owed(before) {
+            self.challenge_path(before, now, rand);
         } else {
-            proof {
-                assert(Connection::rx_calm(s2, *self)) by { reveal(Connection::rx_calm); }
-                crate::api_spec::path_heard::lemma_step_same(s2.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
-            }
+            proof { self.lemma_calm_same(now, rand@); }
         }
         proof {
-            if s2.paths.path(old_path).state is Validated {
-                Connection::lemma_n9_trans(s0, s2, *self, rand@);
-            }
-            Connection::lemma_calm_trans(s0, s2, *self);
-            crate::api_spec::path_heard::lemma_step_trans(s0.paths, s2.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
-            self.lemma_grew_trans(s2, s0);
-            self.lemma_dcid_used(path);
+            assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+            self.paths.lemma_wf();
+            assert(crate::path::path_ok(self.paths.path(before)));
+            Connection::lemma_n9_trans(s0, s1, *self, rand@);
+            Connection::lemma_calm_trans(s0, s1, *self);
+            self.lemma_grew_trans(s1, s0);
+            crate::api_spec::path_heard::lemma_step_trans(s0.paths, s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
         }
+    }
+
+    /// `challenge_path`'s relations where nothing is asked.
+    #[verifier::spinoff_prover]
+    proof fn lemma_calm_same(&self, now: u64, rand: Seq<u8>)
+        ensures
+            Connection::rx_calm(*self, *self),
+            Connection::n9_from(*self, *self, rand),
+            self.amp_grew(*self),
+            self.frames_kept(*self),
+            Connection::rs_kept(*self, *self),
+            crate::api_spec::path_heard::paths_step(self.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand),
+    {
+        self.lemma_grew_same(*self);
+        crate::api_spec::path_heard::lemma_step_same(self.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand);
+    }
+
+    /// RFC 9000 §9.3, §9.3.3 after a move from `before`: a challenge to it is owed, and the active path's validation is
+    /// underway or done.
+    pub(super) open(super) spec fn asked(&self, before: PathId) -> bool {
+        crate::api_spec::conn_paths::paths_asked(self.paths, before)
+    }
+
+    /// A datagram's step from `o` that moved the connection, left open, left both paths asked.
+    pub(super) open(super) spec fn moved_asked(o: Connection, c: Connection) -> bool {
+        o.phase_spec() is Open && c.phase_spec() is Open && c.paths.active_spec() != o.paths.active_spec() ==> c.asked(o.paths.active_spec())
     }
 
     /// `self` is `o` with path `path`, which holds a DCID, made active.

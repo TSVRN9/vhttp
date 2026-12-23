@@ -318,7 +318,7 @@ REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_chals(r)', 'conn_accept_tp(r, first.dcid, local_tp)', 'conn_accept_ld(r, path, now)'],
-    'on_datagram': ['conn_paths_within(old, new, path)', 'conn_chals_drawn(old, new, rand)'],
+    'on_datagram': ['conn_paths_within(old, new, path)', 'conn_chals_drawn(old, new, rand)', 'conn_moved_asked(old, new)'],
     'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'conn_sent_held(old, r)',
                       'conn_limited(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)'],
