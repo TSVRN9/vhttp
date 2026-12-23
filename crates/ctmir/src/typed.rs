@@ -99,19 +99,20 @@ pub open spec fn direct(m: MirCrate, b: Body, p: Place) -> bool {
     forall|j: int| 0 <= j < p.projection@.len() && (#[trigger] p.projection@[j]) is Deref ==> j == 0 && is_mut_ref(m, b.locals@[p.local as int].ty)
 }
 
-/// Step `j` of `p` leads to a part every value of its type has: no variant, no element of a slice.
+/// Step `j` of `p` leads to a part that stays: no variant, and no slice but all that a `&mut` local points to (its length stays).
 pub open spec fn steady_at(m: MirCrate, b: Body, ini: Set<nat>, p: Place, j: nat) -> bool {
-    match p.projection@[j as int] {
-        ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } => psteps(m, b, ini, b.locals@[p.local as int].ty, p.projection@, j) matches Some((u, _))
-            && rigid(m, u) matches Some(RigidTy::Array(_, _)),
+    let (t0, ps) = (b.locals@[p.local as int].ty, p.projection@);
+    (match ps[j as int] {
+        ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } => psteps(m, b, ini, t0, ps, j) matches Some((u, _))
+            && (is_slice(m, u) || rigid(m, u) matches Some(RigidTy::Array(_, _))),
         ProjectionElem::Downcast(_) => false,
         _ => true,
-    }
+    }) && (ps[j as int] is Deref || (psteps(m, b, ini, t0, ps, j + 1) matches Some((u, _)) && !is_slice(m, u)))
 }
 
 /// A place whose location stays good whatever is written in between (`typed_loc::sty`).
 pub open spec fn steady(m: MirCrate, b: Body, ini: Set<nat>, p: Place) -> bool {
-    direct(m, b, p) && forall|j: nat| j < p.projection@.len() ==> #[trigger] steady_at(m, b, ini, p, j)
+    direct(m, b, p) && !is_slice(m, b.locals@[p.local as int].ty) && forall|j: nat| j < p.projection@.len() ==> #[trigger] steady_at(m, b, ini, p, j)
 }
 
 /// The type of a whole `&mut` local that holds a location.
@@ -422,6 +423,7 @@ pub proof fn lemma_mut_local(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, k: 
         let n = (k - 1) as nat;
         assert(mut_par(m, b, n + 1));
         assert(root_ok(m, b, fr, Root::Slot(n)));
+        lemma_stab_root(m, b, fr, Root::Slot(n));
     }
 }
 
@@ -614,7 +616,7 @@ proof fn lemma_steady(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place, 
     requires fr_ok(m, b, fr, ini), place_t(m, b, ini, p) is Some, no_ub_to(fr, p, n), n <= p.projection@.len(), steady(m, b, ini, p),
         n > 0 || !is_mut_ref(m, b.locals@[p.local as int].ty),
     ensures places(fr, place_base(p), p.projection@, n) matches Some((PRes::At(l), _)) && from_root(fr, p, n, l.root) && root_ok(m, b, fr, l.root)
-        && (sty(m, root_t(m, b, l.root)->Some_0, l.path) matches Some(t0) && (psteps(m, b, ini, b.locals@[p.local as int].ty, p.projection@, n) matches Some((u, None)) && near(m, t0, u))),
+        && stab(m, b, fr, l, loc_t(m, b, fr, l)) && (psteps(m, b, ini, b.locals@[p.local as int].ty, p.projection@, n) matches Some((u, None)) && near(m, loc_t(m, b, fr, l), u)),
     decreases n,
 {
     hide(fr_ok);
@@ -627,7 +629,10 @@ proof fn lemma_steady(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place, 
     assert(k < b.locals@.len() && if is_mut_ref(m, t0) { mut_par(m, b, k) || ini.contains(k) } else { ini.contains(k) }) by { reveal(place_t); }
     lemma_direct(m, b, fr, ini, p, n);
     lemma_places(m, b, fr, ini, p, n);
-    if n == 0 { lemma_base(m, b, fr, ini, p); } else {
+    if n == 0 {
+        lemma_base(m, b, fr, ini, p);
+        lemma_stab_root(m, b, fr, Root::Local(k));
+    } else {
         let k1 = (n - 1) as nat;
         let q = places(fr, place_base(p), ps, k1)->Some_0.0;
         let e = ps[k1 as int];
@@ -643,15 +648,18 @@ proof fn lemma_steady(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place, 
             lemma_pstep(m, b, fr, ini, q, st, e);
             let l = q->At_0;
             let pe = pe_of(fr, q, e);
-            let rt = root_t(m, b, l.root)->Some_0;
-            assert(l.path.push(pe).drop_last() =~= l.path);
-            let u0 = sty(m, rt, l.path)->Some_0;
+            let u0 = loc_t(m, b, fr, l);
+            lemma_stab(m, b, fr, l, u0);
             if e is Index || e is ConstantIndex {
+                let x = pres_val(fr, q)->Some_0;
                 lemma_q_val(m, b, fr, q, st);
-                assert(vt(m, st.0, pres_val(fr, q)->Some_0)) by { reveal(st_ok); }
-                lemma_arr_len(m, st.0, pres_val(fr, q)->Some_0);
+                assert(vt(m, st.0, x)) by { reveal(st_ok); }
+                if is_slice(m, u0) { lemma_slice_arr(m, u0, x); } else { lemma_arr_len(m, u0, x); }
             }
-            assert(sty(m, rt, l.path.push(pe)) == sstep(m, u0, pe));
+            let u1 = psteps(m, b, ini, t0, ps, n)->Some_0.0;
+            assert(sstep(m, u0, pe, rlen(fr, l.root)) == Some(u1));
+            lemma_stab_step(m, b, fr, l, u0, pe, u1);
+            lemma_stab(m, b, fr, Loc { root: l.root, path: l.path.push(pe) }, u1);
         }
     }
 }
@@ -1145,7 +1153,7 @@ pub proof fn lemma_store_at(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: P
         assert(write_at(fr.locals[k as int], l.path, v) == v);
         assert(f2.locals == fr.locals.update(k as int, v) && f2.slots == fr.slots);
         assert(root_ok(m, b, f2, l.root));
-        assert forall|r: Root| #[trigger] root_ok(m, b, fr, r) implies root_ok(m, b, f2, r) by { if r != l.root { assert(root_val(f2, r) == root_val(fr, r)); } }
+        lemma_keeps_local(m, b, fr, f2, k);
         lemma_fr_put(m, b, fr, f2, ini, ini_put(ini, p), l.root);
     } else {
         lemma_put(m, b, fr, l, t, v);
@@ -1178,8 +1186,8 @@ pub proof fn lemma_dest_keep(m: MirCrate, b: Body, fr: Frame, f2: Frame, ini: Se
     if n > 0 {
         lemma_steady(m, b, fr, ini, p, n);
         let l = eval_place(fr, p)->Some_0.0->At_0;
-        assert(root_ok(m, b, f2, l.root));
-        lemma_sty(m, root_t(m, b, l.root)->Some_0, root_val(f2, l.root)->Some_0, l.path);
+        lemma_stab_keep(m, b, fr, f2, l, loc_t(m, b, fr, l));
+        lemma_stab(m, b, f2, l, loc_t(m, b, fr, l));
     }
 }
 
@@ -1195,7 +1203,7 @@ pub proof fn lemma_store_mut(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: 
     let f2 = store(fr, l, v)->Some_0;
     assert(write_at(fr.locals[k as int], l.path, v) == v);
     assert(f2.locals == fr.locals.update(k as int, v) && f2.slots == fr.slots);
-    assert forall|r: Root| #[trigger] root_ok(m, b, fr, r) implies root_ok(m, b, f2, r) by { assert(root_val(f2, r) == root_val(fr, r)); }
+    lemma_keeps_local(m, b, fr, f2, k);
     lemma_loc_keep(m, b, fr, f2, v->Mut_0, pte(m, b.locals@[k as int].ty));
     assert forall|j: nat| #[trigger] ini_put(ini, p).contains(j) implies j < b.locals@.len() && if is_mut_ref(m, b.locals@[j as int].ty) { mut_par(m, b, j) || mut_ok(m, b, f2, b.locals@[j as int].ty, f2.locals[j as int]) }
         else { vt(m, b.locals@[j as int].ty, f2.locals[j as int]) } by {
@@ -1226,6 +1234,7 @@ pub proof fn lemma_stmt(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, s: State
     hide(dest_ok);
     hide(place_ok);
     reveal(exec_stmt);
+    lemma_keeps_refl(m, b, fr);
     if let StatementKind::Assign(p, rv) = s.kind {
         if mut_dest(m, b, p) {
             lemma_mrv(m, b, fr, ini, rv, b.locals@[p.local as int].ty);
@@ -1343,6 +1352,7 @@ proof fn lemma_std_mut(m: MirCrate, b: Body, ini: Set<nat>, f: StdFn, dty: Optio
     if vec_mut(m, ts[0]) is Some {
         let e = vec_mut(m, ts[0])->Some_0;
         lemma_vec_put(m, b, fr, ini, ts[0], vs[0]);
+        lemma_keeps_refl(m, b, fr);
         lemma_unit_ok(m, t);
         let (l, xs) = mut_arr(fr, vs[0])->Some_0;
         assert(varg(m, b, fr, ts[1], vs[1]));
@@ -1383,6 +1393,7 @@ proof fn lemma_std(m: MirCrate, b: Body, ini: Set<nat>, f: StdFn, dty: Option<Ty
     } else {
         assert forall|k: int| 0 <= k < vs.len() implies vt(m, ts[k], #[trigger] vs[k]) by { assert(varg(m, b, fr, ts[k], vs[k])); lemma_std_tys(m, f, ts, t, k); }
         lemma_std_plain(m, f, dty, ts, vs, fr, t);
+        lemma_keeps_refl(m, b, fr);
     }
 }
 
@@ -1406,6 +1417,7 @@ proof fn lemma_leaf(m: MirCrate, b: Body, ini: Set<nat>, pol: CallPolicy, key: S
     hide(std_apply);
     hide(std_t);
     hide(std_panics);
+    lemma_keeps_refl(m, b, fr);
     if pol.declassify.contains(key) { assert(varg(m, b, fr, ts[0], vs[0])); }
     else if pol.ghost_unit.contains(key) { lemma_unit_ok(m, t); }
     else { lemma_std(m, b, ini, std_model(m, key, g)->Some_0, Some(t), ts, vs, fr, t); }
@@ -1474,8 +1486,11 @@ proof fn lemma_wb(m: MirCrate, b: Body, ini: Set<nat>, cb: Body, fr: Frame, vs: 
         let j = n - 1;
         assert(back_ok(m, b, cb, fr, vs, cs, j));
         let t = cb.locals@[j + 1].ty;
-        if is_mut_ref(m, t) { lemma_wb_one(m, b, ini, fr, f, vs[j]->Mut_0, pte(m, t), cs[j]); }
-    }
+        if is_mut_ref(m, t) {
+            lemma_wb_one(m, b, ini, fr, f, vs[j]->Mut_0, pte(m, t), cs[j]);
+            lemma_keeps_trans(m, b, fr, f, store(f, vs[j]->Mut_0, cs[j])->Some_0);
+        }
+    } else { lemma_keeps_refl(m, b, fr); }
 }
 
 /// Slot `j` can go back where argument `j` points.
@@ -1494,9 +1509,10 @@ proof fn lemma_wb_one(m: MirCrate, b: Body, ini: Set<nat>, fr: Frame, f: Frame, 
     lemma_loc_keep(m, b, fr, f, l, p);
     let rt = root_t(m, b, l.root)->Some_0;
     let (v0, v) = (root_val(fr, l.root)->Some_0, root_val(f, l.root)->Some_0);
-    let t0 = sty(m, rt, l.path)->Some_0;
-    lemma_sty(m, rt, v0, l.path);
-    lemma_sty(m, rt, v, l.path);
+    let t0 = loc_t(m, b, fr, l);
+    lemma_stab(m, b, fr, l, t0);
+    lemma_stab(m, b, f, l, loc_t(m, b, f, l));
+    lemma_stab_keep(m, b, fr, f, l, t0);
     lemma_leads(m, rt, v0, l.path, (t0, None));
     lemma_near_back(m, t0, p, read_at(v0, l.path), w);
     if is_slice(m, t0) && l.path.len() == 0 {
@@ -1617,6 +1633,7 @@ proof fn lemma_callee_run(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn
 pub open spec fn mut_sig(m: MirCrate, cb: Body, n: int) -> bool { exists|j: int| 0 <= j < n && is_mut_ref(m, #[trigger] cb.locals@[j + 1].ty) }
 
 /// What a callee's finished run gives its caller.
+#[verifier::spinoff_prover]
 proof fn lemma_ret(m: MirCrate, b: Body, ini: Set<nat>, j: nat, cb: Body, vs: Seq<Val>, fr: Frame, cf: Frame, e: Seq<ctcore::sem::Event>, x: nat)
     requires inst_body(m, j) == Some(cb), fr_ok(m, b, fr, ini), vs.len() == cb.arg_count, cb.arg_count < cb.locals@.len(),
         forall|k: int| 0 <= k < vs.len() ==> varg(m, b, fr, cb.locals@[k + 1].ty, #[trigger] vs[k]),
@@ -1734,6 +1751,7 @@ proof fn lemma_back(m: MirCrate, b: Body, cb: Body, j: nat, fr: Frame, vs: Seq<V
 }
 
 /// The arguments, the destination and the callee of a typed call, evaluated.
+#[verifier::spinoff_prover]
 pub proof fn lemma_call_parts(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, func: Operand, args: Seq<Operand>, dest: Place, fr: Frame)
     requires call_ok(m, pol, b, func, args, dest), call_t(m, pol, b, ini, func, args, dest), fr_ok(m, b, fr, ini), !ops_ub(fr, args), !place_ub(fr, dest),
     ensures ({
@@ -1802,7 +1820,6 @@ proof fn lemma_call_end(m: MirCrate, b: Body, ini: Set<nat>, args: Seq<Operand>,
     hide(wrote);
     hide(call_moves);
     hide(mut_args);
-    hide(keeps);
     let t = cdest_t(m, b, ini, dest)->Some_0;
     lemma_dest_keep(m, b, fr, f2, ini, dest);
     let l = eval_place(fr, dest)->Some_0.0->At_0;
@@ -1815,6 +1832,7 @@ proof fn lemma_cdest(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place)
     requires fr_ok(m, b, fr, ini), cdest_t(m, b, ini, p) is Some, !place_ub(fr, p),
     ensures eval_place(fr, p) matches Some((PRes::At(_), _)),
 {
+    lemma_keeps_refl(m, b, fr);
     lemma_dest_keep(m, b, fr, fr, ini, p);
 }
 
@@ -2017,6 +2035,7 @@ proof fn lemma_drop_at(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place)
 }
 
 /// A call's step, unfolded.
+#[verifier::spinoff_prover]
 proof fn lemma_step_call(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, fr: Frame, fuel: nat)
     requires t is Call,
     ensures t matches TerminatorKind::Call { func, args, destination, target, .. } ==> step_term(m, pol, b, t, fr, fuel) == match target {
@@ -2265,6 +2284,7 @@ proof fn lemma_run_parts(m: MirCrate, pol: CallPolicy, b: Body, bb: nat, fr: Fra
 }
 
 /// A typed block's statements run, and its terminator is typed at what they leave.
+#[verifier::spinoff_prover]
 pub proof fn lemma_block_stmts(m: MirCrate, pol: CallPolicy, b: Body, blk: BasicBlock, fr: Frame, ini: Set<nat>, at: spec_fn(nat) -> Set<nat>)
     requires fr_ok(m, b, fr, ini), block_ok(m, pol, b, blk), block_t(m, pol, b, blk, ini, at), !stmts_ub(m, b, fr, blk.statements@, blk.statements@.len()),
     ensures ({

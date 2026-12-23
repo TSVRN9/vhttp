@@ -241,6 +241,7 @@ fn x_steady(m: &MirCrate, tb: &Tabs, b: &Body, ini: &Vec<bool>, p: &Place) -> (r
 {
     if !x_direct(m, tb, b, p) { return false; }
     let t0 = b.locals[p.local].ty;
+    if x_is_slice(m, tb, t0) { return false; }
     let mut st: (Ty, Option<usize>) = (t0, None);
     let mut n: usize = 0;
     while n < p.projection.len()
@@ -249,12 +250,13 @@ fn x_steady(m: &MirCrate, tb: &Tabs, b: &Body, ini: &Vec<bool>, p: &Place) -> (r
         decreases p.projection.len() - n,
     {
         match &p.projection[n] {
-            ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } => if !matches!(t_rigid(m, tb, st.0), Some(RigidTy::Array(_, _))) { return false; },
+            ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } => if !matches!(t_rigid(m, tb, st.0), Some(RigidTy::Array(_, _)) | Some(RigidTy::Slice(_))) { return false; },
             ProjectionElem::Downcast(_) => return false,
             _ => {},
         }
-        assert(steady_at(*m, *b, marks(ini@), *p, n as nat));
         match x_pstep(m, tb, b, ini, st, &p.projection[n]) { Some(s) => st = s, None => return false }
+        if !matches!(p.projection[n], ProjectionElem::Deref) && x_is_slice(m, tb, st.0) { return false; }
+        assert(steady_at(*m, *b, marks(ini@), *p, n as nat));
         n += 1;
     }
     true

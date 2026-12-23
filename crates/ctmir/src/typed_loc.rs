@@ -150,40 +150,43 @@ pub proof fn lemma_leads_push(m: MirCrate, t: Ty, v: Val, q: Seq<PE>, s1: (Ty, O
 
 // ------------------------------------------------------------------ stable paths
 
-/// The type after a step whose part every value of `t` has.
-pub open spec fn sstep(m: MirCrate, t: Ty, e: PE) -> Option<Ty> {
+/// The type after a step whose part every value of `t` has, one of a slice type if it is `n` long.
+pub open spec fn sstep(m: MirCrate, t: Ty, e: PE, n: nat) -> Option<Ty> {
     match e {
         PE::Field(_) => match petep(m, (t, None), e) { Some(s) => Some(s.0), None => None },
         PE::Index(i) => match rigid(m, t) {
-            Some(RigidTy::Array(el, c)) => if const_usize(m, c.id) matches Some(n) && i < n { Some(el) } else { None },
+            Some(RigidTy::Array(el, c)) => if const_usize(m, c.id) matches Some(k) && i < k { Some(el) } else { None },
+            Some(RigidTy::Slice(el)) => if i < n { Some(el) } else { None },
             _ => None,
         },
         PE::Variant(_) => None,
     }
 }
 
-/// The type at a stable path from a `t`.
-pub open spec fn sty(m: MirCrate, t: Ty, path: Seq<PE>) -> Option<Ty>
+/// The type at a stable path from a `t`, whose length is `n` if it is a slice. (No slice lies deeper: its length is unknown.)
+pub open spec fn sty(m: MirCrate, t: Ty, path: Seq<PE>, n: nat) -> Option<Ty>
     decreases path.len(),
 {
     if path.len() == 0 { Some(t) } else {
-        match sty(m, t, path.drop_last()) { Some(u) => sstep(m, u, path.last()), None => None }
+        match sty(m, t, path.drop_last(), n) { Some(u) => sstep(m, u, path.last(), if path.len() == 1 { n } else { 0 }), None => None }
     }
 }
 
 /// Every value of the root's type has a part at a stable path.
-pub proof fn lemma_sty(m: MirCrate, t: Ty, v: Val, path: Seq<PE>)
-    requires sty(m, t, path) is Some, vt(m, t, v),
-    ensures leads(m, t, v, path, (sty(m, t, path)->Some_0, None::<nat>)),
+pub proof fn lemma_sty(m: MirCrate, t: Ty, v: Val, path: Seq<PE>, n: nat)
+    requires sty(m, t, path, n) is Some, vt(m, t, v), is_slice(m, t) ==> n <= alen(v),
+    ensures leads(m, t, v, path, (sty(m, t, path, n)->Some_0, None::<nat>)),
     decreases path.len(),
 {
     if path.len() > 0 {
         let (q, e) = (path.drop_last(), path.last());
-        lemma_sty(m, t, v, q);
-        let u = sty(m, t, q)->Some_0;
+        lemma_sty(m, t, v, q, n);
+        let u = sty(m, t, q, n)->Some_0;
         lemma_leads(m, t, v, q, (u, None::<nat>));
         let x = read_at(v, q);
-        if let PE::Index(i) = e { lemma_arr_len(m, u, x); }
+        if let PE::Index(i) = e {
+            if is_slice(m, u) { assert(path.len() == 1 && u == t && x == v); lemma_slice_arr(m, u, x); } else { lemma_arr_len(m, u, x); }
+        }
         assert(path =~= q.push(e));
         lemma_leads_push(m, t, v, q, (u, None::<nat>), e);
     }
@@ -237,10 +240,47 @@ pub open spec fn root_ok(m: MirCrate, b: Body, fr: Frame, r: Root) -> bool {
     root_t(m, b, r) matches Some(rt) && (root_val(fr, r) matches Some(v) && vt(m, rt, v))
 }
 
-/// `l` is a location a `&mut p` may hold: a stable path from a root that holds a value of its type.
+/// The length of the slice behind a `&mut` parameter.
+#[verifier::opaque]
+pub open spec fn rlen(fr: Frame, r: Root) -> nat { match r { Root::Slot(n) => if n < fr.slots.len() { alen(fr.slots[n as int]) } else { 0 }, Root::Local(_) => 0 } }
+
+/// `l` is a stable path to a `t0` from a root that holds a value of its type; a slice only as all that a parameter points to.
+#[verifier::opaque]
+pub open spec fn stab(m: MirCrate, b: Body, fr: Frame, l: Loc, t0: Ty) -> bool {
+    root_ok(m, b, fr, l.root) && sty(m, root_t(m, b, l.root)->Some_0, l.path, rlen(fr, l.root)) == Some(t0)
+        && (is_slice(m, root_t(m, b, l.root)->Some_0) ==> l.root is Slot) && (is_slice(m, t0) ==> l.path.len() == 0)
+}
+
+/// `l` is a location a `&mut p` may hold.
 pub open spec fn loc_ok(m: MirCrate, b: Body, fr: Frame, l: Loc, p: Ty) -> bool {
-    root_ok(m, b, fr, l.root) && (sty(m, root_t(m, b, l.root)->Some_0, l.path) matches Some(t0) && near(m, t0, p))
-        && (l.root matches Root::Local(n) ==> lent(b, n))
+    root_ok(m, b, fr, l.root) && near(m, loc_t(m, b, fr, l), p) && stab(m, b, fr, l, loc_t(m, b, fr, l)) && (l.root matches Root::Local(n) ==> lent(b, n))
+}
+
+/// The type at a stable path.
+#[verifier::opaque]
+pub open spec fn loc_t(m: MirCrate, b: Body, fr: Frame, l: Loc) -> Ty { sty(m, root_t(m, b, l.root)->Some_0, l.path, rlen(fr, l.root))->Some_0 }
+
+/// What is at a stable path: a value of its type, a slice there as long as its root says.
+pub proof fn lemma_stab(m: MirCrate, b: Body, fr: Frame, l: Loc, t0: Ty)
+    requires stab(m, b, fr, l, t0),
+    ensures root_ok(m, b, fr, l.root), t0 == loc_t(m, b, fr, l), leads(m, root_t(m, b, l.root)->Some_0, root_val(fr, l.root)->Some_0, l.path, (t0, None::<nat>)),
+        load(fr, l) matches Some(x) && vt(m, t0, x) && (is_slice(m, t0) ==> l.root is Slot && l.path.len() == 0 && alen(x) == rlen(fr, l.root)),
+{
+    reveal(stab);
+    reveal(rlen);
+    reveal(loc_t);
+    let (rt, v) = (root_t(m, b, l.root)->Some_0, root_val(fr, l.root)->Some_0);
+    lemma_sty(m, rt, v, l.path, rlen(fr, l.root));
+    lemma_leads(m, rt, v, l.path, (t0, None));
+}
+
+/// A step to a part that stays.
+pub proof fn lemma_stab_step(m: MirCrate, b: Body, fr: Frame, l: Loc, t0: Ty, pe: PE, t1: Ty)
+    requires stab(m, b, fr, l, t0), sstep(m, t0, pe, rlen(fr, l.root)) == Some(t1), !is_slice(m, t1),
+    ensures stab(m, b, fr, Loc { root: l.root, path: l.path.push(pe) }, t1),
+{
+    reveal(stab);
+    assert(l.path.push(pe).drop_last() =~= l.path);
 }
 
 /// `v` is a value of the `&mut` type `t`.
@@ -307,7 +347,7 @@ pub proof fn lemma_loc_at(m: MirCrate, b: Body, fr: Frame, l: Loc, p: Ty)
     requires loc_ok(m, b, fr, l, p),
     ensures loc_at(m, b, fr, l, (p, None)), load(fr, l) matches Some(x) && vt(m, p, x),
 {
-    lemma_sty(m, root_t(m, b, l.root)->Some_0, root_val(fr, l.root)->Some_0, l.path);
+    lemma_stab(m, b, fr, l, loc_t(m, b, fr, l));
     lemma_loc_val(m, b, fr, l, (p, None));
 }
 
@@ -356,14 +396,71 @@ pub open spec fn slens(m: MirCrate, b: Body, f1: Frame, f2: Frame) -> bool {
     && forall|k: nat| #[trigger] mut_par(m, b, k) && is_slice(m, pte(m, b.locals@[k as int].ty)) ==> alen(f2.slots[k - 1]) == alen(f1.slots[k - 1])
 }
 
-/// What held a value of its type still does.
-pub open spec fn keeps(m: MirCrate, b: Body, f1: Frame, f2: Frame) -> bool { forall|r: Root| #[trigger] root_ok(m, b, f1, r) ==> root_ok(m, b, f2, r) }
+/// What held a value of its type still does, a slice behind a parameter one of its length.
+#[verifier::opaque]
+pub open spec fn keeps(m: MirCrate, b: Body, f1: Frame, f2: Frame) -> bool {
+    forall|r: Root| #[trigger] root_ok(m, b, f1, r) ==> root_ok(m, b, f2, r) && (is_slice(m, root_t(m, b, r)->Some_0) ==> rlen(f2, r) == rlen(f1, r))
+}
 
 pub proof fn lemma_loc_keep(m: MirCrate, b: Body, f1: Frame, f2: Frame, l: Loc, p: Ty)
     requires keeps(m, b, f1, f2), loc_ok(m, b, f1, l, p),
     ensures loc_ok(m, b, f2, l, p),
 {
+    lemma_stab_keep(m, b, f1, f2, l, loc_t(m, b, f1, l));
+    lemma_stab(m, b, f2, l, loc_t(m, b, f1, l));
+}
+
+/// Every root that held a value of its type but `r` is as it was, `r` holds one of its own, and no slot changed.
+pub proof fn lemma_keeps_local(m: MirCrate, b: Body, f1: Frame, f2: Frame, k: nat)
+    requires f2.slots == f1.slots, root_ok(m, b, f1, Root::Local(k)) ==> root_ok(m, b, f2, Root::Local(k)), f1.locals.len() == f2.locals.len(),
+        forall|j: int| 0 <= j < f1.locals.len() && j != k ==> #[trigger] f2.locals[j] == f1.locals[j],
+    ensures keeps(m, b, f1, f2),
+{
+    reveal(keeps);
+    reveal(rlen);
+    assert forall|r: Root| #[trigger] root_ok(m, b, f1, r) implies root_ok(m, b, f2, r) && (is_slice(m, root_t(m, b, r)->Some_0) ==> rlen(f2, r) == rlen(f1, r)) by {
+        if r != Root::Local(k) { assert(root_val(f2, r) == root_val(f1, r)); }
+    }
+}
+
+pub proof fn lemma_keeps_refl(m: MirCrate, b: Body, f: Frame) ensures keeps(m, b, f, f) { reveal(keeps); }
+
+pub proof fn lemma_keeps_trans(m: MirCrate, b: Body, f1: Frame, f2: Frame, f3: Frame)
+    requires keeps(m, b, f1, f2), keeps(m, b, f2, f3),
+    ensures keeps(m, b, f1, f3),
+{
+    reveal(keeps);
+    assert forall|r: Root| #[trigger] root_ok(m, b, f1, r) implies root_ok(m, b, f3, r) && (is_slice(m, root_t(m, b, r)->Some_0) ==> rlen(f3, r) == rlen(f1, r)) by { assert(root_ok(m, b, f2, r)); }
+}
+
+/// The whole of a root is a stable path.
+pub proof fn lemma_stab_root(m: MirCrate, b: Body, fr: Frame, r: Root)
+    requires root_ok(m, b, fr, r), r is Local ==> !is_slice(m, root_t(m, b, r)->Some_0),
+    ensures ({ let (l, t) = (Loc { root: r, path: seq![] }, root_t(m, b, r)->Some_0); stab(m, b, fr, l, t) && loc_t(m, b, fr, l) == t }),
+{
+    reveal(stab);
+    reveal(loc_t);
+}
+
+/// A stable path stays one.
+pub proof fn lemma_stab_keep(m: MirCrate, b: Body, f1: Frame, f2: Frame, l: Loc, t0: Ty)
+    requires keeps(m, b, f1, f2), stab(m, b, f1, l, t0),
+    ensures stab(m, b, f2, l, t0), loc_t(m, b, f2, l) == t0,
+{
+    reveal(stab);
+    reveal(loc_t);
+    reveal(keeps);
     assert(root_ok(m, b, f1, l.root));
+    lemma_sty_len(m, root_t(m, b, l.root)->Some_0, l.path, rlen(f1, l.root), rlen(f2, l.root));
+}
+
+/// Only a slice's path asks for the length.
+proof fn lemma_sty_len(m: MirCrate, t: Ty, path: Seq<PE>, n1: nat, n2: nat)
+    requires !is_slice(m, t) || n1 == n2,
+    ensures sty(m, t, path, n1) == sty(m, t, path, n2),
+    decreases path.len(),
+{
+    if path.len() > 0 { lemma_sty_len(m, t, path.drop_last(), n1, n2); }
 }
 
 /// A write of a `t0` where a `t0` is; a slice behind a parameter must keep its length.
@@ -374,12 +471,15 @@ pub proof fn lemma_put(m: MirCrate, b: Body, fr: Frame, l: Loc, t0: Ty, w: Val)
 {
     let rt = root_t(m, b, l.root)->Some_0;
     let v = root_val(fr, l.root)->Some_0;
+    reveal(keeps);
     lemma_write_vt(m, rt, v, l.path, (t0, None), w);
     let f2 = store(fr, l, w)->Some_0;
     let v2 = write_at(v, l.path, w);
     assert(root_val(f2, l.root) == Some(v2));
-    assert forall|r: Root| #[trigger] root_ok(m, b, fr, r) implies root_ok(m, b, f2, r) by {
+    assert forall|r: Root| #[trigger] root_ok(m, b, fr, r) implies root_ok(m, b, f2, r) && (is_slice(m, root_t(m, b, r)->Some_0) ==> rlen(f2, r) == rlen(fr, r)) by {
+        reveal(rlen);
         if r != l.root { assert(root_val(f2, r) == root_val(fr, r)); }
+        else if is_slice(m, rt) { lemma_slice_arr(m, rt, v); }
     }
     assert forall|k: nat| #[trigger] mut_par(m, b, k) && is_slice(m, pte(m, b.locals@[k as int].ty)) implies alen(f2.slots[k - 1]) == alen(fr.slots[k - 1]) by {
         if l.root == Root::Slot((k - 1) as nat) { lemma_slice_arr(m, rt, v); }
