@@ -280,15 +280,17 @@ pub proof fn lemma_settled(r: Run, n: nat)
     }
 }
 
-/// The client's ACK of HANDSHAKE_DONE is taken.
+/// HANDSHAKE_DONE's packet, by the client's ACK of it: the last sent, and in flight.
 #[verifier::spinoff_prover]
-pub proof fn lemma_acked_act(r: Run)
+proof fn lemma_done_flies(r: Run)
     requires
-        good_run(r),
+        calm_run(r),
+        within(r, 12),
     ensures
-        act_fine(hist(r), r.cfg, life(r), upto(r, 12), act(r, 12)),
+        find_pkt(pkts(hist(r), upto(r, 12)), PacketKind::OneRtt, 0) == Some(pkt_of(r.t2, r.from, o_done(r))),
+        pkt_of(r.t2, r.from, o_done(r)).counts,
+        outstanding(hist(r), r.cfg, life(r), upto(r, 12), pkt_of(r.t2, r.from, o_done(r))),
 {
-    let a = upto(r, 12);
     lemma_packets(r, 12);
     lemma_opened(r, 12);
     lemma_discarded(r, 12);
@@ -299,6 +301,19 @@ pub proof fn lemma_acked_act(r: Run)
     assert(eliciting(o_done(r).frames)) by {
         assert(o_done(r).frames[0] is HandshakeDone);
     }
+}
+
+/// The client's ACK of HANDSHAKE_DONE is taken.
+#[verifier::spinoff_prover]
+pub proof fn lemma_acked_act(r: Run)
+    requires
+        good_run(r),
+    ensures
+        act_fine(hist(r), r.cfg, life(r), upto(r, 12), act(r, 12)),
+{
+    let a = upto(r, 12);
+    let x = pkt_of(r.t2, r.from, o_done(r));
+    lemma_done_flies(r);
     lemma_done_fate(r);
     lemma_fated_run(r, 12, x);
     assert(a.last() == act(r, 11));
