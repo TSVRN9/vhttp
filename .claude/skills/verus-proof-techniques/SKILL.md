@@ -48,6 +48,10 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 20. **Before you thread a missing fact through a spec, ask who reads it.** `wake::ready` asked for the connection's clock, which no TLS step's spec mentions. Its one reader was the AEAD limit's close, and one more clause on `Connection::close` made the clock unnecessary.
 21. **A witness in an `exists` must be pinned to the run.** When: a statement says "some step did X" and proves without effort. Move: name the step's index in the run and read both its sides off `run[k]`, `run[k + 1]`; then ask of each field of those views what stops an invented one (the clock was free inside a turn: `units_frame`, `on_clock`, `flushed::spent_at`). Such a fact goes into `run_ok` through `step_ok`, and costs one `requires` per `lemma_unit_preserves_*`.
 22. **An early return pays for the whole contract.** When: an exec fn with a long `ensures` leaves early with the state unchanged and proves it inline. Move: a `proof fn` for that exit, whose ensures are the contract's conjuncts about the state (as the lemma that ends the long path has). `shell::server::Server::part` 6.9M to 5.4M (`lemma_part_none`, dev.sh, seed 0); there an opaque predicate for the newest conjunct had gained 0.1M.
+23. **Take out the arms that add up.** When: `assume(false)` in each arm in turn (move 15) shows that every arm of an exec fn adds its own third of the
+    cost. Move: one lemma per arm, stated over the two states and nothing of the call (`lemma_gated_dropped(o, ..)`, where the state did not change, has one state).
+    `quic::Connection::on_gated_one_b` 5.8M to 4.4M in dev (seed 0; 7.6M on seed 2 before). The end of a long fn is such an arm too: `Server::turn` had 7% of the
+    cap before its closing proof block and 71% after it; the block in `lemma_turn_end` leaves 47%. Not measured: what the lemma's long `requires` costs under other seeds.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
