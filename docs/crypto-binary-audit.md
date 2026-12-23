@@ -990,6 +990,8 @@ cmp $0x80,%r14 | jae
 F crypto::sha256::sha256_work insns=5 jcc=0
 ```
 
+- **2026-12-23, cl-membound2 on phase-cl-membound2 (`mem-pushed-len` and the byte meter over the mem-exact-flag offer), rustc 1.98.1, GNU objdump 2.47.20260726 (the build of the record above).** No crypto source changed and neither did `crates/byteq/src/wipe.rs`. One line of the digests file changed: `X byteq ... byteq::wipe::wipe_prefix`. Read whole (update protocol step 2) and compared with the same symbol in the build of the record above: all 38 instructions and their operands are equal, the `cmovb`, the `cmovne` and the conditional jumps on the public count and length among them. The one difference is a relocation's name, the counter of the `Lanon` constant `panic_bounds_check` is given (70, now 78: byteq's unit has more constants). Every line of crypto's own functions and the shape file are equal. Whole-dump md5 (recipe's command on the gate's units): `b118c6908c8b521d8e22e3d9d9df369c`, that record's. **Clean.** Timing: not re-run (step 4a).
+
 ## Method notes
 
 - Worktree at 8519022, plain build, `ar x`, `objdump -dr --no-show-raw-insn -C`, split per function. Nothing committed; fixes were built in a throwaway copy under the session scratchpad.

@@ -265,7 +265,7 @@ X byteq 4a397c32b7853515c5fd3fd4e6505cc0e98d9a240468ff4216cb9d8701657b28 byteq::
 X byteq 4a397c32b7853515c5fd3fd4e6505cc0e98d9a240468ff4216cb9d8701657b28 byteq::wipe::wipe_u32x8
 X byteq 4a397c32b7853515c5fd3fd4e6505cc0e98d9a240468ff4216cb9d8701657b28 byteq::wipe::wipe_u64x4
 X byteq 7bc34bb40d889026a3ded13e35d8f7d5e28f064261af685fbf2b56c4c4ccd3a3 byteq::wipe::wipe33
-X byteq 8821c3d51e92c287df06bd02f7e21febc3137d12991bb1de79dbd3b96bc31a5d byteq::wipe::wipe_prefix
+X byteq 829c660fdd2851bcabb7f2cfb5ae6426efe23b38c688183dd2a01d02bb36adf4 byteq::wipe::wipe_prefix
 X byteq 97382b7586544b4176fb12e9c03e18190c13d841de0d0ce5567245646af9e3d7 byteq::wipe::wipe128
 X byteq b3cf3b33affc2c2727a8d2c63d3acec62829657b6be32c52c977b1e0645e577b byteq::wipe::wipe176
 X byteq bc88748041f0289bd2cfb2e2d9b7bdc8a79d96751f7605161893c93c2e67476e byteq::wipe::wipe_u32x64
