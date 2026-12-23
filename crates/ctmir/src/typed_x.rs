@@ -863,7 +863,16 @@ fn x_stmt_t(m: &MirCrate, tb: &Tabs, b: &Body, lb: &Vec<bool>, s: &Statement, ou
     !matches!(s.kind, StatementKind::Intrinsic(_))
 }
 
+/// `ini_after` one statement on.
+proof fn lemma_after_one(ini: Set<nat>, ss: Seq<Statement>, n: nat)
+    requires n < ss.len(),
+    ensures ini_after(ini, ss, n + 1) == match ss[n as int].kind { StatementKind::Assign(p, _) => ini_put(ini_after(ini, ss, n), p), _ => ini_after(ini, ss, n) },
+{
+    hide(ini_put);
+}
+
 /// A block's statements meet the rules from `ini`; the locals initialized after them.
+#[verifier::spinoff_prover]
 fn x_stmts_t(m: &MirCrate, tb: &Tabs, b: &Body, lb: &Vec<bool>, ss: &Vec<Statement>, ini: &Vec<bool>) -> (r: Option<Vec<bool>>)
     requires tabs_ok(*m, *tb), lent_is(*b, lb@), ini@.len() == b.locals@.len(),
     ensures r matches Some(out) ==> out@.len() == b.locals@.len() && marks(out@) == ini_after(marks(ini@), ss@, ss@.len())
@@ -873,8 +882,10 @@ fn x_stmts_t(m: &MirCrate, tb: &Tabs, b: &Body, lb: &Vec<bool>, ss: &Vec<Stateme
     hide(marks);
     hide(tabs_ok);
     hide(lent_is);
+    hide(ini_after);
+    hide(ini_put);
     let mut out = ini.clone();
-    proof { assert(out@ =~= ini@); }
+    proof { assert(out@ =~= ini@); assert(ini_after(marks(ini@), ss@, 0) == marks(ini@)) by { reveal_with_fuel(ini_after, 1); } }
     let mut n: usize = 0;
     while n < ss.len()
         invariant
@@ -883,6 +894,7 @@ fn x_stmts_t(m: &MirCrate, tb: &Tabs, b: &Body, lb: &Vec<bool>, ss: &Vec<Stateme
         decreases ss.len() - n,
     {
         if !x_stmt_t(m, tb, b, lb, &ss[n], &mut out) { return None; }
+        proof { lemma_after_one(marks(ini@), ss@, n as nat); }
         n += 1;
     }
     Some(out)
