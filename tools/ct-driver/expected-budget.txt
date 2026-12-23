@@ -65,8 +65,8 @@ cost-rel quic::cid_evict::EvictedCids::is_gone
 cost-rel quic::codec_c::put_long_head_c
 cost-rel quic::codec_c::put_s
 cost-rel quic::codec_c::put_u8
-cost-rel quic::protect_b::short_prefix_c
 cost-rel quic::key_phase::acks_from_e
+cost-rel quic::protect_b::short_prefix_c
 cost-rel quic::recovery::state::helpers::fold_all
 cost-rel quic::recovery::state::helpers::reset_runs
 cost-rel quic::ring::Page::write_new_b
@@ -74,7 +74,6 @@ cost-rel quictls::keys::key_pair_b
 cost-rel quictls::keys::next_keys
 cost-rel quictls::keys::next_secret
 cost-rel quictls::keys::packet_keys_b
-cost-rel quictls::qsg::apply::pair_b
 cost-rel quictls::qsg::kp::derive_next
 cost-rel shell::units_g::draw::among
 cost-rel shell::units_g::draw::clash
@@ -432,11 +431,13 @@ none quic::conn::rx::<impl quic::conn::Connection>::on_datagram_body_b Unsupport
 none quic::conn::rx::<impl quic::conn::Connection>::on_frame_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_frame_rec_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_frames_b Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::on_gated_one_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_packet_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::record_packet Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::validate_hs_path_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_cid_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_crypto_frame_b Unsupported
+none quic::conn::rx_frames::<impl quic::conn::Connection>::on_retire_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_stream_frame_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::store_crypto_b Unsupported
 none quic::conn::rx_rec::sat_cack_r1 Unresolved
@@ -489,6 +490,8 @@ none quic::conn::tx_build::<impl quic::conn::Connection>::build_path_datagram Un
 none quic::conn::tx_build::<impl quic::conn::Connection>::choose_path Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::data_datagram_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_open_b Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::poll_ready Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::poll_run Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_body_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::send_built_b Unsupported
