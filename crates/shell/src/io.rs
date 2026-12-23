@@ -30,7 +30,7 @@ pub const SEC_LEN: usize = 64;
 pub const RAND_POOL: usize = OPEN_LEN + SEC_LEN;
 
 /// One pool of random bytes, public and secret ones apart: two arrays filled by two draws, so that what the kernel is
-/// asked for tells which bytes must stay secret (docs/areas/cl-taintsem.md).
+/// asked for tells which bytes must stay secret (docs/carryovers.tsv sc-ct-taint-sem).
 pub struct Pool {
     pub open: [u8; OPEN_LEN],
     pub sec: [u8; SEC_LEN],

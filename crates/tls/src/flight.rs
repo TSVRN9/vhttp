@@ -56,7 +56,7 @@ impl Drop for Traffic {
 }
 
 /// The secrets are behind a pointer: an event moves without leaving a copy of them, and no byte of an event is a length in
-/// one variant and a secret in another (docs/areas/cl-taintsem.md: no label fits such a byte).
+/// one variant and a secret in another (docs/carryovers.tsv sc-ct-taint-sem: no label fits such a byte).
 /// `Debug` is hand-written below (outside `verus!`): it never prints the traffic secrets.
 #[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub enum TlsEvent {

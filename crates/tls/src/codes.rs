@@ -85,7 +85,7 @@ pub const TLS_RAND_LEN: usize = 96;
 
 /// A handshake's random bytes. The ServerHello random is sent in the clear; the ECDHE scalar never leaves. They are
 /// separate arrays, and drawn apart, so that no byte is a public one on one run and a secret one on another
-/// (docs/areas/cl-taintsem.md).
+/// (docs/carryovers.tsv sc-ct-taint-sem).
 pub struct TlsRand {
     pub hello: [u8; 32],
     pub scalar: [u8; 32],

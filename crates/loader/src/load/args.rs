@@ -124,7 +124,7 @@ pub proof fn lemma_args_in(a: Seq<Seq<u8>>)
 }
 
 /// The operator's files, one for each argument, empty but for the two the arguments name. The program keeps the key file's
-/// octets apart from the rest: nothing public is stored beside them (docs/areas/cl-taintsem.md).
+/// octets apart from the rest: nothing public is stored beside them (docs/carryovers.tsv sc-ct-taint-sem).
 pub open spec fn files_of(args: Seq<Seq<u8>>, cert: Seq<u8>, key: Seq<u8>) -> Seq<Seq<u8>> {
     let a = spec_args(args);
     Seq::new(

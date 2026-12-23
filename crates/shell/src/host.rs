@@ -502,7 +502,7 @@ pub proof fn lemma_allowed_start_err_rejects(argv: Strs, calls: Seq<Call>)
 // =====================================================================================================================
 
 /// `read_file` of the key file. What the reads made in here return is secret: a fn of its own, so that a policy can
-/// name it (docs/areas/cl-taintsem.md).
+/// name it (docs/carryovers.tsv sc-ct-taint-sem).
 fn read_key<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Option<i64>>, Ghost<(i32, Strs)>))
     ensures
         r.0 matches Ok(b) ==> b@ == joined(r.1@.1) && final(h).log() == old(h).log() + file_calls(path@, r.1@.0, r.1@.1),
@@ -1133,7 +1133,7 @@ fn draw_open<S: Sys>(t: &mut Turns<S>, out: &mut [u8; OPEN_LEN], more: &mut [u8;
 }
 
 /// The two pools' secret bytes. What the kernel returns in here is secret: a fn of its own, so that a policy can name
-/// it (docs/areas/cl-taintsem.md).
+/// it (docs/carryovers.tsv sc-ct-taint-sem).
 fn draw_secret<S: Sys>(t: &mut Turns<S>, out: &mut [u8; SEC_LEN], more: &mut [u8; SEC_LEN]) -> (g: Ghost<Seq<u8>>)
     ensures
         final(t).same(old(t)),
