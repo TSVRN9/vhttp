@@ -97,33 +97,20 @@ impl EvictedCids {
     {
     }
 
-    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
-    pub closed spec fn drop_work(&self) -> nat {
-        let EvictedCids { gone: _gone, pending, unacked: _unacked } = *self;
-        // `gone` and `unacked`: `Copy` elements.
-        pending.drop_work() + 2
-    }
-
-    pub proof fn lemma_drop_work(&self)
+    pub fn new(Tracked(b): Tracked<&mut Budget>) -> (r: EvictedCids)
         requires
-            self.wf(),
+            old(b).n() >= c_evicted_new(),
         ensures
-            self.drop_work() == EVICT_RETIRE_CAP + 4,
-    {
-        self.pending.lemma_drop_work();
-    }
-
-    pub fn new() -> (r: EvictedCids)
-        ensures
+            old(b).n() - final(b).n() == c_evicted_new(),
             r.wf(),
             r.owed() == 0,
             r.room_spec(),
             forall|s: u64| !#[trigger] r.gone_spec(s),
     {
         EvictedCids {
-            gone: CapVec::new(EVICT_GONE_CAP),
-            pending: SmallQ::new(EVICT_RETIRE_CAP + 1),
-            unacked: CapVec::new(EVICT_RETIRE_CAP),
+            gone: CapVec::with_slots_b(EVICT_GONE_CAP, Tracked(b)),
+            pending: SmallQ::new(EVICT_RETIRE_CAP + 1, Tracked(b)),
+            unacked: CapVec::with_slots_b(EVICT_RETIRE_CAP, Tracked(b)),
         }
     }
 
@@ -181,7 +168,8 @@ impl EvictedCids {
             forall|x: u64| #[trigger] final(self).gone_spec(x) == (old(self).gone_spec(x) || x == s),
     {
         let ghost g0 = self.gone@;
-        tick(Tracked(bud), EVICT_GONE_CAP as u64 + 2);
+        // The old list's free and the call.
+        tick(Tracked(bud), 2);
         let mut out: CapVec<(u64, u64)> = CapVec::with_slots_b(EVICT_GONE_CAP, Tracked(bud));
         let mut a = s;
         let mut b = s + 1;
@@ -191,15 +179,18 @@ impl EvictedCids {
                 *self == *old(self),
                 g0 == self.gone@,
                 self.wf(),
-                i <= g0.len(),
+                i <= g0.len() <= EVICT_GONE_CAP,
                 out.wf(),
                 out.cap() == EVICT_GONE_CAP,
+                old(bud).n() >= c_retire(),
+                old(bud).n() - bud.n() <= EVICT_GONE_CAP + i + 3,
                 out@.len() <= i,
                 a <= s < b <= VARINT_MAX + 1,
                 forall|j: int| 0 <= j < out@.len() ==> (#[trigger] out@[j]).0 < out@[j].1 <= VARINT_MAX + 1,
                 forall|x: u64| #[trigger] joined(out@, a, b, x) == (in_ranges(g0.take(i as int), x) || x == s),
             decreases g0.len() - i,
         {
+            tick(Tracked(bud), 1);
             let r = *self.gone.index(i);
             let ghost (o0, a0, b0) = (out@, a, b);
             if r.1 == s {
@@ -257,7 +248,8 @@ impl EvictedCids {
             forall|x: u64| x >= rpt ==> #[trigger] final(self).gone_spec(x) == old(self).gone_spec(x),
     {
         let ghost g0 = self.gone@;
-        tick(Tracked(bud), EVICT_GONE_CAP as u64 + 2);
+        // The old list's free and the call.
+        tick(Tracked(bud), 2);
         let mut out: CapVec<(u64, u64)> = CapVec::with_slots_b(EVICT_GONE_CAP, Tracked(bud));
         let mut i: usize = 0;
         while i < self.gone.len()
@@ -268,11 +260,14 @@ impl EvictedCids {
                 i <= g0.len(),
                 out.wf(),
                 out.cap() == EVICT_GONE_CAP,
+                old(bud).n() >= c_retire(),
+                old(bud).n() - bud.n() <= EVICT_GONE_CAP + i + 3,
                 out@.len() <= i,
                 forall|j: int| 0 <= j < out@.len() ==> (#[trigger] out@[j]).0 < out@[j].1 <= VARINT_MAX + 1,
                 forall|x: u64| x >= rpt ==> #[trigger] in_ranges(out@, x) == in_ranges(g0.take(i as int), x),
             decreases g0.len() - i,
         {
+            tick(Tracked(bud), 1);
             let r = *self.gone.index(i);
             proof {
                 lemma_push(g0.take(i as int), r);
@@ -306,17 +301,20 @@ impl EvictedCids {
     }
 
     /// `first` was put in a packet: it now awaits acknowledgment.
-    pub fn commit(&mut self)
+    pub fn commit(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).pending_spec().len() > 0,
+            old(bud).n() >= EVICT_RETIRE_CAP,
         ensures
+            old(bud).n() - final(bud).n() <= EVICT_RETIRE_CAP,
             final(self).wf(),
             final(self).pending_spec() == old(self).pending_spec().drop_first(),
             final(self).unacked_spec() == old(self).unacked_spec().push(old(self).pending_spec()[0]),
             forall|x: u64| #[trigger] final(self).gone_spec(x) == old(self).gone_spec(x),
     {
         let s = self.pending.pop_front();
+        tick(Tracked(bud), 1);
         self.unacked.push(s);
     }
 
@@ -354,9 +352,14 @@ impl EvictedCids {
     }
 }
 
+/// `EvictedCids::new`'s work: its three buffers' slots.
+pub open spec fn c_evicted_new() -> nat {
+    EVICT_GONE_CAP as nat + 2 * EVICT_RETIRE_CAP as nat + 4
+}
+
 /// `retire`'s bound: the ranges scanned, the new list made and filled, the old one freed, and the ring's push.
 pub open spec fn c_retire() -> nat {
-    2 * EVICT_GONE_CAP as nat + 3
+    2 * EVICT_GONE_CAP as nat + 4
 }
 
 /// `EvictedCids::settle`'s bound: the sent list's scan and shift, and a push on the owed list.

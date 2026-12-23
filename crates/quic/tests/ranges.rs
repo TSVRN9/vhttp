@@ -1,4 +1,5 @@
 //! `quic::ranges` (9b2 D10): merged range sets and exact piece sets on `byteq::avl` (re-exported as `quic::avl`).
+use vstd::prelude::Tracked;
 use quic::ranges::{PieceSet, RangeSet};
 use std::collections::BTreeSet;
 
@@ -21,9 +22,9 @@ fn ranges_add_merges() {
 fn ranges_take_first() {
     let mut r = RangeSet::new();
     r.add(0, 600);
-    r.take_first(300);
+    r.take_first(300, Tracked::assume_new());
     assert_eq!(r.to_vec(), vec![(300, 600)]);
-    r.take_first(300);
+    r.take_first(300, Tracked::assume_new());
     assert_eq!(r.to_vec(), vec![]);
     assert_eq!(r.len(), 0);
 }
@@ -31,13 +32,13 @@ fn ranges_take_first() {
 #[test]
 fn pieces_exact() {
     let mut p = PieceSet::new();
-    p.insert_piece(0, 300);
-    p.insert_piece(300, 600);
+    p.insert_piece(0, 300, Tracked::assume_new());
+    p.insert_piece(300, 600, Tracked::assume_new());
     assert_eq!(p.to_vec(), vec![(0, 300), (300, 600)]);
-    assert!(!p.take_piece(0, 600).0);
-    assert!(!p.take_piece(100, 300).0);
+    assert!(!p.take_piece(0, 600, Tracked::assume_new()));
+    assert!(!p.take_piece(100, 300, Tracked::assume_new()));
     assert_eq!(p.to_vec(), vec![(0, 300), (300, 600)]);
-    assert!(p.take_piece(0, 300).0);
+    assert!(p.take_piece(0, 300, Tracked::assume_new()));
     assert_eq!(p.to_vec(), vec![(300, 600)]);
     assert_eq!(p.len(), 1);
 }
@@ -82,7 +83,7 @@ fn ranges_model() {
             2 => {
                 let v = r.to_vec();
                 if let Some(&(a, b)) = v.get(rng.below(v.len() as u64 + 1) as usize) {
-                    r.remove_range(a, b);
+                    r.remove_range(a, b, Tracked::assume_new());
                     for x in a..b {
                         model.remove(&x);
                     }
@@ -91,7 +92,7 @@ fn ranges_model() {
             _ => {
                 if let Some(&(a, b)) = r.to_vec().first() {
                     let k = 1 + rng.below(b - a);
-                    r.take_first(k);
+                    r.take_first(k, Tracked::assume_new());
                     for x in a..a + k {
                         model.remove(&x);
                     }
@@ -105,12 +106,12 @@ fn ranges_model() {
         // Pieces: inserted where no piece meets them, taken only whole.
         let pfree = pieces.iter().all(|&(a, b)| b <= s || e <= a);
         if rng.below(2) == 0 && pfree {
-            p.insert_piece(s, e);
+            p.insert_piece(s, e, Tracked::assume_new());
             pieces.insert((s, e));
         } else {
             let pv = p.to_vec();
             let pick = pv.get(rng.below(pv.len() as u64 + 1) as usize).copied().unwrap_or((s, e));
-            let (hit, _) = p.take_piece(pick.0, pick.1);
+            let hit = p.take_piece(pick.0, pick.1, Tracked::assume_new());
             assert_eq!(hit, pieces.remove(&pick));
         }
         assert_eq!(p.to_vec(), pieces.iter().copied().collect::<Vec<_>>());

@@ -21,7 +21,39 @@ pub enum Output {
 }
 
 impl byteq::capvec::SlotType for Output {
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
+}
 
+impl Output {
+    /// The parts of a write.
+    pub fn into_write(self) -> (r: (u64, Vec<u8>, bool))
+        requires
+            self is StreamWrite,
+        ensures
+            self == (Output::StreamWrite { stream_id: r.0, data: r.1, fin: r.2 }),
+    {
+        // every variant named, none dropped here: a head's or a trailer section's drop would be unpaid
+        match self {
+            Output::StreamWrite { stream_id, data, fin } => (stream_id, data, fin),
+            Output::Request { stream_id, head } => {
+                let _ = core::mem::ManuallyDrop::new(head);
+                (stream_id, Vec::new(), false)
+            },
+            Output::RequestBody { stream_id, data } => {
+                let _ = core::mem::ManuallyDrop::new(data);
+                (stream_id, Vec::new(), false)
+            },
+            Output::RequestEnd { stream_id, trailers } => {
+                let _ = core::mem::ManuallyDrop::new(trailers);
+                (stream_id, Vec::new(), false)
+            },
+            Output::ResetStream { stream_id, .. } => (stream_id, Vec::new(), false),
+            Output::StopSending { stream_id, .. } => (stream_id, Vec::new(), false),
+            Output::CloseConnection { .. } => (0, Vec::new(), false),
+        }
+    }
 }
 
 impl View for Output {

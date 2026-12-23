@@ -54,9 +54,10 @@ pub broadcast proof fn lemma_find_spec<T>(s: Seq<T>, p: spec_fn(T) -> bool)
 pub fn x_ty_kind(m: &MirCrate, t: Ty) -> (r: Option<&TyKind>)
     ensures match r { Some(x) => ty_kind(*m, t) == Some(*x), None => ty_kind(*m, t) is None },
 {
+    if t < m.tys.len() && m.tys[t].id == t { return Some(&m.tys[t].kind); }
     let mut i: usize = 0;
     while i < m.tys.len()
-        invariant i <= m.tys@.len(), forall|l: int| 0 <= l < i ==> (#[trigger] m.tys@[l]).id != t,
+        invariant i <= m.tys@.len(), forall|l: int| 0 <= l < i ==> (#[trigger] m.tys@[l]).id != t, !(t < m.tys@.len() && m.tys@[t as int].id == t),
         decreases m.tys.len() - i,
     {
         if m.tys[i].id == t {
@@ -325,11 +326,32 @@ pub fn x_vec_elem(m: &MirCrate, t: Ty) -> (r: Option<Ty>)
     }
 }
 
-pub fn x_vec_int(m: &MirCrate, t: Ty) -> (r: bool)
-    ensures r == vec_int(*m, t),
+pub fn x_box_elem(m: &MirCrate, t: Ty) -> (r: Option<Ty>)
+    ensures r == box_elem(*m, t),
+{
+    proof { reveal(box_elem); }
+    let a = match x_adt_row(m, t) { Some(a) => a, None => return None };
+    if !a.is_box { return None; }
+    match x_rigid(m, t) {
+        Some(RigidTy::Adt(_, ga)) => if ga.0.len() == 2 {
+            match (&ga.0[0], &ga.0[1]) {
+                (GenericArgKind::Type(e), GenericArgKind::Type(g)) => match x_adt_row(m, *g) {
+                    Some(g) => if bytes_eq(g.name.as_slice(), b"std::alloc::Global") && x_sized(m, *e) { Some(*e) } else { None },
+                    None => None,
+                },
+                _ => None,
+            }
+        } else { None },
+        _ => None,
+    }
+}
+
+pub fn x_vec_flat(m: &MirCrate, t: Ty) -> (r: bool)
+    ensures r == vec_flat(*m, t),
 {
     match x_vec_elem(m, t) {
-        Some(e) => match x_int_ty(m, e) { Some(it) => !matches!(it, CTy::Bool), None => false },
+        Some(e) => (match x_int_ty(m, e) { Some(it) => !matches!(it, CTy::Bool), None => false })
+            || (match x_drop_row(m, e) { Some(d) => d.empty, None => false }),
         None => false,
     }
 }
@@ -405,48 +427,6 @@ pub fn x_tfuel(m: &MirCrate) -> (r: Option<usize>)
     ensures r matches Some(f) ==> f as nat == tfuel(*m),
 {
     if m.tys.len() < usize::MAX { Some(m.tys.len() + 1) } else { None }
-}
-
-pub fn x_sig_ok(m: &MirCrate, b: &Body) -> (r: bool)
-    ensures r ==> sig_ok(*m, *b),
-{
-    let tf = match x_tfuel(m) { Some(f) => f, None => return false };
-    if !(b.arg_count < b.locals.len() && x_ty_free(m, b.locals[0].ty, tf, false)) { return false; }
-    let mut k: usize = 1;
-    while k <= b.arg_count && k < b.locals.len()
-        invariant
-            1 <= k <= b.arg_count + 1, b.arg_count < b.locals@.len(), tf as nat == tfuel(*m),
-            forall|i: int| 1 <= i < k ==> match rigid(*m, #[trigger] b.locals@[i].ty) {
-                Some(RigidTy::Ref(_, p, Mutability::Mut)) => ty_free(*m, p, tfuel(*m), false),
-                _ => ty_free(*m, b.locals@[i].ty, tfuel(*m), false),
-            },
-        decreases b.arg_count + 1 - k,
-    {
-        let t = b.locals[k].ty;
-        let ok = match x_rigid(m, t) {
-            Some(RigidTy::Ref(_, p, Mutability::Mut)) => x_ty_free(m, *p, tf, false),
-            _ => x_ty_free(m, t, tf, false),
-        };
-        if !ok { return false; }
-        k += 1;
-    }
-    true
-}
-
-pub fn x_locals_ok(m: &MirCrate, b: &Body) -> (r: bool)
-    ensures r ==> locals_ok(*m, *b),
-{
-    let tf = match x_tfuel(m) { Some(f) => f, None => return false };
-    let mut k: usize = 0;
-    while k < b.locals.len()
-        invariant k <= b.locals@.len(), tf as nat == tfuel(*m),
-            forall|i: int| 0 <= i < k ==> ty_free(*m, #[trigger] b.locals@[i].ty, tfuel(*m), true),
-        decreases b.locals.len() - k,
-    {
-        if !x_ty_free(m, b.locals[k].ty, tf, true) { return false; }
-        k += 1;
-    }
-    true
 }
 
 /// `unit_like(m, t, fuel, clos) is Some`.
@@ -570,27 +550,64 @@ pub fn x_std_model(m: &MirCrate, key: &[u8], g: &GenericArgs) -> (r: Option<StdF
         assert(pair == is_u64_pair(*m, garg0(*m, *g)));
     }
     let u8_or_pair = u8_ || pair;
-    if bytes_eq(key, b"std::vec::Vec::new") && u8_or_pair { Some(StdFn::VecNew) }
+    let any = e.is_some();
+    if bytes_eq(key, b"std::vec::Vec::new") && any { Some(StdFn::VecNew) }
     else if bytes_eq(key, b"std::vec::Vec::with_capacity") && u8_ { Some(StdFn::VecWithCapacity) }
     else if bytes_eq(key, b"std::vec::from_elem") && u8_ { Some(StdFn::VecFromElem) }
     else if bytes_eq(key, b"std::vec::Vec::truncate") && u8_ { Some(StdFn::VecTruncate) }
     else if bytes_eq(key, b"std::vec::Vec::push") && u8_or_pair { Some(StdFn::VecPush) }
     else if bytes_eq(key, b"std::vec::Vec::extend_from_slice") && u8_ { Some(StdFn::VecExtendFromSlice) }
-    else if bytes_eq(key, b"std::vec::Vec::as_slice") && u8_ { Some(StdFn::VecAsSlice) }
+    else if bytes_eq(key, b"std::vec::Vec::as_slice") && any { Some(StdFn::VecAsSlice) }
     else if bytes_eq(key, b"std::array::<impl [u8; 16]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 32]>::as_slice")
         || bytes_eq(key, b"std::array::<impl [u8; 64]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 128]>::as_slice")
         || bytes_eq(key, b"std::array::<impl [u8; 4]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 5]>::as_slice")
         || bytes_eq(key, b"std::array::<impl [u8; 12]>::as_slice") { Some(StdFn::ArrayAsSlice) }
-    else if bytes_eq(key, b"std::vec::Vec::len") && u8_or_pair { Some(StdFn::VecLen) }
+    else if bytes_eq(key, b"std::vec::Vec::len") && any { Some(StdFn::VecLen) }
     else if bytes_eq(key, b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set")
         || bytes_eq(key, b"<std::vec::Vec<u8> as vest_lib::prelude::VecAdditionalExecFns<u8>>::set") { Some(StdFn::VecSet) }
-    else if bytes_eq(key, b"<std::vec::Vec<(u64, u64)> as std::ops::Index<usize>>::index") { Some(StdFn::VecIndex) }
+    else if x_vec_index_key(key) { Some(StdFn::VecIndex) }
+    else if x_vec_deref_key(key) { Some(StdFn::VecAsSlice) }
     else if bytes_eq(key, b"vstd::slice::slice_subrange") && u8_ { Some(StdFn::SliceSubrange) }
     else if bytes_eq(key, b"vstd::slice::slice_to_vec") && u8_ { Some(StdFn::SliceToVec) }
     else if bytes_eq(key, b"core::num::<impl u32>::wrapping_add") { Some(StdFn::Wrapping(COp::Add, CTy::U32)) }
     else if bytes_eq(key, b"core::num::<impl u64>::wrapping_sub") { Some(StdFn::Wrapping(COp::Sub, CTy::U64)) }
     else if bytes_eq(key, b"core::num::<impl u64>::wrapping_add") { Some(StdFn::Wrapping(COp::Add, CTy::U64)) }
+    else if bytes_eq(key, b"std::boxed::Box::new") { Some(StdFn::BoxNew) }
+    else if x_box_drop_key(key) { Some(StdFn::BoxDrop) }
     else { None }
+}
+
+fn x_key_around(key: &[u8], h: &[u8], t: &[u8]) -> (r: bool)
+    requires h@.len() + t@.len() <= usize::MAX,
+    ensures r == key_around(key@, h@, t@),
+{
+    let n = key.len();
+    n >= h.len() + t.len() && bytes_eq(vstd::slice::slice_subrange(key, 0, h.len()), h)
+        && bytes_eq(vstd::slice::slice_subrange(key, n - t.len(), n), t)
+}
+
+fn x_vec_index_key(key: &[u8]) -> (r: bool)
+    ensures r == vec_index_key(key@),
+{
+    proof { reveal(vec_index_key); }
+    x_key_around(key, b"<std::vec::Vec<", b"> as std::ops::Index<usize>>::index")
+}
+
+fn x_vec_deref_key(key: &[u8]) -> (r: bool)
+    ensures r == vec_deref_key(key@),
+{
+    proof { reveal(vec_deref_key); }
+    x_key_around(key, b"<std::vec::Vec<", b"> as std::ops::Deref>::deref")
+}
+
+pub fn x_box_drop_key(key: &[u8]) -> (r: bool)
+    ensures r == box_drop_key(key@),
+{
+    proof { reveal(box_drop_key); }
+    let (h, t) = (b"<std::boxed::Box<".as_slice(), b"> as std::ops::Drop>::drop".as_slice());
+    let n = key.len();
+    n >= h.len() + t.len() && bytes_eq(vstd::slice::slice_subrange(key, 0, h.len()), h)
+        && bytes_eq(vstd::slice::slice_subrange(key, n - t.len(), n), t)
 }
 
 /// A std-model key at any generic args (an error message only: admitted at others, it is

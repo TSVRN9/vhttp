@@ -31,6 +31,7 @@ verus! {
 
 /// An event of the control stream. SETTINGS carries the fold `pairs_fs` of its pairs (`fs`: the last
 /// SETTINGS_MAX_FIELD_SECTION_SIZE) and the pairs as ghost only (9b5 D17), so applying it is O(1).
+#[derive(Clone, Copy)]
 pub enum UniTokEvent {
     PeerSettings { fs: Option<u64>, pairs: Ghost<Seq<(u64, u64)>> },
     PeerGoaway(u64),
@@ -38,7 +39,9 @@ pub enum UniTokEvent {
 }
 
 impl byteq::capvec::SlotType for UniTokEvent {
-
+    fn dropped() {
+        byteq::budget::flat::<UniTokEvent>()
+    }
 }
 
 impl View for UniTokEvent {
@@ -86,7 +89,7 @@ spec fn one_frame(b: Seq<u8>) -> bool {
 
 
 /// `UniTok::new`'s cost: its two token queues' allocations and `2 * (24 + 16)` zero-filled bytes (ruling R8), the
-/// empty set and the fields, charged by the caller that opens the stream.
+/// empty set and the fields.
 pub open spec fn c_uni_new() -> nat {
     2 * (UNI_TOK_CAP as nat) + 2 * (SETS_TOK_CAP as nat) + 20
 }
@@ -317,7 +320,7 @@ impl UniTok {
     }
 
     /// Drops the stream, charged (R8: frees where values are dropped): its two token queues' buffers and its set's
-    /// nodes, at most 512 (`lemma_mem`: `2 * 24 + 2 * 16 + 40` per node within `uni_bytes_max()`). A constant.
+    /// nodes, one unit each where it is freed, at most 512 (`SetsExec::discard_b`), and what is left of the 512. A constant.
     pub fn discard(self, Tracked(bud): Tracked<&mut Budget>)
         requires
             self.mem_ok(),
@@ -326,13 +329,22 @@ impl UniTok {
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             old(bud).n() - final(bud).n() == c_uni_drop(),
     {
-        tick(Tracked(bud), 2 + 512);
+        tick(Tracked(bud), 2);
+        let UniTok { sets, .. } = self;
+        let c = sets.discard_b(Tracked(bud));
+        if c < 512 {
+            tick(Tracked(bud), 512 - c);
+        }
     }
 
-    /// Two allocations (the token queues, `2 * 24 + 2 * 16` zero-filled bytes) and `UniTok`'s own fields (cost
-    /// `c_uni_new()`, constant, charged by the caller).
-    pub fn new() -> (r: Self)
+    /// Two allocations (the token queues, `2 * 24 + 2 * 16` zero-filled bytes) and `UniTok`'s own fields: `c_uni_new()`.
+    pub fn new(Tracked(bud): Tracked<&mut Budget>) -> (r: Self)
+        requires
+            old(bud).n() >= c_uni_new(),
         ensures
+            old(bud).n() - final(bud).n() == c_uni_new(),
+            final(bud).asked() == old(bud).asked() + r.bytes(),
+            forall|z: nat| z >= 1 ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
             r.wf(),
             r.all() == Seq::<u8>::empty(),
             r.emitted() == Seq::<SpecUniEvent>::empty(),
@@ -342,13 +354,15 @@ impl UniTok {
             r.mem_ok(),
     {
         assert(UNI_TOK_CAP <= byteq::queue::MAX_QUEUE) by (compute);
+        // the fields; each queue ticks its own buffer
+        tick(Tracked(bud), 18);
         let r = UniTok {
             kind: UniKind::Undetermined,
-            buf: ByteQueue::new(UNI_TOK_CAP),
+            buf: ByteQueue::with_slots_b(UNI_TOK_CAP, Tracked(bud)),
             ctrl: CtrlState { settings: false, max_push_id: None, goaway: None },
             skip: 0,
             rem: 0,
-            sets: SetsExec::new(),
+            sets: SetsExec::new(Tracked(bud)),
             done: false,
             all: Ghost(Seq::empty()),
             seen0: Ghost(SeenUni { control: false, encoder: false, decoder: false }),

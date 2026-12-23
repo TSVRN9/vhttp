@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/ring.rs b/crates/quic/src/ring.rs
-index 5b4948c6..bb16ba0d 100644
+index f5a1188..2c18c57 100644
 --- a/crates/quic/src/ring.rs
 +++ b/crates/quic/src/ring.rs
-@@ -1588,7 +1588,8 @@ impl Ring {
+@@ -1860,7 +1860,8 @@ impl Ring {
              lemma_count_le(g.have@);
          }
          let ghost g1 = *g;
@@ -10,5 +10,5 @@ index 5b4948c6..bb16ba0d 100644
 +        // Mutant 9b2-M23: a page holding nothing past `base` is put back, not freed.
 +        if g.held == 0 && false {
              // Dropping `g` frees the page's three buffers.
-             self.slots = Some(v);
-             proof {
+             refill(&mut self.slots, Some(v));
+             tick(Tracked(bud), 3);

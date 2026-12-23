@@ -2,6 +2,7 @@ use crypto::rsa::rsa_pss_sha256_sign;
 use crypto::sha256::sha256;
 use rsa::traits::{PrivateKeyParts, PublicKeyParts};
 use rsa::BoxedUint;
+use vstd::prelude::Tracked;
 
 mod vecdata;
 
@@ -22,7 +23,7 @@ struct Key {
 }
 
 fn sign(k: &Key, msg: &[u8], salt: &[u8]) -> Vec<u8> {
-    rsa_pss_sha256_sign(&k.n, &k.d, msg, salt, vstd::prelude::Ghost::assume_new()).0
+    rsa_pss_sha256_sign(&k.n, &k.d, msg, salt, vstd::prelude::Ghost::assume_new(), Tracked::assume_new()).0
 }
 
 fn key(p_hex: &str, q_hex: &str) -> (Key, rsa::RsaPrivateKey) {
@@ -41,7 +42,7 @@ fn mgf1(seed: &[u8], len: usize) -> Vec<u8> {
     while out.len() < len {
         let mut m = seed.to_vec();
         m.extend_from_slice(&c.to_be_bytes());
-        out.extend_from_slice(&sha256(&m));
+        out.extend_from_slice(&sha256(&m, Tracked::assume_new()));
         c += 1;
     }
     out.truncate(len);
@@ -60,7 +61,7 @@ fn check(p: &str, q: &str, bits: u32) -> Vec<u8> {
     salt2[0] ^= 1;
     assert_ne!(sign(&ours, msg, &salt2), s);
     let pubk = k.to_public_key();
-    pubk.verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg), &s).unwrap();
+    pubk.verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg, Tracked::assume_new()), &s).unwrap();
     // salt recovery from s^e mod n
     let m = rsa::hazmat::rsa_encrypt(&pubk, &BoxedUint::from_be_slice(&s, k.n_bits_precision()).unwrap()).unwrap();
     let be = m.to_be_bytes();
@@ -185,5 +186,5 @@ fn pss_4096_verifies() {
     let msg = b"TLS 1.3, server CertificateVerify";
     let s = sign(&ours, msg, &salt);
     assert_eq!(s.len(), 512);
-    k.to_public_key().verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg), &s).unwrap();
+    k.to_public_key().verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg, Tracked::assume_new()), &s).unwrap();
 }

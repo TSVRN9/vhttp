@@ -1,12 +1,12 @@
 diff --git a/crates/quic/src/conn/close.rs b/crates/quic/src/conn/close.rs
-index c9f0189d..b64747ad 100644
+index b363e79..e38cfc2 100644
 --- a/crates/quic/src/conn/close.rs
 +++ b/crates/quic/src/conn/close.rs
-@@ -241,7 +241,6 @@ impl Connection {
+@@ -242,7 +242,6 @@ impl Connection {
      {
          let now = self.now;
          let none: Vec<u8> = Vec::new();
--        self.close_body(code, false, none.as_slice(), now);
+-        self.close_body(code, false, none, now);
      }
  
      /// Enters the closing state (the first error wins, §11.1) and drops the streams.

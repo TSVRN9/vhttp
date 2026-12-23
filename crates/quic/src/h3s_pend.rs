@@ -1278,7 +1278,7 @@ pub proof fn lemma_feed_reset(
     lemma_outs_no_w(c, h1, es, p, rest.skip(1), outs_view(o1));
 }
 
-/// One entry, on stream `s`, through `on_stop_sending(id, code)`.
+/// One entry, on stream `s`, through `on_stop_sending_b(id, code)`.
 proof fn lemma_feed_stop_one(
     h0: SpecH3,
     h1: SpecH3,
@@ -1311,7 +1311,7 @@ proof fn lemma_feed_stop_one(
     }
 }
 
-/// `on_stop_sending` keeps the link and the batch's invariant, and writes nothing.
+/// `on_stop_sending_b` keeps the link and the batch's invariant, and writes nothing.
 pub proof fn lemma_feed_stop(
     c: SpecConn,
     h0: SpecH3,
@@ -1560,7 +1560,7 @@ pub proof fn lemma_fin_feed_reset(
     }
 }
 
-/// `on_stop_sending(id, code)` keeps `h3s_fin_ok` and the batch's (it changes no FIN), writes nothing on a request
+/// `on_stop_sending_b(id, code)` keeps `h3s_fin_ok` and the batch's (it changes no FIN), writes nothing on a request
 /// stream, and a stream it drops had its FIN seen: drained, and the rest of the batch holds none of its events.
 pub proof fn lemma_fin_feed_stop(
     c: SpecConn,

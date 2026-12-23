@@ -104,7 +104,7 @@ use crate::taint_kind::{k_closed, kflow_ok};
 #[allow(unused_imports)]
 use crate::taint_kind::KTabs;
 #[cfg(verus_keep_ghost)]
-use crate::rel::{fn_path, ghost_adt, root_of, views};
+use crate::rel::{fn_path, ghost_adt, item_root, views};
 #[cfg(verus_keep_ghost)]
 use crate::schema::decode_crate;
 #[cfg(verus_keep_ghost)]
@@ -967,7 +967,7 @@ pub open spec fn ok_params(m: MirCrate, pol: Policy, j: nat) -> Seq<bool> {
 /// Root table entry `(path, okp)`: `path` is root `insts[j]` of dump `ms[y]`, and each parameter `okp` allows is one
 /// `ok_params` allows.
 pub open spec fn root_entry(ms: Seq<MirCrate>, pol: Policy, r: (Seq<u8>, Seq<bool>)) -> bool {
-    exists|y: int, j: nat| 0 <= y < ms.len() && #[trigger] root_of(ms[y], r.0, j) && fn_path(ms[y], j) == r.0
+    exists|y: int, j: nat| 0 <= y < ms.len() && #[trigger] item_root(ms[y], r.0, j) && fn_path(ms[y], j) == r.0
         && inst_body(ms[y], j) is Some && r.1.len() == ok_params(ms[y], pol, j).len()
         && forall|k: int| 0 <= k < r.1.len() && #[trigger] r.1[k] ==> ok_params(ms[y], pol, j)[k]
 }

@@ -1,4 +1,5 @@
-//! T7 (CONN-MEM): the bytes the stream map holds. Per entry: its tree node and its two pending-set nodes, its receiving part's ring (the slot vector
+//! T7 (CONN-MEM): the bytes the stream map holds: its cells, reserved whole when the map is made (`MAP_BYTES`), and per
+//! entry its receiving part's ring (the slot vector
 //! at its capacity and each allocated page's box and buffer, `RecvStream::heap_bytes`) and its sending part's queue
 //! buffer and range nodes (`SendStream::heap_bytes`). `Streams::wf` bounds the sum through the sums it already keeps:
 //! the pages within the connection window plus two per entry, the send reservations within `MAX_SEND_BUFFER`.
@@ -7,15 +8,18 @@ use super::*;
 
 verus! {
 
-/// An entry's tree node (`avl::Node<Entry>`, checked by rustc below).
+/// An entry's cell in the map's slab: its links, its value's slot and its place in the free stack (checked by rustc
+/// below).
 pub const ENTRY_NODE_BYTES: usize = 568;
 
-/// A pending set's node (`avl::Node<()>`, checked by rustc below; ruling POLLC-R1).
+/// A pending set's cell (checked by rustc below; ruling POLLC-R1).
 pub const IX_NODE_BYTES: usize = 32;
 
-/// What every entry holds besides its parts: its node and a node in each pending set (`pend`: each set holds at most
-/// one key per entry, so the three are reserved with it).
+/// What the map reserves per possible entry: its cell and one in each pending set.
 pub const ENTRY_BYTES: usize = ENTRY_NODE_BYTES + 3 * IX_NODE_BYTES;
+
+/// The map's cells, `max_entries()` of `ENTRY_BYTES`, held from `Streams::new` to the map's drop.
+pub const MAP_BYTES: usize = 73_704;
 
 /// The most bytes the entry map holds (`lemma_streams_mem_cap`): per possible entry its node and pending-set nodes, a full slot vector and
 /// `2 · MAX_FLUSH` send nodes; the pages of the connection window plus two per entry; three eighths of
@@ -25,25 +29,29 @@ pub const STREAMS_MEM_CAP: usize = 2_147_848;
 /// `STREAMS_MEM_CAP`'s derivation.
 pub proof fn lemma_streams_mem_cap()
     ensures
-        STREAMS_MEM_CAP as nat == max_entries() * ((ENTRY_BYTES + NP_MAX * SLOT_BYTES + 320) as nat) + ((
+        MAP_BYTES as nat == max_entries() * (ENTRY_BYTES as nat),
+        STREAMS_MEM_CAP as nat == MAP_BYTES as nat + max_entries() * ((NP_MAX * SLOT_BYTES + 320) as nat) + ((
         crate::ring::LOCAL_MAX_DATA as nat) + 2 * (PAGE as nat) * max_entries()) / (PAGE as nat) * page_bytes() + 3
             * (MAX_SEND_BUFFER as nat) / 8,
 {
     assert(MAX_SEND_BUFFER == 0x10_0000) by (compute_only);
-    assert(STREAMS_MEM_CAP as nat == 111nat * (568 + 96 + 258 * 8 + 320) + (0x10_0000nat + 2 * 256 * 111) / 256 * (72 + 256)
+    assert(MAP_BYTES as nat == max_entries() * (ENTRY_BYTES as nat)) by (compute_only);
+    assert(STREAMS_MEM_CAP as nat == MAP_BYTES as nat + 111nat * (258 * 8 + 320) + (0x10_0000nat + 2 * 256 * 111) / 256 * (72 + 256)
         + 3 * 0x10_0000nat / 8) by (compute_only);
 }
 
-/// An entry's bytes: its node, its receiving part's and its sending part's.
+/// The bytes an entry's parts hold: its receiving part's and its sending part's (its cells are `MAP_BYTES`').
 pub(super) open spec fn ent_bytes(e: Entry) -> nat {
     let Entry { id: _, recv, send, queued: _, released: _ } = e;
-    ENTRY_BYTES as nat + match recv {
+    let rh: nat = match recv {
         Some(r) => r.heap_bytes(),
         None => 0,
-    } + match send {
+    };
+    let sh: nat = match send {
         Some(p) => p.heap_bytes(),
         None => 0,
-    }
+    };
+    rh + sh
 }
 
 /// The entries' bytes.
@@ -63,13 +71,13 @@ pub(super) open spec fn parts_wf(e: Entry) -> bool {
     &&& e.send matches Some(p) ==> p.wf()
 }
 
-/// One entry: its node and pending-set nodes, a full slot vector and `2 · MAX_FLUSH` send nodes, `page_bytes()` per `PAGE` of its pages and
+/// One entry's parts: a full slot vector and `2 · MAX_FLUSH` send nodes, `page_bytes()` per `PAGE` of its pages and
 /// three eighths of its reservation.
 proof fn lemma_ent_bytes(e: Entry)
     requires
         parts_wf(e),
     ensures
-        256 * ent_bytes(e) <= 256 * ((ENTRY_BYTES + NP_MAX * SLOT_BYTES + 320) as nat) + page_bytes() * val(e, 3)
+        256 * ent_bytes(e) <= 256 * ((NP_MAX * SLOT_BYTES + 320) as nat) + page_bytes() * val(e, 3)
             + 96 * val(e, 9),
         0 <= val(e, 3),
         0 <= val(e, 9),
@@ -97,7 +105,7 @@ pub(super) proof fn lemma_ents_bytes(s: Seq<Entry>)
     requires
         forall|k: int| 0 <= k < s.len() ==> parts_wf(#[trigger] s[k]),
     ensures
-        256 * ents_bytes(s) <= 256 * s.len() * ((ENTRY_BYTES + NP_MAX * SLOT_BYTES + 320) as nat) + page_bytes()
+        256 * ents_bytes(s) <= 256 * s.len() * ((NP_MAX * SLOT_BYTES + 320) as nat) + page_bytes()
             * sum(s, 3) + 96 * sum(s, 9),
     decreases s.len(),
 {
@@ -109,7 +117,7 @@ pub(super) proof fn lemma_ents_bytes(s: Seq<Entry>)
         lemma_ents_bytes(p);
         assert(s.last() == s[s.len() - 1]);
         lemma_ent_bytes(s.last());
-        let c = (ENTRY_BYTES + NP_MAX * SLOT_BYTES + 320) as nat;
+        let c = (NP_MAX * SLOT_BYTES + 320) as nat;
         assert(256 * p.len() * c + 256 * c == 256 * s.len() * c) by (nonlinear_arith)
             requires
                 p.len() + 1 == s.len(),
@@ -157,7 +165,7 @@ pub(super) proof fn lemma_ents_bytes_remove(s: Seq<Entry>, i: int)
 impl Streams {
     /// T7: the bytes the entry map holds.
     pub closed spec fn heap_bytes(&self) -> nat {
-        // CMEM-R1: every field named; the entry map's bytes are its entries' (`ent_bytes` names an entry's fields).
+        // CMEM-R1: every field named; the entry map's bytes are its cells' and its entries' (`ent_bytes` names an entry's fields).
         let Streams {
             ids: _,
             entries,
@@ -180,7 +188,7 @@ impl Streams {
             q: _,
             cursor: _,
         } = *self;
-        ents_bytes(entries@)
+        MAP_BYTES as nat + ents_bytes(entries@)
     }
 
     /// The rings and the events queued from them share the connection window: a byte handed to an event has left its
@@ -201,8 +209,8 @@ impl Streams {
         requires
             self.wf(),
         ensures
-            self.heap_bytes() == ents_bytes(self.entries@),
-            ents_bytes(self.entries@) <= STREAMS_MEM_CAP as nat,
+            self.heap_bytes() == MAP_BYTES as nat + ents_bytes(self.entries@),
+            MAP_BYTES as nat + ents_bytes(self.entries@) <= STREAMS_MEM_CAP as nat,
     {
         self.lemma_ents_unpolled_cap();
     }
@@ -213,7 +221,7 @@ impl Streams {
             self.wf(),
         ensures
             0 <= self.rx_unpolled(),
-            ents_bytes(self.entries@) + self.rx_unpolled() <= STREAMS_MEM_CAP as nat,
+            MAP_BYTES as nat + ents_bytes(self.entries@) + self.rx_unpolled() <= STREAMS_MEM_CAP as nat,
     {
         self.lemma_wf();
         lemma_entries_bound(*self);
@@ -227,7 +235,7 @@ impl Streams {
         }
         lemma_ents_bytes(s);
         lemma_streams_mem_cap();
-        let c = (ENTRY_BYTES + NP_MAX * SLOT_BYTES + 320) as nat;
+        let c = (NP_MAX * SLOT_BYTES + 320) as nat;
         let w = self.conn_recv_spec().window_spec() as nat;
         assert(w <= 0x10_0000);
         assert(MAX_SEND_BUFFER == 0x10_0000) by (compute_only);
@@ -237,10 +245,10 @@ impl Streams {
             assert(self.conn_counted_spec() <= self.conn_recv_spec().limit_spec());
         }
         assert(sum(s, 3) <= w - u + 2 * 256 * s.len());
-        assert(256 * (ents_bytes(s) + u) <= 256 * (STREAMS_MEM_CAP as nat)) by (nonlinear_arith)
+        assert(256 * (ents_bytes(s) + u) <= 256 * (STREAMS_MEM_CAP as nat - MAP_BYTES as nat)) by (nonlinear_arith)
             requires
                 256 * ents_bytes(s) <= 256 * s.len() * c + page_bytes() * sum(s, 3) + 96 * sum(s, 9),
-                c == 3048,
+                c == 2384,
                 page_bytes() == 328,
                 s.len() <= 111,
                 0 <= u,
@@ -248,12 +256,13 @@ impl Streams {
                 w <= 0x10_0000,
                 0 <= sum(s, 9) <= 0x10_0000,
                 STREAMS_MEM_CAP == 2_147_848,
+                MAP_BYTES == 73_704,
         ;
     }
 }
 
 } // verus!
 
-// T7: the entry node's size, as `ent_bytes` counts it.
-const _: () = assert!(core::mem::size_of::<crate::avl::Node<Entry>>() <= ENTRY_NODE_BYTES);
-const _: () = assert!(core::mem::size_of::<crate::avl::Node<()>>() <= IX_NODE_BYTES);
+// T7: the cells' sizes, as `MAP_BYTES` counts them.
+const _: () = assert!(byteq::avl::slab::LINK_BYTES + core::mem::size_of::<byteq::capvec::Slot<Entry>>() <= ENTRY_NODE_BYTES);
+const _: () = assert!(byteq::avl::slab::LINK_BYTES + core::mem::size_of::<byteq::capvec::Slot<()>>() <= IX_NODE_BYTES);

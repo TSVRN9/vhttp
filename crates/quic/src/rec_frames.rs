@@ -2,6 +2,7 @@
 //! `on_lost_frame` act on. STREAM and CRYPTO keep only their offsets and length (RFC 9000 §13.3: lost data is resent
 //! from the stream's own buffer); PADDING, PING, ACK, PATH_CHALLENGE, PATH_RESPONSE and CONNECTION_CLOSE carry nothing
 //! to repair (§13.3: ACK and PATH_* are not retransmitted as such; CONNECTION_CLOSE is resent by the close state).
+use byteq::list::List;
 use vstd::prelude::*;
 
 use crate::frame::*;
@@ -187,7 +188,7 @@ fn desc_of(f: &Frame) -> (r: Option<RecFrame>)
 }
 
 /// D19: a packet's frames as an exact buffer of descriptors (`SentRecord::rec_ok`), in O(frames).
-pub fn record_frames_b(fs: &[Frame], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<RecFrame>)
+pub fn record_frames_b(fs: &List<Frame>, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<RecFrame>)
     requires
         fs@.len() <= 0x1_0000,
         forall|i: int| 0 <= i < fs@.len() ==> frame_fits(#[trigger] fs@[i]@),
@@ -227,8 +228,7 @@ pub fn record_frames_b(fs: &[Frame], Tracked(b): Tracked<&mut Budget>) -> (r: Ca
     proof {
         assert(vs.take(fs@.len() as int) =~= vs);
     }
-    tick(Tracked(b), (MAX_REC_FRAMES + 1) as u64);
-    let mut r = CapVec::new(n);
+    let mut r = CapVec::with_slots_b(n, Tracked(b));
     let mut j: usize = 0;
     while j < fs.len()
         invariant
@@ -240,7 +240,7 @@ pub fn record_frames_b(fs: &[Frame], Tracked(b): Tracked<&mut Budget>) -> (r: Ca
             r.wf(),
             r.cap() == n,
             r@ == descs(vs.take(j as int)),
-            n0 - b.n() == fs@.len() + MAX_REC_FRAMES + 1 + j,
+            n0 - b.n() == fs@.len() + n + 1 + j,
             n0 >= c_rec_frames(fs@.len()),
         decreases fs@.len() - j,
     {

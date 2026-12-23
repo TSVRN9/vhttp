@@ -40,15 +40,20 @@ pub open spec fn c_frames(fs: Seq<SpecFrame>) -> nat
 
 /// The gate's cost before a packet is processed: its DCID among ours (`LocalCids::is_active`) and the duplicate check
 /// (`RecvPns::is_duplicate`).
-pub open spec fn c_gate() -> nat {
+pub open spec fn c_gate0() -> nat {
     crate::cid::c_lc_find() + c_rp_dup()
+}
+
+/// The gate, then the path the packet admits (`Paths::insert`).
+pub open spec fn c_gate() -> nat {
+    c_gate0() + crate::path::c_path_new()
 }
 
 /// What follows a packet's frames in space `k` (`after_frames_b`): its number's place in the received ranges, the new
 /// burst allowance (RFC 9002 §7.7), the pairs its DCID breaks (`note_peer_used`), an unused CID for its path
 /// (`after_one_rtt`), and for a Handshake packet at most the Initial space's discard.
 pub open spec fn c_record(k: PacketKind) -> nat {
-    c_rp_add() + crate::api::cost::x_rec(0) + c_path_walk() + crate::cid::c_pc_walk() + if k is Handshake {
+    c_rp_add() + crate::api::cost::x_rec(0) + c_path_walk() + crate::cid::c_pc_use() + if k is Handshake {
         c_disc()
     } else {
         0
@@ -70,6 +75,11 @@ pub open spec fn c_plains(ps: Seq<SpecPlain>) -> nat
     } else {
         c_plains(ps.drop_last()) + c_plain(ps.last())
     }
+}
+
+/// The copy of the first packet's DCID (`on_counted_b`): a buffer and at most `MAX_CID_LEN` bytes.
+pub open spec fn c_first() -> nat {
+    21
 }
 
 /// `on_datagram`'s bound: the packets' cost, their buffers freed (`c_pdrop`), the fixed drops and copy (`c_dgfix`), the
@@ -157,7 +167,7 @@ proof fn lemma_plains_unit(ps: Seq<SpecPlain>)
         lemma_plains_unit(ps.drop_last());
         lemma_frames_unit(p.frames);
         crate::api::cost::lemma_rec_cost_values();
-        assert(1 + c_gate() + c_rp_add() + crate::api::cost::x_rec(0) + c_path_walk() + crate::cid::c_pc_walk() + c_disc() <= c_unit()) by (compute);
+        assert(1 + c_gate() + c_rp_add() + crate::api::cost::x_rec(0) + c_path_walk() + crate::cid::c_pc_use() + c_disc() <= c_unit()) by (compute);
         assert(c_unit() * (plains_load(ps.drop_last()) + (1 + frames_load(p.frames))) == c_unit() * plains_load(
             ps.drop_last(),
         ) + c_unit() + c_unit() * frames_load(p.frames)) by (nonlinear_arith);
@@ -176,13 +186,13 @@ pub proof fn lemma_dgram_load(ps: Seq<SpecPlain>)
 /// `on_datagram_b`'s budget fits `ConnApi::on_datagram`'s.
 pub proof fn lemma_dgram_fits(ps: Seq<SpecPlain>)
     ensures
-        c_dgram(ps) + c_open() <= crate::api::cost::x_conn(plains_load(ps)),
+        c_dgram(ps) + c_open() <= crate::api::cost::x_conn_rx(plains_load(ps)),
 {
     lemma_dgram_load(ps);
     crate::api::cost::lemma_conn_cost_values();
     crate::streams::lemma_map_costs();
     let load = plains_load(ps);
-    assert(c_unit() * load + 4 * load <= 0x4_0000 * load) by (nonlinear_arith)
+    assert(c_unit() * load + 4 * load <= 0x4700 * load) by (nonlinear_arith)
         requires
             c_unit() == 18_000,
     ;

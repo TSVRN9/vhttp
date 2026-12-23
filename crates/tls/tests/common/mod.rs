@@ -455,7 +455,7 @@ pub fn config_of(chains: Vec<(Vec<Vec<u8>>, Vec<u16>, tls::config::SigningKey)>)
         keys[i] = key;
         v.push(tls::config::CertChain { der, chain_schemes, key: vstd::prelude::Ghost::assume_new() });
     }
-    tls::config::build_config(v, keys).0
+    tls::config::build_config(&v, keys, vstd::prelude::Tracked::assume_new()).ok()
 }
 
 /// One chain per `(key, chain_schemes)`, each a placeholder 2-byte DER (not `key_wf`).
@@ -478,7 +478,7 @@ pub fn rsa_key() -> tls::config::RsaKey {
 }
 
 fn rsa_octets(n: &[u8], d: &[u8]) -> tls::config::RsaKey {
-    let of = |s| byteq::octets::Octets::of(s).0;
+    let of = |s| byteq::octets::Octets::of(s, vstd::prelude::Tracked::assume_new());
     tls::config::RsaKey { n: of(n), d: of(d), ks: vstd::prelude::Ghost::assume_new() }
 }
 

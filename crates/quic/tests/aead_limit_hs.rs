@@ -14,10 +14,10 @@ use vstd::prelude::Tracked;
 fn at(kind: PacketKind, next: u64) -> Connection {
     let first = || PlainPacket {
         kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
-        frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+        frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }].into(),
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()].into(), None, 0, &rnd(1), Tracked::assume_new());
     c.crypto_write_b(kind, &[7; 90], Tracked::assume_new());
     c.skip_pns_for_test(kind, next);
     c

@@ -25,7 +25,9 @@ impl Node {
 }
 
 impl SlotType for Node {
-
+    fn dropped() {
+        byteq::budget::flat::<Node>()
+    }
 }
 
 /// The octets a node's slot takes (rustc checks it, at the end of this file).

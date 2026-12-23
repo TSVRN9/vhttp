@@ -1,11 +1,12 @@
 //! QUIC transport parameters (RFC 9000 §7.4, §18): the client's, as a server receives them,
 //! and the server's own.
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 use wire::varint::*;
 
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+use byteq::list::copied;
 use h3::frame::put_varint_c;
 use h3::frame::ids_have_dup;
 #[cfg(verus_keep_ghost)]
@@ -44,35 +45,7 @@ pub struct TransportParams {
 }
 
 impl TransportParams {
-    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
-    pub open spec fn drop_work(&self) -> nat {
-        let TransportParams {
-            original_destination_connection_id: _odcid,
-            max_idle_timeout: _,
-            stateless_reset_token: _,
-            max_udp_payload_size: _,
-            initial_max_data: _,
-            initial_max_stream_data_bidi_local: _,
-            initial_max_stream_data_bidi_remote: _,
-            initial_max_stream_data_uni: _,
-            initial_max_streams_bidi: _,
-            initial_max_streams_uni: _,
-            ack_delay_exponent: _,
-            max_ack_delay: _,
-            disable_active_migration: _,
-            active_connection_id_limit: _,
-            initial_source_connection_id: _iscid,
-            retry_source_connection_id: _rscid,
-        } = *self;
-        // `original_destination_connection_id`
-        1
-        // `initial_source_connection_id`
-        + 1
-        // `retry_source_connection_id`
-        + 1
-    }
-
-    /// The heap bytes it owns, a term per buffer, each at its length (premise (vi)); no `..`, as `drop_work`.
+    /// The heap bytes it owns, a term per buffer, each at its length (premise (vi)): no `..`, so a new field fails to compile until it has one.
     pub open spec fn mem_len(&self) -> nat {
         let TransportParams {
             original_destination_connection_id: odcid,
@@ -1525,8 +1498,11 @@ pub fn default_transport_params() -> (r: TransportParams)
 }
 
 /// `rfc_tp_value`: `t` with known parameter `id` set from `v`.
-pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: (Option<TransportParams>, Ghost<nat>))
+pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<TransportParams>, Ghost<nat>))
+    requires
+        old(bud).n() >= 32,
     ensures
+        old(bud).n() - final(bud).n() <= r.1@,
         match r.0 {
             Some(t2) => rfc_tp_value(id, v@, t@) == Some(t2@),
             None => rfc_tp_value(id, v@, t@) is None,
@@ -1586,24 +1562,24 @@ pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: (Option<Tra
         if v.len() != RESET_TOKEN_LEN {
             return (None, Ghost(0));
         }
-        let mut k = [0u8; 16];
-        k.copy_from_slice(v);
+        let k = byteq::paid::sixteen(v, 0);
+        assert(k@ =~= v@);
         t.stateless_reset_token = Some(k);
     } else if id == TP_ORIGINAL_DESTINATION_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
             return (None, Ghost(0));
         }
-        t.original_destination_connection_id = Some(slice_to_vec(v));
+        t.original_destination_connection_id = Some(copied(v, Tracked(bud)));
     } else if id == TP_INITIAL_SOURCE_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
             return (None, Ghost(0));
         }
-        t.initial_source_connection_id = Some(slice_to_vec(v));
+        t.initial_source_connection_id = Some(copied(v, Tracked(bud)));
     } else if id == TP_RETRY_SOURCE_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
             return (None, Ghost(0));
         }
-        t.retry_source_connection_id = Some(slice_to_vec(v));
+        t.retry_source_connection_id = Some(copied(v, Tracked(bud)));
     } else {
         return (None, Ghost(0));
     }
@@ -1612,10 +1588,13 @@ pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: (Option<Tra
 }
 
 /// `rfc_tp_apply`: one parameter applied to `t`, with the new seen-mask.
-pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams, seen: u32) -> (r: (Option<
+pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams, seen: u32, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<
     (TransportParams, u32),
 >, Ghost<nat>))
+    requires
+        old(bud).n() >= 32,
     ensures
+        old(bud).n() - final(bud).n() <= r.1@,
         r.1@ <= 32,
         match r.0 {
             Some((t2, seen2)) => rfc_tp_apply(id, v@, from_client, t@, seen) == Some(
@@ -1635,7 +1614,7 @@ pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams,
         == TP_ORIGINAL_DESTINATION_CONNECTION_ID || id == TP_STATELESS_RESET_TOKEN)) {
         return (None, Ghost(0));
     }
-    let (r, w) = tp_value(id, v, t);
+    let (r, w) = tp_value(id, v, t, Tracked(bud));
     match r {
         Some(t2) => (Some((t2, seen | bit)), w),
         None => (None, w),
@@ -1649,8 +1628,11 @@ pub open spec fn c_tp_whole(n: nat) -> nat {
 }
 
 /// A peer's transport parameters extension value, parsed whole (a connection parses it as it arrives: `tp_exec`); a server passes `from_client = true`.
-pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: (Result<TransportParams, u64>, Ghost<nat>))
+pub fn parse_transport_params(b: &[u8], from_client: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: (Result<TransportParams, u64>, Ghost<nat>))
+    requires
+        old(bud).n() >= c_tp_whole(b@.len()),
     ensures
+        old(bud).n() - final(bud).n() <= r.1@,
         match r.0 {
             Ok(t) => rfc_transport_params(b@, from_client) == Ok::<SpecTp, u64>(t@),
             Err(e) => rfc_transport_params(b@, from_client) == Err::<SpecTp, u64>(e),
@@ -1683,6 +1665,8 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: (Result<Transp
             2 * unk@.len() <= p,
             hf == b@.len() / 2,
             work <= hf + 1 + 25 * p,
+            old(bud).n() >= c_tp_whole(b@.len()),
+            old(bud).n() - bud.n() <= work,
             rfc_transport_params(b@, from_client) == rfc_tp_from(
                 b@,
                 p as int,
@@ -1693,14 +1677,16 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: (Result<Transp
             ),
         decreases b.len() - p,
     {
-        let (x, Ghost(w1)) = varint_at(b, p);
-        let (n1, id) = match x {
+        // a varint: no loop, at most 8 bytes read
+        let ghost w1: nat = 8;
+        let (n1, id) = match varint_at(b, p) {
             Some(x) => x,
             // `unk` drops on every error: its slots and its free
             None => return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work + w1 + hf + 1)),
         };
         let q = p + n1;
-        let (x, Ghost(w2)) = varint_at(b, q);
+        let x = varint_at(b, q);
+        let ghost w2: nat = 8;
         proof {
             // the two varints and the push
             work = work + w1 + w2 + 1;
@@ -1715,7 +1701,7 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: (Result<Transp
         }
         let s = r + len as usize;
         let v = slice_subrange(b, r, s);
-        let (x, Ghost(wa)) = tp_apply(id, v, from_client, t, seen);
+        let (x, Ghost(wa)) = tp_apply(id, v, from_client, t, seen, Tracked(bud));
         proof {
             work = work + wa;
         }

@@ -1,12 +1,12 @@
 diff --git a/crates/shell/src/server.rs b/crates/shell/src/server.rs
-index fc9e4f50b..d7078a3c8 100644
+index 3e2ad2f..61ba835 100644
 --- a/crates/shell/src/server.rs
 +++ b/crates/shell/src/server.rs
-@@ -333,7 +333,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
-             Tracked(&mut b),
-         );
-         // the turn's randomness is done with (tr-43)
+@@ -243,7 +243,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
+         // the wipes below, a unit a byte
+         tick(Tracked(b), 627);
+         // the pool and the copies of the route and Retry keys are done with (tr-43)
 -        wipe579(&mut pool);
-         assert(pool@ == zeroed(579));
-         let ghost v3 = u.view();
-         let ghost b3 = b.n();
+         wipe16(&mut key);
+         wipe32(&mut rkey);
+         assert(pool@ == zeroed(579) && key@ == zeroed(16) && rkey@ == zeroed(32));

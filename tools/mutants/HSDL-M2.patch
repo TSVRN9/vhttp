@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index 8a2f0926..c3c7d081 100644
+index 234c655..e8b29fb 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -1054,7 +1054,7 @@ impl Connection {
+@@ -1030,7 +1030,7 @@ impl Connection {
          proof { reveal(parts::wf_parts); }
          let mi = self.idle_deadline();
          // The handshake's deadline, before it completes.
 -        let m0 = earlier(mi, if self.complete { None } else { Some(self.hs_dl) });
 +        let m0 = mi;
-         let m1 = earlier(m0, self.ack_deadline_of(PacketKind::Initial));
-         let m2 = earlier(m1, self.ack_deadline_of(PacketKind::Handshake));
-         let m3 = earlier(m2, self.ack_deadline_of(PacketKind::OneRtt));
+         let m1 = earlier(m0, self.ack_deadline_of(PacketKind::Initial, Tracked(bud)));
+         let m2 = earlier(m1, self.ack_deadline_of(PacketKind::Handshake, Tracked(bud)));
+         let m3 = earlier(m2, self.ack_deadline_of(PacketKind::OneRtt, Tracked(bud)));

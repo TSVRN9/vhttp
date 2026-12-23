@@ -1,10 +1,10 @@
 diff --git a/crates/tls/src/flight_s.rs b/crates/tls/src/flight_s.rs
-index cf2bde381..78710fcd7 100644
+index f0b41f2..976725f 100644
 --- a/crates/tls/src/flight_s.rs
 +++ b/crates/tls/src/flight_s.rs
-@@ -1294,7 +1294,6 @@ fn flight_rest_b(
-     flight_events_b(peer_tp, sh, &hs, data, &c_ap, &s_ap, evs, Tracked(b));
+@@ -1370,7 +1370,6 @@ fn flight_rest_b(
      // The events own copies of the secrets they carry; the schedule's and the key exchange's are forgotten here.
+     tick(Tracked(b), K_WIPES);
      wipe32(&mut c_ap);
 -    wipe32(&mut s_ap);
      wipe_kx_b(&mut hs, &mut z);

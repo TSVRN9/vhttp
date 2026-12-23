@@ -1,0 +1,275 @@
+# What the unverified adapters do, fn by fn: every fn of crates/os (the shipped server's lib and bin) and of
+# tools/ct-front. `ct-front fwd=` prints this from their MIR and fails on any difference; it is proved that every run of
+# a fn makes exactly the calls its section shows, in order, with these arguments, and returns what it shows
+# (crates/ctmir/src/fwd.rs, whose header states the model). Read each section against the doc of the method it implements:
+# `Sys` in crates/shell/src/sys.rs, `Os` in crates/ctmir/src/fmain.rs, and the man page or std's docs for the calls out.
+#   p1, p2 ..      the parameters (p1 is `self` in a method); r0, r1 .. what call 0, 1 .. returned
+#   x.1  (x as #1) x[2]  field 1, x seen as its variant 1, element 2;  T#1(..) variant 1 of T, built here
+#   (*p)           what the reference p points to; &x a reference to x, &mut x one to what an argument points to
+#   &mut#0/2 x, &raw#0/2 x, &raw mut#0/2 x   the address of the run's first lent local, taken after 2 calls (r0, r1), when it held x;
+#                  #0 names the local, so two loans of one local share it. That no call from r2 to this one wrote x is to be seen here
+#   #0@r5          what that local holds once call 5 is back: a call may write through any address lent before it
+#   (x: i32 as i64)  x, an i32, as an i64;  1+2:16 a constant of 16 bytes, its two halves
+#   7:4            the number 7, 4 bytes wide (a bool is 0:1 or 1:1); cast(x) unsized or pointer-cast; len(x) a slice's length
+#   match x        one case per value, `else` the rest; tag(x: T) is the discriminant of x, a T: Option 0 None, 1 Some; Result 0 Ok, 1 Err
+#   never returns  no way back is compiled in. Any other call may also not return (a panic): then only drops follow.
+# To change an adapter: change it, read the difference ct-check prints, and edit this file. `#` lines are not compared.
+#
+# every argument but the program's name, as bytes
+fn <ct_front::Std as ctmir::fmain::Os>::args
+ r0 = std::env::args_os()
+ r1 = <std::env::ArgsOs as std::iter::Iterator>::skip(r0, 1:8)
+ r2 = <std::iter::Skip<std::env::ArgsOs> as std::iter::Iterator>::map::<std::vec::Vec<u8>, fn(std::ffi::OsString) -> std::vec::Vec<u8> {<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::into_vec}>(r1, fn <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::into_vec)
+ r3 = <std::iter::Map<std::iter::Skip<std::env::ArgsOs>, fn(std::ffi::OsString) -> std::vec::Vec<u8> {<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::into_vec}> as std::iter::Iterator>::collect::<std::vec::Vec<std::vec::Vec<u8>>>(r2)
+ return r3
+#
+# stderr is unbuffered: no flush
+fn <ct_front::Std as ctmir::fmain::Os>::err
+ r0 = std::io::stderr()
+ r1 = <std::vec::Vec<u8> as std::ops::Deref>::deref(p2)
+ r2 = <std::io::Stderr as std::io::Write>::write_all(&mut#0/1 r0, r1)
+ r3 = ct_front::why::<()>(r2)
+ return r3
+#
+# all of p2 to stdout, then a flush; the first failure is the result
+fn <ct_front::Std as ctmir::fmain::Os>::out
+ r0 = std::io::stdout()
+ r1 = <std::vec::Vec<u8> as std::ops::Deref>::deref(p2)
+ r2 = <std::io::Stdout as std::io::Write>::write_all(&mut#0/1 r0, r1)
+ match tag(r2: std::result::Result)
+  0
+   r3 = <std::io::Stdout as std::io::Write>::flush(&mut#0/3 #0@r2)
+   r4 = ct_front::why::<()>(r3)
+   return r4
+  1
+   r3 = ct_front::why::<()>(r2)
+   return r3
+  else
+   unreachable
+#
+# the file named by the bytes p2
+fn <ct_front::Std as ctmir::fmain::Os>::read
+ r0 = <std::vec::Vec<u8> as std::ops::Deref>::deref(p2)
+ r1 = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(r0)
+ r2 = std::fs::read::<&std::ffi::OsStr>(r1)
+ r3 = ct_front::why::<std::vec::Vec<u8>>(r2)
+ return r3
+#
+# the file named by the bytes p2, contents p3
+fn <ct_front::Std as ctmir::fmain::Os>::write
+ r0 = <std::vec::Vec<u8> as std::ops::Deref>::deref(p2)
+ r1 = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(r0)
+ r2 = std::fs::write::<&std::ffi::OsStr, &std::vec::Vec<u8>>(r1, p3)
+ r3 = ct_front::why::<()>(r2)
+ return r3
+#
+# every argument but the program's name, as bytes
+fn <os::Os as shell::sys::Sys>::args
+ r0 = std::env::args_os()
+ r1 = <std::env::ArgsOs as std::iter::Iterator>::skip(r0, 1:8)
+ r2 = <std::iter::Skip<std::env::ArgsOs> as std::iter::Iterator>::map::<std::vec::Vec<u8>, fn(std::ffi::OsString) -> std::vec::Vec<u8> {<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::into_vec}>(r1, fn <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::into_vec)
+ r3 = <std::iter::Map<std::iter::Skip<std::env::ArgsOs>, fn(std::ffi::OsString) -> std::vec::Vec<u8> {<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::into_vec}> as std::iter::Iterator>::collect::<std::vec::Vec<std::vec::Vec<u8>>>(r2)
+ return r3
+#
+# bind(p2, the bytes of p3, p4 cut to the 28 they are)
+fn <os::Os as shell::sys::Sys>::bind
+ r0 = core::slice::<impl [u8]>::as_ptr(cast(p3))
+ r1 = std::ptr::const_ptr::<impl *const u8>::cast::<libc::sockaddr>(r0)
+ r2 = <usize as std::cmp::Ord>::min(p4, 28:8)
+ r3 = libc::bind(p2, r1, (r2: usize as u32))
+ r4 = os::res((r3: i32 as i64))
+ return r4
+#
+# clock_gettime(CLOCK_MONOTONIC = 1): the struct's two fields, tv_sec and tv_nsec, as the call left them
+fn <os::Os as shell::sys::Sys>::clock
+ r0 = libc::clock_gettime(1:4, &raw mut#0/0 0+0:16)
+ return (#0@r0.0, #0@r0.1)
+#
+# close(p2)
+fn <os::Os as shell::sys::Sys>::close_fd
+ r0 = libc::close(p2)
+ r1 = os::res((r0: i32 as i64))
+ return r1
+#
+# exits with p2
+fn <os::Os as shell::sys::Sys>::exit
+ std::process::exit(p2) never returns
+#
+# getrandom(p2, its 256 bytes, no flags)
+fn <os::Os as shell::sys::Sys>::getrandom
+ r0 = core::slice::<impl [u8]>::as_mut_ptr(cast(p2))
+ r1 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r0)
+ r2 = libc::getrandom(r1, 256:8, 0:4)
+ r3 = os::res((r2: isize as i64))
+ return r3
+#
+# open(p2 and a zero byte, O_RDONLY = 0 | O_CLOEXEC = 0x80000); -2 (ENOENT) when p2 has a zero byte itself
+fn <os::Os as shell::sys::Sys>::open
+ r0 = std::vec::Vec::<u8>::as_slice(p2)
+ r1 = std::slice::<impl [&[u8]]>::concat::<u8>(cast(&[r0, cast(&"\x00")]))
+ r2 = <std::vec::Vec<u8> as std::ops::Deref>::deref(&r1)
+ r3 = std::ffi::CStr::from_bytes_with_nul(r2)
+ match tag(r3: std::result::Result)
+  0
+   r4 = std::ffi::CStr::as_ptr((r3 as #0).0)
+   r5 = libc::open(r4, 524288:4)
+   r6 = os::res((r5: i32 as i64))
+   drop r1
+   return r6
+  1
+   drop r1
+   return 18446744073709551614:8
+  else
+   unreachable
+#
+# read(p2, p3, its 4096 bytes)
+fn <os::Os as shell::sys::Sys>::read
+ r0 = core::slice::<impl [u8]>::as_mut_ptr(cast(p3))
+ r1 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r0)
+ r2 = libc::read(p2, r1, 4096:8)
+ r3 = os::res((r2: isize as i64))
+ return r3
+#
+# recvmsg(p2, msghdr, MSG_DONTWAIT = 0x40). msghdr is (0 name, 1 namelen, 2 iov, 3 iovlen, 4 control, 5 controllen, 6 flags):
+# the name is p4 with its 28 bytes, one iovec, p3 with its 65535, and control is p5 with its 40. The two lengths come back
+# as the kernel left them
+fn <os::Os as shell::sys::Sys>::recvmsg
+ r0 = core::slice::<impl [u8]>::as_mut_ptr(cast(p3))
+ r1 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r0)
+ r2 = core::slice::<impl [u8]>::as_mut_ptr(cast(p4))
+ r3 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r2)
+ r4 = core::slice::<impl [u8]>::as_mut_ptr(cast(p5))
+ r5 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r4)
+ r6 = libc::recvmsg(p2, &raw mut#1/6 libc::msghdr#0(r3, 28:4, &raw mut#0/4 libc::iovec#0(r1, 65535:8), 1:8, r5, 40:8, 0:4), 64:4)
+ r7 = os::res((r6: isize as i64))
+ return (r7, (#1@r7.1: u32 as usize), #1@r7.5)
+#
+# sendmsg(p2, msghdr, no flags): the name is p4, p5 long, one iovec, p3 with its length, and control is p6, p7 long; p5 and p7
+# are cut to the arrays' 28 and 40
+fn <os::Os as shell::sys::Sys>::sendmsg
+ r0 = core::slice::<impl [u8]>::as_ptr(p3)
+ r1 = std::ptr::const_ptr::<impl *const u8>::cast_mut(r0)
+ r2 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r1)
+ r3 = core::slice::<impl [u8]>::as_ptr(cast(p4))
+ r4 = std::ptr::const_ptr::<impl *const u8>::cast_mut(r3)
+ r5 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r4)
+ r6 = <usize as std::cmp::Ord>::min(p5, 28:8)
+ r7 = core::slice::<impl [u8]>::as_ptr(cast(p6))
+ r8 = std::ptr::const_ptr::<impl *const u8>::cast_mut(r7)
+ r9 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r8)
+ r10 = <usize as std::cmp::Ord>::min(p7, 40:8)
+ r11 = libc::sendmsg(p2, &raw#1/11 libc::msghdr#0(r5, (r6: usize as u32), &raw mut#0/7 libc::iovec#0(r2, len(p3)), 1:8, r9, r10, 0:4), 0:4)
+ r12 = os::res((r11: isize as i64))
+ return r12
+#
+# setsockopt(p2, p3, p4, p5's address, its size)
+fn <os::Os as shell::sys::Sys>::setsockopt
+ r0 = std::mem::size_of_val::<i32>(&p5)
+ r1 = std::ptr::const_ptr::<impl *const i32>::cast::<libc::c_void>(&raw#0/1 p5)
+ r2 = libc::setsockopt(p2, p3, p4, r1, (r0: usize as u32))
+ r3 = os::res((r2: i32 as i64))
+ return r3
+#
+# sigaction(p2, null, the old action): its field 0 is the handler, sa_sigaction
+fn <os::Os as shell::sys::Sys>::sigaction
+ r0 = std::mem::zeroed::<libc::sigaction>()
+ r1 = std::ptr::null::<libc::sigaction>()
+ r2 = libc::sigaction((p2: u64 as i32), r1, &raw mut#0/2 r0)
+ r3 = os::res((r2: i32 as i64))
+ return (r3, (#0@r3.0: usize as u64))
+#
+# syscall(SYS_rt_sigprocmask = 14, SIG_BLOCK = 0, p2's address, null, 8): the kernel's signal set is 8 bytes
+fn <os::Os as shell::sys::Sys>::sigblock
+ r0 = std::ptr::null::<u64>()
+ r1 = libc::syscall(14:8, 0:4, &raw#0/0 p2, r0, 8:8)
+ r2 = os::res(r1)
+ return r2
+#
+# syscall(SYS_signalfd4 = 289, -1, p2's address, 8, SFD_CLOEXEC = 0x80000)
+fn <os::Os as shell::sys::Sys>::signalfd
+ r0 = libc::syscall(289:8, 4294967295:4, &raw#0/0 p2, 8:8, 524288:4)
+ r1 = os::res(r0)
+ return r1
+#
+# socket(p2, SOCK_DGRAM = 2 | SOCK_CLOEXEC = 0x80000, 0)
+fn <os::Os as shell::sys::Sys>::socket
+ r0 = libc::socket(p2, 524290:4, 0:4)
+ r1 = os::res((r0: i32 as i64))
+ return r1
+#
+# ppoll(two pollfds, 2, the timeout, null). pollfd is (0 fd, 1 events, 2 revents): p2 and p3, each for POLLIN = 1. The timeout is
+# null when p4 is None, else p4's (seconds, nanoseconds)
+fn <os::Os as shell::sys::Sys>::wait
+ r0 = std::option::Option::<(i64, i64)>::unwrap_or(p4, 0+0:16)
+ r1 = std::option::Option::<(i64, i64)>::is_some(&p4)
+ match r1
+  0
+   r2 = std::ptr::null::<libc::timespec>()
+   r3 = std::ptr::mut_ptr::<impl *mut [libc::pollfd; 2]>::cast::<libc::pollfd>(&raw mut#0/3 [libc::pollfd#0(p2, 1:2, 0:2), libc::pollfd#0(p3, 1:2, 0:2)])
+   r4 = std::ptr::null::<libc::sigset_t>()
+   r5 = libc::ppoll(r3, 2:8, r2, r4)
+   r6 = os::res((r5: i32 as i64))
+   return (r6, #0@r6[0].2, #0@r6[1].2)
+  else
+   r2 = std::ptr::mut_ptr::<impl *mut [libc::pollfd; 2]>::cast::<libc::pollfd>(&raw mut#1/2 [libc::pollfd#0(p2, 1:2, 0:2), libc::pollfd#0(p3, 1:2, 0:2)])
+   r3 = std::ptr::null::<libc::sigset_t>()
+   r4 = libc::ppoll(r2, 2:8, &raw#0/2 libc::timespec#0(r0.0, r0.1), r3)
+   r5 = os::res((r4: i32 as i64))
+   return (r5, #1@r5[0].2, #1@r5[1].2)
+#
+# write(p2, p3, its length)
+fn <os::Os as shell::sys::Sys>::write
+ r0 = core::slice::<impl [u8]>::as_ptr(p3)
+ r1 = std::ptr::const_ptr::<impl *const u8>::cast::<libc::c_void>(r0)
+ r2 = libc::write(p2, r1, len(p3))
+ r3 = os::res((r2: isize as i64))
+ return r3
+#
+# exits with the code `main_x` returned
+fn ct_front::main
+ r0 = ctmir::fmain::main_x::<ct_front::Std>(ct_front::Std)
+ r1 = std::convert::num::<impl std::convert::From<u8> for i32>::from(r0.0)
+ std::process::exit(r1) never returns
+#
+# the error as text; `Ok` as it is
+fn ct_front::why::<()>
+ match tag(p1: std::result::Result)
+  0
+   return std::result::Result#0((p1 as #0).0)
+  1
+   r0 = <std::io::Error as std::string::ToString>::to_string(&(p1 as #1).0)
+   r1 = std::string::String::into_bytes(r0)
+   drop (p1 as #1).0
+   return std::result::Result#1(r1)
+  else
+   unreachable
+#
+fn ct_front::why::<std::vec::Vec<u8>>
+ match tag(p1: std::result::Result)
+  0
+   return std::result::Result#0((p1 as #0).0)
+  1
+   r0 = <std::io::Error as std::string::ToString>::to_string(&(p1 as #1).0)
+   r1 = std::string::String::into_bytes(r0)
+   drop (p1 as #1).0
+   return std::result::Result#1(r1)
+  else
+   unreachable
+#
+# exits with `program`'s code
+fn os::main
+ r0 = shell::host::program::<os::Os>(os::Os)
+ std::process::exit(r0.0) never returns
+#
+# -1, libc's one failure value: errno negated (EIO = 5 should std give none), else p1
+fn os::res
+ match p1
+  18446744073709551615
+   r0 = std::io::error::<impl std::io::Error>::last_os_error()
+   r1 = std::io::Error::raw_os_error(&r0)
+   r2 = std::option::Option::<i32>::unwrap_or(r1, 5:4)
+   r3 = core::num::<impl i64>::wrapping_neg((r2: i32 as i64))
+   drop r0
+   return r3
+  else
+   return p1

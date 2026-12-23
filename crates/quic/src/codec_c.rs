@@ -2,6 +2,7 @@
 //! frames, ACK ranges, the frame list and the long header's head written into a `CapVec<u8>`'s free slots, a tick per
 //! byte or per varint (`put_varint_c`'s at most 8), so each costs at most `8` units per byte it writes. Twins of
 //! `frame.rs`'s, `ack.rs`'s, `payload.rs`'s and `header.rs`'s `Vec` writers, which the budget-less legacy chain keeps.
+use byteq::list::List;
 use vstd::prelude::*;
 use wire::varint::*;
 use byteq::budget::{tick, Budget};
@@ -540,8 +541,23 @@ pub fn serialize_frame_c(f: &Frame, out: &mut CapVec<u8>, Tracked(bud): Tracked<
     assert(out@ =~= start + spec_frame_bytes(f@));
 }
 
+/// Frame `i`'s bytes, then those of the frames after it (split from `serialize_payload_c` for the rlimit).
+proof fn lemma_frames_at(fs: Seq<SpecFrame>, i: int, before: Seq<u8>)
+    requires
+        0 <= i < fs.len(),
+    ensures
+        before + spec_frames_bytes(fs.skip(i)) == (before + spec_frame_bytes(fs[i])) + spec_frames_bytes(fs.skip(i + 1)),
+        spec_frames_bytes(fs.skip(i)).len() == spec_frame_bytes(fs[i]).len() + spec_frames_bytes(fs.skip(i + 1)).len(),
+{
+    hide(spec_frame_bytes);
+    assert(fs.skip(i).skip(1) =~= fs.skip(i + 1));
+    assert(fs.skip(i)[0] == fs[i]);
+    assert(before + (spec_frame_bytes(fs[i]) + spec_frames_bytes(fs.skip(i + 1))) =~= (before + spec_frame_bytes(fs[i]))
+        + spec_frames_bytes(fs.skip(i + 1)));
+}
+
 /// `serialize_payload` into `out`'s free slots: at most 8 units per byte.
-pub fn serialize_payload_c(frames: &[Frame], k: PacketKind, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+pub fn serialize_payload_c(frames: &List<Frame>, k: PacketKind, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         frames.len() >= 1,
         frames_sendable(frames_view(frames@), k),
@@ -551,6 +567,9 @@ pub fn serialize_payload_c(frames: &[Frame], k: PacketKind, out: &mut CapVec<u8>
         wrote(*old(out), *final(out), spec_frames_bytes(frames_view(frames@))),
         old(bud).n() - final(bud).n() <= 8 * spec_frames_bytes(frames_view(frames@)).len(),
 {
+    hide(spec_frame_bytes);
+    hide(spec_frames_bytes);
+    hide(frame_wf);
     let ghost fs = frames_view(frames@);
     let ghost start = out@;
     let ghost all = spec_frames_bytes(fs);
@@ -575,26 +594,18 @@ pub fn serialize_payload_c(frames: &[Frame], k: PacketKind, out: &mut CapVec<u8>
         decreases frames.len() - i,
     {
         proof {
-            assert(fs.skip(i as int).skip(1) =~= fs.skip(i as int + 1));
-            assert(fs.skip(i as int)[0] == fs[i as int]);
             assert(frame_wf(fs[i as int]));
+            lemma_frames_at(fs, i as int, out@);
             assert((start + all).len() == out@.len() + spec_frames_bytes(fs.skip(i as int)).len());
-            assert(spec_frames_bytes(fs.skip(i as int)) == spec_frame_bytes(fs[i as int]) + spec_frames_bytes(
-                fs.skip(i as int + 1),
-            ));
         }
-        let ghost before = out@;
         serialize_frame_c(&frames[i], out, Tracked(bud));
-        proof {
-            let fb = spec_frame_bytes(fs[i as int]);
-            assert(before + (fb + spec_frames_bytes(fs.skip(i as int + 1))) =~= (before + fb) + spec_frames_bytes(
-                fs.skip(i as int + 1),
-            ));
-        }
         i += 1;
     }
     proof {
         assert(fs.skip(i as int) =~= Seq::<SpecFrame>::empty());
+        assert(spec_frames_bytes(Seq::<SpecFrame>::empty()) =~= Seq::<u8>::empty()) by {
+            reveal(spec_frames_bytes);
+        }
         assert(out@ + Seq::<u8>::empty() =~= out@);
     }
 }

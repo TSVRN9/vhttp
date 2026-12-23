@@ -17,6 +17,8 @@ use super::section_dec::allowed_section_err;
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use byteq::budget::lemma_owed_up;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use vstd::slice::{slice_subrange, slice_to_vec};
@@ -32,6 +34,10 @@ pub struct FieldLine {
 /// empty one, which owns no allocation.
 impl byteq::capvec::Elem for FieldLine {
     type S = FieldLine;
+
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
 
     open spec fn get(s: FieldLine) -> Option<FieldLine> {
         Some(s)
@@ -2268,6 +2274,36 @@ fn decode_field_line_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Opti
     }
 }
 
+/// Frees decoded lines: two buffers a line, and the list's.
+pub fn free_lines(v: Vec<FieldLine>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= 2 * v@.len() + 1,
+    ensures
+        old(bud).n() - final(bud).n() == 2 * v@.len() + 1,
+        final(bud).asked() == old(bud).asked(),
+        forall|z: nat| #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
+{
+    let mut v = v;
+    let ghost n = v@.len();
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    while let Some(_l) = v.pop()
+        invariant
+            v@.len() <= n,
+            b0 >= 2 * n + 1,
+            b0 - bud.n() == 2 * (n - v@.len()) + 1,
+            bud.asked() == old(bud).asked(),
+        ensures
+            v@.len() == 0,
+        decreases v@.len(),
+    {
+        tick(Tracked(bud), 2);
+    }
+    proof {
+        lemma_owed_up(*old(bud), *bud, 0, 0);
+    }
+}
+
 /// `decode_field_section` on the Budget API.
 pub fn decode_field_section_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<Vec<FieldLine>, u64>)
     requires
@@ -2868,7 +2904,7 @@ pub proof fn lemma_ls_take(s: Lines, k: int)
 }
 
 /// A section's lines `first` then `h`, in an empty exact buffer with room for the two prefix bytes and the lines.
-pub fn put_section_c(sn: &[u8], sv: &[u8], h: &[FieldLine], out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+pub fn put_section_c(sn: &[u8], sv: &[u8], h: &byteq::list::List<FieldLine>, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(out).wf(),
         old(out)@ == Seq::<u8>::empty(),

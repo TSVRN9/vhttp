@@ -4,7 +4,7 @@ set -o pipefail
 # gate-demos.sh: each cheap gate gets a canned bad input (a temp copy of a fixture in
 # tools/gate-demos/ with one change applied) and must exit non-zero with its message; every fixture
 # first passes unchanged, so a demo cannot fail for the wrong reason. Covers lint-scripts,
-# check-quotes, the unannotated-MUST gate, the citation gate, the RFC-quantity gate (its git demos in throwaway repos), acceptance (many bad changes, including real-git runs), textgate (its repos made at run time), the cost-charge gate, crypto_cost's realloc count (a debug build of a workspace copy), the rlimit gate, the seed gate (tools/rlseeds.py) and the mutant registry (scripts/mutants.sh; its run demos call Verus
+# check-quotes, the unannotated-MUST gate, the citation gate, the RFC-quantity gate (its git demos in throwaway repos), acceptance (many bad changes, including real-git runs), textgate (its repos made at run time), crypto_cost's realloc count (a debug build of a workspace copy), the rlimit gate, the seed gate (tools/rlseeds.py) and the mutant registry (scripts/mutants.sh; its run demos call Verus
 # on the fixture crate), --no-cheating after an unflagged build (quick.sh, rlimit-seeds.sh, rlimit-gate.sh, mutants.sh), the declassify and deps gates, ct-binary (against its real build), the test gate, the carryover gate, the conflict-marker gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
 # target/realloc-demo).
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -242,6 +242,8 @@ awk '/^\[profile.release.package.wire\]/ { w = 1 } w && /-Aunused/ { sub(/"-Aunu
 expect_fail "shipped_check: a package copy that dropped a profile flag" "package.wire] rustflags are not the profile's" sck "$tmp/sck-drift.toml" "$root/tools/ct-driver/manifest-parsers.txt"
 sed 's/^rustflags = \["--cfg", "verus_keep_ghost", "-Zinline-mir=no"\]$/rustflags = ["--cfg", "verus_keep_ghost"]/' "$root/.cargo/shipped.toml" > "$tmp/sck-vb.toml"
 expect_fail "shipped_check: verus_builtin without -Zinline-mir=no" "package.verus_builtin] rustflags" sck "$tmp/sck-vb.toml" "$root/tools/ct-driver/manifest-parsers.txt"
+sed '/^panic = "abort"$/d' "$root/.cargo/shipped.toml" > "$tmp/sck-panic.toml"
+expect_fail "shipped_check: a panic that unwinds" 'does not set panic = "abort"' sck "$tmp/sck-panic.toml" "$root/tools/ct-driver/manifest-parsers.txt"
 bg() { bash --posix -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; budget "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 printf 'wire\t60\nh3\t7400\n' > "$tmp/bud.txt"
 printf 'pass a steps=40\npass b panic\npass c steps=20\n' > "$tmp/rep.txt"
@@ -1076,197 +1078,9 @@ expect_fail "gates-wired: a line without a reason" "not \`PATH<TAB>what it is" g
 gwfresh; sed -i '/gates-wired/d' "$tmp/gw/scripts/quick.sh" "$tmp/gw/scripts/verify.sh"
 gwl=gates-wired; expect_fail "gates-wired: the lint itself unwired" "scripts/$gwl.sh is run by neither" gw
 
-# cost-charge gate (scripts/cost-charge.sh, 9b1 D6a), on copies of the real avl.rs, frags.rs, ranges.rs, send_stream.rs
-# (9b2 Task 8a: copied, so the gate's file list fails closed on neither), ring.rs (9b2 Task 9) and every byteq src/*.rs
-# (byteq's fns taking the Budget are skipped since 9b4 Task 6a, their cost equalities are Verus's but a budget-less callee
-# or loop they reach is not, carryover sc-budget-unticked; every other byteq fn is checked, 9b4 review I1):
-# fill's while without its `work` invariant line (named by its line), a recursive exec fn returning no
-# Ghost<nat>, fill's ensures not reading its cost, fill's charge deleted or made `+ 0`, take_run's in-loop charge deleted, open_up dropping gather's
-# cost, merge binding rebuild's cost as a plain name, a quic fn dropping the cost of byteq's CapVec::push_slice on a
-# receiver other than self (9b2 ruling 1; byteq's cost fns stay callees of the unconverted quic files, 9b4 Task 6a), a
-# fn named insert in another impl of frags.rs asserting insert_w's cost (keyed by impl path), a byteq file with a fn and
-# no verus! block (byteq's src/ is listed, not named), a new byteq file with an uncharged while, and a byteq fn taking
-# the Budget with the same while (skipped), a
-# `loop` and a `for`, a missing file; FD-7's template lane (T17A): a quic fn taking the Budget skipped like byteq's, and
-# avl's split_b calling the unbudgeted `join` (its ghost cost unticked); 9b2 fix round 1 (I6), each passed by the tool before it, which read neither
-# crypto_stream.rs nor the per-fn files (conn/, and quictls's server/ until the cutover moved these onto conn/close.rs's
-# discard): crypto_stream.rs's retire dropping join2's cost, discard's retire cost stubbed to 0 behind `let _ =` (the
-# call kept), discard's returned cost stubbed to `Ghost(0)`, crypto_drop dropping a retire's cost; fix round
-# 2, each passed by 58b6149's tool: retire returning a literal `Ghost(1)`, `work = 0;` in discard's proof block, a second
-# `let ghost mut work` in discard, a stale LITERAL_OK entry (bal's arm no longer literal); 9b2 Task 10d, each passed by
-# the tool before it (which allowed validate_hs_path's drop and did not read pipeline.rs): validate_hs_path dropping
-# discard's cost as a statement, refeed_one_rtt dropping on_datagram's cost (pipeline.rs, a per-fn file now), a stale
-# not-a-cost exemption (transmit's `out.clear()` gone), `pipeline::receive` imported as `receive_datagram` (the rename
-# that hid its call from the gate); fix round 1: on_acked_stream dropping on_frame_acked's cost (streams.rs's cost fns
-# are callees now), a not-a-cost exemption whose target fn returns a cost; the real tree passes.
-expect_pass "cost-charge: the real tree" "$root/scripts/cost-charge.sh" "$root"
-ccq=$tmp/cost/crates/quic/src
-ccb=$tmp/cost/crates/byteq/src
-cfresh() {
-  rm -rf "${tmp:?}/cost"; mkdir -p "$ccq" "$ccb"
-  mkdir -p "$ccq/frags"; cp "$root"/crates/quic/src/frags/*.rs "$ccq/frags/"; cp "$root/crates/quic/src/crypto_stream.rs" "$ccq/"
-  mkdir -p "$ccq/conn"; cp "$root"/crates/quic/src/conn/*.rs "$ccq/conn/"
-  cp "$root/crates/quic/src/pipeline.rs" "$root/crates/quic/src/recv_stream.rs" "$ccq/"
-  mkdir -p "$ccq/streams"; cp "$root"/crates/quic/src/streams/*.rs "$ccq/streams/"
-  cp "$root/crates/quic/src/ack_track.rs" "$root/crates/quic/src/cid.rs" "$ccq/"
-  cp "$root/crates/quic/src/ranges.rs" "$root/crates/quic/src/send_stream.rs" "$root/crates/quic/src/ring.rs" "$ccq/"
-  cp "$root"/crates/byteq/src/*.rs "$ccb/"
-  # Every TWIN_OTHER exemption's target file too (the gate reads it), whatever directory it is in (RCA
-  # docs/rca/2026-12-08-cost-demo-twin-target.md).
-  local f tw
-  tw=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import cost_charge; print("\n".join(sorted({v[0] for v in cost_charge.TWIN_OTHER.values()})))' "$root/tools") || die "cost-charge demo: cannot read TWIN_OTHER"
-  for f in $tw; do
-    mkdir -p "$(dirname "$tmp/cost/$f")"; cp "$root/$f" "$tmp/cost/$f"
-  done
-}
-cc() { "$root/scripts/cost-charge.sh" "$tmp/cost"; }
-cfresh
-expect_pass "cost-charge: an unchanged copy" cc
-sed -i '/^            work == 1 + n + j,$/d' "$ccq/frags/insert.rs"
-wl=$(grep -n '^    while j < n$' "$ccq/frags/insert.rs" | cut -d: -f1)
-[ -n "$wl" ] || die "cost-charge demo: fill's while not found in the copy"
-expect_fail "cost-charge: a while whose invariant lacks work" "crates/quic/src/frags/insert.rs:$wl: while without an invariant naming work" cc
-cfresh
-sed -i 's|^} // verus!$|fn depth<V>(t: \&Tree<V>) -> (r: u64)\n    decreases *t,\n{\n    match t {\n        None => 0,\n        Some(b) => depth(\&b.left),\n    }\n}\n\n} // verus!|' "$ccb/avl.rs"
-expect_fail "cost-charge: a recursive exec fn without a Ghost<nat> return" "depth recurses but returns no named Ghost<nat> cost" cc
-cfresh
-sed -i 's/^        r\.2@ == 2 \* n + 1,$/        true,/' "$ccq/frags/insert.rs"
-expect_fail "cost-charge: a loop whose ensures do not read its cost" "fill loops but its ensures do not read its cost r.2@" cc
-# once <ERE> <file>: the demo's sed anchor is exactly one line of the copy.
-once() { [ "$(grep -cE -- "$1" "$2")" = 1 ] || die "cost-charge demo: '$1' is not exactly one line of $2"; }
-fw=$(grep -n '^    while j < n$' "$ccq/frags/insert.rs" | cut -d: -f1)
-[ -n "$fw" ] || die "cost-charge demo: fill's while not found in the copy"
-cfresh
-once '^            work = work \+ 1;$' "$ccq/frags/insert.rs"
-sed -i '/^            work = work + 1;$/d' "$ccq/frags/insert.rs"
-expect_fail "cost-charge: fill's while without its charge (review I1)" "crates/quic/src/frags/insert.rs:$fw: while whose body does not charge work" cc
-cfresh
-sed -i 's/^            work = work + 1;$/            work = work + 0;/' "$ccq/frags/insert.rs"
-expect_fail "cost-charge: fill's charge made + 0" "crates/quic/src/frags/insert.rs:$fw: while whose body does not charge work" cc
-cfresh
-once '^            work = work \+ cp \+ cw \+ c \+ 2;$' "$ccq/frags/take.rs"
-sed -i '/^            work = work + cp + cw + c + 2;$/d' "$ccq/frags/take.rs"
-expect_fail "cost-charge: take_run's in-loop charge deleted (review I1)" "take_run drops the cost cp binds from pop_min" cc
-cfresh
-once '^        work = work \+ c0 \+ c3;$' "$ccq/frags/insert.rs"
-sed -i 's/^        work = work + c0 + c3;$/        work = work + c0;/' "$ccq/frags/insert.rs"
-expect_fail "cost-charge: open_up drops gather's cost" "open_up drops the cost c3 binds from gather" cc
-cfresh
-once '^    let \(t2, Ghost\(_p\), Ghost\(c2\)\) = rebuild\(' "$ccq/frags/insert.rs"
-sed -i 's/^    let (t2, Ghost(_p), Ghost(c2)) = rebuild(/    let (t2, Ghost(_p), c2) = rebuild(/' "$ccq/frags/insert.rs"
-expect_fail "cost-charge: merge binds rebuild's cost as a plain name" "merge does not bind the cost rebuild returns as Ghost(x)" cc
-cfresh
-once '^} // verus!$' "$ccq/frags/insert.rs"
-sed -i 's|^} // verus!$|fn fill_demo(q: \&mut byteq::capvec::CapVec<u8>, s: \&[u8])\n    requires\n        old(q).wf(),\n        old(q)@.len() + s@.len() <= old(q).cap(),\n{\n    q.push_slice(s);\n}\n\n} // verus!|' "$ccq/frags/insert.rs"
-expect_fail "cost-charge: a quic receiver call drops byteq's CapVec::push_slice cost (9b2 ruling 1; 9b4 Task 6a)" "fill_demo drops the cost push_slice returns" cc
-cfresh
-once '^} // verus!$' "$ccq/frags/insert.rs"
-sed -i 's|^} // verus!$|struct DemoW;\n\nimpl DemoW {\n    fn insert(f: \&mut Frags, lo: u64, off: u64, data: \&[u8])\n        requires\n            old(f).wf(),\n            off + data@.len() <= VARINT_MAX,\n    {\n        let Ghost(c) = f.insert_w(lo, off, data);\n        proof {\n            assert(c >= 0);\n        }\n    }\n}\n\n} // verus!|' "$ccq/frags/insert.rs"
-expect_fail "cost-charge: an insert in another impl of frags.rs is no wrapper (keyed by impl path)" "DemoW::insert binds the cost insert_w returns but returns no Ghost<nat> cost and is not a public wrapper" cc
-cfresh
-printf 'pub fn outside_demo() -> u8 {\n    0\n}\n' > "$ccb/outside_demo.rs"
-expect_fail "cost-charge: a byteq file with a fn and no verus! block" "crates/byteq/src/outside_demo.rs: no verus! block" cc
-cfresh
-printf 'use vstd::prelude::*;\n\nverus! {\n\nfn spin_demo(n: u64) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' > "$ccb/spin_demo.rs"
-expect_fail "cost-charge: a new byteq file with an uncharged while (src/ listed, not named; only budgeted fns are skipped, 9b4 review I1)" "crates/byteq/src/spin_demo.rs:7: while without an invariant naming work" cc
-cfresh
-printf 'use vstd::prelude::*;\nuse crate::budget::Budget;\n\nverus! {\n\nfn spin_demo(n: u64, Tracked(b): Tracked<&mut Budget>) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' > "$ccb/spin_demo.rs"
-expect_pass "cost-charge: a byteq fn taking the Budget is skipped (Verus checks its cost equality)" cc
-cfresh
-once '^    let mut v: CapVec<u8> = CapVec::new\(n as usize\);$' "$ccq/frags/insert.rs"
-sed -i 's/^    let mut v: CapVec<u8> = CapVec::new(n as usize);$/&\n    loop { break; }/' "$ccq/frags/insert.rs"
-expect_fail "cost-charge: a loop" "\`loop\` in fill: only \`while\` loops are checked" cc
-cfresh
-sed -i 's/^    let mut v: CapVec<u8> = CapVec::new(n as usize);$/&\n    for _x in 0..1u8 {}/' "$ccq/frags/insert.rs"
-expect_fail "cost-charge: a for" "\`for\` in fill: only \`while\` loops are checked" cc
-cfresh
-rm "$ccq/ring.rs"
-expect_fail "cost-charge: a missing file" "cannot read crates/quic/src/ring.rs" cc
-cfresh
-printf 'use vstd::prelude::*;\nuse byteq::budget::Budget;\n\nverus! {\n\nfn spin_demo(n: u64, Tracked(b): Tracked<&mut Budget>) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' >> "$ccq/ring.rs"
-expect_pass "cost-charge: a quic fn taking the Budget is skipped too (FD-7 T17A)" cc
-cfresh
-once '^                let c = join_b\(None, x, v, r, Tracked\(bud\)\);$' "$ccb/avl.rs"
-sed -i 's/^                let c = join_b(None, x, v, r, Tracked(bud));$/                let (c, _) = join(None, x, v, r);/' "$ccb/avl.rs"
-expect_fail "cost-charge: a budgeted fn calls an unbudgeted cost fn, its ghost cost unticked (FD-7 T17A)" "split_b takes the Budget but calls the cost fn join" cc
-cfresh
-once '^                work = work \+ cj;$' "$ccq/crypto_stream.rs"
-sed -i 's/^                work = work + cj;$/                assert(cj >= 0);/' "$ccq/crypto_stream.rs"
-expect_fail "cost-charge: retire drops join2's cost (crypto_stream.rs, I6)" "CryptoStream::retire drops the cost cj binds from join2" cc
-cfresh
-# (CUTOVER: the I6 demos on the deleted quictls::server retargeted to conn/close.rs's discard; QC-6b deleted discard, so
-# they target ring.rs's Ring::insert_bytes, a checked fn binding a callee's cost and returning Ghost(work))
-once '^            let Ghost\(c\) = self\.alloc_slots\(\);$' "$ccq/ring.rs"
-sed -i 's/^            let Ghost(c) = self\.alloc_slots();$/            let _ = self.alloc_slots();\n            let ghost c: nat = 0;/' "$ccq/ring.rs"
-expect_fail "cost-charge: insert_bytes's alloc_slots cost dropped behind let _ (I6)" "Ring::insert_bytes does not bind the cost alloc_slots returns as Ghost(x)" cc
-cfresh
-rl=$(awk '/fn insert_bytes\(/ { f = 1 } f && /^        Ghost\(work\)$/ { print NR; exit }' "$ccq/ring.rs")
-[ -n "$rl" ] || die "cost-charge demo: insert_bytes's returned cost not found in the copy"
-sed -i "${rl}s/Ghost(work)/Ghost(0)/" "$ccq/ring.rs"
-expect_fail "cost-charge: insert_bytes's cost returned as Ghost(0) (I6)" "crates/quic/src/ring.rs:$rl: Ring::insert_bytes builds the literal cost Ghost(0)" cc
-cfresh
-# (QC-6b: the Ghost-cost conn fns and pipeline's unbudgeted chain are deleted, so these demos target ring.rs's
-# Ring::insert_bytes and pipeline.rs's transmit_b; refeed_one_rtt's and on_acked_stream's dropped-cost demos
-# went with their class: no conn or pipeline fn calls a Ghost-cost fn now)
-il=$(awk '/fn insert_bytes\(/ { f = 1 } f && /^                work = work \+ c;$/ { print NR; exit }' "$ccq/ring.rs")
-[ -n "$il" ] || die "cost-charge demo: insert_bytes's alloc_slots charge not found in the copy"
-sed -i "${il}s/work = work + c;/assert(c >= 0);/" "$ccq/ring.rs"
-expect_fail "cost-charge: insert_bytes drops alloc_slots's bound cost (per-fn, I6)" "Ring::insert_bytes drops the cost c binds from alloc_slots" cc
-cfresh
-once '^            let Ghost\(c\) = self\.fill_page\(pos, nxt, off, data\);$' "$ccq/ring.rs"
-sed -i 's/^            let Ghost(c) = self\.fill_page(pos, nxt, off, data);$/            self.fill_page(pos, nxt, off, data);\n            let ghost c: nat = 0;/' "$ccq/ring.rs"
-expect_fail "cost-charge: insert_bytes drops fill_page's cost (Task 10d item 2)" "Ring::insert_bytes drops the cost fill_page returns" cc
-cfresh
-once '^    out\.clear\(\);  // std' "$ccq/pipeline.rs"
-sed -i 's/^    out\.clear();  \/\/ std.*$/    out.truncate(0);/' "$ccq/pipeline.rs"
-expect_fail "cost-charge: a stale not-a-cost exemption (Task 10d)" "not-a-cost exemption for clear in transmit_b matches no call" cc
-cfresh
-once '^use super::\*;$' "$ccq/conn/rx.rs"
-sed -i 's/^use super::\*;$/&\nuse byteq::avl::join as join_any;/' "$ccq/conn/rx.rs"
-expect_fail "cost-charge: a cost fn imported under another name (Task 10d: receive as receive_datagram)" "renames the cost fn join" cc
-cfresh
-# (QC-6b: the fail-closed demo of a not-a-cost exemption whose target returns a cost has no target left: NOT_COSTS
-# keeps only std's Vec::clear; it returns when a file-targeted entry does)
-# retire's return (9b2 Task 10d: on_fill and on_crypto_c return Ghost(work) too, so the line is found inside retire)
-rtl=$(awk '/fn retire\(/ { f = 1 } f && /^        Ghost\(work\)$/ { print NR; exit }' "$ccq/crypto_stream.rs")
-[ -n "$rtl" ] || die "cost-charge demo: retire's Ghost(work) not found in the copy"
-sed -i "${rtl}s/^        Ghost(work)$/        Ghost(1)/" "$ccq/crypto_stream.rs"
-expect_fail "cost-charge: retire returns a literal Ghost(1) (crypto_stream.rs, fix round 2)" "CryptoStream::retire builds the literal cost Ghost(1)" cc
-cfresh
-il=$(awk '/fn insert_bytes\(/ { f = 1 } f && /^                work = work \+ c;$/ { print NR; exit }' "$ccq/ring.rs")
-[ -n "$il" ] || die "cost-charge demo: insert_bytes's first charge not found in the copy"
-sed -i "${il}s/\$/\n                work = 0;/" "$ccq/ring.rs"
-expect_fail "cost-charge: insert_bytes zeroes work in a proof block (per-fn, fix round 2)" "Ring::insert_bytes assigns work other than as" cc
-cfresh
-sed -i "${il}s/\$/\n            }\n            let ghost mut work: nat = 0;\n            proof {/" "$ccq/ring.rs"
-expect_fail "cost-charge: insert_bytes rebinds work after its charges (fix round 2)" "Ring::insert_bytes binds work again" cc
-cfresh
-once '^        \(mk\(l, k, v, r\), Ghost\(1\)\)$' "$ccb/avl.rs"
-sed -i 's/^        (mk(l, k, v, r), Ghost(1))$/        (mk(l, k, v, r), Ghost(1nat + 0))/' "$ccb/avl.rs"
-expect_fail "cost-charge: a stale literal-return exemption (fix round 2)" "literal-return exemption for bal matches no literal cost" cc
-cfresh
-once '^                    let Ghost\(c4\) = free\(l3\);$' "$ccq/ranges.rs"
-fl=$(grep -n '^                    let Ghost(c4) = free(l3);$' "$ccq/ranges.rs" | cut -d: -f1)
-sed -i 's/^                    let Ghost(c4) = free(l3);$/                    free(l3);/; s/^                        work = work + c3 + c4;$/                        work = work + c3;/' "$ccq/ranges.rs"
-expect_fail "cost-charge: add's left-neighbour detach drops free's cost (ranges.rs, 9b2 Task 8a)" "crates/quic/src/ranges.rs:$fl: RangeSet::take_left drops the cost free returns" cc
-cfresh
-# the first match: the old close_slots (its budgeted twin, later in the file, has the same loop head)
-sl=$(grep -n '^        while c < n && self.slots\[c\].1 <= b$' "$ccq/send_stream.rs" | head -n 1 | cut -d: -f1)
-[ -n "$sl" ] || die "cost-charge demo: close_slots' while not found in the copy"
-# close_slots' first charge, the one inside that while (the first `work = work + 1;` after it)
-cl=$(awk -v w="$sl" 'NR > w && /^                work = work \+ 1;$/ { print NR; exit }' "$ccq/send_stream.rs")
-[ -n "$cl" ] || die "cost-charge demo: close_slots' charge not found in the copy"
-sed -i "${cl}d" "$ccq/send_stream.rs"
-expect_fail "cost-charge: close_slots' while without its charge (send_stream.rs, 9b2 Task 8a, D15)" "crates/quic/src/send_stream.rs:$sl: while whose body does not charge work" cc
-cfresh
-once '^            let Ghost\(c\) = self\.take_page\(pos, nxt, &mut out\);$' "$ccq/ring.rs"
-tl=$(grep -n '^            let Ghost(c) = self.take_page(pos, nxt, &mut out);$' "$ccq/ring.rs" | cut -d: -f1)
-# deliver's charge of take_page's cost, the first `work = work + c + 1;` after that call
-cl=$(awk -v w="$tl" 'NR > w && /^                work = work \+ c \+ 1;$/ { print NR; exit }' "$ccq/ring.rs")
-[ -n "$cl" ] || die "cost-charge demo: deliver's take_page charge not found in the copy"
-sed -i "${cl}s/work = work + c + 1;/work = work + 1;/" "$ccq/ring.rs"
-expect_fail "cost-charge: deliver drops take_page's cost (ring.rs, 9b2 Task 9, D11)" "crates/quic/src/ring.rs:$tl: Ring::deliver drops the cost c binds from take_page" cc
+# whole-server cost (`ct-front ctl`, ctmir::cost_ctl): its negative control is in scripts/ct-check.sh.
 
+once() { [ "$(grep -cE -- "$1" "$2")" = 1 ] || die "demo: '$1' is not exactly one line of $2"; }
 # The no-realloc claim (spec "The bound", TRUSTED.md's Vec row): fill's fresh piece made by CapVec::new(0) instead of
 # CapVec::new(n) must fail crypto_ooo_cost_linear on reallocs (under Verus it fails push's precondition). A copy of the
 # workspace in target/realloc-demo (stable path, mtimes kept and frags.rs touched, so only quic rebuilds), its own target
@@ -3317,8 +3131,8 @@ expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_d
 srfresh; printf 'verus! {\npub open spec fn rejected_id() -> bool { true }\n}\n' > "$tmp/sr/crates/h3/src/conn/zz.rs"
 expect_fail "sc_rel: a second spec fn of a copied name" "more than one spec fn rejected_id" sr
 
-# The other generators' --check modes (docs/rca/2026-12-09-generated-check-unwired.md): the QPACK
-# tables and their summaries, the P-256 group constants. Each tree passes; a hand edit of a generated block fails.
+# The other generators' --check modes (docs/rca/2026-12-09-generated-check-unwired.md): the QPACK tables and their summaries,
+# the P-256 group constants. Each tree passes; a hand edit of a generated block fails.
 gnfresh() {
     rm -rf "${tmp:?}/gn"; mkdir -p "$tmp/gn/scripts" "$tmp/gn/crates/h3" "$tmp/gn/crates/crypto/src"
     cp "$root/scripts/gen_tables.py" "$root/scripts/gen_static_sum.py" "$root/scripts/static_sum.rs.in" \
@@ -3378,6 +3192,15 @@ tf() {
 }
 mkdir -p "$tmp/noclaim"
 expect_fail "ct-check coverage stage: a claim with no dumps" "ct-front: $tmp/noclaim/shipped/" "$ctf_dir/release/ct-front" claim "$root" "$tmp/noclaim"
+# The forwarder check (ct-lib.sh forward_stage, ct-front fwd=, crates/ctmir/src/fwd.rs) over the dumps of ctmir's own tests
+# (crates/ctmir/tests/fwd.rs has every case): the adapter as reviewed, a swapped argument, a body the model does not read, no dump.
+fwx=$root/crates/ctmir/tests/data
+# shellcheck disable=SC2329 # invoked by expect_pass and expect_fail
+fws() { stg forward_stage "$ctf_dir/release/ct-front" "$fwx/fwd-expected.txt" "$tmp/stg/fwd.txt" "$fwx/fwd-$1.json"; }
+expect_pass "ct-check forward stage" fws base
+expect_fail "ct-check forward stage: a swapped argument" "forward: the adapters do not do what fwd-expected.txt says" fws swapped
+expect_fail "ct-check forward stage: a body outside the model" "a body the forwarding model does not read" fws closure
+expect_fail "ct-check forward stage: no dump" "forward: ct-front fwd= failed" fws nosuch
 fresh taint
 expect_pass "taint" tf
 sed -i '/^exclude ct_taint::decode /d' "$tmp/taint/taint.txt"

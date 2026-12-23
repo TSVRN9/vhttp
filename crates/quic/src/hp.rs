@@ -9,9 +9,10 @@
 //! protected. Not met, a known gap: this is style only. Nothing checks quic at the MIR or binary
 //! level, so the compiler may still emit a branch; and the AEAD work that follows depends on the
 //! payload length, which is the packet length minus the packet number length.
+use byteq::budget::{tick, Budget};
 use crypto::aes::*;
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 
 #[allow(unused_imports)]
 use crate::header::*;
@@ -198,16 +199,18 @@ pub proof fn lemma_hp_frame(pkt: Seq<u8>, pn_offset: nat, mask: Seq<u8>)
 
 /// The §5.4.3 mask: the first 5 bytes of AES-128 over the sample.
 #[ct::secret(hp, sample)]
-pub fn hp_mask(hp: &[u8; 16], sample: &[u8]) -> (m: ([u8; 5], Ghost<nat>))
+pub fn hp_mask(hp: &[u8; 16], sample: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (m: ([u8; 5], Ghost<nat>))
     requires
+        old(bud).n() >= 36289,
         sample@.len() == 16,
     ensures
         m.0@ == rfc_hp_mask(hp@, sample@),
         // one AES block (crypto's work units, AEAD-R2)
         m.1@ <= 36289,
+        final(bud).n() == old(bud).n() - m.1@,
 {
     hide(spec_aes128_encrypt);
-    let (r, w) = aes128_encrypt_block_work(hp.as_slice(), sample);
+    let (r, w) = aes128_encrypt_block_work(hp.as_slice(), sample, Tracked(bud));
     let m = [r[0], r[1], r[2], r[3], r[4]];
     assert(m@ =~= r@.take(5));
     (m, w)
@@ -243,7 +246,7 @@ fn first_byte(b: u8, m: u8) -> (r: u8)
 }
 
 /// `hp_xor` in place over the packet that starts at `start`, with packet number length `p + 1`.
-/// All 4 candidate bytes are rewritten; byte `j` takes `m[1 + j]` under the select mask
+/// All 4 candidate bytes are rewritten, one after the other; byte `j` takes `m[1 + j]` under the select mask
 /// `((p + 8 - j) >> 3) * 255`, which is 0xff for `j <= p` and 0 otherwise. The 4 bytes exist
 /// because every caller has the 20-byte sample from `o + 4`.
 #[ct::secret(buf, m, b0, p)] #[ct::public(start, o)]
@@ -264,46 +267,37 @@ fn xor_header(buf: &mut Vec<u8>, start: usize, o: usize, m: &[u8; 5], b0: u8, p:
     let ghost b = buf@;
     let _len = buf.len();
     buf.set(start, b0);
-    let mut i: usize = 0;
-    while i < 4
-        invariant
-            i <= 4,
-            p < 4,
-            o >= 1,
-            start + o + 4 <= b.len() == _len,
-            buf@.len() == b.len(),
-            forall|j: int|
-                0 <= j < b.len() ==> #[trigger] buf@[j] == if j == start {
-                    b0
-                } else if start + o <= j < start + o + i && j - start - o <= p {
-                    b[j] ^ m@[j - start - o + 1]
-                } else {
-                    b[j]
-                },
-        decreases 4 - i,
-    {
-        let k = start + o + i;
-        let t = p + 8 - i as u8;
-        assert(t >> 3u8 == t / 8) by (bit_vector);
-        let sel = (t >> 3) * 255;
-        assert(i <= p ==> sel == 0xffu8);
-        assert(i > p ==> sel == 0u8);
-        let x = buf.as_slice()[k];
-        let y = m[i + 1];
-        proof {
-            bv_select(x, y);
-        }
-        buf.set(k, x ^ (y & sel));
-        i += 1;
+    let k = start + o;
+    // byte `j`'s select mask, from `p` alone
+    let (t0, t1, t2, t3) = (p + 8, p + 7, p + 6, p + 5);
+    proof {
+        assert(t0 >> 3u8 == t0 / 8 && t1 >> 3u8 == t1 / 8 && t2 >> 3u8 == t2 / 8 && t3 >> 3u8 == t3 / 8) by (bit_vector);
     }
+    let s0 = (t0 >> 3) * 255;
+    let s1 = (t1 >> 3) * 255;
+    let s2 = (t2 >> 3) * 255;
+    let s3 = (t3 >> 3) * 255;
+    let bs = buf.as_slice();
+    let x = [bs[k], bs[k + 1], bs[k + 2], bs[k + 3]];
+    proof {
+        bv_select(x[0], m[1]);
+        bv_select(x[1], m[2]);
+        bv_select(x[2], m[3]);
+        bv_select(x[3], m[4]);
+    }
+    buf.set(k, x[0] ^ (m[1] & s0));
+    buf.set(k + 1, x[1] ^ (m[2] & s1));
+    buf.set(k + 2, x[2] ^ (m[3] & s2));
+    buf.set(k + 3, x[3] ^ (m[4] & s3));
     assert(buf@ =~= b.take(start as int) + hp_xor(b.skip(start as int), o as nat, m@, b0, p as nat + 1));
 }
 
 /// Figure 6 in place on the packet that starts at `buf[start]`, whose Packet Number field
 /// starts `pn_offset` bytes in.
 #[ct::secret(buf, hp)] #[ct::public(start, pn_offset)]
-pub fn apply_hp(buf: &mut Vec<u8>, start: usize, pn_offset: usize, hp: &[u8; 16]) -> (w: Ghost<nat>)
+pub fn apply_hp(buf: &mut Vec<u8>, start: usize, pn_offset: usize, hp: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (w: Ghost<nat>)
     requires
+        old(bud).n() >= 36289,
         pn_offset >= 1,
         start + pn_offset + 20 <= old(buf)@.len(),
     ensures
@@ -312,14 +306,15 @@ pub fn apply_hp(buf: &mut Vec<u8>, start: usize, pn_offset: usize, hp: &[u8; 16]
             pn_offset as nat,
             rfc_hp_mask(hp@, rfc_sample(old(buf)@.skip(start as int), pn_offset as nat)),
         ),
-        // the mask; xor_header's four fixed iterations are straight-line (AEAD-R5)
+        // the mask; xor_header is straight-line (AEAD-R5)
         w@ <= 36289,
+        final(bud).n() == old(bud).n() - w@,
 {
     hide(spec_aes128_encrypt);
     let ghost w = buf@.skip(start as int);
     let _len = buf.len();
     let s = start + pn_offset + 4;
-    let (m, wm) = hp_mask(hp, slice_subrange(buf.as_slice(), s, s + 16));
+    let (m, wm) = hp_mask(hp, slice_subrange(buf.as_slice(), s, s + 16), Tracked(bud));
     assert(buf@.subrange(s as int, s + 16) =~= rfc_sample(w, pn_offset as nat));
     let b = buf.as_slice()[start];
     proof {
@@ -331,13 +326,15 @@ pub fn apply_hp(buf: &mut Vec<u8>, start: usize, pn_offset: usize, hp: &[u8; 16]
 
 /// Figure 6 for removal, on a copy of the packet.
 #[ct::secret(hp)] #[ct::public(pkt, pn_offset)]
-pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16]) -> (u: (Vec<u8>, Ghost<nat>))
+pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (u: (Vec<u8>, Ghost<nat>))
     requires
+        old(bud).n() >= 36289 + pkt@.len() + 1,
         pn_offset >= 1,
         pn_offset + 20 <= pkt@.len(),
     ensures
         // the mask and the copy of the packet (n + 1, AEAD-R2)
         u.1@ <= 36289 + pkt@.len() + 1,
+        final(bud).n() == old(bud).n() - u.1@,
         u.0@ == rfc_hp_remove(
             pkt@,
             pn_offset as nat,
@@ -345,14 +342,14 @@ pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16]) -> (u: (Vec<u8>, G
         ),
 {
     hide(spec_aes128_encrypt);
-    let _len = pkt.len();
+    let len = pkt.len();
     let s = pn_offset + 4;
-    let (m, Ghost(wm)) = hp_mask(hp, slice_subrange(pkt, s, s + 16));
+    let (m, Ghost(wm)) = hp_mask(hp, slice_subrange(pkt, s, s + 16), Tracked(bud));
     let b0 = first_byte(pkt[0], m[0]);
     proof {
         bv_pn_len(b0);
     }
-    let mut u = slice_to_vec(pkt);
+    let mut u = byteq::list::copied(pkt, Tracked(bud));
     xor_header(&mut u, 0, pn_offset, &m, b0, b0 & 3);
     let ghost n = (b0 & 3u8) as nat + 1;
     assert(pkt@.skip(0) =~= pkt@);

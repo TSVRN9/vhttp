@@ -12,6 +12,7 @@ use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
 use quic::pipeline::*;
 use quic::protect::*;
+use quic::protect_b::protect_datagram_w;
 use quic::tp::TransportParams;
 use vstd::prelude::Tracked;
 
@@ -26,7 +27,12 @@ fn refeed_one_rtt(c: &mut Connection, d: &[u8], path: u64, now: u64, rand: &[u8;
     refeed_one_rtt_b(c, d, path, now, rand, keys, Tracked::assume_new())
 }
 fn transmit(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>) -> Option<u64> {
-    transmit_b(c, now, keys, out, Tracked::assume_new())
+    out.clear();
+    let d = c.poll_transmit_b(now, Tracked::assume_new())?;
+    let mut w = byteq::capvec::CapVec::new(datagram_len(&d, Tracked::assume_new()));
+    protect_datagram_w(&d, keys, &mut w, Tracked::assume_new());
+    out.extend_from_slice(w.as_slice());
+    Some(d.path)
 }
 
 /// Server view: Initial keys only.
@@ -45,7 +51,7 @@ fn crypto() -> Vec<Frame> {
 
 fn protected(p: &OutPacket, k: &PacketKeys) -> Vec<u8> {
     let mut v = Vec::new();
-    protect(p, k, &mut v);
+    protect(p, k, &mut v, Tracked::assume_new());
     v
 }
 
@@ -57,7 +63,7 @@ fn ini(scid: &[u8], pn: u64, frames: Vec<Frame>, padding: usize) -> Vec<u8> {
         scid: scid.to_vec(),
         pn,
         pn_len: 4,
-        frames,
+        frames: frames.into(),
         padding,
         spin: false,
     };
@@ -92,10 +98,10 @@ fn accepted_a2() -> Connection {
 
 /// Decrypts the server's datagram with the client's keys.
 fn client_open(out: &[u8]) -> Vec<Frame> {
-    match unprotect(out, &KC, &NL).0 {
+    match unprotect(out, &KC, &NL, Tracked::assume_new()) {
         Ok((Some(p), n)) => {
             assert_eq!(n, out.len());
-            p.frames
+            p.frames.into_vec()
         },
         r => panic!("not decrypted: {:?}", r),
     }
@@ -107,11 +113,11 @@ fn ack(largest: u64) -> Frame {
 
 #[test]
 fn initial_dcid_reads_initials() {
-    assert_eq!(initial_dcid(&A2).0, Some(S1.to_vec()));
+    assert_eq!(initial_dcid(&A2, vstd::prelude::Tracked::assume_new()), Some(S1.to_vec()));
     let mut hs = A2;
     hs[0] = 0xe3;
-    assert_eq!(initial_dcid(&hs).0, None);
-    assert_eq!(initial_dcid(&[0x43; 30]).0, None);
+    assert_eq!(initial_dcid(&hs, vstd::prelude::Tracked::assume_new()), None);
+    assert_eq!(initial_dcid(&[0x43; 30], vstd::prelude::Tracked::assume_new()), None);
 }
 
 #[test]
@@ -127,9 +133,9 @@ fn accept_transmit_a2() {
         scid: rnd(1)[0..8].to_vec(),
         token: vec![],
         pn: 0,
-        frames: vec![ack(2)],
+        frames: vec![ack(2)].into(),
     };
-    assert_eq!(unprotect(&out, &KC, &NL).0, Ok((Some(want), 42)));
+    assert_eq!(unprotect(&out, &KC, &NL, Tracked::assume_new()), Ok((Some(want), 42)));
     assert_eq!(transmit(&mut c, 0, &K, &mut out), None);
     assert!(out.is_empty());
 }
@@ -198,7 +204,7 @@ fn receive_counts_undecryptable() {
     d.extend(S1);
     d.extend([0, 0, 0x44, 0x9e]);
     d.resize(1200, 0);
-    assert_eq!(unprotect(&d, &K, &NL).0, Ok((None, 1200)));
+    assert_eq!(unprotect(&d, &K, &NL, Tracked::assume_new()), Ok((None, 1200)));
     receive(&mut c, &d, 0, 5, &rnd(2), &K);
     assert_eq!(c.largest_pn(PacketKind::Initial), Some(2));
     assert_eq!(c.phase(), Phase::Open);
@@ -221,7 +227,7 @@ fn one_rtt_gated_until_complete() {
     // Nor in the datagram that creates the connection.
     let c2 = accept_datagram(&[d.clone(), bad.clone()].concat(), 0, 0, &rnd(1), &ltp(), &K1).0.expect("accepted");
     assert_eq!(c2.phase(), Phase::Open);
-    c.on_peer_params(&ptp(), 10);
+    c.on_peer_params(&ptp(), 10, Tracked::assume_new());
     c.on_handshake_complete_b(b"h3", 10, &rnd(3), Tracked::assume_new());
     assert!(c.handshake_complete());
     receive(&mut c, &bad, 0, 10, &rnd(2), &K1);
@@ -234,7 +240,7 @@ fn timeout_settles() {
     let mut c = accepted_a2();
     let mut out = Vec::new();
     while transmit(&mut c, 0, &K, &mut out).is_some() {}
-    let t = c.next_timeout().unwrap();
+    let t = c.next_timeout(Tracked::assume_new()).unwrap();
     c.on_timeout_b(t, &rnd(4), Tracked::assume_new());
     let _v = c.poll_cid_updates_b(Tracked::assume_new());
     let mut n = 0;
@@ -242,7 +248,7 @@ fn timeout_settles() {
         n += 1;
         assert!(n < 1024);
     }
-    assert!(c.next_timeout().map_or(true, |u| u > t));
+    assert!(c.next_timeout(Tracked::assume_new()).map_or(true, |u| u > t));
 }
 
 /// An error from a packet the gate would drop does not close: here an Initial on a path other
@@ -277,7 +283,7 @@ const HK: PacketKeys = PacketKeys { key: [4; 16], iv: [5; 12], hp: [6; 16] };
 const K2: [Option<KeyPair>; 3] = [K[0], Some(KeyPair { rx: HK, tx: HK }), K1[2]];
 
 fn out(kind: PacketKind, dcid: &[u8], scid: &[u8], pn_len: u8, padding: usize) -> OutPacket {
-    OutPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), pn: 0, pn_len, frames: vec![Frame::Ping], padding, spin: false }
+    OutPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), pn: 0, pn_len, frames: vec![Frame::Ping].into(), padding, spin: false }
 }
 
 /// The client's Handshake packet to L0.
@@ -293,7 +299,7 @@ fn hs_then_1rtt(dcid: &[u8]) -> Vec<u8> {
 /// Accepted with all keys and the peer's parameters; `d` received before completion.
 fn gated(d: &[u8]) -> Connection {
     let mut c = accept_datagram(&ini_c1(2, crypto(), 909), 0, 0, &rnd(1), &ltp(), &K2).0.expect("accepted");
-    c.on_peer_params(&ptp(), 10);
+    c.on_peer_params(&ptp(), 10, Tracked::assume_new());
     receive(&mut c, d, 0, 10, &rnd(2), &K2);
     assert_eq!(c.largest_pn(PacketKind::Handshake), Some(0));
     assert_eq!(c.largest_pn(PacketKind::OneRtt), None);
@@ -369,7 +375,7 @@ fn refeed_in_closing_sends_nothing() {
     c.on_handshake_complete_b(b"h3", 10, &rnd(3), Tracked::assume_new());
     let mut buf = Vec::new();
     while transmit(&mut c, 10, &K2, &mut buf).is_some() {}
-    c.close(0, true, &[], 11);
+    c.close(0, true, &[], 11, Tracked::assume_new());
     while transmit(&mut c, 11, &K2, &mut buf).is_some() {}
     let big = protected(&OutPacket { pn: 1, ..out(PacketKind::OneRtt, &L0, &[], 1, 1100) }, &T);
     receive(&mut c, &big, 0, 12, &rnd(5), &K2);

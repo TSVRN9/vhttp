@@ -2,7 +2,7 @@ diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
 index 900bc02c..a318a7cf 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -118,7 +118,6 @@ pub open spec fn crypto_allowed_err(s: CryptoStream, offset: u64, len: nat, c: u
+@@ -119,7 +119,6 @@ pub open spec fn crypto_allowed_err(s: CryptoStream, offset: u64, len: nat, c: u
      &&& c == CRYPTO_BUFFER_EXCEEDED
      &&& len > 0
      &&& ooo_held(s, offset, d) > MAX_CRYPTO_BUFFER || ooo_runs(s, offset, d) > MAX_CRYPTO_RANGES as nat

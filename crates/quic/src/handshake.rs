@@ -2,7 +2,8 @@
 //! the IDs fixed by the client's first Initial, our transport parameters (which carry them),
 //! the check of the client's, address validation tokens (§8.1.3) and ALPN (§7). Sans-IO.
 use vstd::prelude::*;
-use vstd::slice::slice_to_vec;
+use byteq::budget::Budget;
+use byteq::list::copied;
 use wire::varint::*;
 
 use crate::cid::*;
@@ -264,12 +265,25 @@ impl View for HandshakeIds {
 //# remembered transport parameters; importantly, it MUST NOT use updated
 //# values that it learns from the server's updated transport parameters
 //# or from frames received in 1-RTT packets.
+/// `from_first`: the two connection IDs copied.
+pub open spec fn c_from_first() -> nat {
+    2 * (MAX_CID_LEN as nat + 1)
+}
+
+/// `fill_local_tp`: at most the original, the Retry and our own connection ID copied.
+pub open spec fn c_fill() -> nat {
+    3 * (MAX_CID_LEN as nat + 1)
+}
+
 /// The IDs of a connection whose first packet is this client Initial: `None` unless `kind`
 /// is Initial, `dcid` is 8 to 20 bytes and `scid` at most 20. `local_scid` is our seq-0 CID.
-pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8]) -> (r: Option<
+pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8], Tracked(b): Tracked<&mut Budget>) -> (r: Option<
     HandshakeIds,
 >)
+    requires
+        old(b).n() >= c_from_first(),
     ensures
+        old(b).n() - final(b).n() <= c_from_first(),
         r is None <==> (!(kind is Initial) || dcid@.len() < 8 || dcid@.len() > MAX_CID_LEN
             || scid@.len() > MAX_CID_LEN),
         r matches Some(h) ==> h.wf() && h@ == (SpecHandshakeIds {
@@ -287,7 +301,7 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
     if dcid.len() < 8 || dcid.len() > MAX_CID_LEN || scid.len() > MAX_CID_LEN {
         return None;
     }
-    Some(HandshakeIds { odcid: slice_to_vec(dcid), client_scid: slice_to_vec(scid), local_scid })
+    Some(HandshakeIds { odcid: copied(dcid, Tracked(b)), client_scid: copied(scid, Tracked(b)), local_scid })
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
@@ -310,21 +324,6 @@ pub proof fn lemma_allowed_peer_scid_err_rejects(client_scid: Seq<u8>, e: u64)
 }
 
 impl HandshakeIds {
-    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
-    pub closed spec fn drop_work(&self) -> nat {
-        let HandshakeIds { odcid: _odcid, client_scid: _client_scid, local_scid: _ } = *self;
-        // `odcid`
-        1
-        // `client_scid`
-        + 1
-    }
-
-    pub proof fn lemma_drop_work(&self)
-        ensures
-            self.drop_work() == 2,
-    {
-    }
-
     /// The lengths `from_first` checked.
     pub open spec fn wf(&self) -> bool {
         &&& 8 <= self@.odcid.len() <= MAX_CID_LEN
@@ -361,6 +360,8 @@ impl HandshakeIds {
     /// different SCID is dropped, not a connection error. Any further change to the DCID we
     /// send with comes from NEW_CONNECTION_ID frames (`PeerCids`).
     pub fn initial_scid_ok(&self, scid: &[u8]) -> (r: bool)
+        requires
+            self.wf(),
         ensures
             r == (scid@ == self@.client_scid),
     {
@@ -389,10 +390,13 @@ impl HandshakeIds {
     /// stateless_reset_token (`token0`, the token of our seq-0 CID). A `tp` that names an
     /// original_destination_connection_id is from a validated Retry token: it is kept, and the
     /// Destination Connection ID the client now uses is our Retry's Source Connection ID.
-    pub fn fill_local_tp(&self, tp: &TransportParams, token0: [u8; 16]) -> (r: TransportParams)
+    pub fn fill_local_tp(&self, tp: &TransportParams, token0: [u8; 16], Tracked(b): Tracked<&mut Budget>) -> (r: TransportParams)
         requires
             self.wf(),
+            tp@.original_destination_connection_id matches Some(o) ==> o.len() <= MAX_CID_LEN,
+            old(b).n() >= c_fill(),
         ensures
+            old(b).n() - final(b).n() <= c_fill(),
             r@ == (SpecTp {
                 original_destination_connection_id: Some(tp_odcid(tp@, self@.odcid)),
                 initial_source_connection_id: Some(self@.local_scid),
@@ -403,8 +407,8 @@ impl HandshakeIds {
             local_tp_ok(tp@) ==> server_tp_wf(r@) && local_tp_ok(r@),
     {
         let (odcid, retry) = match &tp.original_destination_connection_id {
-            Some(o) => (slice_to_vec(o.as_slice()), Some(slice_to_vec(self.odcid.as_slice()))),
-            None => (slice_to_vec(self.odcid.as_slice()), None),
+            Some(o) => (copied(o.as_slice(), Tracked(b)), Some(copied(self.odcid.as_slice(), Tracked(b)))),
+            None => (copied(self.odcid.as_slice(), Tracked(b)), None),
         };
         TransportParams {
             original_destination_connection_id: Some(odcid),
@@ -421,7 +425,7 @@ impl HandshakeIds {
             max_ack_delay: tp.max_ack_delay,
             disable_active_migration: tp.disable_active_migration,
             active_connection_id_limit: tp.active_connection_id_limit,
-            initial_source_connection_id: Some(slice_to_vec(self.local_scid.as_slice())),
+            initial_source_connection_id: Some(copied(self.local_scid.as_slice(), Tracked(b))),
             retry_source_connection_id: retry,
         }
     }
@@ -452,6 +456,8 @@ impl HandshakeIds {
     /// Initial. A client retry_source_connection_id (or any server-only parameter) is already
     /// TRANSPORT_PARAMETER_ERROR in `parse_transport_params`.
     pub fn check_peer_tp(&self, tp: &TransportParams) -> (r: Result<(), u64>)
+        requires
+            self.wf(),
         ensures
             r is Ok <==> tp@.initial_source_connection_id == Some(self@.client_scid),
             r is Err ==> r == Err::<(), u64>(TRANSPORT_PARAMETER_ERROR),

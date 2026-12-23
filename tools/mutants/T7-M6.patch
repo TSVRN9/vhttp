@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/reassembly.rs b/crates/quic/src/reassembly.rs
-index e45b1d1d..e09daa4b 100644
+index 89ee8505..cb169d20 100644
 --- a/crates/quic/src/reassembly.rs
 +++ b/crates/quic/src/reassembly.rs
-@@ -645,7 +645,7 @@ impl Reassembly {
+@@ -665,7 +665,7 @@ impl Reassembly {
              lemma_contiguous_exists(m);
              self.r.lemma_wf();
          }
--        let (v, Ghost(c)) = self.r.deliver(max);
-+        let (v, Ghost(c)) = self.r.deliver(if max > 0 { max - 1 } else { 0 });
+-        let v = self.r.deliver(max, Tracked(bud));
++        let v = self.r.deliver(if max > 0 { max - 1 } else { 0 }, Tracked(bud));
          let ghost k = v@.len();
          proof {
              let n = rfc_contiguous(m);

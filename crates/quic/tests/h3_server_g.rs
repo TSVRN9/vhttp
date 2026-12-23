@@ -71,7 +71,7 @@ fn ptp() -> TransportParams {
 }
 
 fn pkt(kind: PacketKind, dcid: &[u8], scid: &[u8], pn: u64, frames: Vec<Frame>) -> PlainPacket {
-    PlainPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), token: vec![], pn, frames }
+    PlainPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), token: vec![], pn, frames: frames.into() }
 }
 
 fn ini(pn: u64, f: Vec<Frame>) -> PlainPacket {
@@ -100,14 +100,14 @@ fn first_frames() -> Vec<Frame> {
 
 fn conn() -> Connection {
     let mut c = Connection::accept_b(&ini(2, first_frames()), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![ini(2, first_frames())], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![ini(2, first_frames())].into(), None, 0, &rnd(1), Tracked::assume_new());
     c
 }
 
 fn established_with(p: TransportParams) -> Connection {
     let mut c = conn();
-    c.on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])], None, 10, &rnd(9), Tracked::assume_new());
-    c.on_peer_params(&p, 10);
+    c.on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])].into(), None, 10, &rnd(9), Tracked::assume_new());
+    c.on_peer_params(&p, 10, Tracked::assume_new());
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     c
 }
@@ -196,7 +196,7 @@ fn connect() -> Vec<u8> {
 }
 
 fn resp(body: &[u8]) -> Response {
-    Response { status: 200, headers: vec![], body: body.to_vec() }
+    Response { status: 200, headers: vec![].into(), body: body.to_vec() }
 }
 
 fn est_with(p: TransportParams) -> H3Server {
@@ -273,7 +273,7 @@ fn deferred() -> H3Server {
     assert_eq!(app.len(), 1);
     assert!(matches!(s.next_request(), Some((0, _))));
     let body = vec![0x5a; 3 << 20];
-    let r = Response { status: 200, headers: vec![], body };
+    let r = Response { status: 200, headers: vec![].into(), body };
     assert_eq!(s.send_response(0, &r, &mut app), Ok(()));
     assert!(!s.can_send());
     s
@@ -289,7 +289,7 @@ fn busy_keeps_later_requests_in_order() {
     dgram(&mut s, 0, reqs, 40, &mut app);
     assert!(matches!(s.next_request(), Some((0, _))));
     // One flush hands over at most `B_PUMP` (4096) bytes, so most of this waits.
-    let r = Response { status: 200, headers: vec![], body: vec![0x5a; 8000] };
+    let r = Response { status: 200, headers: vec![].into(), body: vec![0x5a; 8000] };
     assert_eq!(s.send_response(0, &r, &mut app), Ok(()));
     assert!(!s.can_send());
     let held = s.pending_bytes();
@@ -404,7 +404,7 @@ impl H3Server {
         &mut self.0.conn
     }
     fn pending_bytes(&self) -> usize {
-        self.0.pend.bytes()
+        (0..self.0.pend.len).map(|k| self.0.pend.at(k).data.len()).sum()
     }
     fn can_send(&self) -> bool {
         self.1.is_none() && self.0.can_send()
@@ -431,7 +431,7 @@ impl H3Server {
         rand: &[u8; RAND_LEN],
         app: &mut Vec<AppEvent>,
     ) {
-        drain_ev(H3ServerApi::on_datagram(&mut self.0, path, len, packets, error, now, rand, Tracked::assume_new()), app);
+        drain_ev(H3ServerApi::on_datagram(&mut self.0, path, len, packets.into(), error, now, rand, Tracked::assume_new()), app);
         self.feed(app);
     }
     fn send_response(&mut self, id: u64, r: &Response, app: &mut Vec<AppEvent>) -> Result<(), SendError> {
@@ -507,10 +507,10 @@ fn get_end_to_end() {
         _ => panic!("expected the request"),
     }
     match &app[0] {
-        AppEvent::H3(Output::RequestEnd { stream_id: 0, trailers }) => assert_eq!(trailers.len(), 0),
+        AppEvent::H3(Output::RequestEnd { stream_id: 0, trailers }) => assert_eq!(trailers.section().len(), 0),
         _ => panic!("expected the request's end"),
     }
-    let r = Response { status: 200, headers: vec![fl(b"content-type", b"text/plain")], body: b"hi".to_vec() };
+    let r = Response { status: 200, headers: vec![fl(b"content-type", b"text/plain")].into(), body: b"hi".to_vec() };
     assert_eq!(s.send_response(0, &r, &mut app), Ok(()));
     let v = poll_all(&mut s, 41);
     let mut w = Vec::new();
@@ -607,7 +607,7 @@ fn too_small_never_drains() {
     let mut p = ptp();
     p.initial_max_streams_uni = 2;
     let mut c = established_with(p);
-    c.on_datagram_b(0, 300, vec![one(0, vec![stream(0, 0, &get(), true)])], None, 40, &rnd(3), Tracked::assume_new());
+    c.on_datagram_b(0, 300, vec![one(0, vec![stream(0, 0, &get(), true)])].into(), None, 40, &rnd(3), Tracked::assume_new());
     let mut s = H3Server::new(c);
     let mut app = Vec::new();
     s.pump(&mut app);
@@ -623,8 +623,8 @@ fn shutdown_before_started_keeps_settings() {
     let mut app = Vec::new();
     s.shutdown(&mut app);
     assert!(s.can_send());
-    s.conn_mut().on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])], None, 10, &rnd(9), Tracked::assume_new());
-    s.conn_mut().on_peer_params(&ptp(), 10);
+    s.conn_mut().on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])].into(), None, 10, &rnd(9), Tracked::assume_new());
+    s.conn_mut().on_peer_params(&ptp(), 10, Tracked::assume_new());
     s.conn_mut().on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     s.pump(&mut app);
     let want = stream(3, 0, &[0x00, 0x04, 0x07, 0x06, 0x80, 0x00, 0x80, 0x00, 0x21, 0x00], false);
@@ -664,7 +664,7 @@ fn padded_initial_counts_its_padding() {
         let d = c.poll_transmit_b(0, Tracked::assume_new()).unwrap();
         assert_eq!(d.packets.len(), 1 + coalesced as usize);
         assert!(d.packets[0].padding > 1000);
-        assert_eq!(quic::datagram::datagram_len(&d), 1200);
+        assert_eq!(quic::datagram::datagram_len(&d, Tracked::assume_new()), 1200);
         assert_eq!(before - c.send_room(0, Tracked::assume_new()), 1200);
     }
 }
@@ -674,13 +674,13 @@ fn padded_initial_counts_its_padding() {
 #[test]
 fn path_responses_share_a_counted_datagram() {
     let mut c = established();
-    c.on_datagram_b(0, 1200, vec![one(0, vec![Frame::Ack(ack_of(&[0]))])], None, 20, &rnd(3), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![one(0, vec![Frame::Ack(ack_of(&[0]))])].into(), None, 20, &rnd(3), Tracked::assume_new());
     drain(&mut c, 20);
     let room = c.send_room(0, Tracked::assume_new());
     let mut sent = 0;
     for n in 0..20u64 {
         let f = (0..4).map(|x| Frame::PathChallenge(D(4 * n as u8 + x))).collect();
-        c.on_datagram_b(0, 62, vec![one(n + 1, f)], None, 30, &rnd(4), Tracked::assume_new());
+        c.on_datagram_b(0, 62, vec![one(n + 1, f)].into(), None, 30, &rnd(4), Tracked::assume_new());
         let before = c.send_room(0, Tracked::assume_new());
         let out: Vec<_> = drain(&mut c, 30).into_iter().filter(|d| {
             d.packets.iter().any(|p| p.frames.iter().any(|f| matches!(f, Frame::PathResponse(_))))
@@ -690,7 +690,7 @@ fn path_responses_share_a_counted_datagram() {
             break;
         }
         assert_eq!(out.len(), 1);
-        assert_eq!(datagram_len(&out[0]), 1200);
+        assert_eq!(datagram_len(&out[0], Tracked::assume_new()), 1200);
         assert_eq!(out[0].packets[0].frames.len(), 4);
         assert_eq!(before - c.send_room(0, Tracked::assume_new()), 1200);
         sent += 1200;
@@ -755,7 +755,7 @@ fn ratio_request_body() {
 fn respond(w: &mut work::Meter, p: bool, n: usize, piece: usize) -> Option<Vec<OutDatagram>> {
     let (mut s, mut app, mut all) = (est_with(big_ptp()), Vec::new(), Vec::new());
     let mut pns = exchange(w, false, &mut s, 0, vec![stream(0, 0, &get(), true)], &mut app, &mut all);
-    let head = Response { status: 200, headers: vec![], body: vec![] };
+    let head = Response { status: 200, headers: vec![].into(), body: vec![] };
     let (r, _) = w.run(|| H3ServerApi::send_response(&mut s.0, 0, &head, false, Tracked::assume_new()));
     assert!(r.is_ok());
     let (mut off, mut idle) = (0, 0);

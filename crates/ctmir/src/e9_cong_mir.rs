@@ -54,6 +54,10 @@ pub proof fn lemma_rigid(m1: MirCrate, m2: MirCrate, t: Ty)
     lemma_find_cong(m1.tys@, m2.tys@, |r: TyRow| r.id == t, |r: TyRow| (r.id, tykind_v(r.kind)));
     lemma_map2(m1.tys@, m2.tys@, |r: TyRow| (r.id, tykind_v(r.kind)));
     lemma_find_spec(m1.tys@, |r: TyRow| r.id == t);
+    let (a, b) = (m1.tys@.map_values(|r: TyRow| (r.id, tykind_v(r.kind))), m2.tys@.map_values(|r: TyRow| (r.id, tykind_v(r.kind))));
+    assert(a == b);
+    assert(m1.tys@.len() == a.len() && m2.tys@.len() == b.len());
+    if t < m1.tys@.len() { assert(a[t as int] == b[t as int]); }
 }
 
 pub proof fn lemma_calls_to(m1: MirCrate, m2: MirCrate, f1: Operand, f2: Operand)

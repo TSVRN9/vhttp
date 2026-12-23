@@ -3,6 +3,7 @@ use crate::codes::*;
 use crate::config::*;
 use crypto::ecdsa::*;
 use crypto::rsa::*;
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use vstd::prelude::*;
 
@@ -129,30 +130,36 @@ pub proof fn lemma_cv_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>)
     }
 }
 
-pub fn cv_content(th: &[u8; 32]) -> (res: (Vec<u8>, Ghost<nat>))
+pub fn cv_content(th: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (res: (Vec<u8>, Ghost<nat>))
+    requires
+        old(bud).n() >= c_cv_content(),
     ensures
         res.0@ == spec_cv_content(th@),
         res.0@.len() == 130,
         res.1@ == c_cv_content(),
+        final(bud).n() == old(bud).n() - res.1@,
 {
     // One exact buffer (9b4 T11): 64 spaces, the context string, the separator, the hash.
-    let mut r: CapVec<u8> = CapVec::new(130);
+    let mut r: CapVec<u8> = CapVec::with_slots_b(130, Tracked(bud));
     let mut i: usize = 0;
     while i < 64
         invariant
             i <= 64,
+            old(bud).n() >= c_cv_content(),
+            bud.n() + 131 + i == old(bud).n(),
             r.wf(),
             r.cap() == 130,
             r@ == Seq::new(i as nat, |_j| 0x20u8),
         decreases 64 - i,
     {
+        tick(Tracked(bud), 1);
         r.push(0x20);
         i += 1;
         assert(r@ =~= Seq::new(i as nat, |_j| 0x20u8));
     }
-    let Ghost(w1) = r.push_slice(&CV_SERVER_CONTEXT);
+    let Ghost(w1) = r.push_slice_b(&CV_SERVER_CONTEXT, Tracked(bud));
     r.push(0x00);
-    let Ghost(w2) = r.push_slice(th);
+    let Ghost(w2) = r.push_slice_b(th, Tracked(bud));
     assert(r@ =~= spec_cv_content(th@));
     (r.into_vec(), Ghost((131 + 64 + w1 + w2) as nat))
 }
@@ -163,15 +170,17 @@ pub open spec fn c_cv_content() -> nat {
     131 + 64 + 33 + 32
 }
 
-fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     requires
+        old(bud).n() >= c_sign_ecdsa(),
         content@.len() == 130,
     ensures
         r.0.deep_view() == spec_cv_raw(SpecSigningKey::EcdsaP256(d@), content@, Seq::empty()),
         r.1@ <= c_sign_ecdsa(),
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(spec_ecdsa_p256_sha256_sign);
-    let (sg, w) = p256_ecdsa_sign(d, content);
+    let (sg, w) = p256_ecdsa_sign(d, content, Tracked(bud));
     match sg {
         None => {
             assert(spec_ecdsa_p256_sha256_sign(d@, content@) is None);
@@ -181,9 +190,9 @@ fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<na
             proof {
                 lemma_ecdsa_der_len(rs@);
             }
-            let (dl, Ghost(w1)) = ecdsa_der_len(&rs);
-            let mut der: CapVec<u8> = CapVec::new(dl);
-            let Ghost(w2) = serialize_ecdsa_der_cap(&rs, &mut der);
+            let (dl, Ghost(w1)) = ecdsa_der_len(&rs, Tracked(bud));
+            let mut der: CapVec<u8> = CapVec::with_slots_b(dl, Tracked(bud));
+            let Ghost(w2) = serialize_ecdsa_der_cap(&rs, &mut der, Tracked(bud));
             assert(spec_ecdsa_p256_sha256_sign(d@, content@) == Some(rs@));
             assert(der@ == spec_ecdsa_der(rs@));
             (Some(der.into_vec()), Ghost((w@ + w1 + (dl + 1) + w2) as nat))
@@ -191,20 +200,21 @@ fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<na
     }
 }
 
-fn sign_rsa(k: &RsaKey, content: &Vec<u8>, salt: &[u8; 32]) -> (r: (Vec<u8>, Ghost<nat>))
+fn sign_rsa(k: &RsaKey, content: &Vec<u8>, salt: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(bud).n() >= c_rsa_sign_max(),
         key_wf(SpecSigningKey::Rsa(k@)),
         k.wf(),
         content@.len() == 130,
     ensures
         r.0@ == spec_rsassa_pss_sign(k@.0, content@, salt@),
         r.1@ <= c_rsa_sign_max(),
+        final(bud).n() == old(bud).n() - r.1@,
 {
-    let (s, Ghost(w)) = rsa_pss_sha256_sign(k.n.as_slice(), k.d.as_slice(), content, salt, Ghost(k@.0));
     proof {
         lemma_c_rsa_sign_max(k.n@.len(), k.d@.len(), bitlen(k@.0.n), 130);
     }
-    (s, Ghost(w))
+    rsa_pss_sha256_sign(k.n.as_slice(), k.d.as_slice(), content, salt, Ghost(k@.0), Tracked(bud))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
@@ -216,8 +226,9 @@ fn sign_rsa(k: &RsaKey, content: &Vec<u8>, salt: &[u8; 32]) -> (r: (Vec<u8>, Gho
 /// The two key kinds sign with `ecdsa_secp256r1_sha256` (SHA-256) and `rsa_pss_rsae_sha256`
 /// (RSASSA-PSS, SHA-256) only. `salt` is ignored for ECDSA (RFC 6979).
 #[verifier::spinoff_prover]
-pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Result<Vec<u8>, u64>, Ghost<nat>))
+pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (res: (Result<Vec<u8>, u64>, Ghost<nat>))
     requires
+        old(bud).n() >= c_sign_pk(),
         key_wf(key@),
         key.wf(),
     ensures
@@ -226,25 +237,26 @@ pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Resul
         res.0 is Ok <==> spec_cv_signature(key@, th@, salt@) is Some,
         res.0 matches Err(e) ==> allowed_sign_err(key@, th@, salt@, e),
         res.1@ <= c_sign_pk(),
+        final(bud).n() == old(bud).n() - res.1@,
 {
     hide(spec_cv_content);
     hide(spec_ecdsa_p256_sha256_sign);
     hide(c_rsa_sign_max);
     hide(c_sign_ecdsa);
     hide(c_cv_content);
-    let (content, Ghost(wc)) = cv_content(th);
+    proof {
+        lemma_sign_ecdsa_le();
+    }
+    let (content, Ghost(wc)) = cv_content(th, Tracked(bud));
     let (sig, w): (Vec<u8>, Ghost<nat>) = match key {
         SigningKey::EcdsaP256(d) => {
-            proof {
-                lemma_sign_ecdsa_le();
-            }
-            match sign_ecdsa(d, &content) {
+            match sign_ecdsa(d, &content, Tracked(bud)) {
                 (Some(s), w) => (s, Ghost(wc + w@)),
                 (None, w) => return (Err(ALERT_INTERNAL_ERROR), Ghost(wc + w@)),
             }
         },
         SigningKey::Rsa(k) => {
-            let (s, Ghost(w)) = sign_rsa(k, &content, salt);
+            let (s, Ghost(w)) = sign_rsa(k, &content, salt, Tracked(bud));
             (s, Ghost(wc + w))
         },
     };

@@ -180,21 +180,24 @@ verus! {
 // Cost and memory: the glue's constants cover the calls it makes (RCA C23; Task 23, rulings (b)/(c))
 // =====================================================================================================================
 
-/// The calls one glue call may make (the envelope `H3ServerG`'s fill stays within): at most `H3S_CALLS` connection
-/// and h3 calls, on at most `H3S_BYTES · (d + 1)` units in all, for a glue call on `d` units. 12 (ruling H34-R1, R7):
+/// The calls one unit of a pump's load may make (the envelope `H3ServerG`'s fill stays within): at most `H3S_CALLS`
+/// connection and h3 calls. 12 (ruling H34-R1, R7):
 /// per held event one h3 call, at most `MAX_OUTS` (6) connection calls, and the `tracked` check and `stream_release`
 /// (9 calls), with headroom.
 pub const H3S_CALLS: u64 = 12;
-
-pub const H3S_BYTES: u64 = 2;
 
 /// Each glue constant covers its callees' at the envelope: per unit of input, per call, per tree level (the h3 calls
 /// run on the glue's state, so their `n` is the glue's).
 pub proof fn lemma_h3s_cost_covers()
     ensures
-        H3S_BYTES * (crate::api::cost::c_conn_byte() + h3::api::c_h3_byte()) <= crate::h3_server_api::c_h3s_byte(),
-        H3S_CALLS * (crate::api::cost::c_conn_call() + crate::api::cost::c_conn_byte() + h3::api::c_h3_unit()
-            + h3::api::c_h3_byte()) <= crate::h3_server_api::c_h3s_unit(),
+        // a received byte is opened once and handled once
+        crate::protect::c_open_byte() + crate::api::cost::c_rx_byte() <= crate::h3_server_api::c_h3s_byte(),
+        7 * crate::api::cost::x_conn(0) + crate::api::cost::c_rx_call() + 1 <= crate::h3_server_api::c_h3s_rx()
+            + crate::h3_server_api::c_h3s_unit(),
+        // an event, and a byte of one
+        H3S_CALLS * (crate::api::cost::c_conn_call() + h3::api::c_h3_unit()) <= crate::streams::EV_WEIGHT as nat
+            * crate::h3_server_api::c_h3s_load(),
+        crate::api::cost::c_conn_byte() + h3::api::c_h3_byte() <= crate::h3_server_api::c_h3s_load(),
         H3S_CALLS * h3::api::c_h3_level() <= crate::h3_server_api::c_h3s_level(),
 {
     crate::api::cost::lemma_conn_cost_values();

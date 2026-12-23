@@ -4,6 +4,11 @@ use crate::api::conn::allowed_stream_write_err;
 
 verus! {
 
+/// `stop_sending`: the lookup, the entry read, taken and put back, and the part's stop.
+pub open spec fn c_stop_sending() -> nat {
+    c_find() + 3 * c_swap() + 1
+}
+
 impl Streams {
     /// How many more bytes `write` accepts on stream `id`: the most `d` that keeps the send queues'
     /// reservations within `MAX_SEND_BUFFER` (`id`'s part's `room_spec`, the other parts' reservations
@@ -14,38 +19,6 @@ impl Streams {
             Some(p) => p.room_spec((b + p.held_spec()) as nat) as int,
             None => res_room(b as nat, 0) as int,
         }
-    }
-
-    pub fn send_room(&self, id: u64) -> (r: u64)
-        requires
-            self.wf(),
-        ensures
-            r as int == self.send_room_spec(id),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        proof {
-            lemma_entries_bound(*self);
-            lemma_sum_prefix_le(self.entries@, 0);
-            assert(self.entries@.take(0) =~= Seq::<Entry>::empty());
-        }
-        // The kept Σ of the reservations (`EntryMap::em_held`): O(1).
-        let acc = self.entries.em_held();
-        let free = MAX_SEND_BUFFER - acc;
-        let (found, Ghost(k), _) = self.find(id);
-        if found {
-            if let Some(p) = &self.entry(id, Ghost(k)).0.send {
-                proof {
-                    lemma_part_at(*self, k as int);
-                    lemma_sum_buf_le(self.entries@, k as int);
-                    assert(entry_ok(self.entries@[k as int], self.rx_bidi, self.rx_uni));
-                }
-                return p.room(free + p.held());
-            }
-            proof {
-                lemma_part_at(*self, k as int);
-            }
-        }
-        fresh_room(free)
     }
 
     /// `send_room` on the Budget API: the lookup and one read.
@@ -152,97 +125,6 @@ impl Streams {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-11.2
     //# RESET_STREAM MUST only be instigated by the
     //# application protocol that uses QUIC.
-    /// The application abandons sending on stream `id` with error `code`: RESET_STREAM is
-    /// queued if the sending part exists and was not already reset or fully acknowledged.
-    /// With the peer's STOP_SENDING (`on_frame`), this is the only way a reset is queued.
-    pub fn reset(&mut self, id: u64, code: u64)
-        requires
-            old(self).wf(),
-            !old(self).failed_spec(),
-            code <= VARINT_MAX,
-        ensures
-            // QS-4b (QS4-R3): the advertised stream windows unchanged.
-            inits_kept(*old(self), *final(self)),
-            Self::reset_ensures(*old(self), *final(self), id, code),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
-            // is `id`'s, by our reset (RFC 9000 §3.1).
-            peer_app(*old(self), *final(self), None, Some(id)),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s0 = *self;
-        let (found, Ghost(i), _) = self.find(id);
-        if found {
-            proof {
-                lemma_part_at(s0, i as int);
-                assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
-                lemma_entries_bound(s0);
-            }
-            let fresh = match &self.entry(id, Ghost(i)).0.send {
-                Some(p) => match p.state_exec() {
-                    SendState::Ready | SendState::Send | SendState::DataSent => true,
-                    _ => false,
-                },
-                None => false,
-            };
-            if fresh {
-                let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
-                let _ = self.entries.em_swap(id, Ghost(i), &mut e);
-                let ghost e0 = e;
-                if let Some(mut p) = e.send.take() {
-                    let _ = p.reset(code);
-                    e.send = Some(p);
-                }
-                // A non-empty slot is queued, for `deliver_some` to reap (D10 (e)).
-                let enq = !e.queued && match &e.send {
-                    Some(p) => p.has_td(),
-                    None => false,
-                };
-                if enq {
-                    e.queued = true;
-                }
-                let ghost ne = e;
-                proof {
-                    assert(e0 == s0.entries@[i as int]);
-                    assert(entry_ok(e0, s0.rx_bidi, s0.rx_uni));
-                    e0.send->0.lemma_td();
-                    e0.send->0.lemma_held();
-                    lemma_res_mono(ne.send->0.td_window(), e0.send->0.peak_spec());
-                    assert(val(ne, 9) <= val(e0, 9));
-                    lemma_wt(
-                        ne.send->0.ranges_held(),
-                        ne.send->0.td_nodes(),
-                        e0.send->0.ranges_held(),
-                        e0.send->0.td_nodes(),
-                    );
-                    assert(val(ne, 11) + (if enq { kw() } else { 0int }) <= val(e0, 11));
-                    lemma_reset_enqueue(s0, i as int, ne, enq);
-                }
-                let _ = self.entries.em_swap(id, Ghost(i), &mut e);
-                if enq {
-                    self.q.push(id);
-                }
-                self.resets = Ghost(self.resets@.insert(id, code));
-                proof {
-                    assert(self.entries@ == s0.entries@.update(i as int, ne));
-                    assert(ne.recv == s0.entries@[i as int].recv);
-                    if let Some(r) = ne.recv {
-                        assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
-                    }
-                    lemma_swap(s0, *self, i as int, ne);
-                    assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {}
-                    assert forall|j: u64| j != id implies #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
-                        lemma_part_other(s0, *self, i as int, j);
-                    }
-                    assert(self.send_reset(id));
-                    lemma_reset_measure(s0, *self, i as int, ne, enq);
-                    lemma_part_at(*self, i as int);
-                }
-            }
-        }
-        proof {
-            lemma_app_step(s0, *self, None, Some(id));
-        }
-    }
 
     /// `flush`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
     pub open spec fn flush_ensures(old: Streams, new: Streams, id: u64) -> bool {
@@ -268,68 +150,7 @@ impl Streams {
     }
 
     /// Stream `id`'s sending part, if any, is flushed (D10 (c)): its bytes written so far may go as a short piece.
-    pub fn flush(&mut self, id: u64)
-        requires
-            old(self).wf(),
-            !old(self).failed_spec(),
-        ensures
-            // QS-4b (QS4-R3): the advertised stream windows unchanged.
-            inits_kept(*old(self), *final(self)),
-            Self::flush_ensures(*old(self), *final(self), id),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_quiet(*old(self), *final(self)),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s0 = *self;
-        let (found, Ghost(i), _) = self.find(id);
-        if found {
-            proof {
-                lemma_part_at(s0, i as int);
-                assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
-                lemma_entries_bound(s0);
-            }
-            let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
-            let _ = self.entries.em_swap(id, Ghost(i), &mut e);
-            if let Some(mut p) = e.send.take() {
-                p.flush();
-                e.send = Some(p);
-            }
-            let ghost ne = e;
-            let _ = self.entries.em_swap(id, Ghost(i), &mut e);
-            proof {
-                assert(self.entries@ == s0.entries@.update(i as int, ne));
-                lemma_swap_same_rx(s0, *self, i as int, ne);
-                lemma_part_at(*self, i as int);
-                assert forall|j: u64| j != id implies #[trigger] self.tx_part(j) == s0.tx_part(j) by {
-                    lemma_part_other(s0, *self, i as int, j);
-                }
-                assert(self.tx_held() == s0.tx_held()) by {
-                    lemma_held_same(s0, *self, i as int);
-                }
-                assert forall|j: u64| #[trigger] self.send_room_spec(j) == s0.send_room_spec(j) by {
-                    if j != id {
-                        lemma_part_other(s0, *self, i as int, j);
-                    }
-                }
-                assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
-                    if j != id {
-                        lemma_part_other(s0, *self, i as int, j);
-                    }
-                }
-            }
-        }
-        proof {
-            lemma_kept_of_flights(s0, *self);
-            assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] self.entries@[k].id
-                == s0.entries@[k].id by {}
-            lemma_backlog_same(s0, *self);
-        }
-        proof {
-            lemma_quiet_step(s0, *self);
-        }
-    }
-
-    /// `flush` on the Budget API: the lookup and the entry's two swaps.
+    /// Cost: the lookup and the entry's two swaps.
     pub fn flush_b(&mut self, id: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -353,13 +174,14 @@ impl Streams {
                 lemma_entries_bound(s0);
             }
             let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
-            self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
+            self.entries.em_swap(id, Ghost(i), &mut e, Tracked(bud));
             if let Some(mut p) = e.send.take() {
                 p.flush();
-                e.send = Some(p);
+                byteq::drops::refill(&mut e.send, Some(p));
             }
             let ghost ne = e;
-            self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
+            self.entries.em_swap(id, Ghost(i), &mut e, Tracked(bud));
+            e.gone();
             proof {
                 assert(self.entries@ == s0.entries@.update(i as int, ne));
                 lemma_swap_same_rx(s0, *self, i as int, ne);
@@ -424,12 +246,14 @@ impl Streams {
     /// The application stops reading stream `id` with error `code`: STOP_SENDING is queued if
     /// the receiving part exists and data may still arrive. No MAX_STREAM_DATA is sent for it
     /// afterwards; its `Data`/`Reset` events still come, up to the terminal one.
-    pub fn stop_sending(&mut self, id: u64, code: u64)
+    pub fn stop_sending(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !old(self).failed_spec(),
             code <= VARINT_MAX,
+            old(bud).n() >= c_stop_sending(),
         ensures
+            old(bud).n() - final(bud).n() <= c_stop_sending(),
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
@@ -444,9 +268,9 @@ impl Streams {
                 assert(s0.rtr@.contains_key(id));
             }
         }
-        let (found, Ghost(i), _) = self.find(id);
+        let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
         if found {
-            self.stop_sending_at(id, code, Ghost(i));
+            self.stop_sending_at(id, code, Ghost(i), Tracked(bud));
         } else {
             proof {
                 lemma_kept_of_flights(s0, *self);
@@ -457,14 +281,16 @@ impl Streams {
 
     /// `stop_sending` on stream `id`'s entry `i` (split out for the rlimit).
     #[verifier::spinoff_prover]
-    fn stop_sending_at(&mut self, id: u64, code: u64, Ghost(i): Ghost<usize>)
+    fn stop_sending_at(&mut self, id: u64, code: u64, Ghost(i): Ghost<usize>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !old(self).failed_spec(),
             code <= VARINT_MAX,
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == id,
+            old(bud).n() >= 3 * c_swap() + 1,
         ensures
+            old(bud).n() - final(bud).n() <= 3 * c_swap() + 1,
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
@@ -481,20 +307,22 @@ impl Streams {
             assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
             lemma_entries_bound(s0);
         }
-        if self.entry(id, Ghost(i)).0.recv.is_some() {
+        if let Some(_) = &self.entry_b(id, Ghost(i), Tracked(bud)).recv {
             let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
-            let _ = self.entries.em_swap(id, Ghost(i), &mut e);
+            self.entries.em_swap(id, Ghost(i), &mut e, Tracked(bud));
             let ghost e0 = e;
             if let Some(mut r) = e.recv.take() {
+                tick(Tracked(bud), 1);
                 let _ = r.stop(code);
                 proof {
                     lemma_ctl(e0.recv->0, r, SpecRecvIn::Stop);
                 }
                 self.rtr = Ghost(self.rtr@.insert(id, r.trace()));
-                e.recv = Some(r);
+                byteq::drops::refill(&mut e.recv, Some(r));
             }
             let ghost ne = e;
-            let _ = self.entries.em_swap(id, Ghost(i), &mut e);
+            self.entries.em_swap(id, Ghost(i), &mut e, Tracked(bud));
+            e.gone();
             proof {
                 assert(self.entries@ == s0.entries@.update(i as int, ne));
                 lemma_swap(s0, *self, i as int, ne);
@@ -653,13 +481,14 @@ impl Streams {
             p0.lemma_held();
         }
         let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
-        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        self.entries.em_swap(k, Ghost(i), &mut e, Tracked(bud));
         if let Some(mut p) = e.send.take() {
             let _ = p.write_b(data, fin, Tracked(bud));
-            e.send = Some(p);
+            byteq::drops::refill(&mut e.send, Some(p));
         }
         let ghost ne = e;
-        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        self.entries.em_swap(k, Ghost(i), &mut e, Tracked(bud));
+        e.gone();
         if fin {
             self.fins = Ghost(self.fins@.insert(k));
         }
@@ -745,6 +574,7 @@ impl Streams {
         let e = Entry { id, recv: None, send: Some(p), queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
+            lemma_entries_room(s0);
         }
         let Ghost(r) = self.entries.em_insert_due_b(e, Tracked(bud));
         if fin {
@@ -775,7 +605,10 @@ impl Streams {
         Ok(())
     }
 
-    pub fn reset_b(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
+    /// The application abandons sending on stream `id` with error `code`: RESET_STREAM is
+    /// queued if the sending part exists and was not already reset or fully acknowledged.
+    /// With the peer's STOP_SENDING (`on_frame`), this is the only way a reset is queued.
+    pub fn reset(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !old(self).failed_spec(),
@@ -808,11 +641,11 @@ impl Streams {
             };
             if fresh {
                 let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
-                self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
+                self.entries.em_swap(id, Ghost(i), &mut e, Tracked(bud));
                 let ghost e0 = e;
                 if let Some(mut p) = e.send.take() {
-                    let _ = p.reset_b(code, Tracked(bud));
-                    e.send = Some(p);
+                    let _ = p.reset(code, Tracked(bud));
+                    byteq::drops::refill(&mut e.send, Some(p));
                 }
                 // A non-empty slot is queued, for `deliver_some` to reap (D10 (e)).
                 let enq = !e.queued && match &e.send {
@@ -839,7 +672,8 @@ impl Streams {
                     assert(val(ne, 11) + (if enq { kw() } else { 0int }) <= val(e0, 11));
                     lemma_reset_enqueue(s0, i as int, ne, enq);
                 }
-                self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
+                self.entries.em_swap(id, Ghost(i), &mut e, Tracked(bud));
+                e.gone();
                 if enq {
                     self.q.push(id);
                 }

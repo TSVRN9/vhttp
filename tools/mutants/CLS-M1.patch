@@ -1,7 +1,7 @@
 diff --git a/crates/h3/src/conn/stream_data.rs b/crates/h3/src/conn/stream_data.rs
 --- a/crates/h3/src/conn/stream_data.rs
 +++ b/crates/h3/src/conn/stream_data.rs
-@@ -200,7 +200,7 @@
+@@ -201,7 +201,7 @@
          } else {
              // Server-initiated IDs: the peer cannot send on them (RFC 9000 §2.1); the QUIC layer
              // normally refuses such data first.

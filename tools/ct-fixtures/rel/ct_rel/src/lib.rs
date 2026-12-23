@@ -67,12 +67,12 @@ pub fn rel_loop_counted(n: usize) -> (r: usize) {
 /// 3r: path recursion on a depth, a tick per level.
 #[inline(never)]
 pub fn rel_rec_path(Tracked(b): Tracked<&mut Budget>, d: u64)
-    requires old(b).n() >= d,
-    ensures old(b).n() - final(b).n() == d,
+    requires old(b).n() >= d + 1,
+    ensures old(b).n() - final(b).n() == d + 1,
     decreases d,
 {
+    tick(Tracked(b), 1);
     if d > 0 {
-        tick(Tracked(b), 1);
         rel_rec_path(Tracked(b), d - 1);
     }
 }
@@ -80,7 +80,7 @@ pub fn rel_rec_path(Tracked(b): Tracked<&mut Budget>, d: u64)
 pub open spec fn nodes(d: nat) -> nat
     decreases d,
 {
-    if d == 0 { 0 } else { 1 + 2 * nodes((d - 1) as nat) }
+    if d == 0 { 1 } else { 1 + 2 * nodes((d - 1) as nat) }
 }
 
 /// 4r: two-child recursion on a depth, a tick per node.
@@ -90,8 +90,8 @@ pub fn rel_rec_two(Tracked(b): Tracked<&mut Budget>, d: u64)
     ensures old(b).n() - final(b).n() == nodes(d as nat),
     decreases d,
 {
+    tick(Tracked(b), 1);
     if d > 0 {
-        tick(Tracked(b), 1);
         rel_rec_two(Tracked(b), d - 1);
         rel_rec_two(Tracked(b), d - 1);
     }
@@ -273,6 +273,51 @@ pub fn rel_mint_loop(n: u64) {
         tick(Tracked(&mut bud), 1);
         i = i + 1;
     }
+}
+
+pub enum Lev { A, B, C }
+
+/// 9: constants holding tuples: `(u64, u8)` (not charged) and `Some((Lev::B, 7))` (two temps: `Lev`'s, whose literal
+/// holds the tuple too, and `Some`'s).
+#[inline(never)]
+pub fn rel_tuple_const(b: bool) -> (u64, u8) {
+    if b { (3, 4) } else { (5, 6) }
+}
+
+#[inline(never)]
+pub fn rel_tuple_in_adt(b: bool) -> Option<(Lev, u8)> {
+    if b { Some((Lev::B, 7)) } else { None }
+}
+
+/// 9': an uncharged tuple holding an enum: one literal, no temp.
+#[inline(never)]
+pub fn rel_tuple_of_adt(b: bool) -> (Lev, u8) {
+    if b { (Lev::B, 7) } else { (Lev::C, 8) }
+}
+
+/// 9'': `Some((Lev::B, Lev::C))`: the tuple's two nodes have no temps to go to. Refused.
+#[inline(never)]
+pub fn rel_tuple_two_adts(b: bool) -> Option<(Lev, Lev)> {
+    if b { Some((Lev::B, Lev::C)) } else { None }
+}
+
+pub struct Cnt { pub n: u32, pub g: Ghost<nat> }
+
+/// 10: a constant struct with a `Ghost` field, which is the struct the semantics decodes.
+#[inline(never)]
+pub fn rel_ghost_const() -> Cnt {
+    Cnt { n: 0, g: Ghost(0) }
+}
+
+#[inline(never)]
+pub fn rel_ref_eq(a: &Option<u64>, b: &Option<u64>) -> bool {
+    match (a, b) { (Some(x), Some(y)) => *x == *y, _ => false }
+}
+
+/// 10': `&Some(5)`, a promoted: the semantics decodes no reference to a struct or enum with a size. Refused.
+#[inline(never)]
+pub fn rel_ref_const(a: &Option<u64>) -> bool {
+    rel_ref_eq(a, &Some(5))
 }
 
 /// CT mode (manifest-ct.txt): a tick of a secret amount is refused `SecretTick`.

@@ -2,6 +2,7 @@
 //! multiple of four characters); `=` only at the end of the last group, one or two of them (§3.2); the pad bits of the
 //! last group zero (§3.5, the canonical form). The empty input decodes to the empty string. Total and O(d).
 use crate::load::dershape::sel64;
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -411,17 +412,18 @@ proof fn lemma_b64_step(sv: Seq<u8>, i: usize, np: u64, npg: u64, last: bool, q:
 /// accumulated in the returned bit.
 #[ct::secret(s)]
 #[ct::public(np)]
-pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
+pub fn b64_dec(s: &[u8], np: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, Vec<u8>))
     requires
+        old(bud).n() >= s@.len() / 4,
         s@.len() % 4 == 0,
         np <= 2,
         s@.len() == 0 ==> np == 0,
     ensures
         r.0 == spec_ok_upto(s@, (s@.len() / 4) as int, np as nat),
         r.1@ == spec_dec(s@, (s@.len() / 4) as int).take(s@.len() / 4 * 3 - np),
-        r.2@ == s@.len() / 4,
+        old(bud).n() - final(bud).n() == s@.len() / 4,
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let len = s.len();
     let mut out: Vec<u8> = Vec::with_capacity(len / 4 * 3);
     let mut ok = true;
@@ -440,9 +442,12 @@ pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
             i < len ==> out@ == spec_dec(s@, (i / 4) as int),
             i == len ==> out@ == spec_dec(s@, (len / 4) as int).take(len / 4 * 3 - np),
             ok == spec_ok_upto(s@, (i / 4) as int, np as nat),
-            work == i / 4,
+            b0 == old(bud).n(),
+            b0 >= len / 4,
+            b0 - bud.n() == i / 4,
         decreases len - i,
     {
+        tick(Tracked(bud), 1);
         let last = i + 4 == len;
         let npg = if last {
             np
@@ -463,7 +468,6 @@ pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
             let ghost cnt: int = if last { 3 - np as int } else { 3 };
             assert(out@ =~= old_out + seq![x, y, z].take(cnt));
             lemma_b64_step(s@, i, np, npg, last, q, old_out, out@, seq![x, y, z]);
-            work = work + 1;
         }
         ok = ok & q;
         i += 4;
@@ -473,42 +477,42 @@ pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
             assert(out@ =~= spec_dec(s@, (0) as int).take(0));
         }
     }
-    (ok, out, Ghost(work))
+    (ok, out)
 }
 
 /// `spec_b64` (RFC 4648 §4), of cost at most one unit per input octet. Its two CT roots read the characters, which may
 /// be secret: `b64_pads` (the pad count, declared public) and `b64_dec`; the branch on `b64_dec`'s bit is the accept bit.
-pub fn b64(s: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+pub fn b64(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
+    requires
+        old(bud).n() >= s@.len(),
     ensures
-        match r.0 {
+        match r {
             None => spec_b64(s@) is None,
             Some(v) => spec_b64(s@) == Some(v@),
         },
-        match r.0 {
+        match r {
             None => true,
             Some(v) => v@.len() <= s@.len(),
         },
-        r.1@ <= s@.len(),
+        0 <= old(bud).n() - final(bud).n() <= s@.len(),
 {
-    let ghost mut work: nat = 0;
     if s.len() % 4 != 0 {
-        return (None, Ghost(work));
+        return None;
     }
     let np = b64_pads(s);
-    let (ok, mut out, Ghost(c)) = b64_dec(s, np);
+    let (ok, mut out) = b64_dec(s, np, Tracked(bud));
     proof {
         lemma_b64_ok(s@);
         lemma_dec_len(s@, (s@.len() / 4) as int);
-        work = work + c;
     }
     if ok {
-        (Some(out), Ghost(work))
+        Some(out)
     } else {
         // what was decoded before the refusal may be a key's (tr-43)
         let n = out.len();
-        let Ghost(wz) = byteq::wipe::wipe_prefix(&mut out, n);
+        let _ = byteq::wipe::wipe_prefix(&mut out, n, Tracked(bud));
         assert(out@ == byteq::wipe::zeroed(n as nat));
-        (None, Ghost(work + wz))
+        None
     }
 }
 

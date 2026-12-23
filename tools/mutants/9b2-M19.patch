@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
-index def69aa1..9111e0fa 100644
+index 3a6b7e9..034c9f6 100644
 --- a/crates/quic/src/send_stream.rs
 +++ b/crates/quic/src/send_stream.rs
-@@ -2918,7 +2918,7 @@ impl SendStream {
-             }
+@@ -3024,7 +3024,7 @@ impl SendStream {
+             tick(Tracked(bud), 1);
          }
          self.acked_base = b;
--        let (_closed, Ghost(c3)) = self.close_slots(b);
-+        let (_closed, Ghost(c3)) = self.close_slots(b + FLOOR);
+-        let _closed = self.close_slots(b, Tracked(bud));
++        let _closed = self.close_slots(b + FLOOR, Tracked(bud));
          proof {
-             work = work + c3;
              assert(self.buf@ =~= aw.subrange(b as int, self.written as int));
+             self.acked.lemma_wf();

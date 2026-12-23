@@ -25,6 +25,8 @@ use wire::varint::*;
 
 verus! {
 
+broadcast use byteq::list::lemma_len;
+
 /// The receive keys `open_datagram` gets: no 1-RTT keys before the handshake completes.
 pub open spec fn rx_keys(keys: Seq<Option<SpecKeyPair>>, complete: bool) -> Seq<Option<SpecKeyPair>> {
     if complete {
@@ -67,7 +69,7 @@ fn open_for_b(c: &Connection, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud
             ],
         ),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
         old(bud).n() - final(bud).n() <= x_open_work(d@.len()),
         d@.len() > MAX_UDP_PAYLOAD ==> final(bud).n() == old(bud).n(),
@@ -96,7 +98,7 @@ pub(crate) fn open_first_b(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud): 
     ensures
         rx@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
         old(bud).n() - final(bud).n() <= x_open_work(d@.len()),
 {
@@ -109,11 +111,18 @@ pub(crate) fn open_first_b(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud): 
 }
 
 /// Whether every packet of `rx`, and its error's header, has Destination Connection ID `dcid`.
-fn all_to(rx: &Rx, dcid: &[u8]) -> bool {
+fn all_to(rx: &Rx, dcid: &[u8]) -> bool
+    requires
+        forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        rx.error matches Some((_, h)) ==> err_wf(h@),
+{
     let mut i: usize = 0;
     while i < rx.packets.len()
+        invariant
+            forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         decreases rx.packets.len() - i,
     {
+        assert(plain_wf(rx.packets@[i as int]@));
         if !eq_bytes(rx.packets[i].dcid.as_slice(), dcid) {
             return false;
         }
@@ -142,7 +151,7 @@ pub fn accept_datagram_b(
     Tracked(bud): Tracked<&mut Budget>,
 ) -> (r: Option<Connection>)
     requires
-        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + crate::api::cost::x_rec_new(),
+        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + crate::conn::c_accept(),
     ensures
         r matches Some(c) ==> c.wf(),
         r matches Some(c) ==> c.settled(),
@@ -157,19 +166,13 @@ pub fn accept_datagram_b(
         // (`Connection::on_datagram_b`): `c_pipe(d)`, and the connection's two send queues and its recovery
         // (`Connection::accept_b`). Excluded: the opened packets' parse and collection (Q22-Q25) and the rest of the
         // construction (`Connection::accept`'s tables): the cost sweep's sites (docs/rca/2026-11-12-cost-sweep.md, 9b4).
-        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + crate::api::cost::x_rec_new(),
+        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + crate::conn::c_accept(),
 {
     hide(rfc_open_datagram);
     proof {
         lemma_open_header(d@.len());
     }
-    let (dcid, Ghost(w)) = initial_dcid(d);
-    // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
-    if d.len() > 0 {
-        tick(Tracked(bud), 24);
-        tick(Tracked(bud), d.len() as u64);
-    }
-    assert(w <= d.len() + 24);
+    let dcid = initial_dcid(d, Tracked(bud));
     let dcid = match dcid {
         Some(x) => x,
         None => return None,
@@ -282,7 +285,7 @@ pub fn receive_b(
         Connection::lemma_crypto_kept_refl(c1);
     }
     if let Some(tail) = rx.reset_tail {
-        c.on_reset_candidate(&tail, now);
+        c.on_reset_candidate(&tail, now, Tracked(bud));
     }
     proof {
         Connection::lemma_crypto_kept_g_zero(*c, c1);
@@ -350,12 +353,7 @@ pub fn refeed_one_rtt_b(
         lemma_open_header(d@.len());
         lemma_header_bounds(d@);
     }
-    let (h, Ghost(w)) = parse_header(d, LOCAL_CID_LEN);
-    // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
-    if d.len() > 0 {
-        tick(Tracked(bud), d.len() as u64 + 24);
-        assert(w <= d.len() + 24);
-    }
+    let h = parse_header(d, LOCAL_CID_LEN, Tracked(bud));
     let first = match h {
         Some(Header::Long { dcid, .. }) => dcid,
         Some(Header::Short { dcid, .. }) => dcid,
@@ -399,51 +397,6 @@ pub fn refeed_one_rtt_b(
             Connection::lemma_crypto_kept_g_zero(*c, c0);
         }
     }
-}
-
-/// `transmit` on the budget: one `poll_transmit_b` (`c_tx()`).
-#[verifier::spinoff_prover]
-pub fn transmit_b(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>, Tracked(bud): Tracked<
-    &mut Budget,
->) -> (r: Option<PathId>)
-    requires
-        // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
-        old(c).wf(),
-        old(c).settled(),
-        old(bud).n() >= c_tx(),
-    ensures
-        final(c).wf(),
-        final(c).settled(),
-        r matches Some(q) ==> {
-            let l = final(c).out_log().last();
-            &&& final(c).out_log() == old(c).out_log().push(l)
-            &&& l.path == q
-            &&& final(out)@ == rfc_protect_datagram(l, keys.deep_view())
-            &&& final(out)@.len() <= out_datagram_len(l) <= MAX_DATAGRAM
-            &&& transmit_ok(*old(c), *final(c), l)
-        },
-        r is None ==> final(out)@ == Seq::<u8>::empty() && final(c).out_log() == old(c).out_log()
-            && final(c).acks_later(now),
-        now < u64::MAX && old(c).timers_later(now) ==> final(c).timers_later(now),
-        final(c).crypto_kept(*old(c)),
-        drained_kept(*final(c), *old(c)),
-        // The caller's loop until None ends.
-        r is Some ==> final(c).poll_left() < old(c).poll_left(),
-        old(bud).n() - final(bud).n() <= c_tx(),
-{
-    out.clear();  // std's `Vec::clear` (cost-charge's NOT_COSTS), not `RangeSet::clear`
-    let d = match c.poll_transmit_b(now, Tracked(bud)) {
-        Some(d) => d,
-        None => return None,
-    };
-    proof {
-        assert forall|i: int| 0 <= i < d@.packets.len() implies protect_ok(#[trigger] d@.packets[i]) by {
-            lemma_wf_protect_ok(d@.packets[i], c.sent(d@.packets[i].kind).largest_acked_spec());
-        }
-    }
-    protect_datagram(&d, keys, out);
-    assert(out@ =~= rfc_protect_datagram(d@, keys.deep_view()));
-    Some(d.path)
 }
 
 } // verus!

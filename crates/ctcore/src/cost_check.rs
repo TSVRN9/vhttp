@@ -487,31 +487,28 @@ fn ex_all_unknown(n: usize) -> (r: Vec<Rel>)
     r
 }
 
-fn ex_write_root(b: &Body, rels: &Vec<Rel>, r: usize, rnew: &Rel) -> (out: Vec<Rel>)
-    ensures out@ == write_root(*b, rels@, r, *rnew),
+/// `write_root` in place: a block's walk keeps one vector.
+fn ex_write_root(b: &Body, rels: &mut Vec<Rel>, r: usize, rnew: Rel)
+    ensures final(rels)@ == write_root(*b, old(rels)@, r, rnew),
 {
-    let rmut = ex_mut_local(b, r);
-    let mut out: Vec<Rel> = Vec::new();
-    let mut i: usize = 0;
-    let ghost w = write_root(*b, rels@, r, *rnew);
-    while i < rels.len()
-        invariant
-            i <= rels@.len(), rmut == mut_local(*b, r as int), w == write_root(*b, rels@, r, *rnew),
-            w.len() == rels@.len(), out@.len() == i, forall|j: int| 0 <= j < i ==> out@[j] == #[trigger] w[j],
-        decreases rels.len() - i,
-    {
-        let x = if i == r {
-            rel_clone(rnew)
-        } else if !rmut && ex_mut_local(b, i) {
-            Rel::Unknown
-        } else {
-            rel_clone(&rels[i])
-        };
-        out.push(x);
-        i += 1;
+    let n = rels.len();
+    let ghost r0 = rels@;
+    let ghost w = write_root(*b, r0, r, rnew);
+    if !ex_mut_local(b, r) {
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                i <= n, n == r0.len(), rels@.len() == n, !mut_local(*b, r as int), w == write_root(*b, r0, r, rnew), w.len() == n,
+                forall|j: int| 0 <= j < i && j != r ==> rels@[j] == #[trigger] w[j],
+                forall|j: int| i <= j < n ==> rels@[j] == #[trigger] r0[j],
+            decreases n - i,
+        {
+            if i != r && ex_mut_local(b, i) { rels.set(i, Rel::Unknown); }
+            i += 1;
+        }
     }
-    assert(out@ =~= w);
-    out
+    if r < n { rels.set(r, rnew); }
+    assert(rels@ =~= w);
 }
 
 // ------------------------------------------------------------------ comparisons
@@ -584,37 +581,31 @@ fn cmp_copy(m: &Cmp) -> (r: Cmp)
 
 pub open spec fn st_view(rels: Vec<Rel>, cmp: Option<Cmp>) -> SymSt { SymSt { rels: rels@, cmp } }
 
-fn ex_st_write(b: &Body, rels: &Vec<Rel>, cmp: &Option<Cmp>, pl: &Place, rnew: &Rel) -> (r: (Vec<Rel>, Option<Cmp>))
-    ensures st_view(r.0, r.1) == st_write(*b, st_view(*rels, *cmp), *pl, *rnew),
+fn ex_st_write(b: &Body, rels: &mut Vec<Rel>, cmp: &mut Option<Cmp>, pl: &Place, rnew: Rel)
+    ensures st_view(*final(rels), *final(cmp)) == st_write(*b, st_view(*old(rels), *old(cmp)), *pl, rnew),
 {
     if ex_writer_place(b, pl) {
-        return (ex_all_unknown(rels.len()), None);
+        *rels = ex_all_unknown(rels.len());
+        *cmp = None;
+        return;
     }
-    let r = if pl.proj.len() == 0 { rel_clone(rnew) } else { Rel::Unknown };
-    let out = ex_write_root(b, rels, pl.local, &r);
-    let c = match cmp {
-        Some(m) => if ex_cmp_keeps(m, pl.local) { Some(cmp_copy(m)) } else { None },
-        None => None,
-    };
-    (out, c)
+    let r = if pl.proj.len() == 0 { rnew } else { Rel::Unknown };
+    ex_write_root(b, rels, pl.local, r);
+    let keep = match &*cmp { Some(m) => ex_cmp_keeps(m, pl.local), None => true };
+    if !keep { *cmp = None; }
 }
 
-fn ex_sym_stmt(b: &Body, rels: &Vec<Rel>, cmp: &Option<Cmp>, s: &Stmt, facts: &Vec<Fact>) -> (r: (Vec<Rel>, Option<Cmp>))
-    ensures st_view(r.0, r.1) == sym_stmt(*b, st_view(*rels, *cmp), *s, facts@),
+fn ex_sym_stmt(b: &Body, rels: &mut Vec<Rel>, cmp: &mut Option<Cmp>, s: &Stmt, facts: &Vec<Fact>)
+    ensures st_view(*final(rels), *final(cmp)) == sym_stmt(*b, st_view(*old(rels), *old(cmp)), *s, facts@),
 {
     match s {
         Stmt::Assign(pl, rv) => {
             let rnew = ex_rule_stmt(b, rels, facts, pl.local, rv);
-            let st1 = ex_st_write(b, rels, cmp, pl, &rnew);
-            if pl.proj.len() == 0 {
-                match ex_new_cmp(rels, pl.local, rv) {
-                    Some(m) => return (st1.0, Some(m)),
-                    None => {},
-                }
-            }
-            st1
+            let nc = if pl.proj.len() == 0 { ex_new_cmp(rels, pl.local, rv) } else { None };
+            ex_st_write(b, rels, cmp, pl, rnew);
+            if nc.is_some() { *cmp = nc; }
         },
-        Stmt::SetDiscr(pl, _) => ex_st_write(b, rels, cmp, pl, &Rel::Unknown),
+        Stmt::SetDiscr(pl, _) => ex_st_write(b, rels, cmp, pl, Rel::Unknown),
     }
 }
 
@@ -633,13 +624,11 @@ fn ex_sym_state(b: &Body, stmts: &Vec<Stmt>, facts: &Vec<Fact>) -> (r: (Vec<Rel>
             st0 == (SymSt { rels: Seq::new(b.locals@.len(), |i: int| Rel::Same), cmp: None }),
         decreases stmts.len() - k,
     {
-        let next = ex_sym_stmt(b, &rels, &cmp, &stmts[k], facts);
+        let ghost st = st_view(rels, cmp);
+        ex_sym_stmt(b, &mut rels, &mut cmp, &stmts[k], facts);
         proof {
-            assert(sym_from(*b, stmts@, k as nat, st_view(rels, cmp), facts@)
-                == sym_from(*b, stmts@, (k + 1) as nat, st_view(next.0, next.1), facts@));
+            assert(sym_from(*b, stmts@, k as nat, st, facts@) == sym_from(*b, stmts@, (k + 1) as nat, st_view(rels, cmp), facts@));
         }
-        rels = next.0;
-        cmp = next.1;
         k += 1;
     }
     (rels, cmp)
@@ -692,13 +681,17 @@ fn ex_term_rels(b: &Body, rels: &Vec<Rel>, t: &Term, facts: &Vec<Fact>) -> (r: V
                 ex_all_unknown(rels.len())
             } else {
                 let rnew = if dst.proj.len() == 0 { ex_rule_intr(rels, facts, dst.local, k, args) } else { Rel::Unknown };
-                ex_write_root(b, rels, dst.local, &rnew)
+                let mut out = ex_rels_copy(rels);
+                ex_write_root(b, &mut out, dst.local, rnew);
+                out
             },
         Term::Call(Callee::Fn(_), args, dst, _) =>
             if ex_call_writer(b, args) || ex_writer_place(b, dst) {
                 ex_all_unknown(rels.len())
             } else {
-                ex_write_root(b, rels, dst.local, &Rel::Unknown)
+                let mut out = ex_rels_copy(rels);
+                ex_write_root(b, &mut out, dst.local, Rel::Unknown);
+                out
             },
         _ => ex_rels_copy(rels),
     }
@@ -2587,6 +2580,8 @@ fn intr_charge(k: &Intrinsic, args: &Vec<Operand>) -> (r: Option<Poly>)
             }
             Some(ch)
         },
+        Intrinsic::BoxNew => Some(const_charge(42)),
+        Intrinsic::BoxDrop => Some(const_charge(23)),
         _ => {
             let ch = empty_poly();
             proof {

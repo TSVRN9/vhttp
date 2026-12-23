@@ -27,7 +27,7 @@ use quic::api_spec::p4d_pipe::*;
 use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::h3s_events_load;
+use quic::h3_server_api::{h3s_events_weight, EV_WEIGHT};
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::pipeline::rx_keys;
@@ -47,7 +47,7 @@ pub open spec fn dgram_g(d: Seq<u8>) -> nat {
 
 /// The stream events' load the connection holds.
 pub open spec fn ev_load(c: SpecConn) -> nat {
-    h3s_events_load(event_views(c.v_events_spec()))
+    h3s_events_weight(event_views(c.v_events_spec()))
 }
 
 /// `v_crypto_kept_g` grows with its bound.
@@ -116,7 +116,7 @@ pub proof fn lemma_pipe_step(
     ensures
         c2.v_crypto_kept_g(c0, dgram_g(d)),
         tp_kept(c2, c0),
-        ev_load(c2) <= ev_load(c0) + d.len(),
+        ev_load(c2) <= ev_load(c0) + EV_WEIGHT as nat * d.len(),
 {
     hide(rfc_open_datagram_kp);
     let ks = rx_keys(keys, c0.v_live(PacketKind::OneRtt));
@@ -156,7 +156,7 @@ pub proof fn lemma_refeed_pipe(
     ensures
         n.v_crypto_kept_g(c, dgram_g(d)),
         tp_kept(n, c),
-        ev_load(n) <= ev_load(c) + d.len(),
+        ev_load(n) <= ev_load(c) + EV_WEIGHT as nat * d.len(),
         conn_rec_kept(c, n),
 {
     hide(rfc_open_datagram_kp);
@@ -306,6 +306,18 @@ pub proof fn lemma_loads_g(c: SpecConn, o: SpecConn, g: nat)
             assert(o.v_crypto_held(k) <= MAX_CRYPTO_BUFFER);
         }
     }
+}
+
+/// What is due to h3 grows by at most the load a step adds (`lemma_due_step` over `ev_load`).
+pub proof fn lemma_ev_due(v0: quic::api_spec::h3s_view::SpecH3Server, v1: quic::api_spec::h3s_view::SpecH3Server, g: nat)
+    requires
+        ev_load(v1.conn) <= ev_load(v0.conn) + g,
+        v1.started ==> v0.started,
+        v1.conn.v_phase_spec() is Open ==> v0.conn.v_phase_spec() is Open,
+    ensures
+        quic::h3_server_api::h3s_due(v1) <= quic::h3_server_api::h3s_due(v0) + g,
+{
+    quic::h3_server_api::lemma_due_step(v0, v1, g);
 }
 
 /// The glue's TLS steps keep the events' load (`v_fed_kept`).

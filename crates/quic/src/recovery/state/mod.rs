@@ -20,10 +20,12 @@ use crate::payload::PacketKind;
 use crate::sent::{RecFrame, SentRecord};
 #[cfg(verus_keep_ghost)]
 use crate::recovery::{sat_add, sat_shl};
+use crate::recovery::shl_sat;
 use byteq::avl::{Node, Tree};
 #[cfg(verus_keep_ghost)]
 use byteq::avl::{c_pop, seq, wf as avl_wf};
 use byteq::budget::{tick, Budget};
+use byteq::drops::spent;
 use byteq::capvec::{CapVec, Slot, SlotType};
 
 mod backlog;
@@ -67,7 +69,9 @@ pub struct Batch {
 }
 
 impl SlotType for Batch {
-
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
 }
 
 pub open spec fn bview(b: Batch) -> SpecRecBatch {
@@ -212,6 +216,48 @@ impl Recovery {
         &&& self.parts_ok()
     }
 
+    /// Frees a recovery with no work left: its FIFO, whose batches are all blank.
+    pub fn free(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            self.wf_r(),
+            !rec_has_backlog(self.v()),
+            old(b).n() >= FIFO_CAP + 1,
+        ensures
+            old(b).n() - final(b).n() == FIFO_CAP + 1,
+    {
+        proof {
+            assert(self.backlog_v().len() == self.len);
+            crate::avl::lemma_empty(self.td0);
+            crate::avl::lemma_empty(self.td1);
+            crate::avl::lemma_empty(self.td2);
+            assert forall|j: int| 0 <= j < FIFO_CAP implies blank_ok(#[trigger] self.fifo@[j]) by {
+                assert((j - self.head + FIFO_CAP) % (FIFO_CAP as int) >= 0);
+            }
+        }
+        let Recovery { fifo, td0, td1, td2, .. } = self;
+        spent(td0);
+        spent(td1);
+        spent(td2);
+        let mut fifo = fifo;
+        let ghost n0 = b.n();
+        tick(Tracked(b), 1);
+        while let Some(x) = fifo.pop()
+            invariant
+                fifo.wf(),
+                fifo@.len() <= FIFO_CAP,
+                forall|j: int| 0 <= j < fifo@.len() ==> blank_ok(#[trigger] fifo@[j]),
+                n0 >= FIFO_CAP + 1,
+                n0 - b.n() == 1 + FIFO_CAP - fifo@.len(),
+            ensures
+                fifo@.len() == 0,
+            decreases fifo@.len(),
+        {
+            tick(Tracked(b), 1);
+            spent(x.tree);
+        }
+        fifo.gone();
+    }
+
     /// The slot of path `q`.
     pub(in crate::recovery::state) fn find(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (i: usize)
         requires
@@ -305,9 +351,7 @@ impl Recovery {
             touched: [false, false, false],
         };
         let slots = [s0, s0, s0, s0];
-        // `CapVec::new` writes every slot (R8).
-        tick(Tracked(b), (FIFO_CAP + 1) as u64);
-        let mut fifo: CapVec<Batch> = CapVec::new(FIFO_CAP);
+        let mut fifo: CapVec<Batch> = CapVec::with_slots_b(FIFO_CAP, Tracked(b));
         let mut i: usize = 0;
         while i < FIFO_CAP
             invariant
@@ -543,7 +587,7 @@ impl Recovery {
 
     /// What space `k`'s loss detection timer reads (RFC 9002 A.8), on no budget, for the connection's budget-free
     /// `next_timeout` (CONN-IF; ruling QC6A2-R2's pattern): its loss time, its last in-flight send, whether its probe is
-    /// owed, and its PTO period on `active`. O(`MAX_PATHS` + `MAX_PTO_SHIFT`).
+    /// owed, and its PTO period on `active`. O(1): the walk of the four slots is written out.
     pub fn timer_core(&self, k: PacketKind, active: PathId, mad: u64) -> (r: (Option<u64>, u64, bool, u64))
         requires
             self.wf_r(),
@@ -563,18 +607,7 @@ impl Recovery {
             self.lemma_slot(i as int);
         }
         let base = self.slots[i].rtt.base(mad, k);
-        let mut d = base;
-        let mut j: u32 = 0;
-        while j < self.pto_count
-            invariant
-                self.wf_r(),
-                j <= self.pto_count <= MAX_PTO_SHIFT,
-                d == sat_shl(base, j as nat),
-            decreases self.pto_count - j,
-        {
-            d = d.saturating_add(d);
-            j = j + 1;
-        }
+        let d = shl_sat(base, self.pto_count);
         let x = Self::idx(k);
         (self.loss_time[x], self.last_sent[x], self.probes_owed[x] > 0, d)
     }
@@ -654,21 +687,7 @@ impl Recovery {
             self.lemma_slot(i as int);
         }
         let base = self.slots[i].rtt.base(mad, k);
-        let mut d = base;
-        let mut j: u32 = 0;
-        while j < self.pto_count
-            invariant
-                self.wf_r(),
-                j <= self.pto_count <= MAX_PTO_SHIFT,
-                d == sat_shl(base, j as nat),
-                old(b).n() >= 0x100,
-                old(b).n() - b.n() <= 6 + j,
-            decreases self.pto_count - j,
-        {
-            tick(Tracked(b), 1);
-            d = d.saturating_add(d);
-            j = j + 1;
-        }
+        let d = shl_sat(base, self.pto_count);
         proof {
             crate::recovery::lemma_shl_grows(base, 0, self.pto_count as nat);
         }

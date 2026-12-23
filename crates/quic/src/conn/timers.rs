@@ -127,32 +127,6 @@ impl Connection {
         assert(self.room_spec(k, o.left_for_ack() as nat) == o.room_spec(k, o.left_for_ack() as nat));
     }
 
-    /// No space built a packet, so none has an ACK due.
-    pub(super) proof fn lemma_no_packet_acks(&self, s01: Connection, s02: Connection, now: u64)
-        requires
-            s02.tx_kept(s01),
-            self.tx_kept(s02),
-            s02.now == s01.now,
-            self.now == s02.now,
-            later(s01.ack_term(PacketKind::Initial), now),
-            later(s02.ack_term(PacketKind::Handshake), now),
-            later(self.ack_term(PacketKind::OneRtt), now),
-        ensures
-            forall|k: PacketKind| later(#[trigger] self.ack_term(k), now),
-    {
-        let (i, h) = (PacketKind::Initial, PacketKind::Handshake);
-        self.lemma_ack_term_kept(s02, i);
-        s02.lemma_ack_term_kept(s01, i);
-        self.lemma_ack_term_kept(s02, h);
-        assert forall|k: PacketKind| later(#[trigger] self.ack_term(k), now) by {
-            match k {
-                PacketKind::Initial => {},
-                PacketKind::Handshake => {},
-                PacketKind::OneRtt => {},
-            }
-        }
-    }
-
     /// A due ACK of space `k` can go in a fresh datagram on the active path: `data_datagram`'s send
     /// gate and budget, `start_frames`' room.
     pub(super) open(super) spec fn ack_fits(&self, k: PacketKind) -> bool {
@@ -929,10 +903,12 @@ impl Connection {
     }
 
     #[verifier::spinoff_prover]
-    pub(super) fn ack_deadline_of(&self, k: PacketKind) -> (r: Option<u64>)
+    pub(super) fn ack_deadline_of(&self, k: PacketKind, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
+            old(bud).n() >= crate::ack_track::MAX_ACK_RANGES,
             self.wf(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::ack_track::MAX_ACK_RANGES,
             r == self.ack_term(k),
     {
         proof { reveal(parts::wf_parts); }
@@ -957,11 +933,9 @@ impl Connection {
         };
         // A full ACK only grows with the clock (the ACK Delay field), so one that does not fit now
         // stays unplaceable until the budget changes.
-        match self.recv_ref(k).build_ack(self.now, self.local_tp.ack_delay_exponent, room) {
-            Some(a) => if a.ranges.len() + 1 != self.recv_ref(k).range_len() {
-                return None;
-            },
-            None => return None,
+        proof { self.recv(k).lemma_wf(); }
+        if !self.recv_ref(k).ack_fits(self.now, self.local_tp.ack_delay_exponent, room, Tracked(bud)) {
+            return None;
         }
         self.recv_ref(k).ack_deadline(ms_to_us(self.local_tp.max_ack_delay))
     }
@@ -1041,11 +1015,13 @@ impl Connection {
 
     /// The earliest deadline of an Open connection.
     #[verifier::spinoff_prover]
-    pub(super) fn open_timeout(&self) -> (r: Option<u64>)
+    pub(super) fn open_timeout(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
+            old(bud).n() >= 3 * crate::ack_track::MAX_ACK_RANGES,
             self.wf(),
             self.lc.phase_spec() is Open,
         ensures
+            old(bud).n() - final(bud).n() <= 3 * crate::ack_track::MAX_ACK_RANGES,
             self.timers_cover(r),
             forall|now: u64| #[trigger] self.timers_later(now) && self.acks_later(now) ==> later(r, now),
             self.rec_armed(r),
@@ -1055,9 +1031,9 @@ impl Connection {
         let mi = self.idle_deadline();
         // The handshake's deadline, before it completes.
         let m0 = earlier(mi, if self.complete { None } else { Some(self.hs_dl) });
-        let m1 = earlier(m0, self.ack_deadline_of(PacketKind::Initial));
-        let m2 = earlier(m1, self.ack_deadline_of(PacketKind::Handshake));
-        let m3 = earlier(m2, self.ack_deadline_of(PacketKind::OneRtt));
+        let m1 = earlier(m0, self.ack_deadline_of(PacketKind::Initial, Tracked(bud)));
+        let m2 = earlier(m1, self.ack_deadline_of(PacketKind::Handshake, Tracked(bud)));
+        let m3 = earlier(m2, self.ack_deadline_of(PacketKind::OneRtt, Tracked(bud)));
         //= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
         //# This timer SHOULD be set as described in Section 6.2.1 of
         //# [QUIC-RECOVERY] and MUST NOT be more aggressive.
@@ -1201,10 +1177,12 @@ impl Connection {
     /// When to call `on_timeout` next. None once Closed, or if no timer runs. The minimum over the loss detection
     /// timer (`ld_timer`: no space's PTO runs beside a loss time) and the others.
     #[verifier::spinoff_prover]
-    pub fn next_timeout(&self) -> (r: Option<u64>)
+    pub fn next_timeout(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
+            old(bud).n() >= 3 * crate::ack_track::MAX_ACK_RANGES,
             self.wf(),
         ensures
+            old(bud).n() - final(bud).n() <= 3 * crate::ack_track::MAX_ACK_RANGES,
             self.timers_cover(r),
             forall|now: u64| #[trigger] self.timers_later(now) && self.acks_later(now) ==> later(r, now),
             self.rec_armed(r),
@@ -1214,7 +1192,7 @@ impl Connection {
         let r = match self.lc.phase() {
             Phase::Closed => None,
             Phase::Closing | Phase::Draining => self.close_timeout(),
-            Phase::Open => self.open_timeout(),
+            Phase::Open => self.open_timeout(Tracked(bud)),
         };
         proof { self.lemma_burst_armed(r); }
         r
@@ -1255,14 +1233,16 @@ impl Connection {
     /// Abandons every expired validation, and says whether the active path's was one. Only `paths`
     /// changes.
     #[verifier::spinoff_prover]
-    pub(super) fn expire_paths(&mut self, now: u64, pto0: u64) -> (active_failed: bool)
+    pub(super) fn expire_paths(&mut self, now: u64, pto0: u64, Tracked(bud): Tracked<&mut Budget>) -> (active_failed: bool)
         requires
+            old(bud).n() >= MAX_PATHS + 1,
             old(self).wf(),
         ensures
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
+            old(bud).n() - final(bud).n() <= MAX_PATHS + 1,
             active_failed == expired(old(self).paths.path(old(self).paths.active_spec()), now, pto0),
             forall|q: PathId|
                 #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> now < expiry(
@@ -1275,8 +1255,12 @@ impl Connection {
         let ghost s = *self;
         let a = self.paths.active();
         let mut active_failed = false;
+        proof { self.paths.lemma_timed_count(); }
         loop
+            invariant_except_break
+                bud.n() + MAX_PATHS >= old(bud).n() + self.paths.timed_count(),
             invariant
+                old(bud).n() >= MAX_PATHS + 1,
                 self.wf(),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
@@ -1285,6 +1269,7 @@ impl Connection {
                 !active_failed ==> self.paths.path(a) == s.paths.path(a),
                 active_failed ==> expired(s.paths.path(a), now, pto0),
             ensures
+                old(bud).n() - bud.n() <= MAX_PATHS + 1,
                 self.wf(),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
@@ -1297,6 +1282,7 @@ impl Connection {
                     ),
             decreases self.paths.timed_count(),
         {
+            tick(Tracked(bud), 1);
             proof { reveal(parts::wf_parts); }
             let ghost s1 = *self;
             proof {
@@ -1384,10 +1370,10 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn fall_back(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= crate::cid::c_pc_walk(),
+            old(bud).n() >= crate::cid::c_pc_use(),
             old(self).wf(),
         ensures
-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
+            old(bud).n() - final(bud).n() <= crate::cid::c_pc_use(),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -1466,11 +1452,11 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn fall_back_to(&mut self, v: PathId, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= crate::cid::c_pc_walk(),
+            old(bud).n() >= crate::cid::c_pc_use(),
             old(self).wf(),
             old(self).paths.last_validated_spec() == Some(v),
         ensures
-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
+            old(bud).n() - final(bud).n() <= crate::cid::c_pc_use(),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -1584,10 +1570,10 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn fail_paths(&mut self, t: u64, pto0: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= crate::cid::c_pc_walk(),
+            old(bud).n() >= c_fail_paths(),
             old(self).wf(),
         ensures
-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
+            old(bud).n() - final(bud).n() <= c_fail_paths(),
             Connection::n9_kept(*old(self), *final(self)),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
@@ -1615,7 +1601,7 @@ impl Connection {
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_parts); }
-        let active_failed = self.expire_paths(t, pto0);
+        let active_failed = self.expire_paths(t, pto0, Tracked(bud));
         let ghost s4 = *self;
         proof {
             self.paths.lemma_wf();
@@ -1637,7 +1623,12 @@ impl Connection {
 /// `on_timeout_b`'s bound, a constant (rule 7): the timers on `rs` (`c_timeout_rs`), an unused CID for the path fallen
 /// back to (`fall_back_to`), and the CIDs issued.
 pub open spec fn c_timeout() -> nat {
-    c_timeout_rs() + crate::cid::c_pc_walk() + c_issue_cids()
+    c_timeout_rs() + c_fail_paths() + c_issue_cids()
+}
+
+/// `fail_paths`' bound: a pass per path whose challenge ran out and the last, then the CID of the path fallen back to.
+pub open spec fn c_fail_paths() -> nat {
+    crate::cid::c_pc_use() + MAX_PATHS as nat + 1
 }
 
 /// `rs_timeout_b`'s bound: the new burst allowance and the timer's work on `rs`.
@@ -2322,11 +2313,11 @@ impl Connection {
     #[verifier::spinoff_prover]
     fn timeout_ends(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (u64, Ghost<Connection>))
         requires
-            old(bud).n() >= crate::cid::c_pc_walk(),
+            old(bud).n() >= c_fail_paths(),
             old(self).wf(),
             old(self).settled(),
         ensures
-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
+            old(bud).n() - final(bud).n() <= c_fail_paths(),
             Connection::moved_timeout(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
             final(self).streams == old(self).streams || final(self).streams is None,

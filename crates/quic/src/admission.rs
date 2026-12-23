@@ -6,14 +6,16 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::api::cost::{lemma_conn_cost_values, x_conn};
+use crate::api::cost::{lemma_conn_cost_values, x_admit};
 use crate::api::p10a::AdmissionApi;
 use crate::api_spec::p10a::*;
 use crate::conn::copy_tp;
-use crate::header::{parse_long_header, put_slice, Header, LongType};
+use crate::header::{parse_long_header, Header, LongType};
 use crate::tp::TransportParams;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+use byteq::list::copied;
+use byteq::paid::Room;
 use crypto::gcm_sel::aes128_gcm_seal_sel;
 use crypto::hmac::hmac_sha256_work;
 #[cfg(verus_keep_ghost)]
@@ -236,9 +238,14 @@ proof fn lemma_token_malformed(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u
 }
 
 /// `x` appended big-endian.
-fn put_be64(x: u64, out: &mut Vec<u8>)
+fn put_be64(x: u64, out: &mut Room<u8>, Tracked(b): Tracked<&mut Budget>)
+    requires
+        old(out)@.len() + 8 <= old(out).cap(),
+        old(b).n() >= 9,
     ensures
         final(out)@ == old(out)@ + be64(x),
+        final(out).cap() == old(out).cap(),
+        old(b).n() - final(b).n() == 9,
 {
     proof {
         lemma_be64(x);
@@ -254,7 +261,7 @@ fn put_be64(x: u64, out: &mut Vec<u8>)
         x as u8,
     ];
     assert(a@ =~= be64(x));
-    put_slice(a.as_slice(), out);
+    out.extend(a.as_slice(), Tracked(b));
 }
 
 /// The number the first 8 bytes of `t` spell.
@@ -284,10 +291,12 @@ fn get_be64(t: &[u8]) -> (x: u64)
 /// `a == b`: every byte is read, no early exit, so the time says nothing about how much of a forged MAC is right (a CT
 /// root, tools/ct-driver/manifest-parsers.txt).
 #[ct::secret(a, b)]
-fn mac_eq(a: &[u8; 32], b: &[u8]) -> (r: bool)
+fn mac_eq(a: &[u8; 32], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
         b@.len() == 32,
+        old(bud).n() >= 32,
     ensures
+        old(bud).n() - final(bud).n() == 32,
         r == (a@ == b@),
 {
     let mut diff: u8 = 0;
@@ -295,10 +304,13 @@ fn mac_eq(a: &[u8; 32], b: &[u8]) -> (r: bool)
     while i < 32
         invariant
             i <= 32,
+            old(bud).n() - bud.n() == i,
+            old(bud).n() >= 32,
             b@.len() == 32,
             diff == 0 <==> forall|k: int| 0 <= k < i ==> #[trigger] a@[k] == b@[k],
         decreases 32 - i,
     {
+        tick(Tracked(bud), 1);
         let (x, y) = (a[i], b[i]);
         let ghost d0 = diff;
         diff = diff | (x ^ y);
@@ -319,9 +331,12 @@ fn mac_eq(a: &[u8; 32], b: &[u8]) -> (r: bool)
 }
 
 /// `a == b`, both public: an address in a token of ours and the client's.
-fn same_bytes(a: &[u8], b: &[u8]) -> (r: bool)
+fn same_bytes(a: &[u8], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= a@.len(),
     ensures
         r == (a@ == b@),
+        old(bud).n() - final(bud).n() <= a@.len(),
 {
     if a.len() != b.len() {
         return false;
@@ -332,8 +347,11 @@ fn same_bytes(a: &[u8], b: &[u8]) -> (r: bool)
             i <= a@.len(),
             a@.len() == b@.len(),
             forall|k: int| 0 <= k < i ==> #[trigger] a@[k] == b@[k],
+            bud.n() >= a@.len() - i,
+            old(bud).n() - bud.n() <= i,
         decreases a@.len() - i,
     {
+        tick(Tracked(bud), 1);
         if a[i] != b[i] {
             return false;
         }
@@ -344,21 +362,26 @@ fn same_bytes(a: &[u8], b: &[u8]) -> (r: bool)
 }
 
 /// A connection ID or an address with its length byte, appended.
-fn put_lv(c: &[u8], out: &mut Vec<u8>)
+fn put_lv(c: &[u8], out: &mut Room<u8>, Tracked(b): Tracked<&mut Budget>)
     requires
         c@.len() <= 32,
+        old(out)@.len() + c@.len() + 1 <= old(out).cap(),
+        old(b).n() >= c@.len() + 2,
     ensures
         final(out)@ == old(out)@ + lv(c@),
+        final(out).cap() == old(out).cap(),
+        old(b).n() - final(b).n() == c@.len() + 2,
 {
-    out.push(c.len() as u8);
-    put_slice(c, out);
+    out.push(c.len() as u8, Tracked(b));
+    out.extend(c, Tracked(b));
     assert(out@ =~= old(out)@ + lv(c@));
 }
 
 /// RFC 9001 §5.8's Retry pseudo-packet: the original DCID with its length, then the packet up to its tag, its token
 /// for `addr` expiring at `e` with the MAC `m`.
-fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], addr: &[u8], e: u64, m: &[u8; 32]) -> (w: Vec<u8>)
+fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], addr: &[u8], e: u64, m: &[u8; 32], Tracked(b): Tracked<&mut Budget>) -> (w: Vec<u8>)
     requires
+        old(b).n() >= 172,
         dcid@.len() <= 20,
         scid@.len() <= 20,
         odcid@.len() <= 20,
@@ -366,31 +389,34 @@ fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], addr: &[u8], e: u64, m:
     ensures
         w@ == lv(odcid@) + retry_head(dcid@, scid@, retry_mac_input(e, addr@, odcid@) + m@),
         8 <= w@.len() <= 162,
+        old(b).n() - final(b).n() <= 172,
 {
-    let mut w: Vec<u8> = Vec::with_capacity(162);
-    put_lv(odcid, &mut w);
+    let mut w: Room<u8> = Room::new(162, Tracked(b));
+    put_lv(odcid, &mut w, Tracked(b));
     let first: [u8; 5] = [0xf0, 0, 0, 0, 1];
     assert(first@ =~= seq![0xf0u8, 0x00, 0x00, 0x00, 0x01]);
-    put_slice(first.as_slice(), &mut w);
-    put_lv(dcid, &mut w);
-    put_lv(scid, &mut w);
-    put_be64(e, &mut w);
-    put_lv(odcid, &mut w);
-    put_lv(addr, &mut w);
-    put_slice(m.as_slice(), &mut w);
+    w.extend(first.as_slice(), Tracked(b));
+    put_lv(dcid, &mut w, Tracked(b));
+    put_lv(scid, &mut w, Tracked(b));
+    put_be64(e, &mut w, Tracked(b));
+    put_lv(odcid, &mut w, Tracked(b));
+    put_lv(addr, &mut w, Tracked(b));
+    w.extend(m.as_slice(), Tracked(b));
     assert(be64(e).len() == 8);
     assert(w@ =~= lv(odcid@) + retry_head(dcid@, scid@, retry_mac_input(e, addr@, odcid@) + m@));
-    w
+    w.into_vec()
 }
 
 /// The Retry Integrity Tag of pseudo-packet `w` (RFC 9001 §5.8), with its work.
-pub fn integrity_tag(w: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn integrity_tag(w: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(bud).n() >= 0x7_0000,
         8 <= w@.len() <= 162,
     ensures
         r.0@ == spec_gcm_seal(retry_key(), retry_nonce(), w@, Seq::empty()),
         r.0@.len() == 16,
         r.1@ <= 0x7_0000,
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(spec_gcm_seal);
     let key: [u8; 16] = [
@@ -404,11 +430,10 @@ pub fn integrity_tag(w: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
         assert(w@.take(n as int) =~= w@);
         assert(w@.skip(n as int) =~= Seq::<u8>::empty());
     }
-    let (s, Ghost(ws)) = aes128_gcm_seal_sel(key.as_slice(), nonce.as_slice(), w, n - 4, 3);
-    let mut tag: Vec<u8> = Vec::with_capacity(16);
-    put_slice(vstd::slice::slice_subrange(s.as_slice(), n, s.len()), &mut tag);
+    let (s, Ghost(ws)) = aes128_gcm_seal_sel(key.as_slice(), nonce.as_slice(), w, n - 4, 3, Tracked(bud));
+    let tag = copied(vstd::slice::slice_subrange(s.as_slice(), n, s.len()), Tracked(bud));
     assert(tag@ =~= spec_gcm_seal(retry_key(), retry_nonce(), w@, Seq::empty()));
-    (tag, Ghost(ws + 32))
+    (tag, Ghost(ws + 17))
 }
 
 /// A client Initial's header fields an admission reads (`initial_of`).
@@ -418,32 +443,36 @@ pub struct InitialParts {
     pub token: Vec<u8>,
 }
 
-/// `initial_of`. With the cost of the header's parse, which the caller ticks.
-pub fn initial_parts(d: &[u8]) -> (r: (Option<InitialParts>, Ghost<nat>))
+/// `initial_of`.
+pub fn initial_parts(d: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<InitialParts>)
+    requires
+        old(bud).n() >= crate::header::c_header(d@.len()),
     ensures
-        match r.0 {
+        match r {
             Some(p) => initial_of(d@) == Some((p.dcid@, p.scid@, p.token@)) && p.dcid@.len() <= 20 && p.scid@.len() <= 20
                 && p.token@.len() <= d@.len(),
             None => initial_of(d@) is None,
         },
-        r.1@ <= crate::header::c_header(d@.len()),
+        old(bud).n() - final(bud).n() <= crate::header::c_header(d@.len()),
 {
     proof {
         crate::protect::lemma_header_bounds(d@);
     }
-    let (h, w) = parse_long_header(d);
-    match h {
-        Some(Header::Long { ty: LongType::Initial, dcid, scid, token, .. }) => (Some(InitialParts { dcid, scid, token }), w),
-        _ => (None, w),
+    match parse_long_header(d, Tracked(bud)) {
+        Some(Header::Long { ty: LongType::Initial, dcid, scid, token, .. }) => Some(InitialParts { dcid, scid, token }),
+        _ => None,
     }
 }
 
 /// `tp` for the connection of a client whose Retry token carried the original DCID `od` (`tp_for`).
-pub fn retry_params(tp: &TransportParams, od: Vec<u8>) -> (r: TransportParams)
+pub fn retry_params(tp: &TransportParams, od: Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: TransportParams)
+    requires
+        old(b).n() >= crate::conn::c_copy_tp(tp@),
     ensures
+        old(b).n() - final(b).n() <= crate::conn::c_copy_tp(tp@),
         tp_for(r, *tp, Some(od@)),
 {
-    let mut r = copy_tp(tp);
+    let mut r = copy_tp(tp, Tracked(b));
     r.original_destination_connection_id = Some(od);
     r
 }
@@ -459,23 +488,26 @@ impl RetryKey {
     }
 
     /// The HMAC a token for `odcid` from `addr` expiring at `e` carries.
-    fn mac(&self, e: u64, addr: &[u8], odcid: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
+    fn mac(&self, e: u64, addr: &[u8], odcid: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 32])
         requires
+            old(b).n() >= 1748,
             addr@.len() <= 32,
             odcid@.len() <= 20,
         ensures
-            r.0@ == spec_hmac_sha256(self.key(), retry_mac_input(e, addr@, odcid@)),
-            // 3 * (32 + 62) + 1400: the key and an input of at most 8 + 21 + 33 bytes
-            r.1@ <= 1682,
+            r@ == spec_hmac_sha256(self.key(), retry_mac_input(e, addr@, odcid@)),
+            // 3 * (32 + 62) + 1400, the key and an input of at most 8 + 21 + 33 bytes, and that input's writing
+            old(b).n() - final(b).n() <= 1748,
     {
-        let mut m: Vec<u8> = Vec::with_capacity(10 + odcid.len() + addr.len());
-        put_be64(e, &mut m);
-        put_lv(odcid, &mut m);
-        put_lv(addr, &mut m);
+        let mut m: Room<u8> = Room::new(10 + odcid.len() + addr.len(), Tracked(b));
+        put_be64(e, &mut m, Tracked(b));
+        put_lv(odcid, &mut m, Tracked(b));
+        put_lv(addr, &mut m, Tracked(b));
         assert(m@ =~= retry_mac_input(e, addr@, odcid@));
         // the key's one read (bind-retry: where the secret-reach check can take it as a source)
         let k = self.key.as_slice();
-        hmac_sha256_work(k, m.as_slice())
+        let m = m.into_vec();
+        let (h, _) = hmac_sha256_work(k, m.as_slice(), Tracked(b));
+        h
     }
 
     /// `token_check`: what `token` from `addr` is, by one MAC.
@@ -500,8 +532,7 @@ impl RetryKey {
             return Token::NotOurs;
         }
         let e = get_be64(token);
-        let mut o: Vec<u8> = Vec::with_capacity(ol);
-        put_slice(vstd::slice::slice_subrange(token, 9, 9 + ol), &mut o);
+        let o = copied(vstd::slice::slice_subrange(token, 9, 9 + ol), Tracked(b));
         let a = vstd::slice::slice_subrange(token, 10 + ol, 10 + ol + al);
         let h = vstd::slice::slice_subrange(token, 10 + ol + al, n);
         proof {
@@ -509,13 +540,10 @@ impl RetryKey {
             assert(h@ =~= token@.skip(10 + ol + al));
             lemma_token_check(self.key(), token@, addr@, now, e, a@, o@, h@);
         }
-        let (m, Ghost(w)) = self.mac(e, a, o.as_slice());
-        // the HMAC, the copies (its input's 62 bytes and the DCID's 20 at most) and the two compares' 64
-        assert(w + 146 <= 2048);
-        tick(Tracked(b), 2048);
-        if !mac_eq(&m, h) {
+        let m = self.mac(e, a, o.as_slice(), Tracked(b));
+        if !mac_eq(&m, h, Tracked(b)) {
             Token::NotOurs
-        } else if now < e && same_bytes(a, addr) {
+        } else if now < e && same_bytes(a, addr, Tracked(b)) {
             Token::Valid(o)
         } else {
             Token::Stale
@@ -577,14 +605,10 @@ impl AdmissionApi for RetryKey {
             lemma_conn_cost_values();
         }
         let e = now + 10_000_000;
-        let (m, Ghost(wm)) = self.mac(e, addr, odcid);
-        let w = pseudo_packet(dcid, scid, odcid, addr, e, &m);
+        let m = self.mac(e, addr, odcid, Tracked(b));
+        let w = pseudo_packet(dcid, scid, odcid, addr, e, &m, Tracked(b));
         let ghost h = retry_head(dcid@, scid@, retry_token(self.key(), e, addr@, odcid@));
-        let (tag, Ghost(ws)) = integrity_tag(w.as_slice());
-        // the MAC, the seal, and the copies: the MAC's input (62 bytes at most), `w` (162) and the tag (16); the two into
-        // `out` pay their own
-        assert(wm + ws + 1024 <= 0x8_0000);
-        tick(Tracked(b), 0x8_0000);
+        let (tag, _) = integrity_tag(w.as_slice(), Tracked(b));
         proof {
             assert(w@.skip(1 + odcid@.len() as int) =~= h);
             assert(be64(e).len() == 8);
@@ -607,15 +631,17 @@ impl AdmissionApi for RetryKey {
 // The selftest vectors of mac_eq, a CT root (tools/ct-driver/selftest.txt), against the compiled fn.
 #[cfg(test)]
 mod mac_eq_test {
+    use vstd::prelude::Tracked;
+
     #[test]
-    fn mac_eq() {
+    fn mac_eq_bits() {
         let a: [u8; 32] = core::array::from_fn(|i| i as u8);
         let mut b = a;
-        assert!(super::mac_eq(&a, &b));
+        assert!(super::mac_eq(&a, &b, Tracked::assume_new()));
         b[31] ^= 1;
-        assert!(!super::mac_eq(&a, &b));
+        assert!(!super::mac_eq(&a, &b, Tracked::assume_new()));
         b = a;
         b[0] ^= 0x80;
-        assert!(!super::mac_eq(&a, &b));
+        assert!(!super::mac_eq(&a, &b, Tracked::assume_new()));
     }
 }

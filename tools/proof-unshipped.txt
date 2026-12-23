@@ -147,10 +147,8 @@ quic::lemma_ev_match_peer
 quic::lemma_evict_wf
 quic::lemma_evicted_room
 quic::lemma_find_none_len
-quic::lemma_gc_one
 quic::lemma_h3s_composes_refeed
 quic::lemma_held_le_backlog
-quic::lemma_ins_step
 quic::lemma_long_header_out
 quic::lemma_long_header_parses
 quic::lemma_pipe_le

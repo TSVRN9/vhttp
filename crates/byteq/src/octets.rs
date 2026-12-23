@@ -4,6 +4,10 @@
 //! messages and scheme index (docs/rca/2026-12-22-mem-grown-vecs.md).
 use vstd::prelude::*;
 
+use crate::budget::{tick, Budget};
+#[cfg(verus_keep_ghost)]
+use crate::budget::owed;
+use crate::capvec::filled;
 use crate::wipe::*;
 
 verus! {
@@ -20,9 +24,9 @@ impl View for Octets {
     }
 }
 
-/// `Octets::of`'s work: the fill and the copy, one unit an octet each.
+/// `Octets::of`'s work: the allocation, the fill and the copy.
 pub open spec fn c_octets(n: nat) -> nat {
-    2 * n
+    2 * n + 1
 }
 
 impl Octets {
@@ -31,50 +35,64 @@ impl Octets {
         self@.len()
     }
 
-    pub fn zeroed(n: usize) -> (r: Octets)
+    /// No octets and no allocation.
+    pub fn none() -> (r: Octets)
         ensures
-            r@ == Seq::new(n as nat, |i: int| 0u8),
+            r@ == Seq::<u8>::empty(),
     {
-        let r = Octets { buf: vec![0u8; n] };
-        assert(r@ =~= Seq::new(n as nat, |i: int| 0u8));
+        let r = Octets { buf: Vec::new() };
+        assert(r@ =~= Seq::<u8>::empty());
+        r
+    }
+
+    pub fn zeroed(n: usize, Tracked(b): Tracked<&mut Budget>) -> (r: Octets)
+        requires
+            old(b).n() >= n + 1,
+        ensures
+            r@ == zeroed(n as nat),
+            old(b).n() - final(b).n() == n + 1,
+            final(b).asked() == old(b).asked() + n,
+            forall|z: nat| z >= 1 ==> #[trigger] owed(*final(b), z) <= owed(*old(b), z),
+    {
+        broadcast use vstd::layout::layout_of_primitives;
+        let buf = filled(0u8, n, Tracked(b));
+        let r = Octets { buf };
+        assert(r@ =~= zeroed(n as nat));
         r
     }
 
     /// A copy of `s`.
-    pub fn of(s: &[u8]) -> (r: (Octets, Ghost<nat>))
+    pub fn of(s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Octets)
+        requires
+            old(b).n() >= c_octets(s@.len()),
         ensures
-            r.0@ == s@,
-            r.1@ == c_octets(s@.len()),
+            r@ == s@,
+            old(b).n() - final(b).n() == c_octets(s@.len()),
+            final(b).asked() == old(b).asked() + s@.len(),
+            forall|z: nat| z >= 1 ==> #[trigger] owed(*final(b), z) <= owed(*old(b), z),
     {
         let n = s.len();
-        let mut r = Octets::zeroed(n);
-        let ghost mut work: nat = n as nat;
+        let mut r = Octets::zeroed(n, Tracked(b));
+        let ghost b1 = b.n();
         let mut i: usize = 0;
         while i < n
             invariant
                 i <= n,
                 n == s@.len(),
                 r@.len() == n,
-                r@.take(i as int) == s@.take(i as int),
-                work == n + i,
+                forall|j: int| 0 <= j < i ==> #[trigger] r@[j] == s@[j],
+                b1 >= n,
+                b1 - b.n() == i,
+                b.asked() == old(b).asked() + n,
+                forall|z: nat| z >= 1 ==> #[trigger] owed(*b, z) <= owed(*old(b), z),
             decreases n - i,
         {
+            tick(Tracked(b), 1);
             r.set(i, s[i]);
-            proof {
-                assert(r@.take(i + 1) =~= s@.take(i + 1)) by {
-                    assert forall|j: int| 0 <= j < i implies r@[j] == s@[j] by {
-                        assert(s@.take(i as int)[j] == s@[j]);
-                    }
-                }
-                work = work + 1;
-            }
             i += 1;
         }
-        proof {
-            assert(r@.take(i as int) =~= r@);
-            assert(s@.take(i as int) =~= s@);
-        }
-        (r, Ghost(work))
+        assert(r@ =~= s@);
+        r
     }
 
     pub fn set(&mut self, i: usize, x: u8)
@@ -103,13 +121,15 @@ impl Octets {
     }
 
     /// Every octet zeroed in place, before a holder of a secret is dropped: one unit an octet.
-    pub fn wipe(&mut self) -> (w: Ghost<nat>)
+    pub fn wipe(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(b).n() >= old(self)@.len(),
         ensures
             final(self)@ == zeroed(old(self)@.len()),
-            w@ == old(self)@.len(),
+            old(b).n() - final(b).n() == old(self)@.len(),
     {
         let n = self.buf.len();
-        wipe_prefix(&mut self.buf, n)
+        wipe_prefix(&mut self.buf, n, Tracked(b));
     }
 }
 
@@ -123,12 +143,12 @@ mod tests {
     #[test]
     fn exact() {
         for n in [0usize, 1, 7, 8, 9, 255, 512, 0x1_0000, 0x1_0008] {
-            assert_eq!(Octets::zeroed(n).buf.capacity(), n);
+            assert_eq!(Octets::zeroed(n, Tracked::assume_new()).buf.capacity(), n);
             let s: Vec<u8> = (0..n).map(|i| i as u8).collect();
-            let r = Octets::of(&s).0;
+            let r = Octets::of(&s, Tracked::assume_new());
             assert_eq!((r.as_slice(), r.buf.capacity()), (&s[..], n));
             let mut r = r;
-            r.wipe();
+            r.wipe(Tracked::assume_new());
             assert_eq!((r.as_slice(), r.buf.capacity()), (&vec![0u8; n][..], n));
         }
     }

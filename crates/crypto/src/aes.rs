@@ -2,6 +2,7 @@
 #[allow(unused_imports)]
 use crate::bytes::*;
 use byteq::wipe::*;
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -250,10 +251,13 @@ proof fn bv_xor8(p: u8, q: u8, s: u8) by (bit_vector)
 
 // FIPS 197 §4.2: constant-time-style GF(2^8) multiplication, 8 masked shift-and-xtime steps.
 #[ct::secret(a, b)]
-fn gmul_ct(a: u8, b: u8) -> (r: (u8, Ghost<nat>))
+fn gmul_ct(a: u8, b: u8, Tracked(bud): Tracked<&mut Budget>) -> (r: (u8, Ghost<nat>))
+    requires
+        old(bud).n() >= c_gmul(),
     ensures
         r.0 == gmul(a, b),
         r.1@ == c_gmul(),
+        final(bud).n() == old(bud).n() - r.1@,
 {
     let ghost mut work: nat = 0;
     let mut acc: u8 = 0;
@@ -265,6 +269,8 @@ fn gmul_ct(a: u8, b: u8) -> (r: (u8, Ghost<nat>))
     }
     while i < 8
         invariant
+            old(bud).n() >= c_gmul(),
+            bud.n() + work == old(bud).n(),
             i <= 8,
             work == i,
             (acc ^ gmul_n(aa, bb, (8 - i) as nat)) == gmul(a, b),
@@ -286,6 +292,7 @@ fn gmul_ct(a: u8, b: u8) -> (r: (u8, Ghost<nat>))
         aa = xtime_ct(aa);
         bb = bb >> 1;
         i += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1;
         }
@@ -491,24 +498,27 @@ proof fn lemma_sbox_chain(x: u8)
 // S-box = 13 constant-time-style GF(2^8) multiplies (8 masked steps each) + affine, about 9.2 µs per AES block
 // (release, Task 5 gcm_64kib). A Boyar-Peralta bitsliced circuit or AES-NI would be faster and needs its own equivalence proof.
 #[ct::secret(x)]
-pub(crate) fn sbox_ct(x: u8) -> (r: (u8, Ghost<nat>))
+pub(crate) fn sbox_ct(x: u8, Tracked(bud): Tracked<&mut Budget>) -> (r: (u8, Ghost<nat>))
+    requires
+        old(bud).n() >= c_sbox(),
     ensures
         r.0 == sbox(x),
         r.1@ == c_sbox(),
+        final(bud).n() == old(bud).n() - r.1@,
 {
-    let (x2, Ghost(w0)) = gmul_ct(x, x);
-    let (x3, Ghost(w1)) = gmul_ct(x2, x);
-    let (x6, Ghost(w2)) = gmul_ct(x3, x3);
-    let (x7, Ghost(w3)) = gmul_ct(x6, x);
-    let (x14, Ghost(w4)) = gmul_ct(x7, x7);
-    let (x15, Ghost(w5)) = gmul_ct(x14, x);
-    let (x30, Ghost(w6)) = gmul_ct(x15, x15);
-    let (x31, Ghost(w7)) = gmul_ct(x30, x);
-    let (x62, Ghost(w8)) = gmul_ct(x31, x31);
-    let (x63, Ghost(w9)) = gmul_ct(x62, x);
-    let (x126, Ghost(w10)) = gmul_ct(x63, x63);
-    let (x127, Ghost(w11)) = gmul_ct(x126, x);
-    let (y, Ghost(w12)) = gmul_ct(x127, x127);
+    let (x2, Ghost(w0)) = gmul_ct(x, x, Tracked(bud));
+    let (x3, Ghost(w1)) = gmul_ct(x2, x, Tracked(bud));
+    let (x6, Ghost(w2)) = gmul_ct(x3, x3, Tracked(bud));
+    let (x7, Ghost(w3)) = gmul_ct(x6, x, Tracked(bud));
+    let (x14, Ghost(w4)) = gmul_ct(x7, x7, Tracked(bud));
+    let (x15, Ghost(w5)) = gmul_ct(x14, x, Tracked(bud));
+    let (x30, Ghost(w6)) = gmul_ct(x15, x15, Tracked(bud));
+    let (x31, Ghost(w7)) = gmul_ct(x30, x, Tracked(bud));
+    let (x62, Ghost(w8)) = gmul_ct(x31, x31, Tracked(bud));
+    let (x63, Ghost(w9)) = gmul_ct(x62, x, Tracked(bud));
+    let (x126, Ghost(w10)) = gmul_ct(x63, x63, Tracked(bud));
+    let (x127, Ghost(w11)) = gmul_ct(x126, x, Tracked(bud));
+    let (y, Ghost(w12)) = gmul_ct(x127, x127, Tracked(bud));
     proof {
         lemma_sbox_chain(x);
     }
@@ -520,10 +530,13 @@ pub(crate) fn sbox_ct(x: u8) -> (r: (u8, Ghost<nat>))
 
 // FIPS 197 §5.1.1 SubBytes.
 #[ct::secret(s)]
-fn sub_bytes_exec(s: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
+fn sub_bytes_exec(s: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 16], Ghost<nat>))
+    requires
+        old(bud).n() >= c_sub_bytes(),
     ensures
         r.0@ == sub_bytes(s@),
         r.1@ == c_sub_bytes(),
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(sbox);
     let ghost mut work: nat = 0;
@@ -531,14 +544,17 @@ fn sub_bytes_exec(s: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
     let mut i: usize = 0;
     while i < 16
         invariant
+            old(bud).n() >= c_sub_bytes(),
+            bud.n() + work == old(bud).n(),
             i <= 16,
             work == 105 * i,
             forall|j: int| 0 <= j < i ==> #[trigger] r@[j] == sbox(s@[j]),
         decreases 16 - i,
     {
-        let (v, Ghost(w)) = sbox_ct(s[i]);
+        let (v, Ghost(w)) = sbox_ct(s[i], Tracked(bud));
         r[i] = v;
         i += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1 + w;
         }
@@ -549,16 +565,21 @@ fn sub_bytes_exec(s: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
 
 // FIPS 197 §5.1.2 ShiftRows; the index depends only on the public position i.
 #[ct::secret(s)]
-fn shift_rows_exec(s: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
+fn shift_rows_exec(s: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 16], Ghost<nat>))
+    requires
+        old(bud).n() >= 16,
     ensures
         r.0@ == shift_rows(s@),
         r.1@ == 16,
+        final(bud).n() == old(bud).n() - r.1@,
 {
     let ghost mut work: nat = 0;
     let mut r = [0u8; 16];
     let mut i: usize = 0;
     while i < 16
         invariant
+            old(bud).n() >= 16,
+            bud.n() + work == old(bud).n(),
             i <= 16,
             work == i,
             forall|j: int| 0 <= j < i ==> r@[j] == s@[j % 4 + 4 * (((j / 4) + (j % 4)) % 4)],
@@ -566,6 +587,7 @@ fn shift_rows_exec(s: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
     {
         r[i] = s[i % 4 + 4 * ((i / 4 + i % 4) % 4)];
         i += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1;
         }
@@ -576,10 +598,13 @@ fn shift_rows_exec(s: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
 
 // FIPS 197 §5.1.3 MixColumns.
 #[ct::secret(s)]
-fn mix_columns_exec(s: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
+fn mix_columns_exec(s: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 16], Ghost<nat>))
+    requires
+        old(bud).n() >= c_mix_columns(),
     ensures
         r.0@ == mix_columns(s@),
         r.1@ == c_mix_columns(),
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(gmul);
     let ghost mut work: nat = 0;
@@ -587,6 +612,8 @@ fn mix_columns_exec(s: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
     let mut i: usize = 0;
     while i < 16
         invariant
+            old(bud).n() >= c_mix_columns(),
+            bud.n() + work == old(bud).n(),
             i <= 16,
             work == 17 * i,
             forall|j: int|
@@ -598,10 +625,11 @@ fn mix_columns_exec(s: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
     {
         let r = i % 4;
         let c = i / 4;
-        let (g2, Ghost(wa)) = gmul_ct(2, s[4 * c + r]);
-        let (g3, Ghost(wb)) = gmul_ct(3, s[4 * c + (r + 1) % 4]);
+        let (g2, Ghost(wa)) = gmul_ct(2, s[4 * c + r], Tracked(bud));
+        let (g3, Ghost(wb)) = gmul_ct(3, s[4 * c + (r + 1) % 4], Tracked(bud));
         out[i] = g2 ^ g3 ^ s[4 * c + (r + 2) % 4] ^ s[4 * c + (r + 3) % 4];
         i += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1 + wa + wb;
         }
@@ -634,14 +662,16 @@ proof fn lemma_round_key(rk: Seq<u8>, key: Seq<u8>, r: nat)
 
 // FIPS 197 §5.1.4 AddRoundKey with round key `round` read from the expanded key.
 #[ct::secret(s, rk)] #[ct::public(round)]
-fn add_round_key_exec(s: &[u8; 16], rk: &[u8; 176], round: usize, Ghost(key): Ghost<Seq<u8>>) -> (r:
+fn add_round_key_exec(s: &[u8; 16], rk: &[u8; 176], round: usize, Ghost(key): Ghost<Seq<u8>>, Tracked(bud): Tracked<&mut Budget>) -> (r:
     ([u8; 16], Ghost<nat>))
     requires
+        old(bud).n() >= 16,
         rk_ok(rk@, key),
         round <= 10,
     ensures
         r.0@ == add_round_key(s@, key, round as nat),
         r.1@ == 16,
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(key_word);
     let ghost mut work: nat = 0;
@@ -649,6 +679,8 @@ fn add_round_key_exec(s: &[u8; 16], rk: &[u8; 176], round: usize, Ghost(key): Gh
     let mut i: usize = 0;
     while i < 16
         invariant
+            old(bud).n() >= 16,
+            bud.n() + work == old(bud).n(),
             i <= 16,
             work == i,
             round <= 10,
@@ -657,6 +689,7 @@ fn add_round_key_exec(s: &[u8; 16], rk: &[u8; 176], round: usize, Ghost(key): Gh
     {
         out[i] = s[i] ^ rk[16 * round + i];
         i += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1;
         }
@@ -692,12 +725,14 @@ proof fn lemma_key_words_extend(old: Seq<u8>, rk: Seq<u8>, key: Seq<u8>, i: nat,
 // FIPS 197 §5.2, Algorithm 2 (Nk = 4): the 44-word key schedule, one word per step.
 #[verifier::spinoff_prover]
 #[ct::secret(key)]
-pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
+pub(crate) fn expand_key(key: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 176], Ghost<nat>))
     requires
+        old(bud).n() >= c_expand(),
         key@.len() == 16,
     ensures
         rk_ok(r.0@, key@),
         r.1@ <= c_expand(),
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(sbox);
     let ghost mut work: nat = 0;
@@ -705,6 +740,8 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
     let mut i: usize = 0;
     while i < 16
         invariant
+            old(bud).n() >= c_expand(),
+            bud.n() + work == old(bud).n(),
             key.len() == 16,
             i <= 16,
             work == i,
@@ -713,6 +750,7 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
     {
         rk[i] = key[i];
         i += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1;
         }
@@ -728,6 +766,8 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
     let mut rc: u8 = 1;
     while i < 44
         invariant
+            old(bud).n() >= c_expand(),
+            bud.n() + work == old(bud).n(),
             4 <= i <= 44,
             forall|j: nat|
                 j < i ==> rk@.subrange(4 * j as int, 4 * j + 4 as int) == #[trigger] key_word(
@@ -751,13 +791,13 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
         }
         // FIPS 197 §5.2: temp = SubWord(RotWord(temp)) xor Rcon[i/Nk] when i mod Nk = 0.
         let (t0, t1, t2, t3) = if i % 4 == 0 {
-            let (s1, Ghost(v1)) = sbox_ct(w1);
+            let (s1, Ghost(v1)) = sbox_ct(w1, Tracked(bud));
             let a1 = s1 ^ rc;
-            let (s2, Ghost(v2)) = sbox_ct(w2);
+            let (s2, Ghost(v2)) = sbox_ct(w2, Tracked(bud));
             let a2 = s2 ^ 0;
-            let (s3, Ghost(v3)) = sbox_ct(w3);
+            let (s3, Ghost(v3)) = sbox_ct(w3, Tracked(bud));
             let a3 = s3 ^ 0;
-            let (s0, Ghost(v0)) = sbox_ct(w0);
+            let (s0, Ghost(v0)) = sbox_ct(w0, Tracked(bud));
             let a0 = s0 ^ 0;
             proof {
                 work = work + v0 + v1 + v2 + v3;
@@ -799,6 +839,7 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
             rc = xtime_ct(rc);
         }
         i += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1;
         }
@@ -809,13 +850,15 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
 // FIPS 197 §5.1, Algorithm 1 (Nr = 10) on an expanded key.
 #[verifier::spinoff_prover]
 #[ct::secret(rk, block)]
-pub(crate) fn encrypt_rk(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, block: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
+pub(crate) fn encrypt_rk(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, block: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 16], Ghost<nat>))
     requires
+        old(bud).n() >= c_encrypt(),
         rk_ok(rk@, key),
         block@.len() == 16,
     ensures
         r.0@ == spec_aes128_encrypt(key, block@),
         r.1@ == c_encrypt(),
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(key_word);
     hide(sbox);
@@ -829,6 +872,8 @@ pub(crate) fn encrypt_rk(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, block: &[u8
     let mut k: usize = 0;
     while k < 16
         invariant
+            old(bud).n() >= c_encrypt(),
+            bud.n() + work == old(bud).n(),
             block.len() == 16,
             k <= 16,
             work == k,
@@ -837,6 +882,7 @@ pub(crate) fn encrypt_rk(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, block: &[u8
     {
         st[k] = block[k] ^ rk[k];
         k += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1;
         }
@@ -848,43 +894,48 @@ pub(crate) fn encrypt_rk(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, block: &[u8
     let mut r: usize = 1;
     while r < 10
         invariant
+            old(bud).n() >= c_encrypt(),
+            bud.n() + work == old(bud).n(),
             1 <= r <= 10,
             rk_ok(rk@, key),
             st@ == aes128_rounds(key, block@, (r - 1) as nat),
             work == 16 + 1985 * (r - 1),
         decreases 10 - r,
     {
-        let (a, Ghost(w1)) = sub_bytes_exec(&st);
-        let (b, Ghost(w2)) = shift_rows_exec(&a);
-        let (c, Ghost(w3)) = mix_columns_exec(&b);
-        let (d, Ghost(w4)) = add_round_key_exec(&c, rk, r, Ghost(key));
+        let (a, Ghost(w1)) = sub_bytes_exec(&st, Tracked(bud));
+        let (b, Ghost(w2)) = shift_rows_exec(&a, Tracked(bud));
+        let (c, Ghost(w3)) = mix_columns_exec(&b, Tracked(bud));
+        let (d, Ghost(w4)) = add_round_key_exec(&c, rk, r, Ghost(key), Tracked(bud));
         st = d;
         r += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1 + w1 + w2 + w3 + w4;
         }
     }
     // FIPS 197 §5.1: the final round omits MixColumns.
-    let (a, Ghost(w1)) = sub_bytes_exec(&st);
-    let (b, Ghost(w2)) = shift_rows_exec(&a);
-    let (d, Ghost(w3)) = add_round_key_exec(&b, rk, 10, Ghost(key));
+    let (a, Ghost(w1)) = sub_bytes_exec(&st, Tracked(bud));
+    let (b, Ghost(w2)) = shift_rows_exec(&a, Tracked(bud));
+    let (d, Ghost(w3)) = add_round_key_exec(&b, rk, 10, Ghost(key), Tracked(bud));
     (d, Ghost(work + w1 + w2 + w3))
 }
 
 /// FIPS 197 §5.1 (Nr = 10), §5.2 (Nk = 4); verified against spec_aes128_encrypt, with its work.
 // The key schedule is recomputed per call (40 S-boxes, about 22% of one block); there is no public expanded-key type.
 #[ct::secret(key, block)]
-pub fn aes128_encrypt_block_work(key: &[u8], block: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
+pub fn aes128_encrypt_block_work(key: &[u8], block: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 16], Ghost<nat>))
     requires
+        old(bud).n() >= 36289,
         key@.len() == 16,
         block@.len() == 16,
     ensures
         r.0@ == spec_aes128_encrypt(key@, block@),
         // the key schedule (c_expand) and one block (c_encrypt), in loop iterations (AEAD-R2)
         r.1@ <= 36289,
+        final(bud).n() == old(bud).n() - r.1@,
 {
-    let (mut rk, Ghost(w1)) = expand_key(key);
-    let (r, Ghost(w2)) = encrypt_rk(&rk, Ghost(key@), block);
+    let (mut rk, Ghost(w1)) = expand_key(key, Tracked(bud));
+    let (r, Ghost(w2)) = encrypt_rk(&rk, Ghost(key@), block, Tracked(bud));
     // the key schedule holds the key (tr-43)
     wipe176(&mut rk);
     assert(rk@ == zeroed(176));
@@ -893,14 +944,16 @@ pub fn aes128_encrypt_block_work(key: &[u8], block: &[u8]) -> (r: ([u8; 16], Gho
 
 /// FIPS 197 §5.1 (Nr = 10), §5.2 (Nk = 4); verified against spec_aes128_encrypt.
 #[ct::secret(key, block)]
-pub fn aes128_encrypt_block(key: &[u8], block: &[u8]) -> (r: [u8; 16])
+pub fn aes128_encrypt_block(key: &[u8], block: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: [u8; 16])
     requires
+        old(bud).n() >= 36289,
         key@.len() == 16,
         block@.len() == 16,
     ensures
         r@ == spec_aes128_encrypt(key@, block@),
+        old(bud).n() - final(bud).n() <= 36289,
 {
-    aes128_encrypt_block_work(key, block).0
+    aes128_encrypt_block_work(key, block, Tracked(bud)).0
 }
 
 } // verus!

@@ -2,7 +2,7 @@ diff --git a/crates/h3/src/uni.rs b/crates/h3/src/uni.rs
 index 4573228d..4265e09f 100644
 --- a/crates/h3/src/uni.rs
 +++ b/crates/h3/src/uni.rs
-@@ -176,6 +176,8 @@ pub open spec fn rfc_control_header_error(st: CtrlState, ty: u64, len: u64) -> O
+@@ -178,6 +178,8 @@ pub open spec fn rfc_control_header_error(st: CtrlState, ty: u64, len: u64) -> O
          Some(H3_FRAME_UNEXPECTED)
      } else if (ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID) && len > 8 {
          Some(H3_FRAME_ERROR)
@@ -11,7 +11,7 @@ index 4573228d..4265e09f 100644
      } else if ty == FRAME_SETTINGS && len > MAX_SETTINGS_FRAME {
          Some(H3_EXCESSIVE_LOAD)
      } else {
-@@ -1053,6 +1055,8 @@ pub(crate) fn control_header_error(st: &CtrlState, ty: u64, len: u64) -> (r: Opt
+@@ -1055,6 +1057,8 @@ pub(crate) fn control_header_error(st: &CtrlState, ty: u64, len: u64) -> (r: Opt
          Some(H3_FRAME_UNEXPECTED)
      } else if (ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID) && len > 8 {
          Some(H3_FRAME_ERROR)

@@ -1,3 +1,5 @@
+use vstd::prelude::Tracked;
+use byteq::list::List;
 use quic::codes::*;
 use quic::recv_stream::*;
 
@@ -10,17 +12,17 @@ type Out = (Result<u64, u64>, Vec<StreamEvent>);
 
 /// A STREAM frame as the frame path takes it: `on_data`, then a delivery of at most its length.
 fn data(s: &mut RecvStream, off: u64, d: &[u8], fin: bool, room: u64) -> Out {
-    let mut ev = Vec::new();
-    let (r, _) = s.on_data(off, d, fin, room);
+    let mut ev = byteq::list::List::new();
+    let r = s.on_data(off, d, fin, room, Tracked::assume_new());
     if r.is_ok() {
-        let _ = s.deliver(d.len() as u64, &mut ev);
+        let _ = s.deliver(d.len() as u64, &mut ev, Tracked::assume_new());
     }
     poll(s, &ev);
-    (r, ev)
+    (r, ev.into_vec())
 }
 
 /// The application polls what was delivered (H34F-R15), so the stream delivers again and its credit returns.
-fn poll(s: &mut RecvStream, ev: &[StreamEvent]) {
+fn poll(s: &mut RecvStream, ev: &List<StreamEvent>) {
     for _ in ev {
         s.take();
     }
@@ -28,16 +30,16 @@ fn poll(s: &mut RecvStream, ev: &[StreamEvent]) {
 
 /// A delivery of at most `max` bytes (`pump_backlog`'s).
 fn deliver(s: &mut RecvStream, max: u64) -> Vec<StreamEvent> {
-    let mut ev = Vec::new();
-    let _ = s.deliver(max, &mut ev);
+    let mut ev = byteq::list::List::new();
+    let _ = s.deliver(max, &mut ev, Tracked::assume_new());
     poll(s, &ev);
-    ev
+    ev.into_vec()
 }
 
 fn reset(s: &mut RecvStream, code: u64, fs: u64, room: u64) -> Out {
-    let mut ev = Vec::new();
-    let (r, _) = s.on_reset(code, fs, room, &mut ev);
-    (r, ev)
+    let mut ev = byteq::list::List::new();
+    let r = s.on_reset(code, fs, room, &mut ev, Tracked::assume_new());
+    (r, ev.into_vec())
 }
 
 #[test]
@@ -83,7 +85,7 @@ fn fin_only_frame_after_delivery_completes() {
 #[test]
 fn reset_in_data_recvd_still_delivers() {
     let mut s = RecvStream::new(0, 100);
-    let (r, _) = s.on_data(0, b"hello", true, 1000);
+    let r = s.on_data(0, b"hello", true, 1000, Tracked::assume_new());
     assert_eq!(r, Ok(5));
     assert_eq!(s.state(), RecvState::DataRecvd);
     assert_eq!(reset(&mut s, 9, 5, 1000), (Ok(0), vec![]));

@@ -1,11 +1,11 @@
 diff --git a/crates/quic/src/ring.rs b/crates/quic/src/ring.rs
-index 5b4948c6..ef2c437d 100644
+index 02501a66..a1ebe613 100644
 --- a/crates/quic/src/ring.rs
 +++ b/crates/quic/src/ring.rs
-@@ -442,8 +442,9 @@ impl Page {
-                 work <= 3 * (i - lo),
+@@ -1464,8 +1464,9 @@ impl Page {
              decreases hi - i,
          {
+             tick(Tracked(bud), 3);
 +            // Mutant 9b2-M22: a later writer overwrites a held byte.
 +            self.bytes.set(i, src[j + (i - lo)]);
              if !self.have.get(i) {

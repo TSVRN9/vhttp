@@ -69,7 +69,7 @@ pub open spec fn term_sol(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKi
     match t {
         TerminatorKind::Drop { place, .. } => match (place_ty(m, b, place), eval_place(f, place)) {
             (Some(ty), Some((PRes::At(l), _))) => match drop_row(m, ty) {
-                Some(d) => d.empty || vec_int(m, ty) || match glue_of(m, d.glue) { Some((j, gb)) => call_sol(m, pol, j, gb, seq![Val::Mut(l)], f, fuel), None => true },
+                Some(d) => d.empty || vec_flat(m, ty) || match glue_of(m, d.glue) { Some((j, gb)) => call_sol(m, pol, j, gb, seq![Val::Mut(l)], f, fuel), None => true },
                 None => true,
             },
             _ => true,
@@ -559,6 +559,11 @@ proof fn lemma_std_ro(m: MirCrate, g: StdFn, dty: Option<Ty>, vs: Seq<Val>, bs: 
             }
         } },
         StdFn::SliceToVec => if vs.len() == 1 { if let Some(xs) = shr_arr(vs[0]) { lemma_ren_agg(r, xs); } },
+        StdFn::BoxNew => if vs.len() == 1 {
+            lemma_ren_agg(r, seq![vs[0]]);
+            assert(rsq(r, seq![vs[0]]) =~= seq![ren(r, vs[0])]);
+            if mut_free(vs[0]) { lemma_ren_mf(r, vs[0]); }
+        },
         _ => {},
     }
 }
@@ -853,13 +858,13 @@ proof fn lemma_lk_glue(m: MirCrate, pol: Policy, j: nat, gb: Body, bs: Seq<Val>,
 proof fn lemma_lk_drop(m: MirCrate, pol: Policy, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, place: Place, tb: nat, fuel: nat)
     requires linked(bs, sg, f, n), place.local < f.locals.len(),
         place_ty(m, b, place) matches Some(ty) ==> (eval_place(f, place) matches Some((PRes::At(l), _)) ==> (drop_row(m, ty) matches Some(d) ==>
-            d.empty || vec_int(m, ty) || (glue_of(m, d.glue) matches Some((j, gb)) ==> call_sol(m, cpol(pol), j, gb, seq![Val::Mut(l)], f, fuel)))),
+            d.empty || vec_flat(m, ty) || (glue_of(m, d.glue) matches Some((j, gb)) ==> call_sol(m, cpol(pol), j, gb, seq![Val::Mut(l)], f, fuel)))),
     ensures trel(bs, sg, f.locals.len(), drop_step(m, cpol(pol), b, place, tb, f, fuel), ndrop(bare(), m, pol, b, place, tb, n, fuel)),
     decreases fuel, 2nat,
 {
     lemma_place(bs, sg, f, n, place);
     if let (Some(ty), Some((PRes::At(l), e)), Some((PRes::At(l2), _))) = (place_ty(m, b, place), eval_place(f, place), eval_place(n, place)) {
-        if let Some(d) = drop_row(m, ty) { if !(d.empty || vec_int(m, ty)) { if let Some((j, gb)) = glue_of(m, d.glue) {
+        if let Some(d) = drop_row(m, ty) { if !(d.empty || vec_flat(m, ty)) { if let Some((j, gb)) = glue_of(m, d.glue) {
             lemma_lk_glue(m, pol, j, gb, bs, sg, f, n, l, l2, fuel);
         } } }
     }

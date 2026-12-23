@@ -26,6 +26,7 @@ use rsa::traits::{PrivateKeyParts, PublicKeyParts};
 use rsa::BoxedUint;
 use std::hint::black_box;
 use std::time::Instant;
+use vstd::prelude::Tracked;
 
 const T_MAX: f64 = 10.0;
 
@@ -175,7 +176,7 @@ const D: [u8; 32] = [
 fn aes128_encrypt_block_key() {
     let b = [0u8; 16];
     check("aes128_encrypt_block (key)", 1_000_000, KEY, |r| r.bytes(), |k| {
-        black_box(aes128_encrypt_block(k, &b));
+        black_box(aes128_encrypt_block(k, &b, Tracked::assume_new()));
     });
 }
 
@@ -186,7 +187,7 @@ fn aes128_encrypt_block_key() {
 fn ghash_h() {
     let (nonce, aad) = ([0u8; 12], [0x11u8; 16384]);
     check("GHASH via aes128_gcm_seal (key, so H)", 1_000_000, KEY, |r| r.bytes(), |k| {
-        black_box(aes128_gcm_seal(k, &nonce, &aad, &[]));
+        black_box(aes128_gcm_seal(k, &nonce, &aad, &[], Tracked::assume_new()));
     });
 }
 
@@ -196,22 +197,22 @@ fn ghash_h() {
 #[ignore]
 fn gcm_open_tag_compare() {
     let nonce = [0u8; 12];
-    let good = aes128_gcm_seal(&KEY, &nonce, &[], &[0u8; 16]);
+    let good = aes128_gcm_seal(&KEY, &nonce, &[], &[0u8; 16], Tracked::assume_new());
     let wrong = |pos: usize, x: u8| {
         let mut c = good.clone();
         c[16 + pos] ^= x;
         c
     };
-    assert!(aes128_gcm_open(&KEY, &nonce, &[], &good).is_some() && aes128_gcm_open(&KEY, &nonce, &[], &wrong(15, 1)).is_none());
+    assert!(aes128_gcm_open(&KEY, &nonce, &[], &good, Tracked::assume_new()).is_some() && aes128_gcm_open(&KEY, &nonce, &[], &wrong(15, 1), Tracked::assume_new()).is_none());
     let gen = |r: &mut Rng| wrong(r.next() as usize % 16, (r.next() % 255 + 1) as u8);
     check("aes128_gcm_open tag compare (wrong byte position)", 1_000_000, wrong(15, 1), gen, |c| {
-        black_box(aes128_gcm_open(&KEY, &nonce, &[], c));
+        black_box(aes128_gcm_open(&KEY, &nonce, &[], c, Tracked::assume_new()));
     });
     // Power probe, no verdict: the same calls plus a planted early-exit compare of the tag.
     let tag = |c: &Vec<u8>| -> [u8; 16] { c[16..].try_into().unwrap() };
     let good_tag = tag(&good);
     dudect("aes128_gcm_open + planted early-exit tag compare", 1_000_000, wrong(15, 1), gen, |c| {
-        black_box(aes128_gcm_open(&KEY, &nonce, &[], c));
+        black_box(aes128_gcm_open(&KEY, &nonce, &[], c, Tracked::assume_new()));
         black_box(leaky_eq(&tag(c), &good_tag));
     });
 }
@@ -221,16 +222,16 @@ fn gcm_open_tag_compare() {
 #[ignore]
 fn p256_ecdsa_sign_d() {
     check("p256_ecdsa_sign (d)", 1_000_000, D, |r| r.bytes(), |d| {
-        black_box(p256_ecdsa_sign(d, b"sample").0);
+        black_box(p256_ecdsa_sign(d, b"sample", Tracked::assume_new()).0);
     });
 }
 
 #[test]
 #[ignore]
 fn p256_ecdh_d() {
-    let peer = p256_public_key(&[0x42; 32]).0.unwrap();
+    let peer = p256_public_key(&[0x42; 32], Tracked::assume_new()).0.unwrap();
     check("p256_ecdh (d)", 1_000_000, D, |r| r.bytes(), |d| {
-        black_box(p256_ecdh(d, &peer).0);
+        black_box(p256_ecdh(d, &peer, Tracked::assume_new()).0);
     });
 }
 
@@ -241,7 +242,7 @@ struct Key {
 }
 
 fn sign(k: &Key, msg: &[u8], salt: &[u8]) -> Vec<u8> {
-    rsa_pss_sha256_sign(&k.n, &k.d, msg, salt, vstd::prelude::Ghost::assume_new()).0
+    rsa_pss_sha256_sign(&k.n, &k.d, msg, salt, vstd::prelude::Ghost::assume_new(), Tracked::assume_new()).0
 }
 
 // Same n (RFC 9500's 2048-bit key) and 64 more valid key pairs: d = e^-1 mod lcm(p - 1, q - 1)
@@ -270,7 +271,7 @@ fn rsa_pss_sha256_sign_d() {
                 d: pad(k.d().to_be_bytes().to_vec(), 256),
             };
             let s = sign(&ours, msg, &salt);
-            k.to_public_key().verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg), &s).unwrap();
+            k.to_public_key().verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg, Tracked::assume_new()), &s).unwrap();
             keys.push(ours);
         }
         e = (r.next() % ((1 << 33) - 4) + 3) | 1;

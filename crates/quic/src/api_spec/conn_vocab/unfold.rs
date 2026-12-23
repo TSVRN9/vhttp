@@ -1211,7 +1211,7 @@ pub proof fn lemma_unfold_v_stream_backlog(this: SpecConn)
     ensures
         this.v_stream_backlog() == ({
             match this.streams.streams {
-                Some(s) => s.stream_backlog_spec(),
+                Some(s) => this.live.complete && s.stream_backlog_spec(),
                 None => false,
             }
         }),

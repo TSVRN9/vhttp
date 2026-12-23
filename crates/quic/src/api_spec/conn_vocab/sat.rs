@@ -497,8 +497,8 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& p.s3.wf() && !p.s3.failed_spec()
     &&& peer_step(p.se, p.s3, ev_pushed(Seq::empty(), p.evb))
     &&& ev_appended(Seq::empty(), p.evb)
-    // QS-G (G9): the delivery's events weigh at most the pump's budget plus one.
-    &&& h3s_events_load(ev_pushed(Seq::<StreamEvent>::empty(), p.evb)) <= crate::conn::B_PUMP as nat + 1
+    // QS-G (G9): the delivery queues at most one event, of at most the pump's budget.
+    &&& crate::streams::one_delivery(ev_pushed(Seq::<StreamEvent>::empty(), p.evb), crate::conn::B_PUMP as nat)
     &&& peer_limits_kept(p.se, p.s3)
     &&& p.s3.measure() <= p.se.measure()
     &&& p.se.stream_backlog_spec() ==> p.s3.measure() < p.se.measure()
@@ -669,6 +669,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.live.complete && z.lc.lc.phase_spec() is Open ==> z.streams.streams is Some,
         z.streams.events.len() <= EV_CAP,
         crate::streams::ev_bytes(z.streams.events) <= crate::streams::EV_DATA_CAP as nat,
+        !z.live.complete ==> z.streams.events.len() == 0,
         z.cids.cid_updates.len() <= crate::conn::CID_UPDATES_CAP,
         // QS-G (QSG-G1).
         z.live.complete ==> !z.live.live_i && !z.live.live_h,
@@ -694,6 +695,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     crate::conn::lemma_cids_inv_empty(z);
     lemma_sat_crypto(z);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_sent(z, PacketKind::OneRtt);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(z, PacketKind::OneRtt);
     if let Some(s) = z.streams.streams {
         s.lemma_removed_released();
         // QS-G (G10): the streams' measure is within `rx_cap` (as `Connection::lemma_rx_measure`).
@@ -718,8 +720,8 @@ proof fn lemma_sat_ev_data(tp: TransportParams, p: SatOpenParts)
     assert(event_views(Seq::<StreamEvent>::empty()) =~= e);
     assert(e + ev_pushed(Seq::<StreamEvent>::empty(), p.ev1) =~= ev_pushed(Seq::<StreamEvent>::empty(), p.ev1));
     assert(e + ev_pushed(Seq::<StreamEvent>::empty(), p.evb) =~= ev_pushed(Seq::<StreamEvent>::empty(), p.evb));
-    crate::streams::lemma_events_load_eq(event_views(p.ev1));
-    crate::streams::lemma_events_load_eq(event_views(p.evb));
+    crate::streams::lemma_load_covers_len(event_views(p.ev1));
+    crate::streams::lemma_load_covers_len(event_views(p.evb));
     assert(crate::crypto_count::frame_load(sat_frame()) == 2);
     assert(crate::streams::EV_DATA_CAP == 0x10_0000);
     assert(crate::conn::B_PUMP == 4096);
@@ -1269,11 +1271,13 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
 /// `sat_probe_paths_ok`'s witness, built by `Paths`' own ops (as `sat_ConnApi_open`). Never called; compiled only
 /// with `verus_keep_ghost`.
 #[cfg(verus_keep_ghost)]
-pub fn sat_probe_paths() -> (r: Ghost<crate::path::Paths>)
+pub fn sat_probe_paths(Tracked(b): Tracked<&mut byteq::budget::Budget>) -> (r: Ghost<crate::path::Paths>)
+    requires
+        old(b).n() >= crate::path::c_path_new(),
     ensures
         sat_probe_paths_ok(r@),
 {
-    let mut paths = crate::path::Paths::new(0);
+    let mut paths = crate::path::Paths::new(0, Tracked(b));
     proof {
         assert(paths.ids()[0] == 0u64);
     }

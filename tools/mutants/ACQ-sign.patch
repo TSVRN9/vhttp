@@ -2,7 +2,7 @@ diff --git a/crates/tls/src/sign.rs b/crates/tls/src/sign.rs
 index 1114257b..baf69145 100644
 --- a/crates/tls/src/sign.rs
 +++ b/crates/tls/src/sign.rs
-@@ -47,7 +47,7 @@ pub open spec fn spec_cv_signature(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u
+@@ -48,7 +48,7 @@ pub open spec fn spec_cv_signature(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u
  /// Rule 5: signing fails only when the key gives no signature, which is internal_error (RFC 8446 §6.2), never for
  /// anything the peer sent.
  pub open spec fn allowed_sign_err(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, e: u64) -> bool {

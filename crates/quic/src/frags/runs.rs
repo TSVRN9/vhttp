@@ -1172,7 +1172,9 @@ pub(super) fn walk(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>) -> (r:
 
 // ---- The budget forms (FD-7 T17, L-QB): twins of the cost carriers above, ticking a `Budget` in place of the `Ghost<nat>`.
 
-/// `walk` on the budget: one unit per call it makes, exactly `vis(t, s, e)`.
+/// The in-order walk over the chunks starting in `[s, e]`, entering a subtree only if it can hold one: their
+/// clipped bytes below `e`, their heads (`pe` ends the chunk before the first), and the last one's end.
+/// Cost: one unit per call it makes, exactly `vis(t, s, e)`.
 pub(super) fn walk_b(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>, Tracked(bud): Tracked<&mut Budget>) -> (r: (
     u64,
     usize,

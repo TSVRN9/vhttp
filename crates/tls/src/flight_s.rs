@@ -3,13 +3,13 @@
 //! the four transcript hashes are snapshots.
 //!
 //! Cost convention (transcript.rs's): one unit per element written (a `CapVec`'s zero-fill at creation included,
-//! ruling R8) and per byte absorbed; each crypto call (P-256, ECDSA/RSA, HKDF/HMAC) is a fixed-size computation with no
-//! input-dependent loop and is charged a documented constant just before it (`snapshot_b`'s convention for
-//! `sha256_block`; carryover sc-budget-unticked, ctmir's `cost_rel_mir`, owns checking such constants).
+//! ruling R8) and per byte absorbed; each crypto call (P-256, ECDSA/RSA, HKDF/HMAC) takes the budget
+//! and ticks once per loop turn.
 use crate::codes::*;
 use crate::config::*;
 use crate::flight::*;
 use crate::schedule::*;
+#[allow(unused_imports)] // spec-only under plain cargo
 use crate::server_msgs::*;
 use crate::sign::*;
 use crate::transcript::*;
@@ -21,6 +21,8 @@ use crate::ext::*;
 use crate::handshake::*;
 #[allow(unused_imports)]
 use crate::hkdf_label::*;
+#[allow(unused_imports)]
+use crate::label_block::*;
 #[allow(unused_imports)]
 use crate::pl::*;
 #[allow(unused_imports)]
@@ -40,15 +42,12 @@ verus! {
 // Constants
 // =============================================================================
 
-/// A P-256 scalar multiplication: `c_p256_public_key()` (147,776), which `c_p256_ecdh()` (147,744) is under.
-pub const K_P256: u64 = 0x2_4140;
+/// A P-256 scalar multiplication: `c_p256_public_key()` (149,824), which `c_p256_ecdh()` (149,792) is under.
+pub const K_P256: u64 = 0x2_4940;
 
 /// A CertificateVerify signature: `c_sign_pk()`, `sign_cv`'s stated work at the largest RSA key `rsa_key_wf` admits
 /// (RSA-4096, `c_rsa_sign_max()` 0x680_0000) plus `cv_content`'s 260: the sum of the parts, no allowance.
 pub const K_SIGN: u64 = 0x680_0104;
-
-/// One key-schedule step (an HKDF-Extract or Expand-Label, an HMAC: a few SHA-256 blocks).
-pub const K_KDF: u64 = 0x400;
 
 /// ServerHello with an empty legacy_session_id_echo and a 65-byte secp256r1 share.
 pub const SH_LEN: usize = 123;
@@ -165,7 +164,7 @@ fn c_alpn(out: &mut CapVec<u8>)
     }
 }
 
-/// `lemma_vlen` for callers here.
+/// A vector's length and its header's.
 proof fn lemma_vl(ceiling: nat, c: Seq<u8>)
     ensures
         spec_vec_bytes(ceiling, c).len() == len_width(ceiling) + c.len(),
@@ -381,8 +380,12 @@ pub open spec fn x_ev() -> nat {
 
 /// The flight's cost: the parts and the signature.
 pub open spec fn x_flight() -> nat {
-    x_kx() + x_mid() + K_SIGN as nat + x_tail() + x_ev()
+    x_kx() + x_mid() + K_SIGN as nat + x_tail() + x_ev() + K_WIPES as nat
 }
+
+/// What `flight_rest_b` forgets of its own: the three handshake secrets, the ECDHE secret and the two traffic secrets, a unit
+/// per byte.
+pub const K_WIPES: u64 = 6 * 32;
 
 /// A transcript hash (`snapshot` on the budget, its result alone).
 pub(crate) fn snap_b(h: &Sha256Stream, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 32])
@@ -596,7 +599,6 @@ proof fn lemma_ee_out(tp: Seq<u8>, m1: Seq<u8>, out: Seq<u8>)
     assert(out =~= spec_encrypted_extensions_bytes(tp));
 }
 
-
 /// A vector: its header and `c`, one unit per byte.
 fn c_vec_b(out: &mut CapVec<u8>, ceiling: usize, c: &[u8], Tracked(b): Tracked<&mut Budget>)
     requires
@@ -614,6 +616,40 @@ fn c_vec_b(out: &mut CapVec<u8>, ceiling: usize, c: &[u8], Tracked(b): Tracked<&
     assert(final(out)@ =~= old(out)@ + spec_vec_bytes(ceiling as nat, c@));
 }
 
+// RFC 8446 §4.1.3 and §4.1.4: ServerHello and HelloRetryRequest (`ser_hrr_b`) share one layout.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# legacy_version:  In previous versions of TLS, this field was used for
+//# version negotiation and represented the selected version number
+//# for the connection.  Unfortunately, some middleboxes fail when
+//# presented with new values.  In TLS 1.3, the TLS server indicates
+//# its version using the "supported_versions" extension
+//# (Section 4.2.1), and the legacy_version field MUST be set to
+//# 0x0303, which is the version number for TLS 1.2.  (See Appendix D
+//# for details about backward compatibility.)
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.1
+//# It MUST set the ServerHello.legacy_version field to
+//# 0x0303 (TLS 1.2).
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+//# Implementations MUST NOT send a ClientHello.legacy_version or
+//# ServerHello.legacy_version set to 0x0300 or less.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# legacy_compression_method:  A single byte which MUST have the
+//# value 0.
+// RFC 8446 §4.1.3 and §9.2: key_share then supported_versions, nothing else.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# The ServerHello MUST only include
+//# extensions which are required to establish the cryptographic
+//# context and negotiate the protocol version.  All TLS 1.3
+//# ServerHello messages MUST contain the "supported_versions"
+//# extension.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
+//# All implementations MUST send and use these extensions when offering
+//# applicable features:
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-B.3.1.4
+//# Values within "obsolete_RESERVED" ranges are used in previous versions
+//# of TLS and MUST NOT be offered or negotiated by TLS 1.3
+//# implementations.
+// by construction: the only group ever sent is SECP256R1, here and in `ser_hrr_b`.
 /// ServerHello (empty legacy_session_id_echo, the secp256r1 share `pk`) in an exact buffer: `SH_LEN + 1` for the
 /// buffer, 98 for the random and share, 32 for the rest.
 pub fn ser_server_hello_b(random: &[u8], pk: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
@@ -629,6 +665,7 @@ pub fn ser_server_hello_b(random: &[u8], pk: &[u8], Tracked(b): Tracked<&mut Bud
 {
     proof {
         lemma_sh_bytes_len(random@, pk@);
+        assert(!spec_reserved_group(SECP256R1)) by (compute);
     }
     let mut out: CapVec<u8> = CapVec::with_slots_b(SH_LEN, Tracked(b));
     tick(Tracked(b), 32);
@@ -641,6 +678,17 @@ pub fn ser_server_hello_b(random: &[u8], pk: &[u8], Tracked(b): Tracked<&mut Bud
     c_u16(&mut out, LEGACY_VERSION);
     let _ = out.push_slice_b(random, Tracked(b));
     c_len(&mut out, 32, 0);
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.2
+    //# An endpoint MUST terminate the connection if a
+    //# version of TLS older than 1.3 is negotiated.
+    // Only 0x0304 is ever sent, with its one suite.
+    //= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+    //# Implementations MUST NOT offer or
+    //# negotiate RC4 cipher suites for any version of TLS for any reason.
+    //= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+    //# Ciphers with a strength less than 112 bits MUST NOT be offered or
+    //# negotiated for any version of TLS for any reason.
+    // by construction: the only suite ever selected is TLS_AES_128_GCM_SHA256 (128-bit AEAD).
     c_u16(&mut out, TLS_AES_128_GCM_SHA256);
     c_u8(&mut out, 0);
     c_len(&mut out, 0xffff, 79);
@@ -650,6 +698,19 @@ pub fn ser_server_hello_b(random: &[u8], pk: &[u8], Tracked(b): Tracked<&mut Bud
     c_u16(&mut out, SECP256R1);
     c_vec_b(&mut out, 0xffff, pk, Tracked(b));
     let ghost m2 = out@;
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.1
+    //# A server which negotiates TLS 1.3 MUST respond by sending
+    //# a "supported_versions" extension containing the selected version
+    //# value (0x0304).
+    //= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+    //# The security of SSL 3.0 [RFC6101] is considered insufficient for the
+    //# reasons enumerated in [RFC7568], and it MUST NOT be negotiated for
+    //# any reason.
+    //= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+    //# The security of SSL 2.0 [SSL2] is considered insufficient for the
+    //# reasons enumerated in [RFC6176], and it MUST NOT be negotiated for
+    //# any reason.
+    // by construction: the only selected version ever sent is 0x0304.
     c_u16(&mut out, EXT_SUPPORTED_VERSIONS);
     c_len(&mut out, 0xffff, 2);
     c_u16(&mut out, TLS13);
@@ -679,6 +740,14 @@ pub fn ser_server_hello_b(random: &[u8], pk: &[u8], Tracked(b): Tracked<&mut Bud
     out
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.4
+//# The server's extensions MUST contain "supported_versions".
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.4
+//# As
+//# with the ServerHello, a HelloRetryRequest MUST NOT contain any
+//# extensions that were not first offered by the client in its
+//# ClientHello, with the exception of optionally the "cookie" (see
+//# Section 4.2.2) extension.
 /// HelloRetryRequest for secp256r1 (empty legacy_session_id_echo) in an exact buffer.
 pub fn ser_hrr_b(Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
     requires
@@ -723,6 +792,18 @@ pub fn ser_hrr_b(Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
     out
 }
 
+// RFC 8446 §4.3.1 and RFC 9001 §8.2: ALPN `h3`, then quic_transport_parameters.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+//# Endpoints MUST send the quic_transport_parameters extension; endpoints
+//# that receive ClientHello or EncryptedExtensions messages without the
+//# quic_transport_parameters extension MUST close the connection with an
+//# error of type 0x016d (equivalent to a fatal TLS missing_extension
+//# alert, see Section 4.8).
+// The first half here; the second is `rfc_client_hello`'s step 9 (client_hello.rs).
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+//# Endpoints MUST NOT send this extension in a TLS connection that does
+//# not use QUIC (such as the use of TLS with TCP defined in [TLS13]).
+// by construction: this crate has no record layer; its messages travel only in QUIC CRYPTO frames.
 /// EncryptedExtensions (ALPN h3, our transport parameters) in an exact buffer.
 pub fn ser_ee_b(tp: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
     requires
@@ -756,6 +837,7 @@ pub fn ser_ee_b(tp: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
 /// CertificateVerify in an exact buffer.
 pub fn ser_cv_b(scheme: u16, sig: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
     requires
+        !spec_reserved_scheme(scheme),
         sig@.len() <= 0xffff,
         old(b).n() >= 2 * sig@.len() + 32,
     ensures
@@ -832,7 +914,6 @@ fn flight_kx_b(
         }),
         old(b).n() - final(b).n() <= x_kx(),
 {
-    tick(Tracked(b), 32);
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
     //= type=exception
     //= reason=client-only
@@ -870,16 +951,15 @@ fn flight_kx_b(
     //# If negotiating TLS 1.1 or below, TLS 1.3 servers MUST, and TLS 1.2
     //# servers SHOULD, set the last 8 bytes of their ServerHello.Random
     //# value to the bytes:
-    if is_hrr_random_at(rand) {
+    if is_hrr_random_at(rand, Tracked(b)) {
         return Err(ALERT_INTERNAL_ERROR);
     }
     let d = slice_subrange(rand.as_slice(), 32, 64);
-    tick(Tracked(b), K_P256);
-    let (pk, Ghost(w1)) = p256_public_key(d);
     proof {
         assert(c_p256_public_key() <= K_P256) by (compute);
-        assert(w1 <= K_P256);
+        assert(c_p256_ecdh() <= K_P256) by (compute);
     }
+    let (pk, Ghost(w1)) = p256_public_key(d, Tracked(b));
     let pk = match pk {
         Some(pk) => pk,
         None => return Err(ALERT_INTERNAL_ERROR),
@@ -888,23 +968,21 @@ fn flight_kx_b(
     proof {
         lemma_peer_ecdh(d@, rpeer, peer@);
     }
-    tick(Tracked(b), K_P256);
+    // §4.2.8.2 "peers MUST validate": p256_ecdh is None for an invalid peer point.
     //= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
     //# Note that this octet string ("Z" in IEEE 1363 terminology) as output
     //# by FE2OSP (the Field Element to Octet String Conversion Primitive) has
     //# constant length for any given field; leading zeros found in this octet
     //# string MUST NOT be truncated.
     // The shared secret is the full 32-octet x-coordinate, a [u8; 32].
-    let (z, Ghost(w2)) = p256_ecdh(d, peer);
-    proof {
-        assert(c_p256_ecdh() <= K_P256) by (compute);
-        assert(w2 <= K_P256);
-    }
+    let (z, Ghost(w2)) = p256_ecdh(d, peer, Tracked(b));
     let z = match z {
         Some(z) => z,
         None => return Err(ALERT_ILLEGAL_PARAMETER),
     };
     assert(z.deep_view() =~= z@);
+    // No all-zero check: RFC 8446 §7.4.2's is for X25519 and X448 only (rfc_dh_zero_abort), and this
+    // server negotiates only secp256r1, whose zero x-coordinate is a valid secret.
     //= https://www.rfc-editor.org/rfc/rfc8446#section-2
     //# If (EC)DHE key establishment is in use, then the ServerHello contains
     //# a "key_share" extension with the server's ephemeral Diffie-Hellman
@@ -964,8 +1042,7 @@ fn flight_mid_b(
     }
     let _ = hash.absorb_b(sh.as_slice(), Tracked(b));
     let th1 = snap_b(hash, Tracked(b));
-    tick(Tracked(b), 6 * K_KDF);
-    let hs = handshake_secrets(z, &th1);
+    let hs = handshake_secrets(z, &th1, Tracked(b));
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
     //# In all handshakes, the server MUST send the EncryptedExtensions
     //# message immediately after the ServerHello message.
@@ -1015,6 +1092,7 @@ fn flight_tail_b(
         ee.wf(),
         ee@.len() <= 1043,
         cert@.len() <= MAX_CERT_CHAIN + 8,
+        !spec_reserved_scheme(scheme),
         sig@.len() <= 0xffff,
         old(b).n() >= x_tail(),
     ensures
@@ -1047,8 +1125,7 @@ fn flight_tail_b(
     }
     let _ = hash.absorb_b(cv.as_slice(), Tracked(b));
     let th3 = snap_b(hash, Tracked(b));
-    tick(Tracked(b), 3 * K_KDF);
-    let sfin = verify_data(&hs.server, &th3);
+    let sfin = verify_data(&hs.server, &th3, Tracked(b));
     let fin = ser_36_b(HT_FINISHED, &sfin, Tracked(b));
     proof {
         reveal(spec_finished_bytes);
@@ -1056,16 +1133,15 @@ fn flight_tail_b(
     }
     let _ = hash.absorb_b(fin.as_slice(), Tracked(b));
     let th4 = snap_b(hash, Tracked(b));
-    tick(Tracked(b), 7 * K_KDF);
-    let mut master = master_secret(&hs.hs);
+    let mut master = master_secret(&hs.hs, Tracked(b));
     let ghost master_v = master@;
-    let (c_ap, s_ap) = app_secrets(&master, &th4);
-    let cfin = verify_data(&hs.client, &th4);
+    let (c_ap, s_ap) = app_secrets(&master, &th4, Tracked(b));
+    let cfin = verify_data(&hs.client, &th4, Tracked(b));
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
     //# When sent, this message MUST appear immediately after
     //# the Certificate message and immediately prior to the Finished
     //# message.
-    // by construction: CV goes into `data` right after the Certificate and right before the Finished
+    // by construction: CertificateVerify lies right after the Certificate and right before the Finished
     let data = concat4_b(ee.as_slice(), cert, cv.as_slice(), fin.as_slice(), Tracked(b));
     wipe32(&mut master);
     assert(master@ == zeroed(32));
@@ -1113,13 +1189,11 @@ fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TL
         cfg.lemma_caps();
         assert(chain_wf(cfg@[chain as int]));
     }
-    tick(Tracked(b), K_SIGN);
-    // the signing key's failure becomes internal_error at the caller (flight_rest_b, allowed_flight_err)
-    let (sg, Ghost(w)) = sign_cv(cfg.key_at(chain), th2, &salt);
     proof {
         assert(c_sign_pk() <= K_SIGN) by (compute);
-        assert(w <= K_SIGN);
     }
+    // the signing key's failure becomes internal_error at the caller (flight_rest_b, allowed_flight_err)
+    let (sg, Ghost(w)) = sign_cv(cfg.key_at(chain), th2, &salt, Tracked(b));
     match sg {
         Ok(s) => {
             proof {
@@ -1285,6 +1359,7 @@ fn flight_rest_b(
             proof {
                 lemma_flight_sig_err(cfg@, local_tp@, t0, ch, chain as nat, scheme, share as nat, rand@, pk, z@, t2);
             }
+            tick(Tracked(b), K_WIPES);
             wipe_kx_b(&mut hs, &mut z);
             return Err(ALERT_INTERNAL_ERROR);
         },
@@ -1293,6 +1368,7 @@ fn flight_rest_b(
         Ghost(pk), &hs, ee, sig, Ghost(t0), Tracked(b));
     flight_events_b(peer_tp, sh, &hs, data, &c_ap, &s_ap, evs, Tracked(b));
     // The events own copies of the secrets they carry; the schedule's and the key exchange's are forgotten here.
+    tick(Tracked(b), K_WIPES);
     wipe32(&mut c_ap);
     wipe32(&mut s_ap);
     wipe_kx_b(&mut hs, &mut z);
@@ -1345,11 +1421,26 @@ pub fn build_flight_s_b(
     proof {
         lemma_flight_kx_err(cfg@, local_tp@, hash@, ch, chain as nat, scheme, share as nat, rand@);
     }
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-2
+    //# If (EC)DHE key establishment is in use, then the ServerHello contains
+    //# a "key_share" extension with the server's ephemeral Diffie-Hellman
+    //# share; the server's share MUST be in the same group as one of the
+    //# client's shares.
+    // `share` indexes a secp256r1 KeyShareEntry (`flight_ch_ok`), and ours is secp256r1.
     let (sh, z, pk) = match flight_kx_b(rand, peer, Ghost(ch_peer(ch, share as nat)), Tracked(b)) {
         Ok(k) => k,
         Err(e) => return Err(e),
     };
     flight_rest_b(cfg, local_tp, hash, Ghost(ch), peer_tp, chain, scheme, share, rand, evs, sh, z, pk, Tracked(b))
+}
+
+/// The two schemes this server signs with are not reserved (RFC 8446 Appendix B.3.1.3).
+proof fn lemma_key_scheme(k: SpecSigningKey)
+    ensures
+        !spec_reserved_scheme(key_scheme(k)),
+{
+    assert(!spec_reserved_scheme(ECDSA_SECP256R1_SHA256)) by (compute);
+    assert(!spec_reserved_scheme(RSA_PSS_RSAE_SHA256)) by (compute);
 }
 
 /// `flight_rest_b` once signed: the tail, with `spec_flight`'s Ok case.
@@ -1433,6 +1524,7 @@ fn flight_end_b(
         lemma_cert_capped(cfg@[chain as int].der);
         reveal(spec_encrypted_extensions_bytes);
         lemma_ee_bytes_len(local_tp@);
+        lemma_key_scheme(cfg@[chain as int].key);
     }
     let cert = cfg.cert_msg(chain);
     let (data, cfin, c_ap, s_ap, Ghost(sfin), Ghost(master)) = flight_tail_b(
@@ -1467,7 +1559,6 @@ fn flight_end_b(
     }
     (data, cfin, c_ap, s_ap)
 }
-
 
 
 } // verus!

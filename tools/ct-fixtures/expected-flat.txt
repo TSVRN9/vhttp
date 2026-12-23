@@ -1,0 +1,8 @@
+unpaid byteq::budget::unpaid
+unpaid ct_rel_flat::flat_callee
+unpaid ct_rel_flat::flat_loop
+unpaid ct_rel_flat::flat_maybe
+unpaid ct_rel_flat::flat_rec
+unpaid ct_rel_flat::flat_rec_two
+unpaid ct_rel_flat::spin
+unpaid std::ptr::drop_glue::<[std::vec::Vec<u8>]>

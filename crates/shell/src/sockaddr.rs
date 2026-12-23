@@ -5,6 +5,7 @@
 use vstd::prelude::*;
 
 use crate::sys::{CTL_MAX, SA_MAX};
+use byteq::budget::{tick, Budget};
 
 verus! {
 
@@ -174,8 +175,11 @@ pub proof fn lemma_ctl_back(v4: bool, local: Seq<u8>)
     }
 }
 
-fn starts(c: &[u8; CTL_MAX], h: &[u8; 16]) -> (r: bool)
+fn starts(c: &[u8; CTL_MAX], h: &[u8; 16], Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(b).n() >= 16,
     ensures
+        old(b).n() - final(b).n() <= 16,
         r == (c@.take(16) == h@),
 {
     let mut i: usize = 0;
@@ -183,8 +187,11 @@ fn starts(c: &[u8; CTL_MAX], h: &[u8; 16]) -> (r: bool)
         invariant
             i <= 16,
             c@.take(i as int) =~= h@.take(i as int),
+            b.n() >= 16 - i,
+            old(b).n() - b.n() == i,
         decreases 16 - i,
     {
+        tick(Tracked(b), 1);
         if c[i] != h[i] {
             assert(c@.take(16)[i as int] != h@[i as int]);
             return false;
@@ -197,8 +204,11 @@ fn starts(c: &[u8; CTL_MAX], h: &[u8; 16]) -> (r: bool)
 }
 
 /// `ctl_local` of the first `len` bytes the kernel left in `c`.
-pub fn local_from(c: &[u8; CTL_MAX], len: usize) -> (r: Option<[u8; 16]>)
+pub fn local_from(c: &[u8; CTL_MAX], len: usize, Tracked(b): Tracked<&mut Budget>) -> (r: Option<[u8; 16]>)
+    requires
+        old(b).n() >= 32,
     ensures
+        old(b).n() - final(b).n() <= 32,
         r matches Some(a) ==> len <= CTL_MAX && ctl_local(c@.take(len as int)) == Some(a@),
         r is None ==> len > CTL_MAX || ctl_local(c@.take(len as int)) is None,
 {
@@ -211,11 +221,11 @@ pub fn local_from(c: &[u8; CTL_MAX], len: usize) -> (r: Option<[u8; 16]>)
     let h6: [u8; 16] = [36, 0, 0, 0, 0, 0, 0, 0, 41, 0, 0, 0, 50, 0, 0, 0];
     assert(h4@ =~= pktinfo4());
     assert(h6@ =~= pktinfo6());
-    if starts(c, &h4) {
+    if starts(c, &h4, Tracked(b)) {
         let a: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, c[20], c[21], c[22], c[23]];
         assert(a@ =~= ctl_local(t)->Some_0);
         Some(a)
-    } else if len >= 36 && starts(c, &h6) {
+    } else if len >= 36 && starts(c, &h6, Tracked(b)) {
         let a: [u8; 16] = [
             c[16], c[17], c[18], c[19], c[20], c[21], c[22], c[23],
             c[24], c[25], c[26], c[27], c[28], c[29], c[30], c[31],

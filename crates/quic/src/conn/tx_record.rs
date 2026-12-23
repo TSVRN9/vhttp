@@ -12,7 +12,7 @@ use crate::api::recovery::{cwnd_gate, lost_pending, rec_step_sent, send_room_spe
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, byteq::list::lemma_len};
 
 /// The packet carries an ack-eliciting frame (RFC 9002 §2).
 pub(crate) open spec fn elic(p: SpecOutPacket) -> bool {
@@ -810,7 +810,7 @@ impl Connection {
             Connection::pass_kept(o, *old(self), now),
             built_sizes(old(self).rs, d@.packets),
             recorded(old(self).rs, d@.packets, i as int),
-            old(bud).n() >= c_tx_com(),
+            old(bud).n() >= c_tx_com() - 1,
         ensures
             final(self).lc == old(self).lc,
             final(self).wf(),
@@ -818,18 +818,21 @@ impl Connection {
             Connection::pass_kept(o, *final(self), now),
             built_sizes(final(self).rs, d@.packets),
             recorded(final(self).rs, d@.packets, i + 1),
-            old(bud).n() - final(bud).n() <= c_tx_com(),
+            old(bud).n() - final(bud).n() <= c_tx_com() - 1,
     {
         hide(Connection::streams_tx);
         let ghost s = d@.packets;
         let p = &d.packets[i];
         proof {
             assert(s[i as int] == p@);
+            assert(o.unrec_at(s, i as int)) by {
+                reveal(Connection::unrec);
+            }
             assert(p.frames@.len() == p@.frames.len());
             assert forall|j: int| 0 <= j < p@.frames.len() implies p@.frames[j] == #[trigger] p.frames@[j]@ by {}
             assert forall|j: int| 0 <= j < p.frames@.len() implies p.frames@[j]@ == #[trigger] p@.frames[j] by {}
         }
-        if is_ack_eliciting(p.frames.as_slice()) {
+        if is_ack_eliciting(&p.frames, Tracked(bud)) {
             let ghost c = *self;
             proof {
                 c.lemma_active_flight();
@@ -933,6 +936,7 @@ impl Connection {
                         i + 1 <= 3,
                 ;
             }
+            tick(Tracked(bud), 1);
             self.record_at_b(d, i, now, Ghost(o), Tracked(bud));
             i += 1;
         }

@@ -15,7 +15,7 @@ use vstd::prelude::Tracked;
 const MS: u64 = 1_000;
 
 fn ini(pn: u64, frames: Vec<Frame>) -> PlainPacket {
-    PlainPacket { kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn, frames }
+    PlainPacket { kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn, frames: frames.into() }
 }
 
 fn ack(pn: u64) -> Frame {
@@ -25,7 +25,7 @@ fn ack(pn: u64) -> Frame {
 fn accepted() -> Connection {
     let first = || ini(0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()].into(), None, 0, &rnd(1), Tracked::assume_new());
     c
 }
 
@@ -69,23 +69,23 @@ fn no_pto_beside_another_spaces_loss_time() {
         write(&mut c, PacketKind::Initial, 50);
         assert_eq!(drain(&mut c, 195 * MS), [(PacketKind::Initial, pn, true)]);
     }
-    c.on_datagram_b(0, 1200, vec![ini(1, vec![ack(2)])], None, 295 * MS, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![ini(1, vec![ack(2)])].into(), None, 295 * MS, &rnd(2), Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Open);
     // Initial 0, sent 295 ms ago, is lost already and goes out again.
     pump(&mut c);
     drain(&mut c, 295 * MS);
 
     let loss = 307 * MS + 500;
-    assert_eq!(c.next_timeout(), Some(loss), "the loss time is the timer, not Handshake's PTO at 300 ms");
+    assert_eq!(c.next_timeout(Tracked::assume_new()), Some(loss), "the loss time is the timer, not Handshake's PTO at 300 ms");
     c.on_timeout_b(300 * MS, &rnd(3), Tracked::assume_new());
     assert_eq!(drain(&mut c, 300 * MS), [], "a probe sent beside a pending loss time");
-    assert_eq!(c.next_timeout(), Some(loss));
+    assert_eq!(c.next_timeout(Tracked::assume_new()), Some(loss));
 
     // The loss time runs out: Initial 1 is lost, and with no loss time left Handshake's PTO, already past, fires once.
     c.on_timeout_b(loss, &rnd(3), Tracked::assume_new());
     pump(&mut c);
     assert!(eliciting(&drain(&mut c, loss)).contains(&PacketKind::Handshake), "Handshake's probe");
-    assert_eq!(c.next_timeout(), Some(loss + 2 * 300 * MS), "one backoff step");
+    assert_eq!(c.next_timeout(Tracked::assume_new()), Some(loss + 2 * 300 * MS), "one backoff step");
 }
 
 /// Initial and Handshake data in flight with no loss time: the earliest PTO fires alone, one backoff step, and the other
@@ -97,13 +97,13 @@ fn one_pto_probes_every_space_in_flight() {
     write(&mut c, PacketKind::Handshake, 50);
     drain(&mut c, 0);
     // §6.2.2: before a sample, the RTT is 333 ms and its variation half that, so the PTO is 999 ms.
-    let pto = c.next_timeout().unwrap();
+    let pto = c.next_timeout(Tracked::assume_new()).unwrap();
     assert!((998 * MS..=1000 * MS).contains(&pto), "{pto}");
     c.on_timeout_b(pto, &rnd(3), Tracked::assume_new());
     let mut sent = eliciting(&drain(&mut c, pto));
     sent.dedup();
     assert_eq!(sent, [PacketKind::Initial, PacketKind::Handshake]);
-    assert_eq!(c.next_timeout(), Some(pto + 2 * pto));
+    assert_eq!(c.next_timeout(Tracked::assume_new()), Some(pto + 2 * pto));
 }
 
 /// RFC 9002 §6.2.2.1: with some 20 bytes of the anti-amplification budget left no probe fits, so no PTO is armed and none backs
@@ -116,7 +116,7 @@ fn no_pto_without_room_for_a_probe() {
         write(c, PacketKind::Handshake, n);
         let mut m = 0;
         while let Some(d) = c.poll_transmit_b(0, Tracked::assume_new()) {
-            m += datagram_len(&d);
+            m += datagram_len(&d, Tracked::assume_new());
         }
         left -= m;
         (m, left)
@@ -129,14 +129,14 @@ fn no_pto_without_room_for_a_probe() {
     let (_, l) = send(&mut c, l - over + 30);
     assert!((1..40).contains(&l), "{l}");
 
-    let quiet = c.next_timeout().unwrap();
+    let quiet = c.next_timeout(Tracked::assume_new()).unwrap();
     assert!(quiet >= 10_000 * MS, "a PTO at {quiet} with no room for a probe");
     c.on_timeout_b(2_000 * MS, &rnd(3), Tracked::assume_new());
     assert_eq!(drain(&mut c, 2_000 * MS), []);
-    c.on_datagram_b(0, 1200, vec![ini(1, vec![Frame::Ping])], None, 2_100 * MS, &rnd(2), Tracked::assume_new());
-    let pto = c.next_timeout().unwrap();
+    c.on_datagram_b(0, 1200, vec![ini(1, vec![Frame::Ping])].into(), None, 2_100 * MS, &rnd(2), Tracked::assume_new());
+    let pto = c.next_timeout(Tracked::assume_new()).unwrap();
     assert!((998 * MS..=1000 * MS).contains(&pto), "{pto}");
     c.on_timeout_b(2_100 * MS, &rnd(3), Tracked::assume_new());
     assert!(eliciting(&drain(&mut c, 2_100 * MS)).contains(&PacketKind::Handshake));
-    assert_eq!(c.next_timeout(), Some(2_100 * MS + 2 * pto), "one backoff step");
+    assert_eq!(c.next_timeout(Tracked::assume_new()), Some(2_100 * MS + 2 * pto), "one backoff step");
 }

@@ -62,11 +62,6 @@ d=$(printf '%s\n' "$decl" | sed -n 's/^declassify-gate: \([0-9]*\) declassify si
 # Deps gate (scripts/deps-gate.sh): every crate's direct dependencies (normal, dev, build) equal its lines in tools/deps-allow.txt, and Cargo.lock's packages its pins.
 "$root/scripts/deps-gate.sh" "$root" || exit 1
 cd "$root"
-# Cost-charge gate (9b1 D6a, scripts/cost-charge.sh): every `while` in byteq's avl.rs and quic's frags.rs names the ghost `work`
-# in its invariant and charges it in its body, every exec fn there that loops or recurses returns a Ghost<nat> cost its
-# ensures read, and no bound callee cost is left unmentioned (structural: the amount charged, per-path use and
-# built-then-discarded Ghosts are not checked; cat-C15-semantic-cost).
-"$root/scripts/cost-charge.sh" "$root" || exit 1
 # Binary gate: crates/crypto's shipped object code must match docs/crypto-binary-digests.txt.
 bin=$("$root/scripts/ct-binary.sh") || exit 1
 bin=$(printf '%s\n' "$bin" | sed -n 's/^ct-binary: ok (\([0-9]*\) fns)$/\1/p')
@@ -79,7 +74,8 @@ python3 -I "$root/tools/sc_conn_view.py" --check "$root/crates/quic/src/conn" "$
 # Generated step relations (docs/rca/2026-12-07-sc-rel-stale.md): the four api_spec files tools/sc_rel.py writes from the ensures
 # relations today (regenerate and compare), so a hand edit or a drifted source fails here instead of replacing the generator.
 python3 -I "$root/tools/sc_rel.py" --check || exit 1
-# Every other generator's output is what it writes today (docs/rca/2026-12-09-generated-check-unwired.md): the QPACK static and Huffman tables, their summaries, and the P-256 group constants.
+# Every other generator's output is what it writes today (docs/rca/2026-12-09-generated-check-unwired.md): the
+# QPACK static and Huffman tables, their summaries, and the P-256 group constants.
 python3 -I "$root/scripts/gen_tables.py" --check || exit 1
 python3 -I "$root/scripts/gen_static_sum.py" --check || exit 1
 python3 -I "$root/scripts/gen_p256_group.py" --check || exit 1

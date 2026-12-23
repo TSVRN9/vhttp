@@ -468,223 +468,22 @@ impl Reassembly {
         self.cnt == f
     }
 
-    /// The offsets of `[lo, end)` not yet received, `lo` at or past `base` (split from `insert`). Costs `end - lo`.
-    fn count_new(&self, lo: u64, end: u64) -> (r: (u64, Ghost<nat>))
-        requires
-            self.wf(),
-            self.base() <= lo <= end <= self.base() + self.window(),
-        ensures
-            r.0 as nat == Set::<nat>::range(lo as nat, end as nat).filter(
-                |q: nat| !rfc_received(self.inserted()).contains_key(q),
-            ).len(),
-            r.0 <= end - lo,
-            r.1@ == end - lo,
-    {
-        let ghost m = rfc_received(self.ins@);
-        let ghost nf = |q: nat| !m.contains_key(q);
-        let ghost mut work: nat = 0;
-        let mut p = lo;
-        let mut fresh: u64 = 0;
-        proof {
-            assert(Set::<nat>::range(lo as nat, lo as nat).filter(nf) =~= Set::<nat>::empty());
-        }
-        while p < end
-            invariant
-                self.wf(),
-                m == rfc_received(self.ins@),
-                nf == (|q: nat| !m.contains_key(q)),
-                self.base() <= lo <= p <= end <= self.base() + self.window(),
-                fresh as nat == Set::<nat>::range(lo as nat, p as nat).filter(nf).len(),
-                fresh <= p - lo,
-                work == p - lo,
-            decreases end - p,
-        {
-            let ghost s0 = Set::<nat>::range(lo as nat, p as nat).filter(nf);
-            let h = self.r.holds(p);
-            let ghost s1 = Set::<nat>::range(lo as nat, (p + 1) as nat).filter(nf);
-            proof {
-                assert(from(m, self.base()).contains_key(p as nat) == m.contains_key(p as nat));
-                assert(!s0.contains(p as nat));
-                assert(nf(p as nat) == !h);
-                assert forall|q: nat| #[trigger] s1.contains(q) == (s0.contains(q) || (q == p && nf(q))) by {
-                    assert(Set::<nat>::range(lo as nat, (p + 1) as nat).contains(q) == (lo <= q < p + 1));
-                    assert(Set::<nat>::range(lo as nat, p as nat).contains(q) == (lo <= q < p));
-                }
-            }
-            if !h {
-                proof {
-                    assert(s1 =~= s0.insert(p as nat));
-                }
-                fresh = fresh + 1;
-            } else {
-                proof {
-                    assert(s1 =~= s0);
-                }
-            }
-            p = p + 1;
-            proof {
-                work = work + 1;
-            }
-        }
-        (fresh, Ghost(work))
-    }
-
     //= https://www.rfc-editor.org/rfc/rfc9000#section-2.2
     //# Data that has already been received can be
     //# discarded.
     // The MAY that follows (different data at the same offset as PROTOCOL_VIOLATION) is
     // declined: the first bytes received win, and later different bytes are discarded.
-    /// Buffers `data` at `off` in the ring. Bytes below `base`, or at an offset already held, are dropped. The caller
-    /// keeps `off + data.len()` within the window. Costs the ring's insert: `O(d + PAGE)`, plus the slot vector on the
-    /// stream's first byte.
-    #[verifier::spinoff_prover]
-    pub fn insert(&mut self, off: u64, data: &[u8]) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            off + data@.len() <= VARINT_MAX,
-            off + data@.len() <= old(self).base() + old(self).window(),
-        ensures
-            final(self).wf(),
-            final(self).inserted() == old(self).inserted().push((off as nat, data@)),
-            final(self).base() == old(self).base(),
-            final(self).window() == old(self).window(),
-            final(self).base() + final(self).buf_len_spec() <= if old(self).base() + old(self).buf_len_spec()
-                >= off + data@.len() {
-                old(self).base() + old(self).buf_len_spec()
-            } else {
-                off + data@.len()
-            },
-            // An empty insert is a no-op but for the log, which records no byte.
-            data@.len() == 0 ==> {
-                &&& final(self).buf_len_spec() == old(self).buf_len_spec()
-                &&& final(self).pages() == old(self).pages()
-                &&& rfc_received(final(self).inserted()) == rfc_received(old(self).inserted())
-                &&& old(self).tight() ==> final(self).tight()
-            },
-            r@ <= (c_ri() + 1) * (data@.len() + 2 * PAGE) + NP_MAX,
-    {
-        let ghost m = rfc_received(self.ins@);
-        let ghost b = self.r.base_spec();
-        let end = off + data.len() as u64;
-        let base = self.r.base_exec();
-        let lo = if off < base {
-            base
-        } else {
-            off
-        };
-        let (fresh, Ghost(c0)) = if lo < end {
-            self.count_new(lo, end)
-        } else {
-            (0, Ghost(0))
-        };
-        proof {
-            lemma_insert_count(old(self).ins@, b, off as nat, data@, lo as nat, old(self).end as nat);
-        }
-        self.cnt = self.cnt + fresh;
-        // An empty frame records its offset only: no ring memory for it.
-        let Ghost(c) = if data.len() > 0 {
-            self.r.insert_bytes(off, data)
-        } else {
-            Ghost(0)
-        };
-        if data.len() > 0 && end > self.end {
-            self.end = end;
-        }
-        self.ins = Ghost(self.ins@.push((off as nat, data@)));
-        proof {
-            let m2 = rfc_received(self.ins@);
-            lemma_from_put(old(self).ins@, b, off as nat, data@);
-            lemma_received_push(old(self).ins@, off as nat, data@);
-            lemma_contiguous_exists(m);
-            lemma_contiguous_exists(m2);
-            if rfc_contiguous(m2) < b {
-                assert(m.contains_key(rfc_contiguous(m2)));
-            }
-            if data@.len() > 0 && end > old(self).end {
-                assert(m2.contains_key((end - 1) as nat));
-            } else if self.end > b {
-                assert(m.contains_key((self.end - 1) as nat));
-            }
-            if data@.len() == 0 {
-                assert(m2 =~= m);
-            }
-            let d = data@.len();
-            assert((c_ri() + 1) * (d + 2 * PAGE) == c_ri() * (d + 2 * PAGE) + d + 2 * PAGE) by (nonlinear_arith);
-        }
-        Ghost(c + c0)
-    }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-2.2
     //# Endpoints MUST be able to deliver stream data to an application as an
     //# ordered byte stream.
-    /// Hands over the contiguous bytes from `base`, at most `max`, in one exact allocation, and advances `base` past
-    /// them; pages past delivery are freed. Costs the ring's deliver: `O(max + max/PAGE)`, nothing amortized.
-    pub fn pop(&mut self, max: u64) -> (r: (Vec<u8>, Ghost<nat>))
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-            final(self).inserted() == old(self).inserted(),
-            final(self).window() == old(self).window(),
-            final(self).base() == old(self).base() + r.0@.len(),
-            final(self).base() + final(self).buf_len_spec() == old(self).base() + old(self).buf_len_spec(),
-            r.0@.len() == if old(self).base() + max <= rfc_contiguous(rfc_received(old(self).inserted())) {
-                max as nat
-            } else {
-                (rfc_contiguous(rfc_received(old(self).inserted())) - old(self).base()) as nat
-            },
-            r.0@ == rfc_prefix(rfc_received(old(self).inserted()), final(self).base()).subrange(
-                old(self).base() as int,
-                final(self).base() as int,
-            ),
-            r.1@ <= c_rd() * (max + max as nat / (PAGE as nat) + 2),
-    {
-        let ghost m = rfc_received(self.ins@);
-        let ghost b = self.r.base_spec();
-        proof {
-            lemma_contiguous_exists(m);
-            self.r.lemma_wf();
-        }
-        let (v, Ghost(c)) = self.r.deliver(max);
-        let ghost k = v@.len();
-        proof {
-            let n = rfc_contiguous(m);
-            assert forall|p: nat| b <= p < b + k implies m.contains_key(p) by {
-                assert(old(self).r.view().contains_key(p));
-            }
-            assert forall|p: nat| p < b + k implies m.contains_key(p) by {
-                if p >= b {
-                    assert(old(self).r.view().contains_key(p));
-                }
-            }
-            if k < max {
-                assert(!from(m, b).contains_key(b + k));
-                assert(!m.contains_key(b + k));
-                lemma_contiguous_is(m, b + k);
-            } else if b + k > n {
-                assert(m.contains_key(n));
-            }
-            // `end` is not received, so delivery stops at or before it.
-            assert(!m.contains_key(self.end as nat));
-            if b + k > self.end {
-                assert(m.contains_key(self.end as nat));
-            }
-            assert(from(from(m, b), b + k) =~= from(m, b + k));
-            assert(v@ =~= rfc_prefix(m, b + k).subrange(b as int, (b + k) as int)) by {
-                assert forall|i: int| 0 <= i < k implies #[trigger] v@[i] == m[(b + i) as nat] by {
-                    assert(from(m, b).contains_key((b + i) as nat));
-                }
-            }
-        }
-        (v.into_vec(), Ghost(c))
-    }
 }
 
-// ---- The budget forms (FD-7, T17-template.md): each `NAME_b` is `NAME` with its ghost cost replaced by ticks on
-// `bud`; the old fns above stay for the callers that have not converted.
+// ---- The ops on the budget (FD-7): each ticks its cost on `bud`.
 
 impl Reassembly {
-    fn count_new_b(&self, lo: u64, end: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
+    /// The offsets of `[lo, end)` not yet received, `lo` at or past `base` (split from `insert`). Costs `end - lo`.
+    fn count_new(&self, lo: u64, end: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
         requires
             self.wf(),
             self.base() <= lo <= end <= self.base() + self.window(),
@@ -744,6 +543,20 @@ impl Reassembly {
         fresh
     }
 
+    /// Frees the buffer (`Ring::free`).
+    pub fn free(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            old(bud).n() >= crate::ring::c_rempty(),
+        ensures
+            old(bud).n() - final(bud).n() <= crate::ring::c_rempty(),
+    {
+        self.r.free(Tracked(bud));
+    }
+
+    /// Buffers `data` at `off` in the ring. Bytes below `base`, or at an offset already held, are dropped. The caller
+    /// keeps `off + data.len()` within the window. Costs the ring's insert: `O(d + PAGE)`, plus the slot vector on the
+    /// stream's first byte.
     pub fn insert_b(&mut self, off: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -787,7 +600,7 @@ impl Reassembly {
                 requires c_ri() == 8, PAGE == 256;
         }
         let fresh = if lo < end {
-            self.count_new_b(lo, end, Tracked(bud))
+            self.count_new(lo, end, Tracked(bud))
         } else {
             0
         };
@@ -797,7 +610,7 @@ impl Reassembly {
         self.cnt = self.cnt + fresh;
         // An empty frame records its offset only: no ring memory for it.
         if data.len() > 0 {
-            self.r.insert_bytes_b(off, data, Tracked(bud));
+            self.r.insert_bytes(off, data, Tracked(bud));
         }
         if data.len() > 0 && end > self.end {
             self.end = end;
@@ -823,7 +636,9 @@ impl Reassembly {
         }
     }
 
-    pub fn pop_b(&mut self, max: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
+    /// Hands over the contiguous bytes from `base`, at most `max`, in one exact allocation, and advances `base` past
+    /// them; pages past delivery are freed. Costs the ring's deliver: `O(max + max/PAGE)`, nothing amortized.
+    pub fn pop(&mut self, max: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
         requires
             old(self).wf(),
             old(bud).n() >= c_rd() * (max + max as nat / (PAGE as nat) + 2),
@@ -850,7 +665,7 @@ impl Reassembly {
             lemma_contiguous_exists(m);
             self.r.lemma_wf();
         }
-        let v = self.r.deliver_b(max, Tracked(bud));
+        let v = self.r.deliver(max, Tracked(bud));
         let ghost k = v@.len();
         proof {
             let n = rfc_contiguous(m);

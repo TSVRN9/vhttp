@@ -21,6 +21,7 @@ use rustls::quic::{ClientConnection, KeyChange, Version};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 use std::sync::{Arc, Mutex};
 use tls::flight::Level;
+use vstd::prelude::Tracked;
 
 
 
@@ -206,6 +207,9 @@ fn dup(fs: &[Frame]) -> Vec<Frame> {
                 ranges: a.ranges.clone(),
                 ecn: a.ecn,
             }),
+            Frame::ResetStream { stream_id, error_code, final_size } => {
+                Frame::ResetStream { stream_id: *stream_id, error_code: *error_code, final_size: *final_size }
+            },
             _ => panic!("dup"),
         })
         .collect()
@@ -247,7 +251,7 @@ impl Client {
             odcid,
             scid: qc::C1,
             dcid: odcid.to_vec(),
-            keys: [Some(swapped(initial_keys(&odcid))), None, None],
+            keys: [Some(swapped(initial_keys(&odcid, Tracked::assume_new()))), None, None],
             pn: [0; 3],
             rx: Default::default(),
             tx_off: [0; 3],
@@ -271,15 +275,15 @@ impl Client {
                 Some(KeyChange::Handshake { .. }) => {
                     self.level = Level::Handshake;
                     self.keys[1] = Some(KeyPair {
-                        rx: packet_keys(&self.log.get("SERVER_HANDSHAKE_TRAFFIC_SECRET")),
-                        tx: packet_keys(&self.log.get("CLIENT_HANDSHAKE_TRAFFIC_SECRET")),
+                        rx: packet_keys(&self.log.get("SERVER_HANDSHAKE_TRAFFIC_SECRET"), Tracked::assume_new()),
+                        tx: packet_keys(&self.log.get("CLIENT_HANDSHAKE_TRAFFIC_SECRET"), Tracked::assume_new()),
                     });
                 },
                 Some(KeyChange::OneRtt { .. }) => {
                     self.level = Level::OneRtt;
                     self.keys[2] = Some(KeyPair {
-                        rx: packet_keys(&self.log.get("SERVER_TRAFFIC_SECRET_0")),
-                        tx: packet_keys(&self.log.get("CLIENT_TRAFFIC_SECRET_0")),
+                        rx: packet_keys(&self.log.get("SERVER_TRAFFIC_SECRET_0"), Tracked::assume_new()),
+                        tx: packet_keys(&self.log.get("CLIENT_TRAFFIC_SECRET_0"), Tracked::assume_new()),
                     });
                 },
                 None => return,
@@ -308,12 +312,12 @@ impl Client {
             scid: self.scid.to_vec(),
             pn,
             pn_len: 4,
-            frames,
+            frames: frames.into(),
             padding,
             spin: false,
         };
         let mut v = Vec::new();
-        protect(&p, &self.keys[i].as_ref().unwrap().tx, &mut v);
+        protect(&p, &self.keys[i].as_ref().unwrap().tx, &mut v, Tracked::assume_new());
         v
     }
 
@@ -388,13 +392,13 @@ impl Client {
         vec![self.dgram(parts)]
     }
 
-    /// A client-side opener (preflight C3): `open_datagram` parses frames as a server does and
+    /// A client-side opener (preflight C3): `open_datagram_b` parses frames as a server does and
     /// rejects HANDSHAKE_DONE. CRYPTO goes in order to rustls.
     pub fn absorb(&mut self, d: &[u8]) -> Vec<(PacketKind, Vec<Frame>)> {
         let mut res = Vec::new();
         let mut i = 0;
         while i < d.len() {
-            let (l, o, end) = match parse_header(&d[i..], self.scid.len()).0.expect("header") {
+            let (l, o, end) = match parse_header(&d[i..], self.scid.len(), vstd::prelude::Tracked::assume_new()).expect("header") {
                 Header::Long { ty: LongType::Initial, scid, pn_offset, packet_end, .. } => {
                     if self.dcid == self.odcid.to_vec() {
                         self.dcid = scid;
@@ -413,25 +417,25 @@ impl Client {
                 Some(k) => k.rx,
                 None => panic!("server sent a {:?} packet to a client without keys", l),
             };
-            let u = remove_hp(pkt, o, &k.hp).0;
+            let u = remove_hp(pkt, o, &k.hp, Tracked::assume_new()).0;
             let n = (u[0] & 3) as usize + 1;
             let mut t = 0u64;
             for b in &u[o..o + n] {
                 t = t << 8 | *b as u64;
             }
             let pn = decode_pn(self.largest[idx(l)], t, n as u8);
-            let pt = open_packet(&k, pn, &u[..o + n], &u[o + n..]).expect("server packet opens");
+            let pt = open_packet(&k, pn, &u[..o + n], &u[o + n..], Tracked::assume_new()).expect("server packet opens");
             self.largest[idx(l)] = Some(self.largest[idx(l)].map_or(pn, |x| x.max(pn)));
             let mut frames = Vec::new();
             let mut p = 0;
             while p < pt.len() {
-                let (ty, m) = parse_frame_type(&pt[p..]).0.unwrap();
+                let (ty, m) = parse_frame_type(&pt[p..]).unwrap();
                 if ty == 0x1e {
                     frames.push(Frame::HandshakeDone);
                     p += m;
                     continue;
                 }
-                let (f, q) = parse_frame_body(ty, &pt[p + m..]).0.unwrap();
+                let (f, q) = parse_frame_body(ty, &pt[p + m..], Tracked::assume_new()).unwrap();
                 p += m + q;
                 frames.push(f);
             }
@@ -452,6 +456,7 @@ impl Client {
 
 pub type Pkts = Vec<(PacketKind, Vec<Frame>)>;
 
+use byteq::budget::Budget;
 use h3::frame::{parse_frame_header, serialize_frame_header, FrameHeader};
 use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};
 use shell::io::{Io, RAND_POOL};
@@ -471,6 +476,51 @@ fn addr(port: u16) -> Addr {
     let mut local = [0u8; 16];
     local[10..].copy_from_slice(&[0xff, 0xff, 127, 0, 0, 1]);
     Addr { b, local, link: [0; 4] }
+}
+
+/// The bytes the server holds: what it allocates less what it frees in `Server::turn`, the mock's own buffers apart.
+mod live {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local! {
+        static ON: Cell<bool> = const { Cell::new(false) };
+        static BYTES: Cell<isize> = const { Cell::new(0) };
+    }
+
+    struct Counting;
+
+    fn add(n: isize) {
+        if ON.try_with(|o| o.get()).unwrap_or(false) {
+            let _ = BYTES.try_with(|b| b.set(b.get() + n));
+        }
+    }
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            add(l.size() as isize);
+            System.alloc(l)
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            add(-(l.size() as isize));
+            System.dealloc(p, l)
+        }
+    }
+
+    #[global_allocator]
+    static ALLOC: Counting = Counting;
+
+    /// Runs `f` with its allocations counted, or not.
+    pub fn in_server<R>(on: bool, f: impl FnOnce() -> R) -> R {
+        let was = ON.with(|o| o.replace(on));
+        let r = f();
+        ON.with(|o| o.set(was));
+        r
+    }
+
+    pub fn bytes() -> isize {
+        BYTES.with(|b| b.get())
+    }
 }
 
 /// Datagrams in, datagrams out, a clock that moves one microsecond per read, and bytes that no two `random` calls share.
@@ -493,12 +543,14 @@ struct MockIo {
 }
 
 impl Io for MockIo {
-    fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> Option<(usize, Addr)> {
+    fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>, _: Tracked<&mut Budget>) -> Option<(usize, Addr)> {
         let wait_until = [wait_until, self.until].into_iter().flatten().min();
         match self.inq.pop_front() {
             Some((d, a)) => {
                 buf[..d.len()].copy_from_slice(&d);
-                Some((d.len(), a))
+                let n = d.len();
+                live::in_server(false, || drop(d));
+                Some((n, a))
             },
             None => {
                 // Nothing arrives: the wait runs to its deadline, at most 50 ms (the idle timeout stays far off).
@@ -506,7 +558,7 @@ impl Io for MockIo {
                     self.polls += 1;
                     return None;
                 }
-                self.waits.push((self.now, wait_until));
+                live::in_server(false, || self.waits.push((self.now, wait_until)));
                 self.now = wait_until.map_or(self.now, |w| w.min(self.now + 50_000).max(self.now));
                 self.idle += 1;
                 None
@@ -517,14 +569,14 @@ impl Io for MockIo {
         if self.down {
             return false;
         }
-        self.out.push((d.to_vec(), to));
+        live::in_server(false, || self.out.push((d.to_vec(), to)));
         true
     }
     fn clock(&mut self) -> u64 {
         self.now += 1;
         self.now
     }
-    fn random(&mut self, out: &mut [u8; RAND_POOL]) {
+    fn random(&mut self, out: &mut [u8; RAND_POOL], _: Tracked<&mut Budget>) {
         self.draws += 1;
         for (i, x) in out.iter_mut().enumerate() {
             *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;
@@ -558,7 +610,7 @@ impl Rig {
         let files = vec![vec![], cert.to_vec(), vec![], key.to_vec(), vec![]];
         let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
         let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None };
-        let s = Server::boot(&args, &files, true, &mut io, cfg).ok()?;
+        let s = Server::boot(&args, &files, true, &mut io, cfg, vstd::prelude::Tracked::assume_new()).ok()?;
         Some(Rig { s: Some(s), io })
     }
 
@@ -584,7 +636,7 @@ impl Rig {
         for _ in 0..100_000 {
             let n = self.io.out.len();
             let had = self.io.inq.len();
-            self.s = Some(Server::turn(self.s.take().unwrap(), &mut self.io));
+            self.s = Some(live::in_server(true, || Server::turn(self.s.take().unwrap(), &mut self.io)));
             if self.io.out.len() == n && had == 0 {
                 quiet += 1;
                 if quiet == 3 {
@@ -962,7 +1014,7 @@ fn loader_fails_closed() {
 fn assert_a2_close(d: &[u8]) {
     use quic::aead::KeyPair;
     let kc = [Some(KeyPair { rx: qc::SERVER, tx: qc::CLIENT }), None, None];
-    let (p, used) = quic::protect::unprotect(d, &kc, &[None; 3]).0.ok().unwrap();
+    let (p, used) = quic::protect::unprotect(d, &kc, &[None; 3], Tracked::assume_new()).ok().unwrap();
     assert_eq!(used, d.len());
     let p = p.unwrap();
     assert!(matches!(p.kind, PacketKind::Initial));
@@ -1018,12 +1070,12 @@ fn initial_1199() -> Vec<u8> {
         scid: vec![],
         pn: 2,
         pn_len: 4,
-        frames: vec![Frame::Crypto { offset: 0, data: qc::A2_CRYPTO.to_vec() }],
+        frames: vec![Frame::Crypto { offset: 0, data: qc::A2_CRYPTO.to_vec() }].into(),
         padding: 916,
         spin: false,
     };
     let mut d = Vec::new();
-    quic::protect::protect(&p, &qc::CLIENT, &mut d);
+    quic::protect::protect(&p, &qc::CLIENT, &mut d, Tracked::assume_new());
     assert_eq!(d.len(), 1199);
     d
 }
@@ -1095,7 +1147,7 @@ fn retry_of(out: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>) {
 
 /// A padded client Initial to `dcid` with `token`, carrying `ch`.
 fn token_initial(dcid: &[u8], token: &[u8], ch: &[u8], pn: u64) -> Vec<u8> {
-    let k = swapped(initial_keys(dcid)).tx;
+    let k = swapped(initial_keys(dcid, Tracked::assume_new())).tx;
     let mut pt = Vec::new();
     pt.extend_from_slice(&[0x06, 0x00, 0x40 | (ch.len() >> 8) as u8, ch.len() as u8]);
     pt.extend_from_slice(ch);
@@ -1110,9 +1162,9 @@ fn token_initial(dcid: &[u8], token: &[u8], ch: &[u8], pn: u64) -> Vec<u8> {
     h.extend_from_slice(&[0x40 | (len >> 8) as u8, len as u8]);
     let o = h.len();
     h.extend_from_slice(&(pn as u32).to_be_bytes());
-    let ct = seal_packet(&k, pn, &h, &pt);
+    let ct = seal_packet(&k, pn, &h, &pt, Tracked::assume_new());
     h.extend_from_slice(&ct);
-    apply_hp(&mut h, 0, o, &k.hp);
+    apply_hp(&mut h, 0, o, &k.hp, Tracked::assume_new());
     h
 }
 
@@ -1358,4 +1410,103 @@ fn rsa_key_boots_and_signs() {
     let ds = c.datagrams(Some(vec![Frame::Ping]));
     step(&mut r, &mut c, from, ds, &mut got);
     check_response(&got.iter().find(|(id, _)| *id == 0).expect("a response").1);
+}
+
+/// The bytes the server holds after `n` requests on one connection, each answered and acknowledged.
+fn held_after(r: &mut Rig, c: &mut Client, from: &Addr, ids: std::ops::Range<u64>) -> isize {
+    let mut got = Vec::new();
+    for i in ids {
+        let mut frames = if i == 0 { vec![stream(2, 0, &[0x00, 0x04, 0x00], false)] } else { vec![] };
+        frames.push(stream(4 * i, 0, &get(), true));
+        for f in [frames, vec![Frame::Ping]] {
+            let mut f = f;
+            if let Some(largest) = c.largest[idx(Level::OneRtt)] {
+                f.push(Frame::Ack(AckFrame { largest, delay: 0, first_range: largest, ranges: vec![].into(), ecn: None }));
+            }
+            let ds = c.datagrams(Some(f));
+            step(r, c, from.clone(), ds, &mut got);
+        }
+    }
+    live::bytes()
+}
+
+/// What a request took is given back when it is over (docs/rca/2026-12-22-owned-slots-leak.md): the server holds no more
+/// after 60 requests than after 20.
+#[test]
+fn requests_give_their_memory_back() {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(50040);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    let a = held_after(&mut r, &mut c, &from, 0..20);
+    let b = held_after(&mut r, &mut c, &from, 20..60);
+    assert!(b <= a, "{} bytes a request stay", (b - a) / 40);
+}
+
+/// A connection's streams, `ids`, each sent out of order and then reset by the client: the bytes the server holds after.
+fn reset_after(r: &mut Rig, c: &mut Client, from: &Addr, ids: std::ops::Range<u64>) -> isize {
+    let mut got = Vec::new();
+    for i in ids {
+        let mut first = if i == 0 { vec![stream(2, 0, &[0x00, 0x04, 0x00], false)] } else { vec![] };
+        // Offsets 0 and 600 never arrive, so nothing of the two pieces is delivered.
+        first.push(stream(4 * i, 1, &[7; 500], false));
+        let more = vec![stream(4 * i, 700, &[7; 400], false)];
+        let reset = vec![Frame::ResetStream { stream_id: 4 * i, error_code: 0x10c, final_size: 1100 }];
+        for mut f in [first, more, reset, vec![Frame::Ping]] {
+            if let Some(largest) = c.largest[idx(Level::OneRtt)] {
+                f.push(Frame::Ack(AckFrame { largest, delay: 0, first_range: largest, ranges: vec![].into(), ecn: None }));
+            }
+            let ds = c.datagrams(Some(f));
+            step(r, c, from.clone(), ds, &mut got);
+        }
+    }
+    live::bytes()
+}
+
+/// What a reset stream had buffered is given back (docs/rca/2026-12-22-owned-slots-leak.md): the peer decides how much that
+/// is, up to the stream's window.
+#[test]
+fn reset_streams_give_their_memory_back() {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(50041);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    let a = reset_after(&mut r, &mut c, &from, 0..20);
+    let b = reset_after(&mut r, &mut c, &from, 20..60);
+    assert!(b <= a, "{} bytes a reset stream stay", (b - a) / 40);
+}
+
+/// One connection that is answered once, leaves a stream half sent and another half read, and is closed by its client; then
+/// the time in which the server forgets it. The bytes the server holds after.
+fn connection_after(r: &mut Rig, i: u8) -> isize {
+    let mut c = Client::with_pad_odcid(0, [i + 1; 8]);
+    let from = addr(51000 + i as u16);
+    let mut got = Vec::new();
+    handshake(r, &mut c, &from, &mut got);
+    let open = vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true), stream(4, 1, &[7; 700], false)];
+    let part = vec![stream(8, 0, &get()[..3], false)];
+    let close = vec![Frame::ConnectionClose { app: true, error_code: 0x100, frame_type: 0, reason: vec![] }];
+    for f in [open, part, close] {
+        let ds = c.datagrams(Some(f));
+        step(r, &mut c, from.clone(), ds, &mut got);
+    }
+    assert!(got.iter().any(|(id, _)| *id == 0));
+    for _ in 0..4 {
+        r.io.now += 60_000_000;
+        r.exchange(from.clone(), vec![]);
+    }
+    live::bytes()
+}
+
+/// A connection that is over gives back all it took: its streams, CIDs, sent packets, transport parameters, TLS state.
+#[test]
+fn connections_give_their_memory_back() {
+    let mut r = Rig::new();
+    let mut held = Vec::new();
+    for i in 0..12 {
+        held.push(connection_after(&mut r, i));
+    }
+    assert!(held[11] <= held[3], "bytes held after each connection: {held:?}");
 }

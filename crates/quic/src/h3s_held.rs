@@ -275,7 +275,7 @@ pub fn held_put(t: &mut Held, id: u64, h: Box<SecRequest>, Tracked(bud): Tracked
             }
         }
     }
-    *t = j;
+    byteq::drops::refill(t, j);
 }
 
 /// Drops the head held for request stream `id`, if any (charged).
@@ -339,7 +339,51 @@ pub fn held_remove(t: &mut Held, id: u64, Tracked(bud): Tracked<&mut Budget>)
             assert(tv(t0).contains_key(k));
         }
     }
-    *t = j;
+    byteq::drops::refill(t, j);
+}
+
+/// Frees every held head: `c_held_op` each.
+pub fn held_free(t: Held, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        held_wf(t),
+        old(bud).n() >= HELD_DROP,
+    ensures
+        old(bud).n() - final(bud).n() <= HELD_DROP,
+{
+    let mut t = t;
+    let ghost mut k: nat = 0;
+    let ghost b0 = bud.n();
+    proof {
+        lemma_held_values();
+    }
+    while t.is_some()
+        invariant
+            byteq::avl::wf(t),
+            seq(t).len() + k <= 100,
+            H3_MAX_PEER_STREAMS == 100,
+            HELD_DROP == 435_800,
+            c_held_op() == 4358,
+            b0 >= HELD_DROP,
+            b0 - bud.n() <= k * 4358,
+        ensures
+            t is None,
+        decreases seq(t).len(),
+    {
+        proof {
+            lemma_ht_512(t);
+        }
+        let (rest, _id, h) = pop_min_b(t, Tracked(bud));
+        proof {
+            assert(seq(rest).len() + 1 == seq(t).len()) by {
+                assert(seq(t).len() == (seq![(_id, h)] + seq(rest)).len());
+            }
+            k = k + 1;
+        }
+        let h: SecRequest = *h;
+        h.discard(Tracked(bud));
+        t = rest;
+    }
+    byteq::drops::spent(t);
 }
 
 /// The least stream ID held and its head, if any.

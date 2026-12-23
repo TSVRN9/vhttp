@@ -1,5 +1,6 @@
 //! Transmit: CONNECTION_CLOSE packets and the closing datagram.
 
+use byteq::list::{copied, List};
 use super::*;
 
 verus! {
@@ -31,17 +32,19 @@ impl Connection {
 
     /// The close's packet for space `k`; its packet number is not taken yet.
     #[verifier::spinoff_prover]
-    pub(super) fn close_packet(&self, k: PacketKind, pn_len: u8, app: bool, code: u64, reason: &[u8]) -> (p: OutPacket)
+    pub(super) fn close_packet(&self, k: PacketKind, pn_len: u8, app: bool, code: u64, reason: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (p: OutPacket)
         requires
+            old(bud).n() >= c_close_pkt(),
             self.wf(),
             code <= VARINT_MAX,
             reason@.len() <= 64,
             self.close_spec() == Some((app, code, reason@)),
             min_pn_len(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), pn_len as nat),
         ensures
+            old(bud).n() - final(bud).n() <= c_close_pkt(),
             self.close_built(p@, k),
     {
-        let f = close_frame(app, code, reason, k);
+        let f = close_frame(app, code, reason, k, Tracked(bud));
         let ghost g = f@;
         proof {
             lemma_close_len(g);
@@ -51,7 +54,7 @@ impl Connection {
                 }
             }
         }
-        let mut fs: Vec<Frame> = Vec::new();
+        let mut fs: List<Frame> = List::new();
         fs.push(f);
         proof {
             assert(frames_view(fs@) =~= seq![g]);
@@ -63,7 +66,7 @@ impl Connection {
         proof {
             self.lemma_header_bytes(k);
         }
-        self.make_packet(k, fs, pn_len, Ghost(1int), Ghost(CLOSE_FRAME_MAX as nat))
+        self.make_packet(k, fs, pn_len, Ghost(1int), Ghost(CLOSE_FRAME_MAX as nat), Tracked(bud))
     }
 
     /// `p` is `self`'s close for space `k`: one CONNECTION_CLOSE carrying the recorded close at `k`'s level
@@ -202,8 +205,9 @@ impl Connection {
 
     /// The close's packets, one per space; None if a space cannot number one.
     #[verifier::spinoff_prover]
-    pub(super) fn close_packets(&self, spaces: &Vec<PacketKind>, app: bool, code: u64, reason: &[u8]) -> (r: Option<Vec<OutPacket>>)
+    pub(super) fn close_packets(&self, spaces: &Vec<PacketKind>, app: bool, code: u64, reason: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<List<OutPacket>>)
         requires
+            old(bud).n() >= 2 * (1 + c_close_pkt()),
             self.wf(),
             code <= VARINT_MAX,
             reason@.len() <= 64,
@@ -211,6 +215,7 @@ impl Connection {
             spaces@.len() <= 2,
         ensures
             r is None ==> exists|i: int| 0 <= i < spaces@.len() && self.pn_spent(#[trigger] spaces@[i]),
+            old(bud).n() - final(bud).n() <= 2 * (1 + c_close_pkt()),
             r matches Some(ps) ==> {
                 &&& ps@.len() == spaces@.len()
                 &&& forall|i: int| 0 <= i < ps@.len() ==> self.close_built(#[trigger] ps@[i]@, spaces@[i])
@@ -218,7 +223,7 @@ impl Connection {
                 &&& packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * ps@.len()
             },
     {
-        let mut ps: Vec<OutPacket> = Vec::new();
+        let mut ps: List<OutPacket> = List::new();
         let mut j: usize = 0;
         proof {
             assert(packets_view(ps@) =~= Seq::<SpecOutPacket>::empty());
@@ -231,18 +236,30 @@ impl Connection {
                 self.close_spec() == Some((app, code, reason@)),
                 spaces@.len() <= 2,
                 j <= spaces@.len(),
+                old(bud).n() >= 2 * (1 + c_close_pkt()),
+                old(bud).n() - bud.n() <= j * (1 + c_close_pkt()),
                 ps@.len() == j,
                 forall|i: int| 0 <= i < j ==> self.close_built(#[trigger] ps@[i]@, spaces@[i]),
                 forall|i: int| 0 <= i < j ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
                 packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * j,
             decreases spaces@.len() - j,
         {
+            proof { assert((j + 1) * (1 + c_close_pkt()) == j * (1 + c_close_pkt()) + 1 + c_close_pkt()) by (nonlinear_arith);
+                assert(j * (1 + c_close_pkt()) <= 1 + c_close_pkt()) by (nonlinear_arith)
+                    requires
+                        j <= 1,
+                ;
+            }
+            tick(Tracked(bud), 1);
             let k = spaces[j];
             let n = match self.next_pn_len(k) {
                 Some(n) => n,
-                None => return None,
+                None => {
+                    crate::datagram::free_packets_out(ps, Tracked(bud));
+                    return None;
+                },
             };
-            let p = self.close_packet(k, n, app, code, reason);
+            let p = self.close_packet(k, n, app, code, reason, Tracked(bud));
             let ghost v = p@;
             let ghost s = packets_view(ps@);
             ps.push(p);
@@ -259,8 +276,9 @@ impl Connection {
 
     /// The numbers of `s`'s packets, built on `o` for the distinct spaces `spaces`, are taken.
     #[verifier::spinoff_prover]
-    pub(super) fn commit_close_pns(&mut self, spaces: &Vec<PacketKind>, Ghost(s): Ghost<Seq<SpecOutPacket>>, Ghost(o): Ghost<Connection>)
+    pub(super) fn commit_close_pns(&mut self, spaces: &Vec<PacketKind>, Ghost(s): Ghost<Seq<SpecOutPacket>>, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= spaces@.len(),
             o.wf(),
             old(self).wf(),
             old(self).settled(),
@@ -270,6 +288,7 @@ impl Connection {
             forall|i: int| 0 <= i < s.len() ==> old(self).close_built(#[trigger] s[i], spaces@[i]),
             forall|i: int| 0 <= i < s.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
         ensures
+            old(bud).n() - final(bud).n() <= spaces@.len(),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -301,6 +320,8 @@ impl Connection {
                 self.wf(),
                 self.settled(),
                 j <= spaces@.len(),
+                old(bud).n() >= spaces@.len(),
+                old(bud).n() - bud.n() == j,
                 self.built_ok(o, s.take(j as int)),
                 self.polled == c0.polled,
                 self.tx_fixed(c0),
@@ -308,6 +329,7 @@ impl Connection {
                 forall|k: PacketKind| #[trigger] self.rs.store(k).ents() == c0.rs.store(k).ents(),
             decreases spaces@.len() - j,
         {
+            tick(Tracked(bud), 1);
             let k = spaces[j];
             let ghost c = *self;
             let ghost v = s[j as int];
@@ -420,8 +442,9 @@ impl Connection {
     /// The Closing state's datagram, if a close is owed and within both budgets: the path's (§8.1) and
     /// the closing state's (`Lifecycle`). A packet number is taken only when the datagram goes.
     #[verifier::spinoff_prover]
-    pub(super) fn build_close(&mut self, Ghost(o): Ghost<Connection>) -> (r: Option<OutDatagram>)
+    pub(super) fn build_close(&mut self, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
+            old(bud).n() >= c_tx_close(),
             o.wf(),
             old(self).wf(),
             old(self).settled(),
@@ -429,6 +452,7 @@ impl Connection {
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
         ensures
+            old(bud).n() - final(bud).n() <= c_tx_close(),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -438,6 +462,7 @@ impl Connection {
                 None => old(self).out_log(),
             },
             r matches Some(d) ==> {
+                &&& d@.packets.len() <= 3
                 &&& transmit_ok(o, *final(self), d@)
                 &&& out_datagram_len(d@) <= MAX_DATAGRAM
                 &&& only_close(d@)
@@ -460,14 +485,14 @@ impl Connection {
         }
         let q = self.paths.active();
         let (app, code, reason) = match self.lc.close_info() {
-            Some((a, c, r)) => (*a, *c, slice_to_vec(r.as_slice())),
+            Some((a, c, r)) => (*a, *c, copied(r.as_slice(), Tracked(bud))),
             None => return None,
         };
-        let spaces = close_spaces(self.complete, self.live_i, self.live_h, self.complete);
+        let spaces = close_spaces(self.complete, self.live_i, self.live_h, self.complete, Tracked(bud));
         proof {
             self.lemma_spaces_ok(spaces@);
         }
-        let ps = match self.close_packets(&spaces, app, code, reason.as_slice()) {
+        let ps = match self.close_packets(&spaces, app, code, reason.as_slice(), Tracked(bud)) {
             Some(ps) => ps,
             None => {
                 // A close needs a packet number: the space is out of them (§12.3), or the next one
@@ -477,6 +502,7 @@ impl Connection {
             },
         };
         if ps.len() == 0 {
+            ps.gone();
             return None;
         }
         let d = OutDatagram { path: q, packets: ps };
@@ -487,7 +513,7 @@ impl Connection {
         proof {
             self.lemma_close_tx(d, spaces@);
         }
-        let n = datagram_len(&d) as u64;
+        let n = datagram_len(&d, Tracked(bud)) as u64;
         //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
         //# An endpoint in the closing state MUST either discard
         //# packets received from an unvalidated address or limit the cumulative
@@ -500,17 +526,19 @@ impl Connection {
         //# three times the cumulative size of the packets that are received and
         //# attributed to the connection.
         if n > self.paths.budget(q) || !self.lc.may_send_close(n) {
+            d.free(Tracked(bud));
             return None;
         }
-        self.send_close(q, &d, n, &spaces, Ghost(o));
+        self.send_close(q, &d, n, &spaces, Ghost(o), Tracked(bud));
         Some(d)
     }
 
     /// `build_close`'s send, within both budgets (split for the rlimit): the close packets' numbers taken, the datagram
     /// logged and charged to path `q` and to the closing state.
     #[verifier::spinoff_prover]
-    fn send_close(&mut self, q: PathId, d: &OutDatagram, n: u64, spaces: &Vec<PacketKind>, Ghost(o): Ghost<Connection>)
+    fn send_close(&mut self, q: PathId, d: &OutDatagram, n: u64, spaces: &Vec<PacketKind>, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= 2 + c_tx_dlen(),
             o.wf(),
             old(self).wf(),
             old(self).settled(),
@@ -529,6 +557,7 @@ impl Connection {
             old(self).lc.phase_spec() is Closing,
             old(self).lc.may_send_spec(n),
         ensures
+            old(bud).n() - final(bud).n() <= 2 + c_tx_dlen(),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -551,7 +580,7 @@ impl Connection {
         }
         let ghost s = d@.packets;
         let ghost c0 = *self;
-        self.commit_close_pns(spaces, Ghost(s), Ghost(o));
+        self.commit_close_pns(spaces, Ghost(s), Ghost(o), Tracked(bud));
         proof {
             self.lemma_built_fresh(o, s);
             assert(self.paths == c0.paths);
@@ -563,7 +592,7 @@ impl Connection {
             self.lemma_built_held(o, d@);
         }
         let ghost c = *self;
-        self.commit_datagram(q, d);
+        self.commit_datagram(q, d, Tracked(bud));
         self.lc.on_close_sent(n);
         proof {
             self.lemma_only_logged(c);

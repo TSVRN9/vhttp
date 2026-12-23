@@ -8,7 +8,7 @@ use crate::eval_tab::*;
 #[allow(unused_imports)]
 use crate::interp_arith::*;
 use crate::interp_val::*;
-use crate::look::{x_tfuel, x_ty_free};
+use crate::look::{x_box_elem, x_tfuel};
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem::*;
@@ -714,6 +714,10 @@ fn e_exec_stmt(m: &MirCrate, tb: &Tabs, b: &Body, fr: &mut CFrame, s: &Statement
         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop | StatementKind::FakeRead(_, _)
         | StatementKind::PlaceMention(_) | StatementKind::AscribeUserType { .. } | StatementKind::Coverage(_)
         | StatementKind::ConstEvalCounter => Ok(0),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => {
+            let (n, _) = e_op_int(m, tb, fr, x)?;
+            if n == 1 { Ok(0) } else { Err(Halt::Panic) }
+        },
         _ => Err(Halt::Panic),
     }
 }
@@ -883,8 +887,11 @@ pub fn x_wt_rec(m: &MirCrate, tb: &Tabs, ty: Ty, v: &CVal) -> (r: bool)
             _ => false,
         },
         CVal::Adt(k, vs) => match (r, t_adt_row(m, tb, t)) {
-            (RigidTy::Adt(_, _), Some(a)) => t_vec_elem(m, tb, t).is_none() && !a.is_box && !matches!(a.kind, AdtKind::Union)
-                && *k < a.variants.len() && wt_fields(m, tb, &a.variants[*k].fields, vs),
+            (RigidTy::Adt(_, _), Some(a)) => t_vec_elem(m, tb, t).is_none() && if a.is_box {
+                *k == 0 && vs.len() == 1 && match x_box_elem(m, t) { Some(e) => wt_elems(m, tb, e, vs), None => false }
+            } else {
+                !matches!(a.kind, AdtKind::Union) && *k < a.variants.len() && wt_fields(m, tb, &a.variants[*k].fields, vs)
+            },
             _ => false,
         },
         CVal::Shr(bx) => match r { RigidTy::Ref(_, p, Mutability::Not) => x_wt_rec(m, tb, *p, &**bx), _ => false },
@@ -899,7 +906,8 @@ fn x_wt_val(m: &MirCrate, tb: &Tabs, ty: Ty, v: &CVal, tf: usize) -> (r: bool)
     requires tabs_ok(*m, *tb), tf as nat == tfuel(*m),
     ensures r ==> wt_val(*m, ty, cv(*v)),
 {
-    x_ty_free(m, ty, tf, true) && x_wt_rec(m, tb, ty, v)
+    let mut s = crate::boxes::no_types();
+    crate::boxes::x_ty_sub(m, ty, tf, true, &mut s) && x_wt_rec(m, tb, ty, v)
 }
 
 /// The entry arguments are well-typed for `insts[i]`'s signature (one-way: it may reject more).

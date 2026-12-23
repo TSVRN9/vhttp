@@ -17,7 +17,9 @@ pub enum AppEvent {
 
 /// `CapVec<AppEvent>`: outputs returned by move (§9.1, 9b4 D6).
 impl SlotType for AppEvent {
-
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
 }
 
 pub open spec fn app_ok(e: AppEvent) -> bool {

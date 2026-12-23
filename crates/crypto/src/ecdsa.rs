@@ -15,6 +15,7 @@ use crate::p256::*;
 use crate::sha256::*;
 use byteq::capvec::CapVec;
 use byteq::wipe::*;
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::div_mod::*;
@@ -143,13 +144,15 @@ pub open spec fn spec_ecdsa_p256_sha256_sign(d: Seq<u8>, msg: Seq<u8>) -> Option
 #[inline(never)]
 #[ct::secret(d)] #[ct::public(msg)]
 #[verifier::spinoff_prover]
-pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat>))
+pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<[u8; 64]>, Ghost<nat>))
     requires
+        old(bud).n() >= c_p256_ecdsa_sign(msg@.len()),
         d@.len() == 32,
         msg@.len() <= MAX_INPUT_LEN,
     ensures
         r.0.deep_view() == spec_ecdsa_p256_sha256_sign(d@, msg@),
         r.1@ <= c_p256_ecdsa_sign(msg@.len()),
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(point_add);
     hide(scalar_mult);
@@ -163,8 +166,8 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
     // An invalid key runs as the scalar x = 1 and is revealed only where the return shows it: at a found signature.
     let ok = scalar_in_range(d);
     let mut x = scalar_or_one(ok, d);
-    let (h1, Ghost(wh)) = sha256_work(msg);
-    let ((mut kk, mut vv), Ghost(w0)) = rfc6979_init_exec(&x, &h1);
+    let (h1, Ghost(wh)) = sha256_work(msg, Tracked(bud));
+    let ((mut kk, mut vv), Ghost(w0)) = rfc6979_init_exec(&x, &h1, Tracked(bud));
     let mut i: u32 = 0;
     let ghost mut work: nat = wh + w0;
     proof {
@@ -173,6 +176,8 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
     }
     while i < ECDSA_SIGN_MAX_ATTEMPTS
         invariant
+            old(bud).n() >= c_p256_ecdsa_sign(msg@.len()),
+            bud.n() + work == old(bud).n(),
             i <= ECDSA_SIGN_MAX_ATTEMPTS,
             scalar_valid(x@),
             ok == scalar_valid(d@),
@@ -185,7 +190,9 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
             work <= c_sha256(msg@.len()) + c_ecdsa_init() + i as nat * c_ecdsa_attempt(),
         decreases ECDSA_SIGN_MAX_ATTEMPTS - i,
     {
-        let ((mut t, mut k2, mut v2), Ghost(w1)) = rfc6979_next(&kk, &vv);
+        proof { lemma_turn_fits(i as nat, ECDSA_SIGN_MAX_ATTEMPTS as nat, c_ecdsa_attempt()); }
+        let ((mut t, mut k2, mut v2), Ghost(w1)) = rfc6979_next(&kk, &vv, Tracked(bud));
+        tick(Tracked(bud), 1);
         proof {
             lemma_cost_step(i as nat, c_ecdsa_attempt());
             work = work + 1 + w1;
@@ -196,10 +203,10 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
         }
         // ct: declassify k in [1, n - 1] (the RFC 6979 §3.2 step h.3 retry, probability ~2^-32)
         if crate::ct::declassify(scalar_in_range(&t)) {
-            let (r, Ghost(w2)) = ecdsa_r_exec(&t);
+            let (r, Ghost(w2)) = ecdsa_r_exec(&t, Tracked(bud));
             let mut dl = limbs_from_be(&x, 0);
             let mut tl = limbs_from_be(&t, 0);
-            let (s, Ghost(w3)) = ecdsa_s_exec(&dl, &reduce_n(&h1, 0), &tl, &r);
+            let (s, Ghost(w3)) = ecdsa_s_exec(&dl, &reduce_n(&h1, 0), &tl, &r, Tracked(bud));
             wipe_u64x4(&mut dl);
             wipe_u64x4(&mut tl);
             assert(forall|j: int| 0 <= j < 4 ==> dl@[j] == 0 && tl@[j] == 0);
@@ -218,7 +225,7 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
                 }
                 // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
                 let valid = crate::ct::declassify(ok);
-                let (sig, Ghost(w4)) = cat64(&limbs_to_be(&r), &limbs_to_be(&s));
+                let (sig, Ghost(w4)) = cat64(&limbs_to_be(&r), &limbs_to_be(&s), Tracked(bud));
                 assert(sig.deep_view() =~= sig@);
                 proof {
                     assert((i as nat + 1) * c_ecdsa_attempt() <= ECDSA_SIGN_MAX_ATTEMPTS as nat * c_ecdsa_attempt()) by (nonlinear_arith)
@@ -273,7 +280,7 @@ pub open spec fn c_rfc6979_next() -> nat {
 
 /// One attempt: the loop's unit, `rfc6979_next`, `ecdsa_r_exec`'s scalar multiplication and `ecdsa_s_exec`'s inversion.
 pub open spec fn c_ecdsa_attempt() -> nat {
-    1 + c_rfc6979_next() + c_scalar_mult() + 288
+    1 + c_rfc6979_next() + (c_scalar_mult() + 1) + 292
 }
 
 /// X.690 §8.3.2: the minimal big-endian octets of x (one octet 0x00 for 0).
@@ -373,8 +380,9 @@ proof fn lemma_min_octets_os2ip(t: Seq<u8>)
 
 /// The first nonzero octet of sig[off..off + 32], or off + 31 if there is none: sig[z..off + 32]
 /// is then the minimal octets of os2ip(sig[off..off + 32]).
-fn der_start(sig: &[u8], off: usize) -> (res: (usize, Ghost<nat>))
+fn der_start(sig: &[u8], off: usize, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, Ghost<nat>))
     requires
+        old(bud).n() >= 31,
         sig@.len() == 64,
         off <= 32,
     ensures
@@ -382,6 +390,7 @@ fn der_start(sig: &[u8], off: usize) -> (res: (usize, Ghost<nat>))
         min_octets(os2ip(sig@.subrange(off as int, off + 32))) == sig@.subrange(res.0 as int, off + 32),
         res.1@ == res.0 - off,
         res.1@ <= 31,
+        final(bud).n() == old(bud).n() - res.1@,
 {
     let mut z = off;
     // work: one unit per iteration
@@ -390,10 +399,13 @@ fn der_start(sig: &[u8], off: usize) -> (res: (usize, Ghost<nat>))
             sig@.len() == 64,
             off <= 32,
             off <= z <= off + 31,
+            old(bud).n() >= 31,
+            bud.n() + (z - off) == old(bud).n(),
             forall|j: int| off <= j < z ==> sig@[j] == 0,
         decreases off + 31 - z,
     {
         z += 1;
+        tick(Tracked(bud), 1);
     }
     proof {
         let t = sig@.subrange(off as int, off + 32);
@@ -408,14 +420,17 @@ fn der_start(sig: &[u8], off: usize) -> (res: (usize, Ghost<nat>))
 
 /// Pushes 0x02, the length and the contents octets of the INTEGER whose minimal octets are
 /// sig[z..end].
-fn push_der_uint(sig: &[u8], z: usize, end: usize, len: usize, out: &mut Vec<u8>)
+fn push_der_uint(sig: &[u8], z: usize, end: usize, len: usize, out: &mut Vec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
+        old(bud).n() >= end - z,
+        end - 32 <= z,
         z < end <= sig@.len(),
         len == der_uint_content(os2ip(sig@.subrange(end - 32, end as int))).len(),
         end >= 32,
         min_octets(os2ip(sig@.subrange(end - 32, end as int))) == sig@.subrange(z as int, end as int),
     ensures
         final(out)@ == old(out)@ + seq![0x02u8, len as u8] + der_uint_content(os2ip(sig@.subrange(end - 32, end as int))),
+        final(bud).n() == old(bud).n() - (end - z),
 {
     let ghost c = der_uint_content(os2ip(sig@.subrange(end - 32, end as int)));
     let ghost m = sig@.subrange(z as int, end as int);
@@ -432,12 +447,15 @@ fn push_der_uint(sig: &[u8], z: usize, end: usize, len: usize, out: &mut Vec<u8>
     while i < end
         invariant
             z <= i <= end <= sig@.len(),
+            old(bud).n() >= end - z,
+            bud.n() + (i - z) == old(bud).n(),
             out@ =~= base + sig@.subrange(z as int, i as int),
         decreases end - i,
     {
         out.push(sig[i]);
         assert(sig@.subrange(z as int, i + 1) =~= sig@.subrange(z as int, i as int).push(sig@[i as int]));
         i += 1;
+        tick(Tracked(bud), 1);
     }
     assert(out@ =~= old(out)@ + seq![0x02u8, len as u8] + c);
 }
@@ -478,18 +496,20 @@ proof fn lemma_der_cat(o: Seq<u8>, sig: Seq<u8>, lr: usize, ls: usize)
 }
 
 /// Appends the DER ECDSA-Sig-Value of r || s (`spec_ecdsa_der`) to `out`.
-pub fn serialize_ecdsa_der(sig: &[u8], out: &mut Vec<u8>)
+pub fn serialize_ecdsa_der(sig: &[u8], out: &mut Vec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
+        old(bud).n() >= c_der_serialize(),
         sig@.len() == 64,
     ensures
         final(out)@ == old(out)@ + spec_ecdsa_der(sig@),
+        old(bud).n() - final(bud).n() <= c_der_serialize(),
 {
     // der_start states min_octets' value; the lemmas use only that.
     hide(min_octets);
     hide(os2ip);
     hide(der_uint_content);
-    let (zr, _) = der_start(sig, 0);
-    let (zs, _) = der_start(sig, 32);
+    let (zr, _) = der_start(sig, 0, Tracked(bud));
+    let (zs, _) = der_start(sig, 32, Tracked(bud));
     proof {
         lemma_der_len(sig@, zr as int, 32);
         lemma_der_len(sig@, zs as int, 64);
@@ -498,8 +518,8 @@ pub fn serialize_ecdsa_der(sig: &[u8], out: &mut Vec<u8>)
     let ls: usize = if sig[zs] >= 0x80 { 65 - zs } else { 64 - zs };
     out.push(0x30);
     out.push((4 + lr + ls) as u8);
-    push_der_uint(sig, zr, 32, lr, out);
-    push_der_uint(sig, zs, 64, ls, out);
+    push_der_uint(sig, zr, 32, lr, out, Tracked(bud));
+    push_der_uint(sig, zs, 64, ls, out, Tracked(bud));
     proof {
         lemma_der_cat(old(out)@, sig@, lr, ls);
     }
@@ -536,20 +556,22 @@ proof fn lemma_der_uint_len(sig: Seq<u8>, z: int, off: int)
 }
 
 /// `spec_ecdsa_der_len`, computed before any octet is written: 6 plus both INTEGER contents, so at most 72.
-pub fn ecdsa_der_len(sig: &[u8]) -> (res: (usize, Ghost<nat>))
+pub fn ecdsa_der_len(sig: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, Ghost<nat>))
     requires
+        old(bud).n() >= c_der_len(),
         sig@.len() == 64,
     ensures
         res.0 == spec_ecdsa_der_len(sig@),
         res.0 == spec_ecdsa_der(sig@).len(),
         res.0 <= 72,
         res.1@ <= c_der_len(),
+        final(bud).n() == old(bud).n() - res.1@,
 {
     proof {
         lemma_ecdsa_der_len(sig@);
     }
-    let (zr, Ghost(wr)) = der_start(sig, 0);
-    let (zs, Ghost(ws)) = der_start(sig, 32);
+    let (zr, Ghost(wr)) = der_start(sig, 0, Tracked(bud));
+    let (zs, Ghost(ws)) = der_start(sig, 32, Tracked(bud));
     proof {
         lemma_der_uint_len(sig@, zr as int, 0);
         lemma_der_uint_len(sig@, zs as int, 32);
@@ -570,8 +592,9 @@ pub open spec fn c_der_serialize() -> nat {
 }
 
 /// `push_der_uint` into an exact-capacity buffer: the 2 + len octets fit below its capacity.
-fn push_der_uint_cap(sig: &[u8], z: usize, end: usize, len: usize, out: &mut CapVec<u8>) -> (wk: Ghost<nat>)
+fn push_der_uint_cap(sig: &[u8], z: usize, end: usize, len: usize, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (wk: Ghost<nat>)
     requires
+        old(bud).n() >= end - z,
         z < end <= sig@.len(),
         len == der_uint_content(os2ip(sig@.subrange(end - 32, end as int))).len(),
         end >= 32,
@@ -585,6 +608,7 @@ fn push_der_uint_cap(sig: &[u8], z: usize, end: usize, len: usize, out: &mut Cap
         final(out)@ == old(out)@ + seq![0x02u8, len as u8] + der_uint_content(os2ip(sig@.subrange(end - 32, end as int))),
         wk@ == end - z,
         wk@ <= 32,
+        final(bud).n() == old(bud).n() - wk@,
 {
     let ghost c = der_uint_content(os2ip(sig@.subrange(end - 32, end as int)));
     let ghost m = sig@.subrange(z as int, end as int);
@@ -601,6 +625,8 @@ fn push_der_uint_cap(sig: &[u8], z: usize, end: usize, len: usize, out: &mut Cap
     while i < end
         invariant
             z <= i <= end <= sig@.len(),
+            old(bud).n() >= end - z,
+            bud.n() + (i - z) == old(bud).n(),
             out.wf(),
             out.cap() == old(out).cap(),
             base.len() + (end - z) <= out.cap(),
@@ -610,14 +636,16 @@ fn push_der_uint_cap(sig: &[u8], z: usize, end: usize, len: usize, out: &mut Cap
         out.push(sig[i]);
         assert(sig@.subrange(z as int, i + 1) =~= sig@.subrange(z as int, i as int).push(sig@[i as int]));
         i += 1;
+        tick(Tracked(bud), 1);
     }
     assert(out@ =~= old(out)@ + seq![0x02u8, len as u8] + c);
     Ghost((end - z) as nat)
 }
 
 /// `serialize_ecdsa_der` into an exact-capacity buffer with room for `ecdsa_der_len(sig)` octets.
-pub fn serialize_ecdsa_der_cap(sig: &[u8], out: &mut CapVec<u8>) -> (wk: Ghost<nat>)
+pub fn serialize_ecdsa_der_cap(sig: &[u8], out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (wk: Ghost<nat>)
     requires
+        old(bud).n() >= c_der_serialize(),
         sig@.len() == 64,
         old(out).wf(),
         old(out)@.len() + spec_ecdsa_der_len(sig@) <= old(out).cap(),
@@ -626,13 +654,14 @@ pub fn serialize_ecdsa_der_cap(sig: &[u8], out: &mut CapVec<u8>) -> (wk: Ghost<n
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_ecdsa_der(sig@),
         wk@ <= c_der_serialize(),
+        final(bud).n() == old(bud).n() - wk@,
 {
     // As serialize_ecdsa_der: der_start states min_octets' value; the lemmas use only that.
     hide(min_octets);
     hide(os2ip);
     hide(der_uint_content);
-    let (zr, Ghost(wr)) = der_start(sig, 0);
-    let (zs, Ghost(ws)) = der_start(sig, 32);
+    let (zr, Ghost(wr)) = der_start(sig, 0, Tracked(bud));
+    let (zs, Ghost(ws)) = der_start(sig, 32, Tracked(bud));
     proof {
         lemma_der_len(sig@, zr as int, 32);
         lemma_der_len(sig@, zs as int, 64);
@@ -641,8 +670,8 @@ pub fn serialize_ecdsa_der_cap(sig: &[u8], out: &mut CapVec<u8>) -> (wk: Ghost<n
     let ls: usize = if sig[zs] >= 0x80 { 65 - zs } else { 64 - zs };
     out.push(0x30);
     out.push((4 + lr + ls) as u8);
-    let Ghost(w1) = push_der_uint_cap(sig, zr, 32, lr, out);
-    let Ghost(w2) = push_der_uint_cap(sig, zs, 64, ls, out);
+    let Ghost(w1) = push_der_uint_cap(sig, zr, 32, lr, out, Tracked(bud));
+    let Ghost(w2) = push_der_uint_cap(sig, zs, 64, ls, out, Tracked(bud));
     proof {
         lemma_der_cat(old(out)@, sig@, lr, ls);
     }
@@ -878,15 +907,17 @@ proof fn lemma_ecdsa_r_lt_n(k: nat)
 // The four inputs go into Montgomery form, and s comes back out.
 #[ct::secret(d, h, k, r)]
 #[verifier::spinoff_prover]
-fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4]) -> (res: ([u64; 4], Ghost<nat>))
+fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4], Tracked(bud): Tracked<&mut Budget>) -> (res: ([u64; 4], Ghost<nat>))
     requires
+        old(bud).n() >= 292,
         v4(*d) < p256_n(),
         v4(*h) < p256_n(),
         1 <= v4(*k) < p256_n(),
         v4(*r) == ecdsa_r(v4(*k) as nat),
     ensures
         v4(res.0) == ecdsa_s(v4(*d) as nat, v4(*h) as nat, v4(*k) as nat),
-        res.1@ == 288,
+        res.1@ == 292,
+        final(bud).n() == old(bud).n() - res.1@,
 {
     hide(ecdsa_r);
     hide(scalar_mult);
@@ -896,11 +927,14 @@ fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4]) -> (res:
         lemma_exp_const_n();
         lemma_ecdsa_r_lt_n(v4(*k) as nat);
     }
+    tick(Tracked(bud), 1);
     let mut dm = sc_in(d);
     let hm = sc_in(h);
+    tick(Tracked(bud), 1);
     let mut km = sc_in(k);
     let rm = sc_in(r);
-    let (mut kinv, Ghost(w)) = mont_pow(&km, &P256_N_MINUS_2, &N_LIMBS, N_MP, &ONE_N, Ghost(rinv_n()));
+    let (mut kinv, Ghost(w)) = mont_pow(&km, &P256_N_MINUS_2, &N_LIMBS, N_MP, &ONE_N, Ghost(rinv_n()), Tracked(bud));
+    tick(Tracked(bud), 1);
     let mut rd = sc_mul(&rm, &dm);
     let mut hrd = sc_add(&hm, &rd);
     let sm = sc_mul(&kinv, &hrd);
@@ -911,6 +945,7 @@ fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4]) -> (res:
         lemma_mod_add_cong(hv, x, n);
         lemma_mod_mul_cong(pk, hv + x, n);
     }
+    tick(Tracked(bud), 1);
     // Each of these gives d or k from the public r, s and h (tr-43).
     wipe_u64x4(&mut dm);
     wipe_u64x4(&mut km);
@@ -918,17 +953,19 @@ fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4]) -> (res:
     wipe_u64x4(&mut rd);
     wipe_u64x4(&mut hrd);
     assert(forall|i: int| 0 <= i < 4 ==> dm@[i] == 0 && km@[i] == 0 && kinv@[i] == 0 && rd@[i] == 0 && hrd@[i] == 0);
-    (sc_out(&sm), Ghost(w))
+    (sc_out(&sm), Ghost(w + 4))
 }
 
 // v || sep || x || b: the HMAC input of RFC 6979 §3.2 steps d and f.
 #[ct::secret(v, x, b)] #[ct::public(sep)]
-fn cat97(v: &[u8; 32], sep: u8, x: &[u8], b: &[u8; 32]) -> (res: ([u8; 97], Ghost<nat>))
+fn cat97(v: &[u8; 32], sep: u8, x: &[u8], b: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (res: ([u8; 97], Ghost<nat>))
     requires
+        old(bud).n() >= 32,
         x@.len() == 32,
     ensures
         res.0@ == v@ + seq![sep] + x@ + b@,
         res.1@ == 32,
+        final(bud).n() == old(bud).n() - res.1@,
 {
     let mut r = [0u8; 97];
     r[32] = sep;
@@ -936,6 +973,8 @@ fn cat97(v: &[u8; 32], sep: u8, x: &[u8], b: &[u8; 32]) -> (res: ([u8; 97], Ghos
     let ghost mut work: nat = 0;
     while i < 32
         invariant
+            old(bud).n() >= 32,
+            bud.n() + work == old(bud).n(),
             i <= 32,
             x@.len() == 32,
             r@[32] == sep,
@@ -947,6 +986,7 @@ fn cat97(v: &[u8; 32], sep: u8, x: &[u8], b: &[u8; 32]) -> (res: ([u8; 97], Ghos
         r[33 + i] = x[i];
         r[65 + i] = b[i];
         i += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1;
         }
@@ -957,16 +997,21 @@ fn cat97(v: &[u8; 32], sep: u8, x: &[u8], b: &[u8; 32]) -> (res: ([u8; 97], Ghos
 
 // t || 0x00: the HMAC input of RFC 6979 §3.2 step h.3.
 #[ct::secret(t)]
-fn cat33(t: &[u8; 32]) -> (res: ([u8; 33], Ghost<nat>))
+fn cat33(t: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (res: ([u8; 33], Ghost<nat>))
+    requires
+        old(bud).n() >= 32,
     ensures
         res.0@ == t@ + seq![0x00u8],
         res.1@ == 32,
+        final(bud).n() == old(bud).n() - res.1@,
 {
     let mut r = [0u8; 33];
     let mut i: usize = 0;
     let ghost mut work: nat = 0;
     while i < 32
         invariant
+            old(bud).n() >= 32,
+            bud.n() + work == old(bud).n(),
             i <= 32,
             r@[32] == 0,
             forall|j: int| 0 <= j < i ==> r@[j] == t@[j],
@@ -975,6 +1020,7 @@ fn cat33(t: &[u8; 32]) -> (res: ([u8; 33], Ghost<nat>))
     {
         r[i] = t[i];
         i += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1;
         }
@@ -985,12 +1031,14 @@ fn cat33(t: &[u8; 32]) -> (res: ([u8; 33], Ghost<nat>))
 
 // RFC 6979 §3.2 steps b-g: (K, V) after step g.
 #[ct::secret(x, h1)]
-fn rfc6979_init_exec(x: &[u8], h1: &[u8; 32]) -> (res: (([u8; 32], [u8; 32]), Ghost<nat>))
+fn rfc6979_init_exec(x: &[u8], h1: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (res: (([u8; 32], [u8; 32]), Ghost<nat>))
     requires
+        old(bud).n() >= c_ecdsa_init(),
         x@.len() == 32,
     ensures
         (res.0.0@, res.0.1@) == rfc6979_init(x@, h1@),
         res.1@ == c_ecdsa_init(),
+        final(bud).n() == old(bud).n() - res.1@,
 {
     hide(spec_hmac_sha256);
     let b = bits2octets_exec(h1);
@@ -1000,12 +1048,12 @@ fn rfc6979_init_exec(x: &[u8], h1: &[u8; 32]) -> (res: (([u8; 32], [u8; 32]), Gh
         assert(v0@ =~= Seq::new(32, |i: int| 0x01u8));
         assert(k0@ =~= Seq::new(32, |i: int| 0x00u8));
     }
-    let (mut m0, Ghost(w0)) = cat97(&v0, 0x00, x, &b);
-    let (mut k1, Ghost(h0)) = hmac_sha256_core(&k0, &m0);
-    let (mut v1, Ghost(h1w)) = hmac_sha256_core(&k1, &v0);
-    let (mut m1, Ghost(w1)) = cat97(&v1, 0x01, x, &b);
-    let (k2, Ghost(h2)) = hmac_sha256_core(&k1, &m1);
-    let (v2, Ghost(h3)) = hmac_sha256_core(&k2, &v1);
+    let (mut m0, Ghost(w0)) = cat97(&v0, 0x00, x, &b, Tracked(bud));
+    let (mut k1, Ghost(h0)) = hmac_sha256_core(&k0, &m0, Tracked(bud));
+    let (mut v1, Ghost(h1w)) = hmac_sha256_core(&k1, &v0, Tracked(bud));
+    let (mut m1, Ghost(w1)) = cat97(&v1, 0x01, x, &b, Tracked(bud));
+    let (k2, Ghost(h2)) = hmac_sha256_core(&k1, &m1, Tracked(bud));
+    let (v2, Ghost(h3)) = hmac_sha256_core(&k2, &v1, Tracked(bud));
     // m0 and m1 hold d, k1 and v1 are the DRBG state (tr-43).
     wipe97(&mut m0);
     wipe97(&mut m1);
@@ -1018,18 +1066,21 @@ fn rfc6979_init_exec(x: &[u8], h1: &[u8; 32]) -> (res: (([u8; 32], [u8; 32]), Gh
 // RFC 6979 §3.2 step h from (K, V): h.2 T = V' = HMAC_K(V), then h.3 K' = HMAC_K(T || 0x00) and
 // V'' = HMAC_K'(T). Returns (T, K', V''), rfc6979_state's one transition.
 #[ct::secret(k, v)]
-fn rfc6979_next(k: &[u8; 32], v: &[u8; 32]) -> (res: (([u8; 32], [u8; 32], [u8; 32]), Ghost<nat>))
+fn rfc6979_next(k: &[u8; 32], v: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (res: (([u8; 32], [u8; 32], [u8; 32]), Ghost<nat>))
+    requires
+        old(bud).n() >= c_rfc6979_next(),
     ensures
         res.0.0@ == spec_hmac_sha256(k@, v@),
         res.0.1@ == spec_hmac_sha256(k@, res.0.0@ + seq![0x00u8]),
         res.0.2@ == spec_hmac_sha256(res.0.1@, res.0.0@),
         res.1@ == c_rfc6979_next(),
+        final(bud).n() == old(bud).n() - res.1@,
 {
     hide(spec_hmac_sha256);
-    let (t, Ghost(h0)) = hmac_sha256_core(k, v);
-    let (mut m, Ghost(w)) = cat33(&t);
-    let (k2, Ghost(h1)) = hmac_sha256_core(k, &m);
-    let (v2, Ghost(h2)) = hmac_sha256_core(&k2, &t);
+    let (t, Ghost(h0)) = hmac_sha256_core(k, v, Tracked(bud));
+    let (mut m, Ghost(w)) = cat33(&t, Tracked(bud));
+    let (k2, Ghost(h1)) = hmac_sha256_core(k, &m, Tracked(bud));
+    let (v2, Ghost(h2)) = hmac_sha256_core(&k2, &t, Tracked(bud));
     wipe33(&mut m);
     assert(m@ == zeroed(33));
     ((t, k2, v2), Ghost(w + h0 + h1 + h2))
@@ -1066,12 +1117,14 @@ proof fn lemma_os2ip_i2osp_p(x: nat)
 
 // RFC 6979 §2.4 step 3: r = x(kG) mod n. kG != O for k in [1, n - 1] (Phase 5d), so there is no O case.
 #[ct::secret(k)]
-fn ecdsa_r_exec(k: &[u8; 32]) -> (res: ([u64; 4], Ghost<nat>))
+fn ecdsa_r_exec(k: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (res: ([u64; 4], Ghost<nat>))
     requires
+        old(bud).n() >= c_scalar_mult() + 1,
         1 <= os2ip(k@) < p256_n(),
     ensures
         v4(res.0) == ecdsa_r(os2ip(k@)),
-        res.1@ == c_scalar_mult(),
+        res.1@ == c_scalar_mult() + 1,
+        final(bud).n() == old(bud).n() - res.1@,
 {
     hide(point_add);
     hide(scalar_mult);
@@ -1079,31 +1132,37 @@ fn ecdsa_r_exec(k: &[u8; 32]) -> (res: ([u64; 4], Ghost<nat>))
     proof {
         lemma_g_on_curve();
     }
-    let (q, Ghost(wq)) = scalar_mult_ct(k, &g_point());
+    let (q, Ghost(wq)) = scalar_mult_ct(k, &g_point(), Tracked(bud));
     proof {
         crate::p256_group::lemma_scalar_mult_g_nonzero(os2ip(k@));
         lemma_p256_consts();
     }
+    tick(Tracked(bud), 1);
     let xb = fe_to_be(&q.x);
     proof {
         lemma_os2ip_i2osp_p(fe(q.x) as nat);
         assert(xb@.subrange(0, 32) =~= xb@);
     }
-    (reduce_n(&xb, 0), Ghost(wq))
+    (reduce_n(&xb, 0), Ghost(wq + 1))
 }
 
 // r || s, the output of p256_ecdsa_sign.
 #[ct::secret(r, s)]
-fn cat64(r: &[u8; 32], s: &[u8; 32]) -> (res: ([u8; 64], Ghost<nat>))
+fn cat64(r: &[u8; 32], s: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (res: ([u8; 64], Ghost<nat>))
+    requires
+        old(bud).n() >= 32,
     ensures
         res.0@ == r@ + s@,
         res.1@ == 32,
+        final(bud).n() == old(bud).n() - res.1@,
 {
     let mut o = [0u8; 64];
     let mut i: usize = 0;
     let ghost mut work: nat = 0;
     while i < 32
         invariant
+            old(bud).n() >= 32,
+            bud.n() + work == old(bud).n(),
             i <= 32,
             forall|j: int| 0 <= j < i ==> o@[j] == r@[j] && o@[32 + j] == s@[j],
             work == i as nat,
@@ -1112,6 +1171,7 @@ fn cat64(r: &[u8; 32], s: &[u8; 32]) -> (res: ([u8; 64], Ghost<nat>))
         o[i] = r[i];
         o[32 + i] = s[i];
         i += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1;
         }
@@ -1188,9 +1248,9 @@ mod tests {
     #[test]
     fn rfc6979_a25_k() {
         for (msg, want) in [(&b"sample"[..], K_SAMPLE), (&b"test"[..], K_TEST)] {
-            let h1 = crate::sha256::sha256(msg);
-            let ((k, v), _) = rfc6979_init_exec(&X, &h1);
-            let ((t, _, _), _) = rfc6979_next(&k, &v);
+            let h1 = crate::sha256::sha256(msg, Tracked::assume_new());
+            let ((k, v), _) = rfc6979_init_exec(&X, &h1, Tracked::assume_new());
+            let ((t, _, _), _) = rfc6979_next(&k, &v, Tracked::assume_new());
             assert_eq!(t, want, "candidate k for {:?}", msg);
         }
     }
@@ -1207,15 +1267,15 @@ mod tests {
         let mut n = 0;
         for r in rsp_records(&data("nist/SigGen.txt")).iter().filter(|r| r.get("section").map(|s| s == "P-256,SHA-256").unwrap_or(false) && r.contains_key("Msg")) {
             let (d, k) = (hex(&r["d"]), hex(&r["k"]));
-            let h = crate::sha256::sha256(&hex(&r["Msg"]));
-            let rl = ecdsa_r_exec(k.as_slice().try_into().unwrap()).0;
+            let h = crate::sha256::sha256(&hex(&r["Msg"]), Tracked::assume_new());
+            let rl = ecdsa_r_exec(k.as_slice().try_into().unwrap(), Tracked::assume_new()).0;
             assert_eq!(limbs_to_be(&rl).to_vec(), hex(&r["R"]), "vector {n} r");
-            let got = ecdsa_s_exec(&limbs_from_be(&d, 0), &reduce_n(&h, 0), &limbs_from_be(&k, 0), &rl).0;
+            let got = ecdsa_s_exec(&limbs_from_be(&d, 0), &reduce_n(&h, 0), &limbs_from_be(&k, 0), &rl, Tracked::assume_new()).0;
             assert_eq!(limbs_to_be(&got).to_vec(), hex(&r["S"]), "vector {n} s");
             let mut q = vec![4u8];
             q.extend(hex(&r["Qx"]));
             q.extend(hex(&r["Qy"]));
-            assert_eq!(crate::p256::p256_public_key(&d).0.map(|p| p.to_vec()), Some(q), "vector {n} Q");
+            assert_eq!(crate::p256::p256_public_key(&d, Tracked::assume_new()).0.map(|p| p.to_vec()), Some(q), "vector {n} Q");
             n += 1;
         }
         assert_eq!(n, 15);

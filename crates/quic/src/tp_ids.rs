@@ -115,8 +115,7 @@ impl Words {
             r@ == Seq::<u64>::empty(),
             old(bud).n() - final(bud).n() <= 1 + W_CHUNKS,
     {
-        tick(Tracked(bud), 1 + W_CHUNKS as u64);
-        let r = Words { outer: CapVec::new(W_CHUNKS), len: 0 };
+        let r = Words { outer: CapVec::with_slots_b(W_CHUNKS, Tracked(bud)), len: 0 };
         assert(r@ =~= Seq::<u64>::empty());
         r
     }
@@ -150,7 +149,7 @@ impl Words {
         }
         tick(Tracked(bud), 3);
         let j = i / W_CHUNK;
-        let mut c = self.outer.replace(j, CapVec::new(0));
+        let mut c = self.outer.replace(j, CapVec::empty());
         c.set(i % W_CHUNK, x);
         let ghost c1 = c;
         let _ = self.outer.replace(j, c);
@@ -228,8 +227,8 @@ impl Words {
         let ghost o = self.outer@;
         if self.len % W_CHUNK == 0 {
             // the new chunk's allocation and zero-fill (ruling R8), then the push
-            tick(Tracked(bud), 4 + W_CHUNK as u64);
-            let mut c = CapVec::new(W_CHUNK);
+            tick(Tracked(bud), 3);
+            let mut c = CapVec::with_slots_b(W_CHUNK, Tracked(bud));
             c.push(x);
             self.outer.push(c);
         } else {
@@ -602,6 +601,17 @@ impl IdSet {
         &&& self.w.wf()
         &&& self.w@.len() % 2 == 0
         &&& tree_ok(nodes(self.w@), self.dep@)
+    }
+
+    /// Frees the set: its chunks, a tick each, and the list of them.
+    pub fn free(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            old(bud).n() >= W_CHUNKS + 1,
+        ensures
+            old(bud).n() - final(bud).n() <= W_CHUNKS + 1,
+    {
+        self.w.outer.free(Tracked(bud));
     }
 
     /// The bytes the set holds.

@@ -2,6 +2,7 @@
 //! against the final size (§4.5) and the stream data limit we sent (§4.1). A frame records and
 //! buffers its bytes; delivery is its own input (`Deliver { max }`, 9b2 D12), which hands over at
 //! most `max` contiguous bytes as one event, so no call delivers more than it is given.
+use byteq::list::List;
 use vstd::prelude::*;
 use byteq::budget::{tick, Budget};
 use crate::codes::*;
@@ -2146,85 +2147,6 @@ impl RecvStream {
         }
     }
 
-    /// A STREAM frame's `offset`, `data` and FIN bit, with `conn_room` bytes of connection
-    /// credit left: recorded and buffered, nothing delivered (`deliver` hands bytes over, D12).
-    /// `Ok(n)`: the stream consumed `n` more bytes of connection credit. Costs the buffer's insert,
-    /// `O(d + PAGE)`, plus the ring's slot vector on the stream's first byte.
-    pub fn on_data(&mut self, off: u64, data: &[u8], fin: bool, conn_room: u64) -> (r: (
-        Result<u64, u64>,
-        Ghost<nat>,
-    ))
-        requires
-            old(self).wf(),
-            off + data@.len() <= VARINT_MAX,
-        ensures
-            final(self).id_spec() == old(self).id_spec(),
-            final(self).window_spec() == old(self).window_spec(),
-            final(self).wf(),
-            final(self).emitted() == old(self).emitted(),
-            ({
-                let t2 = old(self).trace().push(
-                    SpecRecvIn::Data { off: off as nat, data: data@, fin },
-                );
-                let s1 = old(self).rfc();
-                let s2 = rfc_recv(old(self).id_spec(), old(self).window_spec(), t2);
-                &&& s2.err matches Some(c) ==> r.0 == Err::<u64, u64>(c) && *final(self) == *old(self)
-                &&& (s2.err is None && counted(s2) - counted(s1) > conn_room) ==> r.0 == Err::<
-                    u64,
-                    u64,
-                >(FLOW_CONTROL_ERROR) && *final(self) == *old(self)
-                &&& (s2.err is None && counted(s2) - counted(s1) <= conn_room) ==> {
-                    &&& r.0 == Ok::<u64, u64>((counted(s2) - counted(s1)) as u64)
-                    &&& final(self).trace() == t2
-                }
-            }),
-            final(self).stop_code() == old(self).stop_code(),
-            final(self).pending_stop_spec() == if final(self).rfc().state is DataRecvd {
-                None
-            } else {
-                old(self).pending_stop_spec()
-            },
-            r.0 matches Err(c) ==> recv_allowed_err(
-                old(self).window_spec(),
-                old(self).trace(),
-                off as nat,
-                data@.len(),
-                fin,
-                conn_room as nat,
-                c,
-            ),
-            final_size_trigger(old(self).trace(), off as nat + data@.len(), fin) ==> r.0 == Err::<u64, u64>(
-                FINAL_SIZE_ERROR,
-            ),
-            (flow_trigger(old(self).window_spec(), old(self).trace(), off as nat + data@.len(), fin, conn_room as nat)
-                && !final_size_trigger(old(self).trace(), off as nat + data@.len(), fin)) ==> r.0 == Err::<
-                u64,
-                u64,
-            >(FLOW_CONTROL_ERROR),
-            r.1@ <= (c_ri() + 1) * (data@.len() + 2 * PAGE) + NP_MAX,
-    {
-        let ghost t2 = self.trace@.push(SpecRecvIn::Data { off: off as nat, data: data@, fin });
-        proof {
-            lemma_recv_push(self.id, self.credit.window_spec(), self.trace@, SpecRecvIn::Data {
-                off: off as nat,
-                data: data@,
-                fin,
-            });
-        }
-        let n_new = match self.data_gate(off, data, fin, conn_room) {
-            Ok(n) => n,
-            Err(c) => {
-                return (Err(c), Ghost(0));
-            },
-        };
-        if self.is_terminal() {
-            self.trace = Ghost(t2);
-            return (Ok(0), Ghost(0));
-        }
-        let c = self.data_buffer(off, data, fin);
-        (Ok(n_new), c)
-    }
-
     /// `on_data`'s flow-control and final-size half: the error the frame raises, else the
     /// connection credit it consumes (split from `on_data` for the rlimit).
     #[verifier::spinoff_prover]
@@ -2335,343 +2257,16 @@ impl RecvStream {
         Ok(n_new)
     }
 
-    /// `on_data`'s buffering half: the frame passed `data_gate` and the stream is not terminal;
-    /// its bytes go to the buffer, and the state follows the final size (split from `on_data`
-    /// for the rlimit).
-    #[verifier::spinoff_prover]
-    fn data_buffer(&mut self, off: u64, data: &[u8], fin: bool) -> (c: Ghost<nat>)
-        requires
-            old(self).wf(),
-            off + data@.len() <= VARINT_MAX,
-            !terminal(old(self).rfc().state),
-            recv_data(old(self).id_spec(), old(self).rfc(), off as nat, data@, fin).err is None,
-        ensures
-            final(self).id_spec() == old(self).id_spec(),
-            final(self).window_spec() == old(self).window_spec(),
-            final(self).wf(),
-            final(self).trace() == old(self).trace().push(
-                SpecRecvIn::Data { off: off as nat, data: data@, fin },
-            ),
-            final(self).emitted() == old(self).emitted(),
-            final(self).stop_code() == old(self).stop_code(),
-            final(self).pending_stop_spec() == if final(self).rfc().state is DataRecvd {
-                None
-            } else {
-                old(self).pending_stop_spec()
-            },
-            c@ <= (c_ri() + 1) * (data@.len() + 2 * PAGE) + NP_MAX,
-    {
-        let ghost t2 = self.trace@.push(SpecRecvIn::Data { off: off as nat, data: data@, fin });
-        proof {
-            lemma_recv_push(self.id, self.credit.window_spec(), self.trace@, SpecRecvIn::Data {
-                off: off as nat,
-                data: data@,
-                fin,
-            });
-            self.credit.lemma_wf();
-            self.lemma_wf();
-        }
-        let end = off + data.len() as u64;
-        let fs = if fin {
-            Some(end)
-        } else {
-            self.final_size
-        };
-        let high = if end > self.high {
-            end
-        } else {
-            self.high
-        };
-        let mut re = match self.re.take() {
-            Some(r) => r,
-            None => Reassembly::new(0),  // unreachable: `re` is Some unless ResetRead
-        };
-        proof {
-            re.lemma_wf();
-        }
-        let Ghost(c) = re.insert(off, data);
-        let ghost s2 = rfc_recv(self.id, self.credit.window_spec(), t2);
-        let done = match fs {
-            Some(f) => re.complete_to(f),
-            None => false,
-        };
-        let st = if done {
-            RecvState::DataRecvd
-        } else if fs.is_some() {
-            RecvState::SizeKnown
-        } else {
-            RecvState::Recv
-        };
-        self.re = Some(re);
-        self.state = st;
-        self.high = high;
-        self.final_size = fs;
-        self.trace = Ghost(t2);
-        proof {
-            assert(self.wf());
-        }
-        Ghost(c)
-    }
-
-    /// Hands at most `max` contiguous bytes to `ev` as one `Data` event, with the FIN once delivery
-    /// reaches the final size (D12's `Deliver`); returns the bytes delivered. Nothing while an event of the stream is
-    /// queued (EVCAP-R4); the bytes return their credit when the application takes them (`take`). No error path. Costs the buffer's pop, `O(max +
-    /// max/PAGE)`, and one event.
-    #[verifier::spinoff_prover]
-    pub fn deliver(&mut self, max: u64, ev: &mut Vec<StreamEvent>) -> (r: (u64, Ghost<nat>))
-        requires
-            old(self).wf(),
-        ensures
-            final(self).id_spec() == old(self).id_spec(),
-            final(self).window_spec() == old(self).window_spec(),
-            final(self).wf(),
-            ({
-                let t2 = old(self).trace().push(SpecRecvIn::Deliver { max: max as nat });
-                let s1 = old(self).rfc();
-                let s2 = rfc_recv(old(self).id_spec(), old(self).window_spec(), t2);
-                &&& final(self).trace() == t2
-                &&& event_views(final(ev)@) == event_views(old(ev)@) + s2.events.skip(
-                    s1.events.len() as int,
-                )
-                &&& r.0 == s2.delivered - s1.delivered
-            }),
-            final(self).stop_code() == old(self).stop_code(),
-            final(self).pending_stop_spec() == if terminal(final(self).rfc().state) {
-                None
-            } else {
-                old(self).pending_stop_spec()
-            },
-            r.1@ <= c_rd() * (max + max as nat / (PAGE as nat) + 2) + 1,
-    {
-        hide(recv_inv);
-        hide(recv_events_ok);
-        hide(data_of);
-        hide(rfc_received);
-        hide(rfc_prefix);
-        let ghost t2 = self.trace@.push(SpecRecvIn::Deliver { max: max as nat });
-        let ghost s1 = self.rfc();
-        proof {
-            lemma_deliver_fields(self.id, s1, max as nat);
-            lemma_recv_push(self.id, self.credit.window_spec(), self.trace@, SpecRecvIn::Deliver {
-                max: max as nat,
-            });
-            self.credit.lemma_wf();
-        }
-        if self.is_terminal() || self.pend > 0 {
-            self.trace = Ghost(t2);
-            proof {
-                assert(rfc_recv(self.id, self.credit.window_spec(), t2).events.skip(
-                    s1.events.len() as int,
-                ) =~= Seq::<SpecStreamEvent>::empty());
-                assert(event_views(ev@) =~= event_views(ev@) + Seq::<SpecStreamEvent>::empty());
-            }
-            return (0, Ghost(0));
-        }
-        let mut re = match self.re.take() {
-            Some(r) => r,
-            None => Reassembly::new(0),  // unreachable: `re` is Some unless ResetRead
-        };
-        proof {
-            re.lemma_wf();
-        }
-        let delivered = re.base_exec();
-        let (out, Ghost(c)) = re.pop(max);
-        let n = re.base_exec();
-        let done = match self.state {
-            RecvState::DataRecvd => match self.final_size {
-                Some(f) => f == n,
-                None => false,
-            },
-            _ => false,
-        };
-        let ghost s2 = rfc_recv(self.id, self.credit.window_spec(), t2);
-        proof {
-            let m = rfc_received(s1.ins);
-            lemma_contiguous_exists(m);
-            lemma_prefix_sub(m, delivered as nat, n as nat, rfc_contiguous(m));
-        }
-        let ghost old_ev = ev@;
-        if n > delivered || done {
-            ev.push(StreamEvent::Data { id: self.id, data: out, fin: done });
-            self.pend = 1;
-            proof {
-                assert(ev@ =~= old_ev.push(ev@.last()));
-                assert(event_views(ev@) =~= event_views(old_ev).push(ev@.last()@));
-                assert(s2.events.skip(s1.events.len() as int) =~= seq![s2.events.last()]);
-            }
-        } else {
-            proof {
-                assert(s2.events.skip(s1.events.len() as int) =~= Seq::<SpecStreamEvent>::empty());
-                assert(event_views(ev@) =~= event_views(ev@) + Seq::<SpecStreamEvent>::empty());
-            }
-        }
-        proof {
-            lemma_polled_split(self.id, s1);
-            lemma_recv_inv(self.id, self.credit.window_spec(), t2);
-            if s2.events.len() > s1.events.len() {
-                assert(s2.events =~= s1.events.push(s2.events.last()));
-                lemma_queued_push(s1, s2, s2.events.last());
-            }
-        }
-        // H34F-R15: the bytes return their credit when the application takes them (`take`).
-        self.unpolled = self.unpolled + (n - delivered);
-        self.re = Some(re);
-        if done {
-            self.state = RecvState::DataRead;
-        }
-        self.trace = Ghost(t2);
-        self.emitted = Ghost(s2.events);
-        proof {
-            assert(self.wf());
-        }
-        (n - delivered, Ghost(c + 1))
-    }
-
-    /// A RESET_STREAM frame's error code and final size, with `conn_room` bytes of connection
-    /// credit left. `Ok(n)`: the stream consumed `n` more bytes of connection credit. A reset drops
-    /// the buffer: at most `c_rfree()` buffers freed.
-    pub fn on_reset(
-        &mut self,
-        code: u64,
-        final_size: u64,
-        conn_room: u64,
-        ev: &mut Vec<StreamEvent>,
-    ) -> (r: (Result<u64, u64>, Ghost<nat>))
-        requires
-            old(self).wf(),
-        ensures
-            final(self).id_spec() == old(self).id_spec(),
-            final(self).window_spec() == old(self).window_spec(),
-            final(self).wf(),
-            ({
-                let t2 = old(self).trace().push(
-                    SpecRecvIn::Reset { code, final_size: final_size as nat },
-                );
-                let s1 = old(self).rfc();
-                let s2 = rfc_recv(old(self).id_spec(), old(self).window_spec(), t2);
-                &&& s2.err matches Some(c) ==> r.0 == Err::<u64, u64>(c) && *final(self) == *old(self)
-                    && final(ev)@ == old(ev)@
-                &&& (s2.err is None && counted(s2) - counted(s1) > conn_room) ==> r.0 == Err::<
-                    u64,
-                    u64,
-                >(FLOW_CONTROL_ERROR) && *final(self) == *old(self) && final(ev)@ == old(ev)@
-                &&& (s2.err is None && counted(s2) - counted(s1) <= conn_room) ==> {
-                    &&& r.0 == Ok::<u64, u64>((counted(s2) - counted(s1)) as u64)
-                    &&& final(self).trace() == t2
-                    &&& event_views(final(ev)@) == event_views(old(ev)@) + s2.events.skip(
-                        s1.events.len() as int,
-                    )
-                }
-            }),
-            final(self).stop_code() == old(self).stop_code(),
-            final(self).pending_stop_spec() == if terminal(final(self).rfc().state) {
-                None
-            } else {
-                old(self).pending_stop_spec()
-            },
-            // The errors are RFC 9000's, both ways: a RESET_STREAM is judged as a FIN at its Final Size.
-            r.0 matches Err(c) ==> recv_allowed_err(
-                old(self).window_spec(),
-                old(self).trace(),
-                final_size as nat,
-                0,
-                true,
-                conn_room as nat,
-                c,
-            ),
-            final_size_trigger(old(self).trace(), final_size as nat, true) ==> r.0 == Err::<u64, u64>(
-                FINAL_SIZE_ERROR,
-            ),
-            (flow_trigger(old(self).window_spec(), old(self).trace(), final_size as nat, true, conn_room as nat)
-                && !final_size_trigger(old(self).trace(), final_size as nat, true)) ==> r.0 == Err::<u64, u64>(
-                FLOW_CONTROL_ERROR,
-            ),
-            // Reset: nothing stays buffered; ignored in "Data Recvd", whose bytes are still delivered.
-            r.0 is Ok && !(old(self).rfc().state is DataRecvd) ==> final(self).buffered_len_spec() == 0,
-            r.1@ <= c_rfree(),
-    {
-        let ghost t2 = self.trace@.push(
-            SpecRecvIn::Reset { code, final_size: final_size as nat },
-        );
-        let ghost s1 = self.rfc();
-        proof {
-            lemma_recv_push(self.id, self.credit.window_spec(), self.trace@, SpecRecvIn::Reset {
-                code,
-                final_size: final_size as nat,
-            });
-            self.credit.lemma_wf();
-            self.lemma_wf();
-            lemma_reset_err_rfc(
-                self.id_spec(),
-                self.window_spec(),
-                self.trace(),
-                code,
-                final_size as nat,
-                conn_room as nat,
-            );
-        }
-        let changed = match self.final_size {
-            Some(f) => f != final_size,
-            None => false,
-        };
-        // §4.5 (cited at `on_data`): a changed final size, or one below data received.
-        if changed || final_size < self.high {
-            return (Err(FINAL_SIZE_ERROR), Ghost(0));
-        }
-        if final_size > self.credit.limit() {
-            return (Err(FLOW_CONTROL_ERROR), Ghost(0));
-        }
-        let ignored = match self.state {
-            RecvState::DataRecvd | RecvState::DataRead | RecvState::ResetRead => true,
-            _ => false,
-        };
-        if ignored {
-            //= https://www.rfc-editor.org/rfc/rfc9000#section-3.2
-            //# A RESET_STREAM signal might be suppressed or withheld
-            //# if stream data is completely received and is buffered to be read by
-            //# the application.
-            self.trace = Ghost(t2);
-            proof {
-                assert(rfc_recv(self.id, self.credit.window_spec(), t2).events.skip(
-                    s1.events.len() as int,
-                ) =~= Seq::<SpecStreamEvent>::empty());
-                assert(event_views(ev@) =~= event_views(ev@) + Seq::<SpecStreamEvent>::empty());
-            }
-            return (Ok(0), Ghost(0));
-        }
-        let n_new = final_size - self.counted_exec();
-        if n_new > conn_room {
-            return (Err(FLOW_CONTROL_ERROR), Ghost(0));
-        }
-        let ghost s2 = rfc_recv(self.id, self.credit.window_spec(), t2);
-        let ghost old_ev = ev@;
-        ev.push(StreamEvent::Reset { id: self.id, code });
-        proof {
-            lemma_recv_inv(self.id, self.credit.window_spec(), t2);
-            lemma_queued_push(s1, s2, StreamEvent::Reset { id: self.id, code }@);
-            assert(s2.events == s1.events.push(StreamEvent::Reset { id: self.id, code }@));
-        }
-        self.pend = self.pend + 1;
-        proof {
-            assert(ev@ =~= old_ev.push(ev@.last()));
-            assert(event_views(ev@) =~= event_views(old_ev).push(ev@.last()@));
-            assert(s2.events.skip(s1.events.len() as int) =~= seq![s2.events.last()]);
-        }
-        self.re = None;
-        self.state = RecvState::ResetRead;
-        self.high = final_size;
-        self.final_size = Some(final_size);
-        self.trace = Ghost(t2);
-        self.emitted = Ghost(s2.events);
-        (Ok(n_new), Ghost(c_rfree()))
-    }
 }
 
-// ---- The budget forms (FD-7, T17-template.md): each `NAME_b` is `NAME` with its ghost cost replaced by ticks on
-// `bud`; the old fns above stay for the callers that have not converted.
+// ---- The ops on the budget (FD-7): each ticks its cost on `bud`.
 
 impl RecvStream {
-    pub fn on_data_b(&mut self, off: u64, data: &[u8], fin: bool, conn_room: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<u64, u64>)
+    /// A STREAM frame's `offset`, `data` and FIN bit, with `conn_room` bytes of connection
+    /// credit left: recorded and buffered, nothing delivered (`deliver` hands bytes over, D12).
+    /// `Ok(n)`: the stream consumed `n` more bytes of connection credit. Costs the buffer's insert,
+    /// `O(d + PAGE)`, plus the ring's slot vector on the stream's first byte.
+    pub fn on_data(&mut self, off: u64, data: &[u8], fin: bool, conn_room: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<u64, u64>)
         requires
             old(self).wf(),
             off + data@.len() <= VARINT_MAX,
@@ -2740,11 +2335,14 @@ impl RecvStream {
             self.trace = Ghost(t2);
             return Ok(0);
         }
-        self.data_buffer_b(off, data, fin, Tracked(bud));
+        self.data_buffer(off, data, fin, Tracked(bud));
         Ok(n_new)
     }
 
-    fn data_buffer_b(&mut self, off: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>)
+    /// `on_data`'s buffering half: the frame passed `data_gate` and the stream is not terminal;
+    /// its bytes go to the buffer, and the state follows the final size (split from `on_data`
+    /// for the rlimit).
+    fn data_buffer(&mut self, off: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             off + data@.len() <= VARINT_MAX,
@@ -2808,7 +2406,7 @@ impl RecvStream {
         } else {
             RecvState::Recv
         };
-        self.re = Some(re);
+        byteq::drops::refill(&mut self.re, Some(re));
         self.state = st;
         self.high = high;
         self.final_size = fs;
@@ -2818,8 +2416,12 @@ impl RecvStream {
         }
     }
 
+    /// Hands at most `max` contiguous bytes to `ev` as one `Data` event, with the FIN once delivery
+    /// reaches the final size (D12's `Deliver`); returns the bytes delivered. Nothing while an event of the stream is
+    /// queued (EVCAP-R4); the bytes return their credit when the application takes them (`take`). No error path. Costs the buffer's pop, `O(max +
+    /// max/PAGE)`, and one event.
     #[verifier::spinoff_prover]
-    pub fn deliver_b(&mut self, max: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
+    pub fn deliver(&mut self, max: u64, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
         requires
             old(self).wf(),
             old(bud).n() >= c_rd() * (max + max as nat / (PAGE as nat) + 2) + 1,
@@ -2878,7 +2480,7 @@ impl RecvStream {
             re.lemma_wf();
         }
         let delivered = re.base_exec();
-        let out = re.pop_b(max, Tracked(bud));
+        let out = re.pop(max, Tracked(bud));
         let n = re.base_exec();
         let done = match self.state {
             RecvState::DataRecvd => match self.final_size {
@@ -2918,7 +2520,7 @@ impl RecvStream {
         }
         // H34F-R15: the bytes return their credit when the application takes them (`take`).
         self.unpolled = self.unpolled + (n - delivered);
-        self.re = Some(re);
+        byteq::drops::refill(&mut self.re, Some(re));
         if done {
             self.state = RecvState::DataRead;
         }
@@ -2930,7 +2532,23 @@ impl RecvStream {
         n - delivered
     }
 
-    pub fn on_reset_b(&mut self, code: u64, final_size: u64, conn_room: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<u64, u64>)
+    /// Frees the receiving part, with what it buffers.
+    pub fn free(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            old(bud).n() >= crate::ring::c_rempty(),
+        ensures
+            old(bud).n() - final(bud).n() <= crate::ring::c_rempty(),
+    {
+        if let Some(re) = self.re {
+            re.free(Tracked(bud));
+        }
+    }
+
+    /// A RESET_STREAM frame's error code and final size, with `conn_room` bytes of connection
+    /// credit left. `Ok(n)`: the stream consumed `n` more bytes of connection credit. A reset drops
+    /// the buffer: at most `c_rfree()` buffers freed.
+    pub fn on_reset(&mut self, code: u64, final_size: u64, conn_room: u64, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<u64, u64>)
         requires
             old(self).wf(),
             old(bud).n() >= c_rfree(),
@@ -3052,11 +2670,9 @@ impl RecvStream {
             assert(event_views(ev@) =~= event_views(old_ev).push(ev@.last()@));
             assert(s2.events.skip(s1.events.len() as int) =~= seq![s2.events.last()]);
         }
-        self.re = None;
-        proof {
-            assert(c_rfree() == 4 * NP_MAX as nat + 1);
+        if let Some(re) = self.re.take() {
+            re.free(Tracked(bud));
         }
-        tick(Tracked(bud), 4 * NP_MAX as u64 + 1);
         self.state = RecvState::ResetRead;
         self.high = final_size;
         self.final_size = Some(final_size);

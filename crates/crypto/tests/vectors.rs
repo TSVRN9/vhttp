@@ -1,12 +1,15 @@
+#[path = "common/hkdf.rs"]
+mod hkdf5869;
+use hkdf5869::{hkdf_expand, hkdf_extract};
 mod vecdata;
 use crypto::ecdsa::serialize_ecdsa_der;
 use crypto::gcm::{aes128_gcm_open, aes128_gcm_seal};
-use crypto::hkdf::{hkdf_expand, hkdf_extract};
 use crypto::hmac::hmac_sha256;
 use crypto::p256::{p256_ecdh, p256_public_key};
 use crypto::sha256::sha256;
 use vecdata::*;
 use std::collections::BTreeSet;
+use vstd::prelude::Tracked;
 
 fn cat(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()
@@ -45,7 +48,7 @@ fn sources_match() {
         let f: Vec<&str> = line.split_whitespace().collect();
         assert_eq!(f.len(), 4, "{line}");
         let bytes = std::fs::read(format!("{root}/{}", f[1])).unwrap();
-        assert_eq!(hx(&sha256(&bytes)), f[0], "{}", f[1]);
+        assert_eq!(hx(&sha256(&bytes, Tracked::assume_new())), f[0], "{}", f[1]);
         assert!(listed.insert(f[1].to_string()), "listed twice: {}", f[1]);
     }
     let mut present = BTreeSet::new();
@@ -68,7 +71,7 @@ fn sources_match() {
 fn sha_file(rel: &str, want: usize) {
     let mut n = 0;
     for r in rsp_records(&data(rel)).iter().filter(|r| r.contains_key("Len")) {
-        assert_eq!(hx(&sha256(&msg_by_len(r))), r["MD"], "{rel} Len {}", r["Len"]);
+        assert_eq!(hx(&sha256(&msg_by_len(r), Tracked::assume_new())), r["MD"], "{rel} Len {}", r["Len"]);
         n += 1;
     }
     assert_eq!(n, want);
@@ -92,7 +95,7 @@ fn cavp_sha256_monte() {
     for r in recs.iter().filter(|r| r.contains_key("MD")) {
         let mut md = [seed.clone(), seed.clone(), seed.clone()];
         for _ in 3..1003 {
-            let next = sha256(&cat(&[&md[0], &md[1], &md[2]])).to_vec();
+            let next = sha256(&cat(&[&md[0], &md[1], &md[2]]), Tracked::assume_new()).to_vec();
             md = [md[1].clone(), md[2].clone(), next];
         }
         seed = md[2].clone();
@@ -109,7 +112,7 @@ fn cavp_hmac() {
         let t: usize = r["Tlen"].parse().unwrap();
         let k = hex(&r["Key"]);
         assert_eq!(k.len(), r["Klen"].parse::<usize>().unwrap());
-        assert_eq!(hx(&hmac_sha256(&k, &hex(&r["Msg"]))[..t]), r["Mac"], "Count {}", r["Count"]);
+        assert_eq!(hx(&hmac_sha256(&k, &hex(&r["Msg"]), Tracked::assume_new())[..t]), r["Mac"], "Count {}", r["Count"]);
         n += 1;
     }
     assert_eq!(n, 225);
@@ -121,7 +124,7 @@ fn wycheproof_hmac() {
     for (g, t) in wp("wycheproof/hmac_sha256_test.json") {
         let tag = hex(t.get("tag").str());
         assert_eq!(tag.len() as i64, g.get("tagSize").num() / 8);
-        let got = hmac_sha256(&hex(t.get("key").str()), &hex(t.get("msg").str()));
+        let got = hmac_sha256(&hex(t.get("key").str()), &hex(t.get("msg").str()), Tracked::assume_new());
         let eq = got[..tag.len()] == tag[..];
         match t.get("result").str() {
             "valid" => { assert!(eq, "tcId {}", t.get("tcId").num()); v += 1 }
@@ -162,7 +165,7 @@ fn cavp_gcm_encrypt() {
     let mut n = 0;
     for r in rsp_records(&data("nist/gcmEncryptExtIV128.rsp")).iter().filter(|r| gcm_filter(r)) {
         let want = cat(&[&hex(&r["CT"]), &hex(&r["Tag"])]);
-        let got = aes128_gcm_seal(&hex(&r["Key"]), &hex(&r["IV"]), &hex(&r["AAD"]), &hex(&r["PT"]));
+        let got = aes128_gcm_seal(&hex(&r["Key"]), &hex(&r["IV"]), &hex(&r["AAD"]), &hex(&r["PT"]), Tracked::assume_new());
         assert_eq!(got, want, "Count {}", r["Count"]);
         n += 1;
     }
@@ -174,7 +177,7 @@ fn cavp_gcm_decrypt() {
     let (mut n, mut fail) = (0, 0);
     for r in rsp_records(&data("nist/gcmDecrypt128.rsp")).iter().filter(|r| gcm_filter(r)) {
         let ct = cat(&[&hex(&r["CT"]), &hex(&r["Tag"])]);
-        let got = aes128_gcm_open(&hex(&r["Key"]), &hex(&r["IV"]), &hex(&r["AAD"]), &ct);
+        let got = aes128_gcm_open(&hex(&r["Key"]), &hex(&r["IV"]), &hex(&r["AAD"]), &ct, Tracked::assume_new());
         if r.contains_key("FAIL") {
             assert_eq!(got, None, "Count {}", r["Count"]);
             fail += 1;
@@ -199,12 +202,12 @@ fn wycheproof_gcm() {
         match t.get("result").str() {
             "valid" => {
                 let pt = hex(t.get("msg").str());
-                assert_eq!(aes128_gcm_seal(&key, &iv, &aad, &pt), ct, "tcId {id}");
-                assert_eq!(aes128_gcm_open(&key, &iv, &aad, &ct), Some(pt), "tcId {id}");
+                assert_eq!(aes128_gcm_seal(&key, &iv, &aad, &pt, Tracked::assume_new()), ct, "tcId {id}");
+                assert_eq!(aes128_gcm_open(&key, &iv, &aad, &ct, Tracked::assume_new()), Some(pt), "tcId {id}");
                 v += 1;
             }
             "invalid" => {
-                assert_eq!(aes128_gcm_open(&key, &iv, &aad, &ct), None, "tcId {id}");
+                assert_eq!(aes128_gcm_open(&key, &iv, &aad, &ct, Tracked::assume_new()), None, "tcId {id}");
                 i += 1;
             }
             r => panic!("result {r}"),
@@ -222,9 +225,9 @@ fn cavp_ecdh() {
     let mut n = 0;
     for r in rsp_records(&data("nist/KAS_ECC_CDH_PrimitiveTest.txt")).iter().filter(|r| r.get("section").map(|s| s == "P-256").unwrap_or(false) && r.contains_key("COUNT")) {
         let d = hex(&r["dIUT"]);
-        let z = p256_ecdh(&d, &pt65(&r["QCAVSx"], &r["QCAVSy"])).0;
+        let z = p256_ecdh(&d, &pt65(&r["QCAVSx"], &r["QCAVSy"]), Tracked::assume_new()).0;
         assert_eq!(z.map(|z| hx(&z)), Some(r["ZIUT"].clone()), "COUNT {}", r["COUNT"]);
-        assert_eq!(p256_public_key(&d).0.map(|p| p.to_vec()), Some(pt65(&r["QIUTx"], &r["QIUTy"])), "COUNT {}", r["COUNT"]);
+        assert_eq!(p256_public_key(&d, Tracked::assume_new()).0.map(|p| p.to_vec()), Some(pt65(&r["QIUTx"], &r["QIUTy"])), "COUNT {}", r["COUNT"]);
         n += 1;
     }
     assert_eq!(n, 25);
@@ -249,7 +252,7 @@ fn wycheproof_ecdh() {
         let id = t.get("tcId").num();
         let d = norm32(&hex(t.get("private").str()));
         let p = hex(t.get("public").str());
-        let got = p256_ecdh(&d, &p).0;
+        let got = p256_ecdh(&d, &p, Tracked::assume_new()).0;
         if p.len() == 65 && t.get("result").str() == "valid" {
             assert_eq!(got.map(|z| hx(&z)).as_deref(), Some(t.get("shared").str()), "tcId {id}");
             valid += 1;
@@ -285,7 +288,7 @@ fn wycheproof_ecdsa_der() {
         let sig = hex(t.get("sig").str());
         let (r, s) = der_rs(&sig);
         let mut out = Vec::new();
-        serialize_ecdsa_der(&cat(&[&r, &s]), &mut out);
+        serialize_ecdsa_der(&cat(&[&r, &s]), &mut out, Tracked::assume_new());
         assert_eq!(out, sig, "tcId {}", t.get("tcId").num());
         n += 1;
     }

@@ -53,22 +53,6 @@ pub proof fn lemma_bytes_update(s: Seq<SpecPending>, i: int, e: SpecPending)
     }
 }
 
-/// A prefix holds at most the whole's bytes.
-pub proof fn lemma_bytes_prefix_le(v: Seq<SpecPending>, k: int)
-    requires
-        0 <= k <= v.len(),
-    ensures
-        h3s_pending_bytes(v.take(k)) <= h3s_pending_bytes(v),
-    decreases v.len(),
-{
-    if k < v.len() {
-        lemma_bytes_prefix_le(v.drop_last(), k);
-        assert(v.drop_last().take(k) =~= v.take(k));
-    } else {
-        assert(v.take(k) =~= v);
-    }
-}
-
 /// Where entry `j` of the swapped queue came from.
 pub open spec fn pq_src(j: int, i: int, n: int) -> int {
     if j == i { n } else { j }
@@ -200,14 +184,14 @@ impl PendQ {
     /// An empty queue: every slot holds a blank entry.
     pub fn new(Tracked(b): Tracked<&mut Budget>) -> (r: PendQ)
         requires
-            old(b).n() >= 2 * H3S_PENDING_CAP,
+            old(b).n() >= 2 * H3S_PENDING_CAP + 1,
         ensures
             r.wf(),
             r.view() == Seq::<SpecPending>::empty(),
-            old(b).n() - final(b).n() <= 2 * H3S_PENDING_CAP,
+            old(b).n() - final(b).n() <= 2 * H3S_PENDING_CAP + 1,
     {
-        tick(Tracked(b), 2 * H3S_PENDING_CAP);
-        let mut entries: CapVec<PEntry> = CapVec::new(H3S_PENDING_CAP as usize);
+        let ghost n0 = b.n();
+        let mut entries: CapVec<PEntry> = CapVec::with_slots_b(H3S_PENDING_CAP as usize, Tracked(b));
         let mut i: usize = 0;
         while i < H3S_PENDING_CAP as usize
             invariant
@@ -215,8 +199,11 @@ impl PendQ {
                 entries.cap() == H3S_PENDING_CAP,
                 entries@.len() == i,
                 i <= H3S_PENDING_CAP,
+                n0 >= 2 * H3S_PENDING_CAP + 1,
+                n0 - b.n() == H3S_PENDING_CAP + 1 + i,
             decreases H3S_PENDING_CAP - i,
         {
+            tick(Tracked(b), 1);
             entries.push(PEntry { id: 0, data: Vec::new(), off: 0, fin: false });
             i += 1;
         }
@@ -255,14 +242,16 @@ impl PendQ {
         self.entries.index(t)
     }
 
-    pub fn find(&self, id: u64) -> (r: Option<usize>)
+    pub fn find(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
         requires
             self.wf(),
+            old(b).n() >= H3S_PENDING_CAP,
         ensures
             match r {
                 Some(i) => i < self.view().len() && self.view()[i as int].id == id,
                 None => forall|i: int| 0 <= i < self.view().len() ==> (#[trigger] self.view()[i]).id != id,
             },
+            old(b).n() - final(b).n() <= H3S_PENDING_CAP,
     {
         let n = self.len;
         let mut i: usize = 0;
@@ -270,10 +259,13 @@ impl PendQ {
             invariant
                 self.wf(),
                 n == self.view().len(),
-                i <= n,
+                i <= n <= H3S_PENDING_CAP,
+                old(b).n() - b.n() == i,
+                old(b).n() >= H3S_PENDING_CAP,
                 forall|k: int| 0 <= k < i ==> (#[trigger] self.view()[k]).id != id,
             decreases n - i,
         {
+            tick(Tracked(b), 1);
             if self.at(i).id == id {
                 return Some(i);
             }
@@ -306,45 +298,6 @@ impl PendQ {
             }
             assert(self.view() =~= v0.push(pq_pv(e)));
         }
-    }
-
-    /// The bytes the queue holds (a scan of the constant capacity).
-    pub fn bytes(&self) -> (r: usize)
-        requires
-            self.wf(),
-        ensures
-            r == h3s_pending_bytes(self.view()),
-    {
-        let n = self.len;
-        let mut k: usize = 0;
-        let mut s: usize = 0;
-        proof {
-            assert(self.view().take(0) =~= Seq::<SpecPending>::empty());
-        }
-        while k < n
-            invariant
-                self.wf(),
-                n == self.view().len(),
-                k <= n,
-                n <= H3S_PENDING_CAP,
-                s == h3s_pending_bytes(self.view().take(k as int)),
-                s <= H3S_PENDING_BYTES,
-            decreases n - k,
-        {
-            let l = self.at(k).data.len();
-            proof {
-                let v = self.view();
-                assert(v.take(k as int + 1).drop_last() =~= v.take(k as int));
-                assert(v.take(k as int + 1).last() == v[k as int]);
-                lemma_bytes_prefix_le(v, k as int + 1);
-            }
-            s = s + l;
-            k += 1;
-        }
-        proof {
-            assert(self.view().take(n as int) =~= self.view());
-        }
-        s
     }
 
     /// Entry `i` written up to `off`: the data stays whole.
@@ -404,9 +357,10 @@ impl PendQ {
     }
 
     /// Stream `id`'s entry removed (its writes are dropped: H34-R2): the back entry takes its place. The others stay.
-    pub fn remove_id(&mut self, id: u64)
+    pub fn remove_id(&mut self, id: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(b).n() >= H3S_PENDING_CAP,
             pq_ids_distinct(old(self).view()),
         ensures
             final(self).wf(),
@@ -420,8 +374,9 @@ impl PendQ {
                 ),
             !pq_has(old(self).view(), id) ==> final(self).view() == old(self).view(),
             h3s_pending_bytes(final(self).view()) <= h3s_pending_bytes(old(self).view()),
+            old(b).n() - final(b).n() <= H3S_PENDING_CAP,
     {
-        let found = self.find(id);
+        let found = self.find(id, Tracked(b));
         let i = match found {
             Some(i) => i,
             None => {

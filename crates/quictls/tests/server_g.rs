@@ -13,7 +13,7 @@ use quic::frame::Frame;
 use quic::header::{parse_long_header, Header, LongType};
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
-use quic::protect::{open_datagram, protect};
+use quic::protect::{open_datagram_b, protect};
 use quic::tp::parse_transport_params;
 use quictls::keys::initial_keys;
 use quictls::glue::Rand;
@@ -47,7 +47,7 @@ fn cr(offset: usize, data: &[u8]) -> Frame {
 /// A client Initial to `dcid` from `scid`, pn length 4, padded to exactly `len` bytes, under the
 /// Initial keys of `dcid`.
 fn pkt(dcid: &[u8], scid: &[u8], pn: u64, frames: impl Fn() -> Vec<Frame>, len: usize) -> Vec<u8> {
-    let k = initial_keys(dcid).rx;
+    let k = initial_keys(dcid, Tracked::assume_new()).rx;
     let mut padding = 0;
     loop {
         let p = OutPacket {
@@ -56,12 +56,12 @@ fn pkt(dcid: &[u8], scid: &[u8], pn: u64, frames: impl Fn() -> Vec<Frame>, len: 
             scid: scid.to_vec(),
             pn,
             pn_len: 4,
-            frames: frames(),
+            frames: frames().into(),
             padding,
             spin: false,
         };
         let mut v = Vec::new();
-        protect(&p, &k, &mut v);
+        protect(&p, &k, &mut v, Tracked::assume_new());
         if v.len() == len {
             return v;
         }
@@ -102,13 +102,13 @@ fn id(_: &mut Vec<(u16, Vec<u8>)>) {}
 /// The server's Initial packets in `out`, under S1's Initial keys (a Handshake packet is dropped
 /// for lack of keys).
 fn open_pkts(out: &[u8]) -> Vec<PlainPacket> {
-    let ik = initial_keys(&qc::S1);
-    let rx = open_datagram(out, &[Some(KeyPair { rx: ik.tx, tx: ik.rx }), None, None], &[None; 3]);
+    let ik = initial_keys(&qc::S1, Tracked::assume_new());
+    let rx = open_datagram_b(out, &[Some(KeyPair { rx: ik.tx, tx: ik.rx }), None, None], &[None; 3], Tracked::assume_new());
     assert!(rx.error.is_none(), "error {:?}", rx.error);
     for p in &rx.packets {
         assert_eq!(p.kind, PacketKind::Initial);
     }
-    rx.packets
+    rx.packets.into_vec()
 }
 
 fn open(out: &[u8]) -> Vec<Frame> {
@@ -190,7 +190,7 @@ fn a2_closes_0x178() {
 fn curl_scid() -> Vec<u8> {
     let (_, e) = tc::split_ch(tc::CURL_CH);
     let tp = &e.iter().find(|(t, _)| *t == 0x39).unwrap().1;
-    parse_transport_params(tp, true).0.unwrap().initial_source_connection_id.unwrap()
+    parse_transport_params(tp, true, Tracked::assume_new()).0.unwrap().initial_source_connection_id.unwrap()
 }
 
 /// CURL_CH's 192-byte CRYPTO frames (the last 188), by index.
@@ -230,7 +230,7 @@ fn curl_hrr() -> QuicServer {
     let out = tx(&mut s, 10).expect("a datagram").1;
     let ps = open_pkts(&out);
     assert_eq!(ps.len(), 1);
-    assert_eq!(crypto_data(&ps[0].frames), vec![(0, qc::hex(HRR))]);
+    assert_eq!(crypto_data(&ps[0].frames.clone().into_vec()), vec![(0, qc::hex(HRR))]);
     assert_eq!(key_slots(&s), [true, false, false]);
     assert_eq!(phase(&s), Phase::Open);
     s
@@ -286,7 +286,7 @@ fn flight() -> QuicServer {
         sh |= crypto_data(&open(o)).iter().any(|(off, d)| *off == 0 && is_server_hello(d));
         let mut i = 0;
         while i < o.len() {
-            match parse_long_header(&o[i..]).0 {
+            match parse_long_header(&o[i..], vstd::prelude::Tracked::assume_new()) {
                 Some(Header::Long { ty, dcid, packet_end, .. }) => {
                     hs |= ty == LongType::Handshake && dcid == qc::C1;
                     i += packet_end;

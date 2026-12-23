@@ -52,7 +52,7 @@ fn rfc9001_a4_tag() {
     w.extend_from_slice(&SCID);
     w.extend_from_slice(b"token");
     let want = [0x04, 0xa2, 0x65, 0xba, 0x2e, 0xff, 0x4d, 0x82, 0x90, 0x58, 0xfb, 0x3f, 0x0f, 0x24, 0x96, 0xba];
-    assert_eq!(integrity_tag(&w).0, want);
+    assert_eq!(integrity_tag(&w, Tracked::assume_new()).0, want);
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn retry_layout_and_size() {
     // Far under three times the 1200-byte Initial it answers (RFC 9000 §8.1).
     assert_eq!(p.len(), 7 + 5 + 8 + (8 + 1 + 8 + 1 + 19 + 32) + 16);
     // Our own parser reads no server packet of this type, and never answers one.
-    assert!(!matches!(parse_long_header(&p).0, Some(Header::Long { .. })));
+    assert!(!matches!(parse_long_header(&p, vstd::prelude::Tracked::assume_new()), Some(Header::Long { .. })));
 }
 
 #[test]

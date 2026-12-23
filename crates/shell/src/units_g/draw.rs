@@ -3,14 +3,12 @@
 //! from the pool's spares, at most `DRAW_K` of them; when they run out the pool is `starved` and the unit is deferred.
 use vstd::prelude::*;
 
-#[cfg(verus_keep_ghost)]
-use super::costs::x_rt;
-#[cfg(verus_keep_ghost)]
-use super::costs::lemma_route_size;
+#[allow(unused_imports)]
+use super::costs::*;
 use crate::io::RAND_POOL;
 #[allow(unused_imports)]
 use crate::theorem::*;
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
 use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
@@ -57,12 +55,14 @@ proof fn lemma_ranges_apart(i: int, j: int)
 }
 
 /// The 8 bytes at `x` and at `y` are equal.
-fn same8(p: &[u8; RAND_POOL], x: usize, y: usize) -> (r: bool)
+fn same8(p: &[u8; RAND_POOL], x: usize, y: usize, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     requires
         x + 8 <= RAND_POOL,
         y + 8 <= RAND_POOL,
+        old(b).n() >= 8,
     ensures
         r == (p@.subrange(x as int, x + 8) == p@.subrange(y as int, y + 8)),
+        old(b).n() - final(b).n() <= 8,
 {
     let mut m: usize = 0;
     while m < 8
@@ -71,8 +71,11 @@ fn same8(p: &[u8; RAND_POOL], x: usize, y: usize) -> (r: bool)
             x + 8 <= RAND_POOL,
             y + 8 <= RAND_POOL,
             forall|k: int| #![trigger p@[x + k]] 0 <= k < m ==> p@[x + k] == p@[y + k],
+            old(b).n() >= 8,
+            old(b).n() - b.n() == m,
         decreases 8 - m,
     {
+        tick(Tracked(b), 1);
         if p[x + m] != p[y + m] {
             proof {
                 assert(p@.subrange(x as int, x + 8)[m as int] != p@.subrange(y as int, y + 8)[m as int]);
@@ -91,10 +94,12 @@ fn same8(p: &[u8; RAND_POOL], x: usize, y: usize) -> (r: bool)
 }
 
 /// The 8 bytes at `x` are `od`.
-fn is_od(p: &[u8; RAND_POOL], x: usize, od: &Option<Vec<u8>>) -> (r: bool)
+fn is_od(p: &[u8; RAND_POOL], x: usize, od: &Option<Vec<u8>>, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     requires
         x + 8 <= RAND_POOL,
+        old(b).n() >= 8,
     ensures
+        old(b).n() - final(b).n() <= 8,
         r == (od_view(*od) == Some(p@.subrange(x as int, x + 8))),
 {
     match od {
@@ -114,8 +119,11 @@ fn is_od(p: &[u8; RAND_POOL], x: usize, od: &Option<Vec<u8>>) -> (r: bool)
                     v@.len() == 8,
                     od_view(*od) == Some(v@),
                     forall|k: int| #![trigger v@[k]] 0 <= k < m ==> v@[k] == p@[x + k],
+                    old(b).n() >= 8,
+                    old(b).n() - b.n() == m,
                 decreases 8 - m,
             {
+                tick(Tracked(b), 1);
                 if v[m] != p[x + m] {
                     proof {
                         assert(v@[m as int] != p@.subrange(x as int, x + 8)[m as int]);
@@ -143,10 +151,10 @@ fn in_table<R: RouteApi>(p: &[u8; RAND_POOL], x: usize, route: &R, Tracked(b): T
     requires
         x + 8 <= RAND_POOL,
         route.wf(),
-        old(b).n() >= x_rt(),
+        old(b).n() >= x_rt() - ROUTE_STEPS + 8,
     ensures
         r == (find_key(route.view().cids, p@.subrange(x as int, x + 8)) is Some),
-        old(b).n() - final(b).n() <= x_rt(),
+        old(b).n() - final(b).n() <= x_rt() - ROUTE_STEPS + 8,
 {
     let mut h = [0u8; 21];
     h[0] = 0x40;
@@ -158,8 +166,11 @@ fn in_table<R: RouteApi>(p: &[u8; RAND_POOL], x: usize, route: &R, Tracked(b): T
             h@.len() == 21,
             h@[0] == 0x40u8,
             forall|k: int| #![trigger h@[1 + k]] 0 <= k < m ==> h@[1 + k] == p@[x + k],
+            old(b).n() >= x_rt() - ROUTE_STEPS + 8,
+            old(b).n() - b.n() == m,
         decreases 8 - m,
     {
+        tick(Tracked(b), 1);
         h[1 + m] = p[x + m];
         m += 1;
     }
@@ -201,13 +212,13 @@ fn fresh_at<R: RouteApi>(p: &[u8; RAND_POOL], j: usize, route: &R, od: &Option<V
             &&& od_view(*od) != Some(cand(p@, j as int))
             &&& forall|i: int| 0 <= i < j ==> cand(p@, i) != cand(p@, j as int)
         }),
-        old(b).n() - final(b).n() <= x_rt(),
+        old(b).n() - final(b).n() + 9 <= x_rt(),
 {
     let x = range_at(j);
     if in_table(p, x, route, Tracked(b)) {
         return false;
     }
-    if is_od(p, x, od) {
+    if is_od(p, x, od, Tracked(b)) {
         return false;
     }
     let mut i: usize = 0;
@@ -217,11 +228,13 @@ fn fresh_at<R: RouteApi>(p: &[u8; RAND_POOL], j: usize, route: &R, od: &Option<V
             x == range_off(j as int),
             find_key(route.view().cids, cand(p@, j as int)) is None,
             od_view(*od) != Some(cand(p@, j as int)),
-            old(b).n() - b.n() <= x_rt(),
+            old(b).n() >= x_rt(),
+            old(b).n() - b.n() <= x_rt() - ROUTE_STEPS + 16 + 9 * i,
             forall|k: int| #![trigger cand(p@, k)] 0 <= k < i ==> cand(p@, k) != cand(p@, j as int),
         decreases j - i,
     {
-        if same8(p, range_at(i), x) {
+        tick(Tracked(b), 1);
+        if same8(p, range_at(i), x, Tracked(b)) {
             proof {
                 assert(cand(p@, i as int) == cand(p@, j as int));
             }
@@ -233,11 +246,13 @@ fn fresh_at<R: RouteApi>(p: &[u8; RAND_POOL], j: usize, route: &R, od: &Option<V
 }
 
 /// Copies spare `s` over range `j`.
-fn put_spare(p: &mut [u8; RAND_POOL], j: usize, s: usize)
+fn put_spare(p: &mut [u8; RAND_POOL], j: usize, s: usize, Tracked(b): Tracked<&mut Budget>)
     requires
         j < N_RANGES,
         s < DRAW_K,
+        old(b).n() >= 8,
     ensures
+        old(b).n() - final(b).n() <= 8,
         cand(final(p)@, j as int) == cand(old(p)@, N_RANGES + s),
         forall|i: int| 0 <= i < RAND_POOL && !(range_off(j as int) <= i < range_off(j as int) + 8) ==> final(p)@[i] == old(
             p,
@@ -258,8 +273,11 @@ fn put_spare(p: &mut [u8; RAND_POOL], j: usize, s: usize)
             p0.len() == RAND_POOL,
             forall|k: int| #![trigger p@[x + k]] 0 <= k < m ==> p@[x + k] == p0[y + k],
             forall|i: int| 0 <= i < RAND_POOL && !(x <= i < x + m) ==> p@[i] == p0[i],
+            old(b).n() >= 8,
+            old(b).n() - b.n() == m,
         decreases 8 - m,
     {
+        tick(Tracked(b), 1);
         p[x + m] = p[y + m];
         m += 1;
     }
@@ -613,6 +631,7 @@ pub fn draw<R: RouteApi>(p: &mut [u8; RAND_POOL], route: &R, od: &Option<Vec<u8>
             ;
         }
         let f = fresh_at(p, j, route, od, Tracked(b));
+        tick(Tracked(b), 1);
         if f {
             proof {
                 lemma_dinv_fresh(p@, p0, t, o, pick, rej, j as int, s as int);
@@ -637,7 +656,7 @@ pub fn draw<R: RouteApi>(p: &mut [u8; RAND_POOL], route: &R, od: &Option<Vec<u8>
                 return false;
             }
             let ghost pa = p@;
-            put_spare(p, j, s);
+            put_spare(p, j, s, Tracked(b));
             proof {
                 lemma_dinv_spare(pa, p@, p0, t, o, pick, rej, j as int, s as int);
                 rej = rej.insert(c);

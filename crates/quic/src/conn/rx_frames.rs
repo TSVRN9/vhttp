@@ -1,5 +1,6 @@
 //! Receive: per-frame-family handlers (ACK, CRYPTO, STREAM, CID).
 
+use byteq::list::copied;
 use super::*;
 
 verus! {
@@ -220,7 +221,7 @@ impl Connection {
         proof {
             assert(none@.take(0) =~= Seq::<u8>::empty());
         }
-        self.lc.enter_closing(now, pto, false, c, none.as_slice());
+        self.lc.enter_closing(now, pto, false, c, none);
         let ghost cs = *self;
         self.bury_streams();
         proof {
@@ -290,7 +291,7 @@ impl Connection {
                 Ok(Some(c)) => {
                     let ghost l0 = self.cid_updates@;
                     tick(Tracked(bud), 1);
-                    self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
+                    self.cid_updates.push(CidUpdate::Remove(copied(c.as_slice(), Tracked(bud))));
                     proof {
                         reveal(parts::wf_cidq);
                         lemma_adds_push(l0, self.cid_updates@.last());
@@ -485,6 +486,8 @@ impl Connection {
             old(self).wf(),
             old(self).phase_spec() is Open,
             old(self).streams is Some,
+            // RFC 9000 §12.4: a stream frame came in a 1-RTT packet.
+            old(self).complete,
             frame_wf(f@),
             is_stream_layer_frame(f@),
             old(bud).n() >= c_srx(f@),
@@ -537,7 +540,7 @@ impl Connection {
         let pto = self.pto();
         let ghost s0 = self.streams->0;
         let r = match &mut self.streams {
-            Some(s) => s.on_frame_b(f, &mut self.events, Tracked(bud)),
+            Some(s) => s.on_frame(f, &mut self.events, Tracked(bud)),
             None => Ok(()),
         };
         proof {
@@ -552,7 +555,7 @@ impl Connection {
             }
         }
         proof {
-            // H34F-R15: the queue still matches the streams (`Streams::on_frame_b` is a `peer_step`, Err or not).
+            // H34F-R15: the queue still matches the streams (`Streams::on_frame` is a `peer_step`, Err or not).
             Connection::lemma_ev_plain(*old(self), *self);
         }
         if let Err(c) = r {
@@ -563,7 +566,7 @@ impl Connection {
             proof {
                 assert(none@.take(0) =~= Seq::<u8>::empty());
             }
-            self.lc.enter_closing(now, pto, false, c, none.as_slice());
+            self.lc.enter_closing(now, pto, false, c, none);
             self.bury_streams();
             proof {
                 Connection::lemma_streams_conn(*old(self), *self);

@@ -450,6 +450,17 @@ pub open spec fn plains_load(ps: Seq<SpecPlain>) -> nat
     }
 }
 
+/// Every packet counts.
+pub proof fn lemma_plains_count(ps: Seq<SpecPlain>)
+    ensures
+        ps.len() <= plains_load(ps),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        lemma_plains_count(ps.drop_last());
+    }
+}
+
 /// `plains_load` of one packet then `ps`.
 pub proof fn lemma_plains_load_prepend(p: SpecPlain, ps: Seq<SpecPlain>)
     ensures

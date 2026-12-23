@@ -31,7 +31,7 @@ pub proof fn lemma_bstep_fits()
 {
     crate::api::cost::lemma_conn_cost_values();
     crate::api::cost::lemma_rec_cost_values();
-    assert(c_bstep() <= 0x15_0000) by (compute);
+    assert(c_bstep() <= 0xC_4000) by (compute);
 }
 
 

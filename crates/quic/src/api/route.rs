@@ -107,7 +107,7 @@ pub trait RouteApi: Sized {
         ensures
             r.wf(),
             r.view() == route_empty(),
-            old(b).n() - final(b).n() <= x_route_op(0),
+            0 <= old(b).n() - final(b).n() <= x_route_op(0),
     ;
 
     /// Where datagram `d` goes (today's `quic::route::route`; RFC 9000 §5.2.2, §10.3, §14.1, §6).

@@ -149,7 +149,7 @@ fn summary(name: &str, c: &[Call]) {
 /// A 1200-byte client Initial to S1 from C1 carrying CRYPTO byte `b` at `offset`, pn length 4; `pad` is the padding
 /// guess, corrected in place.
 fn pkt(pn: u64, offset: u64, b: u8, pad: &mut usize) -> Vec<u8> {
-    let k = initial_keys(&qc::S1).rx;
+    let k = initial_keys(&qc::S1, Tracked::assume_new()).rx;
     loop {
         let p = OutPacket {
             kind: PacketKind::Initial,
@@ -157,12 +157,12 @@ fn pkt(pn: u64, offset: u64, b: u8, pad: &mut usize) -> Vec<u8> {
             scid: qc::C1.to_vec(),
             pn,
             pn_len: 4,
-            frames: vec![Frame::Crypto { offset, data: vec![b] }],
+            frames: vec![Frame::Crypto { offset, data: vec![b] }].into(),
             padding: *pad,
             spin: false,
         };
         let mut v = Vec::new();
-        protect(&p, &k, &mut v);
+        protect(&p, &k, &mut v, Tracked::assume_new());
         match v.len() {
             1200 => return v,
             n if n > 1200 => *pad -= n - 1200,

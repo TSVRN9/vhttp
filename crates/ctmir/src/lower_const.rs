@@ -1,7 +1,9 @@
 //! The translator's types and constants. A type lowers structurally (`lower_ty`, `lowers_ty`). A
-//! constant lowers to a core operand plus the temps it needs (`Tmp`): ints are `Const`, int
-//! arrays and shared references to them `Lit`, and each ADT or reference node that decision 7
+//! constant lowers to a core operand plus the temps it needs (`Tmp`): ints are `Const`, arrays,
+//! tuples and shared references to arrays `Lit`, and each ADT or reference node that decision 7
 //! charges one temp, assigned in post-order before the statement that reads it (`lowers_const`).
+//! A tuple is no charged node, so it has no temp of its own: its literal holds its fields, ADTs
+//! too (a tuple or array constant is not charged for what it holds).
 use crate::json::bytes_eq;
 use crate::look::*;
 use crate::mir::*;
@@ -33,8 +35,8 @@ pub fn msg(s: &[u8]) -> (v: Vec<u8>)
     v
 }
 
-/// The type-depth bound (`struct T { v: Vec<T> }` recurses).
-pub const TYF: usize = 17;
+/// The type-depth bound (`struct T { v: Vec<T> }` recurses): the shell's `Server` is 34 deep.
+pub const TYF: usize = 48;
 
 // ------------------------------------------------------------------ types
 
@@ -86,8 +88,8 @@ pub fn lower_ty(m: &MirCrate, t: Ty, fuel: usize) -> (r: Result<c::Ty, Vec<u8>>)
             }
         },
         // ZST fn items, closures, and fn pointers (code values are the opaque `Unit`)
-        RigidTy::FnDef(_, _) | RigidTy::Closure(_, _) | RigidTy::FnPtr(_) => Ok(c::Ty::Unit),
-        _ => Err(msg(b"type outside the subset (float, char, raw pointer, dyn, never, pattern, ..)")),
+        RigidTy::FnDef(_, _) | RigidTy::Closure(_, _) | RigidTy::FnPtr(_) | RigidTy::Never => Ok(c::Ty::Unit),
+        _ => Err(msg(b"type outside the subset (float, char, raw pointer, dyn, pattern, ..)")),
     }
 }
 
@@ -98,15 +100,25 @@ pub fn lower_adt_ty(m: &MirCrate, t: Ty, f: usize) -> (r: Result<c::Ty, Vec<u8>>
 {
     let a = match x_adt_row(m, t) { Some(a) => a, None => return Err(msg(b"type with no adts row")) };
     if bytes_eq(a.name.as_slice(), b"vstd::prelude::Ghost") || bytes_eq(a.name.as_slice(), b"vstd::prelude::Tracked")
-        || bytes_eq(a.name.as_slice(), b"vest_lib::prelude::Ghost") || bytes_eq(a.name.as_slice(), b"vest_lib::prelude::Tracked") {
+        || bytes_eq(a.name.as_slice(), b"vest_lib::prelude::Ghost") || bytes_eq(a.name.as_slice(), b"vest_lib::prelude::Tracked")
+        || bytes_eq(a.name.as_slice(), b"verus_builtin::Ghost") || bytes_eq(a.name.as_slice(), b"verus_builtin::Tracked") {
         return Ok(c::Ty::Unit);
     }
     if let Some(e) = x_vec_elem(m, t) { return Ok(c::Ty::Vec(Box::new(lower_ty(m, e, f)?))); }
     if bytes_eq(a.name.as_slice(), b"std::cell::UnsafeCell") || bytes_eq(a.name.as_slice(), b"core::cell::UnsafeCell") {
         return Err(msg(b"interior mutability (UnsafeCell)"));
     }
-    if a.is_box || !(matches!(a.kind, AdtKind::Struct) || matches!(a.kind, AdtKind::Enum)) {
-        return Err(msg(b"Box or union type"));
+    if a.is_box {
+        if x_box_elem(m, t).is_none() { return Err(msg(b"a Box with its own allocator, or of an unsized type")); }
+        let mut f: Vec<c::Ty> = Vec::new();
+        f.push(c::Ty::Unit);
+        let mut vs: Vec<Vec<c::Ty>> = Vec::new();
+        vs.push(f);
+        proof { assert(vs@[0] == f && f@[0] is Unit); }
+        return Ok(c::Ty::Adt(vs));
+    }
+    if !(matches!(a.kind, AdtKind::Struct) || matches!(a.kind, AdtKind::Enum)) {
+        return Err(msg(b"union type"));
     }
     let mut vs: Vec<Vec<c::Ty>> = Vec::new();
     let mut k: usize = 0;
@@ -264,21 +276,41 @@ proof fn lemma_direct(row: Adt, t: nat, tbits: nat, k: nat)
     broadcast use lemma_find_spec;
 }
 
-/// `tag_variant(row, enc, t, tbits)`; 128-bit tags are rejected.
+/// `x mod 2^bits`; `md` is `tag_mod(bits)`, `None` at 128 bits, where it is `x`.
+fn x_low(x: u128, md: Option<u128>, Ghost(bits): Ghost<nat>) -> (r: u128)
+    requires md matches Some(d) ==> d as int == pow2(bits) && d > 0, md is None ==> bits == 128,
+    ensures r as int == x as int % pow2(bits) as int,
+{
+    match md {
+        Some(d) => x % d,
+        None => { proof { lemma_pow2_128(); vstd::arithmetic::div_mod::lemma_small_mod(x as nat, pow2(128)); } x },
+    }
+}
+
+proof fn lemma_pow2_128()
+    ensures pow2(128) == u128::MAX as int + 1,
+{
+    lemma2_to64();
+    vstd::arithmetic::power2::lemma_pow2_adds(64, 64);
+    assert(0x1_0000_0000_0000_0000int * 0x1_0000_0000_0000_0000int == u128::MAX as int + 1) by (compute);
+}
+
+/// `tag_variant(row, enc, t, tbits)`.
 pub fn x_tag_variant(row: &Adt, enc: &TagEncoding, t: u128, tbits: usize) -> (r: Option<usize>)
     ensures r matches Some(k) ==> tag_variant(*row, *enc, t as nat, tbits as nat) == Some(k as nat),
 {
-    let md = match tag_mod(tbits) { Some(md) => md, None => return None };
+    let md = tag_mod(tbits);
+    if md.is_none() && tbits != 128 { return None; }
     match enc {
         TagEncoding::Direct => {
             let mut k: usize = 0;
             while k < row.variants.len()
-                invariant k <= row.variants@.len(), md as int == pow2(tbits as nat), md > 0, *enc == TagEncoding::Direct,
+                invariant k <= row.variants@.len(), md matches Some(d) ==> d as int == pow2(tbits as nat) && d > 0, md is None ==> tbits == 128, *enc == TagEncoding::Direct,
                     forall|i: int| 0 <= i < k ==> !direct_hit(#[trigger] row.variants@[i], t as nat, tbits as nat),
                 decreases row.variants.len() - k,
             {
                 if let Some(d) = row.variants[k].discr {
-                    if d % md == t {
+                    if x_low(d, md, Ghost(tbits as nat)) == t {
                         proof { lemma_direct(*row, t as nat, tbits as nat, k as nat); }
                         return Some(k);
                     }
@@ -288,10 +320,10 @@ pub fn x_tag_variant(row: &Adt, enc: &TagEncoding, t: u128, tbits: usize) -> (r:
             None
         },
         TagEncoding::Niche { untagged_variant, niche_variants, niche_start } => {
-            if t >= md { return None; }
-            let ns = *niche_start % md;
-            let rel = if t >= ns { t - ns } else { t + (md - ns) };
-            proof { lemma_niche_rel(t as int, *niche_start as int, md as int); }
+            if let Some(d) = md { if t >= d { return None; } }
+            let ns = x_low(*niche_start, md, Ghost(tbits as nat));
+            proof { lemma_pow2_128(); lemma_niche_rel(t as int, *niche_start as int, pow2(tbits as nat) as int); }
+            let rel = if t >= ns { t - ns } else { match md { Some(d) => t + (d - ns), None => u128::MAX - (ns - t) + 1 } };
             let (lo, hi) = (niche_variants.start, niche_variants.end);
             if lo <= hi && rel <= (hi - lo) as u128 { Some(lo + rel as usize) } else { Some(*untagged_variant) }
         },
@@ -409,8 +441,8 @@ pub proof fn lemma_seg_trans(t0: Tmp, t1: Tmp, t2: Tmp)
 
 // ------------------------------------------------------------------ constant values
 
-/// The value of a "literal" type (ints, arrays of literals, `&str`, `&ZST` with a literal value,
-/// `&[T; N]`) at `off`, and its ADT/reference node count, mirroring `dec`.
+/// The value of a "literal" type (ints; arrays, tuples, structs and enums of literals; `&str`,
+/// `&ZST` with a literal value, `&[T; N]`) at `off`, and its ADT/reference node count, mirroring `dec`.
 pub fn x_lit(m: &MirCrate, t: Ty, a: &Allocation, off: usize, fuel: usize) -> (r: Result<(c::ConstVal, usize), Vec<u8>>)
     ensures r matches Ok((cv, k)) ==> dec(*m, t, *a, off as nat, fuel as nat) == Some((core_cv(cv), k as nat)),
     decreases fuel, 1nat,
@@ -427,8 +459,96 @@ pub fn x_lit(m: &MirCrate, t: Ty, a: &Allocation, off: usize, fuel: usize) -> (r
     match r {
         RigidTy::Array(e, cn) => x_lit_array(m, t, *e, cn.id, a, off, f),
         RigidTy::Ref(_, p, Mutability::Not) => x_lit_ref(m, *p, a, off, f),
-        _ => Err(msg(b"constant of a type outside the subset (a tuple, ..)")),
+        RigidTy::Tuple(ts) => x_lit_tuple(m, t, ts, a, off, f),
+        RigidTy::Adt(_, _) => x_lit_adt(m, t, a, off, f),
+        _ => Err(msg(b"constant of a type outside the subset (a pointer, ..)")),
     }
+}
+
+/// `dec_tuple` at fuel `f`; `()` is `Unit`.
+pub fn x_lit_tuple(m: &MirCrate, t: Ty, ts: &Vec<Ty>, a: &Allocation, off: usize, f: usize) -> (r: Result<(c::ConstVal, usize), Vec<u8>>)
+    ensures r matches Ok((cv, k)) ==> dec_tuple(*m, t, ts@, *a, off as nat, f as nat) == Some((core_cv(cv), k as nat)),
+    decreases f, 4nat,
+{
+    let l = match x_layout(m, t) { Some(l) => l, None => return Err(msg(b"constant tuple without a layout")) };
+    let o = match &l.fields { FieldsShape::Arbitrary { offsets } => offsets, _ => return Err(msg(b"constant tuple layout")) };
+    if o.len() != ts.len() { return Err(msg(b"constant tuple layout")); }
+    let (vs, k) = x_lit_fields(m, ts, o, a, off, f)?;
+    if vs.len() == 0 { return Ok((c::ConstVal::Unit, k)); }
+    proof {
+        let ws = dec_fields(*m, ts@, o@, *a, off as nat, f as nat, ts@.len())->Some_0.0;
+        let w = core_cv(c::ConstVal::Tup(vs));
+        assert forall|j: int| 0 <= j < ws.len() implies w->Tup_0[j] == ws[j] by { assert(w->Tup_0[j] == core_cv(vs@[j])); };
+        assert(w->Tup_0 =~= ws);
+    }
+    Ok((c::ConstVal::Tup(vs), k))
+}
+
+/// `dec_adt` at fuel `f`, as a literal.
+pub fn x_lit_adt(m: &MirCrate, t: Ty, a: &Allocation, off: usize, f: usize) -> (r: Result<(c::ConstVal, usize), Vec<u8>>)
+    ensures r matches Ok((cv, k)) ==> dec_adt(*m, t, *a, off as nat, f as nat) == Some((core_cv(cv), k as nat)),
+    decreases f, 4nat,
+{
+    let (kv, fs, o) = x_adt_parts(m, t, a, off)?;
+    let (vs, k) = x_lit_fields(m, fs, o, a, off, f)?;
+    if k == usize::MAX { return Err(msg(b"constant too large")); }
+    proof {
+        let ws = dec_fields(*m, fs@, o@, *a, off as nat, f as nat, fs@.len())->Some_0.0;
+        let w = core_cv(c::ConstVal::Adt(kv, vs));
+        assert forall|j: int| 0 <= j < ws.len() implies w->Adt_1[j] == ws[j] by { assert(w->Adt_1[j] == core_cv(vs@[j])); };
+        assert(w->Adt_1 =~= ws);
+    }
+    Ok((c::ConstVal::Adt(kv, vs), k + 1))
+}
+
+/// `dec_fields` of all of `ts`, as literals.
+#[verifier::loop_isolation(false)]
+pub fn x_lit_fields(m: &MirCrate, ts: &Vec<Ty>, o: &Vec<MachineSize>, a: &Allocation, off: usize, f: usize) -> (r: Result<(Vec<c::ConstVal>, usize), Vec<u8>>)
+    requires ts@.len() == o@.len(),
+    ensures r matches Ok((vs, k)) ==> (dec_fields(*m, ts@, o@, *a, off as nat, f as nat, ts@.len()) matches Some((ws, c))
+        && c == k && ws.len() == ts@.len() && vs@.len() == ts@.len() && forall|j: int| 0 <= j < ws.len() ==> ws[j] == core_cv(#[trigger] vs@[j])),
+    decreases f, 3nat,
+{
+    let mut vs: Vec<c::ConstVal> = Vec::new();
+    let mut cnt: usize = 0;
+    let mut i: usize = 0;
+    while i < ts.len()
+        invariant
+            i <= ts@.len(), vs@.len() == i,
+            dec_fields(*m, ts@, o@, *a, off as nat, f as nat, i as nat) matches Some((ws, k))
+                && k == cnt && ws.len() == i && forall|j: int| 0 <= j < i ==> ws[j] == core_cv(#[trigger] vs@[j]),
+        decreases ts.len() - i,
+    {
+        if o[i].num_bits % 8 != 0 { return Err(msg(b"constant field offset")); }
+        let rel = o[i].num_bits / 8;
+        if off > usize::MAX - rel { return Err(msg(b"constant too large")); }
+        let (v, k) = x_lit(m, ts[i], a, off + rel, f)?;
+        if cnt > usize::MAX - k { return Err(msg(b"constant too large")); }
+        proof {
+            let ws = dec_fields(*m, ts@, o@, *a, off as nat, f as nat, i as nat)->Some_0.0;
+            assert(dec_fields(*m, ts@, o@, *a, off as nat, f as nat, (i + 1) as nat) == Some((ws.push(core_cv(v)), cnt as nat + k as nat)));
+        }
+        vs.push(v);
+        cnt = cnt + k;
+        i += 1;
+    }
+    Ok((vs, cnt))
+}
+
+/// What `dec_adt` reads before the fields: the variant at `off`, its field types and offsets.
+pub fn x_adt_parts<'a>(m: &'a MirCrate, t: Ty, a: &Allocation, off: usize) -> (r: Result<(usize, &'a Vec<Ty>, &'a Vec<MachineSize>), Vec<u8>>)
+    ensures r matches Ok((k, fs, o)) ==> (adt_row(*m, t) matches Some(row) && layout(*m, t) matches Some(l) && !row.is_box && !(row.kind is Union)
+        && adt_sel(row, l, *a, off as nat) == Some((k as nat, o@)) && k < row.variants@.len() && fs@ == row.variants@[k as int].fields@ && o@.len() == fs@.len()),
+{
+    let row = match x_adt_row(m, t) { Some(r) => r, None => return Err(msg(b"constant of a type with no adts row")) };
+    let l = match x_layout(m, t) { Some(l) => l, None => return Err(msg(b"constant without a layout")) };
+    if row.is_box || matches!(row.kind, AdtKind::Union) { return Err(msg(b"Box or union constant")); }
+    if let VariantsShape::Multiple { tag: Scalar::Initialized { value: Primitive::Int { signed: true, .. }, .. }, tag_encoding: TagEncoding::Direct, .. } = &l.variants {
+        return Err(msg(b"constant with a signed tag"));
+    }
+    let (k, o) = match x_adt_sel(row, l, a, off) { Some(x) => x, None => return Err(msg(b"constant whose variant does not decode (a pointer tag, ..)")) };
+    if !(k < row.variants.len() && o.len() == row.variants[k].fields.len()) { return Err(msg(b"constant variant layout")); }
+    Ok((k, &row.variants[k].fields, o))
 }
 
 /// `dec_array` at fuel `f`.
@@ -543,16 +663,9 @@ pub fn x_adt(m: &MirCrate, t: Ty, a: &Allocation, off: usize, fuel: usize, tmp: 
 {
     let f = fuel - 1;
     let ct = lower_ty(m, t, TYF)?;
-    if !matches!(ct, c::Ty::Adt(_)) { return Err(msg(b"constant of a unit-mapped ADT (Ghost, Tracked, Vec)")); }
-    let row = match x_adt_row(m, t) { Some(r) => r, None => return Err(msg(b"constant of a type with no adts row")) };
-    let l = match x_layout(m, t) { Some(l) => l, None => return Err(msg(b"constant without a layout")) };
-    if row.is_box || matches!(row.kind, AdtKind::Union) { return Err(msg(b"Box or union constant")); }
-    if let VariantsShape::Multiple { tag: Scalar::Initialized { value: Primitive::Int { signed: true, .. }, .. }, tag_encoding: TagEncoding::Direct, .. } = &l.variants {
-        return Err(msg(b"constant with a signed tag"));
-    }
-    let (k, o) = match x_adt_sel(row, l, a, off) { Some(x) => x, None => return Err(msg(b"constant whose variant does not decode (a pointer tag, ..)")) };
-    if !(k < row.variants.len() && o.len() == row.variants[k].fields.len()) { return Err(msg(b"constant variant layout")); }
-    let fs = &row.variants[k].fields;
+    // `Ghost` and `Tracked` have the core type `Unit`, but a constant one is the struct sem decodes, field by field
+    if !matches!(ct, c::Ty::Adt(_)) && !matches!(ct, c::Ty::Unit) { return Err(msg(b"constant of a Vec")); }
+    let (k, fs, o) = x_adt_parts(m, t, a, off)?;
     let ghost t0 = *old(tmp);
     let ops = x_fields(m, fs, o, a, off, f, tmp)?;
     let ghost t2 = *tmp;
@@ -605,6 +718,21 @@ pub fn x_fields(m: &MirCrate, fs: &Vec<Ty>, o: &Vec<MachineSize>, a: &Allocation
     }
     Ok(ops)
 }
+proof fn lemma_cv_len(m: MirCrate, t: Ty, a: Allocation, off: nat, f: nat, y: c::Operand, pre: Seq<c::Stmt>, base: nat)
+    requires lowers_cv(m, t, a, off, f, y, pre, base),
+    ensures dec(m, t, a, off, f) matches Some((_, k)) && k == pre.len() && temps_at(pre, base),
+{
+}
+
+/// `dec_fields` takes one more field.
+proof fn lemma_dec_step(m: MirCrate, fs: Seq<Ty>, o: Seq<MachineSize>, a: Allocation, off: nat, f: nat, i: nat)
+    requires i < fs.len(), fs.len() == o.len(), o[i as int].num_bits % 8 == 0, dec_fields(m, fs, o, a, off, f, i) is Some,
+        dec(m, fs[i as int], a, (off + o[i as int].num_bits / 8) as nat, f) is Some,
+    ensures dec_fields(m, fs, o, a, off, f, i + 1) is Some,
+        fcount(m, fs, o, a, off, f, i + 1) == fcount(m, fs, o, a, off, f, i) + dec(m, fs[i as int], a, (off + o[i as int].num_bits / 8) as nat, f)->Some_0.1,
+{
+}
+
 /// One field step of `x_fields`'s loop.
 proof fn lemma_field_step(m: MirCrate, fs: Seq<Ty>, o: Seq<MachineSize>, a: Allocation, off: nat, f: nat, i: nat,
     t0: Tmp, t1: Tmp, t2: Tmp, ops: Seq<c::Operand>, y: c::Operand)
@@ -623,19 +751,27 @@ proof fn lemma_field_step(m: MirCrate, fs: Seq<Ty>, o: Seq<MachineSize>, a: Allo
             seg(t0, t2).subrange(fcount(m, fs, o, a, off, f, j as nat) as int, fcount(m, fs, o, a, off, f, (j + 1) as nat) as int),
             tbase(t0) + fcount(m, fs, o, a, off, f, j as nat)),
 {
+    // forwarded, never opened: their definitions only feed each other's unfoldings here
+    hide(lowers_cv);
+    hide(dec);
+    hide(dec_fields);
+    hide(fcount);
+    lemma_cv_len(m, fs[i as int], a, (off + o[i as int].num_bits / 8) as nat, f, y, seg(t1, t2), tbase(t1));
     lemma_seg_trans(t0, t1, t2);
-    assert(dec_fields(m, fs, o, a, off, f, i + 1) is Some);
+    lemma_dec_step(m, fs, o, a, off, f, i);
     assert forall|j: int| 0 <= j < i + 1 implies lowers_cv(m, #[trigger] fs[j], a, (off + o[j].num_bits / 8) as nat, f, ops.push(y)[j],
         seg(t0, t2).subrange(fcount(m, fs, o, a, off, f, j as nat) as int, fcount(m, fs, o, a, off, f, (j + 1) as nat) as int),
         tbase(t0) + fcount(m, fs, o, a, off, f, j as nat)) by {
+        let c0 = fcount(m, fs, o, a, off, f, j as nat) as int;
+        let c1 = fcount(m, fs, o, a, off, f, (j + 1) as nat) as int;
         if j < i {
             lemma_fcount_mono(m, fs, o, a, off, f, (j + 1) as nat, i);
             lemma_fcount_mono(m, fs, o, a, off, f, j as nat, (j + 1) as nat);
-            assert(seg(t0, t2).subrange(fcount(m, fs, o, a, off, f, j as nat) as int, fcount(m, fs, o, a, off, f, (j + 1) as nat) as int)
-                =~= seg(t0, t1).subrange(fcount(m, fs, o, a, off, f, j as nat) as int, fcount(m, fs, o, a, off, f, (j + 1) as nat) as int));
+            assert(ops.push(y)[j] == ops[j]);
+            assert(seg(t0, t2).subrange(c0, c1) =~= seg(t0, t1).subrange(c0, c1));
         } else {
             assert(ops.push(y)[j] == y);
-            assert(seg(t0, t2).subrange(fcount(m, fs, o, a, off, f, j as nat) as int, fcount(m, fs, o, a, off, f, (j + 1) as nat) as int) =~= seg(t1, t2));
+            assert(seg(t0, t2).subrange(c0, c1) =~= seg(t1, t2));
         }
     };
 }
@@ -704,7 +840,6 @@ pub fn x_ul(m: &MirCrate, t: Ty, fuel: usize, tmp: &mut Tmp) -> (r: Result<c::Op
     if fuel == 0 { return Err(msg(b"constant nested too deeply")); }
     let f = fuel - 1;
     let ct = lower_ty(m, t, TYF)?;
-    if !matches!(ct, c::Ty::Adt(_)) { return Err(msg(b"constant of a unit-mapped ADT (Ghost, Tracked)")); }
     if !matches!(x_rigid(m, t), Some(RigidTy::Adt(_, _))) { return Err(msg(b"a zero-sized constant that is not a struct")); }
     let row = match x_adt_row(m, t) { Some(r) => r, None => return Err(msg(b"constant of a type with no adts row")) };
     if row.is_box || matches!(row.kind, AdtKind::Union) || row.variants.len() != 1 { return Err(msg(b"a zero-sized constant that is not a struct")); }
@@ -861,13 +996,6 @@ proof fn lemma_ul_close(m: MirCrate, t: Ty, fuel: nat, t0: Tmp, t2: Tmp, t3: Tmp
     };
 }
 
-/// `()` at `off`: `dec_tuple` of no fields.
-fn unit_tuple_ok(m: &MirCrate, t: Ty) -> (r: bool)
-    ensures r ==> (layout(*m, t) matches Some(l) && offs_of(l.fields) matches Some(o) && o.len() == 0),
-{
-    match x_layout(m, t) { Some(l) => match &l.fields { FieldsShape::Arbitrary { offsets } => offsets.len() == 0, _ => false }, None => false }
-}
-
 /// A value nested in an ADT constant: as many temps as `dec` counts nodes.
 pub fn x_cv(m: &MirCrate, t: Ty, a: &Allocation, off: usize, fuel: usize, tmp: &mut Tmp) -> (r: Result<c::Operand, Vec<u8>>)
     ensures r matches Ok(y) ==> grew(*old(tmp), *final(tmp)) && lowers_cv(*m, t, *a, off as nat, fuel as nat, y, seg(*old(tmp), *final(tmp)), tbase(*old(tmp))),
@@ -876,13 +1004,6 @@ pub fn x_cv(m: &MirCrate, t: Ty, a: &Allocation, off: usize, fuel: usize, tmp: &
     if fuel == 0 { return Err(msg(b"constant nested too deeply")); }
     match x_rigid(m, t) {
         Some(RigidTy::Adt(_, _)) => return x_adt(m, t, a, off, fuel, tmp),
-        Some(RigidTy::Tuple(ts)) => {
-            if ts.len() == 0 && unit_tuple_ok(m, t) {
-                proof { lemma_unit_tuple_cv(*m, t, *a, off as nat, fuel as nat, *tmp); }
-                return Ok(c::Operand::Lit(c::ConstVal::Unit));
-            }
-            return Err(msg(b"tuple constant"));
-        },
         Some(RigidTy::Ref(_, p, Mutability::Not)) => {
             if matches!(x_rigid(m, *p), Some(RigidTy::Adt(_, _))) && x_is_zst(m, *p) {
                 if !ref_target_ok(m, a, off) { return Err(msg(b"a constant reference to a non-memory allocation")); }
@@ -915,23 +1036,8 @@ pub fn x_cv(m: &MirCrate, t: Ty, a: &Allocation, off: usize, fuel: usize, tmp: &
         proof { lemma_one_temp(t0, *tmp, x as nat); }
         Ok(c::Operand::Copy(pl(x)))
     } else {
-        Err(msg(b"a constant array of references inside an ADT constant"))
+        Err(msg(b"a constant tuple or array of several ADTs or references inside an ADT constant"))
     }
-}
-
-proof fn lemma_unit_tuple_cv(m: MirCrate, t: Ty, a: Allocation, off: nat, fuel: nat, t1: Tmp)
-    requires fuel > 0, rigid(m, t) matches Some(RigidTy::Tuple(ts)) && ts@.len() == 0,
-        layout(m, t) matches Some(l) && offs_of(l.fields) matches Some(o) && o.len() == 0,
-    ensures grew(t1, t1), lowers_cv(m, t, a, off, fuel, c::Operand::Lit(c::ConstVal::Unit), seg(t1, t1), tbase(t1)),
-{
-    assert(t1.pre@.subrange(0, t1.pre@.len() as int) =~= t1.pre@);
-    assert(seg(t1, t1) =~= Seq::<c::Stmt>::empty());
-    let ts = rigid(m, t)->Some_0->Tuple_0;
-    let o = offs_of(layout(m, t)->Some_0.fields)->Some_0;
-    assert(dec_fields(m, ts@, o, a, off, (fuel - 1) as nat, 0) == Some((Seq::<ctcore::sem::Val>::empty(), 0nat)));
-    assert(dec_tuple(m, t, ts@, a, off, (fuel - 1) as nat) == Some((unit_val(), 0nat)));
-    assert(int_of(rigid(m, t)->Some_0) is None);
-    assert(dec(m, t, a, off, fuel) == Some((unit_val(), 0nat)));
 }
 
 /// A `&` of a unit-like struct closes `x_cv`.
@@ -1019,13 +1125,6 @@ pub fn x_const(m: &MirCrate, k: &ConstOperand, tmp: &mut Tmp) -> (r: Result<c::O
             };
             proof { assert(charged == crate::sem::charged(*m, t)); }
             if charged { return x_cv(m, t, a, 0, df, tmp); }
-            if let Some(RigidTy::Tuple(ts)) = x_rigid(m, t) {
-                if ts.len() == 0 && unit_tuple_ok(m, t) {
-                    proof { assert(df > 0) by (nonlinear_arith) requires df as nat == dfuel(*m); lemma_unit_tuple_cv(*m, t, *a, 0, df as nat, *tmp); }
-                    return Ok(c::Operand::Lit(c::ConstVal::Unit));
-                }
-                return Err(msg(b"tuple constant"));
-            }
             let (v, _) = x_lit(m, t, a, 0, df)?;
             match (x_int_ty(m, t), v) {
                 (Some(it), c::ConstVal::Int(n)) => Ok(c::Operand::Const(it, n)),

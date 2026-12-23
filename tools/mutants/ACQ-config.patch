@@ -1,0 +1,13 @@
+diff --git a/crates/tls/src/config.rs b/crates/tls/src/config.rs
+index d5acff2..a6645e5 100644
+--- a/crates/tls/src/config.rs
++++ b/crates/tls/src/config.rs
+@@ -744,7 +744,7 @@ pub fn build_config(chains: &Vec<CertChain>, keys: [SigningKey; MAX_CHAINS], Tra
+         r is Ok ==> old(b).n() - final(b).n() == c_build_config(chains.deep_view()),
+ {
+     let ghost cs = chains.deep_view();
+-    if chains.len() == 0 || chains.len() > MAX_CHAINS {
++    if chains.len() == 0 || chains.len() >= MAX_CHAINS {
+         return Err(keys);
+     }
+     let ghost b0 = b.n();

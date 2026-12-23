@@ -37,14 +37,10 @@ impl H3Conn {
             Self::shutdown_ensures_b(*old(self), *final(self), r@),
             old(b).n() - final(b).n() <= 0x200,
     {
-        let ghost ask0 = *b;
-        tick(Tracked(b), 1);
-        tick(Tracked(b), 2);
-        let mut out: CapVec<Output> = CapVec::new(2);
         proof {
             lemma_ask_sizes();
-            Budget::ask_slots(b, ask0, 2 as nat, slot_bytes::<Output>());
         }
+        let mut out: CapVec<Output> = CapVec::with_slots_b(2, Tracked(b));
         self.shutdown_into_b(&mut out, Tracked(b));
         out
     }

@@ -2,5 +2,5 @@
 # not move).
 # Built only by scripts/ct-check.sh's costrel run, under ct-driver.
 [workspace]
-members = ["ct_rel"]
+members = ["ct_rel", "ct_rel_flat"]
 resolver = "2"

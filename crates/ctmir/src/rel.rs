@@ -25,7 +25,7 @@ verus! {
 pub open spec fn core_cv(cv: c::ConstVal) -> ctcore::sem::Val { ctcore::sem::const_val(cv) }
 
 /// The type-depth bound of `lowers_ty`.
-pub open spec fn tyf() -> nat { 17 }
+pub open spec fn tyf() -> nat { 48 }
 
 // ------------------------------------------------------------------ types
 
@@ -56,7 +56,8 @@ pub open spec fn lowers_ty(m: MirCrate, t: Ty, ct: c::Ty, fuel: nat) -> bool
                         _ => false,
                     }
                 },
-                RigidTy::FnDef(_, _) | RigidTy::Closure(_, _) | RigidTy::FnPtr(_) => ct is Unit,
+                // `!` has no value: a local of it is the destination of a call that does not return
+                RigidTy::FnDef(_, _) | RigidTy::Closure(_, _) | RigidTy::FnPtr(_) | RigidTy::Never => ct is Unit,
                 _ => false,
             },
             None => false,
@@ -72,8 +73,11 @@ pub open spec fn lowers_adt_ty(m: MirCrate, t: Ty, ct: c::Ty, f: nat) -> bool
     match adt_row(m, t) {
         Some(a) => if ghost_adt(a.name@) { ct is Unit }
             else if vec_elem(m, t) is Some { ct is Vec && lowers_ty(m, vec_elem(m, t)->Some_0, *ct->Vec_0, f) }
-            else {
-                !a.is_box && (a.kind is Struct || a.kind is Enum) && ct is Adt && ct->Adt_0@.len() == a.variants@.len()
+            else if a.is_box {
+                // one field, opaque: core reads no type inside, and a type may hold itself through a box
+                box_elem(m, t) is Some && ct is Adt && ct->Adt_0@.len() == 1 && ct->Adt_0@[0]@.len() == 1 && ct->Adt_0@[0]@[0] is Unit
+            } else {
+                (a.kind is Struct || a.kind is Enum) && ct is Adt && ct->Adt_0@.len() == a.variants@.len()
                 && forall|k: int| 0 <= k < a.variants@.len() ==> {
                     &&& (#[trigger] ct->Adt_0@[k])@.len() == a.variants@[k].fields@.len()
                     &&& forall|i: int| 0 <= i < a.variants@[k].fields@.len() ==> lowers_ty(m, #[trigger] a.variants@[k].fields@[i], ct->Adt_0@[k]@[i], f)
@@ -341,6 +345,7 @@ pub open spec fn lowers_stmt(m: MirCrate, b: Body, nloc: nat, ncore: nat, s: Sta
         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop | StatementKind::FakeRead(_, _)
         | StatementKind::PlaceMention(_) | StatementKind::AscribeUserType { .. } | StatementKind::Coverage(_)
         | StatementKind::ConstEvalCounter => cs.len() == 0,
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => cs.len() == 0 && whole_local(b, x),
         _ => false,
     }
 }
@@ -390,6 +395,8 @@ pub open spec fn intr_of(m: MirCrate, pol: CallPolicy, key: Seq<u8>, g: GenericA
                 StdFn::SliceSubrange => c::Intrinsic::SliceSubrange,
                 StdFn::SliceToVec => c::Intrinsic::SliceToVec,
                 StdFn::Wrapping(op, it) => c::Intrinsic::Wrapping(op, it),
+                StdFn::BoxNew => c::Intrinsic::BoxNew,
+                StdFn::BoxDrop => c::Intrinsic::BoxDrop,
             }),
             None => None,
         }
@@ -459,13 +466,13 @@ pub open spec fn dest_ok(p: Place) -> bool {
 /// structural in sem, `Unit` in core).
 pub open spec fn dest_ul_ok(m: MirCrate, b: Body, p: Place) -> bool { !(place_ty(m, b, p) matches Some(t) && ul_arr(m, t)) }
 
-/// `Drop` through its `drops` row: an empty shim or the `Vec<int>` leaf is a `Goto`; other glue is
+/// `Drop` through its `drops` row: an empty shim or the `Vec` leaf (`vec_flat`) is a `Goto`; other glue is
 /// `x = &mut place` (in `pre`) and a call of the glue's core fn on `x` into a fresh unit temp.
 pub open spec fn lowers_drop(m: MirCrate, ord: Seq<usize>, b: Body, nloc: nat, ncore: nat, place: Place, target: BasicBlockIdx,
     pre: Seq<c::Stmt>, ct: c::Term) -> bool
 {
     place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && no_index(place)
-    && if d.empty || vec_int(m, t) { pre.len() == 0 && ct is Goto && ct->Goto_0 == target } else {
+    && if d.empty || vec_flat(m, t) { pre.len() == 0 && ct is Goto && ct->Goto_0 == target } else {
         glue_of(m, d.glue) matches Some((j, gb)) && glue_param_is(m, gb, t) && pre.len() == 1 && pre[0] is Assign && pre[0]->Assign_0.proj@.len() == 0
         && pre[0]->Assign_1 is RefMut && lowers_place(m, b, place, pre[0]->Assign_1->RefMut_0, true) && {
             let x = pre[0]->Assign_0.local as nat;
@@ -498,6 +505,9 @@ pub open spec fn lowers_term_at(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Bo
         TerminatorKind::Drop { place, target, unwind: _ } => lowers_drop(m, ord, b, nloc, ncore, place, target, pre, ct),
         TerminatorKind::Call { func, args, destination, target: Some(tb), unwind: _ } =>
             lowers_call(m, pol, ord, b, func, args@, destination, tb, pre, base, ct),
+        // it panics or aborts, so no run goes on from here
+        TerminatorKind::Call { func, args: _, destination: _, target: None, unwind: _ } => pre.len() == 0 && ct is Abort
+            && (callee_of(m, func) matches Some((j, g)) && bodyless(m, cpol(pol), j, g)),
         _ => false,
     }
 }
@@ -568,10 +578,12 @@ pub open spec fn item_ghost(m: MirCrate, k: int) -> bool {
 }
 
 /// vstd's `Ghost` or `Tracked`, by its vstd path or the vest_lib 0.2.2 re-export path rustc prints in a crate that
-/// depends on vest_lib (src/prelude.rs:14 `pub use vstd::prelude::*`).
+/// depends on vest_lib (src/prelude.rs:14 `pub use vstd::prelude::*`), or the path of its definition, which it prints
+/// in a crate that names neither (the binary).
 pub open spec fn ghost_adt(name: Seq<u8>) -> bool {
     name == b"vstd::prelude::Ghost"@ || name == b"vstd::prelude::Tracked"@
         || name == b"vest_lib::prelude::Ghost"@ || name == b"vest_lib::prelude::Tracked"@
+        || name == b"verus_builtin::Ghost"@ || name == b"verus_builtin::Tracked"@
 }
 
 /// Item `k` may be root `root`: not a ghost item, and its instance's key is `root`, or it has no instance and its name
@@ -710,7 +722,7 @@ pub proof fn lemma_may_be_exact(m: MirCrate, k: int, root: Seq<u8>)
 /// The ambiguity check in the naming rule's terms: once `root` has its instance, no item without one can have an
 /// instance of key `root` (`may_key`).
 pub proof fn lemma_root_unique(m: MirCrate, root: Seq<u8>, j: nat)
-    requires root_of(m, root, j),
+    requires item_root(m, root, j),
     ensures forall|k: int| 0 <= k < m.items@.len() && !item_ghost(m, k) && (#[trigger] m.items@[k]).inst is None ==> !may_key(m.items@[k].name@, root),
 {
     let h = choose|h: int| 0 <= h < m.items@.len() && #[trigger] item_may_be(m, h, root) && item_inst(m, h) == Some(j)
@@ -726,10 +738,22 @@ pub open spec fn item_inst(m: MirCrate, k: int) -> Option<nat> {
 }
 
 /// `insts[j]` is root `root`: the one item that may be it, and monomorphic.
-pub open spec fn root_of(m: MirCrate, root: Seq<u8>, j: nat) -> bool {
+pub open spec fn item_root(m: MirCrate, root: Seq<u8>, j: nat) -> bool {
     exists|k: int| 0 <= k < m.items@.len() && #[trigger] item_may_be(m, k, root) && item_inst(m, k) == Some(j)
         && forall|k2: int| 0 <= k2 < m.items@.len() && #[trigger] item_may_be(m, k2, root) ==> k2 == k
 }
+
+/// `insts[j]` is root `root` by its full name, type arguments and all (`CapVec::<u8>::push_b`; a key drops them): the
+/// one instance so named, with a body, where no monomorphic item is `root`. A generic fn's instances are named this way,
+/// in its own crate's dump and in those that instantiate it (the binary's holds the ones the server runs).
+pub open spec fn inst_root(m: MirCrate, root: Seq<u8>, j: nat) -> bool {
+    &&& j < m.insts@.len() && m.insts@[j as int].name@ == root && m.insts@[j as int].body is Some
+    &&& forall|q: int| 0 <= q < m.insts@.len() && (#[trigger] m.insts@[q]).name@ == root ==> q == j
+    &&& forall|k: int| 0 <= k < m.items@.len() && #[trigger] item_may_be(m, k, root) ==> m.items@[k].inst is None
+}
+
+/// `insts[j]` is root `root`: the one item of that key, or the one instance of that name.
+pub open spec fn root_of(m: MirCrate, root: Seq<u8>, j: nat) -> bool { item_root(m, root, j) || inst_root(m, root, j) }
 
 // ------------------------------------------------------------------ the report metadata (FnInfo)
 

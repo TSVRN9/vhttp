@@ -223,7 +223,7 @@ impl Arena {
             r.bytes() == 0,
             r.allocs() == 0,
     {
-        let r = Arena { outer: CapVec::new(0), len: 0 };
+        let r = Arena { outer: CapVec::empty(), len: 0 };
         assert(r@ =~= Seq::<u8>::empty());
         r
     }
@@ -326,20 +326,12 @@ impl Arena {
         }
         if self.len % ARENA_CHUNK == 0 {
             if self.len == 0 {
-                let ghost b0 = *bud;
-                tick(Tracked(bud), (1 + ARENA_CHUNKS) as u64);
-                self.outer = CapVec::new(ARENA_CHUNKS);
-                proof {
-                    Budget::ask_slots(bud, b0, ARENA_CHUNKS as nat, slot_bytes::<CapVec<u8>>());
-                }
+                let mut o = CapVec::with_slots_b(ARENA_CHUNKS, Tracked(bud));
+                core::mem::swap(&mut self.outer, &mut o);
+                o.gone();
             }
-            let ghost b1 = *bud;
-            tick(Tracked(bud), (4 + ARENA_CHUNK) as u64);
-            let mut c = CapVec::new(ARENA_CHUNK);
-            proof {
-                broadcast use vstd::layout::layout_of_primitives;
-                Budget::ask_slots(bud, b1, ARENA_CHUNK as nat, slot_bytes::<u8>());
-            }
+            tick(Tracked(bud), 3);
+            let mut c = CapVec::with_slots_b(ARENA_CHUNK, Tracked(bud));
             c.push(x);
             proof {
                 assert(self.outer@.len() < ARENA_CHUNKS) by {
@@ -377,7 +369,7 @@ impl Arena {
             proof {
                 assert(old(self).chunk_ok(o.len() - 1));
             }
-            let mut c = self.outer.replace(j, CapVec::new(0));
+            let mut c = self.outer.replace(j, CapVec::empty());
             c.push(x);
             let ghost c1 = c;
             let _ = self.outer.replace(j, c);
@@ -440,6 +432,23 @@ impl Arena {
             i = i + 1;
         }
         assert(s@.subrange(0, s@.len() as int) =~= s@);
+    }
+
+    /// Frees every chunk and `outer`, a tick each and one for the call; returns how many ticks. A drop would free `outer`
+    /// alone: its slots hold the chunks in a `ManuallyDrop` (docs/rca/2026-12-22-owned-slots-leak.md).
+    pub fn free(self, Tracked(bud): Tracked<&mut Budget>) -> (c: u64)
+        requires
+            self.wf(),
+            old(bud).n() >= 1 + ARENA_CHUNKS,
+        ensures
+            1 <= c <= 1 + ARENA_CHUNKS,
+            final(bud).asked() == old(bud).asked(),
+            forall|z: nat| #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
+            old(bud).n() - final(bud).n() == c,
+    {
+        let c = self.outer.len() as u64 + 1;
+        self.outer.free(Tracked(bud));
+        c
     }
 }
 

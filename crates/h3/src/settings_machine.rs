@@ -437,18 +437,40 @@ impl SetsExec {
         self.stok.lemma_wf();
     }
 
-    pub fn new() -> (r: Self)
+    /// Drops the set, a unit per identifier held; the count is returned.
+    pub fn discard_b(self, Tracked(bud): Tracked<&mut Budget>) -> (c: u64)
+        requires
+            self.wf(),
+            self.used() <= MAX_SETTINGS_FRAME,
+            old(bud).n() >= 512,
+        ensures
+            c <= 512,
+            old(bud).n() - final(bud).n() == c,
+            final(bud).asked() == old(bud).asked(),
+            forall|z: nat| #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
+    {
+        let SetsExec { ids, fold: _, flags: _, stok: _, s: _, used: _ } = self;
+        avl::free_nodes_b(ids, Tracked(bud))
+    }
+
+    /// The token queue's buffer, ticked by `with_slots_b`.
+    pub fn new(Tracked(bud): Tracked<&mut Budget>) -> (r: Self)
+        requires
+            old(bud).n() >= 2 * SETS_TOK_CAP + 1,
         ensures
             r.wf(),
             r@ == set_init(),
             r.used() == 0,
             r.bytes() == 2 * SETS_TOK_CAP,
+            old(bud).n() - final(bud).n() == 2 * SETS_TOK_CAP + 1,
+            final(bud).asked() == old(bud).asked() + 2 * SETS_TOK_CAP,
+            forall|z: nat| z >= 1 ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
     {
         let r = SetsExec {
             ids: None,
             fold: None,
             flags: 0,
-            stok: ByteQueue::new(SETS_TOK_CAP),
+            stok: ByteQueue::with_slots_b(SETS_TOK_CAP, Tracked(bud)),
             s: Ghost(set_init()),
             used: Ghost(0),
         };
@@ -567,7 +589,7 @@ impl SetsExec {
                 assert(byteq::avl::c_ins() == 19);
             }
             let ids = self.ids.take();
-            self.ids = avl::insert_b(ids, id, (), Tracked(bud));
+            byteq::drops::refill(&mut self.ids, avl::insert_b(ids, id, (), Tracked(bud)));
         } else {
             proof {
                 assert(avl::has_key(self.ids, id));

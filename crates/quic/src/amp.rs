@@ -110,6 +110,7 @@ proof fn lemma_amp_push(t: Seq<AmpEv>, e: AmpEv)
 }
 
 /// The amplification state of one connection.
+#[derive(Clone, Copy)]
 pub struct AmpBudget {
     recv: u64,
     sent: u64,
@@ -118,19 +119,6 @@ pub struct AmpBudget {
 }
 
 impl AmpBudget {
-    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one):
-    /// none.
-    pub closed spec fn drop_work(&self) -> nat {
-        let AmpBudget { recv: _, sent: _, validated: _, trace: _ } = *self;
-        0
-    }
-
-    pub proof fn lemma_drop_work(&self)
-        ensures
-            self.drop_work() == 0,
-    {
-    }
-
     pub closed spec fn wf(&self) -> bool {
         &&& amp_ok(self.trace@)
         &&& self.recv as nat == if recv_sum(self.trace@) > u64::MAX {

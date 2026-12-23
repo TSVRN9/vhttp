@@ -8,6 +8,7 @@
 //! - Its cost does not depend on the state's size (`x_pump_core`): `on_datagram` and `on_timeout` run it after a
 //!   connection call that may grow the connection, within the share stated at the old size.
 #![allow(unused_imports)]
+use byteq::list::List;
 use vstd::prelude::*;
 
 use crate::api::conn::ConnApi;
@@ -39,7 +40,7 @@ use crate::conn::reason_cap;
 use crate::crypto_count::plains_load;
 use crate::datagram::{PathId, PlainPacket};
 #[cfg(verus_keep_ghost)]
-use crate::datagram::plain_wf;
+use crate::datagram::{err_wf, plain_wf};
 use crate::h3_server_api::*;
 use crate::h3s_event::*;
 use wire::varint::VARINT_MAX;
@@ -160,10 +161,9 @@ proof fn lemma_start_wf(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>
     }
 }
 
-/// `start_h3`'s bound: three getters, at most a close (`now`, `close`), h3's call, its output list's drop and the queue
-/// push.
+/// `start_h3`'s bound: three getters, at most a close (`now`, `close`), h3's call and the queue push.
 pub open spec fn x_start() -> nat {
-    0x20_0000
+    0x8_0000
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
@@ -196,6 +196,8 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         (old(g).conn.view().v_live(PacketKind::OneRtt) && old(g).conn.view().v_phase_spec() is Open && (h3s_peer_uni(
             old(g).conn.view(),
         ) matches Some(l) && l >= MIN_PEER_UNI_STREAMS)) ==> final(g).started,
+        old(g).conn.view().v_live(PacketKind::OneRtt) && old(g).conn.view().v_phase_spec() is Open ==> closed
+            || final(g).started,
         exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(g).pend.view(), final(g).pend.view(), path),
         old(b).n() - final(b).n() <= x_start(),
 {
@@ -265,13 +267,8 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     proof {
         lemma_ans_other_ids(c0, h0, h1, g.es@, Seq::empty(), e0, g.heard@, outs_view(outs@), 3);
     }
-    let mut outs = outs;
-    let o = outs.replace(0, Output::CloseConnection { code: 0 });
-    // `outs` drops at the end of this fn: its one slot visited and its buffer freed (`cap() + 1`, ruling 13).
-    assert(outs.cap() + 1 == 2);
-    tick(Tracked(b), 2);
-    match o {
-        Output::StreamWrite { stream_id, data, fin } => {
+    let (stream_id, data, fin) = outs.only().into_write();
+    {
             let e = PEntry { id: stream_id, data, off: 0, fin };
             proof {
                 let pe = pq_pv(e);
@@ -298,12 +295,6 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
             proof {
                 lemma_path_one(p0, g.pend.view());
             }
-        },
-        _ => {
-            proof {
-                assert(false);
-            }
-        },
     }
     false
 }
@@ -312,10 +303,10 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
 // pump, on_datagram, on_timeout
 // =============================================================================
 
-/// `pump`'s bound at any state size: per unit of the held events' load its share of the poll, the feed and the
+/// `pump`'s bound at any state size: per unit of the held events' weight its share of the poll, the feed and the
 /// application buffer, and a constant for the start and the flush (`x_flush`).
 pub open spec fn x_pump_core(l: nat) -> nat {
-    0x50_0000 * l + 0x6000_0000
+    0x200 * l + 0x38_0000
 }
 
 /// The core bound is within the trait's `pump` share at every size `n` (`x_h3s_call(n)` is at least the unit).
@@ -326,29 +317,25 @@ pub proof fn lemma_pump_core_le(l: nat, n: nat)
     lemma_h3s_cost_values();
     assert(B_PUMP == 4096);
     let k = x_h3s_call(n);
-    assert(k >= 0x80_0000);
-    assert((l + 1) * k >= (l + 1) * 0x80_0000) by (nonlinear_arith)
-        requires k >= 0x80_0000;
-    assert(x_h3s_pump(l, n) == 0x10_0000 * (l + 4097) + (l + 1) * k);
+    assert(x_h3s_pump(l, n) == 0x200 * l + 0x38_0000 + k);
 }
 
 /// The pieces of one pump fit its bound: start, poll, buffer, feed, flush.
-proof fn lemma_pump_parts(l: nat, m: nat, fl: nat)
+proof fn lemma_pump_parts(l: nat, m: nat, fl: nat, w: nat)
     requires
-        m <= l,
-        fl <= 0x1_0000 * l + 0x45_0000 * m,
+        w == (EV_WEIGHT - 1) as nat * m + l,
+        fl <= 0x200 * l + 0xE_C000 * m,
     ensures
-        x_start() + x_conn(m) + (7 * m + 1) + fl + x_flush() + 1 <= x_pump_core(l),
+        x_start() + x_conn_poll(m) + (7 * m + 1) + fl + x_flush() + 1 <= x_pump_core(w),
 {
     lemma_conn_cost_values();
     assert(B_PUMP == 4096);
-    assert(x_fstep() == 0x5_0070);
-    assert(x_flush() == 0x4_0000 * 4112 + 16 * 0x5_0070);
-    assert(x_conn(m) == 0x4_0000 * m + 0x4_0000);
-    assert(0x4_0000 * m + 7 * m + 0x45_0000 * m + 0x1_0000 * l <= 0x50_0000 * l) by (nonlinear_arith)
-        requires m <= l;
-    assert(0x4_0000 * 4112 + 16 * 0x5_0070 == 0x4090_0700nat) by (compute_only);
-    assert(x_start() + x_flush() + 0x4_0000 + 2 <= 0x6000_0000);
+    assert(x_fstep() == 0x1_C070);
+    assert(x_flush() == 0x20 * 4096 + 0x1_0000 * 16 + 16 * 0x1_C070);
+    assert(x_conn_poll(m) == 0x2100 * m + 0x1_0000);
+    assert(0x2100 * m + 7 * m + 0xE_C000 * m + 0x200 * l <= 0x200 * (0x7FF * m + l)) by (nonlinear_arith);
+    assert(0x20 * 4096 + 0x1_0000 * 16 + 16 * 0x1_C070 == 0x2E_0700nat) by (compute_only);
+    assert(x_start() + x_flush() + 0x1_0000 + 2 <= 0x38_0000);
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -358,7 +345,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     pub fn pump_core(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<AppEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_pump_core(h3s_pending_events(old(self).view())),
+            old(b).n() >= x_pump_core(h3s_due(old(self).view())),
         ensures
             final(self).wf(),
             r.wf(),
@@ -367,11 +354,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
             pq_call(old(self).pend.view(), final(self).pend.view()),
             h3s_start_ok(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_pump_core(h3s_pending_events(old(self).view())),
+            old(b).n() - final(b).n() <= x_pump_core(h3s_due(old(self).view())),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.conn;
-        let ghost l = h3s_pending_events(v0);
+        let ghost l = h3s_due(v0);
         let ghost n0 = b.n();
         let ghost ev0 = event_views(c0.streams.events);
         proof {
@@ -379,7 +366,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_unfold_v_events_spec(c0);
             lemma_load_ge_len(ev0);
             assert(ev0.len() == c0.streams.events.len());
-            lemma_pump_parts(l, ev0.len(), 0x1_0000 * l + 0x45_0000 * ev0.len());
+            let hl = h3s_events_load(ev0);
+            lemma_pump_parts(hl, ev0.len(), 0x200 * hl + 0xE_C000 * ev0.len(), h3s_pending_events(v0));
+            lemma_pump_parts(l, 0, 0, l);
             lemma_pump_kept_refl(c0);
             lemma_talked_refl(v0.emitted, v0.heard);
             lemma_path_refl(v0.pending);
@@ -418,9 +407,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             }
             self.es = Ghost(h3s_es_next(c1, c2, self.es@));
             let m = evs.len();
-            // `CapVec::new`'s slot writes (ruling R8).
-            tick(Tracked(b), (7 * m + 1) as u64);
-            app = CapVec::new(7 * m);
+            app = CapVec::with_slots_b(7 * m, Tracked(b));
             proof {
                 assert(rest == ev0);
                 assert(app@.len() + 7 * rest.len() <= app.cap());
@@ -434,7 +421,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             }
         } else {
             tick(Tracked(b), 1);
-            app = CapVec::new(0);
+            app = CapVec::empty();
             proof {
                 lemma_pump_kept_refl(c1);
                 lemma_talked_refl(em1, hd1);
@@ -503,7 +490,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     pub fn pump(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<AppEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_pump(h3s_pending_events(old(self).view()), old(self).mem_len()),
+            old(b).n() >= x_h3s_pump(h3s_due(old(self).view()), old(self).mem_len()),
         ensures
             final(self).wf(),
             r.wf(),
@@ -512,10 +499,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
             pq_call(old(self).view().pending, final(self).view().pending),
             h3s_start_ok(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_pump(h3s_pending_events(old(self).view()), old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_pump(h3s_due(old(self).view()), old(self).mem_len()),
     {
         proof {
-            lemma_pump_core_le(h3s_pending_events(self.view()), self.mem_len());
+            lemma_pump_core_le(h3s_due(self.view()), self.mem_len());
         }
         self.pump_core(Tracked(b))
     }
@@ -529,7 +516,7 @@ proof fn lemma_core_mono(l0: nat, l1: nat, n: nat)
         x_pump_core(l1) <= x_h3s_pump(l0, n),
 {
     lemma_pump_core_le(l0, n);
-    assert(0x50_0000 * l1 <= 0x50_0000 * l0) by (nonlinear_arith)
+    assert(0x200 * l1 <= 0x200 * l0) by (nonlinear_arith)
         requires l1 <= l0;
 }
 
@@ -540,7 +527,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &mut self,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],
@@ -550,9 +537,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             v_crypto_room(old(self).view().conn, crate::crypto_count::plains_crypto(plains_view(packets@))),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(b).n() >= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len()) + x_h3s_pump(
-                h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
+                h3s_pending_events(old(self).view()) + EV_WEIGHT as nat * plains_load(plains_view(packets@)),
                 old(self).mem_len(),
             ),
         ensures
@@ -586,7 +573,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 ) && h3s_conn_only(old(self).view(), m) && h3s_start_ok(m, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len())
                 + x_h3s_pump(
-                h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
+                h3s_pending_events(old(self).view()) + EV_WEIGHT as nat * plains_load(plains_view(packets@)),
                 old(self).mem_len(),
             ),
     {
@@ -610,7 +597,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.es = Ghost(h3s_es_next(c0, c1, self.es@));
         let ghost vm = self.view();
         proof {
-            lemma_core_mono(h3s_pending_events(v0) + plains_load(pv), h3s_pending_events(vm), n0);
+            lemma_core_mono(h3s_pending_events(v0) + EV_WEIGHT as nat * plains_load(pv), h3s_due(vm), n0);
         }
         let r = self.pump_core(Tracked(b));
         proof {
@@ -633,7 +620,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(self).wf(),
             old(b).n() >= x_h3s_call(old(self).mem_len()) + x_h3s_pump(
-                h3s_pending_events(old(self).view()),
+                h3s_due(old(self).view()),
                 old(self).mem_len(),
             ),
         ensures
@@ -647,9 +634,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 #[trigger] conn_step_on_timeout(old(self).view().conn, m.conn, now, rand@) && h3s_conn_only(
                     old(self).view(),
                     m,
-                ) && h3s_start_ok(m, final(self).view()),
+                ) && h3s_start_ok(m, final(self).view()) && h3s_step_pump(m, final(self).view(), Seq::empty(), r@),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()) + x_h3s_pump(
-                h3s_pending_events(old(self).view()),
+                h3s_due(old(self).view()),
                 old(self).mem_len(),
             ),
     {
@@ -671,7 +658,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.es = Ghost(h3s_es_next(c0, c1, self.es@));
         let ghost vm = self.view();
         proof {
-            lemma_core_mono(h3s_pending_events(v0), h3s_pending_events(vm), n0);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept(c1, c0);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept_g(c1, c0, 0);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept_bg(c1, c0, None, 0);
+            assert(vm.conn.v_phase_spec() is Open ==> v0.conn.v_phase_spec() is Open);
+            lemma_due_step(v0, vm, 0);
+            lemma_core_mono(h3s_due(v0), h3s_due(vm), n0);
         }
         let r = self.pump_core(Tracked(b));
         proof {

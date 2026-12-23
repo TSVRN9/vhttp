@@ -2,8 +2,9 @@
 //! chunks under the peer's stream data limit (§4.1), retransmitted unchanged when lost (§2.2),
 //! and abandoned with RESET_STREAM (§3.3, §3.5).
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 use byteq::budget::{tick, Budget};
+use byteq::list::copied;
 use byteq::queue::ByteQueue;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api::conn::allowed_stream_write_err;
@@ -911,6 +912,11 @@ pub open spec fn chunk_ok(
     &&& !(s2.state() is Ready)
 }
 
+/// One more than the most a sending part's trees are high (`SendStream::lemma_ht_le`).
+pub open spec fn part_ht1() -> nat {
+    42
+}
+
 impl SendStream {
     /// Every byte the application has written, in order.
     pub closed spec fn all_written(&self) -> Seq<u8> {
@@ -1059,18 +1065,20 @@ impl SendStream {
         }
     }
 
-    /// Each of the part's three trees (acked, lost, in flight) is at most 126 high: avl's `wf` caps a stored height at
-    /// 126, and each set's `wf` carries avl's `wf`. So the ACK, loss and poll workers' `c_ss1() · (ht + 1) + c_ss2() ·
-    /// MAX_FLUSH` is a constant (L-QS concern 2).
+    /// Each of the part's three trees (acked, lost, in flight) is under `part_ht1()` high: it holds at most a range per
+    /// `FLOOR` bytes of a full queue and `MAX_FLUSH` more. So the ACK, loss and poll workers' `c_ss1() · (ht + 1) +
+    /// c_ss2() · MAX_FLUSH` is a constant (L-QS concern 2).
     pub proof fn lemma_ht_le(&self)
         requires
             self.wf(),
         ensures
-            self.ht() <= 126,
+            self.ht() + 1 <= part_ht1(),
     {
-        self.acked.lemma_wf();
-        self.lost.lemma_wf();
-        self.flight.lemma_wf();
+        self.lemma_weight_max();
+        assert(3 * ((byteq::queue::MAX_QUEUE as nat) / (FLOOR as nat) + MAX_FLUSH) == 3 * 0x10_0004) by (compute);
+        self.acked.lemma_ht_count();
+        self.lost.lemma_ht_count();
+        self.flight.lemma_ht_count();
     }
 
     /// The part's reservation (`reserved()`: the queue's and the teardown slot's) is at most two full queues'.
@@ -1682,7 +1690,7 @@ impl SendStream {
     {
         let r = SendStream {
             state: SendState::Ready,
-            buf: ByteQueue::new(0),
+            buf: ByteQueue::empty(),
             peak: 0,
             cap,
             acked_base: 0,
@@ -1781,112 +1789,6 @@ impl SendStream {
         self.flush_to = self.written;
     }
 
-    /// The next chunk to send, at most `max_len` bytes, with `conn_avail` bytes of connection
-    /// credit left: lost ranges first, then new data, then a lone FIN.
-    pub fn poll_data(&mut self, max_len: u64, conn_avail: u64) -> (r: Option<Chunk>)
-        requires
-            old(self).wf(),
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).td_nodes() == old(self).td_nodes(),
-            final(self).td_window() == old(self).td_window(),
-            final(self).wf(),
-            send_step_ok(old(self).state(), final(self).state()),
-            final(self).all_written() == old(self).all_written(),
-            final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).max_spec() == old(self).max_spec(),
-            final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
-            no_data(old(self).state()) ==> r is None,
-            r is None ==> *final(self) == *old(self),
-            r matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
-            final(self).buffered_spec() <= old(self).buffered_spec(),
-            final(self).held_spec() <= old(self).held_spec(),
-            r matches Some(c) && c@.off >= old(self).sent_end_spec() && c@.data.len() > 0
-                ==> old(self).range_count() < MAX_SEND_RANGES,
-            r matches Some(c) ==> (c@.data.len() > 0 ==> final(self).flight_spec() == old(self).flight_spec().insert(
-                (c@.off, (c@.off + c@.data.len()) as u64),
-            )),
-            (r is None || r->0@.data.len() == 0) ==> final(self).flight_spec() == old(self).flight_spec(),
-            r matches Some(c) ==> (c@.data.len() > 0 ==> !old(self).flight_spec().contains(
-                (c@.off, (c@.off + c@.data.len()) as u64),
-            )),
-            final(self).flush_point() == old(self).flush_point(),
-    {
-        let (r, Ghost(c)) = self.poll_data_w(max_len, conn_avail);
-        proof {
-            assert(c <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len);
-        }
-        r
-    }
-
-    /// `poll_data`, with its cost: one tree op per set touched and one unit per byte copied.
-    fn poll_data_w(&mut self, max_len: u64, conn_avail: u64) -> (r: (Option<Chunk>, Ghost<nat>))
-        requires
-            old(self).wf(),
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).td == old(self).td,
-            final(self).td_w == old(self).td_w,
-            final(self).wf(),
-            send_step_ok(old(self).state(), final(self).state()),
-            final(self).all_written() == old(self).all_written(),
-            final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).max_spec() == old(self).max_spec(),
-            final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
-            no_data(old(self).state()) ==> r.0 is None,
-            r.0 is None ==> *final(self) == *old(self),
-            r.0 matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
-            final(self).buffered_spec() <= old(self).buffered_spec(),
-            final(self).held_spec() <= old(self).held_spec(),
-            r.0 matches Some(c) && c@.off >= old(self).sent_end_spec() && c@.data.len() > 0
-                ==> old(self).range_count() < MAX_SEND_RANGES,
-            r.0 matches Some(c) ==> (c@.data.len() > 0 ==> final(self).flight_spec() == old(self).flight_spec().insert(
-                (c@.off, (c@.off + c@.data.len()) as u64),
-            )),
-            (r.0 is None || r.0->0@.data.len() == 0) ==> final(self).flight_spec() == old(self).flight_spec(),
-            r.0 matches Some(c) ==> (c@.data.len() > 0 ==> !old(self).flight_spec().contains(
-                (c@.off, (c@.off + c@.data.len()) as u64),
-            )),
-            final(self).flush_point() == old(self).flush_point(),
-            r.1@ <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
-    {
-        let ghost mut work: nat = 0;
-        match self.state {
-            //= https://www.rfc-editor.org/rfc/rfc9000#section-3.3
-            //# A sender MUST NOT send any of these frames from a terminal state
-            //# ("Data Recvd" or "Reset Recvd").
-            //= https://www.rfc-editor.org/rfc/rfc9000#section-3.3
-            //# A sender MUST NOT send a STREAM or
-            //# STREAM_DATA_BLOCKED frame for a stream in the "Reset Sent" state or
-            //# any terminal state -- that is, after sending a RESET_STREAM frame.
-            SendState::DataRecvd | SendState::ResetSent | SendState::ResetRecvd => return (None, Ghost(work)),
-            _ => {},
-        }
-        proof {
-            assert(c_ss1() == 400 && c_ss2() == 10);
-            self.acked.lemma_wf();
-            self.lost.lemma_wf();
-        }
-        if self.lost.len() > 0 {
-            let (r, Ghost(c)) = self.retransmit(max_len);
-            proof {
-                work = work + c;
-            }
-            (r, Ghost(work))
-        } else {
-            // The new-data gate (3d D4), a throttle only: a lone FIN still goes.
-            let new_ok = self.acked.len() < MAX_SEND_RANGES as u64 && self.lost.len() < MAX_SEND_RANGES as u64
-                - self.acked.len();
-            let (r, Ghost(c)) = self.send_new(max_len, conn_avail, new_ok);
-            proof {
-                work = work + c;
-            }
-            (r, Ghost(work))
-        }
-    }
-
     //= https://www.rfc-editor.org/rfc/rfc9000#section-2.2
     //# The data at a given offset MUST NOT change if it is sent multiple
     //# times; an endpoint MAY treat receipt of different data at the same
@@ -1896,243 +1798,10 @@ impl SendStream {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
     //# Application data sent in STREAM frames is retransmitted in new STREAM
     //# frames unless the endpoint has sent a RESET_STREAM for that stream.
-    /// The start of the first lost range `[s, e)` again, from the buffer of written bytes: the whole range if it fits,
-    /// else a cut leaving both parts at least `FLOOR` (D10 (c)), else nothing; never new data past it.
-    fn retransmit(&mut self, max_len: u64) -> (r: (Option<Chunk>, Ghost<nat>))
-        requires
-            old(self).wf(),
-            old(self).lost@.len() > 0,
-            !no_data(old(self).state),
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).td == old(self).td,
-            final(self).td_w == old(self).td_w,
-            final(self).wf(),
-            send_step_ok(old(self).state(), final(self).state()),
-            final(self).all_written() == old(self).all_written(),
-            final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).max_spec() == old(self).max_spec(),
-            final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
-            r.0 is None ==> *final(self) == *old(self),
-            r.0 matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, 0),
-            final(self).buffered_spec() == old(self).buffered_spec(),
-            final(self).held_spec() == old(self).held_spec(),
-            r.0 matches Some(c) ==> c@.off < old(self).sent_end_spec(),
-            r.0 matches Some(c) ==> c@.data.len() > 0,
-            r.0 matches Some(c) ==> final(self).flight_spec() == old(self).flight_spec().insert(
-                (c@.off, (c@.off + c@.data.len()) as u64),
-            ),
-            r.0 matches Some(c) ==> !old(self).flight_spec().contains((c@.off, (c@.off + c@.data.len()) as u64)),
-            final(self).flush_point() == old(self).flush_point(),
-            ({
-                let (s, e) = old(self).lost@[0];
-                &&& r.0 is None ==> e - s > max_len && (e - s < 2 * FLOOR || max_len < FLOOR)
-                &&& r.0 matches Some(c) ==> c@.data.len() == e - s || (c@.data.len() >= FLOOR && e - s
-                    - c@.data.len() >= FLOOR)
-            }),
-            r.1@ <= c_ss1() * (old(self).ht() + 1) + max_len,
-    {
-        let ghost mut work: nat = 0;
-        let ghost s0 = *self;
-        proof {
-            assert(c_rs() == 100 && c_ss1() == 400);
-            assert(s0.flight.ht() <= s0.ht() && s0.lost.ht() <= s0.ht());
-            self.lost.lemma_wf();
-            self.flight.lemma_wf();
-            self.acked.lemma_wf();
-        }
-        let (lf, Ghost(c0)) = self.lost.first();
-        proof {
-            work = work + c0;
-        }
-        let (s, e) = match lf {
-            Some(p) => p,
-            None => return (None, Ghost(work)),
-        };
-        let k = match resend_len(e - s, max_len) {
-            Some(k) => k,
-            None => return (None, Ghost(work)),
-        };
-        let end = s + k;
-        let ghost aw = self.all_written@;
-        let ghost ab = self.acked_base;
-        proof {
-            assert(s0.lost@[0] == (s, e));
-            lemma_piece_space(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), ab, s0.sent_end, end);
-        }
-        let data = slice_to_vec(
-            slice_subrange(
-                self.buf.as_slice(),
-                (s - self.acked_base) as usize,
-                (end - self.acked_base) as usize,
-            ),
-        );
-        proof {
-            assert(data@ =~= aw.subrange(s as int, end as int));
-            work = work + k as nat;
-        }
-        let Ghost(c1) = self.resend_piece(k);
-        proof {
-            work = work + c1;
-        }
-        let fin = end == self.written && self.fin_written;
-        if fin {
-            self.fin_lost = false;
-            self.state = SendState::DataSent;
-        }
-        (Some(Chunk { off: s, data, fin, new_bytes: 0 }), Ghost(work))
-    }
-
-    /// `[s, s + k)` off the first lost range `[s, e)` goes in flight: `k` the whole range, or a cut leaving both parts
-    /// at least `FLOOR` (split from `retransmit` for the rlimit).
-    fn resend_piece(&mut self, k: u64) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            !is_reset(old(self).state),
-            old(self).lost@.len() > 0,
-            0 < k <= old(self).lost@[0].1 - old(self).lost@[0].0,
-            k == old(self).lost@[0].1 - old(self).lost@[0].0 || (k >= FLOOR && old(self).lost@[0].1 - old(
-                self,
-            ).lost@[0].0 - k >= FLOOR),
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            *final(self) == (SendStream { lost: final(self).lost, flight: final(self).flight, ..*old(self) }),
-            final(self).sets_ok(),
-            final(self).flight_spec() == old(self).flight_spec().insert(
-                (old(self).lost@[0].0, (old(self).lost@[0].0 + k) as u64),
-            ),
-            !old(self).flight_spec().contains((old(self).lost@[0].0, (old(self).lost@[0].0 + k) as u64)),
-            r@ <= c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(
-                self,
-            ).flight.ht() + 1),
-    {
-        let ghost mut work: nat = 0;
-        let ghost s0 = *self;
-        proof {
-            self.lost.lemma_wf();
-            self.flight.lemma_wf();
-            self.acked.lemma_wf();
-        }
-        let (lf, Ghost(c0)) = self.lost.first();
-        proof {
-            work = work + c0;
-        }
-        let s = match lf {
-            Some(p) => p.0,
-            None => return Ghost(work),
-        };
-        proof {
-            lemma_piece_space(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, s0.sent_end, (s
-                + k) as u64);
-            lemma_fresh(s0.flight@, s, (s + k) as u64);
-        }
-        let Ghost(c1) = self.lost.take_first(k);
-        let Ghost(c2) = self.flight.insert_piece(s, s + k);
-        proof {
-            work = work + c1 + c2;
-            lemma_resend(s0.acked@, s0.lost@, self.lost@, s0.flight@, self.flight@, s0.open_slots(), s0.acked_base, s0.sent_end, k);
-            self.lost.lemma_wf();
-            self.flight.lemma_wf();
-            lemma_parts_bound(self.acked@, self.lost@, self.flight@, self.open_slots(), s0.acked_base, s0.sent_end);
-            self.flight@.to_set_ensures();
-            s0.flight@.to_set_ensures();
-            assert(self.flight_spec() =~= s0.flight_spec().insert((s, (s + k) as u64)));
-        }
-        Ghost(work)
-    }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-4.5
     //# An endpoint MUST NOT send data on a stream at or beyond the final
     //# size.
-    /// New bytes from `sent_end`, within every limit and only if `new_ok`, coalesced (D10 (c)): `a` bytes sendable,
-    /// a piece of `min(a, max_len)` if `a` and it are at least `FLOOR`; below `FLOOR` a short piece to a credit cut,
-    /// the FIN's end or the flush point, if it fits and a slot is free; else a lone FIN that is owed.
-    fn send_new(&mut self, max_len: u64, conn_avail: u64, new_ok: bool) -> (r: (Option<Chunk>, Ghost<nat>))
-        requires
-            old(self).wf(),
-            old(self).lost@.len() == 0,
-            !no_data(old(self).state),
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).td == old(self).td,
-            final(self).td_w == old(self).td_w,
-            final(self).wf(),
-            send_step_ok(old(self).state(), final(self).state()),
-            final(self).all_written() == old(self).all_written(),
-            final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).max_spec() == old(self).max_spec(),
-            final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
-            r.0 is None ==> *final(self) == *old(self),
-            r.0 matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
-            final(self).buffered_spec() == old(self).buffered_spec(),
-            final(self).held_spec() == old(self).held_spec(),
-            r.0 matches Some(c) && c@.data.len() > 0 ==> new_ok,
-            r.0 matches Some(c) ==> (c@.data.len() > 0 ==> final(self).flight_spec() == old(self).flight_spec().insert(
-                (c@.off, (c@.off + c@.data.len()) as u64),
-            )),
-            (r.0 is None || r.0->0@.data.len() == 0) ==> final(self).flight_spec() == old(self).flight_spec(),
-            r.0 matches Some(c) ==> (c@.data.len() > 0 ==> !old(self).flight_spec().contains(
-                (c@.off, (c@.off + c@.data.len()) as u64),
-            )),
-            final(self).flush_point() == old(self).flush_point(),
-            r.1@ <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
-    {
-        let ghost mut work: nat = 0;
-        let ghost s0 = *self;
-        proof {
-            assert(c_rs() == 100 && c_ss1() == 400 && c_ss2() == 10);
-            assert(s0.flight.ht() <= s0.ht());
-            self.credit.lemma_wf();
-        }
-        let off = self.sent_end;
-        let (len, short) = self.new_len(max_len, conn_avail, new_ok);
-        let end = off + len;
-        let owed = self.fin_written && match self.state {
-            SendState::DataSent => self.fin_lost,
-            _ => true,
-        };
-        let fin = end == self.written && owed;
-        if len == 0 && !fin {
-            return (None, Ghost(work));
-        }
-        let ghost aw = self.all_written@;
-        let ghost old_state = self.state;
-        let data = slice_to_vec(
-            slice_subrange(
-                self.buf.as_slice(),
-                (off - self.acked_base) as usize,
-                (end - self.acked_base) as usize,
-            ),
-        );
-        proof {
-            assert(data@ =~= aw.subrange(off as int, end as int));
-            work = work + len as nat;
-        }
-        if len > 0 {
-            let Ghost(c1) = self.push_piece(end, short);
-            proof {
-                work = work + c1;
-            }
-        }
-        if fin {
-            self.fin_lost = false;
-            self.state = SendState::DataSent;
-        } else {
-            self.state = SendState::Send;
-        }
-        proof {
-            self.credit.lemma_wf();
-            if old_state is Ready && fin {
-                assert(send_edge(SendState::Ready, SendState::Send) && send_edge(
-                    SendState::Send,
-                    SendState::DataSent,
-                ));
-            }
-        }
-        (Some(Chunk { off, data, fin, new_bytes: len }), Ghost(work))
-    }
 
     /// The new bytes `send_new` sends (D10 (c)): `a` sendable, a piece of `min(a, max_len)` if `a` and it are at
     /// least `FLOOR`; below `FLOOR` a short piece (`r.1`) to a credit cut, the FIN's end or the flush point, if it fits
@@ -2198,121 +1867,6 @@ impl SendStream {
         }
     }
 
-    /// The new piece `[sent_end, end)` goes in flight, opening a slot if `short` (split from `send_new` for the
-    /// rlimit).
-    fn push_piece(&mut self, end: u64, short: bool) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            !no_data(old(self).state),
-            old(self).sent_end < end <= old(self).written,
-            end - old(self).sent_end <= old(self).credit.available_spec(),
-            end - old(self).sent_end >= FLOOR || (short && old(self).nslots < MAX_FLUSH),
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            *final(self) == (SendStream {
-                flight: final(self).flight,
-                slots: final(self).slots,
-                nslots: final(self).nslots,
-                credit: final(self).credit,
-                sent_end: end,
-                ..*old(self)
-            }),
-            final(self).sets_ok(),
-            final(self).credit.wf(),
-            final(self).credit.used_spec() == end,
-            final(self).credit.max_spec() == old(self).credit.max_spec(),
-            final(self).flight_spec() == old(self).flight_spec().insert((old(self).sent_end, end)),
-            !old(self).flight_spec().contains((old(self).sent_end, end)),
-            r@ <= c_rs() * (old(self).flight.ht() + 1),
-    {
-        let ghost mut work: nat = 0;
-        let ghost s0 = *self;
-        let off = self.sent_end;
-        proof {
-            self.flight.lemma_wf();
-            self.acked.lemma_wf();
-            self.lost.lemma_wf();
-            self.credit.lemma_wf();
-            lemma_parts_end(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, off);
-            lemma_fresh(s0.flight@, off, end);
-        }
-        let Ghost(c1) = self.flight.insert_piece(off, end);
-        proof {
-            work = work + c1;
-        }
-        let ghost sp0 = s0.open_slots();
-        if short && end - off < FLOOR {
-            self.slots[self.nslots] = (off, end);
-            self.nslots = self.nslots + 1;
-        }
-        self.credit.consume(end - off);
-        self.sent_end = end;
-        proof {
-            let sp = self.open_slots();
-            assert(sp =~= sp0.push((off, end)) || sp =~= sp0);
-            assert(sp != sp0 ==> sp =~= sp0.push((off, end)));
-            lemma_new_piece(s0.acked@, s0.lost@, s0.flight@, self.flight@, sp0, sp, s0.acked_base, off, end);
-            self.flight.lemma_wf();
-            lemma_parts_bound(self.acked@, self.lost@, self.flight@, sp, self.acked_base, end);
-            self.flight@.to_set_ensures();
-            s0.flight@.to_set_ensures();
-            assert(self.flight_spec() =~= s0.flight_spec().insert((off, end)));
-        }
-        Ghost(work)
-    }
-
-    /// The offset `poll_data` would send at next, if it sends anything. `Some` does not mean
-    /// `poll_data` will send: credit may be 0, or the room short of the floor. Loop on `poll_data`'s result, not on this.
-    pub fn next_off(&self) -> (r: Option<u64>)
-        requires
-            self.wf(),
-        ensures
-            r == self.next_off_spec(),
-            r matches Some(o) ==> o <= self.all_written().len(),
-    {
-        match self.state {
-            SendState::DataRecvd | SendState::ResetSent | SendState::ResetRecvd => return None,
-            _ => {},
-        }
-        let (lf, Ghost(c)) = self.lost.first();
-        proof {
-            assert(c <= c_rs() * (self.lost.ht() + 1));
-            if self.lost@.len() > 0 {
-                lemma_parts_end(self.acked@, self.lost@, self.flight@, self.open_slots(), self.acked_base, self.sent_end);
-                assert(self.lost@[0].0 < self.sent_end);
-            }
-        }
-        if let Some((s, _)) = lf {
-            return Some(s);
-        }
-        let owed = self.fin_written && match self.state {
-            SendState::DataSent => self.fin_lost,
-            _ => true,
-        };
-        if self.sent_end < self.written || owed {
-            Some(self.sent_end)
-        } else {
-            None
-        }
-    }
-
-    /// How many bytes `poll_data` would send next if nothing else limited it: the first lost
-    /// range, else the written bytes not yet sent.
-    pub fn want(&self) -> u64
-        requires
-            self.wf(),
-    {
-        let (lf, Ghost(c)) = self.lost.first();
-        proof {
-            assert(c <= c_rs() * (self.lost.ht() + 1));
-            self.lost.lemma_wf();
-        }
-        match lf {
-            Some((s, e)) => e - s,
-            None => self.written - self.sent_end,
-        }
-    }
-
     /// Whether `write` of `n` bytes would succeed.
     pub fn writable(&self, n: usize) -> (r: bool)
         requires
@@ -2328,169 +1882,6 @@ impl SendStream {
         open && !self.fin_written && n as u64 <= VARINT_MAX - self.written
     }
 
-    /// Abandons the stream with RESET_STREAM `code` (final size: the bytes sent). `fresh`:
-    /// the stream was not already reset or fully acknowledged. O(1): the three sets move to the teardown slot,
-    /// freed by `reap` (D10 (e)).
-    pub fn reset(&mut self, code: u64) -> (fresh: bool)
-        requires
-            old(self).wf(),
-            code <= VARINT_MAX,
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).wf(),
-            final(self).buffered_spec() <= old(self).buffered_spec(),
-            final(self).held_spec() <= old(self).held_spec(),
-            send_step_ok(old(self).state(), final(self).state()),
-            final(self).all_written() == old(self).all_written(),
-            final(self).sent_end_spec() == old(self).sent_end_spec(),
-            final(self).max_spec() == old(self).max_spec(),
-            fresh == (old(self).state() is Ready || old(self).state() is Send
-                || old(self).state() is DataSent),
-            fresh ==> final(self).state() is ResetSent && final(self).reset_spec() == Some(
-                (code, old(self).sent_end_spec()),
-            ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
-                && final(self).buffered_spec() == 0,
-            fresh ==> final(self).flight_spec() == Set::<(u64, u64)>::empty(),
-            // The move: the sets to the slot, the window charged no more than the reservation it leaves.
-            fresh ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
-                && old(self).td_nodes() == 0 && final(self).td_window() <= old(self).peak_spec()
-                && final(self).held_spec() == 0,
-            !fresh ==> *final(self) == *old(self),
-    {
-        let (fresh, Ghost(c)) = self.reset_w(code);
-        proof {
-            assert(c <= c_sfree());
-        }
-        fresh
-    }
-
-    /// `reset`, with its cost: the old queue's buffers freed; the sets move whole.
-    fn reset_w(&mut self, code: u64) -> (r: (bool, Ghost<nat>))
-        requires
-            old(self).wf(),
-            code <= VARINT_MAX,
-        ensures
-            final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).wf(),
-            final(self).buffered_spec() <= old(self).buffered_spec(),
-            final(self).held_spec() <= old(self).held_spec(),
-            send_step_ok(old(self).state(), final(self).state()),
-            final(self).all_written() == old(self).all_written(),
-            final(self).sent_end_spec() == old(self).sent_end_spec(),
-            final(self).max_spec() == old(self).max_spec(),
-            r.0 == (old(self).state() is Ready || old(self).state() is Send
-                || old(self).state() is DataSent),
-            r.0 ==> final(self).state() is ResetSent && final(self).reset_spec() == Some(
-                (code, old(self).sent_end_spec()),
-            ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
-                && final(self).buffered_spec() == 0,
-            r.0 ==> final(self).flight_spec() == Set::<(u64, u64)>::empty(),
-            r.0 ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
-                && old(self).td_nodes() == 0 && final(self).td_window() <= old(self).peak_spec()
-                && final(self).held_spec() == 0,
-            !r.0 ==> *final(self) == *old(self),
-            r.1@ <= c_sfree(),
-    {
-        let ghost mut work: nat = 0;
-        match self.state {
-            SendState::Ready | SendState::Send | SendState::DataSent => {},
-            _ => return (false, Ghost(work)),
-        }
-        proof {
-            reveal(td_ok);
-            self.acked.lemma_wf();
-            self.lost.lemma_wf();
-            self.flight.lemma_wf();
-            self.buf.lemma_wf();
-            assert(self.sent_end - self.acked_base <= self.buf@.len());
-            if self.sent_end == self.acked_base {
-                self.lemma_empty_window();
-            }
-        }
-        let n = self.acked.len() + self.lost.len() + self.flight.len();
-        let w = self.sent_end - self.acked_base;
-        let mut acked = RangeSet::new();
-        let mut lost = RangeSet::new();
-        let mut flight = PieceSet::new();
-        core::mem::swap(&mut self.acked, &mut acked);
-        core::mem::swap(&mut self.lost, &mut lost);
-        core::mem::swap(&mut self.flight, &mut flight);
-        // The slot is empty (`td_ok`: a part not reset holds none), so nothing is dropped here.
-        self.td = TdSets { acked, lost, flight };
-        self.td_w = if n == 0 {
-            0
-        } else {
-            w
-        };
-        self.state = SendState::ResetSent;
-        self.reset = Some((code, self.sent_end));
-        self.reset_pending = true;
-        // The old queue's buffer is freed here (at most one).
-        self.buf = ByteQueue::new(0);
-        proof {
-            work = work + c_sfree();
-        }
-        self.peak = 0;
-        self.nslots = 0;
-        self.fin_lost = false;
-        self.fin_acked = false;
-        proof {
-            self.flight@.to_set_ensures();
-            assert(self.flight_spec() =~= Set::<(u64, u64)>::empty());
-            vstd::arithmetic::div_mod::lemma_div_is_ordered(
-                (old(self).sent_end - old(self).acked_base) as int,
-                w as int,
-                FLOOR as int,
-            );
-            assert(self.td_nodes() == old(self).ranges_held());
-            reveal(td_ok);
-        }
-        (true, Ghost(work))
-    }
-
-    /// Retires a CRYPTO context at key discard (RFC 9001 §4.9), once: its three sets move to the teardown slot in
-    /// O(1), its queue is freed, and it ends in Reset Recvd, terminal, with no RESET_STREAM owed, so nothing is sent
-    /// from it again and no later `reset` meets a full slot.
-    pub fn retire(&mut self) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).wf(),
-            final(self).state() is ResetRecvd || final(self).state() is DataRecvd,
-            final(self).pending_reset_spec() is None,
-            final(self).flight_spec() == Set::<(u64, u64)>::empty(),
-            final(self).ranges_held() == 0,
-            final(self).buffered_spec() == 0,
-            final(self).all_written() == old(self).all_written(),
-            final(self).td_nodes() == old(self).td_nodes() + old(self).ranges_held(),
-            final(self).heap_bytes() <= old(self).heap_bytes(),
-            r@ <= c_sfree(),
-    {
-        let (fresh, Ghost(c)) = self.reset_w(0);
-        proof {
-            if fresh {
-                self.lemma_held();
-            }
-        }
-        proof {
-            self.lemma_flight_idle();
-            if !is_reset(self.state) {
-                // Data Recvd: everything acknowledged, nothing held.
-                self.lemma_empty_window();
-            }
-        }
-        if let SendState::ResetSent = self.state {
-            self.state = SendState::ResetRecvd;
-            self.reset_pending = false;
-        }
-        proof {
-            reveal(td_ok);
-        }
-        Ghost(c)
-    }
-
     /// The teardown slot holds nodes. O(1).
     pub fn has_td(&self) -> (r: bool)
         requires
@@ -2504,79 +1895,10 @@ impl SendStream {
         self.td_w > 0
     }
 
-    /// Frees part of the teardown slot within `budget` (`avl::pop_some`, D7(d)): at least one node while any remain.
-    /// Nothing else changes, but the window, which goes to 0 with the last node.
-    pub fn reap(&mut self, budget: u64) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            crate::avl::c_pop() * 127 + 2 <= budget,
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).wf(),
-            final(self).same_but_td(*old(self)),
-            final(self).td_nodes() <= old(self).td_nodes(),
-            old(self).td_nodes() > 0 ==> final(self).td_nodes() < old(self).td_nodes(),
-            final(self).td_window() <= old(self).td_window(),
-            final(self).heap_bytes() <= old(self).heap_bytes(),
-            r@ <= budget,
-    {
-        proof {
-            reveal(td_ok);
-        }
-        let Ghost(c) = if self.td.acked.len() > 0 {
-            self.td.acked.reap_some(budget)
-        } else if self.td.lost.len() > 0 {
-            self.td.lost.reap_some(budget)
-        } else {
-            self.td.flight.reap_some(budget)
-        };
-        if self.td.acked.len() == 0 && self.td.lost.len() == 0 && self.td.flight.len() == 0 {
-            self.td_w = 0;
-        }
-        proof {
-            reveal(td_ok);
-            vstd::arithmetic::div_mod::lemma_div_is_ordered(0, self.td_w as int, FLOOR as int);
-        }
-        Ghost(c)
-    }
-
     //= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
     //# An endpoint that receives a STOP_SENDING frame
     //# MUST send a RESET_STREAM frame if the stream is in the "Ready" or
     //# "Send" state.
-    /// The peer's STOP_SENDING with `code`: reset at once, copying the code, in Ready, Send and
-    /// Data Sent alike; with whether it was fresh, the reset's cost.
-    pub fn on_stop_sending(&mut self, code: u64) -> (r: (bool, Ghost<nat>))
-        requires
-            old(self).wf(),
-            code <= VARINT_MAX,
-        ensures
-            final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).wf(),
-            final(self).buffered_spec() <= old(self).buffered_spec(),
-            final(self).held_spec() <= old(self).held_spec(),
-            send_step_ok(old(self).state(), final(self).state()),
-            final(self).all_written() == old(self).all_written(),
-            final(self).sent_end_spec() == old(self).sent_end_spec(),
-            final(self).max_spec() == old(self).max_spec(),
-            r.0 == (old(self).state() is Ready || old(self).state() is Send
-                || old(self).state() is DataSent),
-            r.0 ==> final(self).state() is ResetSent && final(self).reset_spec() == Some(
-                (code, old(self).sent_end_spec()),
-            ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
-                && final(self).buffered_spec() == 0,
-            r.0 ==> final(self).flight_spec() == Set::<(u64, u64)>::empty(),
-            r.0 ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
-                && old(self).td_nodes() == 0 && final(self).td_window() <= old(self).peak_spec()
-                && final(self).held_spec() == 0,
-            !r.0 ==> *final(self) == *old(self),
-            // The old queue's buffers freed (`reset_w`), charged on the frame path (9b2 Task 10d).
-            r.1@ <= c_sfree(),
-    {
-        let (fresh, Ghost(c)) = self.reset_w(code);
-        (fresh, Ghost(c))
-    }
 
     /// The peer's MAX_STREAM_DATA.
     pub fn on_max_stream_data(&mut self, max: u64)
@@ -2772,510 +2094,11 @@ impl SendStream {
         }
     }
 
-    /// Closes the open slots ending at or below `b` (D10 (c)): at most `MAX_FLUSH`, the rest shifted down.
-    fn close_slots(&mut self, b: u64) -> (r: (usize, Ghost<nat>))
-        requires
-            old(self).nslots <= MAX_FLUSH,
-            disjoint(old(self).open_slots()),
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            *final(self) == (SendStream { slots: final(self).slots, nslots: final(self).nslots, ..*old(self) }),
-            r.0 <= old(self).nslots,
-            final(self).nslots == old(self).nslots - r.0,
-            final(self).open_slots() == old(self).open_slots().skip(r.0 as int),
-            forall|k: int| 0 <= k < r.0 ==> #[trigger] old(self).open_slots()[k].1 <= b,
-            forall|k: int| r.0 <= k < old(self).nslots ==> #[trigger] old(self).open_slots()[k].1 > b,
-            r.1@ <= 2 * MAX_FLUSH + 1,
-    {
-        let ghost mut work: nat = 1;
-        let ghost sp = self.open_slots();
-        let ghost s0 = self.slots@;
-        let n = self.nslots;
-        let mut c: usize = 0;
-        while c < n && self.slots[c].1 <= b
-            invariant
-                c <= n,
-                n == self.nslots,
-                n <= MAX_FLUSH,
-                self.slots@ == s0,
-                sp == s0.subrange(0, n as int),
-                forall|k: int| 0 <= k < c ==> #[trigger] sp[k].1 <= b,
-                work == 1 + c,
-            decreases n - c,
-        {
-            c = c + 1;
-            proof {
-                work = work + 1;
-            }
-        }
-        proof {
-            if c < n {
-                assert(sp[c as int].1 > b);
-                assert forall|k: int| c <= k < n implies #[trigger] sp[k].1 > b by {
-                    if k > c {
-                        assert(sp[c as int].1 <= sp[k].0);
-                        assert(sp[k].0 < sp[k].1);
-                    }
-                }
-            }
-        }
-        let mut i: usize = 0;
-        while i + c < n
-            invariant
-                i + c <= n,
-                n <= MAX_FLUSH,
-                self.slots@.len() == MAX_FLUSH,
-                forall|k: int| 0 <= k < i ==> #[trigger] self.slots@[k] == s0[k + c],
-                forall|k: int| i <= k < MAX_FLUSH ==> #[trigger] self.slots@[k] == s0[k],
-                work <= 1 + c + i,
-            decreases n - c - i,
-        {
-            let v = self.slots[i + c];
-            self.slots[i] = v;
-            i = i + 1;
-            proof {
-                work = work + 1;
-            }
-        }
-        self.nslots = n - c;
-        proof {
-            assert(self.open_slots() =~= sp.skip(c as int));
-        }
-        (c, Ghost(work))
-    }
-
-    /// Drops the acknowledged prefix `[acked_base, b)`, the first acked range, from the set and the queue at once (no
-    /// byte copied), and closes the slots it passes.
-    fn drop_prefix(&mut self, b: u64) -> (r: Ghost<nat>)
-        requires
-            old(self).core(),
-            !is_reset(old(self).state),
-            old(self).acked.wf(),
-            old(self).lost.wf(),
-            old(self).flight.wf(),
-            old(self).nslots <= MAX_FLUSH,
-            old(self).flush_to <= old(self).written,
-            !is_reset(old(self).state) ==> old(self).buf@.len() == old(self).written - old(self).acked_base,
-            parts(
-                old(self).acked@,
-                old(self).lost@,
-                old(self).flight@,
-                old(self).open_slots(),
-                old(self).acked_base,
-                old(self).sent_end,
-            ),
-            old(self).acked@.contains((old(self).acked_base, b)),
-            forall|p: (u64, u64)|
-                #[trigger] old(self).acked@.contains(p) && p != (old(self).acked_base, b) ==> p.0 > old(
-                    self,
-                ).acked_base,
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).core(),
-            final(self).sets_ok(),
-            final(self).flush_to <= final(self).written,
-            final(self).buf@.len() == final(self).written - final(self).acked_base,
-            *final(self) == (SendStream {
-                buf: final(self).buf,
-                peak: final(self).peak,
-                acked: final(self).acked,
-                acked_base: final(self).acked_base,
-                slots: final(self).slots,
-                nslots: final(self).nslots,
-                ..*old(self)
-            }),
-            final(self).acked_base == b,
-            final(self).acked_base > old(self).acked_base,
-            final(self).buf@.len() <= old(self).buf@.len(),
-            final(self).peak <= old(self).peak,
-            final(self).ranges_held() <= old(self).ranges_held(),
-            final(self).acked.ht() <= old(self).acked.ht() + 1,
-            r@ <= c_rs() * (old(self).acked.ht() + 1) + 2 * MAX_FLUSH + 3,
-    {
-        let ghost mut work: nat = 0;
-        let ghost s0 = *self;
-        let ab = self.acked_base;
-        proof {
-            lemma_parts_end(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), ab, s0.sent_end);
-            s0.acked.lemma_wf();
-            let j = choose|j: int| 0 <= j < s0.acked@.len() && s0.acked@[j] == (ab, b);
-            assert(ab < b <= s0.sent_end);
-            self.buf.lemma_wf();
-        }
-        let Ghost(c1) = self.acked.remove_range(ab, b);
-        let ghost aw = self.all_written@;
-        let Ghost(c2) = self.buf.drop_front((b - ab) as usize);
-        proof {
-            work = work + c1 + c2;
-            self.buf.lemma_wf();
-        }
-        // A drained queue frees its buffer (one free); the next write makes it anew.
-        if self.buf.len() == 0 {
-            self.buf = ByteQueue::new(0);
-            self.peak = 0;
-            proof {
-                work = work + 1;
-            }
-        }
-        self.acked_base = b;
-        let (_closed, Ghost(c3)) = self.close_slots(b);
-        proof {
-            work = work + c3;
-            assert(self.buf@ =~= aw.subrange(b as int, self.written as int));
-            self.acked.lemma_wf();
-            self.lost.lemma_wf();
-            self.flight.lemma_wf();
-            lemma_drop(
-                s0.acked@,
-                self.acked@,
-                s0.lost@,
-                s0.flight@,
-                s0.open_slots(),
-                self.open_slots(),
-                ab,
-                b,
-                s0.sent_end,
-                _closed as int,
-            );
-            lemma_parts_bound(self.acked@, self.lost@, self.flight@, self.open_slots(), b, self.sent_end);
-        }
-        Ghost(work)
-    }
-
-    /// The piece `[off, off + len)`, and the FIN if `fin`, was acknowledged.
-    pub fn on_data_acked(&mut self, off: u64, len: u64, fin: bool)
-        requires
-            old(self).wf(),
-            // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
-            !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).td_nodes() == old(self).td_nodes(),
-            final(self).td_window() == old(self).td_window(),
-            final(self).ranges_held() <= old(self).ranges_held(),
-            final(self).wf(),
-            final(self).buffered_spec() <= old(self).buffered_spec(),
-            final(self).held_spec() <= old(self).held_spec(),
-            send_step_ok(old(self).state(), final(self).state()),
-            final(self).all_written() == old(self).all_written(),
-            final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).sent_end_spec() == old(self).sent_end_spec(),
-            final(self).max_spec() == old(self).max_spec(),
-            final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
-            final(self).acked_base_spec() >= old(self).acked_base_spec(),
-            old(self).state() is DataSent ==> (final(self).state() is DataRecvd <==> (
-                final(self).acked_base_spec() == final(self).all_written().len()
-                && final(self).fin_acked_spec())),
-            !(old(self).state() is DataSent) ==> final(self).state() == old(self).state(),
-            (no_data(old(self).state()) || old(self).state() is Ready)
-                ==> *final(self) == *old(self),
-            final(self).flush_point() == old(self).flush_point(),
-            len > 0 && (old(self).state() is Send || old(self).state() is DataSent) && old(self).in_flight(off, len)
-                ==> final(self).flight_spec() == old(self).flight_spec().remove((off, (off + len) as u64)),
-            len > 0 && !old(self).in_flight(off, len) ==> final(self).flight_spec() == old(self).flight_spec()
-                && final(self).ranges_held() == old(self).ranges_held() && final(self).state() == old(self).state()
-                && final(self).acked_base_spec() == old(self).acked_base_spec(),
-            len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
-    {
-        let Ghost(c) = self.on_data_acked_w(off, len, fin);
-        proof {
-            assert(c <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH);
-        }
-    }
-
-    /// `on_data_acked`, with its cost: the piece found and removed, merged with at most two neighbours, the prefix
-    /// dropped and at most `MAX_FLUSH` slots closed; independent of `len` and of the number of ranges (D10 (e)).
-    fn on_data_acked_w(&mut self, off: u64, len: u64, fin: bool) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).td == old(self).td,
-            final(self).td_w == old(self).td_w,
-            final(self).ranges_held() <= old(self).ranges_held(),
-            final(self).wf(),
-            final(self).buffered_spec() <= old(self).buffered_spec(),
-            final(self).held_spec() <= old(self).held_spec(),
-            send_step_ok(old(self).state(), final(self).state()),
-            final(self).all_written() == old(self).all_written(),
-            final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).sent_end_spec() == old(self).sent_end_spec(),
-            final(self).max_spec() == old(self).max_spec(),
-            final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
-            final(self).acked_base_spec() >= old(self).acked_base_spec(),
-            old(self).state() is DataSent ==> (final(self).state() is DataRecvd <==> (
-                final(self).acked_base_spec() == final(self).all_written().len()
-                && final(self).fin_acked_spec())),
-            !(old(self).state() is DataSent) ==> final(self).state() == old(self).state(),
-            (no_data(old(self).state()) || old(self).state() is Ready)
-                ==> *final(self) == *old(self),
-            final(self).flush_point() == old(self).flush_point(),
-            len > 0 && (old(self).state() is Send || old(self).state() is DataSent) && old(self).in_flight(off, len)
-                ==> final(self).flight_spec() == old(self).flight_spec().remove((off, (off + len) as u64)),
-            len > 0 && !old(self).in_flight(off, len) ==> final(self).flight_spec() == old(self).flight_spec()
-                && final(self).ranges_held() == old(self).ranges_held() && final(self).state() == old(self).state()
-                && final(self).acked_base_spec() == old(self).acked_base_spec(),
-            len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
-            r@ <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
-    {
-        let ghost mut work: nat = 0;
-        match self.state {
-            SendState::Send | SendState::DataSent => {},
-            _ => return Ghost(work),
-        }
-        if len > 0 {
-            // The piece is in flight (the requires): `take` finds it, so no miss branch.
-            let (_hit, Ghost(c)) = self.ack_piece(off, off + len);
-            proof {
-                work = work + c;
-                assert(_hit);
-            }
-        }
-        if fin {
-            if let SendState::DataSent = self.state {
-                self.fin_acked = true;
-                self.fin_lost = false;
-            }
-        }
-        if let SendState::DataSent = self.state {
-            if self.acked_base == self.written && self.fin_acked {
-                self.state = SendState::DataRecvd;
-            }
-        }
-        Ghost(work)
-    }
-
-    /// The piece `[off, end)`, if it is one in flight, leaves flight and joins `acked`; a merged range that starts at
-    /// `acked_base` is dropped at once (split from `on_data_acked_w` for the rlimit).
-    fn ack_piece(&mut self, off: u64, end: u64) -> (r: (bool, Ghost<nat>))
-        requires
-            old(self).wf(),
-            old(self).state is Send || old(self).state is DataSent,
-            off < end <= VARINT_MAX,
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).core(),
-            final(self).sets_ok(),
-            final(self).flush_to <= final(self).written,
-            final(self).buf@.len() == final(self).written - final(self).acked_base,
-            *final(self) == (SendStream {
-                buf: final(self).buf,
-                peak: final(self).peak,
-                acked: final(self).acked,
-                flight: final(self).flight,
-                acked_base: final(self).acked_base,
-                slots: final(self).slots,
-                nslots: final(self).nslots,
-                ..*old(self)
-            }),
-            final(self).acked_base >= old(self).acked_base,
-            final(self).buf@.len() <= old(self).buf@.len(),
-            final(self).peak <= old(self).peak,
-            final(self).ranges_held() <= old(self).ranges_held(),
-            old(self).flight@.contains((off, end)) ==> final(self).flight_spec() == old(self).flight_spec().remove(
-                (off, end),
-            ),
-            !old(self).flight@.contains((off, end)) ==> final(self).flight_spec() == old(self).flight_spec()
-                && final(self).ranges_held() == old(self).ranges_held() && final(self).acked_base
-                == old(self).acked_base,
-            r.0 == old(self).flight@.contains((off, end)),
-            r.1@ <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
-    {
-        let ghost mut work: nat = 0;
-        let ghost s0 = *self;
-        proof {
-            assert(c_rs() == 100 && c_ss1() == 400 && c_ss2() == 10 && crate::avl::c_free() == 1);
-            assert(s0.flight.ht() <= s0.ht() && s0.acked.ht() <= s0.ht() && s0.lost.ht() <= s0.ht());
-            self.flight.lemma_wf();
-            self.acked.lemma_wf();
-            self.lost.lemma_wf();
-        }
-        let (hit, Ghost(c1)) = self.flight.take_piece(off, end);
-        proof {
-            work = work + c1;
-        }
-        if !hit {
-            proof {
-                self.flight@.to_set_ensures();
-                s0.flight@.to_set_ensures();
-                assert(self.flight_spec() =~= s0.flight_spec());
-            }
-            return (false, Ghost(work));
-        }
-        proof {
-            lemma_piece_free(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, s0.sent_end, off, end);
-        }
-        let ((am, bm), Ghost(c2)) = self.acked.add(off, end);
-        proof {
-            work = work + c2;
-            lemma_ack(
-                s0.acked@,
-                self.acked@,
-                s0.lost@,
-                s0.flight@,
-                self.flight@,
-                s0.open_slots(),
-                s0.acked_base,
-                s0.sent_end,
-                off,
-                end,
-                am,
-                bm,
-            );
-            self.flight@.to_set_ensures();
-            s0.flight@.to_set_ensures();
-            assert(self.flight_spec() =~= s0.flight_spec().remove((off, end)));
-        }
-        if am == self.acked_base {
-            let Ghost(c3) = self.drop_prefix(bm);
-            proof {
-                work = work + c3;
-            }
-        } else {
-            proof {
-                self.acked.lemma_wf();
-                self.flight.lemma_wf();
-                lemma_parts_bound(self.acked@, self.lost@, self.flight@, self.open_slots(), self.acked_base, self.sent_end);
-            }
-        }
-        (true, Ghost(work))
-    }
-
-    /// The piece `[off, off + len)`, and the FIN if `fin`, was lost: queue it again.
-    pub fn on_data_lost(&mut self, off: u64, len: u64, fin: bool)
-        requires
-            old(self).wf(),
-            // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
-            !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).td_nodes() == old(self).td_nodes(),
-            final(self).td_window() == old(self).td_window(),
-            final(self).ranges_held() <= old(self).ranges_held(),
-            final(self).wf(),
-            final(self).buffered_spec() <= old(self).buffered_spec(),
-            final(self).held_spec() <= old(self).held_spec(),
-            final(self).state() == old(self).state(),
-            final(self).all_written() == old(self).all_written(),
-            final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).sent_end_spec() == old(self).sent_end_spec(),
-            final(self).max_spec() == old(self).max_spec(),
-            final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
-            final(self).acked_base_spec() == old(self).acked_base_spec(),
-            (no_data(old(self).state()) || old(self).state() is Ready)
-                ==> *final(self) == *old(self),
-            final(self).flush_point() == old(self).flush_point(),
-            len > 0 && (old(self).state() is Send || old(self).state() is DataSent) && old(self).in_flight(off, len)
-                ==> final(self).flight_spec() == old(self).flight_spec().remove((off, (off + len) as u64)),
-            len > 0 && !old(self).in_flight(off, len) ==> final(self).flight_spec() == old(self).flight_spec()
-                && final(self).ranges_held() == old(self).ranges_held() && final(self).state() == old(self).state()
-                && final(self).acked_base_spec() == old(self).acked_base_spec(),
-            len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
-    {
-        let Ghost(c) = self.on_data_lost_w(off, len, fin);
-        proof {
-            assert(c <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH);
-        }
-    }
-
-    /// `on_data_lost`, with its cost: the piece found and removed, merged into `lost` with at most two neighbours.
-    fn on_data_lost_w(&mut self, off: u64, len: u64, fin: bool) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).td == old(self).td,
-            final(self).td_w == old(self).td_w,
-            final(self).ranges_held() <= old(self).ranges_held(),
-            final(self).wf(),
-            final(self).buffered_spec() <= old(self).buffered_spec(),
-            final(self).held_spec() <= old(self).held_spec(),
-            final(self).state() == old(self).state(),
-            final(self).all_written() == old(self).all_written(),
-            final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).sent_end_spec() == old(self).sent_end_spec(),
-            final(self).max_spec() == old(self).max_spec(),
-            final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
-            final(self).acked_base_spec() == old(self).acked_base_spec(),
-            (no_data(old(self).state()) || old(self).state() is Ready)
-                ==> *final(self) == *old(self),
-            final(self).flush_point() == old(self).flush_point(),
-            len > 0 && (old(self).state() is Send || old(self).state() is DataSent) && old(self).in_flight(off, len)
-                ==> final(self).flight_spec() == old(self).flight_spec().remove((off, (off + len) as u64)),
-            len > 0 && !old(self).in_flight(off, len) ==> final(self).flight_spec() == old(self).flight_spec()
-                && final(self).ranges_held() == old(self).ranges_held() && final(self).state() == old(self).state()
-                && final(self).acked_base_spec() == old(self).acked_base_spec(),
-            len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
-            r@ <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
-    {
-        let ghost mut work: nat = 0;
-        match self.state {
-            SendState::Send | SendState::DataSent => {},
-            _ => return Ghost(work),
-        }
-        if len > 0 {
-            let ghost s0 = *self;
-            proof {
-                assert(c_rs() == 100 && c_ss1() == 400 && c_ss2() == 10 && crate::avl::c_free() == 1);
-                assert(s0.flight.ht() <= s0.ht() && s0.acked.ht() <= s0.ht() && s0.lost.ht() <= s0.ht());
-                self.flight.lemma_wf();
-                self.lost.lemma_wf();
-                self.acked.lemma_wf();
-            }
-            // The piece is in flight (the requires): `take` finds it, so no miss branch.
-            let (_hit, Ghost(c1)) = self.flight.take_piece(off, off + len);
-            proof {
-                work = work + c1;
-                assert(_hit);
-            }
-            proof {
-                lemma_piece_free(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, s0.sent_end, off, (
-                off + len) as u64);
-            }
-            let ((_am, _bm), Ghost(c2)) = self.lost.add(off, off + len);
-            proof {
-                work = work + c2;
-                lemma_lose(
-                    s0.acked@,
-                    s0.lost@,
-                    self.lost@,
-                    s0.flight@,
-                    self.flight@,
-                    s0.open_slots(),
-                    s0.acked_base,
-                    s0.sent_end,
-                    off,
-                    (off + len) as u64,
-                    _am,
-                    _bm,
-                );
-                self.lost.lemma_wf();
-                self.flight.lemma_wf();
-                lemma_parts_bound(self.acked@, self.lost@, self.flight@, self.open_slots(), self.acked_base, self.sent_end);
-                self.flight@.to_set_ensures();
-                s0.flight@.to_set_ensures();
-                assert(self.flight_spec() =~= s0.flight_spec().remove((off, (off + len) as u64)));
-            }
-        }
-        if fin && !self.fin_acked {
-            if let SendState::DataSent = self.state {
-                self.fin_lost = true;
-            }
-        }
-        Ghost(work)
-    }
 }
 
-// ---- The budget forms (FD-7, T17-template.md): each `NAME_b` is `NAME` with its ghost cost replaced by ticks on
-// `bud`; the old fns above stay for the callers that have not converted.
+// ---- The ops on the budget (FD-7): each ticks its cost on `bud`.
 
-/// The data bytes of a polled chunk: what `poll_data_b` copies and charges (0 for none or a lone FIN).
+/// The data bytes of a polled chunk: what `poll_data` copies and charges (0 for none or a lone FIN).
 pub open spec fn chunk_len(r: Option<Chunk>) -> nat {
     match r {
         Some(c) => c@.data.len(),
@@ -3334,9 +2157,8 @@ impl SendStream {
         }
         if data.len() > 0 && self.peak == 0 {
             let ghost v0 = self.buf@;
-            // The queue's allocation: `2·cap` zero-filled bytes and the allocation (ruling R8), charged here.
-            tick(Tracked(bud), 2 * self.cap as u64 + 1);
-            self.buf = ByteQueue::new(self.cap);
+            // The queue's allocation: `2·cap` zero-filled bytes and the allocation (ruling R8).
+            self.buf = ByteQueue::with_slots_b(self.cap, Tracked(bud));
             self.peak = self.cap as u64;
             assert(self.buf@ =~= v0);
         }
@@ -3357,7 +2179,9 @@ impl SendStream {
         Ok(())
     }
 
-    pub fn poll_data_b(&mut self, max_len: u64, conn_avail: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Chunk>)
+    /// The next chunk to send, at most `max_len` bytes, with `conn_avail` bytes of connection
+    /// credit left: lost ranges first, then new data, then a lone FIN.
+    pub fn poll_data(&mut self, max_len: u64, conn_avail: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Chunk>)
         requires
             old(self).wf(),
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
@@ -3393,10 +2217,11 @@ impl SendStream {
             final(self).flush_point() == old(self).flush_point(),
             old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + chunk_len(r),
     {
-        self.poll_data_w_b(max_len, conn_avail, Tracked(bud))
+        self.poll_data_w(max_len, conn_avail, Tracked(bud))
     }
 
-    fn poll_data_w_b(&mut self, max_len: u64, conn_avail: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Chunk>)
+    /// `poll_data`, with its cost: one tree op per set touched and one unit per byte copied.
+    fn poll_data_w(&mut self, max_len: u64, conn_avail: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Chunk>)
         requires
             old(self).wf(),
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
@@ -3433,6 +2258,10 @@ impl SendStream {
             old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + chunk_len(r),
     {
         match self.state {
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-3.3
+            //# A sender MUST NOT send a STREAM or
+            //# STREAM_DATA_BLOCKED frame for a stream in the "Reset Sent" state or
+            //# any terminal state -- that is, after sending a RESET_STREAM frame.
             SendState::DataRecvd | SendState::ResetSent | SendState::ResetRecvd => return None,
             _ => {},
         }
@@ -3442,16 +2271,18 @@ impl SendStream {
             self.lost.lemma_wf();
         }
         if self.lost.len() > 0 {
-            self.retransmit_b(max_len, Tracked(bud))
+            self.retransmit(max_len, Tracked(bud))
         } else {
             // The new-data gate (3d D4), a throttle only: a lone FIN still goes.
             let new_ok = self.acked.len() < MAX_SEND_RANGES as u64 && self.lost.len() < MAX_SEND_RANGES as u64
                 - self.acked.len();
-            self.send_new_b(max_len, conn_avail, new_ok, Tracked(bud))
+            self.send_new(max_len, conn_avail, new_ok, Tracked(bud))
         }
     }
 
-    fn retransmit_b(&mut self, max_len: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Chunk>)
+    /// The start of the first lost range `[s, e)` again, from the buffer of written bytes: the whole range if it fits,
+    /// else a cut leaving both parts at least `FLOOR` (D10 (c)), else nothing; never new data past it.
+    fn retransmit(&mut self, max_len: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Chunk>)
         requires
             old(self).wf(),
             old(self).lost@.len() > 0,
@@ -3512,18 +2343,18 @@ impl SendStream {
             assert(s < e);
             lemma_piece_space(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), ab, s0.sent_end, end);
         }
-        let data = slice_to_vec(
+        let data = copied(
             slice_subrange(
                 self.buf.as_slice(),
                 (s - self.acked_base) as usize,
                 (end - self.acked_base) as usize,
             ),
+            Tracked(bud),
         );
         proof {
             assert(data@ =~= aw.subrange(s as int, end as int));
         }
-        tick(Tracked(bud), k);
-        self.resend_piece_b(k, Tracked(bud));
+        self.resend_piece(s, k, Tracked(bud));
         let fin = end == self.written && self.fin_written;
         if fin {
             self.fin_lost = false;
@@ -3532,18 +2363,19 @@ impl SendStream {
         Some(Chunk { off: s, data, fin, new_bytes: 0 })
     }
 
-    fn resend_piece_b(&mut self, k: u64, Tracked(bud): Tracked<&mut Budget>)
+    /// `[s, s + k)` off the first lost range `[s, e)` goes in flight: `k` the whole range, or a cut leaving both parts
+    /// at least `FLOOR` (split from `retransmit` for the rlimit).
+    fn resend_piece(&mut self, s: u64, k: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !is_reset(old(self).state),
             old(self).lost@.len() > 0,
+            s == old(self).lost@[0].0,
             0 < k <= old(self).lost@[0].1 - old(self).lost@[0].0,
             k == old(self).lost@[0].1 - old(self).lost@[0].0 || (k >= FLOOR && old(self).lost@[0].1 - old(
                 self,
             ).lost@[0].0 - k >= FLOOR),
-            old(bud).n() >= c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(
-                self,
-            ).flight.ht() + 1),
+            old(bud).n() >= c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(self).flight.ht() + 1),
         ensures
             final(self).cap_spec() == old(self).cap_spec(),
             *final(self) == (SendStream { lost: final(self).lost, flight: final(self).flight, ..*old(self) }),
@@ -3552,9 +2384,7 @@ impl SendStream {
                 (old(self).lost@[0].0, (old(self).lost@[0].0 + k) as u64),
             ),
             !old(self).flight_spec().contains((old(self).lost@[0].0, (old(self).lost@[0].0 + k) as u64)),
-            old(bud).n() - final(bud).n() <= c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(
-                self,
-            ).flight.ht() + 1),
+            old(bud).n() - final(bud).n() <= c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(self).flight.ht() + 1),
     {
         let ghost s0 = *self;
         proof {
@@ -3562,18 +2392,13 @@ impl SendStream {
             self.flight.lemma_wf();
             self.acked.lemma_wf();
         }
-        let lf = self.lost.first_b(Tracked(bud));
-        let s = match lf {
-            Some(p) => p.0,
-            None => return,
-        };
         proof {
             lemma_piece_space(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, s0.sent_end, (s
                 + k) as u64);
             lemma_fresh(s0.flight@, s, (s + k) as u64);
         }
-        self.lost.take_first_b(k, Tracked(bud));
-        self.flight.insert_piece_b(s, s + k, Tracked(bud));
+        self.lost.take_first(k, Tracked(bud));
+        self.flight.insert_piece(s, s + k, Tracked(bud));
         proof {
             lemma_resend(s0.acked@, s0.lost@, self.lost@, s0.flight@, self.flight@, s0.open_slots(), s0.acked_base, s0.sent_end, k);
             self.lost.lemma_wf();
@@ -3585,7 +2410,10 @@ impl SendStream {
         }
     }
 
-    fn send_new_b(&mut self, max_len: u64, conn_avail: u64, new_ok: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Chunk>)
+    /// New bytes from `sent_end`, within every limit and only if `new_ok`, coalesced (D10 (c)): `a` bytes sendable,
+    /// a piece of `min(a, max_len)` if `a` and it are at least `FLOOR`; below `FLOOR` a short piece to a credit cut,
+    /// the FIN's end or the flush point, if it fits and a slot is free; else a lone FIN that is owed.
+    fn send_new(&mut self, max_len: u64, conn_avail: u64, new_ok: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Chunk>)
         requires
             old(self).wf(),
             old(self).lost@.len() == 0,
@@ -3639,19 +2467,19 @@ impl SendStream {
         }
         let ghost aw = self.all_written@;
         let ghost old_state = self.state;
-        let data = slice_to_vec(
+        let data = copied(
             slice_subrange(
                 self.buf.as_slice(),
                 (off - self.acked_base) as usize,
                 (end - self.acked_base) as usize,
             ),
+            Tracked(bud),
         );
         proof {
             assert(data@ =~= aw.subrange(off as int, end as int));
         }
         if len > 0 {
-            tick(Tracked(bud), len);
-            self.push_piece_b(end, short, Tracked(bud));
+            self.push_piece(end, short, Tracked(bud));
         }
         if fin {
             self.fin_lost = false;
@@ -3671,7 +2499,9 @@ impl SendStream {
         Some(Chunk { off, data, fin, new_bytes: len })
     }
 
-    fn push_piece_b(&mut self, end: u64, short: bool, Tracked(bud): Tracked<&mut Budget>)
+    /// The new piece `[sent_end, end)` goes in flight, opening a slot if `short` (split from `send_new` for the
+    /// rlimit).
+    fn push_piece(&mut self, end: u64, short: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !no_data(old(self).state),
@@ -3707,7 +2537,7 @@ impl SendStream {
             lemma_parts_end(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, off);
             lemma_fresh(s0.flight@, off, end);
         }
-        self.flight.insert_piece_b(off, end, Tracked(bud));
+        self.flight.insert_piece(off, end, Tracked(bud));
         let ghost sp0 = s0.open_slots();
         if short && end - off < FLOOR {
             self.slots[self.nslots] = (off, end);
@@ -3728,7 +2558,9 @@ impl SendStream {
         }
     }
 
-    pub fn next_off_b(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
+    /// The offset `poll_data` would send at next, if it sends anything. `Some` does not mean
+    /// `poll_data` will send: credit may be 0, or the room short of the floor. Loop on `poll_data`'s result, not on this.
+    pub fn next_off(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
             self.wf(),
             old(bud).n() >= c_rs() * (self.ht() + 1),
@@ -3766,7 +2598,9 @@ impl SendStream {
         }
     }
 
-    pub fn want_b(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
+    /// How many bytes `poll_data` would send next if nothing else limited it: the first lost
+    /// range, else the written bytes not yet sent.
+    pub fn want(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
         requires
             self.wf(),
             old(bud).n() >= c_rs() * (self.ht() + 1),
@@ -3788,7 +2622,10 @@ impl SendStream {
         }
     }
 
-    pub fn reset_b(&mut self, code: u64, Tracked(bud): Tracked<&mut Budget>) -> (fresh: bool)
+    /// Abandons the stream with RESET_STREAM `code` (final size: the bytes sent). `fresh`:
+    /// the stream was not already reset or fully acknowledged. O(1): the three sets move to the teardown slot,
+    /// freed by `reap` (D10 (e)).
+    pub fn reset(&mut self, code: u64, Tracked(bud): Tracked<&mut Budget>) -> (fresh: bool)
         requires
             old(self).wf(),
             code <= VARINT_MAX,
@@ -3816,10 +2653,11 @@ impl SendStream {
             !fresh ==> *final(self) == *old(self),
             old(bud).n() - final(bud).n() <= c_sfree(),
     {
-        self.reset_w_b(code, Tracked(bud))
+        self.reset_w(code, Tracked(bud))
     }
 
-    fn reset_w_b(&mut self, code: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    /// `reset`, with its cost: the old queue's buffers freed; the sets move whole.
+    fn reset_w(&mut self, code: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             old(self).wf(),
             code <= VARINT_MAX,
@@ -3871,7 +2709,12 @@ impl SendStream {
         core::mem::swap(&mut self.lost, &mut lost);
         core::mem::swap(&mut self.flight, &mut flight);
         // The slot is empty (`td_ok`: a part not reset holds none), so nothing is dropped here.
-        self.td = TdSets { acked, lost, flight };
+        let mut td = TdSets { acked, lost, flight };
+        core::mem::swap(&mut self.td, &mut td);
+        let TdSets { acked: a0, lost: l0, flight: f0 } = td;
+        a0.gone();
+        l0.gone();
+        f0.gone();
         self.td_w = if n == 0 {
             0
         } else {
@@ -3881,7 +2724,7 @@ impl SendStream {
         self.reset = Some((code, self.sent_end));
         self.reset_pending = true;
         // The old queue's buffer is freed here (at most one).
-        self.buf = ByteQueue::new(0);
+        self.buf = ByteQueue::empty();
         proof {
             assert(c_sfree() == 2);
         }
@@ -3904,7 +2747,10 @@ impl SendStream {
         true
     }
 
-    pub fn retire_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+    /// Retires a CRYPTO context at key discard (RFC 9001 §4.9), once: its three sets move to the teardown slot in
+    /// O(1), its queue is freed, and it ends in Reset Recvd, terminal, with no RESET_STREAM owed, so nothing is sent
+    /// from it again and no later `reset` meets a full slot.
+    pub fn retire(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(bud).n() >= c_sfree(),
@@ -3922,7 +2768,7 @@ impl SendStream {
             final(self).heap_bytes() <= old(self).heap_bytes(),
             old(bud).n() - final(bud).n() <= c_sfree(),
     {
-        let fresh = self.reset_w_b(0, Tracked(bud));
+        let fresh = self.reset_w(0, Tracked(bud));
         proof {
             if fresh {
                 self.lemma_held();
@@ -3944,7 +2790,29 @@ impl SendStream {
         }
     }
 
-    pub fn reap_b(&mut self, budget: u64, Tracked(bud): Tracked<&mut Budget>)
+    /// The end of a part whose sets and teardown slot are empty: its queue's buffer.
+    pub fn gone(self)
+        requires
+            self.wf(),
+            self.ranges_held() == 0,
+            self.td_nodes() == 0,
+    {
+        proof {
+            reveal(td_ok);
+        }
+        let SendStream { acked, lost, flight, td, .. } = self;
+        acked.gone();
+        lost.gone();
+        flight.gone();
+        let TdSets { acked, lost, flight } = td;
+        acked.gone();
+        lost.gone();
+        flight.gone();
+    }
+
+    /// Frees part of the teardown slot within `budget` (`avl::pop_some`, D7(d)): at least one node while any remain.
+    /// Nothing else changes, but the window, which goes to 0 with the last node.
+    pub fn reap(&mut self, budget: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             crate::avl::c_pop() * 127 + 2 <= budget,
@@ -3978,7 +2846,9 @@ impl SendStream {
         }
     }
 
-    pub fn on_stop_sending_b(&mut self, code: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    /// The peer's STOP_SENDING with `code`: reset at once, copying the code, in Ready, Send and
+    /// Data Sent alike; with whether it was fresh, the reset's cost.
+    pub fn on_stop_sending(&mut self, code: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             old(self).wf(),
             code <= VARINT_MAX,
@@ -4007,10 +2877,11 @@ impl SendStream {
             // The old queue's buffers freed (`reset_w`), charged on the frame path (9b2 Task 10d).
             old(bud).n() - final(bud).n() <= c_sfree(),
     {
-        self.reset_w_b(code, Tracked(bud))
+        self.reset_w(code, Tracked(bud))
     }
 
-    fn close_slots_b(&mut self, b: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: usize)
+    /// Closes the open slots ending at or below `b` (D10 (c)): at most `MAX_FLUSH`, the rest shifted down.
+    fn close_slots(&mut self, b: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: usize)
         requires
             old(self).nslots <= MAX_FLUSH,
             disjoint(old(self).open_slots()),
@@ -4081,7 +2952,9 @@ impl SendStream {
         c
     }
 
-    fn drop_prefix_b(&mut self, b: u64, Tracked(bud): Tracked<&mut Budget>)
+    /// Drops the acknowledged prefix `[acked_base, b)`, the first acked range, from the set and the queue at once (no
+    /// byte copied), and closes the slots it passes.
+    fn drop_prefix(&mut self, b: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).core(),
             !is_reset(old(self).state),
@@ -4138,7 +3011,7 @@ impl SendStream {
             self.buf.lemma_wf();
             assert(c_rs() == 100);
         }
-        self.acked.remove_range_b(ab, b, Tracked(bud));
+        self.acked.remove_range(ab, b, Tracked(bud));
         let ghost aw = self.all_written@;
         let Ghost(_c2) = self.buf.drop_front_b((b - ab) as usize, Tracked(bud));
         proof {
@@ -4146,12 +3019,12 @@ impl SendStream {
         }
         // A drained queue frees its buffer (one free); the next write makes it anew.
         if self.buf.len() == 0 {
-            self.buf = ByteQueue::new(0);
+            self.buf = ByteQueue::empty();
             self.peak = 0;
             tick(Tracked(bud), 1);
         }
         self.acked_base = b;
-        let _closed = self.close_slots_b(b, Tracked(bud));
+        let _closed = self.close_slots(b, Tracked(bud));
         proof {
             assert(self.buf@ =~= aw.subrange(b as int, self.written as int));
             self.acked.lemma_wf();
@@ -4173,7 +3046,8 @@ impl SendStream {
         }
     }
 
-    pub fn on_data_acked_b(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+    /// The piece `[off, off + len)`, and the FIN if `fin`, was acknowledged.
+    pub fn on_data_acked(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
@@ -4210,10 +3084,12 @@ impl SendStream {
             len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
             old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
     {
-        self.on_data_acked_w_b(off, len, fin, Tracked(bud));
+        self.on_data_acked_w(off, len, fin, Tracked(bud));
     }
 
-    fn on_data_acked_w_b(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+    /// `on_data_acked`, with its cost: the piece found and removed, merged with at most two neighbours, the prefix
+    /// dropped and at most `MAX_FLUSH` slots closed; independent of `len` and of the number of ranges (D10 (e)).
+    fn on_data_acked_w(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
@@ -4255,7 +3131,7 @@ impl SendStream {
         }
         if len > 0 {
             // The piece is in flight (the requires): `take` finds it, so no miss branch.
-            let _hit = self.ack_piece_b(off, off + len, Tracked(bud));
+            let _hit = self.ack_piece(off, off + len, Tracked(bud));
             proof {
                 assert(_hit);
             }
@@ -4273,7 +3149,9 @@ impl SendStream {
         }
     }
 
-    fn ack_piece_b(&mut self, off: u64, end: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    /// The piece `[off, end)`, if it is one in flight, leaves flight and joins `acked`; a merged range that starts at
+    /// `acked_base` is dropped at once (split from `on_data_acked_w` for the rlimit).
+    fn ack_piece(&mut self, off: u64, end: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             old(self).wf(),
             old(self).state is Send || old(self).state is DataSent,
@@ -4316,7 +3194,7 @@ impl SendStream {
             self.acked.lemma_wf();
             self.lost.lemma_wf();
         }
-        let hit = self.flight.take_piece_b(off, end, Tracked(bud));
+        let hit = self.flight.take_piece(off, end, Tracked(bud));
         if !hit {
             proof {
                 self.flight@.to_set_ensures();
@@ -4349,7 +3227,7 @@ impl SendStream {
             assert(self.flight_spec() =~= s0.flight_spec().remove((off, end)));
         }
         if am == self.acked_base {
-            self.drop_prefix_b(bm, Tracked(bud));
+            self.drop_prefix(bm, Tracked(bud));
         } else {
             proof {
                 self.acked.lemma_wf();
@@ -4360,7 +3238,8 @@ impl SendStream {
         true
     }
 
-    pub fn on_data_lost_b(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+    /// The piece `[off, off + len)`, and the FIN if `fin`, was lost: queue it again.
+    pub fn on_data_lost(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
@@ -4393,10 +3272,11 @@ impl SendStream {
             len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
             old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
     {
-        self.on_data_lost_w_b(off, len, fin, Tracked(bud));
+        self.on_data_lost_w(off, len, fin, Tracked(bud));
     }
 
-    fn on_data_lost_w_b(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+    /// `on_data_lost`, with its cost: the piece found and removed, merged into `lost` with at most two neighbours.
+    fn on_data_lost_w(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
@@ -4442,7 +3322,7 @@ impl SendStream {
                 self.acked.lemma_wf();
             }
             // The piece is in flight (the requires): `take` finds it, so no miss branch.
-            let _hit = self.flight.take_piece_b(off, off + len, Tracked(bud));
+            let _hit = self.flight.take_piece(off, off + len, Tracked(bud));
             proof {
                 assert(_hit);
             }

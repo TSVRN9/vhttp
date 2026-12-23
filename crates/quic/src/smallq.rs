@@ -6,6 +6,7 @@
 use vstd::prelude::*;
 use vstd::pervasive::unreached;
 use byteq::budget::{tick, Budget};
+use byteq::paid::Room;
 
 verus! {
 
@@ -34,19 +35,6 @@ impl<T> View for SmallQ<T> {
 }
 
 impl<T> SmallQ<T> {
-    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one):
-    /// the slots and their buffer. What the elements own is the owner's to add.
-    pub closed spec fn drop_work(&self) -> nat {
-        let SmallQ { buf, head: _, len: _ } = *self;
-        buf@.len() + 1
-    }
-
-    pub proof fn lemma_drop_work(&self)
-        ensures
-            self.drop_work() == self.cap_spec() + 1,
-    {
-    }
-
     spec fn slot(&self, k: int) -> int {
         if self.head + k >= self.buf@.len() {
             self.head + k - self.buf@.len()
@@ -94,27 +82,32 @@ impl<T> SmallQ<T> {
         self.len
     }
 
-    /// An empty queue of `cap` slots, all allocated now.
-    pub fn new(cap: usize) -> (r: SmallQ<T>)
+    /// An empty queue of `cap` slots, all allocated now: a unit for the allocation and one per slot.
+    pub fn new(cap: usize, Tracked(b): Tracked<&mut Budget>) -> (r: SmallQ<T>)
         requires
             0 < cap <= 0x1_0000,
+            old(b).n() >= cap + 1,
         ensures
+            old(b).n() - final(b).n() == cap + 1,
             r.wf(),
             r@ == Seq::<T>::empty(),
             r.cap_spec() == cap,
     {
-        let mut buf: Vec<Option<T>> = Vec::with_capacity(cap);
+        let mut buf: Room<Option<T>> = Room::new(cap, Tracked(b));
         let mut i: usize = 0;
         while i < cap
             invariant
                 i <= cap,
+                old(b).n() >= cap + 1,
+                old(b).n() - b.n() == i + 1,
                 buf@.len() == i,
+                buf.cap() == cap,
             decreases cap - i,
         {
-            buf.push(None);
+            buf.push(None, Tracked(b));
             i += 1;
         }
-        let r = SmallQ { buf, head: 0, len: 0 };
+        let r = SmallQ { buf: buf.into_vec(), head: 0, len: 0 };
         proof {
             assert(r@ =~= Seq::<T>::empty());
         }

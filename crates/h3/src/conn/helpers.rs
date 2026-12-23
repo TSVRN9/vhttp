@@ -714,7 +714,7 @@ fn encode_section_c(r: &Response, fs: u64, Tracked(bud): Tracked<&mut Budget>) -
         assert(seq![(sn@, sv@)] + fields_view(r.headers@) =~= resp_fields(r@));
         lemma_fs_ls(resp_fields(r@));
     }
-    put_section_c(sn.as_slice(), sv.as_slice(), r.headers.as_slice(), &mut enc, Tracked(bud));
+    put_section_c(sn.as_slice(), sv.as_slice(), &r.headers, &mut enc, Tracked(bud));
     enc
 }
 

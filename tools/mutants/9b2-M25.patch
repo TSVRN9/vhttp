@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
-index def69aa1..4f3d4cd7 100644
+index 3a6b7e9..e926f72 100644
 --- a/crates/quic/src/send_stream.rs
 +++ b/crates/quic/src/send_stream.rs
-@@ -2410,19 +2410,12 @@ impl SendStream {
+@@ -2702,24 +2702,9 @@ impl SendStream {
          }
          let n = self.acked.len() + self.lost.len() + self.flight.len();
          let w = self.sent_end - self.acked_base;
@@ -13,18 +13,20 @@ index def69aa1..4f3d4cd7 100644
 -        core::mem::swap(&mut self.lost, &mut lost);
 -        core::mem::swap(&mut self.flight, &mut flight);
 -        // The slot is empty (`td_ok`: a part not reset holds none), so nothing is dropped here.
--        self.td = TdSets { acked, lost, flight };
+-        let mut td = TdSets { acked, lost, flight };
+-        core::mem::swap(&mut self.td, &mut td);
+-        let TdSets { acked: a0, lost: l0, flight: f0 } = td;
+-        a0.gone();
+-        l0.gone();
+-        f0.gone();
 -        self.td_w = if n == 0 {
 -            0
 -        } else {
 -            w
 -        };
-+        let Ghost(c1) = self.lost.clear();
-+        let Ghost(c2) = self.acked.clear();
-+        let Ghost(c3) = self.flight.clear();
-+        proof {
-+            work = work + c1 + c2 + c3;
-+        }
++        self.lost.clear_b(Tracked(bud));
++        self.acked.clear_b(Tracked(bud));
++        self.flight.clear_b(Tracked(bud));
          self.state = SendState::ResetSent;
          self.reset = Some((code, self.sent_end));
          self.reset_pending = true;

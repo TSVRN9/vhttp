@@ -12,14 +12,14 @@ use quic::payload::PacketKind;
 use vstd::prelude::Tracked;
 
 fn pkt(kind: PacketKind, dcid: &[u8], pn: u64, frames: Vec<Frame>) -> PlainPacket {
-    PlainPacket { kind, dcid: dcid.to_vec(), scid: C1.to_vec(), token: vec![], pn, frames }
+    PlainPacket { kind, dcid: dcid.to_vec(), scid: C1.to_vec(), token: vec![], pn, frames: frames.into() }
 }
 
 /// A server with a flight written: 90 bytes of 7 at Initial, 700 bytes of 9 at Handshake.
 fn flight() -> Connection {
     let first = || pkt(PacketKind::Initial, &S1, 0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()].into(), None, 0, &rnd(1), Tracked::assume_new());
     c.crypto_write_b(PacketKind::Initial, &[7; 90], Tracked::assume_new());
     c.crypto_write_b(PacketKind::Handshake, &[9; 700], Tracked::assume_new());
     c
@@ -54,7 +54,7 @@ fn sent_again_at_its_own_level() {
     let mut again = vec![];
     let (mut t, mut sent) = (0, 1);
     for _ in 0..4 {
-        t = c.next_timeout().unwrap();
+        t = c.next_timeout(Tracked::assume_new()).unwrap();
         c.on_timeout_b(t, &rnd(4), Tracked::assume_new());
         let (crypto, kinds) = drain(&mut c, t);
         again.extend(crypto);
@@ -65,7 +65,7 @@ fn sent_again_at_its_own_level() {
     }
     assert!(sent > 1, "an Initial probe");
     let f = Frame::Ack(AckFrame { largest: sent - 1, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
-    c.on_datagram_b(0, 1200, vec![pkt(PacketKind::Initial, &rnd(1)[..8], 1, vec![f])], None, t + 10_000, &rnd(3), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![pkt(PacketKind::Initial, &rnd(1)[..8], 1, vec![f])].into(), None, t + 10_000, &rnd(3), Tracked::assume_new());
     for _ in 0..16 {
         c.backlog_step_b(Tracked::assume_new());
     }
@@ -79,10 +79,10 @@ fn no_initial_after_a_handshake_packet() {
     let mut c = flight();
     assert!(drain(&mut c, 0).1.contains(&PacketKind::Initial));
     let hs = pkt(PacketKind::Handshake, &rnd(1)[..8], 0, vec![Frame::Ping]);
-    c.on_datagram_b(0, 1200, vec![hs], None, 1_000, &rnd(3), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs].into(), None, 1_000, &rnd(3), Tracked::assume_new());
     let mut kinds = drain(&mut c, 1_000).1;
     for _ in 0..4 {
-        let Some(t) = c.next_timeout() else { break };
+        let Some(t) = c.next_timeout(Tracked::assume_new()) else { break };
         c.on_timeout_b(t, &rnd(4), Tracked::assume_new());
         kinds.extend(drain(&mut c, t).1);
     }

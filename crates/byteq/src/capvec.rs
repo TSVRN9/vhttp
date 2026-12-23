@@ -5,9 +5,12 @@
 //! any other type opts in with `SlotType` and sits in a `Slot<T>`. Making any `CapVec` writes every slot (a `Plain` one
 //! zero-fills: cost `cap`, ruling R8, charged at the callers) and dropping a slot-type one visits every slot: O(cap).
 #[cfg(verus_keep_ghost)]
-use crate::budget::{lemma_owed_k, owed};
-use crate::budget::{tick, Budget};
+use crate::budget::{lemma_owed_up, owed};
+use crate::budget::{flat, tick, unpaid, Budget};
+use core::mem::ManuallyDrop;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::manually_drop::*;
 
 verus! {
 
@@ -19,6 +22,12 @@ pub open spec fn slot_bytes<T: Elem>() -> nat {
 /// How a `CapVec` holds a `T`: `get(s)` is the value slot `s` holds, `vacant(s)` says it owns no `T`.
 pub trait Elem: Sized {
     type S: Clone;
+
+    /// What dropping a buffer of these does: nothing when `Self` owns nothing, else `budget::unpaid`.
+    fn dropped()
+        opens_invariants none
+        no_unwind
+    ;
 
     spec fn get(s: Self::S) -> Option<Self>;
 
@@ -72,6 +81,10 @@ pub trait Plain: Elem<S = Self> {
 impl Elem for u8 {
     type S = u8;
 
+    fn dropped() {
+        flat::<u8>()
+    }
+
     open spec fn get(s: u8) -> Option<u8> {
         Some(s)
     }
@@ -107,6 +120,10 @@ impl Plain for u8 {
 
 impl Elem for bool {
     type S = bool;
+
+    fn dropped() {
+        flat::<bool>()
+    }
 
     open spec fn get(s: bool) -> Option<bool> {
         Some(s)
@@ -144,6 +161,10 @@ impl Plain for bool {
 impl Elem for u64 {
     type S = u64;
 
+    fn dropped() {
+        flat::<u64>()
+    }
+
     open spec fn get(s: u64) -> Option<u64> {
         Some(s)
     }
@@ -178,36 +199,79 @@ impl Plain for u64 {
 }
 
 /// A slot for a type that is not its own slot. Its `clone` is the vacant slot: `vec![Slot(None); c]` needs a `Clone`,
-/// and it is only ever called on the vacant slot.
-pub struct Slot<T>(pub Option<T>);
+/// and it is only ever called on the vacant slot. The value is in a `ManuallyDrop`, so a slot has no drop glue and a
+/// buffer of slots is dropped by one free, whatever its length; the only way to a held value's own drop is out of the slot
+/// (`Elem::take`), which `CapVec::free` does one by one, a tick for each. A buffer of owned
+/// values that is dropped instead runs `budget::unpaid`, which `cost_ctl` refuses.
+pub struct Slot<T>(pub ManuallyDrop<Option<T>>);
+
+impl<T> Slot<T> {
+    /// The value it holds.
+    pub open spec fn val(self) -> Option<T> {
+        self.0@
+    }
+
+    pub fn of(x: Option<T>) -> (r: Self)
+        ensures
+            r.val() == x,
+    {
+        Slot(ManuallyDrop::new(x))
+    }
+
+    pub fn get(&self) -> (r: &Option<T>)
+        ensures
+            *r == self.val(),
+    {
+        &*self.0
+    }
+
+    /// The value out, a vacant slot in its place.
+    pub fn out(&mut self) -> (r: Option<T>)
+        ensures
+            r == old(self).val(),
+            final(self).val() is None,
+    {
+        let mut v = ManuallyDrop::new(None);
+        core::mem::swap(&mut self.0, &mut v);
+        ManuallyDrop::into_inner(v)
+    }
+}
 
 impl<T> Clone for Slot<T> {
     fn clone(&self) -> (r: Self)
         ensures
-            r.0 is None,
+            r.val() is None,
     {
-        Slot(None)
+        Slot::of(None)
     }
 }
 
 /// A type held in a `Slot` (any type that is not `Plain`); each opts in with an empty impl.
 pub trait SlotType: Sized {
-
+    /// `Elem::dropped`: `flat::<Self>()` for a `Copy` type, else `unpaid()`.
+    fn dropped()
+        opens_invariants none
+        no_unwind
+    ;
 }
 
 impl<T: SlotType> Elem for T {
     type S = Slot<T>;
 
+    fn dropped() {
+        <T as SlotType>::dropped()
+    }
+
     open spec fn get(s: Slot<T>) -> Option<T> {
-        s.0
+        s.val()
     }
 
     open spec fn vacant(s: Slot<T>) -> bool {
-        s.0 is None
+        s.val() is None
     }
 
     fn blank() -> (s: Slot<T>) {
-        Slot(None)
+        Slot::of(None)
     }
 
     proof fn lemma_cloned(a: Slot<T>, b: Slot<T>) {
@@ -217,18 +281,18 @@ impl<T: SlotType> Elem for T {
     }
 
     fn put(x: T) -> (s: Slot<T>) {
-        Slot(Some(x))
+        Slot::of(Some(x))
     }
 
     fn peek(s: &Slot<T>) -> (r: &T) {
-        match &s.0 {
+        match s.get() {
             Some(x) => x,
             None => vstd::pervasive::unreached(),
         }
     }
 
     fn take(s: &mut Slot<T>) -> (r: T) {
-        match s.0.take() {
+        match s.out() {
             Some(x) => x,
             None => vstd::pervasive::unreached(),
         }
@@ -236,31 +300,35 @@ impl<T: SlotType> Elem for T {
 }
 
 /// The slot of an optional box: the box's own `Option` (8 bytes, where a `Slot` of it would take 16), vacant when
-/// `None`. Like `Slot`'s, its `clone` is the vacant slot, only ever called on it.
-pub struct OptSlot<U>(pub Option<Box<U>>);
+/// `None`. Like `Slot`'s, its `clone` is the vacant slot, only ever called on it, and it has no drop glue.
+pub struct OptSlot<U>(pub Slot<Box<U>>);
 
 impl<U> Clone for OptSlot<U> {
     fn clone(&self) -> (r: Self)
         ensures
-            r.0 is None,
+            r.0.val() is None,
     {
-        OptSlot(None)
+        OptSlot(Slot::of(None))
     }
 }
 
 impl<U> Elem for Option<Box<U>> {
     type S = OptSlot<U>;
 
+    fn dropped() {
+        unpaid()
+    }
+
     open spec fn get(s: OptSlot<U>) -> Option<Option<Box<U>>> {
-        Some(s.0)
+        Some(s.0.val())
     }
 
     open spec fn vacant(s: OptSlot<U>) -> bool {
-        s.0 is None
+        s.0.val() is None
     }
 
     fn blank() -> (s: OptSlot<U>) {
-        OptSlot(None)
+        OptSlot(Slot::of(None))
     }
 
     proof fn lemma_cloned(a: OptSlot<U>, b: OptSlot<U>) {
@@ -270,21 +338,63 @@ impl<U> Elem for Option<Box<U>> {
     }
 
     fn put(x: Option<Box<U>>) -> (s: OptSlot<U>) {
-        OptSlot(x)
+        OptSlot(Slot::of(x))
     }
 
     fn peek(s: &OptSlot<U>) -> (r: &Option<Box<U>>) {
-        &s.0
+        s.0.get()
     }
 
     fn take(s: &mut OptSlot<U>) -> (r: Option<Box<U>>) {
-        s.0.take()
+        s.0.out()
+    }
+}
+
+/// `n` copies of `x`, paid: one tick for the allocation and one per element, in one amount, and their bytes asked for. The only place where the shipped
+/// server fills a buffer whose length is not a constant, and so the `bulk` row of ctmir's `cost_ctl` (tools/ct-driver/cost-rows.txt):
+/// the ticks of this fn, and nothing a caller does, pay the fill. `T`'s clone is of constant cost (a number, a vacant slot).
+pub fn filled<T: Clone>(x: T, n: usize, Tracked(b): Tracked<&mut Budget>) -> (r: Vec<T>)
+    requires
+        old(b).n() >= n + 1,
+    ensures
+        r@.len() == n,
+        forall|i: int| 0 <= i < n ==> cloned(x, #[trigger] r@[i]),
+        old(b).n() - final(b).n() == n + 1,
+        final(b).asked() == old(b).asked() + n * vstd::layout::size_of::<T>(),
+        forall|z: nat| z >= vstd::layout::size_of::<T>() ==> #[trigger] owed(*final(b), z) <= owed(*old(b), z),
+{
+    let ghost b0 = *b;
+    tick(Tracked(b), 1);
+    if n == 0 {
+        return Vec::new();
+    }
+    tick(Tracked(b), n as u64);
+    proof {
+        Budget::ask(b, n as nat * vstd::layout::size_of::<T>());
+        lemma_owed_up(b0, *b, n as nat, vstd::layout::size_of::<T>());
+    }
+    vec![x; n]
+}
+
+/// The mark in every `CapVec` that its buffer holds values: dropping it is `Elem::dropped`, so a buffer of owned values that is
+/// dropped, not freed, runs `budget::unpaid`. It is a field and not `CapVec`'s own `Drop`, so that a `CapVec` can be taken apart.
+pub struct Owner<T: Elem>(Ghost<Option<T>>);
+
+impl<T: Elem> Drop for Owner<T> {
+    fn drop(&mut self)
+        opens_invariants none
+        no_unwind
+    {
+        T::dropped()
     }
 }
 
 
 /// quic's ranges: packet numbers received, and an ACK frame's (Gap, ACK Range Length).
 impl SlotType for (u64, u64) {
+    fn dropped() {
+        flat::<(u64, u64)>()
+    }
 
 }
 
@@ -299,30 +409,46 @@ pub proof fn lemma_slot_bytes()
 
 /// A connection ID we issued, with its sequence number and its reset token.
 impl SlotType for (u64, [u8; 8], [u8; 16]) {
+    fn dropped() {
+        flat::<(u64, [u8; 8], [u8; 16])>()
+    }
 
 }
 
 /// A connection ID we issued and its reset token.
 impl SlotType for ([u8; 8], [u8; 16]) {
+    fn dropped() {
+        flat::<([u8; 8], [u8; 16])>()
+    }
 
 }
 
 /// A reset token.
 impl SlotType for [u8; 16] {
+    fn dropped() {
+        flat::<[u8; 16]>()
+    }
 
 }
 
 impl<T: Elem> SlotType for (u64, CapVec<T>) {
+    fn dropped() {
+        unpaid()
+    }
 
 }
 
 impl<T: Elem> SlotType for CapVec<T> {
+    fn dropped() {
+        unpaid()
+    }
 
 }
 
 pub struct CapVec<T: Elem> {
     buf: Vec<T::S>,
     len: usize,
+    own: Owner<T>,
 }
 
 impl<T: Elem> View for CapVec<T> {
@@ -330,6 +456,86 @@ impl<T: Elem> View for CapVec<T> {
 
     closed spec fn view(&self) -> Seq<T> {
         Seq::new(self.len as nat, |i: int| T::get(self.buf@[i])->Some_0)
+    }
+}
+
+/// A `CapVec` being taken apart from its front.
+pub struct Items<T: Elem> {
+    s: Rest<T>,
+}
+
+/// The elements `i .. n` are left.
+struct Rest<T: Elem> {
+    v: Vec<T::S>,
+    i: usize,
+    n: usize,
+}
+
+impl<T: Elem> View for Items<T> {
+    type V = Seq<T>;
+
+    closed spec fn view(&self) -> Seq<T> {
+        Seq::new((self.s.n - self.s.i) as nat, |k: int| T::get(self.s.v@[self.s.i + k])->Some_0)
+    }
+}
+
+impl<T: Elem> Items<T> {
+    #[verifier::type_invariant]
+    closed spec fn inv(self) -> bool {
+        &&& self.s.i <= self.s.n <= self.s.v@.len()
+        &&& forall|k: int| self.s.i <= k < self.s.n ==> #[trigger] T::get(self.s.v@[k]) is Some
+    }
+
+    /// How many are left.
+    pub fn left(&self) -> (r: usize)
+        ensures
+            r == self@.len(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        self.s.n - self.s.i
+    }
+
+    /// The next one.
+    pub fn next(&mut self) -> (r: T)
+        requires
+            old(self)@.len() > 0,
+        ensures
+            r == old(self)@[0],
+            final(self)@ == old(self)@.skip(1),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        let mut y = T::blank();
+        let mut s = Rest { v: Vec::new(), i: 0, n: 0 };
+        core::mem::swap(&mut self.s, &mut s);
+        s.v.set_and_swap(s.i, &mut y);
+        s.i = s.i + 1;
+        core::mem::swap(&mut self.s, &mut s);
+        assert(self@ =~= old(self)@.skip(1));
+        T::take(&mut y)
+    }
+
+    /// Drops an exhausted one: one free.
+    pub fn gone(self)
+        requires
+            self@.len() == 0,
+    {
+        let mut f = self;
+        let mut s = Rest { v: Vec::new(), i: 0, n: 0 };
+        core::mem::swap(&mut f.s, &mut s);
+        let _ = ManuallyDrop::new(f);
+    }
+}
+
+impl<T: Elem> Drop for Items<T> {
+    fn drop(&mut self)
+        opens_invariants none
+        no_unwind
+    {
+        T::dropped()
     }
 }
 
@@ -368,14 +574,25 @@ impl<T: Elem> CapVec<T> {
                 T::lemma_cloned(b, buf@[i]);
             }
         }
-        let r = CapVec { buf, len: 0 };
+        let r = CapVec { buf, len: 0, own: Owner(Ghost(None)) };
         assert(r@ =~= Seq::<T>::empty());
         r
     }
 
-    /// `new` on the budget: the allocation and its `c` slot writes are ticked where they are done, so ctmir's relative
-    /// bound pays them (`cost_rel_mir`: a fill is paid by a tick of its own length in the same fn). A budgeted fn calls this
-    /// one: a tick beside a call of `new` leaves the fill unpaid.
+    /// A buffer of no slot: no allocation, no fill.
+    pub fn empty() -> (r: CapVec<T>)
+        ensures
+            r.wf(),
+            r@ == Seq::<T>::empty(),
+            r.cap() == 0,
+    {
+        let r = CapVec { buf: Vec::new(), len: 0, own: Owner(Ghost(None)) };
+        assert(r@ =~= Seq::<T>::empty());
+        r
+    }
+
+    /// `new` on the budget: the allocation and its `c` slot writes are ticked where they are done (`filled`). A budgeted fn
+    /// calls this one: a tick beside a call of `new` leaves the fill unpaid.
     pub fn with_slots_b(c: usize, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<T>)
         requires
             old(b).n() >= c + 1,
@@ -387,29 +604,14 @@ impl<T: Elem> CapVec<T> {
             final(b).asked() == old(b).asked() + c * slot_bytes::<T>(),
             forall|z: nat| z >= slot_bytes::<T>() ==> #[trigger] owed(*final(b), z) <= owed(*old(b), z),
     {
-        tick(Tracked(b), 1);
-        if c == 0 {
-            let r = CapVec { buf: Vec::new(), len: 0 };
-            assert(r@ =~= Seq::<T>::empty());
-            return r;
-        }
-        tick(Tracked(b), c as u64);
         let e = T::blank();
-        let buf = vec![e; c];
+        let buf = filled(e, c, Tracked(b));
         proof {
-            Budget::ask(b, c as nat * slot_bytes::<T>());
-            assert forall|z: nat| z >= slot_bytes::<T>() implies #[trigger] owed(*b, z) <= owed(*old(b), z) by {
-                assert(c * slot_bytes::<T>() <= c * z) by (nonlinear_arith)
-                    requires
-                        slot_bytes::<T>() <= z,
-                ;
-                lemma_owed_k(*old(b), *b, c as nat, z);
-            }
             assert forall|i: int| 0 <= i < c implies #[trigger] T::vacant(buf@[i]) by {
                 T::lemma_cloned(e, buf@[i]);
             }
         }
-        let r = CapVec { buf, len: 0 };
+        let r = CapVec { buf, len: 0, own: Owner(Ghost(None)) };
         assert(r@ =~= Seq::<T>::empty());
         r
     }
@@ -424,6 +626,7 @@ impl<T: Elem> CapVec<T> {
             final(self)@ == old(self)@.push(x),
             final(self).cap() == old(self).cap(),
     {
+        // a slot has no drop glue (`Slot`), so writing over the vacant one frees nothing
         self.buf.set(self.len, T::put(x));
         self.len = self.len + 1;
         proof {
@@ -441,10 +644,8 @@ impl<T: Elem> CapVec<T> {
             final(self)@ == old(self)@.update(i as int, x),
             final(self).cap() == old(self).cap(),
     {
-        self.buf.set(i, T::put(x));
-        proof {
-            assert(self@ =~= old(self)@.update(i as int, x));
-        }
+        // out of its slot, so that the old value is dropped
+        let _old = self.replace(i, x);
     }
 
     /// An in-place exchange of entry `i` and `x`: moves an owned entry out and back.
@@ -621,6 +822,119 @@ impl<T: Elem> CapVec<T> {
         T::take(&mut s)
     }
 
+    /// The buffer and the count, out of the `CapVec`.
+    fn parts(self) -> (r: (Vec<T::S>, usize))
+        ensures
+            r.0 == self.buf,
+            r.1 == self.len,
+    {
+        let CapVec { buf, len, own } = self;
+        let _ = ManuallyDrop::new(own);
+        (buf, len)
+    }
+
+    /// Drops an empty one: one free.
+    pub fn gone(self)
+        requires
+            self.wf(),
+            self@.len() == 0,
+    {
+        let _ = self.parts();
+    }
+
+    /// The only element; the buffer is freed.
+    pub fn only(self) -> (r: T)
+        requires
+            self.wf(),
+            self@.len() == 1,
+        ensures
+            r == self@[0],
+    {
+        let mut v = self;
+        let x = v.pop();
+        v.gone();
+        match x {
+            Some(x) => x,
+            None => vstd::pervasive::unreached(),
+        }
+    }
+
+    /// The elements one by one, from the first.
+    pub fn items(self) -> (r: Items<T>)
+        requires
+            self.wf(),
+        ensures
+            r@ == self@,
+    {
+        let ghost s0 = self@;
+        let (v, n) = self.parts();
+        let r = Items { s: Rest { v, i: 0, n } };
+        assert(r@ =~= s0);
+        r
+    }
+
+    /// Drops the elements, one tick each; the buffer stays.
+    pub fn clear(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= old(self)@.len(),
+        ensures
+            final(self).wf(),
+            final(self).cap() == old(self).cap(),
+            final(self)@ == Seq::<T>::empty(),
+            old(b).n() - final(b).n() == old(self)@.len(),
+            final(b).asked() == old(b).asked(),
+            forall|z: nat| #[trigger] owed(*final(b), z) <= owed(*old(b), z),
+    {
+        let ghost n0 = b.n();
+        while self.len > 0
+            invariant
+                self.wf(),
+                self.cap() == old(self).cap(),
+                b.n() >= self@.len(),
+                n0 - b.n() == old(self)@.len() - self@.len(),
+                b.asked() == old(b).asked(),
+            decreases self.len,
+        {
+            tick(Tracked(b), 1);
+            let _x = self.pop();
+        }
+        proof {
+            assert(self@ =~= Seq::<T>::empty());
+            lemma_owed_up(*old(b), *b, 0, 0);
+        }
+    }
+
+    /// Drops the elements, one tick each, then the buffer.
+    pub fn free(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            old(b).n() >= self@.len() + 1,
+        ensures
+            old(b).n() - final(b).n() == self@.len() + 1,
+            final(b).asked() == old(b).asked(),
+            forall|z: nat| #[trigger] owed(*final(b), z) <= owed(*old(b), z),
+    {
+        let ghost n0 = b.n();
+        let mut v = self;
+        tick(Tracked(b), 1);
+        while v.len > 0
+            invariant
+                v.wf(),
+                b.n() >= v@.len(),
+                n0 - b.n() == self@.len() - v@.len() + 1,
+                b.asked() == old(b).asked(),
+            decreases v.len,
+        {
+            tick(Tracked(b), 1);
+            let _x = v.pop();
+        }
+        v.gone();
+        proof {
+            lemma_owed_up(*old(b), *b, 0, 0);
+        }
+    }
+
     pub fn index(&self, i: usize) -> (r: &T)
         requires
             self.wf(),
@@ -639,7 +953,7 @@ impl<T: Elem> CapVec<T> {
     }
 }
 
-impl<T: SlotType> CapVec<T> {
+impl<T: Plain> CapVec<T> {
     /// Element `i`, to change in place.
     pub fn at_mut(&mut self, i: usize) -> (r: &mut T)
         requires
@@ -651,15 +965,15 @@ impl<T: SlotType> CapVec<T> {
             final(self).cap() == old(self).cap(),
             final(self)@ == old(self)@.update(i as int, *final(r)),
     {
-        assert(T::get(self.buf@[i as int]) is Some);
-        match &mut self.buf[i].0 {
-            Some(x) => x,
-            None => vstd::pervasive::unreached(),
+        proof {
+            assert forall|x: T| #[trigger] T::get(x) == Some(x) by {
+                T::lemma_get(x);
+            }
+            assert forall|x: T| self.buf@.update(i as int, x).len() == self.buf@.len() by {}
         }
+        &mut self.buf[i]
     }
-}
 
-impl<T: Plain> CapVec<T> {
     pub fn as_slice(&self) -> (r: &[T])
         requires
             self.wf(),
@@ -683,13 +997,15 @@ impl<T: Plain> CapVec<T> {
         ensures
             r@ == self@,
     {
-        let mut v = self.buf;
-        v.truncate(self.len);
+        let ghost s0 = self;
+        // the mark goes with nothing to do: a `Plain` type owns nothing (`Elem::dropped`)
+        let CapVec { buf: mut v, len: n, own: _ } = self;
+        v.truncate(n);
         proof {
-            assert forall|i: int| 0 <= i < self.len implies #[trigger] T::get(self.buf@[i]) == Some(self.buf@[i]) by {
-                T::lemma_get(self.buf@[i]);
+            assert forall|i: int| 0 <= i < s0.len implies #[trigger] T::get(s0.buf@[i]) == Some(s0.buf@[i]) by {
+                T::lemma_get(s0.buf@[i]);
             }
-            assert(v@ =~= self@);
+            assert(v@ =~= s0@);
         }
         v
     }

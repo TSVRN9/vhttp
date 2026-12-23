@@ -15,16 +15,16 @@ use vstd::prelude::Tracked;
 const MS: u64 = 1_000;
 
 fn pkt(kind: PacketKind, dcid: &[u8], pn: u64, frames: Vec<Frame>) -> PlainPacket {
-    PlainPacket { kind, dcid: dcid.to_vec(), scid: C1.to_vec(), token: vec![], pn, frames }
+    PlainPacket { kind, dcid: dcid.to_vec(), scid: C1.to_vec(), token: vec![], pn, frames: frames.into() }
 }
 
 fn completed() -> Connection {
     let first = || pkt(PacketKind::Initial, &S1, 0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()].into(), None, 0, &rnd(1), Tracked::assume_new());
     let mut tp = ptp();
     tp.initial_source_connection_id = Some(C1.to_vec());
-    c.on_peer_params(&tp, 0);
+    c.on_peer_params(&tp, 0, Tracked::assume_new());
     c.on_handshake_complete_b(b"h3", 0, &rnd(2), Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Open, "{:?}", c.close_info());
     c
@@ -48,7 +48,7 @@ fn acked(c: &mut Connection, pn: u64, of: u64, now: u64) {
     let f = Frame::Ack(AckFrame { largest: of, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
     // The CID the server chose for itself, from `accept`'s randomness: it takes no 1-RTT packet to the client's `S1`.
     let p = pkt(PacketKind::OneRtt, &rnd(1)[..8], pn, vec![f]);
-    c.on_datagram_b(0, 1200, vec![p], None, now, &rnd(3), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![p].into(), None, now, &rnd(3), Tracked::assume_new());
     for _ in 0..16 {
         c.backlog_step_b(Tracked::assume_new());
     }
@@ -69,7 +69,7 @@ fn sent_again_until_acknowledged() {
     let mut c = completed();
     let first = drain(&mut c, 0).0[0];
     // No ACK: the PTO's probe is a later packet, whose ACK declares the first lost by time (§6.1.2).
-    let pto = c.next_timeout().unwrap();
+    let pto = c.next_timeout(Tracked::assume_new()).unwrap();
     c.on_timeout_b(pto, &rnd(4), Tracked::assume_new());
     let (done, last) = drain(&mut c, pto);
     let probe = last.expect("a probe");

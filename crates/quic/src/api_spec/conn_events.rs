@@ -12,7 +12,7 @@ use super::conn_vocab::unfold::lemma_unfold_v_events_spec;
 use crate::crypto_count::plains_load;
 use crate::datagram::{PathId, SpecPlain};
 use crate::recv_stream::event_views;
-use crate::streams::{ev_pushed, h3s_events_load, lemma_events_load_cat};
+use crate::streams::{ev_pushed, h3s_events_load, h3s_events_weight, lemma_events_load_cat, lemma_events_weight, EV_WEIGHT};
 
 verus! {
 
@@ -34,10 +34,18 @@ pub proof fn lemma_events_on_datagram(
             + h3s_events_load(ev_pushed(old.streams.events, new.streams.events)),
         h3s_events_load(event_views(new.v_events_spec())) <= h3s_events_load(event_views(old.v_events_spec()))
             + plains_load(packets),
+        h3s_events_weight(event_views(new.v_events_spec())) <= h3s_events_weight(event_views(old.v_events_spec()))
+            + EV_WEIGHT as nat * plains_load(packets),
 {
     lemma_unfold_v_events_spec(old);
     lemma_unfold_v_events_spec(new);
-    lemma_events_load_cat(event_views(old.streams.events), ev_pushed(old.streams.events, new.streams.events));
+    let e = ev_pushed(old.streams.events, new.streams.events);
+    lemma_events_load_cat(event_views(old.streams.events), e);
+    lemma_events_weight(event_views(old.streams.events), e);
+    assert(EV_WEIGHT as nat * h3s_events_load(e) <= EV_WEIGHT as nat * plains_load(packets)) by (nonlinear_arith)
+        requires
+            h3s_events_load(e) <= plains_load(packets),
+    ;
 }
 
 } // verus!

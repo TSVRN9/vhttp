@@ -143,13 +143,13 @@ pub open spec fn cost_rel_ok(m: MirCrate, pol: Policy, l: Seq<u8>) -> bool {
 }
 
 /// A MIR type whose core image is `Unit` (`lowers_ty`): `()`, `str` and `&str`, fn items,
-/// closures and fn pointers, `vstd`'s `Ghost`/`Tracked`. Such a parameter takes no label.
+/// closures, fn pointers and `!`, `vstd`'s `Ghost`/`Tracked`. Such a parameter takes no label.
 pub open spec fn unit_ty(m: MirCrate, t: Ty) -> bool {
     match rigid(m, t) {
         Some(RigidTy::Tuple(ts)) => ts@.len() == 0,
         Some(RigidTy::Str) => true,
         Some(RigidTy::Ref(_, q, _)) => rigid(m, q) matches Some(RigidTy::Str),
-        Some(RigidTy::FnDef(_, _)) | Some(RigidTy::Closure(_, _)) | Some(RigidTy::FnPtr(_)) => true,
+        Some(RigidTy::FnDef(_, _)) | Some(RigidTy::Closure(_, _)) | Some(RigidTy::FnPtr(_)) | Some(RigidTy::Never) => true,
         Some(RigidTy::Adt(_, _)) => adt_row(m, t) matches Some(a) && ghost_adt(a.name@),
         _ => false,
     }
@@ -348,8 +348,9 @@ pub open spec fn line_ok(m: MirCrate, pol: Policy, l: Seq<u8>, lines: Seq<Seq<u8
 /// **The report is sound.**
 /// - The dump is `print(j)` of a JSON value `j`, and `j` is the only one: any `j2` that prints
 ///   the dump is `j` up to views (`jeq`; `print` is injective, `json_inj::theorem_print_injective`).
-/// - `j` decodes (by the schema spec `decode_crate`) to crate `m`, and `m` is the only one: any crate that a value
-///   printing the dump decodes to is `m` up to views (`dump_crate`; `schema_fun::theorem_dump_crate`).
+/// - `j` decodes (by the schema spec `decode_crate`) to a crate `m0`, the only one: any crate that a value printing the
+///   dump decodes to is `m0` up to views (`dump_crate`; `schema_fun::theorem_dump_crate`); and `m`, which the lines are
+///   about, is `m0` with its boxes' contents reached without pointers (`unbox::unboxed`, part of the MIR model).
 /// - The manifests say policy `pol` (`policy_of`, determined by the bytes).
 /// - The report is a sequence of lines, each `line_ok`. A line holds no `\n` before its last byte,
 ///   so the lines are the report's `\n`-terminated pieces. A `declassify` line occurs once, so each declassify
@@ -359,9 +360,14 @@ pub open spec fn line_ok(m: MirCrate, pol: Policy, l: Seq<u8>, lines: Seq<Seq<u8
 pub open spec fn report_sound(dump: Seq<u8>, manifests: Seq<Vec<u8>>, mode: Mode, out: Seq<u8>) -> bool {
     exists|j: Json, m: MirCrate, pol: Policy, lines: Seq<Seq<u8>>|
         print(j) == dump && (forall|j2: Json| #[trigger] print(j2) == dump ==> jeq(j2, j))
-        && decode_crate(j, m) && dump_crate(dump, m) && policy_of(views(manifests), pol) && out == lines.flatten()
+        && read_as(dump, j, m) && policy_of(views(manifests), pol) && out == lines.flatten()
         && forall|k: int| 0 <= k < lines.len() ==> line_ok(m, pol, #[trigger] lines[k], lines)
         && decl_once(lines)
+}
+
+/// `m` is what the analysis reads in the dump `print(j)`.
+pub open spec fn read_as(dump: Seq<u8>, j: Json, m: MirCrate) -> bool {
+    exists|m0: MirCrate| #[trigger] decode_crate(j, m0) && dump_crate(dump, m0) && crate::unbox::unboxed(m0, m)
 }
 
 /// No `declassify` line occurs twice in `ls`.
@@ -2229,16 +2235,22 @@ fn insert_sorted(v: &mut Vec<Vec<u8>>, x: Vec<u8>)
 pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Result<Vec<u8>, Vec<u8>>)
     ensures
         r is Ok ==> report_sound(dump@, manifests@, *mode, r->Ok_0@),
-        // a relative-cost run leaves no budgeted item out
+        // a relative-cost run leaves no budgeted body out
         r is Ok && *mode is CostRel ==> exists|j: Json, m: MirCrate, pol: Policy|
-            #![trigger decode_crate(j, m), policy_of(views(manifests@), pol)]
-            print(j) == dump@ && decode_crate(j, m) && policy_of(views(manifests@), pol)
+            #![trigger read_as(dump@, j, m), policy_of(views(manifests@), pol)]
+            print(j) == dump@ && read_as(dump@, j, m) && policy_of(views(manifests@), pol)
                 && crate::budget_cover::budget_covered(m, pol),
 {
     let j = match parse(dump) { Some(j) => j, None => return Err(cat(b"dump: not JSON in the dump's subset", b"")) };
     let ghost jj = j;
     let m = match decode(j) { Some(m) => m, None => return Err(cat(b"dump: does not decode as a MIR crate", b"")) };
+    let ghost m0 = m;
     let pol = parse_manifests(manifests)?;
+    let m = match crate::unbox::unbox(m) { Some(m) => m, None => return Err(cat(b"dump: no type ()", b"")) };
+    proof {
+        lemma_dump_crate(jj, m0);
+        assert(read_as(dump@, jj, m));
+    }
     let mut k: usize = 0;
     while k < pol.ghost_unit.len()
         decreases pol.ghost_unit.len() - k,
@@ -2249,7 +2261,7 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
         k += 1;
     }
     let mut acc: Vec<Vec<u8>> = Vec::new();
-    let mut keys: Keys = Vec::new();
+    let mut keys: Keys = crate::lower_term::no_keys();
     match mode {
         Mode::Check => {
             let mut cks: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
@@ -2282,7 +2294,7 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
         },
         Mode::CostRel => {
             if let Some(q) = crate::budget_cover::uncovered(&m, &pol) {
-                return Err(cat(b"a fn that takes the Budget is no cost-root: ", m.insts[q].key.as_slice()));
+                return Err(cat(b"a fn that takes the Budget is no cost-root: ", crate::budget_cover::x_root_name(&m, q).as_slice()));
             }
             let mut k: usize = 0;
             while k < pol.cost_roots.len()
@@ -2290,6 +2302,8 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
                 decreases pol.cost_roots.len() - k,
             {
                 if has_prefix_root(&pol.cost_roots[k], &m.crate_name) || crate::budget_cover::own_key(&m, &pol.cost_roots[k]) {
+                    // a key map per root: two roots' programs may read one generic key at different types
+                    keys = crate::lower_term::next_root(keys);
                     cost_rel_root(&m, &pol, &pol.cost_roots[k], &mut keys, &mut acc)?;
                 }
                 k += 1;
@@ -2319,7 +2333,6 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
                 assert forall|j2: Json| #[trigger] print(j2) == dump@ implies jeq(j2, jj) by {
                     crate::json_inj::theorem_print_injective(j2, jj);
                 }
-                lemma_dump_crate(jj, m);
                 assert(report_sound(dump@, manifests@, *mode, out@));
             }
             return Ok(out);
@@ -2366,7 +2379,6 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
         assert forall|j2: Json| #[trigger] print(j2) == dump@ implies jeq(j2, jj) by {
             crate::json_inj::theorem_print_injective(j2, jj);
         }
-        lemma_dump_crate(jj, m);
         assert(report_sound(dump@, manifests@, *mode, out@));
     }
     Ok(out)

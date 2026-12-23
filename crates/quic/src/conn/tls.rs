@@ -1,5 +1,6 @@
 //! The TLS boundary.
 
+use byteq::list::copied;
 use super::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -309,12 +310,14 @@ impl Connection {
     }
 
     /// TLS delivered the client's transport parameters.
-    pub fn on_peer_params(&mut self, tp: &TransportParams, now: u64)
+    pub fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= c_peer_params(),
             old(self).wf(),
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            old(bud).n() - final(bud).n() <= c_peer_params(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
@@ -328,7 +331,7 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost o = *self;
-            self.on_peer_params_body(tp, now);
+            self.on_peer_params_body(tp, now, Tracked(bud));
             proof {
                 Connection::lemma_conn_opened(o, *self);
             }
@@ -353,12 +356,14 @@ impl Connection {
     //# parameter from the server as a connection error of type
     //# TRANSPORT_PARAMETER_ERROR.
     #[verifier::spinoff_prover]
-    pub(super) fn on_peer_params_body(&mut self, tp: &TransportParams, now: u64)
+    pub(super) fn on_peer_params_body(&mut self, tp: &TransportParams, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= c_peer_params(),
             old(self).wf(),
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            old(bud).n() - final(bud).n() <= c_peer_params(),
             Connection::rs_kept(*old(self), *final(self)),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, peer_tp: final(self).peer_tp, ..*old(self) }),
@@ -392,6 +397,9 @@ impl Connection {
         if !matches!(self.lc.phase(), Phase::Open) || self.peer_tp.is_some() {
             return;
         }
+        proof {
+            reveal(parts::wf_parts);
+        }
         if let Err(c) = self.ids.check_peer_tp(tp) {
             self.close_internal(c);
             return;
@@ -404,8 +412,8 @@ impl Connection {
             lemma_peer_tp_stream_ok(tp@);
         }
         let ghost c0 = *self;
-        self.streams = Some(Streams::new(&self.local_tp, tp));
-        self.peer_tp = Some(copy_tp(tp));
+        self.streams = Some(Streams::new(&self.local_tp, tp, Tracked(bud)));
+        self.peer_tp = Some(copy_tp(tp, Tracked(bud)));
         proof {
             Connection::lemma_new_conn(*old(self), *self);
             Connection::lemma_ev_fresh(c0, *self);
@@ -524,10 +532,10 @@ impl Connection {
                 self.lc == old(self).lc,
                 self.clocks_kept(*old(self)),
                 old(bud).n() >= c_issue_cids(),
-                old(bud).n() - bud.n() <= i * (1 + crate::cid::c_lc_issue()),
+                old(bud).n() - bud.n() <= i * (10 + crate::cid::c_lc_issue()),
             decreases 4 - i,
         {
-            proof { lemma_walk_step(i as nat, 4, 1 + crate::cid::c_lc_issue()); }
+            proof { lemma_walk_step(i as nat, 4, 10 + crate::cid::c_lc_issue()); }
             tick(Tracked(bud), 1);
             proof { reveal(parts::wf_parts); reveal(parts::wf_cidq); }
             let s = slice_subrange(rand.as_slice(), 24 * i, 24 * i + 24);
@@ -535,7 +543,7 @@ impl Connection {
             let ghost g0 = self.issued_g@;
             let ghost a0 = self.local_cids.active_spec();
             if self.local_cids.issue(s, limit, Tracked(bud)) {
-                self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
+                self.cid_updates.push(CidUpdate::Add(copied(slice_subrange(s, 0, 8), Tracked(bud))));
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {
@@ -630,9 +638,11 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             // QS-G (G9): the events queued weigh at most the pump's budget plus one (one `Data` event of at most
-            // `B_PUMP` bytes, `Streams::deliver_some_b`).
-            h3s_events_load(ev_pushed(old(self).view_spec().streams.events, final(self).view_spec().streams.events))
-                <= B_PUMP as nat + 1,
+            // `B_PUMP` bytes, `Streams::deliver_some`).
+            crate::streams::one_delivery(
+                ev_pushed(old(self).view_spec().streams.events, final(self).view_spec().streams.events),
+                B_PUMP as nat,
+            ),
             // CONN-IF (QC6A2-R10): the recovery pump's progress, strict while it has a backlog.
             conn_rec_step(old(self).view_spec(), final(self).view_spec()),
             final(self).rec_measure_spec() <= old(self).rec_measure_spec(),
@@ -773,8 +783,7 @@ impl Connection {
         let ghost s1 = *self;
         self.discard_b(PacketKind::Handshake, Tracked(bud));
         let ghost s2 = *self;
-        tick(Tracked(bud), (crate::streams::EV_CAP + 1) as u64);
-        self.retire_one_rtt();
+        self.retire_one_rtt(Tracked(bud));
         proof {
             Connection::lemma_pns_trans(s0, s1, s2);
             assert(self.rs == s2.rs);
@@ -833,9 +842,9 @@ impl Connection {
                 self.crx_1.lemma_wf();
             }
             // Each store moves to its teardown slot, no byte copied or freed here (`free_teardown`).
-            self.crx_i.retire_b(Tracked(bud));
-            self.crx_h.retire_b(Tracked(bud));
-            self.crx_1.retire_b(Tracked(bud));
+            self.crx_i.retire(Tracked(bud));
+            self.crx_h.retire(Tracked(bud));
+            self.crx_1.retire(Tracked(bud));
             proof {
                 lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
                 lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
@@ -913,7 +922,7 @@ impl Connection {
         }
     }
 
-    /// `read_open_b`'s read of level `level`'s stream (split from it for the rlimit): the stream's `read_b`, in
+    /// `read_open_b`'s read of level `level`'s stream (split from it for the rlimit): the stream's `read`, in
     /// `lemma_read_done_same`'s terms.
     #[verifier::spinoff_prover]
     pub(super) fn read_crx_b(&mut self, level: PacketKind, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
@@ -951,9 +960,9 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 18 * crypto_take(old(self).crx_spec(level), max) + 5608,
     {
         match level {
-            PacketKind::Initial => self.crx_i.read_b(max, out, Tracked(bud)),
-            PacketKind::Handshake => self.crx_h.read_b(max, out, Tracked(bud)),
-            PacketKind::OneRtt => self.crx_1.read_b(max, out, Tracked(bud)),
+            PacketKind::Initial => self.crx_i.read(max, out, Tracked(bud)),
+            PacketKind::Handshake => self.crx_h.read(max, out, Tracked(bud)),
+            PacketKind::OneRtt => self.crx_1.read(max, out, Tracked(bud)),
         }
     }
 
@@ -1054,7 +1063,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= c_bstep(),
             Connection::streams_delivered(*old(self), *final(self)),
-            Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
+            crate::streams::one_delivery(ev_pushed(old(self).events@, final(self).events@), B_PUMP as nat),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
@@ -1111,20 +1120,29 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_dsome(),
             Connection::streams_delivered(*old(self), *final(self)),
             // QS-G (G9): the events queued weigh at most the pump's budget plus one.
-            Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
+            crate::streams::one_delivery(ev_pushed(old(self).events@, final(self).events@), B_PUMP as nat),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         // No streams: nothing is delivered or reaped, so nothing is ticked.
-        match &mut self.streams {
-            Some(s) => s.deliver_some_b(B_PUMP, &mut self.events, Tracked(bud)),
-            None => {},
+        // Nor before the handshake is complete: no stream has data then.
+        if self.complete {
+            match &mut self.streams {
+                Some(s) => s.deliver_some(B_PUMP, &mut self.events, Tracked(bud)),
+                None => {},
+            }
         }
         proof {
+            if !o.complete {
+                assert(ev_pushed(o.events@, o.events@) =~= Seq::<crate::recv_stream::SpecStreamEvent>::empty());
+                if let Some(s) = o.streams {
+                    crate::streams::lemma_peer_step_refl(s, ev_pushed(o.events@, o.events@));
+                }
+            }
             Connection::lemma_streams_conn(o, *self);
             Connection::lemma_ev_plain(o, *self);
-            if o.streams is None {
+            if o.streams is None || !o.complete {
                 crate::streams::lemma_ev_load_none(o.events@);
             }
         }
@@ -1232,11 +1250,11 @@ impl Connection {
             reveal(crate::crx::crx_ok);
         }
         if self.crx_i.has_td() {
-            self.crx_i.free_some_b(Tracked(bud))
+            self.crx_i.free_some(Tracked(bud))
         } else if self.crx_h.has_td() {
-            self.crx_h.free_some_b(Tracked(bud))
+            self.crx_h.free_some(Tracked(bud))
         } else {
-            self.crx_1.free_some_b(Tracked(bud))
+            self.crx_1.free_some(Tracked(bud))
         }
         proof {
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
@@ -1297,7 +1315,7 @@ impl Connection {
             assert(crate::avl::c_pop() * 127 + 2 <= B_PUMP);
         }
         let ghost c0 = *self;
-        self.ctx_i.reap_b(B_PUMP, Tracked(bud));
+        self.ctx_i.reap(B_PUMP, Tracked(bud));
         proof {
             self.ctx_i.lemma_same_but_td(c0.ctx_i);
             Connection::lemma_ctx_frame(c0, *self);
@@ -1330,7 +1348,7 @@ impl Connection {
             assert(crate::avl::c_pop() * 127 + 2 <= B_PUMP);
         }
         let ghost c0 = *self;
-        self.ctx_h.reap_b(B_PUMP, Tracked(bud));
+        self.ctx_h.reap(B_PUMP, Tracked(bud));
         proof {
             self.ctx_h.lemma_same_but_td(c0.ctx_h);
             Connection::lemma_ctx_frame(c0, *self);
@@ -1433,7 +1451,7 @@ impl Connection {
         let ghost c0 = *self;
         if let Some(d) = &mut self.dead {
             // The reaping within `B_PUMP - C_DSTEP` and the step's frees (`DeadStreams::reap`'s cost).
-            d.reap_b(B_PUMP - C_DSTEP, Tracked(bud));
+            d.reap(B_PUMP - C_DSTEP, Tracked(bud));
         }
         proof {
             Connection::lemma_ctx_frame(c0, *self);
@@ -1689,7 +1707,7 @@ impl Connection {
             reveal(crate::crx::crx_ok);
         }
         self.complete = true;
-        proof { reveal(parts::wf_solo); reveal(parts::wf_pn); }
+        proof { reveal(parts::wf_solo); reveal(parts::wf_pn); reveal(parts::wf_ev); }
         self.hs_done = HsDone::Pending;
         self.spin = rand[128] & 1 == 1;
         self.issue_cids(rand, Tracked(bud));

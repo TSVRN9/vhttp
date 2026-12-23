@@ -87,7 +87,7 @@ impl<T: Elem> Chunks<T> {
             r.wf(),
             r@ == Seq::<T>::empty(),
     {
-        let r = Chunks { outer: CapVec::new(0), len: 0 };
+        let r = Chunks { outer: CapVec::empty(), len: 0 };
         assert(r@ =~= Seq::<T>::empty());
         r
     }
@@ -129,7 +129,9 @@ impl<T: Elem> Chunks<T> {
         let ghost l = self.len as int;
         if self.len % CHUNK == 0 {
             if self.len == 0 {
-                self.outer = CapVec::new(MAX_CHUNKS);
+                let mut o = CapVec::new(MAX_CHUNKS);
+                core::mem::swap(&mut self.outer, &mut o);
+                o.gone();
                 proof {
                     work = work + (1 + MAX_CHUNKS) as nat;
                 }
@@ -184,7 +186,7 @@ impl<T: Elem> Chunks<T> {
     }
 
     /// Puts `x` at `i` in place and hands back what was there (cost 3: the chunk out of `outer` and back, swapped
-    /// with an allocation-free `CapVec::new(0)`, and the swap inside it).
+    /// with an allocation-free `CapVec::empty()`, and the swap inside it).
     pub fn replace_w(&mut self, i: usize, x: T) -> (r: (T, Ghost<nat>))
         requires
             old(self).wf(),
@@ -200,7 +202,7 @@ impl<T: Elem> Chunks<T> {
             self.lemma_at(i as int);
         }
         let j = i / CHUNK;
-        let mut c = self.outer.replace(j, CapVec::new(0));
+        let mut c = self.outer.replace(j, CapVec::empty());
         let y = c.replace(i % CHUNK, x);
         let ghost c1 = c;
         let _ = self.outer.replace(j, c);
@@ -287,7 +289,9 @@ impl<T: Elem> Chunks<T> {
             }
             if self.len == 0 {
                 assert(self.outer@.len() == 0);
-                self.outer = CapVec::new(0);
+                let mut o = CapVec::empty();
+                core::mem::swap(&mut self.outer, &mut o);
+                o.gone();
                 proof {
                     // the old `outer`'s free and its slots
                     work = work + (1 + MAX_CHUNKS) as nat;
@@ -482,19 +486,12 @@ impl<T: Elem> Chunks<T> {
         }
         if self.len % CHUNK == 0 {
             if self.len == 0 {
-                let ghost b0 = *bud;
-                tick(Tracked(bud), (1 + MAX_CHUNKS) as u64);
-                self.outer = CapVec::new(MAX_CHUNKS);
-                proof {
-                    Budget::ask_slots(bud, b0, MAX_CHUNKS as nat, slot_bytes::<CapVec<T>>());
-                }
+                let mut o = CapVec::with_slots_b(MAX_CHUNKS, Tracked(bud));
+                core::mem::swap(&mut self.outer, &mut o);
+                o.gone();
             }
-            let ghost b1 = *bud;
-            tick(Tracked(bud), (3 + CHUNK) as u64);
-            let mut c = CapVec::new(CHUNK);
-            proof {
-                Budget::ask_slots(bud, b1, CHUNK as nat, slot_bytes::<T>());
-            }
+            tick(Tracked(bud), 2);
+            let mut c = CapVec::with_slots_b(CHUNK, Tracked(bud));
             c.push(x);
             self.outer.push(c);
             self.len = self.len + 1;
@@ -536,7 +533,7 @@ impl<T: Elem> Chunks<T> {
         }
         tick(Tracked(bud), 3);
         let j = i / CHUNK;
-        let mut c = self.outer.replace(j, CapVec::new(0));
+        let mut c = self.outer.replace(j, CapVec::empty());
         let y = c.replace(i % CHUNK, x);
         let ghost c1 = c;
         let _ = self.outer.replace(j, c);
@@ -615,7 +612,9 @@ impl<T: Elem> Chunks<T> {
                 assert(self.outer@.len() == 0);
                 // the old `outer`'s free and its slots
                 tick(Tracked(bud), (1 + MAX_CHUNKS) as u64);
-                self.outer = CapVec::new(0);
+                let mut o = CapVec::empty();
+                core::mem::swap(&mut self.outer, &mut o);
+                o.gone();
             }
         } else {
             tick(Tracked(bud), 1);
@@ -633,6 +632,23 @@ impl<T: Elem> Chunks<T> {
             assert(self@ =~= old(self)@.take(self.len as int));
         }
         self.len == 0
+    }
+
+    /// Frees every chunk and `outer`, a tick each and one for the call; returns how many ticks. A drop would free `outer`
+    /// alone: its slots hold the chunks in a `ManuallyDrop` (docs/rca/2026-12-22-owned-slots-leak.md).
+    pub fn free(self, Tracked(bud): Tracked<&mut Budget>) -> (c: u64)
+        requires
+            self.wf(),
+            old(bud).n() >= 1 + MAX_CHUNKS,
+        ensures
+            1 <= c <= 1 + MAX_CHUNKS,
+            final(bud).asked() == old(bud).asked(),
+            forall|z: nat| #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
+            old(bud).n() - final(bud).n() == c,
+    {
+        let c = self.outer.len() as u64 + 1;
+        self.outer.free(Tracked(bud));
+        c
     }
 }
 

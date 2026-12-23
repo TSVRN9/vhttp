@@ -25,7 +25,7 @@ use crate::api_spec::qs_ensures::*;
 use crate::glue::{Rand, TlsCall};
 #[cfg(verus_keep_ghost)]
 use crate::glue::level_kind;
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
@@ -47,10 +47,11 @@ use crate::keys::x_packet_keys;
 
 verus! {
 
-/// One event's charge, less its bytes: at most `on_complete`'s, plus two packet-key derivations (`Secrets`). The
+/// One event's charge, less its bytes: at most `on_complete`'s, plus two packet-key derivations (`Secrets`), the two
+/// turns that read it (`key_events`, `apply`) among them. The
 /// parameters were parsed as they arrived (`TlsTp`).
 pub open spec fn u_ev() -> nat {
-    k_bytes(2) + 2 * k_h3s() + 2 * x_packet_keys()
+    k_copy(2) + 2 * k_h3s() + 2 * x_packet_keys()
 }
 
 /// The bytes a `Send` event carries.
@@ -316,7 +317,7 @@ pub open spec fn apply_stop(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTl
 
 /// `apply`'s charge for `n` events carrying `sb` bytes to send: the pre-checks and each event.
 pub open spec fn x_apply(n: nat, sb: nat) -> nat {
-    2 * k_h3s() + k_bytes(0) + n * u_ev() + 0x10_0000 * sb
+    2 * k_h3s() + k_copy(0) + n * (u_ev() + 2) + 0x40 * sb
 }
 
 /// The send bytes of a prefix grow by the next event's.
@@ -349,7 +350,7 @@ pub proof fn lemma_apply_le(n: nat, sb: nat, n2: nat, sb2: nat)
     ensures
         x_apply(n, sb) <= x_apply(n2, sb2),
 {
-    assert(n * u_ev() <= n2 * u_ev()) by (nonlinear_arith)
+    assert(n * (u_ev() + 2) <= n2 * (u_ev() + 2)) by (nonlinear_arith)
         requires n <= n2;
 }
 
@@ -431,8 +432,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !(l is OneRtt),
             events_ok(s, dv),
             apply_inv(s, old(self).view(), dv, i),
-            old(b).n() >= u_ev() + 0x10_0000 * send_len(dv[i]),
+            old(b).n() >= u_ev() + 0x40 * send_len(dv[i]),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -440,7 +442,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             apply_inv(s, final(self).view(), dv, i + 1),
-            old(b).n() - final(b).n() <= u_ev() + 0x10_0000 * send_len(dv[i]),
+            old(b).n() - final(b).n() <= u_ev() + 0x40 * send_len(dv[i]),
     {
         let ghost v0 = self.view();
         proof {
@@ -483,8 +485,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             dv[i] == (SpecTlsEvent::Secrets { level: l, client: client@, server: server@ }),
             events_ok(s, dv),
             apply_inv(s, old(self).view(), dv, i),
-            old(b).n() >= u_ev(),
+            old(b).n() >= u_ev() - 2,
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -492,7 +495,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             apply_inv(s, final(self).view(), dv, i + 1),
-            old(b).n() - final(b).n() <= u_ev(),
+            old(b).n() - final(b).n() <= u_ev() - 2,
     {
         let ghost v0 = self.view();
         proof {
@@ -533,8 +536,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.ready(dv),
             events_ok(s, dv),
             apply_inv(s, old(self).view(), dv, i),
-            old(b).n() >= u_ev(),
+            old(b).n() >= u_ev() - 2,
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -543,7 +547,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             ok ==> apply_inv(s, final(self).view(), dv, i + 1),
             !ok ==> apply_stop(s, final(self).view(), dv),
-            old(b).n() - final(b).n() <= u_ev(),
+            old(b).n() - final(b).n() <= u_ev() - 2,
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -601,8 +605,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             events_ok(s, dv),
             s.h3s.conn.v_phase_spec() is Open,
             apply_inv(s, old(self).view(), dv, i),
-            old(b).n() >= u_ev(),
+            old(b).n() >= u_ev() - 2,
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
@@ -610,7 +615,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             apply_inv(s, final(self).view(), dv, i + 1),
-            old(b).n() - final(b).n() <= u_ev(),
+            old(b).n() - final(b).n() <= u_ev() - 2,
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -653,8 +658,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             events_ok(s, dv),
             s.h3s.conn.v_phase_spec() is Open,
             apply_inv(s, old(self).view(), dv, i as int),
-            old(b).n() >= u_ev() + 0x10_0000 * send_len(dv[i as int]),
+            old(b).n() >= u_ev() + 0x40 * send_len(dv[i as int]),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
@@ -663,7 +669,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             ok ==> apply_inv(s, final(self).view(), dv, i + 1),
             !ok ==> apply_stop(s, final(self).view(), dv),
-            old(b).n() - final(b).n() <= u_ev() + 0x10_0000 * send_len(dv[i as int]),
+            old(b).n() - final(b).n() <= u_ev() + 0x40 * send_len(dv[i as int]),
     {
         proof {
             assert(dv[i as int] == ev@[i as int].deep_view());
@@ -701,16 +707,17 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.ready(dv),
             s1.h3s.conn.v_phase_spec() is Open,
             apply_inv(s1, s1, dv, 0),
-            old(b).n() >= ev@.len() * u_ev() + 0x10_0000 * tls_send_bytes(dv),
+            old(b).n() >= ev@.len() * (u_ev() + 1) + 0x40 * tls_send_bytes(dv),
         ensures
             conn_cids_by(s1.h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
+            final(self).view().h3s.started == old(self).view().h3s.started,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             ok ==> apply_inv(s1, final(self).view(), dv, dv.len() as int),
             !ok ==> apply_stop(s1, final(self).view(), dv),
-            old(b).n() - final(b).n() <= ev@.len() * u_ev() + 0x10_0000 * tls_send_bytes(dv),
+            old(b).n() - final(b).n() <= ev@.len() * (u_ev() + 1) + 0x40 * tls_send_bytes(dv),
     {
         let ghost b0 = b.n();
         proof {
@@ -722,6 +729,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 self.s.wf(),
                 self.tls == old(self).tls,
                 self.stash == old(self).stash,
+                self.view().h3s.started == old(self).view().h3s.started,
                 ev.wf(),
                 opt_kp_wf(old(self).kp) ==> opt_kp_wf(self.kp),
                 dv == tls_events(ev@),
@@ -732,17 +740,19 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 apply_inv(s1, self.view(), dv, i as int),
                 conn_cids_by(s1.h3s.conn, self.view().h3s.conn, qs_rand_cids(qs_rand(*r))),
                 b0 == old(b).n(),
-                b0 >= ev@.len() * u_ev() + 0x10_0000 * tls_send_bytes(dv),
-                b0 - b.n() <= i * u_ev() + 0x10_0000 * tls_send_bytes(dv.take(i as int)),
+                b0 >= ev@.len() * (u_ev() + 1) + 0x40 * tls_send_bytes(dv),
+                b0 - b.n() <= i * (u_ev() + 1) + 0x40 * tls_send_bytes(dv.take(i as int)),
             decreases ev@.len() - i,
         {
             proof {
                 lemma_send_prefix(dv, i as int);
                 lemma_send_le(dv, i + 1);
-                assert(i * u_ev() + u_ev() == (i + 1) * u_ev()) by (nonlinear_arith);
-                assert((i + 1) * u_ev() <= ev@.len() * u_ev()) by (nonlinear_arith)
+                let u = u_ev();
+                assert(i * (u + 1) + (u + 1) == (i + 1) * (u + 1)) by (nonlinear_arith);
+                assert((i + 1) * (u + 1) <= ev@.len() * (u + 1)) by (nonlinear_arith)
                     requires i + 1 <= ev@.len();
             }
+            tick(Tracked(b), 1);
             let ghost cp = self.view().h3s.conn;
             let ok1 = self.apply_one(ev, i, now, r, Ghost(s1), Ghost(dv), Tracked(b));
             proof {
@@ -773,6 +783,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() >= x_apply(ev@.len(), tls_send_bytes(tls_events(ev@))),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
@@ -810,6 +821,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost b0 = b.n();
         proof {
             self.s.lemma_wf();
+            let u = u_ev();
+            assert(ev@.len() * (u + 2) == ev@.len() + ev@.len() * (u + 1)) by (nonlinear_arith);
         }
         if !self.key_changes(ev, now, Tracked(b)) {
             proof {

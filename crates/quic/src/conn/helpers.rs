@@ -1,5 +1,6 @@
 //! Free helper fns and lemmas of the connection.
 
+use byteq::list::{copied, List};
 use super::*;
 
 verus! {
@@ -144,6 +145,8 @@ pub(super) fn earlier(a: Option<u64>, b: Option<u64>) -> (r: Option<u64>)
 
 /// Whether two optional byte strings are equal.
 pub(super) fn opt_eq(a: Option<&[u8]>, b: Option<&[u8]>) -> (r: bool)
+    requires
+        a is Some && b is Some ==> (a->0)@.len() <= 20 || (b->0)@.len() <= 20,
     ensures
         r == (opt_slice_view(a) == opt_slice_view(b)),
 {
@@ -221,7 +224,7 @@ pub(super) open(super) spec fn count_ch(s: Seq<Frame>) -> nat
 
 /// The PATH_CHALLENGE frames in `frames`.
 #[verifier::spinoff_prover]
-pub(super) fn count_challenges(frames: &[Frame]) -> (r: usize)
+pub(super) fn count_challenges(frames: &List<Frame>) -> (r: usize)
     ensures
         r == count_ch(frames@),
 {
@@ -250,7 +253,7 @@ pub(super) fn count_challenges(frames: &[Frame]) -> (r: usize)
 /// One pass over a packet's frames, one unit a frame: whether the packet is ack-eliciting (`is_ack_eliciting`),
 /// whether some frame is not a probing frame (§9.1), and its PATH_CHALLENGE frames (`count_challenges`).
 #[verifier::spinoff_prover]
-pub(super) fn scan_frames_b(frames: &[Frame], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool, usize))
+pub(super) fn scan_frames_b(frames: &List<Frame>, Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool, usize))
     requires
         old(bud).n() >= frames@.len(),
     ensures
@@ -307,13 +310,36 @@ pub(super) fn scan_frames_b(frames: &[Frame], Tracked(bud): Tracked<&mut Budget>
     (eliciting, non_probing, n)
 }
 
+/// The peer's parameters installed: the stream layer made, and the parameters' own connection ID copied.
+pub open spec fn c_peer_params() -> nat {
+    crate::streams::c_streams_new() + c_cid()
+}
+
+/// `copy_opt`: a copy's bytes and its allocation.
+pub open spec fn c_copy_opt(o: Option<Seq<u8>>) -> nat {
+    match o {
+        Some(v) => v.len() + 1,
+        None => 0,
+    }
+}
+
+/// `copy_tp`: the three connection IDs the parameters may carry.
+pub open spec fn c_copy_tp(t: SpecTp) -> nat {
+    c_copy_opt(t.original_destination_connection_id) + c_copy_opt(t.initial_source_connection_id) + c_copy_opt(
+        t.retry_source_connection_id,
+    )
+}
+
 /// `TransportParams` derives no `Clone`.
-pub(crate) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
+pub(crate) fn copy_tp(t: &TransportParams, Tracked(b): Tracked<&mut Budget>) -> (r: TransportParams)
+    requires
+        old(b).n() >= c_copy_tp(t@),
     ensures
+        old(b).n() - final(b).n() == c_copy_tp(t@),
         r@ == t@,
 {
     TransportParams {
-        original_destination_connection_id: copy_opt(&t.original_destination_connection_id),
+        original_destination_connection_id: copy_opt(&t.original_destination_connection_id, Tracked(b)),
         max_idle_timeout: t.max_idle_timeout,
         stateless_reset_token: t.stateless_reset_token,
         max_udp_payload_size: t.max_udp_payload_size,
@@ -327,26 +353,31 @@ pub(crate) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
         max_ack_delay: t.max_ack_delay,
         disable_active_migration: t.disable_active_migration,
         active_connection_id_limit: t.active_connection_id_limit,
-        initial_source_connection_id: copy_opt(&t.initial_source_connection_id),
-        retry_source_connection_id: copy_opt(&t.retry_source_connection_id),
+        initial_source_connection_id: copy_opt(&t.initial_source_connection_id, Tracked(b)),
+        retry_source_connection_id: copy_opt(&t.retry_source_connection_id, Tracked(b)),
     }
 }
 
-pub(super) fn copy_opt(o: &Option<Vec<u8>>) -> (r: Option<Vec<u8>>)
+pub(super) fn copy_opt(o: &Option<Vec<u8>>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
+    requires
+        old(b).n() >= c_copy_opt(opt_view(*o)),
     ensures
+        old(b).n() - final(b).n() == c_copy_opt(opt_view(*o)),
         opt_view(r) == opt_view(*o),
 {
     match o {
-        Some(v) => Some(slice_to_vec(v.as_slice())),
+        Some(v) => Some(copied(v.as_slice(), Tracked(b))),
         None => None,
     }
 }
 
 #[verifier::spinoff_prover]
-pub(super) fn has_token(v: &CapVec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
+pub(super) fn has_token(v: &CapVec<[u8; 16]>, t: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
         v.wf(),
+        old(bud).n() >= v@.len(),
     ensures
+        old(bud).n() - final(bud).n() <= v@.len(),
         r == v@.contains(*t),
 {
     let mut i: usize = 0;
@@ -355,8 +386,11 @@ pub(super) fn has_token(v: &CapVec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
             v.wf(),
             i <= v@.len(),
             forall|j: int| 0 <= j < i ==> v@[j] != *t,
+            old(bud).n() >= v@.len(),
+            old(bud).n() - bud.n() <= i,
         decreases v@.len() - i,
     {
+        tick(Tracked(bud), 1);
         let x = *v.index(i);
         if eq_bytes(x.as_slice(), t.as_slice()) {
             proof {
@@ -372,11 +406,13 @@ pub(super) fn has_token(v: &CapVec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
 
 /// A `RemoveToken` for every token of `reg` that `used` lacks, and for no other.
 #[verifier::spinoff_prover]
-pub(super) fn push_removes(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+pub(super) fn push_removes(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out: &mut List<CidUpdate>, Tracked(bud): Tracked<&mut Budget>)
     requires
         reg.wf(),
         used.wf(),
+        old(bud).n() >= reg@.len() * (used@.len() + 1),
     ensures
+        old(bud).n() - final(bud).n() <= reg@.len() * (used@.len() + 1),
         final(out)@.len() <= old(out)@.len() + reg@.len(),
         final(out)@.len() >= old(out)@.len(),
         forall|i: int| 0 <= i < old(out)@.len() ==> #[trigger] final(out)@[i] == old(out)@[i],
@@ -396,6 +432,8 @@ pub(super) fn push_removes(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out:
             reg.wf(),
             used.wf(),
             out@.len() <= s0.len() + i,
+            old(bud).n() >= reg@.len() * (used@.len() + 1),
+            old(bud).n() - bud.n() <= i * (used@.len() + 1),
             i <= reg@.len(),
             out@.len() >= s0.len(),
             forall|k: int| 0 <= k < s0.len() ==> #[trigger] out@[k] == s0[k],
@@ -409,11 +447,18 @@ pub(super) fn push_removes(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out:
                     ),
         decreases reg@.len() - i,
     {
+        proof {
+            assert((i + 1) * (used@.len() + 1) == i * (used@.len() + 1) + used@.len() + 1) by (nonlinear_arith);
+            assert((i + 1) * (used@.len() + 1) <= reg@.len() * (used@.len() + 1)) by (nonlinear_arith)
+                requires
+                    i + 1 <= reg@.len();
+        }
+        tick(Tracked(bud), 1);
         let t = *reg.index(i);
         proof {
             assert(reg@[i as int] == t);
         }
-        if !has_token(used, &t) {
+        if !has_token(used, &t, Tracked(bud)) {
             let ghost o = out@;
             out.push(CidUpdate::RemoveToken(t));
             proof {
@@ -448,11 +493,13 @@ pub(super) fn push_removes(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out:
 
 /// An `AddToken` for every token of `used` that `reg` lacks, and for no other.
 #[verifier::spinoff_prover]
-pub(super) fn push_adds(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+pub(super) fn push_adds(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out: &mut List<CidUpdate>, Tracked(bud): Tracked<&mut Budget>)
     requires
         reg.wf(),
         used.wf(),
+        old(bud).n() >= used@.len() * (reg@.len() + 1),
     ensures
+        old(bud).n() - final(bud).n() <= used@.len() * (reg@.len() + 1),
         final(out)@.len() <= old(out)@.len() + used@.len(),
         final(out)@.len() >= old(out)@.len(),
         forall|i: int| 0 <= i < old(out)@.len() ==> #[trigger] final(out)@[i] == old(out)@[i],
@@ -472,6 +519,8 @@ pub(super) fn push_adds(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out: &m
             reg.wf(),
             used.wf(),
             out@.len() <= s0.len() + i,
+            old(bud).n() >= used@.len() * (reg@.len() + 1),
+            old(bud).n() - bud.n() <= i * (reg@.len() + 1),
             i <= used@.len(),
             out@.len() >= s0.len(),
             forall|k: int| 0 <= k < s0.len() ==> #[trigger] out@[k] == s0[k],
@@ -485,11 +534,18 @@ pub(super) fn push_adds(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out: &m
                     ),
         decreases used@.len() - i,
     {
+        proof {
+            assert((i + 1) * (reg@.len() + 1) == i * (reg@.len() + 1) + reg@.len() + 1) by (nonlinear_arith);
+            assert((i + 1) * (reg@.len() + 1) <= used@.len() * (reg@.len() + 1)) by (nonlinear_arith)
+                requires
+                    i + 1 <= used@.len();
+        }
+        tick(Tracked(bud), 1);
         let t = *used.index(i);
         proof {
             assert(used@[i as int] == t);
         }
-        if !has_token(reg, &t) {
+        if !has_token(reg, &t, Tracked(bud)) {
             let ghost o = out@;
             out.push(CidUpdate::AddToken(t));
             proof {
@@ -574,92 +630,80 @@ pub proof fn lemma_ack_step(b0: nat, u0: nat, u1: nat, n_old: nat, n0: nat, n1: 
 }
 
 
-pub proof fn lemma_pdrop_take(ps: Seq<SpecPlain>, i: int)
-    requires
-        0 <= i < ps.len(),
-    ensures
-        c_pdrop(ps.take(i + 1)) == c_pdrop(ps.take(i)) + 4 + 2 * ps[i].frames.len(),
-{
-    assert(ps.take(i + 1).drop_last() =~= ps.take(i));
-}
-
-pub proof fn lemma_pdrop_le(ps: Seq<SpecPlain>, i: int)
-    requires
-        0 <= i <= ps.len(),
-    ensures
-        c_pdrop(ps.take(i)) <= c_pdrop(ps),
-    decreases ps.len() - i,
-{
-    if i == ps.len() {
-        assert(ps.take(i) =~= ps);
-    } else {
-        lemma_pdrop_take(ps, i);
-        lemma_pdrop_le(ps, i + 1);
-    }
-}
-
-/// Ticks what `on_datagram` frees of the packets it is handed (`c_pdrop`, fix round 2: four per packet, two per frame).
-pub fn tick_pdrop(packets: &Vec<PlainPacket>, Tracked(bud): Tracked<&mut Budget>)
+/// Frees the packets handed to `on_datagram` and their frames: at most `c_pdrop`, nothing for no packet.
+pub fn free_packets(packets: List<PlainPacket>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(bud).n() >= c_pdrop(crate::protect::plains_view(packets@)),
     ensures
-        old(bud).n() - final(bud).n() == c_pdrop(crate::protect::plains_view(packets@)),
+        old(bud).n() - final(bud).n() <= c_pdrop(crate::protect::plains_view(packets@)),
 {
     let ghost pv = crate::protect::plains_view(packets@);
     let ghost b0 = bud.n();
-    let mut i: usize = 0;
-    proof {
-        assert(pv.take(0) =~= Seq::<SpecPlain>::empty());
-    }
-    while i < packets.len()
+    let mut ps = packets;
+    while ps.len() > 0
         invariant
-            i <= packets@.len(),
-            pv == crate::protect::plains_view(packets@),
-            b0 == old(bud).n(),
+            b0 - bud.n() + c_pdrop(crate::protect::plains_view(ps@)) <= c_pdrop(pv),
             b0 >= c_pdrop(pv),
-            b0 - bud.n() == c_pdrop(pv.take(i as int)),
-        decreases packets@.len() - i,
+        decreases ps@.len(),
     {
-        proof {
-            lemma_pdrop_take(pv, i as int);
-            lemma_pdrop_le(pv, i as int + 1);
-            assert(pv[i as int].frames.len() == packets@[i as int].frames@.len());
+        let ghost v0 = crate::protect::plains_view(ps@);
+        tick(Tracked(bud), 3);
+        match ps.pop() {
+            Some(p) => {
+                proof {
+                    assert(crate::protect::plains_view(ps@) =~= v0.drop_last());
+                    assert(v0.last().frames.len() == p.frames@.len());
+                }
+                p.frames.free(Tracked(bud));
+            },
+            None => {},
         }
-        tick(Tracked(bud), 4);
-        let n = packets[i].frames.len() as u64;
-        if n > 0 {
-            tick(Tracked(bud), n);
-            tick(Tracked(bud), n);
-        }
-        i += 1;
     }
-    proof {
-        assert(pv.take(packets@.len() as int) =~= pv);
+    ps.gone();
+}
+
+impl crate::protect::Rx {
+    /// Frees what `on_datagram` was not given: the packets with their frames, and an error's header, which has none.
+    pub fn free(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            self@.error matches Some((_, h)) ==> h.frames.len() == 0,
+            old(bud).n() >= 4 * plains_load(self@.packets),
+        ensures
+            old(bud).n() - final(bud).n() <= 4 * plains_load(self@.packets),
+    {
+        let crate::protect::Rx { packets, error, .. } = self;
+        proof {
+            super::lemma_pdrop(crate::protect::plains_view(packets@));
+        }
+        free_packets(packets, Tracked(bud));
+        if let Some((_, h)) = error {
+            h.frames.gone();
+        }
     }
 }
 
 // ---- The transmit twins' budget (FD-7 lane conn).
 
-/// One CRYPTO chunk's poll: `next_off_b` and `poll_data_b` at height at most 126, its copy within a datagram.
+/// One CRYPTO chunk's poll: `next_off` and `poll_data` at height under `part_ht1()`, its copy within a datagram.
 pub open spec fn c_tx_crypto() -> nat {
     c_poll_it() + MAX_DATAGRAM as nat
 }
 
-/// One 1-RTT packet's stream poll: `Streams::poll_frames_b` within a datagram (input-only: no entry count).
+/// One 1-RTT packet's stream poll: `Streams::poll_frames` within a datagram (input-only: no entry count).
 pub open spec fn c_tx_stream() -> nat {
     c_poll(MAX_DATAGRAM as nat)
 }
 
-/// One level's budgeted discard (`discard_b`): the CRYPTO store's retire (a join onto the slot, heights at most 126),
+/// One level's budgeted discard (`discard_b`): the CRYPTO store's retire (a join onto the slot, heights under `part_ht1()`),
 /// the send context's (`c_sfree()`) and the recovery's (`RecSpaces::discard_b`, RFC 9002 §6.4; QC-6a2).
 pub open spec fn c_disc_one() -> nat {
-    crate::avl::c_join2() * 127 + 1 + c_sfree() + crate::api::cost::x_rec(0)
+    crate::avl::c_join2() * 127 + 1 + c_sfree() + c_cid() + crate::api::cost::x_rec(0) + crate::ack_track::MAX_ACK_RANGES as nat
 }
 
 /// N8 (`retire_one_rtt`): a Closed connection's 1-RTT receive ranges and undelivered stream events dropped: a free
 /// per `Data` event's payload (at most `EV_CAP`) and one for the ranges' buffer.
 pub open spec fn c_one_rtt_retire() -> nat {
-    crate::streams::EV_CAP as nat + 1
+    crate::streams::EV_CAP as nat + 1 + crate::ack_track::MAX_ACK_RANGES as nat
 }
 
 /// A discard's budget as its callers state it: one level's (`c_disc_one`) and the Closed retire's 1-RTT part
@@ -671,22 +715,68 @@ pub open spec fn c_disc() -> nat {
 /// One packet of space `k`'s frames: its CID frames and its stream poll (1-RTT) or its CRYPTO chunk.
 pub open spec fn c_tx_fr(k: PacketKind) -> nat {
     if k is OneRtt {
-        c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream()
+        1 + c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream()
     } else {
         c_tx_crypto()
     }
 }
 
-/// QC6-CUT5: collecting a packet of space `k`: its frames and the send-room query on `rs` (RFC 9002 §7).
+/// A packet's ACK: whether it fits, its ranges' buffer and copy, its length.
+pub open spec fn c_tx_ack() -> nat {
+    4 * crate::ack_track::MAX_ACK_RANGES as nat + 2
+}
+
+/// QC6-CUT5: collecting space `k`'s frames: the ACK, a PING, the rest, and the send-room query on `rs` (RFC 9002 §7).
+pub open spec fn c_tx_frames(k: PacketKind) -> nat {
+    c_tx_ack() + 1 + c_tx_fr(k) + crate::api::cost::x_rec(0)
+}
+
+/// A packet of its frames: two connection IDs copied, and its sample padding's measure.
+pub open spec fn c_make_pkt() -> nat {
+    2 * c_cid() + MAX_DATAGRAM as nat
+}
+
+/// A CONNECTION_CLOSE packet: its reason copied, and the packet.
+pub open spec fn c_close_pkt() -> nat {
+    65 + c_make_pkt()
+}
+
+/// A packet of space `k`: its frames, the scan for one that elicits, and its two paddings' measures.
+pub open spec fn c_tx_build(k: PacketKind) -> nat {
+    c_tx_frames(k) + crate::sent::MAX_REC_FRAMES as nat + c_make_pkt() + MAX_DATAGRAM as nat
+}
+
+/// `c_tx_build` once the datagram so far is measured.
 pub open spec fn c_tx_col(k: PacketKind) -> nat {
-    c_tx_fr(k) + crate::api::cost::x_rec(0)
+    c_tx_dlen() + c_tx_build(k)
+}
+
+/// One measure of a datagram (`c_dgram_len`): its at most three packets and its bytes.
+pub open spec fn c_tx_dlen() -> nat {
+    3 + MAX_DATAGRAM as nat
+}
+
+/// A CONNECTION_CLOSE datagram: its at most two packets built and numbered, then measured twice, or freed when it does
+/// not go out.
+pub open spec fn c_tx_close() -> nat {
+    65 + 4 + 2 * (1 + c_close_pkt()) + 2 + 3 * c_tx_dlen()
 }
 
 /// QC6-CUT5: an ack-eliciting packet's record on `rs` (RFC 9002 A.5 `OnPacketSent`): its descriptors (D19) and the
 /// store's insert.
-pub open spec fn c_tx_com() -> nat {
-    crate::rec_frames::c_rec_frames(crate::sent::MAX_REC_FRAMES as nat) + crate::sent_store::c_st_sent()
+pub open spec fn c_tx_rec() -> nat {
+    MAX_DATAGRAM as nat + crate::rec_frames::c_rec_frames(crate::sent::MAX_REC_FRAMES as nat) + crate::sent_store::c_st_sent()
         + crate::api::cost::x_rec(0)
+}
+
+/// `c_tx_rec` once the packet's frames are scanned for one that elicits.
+pub open spec fn c_tx_com() -> nat {
+    1 + crate::sent::MAX_REC_FRAMES as nat + c_tx_rec()
+}
+
+/// A path datagram: its frames taken, padded, recorded and logged.
+pub open spec fn c_tx_path() -> nat {
+    MAX_RESPONSES as nat + 1 + c_cid() + 2 * c_tx_dlen() + c_tx_rec()
 }
 
 /// One packet of space `k`: collected, and recorded once its datagram is padded.
@@ -701,12 +791,13 @@ pub open spec fn c_tx_pkts() -> nat {
 
 /// The windows of the paths owed a PATH frame, each read once (`choose_path`).
 pub open spec fn c_paths() -> nat {
-    MAX_PATHS as nat * crate::api::cost::x_rec(0)
+    MAX_PATHS as nat * (1 + crate::api::cost::x_rec(0))
 }
 
-/// One datagram: a path datagram, or one of data once no path datagram fits.
+/// One datagram: a path datagram, or one of data once no path datagram fits, padded and logged, or freed
+/// when building it closed the connection.
 pub open spec fn c_tx_one() -> nat {
-    c_paths() + c_tx_pkts()
+    c_paths() + c_tx_pkts() + 3 * c_tx_dlen()
 }
 
 /// One datagram's packets collected; their records (`c_tx_com` each) follow in one pass.
@@ -739,29 +830,29 @@ pub open spec fn c_tx() -> nat {
 /// The record's part as a number.
 pub proof fn lemma_tx_com()
     ensures
-        c_tx_com() + crate::api::cost::x_rec(0) <= 0x1000,
+        c_tx_com() + crate::api::cost::x_rec(0) <= 0x1600,
 {
     crate::api::cost::lemma_rec_cost_values();
     crate::sent_store::lemma_st_costs();
     assert(crate::rec_frames::c_rec_frames(crate::sent::MAX_REC_FRAMES as nat) == 2 * 16 + 16 + 3);
 }
 
-/// A send context's per-call height terms within the transmit constants (heights at most 126).
+/// A send context's per-call height terms within the transmit constants (heights under `part_ht1()`).
 pub proof fn lemma_ctx_room(p: SendStream)
     requires
         p.wf(),
     ensures
-        crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * 127,
+        crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * part_ht1(),
         c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH <= c_ack_part(),
 {
     p.lemma_ht_le();
-    assert(crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * 127) by (nonlinear_arith)
+    assert(crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * part_ht1()) by (nonlinear_arith)
         requires
-            p.ht() <= 126,
+            p.ht() + 1 <= part_ht1(),
     ;
-    assert(c_ss1() * (p.ht() + 1) <= c_ss1() * 127) by (nonlinear_arith)
+    assert(c_ss1() * (p.ht() + 1) <= c_ss1() * part_ht1()) by (nonlinear_arith)
         requires
-            p.ht() <= 126,
+            p.ht() + 1 <= part_ht1(),
     ;
 }
 
@@ -772,27 +863,24 @@ pub proof fn lemma_tx_stream_le(l: nat)
     ensures
         c_tx_poll(l) <= c_tx_stream(),
 {
-    assert((c_poll_it() + 1) * l <= (c_poll_it() + 1) * MAX_DATAGRAM as nat) by (nonlinear_arith)
-        requires
-            l <= MAX_DATAGRAM,
-    ;
 }
 
-/// `Streams::poll_frames_b`'s bound at room `l`.
+/// `Streams::poll_frames`'s bound at room `l`.
 pub open spec fn c_tx_poll(l: nat) -> nat {
     c_poll(l)
 }
 
-/// The transmit budget fits ConnApi's `poll_transmit` cost (`x_conn(MAX_DATAGRAM)`, api/cost.rs).
+/// The transmit budget fits ConnApi's `poll_transmit` cost (`x_conn_tx`, api/cost.rs).
 pub proof fn lemma_tx_fits()
     ensures
-        c_tx() <= crate::api::cost::x_conn(MAX_DATAGRAM as nat),
+        c_tx() <= crate::api::cost::x_conn_tx(),
 {
     crate::api::cost::lemma_conn_cost_values();
     crate::api::cost::lemma_rec_cost_values();
     lemma_tx_com();
-    assert(c_free() <= 0x40_0000) by (compute);
-    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 5 * 0x1000 + 0x40_0000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
+    assert(c_free() <= 0x25_0000) by (compute);
+    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 1 + 3 * (0x1600 + c_tx_dlen() + c_tx_ack() + 1
+        + 16 + 42 + 2 * 1200) + 2 * c_tx_dlen() + 0x25_0000 <= 0x46_8000) by (compute);
 }
 
 } // verus!

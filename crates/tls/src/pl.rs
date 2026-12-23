@@ -1,6 +1,7 @@
 //! RFC 8446 §3 presentation language: big-endian integers, `<floor..ceiling>` vectors and
 //! u16 lists. RFC-transcribed specs, index-based exec readers and writers, and proofs that
 //! parsing and serializing are mutually inverse (canonicity and round-trip).
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -295,25 +296,16 @@ pub fn parse_u16_list(b: &[u8]) -> (r: Option<Vec<u16>>)
     Some(v)
 }
 
-pub fn put_u16(out: &mut Vec<u8>, x: u16)
-    ensures
-        final(out)@ == old(out)@ + spec_be_bytes(x as nat, 2),
-{
-    out.push((x / 256) as u8);
-    out.push((x % 256) as u8);
-    assert(final(out)@ =~= old(out)@ + spec_be_bytes(x as nat, 2));
-}
-
 /// `c` as a `<_..ceiling>` vector.
-pub fn put_vec(out: &mut Vec<u8>, ceiling: usize, c: &[u8]) -> (w: Ghost<nat>)
+pub fn put_vec(out: &mut Vec<u8>, ceiling: usize, c: &[u8], Tracked(b): Tracked<&mut Budget>)
     requires
+        old(b).n() >= c@.len(),
         c@.len() <= ceiling < 0x100_0000,
     ensures
         final(out)@ == old(out)@ + spec_vec_bytes(ceiling as nat, c@),
-        w@ == c@.len(),
+        old(b).n() - final(b).n() == c@.len(),
 {
-    // work (SH-COST): one unit per octet copied
-    let ghost mut work: nat = 0;
+    let ghost b0 = b.n();
     let n = c.len();
     if ceiling >= 0x1_0000 {
         out.push((n / 65536) as u8);
@@ -330,17 +322,18 @@ pub fn put_vec(out: &mut Vec<u8>, ceiling: usize, c: &[u8]) -> (w: Ghost<nat>)
             n == c@.len(),
             i <= n,
             out@ == mid + c@.take(i as int),
-            work == i,
+            b0 == old(b).n(),
+            b0 >= n,
+            b.n() == b0 - i,
         decreases n - i,
     {
+        tick(Tracked(b), 1);
         out.push(c[i]);
         assert(c@.take(i as int + 1) =~= c@.take(i as int).push(c@[i as int]));
         assert((mid + c@.take(i as int)).push(c@[i as int]) =~= mid + c@.take(i as int + 1));
         i += 1;
-        proof { work = work + 1; }
     }
     assert(c@.take(n as int) =~= c@);
-    Ghost(work)
 }
 
 } // verus!

@@ -120,7 +120,19 @@ impl Recovery {
         let floor = if a > c { a } else { c };
         let x = Batch { tree, space: i as u8, gen: self.space_gen[i], lost, floor, recs, next: Ghost(0) };
         let p = (self.head + self.len) % FIFO_CAP;
-        let _blank = self.fifo.replace(p, x);
+        proof {
+            // past the ring's end: `wf_r` holds the slot blank
+            assert(0 <= p < FIFO_CAP && (p - self.head + FIFO_CAP) % (FIFO_CAP as int) == self.len) by (nonlinear_arith)
+                requires
+                    p == (self.head + self.len) % (FIFO_CAP as int),
+                    0 <= self.head < FIFO_CAP,
+                    0 <= self.len < FIFO_CAP,
+                    FIFO_CAP == 1024,
+            ;
+            assert(blank_ok(self.fifo@[p as int]));
+        }
+        let blank = self.fifo.replace(p, x);
+        byteq::drops::spent(blank.tree);
         self.len = self.len + 1;
         if lost {
             proof {
@@ -318,6 +330,35 @@ impl Recovery {
         self.discard_core(k, store);
     }
 
+    /// `discard_core` on path slot `j`, if there is one: the space's bytes leave its window.
+    fn disc_at(&mut self, i: usize, j: usize)
+        requires
+            i < 3,
+            j < 4,
+        ensures
+            *final(self) == (Recovery { slots: final(self).slots, ..*old(self) }),
+            j < old(self).n ==> Self::disc_slot(final(self).slots@[j as int], old(self).slots@[j as int], i as int),
+            j >= old(self).n ==> final(self).slots@[j as int] == old(self).slots@[j as int],
+            forall|m: int| 0 <= m < 4 && m != j ==> #[trigger] final(self).slots@[m] == old(self).slots@[m],
+    {
+        if j < self.n {
+            let mut x = self.slots[j];
+            let v = if x.touched[i] {
+                x.bytes[i]
+            } else {
+                0
+            };
+            x.cc.sub_bytes(v);
+            x.bytes[i] = 0;
+            x.touched[i] = false;
+            proof {
+                assert(x.touched@ =~= self.slots@[j as int].touched@.update(i as int, false));
+                assert(x.bytes@ =~= self.slots@[j as int].bytes@.update(i as int, 0));
+            }
+            self.slots[j] = x;
+        }
+    }
+
     /// `on_discard`'s work, on no budget: its caller charges it (`on_discard`), or is the pre-cutover chain, which
     /// charges nothing (QC-6a2, ruling QC6A2-R2; QC-6b deletes that caller).
     pub fn discard_core(&mut self, k: PacketKind, store: Tree<SentRecord>)
@@ -337,51 +378,10 @@ impl Recovery {
             assert(o.space_count[sp(k)] <= o.records_total);
         }
         let i = Self::idx(k);
-        let mut j: usize = 0;
-        while j < self.n
-            invariant
-                self.n == old(self).n,
-                self.n <= MAX_PATHS,
-                i < 3,
-                j <= self.n,
-                forall|m: int| 0 <= m < j ==> Self::disc_slot(#[trigger] self.slots@[m], old(self).slots@[m], i as int),
-                forall|m: int| j <= m < 4 ==> #[trigger] self.slots@[m] == old(self).slots@[m],
-                self.pto_count == old(self).pto_count,
-                self.loss_time == old(self).loss_time,
-                self.probes_owed == old(self).probes_owed,
-                self.probe_first == old(self).probe_first,
-                self.burst_sent == old(self).burst_sent,
-                self.ack_only_last == old(self).ack_only_last,
-                self.mark_next == old(self).mark_next,
-                self.acked_at == old(self).acked_at,
-                self.space_count == old(self).space_count,
-                self.space_gen == old(self).space_gen,
-                self.records_total == old(self).records_total,
-                self.lost_n == old(self).lost_n,
-                self.fifo == old(self).fifo,
-                self.head == old(self).head,
-                self.len == old(self).len,
-                self.td0 == old(self).td0,
-                self.td1 == old(self).td1,
-                self.td2 == old(self).td2,
-            decreases self.n - j,
-        {
-            let mut x = self.slots[j];
-            let v = if x.touched[i] {
-                x.bytes[i]
-            } else {
-                0
-            };
-            x.cc.sub_bytes(v);
-            x.bytes[i] = 0;
-            x.touched[i] = false;
-            proof {
-                assert(x.touched@ =~= self.slots@[j as int].touched@.update(i as int, false));
-                assert(x.bytes@ =~= self.slots@[j as int].bytes@.update(i as int, 0));
-            }
-            self.slots[j] = x;
-            j = j + 1;
-        }
+        self.disc_at(i, 0);
+        self.disc_at(i, 1);
+        self.disc_at(i, 2);
+        self.disc_at(i, 3);
         // R7: `records_total` keeps the space's records until `pump_step` frees them.
         self.space_count[i] = 0;
         self.space_gen[i] = self.space_gen[i] + 1;
@@ -398,11 +398,11 @@ impl Recovery {
         self.burst_sent = 0;
         let ghost nodes = seq(store).len();
         if i == 0 {
-            self.td0 = store;
+            byteq::drops::refill(&mut self.td0, store);
         } else if i == 1 {
-            self.td1 = store;
+            byteq::drops::refill(&mut self.td1, store);
         } else {
-            self.td2 = store;
+            byteq::drops::refill(&mut self.td2, store);
         }
         proof {
             Self::lemma_discard_done(old(self), self, k, nodes);

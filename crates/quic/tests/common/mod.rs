@@ -5,6 +5,7 @@ pub use quic::aead::PacketKeys;
 use quic::aead::seal_packet;
 use quic::hp::apply_hp;
 use quic::tp::*;
+use vstd::prelude::Tracked;
 
 pub fn hex(s: &str) -> Vec<u8> {
     let s: String = s.split_whitespace().collect();
@@ -111,8 +112,8 @@ pub const A3_PAYLOAD: [u8; 99] = hx("\
 /// the Packet Number field at `pn_offset`. No check of the header or the frames.
 pub fn build(header: &[u8], pn_offset: usize, pn: u64, pt: &[u8], k: &PacketKeys) -> Vec<u8> {
     let mut b = header.to_vec();
-    b.extend(seal_packet(k, pn, header, pt));
-    apply_hp(&mut b, 0, pn_offset, &k.hp);
+    b.extend(seal_packet(k, pn, header, pt, Tracked::assume_new()));
+    apply_hp(&mut b, 0, pn_offset, &k.hp, Tracked::assume_new());
     b
 }
 

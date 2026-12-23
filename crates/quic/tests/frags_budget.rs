@@ -20,7 +20,7 @@ fn frags_twins_agree_with_the_old_fns() {
     }
     assert_eq!(a.run_end(4), b.run_end_w_b(4, Tracked::assume_new()));
     let (mut oa, mut ob) = (CapVec::new(64), CapVec::new(64));
-    assert_eq!(a.take_front(4, 64, &mut oa), b.take_front_c_b(4, 64, &mut ob, Tracked::assume_new()));
+    assert_eq!(a.take_front(4, 64, &mut oa), b.take_front_c(4, 64, &mut ob, Tracked::assume_new()));
     assert_eq!(oa.into_vec(), ob.into_vec());
 }
 
@@ -30,8 +30,8 @@ fn crypto_twins_read_what_arrived() {
     assert!(c.on_crypto_c_b(5, &[2; 5], Tracked::assume_new()).is_ok());
     assert!(c.on_crypto_c_b(0, &[1; 5], Tracked::assume_new()).is_ok());
     let mut out = CapVec::new(10);
-    c.read_b(10, &mut out, Tracked::assume_new());
+    c.read(10, &mut out, Tracked::assume_new());
     assert_eq!(out.into_vec(), [vec![1u8; 5], vec![2u8; 5]].concat());
-    c.retire_b(Tracked::assume_new());
-    c.free_some_b(Tracked::assume_new());
+    c.retire(Tracked::assume_new());
+    c.free_some(Tracked::assume_new());
 }

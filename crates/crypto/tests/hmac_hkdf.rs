@@ -1,5 +1,8 @@
-use crypto::hkdf::{hkdf_expand, hkdf_extract};
+#[path = "common/hkdf.rs"]
+mod hkdf5869;
+use hkdf5869::{hkdf_expand, hkdf_extract};
 use crypto::hmac::hmac_sha256;
+use vstd::prelude::Tracked;
 
 fn h(s: &str) -> Vec<u8> {
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
@@ -8,15 +11,15 @@ fn h(s: &str) -> Vec<u8> {
 #[test]
 fn rfc4231_hmac() {
     assert_eq!(
-        hmac_sha256(&[0x0b; 20], b"Hi There").to_vec(),
+        hmac_sha256(&[0x0b; 20], b"Hi There", Tracked::assume_new()).to_vec(),
         h("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
     );
     assert_eq!(
-        hmac_sha256(b"Jefe", b"what do ya want for nothing?").to_vec(),
+        hmac_sha256(b"Jefe", b"what do ya want for nothing?", Tracked::assume_new()).to_vec(),
         h("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
     );
     assert_eq!(
-        hmac_sha256(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First").to_vec(),
+        hmac_sha256(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First", Tracked::assume_new()).to_vec(),
         h("60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
     );
 }
@@ -65,7 +68,7 @@ fn hmac_matches_rustcrypto() {
             let mut m = <hmac::Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(&key).unwrap();
             m.update(&msg);
             let want: [u8; 32] = m.finalize().into_bytes().into();
-            assert_eq!(hmac_sha256(&key, &msg), want, "key {klen} msg {mlen}");
+            assert_eq!(hmac_sha256(&key, &msg, Tracked::assume_new()), want, "key {klen} msg {mlen}");
         }
     }
 }
@@ -88,18 +91,4 @@ fn hkdf_matches_rustcrypto() {
             assert_eq!(hkdf_expand(&prk, &info, len), want, "len {len} info {ilen}");
         }
     }
-}
-
-/// The fixed-buffer HMAC of the TLS key schedule agrees with the general one (itself held to the `hmac` crate above) at every
-/// length it takes, whatever lies past the message.
-#[test]
-fn short_hmac_is_hmac() {
-    let key: [u8; 32] = core::array::from_fn(|i| (i * 7 + 3) as u8);
-    let msg: [u8; 64] = core::array::from_fn(|i| (i * 5 + 1) as u8);
-    for n in 0..=55 {
-        assert_eq!(crypto::hmac::hmac_sha256_short(&key, &msg, n), hmac_sha256(&key, &msg[..n]), "len {n}");
-    }
-    let m32: [u8; 32] = msg[..32].try_into().unwrap();
-    assert_eq!(crypto::hmac::hmac_sha256_32(&key, &m32), hmac_sha256(&key, &m32));
-    assert_eq!(crypto::sha256::sha256_empty(), crypto::sha256::sha256(b""));
 }

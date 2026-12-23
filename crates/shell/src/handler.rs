@@ -4,8 +4,10 @@
 use vstd::prelude::*;
 
 use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
 #[cfg(verus_keep_ghost)]  // the bound on a section's lines, read by the cost proof only
 use byteq::chunks::MAX_LINES;
+use byteq::list::{copied, List};
 use h3::head::SecRequest;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use h3::conn::lit_head_method;
@@ -19,7 +21,6 @@ use h3::qpack::section::Section;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use loader::load::names::{covers, lemma_covers_len};
 use loader::load::names::{Names, MAX_AUTHORITY};
-use vstd::slice::slice_to_vec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::conn::spec_responses::{fields_size, resp_fields};
 
@@ -49,6 +50,39 @@ pub const RESP_MAX: u64 = 0x400;
 /// A response's bytes, as `QuicServerApi::send_response`'s cost counts them.
 pub open spec fn resp_size(r: Response) -> int {
     fields_size(resp_fields(r@)) + r.body@.len()
+}
+
+/// A field line is 32 bytes and what it holds (RFC 9114 section 4.2.2), so a size bounds the lines.
+proof fn lemma_lines(f: Seq<(Seq<u8>, Seq<u8>)>)
+    ensures
+        fields_size(f) >= 32 * f.len(),
+    decreases f.len(),
+{
+    if f.len() > 0 {
+        lemma_lines(f.drop_last());
+    }
+}
+
+/// Freeing a response: its lines, at most 31, the list, and the body.
+pub open spec fn c_resp_free() -> nat {
+    34
+}
+
+/// Frees a response the connection has taken its bytes from.
+pub fn free_response(r: Response, Tracked(b): Tracked<&mut Budget>)
+    requires
+        resp_size(r) <= RESP_MAX,
+        old(b).n() >= c_resp_free(),
+    ensures
+        old(b).n() - final(b).n() <= c_resp_free(),
+{
+    proof {
+        lemma_lines(resp_fields(r@));
+        assert(resp_fields(r@).len() == r.headers@.len() + 1);
+    }
+    let Response { status: _, headers, body: _ } = r;
+    tick(Tracked(b), 1);
+    headers.free(Tracked(b));
 }
 
 pub trait Handler {
@@ -455,15 +489,17 @@ fn precondition(req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: u16)
 }
 
 /// `status` with one header line and the body, at most `RESP_MAX`.
-fn reply(status: u16, name: &[u8], value: &[u8], body: Vec<u8>) -> (r: Response)
+fn reply(status: u16, name: &[u8], value: &[u8], body: Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: Response)
     requires
         name@.len() + value@.len() + body@.len() <= 128,
+        old(b).n() >= name@.len() + value@.len() + 2,
     ensures
+        old(b).n() - final(b).n() <= name@.len() + value@.len() + 2,
         r@ == (SpecResponse { status, headers: seq![(name@, value@)], body: body@ }),
         resp_size(r) <= RESP_MAX,
 {
-    let mut headers = Vec::new();
-    headers.push(FieldLine { name: slice_to_vec(name), value: slice_to_vec(value) });
+    let mut headers = List::with_capacity(1);
+    headers.push(FieldLine { name: copied(name, Tracked(b)), value: copied(value, Tracked(b)) });
     let r = Response { status, headers, body };
     proof {
         assert(r@.headers =~= seq![(name@, value@)]);
@@ -481,7 +517,7 @@ fn reply_bare(status: u16) -> (r: Response)
         r@ == (SpecResponse { status, headers: Seq::empty(), body: Seq::empty() }),
         resp_size(r) <= RESP_MAX,
 {
-    let r = Response { status, headers: Vec::new(), body: Vec::new() };
+    let r = Response { status, headers: List::new(), body: Vec::new() };
     proof {
         assert(r@.headers =~= Seq::empty());
         assert(r@.body =~= Seq::empty());
@@ -615,14 +651,14 @@ impl Handler for StaticHandler {
             return reply_bare(501);
         }
         if !method_served(req, Tracked(b)) {
-            return reply(405, ALLOW_NAME.as_slice(), ALLOW_VALUE.as_slice(), Vec::new());
+            return reply(405, ALLOW_NAME.as_slice(), ALLOW_VALUE.as_slice(), Vec::new(), Tracked(b));
         }
         let status = precondition(req, Tracked(b));
         if status != 200 {
             return reply_bare(status);
         }
-        let body = if req.is_head_method() { Vec::new() } else { slice_to_vec(RESPONSE_BODY.as_slice()) };
-        reply(200, CT_NAME.as_slice(), CT_VALUE.as_slice(), body)
+        let body = if req.is_head_method() { Vec::new() } else { copied(RESPONSE_BODY.as_slice(), Tracked(b)) };
+        reply(200, CT_NAME.as_slice(), CT_VALUE.as_slice(), body, Tracked(b))
     }
 }
 
@@ -671,11 +707,13 @@ fn authority_covered(names: &Names, req: &SecRequest, Tracked(b): Tracked<&mut B
         }
         return false;
     }
-    let mut a: Vec<u8> = Vec::with_capacity(n);
+    let mut a: CapVec<u8> = CapVec::with_slots_b(n, Tracked(b));
     let mut i: usize = 0;
     while i < n
         invariant
             req.wf(),
+            a.wf(),
+            a.cap() == n,
             s.wf(),
             s@ == req.lines(),
             l < s@.len(),
@@ -684,8 +722,8 @@ fn authority_covered(names: &Names, req: &SecRequest, Tracked(b): Tracked<&mut B
             n <= MAX_AUTHORITY,
             i <= n,
             a@ == req@.authority.take(i as int),
-            b.n() >= c_authority() - i,
-            old(b).n() - b.n() <= i,
+            b.n() >= c_authority() - n - 1 - i,
+            old(b).n() - b.n() <= n + 1 + i,
         decreases n - i,
     {
         tick(Tracked(b), 1);

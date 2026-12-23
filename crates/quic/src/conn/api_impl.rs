@@ -1,5 +1,6 @@
 //! `impl ConnApi for Connection`: each method forwards to its budgeted twin and lifts its postcondition to the view
 //! through the generated bridge (`lemma_step_<op>`).
+use byteq::list::List;
 use vstd::prelude::*;
 
 use super::*;
@@ -61,7 +62,7 @@ impl ConnApi for Connection {
         &mut self,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],
@@ -86,7 +87,8 @@ impl ConnApi for Connection {
     }
 
     fn next_timeout(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
-        let r = Connection::next_timeout(self);
+        proof { lemma_conn_cost_values(); }
+        let r = Connection::next_timeout(self, Tracked(b));
         proof {
             lemma_bridge_timers_cover();
             lemma_bridge_rec_armed();
@@ -139,8 +141,9 @@ impl ConnApi for Connection {
     }
 
     fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
-        Connection::on_peer_params(self, tp, now);
+        Connection::on_peer_params(self, tp, now, Tracked(b));
         proof { lemma_step_on_peer_params(o, *self, tp, now); }
     }
 
@@ -189,8 +192,9 @@ impl ConnApi for Connection {
     }
 
     fn stream_stop_sending(&mut self, id: u64, code: u64, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_api_costs(); }
         let ghost o = *self;
-        Connection::stream_stop_sending(self, id, code);
+        Connection::stream_stop_sending(self, id, code, Tracked(b));
         proof { lemma_step_stream_stop_sending(o, *self, id, code); }
     }
 
@@ -206,13 +210,15 @@ impl ConnApi for Connection {
 
     fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
-        Connection::on_reset_candidate(self, tail, now);
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        Connection::on_reset_candidate(self, tail, now, Tracked(b));
         proof { lemma_step_on_reset_candidate(o, *self, tail, now); }
     }
 
     fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
-        Connection::close(self, code, app, reason, now);
+        proof { lemma_conn_cost_values(); }
+        Connection::close(self, code, app, reason, now, Tracked(b));
         proof { lemma_step_close(o, *self, code, app, reason, now); }
     }
 
@@ -236,16 +242,17 @@ impl ConnApi for Connection {
         proof { lemma_step_discard_closed(o, *self, Ghost(0)); }
     }
 
-    /// The drop at this fn's end is charged here: `drop_work`, at most the constant `CONN_DROP`.
+    /// `Connection::free`, at most the constant `CONN_DROP`.
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
         proof {
             lemma_conn_cost_values();
             lemma_bridge_closed_retired();
             lemma_bridge_td_pending();
             lemma_bridge_updates_spec();
-            self.lemma_drop_work();
+            lemma_bridge_phase_spec();
+            self.lemma_rec_view();
         }
-        tick(Tracked(b), mem::CONN_DROP);
+        self.free(Tracked(b));
     }
 
     fn largest_pn(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {

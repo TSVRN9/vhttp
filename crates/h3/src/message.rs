@@ -42,7 +42,7 @@ pub enum RequestHead {
 
 pub struct Response {
     pub status: u16,
-    pub headers: Vec<FieldLine>,
+    pub headers: byteq::list::List<FieldLine>,
     pub body: Vec<u8>,
 }
 

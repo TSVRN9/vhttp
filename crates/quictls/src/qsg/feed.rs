@@ -76,7 +76,7 @@ pub fn kind(l: Level) -> (k: PacketKind)
 /// `feed_read`'s charge: the read of at most `max` bytes, and the end getter that bounds the count, at the glue's
 /// largest size.
 pub open spec fn x_feed_read(max: nat) -> nat {
-    0x10_0000 * (max + 1) + 2 * k_h3s()
+    0x40 * max + 2 * k_h3s()
 }
 
 /// What TLS's step at level `l` may send (`TlsApi::on_crypto`, ruling TLSI-R3b): the flight answers Initial data only.
@@ -89,9 +89,9 @@ pub open spec fn send_max(l: Level) -> nat {
 }
 
 /// `feed_tls`'s charge: TLS's step on `d` bytes of level `l` (the transport parameters' parse among them), its events applied (at most `EV_CAP`, sending at most
-/// `send_max(l)` bytes), and their free, one unit per allocation (ruling QSG-R7).
+/// `send_max(l)` bytes), and their drop: one unit per allocation (ruling QSG-R7) and the wipe of an event's secrets.
 pub open spec fn x_feed_tls(l: Level, d: nat) -> nat {
-    x_tls_tp(d) + x_apply(EV_CAP as nat, send_max(l)) + EV_CAP as nat + 1
+    x_tls_tp(l, d) + x_apply(EV_CAP as nat, send_max(l)) + EV_CAP as nat * (1 + SEC_LEN as nat) + 1
 }
 
 /// `x_feed_tls` is monotone.
@@ -496,7 +496,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_core_ok(old(self).view()),
             level_rank(l) >= level_rank(old(self).view().level),
             0 < data@.len() <= MAX_FEED,
-            old(b).n() >= x_tls_tp(data@.len() as nat),
+            old(b).n() >= x_tls_tp(l, data@.len() as nat),
         ensures
             final(self).s == old(self).s,
             final(self).tls.wf(),
@@ -527,7 +527,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             // Acceptance (rule 5): TLS's own clause, RFC 8446 §6.2 by way of `on_crypto`.
             res.0 matches Err(e) ==> allowed_tls_err(old(self).view().tls.cfg, old(self).view().tls.tp,
                 old(self).view().tls.hs, l, data@, r.tls@, e),
-            old(b).n() - final(b).n() <= x_tls_tp(data@.len() as nat),
+            old(b).n() - final(b).n() <= x_tls_tp(l, data@.len() as nat),
     {
         let ghost v0 = self.view();
         let ghost t0 = v0.tls;
@@ -562,8 +562,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         requires
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
-            old(b).n() >= k_bytes(0),
+            old(b).n() >= k_copy(0) + x_forget(),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -586,7 +587,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(old(self).view(), final(self).view()),
             !was ==> final(self).view().keys[2] is None,
             was ==> final(self).view().keys[2] == old(self).view().keys[2],
-            old(b).n() - final(b).n() <= k_bytes(0),
+            old(b).n() - final(b).n() <= k_copy(0) + x_forget(),
     {
         //= https://www.rfc-editor.org/rfc/rfc8446#section-6
         //# Servers and
@@ -595,9 +596,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         //# tickets, which SHOULD be discarded if possible.
         let ghost v0 = self.view();
         if !was {
-            forget_pair(&mut self.keys[2]);
+            forget_pair(&mut self.keys[2], Tracked(b));
             self.kp = None;
-            forget_sec(&mut self.sec);
+            forget_sec(&mut self.sec, Tracked(b));
         }
         let rc = if code <= 0x3fff_ffff_ffff_ffff { code } else { INTERNAL_ERROR };
         proof {
@@ -622,8 +623,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 == Err::<Seq<SpecTlsEvent>, u64>(code),
             v0.h3s.conn.v_phase_spec() is Open,
             was ==> l is OneRtt,
-            old(b).n() >= k_bytes(0),
+            old(b).n() >= k_copy(0) + x_forget(),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -631,7 +633,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             feed_tls_post(v0, final(self).view(), l, data, rt, was, false),
-            old(b).n() - final(b).n() <= k_bytes(0),
+            old(b).n() - final(b).n() <= k_copy(0) + x_forget(),
     {
         self.tls_failed(code, was, now, Tracked(b));
         proof {
@@ -667,6 +669,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v0.h3s.conn.v_phase_spec() is Open,
             old(b).n() >= x_apply(EV_CAP as nat, send_max(l)),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
@@ -709,6 +712,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() >= x_feed_tls(l, data@.len() as nat),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
@@ -726,20 +730,24 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         let (tr, ev) = self.tls_call(l, data, r, Tracked(b));
-        // The events drop at the end of this call: one unit per allocation (ruling QSG-R7).
-        tick(Tracked(b), EV_CAP as u64 + 1);
-        match tr {
+        // The events are freed at the end of this call, each by its own `Drop`, which wipes the secrets it may carry
+        // (RFC 8446 section 6): the wipes here, a unit an event and one for the list there (ruling QSG-R7). A list that is
+        // only dropped wipes nothing (docs/rca/2026-12-22-owned-slots-leak.md).
+        tick(Tracked(b), EV_CAP as u64 * SEC_LEN);
+        let ok = match tr {
             Err(code) => {
                 proof {
                     lemma_cost_floor(0, 0, 0);
                     lemma_h3s_cost_values();
-                    assert(x_apply(EV_CAP as nat, send_max(l)) >= k_bytes(0));
+                    assert(x_apply(EV_CAP as nat, send_max(l)) >= k_copy(0) + x_forget());
                 }
                 self.feed_tls_err(code, was, now, Ghost(v0), Ghost(l), Ghost(data@), Ghost(r.tls@), Tracked(b));
                 false
             },
             Ok(()) => self.feed_tls_ok(&ev, was, now, r, Ghost(v0), Ghost(l), Ghost(data@), Tracked(b)),
-        }
+        };
+        ev.free(Tracked(b));
+        ok
     }
 
     /// `feed_read`, its buffer's free, and what `feed` reads of it (`feed_read_post`).
@@ -752,6 +760,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             max <= MAX_FEED,
             old(b).n() >= x_feed_read(max as nat) + 1,
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -803,6 +812,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             max <= MAX_FEED,
             old(b).n() >= x_feed(l, max as nat),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             final(self).view().tls.cfg == old(self).view().tls.cfg,
             final(self).s.wf(),
             final(self).tls.wf(),

@@ -32,6 +32,10 @@ pub struct Ix {
 impl byteq::capvec::Elem for Ix {
     type S = Ix;
 
+    fn dropped() {
+        byteq::budget::flat::<Ix>()
+    }
+
     open spec fn get(s: Ix) -> Option<Ix> {
         Some(s)
     }
@@ -217,6 +221,14 @@ impl ReqIndex {
         ix_bytes(self.hdr@.len()) + ix_bytes(self.cks@.len())
     }
 
+    pub proof fn lemma_held(&self, f: Fields)
+        requires
+            self.ok(f),
+        ensures
+            self.held(),
+    {
+    }
+
     pub proof fn lemma_ok(&self, f: Fields)
         requires
             self.ok(f),
@@ -363,15 +375,23 @@ impl ReqIndex {
         self.cks.get(k).v as usize
     }
 
-    /// Drops the index, charged: a constant number of allocations, no drop glue.
+    /// Its two lists are well formed: all that freeing it needs.
+    pub closed spec fn held(&self) -> bool {
+        self.hdr.wf() && self.cks.wf()
+    }
+
+    /// Frees the index: a tick per buffer, then what is left of the constant.
     pub fn discard(self, Tracked(bud): Tracked<&mut Budget>)
         requires
+            self.held(),
             old(bud).n() >= c_index_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             old(bud).n() - final(bud).n() == c_index_drop(),
     {
-        tick(Tracked(bud), (2 * (1 + 2 * MAX_CHUNKS)) as u64);
+        let a = self.hdr.free(Tracked(bud));
+        let c = self.cks.free(Tracked(bud));
+        tick(Tracked(bud), (2 * (1 + 2 * MAX_CHUNKS)) as u64 - a - c);
     }
 }
 
@@ -675,7 +695,7 @@ impl SecRequest {
         self.idx.cookie_line(k, Ghost(self.sec@))
     }
 
-    /// Drops the head, charged: a constant (ruling R2).
+    /// Frees the head: a constant (ruling R2).
     pub fn discard(self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_section_drop() + c_index_drop(),
@@ -683,6 +703,10 @@ impl SecRequest {
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             old(bud).n() - final(bud).n() == c_section_drop() + c_index_drop(),
     {
+        proof {
+            use_type_invariant(&self);
+            self.idx.lemma_held(self.sec@);
+        }
         self.sec.discard(Tracked(bud));
         self.idx.discard(Tracked(bud));
     }
@@ -824,7 +848,7 @@ impl SecTrailers {
         self.idx.cookie_line(k, Ghost(self.sec@))
     }
 
-    /// Drops the trailers, charged: a constant (ruling R2).
+    /// Frees the trailers: a constant (ruling R2).
     pub fn discard(self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_section_drop() + c_index_drop(),
@@ -832,6 +856,10 @@ impl SecTrailers {
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             old(bud).n() - final(bud).n() == c_section_drop() + c_index_drop(),
     {
+        proof {
+            use_type_invariant(&self);
+            self.idx.lemma_held(self.sec@);
+        }
         self.sec.discard(Tracked(bud));
         self.idx.discard(Tracked(bud));
     }

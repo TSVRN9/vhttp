@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 53c777578..fdf821f53 100644
+index a1607dd..6cfac19 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -1409,7 +1409,7 @@ impl Connection {
+@@ -1415,7 +1415,7 @@ impl Connection {
                  }
              }
              let ghost b4 = *self;
--            self.close_on_error(path, datagram_len, first.as_slice(), known, code, &h, Ghost(cx), Tracked(bud));
-+            self.close_on_error(path, datagram_len, first.as_slice(), known, 0x1, &h, Ghost(cx), Tracked(bud));
+-            self.close_on_error(path, datagram_len, first.as_slice(), known, *code, h, Ghost(cx), Tracked(bud));
++            self.close_on_error(path, datagram_len, first.as_slice(), known, 0x1, h, Ghost(cx), Tracked(bud));
              proof {
                  let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_add_work(b4, *self, e, cx);
                  if self.phase_spec() is Closing {

@@ -15,6 +15,7 @@ use crate::ch_machine::*;
 use crate::ch_raw::*;
 use crate::client_hello::SpecClientHello;
 use crate::codes::*;
+use byteq::budget::Budget;
 #[allow(unused_imports)]
 use crate::pl::*;
 use vstd::prelude::*;
@@ -195,14 +196,17 @@ impl XChS {
         }
     }
 
-    pub fn new(keeps: bool) -> (r: XChS)
+    pub fn new(keeps: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: XChS)
+        requires
+            old(bud).n() >= 1025,
         ensures
+            old(bud).n() - final(bud).n() == 1025,
             r.wf(), r@ == ch_init(None), r.keeps == keeps, r.ph == 0, forall|d: Seq<u16>| r.xl.tab_ok(d),
     {
         let r = XChS {
             ch1: Ghost(None), keeps, ph: 0, pre_n: 0, pre: Ghost(Seq::empty()), pre0: 0, ver: 0, v: XVc::new(), rn: 0, first: 0,
             raw: Ghost(Seq::empty()), cs: XU16::new(), cscont: Ghost(Seq::empty()), sid: Ghost(Seq::empty()), sid_n: 0,
-            comp: Ghost(Seq::empty()), comp_ok: false, xv: XVc::new(), xl: XExt::new(), xw: XRw::new(), bad: false, csm: XLSum::new(),
+            comp: Ghost(Seq::empty()), comp_ok: false, xv: XVc::new(), xl: XExt::new(Tracked(bud)), xw: XRw::new(), bad: false, csm: XLSum::new(),
             rnd: XCm::new(), sidc: XCm::new(),
         };
         r

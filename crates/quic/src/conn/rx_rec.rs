@@ -748,12 +748,12 @@ pub proof fn lemma_complete_initial_ack(evs: Seq<RxRecEv>, path: PathId, packets
 #[cfg(verus_keep_ghost)]
 pub fn sat_cack_r1(Tracked(bud): Tracked<&mut Budget>)
     requires
-        old(bud).n() >= c_rp_add(),
+        old(bud).n() >= c_rp_add() + 2 * crate::ack_track::RANGE_SLOTS + 1,
 {
-    let mut r = crate::ack_track::RecvPns::new(PacketKind::Initial);
+    let mut r = crate::ack_track::RecvPns::new(PacketKind::Initial, Tracked(bud));
     let ghost r0 = r;
     r.on_packet_b(5, true, 0, Tracked(bud));
-    r.restart(PacketKind::Initial);
+    r.restart(PacketKind::Initial, Tracked(bud));
     proof {
         assert(r.seen() == Set::<u64>::empty());
         assert(r.received_pns().contains(5u64));

@@ -4,6 +4,7 @@
 //! per doubling (+ `COST_B`), no `realloc`, and a delivering call hands over at most its own input's bytes. Per call
 //! (the allocator is deterministic): no `realloc`, and requested bytes at most `COST_A·d + COST_B`, but for one queue
 //! buffer of a call given bytes (`per_call_ok`).
+use byteq::list::List;
 use vstd::prelude::Tracked;
 use quic::crypto_stream::CryptoStream;
 use quic::CapVec;
@@ -229,7 +230,7 @@ fn crypto_call(
     r.call(tag, d.len(), || {
         assert_eq!(c.on_crypto(off as u64, d), Ok(()));
         let mut out = CapVec::new((c.unread() as usize).min(d.len()));
-        c.read(d.len() as u64, &mut out);
+        c.read(d.len() as u64, &mut out, Tracked::assume_new());
         *held = *held + new - out.len();
         (Some(out.len()), *held)
     });
@@ -270,14 +271,14 @@ fn write_send_ack(m: usize, r: &mut Run) {
     while more {
         r.call("poll", 0, || {
             // Each 1 KiB ACK below is exactly one sent piece.
-            more = st.poll_data(1024, u64::MAX).is_some();
+            more = st.poll_data(1024, u64::MAX, Tracked::assume_new()).is_some();
             (None, st.buffered())
         });
     }
     for i in 0..m / 1024 {
         // An ACK range carries no stream bytes: d = 0.
         r.call("ack", 0, || {
-            st.on_data_acked((i * 1024) as u64, 1024, i == m / 1024 - 1);
+            st.on_data_acked((i * 1024) as u64, 1024, i == m / 1024 - 1, Tracked::assume_new());
             (None, st.buffered())
         });
     }
@@ -288,7 +289,7 @@ fn reverse_fill(m: usize, r: &mut Run) {
     let s = bytes(m);
     let mut st = RecvStream::new(0, m as u64);
     let (mut got, mut recvd) = (0, 0);
-    let data_len = |ev: &Vec<StreamEvent>| -> usize {
+    let data_len = |ev: &List<StreamEvent>| -> usize {
         ev.iter()
             .map(|e| if let StreamEvent::Data { data, .. } = e { data.len() } else { 0 })
             .sum()
@@ -296,9 +297,9 @@ fn reverse_fill(m: usize, r: &mut Run) {
     // The frame path's shape (D12): each frame's `on_data`, then a delivery of at most its length.
     for off in (0..m).rev() {
         r.call("frame", 1, || {
-            let mut ev = Vec::new();
-            assert!(st.on_data(off as u64, &s[off..off + 1], false, u64::MAX).0.is_ok());
-            let _ = st.deliver(1, &mut ev);
+            let mut ev = byteq::list::List::new();
+            assert!(st.on_data(off as u64, &s[off..off + 1], false, u64::MAX, Tracked::assume_new()).is_ok());
+            let _ = st.deliver(1, &mut ev, Tracked::assume_new());
             // H34F-R15: the application polls what was delivered, so the stream delivers again.
             ev.iter().for_each(|_| { st.take(); });
             let n = data_len(&ev);
@@ -310,8 +311,8 @@ fn reverse_fill(m: usize, r: &mut Run) {
     // `pump_backlog`'s STREAM half: `B_PUMP`-sized deliveries until none is left (D13).
     while st.has_ready() {
         r.call("pump", 4096, || {
-            let mut ev = Vec::new();
-            let _ = st.deliver(4096, &mut ev);
+            let mut ev = byteq::list::List::new();
+            let _ = st.deliver(4096, &mut ev, Tracked::assume_new());
             ev.iter().for_each(|_| { st.take(); });
             let n = data_len(&ev);
             got += n;
@@ -375,10 +376,10 @@ fn ack_copies_no_stream_bytes() {
     for order in orders {
         let mut s = SendStream::with_cap(W as u64, W);
         assert_eq!(s.write_b(&bytes(W), true, Tracked::assume_new()), Ok(()));
-        while s.poll_data(1024, u64::MAX).is_some() {}
+        while s.poll_data(1024, u64::MAX, Tracked::assume_new()).is_some() {}
         let mut bad = Vec::new();
         for &i in &order {
-            let (m, nodes) = measure(&mut s, |s| s.on_data_acked((i * 1024) as u64, 1024, i == n - 1));
+            let (m, nodes) = measure(&mut s, |s| s.on_data_acked((i * 1024) as u64, 1024, i == n - 1, Tracked::assume_new()));
             if !node_call_ok(m, nodes) {
                 bad.push((i, m, nodes));
             }
@@ -438,7 +439,7 @@ fn sel_acks(b: usize, m: usize) -> SelRun {
             });
             *written += 1;
         }
-        let (got, _) = run.call(|| s.poll_data(1200, u64::MAX).is_some());
+        let (got, _) = run.call(|| s.poll_data(1200, u64::MAX, Tracked::assume_new()).is_some());
         check(s);
         if !got {
             break;
@@ -452,7 +453,7 @@ fn sel_acks(b: usize, m: usize) -> SelRun {
             let fin = y as usize == b;
             let nodes = s.range_counts();
             let ack = round == 8 || parity % 2 == 1;
-            let (_, c) = run.call(|| if ack { s.on_data_acked(x, y - x, fin) } else { s.on_data_lost(x, y - x, fin) });
+            let (_, c) = run.call(|| if ack { s.on_data_acked(x, y - x, fin, Tracked::assume_new()) } else { s.on_data_lost(x, y - x, fin, Tracked::assume_new()) });
             check(&s);
             run.worst = run.worst.max(c[0]);
             if !node_call_ok(c, nodes.0 + nodes.1 + nodes.2) {
@@ -464,7 +465,7 @@ fn sel_acks(b: usize, m: usize) -> SelRun {
         send(&mut s, &mut written, &mut run);
         for (x, y) in s.range_sets().2 {
             let nodes = s.range_counts();
-            let (_, c) = run.call(|| s.on_data_acked(x, y - x, y as usize == b));
+            let (_, c) = run.call(|| s.on_data_acked(x, y - x, y as usize == b, Tracked::assume_new()));
             check(&s);
             run.worst = run.worst.max(c[0]);
             if !node_call_ok(c, nodes.0 + nodes.1 + nodes.2) {
@@ -508,39 +509,38 @@ fn reset_allocates_nothing() {
     let mut s = SendStream::with_cap(W as u64, W);
     assert_eq!(s.write_b(&bytes(W), false, Tracked::assume_new()), Ok(()));
     let mut p = Vec::new();
-    while let Some(c) = s.poll_data(256, u64::MAX) {
+    while let Some(c) = s.poll_data(256, u64::MAX, Tracked::assume_new()) {
         p.push((c.off, c.data.len() as u64));
     }
     for (i, &(o, n)) in p.iter().enumerate() {
         if i % 2 == 1 {
-            s.on_data_acked(o, n, false);
+            s.on_data_acked(o, n, false, Tracked::assume_new());
         } else {
-            s.on_data_lost(o, n, false);
+            s.on_data_lost(o, n, false, Tracked::assume_new());
         }
     }
-    let (m, nodes) = measure(&mut s, |s| assert!(s.reset(3)));
+    let (m, nodes) = measure(&mut s, |s| assert!(s.reset(3, Tracked::assume_new())));
     assert!(nodes >= 4000, "{nodes} nodes");
     assert!(m[0] == 0 && m[2] == 0 && m[1] <= 2, "reset: [allocs, frees, reallocs, bytes] {m:?}");
     assert_eq!(s.td_len(), nodes);
     while s.has_td() {
         let (m, _) = measure(&mut s, |s| {
-            let _ = s.reap(4096);
+            let _ = s.reap(4096, Tracked::assume_new());
         });
         assert!(m[2] == 0 && m[0] < m[1], "reap: [allocs, frees, reallocs, bytes] {m:?}");
     }
 }
 
-/// 9b2 Task 10d item 6 (Task 10 review M2): the streams a connection makes when the client's transport parameters arrive
-/// (`Streams::new`, from `on_peer_params` inside `feed`) allocate nothing, and dropping them frees nothing: the stream-id
-/// queue's slots are inline, so no allocation of that path sits outside a ghost cost.
+/// The stream table reserves its memory once, when the client's transport parameters arrive (`Streams::new`, from
+/// `on_peer_params`): one allocation per array, no growth, and each freed once.
 #[test]
-fn streams_new_allocates_nothing() {
+fn streams_new_reserves_once() {
     let (l, p) = (default_transport_params(), default_transport_params());
     let k0 = K.with(|k| k.get());
-    let s = Streams::new(&l, &p);
+    let s = Streams::new(&l, &p, Tracked::assume_new());
     let k1 = K.with(|k| k.get());
     drop(s);
     let k2 = K.with(|k| k.get());
-    assert_eq!([k1[0] - k0[0], k1[1] - k0[1], k1[2] - k0[2]], [0, 0, 0], "Streams::new: [alloc, alloc_zeroed, realloc]");
-    assert_eq!(k2[3] - k1[3], 0, "dropping fresh streams freed");
+    assert_eq!([k1[0] - k0[0], k1[1] - k0[1], k1[2] - k0[2]], [4, 2, 0], "Streams::new: [alloc, alloc_zeroed, realloc]");
+    assert_eq!(k2[3] - k1[3], 6, "dropping fresh streams frees each array");
 }

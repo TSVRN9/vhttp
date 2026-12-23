@@ -169,6 +169,7 @@ impl HeadDec for HdrDec {
         let ghost q = self.q@;
         let HdrDec { dec, x, idx, q: _ } = self;
         proof {
+            idx.lemma_held(dec@.lines);
             theorem_section(q);
         }
         match dec.finish(Tracked(bud)) {
@@ -198,6 +199,7 @@ impl HeadDec for HdrDec {
         let ghost q = self.q@;
         let HdrDec { dec, x, idx, q: _ } = self;
         proof {
+            idx.lemma_held(dec@.lines);
             theorem_section(q);
         }
         match dec.finish(Tracked(bud)) {
@@ -225,6 +227,9 @@ impl HeadDec for HdrDec {
 
     fn discard(self, Tracked(bud): Tracked<&mut Budget>) {
         let HdrDec { dec, x: _, idx, q: _ } = self;
+        proof {
+            idx.lemma_held(dec@.lines);
+        }
         dec.discard(Tracked(bud));
         idx.discard(Tracked(bud));
     }

@@ -1,12 +1,12 @@
 diff --git a/crates/quictls/src/qsg/kp.rs b/crates/quictls/src/qsg/kp.rs
-index a7ab8f9a..76146904 100644
+index 6df3d22..dd39fde 100644
 --- a/crates/quictls/src/qsg/kp.rs
 +++ b/crates/quictls/src/qsg/kp.rs
-@@ -541,7 +541,6 @@ pub(super) fn forget_pair(k: &mut Option<KeyPair>)
-     no_unwind
+@@ -564,7 +564,6 @@ pub(super) fn wipe_pair(p: &mut KeyPair, Tracked(b): Tracked<&mut Budget>)
+         old(b).n() - final(b).n() == PAIR_LEN,
  {
-     if let Some(p) = k {
--        p.wipe();
-         assert(p@.rx.key == zeroed(16) && p@.tx.key == zeroed(16));
-     }
-     *k = None;
+     tick(Tracked(b), PAIR_LEN);
+-    p.wipe();
+ }
+ 
+ /// Two secrets zeroed on the budget, one unit an octet.

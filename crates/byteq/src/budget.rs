@@ -119,8 +119,31 @@ pub fn tick(Tracked(b): Tracked<&mut Budget>, k: u64)
     }
 }
 
-/// A fresh budget of `n` units (spec §6.3). Only under the `root` feature, which no crate enables yet: the first root
-/// caller (the shell's turn, the tests' entry points) adds it.
+/// What the `Drop` of a buffer that may still own values does: a loop that pays nothing, so ctmir's `cost_ctl` refuses a
+/// server that can reach it. The buffer's owner must instead take the values out and pay for each (`CapVec::free`,
+/// `List::free`), or show that there are none (`gone`). It does not release the values (Verus lets a `Drop` call only what
+/// cannot unwind, and `Vec::pop` is not known to be), so where it is reached they leak: in the shipped server
+/// only when the process ends, with the server itself.
+pub fn unpaid()
+    opens_invariants none
+    no_unwind
+{
+    let mut i: u64 = 1;
+    while i > 0
+        decreases i,
+    {
+        i = i - 1;
+    }
+}
+
+/// The same for a type that owns nothing: nothing to release. `Copy` types have no drop glue.
+pub fn flat<T: Copy>()
+    opens_invariants none
+    no_unwind
+{
+}
+
+/// A fresh budget of `n` units (spec §6.3). Only under the `root` feature, which the shell alone enables.
 #[cfg(feature = "root")]
 pub fn mint(n: Ghost<nat>) -> (r: Tracked<Budget>)
     ensures

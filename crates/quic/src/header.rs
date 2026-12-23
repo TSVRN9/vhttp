@@ -5,7 +5,9 @@
 #[allow(unused_imports)]
 use vest_lib::core::spec::*;
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
+use byteq::budget::Budget;
+use byteq::list::copied;
 use wire::varint::*;
 
 use crate::ack::*;
@@ -627,17 +629,18 @@ pub proof fn theorem_short_header_roundtrip(
 // =============================================================================
 
 /// `b[from..from + len]` as a `Vec`, once `len` is known to fit.
-fn copy_range(b: &[u8], from: usize, len: usize) -> (r: Vec<u8>)
+fn copy_range(b: &[u8], from: usize, len: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
     requires
         from + len <= b.len(),
+        old(bud).n() >= len + 1,
     ensures
         r@ == b@.subrange(from as int, from + len),
+        old(bud).n() - final(bud).n() == len + 1,
 {
-    slice_to_vec(slice_subrange(b, from, from + len))
+    copied(slice_subrange(b, from, from + len), Tracked(bud))
 }
 
-/// A header decoder's cost, `n` the bytes the header and its packet take (all of `b` when nothing says): two varints and
-/// the copies of its connection IDs and token, disjoint in `n`, each with its allocation, and the token's free.
+/// A header decoder's cost, `n` the bytes the header and its packet take (all of `b` when nothing says): the copies of its connection IDs and token, disjoint in `n`, each with its allocation, and the token's free.
 pub open spec fn c_header(n: nat) -> nat {
     n + 24
 }
@@ -650,43 +653,45 @@ pub open spec fn header_used(b: Seq<u8>, r: Option<Header>) -> nat {
     }
 }
 
-/// `rfc_long_header`, with its cost.
-pub fn parse_long_header(b: &[u8]) -> (r: (Option<Header>, Ghost<nat>))
+/// `rfc_long_header`.
+pub fn parse_long_header(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Header>)
+    requires
+        b@.len() > 0 ==> old(bud).n() >= c_header(b@.len()),
     ensures
-        match r.0 {
+        match r {
             Some(h) => rfc_long_header(b@) == Some(h@),
             None => rfc_long_header(b@) is None,
         },
-        r.1@ <= c_header(header_used(b@, r.0)),
-        b@.len() == 0 ==> r.1@ == 0,
+        old(bud).n() - final(bud).n() <= c_header(header_used(b@, r)),
+        b@.len() == 0 ==> old(bud).n() - final(bud).n() == 0,
         // two connection IDs of at most 255 bytes, however long the datagram
-        r.0 matches Some(Header::UnsupportedVersion { .. }) ==> r.1@ <= 512,
+        r matches Some(Header::UnsupportedVersion { .. }) ==> old(bud).n() - final(bud).n() <= 512,
 {
     if b.len() < 6 || b[0] & 0x80 == 0 {
-        return (None, Ghost(0));
+        return None;
     }
     let version = ((b[1] as u32) << 24u32) | ((b[2] as u32) << 16u32) | ((b[3] as u32) << 8u32)
         | (b[4] as u32);
     let d = b[5] as usize;
     if b.len() < 7 + d {
-        return (None, Ghost(0));
+        return None;
     }
     let s = b[6 + d] as usize;
     let p = 7 + d + s;
     if b.len() < p || version == 0 {
-        return (None, Ghost(0));
+        return None;
     }
     if version != QUIC_V1 {
-        return (Some(
+        return Some(
             Header::UnsupportedVersion {
                 version,
-                dcid: copy_range(b, 6, d),
-                scid: copy_range(b, 7 + d, s),
+                dcid: copy_range(b, 6, d, Tracked(bud)),
+                scid: copy_range(b, 7 + d, s, Tracked(bud)),
             },
-        ), Ghost((d + 1 + s + 1) as nat));
+        );
     }
     if b[0] & 0x40 == 0 || d > MAX_CID_LEN || s > MAX_CID_LEN {
-        return (None, Ghost(0));
+        return None;
     }
     let t = (b[0] >> 4u8) & 3u8;
     let ty = if t == 0 {
@@ -696,95 +701,91 @@ pub fn parse_long_header(b: &[u8]) -> (r: (Option<Header>, Ghost<nat>))
     } else if t == 2 {
         LongType::Handshake
     } else {
-        return (None, Ghost(0));
+        return None;
     };
     let ghost sty = spec_long_type(b@[0]).unwrap();
     assert(ty == sty);
     let mut q = p;
     let mut token: Vec<u8> = Vec::new();
-    let ghost mut wt: nat = 0;
     if t == 0 {
-        let (x, Ghost(w)) = varint_at(b, p);
-        match x {
-            None => return (None, Ghost(w)),
+        match varint_at(b, p) {
+            None => return None,
             Some((n, tl)) => {
                 if tl > (b.len() - p - n) as u64 {
-                    return (None, Ghost(w));
+                    return None;
                 }
-                token = copy_range(b, p + n, tl as usize);
+                token = copy_range(b, p + n, tl as usize, Tracked(bud));
                 q = p + n + tl as usize;
-                proof {
-                    wt = w + tl as nat + 1;
-                }
             },
         }
     }
     assert(token@ =~= rfc_token(b@, sty, p as int).unwrap().0);
     assert(q == rfc_token(b@, sty, p as int).unwrap().1);
-    let (x, Ghost(wl)) = varint_at(b, q);
-    match x {
-        None => (None, Ghost(wt + wl + 1)),
+    match varint_at(b, q) {
+        None => None,
         Some((m, len)) => {
             if len > (b.len() - q - m) as u64 {
-                (None, Ghost(wt + wl + 1))
+                None
             } else {
-                (Some(
+                Some(
                     Header::Long {
                         ty,
-                        dcid: copy_range(b, 6, d),
-                        scid: copy_range(b, 7 + d, s),
+                        dcid: copy_range(b, 6, d, Tracked(bud)),
+                        scid: copy_range(b, 7 + d, s, Tracked(bud)),
                         token,
                         pn_offset: q + m,
                         packet_end: q + m + len as usize,
                     },
-                ), Ghost(wt + wl + (d + 1 + s + 1) as nat))
+                )
             }
         },
     }
 }
 
 /// The Destination Connection ID of a client Initial: what the shell looks keys up by for
-/// `Route::NewInitial`. With the cost of the header's parse, which the caller ticks.
-pub fn initial_dcid(d: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+/// `Route::NewInitial`.
+pub fn initial_dcid(d: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
+    requires
+        d@.len() > 0 ==> old(bud).n() >= c_header(d@.len()),
     ensures
-        match r.0 {
+        match r {
             Some(c) => rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. })
                 && dcid == c@,
             None => !(rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, .. })),
         },
-        r.1@ <= c_header(d@.len()),
-        d@.len() == 0 ==> r.1@ == 0,
+        old(bud).n() - final(bud).n() <= c_header(d@.len()),
+        d@.len() == 0 ==> old(bud).n() - final(bud).n() == 0,
 {
     proof {
         crate::protect::lemma_header_bounds(d@);
     }
-    let (h, w) = parse_long_header(d);
-    match h {
-        Some(Header::Long { ty: LongType::Initial, dcid, .. }) => (Some(dcid), w),
-        _ => (None, w),
+    match parse_long_header(d, Tracked(bud)) {
+        Some(Header::Long { ty: LongType::Initial, dcid, .. }) => Some(dcid),
+        _ => None,
     }
 }
 
-/// `rfc_header`, with its cost.
-pub fn parse_header(b: &[u8], dcid_len: usize) -> (r: (Option<Header>, Ghost<nat>))
+/// `rfc_header`.
+pub fn parse_header(b: &[u8], dcid_len: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Header>)
     requires
         1 <= dcid_len <= MAX_CID_LEN,
+        b@.len() > 0 ==> old(bud).n() >= c_header(b@.len()),
     ensures
-        match r.0 {
+        match r {
             Some(h) => rfc_header(b@, dcid_len as nat) == Some(h@),
             None => rfc_header(b@, dcid_len as nat) is None,
         },
-        r.1@ <= c_header(header_used(b@, r.0)),
-        b@.len() == 0 ==> r.1@ == 0,
+        old(bud).n() - final(bud).n() <= c_header(header_used(b@, r)),
+        b@.len() == 0 ==> old(bud).n() - final(bud).n() == 0,
 {
     if b.len() == 0 {
-        (None, Ghost(0))
+        None
     } else if b[0] & 0x80 != 0 {
-        parse_long_header(b)
+        parse_long_header(b, Tracked(bud))
     } else if b.len() < MIN_SHORT_PACKET || b[0] & 0x40 == 0 {
-        (None, Ghost(0))
+        None
     } else {
-        (Some(Header::Short { dcid: copy_range(b, 1, dcid_len), pn_offset: 1 + dcid_len }), Ghost(dcid_len as nat + 1))
+        Some(Header::Short { dcid: copy_range(b, 1, dcid_len, Tracked(bud)), pn_offset: 1 + dcid_len })
     }
 }
 

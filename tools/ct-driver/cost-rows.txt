@@ -1,0 +1,56 @@
+# The cost of the whole server, read by `ct-front ctl` (ctmir::cost_ctl, whose header states the model) over the shipped
+# binary's own MIR in scripts/ct-check.sh: every run of a `root`, ended or not, takes at most K1 steps per tick of the Budget and
+# K0 more (`bound K1 K0`). So no loop, recursion, allocation or free the server reaches goes unpaid, whatever fn it is in,
+# but for what the `open` rows name.
+# Grammar: `bound`, `root NAME`, `tick NAME`, and one line per body that is read by a person and not by the check:
+#   const NAME   takes a constant number of steps, whatever its arguments
+#   bulk NAME    one fill or copy, of a length it ticks itself
+#   open NAME    NOT SHOWN: its time grows with a length nobody checks against a tick (a debt; the list only shrinks)
+# A body that no line names is read; one the dump does not have is refused, and so is a `root` line that names nothing. `#` lines are not read.
+bound 30000 100000000
+# What `shell::run` calls after start-up: a turn, a connection's last words, the stop.
+root shell::server::Server::turn
+root shell::server::Server::part
+root shell::server::Server::stop
+tick byteq::budget::tick
+# The one fill of a length that is no constant: it ticks the length first.
+bulk byteq::capvec::filled
+# One system call each. What the kernel does inside one is the OS's (TRUSTED.md).
+const <os::Os as shell::sys::Sys>::clock
+const <os::Os as shell::sys::Sys>::exit
+const <os::Os as shell::sys::Sys>::getrandom
+const <os::Os as shell::sys::Sys>::recvmsg
+const <os::Os as shell::sys::Sys>::sendmsg
+const <os::Os as shell::sys::Sys>::wait
+const <os::Os as shell::sys::Sys>::write
+# The allocator, a step a call (TRUSTED.md, `Cost model`).
+const alloc::alloc::__rust_alloc
+const alloc::alloc::__rust_dealloc
+const alloc::alloc::__rust_no_alloc_shim_is_unstable_v2
+# Ends of the program: a panic aborts.
+const alloc::raw_vec::handle_error
+const core::panicking::panic
+const core::panicking::panic_nounwind
+const core::panicking::panic_nounwind_fmt
+const core::slice::copy_from_slice_impl::len_mismatch_fail
+const core::slice::index::slice_index_fail
+const std::alloc::handle_alloc_error
+const std::option::unwrap_failed
+const std::rt::panic_fmt
+const std::vec::Vec::insert_mut::assert_failed
+const std::vec::Vec::remove::assert_failed
+# The compiler's intrinsics on values whose size the code fixes.
+const std::intrinsics::align_of_val
+const std::intrinsics::cold_path
+const std::intrinsics::ctpop
+const std::intrinsics::ptr_offset_from_unsigned
+const std::intrinsics::saturating_add
+const std::intrinsics::size_of_val
+const std::intrinsics::typed_swap_nonoverlapping
+# Fills and moves of a length: carryover cat-C15-semantic-cost (with the statement `copy_nonoverlapping`, a step whatever
+# its length).
+open alloc::alloc::__rust_alloc_zeroed
+open alloc::alloc::__rust_realloc
+open std::intrinsics::copy
+open std::intrinsics::raw_eq
+open std::intrinsics::write_bytes

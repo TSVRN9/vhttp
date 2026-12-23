@@ -5,6 +5,8 @@
 //! selected under masks (`pn::pick4`, `crypto::gcm_sel`), so no branch, index, length or loop count depends on them.
 //! `protect::protect` and `protect::open_one` are the thin wrappers the rest of quic calls.
 #[allow(unused_imports)]
+use byteq::budget::Budget;
+use byteq::paid::{bytes, push_ct, Room};
 use crypto::aes::*;
 #[allow(unused_imports)]
 use crypto::bytes::*;
@@ -94,7 +96,7 @@ pub open spec fn region_at(q: Seq<u8>, c: int, f: Seq<u8>, j: int) -> u8 {
 }
 
 /// `seal_ct`'s work for a `t`-byte packet (AEAD-R2 units): one per byte written before the tag, the AEAD over those
-/// bytes (`aes128_gcm_seal_sel`) and the header protection mask; the nonce's and the header XOR's fixed loops are
+/// bytes (`aes128_gcm_seal_sel`) and the header protection mask; the nonce and the header XOR are
 /// straight-line (AEAD-R5).
 pub open spec fn c_seal_ct(t: nat) -> nat {
     1301 * t + 240000
@@ -111,8 +113,9 @@ pub open spec fn c_open_ct(n: nat) -> nat {
 /// shape the work.
 #[verifier::spinoff_prover]
 #[ct::secret(k, pn, pn_len, frames)] #[ct::public(hdr, t)]
-pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t: usize) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(bud).n() >= c_seal_ct(t as nat),
         1 <= pn_len <= 4,
         pn <= PN_MAX,
         1 <= hdr@.len(),
@@ -123,6 +126,7 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
         r.0@ == rfc_seal_ct(k@, pn, pn_len as nat, hdr@, frames@, t as nat),
         r.0@.len() == t,
         r.1@ <= c_seal_ct(t as nat),
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(spec_aes128_encrypt);
     hide(spec_gcm_seal);
@@ -142,8 +146,8 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
     let ghost n = pn_len as nat;
     let ghost hd = hdr_pn_len(hdr@, n);
     // the header, its first byte with the packet number length bits
-    let mut w: Vec<u8> = Vec::with_capacity(t - 16);
-    w.push(hdr[0] | d);
+    let mut w: Room<u8> = Room::new(t - 16, Tracked(bud));
+    push_ct(&mut w, hdr[0] | d, Tracked(bud));
     let mut i: usize = 1;
     while i < o
         invariant
@@ -154,9 +158,13 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
             hd == hdr_pn_len(hdr@, n),
             1 <= i <= o,
             w@ == hd.take(i as int),
+            w.cap() == t - 16,
+            o + 20 <= t,
+            old(bud).n() >= c_seal_ct(t as nat),
+            bud.n() + i + 1 == old(bud).n(),
         decreases o - i,
     {
-        w.push(hdr[i]);
+        push_ct(&mut w, hdr[i], Tracked(bud));
         i += 1;
         assert(w@ =~= hd.take(i as int));
     }
@@ -171,8 +179,11 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
             1 <= pn_len <= 4,
             j <= l,
             w@.len() == o + j,
+            w.cap() == t - 16,
             w@.take(o as int) == hd,
             forall|x: int| 0 <= x < j ==> #[trigger] w@[o + x] == region_at(q@, pn_len as int, frames@, x),
+            old(bud).n() >= c_seal_ct(t as nat),
+            bud.n() + o + 1 + j == old(bud).n(),
         decreases l - j,
     {
         let a1 = if j < 1 { q[3] } else if j - 1 < fl { frames[j - 1] } else { 0u8 };
@@ -181,13 +192,14 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
         let a4 = if j < 4 { q[j] } else if j - 4 < fl { frames[j - 4] } else { 0u8 };
         let b = pick4(pn_len, a1 as u64, a2 as u64, a3 as u64, a4 as u64) as u8;
         let ghost w0 = w@;
-        w.push(b);
+        push_ct(&mut w, b, Tracked(bud));
         proof {
             assert(w@.take(o as int) =~= w0.take(o as int));
             assert(w@[o + j] == region_at(q@, pn_len as int, frames@, j as int));
         }
         j += 1;
     }
+    let w = bytes(w);
     let ghost h = hd + pn_be(pn, n);
     let ghost p = frames@ + zeros((t - 16 - o - n - fl) as nat);
     proof {
@@ -214,12 +226,12 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
         }
     }
     let nn = nonce(&k.iv, pn);
-    let (mut r, Ghost(ws)) = aes128_gcm_seal_sel(k.key.as_slice(), nn.as_slice(), w.as_slice(), o, d);
+    let (mut r, Ghost(ws)) = aes128_gcm_seal_sel(k.key.as_slice(), nn.as_slice(), w.as_slice(), o, d, Tracked(bud));
     let ghost wv = h + spec_gcm_seal(k.key@, rfc_nonce(k.iv@, pn), h, p);
     proof {
         assert(r@ == wv);
     }
-    let Ghost(wh) = apply_hp(&mut r, 0, o, &k.hp);
+    let Ghost(wh) = apply_hp(&mut r, 0, o, &k.hp, Tracked(bud));
     proof {
         reveal(rfc_hp_apply);
         assert(rfc_hp_apply(wv, o as nat, rfc_hp_mask(k.hp@, rfc_sample(wv, o as nat))).len() == wv.len());
@@ -231,27 +243,6 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
     (r, Ghost((t - 15) as nat + ws + wh))
 }
 
-/// The plaintext is no longer than its packet.
-pub proof fn lemma_open_ct_len(pkt: Seq<u8>, o: nat, k: SpecKeys, largest: Option<u64>)
-    requires
-        1 <= o,
-        o + 20 <= pkt.len(),
-    ensures
-        rfc_open_ct(pkt, o, k, largest) matches Some((_, _, pt)) ==> pt.len() <= pkt.len(),
-{
-    hide(rfc_decode_pn);
-    hide(rfc_nonce);
-    let u = rfc_hp_remove(pkt, o, rfc_hp_mask(k.hp, rfc_sample(pkt, o)));
-    let b0 = u[0];
-    assert(b0 & 3u8 <= 3) by (bit_vector);
-    let n = spec_pn_len(b0) as nat;
-    let e = (o + n) as int;
-    let pn = rfc_decode_pn(largest, be_val(u.subrange(o as int, e)) as u64, 8 * n) as u64;
-    let ct = u.subrange(e, pkt.len() as int);
-    assert(u.len() == pkt.len() && n <= 4);
-    lemma_gctr_len(k.key, inc32(gcm_j0(rfc_nonce(k.iv, pn))), ct.subrange(0, ct.len() - 16));
-}
-
 /// RFC 9001 §5.4.2, §5.3, §9.5 on receipt (a CT root): `rfc_open_ct`, with the plaintext followed by `pn_len - 1`
 /// zero bytes so its length (the packet's minus `o + 17`) is public. HP removal touches all 4 candidate packet number
 /// bytes, the packet number is read and decoded under masks, and the AEAD's split is selected
@@ -259,8 +250,9 @@ pub proof fn lemma_open_ct_len(pkt: Seq<u8>, o: nat, k: SpecKeys, largest: Optio
 /// length.
 #[verifier::spinoff_prover]
 #[ct::secret(k)] #[ct::public(pkt, o, largest)]
-pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>) -> (r: (Option<(u64, u8, Vec<u8>)>, Ghost<nat>))
+pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<(u64, u8, Vec<u8>)>, Ghost<nat>))
     requires
+        old(bud).n() >= c_open_ct(pkt@.len()),
         o >= 1,
         o + 20 <= pkt@.len() <= MAX_UDP_PAYLOAD,
         largest matches Some(l) ==> l < PN_MAX,
@@ -272,12 +264,13 @@ pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>) -> (r
             ),
         },
         r.1@ <= c_open_ct(pkt@.len()),
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(spec_aes128_encrypt);
     hide(spec_gcm_open);
     hide(rfc_decode_pn);
     hide(rfc_nonce);
-    let (u, Ghost(wu)) = remove_hp(pkt, o, &k.hp);
+    let (u, Ghost(wu)) = remove_hp(pkt, o, &k.hp, Tracked(bud));
     let us = u.as_slice();
     let ghost uv = u@;
     assert(uv.len() == pkt@.len());
@@ -292,7 +285,7 @@ pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>) -> (r
     assert(us@.subrange(o as int, o + 4).take(n as int) =~= uv.subrange(o as int, o + n));
     let pn = decode_pn(largest, t, n);
     let nn = nonce(&k.iv, pn);
-    let (res, Ghost(wa)) = aes128_gcm_open_sel(k.key.as_slice(), nn.as_slice(), us, o, d);
+    let (res, Ghost(wa)) = aes128_gcm_open_sel(k.key.as_slice(), nn.as_slice(), us, o, d, Tracked(bud));
     let ghost work = wu + wa;
     proof {
         assert(uv.skip(o + 1 + d) =~= uv.subrange(o + n, pkt@.len() as int));

@@ -495,7 +495,7 @@ proof fn lemma_other_ub(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, t:
     hide(op_t);
     hide(place_ty);
     hide(drop_row);
-    hide(vec_int);
+    hide(vec_flat);
     hide(glue_of);
     hide(eval_place);
     hide(is_mut_ref);

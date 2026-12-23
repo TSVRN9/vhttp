@@ -30,8 +30,8 @@ verus! {
 
 /// `TlsTp::on_crypto`'s charge: TLS's, the parameters' bytes the call brought, a parser made and finished, and the
 /// look through the call's events.
-pub open spec fn x_tls_tp(d: nat) -> nat {
-    x_tls_on_crypto(d) + x_tp_feed(d) + c_tp_new() + c_tp_end() + 0x20
+pub open spec fn x_tls_tp(l: Level, d: nat) -> nat {
+    x_tls_on_crypto(l, d) + x_tp_feed(d) + c_tp_new() + c_tp_end() + 0x20
 }
 
 /// The handshake may still receive a ClientHello.
@@ -181,7 +181,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
         q
     }
 
-    /// Where `PeerParams` is in `ev`, if it is.
+    /// Where `PeerParams` is in `ev`, if it is: one unit an event.
     fn find(ev: &CapVec<TlsEvent>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
         requires
             ev.wf(),
@@ -194,16 +194,18 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
             },
             old(b).n() - final(b).n() <= 0x20,
     {
-        tick(Tracked(b), 0x20);
         let mut i: usize = 0;
         while i < ev.len()
             invariant
                 ev.wf(),
-                old(b).n() - b.n() <= 0x20,
+                ev@.len() <= EV_CAP,
+                old(b).n() >= 0x20,
+                b.n() == old(b).n() - i,
                 i <= ev@.len(),
                 forall|j: int| 0 <= j < i ==> !((#[trigger] tls_events(ev@)[j]) is PeerParams),
-            decreases ev@.len() - i,
+            decreases b.n(),
         {
+            tick(Tracked(b), 1);
             assert(tls_events(ev@)[i as int] == ev@[i as int].deep_view());
             if let TlsEvent::PeerParams(_) = ev.index(i) {
                 return Some(i);
@@ -220,7 +222,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
         requires
             old(self).wf(),
             data@.len() <= MAX_TLS_FEED,
-            old(b).n() >= x_tls_tp(data@.len()),
+            old(b).n() >= x_tls_tp(level, data@.len()),
         ensures
             final(self).wf(),
             r.1.wf(),
@@ -237,7 +239,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
                 <= tls::send_bound::send_pot(old(self).view().hs.phase),
             tls_params_fit(tls_events(r.1@)),
             final(self).ready(tls_events(r.1@)),
-            old(b).n() - final(b).n() <= x_tls_tp(data@.len()),
+            old(b).n() - final(b).n() <= x_tls_tp(level, data@.len()),
     {
         hide(spec_on_crypto);
         hide(hs_held);
@@ -270,7 +272,8 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
                 if let Some((t, n)) = self.tls.tp_held() {
                     let mut p: Option<TpParser> = None;
                     core::mem::swap(&mut p, &mut self.p);
-                    self.p = Some(Self::read_on(p, t, n, Ghost(h), Ghost(data@.len()), Tracked(b)));
+                    let q = Self::read_on(p, t, n, Ghost(h), Ghost(data@.len()), Tracked(b));
+                    byteq::drops::refill(&mut self.p, Some(q));
                 } else {
                     // The handshake failed with the parameters cut short: nothing reads them any more.
                     let mut p: Option<TpParser> = None;

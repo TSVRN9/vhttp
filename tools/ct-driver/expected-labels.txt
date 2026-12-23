@@ -1,3 +1,4 @@
+checked byteq::budget::tick secret= ret=p
 checked byteq::wipe::wipe128 secret=a ret=p
 checked byteq::wipe::wipe16 secret=a ret=p
 checked byteq::wipe::wipe176 secret=a ret=p
@@ -59,10 +60,6 @@ checked crypto::gcm::ghash_padded secret=y,h,data ret=s
 checked crypto::gcm::load_be128 secret=src ret=s
 checked crypto::gcm::store_be128 secret=x ret=s
 checked crypto::gcm::tag_ne secret=t,ct ret=p
-checked crypto::hkdf::copy_t secret=buf,t ret=p
-checked crypto::hkdf::hkdf_expand secret=prk,info ret=s
-checked crypto::hkdf::hkdf_expand_work secret=prk,info ret=s
-checked crypto::hkdf::hkdf_extract secret=salt,ikm ret=s
 checked crypto::hmac::hmac_sha256 secret=key,msg ret=s
 checked crypto::hmac::hmac_sha256_core secret=key,msg ret=s
 checked crypto::mont::adc secret=a,b,cin ret=s
@@ -118,6 +115,7 @@ checked crypto::sha256::schedule secret=src ret=s
 checked crypto::sha256::sha256 secret=msg ret=s
 checked crypto::sha256::sha256_block secret=h,block ret=p
 checked crypto::sha256::sha256_cat secret=prefix,msg ret=s
+checked crypto::sha256::sha256_tail secret=h,msg ret=p
 checked crypto::sha256::sha256_work secret=msg ret=s
 checked crypto::sha256::ssig0_exec secret=x ret=s
 checked crypto::sha256::ssig1_exec secret=x ret=s
@@ -129,3 +127,4 @@ checked crypto::siphash::sip_round_exec secret=s ret=s
 checked crypto::siphash::siphash24_16 secret=key,m ret=s
 checked crypto::siphash::token_key secret=key,t ret=s
 checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
+checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p

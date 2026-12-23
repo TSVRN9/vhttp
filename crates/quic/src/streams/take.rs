@@ -2,14 +2,15 @@
 //! receive event's bytes return their stream and connection credit (MAX_STREAM_DATA, MAX_DATA: RFC 9000 §4.1, as quinn
 //! on read and ngtcp2 on `extend_max_*_offset`), and the stream's next delivery is ungated (EVCAP-R4); a `StopSending`
 //! event's pendency clears (EVCAP-R2b). Then `gc`: the stream may now leave.
+use byteq::list::List;
 use super::*;
 
 verus! {
 
-/// The most `on_polled_b` charges: the lookup, the entry read, the take's two descents (take the entry, put it back),
+/// The most `on_polled` charges: the lookup, the entry read, the take's two descents (take the entry, put it back),
 /// then `gc`'s (its own entry read and the removal).
 pub open spec fn c_polled() -> nat {
-    c_find() + 4 * c_swap() + c_gc()
+    c_find() + 4 * c_swap() + c_gc() + 1
 }
 
 /// The stream an event names.
@@ -395,82 +396,11 @@ proof fn lemma_take_facts(s0: Streams, s1: Streams, s2: Streams, e: SpecStreamEv
 }
 
 impl Streams {
-    /// `on_polled`'s take on entry `i` (split for the rlimit): the receiving part takes its next event (or its
-    /// `StopSending` pendency), the credit returns, the id re-queues if the part is ready again.
-    #[verifier::spinoff_prover]
-    fn take_at(&mut self, id: u64, Ghost(i): Ghost<usize>, stop: bool) -> (r: Ghost<Entry>)
-        requires
-            old(self).wf(),
-            i < old(self).entries@.len(),
-            old(self).entries@[i as int].id == id,
-            old(self).entries@[i as int].recv matches Some(rr) && (if stop {
-                rr.rfc().stop_ev
-            } else {
-                recv_queued(rr.rfc()).len() > 0
-            }),
-        ensures
-            final(self).wf(),
-            take_post(*old(self), *final(self), i as int, r@, stop),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s0 = *self;
-        proof {
-            assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
-            lemma_entries_bound(s0);
-        }
-        let mut en = Entry { id: id, recv: None, send: None, queued: false, released: false };
-        let _ = self.entries.em_swap(id, Ghost(i), &mut en);
-        let ghost e0 = en;
-        let mut r = en.recv.take().unwrap();
-        let mut k: u64 = 0;
-        if stop {
-            r.take_stop();
-        } else {
-            k = r.take();
-        }
-        let enq = !stop && !en.queued && r.has_ready();
-        en.recv = Some(r);
-        if enq {
-            en.queued = true;
-        }
-        let ghost ne = en;
-        self.rtr = Ghost(self.rtr@.insert(id, ne.recv->0.trace()));
-        proof {
-            self.conn_recv.lemma_wf();
-            lemma_take_room(s0, i as int, ne, k);
-        }
-        self.conn_recv.on_consumed(k);
-        let _ = self.entries.em_swap(id, Ghost(i), &mut en);
-        if enq {
-            proof {
-                lemma_take_q_room(s0, i as int, ne, enq);
-            }
-            self.q.push(id);
-        }
-        let ghost s1 = *self;
-        proof {
-            assert(self.entries@ =~= s0.entries@.update(i as int, ne));
-            assert(e0 == s0.entries@[i as int]);
-            lemma_queue_ok(s0.entries@, s0.q);
-            lemma_take_step(s0, s1, i as int, ne, k, enq, stop);
-            lemma_part_at(s0, i as int);
-            lemma_part_at(s1, i as int);
-            assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {
-                if j != id {
-                    lemma_part_other(s0, s1, i as int, j);
-                }
-            }
-        }
-        proof {
-            assert(take_post(s0, s1, i as int, ne, stop));
-        }
-        Ghost(ne)
-    }
 
     /// `on_polled`'s take on entry `i` (split for the rlimit): the receiving part takes its next event (or its
     /// `StopSending` pendency), the credit returns, the id re-queues if the part is ready again.
     #[verifier::spinoff_prover]
-    fn take_at_b(&mut self, id: u64, Ghost(i): Ghost<usize>, stop: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<Entry>)
+    fn take_at(&mut self, id: u64, Ghost(i): Ghost<usize>, stop: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<Entry>)
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
@@ -493,7 +423,7 @@ impl Streams {
             lemma_entries_bound(s0);
         }
         let mut en = Entry { id: id, recv: None, send: None, queued: false, released: false };
-        let _ = self.entries.em_swap_b(id, Ghost(i), &mut en, Tracked(bud));
+        let _ = self.entries.em_swap(id, Ghost(i), &mut en, Tracked(bud));
         let ghost e0 = en;
         let mut r = en.recv.take().unwrap();
         let mut k: u64 = 0;
@@ -503,7 +433,7 @@ impl Streams {
             k = r.take();
         }
         let enq = !stop && !en.queued && r.has_ready();
-        en.recv = Some(r);
+        byteq::drops::refill(&mut en.recv, Some(r));
         if enq {
             en.queued = true;
         }
@@ -514,7 +444,8 @@ impl Streams {
             lemma_take_room(s0, i as int, ne, k);
         }
         self.conn_recv.on_consumed(k);
-        let _ = self.entries.em_swap_b(id, Ghost(i), &mut en, Tracked(bud));
+        let _ = self.entries.em_swap(id, Ghost(i), &mut en, Tracked(bud));
+        en.gone();
         if enq {
             proof {
                 lemma_take_q_room(s0, i as int, ne, enq);
@@ -545,72 +476,15 @@ impl Streams {
     /// and the stream's next delivery is ungated (re-queued if it has bytes or the FIN left); a `StopSending` event's
     /// pendency clears (EVCAP-R2b). Then `gc`. Nothing for a stream without an entry or with nothing queued. One lookup,
     /// at most three descents and one `gc`.
-    pub fn on_polled(&mut self, e: &StreamEvent)
+    /// Cost: `c_polled()`.
+    pub fn on_polled(&mut self, e: &StreamEvent, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(bud).n() >= c_polled() - 1,
         ensures
             final(self).wf(),
             poll_step(*old(self), *final(self), e@),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s0 = *self;
-        let (id, stop) = match e {
-            StreamEvent::Data { id, .. } => (*id, false),
-            StreamEvent::Reset { id, .. } => (*id, false),
-            StreamEvent::StopSending { id, .. } => (*id, true),
-        };
-        if !(id % 4 == 0 || id % 4 == 2) {
-            proof {
-                lemma_no_entry_nothing(s0, e@);
-                lemma_poll_noop(s0, e@);
-            }
-            return;
-        }
-        let (found, Ghost(i), _) = self.find(id);
-        if !found {
-            proof {
-                lemma_no_entry_nothing(s0, e@);
-                lemma_poll_noop(s0, e@);
-            }
-            return;
-        }
-        proof {
-            assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
-            lemma_entries_bound(s0);
-        }
-        let pending = match &self.entry(id, Ghost(i)).0.recv {
-            Some(r) => if stop {
-                r.stop_queued()
-            } else {
-                r.queued_events() > 0
-            },
-            None => false,
-        };
-        if !pending {
-            proof {
-                lemma_nothing_at(s0, i as int, e@, stop);
-                lemma_poll_noop(s0, e@);
-            }
-            return;
-        }
-        let Ghost(ne) = self.take_at(id, Ghost(i), stop);
-        let ghost s1 = *self;
-        let _ = self.gc(id, Ghost(i));
-        proof {
-            lemma_take_facts(s0, s1, *self, e@, i as int, ne, stop);
-            lemma_poll_post(s0, *self, e@);
-        }
-    }
-
-    /// `on_polled` on the Budget API: within `c_polled()`.
-    pub fn on_polled_b(&mut self, e: &StreamEvent, Tracked(bud): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            old(bud).n() >= c_polled(),
-        ensures
-            final(self).wf(),
-            poll_step(*old(self), *final(self), e@),
-            old(bud).n() - final(bud).n() <= c_polled(),
+            old(bud).n() - final(bud).n() <= c_polled() - 1,
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -654,16 +528,16 @@ impl Streams {
             }
             return;
         }
-        let Ghost(ne) = self.take_at_b(id, Ghost(i), stop, Tracked(bud));
+        let Ghost(ne) = self.take_at(id, Ghost(i), stop, Tracked(bud));
         let ghost s1 = *self;
-        let _ = self.gc_b(id, Ghost(i), Tracked(bud));
+        let _ = self.gc(id, Ghost(i), Tracked(bud));
         proof {
             let d = (s1.n_entries() - self.n_entries()) as nat;
             assert(d * c_gc() <= c_gc()) by (nonlinear_arith)
                 requires
                     d <= 1,
             ;
-            assert(b0 - bud.n() <= c_polled());
+            assert(b0 - bud.n() <= c_polled() - 1);
             lemma_take_facts(s0, s1, *self, e@, i as int, ne, stop);
             lemma_poll_post(s0, *self, e@);
         }
@@ -791,47 +665,10 @@ pub proof fn lemma_poll_steps_all(s0: Streams, s1: Streams, q: Seq<SpecStreamEve
 }
 
 impl Streams {
-    /// `on_polled` for each event of `evs`, in order (`poll_stream_events`).
-    pub fn on_polled_all(&mut self, evs: &Vec<StreamEvent>)
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-            poll_steps(*old(self), *final(self), event_views(evs@)),
-    {
-        let ghost s0 = *self;
-        proof {
-            lemma_poll_steps_refl(s0);
-            assert(event_views(evs@).take(0) =~= Seq::<SpecStreamEvent>::empty());
-        }
-        let n = evs.len();
-        let mut k: usize = 0;
-        while k < n
-            invariant
-                n == evs@.len(),
-                k <= n,
-                s0.wf(),
-                self.wf(),
-                poll_steps(s0, *self, event_views(evs@).take(k as int)),
-            decreases n - k,
-        {
-            let ghost s1 = *self;
-            self.on_polled(&evs[k]);
-            proof {
-                let v = event_views(evs@);
-                assert(v[k as int] == evs@[k as int]@);
-                lemma_poll_steps_push(s0, s1, *self, v.take(k as int), v[k as int]);
-                assert(v.take(k as int).push(v[k as int]) =~= v.take(k + 1));
-            }
-            k = k + 1;
-        }
-        proof {
-            assert(event_views(evs@).take(n as int) =~= event_views(evs@));
-        }
-    }
 
-    /// `on_polled_all` on the Budget API: within `c_polled()` per event.
-    pub fn on_polled_all_b(&mut self, evs: &Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
+    /// `on_polled` for each event of `evs`, in order (`poll_stream_events`).
+    /// Cost: `c_polled()` per event.
+    pub fn on_polled_all(&mut self, evs: &List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(bud).n() >= evs@.len() * c_polled(),
@@ -869,7 +706,8 @@ impl Streams {
                         k < n,
                 ;
             }
-            self.on_polled_b(&evs[k], Tracked(bud));
+            tick(Tracked(bud), 1);
+            self.on_polled(&evs[k], Tracked(bud));
             proof {
                 let v = event_views(evs@);
                 assert(v[k as int] == evs@[k as int]@);

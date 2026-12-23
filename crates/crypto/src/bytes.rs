@@ -1,4 +1,5 @@
 //! Shared octet-string specs (RFC 8017 §4).
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -116,6 +117,19 @@ pub proof fn lemma_os2ip_bound(s: Seq<u8>)
     }
 }
 
+/// Turn `i` of `n` turns of cost `c` each fits the cost of all `n`.
+pub proof fn lemma_turn_fits(i: nat, n: nat, c: nat)
+    requires
+        i < n,
+    ensures
+        i * c + c <= n * c,
+{
+    assert(i * c + c <= n * c) by (nonlinear_arith)
+        requires
+            i < n,
+    ;
+}
+
 /// OS2IP inverts I2OSP for x < 256^len.
 pub proof fn lemma_os2ip_i2osp(x: nat, len: nat)
     requires
@@ -180,17 +194,21 @@ pub(crate) proof fn lemma_os2ip_tail(s: Seq<u8>, k: nat)
 /// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made by
 /// `vec![0u8; n]` at its final length (ruling 12), at a public offset.
 #[ct::secret(dst, src)] #[ct::public(at)]
-pub fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8]) -> (w: Ghost<nat>)
+pub fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (w: Ghost<nat>)
     requires
+        old(bud).n() >= src@.len(),
         at + src@.len() <= old(dst)@.len() <= usize::MAX,
     ensures
         final(dst)@ == old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len()),
         w@ == src@.len(),
+        final(bud).n() == old(bud).n() - w@,
 {
     let ghost mut work: nat = 0;
     let mut j: usize = 0;
     while j < src.len()
         invariant
+            old(bud).n() >= src@.len(),
+            bud.n() + work == old(bud).n(),
             j <= src@.len(),
             work == j,
             at + src@.len() <= old(dst)@.len() <= usize::MAX,
@@ -201,6 +219,7 @@ pub fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8]) -> (w: Ghost<nat>)
     {
         dst.set(at + j, src[j]);
         j += 1;
+        tick(Tracked(bud), 1);
         proof { work = work + 1; }
     }
     let ghost want = old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len());

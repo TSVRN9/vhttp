@@ -95,6 +95,13 @@ pub open spec fn hs_slot_ok(s: SpecSlot, c: ConnId, timers: Map<ConnId, u64>) ->
     &&& hs_open(s.q) ==> timers.contains_key(c) && timers[c] <= hs_deadline(s.started)
 }
 
+/// Start-up's work, once a process and before the first datagram: the loader's (`loader::load::c_load`: linear in the
+/// arguments and files, and at most quadratic in the key file, whose RSA key and primality certificate are checked), then
+/// the routes and the tables of `MAX_CONNS` cells (the slots, the free ring, the backlog ring, the timers).
+pub open spec fn x_units_boot(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> nat {
+    loader::load::c_load(args, files) + quic::api::cost::x_route_op(0) + 8 * MAX_CONNS as nat + 7
+}
+
 /// The view `boot` leaves: the history `[Start { cfg }]`, no slot, the clock at 0 (`lemma_server_ok_boot`'s start).
 pub open spec fn booted(s: SpecServer) -> bool {
     &&& s.hist == seq![Ev::Start { cfg: s.cfg }]
@@ -144,7 +151,7 @@ pub open spec fn deadline_ok(s: SpecServer, r: Option<u64>) -> bool {
 
 /// The bytes a stretch of units sent: the `Sent` events after `old`'s history.
 pub open spec fn sent_since(old: SpecServer, new: SpecServer) -> nat {
-    sent_bytes(new.hist.subrange(old.hist.len() as int, new.hist.len() as int))
+    sent_dgrams(new.hist.subrange(old.hist.len() as int, new.hist.len() as int))
 }
 
 pub(crate) mod private {
@@ -174,7 +181,7 @@ pub trait Units<'a>: Sized + private::Sealed {
 
     spec fn hist(&self) -> Seq<Ev>;
 
-    /// T8's `n`.
+    /// T8's `n`: the connections held.
     spec fn size(&self) -> nat;
 
     /// T7: the memory of the server's own tables (route, timer index, backlog ring, `recv`'s buffer).
@@ -204,11 +211,19 @@ pub trait Units<'a>: Sized + private::Sealed {
     /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
     /// `key` is the route table's SipHash key (`RouteApi::new`) and `rkey` the Retry token key (`AdmissionApi`), both
     /// drawn by `Server::boot` from `Io::random`; the caller wipes its copies.
-    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], rkey: &[u8; 32], cfg: &'a mut Option<ServerConfig>) -> (r: Result<
-        Self,
-        LoadErr,
-    >)
+    fn boot(
+        args: &[Vec<u8>],
+        files: &[Vec<u8>],
+        key: &[u8; 16],
+        rkey: &[u8; 32],
+        cfg: &'a mut Option<ServerConfig>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: Result<Self, LoadErr>)
+        requires
+            old(b).n() >= x_units_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
+            *old(cfg) is None,
         ensures
+            0 <= old(b).n() - final(b).n() <= x_units_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
             r matches Ok(u) ==> u.view().cfg.retry_key == rkey@,
             r matches Ok(u) ==> u.wf() && booted(u.view()),
             r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is Some,
@@ -379,7 +394,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         requires
             old(self).wf(),
             old(self).view().slots.contains_key(slot),
-            old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).size()),
+            old(b).n() >= x_transmit(MAX_POLLS as nat, old(self).size()),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
@@ -393,7 +408,10 @@ pub trait Units<'a>: Sized + private::Sealed {
             unit_frame(old(self).view(), final(self).view(), Some(slot)),
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             sent_later(old(self).view(), slot, now, final(self).view()),
-            old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).view(), final(self).view()), old(self).size()),
+            old(b).n() - final(b).n() <= x_transmit(
+                sent_since(old(self).view(), final(self).view()),
+                old(self).size(),
+            ),
     ;
 
     /// The earliest timer (`TimerIndex`'s minimum, O(1)).

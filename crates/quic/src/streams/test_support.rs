@@ -5,9 +5,10 @@ verus! {
 impl Streams {
     /// Test support: the nodes in stream `id`'s sending part's teardown slot (D10 (e)).
     #[doc(hidden)]
-    pub fn send_td_len(&self, id: u64) -> (r: Option<usize>)
+    pub fn send_td_len(&self, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<usize>)
         requires
             self.wf(),
+            old(bud).n() >= c_find() + c_swap(),
         ensures
             match self.tx_part(id) {
                 Some(p) => r matches Some(n) && n == p.td_nodes(),
@@ -15,13 +16,13 @@ impl Streams {
             },
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let (found, Ghost(i), _) = self.find(id);
+        let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
         if found {
             proof {
                 lemma_part_at(*self, i as int);
                 assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
             }
-            match &self.entry(id, Ghost(i)).0.send {
+            match &self.entry_b(id, Ghost(i), Tracked(bud)).send {
                 Some(p) => Some(p.td_len()),
                 None => None,
             }

@@ -4,6 +4,7 @@
 //! control (§4).
 use vstd::prelude::*;
 use byteq::budget::{tick, Budget};
+use byteq::drops::spent;
 use byteq::capvec::CapVec;
 use crate::avl::Tree;
 use crate::codes::*;
@@ -393,17 +394,19 @@ impl CryptoStream {
         }
     }
 
-    /// A level that holds nothing has no heap memory.
-    pub proof fn lemma_heap_empty(&self)
+    /// The end of a level that holds nothing.
+    pub fn gone(self)
         requires
             self.wf(),
             self.held_spec() == 0,
             self.td_nodes() == 0,
-        ensures
-            self.heap_bytes() == 0,
     {
-        lemma_store_bytes(*self);
-        assert(crate::avl::seq(self.td) =~= Seq::<(u64, CapVec<u8>)>::empty());
+        proof {
+            crate::avl::lemma_empty(self.td);
+        }
+        let CryptoStream { st, td, .. } = self;
+        st.gone();
+        spent(td);
     }
 
     /// Byte `p` arrived in a CRYPTO frame. `inserted_frames()` also holds `retire`'s record of the bytes
@@ -529,110 +532,6 @@ impl CryptoStream {
             assert(starts(Set::<nat>::empty()) =~= Set::<nat>::empty());
         }
         r
-    }
-
-    /// Nothing buffered, everything below the end read, and `history` kept: what an Initial
-    /// discard leaves, for the end check of RFC 9001 §4.1.3, and what a closed connection leaves
-    /// (TLS reads no more). The store moves to the teardown slot, no byte copied; onto a full slot
-    /// (never met: a level retires once while open, D6) it joins in O(log n), the slot's keys being below the store's.
-    // Own SMT context: under seed 1 the join bound failed once SAT-OPEN's streams ensures joined the module's context (C11).
-    #[verifier::spinoff_prover]
-    pub fn retire(&mut self) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            // A slot holds one store: a level retires onto a full slot only once it holds nothing (`crx_ok`).
-            old(self).td_nodes() > 0 ==> old(self).held_spec() == 0,
-        ensures
-            final(self).wf(),
-            final(self).base_spec() == old(self).end_spec(),
-            final(self).buf_len_spec() == 0,
-            final(self).history() == old(self).history(),
-            forall|p: nat| #[trigger] final(self).received(p) == old(self).received(p),
-            crypto_contiguous(*final(self)) == old(self).end_spec(),
-            final(self).held_spec() == 0,
-            final(self).td_nodes() <= old(self).td_nodes() + old(self).held_spec(),
-            final(self).load() <= old(self).load(),
-            // One join onto the slot (heights at most 126), else O(1).
-            r@ <= crate::avl::c_join2() * 127 + 1,
-    {
-        let ghost mut work: nat = 1;
-        proof {
-            self.lemma_core();
-            self.st.lemma_nodes_le_held();
-            self.st.lemma_wf();
-            lemma_held_span(self.st.view().dom(), self.base as nat, self.hi as nat);
-        }
-        let end = self.hi;
-        let ghost a = *self;
-        let ghost d = Seq::new(end as nat, |_i: int| 0u8);
-        let mut s = Frags::new();
-        core::mem::swap(&mut self.st, &mut s);
-        let t = s.into_tree();
-        let ghost tg = t;
-        if self.td.is_none() {
-            self.td = t;
-        } else {
-            let mut slot: Tree<CapVec<u8>> = None;
-            core::mem::swap(&mut self.td, &mut slot);
-            proof {
-                assert forall|i: int, j: int|
-                    0 <= i < crate::avl::seq(slot).len() && 0 <= j < crate::avl::seq(t).len() implies #[trigger] crate::avl::seq(
-                    slot,
-                )[i].0 < #[trigger] crate::avl::seq(t)[j].0 by {
-                    assert(a.st.view().contains_key(crate::avl::seq(t)[j].0 as nat));
-                }
-                vstd::arithmetic::power2::lemma2_to64_rest();
-            }
-            proof {
-                if slot is Some {
-                    assert(slot->0.h <= 126);
-                }
-                if t is Some {
-                    assert(t->0.h <= 126);
-                }
-            }
-            let (j, Ghost(cj)) = crate::avl::join2(slot, t);
-            proof {
-                work = work + cj;
-            }
-            self.td = j;
-        }
-        self.base = end;
-        self.contig = end;
-        self.ins = Ghost(Seq::<(nat, Seq<u8>)>::empty().push((0nat, d)));
-        proof {
-            let m = rfc_received(self.ins@);
-            lemma_received_push(Seq::<(nat, Seq<u8>)>::empty(), 0, d);
-            assert(rfc_received(Seq::<(nat, Seq<u8>)>::empty()) =~= Map::<nat, u8>::empty());
-            lemma_contiguous_is(m, end as nat);
-            self.st.lemma_wf();
-            self.st.lemma_nodes_le_held();
-            assert(above(m.dom(), end as nat) =~= Set::<nat>::empty());
-            assert(starts(Set::<nat>::empty()) =~= Set::<nat>::empty());
-            let n = crate::avl::seq(a.td).len();
-            assert(crate::avl::seq(self.td) == crate::avl::seq(a.td) + crate::avl::seq(tg));
-            lemma_store_bytes(a);
-            crate::mem::lemma_chunk_bytes_cat(crate::avl::seq(a.td), crate::avl::seq(tg));
-            if a.td is None {
-                assert(crate::avl::seq(a.td) =~= Seq::<(u64, CapVec<u8>)>::empty());
-            }
-            assert forall|i: int| 0 <= i < crate::avl::seq(self.td).len() implies #[trigger] crate::avl::seq(self.td)[i].0
-                < end by {
-                if i < n {
-                    assert(crate::avl::seq(self.td)[i] == crate::avl::seq(a.td)[i]);
-                } else {
-                    assert(crate::avl::seq(self.td)[i] == crate::avl::seq(tg)[i - n]);
-                    assert(a.st.view().contains_key(crate::avl::seq(tg)[i - n].0 as nat));
-                }
-            }
-            assert forall|p: nat| #[trigger] self.received(p) implies m.contains_key(p) by {
-                assert(a.received(p));
-            }
-            if self.end_spec() > 0 {
-                assert(a.received((a.end_spec() - 1) as nat));
-            }
-        }
-        Ghost(work)
     }
 
     /// A CRYPTO frame's `offset` and `data` (`on_crypto_c` without its cost).
@@ -865,75 +764,6 @@ impl CryptoStream {
         Ghost(work)
     }
 
-    /// Moves `min(max, unread)` in-order bytes into the empty `out`, an exact buffer for them; returns its cost
-    /// (`Frags::take_front_c`), linear in the bytes it may take.
-    pub fn read(&mut self, max: u64, out: &mut CapVec<u8>) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            old(out).wf(),
-            old(out)@.len() == 0,
-            old(out).cap() >= crypto_take(*old(self), max),
-        ensures
-            final(self).wf(),
-            final(out).wf(),
-            final(out).cap() == old(out).cap(),
-            final(self).base_spec() == old(self).base_spec() + crypto_take(*old(self), max),
-            final(out)@ == rfc_prefix(
-                rfc_received(old(self).inserted_frames()),
-                old(self).base_spec() + crypto_take(*old(self), max),
-            ).subrange(old(self).base_spec() as int, (old(self).base_spec() + crypto_take(*old(self), max)) as int),
-            final(self).end_spec() == old(self).end_spec(),
-            final(self).inserted_frames() == old(self).inserted_frames(),
-            final(self).history() == old(self).history(),
-            forall|p: nat| #[trigger] final(self).received(p) == old(self).received(p),
-            final(self).held_spec() + crypto_take(*old(self), max) == old(self).held_spec(),
-            final(self).td_nodes() == old(self).td_nodes(),
-            final(self).load() + crypto_take(*old(self), max) == old(self).load(),
-            r@ <= 18 * crypto_take(*old(self), max) + 5608,
-    {
-        proof {
-            self.lemma_core();
-        }
-        let u = self.contig - self.base;
-        let k = if max < u {
-            max
-        } else {
-            u
-        };
-        let ghost a = *self;
-        let (r, Ghost(c)) = self.st.take_front_c(self.base, k, out);
-        proof {
-            if r < a.base + k {
-                assert(a.st.view().contains_key(r as nat));
-            }
-        }
-        self.base = r;
-        proof {
-            let m = rfc_received(self.ins@);
-            assert forall|i: int| 0 <= i < k implies #[trigger] out@[i] == m[(a.base + i) as nat] by {
-                assert(a.st.view().contains_key((a.base + i) as nat));
-            }
-            assert(out@ =~= rfc_prefix(m, (a.base + k) as nat).subrange(a.base as int, a.base + k));
-            self.st.lemma_wf();
-            a.st.lemma_wf();
-            self.st.lemma_nodes_le_held();
-            a.st.lemma_nodes_le_held();
-            lemma_store(self.st.view().dom(), m, r as nat, a.contig as nat);
-            lemma_store(a.st.view().dom(), m, a.base as nat, a.contig as nat);
-            if self.end_spec() > 0 {
-                assert(a.received((a.end_spec() - 1) as nat));
-            }
-            assert(self.st.wf());
-            assert(self.base <= self.contig <= self.hi <= VARINT_MAX);
-            assert(forall|p: nat| #[trigger] self.st.view().contains_key(p) <==> m.contains_key(p) && p >= self.base);
-            assert(forall|p: nat| #[trigger] self.st.view().contains_key(p) ==> self.st.view()[p] == m[p]);
-            assert(self.core());
-            assert(self.hist == a.hist && self.ins == a.ins && self.hi == a.hi);
-            assert(forall|p: nat| #[trigger] self.received(p) == a.received(p));
-        }
-        Ghost(c)
-    }
-
     /// The unread in-order bytes.
     pub fn unread(&self) -> (r: u64)
         requires
@@ -958,51 +788,6 @@ impl CryptoStream {
             r == (self.td_nodes() > 0),
     {
         self.td.is_some()
-    }
-
-    /// Frees part of the teardown slot: at least one node while any remain, at most `B_PUMP` units of work.
-    pub fn free_some(&mut self) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-            old(self).td_nodes() > 0 ==> final(self).td_nodes() < old(self).td_nodes(),
-            final(self).td_nodes() <= old(self).td_nodes(),
-            r@ <= B_PUMP,
-            final(self).base_spec() == old(self).base_spec(),
-            final(self).buf_len_spec() == old(self).buf_len_spec(),
-            final(self).inserted_frames() == old(self).inserted_frames(),
-            final(self).history() == old(self).history(),
-            final(self).held_spec() == old(self).held_spec(),
-            crypto_contiguous(*final(self)) == crypto_contiguous(*old(self)),
-            forall|p: nat| #[trigger] final(self).received(p) == old(self).received(p),
-            old(self).td_nodes() > 0 ==> final(self).load() < old(self).load(),
-            final(self).load() <= old(self).load(),
-    {
-        proof {
-            assert(crate::avl::c_pop() * 127 + 2 <= B_PUMP);
-        }
-        let ghost a = *self;
-        let (_, Ghost(c)) = crate::avl::pop_some(&mut self.td, B_PUMP);
-        proof {
-            assert(self.st == a.st);
-            assert(crate::avl::wf(self.td));
-            assert forall|i: int| 0 <= i < crate::avl::seq(self.td).len() implies #[trigger] crate::avl::seq(self.td)[i].0
-                < self.base by {
-                let n = crate::avl::seq(a.td).len() - crate::avl::seq(self.td).len();
-                assert(crate::avl::seq(self.td)[i] == crate::avl::seq(a.td)[i + n]);
-            }
-            crate::mem::lemma_chunk_bytes_skip(
-                crate::avl::seq(a.td),
-                crate::avl::seq(a.td).len() - crate::avl::seq(self.td).len(),
-            );
-            assert(self.core());
-            assert(self.hist == a.hist && self.ins == a.ins && self.base == a.base && self.hi == a.hi);
-            assert(self.end_spec() == a.end_spec());
-            assert(forall|p: nat| #[trigger] self.received(p) == a.received(p));
-            assert(self.wf());
-        }
-        Ghost(c)
     }
 
     /// The read offset.
@@ -1511,9 +1296,13 @@ proof fn lemma_hist_step(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
 // ---- The budget forms (FD-7 T17, L-QB): twins of the cost carriers above, ticking a `Budget` in place of the `Ghost<nat>`.
 
 impl CryptoStream {
-    /// `retire` on the budget.
+    /// Nothing buffered, everything below the end read, and `history` kept: what an Initial
+    /// discard leaves, for the end check of RFC 9001 §4.1.3, and what a closed connection leaves
+    /// (TLS reads no more). The store moves to the teardown slot, no byte copied; onto a full slot
+    /// (never met: a level retires once while open, D6) it joins in O(log n), the slot's keys being below the store's.
+    // Own SMT context: under seed 1 the join bound failed once SAT-OPEN's streams ensures joined the module's context (C11).
     #[verifier::spinoff_prover]
-    pub fn retire_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+    pub fn retire(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             // A slot holds one store: a level retires onto a full slot only once it holds nothing (`crx_ok`).
@@ -1546,7 +1335,7 @@ impl CryptoStream {
         let t = s.into_tree();
         let ghost tg = t;
         if self.td.is_none() {
-            self.td = t;
+            byteq::drops::refill(&mut self.td, t);
         } else {
             let mut slot: Tree<CapVec<u8>> = None;
             core::mem::swap(&mut self.td, &mut slot);
@@ -1568,7 +1357,7 @@ impl CryptoStream {
                 }
             }
             let j = crate::avl::join2_b(slot, t, Tracked(bud));
-            self.td = j;
+            byteq::drops::refill(&mut self.td, j);
         }
         self.base = end;
         self.contig = end;
@@ -1795,8 +1584,9 @@ impl CryptoStream {
         }
     }
 
-    /// `read` on the budget.
-    pub fn read_b(&mut self, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    /// Moves `min(max, unread)` in-order bytes into the empty `out`, an exact buffer for them; returns its cost
+    /// (`Frags::take_front_c`), linear in the bytes it may take.
+    pub fn read(&mut self, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(out).wf(),
@@ -1831,7 +1621,7 @@ impl CryptoStream {
             u
         };
         let ghost a = *self;
-        let r = self.st.take_front_c_b(self.base, k, out, Tracked(bud));
+        let r = self.st.take_front_c(self.base, k, out, Tracked(bud));
         proof {
             if r < a.base + k {
                 assert(a.st.view().contains_key(r as nat));
@@ -1863,8 +1653,8 @@ impl CryptoStream {
         }
     }
 
-    /// `free_some` on the budget.
-    pub fn free_some_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+    /// Frees part of the teardown slot: at least one node while any remain, at most `B_PUMP` units of work.
+    pub fn free_some(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(bud).n() >= B_PUMP,

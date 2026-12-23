@@ -17,7 +17,7 @@ use crate::conn::RAND_LEN;
 #[cfg(verus_keep_ghost)]
 use crate::crypto_count::{plains_crypto, plains_load};
 #[cfg(verus_keep_ghost)]
-use crate::datagram::plain_wf;
+use crate::datagram::{err_wf, plain_wf};
 use crate::datagram::{OutDatagram, PathId};
 use crate::h3_server_api::*;
 use crate::h3s_glue::*;
@@ -74,7 +74,7 @@ fn open_gen_kp<C: ConnKpApi>(
         plains_crypto(rx@.packets) <= d@.len(),
         d@.len() > crate::aead::MAX_UDP_PAYLOAD ==> plains_crypto(rx@.packets) == 0,
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= 5 * x_conn(0) + x_open_datagram(d@.len()),
 {
     hide(rfc_open_datagram_kp);
@@ -109,7 +109,7 @@ pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tra
         r.0@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
         r.1 as nat == accept_failed(d@, keys.deep_view()),
         forall|i: int| 0 <= i < r.0.packets.len() ==> plain_wf(#[trigger] r.0.packets@[i]@),
-        r.0.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        r.0.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= x_open_datagram(d@.len()),
         old(b).n() - final(b).n() <= x_open_work(d@.len()),
 {
@@ -185,20 +185,14 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
         proof {
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
-            assert(c_h3s_byte() * (d@.len() as nat + 1) == 0x10_0000 * d@.len() + 0x10_0000) by (nonlinear_arith)
+            assert(c_h3s_byte() * (d@.len() as nat + 1) == 0x8000 * d@.len() + 0x8000) by (nonlinear_arith)
                 requires
-                    c_h3s_byte() == 0x10_0000,
+                    c_h3s_byte() == 0x8000,
             ;
             reveal(h3s_step_refeed_kp);
         }
         let ghost c0 = self.conn.view();
-        let (hdr, Ghost(w)) = refeed_gate(&self.conn, d, Tracked(b));
-        // the header's parse, `c_header(d)`
-        tick(Tracked(b), 24);
-        if d.len() > 0 {
-            tick(Tracked(b), d.len() as u64);
-        }
-        assert(w <= d.len() + 24);
+        let hdr = refeed_gate(&self.conn, d, Tracked(b));
         let hdr = match hdr {
             Some(h) => h,
             None => return,

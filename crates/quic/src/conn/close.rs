@@ -1,5 +1,6 @@
 //! Discard and close.
 
+use byteq::list::copied;
 use super::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -48,14 +49,15 @@ impl Connection {
     //# all connection state.
     /// N8: a Closed connection's 1-RTT receive ranges (at most `MAX_ACK_RANGES` pairs, one buffer) and its undelivered
     /// stream events (its streams are gone, so nothing reads them) are dropped, as quinn and quiche drop a connection's
-    /// state when its draining ends; the received history stays (CACK-R1). The events' reservation stays. Its
-    /// O(`c_one_rtt_retire`) drop is charged by its callers (`discard_closed_body`'s work, `_b`'s tick).
+    /// state when its draining ends; the received history stays (CACK-R1). The events' reservation stays.
     #[verifier::spinoff_prover]
-    pub(super) fn retire_one_rtt(&mut self)
+    pub(super) fn retire_one_rtt(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).phase_spec() is Closed,
+            old(bud).n() >= c_one_rtt_retire(),
         ensures
+            old(bud).n() - final(bud).n() <= c_one_rtt_retire(),
             *final(self) == (Connection { recv_1: final(self).recv_1, events: final(self).events, ..*old(self) }),
             final(self).wf(),
             final(self).recv_1.range_count() == 0,
@@ -68,15 +70,14 @@ impl Connection {
             reveal(Connection::phase_spec);
             reveal(parts::wf_ev);
         }
-        self.recv_1.restart(PacketKind::OneRtt);
-        // Not `clear`: the cost-charge gate matches calls by name (RangeSet::clear is a cost fn).
-        self.events.truncate(0);
+        self.recv_1.restart(PacketKind::OneRtt, Tracked(bud));
+        self.events.clear(Tracked(bud));
         proof {
             assert(self.streams is None);
             assert(event_views(self.events@) =~= Seq::<SpecStreamEvent>::empty());
             assert(crate::streams::sev_bytes(Seq::<SpecStreamEvent>::empty()) == 0);
             assert(crate::streams::ev_bytes(self.events@) == 0);
-            assert(parts::wf_ev(self.streams, self.dead, self.events@, self.peer_tp is None));
+            assert(parts::wf_ev(self.streams, self.dead, self.events@, self.peer_tp is None, self.complete));
         }
     }
 
@@ -241,16 +242,18 @@ impl Connection {
     {
         let now = self.now;
         let none: Vec<u8> = Vec::new();
-        self.close_body(code, false, none.as_slice(), now);
+        self.close_body(code, false, none, now);
     }
 
     /// Enters the closing state (the first error wins, §11.1) and drops the streams.
-    pub fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64)
+    pub fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= 65,
             old(self).wf(),
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            old(bud).n() - final(bud).n() <= 65,
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
@@ -264,7 +267,14 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost o = *self;
-            self.close_body(code, app, reason, now);
+            // Reason phrases are cut to 64 bytes.
+            let k = if reason.len() > 64 { 64 } else { reason.len() };
+            let cut = copied(slice_subrange(reason, 0, k), Tracked(bud));
+            proof {
+                assert(cut@ =~= reason_cap(reason@));
+                assert(reason_cap(cut@) =~= cut@);
+            }
+            self.close_body(code, app, cut, now);
             proof {
                 Connection::lemma_conn_opened(o, *self);
             }
@@ -277,8 +287,9 @@ impl Connection {
     //# An endpoint enters the closing state after initiating an immediate
     //# close.
     #[verifier::spinoff_prover]
-    pub(super) fn close_body(&mut self, code: u64, app: bool, reason: &[u8], now: u64)
+    pub(super) fn close_body(&mut self, code: u64, app: bool, reason: Vec<u8>, now: u64)
         requires
+            reason@.len() <= 64,
             old(self).wf(),
             old(self).settled(),
             code <= VARINT_MAX,
@@ -331,8 +342,9 @@ impl Connection {
     /// `close_body`'s clock and lifecycle step (split for the rlimit): `now` moves forward, then the lifecycle
     /// enters Closing (`Lifecycle::enter_closing`'s contract at the new `now`); nothing else moves.
     #[verifier::spinoff_prover]
-    fn close_enter(&mut self, code: u64, app: bool, reason: &[u8], now: u64, pto: u64)
+    fn close_enter(&mut self, code: u64, app: bool, reason: Vec<u8>, now: u64, pto: u64)
         requires
+            reason@.len() <= 64,
             old(self).lc.wf(),
             code <= VARINT_MAX,
         ensures
@@ -424,6 +436,48 @@ impl Connection {
         pto_max(self.rs_view()->0, crate::api_spec::evict::slots(self.paths.ids()), self.peer_mad_spec())
     }
 
+    /// The first `i` paths' longest PTO.
+    spec fn pto_to(&self, mad: u64, i: int) -> u64 {
+        let ids = slots(self.paths.ids());
+        pto_max(self.rs.view(), ids.take(if i <= ids.len() { i } else { ids.len() as int }), mad)
+    }
+
+    /// `pto`'s step at path `i`, if there is one: at most four paths, so the walk is written out.
+    fn pto_at(&self, mad: u64, i: usize, m: u64) -> (r: u64)
+        requires
+            self.wf(),
+            i < 4,
+            mad == self.peer_mad_spec(),
+            m == self.pto_to(mad, i as int),
+        ensures
+            r == self.pto_to(mad, i + 1),
+    {
+        proof {
+            reveal(parts::wf_parts);
+            reveal(parts::wf_pn);
+            self.paths.lemma_wf();
+            self.rs.lemma_wf();
+        }
+        if i >= self.paths.len() {
+            return m;
+        }
+        let q = slot_of(self.paths.id_at(i));
+        proof {
+            let ids = slots(self.paths.ids());
+            assert(ids[i as int] == q);
+            assert(ids.contains(q));
+            assert(ids.take(i + 1).drop_last() =~= ids.take(i as int));
+            assert(ids.take(i + 1).last() == q);
+            reveal(pto_max);
+        }
+        let p = self.rs.rec().timer_core(PacketKind::OneRtt, q, mad).3;
+        if p > m {
+            p
+        } else {
+            m
+        }
+    }
+
     /// The current 1-RTT probe timeout. On `rs`, a loop over the paths (at most `MAX_PATHS`).
     #[verifier::spinoff_prover]
     pub(super) fn pto(&self) -> (r: u64)
@@ -438,55 +492,20 @@ impl Connection {
             self.paths.lemma_wf();
         }
         let mad = self.peer_mad();
-        let rs = &self.rs;
-        {
-            {
-                let ghost v = rs.view();
-                let ghost ids = slots(self.paths.ids());
-                proof {
-                    rs.lemma_wf();
-                    assert(ids.take(0) =~= Seq::<PathId>::empty());
-                    reveal(pto_max);
-                }
-                let n = self.paths.len();
-                let mut m: u64 = 0;
-                let mut i: usize = 0;
-                while i < n
-                    invariant
-                        self.wf(),
-                        rs.wf(),
-                        v == rs.view(),
-                        ids == slots(self.paths.ids()),
-                        n == ids.len(),
-                        i <= n,
-                        mad == self.peer_mad_spec(),
-                        forall|q: PathId| #[trigger] ids.contains(q) ==> v.rtt.contains_key(q),
-                        m == pto_max(v, ids.take(i as int), mad),
-                    decreases n - i,
-                {
-                    assert(self.paths.wf()) by {
-                        reveal(parts::wf_parts);
-                    }
-                    let q = slot_of(self.paths.id_at(i));
-                    proof {
-                        assert(ids[i as int] == q);
-                        assert(ids.contains(q));
-                        assert(ids.take(i + 1).drop_last() =~= ids.take(i as int));
-                        assert(ids.take(i + 1).last() == q);
-                        reveal(pto_max);
-                    }
-                    let p = rs.rec().timer_core(PacketKind::OneRtt, q, mad).3;
-                    if p > m {
-                        m = p;
-                    }
-                    i = i + 1;
-                }
-                proof {
-                    assert(ids.take(n as int) =~= ids);
-                }
-                m
-            }
+        proof {
+            self.rs.lemma_wf();
+            assert(slots(self.paths.ids()).take(0) =~= Seq::<PathId>::empty());
+            reveal(pto_max);
         }
+        let m = self.pto_at(mad, 0, 0);
+        let m = self.pto_at(mad, 1, m);
+        let m = self.pto_at(mad, 2, m);
+        let m = self.pto_at(mad, 3, m);
+        proof {
+            let ids = slots(self.paths.ids());
+            assert(ids.take(ids.len() as int) =~= ids);
+        }
+        m
     }
 
     /// `pto_spec` at least the granularity (RFC 9002 §6.2.1's kGranularity floor).
@@ -652,12 +671,12 @@ impl Connection {
                 self.live_i = false;
                 // Retired at its end, which the glue still checks (RFC 9001 §4.1.3); the store goes to
                 // the teardown slot, freed by `free_teardown`.
-                self.crx_i.retire_b(Tracked(bud));
+                self.crx_i.retire(Tracked(bud));
                 // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
-                self.ctx_i.retire_b(Tracked(bud));
-                self.recv_i.restart(k);
+                self.ctx_i.retire(Tracked(bud));
+                self.recv_i.restart(k, Tracked(bud));
                 let ghost l0 = self.cid_updates@;
-                self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
+                self.cid_updates.push(CidUpdate::Remove(copied(self.ids.odcid(), Tracked(bud))));
                 proof {
                     lemma_adds_push(l0, self.cid_updates@.last());
                     assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
@@ -671,9 +690,9 @@ impl Connection {
                     return;
                 }
                 self.live_h = false;
-                self.crx_h.retire_b(Tracked(bud));
-                self.ctx_h.retire_b(Tracked(bud));
-                self.recv_h.restart(k);
+                self.crx_h.retire(Tracked(bud));
+                self.ctx_h.retire(Tracked(bud));
+                self.recv_h.restart(k, Tracked(bud));
             },
             PacketKind::OneRtt => {},
         }

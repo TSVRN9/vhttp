@@ -1,3 +1,5 @@
+use vstd::prelude::Tracked;
+use byteq::list::List;
 use quic::codes::*;
 use quic::frame::Frame;
 use quic::recv_stream::StreamEvent;
@@ -34,20 +36,20 @@ fn D(id: u64, d: &[u8], fin: bool) -> StreamEvent {
 }
 
 fn fresh() -> Streams {
-    Streams::new(&local(), &peer())
+    Streams::new(&local(), &peer(), Tracked::assume_new())
 }
 
 fn with(l: &TransportParams, p: &TransportParams) -> Streams {
-    Streams::new(l, p)
+    Streams::new(l, p, Tracked::assume_new())
 }
 
 /// One frame into `s`, returning the result and the events it pushed, which the application takes at once
 /// (EVCAP-R3/R4: a queued event gates the stream's next delivery and holds its entry).
 fn feed(s: &mut Streams, f: Frame) -> (Result<(), u64>, Vec<StreamEvent>) {
-    let mut ev = Vec::new();
-    let r = s.on_frame(&f, &mut ev).0;
-    s.on_polled_all(&ev);
-    (r, ev)
+    let mut ev = byteq::list::List::new();
+    let r = s.on_frame(&f, &mut ev, Tracked::assume_new());
+    s.on_polled_all(&ev, Tracked::assume_new());
+    (r, ev.into_vec())
 }
 
 #[test]
@@ -59,16 +61,16 @@ fn stream_data_to_events() {
 #[test]
 fn out_of_order_frames() {
     let mut s = fresh();
-    let mut ev = Vec::new();
-    assert_eq!(s.on_frame(&S(4, 3, b"lo", true), &mut ev).0, Ok(()));
-    assert_eq!(s.on_frame(&S(4, 0, b"hel", false), &mut ev).0, Ok(()));
+    let mut ev = byteq::list::List::new();
+    assert_eq!(s.on_frame(&S(4, 3, b"lo", true), &mut ev, Tracked::assume_new()), Ok(()));
+    assert_eq!(s.on_frame(&S(4, 0, b"hel", false), &mut ev, Tracked::assume_new()), Ok(()));
     // A frame delivers at most its own length (D12); the rest waits in the queue (D13).
     assert_eq!(ev, vec![D(4, b"hel", false)]);
     // EVCAP-R4: the rest waits until the application took `hel`.
     assert!(!s.stream_backlog());
-    s.on_polled_all(&ev);
+    s.on_polled_all(&ev, Tracked::assume_new());
     assert!(s.stream_backlog());
-    let _ = s.deliver_some(4096, &mut ev);
+    let _ = s.deliver_some(4096, &mut ev, Tracked::assume_new());
     assert_eq!(ev, vec![D(4, b"hel", false), D(4, b"lo", true)]);
     assert!(!s.stream_backlog());
 }
@@ -83,7 +85,7 @@ fn fin_only_frame_removes_in_that_call() {
     assert_eq!(feed(&mut s, S(2, 100, b"", true)), (Ok(()), vec![D(2, b"", true)]));
     assert_eq!(s.open_streams(), 1);
     assert!(!s.stream_backlog());
-    s.release(2);
+    s.release(2, Tracked::assume_new());
     assert_eq!(s.open_streams(), 0);
 }
 
@@ -100,12 +102,12 @@ fn reset_after_queued_dropped_on_pop() {
     let rst = Frame::ResetStream { stream_id: 2, error_code: 7, final_size: 10 };
     assert_eq!(feed(&mut s, rst), (Ok(()), vec![StreamEvent::Reset { id: 2, code: 7 }]));
     assert_eq!(s.open_streams(), 1);
-    let mut ev = Vec::new();
-    let _ = s.deliver_some(4096, &mut ev);
+    let mut ev = byteq::list::List::new();
+    let _ = s.deliver_some(4096, &mut ev, Tracked::assume_new());
     assert_eq!(ev, vec![]);
     assert_eq!(s.open_streams(), 1);
     assert!(!s.stream_backlog());
-    s.release(2);
+    s.release(2, Tracked::assume_new());
     assert_eq!(s.open_streams(), 0);
 }
 
@@ -146,10 +148,10 @@ fn stream_limit() {
 #[test]
 fn implicit_open() {
     let mut s = fresh();
-    let mut ev = Vec::new();
-    assert_eq!(s.on_frame(&S(8, 0, b"x", false), &mut ev).0, Ok(()));
+    let mut ev = byteq::list::List::new();
+    assert_eq!(s.on_frame(&S(8, 0, b"x", false), &mut ev, Tracked::assume_new()), Ok(()));
     let f = Frame::ResetStream { stream_id: 0, error_code: 5, final_size: 0 };
-    assert_eq!(s.on_frame(&f, &mut ev).0, Ok(()));
+    assert_eq!(s.on_frame(&f, &mut ev, Tracked::assume_new()), Ok(()));
     assert_eq!(ev, vec![D(8, b"x", false), StreamEvent::Reset { id: 0, code: 5 }]);
 }
 
@@ -158,7 +160,7 @@ fn closed_stream_ignored() {
     let mut s = fresh();
     assert_eq!(feed(&mut s, S(2, 0, b"a", true)), (Ok(()), vec![D(2, b"a", true)]));
     assert_eq!(s.open_streams(), 1);
-    s.release(2);
+    s.release(2, Tracked::assume_new());
     assert_eq!(s.open_streams(), 0);
     assert_eq!(feed(&mut s, S(2, 0, b"a", true)), (Ok(()), vec![]));
     assert_eq!(feed(&mut s, S(2, 0, b"ab", true)), (Ok(()), vec![]));
@@ -199,10 +201,10 @@ fn stop_sending_unopened() {
     let f = Frame::StopSending { stream_id: 1, error_code: 0 };
     assert_eq!(feed(&mut s, f).0, Err(STREAM_STATE_ERROR));
     let mut s = fresh();
-    let mut ev = Vec::new();
-    assert_eq!(s.on_frame(&Frame::StopSending { stream_id: 0, error_code: 7 }, &mut ev).0, Ok(()));
+    let mut ev = byteq::list::List::new();
+    assert_eq!(s.on_frame(&Frame::StopSending { stream_id: 0, error_code: 7 }, &mut ev, Tracked::assume_new()), Ok(()));
     assert_eq!(ev, vec![StreamEvent::StopSending { id: 0, code: 7 }]);
-    assert_eq!(s.on_frame(&S(0, 0, b"GET", true), &mut ev).0, Ok(()));
+    assert_eq!(s.on_frame(&S(0, 0, b"GET", true), &mut ev, Tracked::assume_new()), Ok(()));
     assert_eq!(ev, vec![StreamEvent::StopSending { id: 0, code: 7 }, D(0, b"GET", true)]);
 }
 

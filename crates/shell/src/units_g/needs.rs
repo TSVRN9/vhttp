@@ -4,7 +4,7 @@
 //! trusted, and once `QuicServerApi` states an item, the item leaves this trait and `UnitsG` takes it from there.
 //!
 //! Items (each with the clause wanted; the report's batch cites the RFC or rule):
-//! - N1-N5 (`is_closed`, `is_established`, `is_droppable`, `lemma_wf`'s bounds on `qs_events` and on the CID update
+//! - N1-N5 (`is_closed`, `is_established`, `is_droppable`, `lemma_wf`'s bound on the CID update
 //!   log) are `QuicServerApi`'s since phase-sc 14049c99 and left this trait; the poll's bound follows from N11 (a poll
 //!   returns its log) and `lemma_wf`'s. N6 (`ev.len() <= qs_ev_cap()` in each event-returning step relation) and N8
 //!   (`quictls::api::lemma_drained_droppable`) are `QuicServerApi`'s since phase-sc 287a2624 (NEEDS-2).
@@ -34,7 +34,7 @@ use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{qs_events, qs_poll_cids_step, x_qs_call, polled_out};
+use quictls::api::{qs_poll_cids_step, x_qs_call, polled_out};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{log_fresh, route_fold, route_valid};
 #[allow(unused_imports)]
@@ -46,10 +46,6 @@ use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 
 verus! {
-
-/// The held events' load at a call (`qs_events`), `QuicServerApi::lemma_wf`'s `qs_events_cap`: one unit per event
-/// (`EV_CAP`, 336) and their data bytes (`EV_DATA_CAP`, 0x10_0000).
-pub const QS_EVENTS_CAP: u64 = 0x10_0150;
 
 /// The CID log one poll takes, at most `CID_UPDATES_CAP` (`QuicServerApi::lemma_wf`).
 pub const UPDATES_CAP: u64 = 34;

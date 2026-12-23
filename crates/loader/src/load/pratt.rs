@@ -31,6 +31,8 @@ use vstd::arithmetic::power::*;
 use crate::load::pem::forget;
 use crate::load::pkcs8::copy_at;
 #[allow(unused_imports)]
+use byteq::budget::{tick, Budget};
+use byteq::drops::emptied;
 use byteq::wipe::*;
 use vstd::prelude::*;
 
@@ -391,6 +393,50 @@ pub open spec fn rsum(v: Seq<(u64, u64)>) -> int
     }
 }
 
+/// A prefix's total is nonnegative and no larger than all of it.
+pub proof fn lemma_rsum_upto(v: Seq<(u64, u64)>, i: int, len: nat)
+    requires
+        rs_ok(v, len),
+        0 <= i <= v.len(),
+    ensures
+        0 <= rsum(v.take(i)) <= rsum(v),
+    decreases v.len(),
+{
+    if i < v.len() {
+        let u = v.drop_last();
+        assert(rs_ok(u, len)) by {
+            assert forall|j: int| 0 <= j < u.len() implies (#[trigger] u[j]).0 <= u[j].1 && u[j].1 <= len by {
+                assert(u[j] == v[j]);
+            }
+        }
+        lemma_rsum_upto(u, i, len);
+        assert(u.take(i) =~= v.take(i));
+        assert(v.last() == v[v.len() - 1]);
+    } else {
+        assert(v.take(i) =~= v);
+        lemma_rsum_nonneg(v, len);
+    }
+}
+
+/// The fill's work through the nodes `..i` and the factors `..j` is at most all of it, and one unit per node and
+/// factor is part of it.
+proof fn lemma_fill_upto(l: KcLay, len: nat, i: int, j: int)
+    requires
+        kc_lay_wf(l, len),
+        0 <= i <= l.nq@.len(),
+        0 <= j <= l.fr@.len(),
+    ensures
+        i + rsum(l.nq@.take(i)) + rsum(l.na@.take(i)) <= nsz(l.nq@, l.na@),
+        j + rsum(l.fr@.take(j)) + rsum(l.fc@.take(j)) <= fsz(l.fr@, l.fc@),
+        nsz(l.nq@, l.na@) >= l.nq@.len(),
+        fsz(l.fr@, l.fc@) >= l.fr@.len(),
+{
+    lemma_rsum_upto(l.nq@, i, len);
+    lemma_rsum_upto(l.na@, i, len);
+    lemma_rsum_upto(l.fr@, j, len);
+    lemma_rsum_upto(l.fc@, j, len);
+}
+
 pub proof fn lemma_rsum_push(v: Seq<(u64, u64)>, x: (u64, u64))
     ensures
         rsum(v.push(x)) == rsum(v) + x.1 - x.0,
@@ -595,8 +641,10 @@ fn lay_factors(
     fr: &mut Vec<(u64, u64)>,
     fx: &mut Vec<(u64, u64)>,
     fc: &mut Vec<(u64, u64)>,
-) -> (r: (bool, Ghost<nat>))
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: bool)
     requires
+        old(bud).n() >= end - i,
         sh@ == spec_shape(b),
         i <= end,
         end as nat == top_end(sk, b.len()),
@@ -610,16 +658,16 @@ fn lay_factors(
         final(fr)@.subrange(0, old(fr)@.len() as int) == old(fr)@,
         final(fx)@.subrange(0, old(fr)@.len() as int) == old(fx)@,
         final(fc)@.subrange(0, old(fr)@.len() as int) == old(fc)@,
-        r.1@ <= end - i,
-        r.0 ==> fsz(final(fr)@, final(fc)@) - fsz(old(fr)@, old(fc)@) <= end - i,
-        r.0 ==> spec_factors(b, i as int, end as int) == Some(
+        0 <= old(bud).n() - final(bud).n() <= end - i,
+        r ==> fsz(final(fr)@, final(fc)@) - fsz(old(fr)@, old(fc)@) <= end - i,
+        r ==> spec_factors(b, i as int, end as int) == Some(
             fl_view(b, final(fr)@, final(fx)@, final(fc)@).subrange(old(fr)@.len() as int, final(fr)@.len() as int),
         ),
-        !r.0 ==> spec_factors(b, i as int, end as int) is None,
+        !r ==> spec_factors(b, i as int, end as int) is None,
 {
     let ghost (fr0, fx0, fc0) = (fr@, fx@, fc@);
     let ghost l0 = fr@.len() as int;
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let mut k = i;
     proof {
         assert(fl_view(b, fr@, fx@, fc@).subrange(l0, l0) =~= Seq::<SpecFactor>::empty());
@@ -648,7 +696,9 @@ fn lay_factors(
             fr@.subrange(0, l0) == fr0,
             fx@.subrange(0, l0) == fx0,
             fc@.subrange(0, l0) == fc0,
-            work <= k - i,
+            b0 == old(bud).n(),
+            b0 >= end - i,
+            0 <= b0 - bud.n() <= k - i,
             fsz(fr@, fc@) - fsz(fr0, fc0) <= k - i,
             spec_factors(b, i as int, end as int) == match spec_factors(b, k as int, end as int) {
                 None => None,
@@ -656,11 +706,9 @@ fn lay_factors(
             },
         decreases end - k,
     {
-        proof {
-            work = work + 1;
-        }
+        tick(Tracked(bud), 1);
         let Some((r, x, c, j)) = lay_factor(sh, k, end, Ghost(b), Ghost(sk)) else {
-            return (false, Ghost(work));
+            return false;
         };
         let ghost (fr1, fx1, fc1) = (fr@, fx@, fc@);
         let ghost v0 = fl_view(b, fr1, fx1, fc1).subrange(l0, fr1.len() as int);
@@ -710,7 +758,7 @@ fn lay_factors(
             fc@,
         ).subrange(l0, fr@.len() as int));
     }
-    (true, Ghost(work))
+    true
 }
 
 /// A Node at a tag `i` inside its container (depth 2), from the shape: its prime's and witness's ranges and end, its
@@ -724,8 +772,10 @@ fn lay_node(
     fr: &mut Vec<(u64, u64)>,
     fx: &mut Vec<(u64, u64)>,
     fc: &mut Vec<(u64, u64)>,
-) -> (r: (Option<((u64, u64), (u64, u64), usize)>, Ghost<nat>))
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: Option<((u64, u64), (u64, u64), usize)>)
     requires
+        old(bud).n() >= top - i,
         sh@ == spec_shape(b),
         i < top,
         top as nat == top_end(sk, b.len()),
@@ -739,8 +789,8 @@ fn lay_node(
         final(fr)@.subrange(0, old(fr)@.len() as int) == old(fr)@,
         final(fx)@.subrange(0, old(fr)@.len() as int) == old(fx)@,
         final(fc)@.subrange(0, old(fr)@.len() as int) == old(fc)@,
-        r.1@ <= top - i,
-        match r.0 {
+        0 <= old(bud).n() - final(bud).n() <= top - i,
+        match r {
             None => match spec_node(b, i as int) {
                 None => true,
                 Some((n, j)) => j > top,
@@ -762,7 +812,7 @@ fn lay_node(
                 &&& i < j <= top
                 &&& j < top ==> at_tag(tstate(b, j as nat), sk)
                 &&& q.0 <= q.1 <= b.len() && a.0 <= a.1 <= b.len()
-                &&& r.1@ <= j - i
+                &&& old(bud).n() - final(bud).n() <= j - i
                 &&& 1 + (q.1 - q.0) + (a.1 - a.0) + fsz(final(fr)@, final(fc)@) - fsz(old(fr)@, old(fc)@) <= j - i
             },
         },
@@ -783,35 +833,34 @@ fn lay_node(
         assert(fc@.subrange(0, fr@.len() as int) =~= fc@);
     }
     let Some((s, e)) = lay_expect_at(sh, i, 0x30, top, Ghost(b), Ghost(sk)) else {
-        return (None, Ghost(0));
+        return None;
     };
     let ghost s3 = sk.push(e as nat);
     proof {
         lemma_adv(b, s as int);
     }
     let Some((m1, p1)) = lay_pint(sh, s, e, Ghost(b), Ghost(s3)) else {
-        return (None, Ghost(0));
+        return None;
     };
     proof {
         lemma_adv(b, p1 as int);
     }
     let Some((m2, p2)) = lay_pint(sh, p1, e, Ghost(b), Ghost(s3)) else {
-        return (None, Ghost(0));
+        return None;
     };
     proof {
         lemma_adv(b, p2 as int);
     }
     let Some((fs_s, fs_e)) = lay_expect_at(sh, p2, 0x30, e, Ghost(b), Ghost(s3)) else {
-        return (None, Ghost(0));
+        return None;
     };
     if fs_e != e {
-        return (None, Ghost(0));
+        return None;
     }
-    let (ok, Ghost(w)) = lay_factors(sh, fs_s, fs_e, Ghost(b), Ghost(s3.push(fs_e as nat)), fr, fx, fc);
-    if !ok {
-        return (None, Ghost(w));
+    if !lay_factors(sh, fs_s, fs_e, Ghost(b), Ghost(s3.push(fs_e as nat)), fr, fx, fc, Tracked(bud)) {
+        return None;
     }
-    (Some(((m1 as u64, p1 as u64), (m2 as u64, p2 as u64), e)), Ghost(w))
+    Some(((m1 as u64, p1 as u64), (m2 as u64, p2 as u64), e))
 }
 
 /// Nodes appended after their factors keep the earlier nodes' views.
@@ -856,11 +905,9 @@ proof fn lemma_nl_push(
 }
 
 /// The Nodes filling `[i, end)` (depth 2), from the shape: their layout.
-fn lay_nodes(sh: &[u8], i: usize, end: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: (
-    Option<(Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>)>,
-    Ghost<nat>,
-))
+fn lay_nodes(sh: &[u8], i: usize, end: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>)>)
     requires
+        old(bud).n() >= 2 * (end - i),
         sh@ == spec_shape(b),
         i <= end,
         end as nat == top_end(sk, b.len()),
@@ -868,8 +915,8 @@ fn lay_nodes(sh: &[u8], i: usize, end: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk
         i < end ==> at_tag(tstate(b, i as nat), sk),
         sk.len() == 2,
     ensures
-        r.1@ <= 2 * (end - i),
-        match r.0 {
+        0 <= old(bud).n() - final(bud).n() <= 2 * (end - i),
+        match r {
             None => spec_nodes(b, i as int, end as int) is None,
             Some((nq, na, nf, fr, fx, fc)) => {
                 &&& nsz(nq@, na@) + fsz(fr@, fc@) <= end - i
@@ -885,7 +932,7 @@ fn lay_nodes(sh: &[u8], i: usize, end: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk
     let mut fr: Vec<(u64, u64)> = Vec::new();
     let mut fx: Vec<(u64, u64)> = Vec::new();
     let mut fc: Vec<(u64, u64)> = Vec::new();
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let mut k = i;
     proof {
         assert(nl_view(b, nq@, na@, nf@, fl_view(b, fr@, fx@, fc@)) =~= Seq::<SpecNode>::empty());
@@ -906,7 +953,9 @@ fn lay_nodes(sh: &[u8], i: usize, end: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk
             sk.len() == 2,
             fl_wf(fr@, fx@, fc@, b.len()),
             nl_wf(nq@, na@, nf@, b.len(), fr@.len()),
-            work <= 2 * (k - i),
+            b0 == old(bud).n(),
+            b0 >= 2 * (end - i),
+            0 <= b0 - bud.n() <= 2 * (k - i),
             nsz(nq@, na@) + fsz(fr@, fc@) <= k - i,
             spec_nodes(b, i as int, end as int) == match spec_nodes(b, k as int, end as int) {
                 None => None,
@@ -917,12 +966,9 @@ fn lay_nodes(sh: &[u8], i: usize, end: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk
         let ghost (nq1, na1, nf1, fr1, fx1, fc1) = (nq@, na@, nf@, fr@, fx@, fc@);
         let ghost fsv = fl_view(b, fr1, fx1, fc1);
         let s0 = fr.len();
-        let (nd, Ghost(w)) = lay_node(sh, k, end, Ghost(b), Ghost(sk), &mut fr, &mut fx, &mut fc);
-        proof {
-            work = work + 1 + w;
-        }
-        let Some((q, a, j)) = nd else {
-            return (None, Ghost(work));
+        tick(Tracked(bud), 1);
+        let Some((q, a, j)) = lay_node(sh, k, end, Ghost(b), Ghost(sk), &mut fr, &mut fx, &mut fc, Tracked(bud)) else {
+            return None;
         };
         let s1 = fr.len();
         let ghost fsv2 = fl_view(b, fr@, fx@, fc@);
@@ -967,16 +1013,17 @@ fn lay_nodes(sh: &[u8], i: usize, end: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk
         let v = nl_view(b, nq@, na@, nf@, fl_view(b, fr@, fx@, fc@));
         assert(v + Seq::<SpecNode>::empty() =~= v);
     }
-    (Some((nq, na, nf, fr, fx, fc)), Ghost(work))
+    Some((nq, na, nf, fr, fx, fc))
 }
 
 /// The RsaKeyCertificate that is all of `b`, read from its shape `sh` (the parse branches on `sh` only): its layout.
-pub fn key_cert_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: (Option<KcLay>, Ghost<nat>))
+pub fn key_cert_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<KcLay>)
     requires
+        old(bud).n() >= 2 * b.len(),
         sh@ == spec_shape(b),
     ensures
-        r.1@ <= 2 * b.len(),
-        match r.0 {
+        0 <= old(bud).n() - final(bud).n() <= 2 * b.len(),
+        match r {
             None => spec_key_cert(b) is None,
             Some(l) => kc_lay_wf(l, b.len()) && spec_key_cert(b) == Some(kc_lay_view(l, b)) && c_key_cert_fill(l)
                 <= b.len(),
@@ -990,36 +1037,35 @@ pub fn key_cert_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: (Option<KcLay>, 
     }
     let ghost s0k = Seq::<nat>::empty();
     let Some((s, e)) = lay_expect_at(sh, 0, 0x30, len, Ghost(b), Ghost(s0k)) else {
-        return (None, Ghost(0));
+        return None;
     };
     if e != len {
-        return (None, Ghost(0));
+        return None;
     }
     let ghost s1 = s0k.push(e as nat);
     proof {
         lemma_adv(b, s as int);
     }
     let Some((m1, p1)) = lay_pint(sh, s, e, Ghost(b), Ghost(s1)) else {
-        return (None, Ghost(0));
+        return None;
     };
     proof {
         lemma_adv(b, p1 as int);
     }
     let Some((m2, p2)) = lay_pint(sh, p1, e, Ghost(b), Ghost(s1)) else {
-        return (None, Ghost(0));
+        return None;
     };
     proof {
         lemma_adv(b, p2 as int);
     }
     let Some((ns, ne)) = lay_expect_at(sh, p2, 0x30, e, Ghost(b), Ghost(s1)) else {
-        return (None, Ghost(0));
+        return None;
     };
     if ne != e {
-        return (None, Ghost(0));
+        return None;
     }
-    let (nl, Ghost(w)) = lay_nodes(sh, ns, ne, Ghost(b), Ghost(s1.push(ne as nat)));
-    let Some((nq, na, nf, fr, fx, fc)) = nl else {
-        return (None, Ghost(w));
+    let Some((nq, na, nf, fr, fx, fc)) = lay_nodes(sh, ns, ne, Ghost(b), Ghost(s1.push(ne as nat)), Tracked(bud)) else {
+        return None;
     };
     let l = KcLay { kp: (m1 as u64, p1 as u64), kq: (m2 as u64, p2 as u64), nq, na, nf, fr, fx, fc };
     proof {
@@ -1036,26 +1082,25 @@ pub fn key_cert_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: (Option<KcLay>, 
         assert(c_key_cert_fill(l) == nsz(l.nq@, l.na@) + fsz(l.fr@, l.fc@) + (l.kp.1 - l.kp.0) + (l.kq.1 - l.kq.0));
         assert(c_key_cert_fill(l) <= b.len());
     }
-    (Some(l), Ghost(w))
+    Some(l)
 }
 
 /// `b[s..e]` into the empty `v`, allocated at its length: a buffer that grows frees copies `forget_cert` cannot reach
 /// (tr-43). CT: the octets are only moved.
 #[ct::secret(b, v)]
 #[ct::public(s, e)]
-fn fill_at(v: &mut Vec<u8>, b: &[u8], s: u64, e: u64) -> (w: Ghost<nat>)
+fn fill_at(v: &mut Vec<u8>, b: &[u8], s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>)
     requires
+        old(bud).n() >= e - s,
         s <= e <= b@.len(),
         old(v)@.len() == 0,
     ensures
         final(v)@ == b@.subrange(s as int, e as int),
-        w@ == e - s,
+        old(bud).n() - final(bud).n() == e - s,
 {
     // so s and e fit a usize
     let _bl = b.len();
-    let (x, w) = copy_at(b, s as usize, e as usize);
-    *v = x;
-    w
+    *v = copy_at(b, s as usize, e as usize, Tracked(bud));
 }
 
 /// The exponent at `b[s..e]`, at most two octets.
@@ -1096,8 +1141,9 @@ fn exp_at(b: &[u8], s: u64, e: u64) -> (r: u16)
 /// nodes' and factors' empty fields; kp and kq returned.
 #[ct::secret(b, ns, fs)]
 #[ct::public(l)]
-pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) -> (r: (Vec<u8>, Vec<u8>, Ghost<nat>))
+pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor], Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<u8>, Vec<u8>))
     requires
+        old(bud).n() >= c_key_cert_fill(*l),
         kc_lay_wf(*l, b@.len()),
         old(ns)@.len() == l.nq@.len(),
         old(fs)@.len() == l.fr@.len(),
@@ -1110,9 +1156,9 @@ pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) ->
         fview(final(fs)@) == fl_view(b@, l.fr@, l.fx@, l.fc@),
         r.0@ == rng(b@, l.kp),
         r.1@ == rng(b@, l.kq),
-        r.2@ == c_key_cert_fill(*l),
+        old(bud).n() - final(bud).n() == c_key_cert_fill(*l),
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     // so the ranges' ends fit a usize
     let _bl = b.len();
     let n = l.nq.len();
@@ -1123,7 +1169,9 @@ pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) ->
             n == l.nq@.len(),
             i <= n,
             ns@.len() == n,
-            work == i + rsum(l.nq@.take(i as int)) + rsum(l.na@.take(i as int)),
+            b0 == old(bud).n(),
+            b0 >= c_key_cert_fill(*l),
+            b0 - bud.n() == i + rsum(l.nq@.take(i as int)) + rsum(l.na@.take(i as int)),
             forall|i2: int| 0 <= i2 < i ==> (#[trigger] ns@[i2]).q@ == rng(b@, l.nq@[i2]) && ns@[i2].a@ == rng(b@, l.na@[i2]),
             forall|i2: int| i <= i2 < n ==> (#[trigger] ns@[i2]).q@.len() == 0 && ns@[i2].a@.len() == 0,
         decreases n - i,
@@ -1133,18 +1181,16 @@ pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) ->
         proof {
             assert(l.nq@[i as int].0 <= l.nq@[i as int].1 <= b@.len());
             assert(l.na@[i as int].0 <= l.na@[i as int].1 <= b@.len());
-        }
-        let Ghost(w0) = fill_at(&mut ns[i].q, b, qs, qe);
-        let Ghost(w1) = fill_at(&mut ns[i].a, b, as_, ae);
-        proof {
-            work = work + 1 + w0 + w1;
             lemma_rsum_take(l.nq@, i as int);
             lemma_rsum_take(l.na@, i as int);
+            lemma_fill_upto(*l, b@.len(), i + 1, 0);
         }
+        tick(Tracked(bud), 1);
+        fill_at(&mut ns[i].q, b, qs, qe, Tracked(bud));
+        fill_at(&mut ns[i].a, b, as_, ae, Tracked(bud));
         i += 1;
     }
     let m = l.fr.len();
-    let ghost w_n = work;
     proof {
         assert(l.nq@.take(n as int) =~= l.nq@);
         assert(l.na@.take(n as int) =~= l.na@);
@@ -1154,10 +1200,12 @@ pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) ->
         invariant
             kc_lay_wf(*l, b@.len()),
             m == l.fr@.len(),
+            n == l.nq@.len(),
             j <= m,
             fs@.len() == m,
-            w_n == nsz(l.nq@, l.na@),
-            work == w_n + j + rsum(l.fr@.take(j as int)) + rsum(l.fc@.take(j as int)),
+            b0 == old(bud).n(),
+            b0 >= c_key_cert_fill(*l),
+            b0 - bud.n() == nsz(l.nq@, l.na@) + j + rsum(l.fr@.take(j as int)) + rsum(l.fc@.take(j as int)),
             forall|j2: int| 0 <= j2 < j ==> (#[trigger] fs@[j2])@ == fl_view(b@, l.fr@, l.fx@, l.fc@)[j2],
             forall|j2: int| j <= j2 < m ==> (#[trigger] fs@[j2]).r@.len() == 0 && fs@[j2].c@.len() == 0,
         decreases m - j,
@@ -1170,28 +1218,25 @@ pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) ->
             assert(l.fx@[j as int].0 <= l.fx@[j as int].1 <= b@.len());
             assert(l.fx@[j as int].1 - l.fx@[j as int].0 <= 2);
             assert(l.fc@[j as int].0 <= l.fc@[j as int].1 <= b@.len());
-        }
-        let Ghost(w0) = fill_at(&mut fs[j].r, b, rs, re);
-        let Ghost(w1) = fill_at(&mut fs[j].c, b, cs, ce);
-        fs[j].e = exp_at(b, xs, xe);
-        proof {
-            work = work + 1 + w0 + w1;
             lemma_rsum_take(l.fr@, j as int);
             lemma_rsum_take(l.fc@, j as int);
+            lemma_fill_upto(*l, b@.len(), n as int, j + 1);
         }
+        tick(Tracked(bud), 1);
+        fill_at(&mut fs[j].r, b, rs, re, Tracked(bud));
+        fill_at(&mut fs[j].c, b, cs, ce, Tracked(bud));
+        fs[j].e = exp_at(b, xs, xe);
         j += 1;
     }
     proof {
         assert(fview(fs@) =~= fl_view(b@, l.fr@, l.fx@, l.fc@));
         assert(l.fr@.take(m as int) =~= l.fr@);
         assert(l.fc@.take(m as int) =~= l.fc@);
+        lemma_fill_upto(*l, b@.len(), 0, 0);
     }
-    let (kp, Ghost(w0)) = copy_at(b, l.kp.0 as usize, l.kp.1 as usize);
-    let (kq, Ghost(w1)) = copy_at(b, l.kq.0 as usize, l.kq.1 as usize);
-    proof {
-        work = work + w0 + w1;
-    }
-    (kp, kq, Ghost(work))
+    let kp = copy_at(b, l.kp.0 as usize, l.kp.1 as usize, Tracked(bud));
+    let kq = copy_at(b, l.kq.0 as usize, l.kq.1 as usize, Tracked(bud));
+    (kp, kq)
 }
 
 /// A DER string longer than `MAX_DER` is no RsaKeyCertificate (its one element is at most that long).
@@ -1272,6 +1317,35 @@ proof fn lemma_factors_size_nonneg(fs: Seq<Factor>)
 }
 
 /// kp and kq are within the certificate's size.
+/// A node and a factor each count in the size.
+pub proof fn lemma_kc_counts(c: &KeyCert)
+    ensures
+        c.nodes@.len() + c.fs@.len() <= kc_size(*c),
+{
+    lemma_nodes_count(c.nodes@);
+    lemma_factors_count(c.fs@);
+}
+
+proof fn lemma_nodes_count(ns: Seq<Node>)
+    ensures
+        ns.len() <= nodes_size(ns),
+    decreases ns.len(),
+{
+    if ns.len() > 0 {
+        lemma_nodes_count(ns.drop_last());
+    }
+}
+
+proof fn lemma_factors_count(fs: Seq<Factor>)
+    ensures
+        fs.len() <= factors_size(fs),
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        lemma_factors_count(fs.drop_last());
+    }
+}
+
 pub proof fn lemma_kc_pq_le(c: &KeyCert)
     ensures
         c.kp@.len() + c.kq@.len() <= kc_size(*c),
@@ -1282,7 +1356,9 @@ pub proof fn lemma_kc_pq_le(c: &KeyCert)
 
 /// The certificate forgotten (tr-43): kp and kq, and every node's and factor's octets, which name p and q. One unit per
 /// octet, per node and per factor, at most the certificate's size.
-pub fn forget_cert(c: &mut KeyCert) -> (w: Ghost<nat>)
+pub fn forget_cert(c: &mut KeyCert, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= kc_size(*old(c)),
     ensures
         final(c).kp@ == zeroed(old(c).kp@.len()),
         final(c).kq@ == zeroed(old(c).kq@.len()),
@@ -1294,25 +1370,62 @@ pub fn forget_cert(c: &mut KeyCert) -> (w: Ghost<nat>)
         ) && final(c).fs@[i].c@ == zeroed(final(c).fs@[i].c@.len()),
         final(c).nodes@.len() == old(c).nodes@.len(),
         final(c).fs@.len() == old(c).fs@.len(),
-        w@ == kc_size(*old(c)),
+        old(bud).n() - final(bud).n() == kc_size(*old(c)),
 {
-    let Ghost(w0) = forget(&mut c.kp);
-    let Ghost(w1) = forget(&mut c.kq);
-    let Ghost(w2) = forget_nodes(&mut c.nodes);
-    let Ghost(w3) = forget_factors(&mut c.fs);
-    Ghost(w0 + w1 + w2 + w3)
+    proof {
+        lemma_nodes_size_nonneg(c.nodes@);
+        lemma_factors_size_nonneg(c.fs@);
+    }
+    forget(&mut c.kp, Tracked(bud));
+    forget(&mut c.kq, Tracked(bud));
+    forget_nodes(&mut c.nodes, Tracked(bud));
+    forget_factors(&mut c.fs, Tracked(bud));
+}
+
+/// A prefix is no larger than the whole.
+proof fn lemma_nodes_size_upto(s: Seq<Node>, i: int)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        nodes_size(s.take(i)) <= nodes_size(s),
+    decreases s.len(),
+{
+    if i < s.len() {
+        lemma_nodes_size_upto(s.drop_last(), i);
+        assert(s.drop_last().take(i) =~= s.take(i));
+    } else {
+        assert(s.take(i) =~= s);
+    }
+}
+
+/// A prefix is no larger than the whole.
+proof fn lemma_factors_size_upto(s: Seq<Factor>, i: int)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        factors_size(s.take(i)) <= factors_size(s),
+    decreases s.len(),
+{
+    if i < s.len() {
+        lemma_factors_size_upto(s.drop_last(), i);
+        assert(s.drop_last().take(i) =~= s.take(i));
+    } else {
+        assert(s.take(i) =~= s);
+    }
 }
 
 /// `forget_cert`'s nodes.
-fn forget_nodes(ns: &mut Vec<Node>) -> (w: Ghost<nat>)
+fn forget_nodes(ns: &mut Vec<Node>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= nodes_size(old(ns)@),
     ensures
         final(ns)@.len() == old(ns)@.len(),
         forall|i: int| 0 <= i < final(ns)@.len() ==> (#[trigger] final(ns)@[i]).q@ == zeroed(final(ns)@[i].q@.len())
             && final(ns)@[i].a@ == zeroed(final(ns)@[i].a@.len()),
-        w@ == nodes_size(old(ns)@),
+        old(bud).n() - final(bud).n() == nodes_size(old(ns)@),
 {
     let ghost s = ns@;
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let mut i: usize = 0;
     while i < ns.len()
         invariant
@@ -1322,31 +1435,35 @@ fn forget_nodes(ns: &mut Vec<Node>) -> (w: Ghost<nat>)
                 ns@[j].a@.len(),
             ),
             forall|j: int| i <= j < ns@.len() ==> #[trigger] ns@[j] == s[j],
-            work == nodes_size(s.take(i as int)),
+            b0 == old(bud).n(),
+            b0 >= nodes_size(s),
+            b0 - bud.n() == nodes_size(s.take(i as int)),
         decreases ns@.len() - i,
     {
-        let Ghost(w0) = forget(&mut ns[i].q);
-        let Ghost(w1) = forget(&mut ns[i].a);
         proof {
             assert(s.take(i + 1).drop_last() =~= s.take(i as int));
-            work = work + 1 + w0 + w1;
+            lemma_nodes_size_upto(s, i + 1);
         }
+        tick(Tracked(bud), 1);
+        forget(&mut ns[i].q, Tracked(bud));
+        forget(&mut ns[i].a, Tracked(bud));
         i += 1;
     }
     assert(s.take(s.len() as int) =~= s);
-    Ghost(work)
 }
 
 /// `forget_cert`'s factors.
-fn forget_factors(fs: &mut Vec<Factor>) -> (w: Ghost<nat>)
+fn forget_factors(fs: &mut Vec<Factor>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= factors_size(old(fs)@),
     ensures
         final(fs)@.len() == old(fs)@.len(),
         forall|i: int| 0 <= i < final(fs)@.len() ==> (#[trigger] final(fs)@[i]).r@ == zeroed(final(fs)@[i].r@.len())
             && final(fs)@[i].c@ == zeroed(final(fs)@[i].c@.len()),
-        w@ == factors_size(old(fs)@),
+        old(bud).n() - final(bud).n() == factors_size(old(fs)@),
 {
     let ghost s = fs@;
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let mut i: usize = 0;
     while i < fs.len()
         invariant
@@ -1356,19 +1473,57 @@ fn forget_factors(fs: &mut Vec<Factor>) -> (w: Ghost<nat>)
                 fs@[j].c@.len(),
             ),
             forall|j: int| i <= j < fs@.len() ==> #[trigger] fs@[j] == s[j],
-            work == factors_size(s.take(i as int)),
+            b0 == old(bud).n(),
+            b0 >= factors_size(s),
+            b0 - bud.n() == factors_size(s.take(i as int)),
         decreases fs@.len() - i,
     {
-        let Ghost(w0) = forget(&mut fs[i].r);
-        let Ghost(w1) = forget(&mut fs[i].c);
         proof {
             assert(s.take(i + 1).drop_last() =~= s.take(i as int));
-            work = work + 1 + w0 + w1;
+            lemma_factors_size_upto(s, i + 1);
         }
+        tick(Tracked(bud), 1);
+        forget(&mut fs[i].r, Tracked(bud));
+        forget(&mut fs[i].c, Tracked(bud));
         i += 1;
     }
     assert(s.take(s.len() as int) =~= s);
-    Ghost(work)
+}
+
+/// `forget_cert`'s certificate let go, one unit per node and factor.
+pub fn free_cert(c: KeyCert, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= c.nodes@.len() + c.fs@.len(),
+    ensures
+        old(bud).n() - final(bud).n() == c.nodes@.len() + c.fs@.len(),
+{
+    let ghost b0 = bud.n();
+    let mut ns = c.nodes;
+    while ns.len() > 0
+        invariant
+            b0 == old(bud).n(),
+            b0 >= c.nodes@.len() + c.fs@.len(),
+            ns@.len() <= c.nodes@.len(),
+            b0 - bud.n() == c.nodes@.len() - ns@.len(),
+        decreases ns@.len(),
+    {
+        tick(Tracked(bud), 1);
+        let _x = ns.pop();
+    }
+    emptied(ns);
+    let mut fs = c.fs;
+    while fs.len() > 0
+        invariant
+            b0 == old(bud).n(),
+            b0 >= c.nodes@.len() + c.fs@.len(),
+            fs@.len() <= c.fs@.len(),
+            b0 - bud.n() == c.nodes@.len() + c.fs@.len() - fs@.len(),
+        decreases fs@.len(),
+    {
+        tick(Tracked(bud), 1);
+        let _x = fs.pop();
+    }
+    emptied(fs);
 }
 
 proof fn lemma_nodes_size(ns: Seq<Node>, nq: Seq<(u64, u64)>, na: Seq<(u64, u64)>)
@@ -1417,70 +1572,75 @@ proof fn lemma_factors_size(fs: Seq<Factor>, fr: Seq<(u64, u64)>, fc: Seq<(u64, 
 /// the shape (`key_cert_lay`, public), the copies into nodes and factors allocated from the layout's counts
 /// (`key_cert_fill`, a CT root). The work is linear in `b`'s length (der_shape's 25 per octet, the layout's at most 2,
 /// the allocations and the copies each at most the certificate's size), and so is the certificate's size.
-pub fn key_cert(b: &[u8]) -> (r: (Option<KeyCert>, Ghost<nat>))
+pub fn key_cert(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<KeyCert>)
+    requires
+        old(bud).n() >= 29 * b@.len(),
     ensures
-        match r.0 {
+        match r {
             None => spec_key_cert(b@) is None,
             Some(c) => spec_key_cert(b@) == Some(c@) && c.wf(),
         },
-        match r.0 {
+        match r {
             Some(c) => kc_size(c) <= b@.len() && forall|i: int|
                 0 <= i < c.nodes@.len() ==> (#[trigger] c.nodes@[i]).q@.len() <= b@.len(),
             None => true,
         },
-        r.1@ <= 29 * b@.len(),
+        0 <= old(bud).n() - final(bud).n() <= 29 * b@.len(),
 {
     if b.len() as u64 > MAX_DER {
         proof {
             lemma_key_cert_long(b@);
         }
-        return (None, Ghost(0));
+        return None;
     }
-    let (sh, Ghost(w0)) = der_shape(b);
-    let (lay, Ghost(w1)) = key_cert_lay(sh.as_slice(), Ghost(b@));
-    let Some(l) = lay else {
-        return (None, Ghost(w0 + w1));
+    let ghost b0 = bud.n();
+    let sh = der_shape(b, Tracked(bud));
+    let Some(l) = key_cert_lay(sh.as_slice(), Ghost(b@), Tracked(bud)) else {
+        return None;
     };
-    let ghost mut work: nat = w0 + w1;
     let n = l.nq.len();
     let m = l.fr.len();
+    proof {
+        lemma_fill_upto(l, b@.len(), 0, 0);
+    }
     let mut ns: Vec<Node> = Vec::with_capacity(n);
     while ns.len() < n
         invariant
             ns@.len() <= n,
-            work == w0 + w1 + ns@.len(),
+            b0 == old(bud).n(),
+            b0 >= 29 * b@.len(),
+            c_key_cert_fill(l) <= b@.len(),
+            n + m <= c_key_cert_fill(l),
+            0 <= b0 - bud.n() <= 27 * b@.len() + ns@.len(),
             forall|i: int| 0 <= i < ns@.len() ==> (#[trigger] ns@[i]).q@.len() == 0 && ns@[i].a@.len() == 0,
         decreases n - ns@.len(),
     {
-        proof {
-            work = work + 1;
-        }
+        tick(Tracked(bud), 1);
         ns.push(Node { q: Vec::new(), a: Vec::new() });
     }
     let mut fs: Vec<Factor> = Vec::with_capacity(m);
     while fs.len() < m
         invariant
             fs@.len() <= m,
-            work == w0 + w1 + n + fs@.len(),
+            b0 == old(bud).n(),
+            b0 >= 29 * b@.len(),
+            c_key_cert_fill(l) <= b@.len(),
+            n + m <= c_key_cert_fill(l),
+            0 <= b0 - bud.n() <= 27 * b@.len() + n + fs@.len(),
             forall|j: int| 0 <= j < fs@.len() ==> (#[trigger] fs@[j]).r@.len() == 0 && fs@[j].c@.len() == 0,
         decreases m - fs@.len(),
     {
-        proof {
-            work = work + 1;
-        }
+        tick(Tracked(bud), 1);
         fs.push(Factor { r: Vec::new(), e: 0, c: Vec::new() });
     }
-    let (kp, kq, Ghost(w2)) = key_cert_fill(&l, b, ns.as_mut_slice(), fs.as_mut_slice());
-    proof {
-        work = work + w2;
-    }
+    let (kp, kq) = key_cert_fill(&l, b, ns.as_mut_slice(), fs.as_mut_slice(), Tracked(bud));
     let ghost lv = kc_lay_view(l, b@);
     let c = KeyCert { kp, kq, nodes: ns, fs, nf: l.nf };
     proof {
         assert(c@.nodes =~= lv.nodes);
         lemma_kc_size(c, l, b@);
     }
-    (Some(c), Ghost(work))
+    Some(c)
 }
 
 /// The filled certificate's size is its layout's (`c_key_cert_fill`), and each node's prime lies in `b`.
@@ -1744,16 +1904,17 @@ pub open spec fn c_check_nodes(s: PrattShape) -> nat {
 
 /// `pow(a, e) % q == 1`, by crypto's constant-time modular power; the verdict reads every octet (`is_one`).
 #[ct::secret(q, e, a)]
-fn modpow_is_one(q: &[u8], e: &[u8], a: &[u8]) -> (r: (bool, Ghost<nat>))
+fn modpow_is_one(q: &[u8], e: &[u8], a: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bud).n() >= c_modpow_is_one(q@.len(), e@.len(), a@.len()),
         1 <= q@.len() <= 512,
         os2ip(q@) > 1,
         os2ip(q@) % 2 == 1,
         os2ip(e@) < os2ip(q@),
         a@.len() <= q@.len(),
     ensures
-        r.0 == (pow(os2ip(a@) as int, os2ip(e@)) % (os2ip(q@) as int) == 1),
-        r.1@ == c_modpow_is_one(q@.len(), e@.len(), a@.len()),
+        r == (pow(os2ip(a@) as int, os2ip(e@)) % (os2ip(q@) as int) == 1),
+        old(bud).n() - final(bud).n() == c_modpow_is_one(q@.len(), e@.len(), a@.len()),
 {
     let k = q.len();
     proof {
@@ -1763,7 +1924,7 @@ fn modpow_is_one(q: &[u8], e: &[u8], a: &[u8]) -> (r: (bool, Ghost<nat>))
             lemma_pow_increases(256, a@.len(), k as nat);
         }
     }
-    let (s, Ghost(w1)) = rsasp1(q, e, a, k);
+    let (s, _) = rsasp1(q, e, a, k, Tracked(bud));
     proof {
         let v = pow(os2ip(a@) as int, os2ip(e@)) % (os2ip(q@) as int);
         lemma_mod_bound(pow(os2ip(a@) as int, os2ip(e@)), os2ip(q@) as int);
@@ -1771,11 +1932,8 @@ fn modpow_is_one(q: &[u8], e: &[u8], a: &[u8]) -> (r: (bool, Ghost<nat>))
         lemma_i2osp_len(v as nat, k as nat);
         assert(s@.len() == k);
     }
-    let (o, Ghost(w2)) = is_one(s.as_slice());
-    proof {
-        assert(w1 + w2 == c_modpow_is_one(q@.len(), e@.len(), a@.len()));
-    }
-    (o, Ghost(w1 + w2))
+    let o = is_one(s.as_slice(), Tracked(bud));
+    o
 }
 
 /// Some node of `ns[..upto]` has prime `x`.
@@ -1802,16 +1960,31 @@ pub proof fn lemma_q_listed(ns: Seq<Node>, fs: Seq<Factor>, nf: Seq<(u64, u64)>,
     }
 }
 
+/// The first comparisons cost no more than all.
+proof fn lemma_c_listed_upto(ql: Seq<nat>, j: nat, upto: nat, lx: nat)
+    requires
+        j <= upto,
+    ensures
+        c_listed_in(ql, j, lx) <= c_listed_in(ql, upto, lx),
+        j > 0 ==> c_listed_in(ql, j, lx) == c_listed_in(ql, (j - 1) as nat, lx) + 1 + c_eqv(ql[j - 1], lx),
+    decreases upto - j,
+{
+    if j < upto {
+        lemma_c_listed_upto(ql, j + 1, upto, lx);
+    }
+}
+
 /// Some node of `ns[..upto]` has prime `x`: every node is compared, the verdicts OR-ed.
 #[ct::secret(ns, x)] #[ct::public(upto)]
-fn listed_in(ns: &[Node], upto: usize, x: &[u8]) -> (res: (bool, Ghost<nat>))
+fn listed_in(ns: &[Node], upto: usize, x: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (res: bool)
     requires
+        old(bud).n() >= c_listed_in(q_lens(ns@), upto as nat, x@.len()),
         upto <= ns@.len(),
     ensures
-        res.0 == q_listed(ns@, upto as int, os2ip(x@)),
-        res.1@ == c_listed_in(q_lens(ns@), upto as nat, x@.len()),
+        res == q_listed(ns@, upto as int, os2ip(x@)),
+        old(bud).n() - final(bud).n() == c_listed_in(q_lens(ns@), upto as nat, x@.len()),
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let mut r = false;
     let mut j: usize = 0;
     while j < upto
@@ -1819,10 +1992,17 @@ fn listed_in(ns: &[Node], upto: usize, x: &[u8]) -> (res: (bool, Ghost<nat>))
             upto <= ns@.len(),
             j <= upto,
             r == q_listed(ns@, j as int, os2ip(x@)),
-            work == c_listed_in(q_lens(ns@), j as nat, x@.len()),
+            b0 == old(bud).n(),
+            b0 >= c_listed_in(q_lens(ns@), upto as nat, x@.len()),
+            b0 - bud.n() == c_listed_in(q_lens(ns@), j as nat, x@.len()),
         decreases upto - j,
     {
-        let (h, Ghost(w)) = eqv(ns[j].q.as_slice(), x);
+        proof {
+            assert(q_lens(ns@)[j as int] == ns@[j as int].q@.len());
+            lemma_c_listed_upto(q_lens(ns@), (j + 1) as nat, upto as nat, x@.len());
+        }
+        tick(Tracked(bud), 1);
+        let h = eqv(ns[j].q.as_slice(), x, Tracked(bud));
         proof {
             if q_listed(ns@, j + 1, os2ip(x@)) && !h {
                 let m = choose|m: int| 0 <= m < j + 1 && os2ip(#[trigger] ns@[m].q@) == os2ip(x@);
@@ -1830,14 +2010,9 @@ fn listed_in(ns: &[Node], upto: usize, x: &[u8]) -> (res: (bool, Ghost<nat>))
             }
         }
         r = r | h;
-        proof {
-            assert(q_lens(ns@)[j as int] == ns@[j as int].q@.len());
-            assert(c_listed_in(q_lens(ns@), (j + 1) as nat, x@.len()) == work + 1 + w);
-            work = work + 1 + w;
-        }
         j += 1;
     }
-    (r, Ghost(work))
+    r
 }
 
 /// `factor_cheap` of factor `f` of node `i`, given q - 1 as `qm1`: every clause on the octets is computed and the
@@ -1851,23 +2026,24 @@ fn factor_cheap_x(
     f: &Factor,
     Ghost(fsg): Ghost<Seq<Factor>>,
     Ghost(nfg): Ghost<Seq<(u64, u64)>>,
-) -> (r: (bool, Ghost<nat>))
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: bool)
     requires
+        old(bud).n() >= c_factor_cheap_x(q_lens(ns@), i as nat, q@.len(), qm1@.len(), f.r@.len(), f.c@.len()),
         i <= ns@.len(),
         nfg.len() == ns@.len(),
         q@.len() <= 512,
         os2ip(q@) >= 1,
         os2ip(qm1@) == os2ip(q@) - 1,
     ensures
-        r.0 == factor_cheap(q@, nodes_view(ns@, fsg, nfg).take(i as int), f@),
-        r.1@ == c_factor_cheap_x(q_lens(ns@), i as nat, q@.len(), qm1@.len(), f.r@.len(), f.c@.len()),
+        r == factor_cheap(q@, nodes_view(ns@, fsg, nfg).take(i as int), f@),
+        old(bud).n() - final(bud).n() == c_factor_cheap_x(q_lens(ns@), i as nat, q@.len(), qm1@.len(), f.r@.len(), f.c@.len()),
 {
     proof {
         lemma_q_listed(ns@, fsg, nfg, i as int, os2ip(f.r@));
     }
     if f.r.len() > q.len() || f.c.len() > q.len() {
-        // not `false`: a constant tuple is not a CT-front constant
-        return (f.r.len() <= q.len() && f.c.len() <= q.len(), Ghost(0));
+        return f.r.len() <= q.len() && f.c.len() <= q.len();
     }
     let two: [u8; 1] = [2];
     proof {
@@ -1875,14 +2051,14 @@ fn factor_cheap_x(
         lemma_os2ip_small(2);
     }
     let e_ok = (f.e >= 1) & (f.e <= 4096);
-    let (r_small, Ghost(w1)) = lt(f.r.as_slice(), &two);
+    let r_small = lt(f.r.as_slice(), &two, Tracked(bud));
     let r_big = !r_small;
-    let (cr, Ghost(w2)) = crate::load::big::mul(f.c.as_slice(), f.r.as_slice());
-    let (cof, Ghost(w3)) = eqv(cr.as_slice(), qm1);
-    let (r2, Ghost(w4)) = eqv(f.r.as_slice(), &two);
-    let (rl, Ghost(w5)) = listed_in(ns, i, f.r.as_slice());
+    let cr = crate::load::big::mul(f.c.as_slice(), f.r.as_slice(), Tracked(bud));
+    let cof = eqv(cr.as_slice(), qm1, Tracked(bud));
+    let r2 = eqv(f.r.as_slice(), &two, Tracked(bud));
+    let rl = listed_in(ns, i, f.r.as_slice(), Tracked(bud));
     let src = r2 | rl;
-    (e_ok & r_big & cof & src, Ghost(w1 + w2 + w3 + w4 + w5))
+    e_ok & r_big & cof & src
 }
 
 /// One factor's step of `prod_eq`: from the product P so far (or zero, or past 256^w, flagged) to P r^e.
@@ -1928,6 +2104,21 @@ proof fn lemma_prod_step(
     }
 }
 
+/// The first factors cost no more than all.
+proof fn lemma_c_prod_upto(rl: Seq<nat>, w: nat, f0: nat, k: nat, f1: nat)
+    requires
+        k <= f1,
+    ensures
+        c_prod_loop(rl, w, f0, k) <= c_prod_loop(rl, w, f0, f1),
+        k > f0 ==> c_prod_loop(rl, w, f0, k) == c_prod_loop(rl, w, f0, (k - 1) as nat) + c_prod_step(rl[k - 1], w),
+    decreases f1 - k,
+{
+    hide(c_prod_step);
+    if k < f1 {
+        lemma_c_prod_upto(rl, w, f0, k + 1, f1);
+    }
+}
+
 /// The verdict of `prod_eq` from its final flags.
 proof fn lemma_prod_end(pn: nat, t: nat, p: int, z: bool, ov: bool, accv: int, tz: bool, eq: bool)
     requires
@@ -1946,16 +2137,19 @@ proof fn lemma_prod_end(pn: nat, t: nat, p: int, z: bool, ov: bool, accv: int, t
 /// `t`'s width with an overflow flag (any overflow is a product past t unless a factor is 0, flagged apart), so the
 /// work depends only on the lengths and the factor count.
 #[ct::secret(fs, t)] #[ct::public(f0, f1)]
-fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8]) -> (r: (bool, Ghost<nat>))
+fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bud).n() >= c_prod_eq(r_lens(fs@), t@.len(), f0 as nat, f1 as nat),
         f0 <= f1 <= fs@.len(),
         1 <= t@.len() <= 512,
         forall|j: int| f0 <= j < f1 ==> (#[trigger] fs@[j]).r@.len() <= 512,
     ensures
-        r.0 == (prod_pow(fs_nat(fview(fs@).subrange(f0 as int, f1 as int))) == os2ip(t@)),
-        r.1@ == c_prod_eq(r_lens(fs@), t@.len(), f0 as nat, f1 as nat),
+        r == (prod_pow(fs_nat(fview(fs@).subrange(f0 as int, f1 as int))) == os2ip(t@)),
+        old(bud).n() - final(bud).n() == c_prod_eq(r_lens(fs@), t@.len(), f0 as nat, f1 as nat),
 {
-    let ghost mut work: nat = 0;
+    hide(crate::load::fixw::c_pow_w);
+    hide(crate::load::fixw::c_mul_w);
+    let ghost b0 = bud.n();
     let w = t.len();
     let ghost p = p256(w as nat);
     let ghost fsn = fs_nat(fview(fs@).subrange(f0 as int, f1 as int));
@@ -1971,9 +2165,7 @@ fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8]) -> (r: (bool, Ghost<na
         assert(p >= 256);
         assert(prod_pre(fsn, 0) == 1);
     }
-    let (acc0, Ghost(w0)) = pad(&one, w);
-    let mut acc = acc0;
-    proof { work = work + w0; }
+    let mut acc = pad(&one, w, Tracked(bud));
     let mut ov = false;
     let mut z = false;
     let mut k = f0;
@@ -1987,17 +2179,24 @@ fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8]) -> (r: (bool, Ghost<na
             forall|j: int| f0 <= j < f1 ==> (#[trigger] fs@[j]).r@.len() <= 512,
             fsn == fs_nat(fview(fs@).subrange(f0 as int, f1 as int)),
             acc@.len() == w,
-            work == c_pad(1, w as nat) + c_prod_loop(r_lens(fs@), w as nat, f0 as nat, k as nat),
+            b0 == old(bud).n(),
+            b0 >= c_prod_eq(r_lens(fs@), w as nat, f0 as nat, f1 as nat),
+            b0 - bud.n() == c_pad(1, w as nat) + c_prod_loop(r_lens(fs@), w as nat, f0 as nat, k as nat),
             z == (prod_pre(fsn, (k - f0) as nat) == 0),
             (!z && ov) ==> prod_pre(fsn, (k - f0) as nat) >= p,
             !ov ==> os2ip(acc@) == prod_pre(fsn, (k - f0) as nat),
         decreases f1 - k,
     {
         let f = &fs[k];
-        let (pw, pov, Ghost(w1)) = crate::load::fixw::pow_w(f.r.as_slice(), f.e, w);
-        let (pz, Ghost(w2)) = is_zero(pw.as_slice());
+        proof {
+            assert(r_lens(fs@)[k as int] == f.r@.len());
+            lemma_c_prod_upto(r_lens(fs@), w as nat, f0 as nat, (k + 1) as nat, f1 as nat);
+        }
+        tick(Tracked(bud), 1);
+        let (pw, pov) = crate::load::fixw::pow_w(f.r.as_slice(), f.e, w, Tracked(bud));
+        let pz = is_zero(pw.as_slice(), Tracked(bud));
         let zp = !pov & pz;
-        let (m, mov, Ghost(w3)) = crate::load::fixw::mul_w(acc.as_slice(), pw.as_slice());
+        let (m, mov) = crate::load::fixw::mul_w(acc.as_slice(), pw.as_slice(), Tracked(bud));
         proof {
             let i = (k - f0) as nat;
             assert(fsn[i as int] == (os2ip(f.r@), f.e as nat));
@@ -2020,20 +2219,10 @@ fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8]) -> (r: (bool, Ghost<na
         acc = m;
         ov = ov | pov | mov;
         z = z | zp;
-        proof {
-            assert(r_lens(fs@)[k as int] == f.r@.len());
-            assert(c_prod_loop(r_lens(fs@), w as nat, f0 as nat, (k + 1) as nat) == c_prod_loop(
-                r_lens(fs@),
-                w as nat,
-                f0 as nat,
-                k as nat,
-            ) + c_prod_step(f.r@.len(), w as nat));
-            work = work + 1 + w1 + w2 + w3;
-        }
         k += 1;
     }
-    let (tz, Ghost(w4)) = is_zero(t);
-    let (eq, Ghost(w5)) = eqv(acc.as_slice(), t);
+    let tz = is_zero(t, Tracked(bud));
+    let eq = eqv(acc.as_slice(), t, Tracked(bud));
     proof {
         assert(fsn.len() == f1 - f0);
         lemma_prod_split(fsn, fsn.len());
@@ -2042,7 +2231,7 @@ fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8]) -> (r: (bool, Ghost<na
         lemma_os2ip_bound(t@);
         lemma_prod_end(prod_pre(fsn, fsn.len()), os2ip(t@), p, z, ov, os2ip(acc@) as int, tz, eq);
     }
-    ((z & tz) | (!z & !ov & eq), Ghost(work + w4 + w5))
+    (z & tz) | (!z & !ov & eq)
 }
 
 proof fn lemma_cof_lt(c: int, r: int, q: int)
@@ -2063,8 +2252,9 @@ proof fn lemma_cof_lt(c: int, r: int, q: int)
 /// Whether q is odd and above 2, and q itself if so, else 3 in q's octets: an odd modulus above 2 either way, so the
 /// arithmetic after it runs on any q and its verdict is ANDed with this one.
 #[ct::secret(q)]
-fn basic_q(q: &[u8]) -> (r: (bool, Vec<u8>, Ghost<nat>))
+fn basic_q(q: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, Vec<u8>))
     requires
+        old(bud).n() >= c_basic_q(q@.len()),
         1 <= q@.len() <= 512,
     ensures
         r.0 == (q@.last() % 2 == 1 && os2ip(q@) > 2),
@@ -2072,7 +2262,7 @@ fn basic_q(q: &[u8]) -> (r: (bool, Vec<u8>, Ghost<nat>))
         os2ip(r.1@) > 2,
         os2ip(r.1@) % 2 == 1,
         r.0 ==> r.1@ == q@,
-        r.2@ == c_basic_q(q@.len()),
+        old(bud).n() - final(bud).n() == c_basic_q(q@.len()),
 {
     let three: [u8; 1] = [3];
     proof {
@@ -2081,11 +2271,11 @@ fn basic_q(q: &[u8]) -> (r: (bool, Vec<u8>, Ghost<nat>))
     }
     let lo = q[q.len() - 1];
     let odd = (lo & 1) == 1;
-    let (small, Ghost(w1)) = lt(q, &three);
+    let small = lt(q, &three, Tracked(bud));
     let big = !small;
-    let (d3, Ghost(w2)) = pad(&three, q.len());
+    let d3 = pad(&three, q.len(), Tracked(bud));
     let basic = odd & big;
-    let (qs, Ghost(w3)) = sel(basic, q, d3.as_slice());
+    let qs = sel(basic, q, d3.as_slice(), Tracked(bud));
     proof {
         assert(((lo & 1) == 1) == (lo % 2 == 1)) by (bit_vector);
         assert(q@.last() == lo);
@@ -2095,7 +2285,7 @@ fn basic_q(q: &[u8]) -> (r: (bool, Vec<u8>, Ghost<nat>))
         assert(d3@.last() == 3);
         lemma_parity(d3@);
     }
-    (basic, qs, Ghost(w1 + w2 + w3))
+    (basic, qs)
 }
 
 /// Every factor of `fv[f0..k]` meets `factor_ok` (opaque: lucas_factors' loop carries it as one atom).
@@ -2115,7 +2305,7 @@ proof fn lemma_factors_ok_step(q: Seq<u8>, a: Seq<u8>, prev: Seq<SpecNode>, fv: 
     reveal(factors_ok_to);
 }
 
-/// One factor of `lucas_factors`: its verdict and work.
+/// One factor of `lucas_factors`: its verdict, at the step's cost less the round's unit.
 #[ct::secret(qs, qm1, a, ns, fs)] #[ct::public(i, k)]
 #[verifier::spinoff_prover]
 fn lucas_one(
@@ -2127,8 +2317,10 @@ fn lucas_one(
     i: usize,
     k: usize,
     Ghost(nf): Ghost<Seq<(u64, u64)>>,
-) -> (r: (bool, Ghost<nat>))
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: bool)
     requires
+        old(bud).n() >= c_lucas_step(shape(ns@, fs@, nf), i as nat, k as int, qs@.len(), qm1@.len(), a@.len()) - 1,
         1 <= qs@.len() <= 512,
         os2ip(qs@) > 2,
         os2ip(qs@) % 2 == 1,
@@ -2138,15 +2330,19 @@ fn lucas_one(
         nf.len() == ns@.len(),
         k < fs@.len(),
     ensures
-        r.0 == factor_ok(qs@, a@, nodes_view(ns@, fs@, nf).take(i as int), fview(fs@)[k as int]),
-        r.1@ == c_lucas_step(shape(ns@, fs@, nf), i as nat, k as int, qs@.len(), qm1@.len(), a@.len()),
+        r == factor_ok(qs@, a@, nodes_view(ns@, fs@, nf).take(i as int), fview(fs@)[k as int]),
+        old(bud).n() - final(bud).n() == c_lucas_step(shape(ns@, fs@, nf), i as nat, k as int, qs@.len(), qm1@.len(), a@.len()) - 1,
 {
     let ghost sh = shape(ns@, fs@, nf);
     let ghost prev = nodes_view(ns@, fs@, nf).take(i as int);
     let f = &fs[k];
-    let (cheap, Ghost(w1)) = factor_cheap_x(qs, qm1, ns, i, f, Ghost(fs@), Ghost(nf));
+    assert(sh.r[k as int] == f.r@.len() && sh.c[k as int] == f.c@.len());
+    let cheap = factor_cheap_x(qs, qm1, ns, i, f, Ghost(fs@), Ghost(nf), Tracked(bud));
+    if f.c.len() > 0 {
+        tick(Tracked(bud), f.c.len() as u64);
+    }
     let z: Vec<u8> = vec![0u8; f.c.len()];
-    let (cs, Ghost(w2)) = sel(cheap, f.c.as_slice(), z.as_slice());
+    let cs = sel(cheap, f.c.as_slice(), z.as_slice(), Tracked(bud));
     proof {
         assert(fview(fs@)[k as int] == f@);
         if cheap {
@@ -2155,16 +2351,38 @@ fn lucas_one(
             lemma_os2ip_zero(z@);
         }
     }
-    let (one, Ghost(w3)) = modpow_is_one(qs, cs.as_slice(), a);
+    let one = modpow_is_one(qs, cs.as_slice(), a, Tracked(bud));
     proof {
-        assert(sh.r[k as int] == f.r@.len() && sh.c[k as int] == f.c@.len());
-        // the zeroed cofactor: |c| units
-        assert(1 + w1 + f.c@.len() + w2 + w3 == c_lucas_step(sh, i as nat, k as int, qs@.len(), qm1@.len(), a@.len()));
         if !(cheap && !one) {
             assert(!factor_ok(qs@, a@, prev, fview(fs@)[k as int]));
         }
     }
-    (cheap & !one, Ghost(1 + w1 + f.c.len() as nat + w2 + w3))
+    cheap & !one
+}
+
+/// A factor's step has its round's unit.
+proof fn lemma_lucas_step_pos(s: PrattShape, i: nat, k: int, lq: nat, lqm1: nat, la: nat)
+    ensures
+        c_lucas_step(s, i, k, lq, lqm1, la) >= 1,
+{
+}
+
+/// The first factors cost no more than all.
+proof fn lemma_lucas_factors_upto(s: PrattShape, i: nat, lq: nat, lqm1: nat, la: nat, f0: nat, k: nat, f1: nat)
+    requires
+        k <= f1,
+    ensures
+        c_lucas_factors(s, i, lq, lqm1, la, f0, k) <= c_lucas_factors(s, i, lq, lqm1, la, f0, f1),
+        k > f0 ==> c_lucas_factors(s, i, lq, lqm1, la, f0, k) == c_lucas_factors(s, i, lq, lqm1, la, f0, (k - 1) as nat)
+            + c_lucas_step(s, i, k - 1, lq, lqm1, la),
+    decreases f1,
+{
+    hide(c_lucas_step);
+    if k < f1 {
+        if f1 > f0 {
+            lemma_lucas_factors_upto(s, i, lq, lqm1, la, f0, k, (f1 - 1) as nat);
+        }
+    }
 }
 
 /// Every factor of `fs[f0..f1]` meets `factor_ok` against the first `i` nodes, each computed (its Lucas power on a
@@ -2181,8 +2399,10 @@ fn lucas_factors(
     f0: usize,
     f1: usize,
     Ghost(nf): Ghost<Seq<(u64, u64)>>,
-) -> (r: (bool, Ghost<nat>))
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: bool)
     requires
+        old(bud).n() >= c_lucas_factors(shape(ns@, fs@, nf), i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, f1 as nat),
         1 <= qs@.len() <= 512,
         os2ip(qs@) > 2,
         os2ip(qs@) % 2 == 1,
@@ -2192,15 +2412,15 @@ fn lucas_factors(
         nf.len() == ns@.len(),
         f0 <= f1 <= fs@.len(),
     ensures
-        r.0 == (forall|k: int|
+        r == (forall|k: int|
             f0 <= k < f1 ==> factor_ok(qs@, a@, nodes_view(ns@, fs@, nf).take(i as int), #[trigger] fview(fs@)[k])),
-        r.1@ == c_lucas_factors(shape(ns@, fs@, nf), i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, f1 as nat),
+        old(bud).n() - final(bud).n() == c_lucas_factors(shape(ns@, fs@, nf), i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, f1 as nat),
 {
     hide(factor_ok);
     hide(c_lucas_step);
     hide(shape);
     hide(nodes_view);
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let ghost sh = shape(ns@, fs@, nf);
     let ghost prev = nodes_view(ns@, fs@, nf).take(i as int);
     let mut ok = true;
@@ -2221,38 +2441,41 @@ fn lucas_factors(
             prev == nodes_view(ns@, fs@, nf).take(i as int),
             ok == factors_ok_to(qs@, a@, prev, fview(fs@), f0 as int, k as int),
             sh == shape(ns@, fs@, nf),
-            work == c_lucas_factors(sh, i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, k as nat),
+            b0 == old(bud).n(),
+            b0 >= c_lucas_factors(sh, i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, f1 as nat),
+            b0 - bud.n() == c_lucas_factors(sh, i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, k as nat),
         decreases f1 - k,
     {
-        let (one, Ghost(w)) = lucas_one(qs, qm1, a, ns, fs, i, k, Ghost(nf));
+        proof {
+            lemma_lucas_step_pos(sh, i as nat, k as int, qs@.len(), qm1@.len(), a@.len());
+            lemma_lucas_factors_upto(sh, i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, (k + 1) as nat, f1 as nat);
+        }
+        tick(Tracked(bud), 1);
+        let one = lucas_one(qs, qm1, a, ns, fs, i, k, Ghost(nf), Tracked(bud));
         proof {
             lemma_factors_ok_step(qs@, a@, prev, fview(fs@), f0 as int, k as int, ok, one);
         }
         ok = ok & one;
-        proof {
-            assert(c_lucas_factors(sh, i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, (k + 1) as nat)
-                == work + c_lucas_step(sh, i as nat, k as int, qs@.len(), qm1@.len(), a@.len()));
-            work = work + w;
-        }
         k += 1;
     }
     assert(ok == (forall|j: int| f0 <= j < f1 ==> factor_ok(qs@, a@, prev, #[trigger] fview(fs@)[j]))) by {
         reveal(factors_ok_to);
     }
-    (ok, Ghost(work))
+    ok
 }
 
 /// The factor lengths `factor_cheap` bounds by q's (shape: public).
 #[ct::secret(fs)] #[ct::public(ql, f0, f1)]
-fn lens_ok(ql: usize, fs: &[Factor], f0: usize, f1: usize) -> (r: (bool, Ghost<nat>))
+fn lens_ok(ql: usize, fs: &[Factor], f0: usize, f1: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bud).n() >= f1 - f0,
         f0 <= f1 <= fs@.len(),
     ensures
-        r.0 == (forall|k: int| f0 <= k < f1 ==> (#[trigger] fs@[k]).r@.len() <= ql && fs@[k].c@.len() <= ql),
-        r.0 == lens_fit(r_lens(fs@), c_lens(fs@), ql as nat, f0 as nat, f1 as nat),
-        r.1@ == f1 - f0,
+        r == (forall|k: int| f0 <= k < f1 ==> (#[trigger] fs@[k]).r@.len() <= ql && fs@[k].c@.len() <= ql),
+        r == lens_fit(r_lens(fs@), c_lens(fs@), ql as nat, f0 as nat, f1 as nat),
+        old(bud).n() - final(bud).n() == f1 - f0,
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let mut ok = true;
     let mut k = f0;
     // every factor is read, so the work is the range's length
@@ -2261,9 +2484,12 @@ fn lens_ok(ql: usize, fs: &[Factor], f0: usize, f1: usize) -> (r: (bool, Ghost<n
             f0 <= k <= f1 <= fs@.len(),
             ok == (forall|j: int| f0 <= j < k ==> (#[trigger] fs@[j]).r@.len() <= ql && fs@[j].c@.len() <= ql),
             ok == lens_fit(r_lens(fs@), c_lens(fs@), ql as nat, f0 as nat, k as nat),
-            work == k - f0,
+            b0 == old(bud).n(),
+            b0 >= f1 - f0,
+            b0 - bud.n() == k - f0,
         decreases f1 - k,
     {
+        tick(Tracked(bud), 1);
         let fit = (fs[k].r.len() <= ql) & (fs[k].c.len() <= ql);
         proof {
             assert(r_lens(fs@)[k as int] == fs@[k as int].r@.len());
@@ -2274,10 +2500,9 @@ fn lens_ok(ql: usize, fs: &[Factor], f0: usize, f1: usize) -> (r: (bool, Ghost<n
             }
         }
         ok = ok & fit;
-        proof { work = work + 1; }
         k += 1;
     }
-    (ok, Ghost(work))
+    ok
 }
 
 /// The factors' verdict over the node's own factor list.
@@ -2334,14 +2559,20 @@ proof fn lemma_lens_bad(nv: SpecNode, prev: Seq<SpecNode>, fs: Seq<Factor>, f0: 
 #[verifier::spinoff_prover]
 /// `node_ok` of node `i` against the nodes before it. It returns early only on lengths (shape: public).
 #[ct::secret(ns, fs)] #[ct::public(nf, i)]
-fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize) -> (r: (bool, Ghost<nat>))
+fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bud).n() >= c_check_node(shape(ns@, fs@, nf@), i as int),
         i < ns@.len(),
         layout_wf(ns@, fs@, nf@),
     ensures
-        r.0 == node_ok(nodes_view(ns@, fs@, nf@).take(i as int), nodes_view(ns@, fs@, nf@)[i as int]),
-        r.1@ == c_check_node(shape(ns@, fs@, nf@), i as int),
+        r == node_ok(nodes_view(ns@, fs@, nf@).take(i as int), nodes_view(ns@, fs@, nf@)[i as int]),
+        old(bud).n() - final(bud).n() == c_check_node(shape(ns@, fs@, nf@), i as int),
 {
+    hide(c_lucas_factors);
+    hide(c_prod_eq);
+    hide(c_modpow_is_one);
+    hide(c_basic_q);
+    hide(c_sub1);
     let ghost sh = shape(ns@, fs@, nf@);
     let ghost prev = nodes_view(ns@, fs@, nf@).take(i as int);
     let ghost nv = nodes_view(ns@, fs@, nf@)[i as int];
@@ -2361,28 +2592,27 @@ fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize) -> (r: (b
         lemma_check_node_view(ns@, fs@, nf@, i as int);
     }
     if q.len() < 1 || q.len() > 512 || a.len() > q.len() {
-        // not `false`: a constant tuple is not a CT-front constant
-        return (q.len() >= 1 && q.len() <= 512 && a.len() <= q.len(), Ghost(0));
+        return q.len() >= 1 && q.len() <= 512 && a.len() <= q.len();
     }
-    let (lo, Ghost(w0)) = lens_ok(q.len(), fs, f0, f1);
+    let lo = lens_ok(q.len(), fs, f0, f1, Tracked(bud));
     if !lo {
         proof {
             lemma_lens_bad(nv, prev, fs@, f0 as int, f1 as int, q@.len());
         }
-        return (lo, Ghost(w0));
+        return lo;
     }
-    let (basic, qs, Ghost(w1)) = basic_q(q);
-    let (qm1, Ghost(w2)) = sub1(qs.as_slice());
-    let (lu, Ghost(w3)) = lucas_factors(qs.as_slice(), qm1.as_slice(), a, ns, fs, i, f0, f1, Ghost(nf@));
-    let (pe, Ghost(w4)) = prod_eq(fs, f0, f1, qm1.as_slice());
-    let (fermat, Ghost(w5)) = modpow_is_one(qs.as_slice(), qm1.as_slice(), a);
+    let (basic, qs) = basic_q(q, Tracked(bud));
+    let qm1 = sub1(qs.as_slice(), Tracked(bud));
+    let lu = lucas_factors(qs.as_slice(), qm1.as_slice(), a, ns, fs, i, f0, f1, Ghost(nf@), Tracked(bud));
+    let pe = prod_eq(fs, f0, f1, qm1.as_slice(), Tracked(bud));
+    let fermat = modpow_is_one(qs.as_slice(), qm1.as_slice(), a, Tracked(bud));
     proof {
         if basic {
             assert(qs@ == q@);
             lemma_lu_view(nv, prev, qs@, a@, fview(fs@), f0 as int, f1 as int, lu);
         }
     }
-    (basic & lu & pe & fermat, Ghost(w0 + w1 + w2 + w3 + w4 + w5))
+    basic & lu & pe & fermat
 }
 
 /// The first `i` nodes check.
@@ -2411,31 +2641,6 @@ proof fn lemma_ok_upto_ends(sv: Seq<SpecNode>)
     reveal(ok_upto);
 }
 
-proof fn lemma_check_nodes_step(sh: PrattShape, i: nat, work: nat, w: nat)
-    requires
-        work == c_check_nodes_upto(sh, i),
-        w == c_check_node(sh, i as int),
-    ensures
-        c_check_nodes_upto(sh, i + 1) == work + 1 + w,
-{
-}
-
-/// One iteration of `check_nodes`: the ANDed prefix and the work sum, together.
-proof fn lemma_check_nodes_iter(sv: Seq<SpecNode>, sh: PrattShape, i: int, ok: bool, c: bool, work: nat, w: nat)
-    requires
-        0 <= i < sv.len(),
-        ok == ok_upto(sv, i),
-        c == node_ok(sv.take(i), sv[i]),
-        work == c_check_nodes_upto(sh, i as nat),
-        w == c_check_node(sh, i),
-    ensures
-        (ok && c) == ok_upto(sv, i + 1),
-        c_check_nodes_upto(sh, (i + 1) as nat) == work + 1 + w,
-{
-    lemma_nodes_ok_step(sv, i, ok, c);
-    lemma_check_nodes_step(sh, i as nat, work, w);
-}
-
 /// The shape has one q per node.
 proof fn lemma_shape_q_len(ns: Seq<Node>, fs: Seq<Factor>, nf: Seq<(u64, u64)>)
     ensures
@@ -2443,30 +2648,47 @@ proof fn lemma_shape_q_len(ns: Seq<Node>, fs: Seq<Factor>, nf: Seq<(u64, u64)>)
 {
 }
 
+/// The first nodes cost no more than all.
+proof fn lemma_check_nodes_upto(s: PrattShape, i: nat, n: nat)
+    requires
+        i <= n,
+    ensures
+        c_check_nodes_upto(s, i) <= c_check_nodes_upto(s, n),
+        i >= 1 ==> c_check_nodes_upto(s, i) == c_check_nodes_upto(s, (i - 1) as nat) + 1 + c_check_node(s, i - 1),
+    decreases n,
+{
+    hide(c_check_node);
+    if i < n {
+        lemma_check_nodes_upto(s, i, (n - 1) as nat);
+    }
+}
+
 /// `nodes_ok`: every node checks against the ones before it. Constant time in the nodes' and factors' octets and
 /// exponents (a CT root, tools/ct-driver/manifest-parsers.txt): it branches only on the shape, the node count, each
 /// node's factor range `nf` and the octet lengths, and every node is checked, the verdicts ANDed.
 #[ct::secret(ns, fs)] #[ct::public(nf)]
 #[verifier::spinoff_prover]
-pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, Ghost<nat>))
+pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bud).n() >= c_check_nodes(shape(ns@, fs@, nf@)),
         layout_wf(ns@, fs@, nf@),
     ensures
-        r.0 == nodes_ok(nodes_view(ns@, fs@, nf@)),
-        r.1@ == c_check_nodes(shape(ns@, fs@, nf@)),
+        r == nodes_ok(nodes_view(ns@, fs@, nf@)),
+        old(bud).n() - final(bud).n() == c_check_nodes(shape(ns@, fs@, nf@)),
 {
     hide(node_ok);
     hide(nodes_ok);
     hide(c_check_node);
     hide(shape);
     hide(nodes_view);
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let ghost sh = shape(ns@, fs@, nf@);
     let ghost sv = nodes_view(ns@, fs@, nf@);
     let mut ok = true;
     let mut i: usize = 0;
     proof {
         lemma_ok_upto_ends(sv);
+        lemma_shape_q_len(ns@, fs@, nf@);
         assert(sv.len() == ns@.len()) by {
             reveal(nodes_view);
         }
@@ -2479,13 +2701,19 @@ pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, 
             i <= ns@.len(),
             ok == ok_upto(sv, i as int),
             sh == shape(ns@, fs@, nf@),
-            work == c_check_nodes_upto(sh, i as nat),
+            sh.q.len() == ns@.len(),
+            b0 == old(bud).n(),
+            b0 >= c_check_nodes(sh),
+            b0 - bud.n() == c_check_nodes_upto(sh, i as nat),
         decreases ns@.len() - i,
     {
-        let (c, Ghost(w)) = check_node(ns, fs, nf, i);
         proof {
-            lemma_check_nodes_iter(sv, sh, i as int, ok, c, work, w);
-            work = work + 1 + w;
+            lemma_check_nodes_upto(sh, i as nat + 1, sh.q.len());
+        }
+        tick(Tracked(bud), 1);
+        let c = check_node(ns, fs, nf, i, Tracked(bud));
+        proof {
+            lemma_nodes_ok_step(sv, i as int, ok, c);
         }
         ok = ok & c;
         i += 1;
@@ -2494,17 +2722,19 @@ pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, 
         lemma_ok_upto_ends(sv);
         lemma_shape_q_len(ns@, fs@, nf@);
     }
-    (ok, Ghost(work))
+    ok
 }
 
 /// Some node's prime is `x`. Constant time in the nodes' octets and x's (a CT root): every node is compared.
 #[ct::secret(ns, x)]
-pub fn prime_listed(ns: &[Node], x: &[u8]) -> (r: (bool, Ghost<nat>))
+pub fn prime_listed(ns: &[Node], x: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_listed_in(q_lens(ns@), ns@.len() as nat, x@.len()),
     ensures
-        r.0 == q_listed(ns@, ns@.len() as int, os2ip(x@)),
-        r.1@ == c_listed_in(q_lens(ns@), ns@.len() as nat, x@.len()),
+        r == q_listed(ns@, ns@.len() as int, os2ip(x@)),
+        old(bud).n() - final(bud).n() == c_listed_in(q_lens(ns@), ns@.len() as nat, x@.len()),
 {
-    listed_in(ns, ns.len(), x)
+    listed_in(ns, ns.len(), x, Tracked(bud))
 }
 
 /// `prime_listed`'s verdict is `listed` over the certificate's nodes.
@@ -2673,6 +2903,7 @@ proof fn lemma_lucas_bound_m(s: PrattShape, i: nat, lq: nat, la: nat, f0: nat, k
         c_lucas_factors(s, i, lq, lq, la, f0, k) <= ((k - f0) as nat) * m,
     decreases k,
 {
+    hide(c_lucas_step);
     if k > f0 {
         let j = (k - 1) as nat;
         lemma_lucas_bound_m(s, i, lq, la, f0, j, m);

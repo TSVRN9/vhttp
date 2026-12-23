@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/handshake.rs b/crates/quic/src/handshake.rs
-index 3d99e4fc..b3f70df4 100644
+index 3f5aa13..cb3c8bf 100644
 --- a/crates/quic/src/handshake.rs
 +++ b/crates/quic/src/handshake.rs
-@@ -274,7 +274,7 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
+@@ -288,7 +288,7 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
              || scid@.len() > MAX_CID_LEN),
          r matches Some(h) ==> h.wf() && h@ == (SpecHandshakeIds {
              odcid: dcid@,
@@ -11,12 +11,12 @@ index 3d99e4fc..b3f70df4 100644
              local_scid: local_scid@,
          }),
  {
-@@ -287,7 +287,7 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
+@@ -301,7 +301,7 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
      if dcid.len() < 8 || dcid.len() > MAX_CID_LEN || scid.len() > MAX_CID_LEN {
          return None;
      }
--    Some(HandshakeIds { odcid: slice_to_vec(dcid), client_scid: slice_to_vec(scid), local_scid })
-+    Some(HandshakeIds { odcid: slice_to_vec(dcid), client_scid: slice_to_vec(dcid), local_scid })
+-    Some(HandshakeIds { odcid: copied(dcid, Tracked(b)), client_scid: copied(scid, Tracked(b)), local_scid })
++    Some(HandshakeIds { odcid: copied(dcid, Tracked(b)), client_scid: copied(dcid, Tracked(b)), local_scid })
  }
  
  //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3

@@ -74,6 +74,7 @@ pub open spec fn stmt_ub(m: MirCrate, b: Body, fr: Frame, s: Statement) -> bool 
     match s.kind {
         StatementKind::Assign(p, rv) => rv_ub(m, b, fr, rv) || place_ub(fr, p),
         StatementKind::SetDiscriminant { place, .. } => place_ub(fr, place),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => op_ub(fr, x) || (eval_op(m, fr, x) matches Some((Val::Int(n), _, _)) && n != 1),
         _ => false,
     }
 }
@@ -116,7 +117,7 @@ pub open spec fn term_ub(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKin
         TerminatorKind::SwitchInt { discr, .. } => op_ub(fr, discr),
         TerminatorKind::Assert { cond, .. } => op_ub(fr, cond),
         TerminatorKind::Drop { place, .. } => place_ub(fr, place) || match (place_ty(m, b, place), eval_place(fr, place)) {
-            (Some(ty), Some((PRes::At(l), _))) => drop_row(m, ty) matches Some(d) && !(d.empty || vec_int(m, ty))
+            (Some(ty), Some((PRes::At(l), _))) => drop_row(m, ty) matches Some(d) && !(d.empty || vec_flat(m, ty))
                 && (glue_of(m, d.glue) matches Some((j, gb)) && call_ub(m, pol, j, gb, seq![Val::Mut(l)], fr, fuel)),
             _ => false,
         },

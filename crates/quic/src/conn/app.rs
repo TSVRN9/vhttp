@@ -30,12 +30,14 @@ impl Connection {
     }
 
     /// The application stops reading `id` (STOP_SENDING).
-    pub fn stream_stop_sending(&mut self, id: u64, code: u64)
+    pub fn stream_stop_sending(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
             code <= VARINT_MAX,
+            old(bud).n() >= crate::streams::c_stop_sending(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::streams::c_stop_sending(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
@@ -52,7 +54,7 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost o = *self;
-            self.stream_stop_sending_body(id, code);
+            self.stream_stop_sending_body(id, code, Tracked(bud));
             proof {
                 Connection::lemma_conn_quiet(o, *self);
             }
@@ -62,12 +64,14 @@ impl Connection {
     }
 
     #[verifier::spinoff_prover]
-    pub(super) fn stream_stop_sending_body(&mut self, id: u64, code: u64)
+    pub(super) fn stream_stop_sending_body(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
             code <= VARINT_MAX,
+            old(bud).n() >= crate::streams::c_stop_sending(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::streams::c_stop_sending(),
             Connection::rs_kept(*old(self), *final(self)),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
@@ -83,7 +87,7 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         if let Some(s) = &mut self.streams {
-            s.stop_sending(id, code);
+            s.stop_sending(id, code, Tracked(bud));
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
@@ -99,11 +103,13 @@ impl Connection {
 
     /// A datagram's last 16 bytes, when its first packet will not decrypt or the shell routed it as
     /// a reset: a match with a used, active CID's token ends the connection (§10.3.1).
-    pub fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64)
+    pub fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
+            old(bud).n() >= crate::cid::c_matches_reset(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::cid::c_matches_reset(),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_reset_candidate(old(self).view_spec(), final(self).view_spec()),
             Self::on_reset_candidate_ensures(*old(self), *final(self), tail, now),
@@ -118,7 +124,7 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost o = *self;
-            self.on_reset_candidate_body(tail, now);
+            self.on_reset_candidate_body(tail, now, Tracked(bud));
             proof {
                 Connection::lemma_conn_opened(o, *self);
             }
@@ -137,11 +143,13 @@ impl Connection {
     //# stateless reset token, the endpoint MUST enter the draining period
     //# and not send any further packets on this connection.
     #[verifier::spinoff_prover]
-    pub(super) fn on_reset_candidate_body(&mut self, tail: &[u8; 16], now: u64)
+    pub(super) fn on_reset_candidate_body(&mut self, tail: &[u8; 16], now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
+            old(bud).n() >= crate::cid::c_matches_reset(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::cid::c_matches_reset(),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).wf(),
@@ -163,7 +171,7 @@ impl Connection {
         if now > self.now {
             self.now = now;
         }
-        if self.peer_cids.matches_reset(tail) {
+        if self.peer_cids.matches_reset(tail, Tracked(bud)) {
             let pto = self.pto();
             self.lc.enter_draining(self.now, pto);
             let ghost cs = *self;
@@ -510,7 +518,7 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         if let Some(s) = &mut self.streams {
-            s.reset_b(id, code, Tracked(bud));
+            s.reset(id, code, Tracked(bud));
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
@@ -570,7 +578,7 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         if let Some(s) = &mut self.streams {
-            s.release_b(id, Tracked(bud));
+            s.release(id, Tracked(bud));
         }
         proof {
             Connection::lemma_streams_conn(o, *self);

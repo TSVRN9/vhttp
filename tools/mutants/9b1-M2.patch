@@ -1,8 +1,8 @@
 diff --git a/crates/byteq/src/avl.rs b/crates/byteq/src/avl.rs
-index 27604f04..833430d7 100644
+index 344f8950..99c444df 100644
 --- a/crates/byteq/src/avl.rs
 +++ b/crates/byteq/src/avl.rs
-@@ -959,7 +959,7 @@ pub fn join<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>) -> (r: (Tree<V>, Ghost<nat>
+@@ -971,7 +971,7 @@ pub fn join<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>) -> (r: (Tree<V>, Ghost<nat>
          proof {
              lemma_join_right_cat(a0, k, v, b0, c);
          }
@@ -11,7 +11,7 @@ index 27604f04..833430d7 100644
          proof {
              work = work + cc + bc;
          }
-@@ -974,7 +974,7 @@ pub fn join<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>) -> (r: (Tree<V>, Ghost<nat>
+@@ -986,7 +986,7 @@ pub fn join<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>) -> (r: (Tree<V>, Ghost<nat>
          proof {
              lemma_join_left_cat(a0, k, v, b0, c);
          }

@@ -1,6 +1,7 @@
 //! Sent-packet records (RFC 9000 §13.1, RFC 9002 §A.1): the recovery's `SentRecord` and its frame descriptors, the
 //! ACK range cap and the spec vocabulary over sent packets the connection's piece accounting names. The stores and
 //! the packet number allocator are `sent_store::SentStore`'s, inside `recovery::spaces::RecSpaces` (QC-6b).
+use byteq::list::List;
 use vstd::prelude::*;
 
 use crate::ack::*;
@@ -21,7 +22,7 @@ pub struct SentPacket {
     pub time: u64,
     pub size: u64,
     pub ack_eliciting: bool,
-    pub frames: Vec<Frame>,
+    pub frames: List<Frame>,
 }
 
 pub struct SpecSentPacket {
@@ -115,6 +116,10 @@ pub enum RecFrame {
 impl byteq::capvec::Elem for RecFrame {
     type S = RecFrame;
 
+    fn dropped() {
+        byteq::budget::flat::<RecFrame>()
+    }
+
     open spec fn get(s: RecFrame) -> Option<RecFrame> {
         Some(s)
     }
@@ -165,23 +170,6 @@ pub struct SentRecord {
 }
 
 impl SentRecord {
-    /// What dropping it frees, a term per buffer (no `..`: a new field fails to compile until it has one).
-    pub open spec fn drop_work(&self) -> nat {
-        let SentRecord {
-            pn: _,
-            time: _,
-            size: _,
-            path: _,
-            epoch: _,
-            ack_eliciting: _,
-            path_datagram: _,
-            acked_before: _,
-            frames: _frames,
-        } = *self;
-        // `frames`: `Copy` elements.
-        1
-    }
-
     /// D19: the frames are an exact buffer of at most `MAX_REC_FRAMES` descriptors; and only an ack-eliciting packet is
     /// recorded (RFC 9002 §5.1: an RTT sample comes from a record; `sizes::rec_of` ties the flag to the packet).
     pub open spec fn rec_ok(&self) -> bool {

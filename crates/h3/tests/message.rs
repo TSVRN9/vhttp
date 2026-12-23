@@ -220,7 +220,7 @@ fn cookie_alternating_matches_model() {
 
 #[test]
 fn response_check() {
-    let r = |s: u16, n: &str, v: &str| Response { status: s, headers: vec![fl(n, v)], body: vec![] };
+    let r = |s: u16, n: &str, v: &str| Response { status: s, headers: vec![fl(n, v)].into_iter().collect(), body: vec![] };
     assert!(check_response(&r(200, "content-type", "text/plain"), false));
     assert!(!check_response(&r(99, "content-type", "text/plain"), false));
     assert!(!check_response(&r(600, "content-type", "text/plain"), false));

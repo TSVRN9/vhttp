@@ -3,6 +3,7 @@ use quic::ack::AckFrame;
 use quic::datagram::*;
 use quic::frame::Frame;
 use quic::payload::PacketKind;
+use vstd::prelude::Tracked;
 
 fn hex(s: &str) -> Vec<u8> {
     let s: String = s.split_whitespace().collect();
@@ -32,7 +33,7 @@ fn pkt(kind: PacketKind, dcid: &[u8], scid: &[u8], pn: u64, pn_len: u8, frames: 
         scid: scid.to_vec(),
         pn,
         pn_len,
-        frames,
+        frames: frames.into(),
         padding: 0,
         spin: false,
     }
@@ -44,7 +45,7 @@ fn initial43() -> OutPacket {
 
 fn short29() -> OutPacket {
     let mut p = pkt(PacketKind::OneRtt, &[0x11; 8], &[], 0, 1, vec![Frame::Ping]);
-    add_sample_padding(&mut p);
+    add_sample_padding(&mut p, Tracked::assume_new());
     p
 }
 
@@ -62,7 +63,7 @@ fn a3_server_initial_len() {
         vec![Frame::Ack(ack), Frame::Crypto { offset: 0, data: crypto90 }],
     );
     assert_eq!(hex("c1000000010008f067a5502a4262b50040750001").len(), 20);
-    assert_eq!(packet_len(&p), 20 + 99 + 16);
+    assert_eq!(packet_len(&p, Tracked::assume_new()), 20 + 99 + 16);
 }
 
 #[test]
@@ -78,28 +79,28 @@ fn a2_client_initial_len() {
         vec![Frame::Crypto { offset: 0, data }],
     );
     p.padding = 917;
-    assert_eq!(packet_len(&p), 1200);
+    assert_eq!(packet_len(&p, Tracked::assume_new()), 1200);
 }
 
 #[test]
 fn short_sample_padding() {
     let p = short29();
     assert_eq!(p.padding, 2);
-    assert_eq!(packet_len(&p), 29);
+    assert_eq!(packet_len(&p, Tracked::assume_new()), 29);
     // Already long enough: unchanged.
     let mut q = pkt(PacketKind::OneRtt, &[0x11; 8], &[], 0, 4, vec![Frame::Ping]);
-    add_sample_padding(&mut q);
+    add_sample_padding(&mut q, Tracked::assume_new());
     assert_eq!(q.padding, 0);
 }
 
 #[test]
 fn pad_single_initial() {
     let p = initial43();
-    assert_eq!(packet_len(&p), 43);
-    let mut d = OutDatagram { path: 0, packets: vec![p] };
-    pad_datagram(&mut d, 1200);
+    assert_eq!(packet_len(&p, Tracked::assume_new()), 43);
+    let mut d = OutDatagram { path: 0, packets: vec![p].into() };
+    pad_datagram(&mut d, 1200, Tracked::assume_new());
     assert_eq!(d.packets[0].padding, 1156);
-    assert_eq!(datagram_len(&d), 1200);
+    assert_eq!(datagram_len(&d, Tracked::assume_new()), 1200);
 }
 
 #[test]
@@ -112,28 +113,28 @@ fn pad_coalesced() {
         1,
         vec![Frame::Crypto { offset: 0, data: vec![7; 30] }],
     );
-    assert_eq!(packet_len(&h), 74);
-    let mut d = OutDatagram { path: 3, packets: vec![initial43(), h] };
-    assert_eq!(datagram_len(&d), 117);
-    pad_datagram(&mut d, 1200);
+    assert_eq!(packet_len(&h, Tracked::assume_new()), 74);
+    let mut d = OutDatagram { path: 3, packets: vec![initial43(), h].into() };
+    assert_eq!(datagram_len(&d, Tracked::assume_new()), 117);
+    pad_datagram(&mut d, 1200, Tracked::assume_new());
     assert_eq!(d.packets[0].padding, 0);
     assert_eq!(d.packets[1].padding, 1082);
-    assert_eq!(datagram_len(&d), 1200);
+    assert_eq!(datagram_len(&d, Tracked::assume_new()), 1200);
     assert_eq!(d.path, 3);
 }
 
 #[test]
 fn pad_short() {
-    let mut d = OutDatagram { path: 0, packets: vec![short29()] };
-    pad_datagram(&mut d, 1200);
+    let mut d = OutDatagram { path: 0, packets: vec![short29()].into() };
+    pad_datagram(&mut d, 1200, Tracked::assume_new());
     assert_eq!(d.packets[0].padding, 1173);
-    assert_eq!(datagram_len(&d), 1200);
+    assert_eq!(datagram_len(&d, Tracked::assume_new()), 1200);
 }
 
 #[test]
 fn pad_already_full() {
-    let mut d = OutDatagram { path: 0, packets: vec![short29()] };
-    pad_datagram(&mut d, 1200);
-    pad_datagram(&mut d, 1200);
+    let mut d = OutDatagram { path: 0, packets: vec![short29()].into() };
+    pad_datagram(&mut d, 1200, Tracked::assume_new());
+    pad_datagram(&mut d, 1200, Tracked::assume_new());
     assert_eq!(d.packets[0].padding, 1173);
 }

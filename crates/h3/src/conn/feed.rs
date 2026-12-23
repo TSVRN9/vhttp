@@ -876,6 +876,7 @@ pub open spec fn c_req_drop() -> nat {
 pub(super) fn drop_req_b(e: ReqEntry, Tracked(bud): Tracked<&mut Budget>)
     requires
         e.stream.wf(),
+        e.trailers matches Some(s) ==> s.wf(),
         old(bud).n() >= c_req_drop(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),

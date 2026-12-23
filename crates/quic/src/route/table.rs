@@ -26,6 +26,7 @@ use crate::header::*;
 use crate::stateless::*;
 use byteq::avl::*;
 use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
 use crypto::siphash::token_key;
 
 verus! {
@@ -101,9 +102,8 @@ proof fn lemma_conn_nodes(t: Tree<ConnEntry>, v: SpecTable)
     lemma_conn_nodes_le(seq(t));
 }
 
-/// The fixed charge for a Version Negotiation answer: `parse_long_header`'s two CID copies (at most 255 bytes each)
-/// and the reply built at its final length (at most 521 bytes: a zero fill, two copies, four stores). The sum is at
-/// most 510 + 521 + 510 + 8 < 2048, so the charge stays (VNB-R1).
+/// The most a Version Negotiation answer takes: the reply at its final length (at most 521 bytes, each a unit for its
+/// slot and one for its write, and the buffer's own unit), 1043. The bound stays at VNB-R1's 2048.
 pub open spec fn c_vn() -> nat {
     2048
 }
@@ -603,7 +603,7 @@ impl RouteTable {
         core::mem::swap(&mut self.cidx, &mut ci);
         let ghost ci0 = ci;
         let ci2 = ins3_b(ci, x, y, z, c, Tracked(bud));
-        self.cidx = ci2;
+        byteq::drops::refill(&mut self.cidx, ci2);
         let mut ct: Tree<ConnEntry> = None;
         core::mem::swap(&mut self.conns, &mut ct);
         let ghost ct0 = ct;
@@ -629,7 +629,7 @@ impl RouteTable {
         let e2 = ConnEntry { cids: set2, n: n0 + 1 };
         let ghost e2g = e2;
         let ct2 = m_put_b(lo, c, e2, hi, Tracked(bud));
-        self.conns = ct2;
+        byteq::drops::refill(&mut self.conns, ct2);
         if !admitted {
             self.nconns = self.nconns + 1;
         }
@@ -684,7 +684,7 @@ impl RouteTable {
         core::mem::swap(&mut self.cidx, &mut ci);
         let ghost ci0 = ci;
         let (ci2, _r) = rem3_b(ci, x, y, z, Tracked(bud));
-        self.cidx = ci2;
+        byteq::drops::refill(&mut self.cidx, ci2);
         let mut ct: Tree<ConnEntry> = None;
         core::mem::swap(&mut self.conns, &mut ct);
         let ghost ct0 = ct;
@@ -700,6 +700,8 @@ impl RouteTable {
                 proof {
                     assert(false);
                 }
+                byteq::drops::spent(lo);
+                byteq::drops::spent(hi);
                 return false;
             },
         };
@@ -713,7 +715,7 @@ impl RouteTable {
         let e2 = ConnEntry { cids: set2, n: e.n - 1 };
         let ghost e2g = e2;
         let ct2 = m_put_b(lo, c, e2, hi, Tracked(bud));
-        self.conns = ct2;
+        byteq::drops::refill(&mut self.conns, ct2);
         let ghost v2 = SpecTable { cids: v.cids.remove(i), ..v };
         self.v = Ghost(v2);
         proof {
@@ -760,7 +762,7 @@ impl RouteTable {
         core::mem::swap(&mut self.tidx, &mut ti);
         let ghost ti0 = ti;
         let ti2 = ins3_b(ti, h, a, b, c, Tracked(bud));
-        self.tidx = ti2;
+        byteq::drops::refill(&mut self.tidx, ti2);
         let mut tb: T3<[u8; 16]> = None;
         core::mem::swap(&mut self.tbc, &mut tb);
         let ghost tb0 = tb;
@@ -768,7 +770,7 @@ impl RouteTable {
             lemma_tbc_get(tb0, self.key@, v.tokens, c, t@);
         }
         let tb2 = ins3_b(tb, c, a, b, *t, Tracked(bud));
-        self.tbc = tb2;
+        byteq::drops::refill(&mut self.tbc, tb2);
         self.ntoks = self.ntoks + 1;
         let ghost v2 = SpecTable { tokens: v.tokens.push((t@, c)), ..v };
         self.v = Ghost(v2);
@@ -808,7 +810,7 @@ impl RouteTable {
         core::mem::swap(&mut self.tidx, &mut ti);
         let ghost ti0 = ti;
         let (ti2, _r) = rem3_b(ti, h, a, b, Tracked(bud));
-        self.tidx = ti2;
+        byteq::drops::refill(&mut self.tidx, ti2);
         let mut tb: T3<[u8; 16]> = None;
         core::mem::swap(&mut self.tbc, &mut tb);
         let ghost tb0 = tb;
@@ -816,7 +818,7 @@ impl RouteTable {
             lemma_tbc_get(tb0, self.key@, v.tokens, c, t@);
         }
         let (tb2, _s) = rem3_b(tb, c, a, b, Tracked(bud));
-        self.tbc = tb2;
+        byteq::drops::refill(&mut self.tbc, tb2);
         self.ntoks = self.ntoks - 1;
         let ghost v2 = SpecTable { tokens: v.tokens.remove(i), ..v };
         self.v = Ghost(v2);
@@ -831,7 +833,7 @@ impl RouteTable {
 }
 
 /// The last 16 bytes of `d`.
-fn tail16(d: &[u8]) -> (r: [u8; 16])
+pub(crate) fn tail16(d: &[u8]) -> (r: [u8; 16])
     requires
         d.len() >= 16,
     ensures
@@ -860,7 +862,41 @@ fn tail16(d: &[u8]) -> (r: [u8; 16])
     r
 }
 
-/// Rule 4: the Version Negotiation answer to an unsupported version, at the fixed charge `c_vn()`.
+/// The answer to a datagram whose first packet has an unsupported version (`spec_vn_bytes`, written from the datagram's
+/// own octets): the buffer at its final length, each octet ticked where it is written.
+fn vn_write_b(d: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
+    requires
+        rfc_long_header(d@) matches Some(SpecHeader::UnsupportedVersion { .. }),
+        old(bud).n() >= c_vn(),
+    ensures
+        rfc_long_header(d@) matches Some(SpecHeader::UnsupportedVersion { version, dcid, scid }) && r@ == spec_vn_bytes(dcid, scid),
+        old(bud).n() - final(bud).n() <= c_vn(),
+{
+    let dl = d[5] as usize;
+    let sl = d[6 + dl] as usize;
+    let mut out: CapVec<u8> = CapVec::with_slots_b(11 + sl + dl, Tracked(bud));
+    tick(Tracked(bud), 11);
+    out.push(0xc0);
+    out.push(0);
+    out.push(0);
+    out.push(0);
+    out.push(0);
+    out.push(sl as u8);
+    let _ = out.push_slice_b(slice_subrange(d, 7 + dl, 7 + dl + sl), Tracked(bud));
+    out.push(dl as u8);
+    let _ = out.push_slice_b(slice_subrange(d, 6, 6 + dl), Tracked(bud));
+    out.push(0);
+    out.push(0);
+    out.push(0);
+    out.push(1);
+    proof {
+        assert(QUIC_V1 >> 24u32 == 0 && QUIC_V1 >> 16u32 == 0 && QUIC_V1 >> 8u32 == 0) by (compute_only);
+        assert(out@ =~= spec_vn_bytes(d@.subrange(6, 6 + dl), d@.subrange(7 + dl, 7 + dl + sl)));
+    }
+    out.into_vec()
+}
+
+/// Rule 4: the Version Negotiation answer to an unsupported version, at most `c_vn()`.
 fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
     requires
         classified(d@, *h),
@@ -873,10 +909,11 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
 {
     match h {
         Some((Kind::Unsupported, _, _)) => {
-            tick(Tracked(bud), 2048);
-            let (r, Ghost(w)) = version_negotiation(d);
-            assert(w <= 2048);
-            r
+            if d.len() < MIN_INITIAL_DATAGRAM {
+                None
+            } else {
+                Some(vn_write_b(d, Tracked(bud)))
+            }
         },
         _ => None,
     }
@@ -980,6 +1017,7 @@ fn drain_toks(
         lemma_ok2_none(inner);
         lemma_drop_zero(s, c);
     }
+    byteq::drops::spent(inner);
     (ti, n)
 }
 
@@ -1065,6 +1103,7 @@ fn drain_cids(
         assert(seq(set) =~= Seq::<(u64, T2<Ghost<Seq<u8>>>)>::empty());
         lemma_drop_zero(s, c);
     }
+    byteq::drops::spent(set);
     ci
 }
 
@@ -1191,9 +1230,7 @@ impl RouteApi for RouteTable {
         proof {
             lemma_xop_floor(route_size(self.v@));
         }
-        let (h, Ghost(w)) = classify(d);
-        tick(Tracked(b), 16);
-        assert(w <= 16);
+        let h = classify(d);
         if let Some(c) = self.hdr_owner(d, &h, Tracked(b)) {
             return Route::Existing(c);
         }
@@ -1235,14 +1272,14 @@ impl RouteApi for RouteTable {
             lemma_tbc_get(tb0, self.key@, v.tokens, id, Seq::empty());
         }
         let (tb2, inner) = take3_b(tb, id, Tracked(b));
-        self.tbc = tb2;
+        byteq::drops::refill(&mut self.tbc, tb2);
         proof {
             lemma_tbc_take(tb0, tb2, inner, self.key@, v.tokens, id);
         }
         let mut ti: T3<ConnId> = None;
         core::mem::swap(&mut self.tidx, &mut ti);
         let (ti2, k) = drain_toks(ti, inner, &self.key, Ghost(id), Ghost(v.tokens), Tracked(b));
-        self.tidx = ti2;
+        byteq::drops::refill(&mut self.tidx, ti2);
         proof {
             lemma_count_drop(v.tokens, id, id);
         }
@@ -1263,7 +1300,7 @@ impl RouteApi for RouteTable {
                 let mut ci: T3<ConnId> = None;
                 core::mem::swap(&mut self.cidx, &mut ci);
                 let ci2 = drain_cids(ci, e.cids, Ghost(id), Ghost(v.cids), Tracked(b));
-                self.cidx = ci2;
+                byteq::drops::refill(&mut self.cidx, ci2);
                 self.nconns = self.nconns - 1;
             },
             None => {
@@ -1274,7 +1311,7 @@ impl RouteApi for RouteTable {
             },
         }
         let ct2 = m_join_b(lo, hi, Ghost(id), Tracked(b));
-        self.conns = ct2;
+        byteq::drops::refill(&mut self.conns, ct2);
         let ghost v2 = SpecTable {
             cids: drop_conn(v.cids, id),
             tokens: drop_conn(v.tokens, id),

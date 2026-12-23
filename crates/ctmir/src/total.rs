@@ -230,7 +230,7 @@ proof fn lemma_drop_fuel(m: MirCrate, pol: CallPolicy, b: Body, place: Place, tb
         let d = drop_row(m, t)->Some_0;
         let (jg, gb) = glue_of(m, d.glue)->Some_0;
         let l = eval_place(fr, place)->Some_0.0->At_0;
-        &&& place_ty(m, b, place) is Some && drop_row(m, t) is Some && !(d.empty || vec_int(m, t)) && glue_of(m, d.glue) is Some
+        &&& place_ty(m, b, place) is Some && drop_row(m, t) is Some && !(d.empty || vec_flat(m, t)) && glue_of(m, d.glue) is Some
         &&& eval_place(fr, place) is Some && eval_place(fr, place)->Some_0.0 == PRes::At(l) && inst_body(m, jg) == Some(gb)
         &&& args_ok(m, gb, fr, seq![Val::Mut(l)]) && callee_run(m, pol, jg, seq![Val::Mut(l)], fr, fuel) is Fuel
     }),
@@ -239,7 +239,7 @@ proof fn lemma_drop_fuel(m: MirCrate, pol: CallPolicy, b: Body, place: Place, tb
     hide(eval_place);
     hide(place_ty);
     hide(drop_row);
-    hide(vec_int);
+    hide(vec_flat);
     if let (Some(t), Some((PRes::At(l), _))) = (place_ty(m, b, place), eval_place(fr, place)) {
         if let Some(d) = drop_row(m, t) {
             if let Some((jg, gb)) = glue_of(m, d.glue) {

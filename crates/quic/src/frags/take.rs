@@ -838,47 +838,6 @@ impl Frags {
         (r, Ghost(c))
     }
 
-    /// `take_front` with its cost, in the bytes it may take: `take_front_w`'s bound at the tree's height cap (126).
-    pub fn take_front_c(&mut self, st: u64, max: u64, out: &mut CapVec<u8>) -> (r: (u64, Ghost<nat>))
-        requires
-            old(self).wf(),
-            st <= VARINT_MAX,
-            forall|k: nat| #[trigger] old(self).view().contains_key(k) ==> k >= st,
-            old(out).wf(),
-            old(out)@.len() + max <= old(out).cap(),
-        ensures
-            final(self).wf(),
-            st <= r.0 <= st + max,
-            forall|k: nat| st <= k < r.0 ==> #[trigger] old(self).view().contains_key(k),
-            r.0 < st + max ==> !old(self).view().contains_key(r.0 as nat),
-            final(out).wf(),
-            final(out).cap() == old(out).cap(),
-            final(out)@ == old(out)@ + Seq::new((r.0 - st) as nat, |i: int| old(self).view()[(st + i) as nat]),
-            forall|k: nat| #[trigger]
-                final(self).view().contains_key(k) <==> old(self).view().contains_key(k) && k >= r.0,
-            forall|k: nat| #[trigger]
-                final(self).view().contains_key(k) ==> final(self).view()[k] == old(self).view()[k],
-            r.1@ <= 18 * max + 5608,
-    {
-        proof {
-            lemma_ht_le(self.t);
-        }
-        let ghost h = ht(self.t);
-        let (r, Ghost(c)) = self.take_front_w(st, max, out);
-        proof {
-            let q = max / K;
-            assert(c_tf1() == 8 && c_tf2() == 10 && K == 128 && CAP == 256);
-            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(max as int, 128);
-            assert(q * 128 <= max);
-            assert(8 * (h + 1) * (q + 3) <= 1016 * (q + 3)) by (nonlinear_arith)
-                requires
-                    h + 1 <= 127,
-            ;
-            assert(c <= 8 * (h + 1) * (q + 3) + 10 * (max + 256));
-        }
-        (r, Ghost(c))
-    }
-
     /// Appends at most `max` bytes of the run from `st` to `out` and removes them; returns the end of the bytes taken
     /// (`st` itself if no chunk starts there). If the limit falls inside a chunk, the rest of that chunk stays, as a
     /// fresh piece under its new start.
@@ -1301,7 +1260,7 @@ impl Frags {
         proof {
             lemma_tf_post(pos(f), pos(mp(seq(t2))), st as nat, r as nat);
         }
-        self.t = t2;
+        byteq::drops::refill(&mut self.t, t2);
         self.held = self.held - (r - st);
         if r > st && !held_at_end {
             self.count = self.count - 1;
@@ -1315,8 +1274,8 @@ impl Frags {
         r
     }
 
-    /// `take_front_c` on the budget.
-    pub fn take_front_c_b(&mut self, st: u64, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
+    /// `take_front` with its cost, in the bytes it may take: `take_front_w`'s bound at the tree's height cap (126).
+    pub fn take_front_c(&mut self, st: u64, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
         requires
             old(self).wf(),
             st <= VARINT_MAX,

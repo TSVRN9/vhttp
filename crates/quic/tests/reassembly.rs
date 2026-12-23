@@ -1,3 +1,4 @@
+use vstd::prelude::Tracked;
 use quic::reassembly::*;
 
 /// Requested bytes, per thread: the cost tests below count, never time (9b2 Task 8 ruling).
@@ -30,7 +31,7 @@ fn allocated() -> usize {
 
 /// Everything contiguous (at most a window).
 fn pop(r: &mut Reassembly) -> Vec<u8> {
-    r.pop(u64::MAX).0
+    r.pop(u64::MAX, Tracked::assume_new())
 }
 
 const W: u64 = 1 << 16;
@@ -38,9 +39,9 @@ const W: u64 = 1 << 16;
 #[test]
 fn in_order() {
     let mut r = Reassembly::new(W);
-    r.insert(0, b"ab");
+    r.insert_b(0, b"ab", Tracked::assume_new());
     assert_eq!(pop(&mut r), b"ab");
-    r.insert(2, b"cd");
+    r.insert_b(2, b"cd", Tracked::assume_new());
     assert_eq!(pop(&mut r), b"cd");
     assert_eq!(r.base_exec(), 4);
 }
@@ -48,19 +49,19 @@ fn in_order() {
 #[test]
 fn out_of_order() {
     let mut r = Reassembly::new(W);
-    r.insert(3, b"de");
+    r.insert_b(3, b"de", Tracked::assume_new());
     assert_eq!(pop(&mut r), b"");
-    r.insert(0, b"abc");
+    r.insert_b(0, b"abc", Tracked::assume_new());
     assert_eq!(pop(&mut r), b"abcde");
 }
 
 #[test]
 fn pop_stops_at_max() {
     let mut r = Reassembly::new(W);
-    r.insert(0, b"abcdef");
-    assert_eq!(r.pop(2).0, b"ab");
-    assert_eq!(r.pop(3).0, b"cde");
-    assert_eq!(r.pop(0).0, b"");
+    r.insert_b(0, b"abcdef", Tracked::assume_new());
+    assert_eq!(r.pop(2, Tracked::assume_new()), b"ab");
+    assert_eq!(r.pop(3, Tracked::assume_new()), b"cde");
+    assert_eq!(r.pop(0, Tracked::assume_new()), b"");
     assert_eq!(pop(&mut r), b"f");
     assert_eq!(r.base_exec(), 6);
 }
@@ -68,23 +69,23 @@ fn pop_stops_at_max() {
 #[test]
 fn first_writer_wins() {
     let mut r = Reassembly::new(W);
-    r.insert(0, b"abc");
+    r.insert_b(0, b"abc", Tracked::assume_new());
     assert_eq!(pop(&mut r), b"abc");
     // X and Y lose to the delivered b and c; W is new at offset 3.
-    r.insert(1, b"XYW");
+    r.insert_b(1, b"XYW", Tracked::assume_new());
     assert_eq!(pop(&mut r), b"W");
-    r.insert(5, b"pq");
+    r.insert_b(5, b"pq", Tracked::assume_new());
     // Y and Z lose to the buffered p and q.
-    r.insert(4, b"XYZ");
+    r.insert_b(4, b"XYZ", Tracked::assume_new());
     assert_eq!(pop(&mut r), b"Xpq");
 }
 
 #[test]
 fn buffer_bound() {
     let mut r = Reassembly::new(W);
-    r.insert(9, b"z");
+    r.insert_b(9, b"z", Tracked::assume_new());
     assert_eq!(r.buf_len(), 10);
-    r.insert(0, b"abcdefghi");
+    r.insert_b(0, b"abcdefghi", Tracked::assume_new());
     assert_eq!(pop(&mut r), b"abcdefghiz");
     assert_eq!(r.buf_len(), 0);
 }
@@ -92,25 +93,25 @@ fn buffer_bound() {
 #[test]
 fn duplicate_below_base() {
     let mut r = Reassembly::new(W);
-    r.insert(0, b"abcde");
+    r.insert_b(0, b"abcde", Tracked::assume_new());
     pop(&mut r);
-    r.insert(0, b"abcde");
+    r.insert_b(0, b"abcde", Tracked::assume_new());
     assert_eq!(pop(&mut r), b"");
     assert_eq!(r.buf_len(), 0);
-    r.insert(2, b"cdefg");
+    r.insert_b(2, b"cdefg", Tracked::assume_new());
     assert_eq!(pop(&mut r), b"fg");
 }
 
 #[test]
 fn complete_to_counts_received() {
     let mut r = Reassembly::new(W);
-    r.insert(5, b"fgh");
+    r.insert_b(5, b"fgh", Tracked::assume_new());
     assert!(!r.complete_to(8));
-    r.insert(0, b"abc");
+    r.insert_b(0, b"abc", Tracked::assume_new());
     assert!(!r.complete_to(8));
-    r.insert(2, b"cde");
+    r.insert_b(2, b"cde", Tracked::assume_new());
     assert!(r.complete_to(8));
-    assert_eq!(r.pop(4).0, b"abcd");
+    assert_eq!(r.pop(4, Tracked::assume_new()), b"abcd");
     assert!(r.complete_to(8));
 }
 
@@ -120,17 +121,17 @@ fn pop_cost_independent_of_tail() {
     // one exact allocation, whatever is buffered behind it (9b2 Task 8 ruling C4; `pop`'s cost is proved, at most
     // `c_rd · (max + max/PAGE + 2)`). Counted, never timed.
     let mut r = Reassembly::new(W);
-    r.insert(W - 1, b"z");
+    r.insert_b(W - 1, b"z", Tracked::assume_new());
     for off in 0..W - 2 {
-        r.insert(off, &[off as u8]);
+        r.insert_b(off, &[off as u8], Tracked::assume_new());
         let a0 = allocated();
-        let (out, _) = r.pop(1);
+        let out = r.pop(1, Tracked::assume_new());
         assert_eq!(out.len(), 1);
         assert!(allocated() - a0 <= 1, "pop of one byte requested {} bytes", allocated() - a0);
         assert_eq!(r.base_exec(), off + 1);
         assert_eq!(r.buf_len() as u64, W - 1 - off);
     }
-    r.insert(W - 2, b"y");
+    r.insert_b(W - 2, b"y", Tracked::assume_new());
     assert_eq!(pop(&mut r), b"yz");
     assert_eq!(r.buf_len(), 0);
     assert_eq!(r.page_count(), 0);
@@ -140,9 +141,9 @@ fn pop_cost_independent_of_tail() {
 fn drain_releases_capacity() {
     // A peer fills [1, W), then sends byte 0: everything drains, and no page stays allocated.
     let mut r = Reassembly::new(W);
-    r.insert(1, &vec![7u8; W as usize - 1]);
+    r.insert_b(1, &vec![7u8; W as usize - 1], Tracked::assume_new());
     assert_eq!(r.page_count(), 256);
-    r.insert(0, b"x");
+    r.insert_b(0, b"x", Tracked::assume_new());
     let out = pop(&mut r);
     assert_eq!(out.len(), W as usize);
     assert_eq!(r.buf_len(), 0);

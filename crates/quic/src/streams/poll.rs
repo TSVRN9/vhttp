@@ -1,3 +1,4 @@
+use byteq::list::List;
 use super::*;
 #[allow(unused_imports)]
 use crate::avl;
@@ -35,415 +36,12 @@ impl Streams {
         &&& credits_sent(old, new, frames_view(new_out.skip(old_out.len() as int)))
     }
 
-    /// Appends what is due, in order, while it fits in `budget` encoded bytes: every pending
-    /// RESET_STREAM, STOP_SENDING, MAX_DATA, MAX_STREAM_DATA, MAX_STREAMS (bidi, then uni),
-    /// then STREAM chunks in entry order. A control frame that does not fit stays pending.
-    /// The frames returned count as sent: each must later be reported to `on_frame_acked` or
-    /// `on_frame_lost`.
-    #[verifier::spinoff_prover]
-    pub fn poll_frames(&mut self, budget: usize, out: &mut Vec<Frame>)
-        requires
-            old(out)@.len() <= crate::sent::MAX_REC_FRAMES,
-            old(self).wf(),
-            !old(self).failed_spec(),
-        ensures
-            // QS-4b (QS4-R3): the advertised stream windows unchanged.
-            inits_kept(*old(self), *final(self)),
-            Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
-            // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
-            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s0 = *self;
-        let ghost pre = out@;
-        let ghost b = budget as nat;
-        let mut room = budget;
-        proof {
-            lemma_out_init(s0, pre, b, room);
-            lemma_credit_tx_none(s0, pre.len() as int, pre);
-        }
-        self.poll_control(&mut room, out, Ghost(s0), Ghost(pre), Ghost(b));
-        let ghost sm = *self;
-        let ghost om = out@;
-        proof {
-            lemma_flights_same(s0, sm);
-            assert(pre.len() <= om.len() && om.subrange(0, pre.len() as int) == pre);
-            lemma_no_piece(om, pre.len() as int);
-            lemma_tx_gained_same(s0, sm, frames_view(om.skip(pre.len() as int)));
-        }
-        self.poll_streams(&mut room, out, Ghost(s0), Ghost(pre), Ghost(b));
-        proof {
-            lemma_poll_post(s0, *self, pre, b, out@, room);
-            lemma_skip_split(pre, om, out@);
-            lemma_tx_gained_trans(s0, sm, *self, frames_view(om.skip(pre.len() as int)), frames_view(
-                out@.skip(om.len() as int),
-            ));
-            assert forall|j: u64| #[trigger] self.send_reset(j) == s0.send_reset(j) by {
-                assert(self.reset_code(j) == s0.reset_code(j));
-            }
-        }
-        proof {
-            lemma_peer_step_same_rx(s0, *self);
-        }
-    }
-
-    /// The control frames, in `poll_frames`'s order.
-    pub(super) fn poll_control(
-        &mut self,
-        room: &mut usize,
-        out: &mut Vec<Frame>,
-        Ghost(s0): Ghost<Streams>,
-        Ghost(pre): Ghost<Seq<Frame>>,
-        Ghost(budget): Ghost<nat>,
-    )
-        requires
-            kept(s0, *old(self)),
-            sends_same(s0, *old(self)),
-            out_ok(s0, pre, budget, old(out)@, *old(room)),
-            out_tx(*old(self), pre.len() as int, old(out)@),
-            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
-            no_piece(old(out)@, pre.len() as int),
-        ensures
-            kept(s0, *final(self)),
-            sends_same(s0, *final(self)),
-            out_ok(s0, pre, budget, final(out)@, *final(room)),
-            out_tx(*final(self), pre.len() as int, final(out)@),
-            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
-            no_piece(final(out)@, pre.len() as int),
-    {
-        self.poll_resets(room, out, Ghost(s0), Ghost(pre), Ghost(budget));
-        self.poll_stops(room, out, Ghost(s0), Ghost(pre), Ghost(budget));
-        self.poll_max_data(room, out, Ghost(s0), Ghost(pre), Ghost(budget));
-        self.poll_credits(room, out, Ghost(s0), Ghost(pre), Ghost(budget));
-        self.poll_max_streams(true, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
-        self.poll_max_streams(false, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
-    }
-
-    /// Every pending RESET_STREAM.
-    pub(super) fn poll_resets(
-        &mut self,
-        room: &mut usize,
-        out: &mut Vec<Frame>,
-        Ghost(s0): Ghost<Streams>,
-        Ghost(pre): Ghost<Seq<Frame>>,
-        Ghost(budget): Ghost<nat>,
-    )
-        requires
-            kept(s0, *old(self)),
-            sends_same(s0, *old(self)),
-            out_ok(s0, pre, budget, old(out)@, *old(room)),
-            out_tx(*old(self), pre.len() as int, old(out)@),
-            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
-            no_piece(old(out)@, pre.len() as int),
-        ensures
-            kept(s0, *final(self)),
-            sends_same(s0, *final(self)),
-            out_ok(s0, pre, budget, final(out)@, *final(room)),
-            out_tx(*final(self), pre.len() as int, final(out)@),
-            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
-            no_piece(final(out)@, pre.len() as int),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        proof {
-            lemma_entries_bound(*self);
-        }
-        let (mut cur, _) = self.entries.em_first();
-        let ghost mut i: usize = 0;
-        while cur.is_some()
-            invariant
-                i <= s0.entries@.len(),
-                cur == (if i < s0.entries@.len() {
-                    Some(s0.entries@[i as int].id)
-                } else {
-                    None::<u64>
-                }),
-                kept(s0, *self),
-                sends_same(s0, *self),
-                out_ok(s0, pre, budget, out@, *room),
-                out_tx(*self, pre.len() as int, out@),
-                credit_tx(s0, *self, pre.len() as int, out@),
-                no_piece(out@, pre.len() as int),
-            decreases self.entries@.len() - i,
-        {
-            let k = cur.unwrap();
-            proof {
-                lemma_entries_bound(*self);
-                assert(self.entries@[i as int].id == k);
-            }
-            proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-            proof {
-                lemma_id_bound(*self, i as int);
-                assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
-            }
-            let id = k;
-            let (ent, _) = self.entries.em_get(k, Ghost(i));
-            let pr = match &ent.send {
-                Some(p) => p.pending_reset(),
-                None => None,
-            };
-            if let Some((code, fs)) = pr {
-                proof {
-                    let p = self.entries@[i as int].send->0;
-                    p.lemma_wf();
-                    assert(self.resets@.contains_key(id) && self.resets@[id] == code);
-                    lemma_part_at(*self, i as int);
-                }
-                let ghost oo = out@;
-                if emit(
-                    Frame::ResetStream { stream_id: id, error_code: code, final_size: fs },
-                    room,
-                    out,
-                    Ghost(s0),
-                    Ghost(pre),
-                    Ghost(budget),
-                    Ghost(*self),
-                ) {
-                    proof {
-                        lemma_credit_tx_push(s0, *self, *self, pre.len() as int, oo, out@.last());
-                    }
-                    self.commit_reset_at(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
-                }
-            }
-            proof {
-                lemma_entries_bound(*self);
-            }
-            let (nx, _) = self.entries.em_next(k, Ghost(i));
-            cur = nx;
-            proof {
-                i = (i + 1) as usize;
-            }
-        }
-    }
-
-    pub(super) fn commit_reset_at(
-        &mut self,
-        k: u64,
-        Ghost(i): Ghost<usize>,
-        Ghost(s0): Ghost<Streams>,
-        Ghost(n): Ghost<int>,
-        Ghost(o): Ghost<Seq<Frame>>,
-    )
-        requires
-            kept(s0, *old(self)),
-            sends_same(s0, *old(self)),
-            i < old(self).entries@.len(),
-            old(self).entries@[i as int].id == k,
-            out_tx(*old(self), n, o),
-            0 <= n <= o.len(),
-            credit_tx(s0, *old(self), n, o),
-        ensures
-            kept(s0, *final(self)),
-            sends_same(s0, *final(self)),
-            out_tx(*final(self), n, o),
-            credit_tx(s0, *final(self), n, o),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s1 = *self;
-        proof {
-            lemma_entries_bound(*self);
-        }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
-        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
-        proof {
-            assert(entry_ok(e, s1.rx_bidi, s1.rx_uni));
-        }
-        if let Some(mut p) = e.send.take() {
-            p.commit_reset();
-            e.send = Some(p);
-        }
-        let ghost ne = e;
-        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
-        proof {
-            assert(self.entries@ == s1.entries@.update(i as int, ne));
-            lemma_swap_same_rx(s1, *self, i as int, ne);
-            lemma_swap_kept(s0, s1, *self, i as int, ne);
-            lemma_tx_grows(s1, *self, i as int, n, o);
-            lemma_same_rx_limits(s1, *self, ne.id);
-            assert(o.subrange(0, o.len() as int) =~= o);
-            lemma_credit_tx_other(s0, s1, *self, n, o, o);
-        }
-    }
-
-    /// Every pending STOP_SENDING.
-    pub(super) fn poll_stops(
-        &mut self,
-        room: &mut usize,
-        out: &mut Vec<Frame>,
-        Ghost(s0): Ghost<Streams>,
-        Ghost(pre): Ghost<Seq<Frame>>,
-        Ghost(budget): Ghost<nat>,
-    )
-        requires
-            kept(s0, *old(self)),
-            sends_same(s0, *old(self)),
-            out_ok(s0, pre, budget, old(out)@, *old(room)),
-            out_tx(*old(self), pre.len() as int, old(out)@),
-            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
-            no_piece(old(out)@, pre.len() as int),
-        ensures
-            kept(s0, *final(self)),
-            sends_same(s0, *final(self)),
-            out_ok(s0, pre, budget, final(out)@, *final(room)),
-            out_tx(*final(self), pre.len() as int, final(out)@),
-            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
-            no_piece(final(out)@, pre.len() as int),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        proof {
-            lemma_entries_bound(*self);
-        }
-        let (mut cur, _) = self.entries.em_first();
-        let ghost mut i: usize = 0;
-        while cur.is_some()
-            invariant
-                i <= s0.entries@.len(),
-                cur == (if i < s0.entries@.len() {
-                    Some(s0.entries@[i as int].id)
-                } else {
-                    None::<u64>
-                }),
-                kept(s0, *self),
-                sends_same(s0, *self),
-                out_ok(s0, pre, budget, out@, *room),
-                out_tx(*self, pre.len() as int, out@),
-                credit_tx(s0, *self, pre.len() as int, out@),
-                no_piece(out@, pre.len() as int),
-            decreases self.entries@.len() - i,
-        {
-            let k = cur.unwrap();
-            proof {
-                lemma_entries_bound(*self);
-                assert(self.entries@[i as int].id == k);
-            }
-            proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-            proof {
-                lemma_id_bound(*self, i as int);
-                assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
-            }
-            let id = k;
-            let (ent, _) = self.entries.em_get(k, Ghost(i));
-            let ps = match &ent.recv {
-                Some(r) => r.pending_stop(),
-                None => None,
-            };
-            if let Some(code) = ps {
-                proof {
-                    self.entries@[i as int].recv->0.lemma_wf();
-                }
-                let ghost oo = out@;
-                if emit(
-                    Frame::StopSending { stream_id: id, error_code: code },
-                    room,
-                    out,
-                    Ghost(s0),
-                    Ghost(pre),
-                    Ghost(budget),
-                    Ghost(*self),
-                ) {
-                    proof {
-                        lemma_credit_tx_push(s0, *self, *self, pre.len() as int, oo, out@.last());
-                    }
-                    self.recv_op_at(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
-                }
-            }
-            proof {
-                lemma_entries_bound(*self);
-            }
-            let (nx, _) = self.entries.em_next(k, Ghost(i));
-            cur = nx;
-            proof {
-                i = (i + 1) as usize;
-            }
-        }
-    }
-
-    /// A control operation on entry `i`'s receiving part: 0 `commit_stop`, 1 `commit_credit`
-    /// (if pending), 2 `stop_lost`, 3 `credit_lost`.
-    #[verifier::spinoff_prover]
-    pub(super) fn recv_op_at(
-        &mut self,
-        k: u64,
-        Ghost(i): Ghost<usize>,
-        op: u8,
-        Ghost(s0): Ghost<Streams>,
-        Ghost(n): Ghost<int>,
-        Ghost(o): Ghost<Seq<Frame>>,
-    )
-        requires
-            kept(s0, *old(self)),
-            i < old(self).entries@.len(),
-            old(self).entries@[i as int].id == k,
-            out_tx(*old(self), n, o),
-            0 <= n <= o.len(),
-            // A MAX_STREAM_DATA is enforced as its frame, the last of `o`, is returned.
-            op != 1 ==> credit_tx(s0, *old(self), n, o),
-            op == 1 ==> n < o.len() && credit_tx(s0, *old(self), n, o.drop_last()) && (
-            old(self).entries@[i as int].recv matches Some(r) && r.pending_credit_spec() matches Some(v) && o.last()@
-                == (SpecFrame::MaxStreamData { stream_id: k, max: v })),
-        ensures
-            out_tx(*final(self), n, o),
-            credit_tx(s0, *final(self), n, o),
-            kept(s0, *final(self)),
-            final(self).conn_recv == old(self).conn_recv,
-            sends_same(s0, *old(self)) ==> sends_same(s0, *final(self)),
-            final(self).ids == old(self).ids,
-            forall|j: u64| j != old(self).entries@[i as int].id ==> #[trigger] final(self).rx_trace(
-                j,
-            ) == old(self).rx_trace(j),
-            op != 1 ==> forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
-            final(self).td_weight() == old(self).td_weight(),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s1 = *self;
-        let ghost id = self.entries@[i as int].id;
-        proof {
-            lemma_entries_bound(*self);
-        }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
-        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
-        let ghost e0 = e;
-        proof {
-            assert(entry_ok(e, s1.rx_bidi, s1.rx_uni));
-        }
-        if let Some(mut r) = e.recv.take() {
-            let ghost r0 = r;
-            let ghost inp = if op == 1 {
-                SpecRecvIn::Credit { limit: r0.pending_credit_spec()->0 as nat }
-            } else {
-                SpecRecvIn::Stop
-            };
-            if op == 0 {
-                r.commit_stop();
-            } else if op == 1 {
-                if r.pending_credit().is_some() {
-                    r.commit_credit();
-                }
-            } else if op == 2 {
-                r.stop_lost();
-            } else {
-                r.credit_lost();
-            }
-            proof {
-                lemma_ctl(r0, r, inp);
-            }
-            self.rtr = Ghost(self.rtr@.insert(id, r.trace()));
-            e.recv = Some(r);
-        }
-        let ghost ne = e;
-        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
-        proof {
-            assert(self.entries@ == s1.entries@.update(i as int, ne));
-            lemma_recv_op_post(s0, s1, *self, i as int, e0, ne, n, o, op != 1);
-            lemma_recv_op_credit(s0, s1, *self, i as int, ne, n, o, op == 1);
-        }
-    }
-
     /// The pending MAX_DATA.
     #[verifier::spinoff_prover]
     pub(super) fn poll_max_data(
         &mut self,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -496,102 +94,13 @@ impl Streams {
     //# DATA_BLOCKED frame before sending a MAX_STREAM_DATA or MAX_DATA frame;
     //# doing so could result in the sender being blocked for the rest of the
     //# connection.
-    /// Every pending MAX_STREAM_DATA: only in Recv and never after our STOP_SENDING
-    /// (`pending_credit`). Like MAX_DATA's and MAX_STREAMS's, each update depends on
-    /// consumption alone (`RecvCredit`), never on a received *_BLOCKED frame.
-    pub(super) fn poll_credits(
-        &mut self,
-        room: &mut usize,
-        out: &mut Vec<Frame>,
-        Ghost(s0): Ghost<Streams>,
-        Ghost(pre): Ghost<Seq<Frame>>,
-        Ghost(budget): Ghost<nat>,
-    )
-        requires
-            kept(s0, *old(self)),
-            sends_same(s0, *old(self)),
-            out_ok(s0, pre, budget, old(out)@, *old(room)),
-            out_tx(*old(self), pre.len() as int, old(out)@),
-            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
-            no_piece(old(out)@, pre.len() as int),
-        ensures
-            kept(s0, *final(self)),
-            sends_same(s0, *final(self)),
-            out_ok(s0, pre, budget, final(out)@, *final(room)),
-            out_tx(*final(self), pre.len() as int, final(out)@),
-            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
-            no_piece(final(out)@, pre.len() as int),
-    {
-        proof {
-            lemma_entries_bound(*self);
-        }
-        let (mut cur, _) = self.entries.em_first();
-        let ghost mut i: usize = 0;
-        while cur.is_some()
-            invariant
-                i <= s0.entries@.len(),
-                cur == (if i < s0.entries@.len() {
-                    Some(s0.entries@[i as int].id)
-                } else {
-                    None::<u64>
-                }),
-                kept(s0, *self),
-                sends_same(s0, *self),
-                out_ok(s0, pre, budget, out@, *room),
-                out_tx(*self, pre.len() as int, out@),
-                credit_tx(s0, *self, pre.len() as int, out@),
-                no_piece(out@, pre.len() as int),
-            decreases self.entries@.len() - i,
-        {
-            let k = cur.unwrap();
-            proof {
-                lemma_entries_bound(*self);
-                assert(self.entries@[i as int].id == k);
-            }
-            let id = k;
-            let (ent, _) = self.entries.em_get(k, Ghost(i));
-            let pc = match &ent.recv {
-                Some(r) => r.pending_credit(),
-                None => None,
-            };
-            if let Some(v) = pc {
-                proof {
-                    lemma_rx_entry(s0, *self, i as int);
-                    self.entries@[i as int].recv->0.lemma_wf();
-                }
-                let ghost oo = out@;
-                if emit(
-                    Frame::MaxStreamData { stream_id: id, max: v },
-                    room,
-                    out,
-                    Ghost(s0),
-                    Ghost(pre),
-                    Ghost(budget),
-                    Ghost(*self),
-                ) {
-                    proof {
-                        assert(out@.drop_last() =~= oo);
-                    }
-                    self.recv_op_at(k, Ghost(i), 1, Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
-                }
-            }
-            proof {
-                lemma_entries_bound(*self);
-            }
-            let (nx, _) = self.entries.em_next(k, Ghost(i));
-            cur = nx;
-            proof {
-                i = (i + 1) as usize;
-            }
-        }
-    }
 
     /// This direction's pending MAX_STREAMS.
     pub(super) fn poll_max_streams(
         &mut self,
         bidi: bool,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -637,188 +146,14 @@ impl Streams {
         }
     }
 
-    /// STREAM chunks, entry by entry.
-    pub(super) fn poll_streams(
-        &mut self,
-        room: &mut usize,
-        out: &mut Vec<Frame>,
-        Ghost(s0): Ghost<Streams>,
-        Ghost(pre): Ghost<Seq<Frame>>,
-        Ghost(budget): Ghost<nat>,
-    )
-        requires
-            kept(s0, *old(self)),
-            sends_same(s0, *old(self)),
-            out_ok(s0, pre, budget, old(out)@, *old(room)),
-            out_tx(*old(self), pre.len() as int, old(out)@),
-            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
-        ensures
-            kept(s0, *final(self)),
-            out_ok(s0, pre, budget, final(out)@, *final(room)),
-            out_tx(*final(self), pre.len() as int, final(out)@),
-            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
-            tx_gained(*old(self), *final(self), frames_view(final(out)@.skip(old(out)@.len() as int))),
-            final(out)@.len() >= old(out)@.len(),
-            final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
-    {
-        hide(out_ok);
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost sa = *self;
-        let ghost oa = out@;
-        proof {
-            assert(frames_view(oa.skip(oa.len() as int)) =~= Seq::<SpecFrame>::empty());
-            lemma_frame_pieces_none(Seq::<SpecFrame>::empty());
-            lemma_tx_gained_same(sa, sa, Seq::<SpecFrame>::empty());
-            assert(oa.subrange(0, oa.len() as int) =~= oa);
-        }
-        proof {
-            lemma_entries_bound(*self);
-        }
-        let (mut cur, _) = self.entries.em_first();
-        let ghost mut i: usize = 0;
-        while cur.is_some()
-            invariant
-                i <= s0.entries@.len(),
-                cur == (if i < s0.entries@.len() {
-                    Some(s0.entries@[i as int].id)
-                } else {
-                    None::<u64>
-                }),
-                tx_gained(sa, *self, frames_view(out@.skip(oa.len() as int))),
-                out@.len() >= oa.len(),
-                out@.subrange(0, oa.len() as int) == oa,
-                kept(s0, *self),
-                forall|k: int|
-                    i <= k < self.entries@.len() ==> sstate(#[trigger] self.entries@[k]) == sstate(
-                        s0.entries@[k],
-                    ),
-                out_ok(s0, pre, budget, out@, *room),
-                out_tx(*self, pre.len() as int, out@),
-                credit_tx(s0, *self, pre.len() as int, out@),
-            decreases self.entries@.len() - i,
-        {
-            let k = cur.unwrap();
-            proof {
-                lemma_entries_bound(*self);
-                assert(self.entries@[i as int].id == k);
-            }
-            proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-            proof {
-                lemma_id_bound(*self, i as int);
-                assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
-            }
-            let (ent, _) = self.entries.em_get(k, Ghost(i));
-            let open = match &ent.send {
-                Some(p) => match p.state_exec() {
-                    SendState::Ready | SendState::Send | SendState::DataSent => true,
-                    _ => false,
-                },
-                None => false,
-            };
-            if open {
-                let ghost sb = *self;
-                let ghost ob = out@;
-                self.poll_stream_at(k, Ghost(i), room, out, Ghost(s0), Ghost(pre), Ghost(budget));
-                proof {
-                    lemma_skip_split(oa, ob, out@);
-                    lemma_tx_gained_trans(sa, sb, *self, frames_view(ob.skip(oa.len() as int)), frames_view(
-                        out@.skip(ob.len() as int),
-                    ));
-                }
-            }
-            proof {
-                lemma_entries_bound(*self);
-            }
-            let (nx, _) = self.entries.em_next(k, Ghost(i));
-            cur = nx;
-            proof {
-                i = (i + 1) as usize;
-            }
-        }
-    }
-
-    pub(super) fn poll_stream_at(
-        &mut self,
-        k: u64,
-        Ghost(i): Ghost<usize>,
-        room: &mut usize,
-        out: &mut Vec<Frame>,
-        Ghost(s0): Ghost<Streams>,
-        Ghost(pre): Ghost<Seq<Frame>>,
-        Ghost(budget): Ghost<nat>,
-    )
-        requires
-            kept(s0, *old(self)),
-            i < old(self).entries@.len(),
-            old(self).entries@[i as int].id == k,
-            old(self).entries@[i as int].send matches Some(p) && !no_data(p.state()),
-            sstate(old(self).entries@[i as int]) == sstate(s0.entries@[i as int]),
-            out_ok(s0, pre, budget, old(out)@, *old(room)),
-            out_tx(*old(self), pre.len() as int, old(out)@),
-            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
-        ensures
-            kept(s0, *final(self)),
-            forall|k: int|
-                0 <= k < final(self).entries@.len() && k != i ==> #[trigger] final(self).entries@[k]
-                    == old(self).entries@[k],
-            out_ok(s0, pre, budget, final(out)@, *final(room)),
-            out_tx(*final(self), pre.len() as int, final(out)@),
-            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
-            tx_gained(*old(self), *final(self), frames_view(final(out)@.skip(old(out)@.len() as int))),
-            final(out)@.len() >= old(out)@.len(),
-            final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
-    {
-        hide(out_ok);
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s1 = *self;
-        proof {
-            assert(pre.len() <= out@.len()) by {
-                reveal(out_ok);
-            }
-            lemma_id_bound(s1, i as int);
-            lemma_part_at(s0, i as int);
-            assert(s0.entries@[i as int].id == s1.entries@[i as int].id);
-        }
-        let id = k;
-        let ghost o0 = out@;
-        proof {
-            lemma_entries_bound(*self);
-        }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
-        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
-        let ghost e0 = e;
-        proof {
-            assert(entry_ok(e, s1.rx_bidi, s1.rx_uni));
-        }
-        if let Some(mut p) = e.send.take() {
-            let cs = &mut self.conn_send;
-            poll_stream(&mut p, id, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
-            e.send = Some(p);
-        }
-        let ghost ne = e;
-        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
-        proof {
-            assert(self.entries@ == s1.entries@.update(i as int, ne));
-            assert(ne.recv == s1.entries@[i as int].recv);
-            if let Some(r) = ne.recv {
-                assert(s1.rtr@.insert(id, r.trace()) =~= s1.rtr@);
-            }
-            lemma_swap(s1, *self, i as int, ne);
-            lemma_swap_kept(s0, s1, *self, i as int, ne);
-            lemma_tx_grows(s1, *self, i as int, pre.len() as int, o0);
-            lemma_part_at(*self, i as int);
-            lemma_out_tx_stream(*self, pre.len() as int, o0, out@, id);
-            lemma_same_rx_limits(s1, *self, id);
-            lemma_credit_tx_other(s0, s1, *self, pre.len() as int, o0, out@);
-            lemma_tx_gained_at(s1, *self, i as int, ne, frames_view(out@.skip(o0.len() as int)));
-        }
-    }
 }
 
 impl Streams {
-    /// `recv_op_at` on the Budget API: the entry's two swaps.
+    /// A control operation on entry `i`'s receiving part: 0 `commit_stop`, 1 `commit_credit`
+    /// (if pending), 2 `stop_lost`, 3 `credit_lost`.
+    /// Cost: the entry's two swaps.
     #[verifier::spinoff_prover]
-    pub(super) fn recv_op_at_b(
+    pub(super) fn recv_op_at(
         &mut self,
         k: u64,
         Ghost(i): Ghost<usize>,
@@ -861,7 +196,7 @@ impl Streams {
             lemma_entries_bound(*self);
         }
         let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
-        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        self.entries.em_swap(k, Ghost(i), &mut e, Tracked(bud));
         let ghost e0 = e;
         proof {
             assert(entry_ok(e, s1.rx_bidi, s1.rx_uni));
@@ -888,10 +223,11 @@ impl Streams {
                 lemma_ctl(r0, r, inp);
             }
             self.rtr = Ghost(self.rtr@.insert(id, r.trace()));
-            e.recv = Some(r);
+            byteq::drops::refill(&mut e.recv, Some(r));
         }
         let ghost ne = e;
-        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        self.entries.em_swap(k, Ghost(i), &mut e, Tracked(bud));
+        e.gone();
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
             lemma_recv_op_post(s0, s1, *self, i as int, e0, ne, n, o, op != 1);
@@ -910,7 +246,7 @@ impl Streams {
 pub const CTL_MIN: usize = 32;
 
 /// The room in which a stream owing a frame always sends one: a STREAM header (type, id and offset, at most 17
-/// bytes), an 8-byte length and `2 · FLOOR` bytes, the most `SendStream::poll_data` needs (`poll_data_b`).
+/// bytes), an 8-byte length and `2 · FLOOR` bytes, the most `SendStream::poll_data` needs (`poll_data`).
 pub const POLL_MIN: usize = 537;
 
 /// The rounds of one pass: each but the last sends a frame into a record of at most `MAX_REC_FRAMES`.
@@ -918,10 +254,10 @@ pub open spec fn n_rounds() -> nat {
     (crate::sent::MAX_REC_FRAMES + 1) as nat
 }
 
-/// One poll round's fixed work: `next_off_b` and `want_b` at height at most 126, and `poll_data_b`'s worker
+/// One poll round's fixed work: `next_off` and `want` at height under `part_ht1()`, and `poll_data`'s worker
 /// (`c_ack_part()` covers it). The round's copy is charged by the bytes it takes from the room.
 pub open spec fn c_poll_it() -> nat {
-    2 * crate::ranges::c_rs() * 127 + c_ack_part()
+    2 * crate::ranges::c_rs() * part_ht1() + c_ack_part()
 }
 
 /// One control round: its tick, the two picks (`em_ge_b`) and the entry's three control steps (`ctl_at_b`).
@@ -944,29 +280,55 @@ pub open spec fn c_psend() -> nat {
     2 * n_rounds() * c_sround()
 }
 
-/// `poll_frames_b`'s cost at `budget` bytes: the passes' constant, and a round (with its bytes) per byte of room.
+/// What the STREAM frames still to come may cost once a packet holds `n` frames and `r` bytes of room: a round per
+/// record slot left (D19) and a unit per byte.
+#[verifier::opaque]
+pub open spec fn c_slots(n: nat, r: nat) -> int {
+    c_poll_it() * (crate::sent::MAX_REC_FRAMES - n) + r
+}
+
+/// `poll_frames`'s cost at `budget` bytes: the passes' constant, a round per record slot, and the bytes.
 pub open spec fn c_poll(budget: nat) -> nat {
-    c_pctl() + c_psend() + (c_poll_it() + 1) * budget
+    c_pctl() + c_psend() + c_poll_it() * crate::sent::MAX_REC_FRAMES as nat + budget
+}
+
+/// Frames added and room taken lower `c_slots`, which stays at least the room.
+proof fn lemma_slots(n: nat, r: nat, n1: nat, r1: nat)
+    requires
+        n <= n1 <= crate::sent::MAX_REC_FRAMES,
+        r1 <= r,
+    ensures
+        r1 <= c_slots(n1, r1) <= c_slots(n, r),
+        c_slots(n, r) <= c_poll_it() * crate::sent::MAX_REC_FRAMES as nat + r,
+        n1 == n + 1 ==> c_slots(n, r) - c_slots(n1, r1) == c_poll_it() + (r - r1),
+{
+    reveal(c_slots);
+    let (c, m) = (c_poll_it(), crate::sent::MAX_REC_FRAMES as nat);
+    assert(0 <= c * (m - n1) <= c * (m - n) <= c * m && (n1 == n + 1 ==> c * (m - n) - c * (m - n1) == c))
+        by (nonlinear_arith)
+        requires
+            n <= n1 <= m,
+    ;
 }
 
 /// The poll chain's constants as numbers (for conn's transmit budget).
 pub proof fn lemma_poll_costs()
     ensures
-        c_poll_it() == 81829,
+        c_poll_it() == 30830,
         c_cround() == 16754,
-        c_sround() == 85570,
+        c_sround() == 34571,
         c_pctl() == 284_821,
-        c_psend() == 2_909_380,
+        c_psend() == 1_175_414,
         n_rounds() * c_cround() == 284_818,
-        n_rounds() * c_sround() == 1_454_690,
+        n_rounds() * c_sround() == 587_707,
 {
-    assert(c_poll_it() == 81829) by (compute_only);
+    assert(c_poll_it() == 30830) by (compute_only);
     assert(c_cround() == 16754) by (compute_only);
-    assert(c_sround() == 85570) by (compute_only);
+    assert(c_sround() == 34571) by (compute_only);
     assert(c_pctl() == 284_821) by (compute_only);
-    assert(c_psend() == 2_909_380) by (compute_only);
+    assert(c_psend() == 1_175_414) by (compute_only);
     assert(n_rounds() * c_cround() == 284_818) by (compute_only);
-    assert(n_rounds() * c_sround() == 1_454_690) by (compute_only);
+    assert(n_rounds() * c_sround() == 587_707) by (compute_only);
 }
 
 /// A round's budget: the rounds before it are within `n` of the frames sent, so one more fits `n_rounds()`.
@@ -1199,66 +561,29 @@ proof fn lemma_part_room(p: SendStream)
     requires
         p.wf(),
     ensures
-        crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * 127,
-        c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH <= c_ss1() * 127 + c_ss2() * crate::ranges::MAX_FLUSH,
+        crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * part_ht1(),
+        c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH <= c_ss1() * part_ht1() + c_ss2() * crate::ranges::MAX_FLUSH,
 {
     p.lemma_ht_le();
-    assert(crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * 127) by (nonlinear_arith)
+    assert(crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * part_ht1()) by (nonlinear_arith)
         requires
-            p.ht() <= 126,
+            p.ht() + 1 <= part_ht1(),
     ;
-    assert(c_ss1() * (p.ht() + 1) <= c_ss1() * 127) by (nonlinear_arith)
+    assert(c_ss1() * (p.ht() + 1) <= c_ss1() * part_ht1()) by (nonlinear_arith)
         requires
-            p.ht() <= 126,
-    ;
-}
-
-/// A round's budget is left: `b0` covered the fixed part and `c + 1` per byte of room, and the rounds so far spent at
-/// most `c + 1` per byte taken.
-proof fn lemma_rnd_room(b0: nat, u: nat, r0: nat, r: nat, c: nat)
-    requires
-        b0 >= c + (c + 1) * r0,
-        b0 - u <= (c + 1) * (r0 - r),
-        r <= r0,
-    ensures
-        u >= c + (c + 1) * r,
-        u >= c + r,
-{
-    assert((c + 1) * r0 == (c + 1) * (r0 - r) + (c + 1) * r) by (nonlinear_arith)
-        requires
-            r <= r0,
-    ;
-    assert(r <= (c + 1) * r) by (nonlinear_arith);
-}
-
-/// A sending round spent at most `c` and its bytes, and took at least one byte.
-proof fn lemma_rnd_step(b0: nat, u0: nat, u1: nat, r0: nat, r: nat, r1: nat, c: nat)
-    requires
-        b0 - u0 <= (c + 1) * (r0 - r),
-        u0 - u1 <= c + (r - r1),
-        r1 < r <= r0,
-    ensures
-        b0 - u1 <= (c + 1) * (r0 - r1),
-{
-    assert((c + 1) * (r0 - r1) == (c + 1) * (r0 - r) + (c + 1) * (r - r1)) by (nonlinear_arith)
-        requires
-            r1 < r <= r0,
-    ;
-    assert(c + (r - r1) <= (c + 1) * (r - r1)) by (nonlinear_arith)
-        requires
-            r1 < r,
+            p.ht() + 1 <= part_ht1(),
     ;
 }
 
-/// `poll_stream` on the Budget API: each round is `c_poll_it()` and the bytes it copies, which its frame takes from the
-/// room; the last round sends nothing.
+/// `poll_stream` on the Budget API: each round but the last sends a frame, so `c_slots` pays for it and its bytes; the
+/// last sends nothing.
 #[verifier::spinoff_prover]
-fn poll_stream_b(
+fn poll_stream(
     p: &mut SendStream,
     id: u64,
     cs: &mut SendCredit,
     room: &mut usize,
-    out: &mut Vec<Frame>,
+    out: &mut List<Frame>,
     Ghost(s0): Ghost<Streams>,
     Ghost(pre): Ghost<Seq<Frame>>,
     Ghost(budget): Ghost<nat>,
@@ -1273,7 +598,8 @@ fn poll_stream_b(
             None => false,
         },
         out_ok(s0, pre, budget, old(out)@, *old(room)),
-        old(bud).n() >= c_poll_it() + (c_poll_it() + 1) * *old(room),
+        old(out)@.len() <= crate::sent::MAX_REC_FRAMES,
+        old(bud).n() >= c_poll_it() + c_slots(old(out)@.len(), *old(room) as nat),
     ensures
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
@@ -1292,7 +618,11 @@ fn poll_stream_b(
         streamed(final(out)@, old(out)@.len() as int, id, final(p).sent_end_spec()),
         gained(old(p).flight_spec(), final(p).flight_spec(), frames_view(final(out)@.skip(old(out)@.len() as int)), id),
         *final(room) <= *old(room),
-        old(bud).n() - final(bud).n() <= c_poll_it() + (c_poll_it() + 1) * (*old(room) - *final(room)),
+        final(out)@.len() <= crate::sent::MAX_REC_FRAMES,
+        old(bud).n() - final(bud).n() <= c_poll_it() + c_slots(old(out)@.len(), *old(room) as nat) - c_slots(
+            final(out)@.len(),
+            *final(room) as nat,
+        ),
         // ruling POLLC-R1: nothing sent, nothing changed; and owed data, or new bytes with `FLOOR` of connection
         // credit, goes out given a record slot and `POLL_MIN` bytes of room.
         final(out)@.len() == old(out)@.len() ==> *final(p) == *old(p) && *final(cs) == *old(cs) && *final(room)
@@ -1308,6 +638,7 @@ fn poll_stream_b(
     let ghost r0: nat = *room as nat;
     let ghost b0 = bud.n();
     let ghost cc: nat = c_poll_it();
+    let ghost w0 = c_slots(o0.len(), r0);
     proof {
         assert(out@.subrange(0, o0.len() as int) =~= o0);
         assert(frames_view(o0.skip(o0.len() as int)) =~= Seq::<SpecFrame>::empty());
@@ -1316,8 +647,10 @@ fn poll_stream_b(
     }
     loop
         invariant_except_break
-            b0 - bud.n() <= (cc + 1) * (r0 - *room),
+            b0 - bud.n() <= w0 - c_slots(out@.len(), *room as nat),
         invariant
+            out@.len() <= crate::sent::MAX_REC_FRAMES,
+            w0 == c_slots(o0.len(), r0),
             out@.len() == o0.len() ==> *p == p0 && *cs == c0 && *room == r0,
             (p0.data_owed_spec() || p0.dat_due_spec()) ==> p0.next_off_spec() is Some && !no_data(p0.state()),
             p.cap_spec() == p0.cap_spec(),
@@ -1344,9 +677,9 @@ fn poll_stream_b(
             *room <= r0,
             cc == c_poll_it(),
             b0 == old(bud).n(),
-            b0 >= cc + (cc + 1) * r0,
+            b0 >= cc + w0,
         ensures
-            b0 - bud.n() <= cc + (cc + 1) * (r0 - *room),
+            b0 - bud.n() <= cc + w0 - c_slots(out@.len(), *room as nat),
             out@.len() == o0.len() ==> *p == p0 && *cs == c0 && *room == r0,
             !(out@.len() == o0.len() && o0.len() < crate::sent::MAX_REC_FRAMES && r0 >= POLL_MIN && part_due(p0, c0)),
         decreases *room,
@@ -1354,11 +687,11 @@ fn poll_stream_b(
         let ghost u0 = bud.n();
         let ghost m0: nat = *room as nat;
         proof {
-            lemma_rnd_room(b0, u0, r0, m0, cc);
+            lemma_slots(out@.len(), m0, out@.len(), m0);
             lemma_part_room(*p);
         }
         // `next_off` Some does not mean `poll_data` sends: loop on what `poll_data` returns.
-        let off = match p.next_off_b(Tracked(bud)) {
+        let off = match p.next_off(Tracked(bud)) {
             Some(o) => o,
             None => break,
         };
@@ -1373,15 +706,15 @@ fn poll_stream_b(
         if *room < hdr + 1 {
             break;
         }
-        let best = best_fit(*room, hdr, p.want_b(Tracked(bud)));
+        let best = best_fit(*room, hdr, p.want(Tracked(bud)));
         let ghost ps = p.sent_end_spec();
         let ghost ob = out@;
         let ghost pf = p.flight_spec();
-        if !poll_chunk_b(p, id, off, hdr, best, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud)) {
+        if !poll_chunk(p, id, off, hdr, best, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud)) {
             break;
         }
         proof {
-            lemma_rnd_step(b0, u0, bud.n(), r0, m0, *room as nat, cc);
+            lemma_slots(ob.len(), m0, out@.len(), *room as nat);
             lemma_streamed_push(ob, o0, id, ps, p.sent_end_spec(), out@.last());
             assert(ob.push(out@.last()) =~= out@);
             assert(frames_view(out@.skip(o0.len() as int)) =~= frames_view(ob.skip(o0.len() as int)) + seq![
@@ -1394,10 +727,10 @@ fn poll_stream_b(
     }
 }
 
-/// `poll_chunk` on the Budget API: `poll_data_b`'s worker at height at most 126, and the bytes it copies, which the
+/// `poll_chunk` on the Budget API: `poll_data`'s worker at height under `part_ht1()`, and the bytes it copies, which the
 /// frame takes from the room.
 #[verifier::spinoff_prover]
-fn poll_chunk_b(
+fn poll_chunk(
     p: &mut SendStream,
     id: u64,
     off: u64,
@@ -1405,7 +738,7 @@ fn poll_chunk_b(
     best: u64,
     cs: &mut SendCredit,
     room: &mut usize,
-    out: &mut Vec<Frame>,
+    out: &mut List<Frame>,
     Ghost(s0): Ghost<Streams>,
     Ghost(pre): Ghost<Seq<Frame>>,
     Ghost(budget): Ghost<nat>,
@@ -1428,7 +761,7 @@ fn poll_chunk_b(
         },
         best <= VARINT_MAX,
         hdr + rfc_varint_min_len(best) + best <= *old(room),
-        old(bud).n() >= c_ss1() * 127 + c_ss2() * crate::ranges::MAX_FLUSH + best,
+        old(bud).n() >= c_ss1() * part_ht1() + c_ss2() * crate::ranges::MAX_FLUSH + best,
     ensures
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
@@ -1447,12 +780,13 @@ fn poll_chunk_b(
         // and room for `2 · FLOOR` bytes or all it wants.
         old(out)@.len() < crate::sent::MAX_REC_FRAMES && (best >= 2 * crate::ranges::FLOOR || best >= old(p).want_spec()) && (
         old(p).data_owed_spec() || (old(p).dat_due_spec() && old(cs).available_spec() >= crate::ranges::FLOOR)) ==> sent,
+        sent ==> old(out)@.len() < crate::sent::MAX_REC_FRAMES,
         sent ==> *final(room) < *old(room) && final(out)@.len() == old(out)@.len() + 1 && final(out)@.drop_last()
             == old(out)@ && (final(out)@.last()@ matches SpecFrame::Stream { stream_id, offset, data, .. }
             && stream_id == id && offset + data.len() <= final(p).sent_end_spec()),
         sent ==> gained(old(p).flight_spec(), final(p).flight_spec(), seq![final(out)@.last()@], id),
         !sent ==> *final(room) == *old(room),
-        old(bud).n() - final(bud).n() <= c_ss1() * 127 + c_ss2() * crate::ranges::MAX_FLUSH + (*old(room)
+        old(bud).n() - final(bud).n() <= c_ss1() * part_ht1() + c_ss2() * crate::ranges::MAX_FLUSH + (*old(room)
             - *final(room)),
 {
     hide(out_ok);
@@ -1466,7 +800,7 @@ fn poll_chunk_b(
         return false;
     }
     let ghost p0 = *p;
-    match p.poll_data_b(best, cs.available(), Tracked(bud)) {
+    match p.poll_data(best, cs.available(), Tracked(bud)) {
         None => false,
         Some(c) => {
             let ghost cv = c@;
@@ -1501,14 +835,16 @@ fn poll_chunk_b(
 }
 
 impl Streams {
-    /// `poll_frames` on the Budget API (ruling POLLC-R1). MAX_DATA and the MAX_STREAMS first, then three passes
+    /// Appends what is due while it fits in `budget` encoded bytes (ruling POLLC-R1); a frame whose room is short (a
+    /// control frame's is `CTL_MIN` bytes) stays pending. The frames returned count as sent: each must later be reported
+    /// to `on_frame_acked` or `on_frame_lost_b`. MAX_DATA and the MAX_STREAMS go first, then three passes
     /// round robin by stream id from the cursor, each picking from one of the map's pending sets in O(log n) (quinn's
     /// `StreamsState::pending`, quiche's `flushable` / `reset` / `stopped` / `almost_full` sets): the control frames,
     /// the owed STREAM data, then the new STREAM bytes. A call costs `c_poll(budget)`, and when it returns nothing with
     /// a record slot and `POLL_MIN` bytes of room, nothing is owed (`tx_due`). The cursor moves past the last stream
     /// that sent STREAM data.
     #[verifier::spinoff_prover]
-    pub fn poll_frames_b(&mut self, budget: usize, out: &mut Vec<Frame>, Tracked(bud): Tracked<&mut Budget>)
+    pub fn poll_frames(&mut self, budget: usize, out: &mut List<Frame>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(out)@.len() <= crate::sent::MAX_REC_FRAMES,
             old(self).wf(),
@@ -1547,10 +883,7 @@ impl Streams {
             lemma_tx_gained_same(s0, sm, frames_view(om.skip(pre.len() as int)));
             reveal(out_ok);
             assert(rm <= b);
-            assert((c_poll_it() + 1) * rm <= (c_poll_it() + 1) * b) by (nonlinear_arith)
-                requires
-                    rm <= b,
-            ;
+            lemma_slots(om.len(), b, om.len(), rm);
             assert forall|j: int| 0 <= j < sm.entries@.len() && !(false && lap_passed(c, false, c, (
             #[trigger] sm.entries@[j]).id)) implies sstate(sm.entries@[j]) == sstate(s0.entries@[j]) by {}
         }
@@ -1559,18 +892,12 @@ impl Streams {
         let ghost oa = out@;
         let ghost ra: nat = room as nat;
         proof {
-            assert((c_poll_it() + 1) * (rm - ra) <= (c_poll_it() + 1) * rm && (c_poll_it() + 1) * ra + (c_poll_it()
-                + 1) * (rm - ra) == (c_poll_it() + 1) * rm) by (nonlinear_arith)
-                requires
-                    ra <= rm,
-            ;
+            reveal(out_ok);
+            lemma_slots(om.len(), rm, oa.len(), ra);
         }
         let bb = self.poll_lap_b(2, c, a, &mut room, out, Ghost(s0), Ghost(pre), Ghost(b), Tracked(bud));
         proof {
-            assert((c_poll_it() + 1) * (ra - room) <= (c_poll_it() + 1) * ra) by (nonlinear_arith)
-                requires
-                    room <= ra,
-            ;
+            lemma_slots(oa.len(), ra, out@.len(), room as nat);
             lemma_skip_split(om, oa, out@);
             lemma_tx_gained_trans(sm, sa, *self, frames_view(oa.skip(om.len() as int)), frames_view(
                 out@.skip(oa.len() as int),
@@ -1619,12 +946,12 @@ impl Streams {
     }
 
     /// ruling POLLC-R1: the connection's control frames (MAX_DATA, the two MAX_STREAMS), then the entries' (split from
-    /// `poll_frames_b` for the rlimit). Nothing sent with a record slot and `CTL_MIN` bytes of room: none is owed.
+    /// `poll_frames` for the rlimit). Nothing sent with a record slot and `CTL_MIN` bytes of room: none is owed.
     pub(super) fn poll_ctrl_b(
         &mut self,
         c: u64,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -1669,7 +996,7 @@ impl Streams {
         &mut self,
         c: u64,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -1789,7 +1116,7 @@ impl Streams {
 
     /// ruling POLLC-R1: one STREAM pass over pending set `kind` (1: owed data, 2: new bytes), round robin from stream
     /// id `c`: each round takes the least id at least the cursor, wrapping once to the start, skipping none, and
-    /// serves it (`poll_stream_at_b`); a round that sends nothing, or reaches a stream the pass `a` (any, wrapped,
+    /// serves it (`poll_stream_at`); a round that sends nothing, or reaches a stream the pass `a` (any, wrapped,
     /// cursor) already served, ends it. Each stream is served at most once per call. Returns its own (any, wrapped,
     /// cursor).
     pub(super) fn poll_lap_b(
@@ -1798,7 +1125,7 @@ impl Streams {
         c: u64,
         a: (bool, bool, u64),
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -1813,7 +1140,7 @@ impl Streams {
             forall|j: int|
                 0 <= j < old(self).entries@.len() && !(a.0 && lap_passed(c, a.1, a.2, (
                 #[trigger] old(self).entries@[j]).id)) ==> sstate(old(self).entries@[j]) == sstate(s0.entries@[j]),
-            old(bud).n() >= n_rounds() * c_sround() + (c_poll_it() + 1) * *old(room),
+            old(bud).n() >= n_rounds() * c_sround() + c_slots(old(out)@.len(), *old(room) as nat),
         ensures
             kept(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
@@ -1823,7 +1150,8 @@ impl Streams {
             final(out)@.len() >= old(out)@.len(),
             final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
             *final(room) <= *old(room),
-            old(bud).n() - final(bud).n() <= n_rounds() * c_sround() + (c_poll_it() + 1) * (*old(room) - *final(room)),
+            old(bud).n() - final(bud).n() <= n_rounds() * c_sround() + c_slots(old(out)@.len(), *old(room) as nat)
+                - c_slots(final(out)@.len(), *final(room) as nat),
             forall|j: int|
                 0 <= j < final(self).entries@.len() && !(a.0 && lap_passed(c, a.1, a.2, (
                 #[trigger] final(self).entries@[j]).id)) && !(r.0 && lap_passed(c, r.1, r.2, final(self).entries@[j].id))
@@ -1843,7 +1171,7 @@ impl Streams {
         let ghost o0 = out@;
         let ghost r0: nat = *room as nat;
         let ghost b0 = bud.n();
-        let ghost w0: nat = (c_poll_it() + 1) * r0;
+        let ghost w0 = c_slots(o0.len(), r0);
         let ghost mut n: nat = 0;
         proof {
             assert(frames_view(o0.skip(o0.len() as int)) =~= Seq::<SpecFrame>::empty());
@@ -1856,7 +1184,7 @@ impl Streams {
         let mut any = false;
         loop
             invariant_except_break
-                b0 - bud.n() <= n * c_sround() + (w0 - (c_poll_it() + 1) * *room),
+                b0 - bud.n() <= n * c_sround() + (w0 - c_slots(out@.len(), *room as nat)),
                 out@.len() == o0.len() ==> !wr && cur == c && *self == sa,
             invariant
                 kind == 1 || kind == 2,
@@ -1872,7 +1200,7 @@ impl Streams {
                 sa == *old(self),
                 r0 == *old(room),
                 b0 == old(bud).n(),
-                w0 == (c_poll_it() + 1) * r0,
+                w0 == c_slots(o0.len(), r0),
                 b0 >= n_rounds() * c_sround() + w0,
                 o0.len() + n <= out@.len(),
                 !wr ==> c <= cur,
@@ -1893,7 +1221,7 @@ impl Streams {
                 out@.len() >= o0.len(),
                 out@.subrange(0, o0.len() as int) == o0,
                 *room <= r0,
-                b0 - bud.n() <= n_rounds() * c_sround() + (w0 - (c_poll_it() + 1) * *room),
+                b0 - bud.n() <= n_rounds() * c_sround() + (w0 - c_slots(out@.len(), *room as nat)),
                 forall|j: int|
                     0 <= j < self.entries@.len() && !(a.0 && lap_passed(c, a.1, a.2, (#[trigger] self.entries@[j]).id))
                         && !(any && lap_passed(c, wr, cur, self.entries@[j].id)) ==> sstate(self.entries@[j]) == sstate(
@@ -1909,12 +1237,8 @@ impl Streams {
         {
             proof {
                 reveal(out_ok);
-                assert((c_poll_it() + 1) * *room <= w0) by (nonlinear_arith)
-                    requires
-                        *room <= r0,
-                        w0 == (c_poll_it() + 1) * r0,
-                ;
-                lemma_round(b0, bud.n(), n, out@.len() as nat, o0.len() as nat, c_sround(), w0);
+                lemma_slots(o0.len(), r0, out@.len(), *room as nat);
+                lemma_round(b0, bud.n(), n, out@.len() as nat, o0.len() as nat, c_sround(), w0 as nat);
                 lemma_entries_bound(*self);
             }
             if out.len() >= crate::sent::MAX_REC_FRAMES || *room < POLL_MIN {
@@ -1975,28 +1299,16 @@ impl Streams {
             let ghost sb = *self;
             let ghost ob = out@;
             let ghost m0: nat = *room as nat;
-            proof {
-                assert((c_poll_it() + 1) * m0 <= w0) by (nonlinear_arith)
-                    requires
-                        m0 <= r0,
-                        w0 == (c_poll_it() + 1) * r0,
-                ;
-            }
-            self.poll_stream_at_b(k, Ghost(i as usize), room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
+            self.poll_stream_at(k, Ghost(i as usize), room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
             proof {
                 lemma_skip_split(o0, ob, out@);
                 lemma_tx_gained_trans(sa, sb, *self, frames_view(ob.skip(o0.len() as int)), frames_view(
                     out@.skip(ob.len() as int),
                 ));
-                assert((c_poll_it() + 1) * m0 - (c_poll_it() + 1) * *room == (c_poll_it() + 1) * (m0 - *room))
-                    by (nonlinear_arith)
-                    requires
-                        *room <= m0,
-                ;
             }
             if out.len() == o1 {
                 proof {
-                    // The entry is due in the set, so it sends (`poll_stream_at_b`).
+                    // The entry is due in the set, so it sends (`poll_stream_at`).
                     assert(ent_due(sb.entries@[i], kind as int));
                     assert(*room == rt);
                     assert(bt - bud.n() <= c_sround());
@@ -2007,16 +1319,9 @@ impl Streams {
             cur = k + 1;
             proof {
                 assert(m0 == rt);
-                assert(bt - bud.n() <= c_sround() + (c_poll_it() + 1) * (m0 - *room));
+                assert(bt - bud.n() <= c_sround() + c_slots(ob.len(), m0) - c_slots(out@.len(), *room as nat));
                 n = n + 1;
             }
-        }
-        proof {
-            assert((c_poll_it() + 1) * r0 - (c_poll_it() + 1) * *room == (c_poll_it() + 1) * (r0 - *room))
-                by (nonlinear_arith)
-                requires
-                    *room <= r0,
-            ;
         }
         (any, wr, cur)
     }
@@ -2030,7 +1335,7 @@ impl Streams {
         k: u64,
         Ghost(i): Ghost<usize>,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -2074,7 +1379,7 @@ impl Streams {
         k: u64,
         Ghost(i): Ghost<usize>,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -2123,7 +1428,7 @@ impl Streams {
         k: u64,
         Ghost(i): Ghost<usize>,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -2191,7 +1496,7 @@ impl Streams {
                 proof {
                     lemma_credit_tx_push(s0, *self, *self, pre.len() as int, oo, out@.last());
                 }
-                self.commit_reset_at_b(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
+                self.commit_reset_at(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
             }
         }
     }
@@ -2203,7 +1508,7 @@ impl Streams {
         k: u64,
         Ghost(i): Ghost<usize>,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -2268,7 +1573,7 @@ impl Streams {
                 proof {
                     lemma_credit_tx_push(s0, *self, *self, pre.len() as int, oo, out@.last());
                 }
-                self.recv_op_at_b(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
+                self.recv_op_at(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
             }
         }
     }
@@ -2280,7 +1585,7 @@ impl Streams {
         k: u64,
         Ghost(i): Ghost<usize>,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -2346,13 +1651,13 @@ impl Streams {
                 proof {
                     assert(out@.drop_last() =~= oo);
                 }
-                self.recv_op_at_b(k, Ghost(i), 1, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
+                self.recv_op_at(k, Ghost(i), 1, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
             }
         }
     }
 
     /// `commit_reset_at` on the Budget API: the entry's two swaps.
-    pub(super) fn commit_reset_at_b(
+    pub(super) fn commit_reset_at(
         &mut self,
         k: u64,
         Ghost(i): Ghost<usize>,
@@ -2383,16 +1688,17 @@ impl Streams {
             lemma_entries_bound(*self);
         }
         let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
-        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        self.entries.em_swap(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(entry_ok(e, s1.rx_bidi, s1.rx_uni));
         }
         if let Some(mut p) = e.send.take() {
             p.commit_reset();
-            e.send = Some(p);
+            byteq::drops::refill(&mut e.send, Some(p));
         }
         let ghost ne = e;
-        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        self.entries.em_swap(k, Ghost(i), &mut e, Tracked(bud));
+        e.gone();
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
             lemma_swap_same_rx(s1, *self, i as int, ne);
@@ -2404,13 +1710,13 @@ impl Streams {
         }
     }
 
-    /// `poll_stream_at` on the Budget API: the entry's two swaps and `poll_stream_b`.
-    pub(super) fn poll_stream_at_b(
+    /// `poll_stream_at` on the Budget API: the entry's two swaps and `poll_stream`.
+    pub(super) fn poll_stream_at(
         &mut self,
         k: u64,
         Ghost(i): Ghost<usize>,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -2425,7 +1731,7 @@ impl Streams {
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
             credit_tx(s0, *old(self), pre.len() as int, old(out)@),
-            old(bud).n() >= 2 * c_swap() + c_poll_it() + (c_poll_it() + 1) * *old(room),
+            old(bud).n() >= 2 * c_swap() + c_poll_it() + c_slots(old(out)@.len(), *old(room) as nat),
         ensures
             kept(s0, *final(self)),
             forall|k: int|
@@ -2438,8 +1744,8 @@ impl Streams {
             final(out)@.len() >= old(out)@.len(),
             final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
             *final(room) <= *old(room),
-            old(bud).n() - final(bud).n() <= 2 * c_swap() + c_poll_it() + (c_poll_it() + 1) * (*old(room)
-                - *final(room)),
+            old(bud).n() - final(bud).n() <= 2 * c_swap() + c_poll_it() + c_slots(old(out)@.len(), *old(room) as nat)
+                - c_slots(final(out)@.len(), *final(room) as nat),
             // ruling POLLC-R1: nothing sent, nothing changed; owed data, or new bytes with `FLOOR` of connection
             // credit, goes out given a record slot and `POLL_MIN` bytes of room.
             final(self).ids == old(self).ids,
@@ -2453,7 +1759,7 @@ impl Streams {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s1 = *self;
         proof {
-            assert(pre.len() <= out@.len()) by {
+            assert(pre.len() <= out@.len() <= crate::sent::MAX_REC_FRAMES) by {
                 reveal(out_ok);
             }
             lemma_id_bound(s1, i as int);
@@ -2464,27 +1770,29 @@ impl Streams {
         let ghost o0 = out@;
         let ghost r0: nat = *room as nat;
         proof {
+            lemma_slots(o0.len(), r0, o0.len(), r0);
             lemma_entries_bound(*self);
         }
         let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
-        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        self.entries.em_swap(k, Ghost(i), &mut e, Tracked(bud));
         let ghost e0 = e;
         proof {
             assert(entry_ok(e, s1.rx_bidi, s1.rx_uni));
         }
         if let Some(mut p) = e.send.take() {
             let cs = &mut self.conn_send;
-            poll_stream_b(&mut p, id, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
-            e.send = Some(p);
+            poll_stream(&mut p, id, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
+            proof {
+                lemma_slots(o0.len(), r0, out@.len(), *room as nat);
+            }
+            byteq::drops::refill(&mut e.send, Some(p));
         }
         let ghost ne = e;
         proof {
-            assert((c_poll_it() + 1) * (r0 - *room) <= (c_poll_it() + 1) * r0) by (nonlinear_arith)
-                requires
-                    *room <= r0,
-            ;
+            lemma_slots(o0.len(), r0, out@.len(), *room as nat);
         }
-        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        self.entries.em_swap(k, Ghost(i), &mut e, Tracked(bud));
+        e.gone();
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
             assert(ne.recv == s1.entries@[i as int].recv);

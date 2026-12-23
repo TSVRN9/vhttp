@@ -8,6 +8,7 @@
 //! `Vec`'s is a loop and returns its work. The sizes a verified `Drop` calls are proved neither to unwind nor
 //! to open an invariant: their zeros are written out, as vstd does not say so of `[0u8; N]`. It does not of `Vec`'s methods
 //! either, so no `Drop` can wipe a `Vec`: its owner calls `wipe_prefix`. No fn here is generic: a generic one would be compiled into its caller's crate.
+use crate::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -200,18 +201,22 @@ pub fn wipe_u64x4(a: &mut [u64; 4])
 /// The first `n` octets of `v`, zeroed; one unit of work each.
 #[inline(never)]
 #[ct::secret(v)] #[ct::public(n)]
-pub fn wipe_prefix(v: &mut Vec<u8>, n: usize) -> (w: Ghost<nat>)
+pub fn wipe_prefix(v: &mut Vec<u8>, n: usize, Tracked(bud): Tracked<&mut Budget>) -> (w: Ghost<nat>)
     requires
+        old(bud).n() >= n,
         n <= old(v)@.len(),
     ensures
         final(v)@ == zeroed(n as nat) + old(v)@.skip(n as int),
         n == old(v)@.len() ==> final(v)@ == zeroed(n as nat),
         w@ == n,
+        final(bud).n() == old(bud).n() - w@,
 {
     let mut i: usize = 0;
     let ghost mut work: nat = 0;
     while i < n
         invariant
+            old(bud).n() >= n,
+            bud.n() + work == old(bud).n(),
             i <= n <= old(v)@.len(),
             work == i,
             v@.len() == old(v)@.len(),
@@ -221,6 +226,7 @@ pub fn wipe_prefix(v: &mut Vec<u8>, n: usize) -> (w: Ghost<nat>)
     {
         v.set(i, 0);
         i += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1;
         }
@@ -228,44 +234,6 @@ pub fn wipe_prefix(v: &mut Vec<u8>, n: usize) -> (w: Ghost<nat>)
     assert(v@ =~= zeroed(n as nat) + old(v)@.skip(n as int));
     assert(n == old(v)@.len() ==> v@ =~= zeroed(n as nat));
     Ghost(work)
-}
-
-/// Moves a 32-octet secret out of its heap buffer: copied to an array, the buffer zeroed as it is read, so the wipe
-/// adds no iteration to the copy.
-#[inline(never)]
-#[ct::secret(v)]
-pub fn take32(v: &mut Vec<u8>) -> (r: ([u8; 32], Ghost<nat>))
-    requires
-        old(v)@.len() == 32,
-    ensures
-        r.0@ == old(v)@,
-        final(v)@ == zeroed(32),
-        r.1@ == 32,
-{
-    let mut r = [0u8; 32];
-    let mut i: usize = 0;
-    let ghost mut work: nat = 0;
-    while i < 32
-        invariant
-            i <= 32,
-            work == i,
-            v@.len() == 32,
-            old(v)@.len() == 32,
-            forall|j: int| 0 <= j < i ==> #[trigger] r@[j] == old(v)@[j],
-            forall|j: int| 0 <= j < i ==> #[trigger] v@[j] == 0u8,
-            forall|j: int| i <= j < 32 ==> #[trigger] v@[j] == old(v)@[j],
-        decreases 32 - i,
-    {
-        r[i] = v.as_slice()[i];
-        v.set(i, 0);
-        i += 1;
-        proof {
-            work = work + 1;
-        }
-    }
-    assert(r@ =~= old(v)@);
-    assert(v@ =~= zeroed(32));
-    (r, Ghost(work))
 }
 
 } // verus!

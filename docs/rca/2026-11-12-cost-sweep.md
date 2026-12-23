@@ -203,7 +203,7 @@ slack between a connection call's stated cost and its share (`units_g::costs::SH
 ## Status of the QUIC rows Q9-Q27 (cl-costroots, 2026-12-22)
 
 Judged at today's code. "Constant, not ticked" means that a fixed capacity bounds the work, but no fn returns or
-charges it, so nothing would show a second pass. T7, T8 and T11 (tls event and outbound builders) are not judged here.
+charges it, so nothing would show a second pass. T7, T8 and T11 (tls event and outbound builders) are judged in the next section.
 
 | row | status | evidence |
 |---|---|---|
@@ -217,3 +217,16 @@ charges it, so nothing would show a second pass. T7, T8 and T11 (tls event and o
 
 A close (`close_internal`, `close_on_error`) and an error header's own frames (`count_challenges`; the opening hands
 none) stay outside `c_dgram`, as `close_on_error`'s comment says.
+
+## Status of the TLS rows T7, T8 and T11 (cl-costtls, 2026-12-22)
+
+Judged at today's shipped code; every line of §B's three rows is spec, or reached by tests only.
+
+| row | status | evidence |
+|---|---|---|
+| T7 | closed | no event is moved from list to list: `ServerHandshake::on_crypto_cv_b` makes one `CapVec<TlsEvent>` of `EV_CAP` slots for the call and hands it down by `&mut`; it ticks the slots and the free, and since cl-costtls also the empty list an error returns. `server.rs` has no exec fn left. `r.1@.len() <= EV_CAP` is in the ensures, the units are inside `x_tls_on_crypto(d)` |
+| T8 | closed | `flight_s::flight_events_b` pushes the flight's five events into the caller's buffer, one unit each; `flight.rs::build_flight` has no shipped caller |
+| T11 | closed | `flight_s`'s `ser_*_b` and `concat4_b` write each message into one exact buffer, every byte ticked and `cost-rel` in expected-budget.txt; `sign::cv_content` has a fixed buffer of 130; HKDF labels are single blocks (`label_block`), no buffer. `server_msgs`' growing serialisers are left for tests and for `config` at boot |
+
+The MIR cross-check does not read every caller yet: `flight_events_b` and `on_crypto_cv_b` are `none` (a `CapVec` of a
+type that is not `u8`), so their charge is proved by Verus only (sc-budget-unticked, sc-budget-roots).

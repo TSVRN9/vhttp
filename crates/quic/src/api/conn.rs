@@ -6,6 +6,7 @@
 //! the existing code. Outputs that today append to a `&mut Vec` are returned by move in an exact `CapVec` (§9.1).
 // A plain build erases spec code, so imports only the specs use go unused there.
 #![allow(unused_imports)]
+use byteq::list::List;
 use vstd::prelude::*;
 use vstd::slice::slice_to_vec;
 
@@ -25,7 +26,7 @@ use wire::varint::VARINT_MAX;
 use crate::conn::RAND_LEN;
 use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPlain};
 #[cfg(verus_keep_ghost)]
-use crate::datagram::plain_wf;
+use crate::datagram::{err_wf, plain_wf};
 #[cfg(verus_keep_ghost)]
 use crate::conn::{conn_peer_inv, conn_rec_kept, v_rec_backlog};
 use crate::lifecycle::Phase;
@@ -77,11 +78,15 @@ use crate::streams::{ev_pushed, Streams};
 verus! {
 
 impl SlotType for StreamEvent {
-
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
 }
 
 impl SlotType for CidUpdate {
-
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
 }
 
 /// What `wf` implies of the view (§9.1 `lemma_wf`): the facts today's `Connection` getters derive from `wf` (`crypto_end`,
@@ -99,8 +104,10 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // QS-4b (QS4-R3): the view's streams are well formed, so the G1 bound (`lemma_v_peer_open_le_limit`) and the
     // request-stream lemma (`lemma_request_stream_in_room`) apply to any view `ConnApi::wf` gives.
     &&& conn_peer_inv(v)
-    // H34F-R15 (rule 7): the event queue's proved bound (`EV_CAP`, reserved once at `accept`).
+    // H34F-R15 (rule 7): the event queue's proved bound (`crate::streams::EV_CAP`, reserved once at `accept`).
     &&& v.streams.events.len() <= crate::streams::EV_CAP
+    // RFC 9000 §12.4, RFC 9001 §5.7: no stream event before the handshake is complete.
+    &&& !v.v_live(PacketKind::OneRtt) ==> v.streams.events.len() == 0
     // UNITS-C N4: the queued payloads' bytes (what h3 is fed besides one unit an event) are within `EV_DATA_CAP`.
     &&& crate::streams::ev_bytes(v.streams.events) <= crate::streams::EV_DATA_CAP as nat
     // UNITS-C N5: the CID updates held between polls are within their reservation.
@@ -322,7 +329,7 @@ pub trait ConnApi: Sized {
         &mut self,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],
@@ -331,8 +338,8 @@ pub trait ConnApi: Sized {
         requires
             old(self).wf(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-            old(b).n() >= x_conn(plains_load(plains_view(packets@))),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
+            old(b).n() >= x_conn_rx(plains_load(plains_view(packets@))),
             // FLOOR-R3: room for the packets' CRYPTO bytes, so a refusal is past RFC 9000 §7.5's floor.
             v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
         ensures
@@ -349,14 +356,14 @@ pub trait ConnApi: Sized {
             ),
             // C8 (docs/design/rfcq-verus.md): a close has an RFC reason.
             crate::conn::conn_close_refused(old(self).view(), final(self).view(), plains_view(packets@), crate::conn::error_code(error)),
-            old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
+            old(b).n() - final(b).n() <= x_conn_rx(plains_load(plains_view(packets@))),
     ;
 
     /// The next datagram to send, if any (at most `MAX_DATAGRAM` bytes produced).
     fn poll_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             old(self).wf(),
-            old(b).n() >= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            old(b).n() >= x_conn_tx(),
         ensures
             final(self).wf(),
             conn_step_poll_transmit(
@@ -368,7 +375,9 @@ pub trait ConnApi: Sized {
                     None => None,
                 },
             ),
-            old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            // one packet a packet number space
+            r matches Some(d) ==> d@.packets.len() <= 3,
+            old(b).n() - final(b).n() <= x_conn_tx(),
     ;
 
     /// When `on_timeout` next has work: no later than every deadline it and `poll_transmit` act on (RFC 9000 §10.1,
@@ -416,11 +425,11 @@ pub trait ConnApi: Sized {
             !(level is OneRtt),
             // TLS's bytes fit their queue; the caller holds the bound (`TlsApi::on_crypto`).
             data@.len() <= old(self).view().v_tls_left_spec(),
-            old(b).n() >= x_conn(data@.len()),
+            old(b).n() >= x_conn_crypto(data@.len()),
         ensures
             final(self).wf(),
             conn_step_crypto_write(old(self).view(), final(self).view(), level, data@),
-            old(b).n() - final(b).n() <= x_conn(data@.len()),
+            old(b).n() - final(b).n() <= x_conn_crypto(data@.len()),
     ;
 
     /// A connection no longer open drops its unread CRYPTO bytes (`conn_step_crypto_drop`).
@@ -531,12 +540,12 @@ pub trait ConnApi: Sized {
     fn poll_stream_events(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<StreamEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_conn(old(self).view().v_events_spec().len()),
+            old(b).n() >= x_conn_poll(old(self).view().v_events_spec().len()),
         ensures
             final(self).wf(),
             r.wf(),
             conn_step_poll_stream_events(old(self).view(), final(self).view(), Seq::empty(), r@),
-            old(b).n() - final(b).n() <= x_conn(old(self).view().v_events_spec().len()),
+            old(b).n() - final(b).n() <= x_conn_poll(old(self).view().v_events_spec().len()),
     ;
 
     /// The routing updates queued, then the reset-token changes since the last poll, by move.
@@ -844,37 +853,46 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_droppable(zc)
 }
 
+/// The witnesses' tables: a path and the CID rings.
+#[cfg(verus_keep_ghost)]
+pub open spec fn c_sat_conn() -> nat {
+    crate::path::c_path_new() + crate::cid::c_lc_make() + crate::cid::c_pc_make() + crate::handshake::c_from_first()
+        + 3 * (crate::ack_track::RANGE_SLOTS as nat + 1)
+}
+
 /// `ConnApi`'s satisfiability witness (§7.3). An exec fn, because the view's components (`Lifecycle`, `Paths`,
 /// `CryptoStream`, ...) are built by their own constructors, whose ensures are the only way to know their values; it is
 /// never called; it is compiled only with `verus_keep_ghost` (Verus, and the shipped build, which dumps its MIR). Every constructor it
 /// calls is total and terminating, so its ensures is reached: the view it returns exists. It holds no
 /// `[T; 0]` local (scripts/ct-zarr.py reads the shipped dump).
 #[cfg(verus_keep_ghost)]
-pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, TransportParams))
+pub fn sat_ConnApi(Tracked(bud): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, TransportParams))
+    requires
+        old(bud).n() >= c_sat_conn(),
     ensures
+        old(bud).n() - final(bud).n() <= c_sat_conn(),
         conn_sat(r.0@, r.1@, r.2, r.3),
 {
-    let paths = Paths::new(0);
+    let paths = Paths::new(0, Tracked(bud));
     let mut lc = Lifecycle::new();
-    let reason: Vec<u8> = Vec::new();
-    lc.enter_closing(0, 1, false, 0, reason.as_slice());
+    lc.enter_closing(0, 1, false, 0, Vec::new());
     let mut lc_closed = Lifecycle::new();
     lc_closed.close_silently();
     let idle = IdleTimer::new(0);
-    let recv_i = RecvPns::new(PacketKind::Initial);
-    let recv_h = RecvPns::new(PacketKind::Handshake);
-    let recv_1 = RecvPns::new(PacketKind::OneRtt);
+    let recv_i = RecvPns::new(PacketKind::Initial, Tracked(bud));
+    let recv_h = RecvPns::new(PacketKind::Handshake, Tracked(bud));
+    let recv_1 = RecvPns::new(PacketKind::OneRtt, Tracked(bud));
     let crx_i = CryptoStream::new();
     let crx_h = CryptoStream::new();
     let crx_1 = CryptoStream::new();
     let ctx_i = SendStream::new(0);
     let ctx_h = SendStream::new(0);
-    let local_cids = LocalCids::new([0u8; 8], [0u8; 16]);
+    let local_cids = LocalCids::new([0u8; 8], [0u8; 16], Tracked(bud));
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
-    let peer_cids = PeerCids::new(scid);
+    let peer_cids = PeerCids::new(scid, Tracked(bud));
     let dcid = [0u8; 8];
-    let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8]) {
+    let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8], Tracked(bud)) {
         Some(h) => h,
         None => vstd::pervasive::unreached(),
     };
@@ -1093,11 +1111,23 @@ pub open spec fn conn_sat_open(w: SatOpen) -> bool {
     &&& conn_sat_open_at(w.zu, w.tp_peer)
 }
 
+/// The Open witness's stream ops: the table, the frame, its release and poll, a delivery, the flush, the reset and STOP_SENDING.
+#[cfg(verus_keep_ghost)]
+pub open spec fn c_sat_open() -> nat {
+    crate::handshake::c_from_first() + crate::streams::c_streams_new() + crate::streams::c_srx(sat_frame()) + crate::streams::c_release() + crate::streams::EV_CAP as nat * crate::streams::c_polled()
+        + crate::conn::c_dsome() + crate::streams::c_find() + 2 * crate::streams::c_swap()
+        + crate::send_stream::c_sfree() + crate::streams::c_find() + 3 * crate::streams::c_swap()
+        + crate::streams::c_stop_sending()
+}
+
 /// `sat_ConnApi_open`'s stream ops (split from it for the rlimit): the streams `on_peer_params` installs from `tp` and
 /// `tp_peer`, then the trace's STREAM frame, release, poll, delivery, flush, reset and STOP_SENDING.
 #[cfg(verus_keep_ghost)]
-fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: Ghost<SatOpenParts>)
+fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<
+    SatOpenParts,
+>)
     requires
+        old(bud).n() >= c_sat_open(),
         local_tp_ok(tp@),
         peer_tp_wf(tp_peer@),
         tp.initial_max_data == 1024,
@@ -1119,7 +1149,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
         crate::handshake::lemma_local_tp_streams(tp@);
     }
     // The streams `on_peer_params` installs, then the trace's stream ops.
-    let mut s = Streams::new(tp, tp_peer);
+    let mut s = Streams::new(tp, tp_peer, Tracked(bud));
     let ghost s0 = s;
     let mut data: Vec<u8> = Vec::new();
     data.push(7u8);
@@ -1127,23 +1157,37 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
         assert(data@ =~= seq![7u8]);
     }
     let f = Frame::Stream { stream_id: 0, offset: 0, data, fin: false };
-    let mut ev: Vec<StreamEvent> = Vec::new();
+    let mut ev: List<StreamEvent> = List::new();
     let ghost ev0 = ev@;
-    let (fr, Ghost(_cf)) = s.on_frame(&f, &mut ev);
+    let fr = s.on_frame(&f, &mut ev, Tracked(bud));
     let ghost s1 = s;
     proof {
         assert(ev0 =~= Seq::<StreamEvent>::empty());
         lemma_sat_open_frame(s0, s1, f@, ev0, ev@, fr);
+        // The frame's events are within `EV_CAP`: what their polls are charged by.
+        assert(ev@.len() <= crate::streams::EV_CAP) by {
+            let e = Seq::<crate::recv_stream::SpecStreamEvent>::empty();
+            crate::streams::lemma_ev_match_fresh(s0);
+            assert(crate::recv_stream::event_views(ev0) =~= e);
+            assert(e + ev_pushed(ev0, ev@) =~= crate::recv_stream::event_views(ev@));
+            crate::streams::lemma_ev_match_peer(s0, s1, e, ev_pushed(ev0, ev@));
+            crate::streams::lemma_ev_bound(s1, crate::recv_stream::event_views(ev@));
+            crate::streams::lemma_ev_cap();
+        }
+        assert(ev@.len() * crate::streams::c_polled() <= crate::streams::EV_CAP as nat * crate::streams::c_polled()) by (nonlinear_arith)
+            requires
+                ev@.len() <= crate::streams::EV_CAP,
+        ;
     }
-    s.release(0);
+    s.release(0, Tracked(bud));
     let ghost s2 = s;
     // H34F-R15: the events polled, their credit returned.
-    s.on_polled_all(&ev);
+    s.on_polled_all(&ev, Tracked(bud));
     let ghost se = s;
-    let mut evb: Vec<StreamEvent> = Vec::new();
+    let mut evb: List<StreamEvent> = List::new();
     let ghost evb0 = evb@;
     if s.stream_backlog() {
-        let Ghost(_cd) = s.deliver_some(crate::conn::B_PUMP, &mut evb);
+        s.deliver_some(crate::conn::B_PUMP, &mut evb, Tracked(bud));
     } else {
         proof {
             assert(ev_pushed(evb0, evb@) =~= Seq::<crate::recv_stream::SpecStreamEvent>::empty());
@@ -1155,11 +1199,11 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
         }
     }
     let ghost s3 = s;
-    s.flush(0);
+    s.flush_b(0, Tracked(bud));
     let ghost s4 = s;
-    s.reset(0, 0);
+    s.reset(0, 0, Tracked(bud));
     let ghost s5 = s;
-    s.stop_sending(0, 0);
+    s.stop_sending(0, 0, Tracked(bud));
     let ghost s6 = s;
     proof {
         lemma_sat_ev_caps(s0, s1, s2, se, s3, ev0, ev@, evb0, evb@);
@@ -1173,11 +1217,13 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
 /// local (scripts/ct-zarr.py).
 #[cfg(verus_keep_ghost)]
-pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
+pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<SatOpen>)
+    requires
+        old(bud).n() >= c_sat_conn() + c_sat_open(),
     ensures
         conn_sat_open(r@),
 {
-    let mut paths = Paths::new(0);
+    let mut paths = Paths::new(0, Tracked(bud));
     let ghost pa = paths;
     proof {
         assert(paths.ids()[0] == 0u64);
@@ -1196,28 +1242,27 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         Paths::lemma_budget_open(&paths, 0);
     }
     let lc = Lifecycle::new();
-    let reason: Vec<u8> = Vec::new();
     let mut lx = Lifecycle::new();
-    lx.enter_closing(0, 1, false, 0x178, reason.as_slice());
+    lx.enter_closing(0, 1, false, 0x178, Vec::new());
     let mut lcl = Lifecycle::new();
-    lcl.enter_closing(0, 1, true, 0x100, reason.as_slice());
+    lcl.enter_closing(0, 1, true, 0x100, Vec::new());
     let mut la = Lifecycle::new();
-    la.enter_closing(0, 1, false, 0x128, reason.as_slice());
+    la.enter_closing(0, 1, false, 0x128, Vec::new());
     let idle = IdleTimer::new(0);
-    let recv_i = RecvPns::new(PacketKind::Initial);
-    let recv_h = RecvPns::new(PacketKind::Handshake);
-    let recv_1 = RecvPns::new(PacketKind::OneRtt);
+    let recv_i = RecvPns::new(PacketKind::Initial, Tracked(bud));
+    let recv_h = RecvPns::new(PacketKind::Handshake, Tracked(bud));
+    let recv_1 = RecvPns::new(PacketKind::OneRtt, Tracked(bud));
     let crx_i = CryptoStream::new();
     let crx_h = CryptoStream::new();
     let crx_1 = CryptoStream::new();
     let ctx_i = SendStream::new(0);
     let ctx_h = SendStream::new(0);
-    let local_cids = LocalCids::new([0u8; 8], [0u8; 16]);
+    let local_cids = LocalCids::new([0u8; 8], [0u8; 16], Tracked(bud));
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
-    let peer_cids = PeerCids::new(scid);
+    let peer_cids = PeerCids::new(scid, Tracked(bud));
     let dcid = [0u8; 8];
-    let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8]) {
+    let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8], Tracked(bud)) {
         Some(h) => h,
         None => vstd::pervasive::unreached(),
     };
@@ -1265,7 +1310,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         crate::handshake::lemma_local_tp_streams(tp@);
         assert(peer_tp_wf(tp_peer@));
     }
-    let Ghost(p) = sat_open_streams_run(&tp, &tp_peer);
+    let Ghost(p) = sat_open_streams_run(&tp, &tp_peer, Tracked(bud));
     let ghost (s0, s1, s2, se, s3, s4, s5, s6, ev1, evb) = (p.s0, p.s1, p.s2, p.se, p.s3, p.s4, p.s5, p.s6, p.ev1, p.evb);
     let ghost zp = SpecConn {
         now: 0,
@@ -1342,7 +1387,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         crx_h.lemma_wf();
         crx_1.lemma_wf();
         crate::api::recovery::sat_RecoveryApi();
-        assert(reason@.take(0) =~= Seq::<u8>::empty());
+        assert(Seq::<u8>::empty().take(0) =~= Seq::<u8>::empty());
         assert(Seq::<crate::amp::AmpEv>::empty().push(crate::amp::AmpEv::Recv(1200)) =~= seq![
             crate::amp::AmpEv::Recv(1200),
         ]);

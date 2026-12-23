@@ -32,7 +32,7 @@ use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
 use tls::flight::Level;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
-use quic::h3_server_api::{h3s_held_ok, c_h3s_byte, c_h3s_level, lemma_h3s_cost_values, mem_h3s, x_h3s_bytes, x_h3s_call};
+use quic::h3_server_api::{h3s_held_ok, c_h3s_byte, c_h3s_level, c_h3s_load, lemma_h3s_cost_values, mem_h3s, x_h3s_bytes, x_h3s_call};
 
 verus! {
 
@@ -149,17 +149,21 @@ verus! {
 // =====================================================================================================================
 
 /// The calls one `QuicServerApi` call may make (the envelope `QuicServerG`'s fill stays within): at most `QS_CALLS`
-/// `H3ServerApi` and `TlsApi` calls, on at most `QS_BYTES · (d + 1)` units in all for a call on `d` units, and every
-/// `H3ServerApi::pump` charging per held event a glue call (`x_h3s_pump`).
+/// `H3ServerApi` calls beside a pump and TLS's feeds (`QS_FEEDS`), each byte received handled at most `QS_BYTES` times.
 pub const QS_CALLS: u64 = 8;
 
 pub const QS_BYTES: u64 = 2;
+
+/// The `TlsApi::on_crypto` calls one `receive` or `accept` may make: Initial's, Handshake's and the 1-RTT refeed's.
+pub const QS_FEEDS: u64 = 3;
 
 /// Each constant covers its callees' at the envelope (the glue's calls at the glue's largest size, `mem_h3s`).
 pub proof fn lemma_qs_cost_covers()
     ensures
         QS_BYTES * (c_h3s_byte() + x_h3s_call(mem_h3s()) + tls::api::c_tls_byte()) <= crate::api::c_qs_byte(),
-        QS_CALLS * (x_h3s_bytes(1, mem_h3s()) + tls::api::x_tls_on_crypto(1)) <= crate::api::c_qs_unit(),
+        QS_BYTES * c_h3s_load() <= crate::api::c_qs_byte(),
+        QS_CALLS * x_h3s_call(mem_h3s()) <= crate::api::c_qs_unit(),
+        tls::api::x_tls_on_crypto(tls::flight::Level::Initial, 1) + (QS_FEEDS - 1) * tls::api::x_tls_on_crypto(tls::flight::Level::Handshake, 1) <= crate::api::c_qs_tls(),
         QS_CALLS * c_h3s_level() <= crate::api::c_qs_level(),
 {
     lemma_h3s_cost_values();

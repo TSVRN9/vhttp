@@ -3,6 +3,7 @@
 //! A child of conn, so it sees `Connection`'s fields and bodies; each bridge uses the vocabulary's unfold
 //! (api_spec/conn_vocab/unfold.rs) and its callees' bridges.
 #![allow(unused_imports)]
+use byteq::list::List;
 use vstd::prelude::*;
 
 use super::*;
@@ -1474,7 +1475,7 @@ pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r:
         frame_backlog_step(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_limits_kept(old.view_spec(), new.view_spec()),
-        h3s_events_load(ev_pushed(old.view_spec().streams.events, new.view_spec().streams.events)) <= crate::conn::B_PUMP as nat + 1,
+        crate::streams::one_delivery(ev_pushed(old.view_spec().streams.events, new.view_spec().streams.events), crate::conn::B_PUMP as nat),
         conn_rec_step(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
     ensures
@@ -1635,7 +1636,7 @@ pub(super) proof fn lemma_step_free_teardown(old: Connection, new: Connection, r
 
 /// `on_datagram_ensures`'s ensures over the views is `conn_step_on_datagram`.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, path: PathId, datagram_len: usize, packets: Vec<PlainPacket>, error: Option<(u64, PlainPacket)>, now: u64, rand: &[u8; RAND_LEN], r: Ghost<nat>)
+pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, path: PathId, datagram_len: usize, packets: List<PlainPacket>, error: Option<(u64, PlainPacket)>, now: u64, rand: &[u8; RAND_LEN], r: Ghost<nat>)
     requires
         Connection::on_datagram_ensures(old, new, path, datagram_len, packets, error, now, rand, r),
         frame_on_datagram(old.view_spec(), new.view_spec()),
@@ -1780,7 +1781,7 @@ pub(super) proof fn lemma_step_on_tls_alert(old: Connection, new: Connection, al
 
 /// `poll_cid_updates_ensures`'s ensures over the views is `conn_step_poll_cid_updates`.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_step_poll_cid_updates(old: Connection, new: Connection, old_out: Vec<CidUpdate>, new_out: Vec<CidUpdate>)
+pub(super) proof fn lemma_step_poll_cid_updates(old: Connection, new: Connection, old_out: List<CidUpdate>, new_out: List<CidUpdate>)
     requires
         Connection::poll_cid_updates_ensures(old, new, old_out, new_out),
         frame_poll_cid_updates(old.view_spec(), new.view_spec()),
@@ -1803,7 +1804,7 @@ pub(super) proof fn lemma_step_poll_cid_updates(old: Connection, new: Connection
 
 /// `poll_stream_events_ensures`'s ensures over the views is `conn_step_poll_stream_events`.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_step_poll_stream_events(old: Connection, new: Connection, old_out: Vec<StreamEvent>, new_out: Vec<StreamEvent>)
+pub(super) proof fn lemma_step_poll_stream_events(old: Connection, new: Connection, old_out: List<StreamEvent>, new_out: List<StreamEvent>)
     requires
         Connection::poll_stream_events_ensures(old, new, old_out, new_out),
         frame_poll_stream_events(old.view_spec(), new.view_spec()),

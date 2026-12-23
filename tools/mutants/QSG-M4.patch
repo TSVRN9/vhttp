@@ -1,10 +1,10 @@
 diff --git a/crates/quictls/src/qsg/feed.rs b/crates/quictls/src/qsg/feed.rs
-index fa297959..a677c363 100644
+index 916368b..afa2573 100644
 --- a/crates/quictls/src/qsg/feed.rs
 +++ b/crates/quictls/src/qsg/feed.rs
-@@ -599,7 +599,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+@@ -600,7 +600,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
              self.kp = None;
-             forget_sec(&mut self.sec);
+             forget_sec(&mut self.sec, Tracked(b));
          }
 -        let rc = if code <= 0x3fff_ffff_ffff_ffff { code } else { INTERNAL_ERROR };
 +        let rc = if code <= 0x3fff_ffff_ffff_ffff { INTERNAL_ERROR } else { INTERNAL_ERROR };

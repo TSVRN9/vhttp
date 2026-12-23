@@ -1,6 +1,7 @@
 //! `impl H3ServerApi for H3ServerG<C, H>` (fill H3-4): every method is the inherent one of the same
 //! name (h3s_glue.rs, h3s_rx.rs, h3s_send.rs, h3s_drive.rs), which carries the trait's exact signature and ensures.
 #![allow(unused_imports)]
+use byteq::list::List;
 use vstd::prelude::*;
 
 use crate::aead::KeyPair;
@@ -88,7 +89,7 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         &mut self,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],

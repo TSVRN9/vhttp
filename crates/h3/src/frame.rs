@@ -4,7 +4,7 @@
 use crate::ask::*;
 use vstd::prelude::*;
 use byteq::budget::{tick, Budget};
-use byteq::capvec::CapVec;
+use byteq::capvec::{filled, CapVec};
 use vstd::slice::slice_subrange;
 pub use wire::varint::*;
 
@@ -1888,18 +1888,33 @@ fn merge_pass_b(src: &[u64], w: usize, dst: &mut CapVec<u64>, Tracked(bud): Trac
 }
 
 
-/// `lemma_sort_cost` for `merge_pass_b`'s `3n` per pass: the copy, the fill of the second buffer, its free and
+/// `clog2(n) <= n`.
+proof fn lemma_clog2_le(n: nat)
+    ensures
+        clog2(n) <= n,
+    decreases n,
+{
+    if n >= 2 {
+        lemma_clog2_le((n + 1) / 2);
+    }
+}
+
+/// `lemma_sort_cost` for `merge_pass_b`'s `3n` per pass and the pass's own unit: the copy, the fill of the second buffer, its free and
 /// `passes <= clog2(n)` passes of 3n stay within the sort's bound.
 proof fn lemma_sort_cost_b(n: nat, passes: nat, work: nat)
     requires
         passes <= clog2(n),
-        work <= 4 * n + 3 + passes * (3 * n),
+        work <= 4 * n + 3 + passes * (3 * n + 1),
     ensures
         work <= c_sort() * (n * (clog2(n) + 1) + 1) + 2 * n,
 {
     let c = clog2(n);
-    vstd::arithmetic::mul::lemma_mul_inequality(passes as int, c as int, (3 * n) as int);
-    assert(3 * n + 3 + c * (3 * n) <= 3 * (n * (c + 1) + 1)) by (nonlinear_arith);
+    lemma_clog2_le(n);
+    vstd::arithmetic::mul::lemma_mul_inequality(passes as int, c as int, (3 * n + 1) as int);
+    assert(4 * n + 3 + c * (3 * n + 1) <= 3 * (n * (c + 1) + 1) + 2 * n) by (nonlinear_arith)
+        requires
+            c <= n,
+    ;
 }
 
 /// `sort_ids_w` on the Budget API.
@@ -1920,16 +1935,10 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
         lemma_sort_cost_b(n as nat, 0, (4 * n + 3) as nat);
     }
     // the allocation and its zero-fill (ruling R8)
-    let ghost ask0 = *bud;
-    tick(Tracked(bud), 1);
-    if n > 0 {
-        tick(Tracked(bud), n as u64);
-    }
-    let mut a: CapVec<u64> = CapVec::new(n);
     proof {
         lemma_ask_sizes();
-        Budget::ask_slots(bud, ask0, n as nat, slot_bytes::<u64>());
     }
+    let mut a: CapVec<u64> = CapVec::with_slots_b(n, Tracked(bud));
     let mut i: usize = 0;
     while i < n
         invariant
@@ -1953,16 +1962,10 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
         i += 1;
     }
     // the second buffer, filled once so each pass can write it in place
-    let ghost ask0 = *bud;
-    tick(Tracked(bud), 1);
-    if n > 0 {
-        tick(Tracked(bud), n as u64);
-    }
-    let mut b: CapVec<u64> = CapVec::new(n);
     proof {
         lemma_ask_sizes();
-        Budget::ask_slots(bud, ask0, n as nat, slot_bytes::<u64>());
     }
+    let mut b: CapVec<u64> = CapVec::with_slots_b(n, Tracked(bud));
     let mut f: usize = 0;
     while f < n
         invariant
@@ -2004,14 +2007,15 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
             sorted_runs(a@, w as int),
             b0 == old(bud).n(),
             b0 >= c_sort() * (n * (clog2(n as nat) + 1) + 1) + 2 * n,
-            b0 - bud.n() <= 4 * n + 2 + passes * (3 * n),
+            b0 - bud.n() <= 4 * n + 2 + passes * (3 * n + 1),
         decreases n - w,
     {
         proof {
             lemma_clog2(passes, n as nat);
-            lemma_sort_cost_b(n as nat, passes + 1, (4 * n + 3 + (passes + 1) * (3 * n)) as nat);
-            assert((passes + 1) * (3 * n) == passes * (3 * n) + 3 * n) by (nonlinear_arith);
+            lemma_sort_cost_b(n as nat, passes + 1, (4 * n + 3 + (passes + 1) * (3 * n + 1)) as nat);
+            assert((passes + 1) * (3 * n + 1) == passes * (3 * n + 1) + 3 * n + 1) by (nonlinear_arith);
         }
+        tick(Tracked(bud), 1);
         merge_pass_b(a.as_slice(), w, &mut b, Tracked(bud));
         let t = a;
         a = b;
@@ -2037,7 +2041,7 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
         if passes > 0 {
             lemma_clog2((passes - 1) as nat, n as nat);
         }
-        lemma_sort_cost_b(n as nat, passes, (4 * n + 3 + passes * (3 * n)) as nat);
+        lemma_sort_cost_b(n as nat, passes, (4 * n + 3 + passes * (3 * n + 1)) as nat);
     }
     tick(Tracked(bud), 1);
     a
@@ -2208,16 +2212,10 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
                 c >= 0;
     }
     // an exact buffer filled in place and cut to its prefix: its allocation and its `d / 2` writes
-    let ghost ask0 = *bud;
-    tick(Tracked(bud), 1);
-    if payload.len() / 2 > 0 {
-        tick(Tracked(bud), (payload.len() / 2) as u64);
-    }
-    let mut pairs: Vec<(u64, u64)> = vec![(0u64, 0u64); payload.len() / 2];
     proof {
         lemma_ask_sizes();
-        Budget::ask_slots(bud, ask0, (payload.len() / 2) as nat, vstd::layout::size_of::<(u64, u64)>());
     }
+    let mut pairs: Vec<(u64, u64)> = filled((0u64, 0u64), payload.len() / 2, Tracked(bud));
     let mut np: usize = 0;
     let mut off: usize = 0;
     proof {

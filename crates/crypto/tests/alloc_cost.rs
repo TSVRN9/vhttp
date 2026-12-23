@@ -4,10 +4,10 @@
 use byteq::capvec::CapVec;
 use crypto::ecdsa::{ecdsa_der_len, serialize_ecdsa_der, serialize_ecdsa_der_cap};
 use crypto::gcm::{aes128_gcm_open, aes128_gcm_seal};
-use crypto::hkdf::hkdf_expand;
 use crypto::rsa::rsa_pss_sha256_sign;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use vstd::prelude::Tracked;
 
 struct Counting;
 
@@ -75,32 +75,20 @@ fn measure<R>(f: impl FnOnce() -> R) -> (R, Vec<usize>) {
 }
 
 #[test]
-fn hkdf_expand_exact() {
-    let prk = [7u8; 32];
-    for (il, len) in [(0, 0), (10, 1), (10, 32), (10, 33), (520, 100), (520, 8160)] {
-        let info = vec![3u8; il];
-        let (r, sizes) = measure(|| hkdf_expand(&prk, &info, len));
-        let want = if len == 0 { vec![] } else { vec![len, il + 33] };
-        assert_eq!(sizes, want, "info {il} len {len}");
-        assert_eq!((r.len(), r.capacity()), (len, len));
-    }
-}
-
-#[test]
 fn gcm_seal_open_exact() {
     let (key, nonce, aad) = ([1u8; 16], [2u8; 12], [3u8; 20]);
     for pl in [0, 1, 15, 16, 17, 1000] {
         let pt = vec![9u8; pl];
-        let (ct, sizes) = measure(|| aes128_gcm_seal(&key, &nonce, &aad, &pt));
+        let (ct, sizes) = measure(|| aes128_gcm_seal(&key, &nonce, &aad, &pt, Tracked::assume_new()));
         assert_eq!(sizes, vec![pl + 16], "seal {pl}");
         assert_eq!((ct.len(), ct.capacity()), (pl + 16, pl + 16));
-        let (got, sizes) = measure(|| aes128_gcm_open(&key, &nonce, &aad, &ct));
+        let (got, sizes) = measure(|| aes128_gcm_open(&key, &nonce, &aad, &ct, Tracked::assume_new()));
         assert_eq!(sizes, if pl == 0 { vec![] } else { vec![pl] }, "open {pl}");
         let got = got.unwrap();
         assert_eq!((got.capacity(), &got), (pl, &pt));
         let mut bad = ct.clone();
         bad[pl] ^= 1;
-        let (none, sizes) = measure(|| aes128_gcm_open(&key, &nonce, &aad, &bad));
+        let (none, sizes) = measure(|| aes128_gcm_open(&key, &nonce, &aad, &bad, Tracked::assume_new()));
         assert!(none.is_none() && sizes.is_empty(), "rejected open {pl}");
     }
 }
@@ -114,11 +102,11 @@ fn ecdsa_der_cap_exact() {
     sigs.push(s);
     for sig in sigs {
         let mut old = Vec::new();
-        serialize_ecdsa_der(&sig, &mut old);
+        serialize_ecdsa_der(&sig, &mut old, Tracked::assume_new());
         let (der, sizes) = measure(|| {
-            let n = ecdsa_der_len(&sig).0;
+            let n = ecdsa_der_len(&sig, Tracked::assume_new()).0;
             let mut d = CapVec::new(n);
-            serialize_ecdsa_der_cap(&sig, &mut d);
+            serialize_ecdsa_der_cap(&sig, &mut d, Tracked::assume_new());
             d.into_vec()
         });
         assert_eq!(der, old);
@@ -142,7 +130,7 @@ const SIG2048: &str = "8febad92958e60a78526f46a4054d7f864a71c7821b5a320dd941eaff
 fn rsa_pss_sign_exact() {
     let (n, d) = (h(N2048), h(D2048));
     let salt: Vec<u8> = (0..32).collect();
-    let (s, sizes) = measure(|| rsa_pss_sha256_sign(&n, &d, b"TLS 1.3, server CertificateVerify", &salt, vstd::prelude::Ghost::assume_new()).0);
+    let (s, sizes) = measure(|| rsa_pss_sha256_sign(&n, &d, b"TLS 1.3, server CertificateVerify", &salt, vstd::prelude::Ghost::assume_new(), Tracked::assume_new()).0);
     assert_eq!(s, h(SIG2048));
     let mut want = vec![72, 223, 224];
     want.extend([36; 7]);

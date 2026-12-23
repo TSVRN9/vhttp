@@ -654,11 +654,39 @@ pub struct PieceSet {
     n: u64,
 }
 
+impl RangeSet {
+    /// The end of an empty set.
+    pub fn gone(self)
+        requires
+            self.wf(),
+            self@.len() == 0,
+    {
+        proof {
+            crate::avl::lemma_empty(self.t);
+        }
+        byteq::drops::spent(self.t);
+    }
+}
+
 impl View for RangeSet {
     type V = Seq<(u64, u64)>;
 
     closed spec fn view(&self) -> Seq<(u64, u64)> {
         seq(self.t)
+    }
+}
+
+impl PieceSet {
+    /// The end of an empty set.
+    pub fn gone(self)
+        requires
+            self.wf(),
+            self@.len() == 0,
+    {
+        proof {
+            crate::avl::lemma_empty(self.t);
+        }
+        byteq::drops::spent(self.t);
     }
 }
 
@@ -679,47 +707,6 @@ proof fn lemma_split_keys(l: Tree<u64>, r: Tree<u64>, s: u64)
         forall|i: int| 0 <= i < seq(l).len() ==> #[trigger] seq(l)[i].0 < s,
         forall|i: int| 0 <= i < seq(r).len() ==> #[trigger] seq(r)[i].0 >= s,
 {
-}
-
-/// `remove_range`'s and `take`'s found path: `t`'s entries are `l`'s, `(s, e)`, `r2`'s; the result `l` then `r2`.
-fn cut_out(l: Tree<u64>, r2: Tree<u64>, Ghost(t): Ghost<Seq<(u64, u64)>>, Ghost(s): Ghost<u64>, Ghost(e): Ghost<u64>) -> (res: (
-    Tree<u64>,
-    Ghost<nat>,
-))
-    requires
-        wf(l),
-        wf(r2),
-        t == seq(l) + seq![(s, e)] + seq(r2),
-        disjoint(t),
-        capped(t),
-        keys_lt(l, s),
-        keys_gt(r2, s),
-    ensures
-        wf(res.0),
-        seq(res.0) == t.remove(t.index_of((s, e))),
-        seq(res.0) == seq(l) + seq(r2),
-        ht(res.0) <= vstd::math::max(ht(l) as int, ht(r2) as int) + 1,
-        res.1@ <= c_join2() * (vstd::math::max(ht(l) as int, ht(r2) as int) + 1),
-{
-    let ghost mut work: nat = 0;
-    proof {
-        lemma_small(t);
-        lemma_join2_order(l, r2, s);
-        assert forall|i: int, j: int| 0 <= i < seq(l).len() && 0 <= j < seq(r2).len() implies #[trigger] seq(l)[i].0
-            < #[trigger] seq(r2)[j].0 by {
-            assert(seq(r2)[j].0 > s);
-        }
-        let n = seq(l).len() as int;
-        assert(t[n] == (s, e));
-        assert(t.contains((s, e)));
-        lemma_key_unique(t, n, (s, e));
-        assert(t.remove(n) =~= seq(l) + seq(r2));
-    }
-    let (j, Ghost(c)) = join2(l, r2);
-    proof {
-        work = work + c;
-    }
-    (j, Ghost(work))
 }
 
 impl RangeSet {
@@ -747,6 +734,23 @@ impl RangeSet {
         lemma_count(self@);
         if let Some(b) = self.t {
             assert(b.h <= 126);
+        }
+    }
+
+    /// A set of at most `2^21 - 2` is at most 41 high (`avl::lemma_height`).
+    pub proof fn lemma_ht_count(&self)
+        requires
+            self.wf(),
+            self@.len() + 1 < 0x20_0000,
+        ensures
+            self.ht() <= 41,
+    {
+        crate::avl::lemma_height(self.t);
+        vstd::arithmetic::power2::lemma2_to64();
+        if ht(self.t) / 2 >= 21 {
+            if ht(self.t) / 2 > 21 {
+                vstd::arithmetic::power2::lemma_pow2_strictly_increases(21, ht(self.t) / 2);
+            }
         }
     }
 
@@ -1073,134 +1077,7 @@ impl RangeSet {
         ((ns, ne), Ghost(work))
     }
 
-    /// Removes the range `(s, e)`.
-    // `e` names the range for the spec only.
-    #[allow(unused_variables)]
-    pub fn remove_range(&mut self, s: u64, e: u64) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            old(self)@.contains((s, e)),
-        ensures
-            final(self).wf(),
-            final(self)@ == old(self)@.remove(old(self)@.index_of((s, e))),
-            forall|x: nat| #[trigger] covers(final(self)@, x) <==> covers(old(self)@, x) && !(s <= x && x < e),
-            forall|p: (u64, u64)| #[trigger] final(self)@.contains(p) <==> old(self)@.contains(p) && p != (s, e),
-            final(self).ht() <= old(self).ht() + 1,
-            r@ <= c_rs() * (old(self).ht() + 1),
-    {
-        let ghost t0 = seq(self.t);
-        let ghost mut work: nat = 0;
-        proof {
-            assert(t0 == old(self)@);
-            lemma_small(t0);
-            assert(c_split6() == 37 && c_join2() == 13 && c_pop() == 6 && c_rs() == 100);
-            assert(c_split6() == 37 && c_join2() == 13 && c_pop() == 6 && c_first() == 1);
-        }
-        let t = self.t.take();
-        let (l, r, Ghost(c1)) = split(t, s);
-        proof {
-            lemma_split_cost(t, l, r, c1);
-            work = work + c1;
-            lemma_split_keys(l, r, s);
-            let i = choose|i: int| 0 <= i < t0.len() && t0[i] == (s, e);
-            let n = seq(l).len() as int;
-            assert(i >= n) by {
-                if i < n {
-                    assert(seq(l)[i] == t0[i]);
-                    assert(seq(l)[i].0 < s);
-                }
-            }
-            assert(t0[n] == seq(r)[0]);
-            assert(seq(r)[0].0 >= s);
-            assert(t0[n].0 < t0[n].1);
-            if i > n {
-                assert(t0[n].1 < t0[i].0);
-            }
-            assert(t0[n] == (s, e));
-        }
-        let (r2, _k, _v, Ghost(c2)) = pop_min(r);
-        proof {
-            work = work + c2;
-            assert((seq![(_k, _v)] + seq(r2))[0] == (_k, _v));
-            assert(t0 =~= seq(l) + seq![(s, e)] + seq(r2));
-        }
-        let (j, Ghost(c3)) = cut_out(l, r2, Ghost(t0), Ghost(s), Ghost(e));
-        proof {
-            work = work + c3;
-            let n = seq(l).len() as int;
-            assert(t0[n] == (s, e));
-            lemma_key_unique(t0, n, (s, e));
-            lemma_covers_remove(t0, n);
-            lemma_contains_remove(t0, n);
-            lemma_drop_mid(seq(l), (s, e), seq(r2));
-        }
-        self.t = j;
-        self.n = self.n - 1;
-        Ghost(work)
-    }
 
-    /// Takes `[s, s + k)` off the first range `[s, e)`, `k` at most its length.
-    pub fn take_first(&mut self, k: u64) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            old(self)@.len() > 0,
-            0 < k <= old(self)@[0].1 - old(self)@[0].0,
-        ensures
-            final(self).wf(),
-            forall|x: nat| #[trigger] covers(final(self)@, x) <==> covers(old(self)@, x) && !(old(self)@[0].0 <= x
-                && x < old(self)@[0].0 + k),
-            final(self)@ == (if k == old(self)@[0].1 - old(self)@[0].0 {
-                old(self)@.skip(1)
-            } else {
-                old(self)@.update(0, ((old(self)@[0].0 + k) as u64, old(self)@[0].1))
-            }),
-            final(self).ht() <= old(self).ht() + 1,
-            r@ <= c_rs() * (old(self).ht() + 1),
-    {
-        let ghost t0 = seq(self.t);
-        let ghost mut work: nat = 0;
-        proof {
-            lemma_small(t0);
-        }
-        let t = self.t.take();
-        let (rest, s, e, Ghost(c1)) = pop_min(t);
-        proof {
-            work = work + c1;
-            assert(t0[0] == (s, e));
-            assert(seq(rest) =~= t0.skip(1));
-            lemma_parts(seq![(s, e)], seq(rest));
-            lemma_covers_cat(seq![(s, e)], seq(rest));
-            lemma_covers_one((s, e));
-            assert forall|x: nat| #[trigger] covers(seq(rest), x) implies x >= e by {
-                let i = choose|i: int| 0 <= i < seq(rest).len() && #[trigger] inr(seq(rest)[i], x);
-                assert(t0[i + 1] == seq(rest)[i]);
-                assert(t0[0].1 < t0[i + 1].0);
-            }
-        }
-        if k == e - s {
-            self.t = rest;
-            self.n = self.n - 1;
-            Ghost(work)
-        } else {
-            proof {
-                assert forall|i: int| 0 <= i < seq(rest).len() implies (s + k) < #[trigger] seq(rest)[i].0 by {}
-                assert(keys_gt(rest, (s + k) as u64));
-            }
-            let (j, Ghost(c2)) = join(None, s + k, e, rest);
-            proof {
-                work = work + c2;
-                let p = ((s + k) as u64, e);
-                lemma_join3(Seq::empty(), p, seq(rest), true);
-                assert(seq(j) =~= Seq::<(u64, u64)>::empty() + seq![p] + seq(rest));
-                assert(seq(j) =~= t0.update(0, p));
-                lemma_covers_cat(seq![p], seq(rest));
-                lemma_covers_one(p);
-                assert(seq(j) =~= seq![p] + seq(rest));
-            }
-            self.t = j;
-            Ghost(work)
-        }
-    }
 }
 
 /// Removing range `i` of a disjoint sequence removes exactly its bytes.
@@ -1334,6 +1211,23 @@ impl PieceSet {
         }
     }
 
+    /// A set of at most `2^21 - 2` is at most 41 high (`avl::lemma_height`).
+    pub proof fn lemma_ht_count(&self)
+        requires
+            self.wf(),
+            self@.len() + 1 < 0x20_0000,
+        ensures
+            self.ht() <= 41,
+    {
+        crate::avl::lemma_height(self.t);
+        vstd::arithmetic::power2::lemma2_to64();
+        if ht(self.t) / 2 >= 21 {
+            if ht(self.t) / 2 > 21 {
+                vstd::arithmetic::power2::lemma_pow2_strictly_increases(21, ht(self.t) / 2);
+            }
+        }
+    }
+
     pub fn new() -> (r: PieceSet)
         ensures
             r.wf(),
@@ -1404,157 +1298,12 @@ impl PieceSet {
         Ghost(c)
     }
 
-    /// Adds the piece `[s, e)`, which no piece meets.
-    pub fn insert_piece(&mut self, s: u64, e: u64) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            s < e <= VARINT_MAX,
-            forall|x: nat| s <= x < e ==> !covers(old(self)@, x),
-        ensures
-            final(self).wf(),
-            forall|x: nat| #[trigger] covers(final(self)@, x) <==> covers(old(self)@, x) || (s <= x && x < e),
-            forall|p: (u64, u64)| #[trigger] final(self)@.contains(p) <==> old(self)@.contains(p) || p == (s, e),
-            final(self)@.len() == old(self)@.len() + 1,
-            final(self).ht() <= old(self).ht() + 1,
-            r@ <= c_rs() * (old(self).ht() + 1),
-    {
-        let ghost t0 = seq(self.t);
-        let ghost h = ht(self.t);
-        let ghost mut work: nat = 0;
-        proof {
-            assert(t0 == old(self)@);
-            lemma_small(t0);
-            assert(c_split6() == 37 && c_join() == 6);
-        }
-        let t = self.t.take();
-        let (l, r, Ghost(c1)) = split(t, s);
-        proof {
-            lemma_split_cost(t, l, r, c1);
-            work = work + c1;
-            lemma_split_keys(l, r, s);
-            lemma_gap(t0, seq(l), seq(r), s, e);
-            lemma_parts(seq(l), seq(r));
-            lemma_join3(seq(l), (s, e), seq(r), false);
-            assert(keys_gt(r, s)) by {
-                assert forall|i: int| 0 <= i < seq(r).len() implies #[trigger] seq(r)[i].0 > s by {}
-            }
-        }
-        let (j, Ghost(c2)) = join(l, s, e, r);
-        proof {
-            work = work + c2;
-            assert(vstd::math::abs(ht(l) - ht(r)) <= h);
-            assert(6 * (vstd::math::abs(ht(l) - ht(r)) + 1) <= 6 * (h + 1));
-            let f = seq(j);
-            lemma_covers_cat(seq(l) + seq![(s, e)], seq(r));
-            lemma_covers_cat(seq(l), seq![(s, e)]);
-            lemma_covers_cat(seq(l), seq(r));
-            lemma_covers_one((s, e));
-            lemma_contains_cat(seq(l) + seq![(s, e)], seq(r));
-            lemma_contains_cat(seq(l), seq![(s, e)]);
-            lemma_contains_cat(seq(l), seq(r));
-            assert forall|p: (u64, u64)| #[trigger] seq![(s, e)].contains(p) <==> p == (s, e) by {
-                if p == (s, e) {
-                    assert(seq![(s, e)][0] == p);
-                }
-            }
-        }
-        self.t = j;
-        self.n = self.n + 1;
-        Ghost(work)
-    }
-
-    /// Removes exactly the piece `[s, e)`, if it is one.
-    pub fn take_piece(&mut self, s: u64, e: u64) -> (r: (bool, Ghost<nat>))
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-            r.0 == old(self)@.contains((s, e)),
-            r.0 ==> final(self)@ == old(self)@.remove(old(self)@.index_of((s, e))),
-            r.0 ==> forall|x: nat| #[trigger] covers(final(self)@, x) <==> covers(old(self)@, x) && !(s <= x && x < e),
-            r.0 ==> forall|p: (u64, u64)| #[trigger] final(self)@.contains(p) <==> old(self)@.contains(p) && p != (s, e),
-            !r.0 ==> final(self)@ == old(self)@,
-            final(self).ht() <= old(self).ht() + 1,
-            r.1@ <= c_rs() * (old(self).ht() + 1) + c_free(),
-    {
-        let ghost t0 = seq(self.t);
-        let ghost mut work: nat = 0;
-        proof {
-            assert(t0 == old(self)@);
-            lemma_small(t0);
-            assert(c_split6() == 37 && c_join2() == 13 && c_pop() == 6 && c_first() == 1);
-        }
-        let t = self.t.take();
-        let (l, r, Ghost(c1)) = split(t, s);
-        proof {
-            lemma_split_cost(t, l, r, c1);
-            work = work + c1;
-            lemma_split_keys(l, r, s);
-        }
-        let (fst, Ghost(c2)) = first(&r);
-        let hit = match fst {
-            Some((k, v)) => k == s && *v == e,
-            None => false,
-        };
-        proof {
-            work = work + c2;
-            let n = seq(l).len() as int;
-            // `(s, e)`, if present, is the right part's first entry.
-            if t0.contains((s, e)) {
-                let i = choose|i: int| 0 <= i < t0.len() && t0[i] == (s, e);
-                assert(i >= n) by {
-                    if i < n {
-                        assert(seq(l)[i] == t0[i]);
-                        assert(seq(l)[i].0 < s);
-                    }
-                }
-                assert(t0[n] == seq(r)[0]);
-                assert(seq(r)[0].0 >= s);
-                if i > n {
-                    assert(t0[n].1 <= t0[i].0);
-                    assert(t0[n].0 < t0[n].1);
-                }
-            }
-        }
-        if hit {
-            let (r2, _k, _v, Ghost(c3)) = pop_min(r);
-            proof {
-                work = work + c3;
-                assert((seq![(_k, _v)] + seq(r2))[0] == (_k, _v));
-                assert(t0 =~= seq(l) + seq![(s, e)] + seq(r2));
-                assert(t0[seq(l).len() as int] == (s, e));
-            }
-            let (j, Ghost(c4)) = cut_out(l, r2, Ghost(t0), Ghost(s), Ghost(e));
-            proof {
-                work = work + c4;
-                assert(t0.contains((s, e)));
-                lemma_key_unique(t0, seq(l).len() as int, (s, e));
-                lemma_covers_remove(t0, seq(l).len() as int);
-                lemma_contains_remove(t0, seq(l).len() as int);
-                lemma_drop_mid(seq(l), (s, e), seq(r2));
-            }
-            self.t = j;
-            self.n = self.n - 1;
-            (true, Ghost(work))
-        } else {
-            proof {
-                lemma_join2_order(l, r, s);
-            }
-            let (j, Ghost(c3)) = join2(l, r);
-            proof {
-                work = work + c3;
-            }
-            self.t = j;
-            (false, Ghost(work))
-        }
-    }
 }
 
-// ---- The budget forms (FD-7, T17-template.md). Each `NAME_b` is `NAME` with its ghost cost replaced by ticks on `bud`;
-// the old fns above stay for the callers that have not converted.
+// ---- The ops on the budget (FD-7): each ticks its cost on `bud`.
 
-/// `cut_out` on the budget.
-fn cut_out_b(l: Tree<u64>, r2: Tree<u64>, Ghost(t): Ghost<Seq<(u64, u64)>>, Ghost(s): Ghost<u64>, Ghost(e): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>) -> (res: Tree<u64>)
+/// `remove_range`'s and `take`'s found path: `t`'s entries are `l`'s, `(s, e)`, `r2`'s; the result `l` then `r2`.
+fn cut_out(l: Tree<u64>, r2: Tree<u64>, Ghost(t): Ghost<Seq<(u64, u64)>>, Ghost(s): Ghost<u64>, Ghost(e): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>) -> (res: Tree<u64>)
     requires
         wf(l),
         wf(r2),
@@ -1912,15 +1661,17 @@ impl RangeSet {
             lemma_add_view(t0, seq(l), seq(r), sl, sr, seq(j), s, e, ns, ne);
         }
         let k = (if ns < s { 1u64 } else { 0 }) + (if ne > e { 1u64 } else { 0 });
-        self.t = j;
+        byteq::drops::refill(&mut self.t, j);
         self.n = self.n + 1 - k;
         (ns, ne)
     }
 
     /// `remove_range` on the budget.
     // `e` names the range for the spec only.
+    /// Removes the range `(s, e)`.
+    // `e` names the range for the spec only.
     #[allow(unused_variables)]
-    pub fn remove_range_b(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>)
+    pub fn remove_range(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self)@.contains((s, e)),
@@ -1976,7 +1727,7 @@ impl RangeSet {
             assert((seq![(_k, _v)] + seq(r2))[0] == (_k, _v));
             assert(t0 =~= seq(l) + seq![(s, e)] + seq(r2));
         }
-        let j = cut_out_b(l, r2, Ghost(t0), Ghost(s), Ghost(e), Tracked(bud));
+        let j = cut_out(l, r2, Ghost(t0), Ghost(s), Ghost(e), Tracked(bud));
         proof {
             let n = seq(l).len() as int;
             assert(t0[n] == (s, e));
@@ -1985,12 +1736,12 @@ impl RangeSet {
             lemma_contains_remove(t0, n);
             lemma_drop_mid(seq(l), (s, e), seq(r2));
         }
-        self.t = j;
+        byteq::drops::refill(&mut self.t, j);
         self.n = self.n - 1;
     }
 
-    /// `take_first` on the budget.
-    pub fn take_first_b(&mut self, k: u64, Tracked(bud): Tracked<&mut Budget>)
+    /// Takes `[s, s + k)` off the first range `[s, e)`, `k` at most its length.
+    pub fn take_first(&mut self, k: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self)@.len() > 0,
@@ -2033,7 +1784,7 @@ impl RangeSet {
             }
         }
         if k == e - s {
-            self.t = rest;
+            byteq::drops::refill(&mut self.t, rest);
             self.n = self.n - 1;
         } else {
             proof {
@@ -2050,7 +1801,7 @@ impl RangeSet {
                 lemma_covers_one(p);
                 assert(seq(j) =~= seq![p] + seq(rest));
             }
-            self.t = j;
+            byteq::drops::refill(&mut self.t, j);
         }
     }
 }
@@ -2113,8 +1864,8 @@ impl PieceSet {
         }
     }
 
-    /// `insert_piece` on the budget.
-    pub fn insert_piece_b(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>)
+    /// Adds the piece `[s, e)`, which no piece meets.
+    pub fn insert_piece(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             s < e <= VARINT_MAX,
@@ -2174,12 +1925,12 @@ impl PieceSet {
                 }
             }
         }
-        self.t = j;
+        byteq::drops::refill(&mut self.t, j);
         self.n = self.n + 1;
     }
 
-    /// `take_piece` on the budget.
-    pub fn take_piece_b(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    /// Removes exactly the piece `[s, e)`, if it is one.
+    pub fn take_piece(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             old(self).wf(),
             old(bud).n() >= c_rs() * (old(self).ht() + 1) + c_free(),
@@ -2246,7 +1997,7 @@ impl PieceSet {
                 assert(t0 =~= seq(l) + seq![(s, e)] + seq(r2));
                 assert(t0[seq(l).len() as int] == (s, e));
             }
-            let j = cut_out_b(l, r2, Ghost(t0), Ghost(s), Ghost(e), Tracked(bud));
+            let j = cut_out(l, r2, Ghost(t0), Ghost(s), Ghost(e), Tracked(bud));
             proof {
                 assert(t0.contains((s, e)));
                 lemma_key_unique(t0, seq(l).len() as int, (s, e));
@@ -2254,7 +2005,7 @@ impl PieceSet {
                 lemma_contains_remove(t0, seq(l).len() as int);
                 lemma_drop_mid(seq(l), (s, e), seq(r2));
             }
-            self.t = j;
+            byteq::drops::refill(&mut self.t, j);
             self.n = self.n - 1;
             true
         } else {
@@ -2262,7 +2013,7 @@ impl PieceSet {
                 lemma_join2_order(l, r, s);
             }
             let j = join2_b(l, r, Tracked(bud));
-            self.t = j;
+            byteq::drops::refill(&mut self.t, j);
             false
         }
     }

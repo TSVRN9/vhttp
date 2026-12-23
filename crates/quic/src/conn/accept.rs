@@ -1,5 +1,6 @@
 //! Accept.
 
+use byteq::list::copied;
 use super::*;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::p10a::hs_deadline;
@@ -19,6 +20,14 @@ fn hs_deadline_at(now: u64) -> (r: u64)
     crate::lifecycle::sat_add(now, HS_TIMEOUT_US)
 }
 
+/// The accepted connection's tables: its path, its CID rings, its recovery, its connection IDs' copies, its lists of
+/// ranges received and its registered tokens.
+pub open spec fn c_accept() -> nat {
+    crate::path::c_path_new() + crate::cid::c_lc_make() + crate::cid::c_pc_make() + crate::api::cost::x_rec_new()
+        + crate::handshake::c_from_first() + crate::handshake::c_fill() + c_cid() + 9
+        + 3 * (RANGE_SLOTS as nat + 1) + PEER_CID_CAP as nat + 1
+}
+
 impl Connection {
 
     #[verifier::spinoff_prover]
@@ -33,9 +42,9 @@ impl Connection {
     ) -> (r: Option<Connection>)
         requires
             plain_wf(first@),
-            old(bud).n() >= crate::api::cost::x_rec_new(),
+            old(bud).n() >= c_accept(),
         ensures
-            old(bud).n() - final(bud).n() <= crate::api::cost::x_rec_new(),
+            old(bud).n() - final(bud).n() <= c_accept(),
             r is None <==> (!(first.kind is Initial) || datagram_len < MIN_INITIAL_DATAGRAM
                 || first.dcid@.len() < 8 || first.dcid@.len() > MAX_CID_LEN || first.scid@.len()
                 > MAX_CID_LEN || !local_tp_ok(local_tp@)),
@@ -72,27 +81,25 @@ impl Connection {
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
             return None;
         }
-        let mut l0 = [0u8; 8];
-        l0.copy_from_slice(slice_subrange(rand.as_slice(), 0, 8));
+        let l0 = byteq::paid::eight(rand.as_slice(), 0);
         assert(l0@ =~= rand@.subrange(0, 8));
-        let mut token0 = [0u8; 16];
-        token0.copy_from_slice(slice_subrange(rand.as_slice(), 8, 24));
-        let ids = match from_first(first.kind, first.dcid.as_slice(), first.scid.as_slice(), l0) {
+        let token0 = byteq::paid::sixteen(rand.as_slice(), 8);
+        let ids = match from_first(first.kind, first.dcid.as_slice(), first.scid.as_slice(), l0, Tracked(bud)) {
             Some(h) => h,
             None => return None,
         };
         // Never true (§8.1.3): the client stays unvalidated.
         let _ = token_validates(first.token.as_slice());
-        let filled = ids.fill_local_tp(local_tp, token0);
-        let mut paths = Paths::new(path);
+        let filled = ids.fill_local_tp(local_tp, token0, Tracked(bud));
+        let mut paths = Paths::new(path, Tracked(bud));
         proof {
             assert(paths.ids()[0] == path);
         }
         paths.set_dcid(path, Some(first.scid.as_slice()), Ghost(true));
         // Rule 7: reserved once at its proved bound (`wf_cidq`); `poll_cid_updates` empties it in place.
-        let mut cid_updates = Vec::with_capacity(CID_UPDATES_CAP);
-        cid_updates.push(CidUpdate::Add(slice_to_vec(ids.odcid())));
-        cid_updates.push(CidUpdate::Add(slice_to_vec(l0.as_slice())));
+        let mut cid_updates: List<CidUpdate> = List::with_capacity(CID_UPDATES_CAP);
+        cid_updates.push(CidUpdate::Add(copied(ids.odcid(), Tracked(bud))));
+        cid_updates.push(CidUpdate::Add(copied(l0.as_slice(), Tracked(bud))));
         let ghost od0 = cid_updates@[0]->Add_0@;
         let ghost oa0 = seq![od0];
         let ghost ig0 = seq![l0@];
@@ -102,7 +109,8 @@ impl Connection {
             assert(seq![cid_updates@[0]].push(cid_updates@[1]) =~= cid_updates@);
             assert(Seq::<CidUpdate>::empty().push(cid_updates@[0]) =~= seq![cid_updates@[0]]);
         }
-        let peer_cids = PeerCids::new(first.scid.as_slice());
+        let local_cids = LocalCids::new(l0, token0, Tracked(bud));
+        let peer_cids = PeerCids::new(first.scid.as_slice(), Tracked(bud));
         // QC-6a1 (T24C-R1): the recovery, fresh (RFC 9002 §6.1, A.4).
         let rs = RecSpaces::new_b(slot_of(path), Tracked(bud));
         let c = Connection {
@@ -115,9 +123,9 @@ impl Connection {
             lc: Lifecycle::new(),
             idle: IdleTimer::new(now),
             hs_dl: hs_deadline_at(now),
-            recv_i: RecvPns::new(PacketKind::Initial),
-            recv_h: RecvPns::new(PacketKind::Handshake),
-            recv_1: RecvPns::new(PacketKind::OneRtt),
+            recv_i: RecvPns::new(PacketKind::Initial, Tracked(bud)),
+            recv_h: RecvPns::new(PacketKind::Handshake, Tracked(bud)),
+            recv_1: RecvPns::new(PacketKind::OneRtt, Tracked(bud)),
             live_i: true,
             live_h: true,
             complete: false,
@@ -130,11 +138,11 @@ impl Connection {
             streams: None,
             dead: None,
             // H34F-R15 (rule 7): reserved once at its proved bound; `poll_stream_events` empties it in place.
-            events: Vec::with_capacity(EV_CAP),
-            local_cids: LocalCids::new(l0, token0),
+            events: List::with_capacity(EV_CAP),
+            local_cids,
             peer_cids,
             cid_updates,
-            tokens_registered: CapVec::new(PEER_CID_CAP as usize),
+            tokens_registered: CapVec::with_slots_b(PEER_CID_CAP as usize, Tracked(bud)),
             issued_g: Ghost(ig0),
             add_mark: Ghost(0),
             od_add: Ghost(oa0),
@@ -229,14 +237,14 @@ impl Connection {
     ) -> (r: Option<Connection>)
         requires
             plain_wf(first@),
-            old(bud).n() >= 2 + crate::api::cost::x_rec_new(),
+            old(bud).n() >= 2 + c_accept(),
         ensures
             Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
             // N9 (conn/cid_log.rs): the one CID issued is the draw's first; none polled; the original DCID's `Add` waits.
             r matches Some(c) ==> conn_accept_cids(first@, rand@, c.view_spec()),
             // RFC 9002 §7.7: the first allowance is whole.
             r matches Some(c) ==> c.burst_live(),
-            old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec_new(),
+            old(bud).n() - final(bud).n() <= 2 + c_accept(),
             // N7 (COORD-R3): the first path only.
             conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),

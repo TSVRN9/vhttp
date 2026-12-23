@@ -2396,14 +2396,7 @@ pub(super) fn fill_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u
         lemma_ask_sizes();
     }
     let ghost c = mp(cl@);
-    tick(Tracked(bud), 1);
-    if n > 0 {
-        tick(Tracked(bud), n);
-    }
-    let mut v = CapVec::<u8>::new(n as usize);
-    proof {
-        Budget::ask_slots(bud, *old(bud), n as nat, slot_bytes::<u8>());
-    }
+    let mut v = CapVec::<u8>::with_slots_b(n as usize, Tracked(bud));
     let mut j: u64 = 0;
     let mut ci = ci;
     proof {
@@ -2494,18 +2487,13 @@ pub(super) fn fill_all_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, 
         lemma_ask_sizes();
     }
     let ghost c = mp(cl@);
-    tick(Tracked(bud), 1);
     proof {
         assert((me2 - s0 + (CAP - 1)) / (CAP as int) <= usize::MAX);
         assert(CAP == 256);
         assert(npc(me2 - s0) >= 1);
     }
     let np = ((me2 - s0 + (CAP - 1)) / CAP) as usize;
-    tick(Tracked(bud), np as u64);
-    let mut ps: CapVec<(u64, CapVec<u8>)> = CapVec::new(np);
-    proof {
-        Budget::ask_slots(bud, *old(bud), np as nat, slot_bytes::<(u64, CapVec<u8>)>());
-    }
+    let mut ps: CapVec<(u64, CapVec<u8>)> = CapVec::with_slots_b(np, Tracked(bud));
     let mut q = s0;
     let mut ci: usize = 0;
     proof {
@@ -2754,7 +2742,6 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
     }
     let ghost fm = mp(seq(m));
     let ghost fb = mp(seq(b));
-    tick(Tracked(bud), 1);
     proof {
         lemma_gather_ok(fm, fb, _s0 as nat, _s as nat, e as nat, lc);
         lemma2_to64_rest();
@@ -2767,12 +2754,7 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
             lemma2_to64_rest();
         }
     }
-    let ghost b1 = *bud;
-    tick(Tracked(bud), n as u64 + 1);
-    let mut cv: CapVec<(u64, CapVec<u8>)> = CapVec::new(n + 1);
-    proof {
-        Budget::ask_slots(bud, b1, (n + 1) as nat, slot_bytes::<(u64, CapVec<u8>)>());
-    }
+    let mut cv: CapVec<(u64, CapVec<u8>)> = CapVec::with_slots_b(n + 1, Tracked(bud));
     drain_cap_b(m, &mut cv, Tracked(bud));
     proof {
         assert(cv@ =~= seq(m));
@@ -3007,13 +2989,14 @@ pub(super) fn join_pieces_b(a: Tree<CapVec<u8>>, ps: CapVec<(u64, CapVec<u8>)>, 
     }
     let n = ps.len();
     let pt = build_b(&mut ps, n, Tracked(bud));
-    // `ps`, emptied, drops at the end of this fn: its `np` vacant slots visited and its buffer freed (`np + 1`, ruling 13).
     proof {
         assert(n < pow2(63));
         assert(pow2(63) < u64::MAX) by {
             lemma2_to64_rest();
         }
     }
+    // `ps` is empty: one free. The ticks are more than it costs (this fn's lower bound counts them).
+    ps.gone();
     tick(Tracked(bud), n as u64 + 1);
     proof {
         assert(ps0.skip(0) =~= ps0);
@@ -3250,10 +3233,8 @@ pub(super) fn merge_b(
         }
     }
     let (t2, Ghost(_p)) = rebuild_b(&mv, a, z, b2, data, lo, off, s0, me2, Ghost(h), Ghost(f), Tracked(bud));
-    // `mv` (M's drained chunks) drops at the end of this fn: its slots visited and its buffer freed (`cap() + 1`, ruling
-    // 13), and each chunk left in it freed. Every node of M was freed, and charged, by `drain_cap_b`.
-    // `cap() <= mv.len() + 2` (`open_up_b`), and the exec side has no `cap()`: charge that bound.
-    tick(Tracked(bud), 2 * mv.len() as u64 + 3);
+    // M's chunks, copied out of `mv`: a free each. M's nodes were freed by `drain_cap_b`.
+    mv.free(Tracked(bud));
     (t2, hi)
 }
 
@@ -3289,7 +3270,7 @@ impl Frags {
         }
         let t = self.t.take();
         let (t2, hi) = merge_b(t, self.hi, _lo, off, data, s, e, Ghost(f), Tracked(bud));
-        self.t = t2;
+        byteq::drops::refill(&mut self.t, t2);
         self.held = nh;
         self.count = nc;
         self.hi = hi;

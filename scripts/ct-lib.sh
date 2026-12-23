@@ -157,7 +157,7 @@ ct_driver() {
 # shipped_check <shipped.toml> <manifest-parsers.txt>: every flag that shapes what the analysis sees is in the shipped config,
 # so its per-package copies must not drift (a package entry replaces the profile's rustflags): the package entries other
 # than verus_builtin's are exactly the manifest's `translate-crate` crates, each one's rustflags exactly the profile's plus
-# -Zalways-encode-mir, and verus_builtin's exactly the profile's `--cfg verus_keep_ghost` and `-Zinline-mir=no`.
+# -Zalways-encode-mir, and verus_builtin's exactly the profile's `--cfg verus_keep_ghost` and `-Zinline-mir=no`; and a panic aborts.
 shipped_check() {
     [ $# -eq 2 ] || fail "shipped_check: usage: shipped_check SHIPPED_TOML MANIFEST"
     python3 -I - "$1" "$2" "$root" <<'PY' || fail "shipped_check: $1 and $2 disagree (above)"
@@ -173,6 +173,9 @@ if set(pk) != want:
 vb = rel.get('package', {}).get('verus_builtin', {}).get('rustflags')
 if vb != [f for f in rel['rustflags'] if f in ('--cfg', 'verus_keep_ghost', '-Zinline-mir=no')]:
     bad.append("%s: [profile.release.package.verus_builtin] rustflags are not the profile's --cfg verus_keep_ghost and -Zinline-mir=no" % cfg)
+# A panic runs no cleanup (ctmir::cost_ctl follows no unwind edge).
+if rel.get('panic') != 'abort':
+    bad.append('%s: [profile.release] does not set panic = "abort"' % cfg)
 for k, v in sorted(pk.items()):
     if v.get('rustflags') != rel['rustflags'] + ['-Zalways-encode-mir']:
         bad.append("%s: [profile.release.package.%s] rustflags are not the profile's plus -Zalways-encode-mir" % (cfg, k))
@@ -197,6 +200,41 @@ shipped() {
     echo "shipped: ct-driver is $shp_path" >&2
     PATH=$shp_dir:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_CRATES=$shp_crates CT_OUT=$shp_out \
         cargo --config "$root/.cargo/shipped.toml" "$@"
+}
+
+# ct_front <driver dir> <target dir> <out>: builds tools/ct-front once, under the dumper, so that <out>/ct-front (a copy: a later
+# plain build of it reuses the target dir) is the binary whose MIR is <out>/mir-ct_front-bin.json. <out> is emptied first. The
+# crate keeps its inline calls (-Zinline-mir=no), as every dumped crate does, and is cleaned first: CT_* are no cargo inputs.
+ct_front() {
+    [ $# -eq 3 ] || fail "ct_front: usage: ct_front DRIVER_DIR TARGET_DIR OUT"
+    cf_m=${root:?}/tools/ct-front/Cargo.toml
+    cf_path=$(PATH=$1:$PATH command -v ct-driver) || fail "ct_front: no ct-driver in $1"
+    [ "$cf_path" = "$1/ct-driver" ] || fail "ct_front: ct-driver resolves to $cf_path, not $1/ct-driver"
+    rm -rf "${3:?}"
+    cargo clean --release -q -p ct-front --manifest-path "$cf_m" --target-dir "$2" || fail "ct_front: cargo clean failed"
+    PATH=$1:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_CRATES=ct_front CT_OUT=$3 \
+        cargo rustc --release --locked -q --manifest-path "$cf_m" --target-dir "$2" -- -Zinline-mir=no || fail "ct-front build failed"
+    [ -f "$3/mir-ct_front-bin.json" ] || fail "ct_front: no $3/mir-ct_front-bin.json"
+    cp "$2/release/ct-front" "$3/ct-front"
+}
+
+# forward_stage <ct-front> <reviewed file> <report> <dump>..: what the bodies of the adapters' <dump>s do is what the reviewed file
+# says (ct-front fwd=, ctmir::fwd); prints the difference if not, and fails too when a body is one the model does not read. A
+# fn with no body in any of the dumps fails, so a missing dump of a crate's bodies cannot pass.
+forward_stage() {
+    [ $# -ge 4 ] || fail "forward_stage: usage: forward_stage CT_FRONT REVIEWED REPORT DUMP.."
+    fw_bin=$1 fw_pin=$2 fw_r=$3 fw_d=$4
+    shift 4
+    rm -f "$fw_r" "$fw_r.want"
+    fw_rc=0
+    hang 60 "$fw_bin" "fwd=$fw_pin" "$fw_d" "$fw_r" "$@" || fw_rc=$?
+    if [ "$fw_rc" -eq 3 ] && [ -f "$fw_r" ]; then
+        sed '/^#/d' "$fw_pin" > "$fw_r.want"
+        diff -u "$fw_r.want" "$fw_r" >&2 || true
+        fail "forward: the adapters do not do what ${fw_pin##*/} says (above)"
+    fi
+    [ "$fw_rc" -eq 0 ] && [ -s "$fw_r" ] || fail "forward: ct-front fwd= failed (exit $fw_rc, or hit its CPU hang guard)"
+    echo "ct-check: forward $(grep -c '^fn ' "$fw_r") adapter fns as reviewed"
 }
 
 # vrun <driver dir> <out> <target dir> <packages> <cargo args> <dir>..: the Verus-configuration record that E9's feature

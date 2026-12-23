@@ -556,6 +556,10 @@ pub struct LineRec {
 impl byteq::capvec::Elem for LineRec {
     type S = LineRec;
 
+    fn dropped() {
+        byteq::budget::flat::<LineRec>()
+    }
+
     open spec fn get(s: LineRec) -> Option<LineRec> {
         Some(s)
     }
@@ -1113,15 +1117,18 @@ impl Section {
         }
     }
 
-    /// Drops the section, charged: its allocations are a constant number with no drop glue (ruling R2).
+    /// Frees the section: a tick per buffer, then what is left of the constant (ruling R2).
     pub fn discard(self, Tracked(bud): Tracked<&mut Budget>)
         requires
+            self.wf(),
             old(bud).n() >= c_section_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             old(bud).n() - final(bud).n() == c_section_drop(),
     {
-        tick(Tracked(bud), (1 + 2 * ARENA_CHUNKS + 1 + 2 * MAX_CHUNKS) as u64);
+        let a = self.arena.free(Tracked(bud));
+        let r = self.recs.free(Tracked(bud));
+        tick(Tracked(bud), (1 + 2 * ARENA_CHUNKS + 1 + 2 * MAX_CHUNKS) as u64 - a - r);
     }
 }
 

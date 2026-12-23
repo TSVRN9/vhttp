@@ -20,7 +20,7 @@ use crate::api_spec::h3s_view::SpecH3Server;
 use crate::header::SpecHeader;
 use crate::datagram::{OutDatagram, PathId, MAX_DATAGRAM};
 #[cfg(verus_keep_ghost)]
-use crate::datagram::{plain_wf, SpecPlain};
+use crate::datagram::{err_wf, plain_wf, SpecPlain};
 use wire::varint::VARINT_MAX;
 use crate::h3_server_api::*;
 #[cfg(verus_keep_ghost)]  // proof fns: erased in a plain build
@@ -47,18 +47,29 @@ use crate::pipeline::rx_keys;
 
 verus! {
 
+broadcast use byteq::list::lemma_len;
+
 /// Whether every packet of `rx`, and its error's header, has Destination Connection ID `dcid`.
-fn all_to_g(rx: &Rx, dcid: &[u8]) -> (r: bool)
+fn all_to_g(rx: &Rx, dcid: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        rx.error matches Some((_, h)) ==> err_wf(h@),
+        old(b).n() >= rx.packets@.len(),
     ensures
         r == all_to_spec(rx@, dcid@),
+        old(b).n() - final(b).n() <= rx.packets@.len(),
 {
     let mut i: usize = 0;
     while i < rx.packets.len()
         invariant
             i <= rx.packets.len(),
+            old(b).n() - b.n() == i,
+            old(b).n() >= rx.packets@.len(),
+            forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
             forall|j: int| 0 <= j < i ==> (#[trigger] rx.packets@[j]).dcid@ == dcid@,
         decreases rx.packets.len() - i,
     {
+        tick(Tracked(b), 1);
         if !eq_bytes(rx.packets[i].dcid.as_slice(), dcid) {
             proof {
                 assert(rx@.packets[i as int].dcid == rx.packets@[i as int].dcid@);
@@ -126,33 +137,31 @@ proof fn lemma_refeed_run(
     reveal(refeed_step);
 }
 
-/// `refeed_one_rtt`'s gate: a header only for a complete, open connection and a datagram that has one; and the cost of its
-/// parse, which the caller pays.
-pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: (Option<Header>, Ghost<nat>))
+/// `refeed_one_rtt`'s gate: a header only for a complete, open connection and a datagram that has one.
+pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Option<Header>)
     requires
         conn.wf(),
-        old(b).n() >= 2 * x_conn(0),
+        old(b).n() >= 2 * x_conn(0) + c_header(d@.len()),
     ensures
-        match r.0 {
+        match r {
             Some(h) => conn.view().v_live(PacketKind::OneRtt) && conn.view().v_phase_spec() is Open
                 && rfc_header(d@, LOCAL_CID_LEN as nat) == Some(h@),
             None => !conn.view().v_live(PacketKind::OneRtt) || !(conn.view().v_phase_spec() is Open)
                 || rfc_header(d@, LOCAL_CID_LEN as nat) is None,
         },
-        old(b).n() - final(b).n() <= 2 * x_conn(0),
-        r.1@ <= c_header(d@.len()),
+        old(b).n() - final(b).n() <= 2 * x_conn(0) + c_header(d@.len()),
 {
     if !conn.handshake_complete(Tracked(b)) {
-        return (None, Ghost(0));
+        return None;
     }
     let ph = conn.phase(Tracked(b));
     if !matches!(ph, Phase::Open) {
-        return (None, Ghost(0));
+        return None;
     }
     proof {
         lemma_header_bounds(d@);
     }
-    parse_header(d, LOCAL_CID_LEN)
+    parse_header(d, LOCAL_CID_LEN, Tracked(b))
 }
 
 /// `refeed_one_rtt`'s `k1`: only the 1-RTT key.
@@ -177,7 +186,7 @@ fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tra
     ensures
         rx@ == rx_of(conn.view(), seq![None, None, keys.deep_view()[2]], d@),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= 4 * x_conn(0) + x_open_datagram(d@.len()),
 {
     let k1 = one_rtt_only(keys);
@@ -193,7 +202,7 @@ fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked
     ensures
         rx@ == rx_of(conn.view(), keys.deep_view(), d@),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= 4 * x_conn(0) + x_open_datagram(d@.len()),
 {
     hide(rfc_open_datagram);
@@ -220,11 +229,13 @@ pub(crate) proof fn lemma_rx_fits(c: SpecConn, ps: Seq<SpecPlain>, d: nat)
         v_crypto_room(c, crate::aead::MAX_UDP_PAYLOAD as nat),
     ensures
         v_crypto_room(c, plains_crypto(ps)),
-        x_conn(plains_load(ps)) <= x_conn(d),
+        x_conn_rx(plains_load(ps)) <= x_conn_rx(d),
+        ps.len() <= d,
 {
+    lemma_plains_count(ps);
     lemma_conn_cost_values();
     lemma_v_room_mono(c, crate::aead::MAX_UDP_PAYLOAD as nat, plains_crypto(ps));
-    assert(0x4_0000 * plains_load(ps) <= 0x4_0000 * d) by (nonlinear_arith)
+    assert(0x4700 * plains_load(ps) <= 0x4700 * d) by (nonlinear_arith)
         requires
             plains_load(ps) <= d,
     ;
@@ -244,14 +255,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(self).wf(),
             forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
             v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
-            old(b).n() >= x_conn(plains_load(rx@.packets)) + x_conn(0),
+            old(b).n() >= x_conn_rx(plains_load(rx@.packets)) + x_conn(0),
         ensures
             final(self).wf(),
             pipe_receive_rx(old(self).view().conn, rx@, d@, path, now, rand@, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_conn(plains_load(rx@.packets)) + x_conn(0),
+            old(b).n() - final(b).n() <= x_conn_rx(plains_load(rx@.packets)) + x_conn(0),
     {
         let ghost c0 = self.conn.view();
         let ghost rxv = rx@;
@@ -294,9 +305,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(self).wf(),
             forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
             v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
-            old(b).n() >= x_conn(plains_load(rx@.packets)),
+            old(b).n() >= x_conn_rx(plains_load(rx@.packets)) + rx.packets@.len(),
         ensures
             final(self).wf(),
             all_to_spec(rx@, first@) ==> conn_step_on_datagram(
@@ -311,9 +322,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             ),
             !all_to_spec(rx@, first@) ==> final(self).view().conn == old(self).view().conn,
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_conn(plains_load(rx@.packets)),
+            old(b).n() - final(b).n() <= x_conn_rx(plains_load(rx@.packets)) + rx.packets@.len(),
     {
-        if all_to_g(&rx, first) {
+        if all_to_g(&rx, first, Tracked(b)) {
             let ghost c0 = self.conn.view();
             let ghost rxv = rx@;
             let Rx { packets, error, .. } = rx;
@@ -327,6 +338,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
             }
             self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+        } else {
+            proof {
+                lemma_conn_cost_values();
+            }
+            rx.free(Tracked(b));
         }
     }
 
@@ -372,11 +388,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     pub fn transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_tx(old(self).mem_len()),
         ensures
             final(self).wf(),
             h3s_step_transmit(old(self).view(), final(self).view(), now, h3s_out_view(r)),
-            old(b).n() - final(b).n() <= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            r matches Some(d) ==> d@.packets.len() <= 3,
+            old(b).n() - final(b).n() <= x_h3s_tx(old(self).mem_len()),
     {
         proof {
             lemma_conn_le_glue(MAX_DATAGRAM as nat, old(self).mem_len());
@@ -416,19 +433,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
-            assert(c_h3s_byte() * (d@.len() as nat + 1) == 0x10_0000 * d@.len() + 0x10_0000) by (nonlinear_arith)
+            assert(c_h3s_byte() * (d@.len() as nat + 1) == 0x8000 * d@.len() + 0x8000) by (nonlinear_arith)
                 requires
-                    c_h3s_byte() == 0x10_0000,
+                    c_h3s_byte() == 0x8000,
             ;
         }
         let ghost v0 = self.view();
-        let (hdr, Ghost(w)) = refeed_gate(&self.conn, d, Tracked(b));
-        // the header's parse, `c_header(d)`
-        tick(Tracked(b), 24);
-        if d.len() > 0 {
-            tick(Tracked(b), d.len() as u64);
-        }
-        assert(w <= d.len() + 24);
+        let hdr = refeed_gate(&self.conn, d, Tracked(b));
         let hdr = match hdr {
             Some(h) => h,
             None => {

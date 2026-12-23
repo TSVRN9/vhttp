@@ -3,6 +3,7 @@ mod common;
 use common::*;
 use quic::aead::*;
 use quic::codes::PN_MAX;
+use vstd::prelude::Tracked;
 
 const A2_HEADER: &str = "c300000001088394c8f03e5157080000449e00000002";
 const A3_HEADER: &str = "c1000000010008f067a5502a4262b50040750001";
@@ -24,28 +25,28 @@ fn nonce_vectors() {
 
 #[test]
 fn a3_seal() {
-    assert_eq!(seal_packet(&SERVER, 1, &hex(A3_HEADER), &A3_PAYLOAD), A3[20..135]);
+    assert_eq!(seal_packet(&SERVER, 1, &hex(A3_HEADER), &A3_PAYLOAD, Tracked::assume_new()), A3[20..135]);
 }
 
 #[test]
 fn a2_seal() {
     let p = a2_payload();
     assert_eq!(p.len(), 1162);
-    assert_eq!(seal_packet(&CLIENT, 2, &hex(A2_HEADER), &p), A2[22..1200]);
+    assert_eq!(seal_packet(&CLIENT, 2, &hex(A2_HEADER), &p, Tracked::assume_new()), A2[22..1200]);
 }
 
 #[test]
 fn a3_open() {
     let h = hex(A3_HEADER);
     let ct = A3[20..135].to_vec();
-    assert_eq!(open_packet(&SERVER, 1, &h, &ct), Some(A3_PAYLOAD.to_vec()));
+    assert_eq!(open_packet(&SERVER, 1, &h, &ct, Tracked::assume_new()), Some(A3_PAYLOAD.to_vec()));
     let mut bad = ct.clone();
     *bad.last_mut().unwrap() ^= 1;
-    assert_eq!(open_packet(&SERVER, 1, &h, &bad), None);
-    assert_eq!(open_packet(&SERVER, 2, &h, &ct), None);
+    assert_eq!(open_packet(&SERVER, 1, &h, &bad, Tracked::assume_new()), None);
+    assert_eq!(open_packet(&SERVER, 2, &h, &ct, Tracked::assume_new()), None);
     let mut h3 = h.clone();
     h3[0] = 0xc3;
-    assert_eq!(open_packet(&SERVER, 1, &h3, &ct), None);
+    assert_eq!(open_packet(&SERVER, 1, &h3, &ct, Tracked::assume_new()), None);
 }
 
 #[test]

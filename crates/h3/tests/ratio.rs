@@ -194,7 +194,7 @@ fn response() {
     });
     linear("response body", 4096, |n, w| {
         let mut c = answerable();
-        let r = Response { status: 200, headers: vec![], body: vec![7; n] };
+        let r = Response { status: 200, headers: vec![].into_iter().collect(), body: vec![7; n] };
         let (res, o) = w.run(|| c.send_response(0, &r, true, Tracked::assume_new()));
         assert!(res.is_ok() && written(&o) > n);
     });
@@ -205,7 +205,7 @@ fn response() {
 fn response_body_pieces() {
     linear("response_body_pieces", 16384, |n, w| {
         let mut c = answerable();
-        let r = Response { status: 200, headers: vec![], body: vec![] };
+        let r = Response { status: 200, headers: vec![].into_iter().collect(), body: vec![] };
         assert!(w.run(|| c.send_response(0, &r, false, Tracked::assume_new())).0.is_ok());
         for i in (0..n).step_by(16) {
             let last = i + 16 == n;

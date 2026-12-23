@@ -2,7 +2,7 @@ diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.
 index 6917fce7..9604f774 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -65,7 +65,7 @@ pub(super) open(super) spec fn allowed_conn_frame_err(q: RxLimits, dcid: Seq<u8>
+@@ -66,7 +66,7 @@ pub(super) open(super) spec fn allowed_conn_frame_err(q: RxLimits, dcid: Seq<u8>
              dcid,
              c,
          ),

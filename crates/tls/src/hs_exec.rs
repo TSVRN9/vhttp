@@ -4,6 +4,8 @@
 //! bounded state: no message is buffered, re-read or re-hashed, so a call costs `c·(d + 1)` plus a constant per
 //! completed message (`x_tls_on_crypto`). The view (`SpecServerHs`) keeps the spec's readers and transcript as ghost
 //! state, and the functional ensures are `server.rs`'s `spec_on_crypto`, text unchanged.
+//!
+//! Every step takes the caller's `Budget`.
 use crate::ch_machine::*;
 use crate::ch_parser::*;
 use crate::codes::*;
@@ -57,7 +59,21 @@ pub const C_STEP: u64 = 16;
 
 /// The bound on one completed message: the parser's verdict and negotiation, a HelloRetryRequest, or the flight.
 pub open spec fn x_step() -> nat {
-    0x4000 + x_flight()
+    x_quiet() + x_flight()
+}
+
+/// A completed message that makes no flight: the parser's verdict and negotiation with a HelloRetryRequest, or Finished.
+pub open spec fn x_quiet() -> nat {
+    0x4000
+}
+
+/// The bound on one completed message at `level`: only a ClientHello, at Initial, is answered by a flight.
+pub open spec fn x_msg(level: Level) -> nat {
+    if level is Initial {
+        x_step()
+    } else {
+        x_quiet()
+    }
 }
 
 proof fn lemma_body_push(r: Seq<u8>, b: u8)
@@ -346,18 +362,19 @@ pub open spec fn evs_room(p: SpecPhase, n: nat) -> bool {
     &&& p is WaitFinished ==> n == 0
 }
 
-proof fn lemma_msg_room(spent: int, i: int, n: int, done: nat)
+proof fn lemma_msg_room(level: Level, spent: int, i: int, n: int, done: nat)
     requires
-        spent <= 0x80 + (C_STEP + 4) * i + done * (x_step() + 0x100),
+        spent <= 0x80 + (C_STEP + 4) * i + done * (x_quiet() + 0x100),
         0 <= i < n,
         done <= 1,
     ensures
-        spent + (C_STEP + 4) * (n - i) + x_step() + 0x100 <= crate::api::x_tls_on_crypto(n as nat),
+        // room is left to free the events of a call that fails
+        spent + (C_STEP + 4) * (n - i) + x_msg(level) + 0x100 + EV_CAP + 1 <= crate::api::x_tls_on_crypto(level, n as nat),
 {
     crate::api::lemma_tls_cost_values();
     assert(C_STEP == 16);
-    let x = x_step() + 0x100;
-    assert(x == 0x695_4784);
+    assert(x_step() + 0x100 <= 0x6A1_FF00) by (compute);
+    let x = x_quiet() + 0x100;
     assert(done * x <= x) by (nonlinear_arith)
         requires
             done <= 1,
@@ -368,38 +385,38 @@ proof fn lemma_msg_room(spent: int, i: int, n: int, done: nat)
 
 proof fn lemma_msg_next_cost(spent0: int, spent1: int, i: int, j: int, done: nat)
     requires
-        spent0 <= 0x80 + (C_STEP + 4) * i + done * (x_step() + 0x100),
-        spent1 - spent0 <= (C_STEP + 4) * (j - i) + x_step() + 0x100,
+        spent0 <= 0x80 + (C_STEP + 4) * i + done * (x_quiet() + 0x100),
+        spent1 - spent0 <= (C_STEP + 4) * (j - i) + x_quiet() + 0x100,
     ensures
-        spent1 <= 0x80 + (C_STEP + 4) * j + (done + 1) * (x_step() + 0x100),
+        spent1 <= 0x80 + (C_STEP + 4) * j + (done + 1) * (x_quiet() + 0x100),
 {
-    assert(spent1 <= 0x80 + (C_STEP + 4) * j + (done + 1) * (x_step() + 0x100)) by (nonlinear_arith)
+    assert(spent1 <= 0x80 + (C_STEP + 4) * j + (done + 1) * (x_quiet() + 0x100)) by (nonlinear_arith)
         requires
-            spent0 <= 0x80 + (C_STEP + 4) * i + done * (x_step() + 0x100),
-            spent1 - spent0 <= (C_STEP + 4) * (j - i) + x_step() + 0x100,
+            spent0 <= 0x80 + (C_STEP + 4) * i + done * (x_quiet() + 0x100),
+            spent1 - spent0 <= (C_STEP + 4) * (j - i) + x_quiet() + 0x100,
     ;
 }
 
-proof fn lemma_msg_done_cost(spent0: int, spent1: int, i: int, n: int, done: nat)
+proof fn lemma_msg_done_cost(level: Level, spent0: int, spent1: int, i: int, n: int, done: nat)
     requires
-        spent0 <= 0x80 + (C_STEP + 4) * i + done * (x_step() + 0x100),
-        spent1 - spent0 <= (C_STEP + 4) * (n - i) + x_step() + 0x100,
+        spent0 <= 0x80 + (C_STEP + 4) * i + done * (x_quiet() + 0x100),
+        spent1 - spent0 <= (C_STEP + 4) * (n - i) + x_msg(level) + 0x100,
         0 <= i < n,
         done <= 1,
     ensures
-        spent1 <= crate::api::x_tls_on_crypto(n as nat),
+        spent1 + EV_CAP + 1 <= crate::api::x_tls_on_crypto(level, n as nat),
 {
-    lemma_msg_room(spent0, i, n, done);
+    lemma_msg_room(level, spent0, i, n, done);
 }
 
 /// What the feed leaves for the message's step.
-proof fn lemma_feed_left(b0: int, b1: int, i: int, j: int, n: int)
+proof fn lemma_feed_left(level: Level, b0: int, b1: int, i: int, j: int, n: int)
     requires
-        b0 >= (C_STEP + 4) * (n - i) + x_step() + 0x100,
-        b0 - b1 <= (C_STEP + 4) * (j - i) + 64,
+        b0 >= (C_STEP + 4) * (n - i) + x_msg(level) + 0x100,
+        b0 - b1 <= (C_STEP + 4) * (j - i) + 128,
         i < j <= n,
     ensures
-        b1 >= x_step(),
+        b1 >= x_msg(level),
         b1 >= 0x100,
 {
     assert(C_STEP == 16);
@@ -408,14 +425,14 @@ proof fn lemma_feed_left(b0: int, b1: int, i: int, j: int, n: int)
 }
 
 /// The feed and the message's step together.
-proof fn lemma_feed_total(b0: int, b1: int, b2: int, i: int, j: int, n: int)
+proof fn lemma_feed_total(x: int, b0: int, b1: int, b2: int, i: int, j: int, n: int)
     requires
-        b0 - b1 <= (C_STEP + 4) * (j - i) + 64,
-        b1 - b2 <= x_step(),
+        b0 - b1 <= (C_STEP + 4) * (j - i) + 128,
+        b1 - b2 <= x,
         i < j <= n,
     ensures
-        b0 - b2 <= (C_STEP + 4) * (j - i) + x_step() + 0x100,
-        b0 - b2 <= (C_STEP + 4) * (n - i) + x_step() + 0x100,
+        b0 - b2 <= (C_STEP + 4) * (j - i) + x + 0x100,
+        b0 - b2 <= (C_STEP + 4) * (n - i) + x + 0x100,
 {
     assert(C_STEP == 16);
     assert((C_STEP + 4) * (n - i) == 20 * (n - i));
@@ -443,7 +460,7 @@ proof fn lemma_room2(spent: int, j: int, start: int, n: int)
         spent == C_STEP * (j - start),
         start <= j <= n,
     ensures
-        spent + 4 * (j - start) + 64 <= (C_STEP + 4) * (n - start) + 64,
+        spent + 4 * (j - start) + 128 <= (C_STEP + 4) * (n - start) + 128,
 {
     assert(spent + 4 * (j - start) <= (C_STEP + 4) * (n - start)) by (nonlinear_arith)
         requires
@@ -548,21 +565,27 @@ proof fn lemma_or_xor(acc: u8, x: u8, y: u8)
 //# "decrypt_error" alert.
 /// Every byte is read, no early exit (a CT root, tools/ct-driver/manifest-parsers.txt).
 #[ct::secret(a, b)]
-fn ct_eq32(a: &[u8; 32], b: &[u8; 32]) -> (r: bool)
+fn ct_eq32(a: &[u8; 32], b: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= 32,
     ensures
         r == (a@ == b@),
+        final(bud).n() == old(bud).n() - 32,
 {
     let mut acc: u8 = 0;
     let mut i: usize = 0;
     while i < 32
         invariant
             i <= 32,
+            old(bud).n() >= 32,
+            bud.n() + i == old(bud).n(),
             (acc == 0) <==> (forall|j: int| 0 <= j < i ==> a@[j] == b@[j]),
         decreases 32 - i,
     {
         proof {
             lemma_or_xor(acc, a@[i as int], b@[i as int]);
         }
+        tick(Tracked(bud), 1);
         acc = acc | (a[i] ^ b[i]);
         i += 1;
     }
@@ -605,7 +628,7 @@ fn no_events() -> (r: CapVec<TlsEvent>)
         r.wf(),
         r@ == Seq::<TlsEvent>::empty(),
 {
-    CapVec::new(0)
+    CapVec::empty()
 }
 
 impl<'a> ServerHandshake<'a> {
@@ -1281,7 +1304,6 @@ impl<'a> ServerHandshake<'a> {
     }
 }
 
-
 /// The HelloRetryRequest and the transcript restarted as message_hash(CH1) + HRR (RFC 8446 §4.4.1).
 fn hrr_msgs_b(hash: &Sha256Stream, Ghost(m): Ghost<Seq<u8>>, Tracked(b): Tracked<&mut Budget>) -> (r: (
     CapVec<u8>,
@@ -1339,11 +1361,9 @@ impl<'a> ServerHandshake<'a> {
         tp.push_slice_b(local_tp.as_slice(), Tracked(b));
         let tp = tp.into_vec();
         assert(tp@ =~= local_tp@);
-        // each parser's buffers, zero-filled at creation (`mem_len` bytes plus one), then the small machines
-        tick(Tracked(b), 0x1_8001);
-        let p1 = ChParser::new(true);
-        tick(Tracked(b), 0x1_8001);
-        let p2 = ChParser::new(false);
+        // each parser pays its buffers' fill; then the small machines
+        let p1 = ChParser::new(true, Tracked(b));
+        let p2 = ChParser::new(false, Tracked(b));
         tick(Tracked(b), 0x200);
         let r = ServerHandshake {
             cfg,
@@ -1397,7 +1417,7 @@ impl<'a> ServerHandshake<'a> {
             old(self).phase is HrrSent ==> old(self).hrr_ok(),
             start < data@.len(),
             data@.len() <= MAX_TLS_FEED,
-            old(b).n() >= (C_STEP + 4) * (data@.len() - start) + 64,
+            old(b).n() >= (C_STEP + 4) * (data@.len() - start) + 128,
         ensures
             final(self).fixed_ok(),
             start < j <= data@.len(),
@@ -1450,7 +1470,7 @@ impl<'a> ServerHandshake<'a> {
                     hs_run(hs_init(), (r0 + data@.subrange(start as int, j as int)).drop_last(), ty),
                     ty,
                 ),
-                old(b).n() >= (C_STEP + 4) * (data@.len() - start) + 64,
+                old(b).n() >= (C_STEP + 4) * (data@.len() - start) + 128,
                 old(b).n() - b.n() == C_STEP * (j - start),
             ensures
                 start < j <= data@.len(),
@@ -1490,7 +1510,7 @@ impl<'a> ServerHandshake<'a> {
             old(self)@.transcript.len() <= 0x1000,
             i < data@.len(),
             data@.len() <= MAX_TLS_FEED,
-            old(b).n() >= (C_STEP + 4) * (data@.len() - i) + 64,
+            old(b).n() >= (C_STEP + 4) * (data@.len() - i) + 128,
         ensures
             final(self).fixed_ok(),
             i < j <= data@.len(),
@@ -1508,7 +1528,7 @@ impl<'a> ServerHandshake<'a> {
                 final(self).phase_ok(s2.initial, s2.handshake, hs_decided(final(self).fr@, ty))
             }),
             !hs_decided(final(self).fr@, ty) ==> j == data@.len(),
-            old(b).n() - final(b).n() <= (C_STEP + 4) * (j - i) + 64,
+            old(b).n() - final(b).n() <= (C_STEP + 4) * (j - i) + 128,
     {
         let ghost r0 = spec_reader(self@, level);
         let ghost o = *self;
@@ -1606,8 +1626,7 @@ impl<'a> ServerHandshake<'a> {
             None => return Err(ALERT_DECODE_ERROR),
             Some(v) => v,
         };
-        tick(Tracked(b), 40);
-        if !ct_eq32(&vd, &self.client_vd) {
+        if !ct_eq32(&vd, &self.client_vd, Tracked(b)) {
             return Err(ALERT_DECRYPT_ERROR);
         }
         self.phase = SpecPhase::Complete;
@@ -1956,6 +1975,7 @@ impl<'a> ServerHandshake<'a> {
                     && final(self).new_msg_ok(),
             },
             old(b).n() - final(b).n() <= x_step(),
+            r is Ok && final(self).phase is HrrSent ==> old(b).n() - final(b).n() <= x_quiet(),
     {
         hide(rfc_negotiate);
         hide(spec_step);
@@ -2024,6 +2044,7 @@ impl<'a> ServerHandshake<'a> {
                     && final(self).new_msg_ok(),
             },
             old(b).n() - final(b).n() <= x_step(),
+            r is Ok && final(self).phase is HrrSent ==> old(b).n() - final(b).n() <= x_quiet(),
     {
         hide(rfc_negotiate);
         hide(spec_step);
@@ -2233,7 +2254,7 @@ impl<'a> ServerHandshake<'a> {
             old(self).phase is Start ==> old(evs)@.len() == 0,
             old(self).phase is HrrSent ==> old(evs)@.len() <= 1,
             old(self).phase is WaitFinished ==> old(evs)@.len() == 0,
-            old(b).n() >= x_step(),
+            old(b).n() >= x_msg(level),
         ensures
             final(self).fixed_ok(),
             final(self).cfg == old(self).cfg,
@@ -2249,7 +2270,8 @@ impl<'a> ServerHandshake<'a> {
                 Ok((s2, es)) => r is Ok && final(self)@ == s2 && evs_view(final(evs)@) == evs_view(old(evs)@) + es
                     && final(self).new_msg_ok() && (final(self).phase is HrrSent ==> final(evs)@.len() <= 1),
             },
-            old(b).n() - final(b).n() <= x_step(),
+            old(b).n() - final(b).n() <= x_msg(level),
+            old(self).phase is Start && r is Ok && final(self).phase is HrrSent ==> old(b).n() - final(b).n() <= x_quiet(),
     {
         reveal(ServerHandshake::phase_ok);
         reveal(mach_f);
@@ -2284,7 +2306,7 @@ impl<'a> ServerHandshake<'a> {
         requires
             old(self).wf(),
             data@.len() <= MAX_TLS_FEED,
-            old(b).n() >= crate::api::x_tls_on_crypto(data@.len() as nat),
+            old(b).n() >= crate::api::x_tls_on_crypto(level, data@.len() as nat),
         ensures
             final(self).wf(),
             r.1.wf(),
@@ -2306,7 +2328,7 @@ impl<'a> ServerHandshake<'a> {
                 &&& res matches Ok(evs) ==> r.0 is Ok && evs_view(r.1@) == evs
             }),
             r.0 matches Err(e) ==> crate::api::allowed_tls_err(old(self).cfg_view(), old(self).tp_view(), old(self)@, level, data@, rand@, e),
-            old(b).n() - final(b).n() <= crate::api::x_tls_on_crypto(data@.len() as nat),
+            old(b).n() - final(b).n() <= crate::api::x_tls_on_crypto(level, data@.len() as nat),
     {
         hide(spec_step);
         reveal(ServerHandshake::phase_ok);
@@ -2317,8 +2339,9 @@ impl<'a> ServerHandshake<'a> {
             crate::api::lemma_tls_cost_values();
             theorem_reader_bound(cfg, tp, s0, level, data@, rand@);
         }
-        tick(Tracked(b), (EV_CAP + 1) as u64);
-        let mut evs: CapVec<TlsEvent> = CapVec::new(EV_CAP);
+        // The empty list an error returns (`no_events`); the list pays its `EV_CAP` slots.
+        tick(Tracked(b), 1);
+        let mut evs: CapVec<TlsEvent> = CapVec::with_slots_b(EV_CAP, Tracked(b));
         if let SpecPhase::Failed = self.phase {
             return (Err(self.err), evs);
         }
@@ -2389,26 +2412,30 @@ impl<'a> ServerHandshake<'a> {
                 done + spec_rank(self.phase) <= rank0,
                 level is Initial ==> spec_rank(self.phase) >= 2 && rank0 <= 3,
                 level is Handshake ==> rank0 == 1 && done == 0,
-                old(b).n() >= crate::api::x_tls_on_crypto(data@.len() as nat),
-                old(b).n() - b.n() <= 0x80 + (C_STEP + 4) * i + done * (x_step() + 0x100),
+                old(b).n() >= crate::api::x_tls_on_crypto(level, data@.len() as nat),
+                old(b).n() - b.n() <= 0x80 + (C_STEP + 4) * i + done * (x_quiet() + 0x100),
             decreases data@.len() - i,
         {
             proof {
-                lemma_msg_room(old(b).n() - b.n(), i as int, data@.len() as int, done);
+                lemma_msg_room(level, old(b).n() - b.n(), i as int, data@.len() as int, done);
             }
             let ghost spent0 = old(b).n() - b.n();
             match self.msg_b(level, ty, data, i, rand, &mut evs, Tracked(b)) {
                 MsgOut::Failed(e) => {
                     proof {
-                        lemma_msg_done_cost(spent0, old(b).n() - b.n(), i as int, data@.len() as int, done);
+                        lemma_msg_done_cost(level, spent0, old(b).n() - b.n(), i as int, data@.len() as int, done);
                     }
+                    proof {
+                        evs.lemma_wf();
+                    }
+                    evs.free(Tracked(b));
                     return (Err(e), no_events());
                 },
                 MsgOut::Done => {
                     proof {
                         self.lemma_wf_back();
                         theorem_events_bound(cfg, tp, s0, level, data@, rand@);
-                        lemma_msg_done_cost(spent0, old(b).n() - b.n(), i as int, data@.len() as int, done);
+                        lemma_msg_done_cost(level, spent0, old(b).n() - b.n(), i as int, data@.len() as int, done);
                     }
                     return (Ok(()), evs);
                 },
@@ -2447,7 +2474,7 @@ impl<'a> ServerHandshake<'a> {
             old(evs).wf(),
             old(evs).cap() == EV_CAP,
             evs_room(old(self).phase, old(evs)@.len()),
-            old(b).n() >= (C_STEP + 4) * (data@.len() - i) + x_step() + 0x100,
+            old(b).n() >= (C_STEP + 4) * (data@.len() - i) + x_msg(level) + 0x100,
         ensures
             final(self).fixed_ok(),
             final(self).n_i == final(self).rd_i@.len(),
@@ -2491,8 +2518,8 @@ impl<'a> ServerHandshake<'a> {
                     },
                 }
             }),
-            r matches MsgOut::Next(j) ==> old(b).n() - final(b).n() <= (C_STEP + 4) * (j - i) + x_step() + 0x100,
-            old(b).n() - final(b).n() <= (C_STEP + 4) * (data@.len() - i) + x_step() + 0x100,
+            r matches MsgOut::Next(j) ==> old(b).n() - final(b).n() <= (C_STEP + 4) * (j - i) + x_quiet() + 0x100,
+            old(b).n() - final(b).n() <= (C_STEP + 4) * (data@.len() - i) + x_msg(level) + 0x100,
     {
         hide(spec_step);
         let ghost cfg = self.cfg@;
@@ -2507,7 +2534,7 @@ impl<'a> ServerHandshake<'a> {
         let j = self.feed_b(level, ty, data, i, Tracked(b));
         let ghost r1 = r0 + data@.subrange(i as int, j as int);
         proof {
-            lemma_feed_left(b0, b.n() as int, i as int, j as int, data@.len() as int);
+            lemma_feed_left(level, b0, b.n() as int, i as int, j as int, data@.len() as int);
         }
         if !self.fr.decided(ty) {
             let n0 = match level {
@@ -2530,7 +2557,7 @@ impl<'a> ServerHandshake<'a> {
         let ghost b1: int = b.n() as int;
         let r = self.msg_dec_b(level, ty, data, i, j, Ghost(r1), rand, evs, Tracked(b));
         proof {
-            lemma_feed_total(b0, b1, b.n() as int, i as int, j as int, data@.len() as int);
+            lemma_feed_total(if r is Next { x_quiet() as int } else { x_msg(level) as int }, b0, b1, b.n() as int, i as int, j as int, data@.len() as int);
         }
         r
     }
@@ -2566,7 +2593,7 @@ impl<'a> ServerHandshake<'a> {
             old(evs).wf(),
             old(evs).cap() == EV_CAP,
             evs_room(old(self).phase, old(evs)@.len()),
-            old(b).n() >= x_step(),
+            old(b).n() >= x_msg(level),
         ensures
             final(self).fixed_ok(),
             final(self).n_i == final(self).rd_i@.len(),
@@ -2610,7 +2637,9 @@ impl<'a> ServerHandshake<'a> {
                     },
                 }
             }),
-            old(b).n() - final(b).n() <= x_step(),
+            old(b).n() - final(b).n() <= x_msg(level),
+            // the call goes on only past the ClientHello a HelloRetryRequest answered
+            r is Next ==> old(b).n() - final(b).n() <= x_quiet(),
     {
         proof {
             self.lemma_dec_msg(level, ty, r1);
@@ -2658,7 +2687,7 @@ impl<'a> ServerHandshake<'a> {
             old(evs).wf(),
             old(evs).cap() == EV_CAP,
             evs_room(old(self).phase, old(evs)@.len()),
-            old(b).n() >= x_step(),
+            old(b).n() >= x_msg(level),
         ensures
             final(self).fixed_ok(),
             final(self).n_i == final(self).rd_i@.len(),
@@ -2702,7 +2731,9 @@ impl<'a> ServerHandshake<'a> {
                     },
                 }
             }),
-            old(b).n() - final(b).n() <= x_step(),
+            old(b).n() - final(b).n() <= x_msg(level),
+            // the call goes on only past the ClientHello a HelloRetryRequest answered
+            r is Next ==> old(b).n() - final(b).n() <= x_quiet(),
     {
         hide(spec_step);
         let ghost cfg = self.cfg@;
@@ -2729,7 +2760,6 @@ impl<'a> ServerHandshake<'a> {
         self.msg_next(level, ty, data, j, Ghost(rand@), Ghost(evs_view(evs@)), Ghost(evs@.len()))
     }
 }
-
 
 
 impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
@@ -2818,9 +2848,9 @@ mod ct_eq32_test {
     fn ct_eq32() {
         let a: [u8; 32] = core::array::from_fn(|i| if i < 16 { (i * 0x11) as u8 } else { (31 - i) as u8 });
         let mut b = a;
-        assert!(super::ct_eq32(&a, &b));
+        assert!(super::ct_eq32(&a, &b, vstd::prelude::Tracked::assume_new()));
         b[31] ^= 1;
-        assert!(!super::ct_eq32(&a, &b));
+        assert!(!super::ct_eq32(&a, &b, vstd::prelude::Tracked::assume_new()));
     }
 }
 

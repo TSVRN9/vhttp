@@ -29,51 +29,6 @@ impl Streams {
         &&& r@ <= (old.n_entries() - new.n_entries()) * c_gc()
     }
 
-    /// Frame `f`, returned by `poll_frames`, was acknowledged. A sending part's ack may end the
-    /// stream, which is then removed (§4.4: flow control state is kept until then). Returns the removal's cost
-    /// (`gc`): charged per entry removed, so an ACK's removals cost at most `max_entries()·c_gc()` (9b2 Task 10d).
-    pub fn on_frame_acked(&mut self, f: &Frame) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            !old(self).failed_spec(),
-            // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
-            piece_in_flight(*old(self), f@),
-        ensures
-            // QS-4b (QS4-R3): the advertised stream windows unchanged.
-            inits_kept(*old(self), *final(self)),
-            Self::on_frame_acked_ensures(*old(self), *final(self), f, r),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_quiet(*old(self), *final(self)),
-            final(self).measure() <= old(self).measure(),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s0 = *self;
-        let ghost mut work: nat = 0;
-        match f {
-            Frame::Stream { stream_id, offset, data, fin } => {
-                let Ghost(c) = self.send_op(*stream_id, 0, *offset, data.len() as u64, *fin);
-                proof {
-                    work = work + c;
-                }
-            },
-            Frame::ResetStream { stream_id, .. } => {
-                let Ghost(c) = self.send_op(*stream_id, 1, 0, 0, false);
-                proof {
-                    work = work + c;
-                }
-            },
-            _ => {
-                proof {
-                    assert(tx_kept_but(s0, *self, None));
-                }
-            },
-        }
-        proof {
-            lemma_quiet_step(s0, *self);
-        }
-        Ghost(work)
-    }
-
     /// `on_frame_lost`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
     pub open spec fn on_frame_lost_ensures(old: Streams, new: Streams, f: &Frame) -> bool {
         &&& new.wf()
@@ -88,15 +43,83 @@ impl Streams {
         &&& forall|j: u64| #[trigger] new.send_reset(j) == old.send_reset(j)
     }
 
-    /// Frame `f`, returned by `poll_frames`, was lost: lost STREAM bytes are queued again
-    /// (unless the stream was reset since), RESET_STREAM and STOP_SENDING resent unchanged,
-    /// and credit frames resent with the current value (§13.3).
-    pub fn on_frame_lost(&mut self, f: &Frame)
+}
+
+
+// ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
+impl Streams {
+    /// `on_frame_acked`'s postcondition but its cost, which its ensures states on the budget.
+    pub open spec fn on_frame_acked_ensures_b(old: Streams, new: Streams, f: &Frame) -> bool {
+        &&& new.wf()
+        &&& !new.failed_spec()
+        &&& new.tx_held() <= old.tx_held()
+        &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
+        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
+        &&& forall|j: u64| #[trigger] old.is_removed(j) ==> new.is_removed(j)
+        // E5: a peer stream is re-credited only as this ack removes it.
+        &&& forall|b: bool| #[trigger]
+            new.peer_closed(b) == old.peer_closed(b) || (new.peer_closed(
+                b,
+            ) == old.peer_closed(b) + 1 && (frame_stream_id(f@) matches Some(id) && (id
+                % 4 == 0) == b && (id % 4 == 0 || id % 4 == 2) && new.is_removed(id)
+                && !old.is_removed(id)))
+        &&& piece_removed(old, new, f@)
+        &&& tx_kept_but(old, new, piece_stream(f@))
+        &&& forall|j: u64| #[trigger] new.send_reset(j) == old.send_reset(j)
+        &&& new.n_entries() <= old.n_entries()
+    }
+
+    /// Frame `f`, returned by `poll_frames`, was acknowledged. A sending part's ack may end the
+    /// stream, which is then removed (§4.4: flow control state is kept until then). Returns the removal's cost
+    /// (`gc`): charged per entry removed, so an ACK's removals cost at most `max_entries()·c_gc()` (9b2 Task 10d).
+    pub fn on_frame_acked(&mut self, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !old(self).failed_spec(),
             // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
             piece_in_flight(*old(self), f@),
+            old(bud).n() >= ack_send_cost(*old(self), f@) + ack_gc_room(f@),
+        ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
+            Self::on_frame_acked_ensures_b(*old(self), *final(self), f),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_quiet(*old(self), *final(self)),
+            final(self).measure() <= old(self).measure(),
+            old(bud).n() - final(bud).n() <= ack_send_cost(*old(self), f@) + (old(self).n_entries() - final(self).n_entries())
+                * c_gc(),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        match f {
+            Frame::Stream { stream_id, offset, data, fin } => {
+                self.send_op(*stream_id, 0, *offset, data.len() as u64, *fin, Tracked(bud));
+            },
+            Frame::ResetStream { stream_id, .. } => {
+                self.send_op(*stream_id, 1, 0, 0, false, Tracked(bud));
+            },
+            _ => {
+                proof {
+                    assert(tx_kept_but(s0, *self, None));
+                }
+            },
+        }
+        proof {
+            lemma_quiet_step(s0, *self);
+        }
+    }
+
+    /// Frame `f`, returned by `poll_frames`, was lost: lost STREAM bytes are queued again
+    /// (unless the stream was reset since), RESET_STREAM and STOP_SENDING resent unchanged,
+    /// and credit frames resent with the current value (§13.3).
+    pub fn on_frame_lost_b(&mut self, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !old(self).failed_spec(),
+            // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
+            piece_in_flight(*old(self), f@),
+            old(bud).n() >= ack_send_cost_lost(*old(self), f@),
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
@@ -104,19 +127,20 @@ impl Streams {
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
             final(self).measure() <= old(self).measure(),
+            old(bud).n() - final(bud).n() <= ack_send_cost_lost(*old(self), f@),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         match f {
             // A loss removes no entry (`send_op` runs `gc` only on an ack): its cost is 0.
             Frame::Stream { stream_id, offset, data, fin } => {
-                let _ = self.send_op(*stream_id, 2, *offset, data.len() as u64, *fin);
+                self.send_op(*stream_id, 2, *offset, data.len() as u64, *fin, Tracked(bud));
             },
             Frame::ResetStream { stream_id, .. } => {
-                let _ = self.send_op(*stream_id, 3, 0, 0, false);
+                self.send_op(*stream_id, 3, 0, 0, false, Tracked(bud));
             },
-            Frame::StopSending { stream_id, .. } => self.recv_lost(*stream_id, 2),
-            Frame::MaxStreamData { stream_id, .. } => self.recv_lost(*stream_id, 3),
+            Frame::StopSending { stream_id, .. } => self.recv_lost(*stream_id, 2, Tracked(bud)),
+            Frame::MaxStreamData { stream_id, .. } => self.recv_lost(*stream_id, 3, Tracked(bud)),
             Frame::MaxData(_) => {
                 self.conn_recv.on_lost();
                 proof {
@@ -146,316 +170,8 @@ impl Streams {
     }
 
     /// `recv_op_at` on stream `id`'s entry, if it has one with a receiving part.
-    pub(super) fn recv_lost(&mut self, id: u64, op: u8)
-        requires
-            old(self).wf(),
-            op == 2 || op == 3,
-        ensures
-            final(self).wf(),
-            final(self).failed == old(self).failed,
-            final(self).tx_held() <= old(self).tx_held(),
-            final(self).rx_conn == old(self).rx_conn,
-            qs4_kept(*old(self), *final(self)),
-            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
-            forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
-            forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
-            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
-            final(self).resets == old(self).resets,
-            final(self).measure() == old(self).measure(),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s0 = *self;
-        let (found, Ghost(i), _) = self.find(id);
-        if found {
-            proof {
-                assert(kept(s0, s0));
-                assert(sends_same(s0, s0));
-                lemma_credit_tx_none(s0, 0, Seq::<Frame>::empty());
-            }
-            self.recv_op_at(id, Ghost(i), op, Ghost(s0), Ghost(0), Ghost(Seq::<Frame>::empty()));
-            proof {
-                lemma_flights_same(s0, *self);
-                lemma_measure_td(s0, *self);
-            }
-        }
-    }
-
-    /// An ack or loss on stream `id`'s sending part: op 0 data acked, 1 reset acked (each
-    /// followed by `gc`), 2 data lost, 3 reset lost. Returns `gc`'s cost (0 on a loss, which removes nothing).
-    pub(super) fn send_op(&mut self, id: u64, op: u8, off: u64, len: u64, fin: bool) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            (op == 0 || op == 2) && len > 0 && !old(self).send_reset(id) ==> off + len <= VARINT_MAX && old(
-                self,
-            ).tx_flight(id).contains((off, (off + len) as u64)),
-        ensures
-            final(self).wf(),
-            final(self).failed == old(self).failed,
-            final(self).tx_held() <= old(self).tx_held(),
-            final(self).measure() <= old(self).measure(),
-            final(self).rx_conn == old(self).rx_conn,
-            qs4_kept(*old(self), *final(self)),
-            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
-            forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
-            forall|j: u64| #[trigger] old(self).is_removed(j) ==> final(self).is_removed(j),
-            op >= 2 ==> forall|j: u64|
-                #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
-            forall|b: bool| #[trigger]
-                final(self).peer_closed(b) == old(self).peer_closed(b) || (final(self).peer_closed(
-                    b,
-                ) == old(self).peer_closed(b) + 1 && (id % 4 == 0) == b && (id % 4 == 0 || id % 4
-                    == 2) && final(self).is_removed(id) && !old(self).is_removed(id)),
-            (op == 0 || op == 2) && len > 0 && !old(self).send_reset(id) ==> final(self).tx_flight(id) == old(
-                self,
-            ).tx_flight(id).remove((off, (off + len) as u64)),
-            tx_kept_but(
-                *old(self),
-                *final(self),
-                if (op == 0 || op == 2) && len > 0 {
-                    Some(id)
-                } else {
-                    None
-                },
-            ),
-            final(self).resets == old(self).resets,
-            final(self).n_entries() <= old(self).n_entries(),
-            r@ <= (old(self).n_entries() - final(self).n_entries()) * c_gc(),
-            op >= 2 ==> r@ == 0,
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s0 = *self;
-        let ghost mut work: nat = 0;
-        // The lookup, the swaps and the removal's read are dropped here, as the sending part's worker is (L-QS RCA
-        // 2026-12-03-ack-worker-uncharged): `send_op_b` charges them; this fn goes when conn converts (L-QC).
-        let (found, Ghost(i), _) = self.find(id);
-        if found {
-            self.send_op_at(id, Ghost(i), op, off, len, fin);
-            if op < 2 {
-                let ghost s1 = *self;
-                let (_, Ghost(cg)) = self.gc(id, Ghost(i));
-                proof {
-                    work = work + cg;
-                    assert(self.send_reset(id) == s1.send_reset(id));
-                    assert(!self.send_reset(id) ==> self.tx_flight(id) == s1.tx_flight(id));
-                    assert forall|j: u64| !#[trigger] self.send_reset(j) implies self.send_reset(j) == s1.send_reset(j)
-                        && self.tx_flight(j) == s1.tx_flight(j) by {}
-                }
-            }
-        } else {
-            proof {
-                assert(self.tx_flight(id) == Set::<(u64, u64)>::empty());
-            }
-        }
-        Ghost(work)
-    }
-
-    /// `send_op` on entry `i`, before its `gc` (split from it for the rlimit).
-    #[verifier::spinoff_prover]
-    pub(super) fn send_op_at(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool)
-        requires
-            old(self).wf(),
-            i < old(self).entries@.len(),
-            old(self).entries@[i as int].id == k,
-            (op == 0 || op == 2) && len > 0 && !old(self).send_reset(old(self).entries@[i as int].id) ==> off + len
-                <= VARINT_MAX && old(self).tx_flight(old(self).entries@[i as int].id).contains(
-                (off, (off + len) as u64),
-            ),
-        ensures
-            final(self).wf(),
-            final(self).entries@.len() == old(self).entries@.len(),
-            final(self).entries@[i as int].id == old(self).entries@[i as int].id,
-            final(self).failed == old(self).failed,
-            final(self).tx_held() <= old(self).tx_held(),
-            final(self).measure() <= old(self).measure(),
-            final(self).rx_conn == old(self).rx_conn,
-            qs4_kept(*old(self), *final(self)),
-            final(self).ids == old(self).ids,
-            final(self).removed == old(self).removed,
-            final(self).resets == old(self).resets,
-            final(self).same_traces(*old(self)),
-            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
-            forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
-            forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
-            forall|b: bool| #[trigger] final(self).peer_closed(b) == old(self).peer_closed(b),
-            (op == 0 || op == 2) && len > 0 && !old(self).send_reset(old(self).entries@[i as int].id)
-                ==> final(self).tx_flight(old(self).entries@[i as int].id) == old(self).tx_flight(
-                old(self).entries@[i as int].id,
-            ).remove((off, (off + len) as u64)),
-            tx_kept_but(
-                *old(self),
-                *final(self),
-                if (op == 0 || op == 2) && len > 0 {
-                    Some(old(self).entries@[i as int].id)
-                } else {
-                    None
-                },
-            ),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s0 = *self;
-        proof {
-            lemma_entries_bound(*self);
-        }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
-        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
-        proof {
-            assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));
-        }
-        let ghost e0 = e;
-        if let Some(mut p) = e.send.take() {
-            proof {
-                lemma_part_at(s0, i as int);
-                p.lemma_wf();
-                p.lemma_flight_idle();
-                p.lemma_in_flight(off, len);
-            }
-            let ghost p0 = p;
-            if op == 0 {
-                p.on_data_acked(off, len, fin);
-            } else if op == 1 {
-                p.on_reset_acked();
-            } else if op == 2 {
-                p.on_data_lost(off, len, fin);
-            } else {
-                p.on_reset_lost();
-            }
-            proof {
-                assert(p.ranges_held() <= p0.ranges_held() && p.td_nodes() == p0.td_nodes());
-                assert(e0.send == Some(p0));
-            }
-            e.send = Some(p);
-        }
-        let ghost ne = e;
-        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
-        proof {
-            assert(self.entries@ == s0.entries@.update(i as int, ne));
-            lemma_swap_same_rx(s0, *self, i as int, ne);
-            lemma_send_swap_measure(s0, *self, i as int, ne);
-            lemma_send_op_flight(s0, *self, i as int, e0, ne, op, off, len);
-        }
-    }
-}
-
-
-// ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
-impl Streams {
-    /// `on_frame_acked_b`'s postcondition but its cost, which its ensures states on the budget.
-    pub open spec fn on_frame_acked_ensures_b(old: Streams, new: Streams, f: &Frame) -> bool {
-        &&& new.wf()
-        &&& !new.failed_spec()
-        &&& new.tx_held() <= old.tx_held()
-        &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
-        &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
-        &&& forall|j: u64| #[trigger] old.is_removed(j) ==> new.is_removed(j)
-        // E5: a peer stream is re-credited only as this ack removes it.
-        &&& forall|b: bool| #[trigger]
-            new.peer_closed(b) == old.peer_closed(b) || (new.peer_closed(
-                b,
-            ) == old.peer_closed(b) + 1 && (frame_stream_id(f@) matches Some(id) && (id
-                % 4 == 0) == b && (id % 4 == 0 || id % 4 == 2) && new.is_removed(id)
-                && !old.is_removed(id)))
-        &&& piece_removed(old, new, f@)
-        &&& tx_kept_but(old, new, piece_stream(f@))
-        &&& forall|j: u64| #[trigger] new.send_reset(j) == old.send_reset(j)
-        &&& new.n_entries() <= old.n_entries()
-    }
-
-    pub fn on_frame_acked_b(&mut self, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            !old(self).failed_spec(),
-            // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
-            piece_in_flight(*old(self), f@),
-            old(bud).n() >= ack_send_cost(*old(self), f@) + ack_gc_room(f@),
-        ensures
-            // QS-4b (QS4-R3): the advertised stream windows unchanged.
-            inits_kept(*old(self), *final(self)),
-            Self::on_frame_acked_ensures_b(*old(self), *final(self), f),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_quiet(*old(self), *final(self)),
-            final(self).measure() <= old(self).measure(),
-            old(bud).n() - final(bud).n() <= ack_send_cost(*old(self), f@) + (old(self).n_entries() - final(self).n_entries())
-                * c_gc(),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s0 = *self;
-        match f {
-            Frame::Stream { stream_id, offset, data, fin } => {
-                self.send_op_b(*stream_id, 0, *offset, data.len() as u64, *fin, Tracked(bud));
-            },
-            Frame::ResetStream { stream_id, .. } => {
-                self.send_op_b(*stream_id, 1, 0, 0, false, Tracked(bud));
-            },
-            _ => {
-                proof {
-                    assert(tx_kept_but(s0, *self, None));
-                }
-            },
-        }
-        proof {
-            lemma_quiet_step(s0, *self);
-        }
-    }
-
-    pub fn on_frame_lost_b(&mut self, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            !old(self).failed_spec(),
-            // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
-            piece_in_flight(*old(self), f@),
-            old(bud).n() >= ack_send_cost_lost(*old(self), f@),
-        ensures
-            // QS-4b (QS4-R3): the advertised stream windows unchanged.
-            inits_kept(*old(self), *final(self)),
-            Self::on_frame_lost_ensures(*old(self), *final(self), f),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_quiet(*old(self), *final(self)),
-            final(self).measure() <= old(self).measure(),
-            old(bud).n() - final(bud).n() <= ack_send_cost_lost(*old(self), f@),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s0 = *self;
-        match f {
-            // A loss removes no entry (`send_op` runs `gc` only on an ack): its cost is 0.
-            Frame::Stream { stream_id, offset, data, fin } => {
-                self.send_op_b(*stream_id, 2, *offset, data.len() as u64, *fin, Tracked(bud));
-            },
-            Frame::ResetStream { stream_id, .. } => {
-                self.send_op_b(*stream_id, 3, 0, 0, false, Tracked(bud));
-            },
-            Frame::StopSending { stream_id, .. } => self.recv_lost_b(*stream_id, 2, Tracked(bud)),
-            Frame::MaxStreamData { stream_id, .. } => self.recv_lost_b(*stream_id, 3, Tracked(bud)),
-            Frame::MaxData(_) => {
-                self.conn_recv.on_lost();
-                proof {
-                    assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
-                    assert(tx_kept_but(s0, *self, None));
-                    lemma_measure_ent(s0, *self);
-                }
-            },
-            Frame::MaxStreams { bidi, .. } => {
-                self.ids.max_streams_lost(*bidi);
-                proof {
-                    lemma_ids_frame(s0, *self);
-                    assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
-                    lemma_measure_ent(s0, *self);
-                    assert(tx_kept_but(s0, *self, None));
-                }
-            },
-            _ => {
-                proof {
-                    assert(tx_kept_but(s0, *self, None));
-                }
-            },
-        }
-        proof {
-            lemma_quiet_step(s0, *self);
-        }
-    }
-
-    /// `recv_lost` on the Budget API: the lookup and the entry's two swaps.
-    pub(super) fn recv_lost_b(&mut self, id: u64, op: u8, Tracked(bud): Tracked<&mut Budget>)
+    /// Cost: the lookup and the entry's two swaps.
+    pub(super) fn recv_lost(&mut self, id: u64, op: u8, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             op == 2 || op == 3,
@@ -483,7 +199,7 @@ impl Streams {
                 assert(sends_same(s0, s0));
                 lemma_credit_tx_none(s0, 0, Seq::<Frame>::empty());
             }
-            self.recv_op_at_b(id, Ghost(i), op, Ghost(s0), Ghost(0), Ghost(Seq::<Frame>::empty()), Tracked(bud));
+            self.recv_op_at(id, Ghost(i), op, Ghost(s0), Ghost(0), Ghost(Seq::<Frame>::empty()), Tracked(bud));
             proof {
                 lemma_flights_same(s0, *self);
                 lemma_measure_td(s0, *self);
@@ -491,7 +207,9 @@ impl Streams {
         }
     }
 
-    pub(super) fn send_op_b(&mut self, id: u64, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+    /// An ack or loss on stream `id`'s sending part: op 0 data acked, 1 reset acked (each
+    /// followed by `gc`), 2 data lost, 3 reset lost. Returns `gc`'s cost (0 on a loss, which removes nothing).
+    pub(super) fn send_op(&mut self, id: u64, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             (op == 0 || op == 2) && len > 0 && !old(self).send_reset(id) ==> off + len <= VARINT_MAX && old(
@@ -544,10 +262,10 @@ impl Streams {
             proof {
                 lemma_send_op_cost_at(s0, i as int, op);
             }
-            self.send_op_at_b(id, Ghost(i), op, off, len, fin, Tracked(bud));
+            self.send_op_at(id, Ghost(i), op, off, len, fin, Tracked(bud));
             if op < 2 {
                 let ghost s1 = *self;
-                self.gc_b(id, Ghost(i), Tracked(bud));
+                self.gc(id, Ghost(i), Tracked(bud));
                 proof {
                     assert(self.send_reset(id) == s1.send_reset(id));
                     assert(!self.send_reset(id) ==> self.tx_flight(id) == s1.tx_flight(id));
@@ -562,8 +280,9 @@ impl Streams {
         }
     }
 
+    /// `send_op` on entry `i`, before its `gc` (split from it for the rlimit).
     #[verifier::spinoff_prover]
-    pub(super) fn send_op_at_b(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn send_op_at(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
@@ -619,7 +338,7 @@ impl Streams {
             lemma_entries_bound(*self);
         }
         let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
-        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        self.entries.em_swap(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));
         }
@@ -636,11 +355,11 @@ impl Streams {
             }
             let ghost p0 = p;
             if op == 0 {
-                p.on_data_acked_b(off, len, fin, Tracked(bud));
+                p.on_data_acked(off, len, fin, Tracked(bud));
             } else if op == 1 {
                 p.on_reset_acked();
             } else if op == 2 {
-                p.on_data_lost_b(off, len, fin, Tracked(bud));
+                p.on_data_lost(off, len, fin, Tracked(bud));
             } else {
                 p.on_reset_lost();
             }
@@ -648,10 +367,11 @@ impl Streams {
                 assert(p.ranges_held() <= p0.ranges_held() && p.td_nodes() == p0.td_nodes());
                 assert(e0.send == Some(p0));
             }
-            e.send = Some(p);
+            byteq::drops::refill(&mut e.send, Some(p));
         }
         let ghost ne = e;
-        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        self.entries.em_swap(k, Ghost(i), &mut e, Tracked(bud));
+        e.gone();
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             lemma_swap_same_rx(s0, *self, i as int, ne);
@@ -719,10 +439,10 @@ impl Streams {
         let ghost s0 = *self;
         match d {
             RecFrame::Stream { id: stream_id, off: offset, len, fin } => {
-                self.send_op_b(*stream_id, 0, *offset, *len as u64, *fin, Tracked(bud));
+                self.send_op(*stream_id, 0, *offset, *len as u64, *fin, Tracked(bud));
             },
             RecFrame::ResetStream { id: stream_id, .. } => {
-                self.send_op_b(*stream_id, 1, 0, 0, false, Tracked(bud));
+                self.send_op(*stream_id, 1, 0, 0, false, Tracked(bud));
             },
             _ => {
                 proof {
@@ -756,13 +476,13 @@ impl Streams {
         match d {
             // A loss removes no entry (`send_op` runs `gc` only on an ack): its cost is 0.
             RecFrame::Stream { id: stream_id, off: offset, len, fin } => {
-                self.send_op_b(*stream_id, 2, *offset, *len as u64, *fin, Tracked(bud));
+                self.send_op(*stream_id, 2, *offset, *len as u64, *fin, Tracked(bud));
             },
             RecFrame::ResetStream { id: stream_id, .. } => {
-                self.send_op_b(*stream_id, 3, 0, 0, false, Tracked(bud));
+                self.send_op(*stream_id, 3, 0, 0, false, Tracked(bud));
             },
-            RecFrame::StopSending { id: stream_id, .. } => self.recv_lost_b(*stream_id, 2, Tracked(bud)),
-            RecFrame::MaxStreamData { id: stream_id, .. } => self.recv_lost_b(*stream_id, 3, Tracked(bud)),
+            RecFrame::StopSending { id: stream_id, .. } => self.recv_lost(*stream_id, 2, Tracked(bud)),
+            RecFrame::MaxStreamData { id: stream_id, .. } => self.recv_lost(*stream_id, 3, Tracked(bud)),
             RecFrame::MaxData(_) => {
                 self.conn_recv.on_lost();
                 proof {

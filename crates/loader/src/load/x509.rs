@@ -6,6 +6,7 @@
 //! Only a duplicated keyUsage extension is rejected (RFC 5280 §4.2): the loader reads no other extension, and a check
 //! for every extnID would need a nested scan.
 use crate::load::der::*;
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -674,21 +675,22 @@ pub fn ex(b: &[u8], i: usize, tag: u8) -> (r: Option<(usize, usize)>)
 }
 
 /// `b[s1..e1] == b[s2..e2]`.
-pub fn range_eq(b: &[u8], s1: usize, e1: usize, s2: usize, e2: usize) -> (r: (bool, Ghost<nat>))
+pub fn range_eq(b: &[u8], s1: usize, e1: usize, s2: usize, e2: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bu).n() >= e1 - s1,
         s1 <= e1 <= b@.len(),
         s2 <= e2 <= b@.len(),
     ensures
-        r.0 == (b@.subrange(s1 as int, e1 as int) == b@.subrange(s2 as int, e2 as int)),
-        r.1@ <= e1 - s1,
-        r.0 ==> r.1@ == e1 - s1,
+        r == (b@.subrange(s1 as int, e1 as int) == b@.subrange(s2 as int, e2 as int)),
+        0 <= old(bu).n() - final(bu).n() <= e1 - s1,
+        r ==> old(bu).n() - final(bu).n() == e1 - s1,
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bu.n();
     if e1 - s1 != e2 - s2 {
         proof {
             assert(b@.subrange(s1 as int, e1 as int).len() != b@.subrange(s2 as int, e2 as int).len());
         }
-        return (false, Ghost(work));
+        return false;
     }
     let n = e1 - s1;
     let mut k: usize = 0;
@@ -700,17 +702,17 @@ pub fn range_eq(b: &[u8], s1: usize, e1: usize, s2: usize, e2: usize) -> (r: (bo
             s1 <= e1 <= b@.len(),
             s2 <= e2 <= b@.len(),
             forall|j: int| 0 <= j < k ==> #[trigger] b@[s1 + j] == b@[s2 + j],
-            work == k,
+            b0 == old(bu).n(),
+            b0 >= e1 - s1,
+            b0 - bu.n() == k,
         decreases n - k,
     {
-        proof {
-            work = work + 1;
-        }
+        tick(Tracked(bu), 1);
         if b[s1 + k] != b[s2 + k] {
             proof {
                 assert(b@.subrange(s1 as int, e1 as int)[k as int] != b@.subrange(s2 as int, e2 as int)[k as int]);
             }
-            return (false, Ghost(work));
+            return false;
         }
         k += 1;
     }
@@ -724,170 +726,112 @@ pub fn range_eq(b: &[u8], s1: usize, e1: usize, s2: usize, e2: usize) -> (r: (bo
         }
         assert(b@.subrange(s1 as int, e1 as int) =~= b@.subrange(s2 as int, e2 as int));
     }
-    (true, Ghost(work))
+    true
 }
 
 /// `oid_code` of `b[s..e]`, in two halves to keep each proof small.
-fn oid_code_b(b: &[u8], s: usize, e: usize) -> (r: (u8, Ghost<nat>))
+fn oid_code_b(b: &[u8], s: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: u8)
     requires
+        old(bu).n() >= 137,
         s <= e <= b@.len(),
     ensures
-        r.1@ <= 137,
-        r.0 as int == oid_code(b@.subrange(s as int, e as int)),
+        0 <= old(bu).n() - final(bu).n() <= 137,
+        r as int == oid_code(b@.subrange(s as int, e as int)),
 {
-    let ghost mut work: nat = 0;
-    let (m0, Ghost(w0)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x01]);
-    proof {
-        work = work + w0;
-    }
+    let m0 = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x01], Tracked(bu));
     if m0 {
-        return (1, Ghost(work));
+        return 1;
     }
-    let (m1, Ghost(w1)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]);
-    proof {
-        work = work + w1;
-    }
+    let m1 = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02], Tracked(bu));
     if m1 {
-        return (2, Ghost(work));
+        return 2;
     }
-    let (m2, Ghost(w2)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03]);
-    proof {
-        work = work + w2;
-    }
+    let m2 = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03], Tracked(bu));
     if m2 {
-        return (3, Ghost(work));
+        return 3;
     }
-    let (m3, Ghost(w3)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04]);
-    proof {
-        work = work + w3;
-    }
+    let m3 = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04], Tracked(bu));
     if m3 {
-        return (4, Ghost(work));
+        return 4;
     }
-    let (m4, Ghost(w4)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05]);
-    proof {
-        work = work + w4;
-    }
+    let m4 = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05], Tracked(bu));
     if m4 {
-        return (5, Ghost(work));
+        return 5;
     }
-    let (m5, Ghost(w5)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]);
-    proof {
-        work = work + w5;
-    }
+    let m5 = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b], Tracked(bu));
     if m5 {
-        return (6, Ghost(work));
+        return 6;
     }
-    let (m6, Ghost(w6)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c]);
-    proof {
-        work = work + w6;
-    }
+    let m6 = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c], Tracked(bu));
     if m6 {
-        return (7, Ghost(work));
+        return 7;
     }
-    let (m7, Ghost(w7)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d]);
-    proof {
-        work = work + w7;
-    }
+    let m7 = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d], Tracked(bu));
     if m7 {
-        return (8, Ghost(work));
+        return 8;
     }
-    let (m8, Ghost(w8)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a]);
-    proof {
-        work = work + w8;
-    }
+    let m8 = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a], Tracked(bu));
     if m8 {
-        return (9, Ghost(work));
+        return 9;
     }
-    let (c, Ghost(w)) = oid_code_b2(b, s, e);
-    proof {
-        work = work + w;
-    }
-    (c, Ghost(work))
+    oid_code_b2(b, s, e, Tracked(bu))
 }
 
 /// The later cases of `oid_code`.
 #[verifier::spinoff_prover]
-fn oid_code_b2(b: &[u8], s: usize, e: usize) -> (r: (u8, Ghost<nat>))
+fn oid_code_b2(b: &[u8], s: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: u8)
     requires
+        old(bu).n() >= 61,
         s <= e <= b@.len(),
     ensures
-        r.1@ <= 61,
+        0 <= old(bu).n() - final(bu).n() <= 61,
         ({
             let o = b@.subrange(s as int, e as int);
             let c = oid_code(o);
-            r.0 as int == if c >= 10 {
+            r as int == if c >= 10 {
                 c
             } else {
                 0
             }
         }),
 {
-    let ghost mut work: nat = 0;
-    let (m0, Ghost(w0)) = bytes_eq(b, s, e, &[0x2b, 0x65, 0x70]);
-    proof {
-        work = work + w0;
-    }
+    let m0 = bytes_eq(b, s, e, &[0x2b, 0x65, 0x70], Tracked(bu));
     if m0 {
-        return (10, Ghost(work));
+        return 10;
     }
-    let (m1, Ghost(w1)) = bytes_eq(b, s, e, &[0x2b, 0x65, 0x71]);
-    proof {
-        work = work + w1;
-    }
+    let m1 = bytes_eq(b, s, e, &[0x2b, 0x65, 0x71], Tracked(bu));
     if m1 {
-        return (11, Ghost(work));
+        return 11;
     }
-    let (m2, Ghost(w2)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]);
-    proof {
-        work = work + w2;
-    }
+    let m2 = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01], Tracked(bu));
     if m2 {
-        return (12, Ghost(work));
+        return 12;
     }
-    let (m3, Ghost(w3)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]);
-    proof {
-        work = work + w3;
-    }
+    let m3 = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01], Tracked(bu));
     if m3 {
-        return (13, Ghost(work));
+        return 13;
     }
-    let (m4, Ghost(w4)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08]);
-    proof {
-        work = work + w4;
-    }
+    let m4 = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08], Tracked(bu));
     if m4 {
-        return (14, Ghost(work));
+        return 14;
     }
-    let (m5, Ghost(w5)) = bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01]);
-    proof {
-        work = work + w5;
-    }
+    let m5 = bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01], Tracked(bu));
     if m5 {
-        return (15, Ghost(work));
+        return 15;
     }
-    let (m6, Ghost(w6)) = bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02]);
-    proof {
-        work = work + w6;
-    }
+    let m6 = bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02], Tracked(bu));
     if m6 {
-        return (16, Ghost(work));
+        return 16;
     }
-    let (m7, Ghost(w7)) = bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03]);
-    proof {
-        work = work + w7;
-    }
+    let m7 = bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03], Tracked(bu));
     if m7 {
-        return (17, Ghost(work));
+        return 17;
     }
-    let (m8, Ghost(w8)) = bytes_eq(b, s, e, &[0x55, 0x1d, 0x0f]);
-    proof {
-        work = work + w8;
-    }
+    let m8 = bytes_eq(b, s, e, &[0x55, 0x1d, 0x0f], Tracked(bu));
     if m8 {
-        return (18, Ghost(work));
+        return 18;
     }
-    (0, Ghost(work))
+    0
 }
 
 
@@ -939,37 +883,31 @@ fn algid(b: &[u8], i: usize) -> (r: Option<(usize, usize, usize)>)
 }
 
 /// `spec_hashalg`, with `i < ae <= len`.
-fn hashalg(b: &[u8], i: usize) -> (r: (Option<(u8, usize)>, Ghost<nat>))
+fn hashalg(b: &[u8], i: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(u8, usize)>)
+    requires
+        old(bu).n() >= 139,
     ensures
-        r.1@ <= 139,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 139,
+        match r {
             None => spec_hashalg(b@, i as int) is None,
             Some((c, ae)) => spec_hashalg(b@, i as int) == Some((c as int, ae as int)) && i < ae && ae <= b@.len(),
         },
 {
-    let ghost mut work: nat = 0;
     match algid(b, i) {
-        None => (None, Ghost(work)),
+        None => None,
         Some((os, oe, ae)) => {
-            let (c, Ghost(w0)) = oid_code_b(b, os, oe);
-            proof {
-                work = work + w0;
-            }
+            let c = oid_code_b(b, os, oe, Tracked(bu));
             if 15 <= c && c <= 17 {
                 let null_ok = if oe == ae {
                     true
                 } else {
-                    let (x, Ghost(w1)) = bytes_eq(b, oe, ae, &[5, 0]);
-                    proof {
-                        work = work + w1;
-                    }
-                    x
+                    bytes_eq(b, oe, ae, &[5, 0], Tracked(bu))
                 };
                 if null_ok {
-                    return (Some((c, ae)), Ghost(work));
+                    return Some((c, ae));
                 }
             }
-            (None, Ghost(work))
+            None
         },
     }
 }
@@ -1001,67 +939,54 @@ fn pss_salt(b: &[u8], m1: usize, e: usize, hc: u8) -> (r: Option<u8>)
 }
 
 /// `spec_pss_mgf`.
-fn pss_mgf(b: &[u8], h1: usize, e: usize, hc: u8) -> (r: (Option<u8>, Ghost<nat>))
+fn pss_mgf(b: &[u8], h1: usize, e: usize, hc: u8, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<u8>)
+    requires
+        old(bu).n() >= 276,
     ensures
-        r.1@ <= 276,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 276,
+        match r {
             None => spec_pss_mgf(b@, h1 as int, e as int, hc as int) is None,
             Some(h) => spec_pss_mgf(b@, h1 as int, e as int, hc as int) == Some(h as int),
         },
 {
-    let ghost mut work: nat = 0;
-    let Some((m0, m1)) = ex(b, h1, 0xa1) else { return (None, Ghost(work)) };
-    let Some((ms, me)) = ex(b, m0, 0x30) else { return (None, Ghost(work)) };
+    let Some((m0, m1)) = ex(b, h1, 0xa1) else { return None };
+    let Some((ms, me)) = ex(b, m0, 0x30) else { return None };
     if me != m1 {
-        return (None, Ghost(work));
+        return None;
     }
-    let Some((os, oe)) = ex(b, ms, 0x06) else { return (None, Ghost(work)) };
-    let (c, Ghost(w0)) = oid_code_b(b, os, oe);
-    proof {
-        work = work + w0;
-    }
+    let Some((os, oe)) = ex(b, ms, 0x06) else { return None };
+    let c = oid_code_b(b, os, oe, Tracked(bu));
     if c != 14 {
-        return (None, Ghost(work));
+        return None;
     }
-    let (h, Ghost(w1)) = hashalg(b, oe);
-    proof {
-        work = work + w1;
-    }
-    let Some((hc2, he2)) = h else { return (None, Ghost(work)) };
+    let Some((hc2, he2)) = hashalg(b, oe, Tracked(bu)) else { return None };
     if he2 != me || hc2 != hc {
-        return (None, Ghost(work));
+        return None;
     }
-    (pss_salt(b, m1, e, hc), Ghost(work))
+    pss_salt(b, m1, e, hc)
 }
 
 /// `spec_pss_hash`.
-fn pss_hash(b: &[u8], ps: usize, pe: usize) -> (r: (Option<u8>, Ghost<nat>))
+fn pss_hash(b: &[u8], ps: usize, pe: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<u8>)
+    requires
+        old(bu).n() >= 415,
     ensures
-        r.1@ <= 415,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 415,
+        match r {
             None => spec_pss_hash(b@, ps as int, pe as int) is None,
             Some(h) => spec_pss_hash(b@, ps as int, pe as int) == Some(h as int),
         },
 {
-    let ghost mut work: nat = 0;
-    let Some((s, e)) = ex(b, ps, 0x30) else { return (None, Ghost(work)) };
+    let Some((s, e)) = ex(b, ps, 0x30) else { return None };
     if e != pe {
-        return (None, Ghost(work));
+        return None;
     }
-    let Some((h0, h1)) = ex(b, s, 0xa0) else { return (None, Ghost(work)) };
-    let (h, Ghost(w0)) = hashalg(b, h0);
-    proof {
-        work = work + w0;
-    }
-    let Some((hc, he)) = h else { return (None, Ghost(work)) };
+    let Some((h0, h1)) = ex(b, s, 0xa0) else { return None };
+    let Some((hc, he)) = hashalg(b, h0, Tracked(bu)) else { return None };
     if he != h1 {
-        return (None, Ghost(work));
+        return None;
     }
-    let (m, Ghost(w1)) = pss_mgf(b, h1, e, hc);
-    proof {
-        work = work + w1;
-    }
-    (m, Ghost(work))
+    pss_mgf(b, h1, e, hc, Tracked(bu))
 }
 
 /// `spec_sigalg` with no parameters: the algorithm the OID code names.
@@ -1125,33 +1050,22 @@ fn sig_pss(h: Option<u8>) -> (r: SigAlg)
 
 /// `spec_sigalg`.
 #[verifier::spinoff_prover]
-fn sigalg(b: &[u8], os: usize, oe: usize, ae: usize) -> (r: (SigAlg, Ghost<nat>))
+fn sigalg(b: &[u8], os: usize, oe: usize, ae: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: SigAlg)
     requires
+        old(bu).n() >= 554,
         os <= oe <= ae <= b@.len(),
     ensures
-        r.1@ <= 554,
-        r.0 == spec_sigalg(b@, os as int, oe as int, ae as int),
+        0 <= old(bu).n() - final(bu).n() <= 554,
+        r == spec_sigalg(b@, os as int, oe as int, ae as int),
 {
-    let ghost mut work: nat = 0;
-    let (c, Ghost(w0)) = oid_code_b(b, os, oe);
-    proof {
-        work = work + w0;
-    }
+    let c = oid_code_b(b, os, oe, Tracked(bu));
     let null = if oe == ae {
         false
     } else {
-        let (x, Ghost(w1)) = bytes_eq(b, oe, ae, &[5, 0]);
-        proof {
-            work = work + w1;
-        }
-        x
+        bytes_eq(b, oe, ae, &[5, 0], Tracked(bu))
     };
     let pss = if oe != ae && !null && c == 9 {
-        let (x, Ghost(w2)) = pss_hash(b, oe, ae);
-        proof {
-            work = work + w2;
-        }
-        x
+        pss_hash(b, oe, ae, Tracked(bu))
     } else {
         None
     };
@@ -1164,7 +1078,7 @@ fn sigalg(b: &[u8], os: usize, oe: usize, ae: usize) -> (r: (SigAlg, Ghost<nat>)
     } else {
         SigAlg::Other
     };
-    (a, Ghost(work))
+    a
 }
 
 /// `spec_rsapub`, magnitudes within `b`.
@@ -1200,41 +1114,48 @@ pub open spec fn spki_wf(k: SpkiR, len: int) -> bool {
     }
 }
 
-/// `spec_spki_kind`.
-fn spki_kind(b: &[u8], os: usize, oe: usize, ae: usize, k0: usize, k1: usize) -> (r: (Spki, Ghost<nat>))
+/// The parameters `b[s..e]` are the ones an EC key on P-256 (`c` 12) or an RSA key (`c` 13) must have.
+fn spki_params(b: &[u8], s: usize, e: usize, c: u8, Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bu).n() >= 12,
+        s <= e <= b@.len(),
+    ensures
+        0 <= old(bu).n() - final(bu).n() <= 12,
+        c == 12 ==> r == (b@.subrange(s as int, e as int) == seq![
+            0x06u8, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07,
+        ]),
+        c == 13 ==> r == (b@.subrange(s as int, e as int) == seq![5u8, 0]),
+{
+    if c == 12 {
+        let p256: [u8; 10] = [0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+        assert(p256@ =~= seq![0x06u8, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]);
+        bytes_eq(b, s, e, &p256, Tracked(bu))
+    } else if c == 13 {
+        let null: [u8; 2] = [5, 0];
+        assert(null@ =~= seq![5u8, 0]);
+        bytes_eq(b, s, e, &null, Tracked(bu))
+    } else {
+        false
+    }
+}
+
+/// `spec_spki_kind`.
+fn spki_kind(b: &[u8], os: usize, oe: usize, ae: usize, k0: usize, k1: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Spki)
+    requires
+        old(bu).n() >= 149,
         os <= oe <= ae <= k0 < k1 <= b@.len(),
     ensures
-        r.1@ <= 149,
-        r.0@ == spec_spki_kind(b@, os as int, oe as int, ae as int, k0 as int, k1 as int),
-        spki_wf(r.0@, b@.len() as int),
+        0 <= old(bu).n() - final(bu).n() <= 149,
+        r@ == spec_spki_kind(b@, os as int, oe as int, ae as int, k0 as int, k1 as int),
+        spki_wf(r@, b@.len() as int),
 {
-    let ghost mut work: nat = 0;
-    let (c, Ghost(w0)) = oid_code_b(b, os, oe);
-    proof {
-        work = work + w0;
-    }
-    let p256 = if c == 12 {
-        let (x, Ghost(w1)) = bytes_eq(b, oe, ae, &[0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]);
-        proof {
-            work = work + w1;
-        }
-        x
-    } else {
-        false
-    };
-    let null = if c == 13 {
-        let (x, Ghost(w2)) = bytes_eq(b, oe, ae, &[5, 0]);
-        proof {
-            work = work + w2;
-        }
-        x
-    } else {
-        false
-    };
-    let k = if p256 && k1 - k0 == 66 && b[k0] == 0 && b[k0 + 1] == 4 {
+    hide(oid_code);
+    hide(spec_rsapub);
+    let c = oid_code_b(b, os, oe, Tracked(bu));
+    let p = spki_params(b, oe, ae, c, Tracked(bu));
+    let k = if c == 12 && p && k1 - k0 == 66 && b[k0] == 0 && b[k0 + 1] == 4 {
         Spki::P256 { s: k0 + 1, e: k1 }
-    } else if c == 13 && null && b[k0] == 0 {
+    } else if c == 13 && p && b[k0] == 0 {
         match rsapub(b, k0 + 1, k1) {
             Some((ns, ne, es, ee)) => Spki::Rsa { ns, ne, es, ee },
             None => Spki::Other,
@@ -1244,134 +1165,139 @@ fn spki_kind(b: &[u8], os: usize, oe: usize, ae: usize, k0: usize, k1: usize) ->
     } else {
         Spki::Other
     };
-    (k, Ghost(work))
+    k
 }
 
 /// `spec_spki`, with `i < e <= len`.
-fn spki(b: &[u8], i: usize) -> (r: (Option<(Spki, usize)>, Ghost<nat>))
+fn spki(b: &[u8], i: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(Spki, usize)>)
+    requires
+        old(bu).n() >= 149,
     ensures
-        r.1@ <= 149,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 149,
+        match r {
             None => spec_spki(b@, i as int) is None,
             Some((k, e)) => spec_spki(b@, i as int) == Some((k@, e as int)) && spki_wf(k@, b@.len() as int) && i < e
                 && e <= b@.len(),
         },
 {
-    let Some((s, e)) = ex(b, i, 0x30) else { return (None, Ghost(0)) };
-    let Some((os, oe, ae)) = algid(b, s) else { return (None, Ghost(0)) };
+    let Some((s, e)) = ex(b, i, 0x30) else { return None };
+    let Some((os, oe, ae)) = algid(b, s) else { return None };
     if ae > e {
-        return (None, Ghost(0));
+        return None;
     }
-    let Some((k0, k1)) = ex(b, ae, 0x03) else { return (None, Ghost(0)) };
+    let Some((k0, k1)) = ex(b, ae, 0x03) else { return None };
     if k1 != e || k0 >= k1 {
-        return (None, Ghost(0));
+        return None;
     }
-    let (k, Ghost(w)) = spki_kind(b, os, oe, ae, k0, k1);
-    (Some((k, e)), Ghost(w))
+    let k = spki_kind(b, os, oe, ae, k0, k1, Tracked(bu));
+    Some((k, e))
 }
 
 /// `spec_ext`, with `i < e <= len`.
-fn ext(b: &[u8], i: usize) -> (r: (Option<(usize, Option<bool>)>, Ghost<nat>))
+fn ext(b: &[u8], i: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(usize, Option<bool>)>)
+    requires
+        old(bu).n() >= 137,
     ensures
-        r.1@ <= 137,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 137,
+        match r {
             None => spec_ext(b@, i as int) is None,
             Some((e, k)) => spec_ext(b@, i as int) == Some((e as int, k)) && i < e && e <= b@.len(),
         },
 {
-    let Some((s, e)) = ex(b, i, 0x30) else { return (None, Ghost(0)) };
-    let Some((os, oe)) = ex(b, s, 0x06) else { return (None, Ghost(0)) };
+    let Some((s, e)) = ex(b, i, 0x30) else { return None };
+    let Some((os, oe)) = ex(b, s, 0x06) else { return None };
     if os >= oe || oe > e {
-        return (None, Ghost(0));
+        return None;
     }
     let p = match ex(b, oe, 0x01) {
         None => oe,
         Some((cs, ce)) => if ce - cs == 1 && b[cs] == 0xff {
             ce
         } else {
-            return (None, Ghost(0));
+            return None;
         },
     };
-    let Some((v0, v1)) = ex(b, p, 0x04) else { return (None, Ghost(0)) };
+    let Some((v0, v1)) = ex(b, p, 0x04) else { return None };
     if v1 != e {
-        return (None, Ghost(0));
+        return None;
     }
-    let (c, Ghost(w)) = oid_code_b(b, os, oe);
+    let c = oid_code_b(b, os, oe, Tracked(bu));
     if c != 18 {
-        return (Some((e, None)), Ghost(w));
+        return Some((e, None));
     }
-    let Some((u0, u1)) = ex(b, v0, 0x03) else { return (None, Ghost(w)) };
+    let Some((u0, u1)) = ex(b, v0, 0x03) else { return None };
     if u1 == v1 && u1 - u0 >= 2 && b[u0] <= 7 {
-        (Some((e, Some(b[u0 + 1] & 0x80 != 0))), Ghost(w))
+        Some((e, Some(b[u0 + 1] & 0x80 != 0)))
     } else {
-        (None, Ghost(w))
+        None
     }
 }
 
 /// `spec_exts` from `l0`.
-fn exts(b: &[u8], l0: usize, l1: usize) -> (r: (Option<Option<bool>>, Ghost<nat>))
+fn exts(b: &[u8], l0: usize, l1: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Option<bool>>)
     requires
+        old(bu).n() >= 138 * (l1 - l0),
         l0 <= l1 <= b@.len(),
     ensures
-        r.1@ <= 138 * (l1 - l0),
-        r.0 == spec_exts(b@, l0 as int, l1 as int, None),
+        0 <= old(bu).n() - final(bu).n() <= 138 * (l1 - l0),
+        r == spec_exts(b@, l0 as int, l1 as int, None),
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bu.n();
     let mut i = l0;
     let mut acc: Option<bool> = None;
     while i < l1
         invariant
             i <= l1 <= b@.len(),
             l0 <= i,
-            work <= 138 * (i - l0),
+            b0 == old(bu).n(),
+            b0 >= 138 * (l1 - l0),
+            0 <= b0 - bu.n() <= 138 * (i - l0),
             spec_exts(b@, l0 as int, l1 as int, None) == spec_exts(b@, i as int, l1 as int, acc),
         decreases l1 - i,
     {
         proof {
             reveal_with_fuel(spec_exts, 2);
         }
-        let (x, Ghost(w)) = ext(b, i);
-        proof {
-            work = work + 1 + w;
-        }
-        let Some((n, k)) = x else { return (None, Ghost(work)) };
+        tick(Tracked(bu), 1);
+        let Some((n, k)) = ext(b, i, Tracked(bu)) else { return None };
         if n > l1 {
-            return (None, Ghost(work));
+            return None;
         }
         match k {
             None => {},
             Some(d) => {
                 if acc.is_some() {
-                    return (None, Ghost(work));
+                    return None;
                 }
                 acc = Some(d);
             },
         }
         i = n;
     }
-    (Some(acc), Ghost(work))
+    Some(acc)
 }
 
 /// `spec_exts_field`.
-fn exts_field(b: &[u8], i: usize, t1: usize, v3: bool) -> (r: (Option<Option<bool>>, Ghost<nat>))
+fn exts_field(b: &[u8], i: usize, t1: usize, v3: bool, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Option<bool>>)
     requires
+        old(bu).n() >= 138 * b@.len(),
         t1 <= b@.len(),
     ensures
-        r.1@ <= 138 * b@.len(),
-        r.0 == spec_exts_field(b@, i as int, t1 as int, v3),
+        0 <= old(bu).n() - final(bu).n() <= 138 * b@.len(),
+        r == spec_exts_field(b@, i as int, t1 as int, v3),
 {
     if i == t1 {
-        return (Some(None), Ghost(0));
+        return Some(None);
     }
-    let Some((x0, x1)) = ex(b, i, 0xa3) else { return (None, Ghost(0)) };
+    let Some((x0, x1)) = ex(b, i, 0xa3) else { return None };
     if x1 != t1 || !v3 {
-        return (None, Ghost(0));
+        return None;
     }
-    let Some((l0, l1)) = ex(b, x0, 0x30) else { return (None, Ghost(0)) };
+    let Some((l0, l1)) = ex(b, x0, 0x30) else { return None };
     if l1 == x1 && l0 < l1 {
-        exts(b, l0, l1)
+        exts(b, l0, l1, Tracked(bu))
     } else {
-        (None, Ghost(0))
+        None
     }
 }
 
@@ -1421,16 +1347,14 @@ pub open spec fn cert_wf(c: CertR, len: int) -> bool {
 }
 
 /// `spec_tbs_rest`.
-fn tbs_rest(b: &[u8], i: usize, t1: usize, a0: usize, a1: usize, v3: bool, sig: SigAlg) -> (r: (
-    Option<CertInfo>,
-    Ghost<nat>,
-))
+fn tbs_rest(b: &[u8], i: usize, t1: usize, a0: usize, a1: usize, v3: bool, sig: SigAlg, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<CertInfo>)
     requires
+        old(bu).n() >= 139 * b@.len() + 149,
         t1 <= b@.len(),
         a0 <= a1 <= b@.len(),
     ensures
-        r.1@ <= 139 * b@.len() + 149,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 139 * b@.len() + 149,
+        match r {
             None => spec_tbs_rest(b@, i as int, t1 as int, a0 as int, a1 as int, v3, sig) is None,
             Some(c) => spec_tbs_rest(b@, i as int, t1 as int, a0 as int, a1 as int, v3, sig) == Some(c@) && cert_wf(
                 c@,
@@ -1438,61 +1362,47 @@ fn tbs_rest(b: &[u8], i: usize, t1: usize, a0: usize, a1: usize, v3: bool, sig: 
             ),
         },
 {
-    let ghost mut work: nat = 0;
-    let Some((_, p2)) = ex(b, i, 0x02) else { return (None, Ghost(work)) };
-    let Some((_, _, p3)) = algid(b, p2) else { return (None, Ghost(work)) };
-    let (same, Ghost(w0)) = range_eq(b, p2, p3, a0, a1);
-    proof {
-        work = work + w0;
-    }
+    let Some((_, p2)) = ex(b, i, 0x02) else { return None };
+    let Some((_, _, p3)) = algid(b, p2) else { return None };
+    let same = range_eq(b, p2, p3, a0, a1, Tracked(bu));
     if !same {
-        return (None, Ghost(work));
+        return None;
     }
-    let Some((_, p4)) = ex(b, p3, 0x30) else { return (None, Ghost(work)) };
-    let Some((_, p5)) = ex(b, p4, 0x30) else { return (None, Ghost(work)) };
-    let Some((_, p6)) = ex(b, p5, 0x30) else { return (None, Ghost(work)) };
-    let (sk, Ghost(w1)) = spki(b, p6);
-    proof {
-        work = work + w1;
-    }
-    let Some((k, p7)) = sk else { return (None, Ghost(work)) };
+    let Some((_, p4)) = ex(b, p3, 0x30) else { return None };
+    let Some((_, p5)) = ex(b, p4, 0x30) else { return None };
+    let Some((_, p6)) = ex(b, p5, 0x30) else { return None };
+    let Some((k, p7)) = spki(b, p6, Tracked(bu)) else { return None };
     let p8 = skip_opt(b, p7, 0x81);
     let p9 = skip_opt(b, p8, 0x82);
-    let (x, Ghost(w2)) = exts_field(b, p9, t1, v3);
-    proof {
-        work = work + w2;
-    }
-    let Some(ds) = x else { return (None, Ghost(work)) };
-    (
-        Some(CertInfo { v3, issuer_s: p3, issuer_e: p4, subject_s: p5, subject_e: p6, spki: k, ds, sig }),
-        Ghost(work),
-    )
+    let Some(ds) = exts_field(b, p9, t1, v3, Tracked(bu)) else { return None };
+    Some(CertInfo { v3, issuer_s: p3, issuer_e: p4, subject_s: p5, subject_e: p6, spki: k, ds, sig })
 }
 
 /// The certificate `b` (RFC 5280 §4.1): its fields as ranges into `b`, and the work, linear in `b`'s length.
-pub fn cert(b: &[u8]) -> (r: (Option<CertInfo>, Ghost<nat>))
+pub fn cert(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<CertInfo>)
+    requires
+        old(bu).n() >= 139 * b@.len() + 703,
     ensures
-        r.1@ <= 139 * b@.len() + 703,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 139 * b@.len() + 703,
+        match r {
             None => spec_cert_r(b@) is None && spec_cert(b@) is None,
             Some(c) => spec_cert_r(b@) == Some(c@) && spec_cert(b@) == Some(c@.info(b@)) && cert_wf(c@, b@.len() as int),
         },
 {
     reveal(spec_cert);
-    let Some((s, e)) = ex(b, 0, 0x30) else { return (None, Ghost(0)) };
+    let Some((s, e)) = ex(b, 0, 0x30) else { return None };
     if e != b.len() {
-        return (None, Ghost(0));
+        return None;
     }
-    let Some((t0, t1)) = ex(b, s, 0x30) else { return (None, Ghost(0)) };
-    let Some((os, oe, ae)) = algid(b, t1) else { return (None, Ghost(0)) };
-    let Some((k0, k1)) = ex(b, ae, 0x03) else { return (None, Ghost(0)) };
+    let Some((t0, t1)) = ex(b, s, 0x30) else { return None };
+    let Some((os, oe, ae)) = algid(b, t1) else { return None };
+    let Some((k0, k1)) = ex(b, ae, 0x03) else { return None };
     if k1 != e || k0 >= k1 {
-        return (None, Ghost(0));
+        return None;
     }
-    let Some((v3, p1)) = version(b, t0) else { return (None, Ghost(0)) };
-    let (sig, Ghost(w0)) = sigalg(b, os, oe, ae);
-    let (c, Ghost(w1)) = tbs_rest(b, p1, t1, t1, ae, v3, sig);
-    (c, Ghost(w0 + w1))
+    let Some((v3, p1)) = version(b, t0) else { return None };
+    let sig = sigalg(b, os, oe, ae, Tracked(bu));
+    tbs_rest(b, p1, t1, t1, ae, v3, sig, Tracked(bu))
 }
 
 } // verus!
@@ -1542,14 +1452,14 @@ mod tests {
 
     #[test]
     fn test_cert_parses() {
-        let c = cert(&CERT).0.unwrap();
+        let c = cert(&CERT, Tracked::assume_new()).unwrap();
         assert!(c.v3);
         assert!(matches!(c.sig, SigAlg::EcdsaSha256));
         assert!(matches!(c.spki, Spki::P256 { s, e } if e - s == 65 && CERT[s] == 4));
         assert_eq!(c.issuer_e - c.issuer_s, c.subject_e - c.subject_s);
         let mut bad = CERT.to_vec();
         bad.push(0);
-        assert!(cert(&bad).0.is_none());
-        assert!(cert(&CERT[..400]).0.is_none());
+        assert!(cert(&bad, Tracked::assume_new()).is_none());
+        assert!(cert(&CERT[..400], Tracked::assume_new()).is_none());
     }
 }

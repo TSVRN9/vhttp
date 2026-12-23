@@ -1,3 +1,4 @@
+use vstd::prelude::Tracked;
 use quic::codes::CRYPTO_BUFFER_EXCEEDED;
 use quic::crypto_stream::*;
 use quic::CapVec;
@@ -34,7 +35,7 @@ fn allocated() -> usize {
 fn read(c: &mut CryptoStream) -> Vec<u8> {
     let u = c.unread();
     let mut out = CapVec::new(u as usize);
-    c.read(u, &mut out);
+    c.read(u, &mut out, Tracked::assume_new());
     out.into_vec()
 }
 
@@ -46,7 +47,7 @@ fn crypto_lazy_read_bounded() {
     assert_eq!(c.on_crypto(0, &d), Ok(()));
     assert_eq!(c.unread(), 16384);
     let mut out = CapVec::new(100);
-    c.read(100, &mut out);
+    c.read(100, &mut out, Tracked::assume_new());
     assert_eq!(out.into_vec(), d[..100].to_vec());
     assert_eq!(c.unread(), 16284);
     assert_eq!(c.start(), 100);
@@ -59,7 +60,7 @@ fn crypto_retire_then_free() {
     let mut c = CryptoStream::new();
     assert_eq!(c.on_crypto(0, &[1; 5000]), Ok(()));
     assert_eq!(c.on_crypto(6000, &[2; 5000]), Ok(()));
-    c.retire();
+    c.retire(Tracked::assume_new());
     assert_eq!(c.unread(), 0);
     assert_eq!(c.start(), 11000);
     assert_eq!(c.end(), 11000);
@@ -67,13 +68,13 @@ fn crypto_retire_then_free() {
     assert!(c.has_td());
     let mut n = 0;
     while c.has_td() {
-        let _ = c.free_some();
+        let _ = c.free_some(Tracked::assume_new());
         n += 1;
     }
     assert!(n >= 1);
     assert_eq!(c.capacities(), (0, 0));
     // Retiring again onto an empty store moves nothing.
-    c.retire();
+    c.retire(Tracked::assume_new());
     assert!(!c.has_td());
 }
 

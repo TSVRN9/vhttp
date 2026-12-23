@@ -1,6 +1,7 @@
 //! Datagram routing (RFC 9000 §5.2.2): the table from our connection IDs and the peers'
 //! stateless reset tokens to connections, and the decision for an incoming datagram: an
 //! existing connection, a new one, Version Negotiation, a Stateless Reset, or drop. Sans-IO.
+use byteq::budget::Budget;
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 
@@ -709,7 +710,8 @@ fn ct_eq_token(a: &[u8; 16], b: &[u8]) -> (r: bool)
         decreases 16 - i,
     {
         proof {
-            lemma_or_xor(acc, a@[i as int], b@[i as int]);
+            let (x, y) = (a@[i as int], b@[i as int]);
+            assert(((acc | (x ^ y)) == 0) <==> (acc == 0 && x == y)) by (bit_vector);
         }
         acc = acc | (a[i] ^ b[i]);
         i += 1;
@@ -721,6 +723,31 @@ fn ct_eq_token(a: &[u8; 16], b: &[u8]) -> (r: bool)
         assert(a@[j] != b@[j]);
     }
     acc == 0
+}
+
+/// Equality of two byte strings of any length (this table is the specification's model; the shipped one is `table`).
+fn eq_all(a: &[u8], b: &[u8]) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len()
+        invariant
+            i <= a@.len(),
+            a@.len() == b@.len(),
+            forall|k: int| 0 <= k < i ==> a@[k] == b@[k],
+        decreases a@.len() - i,
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
 }
 
 /// The first index of key `k` in the CID list.
@@ -744,7 +771,7 @@ fn cid_index(v: &Vec<(Vec<u8>, ConnId)>, k: &[u8]) -> (r: Option<usize>)
             forall|j: int| 0 <= j < i ==> (#[trigger] s[j]).0 != k@,
         decreases v@.len() - i,
     {
-        if eq_bytes(v[i].0.as_slice(), k) {
+        if eq_all(v[i].0.as_slice(), k) {
             proof {
                 lemma_find_scan(s, k@, i as int);
                 assert(s.skip(i as int)[0] == s[i as int]);
@@ -1223,12 +1250,13 @@ proof fn lemma_find_none_len(s: Seq<(Seq<u8>, ConnId)>, k: Seq<u8>)
 
 /// Where `datagram` goes. 3e calls `version_negotiation` only through here, so at most one
 /// Version Negotiation packet answers a datagram (§17.2.1).
-pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
+pub fn route(datagram: &[u8], table: &CidTable, Tracked(bud): Tracked<&mut Budget>) -> (r: Route)
+    requires
+        old(bud).n() >= 510 + 2 * crate::header::c_header(datagram@.len()),
     ensures
         r@ == rfc_route(datagram@, table@),
 {
-    // No Budget here, so the parses' costs are dropped: only tests call this one, the server's is `RouteTable::lookup`.
-    let h = parse_header(datagram, LOCAL_CID_LEN).0;
+    let h = parse_header(datagram, LOCAL_CID_LEN, Tracked(bud));
     let owner = match &h {
         Some(Header::Long { dcid, .. }) => table.lookup(dcid.as_slice()),
         Some(Header::Short { dcid, .. }) => table.lookup(dcid.as_slice()),
@@ -1252,7 +1280,7 @@ pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
         return Route::NewInitial;
     }
     if let Some(Header::UnsupportedVersion { .. }) = &h {
-        if let Some(v) = version_negotiation(datagram).0 {
+        if let Some(v) = version_negotiation(datagram, Tracked(bud)) {
             return Route::VersionNegotiation(v);
         }
     }

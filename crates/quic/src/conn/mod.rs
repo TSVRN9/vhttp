@@ -22,6 +22,7 @@
 //! `discard(Initial)` the `Remove(odcid)`, and a `Remove` is queued before its replacement `Add`.
 //! So at every prefix of a poll a connection owns at most `ISSUE_CAP_ACTIVE` active CIDs plus
 //! `odcid`, `PER_CONN` table entries, and `apply(Add)` fails only on a key collision.
+use byteq::list::List;
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 // Used only in ghost code, which a plain `cargo build` erases.
@@ -118,6 +119,7 @@ pub use stream_count::*;
 mod timers;
 mod moved;
 mod accept;
+pub use accept::*;
 mod mem;
 // CONN-IF (QC6A2-R10): the budgeted chain's recovery over the view (`conn_has_backlog`, `backlog_step`).
 mod rec_view;
@@ -243,8 +245,10 @@ pub proof fn lemma_pipe_le(ps: Seq<SpecPlain>, n: nat)
         plains_load(ps) <= n,
     ensures
         c_dgram(ps) + c_open() <= c_pipe(n),
+        crate::cid::c_matches_reset() <= c_open(),
 {
     lemma_dgram_load(ps);
+    assert(crate::cid::c_matches_reset() <= c_open()) by (compute);
     let load = plains_load(ps);
     assert(c_unit() * load + 4 * load <= c_unit() * n + 4 * n) by (nonlinear_arith)
         requires
@@ -333,10 +337,10 @@ pub struct Connection {
     streams: Option<Streams>,
     /// A closed connection's streams, freed a bounded step per `backlog_step` (D13).
     dead: Option<DeadStreams>,
-    events: Vec<StreamEvent>,
+    events: List<StreamEvent>,
     local_cids: LocalCids,
     peer_cids: PeerCids,
-    cid_updates: Vec<CidUpdate>,
+    cid_updates: List<CidUpdate>,
     /// Made with its `PEER_CID_CAP` slots, as is each that replaces it (`used_tokens`).
     tokens_registered: CapVec<[u8; 16]>,
     /// N9 (cid_log.rs): the CIDs issued (`local_cids.issued()`), written by `issue_cids` only; how many of them a
@@ -583,10 +587,10 @@ impl Connection {
         }
     }
 
-    /// Some stream has bytes or the FIN left to deliver (D13).
+    /// Some stream has bytes or the FIN left to deliver (D13), and the handshake is complete (no stream data comes before).
     pub closed spec fn stream_backlog(&self) -> bool {
         match self.streams {
-            Some(s) => s.stream_backlog_spec(),
+            Some(s) => self.complete && s.stream_backlog_spec(),
             None => false,
         }
     }
@@ -629,7 +633,7 @@ impl Connection {
     {
         proof { reveal(parts::wf_streams); }
         match &self.streams {
-            Some(s) => s.stream_backlog(),
+            Some(s) => self.complete && s.stream_backlog(),
             None => false,
         }
     }
@@ -1169,7 +1173,7 @@ impl Connection {
     }
 
     closed spec fn wf_ev(&self) -> bool {
-        parts::wf_ev(self.streams, self.dead, self.events@, self.peer_tp is None)
+        parts::wf_ev(self.streams, self.dead, self.events@, self.peer_tp is None, self.complete)
     }
 
     closed spec fn wf_cidq(&self) -> bool {
@@ -2064,7 +2068,7 @@ impl Connection {
         new: Connection,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],
@@ -2495,8 +2499,8 @@ impl Connection {
     pub open spec fn poll_stream_events_ensures(
         old: Connection,
         new: Connection,
-        old_out: Vec<StreamEvent>,
-        new_out: Vec<StreamEvent>,
+        old_out: List<StreamEvent>,
+        new_out: List<StreamEvent>,
     ) -> bool {
         &&& new.wf()
         &&& new.settled()
@@ -2510,8 +2514,8 @@ impl Connection {
     pub open spec fn poll_cid_updates_ensures(
         old: Connection,
         new: Connection,
-        old_out: Vec<CidUpdate>,
-        new_out: Vec<CidUpdate>,
+        old_out: List<CidUpdate>,
+        new_out: List<CidUpdate>,
     ) -> bool {
         &&& new.wf()
         &&& new.settled()
@@ -2716,7 +2720,7 @@ impl Connection {
         new: Connection,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],

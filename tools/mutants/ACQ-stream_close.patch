@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
-index 59b653188..0cc1fdce5 100644
+index 692b2a9..4eae80e 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -563,7 +563,7 @@ impl Connection {
+@@ -566,7 +566,7 @@ impl Connection {
              proof {
                  assert(none@.take(0) =~= Seq::<u8>::empty());
              }
--            self.lc.enter_closing(now, pto, false, c, none.as_slice());
-+            self.lc.enter_closing(now, pto, false, FLOW_CONTROL_ERROR, none.as_slice());
+-            self.lc.enter_closing(now, pto, false, c, none);
++            self.lc.enter_closing(now, pto, false, FLOW_CONTROL_ERROR, none);
              self.bury_streams();
              proof {
                  Connection::lemma_streams_conn(*old(self), *self);

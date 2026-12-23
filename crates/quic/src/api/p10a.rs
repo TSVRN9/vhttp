@@ -47,11 +47,11 @@ pub trait AdmissionApi: Sized {
             self.wf(),
             token.len() <= crate::aead::MAX_UDP_PAYLOAD,
             addr.len() <= 32,
-            old(b).n() >= x_conn((token.len() + addr.len()) as nat),
+            old(b).n() >= x_admit((token.len() + addr.len()) as nat),
         ensures
             r.0 == admission_spec(hs as nat, live as nat, cap as nat, token_check(self.key(), token@, addr@, now)),
             token_view(r.1) == token_check(self.key(), token@, addr@, now),
-            old(b).n() - final(b).n() <= x_conn((token.len() + addr.len()) as nat),
+            old(b).n() - final(b).n() <= x_admit((token.len() + addr.len()) as nat),
     ;
 
     /// The Retry packet for a client Initial (RFC 9000 §17.2.5, RFC 9001 §5.8), appended to `out`'s free slots: to
@@ -76,7 +76,7 @@ pub trait AdmissionApi: Sized {
             now <= u64::MAX - retry_ttl_us(),
             old(out).wf(),
             old(out)@.len() + retry_packet_len(dcid@, scid@, odcid@, addr@) <= old(out).cap(),
-            old(b).n() >= x_conn(256),
+            old(b).n() >= x_admit(256),
         ensures
             final(out).wf(),
             final(out).cap() == old(out).cap(),
@@ -86,7 +86,7 @@ pub trait AdmissionApi: Sized {
                 retry_token(self.key(), (now + retry_ttl_us()) as u64, addr@, odcid@),
                 odcid@,
             ),
-            old(b).n() - final(b).n() <= x_conn(256),
+            old(b).n() - final(b).n() <= x_admit(256),
     ;
 }
 
