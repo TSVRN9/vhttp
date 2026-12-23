@@ -953,7 +953,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& frame_poll_transmit(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
-    &&& conn_hist_step(old, new, ISet::empty(), None)
+    &&& conn_hist_sent(old, new, ISet::empty(), None, frame_set(new.v_polled()))
+    &&& frames_held(new.v_streams_view(), new.v_polled())
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_tx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
@@ -1029,6 +1030,7 @@ pub open spec fn conn_step_stream_reset(old: SpecConn, new: SpecConn, id: u64, c
     &&& conn_hist_step(old, new, ISet::empty(), None)
     &&& conn_limits_kept(old, new)
     &&& conn_reset_queued(old, new, id, code)
+    &&& conn_reset_recorded(old, new, id, code)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
@@ -1062,8 +1064,9 @@ pub open spec fn conn_step_stream_stop_sending(old: SpecConn, new: SpecConn, id:
     &&& frame_stream_stop_sending(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
-    &&& conn_hist_step(old, new, ISet::empty(), None)
+    &&& conn_hist_by(old, new, ISet::empty(), None, ISet::empty(), Some(id))
     &&& conn_limits_kept(old, new)
+    &&& conn_stop_recorded(old, new, id, code)
     &&& conn_stop_queued(old, new, id, code)
     &&& conn_stop_kept(old, new, id)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).

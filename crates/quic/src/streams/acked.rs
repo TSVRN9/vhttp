@@ -5,6 +5,8 @@ use crate::sent::RecFrame;
 
 verus! {
 
+broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
 impl Streams {
     /// `on_frame_acked`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
     pub open spec fn on_frame_acked_ensures(old: Streams, new: Streams, f: &Frame, r: Ghost<nat>) -> bool {
@@ -12,7 +14,7 @@ impl Streams {
         &&& !new.failed_spec()
         &&& new.tx_held() <= old.tx_held()
         &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
         &&& forall|j: u64| #[trigger] old.is_removed(j) ==> new.is_removed(j)
         // E5: a peer stream is re-credited only as this ack removes it.
@@ -82,7 +84,7 @@ impl Streams {
         &&& !new.failed_spec()
         &&& new.tx_held() <= old.tx_held()
         &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         &&& piece_removed(old, new, f@)
@@ -160,7 +162,7 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
-            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
+            forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
@@ -199,7 +201,7 @@ impl Streams {
             final(self).measure() <= old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
-            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
+            forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] old(self).is_removed(j) ==> final(self).is_removed(j),
             op >= 2 ==> forall|j: u64|
@@ -277,7 +279,7 @@ impl Streams {
             final(self).removed == old(self).removed,
             final(self).resets == old(self).resets,
             final(self).same_traces(*old(self)),
-            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
+            forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|b: bool| #[trigger] final(self).peer_closed(b) == old(self).peer_closed(b),
@@ -349,7 +351,7 @@ impl Streams {
         &&& !new.failed_spec()
         &&& new.tx_held() <= old.tx_held()
         &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
         &&& forall|j: u64| #[trigger] old.is_removed(j) ==> new.is_removed(j)
         // E5: a peer stream is re-credited only as this ack removes it.
@@ -475,7 +477,7 @@ impl Streams {
             final(self).measure() == old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
-            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
+            forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
@@ -517,7 +519,7 @@ impl Streams {
             final(self).measure() <= old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
-            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
+            forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] old(self).is_removed(j) ==> final(self).is_removed(j),
             op >= 2 ==> forall|j: u64|
@@ -603,7 +605,7 @@ impl Streams {
             final(self).removed == old(self).removed,
             final(self).resets == old(self).resets,
             final(self).same_traces(*old(self)),
-            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
+            forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|b: bool| #[trigger] final(self).peer_closed(b) == old(self).peer_closed(b),
@@ -677,7 +679,7 @@ impl Streams {
         &&& !new.failed_spec()
         &&& new.tx_held() <= old.tx_held()
         &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
         &&& forall|j: u64| #[trigger] old.is_removed(j) ==> new.is_removed(j)
         // E5: a peer stream is re-credited only as this ack removes it.
@@ -698,7 +700,7 @@ impl Streams {
         &&& !new.failed_spec()
         &&& new.tx_held() <= old.tx_held()
         &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         &&& piece_removed(old, new, f)

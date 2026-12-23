@@ -250,18 +250,20 @@ STREAMS_STEP = {
                      'conn_hist_step(old, new, ISet::empty(), write_of(id, data, r))',
                      'write_open(old.streams.streams, id, data.len(), fin, r)', 'conn_limits_kept(old, new)'],
     'stream_reset': ['conn_peer_step_by(old, new, None, Some(id))', 'conn_hist_step(old, new, ISet::empty(), None)', 'conn_limits_kept(old, new)',
-                     'conn_reset_queued(old, new, id, code)'],
+                     'conn_reset_queued(old, new, id, code)', 'conn_reset_recorded(old, new, id, code)'],
 }
 # Master clause A: `conn_hist_step` is each op's step on the received and written stream bytes (streams/hist.rs); the
 # relations `conn_release_step` and `conn_poll_step` hold it already (`release_step`, `poll_steps`).
 # CONN-IF: on_tls_alert and on_reset_candidate close (the Some to None arm) or keep the streams; on_handshake_complete
 # keeps them or closes them (its close paths).
-for _op in ('stream_stop_sending', 'close', 'on_peer_params', 'backlog_step', 'on_tls_alert', 'on_reset_candidate', 'on_handshake_complete'):
+for _op in ('close', 'on_peer_params', 'backlog_step', 'on_tls_alert', 'on_reset_candidate', 'on_handshake_complete'):
     STREAMS_STEP[_op] = ['conn_peer_step(old, new)', 'conn_hist_step(old, new, ISet::empty(), None)', 'conn_limits_kept(old, new)']
 # CONN-IF (H34-R1): stream_release's step: only `id`'s release, its removal and the slot's credit (conn/stream_count.rs).
 # Ruling RSF-R1: the application's stop pends STOP_SENDING with its code (`conn_stop_queued`, conn/stream_count.rs), as
 # stream_reset pends RESET_STREAM (`conn_reset_queued`).
-STREAMS_STEP['stream_stop_sending'] = STREAMS_STEP['stream_stop_sending'] + ['conn_stop_queued(old, new, id, code)',
+# Its history step may stop `id` (`conn_hist_by`), and records its code (`conn_stop_recorded`); no other op stops one.
+STREAMS_STEP['stream_stop_sending'] = ['conn_peer_step(old, new)', 'conn_hist_by(old, new, ISet::empty(), None, ISet::empty(), Some(id))',
+                                       'conn_limits_kept(old, new)', 'conn_stop_recorded(old, new, id, code)'] + ['conn_stop_queued(old, new, id, code)',
                                                                        'conn_stop_kept(old, new, id)']
 STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_limits_kept(old, new)']
 # Ruling H34F-R3 (SAT-OPEN): the receive, timer and transmit paths step the streams too (G1 across them for H3ServerG).
@@ -275,7 +277,8 @@ STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)', 'conn_hist_step(old, n
 # its events weigh at most `B_PUMP + 1` (QuicServerG::pump_backlog's cost).
 STREAMS_STEP['backlog_step'] = STREAMS_STEP['backlog_step'] + [
     'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1']
-STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)', 'conn_hist_step(old, new, ISet::empty(), None)']
+STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)', 'conn_hist_sent(old, new, ISet::empty(), None, frame_set(new.v_polled()))',
+                                 'frames_held(new.v_streams_view(), new.v_polled())']
 # Ruling H34F-R15: poll_stream_events hands the events over and its streams take a `poll_steps` over them (each
 # taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.
 STREAMS_STEP['poll_stream_events'] = ['conn_poll_step(old, new)']

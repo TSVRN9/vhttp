@@ -1,0 +1,573 @@
+//! Why our side reset a request stream or stopped reading it (RFC 9114 §4.1, §4.1.1): each reset the application's word made
+//! (`reset_ours`), not a STOP_SENDING, and each stop has a reason in what the stream's receive events carry and the GOAWAYs
+//! we sent (`reset_why`, `stop_why`). An invariant
+//! of the glue (`h3s_why`); a reason stays one as more arrives, so it is read off all the events the stream has had, read
+//! or not. Proof only.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::api_spec::conn_ended::conn_ended;
+#[cfg(verus_keep_ghost)]
+use crate::conn::{conn_hist_by, conn_peer_inv, conn_reset_recorded, conn_stop_recorded, streams_fresh};
+use crate::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_g1::{h3s_batch_ok, h3s_es_inv, h3s_rx_step, h3s_suf_one};
+#[cfg(verus_keep_ghost)]
+use crate::h3s_rxall::{h3s_rx_all, lemma_rx_next, rx_bt, rx_fed, rx_gone, rx_left, rx_one, rx_over, rx_upto};
+#[cfg(verus_keep_ghost)]
+use crate::h3_server_api::h3s_held_at;
+use crate::recv_stream::SpecStreamEvent;
+#[cfg(verus_keep_ghost)]
+use crate::recv_stream::{data_of, ends_stream, event_views, lemma_data_of_add, recv_event_ok, recv_events_ok};
+#[cfg(verus_keep_ghost)]
+use crate::streams::{codes_kept, ev_pushed, hist_by, hist_fresh, peer_rx, rx_event_id, rx_of, Streams};
+#[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_refused::{h3_refused, h3_trace, out_refused, rfc_h3_abort, RfcH3Trace};
+#[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_step::{h3_step_on_stream_data, h3_step_on_stream_reset};
+use h3::api_spec::h3_view::SpecH3;
+use h3::codes::{H3_REQUEST_CANCELLED, H3_REQUEST_INCOMPLETE};
+use h3::conn::{Output, SpecOutput};
+use h3::message::SpecRequest;
+#[cfg(verus_keep_ghost)]
+use h3::req_head::rfc_request_head;
+use wire::varint::VARINT_MAX;
+
+verus! {
+
+/// Stream `x` with the receive events `e`, after the GOAWAYs `gs`, as `rfc_h3_abort` reads it.
+pub open spec fn why_trace(e: Seq<SpecStreamEvent>, gs: Seq<u64>, x: u64) -> RfcH3Trace {
+    RfcH3Trace { req: Map::empty().insert(x, data_of(e)), uni: Map::empty(), goaways: gs }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# If a client-initiated
+//# stream terminates without enough of the HTTP message to provide a
+//# complete response, the server SHOULD abort its response stream with
+//# the error code H3_REQUEST_INCOMPLETE.
+//
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+//# When a server abandons a
+//# response after partial processing, it SHOULD abort its response
+//# stream with the error code H3_REQUEST_CANCELLED.
+/// We may stop reading request stream `x`, its receive events `e`, with `c`:
+/// - its bytes are a request RFC 9114 has us abort, or a GOAWAY of ours excluded it (`rfc_h3_abort`);
+/// - or its request went to the application, whose response was refused (ruling REJ-R1: more than the client's
+///   SETTINGS_MAX_FIELD_SECTION_SIZE allows, or one HTTP/3 cannot send).
+pub open spec fn stop_why(e: Seq<SpecStreamEvent>, gs: Seq<u64>, x: u64, c: u64) -> bool {
+    &&& x % 4 == 0
+    &&& {
+        ||| rfc_h3_abort(why_trace(e, gs, x), x, rx_over(e) && e.last() is Data, c)
+        ||| c == H3_REQUEST_CANCELLED && rfc_request_head(data_of(e)) is Some
+    }
+}
+
+/// We may reset it with `c`: for what we may stop reading it, or the client reset it.
+pub open spec fn reset_why(e: Seq<SpecStreamEvent>, gs: Seq<u64>, x: u64, c: u64) -> bool {
+    ||| stop_why(e, gs, x, c)
+    ||| x % 4 == 0 && rx_over(e) && e.last() is Reset && (c == H3_REQUEST_INCOMPLETE || c == H3_REQUEST_CANCELLED)
+}
+
+/// `reset_why` of stream `x`, if our side reset it.
+pub open spec fn reset_one(s: Streams, gs: Seq<u64>, x: u64) -> bool {
+    s.reset_ours(x) ==> reset_why(s.rx_spec(x).events, gs, x, s.reset_code(x)->0)
+}
+
+/// `stop_why` of stream `x`, if we stopped reading it.
+pub open spec fn stop_one(s: Streams, gs: Seq<u64>, x: u64) -> bool {
+    s.rx_spec(x).stop matches Some(c) ==> stop_why(s.rx_spec(x).events, gs, x, c)
+}
+
+pub open spec fn why_one(s: Streams, gs: Seq<u64>, x: u64) -> bool {
+    reset_one(s, gs, x) && stop_one(s, gs, x)
+}
+
+/// `reset_one` of one stream of connection `c`.
+pub open spec fn reset_at(c: SpecConn, gs: Seq<u64>, x: u64) -> bool {
+    c.streams.streams matches Some(s) ==> reset_one(s, gs, x)
+}
+
+/// `stop_one` of one stream of connection `c`.
+pub open spec fn stop_at(c: SpecConn, gs: Seq<u64>, x: u64) -> bool {
+    c.streams.streams matches Some(s) ==> stop_one(s, gs, x)
+}
+
+/// The glue's invariant: `why_one` of every stream, while the connection has streams.
+#[verifier::opaque]
+pub open spec fn h3s_why(c: SpecConn, gs: Seq<u64>) -> bool {
+    c.streams.streams matches Some(s) ==> forall|x: u64| #[trigger] why_one(s, gs, x)
+}
+
+/// h3's output `o`, if a reset or a stop, has a reason in what connection `c` received.
+pub open spec fn out_why(c: SpecConn, gs: Seq<u64>, o: SpecOutput) -> bool {
+    match o {
+        SpecOutput::ResetStream { stream_id, code } => code <= VARINT_MAX && (c.streams.streams matches Some(s) ==> reset_why(
+            s.rx_spec(stream_id).events,
+            gs,
+            stream_id,
+            code,
+        )),
+        SpecOutput::StopSending { stream_id, code } => code <= VARINT_MAX && (c.streams.streams matches Some(s) ==> stop_why(
+            s.rx_spec(stream_id).events,
+            gs,
+            stream_id,
+            code,
+        )),
+        _ => true,
+    }
+}
+
+/// Every reason for a reset or a stop still to make in `c0` is one in `c1`.
+#[verifier::opaque]
+pub open spec fn outs_kept(c0: SpecConn, c1: SpecConn) -> bool {
+    forall|gs: Seq<u64>, o: Seq<SpecOutput>| outs_why(c0, gs, o) ==> #[trigger] outs_why(c1, gs, o)
+}
+
+pub proof fn lemma_outs_kept_refl(c: SpecConn)
+    ensures
+        outs_kept(c, c),
+{
+    reveal(outs_kept);
+}
+
+/// `out_why` of each of h3's outputs.
+#[verifier::opaque]
+pub open spec fn outs_why(c: SpecConn, gs: Seq<u64>, o: Seq<SpecOutput>) -> bool {
+    forall|i: int| 0 <= i < o.len() ==> out_why(c, gs, #[trigger] o[i])
+}
+
+/// GOAWAYs `g1` exclude what `g0` did.
+pub open spec fn goaways_more(g0: Seq<u64>, g1: Seq<u64>) -> bool {
+    g0.len() > 0 ==> g1.len() > 0 && g1.last() <= g0.last()
+}
+
+/// A reason in the events `f` is one in the events `e` they begin.
+pub proof fn lemma_why_more(f: Seq<SpecStreamEvent>, e: Seq<SpecStreamEvent>, g0: Seq<u64>, g1: Seq<u64>, x: u64, c: u64)
+    requires
+        reset_why(f, g0, x, c),
+        f.is_prefix_of(e),
+        recv_events_ok(e, x),
+        goaways_more(g0, g1),
+    ensures
+        reset_why(e, g1, x, c),
+        stop_why(f, g0, x, c) ==> stop_why(e, g1, x, c),
+{
+    let t = e.skip(f.len() as int);
+    assert(e =~= f + t);
+    lemma_data_of_add(f, t);
+    assert(data_of(e) =~= data_of(f) + data_of(t));
+    if rx_over(f) {
+        assert(recv_event_ok(e[f.len() - 1], x, f.len() - 1 == e.len() - 1));
+        assert(e =~= f);
+    }
+    let (t0, t1) = (why_trace(f, g0, x), why_trace(e, g1, x));
+    assert(t0.req[x] == data_of(f) && t1.req[x] == data_of(e));
+    if rfc_h3_abort(t0, x, rx_over(f) && f.last() is Data, c) {
+        h3::api_spec::h3_stays::lemma_abort_stays(
+            t0,
+            t1,
+            x,
+            rx_over(f) && f.last() is Data,
+            rx_over(e) && e.last() is Data,
+            c,
+        );
+    }
+    h3::req_head::lemma_request_head_stays(data_of(f), data_of(t));
+}
+
+/// A connection op: `rst` is the one stream our side may have reset in it, `stp` the one it may have stopped reading.
+pub proof fn lemma_why_step(c0: SpecConn, c1: SpecConn, gs: Seq<u64>, rst: Option<u64>, stp: Option<u64>)
+    requires
+        h3s_why(c0, gs),
+        h3s_rx_step(c0, c1),
+        conn_peer_inv(c1),
+        exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_by(c0, c1, src, w, out, stp),
+        (c0.streams.streams, c1.streams.streams) matches (Some(s0), Some(s1)) ==> forall|x: u64| #[trigger]
+            s1.reset_ours(x) ==> s0.reset_ours(x) || rst == Some(x),
+        rst matches Some(id) ==> reset_at(c1, gs, id),
+        stp matches Some(id) ==> stop_at(c1, gs, id),
+    ensures
+        h3s_why(c1, gs),
+{
+    reveal(h3s_why);
+    reveal(hist_by);
+    let n = ev_pushed(c0.streams.events, c1.streams.events);
+    if let Some(s1) = c1.streams.streams {
+        s1.lemma_rx_history();
+        assert forall|x: u64| #[trigger] why_one(s1, gs, x) by {
+            if s1.rx_spec(x).stop is Some && stp != Some(x) {
+                assert(c0.streams.streams is Some);
+                let s0 = c0.streams.streams->0;
+                assert(why_one(s0, gs, x));
+                assert(s1.rx_spec(x).stop == s0.rx_spec(x).stop);
+                assert(peer_rx(s0, s1, n));
+                assert(s1.rx_spec(x).events == s0.rx_spec(x).events + rx_of(n, x));
+                lemma_why_more(s0.rx_spec(x).events, s1.rx_spec(x).events, gs, gs, x, s1.rx_spec(x).stop->0);
+            }
+            if s1.reset_ours(x) && rst != Some(x) {
+                assert(c0.streams.streams is Some);
+                let s0 = c0.streams.streams->0;
+                assert(why_one(s0, gs, x));
+                assert(codes_kept(s0, s1));
+                assert(s1.reset_rec(x) == s0.reset_rec(x));
+                assert(peer_rx(s0, s1, n));
+                assert(s1.rx_spec(x).events == s0.rx_spec(x).events + rx_of(n, x));
+                lemma_why_more(s0.rx_spec(x).events, s1.rx_spec(x).events, gs, gs, x, s1.reset_code(x)->0);
+            }
+        }
+    }
+}
+
+/// With events still to feed, a connection without streams has ended.
+pub proof fn lemma_link_ended(c: SpecConn, h: SpecH3, es: Option<Streams>, rest: Seq<SpecStreamEvent>)
+    requires
+        h3s_es_inv(c, h, es),
+    ensures
+        rest.len() > 0 && h3s_batch_ok(es, rest) ==> c.streams.streams is Some || conn_ended(c),
+{
+}
+
+/// The reasons of outputs still to apply stay reasons over a connection op.
+pub proof fn lemma_outs_why_step(c0: SpecConn, c1: SpecConn, gs: Seq<u64>, o: Seq<SpecOutput>)
+    requires
+        outs_why(c0, gs, o),
+        h3s_rx_step(c0, c1),
+        conn_peer_inv(c1),
+        c0.streams.streams is Some || conn_ended(c0),
+    ensures
+        outs_why(c1, gs, o),
+{
+    reveal(outs_why);
+    let n = ev_pushed(c0.streams.events, c1.streams.events);
+    if let Some(s1) = c1.streams.streams {
+        s1.lemma_rx_history();
+        let s0 = c0.streams.streams->0;
+        assert(peer_rx(s0, s1, n));
+        assert forall|i: int| 0 <= i < o.len() implies out_why(c1, gs, #[trigger] o[i]) by {
+            assert(out_why(c0, gs, o[i]));
+            if let SpecOutput::ResetStream { stream_id: x, code } = o[i] {
+                assert(s1.rx_spec(x).events == s0.rx_spec(x).events + rx_of(n, x));
+                lemma_why_more(s0.rx_spec(x).events, s1.rx_spec(x).events, gs, gs, x, code);
+            }
+            if let SpecOutput::StopSending { stream_id: x, code } = o[i] {
+                assert(s1.rx_spec(x).events == s0.rx_spec(x).events + rx_of(n, x));
+                lemma_why_more(s0.rx_spec(x).events, s1.rx_spec(x).events, gs, gs, x, code);
+            }
+        }
+    }
+}
+
+/// `lemma_outs_why_step` of one output. A connection that had no streams has none reset or stopped in them.
+pub proof fn lemma_out_why_step(c0: SpecConn, c1: SpecConn, gs: Seq<u64>, o: SpecOutput)
+    requires
+        out_why(c0, gs, o),
+        h3s_rx_step(c0, c1),
+        conn_peer_inv(c1),
+        c0.streams.streams is Some || conn_ended(c0),
+    ensures
+        out_why(c1, gs, o),
+{
+    reveal(outs_why);
+    let l = seq![o];
+    lemma_outs_why_step(c0, c1, gs, l);
+    assert(out_why(c1, gs, l[0]));
+}
+
+pub proof fn lemma_outs_kept_step(c0: SpecConn, c1: SpecConn)
+    requires
+        h3s_rx_step(c0, c1),
+        conn_peer_inv(c1),
+        c0.streams.streams is Some || conn_ended(c0),
+    ensures
+        outs_kept(c0, c1),
+{
+    reveal(outs_kept);
+    assert forall|gs: Seq<u64>, o: Seq<SpecOutput>| outs_why(c0, gs, o) implies #[trigger] outs_why(c1, gs, o) by {
+        lemma_outs_why_step(c0, c1, gs, o);
+    }
+}
+
+/// The GOAWAY we send now excludes no less than those before.
+pub proof fn lemma_why_goaway(c: SpecConn, g0: Seq<u64>, g1: Seq<u64>)
+    requires
+        h3s_why(c, g0),
+        goaways_more(g0, g1),
+        conn_peer_inv(c),
+    ensures
+        h3s_why(c, g1),
+{
+    reveal(h3s_why);
+    if let Some(s) = c.streams.streams {
+        s.lemma_rx_history();
+        assert forall|x: u64| #[trigger] why_one(s, g1, x) by {
+            assert(why_one(s, g0, x));
+            if s.reset_ours(x) {
+                let e = s.rx_spec(x).events;
+                assert(recv_events_ok(e, x));
+                lemma_why_more(e, e, g0, g1, x, s.reset_code(x)->0);
+            }
+            if let Some(k) = s.rx_spec(x).stop {
+                let e = s.rx_spec(x).events;
+                assert(recv_events_ok(e, x));
+                lemma_why_more(e, e, g0, g1, x, k);
+            }
+        }
+    }
+}
+
+/// An op that leaves the events, the resets and the stops on record: a release, a poll, or one that leaves the streams alone.
+pub proof fn lemma_why_same(c0: SpecConn, c1: SpecConn, gs: Seq<u64>)
+    requires
+        h3s_why(c0, gs),
+        match (c0.streams.streams, c1.streams.streams) {
+            (_, None) => true,
+            (Some(s0), Some(s1)) => {
+                &&& forall|x: u64| (#[trigger] s1.rx_spec(x)).events == s0.rx_spec(x).events && s1.rx_spec(x).stop == s0.rx_spec(x).stop
+                &&& forall|x: u64| #[trigger] s1.reset_ours(x) ==> s0.reset_ours(x)
+                &&& codes_kept(s0, s1)
+            },
+            (None, Some(_)) => false,
+        },
+    ensures
+        h3s_why(c1, gs),
+{
+    reveal(h3s_why);
+    if let Some(s1) = c1.streams.streams {
+        let s0 = c0.streams.streams->0;
+        assert forall|x: u64| #[trigger] why_one(s1, gs, x) by {
+            assert(s1.rx_spec(x).events == s0.rx_spec(x).events && s1.rx_spec(x).stop == s0.rx_spec(x).stop);
+            assert(why_one(s0, gs, x));
+            if s1.reset_ours(x) {
+                assert(s1.reset_rec(x) == s0.reset_rec(x));
+            }
+        }
+    }
+}
+
+/// Our reset of stream `id` with `code`, which has a reason.
+pub proof fn lemma_why_reset(c0: SpecConn, c1: SpecConn, gs: Seq<u64>, id: u64, code: u64)
+    requires
+        h3s_why(c0, gs),
+        h3s_rx_step(c0, c1),
+        conn_peer_inv(c1),
+        conn_reset_recorded(c0, c1, id, code),
+        out_why(c0, gs, SpecOutput::ResetStream { stream_id: id, code }),
+        code <= VARINT_MAX,
+        c0.streams.streams is None ==> (c1.streams.streams matches Some(s1) ==> hist_fresh(s1)),
+    ensures
+        reset_at(c1, gs, id),
+{
+    reveal(h3s_why);
+    let n = ev_pushed(c0.streams.events, c1.streams.events);
+    if let Some(s1) = c1.streams.streams {
+        s1.lemma_rx_history();
+        if let Some(s0) = c0.streams.streams {
+            assert(peer_rx(s0, s1, n));
+            let (e0, e1) = (s0.rx_spec(id).events, s1.rx_spec(id).events);
+            assert(e1 == e0 + rx_of(n, id));
+            assert(why_one(s0, gs, id));
+            if s1.reset_ours(id) {
+                lemma_why_more(e0, e1, gs, gs, id, s1.reset_code(id)->0);
+            }
+        } else {
+            assert(s1.reset_rec(id) is None);
+        }
+    }
+}
+
+/// Our stop of stream `id` with `code`, which has a reason.
+pub proof fn lemma_why_stopped(c0: SpecConn, c1: SpecConn, gs: Seq<u64>, id: u64, code: u64)
+    requires
+        h3s_why(c0, gs),
+        h3s_rx_step(c0, c1),
+        conn_peer_inv(c1),
+        conn_stop_recorded(c0, c1, id, code),
+        out_why(c0, gs, SpecOutput::StopSending { stream_id: id, code }),
+        c0.streams.streams is None ==> (c1.streams.streams matches Some(s1) ==> hist_fresh(s1)),
+    ensures
+        stop_at(c1, gs, id),
+{
+    reveal(h3s_why);
+    let n = ev_pushed(c0.streams.events, c1.streams.events);
+    if let Some(s1) = c1.streams.streams {
+        s1.lemma_rx_history();
+        if let Some(s0) = c0.streams.streams {
+            assert(peer_rx(s0, s1, n));
+            let (e0, e1) = (s0.rx_spec(id).events, s1.rx_spec(id).events);
+            assert(e1 == e0 + rx_of(n, id));
+            assert(why_one(s0, gs, id));
+            if let Some(k) = s1.rx_spec(id).stop {
+                lemma_why_more(e0, e1, gs, gs, id, k);
+            }
+        } else {
+            assert(s1.rx_spec(id).stop is None);
+        }
+    }
+}
+
+// =============================================================================
+// Where h3's resets and stops come from
+// =============================================================================
+
+/// `on_stream_data` on the batch's first event: each reset and stop it outputs has a reason in the events fed.
+pub proof fn lemma_why_data(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, bt: Seq<SpecStreamEvent>, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
+    requires
+        es is Some,
+        es->0.wf(),
+        c.streams.streams is Some ==> es == c.streams.streams,
+        bt.len() > 0,
+        bt[0] == (SpecStreamEvent::Data { id, data, fin }),
+        h3s_batch_ok(es, bt),
+        c.streams.events.len() == 0,
+        !h0.v_closed(),
+        h3s_rx_all(c, h0, es, bt, None),
+        h3_step_on_stream_data(h0, h1, id, data, fin, Seq::empty(), o1),
+        h3_refused(h0, id, data, fin, h3::conn::outs_view(o1)),
+    ensures
+        outs_why(c, h1.v_goaways(), h3::conn::outs_view(o1)),
+{
+    reveal(outs_why);
+    reveal(h3_refused);
+    reveal(h3s_rx_all);
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
+    let o = h3::conn::outs_view(o1);
+    let gs = h1.v_goaways();
+    let s = es->0;
+    s.lemma_rx_history();
+    assert(h3s_suf_one(s, bt, id));
+    lemma_rx_next(c, s, bt, id);
+    let f0 = rx_fed(c, s, bt, id);
+    let f1 = rx_fed(c, s, bt.skip(1), id);
+    assert(rx_one(c, h0, es, rx_gone(c, bt), rx_bt(bt, None, id), id));
+    assert(rx_upto(h0, s, s.rx_spec(id).events.len() - rx_left(c, bt, id), id));
+    assert(f1.last() == bt[0]);
+    assert forall|i: int| 0 <= i < o.len() implies out_why(c, gs, #[trigger] o[i]) by {
+        let t = h3_trace(h0, id, data);
+        assert(out_refused(t, id, fin, o[i]));
+        let cause = match o[i] {
+            SpecOutput::ResetStream { stream_id, code } => Some((stream_id, code)),
+            SpecOutput::StopSending { stream_id, code } => Some((stream_id, code)),
+            _ => None,
+        };
+        if let Some((stream_id, code)) = cause {
+            assert(id % 4 == 0 && stream_id == id);
+            h3::api_spec::h3_codes::lemma_req_code(t.req[id], h3::request::Phase::AwaitHeaders, Seq::empty(), fin);
+            assert(code <= VARINT_MAX);
+            let w = why_trace(f1, gs, id);
+            assert(w.req[id] == data_of(f1));
+            let live = h0.v_req_receiving(id) || (!h0.v_req_known(id) && !h3::api_spec::h3_vocab::v_rejected_id(h0, id));
+            if live {
+                if !h0.v_req_receiving(id) {
+                    assert(f0.len() == 0);
+                    assert(data_of(f0) == Seq::<u8>::empty());
+                }
+                assert(t.req[id] =~= data_of(f1));
+                assert(rfc_h3_abort(w, id, fin, code));
+            } else if h0.v_req_known(id) {
+                assert(o =~= Seq::<SpecOutput>::empty());
+            } else {
+                assert(o == h3::conn::rejected_outs(id, fin));
+                assert(rfc_h3_abort(w, id, fin, code));
+            }
+            assert(stop_why(f1, gs, id, code));
+            assert(f1.is_prefix_of(s.rx_spec(id).events));
+            assert(recv_events_ok(s.rx_spec(id).events, id));
+            lemma_why_more(f1, s.rx_spec(id).events, gs, gs, id, code);
+        }
+    }
+}
+
+/// `on_stream_reset` on the batch's first event.
+pub proof fn lemma_why_client(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, bt: Seq<SpecStreamEvent>, id: u64, code: u64, o1: Seq<Output>)
+    requires
+        es is Some,
+        es->0.wf(),
+        c.streams.streams is Some ==> es == c.streams.streams,
+        bt.len() > 0,
+        bt[0] == (SpecStreamEvent::Reset { id, code }),
+        h3s_batch_ok(es, bt),
+        c.streams.events.len() == 0,
+        !h0.v_closed(),
+        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+    ensures
+        outs_why(c, h1.v_goaways(), h3::conn::outs_view(o1)),
+{
+    reveal(outs_why);
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
+    let o = h3::conn::outs_view(o1);
+    let gs = h1.v_goaways();
+    let s = es->0;
+    s.lemma_rx_history();
+    assert(h3s_suf_one(s, bt, id));
+    lemma_rx_next(c, s, bt, id);
+    let f1 = rx_fed(c, s, bt.skip(1), id);
+    assert(f1.last() == bt[0]);
+    assert forall|i: int| 0 <= i < o.len() implies out_why(c, gs, #[trigger] o[i]) by {
+        if let SpecOutput::ResetStream { stream_id, code: k } = o[i] {
+            assert(id % 4 == 0 && stream_id == id && (k == H3_REQUEST_INCOMPLETE || k == H3_REQUEST_CANCELLED));
+            assert(reset_why(f1, gs, id, k));
+            assert(recv_events_ok(s.rx_spec(id).events, id));
+            lemma_why_more(f1, s.rx_spec(id).events, gs, gs, id, k);
+        }
+    }
+}
+
+/// A request the application may still answer may be cancelled: its head arrived.
+pub proof fn lemma_why_answerable(c: SpecConn, h: SpecH3, held: Map<u64, SpecRequest>, es: Option<Streams>, id: u64)
+    requires
+        c.streams.streams is Some ==> es == c.streams.streams,
+        es matches Some(s) ==> s.wf(),
+        h3s_held_at(h, held, None),
+        h.v_req_answerable(id),
+        !h.v_closed(),
+        id % 4 == 0,
+        h3s_rx_all(c, h, es, Seq::empty(), None),
+    ensures
+        out_why(c, h.v_goaways(), SpecOutput::ResetStream { stream_id: id, code: H3_REQUEST_CANCELLED }),
+        out_why(c, h.v_goaways(), SpecOutput::StopSending { stream_id: id, code: H3_REQUEST_CANCELLED }),
+{
+    reveal(h3s_held_at);
+    reveal(h3s_rx_all);
+    if let Some(s) = c.streams.streams {
+        s.lemma_rx_history();
+        let e = s.rx_spec(id).events;
+        let k = e.len() - rx_left(c, Seq::empty(), id);
+        assert(rx_one(c, h, es, rx_gone(c, Seq::empty()), rx_bt(Seq::empty(), None, id), id));
+        assert(rx_upto(h, s, k, id));
+        let f = e.take(k);
+        let b = h.v_req_hist(id).0;
+        assert(held.contains_key(id));
+        let d = data_of(f);
+        assert(d =~= b + d.skip(b.len() as int));
+        h3::req_head::lemma_request_head_stays(b, d.skip(b.len() as int));
+        assert(stop_why(f, h.v_goaways(), id, H3_REQUEST_CANCELLED));
+        assert(recv_events_ok(e, id));
+        lemma_why_more(f, e, h.v_goaways(), h.v_goaways(), id, H3_REQUEST_CANCELLED);
+    }
+}
+
+/// `on_stop_sending` outputs no reset and no stop.
+pub proof fn lemma_why_stop(c: SpecConn, h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+    requires
+        !h0.v_closed(),
+        h3::api_spec::h3_step::h3_step_on_stop_sending(h0, h1, id, code, Seq::empty(), o1),
+    ensures
+        outs_why(c, h1.v_goaways(), h3::conn::outs_view(o1)),
+{
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
+    lemma_why_none(c, h1.v_goaways(), h3::conn::outs_view(o1));
+}
+
+/// Outputs with no reset and no stop.
+pub proof fn lemma_why_none(c: SpecConn, gs: Seq<u64>, o: Seq<SpecOutput>)
+    requires
+        forall|i: int| 0 <= i < o.len() ==> !(#[trigger] o[i] is ResetStream || o[i] is StopSending),
+    ensures
+        outs_why(c, gs, o),
+{
+    reveal(outs_why);
+}
+
+} // verus!

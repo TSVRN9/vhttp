@@ -155,15 +155,15 @@ pub open spec fn conn_tx_kept(c0: SpecConn, c1: SpecConn) -> bool {
 }
 
 /// Every op given frames `src` that writes nothing and no FIN.
-pub proof fn lemma_tx_kept_of(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, rst: Option<u64>)
+pub proof fn lemma_tx_kept_of(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, rst: Option<u64>, out: ISet<SpecFrame>)
     requires
-        conn_hist_step(c0, c1, src, None),
+        exists|stp: Option<u64>| #[trigger] conn_hist_by(c0, c1, src, None, out, stp),
         conn_peer_step(c0, c1) || conn_peer_step_by(c0, c1, None, rst),
     ensures
         conn_tx_kept(c0, c1),
 {
     reveal(conn_tx_kept);
-    reveal(hist_step);
+    reveal(hist_by);
     reveal(peer_step);
     reveal(peer_step_by);
     let n = ev_pushed(c0.streams.events, c1.streams.events);
@@ -184,7 +184,8 @@ pub proof fn lemma_tx_kept_of(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, 
             assert(conn_tx_kept(c0, c1));
         },
         (Some(s0), Some(s1)) => {
-            assert(hist_step(s0, s1, src, None));
+            let stp = choose|stp: Option<u64>| #[trigger] conn_hist_by(c0, c1, src, None, out, stp);
+            assert(hist_by(s0, s1, src, None, out, stp));
             assert(s1.tx_hist() == s0.tx_hist());
             assert forall|x: u64| #[trigger] s0.send_reset(x) implies s1.send_reset(x) by {}
             assert(conn_tx_kept(c0, c1));
@@ -1005,7 +1006,7 @@ pub proof fn lemma_tx_reset(
         h3s_tx_all(c1, h, h3s_es_next(c0, c1, es), p1, em, bt, ex),
 {
     lemma_rx_step_of_by(c0, c1, None, Some(id));
-    lemma_tx_kept_of(c0, c1, ISet::empty(), Some(id));
+    lemma_tx_kept_of(c0, c1, ISet::empty(), Some(id), ISet::empty());
     lemma_tx_step(c0, c1, h, es, p0);
     let es1 = h3s_es_next(c0, c1, es);
     assert(h3s_tx_all(c1, h, es1, p0, em, bt, ex));
@@ -1188,7 +1189,7 @@ proof fn lemma_tx_flush_one(
         assert(pq_has(p0, id));
     }
     reveal(peer_step_by);
-    reveal(hist_step);
+    reveal(hist_by);
     match (c0.streams.streams, c1.streams.streams) {
         (Some(s0), Some(s1)) => {
             assert(s1.fin_sent(x) ==> s0.fin_sent(x) || f == Some(x));

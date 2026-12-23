@@ -663,7 +663,7 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& p.se.stream_backlog_spec() ==> p.s3.measure() < p.se.measure()
     &&& Streams::flush_ensures(p.s3, p.s4, 0) && peer_quiet(p.s3, p.s4)
     &&& Streams::reset_ensures(p.s4, p.s5, 0, 0) && peer_app(p.s4, p.s5, None, Some(0), None)
-    &&& Streams::stop_sending_ensures(p.s5, p.s6, 0, 0) && peer_quiet(p.s5, p.s6)
+    &&& Streams::stop_sending_ensures(p.s5, p.s6, 0, 0) && peer_stopped(p.s5, p.s6, 0)
 }
 
 /// What `enter_closing` and `Paths::on_recv` give of the closes' lifecycles and the datagram's path, and the recovery
@@ -811,7 +811,7 @@ proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
 {
     lemma_peer_quiet(p.s3, p.s4);
     lemma_peer_app(p.s4, p.s5, None, Some(0), None);
-    lemma_peer_quiet(p.s5, p.s6);
+    lemma_peer_stopped(p.s5, p.s6, 0);
 }
 
 /// `conn_inv` of a view whose CRYPTO state is fresh and whose streams, if any, keep the limits of `tp`.
@@ -965,11 +965,13 @@ proof fn lemma_sat_refl(z: SpecConn, s: Streams)
         s.wf(),
     ensures
         conn_peer_step(z, z),
-        forall|src: ISet<SpecFrame>| #[trigger] hist_step(s, s, src, None),
+        forall|src: ISet<SpecFrame>, stp: Option<u64>| #[trigger] hist_by(s, s, src, None, ISet::empty(), stp),
         conn_limits_kept(z, z),
 {
-    assert forall|src: ISet<SpecFrame>| #[trigger] hist_step(s, s, src, None) by {
-        lemma_hist_same(s, s, src);
+    assert forall|src: ISet<SpecFrame>, stp: Option<u64>| #[trigger] hist_by(s, s, src, None, ISet::empty(), stp) by {
+        lemma_hist_refl(s, src);
+        reveal(hist_by);
+        assert forall|x: u64| stop_moved(s.rx_spec(x).stop, (#[trigger] s.rx_spec(x)).stop, stp == Some(x)) by {}
     }
     let e = z.streams.events;
     assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
@@ -1226,6 +1228,9 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_ack_tp_spec());
     lemma_sat_refl(z, s);
+    super::unfold::lemma_unfold_v_polled(z);
+    crate::streams::lemma_frame_set_empty();
+    assert(z.v_polled() =~= Seq::<SpecFrame>::empty());
     lemma_sat_crypto(z);
     lemma_sat_open_timers(z, tp_peer);
     // QC6CUT5-R1: no probe is owed.
@@ -1412,7 +1417,7 @@ proof fn lemma_sat_open_app_b(w: SatOpen, p: SatOpenParts)
     lemma_peer_step_by(p.s3, p.s4, Seq::<SpecStreamEvent>::empty(), None, None);
     lemma_peer_quiet(p.s3, p.s4);
     lemma_peer_app(p.s4, p.s5, None, Some(0), None);
-    lemma_peer_quiet(p.s5, p.s6);
+    lemma_peer_stopped(p.s5, p.s6, 0);
     lemma_hist_empty_write(p.s3, p.s4, write_of(0, Seq::empty(), Ok(0)));
     lemma_peer_step_by(p.s5, p.s6, Seq::<SpecStreamEvent>::empty(), None, None);
 }

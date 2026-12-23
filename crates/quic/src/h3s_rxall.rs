@@ -449,7 +449,7 @@ pub proof fn lemma_rx_send(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Strea
 
 /// The batch's first event is the next of `id`'s events to feed; it ends the stream only as the last of them all, and
 /// nothing fed before it did.
-proof fn lemma_rx_next(c: SpecConn, s: Streams, bt: Seq<SpecStreamEvent>, id: u64)
+pub proof fn lemma_rx_next(c: SpecConn, s: Streams, bt: Seq<SpecStreamEvent>, id: u64)
     requires
         s.wf(),
         bt.len() > 0,

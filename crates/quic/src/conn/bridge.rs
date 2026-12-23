@@ -1862,7 +1862,8 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         Connection::poll_transmit_ensures(old, new, now, r),
         frame_poll_transmit(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
-        conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
+        conn_hist_sent(old.view_spec(), new.view_spec(), ISet::empty(), None, frame_set(new.view_spec().v_polled())),
+        frames_held(new.view_spec().v_streams_view(), new.view_spec().v_polled()),
         conn_tx_ended(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_chals_sent(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -1895,6 +1896,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_burst_live();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();
+    lemma_bridge_streams_view();
 }
 
 /// `stream_release_ensures`'s ensures over the views is `conn_step_stream_release`.
@@ -1925,6 +1927,7 @@ pub(super) proof fn lemma_step_stream_reset(old: Connection, new: Connection, id
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
         conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_reset_queued(old.view_spec(), new.view_spec(), id, code),
+        conn_reset_recorded(old.view_spec(), new.view_spec(), id, code),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
     ensures
@@ -1942,8 +1945,9 @@ pub(super) proof fn lemma_step_stream_stop_sending(old: Connection, new: Connect
         Connection::stream_stop_sending_ensures(old, new, id, code),
         frame_stream_stop_sending(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
-        conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
+        conn_hist_by(old.view_spec(), new.view_spec(), ISet::empty(), None, ISet::empty(), Some(id)),
         conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_stop_recorded(old.view_spec(), new.view_spec(), id, code),
         conn_stop_queued(old.view_spec(), new.view_spec(), id, code),
         conn_stop_kept(old.view_spec(), new.view_spec(), id),
         conn_rec_kept(old.view_spec(), new.view_spec()),

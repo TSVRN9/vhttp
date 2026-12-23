@@ -17,6 +17,8 @@ use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, 
 #[cfg(verus_keep_ghost)]
 use h3::message::SpecResponse;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use quic::h3s_whyrun::{lemma_run_why, resets_reasoned};
 use quic::aead::SpecKeyPair;
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::*;
@@ -273,9 +275,19 @@ pub proof fn lemma_reads_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
-    reveal(h3s_step_transmit);
-    lemma_rx_run_op(m.h3s.conn, new.h3s.conn, None, None, None);
+    lemma_reads_send(m.h3s, new.h3s, now, dg);
     lemma_rx_run_quiet(old.h3s.conn, m.h3s.conn, new.h3s.conn);
+}
+
+/// The glue's part of `transmit`.
+proof fn lemma_reads_send(o: quic::api_spec::h3s_view::SpecH3Server, n: quic::api_spec::h3s_view::SpecH3Server, now: u64, dg: Option<SpecOutDatagram>)
+    requires
+        h3s_step_transmit(o, n, now, dg),
+    ensures
+        conn_rx_run(o.conn, n.conn, Seq::empty()),
+{
+    reveal(h3s_step_transmit);
+    lemma_rx_run_op(o.conn, n.conn, None, None, None);
 }
 
 /// `on_timeout`: none.
@@ -506,6 +518,19 @@ pub proof fn lemma_took_step(o: SpecQuicServer, n: SpecQuicServer, fs: Seq<SpecF
     reveal(took_all);
     let c0 = choose|c0: SpecConn| c0.streams.streams is None && #[trigger] conn_rx_run(c0, o.h3s.conn, fs);
     lemma_rx_run_trans(c0, o.h3s.conn, n.h3s.conn, fs, gs);
+}
+
+/// Every RESET_STREAM an open connection sent has a reason in the frames it took and the GOAWAYs it sent.
+pub proof fn lemma_took_why(q: SpecQuicServer, fs: Seq<SpecFrame>)
+    requires
+        took_all(q, fs),
+        h3s_held_ok(q.h3s),
+    ensures
+        resets_reasoned(q.h3s, fs),
+{
+    reveal(took_all);
+    let c0 = choose|c0: SpecConn| c0.streams.streams is None && #[trigger] conn_rx_run(c0, q.h3s.conn, fs);
+    lemma_run_why(c0, q.h3s, fs);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-2.2

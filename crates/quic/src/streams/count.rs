@@ -14,6 +14,8 @@ use super::*;
 
 verus! {
 
+broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
 /// The low bits of a peer-initiated stream ID of this type (RFC 9000 §2.1): client bidirectional 0, unidirectional 2.
 pub open spec fn peer_bits(bidi: bool) -> u64 {
     if bidi {
@@ -129,6 +131,7 @@ pub open spec fn send_step(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>, fi
     &&& forall|x: u64| #[trigger] s1.fin_sent(x) ==> s0.fin_sent(x) || fin == Some(x)
     &&& forall|x: u64| #[trigger] s0.send_reset(x) ==> s1.send_reset(x)
     &&& forall|x: u64| #[trigger] s1.send_reset(x) ==> s0.send_reset(x) || rst == Some(x) || stop_in(n, x)
+    &&& forall|x: u64| #[trigger] s1.reset_ours(x) ==> s0.reset_ours(x) || rst == Some(x)
     &&& forall|x: u64| #[trigger] s1.is_removed(x) ==> (x % 4 == 0 ==> s1.send_ended(x))
     &&& stop_fresh(s0, s1, n)
 }
@@ -248,6 +251,7 @@ pub(super) open spec fn qs4_rx_kept(s0: Streams, s1: Streams) -> bool {
     &&& s1.ids.peer_limit_spec(true) == s0.ids.peer_limit_spec(true)
     &&& s1.ids.peer_limit_spec(false) == s0.ids.peer_limit_spec(false)
     &&& s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec()
+    &&& tops_kept(s0, s1)
 }
 
 /// QS-4b: an op that ends no sending part itself: the FIN records unchanged, the reset records grown only by a
@@ -256,6 +260,7 @@ pub open spec fn send_kept(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>) ->
     &&& forall|x: u64| #[trigger] s1.fin_sent(x) == s0.fin_sent(x)
     &&& forall|x: u64| #[trigger] s0.send_reset(x) ==> s1.send_reset(x)
     &&& forall|x: u64| #[trigger] s1.send_reset(x) ==> s0.send_reset(x) || stop_in(n, x)
+    &&& forall|x: u64| #[trigger] s1.reset_ours(x) ==> s0.reset_ours(x)
     &&& forall|b: bool| #[trigger] s1.peer_limit(b) >= s0.peer_limit(b)
     &&& s1.ids_spec().local_uni_limit_spec() >= s0.ids_spec().local_uni_limit_spec()
 }
@@ -1209,10 +1214,11 @@ proof fn lemma_frame_hist(
     ensures
         hist_step(s0, s1, iset![f], None),
 {
-    reveal(hist_step);
+    reveal(hist_by);
+    reveal(tops_kept);
     let src = iset![f];
     assert(src.contains(f));
-    assert forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, src) by {
+    assert forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, src) && s1.rx_spec(x).stop == s0.rx_spec(x).stop by {
         let w = s0.rx_window(x);
         let t0 = s0.rx_trace(x);
         let i0 = s0.rx_spec(x).ins;
@@ -1243,6 +1249,11 @@ proof fn lemma_frame_hist(
             } else {
                 assert(src.contains(f));
             }
+        }
+    }
+    assert(stopped_by(s0, s1, None)) by {
+        assert forall|x: u64| stop_moved(s0.rx_spec(x).stop, (#[trigger] s1.rx_spec(x)).stop, false) by {
+            assert(ins_from(s0.rx_spec(x).ins, s1.rx_spec(x).ins, x, src));
         }
     }
     assert forall|x: u64| #[trigger] s1.wrote(x) == s0.wrote(x) + write_on(None, x) by {
@@ -1368,7 +1379,7 @@ pub(super) open spec fn head_step(s0: Streams, s1: Streams, x: u64, ev0: Seq<Str
     &&& ev_appended(ev0, ev1)
     &&& s1.rx_spec(x).taken == s0.rx_spec(x).taken
     &&& s1.rx_spec(x).stop_ev == s0.rx_spec(x).stop_ev
-    &&& rx_part_same(s0.rx_spec(x), s1.rx_spec(x))
+    &&& rx_part_kept(s0.rx_spec(x), s1.rx_spec(x))
 }
 
 /// `head_step` from the entry's receiving part before (`r0`) and after (`r1`) `deliver_entry`, if it has one.
@@ -1396,7 +1407,7 @@ pub(super) proof fn lemma_head_step(
             &&& r0.rfc().events.is_prefix_of(r1.rfc().events)
             &&& r1.rfc().taken == r0.rfc().taken
             &&& r1.rfc().stop_ev == r0.rfc().stop_ev
-            &&& rx_part_same(r0.rfc(), r1.rfc())
+            &&& rx_part_kept(r0.rfc(), r1.rfc())
         },
         has || (ev1 == ev0 && s1.rx_trace(x) == s0.rx_trace(x)),
     ensures
@@ -1482,21 +1493,21 @@ pub(super) proof fn lemma_quiet_step(s0: Streams, s1: Streams)
 
 /// `stop_sending`: a local STOP_SENDING input sets the receiving part's flag and nothing else (RFC 9000 §3.5), so
 /// no receive history changes.
-pub(super) proof fn lemma_stop_step(s0: Streams, s1: Streams, id: u64)
+pub(super) proof fn lemma_stop_step(s0: Streams, s1: Streams, id: u64, code: u64)
     requires
         s1.wf(),
         qs4_kept(s0, s1),
         s1.resets == s0.resets,
         forall|j: u64| j != id ==> #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
-        s1.rx_trace(id) == s0.rx_trace(id) || s1.rx_trace(id) == s0.rx_trace(id).push(SpecRecvIn::Stop),
+        s1.rx_trace(id) == s0.rx_trace(id) || s1.rx_trace(id) == s0.rx_trace(id).push(SpecRecvIn::Stop { code }),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
     ensures
-        peer_quiet(s0, s1),
+        peer_stopped(s0, s1, id),
 {
-    reveal(peer_quiet);
-    lemma_recv_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop);
-    lemma_credited_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop);
-    lemma_stop_ev_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop);
+    reveal(peer_stopped);
+    lemma_recv_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop { code });
+    lemma_credited_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop { code });
+    lemma_stop_ev_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop { code });
     assert forall|j: u64| #[trigger] s1.rx_spec(j).events == s0.rx_spec(j).events && s1.rx_spec(j).taken
         == s0.rx_spec(j).taken && s1.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev by {
         assert(s1.rx_window(j) == s0.rx_window(j));
@@ -1504,11 +1515,36 @@ pub(super) proof fn lemma_stop_step(s0: Streams, s1: Streams, id: u64)
     lemma_records_same(s0, s1, Seq::<SpecStreamEvent>::empty());
     lemma_stop_fresh_none(s0, s1, Seq::<SpecStreamEvent>::empty());
     lemma_peer_step_quiet(s0, s1, Seq::<SpecStreamEvent>::empty());
-    lemma_ins_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop);
-    assert forall|j: u64| rx_part_same(s0.rx_spec(j), #[trigger] s1.rx_spec(j)) by {
+    lemma_ins_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop { code });
+    assert forall|j: u64| rx_part_same(s0.rx_spec(j), #[trigger] s1.rx_spec(j)) && stop_moved(s0.rx_spec(j).stop, s1.rx_spec(j).stop, Some(id)
+        == Some(j)) by {
         assert(s1.rx_window(j) == s0.rx_window(j));
     }
-    lemma_hist_same(s0, s1, ISet::empty());
+    lemma_hist_stop(s0, s1, ISet::empty(), Some(id));
+}
+
+/// `peer_quiet` of `stop_sending`, which may stop reading stream `id`.
+#[verifier::opaque]
+pub open spec fn peer_stopped(s0: Streams, s1: Streams, id: u64) -> bool {
+    peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()) && peer_limits_kept(s0, s1) && hist_by(
+        s0,
+        s1,
+        ISet::empty(),
+        None,
+        ISet::empty(),
+        Some(id),
+    )
+}
+
+pub proof fn lemma_peer_stopped(s0: Streams, s1: Streams, id: u64)
+    requires
+        peer_stopped(s0, s1, id),
+    ensures
+        peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
+        peer_limits_kept(s0, s1),
+        hist_by(s0, s1, ISet::empty(), None, ISet::empty(), Some(id)),
+{
+    reveal(peer_stopped);
 }
 
 /// A step that appends nothing and keeps the peer limits (the ACK, loss and application ops), as one opaque fact so
@@ -1587,7 +1623,8 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
         s0.fins@.fins.subset_of(s1.fins@.fins),
         forall|x: u64| #[trigger] s1.fins@.fins.contains(x) ==> s0.fins@.fins.contains(x) || fin == Some(x),
-        forall|x: u64| #[trigger] s0.resets@.contains_key(x) ==> s1.resets@.contains_key(x),
+        codes_kept(s0, s1),
+        stops_from(s0, s1, ISet::empty()),
         forall|x: u64| #[trigger] s1.resets@.contains_key(x) ==> s0.resets@.contains_key(x) || rst == Some(x),
         s1.released == s0.released,
         forall|x: u64| #[trigger] s1.wrote(x) == s0.wrote(x) + write_on(w, x),
@@ -1612,6 +1649,9 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
     }
     assert forall|x: u64| #[trigger] s0.fin_sent(x) implies s1.fin_sent(x) by {
         assert(s0.fins@.fins.contains(x));
+    }
+    assert forall|x: u64| #[trigger] s0.send_reset(x) implies s1.send_reset(x) by {
+        assert(s0.reset_code(x) is Some && s1.reset_code(x) == s0.reset_code(x));
     }
 }
 

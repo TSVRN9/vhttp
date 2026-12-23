@@ -4,6 +4,8 @@ use crate::api::conn::allowed_stream_write_err;
 
 verus! {
 
+broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
 impl Streams {
     /// How many more bytes `write` accepts on stream `id`: the most `d` that keeps the send queues'
     /// reservations within `MAX_SEND_BUFFER` (`id`'s part's `room_spec`, the other parts' reservations
@@ -100,7 +102,7 @@ impl Streams {
             }) + data@ && q.fin_written_spec() == fin,
             None => false,
         }
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         // D10 (b): no flight changes, a new part's included (re-review F2, F3).
@@ -115,16 +117,16 @@ impl Streams {
         &&& !new.failed_spec()
         &&& new.tx_held() <= old.tx_held()
         &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
-        &&& new.reset_code(id) == match old.tx_part(id) {
+        &&& new.reset_rec(id) == match old.tx_part(id) {
             Some(p) => if p.state() is Ready || p.state() is Send || p.state() is DataSent {
-                Some(code)
+                Some((code, true))
             } else {
-                old.reset_code(id)
+                old.reset_rec(id)
             },
-            None => old.reset_code(id),
+            None => old.reset_rec(id),
         }
         &&& forall|j: u64|
-            j != id ==> #[trigger] new.reset_code(j) == old.reset_code(j)
+            j != id ==> #[trigger] new.reset_rec(j) == old.reset_rec(j)
         //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
         //# From any state that is one of "Ready", "Send", or "Data Sent", an
         //# application can signal that it wishes to abandon transmission of
@@ -221,7 +223,7 @@ impl Streams {
                 if enq {
                     self.q.push(id);
                 }
-                self.resets = Ghost(self.resets@.insert(id, code));
+                self.resets = Ghost(self.resets@.insert(id, (code, true)));
                 proof {
                     assert(self.entries@ == s0.entries@.update(i as int, ne));
                     assert(ne.recv == s0.entries@[i as int].recv);
@@ -234,6 +236,12 @@ impl Streams {
                         lemma_part_other(s0, *self, i as int, j);
                     }
                     assert(self.send_reset(id));
+                    assert(codes_kept(s0, *self)) by {
+                        lemma_send_pre(s0, i as int);
+                        e0.send->0.lemma_wf();
+                        assert(s0.reset_rec(id) is None);
+                    }
+                    lemma_tops_swap(s0, *self, i as int);
                     lemma_reset_measure(s0, *self, i as int, ne, enq);
                     lemma_part_at(*self, i as int);
                 }
@@ -264,7 +272,7 @@ impl Streams {
         &&& forall|j: u64| #[trigger] new.tx_flight(j) == old.tx_flight(j)
         &&& tx_kept_but(old, new, None)
         &&& forall|j: u64| #[trigger] new.send_room_spec(j) == old.send_room_spec(j)
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         &&& new.measure() == old.measure()
@@ -403,7 +411,7 @@ impl Streams {
         &&& new.tx_held() <= old.tx_held()
         &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
         &&& forall|j: u64| j != id ==> #[trigger] new.rx_trace(j) == old.rx_trace(j)
-        &&& new.rx_trace(id) == old.rx_trace(id) || new.rx_trace(id) == old.rx_trace(id).push(SpecRecvIn::Stop)
+        &&& new.rx_trace(id) == old.rx_trace(id) || new.rx_trace(id) == old.rx_trace(id).push(SpecRecvIn::Stop { code })
         // Only while data may still arrive (Recv or Size Known; `RecvStream::stop`, §3.5).
         &&& old.rx_live(id) && (old.rx_spec(id).state is Recv || old.rx_spec(id).state is SizeKnown)
             ==> new.rx_spec(id).stopped
@@ -414,10 +422,12 @@ impl Streams {
         // ruling RSF-R1: the first stop while data may still arrive pends STOP_SENDING with `code`.
         &&& old.rx_live(id) && (old.rx_spec(id).state is Recv || old.rx_spec(id).state is SizeKnown)
             && !old.rx_spec(id).stopped ==> new.stop_pending(id) == Some(code)
+        // The code on record is the first stop's.
+        &&& new.rx_spec(id).stop == old.rx_spec(id).stop || old.rx_spec(id).stop is None && new.rx_spec(id).stop == Some(code)
         // ruling RSF-R2: no stream's RESET_STREAM is lost, and no other stream's STOP_SENDING.
         &&& forall|j: u64| #[trigger] new.reset_pending(j) == old.reset_pending(j)
         &&& forall|j: u64| j != id ==> #[trigger] new.stop_pending(j) == old.stop_pending(j)
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         &&& forall|j: u64| #[trigger] new.tx_flight(j) == old.tx_flight(j)
         &&& tx_kept_but(old, new, None)
@@ -436,8 +446,8 @@ impl Streams {
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_quiet(*old(self), *final(self)),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept; no other stream is stopped.
+            peer_stopped(*old(self), *final(self), id),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -453,7 +463,7 @@ impl Streams {
         } else {
             proof {
                 lemma_kept_of_flights(s0, *self);
-                lemma_stop_step(s0, *self, id);
+                lemma_stop_step(s0, *self, id, code);
             }
         }
     }
@@ -471,8 +481,8 @@ impl Streams {
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_quiet(*old(self), *final(self)),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept; no other stream is stopped.
+            peer_stopped(*old(self), *final(self), id),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -491,7 +501,7 @@ impl Streams {
             if let Some(mut r) = e.recv.take() {
                 let _ = r.stop(code);
                 proof {
-                    lemma_ctl(e0.recv->0, r, SpecRecvIn::Stop);
+                    lemma_ctl(e0.recv->0, r, SpecRecvIn::Stop { code });
                 }
                 self.rtr = Ghost(self.rtr@.insert(id, r.trace()));
                 e.recv = Some(r);
@@ -506,6 +516,9 @@ impl Streams {
                 lemma_rx_part_at(*self, i as int);
                 lemma_swap_pending(s0, *self, i as int);
                 assert(s0.rx_spec(id) == e0.recv->0.rfc());
+                assert(self.rx_spec(id) == ne.recv->0.rfc());
+                e0.recv->0.lemma_wf();
+                ne.recv->0.lemma_wf();
                 assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
                     if j != id {
                         lemma_part_other(s0, *self, i as int, j);
@@ -525,7 +538,7 @@ impl Streams {
             lemma_kept_of_flights(s0, *self);
         }
         proof {
-            lemma_stop_step(s0, *self, id);
+            lemma_stop_step(s0, *self, id, code);
         }
     }
 }
@@ -578,7 +591,7 @@ impl Streams {
         }
         proof {
             assert forall|x: u64| #[trigger] self.resets@.contains_key(x) == s0.resets@.contains_key(x) by {
-                assert(self.reset_code(x) == s0.reset_code(x));
+                assert(self.reset_rec(x) == s0.reset_rec(x));
             }
             let ghost w = if r is Ok { Some((id, data@)) } else { None };
             assert forall|x: u64| #[trigger] self.wrote(x) == s0.wrote(x) + write_on(w, x) by {
@@ -628,7 +641,7 @@ impl Streams {
                     }) + data@ && q.fin_written_spec() == fin,
                     None => false,
                 }
-                &&& forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j)
+                &&& forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j)
                 &&& forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j)
                 &&& forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j)
                 &&& forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j)
@@ -722,7 +735,7 @@ impl Streams {
                 None => false,
             },
             old(self).tx_part(id) is None,
-            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
+            forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
@@ -852,7 +865,7 @@ impl Streams {
                 if enq {
                     self.q.push(id);
                 }
-                self.resets = Ghost(self.resets@.insert(id, code));
+                self.resets = Ghost(self.resets@.insert(id, (code, true)));
                 proof {
                     assert(self.entries@ == s0.entries@.update(i as int, ne));
                     assert(ne.recv == s0.entries@[i as int].recv);
@@ -865,6 +878,12 @@ impl Streams {
                         lemma_part_other(s0, *self, i as int, j);
                     }
                     assert(self.send_reset(id));
+                    assert(codes_kept(s0, *self)) by {
+                        lemma_send_pre(s0, i as int);
+                        e0.send->0.lemma_wf();
+                        assert(s0.reset_rec(id) is None);
+                    }
+                    lemma_tops_swap(s0, *self, i as int);
                     lemma_reset_measure(s0, *self, i as int, ne, enq);
                     lemma_part_at(*self, i as int);
                 }

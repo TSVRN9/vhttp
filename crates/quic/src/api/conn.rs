@@ -1124,6 +1124,8 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
     let (fr, Ghost(_cf)) = s.on_frame(&f, &mut ev);
     let ghost s1 = s;
     proof {
+        crate::streams::lemma_wf_tops(s0);
+        crate::streams::lemma_wf_recv(s0);
         assert(ev0 =~= Seq::<StreamEvent>::empty());
         lemma_sat_open_frame(s0, s1, f@, ev0, ev@, fr);
     }
@@ -1144,7 +1146,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
             ));
             crate::streams::lemma_peer_step_refl(s, ev_pushed(evb0, evb@));
             crate::streams::lemma_ev_load_none(evb0);
-            crate::streams::lemma_hist_same(s, s, ISet::empty());
+            crate::streams::lemma_hist_refl(s, ISet::empty());
         }
     }
     let ghost s3 = s;

@@ -47,7 +47,8 @@ impl Connection {
             conn_stop_kept(old(self).view_spec(), final(self).view_spec(), id),
             // QS-4b (G1): the streams take a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
-            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
+            conn_hist_by(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None, ISet::empty(), Some(id)),
+            conn_stop_recorded(old(self).view_spec(), final(self).view_spec(), id, code),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -55,7 +56,7 @@ impl Connection {
             let ghost o = *self;
             self.stream_stop_sending_body(id, code);
             proof {
-                Connection::lemma_conn_quiet(o, *self);
+                Connection::lemma_conn_stopped(o, *self, id);
             }
         };
         proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
@@ -77,7 +78,8 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
-            Connection::streams_quiet(*old(self), *final(self)),
+            Connection::streams_stopped(*old(self), *final(self), id),
+            conn_stop_recorded(old(self).view_spec(), final(self).view_spec(), id, code),
             conn_stop_queued(old(self).view_spec(), final(self).view_spec(), id, code),
             conn_stop_kept(old(self).view_spec(), final(self).view_spec(), id),
     {
@@ -88,7 +90,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
-            Connection::lemma_ev_quiet(o, *self);
+            Connection::lemma_ev_stopped(o, *self, id);
             self.lemma_keeps_streams(o);
         }
     }
@@ -476,6 +478,7 @@ impl Connection {
             Self::stream_reset_ensures(*old(self), *final(self), id, code),
             // ruling RSF-R1: RESET_STREAM with `code` pending (RFC 9000 §19.4).
             conn_reset_queued(old(self).view_spec(), final(self).view_spec(), id, code),
+            conn_reset_recorded(old(self).view_spec(), final(self).view_spec(), id, code),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
             // QS-4b (G1): the streams take a step that may end `id`'s sending part by our reset (`conn_peer_step_by`),
             // the peer limits kept.
@@ -517,6 +520,7 @@ impl Connection {
             Connection::streams_app(*old(self), *final(self), None, Some(id), None),
             Connection::rs_kept(*old(self), *final(self)),
             conn_reset_queued(old(self).view_spec(), final(self).view_spec(), id, code),
+            conn_reset_recorded(old(self).view_spec(), final(self).view_spec(), id, code),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;

@@ -2,6 +2,7 @@
 //! the first bytes, in order, that the STREAM frames of the packets it processed carry. The frames are those the run itself
 //! names: of the packets the connection's keys open in the datagrams dispatched to it, since the one that made it
 //! (`unit_took`, `made_took`); no other unit gives a connection a frame. quictls proves each call's step (`qsg::reads`).
+//! The same frames say why each RESET_STREAM and STOP_SENDING was sent (`resets_reasoned`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -14,6 +15,8 @@ use quic::api_spec::conn_api::route_spec;
 use quic::h3_server_api::h3s_held_ok;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_rxall::h3s_read;
+#[cfg(verus_keep_ghost)]
+use quic::h3s_whyrun::resets_reasoned;
 #[cfg(verus_keep_ghost)]
 use quic::reassembly::{rfc_contiguous, rfc_prefix, rfc_received};
 #[cfg(verus_keep_ghost)]
@@ -112,6 +115,8 @@ pub open spec fn slot_reads(run: Seq<SpecServer>, c: ConnId, gs: Seq<Seq<SpecFra
     run[k].slots.contains_key(c) ==> {
         &&& took_all(run[k].slots[c].q, took_since(run, c, gs, k as nat))
         &&& conn_read(run[k].slots[c].q, took_since(run, c, gs, k as nat))
+        // RFC 9000 §3.5, RFC 9114 §4.1, §4.1.1: each RESET_STREAM it has sent, it had a reason for.
+        &&& resets_reasoned(run[k].slots[c].q.h3s, took_since(run, c, gs, k as nat))
     }
 }
 
@@ -609,6 +614,7 @@ proof fn lemma_push_reads(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: 
             }
             assert(took_all(new.slots[c].q, took_since(run2, c, gs2, k as nat)));
             lemma_conn_read(new.slots[c].q, took_since(run2, c, gs2, k as nat));
+            lemma_took_why(new.slots[c].q, took_since(run2, c, gs2, k as nat));
         }
     }
 }

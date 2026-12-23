@@ -15,6 +15,10 @@ use vstd::prelude::*;
 use crate::api_spec::conn_view::SpecConn;
 use crate::api_spec::h3s_view::SpecPending;
 #[cfg(verus_keep_ghost)]
+use crate::h3s_resets::{lemma_resets_kept, resets_ok};
+#[cfg(verus_keep_ghost)]
+use crate::h3s_why::{h3s_why, lemma_why_same};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::h3s_view::h3s_pending_bytes;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{conn_peer_inv, conn_poll_step, conn_release_step};
@@ -549,7 +553,17 @@ pub proof fn lemma_g_same(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
             ans_ok(c0, h, es, bt, em, hd) ==> #[trigger] ans_ok(c1, h, es, bt, em, hd),
         forall|em: Emitted, bt: Seq<SpecStreamEvent>, ex: Option<u64>|
             h3s_tx_all(c0, h, es, p, em, bt, ex) ==> #[trigger] h3s_tx_all(c1, h, es, p, em, bt, ex),
+        // The resets on record (`crate::h3s_resets`).
+        resets_ok(c0) && c1.v_out_log() == c0.v_out_log() && (c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open) ==> resets_ok(c1),
+        // Why each stream of ours was reset (`crate::h3s_why`).
+        forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
 {
+    assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
+        lemma_why_same(c0, c1, gs);
+    }
+    if resets_ok(c0) && c1.v_out_log() == c0.v_out_log() && (c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open) {
+        lemma_resets_kept(c0, c1);
+    }
     crate::h3s_ans::lemma_ans_same(c0, c1, es);
     assert forall|bt: Seq<SpecStreamEvent>, em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
         ans_ok(c0, h, es, bt, em, hd) implies #[trigger] ans_ok(c1, h, es, bt, em, hd) by {
@@ -586,7 +600,17 @@ pub proof fn lemma_g_clear(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
             h3s_tx_all(c0, h, es, p, em, bt, ex) ==> #[trigger] h3s_tx_all(c1, h, es, p, em, bt, ex),
         forall|em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
             ans_ok(c0, h, es, Seq::empty(), em, hd) ==> #[trigger] ans_ok(c1, h, es, Seq::empty(), em, hd),
+        // The resets on record (`crate::h3s_resets`).
+        resets_ok(c0) && c1.v_out_log() == c0.v_out_log() && (c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open) ==> resets_ok(c1),
+        // Why each stream of ours was reset (`crate::h3s_why`).
+        forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
 {
+    assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
+        lemma_why_same(c0, c1, gs);
+    }
+    if resets_ok(c0) && c1.v_out_log() == c0.v_out_log() && (c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open) {
+        lemma_resets_kept(c0, c1);
+    }
     assert forall|em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
         ans_ok(c0, h, es, Seq::empty(), em, hd) implies #[trigger] ans_ok(c1, h, es, Seq::empty(), em, hd) by {
         crate::h3s_ans::lemma_ans_clear(c0, c1, h, es, em, hd);

@@ -956,6 +956,7 @@ impl Connection {
     )
         requires
             old(self).wf(),
+            no_stream(old(self).polled@),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, left as nat, room),
             old(bud).n() >= c_tx_poll(left as nat),
         ensures
@@ -1005,12 +1006,25 @@ impl Connection {
             if old(self).streams is Some {
                 Connection::lemma_stream_poll(*old(self), *self, out0, fs@, np);
             }
-            Connection::lemma_ev_tx(*old(self), *self);
-            Connection::lemma_stx_writes(*old(self), *self);
             lemma_polled_written(old(self).streams, out0, fs@);
         }
         self.pend = Ghost(np);
         let ghost p = self.polled@ + frames_view(fs@).skip(out0.len() as int);
+        proof {
+            let n = Connection { polled: Ghost(p), ..*self };
+            assert(p.subrange(0, self.polled@.len() as int) =~= self.polled@);
+            assert(p.skip(self.polled@.len() as int) =~= frames_view(fs@.skip(out0.len() as int)));
+            assert forall|i: int| 0 <= i < p.len() implies frame_held(n.streams, #[trigger] p[i]) by {
+                if i < self.polled@.len() {
+                    assert(p[i] == self.polled@[i]);
+                } else if let Some(s) = n.streams {
+                    let k = i - self.polled@.len();
+                    assert(tx_ok(s, (fs@.skip(out0.len() as int)[k])@));
+                }
+            }
+            Connection::lemma_ev_tx(*old(self), n);
+            Connection::lemma_stx_writes(*old(self), n);
+        }
         proof {
             assert forall|x: SpecFrame| self.polled@.contains(x) implies p.contains(x) by {
                 let i = choose|i: int| 0 <= i < self.polled@.len() && self.polled@[i] == x;
@@ -1093,6 +1107,7 @@ impl Connection {
             old(self).wf(),
             old(self).phase_spec() is Open,
             old(self).polled@.len() == 0,
+            no_stream(frames_view(old(fs)@)),
             room <= MAX_DATAGRAM,
             tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, left as nat, room),
             old(bud).n() >= c_tx_fr(k),
@@ -1133,6 +1148,9 @@ impl Connection {
                 self.stream_frames_b(left, fs, Ghost(base), Ghost(room), Tracked(bud));
                 proof {
                     Connection::lemma_stx_trans(*old(self), c1, *self);
+                    assert forall|j: int| base <= j < mid.len() implies !tx_data(#[trigger] frames_view(fs@)[j]) by {
+                        assert(frames_view(fs@)[j] == frames_view(mid)[j]);
+                    }
                     lemma_in_tail(frames_view(fs@), mid.len() as int, base);
                     let (v, t) = (frames_view(fs@), frames_view(fs@).skip(mid.len() as int));
                     assert forall|i: int| 0 <= i < self.polled@.len() implies frame_from(v, #[trigger] self.polled@[i], base) by {
@@ -1142,6 +1160,10 @@ impl Connection {
                         } else {
                             assert(self.polled@[i] == t[i - c1.polled@.len()]);
                         }
+                    }
+                    assert forall|j: int| base <= j < v.len() && tx_data(#[trigger] v[j]) implies self.polled@.contains(v[j]) by {
+                        let i = choose|i: int| 0 <= i < t.len() && t[i] == v[j];
+                        assert(self.polled@[c1.polled@.len() + i] == v[j]);
                     }
                     assert(fs@.len() == n ==> fs@ == mid);
                     lemma_tracks_trans(f0, frames_view(mid), frames_view(fs@), old(self).pend@.o, old(self).pend@.o, self.pend@.o);

@@ -6,6 +6,8 @@ use super::*;
 
 verus! {
 
+broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
 /// The most `on_polled_b` charges: the lookup, the entry read, the take's two descents (take the entry, put it back),
 /// then `gc`'s (its own entry read and the removal).
 pub open spec fn c_polled() -> nat {
@@ -150,7 +152,7 @@ proof fn lemma_poll_post(s0: Streams, s2: Streams, e: SpecStreamEvent)
     ensures
         poll_step(s0, s2, e),
 {
-    assert forall|x: u64| rx_part_same(s0.rx_spec(x), #[trigger] s2.rx_spec(x)) by {
+    assert forall|x: u64| rx_part_kept(s0.rx_spec(x), #[trigger] s2.rx_spec(x)) by {
         assert(rx_same_but_take(s0.rx_spec(x), s2.rx_spec(x)));
     }
     lemma_hist_same(s0, s2, ISet::empty());
@@ -272,6 +274,7 @@ proof fn lemma_take_step(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, en
         s1.rx_spec(ne.id) == ne.recv->0.rfc(),
         s0.rx_spec(ne.id) == s0.entries@[i].recv->0.rfc(),
         s1.n_entries() == s0.n_entries(),
+        tops_kept(s0, s1),
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -307,6 +310,8 @@ proof fn lemma_take_step(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, en
     assert(wf_flow(t, s1.ids, s1.conn_recv, s1.conn_send, s1.conn_counted, s1.gone@, s1.tx_gone@));
     assert(wf_send_buf(t));
     lemma_take_measure(s0, s1, i, ne, k, enq, stop);
+    lemma_part_at(s0, i);
+    crate::streams::hist::lemma_tops_swap(s0, s1, i);
 }
 
 /// The take's credit fits the connection's limit: what is returned is at most what was counted.
@@ -374,6 +379,7 @@ spec fn take_post(s0: Streams, s1: Streams, i: int, ne: Entry, stop: bool) -> bo
     &&& s1 == (Streams { entries: s1.entries, rtr: s1.rtr, conn_recv: s1.conn_recv, q: s1.q, ..s0 })
     &&& s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec()
     &&& s1.measure() <= s0.measure()
+    &&& tops_kept(s0, s1)
     &&& forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j)
     &&& s1.entries@.len() == s0.entries@.len()
     &&& s1.entries@[i].id == s0.entries@[i].id
@@ -401,6 +407,7 @@ proof fn lemma_take_facts(s0: Streams, s1: Streams, s2: Streams, e: SpecStreamEv
         s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec(),
         s1 == (Streams { entries: s1.entries, rtr: s1.rtr, conn_recv: s1.conn_recv, q: s1.q, ..s0 }),
         s1.measure() <= s0.measure(),
+        tops_kept(s0, s1),
         forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
         s2.same_traces(s1),
         s2.resets == s1.resets,

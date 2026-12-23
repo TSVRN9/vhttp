@@ -397,15 +397,26 @@ impl Connection {
             Connection::streams_quiet(o, m),
             Connection::tx_ended(o, m),
         ensures
-            Connection::streams_tx(o, m),
+            Connection::streams_tx(Connection::unpolled(o), Connection::unpolled(m)),
     {
+        let e = Seq::<SpecFrame>::empty();
+        lemma_frame_set_empty();
+        assert(e.skip(0) =~= e && e.subrange(0, 0) =~= e);
+        let u = Connection::unpolled(m);
+        assert(Connection::tx_ended(o, u)) by {
+            reveal(Connection::pn_out);
+            Connection::lemma_unpolled_ended(m, m);
+            assert forall|k: PacketKind| #[trigger] u.live(k) == m.live(k) && u.pn_spent(k) == m.pn_spent(k) by {}
+            assert forall|k: PacketKind| #[trigger] m.live(k) == u.live(k) && u.pn_spent(k) == m.pn_spent(k) by {}
+        }
+        Connection::lemma_unpolled_ended(o, u);
         reveal(parts::wf_streams);
         assert(o.wf_streams());
         if let Some(s0) = o.streams {
             let s1 = m.streams->0;
             if s1 == s0 {
                 lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
-                lemma_hist_same(s0, s0, ISet::empty());
+                lemma_hist_refl(s0, ISet::empty());
             } else {
                 lemma_peer_quiet(s0, s1);
             }
@@ -423,10 +434,10 @@ impl Connection {
             Connection::streams_quiet(o, m),
             rs_freed(o.rs, m.rs),
             Connection::poll_transmit_ensures(m, n, now, r),
-            Connection::streams_tx(m, n),
+            Connection::streams_tx(Connection::unpolled(m), n),
         ensures
             Connection::poll_transmit_ensures(o, n, now, r),
-            Connection::streams_tx(o, n),
+            Connection::streams_tx(Connection::unpolled(o), n),
     {
         Connection::lemma_rec_pump_frame(o, m);
         Connection::lemma_crypto_kept_trans(o, m, n);
@@ -434,7 +445,7 @@ impl Connection {
         Connection::lemma_pns_sent(m, o);
         lemma_rec_left_same(o.rs.view(), m.rs.view());
         Connection::lemma_quiet_stx(o, m);
-        Connection::lemma_stx_writes(o, m);
+        Connection::lemma_stx_writes(Connection::unpolled(o), Connection::unpolled(m));
         assert(m.poll_left() == o.poll_left());
         assert forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k) by {}
         if let Some(d) = r {
@@ -457,7 +468,7 @@ impl Connection {
         assert(now < u64::MAX && o.timers_later(now) ==> n.timers_later(now));
         assert(n.crypto_kept(o));
         assert(drained_kept(n, o));
-        Connection::lemma_stx_trans(o, m, n);
+        Connection::lemma_stx_trans(Connection::unpolled(o), Connection::unpolled(m), n);
     }
 }
 

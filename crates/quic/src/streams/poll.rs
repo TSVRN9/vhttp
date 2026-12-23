@@ -4,6 +4,43 @@ use crate::avl;
 
 verus! {
 
+broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
+/// `poll_frames_b`'s three rounds joined: the control frames, then the two laps.
+proof fn lemma_poll_joined(
+    s0: Streams,
+    sm: Streams,
+    sa: Streams,
+    s: Streams,
+    pre: Seq<Frame>,
+    om: Seq<Frame>,
+    oa: Seq<Frame>,
+    out: Seq<Frame>,
+)
+    requires
+        pre.len() <= om.len() <= oa.len() <= out.len(),
+        om.subrange(0, pre.len() as int) == pre,
+        oa.subrange(0, om.len() as int) == om,
+        out.subrange(0, oa.len() as int) == oa,
+        tx_gained(s0, sm, frames_view(om.skip(pre.len() as int))),
+        tx_gained(sm, sa, frames_view(oa.skip(om.len() as int))),
+        tx_gained(sa, s, frames_view(out.skip(oa.len() as int))),
+    ensures
+        tx_gained(s0, s, frames_view(out.skip(pre.len() as int))),
+{
+    lemma_skip_split(om, oa, out);
+    lemma_tx_gained_trans(sm, sa, s, frames_view(oa.skip(om.len() as int)), frames_view(out.skip(oa.len() as int)));
+    assert(out.subrange(0, om.len() as int) == om) by {
+        assert forall|i: int| 0 <= i < om.len() implies out[i] == om[i] by {
+            assert(out.subrange(0, oa.len() as int)[i] == oa[i]);
+            assert(oa.subrange(0, om.len() as int)[i] == om[i]);
+        }
+        assert(out.subrange(0, om.len() as int) =~= om);
+    }
+    lemma_skip_split(pre, om, out);
+    lemma_tx_gained_trans(s0, sm, s, frames_view(om.skip(pre.len() as int)), frames_view(out.skip(om.len() as int)));
+}
+
 impl Streams {
     /// `poll_frames`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
     pub open spec fn poll_frames_ensures(old: Streams, new: Streams, budget: usize, old_out: Seq<Frame>, new_out: Seq<Frame>) -> bool {
@@ -24,7 +61,7 @@ impl Streams {
         })
         &&& new.conn_send_spec().used_spec() == new.tx_sent()
             <= new.conn_send_spec().max_spec()
-        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         &&& forall|j: u64| #[trigger] new.rx_spec(j).events == old.rx_spec(j).events
         // D10 (b): each stream's flight gains exactly the pieces of the STREAM frames returned for it.
@@ -52,7 +89,7 @@ impl Streams {
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
             // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
             peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-            hist_quiet(*old(self), *final(self)),
+            hist_sent(*old(self), *final(self), ISet::empty(), None, frame_set(frames_view(final(out)@.skip(old(out)@.len() as int)))),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -74,13 +111,13 @@ impl Streams {
         }
         self.poll_streams(&mut room, out, Ghost(s0), Ghost(pre), Ghost(b));
         proof {
-            lemma_poll_post(s0, *self, pre, b, out@, room);
             lemma_skip_split(pre, om, out@);
             lemma_tx_gained_trans(s0, sm, *self, frames_view(om.skip(pre.len() as int)), frames_view(
                 out@.skip(om.len() as int),
             ));
+            lemma_poll_post(s0, *self, pre, b, out@, room);
             assert forall|j: u64| #[trigger] self.send_reset(j) == s0.send_reset(j) by {
-                assert(self.reset_code(j) == s0.reset_code(j));
+                assert(self.reset_rec(j) == s0.reset_rec(j));
             }
         }
         proof {
@@ -186,7 +223,7 @@ impl Streams {
                 proof {
                     let p = self.entries@[i as int].send->0;
                     p.lemma_wf();
-                    assert(self.resets@.contains_key(id) && self.resets@[id] == code);
+                    assert(self.resets@.contains_key(id) && self.resets@[id].0 == code);
                     lemma_part_at(*self, i as int);
                 }
                 let ghost oo = out@;
@@ -330,6 +367,8 @@ impl Streams {
             if let Some(code) = ps {
                 proof {
                     self.entries@[i as int].recv->0.lemma_wf();
+                    lemma_rx_part_at(*self, i as int);
+                    assert(rx_part_kept(s0.rx_spec(id), self.rx_spec(id)));
                 }
                 let ghost oo = out@;
                 if emit(
@@ -411,7 +450,7 @@ impl Streams {
             let ghost inp = if op == 1 {
                 SpecRecvIn::Credit { limit: r0.pending_credit_spec()->0 as nat }
             } else {
-                SpecRecvIn::Stop
+                SpecRecvIn::Stop { code: 0 }
             };
             if op == 0 {
                 r.commit_stop();
@@ -809,7 +848,8 @@ impl Streams {
             lemma_swap_kept(s0, s1, *self, i as int, ne);
             lemma_tx_grows(s1, *self, i as int, pre.len() as int, o0);
             lemma_part_at(*self, i as int);
-            lemma_out_tx_stream(*self, pre.len() as int, o0, out@, id);
+            lemma_out_tx_stream(*self, pre.len() as int, o0, out@, id, e0.send->0.sent_end_spec());
+            lemma_streamed_top(out@, o0.len() as int, id, e0.send->0.sent_end_spec(), ne.send->0.sent_end_spec());
             lemma_same_rx_limits(s1, *self, id);
             lemma_credit_tx_other(s0, s1, *self, pre.len() as int, o0, out@);
             lemma_tx_gained_at(s1, *self, i as int, ne, frames_view(out@.skip(o0.len() as int)));
@@ -873,7 +913,7 @@ impl Streams {
             let ghost inp = if op == 1 {
                 SpecRecvIn::Credit { limit: r0.pending_credit_spec()->0 as nat }
             } else {
-                SpecRecvIn::Stop
+                SpecRecvIn::Stop { code: 0 }
             };
             if op == 0 {
                 r.commit_stop();
@@ -1293,7 +1333,7 @@ fn poll_stream_b(
         out_ok(s0, pre, budget, final(out)@, *final(room)),
         final(out)@.len() >= old(out)@.len(),
         final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
-        streamed(final(out)@, old(out)@.len() as int, id, final(p).sent_end_spec()),
+        streamed(final(out)@, old(out)@.len() as int, id, old(p).sent_end_spec(), final(p).sent_end_spec()),
         gained(old(p).flight_spec(), final(p).flight_spec(), frames_view(final(out)@.skip(old(out)@.len() as int)), id),
         *final(room) <= *old(room),
         old(bud).n() - final(bud).n() <= c_poll_it() + (c_poll_it() + 1) * (*old(room) - *final(room)),
@@ -1345,7 +1385,7 @@ fn poll_stream_b(
             p.held_spec() <= p0.held_spec(),
             out@.len() >= o0.len(),
             out@.subrange(0, o0.len() as int) == o0,
-            streamed(out@, o0.len() as int, id, p.sent_end_spec()),
+            streamed(out@, o0.len() as int, id, p0.sent_end_spec(), p.sent_end_spec()),
             gained(p0.flight_spec(), p.flight_spec(), frames_view(out@.skip(o0.len() as int)), id),
             *room <= r0,
             cc == c_poll_it(),
@@ -1388,7 +1428,7 @@ fn poll_stream_b(
         }
         proof {
             lemma_rnd_step(b0, u0, bud.n(), r0, m0, *room as nat, cc);
-            lemma_streamed_push(ob, o0, id, ps, p.sent_end_spec(), out@.last());
+            lemma_streamed_push(ob, o0, id, p0.sent_end_spec(), ps, p.sent_end_spec(), out@.last());
             assert(ob.push(out@.last()) =~= out@);
             assert(frames_view(out@.skip(o0.len() as int)) =~= frames_view(ob.skip(o0.len() as int)) + seq![
                 out@.last()@,
@@ -1457,7 +1497,8 @@ fn poll_chunk_b(
         old(p).data_owed_spec() || (old(p).dat_due_spec() && old(cs).available_spec() >= crate::ranges::FLOOR)) ==> sent,
         sent ==> *final(room) < *old(room) && final(out)@.len() == old(out)@.len() + 1 && final(out)@.drop_last()
             == old(out)@ && (final(out)@.last()@ matches SpecFrame::Stream { stream_id, offset, data, .. }
-            && stream_id == id && offset + data.len() <= final(p).sent_end_spec()),
+            && stream_id == id && offset + data.len() <= final(p).sent_end_spec() && (final(p).sent_end_spec()
+            == old(p).sent_end_spec() || offset + data.len() == final(p).sent_end_spec())),
         sent ==> gained(old(p).flight_spec(), final(p).flight_spec(), seq![final(out)@.last()@], id),
         !sent ==> *final(room) == *old(room),
         old(bud).n() - final(bud).n() <= c_ss1() * 127 + c_ss2() * crate::ranges::MAX_FLUSH + (*old(room)
@@ -1528,7 +1569,7 @@ impl Streams {
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
             // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
             peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-            hist_quiet(*old(self), *final(self)),
+            hist_sent(*old(self), *final(self), ISet::empty(), None, frame_set(frames_view(final(out)@.skip(old(out)@.len() as int)))),
             old(bud).n() - final(bud).n() <= c_poll(budget as nat),
             // ruling POLLC-R1: nothing returned with a record slot and `POLL_MIN` bytes of room: nothing is owed.
             old(out)@.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && final(out)@.len() == old(out)@.len()
@@ -1580,31 +1621,23 @@ impl Streams {
                 requires
                     room <= ra,
             ;
-            lemma_skip_split(om, oa, out@);
-            lemma_tx_gained_trans(sm, sa, *self, frames_view(oa.skip(om.len() as int)), frames_view(
-                out@.skip(oa.len() as int),
-            ));
+            lemma_poll_joined(s0, sm, sa, *self, pre, om, oa, out@);
             lemma_poll_post(s0, *self, pre, b, out@, room);
-            lemma_skip_split(pre, om, out@);
-            lemma_tx_gained_trans(s0, sm, *self, frames_view(om.skip(pre.len() as int)), frames_view(
-                out@.skip(om.len() as int),
-            ));
-            assert forall|j: u64| #[trigger] self.send_reset(j) == s0.send_reset(j) by {
-                assert(self.reset_code(j) == s0.reset_code(j));
-            }
-            if pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out@.len() == pre.len() {
-                // Nothing sent: each step left the state as it found it, and found nothing owed.
-                assert(sm == s0);
-                assert(s0.conn_recv.pending_spec() is None);
-                lemma_set_empty(s0, 0);
-                lemma_set_empty(s0, 1);
-                assert(sa.entries@ == s0.entries@ && sa.conn_send == s0.conn_send);
-                if s0.conn_send.available_spec() >= crate::ranges::FLOOR {
-                    lemma_set_empty(sa, 2);
+            assert(pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out@.len() == pre.len() ==> !self.tx_due()) by {
+                if pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out@.len() == pre.len() {
+                    // Nothing sent: each step left the state as it found it, and found nothing owed.
+                    assert(sm == s0);
+                    assert(s0.conn_recv.pending_spec() is None);
+                    lemma_set_empty(s0, 0);
+                    lemma_set_empty(s0, 1);
+                    assert(sa.entries@ == s0.entries@ && sa.conn_send == s0.conn_send);
+                    if s0.conn_send.available_spec() >= crate::ranges::FLOOR {
+                        lemma_set_empty(sa, 2);
+                    }
+                    assert(self.entries@ == s0.entries@ && self.conn_send == s0.conn_send && self.ids == s0.ids
+                        && self.conn_recv == s0.conn_recv);
+                    assert(!self.tx_due());
                 }
-                assert(self.entries@ == s0.entries@ && self.conn_send == s0.conn_send && self.ids == s0.ids
-                    && self.conn_recv == s0.conn_recv);
-                assert(!self.tx_due());
             }
         }
         let ghost sf = *self;
@@ -1624,7 +1657,7 @@ impl Streams {
         }
         proof {
             lemma_peer_step_same_rx(s0, *self);
-            lemma_hist_quiet_trans(s0, sf, *self);
+            lemma_sent_quiet(s0, sf, *self, ISet::empty(), None, frame_set(frames_view(out@.skip(pre.len() as int))));
         }
     }
 
@@ -2182,7 +2215,7 @@ impl Streams {
             proof {
                 let p = self.entries@[i as int].send->0;
                 p.lemma_wf();
-                assert(self.resets@.contains_key(id) && self.resets@[id] == code);
+                assert(self.resets@.contains_key(id) && self.resets@[id].0 == code);
                 lemma_part_at(*self, i as int);
             }
             proof {
@@ -2261,6 +2294,8 @@ impl Streams {
         if let Some(code) = ps {
             proof {
                 self.entries@[i as int].recv->0.lemma_wf();
+                lemma_rx_part_at(*self, i as int);
+                assert(rx_part_kept(s0.rx_spec(id), self.rx_spec(id)));
             }
             proof {
                 lemma_ctl_frame_len((Frame::StopSending { stream_id: id, error_code: code })@);
@@ -2506,7 +2541,8 @@ impl Streams {
             lemma_swap_kept(s0, s1, *self, i as int, ne);
             lemma_tx_grows(s1, *self, i as int, pre.len() as int, o0);
             lemma_part_at(*self, i as int);
-            lemma_out_tx_stream(*self, pre.len() as int, o0, out@, id);
+            lemma_out_tx_stream(*self, pre.len() as int, o0, out@, id, e0.send->0.sent_end_spec());
+            lemma_streamed_top(out@, o0.len() as int, id, e0.send->0.sent_end_spec(), ne.send->0.sent_end_spec());
             lemma_same_rx_limits(s1, *self, id);
             lemma_credit_tx_other(s0, s1, *self, pre.len() as int, o0, out@);
             lemma_tx_gained_at(s1, *self, i as int, ne, frames_view(out@.skip(o0.len() as int)));
