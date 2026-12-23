@@ -168,10 +168,10 @@ pub open spec fn above(t: Tab, acts: Seq<Act>, u: Up, i: int) -> Up { if i + 1 <
 
 pub open spec fn back_of(stk: Seq<EFr>, lo: nat) -> (Option<Pl>, Option<nat>) { (stk[lo as int].dest, stk[lo as int].next) }
 
-/// The function that the program begins with does not return, and each one's objects are counted from its call.
+/// The function that the program begins with does not return and has none of MIR's activations below it, and each one's objects are counted from its call.
 #[verifier::opaque]
 pub open spec fn rooted(t: Tab, acts: Seq<Act>, u: Up) -> bool {
-    &&& t.funs[above(t, acts, u, -1).f as int].never && t.funs[above(t, acts, u, -1).f as int].area is None
+    &&& above(t, acts, u, -1).lo == 0 && t.funs[above(t, acts, u, -1).f as int].never && t.funs[above(t, acts, u, -1).f as int].area is None
     &&& forall|i: int| 0 <= i < acts.len() ==> since_ok(acts.take(i), (#[trigger] acts[i]).from) && acts[i].given == lent_of(t, acts.take(i))
 }
 

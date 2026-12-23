@@ -260,7 +260,7 @@ pub open spec fn reads(n0: Seq<Node>, gs: Seq<Rg>, fs: Seq<Fact>, log: Seq<Wr>, 
     forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(n0, q, p)] pin(q, lay, s0) && q.gs == gs && facts_ok(n0, q, fs) ==> le_bytes(lmem(n0, q, log), val(n0, q, p), n as nat) == val(n1, q, x)
 }
 
-fn read(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize, n: u8) -> (r: Option<usize>)
+pub fn read(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize, n: u8) -> (r: Option<usize>)
     requires old(a).wf(), old(a).has(at), facts_in(old(a).ns@, fs@), n_ok(n), log_in(old(a).ns@, log@),
     ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(t) ==> final(a).has(t) && reads(old(a).ns@, gs@, fs@, log@, at, n, final(a).ns@, t),
 {
