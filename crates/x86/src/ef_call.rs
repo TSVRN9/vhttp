@@ -1,6 +1,8 @@
 //! **A call** (docs/x86/calls.md §2.4): a piece ends at the entry of a function that the code called. CALL is a step of the machine like any other (`tv_step_call::sym_call`), and so
 //! is MIR's call, which puts an activation on the stack. The end of the piece is then a pair of two states: that of the caller, which waits from now on (`Site`), and that of the
 //! callee's entry (`Stop`). The mark of `SSt` divides MIR's activations and private objects into theirs.
+#[cfg(verus_keep_ghost)]
+use crate::ef_place::lemma_owned;
 use crate::abi::Layout;
 use crate::ef_act::*;
 use crate::ef_cut::*;
@@ -228,6 +230,7 @@ proof fn lemma_area(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: S
     lemma_stands_of(t, we, c, x, ns, m, st, b, v, p);
     lemma_area_parts(t, c, x, ns, m, st, b.q);
     reveal(stands);
+    assert(t.funs[t.sites[x.t as int].f as int].g.stk <= t.funs[t.sites[x.t as int].f as int].need) by { reveal(fun_ok); }
     if let Some(k) = t.funs[c.f as int].area { lemma_area_in(t.funs[t.sites[x.t as int].f as int], x, b, val(ns, b.q, m.g@[7]), k); }
 }
 
@@ -306,6 +309,7 @@ proof fn lemma_act_mir(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
         lemma_fr_next(v, x.ps@, sa, r1, r1, s.st.frs@[i], ns, b.q, st.frs@[i], p.c.stk[lo + i]);
     }
     lemma_obs_next(v, x.ps@, sa, r1, r1, s.st, ns, b.q, st);
+    lemma_owned(v, v_next(v, x.ps@));
     assert(fr_ok(v, ns, b.q, st.frs@[n], p.c.stk[lo + n]));
 }
 
@@ -669,7 +673,7 @@ proof fn lemma_mac_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, m
 
 /// MIR is at the callee's first block.
 proof fn lemma_mir_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
-    requires enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s), told(v, p.ch.nu, p.s.mem),
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s), told(v, p.ch.nu, p.s.mem), pinned(b_in(t, x, ns, m, st, b, v, p)),
     ensures mir_ok(c.a.ns@, c.st, b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), p), facts_ok(c.a.ns@, b_in(t, x, ns, m, st, b, v, p).q, c.facts@),
 {
     let (b2, v2, ca) = (b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), c.a.ns@);
@@ -697,6 +701,7 @@ proof fn lemma_calm_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
     let (b2, v2, a) = (b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), act_of(x, ns, st, b, v));
     let o = st.mark.1 as int;
     assert forall|i: int| 0 <= i < v2.ob.len() implies #[trigger] v2.ob[i] >= b2.since && v.ob.contains(v2.ob[i]) by { assert(v2.ob[i] == v.ob[x.ps2@[i] as int] && x.ps2@[i] >= o); }
+    lemma_owned(v, v2);
     assert forall|k: nat| #[trigger] b2.rest.contains(k) implies k < v.mem.objs.len() && private(v.mem, v.l, k) && !v2.ob.contains(k) by {
         if a.ob.contains(k) {
             let i = choose|i: int| 0 <= i < a.ob.len() && a.ob[i] == k;
@@ -749,6 +754,7 @@ pub proof fn thm_enter(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, 
     lemma_foot_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_may_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_mac_in(t, we, w, c, x, ns, m, st, b, v, p);
+    lemma_pinned(w, t.funs[c.f as int].g, c.a.ns@, c.m, b2, p);
     lemma_mir_in(t, we, c, x, ns, m, st, b, v, p);
     let (acts, stk) = choose|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts);
     assert(starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts)) by { reveal(begun); }

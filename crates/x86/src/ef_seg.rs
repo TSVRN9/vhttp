@@ -1,6 +1,8 @@
 //! **A piece on terms** (docs/x86/calls.md §2.3): the machine's symbolic state (`tv_sym::MS`) and MIR's (`ef_state::SSt`) over one arena and one valuation, and
 //! what `ef_go::goal` is for all pairs that they describe, `seg`. Its rules go backwards, as `ef_go`'s: `seg` of a node follows from `seg` of the nodes that a step of the
 //! machine (`tv_glue::steps`) or a step of MIR (`mir_goes`) leads to. Nothing here runs: a checker walks forwards and has the rules applied as it comes back.
+#[cfg(verus_keep_ghost)]
+use crate::ef_place::owned;
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
 use crate::ef_begin::MOST;
@@ -76,12 +78,12 @@ pub open spec fn same_place(o: Obj, a: Option<nat>, u: Obj, c: Option<nat>) -> b
 }
 
 /// What the piece leaves to the activations below: every object of the cut is where it was, and theirs that are private are as they were. Objects that become seen, and
-/// the private ones of this activation, are its own.
+/// the private ones of this activation, are its own; the latter are locals.
 pub open spec fn calm(b: Bk, v: Vw) -> bool {
     &&& b.mem0.objs.len() <= v.mem.objs.len() && v.l.heap == b.l0.heap
     &&& forall|k: nat| k < b.mem0.objs.len() ==> same_place(#[trigger] b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k))
     &&& forall|k: nat| #[trigger] b.rest.contains(k) ==> k < b.mem0.objs.len() && v.mem.objs[k as int] == b.mem0.objs[k as int] && private(v.mem, v.l, k) && !v.ob.contains(k)
-    &&& b.since <= b.mem0.objs.len() && forall|i: int| 0 <= i < v.ob.len() ==> #[trigger] v.ob[i] >= b.since
+    &&& owned(v) && b.since <= b.mem0.objs.len() && forall|i: int| 0 <= i < v.ob.len() ==> #[trigger] v.ob[i] >= b.since
     &&& forall|k: nat| #[trigger] seen(v.mem, v.l, k) ==> (k >= b.since && v.mem.objs[k as int].wr) || seen(b.mem0, b.l0, k)
 }
 
@@ -91,6 +93,14 @@ pub open spec fn settled(f: nat, v: Vw, ch: Ch, c: Cfg) -> bool { ch.ob.len() ==
 /// The machine is in the state `m`.
 pub open spec fn mac_ok(w: Side, g: Gl, ns: Seq<Node>, m: MS, b: Bk, p: Pt) -> bool {
     same_run(w.z, b.z) && put(g, b.q, b.z, b.lay, b.s0) && msim(ns, b.q, b.lay, b.s0, m, p.s) && p.k == b.k
+}
+
+/// Where the machine is at a cut, `pinned` holds.
+pub proof fn lemma_pinned(w: Side, g: Gl, ns: Seq<Node>, m: MS, b: Bk, p: Pt)
+    requires mac_ok(w, g, ns, m, b, p), b.q.gs.len() == 0,
+    ensures pinned(b),
+{
+    reveal(pinned);
 }
 
 /// MIR's writes to seen objects were to bytes that the machine has, and to none of the allocator's own.
@@ -128,9 +138,13 @@ pub open spec fn told_own(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, ns: Seq<Node>, q: 
 
 pub open spec fn bytes_at(mm: Map<u64, u8>, a: nat, n: nat) -> Seq<u8> { Seq::new(n, |i: int| mm[wrap(a + i)]) }
 
+/// The bytes that the machine's code may read and write are those that its caller lets it: `tv_sym::pin`, which a term for a load asks for.
+#[verifier::opaque]
+pub open spec fn pinned(b: Bk) -> bool { pin(b.q, b.lay, b.s0) && b.q.gs.len() == 0 }
+
 /// MIR is in the state `st`.
 pub open spec fn mir_ok(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt) -> bool {
-    kept(ns, st, b) && told(v, p.ch.nu, lmem(ns, b.q, st.log@)) && told_own(v, p.ch.nu, ns, b.q, st.obs@) && st_ok(cx_of(b, v), ns, b.q, st, p.c) && v.kn == b.kn && calm(b, v) && reach(b, v) && settled(b.f, v, p.ch, p.c)
+    pinned(b) && kept(ns, st, b) && told(v, p.ch.nu, lmem(ns, b.q, st.log@)) && told_own(v, p.ch.nu, ns, b.q, st.obs@) && st_ok(cx_of(b, v), ns, b.q, st, p.c) && v.kn == b.kn && calm(b, v) && reach(b, v) && settled(b.f, v, p.ch, p.c)
         && b.low.len() < p.c.stk.len() && (p.c.stk[b.low.len() as int].dest, p.c.stk[b.low.len() as int].next) == b.back
 }
 

@@ -4,6 +4,8 @@ use crate::alloc_rep::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_cut::areas;
 #[cfg(verus_keep_ghost)]
+use crate::ef_frame::hale;
+#[cfg(verus_keep_ghost)]
 use crate::ef_leaf::{heap_call, lie_with, with_obj};
 #[cfg(verus_keep_ghost)]
 use crate::ef_older::*;
@@ -241,14 +243,16 @@ pub proof fn thm_stir_moved(hp: u64, d: spec_fn(int) -> bool, s: MState, u: MSta
 
 // ---- MIR's memory ----
 
-/// Every object is where it was, those that MIR has alone are as they were, and what came is a block.
+/// Every object is where it was, those that MIR has alone are as they were, and what came is a block and has an address.
 pub open spec fn stays(mem: Mem, l: Lie, mem2: Mem, l2: Lie) -> bool {
     &&& older(mem, mem2) && l2.heap == l.heap && mem.objs.len() <= mem2.objs.len()
     &&& forall|k: nat| k < mem.objs.len() ==> #[trigger] (l2.at)(k) == (l.at)(k) && (l2.block)(k) == (l.block)(k) && ((l.at)(k) is None ==> mem2.objs[k as int] == mem.objs[k as int])
     &&& forall|k: nat| mem.objs.len() <= k < mem2.objs.len() && (#[trigger] mem2.objs[k as int]).live ==> is_block(mem2, l2, k) && mem2.objs[k as int].wr
+    &&& forall|k: int| mem.objs.len() <= k < mem2.objs.len() ==> hale(#[trigger] mem2.objs[k])
 }
 
 pub proof fn lemma_stays_made(mem: Mem, l: Lie, x: nat, n: nat, al: nat, bs: Seq<AB>, a: u64)
+    requires 0 < x, x + n <= u64::MAX,
     ensures ({ let mem2 = with_obj(mem, x, n, al, bs); stays(mem, l, mem2, lie_with(l, mem.objs.len(), a)) && mem2 != mem }),
 {
     let mem2 = with_obj(mem, x, n, al, bs);
@@ -270,7 +274,7 @@ pub proof fn lemma_stays_killed(mem: Mem, l: Lie, id: nat)
 
 /// A block moved: the new object is there before the old one dies.
 pub proof fn lemma_stays_moved(mem: Mem, l: Lie, x: nat, n: nat, al: nat, bs: Seq<AB>, a: u64, id: nat)
-    requires is_block(mem, l, id), (l.at)(id) is Some,
+    requires 0 < x, x + n <= u64::MAX, is_block(mem, l, id), (l.at)(id) is Some,
     ensures ({ let mem2 = kill(with_obj(mem, x, n, al, bs), id); stays(mem, l, mem2, lie_with(l, mem.objs.len(), a)) && mem2 != mem }),
 {
     let mem1 = with_obj(mem, x, n, al, bs);

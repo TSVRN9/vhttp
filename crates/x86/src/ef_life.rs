@@ -1,6 +1,8 @@
 //! **`StorageLive` and `StorageDead` on terms** (docs/x86/calls.md §2.3, stage E4), and what every step that makes objects or ends them owes the pieces: `lemma_grown`
 //! takes the relation of a piece (`ef_seg::mir_ok`) to the memory after it.
 #[cfg(verus_keep_ghost)]
+use crate::ef_place::{lemma_owned, lemma_owned_in, owned};
+#[cfg(verus_keep_ghost)]
 use crate::ef_begin::small;
 #[cfg(verus_keep_ghost)]
 use crate::ef_callee::*;
@@ -55,7 +57,7 @@ pub open spec fn grown(b: Bk, v: Vw, v2: Vw) -> bool {
     &&& v2.kn == v.kn && v2.l == v.l && n <= v2.mem.objs.len() && v2.mem.maps == v.mem.maps && older(v.mem, v2.mem)
     &&& forall|k: int| 0 <= k < n ==> same_shape(v.mem.objs[k], #[trigger] v2.mem.objs[k]) && (b.rest.contains(k as nat) ==> v2.mem.objs[k] == v.mem.objs[k])
     &&& forall|k: int| n <= k < v2.mem.objs.len() ==> (#[trigger] v2.mem.objs[k]).kind is Stack
-    &&& forall|i: int| 0 <= i < v2.ob.len() ==> v.ob.contains(#[trigger] v2.ob[i]) || v2.ob[i] >= n
+    &&& forall|i: int| 0 <= i < v2.ob.len() ==> v.ob.contains(#[trigger] v2.ob[i]) || n <= v2.ob[i] < v2.mem.objs.len()
 }
 
 pub open spec fn same_shape(o: Obj, u: Obj) -> bool { u.addr == o.addr && u.size == o.size && u.align == o.align && u.kind == o.kind && u.wr == o.wr && (u.live ==> o.live) }
@@ -82,11 +84,13 @@ pub proof fn lemma_grown(ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, v2: Vw, p
     lemma_at_old(cx_of(b, v), ns, b.q, st, p.c);
     assert forall|k: nat| #[trigger] seen(v2.mem, v2.l, k) implies k < n && seen(v.mem, v.l, k) && v2.mem.objs[k as int].wr == v.mem.objs[k as int].wr by { assert((v.l.at)(k) is Some); }
     assert(told(v2, ch1.nu, crate::tv_mem::lmem(ns, b.q, r.log@))) by {
+        lemma_older_new(v.mem, v2.mem);
         if v2.mem != v.mem { lemma_new(p.ch.nu, v.mem, v2.mem); }
         assert forall|k: int| 0 <= k < v.mem.objs.len() && k < v2.mem.objs.len() implies (#[trigger] v2.mem.objs[k]).size == v.mem.objs[k].size by { assert(same_shape(v.mem.objs[k], v2.mem.objs[k])); }
         let s1 = virt(cx_of(b, v), ns, b.q, st.log@);
         crate::ef_told::lemma_twins(v.kn, v.mem, v.l, s1, v2.mem, s1);
     }
+    lemma_older_new(v.mem, v2.mem);
     if v2.mem != v.mem { lemma_new(p.ch.nu, v.mem, v2.mem); crate::ef_told::lemma_own_new(v2, ch1.nu, ns, b.q, r.obs@); } else { reveal(obs_less); crate::ef_told::lemma_own_less(v, v2, ch1.nu, ns, b.q, st.obs@, r.obs@); }
     assert(calm(b, v2)) by { lemma_grown_calm(b, v, v2); }
     assert(reach(b, v2)) by {
@@ -119,6 +123,17 @@ proof fn lemma_grown_calm(b: Bk, v: Vw, v2: Vw)
     ensures calm(b, v2),
 {
     let n = v.mem.objs.len();
+    assert(owned(v2)) by {
+        assert forall|i: int| 0 <= i < v2.ob.len() implies (#[trigger] v2.ob[i]) < v2.mem.objs.len()
+            && (v2.mem.objs[v2.ob[i] as int].kind is Stack || v.ob.contains(v2.ob[i]) && n <= v2.mem.objs.len() && v2.mem.objs[v2.ob[i] as int].kind == v.mem.objs[v2.ob[i] as int].kind) by {
+            if v.ob.contains(v2.ob[i]) {
+                let j = choose|j: int| 0 <= j < v.ob.len() && v.ob[j] == v2.ob[i];
+                lemma_owned_in(v, j);
+                assert(same_shape(v.mem.objs[v2.ob[i] as int], v2.mem.objs[v2.ob[i] as int]));
+            } else { assert(v2.mem.objs[v2.ob[i] as int].kind is Stack); }
+        }
+        lemma_owned(v, v2);
+    }
     assert forall|k: nat| k < b.mem0.objs.len() implies crate::ef_seg::same_place(#[trigger] b.mem0.objs[k as int], (b.l0.at)(k), v2.mem.objs[k as int], (v2.l.at)(k)) by {
         assert(same_shape(v.mem.objs[k as int], v2.mem.objs[k as int]));
     }

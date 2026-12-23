@@ -240,8 +240,7 @@ pub proof fn thm_put(a: Arena, st: SSt, d: SPl, cs: Seq<Ck>, n: usize, a2: Arena
         let (v2, c2) = (v_put(v, pl, bs), p_put(p, pl, bs).c);
         assert(v2.mem == put_bytes(v.mem, id, off as nat, bs));
         assert(cx_of(b, v2) == (Cx { v: v2, ..cx_of(b, v) }));
-        assert forall|k: nat| #[trigger] is_block(v2.mem, v.l, k) == is_block(v.mem, v.l, k) by {}
-        assert(forall|k: nat| #[trigger] is_block(v.mem, v.l, k) ==> v.l.heap) by { reveal(mem_rep); }
+        assert forall|k: nat| #[trigger] is_block(v2.mem, v.l, k) implies v.l.heap by { assert(v2.mem.objs[k as int].kind == v.mem.objs[k as int].kind); assert(is_block(v.mem, v.l, k)); }
         thm_laid(v.mem, v.l, b.f, locs_of(p.c.stk), v2.mem, v.l);
         assert(r.log == st.log) by { reveal(with_cs); }
         assert(v2.mem != v.mem) by { assert(v2.mem.log.len() == v.mem.log.len() + 1); }

@@ -2,6 +2,8 @@
 //! MIR's leaf have run, and the pair is at the cut `c1`, right after the return: MIR's activations are as they were, the machine's registers those that a callee preserves and nine
 //! words nothing is known of, and the memories are what the leaf left. What waits is as it was. `Left` says what a leaf must leave; `ef_leafcall` shows it of each.
 #[cfg(verus_keep_ghost)]
+use crate::ef_place::{lemma_owned, lemma_owned_in, owned};
+#[cfg(verus_keep_ghost)]
 use crate::abi::sysv_ret;
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::ptr_rep;
@@ -285,6 +287,13 @@ proof fn lemma_quiet(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: B
         assert(aged(m0.objs[j as int], m1.objs[j as int], m0.log.len() == m1.log.len()));
         assert((l1.at)(j) == (b.l0.at)(j));
     }
+    assert(owned(v_left(v, l1, p1))) by {
+        assert forall|i: int| 0 <= i < v.ob.len() implies (#[trigger] v.ob[i]) < m1.objs.len() && v.ob.contains(v.ob[i]) && v.mem.objs.len() <= m1.objs.len() && m1.objs[v.ob[i] as int].kind == v.mem.objs[v.ob[i] as int].kind by {
+            lemma_owned_in(v, i);
+            assert(aged(m0.objs[v.ob[i] as int], m1.objs[v.ob[i] as int], m0.log.len() == m1.log.len()));
+        }
+        lemma_owned(v, v_left(v, l1, p1));
+    }
     assert forall|j: nat| #[trigger] b.rest.contains(j) implies m1.objs[j as int] == m0.objs[j as int] && private(m1, l1, j) by { assert((l1.at)(j) == (b.l0.at)(j)); }
     assert forall|j: nat| #[trigger] seen(m1, l1, j) implies (j >= b.since && m1.objs[j as int].wr) || seen(m0, b.l0, j) by {
         if j < m0.objs.len() { assert((l1.at)(j) == (b.l0.at)(j)); assert(m0.objs[j as int].live); } else { assert(m1.objs[j as int].live); }
@@ -405,7 +414,7 @@ proof fn lemma_may_one(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b:
             assert(p1.s.mem.dom().contains(x) && p1.s.wr.contains(x)) by { lemma_there(b.kn, m1, l1, p1.s, j, x); }
         }
     } else if b.lent.contains(x) || in_hole(hs, b.lay, x) {
-        assert(b.q.may.contains((x, true)));
+        if b.lent.contains(x) { assert(b.q.may.contains((x, true))); } else { assert(b.q.may.contains((x, true))); }
         assert(b.q.may.contains((x, false)));
     } else {
         let (j, a) = choose|j: nat, a: nat| #[trigger] on_copy(b.kn, m1, j, a, x);
@@ -552,7 +561,7 @@ proof fn lemma_told_left(we: We, need: u64, l: Lie, p: Pt, l1: Lie, p1: Pt, v: V
 
 /// MIR is at the cut.
 proof fn lemma_mir_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
-    requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1), known(t, we, c0, c1, k, need, b, v, p, l1, p1),
+    requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1), known(t, we, c0, c1, k, need, b, v, p, l1, p1), pinned(b_left(t, c0, b, v, l1, p1)),
     ensures mir_ok(c1.a.ns@, c1.st, b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1), p1), facts_ok(c1.a.ns@, b_left(t, c0, b, v, l1, p1).q, c1.facts@),
 {
     hide(mem_rep);
@@ -612,8 +621,10 @@ pub proof fn thm_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need:
     lemma_known(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
     assert(mem_rep(b.kn, p1.c.mem, l1, p1.s) && whole_objs(p1.c.mem) && p1.c.stk == p.c.stk) by { reveal(left); reveal(footing); }
     lemma_mac_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
-    lemma_mir_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
     lemma_foot_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
+    assert(b1.q.gs.len() == 0) by { reveal(footing); }
+    lemma_pinned(w, t.funs[c0.f as int].g, c1.a.ns@, c1.m, b1, p1);
+    lemma_mir_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
     lemma_quiet(t, we, c0, c1, k, need, b, v, p, l1, p1);
     let (acts, stk) = choose|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts);
     assert(starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts)) by { reveal(begun); }
