@@ -209,4 +209,23 @@ pub proof fn lemma_acknowledged_is_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
     reveal(in_debt);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
+//# In response to an apparent migration, endpoints MUST validate the
+//# previously active path using a PATH_CHALLENGE frame.
+/// MM-90: act `m` took the connection from `y` to where it is now, and the server has sent `y` no challenge since. Once the new address is
+/// validated it owes none: an attacker who sends the client's packets on from elsewhere, first, has the connection.
+pub proof fn lemma_left_path_unasked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, m: int, y: Addr)
+    requires
+        0 <= m < a.len(),
+        current_path(h, cfg, l, a.take(m)) == y,
+        current_path(h, cfg, l, a.take(m + 1)) != y,
+        current_path(h, cfg, l, a) == current_path(h, cfg, l, a.take(m + 1)),
+        validated(h, a, current_path(h, cfg, l, a)),
+        forall|n: int, b: bool| m <= n < a.len() ==> !#[trigger] challenged(h, a, n, y, b),
+    ensures
+        !in_debt(h, cfg, l, a, until, Duty::Challenge),
+{
+    reveal(in_debt);
+}
+
 } // verus!

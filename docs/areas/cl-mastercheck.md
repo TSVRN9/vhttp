@@ -92,6 +92,7 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-87 | A lost RESET_STREAM or STOP_SENDING need not be sent again. A server that resets a request for its own reason (H3_REQUEST_REJECTED, header section too large) owes nothing more once the frame has gone, lost or not, and the client waits for ever; no `Duty` is about STOP_SENDING. Ours sends both again (`on_reset_lost`, `stop_lost`). | `debt::lemma_lost_reset_forgotten`, `lemma_lost_stop_forgotten` | 9000 §13.3 |
 | MM-88 | Too strict: frames of a packet declared lost are owed again though the client has acknowledged it since; a server that sends them no second time, as it SHOULD, is refused. Ours sends them again, so it is not touched. | `debt::lemma_acknowledged_is_owed` | 9000 §13.3 |
 | MM-89 | Too strict: one congestion controller, NewReno, to the byte. No other may be used (9002 §7), nor may the loss of a packet sent before the client had its keys be ignored (§7.4); by reading, nor may one packet go past the window on entering recovery (§7.3.2). Ours is that NewReno. | `closed::lemma_early_loss_counts` | 9002 §7 |
+| MM-90 | After an apparent migration no challenge is owed to the path the client left (`owes_challenge` is about `current_path` alone), so one who sends the client's packets on from elsewhere, ahead of them, keeps the connection. By reading, no second validation in 1200 bytes is owed either where the first challenge went in a smaller datagram (§8.2.1). Ours challenges both paths (`migrate_to`). | `debt::lemma_left_path_unasked` | 9000 §9.3.3 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it.
@@ -125,7 +126,7 @@ Closed by b6a5faba (live): MM-64 (a server never idle owes no answer; `busy::lem
 Rows marked proved, by reading (2026-12-22): T1 has no gap I found (the wait comes before the clock read, and all of a turn has
 its read's time). F is as MM-10 says. G leaves out the work of `wait`, `observe`, `wipe579` and `boot`, which take no meter.
 
-Read against the statement with no finding but those above: RFC 9000 §2 to §5, §7, §10, §12 to §14, §17 to §19, §21; RFC 9001 §4 to §6, §8 and §9; RFC 9002 §5 to
+Read against the statement with no finding but those above: RFC 9000 §2 to §5, §7 to §14, §17 to §19, §21; RFC 9001 §4 to §9; RFC 9002 §5 to
 §7; RFC 9114 §4 to §7; RFC 9204; RFC 9110 as far as `reply_to` goes; and `tls::server::spec_on_crypto` (ClientHello, negotiation, retry,
 transcript, key schedule, Finished) against RFC 8446 §4, §7 and §9. That TLS function takes secp256r1 and TLS_AES_128_GCM_SHA256 alone, and picks
 no certificate by server name; the RFC allows each.

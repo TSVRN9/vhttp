@@ -122,6 +122,12 @@ pub proof fn lemma_closed_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
         0 <= i < s.len() && (#[trigger] s[i]).f is HandshakeDone ==> is_lost(a, s[i].k, s[i].pn)) {
         crate::critic::debt::lemma_acknowledged_is_owed(h, cfg, l, a, Some(c), id as int);
     }
+    let m = pn as int;
+    if m < a.len() && current_path(h, cfg, l, a.take(m)) == to && current_path(h, cfg, l, a.take(m + 1)) != to && current_path(h, cfg, l, a)
+        == current_path(h, cfg, l, a.take(m + 1)) && validated(h, a, current_path(h, cfg, l, a)) && (forall|n: int, b: bool|
+        m <= n < a.len() ==> !#[trigger] challenged(h, a, n, to, b)) {
+        crate::critic::debt::lemma_left_path_unasked(h, cfg, l, a, Some(c), m, to);
+    }
     if stopped_by(s, id) {
         crate::critic::debt::lemma_lost_stop_forgotten(h, cfg, l, a, Some(c), id, 0);
     }
