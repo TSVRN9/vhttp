@@ -7,6 +7,7 @@ cost-rel <quic::route::table::RouteTable as quic::api::route::RouteApi>::reset_o
 cost-rel <tls::hs_exec::ServerHandshake<'_> as tls::api::TlsApi<'_>>::drop_empty
 cost-rel byteq::budget::tick
 cost-rel byteq::capvec::CapVec::push_slice_b
+cost-rel byteq::paid::push_ct
 cost-rel byteq::queue::ByteQueue::drop_front_b
 cost-rel byteq::queue::ByteQueue::push_slice_b
 cost-rel byteq::queue::ByteQueue::take_front_b
@@ -344,6 +345,7 @@ cost-rel quictls::qsg::kp::forget_pair
 cost-rel quictls::qsg::kp::forget_sec
 cost-rel quictls::qsg::kp::wipe_pair
 cost-rel quictls::qsg::kp::wipe_sec
+cost-rel shell::host::put_errno
 cost-rel shell::sockaddr::local_from
 cost-rel shell::sockaddr::starts
 cost-rel shell::units_g::dgram::last16
@@ -1245,6 +1247,8 @@ none shell::handler::name_is Unresolved
 none shell::handler::precondition Unresolved
 none shell::handler::reply Unsupported
 none shell::handler::value_is Unresolved
+none shell::host::place Unsupported
+none shell::host::refusal_line UnpaidLinear
 none shell::timers::TimerIndex::new Unsupported
 none shell::timers::TimerIndex::remove Unresolved
 none shell::timers::TimerIndex::set Unresolved

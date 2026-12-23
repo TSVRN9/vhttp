@@ -480,6 +480,7 @@ os-bin cost-rel quictls::qsg::ops::<impl quictls::qsg::QuicServerG<'_, quic::con
 os-bin cost-rel quictls::qsg::pump::<impl quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>>::pump_level
 os-bin cost-rel quictls::qsg::receive::<impl quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>>::crypto_pending
 os-bin cost-rel quictls::qsg::receive::<impl quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>>::stash_keep
+os-bin cost-rel shell::host::put_errno
 os-bin cost-rel shell::sockaddr::local_from
 os-bin cost-rel shell::sockaddr::starts
 os-bin cost-rel shell::units_g::dgram::last16
@@ -1857,6 +1858,9 @@ os-bin none shell::handler::name_is Unresolved
 os-bin none shell::handler::precondition Unresolved
 os-bin none shell::handler::reply Unsupported
 os-bin none shell::handler::value_is Unresolved
+os-bin none shell::host::place Unsupported
+os-bin none shell::host::read_file::<os::Os> Unresolved
+os-bin none shell::host::refusal_line UnpaidLinear
 os-bin none shell::server::Server::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>>::boot::<shell::host::Host<os::Os>> Unsupported
 os-bin none shell::server::backlog_step::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>> Unresolved
 os-bin none shell::server::datagram_step::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>, shell::host::Host<os::Os>> Unresolved
@@ -1867,6 +1871,7 @@ os-bin none shell::server::timer_step::<'_, shell::units_g::state::UnitsG<'_, qu
 os-bin none shell::server::transmit_touched::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>, shell::host::Host<os::Os>> Unresolved
 os-bin none shell::server::turn_step::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>, shell::host::Host<os::Os>> Unresolved
 os-bin none shell::server::wait_turn::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>, shell::host::Host<os::Os>> Unresolved
+os-bin none shell::sys::Rec::<os::Os>::open_file Unresolved
 os-bin none shell::timers::TimerIndex::new Unsupported
 os-bin none shell::timers::TimerIndex::remove Unresolved
 os-bin none shell::timers::TimerIndex::set Unresolved
