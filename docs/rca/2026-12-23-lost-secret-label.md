@@ -9,7 +9,7 @@
 - **Class**: a change made for one check (cost) takes a construct out of what another check (constant time) covers. Its variant:
   a `#[ct::secret]` on a method of a generic type is matched by plain name and finds nothing (`Room::<T>::push`), so it looks
   labelled and is not.
-- **Fix**: `byteq::paid::{put, bytes}`, plain fns with labelled parameters; `seal_ct` calls these.
+- **Fix**: `byteq::paid::{push_ct, bytes}`, plain fns with labelled parameters; `seal_ct` calls these.
 - **Catch**: the claim stage of `ct-check.sh` compares every root's verdict with `expected-*.txt`, so a refused root stops it: it is
   what found this. An offer that touches a labelled crate needs that run, and the area's plan lists it beside `prepush.sh`.
 - **Peers**: BoringSSL and AWS-LC mark secrets for valgrind at run time, so a new helper on the path is covered only if a test

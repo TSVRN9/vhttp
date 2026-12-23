@@ -134,7 +134,7 @@ impl Room<u8> {
 /// `Room::push` for a byte that may be secret. A plain fn, since a label (`#[ct::secret]`) is matched by the fn's name and a
 /// generic type's method has none of its own.
 #[ct::secret(w, x)]
-pub fn put(w: &mut Room<u8>, x: u8, Tracked(b): Tracked<&mut Budget>)
+pub fn push_ct(w: &mut Room<u8>, x: u8, Tracked(b): Tracked<&mut Budget>)
     requires
         old(w)@.len() < old(w).cap(),
         old(b).n() >= 1,

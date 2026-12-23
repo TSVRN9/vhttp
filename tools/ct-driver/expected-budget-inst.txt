@@ -164,7 +164,7 @@ os-bin cost-rel byteq::paid::moved::<(u64, [u8; 8], [u8; 16])>
 os-bin cost-rel byteq::paid::moved::<(u64, u64)>
 os-bin cost-rel byteq::paid::moved::<quic::path::Path>
 os-bin cost-rel byteq::paid::moved::<u64>
-os-bin cost-rel byteq::paid::put
+os-bin cost-rel byteq::paid::push_ct
 os-bin cost-rel byteq::queue::ByteQueue::drop_front_b
 os-bin cost-rel byteq::queue::ByteQueue::push_slice_b
 os-bin cost-rel byteq::queue::ByteQueue::with_slots_b
@@ -1965,7 +1965,7 @@ quic cost-rel byteq::paid::moved::<(u64, [u8; 8], [u8; 16])>
 quic cost-rel byteq::paid::moved::<(u64, u64)>
 quic cost-rel byteq::paid::moved::<quic::path::Path>
 quic cost-rel byteq::paid::moved::<u64>
-quic cost-rel byteq::paid::put
+quic cost-rel byteq::paid::push_ct
 quic cost-rel byteq::queue::ByteQueue::drop_front_b
 quic cost-rel byteq::queue::ByteQueue::push_slice_b
 quic cost-rel byteq::queue::ByteQueue::with_slots_b
