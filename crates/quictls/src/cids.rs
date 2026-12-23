@@ -396,6 +396,7 @@ pub proof fn lemma_issues_end(old: SpecQuicServer, new: SpecQuicServer, now: u64
 spec fn accept_first(d: Seq<u8>, now: u64, r: SpecRand, c0: SpecConn) -> bool {
     &&& exists|p: quic::datagram::SpecPlain| initial_od(d) == Some(p.dcid) && #[trigger] quic::conn::conn_accept_cids(p, r.conn, c0)
     &&& c0.hs.hs_dl == hs_deadline(now)
+    &&& c0.v_phase_spec() is Open
 }
 
 /// The datagram's step (`ConnApi::accept`, then `on_datagram`) issues from the connection's draw.
@@ -438,7 +439,8 @@ proof fn lemma_accept_first(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
     requires
         accepted_ok(d, path, now, r, tp, Some(new), ev),
     ensures
-        exists|c0: SpecConn| accept_first(d, now, r, c0) && #[trigger] conn_issued_by(c0, new.h3s.conn, qs_rand_cids(r)),
+        exists|c0: SpecConn| accept_first(d, now, r, c0) && #[trigger] conn_issued_by(c0, new.h3s.conn, qs_rand_cids(r))
+            && conn_rx_ended(c0, new.h3s.conn),
 {
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] crate::api_spec::qs_kp::accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2);
@@ -475,7 +477,8 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
 {
     lemma_accept_first(d, path, now, r, tp, new, ev);
     let ks = qs_rand_cids(r);
-    let c0 = choose|c0: SpecConn| accept_first(d, now, r, c0) && #[trigger] conn_issued_by(c0, new.h3s.conn, ks);
+    let c0 = choose|c0: SpecConn| accept_first(d, now, r, c0) && #[trigger] conn_issued_by(c0, new.h3s.conn, ks)
+        && conn_rx_ended(c0, new.h3s.conn);
     lemma_rand_cids_in(r);
     let cn = new.h3s.conn;
     lemma_unfold_v_updates_spec(cn);
