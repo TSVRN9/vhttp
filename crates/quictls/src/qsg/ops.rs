@@ -71,6 +71,42 @@ use h3::message::SpecResponse;
 
 verus! {
 
+/// `qs_tx_kp` from its parts: the poll of `m` (`v1` after it, its key phase as the protection left it) and the key sync.
+#[verifier::spinoff_prover]
+proof fn lemma_tx_sealed(
+    m: SpecQuicServer,
+    now: u64,
+    v1: SpecQuicServer,
+    v: SpecQuicServer,
+    dg: Option<quic::datagram::SpecOutDatagram>,
+    r: Option<PathId>,
+    out: Seq<u8>,
+)
+    requires
+        h3s_step_transmit(m.h3s, v1.h3s, now, dg),
+        v1 == (SpecQuicServer { h3s: v1.h3s, kp: v1.kp, ..m }),
+        v == (SpecQuicServer { keys: v.keys, kp: kp_synced(v.keys, v1.kp), sec: sec_synced(v.keys, v1.sec), ..v1 }),
+        keys_synced(v),
+        match dg {
+            Some(d) => {
+                let p = rfc_protect_datagram_kp(d, m.keys, m.kp);
+                r == Some(d.path) && out == p.0 && v1.kp == p.1 && out.len() <= out_datagram_len(d) <= MAX_DATAGRAM
+            },
+            None => r is None && out.len() == 0 && v1.kp == m.kp,
+        },
+    ensures
+        qs_tx_kp(m, now, v, r, out),
+{
+    hide(rfc_protect_datagram_kp);
+    lemma_transmit_facts(m.h3s, v1.h3s, now, dg);
+    if dg is None {
+        assert(out =~= Seq::<u8>::empty());
+    } else {
+        assert(v1.h3s.conn.v_out_log().last() == dg->Some_0);
+    }
+    reveal(qs_tx_kp);
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// After an `H3ServerApi` call that kept the CRYPTO state: the glue's invariant back, the key slots synced.
     #[verifier::spinoff_prover]
@@ -348,8 +384,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             if r is None {
                 assert(out@ =~= Seq::<u8>::empty());
             }
-            reveal(qs_tx_kp);
-            assert(qs_tx_kp(m, now, v, r, out@));
+            lemma_tx_sealed(m, now, v1, v, dv, r, out@);
         }
         (r, out)
     }
