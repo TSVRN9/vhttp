@@ -231,7 +231,7 @@ pub open spec fn did(w: Side, we: We, need: u64, l: Leaf, v: Vw, p: Pt, ch1: cra
 pub ghost struct Way { pub c0: Stop, pub c1: Stop, pub c2: Stop, pub k: u64, pub need: u64, pub ids: Seq<usize>, pub ps: Seq<usize>, pub y: Then }
 
 pub open spec fn way(w: Side, t: Tab, ns: Seq<Node>, fs: Seq<Fact>, c: LCall, x: Way) -> bool {
-    &&& comes_back(t, x.c0, x.c1, x.k, x.need) && lands(t, x.c1, x.c2, x.y) && dest_to(x.c1, ns, fs, x.ids, x.ps, c.d, x.y.d1) && x.y.k == c.k
+    &&& comes_back(t, x.c0, x.c1, x.k, x.need) && lands(t, x.c1, x.c2, x.y) && dest_to(x.c1, ns, fs, x.ids, x.ps, c.d, x.y.d1) && c.k == Some(x.y.k)
     &&& szal(w.m, c.d.ty) matches Some((n, _)) && x.y.n == n && (c.d.p is Own || n == 0)
 }
 
@@ -273,7 +273,7 @@ proof fn lemma_at_last(t: Tab, we: We, w: Side, ns: Seq<Node>, fs: Seq<Fact>, m:
     requires
         calls(t, we, w, x.c0, ns, fs, m, st, x.ids, x.ps, b, v, pm), way(w, t, ns, fs, c, x), left(we, x.need, v.l, pm, l1, p1), pl_ok(v, ns, b.q, c.d, d), bs.len() == x.y.n,
         cks_ok(v_back(x, v, l1, p1), x.c1.a.ns@, b_back(t, x, ns, b, v, pm, l1, p1).q, x.y.cs, bs),
-    ensures ends_at(t, we, w, x.c2, p_then(p1, d, bs, c.k)),
+    ensures ends_at(t, we, w, x.c2, p_then(p1, d, bs, x.y.k)),
 {
     lemma_back_at(t, we, w, ns, fs, m, st, c, x, b, v, pm, l1, p1, d);
     thm_then(t, we, w, x.c1, x.c2, x.y, b_back(t, x, ns, b, v, pm, l1, p1), v_back(x, v, l1, p1), p1, d, bs);
@@ -297,16 +297,16 @@ pub proof fn lemma_inv(t: Tab, we: We, w: Side, c: Stop, inv: spec_fn(Pt) -> boo
 
 /// `thm_ends` for a block that came to the leaf.
 #[verifier::spinoff_prover]
-proof fn lemma_run_to(t: Tab, we: We, c2: Stop, w: Side, inv: spec_fn(Pt) -> bool, g: Went, l: Leaf, c: LCall, ns: Seq<Node>, fs: Seq<Fact>, st: SSt, b: Bk, v: Vw, p: Pt, ch1: crate::ef_sim::Ch, mem: Mem, fr: EFr, tg: Tgt, d: Pl, m1: Mid, bs: Seq<AB>, h: How)
+proof fn lemma_run_to(t: Tab, we: We, k: usize, c2: Stop, w: Side, inv: spec_fn(Pt) -> bool, g: Went, l: Leaf, c: LCall, ns: Seq<Node>, fs: Seq<Fact>, st: SSt, b: Bk, v: Vw, p: Pt, ch1: crate::ef_sim::Ch, mem: Mem, fr: EFr, tg: Tgt, d: Pl, m1: Mid, bs: Seq<AB>, h: How)
     requires
-        to_leaf(w, l, c, ns, fs, st, b, p, ch1, v, Ok((mem, fr, tg, d))), p.c.stk.len() > 0, h.b >= 1,
+        to_leaf(w, l, c, ns, fs, st, b, p, ch1, v, Ok((mem, fr, tg, d))), p.c.stk.len() > 0, h.b >= 1, c.k == Some(k),
         served(w, Mid { ch: ch1, mem, io: p.c.io, s: p.s, k: p.k }, tg, l, d.ty, m1, bs, h), fits(w.m, m1.mem, d), d.ty == c.d.ty,
-        szal(w.m, c.d.ty) matches Some((n, _)) && bs.len() == n, holds_at(t, we, w, c2, inv), ends_at(t, we, w, c2, p_then(mid_pt(amid(p, ch1, mem, fr), m1), d, bs, c.k)),
+        szal(w.m, c.d.ty) matches Some((n, _)) && bs.len() == n, holds_at(t, we, w, c2, inv), ends_at(t, we, w, c2, p_then(mid_pt(amid(p, ch1, mem, fr), m1), d, bs, k)),
     ensures goal(w, inv, p, g),
 {
     assert(is_leaf_of(w, tg, l)) by { reveal(calls_leaf); }
-    lemma_inv(t, we, w, c2, inv, p_then(mid_pt(amid(p, ch1, mem, fr), m1), d, bs, c.k));
-    thm_ends(w, inv, g, l, p, ch1, mem, fr, tg, d, c.k, m1, bs, h);
+    lemma_inv(t, we, w, c2, inv, p_then(mid_pt(amid(p, ch1, mem, fr), m1), d, bs, k));
+    thm_ends(w, inv, g, l, p, ch1, mem, fr, tg, d, k, m1, bs, h);
 }
 
 /// What the hypotheses of `thm_leaf` say, one by one.
@@ -337,7 +337,7 @@ pub proof fn thm_leaf(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, g: Went
     lemma_open(w, t, we, ns, fs, st, c, x, l, b, v, p, ch1, mem, fr, tg, d, m1, l1, bs, h);
     lemma_place_left(t, we, w, ns, fs, m, st, c, x, b, v, pm, l1, p1, d);
     lemma_at_last(t, we, w, ns, fs, m, st, c, x, b, v, pm, l1, p1, d, bs);
-    lemma_run_to(t, we, x.c2, w, inv, g, l, c, ns, fs, st, b, v, p, ch1, mem, fr, tg, d, m1, bs, h);
+    lemma_run_to(t, we, x.y.k, x.c2, w, inv, g, l, c, ns, fs, st, b, v, p, ch1, mem, fr, tg, d, m1, bs, h);
 }
 
 } // verus!
