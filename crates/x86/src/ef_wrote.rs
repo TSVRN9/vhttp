@@ -128,7 +128,42 @@ proof fn lemma_ptrs_same(kn: Known, mem: Mem, l: Lie, mem2: Mem)
     }
 }
 
+/// A pointer of `bs2` of which a byte was written: the byte says what the word is.
+#[verifier::spinoff_prover]
+proof fn lemma_byte_hit(kn: Known, mem: Mem, l: Lie, bs2: Seq<AB>, ph: nat, i: int, k: int, g: spec_fn(int) -> u8)
+    requires word_at(bs2, ph, i) is Some, word_of(ph, i) <= k < word_of(ph, i) + 8, byte_rep(kn, mem, l, bs2, ph, k, g), 0 <= i < bs2.len(), bs2[i] matches AB::By(_, Some(_)),
+    ensures byte_rep(kn, mem, l, bs2, ph, i, g),
+{
+    hide(ptr_rep);
+    let w = word_of(ph, i);
+    let u = bs2.subrange(w, w + 8);
+    assert(prov_of(u) is Some && u[0]->By_1 is Some);
+    assert(word_of(ph, k) == w);
+    assert(u[k - w] == bs2[k] && u[i - w] == bs2[i]);
+    assert(bs2[k] is By && bs2[k]->By_1 is Some);
+    assert(word_at(bs2, ph, k) == word_at(bs2, ph, i));
+}
+
+/// Byte `k` is as it was on both sides.
+spec fn kept_at(bs: Seq<AB>, bs2: Seq<AB>, f: spec_fn(int) -> u8, g: spec_fn(int) -> u8, k: int) -> bool { bs2[k] == bs[k] && g(k) == f(k) }
+
+/// A pointer of which none was written is the one that was there.
+#[verifier::spinoff_prover]
+proof fn lemma_byte_left(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, bs2: Seq<AB>, ph: nat, i: int, f: spec_fn(int) -> u8, g: spec_fn(int) -> u8)
+    requires
+        word_at(bs2, ph, i) is Some, 0 <= i < bs2.len(), bs2.len() == bs.len(), byte_rep(kn, mem, l, bs, ph, i, f), bs2[i] == bs[i], g(i) == f(i),
+        forall|k: int| word_of(ph, i) <= k < word_of(ph, i) + 8 ==> #[trigger] kept_at(bs, bs2, f, g, k),
+    ensures byte_rep(kn, mem, l, bs2, ph, i, g),
+{
+    hide(ptr_rep);
+    let w = word_of(ph, i);
+    assert(bs2.subrange(w, w + 8) =~= bs.subrange(w, w + 8)) by { assert forall|q: int| 0 <= q < 8 implies #[trigger] bs2.subrange(w, w + 8)[q] == bs.subrange(w, w + 8)[q] by { assert(kept_at(bs, bs2, f, g, w + q)); } }
+    assert forall|k: int| w <= k < w + 8 implies #[trigger] f(k) == g(k) by { assert(kept_at(bs, bs2, f, g, k)); }
+    lemma_rd_same(f, g, w, 8);
+}
+
 /// The words of `bs2`: an unwritten pointer is the one that was there.
+#[verifier::spinoff_prover]
 proof fn lemma_bytes_wrote(kn: Known, mem: Mem, l: Lie, mem2: Mem, s: MState, t: MState, j: nat, hit: spec_fn(nat, int) -> bool)
     requires
         same_objs(mem, mem2), j < mem.objs.len(), mem.objs[j as int].bytes.len() == mem.objs[j as int].size, obj_wrote(kn, mem, l, mem2, s, t, j, hit),
@@ -142,27 +177,20 @@ proof fn lemma_bytes_wrote(kn: Known, mem: Mem, l: Lie, mem2: Mem, s: MState, t:
     assert(bs2.len() == bs.len());
     assert forall|i: int| 0 <= i < bs2.len() implies #[trigger] byte_rep(kn, mem2, l, bs2, ph, i, g) by {
         assert(byte_rep(kn, mem, l, bs, ph, i, f));
-        if !hit(j, i) { assert(bs2[i] == bs[i] && g(i) == f(i)); }
-        if !hit(j, i) && (bs2[i] matches AB::By(_, Some(_))) && word_at(bs2, ph, i) is Some {
-            let w = word_of(ph, i);
-            let u = bs2.subrange(w, w + 8);
-            assert(prov_of(u) is Some && u[0]->By_1 is Some);
-            if exists|k: int| w <= k < w + 8 && #[trigger] hit(j, k) {
-                let k = choose|k: int| w <= k < w + 8 && #[trigger] hit(j, k);
-                assert(word_of(ph, k) == w);
-                assert(bs2.subrange(w, w + 8)[k - w] == bs2[k]);
-                assert(bs2.subrange(w, w + 8)[i - w] == bs2[i]);
-                assert(byte_rep(kn, mem, l, bs2, ph, k, g));
-                assert(bs2[k] is By && bs2[k]->By_1 is Some);
-                assert(word_at(bs2, ph, k) == word_at(bs2, ph, i));
-            } else {
-                assert forall|k: int| w <= k < w + 8 implies bs2[k] == bs[k] && #[trigger] f(k) == g(k) by { assert(!hit(j, k)); }
-                assert(bs2.subrange(w, w + 8) =~= bs.subrange(w, w + 8)) by {
-                    assert forall|q: int| 0 <= q < 8 implies #[trigger] bs2.subrange(w, w + 8)[q] == bs.subrange(w, w + 8)[q] by { assert(!hit(j, w + q)); }
+        if !hit(j, i) {
+            assert(bs2[i] == bs[i] && g(i) == f(i));
+            if (bs2[i] matches AB::By(_, Some(_))) && word_at(bs2, ph, i) is Some {
+                let w = word_of(ph, i);
+                if exists|k: int| w <= k < w + 8 && #[trigger] hit(j, k) {
+                    let k = choose|k: int| w <= k < w + 8 && #[trigger] hit(j, k);
+                    lemma_byte_hit(kn, mem, l, bs2, ph, i, k, g);
+                } else {
+                    assert forall|k: int| w <= k < w + 8 implies #[trigger] kept_at(bs, bs2, f, g, k) by { assert(!hit(j, k)); }
+                    lemma_byte_left(kn, mem, l, bs, bs2, ph, i, f, g);
                 }
-                lemma_rd_same(f, g, w, 8);
             }
         }
+        assert(byte_rep(kn, mem, l, bs2, ph, i, g));
     }
 }
 

@@ -125,6 +125,14 @@ pub proof fn lemma_like_in(ns: Seq<Node>, a: SSt, b: SSt)
     assert forall|i: int| 0 <= i < b.obs@.len() implies cks_in(ns, (#[trigger] b.obs@[i]).cs@) by { assert(cks_in(ns, a.obs@[i].cs@)); }
 }
 
+proof fn lemma_told_like(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, ns: Seq<Node>, q: Rho, st: SSt, z: SSt)
+    requires st_like(st, z), told_own(v, nu, ns, q, st.obs@),
+    ensures told_own(v, nu, ns, q, z.obs@),
+{
+    assert forall|i: int| 0 <= i < z.obs@.len() implies ((#[trigger] z.obs@[i]).live ==> st.obs@[i].live && z.obs@[i].cs@ == st.obs@[i].cs@) by { assert(ob_like(st.obs@[i], z.obs@[i])); }
+    crate::ef_told::lemma_own_less(v, v, nu, ns, q, st.obs@, z.obs@);
+}
+
 // ---- the ways ----
 
 pub open spec fn mws_in(ns: Seq<Node>, ws: Seq<Mw>) -> bool { forall|j: int| 0 <= j < ws.len() ==> facts_in(ns, (#[trigger] ws[j]).facts@) && st_in(ns, ws[j].st) }
@@ -134,7 +142,7 @@ pub open spec fn way_is(fs: Seq<Fact>, st: SSt, r: Br, y: Mw) -> bool { y.facts@
 
 pub open spec fn ways_are(fs: Seq<Fact>, st: SSt, rs: Seq<Br>, ws: Seq<Mw>) -> bool { ws.len() == rs.len() && forall|j: int| 0 <= j < rs.len() ==> way_is(fs, st, #[trigger] rs[j], ws[j]) }
 
-fn ways(a: &Arena, fs: &Vec<Fact>, st: &SSt, rs: &Vec<Br>) -> (o: Option<Vec<Mw>>)
+pub fn ways(a: &Arena, fs: &Vec<Fact>, st: &SSt, rs: &Vec<Br>) -> (o: Option<Vec<Mw>>)
     requires facts_in(a.ns@, fs@), st_in(a.ns@, *st), brs_in(a.ns@, rs@),
     ensures o matches Some(ws) ==> ways_are(fs@, *st, rs@, ws@) && mws_in(a.ns@, ws@),
 {
@@ -170,7 +178,7 @@ fn ways(a: &Arena, fs: &Vec<Fact>, st: &SSt, rs: &Vec<Br>) -> (o: Option<Vec<Mw>
 }
 
 /// **The run goes on at block `k`** by a way that is open and leads there.
-proof fn lemma_way(w: Side, n: Seq<Node>, f1: Seq<Fact>, st: SSt, rs: Seq<Br>, ws: Seq<Mw>, b: Bk, v: Vw, p: Pt, ch1: Ch, k: nat)
+pub proof fn lemma_way(w: Side, n: Seq<Node>, f1: Seq<Fact>, st: SSt, rs: Seq<Br>, ws: Seq<Mw>, b: Bk, v: Vw, p: Pt, ch1: Ch, k: nat)
     requires ways_are(f1, st, rs, ws), facts_ok(n, b.q, f1), mir_ok(n, st, b, v, Pt { ch: ch1, ..p }), open_to(n, b.q, rs, k),
     ensures at(p.c, p.c.mem, p.c.stk.last(), k) matches St::Go(c1) && exists|j: int, v1: Vw| #[trigger] took_at(w, n, ws, j, b, p, ch1, c1, v1),
 {
@@ -180,6 +188,7 @@ proof fn lemma_way(w: Side, n: Seq<Node>, f1: Seq<Fact>, st: SSt, rs: Seq<Br>, w
     assert(way_is(f1, st, rs[j], ws[j]));
     let z = choose|z: SSt| #[trigger] st_like(st, z) && jumped(z, rs[j].to, ws[j].st);
     lemma_like(cx_of(b, v), n, b.q, st, z, p.c);
+    lemma_told_like(v, ch1.nu, n, b.q, st, z);
     thm_jumped(cx_of(b, v), n, b.q, z, ws[j].st, rs[j].to, p.c);
     assert(facts_ok(n, b.q, ws[j].facts@)) by {
         let (fs, g) = (ws[j].facts@, rs[j].facts@);

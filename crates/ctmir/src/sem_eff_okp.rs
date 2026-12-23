@@ -67,23 +67,20 @@ pub open spec fn lg(m: MirCrate, b: Body, mem: Mem, locs: Seq<nat>) -> bool {
 // ------------------------------------------------------------------ bytes
 
 pub proof fn lemma_cl_enc(m: MirCrate, w: Wit, v: nat, n: nat, p: Option<Prov>)
-    requires pok(m, w, p),
-    ensures cl(m, w, enc(v, n, p)), enc(v, n, p).len() == n, dec(enc(v, n, p)) is Some, n == 8 ==> dec_pv(enc(v, n, p)) is Some,
+    ensures pok(m, w, p) ==> cl(m, w, enc(v, n, p)), enc(v, n, p).len() == n, dec(enc(v, n, p)) is Some, n == 8 ==> dec_pv(enc(v, n, p)) is Some,
 {
     lemma_enc(v, n, p);
     lemma_dec(enc(v, n, p));
-    assert forall|i: int| 0 <= i < n implies bok(m, w, #[trigger] enc(v, n, p)[i]) by {}
+    if pok(m, w, p) { assert forall|i: int| 0 <= i < n implies bok(m, w, #[trigger] enc(v, n, p)[i]) by {} }
 }
 
 pub proof fn lemma_cl_part(m: MirCrate, w: Wit, bs: Seq<AB>, o: nat, n: nat)
-    requires cl(m, w, bs),
-    ensures cl(m, w, part(bs, o, n)), part(bs, o, n).len() == n,
+    ensures cl(m, w, bs) ==> cl(m, w, part(bs, o, n)), part(bs, o, n).len() == n,
 {
 }
 
 pub proof fn lemma_cl_over(m: MirCrate, w: Wit, d: Seq<AB>, o: nat, s: Seq<AB>)
-    requires cl(m, w, d), cl(m, w, s),
-    ensures cl(m, w, over(d, o, s)), over(d, o, s).len() == d.len(),
+    ensures cl(m, w, d) && cl(m, w, s) ==> cl(m, w, over(d, o, s)), over(d, o, s).len() == d.len(),
 {
 }
 
@@ -95,10 +92,9 @@ pub proof fn lemma_cl_cat(m: MirCrate, w: Wit, a: Seq<AB>, b: Seq<AB>)
 
 /// A decoded pointer names what its bytes do.
 pub proof fn lemma_dec_pv(m: MirCrate, w: Wit, bs: Seq<AB>)
-    requires cl(m, w, bs),
-    ensures dec_pv(bs) matches Some(p) ==> pok(m, w, p.prov) && bs.len() == 8,
+    ensures dec_pv(bs) matches Some(p) ==> (cl(m, w, bs) ==> pok(m, w, p.prov)) && bs.len() == 8,
 {
-    if bs.len() == 8 { assert(bok(m, w, bs[0])); }
+    if bs.len() == 8 && cl(m, w, bs) { assert(bok(m, w, bs[0])); }
 }
 
 pub proof fn lemma_split_ptr(m: MirCrate, w: Wit, bs: Seq<AB>)
@@ -114,11 +110,10 @@ pub proof fn lemma_split_ptr(m: MirCrate, w: Wit, bs: Seq<AB>)
 
 /// The two words of a pointer.
 pub proof fn lemma_cl_ptr(m: MirCrate, w: Wit, p: PV, d: Option<PV>)
-    requires pok(m, w, p.prov), d matches Some(c) ==> pok(m, w, c.prov),
-    ensures ({ let e = match d { Some(c) => enc_pv(p) + enc_pv(c), None => enc_pv(p) }; cl(m, w, e) && e.len() == if d is Some { 16nat } else { 8 } }), dec_pv(enc_pv(p)) is Some,
+    ensures ({ let e = match d { Some(c) => enc_pv(p) + enc_pv(c), None => enc_pv(p) }; (pok(m, w, p.prov) && (d matches Some(c) ==> pok(m, w, c.prov)) ==> cl(m, w, e)) && e.len() == if d is Some { 16nat } else { 8 } }), dec_pv(enc_pv(p)) is Some,
 {
     lemma_cl_enc(m, w, p.addr, 8, p.prov);
-    if d is Some { lemma_cl_enc(m, w, d->Some_0.addr, 8, d->Some_0.prov); lemma_cl_cat(m, w, enc_pv(p), enc_pv(d->Some_0)); }
+    if d is Some { lemma_cl_enc(m, w, d->Some_0.addr, 8, d->Some_0.prov); if pok(m, w, p.prov) && pok(m, w, d->Some_0.prov) { lemma_cl_cat(m, w, enc_pv(p), enc_pv(d->Some_0)); } }
 }
 
 // ------------------------------------------------------------------ enums
@@ -130,8 +125,8 @@ pub proof fn lemma_active(m: MirCrate, t: Ty, bs: Seq<AB>)
 }
 
 pub proof fn lemma_set_tag(m: MirCrate, w: Wit, t: Ty, k: nat, bs: Seq<AB>)
-    requires act_st(m, t), k < adt_row(m, t)->Some_0.variants@.len(), cl(m, w, bs),
-    ensures nu(set_tag(m, t, k, bs)), set_tag(m, t, k, bs) matches Ok(x) ==> x.len() == bs.len() && cl(m, w, x),
+    requires act_st(m, t), k < adt_row(m, t)->Some_0.variants@.len(),
+    ensures nu(set_tag(m, t, k, bs)), set_tag(m, t, k, bs) matches Ok(x) ==> x.len() == bs.len() && (cl(m, w, bs) ==> cl(m, w, x)),
 {
     let row = adt_row(m, t)->Some_0;
     if tag_at(layout(m, t)->Some_0) matches Some((_, _, TagEncoding::Direct)) { assert(row.variants@[k as int].discr is Some); }
@@ -140,11 +135,11 @@ pub proof fn lemma_set_tag(m: MirCrate, w: Wit, t: Ty, k: nat, bs: Seq<AB>)
 
 // ------------------------------------------------------------------ values
 
-/// What `norm` answers.
-pub open spec fn ng(m: MirCrate, w: Wit, bs: Seq<AB>, r: Result<Seq<AB>, Er>) -> bool { nu(r) && (r matches Ok(x) ==> x.len() == bs.len() && cl(m, w, x)) }
+/// What `norm` answers: never `Unsup`, and clean bytes for clean ones.
+pub open spec fn ng(m: MirCrate, w: Wit, bs: Seq<AB>, r: Result<Seq<AB>, Er>) -> bool { nu(r) && (r matches Ok(x) ==> x.len() == bs.len() && (cl(m, w, bs) ==> cl(m, w, x))) }
 
 pub proof fn lemma_norm_ptr(m: MirCrate, w: Wit, t: Ty, bs: Seq<AB>)
-    requires norm_st(m, w, t), pointee(m, t) is Some, sz(m, t) == Some(bs.len()), cl(m, w, bs),
+    requires norm_st(m, w, t), pointee(m, t) is Some, sz(m, t) == Some(bs.len()),
     ensures ng(m, w, bs, norm_ptr(m, t, bs)), norm_ptr(m, t, bs) matches Ok(x) ==> nf(m, t, x),
 {
     lemma_cl_part(m, w, bs, 0, 8);
@@ -158,7 +153,7 @@ pub proof fn lemma_norm_ptr(m: MirCrate, w: Wit, t: Ty, bs: Seq<AB>)
 }
 
 pub proof fn lemma_norm(m: MirCrate, w: Wit, t: Ty, bs: Seq<AB>, fuel: nat)
-    requires nd_ok(m, w), 0 < rank(w, t) <= fuel, sz(m, t) == Some(bs.len()), cl(m, w, bs),
+    requires nd_ok(m, w), 0 < rank(w, t) <= fuel, sz(m, t) == Some(bs.len()),
     ensures ng(m, w, bs, norm(m, t, bs, fuel)), norm(m, t, bs, fuel) matches Ok(x) ==> nf(m, t, x),
     decreases fuel, 2nat, 0nat,
 {
@@ -199,7 +194,7 @@ pub proof fn lemma_norm(m: MirCrate, w: Wit, t: Ty, bs: Seq<AB>, fuel: nat)
 }
 
 proof fn lemma_norm_adt(m: MirCrate, w: Wit, t: Ty, bs: Seq<AB>, fuel: nat)
-    requires nd_ok(m, w), 0 < rank(w, t) <= fuel, sz(m, t) == Some(bs.len()), cl(m, w, bs), rigid(m, t)->Some_0 is Adt,
+    requires nd_ok(m, w), 0 < rank(w, t) <= fuel, sz(m, t) == Some(bs.len()), rigid(m, t)->Some_0 is Adt,
     ensures ng(m, w, bs, norm(m, t, bs, fuel)),
     decreases fuel, 1nat, 0nat,
 {
@@ -220,7 +215,7 @@ proof fn lemma_norm_adt(m: MirCrate, w: Wit, t: Ty, bs: Seq<AB>, fuel: nat)
 }
 
 proof fn lemma_norm_flds(m: MirCrate, w: Wit, ts: Seq<Ty>, os: Seq<MachineSize>, bs: Seq<AB>, fuel: nat, n: nat)
-    requires nd_ok(m, w), fits(m, ts, os, bs.len()), below(w, ts, fuel + 1), n <= ts.len(), cl(m, w, bs),
+    requires nd_ok(m, w), fits(m, ts, os, bs.len()), below(w, ts, fuel + 1), n <= ts.len(),
     ensures ng(m, w, bs, norm_flds(m, ts, os, bs, fuel, n)),
     decreases fuel, 3nat, n,
 {
@@ -237,7 +232,7 @@ proof fn lemma_norm_flds(m: MirCrate, w: Wit, ts: Seq<Ty>, os: Seq<MachineSize>,
 }
 
 proof fn lemma_norm_elems(m: MirCrate, w: Wit, e: Ty, z: nat, bs: Seq<AB>, fuel: nat, n: nat, c: nat)
-    requires nd_ok(m, w), sz(m, e) == Some(z), 0 < rank(w, e) <= fuel, n <= c, c * z <= bs.len(), cl(m, w, bs),
+    requires nd_ok(m, w), sz(m, e) == Some(z), 0 < rank(w, e) <= fuel, n <= c, c * z <= bs.len(),
     ensures ng(m, w, bs, norm_elems(m, e, z, bs, fuel, n)),
     decreases fuel, 3nat, n,
 {
@@ -291,6 +286,21 @@ pub proof fn lemma_get(m: MirCrate, w: Wit, e: EEnv, mem: Mem, pl: Pl)
             let u = as_nums(bs, x, f(mem, pl.p));
             assert forall|i: int| 0 <= i < u.len() implies bok(m, w, #[trigger] u[i]) by { assert(bok(m, w, bs[i])); }
             lemma_norm(m, w, pl.ty, u, tfuel(m));
+        }
+    }
+}
+
+/// **A read at a type the witness has is never `Unsup`**, whatever the memory holds.
+pub proof fn lemma_get_means(m: MirCrate, w: Wit, e: EEnv, mem: Mem, pl: Pl)
+    requires nd_ok(m, w), rank(w, pl.ty) > 0,
+    ensures nu(get(m, e, mem, pl)),
+{
+    assert(norm_st(m, w, pl.ty));
+    let (n, al) = szal(m, pl.ty)->Some_0;
+    if let Ok(bs) = load(e.strict, mem, pl.p, n, al) {
+        if bs.len() == n {
+            lemma_norm(m, w, pl.ty, bs, tfuel(m));
+            if let (Ok(x), Some(f)) = (tnorm(m, pl.ty, bs), e.num) { lemma_norm(m, w, pl.ty, as_nums(bs, x, f(mem, pl.p)), tfuel(m)); }
         }
     }
 }
