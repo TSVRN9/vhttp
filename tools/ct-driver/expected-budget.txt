@@ -830,8 +830,6 @@ none shell::timers::TimerIndex::sift_up Unresolved
 none shell::units_g::events::drop_event Unresolved
 none shell::units_g::events::drop_events Unsupported
 none shell::units_g::impl_units::path_for Unresolved
-none shell::units_g::tail::tail_reply Unresolved
-none shell::units_g::tail::tail_retire Unresolved
 none tls::flight_s::build_flight_s_b Unresolved
 none tls::flight_s::flight_end_b Unresolved
 none tls::flight_s::flight_events_b Unresolved

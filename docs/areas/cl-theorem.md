@@ -28,8 +28,9 @@ branch is all of them: phase-cl-incr's split proofs, phase-cl-mastercheck (c2184
   grammar trusts nothing behind it to parse again. What quiche, nghttp3 and hyperium's h3 accept here was not looked up.
 - **`host` alone is checked for http and https only.** The ruling is about the two pseudo-header fields; a request of another scheme is answered 421.
 - **phase-cl-tlsland joined:** the statement and its proofs (`master.rs`, `fair.rs`, `server.rs`, `compose.rs`) are this branch's, with tlsland's clause over the
-  keys (`phases::keys_ok`) as a conjunct of `server_ok_run`. `unit_turn` (each unit a part of the draw) stays in place of its `unit_in_turn`, and `aside_events` in place of
-  `part_quiet`: both say as much, and `draws_once` needs the first. HANDSHAKE_DONE's step is stated once (`v_done_step(c, o)`). What the TLS clauses now give rows
+  keys (`phases::keys_ok`) as a conjunct of `server_ok_run`. `unit_turn` (each unit a part of the draw) stays in place of its `unit_in_turn`: it says as much, and
+  `draws_once` needs it. `part_quiet` (a stopping server's step reads the clock and draws at most once, then only sends) stays on `Server::part`; `aside_events`,
+  the schedule's, also allows the stop. HANDSHAKE_DONE's step is stated once (`v_done_step(c, o)`). What the TLS clauses now give rows
   C1, C2, C4, B1, B2, B4 and B5, and what is missing for each, is in the rows: the lives have no act for what TLS did, so lifting them is new work.
 - **Our key update comes after the poll and before the seal, and is proved from the state before the poll.** tlsland updates only with a datagram to send; the
   log of what was sent (B1's record) holds that datagram from the poll on, before a packet of it is sealed. So `initiate_kp` asks its invariant of the
