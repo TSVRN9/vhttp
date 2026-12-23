@@ -243,7 +243,7 @@ pub open spec fn b_back(t: Tab, x: Way, ns: Seq<Node>, b: Bk, v: Vw, pm: Pt, l1:
 
 /// The pair at the cut after the return, with the place of the result.
 #[verifier::spinoff_prover]
-proof fn lemma_back_at(t: Tab, we: We, w: Side, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, pm: Pt, l1: crate::eff_abi::Lie, p1: Pt, d: Pl)
+pub proof fn lemma_back_at(t: Tab, we: We, w: Side, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, pm: Pt, l1: crate::eff_abi::Lie, p1: Pt, d: Pl)
     requires calls(t, we, w, x.c0, ns, fs, m, st, x.ids, x.ps, b, v, pm), way(w, t, ns, fs, c, x), left(we, x.need, v.l, pm, l1, p1), pl_ok(v, ns, b.q, c.d, d),
     ensures at(t, we, w, x.c1, b_back(t, x, ns, b, v, pm, l1, p1), v_back(x, v, l1, p1), p1), pl_ok(v_back(x, v, l1, p1), x.c1.a.ns@, b_back(t, x, ns, b, v, pm, l1, p1).q, x.y.d1, d),
 {

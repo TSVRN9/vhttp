@@ -126,6 +126,7 @@ pub mod ef_leaves;
 pub mod ef_leaves_sys;
 pub mod ef_ending;
 pub mod ef_args;
+pub mod ef_routine;
 pub mod ef_left;
 pub mod ef_sys;
 pub mod ef_tag;
