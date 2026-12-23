@@ -513,7 +513,7 @@ proof fn lemma_gprs_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, ne
 proof fn lemma_fr_view(v: Vw, v1: Vw, ns: Seq<Node>, q: Rho, s: SFr, f: EFr)
     requires
         fr_ok(v, ns, q, s, f), v1.kn == v.kn, v1.ob == v.ob, ptrs_kept(v.kn, v.mem, v.l, v1.mem, v1.l), v.mem.objs.len() <= v1.mem.objs.len(),
-        forall|k: nat| k < v.mem.objs.len() ==> #[trigger] (v1.l.at)(k) == (v.l.at)(k) && v1.mem.objs[k as int].addr == v.mem.objs[k as int].addr && (v1.mem.objs[k as int].live ==> v.mem.objs[k as int].live),
+        forall|k: nat| k < v.mem.objs.len() ==> #[trigger] (v1.l.at)(k) == (v.l.at)(k) && v1.mem.objs[k as int].addr == v.mem.objs[k as int].addr && v1.mem.objs[k as int].kind == v.mem.objs[k as int].kind && (v1.mem.objs[k as int].live ==> v.mem.objs[k as int].live),
     ensures fr_ok(v1, ns, q, s, f),
 {
     hide(ptr_rep);
@@ -604,10 +604,10 @@ proof fn lemma_mir_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, nee
     let ps = same_ids(c0.st.obs@.len());
     assert(vals_same(n1, b1.q, q3)) by { assert forall|i: usize| #[trigger] val(n1, b1.q, i) == val(n1, q3, i) by { lemma_plain(n1, b1.q, q3, i); } }
     assert(v_next(v1, ps) == v1) by { assert(v_next(v1, ps).ob =~= v1.ob) by { assert(v.ob.len() == c0.st.obs@.len()); assert(forall|i: int| 0 <= i < ps.len() ==> #[trigger] ps[i] < c0.st.obs@.len()); } }
-    assert(forall|j: nat| j < v.mem.objs.len() ==> #[trigger] (v1.l.at)(j) == (v.l.at)(j) && v1.mem.objs[j as int].addr == v.mem.objs[j as int].addr && (v1.mem.objs[j as int].live ==> v.mem.objs[j as int].live)
+    assert(forall|j: nat| j < v.mem.objs.len() ==> #[trigger] (v1.l.at)(j) == (v.l.at)(j) && v1.mem.objs[j as int].addr == v.mem.objs[j as int].addr && v1.mem.objs[j as int].kind == v.mem.objs[j as int].kind && (v1.mem.objs[j as int].live ==> v.mem.objs[j as int].live)
         && ((v.l.at)(j) is None ==> v1.mem.objs[j as int] == v.mem.objs[j as int])) by {
         reveal(older);
-        assert forall|j: nat| j < v.mem.objs.len() implies #[trigger] (v1.l.at)(j) == (v.l.at)(j) && v1.mem.objs[j as int].addr == v.mem.objs[j as int].addr && (v1.mem.objs[j as int].live ==> v.mem.objs[j as int].live)
+        assert forall|j: nat| j < v.mem.objs.len() implies #[trigger] (v1.l.at)(j) == (v.l.at)(j) && v1.mem.objs[j as int].addr == v.mem.objs[j as int].addr && v1.mem.objs[j as int].kind == v.mem.objs[j as int].kind && (v1.mem.objs[j as int].live ==> v.mem.objs[j as int].live)
             && ((v.l.at)(j) is None ==> v1.mem.objs[j as int] == v.mem.objs[j as int]) by { assert(aged(v.mem.objs[j as int], v1.mem.objs[j as int], v.mem.log.len() == v1.mem.log.len())); }
     }
     lemma_obs_view(v, v1, n0, b.q, c0.st.obs@);
