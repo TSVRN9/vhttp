@@ -175,7 +175,7 @@ pub proof fn lemma_entry_premises(m: MirCrate, pol: Policy, root: Seq<u8>, p: c:
     assert(lowers_body(m, pol, ords(infos), j, p.fns@[g as int], rs[g as int]));
     let b = inst_body(m, j)->Some_0;
     let cb = p.fns@[g as int];
-    assert forall|j2: int| 0 <= j2 < b.arg_count implies #[trigger] wt_args_at(m, b, args, slots, j2) by {}
+    assert forall|j2: int| 0 <= j2 < b.arg_count implies #[trigger] wt_args_at(m, b, args, slots, j2) by { crate::typed::lemma_args_at(m, j, args, slots, j2); }
     assert forall|k: int| 0 <= k < cb.nargs implies
         (!(cb.locals@[1 + k] is Mut) ==> ctcore::ct::no_mut(#[trigger] args[k])) && ctcore::ct::no_mut(slots[k])
         && ctcore::sem::len_ok(args[k]) && ctcore::sem::len_ok(slots[k]) by {
