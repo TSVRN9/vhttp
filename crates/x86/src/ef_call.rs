@@ -799,6 +799,11 @@ proof fn lemma_starts_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>
     lemma_old_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_may_made(b2, hs2, v);
     assert(b2.q.may == may_next(b2, hs2, v)) by { reveal(may_next); }
+    assert(below(all, b.z.rsp0 + 8)) by {
+        assert(footing(t, we, f, b)) by { reveal(begun); }
+        reveal(stands);
+        assert forall|i: int| 0 <= i < all.len() implies (#[trigger] all[i]).lay.rsp + 8 <= b.z.rsp0 + 8 && forall|x: u64| #[trigger] all[i].given.contains(x) ==> all[i].lay.rsp + 8 <= x < b.z.rsp0 + 8 by { if i < acts.len() { assert(all[i] == acts[i]); } }
+    }
 }
 
 } // verus!

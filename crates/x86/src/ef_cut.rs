@@ -98,6 +98,14 @@ pub open spec fn stood(t: Tab, we: We, acts: Seq<Act>, i: int) -> bool { stands(
 
 pub open spec fn all_stood(t: Tab, we: We, acts: Seq<Act>) -> bool { forall|i: int| 0 <= i < acts.len() ==> #[trigger] stood(t, we, acts, i) }
 
+pub proof fn lemma_below(t: Tab, we: We, acts: Seq<Act>)
+    requires all_stood(t, we, acts),
+    ensures below(acts, we.top as int),
+{
+    reveal(stands);
+    assert forall|i: int| 0 <= i < acts.len() implies (#[trigger] acts[i]).lay.rsp + 8 <= we.top && forall|x: u64| #[trigger] acts[i].given.contains(x) ==> acts[i].lay.rsp + 8 <= x < we.top by { assert(stood(t, we, acts, i)); }
+}
+
 /// What of the beginning concerns no activation below.
 pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     let u = t.funs[f as int];

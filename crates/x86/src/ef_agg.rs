@@ -3,20 +3,23 @@
 //!
 //! Whether the bytes then hold the variant (a payload may have a niche's value) needs no check: where they do not, the program is undefined. `ef_rv::done` as there.
 use crate::ef_callee::*;
-use crate::ef_rv::{built, bytes_of, int_ck};
+use crate::ef_rv::{built, bytes_of, copied, int_ck};
 #[cfg(verus_keep_ghost)]
 use crate::ef_rv::done;
 use crate::ef_state::*;
 use crate::ef_val::*;
 use crate::tv_term::*;
-use ctmir::mir::{AggregateKind, Ty};
+use ctmir::eval_tab::t_const_usize;
+use ctmir::mir::{AggregateKind, MirCrate, Ty, TyConst};
+#[cfg(verus_keep_ghost)]
+use ctmir::sem::const_usize;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::{blank, enc, over, Er};
 use ctmir::sem_eff::{AB, EV};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_ev::{agg_of, build_arr, ragg, typed};
 #[cfg(verus_keep_ghost)]
-use ctmir::sem_eff_ty::{build, fld_tys, set_tag};
+use ctmir::sem_eff_ty::{arr_len, build, elem, fld_tys, set_tag, szal};
 use ctmir::sem_eff_xt::{x_arr_len, x_elem, x_fld_tys, x_layout, x_offs_of, x_szal, x_tag_of, x_var_offs, Cx as Dump};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
@@ -263,6 +266,85 @@ fn array_rv(a: &mut Arena, c: &Dump, ak: &AggregateKind, vs: &Vec<SV>, dt: Ty) -
         }
     }
     r
+}
+
+/// `n` bytes of copies of `bs`.
+pub open spec fn times(bs: Seq<AB>, n: nat) -> Seq<AB> { Seq::new(n, |i: int| bs[i % bs.len() as int]) }
+
+/// `[x; k]` of the value `x`: `sem_eff_ev::rval`.
+pub open spec fn repeat_of(m: MirCrate, v: EV, k: TyConst, dt: Ty) -> Result<Seq<AB>, Er> {
+    match (arr_len(m, dt), elem(m, dt), szal(m, dt)) {
+        (Some(c), Some((x, z)), Some((n, _))) => if v.ty == x && v.bs.len() == z && n == c * z && const_usize(m, k.id) == Some(c as u64) && c <= ctmir::sem::USZ { Ok(times(v.bs, n)) } else { Err(Er::Unsup) },
+        _ => Err(Er::Unsup),
+    }
+}
+
+/// One copy more.
+proof fn lemma_times(v: Vw, ns: Seq<Node>, q: Rho, ys: Seq<Ck>, cs: Seq<Ck>, bs: Seq<AB>, j: nat)
+    requires cks_ok(v, ns, q, ys, times(bs, j * bs.len())), cks_ok(v, ns, q, cs, bs),
+    ensures cks_ok(v, ns, q, ys + cs, times(bs, (j + 1) * bs.len())),
+{
+    let (z, k) = (bs.len() as int, (j * bs.len()) as int);
+    assert((j + 1) * z == k + z && 0 <= k) by (nonlinear_arith) requires k == j * z, z >= 0;
+    let all = times(bs, (j + 1) * bs.len());
+    assert(all.take(k) =~= times(bs, k as nat));
+    assert(all.skip(k) =~= bs) by {
+        assert forall|i: int| 0 <= i < z implies all.skip(k)[i] == bs[i] by {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(k + i, z, j as int, i);
+        }
+    }
+    lemma_cks_cat(v, ns, q, ys, cs, all, k);
+}
+
+/// An array of equal elements. A big one is a list as long: at most 2^16 chunks. One without a value is a single chunk.
+#[verifier::loop_isolation(false)]
+pub fn repeat_rv(a: &Arena, c: &Dump, x: &SV, k: &TyConst, dt: Ty) -> (r: Option<Vec<Ck>>)
+    requires a.wf(), cx_ok(*c), cks_in(a.ns@, x.cs@),
+    ensures r matches Some(z) ==> cks_in(a.ns@, z@) && forall|v: Vw, q: Rho, e: EV| #[trigger] sv_ok(v, a.ns@, q, *x, e) ==> done(repeat_of(*c.m, e, *k, dt), v, a.ns@, q, z@),
+{
+    hide(cks_ok);
+    hide(cks_in);
+    let (n, e, z, m) = match (x_szal(c, dt), x_elem(c, dt), x_arr_len(c, dt)) { (Some((n, _)), Some((e, z)), Some(m)) => (n, e, z, m), _ => return None };
+    match t_const_usize(c.m, &c.tb, k.id) { Some(w) => if w != m { return None; }, None => return None }
+    match bytes_of(&x.cs) { Some(b) => if b != z { return None; }, None => return None }
+    let l = x.cs.len();
+    proof { assert(m * x.cs@.len() <= 0xffff_ffff_ffff_ffff * 0xffff_ffff_ffff_ffff) by (nonlinear_arith) requires m <= 0xffff_ffff_ffff_ffff, x.cs@.len() == l, l <= 0xffff_ffff_ffff_ffff; }
+    proof { assert(m * z <= 0xffff_ffff_ffff_ffff * 0xffff_ffff_ffff_ffff) by (nonlinear_arith) requires m <= 0xffff_ffff_ffff_ffff, z <= 0xffff_ffff_ffff_ffff; }
+    if x.ty != e || n as u128 != m as u128 * z as u128 { return None; }
+    if x.cs.len() == 1 && matches!(x.cs[0].k, CK::Un) && z > 0 {
+        let u = unset(n);
+        proof {
+            assert forall|v: Vw, q: Rho, e: EV| #[trigger] sv_ok(v, a.ns@, q, *x, e) implies done(repeat_of(*c.m, e, *k, dt), v, a.ns@, q, u@) by {
+                assert(e.bs.take(z as int) =~= e.bs);
+                assert(e.bs =~= blank(z as nat)) by { reveal_with_fuel(cks_ok, 2); }
+                assert(times(e.bs, n as nat) =~= blank(n as nat)) by { assert forall|i: int| 0 <= i < n implies times(e.bs, n as nat)[i] == blank(n as nat)[i] by { vstd::arithmetic::div_mod::lemma_mod_bound(i, z as int); } }
+            }
+        }
+        return Some(u);
+    }
+    if m > 0x1_0000 || l > 0x1_0000 || m as u128 * l as u128 > 0x1_0000 { return None; }
+    let mut y: Vec<Ck> = Vec::new();
+    let mut j: u64 = 0;
+    proof {
+        assert(0 * z == 0) by (nonlinear_arith);
+        assert(cks_in(a.ns@, y@)) by { reveal(cks_in); }
+        assert forall|v: Vw, q: Rho, e: EV| #[trigger] sv_ok(v, a.ns@, q, *x, e) implies cks_ok(v, a.ns@, q, y@, times(e.bs, (0 * e.bs.len()) as nat)) by { reveal(cks_ok); }
+    }
+    while j < m
+        invariant j <= m, cks_in(a.ns@, y@), forall|v: Vw, q: Rho, e: EV| #[trigger] sv_ok(v, a.ns@, q, *x, e) ==> cks_ok(v, a.ns@, q, y@, times(e.bs, (j * e.bs.len()) as nat)),
+        decreases m - j,
+    {
+        let mut w = copied(&x.cs);
+        let ghost y0 = y@;
+        y.append(&mut w);
+        proof {
+            assert(y@ =~= y0 + x.cs@);
+            assert(cks_in(a.ns@, y@)) by { reveal(cks_in); }
+            assert forall|v: Vw, q: Rho, e: EV| #[trigger] sv_ok(v, a.ns@, q, *x, e) implies cks_ok(v, a.ns@, q, y@, times(e.bs, ((j + 1) * e.bs.len()) as nat)) by { lemma_times(v, a.ns@, q, y0, x.cs@, e.bs, j as nat); }
+        }
+        j += 1;
+    }
+    Some(y)
 }
 
 /// A raw pointer from an address and its metadata.

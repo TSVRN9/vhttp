@@ -213,7 +213,12 @@ pub open spec fn starts(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
     &&& u.lay == b.lay && u.lo == b.low.len() && b.low == stk.take(u.lo as int) && u.lo < stk.len() && back_of(stk, u.lo) == b.back
     &&& b.rest == rest_of(acts) && b.lent == lent_of(t, acts) && since_ok(acts, b.since)
     &&& may_is(b.q.may, hs, b.lay, b.kn, b.mem0, b.l0, b.lent) && forall|j: int| 0 <= j < hs.len() ==> (#[trigger] hs[j]).n <= hs[j].off
-    &&& b.lay.rsp <= b.z.rsp0 && forall|i: int| 0 <= i < acts.len() ==> (#[trigger] acts[i]).lay.rsp <= b.z.rsp0
+    &&& b.lay.rsp <= b.z.rsp0 && below(acts, b.z.rsp0 + 8)
+}
+
+/// Those that wait stand below `top`, and what is lent to each is above its frame and below `top`: `ef_cut::stands` of each.
+pub open spec fn below(acts: Seq<Act>, top: int) -> bool {
+    forall|i: int| 0 <= i < acts.len() ==> (#[trigger] acts[i]).lay.rsp + 8 <= top && forall|x: u64| #[trigger] acts[i].given.contains(x) ==> acts[i].lay.rsp + 8 <= x < top
 }
 
 /// The stack from the return address of the one that runs up to that of the first function of the run: it holds the frames of those that wait.
@@ -418,8 +423,8 @@ proof fn lemma_clear_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, s
             assert(same_place(b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k)));
             assert(on_obj(b.mem0, b.l0, k, x));
         } else {
-            assert(higher(b, x));
-            assert(b.q.may.contains((x, true)));
+            assert(zone(t, a, x) || a.given.contains(x) ==> higher(b, x)) by { reveal(act_ok); }
+            assert(zone(t, a, x) || a.given.contains(x) ==> b.q.may.contains((x, true)));
             assert(a.from <= a.len) by { reveal(act_ok); }
             assert(a.len <= b.since) by { reveal(chain); assert(acts[i].len <= acts[acts.len() - 1].len || i == acts.len() - 1); }
             if exists|j: nat| #[trigger] on_obj(b.mem0, b.l0, j, x) && b.mem0.objs[j as int].wr {} else if b.lent.contains(x) {
