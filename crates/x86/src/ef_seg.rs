@@ -5,6 +5,8 @@
 use crate::ef_place::owned;
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
+use crate::ef_begin::MOST;
+#[cfg(verus_keep_ghost)]
 use crate::ef_frame::{laid, locs_of};
 #[cfg(verus_keep_ghost)]
 use crate::ef_go::*;
@@ -260,11 +262,17 @@ pub open spec fn mir_end(w: Side, n1: Seq<Node>, ws: Seq<Mw>, die: bool, b: Bk, 
     }
 }
 
+/// The most locals that MIR's activations of one piece may have, all together.
+pub spec const PER: nat = 0x1_0000;
+
+/// The activations below leave MIR's locals of one piece room. (Each activation of the machine takes 16 bytes of its stack, so `MOST` has room for `PER` of each.)
+pub open spec fn roomy(b: Bk) -> bool { b.f + locs_of(b.low).len() + PER <= MOST }
+
 /// **What a step of MIR on terms claims** (the files of stages E3 and E4 are to give it): from every configuration that `st` describes where the facts `f0` hold, one step, with
 /// its new objects at places of its choice and the numbers of its choice for the pointers' bytes that it reads as such, is undefined, or leads to one of the ways `ws`, or, if `die`, panics.
 #[verifier::opaque]
 pub open spec fn mir_goes(w: Side, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, ws: Seq<Mw>, die: bool) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) ==> exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] mir_end(w, n1, ws, die, b, p, ch1)
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && roomy(b) ==> exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] mir_end(w, n1, ws, die, b, p, ch1)
 }
 
 /// The machine at `m` can only report a panic.
@@ -322,7 +330,7 @@ proof fn lemma_mir_at(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool
 pub proof fn thm_seg_mir(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, a0: Arena, a1: Arena, f0: Seq<Fact>, m: MS, st: SSt, ws: Seq<Mw>, die: bool, h: Went)
     requires
         ext(a0, a1), ms_in(a0.ns@, g.stk, m), mir_goes(w, a0.ns@, f0, st, a1.ns@, ws, die), die ==> dead_end(w, g, a0.ns@, f0, m),
-        segs(w, inv, hy, g, a1.ns@, ws, m, h),
+        segs(w, inv, hy, g, a1.ns@, ws, m, h), forall|b: Bk| #[trigger] hy(b) ==> roomy(b),
     ensures seg(w, inv, hy, g, a0.ns@, f0, m, st, h),
 {
     assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, a0.ns@, m, b, p) && #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, f0) && hy(b) implies goal(w, inv, p, h) by {
