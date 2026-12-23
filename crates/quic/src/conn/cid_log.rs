@@ -102,6 +102,145 @@ pub proof fn lemma_drawn_push(g: Seq<Seq<u8>>, a: Seq<SpecFrame>, b: Seq<SpecFra
     }
 }
 
+/// Path-challenge data (RFC 9000 §8.2.1): slice `j` of `rand`, the call's random input.
+pub open spec fn rand_chal(rand: Seq<u8>, j: int) -> Seq<u8> {
+    rand.subrange(96 + 8 * j, 104 + 8 * j)
+}
+
+/// No challenge was started on any path.
+pub open spec fn chals_same(a: crate::path::Paths, b: crate::path::Paths) -> bool {
+    forall|q: PathId| #[trigger] b.chals(q) == a.chals(q)
+}
+
+/// The challenges started from `a` to `b` are slices `u0..u1` of `rand`, no two of them the same slice.
+#[verifier::opaque]
+pub open spec fn chals_from(a: crate::path::Paths, b: crate::path::Paths, rand: Seq<u8>, u0: int, u1: int) -> bool {
+    &&& u0 <= u1
+    &&& forall|q: PathId| a.chals(q).is_prefix_of(#[trigger] b.chals(q))
+    &&& forall|q: PathId, i: int|
+        a.chals(q).len() <= i < b.chals(q).len() ==> {
+            let e = #[trigger] b.chals(q)[i];
+            u0 <= e.0 < u1 && e.1 == rand_chal(rand, e.0)
+        }
+    &&& forall|q: PathId, i: int, r: PathId, j: int|
+        a.chals(q).len() <= i < b.chals(q).len() && a.chals(r).len() <= j < b.chals(r).len() && (#[trigger] b.chals(q)[i]).0
+            == (#[trigger] b.chals(r)[j]).0 ==> q == r && i == j
+}
+
+pub proof fn lemma_chals_kept(a: crate::path::Paths, b: crate::path::Paths, rand: Seq<u8>, u: int)
+    requires
+        chals_same(a, b),
+    ensures
+        chals_from(a, b, rand, u, u),
+{
+    reveal(chals_from);
+    assert forall|q: PathId| a.chals(q).is_prefix_of(#[trigger] b.chals(q)) by {
+        assert(b.chals(q).take(a.chals(q).len() as int) =~= a.chals(q));
+    }
+}
+
+/// `chals_from` composes: the slices of the two are apart.
+pub proof fn lemma_chals_trans(a: crate::path::Paths, b: crate::path::Paths, c: crate::path::Paths, rand: Seq<u8>, u0: int, u1: int, u2: int)
+    requires
+        chals_from(a, b, rand, u0, u1),
+        chals_from(b, c, rand, u1, u2),
+    ensures
+        chals_from(a, c, rand, u0, u2),
+{
+    reveal(chals_from);
+    assert forall|q: PathId, i: int| 0 <= i < b.chals(q).len() implies #[trigger] c.chals(q)[i] == b.chals(q)[i] by {
+        assert(b.chals(q).is_prefix_of(c.chals(q)));
+        assert(c.chals(q).take(b.chals(q).len() as int)[i] == c.chals(q)[i]);
+    }
+    assert forall|q: PathId| a.chals(q).is_prefix_of(#[trigger] c.chals(q)) by {
+        assert(a.chals(q).is_prefix_of(b.chals(q)) && b.chals(q).is_prefix_of(c.chals(q)));
+        assert(c.chals(q).take(a.chals(q).len() as int) =~= a.chals(q)) by {
+            assert forall|i: int| 0 <= i < a.chals(q).len() implies c.chals(q)[i] == a.chals(q)[i] by {
+                assert(b.chals(q).take(a.chals(q).len() as int)[i] == b.chals(q)[i]);
+            }
+        }
+    }
+    assert forall|q: PathId, i: int| a.chals(q).len() <= i < c.chals(q).len() implies {
+        let e = #[trigger] c.chals(q)[i];
+        &&& u0 <= e.0 < u2 && e.1 == rand_chal(rand, e.0)
+        &&& i < b.chals(q).len() <==> e.0 < u1
+    } by {
+        assert(b.chals(q).is_prefix_of(c.chals(q)));
+        if i < b.chals(q).len() {
+            assert(b.chals(q)[i] == c.chals(q)[i]);
+        }
+    }
+    assert forall|q: PathId, i: int, r: PathId, j: int|
+        a.chals(q).len() <= i < c.chals(q).len() && a.chals(r).len() <= j < c.chals(r).len() && (#[trigger] c.chals(q)[i]).0
+            == (#[trigger] c.chals(r)[j]).0 implies q == r && i == j by {
+        if c.chals(q)[i].0 < u1 {
+            assert(b.chals(q)[i] == c.chals(q)[i] && b.chals(r)[j] == c.chals(r)[j]);
+        }
+    }
+}
+
+/// `chals_from` reads the logs alone, and a wider range of slices holds them too.
+pub proof fn lemma_chals_ext(a: crate::path::Paths, b: crate::path::Paths, a2: crate::path::Paths, b2: crate::path::Paths, rand: Seq<u8>, u: int, u2: int)
+    requires
+        chals_from(a, b, rand, 0, u),
+        chals_same(a, a2),
+        chals_same(b, b2),
+        u <= u2,
+    ensures
+        chals_from(a2, b2, rand, 0, u2),
+{
+    reveal(chals_from);
+    assert forall|q: PathId| a2.chals(q).is_prefix_of(#[trigger] b2.chals(q)) by {
+        assert(a2.chals(q) == a.chals(q) && b2.chals(q) == b.chals(q));
+    }
+    assert forall|q: PathId, i: int| a2.chals(q).len() <= i < b2.chals(q).len() implies {
+        let e = #[trigger] b2.chals(q)[i];
+        0 <= e.0 < u2 && e.1 == rand_chal(rand, e.0)
+    } by {
+        assert(a2.chals(q) == a.chals(q) && b2.chals(q) == b.chals(q));
+        assert(b.chals(q)[i] == b2.chals(q)[i]);
+    }
+    assert forall|q: PathId, i: int, r: PathId, j: int|
+        a2.chals(q).len() <= i < b2.chals(q).len() && a2.chals(r).len() <= j < b2.chals(r).len() && (#[trigger] b2.chals(q)[i]).0
+            == (#[trigger] b2.chals(r)[j]).0 implies q == r && i == j by {
+        assert(a2.chals(q) == a.chals(q) && b2.chals(q) == b.chals(q));
+        assert(a2.chals(r) == a.chals(r) && b2.chals(r) == b.chals(r));
+        assert(b.chals(q)[i].0 == b.chals(r)[j].0);
+    }
+}
+
+/// One challenge started, slice `u` of `rand`, on path `q`.
+pub proof fn lemma_chals_push(a: crate::path::Paths, b: crate::path::Paths, rand: Seq<u8>, u: int, q: PathId)
+    requires
+        b.chals(q) == a.chals(q).push((u, rand_chal(rand, u))),
+        forall|r: PathId| r != q ==> #[trigger] b.chals(r) == a.chals(r),
+    ensures
+        chals_from(a, b, rand, u, u + 1),
+{
+    reveal(chals_from);
+    assert forall|r: PathId| a.chals(r).is_prefix_of(#[trigger] b.chals(r)) by {
+        assert(b.chals(r).take(a.chals(r).len() as int) =~= a.chals(r));
+    }
+}
+
+/// No slice, no challenge.
+pub proof fn lemma_chals_none(a: crate::path::Paths, b: crate::path::Paths, rand: Seq<u8>, u: int)
+    requires
+        chals_from(a, b, rand, u, u),
+    ensures
+        chals_same(a, b),
+{
+    reveal(chals_from);
+    assert forall|q: PathId| #[trigger] b.chals(q) == a.chals(q) by {
+        assert(a.chals(q).is_prefix_of(b.chals(q)));
+        if a.chals(q).len() < b.chals(q).len() {
+            let e = b.chals(q)[a.chals(q).len() as int];
+            assert(false);
+        }
+        assert(b.chals(q) =~= a.chals(q));
+    }
+}
+
 /// `issued_from` composes.
 pub proof fn lemma_issued_trans(i0: Seq<Seq<u8>>, i1: Seq<Seq<u8>>, i2: Seq<Seq<u8>>, ks: Seq<Seq<u8>>)
     requires
@@ -409,11 +548,14 @@ impl Connection {
         &&& c.routed_g == o.routed_g
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
+        &&& chals_same(o.paths, c.paths)
+        &&& c.chal_used == o.chal_used
     }
 
-    /// N9 inside an op: the CIDs issued grow by `ks`'s only, none polled.
-    pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, ks: Seq<Seq<u8>>) -> bool {
-        &&& issued_from(o.issued_g@, c.issued_g@, ks)
+    /// N9 inside an op: the CIDs issued and the challenges started are draws of `rand` only, none polled.
+    pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, rand: Seq<u8>) -> bool {
+        &&& issued_from(o.issued_g@, c.issued_g@, rand_cids(rand))
+        &&& chals_same(o.paths, c.paths) && c.chal_used == o.chal_used || chals_from(o.paths, c.paths, rand, o.chal_used as int, c.chal_used as int)
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
         &&& c.routed_g == o.routed_g
@@ -421,14 +563,27 @@ impl Connection {
         &&& c.hs_dl == o.hs_dl
     }
 
+    /// `n9_from` over a call that starts its count of challenge slices afresh.
+    pub(super) open(super) spec fn n9_op(o: Connection, c: Connection, rand: Seq<u8>) -> bool {
+        Connection::n9_from(Connection { chal_used: 0, ..o }, c, rand)
+    }
+
     /// `n9_from` composes (either step may be `n9_kept`).
-    pub(super) proof fn lemma_n9_trans(a: Connection, b: Connection, c: Connection, ks: Seq<Seq<u8>>)
+    pub(super) proof fn lemma_n9_trans(a: Connection, b: Connection, c: Connection, rand: Seq<u8>)
         requires
-            Connection::n9_from(a, b, ks) || Connection::n9_kept(a, b),
-            Connection::n9_from(b, c, ks) || Connection::n9_kept(b, c),
+            Connection::n9_from(a, b, rand) || Connection::n9_kept(a, b),
+            Connection::n9_from(b, c, rand) || Connection::n9_kept(b, c),
         ensures
-            Connection::n9_from(a, c, ks),
+            Connection::n9_from(a, c, rand),
     {
+        let ks = rand_cids(rand);
+        if chals_same(a.paths, b.paths) && b.chal_used == a.chal_used {
+            lemma_chals_kept(a.paths, b.paths, rand, a.chal_used as int);
+        }
+        if chals_same(b.paths, c.paths) && c.chal_used == b.chal_used {
+            lemma_chals_kept(b.paths, c.paths, rand, b.chal_used as int);
+        }
+        lemma_chals_trans(a.paths, b.paths, c.paths, rand, a.chal_used as int, b.chal_used as int, c.chal_used as int);
         if Connection::n9_kept(a, b) {
             assert(issued_from(a.issued_g@, b.issued_g@, ks));
         }
@@ -439,16 +594,47 @@ impl Connection {
     }
 
     /// `conn_issued_by` from the fields, for an op that keeps `wf` and the poll marks.
-    pub(super) proof fn lemma_issued_by_fields(c0: Connection, c1: Connection, ks: Seq<Seq<u8>>)
+    pub(super) proof fn lemma_issued_by_fields(c0: Connection, c1: Connection, rand: Seq<u8>)
         requires
             c0.wf(),
             c1.wf(),
-            Connection::n9_from(c0, c1, ks),
+            Connection::n9_from(c0, c1, rand),
         ensures
-            conn_issued_by(c0.view_spec(), c1.view_spec(), ks),
+            conn_issued_by(c0.view_spec(), c1.view_spec(), rand_cids(rand)),
     {
         c0.lemma_cids_inv();
         c1.lemma_cids_inv();
+    }
+
+    /// A call that used no slice started no challenge.
+    pub(super) proof fn lemma_op_chals_kept(c0: Connection, c1: Connection, rand: Seq<u8>)
+        requires
+            Connection::n9_from(c0, c1, rand),
+            c1.chal_used == c0.chal_used,
+        ensures
+            conn_chals_kept(c0.view_spec(), c1.view_spec()),
+    {
+        if !chals_same(c0.paths, c1.paths) {
+            lemma_chals_none(c0.paths, c1.paths, rand, c0.chal_used as int);
+        }
+    }
+
+    /// `lemma_issued_by_fields` for a call that starts its count of challenge slices afresh.
+    pub(super) proof fn lemma_op_fields(c0: Connection, c1: Connection, rand: Seq<u8>)
+        requires
+            c0.wf(),
+            c1.wf(),
+            Connection::n9_op(c0, c1, rand),
+        ensures
+            conn_issued_by(c0.view_spec(), c1.view_spec(), rand_cids(rand)),
+            conn_chals_drawn(c0.view_spec(), c1.view_spec(), rand),
+    {
+        c0.lemma_cids_inv();
+        c1.lemma_cids_inv();
+        reveal(parts::wf_parts);
+        if chals_same(c0.paths, c1.paths) && c1.chal_used == 0 {
+            lemma_chals_kept(c0.paths, c1.paths, rand, 0);
+        }
     }
 
     /// `wf` gives N9's view invariant.

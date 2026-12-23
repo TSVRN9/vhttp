@@ -70,7 +70,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# A sender MUST NOT send a STREAM or
             //# STREAM_DATA_BLOCKED frame for a stream in the "Reset Sent" state or
             //# any terminal state -- that is, after sending a RESET_STREAM frame.
-            &&& !reset_by(s, stream_id)
+            &&& !reset_by(s, stream_id) && !all_through(h, a, stream_id)
             &&& is_piece(data, l.out[stream_id], offset)
             &&& fin ==> stream_id % 4 == 0 && offset + data.len() == l.out[stream_id].len()
             // the control stream goes on past its SETTINGS, with a GOAWAY, only once the server was asked to stop
@@ -90,11 +90,17 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             &&& forall|n: u64| #[trigger] ack_contains(x, n) ==> was_opened(a, k, n)
             // the history has no ECN marks to report (RFC 9000 §13.4.1)
             &&& x.ecn is None
-            &&& x.delay == ack_delay_field(time_of(h, a), opened_time(h, a, k, x.largest), cfg.params@.ack_delay_exponent)
+            // an Initial or Handshake packet is acknowledged at once (§13.2.1): no delay of ours
+            &&& x.delay == if k is OneRtt {
+                ack_delay_field(time_of(h, a), opened_time(h, a, k, x.largest), cfg.params@.ack_delay_exponent)
+            } else {
+                0
+            }
         },
-        // the client asked (STOP_SENDING, RFC 9000 §3.5), the request is one RFC 9114 has us abort, or the client reset it
+        // the client asked (STOP_SENDING, RFC 9000 §3.5), the request is one RFC 9114 has us abort, the client reset it, or its
+        // SETTINGS allow no answer
         SpecFrame::ResetStream { stream_id, error_code, final_size } => {
-            &&& stream_id % 4 == 0 && final_size == high(s, stream_id)
+            &&& stream_id % 4 == 0 && final_size == high(s, stream_id) && !all_through(h, a, stream_id)
             //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
             //# The content of a RESET_STREAM frame MUST NOT change when it is
             //# sent again.
@@ -111,7 +117,8 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
                 h3_read(a, stream_id).1,
                 error_code,
             ) || reset_by(g, stream_id) && (error_code == h3::codes::H3_REQUEST_INCOMPLETE || error_code
-                == h3::codes::H3_REQUEST_CANCELLED)
+                == h3::codes::H3_REQUEST_CANCELLED) || error_code == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, stream_id)
+                && over_their_limit(h, cfg, l, a, stream_id)
         },
         SpecFrame::StopSending { stream_id, error_code } => stream_id % 4 == 0 && h3_read(a, stream_id).0 > 0 && (
         error_code == h3::codes::H3_NO_ERROR && answered(h, cfg, l, a, stream_id) || rfc_h3_abort(
@@ -119,7 +126,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             stream_id,
             h3_read(a, stream_id).1,
             error_code,
-        )),
+        ) || error_code == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, stream_id) && over_their_limit(h, cfg, l, a, stream_id)),
         // credit never shrinks (RFC 9000 §4.1); what we grant is ours to choose, and `asleep_ok` has it granted in time
         SpecFrame::MaxData(m) => m >= max_data(s, cfg.params@.initial_max_data),
         // the client has opened the stream, by a frame that names it or a later one of its type (RFC 9000 §3.2)
@@ -132,7 +139,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             if bidi { cfg.params@.initial_max_streams_bidi } else { cfg.params@.initial_max_streams_uni },
         ),
         SpecFrame::DataBlocked(m) => m == may_send_all(ev, g),
-        SpecFrame::StreamDataBlocked { stream_id, max } => !reset_by(s, stream_id) && l.out.contains_key(stream_id) && max == may_send(ev, g, stream_id) && (
+        SpecFrame::StreamDataBlocked { stream_id, max } => !reset_by(s, stream_id) && !all_through(h, a, stream_id) && l.out.contains_key(stream_id) && max == may_send(ev, g, stream_id) && (
         stream_id % 4 == 3 ==> stream_id / 4 < max_streams(g, false, their_tp(ev).initial_max_streams_uni)),
         SpecFrame::StreamsBlocked { bidi, max } => !bidi && max == max_streams(g, false, their_tp(ev).initial_max_streams_uni),
         //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
@@ -143,10 +150,15 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             &&& seq > 0 && (seqs_issued(s).contains(seq) || seq == seqs_issued(s).len())
             &&& forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId { seq: q, cid: d, .. }
                 ==> (q == seq) == (d == cid))
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
+            //# As a trivial example, this means the same connection ID
+            //# MUST NOT be issued more than once on the same connection.
+            // nor is it number 0, the one our long headers carry
+            &&& !our_id(h, a, 0, cid)
             &&& our_seqs(s, g).insert(seq).len() <= their_tp(ev).active_connection_id_limit
         },
-        // an ID the client gave
-        SpecFrame::RetireConnectionId(q) => q == 0 || exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches
+        // an ID the client gave, or told us to retire (the frame that gave it may be lost: RFC 9000 §19.15)
+        SpecFrame::RetireConnectionId(q) => q == 0 || told_to_retire(g, q) || exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches
             SpecFrame::NewConnectionId { seq, .. } && seq == q),
         //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
         //# PATH_CHALLENGE frames include a different
@@ -165,6 +177,31 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             && frame_type == 0 && reason.len() == 0,
         SpecFrame::HandshakeDone => k is OneRtt && hs_complete(h, cfg, l, a),
     }
+}
+
+/// Frame `x` carries byte `o` of stream `id`, or its end, at `o`.
+pub open spec fn covers(x: Fr, id: u64, o: nat) -> bool {
+    x.f matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id == id && offset <= o && (o < offset + data.len() || fin
+        && o == offset + data.len())
+}
+
+/// A packet counted acknowledged carries what `carries` looks for.
+pub open spec fn reached_them(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> bool) -> bool {
+    exists|i: int| 0 <= i < frames_out(h, a).len() && carries(#[trigger] frames_out(h, a)[i]) && is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.3
+//# A sender MUST NOT send any of these frames from a terminal state
+//# ("Data Recvd" or "Reset Recvd").
+/// The client acknowledged our reset of stream `id`, or all we send on it with its end.
+pub open spec fn all_through(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    ||| reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id)
+    ||| exists|n: nat| #[trigger] ended_at(frames_out(h, a), id, n) && forall|o: nat| o <= n ==> #[trigger] byte_reached(h, a, id, o)
+}
+
+/// Byte `o` of stream `id`, or its end there, is acknowledged.
+pub open spec fn byte_reached(h: Seq<Ev>, a: Seq<Act>, id: u64, o: nat) -> bool {
+    reached_them(h, a, |x: Fr| covers(x, id, o))
 }
 
 pub open spec fn times_in(fs: Seq<Fr>, f: SpecFrame) -> nat
@@ -323,11 +360,27 @@ pub open spec fn gen_acked(a: Seq<Act>, n: nat) -> bool {
 //# the handshake (Section 4.1.2).  An endpoint MUST NOT initiate a
 //# subsequent key update unless it has received an acknowledgment for a
 //# packet that was sent protected with keys from the current key phase.
-/// The key generation of a 1-RTT packet: the last one used or opened, or a new one when it may be begun.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
+//# If a packet is successfully processed using the next key and IV, then
+//# the peer has initiated a key update.
+/// The key generation of a 1-RTT packet: the last one used or opened, or a new one when it may be begun or the client began it.
 pub open spec fn gen_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, g: nat) -> bool {
     p.kind is OneRtt ==> {
         let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
-        g == n || g == n + 1 && hs_complete(h, cfg, l, a) && gen_acked(a, n)
+        g == n || g == n + 1 && (hs_complete(h, cfg, l, a) && gen_acked(a, n) || exists|at: int, off: nat, seen: nat| #[trigger]
+            authentic(h, cfg, l, a, at, off, seen, g))
+    }
+}
+
+/// The 1-RTT packet at `off` of the datagram `h[at]`, received by now, was protected with the keys of generation `g`; it need not
+/// have been taken: it may be a duplicate, or an error.
+pub open spec fn authentic(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, seen: nat, g: nat) -> bool {
+    &&& 0 <= at < h.len() && h[at] is Recv && ev_now(h[at]) <= time_of(h, a)
+    &&& packet_at(ev_data(h[at]), off)
+    &&& seen <= a.len()
+    &&& match unprotected(h, cfg, l, a, ev_data(h[at]), off, PacketKind::OneRtt, g, largest_opened(a.take(seen as int), PacketKind::OneRtt)) {
+        Ok((p, _)) => p is Some,
+        Err(_) => true,
     }
 }
 
@@ -385,12 +438,54 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# An endpoint MUST NOT send a non-ack-eliciting packet in response to a
     //# non-ack-eliciting packet, even if there are packet gaps that precede
     //# the received packet.
-    &&& some || ends || exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i)
+    &&& some || ends || acks_news(a, ps)
     // D: once it is ending, only its close, and at most one if the client closed (RFC 9000 §10.2.2)
     &&& ends ==> forall|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose
     &&& closed_by_them(h, a) ==> closed_by_us(h, a) is None
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+    //# An endpoint in the closing state sends a packet containing a
+    //# CONNECTION_CLOSE frame in response to any incoming packet that it
+    //# attributes to the connection.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+    //# An endpoint SHOULD limit the rate at which it generates packets in
+    //# the closing state.
+    &&& closed_by_us(h, a) is Some ==> heard_since(h, cfg, l, a, at)
     &&& !was_reset(a) && !spent(h, cfg, l, a)
+}
+
+/// `ps` acknowledges packets of a kind of which an ack-eliciting one came since the last ACK frame we sent for that kind.
+pub open spec fn acks_news(a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    exists|i: int, j: int| #![trigger a[i], ps[j]]
+        0 <= i < a.len() && 0 <= j < ps.len() && holds_ack(ps[j]) && (a[i] matches Act::Opened { p, .. } && p.kind == ps[j].kind && eliciting(
+            p.frames,
+        )) && forall|n: int, m: int| #![trigger a[n]->Sent_ps[m]]
+            i < n < a.len() && a[n] is Sent && 0 <= m < a[n]->Sent_ps.len() && a[n]->Sent_ps[m].kind == ps[j].kind ==> !holds_ack(
+                a[n]->Sent_ps[m],
+            )
+}
+
+pub open spec fn holds_ack(p: SpecOutPacket) -> bool {
+    exists|i: int| 0 <= i < p.frames.len() && (#[trigger] p.frames[i]) is Ack
+}
+
+/// A datagram that names the connection came after the last one it sent, before `h[at]`.
+pub open spec fn heard_since(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    exists|r: int| last_sent(a) < r < at && (#[trigger] h[r]) is Recv && (dcid_of(ev_data(h[r])) matches Some(c) && names(h, cfg, l, r, c))
+}
+
+/// The position of the last datagram sent.
+pub open spec fn last_sent(a: Seq<Act>) -> int
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        0
+    } else {
+        match a.last() {
+            Act::Sent { at, .. } => at,
+            _ => last_sent(a.drop_last()),
+        }
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1

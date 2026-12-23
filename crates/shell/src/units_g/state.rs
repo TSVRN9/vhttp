@@ -273,10 +273,11 @@ pub proof fn lemma_ring_popped(i0: Seq<u32>, i1: Seq<u32>, c: u32, popped: bool)
     reveal(crate::fair::ring_grew);
 }
 
-/// The server's own transport parameters are ones a connection can run with: none is refused for them.
+/// The server's own transport parameters are ones a connection can run with: none is refused for them. They give each of the
+/// client's one-way streams the bytes HTTP/3 needs (`crate::master::params_ok`).
 #[verifier::opaque]
 pub open spec fn own_tp_ok(tp: TransportParams) -> bool {
-    quic::handshake::local_tp_ok(tp@)
+    quic::handshake::local_tp_ok(tp@) && tp@.initial_max_stream_data_uni >= 1024
 }
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {

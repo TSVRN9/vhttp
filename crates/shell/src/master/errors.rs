@@ -10,6 +10,8 @@ use h3::api_spec::h3_refused::rfc_h3_close;
 #[cfg(verus_keep_ghost)]
 use h3::conn::critical;
 #[cfg(verus_keep_ghost)]
+use h3::conn::ctrl_preamble;
+#[cfg(verus_keep_ghost)]
 use h3::uni::kind_of_bytes;
 #[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
@@ -193,6 +195,7 @@ pub open spec fn broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: 
         //# A TLS alert is converted into a QUIC connection error.
         // `spec_on_crypto`'s errors are the converted codes, 0x0100 plus the alert.
         ||| stop == Some(c)
+        ||| c == PROTOCOL_VIOLATION && left_behind(h, cfg, l, a)
         //= https://www.rfc-editor.org/rfc/rfc9000#section-7.4
         //# An endpoint MUST treat receipt of a transport parameter with an
         //# invalid value as a connection error of type
@@ -312,15 +315,19 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# An endpoint that completes a
     //# graceful shutdown SHOULD use the H3_NO_ERROR error code when closing
     //# the connection.
-    // the operator asked the server to stop
-    ||| app && c == h3::codes::H3_NO_ERROR && (last_tick(a) matches Some(t) && stopped(h, t))
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+    //# Endpoints initiate the graceful shutdown of an HTTP/3 connection by
+    //# sending a GOAWAY frame.
+    // the operator asked the server to stop, and the GOAWAY is written (if the client's credit let nothing more out, it waits)
+    ||| app && c == h3::codes::H3_NO_ERROR && (last_tick(a) matches Some(t) && stopped(h, t)) && (!hs_complete(h, cfg, l, a)
+        || l.out.contains_key(3) && l.out[3].len() > ctrl_preamble().len())
 }
 
 /// The 1-RTT packet `p` at `off` of `h[at]`, received by now, opens under keys of generation `g`, though the client used newer
 /// ones for a lower packet number.
 pub open spec fn under_old_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain) -> bool {
     &&& 0 <= at < h.len() && h[at] is Recv && ev_now(h[at]) <= time_of(h, a)
-    &&& packet_at(ev_data(h[at]), off) && ours(h, l, a, p.dcid)
+    &&& packet_at(ev_data(h[at]), off) && (p.dcid == l.odcid || issued_id(h, l, p.dcid))
     &&& p.kind is OneRtt && hs_complete(h, cfg, l, a)
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { gen, p: q, .. } && q.kind is OneRtt && gen > g && q.pn < p.pn)
     &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
@@ -421,6 +428,13 @@ pub open spec fn closed_by_us(h: Seq<Ev>, a: Seq<Act>) -> Option<(bool, u64)>
             },
         }
     }
+}
+
+/// A CONNECTION_CLOSE went out in a packet of kind `k`.
+pub open spec fn close_in(a: Seq<Act>, k: PacketKind) -> bool {
+    exists|i: int, j: int, m: int| #![trigger a[i]->Sent_ps[j].frames[m]]
+        0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind == k && 0 <= m
+            < a[i]->Sent_ps[j].frames.len() && a[i]->Sent_ps[j].frames[m] is ConnectionClose
 }
 
 /// The last CONNECTION_CLOSE in `fs`: of a datagram that repeats one close per level, the highest level's.

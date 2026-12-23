@@ -65,6 +65,8 @@ use h3::request::{ReqError, SpecReqEvent};
 use quictls::talked::{answered, said};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::handler::spec_answer;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::draws::*;
 #[cfg(verus_keep_ghost)]  // a spec and a proof fn: erased in a plain build
 use crate::goaway::{goaways_ok, lemma_goaways_ok};
 #[cfg(verus_keep_ghost)]
@@ -755,6 +757,9 @@ pub open spec fn run_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     &&& forall|i: int| 0 <= i < units.len() ==> unit_ok(run[i], #[trigger] units[i], run[i + 1])
     &&& forall|i: int| 0 <= i < units.len() ==> (#[trigger] run[i + 1]).hist.take(run[i].hist.len() as int)
         == run[i].hist
+    &&& forall|i: int| 0 <= i < units.len() ==> run[i].hist.len() <= (#[trigger] run[i + 1]).hist.len()
+    // no two units take the same random draw
+    &&& draws_once(run, units)
     &&& run.last().hist == h
 }
 
@@ -1085,6 +1090,7 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     crate::reads::lemma_reads_boot(s0);
     reveal(handshakes_ok);
     assert(hs_slots(s0));
+    lemma_draws_none(run);
     assert(run_ok(seq![Ev::Start { cfg }], cfg, run, units));
     lemma_wire_ok(run, units);
     lemma_goaways_ok(run, units);
@@ -1134,6 +1140,7 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     crate::reads::lemma_reads_boot(s0);
     reveal(handshakes_ok);
     assert(hs_slots(s0));
+    lemma_draws_none(seq![s0]);
     assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
     lemma_wire_ok(seq![s0], Seq::<Unit>::empty());
     lemma_goaways_ok(seq![s0], Seq::<Unit>::empty());
@@ -1184,6 +1191,7 @@ pub proof fn lemma_run_observe(
         observe_ok(run.last(), e, new),
     ensures
         server_ok_run(new.hist, cfg, run.push(new), units.push(Unit::Observe { e })),
+        unspent(run.push(new), units.push(Unit::Observe { e })),
 {
     let run2 = run.push(new);
     let units2 = units.push(Unit::Observe { e });
@@ -1222,6 +1230,13 @@ pub proof fn lemma_run_observe(
     assert forall|i: int| 0 <= i < units2.len() implies unit_turn(run2[i], #[trigger] units2[i]) by {
         if i < n {
             assert(run2[i] == run[i] && units2[i] == units[i]);
+        }
+    }
+    lemma_draws_push(run, units, Unit::Observe { e }, new);
+    lemma_unspent_observe(run, units, e, new);
+    assert forall|i: int| 0 <= i < units2.len() implies run2[i].hist.len() <= (#[trigger] run2[i + 1]).hist.len() by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
         }
     }
     assert(run_ok(new.hist, cfg, run2, units2));

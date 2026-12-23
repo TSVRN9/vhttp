@@ -39,6 +39,8 @@ use quic::h3_server_api::SendError;
 use quictls::talked::{lemma_answered_accept, lemma_answered_respond, lemma_answered_step};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::handler::spec_answer;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::draws::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]
@@ -110,12 +112,19 @@ proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     requires
         run_ok(run.last().hist, cfg, run, units),
         step_ok(run.last(), u, new),
+        draws(u) ==> unspent(run, units),
     ensures
         run_ok(new.hist, cfg, run.push(new), units.push(u)),
 {
     let run2 = run.push(new);
     let units2 = units.push(u);
     let n = units.len() as int;
+    lemma_draws_push(run, units, u, new);
+    assert forall|i: int| 0 <= i < units2.len() implies run2[i].hist.len() <= (#[trigger] run2[i + 1]).hist.len() by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
+        }
+    }
     assert forall|i: int| 0 <= i < units2.len() implies unit_ok(run2[i], #[trigger] units2[i], run2[i + 1]) by {
         if i < n {
             assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
@@ -423,6 +432,7 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     requires
         server_ok_run(run.last().hist, cfg, run, units),
         step_ok(run.last(), u, new),
+        draws(u) ==> unspent(run, units),
     ensures
         server_ok_run(new.hist, cfg, run.push(new), units.push(u)),
 {
@@ -488,6 +498,7 @@ pub proof fn lemma_explained_push(v: SpecServer, run: Seq<SpecServer>, units: Se
     requires
         explained(v, run, units),
         step_ok(v, u, new),
+        draws(u) ==> unspent(run, units),
         new.cfg == v.cfg,
     ensures
         explained(new, run.push(new), units.push(u)),
@@ -548,6 +559,7 @@ pub proof fn lemma_unit_preserves_observe(v: SpecServer, run: Seq<SpecServer>, u
         observe_ok(v, e, new),
     ensures
         explained(new, run.push(new), units.push(Unit::Observe { e })),
+        unspent(run.push(new), units.push(Unit::Observe { e })),
         told_kept(v, new),
 {
     reveal(explained);
@@ -676,6 +688,7 @@ pub proof fn lemma_unit_preserves_datagram(
         now == v.last_now,
         clock_read(v.hist),
         rnd_drawn(v.hist, rnd),
+        unspent(run, units),
     ensures
         explained(new, run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
         told_kept(v, new),
@@ -702,6 +715,7 @@ pub proof fn lemma_unit_preserves_timer(
         now == v.last_now,
         clock_read(v.hist),
         rnd_drawn(v.hist, rnd),
+        unspent(run, units),
     ensures
         explained(new, run.push(new), units.push(Unit::Timer { now, rnd })),
         told_kept(v, new),
@@ -734,6 +748,7 @@ pub proof fn lemma_unit_preserves_pump(
         now == v.last_now,
         clock_read(v.hist),
         rnd_drawn(v.hist, rnd),
+        unspent(run, units),
     ensures
         explained(new, run.push(new), units.push(Unit::Pump { now, rnd })),
         told_kept(v, new),

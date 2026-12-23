@@ -257,6 +257,8 @@ proof fn lemma_first_accepted(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>,
     ensures
         first_packet(d, x.0, x.1, x.2),
 {
+    hide(conn_step_accept);
+    hide(quic::protect::rfc_unprotect);
     reveal(accept_datagram_step);
     let c0 = choose|c0: SpecConn| #[trigger] accept_mid_conn(d, path, now, rand, tp, accept_keys(d), c0, c);
     let ks = quic::pipeline::rx_keys(accept_keys(d), false);

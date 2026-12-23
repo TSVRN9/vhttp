@@ -113,8 +113,8 @@ pub struct Life {
     pub odcid: Seq<u8>,
     pub tp: Seq<u8>,
     pub out: Map<u64, Seq<u8>>,
-    pub tokens: Map<u64, (int, int)>,
-    pub chals: Map<(int, int), Addr>,
+    pub tokens: vstd::imap::IMap<u64, (int, int)>,
+    pub chals: vstd::imap::IMap<(int, int), Addr>,
     pub acts: Seq<Act>,
 }
 
@@ -139,7 +139,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         // one is enough: it ends the connection
         Act::Refused { at, off, gen, seen, p, code } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && !ending(h, cfg, l, a)
             && refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
-        Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand),
+        Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
         Act::Read { id, n, fin } => id % 2 == 0 && read_ok(h, a, id, n, fin),
         Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && l.out.contains_key(id),
         Act::Acked { k, pn, grow } => find_pkt(pkts(h, a), k, pn) is Some && !is_acked(a, k, pn) && ack_got(h, a, k, pn) && (grow
@@ -315,27 +315,62 @@ pub open spec fn stall_turns() -> nat {
     1024
 }
 
-/// How many turns of its own a connection may take to meet `d`: each answers one request, and reads at least 4096 bytes, of
-/// what the client may have sent.
+/// How many turns of its own a connection may take to do `d`: each answers one request, reads at least 4096 bytes of what the
+/// client may have sent, and sends a datagram, which holds one frame at least.
 pub open spec fn rounds(cfg: SpecConfig, d: Duty) -> nat {
     match d {
-        Duty::Reply(_) => 1 + cfg.params@.initial_max_streams_bidi as nat,
         Duty::Read(..) | Duty::Fin(_) | Duty::Tls(..) => 1 + cfg.params@.initial_max_data as nat / 4096,
+        Duty::Reply(_) | Duty::Reset(_) | Duty::Stop(_) | Duty::Retire(_) | Duty::NewId(_) | Duty::Echo(..) | Duty::StreamData(..) => 1
+            + cfg.params@.initial_max_streams_bidi as nat,
         _ => 1,
     }
 }
 
-/// E: whatever the connection owes at the clock read `h[c[m]]` (it could not have slept until then), it does not owe at one of
-/// the next `stall_turns() * rounds(cfg, d)`, whatever the other connections do; turns whose random pool was no use do not
-/// count.
-pub open spec fn moves(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, d: Duty) -> bool {
+//= https://www.rfc-editor.org/rfc/rfc9000#section-2.3
+//# Stream multiplexing can have a significant effect on application
+//# performance if resources allocated to streams are correctly
+//# prioritized.
+/// E: from its `m`-th clock read to its `n`-th the connection has `d` to do. Then the turns in between in which it could have done it
+/// (`owes`: it could not have slept) are at most `stall_turns() * rounds(cfg, d)`, whatever the other connections do; turns
+/// whose random pool was no use do not count. Which of the bytes owed goes first is the server's to choose, so for those what
+/// is bounded is how long it sends nothing.
+pub open spec fn moves(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty) -> bool {
     let c = clocks(h);
-    let n = m + stall_turns() * rounds(cfg, d);
-    n < c.len() && owes_at(h, cfg, ls[j], c[m], d) && (forall|q: int| c[m] <= q < c[n] ==> !#[trigger] unlucky(h, ls, q)) ==> exists|k: int|
-        m < k <= n && !#[trigger] owes_at(h, cfg, ls[j], c[k], d)
+    0 <= m <= n < c.len() && (forall|k: int| m <= k <= n ==> #[trigger] in_debt(h, cfg, ls[j], c[k], d)) && ((d is Stream || d is Crypto)
+        ==> !sent_between(ls[j], c[m], c[n])) ==> chances(h, cfg, ls, j, m, n, d) <= stall_turns() * rounds(cfg, d)
 }
 
-/// The connection is there at the clock read `h[at]`, and owes `d`.
+/// The turns `m` to `n - 1` in which the connection owes `d`, with a random pool of use.
+pub open spec fn chances(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty) -> nat
+    decreases n - m,
+{
+    if n <= m {
+        0
+    } else {
+        let c = clocks(h);
+        chances(h, cfg, ls, j, m, n - 1, d) + if owes_at(h, cfg, ls[j], c[n - 1], d) && forall|q: int| c[n - 1] <= q < c[n] ==> !#[trigger] unlucky(
+            h,
+            ls,
+            q,
+        ) {
+            1nat
+        } else {
+            0
+        }
+    }
+}
+
+/// The connection sent a datagram between `h[x]` and `h[y]`.
+pub open spec fn sent_between(l: Life, x: int, y: int) -> bool {
+    exists|i: int| 0 <= i < l.acts.len() && ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } && x < at < y)
+}
+
+/// The connection is there at the clock read `h[at]`, and has `d` to do.
+pub open spec fn in_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, d: Duty) -> bool {
+    until_tick(l, at) matches Some(a) && !(a.last() is Gone) && debt(h.take(at), cfg, l, a, Some(ev_now(h[at])), d)
+}
+
+/// The same, and can do it.
 pub open spec fn owes_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, d: Duty) -> bool {
     until_tick(l, at) matches Some(a) && !(a.last() is Gone) && owes(h.take(at), cfg, l, a, Some(ev_now(h[at])), d)
 }
@@ -436,7 +471,7 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
     let from = ev_peer(h[at]);
     ||| exists|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r)
     ||| {
-        &&& forall|j: int| 0 <= j < ls.len() ==> (until_tick(#[trigger] ls[j], tick_of(h, at)) matches Some(a) ==> !known_addr(
+        &&& forall|j: int| 0 <= j < ls.len() ==> (until_tick(#[trigger] ls[j], tick_of(h, at)) matches Some(a) ==> !takes_from(
             h,
             a,
             from,
@@ -491,7 +526,7 @@ pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
         ) && takes(ls[k].acts[m], at) ==> j == k
     &&& one_clock(h)
     &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> rand_apart(#[trigger] ls[j], #[trigger] ls[k]) && ids_apart(h, cfg, ls[j], ls[k])
-    &&& forall|j: int, m: int, d: Duty| 0 <= j < ls.len() && 0 <= m < clocks(h).len() ==> #[trigger] moves(h, cfg, ls, j, m, d)
+    &&& forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
 }
@@ -552,9 +587,21 @@ pub open spec fn cost_ok(h: Seq<Ev>, r: Res) -> bool {
 // The master theorem's statement
 // =====================================================================================================================
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
+//# Therefore, the transport parameters sent by both clients
+//# and servers MUST allow the peer to create at least three
+//# unidirectional streams.  These transport parameters SHOULD also
+//# provide at least 1,024 bytes of flow-control credit to each
+//# unidirectional stream.
+/// The configuration lets a client speak HTTP/3.
+pub open spec fn params_ok(cfg: SpecConfig) -> bool {
+    cfg.params@.initial_max_streams_uni >= 3 && cfg.params@.initial_max_stream_data_uni >= 1024
+}
+
 /// What the server guarantees of a history `h` under configuration `cfg`, with its own measurements `r`: the connections
 /// `ls` account for every datagram in and out by the RFCs' rules (A to E), within its memory (F) and time (G).
 pub open spec fn master(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res) -> bool {
+    &&& params_ok(cfg)
     &&& accounts(h, cfg, ls)
     &&& mem_bounded(r)
     &&& cost_ok(h, r)

@@ -22,7 +22,7 @@ use crate::io::{Io, RAND_POOL};
 use loader::load::{allowed_load_err, config_of};
 use loader::load::LoadErr;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::master::{cost_ok, mem_bounded};
+use crate::master::{cost_ok, mem_bounded, params_ok};
 #[cfg(verus_keep_ghost)]
 use crate::outs::{accounted, lemma_accounted};
 #[allow(unused_imports)]
@@ -31,6 +31,8 @@ use crate::master::Res;
 use crate::master_proof::*;
 #[allow(unused_imports)]
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::draws::unspent;
 #[cfg(verus_keep_ghost)]  // a ghost type: erased in a plain build
 use quictls::api_spec::qs_view::SpecRand;
 use crate::units::*;
@@ -200,6 +202,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 // T, F and G of the master statement (`crate::master`)
                 &&& accounted(s.hist(), s.cfg_spec())
                 &&& mem_bounded(s.res())
+                &&& params_ok(s.cfg_spec())
                 &&& cost_ok(s.hist(), s.res())
                 &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
@@ -311,6 +314,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // T, F and G of the master statement (`crate::master`), for every turn so far
             accounted(r.hist(), r.cfg_spec()),
             mem_bounded(r.res()),
+            params_ok(r.cfg_spec()),
             cost_ok(r.hist(), r.res()),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.
@@ -918,6 +922,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
             ),
         final(u).wf(),
         explained(final(u).view(), r.2@, r.3@),
+        unspent(r.2@, r.3@),
         extends(run@, r.2@),
         r.4@ matches Ev::Clock { read, now, slept: w } && w == slept@ && now == r.0 && now == if read > last_now {
             read
@@ -1098,6 +1103,7 @@ proof fn lemma_timer_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         now == v.last_now,
         clock_read(v.hist),
         pool_drawn(v.hist, p0),
+        unspent(run, units),
         slot_tail(c, vs),
     ensures
         explained(vs.last(), r.0, r.1),
@@ -1152,6 +1158,7 @@ proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, n
         now == v.last_now,
         clock_read(v.hist),
         pool_drawn(v.hist, p0),
+        unspent(run, units),
         slot_tail(c, vs),
     ensures
         explained(vs.last(), r.0, r.1),
@@ -1181,6 +1188,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         now == v.last_now,
         clock_read(v.hist),
         pool_drawn(v.hist, p0),
+        unspent(run, units),
         slot_tail(c, vs),
         d.len() <= MAX_RECV,
         admitted_ok(v, vs[0]),
@@ -1222,6 +1230,7 @@ fn timer_step<'a, U: Units<'a>>(
         now == old(u).view().last_now,
         clock_read(old(u).view().hist),
         pool_drawn(old(u).view().hist, old(pool)@),
+        unspent(run@, units@),
         old(b).n() == X_TURN(),
         timer_due(old(u).view(), now),
     ensures
@@ -1285,6 +1294,7 @@ fn backlog_step<'a, U: Units<'a>>(
         now == old(u).view().last_now,
         clock_read(old(u).view().hist),
         pool_drawn(old(u).view().hist, old(pool)@),
+        unspent(run@, units@),
         old(b).n() == X_TURN(),
         old(u).view().backlog.len() > 0,
         !(dgrams_next@ && held),
@@ -1353,6 +1363,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         now == old(u).view().last_now,
         clock_read(old(u).view().hist),
         pool_drawn(old(u).view().hist, old(pool)@),
+        unspent(run@, units@),
         old(b).n() == X_TURN(),
         len <= MAX_RECV,
         dgrams_next@ || old(u).view().backlog.len() == 0,
@@ -1442,6 +1453,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         now == old(u).view().last_now,
         clock_read(old(u).view().hist),
         pool_drawn(old(u).view().hist, old(pool)@),
+        unspent(run@, units@),
         old(b).n() == X_TURN(),
         !timer_due(old(u).view(), now) && (dgrams_next || old(u).view().backlog.len() == 0) ==> held is Some || nothing_came(ask),
     ensures

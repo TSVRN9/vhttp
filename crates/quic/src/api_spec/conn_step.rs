@@ -115,6 +115,7 @@ pub open spec fn conn_step_accept(
     &&& r matches Some(c) ==> c.v_hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.v_live(PacketKind::OneRtt)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_accept_paths(r, path)
+    &&& conn_accept_chals(r)
     &&& conn_accept_tp(r, first.dcid, local_tp)
 }
 
@@ -518,6 +519,7 @@ pub open spec fn conn_step_on_datagram(
     &&& conn_rx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_within(old, new, path)
+    &&& conn_chals_drawn(old, new, rand)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }
@@ -956,6 +958,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& conn_tx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
+    &&& conn_chals_sent(old, r)
     &&& conn_sent_held(old, r)
     &&& conn_limited(new, r)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).

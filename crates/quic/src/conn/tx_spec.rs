@@ -325,6 +325,8 @@ pub(super) proof fn lemma_acked_at(v: SpecRecovery, i: int, j: int)
         acked_done(Some(v)),
 {
     reveal(acked_done);
+    let w = Some(v);
+    assert(w->Some_0.backlog[i].records[j] == v.backlog[i].records[j]);
 }
 
 /// The batch and record of an `acked_done`.
@@ -1013,6 +1015,19 @@ pub(super) proof fn lemma_kept_steps(a: Paths, b: Paths, c: Paths, id: PathId)
     ensures
         kept(a, c, id),
 {
+}
+
+/// An edit of path `id` that keeps its challenges keeps every path's.
+pub(super) proof fn lemma_kept_chals(a: Paths, c: Paths, id: PathId)
+    requires
+        kept(a, c, id),
+        c.path(id).chals == a.path(id).chals,
+    ensures
+        chals_same(a, c),
+{
+    assert forall|q: PathId| #[trigger] c.chals(q) == a.chals(q) by {
+        assert(c.ever(q) == a.ever(q));
+    }
 }
 
 /// PATH_RESPONSE frames echoing `r`, in order.

@@ -86,7 +86,9 @@ pub open spec fn issues_from(l0: Seq<CidUpdate>, l1: Seq<CidUpdate>, ks: Seq<Seq
 
 /// The call issued CIDs drawn as `ks` only (`issued_g`, by sequence number, holds each draw: the CID and its reset token).
 pub open spec fn drew(a: SpecQuicServer, b: SpecQuicServer, ks: Seq<Seq<u8>>) -> bool {
-    quic::conn::issued_from(a.h3s.conn.cids.issued_g, b.h3s.conn.cids.issued_g, ks)
+    &&& quic::conn::issued_from(a.h3s.conn.cids.issued_g, b.h3s.conn.cids.issued_g, ks)
+    // the CIDs stay distinct
+    &&& cids_of(a.h3s.conn.cids.issued_g).no_duplicates() ==> cids_of(b.h3s.conn.cids.issued_g).no_duplicates()
 }
 
 /// The client's original DCID: the first header's, when it is a long-header Initial.

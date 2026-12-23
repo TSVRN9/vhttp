@@ -10,6 +10,8 @@ use super::qs_kp::*;
 use super::qs_view::*;
 use h3::message::SpecResponse;
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::conn_paths_kept;
 use quic::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use quic::api_spec::conn_vocab::*;
@@ -288,6 +290,15 @@ pub open spec fn pump_step(
         && new.sec == sec_synced(new.keys, old.sec) && new.failed_lh == old.failed_lh
     &&& exists|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer| #[trigger]
         pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c)
+    // RFC 9000 §8.2.1: only the stash's refeed starts path challenges (crate::chals).
+    &&& exists|v2: SpecQuicServer, v3: SpecQuicServer| #[trigger] pump_chals(old, now, r, new, v2, v3)
+}
+
+/// `pump_step`'s path challenges: from `old` to `v2`, before the refeed, and from `v3`, after it, none is started.
+pub open spec fn pump_chals(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer) -> bool {
+    &&& conn_paths_kept(old.h3s.conn, v2.h3s.conn)
+    &&& pump_refeed(v2, v3, now, r)
+    &&& conn_paths_kept(v3.h3s.conn, new.h3s.conn)
 }
 
 /// `send_response(id, resp) -> (r, ev)`: through `H3ServerApi::send_response`, the key slots synced.

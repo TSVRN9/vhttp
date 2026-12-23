@@ -9,6 +9,7 @@ use super::*;
 use crate::api::conn::*;
 use crate::api_spec::conn_api::next_timeout_ok;
 use crate::api_spec::conn_step::*;
+use crate::api_spec::conn_paths::conn_chals_drawn;
 use crate::api_spec::p10a::hs_deadline;
 use crate::crypto_stream::{crypto_contiguous, lemma_backlog3, CryptoStream};
 use crate::datagram::plain_wf;
@@ -73,6 +74,8 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.paths.paths.ids() == seq![0u64]
     &&& z.paths.paths.active_spec() == 0
     &&& z.paths.paths.path(0) == fresh_path(0)
+    &&& z.paths.paths.retired_spec() == Map::<crate::datagram::PathId, SpecPath>::empty()
+    &&& z.paths.chal_used == 0
     &&& z.lc.lc.phase_spec() is Closing
     &&& z.lc.lc.deadline_spec() matches Some(d) && d > 0
     &&& sat_crx(z.crypto.crx_i)
@@ -353,6 +356,17 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
     reveal(crate::conn::rx_rec_steps);
 }
 
+/// A view whose paths started no challenge draws none.
+proof fn lemma_sat_chals(o: SpecConn, n: SpecConn, rand: Seq<u8>)
+    requires
+        crate::conn::chals_same(o.paths.paths, n.paths.paths),
+        n.paths.chal_used == 0,
+    ensures
+        conn_chals_drawn(o, n, rand),
+{
+    crate::conn::lemma_chals_kept(o.paths.paths, n.paths.paths, rand, 0);
+}
+
 /// The relations whose clauses read the timers and paths: `on_datagram`, `poll_transmit`, `next_timeout`,
 /// `on_timeout`, `on_reset_candidate`.
 proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams)
@@ -369,6 +383,7 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_ack_tp_spec());
     lemma_sat_took(z, z, 1, Seq::empty());
+    lemma_sat_chals(z, z, sat_rand());
     assert(!z.paths.paths.has(1));
     assert forall|q: u64| #[trigger] z.paths.paths.has(q) implies q == 0 by {
         assert(z.paths.paths.ids().contains(q));
@@ -529,6 +544,8 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.paths.paths.ids() == seq![0u64]
     &&& z.paths.paths.active_spec() == 0
     &&& z.paths.paths.path(0) == fresh_path(0)
+    &&& z.paths.paths.retired_spec() == Map::<crate::datagram::PathId, SpecPath>::empty()
+    &&& z.paths.chal_used == 0
     &&& z.lc.lc.phase_spec() is Open
     &&& sat_crx(z.crypto.crx_i)
     &&& sat_crx(z.crypto.crx_h)
@@ -661,6 +678,7 @@ pub open spec fn sat_open_lcs(w: SatOpen) -> bool {
     &&& w.za.lc.lc.close_spec() == Some((false, 0x128u64, Seq::<u8>::empty()))
     &&& w.zs.paths.paths.ids() == seq![0u64]
     &&& w.zs.paths.paths.active_spec() == 0
+    &&& w.zs.paths.paths.retired_spec() == Map::<crate::datagram::PathId, SpecPath>::empty()
     &&& w.zs.paths.paths.path(0) == (SpecPath {
         amp_trace: seq![AmpEv::Recv(1200)],
         budget: w.zs.paths.paths.path(0).budget,
@@ -986,6 +1004,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.paths.paths.active_spec() == 0
     &&& z.paths.paths.path(0).challenge is None
     &&& z.paths.paths.path(0).responses.len() == 0
+    &&& z.paths.chal_used == 0
     &&& z.cids.cid_updates.len() == 0
     &&& crate::conn::n9_empty(z)
     &&& z.cids.tokens_registered.len() == 0
@@ -1166,6 +1185,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     }
     reveal(SpecConn::v_read_same);
     lemma_sat_took(z, z, 1, Seq::empty());
+    lemma_sat_chals(z, z, sat_rand());
     assert(!z.paths.paths.has(1));
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
@@ -1287,6 +1307,12 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     crate::conn::lemma_cids_inv_empty(w.zy);
     let (zo, zs) = (w.zy, w.zs);
     crate::api::recovery::lemma_sat_rec_chain();
+    assert(zo.paths.paths.ids()[0] == 0u64 && zs.paths.paths.ids()[0] == 0u64);
+    assert forall|q: u64| #[trigger] zs.paths.paths.chals(q) == zo.paths.paths.chals(q) by {
+        lemma_sat_only_path0(zo);
+        lemma_sat_only_path0(zs);
+    }
+    lemma_sat_chals(zo, zs, sat_rand());
     reveal(crate::conn::conn_rec_kept);
     assert(crate::conn::conn_rec_kept(w.zy, w.zs));
     assert forall|q: u64| #[trigger] w.zy.v_has_path(q) && q != w.zy.hs.hs_path implies w.zs.paths.paths.state_spec(q)

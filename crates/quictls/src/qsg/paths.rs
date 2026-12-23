@@ -62,6 +62,9 @@ pub proof fn lemma_kept_trans(a: SpecConn, b: SpecConn, c: SpecConn)
     assert forall|q: PathId| #[trigger] c.paths.paths.has(q) == a.paths.paths.has(q) by {
         assert(b.paths.paths.has(q) == a.paths.paths.has(q));
     }
+    assert forall|q: PathId| #[trigger] c.paths.paths.chals(q) == a.paths.paths.chals(q) by {
+        assert(b.paths.paths.chals(q) == a.paths.paths.chals(q));
+    }
 }
 
 /// `qs_paths` of a step that kept the connection's paths and the stash.
@@ -156,6 +159,8 @@ pub proof fn lemma_pump_paths(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQu
         refeed_post2(v2, v3, refed),
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
     ensures
+        conn_paths_kept(v0.h3s.conn, v2.h3s.conn),
+        conn_paths_kept(v3.h3s.conn, v4.h3s.conn),
         qs_paths(v4).subset_of(qs_paths(v0)),
 {
     reveal(drain_post);
@@ -167,6 +172,7 @@ pub proof fn lemma_pump_paths(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQu
     assert(v1.h3s.conn.paths == va.h3s.conn.paths);
     lemma_qs_paths_same(va, v1);
     lemma_qs_paths_same(v1, v2);
+    lemma_kept_trans(v0.h3s.conn, v1.h3s.conn, v2.h3s.conn);
     lemma_settle_paths(v3, v4, Seq::empty(), ev);
     lemma_qs_paths_same(v3, v4);
 }

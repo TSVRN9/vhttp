@@ -13,7 +13,7 @@ fn challenged(t: u64, padded: bool) -> Paths {
     let mut p = Paths::new(0);
     p.set_validated(0);
     assert!(p.insert(1));
-    p.start_challenge(1, D(9), t);
+    p.start_challenge(1, D(9), t, vstd::prelude::Ghost::assume_new());
     assert_eq!(p.take_challenge(1, padded, t), Some(D(9)));
     p
 }
@@ -71,7 +71,7 @@ fn wrong_response_ignored() {
 #[test]
 fn unsent_challenge_not_answered() {
     let mut p = Paths::new(0);
-    p.start_challenge(0, D(9), 0);
+    p.start_challenge(0, D(9), 0, vstd::prelude::Ghost::assume_new());
     assert!(p.challenge_owed(0));
     assert_eq!(p.on_response(D(9)), None);
     assert_eq!(p.take_challenge(0, true, 0), Some(D(9)));
@@ -84,7 +84,7 @@ fn mtu_second_validation() {
     let mut p = challenged(0, false);
     assert_eq!(p.on_response(D(9)), Some(1));
     assert!(p.needs_mtu_probe(1));
-    p.start_challenge(1, D(10), 10);
+    p.start_challenge(1, D(10), 10, vstd::prelude::Ghost::assume_new());
     assert!(!p.needs_mtu_probe(1));
     assert_eq!(p.take_challenge(1, true, 10), Some(D(10)));
     assert_eq!(p.on_response(D(10)), Some(1));
@@ -107,7 +107,7 @@ fn validation_timeout() {
 fn failed_mtu_probe_keeps_validated() {
     let mut p = challenged(0, false);
     assert_eq!(p.on_response(D(9)), Some(1));
-    p.start_challenge(1, D(10), 10);
+    p.start_challenge(1, D(10), 10, vstd::prelude::Ghost::assume_new());
     assert_eq!(p.deadline(1), None);
     assert_eq!(p.take_challenge(1, true, 10), Some(D(10)));
     assert_eq!(p.deadline(1), Some(13));
@@ -125,7 +125,7 @@ fn failed_mtu_probe_recorded() {
     assert_eq!(p.on_response(D(9)), Some(1));
     assert_eq!(p.last_validated(), Some(1));
     assert!(!p.mtu_failed(1));
-    p.start_challenge(1, D(10), 10);
+    p.start_challenge(1, D(10), 10, vstd::prelude::Ghost::assume_new());
     assert_eq!(p.take_challenge(1, true, 10), Some(D(10)));
     assert_eq!(p.on_timeout(13, 1), Some(1));
     assert!(p.mtu_failed(1));
@@ -134,15 +134,15 @@ fn failed_mtu_probe_recorded() {
     // A second failure leaves no fallback to the failed path.
     let mut q = Paths::new(0);
     assert!(q.insert(1));
-    q.start_challenge(1, D(1), 0);
+    q.start_challenge(1, D(1), 0, vstd::prelude::Ghost::assume_new());
     q.take_challenge(1, false, 0);
     assert_eq!(q.on_response(D(1)), Some(1));
-    q.start_challenge(1, D(2), 0);
+    q.start_challenge(1, D(2), 0, vstd::prelude::Ghost::assume_new());
     q.take_challenge(1, true, 0);
     assert_eq!(q.on_timeout(3, 1), Some(1));
     assert_eq!(q.last_validated(), None);
     // A later padded validation clears the failure.
-    q.start_challenge(1, D(3), 5);
+    q.start_challenge(1, D(3), 5, vstd::prelude::Ghost::assume_new());
     q.take_challenge(1, true, 5);
     assert_eq!(q.on_response(D(3)), Some(1));
     assert!(!q.mtu_failed(1) && q.mtu_ok(1));
@@ -154,7 +154,7 @@ fn failed_mtu_probe_recorded() {
 fn expired_challenge_mtu_ok_path() {
     let mut p = Paths::new(0);
     p.set_validated(0);
-    p.start_challenge(0, D(4), 0);
+    p.start_challenge(0, D(4), 0, vstd::prelude::Ghost::assume_new());
     p.take_challenge(0, true, 0);
     assert_eq!(p.on_timeout(3, 1), Some(0));
     assert!(!p.mtu_failed(0));
@@ -163,7 +163,7 @@ fn expired_challenge_mtu_ok_path() {
 
 /// Validates path `id` (its MTU not confirmed) and fails its MTU probe if `fail`.
 fn validate(p: &mut Paths, id: u64, fail: bool) {
-    p.start_challenge(id, D(id as u8 + 20), 0);
+    p.start_challenge(id, D(id as u8 + 20), 0, vstd::prelude::Ghost::assume_new());
     p.take_challenge(id, false, 0);
     assert_eq!(p.on_response(D(id as u8 + 20)), Some(id));
     if fail {
@@ -172,7 +172,7 @@ fn validate(p: &mut Paths, id: u64, fail: bool) {
 }
 
 fn fail_mtu(p: &mut Paths, id: u64) {
-    p.start_challenge(id, D(id as u8 + 40), 0);
+    p.start_challenge(id, D(id as u8 + 40), 0, vstd::prelude::Ghost::assume_new());
     p.take_challenge(id, true, 0);
     assert_eq!(p.on_timeout(3, 1), Some(id));
 }
@@ -218,9 +218,9 @@ fn response_room_counts() {
 fn timeout_lowest_first() {
     let mut p = Paths::new(0);
     assert!(p.insert(1));
-    p.start_challenge(1, D(1), 0);
+    p.start_challenge(1, D(1), 0, vstd::prelude::Ghost::assume_new());
     p.take_challenge(1, true, 0);
-    p.start_challenge(0, D(2), 5);
+    p.start_challenge(0, D(2), 5, vstd::prelude::Ghost::assume_new());
     p.take_challenge(0, true, 5);
     assert_eq!(p.deadline(1), Some(3));
     assert_eq!(p.on_timeout(100, 1), Some(0));
@@ -324,7 +324,7 @@ fn handshake_path_mtu_ok() {
 fn unpadded_response_keeps_mtu_ok() {
     let mut p = challenged(0, true);
     assert_eq!(p.on_response(D(9)), Some(1));
-    p.start_challenge(1, D(10), 10);
+    p.start_challenge(1, D(10), 10, vstd::prelude::Ghost::assume_new());
     assert_eq!(p.take_challenge(1, false, 10), Some(D(10)));
     assert_eq!(p.on_response(D(10)), Some(1));
     assert!(p.mtu_ok(1));

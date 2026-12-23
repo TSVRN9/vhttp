@@ -347,6 +347,7 @@ impl Connection {
         proof {
             assert(frames_view(fs@) =~= path_frames_of(s0.paths.path(q)));
             lemma_kept_steps(s0.paths, p1, self.paths, q);
+            lemma_kept_chals(s0.paths, self.paths, q);
             assert(self.paths.ids() == s0.paths.ids() && self.paths.retired_spec() == s0.paths.retired_spec()) by {
                 reveal(kept);
             }
@@ -1060,6 +1061,7 @@ impl Connection {
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_chals_sent(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             conn_sent_held(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // RFC 9002 §7.8: nothing more to send, so the window's use is known.
             conn_limited(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -1084,6 +1086,7 @@ impl Connection {
             assert(self.paths.ids() == old(self).paths.ids());
             if r is Some {
                 Connection::lemma_sent_held(*old(self), *self, r->Some_0@);
+                old(self).lemma_chals_sent(r->Some_0@);
             }
         }
         r
