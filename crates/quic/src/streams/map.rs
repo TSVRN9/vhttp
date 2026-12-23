@@ -2,6 +2,8 @@ use super::*;
 
 verus! {
 
+broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
 impl Streams {
     /// Whether stream `id` has an entry, and its rank if so: one map lookup (`c_find`).
     pub(super) fn find(&self, id: u64) -> (r: (bool, Ghost<usize>, Ghost<nat>))
@@ -85,6 +87,9 @@ impl Streams {
         proof {
             lemma_open_one(s0, *self, x, r as int, e);
             lemma_part_push(s0, *self, r as int, e);
+            assert(!created(s0.ids, x)) by {
+                s0.ids.lemma_wf();
+            }
             lemma_push_flight(s0, *self, r as int, e);
         }
         // The map insert and the parts built (`c_pnew`).
@@ -299,6 +304,8 @@ impl Streams {
         }
         proof {
             lemma_gc_measure(s0, *self, i as int);
+            s0.ids.lemma_wf();
+            self.ids.lemma_wf();
         }
         (cr, Ghost(work))
     }
@@ -419,6 +426,8 @@ impl Streams {
         }
         proof {
             lemma_gc_measure(s0, *self, i as int);
+            s0.ids.lemma_wf();
+            self.ids.lemma_wf();
         }
     }
 
@@ -476,6 +485,9 @@ impl Streams {
         proof {
             lemma_open_one(s0, *self, x, r as int, e);
             lemma_part_push(s0, *self, r as int, e);
+            assert(!created(s0.ids, x)) by {
+                s0.ids.lemma_wf();
+            }
             lemma_push_flight(s0, *self, r as int, e);
         }
     }

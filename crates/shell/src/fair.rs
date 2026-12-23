@@ -34,7 +34,7 @@ use crate::wake::{timer_served, timers_armed, woke_ok};
 #[cfg(verus_keep_ghost)]
 use crate::wire::{reads_of, tallies, Came, Seen};
 #[cfg(verus_keep_ghost)]
-use crate::theorem::{cand, n_cands, sent_ok, starved, turn_events_ok, units_frame};
+use crate::theorem::{cand, n_cands, pools_clash, sent_ok, starved, turn_events_ok, units_frame};
 #[allow(unused_imports)]
 use crate::theorem::{Ev, SpecServer, SpecSlot, Unit};
 #[cfg(verus_keep_ghost)]
@@ -49,7 +49,8 @@ use quic::h3s_event::AppEvent;
 use quic::route::{ConnId, SpecTable, MAX_CONNS};
 #[cfg(verus_keep_ghost)]
 use quic::route::find_key;
-#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+pub use crate::io::{first_of, second_of};
 use crate::io::{RAND_DRAW, RAND_POOL};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::pump_step;
@@ -279,20 +280,6 @@ pub open spec fn pump_half(vt: SpecServer, v4: SpecServer, now: u64, c: ConnId, 
 pub open spec fn pump_chain(v2: SpecServer, vt: SpecServer, v4: SpecServer, c: ConnId, rnd: SpecRand, vs: Seq<SpecServer>) -> bool {
     &&& timer_half(v2, vt)
     &&& pump_half(vt, v4, v2.last_now, c, rnd, vs, timer_due(v2, v2.last_now))
-}
-
-/// The two pools of one draw (`Io::random`): a turn's timer runs on the first, its work on the second.
-pub open spec fn first_of(bytes: Seq<u8>) -> Seq<u8> {
-    bytes.subrange(0, RAND_POOL as int)
-}
-
-pub open spec fn second_of(bytes: Seq<u8>) -> Seq<u8> {
-    bytes.subrange(RAND_POOL as int, RAND_DRAW as int)
-}
-
-/// The two pools have a candidate connection ID, 8 random bytes, in common.
-pub open spec fn pools_clash(p: Seq<u8>, q: Seq<u8>) -> bool {
-    exists|a: int, c: int| 0 <= a < n_cands() && 0 <= c < n_cands() && #[trigger] cand(p, a) == #[trigger] cand(q, c)
 }
 
 /// Every connection ID in table `t1` was in `t0` or is a candidate of pool `p`.
@@ -635,6 +622,18 @@ pub proof fn lemma_unit_fair(
     reveal(ring_grew);
 }
 
+/// What an aside adds to the history: the stop, or sends; a step of `Server::part` first reads the clock and draws a pool.
+pub open spec fn aside_events(h0: Seq<Ev>, h1: Seq<Ev>, t0: u64, t1: u64) -> bool {
+    let n = h0.len() as int;
+    &&& h1.len() >= n && h1.take(n) == h0
+    &&& forall|i: int| n <= i < h1.len() ==> #[trigger] h1[i] is Sent || h1[i] is Stop || i == n && h1[i] is Clock || i == n + 1 && h1[i] is Rand
+    &&& if h1.len() > n && h1[n] is Clock {
+        h1[n]->Clock_now == t1 && t0 <= t1 && h1.len() > n + 1 && h1[n + 1] is Rand
+    } else {
+        t1 == t0
+    }
+}
+
 /// A turn's schedule from its halves'.
 pub proof fn lemma_halves_fair(a: Seq<ConnId>, an: bool, due: bool, t: Turn, z: Seq<ConnId>, zn: bool)
     requires
@@ -654,21 +653,13 @@ pub proof fn lemma_halves_fair(a: Seq<ConnId>, an: bool, due: bool, t: Turn, z: 
 }
 
 /// `Server::stop` or `Server::part`, from `v0` to `v1`: connections are queued and none taken out, whose turn it is stays,
-/// and the history gains sends and the stop, and `part`'s clock read and pool.
+/// and nothing is received.
 #[verifier::opaque]
 pub open spec fn aside_ok(v0: SpecServer, an: bool, t: Turn, v1: SpecServer, zn: bool) -> bool {
-    let n = v0.hist.len() as int;
     &&& t.src is Aside && t.pumped is None && !t.starved && t.ask is None
     &&& ring_grew(v0.backlog, t.mid) && ring_grew(t.mid, v1.backlog)
     &&& zn == an
-    &&& v0.last_now <= v1.last_now
-    &&& v1.hist.len() >= n && v1.hist.take(n) == v0.hist
-    &&& forall|i: int| n <= i < v1.hist.len() ==> aside_event(#[trigger] v1.hist[i])
-}
-
-/// What an aside may add to the history: no datagram received.
-pub open spec fn aside_event(e: Ev) -> bool {
-    e is Sent || e is Stop || e is Clock || e is Rand
+    &&& aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now)
 }
 
 /// One step of the run, from `v0` to `v1`: a turn, at the clock it read, with its schedule, what its labels mean and its
@@ -1484,10 +1475,7 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
         run_at(r, v0, an),
         ring_grew(v0.backlog, mid),
         ring_grew(mid, v1.backlog),
-        v0.last_now <= v1.last_now,
-        v1.hist.len() >= v0.hist.len(),
-        v1.hist.take(v0.hist.len() as int) == v0.hist,
-        forall|i: int| v0.hist.len() <= i < v1.hist.len() ==> aside_event(#[trigger] v1.hist[i]),
+        aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now),
         ended_ok(v0, v1),
     ensures
         run_at(q, v1, an),
@@ -1537,10 +1525,7 @@ pub proof fn lemma_sched_part(
         flushed(run4, units4, run4.len() - 1),
         ring_grew(v0.backlog, mid),
         ring_grew(mid, v1.backlog),
-        v0.last_now <= v1.last_now,
-        v1.hist.len() >= v0.hist.len(),
-        v1.hist.take(v0.hist.len() as int) == v0.hist,
-        forall|i: int| v0.hist.len() <= i < v1.hist.len() ==> aside_event(#[trigger] v1.hist[i]),
+        aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now),
         ended_ok(v0, v1),
     ensures
         run_at(q, v1, an),

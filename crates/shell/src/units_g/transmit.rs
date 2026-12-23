@@ -33,7 +33,7 @@ use quictls::api::QuicServerApi;
 use quictls::api_spec::qs_view::SpecQuicServer;
 
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_kp::{qs_aead_close, qs_initiate, qs_tx_kp};
+use quictls::api_spec::qs_kp::{qs_aead_close, qs_updated, qs_tx_kp};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::transmit_step;
 #[cfg(verus_keep_ghost)]
@@ -175,7 +175,7 @@ proof fn lemma_tx_left(a: SpecQuicServer, now: u64, z: SpecQuicServer, p: Option
     reveal(transmit_step);
     reveal(qs_tx_kp);
     reveal(h3s_step_transmit);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_initiate(a, now), m, now) && qs_tx_kp(m, now, z, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(a, now, p is Some), m, now) && qs_tx_kp(m, now, z, p, out);
     assert(polls_left(m) <= polls_left(a));
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, z.h3s, now, dg) && (p is Some <==> dg is Some)
         && (dg matches Some(x) ==> p == Some(x.path));

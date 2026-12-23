@@ -37,12 +37,35 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
             is HandshakeDone ==> c.live(PacketKind::OneRtt)
+    // Master clause A: every STREAM frame carries what the application wrote there (RFC 9000 §2.2).
+    &&& forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.streams_view(), #[trigger] d.packets[i].frames[j])
+    // Master clause B: our connection IDs and their reset tokens are the ones drawn (conn/cid_log.rs).
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> packet_drawn(o.draws_spec(), #[trigger] d.packets[i])
     // RFC 9001 §4.1.3, §4.9.1: a packet goes under a level whose send keys exist (a discarded one sends nothing). The 1-RTT
     // level may open in this very step (half_rtt.rs), so it is `c`'s that counts.
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> o.tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.tx_open())
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
     &&& dgram_crypto(d, c.tls_out())
+}
+
+/// `transmit_ok`'s last conjunct, from the state after a step that wrote nothing.
+pub(super) proof fn lemma_datagram_written(o: Option<Streams>, m: Option<Streams>, d: SpecOutDatagram)
+    requires
+        writes_kept(o, m),
+        forall|i: int, j: int|
+            0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(m, #[trigger] d.packets[i].frames[j]),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o, #[trigger] d.packets[i].frames[j]),
+{
+    assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies frame_written(
+        o,
+        #[trigger] d.packets[i].frames[j],
+    ) by {
+        lemma_written_kept(o, m, d.packets[i].frames);
+    }
 }
 
 /// A packet of `s` is in its space's packet number list.
@@ -222,9 +245,12 @@ pub open spec fn path_expanded(d: SpecOutDatagram, budget: u64) -> bool {
     carries_path_frame(d) ==> out_datagram_len(d) == 1200 || budget < 1200
 }
 
-/// P8: every frame in `polled` is in `d`.
+/// P8: every frame in `polled` is in `d`, and every STREAM and RESET_STREAM frame in `d` was polled.
 pub open spec fn polled_placed(polled: Seq<SpecFrame>, d: SpecOutDatagram) -> bool {
-    forall|i: int| 0 <= i < polled.len() ==> frame_in_datagram(d, #[trigger] polled[i])
+    &&& forall|i: int| 0 <= i < polled.len() ==> frame_in_datagram(d, #[trigger] polled[i])
+    &&& forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && tx_data(#[trigger] d.packets[i].frames[j])
+            ==> polled.contains(d.packets[i].frames[j])
 }
 
 pub open spec fn frame_in_datagram(d: SpecOutDatagram, f: SpecFrame) -> bool {
@@ -295,6 +321,37 @@ pub open spec fn acked_done(v: Option<SpecRecovery>) -> bool {
             && done_rec((#[trigger] v.backlog[i].records[j]).frames)
 }
 
+/// Record `j` of batch `i` is an `acked_done`.
+pub(super) proof fn lemma_acked_at(v: SpecRecovery, i: int, j: int)
+    requires
+        0 <= i < v.backlog.len(),
+        !v.backlog[i].lost,
+        v.backlog[i].next <= j < v.backlog[i].records.len(),
+        done_rec(v.backlog[i].records[j].frames),
+    ensures
+        acked_done(Some(v)),
+{
+    reveal(acked_done);
+    let w = Some(v);
+    assert(w->Some_0.backlog[i].records[j] == v.backlog[i].records[j]);
+}
+
+/// The batch and record of an `acked_done`.
+pub(super) proof fn lemma_acked_where(v: SpecRecovery) -> (r: (int, int))
+    requires
+        acked_done(Some(v)),
+    ensures
+        0 <= r.0 < v.backlog.len(),
+        !v.backlog[r.0].lost,
+        v.backlog[r.0].next <= r.1 < v.backlog[r.0].records.len(),
+        done_rec(v.backlog[r.0].records[r.1].frames),
+{
+    reveal(acked_done);
+    choose|i: int, j: int|
+        0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].next <= j < v.backlog[i].records.len()
+            && done_rec((#[trigger] v.backlog[i].records[j]).frames)
+}
+
 /// HANDSHAKE_DONE's state across some reports out of recovery `v`: as it was, a sent one lost (owed again), or one
 /// acknowledged by a record `v` held that carried it; or, before any, the level that will carry it opened.
 pub open spec fn done_moved(v: Option<SpecRecovery>, o: HsDone, c: HsDone) -> bool {
@@ -355,7 +412,8 @@ pub(super) open spec fn frame_from(sf: Seq<SpecFrame>, f: SpecFrame, base: int) 
 }
 
 pub(super) open spec fn in_tail(polled: Seq<SpecFrame>, sf: Seq<SpecFrame>, base: int) -> bool {
-    forall|i: int| 0 <= i < polled.len() ==> frame_from(sf, #[trigger] polled[i], base)
+    &&& forall|i: int| 0 <= i < polled.len() ==> frame_from(sf, #[trigger] polled[i], base)
+    &&& forall|j: int| base <= j < sf.len() && tx_data(#[trigger] sf[j]) ==> polled.contains(sf[j])
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.3
@@ -600,6 +658,7 @@ pub(super) proof fn lemma_in_tail_lower(polled: Seq<SpecFrame>, sf: Seq<SpecFram
     requires
         b0 <= b1,
         in_tail(polled, sf, b1),
+        forall|j: int| b0 <= j < b1 && j < sf.len() ==> !tx_data(#[trigger] sf[j]),
     ensures
         in_tail(polled, sf, b0),
 {
@@ -613,10 +672,14 @@ pub(super) proof fn lemma_in_tail(sf: Seq<SpecFrame>, mid: int, base: int)
     requires
         0 <= mid,
         base <= mid <= sf.len(),
+        forall|j: int| base <= j < mid ==> !tx_data(#[trigger] sf[j]),
     ensures
         in_tail(sf.skip(mid), sf, base),
 {
     let t = sf.skip(mid);
+    assert forall|j: int| base <= j < sf.len() && tx_data(#[trigger] sf[j]) implies t.contains(sf[j]) by {
+        assert(t[j - mid] == sf[j]);
+    }
     assert forall|i: int| 0 <= i < t.len() implies frame_from(sf, #[trigger] t[i], base) by {
         assert(sf[mid + i] == t[i]);
     }
@@ -829,6 +892,7 @@ pub(super) proof fn lemma_space_pushed(
         out_packet_sized(v),
         v.kind == k,
         in_tail(polled, v.frames, 0),
+        forall|i: int, j: int| 0 <= i < s.len() && 0 <= j < s[i].frames.len() ==> !tx_data(#[trigger] s[i].frames[j]),
         eliciting == exists|i: int| 0 <= i < v.frames.len() && ack_eliciting(spec_frame_type(#[trigger] v.frames[i])),
         pad0 == has_eliciting_initial(s),
         pad1 == (pad0 || (k is Initial && eliciting)),
@@ -848,6 +912,15 @@ pub(super) proof fn lemma_space_pushed(
         let n = choose|n: int| 0 <= n < v.frames.len() && #[trigger] v.frames[n] == polled[i];
         assert(d.packets[s.len() as int] == v);
         assert(d.packets[s.len() as int].frames[n] == polled[i]);
+    }
+    assert forall|i: int, j: int|
+        0 <= i < s2.len() && 0 <= j < s2[i].frames.len() && tx_data(#[trigger] s2[i].frames[j]) implies polled.contains(s2[i].frames[j]) by {
+        if i < s.len() {
+            assert(s2[i] == s[i]);
+            assert(!tx_data(s[i].frames[j]));
+        } else {
+            assert(s2[i] == v);
+        }
     }
     if eliciting && k is Initial {
         let m = choose|m: int| 0 <= m < v.frames.len() && ack_eliciting(spec_frame_type(#[trigger] v.frames[m]));
@@ -989,6 +1062,19 @@ pub(super) proof fn lemma_kept_steps(a: Paths, b: Paths, c: Paths, id: PathId)
     ensures
         kept(a, c, id),
 {
+}
+
+/// An edit of path `id` that keeps its challenges keeps every path's.
+pub(super) proof fn lemma_kept_chals(a: Paths, c: Paths, id: PathId)
+    requires
+        kept(a, c, id),
+        c.path(id).chals == a.path(id).chals,
+    ensures
+        chals_same(a, c),
+{
+    assert forall|q: PathId| #[trigger] c.chals(q) == a.chals(q) by {
+        assert(c.ever(q) == a.ever(q));
+    }
 }
 
 /// PATH_RESPONSE frames echoing `r`, in order.

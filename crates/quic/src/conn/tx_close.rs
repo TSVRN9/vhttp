@@ -72,6 +72,7 @@ impl Connection {
         &&& p.kind == k
         &&& p.pn == self.sent(k).next_pn_spec()
         &&& p.dcid == self.space_dcid(k)
+        &&& packet_drawn(self.issued_g@, p)
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= CLOSE_PACKET_MAX
         &&& p.frames.len() == 1
@@ -291,7 +292,6 @@ impl Connection {
         while j < spaces.len()
             invariant
                 Connection::tx_frame(*old(self), *self),
-                self.hs_done == old(self).hs_done,
                 Connection::streams_cut(c0, *self),
                 c0 == *old(self),
                 o.wf(),
@@ -305,6 +305,7 @@ impl Connection {
                 j <= spaces@.len(),
                 self.built_ok(o, s.take(j as int)),
                 self.polled == c0.polled,
+                self.hs_done == c0.hs_done,
                 self.tx_fixed(c0),
                 forall|i: int| j <= i < s.len() ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() == c0.sent(spaces@[i]).next_pn_spec(),
                 forall|k: PacketKind| #[trigger] self.rs.store(k).ents() == c0.rs.store(k).ents(),

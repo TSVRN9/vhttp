@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/h3_server_api.rs b/crates/quic/src/h3_server_api.rs
-index 35a3de774..599776094 100644
+index 8bee9fc71..92582182f 100644
 --- a/crates/quic/src/h3_server_api.rs
 +++ b/crates/quic/src/h3_server_api.rs
-@@ -308,7 +308,7 @@ pub open spec fn h3s_start_ok(old: SpecH3Server, new: SpecH3Server) -> bool {
+@@ -355,7 +355,7 @@ pub open spec fn h3s_start_ok(old: SpecH3Server, new: SpecH3Server) -> bool {
  /// sends the rest with `send_body`).
  pub open spec fn allowed_h3s_send_err(v: SpecH3Server, id: u64, r: SpecResponse, fin: bool, e: SendError) -> bool {
      match e {

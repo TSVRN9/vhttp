@@ -2,6 +2,8 @@ use super::*;
 
 verus! {
 
+broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
 impl Streams {
     /// The exec form of `rfc_stream_frame_check`.
     pub(super) fn check(&self, f: &Frame, id: u64) -> (r: Option<u64>)
@@ -198,6 +200,7 @@ impl Streams {
             // QS-4: the events delivered extend the head stream's receive history (RFC 9000 §3.2); a removal follows
             // its terminal event.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            hist_quiet(*old(self), *final(self)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
     {
@@ -338,6 +341,11 @@ impl Streams {
                 assert(self.rx_trace(j) == s0.rx_trace(j));
             }
             lemma_head_measure(s0, *self, i as int, ne);
+            assert(stop_of(ne) == stop_of(e0)) by {
+                if e0.send is Some {
+                    ne.send->0.lemma_same_but_td(e0.send->0);
+                }
+            }
             lemma_swap_flight(s0, *self, i as int, ne);
         }
         proof {
@@ -385,10 +393,9 @@ impl Streams {
             forall|j: u64| #[trigger]
                 final(self).send_reset(j) && !old(self).send_reset(j) ==> f@ is StopSending
                     && frame_stream_id(f@) == Some(j),
-            forall|j: u64| #[trigger]
-                old(self).reset_code(j) is Some ==> final(self).reset_code(j) == old(
-                    self,
-                ).reset_code(j),
+            codes_kept(*old(self), *final(self)),
+            stops_from(*old(self), *final(self), iset![f@]),
+            forall|j: u64| #[trigger] final(self).reset_ours(j) ==> old(self).reset_ours(j),
             ({
                 let e = old(self).entries@[i as int];
                 match f@ {
@@ -399,6 +406,7 @@ impl Streams {
                     _ => true,
                 }
             }),
+            tops_kept(*old(self), *final(self)),
             tx_kept_but(*old(self), *final(self), None),
             // A STOP_SENDING's reset frees the old queue's buffers.
             r@ <= (if f@ is StopSending {
@@ -441,7 +449,7 @@ impl Streams {
                     }
                     if fresh {
                         ev.push(StreamEvent::StopSending { id: *stream_id, code: *error_code });
-                        self.resets = Ghost(self.resets@.insert(*stream_id, *error_code));
+                        self.resets = Ghost(self.resets@.insert(*stream_id, (*error_code, false)));
                         // EVCAP-R2b: the event waits for the application on the receiving part, so `gc` keeps the
                         // entry until it is taken.
                         peer_stop_entry(&mut e);
@@ -589,6 +597,9 @@ impl Streams {
             work = work + c;
             lemma_post_before(s0, s1, s2, f@, event_views(old(ev)@), event_views(ev@), r);
             assert(equiv(s2, *self));
+            assert(tops_kept(s2, *self));
+            assert(tops_kept(s0, s1));
+            assert(tops_kept(s0, s2));
             assert forall|j: u64| #[trigger] self.tx_flight(j) == s2.tx_flight(j) by {}
             lemma_post_after(s0, s2, *self, f@, event_views(old(ev)@), event_views(ev@), r);
         }
@@ -744,7 +755,11 @@ impl Streams {
                     assert(s0.rx_trace(j) + Seq::<SpecRecvIn>::empty() =~= s0.rx_trace(j));
                 }
             }
+            assert forall|j: u64| #[trigger] s1.reset_ours(j) implies s0.reset_ours(j) by {
+                assert(s1.reset_rec(j) is Some);
+            }
             assert(post_rest(s0, s1, f@, event_views(ev0), event_views(ev@), r));
+            assert(tops_kept(s0, s1));
         }
         if r.is_ok() {
             let Ghost(cg) = self.gc_after(
@@ -846,6 +861,9 @@ impl Streams {
             ),
             // QS-4: the frame's events extend its stream's receive history (RFC 9000 §3.2, §4.6).
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            hist_step(*old(self), *final(self), iset![f@], None),
+            // Master clause A1: an accepted frame's piece is the next one its stream holds.
+            r.0 is Ok ==> rx_took(*old(self), *final(self), seq![f@]),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
@@ -893,6 +911,9 @@ impl Streams {
         };
         proof {
             lemma_frame_step(q0, *self, f@, e0, ev@, r.0);
+            if r.0 is Ok {
+                lemma_frame_took(q0, *self, f@, event_views(e0), event_views(ev@), r.0);
+            }
         }
         r
     }
@@ -1141,6 +1162,11 @@ impl Streams {
                 assert(self.rx_trace(j) == s0.rx_trace(j));
             }
             lemma_head_measure(s0, *self, i as int, ne);
+            assert(stop_of(ne) == stop_of(e0)) by {
+                if e0.send is Some {
+                    ne.send->0.lemma_same_but_td(e0.send->0);
+                }
+            }
             lemma_swap_flight(s0, *self, i as int, ne);
         }
         proof {
@@ -1191,10 +1217,9 @@ impl Streams {
             forall|j: u64| #[trigger]
                 final(self).send_reset(j) && !old(self).send_reset(j) ==> f@ is StopSending
                     && frame_stream_id(f@) == Some(j),
-            forall|j: u64| #[trigger]
-                old(self).reset_code(j) is Some ==> final(self).reset_code(j) == old(
-                    self,
-                ).reset_code(j),
+            codes_kept(*old(self), *final(self)),
+            stops_from(*old(self), *final(self), iset![f@]),
+            forall|j: u64| #[trigger] final(self).reset_ours(j) ==> old(self).reset_ours(j),
             ({
                 let e = old(self).entries@[i as int];
                 match f@ {
@@ -1205,6 +1230,7 @@ impl Streams {
                     _ => true,
                 }
             }),
+            tops_kept(*old(self), *final(self)),
             tx_kept_but(*old(self), *final(self), None),
             // A STOP_SENDING's reset frees the old queue's buffers.
             old(bud).n() - final(bud).n() <= (if f@ is StopSending {
@@ -1235,7 +1261,7 @@ impl Streams {
                 assert(!s0.resets@.contains_key(id)) by {
                     assert(e0.send->0.reset_spec() is None);
                 }
-                self.resets = Ghost(self.resets@.insert(id, f@->StopSending_error_code));
+                self.resets = Ghost(self.resets@.insert(id, (f@->StopSending_error_code, false)));
             }
         }
         // A non-empty slot is queued, for `deliver_some` to reap (D10 (e)).
@@ -1360,6 +1386,9 @@ impl Streams {
         proof {
             lemma_post_before(s0, s1, s2, f@, event_views(old(ev)@), event_views(ev@), r);
             assert(equiv(s2, *self));
+            assert(tops_kept(s2, *self));
+            assert(tops_kept(s0, s1));
+            assert(tops_kept(s0, s2));
             assert forall|j: u64| #[trigger] self.tx_flight(j) == s2.tx_flight(j) by {}
             lemma_post_after(s0, s2, *self, f@, event_views(old(ev)@), event_views(ev@), r);
         }
@@ -1500,7 +1529,11 @@ impl Streams {
                     assert(s0.rx_trace(j) + Seq::<SpecRecvIn>::empty() =~= s0.rx_trace(j));
                 }
             }
+            assert forall|j: u64| #[trigger] s1.reset_ours(j) implies s0.reset_ours(j) by {
+                assert(s1.reset_rec(j) is Some);
+            }
             assert(post_rest(s0, s1, f@, event_views(ev0), event_views(ev@), r));
+            assert(tops_kept(s0, s1));
         }
         if r.is_ok() {
             self.gc_after_b(
@@ -1573,6 +1606,7 @@ impl Streams {
                 + c_dmap() + c_rempty() + c_sfree(),
             // QS-4: as `deliver_some`.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            hist_quiet(*old(self), *final(self)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
     {
@@ -1645,6 +1679,9 @@ impl Streams {
             ),
             // QS-4: as `on_frame`.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            hist_step(*old(self), *final(self), iset![f@], None),
+            // Master clause A1: an accepted frame's piece is the next one its stream holds.
+            r is Ok ==> rx_took(*old(self), *final(self), seq![f@]),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
@@ -1687,6 +1724,9 @@ impl Streams {
         };
         proof {
             lemma_frame_step(q0, *self, f@, e0, ev@, r);
+            if r is Ok {
+                lemma_frame_took(q0, *self, f@, event_views(e0), event_views(ev@), r);
+            }
         }
         r
     }
@@ -1724,6 +1764,7 @@ fn send_ctl_b(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): 
         val(*final(e), 8) == val(*old(e), 8),
         val(*final(e), 9) <= val(*old(e), 9),
         fin_of(*final(e)) == fin_of(*old(e)),
+        wrote_kept(*old(e), *final(e)),
         stop == (f@ is StopSending && (old(e).send matches Some(p) && (p.state() is Ready || p.state() is Send || p.state() is DataSent))),
         !stop ==> {
             &&& final(e).recv == old(e).recv

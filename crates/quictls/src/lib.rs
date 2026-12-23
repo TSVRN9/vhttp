@@ -6,9 +6,11 @@
 #![register_tool(ct)]
 pub mod api;
 pub mod api_spec;
+pub mod chals;
 pub mod cids;
 pub mod closing;
 pub mod compose;
+pub mod drawn;
 pub mod ended;
 pub mod keys;
 /// Proof only.
@@ -16,5 +18,6 @@ pub mod keys;
 pub mod keys_run;
 pub mod qsg;
 pub mod glue;
+pub mod said;
 pub mod talked;
 pub mod told;

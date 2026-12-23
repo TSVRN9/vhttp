@@ -1,0 +1,411 @@
+//! The history of the good run and its one connection, written out.
+#[cfg(verus_keep_ghost)]
+use vstd::imap::IMap;
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::critic::alert::{b_params, b_tp};
+#[cfg(verus_keep_ghost)]
+use crate::master::*;
+#[allow(unused_imports)]
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use h3::conn::spec_control::ctrl_preamble;
+#[cfg(verus_keep_ghost)]
+use quic::ack::SpecAck;
+#[allow(unused_imports)]
+use quic::aead::SpecKeyPair;
+#[allow(unused_imports)]
+use quic::datagram::{SpecOutPacket, SpecPlain};
+#[cfg(verus_keep_ghost)]
+use quic::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use quic::payload::PacketKind;
+#[allow(unused_imports)]
+use quic::tp::SpecTp;
+#[cfg(verus_keep_ghost)]
+use quictls::keys::{rfc_next_keys, rfc_packet_keys};
+#[allow(unused_imports)]
+use tls::flight::{Level, SpecTlsEvent};
+#[allow(unused_imports)]
+use tls::server::SpecServerHs;
+
+verus! {
+
+/// What the run is made of: the four turns' times and random pools, the client's address and first packet, what TLS makes of the
+/// two messages it reads, the keys, the request and its response, and the bytes of the seven datagrams.
+pub struct Run {
+    pub cfg: SpecConfig,
+    pub from: Addr,
+    pub t1: u64,
+    pub t2: u64,
+    pub t3: u64,
+    pub t4: u64,
+    pub pool1: Seq<u8>,
+    pub pool2: Seq<u8>,
+    pub pool3: Seq<u8>,
+    pub pool4: Seq<u8>,
+    /// The client's first packet, whose CRYPTO frame is `ch`.
+    pub p: SpecPlain,
+    pub ch: Seq<u8>,
+    pub fin: Seq<u8>,
+    /// TLS after the ClientHello, and after the Finished: its state and what it put out.
+    pub s1: SpecServerHs,
+    pub e1: Seq<SpecTlsEvent>,
+    pub s2: SpecServerHs,
+    pub e2: Seq<SpecTlsEvent>,
+    /// The client's transport parameters.
+    pub tp: SpecTp,
+    /// The messages of our flight: the ServerHello, and the rest.
+    pub sh: Seq<u8>,
+    pub fl: Seq<u8>,
+    pub pad: nat,
+    pub hk: SpecKeyPair,
+    pub ak: SpecKeyPair,
+    pub req: Seq<u8>,
+    pub resp: Seq<u8>,
+    pub d1: Seq<u8>,
+    pub w1: Seq<u8>,
+    pub d2: Seq<u8>,
+    pub w2: Seq<u8>,
+    pub d3: Seq<u8>,
+    pub w3: Seq<u8>,
+    pub d4: Seq<u8>,
+    /// The history only up to the last clock read, before which the server sleeps.
+    pub short: bool,
+}
+
+/// The acknowledgment of packet `n` alone, at once.
+pub open spec fn one(n: u64) -> SpecFrame {
+    SpecFrame::Ack(SpecAck { largest: n, delay: 0, first_range: 0, ranges: Seq::empty(), ecn: None })
+}
+
+/// Our connection ID: the pool's first draw.
+pub open spec fn our_cid(r: Run) -> Seq<u8> {
+    r.pool1.subrange(0, 8)
+}
+
+/// The spare ID we issue once the handshake is complete: the pool's second draw, and its reset token.
+pub open spec fn spare_cid(r: Run) -> Seq<u8> {
+    r.pool1.subrange(24, 32)
+}
+
+pub open spec fn spare(r: Run) -> SpecFrame {
+    SpecFrame::NewConnectionId { seq: 1, retire_prior_to: 0, cid: spare_cid(r), reset_token: r.pool1.subrange(32, 48) }
+}
+
+pub open spec fn packet(kind: PacketKind, dcid: Seq<u8>, scid: Seq<u8>, pn: u64, frames: Seq<SpecFrame>, padding: nat) -> SpecOutPacket {
+    SpecOutPacket { kind, dcid, scid, pn, pn_len: 4, frames, padding, spin: false }
+}
+
+// Our packets. The client's connection ID is empty, as in Appendix A.
+pub open spec fn o_hello(r: Run) -> SpecOutPacket {
+    packet(
+        PacketKind::Initial,
+        Seq::empty(),
+        our_cid(r),
+        0,
+        seq![one(r.p.pn), SpecFrame::Crypto { offset: 0, data: r.sh }],
+        r.pad,
+    )
+}
+
+pub open spec fn o_flight(r: Run) -> SpecOutPacket {
+    packet(PacketKind::Handshake, Seq::empty(), our_cid(r), 0, seq![SpecFrame::Crypto { offset: 0, data: r.fl }], 0)
+}
+
+pub open spec fn o_done(r: Run) -> SpecOutPacket {
+    packet(
+        PacketKind::OneRtt,
+        Seq::empty(),
+        Seq::empty(),
+        0,
+        seq![SpecFrame::HandshakeDone, SpecFrame::Stream { stream_id: 3, offset: 0, data: ctrl_preamble(), fin: false }, spare(r)],
+        0,
+    )
+}
+
+pub open spec fn o_resp(r: Run) -> SpecOutPacket {
+    packet(
+        PacketKind::OneRtt,
+        Seq::empty(),
+        Seq::empty(),
+        1,
+        seq![one(0), SpecFrame::Stream { stream_id: 0, offset: 0, data: r.resp, fin: true }],
+        0,
+    )
+}
+
+// The client's packets after the first.
+pub open spec fn c_fin(r: Run) -> SpecOutPacket {
+    packet(PacketKind::Handshake, our_cid(r), Seq::empty(), 0, seq![one(0), SpecFrame::Crypto { offset: 0, data: r.fin }], 0)
+}
+
+/// The client's control stream: its type, and a SETTINGS frame that sets nothing (RFC 9114 §6.2.1, §7.2.4).
+pub open spec fn c_ctrl() -> Seq<u8> {
+    seq![0x00u8, 0x04, 0x00]
+}
+
+pub open spec fn c_get(r: Run) -> SpecOutPacket {
+    packet(
+        PacketKind::OneRtt,
+        our_cid(r),
+        Seq::empty(),
+        0,
+        seq![
+            SpecFrame::Stream { stream_id: 2, offset: 0, data: c_ctrl(), fin: false },
+            SpecFrame::Stream { stream_id: 0, offset: 0, data: r.req, fin: true },
+            one(0),
+        ],
+        0,
+    )
+}
+
+pub open spec fn c_close(r: Run) -> SpecOutPacket {
+    packet(
+        PacketKind::OneRtt,
+        our_cid(r),
+        Seq::empty(),
+        1,
+        seq![
+            one(1),
+            SpecFrame::ConnectionClose { app: true, error_code: h3::codes::H3_NO_ERROR, frame_type: 0, reason: Seq::empty() },
+        ],
+        0,
+    )
+}
+
+/// What the server makes of a packet of the client's.
+pub open spec fn plain(q: SpecOutPacket) -> SpecPlain {
+    SpecPlain { kind: q.kind, dcid: q.dcid, scid: q.scid, token: Seq::empty(), pn: q.pn, frames: q.frames }
+}
+
+/// Event `i` of the history.
+pub open spec fn event(r: Run, i: int) -> Ev {
+    if i == 0 {
+        Ev::Start { cfg: r.cfg }
+    } else if i == 1 {
+        Ev::Clock { read: r.t1, now: r.t1, slept: None }
+    } else if i == 2 {
+        Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool1) }
+    } else if i == 3 {
+        Ev::Recv { now: r.t1, from: r.from, bytes: r.d1 }
+    } else if i == 4 {
+        Ev::Sent { now: r.t1, to: r.from, bytes: r.w1, ok: true }
+    } else if i == 5 {
+        Ev::Clock { read: r.t2, now: r.t2, slept: None }
+    } else if i == 6 {
+        Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool2) }
+    } else if i == 7 {
+        Ev::Recv { now: r.t2, from: r.from, bytes: r.d2 }
+    } else if i == 8 {
+        Ev::Sent { now: r.t2, to: r.from, bytes: r.w2, ok: true }
+    } else if i == 9 {
+        Ev::Clock { read: r.t3, now: r.t3, slept: None }
+    } else if i == 10 {
+        Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool3) }
+    } else if i == 11 {
+        Ev::Recv { now: r.t3, from: r.from, bytes: r.d3 }
+    } else if i == 12 {
+        Ev::Sent { now: r.t3, to: r.from, bytes: r.w3, ok: true }
+    } else if i == 13 {
+        Ev::Clock { read: r.t4, now: r.t4, slept: Some(Some(nap(r))) }
+    } else if i == 14 {
+        Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool4) }
+    } else {
+        Ev::Recv { now: r.t4, from: r.from, bytes: r.d4 }
+    }
+}
+
+pub open spec fn hist(r: Run) -> Seq<Ev> {
+    Seq::new(if r.short { 13 } else { 16 }, |i: int| event(r, i))
+}
+
+/// The run cut before its last turn.
+pub open spec fn cut(r: Run) -> Run {
+    Run { short: true, ..r }
+}
+
+/// The history has what the first `n` acts are about.
+pub open spec fn within(r: Run, n: nat) -> bool {
+    n <= 16 && (r.short ==> n <= 14)
+}
+
+/// How long the server sleeps at most once the response is out: a millisecond, which no timer of RFC 9002 §6 is shorter than.
+pub open spec fn nap(r: Run) -> u64 {
+    (r.t3 + 1000) as u64
+}
+
+pub open spec fn two(p: SpecOutPacket, q: SpecOutPacket) -> Seq<SpecOutPacket> {
+    Seq::empty().push(p).push(q)
+}
+
+pub open spec fn just(p: SpecOutPacket) -> Seq<SpecOutPacket> {
+    Seq::empty().push(p)
+}
+
+/// Act `i` of the connection.
+pub open spec fn act(r: Run, i: int) -> Act {
+    if i == 0 {
+        Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p: r.p }
+    } else if i == 1 {
+        Act::Tls { level: Level::Initial, data: r.ch, rand: 2 }
+    } else if i == 2 {
+        Act::Sent { at: 4, ps: two(o_hello(r), o_flight(r)), gens: Seq::empty().push(0).push(0) }
+    } else if i == 3 {
+        Act::Tick { at: 5 }
+    } else if i == 4 {
+        Act::Opened { at: 7, off: 0, gen: 0, seen: 4, p: plain(c_fin(r)) }
+    } else if i == 5 {
+        Act::Tls { level: Level::Handshake, data: r.fin, rand: 6 }
+    } else if i == 6 {
+        Act::Sent { at: 8, ps: just(o_done(r)), gens: Seq::empty().push(0) }
+    } else if i == 7 {
+        Act::Tick { at: 9 }
+    } else if i == 8 {
+        Act::Opened { at: 11, off: 0, gen: 0, seen: 8, p: plain(c_get(r)) }
+    } else if i == 9 {
+        Act::Read { id: 0, n: r.req.len(), fin: true }
+    } else if i == 10 {
+        Act::Read { id: 2, n: 3, fin: false }
+    } else if i == 11 {
+        Act::Reply { id: 0 }
+    } else if i == 12 {
+        Act::Acked { k: PacketKind::OneRtt, pn: 0, grow: false }
+    } else if i == 13 {
+        Act::Sent { at: 12, ps: just(o_resp(r)), gens: Seq::empty().push(0) }
+    } else if i == 14 {
+        Act::Tick { at: 13 }
+    } else {
+        Act::Opened { at: 15, off: 0, gen: 0, seen: 15, p: plain(c_close(r)) }
+    }
+}
+
+/// The first `n` acts.
+pub open spec fn upto(r: Run, n: nat) -> Seq<Act> {
+    Seq::new(n, |i: int| act(r, i))
+}
+
+pub open spec fn life(r: Run) -> Life {
+    Life {
+        odcid: r.p.dcid,
+        tp: b_tp(r.cfg, r.pool1, r.p.dcid),
+        out: Map::empty().insert(0, r.resp).insert(3, ctrl_preamble()),
+        tokens: IMap::empty().insert(0, (2, crate::io::RAND_POOL + 8)).insert(1, (2, crate::io::RAND_POOL + 32)),
+        chals: IMap::empty(),
+        acts: upto(r, 16),
+    }
+}
+
+pub proof fn lemma_upto(r: Run, n: nat)
+    ensures
+        upto(r, n + 1).len() == n + 1,
+        upto(r, n + 1).last() == act(r, n as int),
+        upto(r, n + 1).drop_last() == upto(r, n),
+        n <= 16 ==> life(r).acts.take(n as int) == upto(r, n),
+{
+    assert(upto(r, n + 1).drop_last() =~= upto(r, n));
+    if n <= 16 {
+        assert(upto(r, 16).take(n as int) =~= upto(r, n));
+    }
+}
+
+pub proof fn lemma_take(r: Run, m: nat, n: nat)
+    requires
+        m <= n,
+    ensures
+        upto(r, n).take(m as int) == upto(r, m),
+{
+    assert(upto(r, n).take(m as int) =~= upto(r, m));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What makes it a good run
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The keys TLS put out by `ev` for `k`, before any key update.
+pub open spec fn keys_from(ev: Seq<SpecTlsEvent>, k: PacketKind) -> Option<SpecKeyPair> {
+    match secrets(ev, level_of(k)) {
+        Some((c, s)) => if k is Handshake {
+            Some(SpecKeyPair { rx: rfc_packet_keys(c), tx: rfc_packet_keys(s) })
+        } else {
+            Some(
+                SpecKeyPair {
+                    rx: rfc_next_keys(c, rfc_packet_keys(c).hp),
+                    tx: rfc_next_keys(s, rfc_packet_keys(s).hp),
+                },
+            )
+        },
+        None => None,
+    }
+}
+
+/// TLS takes the ClientHello and the Finished (RFC 8446 §2), and the client's transport parameters are lawful and its limits
+/// have room for the run.
+#[verifier::opaque]
+pub open spec fn tls_good(r: Run) -> bool {
+    let tp = b_tp(r.cfg, r.pool1, r.p.dcid);
+    &&& r.pool1.len() == crate::io::RAND_POOL && r.pool2.len() == crate::io::RAND_POOL
+    &&& tls::server::spec_on_crypto(r.cfg.chains, tp, tls_new(), Level::Initial, r.ch, crate::io::rand_of(r.pool1).tls) == (r.s1, Ok::<
+        Seq<SpecTlsEvent>,
+        u64,
+    >(r.e1))
+    &&& tls::server::spec_on_crypto(r.cfg.chains, tp, r.s1, Level::Handshake, r.fin, crate::io::rand_of(r.pool2).tls) == (r.s2, Ok::<
+        Seq<SpecTlsEvent>,
+        u64,
+    >(r.e2))
+}
+
+/// What the rest needs of TLS's outputs.
+#[verifier::opaque]
+pub open spec fn events_good(r: Run) -> bool {
+    &&& !(r.s1.phase is Complete) && r.s2.phase is Complete
+    // each flight of the client's ends with a message, so TLS holds nothing unread
+    &&& r.s1.initial.len() == 0 && r.s2.initial.len() == 0 && r.s2.handshake.len() == 0
+    &&& tls_messages(r.e1, Level::Initial) == r.sh && tls_messages(r.e1, Level::Handshake) == r.fl
+    // no session ticket: the server sends none (`tls::negotiate`)
+    &&& tls_messages(r.e1 + r.e2, Level::OneRtt).len() == 0
+    &&& keys_from(r.e1, PacketKind::Handshake) == Some(r.hk)
+    &&& keys_from(r.e1 + r.e2, PacketKind::OneRtt) == Some(r.ak)
+    &&& peer_params(r.e1) matches Some(b) && peer_params(r.e1 + r.e2) == Some(b) && quic::tp::rfc_transport_params(b, true) == Ok::<SpecTp, u64>(r.tp)
+}
+
+/// Our transport parameters can be written.
+#[verifier::opaque]
+pub open spec fn ours_wf(r: Run) -> bool {
+    quic::tp::server_tp_wf(b_params(r.cfg, r.pool1, r.p.dcid))
+}
+
+/// The numbers that must have room: the client's limits for us, and ours for the client.
+pub open spec fn roomy_run(r: Run) -> bool {
+    &&& r.t1 <= r.t2 <= r.t3 <= r.t4 && r.t3 + 1000 <= u64::MAX
+    // two draws are not the same
+    &&& r.pool1.len() == crate::io::RAND_POOL && r.pool2.len() == crate::io::RAND_POOL && spare_cid(r) != our_cid(r)
+    &&& r.p.kind is Initial && r.p.pn < 10 && r.p.dcid.len() == 8 && r.p.scid.len() == 0
+    &&& r.p.frames == seq![SpecFrame::Crypto { offset: 0, data: r.ch }]
+    &&& r.ch.len() > 0 && r.fin.len() > 0 && r.req.len() > 0
+    // the client's transport parameters
+    &&& r.tp.initial_source_connection_id == Some(r.p.scid)
+    &&& r.tp.max_udp_payload_size >= 1200
+    // the least a client may allow (RFC 9000 §18.2)
+    &&& r.tp.active_connection_id_limit == 2
+    &&& r.tp.initial_max_streams_uni >= 1
+    &&& ctrl_preamble().len() <= r.tp.initial_max_stream_data_uni
+    &&& r.resp.len() <= r.tp.initial_max_stream_data_bidi_local
+    &&& ctrl_preamble().len() + r.resp.len() <= r.tp.initial_max_data
+    // ours
+    &&& ours_wf(r)
+    &&& r.cfg.params@.initial_max_streams_bidi >= 2 && r.cfg.params@.initial_max_streams_uni >= 1
+    &&& r.req.len() <= r.cfg.params@.initial_max_stream_data_bidi_remote
+    &&& c_ctrl().len() < r.cfg.params@.initial_max_stream_data_uni
+    &&& c_ctrl().len() + r.req.len() < r.cfg.params@.initial_max_data
+}
+
+/// The request is one the server answers with `resp`.
+#[verifier::opaque]
+pub open spec fn http_good(r: Run) -> bool {
+    &&& reply_to(r.cfg, r.req) matches Some(x) && h3::conn::spec_responses::response_wire(r.resp, x)
+    &&& !(h3::request::rfc_request_stream(r.req, true).1 matches Some(h3::request::ReqError::Connection(_)))
+}
+
+} // verus!

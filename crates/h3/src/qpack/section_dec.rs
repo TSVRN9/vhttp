@@ -20,6 +20,7 @@ use crate::limits::MAX_FIELD_SECTION_SIZE;
 use crate::message::*;
 #[allow(unused_imports)]
 use crate::req_machine::*;
+use crate::uri::*;
 use byteq::arena::*;
 use byteq::budget::{tick, Budget};
 #[allow(unused_imports)]
@@ -112,7 +113,7 @@ fn na_push(a: &mut NameAuto, c: u8, Ghost(q): Ghost<Seq<u8>>)
     a.n = a.n + 1;
 }
 
-/// A value's automata: `ValueS`, `AfS`, `ClS` (its accumulator saturating at 2^64: `big`), and the comparison with
+/// A value's automata: `ValueS`, `AfS`, `Uri`, `ClS` (its accumulator saturating at 2^64: `big`), and the comparison with
 /// the class target's value (`eq`: still a prefix of it).
 pub struct ValAuto {
     pub n: u32,
@@ -127,11 +128,14 @@ pub struct ValAuto {
     pub acc: u64,
     pub big: bool,
     pub eq: bool,
+    pub u: Uri,
 }
 
+#[verifier::opaque]
 pub open spec fn va_ok(a: ValAuto, q: Seq<u8>, t: Option<Seq<u8>>) -> bool {
     &&& value_run(value_init(), q) == ValueS { n: a.n as nat, ok: a.vok, first: a.first, last: a.last, tok: a.tok }
     &&& af_run(af_init(), q) == AfS { n: a.n as nat, d: a.d as nat, pre: a.pre, noat: a.noat }
+    &&& uri_ok(a.u, q)
     &&& cl_run(cl_init(), q) == ClS {
         n: a.n as nat,
         digits: a.digits,
@@ -164,8 +168,10 @@ fn va_new(Ghost(t): Ghost<Option<Seq<u8>>>) -> (r: ValAuto)
         acc: 0,
         big: false,
         eq: true,
+        u: uri_new(),
     };
     proof {
+        reveal(va_ok);
         if let Some(w) = t {
             assert(Seq::<u8>::empty() =~= w.take(0));
         }
@@ -319,10 +325,12 @@ proof fn lemma_va_push(a: ValAuto, b: ValAuto, q: Seq<u8>, c: u8, t: Option<Seq<
     requires
         va_ok(a, q, t),
         va_step(a, b, c),
+        uri_ok(b.u, q.push(c)),
         t matches Some(w) ==> b.eq == (q.push(c).len() <= w.len() && q.push(c) == w.take(q.push(c).len() as int)),
     ensures
         va_ok(b, q.push(c), t),
 {
+    reveal(va_ok);
     let q2 = q.push(c);
     assert(q2.drop_last() =~= q);
     assert(q2.last() == c);
@@ -340,6 +348,7 @@ proof fn lemma_va_bounds(a: ValAuto, q: Seq<u8>, t: Option<Seq<u8>>)
         a.d <= a.n,
         t matches Some(w) ==> a.eq == (q.len() <= w.len() && q == w.take(q.len() as int)),
 {
+    reveal(va_ok);
     lemma_value_inv(q);
     lemma_af_inv(q);
     lemma_trailing_le(q);
@@ -367,6 +376,7 @@ fn va_push_val(a: &mut ValAuto, c: u8)
 }
 
 /// `va_push`'s digits: the trailing ones, and the content length so far (split for the rlimit).
+#[verifier::spinoff_prover]
 fn va_push_num(a: &mut ValAuto, c: u8)
     requires
         old(a).d < u32::MAX,
@@ -415,10 +425,12 @@ fn va_push(a: &mut ValAuto, c: u8, tb: Option<u8>, Ghost(q): Ghost<Seq<u8>>, Gho
 {
     let ghost a0 = *a;
     proof {
+        reveal(va_ok);
         lemma_va_bounds(*a, q, t);
     }
     va_push_val(a, c);
     va_push_num(a, c);
+    uri_push(&mut a.u, c, Ghost(q));
     a.eq = eq_push(a.eq, c, tb, Ghost(q), Ghost(t));
     a.n = a.n + 1;
     proof {
@@ -589,29 +601,30 @@ fn class_of(a: &Arena, off: usize, len: usize, Tracked(bud): Tracked<&mut Budget
     }
 }
 
-/// The summary's flag bits, packed (`flags_sum`).
-fn pack(s: &LineSum) -> (r: u16)
+/// Seven flags in the low bits.
+#[verifier::spinoff_prover]
+fn bits7(b0: bool, b1: bool, b2: bool, b3: bool, b4: bool, b5: bool, b6: bool) -> (r: u16)
     ensures
-        flags_sum(s.class, r) == *s,
+        r < 0x80,
+        (r & 0x1 != 0) == b0,
+        (r & 0x2 != 0) == b1,
+        (r & 0x4 != 0) == b2,
+        (r & 0x8 != 0) == b3,
+        (r & 0x10 != 0) == b4,
+        (r & 0x20 != 0) == b5,
+        (r & 0x40 != 0) == b6,
 {
-    let x0: u16 = if s.name_ok { 0x1 } else { 0 };
-    let x1: u16 = if s.pseudo { 0x2 } else { 0 };
-    let x2: u16 = if s.value_ok { 0x4 } else { 0 };
-    let x3: u16 = if s.no_at { 0x8 } else { 0 };
-    let x4: u16 = if s.af { 0x10 } else { 0 };
-    let x5: u16 = if s.trailers { 0x20 } else { 0 };
-    let x6: u16 = if s.connect { 0x40 } else { 0 };
-    let x7: u16 = if s.http { 0x80 } else { 0 };
-    let x8: u16 = if s.https { 0x100 } else { 0 };
-    let x9: u16 = if s.cl { 0x200 } else { 0 };
-    let x10: u16 = if s.eq_prev { 0x400 } else { 0 };
-    let x11: u16 = if s.tok { 0x800 } else { 0 };
-    let f = x0 | x1 | x2 | x3 | x4 | x5 | x6 | x7 | x8 | x9 | x10 | x11;
+    let x0: u16 = if b0 { 0x1 } else { 0 };
+    let x1: u16 = if b1 { 0x2 } else { 0 };
+    let x2: u16 = if b2 { 0x4 } else { 0 };
+    let x3: u16 = if b3 { 0x8 } else { 0 };
+    let x4: u16 = if b4 { 0x10 } else { 0 };
+    let x5: u16 = if b5 { 0x20 } else { 0 };
+    let x6: u16 = if b6 { 0x40 } else { 0 };
+    let f = x0 | x1 | x2 | x3 | x4 | x5 | x6;
     proof {
-        assert(f & 0x1 == x0 && f & 0x2 == x1 && f & 0x4 == x2 && f & 0x8 == x3 && f & 0x10 == x4 && f & 0x20 == x5
-            && f & 0x40 == x6 && f & 0x80 == x7 && f & 0x100 == x8 && f & 0x200 == x9 && f & 0x400 == x10
-            && f & 0x800 == x11)
-            by (bit_vector)
+        assert(f < 0x80 && f & 0x1 == x0 && f & 0x2 == x1 && f & 0x4 == x2 && f & 0x8 == x3 && f & 0x10 == x4 && f & 0x20 == x5
+            && f & 0x40 == x6) by (bit_vector)
             requires
                 x0 == 0 || x0 == 0x1,
                 x1 == 0 || x1 == 0x2,
@@ -620,12 +633,34 @@ fn pack(s: &LineSum) -> (r: u16)
                 x4 == 0 || x4 == 0x10,
                 x5 == 0 || x5 == 0x20,
                 x6 == 0 || x6 == 0x40,
-                x7 == 0 || x7 == 0x80,
-                x8 == 0 || x8 == 0x100,
-                x9 == 0 || x9 == 0x200,
-                x10 == 0 || x10 == 0x400,
-                x11 == 0 || x11 == 0x800,
-                f == x0 | x1 | x2 | x3 | x4 | x5 | x6 | x7 | x8 | x9 | x10 | x11,
+                f == x0 | x1 | x2 | x3 | x4 | x5 | x6,
+        ;
+    }
+    f
+}
+
+/// The summary's flag bits, packed (`flags_sum`).
+#[verifier::spinoff_prover]
+fn pack(s: &LineSum) -> (r: u16)
+    ensures
+        flags_sum(s.class, r) == *s,
+{
+    let a = bits7(s.name_ok, s.pseudo, s.value_ok, s.no_at, s.af, s.trailers, s.connect);
+    let b = bits7(s.http, s.https, s.cl, s.eq_prev, s.tok, s.auth, s.sch);
+    let f = a | (b << 7u16);
+    proof {
+        assert(f & 0x1 == a & 0x1 && f & 0x2 == a & 0x2 && f & 0x4 == a & 0x4 && f & 0x8 == a & 0x8 && f & 0x10 == a & 0x10
+            && f & 0x20 == a & 0x20 && f & 0x40 == a & 0x40) by (bit_vector)
+            requires
+                f == a | (b << 7u16),
+        ;
+        assert((f & 0x80 != 0) == (b & 0x1 != 0) && (f & 0x100 != 0) == (b & 0x2 != 0) && (f & 0x200 != 0) == (b & 0x4 != 0)
+            && (f & 0x400 != 0) == (b & 0x8 != 0) && (f & 0x800 != 0) == (b & 0x10 != 0) && (f & 0x1000 != 0) == (b & 0x20 != 0)
+            && (f & 0x2000 != 0) == (b & 0x40 != 0)) by (bit_vector)
+            requires
+                f == a | (b << 7u16),
+                a < 0x80,
+                b < 0x80,
         ;
     }
     f
@@ -735,6 +770,8 @@ fn blank_sum(class: u8) -> (r: LineSum)
         cl: false,
         eq_prev: true,
         tok: false,
+        auth: false,
+        sch: false,
     }
 }
 
@@ -1248,6 +1285,7 @@ fn line_tail(
     let ghost f = sec@;
     let ghost v = x.1;
     proof {
+        reveal(va_ok);
         lemma_class_lits(x.0);
         lemma_lit_lens();
         lemma_find_name_push(f, x, lit_content_length());
@@ -1474,6 +1512,8 @@ impl SectionDec {
             cl: ss.cl,
             eq_prev: tail.0,
             tok: ss.tok,
+            auth: ss.auth,
+            sch: ss.sch,
         };
         proof {
             lemma_line_sum(self.sec@, x, sum);
@@ -1638,6 +1678,7 @@ impl SectionDec {
             return;
         }
         proof {
+            reveal(va_ok);
             self.sec.lemma_arena();
             self.sec.arena.lemma_wf();
             lemma_value_inv(v);
@@ -1652,13 +1693,14 @@ impl SectionDec {
         let lits = value_lits(&self.sec.arena, vat, self.vlen, Tracked(bud));
         let tail = line_tail(&self.sec, self.cl_line, self.ns.class, &self.va, self.tgt, self.tvl, Ghost(x));
         let va = &self.va;
+        let auth = uri_is_authority(&va.u, Ghost(v));
         let sum = LineSum {
             class: self.ns.class,
             name_ok: self.ns.name_ok,
             pseudo: self.ns.pseudo,
             value_ok: va.n == 0 || (va.first && va.last && va.vok),
             no_at: va.noat,
-            af: va.noat && va.d > 0 && va.d + 2 <= va.n && va.pre == 58,
+            af: va.noat && va.d > 0 && va.d + 2 <= va.n && va.pre == 58 && auth,
             trailers: lits.0,
             connect: lits.1,
             http: lits.2,
@@ -1666,6 +1708,8 @@ impl SectionDec {
             cl: va.n > 0 && va.digits && !va.big,
             eq_prev: tail.0,
             tok: va.n > 0 && va.tok,
+            auth,
+            sch: uri_is_scheme(&va.u, Ghost(v)),
         };
         let kind: u8 = if self.nstatic {
             1
@@ -1903,6 +1947,7 @@ impl SectionDec {
     }
 
     /// A string of `len` bytes starts after its length token `tokv()`, whose first byte is `t0` (`sec_str_start`).
+    #[verifier::spinoff_prover]
     fn str_start_b(&mut self, val: bool, t0: u8, len: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf_sec(),
@@ -1923,7 +1968,6 @@ impl SectionDec {
             kept(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= 72 + chunks_cost(old(self).rlen(), final(self).rlen()),
     {
-        hide(sec_str_end);
         tick(Tracked(bud), 2);
         let huff = if val {
             (t0 >> 7u8) & 1u8 == 1u8

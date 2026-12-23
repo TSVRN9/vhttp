@@ -112,7 +112,7 @@ pub struct SpecCids {
     pub peer_cids: PeerCids,
     pub cid_updates: Seq<CidUpdate>,
     pub tokens_registered: Seq<[u8; 16]>,
-    /// N9 (conn/cid_log.rs): the CIDs issued, how many a poll has taken, the unpolled original DCID.
+    /// N9 (conn/cid_log.rs): the CIDs issued, each with its reset token; how many a poll has taken, the unpolled original DCID.
     pub issued_g: Seq<Seq<u8>>,
     pub add_mark: nat,
     pub od_add: Seq<Seq<u8>>,

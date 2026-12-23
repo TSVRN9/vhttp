@@ -47,6 +47,8 @@ use quic::h3_server_api::SendError;
 use quictls::talked::{lemma_answered_accept, lemma_answered_respond, lemma_answered_step};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::handler::spec_answer;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::draws::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]
@@ -309,7 +311,7 @@ pub open spec fn slots_moved(old: SpecServer, new: SpecServer) -> bool {
 /// What a run step needs of its unit: `unit_ok`, the server's clock, the history extended, every connection moved by a relation.
 pub open spec fn step_ok(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     &&& unit_ok(old, u, new)
-    &&& unit_in_turn(old, u)
+    &&& unit_turn(old, u)
     &&& new.hist.len() >= old.hist.len()
     &&& new.hist.take(old.hist.len() as int) == old.hist
     &&& slots_moved(old, new)
@@ -319,18 +321,29 @@ proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     requires
         run_ok(run.last().hist, cfg, run, units),
         step_ok(run.last(), u, new),
+        draws(u) ==> draws_once(run.push(new), units.push(u)),
     ensures
         run_ok(new.hist, cfg, run.push(new), units.push(u)),
 {
     let run2 = run.push(new);
     let units2 = units.push(u);
     let n = units.len() as int;
+    if !draws(u) {
+        lemma_taken_rest(run, units, u, new);
+        let b = choose|b: int| taken(run, units, b);
+        lemma_none_drew(run, units, run2, units2, b);
+    }
+    assert forall|i: int| 0 <= i < units2.len() implies run2[i].hist.len() <= (#[trigger] run2[i + 1]).hist.len() by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
+        }
+    }
     assert forall|i: int| 0 <= i < units2.len() implies unit_ok(run2[i], #[trigger] units2[i], run2[i + 1]) by {
         if i < n {
             assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
         }
     }
-    assert forall|i: int| 0 <= i < units2.len() implies unit_in_turn(run2[i], #[trigger] units2[i]) by {
+    assert forall|i: int| 0 <= i < units2.len() implies unit_turn(run2[i], #[trigger] units2[i]) by {
         if i < n {
             assert(run2[i] == run[i] && units2[i] == units[i]);
         }
@@ -373,7 +386,7 @@ proof fn lemma_run_push_t2(run: Seq<SpecServer>, new: SpecServer)
 
 /// C34: a connection moved by one of its relations keeps every answerable request held (each relation
 /// states it of its result, or moves only the connection: `transmit_step`, `qs_poll_cids_step`).
-proof fn lemma_moved_held(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
+pub proof fn lemma_moved_held(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(names, a, b),
         h3s_held_ok(a.h3s),
@@ -436,7 +449,7 @@ proof fn lemma_run_push_req(run: Seq<SpecServer>, u: Unit, new: SpecServer)
 }
 
 /// A connection moved by one of its relations has said on each request stream only what the bytes heard there ask for.
-proof fn lemma_moved_answered(cfg: SpecConfig, a: SpecQuicServer, b: SpecQuicServer)
+pub proof fn lemma_moved_answered(cfg: SpecConfig, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(cert_names(cfg), a, b),
         conn_replied(cfg, a.h3s),
@@ -459,7 +472,7 @@ proof fn lemma_moved_answered(cfg: SpecConfig, a: SpecQuicServer, b: SpecQuicSer
 
 /// A slot a unit creates is a connection `accept` returned (`accepted`).
 #[verifier::spinoff_prover]
-proof fn lemma_new_slot_accepted(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (r: (
+pub proof fn lemma_new_slot_accepted(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (r: (
     Seq<u8>,
     u64,
     SpecRand,
@@ -472,6 +485,7 @@ proof fn lemma_new_slot_accepted(old: SpecServer, u: Unit, new: SpecServer, c: C
         !old.slots.contains_key(c),
     ensures
         accepted_ok(r.0, 0, r.1, r.2, r.3, Some(new.slots[c].q), r.4),
+        u matches Unit::Datagram { d, rnd, .. } && d == r.0 && rnd == r.2,
 {
     match u {
         Unit::Datagram { d, from, now, rnd } => {
@@ -514,6 +528,7 @@ proof fn lemma_run_push_ans(run: Seq<SpecServer>, u: Unit, new: SpecServer)
     requires
         run.len() > 0,
         answers_ok(run),
+        requests_ok(run),
         step_ok(run.last(), u, new),
         new.cfg == run.last().cfg,
     ensures
@@ -521,17 +536,22 @@ proof fn lemma_run_push_ans(run: Seq<SpecServer>, u: Unit, new: SpecServer)
 {
     let old = run.last();
     reveal(answers_ok);
+    reveal(requests_ok);
     assert(slots_answered(old));
+    assert(slots_held(old));
     assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies conn_replied(
         new.cfg,
         new.slots[c].q.h3s,
-    ) by {
+    ) && conn_own_ok(new.slots[c].q.h3s) by {
         if old.slots.contains_key(c) {
             assert(conn_moved(cert_names(old.cfg), old.slots[c].q, new.slots[c].q));
             lemma_moved_answered(old.cfg, old.slots[c].q, new.slots[c].q);
+            lemma_moved_held(cert_names(old.cfg), old.slots[c].q, new.slots[c].q);
         } else {
             lemma_new_slot_answered(old, u, new, c);
+            lemma_new_slot_held(old, u, new, c);
         }
+        lemma_conn_own(new.cfg, new.slots[c].q.h3s);
     }
     let run2 = run.push(new);
     assert forall|i: int| 0 <= i < run2.len() implies #[trigger] slots_answered(run2[i]) by {
@@ -625,6 +645,7 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     requires
         server_ok_run(run.last().hist, cfg, run, units),
         step_ok(run.last(), u, new),
+        draws(u) ==> draws_once(run.push(new), units.push(u)),
     ensures
         server_ok_run(new.hist, cfg, run.push(new), units.push(u)),
 {
@@ -634,6 +655,16 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     lemma_run_push_req(run, u, new);
     lemma_run_push_ans(run, u, new);
     lemma_run_push_hs(run, units, u, new);
+    assert(slots_held(new) && slots_held(run.last())) by {
+        reveal(requests_ok);
+        assert(run.push(new)[units.len() as int + 1] == new);
+        assert(slots_held(run.push(new)[units.len() as int + 1]));
+        assert(slots_held(run[units.len() as int]));
+    }
+    crate::reads::lemma_run_push_reads(run, units, u, new);
+    crate::said::lemma_wire_ok(run.push(new), units.push(u));
+    crate::goaway::lemma_goaways_ok(run.push(new), units.push(u));
+    crate::resets::lemma_resets_sent(run.push(new));
     crate::phases::lemma_run_push_keys(run, u, new);
 }
 
@@ -686,6 +717,7 @@ pub proof fn lemma_explained_push(v: SpecServer, run: Seq<SpecServer>, units: Se
     requires
         explained(v, run, units),
         step_ok(v, u, new),
+        draws(u) ==> draws_once(run.push(new), units.push(u)),
         new.cfg == v.cfg,
     ensures
         explained(new, run.push(new), units.push(u)),
@@ -746,9 +778,14 @@ pub proof fn lemma_unit_preserves_observe(v: SpecServer, run: Seq<SpecServer>, u
         observe_ok(v, e, new),
     ensures
         explained(new, run.push(new), units.push(Unit::Observe { e })),
+        none_drew(run, units, run.push(new), units.push(Unit::Observe { e })),
+        taken(run.push(new), units.push(Unit::Observe { e }), 3 * v.hist.len() as int),
         told_kept(v, new),
 {
     reveal(explained);
+    lemma_taken_rest(run, units, Unit::Observe { e }, new);
+    lemma_taken_before(run, units);
+    lemma_none_drew(run, units, run.push(new), units.push(Unit::Observe { e }), 3 * v.hist.len() as int);
     lemma_run_observe(v.hist, v.cfg, run, units, e, new);
     reveal(told_kept);
     crate::dropped::lemma_left_kept_same(v, new);
@@ -759,7 +796,7 @@ pub proof fn lemma_unit_preserves_deferred(v: SpecServer, run: Seq<SpecServer>, 
     requires
         explained(v, run, units),
         unit_ok(v, Unit::Deferred { pool }, new),
-        unit_in_turn(v, Unit::Deferred { pool }),
+        pool_drawn(v.hist, pool),
     ensures
         explained(new, run.push(new), units.push(Unit::Deferred { pool })),
         told_kept(v, new),
@@ -781,9 +818,11 @@ pub proof fn lemma_unit_preserves_dropped(
     new: SpecServer,
 )
     requires
+        now == v.last_now,
         explained(v, run, units),
         unit_ok(v, Unit::Dropped { d, from, now, pool }, new),
-        unit_in_turn(v, Unit::Dropped { d, from, now, pool }),
+        clock_read(v.hist),
+        work_pool(v.hist, pool),
     ensures
         explained(new, run.push(new), units.push(Unit::Dropped { d, from, now, pool })),
         told_kept(v, new),
@@ -866,11 +905,14 @@ pub proof fn lemma_unit_preserves_datagram(
     new: SpecServer,
 )
     requires
+        now == v.last_now,
         explained(v, run, units),
         d.len() <= MAX_RECV,
         dispatch_ok(v, d, from, now, rnd, new),
         admitted_ok(v, new),
-        unit_in_turn(v, Unit::Datagram { d, from, now, rnd }),
+        clock_read(v.hist),
+        exists|at: (int, int)| #[trigger] drew_at(v.hist, Unit::Datagram { d, from, now, rnd }, at),
+        draws_once(run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
     ensures
         explained(new, run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
         told_kept(v, new),
@@ -892,9 +934,12 @@ pub proof fn lemma_unit_preserves_timer(
     new: SpecServer,
 )
     requires
+        now == v.last_now,
         explained(v, run, units),
         unit_ok(v, Unit::Timer { now, rnd }, new),
-        unit_in_turn(v, Unit::Timer { now, rnd }),
+        clock_read(v.hist),
+        exists|at: (int, int)| #[trigger] drew_at(v.hist, Unit::Timer { now, rnd }, at),
+        draws_once(run.push(new), units.push(Unit::Timer { now, rnd })),
     ensures
         explained(new, run.push(new), units.push(Unit::Timer { now, rnd })),
         told_kept(v, new),
@@ -922,9 +967,12 @@ pub proof fn lemma_unit_preserves_pump(
     new: SpecServer,
 )
     requires
+        now == v.last_now,
         explained(v, run, units),
         unit_ok(v, Unit::Pump { now, rnd }, new),
-        unit_in_turn(v, Unit::Pump { now, rnd }),
+        clock_read(v.hist),
+        exists|at: (int, int)| #[trigger] drew_at(v.hist, Unit::Pump { now, rnd }, at),
+        draws_once(run.push(new), units.push(Unit::Pump { now, rnd })),
     ensures
         explained(new, run.push(new), units.push(Unit::Pump { now, rnd })),
         told_kept(v, new),
@@ -955,9 +1003,9 @@ pub proof fn lemma_unit_preserves_part(
     new: SpecServer,
 )
     requires
+        now == v.last_now,
         explained(v, run, units),
         unit_ok(v, Unit::Part { c, end, now }, new),
-        now == v.last_now,
         clock_read(v.hist),
     ensures
         explained(new, run.push(new), units.push(Unit::Part { c, end, now })),
@@ -987,6 +1035,28 @@ pub proof fn lemma_unit_preserves_slot(v: SpecServer, run: Seq<SpecServer>, unit
     lemma_explained_push(v, run, units, Unit::Slot { c }, new);
 }
 
+/// `none_drew` over one more unit that draws nothing.
+proof fn lemma_none_drew_push(
+    v: SpecServer,
+    run0: Seq<SpecServer>,
+    units0: Seq<Unit>,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    u: Unit,
+    new: SpecServer,
+)
+    requires
+        explained(v, run, units),
+        none_drew(run0, units0, run, units),
+        !draws(u),
+    ensures
+        none_drew(run0, units0, run.push(new), units.push(u)),
+{
+    reveal(explained);
+    lemma_taken_rest(run, units, u, new);
+    lemma_none_drew_trans(run0, units0, run, units, run.push(new), units.push(u));
+}
+
 /// A unit's tail (`Units`' `slot_tail`): `vs[0]` the view after the unit's main step, each next view one
 /// `Unit::Slot { c }` step.
 pub open spec fn slot_tail(c: ConnId, vs: Seq<SpecServer>) -> bool {
@@ -1005,6 +1075,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, None),
+        none_drew(run, units, r.0, r.1),
         r.0.skip(run.len() - 1) == vs,
         forall|k: int| units.len() <= k < r.1.len() ==> #[trigger] r.1[k] == (Unit::Slot { c }),
         vs.last().hist == vs[0].hist,
@@ -1017,6 +1088,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         assert(run.skip(run.len() - 1) =~= vs);
         lemma_told_refl(vs[0]);
         lemma_ran_refl(vs[0], run, units);
+        lemma_none_drew_refl(run, units);
         (run, units)
     } else {
         let n = vs.len() - 1;
@@ -1033,6 +1105,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         assert(none_new(vs[i], vs[i + 1]));
         lemma_told_trans(vs[0], vs[i], vs[i + 1]);
         lemma_ran_push(vs[i], r0, u0, Unit::Slot { c }, vs[n], None);
+        lemma_none_drew_push(vs[i], run, units, r0, u0, Unit::Slot { c }, vs[n]);
         lemma_ran_trans(run, units, r0, u0, r0.push(vs[n]), u0.push(Unit::Slot { c }), None, None);
         assert(r0.push(vs[n]).skip(run.len() - 1) =~= vs) by {
             assert(r0.len() >= run.len()) by {
@@ -1065,6 +1138,7 @@ proof fn lemma_send_step(
     i: int,
 )
     requires
+        now == old.last_now,
         sent_ok(old, slot, now, new),
         sends_chain(old, slot, now, new, chain, paths),
         old.slots.dom().len() <= MAX_CONNS,
@@ -1133,6 +1207,7 @@ proof fn lemma_send_last(
     paths: Seq<PathId>,
 )
     requires
+        now == old.last_now,
         sent_ok(old, slot, now, new),
         sends_chain(old, slot, now, new, chain, paths),
         transmit_step(chain[chain.len() - 2], now, chain.last(), None, Seq::empty()),
@@ -1184,16 +1259,17 @@ proof fn lemma_sends_prefix(
     i: int,
 ) -> (r: (Seq<SpecServer>, Seq<Unit>))
     requires
+        now == v.last_now,
         explained(v, run, units),
         sent_ok(v, slot, now, new),
         sends_chain(v, slot, now, new, chain, paths),
         v.slots.dom().len() <= MAX_CONNS,
-        now == v.last_now,
         clock_read(v.hist),
         0 <= i <= new.hist.len() - v.hist.len(),
     ensures
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
         ran(run, units, r.0, r.1, None),
+        none_drew(run, units, r.0, r.1),
         told_kept(v, send_view(v, slot, new, chain, i)),
     decreases i,
 {
@@ -1204,6 +1280,7 @@ proof fn lemma_sends_prefix(
         assert(s0 == v);
         lemma_told_refl(v);
         lemma_ran_refl(v, run, units);
+        lemma_none_drew_refl(run, units);
         (run, units)
     } else {
         let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, i - 1);
@@ -1212,6 +1289,7 @@ proof fn lemma_sends_prefix(
         lemma_explained_push(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s);
         lemma_told_trans(v, send_view(v, slot, new, chain, i - 1), s);
         lemma_ran_push(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s, None);
+        lemma_none_drew_push(send_view(v, slot, new, chain, i - 1), run, units, r0, u0, Unit::Transmit { slot, now }, s);
         lemma_ran_trans(run, units, r0, u0, r0.push(s), u0.push(Unit::Transmit { slot, now }), None, None);
         (r0.push(s), u0.push(Unit::Transmit { slot, now }))
     }
@@ -1227,16 +1305,17 @@ pub proof fn lemma_unit_preserves_transmit(
     new: SpecServer,
 ) -> (r: (Seq<SpecServer>, Seq<Unit>))
     requires
+        now == v.last_now,
         explained(v, run, units),
         sent_ok(v, slot, now, new),
         polled_out(v, slot, now, new),
         admitted_ok(v, new),
         v.slots.dom().len() <= MAX_CONNS,
-        now == v.last_now,
         clock_read(v.hist),
     ensures
         explained(new, r.0, r.1),
         ran(run, units, r.0, r.1, None),
+        none_drew(run, units, r.0, r.1),
         r.1.len() > 0 && spent_at(r.0, r.1, r.1.len() - 1, slot),
         told_kept(v, new),
         all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
@@ -1250,6 +1329,7 @@ pub proof fn lemma_unit_preserves_transmit(
     lemma_explained_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new);
     lemma_told_trans(v, send_view(v, slot, new, chain, k), new);
     lemma_ran_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new, None);
+    lemma_none_drew_push(send_view(v, slot, new, chain, k), run, units, r0, u0, Unit::Transmit { slot, now }, new);
     lemma_ran_trans(run, units, r0, u0, r0.push(new), u0.push(Unit::Transmit { slot, now }), None, None);
     let (r, u) = (r0.push(new), u0.push(Unit::Transmit { slot, now }));
     assert(r0.len() == u0.len() + 1 && r0.last() == send_view(v, slot, new, chain, k)) by {
@@ -1646,17 +1726,12 @@ pub proof fn lemma_turn_preserves(
     ensures
         server_ok(v4.hist, v4.cfg),
         turn_events_ok(v0.hist, v4.hist, v0.last_now),
-        turn_in(v0.hist, v4.hist) == din,
-        v4.hist[v0.hist.len() as int] == e1,
         v4.hist.take(v2.hist.len() as int) == v2.hist,
         used <= x_two(due, turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
         used <= x_turn(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
 {
     lemma_explained_server_ok(v4, run, units);
     lemma_turn_accounting(v0.hist, v2.hist, vt.hist, v4.hist, v0.last_now, din, e1, e2);
-    assert(v4.hist[v0.hist.len() as int] == e1) by {
-        assert(v4.hist.take(v2.hist.len() as int)[v0.hist.len() as int] == v2.hist[v0.hist.len() as int]);
-    }
     lemma_two_fit(due, din, turn_out(v0.hist, v4.hist), v0.size);
 }
 

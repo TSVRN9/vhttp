@@ -80,7 +80,7 @@ impl ConnApi for Connection {
         proof { lemma_conn_cost_values(); lemma_tx_fits(); }
         let ghost o = *self;
         let r = self.poll_transmit_b(now, Tracked(b));
-        proof { Connection::lemma_crypto_step(o, *self); lemma_step_poll_transmit(o, *self, now, r); }
+        proof { Connection::lemma_crypto_step(o, *self); lemma_bridge_polled(); lemma_bridge_streams_view(); lemma_step_poll_transmit(o, *self, now, r); }
         r
     }
 

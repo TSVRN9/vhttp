@@ -334,6 +334,7 @@ impl Connection {
             Self::on_peer_params_ensures(*old(self), *final(self), tp, now),
             // QS-4b (G1): the streams start fresh, close, or stay (`conn_peer_step`), with no event.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -420,6 +421,8 @@ impl Connection {
         self.streams = Some(Streams::new(&self.local_tp, tp));
         self.peer_tp = Some(copy_tp(tp));
         proof {
+            crate::streams::lemma_wf_tops(self.streams->0);
+            crate::streams::lemma_wf_recv(self.streams->0);
             Connection::lemma_new_conn(*old(self), *self);
             Connection::lemma_ev_fresh(c0, *self);
         }
@@ -439,6 +442,7 @@ impl Connection {
             Self::on_tls_alert_ensures(*old(self), *final(self), alert, now),
             // CONN-IF (G1): the streams close with no event (RFC 9000 §10; `conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -512,7 +516,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); }
         if !self.complete {
@@ -547,21 +551,24 @@ impl Connection {
             let ghost l0 = self.cid_updates@;
             let ghost g0 = self.issued_g@;
             let ghost a0 = self.local_cids.active_spec();
+            proof { self.local_cids.lemma_draws_some(); }
             if self.local_cids.issue(s, limit, Tracked(bud)) {
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
-                let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
+                let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 24);
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {
                     assert(cids_only(self.cid_updates@));
+                    assert(self.issued_g@[0] == g0[0]);
                     assert(self.cid_updates@.last()->Add_0@.len() == 8);
-                    assert(s@.subrange(0, 8) =~= x);
+                    assert(s@.subrange(0, 24) =~= x);
+                    assert(s@.subrange(0, 8) =~= x.subrange(0, 8));
                     assert(rand_cids(rand@).contains(x)) by {
                         assert(rand_cids(rand@)[i as int] == x);
                     }
                     lemma_adds_push(l0, self.cid_updates@.last());
                     assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
-                    assert(self.issued_g@.subrange(self.add_mark@ as int, self.issued_g@.len() as int)
-                        =~= g0.subrange(self.add_mark@ as int, g0.len() as int).push(x));
+                    assert(cids_of(self.issued_g@).subrange(self.add_mark@ as int, self.issued_g@.len() as int)
+                        =~= cids_of(g0).subrange(self.add_mark@ as int, g0.len() as int).push(x.subrange(0, 8)));
                     // N11: the new CID put in use.
                     super::cid_route::lemma_route_issue(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
                         self.ids@.odcid, a0, self.local_cids.active_spec(), self.cid_updates@.last());
@@ -595,7 +602,7 @@ impl Connection {
         let r_rk = {
             self.discard_closed_body_b(Tracked(bud))
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, Seq::empty()); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); o_rk.lemma_cids_inv(); self.lemma_cids_inv(); super::bridge::lemma_bridge_out_log(); Connection::lemma_crypto_step(o_rk, *self); }
         r_rk
     }
 
@@ -641,6 +648,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_bstep(),
             // QS-4b (G1): the head stream's delivery is a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             // QS-G (G9): the events queued weigh at most the pump's budget plus one (one `Data` event of at most
             // `B_PUMP` bytes, `Streams::deliver_some_b`).
@@ -716,6 +724,7 @@ impl Connection {
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             // CONN-IF (G1): the streams kept, or closed with no event (`conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
@@ -728,7 +737,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@)); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_op_fields(o_rk, *self, rand@); }
         r_rk
     }
 
@@ -1519,7 +1528,6 @@ impl Connection {
                 ==> final(self).phase_spec() is Closing
                 && final(self).close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty())),
             complete_close_ok(*old(self), *final(self), alpn@),
-            final(self).done_step(*old(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -1540,7 +1548,7 @@ impl Connection {
             }),
             Connection::rs_kept(*old(self), *final(self)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_op(*old(self), *final(self), rand@),
             Connection::pns_kept(*final(self), *old(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -1617,7 +1625,6 @@ impl Connection {
                 ==> final(self).phase_spec() is Closing
                 && final(self).close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty())),
             complete_close_ok(o, *final(self), alpn@),
-            final(self).done_step(o),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == o.out_log(),
@@ -1638,7 +1645,7 @@ impl Connection {
             Connection::rs_kept(o, *final(self)),
             Connection::pns_kept(*final(self), *old(self)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
     {
         proof { reveal(parts::wf_parts); }
         // ALPN first: §8.1's close is owed whatever else is wrong.
@@ -1711,7 +1718,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_complete(),
             Connection::rs_kept(*old(self), *final(self)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand@),
             Connection::pns_kept(*final(self), *old(self)),
     {
         proof { reveal(parts::wf_parts); }

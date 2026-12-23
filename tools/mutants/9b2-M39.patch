@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/streams/map.rs b/crates/quic/src/streams/map.rs
-index 57fd6a0d..1954445d 100644
+index cdf99aaac..b8bd2e139 100644
 --- a/crates/quic/src/streams/map.rs
 +++ b/crates/quic/src/streams/map.rs
-@@ -243,6 +243,10 @@ impl Streams {
+@@ -248,6 +248,10 @@ impl Streams {
                  None => true,
              })
          };

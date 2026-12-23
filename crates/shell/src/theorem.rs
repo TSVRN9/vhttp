@@ -14,7 +14,7 @@ use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_retire_step, qs_told};
+use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step, qs_told};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::route::{route_step_apply, route_step_remove_conn};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -50,6 +50,8 @@ use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use tls::config::SpecCertChain;
 use h3::message::{SpecRequest, SpecRequestHead, SpecResponse};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::conn::spec_control::{ctrl_preamble, goaway_frames, nonincreasing};
+#[cfg(verus_keep_ghost)]
 use h3::conn::spec_responses::{empty_response, response_wire};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use h3::message::http_scheme;
@@ -65,6 +67,14 @@ use h3::request::{ReqError, SpecReqEvent};
 use quictls::talked::{answered, said};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::handler::spec_answer;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::draws::*;
+#[cfg(verus_keep_ghost)]  // a spec and a proof fn: erased in a plain build
+use crate::goaway::{goaways_ok, lemma_goaways_ok};
+#[cfg(verus_keep_ghost)]
+use crate::resets::{lemma_resets_sent, resets_sent};
+#[cfg(verus_keep_ghost)]
+use crate::said::{lemma_wire_ok, wire_ok};
 
 verus! {
 
@@ -433,8 +443,9 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
                 now,
                 Seq::empty(),
                 ev,
-            ) && h3s_held_ok(new.slots[c].q.h3s) && hs_dl_kept(old.slots[c].q, new.slots[c].q)
-                && key_carried(old.slots[c].q, new.slots[c].q)
+            ) && qs_reset_step(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q, ev) && h3s_held_ok(
+                new.slots[c].q.h3s,
+            ) && hs_dl_kept(old.slots[c].q, new.slots[c].q) && key_carried(old.slots[c].q, new.slots[c].q)
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
@@ -712,19 +723,16 @@ pub open spec fn first_view(s: SpecServer) -> bool {
     &&& s.last_now == 0
 }
 
-/// Unit `u` runs at the turn's clock (the last one read), on its part of the last draw (`fair::first_of`, `second_of`): a
-/// timer's on the first pool, or a second time on the part of it the first unit left (`again_of`); a backlog step or a
-/// datagram on the second. Its connection IDs are redrawn where they collide (`drawn_pool`), or the pool is found of no use
-/// (`Deferred`, `Dropped`).
-pub open spec fn unit_in_turn(old: SpecServer, u: Unit) -> bool {
+/// Unit `u` runs at the turn's clock (the last one read), on a part of the random pool the turn drew after it: its
+/// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`).
+pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
     match u {
-        Unit::Datagram { now, rnd, .. } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
-        Unit::Timer { now, rnd } => now == old.last_now && clock_read(old.hist) && timer_drawn(old.hist, rnd),
-        Unit::Pump { now, rnd } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
+        Unit::Datagram { now, .. } | Unit::Timer { now, .. } | Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
+            && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Transmit { now, .. } => now == old.last_now && clock_read(old.hist),
         Unit::Part { now, .. } => now == old.last_now && clock_read(old.hist),
-        Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && pool_drawn(old.hist, pool),
-        Unit::Deferred { pool } => pool_drawn(old.hist, pool) || first_drawn(old.hist, pool),
+        Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && work_pool(old.hist, pool),
+        Unit::Deferred { pool } => pool_drawn(old.hist, pool),
         Unit::Observe { .. } => true,
         Unit::Slot { .. } => true,
     }
@@ -735,101 +743,68 @@ pub open spec fn clock_read(h: Seq<Ev>) -> bool {
     exists|i: int| 0 <= i < h.len() && #[trigger] h[i] is Clock
 }
 
-/// `bytes` is the last draw in `h`, two pools long.
-pub open spec fn last_draw(h: Seq<Ev>, bytes: Seq<u8>) -> bool {
-    &&& bytes.len() == crate::io::RAND_DRAW
-    &&& exists|i: int|
-        0 <= i < h.len() && #[trigger] h[i] == (Ev::Rand { bytes }) && forall|j: int| i < j < h.len() ==> !(#[trigger] h[j] is Rand)
+/// `h[q]` is the turn's draw: after a clock read, and since then neither another draw nor another turn.
+pub open spec fn turn_draw(h: Seq<Ev>, q: int) -> bool {
+    &&& 0 <= q < h.len() && h[q] is Rand && h[q]->Rand_bytes.len() == crate::io::RAND_DRAW
+    &&& clock_read(h.take(q))
+    &&& forall|i: int| q < i < h.len() ==> !(#[trigger] h[i] is Rand) && !(h[i] is Clock)
 }
 
-/// `pool` is the first pool of the last draw in `h`, the timers'.
-#[verifier::opaque]
-pub open spec fn first_drawn(h: Seq<Ev>, pool: Seq<u8>) -> bool {
-    exists|b: Seq<u8>| #[trigger] last_draw(h, b) && pool == crate::fair::first_of(b)
+/// No datagram was taken since the turn's draw `h[q]`: the turn's one unit of work is still to come.
+pub open spec fn work_free(h: Seq<Ev>, q: int) -> bool {
+    forall|i: int| q < i < h.len() ==> !(#[trigger] h[i] is Recv)
 }
 
-/// `pool` is the second pool of the last draw in `h`, the backlog's and the datagrams'.
-#[verifier::opaque]
+/// `pool` is the first (`first`) or the second pool of the turn's draw `h[q]`; the second is the work's.
+pub open spec fn half_at(h: Seq<Ev>, q: int, first: bool, pool: Seq<u8>) -> bool {
+    turn_draw(h, q) && (first || work_free(h, q)) && pool == if first {
+        crate::io::first_of(h[q]->Rand_bytes)
+    } else {
+        crate::io::second_of(h[q]->Rand_bytes)
+    }
+}
+
+/// `pool` is one of the two the turn drew.
 pub open spec fn pool_drawn(h: Seq<Ev>, pool: Seq<u8>) -> bool {
-    exists|b: Seq<u8>| #[trigger] last_draw(h, b) && pool == crate::fair::second_of(b)
+    exists|q: int, first: bool| #[trigger] half_at(h, q, first, pool)
 }
 
-pub open spec fn rnd_drawn(h: Seq<Ev>, rnd: SpecRand) -> bool {
-    exists|p: Seq<u8>, p2: Seq<u8>| pool_drawn(h, p) && #[trigger] drawn_pool(p2, p) && rnd == crate::io::rand_of(p2)
+/// `pool` is the second, of a turn whose work is still to come.
+pub open spec fn work_pool(h: Seq<Ev>, pool: Seq<u8>) -> bool {
+    exists|q: int| #[trigger] half_at(h, q, false, pool)
 }
 
-/// `p2` is the last draw's first pool as a timer's unit ran on it.
-pub open spec fn timer_pool(h: Seq<Ev>, p2: Seq<u8>) -> bool {
-    exists|p: Seq<u8>| first_drawn(h, p) && #[trigger] drawn_pool(p2, p)
+/// The random input `rnd` of the turn's work is the second pool of `h[q]`.
+pub open spec fn work_drew(h: Seq<Ev>, q: int, rnd: SpecRand) -> bool {
+    exists|p: Seq<u8>, p2: Seq<u8>| half_at(h, q, false, p) && #[trigger] drawn_pool(p2, p) && rnd == crate::io::rand_of(p2)
 }
 
-pub open spec fn timer_drawn(h: Seq<Ev>, rnd: SpecRand) -> bool {
-    exists|p2: Seq<u8>| #[trigger] timer_pool(h, p2) && (rnd == crate::io::rand_of(p2) || rnd == crate::io::rand_of(crate::units::again_of(p2)))
+/// The random input `conn` of a timer's step is of the first pool of `h[q]`: its first `RAND_LEN` bytes, or, for a timer served
+/// a second time in the turn (`again`), the next.
+pub open spec fn timer_drew(h: Seq<Ev>, q: int, again: bool, conn: Seq<u8>) -> bool {
+    let o = if again {
+        quic::conn::RAND_LEN as int
+    } else {
+        0
+    };
+    exists|p: Seq<u8>, p2: Seq<u8>| half_at(h, q, true, p) && #[trigger] drawn_pool(p2, p) && conn == p2.subrange(
+        o,
+        o + quic::conn::RAND_LEN,
+    )
 }
 
-/// A draw, then events that draw nothing: its two pools are the last drawn.
-pub proof fn lemma_drawn_new(h: Seq<Ev>, p: Seq<u8>, q: Seq<u8>)
-    requires
-        h.len() > 0,
-        h.last() == (Ev::Rand { bytes: p + q }),
-        p.len() == crate::io::RAND_POOL,
-        q.len() == crate::io::RAND_POOL,
-    ensures
-        first_drawn(h, p),
-        pool_drawn(h, q),
-{
-    reveal(first_drawn);
-    reveal(pool_drawn);
-    let b = p + q;
-    assert(h[h.len() - 1] == (Ev::Rand { bytes: b }));
-    assert(last_draw(h, b));
-    assert(crate::fair::first_of(b) =~= p);
-    assert(crate::fair::second_of(b) =~= q);
+/// Unit `u` took part `at.1` of the draw `h[at.0]`: 0, a due timer's; 1, the work's; 2, the same timer's served again.
+pub open spec fn drew_at(h: Seq<Ev>, u: Unit, at: (int, int)) -> bool {
+    match u {
+        Unit::Datagram { rnd, .. } | Unit::Pump { rnd, .. } => at.1 == 1 && work_drew(h, at.0, rnd),
+        Unit::Timer { rnd, .. } => (at.1 == 0 || at.1 == 2) && timer_drew(h, at.0, at.1 == 2, rnd.conn),
+        _ => false,
+    }
 }
 
-/// Events that are no draw leave the clock read and the last draw as they are.
-pub proof fn lemma_drawn_on(h0: Seq<Ev>, h1: Seq<Ev>)
-    requires
-        h1.len() >= h0.len(),
-        h1.take(h0.len() as int) == h0,
-        forall|i: int| h0.len() <= i < h1.len() ==> !(#[trigger] h1[i] is Rand),
-    ensures
-        clock_read(h0) ==> clock_read(h1),
-        forall|p: Seq<u8>| first_drawn(h0, p) ==> #[trigger] first_drawn(h1, p),
-        forall|p: Seq<u8>| pool_drawn(h0, p) ==> #[trigger] pool_drawn(h1, p),
-        forall|p: Seq<u8>| timer_pool(h0, p) ==> #[trigger] timer_pool(h1, p),
-{
-    reveal(first_drawn);
-    reveal(pool_drawn);
-    assert forall|i: int| 0 <= i < h0.len() implies #[trigger] h1[i] == h0[i] by {
-        assert(h1.take(h0.len() as int)[i] == h1[i]);
-    }
-    if clock_read(h0) {
-        let i = choose|i: int| 0 <= i < h0.len() && #[trigger] h0[i] is Clock;
-        assert(h1[i] is Clock);
-    }
-    assert forall|b: Seq<u8>| last_draw(h0, b) implies #[trigger] last_draw(h1, b) by {
-        let i = choose|i: int|
-            0 <= i < h0.len() && #[trigger] h0[i] == (Ev::Rand { bytes: b }) && forall|j: int| i < j < h0.len() ==> !(#[trigger] h0[j] is Rand);
-        assert(h1[i] == (Ev::Rand { bytes: b }));
-        assert forall|j: int| i < j < h1.len() implies !(#[trigger] h1[j] is Rand) by {
-            if j < h0.len() {
-                assert(h1[j] == h0[j]);
-            }
-        }
-    }
-    assert forall|p: Seq<u8>| first_drawn(h0, p) implies #[trigger] first_drawn(h1, p) by {
-        let b = choose|b: Seq<u8>| #[trigger] last_draw(h0, b) && p == crate::fair::first_of(b);
-        assert(last_draw(h1, b));
-    }
-    assert forall|p: Seq<u8>| pool_drawn(h0, p) implies #[trigger] pool_drawn(h1, p) by {
-        let b = choose|b: Seq<u8>| #[trigger] last_draw(h0, b) && p == crate::fair::second_of(b);
-        assert(last_draw(h1, b));
-    }
-    assert forall|p2: Seq<u8>| timer_pool(h0, p2) implies #[trigger] timer_pool(h1, p2) by {
-        let p = choose|p: Seq<u8>| first_drawn(h0, p) && #[trigger] drawn_pool(p2, p);
-        assert(first_drawn(h1, p));
-    }
+/// The order in which the parts of the draws are taken.
+pub open spec fn rank(at: (int, int)) -> int {
+    3 * at.0 + at.1
 }
 
 /// `run` (the server's views, `run.len() == units.len() + 1`) explains `h`: it starts booted with `cfg` (history
@@ -839,10 +814,13 @@ pub open spec fn run_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     &&& run[0].hist == seq![Ev::Start { cfg }]
     &&& run[0].cfg == cfg
     &&& first_view(run[0])
-    &&& forall|i: int| 0 <= i < units.len() ==> unit_in_turn(run[i], #[trigger] units[i])
+    &&& forall|i: int| 0 <= i < units.len() ==> unit_turn(run[i], #[trigger] units[i])
     &&& forall|i: int| 0 <= i < units.len() ==> unit_ok(run[i], #[trigger] units[i], run[i + 1])
     &&& forall|i: int| 0 <= i < units.len() ==> (#[trigger] run[i + 1]).hist.take(run[i].hist.len() as int)
         == run[i].hist
+    &&& forall|i: int| 0 <= i < units.len() ==> run[i].hist.len() <= (#[trigger] run[i + 1]).hist.len()
+    // no two units take the same random draw
+    &&& draws_once(run, units)
     &&& run.last().hist == h
 }
 
@@ -924,7 +902,11 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& forall|c: ConnId| #[trigger] conn_ok(run, c)  // T2-T5
     &&& admission_ok(run, units)  // T6
     &&& requests_ok(run)  // C34
-    &&& answers_ok(run)  // every byte sent on a request stream
+    &&& answers_ok(run)  // every byte given to a stream
+    &&& crate::reads::reads_ok(run, units)  // every byte read of a stream, and why each RESET_STREAM and STOP_SENDING was sent
+    &&& wire_ok(run, units)  // every STREAM frame sent
+    &&& goaways_ok(run)  // what each GOAWAY promises
+    &&& resets_sent(run)  // a RESET_STREAM ends what is sent of its stream
     &&& handshakes_ok(run, units)  // the handshake deadline
     &&& crate::phases::keys_ok(run)  // the 1-RTT keys
 }
@@ -983,16 +965,57 @@ pub open spec fn replied(cfg: SpecConfig, hd: Seq<u8>, em: Seq<u8>) -> bool {
     em.len() == 0 || (reply_to(cfg, hd) matches Some(r) && response_wire(em, r))
 }
 
-/// `replied` of every request stream of a connection.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4
+//# A SETTINGS frame MUST be sent as the first frame of each control
+//# stream (see Section 6.2.1) by each peer, and it MUST NOT be sent
+//# subsequently.
+/// The bytes `em` of our control stream (stream 3, the server's first unidirectional stream): nothing yet, or its type and
+/// our SETTINGS frame, then GOAWAY frames only, whose identifiers never increase (RFC 9114 §5.2).
+pub open spec fn control_ok(em: Seq<u8>) -> bool {
+    em.len() == 0 || exists|gs: Seq<u64>| #[trigger] nonincreasing(gs) && em == ctrl_preamble() + goaway_frames(gs)
+}
+
+/// Every byte a connection said on a stream that is no request's is on our control stream, in its form; and once HTTP/3
+/// started, our SETTINGS are there.
+#[verifier::opaque]
+pub open spec fn conn_own_ok(v: SpecH3Server) -> bool {
+    &&& control_ok(v.v_emitted(3))
+    &&& v.started ==> v.v_emitted(3).len() > 0
+    &&& forall|x: u64| x % 4 != 0 && x != 3 ==> (#[trigger] v.v_emitted(x)).len() == 0
+}
+
+/// `conn_own_ok`, from the glue's (`answered`, `h3s_held_ok`).
+pub proof fn lemma_conn_own(cfg: SpecConfig, v: SpecH3Server)
+    requires
+        conn_replied(cfg, v),
+        h3s_held_ok(v),
+    ensures
+        conn_own_ok(v),
+{
+    reveal(conn_replied);
+    reveal(quic::api_spec::h3s_ensures::h3s_own_at);
+    reveal(h3::api::h3_ctrl_ok);
+    reveal(conn_own_ok);
+    assert(nonincreasing(v.h3.v_goaways()));
+    assert forall|x: u64| x % 4 != 0 && x != 3 implies (#[trigger] v.v_emitted(x)).len() == 0 by {
+        assert((v.emitted)(x).len() == 0);
+    }
+}
+
+/// `replied` of every request stream of a connection; and on our own streams h3's own ledger of them (what `conn_own_ok`
+/// follows from).
 #[verifier::opaque]
 pub open spec fn conn_replied(cfg: SpecConfig, v: SpecH3Server) -> bool {
-    forall|id: u64| id % 4 == 0 ==> #[trigger] replied(cfg, v.v_heard(id), v.v_emitted(id))
+    &&& forall|id: u64| id % 4 == 0 ==> #[trigger] replied(cfg, v.v_heard(id), v.v_emitted(id))
+    &&& quic::api_spec::h3s_ensures::h3s_own_ok(v)
 }
 
 /// Every connection of `s` has said on every request stream only what the bytes it heard there are owed, whatever else the
-/// peer or the network did.
+/// peer or the network did; and on the other streams only our SETTINGS and GOAWAY frames, on the control stream.
 pub open spec fn slots_answered(s: SpecServer) -> bool {
-    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> conn_replied(s.cfg, s.slots[c].q.h3s)
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> conn_replied(s.cfg, s.slots[c].q.h3s) && conn_own_ok(
+        s.slots[c].q.h3s,
+    )
 }
 
 /// The two sides of `lemma_replied`, over the first event and the error of a request stream's bytes.
@@ -1120,7 +1143,6 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
 {
     let run = seq![s0];
     let units = Seq::<Unit>::empty();
-    crate::phases::lemma_keys_boot(s0);
     reveal(route_ok);
     reveal(conn_ok);
     reveal(admission_ok);
@@ -1128,9 +1150,15 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     assert(slots_held(s0));
     reveal(answers_ok);
     assert(slots_answered(s0));
+    crate::reads::lemma_reads_boot(s0);
     reveal(handshakes_ok);
     assert(hs_slots(s0));
+    lemma_draws_none(run);
     assert(run_ok(seq![Ev::Start { cfg }], cfg, run, units));
+    lemma_wire_ok(run, units);
+    crate::phases::lemma_keys_boot(s0);
+    lemma_goaways_ok(run, units);
+    lemma_resets_sent(run);
     assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
 }
 
@@ -1167,7 +1195,6 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     ensures
         server_ok_run(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()),
 {
-    crate::phases::lemma_keys_boot(s0);
     reveal(route_ok);
     reveal(conn_ok);
     reveal(admission_ok);
@@ -1175,9 +1202,15 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     assert(slots_held(s0));
     reveal(answers_ok);
     assert(slots_answered(s0));
+    crate::reads::lemma_reads_boot(s0);
     reveal(handshakes_ok);
     assert(hs_slots(s0));
+    lemma_draws_none(seq![s0]);
     assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
+    lemma_wire_ok(seq![s0], Seq::<Unit>::empty());
+    crate::phases::lemma_keys_boot(s0);
+    lemma_goaways_ok(seq![s0], Seq::<Unit>::empty());
+    lemma_resets_sent(seq![s0]);
 }
 
 /// `handshakes_ok` after one step, from the step's own clauses.
@@ -1260,9 +1293,17 @@ pub proof fn lemma_run_observe(
             assert(new.hist.take(last.hist.len() as int) =~= last.hist);
         }
     }
-    assert forall|i: int| 0 <= i < units2.len() implies unit_in_turn(run2[i], #[trigger] units2[i]) by {
+    assert forall|i: int| 0 <= i < units2.len() implies unit_turn(run2[i], #[trigger] units2[i]) by {
         if i < n {
             assert(run2[i] == run[i] && units2[i] == units[i]);
+        }
+    }
+    crate::draws::lemma_taken_rest(run, units, Unit::Observe { e }, new);
+    let b = choose|b: int| crate::draws::taken(run, units, b);
+    crate::draws::lemma_none_drew(run, units, run2, units2, b);
+    assert forall|i: int| 0 <= i < units2.len() implies run2[i].hist.len() <= (#[trigger] run2[i + 1]).hist.len() by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
         }
     }
     assert(run_ok(new.hist, cfg, run2, units2));
@@ -1313,7 +1354,6 @@ pub proof fn lemma_run_observe(
             assert(run2[i] == run[i]);
         }
     }
-    crate::phases::lemma_keys_same(run, new);
     reveal(answers_ok);
     assert(slots_answered(last));
     assert forall|i: int| 0 <= i < run2.len() implies #[trigger] slots_answered(run2[i]) by {
@@ -1321,7 +1361,12 @@ pub proof fn lemma_run_observe(
             assert(run2[i] == run[i]);
         }
     }
+    lemma_wire_ok(run2, units2);
+    crate::phases::lemma_keys_same(run, new);
+    lemma_goaways_ok(run2, units2);
+    lemma_resets_sent(run2);
     lemma_handshakes_push(run, units, Unit::Observe { e }, new);
+    crate::reads::lemma_run_push_reads(run, units, Unit::Observe { e }, new);
 }
 
 /// `server_ok` holds after boot's history and one observation (the DF request's result, a clock read).
@@ -1738,14 +1783,7 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
             y == sl * (l + 1),
     ;
     assert(u <= c_unit_share() + y + sl * 12);
-    let t = c_turn_unit();
-    assert(sl * 12 == 0x3_0000) by (compute);
-    assert(2051 * u + 0x10_0000 <= 1026 * (t + 4 * y)) by (nonlinear_arith)
-        requires
-            u <= 0x4000_0000_0000 + y + 0x3_0000,
-            t == 0x8000_0000_0000,
-    ;
-    assert((2 * p + 3) * u == 2051 * u && (p + 2) * (t + 4 * y) == 1026 * (t + 4 * y));
+    assert(2051 * u + x_clash() <= 1026 * (c_turn_unit() + 4 * y));
 }
 
 /// A turn's budget covers its second half once a timer's unit and its transmit of `out` bytes are paid.
@@ -1958,6 +1996,11 @@ pub open spec fn starved(p: Seq<u8>, t: SpecTable, od: Option<Seq<u8>>) -> bool 
 /// Byte `i` of a pool lies in a CID range.
 pub open spec fn in_ranges(i: int) -> bool {
     exists|j: int| 0 <= j < N_RANGES && #[trigger] range_off(j) <= i < range_off(j) + 8
+}
+
+/// The two pools have a candidate connection ID, 8 random bytes, in common.
+pub open spec fn pools_clash(p: Seq<u8>, q: Seq<u8>) -> bool {
+    exists|a: int, c: int| 0 <= a < n_cands() && 0 <= c < n_cands() && #[trigger] cand(p, a) == #[trigger] cand(q, c)
 }
 
 /// `p2` is pool `p` with some CID ranges redrawn: every other byte kept, each range the original or one of the spares.

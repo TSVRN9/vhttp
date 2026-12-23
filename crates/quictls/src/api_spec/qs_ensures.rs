@@ -37,7 +37,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_pump};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::h3s_ensures::{h3s_h3_idle, h3s_h3_told, h3s_talked};
+use quic::api_spec::h3s_ensures::{h3s_h3_idle, h3s_h3_told, h3s_own_kept, h3s_talked};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::h3s_start_ok;
@@ -540,6 +540,9 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
     // What h3 wrote on its own is the answer the stream's bytes ask for.
     &&& h3s_talked(old.h3s.emitted, old.h3s.heard, new.h3s.emitted, new.h3s.heard)
+    &&& h3s_own_kept(old.h3s, new.h3s)
+    // Only `goaway` sends a GOAWAY.
+    &&& new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways()
 }
 
 /// `QuicServer::transmit`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -564,6 +567,8 @@ pub open spec fn qs_ensures_transmit(old: SpecQuicServer, new: SpecQuicServer, n
 /// `QuicServer::retire_closed`'s postcondition over the view, less `wf` and the cost, and what the shell's tail needs besides:
 /// one already retired stays swept, and one not Closed is left as it is.
 pub open spec fn qs_ensures_retire_closed(old: SpecQuicServer, new: SpecQuicServer) -> bool {
+    // Nothing sent: only `transmit` adds to what the connection has sent.
+    &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& v_crypto_held_ok(new.v_conn_spec())
     &&& new.v_one_rtt_forgotten()
     // The shell calls it before each pump of a Closed connection: it never raises the measure, so the pumps
@@ -614,11 +619,15 @@ pub open spec fn qs_ensures_on_reset_candidate(old: SpecQuicServer, new: SpecQui
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
     // Open never comes back, and a client told of the shutdown stays told.
     &&& qs_told_kept(old, new)
+    &&& crate::told::h3s_told_kept(old.h3s, new.h3s)
     // A connection it ended silently had nowhere to send.
     &&& quic::conn::conn_rx_ended(old.h3s.conn, new.h3s.conn)
     &&& qs_left_kept(old, new)
     // What h3 wrote on its own is the answer the stream's bytes ask for.
     &&& h3s_talked(old.h3s.emitted, old.h3s.heard, new.h3s.emitted, new.h3s.heard)
+    &&& h3s_own_kept(old.h3s, new.h3s)
+    // Only `goaway` sends a GOAWAY.
+    &&& new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways()
 }
 
 /// `QuicServer::send_response`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

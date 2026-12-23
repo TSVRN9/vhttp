@@ -24,6 +24,8 @@ use crate::codes::QPACK_DECOMPRESSION_FAILED;
 use crate::limits::MAX_FIELD_SECTION_SIZE;
 #[allow(unused_imports)]
 use crate::message::*;
+#[allow(unused_imports)]
+use crate::uri::*;
 use byteq::arena::*;
 use byteq::budget::{tick, Budget};
 use byteq::chunks::*;
@@ -473,6 +475,8 @@ pub struct LineSum {
     pub cl: bool,
     pub eq_prev: bool,
     pub tok: bool,
+    pub auth: bool,
+    pub sch: bool,
 }
 
 /// The summary's name part: `n`'s class, `valid_field_name`, `is_pseudo`.
@@ -493,6 +497,8 @@ pub open spec fn value_sum_ok(v: Seq<u8>, s: LineSum) -> bool {
     &&& s.https == eq_ci(v, lit_https())
     &&& s.cl == cl_valid(v)
     &&& s.tok == rfc_token(v)
+    &&& s.auth == rfc_authority(v)
+    &&& s.sch == rfc_scheme(v)
 }
 
 /// The summary's comparison: line `i`'s value against the first value, in the lines before it, of its class's
@@ -534,6 +540,8 @@ pub open spec fn flags_sum(class: u8, f: u16) -> LineSum {
         cl: f & 0x200 != 0,
         eq_prev: f & 0x400 != 0,
         tok: f & 0x800 != 0,
+        auth: f & 0x1000 != 0,
+        sch: f & 0x2000 != 0,
     }
 }
 
@@ -862,6 +870,8 @@ impl Section {
             cl: rec.flags & 0x200 != 0,
             eq_prev: rec.flags & 0x400 != 0,
             tok: rec.flags & 0x800 != 0,
+            auth: rec.flags & 0x1000 != 0,
+            sch: rec.flags & 0x2000 != 0,
         }
     }
 

@@ -75,18 +75,17 @@ pub(super) proof fn lemma_pump_acked(v: SpecRecovery, w: SpecRecovery, mad: u64,
         pump_report(v) matches Some((l, r)) ==> !l && done_rec(r.frames) && v.backlog[0].next < v.backlog[0].records.len()
             ==> acked_done(Some(v)),
 {
-    reveal(acked_done);
     if pump_report(v) is Some && v.backlog[0].next < v.backlog[0].records.len() {
-        let r = v.backlog[0].records[v.backlog[0].next as int];
-        assert(!v.backlog[0].lost && done_rec(r.frames) ==> acked_done(Some(v)));
+        let j = v.backlog[0].next as int;
+        if !v.backlog[0].lost && done_rec(v.backlog[0].records[j].frames) {
+            lemma_acked_at(v, 0, j);
+        }
     }
     if acked_done(Some(w)) {
-        let (i, j) = choose|i: int, j: int|
-            0 <= i < w.backlog.len() && !w.backlog[i].lost && w.backlog[i].next <= j < w.backlog[i].records.len()
-                && done_rec((#[trigger] w.backlog[i].records[j]).frames);
+        let (i, j) = lemma_acked_where(w);
         let i0 = if w.backlog.len() < v.backlog.len() { i + 1 } else { i };
         assert(v.backlog[i0].records[j] == w.backlog[i].records[j]);
-        assert(!v.backlog[i0].lost && v.backlog[i0].next <= j);
+        lemma_acked_at(v, i0, j);
     }
 }
 
@@ -97,13 +96,11 @@ proof fn lemma_push_acked(v: SpecRecovery, w: SpecRecovery, k: PacketKind, recs:
     ensures
         acked_done(Some(w)) ==> acked_done(Some(v)),
 {
-    reveal(acked_done);
     if acked_done(Some(w)) {
-        let (i, j) = choose|i: int, j: int|
-            0 <= i < w.backlog.len() && !w.backlog[i].lost && w.backlog[i].next <= j < w.backlog[i].records.len()
-                && done_rec((#[trigger] w.backlog[i].records[j]).frames);
+        let (i, j) = lemma_acked_where(w);
         assert(i < v.backlog.len());
-        assert(v.backlog[i].records[j] == w.backlog[i].records[j]);
+        assert(v.backlog[i] == w.backlog[i]);
+        lemma_acked_at(v, i, j);
     }
 }
 
@@ -392,6 +389,43 @@ impl Connection {
         }
     }
 
+    /// A quiet step is a send's step.
+    proof fn lemma_quiet_stx(o: Connection, m: Connection)
+        requires
+            o.wf(),
+            m.events == o.events,
+            m.phase_spec() == o.phase_spec(),
+            m.close_spec() == o.close_spec(),
+            Connection::streams_quiet(o, m),
+            Connection::tx_ended(o, m),
+        ensures
+            Connection::streams_tx(Connection::unpolled(o), Connection::unpolled(m)),
+    {
+        let e = Seq::<SpecFrame>::empty();
+        lemma_frame_set_empty();
+        assert(e.skip(0) =~= e && e.subrange(0, 0) =~= e);
+        let u = Connection::unpolled(m);
+        assert(Connection::tx_ended(o, u)) by {
+            reveal(Connection::pn_out);
+            Connection::lemma_retired_same(m, u);
+            assert forall|k: PacketKind| #[trigger] u.crypto_held(k) == m.crypto_held(k) by {}
+            assert forall|k: PacketKind| #[trigger] u.tx_live(k) == m.tx_live(k) && u.pn_spent(k) == m.pn_spent(k) by {}
+            assert forall|k: PacketKind| #[trigger] m.tx_live(k) == u.tx_live(k) && u.pn_spent(k) == m.pn_spent(k) by {}
+        }
+        Connection::lemma_unpolled_ended(o, u);
+        reveal(parts::wf_streams);
+        assert(o.wf_streams());
+        if let Some(s0) = o.streams {
+            let s1 = m.streams->0;
+            if s1 == s0 {
+                lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
+                lemma_hist_refl(s0, ISet::empty());
+            } else {
+                lemma_peer_quiet(s0, s1);
+            }
+        }
+    }
+
     /// `poll_transmit`'s postcondition, from the state after its free rounds back to its argument: a free round moves
     /// nothing the transmit relation reads but `rs`, the streams (quietly) and the pump's report targets.
     pub(super) proof fn lemma_freed_tx(o: Connection, m: Connection, n: Connection, now: u64, r: Option<OutDatagram>)
@@ -403,20 +437,23 @@ impl Connection {
             Connection::streams_quiet(o, m),
             rs_freed(o.rs, m.rs),
             Connection::poll_transmit_ensures(m, n, now, r),
-            Connection::streams_tx(m, n),
+            Connection::streams_tx(Connection::unpolled(m), n),
             n.half_opened(o),
         ensures
             Connection::poll_transmit_ensures(o, n, now, r),
-            Connection::streams_tx(o, n),
+            Connection::streams_tx(Connection::unpolled(o), n),
     {
         Connection::lemma_rec_pump_frame(o, m);
         Connection::lemma_crypto_kept_trans(o, m, n);
         Connection::lemma_freed_timers(o, m);
         Connection::lemma_pns_sent(m, o);
         lemma_rec_left_same(o.rs.view(), m.rs.view());
+        Connection::lemma_quiet_stx(o, m);
+        Connection::lemma_stx_writes(Connection::unpolled(o), Connection::unpolled(m));
         assert(m.poll_left() == o.poll_left());
         assert forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k) by {}
         if let Some(d) = r {
+            lemma_datagram_written(o.streams, m.streams, d@);
             assert(m.tx_open() ==> n.tx_open());
             assert forall|i: int| 0 <= i < d@.packets.len() implies o.tx_live((#[trigger] d@.packets[i]).kind) || (
             d@.packets[i].kind is OneRtt && n.tx_open()) by {
@@ -440,18 +477,7 @@ impl Connection {
         assert(now < u64::MAX && o.timers_later(now) ==> n.timers_later(now));
         assert(n.crypto_kept(o));
         assert(drained_kept(n, o));
-        reveal(parts::wf_streams);
-        assert(o.wf_streams());
-        if let Some(s0) = o.streams {
-            let s1 = m.streams->0;
-            if s1 == s0 {
-                lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
-            } else {
-                lemma_peer_quiet(s0, s1);
-            }
-        }
-        assert(Connection::streams_tx(o, m));
-        Connection::lemma_stx_trans(o, m, n);
+        Connection::lemma_stx_trans(Connection::unpolled(o), Connection::unpolled(m), n);
     }
 }
 

@@ -123,6 +123,7 @@ impl Connection {
             c.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open,
         ensures
             c.tls_out == o.tls_out,
+            c.issued_g == o.issued_g,
             o.initial_done() ==> c.initial_done(),
             c.live_i == o.live_i,
             c.live_h == o.live_h,
@@ -171,7 +172,6 @@ impl Connection {
         &&& c.hs_done == o.hs_done
         &&& c.tls_left == o.tls_left
         &&& c.written_same(o)
-        &&& c.hs_done == o.hs_done
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled
