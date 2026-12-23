@@ -1,8 +1,8 @@
 diff --git a/crates/shell/src/host.rs b/crates/shell/src/host.rs
-index 1fe09c1f9..d4a5ecf8f 100644
+index 15e2f7520..644bb43be 100644
 --- a/crates/shell/src/host.rs
 +++ b/crates/shell/src/host.rs
-@@ -352,7 +352,7 @@ pub open spec fn allowed_file_err(path: Seq<u8>, calls: Seq<Call>, r: Option<i64
+@@ -357,7 +357,7 @@ pub open spec fn allowed_file_err(path: Seq<u8>, calls: Seq<Call>, r: Option<i64
                  Call::Close { fd },
              ),
          None => exists|fd: i32, c: Strs|
