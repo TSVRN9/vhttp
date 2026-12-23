@@ -17,6 +17,10 @@ use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::tp::rfc_transport_params;
+#[cfg(verus_keep_ghost)]
+use h3::codes::H3_REQUEST_CANCELLED;
+#[cfg(verus_keep_ghost)]
+use h3::request::rfc_request_stream;
 
 verus! {
 
@@ -269,6 +273,34 @@ pub proof fn lemma_no_uni_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, scid: Se
         tp_ok(h, cfg, l, scid),
     ensures
         rfc_transport_params(l.tp, false) matches Ok(t) && t.initial_max_streams_uni < 3,
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
+//# An implementation that
+//# has received this parameter SHOULD NOT send an HTTP message header
+//# that exceeds the indicated size, as the peer will likely refuse to
+//# process it.
+/// MM-73, too strict, and ours does not meet it: a client whose SETTINGS allow no header as large as the response's gets a
+/// RESET_STREAM with H3_REQUEST_CANCELLED from ours. That frame is refused, whatever the client's SETTINGS say.
+pub proof fn lemma_cancelled_for_size(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, id: u64, n: u64)
+    requires
+        rfc_request_stream(h3_seen(h, l, a).req[id], h3_read(a, id).1).1 is None,
+        times_in(frames_in(h, a), SpecFrame::StopSending { stream_id: id, error_code: H3_REQUEST_CANCELLED }) == 0,
+        !reset_by(frames_in(h, a), id),
+    ensures
+        !frame_ok(h, cfg, l, a, s, PacketKind::OneRtt, pn, to, SpecFrame::ResetStream { stream_id: id, error_code: H3_REQUEST_CANCELLED, final_size: n }),
+{
+}
+
+/// And the response is owed all the same.
+pub proof fn lemma_owed_whatever_size(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        owed_reply(h, cfg, a, id) is Some,
+        !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
 {
 }
 

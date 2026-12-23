@@ -79,6 +79,17 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     if cfg.params@.initial_max_streams_uni < 3 && tp_ok(h, cfg, l, p.scid) {
         crate::critic::drops::lemma_no_uni_streams(h, cfg, l, p.scid);
     }
+    let id = n.1;
+    let stop = SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_CANCELLED };
+    if h3::request::rfc_request_stream(h3_seen(h, l, a).req[id], h3_read(a, id).1).1 is None && times_in(frames_in(h, a), stop) == 0 && !reset_by(
+        frames_in(h, a),
+        id,
+    ) {
+        crate::critic::drops::lemma_cancelled_for_size(h, cfg, l, a, frames_out(h, a), p.pn, to, id, n.0);
+        if !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && owed_reply(h, cfg, a, id) is Some && !stream_stopped(h, a, id) && !answered(h, cfg, l, a, id) {
+            crate::critic::drops::lemma_owed_whatever_size(h, cfg, l, a, Some(n.0), id);
+        }
+    }
     crate::critic::acts::lemma_act_findings(h, cfg, l, l.acts[0], at.0, Seq::empty().push(p), Seq::empty().push(0));
 }
 

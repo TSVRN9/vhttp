@@ -558,6 +558,21 @@ fn rejected_response_cancels_request() {
     assert!(!polled_frames(&v).iter().any(|g| matches!(g, Frame::Stream { stream_id: 0, .. })));
 }
 
+/// The client's SETTINGS allow a header section of 10 bytes (RFC 9114 §4.2.2), and any response's is larger: the request is
+/// cancelled, RESET_STREAM with H3_REQUEST_CANCELLED, no response bytes.
+#[test]
+fn response_over_peer_limit_cancels_request() {
+    let mut s = est();
+    poll_all(&mut s, 20);
+    let mut app = Vec::new();
+    dgram(&mut s, 0, vec![stream(2, 0, &[0x00, 0x04, 0x02, 0x06, 0x0a], false)], 40, &mut app);
+    dgram(&mut s, 1, vec![stream(0, 0, &get(), true)], 41, &mut app);
+    assert!(matches!(s.send_response(0, &resp(b"x"), &mut app), Err(SendError::Rejected)));
+    let v = poll_all(&mut s, 42);
+    assert!(any_frame(&v, &Frame::ResetStream { stream_id: 0, error_code: 0x10c, final_size: 0 }));
+    assert!(!polled_frames(&v).iter().any(|g| matches!(g, Frame::Stream { stream_id: 0, .. })));
+}
+
 #[test]
 fn reset_forwarded() {
     let mut s = est();
