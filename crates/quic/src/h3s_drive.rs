@@ -351,7 +351,79 @@ proof fn lemma_pump_parts(l: nat, m: nat, fl: nat)
     assert(x_start() + x_flush() + 0x4_0000 + 2 <= 0x6000_0000);
 }
 
+/// `feed_held`'s bound on the events `ev`: the poll, the list's slots and the feed.
+pub open spec fn x_held(ev: Seq<SpecStreamEvent>) -> nat {
+    x_conn(ev.len()) + 7 * ev.len() + 1 + x_feedall(ev)
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// `pump_core`'s feed, h3 started: takes the held events and feeds each to h3. The ghost is the connection after the
+    /// poll.
+    #[verifier::spinoff_prover]
+    fn feed_held(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: (CapVec<AppEvent>, Ghost<SpecConn>))
+        requires
+            old(self).wf(),
+            old(self).started,
+            old(b).n() >= x_held(event_views(old(self).conn.view().streams.events)),
+        ensures
+            final(self).wf(),
+            final(self).started,
+            final(self).conn.view().streams.events.len() == 0,
+            h3s_talked(old(self).emitted@, old(self).heard@, final(self).emitted@, final(self).heard@),
+            r.0.wf(),
+            r.0.cap() == 7 * old(self).conn.view().streams.events.len(),
+            r.0@.len() <= r.0.cap(),
+            r.0.cap() <= 7 * EV_CAP,
+            app_grew(Seq::empty(), r.0@),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            v_fed(old(self).h3.view(), event_views(old(self).conn.view().streams.events), final(self).h3.view()),
+            r.1@.lc == old(self).conn.view().lc,
+            h3s_run(old(self).h3.view(), event_views(old(self).conn.view().streams.events), final(self).h3.view(), r.1@,
+                final(self).conn.view()),
+            exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
+            old(b).n() - final(b).n() <= x_held(event_views(old(self).conn.view().streams.events)),
+    {
+        let ghost c1 = self.conn.view();
+        let ghost h1 = self.h3.view();
+        let ghost p1 = self.pend.view();
+        let ghost em1 = self.emitted@;
+        let ghost hd1 = self.heard@;
+        proof {
+            self.conn.lemma_wf();
+            lemma_unfold_v_events_spec(c1);
+        }
+        let evs = self.conn.poll_stream_events(Tracked(b));
+        let ghost c2 = self.conn.view();
+        let ghost rest = event_views(evs@);
+        proof {
+            self.conn.lemma_wf();
+            assert(evs@ =~= c1.streams.events);
+            if conn_ended(c1) {
+                lemma_ended_poll_stream_events(c1, c2, Seq::empty(), evs@);
+            }
+            lemma_unfold_v_events_spec(c2);
+            lemma_g_poll(c1, c2, h1, self.es@, p1);
+            lemma_ans_poll(c1, c2, h1, self.es@, em1, hd1);
+            lemma_pump_kept_poll(c1, c2, Seq::empty(), evs@);
+            assert(evs@.len() <= EV_CAP);
+        }
+        self.es = Ghost(h3s_es_next(c1, c2, self.es@));
+        let m = evs.len();
+        // `CapVec::new`'s slot writes (ruling R8).
+        tick(Tracked(b), (7 * m + 1) as u64);
+        let mut app: CapVec<AppEvent> = CapVec::new(7 * m);
+        proof {
+            assert(app@.len() + 7 * rest.len() <= app.cap());
+        }
+        self.feed_all(evs, &mut app, Ghost(rest), Tracked(b));
+        proof {
+            assert(rest.len() == evs@.len());
+            lemma_pump_kept_trans(self.conn.view(), c2, c1);
+            assert(app_grew(Seq::empty(), app@));
+        }
+        (app, Ghost(c2))
+    }
+
     /// `pump` with a bound independent of the state's size (`x_pump_core`): start h3 if it can be (`start_h3`), take
     /// and feed the held events once started (`feed_all`), then flush.
     #[verifier::spinoff_prover]
@@ -399,42 +471,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_unfold_v_events_spec(c1);
             assert(c1.streams.events == c0.streams.events);
         }
-        let mut app: CapVec<AppEvent>;
+        let app: CapVec<AppEvent>;
         let ghost mut cp = c1;
         if self.started {
-            let evs = self.conn.poll_stream_events(Tracked(b));
-            let ghost c2 = self.conn.view();
-            let ghost rest = event_views(evs@);
-            proof {
-                self.conn.lemma_wf();
-                assert(evs@ =~= c1.streams.events);
-                if conn_ended(c1) {
-                    lemma_ended_poll_stream_events(c1, c2, Seq::empty(), evs@);
-                }
-                lemma_unfold_v_events_spec(c2);
-                lemma_g_poll(c1, c2, h1, self.es@, p1);
-                lemma_ans_poll(c1, c2, h1, self.es@, em1, hd1);
-                lemma_pump_kept_poll(c1, c2, Seq::empty(), evs@);
-                assert(evs@.len() <= EV_CAP);
-            }
-            self.es = Ghost(h3s_es_next(c1, c2, self.es@));
+            let (a, Ghost(c2)) = self.feed_held(Tracked(b));
+            app = a;
             proof {
                 cp = c2;
-            }
-            let m = evs.len();
-            // `CapVec::new`'s slot writes (ruling R8).
-            tick(Tracked(b), (7 * m + 1) as u64);
-            app = CapVec::new(7 * m);
-            proof {
-                assert(rest == ev0);
-                assert(app@.len() + 7 * rest.len() <= app.cap());
-            }
-            self.feed_all(evs, &mut app, Ghost(rest), Tracked(b));
-            proof {
-                assert(rest.len() == evs@.len());
-                assert(app@.len() <= 7 * EV_CAP);
-                lemma_pump_kept_trans(self.conn.view(), c2, c1);
-                assert(app_grew(Seq::empty(), app@));
             }
         } else {
             tick(Tracked(b), 1);

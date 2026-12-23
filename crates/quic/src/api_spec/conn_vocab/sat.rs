@@ -196,6 +196,7 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     crate::rfc_conn::lemma_lawful_new(z);
     crate::rfc_conn::lemma_lawful_new(zc);
     z.cids.local_cids.lemma_wf();
+    reveal(crate::rfc_conn::ids_logged);
     assert(z.cids.local_cids.sent_spec() =~= crate::conn::ids_of(crate::rfc_conn::log_frames(z.out_log)));
     assert(zc.cids.local_cids.sent_spec() =~= crate::conn::ids_of(crate::rfc_conn::log_frames(zc.out_log)));
     super::trans::lemma_v_pto_pos(z);
@@ -780,6 +781,7 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
         crate::rfc_conn::conn_frames_lawful(w.zy, w.zs, None),
 {
     use crate::rfc_conn::*;
+    reveal(ids_logged);
     // Every view has the first one's CRYPTO streams, all empty.
     assert forall|z: SpecConn| z.crypto == w.zp.crypto implies #[trigger] levels_fresh(crate::conn::rxq_of(z)) by {
         assert forall|k: PacketKind| (#[trigger] crate::conn::rxq_of(z).crx(k)).wf() && crate::conn::rxq_of(z).crx(k).inserted_frames().len() == 0 by {

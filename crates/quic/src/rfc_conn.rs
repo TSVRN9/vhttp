@@ -274,6 +274,7 @@ pub open spec fn conn_tied(v: SpecConn) -> bool {
 
 /// The NEW_CONNECTION_ID frames in the datagrams sent are those our record has, and are numbered as RFC 9000 §5.1.1 has it:
 /// each repeats an earlier one or has the next sequence number, whatever was lost, retired or received.
+#[verifier::opaque]
 pub open spec fn ids_logged(v: SpecConn) -> bool {
     &&& v.cids.local_cids.sent_spec() == ids_of(log_frames(v.out_log))
     &&& ids_in_step(ids_of(log_frames(v.out_log)))
@@ -974,6 +975,7 @@ pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: u
         conn_tied(new),
 {
     new.cids.local_cids.lemma_wf();
+    reveal(ids_logged);
     let (p, log, l0, l1) = (ends_of(old), old.out_log, old.rx_log, new.rx_log);
     reveal(conn_frames_judged);
     reveal(conn_rx_logged);
@@ -1038,6 +1040,7 @@ pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
         conn_tied(new),
 {
     new.cids.local_cids.lemma_wf();
+    reveal(ids_logged);
     lemma_lawful_same(old, new);
     if new.v_phase_spec() is Open {
         reveal(q_tied);
@@ -1126,6 +1129,7 @@ pub proof fn lemma_still_tied(old: SpecConn, new: SpecConn)
         conn_tied(new),
 {
     new.cids.local_cids.lemma_wf();
+    reveal(ids_logged);
     lemma_lawful_same(old, new);
     reveal(conn_rec_kept);
     reveal(q_tied);
@@ -1225,6 +1229,7 @@ pub proof fn lemma_new_tied(v: SpecConn)
         conn_tied(v),
 {
     v.cids.local_cids.lemma_wf();
+    reveal(ids_logged);
     lemma_lawful_new(v);
     reveal(q_tied);
     lemma_cids_fresh(v);
@@ -1248,6 +1253,7 @@ pub proof fn lemma_fresh_tied(v: SpecConn)
         conn_tied(v),
 {
     v.cids.local_cids.lemma_wf();
+    reveal(ids_logged);
     lemma_lawful_new(v);
     reveal(q_tied);
     lemma_cids_fresh(v);
@@ -1277,6 +1283,7 @@ pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
         conn_tied(new),
 {
     new.cids.local_cids.lemma_wf();
+    reveal(ids_logged);
     lemma_lawful_same(old, new);
     assert(old.cids.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= old.cids.local_cids.sent_spec());
     if new.v_phase_spec() is Open {
@@ -1319,6 +1326,7 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
         conn_tied(new),
 {
     new.cids.local_cids.lemma_wf();
+    reveal(ids_logged);
     assert(new.out_log.take(old.out_log.len() as int) =~= old.out_log);
     lemma_lawful_kept(old, new);
     assert(new.out_log.drop_last() =~= old.out_log);
