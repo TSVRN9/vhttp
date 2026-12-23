@@ -453,6 +453,83 @@ proof fn lemma_sents_sent(n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int
     }
 }
 
+/// A life that sent what `q0` had logged has, with the acts of a transmit unit, sent what `q1` has.
+#[verifier::spinoff_prover]
+proof fn lemma_sents_on(acts: Seq<Act>, n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int)
+    requires
+        0 <= k,
+        sents(acts) == sent_log(q0),
+        q0.h3s.conn.v_out_log().is_prefix_of(q1.h3s.conn.v_out_log()),
+        q1.h3s.conn.v_out_log().len() == q0.h3s.conn.v_out_log().len() + k,
+    ensures
+        sents(acts + sent_acts(n, q0, q1, k)) == sent_log(q1),
+{
+    let xs = sent_acts(n, q0, q1, k);
+    lemma_sents_more(acts, xs);
+    lemma_sents_sent(n, q0, q1, k, k);
+    assert(xs.take(k) =~= xs);
+    let (a, b) = (q0.h3s.conn.v_out_log(), q1.h3s.conn.v_out_log());
+    assert(sents(acts) + sents(xs) =~= sent_log(q1)) by {
+        assert forall|i: int| 0 <= i < a.len() implies a[i] == b[i] by {
+            assert(a[i] == b.take(a.len() as int)[i]);
+        }
+    }
+}
+
+/// Each act of a transmit unit is a datagram that the connection logged in it.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_new(old: SpecServer, c: ConnId, new: SpecServer, w: World, w2: World)
+    requires
+        acts_sent(old, c, new, w, w2),
+        0 <= w.who[c] < w.ls.len(),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.hist.len() <= new.hist.len(),
+        sent_log(new.slots[c].q).len() == sent_log(old.slots[c].q).len() + new.hist.len() - old.hist.len(),
+    ensures
+        sends_new(old, new, w, w2),
+{
+    reveal(acts_sent);
+    let (n, q0, q1, j) = (old.hist.len() as int, old.slots[c].q, new.slots[c].q, w.who[c]);
+    let xs = sent_acts(n, q0, q1, new.hist.len() - n);
+    let l = w.ls[j];
+    assert(w2.ls[j] == more(l, xs));
+    assert forall|e: int, i: int| #![trigger w2.ls[e].acts[i]] 0 <= e < w2.ls.len() && (if e < w.ls.len() { w.ls[e].acts.len() } else { 0 })
+        <= i < w2.ls[e].acts.len() implies (w2.ls[e].acts[i] matches Act::Sent { at, ps, .. } ==> n <= at && exists|c: ConnId, m: int|
+        #[trigger] logged_since(old, new, c, m, at, ps) && w2.who.contains_key(c) && w2.who[c] == e) by {
+        assert(e == j);
+        let x = i - l.acts.len();
+        assert(w2.ls[j].acts[i] == xs[x]);
+        assert(logged_since(old, new, c, q0.h3s.conn.v_out_log().len() + x, n + x, xs[x]->Sent_ps));
+    }
+}
+
+/// What a transmit unit's chain of sends comes to: a datagram in the log for each event, and nothing received.
+#[verifier::spinoff_prover]
+proof fn lemma_chain_ends(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
+    requires
+        sent_ok(old, c, now, new),
+    ensures
+        ({
+            let (a, b) = (old.slots[c].q.h3s.conn.v_out_log(), new.slots[c].q.h3s.conn.v_out_log());
+            a.is_prefix_of(b) && b.len() == a.len() + new.hist.len() - old.hist.len()
+        }),
+        rx_same(old.slots[c].q, new.slots[c].q),
+        old.hist.is_prefix_of(new.hist),
+        forall|at: int| old.hist.len() <= at < new.hist.len() ==> !(#[trigger] new.hist[at] is Clock),
+{
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
+    let n = old.hist.len() as int;
+    let k = new.hist.len() - n;
+    lemma_chain_log(new.hist, n, old.slots[c], now, paths, chain, k, k);
+    if chain[k + 1] != chain[k] {
+        lemma_sent_transmit(chain[k], now, chain[k + 1], None, Seq::empty());
+        lemma_transmit_rx(chain[k], now, chain[k + 1], None, Seq::empty());
+    }
+    assert forall|at: int| n <= at < new.hist.len() implies !(#[trigger] new.hist[at] is Clock) by {
+        assert(sent_at(new.hist, n, old.slots[c], now, paths, chain, at - n));
+    }
+}
+
 /// A transmit unit.
 #[verifier::spinoff_prover]
 proof fn lemma_told_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World) -> (w2: World)
@@ -467,24 +544,16 @@ proof fn lemma_told_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
         acts_sent(old, c, new, w, w2),
 {
     reveal(acts_sent);
-    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
+    lemma_chain_ends(old, c, now, new);
     let (n, m) = (old.hist.len() as int, new.hist.len() as int);
     let k = m - n;
     let (q0, q1) = (old.slots[c].q, new.slots[c].q);
-    lemma_chain_log(new.hist, n, old.slots[c], now, paths, chain, k, k);
-    if chain[k + 1] != chain[k] {
-        lemma_sent_transmit(chain[k], now, chain[k + 1], None, Seq::empty());
-        lemma_transmit_rx(chain[k], now, chain[k + 1], None, Seq::empty());
-    }
     let xs = sent_acts(n, q0, q1, k);
     let j = w.who[c];
     assert(w.who.dom().contains(c));
     assert(w.who.contains_key(c));
     assert(new.slots.dom() =~= old.slots.dom());
     assert(old.hist.is_prefix_of(new.hist));
-    assert forall|at: int| n <= at < m implies !(#[trigger] new.hist[at] is Clock) by {
-        assert(sent_at(new.hist, n, old.slots[c], now, paths, chain, at - n));
-    }
     let ow = owned(w.owner, n, m, j);
     assert forall|i: int, at: int| 0 <= i < xs.len() && #[trigger] takes(xs[i], at) implies 0 <= at < m && ow.contains_key(at) && ow[at] == j by {
         assert(at == n + i);
@@ -500,18 +569,7 @@ proof fn lemma_told_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
         assert(takes(w2.ls[j].acts[i], at));
     }
     lemma_all_sent_more(old.hist, new.hist, old.cfg, w.ls, w2.ls);
-    assert(sents(w2.ls[j].acts) == sent_log(q1)) by {
-        lemma_sents_more(l.acts, xs);
-        lemma_sents_sent(n, q0, q1, k, k);
-        assert(xs.take(k) =~= xs);
-        let (a, b) = (q0.h3s.conn.v_out_log(), q1.h3s.conn.v_out_log());
-        assert(sents(l.acts) == sent_log(q0));
-        assert(sents(l.acts) + sents(xs) =~= sent_log(q1)) by {
-            assert forall|i: int| 0 <= i < a.len() implies a[i] == b[i] by {
-                assert(a[i] == b.take(a.len() as int)[i]);
-            }
-        }
-    }
+    lemma_sents_on(l.acts, n, q0, q1, k);
     assert forall|d: ConnId| #[trigger] w2.who.contains_key(d) implies sents(w2.ls[w2.who[d]].acts) == sent_log(new.slots[d].q) by {
         if d != c {
             assert(w.who.contains_key(d) && w.who.contains_key(c));
@@ -522,14 +580,7 @@ proof fn lemma_told_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
     assert(led(w2, j)) by {
         assert(w2.who.contains_key(c) && w2.who[c] == j);
     }
-    assert forall|e: int, i: int| #![trigger w2.ls[e].acts[i]] 0 <= e < w2.ls.len() && (if e < w.ls.len() { w.ls[e].acts.len() } else { 0 })
-        <= i < w2.ls[e].acts.len() implies (w2.ls[e].acts[i] matches Act::Sent { at, ps, .. } ==> n <= at && exists|c: ConnId, m: int|
-        #[trigger] logged_since(old, new, c, m, at, ps) && w2.who.contains_key(c) && w2.who[c] == e) by {
-        assert(e == j);
-        let x = i - l.acts.len();
-        assert(w2.ls[j].acts[i] == xs[x]);
-        assert(logged_since(old, new, c, q0.h3s.conn.v_out_log().len() + x, n + x, xs[x]->Sent_ps));
-    }
+    lemma_sent_new(old, c, new, w, w2);
     lemma_heard_sent(old, new, w, w2, c, xs);
     w2
 }
