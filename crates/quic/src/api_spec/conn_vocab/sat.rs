@@ -891,6 +891,7 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
 }
 
 /// `lemma_sat_open_inv`'s first seven views (split for the rlimit: one seed in five ran out at fourteen).
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -903,21 +904,6 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
         conn_inv(w.zs),
         conn_inv(w.zr),
 {
-    lemma_sat_open_inv_a1(w, p);
-    lemma_sat_open_inv_a2(w, p);
-}
-
-/// The first four of `lemma_sat_open_inv_a`'s.
-#[verifier::spinoff_prover]
-proof fn lemma_sat_open_inv_a1(w: SatOpen, p: SatOpenParts)
-    requires
-        sat_open_base(w, p),
-    ensures
-        conn_inv(w.zp),
-        conn_inv(w.zq),
-        conn_inv(w.zo),
-        conn_inv(w.zy),
-{
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
     let tp = w.tp;
@@ -925,21 +911,6 @@ proof fn lemma_sat_open_inv_a1(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zq, tp);
     lemma_sat_open_inv1(w.zo, tp);
     lemma_sat_open_inv1(w.zy, tp);
-}
-
-/// The other three.
-#[verifier::spinoff_prover]
-proof fn lemma_sat_open_inv_a2(w: SatOpen, p: SatOpenParts)
-    requires
-        sat_open_base(w, p),
-    ensures
-        conn_inv(w.zx),
-        conn_inv(w.zs),
-        conn_inv(w.zr),
-{
-    lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
-    let tp = w.tp;
     lemma_sat_open_inv1(w.zx, tp);
     lemma_sat_open_inv1(w.zs, tp);
     lemma_sat_open_inv1(w.zr, tp);
