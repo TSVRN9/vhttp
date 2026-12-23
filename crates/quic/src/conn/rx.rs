@@ -1000,6 +1000,8 @@ impl Connection {
             final(self).error_ends(path, datagram_len, crate::protect::plains_view(packets@), error),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
+            // Nothing is sent, a NEW_CONNECTION_ID neither.
+            final(self).view_spec().cids.local_cids.sent_spec() == old(self).view_spec().cids.local_cids.sent_spec(),
             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), error_code(error)),
             crate::rfc_conn::conn_rx_logged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), error_code(error)),

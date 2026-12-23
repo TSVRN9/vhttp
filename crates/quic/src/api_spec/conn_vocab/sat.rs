@@ -88,6 +88,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.cid_updates.len() == 0
     &&& crate::conn::n9_polled(z)
     &&& crate::conn::conn_cids_ok(z)
+    &&& z.cids.local_cids.sent_spec().len() == 0
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None
@@ -194,6 +195,9 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     lemma_sat_crypto(zc);
     crate::rfc_conn::lemma_lawful_new(z);
     crate::rfc_conn::lemma_lawful_new(zc);
+    z.cids.local_cids.lemma_wf();
+    assert(z.cids.local_cids.sent_spec() =~= crate::conn::ids_of(crate::rfc_conn::log_frames(z.out_log)));
+    assert(zc.cids.local_cids.sent_spec() =~= crate::conn::ids_of(crate::rfc_conn::log_frames(zc.out_log)));
     super::trans::lemma_v_pto_pos(z);
     super::trans::lemma_v_pto_pos(zc);
 }

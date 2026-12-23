@@ -200,6 +200,112 @@ pub open spec fn local_sent_ok(active: Seq<LocalEntry>, pending: Seq<u64>, max_s
     &&& forall|i: int, j: int| 0 <= i < j < pending.len() && #[trigger] pending[j] > max_sent ==> #[trigger] pending[i] < pending[j]
 }
 
+/// The highest sequence number in `t`, 0 (the handshake's connection ID, §5.1.1) if there is none.
+pub open spec fn ids_top(t: Seq<(u64, Seq<u8>)>) -> u64
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        0
+    } else if t.last().0 > ids_top(t.drop_last()) {
+        t.last().0
+    } else {
+        ids_top(t.drop_last())
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# The sequence number on
+//# each newly issued connection ID MUST increase by 1.
+/// The NEW_CONNECTION_ID frames `t`, as (sequence number, CID), number the connection IDs as §5.1.1 has it: each repeats an
+/// earlier one, or has the next number.
+pub open spec fn ids_in_step(t: Seq<(u64, Seq<u8>)>) -> bool
+    decreases t.len(),
+{
+    t.len() == 0 || ids_in_step(t.drop_last()) && (t.drop_last().contains(t.last()) || t.last().0 == ids_top(t.drop_last()) + 1)
+}
+
+/// `LocalCids::wf`'s part on the order of the frames sent: every ID issued and not sent is owed, and every one up to the
+/// highest number sent was sent.
+#[verifier::opaque]
+pub open spec fn local_steps_ok(pending: Seq<u64>, ever: Seq<([u8; 8], [u8; 16])>, m: u64, t: Seq<(u64, Seq<u8>)>) -> bool {
+    &&& forall|s: u64| m < s < ever.len() ==> #[trigger] pending.contains(s)
+    &&& ids_in_step(t) && ids_top(t) == m
+    &&& forall|s: u64| 1 <= s <= m ==> #[trigger] sent_no(ever, t, s)
+}
+
+/// The ID issued as number `s` was sent.
+pub open spec fn sent_no(ever: Seq<([u8; 8], [u8; 16])>, t: Seq<(u64, Seq<u8>)>, s: u64) -> bool {
+    t.contains((s, ever[s as int].0@))
+}
+
+/// The first frame owed is sent: an ID sent before, or the next.
+proof fn lemma_steps_next(p0: Seq<u64>, ever: Seq<([u8; 8], [u8; 16])>, m0: u64, t0: Seq<(u64, Seq<u8>)>)
+    requires
+        p0.len() > 0,
+        p0[0] != 0,
+        p0[0] < ever.len(),
+        local_steps_ok(p0, ever, m0, t0),
+        forall|i: int, j: int| 0 <= i < j < p0.len() && #[trigger] p0[j] > m0 ==> #[trigger] p0[i] < p0[j],
+    ensures
+        local_steps_ok(
+            p0.drop_first(),
+            ever,
+            if p0[0] > m0 { p0[0] } else { m0 },
+            t0.push((p0[0], ever[p0[0] as int].0@)),
+        ),
+{
+    reveal(local_steps_ok);
+    let (s, p) = (p0[0], p0.drop_first());
+    let x = (s, ever[s as int].0@);
+    let (t, m) = (t0.push(x), if s > m0 { s } else { m0 });
+    assert(t.drop_last() =~= t0);
+    if s <= m0 {
+        assert(sent_no(ever, t0, s));
+    } else if s > m0 + 1 {
+        let n = (m0 + 1) as u64;
+        assert(p0.contains(n));
+        let w = choose|w: int| 0 <= w < p0.len() && p0[w] == n;
+        assert(p0[0] < p0[w]);
+    }
+    assert forall|q: u64| m < q < ever.len() implies #[trigger] p.contains(q) by {
+        assert(p0.contains(q));
+        let w = choose|w: int| 0 <= w < p0.len() && p0[w] == q;
+        assert(p[w - 1] == q);
+    }
+    assert forall|q: u64| 1 <= q <= m implies #[trigger] sent_no(ever, t, q) by {
+        if q <= m0 {
+            assert(sent_no(ever, t0, q));
+            let w = choose|w: int| 0 <= w < t0.len() && t0[w] == (q, ever[q as int].0@);
+            assert(t[w] == t0[w]);
+        } else {
+            assert(t[t0.len() as int] == x);
+        }
+    }
+}
+
+/// `pending` loses no number above `m`, and `ever` stays or gains one that is owed.
+proof fn lemma_steps_kept(p0: Seq<u64>, p: Seq<u64>, e0: Seq<([u8; 8], [u8; 16])>, ever: Seq<([u8; 8], [u8; 16])>, m: u64, t: Seq<(u64, Seq<u8>)>)
+    requires
+        local_steps_ok(p0, e0, m, t),
+        m < e0.len() <= ever.len(),
+        ever.take(e0.len() as int) == e0,
+        forall|s: u64| m < s < ever.len() && #[trigger] p0.contains(s) ==> p.contains(s),
+        forall|s: u64| e0.len() <= s < ever.len() ==> #[trigger] p.contains(s),
+    ensures
+        local_steps_ok(p, ever, m, t),
+{
+    reveal(local_steps_ok);
+    assert forall|s: u64| m < s < ever.len() implies #[trigger] p.contains(s) by {
+        if s < e0.len() {
+            assert(p0.contains(s));
+        }
+    }
+    assert forall|s: u64| 1 <= s <= m implies #[trigger] sent_no(ever, t, s) by {
+        assert(sent_no(e0, t, s));
+        assert(ever.take(e0.len() as int)[s as int] == ever[s as int]);
+    }
+}
+
 /// `x` is before `y` in `s`.
 spec fn pair_of(s: Seq<u64>, x: u64, y: u64) -> bool {
     exists|i: int, j: int| 0 <= i < j < s.len() && #[trigger] s[i] == x && #[trigger] s[j] == y
@@ -334,6 +440,7 @@ impl LocalCids {
         &&& forall|i: int|
             0 <= i < self.pending@.len() ==> local_has_seq(self.active@, #[trigger] self.pending@[i])
         &&& local_sent_ok(self.active@, self.pending@, self.max_sent, self.sent@)
+        &&& local_steps_ok(self.pending@, self.ever@, self.max_sent, self.sent@) && !self.pending@.contains(0)
     }
 
     /// The (sequence number, CID) of each NEW_CONNECTION_ID frame sent, in order.
@@ -400,7 +507,9 @@ impl LocalCids {
                 ),
             self.pending_spec().len() <= ISSUE_CAP_LIFETIME,
             local_sent_ok(self.active_spec(), self.pending_spec(), self.max_sent_spec(), self.sent_spec()),
+            ids_in_step(self.sent_spec()),
     {
+        reveal(local_steps_ok);
         assert forall|i: int, j: int| 0 <= i < j < self.issued().len() implies #[trigger] self.issued()[i]
             != #[trigger] self.issued()[j] by {
             assert(self.ever@[i].0@ != self.ever@[j].0@);
@@ -425,7 +534,7 @@ impl LocalCids {
         let r = LocalCids { active, ever, next_seq: 1, max_sent: 0, pending: SmallQ::new(ISSUE_CAP_LIFETIME + 1), sent: Ghost(Seq::empty()) };
         assert(r.active@ =~= seq![(0u64, cid0, token0)]);
         assert(r.issued() =~= seq![cid0@]);
-        proof { reveal(local_sent_ok); }
+        proof { reveal(local_sent_ok); reveal(local_steps_ok); }
         r
     }
 
@@ -661,6 +770,13 @@ impl LocalCids {
                 }
             }
             assert(self.issued() =~= old(self).issued().push(rand@.subrange(0, 8)));
+            assert forall|s: u64| #[trigger] p0.contains(s) implies self.pending@.contains(s) by {
+                let w = choose|w: int| 0 <= w < p0.len() && p0[w] == s;
+                assert(self.pending@[w] == s);
+            }
+            assert(self.pending@[p0.len() as int] == seq);
+            assert(self.ever@.take(e0.len() as int) =~= e0);
+            lemma_steps_kept(p0, self.pending@, e0, self.ever@, self.max_sent, self.sent@);
         }
         true
     }
@@ -770,6 +886,11 @@ impl LocalCids {
         self.sent = Ghost(t0.push((s, self.ever@[s as int].0@)));
         proof {
             lemma_sent_next(self.active@, p0, m0, t0, self.ever@[s as int].0@);
+            assert(p0.contains(s));
+            assert(forall|i: int, j: int| 0 <= i < j < p0.len() && #[trigger] p0[j] > m0 ==> #[trigger] p0[i] < p0[j]) by {
+                reveal(local_sent_ok);
+            }
+            lemma_steps_next(p0, self.ever@, m0, t0);
         }
     }
 
@@ -813,6 +934,12 @@ impl LocalCids {
         tick(Tracked(bud), 1);
         self.pending.push(seq);
         proof {
+            assert forall|s: u64| #[trigger] p0.contains(s) implies self.pending@.contains(s) by {
+                let w = choose|w: int| 0 <= w < p0.len() && p0[w] == s;
+                assert(self.pending@[w] == s);
+            }
+            assert(self.ever@.take(self.ever@.len() as int) =~= self.ever@);
+            lemma_steps_kept(p0, self.pending@, self.ever@, self.ever@, self.max_sent, self.sent@);
             assert(local_sent_ok(self.active@, self.pending@, self.max_sent, self.sent@)) by {
                 reveal(local_sent_ok);
                 // Owed no longer, so it was sent.
@@ -954,6 +1081,8 @@ impl LocalCids {
         self.unpend(seq, Tracked(bud));
         proof {
             lemma_sent_retired(a0, p0, self.pending@, self.max_sent, self.sent@, i as int);
+            assert(self.ever@.take(self.ever@.len() as int) =~= self.ever@);
+            lemma_steps_kept(p0, self.pending@, self.ever@, self.ever@, self.max_sent, self.sent@);
             assert forall|j: int| 0 <= j < self.active@.len() implies {
                 &&& (#[trigger] self.active@[j]).0 < self.next_seq
                 &&& self.ever@[self.active@[j].0 as int] == (self.active@[j].1, self.active@[j].2)

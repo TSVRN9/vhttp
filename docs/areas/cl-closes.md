@@ -38,9 +38,8 @@ add their clause there, so every lemma of this area has a caller.
    `ending` (shell master/errors.rs) speak of the datagrams in the history. `frame_must`/`frame_may` against `frame_broken`,
    with what differs: a changed final size and data past it (a SHOULD), a frame for a stream of ours not opened, an ACK of a
    packet that held only PADDING.
-2. The numbers of the NEW_CONNECTION_ID frames sent: each repeats an earlier one or has the next number.
-3. MC-14: that a stateless reset ends the connection says nothing yet of its keys.
-4. The requirements rows that S1 to S4 and D1 now cover.
+2. MC-14: that a stateless reset ends the connection says nothing yet of its keys.
+3. The requirements rows that S1 to S4 and D1 now cover.
 
 ## Kept from the branch's first task
 
