@@ -85,7 +85,7 @@ proof fn lemma_leads_at(z: crate::mem_run::Fix, s: crate::state::MState, k: nat,
 }
 
 /// The routine did something: `rsp` is another.
-proof fn lemma_moved(w: Side, a: Mid, b: Mid, h: How)
+pub proof fn lemma_moved(w: Side, a: Mid, b: Mid, h: How)
     requires moves(w, a, b, h), a.s.gpr[4] != b.s.gpr[4],
     ensures h.b >= 1,
 {
@@ -101,7 +101,7 @@ proof fn lemma_moved(w: Side, a: Mid, b: Mid, h: How)
 }
 
 /// More may have been written than was.
-proof fn lemma_stir_wide(hp: u64, d: spec_fn(int) -> bool, d2: spec_fn(int) -> bool, s: crate::state::MState, g: crate::state::MState)
+pub proof fn lemma_stir_wide(hp: u64, d: spec_fn(int) -> bool, d2: spec_fn(int) -> bool, s: crate::state::MState, g: crate::state::MState)
     requires stirs(hp, true, d, s, g), forall|x: int| #[trigger] d(x) ==> d2(x),
     ensures stirs(hp, true, d2, s, g),
 {
