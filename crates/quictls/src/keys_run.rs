@@ -22,7 +22,7 @@ use quic::api_spec::p4d::*;
 use quic::api_spec::p4d_order::*;
 use quic::api_spec::p4d_pipe::*;
 use quic::api_spec::pipe_step::largest3;
-use quic::conn::{conn_cids_by, crypto_carried, crypto_step, log_grown, log_pns, packets_pns, pns_ok};
+use quic::conn::{cids_of, conn_cids_by, crypto_carried, crypto_step, log_grown, log_pns, packets_pns, pns_ok};
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
@@ -354,7 +354,7 @@ proof fn lemma_pump_carried(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
 {
     if kp_installed(old) {
         let (s2, refed, s2b, s3, s3c) = lemma_pump_mids(old, now, r, new, ev, p);
-        crate::cids::lemma_issues_of(old, new, qs_rand_cids(r), qs_rand_cids(r));
+        crate::cids::lemma_issues_of(old, new, qs_rand_cids(r), cids_of(qs_rand_cids(r)));
         lemma_ext_refl(old.log);
         lemma_glue_next(old.kp, old.log, old, s2);
         lemma_tail_later(old.kp, old.log, refed, old.stash->Some_0.0, old.stash->Some_0.1, now, r.refeed, s2, s2b, s3, s3c, new);
@@ -381,6 +381,7 @@ proof fn lemma_initiate_grown(old: SpecQuicServer, now: u64)
         qs_initiate(old, now).h3s == old.h3s,
         qs_initiate(old, now).log == old.log,
         (qs_initiate(old, now).kp is Some) == (old.kp is Some),
+        kp_grown(old.kp, old.kp),
 {
 }
 
@@ -462,13 +463,13 @@ proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Opt
     requires
         transmit_step(old, now, new, p, o),
     ensures
-        m.kp == qs_initiate(old, now).kp,
-        m.log == qs_initiate(old, now).log,
+        m.kp == qs_updated(old, now, p is Some).kp,
+        m.log == qs_updated(old, now, p is Some).log,
         qs_tx_kp(m, now, new, p, o),
 {
     hide(qs_initiate);
     reveal(transmit_step);
-    let i = qs_initiate(old, now);
+    let i = qs_updated(old, now, p is Some);
     let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
     m

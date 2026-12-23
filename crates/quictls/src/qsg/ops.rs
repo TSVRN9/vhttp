@@ -213,16 +213,24 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// The key update when due and permitted (RFC 9001 §6.1, §6.5; `qs_initiate`) of `v0`, the state `transmit` was
-    /// called in: `(confirmed, acked, pto)` are its `kp_inputs`, and nothing since has moved the key phase.
+    /// called in: `(confirmed, acked, pto)` are its `kp_inputs`, and nothing since has moved the key phase. `m0` is the state
+    /// before the poll: the log of what was sent already holds the datagram polled, which this update comes before.
     #[verifier::spinoff_prover]
-    fn initiate_kp(&mut self, now: u64, inputs: (bool, Option<u64>, u64), Ghost(v0): Ghost<SpecQuicServer>, Tracked(b): Tracked<
-        &mut Budget,
-    >)
+    fn initiate_kp(
+        &mut self,
+        now: u64,
+        inputs: (bool, Option<u64>, u64),
+        Ghost(v0): Ghost<SpecQuicServer>,
+        Ghost(m0): Ghost<SpecQuicServer>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
         requires
             opt_kp_wf(old(self).kp),
             kp_ok(v0),
-            with_kp(old(self).view(), v0) == old(self).view(),
-            old(self).view().keys == v0.keys,
+            old(self).view() == (SpecQuicServer { h3s: old(self).view().h3s, ..m0 }),
+            kp_ok(m0),
+            with_kp(m0, v0) == m0,
+            m0.keys == v0.keys,
             inputs == (
                 v0.h3s.conn.v_live(PacketKind::OneRtt),
                 v0.h3s.conn.v_sent(PacketKind::OneRtt).largest_acked,
@@ -234,7 +242,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
             opt_kp_wf(final(self).kp),
-            kp_ok(final(self).view()),
+            kp_ok(with_kp(m0, qs_initiate(v0, now))),
             final(self).view() == with_kp(old(self).view(), qs_initiate(v0, now)),
             old(b).n() - final(b).n() <= x_update(),
     {
@@ -268,7 +276,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 assert(kp_shifted(v0.kp, v.kp, qs_nn(v0)));
             }
             assert(v =~= with_kp(u0, qs_initiate(v0, now)));
-            lemma_moved_ok(u0, v, qs_nn(v0));
+            let m = with_kp(m0, qs_initiate(v0, now));
+            assert(qs_nn(m0) == qs_nn(v0));
+            assert(m.kp == v.kp && m.sec == v.sec);
+            lemma_moved_ok(m0, m, qs_nn(v0));
         }
     }
 
@@ -310,15 +321,18 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ({
                 let m = with_kp(m0, qs_updated(v0, now, true));
                 let p = rfc_protect_datagram_kp(d@, m.keys, m.kp);
+                &&& kp_pre(m)
                 &&& out@ == p.0
                 &&& final(self).view() == (SpecQuicServer { h3s: old(self).view().h3s, kp: p.1, ..m })
-                &&& kp_pre(SpecQuicServer { kp: p.1, ..m })
+                // all of `kp_pre` but the log, which holds the datagram from the poll on
+                &&& kp_slots(SpecQuicServer { kp: p.1, ..m })
+                &&& m.v_conn_spec().v_phase_spec() is Open ==> !rx_over(p.1, m.failed_lh)
             }),
             old(b).n() - final(b).n() <= x_update() + x_protect_copy(),
     {
         hide(rfc_protect_datagram_kp);
         let ghost m = with_kp(m0, qs_updated(v0, now, true));
-        self.initiate_kp(now, inputs, Ghost(v0), Tracked(b));
+        self.initiate_kp(now, inputs, Ghost(v0), Ghost(m0), Tracked(b));
         proof {
             assert(self.view() =~= SpecQuicServer { h3s: self.view().h3s, ..m });
             assert(kp_pre(m));
@@ -326,6 +340,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let out = self.protect_copy(d, Tracked(b));
         proof {
             lemma_protect_keeps(d@, m.keys, m.kp);
+            lemma_gen_sent(m.log, m.kp, self.view().kp, m.sec);
+            lemma_slots_sent(m, SpecQuicServer { kp: self.view().kp, ..m });
             if let Some(k) = &self.kp {
                 k.lemma_wf();
             }
@@ -394,8 +410,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 k.lemma_wf();
             }
             let u = SpecQuicServer { kp: v1.kp, ..m };
-            lemma_gen_sent(m.log, m.kp, v1.kp, m.sec);
-            lemma_slots_sent(m, u);
+            assert(dv is None ==> u =~= m);
+            lemma_ended_same(m, m0);
             assert(kp_slots(u));
             if let Some(d) = dv {
                 quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(mm.h3s.conn);
@@ -437,6 +453,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             super::pump::lemma_held_fed(m0.h3s.conn, v0.h3s.conn);
+            lemma_ended_kept(m0, v0);
             assert(with_kp(m0, v0) =~= m0);
         }
         let (r, out) = self.seal(now, inputs, Ghost(v0), Tracked(b));

@@ -65,6 +65,16 @@ pub open spec fn kp_held(v: SpecQuicServer) -> bool {
     &&& kp_logged(v.h3s.conn.v_out_log(), v.kp)
 }
 
+/// What the next pair is derived from: the keys, secrets and key phase held belong together.
+pub open spec fn kp_paired(v: SpecQuicServer) -> bool {
+    &&& v.kp is Some <==> v.keys[2] is Some
+    &&& v.kp is Some <==> v.sec is Some
+    &&& v.kp matches Some(k) ==> kp_inv(k) && hp_same(k.cur, v.keys[2]->Some_0) && k.next == keys_of_sec(
+        v.sec->Some_0,
+        k.cur,
+    )
+}
+
 /// `kp_held` less the log of what was sent.
 pub open spec fn kp_slots(v: SpecQuicServer) -> bool {
     &&& qs_slots_ok(v.keys, v.kp, v.sec, v.tls.wire)
@@ -853,7 +863,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     /// The keys of the phase after next (`qs_nn`) when the key phase exists; any pair otherwise (unused then).
     pub(super) fn next_pair(&self, Tracked(b): Tracked<&mut Budget>) -> (nn: KeyPair)
         requires
-            kp_ok(self.view()),
+            kp_paired(self.view()),
             opt_kp_wf(self.kp),
             old(b).n() >= x_kp_keys(),
         ensures
