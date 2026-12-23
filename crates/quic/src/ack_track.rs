@@ -147,8 +147,8 @@ pub struct RecvPns {
     /// The smallest ack-eliciting packet number received since the last ACK was sent.
     unacked_low: Option<u64>,
     seen: Ghost<Set<u64>>,
-    /// Every packet number ever processed in this space, kept across `restart` (ruling CACK-R1).
-    received: Ghost<Set<u64>>,
+    /// Every packet number ever processed in this space, with when, kept across `restart` (ruling CACK-R1).
+    received: Ghost<Map<u64, u64>>,
     /// The ack-eliciting packet numbers received since the last ACK was sent.
     unreported: Ghost<Set<u64>>,
     eliciting_rcvd: Ghost<nat>,
@@ -192,7 +192,27 @@ impl RecvPns {
     /// Every packet number processed in this space, ever: `seen` survives the space's discard here (`reset`), so a
     /// call that records a packet and then discards its space still shows it (ruling CACK-R1; `rx_rec_req`).
     pub closed spec fn received_pns(&self) -> Set<u64> {
+        self.received@.dom()
+    }
+
+    /// When each of them was processed.
+    pub closed spec fn got_at(&self) -> Map<u64, u64> {
         self.received@
+    }
+
+    pub proof fn lemma_got_at(&self)
+        ensures
+            self.got_at().dom() == self.received_pns(),
+    {
+    }
+
+    /// The largest was processed at `largest_time_spec`.
+    pub proof fn lemma_largest_at(&self)
+        requires
+            self.wf(),
+        ensures
+            self.largest_spec() matches Some(l) ==> self.got_at().contains_key(l) && self.got_at()[l] == self.largest_time_spec(),
+    {
     }
 
     /// What the space can still tell is of its history.
@@ -211,7 +231,8 @@ impl RecvPns {
 
     pub closed spec fn wf(&self) -> bool {
         &&& ranges_wf(self.ranges@, self.floor, self.seen@)
-        &&& self.seen@.subset_of(self.received@)
+        &&& self.seen@.subset_of(self.received@.dom())
+        &&& self.largest matches Some(l) ==> self.received@.contains_key(l) && self.received@[l] == self.largest_time
         &&& match self.largest {
             Some(l) => {
                 &&& self.ranges@.len() > 0
@@ -316,6 +337,12 @@ impl RecvPns {
         ack_of(self.ranges@, k, delay)
     }
 
+    pub proof fn lemma_candidate_delay(&self, k: nat, delay: u64)
+        ensures
+            self.ack_candidate(k, delay).delay == delay,
+    {
+    }
+
     /// Every candidate ACK fits `FULL_ACK_LEN` bytes, so a packet keeps the rest of its room.
     pub proof fn lemma_candidate_len(&self, k: nat, delay: u64)
         requires
@@ -416,6 +443,7 @@ impl RecvPns {
             r.kind_spec() == kind,
             r.seen() == Set::<u64>::empty(),
             r.received_pns() == Set::<u64>::empty(),
+            r.got_at() == Map::<u64, u64>::empty(),
             r.largest_spec() is None,
             r.eliciting_since_ack() == 0,
             !r.has_new_spec(),
@@ -437,7 +465,7 @@ impl RecvPns {
             new_since_ack: false,
             unacked_low: None,
             seen: Ghost(Set::empty()),
-            received: Ghost(Set::empty()),
+            received: Ghost(Map::empty()),
             unreported: Ghost(Set::empty()),
             eliciting_rcvd: Ghost(0),
             ack_only_sent: Ghost(0),
@@ -456,6 +484,7 @@ impl RecvPns {
             final(self).kind_spec() == kind,
             final(self).seen() == Set::<u64>::empty(),
             final(self).received_pns() == old(self).received_pns(),
+            final(self).got_at() == old(self).got_at(),
             final(self).largest_spec() is None,
             final(self).eliciting_since_ack() == 0,
             !final(self).has_new_spec(),
@@ -557,6 +586,7 @@ impl RecvPns {
             final(self).wf(),
             final(self).seen() == old(self).seen().insert(pn),
             final(self).received_pns() == old(self).received_pns().insert(pn),
+            final(self).got_at() == old(self).got_at().insert(pn, now),
             final(self).kind_spec() == old(self).kind_spec(),
             final(self).largest_spec() == Some(
                 match old(self).largest_spec() {
@@ -613,7 +643,7 @@ impl RecvPns {
                 largest_time: final(self).largest_time,
                 new_since_ack: true,
                 seen: Ghost(old(self).seen@.insert(pn)),
-                received: Ghost(old(self).received@.insert(pn)),
+                received: Ghost(old(self).received@.insert(pn, now)),
                 ..*old(self)
             }),
             final(self).largest == Some(match old(self).largest { Some(l) => if l > pn { l } else { pn }, None => pn }),
@@ -637,15 +667,15 @@ impl RecvPns {
         }
         self.new_since_ack = true;
         self.seen = Ghost(s1);
-        self.received = Ghost(self.received@.insert(pn));
+        self.received = Ghost(self.received@.insert(pn, now));
         proof {
-            Self::lemma_number_got(*old(self), *self, pn, u1);
+            Self::lemma_number_got(*old(self), *self, pn, now, u1);
         }
     }
 
     /// `number_got`'s invariant, from what `add_range` ensures (split from it for the rlimit).
     #[verifier::spinoff_prover]
-    proof fn lemma_number_got(o: RecvPns, n: RecvPns, pn: u64, u1: Set<u64>)
+    proof fn lemma_number_got(o: RecvPns, n: RecvPns, pn: u64, now: u64, u1: Set<u64>)
         requires
             o.wf(),
             ranges_wf(n.ranges@, n.floor, n.seen@),
@@ -660,16 +690,17 @@ impl RecvPns {
                 largest_time: n.largest_time,
                 new_since_ack: true,
                 seen: Ghost(o.seen@.insert(pn)),
-                received: Ghost(o.received@.insert(pn)),
+                received: Ghost(o.received@.insert(pn, now)),
                 ..o
             }),
             n.largest == Some(match o.largest { Some(l) => if l > pn { l } else { pn }, None => pn }),
+            n.largest_time == (if o.largest matches Some(l) && l > pn { o.largest_time } else { now }),
         ensures
             n.wf(),
             in_ranges(n.ranges@, pn),
     {
         assert(u1.contains(pn));
-        assert forall|p: u64| #[trigger] n.seen@.contains(p) implies n.received@.contains(p) by {
+        assert forall|p: u64| #[trigger] n.seen@.contains(p) implies n.received@.contains_key(p) by {
             assert(p == pn || o.seen@.contains(p));
         }
         assert forall|p: u64| #[trigger] n.unreported@.contains(p) implies in_ranges(n.ranges@, p) by {
@@ -813,6 +844,79 @@ impl RecvPns {
         }
     }
 
+    /// `build_ack`'s ranges past the first, as many as fit in `max_len` bytes after `base` (split from it for the rlimit):
+    /// one more than their number, and whether another range was left out.
+    #[verifier::spinoff_prover]
+    fn pairs_within(&self, delay: u64, base: usize, max_len: usize) -> (r: (CapVec<(u64, u64)>, usize, bool))
+        requires
+            0 < self.ranges@.len() <= MAX_ACK_RANGES,
+            ranges_ok(self.ranges@),
+            delay <= VARINT_MAX,
+            base == spec_ack_bytes(ack_of(self.ranges@, 0, delay)).len(),
+            base <= max_len,
+        ensures
+            ({
+                let (ranges, i, full) = r;
+                let s = self.ranges@;
+                &&& 1 <= i <= s.len()
+                &&& ranges.wf()
+                &&& ranges.cap() == s.len()
+                &&& ranges@ == ack_pairs(s).take(i - 1)
+                &&& ranges@.len() == i - 1
+                &&& spec_ack_bytes(ack_of(s, (i - 1) as nat, delay)).len() <= max_len
+                &&& if full { i < s.len() && spec_ack_bytes(ack_of(s, i as nat, delay)).len() > max_len } else { i == s.len() }
+            }),
+    {
+        hide(spec_ack_bytes);
+        let n = self.ranges.len();
+        let ghost r = self.ranges@;
+        proof {
+            assert(ack_pairs(r).take(0) =~= Seq::<(u64, u64)>::empty());
+        }
+        // An exact buffer (no growth): at most one pair per range past the first.
+        let mut ranges: CapVec<(u64, u64)> = CapVec::new(n);
+        let mut len = base;
+        let mut i: usize = 1;
+        let mut full = false;
+        while i < n && !full
+            invariant
+                1 <= i <= n,
+                n == r.len(),
+                r == self.ranges@,
+                n <= MAX_ACK_RANGES,
+                ranges_ok(r),
+                delay <= VARINT_MAX,
+                ranges@ == ack_pairs(r).take(i - 1),
+                ranges.wf(),
+                ranges.cap() == n,
+                ranges@.len() == i - 1,
+                len == spec_ack_bytes(ack_of(r, (i - 1) as nat, delay)).len(),
+                base <= len <= max_len,
+                full ==> i < n && spec_ack_bytes(ack_of(r, i as nat, delay)).len() > max_len,
+            decreases (n - i) as int + (if full {
+                0int
+            } else {
+                1int
+            }),
+        {
+            let (gap, rl) = ack_pair(&self.ranges, i);
+            let pl = varint_len(gap) + varint_len(rl);
+            proof {
+                lemma_ack_len(r, (i - 1) as nat, delay);
+                lemma_ack_len(r, i as nat, delay);
+                lemma_pairs_step(r, i - 1);
+            }
+            if pl > max_len - len {
+                full = true;
+            } else {
+                ranges.push((gap, rl));
+                len = len + pl;
+                i = i + 1;
+            }
+        }
+        (ranges, i, full)
+    }
+
     /// An ACK frame for the highest ranges that fit in `max_len` bytes: `None` when nothing
     /// was received or even the First ACK Range does not fit.
     #[verifier::spinoff_prover]
@@ -885,47 +989,7 @@ impl RecvPns {
             }
             return None;
         }
-        // An exact buffer (no growth): at most one pair per range past the first.
-        let mut ranges: CapVec<(u64, u64)> = CapVec::new(n);
-        let mut len = base;
-        let mut i: usize = 1;
-        let mut full = false;
-        while i < n && !full
-            invariant
-                1 <= i <= n,
-                n == r.len(),
-                r == self.ranges@,
-                n <= MAX_ACK_RANGES,
-                ranges_ok(r),
-                delay <= VARINT_MAX,
-                ranges@ == ack_pairs(r).take(i - 1),
-                ranges.wf(),
-                ranges.cap() == n,
-                ranges@.len() == i - 1,
-                len == spec_ack_bytes(ack_of(r, (i - 1) as nat, delay)).len(),
-                base <= len <= max_len,
-                full ==> i < n && spec_ack_bytes(ack_of(r, i as nat, delay)).len() > max_len,
-            decreases (n - i) as int + (if full {
-                0int
-            } else {
-                1int
-            }),
-        {
-            let (gap, rl) = ack_pair(&self.ranges, i);
-            let pl = varint_len(gap) + varint_len(rl);
-            proof {
-                lemma_ack_len(r, (i - 1) as nat, delay);
-                lemma_ack_len(r, i as nat, delay);
-                lemma_pairs_step(r, i - 1);
-            }
-            if pl > max_len - len {
-                full = true;
-            } else {
-                ranges.push((gap, rl));
-                len = len + pl;
-                i = i + 1;
-            }
-        }
+        let (ranges, i, full) = self.pairs_within(delay, base, max_len);
         proof {
             lemma_ack_valid(r, (i - 1) as nat, delay);
             lemma_acked_seen(r, self.floor, self.seen@, (i - 1) as nat, delay);
@@ -993,6 +1057,7 @@ impl RecvPns {
             final(self).wf(),
             final(self).seen() == old(self).seen(),
             final(self).received_pns() == old(self).received_pns(),
+            final(self).got_at() == old(self).got_at(),
             final(self).kind_spec() == old(self).kind_spec(),
             final(self).largest_spec() == old(self).largest_spec(),
             final(self).eliciting_since_ack() == 0,

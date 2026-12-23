@@ -7,6 +7,8 @@ use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
 use crate::sent::RecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::sent_log::frames_delay;
 
 verus! {
 
@@ -47,6 +49,25 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& forall|i: int| 0 <= i < d.packets.len() ==> o.live((#[trigger] d.packets[i]).kind)
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
     &&& dgram_crypto(d, c.tls_out())
+    // The packets carry the connection's clock (`frames_delay`).
+    &&& all_at(d.packets, c.now_spec())
+}
+
+/// The delays of the ACKs of `fs`, built from `r` at `t.0` (§13.2.5).
+pub(super) proof fn lemma_delay_built(fs: Seq<SpecFrame>, r: RecvPns, k: PacketKind, t: (u64, u64))
+    requires
+        r.wf(),
+        r.kind_spec() == k,
+        ack_ok(fs, r, t),
+    ensures
+        frames_delay(fs, k, t.0, r.got_at(), t.1),
+{
+    reveal(frames_delay);
+    r.lemma_largest_at();
+    assert forall|j: int| 0 <= j < fs.len() && (#[trigger] fs[j]) is Ack implies fs[j]->Ack_0.delay == delay_now(r, t) by {
+        assert(ack_full(fs[j]->Ack_0, r, t));
+        r.lemma_candidate_delay(fs[j]->Ack_0.ranges.len() as nat, delay_now(r, t));
+    }
 }
 
 /// A packet of `s` is in its space's packet number list.
@@ -727,16 +748,26 @@ pub open spec fn in_tail(polled: Seq<SpecFrame>, sf: Seq<SpecFrame>, base: int) 
 /// past `MAX_ACK_RANGES` are only left out, so the peer never drops a packet we did not get; at worst it declares one
 /// we got lost and retransmits its frames (RFC 9002 §6.1), the cost §13.2.3 names, and those frames arrive in new
 /// packet numbers, above the floor (`RecvPns`'s refused minimum only rises).
-pub(super) open spec fn ack_full(a: SpecAck, r: RecvPns) -> bool {
+pub(super) open spec fn ack_full(a: SpecAck, r: RecvPns, t: (u64, u64)) -> bool {
     &&& a.ranges.len() + 1 == r.range_count()
-    &&& exists|d: u64| a == #[trigger] r.ack_candidate(a.ranges.len() as nat, d)
+    &&& a == r.ack_candidate(a.ranges.len() as nat, delay_now(r, t))
+    &&& Some(a.largest) == r.largest_spec()
     &&& forall|pn: u64| #[trigger] ack_contains(a, pn) ==> r.seen().contains(pn)
 }
 
+/// The ACK Delay `r` reports at `t.0`, in units of 2^`t.1` microseconds (`RecvPns::build_ack`).
+pub(super) open spec fn delay_now(r: RecvPns, t: (u64, u64)) -> u64 {
+    if r.kind_spec() is OneRtt {
+        crate::ack_track::ack_delay_field(t.0, r.largest_time_spec(), t.1)
+    } else {
+        0
+    }
+}
+
 /// An ACK comes first and only first, and is `ack_full`.
-pub(super) open spec fn ack_ok(sf: Seq<SpecFrame>, r: RecvPns) -> bool {
+pub(super) open spec fn ack_ok(sf: Seq<SpecFrame>, r: RecvPns, t: (u64, u64)) -> bool {
     forall|i: int|
-        0 <= i < sf.len() ==> (#[trigger] sf[i] matches SpecFrame::Ack(a) ==> i == 0 && ack_full(a, r))
+        0 <= i < sf.len() ==> (#[trigger] sf[i] matches SpecFrame::Ack(a) ==> i == 0 && ack_full(a, r, t))
 }
 
 /// `s` is `pns_ok`, and above everything in `log`.
@@ -1088,16 +1119,16 @@ pub(super) proof fn lemma_eliciting(fs: Seq<Frame>, n: int)
     }
 }
 
-pub(super) proof fn lemma_ack_ok_extends(a: Seq<SpecFrame>, b: Seq<SpecFrame>, r: RecvPns, k: PacketKind, room: nat)
+pub(super) proof fn lemma_ack_ok_extends(a: Seq<SpecFrame>, b: Seq<SpecFrame>, r: RecvPns, t: (u64, u64), k: PacketKind, room: nat)
     requires
-        ack_ok(a, r),
+        ack_ok(a, r, t),
         extends(a, b),
         tx_frames(b, k, a.len() as int, 0, room),
     ensures
-        ack_ok(b, r),
+        ack_ok(b, r, t),
 {
     assert forall|i: int| 0 <= i < b.len() implies (#[trigger] b[i] matches SpecFrame::Ack(x) ==> i == 0
-        && ack_full(x, r)) by {
+        && ack_full(x, r, t)) by {
         if i >= a.len() {
             assert(ack_eliciting(spec_frame_type(b[i])));
         } else {
@@ -1107,15 +1138,15 @@ pub(super) proof fn lemma_ack_ok_extends(a: Seq<SpecFrame>, b: Seq<SpecFrame>, r
 }
 
 /// §13.2.1: the full frame reports every ack-eliciting packet number not yet reported.
-pub(super) proof fn lemma_ack_reports(a: SpecAck, r: RecvPns)
+pub(super) proof fn lemma_ack_reports(a: SpecAck, r: RecvPns, t: (u64, u64))
     requires
         r.wf(),
-        ack_full(a, r),
+        ack_full(a, r, t),
     ensures
         forall|u: u64| #[trigger] r.unreported().contains(u) ==> ack_contains(a, u),
 {
     assert forall|u: u64| #[trigger] r.unreported().contains(u) implies ack_contains(a, u) by {
-        let d = choose|d: u64| a == #[trigger] r.ack_candidate(a.ranges.len() as nat, d);
+        let d = delay_now(r, t);
         r.lemma_unreported_acked(u, d);
         assert((r.range_count() - 1) as nat == a.ranges.len() as nat);
     }

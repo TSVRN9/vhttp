@@ -75,6 +75,7 @@ impl Connection {
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= CLOSE_PACKET_MAX
         &&& p.frames.len() == 1
+        &&& p.at == self.now
         &&& self.close_spec() matches Some(c) && p.frames[0] == close_frame_spec(c.0, c.1, c.2, k)
     }
 
@@ -276,6 +277,7 @@ impl Connection {
             final(self).built_ok(o, s),
             final(self).polled == old(self).polled && final(self).done_g == old(self).done_g,
             final(self).tx_fixed(*old(self)),
+            final(self).now == old(self).now,
             Connection::streams_cut(*old(self), *final(self)),
             // COORD-CT121: numbers taken, no record made.
             forall|k: PacketKind| #[trigger] final(self).rs.store(k).ents() == old(self).rs.store(k).ents(),
@@ -304,6 +306,7 @@ impl Connection {
                 self.built_ok(o, s.take(j as int)),
                 self.polled == c0.polled && self.done_g == c0.done_g,
                 self.tx_fixed(c0),
+                self.now == c0.now,
                 forall|i: int| j <= i < s.len() ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() == c0.sent(spaces@[i]).next_pn_spec(),
                 forall|k: PacketKind| #[trigger] self.rs.store(k).ents() == c0.rs.store(k).ents(),
             decreases spaces@.len() - j,
@@ -329,7 +332,7 @@ impl Connection {
                 assert(c.sent(k).largest_acked_spec() == o.sent(k).largest_acked_spec());
                 assert(c.space_dcid(k) == c0.space_dcid(k));
                 assert forall|i: int| 0 <= i < v.frames.len() implies (#[trigger] v.frames[i] matches SpecFrame::Ack(a)
-                    ==> i == 0 && ack_full(a, c.recv(k))) by {
+                    ==> i == 0 && ack_full(a, c.recv(k), c.ack_t())) by {
                     assert(i == 0);
                 }
                 assert forall|i: int| 0 <= i < v.frames.len() implies !(#[trigger] v.frames[i] is PathChallenge) && !(

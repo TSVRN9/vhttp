@@ -835,11 +835,13 @@ impl Connection {
     /// A packet's work records at most the packet.
     pub(super) proof fn lemma_got_one(a: Connection, b: Connection, evs: Seq<RxRecEv>, cx: RxCx, i: int)
         requires
+            Connection::dgram_frame(a, b),
             Connection::rx_one_work(a, b, evs, cx, i),
         ensures
             Connection::got_one(a, b, cx.packets[i]),
     {
         reveal(Connection::got_one);
+        reveal(Connection::dgram_frame);
         reveal(Connection::rx_one_work);
         reveal(Connection::rx_work);
         let req = b.rx_rec_req(a, cx.path);
@@ -869,6 +871,8 @@ impl Connection {
             res is None ==> !(c.phase_spec() is Open),
             Connection::rx_one_work(o, c, evs, cx, i),
             cx.packets[i] == p@,
+            Connection::dgram_frame(o, c),
+            c.now == o.now,
         ensures
             Connection::one_judged(o, c, path, len, first, p@, res),
     {
@@ -880,10 +884,12 @@ impl Connection {
     pub(super) proof fn lemma_got_no(a: Connection, b: Connection, evs: Seq<RxRecEv>, cx: RxCx)
         requires
             Connection::rx_add_work(a, b, evs, cx),
+            Connection::dgram_frame(a, b),
         ensures
             Connection::got_no(a, b),
     {
         reveal(Connection::got_no);
+        reveal(Connection::dgram_frame);
         reveal(Connection::rx_add_work);
         reveal(Connection::rx_work);
         let req = b.rx_rec_req(a, cx.path);

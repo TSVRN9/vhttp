@@ -1,6 +1,7 @@
 //! Phase 4c Task 1: RFC 9001 §5.1-§5.2 Initial secrets and packet keys against Appendix A.1.
 #[path = "../../quic/tests/common/mod.rs"]
 mod qc;
+use vstd::prelude::Ghost;
 use qc::{hex, A2, A2_CRYPTO, A3, A3_PAYLOAD, S1};
 use quic::ack::AckFrame;
 use quic::aead::KeyPair;
@@ -58,6 +59,7 @@ fn a2_a3_under_derived_keys() {
         frames: vec![Frame::Crypto { offset: 0, data: A2_CRYPTO.to_vec() }],
         padding: 917,
         spin: false,
+        at: Ghost::assume_new(),
     };
     let mut out = Vec::new();
     protect(&a2, &k.rx, &mut out);
@@ -72,6 +74,7 @@ fn a2_a3_under_derived_keys() {
         frames: vec![Frame::Ack(ack), Frame::Crypto { offset: 0, data: A3_PAYLOAD[9..].to_vec() }],
         padding: 0,
         spin: false,
+        at: Ghost::assume_new(),
     };
     let mut out = Vec::new();
     protect(&a3, &k.tx, &mut out);

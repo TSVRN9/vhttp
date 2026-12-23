@@ -171,6 +171,7 @@ impl Connection {
     fn ping_start(&self, k: PacketKind, room: usize, probe: bool, now: u64) -> (r: (Vec<Frame>, usize, usize))
         requires
             self.wf(),
+            now == self.now,
             probe ==> room >= 1,
         ensures
             r.2 <= 1,
@@ -179,7 +180,7 @@ impl Connection {
             forall|i: int| 0 <= i < r.2 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.2 == 1 ==> frames_view(r.0@)[0] is Ack,
             no_stream_data(frames_view(r.0@)),
-            ack_ok(frames_view(r.0@), self.recv(k)),
+            ack_ok(frames_view(r.0@), self.recv(k), self.ack_t()),
             plain_frames(frames_view(r.0@)),
             no_new_id(frames_view(r.0@)),
             crate::api_spec::sent_log::frames_retire(frames_view(r.0@), self.peer_cids),
@@ -213,7 +214,7 @@ impl Connection {
             proof {
                 assert(placed);
                 assert(frames_view(fs@).last() == fs@.last()@);
-                lemma_ack_ok_extends(sf0, frames_view(fs@), self.recv(k), k, room as nat);
+                lemma_ack_ok_extends(sf0, frames_view(fs@), self.recv(k), self.ack_t(), k, room as nat);
                 assert(frames_view(fs@).last() == fs@.last()@);
             }
         }
@@ -232,6 +233,7 @@ impl Connection {
     pub(super) fn frames_b(&mut self, k: PacketKind, room: usize, can_pad: bool, m: u64, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<Frame>, usize))
         requires
             old(self).wf(),
+            now == old(self).now,
             old(self).phase_spec() is Open,
             old(self).clean(),
             room <= MAX_DATAGRAM,
@@ -248,7 +250,7 @@ impl Connection {
             tx_frames(frames_view(r.0@), k, r.1 as int, 0, room as nat),
             forall|i: int| 0 <= i < r.1 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.1 == 1 ==> frames_view(r.0@)[0] is Ack,
-            ack_ok(frames_view(r.0@), old(self).recv(k)),
+            ack_ok(frames_view(r.0@), old(self).recv(k), old(self).ack_t()),
             final(self).in_out(frames_view(r.0@), r.1 as int),
             frames_within(final(self).streams, frames_view(r.0@)),
             !(k is OneRtt) ==> final(self).polled == old(self).polled && final(self).done_g == old(self).done_g,
@@ -301,7 +303,7 @@ impl Connection {
             proof {
                 lemma_ids_out_from(old(self).local_cids.sent_spec(), sf1, self.local_cids.sent_spec(), frames_view(fs@));
                 lemma_tracks_from_empty(sf1, frames_view(fs@), pend_of(self.pend@, k));
-                lemma_ack_ok_extends(sf1, frames_view(fs@), old(self).recv(k), k, room as nat);
+                lemma_ack_ok_extends(sf1, frames_view(fs@), old(self).recv(k), old(self).ack_t(), k, room as nat);
                 lemma_in_tail_lower(self.polled@, frames_view(fs@), sf1.len() as int, n as int);
                 if fs@.len() == sf1.len() {
                     assert(frames_view(fs@) =~= sf1);

@@ -439,6 +439,7 @@ impl Connection {
             Some(p@.dcid) == self.paths.path(q).dcid,
             p@.spin == self.spin,
             p@.frames == frames_view(fs@),
+            p@.at == self.now,
             p@.pn_len == pn_len,
             p@.padding == 0,
             out_packet_wf(p@, self.sent(PacketKind::OneRtt).largest_acked_spec()),
@@ -468,6 +469,7 @@ impl Connection {
             frames: fs,
             padding: 0,
             spin: self.spin,
+            at: Ghost(self.now),
         };
         proof {
             assert(p@.frames == frames);
@@ -522,12 +524,14 @@ impl Connection {
             forall|k: PacketKind| !(k is OneRtt) ==> #[trigger] self.sent(k).next_pn_spec() == o.sent(k).next_pn_spec(),
             self.sent(PacketKind::OneRtt).largest_acked_spec() == o.sent(PacketKind::OneRtt).largest_acked_spec(),
             p.frames.len() > 0,
+            p.at == self.now,
             forall|j: PacketKind| #[trigger] self.recv(j) == o.recv(j),
         ensures
             transmit_ok(o, *self, d),
             same_dcid(d),
             initial_padded(d),
     {
+        reveal(all_at);
         reveal(Connection::sent);
         let s = d.packets;
         assert(forall|i: int| 0 <= i < s.len() ==> i == 0 && #[trigger] s[i] == p);
@@ -673,6 +677,7 @@ impl Connection {
             d.packets == seq![w],
             w.kind is OneRtt,
             w.spin == self.spin,
+            w.at == self.now,
             w.pn == s0.sent(PacketKind::OneRtt).next_pn_spec(),
             w.frames == path_frames_of(s0.paths.path(d.path)),
             out_packet_wf(w, s0.sent(PacketKind::OneRtt).largest_acked_spec()),
@@ -724,6 +729,7 @@ impl Connection {
                 &&& w.kind is OneRtt
                 &&& w.pn == old(self).sent(PacketKind::OneRtt).next_pn_spec()
                 &&& w.pn < PN_MAX
+                &&& w.at == old(self).now
                 &&& 0 < w.frames.len() <= MAX_REC_FRAMES
                 &&& out_packet_sized(w)
                 &&& forall|j: int|
@@ -746,7 +752,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log().push(d@),
             Connection::path_counted(*old(self), *final(self), d@),
             final(self).poll_left() < old(self).poll_left(),
-            final(self).lc == old(self).lc,
+            final(self).now == old(self).now,
             forall|k: PacketKind| !(k is OneRtt) ==> #[trigger] final(self).sent(k).next_pn_spec() == old(self).sent(k).next_pn_spec(),
             final(self).paths_charged(*old(self), d@.path),
             final(self).sent(PacketKind::OneRtt).next_pn_spec() == d@.packets[0].pn + 1,
@@ -787,6 +793,10 @@ impl Connection {
             }
             assert(dgram_retires(d@, self.peer_cids)) by {
                 reveal(frames_retire);
+                assert(d@.packets[0] == w);
+            }
+            assert(crate::api_spec::sent_log::dgram_delays(d@, self.recv_1.got_at(), self.local_tp.ack_delay_exponent)) by {
+                reveal(crate::api_spec::sent_log::frames_delay);
                 assert(d@.packets[0] == w);
             }
         }
@@ -1196,7 +1206,7 @@ impl Connection {
             old(self).clean(),
             old(self).placed(old(d)@),
             old(self).live(k) ==> old(self).sent(k).next_pn_spec() < pn_end(k),
-            old(d)@.packets.len() == 0 ==> now == old(self).now,
+            now == old(self).now,
             old(self).built_ok(o, old(d)@.packets),
             old(d)@.packets.len() <= 2,
             out_datagram_sized(old(d)@),
@@ -1233,7 +1243,7 @@ impl Connection {
             !(k is OneRtt) ==> final(self).clean(),
             !(final(self).phase_spec() is Open) ==> final(self).clean(),
             final(d)@.path == old(d)@.path,
-            final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).now == old(self).now,
+            final(self).now == old(self).now,
             final(self).tx_timers(*old(self), now),
             final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
                 && budget == old(self).left_for_ack() ==> later(final(self).ack_term(k), now),
@@ -1381,7 +1391,7 @@ impl Connection {
     {
         reveal(Connection::packet_added);
         let s = d0.packets;
-        assert(self.spin == c.spin) by {
+        assert(self.spin == c.spin && self.local_tp == c.local_tp) by {
             reveal(Connection::tx_frame);
         }
         assert(eliciting == elic(v));
@@ -1431,7 +1441,7 @@ impl Connection {
             c.unrec(d.packets),
             n == n_elic(d.packets),
             kinds_to(d.packets, sp(k)),
-            d.packets.len() == 0 ==> now == c.now,
+            now == c.now,
             out_datagram_sized(d),
             out_datagram_len(d) <= budget,
             pad == has_eliciting_initial(d.packets),
@@ -1545,7 +1555,7 @@ impl Connection {
             old(self).clean(),
             old(self).placed(old(d)@),
             old(self).live(k) ==> old(self).sent(k).next_pn_spec() < pn_end(k),
-            old(d)@.packets.len() == 0 ==> now == old(self).now,
+            now == old(self).now,
             old(self).built_ok(o, old(d)@.packets),
             old(d)@.packets.len() <= 2,
             out_datagram_sized(old(d)@),
@@ -1586,7 +1596,7 @@ impl Connection {
             !(k is OneRtt) ==> final(self).clean(),
             !(final(self).phase_spec() is Open) ==> final(self).clean(),
             final(d)@.path == old(d)@.path,
-            final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).now == old(self).now,
+            final(self).now == old(self).now,
             final(self).tx_timers(*old(self), now),
             final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
                 && budget == old(self).left_for_ack() ==> later(final(self).ack_term(k), now),
@@ -1830,6 +1840,7 @@ impl Connection {
             self.complete == c.complete,
             self.ids == c.ids,
             self.spin == c.spin,
+            self.now == c.now,
             c.built_ok(o, d.packets),
             out_datagram_len(d) <= MAX_DATAGRAM,
             d.path == o.paths.active_spec(),

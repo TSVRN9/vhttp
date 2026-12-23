@@ -54,7 +54,7 @@ use crate::api_spec::conn_view::SpecPns;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::conn_view::pns_of;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::sent_log::{dgram_retires, frames_retire, retires_more, told_same};
+use crate::api_spec::sent_log::{all_at, dgram_retires, frames_retire, retires_more, told_same};
 #[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
 use crate::api_spec::evict::*;
@@ -1236,7 +1236,7 @@ impl Connection {
 
     closed spec fn wf_acks(&self) -> bool {
         parts::wf_acks(self.out_log@, self.rx_log@, self.rx_open@, self.recv_i.received_pns(), self.recv_h.received_pns(), self.recv_1.received_pns(),
-            self.peer_cids)
+            self.peer_cids, self.recv_1.got_at(), self.local_tp.ack_delay_exponent)
     }
 
     closed spec fn wf_amp(&self) -> bool {

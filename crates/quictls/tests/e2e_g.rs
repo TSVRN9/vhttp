@@ -6,6 +6,7 @@ mod qc;
 #[path = "../../tls/tests/common/mod.rs"]
 mod tc;
 
+use vstd::prelude::Ghost;
 use quic::aead::{open_packet, KeyPair};
 use quic::datagram::OutPacket;
 use quic::frame::{parse_frame_body, parse_frame_type, Frame};
@@ -332,6 +333,7 @@ impl Client {
             frames,
             padding,
             spin: false,
+            at: Ghost::assume_new(),
         };
         let mut v = Vec::new();
         protect(&p, &self.keys[i].as_ref().unwrap().tx, &mut v);

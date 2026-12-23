@@ -1,5 +1,6 @@
 //! Phase 3e Task 3: packet and datagram protection against RFC 9001 Appendix A.2 and A.3.
 mod common;
+use vstd::prelude::Ghost;
 use common::*;
 use quic::ack::AckFrame;
 use quic::aead::*;
@@ -9,7 +10,7 @@ use quic::payload::PacketKind;
 use quic::protect::*;
 
 fn out(kind: PacketKind, dcid: &[u8], scid: &[u8], pn: u64, pn_len: u8, frames: Vec<Frame>, padding: usize) -> OutPacket {
-    OutPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), pn, pn_len, frames, padding, spin: false }
+    OutPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), pn, pn_len, frames, padding, spin: false, at: Ghost::assume_new() }
 }
 
 fn a2_packet() -> OutPacket {

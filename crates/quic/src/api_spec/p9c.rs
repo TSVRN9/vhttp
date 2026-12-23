@@ -172,6 +172,7 @@ pub proof fn lemma_close_carries_at_rejects()
                 frames: seq![f],
                 padding: 0,
                 spin: false,
+                at: 0,
             };
             let ph = SpecOutPacket { kind: PacketKind::Handshake, ..p };
             let pw = SpecOutPacket { frames: seq![close_frame_spec(false, 0x01, Seq::empty(), PacketKind::OneRtt)], ..p };
@@ -191,6 +192,7 @@ pub proof fn lemma_close_carries_at_rejects()
         frames: seq![f],
         padding: 0,
         spin: false,
+        at: 0,
     };
     let ph = SpecOutPacket { kind: PacketKind::Handshake, ..p };
     let pw = SpecOutPacket { frames: seq![close_frame_spec(false, 0x01, Seq::empty(), PacketKind::OneRtt)], ..p };

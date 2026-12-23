@@ -1482,6 +1482,7 @@ pub(super) proof fn lemma_bridge_transmit_ok()
     lemma_bridge_live();
     lemma_bridge_streams_view();
     lemma_bridge_tls_out();
+    lemma_bridge_now_spec();
     assert forall|o: Connection, c: Connection, d: SpecOutDatagram| #![trigger v_transmit_ok(o.view_spec(), c.view_spec(), d)] #![trigger super::tx_spec::transmit_ok(o, c, d)] v_transmit_ok(o.view_spec(), c.view_spec(), d) == super::tx_spec::transmit_ok(o, c, d) by {
         lemma_unfold_v_transmit_ok(o.view_spec(), c.view_spec(), d);
     }

@@ -169,12 +169,13 @@ pub(crate) open spec fn wf_sent(
 }
 
 /// `acks_sound`: every ACK ever sent is for packets received, `i`, `h` and `o` the spaces' received histories; and, but
-/// within a datagram (`open`), those are of packets in the log `l` of what was received.
+/// within a datagram (`open`), those are of packets in the log `l` of what was received, the 1-RTT ones at the times `t`.
 #[verifier::opaque]
-pub(crate) open spec fn wf_acks(out_log: Seq<SpecOutDatagram>, l: Seq<RxPkt>, open: bool, i: Set<u64>, h: Set<u64>, o: Set<u64>, q: PeerCids) -> bool {
+pub(crate) open spec fn wf_acks(out_log: Seq<SpecOutDatagram>, l: Seq<RxPkt>, open: bool, i: Set<u64>, h: Set<u64>, o: Set<u64>, q: PeerCids, t: Map<u64, u64>, exp: u64) -> bool {
     &&& acks_sound(out_log, i, h, o)
     &&& crate::api_spec::sent_log::retires_sound(out_log, q)
-    &&& !open ==> crate::rfc_acks::got_in(l, i, h, o)
+    &&& crate::api_spec::sent_log::delays_sound(out_log, t, exp)
+    &&& !open ==> crate::rfc_acks::got_in(l, i, h, o) && crate::rfc_acks::at_in(l, t)
 }
 
 /// §8.1, per path there ever was: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or

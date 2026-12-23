@@ -3,6 +3,7 @@
 #![allow(dead_code, non_snake_case)]
 #[path = "../../quic/tests/common/mod.rs"]
 mod qc;
+use vstd::prelude::Ghost;
 use quic::ack::AckFrame;
 use quic::aead::{open_packet, seal_packet, KeyPair};
 use quic::datagram::OutPacket;
@@ -311,6 +312,7 @@ impl Client {
             frames,
             padding,
             spin: false,
+            at: Ghost::assume_new(),
         };
         let mut v = Vec::new();
         protect(&p, &self.keys[i].as_ref().unwrap().tx, &mut v);
@@ -1021,6 +1023,7 @@ fn initial_1199() -> Vec<u8> {
         frames: vec![Frame::Crypto { offset: 0, data: qc::A2_CRYPTO.to_vec() }],
         padding: 916,
         spin: false,
+        at: Ghost::assume_new(),
     };
     let mut d = Vec::new();
     quic::protect::protect(&p, &qc::CLIENT, &mut d);

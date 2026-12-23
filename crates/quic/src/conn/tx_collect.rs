@@ -86,6 +86,11 @@ impl Connection {
         &&& self.rs == o.rs
     }
 
+    /// The clock and the ACK Delay's exponent: what an ACK built now reports (`delay_now`).
+    pub(super) open(super) spec fn ack_t(&self) -> (u64, u64) {
+        (self.now, self.local_tp.ack_delay_exponent)
+    }
+
     /// A packet of space `k` that fits `room`, from `collect_frames` on state `self`.
     pub(super) open(super) spec fn packet_ok(&self, p: SpecOutPacket, k: PacketKind, room: nat) -> bool {
         &&& p.kind == k
@@ -95,7 +100,8 @@ impl Connection {
         &&& k is OneRtt ==> p.spin == self.spin
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= room + self.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3
-        &&& ack_ok(p.frames, self.recv(k))
+        &&& p.at == self.now
+        &&& ack_ok(p.frames, self.recv(k), self.ack_t())
         &&& no_path_frames(p.frames)
         &&& crypto_of(p.frames, k, self.tls_out@)
         &&& frames_retire(p.frames, self.peer_cids)
@@ -223,10 +229,11 @@ impl Connection {
     pub(super) fn start_frames(&self, k: PacketKind, room: usize, now: u64) -> (r: (Vec<Frame>, usize))
         requires
             self.wf(),
+            now == self.now,
         ensures
             tx_frames(frames_view(r.0@), k, r.0@.len() as int, r.1 as nat, room as nat),
             r.0@.len() <= 1,
-            ack_ok(frames_view(r.0@), self.recv(k)),
+            ack_ok(frames_view(r.0@), self.recv(k), self.ack_t()),
             r.0@.len() == 1 ==> frames_view(r.0@)[0] is Ack,
             self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
                 ==> r.0@.len() == 1,
@@ -289,7 +296,7 @@ impl Connection {
                     };
                     rc.lemma_wf();
                     assert(g == rc.ack_candidate(g.ranges.len() as nat, d));
-                    assert(ack_full(g, rc));
+                    assert(ack_full(g, rc, self.ack_t()));
                     rc.lemma_candidate_len(g.ranges.len() as nat, d);
                     assert(spec_frame_bytes(sf) == spec_ack_bytes(g));
                     assert(frames_view(fs@) =~= seq![sf]);
@@ -752,6 +759,7 @@ impl Connection {
             !(k is OneRtt) ==> p@.scid == self.ids@.local_scid,
             k is OneRtt ==> p@.spin == self.spin,
             p@.frames == frames_view(fs@),
+            p@.at == self.now,
             out_packet_wf(p@, self.sent(k).largest_acked_spec()),
             out_packet_len(p@) <= room + self.header_bytes_spec(k) + p@.pn_len + AEAD_TAG_LEN + 3,
             // An ACK alone spans the sample (RFC 9001 §5.4.2) unpadded, so it stays out of flight (RFC 9002 §2).
@@ -790,6 +798,7 @@ impl Connection {
             frames: fs,
             padding: 0,
             spin,
+            at: Ghost(self.now),
         };
         proof {
             assert(p@.frames == frames);
@@ -1253,6 +1262,7 @@ impl Connection {
     ) -> (r: Option<(OutPacket, bool, bool)>)
         requires
             old(self).wf(),
+            now == old(self).now,
             old(self).phase_spec() is Open,
             old(self).live(k),
             old(self).clean(),
@@ -1269,7 +1279,7 @@ impl Connection {
             final(self).paths == old(self).paths,
             final(self).phase_spec() is Open ==> final(self).tx_kept(*old(self)),
             final(self).crypto_same(*old(self)),
-            r is None ==> final(self).now == old(self).now,
+            final(self).now == old(self).now,
             final(self).phase_spec() is Open || final(self).phase_spec() is Closed,
             !(final(self).phase_spec() is Open) ==> final(self).phase_spec() is Closed && r is None && old(self).no_pn(k),
             r is None ==> final(self).clean(),

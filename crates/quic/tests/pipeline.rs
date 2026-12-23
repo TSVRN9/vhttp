@@ -1,6 +1,7 @@
 //! Phase 3e Task 5: the receive and send pipelines over `Connection` (RFC 9000 §14, §17.2,
 //! §17.3.1; RFC 9001 §5.7).
 mod common;
+use vstd::prelude::Ghost;
 use common::*;
 use quic::ack::AckFrame;
 use quic::aead::*;
@@ -60,6 +61,7 @@ fn ini(scid: &[u8], pn: u64, frames: Vec<Frame>, padding: usize) -> Vec<u8> {
         frames,
         padding,
         spin: false,
+        at: Ghost::assume_new(),
     };
     protected(&p, &CLIENT)
 }
@@ -277,7 +279,7 @@ const HK: PacketKeys = PacketKeys { key: [4; 16], iv: [5; 12], hp: [6; 16] };
 const K2: [Option<KeyPair>; 3] = [K[0], Some(KeyPair { rx: HK, tx: HK }), K1[2]];
 
 fn out(kind: PacketKind, dcid: &[u8], scid: &[u8], pn_len: u8, padding: usize) -> OutPacket {
-    OutPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), pn: 0, pn_len, frames: vec![Frame::Ping], padding, spin: false }
+    OutPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), pn: 0, pn_len, frames: vec![Frame::Ping], padding, spin: false, at: Ghost::assume_new() }
 }
 
 /// The client's Handshake packet to L0.

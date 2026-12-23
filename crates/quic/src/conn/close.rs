@@ -61,6 +61,7 @@ impl Connection {
             final(self).recv_1.range_count() == 0,
             final(self).events@.len() == 0,
             final(self).recv_1.received_pns() == old(self).recv_1.received_pns(),
+            final(self).recv_1.got_at() == old(self).recv_1.got_at(),
     {
         proof {
             reveal(parts::wf_parts);

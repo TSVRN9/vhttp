@@ -6,6 +6,7 @@ mod qc;
 #[path = "../../tls/tests/common/mod.rs"]
 mod tc;
 
+use vstd::prelude::Ghost;
 use quic::ack::AckFrame;
 use quic::aead::KeyPair;
 use quic::datagram::{OutPacket, PlainPacket};
@@ -59,6 +60,7 @@ fn pkt(dcid: &[u8], scid: &[u8], pn: u64, frames: impl Fn() -> Vec<Frame>, len: 
             frames: frames(),
             padding,
             spin: false,
+            at: Ghost::assume_new(),
         };
         let mut v = Vec::new();
         protect(&p, &k, &mut v);

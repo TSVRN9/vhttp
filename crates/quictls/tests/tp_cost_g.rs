@@ -10,6 +10,7 @@ mod qc;
 #[path = "../../tls/tests/common/mod.rs"]
 mod tc;
 
+use vstd::prelude::Ghost;
 use quic::datagram::OutPacket;
 use quic::frame::Frame;
 use quic::lifecycle::Phase;
@@ -160,6 +161,7 @@ fn pkt(pn: u64, offset: u64, b: u8, pad: &mut usize) -> Vec<u8> {
             frames: vec![Frame::Crypto { offset, data: vec![b] }],
             padding: *pad,
             spin: false,
+            at: Ghost::assume_new(),
         };
         let mut v = Vec::new();
         protect(&p, &k, &mut v);

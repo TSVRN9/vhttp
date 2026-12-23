@@ -1,4 +1,5 @@
 //! Phase 3d datagram lengths (RFC 9000 §12.2, §14, §17.2; RFC 9001 §5.4.2, Appendix A).
+use vstd::prelude::Ghost;
 use quic::ack::AckFrame;
 use quic::datagram::*;
 use quic::frame::Frame;
@@ -35,6 +36,7 @@ fn pkt(kind: PacketKind, dcid: &[u8], scid: &[u8], pn: u64, pn_len: u8, frames: 
         frames,
         padding: 0,
         spin: false,
+        at: Ghost::assume_new(),
     }
 }
 

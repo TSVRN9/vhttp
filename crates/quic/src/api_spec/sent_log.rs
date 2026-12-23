@@ -6,6 +6,8 @@ use super::conn_view::*;
 #[cfg(verus_keep_ghost)]
 use crate::ack::ack_contains;
 #[cfg(verus_keep_ghost)]
+use crate::ack_track::ack_delay_field;
+#[cfg(verus_keep_ghost)]
 use crate::cid::PeerCids;
 #[cfg(verus_keep_ghost)]
 use crate::datagram::{SpecOutDatagram, SpecOutPacket};
@@ -104,11 +106,68 @@ pub open spec fn acks_sound(log: Seq<SpecOutDatagram>, i: Set<u64>, h: Set<u64>,
 //# successfully removed and all frames contained in the packet have been
 //# processed.
 /// Every ACK frame ever sent is for packets recorded as received in its space (`RecvPns::received_pns`, which a space's
-/// discard keeps), and every RETIRE_CONNECTION_ID for an ID the client told us to retire or gave us.
+/// discard keeps), with the delay since (`delays_sound`), and every RETIRE_CONNECTION_ID for an ID the client told us to
+/// retire or gave us.
 #[verifier::opaque]
 pub open spec fn acks_known(v: SpecConn) -> bool {
     acks_sound(v.out_log, v.v_recv(PacketKind::Initial).received_pns(), v.v_recv(PacketKind::Handshake).received_pns(),
         v.v_recv(PacketKind::OneRtt).received_pns()) && retires_sound(v.out_log, v.cids.peer_cids)
+        && delays_sound(v.out_log, v.v_recv(PacketKind::OneRtt).got_at(), v.hs.local_tp.ack_delay_exponent)
+}
+
+/// The packets `ps` were built when the connection's clock read `t`.
+#[verifier::opaque]
+pub open spec fn all_at(ps: Seq<SpecOutPacket>, t: u64) -> bool {
+    forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).at == t
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.5
+//# An endpoint MUST NOT include delays that it
+//# does not control when populating the ACK Delay field in an ACK frame.
+/// The ACK Delay of each ACK frame of `fs`, in a packet of space `k` built at `at`: in a 1-RTT packet exactly the time from
+/// when the largest number it acknowledges was processed (`got`), in units of 2^`exp` microseconds, and 0 below.
+#[verifier::opaque]
+pub open spec fn frames_delay(fs: Seq<SpecFrame>, k: PacketKind, at: u64, got: Map<u64, u64>, exp: u64) -> bool {
+    forall|j: int| 0 <= j < fs.len() ==> ((#[trigger] fs[j]) matches SpecFrame::Ack(a) ==> if k is OneRtt {
+        got.contains_key(a.largest) && a.delay == ack_delay_field(at, got[a.largest], exp)
+    } else {
+        a.delay == 0
+    })
+}
+
+pub open spec fn dgram_delays(d: SpecOutDatagram, got: Map<u64, u64>, exp: u64) -> bool {
+    forall|n: int| 0 <= n < d.packets.len() ==> frames_delay((#[trigger] d.packets[n]).frames, d.packets[n].kind, d.packets[n].at, got, exp)
+}
+
+pub open spec fn delays_sound(log: Seq<SpecOutDatagram>, got: Map<u64, u64>, exp: u64) -> bool {
+    forall|n: int| 0 <= n < log.len() ==> dgram_delays(#[trigger] log[n], got, exp)
+}
+
+/// More received, and `d` sent.
+pub proof fn lemma_delays_more(a: Seq<SpecOutDatagram>, b: Seq<SpecOutDatagram>, s: Map<u64, u64>, t: Map<u64, u64>, exp: u64)
+    requires
+        delays_sound(a, s, exp),
+        s.submap_of(t),
+        b == a || b.len() == a.len() + 1 && b.drop_last() == a && dgram_delays(b.last(), t, exp),
+    ensures
+        delays_sound(b, t, exp),
+{
+    assert forall|n: int| 0 <= n < b.len() implies dgram_delays(#[trigger] b[n], t, exp) by {
+        if n < a.len() {
+            assert(b[n] == a[n]);
+            assert(dgram_delays(a[n], s, exp));
+            assert forall|m: int| 0 <= m < b[n].packets.len() implies frames_delay((#[trigger] b[n].packets[m]).frames, b[n].packets[m].kind,
+                b[n].packets[m].at, t, exp) by {
+                let p = a[n].packets[m];
+                assert(frames_delay(p.frames, p.kind, p.at, s, exp));
+                reveal(frames_delay);
+                assert forall|j: int| 0 <= j < p.frames.len() && p.kind is OneRtt && (#[trigger] p.frames[j]) is Ack implies t.contains_key(p.frames[j]->Ack_0.largest)
+                    && t[p.frames[j]->Ack_0.largest] == s[p.frames[j]->Ack_0.largest] by {
+                    assert(s.dom().contains(p.frames[j]->Ack_0.largest));
+                }
+            }
+        }
+    }
 }
 
 /// Every RETIRE_CONNECTION_ID of `fs` is one `q` may send (`PeerCids::may_retire`).

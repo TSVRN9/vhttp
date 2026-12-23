@@ -45,6 +45,9 @@ use crate::recovery::*;
 #[allow(unused_imports)]
 use crate::recovery::spaces::RecSpaces;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api_spec::sent_log::{all_at, dgram_retires, frames_retire, retires_more, told_same};
+#[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
 #[allow(unused_imports)]
 use crate::api_spec::evict::*;
@@ -1224,6 +1227,8 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
     &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_live((#[trigger] d.packets[i]).kind)
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
     &&& dgram_crypto(d, c.v_tls_out())
+    // The packets carry the connection's clock (`frames_delay`).
+    &&& all_at(d.packets, c.v_now_spec())
 }
 
 } // verus!

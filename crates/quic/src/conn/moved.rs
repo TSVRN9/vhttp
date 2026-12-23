@@ -186,6 +186,8 @@ impl Connection {
         // N9: a datagram polls nothing.
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
+        // §13.2.5: a 1-RTT number received joins at the clock.
+        &&& crate::rfc_acks::times_from(o.recv_1.got_at(), c.recv_1.got_at(), c.now)
     }
 
     /// N7 (COORD-R3): from `o`, the paths held grow by at most `p` (a datagram's own path, `ensure_path`).
@@ -228,10 +230,13 @@ impl Connection {
         requires
             Connection::dgram_frame(a, b),
             Connection::dgram_frame(b, c),
+            // The clock moves only before the first packet.
+            b.now == c.now || b.recv_1.got_at() == a.recv_1.got_at(),
         ensures
             Connection::dgram_frame(a, c),
     {
         reveal(Connection::dgram_frame);
+        crate::rfc_acks::lemma_times_trans(a.recv_1.got_at(), b.recv_1.got_at(), c.recv_1.got_at(), b.now, c.now);
     }
 }
 

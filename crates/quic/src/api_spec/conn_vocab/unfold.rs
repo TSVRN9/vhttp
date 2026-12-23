@@ -1599,6 +1599,7 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
             &&& within_limits(c.v_streams_view(), d.packets)
             &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_live((#[trigger] d.packets[i]).kind)
             &&& dgram_crypto(d, c.v_tls_out())
+            &&& all_at(d.packets, c.v_now_spec())
         }),
 {
 }

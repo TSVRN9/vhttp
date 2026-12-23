@@ -1,6 +1,7 @@
 //! Phase 3e Task 4: removing packet and datagram protection (RFC 9001 §5.3-§5.5), against
 //! RFC 9001 Appendix A.2 and A.3 and packets built by `protect`.
 mod common;
+use vstd::prelude::Ghost;
 use common::*;
 use quic::ack::AckFrame;
 use quic::aead::*;
@@ -37,7 +38,7 @@ fn a2_payload() -> Vec<u8> {
 }
 
 fn out(kind: PacketKind, dcid: &[u8], pn: u64, pn_len: u8, frames: Vec<Frame>, padding: usize) -> OutPacket {
-    OutPacket { kind, dcid: dcid.to_vec(), scid: vec![], pn, pn_len, frames, padding, spin: false }
+    OutPacket { kind, dcid: dcid.to_vec(), scid: vec![], pn, pn_len, frames, padding, spin: false, at: Ghost::assume_new() }
 }
 
 fn protected(p: &OutPacket, k: &PacketKeys) -> Vec<u8> {

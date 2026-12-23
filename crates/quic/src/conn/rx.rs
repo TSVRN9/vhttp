@@ -9,6 +9,8 @@ use crate::api_spec::frame_fx::{
     dgram_fx, lemma_one_fx, lemma_one_fx_still, lemma_pkts_done, lemma_pkts_fx_nil, lemma_pkts_fx_push, one_fx, path_only, pkts_done, pkts_fx, frame_fx, frames_done, frames_fx, lemma_frames_done, lemma_frames_fx_nil, lemma_frames_fx_push, lemma_marks_refl, lemma_packet_fx, no_slot, none_validated,
     marks_only, packet_fx, packet_recorded,
 };
+#[cfg(verus_keep_ghost)]
+use crate::rfc_conn::clock_after;
 
 verus! {
 
@@ -86,6 +88,7 @@ impl Connection {
         // N9: an rx op polls nothing.
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
+        &&& c.recv_1.got_at() == o.recv_1.got_at()
     }
 
     /// `rx_fixed` gives the datagram's frame.
@@ -177,7 +180,7 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { now: final(self).now, chal_used: 0, ..*old(self) }),
-            final(self).now >= old(self).now,
+            final(self).now == clock_after(old(self).now, now),
             Connection::rs_left(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -210,6 +213,7 @@ impl Connection {
             r is Some ==> final(self).paths.path(path).responses == old(self).paths.path(path).responses,
             r is None ==> final(self).paths == old(self).paths,
             *final(self) == (Connection { now: final(self).now, chal_used: final(self).chal_used, paths: final(self).paths, ..*old(self) }),
+            final(self).now == clock_after(old(self).now, now),
             Connection::rs_left(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK): no path added, every path's state kept.
             final(self).amp_grew(*old(self)),
@@ -1068,6 +1072,9 @@ impl Connection {
             old(self).settled(),
             !old(self).recv(k).is_duplicate_spec(pn),
             pn <= PN_MAX,
+            now == old(self).now,
+            old(self).live(k),
+            !(old(self).phase_spec() is Closed),
         ensures
             old(bud).n() - final(bud).n() <= c_rp_add(),
             final(self).wf(),
@@ -1093,7 +1100,7 @@ impl Connection {
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_parts); reveal(Connection::dgram_frame); }
+        proof { reveal(parts::wf_parts); reveal(Connection::dgram_frame); self.recv(k).lemma_wf(); self.recv(k).lemma_got_at(); }
         match k {
             PacketKind::Initial => self.recv_i.on_packet_b(pn, eliciting, now, Tracked(bud)),
             PacketKind::Handshake => self.recv_h.on_packet_b(pn, eliciting, now, Tracked(bud)),
@@ -1167,6 +1174,7 @@ impl Connection {
             let ghost pv = crate::protect::plains_view(packets@);
             self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
             let ghost m = *self;
+            proof { super::bridge::lemma_bridge_now_spec(); }
             let ghost l = crate::rfc_conn::lemma_rx_logged(o_rk.view_spec(), m.view_spec(), path, datagram_len, now, pv, error_code(error));
             self.rx_log = Ghost(l);
             self.rx_open = Ghost(false);
@@ -1287,6 +1295,7 @@ impl Connection {
             Connection::ev_load(*old(self), *final(self)) <= plains_load(crate::protect::plains_view(packets@)),
             // G2: the datagram's frame.
             Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == clock_after(old(self).now, now),
             // QC6-LIFT (CONN-ACK): the recovery's events, sound, in order and complete.
             rx_rec_steps(old(self).rs_view(), final(self).rs_view(), path, crate::protect::plains_view(packets@),
                 final(self).now, old(self).peer_ack_tp_spec(), final(self).rx_rec_req(*old(self), path)),
@@ -1493,6 +1502,7 @@ impl Connection {
             Connection::ev_load(*old(self), *final(self)) <= plains_load(crate::protect::plains_view(packets@)),
             // G2: the datagram's frame.
             Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == clock_after(old(self).now, now),
             // QC6-LIFT (CONN-ACK): the recovery's events, sound, in order and complete.
             rx_rec_steps(old(self).rs_view(), final(self).rs_view(), path, crate::protect::plains_view(packets@),
                 final(self).now, old(self).peer_ack_tp_spec(), final(self).rx_rec_req(*old(self), path)),
@@ -2106,6 +2116,8 @@ impl Connection {
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(o, c, e, cx, i),
             m.close_carried(x),
             x is Err ==> m.phase_spec() is Open || m.phase_spec() is Closing,
+            Connection::dgram_frame(o, c),
+            c.now == o.now,
             Connection::packet_judged(s, m, p@, x),
             x is Ok ==> c == m,
             x matches Err(q) ==> {
@@ -2653,6 +2665,7 @@ impl Connection {
             // The space is live, so `pn` is new to its history too (§12.3).
             old(self).live(k),
             old(self).phase_spec() is Open,
+            now == old(self).now,
             pn <= PN_MAX,
             dcid@.len() <= MAX_CID_LEN,
             old(bud).n() >= c_record(k),

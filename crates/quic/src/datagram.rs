@@ -158,6 +158,8 @@ pub struct OutPacket {
     pub frames: Vec<Frame>,
     pub padding: usize,
     pub spin: bool,
+    /// The connection's clock when it was built. For the proofs: it is not sent.
+    pub at: Ghost<u64>,
 }
 
 pub struct SpecOutPacket {
@@ -169,6 +171,7 @@ pub struct SpecOutPacket {
     pub frames: Seq<SpecFrame>,
     pub padding: nat,
     pub spin: bool,
+    pub at: u64,
 }
 
 impl View for OutPacket {
@@ -184,6 +187,7 @@ impl View for OutPacket {
             frames: frames_view(self.frames@),
             padding: self.padding as nat,
             spin: self.spin,
+            at: self.at@,
         }
     }
 }
@@ -829,6 +833,7 @@ pub fn pad_first(d: &mut OutDatagram, target: usize) -> (x: usize)
         frames: Vec::new(),
         padding: 0,
         spin: false,
+        at: Ghost(0),
     };
     d.packets.set_and_swap(0, &mut p);
     p.padding = p.padding + x;

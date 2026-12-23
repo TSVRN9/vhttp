@@ -5,7 +5,7 @@ use super::*;
 use super::tx_record::elic;
 
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::sent_log::{dgram_acks, lemma_acks_more, lemma_retires_more, pkt_acks};
+use crate::api_spec::sent_log::{all_at, dgram_acks, dgram_delays, frames_delay, lemma_acks_more, lemma_delays_more, lemma_retires_more, pkt_acks};
 
 verus! {
 
@@ -28,6 +28,7 @@ impl Connection {
             final(self).sent(k).next_pn_spec() == old(self).sent(k).next_pn_spec() + 1,
             final(self).tx_fixed(*old(self)),
             final(self).pend == old(self).pend,
+            final(self).now == old(self).now,
             final(self).local_cids == old(self).local_cids,
             rs_pend_of(final(self).rs) == rs_pend_of(old(self).rs),
             // QC6-CUT5: `rs` took the same number; its records are all below it.
@@ -83,6 +84,7 @@ impl Connection {
             final(self).pend == old(self).pend,
             final(self).rs == old(self).rs,
             final(self).idle == old(self).idle,
+            final(self).now == old(self).now,
             ack_only ==> final(self).acks_due() < old(self).acks_due(),
     {
         proof { reveal(Connection::tx_frame); }
@@ -136,6 +138,7 @@ impl Connection {
         &&& self.recv_i.seen() == o.recv_i.seen()
         &&& self.recv_h.seen() == o.recv_h.seen()
         &&& self.recv_1.seen() == o.recv_1.seen()
+        &&& self.recv_1.got_at() == o.recv_1.got_at()
     }
 
     pub(super) proof fn lemma_seen_kept(&self, o: Connection)
@@ -155,6 +158,7 @@ impl Connection {
 
     pub(super) open(super) spec fn sends_kept_but(&self, o: Connection) -> bool {
         &&& self.events == o.events
+        &&& self.now == o.now
         &&& self.out_log@ == o.out_log@
         &&& self.paths == o.paths
         &&& self.ids == o.ids
@@ -178,6 +182,7 @@ impl Connection {
     /// The datagram's ACKs are for packets received, and its RETIRE_CONNECTION_IDs for IDs told or given.
     pub(super) open(super) spec fn acks_ok(&self, d: SpecOutDatagram) -> bool {
         dgram_acks(d, self.recv_i.received_pns(), self.recv_h.received_pns(), self.recv_1.received_pns()) && dgram_retires(d, self.peer_cids)
+            && dgram_delays(d, self.recv_1.got_at(), self.local_tp.ack_delay_exponent)
     }
 
     /// `wf_acks` once more is received, or a datagram sent whose ACKs are for packets received.
@@ -188,8 +193,11 @@ impl Connection {
             o.recv_i.received_pns().subset_of(self.recv_i.received_pns()),
             o.recv_h.received_pns().subset_of(self.recv_h.received_pns()),
             o.recv_1.received_pns().subset_of(self.recv_1.received_pns()),
+            o.recv_1.got_at().submap_of(self.recv_1.got_at()),
+            self.local_tp.ack_delay_exponent == o.local_tp.ack_delay_exponent,
             self.rx_open@ || !o.rx_open@ && self.rx_log@ == o.rx_log@ && self.recv_i.received_pns() == o.recv_i.received_pns()
-                && self.recv_h.received_pns() == o.recv_h.received_pns() && self.recv_1.received_pns() == o.recv_1.received_pns(),
+                && self.recv_h.received_pns() == o.recv_h.received_pns() && self.recv_1.received_pns() == o.recv_1.received_pns()
+                && self.recv_1.got_at() == o.recv_1.got_at(),
             self.out_log@ == o.out_log@ || self.out_log@.len() > 0 && self.out_log@ == o.out_log@.push(self.out_log@.last())
                 && self.acks_ok(self.out_log@.last()),
         ensures
@@ -200,6 +208,7 @@ impl Connection {
             assert(self.out_log@.drop_last() =~= o.out_log@);
         }
         lemma_retires_more(o.out_log@, self.out_log@, o.peer_cids, self.peer_cids);
+        lemma_delays_more(o.out_log@, self.out_log@, o.recv_1.got_at(), self.recv_1.got_at(), self.local_tp.ack_delay_exponent);
         lemma_acks_more(o.out_log@, self.out_log@, (o.recv_i.received_pns(), o.recv_h.received_pns(), o.recv_1.received_pns()),
             (self.recv_i.received_pns(), self.recv_h.received_pns(), self.recv_1.received_pns()));
     }
@@ -210,7 +219,7 @@ impl Connection {
             o.wf_acks(),
             retires_more(o.peer_cids, n.peer_cids),
             n.out_log == o.out_log && n.rx_log == o.rx_log && n.rx_open == o.rx_open,
-            n.recv_i == o.recv_i && n.recv_h == o.recv_h && n.recv_1 == o.recv_1,
+            n.recv_i == o.recv_i && n.recv_h == o.recv_h && n.recv_1 == o.recv_1 && n.local_tp == o.local_tp,
         ensures
             n.wf_acks(),
     {
@@ -238,6 +247,10 @@ impl Connection {
             let p = d.packets[n];
             assert(o.packet_built(p));
             assert(self.recv(p.kind).seen() == o.recv(p.kind).seen());
+        }
+        assert forall|n: int| 0 <= n < d.packets.len() implies frames_delay((#[trigger] d.packets[n]).frames, d.packets[n].kind, d.packets[n].at,
+            self.recv_1.got_at(), self.local_tp.ack_delay_exponent) by {
+            assert(o.packet_built(d.packets[n]));
         }
         assert forall|n: int| 0 <= n < d.packets.len() implies frames_retire((#[trigger] d.packets[n]).frames, self.peer_cids) by {
             assert(o.packet_built(d.packets[n]));
@@ -424,6 +437,7 @@ impl Connection {
         &&& self.complete == o.complete
         &&& self.ids == o.ids
         &&& self.spin == o.spin
+        &&& self.now == o.now
     }
 
     pub(super) proof fn lemma_only_logged(&self, o: Connection)
@@ -546,6 +560,7 @@ impl Connection {
         &&& self.live(p.kind)
         &&& crypto_of(p.frames, p.kind, self.tls_out@)
         &&& frames_retire(p.frames, self.peer_cids)
+        &&& frames_delay(p.frames, p.kind, p.at, self.recv_1.got_at(), self.local_tp.ack_delay_exponent)
     }
 
     /// `self` is `o` with the packets `s` built, not yet sent.
@@ -560,6 +575,8 @@ impl Connection {
         &&& self.tls_out == o.tls_out
         &&& told_same(self.peer_cids, o.peer_cids)
         &&& self.out_log@ == o.out_log@
+        &&& self.recv_1.got_at() == o.recv_1.got_at() && self.local_tp == o.local_tp
+        &&& all_at(s, self.now)
         &&& forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == o.sent(j).largest_acked_spec()
         &&& forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen()
         &&& forall|j: PacketKind| o.sent(j).next_pn_spec() <= #[trigger] self.sent(j).next_pn_spec()
@@ -610,6 +627,7 @@ impl Connection {
             self.built_ok(o, Seq::empty()),
     {
         self.lemma_tx_kept(o);
+        reveal(all_at);
         assert forall|k: PacketKind|
             pns_built(#[trigger] packets_pns(Seq::empty(), k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec()) by {
             assert(packets_pns(Seq::empty(), k) =~= Seq::<u64>::empty());
@@ -667,6 +685,7 @@ impl Connection {
         requires
             c.built_ok(o, s),
             self.tx_kept(c),
+            self.now == c.now,
             // The streams' poll may have moved their state without a frame.
             within_limits(self.streams, s),
         ensures
@@ -699,7 +718,10 @@ impl Connection {
             !(p.kind is OneRtt) ==> p.scid == c.ids@.local_scid,
             p.kind is OneRtt ==> p.spin == c.spin,
             out_packet_wf(p, c.sent(p.kind).largest_acked_spec()),
-            ack_ok(p.frames, c.recv(p.kind)),
+            ack_ok(p.frames, c.recv(p.kind), c.ack_t()),
+            p.at == c.now && self.now == c.now,
+            self.local_tp == c.local_tp,
+            self.recv_1.got_at() == c.recv_1.got_at(),
             no_path_frames(p.frames),
             crypto_of(p.frames, p.kind, c.tls_out@),
             frames_retire(p.frames, c.peer_cids),
@@ -745,7 +767,7 @@ impl Connection {
         assert forall|j: int| 0 <= j < p.frames.len() implies (#[trigger] p.frames[j] matches SpecFrame::Ack(a)
             ==> forall|pn: u64| #[trigger] ack_contains(a, pn) ==> o.recv(k).seen().contains(pn)) by {
             if let SpecFrame::Ack(a) = p.frames[j] {
-                assert(ack_full(a, c.recv(k)));
+                assert(ack_full(a, c.recv(k), c.ack_t()));
             }
         }
         assert forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone implies o.complete by {
@@ -756,6 +778,11 @@ impl Connection {
             }
         }
         assert(frames_retire(p.frames, o.peer_cids)) by { reveal(frames_retire); }
+        lemma_delay_built(p.frames, c.recv(k), k, c.ack_t());
+        assert(frames_delay(p.frames, k, p.at, o.recv_1.got_at(), o.local_tp.ack_delay_exponent)) by {
+            if !(k is OneRtt) { reveal(frames_delay); }
+        }
+        assert(all_at(s2, self.now)) by { reveal(all_at); }
         assert(o.packet_built(p));
         assert forall|i: int| 0 <= i < s2.len() implies o.packet_built(#[trigger] s2[i]) by {
             if i < s.len() {
@@ -814,6 +841,7 @@ impl Connection {
             lemma_told_padded(o.recv(k), self.recv(k), k, s, s2);
         }
         lemma_within_same(self.streams, self.streams, s, s2);
+        assert(all_at(s2, self.now)) by { reveal(all_at); }
         assert forall|m: int| 0 <= m < s2.len() implies o.packet_built(#[trigger] s2[m]) by {
             assert(o.packet_built(s[m]));
             assert(s2[m].kind == s[m].kind);
@@ -914,6 +942,7 @@ impl Connection {
             self.paths_charged(c, d.path),
             self.ids == c.ids,
             self.spin == c.spin,
+            self.now == c.now,
         ensures
             transmit_ok(o, *self, d),
             same_dcid(d),
@@ -1369,7 +1398,7 @@ impl Connection {
             p@.pn == old(self).sent(k).next_pn_spec(),
             p@.pn < pn_end(k),
             p@.frames.len() >= 1,
-            ack_ok(p@.frames, old(self).recv(k)),
+            ack_ok(p@.frames, old(self).recv(k), old(self).ack_t()),
             ack_only ==> old(self).recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack,
             only_acks(p@) ==> ack_only,
         ensures
@@ -1402,7 +1431,7 @@ impl Connection {
         }
         if matches!(p.frames[0], Frame::Ack(_)) {
             proof {
-                lemma_ack_reports(p@.frames[0]->Ack_0, s0.recv(k));
+                lemma_ack_reports(p@.frames[0]->Ack_0, s0.recv(k), s0.ack_t());
                 assert(self.recv(k) == s0.recv(k));
             }
             self.commit_ack(k, ack_only);
@@ -1455,6 +1484,8 @@ impl Connection {
         &&& eliciting == exists|i: int|
             0 <= i < p.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames[i]))
         &&& c.sent(k).next_pn_spec() == p.pn + 1
+        &&& c.now == o.now
+        &&& c.recv_1.got_at() == o.recv_1.got_at()
         &&& c.paths == o.paths
         &&& c.ids == o.ids
         &&& c.lc == o.lc
@@ -1482,6 +1513,7 @@ impl Connection {
             c.wf(),
             Connection::tx_frame(s0, s1),
             s1.tx_kept(s0),
+            s1.now == s0.now && c.now == s1.now,
             s1.rs == s0.rs,
             s1.paths == s0.paths,
             s1.out_log() == s0.out_log(),
@@ -1589,6 +1621,7 @@ impl Connection {
             pend_of(old(self).pend@, k) == Multiset::<PieceKey>::empty(),
             n <= 3,
             old(self).wf(),
+            now == old(self).now,
             old(self).phase_spec() is Open,
             old(self).live(k),
             old(self).clean(),
@@ -1610,7 +1643,7 @@ impl Connection {
             r is None ==> final(self).clean(),
             r is None && final(self).phase_spec() is Open ==> final(self).tx_kept(*old(self)),
             !(final(self).phase_spec() is Open) ==> final(self).phase_spec() is Closed && r is None && old(self).no_pn(k),
-            r is None ==> final(self).now == old(self).now,
+            final(self).now == old(self).now,
             final(self).tx_timers(*old(self), now),
             !(k is OneRtt) ==> final(self).polled == old(self).polled && final(self).done_g == old(self).done_g,
             ids_added(k, old(self).local_cids.sent_spec(), match r { Some((p, _, _)) => Some(p@), None => None }, final(self).local_cids.sent_spec()),
@@ -1665,6 +1698,7 @@ impl Connection {
             assert(self.sent(k) == s0.sent(k));
         }
         let ghost s1 = *self;
+        assert(s1.ack_t() == s0.ack_t()) by { reveal(Connection::tx_kept); }
         self.commit_space_packet_b(k, &p, ack_only, Ghost(now));
         proof { Connection::lemma_space_built(s0, s1, *self, k, room as nat, can_pad, n as nat, p@, eliciting, now); }
         Some((p, eliciting, ack_only))
