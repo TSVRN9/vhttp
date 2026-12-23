@@ -74,6 +74,7 @@ pub mod ef_assign;
 pub mod ef_arrive;
 pub mod ef_back;
 pub mod ef_begin;
+pub mod ef_block;
 pub mod ef_branch;
 pub mod ef_call;
 pub mod ef_callee;

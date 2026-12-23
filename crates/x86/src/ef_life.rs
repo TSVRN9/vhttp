@@ -214,14 +214,41 @@ proof fn lemma_grown_live(b: Bk, v: Vw, id: nat, o: Obj)
 
 // ---- StorageDead ----
 
+/// The terms of a state after a storage statement were there before.
+proof fn lemma_died_in(ns: Seq<Node>, st: SSt, r: SSt, n: usize)
+    requires died(st, r, n), st_in(ns, st),
+    ensures st_in(ns, r),
+{
+    assert forall|i: int| 0 <= i < r.obs@.len() implies cks_in(ns, (#[trigger] r.obs@[i]).cs@) by { assert(cks_in(ns, st.obs@[i].cs@)); }
+}
+
+proof fn lemma_anew_in(ns: Seq<Node>, st: SSt, r: SSt, n: usize, z: usize)
+    requires anew(st, n, z, r), st_in(ns, st),
+    ensures st_in(ns, r),
+{
+    let (w, h) = (st.frs@.len() - 1, st.obs@.len() as int);
+    assert forall|i: int| 0 <= i < r.frs@.len() implies fr_in(ns, #[trigger] r.frs@[i]) by {
+        assert(fr_in(ns, st.frs@[i]));
+        if i < w { assert(r.frs@.drop_last()[i] == st.frs@.drop_last()[i]); } else {
+            let (a, g) = (st.frs@[w], r.frs@[w]);
+            assert forall|l: int| 0 <= l < g.locs@.len() implies ((#[trigger] g.locs@[l]) matches LK::Pub(t) ==> t < ns.len()) by { if l != n { assert(g.locs@[l] == a.locs@[l]); } }
+        }
+    }
+    assert forall|i: int| 0 <= i < r.obs@.len() implies cks_in(ns, (#[trigger] r.obs@[i]).cs@) by {
+        if i < h { assert(cks_in(ns, st.obs@[i].cs@)); assert(r.obs@.take(h)[i] == r.obs@[i]); }
+    }
+}
+
 /// `StorageDead`.
 pub fn st_dead(st: SSt, n: usize) -> (o: Option<SSt>)
     ensures o matches Some(r) ==> forall|w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>| #[trigger] stmt_goes(w, bd, StatementKind::StorageDead(n), ns, f0, st, ns, f0, r),
+        o matches Some(r) ==> forall|ns: Seq<Node>| #[trigger] st_in(ns, st) ==> st_in(ns, r),
 {
     let ghost s0 = st;
     assert(st.obs@.len() <= usize::MAX) by { let l = st.obs.len(); }
     let r = match dead(st, n) { Some(r) => r, None => return None };
-    proof { assert forall|w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>| #[trigger] stmt_goes(w, bd, StatementKind::StorageDead(n), ns, f0, s0, ns, f0, r) by { thm_st_dead(w, bd, ns, f0, s0, r, n); } }
+    proof { assert forall|w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>| #[trigger] stmt_goes(w, bd, StatementKind::StorageDead(n), ns, f0, s0, ns, f0, r) by { thm_st_dead(w, bd, ns, f0, s0, r, n); }
+        assert forall|ns: Seq<Node>| #[trigger] st_in(ns, s0) implies st_in(ns, r) by { lemma_died_in(ns, s0, r, n); } }
     Some(r)
 }
 
@@ -293,6 +320,7 @@ proof fn lemma_dead_did(w: Side, bd: Body, p: Pt, n: usize)
 pub fn st_live(c: &Dump, bd: &Body, st: SSt, n: usize) -> (o: Option<SSt>)
     requires cx_ok(*c),
     ensures o matches Some(r) ==> forall|w: Side, ns: Seq<Node>, f0: Seq<Fact>| w.m == *c.m ==> #[trigger] stmt_goes(w, *bd, StatementKind::StorageLive(n), ns, f0, st, ns, f0, r),
+        o matches Some(r) ==> forall|ns: Seq<Node>| #[trigger] st_in(ns, st) ==> st_in(ns, r),
 {
     let ghost s0 = st;
     assert(st.obs@.len() <= usize::MAX) by { let l = st.obs.len(); }
@@ -304,6 +332,7 @@ pub fn st_live(c: &Dump, bd: &Body, st: SSt, n: usize) -> (o: Option<SSt>)
         assert forall|w: Side, ns: Seq<Node>, f0: Seq<Fact>| w.m == *c.m implies #[trigger] stmt_goes(w, *bd, StatementKind::StorageLive(n), ns, f0, s0, ns, f0, r) by {
             thm_st_live(w, *bd, ns, f0, s0, r, n, z, al as nat);
         }
+        assert forall|ns: Seq<Node>| #[trigger] st_in(ns, s0) implies st_in(ns, r) by { lemma_anew_in(ns, s0, r, n, z); }
     }
     Some(r)
 }
