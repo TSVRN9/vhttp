@@ -400,7 +400,9 @@ fn x_empty(c: &Cx, t: Ty) -> (r: bool)
     ensures r ==> normal(*c.m, t, seq![]),
 {
     let e: Vec<XB> = Vec::new();
-    match x_tnorm(c, t, &e) { Ok(y) => { proof { assert(vbs(e@) =~= seq![] && vbs(y@) =~= seq![]); } true }, Err(_) => false }
+    let r = x_tnorm(c, t, &e);
+    proof { if let Ok(ref y) = r { assert(vbs(e@) =~= seq![] && vbs(y@) =~= seq![]); } }
+    r.is_ok()
 }
 
 /// **`tidy`, checked**, in a dump that is `fit`. `RuntimeChecks` is refused.

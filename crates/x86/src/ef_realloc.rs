@@ -245,6 +245,7 @@ pub proof fn thm_zeroed(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MS
     let x = lemma_made(kn, mem, l, s, u, t, v, w, top, n, al, k, bs, a, d);
     vstd::arithmetic::power2::lemma_pow2_pos(k);
     let mem2 = with_obj(mem, x, n as nat, al as nat, bs);
+    assert(x + n <= u64::MAX) by { reveal(room); }
     lemma_stays_made(mem, l, x, n as nat, al as nat, bs, a);
     assert forall|e: EEnv| (#[trigger] e.heap)(ctmir::sem_eff::mshape(mem), n as nat, al as nat) == Some(x) implies
         heap_alloc(e, mem, n as nat, al as nat, bs) == Ok::<(Mem, PV), Er>((mem2, obj_pv(x, mem.objs.len()))) by { lemma_mir_alloc(e, mem, x, n as nat, al as nat, bs); }
@@ -505,6 +506,7 @@ pub proof fn thm_realloc(
     lemma_given_back(kn, mem, l, mem1, l1, w, y, f, top, id, x, a, d);
     lemma_swap(mem, id, x, n2 as nat, al as nat, bs);
     let mem2 = kill(mem1, id);
+    assert(x + n2 <= u64::MAX) by { reveal(room); }
     lemma_stays_moved(mem, l, x, n2 as nat, al as nat, bs, a, id);
     assert forall|e: EEnv| block_of(e, mem, q, n as nat, al as nat) == Ok::<nat, Er>(id) && (#[trigger] e.heap)(ctmir::sem_eff::mshape(kill(mem, id)), n2 as nat, al as nat) == Some(x) implies
         realloc(e, mem, q, n as nat, al as nat, n2 as nat) == Ok::<(Mem, PV), Er>((mem2, obj_pv(x, m2))) by {

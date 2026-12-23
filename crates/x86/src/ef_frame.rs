@@ -38,13 +38,21 @@ pub open spec fn in_slot(o: Obj, q: nat) -> bool { BASE + q * SLOT <= o.addr && 
 pub open spec fn is_local(mem: Mem, f: nat, all: Seq<nat>, k: nat, i: int) -> bool { 0 <= i < all.len() && all[i] == k && in_slot(mem.objs[k as int], (f + i) as nat) }
 
 /// Where every live object that is no block of the allocator lies: one of the first `f`, in its own stretch or below all; any other is one of the locals
-/// `all`, in that local's stretch.
+/// `all`, in that local's stretch. The memory is `firm`.
 pub open spec fn laid(mem: Mem, l: Lie, f: nat, all: Seq<nat>) -> bool {
     &&& f <= mem.objs.len() && f + all.len() <= MOST && forall|k: nat| #[trigger] is_block(mem, l, k) ==> l.heap
     &&& forall|i: int| 0 <= i < all.len() ==> f <= (#[trigger] all[i]) < mem.objs.len() && mem.objs[all[i] as int].kind is Stack
     &&& forall|k: nat| k < mem.objs.len() && (#[trigger] mem.objs[k as int]).live && !is_block(mem, l, k) ==>
         if k < f { in_slot(mem.objs[k as int], k) || mem.objs[k as int].addr + mem.objs[k as int].size <= BASE } else { exists|i: int| #[trigger] is_local(mem, f, all, k, i) }
+    &&& firm(mem)
 }
+
+/// Every object is `hale`.
+#[verifier::opaque]
+pub open spec fn firm(mem: Mem) -> bool { forall|k: int| 0 <= k < mem.objs.len() ==> hale(#[trigger] mem.objs[k]) }
+
+/// A live object, and a local dead or not, has an address, and ends where addresses do at the latest.
+pub open spec fn hale(o: Obj) -> bool { o.live || o.kind is Stack ==> 0 < o.addr && o.addr + o.size <= u64::MAX }
 
 /// The memories are related, and MIR's is laid out so.
 pub open spec fn rel(kn: Known, mem: Mem, l: Lie, s: MState, f: nat, all: Seq<nat>) -> bool { mem_rep(kn, mem, l, s) && whole_objs(mem) && laid(mem, l, f, all) }
@@ -59,7 +67,7 @@ pub open spec fn addr_in(q: nat, r: nat) -> nat { BASE + q * SLOT + r }
 
 // ---- arithmetic ----
 
-proof fn lemma_slot_end(q: nat)
+pub proof fn lemma_slot_end(q: nat)
     requires q < MOST,
     ensures q * SLOT + SLOT <= 0x1000_0000_0000_0000,
 {
@@ -150,6 +158,8 @@ proof fn lemma_laid_push(mem: Mem, l: Lie, f: nat, all: Seq<nat>, mem2: Mem, o: 
     requires laid(mem, l, f, all), mem2.objs == mem.objs.push(o), f + all.len() < MOST, o.kind is Stack, in_slot(o, f + all.len()),
     ensures laid(mem2, l, f, all.push(mem.objs.len())),
 {
+    lemma_slot_end(f + all.len());
+    assert(firm(mem2)) by { reveal(firm); assert forall|k: int| 0 <= k < mem2.objs.len() implies hale(#[trigger] mem2.objs[k]) by { if k < mem.objs.len() { assert(hale(mem.objs[k])); } } }
     let (z, all2) = (mem.objs.len(), all.push(mem.objs.len()));
     assert forall|k: nat| #[trigger] is_block(mem2, l, k) implies l.heap by { assert(is_block(mem, l, k)); }
     assert forall|i: int| 0 <= i < all2.len() implies f <= (#[trigger] all2[i]) < mem2.objs.len() && mem2.objs[all2[i] as int].kind is Stack by { if i < all.len() { assert(all2[i] == all[i]); } }
@@ -258,6 +268,7 @@ proof fn lemma_laid_less(mem: Mem, l: Lie, f: nat, all: Seq<nat>, mem2: Mem)
         forall|k: int| 0 <= k < mem.objs.len() ==> { let (o, u) = (mem.objs[k], #[trigger] mem2.objs[k]); u.addr == o.addr && u.size == o.size && u.kind == o.kind && u.align == o.align && (u.live ==> o.live) },
     ensures laid(mem2, l, f, all),
 {
+    assert(firm(mem2)) by { reveal(firm); assert forall|k: int| 0 <= k < mem2.objs.len() implies hale(#[trigger] mem2.objs[k]) by { if k < mem.objs.len() { assert(hale(mem.objs[k])); } } }
     assert forall|k: nat| #[trigger] is_block(mem2, l, k) implies l.heap by { assert(is_block(mem, l, k)); }
     assert forall|k: nat| k < mem2.objs.len() && (#[trigger] mem2.objs[k as int]).live && !is_block(mem2, l, k) implies
         if k < f { in_slot(mem2.objs[k as int], k) || mem2.objs[k as int].addr + mem2.objs[k as int].size <= BASE } else { exists|i: int| #[trigger] is_local(mem2, f, all, k, i) } by {
@@ -338,6 +349,8 @@ proof fn lemma_laid_again(mem: Mem, l: Lie, f: nat, all: Seq<nat>, mem2: Mem, o:
     requires laid(mem, l, f, all), 0 <= i < all.len(), !mem.objs[all[i] as int].live, mem2.objs == mem.objs.push(o), o.kind is Stack, in_slot(o, (f + i) as nat),
     ensures laid(mem2, l, f, all.update(i, mem.objs.len())),
 {
+    lemma_slot_end((f + i) as nat);
+    assert(firm(mem2)) by { reveal(firm); assert forall|k: int| 0 <= k < mem2.objs.len() implies hale(#[trigger] mem2.objs[k]) by { if k < mem.objs.len() { assert(hale(mem.objs[k])); } } }
     let (z, all2) = (mem.objs.len(), all.update(i, mem.objs.len()));
     assert forall|k: nat| #[trigger] is_block(mem2, l, k) implies l.heap by { assert(is_block(mem, l, k)); }
     assert forall|j: int| 0 <= j < all2.len() implies f <= (#[trigger] all2[j]) < mem2.objs.len() && mem2.objs[all2[j] as int].kind is Stack by { if j != i { assert(all2[j] == all[j]); } }
@@ -385,8 +398,10 @@ pub proof fn thm_laid(mem: Mem, l: Lie, f: nat, all: Seq<nat>, mem2: Mem, l2: Li
         forall|k: int| 0 <= k < mem.objs.len() ==> { let (o, u) = (mem.objs[k], #[trigger] mem2.objs[k]); u.addr == o.addr && u.size == o.size && u.kind == o.kind && (u.live ==> o.live) },
         forall|k: nat| k < mem.objs.len() && #[trigger] is_block(mem, l, k) && mem2.objs[k as int].live ==> is_block(mem2, l2, k),
         forall|k: nat| mem.objs.len() <= k < mem2.objs.len() && (#[trigger] mem2.objs[k as int]).live ==> is_block(mem2, l2, k), forall|k: nat| #[trigger] is_block(mem2, l2, k) ==> l2.heap,
+        forall|k: int| mem.objs.len() <= k < mem2.objs.len() ==> hale(#[trigger] mem2.objs[k]),
     ensures laid(mem2, l2, f, all),
 {
+    assert(firm(mem2)) by { reveal(firm); assert forall|k: int| 0 <= k < mem2.objs.len() implies hale(#[trigger] mem2.objs[k]) by { if k < mem.objs.len() { assert(hale(mem.objs[k])); } } }
     assert forall|k: nat| k < mem2.objs.len() && (#[trigger] mem2.objs[k as int]).live && !is_block(mem2, l2, k) implies
         if k < f { in_slot(mem2.objs[k as int], k) || mem2.objs[k as int].addr + mem2.objs[k as int].size <= BASE } else { exists|i: int| #[trigger] is_local(mem2, f, all, k, i) } by {
         assert(k < mem.objs.len() && mem.objs[k as int].live && !is_block(mem, l, k));

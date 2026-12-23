@@ -1,5 +1,7 @@
 //! **Arriving at a cut** (docs/x86/calls.md §2.4): a piece ends where the state that it came to is that of a cut, over the cut's variables. What the piece has done to memory is
 //! then the memory of the next one: the machine's writes are in it, and MIR's writes to seen objects must be the same ones (`logs`).
+#[cfg(verus_keep_ghost)]
+use crate::ef_place::lemma_owned;
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
 use crate::abi::ctx_of;
@@ -465,7 +467,7 @@ pub proof fn lemma_obs_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: R
 
 /// MIR's half.
 proof fn lemma_mir_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt)
-    requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p),
+    requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p), pinned(next(t, c, ns, ids, b, v, p)),
     ensures mir_ok(c.a.ns@, c.st, next(t, c, ns, ids, b, v, p), v_next(v, ps), p), facts_ok(c.a.ns@, next(t, c, ns, ids, b, v, p).q, c.facts@),
 {
     let (b2, v2, cs, q3) = (next(t, c, ns, ids, b, v, p), v_next(v, ps), c.a.ns@, vars_at(ns, b.q, ids));
@@ -480,7 +482,7 @@ proof fn lemma_mir_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
         lemma_fr_next(v, ps, cs, b2.q, q3, c.st.frs@[i], ns, b.q, st.frs@[i], p.c.stk[b.low.len() + i]);
     }
     assert(st_ok(cx_of(b2, v2), cs, b2.q, c.st, p.c));
-    assert(calm(b2, v2)) by { assert forall|i: int| 0 <= i < v2.ob.len() implies v2.ob[i] >= b2.since && v2.ob[i] == v.ob[ps[i] as int] by {} }
+    assert(calm(b2, v2)) by { lemma_owned(v, v2); assert forall|i: int| 0 <= i < v2.ob.len() implies v2.ob[i] >= b2.since && v2.ob[i] == v.ob[ps[i] as int] by {} }
     assert(reach(b2, v2));
 }
 
@@ -561,8 +563,9 @@ pub proof fn thm_arrive(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     let (b2, f) = (next(t, c, ns, ids, b, v, p), c.f as nat);
     let hs = t.funs[f as int].hs@;
     lemma_mac_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
-    lemma_mir_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     lemma_foot_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
+    lemma_pinned(w, t.funs[c.f as int].g, c.a.ns@, c.m, b2, p);
+    lemma_mir_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     assert(c.f < t.funs.len() && ids.len() == c.nv) by { reveal(joins); }
     let (acts, stk) = choose|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts);
     assert(starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts)) by { reveal(begun); }

@@ -99,7 +99,7 @@ pub proof fn lemma_idle(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, k: Sta
 }
 
 /// `Assume` is undefined unless its operand is 1.
-pub proof fn lemma_took_on(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, d: Operand)
+pub proof fn lemma_hint(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, d: Operand)
     ensures stmt(m, e, b, mem, fr, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d))) == match oper(m, e, b, mem, fr, d) {
         Ok(v) => if int_val(v.bs) == Ok::<u128, Er>(1) { Ok::<(Mem, EFr), Er>((mem, fr)) } else { Err(Er::Ub(Uk::Unreachable)) }, Err(r) => Err(r) },
 {
@@ -146,6 +146,29 @@ pub proof fn lemma_locals_env(m: MirCrate, e: EEnv, e2: EEnv, mem: Mem, b: Body,
         lemma_locals_env(m, e, e2, mem, b, args, (n - 1) as nat);
         lemma_locals_new(m, e, mem, b, args, (n - 1) as nat);
     }
+}
+
+/// So a call ends alike in two environments that place its locals alike.
+pub proof fn lemma_call_same(m: MirCrate, e: EEnv, e2: EEnv, c: Cfg, fr: EFr, t: Tgt, dest: Option<Pl>, next: Option<nat>, b: Body, args: Seq<Seq<AB>>)
+    requires
+        !e.strict, !e2.strict, t.j < m.insts@.len(), ({ let x = m.insts@[t.j as int]; (x.kind is Item || x.kind is Shim) && x.body == Some(b) && leaf_of(x) is None && !(panics(x) && next is None) }),
+        params(m, b, t.vs) matches Ok(ps) && ps.len() == b.arg_count && b.arg_count < b.locals@.len() && param_bytes(m, b, ps, ps.len()) == Ok::<Seq<Seq<AB>>, Er>(args),
+        forall|sh: Seq<BShape>, z: nat, al: nat| c.mem.objs.len() <= sh.len() < c.mem.objs.len() + b.locals@.len() ==> #[trigger] (e.stack)(sh, z, al) == (e2.stack)(sh, z, al),
+    ensures
+        call(m, e, c, c.mem, fr, t, dest, next) == call(m, e2, c, c.mem, fr, t, dest, next),
+        call(m, e, c, c.mem, fr, t, dest, next) matches St::Go(c2) ==> (new_locals(m, e, c.mem, b, args, b.locals@.len()) matches Ok((m1, _)) && c2.mem == m1) && c2.stk.len() == c.stk.len() + 1 && c2.stk.drop_last() == c.stk.update(c.stk.len() - 1, fr),
+{
+    hide(call);
+    hide(params);
+    hide(param_bytes);
+    hide(new_locals);
+    hide(muts_of);
+    hide(leaf_of);
+    hide(panics);
+    lemma_call_body(m, e, c, c.mem, fr, t, dest, next, b, args);
+    lemma_call_body(m, e2, c, c.mem, fr, t, dest, next, b, args);
+    lemma_locals_env(m, e, e2, c.mem, b, args, b.locals@.len());
+    if let St::Go(c2) = call(m, e, c, c.mem, fr, t, dest, next) { assert(c2.stk.drop_last() =~= c.stk.update(c.stk.len() - 1, fr)); }
 }
 
 /// A call whose callee and arguments have a value.

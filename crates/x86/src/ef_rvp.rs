@@ -7,7 +7,7 @@ use crate::ef_rv::{bytes_of, int_ck, int_of};
 #[cfg(verus_keep_ghost)]
 use crate::ef_rv::{done, num_ok};
 #[cfg(verus_keep_ghost)]
-use crate::ef_place::seats;
+use crate::ef_place::{owned, seats};
 use crate::ef_state::*;
 use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
@@ -430,7 +430,7 @@ fn null_of(a: &mut Arena, cs: &Vec<Ck>, k: CK) -> (r: usize)
             assert(ck_ok(v, a0.ns@, q, cs@[0], bs));
             match k {
                 CK::Word(t) => { lemma_word_ptr(v, bs, val(a0.ns@, q, t)); },
-                CK::Own { ob, off } => { reveal(seats); if dec(bs) is Some { assert(v.mem.objs[v.ob[ob as int] as int].addr > 0); } },
+                CK::Own { ob, off } => { reveal(seats); reveal(owned); if dec(bs) is Some { assert(v.mem.objs[v.ob[ob as int] as int].addr > 0); } },
                 _ => {},
             }
         }
@@ -479,6 +479,7 @@ pub enum Dw { Zero, Of(usize), Tag { off: usize, n: usize } }
 /// Where the discriminant of a value of type `t` is.
 pub fn discr_at(c: &Dump, t: Ty) -> (r: Option<Dw>)
     requires cx_ok(*c),
+    ensures r matches Some(Dw::Tag { off, n }) ==> layout(*c.m, t) matches Some(l) && l.variants is Multiple && (adt_row(*c.m, t) matches Some(row) && row.kind is Enum) && (tag_at(l) matches Some(x) && x.0 == off && x.1 == n),
 {
     let row = x_row(c, t)?;
     if !matches!(row.kind, AdtKind::Enum) { return Some(Dw::Zero); }
@@ -567,9 +568,6 @@ fn cap_of(n: usize) -> (r: Option<u128>)
     proof { reveal_with_fuel(ctmir::sem_eff_agree_b::cap, 9); }
     match n { 1 => Some(0x100), 2 => Some(0x1_0000), 4 => Some(0x1_0000_0000), 8 => Some(0x1_0000_0000_0000_0000), _ => None }
 }
-
-/// The private objects are locals or heap blocks.
-pub open spec fn owned(v: Vw) -> bool { forall|i: int| 0 <= i < v.ob.len() && (#[trigger] v.ob[i]) < v.mem.objs.len() ==> !(v.mem.objs[v.ob[i] as int].kind is Global) }
 
 /// `enum_num` for a tag that is a pointer.
 fn of_null(a: &mut Arena, c: &Dump, t: Ty, row: &Adt, lim: u128, w: &Dw, tag: &Vec<Ck>, p: CK, en: &TagEncoding, off: usize) -> (r: Option<usize>)
