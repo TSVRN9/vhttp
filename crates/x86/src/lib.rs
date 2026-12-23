@@ -107,6 +107,7 @@ pub mod ef_stir;
 pub mod ef_left;
 pub mod ef_sys;
 pub mod ef_term;
+pub mod ef_toleaf;
 pub mod ef_val;
 pub mod ef_end;
 pub mod ef_way;
