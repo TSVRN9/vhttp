@@ -865,7 +865,7 @@ pub fn serialize_long_header(
                 },
             ),
 {
-    // Every byte fact is `lemma_long_header_out`'s: the parts stay opaque here.
+    // Every byte fact is `lemma_long_header_out`'s.
     let ghost start = out@;
     let start_len = out.len();
     let initial = match ty {

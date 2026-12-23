@@ -757,7 +757,7 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
         h3s_step_receive_kp(h0, seq![None, None, None], None, 0, nn, d, path, now, rand, h1, None, f),
         f <= d.len(),
 {
-    // The walks and the pipeline stay atoms: the lemmas state what this uses of them (rlimit under other seeds).
+    // The lemmas state what this uses of the walks and the pipeline.
     let keys = seq![None::<SpecKeyPair>, None, None];
     let c0 = h0.conn;
     let o = rx_of_kp(c0, keys, None, 0, nn, d, now);

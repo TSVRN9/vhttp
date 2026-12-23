@@ -893,7 +893,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             Connection::rs_kept(*old(self), *final(self)),
     {
-        // The bound needs only `lemma_wf`; unfolded, these make a missing fact an rlimit failure.
         if !matches!(self.lc.phase(), Phase::Open) {
             proof {
                 reveal(Connection::read_same);

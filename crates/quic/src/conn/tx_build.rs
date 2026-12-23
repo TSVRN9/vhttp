@@ -321,8 +321,7 @@ impl Connection {
             }),
             final(self).tx_timers(*old(self), now),
     {
-        // `kept`'s quantifier meets every path term of `wf`: it is opened only for the two `ids`
-        // facts below, in `lemma_kept_steps` and in `lemma_path_timers`. The DCID and frame facts are the lemmas'.
+        // The DCID and frame facts are the lemmas'.
         proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
         proof {
@@ -1168,7 +1167,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        // The streams' relation passes through unopened (rlimit).
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
         let ghost s = d@.packets;
@@ -1470,8 +1468,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        // The streams' relation passes through unopened (rlimit).
-        // Passed to `lemma_added` and `lemma_none_added`, which open them (rlimit).
         proof { Connection::lemma_tx_frame_refl(*old(self)); }
         let ghost s = d@.packets;
         proof {
@@ -1566,7 +1562,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_cols(),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        // The steps' relations are composed unopened (rlimit).
         let ghost s00 = *self;
         proof {
             self.lemma_tx_same(s00, now);
