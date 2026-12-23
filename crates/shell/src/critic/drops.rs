@@ -10,7 +10,7 @@ use quic::api_spec::p4d::{integ_limit, ku_close_at};
 #[cfg(verus_keep_ghost)]
 use quic::codes::*;
 #[cfg(verus_keep_ghost)]
-use quic::datagram::SpecPlain;
+use quic::datagram::{SpecOutPacket, SpecPlain};
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -182,6 +182,42 @@ pub proof fn lemma_old_keys_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
         !broken(h, cfg, l, a, false, KEY_UPDATE_ERROR),
     ensures
         !close_ok(h, cfg, l, a, k, false, KEY_UPDATE_ERROR),
+{
+}
+
+/// Only closes, without padding.
+pub open spec fn closes_only(ps: Seq<SpecOutPacket>) -> bool {
+    &&& forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).padding == 0
+    &&& forall|i: int, j: int| #![trigger ps[i].frames[j]] 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# An endpoint SHOULD limit the rate at which it generates packets in
+//# the closing state.
+/// MM-68: `sent_allowed`'s window and burst limit are over packets that count, and no close without padding does; `ends` asks for no packet from
+/// the client either. So to a validated address a server may repeat its close without end and unprompted.
+pub proof fn lemma_closes_unlimited(now: u64, to: Addr, ps: Seq<SpecOutPacket>)
+    requires
+        closes_only(ps),
+    ensures
+        forall|i: int| 0 <= i < ps.len() ==> !(#[trigger] pkt_of(now, to, ps[i])).counts,
+        forall|i: int| 0 <= i < ps.len() ==> !eliciting((#[trigger] ps[i]).frames),
+{
+    assert forall|i: int| 0 <= i < ps.len() implies !eliciting((#[trigger] ps[i]).frames) by {
+        assert forall|j: int| 0 <= j < ps[i].frames.len() implies ps[i].frames[j] is ConnectionClose by {}
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
+//# Recipients of unknown stream types MUST
+//# either abort reading of the stream or discard incoming data without
+//# further processing.
+/// MM-69, too strict: only the second choice is allowed, for no STOP_SENDING may name a client's unidirectional stream.
+pub proof fn lemma_unknown_stream_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, id: u64, c: u64)
+    requires
+        id % 4 == 2,
+    ensures
+        !frame_ok(h, cfg, l, a, s, PacketKind::OneRtt, pn, to, SpecFrame::StopSending { stream_id: id, error_code: c }),
 {
 }
 

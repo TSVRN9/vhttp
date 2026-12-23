@@ -63,6 +63,12 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         && !broken(h, cfg, l, a, false, quic::codes::KEY_UPDATE_ERROR) {
         crate::critic::drops::lemma_old_keys_close(h, cfg, l, a, p.kind, at.0, p.pn as nat, at.1, crate::critic::get::run::plain(p));
     }
+    if crate::critic::drops::closes_only(Seq::empty().push(p)) {
+        crate::critic::drops::lemma_closes_unlimited(n.0, to, Seq::empty().push(p));
+    }
+    if n.1 % 4 == 2 {
+        crate::critic::drops::lemma_unknown_stream_kept(h, cfg, l, a, frames_out(h, a), p.pn, to, n.1, n.0);
+    }
     crate::critic::acts::lemma_act_findings(h, cfg, l, l.acts[0], at.0, Seq::empty().push(p), Seq::empty().push(0));
 }
 
