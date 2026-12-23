@@ -97,6 +97,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 49. **When premises are cheap apart and dear together, let the callee hand them over closed.** When: `assume(false)` after each `requires` of a lemma alone shows 1% each and the
     call 30%. Move: one `#[verifier::opaque]` spec fn of them, ensured by the exec callee that makes them and required by the lemma. `quic::Connection::commit_record_b` 64% to 53% in dev
     (7.0M on seed 3 before). What failed first: the lemma calls scoped in an `assert .. by` 67%, `spinoff_prover` no change, the premises asserted one by one 84%.
+50. **After a join, look for what each side put first in a body.** Two parents that each added a cheap fact to one fn leave both in scope. `quictls::pump_run` 7.13M to 5.49M (seed 0,
+    whole crate) with one parent's `lemma_wf` call scoped in an `assert .. by`. And a fn that passed on both sides can run out on one seed in the join alone (`shell::outs::lemma_told_sent`,
+    seed 2; `critic::random::lemma_clocked_datagram`, 8.43M on seed 4 only): seed 0 of the joined crate says nothing of them.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
