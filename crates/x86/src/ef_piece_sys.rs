@@ -154,7 +154,7 @@ pub open spec fn undefined_sys(w: Side, a: Mid, t: Tgt, rt: Ty) -> bool {
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_is_sys(m: ctmir::mir::MirCrate, e: EEnv, mem: Mem, io: ctmir::sem_eff::Io, g: Option<ctmir::mir::GenericArgs>, vs: Seq<EV>, rt: Ty)
+pub proof fn lemma_is_sys(m: ctmir::mir::MirCrate, e: EEnv, mem: Mem, io: ctmir::sem_eff::Io, g: Option<ctmir::mir::GenericArgs>, vs: Seq<EV>, rt: Ty)
     requires vs.len() == 7,
     ensures leaf(m, e, mem, io, Leaf::Syscall, g, vs, rt) == es::sys_leaf(e, mem, io, vs),
 {
@@ -409,7 +409,7 @@ proof fn lemma_sys_by(e: EEnv, f: EEnv, mem: Mem, io: ctmir::sem_eff::Io, vs: Se
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_undefined(w: Side, a: Mid, t: Tgt, rt: Ty, nr: nat, v: Seq<nat>)
+pub proof fn lemma_undefined(w: Side, a: Mid, t: Tgt, rt: Ty, nr: nat, v: Seq<nat>)
     requires asked(t.vs, nr, v), nr != es::nr_mmap(), es::scall(a.mem, nr, v) is None || !es::named(a.mem, nr, v, t.vs),
     ensures undefined_sys(w, a, t, rt),
 {

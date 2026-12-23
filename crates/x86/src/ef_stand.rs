@@ -142,6 +142,7 @@ proof fn lemma_same_mem(we: We, b: Bk, v: Vw, p: Pt)
 pub proof fn thm_stand(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt)
     requires at(t, we, w, c0, b, v, p), fresh(b, v, p), comes_back(t, c0, c1, k, need), k % 16 == 0,
     ensures enters_leaf(we, w, need, b, v, p), p.s.rip == wrap(we.base + c0.m.pc), p.s.gpr[4] == b.lay.rsp - k, shapes(t.funs[c0.f as int], c0, c1, k, need),
+        k >= 16 ==> p.s.gpr[4] + 16 <= u64::MAX && crate::state::mapped(p.s, p.s.gpr[4], 16),
 {
     hide(at);
     hide(mem_rep);
@@ -155,6 +156,9 @@ pub proof fn thm_stand(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need
     crate::tv_callee::lemma_loaded_same(we.img, we.base, b.s0, p.s);
     let r = p.s.gpr[4];
     assert forall|x: u64| r - need <= x < r + 8 implies #[trigger] p.s.mem.dom().contains(x) && p.s.wr.contains(x) by { assert(b.s0.wr.contains(x)); }
+    if k >= 16 {
+        assert forall|i: int| 0 <= i < 16 implies p.s.mem.dom().contains(#[trigger] wrap(r + i)) by { let x = wrap(r + i); assert(x == r + i); assert(b.s0.wr.contains(x)); }
+    }
 }
 
 } // verus!
