@@ -869,6 +869,51 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             }
             return r;
         }
+        self.retry_go(p, Ghost(d), from, now, rnd, io, Tracked(b))
+    }
+
+    /// `retry` once the draw is good: the Retry built and sent.
+    fn retry_go<I: Io>(
+        &mut self,
+        p: &InitialParts,
+        Ghost(d): Ghost<Seq<u8>>,
+        from: Addr,
+        now: u64,
+        rnd: &[u8; RAND_POOL],
+        io: &mut I,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: UnitOut)
+        requires
+            old(self).inv(),
+            route_spec(old(self).v@.route, d) == quic::route::SpecRoute::NewInitial,
+            d.len() <= MAX_RECV,
+            initial_of(d) == Some((p.dcid@, p.scid@, p.token@)),
+            p.dcid@.len() <= 20 && p.scid@.len() <= 20,
+            !old(self).stop,
+            initial_adm(old(self).v@, d, from, now) is Retry,
+            fresh_pool(rnd@, old(self).v@.route, draw_od(old(self).v@.route, d)),
+            old(b).n() >= quic::api::cost::x_conn(256) + 0x100,
+        ensures
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
+                final(self).v@.hist,
+            ),
+            final(self).inv(),
+            dispatch_ok(old(self).v@, d, from, now, rand_of(rnd@), r.2@[0]),
+            admitted_ok(old(self).v@, r.2@[0]),
+            unit_end(old(self).v@, r, final(self).v@),
+            dgram_end(old(self).v@, now, r, final(self).v@, rnd@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
+            old(b).n() - final(b).n() <= quic::api::cost::x_conn(256) + 0x100,
+    {
+        let ghost v0 = self.v@;
+        let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
+        proof {
+            assert(recv.take(v0.hist.len() as int) =~= v0.hist);
+            lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d });
+            self.route.lemma_wf();
+        }
         let scid = slice_subrange(array_as_slice(rnd), 0, 8);
         let ghost rs = rand_of(rnd@);
         proof {
