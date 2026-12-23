@@ -10,7 +10,15 @@ use h3::api_spec::h3_refused::{rfc_h3_abort, rfc_h3_close, RfcH3Trace};
 #[cfg(verus_keep_ghost)]
 use h3::conn::spec_control::{ctrl_preamble, goaway_frames, nonincreasing};
 #[cfg(verus_keep_ghost)]
-use h3::conn::spec_responses::response_wire;
+use h3::api_spec::h3_refused::rfc_seen;
+#[cfg(verus_keep_ghost)]
+use h3::conn::events_fs;
+#[cfg(verus_keep_ghost)]
+use h3::conn::spec_responses::{fields_size, fits_peer, resp_fields, response_wire};
+#[cfg(verus_keep_ghost)]
+use h3::uni::{kind_of_bytes, rfc_uni_stream};
+#[allow(unused_imports)]
+use h3::uni::UniKind;
 #[allow(unused_imports)]
 use h3::message::SpecResponse;
 #[allow(unused_imports)]
@@ -67,14 +75,55 @@ pub open spec fn owed_reply(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: u64) -
     }
 }
 
+/// The response to the request on stream `id` was written.
+pub open spec fn was_replied(a: Seq<Act>, id: u64) -> bool {
+    exists|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id })
+}
+
 /// A: what stream `id` may hold. A request stream holds the one response its request has; stream 3 is our control stream; we
 /// open no other.
 pub open spec fn answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     l.out.contains_key(id) && if id % 4 == 0 {
-        owed_reply(h, cfg, a, id) matches Some(r) && response_wire(l.out[id], r)
+        was_replied(a, id) && (owed_reply(h, cfg, a, id) matches Some(r) && response_wire(l.out[id], r))
     } else {
         id == 3 && exists|gs: Seq<u64>| #[trigger] nonincreasing(gs) && l.out[3] == ctrl_preamble() + goaway_frames(gs)
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+//# The GOAWAY
+//# frame contains an identifier that indicates to the receiver the range
+//# of requests or pushes that were or might be processed in this
+//# connection.
+/// Every GOAWAY names a request stream past the ones answered and past the ones read before the server was asked to stop.
+pub open spec fn goaways_ok(h: Seq<Ev>, l: Life) -> bool {
+    l.out.contains_key(3) ==> forall|gs: Seq<u64>, i: int, id: u64| #![trigger goaway_frames(gs), gs[i], l.out.contains_key(id)]
+        l.out[3] == ctrl_preamble() + goaway_frames(gs) && 0 <= i < gs.len() ==> gs[i] % 4 == 0 && (id % 4 == 0 && (l.out.contains_key(id)
+            || read_before_stop(h, l.acts, id)) ==> id < gs[i])
+}
+
+/// HTTP/3 had read request stream `id` at a clock read before which nobody had asked the server to stop.
+pub open spec fn read_before_stop(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    exists|n: int| 0 <= n <= a.len() && (last_tick(#[trigger] a.take(n)) matches Some(t) && !stopped(h, t)) && h3_read(a.take(n), id).0 > 0
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
+//# An implementation that
+//# has received this parameter SHOULD NOT send an HTTP message header
+//# that exceeds the indicated size, as the peer will likely refuse to
+//# process it.
+/// The client's SETTINGS, as HTTP/3 has read them, allow no header section as large as the response to request `id` has. The
+/// request is then cancelled (`frame_ok`, `owes_reset`).
+pub open spec fn over_their_limit(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    let t = h3_seen(h, l, a);
+    owed_reply(h, cfg, a, id) matches Some(r) && exists|y: u64| #[trigger] t.uni.contains_key(y) && kind_of_bytes(t.uni[y]) is Control
+        && !fits_peer(events_fs(rfc_uni_stream(t.uni[y], false, rfc_seen(t, y)).0, None), fields_size(resp_fields(r)))
+}
+
+/// A GOAWAY we sent says that request `id`, or a later one HTTP/3 has read of, is not processed (RFC 9114 §5.2).
+pub open spec fn turned_away(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
+    let gs = h3_seen(h, l, a).goaways;
+    gs.len() > 0 && id >= gs.last()
 }
 
 /// The GOAWAY identifiers our control stream has carried up to `n` bytes.

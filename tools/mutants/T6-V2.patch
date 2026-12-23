@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/recv_stream.rs b/crates/quic/src/recv_stream.rs
-index eaf2b1b..16455fa 100644
+index ed75f6368..51338dfd7 100644
 --- a/crates/quic/src/recv_stream.rs
 +++ b/crates/quic/src/recv_stream.rs
-@@ -539,7 +539,7 @@ pub open spec fn credit_after(t: Seq<SpecRecvIn>, end: nat, fin: bool) -> nat {
+@@ -548,7 +548,7 @@ pub open spec fn credit_after(t: Seq<SpecRecvIn>, end: nat, fin: bool) -> nat {
  #[verifier::opaque]
  pub open spec fn final_size_trigger(t: Seq<SpecRecvIn>, end: nat, fin: bool) -> bool {
      ||| rfc_final_size(t) is Some && end > rfc_final_size(t)->0

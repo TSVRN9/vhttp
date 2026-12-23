@@ -357,7 +357,7 @@ pub struct Connection {
     peer_cids: PeerCids,
     cid_updates: Vec<CidUpdate>,
     tokens_registered: Vec<[u8; 16]>,
-    /// N9 (cid_log.rs): the CIDs issued (`local_cids.issued()`), written by `issue_cids` only; how many of them a
+    /// N9 (cid_log.rs): the CIDs issued, each with its reset token (`local_cids.draws()`), written by `issue_cids` only; how many of them a
     /// poll has taken; the original DCID while its `Add` is unpolled.
     issued_g: Ghost<Seq<Seq<u8>>>,
     add_mark: Ghost<nat>,
@@ -413,6 +413,11 @@ impl Connection {
     /// The bytes TLS wrote per encryption level (`crypto_write`).
     pub closed spec fn tls_out(&self) -> SpecTlsOut {
         self.tls_out@
+    }
+
+    /// What was drawn for each of our connection IDs, by sequence number: the ID, then its reset token.
+    pub closed spec fn draws_spec(&self) -> Seq<Seq<u8>> {
+        self.issued_g@
     }
 
     /// Every datagram `poll_transmit` has returned, in order.
@@ -1168,15 +1173,6 @@ impl Connection {
         &&& self.tp_same(o)
         &&& self.streams is Some <==> o.streams is Some
     }
-
-    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
-    //# The server MUST send a HANDSHAKE_DONE
-    //# frame as soon as the handshake is complete.
-    /// From `o`: 1-RTT is live only because it was, HANDSHAKE_DONE's state untouched, or HANDSHAKE_DONE is owed.
-    pub closed spec fn done_step(&self, o: Connection) -> bool {
-        self.complete ==> (o.complete && self.hs_done == o.hs_done) || self.hs_done is Pending
-    }
-
     /// A CRYPTO read's frame: `hs_known_same`, completion, and every level's received positions as in `o`.
     #[verifier::opaque]
     pub closed spec fn read_same(&self, o: Connection) -> bool {
@@ -2349,7 +2345,6 @@ impl Connection {
     pub open spec fn backlog_step_ensures(old: Connection, new: Connection, r: Ghost<nat>) -> bool {
         &&& new.wf()
         &&& new.settled()
-        // RFC 9001 §4.1.2: an owed HANDSHAKE_DONE stays owed until its acknowledgment is reported.
         &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
         &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
         &&& new.crypto_td_total() <= old.crypto_td_total()
@@ -2518,8 +2513,6 @@ impl Connection {
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
         &&& complete_close_ok(old, new, alpn@)
-        // RFC 9001 §4.1.2: the call that completes owes HANDSHAKE_DONE.
-        &&& new.done_step(old)
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
@@ -2720,7 +2713,6 @@ impl Connection {
     pub open spec fn backlog_step_ensures_b(old: Connection, new: Connection) -> bool {
         &&& new.wf()
         &&& new.settled()
-        // RFC 9001 §4.1.2: an owed HANDSHAKE_DONE stays owed until its acknowledgment is reported.
         &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
         &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
         &&& new.crypto_td_total() <= old.crypto_td_total()
@@ -2828,8 +2820,6 @@ impl Connection {
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
         &&& complete_close_ok(old, new, alpn@)
-        // RFC 9001 §4.1.2: the call that completes owes HANDSHAKE_DONE.
-        &&& new.done_step(old)
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()

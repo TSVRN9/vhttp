@@ -156,7 +156,7 @@ impl Connection {
     pub(super) open(super) spec fn admits(o: Connection, p: SpecPlain) -> bool {
         &&& o.live(p.kind)
         &&& !o.recv(p.kind).received_pns().contains(p.pn)
-        &&& p.dcid == o.odcid_spec() || o.issued_g@.contains(p.dcid)
+        &&& p.dcid == o.odcid_spec() || cids_of(o.issued_g@).contains(p.dcid)
     }
 
     /// The error `e` handed over with the datagram, code and header, of a packet that authenticated and could have been
@@ -164,7 +164,7 @@ impl Connection {
     pub open(super) spec fn refused_new(&self, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain) -> bool {
         &&& o.live(h.kind)
         &&& !o.recv(h.kind).received_pns().contains(h.pn)
-        &&& h.dcid == o.odcid_spec() || self.issued_g@.contains(h.dcid)
+        &&& h.dcid == o.odcid_spec() || cids_of(self.issued_g@).contains(h.dcid)
         &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind == h.kind && ps[i].pn == h.pn)
     }
 
@@ -191,7 +191,7 @@ impl Connection {
             && self.closed_for(o, ps, took, e, c))
         &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> o.live(ps[i].kind) && !o.recv(ps[i].kind).received_pns().contains(
             ps[i].pn,
-        ) && (ps[i].dcid == o.odcid_spec() || self.issued_g@.contains(ps[i].dcid))
+        ) && (ps[i].dcid == o.odcid_spec() || cids_of(self.issued_g@).contains(ps[i].dcid))
         &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
             && ps[i].pn == ps[j].pn)
         &&& self.phase_spec() is Open ==> forall|k: PacketKind| carries_also(
@@ -336,6 +336,7 @@ impl Connection {
             b.out_log() == o.out_log(),
             o.wf(),
             paths_idle(o.paths, b.paths),
+            c.phase_spec() is Open ==> streams_took(o.streams, b.streams, Seq::empty()),
             b.paths.ids() == o.paths.ids(),
             forall|q: PathId| #[trigger] b.paths.state_spec(q) == o.paths.state_spec(q),
             forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == o.recv(k).received_pns(),
@@ -373,7 +374,7 @@ impl Connection {
     }
 
     pub(super) proof fn lemma_n_step(o: Connection, b: Connection, c: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, n: nat, g: nat,
-        ks: Seq<Seq<u8>>)
+        rand: Seq<u8>)
         requires
             n < ps.len(),
             b.took_n(o, path, ps, e, n),
@@ -385,7 +386,7 @@ impl Connection {
             b.hs_path == o.hs_path,
             b.amp_grew(o),
             c.amp_grew(b),
-            Connection::n9_from(b, c, ks),
+            Connection::n9_from(b, c, rand),
         ensures
             c.took_n(o, path, ps, e, n + 1),
     {
@@ -395,7 +396,7 @@ impl Connection {
         let t = choose|t: bool| #[trigger] Connection::packet_in(b, c, ps[n as int], t) && (c.phase_spec() is Open
             ==> Connection::packet_took(b, c, path, ps[n as int], t));
         Connection::lemma_live_back(o, b, g);
-        Connection::lemma_in_step(o, b, c, path, ps, took, e, t, ks);
+        Connection::lemma_in_step(o, b, c, path, ps, took, e, t, rand_cids(rand));
         if c.phase_spec() is Open {
             Connection::lemma_took_step(o, b, c, path, ps, took, t);
         }
@@ -537,6 +538,15 @@ impl Connection {
         o.recv(p.kind).lemma_wf();
         assert(o.recv(p.kind).whole());
         o.local_cids.lemma_wf();
+        let (a, c, g) = (o.local_cids.active_spec(), p.dcid@, o.issued_g@);
+        if local_has_cid(a, c) {
+            let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]).1@ == c;
+            let s = a[i].0 as int;
+            let e = o.local_cids.ever_spec()[s];
+            assert(o.local_cids.issued()[s] == c);
+            assert(g[s] == e.0@ + e.1@);
+            assert(cids_of(g)[s] =~= c);
+        }
     }
 
     /// No space's keys come back.
@@ -576,7 +586,7 @@ impl Connection {
         lemma_issued_has(b.issued_g@, c.issued_g@, ks);
         assert forall|i: int| 0 <= i < took2.len() && #[trigger] took2[i] implies o.live(ps[i].kind) && !o.recv(ps[i].kind).received_pns().contains(
             ps[i].pn,
-        ) && (ps[i].dcid == o.odcid_spec() || c.issued_g@.contains(ps[i].dcid)) by {
+        ) && (ps[i].dcid == o.odcid_spec() || cids_of(c.issued_g@).contains(ps[i].dcid)) by {
             if i < n {
                 assert(took[i]);
             } else {
@@ -684,7 +694,7 @@ impl Connection {
         reveal(Connection::dgram_in);
         assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] implies o.live(ps[i].kind) && !o.recv(ps[i].kind).received_pns().contains(
             ps[i].pn,
-        ) && (ps[i].dcid == o.odcid_spec() || c.issued_g@.contains(ps[i].dcid)) by {
+        ) && (ps[i].dcid == o.odcid_spec() || cids_of(c.issued_g@).contains(ps[i].dcid)) by {
             assert(b.live(ps[i].kind));
             assert(b.recv(ps[i].kind).received_pns() == o.recv(ps[i].kind).received_pns());
         }
@@ -701,11 +711,12 @@ proof fn lemma_issued_has(a: Seq<Seq<u8>>, b: Seq<Seq<u8>>, ks: Seq<Seq<u8>>)
     requires
         issued_from(a, b, ks),
     ensures
-        forall|c: Seq<u8>| a.contains(c) ==> #[trigger] b.contains(c),
+        forall|c: Seq<u8>| cids_of(a).contains(c) ==> #[trigger] cids_of(b).contains(c),
 {
-    assert forall|c: Seq<u8>| a.contains(c) implies #[trigger] b.contains(c) by {
-        let i = choose|i: int| 0 <= i < a.len() && a[i] == c;
-        assert(b[i] == c);
+    assert forall|c: Seq<u8>| cids_of(a).contains(c) implies #[trigger] cids_of(b).contains(c) by {
+        let i = choose|i: int| 0 <= i < a.len() && cids_of(a)[i] == c;
+        assert(b[i] == a[i]);
+        assert(cids_of(b)[i] == c);
     }
 }
 

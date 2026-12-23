@@ -21,6 +21,7 @@ pub mod request;
 pub mod settings_machine;
 pub mod uni;
 pub mod uni_tok;
+pub mod uri;
 
 // The MUSTs of RFC 9114 that do not bind this server (docs/conventions.md, "RFC annotations").
 //= https://www.rfc-editor.org/rfc/rfc9114#section-3.1

@@ -1666,6 +1666,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         crate::cost::lemma_mem_sum(self.v@, 0);
         assert(self.slots@.len() == MAX_CONNS);
         crate::cost::theorem_mem_shipped(self.v@, self.tables_mem_spec());
+        reveal(own_tp_ok);
         self.backlog.lemma_unique();
         reveal(slots_sound);
         assert forall|c: ConnId| #[trigger] self.v@.slots.contains_key(c) implies slot_sound(self.v@.slots[c].q) by {

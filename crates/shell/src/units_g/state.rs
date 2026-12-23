@@ -279,10 +279,11 @@ pub open spec fn dgram_end(old: SpecServer, now: u64, r: UnitOut, new: SpecServe
     &&& old.slots.contains_key(r.1@) ==> cids_drawn(old.route, new.route, p, N_RANGES as int)
 }
 
-/// The server's own transport parameters are ones a connection can run with: none is refused for them.
+/// The server's own transport parameters are ones a connection can run with: none is refused for them. They give each of the
+/// client's one-way streams the bytes HTTP/3 needs (`crate::master::params_ok`).
 #[verifier::opaque]
 pub open spec fn own_tp_ok(tp: TransportParams) -> bool {
-    quic::handshake::local_tp_ok(tp@)
+    quic::handshake::local_tp_ok(tp@) && tp@.initial_max_stream_data_uni >= 1024
 }
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {

@@ -243,3 +243,69 @@ fn hardening() {
     err(vec![fl(":method", ""), fl(":scheme", "https"), fl(":authority", "a"), fl(":path", "/")]);
     err(vec![fl(":method", "CONNECT"), fl(":scheme", "https"), fl(":authority", "a:1")]);
 }
+
+/// RFC 9114 §4.1.2: a `:scheme` RFC 3986 §3.1 does not allow, or an `:authority` §3.2 does not, is an invalid value.
+#[test]
+fn scheme_and_authority_grammar() {
+    let rq = |s: &str, a: &str| vec![fl(":method", "GET"), fl(":scheme", s), fl(":authority", a), fl(":path", "/")];
+    for s in ["https", "HTTP", "ftp", "a", "coap+tcp", "z39.50r", "a-b"] {
+        assert!(validate_request(&rq(s, "h")).0.is_ok(), "{s}");
+    }
+    for s in ["", "1x", "+a", "a b", "a:", "h_t", "https ", "a\u{e9}"] {
+        err(rq(s, "h"));
+    }
+    let good = [
+        "h", "h:", "h:80", "h:99999", "a.b-c_d~e", "%41%2fx", "!$&'()*+,;=", "1.2.3.4", "999.1", "[::]", "[::1]:443", "[1:2:3:4:5:6:7:8]",
+        "[1:2:3:4:5:6:7::]", "[::2:3:4:5:6:7:8]", "[1::8]", "[::ffff:1.2.3.4]", "[1:2:3:4:5:6:1.2.3.4]:1", "[ABCD::ef01]", "[v1.a:b]", "[VfF.~]",
+    ];
+    let bad = [
+        "a b", "h:xyz", "h:1:2", "h/", "h?", "h#", "h\"", "h<", "h\\", "%", "%4", "%4g", "a%", "h%2:1", "\u{e9}", "[", "[]", "]", "[::1", "::1]", "[::1]x",
+        "[::1]:x", "x[::1]", "[[::1]]", "[1:2:3:4:5:6:7]", "[1:2:3:4:5:6:7:8:9]", "[1:2:3:4:5:6:7::8]", "[1::2::3]", "[:::]", "[:1::]", "[1:]",
+        "[12345::]", "[g::]", "[::1.2.3]", "[::1.2.3.4.5]", "[::1.2.3.256]", "[::01.2.3.4]", "[::1.2.3.4:5]", "[1.2.3.4::]", "[1:2:3:4:5:6:7:1.2.3.4]",
+        "[1.2.3.4]", "[v.a]", "[v1a]", "[v1.]", "[vg.a]", "[fe80::1%25eth0]",
+    ];
+    for a in good {
+        for s in ["https", "ftp"] {
+            assert!(validate_request(&rq(s, a)).0.is_ok(), "{s} {a}");
+        }
+    }
+    for a in bad {
+        for s in ["https", "ftp"] {
+            err(rq(s, a));
+        }
+        err(vec![fl(":method", "CONNECT"), fl(":authority", &format!("{a}:1"))]);
+        err(vec![fl(":method", "GET"), fl(":scheme", "https"), fl(":path", "/"), fl("host", a)]);
+    }
+    // Userinfo is refused for http and https only.
+    for (a, ok) in [("u:p%40@h:1", true), ("@h", true), ("u@", true), ("u@v@h", false), ("u%4@h", false), ("u/@h", false), ("u@h:x", false)] {
+        assert_eq!(validate_request(&rq("ftp", a)).0.is_ok(), ok, "{a}");
+        err(rq("https", a));
+    }
+}
+
+/// The bracketed addresses it takes are those the standard library's parser takes (RFC 4291 §2.2, the same forms).
+#[test]
+fn ipv6_as_std() {
+    let parts = ["1", "ab", "0000", ":", ":", "::", "1.2.3.4", "0.0.0.0", "10.255.1", "f:f", "1:2:3", "12345"];
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut took = 0;
+    for _ in 0..200_000 {
+        let mut a = String::new();
+        let mut n = 0;
+        loop {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            a.push_str(parts[(x >> 20) as usize % parts.len()]);
+            n += 1;
+            if n == 12 || (x >> 40) % 7 == 0 {
+                break;
+            }
+        }
+        let std = a.parse::<std::net::Ipv6Addr>().is_ok();
+        let rq = vec![fl(":method", "GET"), fl(":scheme", "https"), fl(":authority", &format!("[{a}]")), fl(":path", "/")];
+        assert_eq!(validate_request(&rq).0.is_ok(), std, "{a}");
+        took += std as u32;
+    }
+    assert!(took > 1000, "{took}");
+}

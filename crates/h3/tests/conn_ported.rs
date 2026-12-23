@@ -599,6 +599,30 @@ fn empty_host_resets() {
     }
 }
 
+/// RFC 9114 §4.1.2: a `:scheme` or `:authority` RFC 3986 §3.1, §3.2 do not allow resets the stream, by the stream machine's fold,
+/// whatever the chunks.
+#[test]
+fn scheme_and_authority_grammar_resets() {
+    let rq = |s: &str, a: &str| headers(&[fl(":method", "GET"), fl(":scheme", s), fl(":authority", a), fl(":path", "/")]);
+    for (s, a) in [("1x", "h"), ("a b", "h"), ("https", "a b"), ("https", "h:xyz"), ("https", "[::1"), ("ftp", "h%4"), ("ftp", "u@h/")] {
+        for step in [1, 7, 4096] {
+            let mut c = ready(&[]);
+            let mut out = Vec::new();
+            for b in rq(s, a).chunks(step) {
+                data(&mut c, 0, b, false, &mut out);
+            }
+            assert_eq!(out.len(), 2, "{s} {a}");
+            assert!(is_reset(&out[0], 0, H3_MESSAGE_ERROR) && is_stop(&out[1], 0, H3_MESSAGE_ERROR));
+        }
+    }
+    for (s, a) in [("https", "[2001:db8::1]:8443"), ("https", "%41.example:")] {
+        let mut c = ready(&[]);
+        let mut out = Vec::new();
+        data(&mut c, 0, &rq(s, a), true, &mut out);
+        assert!(matches!(&out[0], Output::Request { .. }), "{s} {a}");
+    }
+}
+
 #[test]
 fn stream_error_resets() {
     let mut c = ready(&[]);

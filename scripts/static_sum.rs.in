@@ -11,6 +11,8 @@ use super::static_table::*;
 use crate::message::*;
 #[allow(unused_imports)]
 use crate::req_machine::*;
+#[allow(unused_imports)]
+use crate::uri::*;
 use vstd::prelude::*;
 
 verus! {
@@ -68,7 +70,7 @@ spec fn sum_auto(n: Seq<u8>, v: Seq<u8>) -> LineSum {
         pseudo: is_pseudo(n),
         value_ok: value_result(value_run(value_init(), v)),
         no_at: af_no_at(af_run(af_init(), v)),
-        af: af_form(af_run(af_init(), v)),
+        af: af_form(af_run(af_init(), v)) && uri_authority(uri_run(v)),
         trailers: lit_ok(lit_trailers(), v),
         connect: lit_ok(lit_connect(), v),
         http: lit_ci_ok(lit_http(), v),
@@ -76,6 +78,8 @@ spec fn sum_auto(n: Seq<u8>, v: Seq<u8>) -> LineSum {
         cl: cl_result(cl_run(cl_init(), v)),
         eq_prev: true,
         tok: value_tok(value_run(value_init(), v)),
+        auth: uri_authority(uri_run(v)),
+        sch: uri_scheme(uri_run(v)),
     }
 }
 
@@ -127,6 +131,7 @@ proof fn lemma_sum_auto(n: Seq<u8>, v: Seq<u8>)
     theorem_name(n);
     theorem_value(v);
     theorem_af(v);
+    theorem_uri(v);
     theorem_cl(v);
     theorem_lit(lit_method(), false, n);
     theorem_lit(lit_scheme(), false, n);
@@ -174,7 +179,7 @@ pub fn static_sum(i: u8) -> (r: LineSum)
     let r = match i {
 @EXEC@        _ => {
             assert(false);
-            LineSum { class: NC_OTHER, name_ok: false, pseudo: false, value_ok: false, no_at: false, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+            LineSum { class: NC_OTHER, name_ok: false, pseudo: false, value_ok: false, no_at: false, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
         },
     };
     proof {

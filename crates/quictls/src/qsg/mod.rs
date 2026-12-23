@@ -48,6 +48,8 @@ pub mod ops;
 pub mod out;
 /// N7 (COORD-R3).
 pub mod paths;
+pub mod reads;
+pub mod sends;
 pub mod pipe;
 pub mod pump;
 pub mod receive;

@@ -64,45 +64,58 @@ pub trait Handler {
     ;
 }
 
+// Names and values are arrays of characters, not `b".."`: Verus knows nothing of what such a literal holds, so that no proof
+// could tell `M_HEAD` from `M_GET`, or say that a request h3 decodes is a GET.
 /// The shipped response's body, header name and header value (today's `crates/server` `response()`).
 pub const RESPONSE_BODY: &'static [u8; 36] = b"hello from a verified HTTP/3 server\n";
 
-pub const CT_NAME: &'static [u8; 12] = b"content-type";
+pub const CT_NAME: &'static [u8; 12] = &[b'c', b'o', b'n', b't', b'e', b'n', b't', b'-', b't', b'y', b'p', b'e'];
 
-pub const CT_VALUE: &'static [u8; 10] = b"text/plain";
+pub const CT_VALUE: &'static [u8; 10] = &[b't', b'e', b'x', b't', b'/', b'p', b'l', b'a', b'i', b'n'];
 
 /// The methods RFC 9110 §9.3 defines, in its order. `StaticHandler` serves the first two.
-pub const M_GET: &'static [u8; 3] = b"GET";
+pub const M_GET: &'static [u8; 3] = &[b'G', b'E', b'T'];
 
-pub const M_HEAD: &'static [u8; 4] = b"HEAD";
+pub const M_HEAD: &'static [u8; 4] = &[b'H', b'E', b'A', b'D'];
 
-pub const M_POST: &'static [u8; 4] = b"POST";
+pub const M_POST: &'static [u8; 4] = &[b'P', b'O', b'S', b'T'];
 
-pub const M_PUT: &'static [u8; 3] = b"PUT";
+pub const M_PUT: &'static [u8; 3] = &[b'P', b'U', b'T'];
 
-pub const M_DELETE: &'static [u8; 6] = b"DELETE";
+pub const M_DELETE: &'static [u8; 6] = &[b'D', b'E', b'L', b'E', b'T', b'E'];
 
-pub const M_CONNECT: &'static [u8; 7] = b"CONNECT";
+pub const M_CONNECT: &'static [u8; 7] = &[b'C', b'O', b'N', b'N', b'E', b'C', b'T'];
 
-pub const M_OPTIONS: &'static [u8; 7] = b"OPTIONS";
+pub const M_OPTIONS: &'static [u8; 7] = &[b'O', b'P', b'T', b'I', b'O', b'N', b'S'];
 
-pub const M_TRACE: &'static [u8; 5] = b"TRACE";
+pub const M_TRACE: &'static [u8; 5] = &[b'T', b'R', b'A', b'C', b'E'];
 
-pub const ALLOW_NAME: &'static [u8; 5] = b"allow";
+pub const ALLOW_NAME: &'static [u8; 5] = &[b'a', b'l', b'l', b'o', b'w'];
 
 //= https://www.rfc-editor.org/rfc/rfc9110#section-5.6.1.1
 //# In any production that uses the list construct, a sender MUST NOT generate empty list elements.
 /// The methods `served_method` holds of (RFC 9110 §10.2.1: `Allow = #method`).
-pub const ALLOW_VALUE: &'static [u8; 9] = b"GET, HEAD";
+pub const ALLOW_VALUE: &'static [u8; 9] = &[b'G', b'E', b'T', b',', b' ', b'H', b'E', b'A', b'D'];
 
-pub const IF_MATCH: &'static [u8; 8] = b"if-match";
+pub const IF_MATCH: &'static [u8; 8] = &[b'i', b'f', b'-', b'm', b'a', b't', b'c', b'h'];
 
-pub const IF_NONE_MATCH: &'static [u8; 13] = b"if-none-match";
+pub const IF_NONE_MATCH: &'static [u8; 13] = &[b'i', b'f', b'-', b'n', b'o', b'n', b'e', b'-', b'm', b'a', b't', b'c', b'h'];
 
-pub const STAR: &'static [u8; 1] = b"*";
+pub const STAR: &'static [u8; 1] = &[b'*'];
 
 pub open spec fn served_method(m: Seq<u8>) -> bool {
     m == M_GET@ || m == M_HEAD@
+}
+
+/// The methods are h3's, letter for letter.
+pub proof fn lemma_methods()
+    ensures
+        M_HEAD@ == lit_head_method(),
+        M_CONNECT@ == lit_connect(),
+        M_GET@ != M_HEAD@,
+{
+    assert(M_HEAD@ =~= lit_head_method());
+    assert(M_CONNECT@ =~= lit_connect());
 }
 
 /// The methods RFC 9110 §9.3 defines (method names are case-sensitive, §9.1).

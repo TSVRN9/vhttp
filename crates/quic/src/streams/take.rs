@@ -6,6 +6,8 @@ use super::*;
 
 verus! {
 
+broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
 /// The most `on_polled_b` charges: the lookup, the entry read, the take's two descents (take the entry, put it back),
 /// then `gc`'s (its own entry read and the removal).
 pub open spec fn c_polled() -> nat {
@@ -45,6 +47,7 @@ pub open spec fn poll_step(s0: Streams, s1: Streams, e: SpecStreamEvent) -> bool
     &&& tx_kept_but(s0, s1, None)
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()
+    &&& hist_quiet(s0, s1)
 }
 
 /// `b` is `a` but for what was taken and the `StopSending` pendency: a poll changes nothing else of a receiving part.
@@ -120,6 +123,7 @@ proof fn lemma_poll_noop(s: Streams, e: SpecStreamEvent)
         poll_step(s, s, e),
 {
     s.lemma_rx_history();
+    lemma_hist_same(s, s, ISet::empty());
     s.lemma_tx_history();
     assert(stop_fresh(s, s, Seq::<SpecStreamEvent>::empty()));
 }
@@ -148,6 +152,10 @@ proof fn lemma_poll_post(s0: Streams, s2: Streams, e: SpecStreamEvent)
     ensures
         poll_step(s0, s2, e),
 {
+    assert forall|x: u64| rx_part_kept(s0.rx_spec(x), #[trigger] s2.rx_spec(x)) by {
+        assert(rx_same_but_take(s0.rx_spec(x), s2.rx_spec(x)));
+    }
+    lemma_hist_same(s0, s2, ISet::empty());
     s2.lemma_rx_history();
     s2.lemma_tx_history();
     assert(stop_fresh(s0, s2, Seq::<SpecStreamEvent>::empty()));
@@ -266,6 +274,7 @@ proof fn lemma_take_step(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, en
         s1.rx_spec(ne.id) == ne.recv->0.rfc(),
         s0.rx_spec(ne.id) == s0.entries@[i].recv->0.rfc(),
         s1.n_entries() == s0.n_entries(),
+        tops_kept(s0, s1),
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -301,6 +310,8 @@ proof fn lemma_take_step(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, en
     assert(wf_flow(t, s1.ids, s1.conn_recv, s1.conn_send, s1.conn_counted, s1.gone@, s1.tx_gone@));
     assert(wf_send_buf(t));
     lemma_take_measure(s0, s1, i, ne, k, enq, stop);
+    lemma_part_at(s0, i);
+    crate::streams::hist::lemma_tops_swap(s0, s1, i);
 }
 
 /// The take's credit fits the connection's limit: what is returned is at most what was counted.
@@ -368,6 +379,7 @@ spec fn take_post(s0: Streams, s1: Streams, i: int, ne: Entry, stop: bool) -> bo
     &&& s1 == (Streams { entries: s1.entries, rtr: s1.rtr, conn_recv: s1.conn_recv, q: s1.q, ..s0 })
     &&& s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec()
     &&& s1.measure() <= s0.measure()
+    &&& tops_kept(s0, s1)
     &&& forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j)
     &&& s1.entries@.len() == s0.entries@.len()
     &&& s1.entries@[i].id == s0.entries@[i].id
@@ -395,6 +407,7 @@ proof fn lemma_take_facts(s0: Streams, s1: Streams, s2: Streams, e: SpecStreamEv
         s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec(),
         s1 == (Streams { entries: s1.entries, rtr: s1.rtr, conn_recv: s1.conn_recv, q: s1.q, ..s0 }),
         s1.measure() <= s0.measure(),
+        tops_kept(s0, s1),
         forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
         s2.same_traces(s1),
         s2.resets == s1.resets,
@@ -755,6 +768,7 @@ pub open spec fn poll_steps(s0: Streams, s1: Streams, q: Seq<SpecStreamEvent>) -
     &&& tx_kept_but(s0, s1, None)
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()
+    &&& hist_quiet(s0, s1)
 }
 
 /// No event taken: a `poll_steps` of none.
@@ -768,6 +782,7 @@ pub proof fn lemma_poll_steps_refl(s: Streams)
     s.lemma_rx_history();
     s.lemma_tx_history();
     lemma_stop_count_none(e);
+    lemma_hist_same(s, s, ISet::empty());
     assert forall|x: u64| #[trigger] s.rx_spec(x).taken == nmin(
         s.rx_spec(x).taken + rx_of(e, x).len(),
         s.rx_spec(x).events.len(),
@@ -812,6 +827,7 @@ pub proof fn lemma_poll_steps_push(s0: Streams, s1: Streams, s2: Streams, q: Seq
     }
     let n = Seq::<SpecStreamEvent>::empty();
     lemma_send_trans(s0, s1, s2, n, n, None, None);
+    lemma_hist_quiet_trans(s0, s1, s2);
     assert(n + n =~= n);
     assert forall|x: u64| #[trigger] s2.is_removed(x) implies s0.is_removed(x) || s0.is_released(x) by {
         if !s1.is_removed(x) {

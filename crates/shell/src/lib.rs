@@ -8,8 +8,10 @@
 #![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
 #![register_tool(ct)]
 pub mod backlog;
+pub mod challenged;
 pub mod compose;
 pub mod cost;
+pub mod critic;
 pub mod dropped;
 pub mod ended;
 pub mod fair;
@@ -17,11 +19,17 @@ pub mod flushed;
 pub mod handler;
 pub mod host;
 pub mod io;
+pub mod lives;
+pub mod outs;
 pub mod master;
 pub mod master_proof;
 pub mod phases;
 mod rfc9110;
+pub mod reads;
 pub mod requests;
+pub mod goaway;
+pub mod resets;
+pub mod said;
 pub mod server;
 pub mod sockaddr;
 pub mod sys;
@@ -29,11 +37,15 @@ pub mod turns;
 pub mod timers;
 pub mod taken;
 pub mod theorem;
+pub mod tokens;
 pub mod units;
 pub mod units_g;
 pub mod waits;
 pub mod wake;
 pub mod wire;
+pub mod drawn;
+pub mod draws;
+pub mod wrote;
 
 use quic::route::MAX_CONNS;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build

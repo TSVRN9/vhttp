@@ -330,6 +330,99 @@ fn tail_send<'a, S: QsNeeds<'a>>(
     drop_events(ev2, 0, Tracked(b));
 }
 
+/// `tail`'s first call: a connection that has ended is retired, one still open left as it is.
+fn tail_retire<'a, S: QsNeeds<'a>>(
+    q: &mut S,
+    Ghost(t0): Ghost<SpecTable>,
+    Ghost(names): Ghost<Seq<Seq<u8>>>,
+    Ghost(c): Ghost<ConnId>,
+    Ghost(ks): Ghost<Seq<Seq<u8>>>,
+    Tracked(b): Tracked<&mut Budget>,
+)
+    requires
+        old(q).wf(),
+        old(b).n() >= x_q(0),
+        tail_pre::<S>(t0, c, old(q).view(), ks),
+    ensures
+        final(q).wf(),
+        qs_retire_step(old(q).view(), final(q).view()),
+        !(old(q).view().v_conn_spec().v_phase_spec() is Closed) ==> final(q).view() == old(q).view(),
+        tail_pre::<S>(t0, c, final(q).view(), ks),
+        tail_chain(names, seq![old(q).view()].push(final(q).view()), seq![t0].push(t0), c),
+        S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
+        old(b).n() - final(b).n() <= x_q(0),
+{
+    let ghost q0 = q.view();
+    proof {
+        q.lemma_wf();
+        lemma_q_le(0, 0, q.mem_len());
+    }
+    q.retire(Tracked(b));
+    proof {
+        assert(shell_sent(q0, q.view()));
+        lemma_sent_pre::<S>(t0, c, q0, q.view(), ks);
+        assert(route_by_poll(q0, q.view(), c, t0, t0));
+        lemma_chain_push(names, seq![q0], seq![t0], c, q.view(), t0);
+        lemma_route_shell(q0, q.view(), c, t0, t0);
+        S::lemma_paths(q0, q.view(), 0);
+    }
+}
+
+/// `tail`'s answer to the request on `stream_id`, then `retire`, for the answer may have ended the connection: two steps on `qs`, `ts`.
+fn tail_reply<'a, S: QsNeeds<'a>>(
+    q: &mut S,
+    Ghost(names): Ghost<Seq<Seq<u8>>>,
+    stream_id: u64,
+    resp: &Response,
+    Ghost(t0): Ghost<SpecTable>,
+    Ghost(c): Ghost<ConnId>,
+    Ghost(qs): Ghost<Seq<SpecQuicServer>>,
+    Ghost(ts): Ghost<Seq<SpecTable>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: Ghost<SpecQuicServer>)
+    requires
+        old(q).wf(),
+        h3s_req_due(old(q).view().h3s),
+        quic::h3_server_api::h3s_next_req(old(q).view().h3s, stream_id),
+        resp@ == spec_answer(names, old(q).view().h3s.held[stream_id]),
+        resp_size(*resp) <= RESP_MAX,
+        old(b).n() >= x_q(RESP_MAX as nat + B_PUMP as nat) + 1 + x_q(0) - SHELL_OPS,
+        tail_chain(names, qs, ts, c),
+        qs.last() == old(q).view(),
+        tail_post::<S>(t0, c, old(q).view(), ts.last()),
+    ensures
+        final(q).wf(),
+        shell_answered(old(q).view(), r@),
+        qs_retire_step(r@, final(q).view()),
+        tail_chain(names, qs.push(r@).push(final(q).view()), ts.push(ts.last()).push(ts.last()), c),
+        qs.push(r@).push(final(q).view())[0] == qs[0],
+        ts.push(ts.last()).push(ts.last())[0] == ts[0],
+        tail_post::<S>(t0, c, final(q).view(), ts.last()),
+        S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
+        forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> ready(final(q).view(), t),
+        old(b).n() - final(b).n() <= x_q(RESP_MAX as nat + B_PUMP as nat) + 1 + x_q(0) - SHELL_OPS,
+{
+    let ghost q1 = q.view();
+    let ghost t = ts.last();
+    proof {
+        q.lemma_wf();
+        lemma_q_le(0, 0, q.mem_len());
+    }
+    tail_send(q, Ghost(names), stream_id, resp, Tracked(b));
+    let ghost z0 = q.view();
+    proof {
+        lemma_sent_push::<S>(names, t0, qs, ts, c, q1, z0, t);
+        q.lemma_wf();
+        lemma_q_le(0, 0, q.mem_len());
+    }
+    q.retire(Tracked(b));
+    proof {
+        lemma_retire_ready(z0, q.view());
+        lemma_sent_push::<S>(names, t0, qs.push(z0), ts.push(t), c, z0, q.view(), t);
+    }
+    Ghost(z0)
+}
+
 /// The shell's own calls on connection `q` (slot `c`) after its main call: one `Unit::Slot` step each
 /// (`tail_chain`), the connection and the table before each in `r.0`, `r.1`. `retire` comes first; it does nothing to a
 /// connection still open. The CID poll then takes the original DCID that a Closed connection's Initial keys' discard gives
@@ -374,26 +467,11 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     let ghost b0 = b.n();
     let ghost q0 = q.view();
     let ghost t0 = route.view();
-    let ghost mut qs = seq![q.view()];
-    let ghost mut ts = seq![route.view()];
     let ghost resp_part = c_authority() + c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat);
-    proof {
-        q.lemma_wf();
-        lemma_q_le(0, 0, q.mem_len());
-    }
-    q.retire(Tracked(b));
-    proof {
-        assert(shell_sent(q0, q.view()));
-        lemma_sent_pre::<S>(t0, c, q0, q.view(), ks);
-        assert(route_by_poll(q0, q.view(), c, t0, t0));
-        lemma_chain_push(names@, qs, ts, c, q.view(), t0);
-        lemma_route_shell(q0, q.view(), c, t0, t0);
-        S::lemma_paths(q0, q.view(), 0);
-        qs = qs.push(q.view());
-        ts = ts.push(t0);
-    }
+    tail_retire(q, Ghost(t0), Ghost(names@), Ghost(c), Ghost(ks), Tracked(b));
+    let ghost mut qs = seq![q0].push(q.view());
+    let ghost mut ts = seq![t0].push(t0);
     let ghost qa = q.view();
-    assert(!(q0.v_conn_spec().v_phase_spec() is Closed) ==> qa == q0);
     tail_poll(q, route, c, Ghost(names@), Ghost(ks), Tracked(b));
     proof {
         lemma_chain_push(names@, qs, ts, c, q.view(), route.view());
@@ -419,22 +497,11 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     match req {
         Some((stream_id, head)) => {
             let resp = answer(handler, names, head, Tracked(b));
-            tail_send(q, Ghost(names@), stream_id, &resp, Tracked(b));
-            let ghost z0 = q.view();
+            let ghost t1 = route.view();
+            let z0 = tail_reply(q, Ghost(names@), stream_id, &resp, Ghost(t0), Ghost(c), Ghost(qs), Ghost(ts), Tracked(b));
             proof {
-                lemma_sent_push::<S>(names@, t0, qs, ts, c, q1, z0, route.view());
-                qs = qs.push(z0);
-                ts = ts.push(route.view());
-                q.lemma_wf();
-                lemma_q_le(0, 0, q.mem_len());
-            }
-            // the answer may have ended the connection
-            q.retire(Tracked(b));
-            proof {
-                lemma_retire_ready(z0, q.view());
-                lemma_sent_push::<S>(names@, t0, qs, ts, c, z0, q.view(), route.view());
-                qs = qs.push(q.view());
-                ts = ts.push(route.view());
+                qs = qs.push(z0@).push(q.view());
+                ts = ts.push(t1).push(t1);
             }
         },
         None => {},

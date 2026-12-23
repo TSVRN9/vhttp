@@ -506,7 +506,11 @@ impl ValX {
             (Some(s), Some(p)) => (s, p),
             _ => return None,
         };
-        if !ms.tok || sec.value_len(s) == 0 || !path_ok(sec, m, p) {
+        let ss = sec.sum(s);
+        proof {
+            assert(line_sum_ok(f, s as int, ss));
+        }
+        if !ms.tok || !ss.sch || !path_ok(sec, m, p) {
             return None;
         }
         if self.auth_ok(sec, s) {
@@ -540,7 +544,16 @@ impl ValX {
             assert(line_sum_ok(f, s as int, ss));
         }
         if !(ss.http || ss.https) {
-            return true;
+            return match self.authority {
+                Some(a) => {
+                    let sa = sec.sum(a);
+                    proof {
+                        assert(line_sum_ok(f, a as int, sa));
+                    }
+                    sa.auth
+                },
+                None => true,
+            };
         }
         match (self.authority, self.host) {
             (None, None) => false,
@@ -549,14 +562,14 @@ impl ValX {
                 proof {
                     assert(line_sum_ok(f, a as int, sa));
                 }
-                sec.value_len(a) > 0 && sec.value_byte(a, 0) != 58 && sa.no_at
+                sec.value_len(a) > 0 && sec.value_byte(a, 0) != 58 && sa.no_at && sa.auth
             },
             (None, Some(h)) => {
                 let sh = sec.sum(h);
                 proof {
                     assert(line_sum_ok(f, h as int, sh));
                 }
-                sec.value_len(h) > 0 && sec.value_byte(h, 0) != 58 && sh.no_at
+                sec.value_len(h) > 0 && sec.value_byte(h, 0) != 58 && sh.no_at && sh.auth
             },
             (Some(a), Some(h)) => {
                 let sa = sec.sum(a);
@@ -566,7 +579,7 @@ impl ValX {
                     assert(line_sum_ok(f, h as int, sh));
                     lemma_host_prev(f, a as int, h as int, sh);
                 }
-                sec.value_len(a) > 0 && sec.value_byte(a, 0) != 58 && sh.eq_prev && sa.no_at
+                sec.value_len(a) > 0 && sec.value_byte(a, 0) != 58 && sh.eq_prev && sa.no_at && sa.auth
             },
         }
     }

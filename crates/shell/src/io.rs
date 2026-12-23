@@ -121,4 +121,13 @@ pub open spec fn rand_of(p: Seq<u8>) -> SpecRand {
     }
 }
 
+/// The two pools of one draw (`Io::random`): a turn's timer runs on the first, its work on the second.
+pub open spec fn first_of(bytes: Seq<u8>) -> Seq<u8> {
+    bytes.subrange(0, RAND_POOL as int)
+}
+
+pub open spec fn second_of(bytes: Seq<u8>) -> Seq<u8> {
+    bytes.subrange(RAND_POOL as int, RAND_DRAW as int)
+}
+
 } // verus!

@@ -15,12 +15,12 @@
 # Each reason cites `RFC N §x`. A ratchet: ALLOW_DIGEST in tools/rfc_quantity.py pins these lines (--print-digest
 # allowlist), so any change needs that constant changed in the same diff. Stale lines (vouching for nothing) fail.
 root	quic::crypto_allowed_err	383916213e57d5dcc3ae92c259aa7548e193d3289aee3565a2c7e476a06641c0
-root	quic::recv_allowed_err	1dd889ee90451e5ea57908bb8d4a15e149d4a247363f594cf626c974d81ddf6a
+root	quic::recv_allowed_err	a1bbd9f0356d6148ecd0a44ef03fe65e0acd727016eeff830c2386d62278e4d1
 root	quic::allowed_tp_err	c0f201f42bd311415a9c7da3c66a4158a4e4f17e6db522125ad2dca56c115068
 root	quic::allowed_tp_err_from	6722730745e2930de107605b7703ebc0d2681b527400d294f2f02ddef9bb1317
 root	h3::line_allowed_err	b93b19503cc654cdce8b7abd5fa3840403cce5777f7e57d917a40b3806a0ecd6
-root	h3::connect_allowed_err	45db98e09059d6e186c9816197e5cdb729c6d19ecfd07bac935e3b71504b6767
-root	h3::request_allowed_err	ce769e26e24f65eb1565bf6c717821c64257e4ae97217848c98c13a00254c072
+root	h3::connect_allowed_err	3efa9a0031e2a703a0c36c708938406327004bad5aea873251cdaa2a1ac337cb
+root	h3::request_allowed_err	1885c8a4eada3fb93ba02f999bc99916861599fcdcd79f2f0c5efd552694b4a2
 root	h3::allowed_uni_err	cf481c4ac16f04b66d8b511a3a99eea42b064ae6ccd289736c3482549c38bbf0
 root	tls::flight_kx_allowed_err	0542bc9392dacaf7e5f1ac190e3cd8e78468586f77939556c602938c777603fb
 root	quic::allowed_stream_write_err	d006f568d681af34270def9fb6e8716bffef346778f41d81772c65c7d2aa001b
@@ -108,7 +108,6 @@ call	h3::connect_allowed_err	h3::connect_allowed_err	h3::authority_form	the CONN
 name	h3::connect_allowed_err	h3::connect_allowed_err	a	the :authority pseudo-header field's value, if present, as validate_request passes it from lookup (RFC 9114 §4.4)
 name	h3::connect_allowed_err	h3::connect_allowed_err	c	the error code connect_x returns, compared with the RFC's H3_MESSAGE_ERROR for a malformed request (RFC 9114 §4.1.2, §8.1)
 call	h3::request_allowed_err	h3::request_allowed_err	h3::authority_ok	the authority requirements on :authority and Host for the request's scheme (RFC 9114 §4.3.1)
-name	h3::request_allowed_err	h3::request_allowed_err	scheme	the :scheme pseudo-header field's value, as validate_request passes it from lookup (RFC 9114 §4.3.1)
 name	h3::request_allowed_err	h3::request_allowed_err	c	the error code request_x returns, compared with the RFC's H3_MESSAGE_ERROR for a malformed request (RFC 9114 §4.1.2, §8.1)
 name	tls::flight_kx_allowed_err	tls::flight_kx_allowed_err	d	the server's ephemeral private scalar, the private value behind its KeyShareEntry (RFC 8446 §4.2.8)
 name	tls::flight_kx_allowed_err	tls::flight_kx_allowed_err	peer	the client's KeyShareEntry.key_exchange for secp256r1 (RFC 8446 §4.2.8, §4.2.8.2)
@@ -205,9 +204,9 @@ name	h3::allowed_rest_err	h3::rfc_hdr	n	the HEADERS payload bytes still to come 
 name	h3::allowed_rest_err	h3::rfc_hdr	q	the HEADERS payload bytes already received; with the next n bytes they are the whole payload (RFC 9114 §7.2.2)
 name	h3::allowed_rest_err	h3::rfc_hdr	e	the error rfc_headers reports for the whole payload (RFC 9204 §4.5, RFC 9114 §4.1.2)
 name	h3::allowed_rest_err	h3::rfc_hdr	ev	the head or trailers event rfc_headers yields for the whole payload (RFC 9114 §4.1)
-root	h3::allowed_req_err	0f15ad0a6f98a82b5e175ab23ad6cbbd9e4f887f5c79dfc0b2c5402783336ebe
-root	h3::allowed_rest_err	87dd94da1e7cebf01e6e4272497286d0aaad4939480d1f1c5ec14fed04df6969
-root	h3::allowed_hdr_err	1dfa870ba02f24de1e231c81e79953bc19867f03ffd44d3d94ef1ff1f18cb8f0
+root	h3::allowed_req_err	8b769bf30bea4c4289956c4ee8b7c78e36c8f7db9cd5883006dc9e87d418faa4
+root	h3::allowed_rest_err	05486dd4228e48fa92432f52bef2a8b1c6fbaeb3b5ea9ce90bdff37e6898474b
+root	h3::allowed_hdr_err	4ae31039f1de99bde1464d721917d6cd6b31bb9765fa7e3745f31af67415aacf
 call	h3::allowed_section_err	h3::allowed_section_err	h3::rfc_decode_field_section_bounded	the HEADERS payload's field section decoded under the field section size limit: a prefix and field line representations (RFC 9204 §4.5), a reference beyond the Required Insert Count refused (RFC 9204 §2.2.3), the decoded size bounded (RFC 9114 §4.2.2)
 name	h3::allowed_section_err	h3::allowed_section_err	e	the error the section decoder reports at finish, compared with the one the RFC decode of the same payload reports (RFC 9204 §4.5, RFC 9114 §4.2.2)
 root	h3::allowed_section_err	0f8008b2e52c913dfe582f74d93fa4c2408ea8dd1a02d70b28c3b19065be7b05
@@ -229,7 +228,7 @@ root	quic::allowed_key_update_err	09eb8deea4ba5bfa285321eb066a0834a5245edeb3103e
 root	quic::allowed_open_1rtt_err	981f4414ba5c5f0ba215183f37749642f99e3543a6095fbe0be02c6acc2a3b07
 root	quic::allowed_aead_limit_err	102d3d6640d6866c13d807d2c22f44c0b3647c0a5c600cc1f84a0108d7e910d8
 root	quictls::allowed_qs_aead_err	572d0ee58321ad7886d96985bf010c74b1e8dd3c1e59d9570fb209014d9a2061
-root	quictls::allowed_qs_superseded_err	126cdbc6b8bc17867460f8d6d4125f6e01d76ee07f9a82d132c079a0fede57d7
+root	quictls::allowed_qs_superseded_err	02a1c376d963ecc32439159843813f2492de4e1d680f7bee6371097b421fae64
 pin	quictls::allowed_qs_superseded_err	quictls::qsg_core_ok
 pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::to_handshake
 pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::on_complete
@@ -244,7 +243,7 @@ call	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	tls::spec_rea
 call	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	quictls::v_past_received	some position p >= end of level k's CRYPTO stream arrived in a CRYPTO frame: SpecConn::v_crypto_received is CryptoStream::received, rfc_received over hist, the frames inserted, so a record of inputs and not a running summary: data that extends past end in that flow (RFC 9001 §4.1.3)
 name	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	s.tls	TLS's handshake state, read only through spec_reader, TLS's reader at that level (RFC 9001 §4.1.3)
 name	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	l	the encryption level whose data is checked, Level::Initial or Level::Handshake as allowed_qs_key_changes_err passes it, naming the level v_fed_spec counts (RFC 9001 §4.1.3)
-root	quictls::allowed_qs_tp_err	3631c669feea9845e0946dc6fe86c21c7705713ab0822be07355ac4daa7b8c8f
+root	quictls::allowed_qs_tp_err	676e8c6b6ef10ef23dea95562dab3532dba678745c520fd4705781f2ff3c5a1d
 pin	quictls::allowed_qs_tp_err	quic::conn_step_accept
 pin	quictls::allowed_qs_tp_err	quic::lemma_tp_err_allowed
 call	quictls::allowed_qs_tp_err	quictls::allowed_qs_tp_err	quic::allowed_tp_err	allowed_tp_err is itself a root predicate, its reads vouched under root quic::allowed_tp_err: the client's transport parameters b do not parse, refusable with TRANSPORT_PARAMETER_ERROR (RFC 9000 §7.4, §18.2)

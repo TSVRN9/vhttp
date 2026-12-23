@@ -104,13 +104,36 @@ impl Connection {
         Connection::lemma_ev_plain(o, c);
     }
 
-    /// A `streams_app` op with the queue kept.
-    pub(super) proof fn lemma_ev_app(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>)
+    /// `stream_stop_sending` (`streams_stopped`, the queue kept).
+    pub(super) proof fn lemma_ev_stopped(o: Connection, c: Connection, id: u64)
         requires
             o.wf_ev(),
             o.wf_streams(),
             c.streams matches Some(s1) ==> s1.wf(),
-            Connection::streams_app(o, c, fin, rst),
+            Connection::streams_stopped(o, c, id),
+            c.events@ == o.events@,
+            c.peer_tp == o.peer_tp,
+            Connection::dead_kept(o, c),
+        ensures
+            c.wf_ev(),
+    {
+        reveal(parts::wf_streams);
+        let e = o.events@;
+        assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
+        assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
+        if let Some(s0) = o.streams {
+            lemma_peer_stopped(s0, c.streams->0, id);
+        }
+        Connection::lemma_ev_plain(o, c);
+    }
+
+    /// A `streams_app` op with the queue kept.
+    pub(super) proof fn lemma_ev_app(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>, w: Option<(u64, Seq<u8>)>)
+        requires
+            o.wf_ev(),
+            o.wf_streams(),
+            c.streams matches Some(s1) ==> s1.wf(),
+            Connection::streams_app(o, c, fin, rst, w),
             c.events@ == o.events@,
             c.peer_tp == o.peer_tp,
             Connection::dead_kept(o, c),
@@ -127,7 +150,7 @@ impl Connection {
                 lemma_peer_step_refl(s0, ev_pushed(e, e));
                 lemma_peer_step_by(s0, s0, ev_pushed(e, e), fin, rst);
             } else {
-                lemma_peer_app(s0, s1, fin, rst);
+                lemma_peer_app(s0, s1, fin, rst, w);
             }
         }
         Connection::lemma_ev_moved(o, c, fin, rst);

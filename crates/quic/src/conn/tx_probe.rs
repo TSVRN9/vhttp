@@ -59,7 +59,7 @@ fn place_ping(fs: &mut Vec<Frame>, left: &mut usize, Ghost(k): Ghost<PacketKind>
         extends(frames_view(old(fs)@), frames_view(final(fs)@)),
         frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
         final(fs)@.len() == old(fs)@.len() + 1,
-        frames_view(final(fs)@).last() is Ping,
+        frames_view(final(fs)@) == frames_view(old(fs)@).push(SpecFrame::Ping),
         *final(left) + 1 == *old(left),
         ack_ok(frames_view(final(fs)@), rp),
         hd_ok(frames_view(final(fs)@), false),
@@ -73,6 +73,7 @@ fn place_ping(fs: &mut Vec<Frame>, left: &mut usize, Ghost(k): Ghost<PacketKind>
     let placed = try_place(Frame::Ping, left, fs, Ghost(k), Ghost(fs@.len() as int), Ghost(room));
     proof {
         assert(placed);
+        assert(frames_view(fs@) =~= sf0.push(SpecFrame::Ping));
         lemma_tx_slack(frames_view(fs@), k, sf0.len() as int, *left as nat, room, 0, room);
         lemma_ack_ok_extends(sf0, frames_view(fs@), rp, k, room);
         lemma_ping_hd(sf0, frames_view(fs@));
@@ -302,6 +303,8 @@ impl Connection {
             forall|i: int| 0 <= i < r.2 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.2 == 1 ==> frames_view(r.0@)[0] is Ack,
             ack_ok(frames_view(r.0@), self.recv(k)),
+            no_stream(frames_view(r.0@)),
+            frames_drawn(self.issued_g@, frames_view(r.0@)),
             frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
             hd_ok(frames_view(r.0@), false),
             crypto_of(frames_view(r.0@), k, self.tls_out@),
@@ -375,6 +378,8 @@ impl Connection {
             r.1 == 1 ==> frames_view(r.0@)[0] is Ack,
             hd_ok(frames_view(r.0@), old(self).complete),
             ack_ok(frames_view(r.0@), old(self).recv(k)),
+            frames_written(old(self).streams, frames_view(r.0@)),
+            frames_drawn(old(self).issued_g@, frames_view(r.0@)),
             in_tail(final(self).polled@, frames_view(r.0@), r.1 as int),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             pend_kept_but(old(self).pend@, final(self).pend@, k),

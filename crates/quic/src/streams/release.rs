@@ -2,6 +2,8 @@ use super::*;
 
 verus! {
 
+broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
 /// The most `release_b` charges: the lookup, the entry read, the flag's two descents (take the entry, put it back),
 /// then `gc`'s (its own entry read and the removal).
 pub open spec fn c_release() -> nat {

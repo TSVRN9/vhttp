@@ -20,7 +20,8 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 ## Decisions (step 1b)
 
 - **An aside is a step of the run, not a turn.** `stop` and `part` run between turns and `part` can queue its connection.
-  They are steps `Src::Aside`: the ring only grows, whose turn it is stays, the history gains only `Sent` and `Stop`. The
+  They are steps `Src::Aside`: the ring only grows, whose turn it is stays, the history gains only `Sent` and `Stop`, and a
+  step of `part` begins with a clock read and a random pool (its cost is charged to that read: `fair::aside_events`). The
   bounds count turns, so an aside is not counted; it takes nobody's place in the ring.
 - **The run holds the server's views, not only its rings**, so what `turn_tied` says of the last turn is kept for every turn
   (`run_fair`, read by `lemma_run_tied` and `lemma_run_hist`).

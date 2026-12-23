@@ -9,6 +9,10 @@ use vstd::prelude::*;
 
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
+use crate::h3s_why::{h3s_why, lemma_outs_kept_step, lemma_why_step, outs_kept, reset_at, stop_at};
+#[cfg(verus_keep_ghost)]
+use crate::h3s_resets::{lemma_resets_log, lemma_resets_step, log_said, resets_ok};
+#[cfg(verus_keep_ghost)]
 use crate::streams::Streams;
 use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -21,6 +25,12 @@ use crate::streams::{poll_steps, rx_same_but_take, release_step, ev_appended, ev
 use crate::recv_stream::{event_views, recv_events_ok, ends_stream};
 #[cfg(verus_keep_ghost)]
 use h3::api::h3_inv;
+#[cfg(verus_keep_ghost)]
+use crate::conn::{conn_hist_by, conn_hist_sent, conn_hist_step};
+#[cfg(verus_keep_ghost)]
+use crate::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_tx::{conn_tx_kept, lemma_tx_kept_of};
 use h3::api_spec::h3_view::SpecH3;
 #[cfg(verus_keep_ghost)]
 use h3::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
@@ -160,6 +170,11 @@ pub open spec fn h3s_link(c: SpecConn, es: Option<Streams>) -> bool {
     &&& es is None ==> c.streams.streams is None && c.streams.events.len() == 0
     &&& es is Some && c.streams.streams is None ==> conn_ended(c)
     &&& es matches Some(s) ==> s.wf()
+}
+
+/// The peer allows us our control stream (`h3s_start_gate`), so writing on it is never refused but after a reset.
+pub open spec fn ctrl_ready(es: Option<Streams>) -> bool {
+    es is Some && es->0.ids_spec().local_uni_limit_spec() > 0
 }
 
 pub open spec fn h3s_held_ok(c: SpecConn, es: Option<Streams>) -> bool {
@@ -324,7 +339,26 @@ pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
         conn_peer_step(c0, c1),
     ensures
         h3s_rx_step(c0, c1),
+        // Master clause A: an op that writes nothing keeps the bytes written.
+        (exists|src: ISet<SpecFrame>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, None, out)) ==> conn_tx_kept(c0, c1),
+        resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> resets_ok(c1),
+        resets_ok(c0) && conn_peer_inv(c1) && log_said(c0, c1) ==> resets_ok(c1),
+        // Why each stream was reset or stopped (`crate::h3s_why`): none is here.
+        conn_peer_inv(c1) && (exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out))
+            ==> forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
+        conn_peer_inv(c1) && (c0.streams.streams is Some || conn_ended(c0)) ==> outs_kept(c0, c1),
 {
+    if exists|src: ISet<SpecFrame>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, None, out) {
+        let (src, out) = choose|src: ISet<SpecFrame>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, None, out);
+        lemma_tx_kept_of(c0, c1, src, None, out);
+    }
+    if resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None) {
+        let src = choose|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None);
+        lemma_resets_step(c0, c1, src, None, None);
+    }
+    if resets_ok(c0) && conn_peer_inv(c1) && log_said(c0, c1) {
+        lemma_resets_log(c0, c1);
+    }
     reveal(peer_step);
     let n = ev_pushed(c0.streams.events, c1.streams.events);
     match (c0.streams.streams, c1.streams.streams) {
@@ -338,6 +372,40 @@ pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
         },
         _ => {},
     }
+    assert(h3s_rx_step(c0, c1));
+    if conn_peer_inv(c1) && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out) {
+        assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
+            lemma_why_step(c0, c1, gs, None, None);
+        }
+    }
+    if conn_peer_inv(c1) && (c0.streams.streams is Some || conn_ended(c0)) {
+        lemma_outs_kept_step(c0, c1);
+    }
+}
+
+/// `lemma_rx_step_of` of `stream_stop_sending`, which may stop reading stream `id`, and then with a reason.
+pub proof fn lemma_rx_step_of_stop(c0: SpecConn, c1: SpecConn, id: u64)
+    requires
+        conn_peer_step(c0, c1),
+        conn_hist_by(c0, c1, ISet::empty(), None, ISet::empty(), Some(id)),
+    ensures
+        h3s_rx_step(c0, c1),
+        conn_tx_kept(c0, c1),
+        resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() ==> resets_ok(c1),
+        conn_peer_inv(c1) ==> forall|gs: Seq<u64>| h3s_why(c0, gs) && stop_at(c1, gs, id) ==> #[trigger] h3s_why(c1, gs),
+        conn_peer_inv(c1) && (c0.streams.streams is Some || conn_ended(c0)) ==> outs_kept(c0, c1),
+{
+    lemma_rx_step_of(c0, c1);
+    lemma_tx_kept_of(c0, c1, ISet::empty(), None, ISet::empty());
+    if resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() {
+        lemma_resets_step(c0, c1, ISet::empty(), None, Some(id));
+    }
+    if conn_peer_inv(c1) {
+        reveal(peer_step);
+        assert forall|gs: Seq<u64>| h3s_why(c0, gs) && stop_at(c1, gs, id) implies #[trigger] h3s_why(c1, gs) by {
+            lemma_why_step(c0, c1, gs, None, Some(id));
+        }
+    }
 }
 
 pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, rst: Option<u64>)
@@ -345,7 +413,21 @@ pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, r
         conn_peer_step_by(c0, c1, fin, rst),
     ensures
         h3s_rx_step(c0, c1),
+        fin is None && (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> conn_tx_kept(c0, c1),
+        resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && (exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w)) ==> resets_ok(c1),
+        // `crate::h3s_why`: only `rst` may be reset here, and then with a reason.
+        conn_peer_inv(c1) && (exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out))
+            ==> forall|gs: Seq<u64>| h3s_why(c0, gs) && (rst matches Some(id) ==> reset_at(c1, gs, id)) ==> #[trigger] h3s_why(c1, gs),
+        conn_peer_inv(c1) && (c0.streams.streams is Some || conn_ended(c0)) ==> outs_kept(c0, c1),
 {
+    if resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w) {
+        let (src, w) = choose|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w);
+        lemma_resets_step(c0, c1, src, w, None);
+    }
+    if fin is None && exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None) {
+        let src = choose|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None);
+        lemma_tx_kept_of(c0, c1, src, rst, ISet::empty());
+    }
     reveal(peer_step_by);
     let n = ev_pushed(c0.streams.events, c1.streams.events);
     match (c0.streams.streams, c1.streams.streams) {
@@ -359,6 +441,15 @@ pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, r
             assert(streams_fresh(s) && peer_rx(s, s1, n));
         },
         _ => {},
+    }
+    assert(h3s_rx_step(c0, c1));
+    if conn_peer_inv(c1) && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out) {
+        assert forall|gs: Seq<u64>| h3s_why(c0, gs) && (rst matches Some(id) ==> reset_at(c1, gs, id)) implies #[trigger] h3s_why(c1, gs) by {
+            lemma_why_step(c0, c1, gs, rst, None);
+        }
+    }
+    if conn_peer_inv(c1) && (c0.streams.streams is Some || conn_ended(c0)) {
+        lemma_outs_kept_step(c0, c1);
     }
 }
 
@@ -383,6 +474,7 @@ pub proof fn lemma_es_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
         h3s_rx_step(c0, c1),
     ensures
         h3s_es_inv(c1, h, h3s_es_next(c0, c1, es)),
+        ctrl_ready(es) ==> ctrl_ready(h3s_es_next(c0, c1, es)),
 {
     let n = ev_pushed(c0.streams.events, c1.streams.events);
     let v0 = event_views(c0.streams.events);

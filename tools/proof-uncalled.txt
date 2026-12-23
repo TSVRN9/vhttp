@@ -62,7 +62,6 @@ quic::sat_H3ServerApi	satisfiability witness (design §7.3) for H3ServerApi's re
 quic::sat_RouteApi	satisfiability witness (design §7.3) for RouteApi's relations: nothing calls a witness
 quic::theorem_recv_frame_order_free	theorem for review (RFC 9000 §2.2): what a stream receives does not depend on the order or duplication of its frames, deliveries included; the only statement of it for the frame path
 quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for STREAM-only traces, where "Data Recvd" alone is order-free too (false once deliveries interleave)
-quic::theorem_unprotect_protect	theorem for review (RFC 9001 §5): the only statement that unprotecting a protected packet gives it back; relates two endpoints' specs, so no one body has both
 quic::lemma_crypto_allowed_err_held	rule 5 witness (CMEM-R2b): a refusal the held_after disjunct of crypto_allowed_err allows is reachable; no caller by design
 quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
 quic::api::p10a::AdmissionApi::lemma_wf	the interface's fact for its client, which is not there yet: the Retry key is 32 bytes; the shell's fill (10a) is its first caller
@@ -83,3 +82,4 @@ tls::theorem_no_unsolicited	the only statement that negotiation succeeds only on
 tls::theorem_run_rfc8446	clause C over any run of spec_on_crypto, for the master theorem's fold (crates/shell/src/master.rs, phase-cl-live), which will call it; the shipped server's own is TlsApi::lemma_wf
 tls::theorem_server_no_second_hrr	the only statement that the server never sends a second HelloRetryRequest, by phase or by random (RFC 8446 s4.1.4); a theorem about spec_step, no caller
 tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes RFC 9000 s7.5 requires buffered is never refused CRYPTO_BUFFER_EXCEEDED
+shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller

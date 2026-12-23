@@ -46,6 +46,7 @@ impl Connection {
             r matches Some(c) ==> c.hs_dl_spec() == hs_deadline(now) && !c.live(PacketKind::OneRtt),
             r matches Some(c) ==> c.phase_spec() is Open,
             r matches Some(c) ==> c.paths.ids() == seq![path],
+            r matches Some(c) ==> forall|q: PathId| #[trigger] c.paths.chals(q) == Seq::<(int, Seq<u8>)>::empty(),
             r matches Some(c) ==> c.odcid_spec() == first.dcid@,
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
             //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
@@ -62,7 +63,7 @@ impl Connection {
             r matches Some(c) ==> c.crypto_backlog() == 0,
             // H34F-R8: no streams yet, none closed, no stream event.
             r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0,
-            r matches Some(c) ==> c.issued_g_spec() == seq![rand@.subrange(0, 8)] && c.add_mark_spec() == 0
+            r matches Some(c) ==> c.issued_g_spec() == seq![rand@.subrange(0, 24)] && c.add_mark_spec() == 0
                 && c.od_add_spec() == seq![first.dcid@],
             // N11: nothing routed yet, the log fresh so far.
             r matches Some(c) ==> c.routed_g@ == Set::<Seq<u8>>::empty() && c.dirty_g@ == 0,
@@ -101,8 +102,10 @@ impl Connection {
         cid_updates.push(CidUpdate::Add(slice_to_vec(l0.as_slice())));
         let ghost od0 = cid_updates@[0]->Add_0@;
         let ghost oa0 = seq![od0];
-        let ghost ig0 = seq![l0@];
+        let ghost ig0 = seq![rand@.subrange(0, 24)];
         proof {
+            assert(l0@ + token0@ =~= rand@.subrange(0, 24));
+            assert(ig0[0].subrange(0, 8) =~= l0@);
             lemma_adds_push(Seq::<CidUpdate>::empty(), cid_updates@[0]);
             lemma_adds_push(seq![cid_updates@[0]], cid_updates@[1]);
             assert(seq![cid_updates@[0]].push(cid_updates@[1]) =~= cid_updates@);
@@ -188,7 +191,7 @@ impl Connection {
                 assert(c.cid_updates@.len() == 2);
                 assert(c.cid_updates@[0]->Add_0@ == c.ids@.odcid);
                 assert(c.cid_updates@[1]->Add_0@.len() == 8);
-                assert(adds_of(c.cid_updates@) =~= c.od_add@ + c.issued_g@.subrange(0, 1));
+                assert(adds_of(c.cid_updates@) =~= c.od_add@ + cids_of(c.issued_g@).subrange(0, 1));
                 super::cid_route::lemma_route_accept_conn(c.ids@.odcid, c.local_cids.active_spec()[0],
                     c.cid_updates@[0], c.cid_updates@[1]);
                 assert(c.cid_updates@ =~= seq![c.cid_updates@[0], c.cid_updates@[1]]);
@@ -248,6 +251,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec_new(),
             // N7 (COORD-R3): the first path only.
             conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
+            conn_accept_chals(match r { Some(c) => Some(c.view_spec()), None => None }),
             crate::api_spec::crypto_log::hs_fresh(match r { Some(c) => Some(c.view_spec()), None => None }),
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
     {

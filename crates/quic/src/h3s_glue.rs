@@ -41,9 +41,11 @@ use byteq::budget::tick;
 use crate::conn::{B_PUMP, RAND_LEN};
 use crate::h3_server_api::*;
 #[cfg(verus_keep_ghost)]
-use crate::h3s_bytes::*;
-#[cfg(verus_keep_ghost)]
 use crate::h3s_ans::ans_ok;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_resets::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_why::*;
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
 use crate::h3s_held::*;
@@ -79,6 +81,8 @@ use crate::tp::peer_tp_wf;
 #[cfg(verus_keep_ghost)]
 use h3::api::cost_log2;
 use wire::varint::VARINT_MAX;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_tx::*;
 
 verus! {
 
@@ -184,6 +188,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
 
     pub open spec fn wf(&self) -> bool {
         &&& self.wf_at(Seq::empty(), None)
+        &&& h3s_shut_ok(self.view())
         &&& self.ans_at(Seq::empty())
     }
 
@@ -197,7 +202,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// (the stream whose release the current step still owes): what the glue's inner steps keep.
     pub open spec fn wf_at(&self, bt: Seq<SpecStreamEvent>, ex: Option<u64>) -> bool {
         &&& h3s_rel_all(self.conn.view(), self.h3.view(), self.es@, self.pend.view(), bt, ex)
+        // Master clause A: on each request stream, the bytes written are what h3 emitted, in order, less what is queued.
+        &&& h3s_tx_all(self.conn.view(), self.h3.view(), self.es@, self.pend.view(), self.emitted@, bt, ex)
         &&& self.conn.wf()
+        // RFC 9000 §3.3, §13.3: a stream's RESET_STREAM is the last it sends, and always the same.
+        &&& resets_ok(self.conn.view())
+        // RFC 9114 §4.1, §4.1.1: each stream we reset, we had a reason to.
+        &&& h3s_why(self.conn.view(), self.h3.view().v_goaways())
         &&& self.h3.wf()
         &&& self.pend.wf()
         &&& h3s_es_inv(self.conn.view(), self.h3.view(), self.es@)
@@ -213,16 +224,18 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& h3_head_ok(self.h3.view())
         // Once started, our control stream has its preamble (so `shutdown` writes only a GOAWAY on it).
         &&& self.started ==> h3_quiet(self.h3.view(), 3)
+        // And the peer lets us open it.
+        &&& self.started ==> ctrl_ready(self.es@)
         // Ruling H34F5-R3: the queue's sizes.
         &&& self.goaways <= 2
         &&& h3s_qsize(self.pend.view(), self.goaways as nat)
         // A counted GOAWAY was sent, unless h3 closed or no request ID was left.
         &&& self.goaways >= 1 ==> h3s_h3_told(self.h3.view())
+        // The count covers every GOAWAY sent, so our control stream stays short.
+        &&& self.h3.view().v_goaways().len() <= self.goaways
         // C34 (ruling COORD-R6): the held heads, and no request lost between h3 and the application.
         &&& held_wf(self.held)
         &&& h3s_held_at(self.h3.view(), held_view(self.held), ex)
-        // On every stream with no dropped write, h3's bytes are the ones handed to `stream_write`, then the queued ones.
-        &&& h3s_ledger(self.emitted@, self.written@, self.dropped@, self.pend.view())
     }
 
     /// The connection's, h3's, the glue's own (its fields and the queue's slots, `h3s_fixed`), the queue's and the held
@@ -242,9 +255,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     {
         self.conn.lemma_wf();
         self.h3.lemma_wf();
-        crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
+        crate::h3s_ans::lemma_ans_tops(self.view(), self.es@);
         lemma_h3s_mem_parts();
         lemma_held_max(self.held);
+        crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
+        crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
+        crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
     }
 
     pub proof fn lemma_mem_early(&self)
@@ -259,6 +275,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.h3.lemma_wf();
         lemma_h3s_mem_parts();
         lemma_held_max(self.held);
+        crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
+        crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
     }
 }
 
@@ -803,6 +821,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let r = self.conn.poll_cid_updates(Tracked(b));
         proof {
             if conn_ended(c0) { lemma_ended_poll_cid_updates(c0, self.conn.view(), Seq::empty(), r@); }
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(c0);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(self.conn.view());
             lemma_g_same(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
         r
@@ -1043,6 +1063,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             assert(s.pend.view() =~= Seq::<SpecPending>::empty());
             lemma_accept_mid_fresh(d, path, now, rand, tp, keys, c0, cv);
             s.conn.lemma_wf();
+            lemma_resets_init(c0);
             lemma_rx_step_of(c0, cv);
             assert(h3s_tracks_none(s.h3.view()));
             assert forall|x: u64| !(#[trigger] s.h3.view().v_req_known(x)) by {
@@ -1053,7 +1074,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_ra_accept(c0, cv, s.h3.view(), s.pend.view());
             lemma_fresh_sizes(s.h3.view(), s.pend.view());
             lemma_held_fresh(s.h3.view());
-            lemma_ledger_new(s.emitted@, s.written@, s.dropped@, s.pend.view());
+            lemma_tx_accept(c0, cv, s.h3.view(), s.pend.view(), s.emitted@);
         }
         s
     }

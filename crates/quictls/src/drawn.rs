@@ -1,0 +1,143 @@
+//! The connection IDs a server issues and their reset tokens, down to the datagrams it sends: no call changes one issued,
+//! each new one is a draw of the call's random input (`drew`, crate::cids), and `transmit` puts them, and no others, in its
+//! NEW_CONNECTION_ID frames and its long headers (`quic::conn::packet_drawn`).
+#![allow(unused_imports)]  // the lemmas are erased in a plain build
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use crate::api_spec::qs_kp::*;
+use crate::api_spec::qs_step::*;
+use crate::api_spec::qs_view::*;
+use crate::cids::*;
+use h3::message::SpecResponse;
+use quic::api_spec::h3s_compose::*;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_draws_spec, lemma_unfold_v_transmit_ok};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::conn::{packet_drawn, rand_cids};
+use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
+use quic::h3_server_api::SendError;
+use quic::h3s_event::AppEvent;
+use quic::route::CidUpdate;
+use quic::tp::TransportParams;
+
+verus! {
+
+/// What the connection drew for each connection ID it issued, by sequence number: the ID, then its reset token.
+pub open spec fn draws_of(q: SpecQuicServer) -> Seq<Seq<u8>> {
+    q.h3s.conn.cids.issued_g
+}
+
+/// `transmit`'s datagram carries only connection IDs and tokens drawn before the call, which draws none.
+#[verifier::spinoff_prover]
+pub proof fn lemma_transmit_drawn(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: PathId, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, Some(p), out),
+    ensures
+        forall|i: int|
+            0 <= i < new.h3s.conn.v_out_log().last().packets.len() ==> packet_drawn(
+                draws_of(old),
+                #[trigger] new.h3s.conn.v_out_log().last().packets[i],
+            ),
+{
+    reveal(transmit_step);
+    reveal(qs_tx_kp);
+    reveal(h3s_step_transmit);
+    let i = qs_updated(old, now, true);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, Some(p), out);
+    crate::qsg::kp::lemma_aead_close_kept(i, m, now);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && dg is Some
+        && (dg matches Some(x) ==> Some(p) == Some(x.path));
+    let d = dg->0;
+    lemma_unfold_v_draws_spec(m.h3s.conn);
+    lemma_unfold_v_transmit_ok(m.h3s.conn, new.h3s.conn, d);
+    assert(new.h3s.conn.v_out_log().last() == d);
+}
+
+/// A connection `accept` made issued the first ID and draws of `r` only.
+pub proof fn lemma_drew_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer,
+    ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(new), ev),
+    ensures
+        draws_of(new).len() > 0,
+        forall|a: int| 0 <= a < draws_of(new).len() ==> qs_rand_cids(r).contains(#[trigger] draws_of(new)[a]),
+{
+    lemma_accept_state(d, path, now, r, tp, new, ev);
+}
+
+/// The calls that take random input issue its draws only.
+pub proof fn lemma_drew(old: SpecQuicServer, new: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    rand: Seq<u8>, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+    ensures
+        receive_step(old, d, path, now, r, new, ev) ==> drew(old, new, qs_rand_cids(r)),
+        timeout_step(old, now, rand, new, ev) ==> drew(old, new, rand_cids(rand)),
+        pump_step(old, now, r, new, ev, prog) ==> drew(old, new, qs_rand_cids(r)),
+        qs_reset_step(old, d, now, new, ev) ==> drew(old, new, Seq::empty()),
+{
+    if receive_step(old, d, path, now, r, new, ev) {
+        lemma_issues_receive(old, d, path, now, r, new, ev);
+    }
+    if timeout_step(old, now, rand, new, ev) {
+        lemma_issues_timeout(old, now, rand, new, ev);
+    }
+    if pump_step(old, now, r, new, ev, prog) {
+        reveal(pump_step);
+        lemma_issues_of(old, new, qs_rand_cids(r), quic::conn::cids_of(qs_rand_cids(r)));
+    }
+    if qs_reset_step(old, d, now, new, ev) {
+        lemma_issues_reset(old, d, now, new, ev);
+    }
+}
+
+/// The others issue none.
+pub proof fn lemma_drew_none(old: SpecQuicServer, new: SpecQuicServer)
+    ensures
+        forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) ==> draws_of(new) == draws_of(old),
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> draws_of(new) == draws_of(old),
+        qs_retire_step(old, new) ==> draws_of(new) == draws_of(old),
+        forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+            respond_step(old, id, resp, fin, new, e, x) ==> draws_of(new) == draws_of(old),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> draws_of(new) == draws_of(old),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> draws_of(new) == draws_of(old),
+{
+    assert forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) implies draws_of(new)
+        == draws_of(old) by {
+        lemma_issues_transmit(old, now, new, p, o);
+        lemma_drew_empty(old, new);
+    }
+    if qs_retire_step(old, new) {
+        lemma_issues_retire(old, new);
+        lemma_drew_empty(old, new);
+    }
+    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) implies draws_of(new) == draws_of(old) by {
+        lemma_issues_respond(old, id, resp, fin, new, e, x);
+        lemma_drew_empty(old, new);
+    }
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies draws_of(new) == draws_of(old) by {
+        lemma_issues_goaway(old, new, e);
+        lemma_drew_empty(old, new);
+    }
+    assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies draws_of(new) == draws_of(old) by {
+        lemma_issues_end(old, new, t);
+        lemma_drew_empty(old, new);
+    }
+}
+
+/// No draw, none issued.
+proof fn lemma_drew_empty(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        drew(a, b, Seq::empty()),
+    ensures
+        draws_of(b) == draws_of(a),
+{
+    let (g0, g1) = (draws_of(a), draws_of(b));
+    if g0.len() < g1.len() {
+        assert(Seq::<Seq<u8>>::empty().contains(g1[g0.len() as int]));
+    }
+    assert(g1 =~= g0);
+}
+
+} // verus!

@@ -68,6 +68,7 @@ pub struct Path {
     responses_taken: Ghost<Seq<[u8; 8]>>,
     dcids: Ghost<Seq<Seq<u8>>>,
     peer_dcids: Ghost<Seq<Seq<u8>>>,
+    chals: Ghost<Seq<(int, Seq<u8>)>>,
 }
 
 impl Path {
@@ -88,6 +89,7 @@ impl Path {
             responses_taken: _,
             dcids: _,
             peer_dcids: _,
+            chals: _,
         } = *self;
         amp.drop_work()
         // `responses`: `Copy` elements.
@@ -127,6 +129,9 @@ pub struct SpecPath {
     pub dcids: Seq<Seq<u8>>,
     /// Every CID of ours the peer used on the path, in order (`peer_used` is the last).
     pub peer_dcids: Seq<Seq<u8>>,
+    /// The data of every PATH_CHALLENGE started on the path, in order, each with the slice (0 to 3) of its call's random
+    /// input that it is.
+    pub chals: Seq<(int, Seq<u8>)>,
 }
 
 pub open spec fn opt_view(o: Option<Vec<u8>>) -> Option<Seq<u8>> {
@@ -163,6 +168,7 @@ impl View for Path {
             responses_taken: self.responses_taken@,
             dcids: self.dcids@,
             peer_dcids: self.peer_dcids@,
+            chals: self.chals@,
         }
     }
 }
@@ -237,6 +243,7 @@ pub open spec fn fresh_path(id: PathId) -> SpecPath {
         responses_taken: Seq::empty(),
         dcids: Seq::empty(),
         peer_dcids: Seq::empty(),
+        chals: Seq::empty(),
     }
 }
 
@@ -316,6 +323,7 @@ pub open spec fn path_ok(p: SpecPath) -> bool {
     &&& is_subseq(p.responses_taken + p.responses, p.challenges_rcvd)
     &&& (p.state is Validated) == validated_in(p.amp_trace)
     &&& p.owed ==> p.challenge is Some
+    &&& p.challenge matches Some((d, _, _)) ==> p.chals.len() > 0 && p.chals.last().1 == d@
     &&& p.state is Unvalidated ==> p.challenge is None
     &&& p.state is Validating ==> p.challenge is Some
     &&& p.dcid matches Some(c) ==> c.len() <= MAX_CID_LEN
@@ -535,6 +543,15 @@ impl Paths {
             Some((choose|i: int| 0 <= i < self.ids().len() && self.ids()[i] == id) as usize)
         } else {
             None
+        }
+    }
+
+    /// The challenges started on path `id` so far, none if there never was one (`SpecPath::chals`).
+    pub open spec fn chals(&self, id: PathId) -> Seq<(int, Seq<u8>)> {
+        if self.ever(id) {
+            self.path(id).chals
+        } else {
+            Seq::empty()
         }
     }
 
@@ -1010,6 +1027,7 @@ impl Paths {
             responses_taken: Ghost(Seq::empty()),
             dcids: Ghost(Seq::empty()),
             peer_dcids: Ghost(Seq::empty()),
+            chals: Ghost(Seq::empty()),
         };
         proof {
             let f = Seq::<int>::empty();
@@ -1620,7 +1638,7 @@ impl Paths {
     /// Start validating path `id` with `data`, drawn from the shell's randomness at `now`. An
     /// earlier challenge on the path is replaced. A Validated path stays Validated (an MTU probe,
     /// §8.2.1).
-    pub fn start_challenge(&mut self, id: PathId, data: [u8; 8], now: u64)
+    pub fn start_challenge(&mut self, id: PathId, data: [u8; 8], now: u64, Ghost(slice): Ghost<int>)
         requires
             old(self).wf(),
             old(self).has(id),
@@ -1639,6 +1657,7 @@ impl Paths {
                 } else {
                     old(self).path(id).state
                 },
+                chals: old(self).path(id).chals.push((slice, data@)),
                 ..old(self).path(id)
             }),
     {
@@ -1647,6 +1666,7 @@ impl Paths {
         proof {
             assert(path_wf(self.paths@[i as int]));
         }
+        self.paths[i].chals = Ghost(a.path(id).chals.push((slice, data@)));
         self.paths[i].challenge = Some((data, now, false));
         self.paths[i].challenge_owed = true;
         if let PathState::Unvalidated = self.paths[i].state {

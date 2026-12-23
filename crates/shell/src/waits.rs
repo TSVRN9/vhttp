@@ -10,7 +10,7 @@ use crate::fair::*;
 #[allow(unused_imports)]
 use crate::theorem::{Ev, SpecServer};
 #[cfg(verus_keep_ghost)]
-use crate::theorem::starved;
+use crate::theorem::{pools_clash, starved};
 #[cfg(verus_keep_ghost)]
 use crate::units::{slot_due, timer_due};
 #[cfg(verus_keep_ghost)]

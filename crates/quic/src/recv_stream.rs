@@ -106,7 +106,8 @@ pub enum SpecRecvIn {
     Data { off: nat, data: Seq<u8>, fin: bool },
     Reset { code: u64, final_size: nat },
     Credit { limit: nat },
-    Stop,
+    /// Our STOP_SENDING with `code`: only the first counts.
+    Stop { code: u64 },
     Deliver { max: nat },
     /// The application took this stream's next queued event (`poll_stream_events`, ruling H34F-R15): only `taken`
     /// moves.
@@ -126,6 +127,8 @@ pub struct SpecRecv {
     pub final_size: Option<nat>,
     pub limit: nat,
     pub stopped: bool,
+    /// The code of our STOP_SENDING, once stopped.
+    pub stop: Option<u64>,
     pub events: Seq<SpecStreamEvent>,
     /// How many of `events` the application has taken (H34F-R15): the rest are queued for it.
     pub taken: nat,
@@ -143,6 +146,7 @@ pub open spec fn recv_init(window: u64) -> SpecRecv {
         final_size: None,
         limit: window as nat,
         stopped: false,
+        stop: None,
         events: Seq::empty(),
         taken: 0,
         stop_ev: false,
@@ -345,12 +349,17 @@ pub open spec fn rfc_recv_step(id: u64, s: SpecRecv, i: SpecRecvIn) -> SpecRecv 
             },
             ..s
         },
-        SpecRecvIn::Stop => SpecRecv { stopped: true, ..s },
+        SpecRecvIn::Stop { code } => recv_stop(s, code),
         SpecRecvIn::Deliver { max } => recv_deliver(id, s, max),
         SpecRecvIn::Take => recv_take(s),
         SpecRecvIn::PeerStop => SpecRecv { stop_ev: true, ..s },
         SpecRecvIn::TakeStop => SpecRecv { stop_ev: false, ..s },
     }
+}
+
+/// We stop reading with `code`: a second stop changes nothing.
+pub open spec fn recv_stop(s: SpecRecv, code: u64) -> SpecRecv {
+    SpecRecv { stopped: true, stop: if s.stop is None { Some(code) } else { s.stop }, ..s }
 }
 
 /// The application takes the stream's next queued event, if any.
@@ -962,6 +971,27 @@ pub proof fn lemma_stop_ev_push(id: u64, window: u64, t: Seq<SpecRecvIn>, i: Spe
     }
 }
 
+/// Only a STREAM frame adds to the pieces held, itself.
+pub proof fn lemma_ins_push(id: u64, window: u64, t: Seq<SpecRecvIn>, i: SpecRecvIn)
+    ensures
+        rfc_recv(id, window, t.push(i)).ins == rfc_recv(id, window, t).ins || (i matches SpecRecvIn::Data { off, data, .. }
+            && rfc_recv(id, window, t.push(i)).ins == rfc_recv(id, window, t).ins.push((off, data))),
+        // Only a frame moves the final size.
+        !(i is Data) && !(i is Reset) ==> rfc_recv(id, window, t.push(i)).final_size == rfc_recv(id, window, t).final_size,
+        // Only our own stop sets its code, the first one.
+        rfc_recv(id, window, t.push(i)).stop == rfc_recv(id, window, t).stop || (i matches SpecRecvIn::Stop { code } && rfc_recv(id, window, t).stop
+            is None && rfc_recv(id, window, t.push(i)).stop == Some(code)),
+{
+    lemma_recv_push(id, window, t, i);
+    let s = rfc_recv(id, window, t);
+    if s.err is None {
+        reveal(rfc_recv_step);
+        if let SpecRecvIn::Deliver { max } = i {
+            lemma_deliver_fields(id, s, max);
+        }
+    }
+}
+
 /// The first queued event holds every byte not yet taken: a second queued event is a `Reset` (EVCAP-R4).
 pub proof fn lemma_unpolled_head(id: u64, s: SpecRecv)
     requires
@@ -1194,6 +1224,7 @@ pub proof fn lemma_deliver_fields(id: u64, s: SpecRecv, max: nat)
             &&& s2.final_size == s.final_size
             &&& s2.limit == s.limit
             &&& s2.stopped == s.stopped
+            &&& s2.stop == s.stop
             &&& s2.err == s.err
             &&& s2.taken == s.taken
             &&& s2.stop_ev == s.stop_ev
@@ -1244,6 +1275,17 @@ pub proof fn lemma_take_wt(id: u64, s: SpecRecv)
     lemma_take_bytes(id, s);
 }
 
+/// No input (a part that failed takes none) is a step.
+proof fn lemma_facts_refl(id: u64, s: SpecRecv)
+    requires
+        recv_inv(id, s),
+    ensures
+        recv_step_facts(id, s, s),
+{
+    assert(s.events =~= s.events.subrange(0, s.events.len() as int));
+    assert(s.ins =~= s.ins.subrange(0, s.ins.len() as int));
+}
+
 /// One more input, in terms of the fold.
 // Its own prover: under one Z3 seed the shared context sent it to 10.5M (9b2 Task 10b sweep; RCA
 // docs/rca/2026-11-16-smt-order-fragility.md).
@@ -1266,7 +1308,7 @@ pub proof fn lemma_recv_push(id: u64, window: u64, t: Seq<SpecRecvIn>, i: SpecRe
                 },
                 ..rfc_recv(id, window, t)
             },
-            SpecRecvIn::Stop => SpecRecv { stopped: true, ..rfc_recv(id, window, t) },
+            SpecRecvIn::Stop { code } => recv_stop(rfc_recv(id, window, t), code),
             SpecRecvIn::Deliver { max } => recv_deliver(id, rfc_recv(id, window, t), max),
             SpecRecvIn::Take => recv_take(rfc_recv(id, window, t)),
             SpecRecvIn::PeerStop => SpecRecv { stop_ev: true, ..rfc_recv(id, window, t) },
@@ -1274,13 +1316,16 @@ pub proof fn lemma_recv_push(id: u64, window: u64, t: Seq<SpecRecvIn>, i: SpecRe
         },
         recv_step_facts(id, rfc_recv(id, window, t), rfc_recv(id, window, t.push(i))),
 {
+    hide(recv_step_facts);
+    hide(recv_inv);
+    hide(recv_data);
+    hide(recv_reset);
     reveal(rfc_recv_step);
     assert(t.push(i).drop_last() =~= t);
     lemma_recv_inv(id, window, t);
     let s = rfc_recv(id, window, t);
     if s.err is Some {
-        assert(s.events =~= s.events.subrange(0, s.events.len() as int));
-        assert(s.ins =~= s.ins.subrange(0, s.ins.len() as int));
+        lemma_facts_refl(id, s);
     } else {
         lemma_step(id, s, i);
     }
@@ -1695,6 +1740,7 @@ impl RecvStream {
         &&& self.unpolled as nat == unpolled(s)
         &&& self.stop_ev == s.stop_ev
         &&& s.stopped == self.stopped is Some
+        &&& s.stop == self.stopped
         &&& self.stop_pending ==> self.stopped is Some
         &&& self.stopped matches Some(c) ==> c <= VARINT_MAX
         &&& (self.re is None <==> s.state is ResetRead)
@@ -1720,6 +1766,7 @@ impl RecvStream {
             self.pending_credit_spec() matches Some(v) ==> self.rfc().limit <= v <= VARINT_MAX,
             self.pending_credit_spec() is Some ==> self.rfc().state is Recv && !self.rfc().stopped,
             self.stop_code() is Some <==> self.rfc().stopped,
+            self.stop_code() == self.rfc().stop,
             self.stop_code() matches Some(c) ==> c <= VARINT_MAX,
             self.pending_stop_spec() is Some ==> self.pending_stop_spec() == self.stop_code(),
             self.pending_stop_spec() is Some ==> self.rfc().state is Recv
@@ -2058,7 +2105,7 @@ impl RecvStream {
             final(self).emitted() == old(self).emitted(),
             queued == ((old(self).rfc().state is Recv || old(self).rfc().state is SizeKnown)
                 && !old(self).rfc().stopped),
-            queued ==> final(self).trace() == old(self).trace().push(SpecRecvIn::Stop)
+            queued ==> final(self).trace() == old(self).trace().push(SpecRecvIn::Stop { code })
                 && final(self).stop_code() == Some(code) && final(self).pending_stop_spec() == Some(
                 code,
             ),
@@ -2072,9 +2119,9 @@ impl RecvStream {
             return false;
         }
         proof {
-            lemma_recv_push(self.id, self.credit.window_spec(), self.trace@, SpecRecvIn::Stop);
+            lemma_recv_push(self.id, self.credit.window_spec(), self.trace@, SpecRecvIn::Stop { code });
         }
-        self.trace = Ghost(self.trace@.push(SpecRecvIn::Stop));
+        self.trace = Ghost(self.trace@.push(SpecRecvIn::Stop { code }));
         self.stopped = Some(code);
         self.stop_pending = true;
         true
