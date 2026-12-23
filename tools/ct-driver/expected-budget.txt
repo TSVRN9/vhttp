@@ -65,6 +65,7 @@ cost-rel quic::cid_evict::EvictedCids::is_gone
 cost-rel quic::codec_c::put_long_head_c
 cost-rel quic::codec_c::put_s
 cost-rel quic::codec_c::put_u8
+cost-rel quic::key_phase::acks_from_e
 cost-rel quic::recovery::state::helpers::fold_all
 cost-rel quic::recovery::state::helpers::reset_runs
 cost-rel quic::ring::Page::write_new_b
@@ -72,6 +73,7 @@ cost-rel quictls::keys::key_pair_b
 cost-rel quictls::keys::next_keys
 cost-rel quictls::keys::next_secret
 cost-rel quictls::keys::packet_keys_b
+cost-rel quictls::qsg::apply::pair_b
 cost-rel quictls::qsg::kp::derive_next
 cost-rel tls::flight_s::c_vec_b
 cost-rel tls::flight_s::concat4_b
@@ -541,7 +543,6 @@ none quic::h3s_kp::open_accept Unsupported
 none quic::h3s_queue::<impl quic::h3s_glue::PendQ>::new Unsupported
 none quic::h3s_send::resp_over Unsupported
 none quic::key_phase::KeyPhase::note_sent Unresolved
-none quic::key_phase::acks_from_e Unresolved
 none quic::key_phase::seal_into Unsupported
 none quic::path::Paths::evict_at Unresolved
 none quic::path::Paths::replace_path Unsupported

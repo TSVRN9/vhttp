@@ -19,7 +19,7 @@ use crate::send_stream::SendStream;
 use crate::handshake::local_tp_ok;
 use crate::tp::{peer_tp_wf, server_tp_wf, TransportParams};
 use crate::amp::AmpEv;
-use crate::api::recovery::{rec_has_backlog, rec_init, rec_measure, sat_v1, sat_v2, sat_v3};
+use crate::api::recovery::{rec_has_backlog, rec_init, rec_measure, sat_rec_done, sat_v1, sat_v2, sat_v3};
 use crate::conn::{conn_limits_kept, conn_peer_step, conn_peer_step_by, conn_release_step, conn_rec_step, streams_fresh, v_rec_backlog, v_rec_measure, write_fin, conn_peer_inv};
 use crate::datagram::SpecPlain;
 use crate::frame::{spec_frame_type, SpecFrame};
@@ -585,47 +585,6 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
         pn: 0,
         frames: seq![sat_frame()],
     }
-}
-
-/// `rec_init(0)` once the Initial and Handshake spaces were discarded (`rec_completed`).
-pub open spec fn sat_rec_done() -> crate::api_spec::conn_api::SpecRecovery {
-    crate::api_spec::conn_api::SpecRecovery { space_gen: seq![1, 1, 0], ..rec_init(0) }
-}
-
-/// The handshake's completion on the recovery, and what the trace reads of it.
-#[verifier::spinoff_prover]
-proof fn lemma_sat_rec_done()
-    ensures
-        crate::api::recovery::rec_completed(rec_init(0), sat_rec_done(), true, true),
-        rec_measure(sat_rec_done()) == rec_measure(rec_init(0)),
-        rec_measure(sat_v1()) == rec_measure(sat_rec_done()),
-        crate::api::recovery::burst_ok(sat_rec_done(), true),
-{
-    use crate::api::recovery::rec_discard_if;
-    reveal(crate::api::recovery::rec_completed);
-    let o = rec_init(0);
-    let n = sat_rec_done();
-    crate::api::recovery::lemma_burst_open(n);
-    let m = crate::api_spec::conn_api::SpecRecovery { space_gen: seq![1, 0, 0], ..o };
-    let cc = |v: crate::api_spec::conn_api::SpecRecovery, i: int| Map::new(
-        v.cc.dom(),
-        |q: PathId| crate::api_spec::conn_api::SpecPathCc {
-            bytes_in_flight: crate::api::recovery::sub0(v.cc[q].bytes_in_flight, crate::api::recovery::sb(v, i, q)),
-            ..v.cc[q]
-        },
-    );
-    assert(cc(o, 0) =~= o.cc);
-    assert(cc(m, 1) =~= m.cc);
-    assert forall|i: int| 0 <= i < 2 implies #[trigger] o.space_bytes.update(i, Map::empty()) =~= o.space_bytes by {
-        assert(o.space_bytes[i] == Map::<PathId, u64>::empty());
-    }
-    assert forall|i: int| 0 <= i < 2 implies #[trigger] o.loss_time.update(i, None) =~= o.loss_time && o.last_sent.update(i, 0)
-        =~= o.last_sent && o.probes_owed.update(i, 0) =~= o.probes_owed && o.ack_only_last.update(i, None) =~= o.ack_only_last
-        && o.mark_next.update(i, false) =~= o.mark_next && o.space_count.update(i, 0) =~= o.space_count by {}
-    assert(o.space_gen.update(0, 1) =~= m.space_gen);
-    assert(m.space_gen.update(1, 1) =~= n.space_gen);
-    assert(rec_discard_if(o, m, PacketKind::Initial, 0, true));
-    assert(rec_discard_if(m, n, PacketKind::Handshake, 0, true));
 }
 
 /// The trace's shape: each view is the one before it with the fields its op changed.
@@ -1309,41 +1268,39 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
     crate::conn::lemma_conn_peer_step_open(zp, zq);
 }
 
-/// `on_handshake_complete`'s Ok path, and its close for an ALPN that is not h3.
-proof fn lemma_sat_open_done(w: SatOpen, p: SatOpenParts)
-    requires
-        sat_open_base(w, p),
-    ensures
-        conn_step_on_handshake_complete(w.zq, w.zo, sat_h3(), 0, sat_rand()),
-        conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
-{
-    lemma_sat_only_path0(w.zp);
-    crate::conn::lemma_cids_inv_empty(w.zq);
-    lemma_sat_rec_done();
-    assert(crate::conn::conn_rec_kept(w.zq, w.zo)) by {
-        reveal(crate::conn::conn_rec_kept);
-    }
-    crate::conn::lemma_rec_kept_same(w.zq, w.zx);
-    lemma_sat_crypto(w.zp);
-    lemma_sat_crypto(w.zq);
-    super::unfold::lemma_unfold_v_done_state(w.zq);
-    super::unfold::lemma_unfold_v_done_state(w.zo);
-    super::unfold::lemma_unfold_v_done_state(w.zx);
-    lemma_sat_refl(w.zq, p.s0);
-    assert(sat_h2()[1] != sat_h3()[1]);
-}
-
-/// The send of nothing before the datagram (split from `lemma_sat_open_dgram` for the rlimit).
+/// `on_handshake_complete`'s Ok path, its close for an ALPN that is not h3, and the send of nothing before the datagram.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
+        conn_step_on_handshake_complete(w.zq, w.zo, sat_h3(), 0, sat_rand()),
+        conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
         conn_step_poll_transmit(w.zo, w.zy, 0, None),
 {
-    reveal(crate::api::recovery::burst_ok);
     crate::api::recovery::lemma_sat_rec_chain();
-    lemma_sat_rec_done();
+    assert(conn_step_on_handshake_complete(w.zq, w.zo, sat_h3(), 0, sat_rand()) && conn_step_on_handshake_complete(
+        w.zq,
+        w.zx,
+        sat_h2(),
+        0,
+        sat_rand(),
+    )) by {
+        lemma_sat_only_path0(w.zp);
+        crate::conn::lemma_cids_inv_empty(w.zq);
+        assert(crate::conn::conn_rec_kept(w.zq, w.zo)) by {
+            reveal(crate::conn::conn_rec_kept);
+        }
+        crate::conn::lemma_rec_kept_same(w.zq, w.zx);
+        lemma_sat_crypto(w.zp);
+        lemma_sat_crypto(w.zq);
+        super::unfold::lemma_unfold_v_done_state(w.zq);
+        super::unfold::lemma_unfold_v_done_state(w.zo);
+        super::unfold::lemma_unfold_v_done_state(w.zx);
+        lemma_sat_refl(w.zq, p.s0);
+        assert(sat_h2()[1] != sat_h3()[1]);
+    }
+    reveal(crate::api::recovery::burst_ok);
     reveal(crate::conn::conn_rec_kept);
     // The send is the recovery's alone: `zy` is `zo` but for `rs`, which no accessor of the relation reads.
     assert(sat_open_ready(w.zo, w.tp_peer));
@@ -1436,14 +1393,16 @@ proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
     reveal(done_rec_to);
 }
 
-/// The application's ops then: an empty write, a reset and a STOP_SENDING.
-proof fn lemma_sat_open_writes(w: SatOpen, p: SatOpenParts)
+/// The application's ops then: an empty write, a reset and a STOP_SENDING; and the closes from `zu`: the application's (RFC 9000 §10.2) and a TLS alert's (RFC 9001 §4.8).
+proof fn lemma_sat_open_close(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_step_stream_write(w.zb, w.zw, 0, Seq::empty(), false, Ok(0)),
         conn_step_stream_reset(w.zw, w.zt, 0, 0),
         conn_step_stream_stop_sending(w.zt, w.zu, 0, 0),
+        conn_step_close(w.zu, w.zc, 0x100, true, Seq::empty(), 0),
+        conn_step_on_tls_alert(w.zu, w.za, 0x28, 0),
 {
     lemma_sat_open_limits(w, p);
     crate::conn::lemma_rec_kept_same(w.zb, w.zw);
@@ -1455,17 +1414,6 @@ proof fn lemma_sat_open_writes(w: SatOpen, p: SatOpenParts)
     assert(write_fin(0, 0, false, Ok(0)) is None);
     lemma_peer_step_by(p.s3, p.s4, Seq::<SpecStreamEvent>::empty(), None, None);
     lemma_peer_step_by(p.s5, p.s6, Seq::<SpecStreamEvent>::empty(), None, None);
-}
-
-/// The closes from `zu`: the application's (RFC 9000 §10.2) and a TLS alert's (RFC 9001 §4.8).
-proof fn lemma_sat_open_close(w: SatOpen, p: SatOpenParts)
-    requires
-        sat_open_base(w, p),
-    ensures
-        conn_step_close(w.zu, w.zc, 0x100, true, Seq::empty(), 0),
-        conn_step_on_tls_alert(w.zu, w.za, 0x28, 0),
-{
-    lemma_sat_open_limits(w, p);
     crate::conn::lemma_rec_kept_same(w.zu, w.zc);
     crate::conn::lemma_rec_kept_same(w.zu, w.za);
     lemma_sat_refl(w.zu, p.s6);
@@ -1484,11 +1432,9 @@ proof fn lemma_sat_open_trace(w: SatOpen, p: SatOpenParts)
         conn_sat_open_trace(w),
 {
     lemma_sat_open_hs(w, p);
-    lemma_sat_open_done(w, p);
     lemma_sat_open_dgram(w, p);
     lemma_sat_open_send(w, p);
     lemma_sat_open_app(w, p);
-    lemma_sat_open_writes(w, p);
     lemma_sat_open_close(w, p);
     reveal(conn_sat_open_trace);
 }
