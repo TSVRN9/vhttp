@@ -17,8 +17,8 @@ run here, not a fact about one step.
 | 5 | E1's quic half, E7's probe | `poll_transmit` returned `None`: nothing the RFC obliges us to send can go | |
 | 6 | C3 | `log_crypto` lifted to the shell's run | |
 | 7a | B6 to B8 at the top | The histories, their validity and the clock (never past the call's time) through every call of `quictls` (`qsg/recs.rs`) | done |
-| 7b | B6 to B8 at the top | For every life of the shell's run a recovery history whose sends are the life's packets in flight, in order, beside `wrote.rs` | next |
-| 7c | B6 to B8 at the top | The statement's changes below, and `act_ok`'s recovery claims from 7b | |
+| 7b | B6 to B8 at the top | For every life of the shell's run a recovery history whose sends are the life's packets in flight, in order, beside `wrote.rs` (`recs.rs`'s `acts_rec`, in `lives_told`) | done |
+| 7c | B6 to B8 at the top | The statement's changes below, and `act_ok`'s recovery claims from 7b | next |
 | 8 | sc-cf-stateless-reset | The server answers a short header no connection owns with a Stateless Reset (`rfc_reset_answer`); the token is HMAC of the connection ID under one static key (§10.3.2) | done; open: sc-reset-restart, sc-reset-cid-reuse, sc-reset-foreign-id |
 | 9 | bind-maxconns, cat-C10 | Tables grow only on a gated packet; the closes of §5.2.2 and §8.1.2 | |
 | 10 | req-12 | Its transport rows (§5.1.1 routing, §14) | |

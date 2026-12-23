@@ -32,7 +32,15 @@ use quic::api_spec::h3s_compose::*;
 #[allow(unused_imports)]
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::evict::path_slot;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::sents;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_sent::sent_more;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::rec_at::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::pipe_step::accept_datagram_step;
 #[cfg(verus_keep_ghost)]
@@ -362,6 +370,72 @@ proof fn lemma_recs_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp:
     lemma_on_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
     lemma_timed_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
     c0
+}
+
+/// From `a` to `b` by one call at `t` that is no `transmit`: a connection still open was open, and loss recovery sent nothing.
+pub open spec fn rec_on(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool {
+    b.h3s.conn.v_phase_spec() is Open ==> recs_on(a, b) && timed_to(a.h3s.conn, b.h3s.conn, t)
+}
+
+pub proof fn lemma_rec_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        old.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.rs is Some,
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        rec_on(old, new, now),
+{
+    if old.h3s.conn.v_phase_spec() is Open {
+        lemma_recs_receive(old, d, path, now, r, new, ev);
+    } else {
+        crate::closing::lemma_close_kept(old, new, Seq::empty(), d, path, now, r, Seq::empty(), ev, (0, 0, 0), None, Seq::empty());
+    }
+}
+
+/// The last datagram connection `q` sent.
+pub open spec fn last_dgram(q: SpecQuicServer) -> SpecOutDatagram {
+    q.h3s.conn.v_out_log().last()
+}
+
+/// One `transmit` at `now`: the packets in flight of the datagram it returns were sent then, on its path, and nothing else
+/// was; once the connection is not open, the datagram is a close.
+#[verifier::spinoff_prover]
+pub proof fn lemma_rec_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, out),
+        old.h3s.conn.v_phase_spec() is Open ==> rec_at(old.h3s.conn, now),
+    ensures
+        new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open && rec_at(new.h3s.conn, now),
+        p matches Some(q) ==> (quic::conn::only_close(last_dgram(new)) && !(new.h3s.conn.v_phase_spec() is Open)) || (
+        old.h3s.conn.v_phase_spec() is Open && rec_at(new.h3s.conn, now) && sent_more(
+            sents(old.h3s.conn.ld.steps),
+            sents(new.h3s.conn.ld.steps),
+            last_dgram(new).packets,
+            path_slot(q),
+            now,
+        )),
+        p is None && new.h3s.conn.v_phase_spec() is Open ==> sents(new.h3s.conn.ld.steps) == sents(old.h3s.conn.ld.steps),
+{
+    hide(conn_step_poll_transmit);
+    crate::closing::lemma_close_kept(old, new, Seq::empty(), Seq::empty(), 0, now, arbitrary(), Seq::empty(), Seq::empty(), (0, 0, 0), p, out);
+    let (m, dg) = lemma_recs_transmit(old, now, new, p, out);
+    let c = new.h3s.conn;
+    lemma_polled_last(m, c, now, dg);
+    if m.v_phase_spec() is Open {
+        lemma_at_on(old.h3s.conn, m, now);
+        if dg is Some || c.v_phase_spec() is Open {
+            lemma_at_poll(m, c, now, dg);
+        }
+    }
+}
+
+/// What a poll that gave a datagram logged, and what it is from a connection not open.
+proof fn lemma_polled_last(m: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOutDatagram>)
+    requires
+        conn_step_poll_transmit(m, c, now, dg),
+    ensures
+        !(m.v_phase_spec() is Open) ==> !(c.v_phase_spec() is Open),
+        dg matches Some(d) ==> c.v_out_log().last() == d && (m.v_phase_spec() is Open || quic::conn::only_close(d)),
+{
 }
 
 } // verus!

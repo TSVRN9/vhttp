@@ -318,9 +318,17 @@ proof fn lemma_told_gone(old: SpecServer, new: SpecServer, w: World, c: ConnId) 
 }
 
 /// The acts of a transmit unit: its datagrams `h[n]..`, each with the packets that the connection's log gained.
-spec fn sent_acts(n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int) -> Seq<Act> {
+pub open spec fn sent_acts(n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int) -> Seq<Act> {
     let m = q0.h3s.conn.v_out_log().len() as int;
     Seq::new(k as nat, |i: int| Act::Sent { at: n + i, ps: q1.h3s.conn.v_out_log()[m + i].packets, gens: Seq::empty() })
+}
+
+/// From `w` to `w2` by a transmit unit on slot `c`: its life did `sent_acts`, and nothing else moved.
+#[verifier::opaque]
+pub open spec fn acts_sent(old: SpecServer, c: ConnId, new: SpecServer, w: World, w2: World) -> bool {
+    let n = old.hist.len() as int;
+    &&& w2.who == w.who && w.who.contains_key(c)
+    &&& w2.ls == w.ls.update(w.who[c], more(w.ls[w.who[c]], sent_acts(n, old.slots[c].q, new.slots[c].q, new.hist.len() - n)))
 }
 
 /// A chain of `k` transmits adds `k` datagrams to the log.
@@ -376,7 +384,9 @@ proof fn lemma_told_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
         grows(w.ls, w2.ls),
         carried(w, w2),
         sends_new(old, new, w, w2),
+        acts_sent(old, c, new, w, w2),
 {
+    reveal(acts_sent);
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
     let (n, m) = (old.hist.len() as int, new.hist.len() as int);
     let k = m - n;
@@ -697,21 +707,21 @@ proof fn lemma_told_answer(old: SpecServer, recv: Seq<Ev>, new: SpecServer)
     }
 }
 
-/// One unit.
+/// A due timer, or a step of the backlog.
 #[verifier::spinoff_prover]
-pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World) -> (w2: World)
+proof fn lemma_told_timed(old: SpecServer, u: Unit, new: SpecServer, w: World) -> (w2: World)
     requires
         sends_told(old, w),
         unit_ok(old, u, new),
+        u is Timer || u is Pump,
     ensures
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
         sends_new(old, new, w, w2),
-        u is Transmit || logs_same(old, new),
+        logs_same(old, new),
 {
     match u {
-        Unit::Datagram { d, from, now, rnd } => lemma_told_datagram(old, d, from, now, rnd, new, w),
         Unit::Timer { now, rnd } => {
             let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
                 old.timers.contains_key(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
@@ -726,6 +736,28 @@ pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World
             lemma_sent_pump(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
             lemma_told_slot(old, new, w, c)
         },
+        _ => w,
+    }
+}
+
+/// One unit.
+#[verifier::spinoff_prover]
+pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World) -> (w2: World)
+    requires
+        sends_told(old, w),
+        unit_ok(old, u, new),
+    ensures
+        sends_told(new, w2),
+        grows(w.ls, w2.ls),
+        carried(w, w2),
+        sends_new(old, new, w, w2),
+        u is Transmit || logs_same(old, new),
+        u matches Unit::Transmit { slot, .. } ==> acts_sent(old, slot, new, w, w2),
+{
+    match u {
+        Unit::Datagram { d, from, now, rnd } => lemma_told_datagram(old, d, from, now, rnd, new, w),
+        Unit::Timer { .. } => lemma_told_timed(old, u, new, w),
+        Unit::Pump { .. } => lemma_told_timed(old, u, new, w),
         Unit::Transmit { slot, now } => lemma_told_sent(old, slot, now, new, w),
         Unit::Observe { e } => if e is Clock {
             lemma_told_clock(old, e, new, w)
@@ -799,12 +831,13 @@ pub open spec fn lives_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool 
     &&& ticks_told(h, ls)
     &&& owned_once(ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::wrote::said_all(#[trigger] ls[j]) && crate::wrote::out_formed(ls[j])
-        && crate::drawn::drawn_in(h, ls[j])
+        && crate::drawn::drawn_in(h, ls[j]) && crate::recs::acts_rec(h, ls[j].acts)
 }
 
 /// What is proved of `accounts` so far: one clock, and lives that every clock read ticks and that own every datagram sent
 /// but the Version Negotiation packets, the Retries and the Stateless Resets, each datagram one life's; and every STREAM frame sent is a piece of
-/// what its life wrote on the stream (`wrote.rs`).
+/// what its life wrote on the stream (`wrote.rs`); and each life's loss recovery took only steps RFC 9002 allows, on the
+/// packets it sent (`recs.rs`).
 #[verifier::opaque]
 pub open spec fn accounted(h: Seq<Ev>, cfg: SpecConfig) -> bool {
     &&& one_clock(h)

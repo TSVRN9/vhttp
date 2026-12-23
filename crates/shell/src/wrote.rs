@@ -8,6 +8,7 @@ use crate::drawn::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
+use crate::recs::*;
 use crate::theorem::*;
 use h3::message::SpecResponse;
 use quic::datagram::{PathId, SpecOutPacket};
@@ -332,7 +333,7 @@ proof fn lemma_fill(old: SpecServer, new: SpecServer, w: World, w2: World) -> (f
         sends_told(new, f),
         wrote(new, f),
         grows(w.ls, f.ls),
-        f.ls.len() == w2.ls.len(),
+        f.ls.len() == w2.ls.len() && f.who == w2.who,
         forall|j: int| 0 <= j < f.ls.len() ==> (#[trigger] f.ls[j]).acts == w2.ls[j].acts,
 {
     hide(spoke_on);
@@ -444,8 +445,10 @@ proof fn lemma_wrote_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         slots_said(run[k]),
         slots_drawn(run[k]),
         all_drawn(run[k].hist, w.ls),
+        recs_told(run[k], w),
     ensures
         sends_told(run[k + 1], f),
+        recs_told(run[k + 1], f),
         wrote(run[k + 1], f),
         slots_said(run[k + 1]),
         slots_drawn(run[k + 1]),
@@ -461,6 +464,8 @@ proof fn lemma_wrote_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert(new.hist.take(old.hist.len() as int) == old.hist);
     lemma_slots_drawn(old, u, new);
     lemma_unit_drawn(old, u, new, w, w2);
+    lemma_unit_recs(old, u, new, w, w2);
+    lemma_recs_filled(new, w2, f);
     assert forall|j: int| 0 <= j < f.ls.len() implies drawn_in(new.hist, #[trigger] f.ls[j]) by {
         assert(drawn_in(new.hist, w2.ls[j]));
     }
@@ -477,8 +482,10 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         slots_said(run[k0]),
         slots_drawn(run[k0]),
         all_drawn(run[k0].hist, w0.ls),
+        recs_told(run[k0], w0),
     ensures
         sends_told(run[k], w),
+        recs_told(run[k], w),
         wrote(run[k], w),
         slots_said(run[k]),
         slots_drawn(run[k]),
@@ -505,6 +512,7 @@ pub proof fn lemma_wrote_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         sends_told(run.last(), w),
         wrote(run.last(), w),
         all_drawn(run.last().hist, w.ls),
+        recs_told(run.last(), w),
 {
     let w0 = World { ls: Seq::empty(), who: Map::empty(), owner: Map::empty() };
     lemma_told_boot(run[0]);
