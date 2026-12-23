@@ -45,7 +45,7 @@ proof fn lemma_enc_dec(bs: Seq<AB>, p: Option<Prov>)
     }
 }
 
-proof fn lemma_kept_pv(bs: Seq<AB>)
+pub proof fn lemma_kept_pv(bs: Seq<AB>)
     requires dec_pv(bs) is Some,
     ensures kept(bs, enc_pv(dec_pv(bs)->Some_0)),
 {

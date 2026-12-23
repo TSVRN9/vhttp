@@ -127,7 +127,8 @@ pub proof fn lemma_phase(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, ph: nat, ph2:
     }
 }
 
-proof fn lemma_rd_moved(f: spec_fn(int) -> u8, g: spec_fn(int) -> u8, off: int, i: int, n: nat)
+/// The same bytes give the same number.
+pub proof fn lemma_rd_moved(f: spec_fn(int) -> u8, g: spec_fn(int) -> u8, off: int, i: int, n: nat)
     requires forall|k: int| i <= k < i + n ==> #[trigger] g(k) == f(off + k),
     ensures crate::abi_val::rd_le(g, i, n) == crate::abi_val::rd_le(f, off + i, n),
     decreases n,
