@@ -2610,24 +2610,18 @@ fn near(rows: &Vec<Row>, f: &GF) -> bool {
     false
 }
 
-/// Adds to `out` the facts of `cand` whose turn is `now` and that the other side (facts `y`, its rows and windows `ry`,
-/// classes `cy`) states, and, while `out` is below `cap`, those it entails; returns the ones left for later turns. A fact
-/// both sides state is outside the cap: their number only falls from join to join, and one dropped here is one no call
-/// below finds again (`check_nodes`: the slice `s-1832 + s-1816 <= L0`, held over nine calls, went at a loop's head).
+/// Adds to `out`, while below `cap`, the facts of `cand` whose turn is `now` and that the other side (facts `y`, its
+/// rows and windows `ry`, classes `cy`) entails; returns the ones left for later turns.
 fn join_facts(cand: Vec<GF>, now: usize, y: &GRel, ry: &Vec<Row>, cy: &Vec<(Var, Var, i128)>, wj: &Vec<Row>, cap: usize, out: &mut GRel,
     fuel: &mut u64, search: bool) -> Vec<GF>
 {
     let mut late: Vec<GF> = Vec::new();
     let mut k = 0;
-    while k < cand.len()
+    while k < cand.len() && out.fs.len() < cap
         invariant k <= cand.len(),
         decreases cand.len() - k,
     {
         let f = &cand[k];
-        if out.fs.len() >= cap && !has_fact(&y.fs, &f.ts, f.c) {
-            k += 1;
-            continue;
-        }
         if now < TURNS - 1 && turn(f) > now {
             late.push(clone_gf(f));
         } else if !(if f.ts.len() == 1 { has_same(&out.fs, &f.ts, f.c) } else { has_fact(&out.fs, &f.ts, f.c) }) {

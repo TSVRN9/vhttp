@@ -1221,8 +1221,6 @@ edge dead (`pair_dead`); a widened length window ends at 2^47 (`LEN_MAX`).
 - A definition (`d = a·x + c`, one variable by the others) stands outside `FCAP`; a sum of three or four terms that defines a
   pointer register does too, at most `SUMS` = 2 of them (`sum_pass`: `rdi + tail = dst + n` in memset).
 - At most a few bounds on one set of variables (`few_bounds`): a projection leaves 91 slopes between two counters.
-- A fact both sides of a join state is outside the join's cap of 64: the cap is for facts a search finds. Counted together, the
-  slice bound `s-1832 + s-1816 <= L0` of an outer frame was dropped at a loop's head nine calls down, though both paths held it.
 - The end of a `rep` span is stated from any sum over the pointer and the count, its other terms at their windows' ends or at a
   bound the facts give (`rep_fact`, `end_in`): rsa_arith_ok's `memset` has the count in `[1, 2047]` and the fact `<= 1537`, and with
   the window alone its span reached the root's stack arguments.
