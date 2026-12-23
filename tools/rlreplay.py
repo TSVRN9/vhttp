@@ -79,11 +79,12 @@ def names(smt2, query, what):
     mods = [m[1] or '' for m in (re.fullmatch(r";; MODULE '(?:root module|(?:module )?([^ ',]+))(?:, function .*)?'", l) for l in ls) if m]
     if len(mods) != 1:
         raise Refuse('%s: %d MODULE lines, not one' % (what, len(mods)))
-    # a bit-vector query has a Z3 process to itself: one header, one check and no (push)
-    bare = '(push)' not in ls and ls.count(CHECK) == 1 and sum(l.startswith(';; Function-Def ') for l in ls) == 1
+    # a bit-vector query, a fn's or a `decreases_by`'s, has a Z3 process to itself: one header, one check and no (push)
+    head = (';; Function-Def ', ';; Spec-Termination ')
+    bare = '(push)' not in ls and ls.count(CHECK) == 1 and sum(l.startswith(head) for l in ls) == 1
     out, key = [], None
     for i, l in enumerate(ls):
-        if l == '(push)' or bare and i > 1 and ls[i - 2].startswith(';; Function-Def '):
+        if l == '(push)' or bare and i > 1 and ls[i - 2].startswith(head):
             m = re.fullmatch(r';; (?:Function-Def|Spec-Termination) (\S+)', ls[i - 2]) if i > 1 else None
             if key or not m or not re.fullmatch(r';; \S.*:\d+:\d+: \d+:\d+ \(#\d+\)', ls[i - 1]):
                 raise Refuse('%s: line %d: a (push) with no fn and span before it' % (what, i + 1))
