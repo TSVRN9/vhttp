@@ -10,7 +10,7 @@ use super::conn_step::conn_step_on_datagram;
 #[cfg(verus_keep_ghost)]
 use super::conn_vocab::unfold::lemma_unfold_v_dgram_took;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_hist_sent, conn_no_revival, conn_peer_step, conn_peer_step_by, conn_poll_step, conn_release_step,
+use crate::conn::{conn_hist_by, conn_no_revival, conn_peer_step, conn_peer_step_by, conn_poll_step, conn_release_step,
     streams_fresh, taken_frames};
 use crate::datagram::{PathId, SpecPlain};
 use crate::frame::SpecFrame;
@@ -20,7 +20,7 @@ use crate::h3s_g1::lemma_rx_of_add;
 use crate::recv_stream::{event_views, rfc_recv, SpecRecvIn};
 use crate::recv_stream::{SpecRecv, SpecStreamEvent};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{chunks_in, codes_kept, ev_pushed, hist_quiet, hist_sent, hist_step, lemma_chunks_none, lemma_part_trans, lemma_reset_trans, no_chunk, part_took, reset_took, stop_rec,
+use crate::streams::{chunks_in, codes_kept, ev_pushed, hist_by, hist_quiet, hist_step, lemma_chunks_none, lemma_part_trans, lemma_reset_trans, no_chunk, part_took, reset_took, stop_rec,
     peer_rx, peer_step, peer_step_by, poll_steps, release_step, rx_of, rx_took, stops_from, streams_took};
 
 verus! {
@@ -174,7 +174,7 @@ proof fn lemma_part_quiet(a: SpecRecv, b: SpecRecv, x: u64)
 /// A connection op given no frame (every one but `on_datagram`, `poll_stream_events` and a release).
 pub proof fn lemma_rx_run_op(o: SpecConn, c: SpecConn, w: Option<(u64, Seq<u8>)>, fin: Option<u64>, rst: Option<u64>)
     requires
-        exists|out: ISet<SpecFrame>| #[trigger] conn_hist_sent(o, c, ISet::empty(), w, out),
+        exists|out: ISet<SpecFrame>, stp: Option<u64>| #[trigger] conn_hist_by(o, c, ISet::empty(), w, out, stp),
         conn_peer_step(o, c) || conn_peer_step_by(o, c, fin, rst),
     ensures
         conn_rx_run(o, c, Seq::empty()),
@@ -182,7 +182,7 @@ pub proof fn lemma_rx_run_op(o: SpecConn, c: SpecConn, w: Option<(u64, Seq<u8>)>
     reveal(conn_rx_run);
     reveal(peer_step);
     reveal(peer_step_by);
-    reveal(hist_sent);
+    reveal(hist_by);
     let n = ev_pushed(o.streams.events, c.streams.events);
     if c.v_phase_spec() is Open {
         assert forall|x: u64| #[trigger] rx_run_one(o, c, Seq::empty(), x) by {
@@ -247,7 +247,7 @@ pub proof fn lemma_rx_run_poll(o: SpecConn, c: SpecConn)
         conn_rx_run(o, c, Seq::empty()),
 {
     reveal(conn_rx_run);
-    reveal(hist_sent);
+    reveal(hist_by);
     if c.v_phase_spec() is Open {
         assert forall|x: u64| #[trigger] rx_run_one(o, c, Seq::empty(), x) by {
             assert(event_views(c.streams.events) =~= Seq::<SpecStreamEvent>::empty());
@@ -271,7 +271,7 @@ pub proof fn lemma_rx_run_release(o: SpecConn, c: SpecConn, id: u64)
         conn_rx_run(o, c, Seq::empty()),
 {
     reveal(conn_rx_run);
-    reveal(hist_sent);
+    reveal(hist_by);
     if c.v_phase_spec() is Open {
         assert forall|x: u64| #[trigger] rx_run_one(o, c, Seq::empty(), x) by {
             if let (Some(s0), Some(s1)) = (o.streams.streams, c.streams.streams) {

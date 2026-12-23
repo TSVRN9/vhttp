@@ -411,7 +411,7 @@ impl Streams {
         &&& new.tx_held() <= old.tx_held()
         &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
         &&& forall|j: u64| j != id ==> #[trigger] new.rx_trace(j) == old.rx_trace(j)
-        &&& new.rx_trace(id) == old.rx_trace(id) || new.rx_trace(id) == old.rx_trace(id).push(SpecRecvIn::Stop)
+        &&& new.rx_trace(id) == old.rx_trace(id) || new.rx_trace(id) == old.rx_trace(id).push(SpecRecvIn::Stop { code })
         // Only while data may still arrive (Recv or Size Known; `RecvStream::stop`, §3.5).
         &&& old.rx_live(id) && (old.rx_spec(id).state is Recv || old.rx_spec(id).state is SizeKnown)
             ==> new.rx_spec(id).stopped
@@ -422,6 +422,8 @@ impl Streams {
         // ruling RSF-R1: the first stop while data may still arrive pends STOP_SENDING with `code`.
         &&& old.rx_live(id) && (old.rx_spec(id).state is Recv || old.rx_spec(id).state is SizeKnown)
             && !old.rx_spec(id).stopped ==> new.stop_pending(id) == Some(code)
+        // The code on record is the first stop's.
+        &&& new.rx_spec(id).stop == old.rx_spec(id).stop || old.rx_spec(id).stop is None && new.rx_spec(id).stop == Some(code)
         // ruling RSF-R2: no stream's RESET_STREAM is lost, and no other stream's STOP_SENDING.
         &&& forall|j: u64| #[trigger] new.reset_pending(j) == old.reset_pending(j)
         &&& forall|j: u64| j != id ==> #[trigger] new.stop_pending(j) == old.stop_pending(j)
@@ -444,8 +446,8 @@ impl Streams {
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_quiet(*old(self), *final(self)),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept; no other stream is stopped.
+            peer_stopped(*old(self), *final(self), id),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -461,7 +463,7 @@ impl Streams {
         } else {
             proof {
                 lemma_kept_of_flights(s0, *self);
-                lemma_stop_step(s0, *self, id);
+                lemma_stop_step(s0, *self, id, code);
             }
         }
     }
@@ -479,8 +481,8 @@ impl Streams {
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_quiet(*old(self), *final(self)),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept; no other stream is stopped.
+            peer_stopped(*old(self), *final(self), id),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -499,7 +501,7 @@ impl Streams {
             if let Some(mut r) = e.recv.take() {
                 let _ = r.stop(code);
                 proof {
-                    lemma_ctl(e0.recv->0, r, SpecRecvIn::Stop);
+                    lemma_ctl(e0.recv->0, r, SpecRecvIn::Stop { code });
                 }
                 self.rtr = Ghost(self.rtr@.insert(id, r.trace()));
                 e.recv = Some(r);
@@ -514,6 +516,9 @@ impl Streams {
                 lemma_rx_part_at(*self, i as int);
                 lemma_swap_pending(s0, *self, i as int);
                 assert(s0.rx_spec(id) == e0.recv->0.rfc());
+                assert(self.rx_spec(id) == ne.recv->0.rfc());
+                e0.recv->0.lemma_wf();
+                ne.recv->0.lemma_wf();
                 assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
                     if j != id {
                         lemma_part_other(s0, *self, i as int, j);
@@ -533,7 +538,7 @@ impl Streams {
             lemma_kept_of_flights(s0, *self);
         }
         proof {
-            lemma_stop_step(s0, *self, id);
+            lemma_stop_step(s0, *self, id, code);
         }
     }
 }

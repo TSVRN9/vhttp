@@ -13,7 +13,7 @@ use crate::api_spec::conn_vocab::unfold::{lemma_unfold_v_out_log, lemma_unfold_v
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::v_transmit_ok;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_hist_sent, conn_hist_step, conn_no_revival};
+use crate::conn::{conn_hist_by, conn_hist_sent, conn_hist_step, conn_no_revival};
 use crate::datagram::SpecOutDatagram;
 use crate::frame::SpecFrame;
 use crate::recv_stream::StreamEvent;
@@ -22,7 +22,7 @@ use crate::lifecycle::Phase;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_why::{h3s_why, lemma_why_same};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{codes_kept, ends_at, frame_held, frame_set, frame_written, hist_sent, hist_step, lemma_frame_set_empty, top_moved, tops_at, tx_data, Streams};
+use crate::streams::{codes_kept, ends_at, frame_held, frame_set, frame_written, hist_by, hist_step, lemma_frame_set_empty, top_moved, tops_at, tx_data, Streams};
 
 verus! {
 
@@ -56,15 +56,27 @@ pub open spec fn resets_final(log: Seq<SpecOutDatagram>) -> bool {
         0 <= m <= n < log.len() && #[trigger] carries(log[m], f) && #[trigger] carries(log[n], g) ==> reset_then(f, g)
 }
 
-/// Every RESET_STREAM in `log` is of a stream the connection has on record as reset with that code, while it has streams;
-/// an open connection that has none yet sent none.
+/// `f`, if a RESET_STREAM or a STOP_SENDING, is of a stream the connection has on record as reset or stopped with that
+/// code, while it has streams.
+pub open spec fn abort_held(c: SpecConn, f: SpecFrame) -> bool {
+    match f {
+        SpecFrame::ResetStream { stream_id, error_code, .. } => match c.streams.streams {
+            Some(s) => s.reset_code(stream_id) == Some(error_code),
+            None => !(c.v_phase_spec() is Open),
+        },
+        SpecFrame::StopSending { stream_id, error_code } => match c.streams.streams {
+            Some(s) => s.rx_spec(stream_id).stop == Some(error_code),
+            None => !(c.v_phase_spec() is Open),
+        },
+        _ => true,
+    }
+}
+
+/// `abort_held` of every frame in `log`: an open connection that has no streams yet sent neither.
 #[verifier::opaque]
 pub open spec fn resets_held(c: SpecConn, log: Seq<SpecOutDatagram>) -> bool {
     forall|m: int, f: SpecFrame|
-        0 <= m < log.len() && #[trigger] carries(log[m], f) ==> (f matches SpecFrame::ResetStream { stream_id, error_code, .. } ==> match c.streams.streams {
-            Some(s) => s.reset_code(stream_id) == Some(error_code),
-            None => !(c.v_phase_spec() is Open),
-        })
+        0 <= m < log.len() && #[trigger] carries(log[m], f) ==> abort_held(c, f)
 }
 
 /// The STREAM frames of stream `x` in `log` end at or before `e`.
@@ -266,10 +278,18 @@ proof fn lemma_top_step(s0: Streams, s1: Streams, l0: Seq<SpecOutDatagram>, d: O
 }
 
 /// `tops_held` over an op that sent `d` (or nothing).
-proof fn lemma_tops_step(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, d: Option<SpecOutDatagram>, out: ISet<SpecFrame>)
+proof fn lemma_tops_step(
+    c0: SpecConn,
+    c1: SpecConn,
+    src: ISet<SpecFrame>,
+    w: Option<(u64, Seq<u8>)>,
+    d: Option<SpecOutDatagram>,
+    out: ISet<SpecFrame>,
+    stp: Option<u64>,
+)
     requires
         tops_held(c0, c0.v_out_log()),
-        conn_hist_sent(c0, c1, src, w, out),
+        conn_hist_by(c0, c1, src, w, out, stp),
         conn_no_revival(c0, c1),
         match d {
             Some(d) => frames_of(d, out) && dgram_written(c0, d) && c1.v_out_log() == c0.v_out_log().push(d),
@@ -283,7 +303,7 @@ proof fn lemma_tops_step(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, w: Op
     reveal(tops_held);
     match (c0.streams.streams, c1.streams.streams) {
         (Some(s0), Some(s1)) => {
-            reveal(hist_sent);
+            reveal(hist_by);
             crate::streams::lemma_wf_tops(s1);
             assert forall|x: u64| #[trigger] top_held(s1, l1, x) by {
                 assert(top_held(s0, l0, x));
@@ -314,10 +334,18 @@ proof fn lemma_tops_step(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, w: Op
 }
 
 /// `resets_final` and `resets_held` over an op that sent `d` (or nothing).
-proof fn lemma_final_step(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, d: Option<SpecOutDatagram>, out: ISet<SpecFrame>)
+proof fn lemma_final_step(
+    c0: SpecConn,
+    c1: SpecConn,
+    src: ISet<SpecFrame>,
+    w: Option<(u64, Seq<u8>)>,
+    d: Option<SpecOutDatagram>,
+    out: ISet<SpecFrame>,
+    stp: Option<u64>,
+)
     requires
         resets_ok(c0),
-        conn_hist_sent(c0, c1, src, w, out),
+        conn_hist_by(c0, c1, src, w, out, stp),
         conn_no_revival(c0, c1),
         match d {
             Some(d) => dgram_written(c0, d) && c1.v_out_log() == c0.v_out_log().push(d),
@@ -329,15 +357,8 @@ proof fn lemma_final_step(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, w: O
 {
     let (l0, l1) = (c0.v_out_log(), c1.v_out_log());
     reveal(resets_held);
-    reveal(hist_sent);
-    assert forall|m: int, f: SpecFrame| 0 <= m < l1.len() && #[trigger] carries(l1[m], f) implies (f matches SpecFrame::ResetStream {
-        stream_id,
-        error_code,
-        ..
-    } ==> match c1.streams.streams {
-        Some(s) => s.reset_code(stream_id) == Some(error_code),
-        None => !(c1.v_phase_spec() is Open),
-    }) by {
+    reveal(hist_by);
+    assert forall|m: int, f: SpecFrame| 0 <= m < l1.len() && #[trigger] carries(l1[m], f) implies abort_held(c1, f) by {
         if m < l0.len() {
             assert(carries(l0[m], f));
         } else {
@@ -346,6 +367,11 @@ proof fn lemma_final_step(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, w: O
         if let SpecFrame::ResetStream { stream_id, .. } = f {
             if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
                 assert(s1.reset_code(stream_id) == s0.reset_code(stream_id));
+            }
+        }
+        if let SpecFrame::StopSending { stream_id, .. } = f {
+            if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
+                assert(crate::streams::stop_moved(s0.rx_spec(stream_id).stop, s1.rx_spec(stream_id).stop, stp == Some(stream_id)));
             }
         }
     }
@@ -368,18 +394,18 @@ proof fn lemma_final_step(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, w: O
 }
 
 /// An op that sent nothing keeps `resets_ok`.
-pub proof fn lemma_resets_step(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>)
+pub proof fn lemma_resets_step(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, stp: Option<u64>)
     requires
         resets_ok(c0),
-        conn_hist_step(c0, c1, src, w),
+        conn_hist_by(c0, c1, src, w, ISet::empty(), stp),
         conn_no_revival(c0, c1),
         c1.v_out_log() == c0.v_out_log(),
         c1.streams.streams matches Some(s) ==> s.wf(),
     ensures
         resets_ok(c1),
 {
-    lemma_final_step(c0, c1, src, w, None, ISet::empty());
-    lemma_tops_step(c0, c1, src, w, None, ISet::empty());
+    lemma_final_step(c0, c1, src, w, None, ISet::empty(), stp);
+    lemma_tops_step(c0, c1, src, w, None, ISet::empty(), stp);
 }
 
 /// A send keeps `resets_ok`.
@@ -396,8 +422,8 @@ pub proof fn lemma_resets_log(c0: SpecConn, c1: SpecConn)
     let d = choose|d: SpecOutDatagram| l1 == #[trigger] l0.push(d) && dgram_written(c0, d) && dgram_moved(c0, c1, d);
     reveal(dgram_moved);
     let out = choose|out: ISet<SpecFrame>| frames_of(d, out) && #[trigger] conn_hist_sent(c0, c1, ISet::empty(), None, out);
-    lemma_final_step(c0, c1, ISet::empty(), None, Some(d), out);
-    lemma_tops_step(c0, c1, ISet::empty(), None, Some(d), out);
+    lemma_final_step(c0, c1, ISet::empty(), None, Some(d), out, None);
+    lemma_tops_step(c0, c1, ISet::empty(), None, Some(d), out, None);
     assert(resets_sized(l1)) by {
         reveal(resets_sized);
         assert forall|m: int, f: SpecFrame| 0 <= m < l1.len() && #[trigger] carries(l1[m], f) implies (f matches SpecFrame::ResetStream {
@@ -449,7 +475,7 @@ proof fn lemma_kept_tops(c0: SpecConn, c1: SpecConn)
     let l = c0.v_out_log();
     if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
         if s1 != s0 {
-            reveal(hist_sent);
+            reveal(hist_by);
             crate::streams::lemma_wf_tops(s1);
             assert forall|x: u64| #[trigger] top_held(s1, l, x) by {
                 assert(top_held(s0, l, x));
@@ -478,15 +504,15 @@ pub proof fn lemma_resets_kept(c0: SpecConn, c1: SpecConn)
 {
     lemma_kept_tops(c0, c1);
     reveal(resets_held);
-    reveal(hist_sent);
+    reveal(hist_by);
     let l = c0.v_out_log();
     if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
         assert(codes_kept(s0, s1));
-        assert forall|m: int, f: SpecFrame| 0 <= m < l.len() && #[trigger] carries(l[m], f) implies (f matches SpecFrame::ResetStream {
-            stream_id,
-            error_code,
-            ..
-        } ==> s1.reset_code(stream_id) == Some(error_code)) by {
+        assert forall|m: int, f: SpecFrame| 0 <= m < l.len() && #[trigger] carries(l[m], f) implies abort_held(c1, f) by {
+            assert(abort_held(c0, f));
+            if let SpecFrame::StopSending { stream_id, .. } = f {
+                assert(s1.rx_spec(stream_id).stop == s0.rx_spec(stream_id).stop);
+            }
             if let SpecFrame::ResetStream { stream_id, .. } = f {
                 assert(s1.reset_code(stream_id) == s0.reset_code(stream_id));
             }
@@ -505,7 +531,7 @@ pub proof fn lemma_resets_release(c0: SpecConn, c1: SpecConn, id: u64)
         forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
 {
     assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
-        reveal(hist_sent);
+        reveal(hist_by);
         lemma_why_same(c0, c1, gs);
     }
     lemma_unfold_v_phase_spec(c0);
@@ -526,7 +552,7 @@ pub proof fn lemma_resets_poll(c0: SpecConn, c1: SpecConn, out: Seq<StreamEvent>
         forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
 {
     assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
-        reveal(hist_sent);
+        reveal(hist_by);
         lemma_why_same(c0, c1, gs);
     }
     lemma_unfold_v_phase_spec(c0);

@@ -256,12 +256,14 @@ STREAMS_STEP = {
 # relations `conn_release_step` and `conn_poll_step` hold it already (`release_step`, `poll_steps`).
 # CONN-IF: on_tls_alert and on_reset_candidate close (the Some to None arm) or keep the streams; on_handshake_complete
 # keeps them or closes them (its close paths).
-for _op in ('stream_stop_sending', 'close', 'on_peer_params', 'backlog_step', 'on_tls_alert', 'on_reset_candidate', 'on_handshake_complete'):
+for _op in ('close', 'on_peer_params', 'backlog_step', 'on_tls_alert', 'on_reset_candidate', 'on_handshake_complete'):
     STREAMS_STEP[_op] = ['conn_peer_step(old, new)', 'conn_hist_step(old, new, ISet::empty(), None)', 'conn_limits_kept(old, new)']
 # CONN-IF (H34-R1): stream_release's step: only `id`'s release, its removal and the slot's credit (conn/stream_count.rs).
 # Ruling RSF-R1: the application's stop pends STOP_SENDING with its code (`conn_stop_queued`, conn/stream_count.rs), as
 # stream_reset pends RESET_STREAM (`conn_reset_queued`).
-STREAMS_STEP['stream_stop_sending'] = STREAMS_STEP['stream_stop_sending'] + ['conn_stop_queued(old, new, id, code)',
+# Its history step may stop `id` (`conn_hist_by`), and records its code (`conn_stop_recorded`); no other op stops one.
+STREAMS_STEP['stream_stop_sending'] = ['conn_peer_step(old, new)', 'conn_hist_by(old, new, ISet::empty(), None, ISet::empty(), Some(id))',
+                                       'conn_limits_kept(old, new)', 'conn_stop_recorded(old, new, id, code)'] + ['conn_stop_queued(old, new, id, code)',
                                                                        'conn_stop_kept(old, new, id)']
 STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_limits_kept(old, new)']
 # Ruling H34F-R3 (SAT-OPEN): the receive, timer and transmit paths step the streams too (G1 across them for H3ServerG).

@@ -839,7 +839,7 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& admission_ok(run, units)  // T6
     &&& requests_ok(run)  // C34
     &&& answers_ok(run)  // every byte given to a stream
-    &&& crate::reads::reads_ok(run, units)  // every byte read of a stream, and why each RESET_STREAM was sent
+    &&& crate::reads::reads_ok(run, units)  // every byte read of a stream, and why each RESET_STREAM and STOP_SENDING was sent
     &&& wire_ok(run, units)  // every STREAM frame sent
     &&& goaways_ok(run)  // what each GOAWAY promises
     &&& resets_sent(run)  // a RESET_STREAM ends what is sent of its stream

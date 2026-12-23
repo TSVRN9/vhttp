@@ -238,7 +238,7 @@ pub proof fn lemma_took_quiet(s0: Streams, s1: Streams, fs: Seq<SpecFrame>)
     ensures
         rx_took(s0, s1, fs),
 {
-    reveal(hist_sent);
+    reveal(hist_by);
     lemma_took_same(s0, s1, fs);
 }
 

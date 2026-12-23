@@ -367,6 +367,8 @@ impl Streams {
             if let Some(code) = ps {
                 proof {
                     self.entries@[i as int].recv->0.lemma_wf();
+                    lemma_rx_part_at(*self, i as int);
+                    assert(rx_part_kept(s0.rx_spec(id), self.rx_spec(id)));
                 }
                 let ghost oo = out@;
                 if emit(
@@ -448,7 +450,7 @@ impl Streams {
             let ghost inp = if op == 1 {
                 SpecRecvIn::Credit { limit: r0.pending_credit_spec()->0 as nat }
             } else {
-                SpecRecvIn::Stop
+                SpecRecvIn::Stop { code: 0 }
             };
             if op == 0 {
                 r.commit_stop();
@@ -911,7 +913,7 @@ impl Streams {
             let ghost inp = if op == 1 {
                 SpecRecvIn::Credit { limit: r0.pending_credit_spec()->0 as nat }
             } else {
-                SpecRecvIn::Stop
+                SpecRecvIn::Stop { code: 0 }
             };
             if op == 0 {
                 r.commit_stop();
@@ -1621,22 +1623,21 @@ impl Streams {
             ;
             lemma_poll_joined(s0, sm, sa, *self, pre, om, oa, out@);
             lemma_poll_post(s0, *self, pre, b, out@, room);
-            assert forall|j: u64| #[trigger] self.send_reset(j) == s0.send_reset(j) by {
-                assert(self.reset_rec(j) == s0.reset_rec(j));
-            }
-            if pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out@.len() == pre.len() {
-                // Nothing sent: each step left the state as it found it, and found nothing owed.
-                assert(sm == s0);
-                assert(s0.conn_recv.pending_spec() is None);
-                lemma_set_empty(s0, 0);
-                lemma_set_empty(s0, 1);
-                assert(sa.entries@ == s0.entries@ && sa.conn_send == s0.conn_send);
-                if s0.conn_send.available_spec() >= crate::ranges::FLOOR {
-                    lemma_set_empty(sa, 2);
+            assert(pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out@.len() == pre.len() ==> !self.tx_due()) by {
+                if pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out@.len() == pre.len() {
+                    // Nothing sent: each step left the state as it found it, and found nothing owed.
+                    assert(sm == s0);
+                    assert(s0.conn_recv.pending_spec() is None);
+                    lemma_set_empty(s0, 0);
+                    lemma_set_empty(s0, 1);
+                    assert(sa.entries@ == s0.entries@ && sa.conn_send == s0.conn_send);
+                    if s0.conn_send.available_spec() >= crate::ranges::FLOOR {
+                        lemma_set_empty(sa, 2);
+                    }
+                    assert(self.entries@ == s0.entries@ && self.conn_send == s0.conn_send && self.ids == s0.ids
+                        && self.conn_recv == s0.conn_recv);
+                    assert(!self.tx_due());
                 }
-                assert(self.entries@ == s0.entries@ && self.conn_send == s0.conn_send && self.ids == s0.ids
-                    && self.conn_recv == s0.conn_recv);
-                assert(!self.tx_due());
             }
         }
         let ghost sf = *self;
@@ -2293,6 +2294,8 @@ impl Streams {
         if let Some(code) = ps {
             proof {
                 self.entries@[i as int].recv->0.lemma_wf();
+                lemma_rx_part_at(*self, i as int);
+                assert(rx_part_kept(s0.rx_spec(id), self.rx_spec(id)));
             }
             proof {
                 lemma_ctl_frame_len((Frame::StopSending { stream_id: id, error_code: code })@);

@@ -2,7 +2,7 @@
 //! the first bytes, in order, that the STREAM frames of the packets it processed carry. The frames are those the run itself
 //! names: of the packets the connection's keys open in the datagrams dispatched to it, since the one that made it
 //! (`unit_took`, `made_took`); no other unit gives a connection a frame. quictls proves each call's step (`qsg::reads`).
-//! The same frames say why each RESET_STREAM was sent (`resets_reasoned`).
+//! The same frames say why each RESET_STREAM and STOP_SENDING was sent (`resets_reasoned`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

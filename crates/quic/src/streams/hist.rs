@@ -132,14 +132,17 @@ pub proof fn lemma_frame_set_add(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
 /// `poll_frames`'s step: nothing received or written, the frames `sf` sent (`tx_gained`).
 pub proof fn lemma_hist_poll(s0: Streams, s1: Streams, sf: Seq<SpecFrame>)
     requires
-        rx_same(s0, s1),
+        rx_kept(s0, s1),
         s1.tx_hist() == s0.tx_hist(),
         codes_same(s0, s1),
         tops_moved(s0, s1, frame_set(sf)),
     ensures
         hist_sent(s0, s1, ISet::empty(), None, frame_set(sf)),
 {
-    reveal(hist_sent);
+    reveal(hist_by);
+    assert forall|x: u64| rx_part_same(s0.rx_spec(x), #[trigger] s1.rx_spec(x)) && stop_moved(s0.rx_spec(x).stop, s1.rx_spec(x).stop, false) by {
+        assert(rx_part_kept(s0.rx_spec(x), s1.rx_spec(x)));
+    }
     assert forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, ISet::empty()) by {
         assert forall|k: int| 0 <= k < s1.rx_spec(x).ins.len() implies s0.rx_spec(x).ins.contains(
             #[trigger] s1.rx_spec(x).ins[k],
@@ -387,8 +390,20 @@ pub open spec fn hist_step(s0: Streams, s1: Streams, src: ISet<SpecFrame>, w: Op
 }
 
 /// One op from `s0` to `s1` that sends the frames `out`, given the frames `src` and writing `w` (module doc).
-#[verifier::opaque]
 pub open spec fn hist_sent(s0: Streams, s1: Streams, src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>) -> bool {
+    hist_by(s0, s1, src, w, out, None)
+}
+
+/// `hist_sent` of an op that may stop reading stream `stp` (`stop_sending`; no other op stops one).
+#[verifier::opaque]
+pub open spec fn hist_by(
+    s0: Streams,
+    s1: Streams,
+    src: ISet<SpecFrame>,
+    w: Option<(u64, Seq<u8>)>,
+    out: ISet<SpecFrame>,
+    stp: Option<u64>,
+) -> bool {
     &&& tops_moved(s0, s1, out)
     &&& forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, src)
     &&& forall|x: u64| #[trigger] s1.wrote(x) == s0.wrote(x) + write_on(w, x)
@@ -397,6 +412,25 @@ pub open spec fn hist_sent(s0: Streams, s1: Streams, src: ISet<SpecFrame>, w: Op
     &&& stops_from(s0, s1, src)
     // An op given no frame leaves every receiving part's pieces, final size and state.
     &&& src == ISet::<SpecFrame>::empty() ==> rx_same(s0, s1)
+    &&& stopped_by(s0, s1, stp)
+}
+
+/// Every receiving part's STOP_SENDING code is as it was, but for a first one on stream `stp`.
+pub open spec fn stopped_by(s0: Streams, s1: Streams, stp: Option<u64>) -> bool {
+    forall|x: u64| stop_moved(s0.rx_spec(x).stop, (#[trigger] s1.rx_spec(x)).stop, stp == Some(x))
+}
+
+pub open spec fn stop_moved(a: Option<u64>, b: Option<u64>, may: bool) -> bool {
+    b == a || may && a is None
+}
+
+/// `rx_same`, and no receiving part stopped.
+pub open spec fn rx_kept(s0: Streams, s1: Streams) -> bool {
+    forall|x: u64| rx_part_kept(s0.rx_spec(x), #[trigger] s1.rx_spec(x))
+}
+
+pub open spec fn rx_part_kept(a: SpecRecv, b: SpecRecv) -> bool {
+    rx_part_same(a, b) && b.stop == a.stop
 }
 
 /// Every receiving part holds the same pieces with the same final size, in the same state but for a delivery of the last
@@ -409,11 +443,15 @@ pub open spec fn rx_part_same(a: SpecRecv, b: SpecRecv) -> bool {
     b.ins == a.ins && b.final_size == a.final_size && (b.state == a.state || (a.state is DataRecvd && b.state is DataRead))
 }
 
-/// `c`'s streams, if it has any, are `o`'s with nothing more written and none more reset.
+/// `c`'s streams, if it has any, are `o`'s with nothing more written, and none more reset or stopped.
 pub open spec fn writes_kept(o: Option<Streams>, c: Option<Streams>) -> bool {
     match (o, c) {
         (_, None) => true,
-        (Some(s0), Some(s1)) => s1.tx_hist() == s0.tx_hist() && forall|x: u64| #[trigger] s1.reset_code(x) == s0.reset_code(x),
+        (Some(s0), Some(s1)) => {
+            &&& s1.tx_hist() == s0.tx_hist()
+            &&& forall|x: u64| #[trigger] s1.reset_code(x) == s0.reset_code(x)
+            &&& forall|x: u64| (#[trigger] s1.rx_spec(x)).stop == s0.rx_spec(x).stop
+        },
         (None, Some(_)) => false,
     }
 }
@@ -423,7 +461,8 @@ pub open spec fn writes_kept(o: Option<Streams>, c: Option<Streams>) -> bool {
 //# STREAM_DATA_BLOCKED frame for a stream in the "Reset Sent" state or
 //# any terminal state -- that is, after sending a RESET_STREAM frame.
 /// Master clause A, sent bytes: a STREAM frame `f` carries what the application wrote on its stream (`stream_from`), which
-/// is not reset; a RESET_STREAM frame carries the code its stream was reset with. We send no STREAM_DATA_BLOCKED.
+/// is not reset; a RESET_STREAM frame carries the code its stream was reset with, a STOP_SENDING the code it was stopped
+/// with. We send no STREAM_DATA_BLOCKED.
 pub open spec fn frame_written(s: Option<Streams>, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Stream { stream_id, offset, data, fin } => match s {
@@ -435,6 +474,10 @@ pub open spec fn frame_written(s: Option<Streams>, f: SpecFrame) -> bool {
             None => false,
         },
         SpecFrame::StreamDataBlocked { .. } => false,
+        SpecFrame::StopSending { stream_id, error_code } => match s {
+            Some(s0) => s0.rx_spec(stream_id).stop == Some(error_code),
+            None => false,
+        },
         _ => true,
     }
 }
@@ -446,7 +489,8 @@ pub open spec fn frames_written(s: Option<Streams>, sf: Seq<SpecFrame>) -> bool 
 
 /// `sf` holds none of the frames a sending part sends.
 pub open spec fn no_stream(sf: Seq<SpecFrame>) -> bool {
-    forall|i: int| 0 <= i < sf.len() ==> !(#[trigger] sf[i] is Stream || sf[i] is ResetStream || sf[i] is StreamDataBlocked)
+    forall|i: int| 0 <= i < sf.len() ==> !(#[trigger] sf[i] is Stream || sf[i] is ResetStream || sf[i] is StreamDataBlocked || sf[i]
+        is StopSending)
 }
 
 /// `f` is a frame of a stream's sending part.
@@ -477,6 +521,9 @@ pub proof fn lemma_written_kept(o: Option<Streams>, c: Option<Streams>, sf: Seq<
 {
     assert forall|i: int| 0 <= i < sf.len() implies frame_written(o, #[trigger] sf[i]) by {
         assert(frame_written(c, sf[i]));
+        if let SpecFrame::StopSending { stream_id, .. } = sf[i] {
+            assert(c->0.rx_spec(stream_id).stop == o->0.rx_spec(stream_id).stop);
+        }
         if let SpecFrame::Stream { stream_id, .. } = sf[i] {
             lemma_same_writes(o->0, c->0, stream_id);
             assert(c->0.reset_code(stream_id) == o->0.reset_code(stream_id));
@@ -512,7 +559,7 @@ pub proof fn lemma_sent_writes(s0: Streams, s1: Streams, out: ISet<SpecFrame>)
     ensures
         s1.tx_hist() == s0.tx_hist(),
 {
-    reveal(hist_sent);
+    reveal(hist_by);
 }
 
 /// Streams left alone, under frames none of which is a STREAM frame.
@@ -526,7 +573,7 @@ pub proof fn lemma_sent_none(s: Streams, out: ISet<SpecFrame>)
     lemma_tops_within(s);
     lemma_tops_refl(s, s);
     lemma_hist_same(s, s, ISet::empty());
-    reveal(hist_sent);
+    reveal(hist_by);
 }
 
 pub proof fn lemma_frame_set_empty()
@@ -541,24 +588,49 @@ pub open spec fn hist_quiet(s0: Streams, s1: Streams) -> bool {
     hist_step(s0, s1, ISet::empty(), None)
 }
 
-/// Fresh streams: nothing held, nothing written, nothing sent, none reset.
+/// Fresh streams: nothing held, nothing written, nothing sent, none reset or stopped.
 pub open spec fn hist_fresh(s: Streams) -> bool {
     &&& forall|x: u64| (#[trigger] s.rx_spec(x)).ins.len() == 0 && s.rx_spec(x).final_size is None && s.rx_spec(x).state is Recv && s.wrote(x).len() == 0
     &&& tops_within(s)
     &&& forall|x: u64| #[trigger] s.reset_rec(x) is None
+    &&& forall|x: u64| (#[trigger] s.rx_spec(x)).stop is None
 }
 
 /// The same pieces and the same writes: a quiet step.
 pub proof fn lemma_hist_same(s0: Streams, s1: Streams, src: ISet<SpecFrame>)
     requires
-        rx_same(s0, s1),
+        rx_kept(s0, s1),
         s1.tx_hist() == s0.tx_hist(),
         codes_same(s0, s1),
         tops_kept(s0, s1),
     ensures
         hist_step(s0, s1, src, None),
 {
-    reveal(hist_sent);
+    assert(rx_same(s0, s1)) by {
+        assert forall|x: u64| rx_part_same(s0.rx_spec(x), #[trigger] s1.rx_spec(x)) by {
+            assert(rx_part_kept(s0.rx_spec(x), s1.rx_spec(x)));
+        }
+    }
+    assert(stopped_by(s0, s1, None)) by {
+        assert forall|x: u64| stop_moved(s0.rx_spec(x).stop, (#[trigger] s1.rx_spec(x)).stop, false) by {
+            assert(rx_part_kept(s0.rx_spec(x), s1.rx_spec(x)));
+        }
+    }
+    lemma_hist_stop(s0, s1, src, None);
+}
+
+/// `lemma_hist_same` of an op that may stop reading stream `stp`.
+pub proof fn lemma_hist_stop(s0: Streams, s1: Streams, src: ISet<SpecFrame>, stp: Option<u64>)
+    requires
+        rx_same(s0, s1),
+        stopped_by(s0, s1, stp),
+        s1.tx_hist() == s0.tx_hist(),
+        codes_same(s0, s1),
+        tops_kept(s0, s1),
+    ensures
+        hist_by(s0, s1, src, None, ISet::empty(), stp),
+{
+    reveal(hist_by);
     reveal(tops_kept);
     assert forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, src) by {
         assert forall|k: int| 0 <= k < s1.rx_spec(x).ins.len() implies s0.rx_spec(x).ins.contains(
@@ -605,7 +677,7 @@ pub proof fn lemma_hist_app(s0: Streams, s1: Streams, w: Option<(u64, Seq<u8>)>)
     ensures
         hist_step(s0, s1, ISet::empty(), w),
 {
-    reveal(hist_sent);
+    reveal(hist_by);
     reveal(tops_kept);
     assert forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, ISet::empty()) by {
         assert forall|k: int| 0 <= k < s1.rx_spec(x).ins.len() implies s0.rx_spec(x).ins.contains(
@@ -624,7 +696,7 @@ pub proof fn lemma_hist_empty_write(s0: Streams, s1: Streams, w: Option<(u64, Se
     ensures
         hist_step(s0, s1, ISet::empty(), w),
 {
-    reveal(hist_sent);
+    reveal(hist_by);
     assert forall|x: u64| #[trigger] s1.wrote(x) == s0.wrote(x) + write_on(w, x) by {
         assert(s1.wrote(x) == s0.wrote(x) + write_on(None, x));
         assert(write_on(w, x) =~= write_on(None, x));
@@ -653,7 +725,7 @@ pub proof fn lemma_sent_trans(
     ensures
         hist_sent(s0, s2, src, if w1 is Some { w1 } else { w2 }, a.union(b)),
 {
-    reveal(hist_sent);
+    reveal(hist_by);
     assert forall|x: u64| #[trigger] s0.wrote(x).len() <= s1.wrote(x).len() by {
         assert(s1.wrote(x) == s0.wrote(x) + write_on(w1, x));
     }
@@ -677,6 +749,9 @@ pub proof fn lemma_sent_trans(
                 lemma_frame_in_mono(src2, src, x, i2[k]);
             }
         }
+    }
+    assert forall|x: u64| stop_moved(s0.rx_spec(x).stop, (#[trigger] s2.rx_spec(x)).stop, false) by {
+        assert(stop_moved(s0.rx_spec(x).stop, s1.rx_spec(x).stop, false));
     }
     if src == ISet::<SpecFrame>::empty() {
         assert(src1 =~= src);
@@ -760,7 +835,7 @@ pub proof fn lemma_hist_more(s0: Streams, s1: Streams, a: ISet<SpecFrame>, b: IS
     ensures
         hist_step(s0, s1, b, w),
 {
-    reveal(hist_sent);
+    reveal(hist_by);
     if b == ISet::<SpecFrame>::empty() {
         assert(a =~= b);
     }
@@ -789,15 +864,16 @@ pub proof fn lemma_hist_quiet_trans(s0: Streams, s1: Streams, s2: Streams)
     lemma_hist_trans(s0, s1, s2, e, e, e, None, None);
 }
 
-/// A send that pushes no event resets nothing.
+/// A send that pushes no event resets and stops nothing.
 pub proof fn lemma_sent_codes(s0: Streams, s1: Streams, out: ISet<SpecFrame>)
     requires
         hist_sent(s0, s1, ISet::empty(), None, out),
         peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
     ensures
         forall|x: u64| #[trigger] s1.reset_code(x) == s0.reset_code(x),
+        forall|x: u64| (#[trigger] s1.rx_spec(x)).stop == s0.rx_spec(x).stop,
 {
-    reveal(hist_sent);
+    reveal(hist_by);
     reveal(peer_step);
     assert forall|x: u64| #[trigger] s1.reset_code(x) == s0.reset_code(x) by {
         if s1.reset_code(x) is Some && s0.reset_code(x) is None {

@@ -54,9 +54,21 @@ pub open spec fn conn_hist_step(old: SpecConn, new: SpecConn, src: ISet<SpecFram
 
 /// `conn_hist_step` of an op that sends: `out` are the frames the streams gave it (`poll_transmit`'s polled frames).
 pub open spec fn conn_hist_sent(old: SpecConn, new: SpecConn, src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>) -> bool {
+    conn_hist_by(old, new, src, w, out, None)
+}
+
+/// `conn_hist_sent` of an op that may stop reading stream `stp` (`stream_stop_sending`; no other op stops one).
+pub open spec fn conn_hist_by(
+    old: SpecConn,
+    new: SpecConn,
+    src: ISet<SpecFrame>,
+    w: Option<(u64, Seq<u8>)>,
+    out: ISet<SpecFrame>,
+    stp: Option<u64>,
+) -> bool {
     match new.streams.streams {
         Some(s1) => match old.streams.streams {
-            Some(s0) => hist_sent(s0, s1, src, w, out),
+            Some(s0) => hist_by(s0, s1, src, w, out, stp),
             None => hist_fresh(s1),
         },
         None => true,
@@ -264,6 +276,12 @@ pub open spec fn conn_reset_queued(old: SpecConn, new: SpecConn, id: u64, code: 
 pub open spec fn conn_reset_recorded(old: SpecConn, new: SpecConn, id: u64, code: u64) -> bool {
     (old.streams.streams, new.streams.streams) matches (Some(s0), Some(s1)) ==> s1.reset_rec(id) == s0.reset_rec(id)
         || s1.reset_rec(id) == Some((code, true))
+}
+
+/// Our stop of stream `id` goes on record with `code`, unless one already was, or its receiving part had ended.
+pub open spec fn conn_stop_recorded(old: SpecConn, new: SpecConn, id: u64, code: u64) -> bool {
+    (old.streams.streams, new.streams.streams) matches (Some(s0), Some(s1)) ==> s1.rx_spec(id).stop == s0.rx_spec(id).stop
+        || s0.rx_spec(id).stop is None && s1.rx_spec(id).stop == Some(code)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
@@ -695,6 +713,12 @@ impl Connection {
         &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && (s1 == s0 || peer_quiet(s0, s1)))
     }
 
+    /// `stream_stop_sending`'s streams: `streams_quiet`, but stream `id` may be stopped.
+    pub open(super) spec fn streams_stopped(o: Connection, c: Connection, id: u64) -> bool {
+        &&& o.streams is None ==> c.streams is None
+        &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && peer_stopped(s0, s1, id))
+    }
+
     /// H34-R1: `stream_release`'s streams: none stay none, else a `release_step`.
     pub open(super) spec fn streams_released(o: Connection, c: Connection, id: u64) -> bool {
         &&& o.streams is None ==> c.streams is None
@@ -1088,18 +1112,18 @@ impl Connection {
         }
     }
 
-    /// `streams_quiet` with the events unchanged is `conn_peer_step` over the view.
-    pub(super) proof fn lemma_conn_quiet(o: Connection, c: Connection)
+    /// `streams_stopped` with the events unchanged is `conn_peer_step` over the view.
+    pub(super) proof fn lemma_conn_stopped(o: Connection, c: Connection, id: u64)
         requires
             o.wf(),
             c.wf(),
-            Connection::streams_quiet(o, c),
+            Connection::streams_stopped(o, c, id),
             c.events@ == o.events@,
             Connection::no_revival(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
-            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
+            conn_hist_by(o.view_spec(), c.view_spec(), ISet::empty(), None, ISet::empty(), Some(id)),
     {
         Connection::lemma_no_revival(o, c);
         reveal(parts::wf_streams);
@@ -1110,12 +1134,7 @@ impl Connection {
         assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
         if let Some(s0) = o.streams {
             let s1 = c.streams->0;
-            if s1 == s0 {
-                lemma_peer_step_refl(s0, ev_pushed(e, e));
-                lemma_hist_refl(s0, ISet::empty());
-            } else {
-                lemma_peer_quiet(s0, s1);
-            }
+            lemma_peer_stopped(s0, s1, id);
         }
     }
 

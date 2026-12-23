@@ -934,7 +934,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.conn.stream_stop_sending(stream_id, c, Tracked(b));
                 proof {
                     self.conn.lemma_wf();
-                    lemma_rx_step_of(c0, self.conn.view());
+                    lemma_rx_step_of_stop(c0, self.conn.view(), stream_id);
+                    lemma_why_stopped(c0, self.conn.view(), self.h3.view().v_goaways(), stream_id, c);
                     lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
                     lemma_write_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view(), tail, nw);
                     lemma_pump_kept_stop(c0, self.conn.view(), stream_id, c);

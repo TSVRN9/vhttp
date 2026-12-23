@@ -1122,6 +1122,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.conn.lemma_wf();
             lemma_rx_step_of_by(c0, ca, None, Some(id));
             lemma_why_answerable(c0, h0, hv0, es0, id);
+            lemma_out_why_step(c0, ca, h0.v_goaways(), SpecOutput::StopSending { stream_id: id, code: H3_REQUEST_CANCELLED });
             lemma_why_reset(c0, ca, h0.v_goaways(), id, H3_REQUEST_CANCELLED);
             lemma_g_step(c0, ca, h1, self.es@, self.pend.view());
             lemma_req_entry_step(c0, ca, h1, self.es@, id);
@@ -1132,7 +1133,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost cb = self.conn.view();
         proof {
             self.conn.lemma_wf();
-            lemma_rx_step_of(ca, cb);
+            lemma_rx_step_of_stop(ca, cb, id);
+            lemma_why_stopped(ca, cb, h0.v_goaways(), id, H3_REQUEST_CANCELLED);
             lemma_g_step(ca, cb, h1, self.es@, self.pend.view());
             lemma_req_entry_step(ca, cb, h1, self.es@, id);
             lemma_pump_kept_stop(ca, cb, id, H3_REQUEST_CANCELLED);
