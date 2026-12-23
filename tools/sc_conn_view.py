@@ -295,6 +295,8 @@ PATHS_STEP = {
     'on_timeout': ['conn_paths_kept(old, new)'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)', 'conn_limited(new, r)'],
 }
+# cat-C10 (api_spec/conn_paths.rs): a datagram no packet of which opened moves no table.
+UNOPENED_STEP = {'on_datagram': ['packets.len() == 0 && error is None ==> conn_unopened(old, new)']}
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).
 CLOSE_STEP = {
@@ -381,6 +383,9 @@ def step_of(name, text, frames):
     if op in PATHS_STEP:
         kept.append('    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).\n' +
                     '\n'.join('    &&& ' + c for c in PATHS_STEP[op]))
+    if op in UNOPENED_STEP:
+        kept.append('    // cat-C10: no packet of it opened (`error`\'s packet opened and did not parse).\n' +
+                    '\n'.join('    &&& ' + c for c in UNOPENED_STEP[op]))
     if op in CLOSE_STEP:
         kept.append('    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).\n' +
                     '\n'.join('    &&& ' + c for c in CLOSE_STEP[op]))
@@ -736,7 +741,7 @@ def step_lemmas(d, step_text, frames, names):
             req.append('        frame_%s(old.view_spec(), new.view_spec()),' % op)
         sub = {vn: a for (vn, _), a in zip(vps, args)}
         for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + PATHS_STEP.get(op, []) + \
-                CLOSE_STEP.get(op, []) + CIDS_STEP.get(op, []):
+                UNOPENED_STEP.get(op, []) + CLOSE_STEP.get(op, []) + CIDS_STEP.get(op, []):
             req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
         o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op), '#[verifier::spinoff_prover]',
               'pub(super) proof fn lemma_step_%s(%s)' % (op, ', '.join('%s: %s' % p for p in cps)), '    requires'] + req + \
@@ -873,7 +878,8 @@ def main():
     # the step relations and their frames
     fns = exec_fns(lines)
     ops = sorted(n[:-len('_ensures')] for n in d if n.endswith('_ensures'))
-    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(CLOSE_STEP) + list(CIDS_STEP) + \
+    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(UNOPENED_STEP) + \
+            list(CLOSE_STEP) + list(CIDS_STEP) + \
             list(FRAME_WRITES):
         if op not in ops:
             sys.exit('sc_conn_view: STREAMS_STEP names %s, which has no Connection::%s_ensures' % (op, op))

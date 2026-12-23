@@ -1646,7 +1646,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
         conn_paths_within(old.view_spec(), new.view_spec(), path),
-        packets@.len() == 0 && error is None ==> conn_unopened(old.view_spec(), new.view_spec()),
+        crate::protect::plains_view(packets@).len() == 0 && crate::protect::error_view(error) is None ==> conn_unopened(old.view_spec(), new.view_spec()),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),

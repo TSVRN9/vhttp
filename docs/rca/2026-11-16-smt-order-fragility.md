@@ -136,6 +136,9 @@ crate.
      log's module line as `module NAME`, and a crate with a check in its root module logs `root module`; it refused, said so in a
      line nobody reads in a green run, and Verus judged every seed. So nothing was missed, only paid for. Closed: the root module is read, and
      the replay's demo fixture (`tools/gate-demos/rlreplay/mk.py`) now has its bit-vector query there, so the demo that wants both seeds replayed fails without it.
+  17. The same for h3 (cl-membound2, 2026-12-23): the bit-vector query of a `decreases_by` (`spec_prefix_cont_bytes`) logs a `Spec-Termination`
+     header, and the reader took only `Function-Def` for a query without a `(push)`. h3 had five whole Verus runs, and `scripts/ready.sh`,
+     which has no such fallback, failed on any change to that module. Closed: both headers, with a demo of the second.
 - **Escape**: the rlimit gate (`scripts/rlimit-gate.sh`, `tools/rl.py --gate`) and the ceilings ratchet
   (`scripts/rlimit-ceilings.sh`) measure one run under Z3's default seed. A number from one run says nothing about the
   margin: a proof can pass at 7.9M on that path and fail on the next. The ceilings file even recorded fns above the

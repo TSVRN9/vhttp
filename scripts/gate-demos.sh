@@ -1222,6 +1222,10 @@ rplnone() { [ ! -e "$rpl/o/seed-1.json" ] && [ ! -e "$rpl/o/seed-2.json" ] || di
 rplfresh
 expect_pass "rlreplay" rpl
 grep -F '"h3::conn::walk", "rlimit": 2500,' "$rpl/o/seed-2.json" > /dev/null || die "rlreplay: seed 2's own count is not in its file"
+# the bit-vector query of a `decreases_by` (h3's spec_prefix_cont_bytes) has a Spec-Termination header
+rplfresh
+sed -i 's/^;; Function-Def /;; Spec-Termination /' "$rpl/l/bits__and.smt2"
+expect_pass "rlreplay: a termination check's bit-vector query" rpl
 for m in "unknown:2|Z3 answered 'unknown'" "error:2|Z3 answered '(error" "short:2|not five per check" "exit:2|Z3 exited 1" "kill:2|Z3 exited -9"; do
     rplfresh
     expect_fail "rlreplay: under seed 2 only, ${m%%:*}" "${m#*|}" env STUB="${m%%|*}" python3 -I "$root/tools/rlreplay.py" --logs "$rpl/l" --out "$rpl/o" --done "$rpl/done" --z3 "$rx/z3" --seeds 3
