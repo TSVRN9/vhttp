@@ -1233,6 +1233,9 @@ edge dead (`pair_dead`); a widened length window ends at 2^47 (`LEN_MAX`).
 - A definition (`d = a·x + c`, one variable by the others) stands outside `FCAP`; a sum of three or four terms that defines a
   pointer register does too, at most `SUMS` = 2 of them (`sum_pass`: `rdi + tail = dst + n` in memset).
 - At most a few bounds on one set of variables (`few_bounds`): a projection leaves 91 slopes between two counters.
+- The end of a `rep` span is stated from any sum over the pointer and the count, its other terms at their windows' ends or at a
+  bound the facts give (`rep_fact`, `end_in`): rsa_arith_ok's `memset` has the count in `[1, 2047]` and the fact `<= 1537`, and with
+  the window alone its span reached the root's stack arguments.
 - A spilled base pointer at one offset is written as that offset in a fact of three terms or more (`less_bases`): the slot
   dies with its frame, and `p + n - base <= len` died with it.
 

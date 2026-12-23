@@ -2005,8 +2005,28 @@ fn at_most(g: &GRel, x: Var, y: Var) -> bool {
     false
 }
 
+/// `v`'s upper end (with `up`; else its lower) by its window's end `e` or a bound among `g`'s facts (memset's count: a window
+/// widened to `[1, 2047]` with the fact `<= 1537`).
+fn end_in(g: &GRel, v: Var, up: bool, e: i128) -> i128 {
+    let mut e = e;
+    let mut k = 0;
+    while k < g.fs.len()
+        invariant k <= g.fs.len(),
+        decreases g.fs.len() - k,
+    {
+        let t = &g.fs[k].ts;
+        let c = g.fs[k].c;
+        if t.len() == 1 && -LIM < c && c < LIM && eq_var(t[0].0, v) {
+            if up && t[0].1 == 1 && -c < e { e = -c; }
+            if !up && t[0].1 == -1 && c > e { e = c; }
+        }
+        k += 1;
+    }
+    e
+}
+
 /// The strongest fact `pr + eb*rcx + k <= 0` that a fact of `g` over them (or a variable at least one of them,
-/// `at_most`) gives with its other terms at their windows' least values, if it ends the span under the windows' own end (rule REP-END).
+/// `at_most`) gives with its other terms at their least values (`end_in`), if it ends the span under the windows' own end (rule REP-END).
 fn rep_fact(c: &AbsState, g: &GRel, pr: Gpr, eb: u8) -> Option<Fact> {
     if c.gpr.len() != 16 { return None; }
     let (p, n) = (c.gpr[gx(pr)].range, c.gpr[1].range);
@@ -2035,7 +2055,7 @@ fn rep_fact(c: &AbsState, g: &GRel, pr: Gpr, eb: u8) -> Option<Fact> {
                     Var::L(_) => None,
                 };
                 z = match (z, w) {
-                    (Some(z), Some(w)) => match m.checked_mul(if m > 0 { w.lo } else { w.hi }) { Some(y) => z.checked_add(y), None => None },
+                    (Some(z), Some(w)) => match m.checked_mul(end_in(g, v, m < 0, if m > 0 { w.lo } else { w.hi })) { Some(y) => z.checked_add(y), None => None },
                     _ => None,
                 };
             }
