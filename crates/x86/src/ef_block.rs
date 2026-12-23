@@ -8,13 +8,13 @@ use crate::ef_assign::{of_place, place_of, thm_rval_deref, thm_rval_place, thm_s
 #[cfg(verus_keep_ghost)]
 use crate::ef_back::mir_rets;
 use crate::ef_callee::*;
+use crate::ef_drop::end_drop;
+#[cfg(verus_keep_ghost)]
+use crate::ef_drop::is_drop;
 use crate::ef_end::*;
 use crate::ef_end_call::end_call;
 #[cfg(verus_keep_ghost)]
 use crate::ef_end_call::call_ways;
-use crate::ef_drop::end_drop;
-#[cfg(verus_keep_ghost)]
-use crate::ef_drop::is_drop;
 use crate::ef_end_ret::end_ret;
 use crate::ef_end_rets::end_rets;
 #[cfg(verus_keep_ghost)]

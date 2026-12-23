@@ -34,6 +34,7 @@ use ctmir::sem_eff::*;
 use ctmir::sem_eff_agree_b::{cap, lemma_enc_pv};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_ev::place;
+#[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_idem::fit;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_idem::normal;

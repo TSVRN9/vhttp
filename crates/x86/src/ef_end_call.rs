@@ -350,8 +350,8 @@ fn x_tidies(c: &Dump, ds: &Vec<Operand>) -> (r: bool)
 }
 
 /// The new state has its terms in the arena.
-proof fn lemma_called_in(ns: Seq<Node>, st: SSt, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<usize>, pl: Option<SPl>, to: Option<usize>, r: SSt)
-    requires st_in(ns, st), pl matches Some(x) ==> pl_in(ns, x), forall|i: int| 0 <= i < cs.len() ==> cks_in(ns, (#[trigger] cs[i])@), called(st, j, cs, zs, pl, to, r),
+pub proof fn lemma_called_in(ns: Seq<Node>, st: SSt, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<usize>, pl: Option<SPl>, to: Option<usize>, r: SSt)
+    requires st_in(ns, st), pl matches Some(d) ==> pl_in(ns, d), forall|i: int| 0 <= i < cs.len() ==> cks_in(ns, (#[trigger] cs[i])@), called(st, j, cs, zs, pl, to, r),
     ensures st_in(ns, r),
 {
     let h = st.obs@.len();
