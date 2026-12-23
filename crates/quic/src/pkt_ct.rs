@@ -6,7 +6,7 @@
 //! `protect::protect` and `protect::open_one` are the thin wrappers the rest of quic calls.
 #[allow(unused_imports)]
 use byteq::budget::Budget;
-use byteq::paid::{into_secret, push_secret, Room};
+use byteq::paid::{bytes, push_ct, Room};
 use crypto::aes::*;
 #[allow(unused_imports)]
 use crypto::bytes::*;
@@ -147,7 +147,7 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
     let ghost hd = hdr_pn_len(hdr@, n);
     // the header, its first byte with the packet number length bits
     let mut w: Room<u8> = Room::new(t - 16, Tracked(bud));
-    push_secret(&mut w, hdr[0] | d, Tracked(bud));
+    push_ct(&mut w, hdr[0] | d, Tracked(bud));
     let mut i: usize = 1;
     while i < o
         invariant
@@ -164,7 +164,7 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
             bud.n() + i + 1 == old(bud).n(),
         decreases o - i,
     {
-        push_secret(&mut w, hdr[i], Tracked(bud));
+        push_ct(&mut w, hdr[i], Tracked(bud));
         i += 1;
         assert(w@ =~= hd.take(i as int));
     }
@@ -192,14 +192,14 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
         let a4 = if j < 4 { q[j] } else if j - 4 < fl { frames[j - 4] } else { 0u8 };
         let b = pick4(pn_len, a1 as u64, a2 as u64, a3 as u64, a4 as u64) as u8;
         let ghost w0 = w@;
-        push_secret(&mut w, b, Tracked(bud));
+        push_ct(&mut w, b, Tracked(bud));
         proof {
             assert(w@.take(o as int) =~= w0.take(o as int));
             assert(w@[o + j] == region_at(q@, pn_len as int, frames@, j as int));
         }
         j += 1;
     }
-    let w = into_secret(w);
+    let w = bytes(w);
     let ghost h = hd + pn_be(pn, n);
     let ghost p = frames@ + zeros((t - 16 - o - n - fl) as nat);
     proof {

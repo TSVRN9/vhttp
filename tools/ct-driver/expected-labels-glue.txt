@@ -75,8 +75,8 @@ quictls checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p
 quic checked byteq::budget::tick secret= ret=p
 quic checked byteq::list::copied secret= ret=p
 quic checked byteq::paid::Room::new secret= ret=p
-quic checked byteq::paid::into_secret secret=r ret=s
-quic checked byteq::paid::push_secret secret=r,x ret=p
+quic checked byteq::paid::bytes secret=w ret=s
+quic checked byteq::paid::push_ct secret=w,x ret=p
 quic checked byteq::wipe::wipe16 secret=a ret=p
 quic checked byteq::wipe::wipe176 secret=a ret=p
 quic checked crypto::aes::add_round_key_exec secret=s,rk ret=s

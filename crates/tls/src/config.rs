@@ -268,6 +268,19 @@ impl ServerConfig {
         self.cs.len()
     }
 
+    /// The chains as they were given to `build_config`: their keys' octets, which `self@` holds as numbers, included.
+    pub closed spec fn held(&self) -> Seq<CertChain> {
+        self.chains@
+    }
+
+    /// The chains, for whoever lets the configuration go: they hold the key, which that caller wipes (tr-43).
+    pub fn into_chains(self) -> (r: Vec<CertChain>)
+        ensures
+            r@ == self.held(),
+    {
+        self.chains
+    }
+
     /// Chain `i`'s signing key.
     pub fn key_at(&self, i: usize) -> (r: &SigningKey)
         requires
@@ -395,7 +408,7 @@ pub open spec fn s_msgs(cfg: Seq<SpecCertChain>) -> nat
 /// `build_config`'s work on `cfg` when it succeeds, and a bound on it when it fails: the size loop, the 2^16 flags,
 /// the table (the 2^16 scan, the 2^16 index and its `n_schemes` entries), the masks and the Certificate messages.
 pub open spec fn c_build_config(cfg: Seq<SpecCertChain>) -> nat {
-    s_check(cfg) + 0x3_0000 + n_schemes(cfg) + 2 * s_sch(cfg) + s_msgs(cfg)
+    s_check(cfg) + 0x3_0002 + n_schemes(cfg) + 2 * s_sch(cfg) + s_msgs(cfg)
 }
 
 proof fn lemma_take_last<T>(s: Seq<T>, i: int)
@@ -411,16 +424,15 @@ proof fn lemma_take_last<T>(s: Seq<T>, i: int)
 /// Every chain's chain-signature schemes as a flag per SignatureScheme (boot time: O(2^16 + total)).
 fn mark_schemes(chains: &Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) -> (r: Vec<bool>)
     requires
-        old(b).n() >= 0x1_0000 + s_sch(chains.deep_view()),
+        old(b).n() >= 0x1_0001 + s_sch(chains.deep_view()),
     ensures
         r@.len() == 0x1_0000,
         forall|x: u16| #[trigger] r@[x as int] == cfg_uses(chains.deep_view(), x),
-        old(b).n() - final(b).n() == 0x1_0000 + s_sch(chains.deep_view()),
+        old(b).n() - final(b).n() == 0x1_0001 + s_sch(chains.deep_view()),
 {
     let ghost cs = chains.deep_view();
     let ghost b0 = b.n();
-    tick(Tracked(b), 0x1_0000);
-    let mut seen: Vec<bool> = vec![false; 0x1_0000];
+    let mut seen: Vec<bool> = byteq::capvec::filled(false, 0x1_0000, Tracked(b));
     let mut i: usize = 0;
     while i < chains.len()
         invariant
@@ -429,8 +441,8 @@ fn mark_schemes(chains: &Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) -> (r
             seen@.len() == 0x1_0000,
             forall|x: u16| #[trigger] seen@[x as int] == cfg_uses(cs.take(i as int), x),
             b0 == old(b).n(),
-            b0 >= 0x1_0000 + s_sch(cs),
-            b0 - b.n() == 0x1_0000 + s_sch(cs.take(i as int)),
+            b0 >= 0x1_0001 + s_sch(cs),
+            b0 - b.n() == 0x1_0001 + s_sch(cs.take(i as int)),
         decreases chains@.len() - i,
     {
         proof {
@@ -454,8 +466,8 @@ fn mark_schemes(chains: &Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) -> (r
                     cs[i as int].key,
                 ) || c.chain_schemes@.take(j as int).contains(x)),
                 b0 == old(b).n(),
-                b0 >= 0x1_0000 + s_sch(cs.take(i as int)) + 1 + c.chain_schemes@.len(),
-                b0 - b.n() == 0x1_0000 + s_sch(cs.take(i as int)) + 1 + j,
+                b0 >= 0x1_0001 + s_sch(cs.take(i as int)) + 1 + c.chain_schemes@.len(),
+                b0 - b.n() == 0x1_0001 + s_sch(cs.take(i as int)) + 1 + j,
             decreases c.chain_schemes@.len() - j,
         {
             tick(Tracked(b), 1);
@@ -567,13 +579,13 @@ pub open spec fn n_schemes(cfg: Seq<SpecCertChain>) -> nat {
 /// `MAX_SCHEMES`.
 fn build_table(seen: &Vec<bool>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<SchemeTable>)
     requires
-        old(b).n() >= 0x2_0000 + n_set(seen@, 0x1_0000),
+        old(b).n() >= 0x2_0001 + n_set(seen@, 0x1_0000),
         seen@.len() == 0x1_0000,
     ensures
         r is Some <==> n_set(seen@, 0x1_0000) <= MAX_SCHEMES,
         r matches Some(t) ==> t.wf() && forall|x: u16| #[trigger] t.d@.contains(x) <==> seen@[x as int],
-        0 <= old(b).n() - final(b).n() <= 0x2_0000 + n_set(seen@, 0x1_0000),
-        r is Some ==> old(b).n() - final(b).n() == 0x2_0000 + n_set(seen@, 0x1_0000),
+        0 <= old(b).n() - final(b).n() <= 0x2_0001 + n_set(seen@, 0x1_0000),
+        r is Some ==> old(b).n() - final(b).n() == 0x2_0001 + n_set(seen@, 0x1_0000),
 {
     let ghost b0 = b.n();
     let mut d: Vec<u16> = Vec::new();
@@ -581,7 +593,7 @@ fn build_table(seen: &Vec<bool>, Tracked(b): Tracked<&mut Budget>) -> (r: Option
     while x < 0x1_0000
         invariant
             b0 == old(b).n(),
-            b0 >= 0x2_0000 + n_set(seen@, 0x1_0000),
+            b0 >= 0x2_0001 + n_set(seen@, 0x1_0000),
             b.n() == b0 - x,
             x <= 0x1_0000,
             seen@.len() == 0x1_0000,
@@ -633,14 +645,13 @@ fn build_table(seen: &Vec<bool>, Tracked(b): Tracked<&mut Budget>) -> (r: Option
         }
         x += 1;
     }
-    tick(Tracked(b), 0x1_0000);
-    let mut idx: Vec<u8> = vec![0u8; 0x1_0000];
+    let mut idx: Vec<u8> = byteq::capvec::filled(0u8, 0x1_0000, Tracked(b));
     let mut k: usize = 0;
     while k < d.len()
         invariant
             b0 == old(b).n(),
-            b0 >= 0x2_0000 + d@.len(),
-            b0 - b.n() == 0x2_0000 + k,
+            b0 >= 0x2_0001 + d@.len(),
+            b0 - b.n() == 0x2_0001 + k,
             d@.len() == n_set(seen@, 0x1_0000),
             k <= d@.len(),
             d@.len() <= MAX_SCHEMES,
@@ -678,26 +689,40 @@ fn build_table(seen: &Vec<bool>, Tracked(b): Tracked<&mut Budget>) -> (r: Option
     Some(SchemeTable { d, idx })
 }
 
+/// The chains `build_config` takes: one to `MAX_CHAINS`, each a Certificate message can hold, and their schemes.
+pub open spec fn chains_fit(chains: Vec<CertChain>) -> bool {
+    &&& 1 <= chains@.len() <= MAX_CHAINS
+    &&& forall|i: int|
+        0 <= i < chains@.len() ==> cert_chain_ok(#[trigger] chains@[i].der.deep_view()) && chain_capped(chains@[i].der.deep_view())
+    &&& n_schemes(chains.deep_view()) <= MAX_SCHEMES
+}
+
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+//# The server's certificate_list MUST always be non-empty.
+/// What `build_config` may refuse with: the chains it was given (`v`), when they do not fit.
+pub open spec fn allowed_config_err(chains: Vec<CertChain>, v: Vec<CertChain>) -> bool {
+    !chains_fit(chains) && v@ == chains@
+}
+
 /// Checks every chain's size (`cert_chain_fits`, the `serialize_certificate` precondition, and `MAX_CERT_CHAIN`), the
 /// number of chains and of schemes, and builds the scheme table; the keys arrive well formed from the trusted loader.
-pub fn build_config(chains: Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<ServerConfig>)
+/// Refused chains are given back: they hold the key, which the caller wipes (tr-43).
+pub fn build_config(chains: Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) -> (r: Result<ServerConfig, Vec<CertChain>>)
     requires
         old(b).n() >= c_build_config(chains.deep_view()),
         forall|i: int| 0 <= i < chains@.len() ==> key_wf(#[trigger] chains@[i].key@),
     ensures
-        r is Some <==> (1 <= chains@.len() <= MAX_CHAINS && (forall|i: int|
-            0 <= i < chains@.len() ==> cert_chain_ok(#[trigger] chains@[i].der.deep_view()) && chain_capped(
-                chains@[i].der.deep_view(),
-            )) && n_schemes(chains.deep_view()) <= MAX_SCHEMES),
-        r matches Some(c) ==> c@ == chains.deep_view() && c.wf(),
+        r is Ok <==> chains_fit(chains),
+        r matches Ok(c) ==> c@ == chains.deep_view() && c.wf() && c.held() == chains@,
+        r matches Err(v) ==> allowed_config_err(chains, v),
         // T7: one chain of the sizes the loader gives.
-        r matches Some(c) ==> (chains@.len() == 1 && chains@[0].small() ==> c.mem_len() <= CFG_MEM),
+        r matches Ok(c) ==> (chains@.len() == 1 && chains@[0].small() ==> c.mem_len() <= CFG_MEM),
         0 <= old(b).n() - final(b).n() <= c_build_config(chains.deep_view()),
-        r is Some ==> old(b).n() - final(b).n() == c_build_config(chains.deep_view()),
+        r is Ok ==> old(b).n() - final(b).n() == c_build_config(chains.deep_view()),
 {
     let ghost cs = chains.deep_view();
     if chains.len() == 0 || chains.len() > MAX_CHAINS {
-        return None;
+        return Err(chains);
     }
     let ghost b0 = b.n();
     proof {
@@ -712,7 +737,7 @@ pub fn build_config(chains: Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) ->
                 chains@[j].der.deep_view(),
             ),
             b0 == old(b).n(),
-            b0 >= s_check(cs),
+            b0 >= s_check(cs) + s_msgs(cs),
             b0 - b.n() == s_check(cs.take(i as int)),
             s_check(cs.take(i as int)) <= s_check(cs),
         decreases chains@.len() - i,
@@ -724,10 +749,10 @@ pub fn build_config(chains: Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) ->
         }
         tick(Tracked(b), 1);
         if !cert_chain_fits(&chains[i].der, Tracked(b)) {
-            return None;
+            return Err(chains);
         }
         if cert_entries_len(&chains[i].der, Tracked(b)) > MAX_CERT_CHAIN {
-            return None;
+            return Err(chains);
         }
         i += 1;
     }
@@ -739,7 +764,9 @@ pub fn build_config(chains: Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) ->
     assert(seen@ =~= uses_flags(chains.deep_view()));
     let tab = match build_table(&seen, Tracked(b)) {
         Some(t) => t,
-        None => return None,
+        None => {
+            return Err(chains);
+        },
     };
     // the invariant is checked at the construction, so `wf` is proved of `chains` first
     assert forall|j: int| 0 <= j < chains.deep_view().len() implies chain_wf(#[trigger] chains.deep_view()[j])
@@ -755,7 +782,7 @@ pub fn build_config(chains: Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) ->
             c.lemma_cfg_mem();
         }
     }
-    Some(c)
+    Ok(c)
 }
 
 proof fn lemma_s_check_mono(cs: Seq<SpecCertChain>, i: int)
@@ -803,11 +830,11 @@ proof fn lemma_s_msgs_mono(cs: Seq<SpecCertChain>, i: int)
     }
 }
 
-/// `c_build_config` covers each failing exit: the table's work is at most `0x2_0000 + n_schemes`, and every part is
-/// nonnegative.
+/// `c_build_config` covers each failing exit: the table's work is at most `0x2_0001 + n_schemes`, and what the
+/// messages would have cost (`s_msgs`) pays the refused chains' frees.
 proof fn lemma_c_build_config_parts(cs: Seq<SpecCertChain>)
     ensures
-        s_check(cs) + 0x1_0000 + s_sch(cs) + 0x2_0000 + n_schemes(cs) <= c_build_config(cs),
+        s_check(cs) + 0x1_0001 + s_sch(cs) + 0x2_0001 + n_schemes(cs) + s_msgs(cs) <= c_build_config(cs),
 {
 }
 

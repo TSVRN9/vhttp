@@ -13,6 +13,7 @@
 use crate::load::b64::*;
 use crate::load::dershape::sel64;
 use crate::load::pem::*;
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -204,12 +205,14 @@ fn pem_oct(st: u64, c: u64) -> (r: (u64, u64))
 
 /// The shape of `b` (`spec_pem_shape`): a CT root (`b` secret), one pass of fixed work per octet.
 #[ct::secret(b)]
-pub fn pem_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn pem_shape(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Vec<u8>)
+    requires
+        old(bu).n() >= b@.len(),
     ensures
-        r.0@ == spec_pem_shape(b@),
-        r.1@ == b@.len(),
+        r@ == spec_pem_shape(b@),
+        old(bu).n() - final(bu).n() == b@.len(),
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bu.n();
     let mut sh: Vec<u8> = Vec::with_capacity(b.len());
     let mut st: u64 = 0;
     let mut i: usize = 0;
@@ -222,15 +225,17 @@ pub fn pem_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
             st as nat == pstate(b@, i as nat),
             st <= 2,
             sh@ == spec_pem_shape(b@).take(i as int),
-            work == i,
+            b0 == old(bu).n(),
+            b0 >= b@.len(),
+            b0 - bu.n() == i,
         decreases b@.len() - i,
     {
+        tick(Tracked(bu), 1);
         let (o, n) = pem_oct(st, b[i] as u64);
         sh.push(o as u8);
         proof {
             lemma_pstate_step(b@, i as nat);
             assert(sh@ =~= spec_pem_shape(b@).take(i + 1));
-            work = work + 1;
         }
         st = n;
         i += 1;
@@ -238,7 +243,7 @@ pub fn pem_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     proof {
         assert(sh@ =~= spec_pem_shape(b@));
     }
-    (sh, Ghost(work))
+    sh
 }
 
 } // verus!

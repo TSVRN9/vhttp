@@ -1,6 +1,9 @@
-//! The adapter (design §5.2, §5.5): `Os` implements `shell::sys::Sys`, one system call a method, and takes no decision:
-//! which calls are made, with what, and what their results mean is verified code (`shell::host`). Every method is
-//! memory-safe for any argument, since every pointer it passes is to a buffer it was given, with that buffer's length.
+//! The adapter (design §5.2, §5.5): `Os` implements `shell::sys::Sys`, at most one system call a method, and takes no
+//! decision: which calls are made, with what, and what their results mean is verified code (`shell::host`). Every method is
+//! memory-safe for any argument, since every pointer it passes is to a buffer it was given or to a local of its own, with its
+//! length.
+//! What each body does is checked on its MIR against `tools/ct-driver/expected-forward.txt` (`ctmir::fwd`): so no loop,
+//! closure, arithmetic or write to a part of a local here.
 #![deny(unsafe_code)]
 
 use shell::sys::{self, Sys, CHUNK, CTL_MAX, RAND_CHUNK, SA_MAX};
@@ -30,25 +33,26 @@ const _: () = {
     }
 };
 
-/// A call's result, or its errno negated.
+/// A call's result, or its errno negated: libc's one failure value is -1.
 fn res(r: i64) -> i64 {
-    if r < 0 {
-        -(std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO) as i64)
-    } else {
-        r
+    match r {
+        -1 => (std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO) as i64).wrapping_neg(),
+        _ => r,
     }
 }
+
+const NOENT: i64 = -(libc::ENOENT as i64);
 
 #[allow(unsafe_code)]
 impl Sys for Os {
     fn args(&mut self) -> Vec<Vec<u8>> {
-        std::env::args_os().skip(1).map(std::ffi::OsString::into_vec).collect()
+        std::env::args_os().skip(1).map(OsStringExt::into_vec).collect()
     }
 
     fn open(&mut self, path: &Vec<u8>) -> i64 {
         let z = [path.as_slice(), &[0]].concat();
         // a path with a zero byte names no file
-        let Ok(p) = std::ffi::CStr::from_bytes_with_nul(&z) else { return -(libc::ENOENT as i64) };
+        let Ok(p) = std::ffi::CStr::from_bytes_with_nul(&z) else { return NOENT };
         // SAFETY: `p` is a live C string.
         res(unsafe { libc::open(p.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) } as i64)
     }
@@ -104,22 +108,29 @@ impl Sys for Os {
     }
 
     fn wait(&mut self, fd: i32, sig: i32, timeout: Option<(i64, i64)>) -> (i64, i16, i16) {
-        let q = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-        let mut p = [q, libc::pollfd { fd: sig, ..q }];
-        let t = timeout.map(|(s, ns)| libc::timespec { tv_sec: s, tv_nsec: ns });
-        let t = t.as_ref().map_or(std::ptr::null(), |t| &raw const *t);
+        let mut p = [
+            libc::pollfd { fd, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: sig, events: libc::POLLIN, revents: 0 },
+        ];
+        let (tv_sec, tv_nsec) = timeout.unwrap_or((0, 0));
+        let t = libc::timespec { tv_sec, tv_nsec };
+        let t = if timeout.is_some() { &raw const t } else { std::ptr::null() };
         // SAFETY: two live pollfds, a null or live timespec, and no signal mask.
-        let r = res(unsafe { libc::ppoll(p.as_mut_ptr(), 2, t, std::ptr::null()) } as i64);
+        let r = res(unsafe { libc::ppoll((&raw mut p).cast(), 2, t, std::ptr::null()) } as i64);
         (r, p[0].revents, p[1].revents)
     }
 
     fn recvmsg(&mut self, fd: i32, buf: &mut [u8; MAX_RECV], sa: &mut [u8; SA_MAX], ctl: &mut [u8; CTL_MAX]) -> (i64, usize, usize) {
         let mut v = libc::iovec { iov_base: buf.as_mut_ptr().cast(), iov_len: MAX_RECV };
-        // SAFETY: a `msghdr` of zeros is one: null pointers, no lengths.
-        let mut m: libc::msghdr = unsafe { std::mem::zeroed() };
-        (m.msg_name, m.msg_namelen) = (sa.as_mut_ptr().cast(), SA_MAX as libc::socklen_t);
-        (m.msg_iov, m.msg_iovlen) = (&raw mut v, 1);
-        (m.msg_control, m.msg_controllen) = (ctl.as_mut_ptr().cast(), CTL_MAX);
+        let mut m = libc::msghdr {
+            msg_name: sa.as_mut_ptr().cast(),
+            msg_namelen: SA_MAX as libc::socklen_t,
+            msg_iov: &raw mut v,
+            msg_iovlen: 1,
+            msg_control: ctl.as_mut_ptr().cast(),
+            msg_controllen: CTL_MAX,
+            msg_flags: 0,
+        };
         // SAFETY: `m` is live and each of its buffers is writable for the length beside it.
         let r = res(unsafe { libc::recvmsg(fd, &raw mut m, libc::MSG_DONTWAIT) } as i64);
         (r, m.msg_namelen as usize, m.msg_controllen)
@@ -127,11 +138,15 @@ impl Sys for Os {
 
     fn sendmsg(&mut self, fd: i32, d: &[u8], sa: &[u8; SA_MAX], sn: usize, ctl: &[u8; CTL_MAX], cn: usize) -> i64 {
         let mut v = libc::iovec { iov_base: d.as_ptr().cast_mut().cast(), iov_len: d.len() };
-        // SAFETY: as in `recvmsg`.
-        let mut m: libc::msghdr = unsafe { std::mem::zeroed() };
-        (m.msg_name, m.msg_namelen) = (sa.as_ptr().cast_mut().cast(), sn.min(SA_MAX) as libc::socklen_t);
-        (m.msg_iov, m.msg_iovlen) = (&raw mut v, 1);
-        (m.msg_control, m.msg_controllen) = (ctl.as_ptr().cast_mut().cast(), cn.min(CTL_MAX));
+        let m = libc::msghdr {
+            msg_name: sa.as_ptr().cast_mut().cast(),
+            msg_namelen: sn.min(SA_MAX) as libc::socklen_t,
+            msg_iov: &raw mut v,
+            msg_iovlen: 1,
+            msg_control: ctl.as_ptr().cast_mut().cast(),
+            msg_controllen: cn.min(CTL_MAX),
+            msg_flags: 0,
+        };
         // SAFETY: `m` is live and each of its buffers is readable for the length beside it; the call writes none.
         res(unsafe { libc::sendmsg(fd, &raw const m, 0) } as i64)
     }

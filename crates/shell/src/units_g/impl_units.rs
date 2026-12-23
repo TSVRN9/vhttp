@@ -1528,15 +1528,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         cfg: &'a mut Option<ServerConfig>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Result<Self, LoadErr>) {
-        let (res, _) = load(args, files, Tracked(b));
-        let l = match res {
+        let l = match load(args, files, Tracked(b)) {
             Ok(l) => l,
             Err(e) => {
                 return Err(e);
             },
         };
         let ghost chains = l.cfg@;
-        *cfg = Some(l.cfg);
+        byteq::drops::refill(cfg, Some(l.cfg));
         let cr: &'a Option<ServerConfig> = cfg;
         let c: &'a ServerConfig = match cr {
             Some(c) => c,
@@ -1558,7 +1557,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             invariant
                 i <= MAX_CONNS,
                 slots@.len() == i,
-                b1 >= 6 * MAX_CONNS,
+                b1 >= 6 * MAX_CONNS + 5,
                 0 <= b1 - b.n() <= i,
                 forall|j: int| 0 <= j < i ==> (#[trigger] slots@[j]) is None,
                 free.wf(),

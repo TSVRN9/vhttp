@@ -10,6 +10,17 @@ cl-taintsem's, the cost relation's payments are cl-costtls's.)
 - The model equals native on generated fns (`scripts/sem-fuzz.sh`, a sanity check): seeds 1 to 10 agree on every vector the
   translator takes, 95% or more of each.
 - `Box`, `!` locals and `assume` are in the model; semconf runs box code natively and in the model with equal results.
+What is offered (branch wip-mirarea-pin, the last `Ready:` line) stands so:
+
+- 160 of the 845 budgeted fns of `expected-budget.txt` have a proved MIR cost. ct-check does not translate `core`, `alloc` and
+  `vstd` bodies yet: it would show more fns whose work no tick pays than its cap of 3. cl-costmaster pays them; then the three
+  `translate-crate` lines go in.
+- A first look at every body of the binary's dump (17,975, on the later branch): of our own fns that are called, 32 stay outside
+  the model: `crates/os`, `crates/loader` and what calls them, and two loops over a `Vec` by value in `quic::conn::rx`. Below
+  them std's `Vec` of values that own memory is outside: its bodies use raw pointers.
+
+This branch holds more, in part waiting for the owner (`mem::swap` and `Vec`'s fns are new rules of the model):
+
 - 157 of the 784 budgeted fns of `expected-budget.txt` had a proved MIR cost at `f5f3c2f3`. Since then the model also reads calls
   that do not return, `mem::swap` (`ctmir::swap`, three assignments in place of the compiler's intrinsic), `Vec`'s read-only fns
   at any element type, and the drop of a `Vec` whose elements need none; the shipped build encodes all MIR of h3, quic and
@@ -46,7 +57,8 @@ docs/rca/2026-12-22-box-two-names.md).
 6. Done: the forwarder check (`ctmir::fwd`): every fn of `crates/os` and `tools/ct-front` makes exactly the calls, with the
    arguments and the result, that `tools/ct-driver/expected-forward.txt` lists. It prints a body's whole behaviour and compares
    the text with that file, instead of holding a table of expected traces in Verus: one thing to read, and no fn can be left out.
-   Left: a premise for what std's file calls do for ct-front (ct-front-os-forward).
+   The claim is about runs of `sem`'s own steps; the symbolic run that prints the text is proved against them (`fwd_sym`).
+   Left: ct-front's file reads and writes should rest on the premises there are, or go away (ct-front-os-forward); no premise is added.
 7. tr-42's fns that still touch a secret outside a constant-time root; the guards on constant-time roots, not only bounded ones.
 8. cat-C14 and mem-binary-ct as far as MIR goes; the x86 sessions take the binary.
 

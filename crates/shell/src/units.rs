@@ -99,7 +99,7 @@ pub open spec fn hs_slot_ok(s: SpecSlot, c: ConnId, timers: Map<ConnId, u64>) ->
 /// arguments and files, and at most quadratic in the key file, whose RSA key and primality certificate are checked), then
 /// the routes and the tables of `MAX_CONNS` cells (the slots, the free ring, the backlog ring, the timers).
 pub open spec fn x_units_boot(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> nat {
-    loader::load::c_load(args, files) + quic::api::cost::x_route_op(0) + 8 * MAX_CONNS as nat
+    loader::load::c_load(args, files) + quic::api::cost::x_route_op(0) + 8 * MAX_CONNS as nat + 7
 }
 
 /// The view `boot` leaves: the history `[Start { cfg }]`, no slot, the clock at 0 (`lemma_server_ok_boot`'s start).
@@ -221,6 +221,7 @@ pub trait Units<'a>: Sized + private::Sealed {
     ) -> (r: Result<Self, LoadErr>)
         requires
             old(b).n() >= x_units_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
+            *old(cfg) is None,
         ensures
             0 <= old(b).n() - final(b).n() <= x_units_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
             r matches Ok(u) ==> u.view().cfg.retry_key == rkey@,

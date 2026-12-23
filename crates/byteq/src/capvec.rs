@@ -362,7 +362,11 @@ pub fn filled<T: Clone>(x: T, n: usize, Tracked(b): Tracked<&mut Budget>) -> (r:
     vec![x; n]
 }
 
-impl<T: Elem> Drop for CapVec<T> {
+/// The mark in every `CapVec` that its buffer holds values: dropping it is `Elem::dropped`, so a buffer of owned values that is
+/// dropped, not freed, runs `budget::unpaid`. It is a field and not `CapVec`'s own `Drop`, so that a `CapVec` can be taken apart.
+pub struct Owner<T: Elem>(Ghost<Option<T>>);
+
+impl<T: Elem> Drop for Owner<T> {
     fn drop(&mut self)
         opens_invariants none
         no_unwind
@@ -396,6 +400,7 @@ impl<T: Elem> SlotType for CapVec<T> {
 pub struct CapVec<T: Elem> {
     buf: Vec<T::S>,
     len: usize,
+    own: Owner<T>,
 }
 
 impl<T: Elem> View for CapVec<T> {
@@ -521,7 +526,7 @@ impl<T: Elem> CapVec<T> {
                 T::lemma_cloned(b, buf@[i]);
             }
         }
-        let r = CapVec { buf, len: 0 };
+        let r = CapVec { buf, len: 0, own: Owner(Ghost(None)) };
         assert(r@ =~= Seq::<T>::empty());
         r
     }
@@ -533,7 +538,7 @@ impl<T: Elem> CapVec<T> {
             r@ == Seq::<T>::empty(),
             r.cap() == 0,
     {
-        let r = CapVec { buf: Vec::new(), len: 0 };
+        let r = CapVec { buf: Vec::new(), len: 0, own: Owner(Ghost(None)) };
         assert(r@ =~= Seq::<T>::empty());
         r
     }
@@ -556,7 +561,7 @@ impl<T: Elem> CapVec<T> {
                 T::lemma_cloned(e, buf@[i]);
             }
         }
-        let r = CapVec { buf, len: 0 };
+        let r = CapVec { buf, len: 0, own: Owner(Ghost(None)) };
         assert(r@ =~= Seq::<T>::empty());
         r
     }
@@ -571,9 +576,8 @@ impl<T: Elem> CapVec<T> {
             final(self)@ == old(self)@.push(x),
             final(self).cap() == old(self).cap(),
     {
-        let mut s = T::put(x);
-        // exchanged, not `set`: what drops here is the vacant slot
-        self.buf.set_and_swap(self.len, &mut s);
+        // a slot has no drop glue (`Slot`), so writing over the vacant one frees nothing
+        self.buf.set(self.len, T::put(x));
         self.len = self.len + 1;
         proof {
             assert(self@ =~= old(self)@.push(x));
@@ -665,13 +669,9 @@ impl<T: Elem> CapVec<T> {
             r.0 == self.buf,
             r.1 == self.len,
     {
-        let mut s = self;
-        let mut v = Vec::new();
-        core::mem::swap(&mut s.buf, &mut v);
-        let n = s.len;
-        // `s` has no buffer left; its own `Drop` is not run.
-        let _ = ManuallyDrop::new(s);
-        (v, n)
+        let CapVec { buf, len, own } = self;
+        let _ = ManuallyDrop::new(own);
+        (buf, len)
     }
 
     /// Drops an empty one: one free.
@@ -781,7 +781,8 @@ impl<T: Plain> CapVec<T> {
             r@ == self@,
     {
         let ghost s0 = self;
-        let (mut v, n) = self.parts();
+        // the mark goes with nothing to do: a `Plain` type owns nothing (`Elem::dropped`)
+        let CapVec { buf: mut v, len: n, own: _ } = self;
         v.truncate(n);
         proof {
             assert forall|i: int| 0 <= i < s0.len implies #[trigger] T::get(s0.buf@[i]) == Some(s0.buf@[i]) by {

@@ -34,7 +34,7 @@ The bound counts ticks, so it says nothing about work no tick pays. Three parts 
 
 1. Verus: a callee that costs takes the Budget, and a loop decreases it. A loop that spends nothing does not terminate.
 2. ctmir's `cost_ctl` (cl-costcid's): over the shipped binary's MIR, from what the program calls on the server each turn,
-   steps <= 1000000 * ticks + K0. A loop, a recursion or a drop no tick pays is refused in every body reached.
+   steps <= 30000 * ticks + K0. A loop, a recursion or a drop no tick pays is refused in every body reached.
 3. ctmir's `cost_rel_mir`: a budgeted fn's MIR steps are at most `k1 * ticks + k0`. `budget_cover` refuses a dump with a
    budgeted body that is no root, the binary's included. A `none` line in `tools/ct-driver/expected-budget.txt` or
    `expected-budget-inst.txt` is a fn this part does not reach; the top one is `Server::turn` in `os-bin`.
@@ -45,23 +45,22 @@ Units: one per byte or slot read, copied or wiped; one per flat buffer freed; on
 
 Drops: none left in the turn. Every owner of values frees them on the Budget, and `cost_ctl` refuses any other
 (docs/rca/2026-12-22-owned-slots-leak.md; shell respond_g's three `.._give_their_memory_back` tests).
-Start-up: the loader's parsers count their rounds in a ghost value beside the Budget, so `cost_ctl` cannot start at
-`Server::boot` yet (next in the order).
+Start-up: a run of `cost_ctl` from `host::start`, `Server::boot`, `forget_files` and `refusal_line`, with no open row of its own.
+What `host::program` drops as it returns is outside (sc-boot-outside).
 Copies and fills of a length inside the standard library: the `open` rows of `tools/ct-driver/cost-rows.txt`
 (cat-C15-semantic-cost, cl-costcid's).
 
 ## Order
 
-0. The loader on the Budget, a unit a round, its ghost counts gone.
+0. The program's end: what `host::program` still drops as it returns (sc-boot-outside).
 1. The per-byte rate: weigh an event by its frame, not by each byte (at the 64 KiB cap the rate still admits 35 * d^2).
-2. `Server::boot` a root of `cost_ctl`, once 0 is in.
+2. The steps a tick stands for: 30000 now (1000000 before). What holds it above 5000 is listed by running `ct-front ctl` with a
+   lower `bound`: each is a round, or a stretch between two ticks, that wants a tick of its own.
 3. The `none` lines of tls and quictls: rewrite what needs no model (`Option::is_some`, tuple constants, `<[u8; 96]>::as_slice`);
    the rest is cl-mirarea's (std bodies, `Box`). quic, quictls, h3 and shell encoded, so the binary's dump holds every body.
 4. ct-check's comparison with the pins moved into `ctmir::claim` (sc-budget-unticked (4)).
 
-## In progress (2026-12-22, not ready: no prepush yet)
+## Before an offer
 
-- The loader (order item 0) in a worktree of its own.
-- To do before `Ready:`: `expected-budget*.txt`, `expected-steps.txt`, the selftest vectors;
-  `scripts/ct-check.sh` past `claim`; a fresh reviewer; `scripts/prepush.sh`.
-- Merges ahead: cl-mirarea (`Vec::set` at any type, `vstd::unreached`), then `translate-crate core`, `alloc` and `vstd`.
+`scripts/prepush.sh` over the changed crates and, since it does not run the MIR checks, `scripts/ct-check.sh` to its end
+(docs/rca/2026-12-23-lost-secret-label.md).

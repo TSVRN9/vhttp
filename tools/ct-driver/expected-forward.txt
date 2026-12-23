@@ -2,14 +2,16 @@
 # tools/ct-front. `ct-front fwd=` prints this from their MIR and fails on any difference; it is proved that every run of
 # a fn makes exactly the calls its section shows, in order, with these arguments, and returns what it shows
 # (crates/ctmir/src/fwd.rs, whose header states the model). Read each section against the doc of the method it implements:
-# `Io` in crates/shell/src/io.rs, `Os` in crates/ctmir/src/fmain.rs, and std's docs for the calls out.
+# `Sys` in crates/shell/src/sys.rs, `Os` in crates/ctmir/src/fmain.rs, and the man page or std's docs for the calls out.
 #   p1, p2 ..      the parameters (p1 is `self` in a method); r0, r1 .. what call 0, 1 .. returned
 #   x.1  (x as #1) x[2]  field 1, x seen as its variant 1, element 2;  T#1(..) variant 1 of T, built here
-#   (*p)           what the reference p points to; &x, &mut x, &raw x a reference to x
-#   left0          what a local holds after its `&mut`, the run's first, was given away
+#   (*p)           what the reference p points to; &x a reference to x, &mut x one to what an argument points to
+#   &mut#0/2 x, &raw#0/2 x, &raw mut#0/2 x   the address of the run's first lent local, taken after 2 calls (r0, r1), when it held x;
+#                  #0 names the local, so two loans of one local share it. That no call from r2 to this one wrote x is to be seen here
+#   #0@r5          what that local holds once call 5 is back: a call may write through any address lent before it
+#   (x: i32 as i64)  x, an i32, as an i64;  1+2:16 a constant of 16 bytes, its two halves
 #   7:4            the number 7, 4 bytes wide (a bool is 0:1 or 1:1); cast(x) unsized or pointer-cast; len(x) a slice's length
-#   match x        one case per value, `else` the rest; tag(x) is x's variant: Option 0 None, 1 Some; Result 0 Ok, 1 Err;
-#                  IpAddr and SocketAddr 0 V4, 1 V6
+#   match x        one case per value, `else` the rest; tag(x: T) is the discriminant of x, a T: Option 0 None, 1 Some; Result 0 Ok, 1 Err
 #   never returns  no way back is compiled in. Any other call may also not return (a panic): then only drops follow.
 # To change an adapter: change it, read the difference ct-check prints, and edit this file. `#` lines are not compared.
 #
@@ -25,7 +27,7 @@ fn <ct_front::Std as ctmir::fmain::Os>::args
 fn <ct_front::Std as ctmir::fmain::Os>::err
  r0 = std::io::stderr()
  r1 = <std::vec::Vec<u8> as std::ops::Deref>::deref(p2)
- r2 = <std::io::Stderr as std::io::Write>::write_all(&mut r0, r1)
+ r2 = <std::io::Stderr as std::io::Write>::write_all(&mut#0/1 r0, r1)
  r3 = ct_front::why::<()>(r2)
  return r3
 #
@@ -33,10 +35,10 @@ fn <ct_front::Std as ctmir::fmain::Os>::err
 fn <ct_front::Std as ctmir::fmain::Os>::out
  r0 = std::io::stdout()
  r1 = <std::vec::Vec<u8> as std::ops::Deref>::deref(p2)
- r2 = <std::io::Stdout as std::io::Write>::write_all(&mut r0, r1)
- match tag(r2)
+ r2 = <std::io::Stdout as std::io::Write>::write_all(&mut#0/1 r0, r1)
+ match tag(r2: std::result::Result)
   0
-   r3 = <std::io::Stdout as std::io::Write>::flush(&mut left0)
+   r3 = <std::io::Stdout as std::io::Write>::flush(&mut#0/3 #0@r2)
    r4 = ct_front::why::<()>(r3)
    return r4
   1
@@ -61,114 +63,167 @@ fn <ct_front::Std as ctmir::fmain::Os>::write
  r3 = ct_front::why::<()>(r2)
  return r3
 #
-# OsIo is (0 sock, 1 start, 2 urandom): the time since `start` in us
-fn <os::OsIo as shell::io::Io>::clock
- r0 = std::time::Instant::elapsed(&(*p1).1)
- r1 = std::time::Duration::as_micros(&r0)
- r2 = std::convert::num::<impl std::convert::TryFrom<u128> for u64>::try_from(r1)
- r3 = std::result::Result::<u64, std::num::TryFromIntError>::unwrap_or(r2, 18446744073709551615:8)
+# every argument but the program's name, as bytes
+fn <os::Os as shell::sys::Sys>::args
+ r0 = std::env::args_os()
+ r1 = <std::env::ArgsOs as std::iter::Iterator>::skip(r0, 1:8)
+ r2 = <std::iter::Skip<std::env::ArgsOs> as std::iter::Iterator>::map::<std::vec::Vec<u8>, fn(std::ffi::OsString) -> std::vec::Vec<u8> {<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::into_vec}>(r1, fn <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::into_vec)
+ r3 = <std::iter::Map<std::iter::Skip<std::env::ArgsOs>, fn(std::ffi::OsString) -> std::vec::Vec<u8> {<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::into_vec}> as std::iter::Iterator>::collect::<std::vec::Vec<std::vec::Vec<u8>>>(r2)
  return r3
 #
-# the line, then a newline if the line was written; failures are dropped
-fn <os::OsIo as shell::io::Io>::log
- r0 = std::io::stderr()
- r1 = std::io::Stderr::lock(&r0)
- r2 = <std::io::StderrLock<'_> as std::io::Write>::write_all(&mut r1, p2)
- match tag(r2)
-  0
-   r3 = <std::io::StderrLock<'_> as std::io::Write>::write_all(&mut left0, cast(&"\x0a"))
-   drop r3
-   drop left1
-   drop r2
-   return
-  1
-   drop left0
-   drop r2
-   return
-  else
-   unreachable
+# bind(p2, the bytes of p3, p4 cut to the 28 they are)
+fn <os::Os as shell::sys::Sys>::bind
+ r0 = core::slice::<impl [u8]>::as_ptr(cast(p3))
+ r1 = std::ptr::const_ptr::<impl *const u8>::cast::<libc::sockaddr>(r0)
+ r2 = <usize as std::cmp::Ord>::min(p4, 28:8)
+ r3 = libc::bind(p2, r1, (r2: usize as u32))
+ r4 = os::res((r3: i32 as i64))
+ return r4
 #
-# fills all of p2 from /dev/urandom (opened in `bind`) or ends the process: no fallback
-fn <os::OsIo as shell::io::Io>::random
- r0 = <std::fs::File as std::io::Read>::read_exact(&mut (*p1).2, cast(p2))
- match tag(r0)
-  0
-   drop r0
-   return
-  1
-   std::process::abort() never returns
-  else
-   unreachable
+# clock_gettime(CLOCK_MONOTONIC = 1): the struct's two fields, tv_sec and tv_nsec, as the call left them
+fn <os::Os as shell::sys::Sys>::clock
+ r0 = libc::clock_gettime(1:4, &raw mut#0/0 0+0:16)
+ return (#0@r0.0, #0@r0.1)
 #
-# the timeout is none without a deadline (Option::default is None), else max(p3 - clock, 1) us, since std refuses 0;
-# then one recv_from into p2: its length and sender, or None on any error (a timeout too)
-fn <os::OsIo as shell::io::Io>::recv
- match tag(p3)
-  0
-   r0 = <std::option::Option<std::time::Duration> as std::default::Default>::default()
-   r1 = std::net::UdpSocket::set_read_timeout(&(*p1).0, r0)
-   match tag(r1)
-    0
-     r2 = std::net::UdpSocket::recv_from(&(*p1).0, cast(p2))
-     match tag(r2)
-      0
-       r3 = os::addr_of((r2 as #0).0.1)
-       drop r2
-       drop r1
-       return std::option::Option#1(((r2 as #0).0.0, r3))
-      1
-       drop r2
-       drop r1
-       return std::option::Option#0()
-      else
-       unreachable
-    1
-     drop r1
-     return std::option::Option#0()
-    else
-     unreachable
-  1
-   r0 = <os::OsIo as shell::io::Io>::clock(p1)
-   r1 = core::num::<impl u64>::saturating_sub((p3 as #1).0, r0)
-   r2 = <u64 as std::cmp::Ord>::max(r1, 1:8)
-   r3 = std::time::Duration::from_micros(r2)
-   r4 = std::net::UdpSocket::set_read_timeout(&(*p1).0, std::option::Option#1(r3))
-   match tag(r4)
-    0
-     r5 = std::net::UdpSocket::recv_from(&(*p1).0, cast(p2))
-     match tag(r5)
-      0
-       r6 = os::addr_of((r5 as #0).0.1)
-       drop r5
-       drop r4
-       return std::option::Option#1(((r5 as #0).0.0, r6))
-      1
-       drop r5
-       drop r4
-       return std::option::Option#0()
-      else
-       unreachable
-    1
-     drop r4
-     return std::option::Option#0()
-    else
-     unreachable
-  else
-   unreachable
+# close(p2)
+fn <os::Os as shell::sys::Sys>::close_fd
+ r0 = libc::close(p2)
+ r1 = os::res((r0: i32 as i64))
+ return r1
 #
-# one send_to; true when all of p2 went out
-fn <os::OsIo as shell::io::Io>::send
- r0 = os::socket_of(p3)
- r1 = std::net::UdpSocket::send_to::<std::net::SocketAddr>(&(*p1).0, p2, r0)
- match tag(r1)
+# exits with p2
+fn <os::Os as shell::sys::Sys>::exit
+ std::process::exit(p2) never returns
+#
+# getrandom(p2, its 256 bytes, no flags)
+fn <os::Os as shell::sys::Sys>::getrandom
+ r0 = core::slice::<impl [u8]>::as_mut_ptr(cast(p2))
+ r1 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r0)
+ r2 = libc::getrandom(r1, 256:8, 0:4)
+ r3 = os::res((r2: isize as i64))
+ return r3
+#
+# open(p2 and a zero byte, O_RDONLY = 0 | O_CLOEXEC = 0x80000); -2 (ENOENT) when p2 has a zero byte itself
+fn <os::Os as shell::sys::Sys>::open
+ r0 = std::vec::Vec::<u8>::as_slice(p2)
+ r1 = std::slice::<impl [&[u8]]>::concat::<u8>(cast(&[r0, cast(&"\x00")]))
+ r2 = <std::vec::Vec<u8> as std::ops::Deref>::deref(&r1)
+ r3 = std::ffi::CStr::from_bytes_with_nul(r2)
+ match tag(r3: std::result::Result)
   0
+   r4 = std::ffi::CStr::as_ptr((r3 as #0).0)
+   r5 = libc::open(r4, 524288:4)
+   r6 = os::res((r5: i32 as i64))
    drop r1
-   return eq((r1 as #0).0, len(p2))
+   return r6
   1
    drop r1
-   return 0:1
+   return 18446744073709551614:8
   else
    unreachable
+#
+# read(p2, p3, its 4096 bytes)
+fn <os::Os as shell::sys::Sys>::read
+ r0 = core::slice::<impl [u8]>::as_mut_ptr(cast(p3))
+ r1 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r0)
+ r2 = libc::read(p2, r1, 4096:8)
+ r3 = os::res((r2: isize as i64))
+ return r3
+#
+# recvmsg(p2, msghdr, MSG_DONTWAIT = 0x40). msghdr is (0 name, 1 namelen, 2 iov, 3 iovlen, 4 control, 5 controllen, 6 flags):
+# the name is p4 with its 28 bytes, one iovec, p3 with its 65535, and control is p5 with its 40. The two lengths come back
+# as the kernel left them
+fn <os::Os as shell::sys::Sys>::recvmsg
+ r0 = core::slice::<impl [u8]>::as_mut_ptr(cast(p3))
+ r1 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r0)
+ r2 = core::slice::<impl [u8]>::as_mut_ptr(cast(p4))
+ r3 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r2)
+ r4 = core::slice::<impl [u8]>::as_mut_ptr(cast(p5))
+ r5 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r4)
+ r6 = libc::recvmsg(p2, &raw mut#1/6 libc::msghdr#0(r3, 28:4, &raw mut#0/4 libc::iovec#0(r1, 65535:8), 1:8, r5, 40:8, 0:4), 64:4)
+ r7 = os::res((r6: isize as i64))
+ return (r7, (#1@r7.1: u32 as usize), #1@r7.5)
+#
+# sendmsg(p2, msghdr, no flags): the name is p4, p5 long, one iovec, p3 with its length, and control is p6, p7 long; p5 and p7
+# are cut to the arrays' 28 and 40
+fn <os::Os as shell::sys::Sys>::sendmsg
+ r0 = core::slice::<impl [u8]>::as_ptr(p3)
+ r1 = std::ptr::const_ptr::<impl *const u8>::cast_mut(r0)
+ r2 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r1)
+ r3 = core::slice::<impl [u8]>::as_ptr(cast(p4))
+ r4 = std::ptr::const_ptr::<impl *const u8>::cast_mut(r3)
+ r5 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r4)
+ r6 = <usize as std::cmp::Ord>::min(p5, 28:8)
+ r7 = core::slice::<impl [u8]>::as_ptr(cast(p6))
+ r8 = std::ptr::const_ptr::<impl *const u8>::cast_mut(r7)
+ r9 = std::ptr::mut_ptr::<impl *mut u8>::cast::<libc::c_void>(r8)
+ r10 = <usize as std::cmp::Ord>::min(p7, 40:8)
+ r11 = libc::sendmsg(p2, &raw#1/11 libc::msghdr#0(r5, (r6: usize as u32), &raw mut#0/7 libc::iovec#0(r2, len(p3)), 1:8, r9, r10, 0:4), 0:4)
+ r12 = os::res((r11: isize as i64))
+ return r12
+#
+# setsockopt(p2, p3, p4, p5's address, its size)
+fn <os::Os as shell::sys::Sys>::setsockopt
+ r0 = std::mem::size_of_val::<i32>(&p5)
+ r1 = std::ptr::const_ptr::<impl *const i32>::cast::<libc::c_void>(&raw#0/1 p5)
+ r2 = libc::setsockopt(p2, p3, p4, r1, (r0: usize as u32))
+ r3 = os::res((r2: i32 as i64))
+ return r3
+#
+# sigaction(p2, null, the old action): its field 0 is the handler, sa_sigaction
+fn <os::Os as shell::sys::Sys>::sigaction
+ r0 = std::mem::zeroed::<libc::sigaction>()
+ r1 = std::ptr::null::<libc::sigaction>()
+ r2 = libc::sigaction((p2: u64 as i32), r1, &raw mut#0/2 r0)
+ r3 = os::res((r2: i32 as i64))
+ return (r3, (#0@r3.0: usize as u64))
+#
+# syscall(SYS_rt_sigprocmask = 14, SIG_BLOCK = 0, p2's address, null, 8): the kernel's signal set is 8 bytes
+fn <os::Os as shell::sys::Sys>::sigblock
+ r0 = std::ptr::null::<u64>()
+ r1 = libc::syscall(14:8, 0:4, &raw#0/0 p2, r0, 8:8)
+ r2 = os::res(r1)
+ return r2
+#
+# syscall(SYS_signalfd4 = 289, -1, p2's address, 8, SFD_CLOEXEC = 0x80000)
+fn <os::Os as shell::sys::Sys>::signalfd
+ r0 = libc::syscall(289:8, 4294967295:4, &raw#0/0 p2, 8:8, 524288:4)
+ r1 = os::res(r0)
+ return r1
+#
+# socket(p2, SOCK_DGRAM = 2 | SOCK_CLOEXEC = 0x80000, 0)
+fn <os::Os as shell::sys::Sys>::socket
+ r0 = libc::socket(p2, 524290:4, 0:4)
+ r1 = os::res((r0: i32 as i64))
+ return r1
+#
+# ppoll(two pollfds, 2, the timeout, null). pollfd is (0 fd, 1 events, 2 revents): p2 and p3, each for POLLIN = 1. The timeout is
+# null when p4 is None, else p4's (seconds, nanoseconds)
+fn <os::Os as shell::sys::Sys>::wait
+ r0 = std::option::Option::<(i64, i64)>::unwrap_or(p4, 0+0:16)
+ r1 = std::option::Option::<(i64, i64)>::is_some(&p4)
+ match r1
+  0
+   r2 = std::ptr::null::<libc::timespec>()
+   r3 = std::ptr::mut_ptr::<impl *mut [libc::pollfd; 2]>::cast::<libc::pollfd>(&raw mut#0/3 [libc::pollfd#0(p2, 1:2, 0:2), libc::pollfd#0(p3, 1:2, 0:2)])
+   r4 = std::ptr::null::<libc::sigset_t>()
+   r5 = libc::ppoll(r3, 2:8, r2, r4)
+   r6 = os::res((r5: i32 as i64))
+   return (r6, #0@r6[0].2, #0@r6[1].2)
+  else
+   r2 = std::ptr::mut_ptr::<impl *mut [libc::pollfd; 2]>::cast::<libc::pollfd>(&raw mut#1/2 [libc::pollfd#0(p2, 1:2, 0:2), libc::pollfd#0(p3, 1:2, 0:2)])
+   r3 = std::ptr::null::<libc::sigset_t>()
+   r4 = libc::ppoll(r2, 2:8, &raw#0/2 libc::timespec#0(r0.0, r0.1), r3)
+   r5 = os::res((r4: i32 as i64))
+   return (r5, #1@r5[0].2, #1@r5[1].2)
+#
+# write(p2, p3, its length)
+fn <os::Os as shell::sys::Sys>::write
+ r0 = core::slice::<impl [u8]>::as_ptr(p3)
+ r1 = std::ptr::const_ptr::<impl *const u8>::cast::<libc::c_void>(r0)
+ r2 = libc::write(p2, r1, len(p3))
+ r3 = os::res((r2: isize as i64))
+ return r3
 #
 # exits with the code `main_x` returned
 fn ct_front::main
@@ -178,7 +233,7 @@ fn ct_front::main
 #
 # the error as text; `Ok` as it is
 fn ct_front::why::<()>
- match tag(p1)
+ match tag(p1: std::result::Result)
   0
    return std::result::Result#0((p1 as #0).0)
   1
@@ -190,7 +245,7 @@ fn ct_front::why::<()>
    unreachable
 #
 fn ct_front::why::<std::vec::Vec<u8>>
- match tag(p1)
+ match tag(p1: std::result::Result)
   0
    return std::result::Result#0((p1 as #0).0)
   1
@@ -201,178 +256,20 @@ fn ct_front::why::<std::vec::Vec<u8>>
   else
    unreachable
 #
-# the socket on p1, the DF request on it (its result is returned, not acted on), the clock's start, the random source;
-# (OsIo(sock, start, urandom), df), or the first error
-fn os::OsIo::bind
- r0 = std::net::UdpSocket::bind::<std::net::SocketAddr>(p1)
- match tag(r0)
-  0
-   r1 = std::net::SocketAddr::is_ipv6(&p1)
-   r2 = os::request_df(&(r0 as #0).0, r1)
-   r3 = std::time::Instant::now()
-   r4 = std::fs::File::open::<&str>(&"/dev/urandom")
-   match tag(r4)
-    0
-     return std::result::Result#0((os::OsIo#0((r0 as #0).0, r3, (r4 as #0).0), r2))
-    1
-     drop (r0 as #0).0
-     return std::result::Result#1((r4 as #1).0)
-    else
-     unreachable
-  1
-   return std::result::Result#1((r0 as #1).0)
-  else
-   unreachable
-#
-# `Addr` (crates/shell/src/theorem.rs): family, 16 address bytes, port big-endian
-fn os::addr_bytes
- r0 = std::net::Ipv6Addr::octets(&p2)
- r1 = core::num::<impl u16>::to_be_bytes(p3)
- return loader::Addr#0([p1, r0[0], r0[1], r0[2], r0[3], r0[4], r0[5], r0[6], r0[7], r0[8], r0[9], r0[10], r0[11], r0[12], r0[13], r0[14], r0[15], r1[0], r1[1]])
-#
-# IPv4 as family 4 and the v4-mapped address, IPv6 as family 6
-fn os::addr_of
- r0 = std::net::SocketAddr::ip(&p1)
- match tag(r0)
-  0
-   r1 = std::net::Ipv4Addr::to_ipv6_mapped(&(r0 as #0).0)
-   r2 = std::net::SocketAddr::port(&p1)
-   r3 = os::addr_bytes(4:1, r1, r2)
-   return r3
-  1
-   r1 = std::net::SocketAddr::port(&p1)
-   r2 = os::addr_bytes(6:1, (r0 as #1).0, r1)
-   return r2
-  else
-   unreachable
-#
-# what the regular file p1 holds; empty when there is none or it cannot be read
-fn os::contents
- r0 = std::path::<impl std::convert::AsRef<std::path::Path> for std::ffi::OsString>::as_ref(p1)
- r1 = std::path::Path::is_file(r0)
- match r1
-  0
-   r2 = std::vec::Vec::<u8>::new()
-   return r2
-  else
-   r2 = std::fs::read::<&std::ffi::OsString>(p1)
-   r3 = std::result::Result::<std::vec::Vec<u8>, std::io::Error>::unwrap_or_default(r2)
-   return r3
-#
-# the arguments but the program's name, and `contents` of each
-fn os::inputs
- r0 = std::env::args_os()
- r1 = <std::env::ArgsOs as std::iter::Iterator>::skip(r0, 1:8)
- r2 = <std::iter::Skip<std::env::ArgsOs> as std::iter::Iterator>::collect::<std::vec::Vec<std::ffi::OsString>>(r1)
- r3 = <std::vec::Vec<std::ffi::OsString> as std::ops::Deref>::deref(&r2)
- r4 = core::slice::<impl [std::ffi::OsString]>::iter(r3)
- r5 = <std::slice::Iter<'_, std::ffi::OsString> as std::iter::Iterator>::map::<std::vec::Vec<u8>, for<'a> fn(&'a std::ffi::OsString) -> std::vec::Vec<u8> {os::contents}>(r4, fn os::contents)
- r6 = <std::iter::Map<std::slice::Iter<'_, std::ffi::OsString>, for<'a> fn(&'a std::ffi::OsString) -> std::vec::Vec<u8> {os::contents}> as std::iter::Iterator>::collect::<std::vec::Vec<std::vec::Vec<u8>>>(r5)
- r7 = <std::vec::Vec<std::ffi::OsString> as std::iter::IntoIterator>::into_iter(r2)
- r8 = <std::vec::IntoIter<std::ffi::OsString> as std::iter::Iterator>::map::<std::vec::Vec<u8>, fn(std::ffi::OsString) -> std::vec::Vec<u8> {std::ffi::OsString::into_encoded_bytes}>(r7, fn std::ffi::OsString::into_encoded_bytes)
- r9 = <std::iter::Map<std::vec::IntoIter<std::ffi::OsString>, fn(std::ffi::OsString) -> std::vec::Vec<u8> {std::ffi::OsString::into_encoded_bytes}> as std::iter::Iterator>::collect::<std::vec::Vec<std::vec::Vec<u8>>>(r8)
- return (r9, r6)
-#
-# `start` with an empty configuration slot, then `shell::run` until it returns; exit 1 with the reason if `start` fails
+# exits with `program`'s code
 fn os::main
- r0 = os::start::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>>(&mut std::option::Option#0())
- match tag(r0)
-  0
-   r1 = shell::run::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>, os::OsIo>((r0 as #0).0.0, &mut (r0 as #0).0.1)
-   drop left1
-   drop left0
-   return r1
-  1
-   r1 = core::fmt::rt::Argument::<'_>::new_display::<std::string::String>(&(r0 as #1).0)
-   r2 = std::fmt::Arguments::<'_>::new::<13, 1>(&"\x08server: \xc0\x01\x0a\x00", &[r1])
-   r3 = std::io::_eprint(r2)
-   std::process::exit(1:4) never returns
-  else
-   unreachable
+ r0 = shell::host::program::<os::Os>(os::Os)
+ std::process::exit(r0.0) never returns
 #
-# IPPROTO_IP 0: IP_MTU_DISCOVER 10 = IP_PMTUDISC_PROBE 3; on an IPv6 socket also IPPROTO_IPV6 41: IPV6_MTU_DISCOVER 23 =
-# IPV6_PMTUDISC_PROBE 3 and IPV6_DONTFRAG 62 = 1. Every option is tried; true when all were set
-fn os::request_df
- r0 = os::set_opt(p1, 0:4, 10:4, 3:4)
- match p2
-  0
-   return r0
-  else
-   r1 = os::set_opt(p1, 41:4, 23:4, 3:4)
-   r2 = os::set_opt(p1, 41:4, 62:4, 1:4)
-   return and(and(r1, r2), r0)
-#
-# one setsockopt(fd, level, name, &val, 4); true when it returned 0
-fn os::set_opt
- r0 = std::os::fd::net::<impl std::os::fd::AsRawFd for std::net::UdpSocket>::as_raw_fd(p1)
- r1 = libc::setsockopt(r0, p2, p3, cast(&raw p4), 4:4)
- return eq(r1, 0:4)
-#
-# `addr_of` backwards: family 4 with a v4-mapped address is IPv4, anything else IPv6 (flow label and scope 0)
-fn os::socket_of
- r0 = core::num::<impl u16>::from_be_bytes([p1.0[17], p1.0[18]])
- r1 = <std::net::Ipv6Addr as std::convert::From<[u8; 16]>>::from([p1.0[1], p1.0[2], p1.0[3], p1.0[4], p1.0[5], p1.0[6], p1.0[7], p1.0[8], p1.0[9], p1.0[10], p1.0[11], p1.0[12], p1.0[13], p1.0[14], p1.0[15], p1.0[16]])
- r2 = std::net::Ipv6Addr::to_ipv4_mapped(&r1)
- match p1.0[0]
-  4
-   match tag(r2)
-    1
-     r3 = <std::net::SocketAddr as std::convert::From<(std::net::Ipv4Addr, u16)>>::from(((r2 as #1).0, r0))
-     return r3
-    0
-     r3 = <std::net::SocketAddr as std::convert::From<(std::net::Ipv6Addr, u16)>>::from((r1, r0))
-     return r3
-    else
-     unreachable
-  else
-   r3 = <std::net::SocketAddr as std::convert::From<(std::net::Ipv6Addr, u16)>>::from((r1, r0))
+# -1, libc's one failure value: errno negated (EIO = 5 should std give none), else p1
+fn os::res
+ match p1
+  18446744073709551615
+   r0 = std::io::error::<impl std::io::Error>::last_os_error()
+   r1 = std::io::Error::raw_os_error(&r0)
+   r2 = std::option::Option::<i32>::unwrap_or(r1, 5:4)
+   r3 = core::num::<impl i64>::wrapping_neg((r2: i32 as i64))
+   drop r0
    return r3
-#
-# the address from the verified loader, the socket on it, then the verified `boot` with the arguments, the files, the DF
-# result and the socket, then the files' bytes forgotten (tr-43); each failure is a message for `main`
-fn os::start::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>>
- r0 = os::inputs()
- r1 = <std::vec::Vec<std::vec::Vec<u8>> as std::ops::Deref>::deref(&r0.0)
- r2 = loader::load::listen(r1)
- match tag(r2.0)
-  0
-   r3 = <std::string::String as std::convert::From<&str>>::from(&"usage: --cert FILE --key FILE [ADDRESS]")
-   drop r0.1
-   drop r0.0
-   return std::result::Result#1(r3)
-  1
-   r3 = os::socket_of((r2.0 as #1).0)
-   r4 = os::OsIo::bind(r3)
-   match tag(r4)
-    0
-     r5 = <std::vec::Vec<std::vec::Vec<u8>> as std::ops::Deref>::deref(&r0.0)
-     r6 = <std::vec::Vec<std::vec::Vec<u8>> as std::ops::Deref>::deref(&r0.1)
-     r7 = shell::server::Server::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>>::boot::<os::OsIo>(r5, r6, (r4 as #0).0.1, &mut (r4 as #0).0.0, p1)
-     r8 = loader::load::forget_files(&mut r0.1)
-     match tag(r7)
-      0
-       r9 = <std::string::String as std::convert::From<&str>>::from(&"configuration refused")
-       drop left0
-       drop left1
-       drop r0.0
-       return std::result::Result#1(r9)
-      1
-       drop left1
-       drop r0.0
-       return std::result::Result#0(((r7 as #1).0, left0))
-      else
-       unreachable
-    1
-     r5 = core::fmt::rt::Argument::<'_>::new_display::<std::net::SocketAddr>(&r3)
-     r6 = core::fmt::rt::Argument::<'_>::new_display::<std::io::Error>(&(r4 as #1).0)
-     r7 = std::fmt::Arguments::<'_>::new::<12, 2>(&"\x05bind \xc0\x02: \xc0\x00", &[r5, r6])
-     r8 = std::fmt::format(r7)
-     r9 = std::hint::must_use::<std::string::String>(r8)
-     drop (r4 as #1).0
-     drop r0.1
-     drop r0.0
-     return std::result::Result#1(r9)
-    else
-     unreachable
   else
-   unreachable
+   return p1

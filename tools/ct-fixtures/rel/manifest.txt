@@ -13,6 +13,7 @@ cost-root ct_rel::rel_box_path
 cost-root ct_rel::rel_box_two
 cost-root ct_rel::rel_box_drop
 cost-root ct_rel::rel_box_new
+cost-root ct_rel::rel_copy
 cost-root ct_rel::rel_extend
 cost-root ct_rel::rel_alloc
 cost-root ct_rel::rel_alloc_beside
@@ -33,5 +34,5 @@ cost-root ct_rel::rel_mint_in_callee
 cost-root ct_rel::rel_mint_loop
 # byteq's own budgeted fns, as the dump instantiates them (budget_cover::budget_covered counts instances)
 cost-root byteq::budget::tick
+cost-root byteq::capvec::CapVec::<u8>::push_slice_b
 cost-root byteq::capvec::CapVec::<u8>::with_slots_b
-cost-root byteq::capvec::filled::<u8>

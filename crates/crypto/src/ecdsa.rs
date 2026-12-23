@@ -280,7 +280,7 @@ pub open spec fn c_rfc6979_next() -> nat {
 
 /// One attempt: the loop's unit, `rfc6979_next`, `ecdsa_r_exec`'s scalar multiplication and `ecdsa_s_exec`'s inversion.
 pub open spec fn c_ecdsa_attempt() -> nat {
-    1 + c_rfc6979_next() + c_scalar_mult() + 288
+    1 + c_rfc6979_next() + (c_scalar_mult() + 1) + 292
 }
 
 /// X.690 §8.3.2: the minimal big-endian octets of x (one octet 0x00 for 0).
@@ -909,14 +909,14 @@ proof fn lemma_ecdsa_r_lt_n(k: nat)
 #[verifier::spinoff_prover]
 fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4], Tracked(bud): Tracked<&mut Budget>) -> (res: ([u64; 4], Ghost<nat>))
     requires
-        old(bud).n() >= 288,
+        old(bud).n() >= 292,
         v4(*d) < p256_n(),
         v4(*h) < p256_n(),
         1 <= v4(*k) < p256_n(),
         v4(*r) == ecdsa_r(v4(*k) as nat),
     ensures
         v4(res.0) == ecdsa_s(v4(*d) as nat, v4(*h) as nat, v4(*k) as nat),
-        res.1@ == 288,
+        res.1@ == 292,
         final(bud).n() == old(bud).n() - res.1@,
 {
     hide(ecdsa_r);
@@ -927,11 +927,14 @@ fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4], Tracked(
         lemma_exp_const_n();
         lemma_ecdsa_r_lt_n(v4(*k) as nat);
     }
+    tick(Tracked(bud), 1);
     let mut dm = sc_in(d);
     let hm = sc_in(h);
+    tick(Tracked(bud), 1);
     let mut km = sc_in(k);
     let rm = sc_in(r);
     let (mut kinv, Ghost(w)) = mont_pow(&km, &P256_N_MINUS_2, &N_LIMBS, N_MP, &ONE_N, Ghost(rinv_n()), Tracked(bud));
+    tick(Tracked(bud), 1);
     let mut rd = sc_mul(&rm, &dm);
     let mut hrd = sc_add(&hm, &rd);
     let sm = sc_mul(&kinv, &hrd);
@@ -942,6 +945,7 @@ fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4], Tracked(
         lemma_mod_add_cong(hv, x, n);
         lemma_mod_mul_cong(pk, hv + x, n);
     }
+    tick(Tracked(bud), 1);
     // Each of these gives d or k from the public r, s and h (tr-43).
     wipe_u64x4(&mut dm);
     wipe_u64x4(&mut km);
@@ -949,7 +953,7 @@ fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4], Tracked(
     wipe_u64x4(&mut rd);
     wipe_u64x4(&mut hrd);
     assert(forall|i: int| 0 <= i < 4 ==> dm@[i] == 0 && km@[i] == 0 && kinv@[i] == 0 && rd@[i] == 0 && hrd@[i] == 0);
-    (sc_out(&sm), Ghost(w))
+    (sc_out(&sm), Ghost(w + 4))
 }
 
 // v || sep || x || b: the HMAC input of RFC 6979 §3.2 steps d and f.
@@ -1115,11 +1119,11 @@ proof fn lemma_os2ip_i2osp_p(x: nat)
 #[ct::secret(k)]
 fn ecdsa_r_exec(k: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (res: ([u64; 4], Ghost<nat>))
     requires
-        old(bud).n() >= c_scalar_mult(),
+        old(bud).n() >= c_scalar_mult() + 1,
         1 <= os2ip(k@) < p256_n(),
     ensures
         v4(res.0) == ecdsa_r(os2ip(k@)),
-        res.1@ == c_scalar_mult(),
+        res.1@ == c_scalar_mult() + 1,
         final(bud).n() == old(bud).n() - res.1@,
 {
     hide(point_add);
@@ -1133,12 +1137,13 @@ fn ecdsa_r_exec(k: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (res: ([u64
         crate::p256_group::lemma_scalar_mult_g_nonzero(os2ip(k@));
         lemma_p256_consts();
     }
+    tick(Tracked(bud), 1);
     let xb = fe_to_be(&q.x);
     proof {
         lemma_os2ip_i2osp_p(fe(q.x) as nat);
         assert(xb@.subrange(0, 32) =~= xb@);
     }
-    (reduce_n(&xb, 0), Ghost(wq))
+    (reduce_n(&xb, 0), Ghost(wq + 1))
 }
 
 // r || s, the output of p256_ecdsa_sign.

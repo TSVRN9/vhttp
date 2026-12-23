@@ -31,6 +31,8 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 
 ## Files
 
+- `2026-12-23-refused-key-not-wiped.md`: a configuration refused after it was built was dropped with its private key in it; it is handed back and wiped, and start-up's cost check has no excused drop left (tr-43).
+- `2026-12-23-lost-secret-label.md`: a `Vec::push` made a ticked fn of ours lost the secret label the std call had, so `seal_ct` was no longer proved constant-time.
 - `2026-12-22-flat-ticks.md`: budgeted fns paid one sum before a loop or an unbudgeted callee, so the charge was a promise; `ctmir::cost_ctl` refuses it in every body the server's turn reaches (C15).
 - `2026-12-22-turn-constant.md`: MC-7, a turn's bound held by a constant of 1.4e17 that hid its `d` and `log n` terms (C15).
 - `2026-12-22-pto-beside-loss-time.md`: a PTO was armed and fired beside another packet number space's loss time; the timer is specified over all spaces from RFC 9002 A.8 and A.9 (C20).

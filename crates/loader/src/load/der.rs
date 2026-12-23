@@ -1,6 +1,7 @@
 //! DER reading (ITU-T X.690 §8, §10), the core the PKCS#8, X.509 and primality-certificate parsers share: one element
 //! (`spec_tlv`), a nonnegative INTEGER's magnitude (`spec_uint`) and byte-range equality. Every fn is total and reads
 //! each octet it is given at most once (O(d)).
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -150,22 +151,23 @@ pub fn uint(b: &[u8], s: usize, e: usize) -> (r: Option<usize>)
     }
 }
 
-/// `b[s..e]` is the octet string `c`, and the work: one unit per octet compared (none when the lengths differ).
-pub fn bytes_eq(b: &[u8], s: usize, e: usize, c: &[u8]) -> (r: (bool, Ghost<nat>))
+/// `b[s..e]` is the octet string `c`, at one unit per octet compared (none when the lengths differ).
+pub fn bytes_eq(b: &[u8], s: usize, e: usize, c: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bu).n() >= c@.len() || old(bu).n() >= e - s,
         s <= e <= b@.len(),
     ensures
-        r.0 == (b@.subrange(s as int, e as int) == c@),
-        r.1@ <= c@.len(),
-        r.1@ <= e - s,
-        r.0 ==> r.1@ == c@.len(),
+        r == (b@.subrange(s as int, e as int) == c@),
+        0 <= old(bu).n() - final(bu).n() <= c@.len(),
+        old(bu).n() - final(bu).n() <= e - s,
+        r ==> old(bu).n() - final(bu).n() == c@.len(),
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bu.n();
     if e - s != c.len() {
         proof {
             assert(b@.subrange(s as int, e as int).len() != c@.len());
         }
-        return (false, Ghost(work));
+        return false;
     }
     let mut k: usize = 0;
     while k < c.len()
@@ -174,24 +176,24 @@ pub fn bytes_eq(b: &[u8], s: usize, e: usize, c: &[u8]) -> (r: (bool, Ghost<nat>
             e - s == c@.len(),
             s <= e <= b@.len(),
             forall|j: int| 0 <= j < k ==> b@[s + j] == c@[j],
-            work == k,
+            b0 == old(bu).n(),
+            b0 >= c@.len(),
+            bu.n() == b0 - k,
         decreases c@.len() - k,
     {
-        proof {
-            work = work + 1;
-        }
+        tick(Tracked(bu), 1);
         if b[s + k] != c[k] {
             proof {
                 assert(b@.subrange(s as int, e as int)[k as int] != c@[k as int]);
             }
-            return (false, Ghost(work));
+            return false;
         }
         k += 1;
     }
     proof {
         assert(b@.subrange(s as int, e as int) =~= c@);
     }
-    (true, Ghost(work))
+    true
 }
 
 } // verus!

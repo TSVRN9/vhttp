@@ -195,6 +195,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     ) -> (r: Result<Self, Option<LoadErr>>)
         requires
             old(b).n() >= x_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
+            // the caller's empty place for the configuration
+            *old(cfg) is None,
         ensures
             0 <= old(b).n() - final(b).n() <= x_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
             r matches Ok(s) ==> {
@@ -584,17 +586,12 @@ fn retry_key_of(pool: &[u8; RAND_POOL]) -> (k: [u8; 32])
     ensures
         k@ == pool@.subrange(16, 48),
 {
-    let mut k = [0u8; 32];
-    let mut i: usize = 0;
-    while i < 32
-        invariant
-            i <= 32,
-            forall|j: int| 0 <= j < i ==> k@[j] == pool@[16 + j],
-        decreases 32 - i,
-    {
-        k[i] = pool[16 + i];
-        i += 1;
-    }
+    let k = [
+        pool[16], pool[17], pool[18], pool[19], pool[20], pool[21], pool[22], pool[23],
+        pool[24], pool[25], pool[26], pool[27], pool[28], pool[29], pool[30], pool[31],
+        pool[32], pool[33], pool[34], pool[35], pool[36], pool[37], pool[38], pool[39],
+        pool[40], pool[41], pool[42], pool[43], pool[44], pool[45], pool[46], pool[47],
+    ];
     assert(k@ =~= pool@.subrange(16, 48));
     k
 }
