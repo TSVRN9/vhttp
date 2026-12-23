@@ -468,21 +468,24 @@ grep -v '^#' "$pend" | cut -f1 | LC_ALL=C sort > "$a/pending.txt"
 cat "$cm" "$pm" | awk '$1 == "root" { print $2 }' | LC_ALL=C sort -u > "$a/roots.txt"
 x=$(LC_ALL=C comm -23 "$a/pending.txt" "$a/roots.txt")
 [ -z "$x" ] || fail "asm: $pend lists roots no manifest names (remove the lines): $x"
-# One ct-front per root, `lanes` at a time: the judge reads the same image, claims and dumps for each and a root's verdict
-# reads no other root's, so a run per root says what one run over all of them says. Each run's manifests are the two
-# manifests less the other roots' lines, and each root must come back with exactly one line.
+# `runs` runs of ct-front, `lanes` at a time, run j of them over every `runs`-th root from the j-th: the judge reads the same
+# image, claims and dumps for each and a root's verdict reads no other root's, so the runs together say what one run over all
+# roots says. Fewer runs than roots, since each reads every dump first (3 s of CPU); more than lanes, so that one long root
+# holds up few others. Each run's manifests are the two manifests less the other runs' roots, and the lines the runs print
+# must be one for each root.
 lanes=$(nproc)
+runs=12
 mkdir -p "$a/m"
 awk '$1 != "root"' "$cm" > "$a/m/cm"
 awk '$1 != "root"' "$pm" > "$a/m/pm"
 [ -s "$a/m/cm" ] && [ -s "$a/m/pm" ] || { fail "asm: a manifest holds nothing but roots"; }
-asm_one() { # EXE ROOT OUT: infer allocates many small vectors, and a deep thread cache keeps them off malloc's locked paths (25 to 43 % less CPU)
+asm_run() { # EXE OUT, the roots in OUT.roots: infer allocates many small vectors, and a deep thread cache keeps them off malloc's locked paths (25 to 43 % less CPU)
     arc=0
-    { cat "$a/m/cm"; grep -Fx "root $2" "$cm" || true; } > "$3.cm"
-    { cat "$a/m/pm"; grep -Fx "root $2" "$pm" || true; } > "$3.pm"
-    GLIBC_TUNABLES=glibc.malloc.tcache_count=65000 fhang $ta "$front_bin" "asm=$1,$3.cm,$3.pm" "$shp/mir-crypto.json" "$3.txt" "$shp/mir-tls.json" \
-        "$shp/mir-quictls.json" "$shp/mir-quic.json" "$shp/mir-loader.json" "$shp/mir-byteq.json" 2> "$3.err" || arc=$?
-    { [ "$arc" -eq 0 ] || [ "$arc" -eq 3 ]; } && [ -f "$3.txt" ] || { cat "$3.err" >&2; echo "asm $1 $2: ct-front exited $arc and wrote no report (above)" >&2; return 1; }
+    { cat "$a/m/cm"; sed 's/^/root /' "$2.roots" | grep -Fxf - "$cm" || true; } > "$2.cm"
+    { cat "$a/m/pm"; sed 's/^/root /' "$2.roots" | grep -Fxf - "$pm" || true; } > "$2.pm"
+    GLIBC_TUNABLES=glibc.malloc.tcache_count=65000 fhang $ta "$front_bin" "asm=$1,$2.cm,$2.pm" "$shp/mir-crypto.json" "$2.txt" "$shp/mir-tls.json" \
+        "$shp/mir-quictls.json" "$shp/mir-quic.json" "$shp/mir-loader.json" "$shp/mir-byteq.json" 2> "$2.err" || arc=$?
+    { [ "$arc" -eq 0 ] || [ "$arc" -eq 3 ]; } && [ -f "$2.txt" ] || { cat "$2.err" >&2; echo "asm $1 $(tr '\n' ' ' < "$2.roots"): ct-front exited $arc and wrote no report (above)" >&2; return 1; }
 }
 nx=0
 # shellcheck disable=SC2013 # the paths have no spaces
@@ -491,16 +494,18 @@ for x in $(cat "$shp/executables.txt"); do
     d=$a/m/$(basename "$x")
     mkdir "$d"
     k=0 up=0
-    while read -r r; do
-        if [ "$up" -ge "$lanes" ]; then wait -n || fail "asm: a root's run failed (above)"; up=$((up - 1)); fi
-        k=$((k + 1)) up=$((up + 1))
-        asm_one "$x" "$r" "$d/$k" < /dev/null &
-    done < "$a/roots.txt"
-    while [ "$up" -gt 0 ]; do wait -n || fail "asm: a root's run failed (above)"; up=$((up - 1)); done
+    while [ "$k" -lt "$runs" ]; do
+        k=$((k + 1))
+        awk -v n="$runs" -v k="$k" 'NR % n == k % n' "$a/roots.txt" > "$d/$k.roots"
+        [ -s "$d/$k.roots" ] || continue
+        if [ "$up" -ge "$lanes" ]; then wait -n || fail "asm: a run failed (above)"; up=$((up - 1)); fi
+        up=$((up + 1))
+        asm_run "$x" "$d/$k" < /dev/null &
+    done
+    while [ "$up" -gt 0 ]; do wait -n || fail "asm: a run failed (above)"; up=$((up - 1)); done
     o=$a/report-$(basename "$x").txt
-    k=0
-    while read -r r; do k=$((k + 1)); cat "$d/$k.txt"; done < "$a/roots.txt" > "$o"
-    awk '{ print $2 }' "$o" | cmp -s - "$a/roots.txt" || fail "asm $x: the report's lines are not one for each manifest root, in order"
+    cat "$d"/*.txt | LC_ALL=C sort -k2,2 > "$o"
+    awk '{ print $2 }' "$o" | cmp -s - "$a/roots.txt" || fail "asm $x: the report's lines are not one for each manifest root"
 done
 [ "$nx" -gt 0 ] || fail "asm: no executable in $shp/executables.txt"
 cat "$a"/report-*.txt | awk '$1 == "reject" { print $2 }' | LC_ALL=C sort -u > "$a/rejected.txt"
