@@ -240,7 +240,7 @@ fn obs_join(cs: &Arena, c: &Vec<Ob>, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, 
 
 pub open spec fn regs_is(cs: Seq<Node>, c: MS, ids: Seq<usize>, ns: Seq<Node>, fs: Seq<Fact>, m: MS, all: bool) -> bool { forall|r: int| 0 <= r < 16 && (all || saved(r)) ==> term_is(cs, #[trigger] c.g@[r], ids, ns, fs, m.g@[r]) }
 
-fn saved_x(r: usize) -> (b: bool)
+pub fn saved_x(r: usize) -> (b: bool)
     ensures b == saved(r as int),
 {
     r == 3 || r == 5 || (12 <= r && r < 16)

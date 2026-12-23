@@ -258,10 +258,10 @@ pub struct Rets { pub r: Stop, pub st0: SSt, pub rs: Vec<Ck> }
 pub open spec fn ex_of(res: Seq<Rp>, s: MState, ar: u64) -> Seq<u64> { Seq::new(16 + res.len(), |i: int| if i < 16 { s.gpr[i] } else { part_at(res[i - 16], s.gpr, s.mem, ar) }) }
 
 /// What the caller may take for granted about them.
-pub open spec fn ex_ok(s: Site, u2: Fun, vs: Seq<u64>, ex: Seq<u64>) -> bool {
+pub open spec fn ex_ok(u: Fun, s: Site, u2: Fun, vs: Seq<u64>, ex: Seq<u64>) -> bool {
     &&& vs.len() == V_CUT + s.nv && ex.len() == 16 + u2.res@.len() && facts_ok(s.a.ns@, q_of(vs), s.facts@)
     &&& forall|i: int| 0 <= i < u2.res@.len() ==> part_held(#[trigger] u2.res@[i], ex[16 + i], ex)
-    &&& u2.area is Some ==> ex[0] == val(s.a.ns@, q_of(vs), s.area)
+    &&& u.g.stk <= vs[V_RSP as int] && (u2.area matches Some(z) ==> ex[0] == val(s.a.ns@, q_of(vs), s.area) && ex[0] + z <= u64::MAX)
 }
 
 pub open spec fn part_held(r: Rp, x: u64, ex: Seq<u64>) -> bool { (r.n <= 8 ==> x < pow2(8 * r.n as nat)) && (r.at is Reg ==> x == part_at(r, ex, Map::empty(), 0)) }
@@ -313,7 +313,7 @@ pub open spec fn takes_in(s: Site, u2: Fun, y: Rets, ex: Seq<u64>, q: Rho) -> bo
 /// **What the check of the cut after a return shows.**
 #[verifier::opaque]
 pub open spec fn takes(u: Fun, u2: Fun, s: Site, y: Rets) -> bool {
-    takes_at(u, u2, s, y) && forall|vs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(s, u2, vs, ex) ==> takes_in(s, u2, y, ex, q_of(vs + ex))
+    takes_at(u, u2, s, y) && forall|vs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(u, s, u2, vs, ex) ==> takes_in(s, u2, y, ex, q_of(vs + ex))
 }
 
 /// Everything known of the pair once the callee's locals are dead; `stk`: MIR's activations before the return, `s`: the machine after it.
@@ -393,7 +393,7 @@ proof fn lemma_may_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk
 }
 
 /// The site's terms mean the same with more variables.
-proof fn lemma_more_vars(ns: Seq<Node>, vs: Seq<u64>, ex: Seq<u64>, q: Rho, i: usize)
+pub proof fn lemma_more_vars(ns: Seq<Node>, vs: Seq<u64>, ex: Seq<u64>, q: Rho, i: usize)
     requires plain(ns), vars_under(ns, vs.len() as int), q.vars == vs + ex,
     ensures val(ns, q, i) == val(ns, q_of(vs), i),
     decreases i,
@@ -425,7 +425,7 @@ proof fn lemma_terms(t: Tab, a: Act, y: Rets, ex: Seq<u64>, q: Rho)
 
 /// What the check showed, of the variables' values.
 proof fn lemma_takes(t: Tab, a: Act, y: Rets, ex: Seq<u64>, q: Rho)
-    requires takes(fun(t, a), t.funs[site(t, a).to as int], site(t, a), y), to_q(t, a, ex, q), ex_ok(site(t, a), t.funs[site(t, a).to as int], a.vs, ex),
+    requires takes(fun(t, a), t.funs[site(t, a).to as int], site(t, a), y), to_q(t, a, ex, q), ex_ok(fun(t, a), site(t, a), t.funs[site(t, a).to as int], a.vs, ex),
     ensures takes_t(t, a, y), takes_in(site(t, a), t.funs[site(t, a).to as int], y, ex, q),
 {
     reveal(takes);
@@ -498,13 +498,25 @@ proof fn lemma_log_self(t: Tab, a: Act, y: Rets, s: MState, q: Rho, log: Seq<Wr>
         let (rn, w, c, u2) = (y.r.a.ns@, log.last(), site(t, a), t.funs[site(t, a).to as int]);
         lemma_log_self(t, a, y, s, q, log.drop_last());
         assert(wr_back(c, u2, rn, q, log[log.len() - 1]));
-        let p = val(rn, q, w.at);
-        let i = choose|i: int| #[trigger] in_area(c, u2, rn, q, i, w.n, w.t, p as int);
-        lemma_area_word(t, a, y, s, q, i, w.n, w.t, p as int);
-        lemma_terms(t, a, y, ex_of(u2.res@, s, tv(t, a, c.area)), q);
-        assert forall|k: int| 0 <= k < w.n implies s.mem.dom().contains(#[trigger] wrap(p + k)) by { assert(wrap(p + k) == p + k); assert(lent(t, a, wrap(p + k))); }
-        lemma_put_self(s.mem, p, w.n as nat);
+        lemma_wr_self(t, a, y, s, q, w);
     }
+}
+
+/// One write puts what is there.
+proof fn lemma_wr_self(t: Tab, a: Act, y: Rets, s: MState, q: Rho, w: Wr)
+    requires
+        takes_t(t, a, y), act_ok(t, a), to_q(t, a, ex_of(t.funs[site(t, a).to as int].res@, s, tv(t, a, site(t, a).area)), q), q.mem == s.mem,
+        forall|x: u64| #[trigger] lent(t, a, x) ==> s.mem.dom().contains(x), t.funs[site(t, a).to as int].area matches Some(z) ==> tv(t, a, site(t, a).area) + z <= u64::MAX,
+        wr_back(site(t, a), t.funs[site(t, a).to as int], y.r.a.ns@, q, w),
+    ensures put_bytes(s.mem, val(y.r.a.ns@, q, w.at), w.n as nat, val(y.r.a.ns@, q, w.t) as nat) == s.mem,
+{
+    let (rn, c, u2) = (y.r.a.ns@, site(t, a), t.funs[site(t, a).to as int]);
+    let p = val(rn, q, w.at);
+    let i = choose|i: int| #[trigger] in_area(c, u2, rn, q, i, w.n, w.t, p as int);
+    lemma_area_word(t, a, y, s, q, i, w.n, w.t, p as int);
+    lemma_terms(t, a, y, ex_of(u2.res@, s, tv(t, a, c.area)), q);
+    assert forall|k: int| 0 <= k < w.n implies s.mem.dom().contains(#[trigger] wrap(p + k)) by { assert(wrap(p + k) == p + k); assert(lent(t, a, wrap(p + k))); }
+    lemma_put_self(s.mem, p, w.n as nat);
 }
 
 proof fn lemma_gone_mach(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
@@ -519,7 +531,7 @@ proof fn lemma_gone_mach(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, 
 proof fn lemma_mac_to(t: Tab, we: We, w: Side, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y: Rets, p: Pt, stk: Seq<EFr>)
     requires
         gone(t, we, f, b, v1, acts, stk, p.s), takes(fun(t, acts.last()), t.funs[site(t, acts.last()).to as int], site(t, acts.last()), y),
-        ex_ok(site(t, acts.last()), t.funs[site(t, acts.last()).to as int], acts.last().vs, ex_of(t.funs[site(t, acts.last()).to as int].res@, p.s, tv(t, acts.last(), site(t, acts.last()).area))),
+        ex_ok(fun(t, acts.last()), site(t, acts.last()), t.funs[site(t, acts.last()).to as int], acts.last().vs, ex_of(t.funs[site(t, acts.last()).to as int].res@, p.s, tv(t, acts.last(), site(t, acts.last()).area))),
         p.s.rip == b.lay.ret, same_run(w.z, b.z), p.k == b.k, b.z.ctx.fs == b.lay.fs, b.z.rsp0 + 8 <= u64::MAX,
     ensures mac_ok(w, fun(t, acts.last()).g, y.r.a.ns@, y.r.m, b_to(t, b, v1, acts, stk, p.s), p),
 {
@@ -604,7 +616,7 @@ proof fn lemma_put_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk
 proof fn lemma_stk_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y: Rets, stk: Seq<EFr>, s: MState)
     requires
         gone(t, we, f, b, v1, acts, stk, s), takes(fun(t, acts.last()), t.funs[site(t, acts.last()).to as int], site(t, acts.last()), y),
-        ex_ok(site(t, acts.last()), t.funs[site(t, acts.last()).to as int], acts.last().vs, ex_of(t.funs[site(t, acts.last()).to as int].res@, s, tv(t, acts.last(), site(t, acts.last()).area))),
+        ex_ok(fun(t, acts.last()), site(t, acts.last()), t.funs[site(t, acts.last()).to as int], acts.last().vs, ex_of(t.funs[site(t, acts.last()).to as int].res@, s, tv(t, acts.last(), site(t, acts.last()).area))),
     ensures ({
         let (a, b2) = (acts.last(), b_to(t, b, v1, acts, stk, s));
         forall|i: int| 0 <= i < y.r.m.stk@.len() ==> le_bytes(s.mem, (a.lay.rsp - (#[trigger] y.r.m.stk@[i]).off) as u64, y.r.m.stk@[i].n as nat) == val(y.r.a.ns@, b2.q, y.r.m.stk@[i].t)
@@ -1074,7 +1086,7 @@ proof fn lemma_ex(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fac
     ensures ({
         let (c, u2) = (site(t, a), t.funs[f as int]);
         let ex = ex_of(u2.res@, p.s, tv(t, a, c.area));
-        &&& c.to == f && ex_ok(c, u2, a.vs, ex) && cs.len() == u2.res@.len()
+        &&& c.to == f && ex_ok(fun(t, a), c, u2, a.vs, ex) && cs.len() == u2.res@.len()
         &&& forall|i: int| 0 <= i < cs.len() ==> part_is(u2.res@[i], ex[16 + i], #[trigger] cs[i], ns, b.q)
     }),
 {
@@ -1093,7 +1105,7 @@ proof fn lemma_ex(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fac
         }
     }
     assert forall|i: int| 0 <= i < u2.res@.len() implies part_held(#[trigger] u2.res@[i], ex[16 + i], ex) by { lemma_part_held(u2.res@, p.s, ar, i); }
-    assert(facts_ok(c.a.ns@, q_of(a.vs), c.facts@) && a.vs.len() == V_CUT + c.nv) by { reveal(act_ok); }
+    assert(facts_ok(c.a.ns@, q_of(a.vs), c.facts@) && a.vs.len() == V_CUT + c.nv && fun(t, a).g.stk <= a.vs[V_RSP as int]) by { reveal(act_ok); }
 }
 
 proof fn lemma_part_held(res: Seq<Rp>, s: MState, ar: u64, i: int)

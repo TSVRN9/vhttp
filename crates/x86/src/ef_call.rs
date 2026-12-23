@@ -373,13 +373,13 @@ proof fn lemma_link(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: S
 }
 
 proof fn lemma_rooted_in(t: Tab, acts: Seq<Act>, a: Act, u: Up, u2: Up)
-    requires chain(t, acts, u), site(t, a).f == u.f, since_ok(acts, a.from), a.given == lent_of(t, acts),
+    requires chain(t, acts, u), site(t, a).f == u.f, a.lo == u.lo, since_ok(acts, a.from), a.given == lent_of(t, acts),
     ensures rooted(t, acts.push(a), u2),
 {
     let all = acts.push(a);
     assert(rooted(t, acts, u)) by { reveal(chain); }
     reveal(rooted);
-    assert(above(t, all, u2, -1).f == above(t, acts, u, -1).f);
+    assert(above(t, all, u2, -1).f == above(t, acts, u, -1).f && above(t, all, u2, -1).lo == above(t, acts, u, -1).lo);
     assert forall|i: int| 0 <= i < all.len() implies since_ok(all.take(i), (#[trigger] all[i]).from) && all[i].given == lent_of(t, all.take(i)) by {
         if i < acts.len() { assert(all[i] == acts[i]); assert(all.take(i) =~= acts.take(i)); } else { assert(all.take(i) =~= acts); }
     }
