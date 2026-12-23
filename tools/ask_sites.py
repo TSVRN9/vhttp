@@ -10,6 +10,7 @@ In such a fn each step that may allocate must have its report:
     that takes the Budget and says nothing of the bytes needs no rule: its caller's clause does not prove.)
 A report is an `ask` or `ask_slots` in the innermost block around the step (its `proof` block included), and answers for one step,
 or for k with `ask(bud, k * ..)`; `CapVec::new(0)` asks for none. The size it gives is for review: the message names the fn, not the number. An unsettled call counts for every fn it may mean.
+Items under `#[cfg(feature = "test-support")]` are not in the shipped build and are left out.
 The gate is an unproved script over text and carries no guarantee. --print lists the fns with a clause and their steps.
 """
 import os
@@ -27,6 +28,7 @@ ASK = re.compile(r'\b(?:Budget\s*::\s*)?(?:ask|ask_slots)\s*\((?:\s*\w+\s*,\s*(\
 NONE = re.compile(r'new\s*\(\s*0\s*\)')
 GHOST_STMT = re.compile(r'\blet\s+(?:ghost|tracked)\b|\bassert(?:_\w+)?\b\s*(?:forall\b|\(|!)|\bassume\b|\b(?:reveal|hide)\s*\(|\bbroadcast\s+use\b')
 SPEC = re.compile(r'\b(?:invariant|invariant_except_break|ensures|decreases)\b')
+TEST_ONLY = re.compile(r'#\s*\[\s*cfg\s*\(\s*feature\s*=\s*"test-support"\s*\)\s*\]')
 SPEC_FN = re.compile(r'\b(?:spec|uninterp|axiom)\b')
 
 
@@ -72,6 +74,20 @@ def exec_text(f, a, b):
     return ''.join(out)
 
 
+def test_only(d):
+    """Whether d is, or is inside, an item under exactly `#[cfg(feature = "test-support")]`."""
+    f = d.file
+    if not hasattr(f, 'test_spans'):
+        f.test_spans = []
+        for m in TEST_ONLY.finditer(open(os.path.join(ROOT, f.rel), encoding='utf-8').read()):
+            i = m.end()
+            while i < len(f.s) and f.s[i] != ';' and f.s[i] != '{':
+                i = f.match[i] + 1 if i in f.match else i + 1
+            if i < len(f.s):
+                f.test_spans.append((m.start(), f.match.get(i, i)))
+    return any(a <= d.pos <= b for a, b in f.test_spans)
+
+
 def body(d):
     """The start of d's body, the last brace group of its text, or None for a declaration."""
     s, i, got = d.file.s, d.pos, None
@@ -96,16 +112,18 @@ def block(f, p, top):
 
 
 def main(argv):
+    global ROOT
     if not argv or len(argv) > 2 or argv[1:] not in ([], ['--print']):
         sys.exit('usage: ask_sites.py ROOT [--print]')
     try:
         t = rust_names.Tree(argv[0])
+        ROOT = argv[0]
     except rust_names.Fail as e:
         sys.exit('ask-sites: %s' % e)
     ex = {}
     for d in t.defs:
         mods = rust_names.MODS.search(d.file.s[max(0, d.pos - 200):d.pos]).group()
-        if not d.proof and not SPEC_FN.search(mods):
+        if not d.proof and not SPEC_FN.search(mods) and not test_only(d):
             d.top = body(d)
             if d.top is not None:
                 ex[d] = None
