@@ -4,8 +4,9 @@
 //! then a theorem about this value.
 //!
 //! A step reads the two views and the unit between them, never the rest of the run, so the lives of a longer run go on with those
-//! of a shorter (`lemma_led_prefix`). What a unit does not name is named here by a `choose` over those alone, and each such choice is
-//! among names of the same thing: equal datagrams the life was sent (`stash_ix`), equal bytes of one draw (`id_offs`, `chal_mid`).
+//! of a shorter (`lemma_led_prefix`). What a unit does not name is named here by a `choose` over those alone. Most have one value
+//! (`draw_ix`, `new_slot`, `stash_ix`, and the slot `pumped` has if its connection logged anything); the others choose among equal
+//! bytes of one draw (`id_offs`, `chal_mid`) and, for an `unheard` life, among the packets of its first datagram (`first_of`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -206,11 +207,46 @@ pub open spec fn pumped(old: SpecServer, u: Unit, new: SpecServer) -> (ConnId, S
             old.slots[x.0].q, now, rnd, new.slots[x.0].q, x.1, x.2) && units_frame(old, new, Some(x.0)) && new.hist == old.hist
 }
 
-/// Where the datagram that connection `q` of life `j` keeps came in.
+/// `h[at]` is the last datagram of life `j` that is `d`.
+pub open spec fn held_last(h: Seq<Ev>, owner: Map<int, int>, j: int, d: Seq<u8>, at: int) -> bool {
+    held_at(h, owner, j, d, at) && forall|b: int| #[trigger] held_at(h, owner, j, d, b) ==> b <= at
+}
+
+/// Where the datagram that connection `q` of life `j` keeps came in: the last equal one, since each datagram a connection is given
+/// takes the place of the one kept, or clears it (quictls `stash_after`). An equal one before it may be from another address.
 pub open spec fn stash_ix(h: Seq<Ev>, owner: Map<int, int>, j: int, q: SpecQuicServer) -> int {
     match stashed(q) {
-        Some(d) => choose|at: int| #[trigger] held_at(h, owner, j, d, at),
+        Some(d) => choose|at: int| #[trigger] held_last(h, owner, j, d, at),
         None => 0,
+    }
+}
+
+proof fn lemma_held_last(h: Seq<Ev>, owner: Map<int, int>, j: int, d: Seq<u8>, x: int) -> (at: int)
+    requires
+        held_at(h, owner, j, d, x),
+    ensures
+        held_last(h, owner, j, d, at),
+    decreases h.len() - x,
+{
+    if exists|y: int| #[trigger] held_at(h, owner, j, d, y) && x < y {
+        let y = choose|y: int| #[trigger] held_at(h, owner, j, d, y) && x < y;
+        lemma_held_last(h, owner, j, d, y)
+    } else {
+        x
+    }
+}
+
+/// A datagram kept has its place.
+pub proof fn lemma_stash_ix(h: Seq<Ev>, owner: Map<int, int>, j: int, q: SpecQuicServer)
+    requires
+        stash_told(h, owner, j, q),
+    ensures
+        stashed(q) matches Some(d) ==> held_last(h, owner, j, d, stash_ix(h, owner, j, q)),
+{
+    if let Some(d) = stashed(q) {
+        let x = choose|at: int| #[trigger] held_at(h, owner, j, d, at);
+        let at = lemma_held_last(h, owner, j, d, x);
+        assert(held_last(h, owner, j, d, at));
     }
 }
 

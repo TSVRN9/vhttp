@@ -1157,6 +1157,7 @@ proof fn lemma_told_pump(old: SpecServer, c: ConnId, now: u64, rnd: SpecRand, ne
     assert(w.who.contains_key(c));
     assert(stash_told(old.hist, w.owner, j, q)) by { reveal(heard_ok) }
     let at = stash_ix(old.hist, w.owner, j, q);
+    lemma_stash_ix(old.hist, w.owner, j, q);
     assert(old.hist =~= old.hist.take(old.hist.len() as int));
     let ow = owned(w.owner, old.hist.len() as int, new.hist.len() as int, j);
     if let Some(x) = d {

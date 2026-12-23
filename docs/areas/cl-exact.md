@@ -18,7 +18,7 @@ witness that met the list. Now the lives are the value of one spec fn of the run
   on the run so far only, so a longer run keeps the lives. `lemma_place_of`: taking the first never runs out.
 - **The old clauses stay** beside the equality (`lives_told`, `acts_logged`, `conns_told`): a reader sees what the value is good for, and none is weakened.
 - **The step fn is read back** (second half of the critic). Equality with a list that is itself short would be worth nothing, so from the definition: a clock read,
-  a datagram sent, a packet taken or refused, a call of TLS and the end each have their act at its place in the life.
+  a datagram sent, a packet taken or refused (of the datagram that made the connection too), a call of TLS and the end each have their act at its place in the life.
 - **The recovery history is not a field of `Life`**: `master` folds its own from the acts, and a field would be a claim beside it.
 
 ## What the critic could not refute (row `cl-exact`)
@@ -27,12 +27,16 @@ The step fn chooses, by `choose`, among several names of one thing. The value is
 
 | Choice | Among |
 |---|---|
-| `stash_ix` | equal datagrams that one life received, when the kept one is taken up |
 | `id_offs`, `chal_mid` | places in one part of a draw, when a draw repeats its bytes |
-| `chain_of` | states that lead a transmit unit through the same datagrams to the same end; read only for a connection that is not open after it |
+| `chain_of` | states that lead a transmit unit through the same datagrams to the same end; read only for a connection that is not open after it. They could differ in the recovery history that such a life keeps |
 | `first_of` | packets of a first datagram that opens, for an `unheard` life; goes away with piece 4 |
 
-And: an `unheard` life has its first packet alone, whatever its connection took later. A `Sent` act's `gens` is empty: the key generations of what was sent are not told yet
+The other choices have one value: `draw_ix`, `new_slot`, `leader`, and the slot of `pumped` if its connection logged anything (`units_frame`). `stash_ix` was a free choice among equal
+datagrams, which may come from different addresses; it is now the last equal one the life received, and that is the one kept, since every datagram given to a connection replaces or
+clears it (`stash_after`).
+
+And: a history is its connection's as of its last open state, or its last datagram that was no close, so what the step that closed it did (an ACK in the datagram that closed it) is not in
+it. The step fn's `out`, `ids` and `chals` are not read back in the critic, only the acts. An `unheard` life has its first packet alone, whatever its connection took later. A `Sent` act's `gens` is empty: the key generations of what was sent are not told yet
 (master's B2). `accounted` holds of some run that explains the history; `accounted_by` is of the server's own.
 
 ## What pieces 3 and 4 need

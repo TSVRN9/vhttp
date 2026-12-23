@@ -415,6 +415,36 @@ pub proof fn lemma_heard_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, 
     }
 }
 
+/// The same of the datagram that made the connection: `log[0]` says only that it began, and each entry after it that is an act is one.
+pub proof fn lemma_first_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int, x: int)
+    requires
+        0 <= k < y.units.len(),
+        y.units[k] is Datagram,
+        route_spec(y.run[k].route, y.units[k]->Datagram_d) is NewInitial,
+        y.run[k + 1].slots != y.run[k].slots,
+        ({
+            let log = y.run[k + 1].slots[new_slot(y.run[k], y.run[k + 1])].q.log;
+            &&& begun(log)
+            &&& 1 <= x < log.len()
+            &&& kept(log[x])
+            &&& act_at(y, lives_by(y, k).ls.len() as int, count(log.take(x)) - count(log.take(1))) != Some(
+                act_of(log[x], y.run[k].hist.len() as int, draw_ix(y.run[k].hist), seen_acts(log, 1, log[x], 0)),
+            )
+        }),
+    ensures
+        !accounted_by(h, cfg, y),
+{
+    if accounted_by(h, cfg, y) {
+        lemma_unit_of(h, cfg, y, k);
+        reveal(acts_next);
+        let log = y.run[k + 1].slots[new_slot(y.run[k], y.run[k + 1])].q.log;
+        let (j, n, r) = (lives_by(y, k).ls.len() as int, y.run[k].hist.len() as int, draw_ix(y.run[k].hist));
+        lemma_log_act(log, 1, log.len() as int, n, r, 0, x);
+        assert(lives_by(y, k + 1).ls[j].acts == log_acts(log, 1, log.len() as int, n, r, 0));
+        assert(life_grows(lives_by(y, k + 1).ls[j], y.ls[j]));
+    }
+}
+
 /// Unit `b` of the run made the connection whose life is the `j`th.
 pub open spec fn begins(y: Story, b: int, j: int) -> bool {
     &&& 0 <= b < y.units.len() && y.units[b] is Datagram && y.run[b + 1].slots != y.run[b].slots

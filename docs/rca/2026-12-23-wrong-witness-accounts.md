@@ -9,7 +9,7 @@
 - **Fix**: the lives are the value of a spec fn of the run (`lives_are`, shell/exact.rs), and so are their recovery histories (`recovered`, shell/recovered.rs). `lemma_one_account`: a run has one list of
   lives. The earlier facts stay beside it.
 - **Catch**: `critic/exact.rs`: from `accounted_by` of one list, any other is refused, with a lemma for each way to alter one (dropped, doubled, moved, changed, invented) and each ghost.
-  Because an equality with a short list would be the same hole again, a second group reads the step fn: each kind of unit must leave its act at its place. A new kind of act needs a line in both.
+  Because an equality with a short list would be the same hole again, a second group reads the step fn: each kind of unit that acts must leave its act at its place (`out`, `ids` and `chals` are not read back). A new kind of act needs a line in both.
 - **Evidence**: the four accounts are instances: `lemma_act_changed_rejects` (empty packets), `lemma_heard_missing_rejects` (left out), `lemma_act_moved_rejects` and `lemma_act_invented_rejects` (clock
   reads), `lemma_own_history_rejects` (the history).
 - **Left**: `cl-exact`, `mm-rec-acts` (docs/carryovers.tsv).
