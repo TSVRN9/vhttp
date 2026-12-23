@@ -55,7 +55,7 @@ number, made along the run, and beside it the answers to `mmap` (`ef_sim::Ch`; `
 machine has the object.** LLVM merges equal constants, keeps one copy for two locals, builds a result where the caller wants it. So the relation gives each live public
 object a machine place of its own (`eff_abi::Lie::at`), and its MIR address only needs room: a heap block's is computed from its place in the
 allocator, every other object lies below (that both have room: `ef_room.rs`): a global or a
-local has 2^32 addresses to itself, the locals of all activations numbered through, so a call, a return and a loop that makes a local anew find
+local has 2^20 addresses to itself (the largest local has 65535 bytes), the locals of all activations numbered through, so a call, a return and a loop that makes a local anew find
 their places by counting (`ef_frame::laid`). A local that LLVM keeps in registers or removes is *private*: it has a MIR address and no
 machine place, and its bytes are terms.
 
