@@ -117,12 +117,13 @@ impl Connection {
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
     }
 
-    /// What `tx_frame` keeps of `tls_out`'s two facts.
+    /// What `tx_frame` keeps of `tls_out`'s two facts and of the CIDs issued.
     pub(super) proof fn lemma_tx_levels(o: Connection, c: Connection)
         requires
             Connection::tx_frame(o, c),
         ensures
             c.tls_out == o.tls_out,
+            c.issued_g == o.issued_g,
             c.initial_done() == o.initial_done(),
     {
         reveal(Connection::tx_frame);

@@ -85,9 +85,10 @@ pub open spec fn conn_ld_ok(v: SpecConn) -> bool {
     }
 }
 
-/// An accepted connection's loss recovery starts here: the first path, and no step yet (RFC 9002 A.4, B.3).
-pub open spec fn conn_accept_ld(r: Option<SpecConn>, path: PathId) -> bool {
+/// An accepted connection's loss recovery starts here: the first path, and no step yet (RFC 9002 A.4, B.3); and its clock.
+pub open spec fn conn_accept_ld(r: Option<SpecConn>, path: PathId, now: u64) -> bool {
     r matches Some(c) ==> {
+        &&& c.now == now
         &&& c.ld == LdRun { first: path_slot(path), steps: Seq::empty() }
         &&& c.rs == Some(crate::api::recovery::rec_init(path_slot(path)))
     }
@@ -133,7 +134,8 @@ pub open spec fn conn_ld_closed(old: SpecConn, new: SpecConn) -> bool {
 
 /// A poll's steps of loss recovery are a sender's: numbers, packets sent, room made for a probe, the window's use known.
 pub open spec fn conn_ld_sent(old: SpecConn, new: SpecConn) -> bool {
-    crate::api_spec::ld_run::ld_sent(old.ld, new.ld, old.v_peer_mad_spec())
+    &&& (new.rs is Some) == (old.rs is Some)
+    &&& crate::api_spec::ld_run::ld_sent(old.ld, new.ld, old.v_peer_mad_spec())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2

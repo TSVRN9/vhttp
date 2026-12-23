@@ -315,15 +315,6 @@ impl Connection {
     {
     }
 
-    /// A send issues no connection ID.
-    pub(super) proof fn lemma_tx_issued(a: Connection, b: Connection)
-        requires
-            b.tx_kept(a),
-        ensures
-            b.issued_g == a.issued_g,
-    {
-    }
-
     /// HANDSHAKE_DONE, then the CIDs we owe the peer and the retirements we owe it. Sent is set here,
     /// with the frame: an ACK-only packet can go out while the frame waits for congestion window.
     #[verifier::spinoff_prover]
@@ -409,8 +400,6 @@ impl Connection {
             Connection::lemma_tx_frame_trans(s0, s2, *self);
             Connection::lemma_tx_levels(s0, s1);
             Connection::lemma_tx_levels(s0, s2);
-            Connection::lemma_tx_issued(s0, s1);
-            Connection::lemma_tx_issued(s0, s2);
         }
     }
 

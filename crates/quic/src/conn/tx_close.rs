@@ -72,6 +72,7 @@ impl Connection {
         &&& p.kind == k
         &&& p.pn == self.sent(k).next_pn_spec()
         &&& p.dcid == self.space_dcid(k)
+        &&& k is OneRtt || p.scid == self.issued_g@[0]
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= CLOSE_PACKET_MAX
         &&& p.frames.len() == 1
@@ -322,6 +323,7 @@ impl Connection {
             proof {
                 super::sizes::lemma_ents_kept(c.rs, self.rs, k);
                 Connection::lemma_tx_levels(c, *self);
+                Connection::lemma_tx_levels(*old(self), c);
                 Connection::lemma_tx_frame_trans(*old(self), c, *self);
                 self.lemma_sent_kept(c, k);
                 self.lemma_seen_kept(c);

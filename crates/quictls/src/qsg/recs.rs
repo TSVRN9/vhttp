@@ -23,6 +23,8 @@ use quic::api::conn::*;
 use quic::api_spec::conn_on::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec;
 #[allow(unused_imports)]
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
@@ -154,6 +156,7 @@ pub proof fn lemma_recs_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         transmit_step(old, now, new, p, out),
     ensures
         recs_polled(old, r.0, new, now, r.1),
+        timed_to(old.h3s.conn, r.0, 0),
         p is Some <==> r.1 is Some,
         r.1 matches Some(x) ==> p == Some(x.path),
 {
@@ -281,6 +284,15 @@ pub proof fn lemma_recs_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
         send_body_step(old, id, data, fin, new, ev, rb) ==> recs_on(old, new),
         qs_goaway_step(old, new, ev) ==> recs_on(old, new),
         qs_end_step(old, new, now) ==> recs_on(old, new),
+        qs_poll_cids_step(old, new, out) || qs_retire_step(old, new) || respond_step(old, id, resp, fin, new, ev, rr) || send_body_step(
+            old,
+            id,
+            data,
+            fin,
+            new,
+            ev,
+            rb,
+        ) || qs_goaway_step(old, new, ev) || qs_end_step(old, new, now) ==> timed_to(old.h3s.conn, new.h3s.conn, 0),
 {
     reveal(respond_step);
     reveal(send_body_step);
@@ -289,6 +301,26 @@ pub proof fn lemma_recs_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
     reveal(h3s_step_shutdown);
     if qs_poll_cids_step(old, new, out) || qs_end_step(old, new, now) {
         lemma_on_kept(old.h3s.conn, new.h3s.conn);
+    }
+    if qs_retire_step(old, new) {
+        assert(timed_to(old.h3s.conn, new.h3s.conn, 0));
+    }
+    if qs_poll_cids_step(old, new, out) {
+        lemma_unfold_v_phase_spec(old.h3s.conn);
+        lemma_unfold_v_phase_spec(new.h3s.conn);
+        assert(timed_to(old.h3s.conn, new.h3s.conn, 0));
+    }
+    if qs_end_step(old, new, now) {
+        assert(timed_to(old.h3s.conn, new.h3s.conn, 0));
+    }
+    if qs_goaway_step(old, new, ev) {
+        assert(timed_to(old.h3s.conn, new.h3s.conn, 0));
+    }
+    if send_body_step(old, id, data, fin, new, ev, rb) {
+        assert(timed_to(old.h3s.conn, new.h3s.conn, 0));
+    }
+    if respond_step(old, id, resp, fin, new, ev, rr) {
+        assert(timed_to(old.h3s.conn, new.h3s.conn, 0));
     }
 }
 
@@ -299,8 +331,9 @@ pub proof fn lemma_recs_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),
     ensures
-        conn_accept_ld(Some(c0), path),
+        conn_accept_ld(Some(c0), path, now),
         conn_on(c0, q.h3s.conn),
+        timed_to(c0, q.h3s.conn, now),
 {
     reveal(accepted_ok);
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
@@ -319,13 +352,15 @@ proof fn lemma_recs_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp:
     requires
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
     ensures
-        conn_accept_ld(Some(c0), path),
+        conn_accept_ld(Some(c0), path, now),
         conn_on(c0, c),
+        timed_to(c0, c, now),
 {
     reveal(accept_datagram_step);
     let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
     let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
     lemma_on_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    lemma_timed_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
     c0
 }
 
