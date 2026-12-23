@@ -1795,6 +1795,51 @@ proof fn lemma_prod_step(
     }
 }
 
+/// `prod_eq`'s first product: no factor, 1, below 256^w.
+proof fn lemma_prod_init(fsn: Seq<(nat, nat)>, w: nat)
+    requires
+        1 <= w,
+    ensures
+        os2ip(seq![1u8]) == 1,
+        p256(w) >= 256,
+        prod_pre(fsn, 0) == 1,
+{
+    lemma_os2ip_small(1);
+    lemma_p256(0);
+    lemma_p256(1);
+    if w > 1 {
+        lemma_pow_increases(256, 1, w);
+    }
+}
+
+/// Factor `k` of `prod_eq`: the product up to it times its power, and its work.
+proof fn lemma_prod_at(fv: Seq<SpecFactor>, w: nat, f0: nat, f1: nat, k: nat)
+    requires
+        f0 <= k < f1 <= fv.len(),
+    ensures
+        prod_pre(fs_nat(fv.subrange(f0 as int, f1 as int)), (k + 1 - f0) as nat) == prod_pre(
+            fs_nat(fv.subrange(f0 as int, f1 as int)),
+            (k - f0) as nat,
+        ) * npow(os2ip(fv[k as int].r), fv[k as int].e),
+        c_prod_loop(r_lens(fv), w, f0, k + 1) == c_prod_loop(r_lens(fv), w, f0, k) + c_prod_step(fv[k as int].r.len(), w),
+{
+    let fsn = fs_nat(fv.subrange(f0 as int, f1 as int));
+    let i = (k - f0) as nat;
+    assert(fsn[i as int] == (os2ip(fv[k as int].r), fv[k as int].e));
+    assert(prod_pre(fsn, i + 1) == prod_pre(fsn, i) * npow(fsn[i as int].0, fsn[i as int].1));
+    assert(r_lens(fv)[k as int] == fv[k as int].r.len());
+}
+
+/// All of `prod_eq`'s factors: the whole product.
+proof fn lemma_prod_all(fs: Seq<(nat, nat)>)
+    ensures
+        prod_pow(fs) == prod_pre(fs, fs.len()),
+{
+    lemma_prod_split(fs, fs.len());
+    assert(prod_from(fs, fs.len()) == 1);
+    lemma_mul_basics(prod_pre(fs, fs.len()) as int);
+}
+
 /// The verdict of `prod_eq` from its final flags.
 proof fn lemma_prod_end(pn: nat, t: nat, p: int, z: bool, ov: bool, accv: int, tz: bool, eq: bool)
     requires
@@ -1854,6 +1899,12 @@ fn prod_eq(oct: &[u8], es: &[u16], fr: &[(u64, u64)], f0: usize, f1: usize, t: &
         r.0 == (prod_pow(fs_nat(fview(oct@, es@, fr@, fc).subrange(f0 as int, f1 as int))) == os2ip(t@)),
         r.1@ == c_prod_eq(r_lens(fview(oct@, es@, fr@, fc)), t@.len(), f0 as nat, f1 as nat),
 {
+    hide(npow);
+    hide(prod_pow);
+    hide(prod_pre);
+    hide(c_prod_loop);
+    hide(c_prod_step);
+    hide(fs_nat);
     let ghost fv = fview(oct@, es@, fr@, fc);
     let ghost mut work: nat = 0;
     let w = t.len();
@@ -1862,14 +1913,11 @@ fn prod_eq(oct: &[u8], es: &[u16], fr: &[(u64, u64)], f0: usize, f1: usize, t: &
     let one: [u8; 1] = [1];
     proof {
         assert(one@ =~= seq![1u8]);
-        lemma_os2ip_small(1);
-        lemma_p256(0);
-        lemma_p256(1);
-        if w > 1 {
-            lemma_pow_increases(256, 1, w as nat);
+        lemma_prod_init(fsn, w as nat);
+        assert(c_prod_loop(r_lens(fv), w as nat, f0 as nat, f0 as nat) == 0) by {
+            reveal_with_fuel(c_prod_loop, 1);
         }
-        assert(p >= 256);
-        assert(prod_pre(fsn, 0) == 1);
+        assert((f0 - f0) as nat == 0);
     }
     // the running product, r^e and their scratch in stack buffers of the largest w, 512, and the product's
     // buffers (no allocation, CTASM-R17)
@@ -1922,11 +1970,9 @@ fn prod_eq(oct: &[u8], es: &[u16], fr: &[(u64, u64)], f0: usize, f1: usize, t: &
         let ghost a0 = acc@.subrange(0, w as int);
         let (mov, Ghost(w3)) = crate::load::fixw::mul_w_io(&mut acc, w, pws, &mut pb);
         proof {
-            let i = (k - f0) as nat;
-            assert(fsn[i as int] == (os2ip(r@), e as nat));
-            assert(prod_pre(fsn, i + 1) == prod_pre(fsn, i) * npow(fsn[i as int].0, fsn[i as int].1));
+            lemma_prod_at(fv, w as nat, f0 as nat, f1 as nat, k as nat);
             lemma_prod_step(
-                prod_pre(fsn, i),
+                prod_pre(fsn, (k - f0) as nat),
                 npow(os2ip(r@), e as nat),
                 p,
                 z,
@@ -1938,18 +1984,13 @@ fn prod_eq(oct: &[u8], es: &[u16], fr: &[(u64, u64)], f0: usize, f1: usize, t: &
                 mov,
                 os2ip(acc@.subrange(0, w as int)) as int,
             );
-            assert((k + 1 - f0) as nat == i + 1);
         }
         ov = ov | pov | mov;
         z = z | zp;
         proof {
-            assert(r_lens(fv)[k as int] == r@.len());
-            assert(c_prod_loop(r_lens(fv), w as nat, f0 as nat, (k + 1) as nat) == c_prod_loop(
-                r_lens(fv),
-                w as nat,
-                f0 as nat,
-                k as nat,
-            ) + c_prod_step(r@.len(), w as nat));
+            assert(c_prod_step(r@.len(), w as nat) == 1 + w1 + w2 + w3) by {
+                reveal(c_prod_step);
+            }
             work = work + 1 + w1 + w2 + w3;
         }
         k += 1;
@@ -1957,10 +1998,10 @@ fn prod_eq(oct: &[u8], es: &[u16], fr: &[(u64, u64)], f0: usize, f1: usize, t: &
     let (tz, Ghost(w4)) = is_zero(t);
     let (eq, Ghost(w5)) = eqv(vstd::slice::slice_subrange(&acc, 0, w), t);
     proof {
-        assert(fsn.len() == f1 - f0);
-        lemma_prod_split(fsn, fsn.len());
-        assert(prod_from(fsn, fsn.len()) == 1);
-        lemma_mul_basics(prod_pre(fsn, fsn.len()) as int);
+        assert(fsn.len() == f1 - f0) by {
+            reveal(fs_nat);
+        }
+        lemma_prod_all(fsn);
         lemma_os2ip_bound(t@);
         lemma_prod_end(prod_pre(fsn, fsn.len()), os2ip(t@), p, z, ov, os2ip(acc@.subrange(0, w as int)) as int, tz, eq);
     }
