@@ -267,12 +267,13 @@ hang $cg "$front_bin" claim "$root" "$CT_OUT" || fail "the shipped build's claim
 forward_stage "$front_bin" "$ct/expected-forward.txt" "$CT_OUT/forward.txt" "$shp/mir-os.json" "$shp/mir-os-bin.json" \
     "$CT_OUT/front/mir-ct_front-bin.json"
 
-# Every fn the dump shows the server's binary calling is in the MIR model or named in expected-cover.txt. Its dump is of the same
+# Every fn the dump shows the server's binary running is in the MIR model or named in expected-cover.txt. Its dump is of the same
 # build but for one flag, which gives it the bodies of every crate.
 cover_config "$root/.cargo/shipped.toml" "$CT_OUT/cover.toml"
 zarr=none shp_config=$CT_OUT/cover.toml
 dump cover os -p shell -p os
 unset zarr shp_config
+cover_same "$shp/mir-os-bin.json" "$CT_OUT/cover/mir-os-bin.json"
 cover_stage "$front_bin" "$ct/expected-cover.txt" "$CT_OUT/cover.txt" "$CT_OUT/cover/mir-os-bin.json" "$pm" "$ct/manifest-cover.txt"
 
 # The fixtures' step bounds.

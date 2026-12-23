@@ -235,8 +235,9 @@ forward_stage() {
 }
 
 # cover_config <shipped.toml> <out>: the shipped config, and for every crate of the server without an entry of its own there one
-# with the profile's rustflags plus -Zalways-encode-mir. The flag changes which MIR a dump holds, never what it is. The shipped
-# build does without it, so the coverage report reads a dump of a build of its own.
+# with the profile's rustflags plus -Zalways-encode-mir. The flag is to change which MIR a dump holds, never what it is (TRUSTED.md, the
+# dump's row; cover_same compares what the builds generate). The shipped build does without it, so the coverage report reads a dump
+# of a build of its own.
 cover_config() {
     [ $# -eq 2 ] || fail "cover_config: usage: cover_config SHIPPED_TOML OUT"
     python3 -I - "$1" "$shipped_crates" > "$2" <<'PY' || fail "cover_config: failed"
@@ -247,6 +248,23 @@ print(text)
 for k in sys.argv[2].split(','):
     if k not in rel.get('package', {}):
         print('[profile.release.package.%s]\nrustflags = %s' % (k, json.dumps(rel['rustflags'] + ['-Zalways-encode-mir'])))
+PY
+}
+
+# cover_same <shipped dump> <cover dump>: the two builds generate the same fn instances for the binary.
+cover_same() {
+    [ $# -eq 2 ] || fail "cover_same: usage: cover_same SHIPPED_DUMP COVER_DUMP"
+    python3 -I - "$1" "$2" <<'PY' || fail "cover: the coverage build is not the shipped one (above)"
+import json, sys
+def gen(p):
+    d = json.load(open(p))
+    ids = {x['id']: x for x in d['insts']}
+    return sorted((ids[r['inst']]['name'], str(ids[r['inst']]['kind']), len(r['uses'])) for r in d['e9']['mono'])
+a, b = gen(sys.argv[1]), gen(sys.argv[2])
+if not a or a != b:
+    print('cover: fn instances generated for only one of the two builds:', sorted(set(a) ^ set(b))[:10], file=sys.stderr)
+    sys.exit(1)
+print('ct-check: cover, the two builds generate the same %d fn instances' % len(a))
 PY
 }
 
@@ -265,7 +283,7 @@ cover_stage() {
         fail "cover: the fns outside the MIR model are not the ones ${cv_pin##*/} names (above; bring a new one inside, or name it there with the reason)"
     fi
     [ "$cv_rc" -eq 0 ] && [ -f "$cv_r" ] || fail "cover: ct-front cover= failed (exit $cv_rc, or hit its CPU hang guard)"
-    echo "ct-check: cover, $(grep -c '^out ' "$cv_r") fn instances the binary calls are outside the MIR model, each named"
+    echo "ct-check: cover, $(grep -c '^out ' "$cv_r") fn instances the binary runs are outside the MIR model, each named"
 }
 
 # vrun <driver dir> <out> <target dir> <packages> <cargo args> <dir>..: the Verus-configuration record that E9's feature
