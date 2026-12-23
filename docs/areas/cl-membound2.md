@@ -35,7 +35,8 @@ stays complete, which every call of a connection now says (`hs_dl_kept`, proved 
 **Not limited: one validated address** (row mem-per-address). quinn-proto 0.11.19 limits what waits in total
 (`max_incoming` 65,536, 100 MiB of buffers) and tells the application whether the address is validated; quiche 0.30.2 leaves
 accepting to the application. A text search of their endpoint, configuration and connection code finds no limit per
-address. ngtcp2 was not looked at.
+address. ngtcp2 1.26.0 has no endpoint: `ngtcp2_accept` judges one packet, and which connections to hold is the
+application's.
 
 ## Item 1: what a turn holds at its peak
 
