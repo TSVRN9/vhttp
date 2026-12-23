@@ -2831,7 +2831,7 @@ pub fn check_response(r: &Response, head: bool) -> (ok: bool)
     let mut i = 0;
     while i < r.headers.len()
         invariant
-            i <= r.headers.len(),
+            i <= r.headers@.len(),
             forall|k: int|
                 0 <= k < i ==> resp_header_ok(#[trigger] r.headers@[k]@) && resp_cl_ok(
                     r.headers@[k]@,
@@ -2839,7 +2839,7 @@ pub fn check_response(r: &Response, head: bool) -> (ok: bool)
                     r.status,
                     head,
                 ),
-        decreases r.headers.len() - i,
+        decreases r.headers@.len() - i,
     {
         if !resp_header_ok_x(&r.headers[i]) || !resp_cl_ok_x(&r.headers[i], r.body.len(), r.status, head) {
             proof {
@@ -4108,7 +4108,7 @@ pub fn check_response_b(r: &Response, head: bool, fin: bool, Tracked(bud): Track
     let mut i = 0;
     while i < r.headers.len()
         invariant
-            i <= r.headers.len(),
+            i <= r.headers@.len(),
             fv == fields_view(r.headers@),
             forall|k: int|
                 0 <= k < i ==> resp_header_ok(#[trigger] r.headers@[k]@) && resp_cl_ok_f(
@@ -4121,7 +4121,7 @@ pub fn check_response_b(r: &Response, head: bool, fin: bool, Tracked(bud): Track
             b0 == old(bud).n(),
             b0 >= 10 * lines_size(fv) + 2,
             b0 - bud.n() <= 1 + 10 * lines_size(fv.take(i as int)),
-        decreases r.headers.len() - i,
+        decreases r.headers@.len() - i,
     {
         let f = &r.headers[i];
         proof {

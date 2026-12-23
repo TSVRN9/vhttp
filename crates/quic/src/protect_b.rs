@@ -411,7 +411,7 @@ fn protect_kept_c(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut CapVec
     let mut i: usize = 0;
     while i < d.packets.len()
         invariant
-            i <= d.packets.len() == ps.len(),
+            i <= d.packets@.len() == ps.len(),
             ps == d@.packets,
             kd == keys.deep_view(),
             forall|j: int| 0 <= j < ps.len() ==> protect_ok(#[trigger] ps[j]),
@@ -422,7 +422,7 @@ fn protect_kept_c(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut CapVec
             packets_len(ps) <= MAX_DATAGRAM,
             n0 >= c_protect_byte() * packets_len(ps) + (c_dgram_pkt() - c_scan_pkt()) * ps.len(),
             n0 - bud.n() <= c_protect_byte() * packets_len(ps.take(i as int)) + (c_dgram_pkt() - c_scan_pkt()) * i,
-        decreases d.packets.len() - i,
+        decreases d.packets@.len() - i,
     {
         let p = &d.packets[i];
         assert(ps[i as int] == p@);

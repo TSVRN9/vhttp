@@ -61,12 +61,12 @@ fn all_to_g(rx: &Rx, dcid: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     let mut i: usize = 0;
     while i < rx.packets.len()
         invariant
-            i <= rx.packets.len(),
+            i <= rx.packets@.len(),
             old(b).n() - b.n() == i,
             old(b).n() >= rx.packets@.len(),
             forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
             forall|j: int| 0 <= j < i ==> (#[trigger] rx.packets@[j]).dcid@ == dcid@,
-        decreases rx.packets.len() - i,
+        decreases rx.packets@.len() - i,
     {
         tick(Tracked(b), 1);
         if !eq_bytes(rx.packets[i].dcid.as_slice(), dcid) {

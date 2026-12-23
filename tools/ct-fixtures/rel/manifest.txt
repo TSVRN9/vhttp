@@ -36,3 +36,4 @@ cost-root ct_rel::rel_mint_loop
 cost-root byteq::budget::tick
 cost-root byteq::capvec::CapVec::<u8>::push_slice_b
 cost-root byteq::capvec::CapVec::<u8>::with_slots_b
+cost-root byteq::capvec::filled::<u8>

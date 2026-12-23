@@ -267,7 +267,7 @@ fn acks_through_e(fs: &List<Frame>, t: u64, Tracked(b): Tracked<&mut Budget>) ->
             forall|j: int| 0 <= j < i ==> !(#[trigger] fv[j] matches SpecFrame::Ack(a) && ack_contains(a, t)),
             b.n() >= scan_cost(fv.skip(i as int)),
             old(b).n() - b.n() + scan_cost(fv.skip(i as int)) <= scan_cost(fv),
-        decreases fs.len() - i,
+        decreases fs@.len() - i,
     {
         assert(fv[i as int] == fs@[i as int]@);
         assert(fv.skip(i as int).skip(1) =~= fv.skip(i as int + 1));

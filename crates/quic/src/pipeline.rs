@@ -119,7 +119,7 @@ fn all_to(rx: &Rx, dcid: &[u8]) -> bool
     while i < rx.packets.len()
         invariant
             forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        decreases rx.packets.len() - i,
+        decreases rx.packets@.len() - i,
     {
         assert(plain_wf(rx.packets@[i as int]@));
         if !eq_bytes(rx.packets[i].dcid.as_slice(), dcid) {
