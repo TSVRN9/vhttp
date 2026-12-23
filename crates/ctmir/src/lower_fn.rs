@@ -1151,6 +1151,30 @@ pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Re
     Ok((p, infos))
 }
 
+/// The first `g` instances of `ord` are lowered: `fns`, with their `infos` and reached blocks `rs`.
+#[verifier::opaque]
+spec fn lowered(m: MirCrate, pol: Policy, ord: Seq<usize>, fns: Seq<c::Body>, infos: Seq<FnInfo>, rs: Seq<Seq<bool>>, g: nat) -> bool {
+    &&& g <= ord.len() && fns.len() == g && infos.len() == g && rs.len() == g
+    &&& forall|h: int| 0 <= h < g ==> (#[trigger] infos[h]).inst == ord[h] && info_ok(m, infos[h], h)
+        && lowers_body(m, pol, ord, ord[h] as nat, fns[h], rs[h])
+}
+
+proof fn lemma_lowered_push(m: MirCrate, pol: Policy, ord: Seq<usize>, fns: Seq<c::Body>, infos: Seq<FnInfo>, rs: Seq<Seq<bool>>, g: nat,
+    cb: c::Body, info: FnInfo, r: Seq<bool>)
+    requires lowered(m, pol, ord, fns, infos, rs, g), g < ord.len(), info.inst == ord[g as int], info_ok(m, info, g as int),
+        lowers_body(m, pol, ord, ord[g as int] as nat, cb, r),
+    ensures lowered(m, pol, ord, fns.push(cb), infos.push(info), rs.push(r), g + 1),
+{
+    reveal(lowered);
+    let (f2, i2, r2) = (fns.push(cb), infos.push(info), rs.push(r));
+    assert forall|h: int| 0 <= h < g + 1 implies (#[trigger] i2[h]).inst == ord[h] && info_ok(m, i2[h], h)
+        && lowers_body(m, pol, ord, ord[h] as nat, f2[h], r2[h]) by
+    {
+        if h < g { assert(i2[h] == infos[h] && f2[h] == fns[h] && r2[h] == rs[h]); }
+        else { assert(i2[h] == info && f2[h] == cb && r2[h] == r); }
+    }
+}
+
 /// Lowers the instances `order` (the root first; one may occur more than once) to a program, a fn each.
 fn lower_order(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, order: &Vec<usize>) -> (r: Result<(c::Program, Vec<FnInfo>), Vec<Reject>>)
     requires order@.len() >= 1, root_of(*m, root@, order@[0] as nat), forall|h: int| 0 <= h < order@.len() ==> (#[trigger] order@[h]) < m.insts@.len(),
@@ -1171,12 +1195,11 @@ fn lower_order(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, order: 
     }
     let mut w = no_types();
     let mut g: usize = 0;
+    proof { reveal(lowered); }
     while g < order.len()
         invariant memo_ok(*m, w),
             g <= order@.len(), forall|h: int| 0 <= h < order@.len() ==> (#[trigger] order@[h]) < m.insts@.len(),
-            !bad ==> fns@.len() == g && infos@.len() == g && rs.len() == g
-                && forall|h: int| 0 <= h < g ==> (#[trigger] infos@[h]).inst == order@[h] && info_ok(*m, infos@[h], h)
-                    && lowers_body(*m, *pol, order@, order@[h] as nat, fns@[h], rs[h]),
+            !bad ==> lowered(*m, *pol, order@, fns@, infos@, rs, g as nat),
         decreases order.len() - g,
     {
         if bad && g > 0 {
@@ -1189,9 +1212,12 @@ fn lower_order(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, order: 
         let n0 = errs.len();
         match lower_body(m, pol, order, keys, order[g], g == 0, &mut errs, &mut w) {
             Some((cb, info, _r)) => {
+                proof {
+                    if !bad { lemma_lowered_push(*m, *pol, order@, fns@, infos@, rs, g as nat, cb, info, _r@); }
+                    rs = rs.push(_r@);
+                }
                 fns.push(cb);
                 infos.push(info);
-                proof { rs = rs.push(_r@); }
             },
             None => { bad = true; },
         }
@@ -1206,6 +1232,7 @@ fn lower_order(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, order: 
         return Err(es);
     }
     proof {
+        reveal(lowered);
         assert(ords(infos@) =~= order@);
         assert(lowers_rs(*m, *pol, root@, p, infos@, rs));
     }
