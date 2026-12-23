@@ -5,6 +5,7 @@
 //! acceptance clause names them.
 use vstd::prelude::*;
 
+use super::qs_heard::*;
 use super::qs_view::*;
 use crate::glue::TlsCall;
 #[allow(unused_imports)]
@@ -393,6 +394,8 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
     &&& v_loads_ok(new.v_conn_spec())
     // TLS moved by reading CRYPTO bytes alone.
     &&& tls_fed_by(old.tls, new.tls, r.tls)
+    // Each call of TLS logged drew `r.tls`, and no packet is.
+    &&& log_by(old.log, new.log, None, r.tls)
     // No 1-RTT key survives a handshake that failed before completion (RFC 8446 §6).
     &&& new.tls.hs.phase is Failed && !(old.tls.hs.phase is Failed) && !old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_keys_spec()[2] is None
     // After completion the 1-RTT keys stay, so a CONNECTION_CLOSE for a TLS failure goes
@@ -462,6 +465,7 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
     } else {
         tls_next(old.tls, l, wb, r.tls)
     }
+    &&& log_by(old.log, new.log, None, r.tls)
     &&& ok && !(old.tls.hs.phase is Failed) ==> !(new.tls.hs.phase is Failed)
     &&& new.tls.hs.phase is Failed && !(old.tls.hs.phase is Failed) && !was
             ==> new.keys[2] is None
@@ -512,6 +516,7 @@ pub open spec fn qs_ensures_settle(old: SpecQuicServer, new: SpecQuicServer, a0:
     &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     &&& new.stash == old.stash
     &&& new.tls == old.tls
+    &&& new.log == old.log
     // QSG-G8: h3's pump ran (`m`, its h3 start gate kept), then `crypto_drop` once the connection had left Open.
     &&& exists|m: SpecH3Server| #[trigger] h3s_step_pump(old.h3s, m, a0, a1) && h3s_start_ok(old.h3s, m) && (new.h3s == m
         || !(m.conn.v_phase_spec() is Open) && conn_step_crypto_drop(m.conn, new.h3s.conn) && h3s_conn_only(m, new.h3s))

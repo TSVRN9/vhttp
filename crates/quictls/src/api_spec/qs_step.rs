@@ -6,8 +6,13 @@
 //! Named gap (a fill, not stated here): `accepted_ok`'s Retry clauses (§9.11, SH-9/QT).
 use vstd::prelude::*;
 
+#[allow(unused_imports)]
+use super::qs_acts::*;
 use super::qs_ensures::*;
+use super::qs_heard::*;
 use super::qs_kp::*;
+#[allow(unused_imports)]
+use super::qs_taken::*;
 use super::qs_view::*;
 use h3::message::SpecResponse;
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
@@ -109,6 +114,9 @@ pub open spec fn receive_step(
         #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)
     // TLS moved by reading CRYPTO bytes alone.
     &&& tls_fed_by(old.tls, new.tls, r.tls)
+    // The log stays one the RFC allows: its new packets are `d`'s, its new calls of TLS drew `r.tls`.
+    &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
+    &&& log_by(old.log, new.log, Some(d), r.tls)
     &&& h3s_held_ok(new.h3s)
 }
 
@@ -179,6 +187,46 @@ pub proof fn lemma_receive_tls(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
     }
 }
 
+/// `receive_step`'s clauses on the log, from its intermediate states.
+#[verifier::spinoff_prover]
+pub proof fn lemma_receive_heard(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+    s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        log_by(old.log, new.log, Some(d), r.tls),
+        acts_ok(new.tls.cfg, new.tls.tp, new.log),
+{
+    reveal(rx_logged);
+    lemma_rx_by(old.log, s1.log, d, r.tls);
+    lemma_by_trans(old.log, s1.log, s2.log, Some(d), r.tls);
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        lemma_rx_by(s2.log, s2b.log, d, r.tls);
+        lemma_by_trans(s2.log, s2b.log, s3.log, Some(d), r.tls);
+        lemma_by_trans(old.log, s2.log, s3.log, Some(d), r.tls);
+    }
+}
+
+/// `accepted_ok`'s clauses on the log, from its intermediate states.
+#[verifier::spinoff_prover]
+pub proof fn lemma_accept_heard(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer,
+    ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
+    requires
+        accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2),
+    ensures
+        born_by(q.log, d, r.tls),
+        acts_ok(q.tls.cfg, q.tls.tp, q.log),
+{
+    reveal(accept_mid_kp);
+    reveal(accept_keys_ok);
+    reveal(born_logged);
+    reveal(born_by);
+    let a = seq![crate::glue::TlsCall::Born { odcid: crate::cids::initial_od(d)->Some_0 }];
+    lemma_rx_by(a, s1.log, d, r.tls);
+    lemma_by_trans(a, s1.log, s2.log, Some(d), r.tls);
+}
+
 /// `t` is where the datagram that opens a connection leaves TLS: from its start, with the transport parameters `t.tp`
 /// that this server sends, by reading CRYPTO bytes alone.
 pub open spec fn tls_accepted(t: SpecTls, rand: Seq<u8>) -> bool {
@@ -232,6 +280,8 @@ pub open spec fn accepted_ok(
     &&& res matches Some(q) ==> exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2)
     &&& res matches Some(q) ==> tls_accepted(q.tls, r.tls)
+    // The log is one the RFC allows, from the client's first Initial on (`born_by`).
+    &&& res matches Some(q) ==> acts_ok(q.tls.cfg, q.tls.tp, q.log) && born_by(q.log, d, r.tls)
     // Refused only for a reason of `allowed_accept_err`.
     &&& res is None ==> allowed_accept_err(d, tp, accept_keys(d))
     // C34 (ruling COORD-R6): nothing owed yet is lost.
@@ -363,6 +413,11 @@ pub open spec fn pump_step(
         #[trigger] pump_mid(old, now, r, new, ev, v1, v2, v3)
     // TLS moved by reading CRYPTO bytes alone.
     &&& tls_fed_by(old.tls, new.tls, r.tls)
+    // The log stays one the RFC allows: its new packets are the stash's, its new calls of TLS drew `r.tls`.
+    &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
+    &&& log_by(old.log, new.log, stashed(old), r.tls)
+    // No datagram is kept but the one kept before.
+    &&& new.stash == old.stash || new.stash is None
     // Open never comes back.
     &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.

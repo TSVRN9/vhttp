@@ -4,6 +4,9 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_heard::*;
+#[allow(unused_imports)]
 use crate::api_spec::qs_kp::*;
 #[allow(unused_imports)]
 use quic::api::p4d::H3sKpApi;
@@ -452,7 +455,7 @@ pub open spec fn crypto_post(v1: SpecQuicServer, v2: SpecQuicServer) -> bool {
 #[verifier::opaque]
 pub open spec fn refeed_post2(v2: SpecQuicServer, v3: SpecQuicServer, refed: bool) -> bool {
     &&& refed ==> refeed_kept(v2, v3)
-    &&& !refed ==> m_kept(v2, v3) && v3 == (SpecQuicServer { stash: v3.stash, ..v2 })
+    &&& !refed ==> m_kept(v2, v3) && v3 == (SpecQuicServer { stash: v3.stash, ..v2 }) && (v3.stash == v2.stash || v3.stash is None)
     // N7 (COORD-R3b): at most the stash's path more, the stash then gone.
     &&& qs_paths(v3).subset_of(qs_paths(v2))
 }
@@ -529,6 +532,29 @@ proof fn lemma_pump_tls(v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServ
     lemma_fed_trans(v1.tls, v2.tls, v3.tls, r.tls);
 }
 
+/// `pump_backlog` logs the stash's packets alone, and calls TLS with this call's draw.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_heard(v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand)
+    requires
+        pump_feed(v1, v2, now, r),
+        pump_refeed(v2, v3, now, r),
+    ensures
+        log_by(v1.log, v3.log, stashed(v2), r.tls),
+{
+    reveal(pump_feed);
+    reveal(pump_refeed);
+    lemma_by_refl(v1.log, None, r.tls);
+    lemma_by_refl(v2.log, None, r.tls);
+    if !(v3 == (SpecQuicServer { stash: v3.stash, ..v2 })) {
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        reveal(crate::api_spec::qs_taken::rx_logged);
+        lemma_rx_by(v2.log, s2b.log, d, r.tls);
+        lemma_by_trans(v2.log, s2b.log, s3.log, Some(d), r.tls);
+    }
+    lemma_by_trans(v1.log, v2.log, v3.log, stashed(v2), r.tls);
+}
+
 /// An open connection's pump is its three steps, in order (`pump_mid`).
 #[verifier::spinoff_prover]
 proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer,
@@ -583,6 +609,7 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         // Only the feeds move TLS.
         v1.tls == v0.tls,
         v4.tls == v3.tls,
+        v1.log == v0.log,
 {
     reveal(drain_post);
     reveal(step_post);
@@ -638,6 +665,11 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     crate::ended::lemma_left_backlog(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     lemma_pump_rel(v0, va, v1, v2, v3, v4, drained, refed, was, now, r, ev);
     lemma_pump_tls(v1, v2, v3, now, r);
+    lemma_pump_heard(v1, v2, v3, now, r);
+    assert(kp_ok(v4));
+    assert(v4.stash == v0.stash || v4.stash is None) by {
+        reveal(refeed_post2);
+    }
     super::paths::lemma_pump_paths(v0, va, v1, v2, v3, v4, drained, refed, ev);
     assert(pump_chals(v0, now, r, v4, v2, v3));
     if v0.h3s.conn.v_phase_spec() is Open {

@@ -3,6 +3,9 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_heard::*;
+#[allow(unused_imports)]
 use crate::api_spec::qs_kp::*;
 #[allow(unused_imports)]
 use quic::api::p4d::H3sKpApi;
@@ -159,6 +162,7 @@ pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool, r
     &&& v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
     &&& v.tls.cfg == v0.tls.cfg
     &&& tls_fed_by(v0.tls, v.tls, rt)
+    &&& log_by(v0.log, v.log, None, rt)
     &&& v.tls.hs.phase is Failed && !(v0.tls.hs.phase is Failed) && !was ==> v.keys[2] is None
     &&& was ==> v.keys[2] == v0.keys[2]
     &&& v.h3s.conn.v_phase_spec() is Open ==> forall|k: PacketKind|
@@ -274,12 +278,14 @@ proof fn lemma_hs_post(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer
         lemma_hs_held(v0, v1, v, now, r, max, fed_i, ok1, w1, fed_h, o2, w2);
     }
     lemma_fed_none(v0.tls, r.tls);
+    lemma_by_refl(v0.log, None, r.tls);
     if fed_i {
         lemma_feed_tls(v0, v1, Level::Initial, now, r, false, max, ok1, w1.0, w1.1);
     }
     if fed_h {
         lemma_feed_tls(v1, v, Level::Handshake, now, r, false, max, o2, w2.0, w2.1);
         lemma_fed_trans(v0.tls, v1.tls, v.tls, r.tls);
+        lemma_by_trans(v0.log, v1.log, v.log, None, r.tls);
     }
     reveal(levels_post);
 }
@@ -313,6 +319,7 @@ pub proof fn lemma_levels_refl(va: SpecQuicServer, was: bool, rt: Seq<u8>)
 {
     reveal(levels_post);
     lemma_fed_none(va.tls, rt);
+    lemma_by_refl(va.log, None, rt);
     lemma_kept_refl(va.h3s.conn);
     lemma_kp_refl(va);
     lemma_ext_refl(va.log);

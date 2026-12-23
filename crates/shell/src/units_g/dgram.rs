@@ -979,6 +979,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             initial_adm(a.v@, d@, from, now) is New,
             tp_for(tpg, a.tp, token_od(a.v@, d@, from, now)),
             q.wf(),
+            q.view().tls.cfg == a.v@.cfg.chains,
             ev.wf(),
             ev.cap() <= quictls::api_spec::qs_step::qs_ev_cap(),
             accepted_ok(d@, 0, now, rand_of(pool), tpg, Some(q.view()), ev@),
