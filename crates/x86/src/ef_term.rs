@@ -45,7 +45,7 @@ pub open spec fn kept(v: Vw, v2: Vw) -> bool {
     &&& v2.kn == v.kn && v2.l == v.l && words_kept(v.kn, v.mem, v.l, v2.mem, v.l)
     &&& v.ob.len() <= v2.ob.len() && forall|i: int| 0 <= i < v.ob.len() ==> #[trigger] v2.ob[i] == v.ob[i]
     &&& v.mem.objs.len() <= v2.mem.objs.len()
-    &&& forall|k: int| 0 <= k < v.mem.objs.len() ==> (#[trigger] v2.mem.objs[k]).addr == v.mem.objs[k].addr && (v2.mem.objs[k].live ==> v.mem.objs[k].live)
+    &&& forall|k: int| 0 <= k < v.mem.objs.len() ==> (#[trigger] v2.mem.objs[k]).addr == v.mem.objs[k].addr && v2.mem.objs[k].kind == v.mem.objs[k].kind && (v2.mem.objs[k].live ==> v.mem.objs[k].live)
 }
 
 /// Chunks keep their meaning.

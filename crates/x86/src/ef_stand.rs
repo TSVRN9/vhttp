@@ -70,6 +70,7 @@ proof fn lemma_bare(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u
     requires at(t, we, w, c0, b, v, p), fresh(b, v, p), comes_back(t, c0, c1, k, need),
     ensures bare(t, we, w, c0, c1, k, need, b, v, p), shapes(t.funs[c0.f as int], c0, c1, k, need),
 {
+    hide(crate::ef_state::loc_ok);
     lemma_turns(t, c0, c1, k, need, b.q, Seq::new(9, |i: int| 0u64));
     assert(footing(t, we, c0.f as nat, b)) by { reveal(begun); }
     assert(k <= b.lay.stk <= b.lay.rsp && we.floor + k + need <= b.lay.rsp && b.lay.rsp + 8 <= we.top) by { reveal(stands); }
