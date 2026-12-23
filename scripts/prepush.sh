@@ -85,9 +85,9 @@ once() {
         return 0
     fi
     say "$*"
-    if ! "$@" > "$d/log" 2>&1; then
+    if ! "$@" > "$d/log-$name" 2>&1; then
         echo "FAIL $*"
-        tail -15 "$d/log"
+        tail -15 "$d/log-$name"
         rc=1
     elif [ -z "$(dirty)" ] && [ "$(key "$name")" = "$k" ]; then
         : > "$seen/$name-$k"
@@ -100,10 +100,14 @@ once incr tools/incr/selftest.sh
 for p in $pkgs; do
     once "test-$p" cargo test --locked -q -p "$p"
 done
-once ct-check scripts/ct-check.sh
+# beside the seeds: its longest part is one thread for minutes
+(rc=0; once ct-check scripts/ct-check.sh; exit "$rc") > "$d/ct-check" 2>&1 &
+ct=$!
 for c in "$@"; do
     once "seeds-$c" tools/incr/incr.sh scripts/rlimit-seeds.sh "$c" 5
 done
+wait "$ct" || rc=1
+cat "$d/ct-check"
 if [ -n "$(dirty)" ] || [ "$(git rev-parse HEAD)" != "$sha" ]; then
     echo "FAIL the tree changed during the run: run again (what passed on unchanged inputs is skipped)"
     rc=1
