@@ -272,7 +272,7 @@ none quic::ack_track::RecvPns::on_packet_b Unresolved
 none quic::ack_track::add_range Unresolved
 none quic::ack_track::insert_pn Unresolved
 none quic::admission::RetryKey::check Unresolved
-none quic::api::conn::sat_ConnApi_open Unresolved
+none quic::api::conn::sat_ConnApi_open Unsupported
 none quic::api_spec::evict::sat_conn_evicts Unresolved
 none quic::cid::LocalCids::ever_has Unsupported
 none quic::cid::LocalCids::find_cid Unsupported
@@ -441,6 +441,7 @@ none quic::conn::rx::<impl quic::conn::Connection>::record_packet Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::validate_hs_path_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_cid_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_crypto_frame_b Unsupported
+none quic::conn::rx_frames::<impl quic::conn::Connection>::on_retire_cid Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_stream_frame_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::store_crypto_b Unsupported
 none quic::conn::rx_rec::sat_cack_r1 Unresolved
