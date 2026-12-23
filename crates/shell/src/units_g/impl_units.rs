@@ -37,6 +37,8 @@ use loader::load::LoadErr;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
 use crate::dropped::{lemma_pump_less, lemma_tail_left, pump_less, slot_sound, slots_sound, tail_left};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::api::conn_ended;
 use crate::timers::TimerIndex;
 #[cfg(verus_keep_ghost)]
 use crate::timers::kle;
@@ -658,10 +660,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             pumped && r.0 is Some ==> final(self).v@.slots.contains_key(c as u64) && !drained(
                 final(self).v@.slots[c as u64].q,
             ),
-            // no more is left of an ended connection, and it is retired and swept (`dropped`)
+            // an ended connection kept is retired, with no more left of it (`dropped`)
             r.0 is Some ==> {
                 let q = final(self).v@.slots[c as u64].q;
-                tail_left(g.q.view(), q) && slot_sound(q)
+                tail_left(g.q.view(), q) && slot_sound(q) && (conn_ended(q) ==> q.v_conn_spec().v_closed_retired())
             },
             forall|t: u64|
                 t < u64::MAX && r.0 is Some && #[trigger] woken(g.q.view(), t)

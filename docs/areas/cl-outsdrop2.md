@@ -111,3 +111,6 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
   the timer's half and taken again by the work's, and "no more is left of it" would not carry over. It cannot: the timer's half drops no slot
   (`dropped::half_left`).
 - Its bound counted turns with no timer due; it now counts turns that did their work (`fair::worked`), as this area's does.
+- The shell calls `retire` twice: before the CID poll, and after an answer, which may itself have ended the connection. With the first alone,
+  a connection ended by its answer stayed unretired until its next unit, which E5's proof had not allowed. `retire` now promises to leave
+  a connection that is not Closed as it is, so it takes the place of the Closed check and the cost bound stays.

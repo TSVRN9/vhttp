@@ -798,7 +798,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// A Closed connection's CRYPTO stores and its Initial and Handshake send contexts to their teardown slots
-    /// (`crypto_drop`, then `discard_closed`), then the key sync. A no-op on the connection unless Closed.
+    /// (`crypto_drop`, then `discard_closed`), then the key sync. A no-op unless Closed.
     #[verifier::spinoff_prover]
     pub fn retire(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
@@ -841,7 +841,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             proof {
                 lemma_keeps_later_refl(v0.h3s.conn);
                 lemma_keeps_later_crypto_kept(v0.h3s.conn, v0.h3s.conn);
+                assert(qs_ensures_retire_closed(v0, v0));
             }
+            return;
         }
         let ghost c2 = self.s.view().conn;
         proof {

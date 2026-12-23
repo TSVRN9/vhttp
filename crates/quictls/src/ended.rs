@@ -231,6 +231,32 @@ pub proof fn lemma_left(old: SpecQuicServer, new: SpecQuicServer)
     }
 }
 
+/// The shell's calls after a unit's main one: a poll sweeps the CID updates, a response adds none, and `retire` retires an
+/// ended connection, adding none to one already retired.
+pub proof fn lemma_left_swept(a: SpecQuicServer, b: SpecQuicServer)
+    ensures
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out) ==> qs_swept(b),
+        forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+            respond_step(a, id, resp, fin, b, e, x) && qs_swept(a) && a.v_conn_spec().v_phase_spec() is Closed ==> qs_swept(b),
+        qs_retire_step(a, b) && a.v_conn_spec().v_phase_spec() is Closed ==> b.v_conn_spec().v_closed_retired(),
+        qs_retire_step(a, b) && a.v_conn_spec().v_phase_spec() is Closed && a.v_conn_spec().v_closed_retired() && qs_swept(a)
+            ==> qs_swept(b),
+{
+    let (c, d) = (a.v_conn_spec(), b.v_conn_spec());
+    lemma_unfold_v_tokens_in_sync(c);
+    lemma_unfold_v_tokens_in_sync(d);
+    lemma_unfold_v_updates_spec(c);
+    lemma_unfold_v_updates_spec(d);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_phase_spec(d);
+    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(a, id, resp, fin, b, e, x) && qs_swept(a) && a.v_conn_spec().v_phase_spec() is Closed implies qs_swept(b) by {
+        crate::cids::lemma_issues_respond(a, id, resp, fin, b, e, x);
+        reveal(respond_step);
+        reveal(h3s_step_send_response);
+    }
+}
+
 /// A connection whose reset tokens and updates are as they were stays swept.
 pub proof fn lemma_swept_same(a: SpecQuicServer, b: SpecQuicServer)
     requires

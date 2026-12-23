@@ -562,6 +562,8 @@ pub open spec fn qs_ensures_retire_closed(old: SpecQuicServer, new: SpecQuicServ
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
     // One already retired takes no CID out of use.
     &&& old.v_conn_spec().v_phase_spec() is Closed && old.v_conn_spec().v_closed_retired() && qs_swept(old) ==> qs_swept(new)
+    // One not Closed is left as it is.
+    &&& !(old.v_conn_spec().v_phase_spec() is Closed) ==> new == old
 }
 
 /// The CID updates are polled and the reset tokens in step (`lemma_drained_droppable`).
