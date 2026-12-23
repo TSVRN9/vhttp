@@ -211,6 +211,8 @@ pub open spec fn conn_step_close(
 ) -> bool {
     &&& new.v_paths_kept(old)
     &&& new.v_out_log() == old.v_out_log()
+    // The connection's clock: `now`, never back.
+    &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     &&& old.v_phase_spec() is Open ==> new.v_phase_spec() is Closing
     &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()
     &&& old.v_phase_spec() is Open ==> new.v_close_spec() == Some((app, code, reason_cap(reason)))
@@ -568,6 +570,8 @@ pub open spec fn conn_step_on_handshake_complete(
         && new.v_close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
     &&& v_complete_close_ok(old, new, alpn)
     &&& new.v_out_log() == old.v_out_log()
+    // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+    &&& new.v_phase_spec() is Open ==> new.v_now_spec() == old.v_now_spec()
     &&& new.v_crypto_kept(old)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
     &&& new.v_phase_spec() is Open ==> old.v_phase_spec() is Open
@@ -615,6 +619,8 @@ pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: TransportParams, now: u64) -> bool {
     &&& new.v_rx_measure() <= old.v_rx_measure()
     &&& new.v_out_log() == old.v_out_log()
+    // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+    &&& new.v_phase_spec() is Open ==> new.v_now_spec() == old.v_now_spec()
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> {
         &&& new.v_phase_spec() is Closing
         &&& new.v_close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
@@ -672,6 +678,8 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
 /// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
 pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail: Seq<u8>, now: u64) -> bool {
     &&& new.v_out_log() == old.v_out_log()
+    // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+    &&& new.v_phase_spec() is Open ==> new.v_now_spec() == old.v_now_spec()
     &&& old.v_reset_matches(tail) && old.v_phase_spec() is Open ==> new.v_phase_spec() is Draining
     &&& old.v_reset_matches(tail) ==> !(new.v_phase_spec() is Open)
     &&& !old.v_reset_matches(tail) ==> new.v_phase_spec() == old.v_phase_spec()
@@ -762,6 +770,8 @@ pub open spec fn frame_on_tls_alert(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_step_on_tls_alert(old: SpecConn, new: SpecConn, alert: u8, now: u64) -> bool {
     &&& new.v_rx_measure() <= old.v_rx_measure()
     &&& new.v_out_log() == old.v_out_log()
+    // The connection's clock: `now`, never back.
+    &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     &&& old.v_phase_spec() is Open ==> new.v_phase_spec() is Closing
         && new.v_close_spec() == Some((false, (CRYPTO_ERROR_BASE + alert as u64) as u64, Seq::<u8>::empty()))
     &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()

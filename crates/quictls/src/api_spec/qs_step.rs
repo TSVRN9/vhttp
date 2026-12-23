@@ -271,6 +271,7 @@ pub open spec fn pump_step(
     // Nothing sent: only `transmit` adds to what the connection has sent.
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& quic::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_on::ran_to(old.v_conn_spec(), new.v_conn_spec(), now)
     // N6: one pump's events (`settle`).
     &&& ev.len() <= qs_ev_cap()
     // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).

@@ -62,6 +62,7 @@ proof fn lemma_recs_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEven
     requires
         qs_ensures_settle(o, n, a0, a1),
     ensures
+        timed_to(o.h3s.conn, n.h3s.conn, 0),
         recs_on(o, n),
 {
     reveal(h3s_step_pump);
@@ -79,6 +80,7 @@ proof fn lemma_recs_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
         qs_aead_close(o, n, now),
     ensures
+        timed_to(o.h3s.conn, n.h3s.conn, 0),
         recs_on(o, n),
 {
     if n == o {
@@ -93,6 +95,7 @@ proof fn lemma_recs_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
         o.h3s.conn.rs is Some,
         h3s_step_refeed_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, n.h3s, n.kp, n.failed_lh),
     ensures
+        timed_to(o.h3s.conn, n.h3s.conn, now),
         recs_on(o, n),
 {
     reveal(h3s_step_refeed_kp);
@@ -102,6 +105,7 @@ proof fn lemma_recs_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
         lemma_on_refl(c0);
     } else {
         lemma_on_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
+        lemma_timed_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
     }
 }
 
@@ -111,16 +115,18 @@ pub proof fn lemma_recs_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
         old.h3s.conn.rs is Some,
         receive_step(old, d, path, now, r, new, ev),
     ensures
+        timed_to(old.h3s.conn, new.h3s.conn, now),
         recs_on(old, new),
 {
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     let (c0, c1, c2) = (old.h3s.conn, s1.h3s.conn, s2.h3s.conn);
-    assert(conn_on(c0, c1)) by {
+    assert(conn_on(c0, c1) && timed_to(c0, c1, now)) by {
         reveal(h3s_step_receive_kp);
         let rx = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
         lemma_on_pipe(c0, rx, d, path, now, r.conn, c1);
+        lemma_timed_pipe(c0, rx, d, path, now, r.conn, c1);
     }
     lemma_on_trans(c0, c1, c2);
     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
@@ -166,6 +172,7 @@ pub proof fn lemma_recs_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
     requires
         timeout_step(old, now, rand, new, ev),
     ensures
+        timed_to(old.h3s.conn, new.h3s.conn, now),
         recs_on(old, new),
 {
     reveal(timeout_step);
@@ -174,6 +181,7 @@ pub proof fn lemma_recs_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
         && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
     reveal(h3s_step_pump);
     lemma_on_timeout(old.h3s.conn, m.conn, now, rand);
+    lemma_timed_timeout(old.h3s.conn, m.conn, now, rand);
     lemma_on_kept(m.conn, new.h3s.conn);
     lemma_on_trans(old.h3s.conn, m.conn, new.h3s.conn);
 }
@@ -185,6 +193,7 @@ proof fn lemma_recs_stash(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: S
         v2.h3s.conn.rs is Some,
         pump_refeed(v2, v3, now, r),
     ensures
+        timed_to(v2.h3s.conn, v3.h3s.conn, now),
         recs_on(v2, v3),
 {
     reveal(pump_refeed);
@@ -214,15 +223,16 @@ pub proof fn lemma_pump_recs(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         pump_refeed(v2, v3, now, r),
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
     ensures
+        timed_to(v0.h3s.conn, v4.h3s.conn, now),
         recs_on(v0, v4),
 {
     let (c0, c1, c2) = (v0.h3s.conn, v1.h3s.conn, v2.h3s.conn);
-    assert(conn_on(c0, c1)) by {
+    assert(conn_on(c0, c1) && timed_to(c0, c1, 0)) by {
         reveal(super::pump::drain_post);
         reveal(super::pump::step_post);
         lemma_on_backlog(c0, c1);
     }
-    assert(conn_on(c1, c2)) by {
+    assert(conn_on(c1, c2) && timed_to(c1, c2, 0)) by {
         reveal(pump_feed);
         lemma_on_refl(c1);
     }
@@ -238,6 +248,7 @@ pub proof fn lemma_recs_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
     requires
         pump_step(old, now, r, new, ev, prog),
     ensures
+        timed_to(old.h3s.conn, new.h3s.conn, now),
         recs_on(old, new),
 {
     reveal(pump_step);
@@ -247,6 +258,7 @@ pub proof fn lemma_recs_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new:
     requires
         qs_reset_step(old, tail, now, new, ev),
     ensures
+        timed_to(old.h3s.conn, new.h3s.conn, 0),
         recs_on(old, new),
 {
     reveal(qs_reset_step);
@@ -254,6 +266,7 @@ pub proof fn lemma_recs_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new:
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
     reveal(h3s_step_pump);
     lemma_on_kept(old.h3s.conn, m.conn);
+    lemma_timed_reset(old.h3s.conn, m.conn, tail, now);
     lemma_on_kept(m.conn, new.h3s.conn);
     lemma_on_trans(old.h3s.conn, m.conn, new.h3s.conn);
 }

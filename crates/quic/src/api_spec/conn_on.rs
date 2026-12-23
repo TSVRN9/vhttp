@@ -4,7 +4,8 @@
 use vstd::prelude::*;
 
 use super::conn_view::SpecConn;
-use super::ld_run::{ld_by, ld_quiet, lemma_by_quiet, lemma_quiet_chain, lemma_quiet_refl, LdCause};
+use super::ld_run::{clamped, ld_by, ld_quiet, lemma_by_quiet, lemma_quiet_chain, lemma_quiet_refl, LdCause};
+use super::conn_vocab::unfold::lemma_unfold_v_now_spec;
 use super::p4d_pipe::pipe_receive_rx;
 use super::path_heard::{paths_heard, paths_step, tr, tr_grew};
 use super::pipe_step::pipe_mid;
@@ -37,6 +38,11 @@ pub open spec fn conn_on(a: SpecConn, b: SpecConn) -> bool {
     &&& (b.rs is Some) == (a.rs is Some)
     &&& ld_quiet(a.ld, b.ld)
     &&& trs_on(a.paths.paths, b.paths.paths)
+}
+
+/// The connection's clock went from `a`'s no later than `t`: so a run's calls at times that only grow leave it at the last.
+pub open spec fn ran_to(a: SpecConn, b: SpecConn, t: u64) -> bool {
+    b.now <= clamped(t, a.now)
 }
 
 proof fn lemma_trs_trans(p: Paths, q: Paths, r: Paths)
@@ -169,6 +175,55 @@ pub proof fn lemma_on_pipe(a: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, no
     if rx.reset_tail is Some {
         lemma_on_kept(b, c);
         lemma_on_trans(a, b, c);
+    }
+}
+
+/// While `b` is open so was `a`, and the connection's clock is at the call's time `t` at the latest.
+pub open spec fn timed_to(a: SpecConn, b: SpecConn, t: u64) -> bool {
+    b.v_phase_spec() is Open ==> a.v_phase_spec() is Open && ran_to(a, b, t)
+}
+
+pub proof fn lemma_timed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>)
+    requires
+        conn_step_on_datagram(a, b, path, len, packets, error, now, rand),
+    ensures
+        timed_to(a, b, now),
+{
+    lemma_unfold_v_now_spec(a);
+    lemma_unfold_v_now_spec(b);
+}
+
+pub proof fn lemma_timed_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>)
+    requires
+        conn_step_on_timeout(a, b, now, rand),
+    ensures
+        timed_to(a, b, now),
+{
+    lemma_unfold_v_now_spec(a);
+    lemma_unfold_v_now_spec(b);
+}
+
+pub proof fn lemma_timed_reset(a: SpecConn, b: SpecConn, tail: Seq<u8>, now: u64)
+    requires
+        conn_step_on_reset_candidate(a, b, tail, now),
+    ensures
+        timed_to(a, b, 0),
+{
+    lemma_unfold_v_now_spec(a);
+    lemma_unfold_v_now_spec(b);
+}
+
+pub proof fn lemma_timed_pipe(a: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c: SpecConn)
+    requires
+        pipe_receive_rx(a, rx, d, path, now, rand, c),
+    ensures
+        timed_to(a, c, now),
+{
+    let b = choose|b: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, b, c);
+    lemma_timed_datagram(a, b, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    if rx.reset_tail is Some {
+        lemma_timed_reset(b, c, rx.reset_tail->0, now);
     }
 }
 

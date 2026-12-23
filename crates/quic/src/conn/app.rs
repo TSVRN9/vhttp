@@ -147,6 +147,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            final(self).phase_spec() is Open ==> final(self).now == old(self).now,
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).wf(),
@@ -166,10 +167,10 @@ impl Connection {
             final(self).streams is None && old(self).reset_matches(tail@) || final(self).streams == old(self).streams,
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
-        if now > self.now {
-            self.now = now;
-        }
         if self.peer_cids.matches_reset(tail) {
+            if now > self.now {
+                self.now = now;
+            }
             let pto = self.pto();
             self.lc.enter_draining(self.now, pto);
             let ghost cs = *self;

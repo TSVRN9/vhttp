@@ -2198,6 +2198,8 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
+        // The connection's clock: `now`, never back.
+        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& old.phase_spec() is Open ==> new.phase_spec() is Closing
         &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
         &&& old.phase_spec() is Open ==> new.close_spec() == Some((app, code, reason_cap(reason@)))
@@ -2367,6 +2369,8 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
+        // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+        &&& new.phase_spec() is Open ==> new.now_spec() == old.now_spec()
         &&& old.phase_spec() is Open && !(new.phase_spec() is Open) ==> {
             &&& new.phase_spec() is Closing
             &&& new.close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
@@ -2405,6 +2409,8 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
+        // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+        &&& new.phase_spec() is Open ==> new.now_spec() == old.now_spec()
         &&& new.crypto_kept(old)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
         &&& new.phase_spec() is Open ==> old.phase_spec() is Open
@@ -2429,6 +2435,8 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
+        // The connection's clock: `now`, never back.
+        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& old.phase_spec() is Open ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + alert as u64) as u64, Seq::<u8>::empty()))
         &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
@@ -2488,6 +2496,8 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
+        // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+        &&& new.phase_spec() is Open ==> new.now_spec() == old.now_spec()
         &&& old.reset_matches(tail@) && old.phase_spec() is Open ==> new.phase_spec() is Draining
         &&& old.reset_matches(tail@) ==> !(new.phase_spec() is Open)
         &&& !old.reset_matches(tail@) ==> new.phase_spec() == old.phase_spec()
@@ -2704,6 +2714,8 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
+        // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+        &&& new.phase_spec() is Open ==> new.now_spec() == old.now_spec()
         &&& new.crypto_kept(old)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
         &&& new.phase_spec() is Open ==> old.phase_spec() is Open

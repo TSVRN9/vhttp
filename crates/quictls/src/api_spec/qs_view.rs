@@ -194,6 +194,8 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& conn_rx_run(o, c, Seq::empty())
     // RFC 9002, RFC 9000 §8: the histories of loss recovery and of the paths go on, and nothing is sent.
     &&& conn_on(o, c)
+    // The clock stays while the connection is open.
+    &&& c.v_phase_spec() is Open ==> c.now == o.now
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.7

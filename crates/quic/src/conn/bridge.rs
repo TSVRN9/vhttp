@@ -1546,6 +1546,7 @@ pub(super) proof fn lemma_step_close(old: Connection, new: Connection, code: u64
 {
     lemma_bridge_paths_kept();
     lemma_bridge_out_log();
+    lemma_bridge_now_spec();
     lemma_bridge_phase_spec();
     lemma_bridge_close_spec();
     lemma_bridge_events_spec();
@@ -1721,6 +1722,7 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
     lemma_bridge_close_spec();
     lemma_bridge_complete_close_ok();
     lemma_bridge_out_log();
+    lemma_bridge_now_spec();
     lemma_bridge_crypto_kept();
     lemma_bridge_crypto_end_spec();
     lemma_bridge_drained_kept();
@@ -1746,6 +1748,7 @@ pub(super) proof fn lemma_step_on_peer_params(old: Connection, new: Connection, 
     lemma_bridge_rx_measure();
     lemma_bridge_out_log();
     lemma_bridge_phase_spec();
+    lemma_bridge_now_spec();
     lemma_bridge_close_spec();
     lemma_bridge_client_scid_spec();
     lemma_bridge_peer_tp_known_spec();
@@ -1771,8 +1774,9 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
         conn_step_on_reset_candidate(old.view_spec(), new.view_spec(), tail@, now),
 {
     lemma_bridge_out_log();
-    lemma_bridge_reset_matches();
     lemma_bridge_phase_spec();
+    lemma_bridge_now_spec();
+    lemma_bridge_reset_matches();
     lemma_bridge_amp_trace();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();
@@ -1821,6 +1825,7 @@ pub(super) proof fn lemma_step_on_tls_alert(old: Connection, new: Connection, al
 {
     lemma_bridge_rx_measure();
     lemma_bridge_out_log();
+    lemma_bridge_now_spec();
     lemma_bridge_phase_spec();
     lemma_bridge_close_spec();
     lemma_bridge_crypto_kept();

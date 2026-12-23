@@ -1588,6 +1588,7 @@ impl RecSpaces {
     pub open spec fn ld_did(&self, o: RecSpaces, act: LdAct) -> bool {
         &&& self.ld() == o.ld().then(act, self.ld_state())
         &&& self.ld().grew(o.ld())
+        &&& ld_ok(self.ld())
         &&& ld_step(o.ld_state(), act, self.ld_state())
     }
 

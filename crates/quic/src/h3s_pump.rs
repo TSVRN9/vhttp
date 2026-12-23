@@ -19,6 +19,8 @@ use crate::api_spec::conn_vocab::trans::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_close_spec;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{conn_no_revival, conn_rec_kept, conn_rx_ended};
@@ -119,6 +121,7 @@ pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& conn_no_revival(c0, c1)
     &&& conn_rx_ended(c0, c1)
     &&& c1.paths == c0.paths
+    &&& c1.now == c0.now
     // Master clause A1: no frame received, and what was read of each stream is still read.
     &&& conn_rx_run(c0, c1, Seq::empty())
 }
@@ -182,6 +185,7 @@ pub proof fn lemma_pump_on(c1: SpecConn, c0: SpecConn)
         pump_kept(c1, c0),
     ensures
         conn_on(c0, c1),
+        c1.now == c0.now,
 {
     reveal(pump_tp_kept);
     lemma_on_kept(c0, c1);
@@ -266,10 +270,13 @@ pub proof fn lemma_pump_kept_release(c0: SpecConn, c1: SpecConn, id: u64)
 pub proof fn lemma_pump_kept_close(c0: SpecConn, c1: SpecConn, code: u64, app: bool, reason: Seq<u8>, now: u64)
     requires
         conn_step_close(c0, c1, code, app, reason, now),
+        now == c0.v_now_spec(),
     ensures
         pump_kept(c1, c0),
         c1.v_events_spec() == c0.v_events_spec(),
 {
+    lemma_unfold_v_now_spec(c0);
+    lemma_unfold_v_now_spec(c1);
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, None, None, None);

@@ -250,6 +250,36 @@ impl Connection {
         self.close_body(code, false, none.as_slice(), now);
     }
 
+    /// `close_internal` at `now`, which the closing period starts from (RFC 9000 §10.2).
+    #[verifier::spinoff_prover]
+    pub(super) fn close_at(&mut self, code: u64, now: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+        ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing
+                && final(self).close_spec() == Some((false, code, Seq::<u8>::empty())),
+            !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
+                && final(self).close_spec() == old(self).close_spec(),
+            final(self).crypto_same(*old(self)),
+            // QS-4b: the streams are gone (to `dead`).
+            final(self).streams is None,
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
+            final(self).now == crate::api_spec::ld_run::clamped(now, old(self).now),
+    {
+        let none: Vec<u8> = Vec::new();
+        self.close_body(code, false, none.as_slice(), now);
+    }
+
     /// Enters the closing state (the first error wins, §11.1) and drops the streams.
     pub fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64)
         requires

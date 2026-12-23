@@ -440,10 +440,16 @@ pub open spec fn caused(c: LdCause, act: LdAct) -> bool {
     }
 }
 
+/// Every step of `n` is one RFC 9002 allows, if all of `o`'s are.
+pub open spec fn ok_kept(o: LdRun, n: LdRun) -> bool {
+    ld_ok(o) ==> ld_ok(n)
+}
+
 /// The run went on from `o` to `n`, by steps that `c` causes and no other.
 #[verifier::opaque]
 pub open spec fn ld_by(o: LdRun, n: LdRun, c: LdCause) -> bool {
     &&& n.grew(o)
+    &&& ok_kept(o, n)
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> caused(c, (#[trigger] n.steps[i]).act)
 }
 
@@ -460,6 +466,7 @@ pub proof fn lemma_by_then(o: LdRun, n: LdRun, act: LdAct, to: LdState, c: LdCau
     requires
         ld_by(o, n, c),
         caused(c, act),
+        ok_kept(n, n.then(act, to)),
     ensures
         ld_by(o, n.then(act, to), c),
 {
@@ -585,6 +592,7 @@ pub open spec fn quiet_act(act: LdAct) -> bool {
 #[verifier::opaque]
 pub open spec fn ld_sent(o: LdRun, n: LdRun, mad: u64) -> bool {
     &&& n.grew(o)
+    &&& ok_kept(o, n)
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> send_act((#[trigger] n.steps[i]).act, mad)
 }
 
@@ -592,6 +600,7 @@ pub open spec fn ld_sent(o: LdRun, n: LdRun, mad: u64) -> bool {
 #[verifier::opaque]
 pub open spec fn ld_dry(o: LdRun, n: LdRun) -> bool {
     &&& n.grew(o)
+    &&& ok_kept(o, n)
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> dry_act((#[trigger] n.steps[i]).act)
 }
 
@@ -599,11 +608,14 @@ pub open spec fn ld_dry(o: LdRun, n: LdRun) -> bool {
 #[verifier::opaque]
 pub open spec fn ld_quiet(o: LdRun, n: LdRun) -> bool {
     &&& n.grew(o)
+    &&& ok_kept(o, n)
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> quiet_act((#[trigger] n.steps[i]).act)
 }
 
 /// Both hold of a step that is one of theirs.
 pub proof fn lemma_kind_then(o: LdRun, act: LdAct, to: LdState)
+    requires
+        ok_kept(o, o.then(act, to)),
     ensures
         forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o, o.then(act, to), mad),
         dry_act(act) ==> ld_dry(o, o.then(act, to)),
@@ -997,16 +1009,13 @@ pub proof fn lemma_sat_ld()
     lemma_dry_chain(sat_ld0(), m, sat_ld1());
     lemma_dry_sent(sat_ld0(), sat_ld1());
     let h = PacketKind::Handshake;
-    lemma_kind_then(sat_ld1(), LdAct::Discard { k }, sat_ldi().last());
-    lemma_kind_then(sat_ldi(), LdAct::Discard { k: h }, sat_ld2().last());
     assert(sat_v1().space_gen =~= seq![0u32, 0, 0]);
     assert(sat_d2().space_gen =~= seq![1u32, 1, 0]);
-    lemma_kind_then(sat_ld2(), LdAct::Burst, sat_ld2().last());
-    lemma_kind_then(sat_ldb(), LdAct::Pump { mad: 25_000, now: 0 }, sat_ld3().last());
     let (si, s2) = (sat_ldi().last(), sat_ld2().last());
     assert(s1.fl.update(0, e) =~= n.fl);
     assert(rec_step_discard(sat_v1(), sat_d1(), k, 1));
     lemma_ld_then(sat_ld1(), LdAct::Discard { k }, si);
+    lemma_kind_then(sat_ld1(), LdAct::Discard { k }, si);
     assert(n.fl.update(1, e) =~= n.fl);
     let (d1, d2) = (sat_d1(), sat_d2());
     assert(d2.loss_time =~= d1.loss_time.update(1, None));
@@ -1019,11 +1028,14 @@ pub proof fn lemma_sat_ld()
     assert(d2.cc =~= Map::new(d1.cc.dom(), |q: PathId| SpecPathCc { bytes_in_flight: sub0(d1.cc[q].bytes_in_flight, sb(d1, 1, q)), ..d1.cc[q] }));
     assert(rec_step_discard(d1, d2, h, 0));
     lemma_ld_then(sat_ldi(), LdAct::Discard { k: h }, s2);
+    lemma_kind_then(sat_ldi(), LdAct::Discard { k: h }, s2);
     lemma_grew_trans(sat_ld1(), sat_ldi(), sat_ld2());
     lemma_quiet_chain(sat_ld1(), sat_ldi(), sat_ld2());
     assert(rec_step_pump(sat_d2(), sat_d3(), 0, 0));
     lemma_ld_then(sat_ld2(), LdAct::Burst, s2);
+    lemma_kind_then(sat_ld2(), LdAct::Burst, s2);
     lemma_ld_then(sat_ldb(), LdAct::Pump { mad: 25_000, now: 0 }, sat_ld3().last());
+    lemma_kind_then(sat_ldb(), LdAct::Pump { mad: 25_000, now: 0 }, sat_ld3().last());
 }
 
 } // verus!

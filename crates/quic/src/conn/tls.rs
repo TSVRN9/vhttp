@@ -361,6 +361,7 @@ impl Connection {
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            final(self).phase_spec() is Open ==> final(self).now == old(self).now,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
             // The frame (G2): no other field moves.
@@ -388,15 +389,11 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             Connection::streams_opened(*old(self), *final(self)),
     {
-        if now > self.now {
-            proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
-            self.now = now;
-        }
         if !matches!(self.lc.phase(), Phase::Open) || self.peer_tp.is_some() {
             return;
         }
         if let Err(c) = self.ids.check_peer_tp(tp) {
-            self.close_internal(c);
+            self.close_at(c, now);
             return;
         }
         proof {
@@ -457,6 +454,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            final(self).now == crate::api_spec::ld_run::clamped(now, old(self).now),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -470,10 +468,7 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             final(self).streams is None,
     {
-        if now > self.now {
-            self.now = now;
-        }
-        self.close_internal(CRYPTO_ERROR_BASE + alert as u64);
+        self.close_at(CRYPTO_ERROR_BASE + alert as u64, now);
     }
 
     /// Issues CIDs up to the peer's limit, trying each CID slice of `rand` once.
@@ -1493,6 +1488,7 @@ impl Connection {
                 0
             }),
         ensures
+            final(self).phase_spec() is Open ==> final(self).now == old(self).now,
             // The frame (G2): `complete_checked_b`'s.
             *final(self) == (Connection {
                 now: final(self).now,
@@ -1551,9 +1547,6 @@ impl Connection {
             Connection::pns_kept(*final(self), *old(self)),
     {
         proof { reveal(parts::wf_parts); }
-        if now > self.now {
-            self.now = now;
-        }
         self.chal_used = 0;
         if !matches!(self.lc.phase(), Phase::Open) || self.complete {
             proof {
@@ -1562,7 +1555,7 @@ impl Connection {
             return;
         }
         let ghost m = *self;
-        self.complete_checked_b(alpn, rand, Ghost(*old(self)), Tracked(bud));
+        self.complete_checked_b(alpn, now, rand, Ghost(*old(self)), Tracked(bud));
         proof { Connection::lemma_pns_trans(*old(self), m, *self); }
     }
 
@@ -1573,7 +1566,7 @@ impl Connection {
     //# protocol is not negotiated.
     /// `on_handshake_complete_body_b` past its phase check (split as `complete_checked`).
     #[verifier::spinoff_prover]
-    fn complete_checked_b(&mut self, alpn: &[u8], rand: &[u8; RAND_LEN], Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
+    fn complete_checked_b(&mut self, alpn: &[u8], now: u64, rand: &[u8; RAND_LEN], Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
         requires
             o.wf(),
             o.settled(),
@@ -1588,6 +1581,7 @@ impl Connection {
                 0
             }),
         ensures
+            final(self).phase_spec() is Open ==> final(self).now == old(self).now,
             // The frame (G2): `complete_open_b`'s or a close's fields, and the stamp.
             *final(self) == (Connection {
                 now: final(self).now,
@@ -1647,13 +1641,13 @@ impl Connection {
         proof { reveal(parts::wf_parts); }
         // ALPN first: §8.1's close is owed whatever else is wrong.
         if let Err(c) = check_alpn(alpn) {
-            self.close_internal(c);
+            self.close_at(c, now);
             return;
         }
         // `streams.is_none()` is unreachable (`on_peer_params` sets both); `wf`'s `complete` clause
         // needs it, and it costs less than one more conjunct.
         if self.peer_tp.is_none() || self.streams.is_none() {
-            self.close_internal(INTERNAL_ERROR);
+            self.close_at(INTERNAL_ERROR, now);
             return;
         }
         let ghost sm = *self;

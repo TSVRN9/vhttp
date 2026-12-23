@@ -14,7 +14,7 @@ verus! {
 
 /// The history went on from `o` to `n` by the one step `act`.
 pub open spec fn did_one(o: LdRun, n: LdRun, act: LdAct) -> bool {
-    n.steps.len() > 0 && n == o.then(act, n.steps.last().to)
+    n.steps.len() > 0 && n == o.then(act, n.steps.last().to) && ok_kept(o, n)
 }
 
 /// One detected packet declared, or a discarded one freed; then, only on a `closed` connection, the 1-RTT space may be
