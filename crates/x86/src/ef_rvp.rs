@@ -7,7 +7,7 @@ use crate::ef_rv::{bytes_of, int_ck, int_of};
 #[cfg(verus_keep_ghost)]
 use crate::ef_rv::{done, num_ok};
 #[cfg(verus_keep_ghost)]
-use crate::ef_place::seats;
+use crate::ef_place::{owned, seats};
 use crate::ef_state::*;
 use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
@@ -239,6 +239,13 @@ proof fn lemma_rel(t: u64, st: u128, ns: u64, n: usize)
 
 pub open spec fn held(lo: u64, hi: u64, k: int, c: u64, x: u64) -> bool { c == b2u(k <= hi - lo) && (k <= hi - lo ==> x == lo + k) }
 
+/// The numbers of the niche's test.
+proof fn lemma_held(lo: u64, hi: u64, l: u64, h: u64, c: u64, x: u64)
+    requires lo <= hi <= 0xffff_ffff, h == hi - lo + 1, c == op_val(Op::Lt, l, h), x == op_val(Op::Add, l, lo),
+    ensures held(lo, hi, l as int, c, x),
+{
+}
+
 /// Whether the tag lies in the niche, and then the variant.
 fn in_niche(a: &mut Arena, lo: u64, hi: u64, st: u128, n: usize, s: usize) -> (r: (usize, usize))
     requires old(a).wf(), old(a).has(s), n_scalar(n), lo <= hi <= 0xffff_ffff,
@@ -303,7 +310,10 @@ fn in_niche(a: &mut Arena, lo: u64, hi: u64, st: u128, n: usize, s: usize) -> (r
             lemma_ext_val(a4, a5, q, l);
             lemma_ext_val(a5, *a, q, c);
             assert(val(a4.ns@, q, h) == hi - lo + 1);
-            reveal(op_val);
+            lemma_ext_val(a4, a5, q, h);
+            assert(val(a5.ns@, q, c) == op_val(Op::Lt, val(a4.ns@, q, l), val(a4.ns@, q, h)));
+            assert(val(a.ns@, q, x) == op_val(Op::Add, val(a5.ns@, q, l), lo));
+            lemma_held(lo, hi, val(a4.ns@, q, l), val(a4.ns@, q, h), val(a5.ns@, q, c), val(a.ns@, q, x));
         }
     }
     (c, x)
@@ -420,7 +430,7 @@ fn null_of(a: &mut Arena, cs: &Vec<Ck>, k: CK) -> (r: usize)
             assert(ck_ok(v, a0.ns@, q, cs@[0], bs));
             match k {
                 CK::Word(t) => { lemma_word_ptr(v, bs, val(a0.ns@, q, t)); },
-                CK::Own { ob, off } => { reveal(seats); if dec(bs) is Some { assert(v.mem.objs[v.ob[ob as int] as int].addr > 0); } },
+                CK::Own { ob, off } => { reveal(seats); reveal(owned); if dec(bs) is Some { assert(v.mem.objs[v.ob[ob as int] as int].addr > 0); } },
                 _ => {},
             }
         }
@@ -557,9 +567,6 @@ fn cap_of(n: usize) -> (r: Option<u128>)
     proof { reveal_with_fuel(ctmir::sem_eff_agree_b::cap, 9); }
     match n { 1 => Some(0x100), 2 => Some(0x1_0000), 4 => Some(0x1_0000_0000), 8 => Some(0x1_0000_0000_0000_0000), _ => None }
 }
-
-/// The private objects are locals or heap blocks.
-pub open spec fn owned(v: Vw) -> bool { forall|i: int| 0 <= i < v.ob.len() && (#[trigger] v.ob[i]) < v.mem.objs.len() ==> !(v.mem.objs[v.ob[i] as int].kind is Global) }
 
 /// `enum_num` for a tag that is a pointer.
 fn of_null(a: &mut Arena, c: &Dump, t: Ty, row: &Adt, lim: u128, w: &Dw, tag: &Vec<Ck>, p: CK, en: &TagEncoding, off: usize) -> (r: Option<usize>)

@@ -33,17 +33,46 @@ pub open spec fn sized(v: Vw) -> bool {
     &&& seats(v.kn, v.mem, v.l)
 }
 
-/// No object but a dead global is at address 0, in MIR or in the machine, or goes round the end of the machine's addresses.
+/// No object but a dead one that was no local is at address 0, in MIR or in the machine, or goes round the end of the machine's addresses.
 #[verifier::opaque]
 pub open spec fn seats(kn: Known, mem: Mem, l: Lie) -> bool {
-    &&& forall|k: int| 0 <= k < mem.objs.len() && ((#[trigger] mem.objs[k]).live || !(mem.objs[k].kind is Global)) ==> mem.objs[k].addr > 0
+    &&& forall|k: int| 0 <= k < mem.objs.len() && ((#[trigger] mem.objs[k]).live || mem.objs[k].kind is Stack) ==> mem.objs[k].addr > 0
     &&& forall|k: nat| #[trigger] seen(mem, l, k) ==> 0 < (l.at)(k)->Some_0 && (l.at)(k)->Some_0 + mem.objs[k as int].size <= u64::MAX
     &&& forall|k: nat, a: nat| #[trigger] kn.copy.contains((k, a)) ==> k < mem.objs.len() && 0 < a && a + mem.objs[k as int].size <= u64::MAX
 }
 
+/// The private objects of an activation are locals, dead or alive.
+#[verifier::opaque]
+pub open spec fn owned(v: Vw) -> bool { forall|i: int| 0 <= i < v.ob.len() ==> (#[trigger] v.ob[i]) < v.mem.objs.len() && v.mem.objs[v.ob[i] as int].kind is Stack }
+
+pub proof fn lemma_owned(v: Vw, v2: Vw)
+    requires
+        owned(v),
+        forall|i: int| 0 <= i < v2.ob.len() ==> (#[trigger] v2.ob[i]) < v2.mem.objs.len()
+            && (v2.mem.objs[v2.ob[i] as int].kind is Stack || v.ob.contains(v2.ob[i]) && v.mem.objs.len() <= v2.mem.objs.len() && v2.mem.objs[v2.ob[i] as int].kind == v.mem.objs[v2.ob[i] as int].kind),
+    ensures owned(v2),
+{
+    reveal(owned);
+}
+
+/// After writes.
+pub proof fn lemma_owned_same(v: Vw, m2: Mem)
+    requires owned(v), m2.objs.len() == v.mem.objs.len(), forall|k: int| 0 <= k < m2.objs.len() ==> (#[trigger] m2.objs[k]).kind == v.mem.objs[k].kind,
+    ensures owned(Vw { mem: m2, ..v }),
+{
+    reveal(owned);
+}
+
+pub proof fn lemma_owned_in(v: Vw, i: int)
+    requires owned(v), 0 <= i < v.ob.len(),
+    ensures v.ob[i] < v.mem.objs.len(), v.mem.objs[v.ob[i] as int].kind is Stack,
+{
+    reveal(owned);
+}
+
 /// The memory relation says so, but for MIR's addresses.
 pub proof fn lemma_seats(kn: Known, mem: Mem, l: Lie, s: MState)
-    requires mem_rep(kn, mem, l, s), forall|k: int| 0 <= k < mem.objs.len() && ((#[trigger] mem.objs[k]).live || !(mem.objs[k].kind is Global)) ==> mem.objs[k].addr > 0,
+    requires mem_rep(kn, mem, l, s), forall|k: int| 0 <= k < mem.objs.len() && ((#[trigger] mem.objs[k]).live || mem.objs[k].kind is Stack) ==> mem.objs[k].addr > 0,
     ensures seats(kn, mem, l),
 {
     hide(bytes_rep);

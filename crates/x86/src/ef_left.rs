@@ -2,6 +2,8 @@
 //! MIR's leaf have run, and the pair is at the cut `c1`, right after the return: MIR's activations are as they were, the machine's registers those that a callee preserves and nine
 //! words nothing is known of, and the memories are what the leaf left. What waits is as it was. `Left` says what a leaf must leave; `ef_leafcall` shows it of each.
 #[cfg(verus_keep_ghost)]
+use crate::ef_place::{lemma_owned, lemma_owned_in, owned};
+#[cfg(verus_keep_ghost)]
 use crate::abi::sysv_ret;
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::ptr_rep;
@@ -285,6 +287,13 @@ proof fn lemma_quiet(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: B
         assert(aged(m0.objs[j as int], m1.objs[j as int], m0.log.len() == m1.log.len()));
         assert((l1.at)(j) == (b.l0.at)(j));
     }
+    assert(owned(v_left(v, l1, p1))) by {
+        assert forall|i: int| 0 <= i < v.ob.len() implies (#[trigger] v.ob[i]) < m1.objs.len() && v.ob.contains(v.ob[i]) && v.mem.objs.len() <= m1.objs.len() && m1.objs[v.ob[i] as int].kind == v.mem.objs[v.ob[i] as int].kind by {
+            lemma_owned_in(v, i);
+            assert(aged(m0.objs[v.ob[i] as int], m1.objs[v.ob[i] as int], m0.log.len() == m1.log.len()));
+        }
+        lemma_owned(v, v_left(v, l1, p1));
+    }
     assert forall|j: nat| #[trigger] b.rest.contains(j) implies m1.objs[j as int] == m0.objs[j as int] && private(m1, l1, j) by { assert((l1.at)(j) == (b.l0.at)(j)); }
     assert forall|j: nat| #[trigger] seen(m1, l1, j) implies (j >= b.since && m1.objs[j as int].wr) || seen(m0, b.l0, j) by {
         if j < m0.objs.len() { assert((l1.at)(j) == (b.l0.at)(j)); assert(m0.objs[j as int].live); } else { assert(m1.objs[j as int].live); }
@@ -404,7 +413,7 @@ proof fn lemma_may_one(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b:
             assert(p1.s.mem.dom().contains(x) && p1.s.wr.contains(x)) by { lemma_there(b.kn, m1, l1, p1.s, j, x); }
         }
     } else if b.lent.contains(x) || in_hole(hs, b.lay, x) {
-        assert(b.q.may.contains((x, true)));
+        if b.lent.contains(x) { assert(b.q.may.contains((x, true))); } else { assert(b.q.may.contains((x, true))); }
         assert(b.q.may.contains((x, false)));
     } else {
         let (j, a) = choose|j: nat, a: nat| #[trigger] on_copy(b.kn, m1, j, a, x);

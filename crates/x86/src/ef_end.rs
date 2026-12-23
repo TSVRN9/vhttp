@@ -104,6 +104,19 @@ pub proof fn lemma_like(x: Cx, ns: Seq<Node>, q: Rho, a: SSt, b: SSt, c: Cfg)
     assert forall|i: int| 0 <= i < b.frs@.len() implies fr_ok(x.v, ns, q, #[trigger] b.frs@[i], c.stk[x.low.len() + i]) by { assert(fr_ok(x.v, ns, q, a.frs@[i], c.stk[x.low.len() + i])); }
 }
 
+/// The relation says of a copy of the state what it says of the state.
+pub proof fn lemma_mir_like(ns: Seq<Node>, st: SSt, z: SSt, b: Bk, v: Vw, p: Pt)
+    requires st_like(st, z), mir_ok(ns, st, b, v, p),
+    ensures mir_ok(ns, z, b, v, p),
+{
+    hide(st_ok);
+    lemma_like(cx_of(b, v), ns, b.q, st, z, p.c);
+    assert(told_own(v, p.ch.nu, ns, b.q, z.obs@)) by {
+        assert forall|i: int| 0 <= i < z.obs@.len() implies ((#[trigger] z.obs@[i]).live ==> st.obs@[i].live && z.obs@[i].cs@ == st.obs@[i].cs@) by { assert(ob_like(st.obs@[i], z.obs@[i])); }
+        crate::ef_told::lemma_own_less(v, v, p.ch.nu, ns, b.q, st.obs@, z.obs@);
+    }
+}
+
 pub proof fn lemma_like_in(ns: Seq<Node>, a: SSt, b: SSt)
     requires st_like(a, b), st_in(ns, a),
     ensures st_in(ns, b),
@@ -173,6 +186,8 @@ proof fn lemma_way(w: Side, n: Seq<Node>, f1: Seq<Fact>, st: SSt, rs: Seq<Br>, w
         assert forall|i: int| 0 <= i < fs.len() implies val(n, b.q, (#[trigger] fs[i]).t) == fs[i].v by { if i < f1.len() { assert(fs[i] == f1[i]); } else { assert(fs[i] == g[i - f1.len()]); } }
     }
     lemma_low(n, st, b, v, Pt { ch: ch1, ..p }, c1, k);
+    lemma_mir_like(n, st, z, b, v, Pt { ch: ch1, ..p });
+    assert(ws[j].st.obs@ == z.obs@);
     assert(took(w, n, ws[j], b, p, ch1, c1, v));
     assert(took_at(w, n, ws, j, b, p, ch1, c1, v));
 }
@@ -461,7 +476,7 @@ proof fn lemma_same_at(n: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
 }
 
 /// `Assume` of an operand `sv`: the fact that its number is 1.
-pub fn st_taken(a: &mut Arena, fs: &Vec<Fact>, st: &SSt, sv: &SV) -> (o: Option<Vec<Fact>>)
+pub fn st_hint(a: &mut Arena, fs: &Vec<Fact>, st: &SSt, sv: &SV) -> (o: Option<Vec<Fact>>)
     requires old(a).wf(), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), cks_in(old(a).ns@, sv.cs@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -477,7 +492,7 @@ pub fn st_taken(a: &mut Arena, fs: &Vec<Fact>, st: &SSt, sv: &SV) -> (o: Option<
         assert(gs@ =~= fs@.push(Fact { t, v: 1 }));
         assert(int_is(a0.ns@, a.ns@, *sv, t));
         assert forall|w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<Fact>| #[trigger] oper_goes(w, bd, d, n0, f0, *st, a0.ns@, fs@, *sv) implies
-            stmt_goes(w, bd, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), n0, f0, *st, a.ns@, gs@, *st) by { thm_st_taken(w, bd, d, n0, f0, *st, a0, fs@, *sv, *a, t); }
+            stmt_goes(w, bd, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), n0, f0, *st, a.ns@, gs@, *st) by { thm_st_hint(w, bd, d, n0, f0, *st, a0, fs@, *sv, *a, t); }
     }
     Some(gs)
 }
@@ -486,7 +501,7 @@ pub fn st_taken(a: &mut Arena, fs: &Vec<Fact>, st: &SSt, sv: &SV) -> (o: Option<
 pub open spec fn int_is(n1: Seq<Node>, n2: Seq<Node>, sv: SV, t: usize) -> bool { forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, n1, q, sv.cs@, bs) ==> num_ok(int_val(bs), val(n2, q, t)) }
 
 /// **`Assume`.**
-pub proof fn thm_st_taken(w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, a2: Arena, t: usize)
+pub proof fn thm_st_hint(w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, a2: Arena, t: usize)
     requires ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), oper_goes(w, bd, d, n0, f0, st, a1.ns@, f1, sv), int_is(a1.ns@, a2.ns@, sv, t),
     ensures stmt_goes(w, bd, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), n0, f0, st, a2.ns@, f1.push(Fact { t, v: 1 }), st),
 {
@@ -499,7 +514,7 @@ pub proof fn thm_st_taken(w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<
         reveal(oper_goes);
         let (ch1, r) = choose|ch1: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, d, a1.ns@, f1, st, sv, b, v, p, ch1, o);
         lemma_same_at(n0, st, b, v, p);
-        lemma_assume_at(w, bd, d, st, a1, f1, sv, a2, t, b, v, p, ch1, r);
+        lemma_hint_at(w, bd, d, st, a1, f1, sv, a2, t, b, v, p, ch1, r);
     }
     reveal(stmt_goes);
 }
@@ -512,7 +527,7 @@ proof fn lemma_fact_more(n: Seq<Node>, q: Rho, fs: Seq<Fact>, f: Fact)
     assert forall|i: int| 0 <= i < g.len() implies val(n, q, (#[trigger] g[i]).t) == g[i].v by { if i < fs.len() { assert(g[i] == fs[i]); } }
 }
 
-proof fn lemma_assume_at(w: Side, bd: Body, d: Operand, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, a2: Arena, t: usize, b: Bk, v: Vw, p: Pt, ch1: Ch, r: Result<EV, Er>)
+proof fn lemma_hint_at(w: Side, bd: Body, d: Operand, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, a2: Arena, t: usize, b: Bk, v: Vw, p: Pt, ch1: Ch, r: Result<EV, Er>)
     requires
         ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), oper_at(w, bd, d, a1.ns@, f1, st, sv, b, v, p, ch1, r), int_is(a1.ns@, a2.ns@, sv, t),
         forall|ch: Ch| #[trigger] amid(p, ch, p.c.mem, p.c.stk.last()) == (Pt { ch, ..p }),
@@ -526,7 +541,7 @@ proof fn lemma_assume_at(w: Side, bd: Body, d: Operand, st: SSt, a1: Arena, f1: 
     let (k, f2) = (StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), f1.push(Fact { t, v: 1 }));
     let fr = p.c.stk.last();
     let o = match r { Ok(x) => if int_val(x.bs) == Ok::<u128, Er>(1) { Ok::<(Mem, EFr), Er>((p.c.mem, fr)) } else { Err(Er::Ub(Uk::Unreachable)) }, Err(x) => Err(x) };
-    assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies did(w, bd, p, k)(e) == o by { ctmir::sem_eff_jump::lemma_took_on(w.m, e, bd, p.c.mem, fr, d); }
+    assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies did(w, bd, p, k)(e) == o by { ctmir::sem_eff_jump::lemma_hint(w.m, e, bd, p.c.mem, fr, d); }
     if o is Ok {
         let x = r->Ok_0;
         assert(cks_ok(v, a1.ns@, b.q, sv.cs@, x.bs));

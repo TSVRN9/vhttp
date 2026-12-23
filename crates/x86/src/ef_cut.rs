@@ -1,5 +1,7 @@
 //! **Arriving at a cut** (docs/x86/calls.md §2.4): a piece ends where the state that it came to is that of a cut, over the cut's variables. What the piece has done to memory is
 //! then the memory of the next one: the machine's writes are in it, and MIR's writes to seen objects must be the same ones (`logs`).
+#[cfg(verus_keep_ghost)]
+use crate::ef_place::lemma_owned;
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
 use crate::abi::ctx_of;
@@ -46,8 +48,8 @@ use vstd::prelude::*;
 verus! {
 
 /// What is the same for the whole run: the addresses fixed before it, the number of objects MIR begins with, the stack, from `floor` up to `top`, which is past the return address
-/// of the first function of the run; and the image.
-pub struct We { pub kn: Known, pub f: nat, pub floor: u64, pub top: u64, pub img: Image }
+/// of the first function of the run; the image, where it is loaded (`base`), and whether the allocator is set up (`heap`).
+pub struct We { pub kn: Known, pub f: nat, pub floor: u64, pub top: u64, pub img: Image, pub base: u64, pub heap: bool }
 
 /// A place in the code of `funs[f]` where a piece begins, over an arena of its own whose variables past the entry's are `nv` in number. No term of it reads memory.
 pub struct Stop { pub f: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize }
@@ -111,7 +113,7 @@ pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     let u = t.funs[f as int];
     &&& f < t.funs.len() && b.kn == we.kn && b.f == we.f && b.sees == u.sees
     &&& b.s0.mem == b.q.mem && stands(t, we, f, b.lay, b.q.vars, b.lent, b.since)
-    &&& texts(t, b) && deep(we, b) && we.top == b.z.rsp0 + 8 && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay)
+    &&& texts(t, b) && deep(we, b) && we.top == b.z.rsp0 + 8 && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay) && b.lay.base == we.base && b.l0.heap == we.heap
     &&& forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
     &&& forall|i: int, x: int| 0 <= i < b.low.len() && 0 <= x < b.low[i].locs.len() ==> #[trigger] b.low[i].locs[x] < b.since
     &&& may_has(b, u.hs@) && b.q.gs.len() == 0
@@ -332,6 +334,7 @@ proof fn lemma_differs(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Se
     requires ended(t, we, w, f, ns, facts, m, st, b, v, p), p.s.mem[y] != lmem(ns, b.q, st.log@)[y],
     ensures priv_at(b.q.may, b.lay, y) || (b.lent.contains(y) && !b.sees), on_stack(we, y), b.s0.wr.contains(y),
 {
+    hide(mir_ok);
     reveal(begun);
     reveal(stands);
     assert(mem_now(ns, b.q, b.lay, b.s0, m.log@, p.s));
@@ -460,7 +463,7 @@ proof fn lemma_mir_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
         lemma_fr_next(v, ps, cs, b2.q, q3, c.st.frs@[i], ns, b.q, st.frs@[i], p.c.stk[b.low.len() + i]);
     }
     assert(st_ok(cx_of(b2, v2), cs, b2.q, c.st, p.c));
-    assert(calm(b2, v2)) by { assert forall|i: int| 0 <= i < v2.ob.len() implies v2.ob[i] >= b2.since && v2.ob[i] == v.ob[ps[i] as int] by {} }
+    assert(calm(b2, v2)) by { lemma_owned(v, v2); assert forall|i: int| 0 <= i < v2.ob.len() implies v2.ob[i] >= b2.since && v2.ob[i] == v.ob[ps[i] as int] by {} }
     assert(reach(b2, v2));
 }
 
