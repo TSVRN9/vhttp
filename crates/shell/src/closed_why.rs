@@ -37,7 +37,7 @@ pub open spec fn closed_in_send(old: SpecServer, slot: ConnId, now: u64, new: Sp
         #![trigger sends_chain(old, slot, now, new, chain, paths), chain[j]]
         sends_chain(old, slot, now, new, chain, paths) && 0 <= j < chain.len() - 1 && conn_open(chain[j]) && is_closing(
             chain[j + 1],
-        ) && transmit_why(chain[j], now, chain[j + 1])
+        ) && transmit_why(chain[j], now, j < paths.len(), chain[j + 1])
 }
 
 /// The datagram `d` closed connection `c`, or opened it and closed it at once.

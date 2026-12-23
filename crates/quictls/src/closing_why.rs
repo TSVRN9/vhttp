@@ -210,10 +210,10 @@ pub open spec fn reset_why(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: Sp
             new.h3s.conn, true, code) && #[trigger] h3_why(m, new.h3s, code)
 }
 
-/// D1 at `transmit`: the call closes only for the AEAD's limits, after a key update that is due.
-pub open spec fn transmit_why(old: SpecQuicServer, now: u64, new: SpecQuicServer) -> bool {
+/// D1 at `transmit`: the call closes only for the AEAD's limits, after a key update that is due if it `sends` a datagram.
+pub open spec fn transmit_why(old: SpecQuicServer, now: u64, sends: bool, new: SpecQuicServer) -> bool {
     old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Closing ==> closing_with(
-        new.h3s.conn, false, AEAD_LIMIT_REACHED) && aead_why(qs_initiate(old, now), now, AEAD_LIMIT_REACHED)
+        new.h3s.conn, false, AEAD_LIMIT_REACHED) && aead_why(qs_updated(old, now, sends), now, AEAD_LIMIT_REACHED)
 }
 
 /// D1 at `end`: the server's own.
@@ -656,10 +656,10 @@ pub proof fn lemma_transmit_why(old: SpecQuicServer, now: u64, new: SpecQuicServ
     requires
         transmit_step(old, now, new, p, o),
     ensures
-        transmit_why(old, now, new),
+        transmit_why(old, now, p is Some, new),
 {
     reveal(transmit_step);
-    let i = qs_initiate(old, now);
+    let i = qs_updated(old, now, p is Some);
     let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some

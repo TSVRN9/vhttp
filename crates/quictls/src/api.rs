@@ -872,8 +872,11 @@ proof fn sat_qs_feed_none(s: SpecQuicServer, l: Level, now: u64, r: SpecRand, ma
 {
     let c = s.v_conn_spec();
     crate::qsg::inv::lemma_kept_refl(c);
+    crate::api_spec::qs_heard::lemma_by_refl(s.log, None, r.tls);
+    assert(quic::conn::cids_kept(c, c));
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_read_same(c, c);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_hs_known_same(c, c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tp_same(c, c);
     assert(v_crypto_read_bytes(c, crate::glue::level_kind(l), 0) =~= Seq::<u8>::empty());
 }
 
@@ -889,6 +892,10 @@ proof fn sat_qs_tls_none(s: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     ensures
         crate::api_spec::qs_ensures::qs_ensures_tls_step(s, s, now, r, max),
 {
+    crate::qsg::inv::lemma_kept_refl(s.h3s.conn);
+    assert(quic::conn::cids_kept(s.h3s.conn, s.h3s.conn));
+    crate::api_spec::qs_heard::lemma_by_refl(s.log, None, r.tls);
+    tls::rfc8446_run::lemma_fed_none(s.tls, r.tls);
     if s.h3s.conn.v_phase_spec() is Open {
         sat_qs_feed_none(s, Level::Initial, now, r, max);
         sat_qs_feed_none(s, Level::Handshake, now, r, max);
@@ -914,6 +921,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
         // no packet of the datagram closes it: the log has none
         !(c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing),
+        !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
         // settle's h3 pump starts nothing (QSG-G8 names the pump step; this witness keeps h3 unstarted)
         !h3s_can_start(c1),
         h3s_conn_refl(c1),

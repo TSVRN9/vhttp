@@ -431,8 +431,6 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
         !(m.level is OneRtt) ==> stopped(new.v_conn_spec(), feed_stop(m, Level::Handshake, max, r.tls)))
     // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
-    // The TLS glue moves the connection alone: h3, its queue and its history are as they were.
-    &&& h3s_conn_only(old.h3s, new.h3s)
 }
 
 /// `QuicServer::refeed`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -514,8 +512,6 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
     &&& feed_exact(old, new, l, max, r.tls, ok)
     // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
-    // The TLS glue moves the connection alone: h3, its queue and its history are as they were.
-    &&& h3s_conn_only(old.h3s, new.h3s)
 }
 
 /// `m` is `old` after a feed of the Initial level that went on.

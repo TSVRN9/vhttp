@@ -1572,7 +1572,7 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         broadcast use crate::api_spec::ld_run::group_ld_grew;
-        proof { reveal(ids_stepped); reveal(Connection::space_done); }
+        proof { reveal(ids_stepped); reveal(Connection::space_done); reveal(Connection::none_left); }
         // The streams' relation passes through unopened (rlimit).
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
@@ -1637,6 +1637,18 @@ impl Connection {
         }
     }
 
+    /// Space `k` had its turn from `c` and the datagram `d` is still empty, at the active path's budget: no ACK of `k` is due,
+    /// no probe of it is ready, and no stream frame or CRYPTO byte that fits is owed.
+    #[verifier::opaque]
+    spec fn none_left(&self, c: Connection, d: SpecOutDatagram, k: PacketKind, budget: usize, can_pad: bool, now: u64) -> bool {
+        self.phase_spec() is Open && d.packets.len() == 0 && budget == c.left_for_ack() ==> {
+            &&& later(self.ack_term(k), now)
+            &&& (k is Initial ==> can_pad) ==> !c.probe_ready(k)
+            &&& k is OneRtt && c.stream_fits() ==> self.owed_clear()
+            &&& (k is Initial ==> can_pad) && c.crypto_fits(k) ==> !self.crypto_due(k)
+        }
+    }
+
     /// `add_built_b`'s packet `v` of space `k` joined `d0` (split from it for the rlimit): `d` stays within `budget` and
     /// keeps what the next space needs.
     #[verifier::spinoff_prover]
@@ -1656,6 +1668,7 @@ impl Connection {
         pad1: bool,
         eliciting: bool,
         n: int,
+        now: u64,
     )
         requires
             // Before the packet: `c`, with `d0` built.
@@ -1694,10 +1707,12 @@ impl Connection {
             sents(self.rs.ld().steps) == sents(c.rs.ld().steps),
             self.rs.clock() == c.rs.clock(),
             self.space_done(o, d, k, budget, pad1, can_pad, n),
+            self.none_left(c, d, k, budget, can_pad, now),
             !eliciting ==> self.acks_due() < c.acks_due(),
             forall|j: PacketKind| j != k ==> #[trigger] self.sent(j).next_pn_spec() == c.sent(j).next_pn_spec(),
     {
         reveal(Connection::space_done);
+        reveal(Connection::none_left);
         reveal(Connection::packet_added);
         let s = d0.packets;
         assert(eliciting == elic(v));
@@ -1774,17 +1789,12 @@ impl Connection {
         ensures
             self.rs_view() == c.rs_view(),
             self.space_done(o, d, k, budget, pad, can_pad, n as int),
-            self.phase_spec() is Open && d.packets.len() == 0 && budget == c.left_for_ack() ==> later(self.ack_term(k), now),
-            self.phase_spec() is Open && d.packets.len() == 0 && budget == c.left_for_ack() && (k is Initial ==> can_pad)
-                ==> !c.probe_ready(k),
-            self.phase_spec() is Open && k is OneRtt && d.packets.len() == 0 && budget == c.left_for_ack() && c.stream_fits()
-                ==> self.owed_clear(),
-            self.phase_spec() is Open && d.packets.len() == 0 && budget == c.left_for_ack() && (k is Initial ==> can_pad)
-                && c.crypto_fits(k) ==> !self.crypto_due(k),
+            self.none_left(c, d, k, budget, can_pad, now),
             self.phase_spec() is Open ==> forall|j: PacketKind| #[trigger] self.sent(j).next_pn_spec()
                 == c.sent(j).next_pn_spec(),
     {
         reveal(Connection::space_done);
+        reveal(Connection::none_left);
         let s = d.packets;
         reveal(parts::wf_parts);
         self.lemma_unrec_kept(c, s);
@@ -1903,18 +1913,8 @@ impl Connection {
             final(d)@.path == old(d)@.path,
             final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).now == old(self).now,
             final(self).tx_timers(*old(self), now),
-            final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
-                && budget == old(self).left_for_ack() ==> later(final(self).ack_term(k), now),
-            // QC6CUT5-R1: an empty datagram at the active path's budget leaves no ready probe of `k`.
-            final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
-                && budget == old(self).left_for_ack() && (k is Initial ==> can_pad) ==> !old(self).probe_ready(k),
-            // ruling POLLC-R1: an empty datagram at the active path's budget leaves no owed stream frame that fits.
-            final(self).phase_spec() is Open && k is OneRtt && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
-                && budget == old(self).left_for_ack() && old(self).stream_fits() ==> final(self).owed_clear(),
-            // An empty datagram at the active path's budget leaves no CRYPTO byte due that fits (`crypto_out`).
+            final(self).none_left(*old(self), final(d)@, k, budget, can_pad, now),
             final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).ctxs_same(*old(self)),
-            final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
-                && budget == old(self).left_for_ack() && (k is Initial ==> can_pad) && old(self).crypto_fits(k) ==> !final(self).crypto_due(k),
             final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
             final(self).phase_spec() is Open ==> final(d)@.packets.len() >= old(d)@.packets.len(),
             final(self).phase_spec() is Open ==> {
@@ -1927,8 +1927,6 @@ impl Connection {
         // The streams' relation passes through unopened (rlimit).
         // Passed to `lemma_added` and `lemma_none_added`, which open them (rlimit).
         hide(Connection::built_ok);
-        hide(Connection::probe_ready);
-        hide(Connection::stream_fits);
         hide(Connection::room_after);
         hide(n_elic);
         hide(out_packet_sized);
@@ -1963,7 +1961,7 @@ impl Connection {
             Connection::lemma_tx_levels(*old(self), *self);
             Connection::lemma_stx_writes(*old(self), *self);
             lemma_added_some(k, old(self).local_cids.sent_spec(), self.local_cids.sent_spec(), d0.packets, v);
-            self.lemma_added(*old(self), o, d0, v, d@, k, left, room, can_pad, budget, *old(pad), *pad, eliciting, *n as int);
+            self.lemma_added(*old(self), o, d0, v, d@, k, left, room, can_pad, budget, *old(pad), *pad, eliciting, *n as int, now);
         }
     }
 

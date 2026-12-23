@@ -688,6 +688,16 @@ impl Connection {
         Connection::n9_from(Connection { chal_used: 0, ..o }, c, rand)
     }
 
+    /// Nothing drawn.
+    pub(super) proof fn lemma_n9_kept_from(o: Connection, c: Connection, rand: Seq<u8>)
+        requires
+            Connection::n9_kept(o, c),
+        ensures
+            Connection::n9_from(o, c, rand),
+    {
+        assert(issued_from(o.issued_g@, c.issued_g@, rand_cids(rand)));
+    }
+
     /// `n9_from` composes (either step may be `n9_kept`).
     pub(super) proof fn lemma_n9_trans(a: Connection, b: Connection, c: Connection, rand: Seq<u8>)
         requires

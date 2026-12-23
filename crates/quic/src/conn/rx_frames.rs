@@ -37,6 +37,7 @@ pub(super) ghost struct RxLimits {
 /// rule per frame kind: an ACK of a packet not sent (RFC 9000 §13.1), CRYPTO past the buffer (§7.5), the stream table and
 /// the flow-control and final-size rules (§4.1, §4.5, §4.6, §19.4-§19.13), and the CID rules (§5.1.1, §19.15, §19.16). No
 /// other frame that parses closes with an error.
+#[verifier::opaque]
 pub(super) open(super) spec fn allowed_conn_frame_err(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, c: u64) -> bool {
     match f {
         SpecFrame::Ack(a) => c == PROTOCOL_VIOLATION && crate::sent_store::allowed_ack_largest_err(
@@ -114,6 +115,7 @@ pub(super) proof fn lemma_verdict_none(q: RxLimits, dcid: Seq<u8>, f: SpecFrame)
     ensures
         verdict_ok(q, dcid, f, Ok(())),
 {
+    reveal(allowed_conn_frame_err);
 }
 
 pub(super) proof fn lemma_verdict_rec(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>)
@@ -124,6 +126,7 @@ pub(super) proof fn lemma_verdict_rec(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, 
     ensures
         verdict_ok(q, dcid, f, r),
 {
+    reveal(allowed_conn_frame_err);
 }
 
 pub(super) proof fn lemma_verdict_crypto(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>)
@@ -135,6 +138,7 @@ pub(super) proof fn lemma_verdict_crypto(q: RxLimits, dcid: Seq<u8>, f: SpecFram
     ensures
         verdict_ok(q, dcid, f, r),
 {
+    reveal(allowed_conn_frame_err);
 }
 
 pub(super) proof fn lemma_verdict_stream(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>)
@@ -145,6 +149,7 @@ pub(super) proof fn lemma_verdict_stream(q: RxLimits, dcid: Seq<u8>, f: SpecFram
     ensures
         verdict_ok(q, dcid, f, r),
 {
+    reveal(allowed_conn_frame_err);
     if exists|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c) {
         let c = choose|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c);
         assert(allowed_conn_stream_err(q.streams, f, c));
@@ -160,6 +165,7 @@ pub(super) proof fn lemma_verdict_cid(q: RxLimits, q1: RxLimits, dcid: Seq<u8>, 
     ensures
         verdict_ok(q, dcid, f, r),
 {
+    reveal(allowed_conn_frame_err);
     if exists|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c) {
         let c = choose|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c);
         assert(allowed_conn_frame_err(q1, dcid, f, c));
@@ -171,6 +177,7 @@ proof fn lemma_allowed_conn_frame_err_rejects(q: RxLimits, dcid: Seq<u8>, c: u64
     ensures
         !allowed_conn_frame_err(q, dcid, SpecFrame::Ping, c),
 {
+    reveal(allowed_conn_frame_err);
 }
 
 /// `allowed_conn_stream_err` is not vacuous: MAX_DATA names no stream and is never refused.
@@ -261,6 +268,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
     {
+        proof { reveal(allowed_conn_frame_err); }
         proof { reveal(parts::wf_parts); }
         match f {
             Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => {
@@ -331,6 +339,7 @@ impl Connection {
             Connection::rx_quiet(*old(self), *final(self)),
             Connection::n9_from(*old(self), *final(self), rand@),
     {
+        proof { reveal(allowed_conn_frame_err); }
         proof { reveal(parts::wf_parts); reveal(Connection::frame_judged); reveal(frame_stop); reveal(frame_moves); reveal(Connection::moved_cids); }
         match self.local_cids.on_retire(s, dcid, Tracked(bud)) {
         Err(c) => Err(c),

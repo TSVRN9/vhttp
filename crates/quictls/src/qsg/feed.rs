@@ -318,6 +318,7 @@ proof fn lemma_read_same_refl(c: SpecConn)
 {
     lemma_unfold_v_read_same(c, c);
     lemma_unfold_v_hs_known_same(c, c);
+    lemma_unfold_v_tp_same(c, c);
 }
 
 /// `allowed_qs_feed_err`'s TLS branch: TLS's own alert.
@@ -494,6 +495,26 @@ proof fn lemma_next_cfg(t: SpecTls, l: Level, data: Seq<u8>, rand: Seq<u8>)
 {
 }
 
+/// `lemma_feed_full`'s step (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_feed_stepped(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicServer, l: Level, now: u64,
+    r: SpecRand, was: bool, max: nat, data: Seq<u8>, ok: bool)
+    requires
+        data.len() > 0,
+        feed_read_post(v0, w, l, max, data),
+        feed_tls_post(w, v, l, data, r.tls, was, ok),
+        cids_kept(v0.h3s.conn, w.h3s.conn),
+        conn_cids_by(w.h3s.conn, v.h3s.conn, qs_rand_cids(r)),
+    ensures
+        qs_ensures_feed(v0, v, l, now, r, was, max, ok, w, data),
+{
+    reveal(feed_read_post);
+    reveal(feed_tls_post);
+    lemma_feed_exact(v0, w, v, l, r.tls, max, data, ok);
+    lemma_fed_kept_trans(v.h3s.conn, w.h3s.conn, v0.h3s.conn);
+    lemma_cids_by_trans(v0.h3s.conn, w.h3s.conn, v.h3s.conn, qs_rand_cids(r));
+}
+
 /// `feed` with bytes read and handed to TLS: `qs_ensures_feed` of the read, then `feed_tls`.
 pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicServer, l: Level, now: u64,
     r: SpecRand, was: bool, max: nat, data: Seq<u8>, ok: bool)
@@ -503,7 +524,6 @@ pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicS
         feed_tls_post(w, v, l, data, r.tls, was, ok),
         cids_kept(v0.h3s.conn, w.h3s.conn),
         conn_cids_by(w.h3s.conn, v.h3s.conn, qs_rand_cids(r)),
-        data.len() > 0,
     ensures
         qs_ensures_feed(v0, v, l, now, r, was, max, ok, w, data),
         kp_step(v0, v),
@@ -523,16 +543,13 @@ pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicS
             ..v0
         }),
 {
-    hide(tls_next);
-    hide(feed_exact);
+    hide(qs_ensures_feed);
+    lemma_feed_stepped(v0, w, v, l, now, r, was, max, data, ok);
     lemma_next_cfg(w.tls, l, data, r.tls);
     reveal(feed_read_post);
     reveal(feed_tls_post);
     lemma_kp_same(v0, w);
     lemma_kp_step_trans(v0, w, v);
-    lemma_feed_exact(v0, w, v, l, r.tls, max, data, ok);
-    lemma_fed_kept_trans(v.h3s.conn, w.h3s.conn, v0.h3s.conn);
-    lemma_cids_by_trans(v0.h3s.conn, w.h3s.conn, v.h3s.conn, qs_rand_cids(r));
 }
 
 /// TLS's step on `data` from `v0` to `v1`, with result `res` and events `dv`. Opaque: the exec fns only hand it on.

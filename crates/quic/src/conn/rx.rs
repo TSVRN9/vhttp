@@ -2856,6 +2856,33 @@ impl Connection {
         rr
     }
 
+    /// `on_frame_b`'s PATH_CHALLENGE arm (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_arm_challenge(o: Connection, c: Connection, cx: RxCx, i: int, j: int, d: [u8; 8])
+        requires
+            o.wf(),
+            o.paths.has(cx.path),
+            0 <= i < cx.packets.len(),
+            0 <= j < cx.packets[i].frames.len(),
+            cx.packets[i].frames[j] == SpecFrame::PathChallenge(d@),
+            c.frames_kept(o),
+            Connection::rx_hush(o, c),
+            Connection::n9_kept(o, c),
+            Connection::challenged(o.paths, c.paths, cx.path, d),
+            challenge_taken(o.paths.path(cx.path), c.paths.path(cx.path), d@),
+            kept(o.paths, c.paths, cx.path),
+        ensures
+            Connection::rx_frame_work(o, c, seq![RxRecEv::Challenge(i as nat, j as nat)], cx, i, j, true),
+            Connection::dgram_frame(o, c),
+            paths_took(o.paths, c.paths, o.hs_path, cx.path, seq![SpecFrame::PathChallenge(d@)]),
+    {
+        Connection::lemma_calm_parts(o, c, cx.path, 0);
+        Connection::lemma_frame_challenge(o, c, cx, i, j, true, d);
+        Connection::lemma_fixed_frame(o, c);
+        assert(o.paths.wf()) by { reveal(parts::wf_parts); }
+        lemma_took_challenge(o.paths, c.paths, o.hs_path, cx.path, d@);
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_frame_b(
         &mut self,
@@ -2932,9 +2959,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
     {
-        // Each arm's verdict comes from its lemma (`lemma_verdict_*`); unfolded over every kind at once the rules are
-        // what this fn's rlimit went on.
-        hide(super::rx_frames::allowed_conn_frame_err);
+        // Each arm's verdict comes from its lemma (`lemma_verdict_*`); `allowed_conn_frame_err` stays closed here (rlimit).
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         let ghost lim = self.rx_limits(k);
         proof {
@@ -2974,6 +2999,7 @@ impl Connection {
             Frame::Crypto { offset, data } => {
                 proof { Connection::lemma_room_level(*self, k, data@.len()); }
                 let r = self.on_crypto_frame_b(k, *offset, data.as_slice(), now, Tracked(bud));
+                proof { Connection::lemma_n9_kept_from(*old(self), *self, rand@); }
                 proof { Connection::lemma_frame_crypto(*old(self), *self, cx, i, j, r is Ok, *offset, data@); }
                 proof { super::rx_frames::lemma_verdict_crypto(lim, dcid@, f@, r); }
                 r
@@ -2990,6 +3016,7 @@ impl Connection {
                 // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
                 proof { assert(self.streams is Some) by { reveal(parts::wf_streams); reveal(parts::wf_parts); } }
                 let r = self.on_stream_frame_b(f, now, Tracked(bud));
+                proof { Connection::lemma_n9_kept_from(*old(self), *self, rand@); }
                 proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, 0); }
                 proof { super::rx_frames::lemma_verdict_stream(lim, dcid@, f@, r); }
                 r
@@ -3004,12 +3031,9 @@ impl Connection {
                 self.on_path_challenge(path, *d);
                 let r: Result<(), u64> = Ok(());
                 proof {
-                    Connection::lemma_calm_parts(*old(self), *self, path, 0);
-                    Connection::lemma_frame_challenge(*old(self), *self, cx, i, j, r is Ok, *d);
-                    Connection::lemma_fixed_frame(*old(self), *self);
                     evs = seq![RxRecEv::Challenge(i as nat, j as nat)];
-                    assert(old(self).paths.wf()) by { reveal(parts::wf_parts); }
-                    lemma_took_challenge(old(self).paths, self.paths, old(self).hs_path, path, d@);
+                    Connection::lemma_n9_kept_from(*old(self), *self, rand@);
+                    Connection::lemma_arm_challenge(*old(self), *self, cx, i, j, *d);
                 }
                 proof { super::rx_frames::lemma_verdict_none(lim, dcid@, f@); }
                 r
