@@ -312,7 +312,7 @@ pub proof fn thm_sys(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went,
     fr: EFr, tg: Tgt, d: Pl)
     requires
         there(w, t, we, Leaf::Syscall, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), we.heap, env_ok(w.z.e), holds(we.img, x.c0.m.pc, sys6_code()), x.need == 0, x.k >= 16,
-        sys_args(ns, fs, m, c.args@, x.k, nr, last), nr != es::nr_exit(), sent_plain(mem, nr as nat, nums_of(tg.vs)), x.y.n == 8, x.y.cs == seq![Ck { n: 8, k: CK::Int(x.c1.m.g@[0]) }],
+        sys_args(ns, fs, m, c.args@, x.k, nr, last), nr != es::nr_exit(), sent_if(mem, nr as nat, tg.vs), x.y.n == 8, x.y.cs == seq![Ck { n: 8, k: CK::Int(x.c1.m.g@[0]) }],
     ensures goal(w, inv, p, g),
 {
     let pm = amid(p, ch1, mem, fr);

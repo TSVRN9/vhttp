@@ -125,6 +125,14 @@ pub proof fn lemma_like_in(ns: Seq<Node>, a: SSt, b: SSt)
     assert forall|i: int| 0 <= i < b.obs@.len() implies cks_in(ns, (#[trigger] b.obs@[i]).cs@) by { assert(cks_in(ns, a.obs@[i].cs@)); }
 }
 
+proof fn lemma_told_like(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, ns: Seq<Node>, q: Rho, st: SSt, z: SSt)
+    requires st_like(st, z), told_own(v, nu, ns, q, st.obs@),
+    ensures told_own(v, nu, ns, q, z.obs@),
+{
+    assert forall|i: int| 0 <= i < z.obs@.len() implies ((#[trigger] z.obs@[i]).live ==> st.obs@[i].live && z.obs@[i].cs@ == st.obs@[i].cs@) by { assert(ob_like(st.obs@[i], z.obs@[i])); }
+    crate::ef_told::lemma_own_less(v, v, nu, ns, q, st.obs@, z.obs@);
+}
+
 // ---- the ways ----
 
 pub open spec fn mws_in(ns: Seq<Node>, ws: Seq<Mw>) -> bool { forall|j: int| 0 <= j < ws.len() ==> facts_in(ns, (#[trigger] ws[j]).facts@) && st_in(ns, ws[j].st) }
@@ -180,6 +188,7 @@ pub proof fn lemma_way(w: Side, n: Seq<Node>, f1: Seq<Fact>, st: SSt, rs: Seq<Br
     assert(way_is(f1, st, rs[j], ws[j]));
     let z = choose|z: SSt| #[trigger] st_like(st, z) && jumped(z, rs[j].to, ws[j].st);
     lemma_like(cx_of(b, v), n, b.q, st, z, p.c);
+    lemma_told_like(v, ch1.nu, n, b.q, st, z);
     thm_jumped(cx_of(b, v), n, b.q, z, ws[j].st, rs[j].to, p.c);
     assert(facts_ok(n, b.q, ws[j].facts@)) by {
         let (fs, g) = (ws[j].facts@, rs[j].facts@);
