@@ -636,6 +636,7 @@ mod crates/shell/src/master.rs pub opened ;
 mod crates/shell/src/master.rs pub progress ;
 mod crates/shell/src/master.rs pub recovery ;
 mod crates/shell/src/master.rs pub sent ;
+mod crates/shell/src/master.rs pub tie ;
 mod crates/shell/src/units.rs pub(..) private {
 mod crates/shell/src/units_g/mod.rs pub needs ;
 mod crates/shell/src/units_g/mod.rs pub qsg_needs ;

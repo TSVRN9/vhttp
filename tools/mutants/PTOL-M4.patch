@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rec_room.rs b/crates/quic/src/conn/rec_room.rs
-index 2e244761c..9d58c94f5 100644
+index aea45f729..17603047f 100644
 --- a/crates/quic/src/conn/rec_room.rs
 +++ b/crates/quic/src/conn/rec_room.rs
-@@ -524,7 +524,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
+@@ -540,7 +540,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
          assert(r0.view().space_count[1] == r0.store(h).ents().len());
          assert(r0.view().space_count[2] == r0.store(o).ents().len());
      }
