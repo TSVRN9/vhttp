@@ -171,6 +171,16 @@ proof fn lemma_vec_len(ceiling: nat, c: Seq<u8>)
     assert(spec_be_bytes(c.len(), len_width(ceiling)).len() == len_width(ceiling));
 }
 
+/// An entry's octets: a three-octet length, the certificate, and the empty extensions' two.
+pub proof fn lemma_entry_len(c: Seq<u8>)
+    ensures
+        spec_vec_bytes(0xff_ffff, c).len() == 3 + c.len(),
+        spec_vec_bytes(0xffff, seq![]).len() == 2,
+{
+    lemma_vec_len(0xff_ffff, c);
+    lemma_vec_len(0xffff, seq![]);
+}
+
 /// The entries list only grows as certificates are added.
 proof fn lemma_entries_mono(chain: Seq<Seq<u8>>, i: int)
     requires
@@ -343,6 +353,10 @@ fn put_sh_versions(out: &mut Vec<u8>)
 //= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
 //# All implementations MUST send and use these extensions when offering
 //# applicable features:
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-B.3.1.4
+//# Values within "obsolete_RESERVED" ranges are used in previous versions
+//# of TLS and MUST NOT be offered or negotiated by TLS 1.3
+//# implementations.
 // Every non-PQ NamedGroup fits; 4b passes 65.
 pub fn serialize_server_hello(
     random: &[u8; 32],
@@ -402,8 +416,12 @@ pub fn serialize_hello_retry_request(
 
 // RFC 8446 §4.3.1 and RFC 9001 §8.2: ALPN `h3`, then quic_transport_parameters.
 //= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
-//# Endpoints
-//# MUST send the quic_transport_parameters extension
+//# Endpoints MUST send the quic_transport_parameters extension; endpoints
+//# that receive ClientHello or EncryptedExtensions messages without the
+//# quic_transport_parameters extension MUST close the connection with an
+//# error of type 0x016d (equivalent to a fatal TLS missing_extension
+//# alert, see Section 4.8).
+// The first half here; the second is `rfc_client_hello`'s step 9 (client_hello.rs).
 //= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
 //# Endpoints MUST NOT send this extension in a TLS connection that does
 //# not use QUIC (such as the use of TLS with TCP defined in [TLS13]).

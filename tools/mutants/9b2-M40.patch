@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index 900bc02c..4f651cae 100644
+index cf100b8a..cd3b8009 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -774,8 +774,10 @@ impl CryptoStream {
+@@ -787,8 +787,10 @@ impl CryptoStream {
              self.lemma_core();
          }
          let ((h, c), Ghost(cw)) = self.st.after_insert_c(self.contig, offset, data);

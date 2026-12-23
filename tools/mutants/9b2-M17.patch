@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
-index 9e290b6c..3534e26c 100644
+index 905bbf66..6a5101ef 100644
 --- a/crates/quic/src/send_stream.rs
 +++ b/crates/quic/src/send_stream.rs
-@@ -2264,8 +2264,6 @@ impl SendStream {
+@@ -2252,8 +2252,6 @@ impl SendStream {
          }
          let ghost sp0 = s0.open_slots();
          if short && end - off < FLOOR {

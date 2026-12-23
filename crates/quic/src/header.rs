@@ -348,8 +348,10 @@ pub open spec fn spec_short_first_byte(key_phase: bool, spin: bool, pn_len: u8) 
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.2
-//# Initial packets sent by the server MUST set the Token Length field
-//# to 0;
+//# Initial packets sent by the server MUST set the Token Length field to
+//# 0; clients that receive an Initial packet with a non-zero Token Length
+//# field MUST either discard the packet or generate a connection error of
+//# type PROTOCOL_VIOLATION.
 pub open spec fn spec_long_header_bytes(
     ty: LongType,
     dcid: Seq<u8>,
@@ -631,38 +633,57 @@ fn copy_range(b: &[u8], from: usize, len: usize) -> (r: Vec<u8>)
     byteq::vecs::to_vec(slice_subrange(b, from, from + len))
 }
 
-pub fn parse_long_header(b: &[u8]) -> (r: Option<Header>)
+/// A header decoder's cost, `n` the bytes the header and its packet take (all of `b` when nothing says): two varints and
+/// the copies of its connection IDs and token, disjoint in `n`, each with its allocation, and the token's free.
+pub open spec fn c_header(n: nat) -> nat {
+    n + 24
+}
+
+/// The bytes `c_header` is charged on: a long header names its packet's end, which bounds its fields.
+pub open spec fn header_used(b: Seq<u8>, r: Option<Header>) -> nat {
+    match r {
+        Some(Header::Long { packet_end, .. }) => packet_end as nat,
+        _ => b.len(),
+    }
+}
+
+/// `rfc_long_header`, with its cost.
+pub fn parse_long_header(b: &[u8]) -> (r: (Option<Header>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some(h) => rfc_long_header(b@) == Some(h@),
             None => rfc_long_header(b@) is None,
         },
+        r.1@ <= c_header(header_used(b@, r.0)),
+        b@.len() == 0 ==> r.1@ == 0,
+        // two connection IDs of at most 255 bytes, however long the datagram
+        r.0 matches Some(Header::UnsupportedVersion { .. }) ==> r.1@ <= 512,
 {
     if b.len() < 6 || b[0] & 0x80 == 0 {
-        return None;
+        return (None, Ghost(0));
     }
     let version = ((b[1] as u32) << 24u32) | ((b[2] as u32) << 16u32) | ((b[3] as u32) << 8u32)
         | (b[4] as u32);
     let d = b[5] as usize;
     if b.len() < 7 + d {
-        return None;
+        return (None, Ghost(0));
     }
     let s = b[6 + d] as usize;
     let p = 7 + d + s;
     if b.len() < p || version == 0 {
-        return None;
+        return (None, Ghost(0));
     }
     if version != QUIC_V1 {
-        return Some(
+        return (Some(
             Header::UnsupportedVersion {
                 version,
                 dcid: copy_range(b, 6, d),
                 scid: copy_range(b, 7 + d, s),
             },
-        );
+        ), Ghost((d + 1 + s + 1) as nat));
     }
     if b[0] & 0x40 == 0 || d > MAX_CID_LEN || s > MAX_CID_LEN {
-        return None;
+        return (None, Ghost(0));
     }
     let t = (b[0] >> 4u8) & 3u8;
     let ty = if t == 0 {
@@ -672,33 +693,39 @@ pub fn parse_long_header(b: &[u8]) -> (r: Option<Header>)
     } else if t == 2 {
         LongType::Handshake
     } else {
-        return None;
+        return (None, Ghost(0));
     };
     let ghost sty = spec_long_type(b@[0]).unwrap();
     assert(ty == sty);
     let mut q = p;
     let mut token: Vec<u8> = Vec::new();
+    let ghost mut wt: nat = 0;
     if t == 0 {
-        match varint_at(b, p) {
-            None => return None,
+        let (x, Ghost(w)) = varint_at(b, p);
+        match x {
+            None => return (None, Ghost(w)),
             Some((n, tl)) => {
                 if tl > (b.len() - p - n) as u64 {
-                    return None;
+                    return (None, Ghost(w));
                 }
                 token = copy_range(b, p + n, tl as usize);
                 q = p + n + tl as usize;
+                proof {
+                    wt = w + tl as nat + 1;
+                }
             },
         }
     }
     assert(token@ =~= rfc_token(b@, sty, p as int).unwrap().0);
     assert(q == rfc_token(b@, sty, p as int).unwrap().1);
-    match varint_at(b, q) {
-        None => None,
+    let (x, Ghost(wl)) = varint_at(b, q);
+    match x {
+        None => (None, Ghost(wt + wl + 1)),
         Some((m, len)) => {
             if len > (b.len() - q - m) as u64 {
-                None
+                (None, Ghost(wt + wl + 1))
             } else {
-                Some(
+                (Some(
                     Header::Long {
                         ty,
                         dcid: copy_range(b, 6, d),
@@ -707,29 +734,54 @@ pub fn parse_long_header(b: &[u8]) -> (r: Option<Header>)
                         pn_offset: q + m,
                         packet_end: q + m + len as usize,
                     },
-                )
+                ), Ghost(wt + wl + (d + 1 + s + 1) as nat))
             }
         },
     }
 }
 
-pub fn parse_header(b: &[u8], dcid_len: usize) -> (r: Option<Header>)
+/// The Destination Connection ID of a client Initial: what the shell looks keys up by for
+/// `Route::NewInitial`. With the cost of the header's parse, which the caller ticks.
+pub fn initial_dcid(d: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+    ensures
+        match r.0 {
+            Some(c) => rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. })
+                && dcid == c@,
+            None => !(rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, .. })),
+        },
+        r.1@ <= c_header(d@.len()),
+        d@.len() == 0 ==> r.1@ == 0,
+{
+    proof {
+        crate::protect::lemma_header_bounds(d@);
+    }
+    let (h, w) = parse_long_header(d);
+    match h {
+        Some(Header::Long { ty: LongType::Initial, dcid, .. }) => (Some(dcid), w),
+        _ => (None, w),
+    }
+}
+
+/// `rfc_header`, with its cost.
+pub fn parse_header(b: &[u8], dcid_len: usize) -> (r: (Option<Header>, Ghost<nat>))
     requires
         1 <= dcid_len <= MAX_CID_LEN,
     ensures
-        match r {
+        match r.0 {
             Some(h) => rfc_header(b@, dcid_len as nat) == Some(h@),
             None => rfc_header(b@, dcid_len as nat) is None,
         },
+        r.1@ <= c_header(header_used(b@, r.0)),
+        b@.len() == 0 ==> r.1@ == 0,
 {
     if b.len() == 0 {
-        None
+        (None, Ghost(0))
     } else if b[0] & 0x80 != 0 {
         parse_long_header(b)
     } else if b.len() < MIN_SHORT_PACKET || b[0] & 0x40 == 0 {
-        None
+        (None, Ghost(0))
     } else {
-        Some(Header::Short { dcid: copy_range(b, 1, dcid_len), pn_offset: 1 + dcid_len })
+        (Some(Header::Short { dcid: copy_range(b, 1, dcid_len), pn_offset: 1 + dcid_len }), Ghost(dcid_len as nat + 1))
     }
 }
 

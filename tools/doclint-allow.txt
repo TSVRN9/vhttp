@@ -35,7 +35,6 @@ docs/crypto-binary-audit.md	do_reserve_and_handle	a symbol of the object code, o
 docs/crypto-binary-audit.md	invert_mod	a symbol of the object code, or a name of a library or paper the audit discusses
 docs/crypto-binary-audit.md	ja/jb/jbe	x86-64 instructions, or a digest line's sizes
 docs/crypto-binary-audit.md	lto	a Cargo profile key the repo does not set
-docs/crypto-binary-audit.md	memset	a symbol of the object code, or a name of a library or paper the audit discusses
 docs/crypto-binary-audit.md	mov/neg/ret	x86-64 instructions, or a digest line's sizes
 docs/crypto-binary-audit.md	mulq	x86-64 instructions, or a digest line's sizes
 docs/crypto-binary-audit.md	pand/por	x86-64 instructions, or a digest line's sizes

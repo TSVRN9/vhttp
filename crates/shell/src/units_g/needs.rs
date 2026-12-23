@@ -23,7 +23,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::theorem::{initial_od, shell_moved, shell_sent, slot_droppable};
+use crate::theorem::{part_step, initial_od, shell_moved, shell_sent, slot_droppable};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api::qs_inv;
 use byteq::budget::Budget;
@@ -48,8 +48,8 @@ use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 verus! {
 
 /// The held events' load at a call (`qs_events`), `QuicServerApi::lemma_wf`'s `qs_events_cap`: one unit per event
-/// (`EV_CAP`, 612) and their data bytes (`EV_DATA_CAP`, 0x10_0000).
-pub const QS_EVENTS_CAP: u64 = 0x10_0264;
+/// (`EV_CAP`, 336) and their data bytes (`EV_DATA_CAP`, 0x10_0000).
+pub const QS_EVENTS_CAP: u64 = 0x10_0150;
 
 /// The CID log one poll takes, at most `CID_UPDATES_CAP` (`QuicServerApi::lemma_wf`).
 pub const UPDATES_CAP: u64 = 34;
@@ -135,6 +135,17 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
             (exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(old, tail, now, new, ev))
                 ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
             shell_moved(old, new) ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
+    ;
+
+    /// A stopping server's step (`part_step`) adds no path, issues no CID and leaves the routed ones.
+    proof fn lemma_part(old: SpecQuicServer, new: SpecQuicServer, end: bool, now: u64)
+        ensures
+            part_step(old, end, now, new) ==> {
+                &&& Self::qs_paths(new).subset_of(Self::qs_paths(old))
+                &&& issues_from(qlog(old), qlog(new), Seq::empty())
+                &&& Self::cid_routed(new) == Self::cid_routed(old)
+                &&& Self::cid_clean(new) == Self::cid_clean(old)
+            },
     ;
 
     /// N9 (SCT-R10, closest to quinn's `new_cid`, whose CIDs are the endpoint's random draws).

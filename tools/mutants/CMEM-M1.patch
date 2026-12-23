@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index ced4423..2cd2979 100644
+index cf100b8a..8190d487 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -728,12 +728,6 @@ impl CryptoStream {
+@@ -741,12 +741,6 @@ impl CryptoStream {
                  work = work + cw;
                  lemma_held_after(a, offset, data@);
              }

@@ -22,7 +22,7 @@ use quic::api_spec::conn_paths::{conn_paths, conn_paths_kept};
 #[cfg(verus_keep_ghost)]
 use h3::api::{h3_droppable, h3_load};
 #[cfg(verus_keep_ghost)]
-use h3::limits::H3_MAX_PEER_STREAMS;
+use h3::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
 use tls::api_spec::SpecTls;
@@ -102,7 +102,7 @@ impl SpecQuicServer {
     /// closed, then the streams it still tracks, one fewer per `drain_h3`.
     pub open spec fn v_h3_measure(&self) -> nat {
         if self.h3s.conn.v_phase_spec() is Open || !self.h3s.h3.closed {
-            2 * H3_MAX_PEER_STREAMS as nat
+            (H3_MAX_PEER_STREAMS + H3_MAX_PEER_UNI) as nat
         } else {
             h3_load(self.h3s.h3)
         }
@@ -155,6 +155,11 @@ impl SpecQuicServer {
             Level::OneRtt => 0,
         }
     }
+}
+
+/// `o` with its connection moved to `n`'s: a frame that says h3 and the glue's queue and history stayed.
+pub open spec fn h3s_moved(o: SpecH3Server, n: SpecH3Server) -> SpecH3Server {
+    SpecH3Server { conn: n.conn, ..o }
 }
 
 /// quictls's `fed_kept`, over the view.

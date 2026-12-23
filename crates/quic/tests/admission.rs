@@ -57,7 +57,7 @@ fn rfc9001_a4_tag() {
 
 #[test]
 fn retry_layout_and_size() {
-    let p = retry(&RetryKey::new([9; 32]), 5);
+    let p = retry(&RetryKey::new(&[9; 32]), 5);
     assert_eq!(p[..5], [0xf0, 0, 0, 0, 1]);
     assert_eq!(p[5] as usize, CLIENT.len());
     assert_eq!(p[6..11], CLIENT);
@@ -66,12 +66,12 @@ fn retry_layout_and_size() {
     // Far under three times the 1200-byte Initial it answers (RFC 9000 §8.1).
     assert_eq!(p.len(), 7 + 5 + 8 + (8 + 1 + 8 + 1 + 19 + 32) + 16);
     // Our own parser reads no server packet of this type, and never answers one.
-    assert!(!matches!(parse_long_header(&p), Some(Header::Long { .. })));
+    assert!(!matches!(parse_long_header(&p).0, Some(Header::Long { .. })));
 }
 
 #[test]
 fn token_round_trip_and_refusals() {
-    let k = RetryKey::new([9; 32]);
+    let k = RetryKey::new(&[9; 32]);
     let t = token(&retry(&k, 5));
     assert_eq!(kind(&k, &t, &ADDR, 5), Ok(ODCID.to_vec()));
     assert_eq!(kind(&k, &t, &ADDR, 5 + TTL - 1), Ok(ODCID.to_vec()));
@@ -80,7 +80,7 @@ fn token_round_trip_and_refusals() {
     other[18] ^= 1;
     assert_eq!(kind(&k, &t, &other, 5), Err("stale"));
     assert_eq!(kind(&k, &t, &ADDR[..18], 5), Err("stale"));
-    assert_eq!(kind(&RetryKey::new([8; 32]), &t, &ADDR, 5), Err("not ours"));
+    assert_eq!(kind(&RetryKey::new(&[8; 32]), &t, &ADDR, 5), Err("not ours"));
     for i in 0..t.len() {
         let mut u = t.clone();
         u[i] ^= 1;
@@ -96,7 +96,7 @@ fn token_round_trip_and_refusals() {
 /// agree, gives no token of ours.
 #[test]
 fn token_bytes_do_not_move_into_the_address() {
-    let k = RetryKey::new([9; 32]);
+    let k = RetryKey::new(&[9; 32]);
     let addr = [7u8; 7];
     let t = token(&retry_to(&k, &addr, 5));
     assert_eq!(kind(&k, &t, &addr, 5), Ok(ODCID.to_vec()));
@@ -114,7 +114,7 @@ fn token_bytes_do_not_move_into_the_address() {
 
 #[test]
 fn decisions() {
-    let k = RetryKey::new([9; 32]);
+    let k = RetryKey::new(&[9; 32]);
     let t = token(&retry(&k, 5));
     assert!(matches!(decide(&k, 7, 7, &[], &ADDR, 5).0, Admission::New));
     assert!(matches!(decide(&k, 8, 8, &[], &ADDR, 5).0, Admission::Retry));

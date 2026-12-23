@@ -25,13 +25,13 @@ use super::*;
 verus! {
 
 impl Recovery {
-    pub fn on_ack_newly(&mut self, Tracked(b): Tracked<&mut Budget>)
+    pub fn on_ack_newly(&mut self, k: PacketKind, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf_r(),
             old(b).n() >= x_rec(0),
         ensures
             final(self).wf_r(),
-            rec_step_newly(old(self).v(), final(self).v()),
+            rec_step_newly(old(self).v(), final(self).v(), k, now),
             old(b).n() - final(b).n() <= x_rec(0),
     {
         proof {
@@ -39,10 +39,15 @@ impl Recovery {
         }
         tick(Tracked(b), 1);
         self.pto_count = 0;
+        let i = Self::idx(k);
+        if now > self.acked_at[i] {
+            self.acked_at[i] = now;
+        }
         proof {
+            assert(self.v().acked_at =~= old(self).v().acked_at.update(sp(k), max64(old(self).v().acked_at[sp(k)], now)));
             Self::lemma_v_frame(old(self), self);
             Self::lemma_parts_frame(old(self), self);
-            lemma_pres_small(old(self).v(), self.v(), PacketKind::Initial, 0, None, false, seq![false, false, false]);
+            lemma_pres_small(old(self).v(), self.v(), k, now, None, false, seq![false, false, false]);
         }
     }
 
@@ -271,7 +276,7 @@ impl Recovery {
             assert(rec_step_validated(o, self.v(), q));
             lemma_pres_validated(o, self.v(), q);
             let pre = old(self).prefix();
-            lemma_fold_none(pre, x.id, cc_key(x.cc@.epoch), rtt_key(x.rtt@.first_sample_time));
+            lemma_fold_none(pre, x.id, cc_key(x.cc@.epoch), rtt_key(pc_since(x.rtt@.first_sample_time, old(self).front_floor())));
             Self::lemma_parts_slot(old(self), self, i as int, x);
         }
     }
@@ -341,13 +346,13 @@ impl Recovery {
                     #[trigger] pre[j],
                     x.id,
                     cc_key(x.cc@.epoch),
-                    rtt_key(x.rtt@.first_sample_time),
+                    rtt_key(pc_since(x.rtt@.first_sample_time, old(self).front_floor())),
                 ) by {
                     assert(old(self).len > 0);
                     assert(o.backlog[0] == bview(old(self).at(0)));
                     assert(pre[j] == o.backlog[0].records[j]);
                 }
-                lemma_fold_none(pre, x.id, cc_key(x.cc@.epoch), rtt_key(x.rtt@.first_sample_time));
+                lemma_fold_none(pre, x.id, cc_key(x.cc@.epoch), rtt_key(pc_since(x.rtt@.first_sample_time, old(self).front_floor())));
             }
             Self::lemma_parts_slot(old(self), self, i as int, x);
         }
@@ -440,6 +445,7 @@ impl Recovery {
             assert forall|j: int| 0 <= j < self.n implies (#[trigger] self.slots@[j]).run@ == slot_fold(
                 self.slots@[j],
                 self.prefix(),
+                self.front_floor(),
             ) by {
                 if j < n {
                     assert(self.slots@[j] == s0[j]);

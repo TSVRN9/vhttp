@@ -1486,7 +1486,7 @@ vstub() {  # vstub <dir> <extra line of the last gate's stub>
     done
     printf '%s\n' "$2" >> "$tmp/$1/scripts/interop.sh"
     for g in "$tmp/$1"/scripts/gen_*.py; do : > "$g"; done
-    for g in sc_conn_view sc_rel tls_twin citations doclint; do : > "$tmp/$1/tools/$g.py"; done
+    for g in sc_conn_view sc_rel citations doclint; do : > "$tmp/$1/tools/$g.py"; done
     printf 'target/\n' > "$tmp/$1/.gitignore"; git -C "$tmp/$1" add -A; gitc "$1" commit -qm stubs
 }
 vlast() { env VERIFY_DIRTY="$2" "$tmp/$1/scripts/verify.sh" 2>&1; }
@@ -1626,6 +1626,16 @@ cfresh; sed -i 's/^pub open spec fn allowed_demo_err/pub open spec fn demo_pred/
 expect_fail "citations: no allowed predicate" "no allowed_*err spec fn" cite
 cfresh; sed -i 's/\.close_spec()/.phase_spec()/' "$cit"
 expect_fail "citations: no close-code fn" "no close-code fn" cite
+# a predicate of shell::host names its system call's standard instead; nowhere else, no call off the list, none its code does not use
+csys() { cfresh; mkdir -p "$tmp/cit/crates/shell/src"; printf '%s\n' '//! demo' 'verus! {' '' "/// $2" 'pub open spec fn allowed_sys_err(c: Call) -> bool {' '    c matches Call::Open { fd, .. } && fd < 0' '}' '' '} // verus!' > "$tmp/cit/crates/shell/src/$1.rs"; }
+csys host 'POSIX.1 open: the open that failed.'
+expect_pass "citations: a shell::host predicate with its system call's standard" cite
+csys other 'POSIX.1 open: the open that failed.'
+expect_fail "citations: a system call's standard outside shell::host" "allowed_sys_err has no" cite
+csys host 'POSIX.1 frobnicate: the call that failed.'
+expect_fail "citations: a shell::host predicate with an unknown call" "allowed_sys_err has no" cite
+csys host 'POSIX.1 read: the read that failed.'
+expect_fail "citations: a shell::host predicate with a call its code does not name" "allowed_sys_err has no" cite
 # aud-F7: the `matches` spelling, and a close whose code only the body shows, found as a caller of a close helper
 cfresh; strip_cite '^pub fn demo_match'
 expect_fail "citations: a close code pinned by the matches spelling, no citation" "demo_match has no" cite
@@ -1823,6 +1833,36 @@ expect_fail "rfc-quantity: a call of a fn outside the scanned verus! blocks" "re
 fresh rfcq; qadd recv_stream.rs 'pub open spec fn dup(n: nat) -> bool { n > 0 }'; qadd tp.rs 'pub open spec fn dup(n: nat) -> bool { n > 0 }'
 sed -i 's/^    c == CRYPTO_BUFFER_EXCEEDED \&\& /&dup(len) \&\& /' "$qx/crypto_stream.rs"
 expect_fail "rfc-quantity: a callee name two modules define" "calls dup, which names 2 spec fns" rq
+# the system call's own standard as the reason, for start-up's roots alone
+qsys() {  # qsys <crate> <reason>: a predicate over one system call in <crate>'s host.rs, its one read vouched for by <reason>
+    fresh rfcq; mkdir -p "$tmp/rfcq/crates/$1/src"
+    printf 'use vstd::prelude::*;\n\nverus! {\n\npub open spec fn allowed_open_err(last: Call) -> bool {\n    last matches Call::Open { .. } // no Call::Bind\n}\n\n} // verus!\n' > "$tmp/rfcq/crates/$1/src/host.rs"
+    printf 'root\t%s::host::allowed_open_err\t-\nname\t%s::host::allowed_open_err\t%s::host::allowed_open_err\tlast\t%s\n' "$1" "$1" "$1" "$2" >> "$qal"
+    qredig
+}
+qsys shell "POSIX.1 open: the call that failed, with its result"
+expect_pass "rfc-quantity: a start-up predicate vouched for by its system call's standard" rqn
+qsys quic "POSIX.1 open: the call that failed, with its result"
+expect_fail "rfc-quantity: a system call's standard outside shell::host" "is a reason only for the roots of shell::host" rqn
+qsys shell "POSIX.1: the call that failed, with its result"
+expect_fail "rfc-quantity: a POSIX reason that names no call" "cites no \`RFC N §x\` and names no call" rqn
+qsys shell "POSIX.1 bind: the call that failed, with its result"
+expect_fail "rfc-quantity: a POSIX reason naming a call the predicate does not speak of (a comment does)" "names POSIX.1 bind, a call shell::host::allowed_open_err does not speak of" rqn
+qsys shell "Linux open(2): the call that failed, with its result"
+expect_fail "rfc-quantity: a Linux reason for a call POSIX.1 defines" "names Linux open, which is no call of SYS_CALLS" rqn
+qann() {  # qann <crate> <reason>: the same, by an annotation
+    qsys "$1" "$2"; sed -i '/\tlast\t/d' "$qal"
+    sed -i "s|// no Call::Bind|// rfc-quantity: last: $2|" "$tmp/rfcq/crates/$1/src/host.rs"; qredig
+}
+qann shell "POSIX.1 open: the call that failed, with its result"
+expect_pass "rfc-quantity: a start-up read annotated with its system call's standard" rqn
+qann quic "POSIX.1 open: the call that failed, with its result"
+expect_fail "rfc-quantity: an annotation with a system call's standard outside shell::host" "allowed_open_err reads \`last\`" rqn
+qann shell "POSIX.1 bind: the call that failed, with its result"
+expect_fail "rfc-quantity: an annotation naming a call the predicate does not speak of" "names POSIX.1 bind, a call shell::host::allowed_open_err does not speak of" rqn
+qsys shell "POSIX.1 open: the call that failed, with its result"
+sed -i 's/Call::Open/Call::Close/' "$tmp/rfcq/crates/shell/src/host.rs"
+expect_fail "rfc-quantity: a start-up predicate edited under its vouches" "re-review the vouches for shell::host::allowed_open_err" rqn
 fresh rfcq; sed -i 's/allowed_/permitted_/g' "$qx"/*.rs
 expect_fail "rfc-quantity: no predicate" "no allowed_*err spec fn found" rq
 fresh rfcq; rm "$qal"
@@ -2186,6 +2226,8 @@ expect_fail "mutants run: a misspelt test name" "test demo/acc:demo_eleven_is_er
 mrow m6 's/\tacc\tdemo\t/\tacc\tdemo2\t/'
 expect_fail "mutants run: a fn name that is not in the module" "D-kill.clean.json: a VIR error, or not a --verify-function run" mut m6 run D-kill
 
+# the run of record never takes an answer from a Z3 stand-in (tools/incr; its own tools/incr/selftest.sh is run by prepush.sh)
+expect_fail "verify.sh: a stand-in for Z3" "VERUS_Z3_PATH is set" env VERUS_Z3_PATH="$root/tools/incr/z3.py" "$root/scripts/verify.sh"
 # --no-cheating cannot ride on a cache: cargo verus does not fingerprint verus args, so after an unflagged build a bare
 # flagged `cargo verus focus` finds the crate fresh and checks nothing. Each flagged script cleans the crate first, so
 # after an unflagged build of a crate holding `assume(false)`, quick.sh, rlimit-seeds.sh, rlimit-gate.sh and mutants.sh
@@ -2196,6 +2238,7 @@ nc=$tmp/nc
 rm -rf "$nc"; mkdir -p "$nc/tools"
 cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.py" "$root/tools/rlseeds.py" "$root/tools/ratchet_walk.py" "$root/tools/verus-pin.txt" \
     "$nc/tools/"
+cp -r "$root/tools/incr" "$nc/tools/incr"  # quick.sh runs Verus under it
 : > "$nc/tools/rlimit-ceilings.txt"; printf '# fixture: no features\n' > "$nc/tools/verus-features.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
@@ -3256,32 +3299,21 @@ expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_d
 srfresh; printf 'verus! {\npub open spec fn rejected_id() -> bool { true }\n}\n' > "$tmp/sr/crates/h3/src/conn/zz.rs"
 expect_fail "sc_rel: a second spec fn of a copied name" "more than one spec fn rejected_id" sr
 
-# The other generators' --check modes (docs/rca/2026-12-09-generated-check-unwired.md): tls's budget-less twins, the QPACK
-# tables and their summaries, the P-256 group constants. Each tree passes; a hand edit of a generated block fails, and so
-# does a master edited without regenerating its twin, and a twin block whose master is gone.
+# The other generators' --check modes (docs/rca/2026-12-09-generated-check-unwired.md): the QPACK
+# tables and their summaries, the P-256 group constants. Each tree passes; a hand edit of a generated block fails.
 gnfresh() {
-    rm -rf "${tmp:?}/gn"; mkdir -p "$tmp/gn/tools" "$tmp/gn/scripts" "$tmp/gn/crates/tls" "$tmp/gn/crates/h3" "$tmp/gn/crates/crypto/src"
-    cp "$root/tools/tls_twin.py" "$tmp/gn/tools/"
+    rm -rf "${tmp:?}/gn"; mkdir -p "$tmp/gn/scripts" "$tmp/gn/crates/h3" "$tmp/gn/crates/crypto/src"
     cp "$root/scripts/gen_tables.py" "$root/scripts/gen_static_sum.py" "$root/scripts/static_sum.rs.in" \
         "$root/scripts/gen_p256_group.py" "$root/scripts/p256_pratt.json" "$tmp/gn/scripts/"
-    cp -r "$root/crates/tls/src" "$tmp/gn/crates/tls/"; cp -r "$root/crates/h3/src" "$root/crates/h3/rfc" "$tmp/gn/crates/h3/"
+    cp -r "$root/crates/h3/src" "$root/crates/h3/rfc" "$tmp/gn/crates/h3/"
     cp -r "$root/crates/crypto/src/p256_group" "$tmp/gn/crates/crypto/src/"
 }
-tw() { python3 -I "$tmp/gn/tools/tls_twin.py" --check; }
-gnfresh
-expect_pass "tls_twin: the tree's twins" tw
-awk '/^\/\/ ---- twin begin/{t=1} t && /^pub fn ser_ee\(/{print; print "    // hand edit"; next} {print}' "$tmp/gn/crates/tls/src/flight_s.rs" > "$tmp/gn/x" && mv "$tmp/gn/x" "$tmp/gn/crates/tls/src/flight_s.rs"
-expect_fail "tls_twin: a hand-edited twin" "the twin block is not what the master generates" tw
-gnfresh; sed -i 's/^\(pub fn ser_ee_b(.*\)$/\1\n    \/\/ master edited, twin not regenerated/' "$tmp/gn/crates/tls/src/flight_s.rs"
-expect_fail "tls_twin: a master edited without regenerating" "the twin block is not what the master generates" tw
-gnfresh; sed -i '/^\/\/ ---- twin-master begin/d' "$tmp/gn/crates/tls/src/flight_s.rs"
-expect_fail "tls_twin: a twin block with no master" "no master block" tw
 gt() { python3 -I "$tmp/gn/scripts/gen_tables.py" --check; }
 gs() { python3 -I "$tmp/gn/scripts/gen_static_sum.py" --check; }
 gnfresh
 expect_pass "gen_tables: the tree's QPACK tables" gt
 expect_pass "gen_static_sum: the tree's static-table summaries" gs
-sed -i 's/^#\[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))\]$/#[derive(Debug, PartialEq, Eq)]/' "$tmp/gn/crates/h3/src/qpack/static_table.rs"
+sed -i '$a // hand edit' "$tmp/gn/crates/h3/src/qpack/static_table.rs"
 expect_fail "gen_tables: a hand-edited static table" "static_table.rs is not what" gt
 gnfresh; sed -i '0,/af: false/s/af: false/af: true/' "$tmp/gn/crates/h3/src/qpack/static_sum.rs"
 expect_fail "gen_static_sum: a hand-edited summary" "static_sum.rs is not what" gs
@@ -3306,7 +3338,8 @@ expect_fail "gen_p256_group: a hand-edited constant file" "stale: " python3 -I "
 # into the fn's own local then branched on fails, a branch on the address of a buffer holding a secret passes, a secret
 # read back through a union as an enum then branched on fails, and the drop of an enum whose payload alone is secret
 # passes while one whose variant an excluded callee set from a secret fails in its drop glue, and a secret tag written
-# through the pointer a followed callee returned fails (docs/rca/2026-12-08-taint-kind-args-back.md), a secret byte
+# through the pointer a followed callee returned fails (docs/rca/2026-12-08-taint-kind-args-back.md), a secret or a secret
+# tag a `Drop` impl writes through a borrow it holds fails (docs/rca/2026-12-22-taint-drop-back.md), a secret byte
 # written into a union's byte field and read as its bool then branched on fails (docs/rca/2026-12-08-taint-pun-write.md),
 # a branch on a `verdict` root's accept bit beside its secret payload passes and fails without the entry
 # (crates/ctmir/src/taint_acc.rs), and a branch on a root's result variant passes when the root's arguments hold no
@@ -3411,6 +3444,10 @@ fresh taint; printf 'source ct_taint::drop_tag x  # demo\nexclude ct_taint::set_
 expect_fail "taint: a drop of an enum whose variant an excluded callee set from a secret" "fail unlisted ct_taint std::ptr::drop_glue::<std::option::Option<ct_taint::D>>" tf
 fresh taint; echo 'source ct_taint::back_tag x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret tag written through the pointer a followed callee returned" "fail unlisted ct_taint ct_taint::back_tag" tf
+fresh taint; echo 'source ct_taint::drop_orig n  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret a Drop impl originates and writes through the borrow it holds, then branched on" "fail unlisted ct_taint ct_taint::drop_orig" tf
+fresh taint; echo 'source ct_taint::drop_back x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret tag a Drop impl writes through the borrow it holds, then branched on" "fail unlisted ct_taint ct_taint::drop_back" tf
 fresh taint; echo 'source ct_taint::union_bool x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret byte written into a union's byte field and read as its bool, then branched on" "fail unlisted ct_taint ct_taint::union_bool" tf
 fresh taint; printf 'source ct_taint::acc_gate x  # demo\nverdict ct_taint::split  # demo\n' >> "$tmp/taint/taint.txt"

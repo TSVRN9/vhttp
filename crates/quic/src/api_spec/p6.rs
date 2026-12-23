@@ -1,6 +1,7 @@
 //! CONN-IF-2, Phase 6's interface (spec only): the recovery rows still open after QC-6b and QC6-CUT* (the old-path clause of RFC 9000 §9.4 is proved).
-//! - Active-path amp blocking (closed, P6-FILL): RFC 9002 §6.2.2.1's "no additional data can be sent" is read on the path a probe goes on (the
-//!   active path, where `probe_fits` and `room_spec` already look), not `hs_path` (`amp_blocked_on`).
+//! - Active-path amp blocking (closed, P6-FILL): RFC 9002 §6.2.2.1's "no additional data can be sent" is read on the path a
+//!   probe goes on (the active path, where `probe_fits` and `room_spec` already look), not `hs_path`, and for the space whose
+//!   PTO it is (`Connection::pto_blocked_spec`).
 //! - PATH_RESPONSE amplification (closed; ruling CONN-IF2-R4): owed PATH_RESPONSEs of a path leave in one datagram, so path-response
 //!   datagrams on a path never outnumber the datagrams received on it (`resp_ratio_ok`).
 //! - the RTT half of RFC 9000 §9.4: an RTT sample updates only the estimator of the path the acknowledged
@@ -20,22 +21,6 @@ use crate::sent::SentRecord;
 use crate::sent_store::rec_view;
 
 verus! {
-
-//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
-//# If
-//# no additional data can be sent, the server's PTO timer MUST NOT be
-//# armed until datagrams have been received from the client because
-//# packets sent on PTO count against the anti-amplification limit.
-/// RFC 9000 §8.1 blocks every send on path `q`: not validated and no budget left.
-pub open spec fn amp_blocked_on(ps: Paths, q: PathId) -> bool {
-    !(ps.state_spec(q) is Validated) && ps.budget_spec(q) == 0
-}
-
-/// The blocking `rec_due` reads (`Connection::amp_blocked_spec`'s body, P6-FILL):
-/// the active path, the one `poll_transmit` sends a probe on.
-pub open spec fn amp_blocked_active(v: SpecConn) -> bool {
-    amp_blocked_on(v.paths.paths, v.paths.paths.active_spec())
-}
 
 /// The datagrams received on a path: its amplification trace's `Recv` events (one per datagram, `AmpBudget::on_recv`).
 pub open spec fn recv_count(t: Seq<AmpEv>) -> nat

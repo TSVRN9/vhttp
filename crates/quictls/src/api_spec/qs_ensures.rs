@@ -37,6 +37,9 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_pump};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::h3s_ensures::{h3s_h3_told, h3s_talked};
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::h3s_start_ok;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -324,6 +327,20 @@ pub proof fn lemma_allowed_qs_feed_err_rejects(
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+//# Endpoints initiate the graceful shutdown of an HTTP/3 connection by sending a GOAWAY frame.
+/// The client knows that the server takes no more requests: the connection has left Open, or its started h3 closed it
+/// or sent a GOAWAY (or accepted the last request ID there is, `h3s_h3_told`).
+pub open spec fn qs_told(v: SpecQuicServer) -> bool {
+    !(v.v_conn_spec().v_phase_spec() is Open) || (v.h3s.started && h3s_h3_told(v.h3s.h3))
+}
+
+/// A told client stays told, and a connection that left Open stays so.
+pub open spec fn qs_told_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    &&& qs_told(a) ==> qs_told(b)
+    &&& b.v_conn_spec().v_phase_spec() is Open ==> a.v_conn_spec().v_phase_spec() is Open
+}
+
 /// `QuicServer::accept`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
 /// cost. Stand-in for T12's `accept_ensures` (the split's f_ensures replaces it with no change of meaning).
 pub open spec fn qs_ensures_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, local_tp: TransportParams, a0: Seq<AppEvent>, a1: Seq<AppEvent>, res0: Option<SpecQuicServer>) -> bool {
@@ -375,6 +392,8 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
         Level::Initial, now, r, false, max, true, wi, bi))
     // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
+    // The TLS glue moves the connection alone: h3, its queue and its history are as they were.
+    &&& h3s_conn_only(old.h3s, new.h3s)
 }
 
 /// `QuicServer::refeed`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -393,6 +412,18 @@ pub open spec fn qs_ensures_refeed(old: SpecQuicServer, new: SpecQuicServer, d: 
         })
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
+//# As QUIC provides alternative mechanisms for connection termination and
+//# the TLS connection is only closed if an error is encountered, a QUIC
+//# endpoint MUST treat any alert from TLS as if it were at the "fatal"
+//# level.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6.2
+//# Upon transmission or receipt of a fatal alert message, both parties
+//# MUST immediately close the connection.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6.2
+//# The phrases "terminate the connection with an X alert" and "abort the
+//# handshake with an X alert" mean that the implementation MUST send
+//# alert X if it sends any alert.
 /// `QuicServer::feed`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
 /// cost. Stand-in for T12's `feed_ensures` (the split's f_ensures replaces it with no change of meaning).
 /// The witness `w`, `wb`: the server after the read and the bytes read, which the acceptance clause names (QT-2).
@@ -433,6 +464,8 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
     &&& wb == v_crypto_read_bytes(old.v_conn_spec(), level_kind(l), wb.len())
     // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
+    // The TLS glue moves the connection alone: h3, its queue and its history are as they were.
+    &&& h3s_conn_only(old.h3s, new.h3s)
 }
 
 /// `QuicServer::settle`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -469,6 +502,8 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
     &&& old.v_has_backlog_spec() ==> new.v_backlog_measure() < old.v_backlog_measure()
     // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
+    // What h3 wrote on its own is the answer the stream's bytes ask for.
+    &&& h3s_talked(old.h3s.emitted, old.h3s.heard, new.h3s.emitted, new.h3s.heard)
 }
 
 /// `QuicServer::transmit`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -531,6 +566,12 @@ pub open spec fn qs_ensures_on_reset_candidate(old: SpecQuicServer, new: SpecQui
     &&& new.v_one_rtt_forgotten()
     &&& app_grew(a0, a1)
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
+    // Open never comes back, and a client told of the shutdown stays told.
+    &&& qs_told_kept(old, new)
+    // A connection it ended silently had nowhere to send.
+    &&& quic::conn::conn_rx_ended(old.h3s.conn, new.h3s.conn)
+    // What h3 wrote on its own is the answer the stream's bytes ask for.
+    &&& h3s_talked(old.h3s.emitted, old.h3s.heard, new.h3s.emitted, new.h3s.heard)
 }
 
 /// `QuicServer::send_response`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

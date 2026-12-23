@@ -36,8 +36,6 @@ std::array::<impl [_; _]>::as_slice	crypto h3 loader quic shell tls	vstd: the sa
 std::array::<impl std::ops::Index<std::ops::Range<usize>> for [_; _]>::index	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::array::<impl std::ops::IndexMut<std::ops::Range<usize>> for [_; _]>::index_mut	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::boxed::Box::new	byteq h3 quic shell	vstd assume_specification: a box holding the value
-std::boxed::Box::new_uninit	loader	vstd assume_specification: a box holding the value
-std::boxed::box_assume_init_into_vec_unsafe	loader	TODO
 std::convert::num::<impl std::convert::TryFrom<u128> for u64>::try_from	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::env::args_os	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::ffi::OsString::into_encoded_bytes	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
@@ -83,16 +81,16 @@ std::time::Instant::elapsed	os	the OS adapter: no spec, crates/os is reviewed by
 std::time::Instant::now	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::vec::Vec::as_mut_slice	loader	vstd assume_specification: the same elements, no copy
 std::vec::Vec::as_slice	byteq crypto h3 loader quic quictls shell tls	vstd assume_specification: the same elements, no copy
+std::vec::Vec::extend_from_slice	byteq	vstd assume_specification: the slice's elements appended
 std::vec::Vec::len	byteq crypto h3 loader quic quictls shell tls	vstd assume_specification: the sequence operation of that name
 std::vec::Vec::new	byteq h3 loader os quic quictls shell tls	vstd assume_specification: the empty vector
 std::vec::Vec::pop	byteq quic	vstd assume_specification: the sequence operation of that name
 std::vec::Vec::push	byteq crypto loader quic shell tls wire	vstd assume_specification: the sequence operation of that name
-std::vec::Vec::remove	quic	TODO
 std::vec::Vec::truncate	byteq h3 quic	vstd assume_specification: the prefix of that length
 std::vec::Vec::with_capacity	byteq crypto loader quic shell	vstd assume_specification: the empty vector
 std::vec::from_elem	byteq crypto h3 loader quic shell tls	vstd assume_specification: n copies of a value; for bytes, one zeroed allocation
-vstd::array::array_as_slice	shell	vstd: the same elements, no copy
 vstd::pervasive::unreached	byteq quic	vstd external_body with `requires false`: never called
 vstd::prelude::Ghost::assume_new_fallback	byteq crypto h3 loader quic quictls shell tls wire	vstd: erased; a no-op returning a zero-sized value
 vstd::prelude::Tracked::assume_new_fallback	byteq h3 quic quictls shell tls wire	vstd: erased; a no-op returning a zero-sized value
 vstd::slice::slice_subrange	byteq crypto h3 loader quic quictls shell tls	vstd external_body: the subslice, for ordered bounds inside the slice
+vstd::slice::slice_to_vec	byteq	vstd external_body: std's to_vec, the same elements

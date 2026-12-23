@@ -29,9 +29,9 @@ none h3::qpack::field_section::decode_string CalleeNone
 none h3::qpack::field_section::scan_string CalleeNone
 none h3::qpack::huffman::huffman_decode NotCounted
 none quic::ack::parse_ack Unsupported
-none quic::frame::parse_frame Unresolved
-none quic::frame::parse_frame_body Unresolved
-none quic::frame::parse_frame_fields Unresolved
-none quic::frame::parse_new_connection_id Unresolved
-none quic::frame::parse_path Unresolved
+none quic::frame::parse_frame Unsupported
+none quic::frame::parse_frame_body Unsupported
+none quic::frame::parse_frame_fields MirNotTyped
+none quic::frame::parse_new_connection_id MirNotTyped
+none quic::frame::parse_path MirNotTyped
 none quic::payload::parse_payload Unsupported

@@ -573,30 +573,6 @@ proof fn lemma_allowed_ch_err_rejects(body: Seq<u8>)
 {
 }
 
-/// Facts about an accepted ClientHello that the serializers' preconditions and negotiation
-/// rely on.
-pub proof fn lemma_client_hello_ok(body: Seq<u8>)
-    requires
-        rfc_client_hello(body) is Ok,
-    ensures
-        ({
-            let s = rfc_client_hello(body)->Ok_0;
-            &&& s.legacy_session_id.len() == 0
-            &&& s.versions.contains(TLS13)
-            &&& s.random.len() == 32
-            &&& s.key_shares matches Some(ks) ==> forall|i: int|
-                0 <= i < ks.len() ==> 1 <= #[trigger] ks[i].key_exchange.len() <= 0xffff
-        }),
-{
-    let f = rfc_ch_fields(body).unwrap();
-    let ks = spec_find(rfc_ch_exts(f), EXT_KEY_SHARE);
-    if let Some(d) = ks {
-        if let Some(c) = rfc_vec_exact(d, 0, 0xffff) {
-            lemma_key_share_list_lens(c);
-        }
-    }
-}
-
 // =============================================================================
 // Exec
 // =============================================================================
@@ -724,6 +700,29 @@ pub(crate) fn has_u16(v: &Vec<u16>, t: u16) -> (r: bool)
     false
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2.1
+//# TLS 1.3 servers MUST be able to process ClientHello messages that
+//# include it, as it MAY be sent by clients that wish to use it in
+//# earlier protocol versions.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-9.3
+//# For this to work, implementations MUST correctly handle extensible
+//# fields:
+//= https://www.rfc-editor.org/rfc/rfc8446#section-9.3
+//# - A server receiving a ClientHello MUST correctly ignore all
+//# unrecognized cipher suites, extensions, and other parameters.
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.2
+//# If the "supported_versions" extension is present, the server MUST
+//# negotiate using that extension as described in Section 4.2.1.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
+//# - "supported_versions" is REQUIRED for all ClientHello, ServerHello,
+//# and HelloRetryRequest messages.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
+//# - "signature_algorithms" is REQUIRED for certificate authentication.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
+//# - "supported_groups" is REQUIRED for ClientHello messages using DHE or
+//# ECDHE key exchange.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
+//# - "key_share" is REQUIRED for DHE or ECDHE key exchange.
 /// `body` is the ClientHello after its 4-byte handshake header.
 pub fn parse_client_hello(body: &[u8]) -> (r: Result<ClientHello, u64>)
     ensures

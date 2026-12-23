@@ -20,6 +20,8 @@ use quic::api::p10a::AdmissionApi;
 use loader::load::names::Names;
 #[cfg(verus_keep_ghost)]  // the bound of T7's sum
 use loader::load::names::NAMES_MEM;
+#[cfg(verus_keep_ghost)]
+use tls::config::CFG_MEM;
 use quic::api::route::RouteApi;
 #[allow(unused_imports)]
 use quic::datagram::PathId;
@@ -43,6 +45,10 @@ pub struct SlotG<S> {
     pub hshake: bool,
 }
 
+/// T7: a slot of the table, its connection's inline fields included (rustc checks it at the shipped types,
+/// qsg_needs.rs): the table is made whole at boot, so an empty slot takes as much.
+pub const SLOT_BYTES: usize = 16384;
+
 pub struct UnitsG<'a, S, R> {
     pub cfg: &'a ServerConfig,
     pub tp: TransportParams,
@@ -57,6 +63,8 @@ pub struct UnitsG<'a, S, R> {
     pub adm: RetryKey,
     /// The certificate's names (RFC 9110 §7.4): what a request's authority must be one of.
     pub names: Names,
+    /// The server is stopping: no connection is accepted (`Ev::Stop`).
+    pub stop: bool,
     pub v: Ghost<SpecServer>,
 }
 
@@ -237,6 +245,29 @@ pub proof fn lemma_ring(v0: Seq<ConnId>, i0: Seq<u32>, i1: Seq<u32>, c: u32, pop
     }
 }
 
+/// `lemma_ring`'s ring, as the schedule reads it (`fair`).
+pub proof fn lemma_ring_popped(i0: Seq<u32>, i1: Seq<u32>, c: u32, popped: bool)
+    requires
+        popped ==> i0.len() > 0 && i0[0] == c,
+        i1 == (if popped { i0.drop_first() } else { i0 }) || i1 == (if popped { i0.drop_first() } else { i0 }).push(c),
+    ensures
+        popped ==> crate::fair::ring_popped(ring_view(i0), ring_view(i1), c as u64),
+        !popped ==> crate::fair::ring_grew(ring_view(i0), ring_view(i1)),
+{
+    let m = if popped { i0.drop_first() } else { i0 };
+    if popped {
+        assert(ring_view(m) =~= ring_view(i0).drop_first());
+    }
+    assert(ring_view(m.push(c)) =~= ring_view(m).push(c as u64));
+    reveal(crate::fair::ring_grew);
+}
+
+/// The server's own transport parameters are ones a connection can run with: none is refused for them.
+#[verifier::opaque]
+pub open spec fn own_tp_ok(tp: TransportParams) -> bool {
+    quic::handshake::local_tp_ok(tp@)
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// The slots and the view's: every slot but `hole` present exactly where the view has it, with its view; `hole`
     /// (a slot taken out for a call) in the view and empty in the table.
@@ -281,7 +312,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.cfg.wf()
         &&& self.cfg@ == self.v@.cfg.chains
         &&& self.names_ok()
+        &&& self.cfg.mem_len() <= CFG_MEM
         &&& self.tp == self.v@.cfg.params
+        &&& quic::tp::tp_cids_ok(self.tp@)
+        &&& own_tp_ok(self.tp)
         &&& self.adm.key() == self.v@.cfg.retry_key
         &&& self.v@.slots.dom().finite()
         &&& self.hs == handshakes(self.v@).len()
@@ -293,6 +327,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     pub open spec fn names_ok(&self) -> bool {
         &&& self.names.wf()
         &&& self.names@ == cert_names(self.v@.cfg)
+        &&& self.stop == self.v@.stop
         &&& self.names.mem() <= NAMES_MEM
     }
 
@@ -305,11 +340,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& timers_armed(self.v@)
     }
 
-    /// T7: the route table, the timer index and the two rings (their `mem_len`, by capacity), `recv`'s buffer (held by
-    /// `Server`), and the certificate's names.
+    /// T7: the slot table, the route table, the timer index and the two rings (their `mem_len`, by capacity), our transport
+    /// parameters' buffers, `recv`'s buffer (held by `Server`), and the certificate's names and the loaded
+    /// configuration (the operator's chains and keys, `cfg`).
     pub open spec fn tables_mem_spec(&self) -> nat {
-        self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5 + MAX_RECV as nat
-            + self.names.mem()
+        self.slots@.len() * (SLOT_BYTES as nat) + self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5
+            + self.tp.mem_len() + MAX_RECV as nat + self.names.mem() + self.cfg.mem_len()
     }
 
     /// The state after a unit on slot `c` (`z`, from `a`): the slot table changed at `c` alone (`x` there), every
@@ -324,8 +360,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             units_frame(a.v@, z.v@, Some(c)),
             z.cfg == a.cfg,
             z.names == a.names,
+            z.stop == a.stop,
             z.tp == a.tp && z.adm == a.adm,
             z.v@.cfg == a.v@.cfg,
+            z.v@.stop == a.v@.stop,
             z.v@.slots.dom().finite(),
             z.v@.size == z.v@.slots.dom().len(),
             units_inv(z.v@),

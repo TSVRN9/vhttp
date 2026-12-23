@@ -62,7 +62,7 @@ pub proof fn lemma_min_nodes<V>(t: avl::Tree<V>)
     }
 }
 
-/// The map's height bound: 10, since `min_nodes(11)` = 232 exceeds `max_entries()` = 203.
+/// The map's height bound: 10, since `min_nodes(11)` = 232 exceeds `max_entries()` = 111.
 pub open spec fn map_ht() -> nat {
     10
 }
@@ -76,7 +76,7 @@ pub proof fn lemma_map_ht<V>(t: avl::Tree<V>)
         avl::ht(t) <= map_ht(),
 {
     lemma_min_nodes(t);
-    assert(max_entries() == 203) by (compute_only);
+    assert(max_entries() == 111) by (compute_only);
     assert(min_nodes(11) == 232) by (compute_only);
     if avl::ht(t) > 10 {
         lemma_min_nodes_mono(11, avl::ht(t));
@@ -519,10 +519,10 @@ proof fn lemma_res_max(n: nat)
         n * res_max() <= u64::MAX,
 {
     assert(res_max() == 3_221_225_472) by (compute_only);
-    assert(max_entries() == 203) by (compute_only);
-    assert(n * res_max() <= 204 * 3_221_225_472) by (nonlinear_arith)
+    assert(max_entries() == 111) by (compute_only);
+    assert(n * res_max() <= 112 * 3_221_225_472) by (nonlinear_arith)
         requires
-            n <= 204,
+            n <= 112,
             res_max() == 3_221_225_472,
     ;
 }
@@ -745,7 +745,7 @@ impl EntryMap {
     {
         proof {
             self.lemma_ix_ht();
-            assert(max_entries() == 203) by (compute_only);
+            assert(max_entries() == 111) by (compute_only);
         }
         if kind == 0 {
             ix_ge_b(&self.ctl, c, Tracked(bud))
@@ -810,7 +810,7 @@ impl EntryMap {
         lemma_map_ht(self.t);
         lemma2_to64();
         lemma2_to64_rest();
-        assert(max_entries() == 203) by (compute_only);
+        assert(max_entries() == 111) by (compute_only);
     }
 
     /// The pending sets' heights within the map's (each holds at most one key per entry).
@@ -1531,7 +1531,7 @@ impl EntryMap {
                     avl::ht(r) <= map_ht(),
                     emap_ht1() == map_ht() + 1,
             ;
-            assert(max_entries() == 203) by (compute_only);
+            assert(max_entries() == 111) by (compute_only);
         }
         // ruling POLLC-R1: each pending set drops a key, so it keeps within one per entry left.
         let Ghost(c1) = ix_drop1(&mut self.ctl);
@@ -2052,7 +2052,7 @@ impl EntryMap {
                     avl::ht(r) <= map_ht(),
                     emap_ht1() == map_ht() + 1,
             ;
-            assert(max_entries() == 203) by (compute_only);
+            assert(max_entries() == 111) by (compute_only);
             assert(c_rm_root() == avl::c_join2() * emap_ht1() + 3 * (avl::c_pop() * emap_ht1())) by (compute_only);
         }
         let t2 = avl::join2_b(l, r, Tracked(bud));

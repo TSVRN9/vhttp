@@ -5,7 +5,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::theorem::{initial_od, shell_moved, shell_sent};
+use crate::theorem::{part_step, initial_od, shell_moved, shell_sent};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::needs::{issues_from, part_ranges, qlog, rand_ranges};
 #[allow(unused_imports)]
@@ -111,7 +111,7 @@ pub proof fn lemma_qsg_paths(old: SpecQuicServer, new: SpecQuicServer, path: Pat
     }
 }
 
-/// `shell_moved`'s four relations keep `qs_paths`.
+/// `shell_moved`'s three relations keep `qs_paths`.
 proof fn lemma_qsg_paths_moved(old: SpecQuicServer, new: SpecQuicServer)
     requires
         shell_moved(old, new),
@@ -128,10 +128,6 @@ proof fn lemma_qsg_paths_moved(old: SpecQuicServer, new: SpecQuicServer)
         let (id, resp, fin, ev, r) = choose|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>,
             r: Result<(), quic::h3_server_api::SendError>| #[trigger] respond_step(old, id, resp, fin, new, ev, r);
         lemma_paths_shell(old, new, Seq::empty(), id, resp, Seq::empty(), fin, ev, r, Ok(0));
-    } else {
-        let (id, data, fin, ev, r) = choose|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>,
-            r: Result<usize, quic::h3_server_api::SendError>| #[trigger] send_body_step(old, id, data, fin, new, ev, r);
-        lemma_paths_shell(old, new, Seq::empty(), id, arbitrary(), data, fin, ev, Ok(()), r);
     }
 }
 
@@ -169,7 +165,32 @@ pub proof fn lemma_qsg_issues(
     quictls::api::lemma_issues(old, new, d, path, now, r, rand, ev, prog, tp, p, o);
 }
 
+/// `QsNeeds::lemma_part` at `QuicServerG`, by quictls's lemmas.
+pub proof fn lemma_qsg_part(old: SpecQuicServer, new: SpecQuicServer, end: bool, now: u64)
+    requires
+        part_step(old, end, now, new),
+    ensures
+        qs_paths(new).subset_of(qs_paths(old)),
+        issues_from(qlog(old), qlog(new), Seq::empty()),
+        quictls::api::qs_routed(new) == quictls::api::qs_routed(old),
+        quictls::api::qs_clean(new) == quictls::api::qs_clean(old),
+{
+    let ev = arbitrary::<Seq<AppEvent>>();
+    quictls::api::lemma_issues(old, new, arbitrary(), arbitrary(), now, arbitrary(), arbitrary(), ev, arbitrary(), arbitrary(),
+        arbitrary(), arbitrary());
+    quictls::api::lemma_routed(old, new, arbitrary(), arbitrary(), arbitrary(), now, arbitrary(), arbitrary(), ev, arbitrary(),
+        arbitrary(), arbitrary(), arbitrary());
+    lemma_paths_shell(old, new, arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), ev, arbitrary(),
+        arbitrary());
+}
+
 impl<'a> QsNeeds<'a> for Shipped<'a> {
+    proof fn lemma_part(old: SpecQuicServer, new: SpecQuicServer, end: bool, now: u64) {
+        if part_step(old, end, now, new) {
+            lemma_qsg_part(old, new, end, now);
+        }
+    }
+
     open spec fn qs_paths(v: SpecQuicServer) -> Set<PathId> {
         qs_paths(v)
     }
@@ -223,3 +244,5 @@ impl<'a> QsNeeds<'a> for Shipped<'a> {
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<Option<super::state::SlotG<Shipped<'static>>>>() <= super::state::SLOT_BYTES);

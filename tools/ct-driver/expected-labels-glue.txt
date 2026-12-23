@@ -87,7 +87,6 @@ quictls checked tls::label_block::label_block secret= ret=p
 quictls checked tls::transcript::put_len secret=b ret=p
 quictls checked tls::transcript::words_be secret=h ret=s
 quictls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
-quic checked byteq::vecs::extend secret=out,s ret=p
 quic checked byteq::vecs::to_vec secret=s ret=s
 quic checked byteq::wipe::wipe16 secret=a ret=p
 quic checked byteq::wipe::wipe176 secret=a ret=p
@@ -139,7 +138,6 @@ quic checked quic::pn::pn_fits secret=full,acked,la ret=s
 quic checked quic::pn::read_pn_masked secret=b,pn_len ret=s
 quic checked quic::route::ct_eq_token secret=a,b ret=s
 quic checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
-loader checked byteq::vecs::extend secret=out,s ret=p
 loader checked byteq::vecs::to_vec secret=s ret=s
 loader checked byteq::wipe::wipe_prefix secret=v ret=p
 loader checked crypto::bignum::addmul secret=t,a,b ret=p

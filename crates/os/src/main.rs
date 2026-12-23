@@ -1,14 +1,4 @@
-//! The shipped binary (CUTOVER, design §7.1): `start` boots the verified `Server` over the shipped units, then
-//! `shell::run` turns it forever. Everything past `start` is verified code.
-use shell::units_g::qsg_needs::ShippedUnits;
-
+//! The shipped binary: `shell::host::program` over the system calls. Its result is the exit code.
 fn main() {
-    let mut cfg = None;
-    match os::start::<ShippedUnits<'_>>(&mut cfg) {
-        Ok((s, mut io)) => shell::run(s, &mut io),
-        Err(e) => {
-            eprintln!("server: {e}");
-            std::process::exit(1)
-        },
-    }
+    std::process::exit(shell::host::program(os::Os).0)
 }

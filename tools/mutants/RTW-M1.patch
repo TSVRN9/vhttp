@@ -1,8 +1,8 @@
 diff --git a/crates/shell/src/units_g/dgram.rs b/crates/shell/src/units_g/dgram.rs
-index 72d91e4a..d04629a4 100644
+index 0b04003d3..fa04aa638 100644
 --- a/crates/shell/src/units_g/dgram.rs
 +++ b/crates/shell/src/units_g/dgram.rs
-@@ -161,7 +161,7 @@ fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
+@@ -175,7 +175,7 @@ fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
          assert(live == v0.slots.dom().len());
          assert(addr@ == from.b@);
      }
@@ -10,4 +10,4 @@ index 72d91e4a..d04629a4 100644
 +    (Admission::New, Token::NotOurs)
  }
  
- impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+ /// The free list `f0` less its head `c`: exactly the slots neither taken nor `c`.

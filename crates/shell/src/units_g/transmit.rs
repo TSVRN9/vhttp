@@ -45,6 +45,12 @@ use quictls::api::hs_dl_kept;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
+#[cfg(verus_keep_ghost)]
+use crate::wire::{got_of, sent_of};
+
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::io::kept;
+
 verus! {
 
 /// One more send recorded.
@@ -105,6 +111,35 @@ proof fn lemma_sent_push_last(
     }
 }
 
+/// A transmit unit's budget covers its polls whatever it sends.
+proof fn lemma_x_transmit(d: nat, n: nat)
+    ensures
+        MAX_POLLS as nat * x_unit(n) <= x_transmit(d, n),
+        d >= 1 ==> MAX_POLLS as nat * x_unit(n) + SHELL_OPS <= x_transmit(d, n),
+{
+    lemma_turn_values();
+    assert(c_turn_byte() * d >= c_turn_byte() * (if d >= 1 { 1nat } else { 0nat })) by (nonlinear_arith);
+}
+
+/// `transmit_polls`' `k` sends and the call that found nothing to send, opaque: `transmit_unit` only hands them to
+/// `lemma_sends`, and carrying the quantifier through its body cost it the rlimit.
+#[verifier::opaque]
+spec fn polled(
+    s0: SpecSlot,
+    n0: int,
+    now: u64,
+    k: int,
+    chain: Seq<SpecQuicServer>,
+    paths: Seq<PathId>,
+    h: Seq<Ev>,
+) -> bool {
+    &&& chain.len() == k + 2
+    &&& paths.len() == k
+    &&& chain[0] == s0.q
+    &&& transmit_step(chain[k], now, chain[k + 1], None, Seq::empty())
+    &&& forall|i: int| 0 <= i < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, i)
+}
+
 /// The transmit unit's sends as `sends_chain`.
 proof fn lemma_sends(
     v0: SpecServer,
@@ -117,17 +152,16 @@ proof fn lemma_sends(
 )
     requires
         w.hist.len() == v0.hist.len() + k,
-        chain.len() == k + 2,
-        paths.len() == k,
-        chain[0] == v0.slots[slot].q,
+        polled(v0.slots[slot], v0.hist.len() as int, now, k, chain, paths, w.hist),
         chain.last() == w.slots[slot].q,
-        forall|i: int| 0 <= i < k ==> #[trigger] sent_at(w.hist, v0.hist.len() as int, v0.slots[slot], now, paths, chain, i),
-        chain[k + 1] == chain[k] || transmit_step(chain[k], now, chain[k + 1], None, Seq::empty()),
         w.slots[slot].addrs == v0.slots[slot].addrs,
         w.slots[slot].started == v0.slots[slot].started,
+        w.slots.contains_key(slot),
     ensures
         sends_chain(v0, slot, now, w, chain, paths),
+        polled_out(slot, now, w),
 {
+    reveal(polled);
     let k2 = w.hist.len() - v0.hist.len();
     assert(k2 == k);
     assert(chain.len() == k2 + 2 && paths.len() == k2);
@@ -135,6 +169,7 @@ proof fn lemma_sends(
     assert(chain[k2 + 1] == chain[k2] || transmit_step(chain[k2], now, chain[k2 + 1], None, Seq::empty()));
     assert(w.slots[slot].addrs == v0.slots[slot].addrs);
     assert(w.slots[slot].started == v0.slots[slot].started);
+    assert(transmit_step(chain[k], now, w.slots[slot].q, None, Seq::empty()));
 }
 
 /// The datagrams `q`'s connection may still send before it needs an input.
@@ -232,11 +267,17 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).v@.slots.contains_key(slot),
             old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).v@.size),
         ensures
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
+                final(self).v@.hist,
+            ),
             final(self).inv(),
             sent_ok(old(self).v@, slot, now, final(self).v@),
             polled_out(slot, now, final(self).v@),
             admitted_ok(old(self).v@, final(self).v@),
             unit_frame(old(self).v@, final(self).v@, Some(slot)),
+            crate::fair::ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             sent_later(old(self).v@, slot, now, final(self).v@),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).v@, final(self).v@), old(self).v@.size),
     {
@@ -246,13 +287,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost n = v0.size;
         let c = slot as usize;
         proof {
-            lemma_turn_values();
-            assert(b0 >= MAX_POLLS as nat * x_unit(n) + SHELL_OPS) by (nonlinear_arith)
-                requires
-                    c_turn_byte() == 0x800_0000,
-                    MAX_POLLS == 1024 && MAX_DATAGRAM == 1200 && SHELL_OPS == 0x100,
-                    b0 >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, n),
-            ;
+            lemma_x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, n);
         }
         let tmp = self.take_slot(c, Tracked(b));
         let mut g = match tmp {
@@ -269,17 +304,77 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_slot_no_adds::<S>(v0, slot);
         }
         let (k, Ghost(chain), Ghost(paths), Ghost(h)) = Self::transmit_polls(&mut g, now, io, Ghost(s0), Ghost(v0.hist), Ghost(n), Tracked(b));
+        self.transmit_close(slot, g, now, Ghost(a), Ghost(k as nat), Ghost(chain), Ghost(paths), Ghost(h), Tracked(b));
+        proof {
+            lemma_tx_room((k + 1) as nat, n);
+            lemma_x_transmit(sent_since(v0, self.v@), n);
+        }
+    }
+
+    /// The end of a transmit unit (split from `transmit_unit` for the rlimit): `g`, out of the table since `a`, has made
+    /// its `k` sends (`polled`); its bookkeeping (`settle`) and its return to the table.
+    #[verifier::spinoff_prover]
+    fn transmit_close(
+        &mut self,
+        slot: ConnId,
+        g: SlotG<S>,
+        now: u64,
+        Ghost(a): Ghost<Self>,
+        Ghost(k): Ghost<nat>,
+        Ghost(chain): Ghost<Seq<SpecQuicServer>>,
+        Ghost(paths): Ghost<Seq<PathId>>,
+        Ghost(h): Ghost<Seq<Ev>>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            a.inv(),
+            a.v@.slots.contains_key(slot),
+            old(self).slots@ == a.slots@.update(slot as int, None),
+            old(self).cfg == a.cfg && old(self).tp == a.tp && old(self).names == a.names && old(self).adm == a.adm,
+            old(self).free == a.free && old(self).route == a.route && old(self).timers == a.timers,
+            old(self).backlog == a.backlog && old(self).hs == a.hs && old(self).v == a.v,
+            old(self).handler == a.handler,
+            a.slots@[slot as int] matches Some(g0) && g.addrs == g0.addrs && g.hshake == g0.hshake,
+            g.q.wf(),
+            S::cid_routed(g.q.view()) == S::cid_routed(a.v@.slots[slot].q),
+            S::cid_clean(g.q.view()) == S::cid_clean(a.v@.slots[slot].q),
+            no_adds(qlog(g.q.view())),
+            hs_dl_kept(a.v@.slots[slot].q, g.q.view()),
+            S::qs_paths(g.q.view()).subset_of(S::qs_paths(a.v@.slots[slot].q)),
+            now < u64::MAX && ready(a.v@.slots[slot].q, now) ==> ready(g.q.view(), now),
+            g.q.view().v_conn_spec().v_acks_later(now),
+            k < MAX_POLLS,
+            polled(a.v@.slots[slot], a.v@.hist.len() as int, now, k as int, chain, paths, h),
+            chain.last() == g.q.view(),
+            h.len() == a.v@.hist.len() + k,
+            h.take(a.v@.hist.len() as int) == a.v@.hist,
+            old(b).n() >= 4 * x_q(0) + x_tm() + 1,
+        ensures
+            final(self).inv(),
+            sent_ok(a.v@, slot, now, final(self).v@),
+            polled_out(slot, now, final(self).v@),
+            admitted_ok(a.v@, final(self).v@),
+            unit_frame(a.v@, final(self).v@, Some(slot)),
+            sent_later(a.v@, slot, now, final(self).v@),
+            old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
+    {
+        let mut g = g;
+        let ghost v0 = a.v@;
+        let ghost s0 = v0.slots[slot];
+        let c = slot as usize;
         let ghost q1 = g.q.view();
         let ghost i1 = self.backlog.items();
         let ghost gh0 = g.hshake;
         proof {
-            lemma_tx_room((k + 1) as nat, n);
-            lemma_turn_values();
-            a.timers.lemma_count_cap();
+            assert(a.timers.count() <= a.timers.cap()) by {
+                a.timers.lemma_count_cap();
+            }
             assert(g.hshake == handshakes(v0).contains(slot));
         }
         proof {
-            super::impl_units::lemma_hs_cap(a.v@);
+            assert(handshakes(a.v@).len() <= MAX_CONNS) by {
+                super::impl_units::lemma_hs_cap(a.v@);
+            }
         }
         settle(&mut g, &mut self.timers, &mut self.backlog, &mut self.hs, c as u32, Tracked(b));
         proof {
@@ -298,10 +393,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         self.set_slot(c, Some(g), Tracked(b));
         self.v = Ghost(w);
         proof {
+            lemma_ring_popped(i1, self.backlog.items(), c as u32, false);
             assert(self.slots@ =~= a.slots@.update(slot as int, x));
             lemma_slot_hs(v0, slot, g_q);
             lemma_sends(v0, slot, now, self.v@, chain, paths, k as int);
-            assert(transmit_step(chain[k as int], now, self.v@.slots[slot].q, None, Seq::empty()));
             self.lemma_transmit_end(a, slot, x, chain, paths, now, k as nat, i1, gh0);
         }
     }
@@ -325,6 +420,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             no_adds(qlog(s0.q)),
             old(b).n() >= MAX_POLLS as nat * x_unit(n),
         ensures
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(h0) ==> final(io).seen().sent == sent_of(
+                r.3@,
+            ),
             final(g).q.wf(),
             final(g).addrs == old(g).addrs,
             final(g).hshake == old(g).hshake,
@@ -337,11 +437,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             // the timers later than `now` stay so, and the last call leaves the ACK timers later too.
             now < u64::MAX && ready(s0.q, now) ==> ready(final(g).q.view(), now),
             final(g).q.view().v_conn_spec().v_acks_later(now),
-            r.1@.len() == r.0 + 2 && r.2@.len() == r.0,
-            r.1@[0] == s0.q && r.1@.last() == final(g).q.view(),
-            transmit_step(r.1@[r.0 as int], now, r.1@[r.0 + 1], None, Seq::empty()),
+            polled(s0, h0.len() as int, now, r.0 as int, r.1@, r.2@, r.3@),
+            r.1@.last() == final(g).q.view(),
             r.3@.len() == h0.len() + r.0 && r.3@.take(h0.len() as int) == h0,
-            forall|i: int| 0 <= i < r.0 ==> #[trigger] sent_at(r.3@, h0.len() as int, s0, now, r.2@, r.1@, i),
             old(b).n() - final(b).n() <= (r.0 + 1) * x_q(MAX_DATAGRAM as nat),
     {
         let ghost mut chain = seq![g.q.view()];
@@ -357,6 +455,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         while !done
             invariant
+                kept(*old(io), *io),
+                io.seen().only_sent(old(io).seen()),
+                old(io).seen().sent == sent_of(h0) ==> io.seen().sent == sent_of(h),
                 g.q.wf(),
                 g.addrs == old(g).addrs,
                 g.hshake == old(g).hshake,
@@ -437,6 +538,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                         assert(h.push(e).take(n0) =~= h0) by {
                             assert(h.take(n0) == h0);
                         }
+                        crate::wire::lemma_sent_push(h, e);
                         h = h.push(e);
                         chain = chain.push(g.q.view());
                         paths = paths.push(p);
@@ -450,6 +552,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_sent_push_last(h, n0, s0, now, paths, chain, g.q.view(), k as int);
             assert(transmit_step(c2[k as int], now, c2[k + 1], None, Seq::empty()));
             chain = c2;
+            reveal(polled);
         }
         (k, Ghost(chain), Ghost(paths), Ghost(h))
     }
@@ -470,7 +573,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             a.inv(),
             a.v@.slots.contains_key(slot),
             self.slots@ == a.slots@.update(slot as int, x),
-            self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm,
+            self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.tp == a.tp && self.adm == a.adm,
             self.route == a.route,
             self.free == a.free,
             x matches Some(g) && slot_base(g, self.v@.slots[slot]) && g.hshake == !self.v@.slots[slot].q.v_conn_spec().v_live(
@@ -498,7 +601,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.backlog.wf() && self.backlog.cap() == MAX_CONNS,
             i1 == a.backlog.items(),
             self.backlog.items() == i1 || self.backlog.items() == i1.push(slot as u32),
-            chain.last().v_conn_spec().v_phase_spec() is Closed ==> self.backlog.items().contains(slot as u32),
+            work_due(chain.last()) ==> self.backlog.items().contains(slot as u32),
             S::cid_routed(chain.last()) == S::cid_routed(a.v@.slots[slot].q),
             S::cid_clean(chain.last()) == S::cid_clean(a.v@.slots[slot].q),
             no_adds(qlog(chain.last())),
@@ -551,7 +654,7 @@ fn from_none() -> (r: Addr)
     requires
         false,
 {
-    Addr { b: [0u8; 19] }
+    Addr { b: [0u8; 19], local: [0u8; 16], link: [0u8; 4] }
 }
 
 } // verus!

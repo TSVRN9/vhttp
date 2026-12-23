@@ -40,9 +40,8 @@ use byteq::avl::*;
 use byteq::capvec::CapVec;
 use byteq::budget::{tick, Budget};
 use crate::uni::{SeenUni, SpecUniEvent, UniKind};
-use crate::head::SecRequest;
+use crate::head::{SecRequest, SecTrailers};
 use crate::head_dec::HdrDec;
-use crate::qpack::section::Section;
 #[cfg(verus_keep_ghost)]
 use crate::qpack::section::{c_section_drop, line_sum_ok, section_bytes_max};
 use crate::req_stream::ReqStream;
@@ -146,9 +145,11 @@ struct ReqEntry {
     /// Our response head was sent with the body still to follow (`send_response` with `fin` false): the sending part
     /// stays open for `send_body`. Sticky: only a response ever sets it.
     resp_open: bool,
+    /// That response head's status admits no content (`status_no_content`): 204, 205 or 304.
+    no_content: bool,
     /// A trailer section received, held until the request ends (beside a stream past its trailers, which holds no
     /// decoder: `ReqStream::in_trailers`).
-    trailers: Option<Section>,
+    trailers: Option<SecTrailers>,
     /// The events delivered, each call's in its own order (one content chunk per call): `concat_bodies` of them is
     /// the machine's `emitted`.
     ev: Ghost<Seq<SpecReqEvent>>,
@@ -289,8 +290,8 @@ impl H3Conn {
         self.seen
     }
 
-    /// The invariant, kept once closed too: the stream tables (`tables_ok`, at most `H3_MAX_PEER_STREAMS` streams of
-    /// each type) stay until the connection is dropped.
+    /// The invariant, kept once closed too: the stream tables (`tables_ok`, at most
+    /// `H3_MAX_PEER_STREAMS` request and `H3_MAX_PEER_UNI` uni streams) stay until the connection is dropped.
     pub open(self) spec fn wf(&self) -> bool {
         &&& self.ctrl_inv()
         &&& tables_ok(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@)
@@ -466,6 +467,7 @@ impl H3Conn {
             old(b).n() >= 0x100,
         ensures
             r.wf(),
+            r.cap() == 1,
             r@.len() <= r.cap(),
             Self::start_ensures_b(*old(self), *final(self), r@),
             old(b).n() - final(b).n() <= 0x100,

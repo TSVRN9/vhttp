@@ -1,5 +1,6 @@
 //! A set of octet strings with a lookup linear in the string looked up, whatever the set's size: a binary trie over the
-//! strings' bits. `load::names` keeps the certificate's names in one.
+//! strings' bits. `load::names` keeps the certificate's names in one. Each bit read ticks the budget.
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -29,6 +30,8 @@ pub struct Trie {
     empty: bool,
     list: Ghost<Seq<Seq<u8>>>,
     paths: Ghost<Seq<Seq<bool>>>,
+    /// The nodes are in a buffer made at their number (`fit`).
+    exact: Ghost<bool>,
 }
 
 /// Bit `i % 8` of octet `i / 8` of `k`.
@@ -211,9 +214,55 @@ impl Trie {
         self.nodes@.len()
     }
 
-    /// The nodes' octets, twice over: a `Vec` that grew holds at most that.
+    /// The buffer holds the nodes and no more (`fit`).
+    pub closed spec fn is_exact(&self) -> bool {
+        self.exact@
+    }
+
+    /// The nodes' octets, twice over unless `is_exact`: a `Vec` that grew holds at most that.
     pub open spec fn mem(&self) -> nat {
-        24 * self.size()
+        if self.is_exact() {
+            12 * self.size()
+        } else {
+            24 * self.size()
+        }
+    }
+
+    /// The same trie in a buffer made at its nodes' number; the work is a unit a node.
+    pub fn fit(self, Tracked(bu): Tracked<&mut Budget>) -> (r: Self)
+        requires
+            self.wf(),
+            old(bu).n() >= self.size(),
+        ensures
+            r.wf(),
+            r@ == self@,
+            r.size() == self.size(),
+            r.is_exact(),
+            old(bu).n() - final(bu).n() == self.size(),
+    {
+        let Trie { nodes, empty, list, paths, exact: _ } = self;
+        let n = nodes.len();
+        let mut v: Vec<Node> = Vec::with_capacity(n);
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                old(bu).n() >= n,
+                old(bu).n() - bu.n() == i,
+                i <= n == nodes@.len(),
+                v@ == nodes@.take(i as int),
+            decreases n - i,
+        {
+            tick(Tracked(bu), 1);
+            v.push(nodes[i]);
+            proof {
+                assert(nodes@.take(i + 1) =~= nodes@.take(i as int).push(nodes@[i as int]));
+            }
+            i += 1;
+        }
+        proof {
+            assert(v@ =~= nodes@);
+        }
+        Trie { nodes: v, empty, list, paths, exact: Ghost(true) }
     }
 
     pub closed spec fn wf(&self) -> bool {
@@ -230,13 +279,12 @@ impl Trie {
     {
         let ghost root = seq![Seq::<bool>::empty()];
         let ghost none = Seq::<Seq<u8>>::empty();
-        let mut nodes = Vec::with_capacity(1);
-        nodes.push(Node { k0: 0, k1: 0, end: false });
         let r = Trie {
-            nodes,
+            nodes: vec![Node { k0: 0, k1: 0, end: false }],
             empty: true,
             list: Ghost(none),
             paths: Ghost(root),
+            exact: Ghost(false),
         };
         proof {
             assert forall|k: Seq<u8>| #[trigger] holds(r.nodes@, bits(k)) <==> r.list@.contains(k) by {
@@ -256,13 +304,14 @@ impl Trie {
     }
 
     /// `k` is one of the strings; the work is `k`'s bits.
-    pub fn has(&self, k: &[u8]) -> (r: (bool, Ghost<nat>))
+    pub fn has(&self, k: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
             k@.len() <= 0x1000_0000,
+            old(bu).n() >= 8 * k@.len(),
         ensures
-            r.0 == self@.contains(k@),
-            r.1@ <= 8 * k@.len(),
+            r == self@.contains(k@),
+            0 <= old(bu).n() - final(bu).n() <= 8 * k@.len(),
     {
         let ghost p = bits(k@);
         let n = 8 * k.len();
@@ -276,12 +325,15 @@ impl Trie {
                 self.wf(),
                 k@.len() <= 0x1000_0000,
                 n == 8 * k@.len(),
+                old(bu).n() >= n,
+                bu.n() == old(bu).n() - i,
                 p == bits(k@),
                 i <= n,
                 at < self.nodes@.len(),
                 walk(self.nodes@, p.take(i as int)) == Some(at as int),
             decreases n - i,
         {
+            tick(Tracked(bu), 1);
             let c = bit_x(k, i);
             let nd = self.nodes[at];
             let j = if c { nd.k1 } else { nd.k0 };
@@ -296,7 +348,7 @@ impl Trie {
                 }
             }
             if j == 0 {
-                return (false, Ghost((i + 1) as nat));
+                return false;
             }
             at = j as usize;
             i += 1;
@@ -305,19 +357,20 @@ impl Trie {
             assert(p.take(n as int) =~= p);
             assert(holds(self.nodes@, bits(k@)) == self.nodes@[at as int].end);
         }
-        (self.nodes[at].end, Ghost(n as nat))
+        self.nodes[at].end
     }
 
     /// Adds `k`; the work is `k`'s bits.
-    pub fn insert(&mut self, k: &[u8]) -> (r: Ghost<nat>)
+    pub fn insert(&mut self, k: &[u8], Tracked(bu): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).size() + 8 * k@.len() <= 0x1000_0000,
+            old(bu).n() >= 8 * k@.len(),
         ensures
             final(self).wf(),
             final(self)@ == old(self)@.push(k@),
             final(self).size() <= old(self).size() + 8 * k@.len(),
-            r@ <= 8 * k@.len(),
+            0 <= old(bu).n() - final(bu).n() <= 8 * k@.len(),
     {
         let ghost p = bits(k@);
         let n = 8 * k.len();
@@ -333,12 +386,15 @@ impl Trie {
                 self.nodes@.len() <= old(self).size() + i,
                 old(self).size() + 8 * k@.len() <= 0x1000_0000,
                 n == 8 * k@.len(),
+                old(bu).n() >= n,
+                bu.n() == old(bu).n() - i,
                 p == bits(k@),
                 i <= n,
                 at < self.nodes@.len(),
                 walk(self.nodes@, p.take(i as int)) == Some(at as int),
             decreases n - i,
         {
+            tick(Tracked(bu), 1);
             let c = bit_x(k, i);
             let nd = self.nodes[at];
             let j = if c { nd.k1 } else { nd.k0 };
@@ -362,7 +418,6 @@ impl Trie {
             assert(p.take(n as int) =~= p);
         }
         self.mark(at, Ghost(k@));
-        Ghost(n as nat)
     }
 
     /// A new childless node as child `c` of node `at`, which `q` leads to.
@@ -393,6 +448,7 @@ impl Trie {
         }
         self.nodes.set(at, nd);
         self.nodes.push(Node { k0: 0, k1: 0, end: false });
+        self.exact = Ghost(false);
         self.paths = Ghost(pa.push(pa[at as int].push(c)));
         proof {
             let b = self.nodes@;
@@ -488,3 +544,5 @@ proof fn lemma_off(nodes: Seq<Node>, p: Seq<bool>, i: int)
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<Node>() <= 12); // `Trie::mem`

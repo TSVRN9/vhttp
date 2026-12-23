@@ -97,7 +97,7 @@ exclude tls::config::SchemeTable::mask_add  # adds a scheme (public) to a mask
 # ---- exclusions: std's allocator, its UB checks and element access, where the field-insensitive reach cannot part a
 # public length, layout, address or index from the secret bytes beside it. Assume, copy_nonoverlapping, the `length`
 # fields and the alias rule's base locals (CT-PROVE2) let the reach follow the rest of std's buffer code; each fn here
-# fails flow_ok only on a value of one of these classes.
+# fails kflow_ok only on a value of one of these classes.
 # (a) the buffer's pointer and its Layout or a Result/Option variant share one value (current_memory's
 #     Option<(NonNull<u8>, Layout)>, the allocator's Result<NonNull<[u8]>, _>), so the layout's sizes, the alignment
 #     compare and the variant (did it allocate, is there an allocation) carry the bytes' taint
