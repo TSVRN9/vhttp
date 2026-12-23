@@ -1535,7 +1535,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             },
         };
         let ghost chains = l.cfg@;
-        *cfg = Some(l.cfg);
+        byteq::drops::refill(cfg, Some(l.cfg));
         let cr: &'a Option<ServerConfig> = cfg;
         let c: &'a ServerConfig = match cr {
             Some(c) => c,

@@ -13,7 +13,6 @@ pub mod der;
 pub mod dershape;
 pub mod fixw;
 pub mod names;
-pub mod octets;
 pub mod pem;
 pub mod pemshape;
 pub mod pkcs8;
@@ -30,7 +29,6 @@ use crate::load::der::*;
 use crate::load::names::{names, Names, NAMES_MEM};
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::load::names::spec_names;
-use crate::load::octets::Octets;
 use crate::load::pem::*;
 use crate::load::pkcs8::*;
 use crate::load::pratt::*;
@@ -48,6 +46,7 @@ use tls::config::*;
 #[allow(unused_imports)]
 use tls::server_msgs::*;
 use byteq::budget::{tick, Budget};
+use byteq::drops::emptied;
 use byteq::wipe::*;
 use vstd::prelude::*;
 
@@ -778,7 +777,7 @@ fn cross_eq(a: &[u8], s1: usize, e1: usize, b: &[u8], s2: usize, e2: usize, Trac
 }
 
 /// `b == l` for a label constant, at most |l| units and |b|.
-fn label_is(b: &Octets, l: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
+fn label_is(b: &Vec<u8>, l: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
     requires
         old(bu).n() >= l@.len(),
     ensures
@@ -791,6 +790,20 @@ fn label_is(b: &Octets, l: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: bool
         assert(b@.subrange(0, b@.len() as int) =~= b@);
     }
     r
+}
+
+/// A copy, one unit per octet.
+fn copy_of(v: &Vec<u8>, Tracked(bu): Tracked<&mut Budget>) -> (r: Vec<u8>)
+    requires
+        old(bu).n() >= v@.len(),
+    ensures
+        r@ == v@,
+        old(bu).n() - final(bu).n() == v@.len(),
+{
+    if v.len() > 0 {
+        tick(Tracked(bu), v.len() as u64);
+    }
+    v.clone()
 }
 
 fn l_cert_x() -> (r: [u8; 11])
@@ -889,6 +902,7 @@ fn free_chain(c: Vec<Vec<u8>>, Tracked(bu): Tracked<&mut Budget>)
         tick(Tracked(bu), 1);
         let _x = v.pop();
     }
+    emptied(v);
 }
 
 fn certs_x(f: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Vec<Vec<u8>>>)
@@ -915,6 +929,7 @@ fn certs_x(f: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Vec<Vec<u8
         proof {
             assert(sb.len() == 0);
         }
+        emptied(bs);
         return None;
     }
     let lc = l_cert_x();
@@ -956,7 +971,7 @@ fn certs_x(f: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Vec<Vec<u8
             free_chain(out, Tracked(bu));
             return None;
         }
-        out.push(bs[i].der.copied(Tracked(bu)));
+        out.push(copy_of(&bs[i].der, Tracked(bu)));
         proof {
             assert(bs@[i as int].der@ == sb[i as int].der);
         }
@@ -1006,7 +1021,7 @@ fn keyfile_x(f: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(Vec<u8>
         if !is_k {
             None
         } else if bs.len() == 1 {
-            Some((bs[0].der.copied(Tracked(bu)), None))
+            Some((copy_of(&bs[0].der, Tracked(bu)), None))
         } else {
             proof {
                 assert(sb[1] == bs@[1]@);
@@ -1016,7 +1031,7 @@ fn keyfile_x(f: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(Vec<u8>
             if !is_r {
                 None
             } else {
-                Some((bs[0].der.copied(Tracked(bu)), Some(bs[1].der.copied(Tracked(bu)))))
+                Some((copy_of(&bs[0].der, Tracked(bu)), Some(copy_of(&bs[1].der, Tracked(bu)))))
             }
         }
     };
@@ -2049,6 +2064,7 @@ fn chains_drop(cs: Vec<CertChain>, Tracked(bu): Tracked<&mut Budget>)
         key_drop(key, Tracked(bu));
         free_chain(der, Tracked(bu));
     }
+    emptied(cs);
 }
 
 /// `load`'s last part, from the checked key on: the chain's checks and the configuration, from what `c_pre` leaves.

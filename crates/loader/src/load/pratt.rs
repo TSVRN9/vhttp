@@ -32,6 +32,7 @@ use crate::load::pem::forget;
 use crate::load::pkcs8::copy_at;
 #[allow(unused_imports)]
 use byteq::budget::{tick, Budget};
+use byteq::drops::emptied;
 use byteq::wipe::*;
 use vstd::prelude::*;
 
@@ -1509,6 +1510,7 @@ pub fn free_cert(c: KeyCert, Tracked(bud): Tracked<&mut Budget>)
         tick(Tracked(bud), 1);
         let _x = ns.pop();
     }
+    emptied(ns);
     let mut fs = c.fs;
     while fs.len() > 0
         invariant
@@ -1521,6 +1523,7 @@ pub fn free_cert(c: KeyCert, Tracked(bud): Tracked<&mut Budget>)
         tick(Tracked(bud), 1);
         let _x = fs.pop();
     }
+    emptied(fs);
 }
 
 proof fn lemma_nodes_size(ns: Seq<Node>, nq: Seq<(u64, u64)>, na: Seq<(u64, u64)>)

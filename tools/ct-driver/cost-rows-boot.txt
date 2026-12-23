@@ -1,10 +1,6 @@
 # The cost of start-up, a second run of `ct-front ctl` in scripts/ct-check.sh: every line of cost-rows.txt but its roots, and
-# these. A file of its own, so that what is open here stays refused in the server's turns.
+# these.
 # Start-up's work off the Budget is refused as in a turn; the ticks are bounded by `x_boot` (crates/shell/src/server.rs).
 root shell::server::Server::boot
-# NOT SHOWN: the drop of a list whose elements were taken out and freed one by one, a tick each. The list is empty, which the
-# loops' exits say in Verus and the check cannot see (carryover sc-boot-empty-drops).
-open std::ptr::drop_glue::<[std::vec::Vec<u8>]>
-open std::ptr::drop_glue::<[loader::load::pratt::Factor]>
-open std::ptr::drop_glue::<[loader::load::pratt::Node]>
-open std::ptr::drop_glue::<[tls::config::CertChain]>
+# The drop of a list whose elements were taken out and freed one by one: its contract takes only an empty one.
+const byteq::drops::emptied

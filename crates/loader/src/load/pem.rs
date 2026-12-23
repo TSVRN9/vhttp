@@ -4,9 +4,9 @@
 //! Inside a block (§3) the lines are base64 text (§4 of RFC 4648 via `load::b64`) up to the matching
 //! `-----END <label>-----`. Each octet is read a bounded number of times (O(d)).
 use crate::load::b64::*;
-use crate::load::octets::Octets;
 use crate::load::pemshape::*;
 use byteq::budget::{tick, Budget};
+use byteq::drops::emptied;
 use byteq::wipe::*;
 use vstd::prelude::*;
 
@@ -18,8 +18,8 @@ pub struct SpecPemBlock {
 }
 
 pub struct PemBlock {
-    pub label: Octets,
-    pub der: Octets,
+    pub label: Vec<u8>,
+    pub der: Vec<u8>,
 }
 
 impl View for PemBlock {
@@ -940,7 +940,7 @@ pub fn forget_blocks(bs: &mut Vec<PemBlock>, Tracked(bud): Tracked<&mut Budget>)
             lemma_out_size_upto(sb, i + 1);
         }
         tick(Tracked(bud), 1);
-        bs[i].der.forget(Tracked(bud));
+        forget(&mut bs[i].der, Tracked(bud));
         i += 1;
     }
     assert(sb.take(sb.len() as int) =~= sb);
@@ -964,11 +964,9 @@ pub fn free_blocks(bs: Vec<PemBlock>, Tracked(bud): Tracked<&mut Budget>)
         decreases v@.len(),
     {
         tick(Tracked(bud), 1);
-        if let Some(x) = v.pop() {
-            x.label.free();
-            x.der.free();
-        }
+        let _x = v.pop();
     }
+    emptied(v);
 }
 
 /// What a line is to the scan.
@@ -1131,7 +1129,7 @@ pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<PemBl
                     Some(d) => {
                         let ghost old_blocks = blocks.deep_view();
                         let ghost sb = SpecPemBlock { label: label@, der: d@ };
-                        blocks.push(PemBlock { label: Octets::of(label), der: Octets::of(d) });
+                        blocks.push(PemBlock { label, der: d });
                         label = Vec::new();
                         proof {
                             assert(blocks.deep_view() =~= old_blocks.push(sb));

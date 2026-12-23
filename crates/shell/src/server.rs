@@ -195,6 +195,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     ) -> (r: Result<Self, Option<LoadErr>>)
         requires
             old(b).n() >= x_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
+            // the caller's empty place for the configuration
+            *old(cfg) is None,
         ensures
             0 <= old(b).n() - final(b).n() <= x_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
             r matches Ok(s) ==> {
