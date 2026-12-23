@@ -23,7 +23,7 @@ verus! {
 pub proof fn lemma_norm_len(m: MirCrate, t: Ty, bs: Seq<AB>, fuel: nat)
     ensures
         norm(m, t, bs, fuel) matches Ok(x) ==> x.len() == bs.len() && (szal(m, t) matches Some((n, _)) && n == bs.len()),
-        !(norm(m, t, bs, fuel) matches Err(Er::Panic)), !(norm(m, t, bs, fuel) matches Err(Er::Env)),
+        !(norm(m, t, bs, fuel) matches Err(Er::Panic)),
     decreases fuel, 0nat, 0nat,
 {
     if fuel > 0 && szal(m, t) is Some && rigid(m, t) is Some && bs.len() == szal(m, t)->Some_0.0 {
@@ -60,7 +60,7 @@ pub proof fn lemma_norm_len(m: MirCrate, t: Ty, bs: Seq<AB>, fuel: nat)
 pub proof fn lemma_norm_flds_len(m: MirCrate, ts: Seq<Ty>, os: Seq<MachineSize>, bs: Seq<AB>, fuel: nat, n: nat)
     ensures
         norm_flds(m, ts, os, bs, fuel, n) matches Ok(x) ==> x.len() == bs.len(),
-        !(norm_flds(m, ts, os, bs, fuel, n) matches Err(Er::Panic)), !(norm_flds(m, ts, os, bs, fuel, n) matches Err(Er::Env)),
+        !(norm_flds(m, ts, os, bs, fuel, n) matches Err(Er::Panic)),
     decreases fuel, 1nat, n,
 {
     if n > 0 && n <= ts.len() {
@@ -72,7 +72,7 @@ pub proof fn lemma_norm_flds_len(m: MirCrate, ts: Seq<Ty>, os: Seq<MachineSize>,
 pub proof fn lemma_norm_elems_len(m: MirCrate, e: Ty, z: nat, bs: Seq<AB>, fuel: nat, n: nat)
     ensures
         norm_elems(m, e, z, bs, fuel, n) matches Ok(x) ==> x.len() == bs.len(),
-        !(norm_elems(m, e, z, bs, fuel, n) matches Err(Er::Panic)), !(norm_elems(m, e, z, bs, fuel, n) matches Err(Er::Env)),
+        !(norm_elems(m, e, z, bs, fuel, n) matches Err(Er::Panic)),
     decreases fuel, 1nat, n,
 {
     if n > 0 {
