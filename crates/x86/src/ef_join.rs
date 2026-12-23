@@ -46,7 +46,7 @@ pub fn one_val(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
 /// `y` is the cut's term `i` over `ids`.
 pub open spec fn sub_is(cs: Seq<Node>, i: usize, ids: Seq<usize>, n0: Seq<Node>, ns: Seq<Node>, y: usize) -> bool { forall|q: Rho| #[trigger] val(ns, q, y) == val(cs, sq(n0, q, ids), i) }
 
-proof fn lemma_ids_ext(a: Arena, b: Arena, ids: Seq<usize>)
+pub proof fn lemma_ids_ext(a: Arena, b: Arena, ids: Seq<usize>)
     requires ext(a, b), ids_in(a.ns@, ids),
     ensures ids_in(b.ns@, ids), forall|q: Rho| #[trigger] valn(b.ns@, q, ids) == valn(a.ns@, q, ids),
 {
@@ -57,7 +57,7 @@ proof fn lemma_ids_ext(a: Arena, b: Arena, ids: Seq<usize>)
 }
 
 /// Builds the cut's term `i` over `ids`.
-pub fn sub(cs: &Arena, i: usize, ids: &Vec<usize>, a: &mut Arena, fuel: u8) -> (r: Option<usize>)
+pub fn build(cs: &Arena, i: usize, ids: &Vec<usize>, a: &mut Arena, fuel: u8) -> (r: Option<usize>)
     requires old(a).wf(), ids_in(old(a).ns@, ids@),
     ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(y) ==> final(a).has(y) && sub_is(cs.ns@, i, ids@, old(a).ns@, final(a).ns@, y),
     decreases fuel,
@@ -69,10 +69,10 @@ pub fn sub(cs: &Arena, i: usize, ids: &Vec<usize>, a: &mut Arena, fuel: u8) -> (
         Node::Const(c) => Some(konst(a, c)),
         Node::Bin(op, x, y) => {
             if x >= i || y >= i { return None; }
-            let u = match sub(cs, x, ids, a, fuel - 1) { Some(u) => u, None => return None };
+            let u = match build(cs, x, ids, a, fuel - 1) { Some(u) => u, None => return None };
             let ghost a1 = *a;
             proof { lemma_ids_ext(a0, a1, ids@); }
-            let v = match sub(cs, y, ids, a, fuel - 1) { Some(v) => v, None => { proof { lemma_ext_trans(a0, a1, *a); } return None; } };
+            let v = match build(cs, y, ids, a, fuel - 1) { Some(v) => v, None => { proof { lemma_ext_trans(a0, a1, *a); } return None; } };
             let ghost a2 = *a;
             proof { lemma_ext_trans(a0, a1, a2); }
             let r = bin(a, op, u, v, 8);
@@ -89,7 +89,7 @@ pub fn sub(cs: &Arena, i: usize, ids: &Vec<usize>, a: &mut Arena, fuel: u8) -> (
         },
         Node::Low(n, x) => {
             if x >= i { return None; }
-            let u = match sub(cs, x, ids, a, fuel - 1) { Some(u) => u, None => return None };
+            let u = match build(cs, x, ids, a, fuel - 1) { Some(u) => u, None => return None };
             let ghost a1 = *a;
             let r = low(a, n, u);
             proof {
@@ -108,7 +108,7 @@ pub fn term_same(cs: &Arena, i: usize, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>
 {
     let ghost a1 = *a;
     proof { lemma_ids_ext(a0, a1, ids@); }
-    let y = match sub(cs, i, ids, a, IDEPTH) { Some(y) => y, None => { proof { lemma_ext_trans(a0, a1, *a); } return false; } };
+    let y = match build(cs, i, ids, a, IDEPTH) { Some(y) => y, None => { proof { lemma_ext_trans(a0, a1, *a); } return false; } };
     proof { lemma_ext_trans(a0, a1, *a); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
     let r = one_val(a, fs, x, y);
     proof {
@@ -138,7 +138,7 @@ pub fn facts_join(cs: &Arena, gs: &Vec<Fact>, ids: &Vec<usize>, Ghost(a0): Ghost
     {
         let ghost a1 = *a;
         proof { lemma_ids_ext(a0, a1, ids@); }
-        let y = match sub(cs, gs[k].t, ids, a, IDEPTH) { Some(y) => y, None => { proof { lemma_ext_trans(a0, a1, *a); } return false; } };
+        let y = match build(cs, gs[k].t, ids, a, IDEPTH) { Some(y) => y, None => { proof { lemma_ext_trans(a0, a1, *a); } return false; } };
         proof { lemma_ext_trans(a0, a1, *a); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
         match known(a, fs, y) { Some(v) => if v != gs[k].v { return false; }, None => return false }
         proof {
@@ -155,7 +155,7 @@ pub fn facts_join(cs: &Arena, gs: &Vec<Fact>, ids: &Vec<usize>, Ghost(a0): Ghost
 
 // ---- the machine ----
 
-fn is_free(f: &SFl) -> (r: bool)
+pub fn is_free(f: &SFl) -> (r: bool)
     ensures r ==> *f == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }),
 {
     f.cf.is_none() && f.zf.is_none() && f.sf.is_none() && f.of.is_none() && f.lt.is_none()
