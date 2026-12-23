@@ -18,9 +18,10 @@ may be as clever as it likes; a wrong one is a reject.
 |-|------|-------|
 | 1 | Zone facts of view lengths, one name for a class of equal variables (§17): the three hkdf roots | accepted at 10681e80; phase-ctasmmerge has since deleted them, no shipped caller being left |
 | 2 | `check_nodes`: numeric loops, points kept apart, the judge rules of §17.2 | accepted on one build, refused on a newer one; see below |
-| 3 | `rsa_arith_ok`: the end of memset's `rep stos` from the facts' bounds | accepted at 326d2dff, on an unpushed merge with dd83c667 |
+| 3 | `rsa_arith_ok`: the end of memset's `rep stos` from the facts' bounds | accepted on an unpushed merge with phase-ctasmmerge dd83c667 |
 | 4 | A witness and a control for each judge rule | done; the judge before them refuses each witness |
-| 5 | Verus on 5 seeds, the merge with phase-ctasmmerge, `ct-check.sh` in full | open |
+| 5 | Verus on 5 seeds | ctasm (before the join-cap change; `infer_g` alone after it, one seed) and loader pass, each fn under 8,000,000; crypto not run |
+| 5b | The merge with phase-ctasmmerge and the stage, then `ct-check.sh`, `ct-binary.sh`, gate demos, pins and the pending file in full | open; phase-ctasmmerge has the merge |
 | 6 | Time: `check_nodes` takes about 2000 s of CPU | open; see below |
 | 7 | One machine model with `crates/x86` | open, after the pending list is empty |
 
