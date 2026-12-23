@@ -648,24 +648,6 @@ pub open spec fn in_tail(polled: Seq<SpecFrame>, sf: Seq<SpecFrame>, base: int) 
     &&& polled.len() > 0 && polled[0] is HandshakeDone ==> frame_from(sf, SpecFrame::HandshakeDone, base)
 }
 
-/// Every frame polled is in `sf`, from `base` on.
-pub(super) proof fn lemma_in_tail_has(polled: Seq<SpecFrame>, sf: Seq<SpecFrame>, base: int, f: SpecFrame)
-    requires
-        in_tail(polled, sf, base),
-        polled.contains(f),
-    ensures
-        frame_from(sf, f, base),
-{
-    let i = choose|i: int| 0 <= i < polled.len() && polled[i] == f;
-    let q = polled_streams(polled);
-    let n = sf.len() - q.len();
-    if !(i == 0 && polled[0] is HandshakeDone) {
-        let j = i - (polled.len() - q.len());
-        assert(q[j] == f);
-        assert(sf.skip(n)[j] == sf[n + j]);
-    }
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.3
 //# A receiver can discard unacknowledged ACK
 //# Ranges to limit ACK frame size, at the cost of increased
