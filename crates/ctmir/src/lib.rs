@@ -86,6 +86,7 @@ pub mod front;
 // which `Stuck`s are UB, last for the same reason
 pub mod ub;
 pub mod typed;
+mod typed_loc;
 pub mod typed_x;
 pub mod guard;
 pub mod guard_x;
