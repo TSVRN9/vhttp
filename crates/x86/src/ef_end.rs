@@ -104,6 +104,19 @@ pub proof fn lemma_like(x: Cx, ns: Seq<Node>, q: Rho, a: SSt, b: SSt, c: Cfg)
     assert forall|i: int| 0 <= i < b.frs@.len() implies fr_ok(x.v, ns, q, #[trigger] b.frs@[i], c.stk[x.low.len() + i]) by { assert(fr_ok(x.v, ns, q, a.frs@[i], c.stk[x.low.len() + i])); }
 }
 
+/// The relation says of a copy of the state what it says of the state.
+pub proof fn lemma_mir_like(ns: Seq<Node>, st: SSt, z: SSt, b: Bk, v: Vw, p: Pt)
+    requires st_like(st, z), mir_ok(ns, st, b, v, p),
+    ensures mir_ok(ns, z, b, v, p),
+{
+    hide(st_ok);
+    lemma_like(cx_of(b, v), ns, b.q, st, z, p.c);
+    assert(told_own(v, p.ch.nu, ns, b.q, z.obs@)) by {
+        assert forall|i: int| 0 <= i < z.obs@.len() implies ((#[trigger] z.obs@[i]).live ==> st.obs@[i].live && z.obs@[i].cs@ == st.obs@[i].cs@) by { assert(ob_like(st.obs@[i], z.obs@[i])); }
+        crate::ef_told::lemma_own_less(v, v, p.ch.nu, ns, b.q, st.obs@, z.obs@);
+    }
+}
+
 pub proof fn lemma_like_in(ns: Seq<Node>, a: SSt, b: SSt)
     requires st_like(a, b), st_in(ns, a),
     ensures st_in(ns, b),
@@ -192,6 +205,8 @@ pub proof fn lemma_way(w: Side, n: Seq<Node>, f1: Seq<Fact>, st: SSt, rs: Seq<Br
         assert forall|i: int| 0 <= i < fs.len() implies val(n, b.q, (#[trigger] fs[i]).t) == fs[i].v by { if i < f1.len() { assert(fs[i] == f1[i]); } else { assert(fs[i] == g[i - f1.len()]); } }
     }
     lemma_low(n, st, b, v, Pt { ch: ch1, ..p }, c1, k);
+    lemma_mir_like(n, st, z, b, v, Pt { ch: ch1, ..p });
+    assert(ws[j].st.obs@ == z.obs@);
     assert(took(w, n, ws[j], b, p, ch1, c1, v));
     assert(took_at(w, n, ws, j, b, p, ch1, c1, v));
 }

@@ -267,7 +267,7 @@ proof fn lemma_all_ext(a1: Arena, a2: Arena, f1: Seq<Fact>, st: SSt, z: SSt, pl:
     hide(mir_ok);
     lemma_facts_ext(a1, a2, f1);
     lemma_mir_ext(a1, a2, st, b, v, p);
-    lemma_mir_like(a2.ns@, st, z, b, v, p);
+    crate::ef_end::lemma_mir_like(a2.ns@, st, z, b, v, p);
     lemma_pl_ext(a1, a2, v, b.q, pl, x);
 }
 

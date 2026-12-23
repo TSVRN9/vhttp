@@ -437,7 +437,8 @@ proof fn lemma_may_one(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b:
             assert(p1.s.mem.dom().contains(x) && p1.s.wr.contains(x)) by { lemma_there(b.kn, m1, l1, p1.s, j, x); }
         }
     } else if b.lent.contains(x) || in_hole(hs, b.lay, x) {
-        if b.lent.contains(x) { assert(b.q.may.contains((x, true)) && b.q.may.contains((x, false))); } else { assert(in_hole(hs, b.lay, x)); assert(b.q.may.contains((x, true)) && b.q.may.contains((x, false))); }
+        if b.lent.contains(x) { assert(b.q.may.contains((x, true))); } else { assert(b.q.may.contains((x, true))); }
+        assert(b.q.may.contains((x, false)));
     } else {
         let (j, a) = choose|j: nat, a: nat| #[trigger] on_copy(b.kn, m1, j, a, x);
         lemma_there_ro(b.kn, m1, l1, p1.s, j, a, x);

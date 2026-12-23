@@ -90,7 +90,6 @@ pub proof fn lemma_grown(ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, v2: Vw, p
         let s1 = virt(cx_of(b, v), ns, b.q, st.log@);
         crate::ef_told::lemma_twins(v.kn, v.mem, v.l, s1, v2.mem, s1);
     }
-    lemma_older_new(v.mem, v2.mem);
     if v2.mem != v.mem { lemma_new(p.ch.nu, v.mem, v2.mem); crate::ef_told::lemma_own_new(v2, ch1.nu, ns, b.q, r.obs@); } else { reveal(obs_less); crate::ef_told::lemma_own_less(v, v2, ch1.nu, ns, b.q, st.obs@, r.obs@); }
     assert(calm(b, v2)) by { lemma_grown_calm(b, v, v2); }
     assert(reach(b, v2)) by {

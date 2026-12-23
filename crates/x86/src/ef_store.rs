@@ -465,7 +465,7 @@ proof fn lemma_write_seen(a0: Arena, a: Arena, st: SSt, r: SSt, b: Bk, v: Vw, p:
     assert(amid(p, p.ch, m2, p.c.stk.last()).c == Cfg { mem: m2, ..p.c });
 }
 
-proof fn lemma_st_facts(y: crate::ef_state::Cx, ns: Seq<Node>, q: Rho, st: SSt, c: Cfg)
+pub proof fn lemma_st_facts(y: crate::ef_state::Cx, ns: Seq<Node>, q: Rho, st: SSt, c: Cfg)
     requires st_ok(y, ns, q, st, c),
     ensures c.mem == y.v.mem, mem_rep(y.v.kn, y.v.mem, y.v.l, virt(y, ns, q, st.log@)), whole_objs(y.v.mem),
 {
