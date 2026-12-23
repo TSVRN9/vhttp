@@ -6,7 +6,7 @@
 //!   secret, have the same trace and steps and agree on the outputs the line does not mark secret,
 //!   unless the traces first differ at two declassify events (`theorem_ct` carried by
 //!   `theorem_sim`); and no run on well-typed arguments meets UB or gets stuck (`crate::guard::never_ub`,
-//!   `never_stuck`): what the line leaves out is a run that panics or never ends.
+//!   `never_stuck`). Of a run that panics or never ends the line says that, and nothing of its trace.
 //! - **Cost** (`cost_mir`): a `bounded <path> deg=<d> steps <= <text>` line means every completed
 //!   run of the root on well-typed arguments takes at most `p` steps at its entry frame, `<text>`
 //!   being `poly_text_spec(p)` (`theorem_cost` carried by `theorem_sim` and
@@ -193,8 +193,8 @@ pub open spec fn declared(m: MirCrate, pol: Policy, i: nat) -> Option<Option<Seq
 /// theorem hold; every parameter the root's `ct::` attributes (or `label` line) declare secret is
 /// secret in `lab`; such a parameter's shape is public only where `shapes_ok` says; and the report prints `lab` in
 /// `i`'s `checked` line, with the `ct::secret_shape_public` parameters (which fixes the return's and the other
-/// parameters' labels, conclusions of label inference); and no run of the root meets UB or gets stuck, so `ct_mir`
-/// speaks of every run that does not panic, given fuel.
+/// parameters' labels, conclusions of label inference); and no run of the root meets UB, gets stuck or leaves the
+/// model, so `ct_mir` speaks of every run that ends without a panic.
 pub open spec fn root_ok(m: MirCrate, pol: Policy, path: Seq<u8>, lines: Seq<Seq<u8>>) -> bool {
     exists|i: nat, lab: Seq<bool>| #![trigger root_of(m, path, i), ct_mir(m, cpol(pol), i, lab)]
         root_of(m, path, i) && inst_body(m, i) is Some && lab.len() > inst_body(m, i)->Some_0.arg_count
@@ -1298,7 +1298,7 @@ fn no_ub_root(m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Vec<u8>, p: &c::Program
 {
     if !crate::typed_x::typed_root(m, tb, pol, infos, Ghost(r@), Ghost(*p)) { return Err(cat(b"MirNotTyped", b"")); }
     if !crate::guard_x::guarded_root(m, tb, Ghost(cpol(*pol)), infos) { return Err(cat(b"MirUnguarded", b"")); }
-    proof { crate::guard::lemma_never_stuck(*m, cpol(*pol), infos@[0].inst as nat); }
+    proof { crate::lower_fn::theorem_lowers_in_subset(*m, *pol, r@, *p, infos@, 0); crate::guard::lemma_never_stuck(*m, cpol(*pol), infos@[0].inst as nat); }
     Ok(())
 }
 
