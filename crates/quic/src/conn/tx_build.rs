@@ -1521,8 +1521,8 @@ impl Connection {
         let ghost v = p@;
         Self::push_built(k, p, eliciting, d, pad, n);
         proof {
-            Connection::lemma_stx_writes(*old(self), *self);
             Connection::lemma_tx_levels(*old(self), *self);
+            Connection::lemma_stx_writes(*old(self), *self);
             self.lemma_added(*old(self), o, d0, v, d@, k, left, room, can_pad, budget, *old(pad), *pad, eliciting);
         }
     }
@@ -2128,6 +2128,7 @@ impl Connection {
     {
         reveal(parts::wf_streams);
         reveal(parts::wf_parts);
+        Connection::lemma_ended_same(o, c);
         Connection::lemma_stx_start(o, c);
     }
 

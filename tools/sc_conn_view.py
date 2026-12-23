@@ -275,9 +275,8 @@ STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)', 'conn_hist_step(old, n
 # its events weigh at most `B_PUMP + 1` (QuicServerG::pump_backlog's cost).
 STREAMS_STEP['backlog_step'] = STREAMS_STEP['backlog_step'] + [
     'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1']
-# RFC 9000 §12.3: a silent end in poll_transmit is for want of a packet number (conn/stream_count.rs).
-STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)', 'conn_hist_sent(old, new, ISet::empty(), None, frame_set(new.v_polled()))', 'frames_held(new.v_streams_view(), new.v_polled())',
-                                 'conn_tx_ended(old, new)']
+STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)', 'conn_hist_sent(old, new, ISet::empty(), None, frame_set(new.v_polled()))',
+                                 'frames_held(new.v_streams_view(), new.v_polled())']
 # Ruling H34F-R15: poll_stream_events hands the events over and its streams take a `poll_steps` over them (each
 # taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.
 STREAMS_STEP['poll_stream_events'] = ['conn_poll_step(old, new)']
@@ -292,7 +291,11 @@ for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_tear
             'on_handshake_complete', 'on_peer_params', 'on_reset_candidate', 'on_timeout', 'on_tls_alert',
             'poll_cid_updates', 'poll_stream_events', 'stream_release', 'stream_reset', 'stream_stop_sending',
             'stream_write'):
-    REC_STEP[_op] = ['conn_rec_kept(old, new)'] + (['conn_rx_ended(old, new)'] if _op != 'on_timeout' else [])
+    REC_STEP[_op] = ['conn_rec_kept(old, new)']
+# RFC 9000 §10: a connection an op ended silently had its ground (conn/stream_count.rs: nowhere to send, or no packet
+# number to send under). `on_timeout`'s are its own ensures (`v_timed_out`).
+ENDED_STEP = {_op: ['conn_rx_ended(old, new)'] for _op in REC_STEP if _op != 'on_timeout'}
+ENDED_STEP['poll_transmit'] = ['conn_tx_ended(old, new)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_tp(r, first.dcid, local_tp)'],
@@ -383,6 +386,9 @@ def step_of(name, text, frames):
     if op in REC_STEP:
         kept.append('    // CONN-IF (QC6A2-R10): the recovery pump\'s progress (conn/rec_view.rs).\n' +
                     '\n'.join('    &&& ' + c for c in REC_STEP[op]))
+    if op in ENDED_STEP:
+        kept.append('    // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in ENDED_STEP[op]))
     if op in PATHS_STEP:
         kept.append('    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).\n' +
                     '\n'.join('    &&& ' + c for c in PATHS_STEP[op]))
@@ -740,7 +746,7 @@ def step_lemmas(d, step_text, frames, names):
         if op in frames:
             req.append('        frame_%s(old.view_spec(), new.view_spec()),' % op)
         sub = {vn: a for (vn, _), a in zip(vps, args)}
-        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + PATHS_STEP.get(op, []) + \
+        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + ENDED_STEP.get(op, []) + PATHS_STEP.get(op, []) + \
                 CLOSE_STEP.get(op, []) + CIDS_STEP.get(op, []):
             req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
         o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op), '#[verifier::spinoff_prover]',
@@ -878,7 +884,7 @@ def main():
     # the step relations and their frames
     fns = exec_fns(lines)
     ops = sorted(n[:-len('_ensures')] for n in d if n.endswith('_ensures'))
-    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(CLOSE_STEP) + list(CIDS_STEP) + \
+    for op in list(STREAMS_STEP) + list(REC_STEP) + list(ENDED_STEP) + list(PATHS_STEP) + list(CLOSE_STEP) + list(CIDS_STEP) + \
             list(FRAME_WRITES):
         if op not in ops:
             sys.exit('sc_conn_view: STREAMS_STEP names %s, which has no Connection::%s_ensures' % (op, op))

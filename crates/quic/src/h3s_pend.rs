@@ -27,7 +27,7 @@ use crate::h3s_ans::{ans_kept, ans_ok};
 use crate::h3s_g1::*;
 use crate::h3s_queue::*;
 #[cfg(verus_keep_ghost)]
-use crate::h3s_relall::h3s_rel_all;
+use crate::h3s_relall::{h3s_own_all, h3s_rel_all};
 use crate::h3_server_api::*;
 use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]
@@ -505,21 +505,21 @@ pub proof fn lemma_g_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         // Ruling H3W-R18a: the release invariant, at any batch and exemption.
         forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
             h3s_rel_all(c0, h, es, p, bt, ex) ==> #[trigger] h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, ex),
-        // Master clause A: the sent-bytes invariant, over an op that writes nothing.
-        conn_tx_kept(c0, c1) ==> forall|em: Emitted, bt: Seq<SpecStreamEvent>, ex: Option<u64>|
-            h3s_tx_all(c0, h, es, p, em, bt, ex) ==> #[trigger] h3s_tx_all(c1, h, h3s_es_next(c0, c1, es), p, em, bt, ex),
         // What each request stream heard and was written on (`crate::h3s_ans`), at any batch.
         ans_kept(c0, es, c1, h3s_es_next(c0, c1, es)),
         forall|bt: Seq<SpecStreamEvent>, em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
             ans_ok(c0, h, es, bt, em, hd) ==> #[trigger] ans_ok(c1, h, h3s_es_next(c0, c1, es), bt, em, hd),
+        // Master clause A: the sent-bytes invariant, over an op that writes nothing.
+        conn_tx_kept(c0, c1) ==> forall|em: Emitted, bt: Seq<SpecStreamEvent>, ex: Option<u64>|
+            h3s_tx_all(c0, h, es, p, em, bt, ex) ==> #[trigger] h3s_tx_all(c1, h, h3s_es_next(c0, c1, es), p, em, bt, ex),
 {
-    if conn_tx_kept(c0, c1) {
-        crate::h3s_tx::lemma_tx_step(c0, c1, h, es, p);
-    }
     crate::h3s_ans::lemma_ans_step(c0, c1, h, es);
     assert forall|bt: Seq<SpecStreamEvent>, em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
         ans_ok(c0, h, es, bt, em, hd) implies #[trigger] ans_ok(c1, h, h3s_es_next(c0, c1, es), bt, em, hd) by {
         crate::h3s_ans::lemma_ans_keep(c0, es, c1, h3s_es_next(c0, c1, es), h, bt, em, hd);
+    }
+    if conn_tx_kept(c0, c1) {
+        crate::h3s_tx::lemma_tx_step(c0, c1, h, es, p);
     }
     assert forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
         h3s_rel_all(c0, h, es, p, bt, ex) implies #[trigger] h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, ex) by {
@@ -545,24 +545,24 @@ pub proof fn lemma_g_same(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         // Ruling H3W-R18a: the release invariant, at any batch and exemption.
         forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
             h3s_rel_all(c0, h, es, p, bt, ex) ==> #[trigger] h3s_rel_all(c1, h, es, p, bt, ex),
-        forall|em: Emitted, bt: Seq<SpecStreamEvent>, ex: Option<u64>|
-            h3s_tx_all(c0, h, es, p, em, bt, ex) ==> #[trigger] h3s_tx_all(c1, h, es, p, em, bt, ex),
         // What each request stream heard and was written on (`crate::h3s_ans`), at any batch.
         ans_kept(c0, es, c1, es),
         forall|bt: Seq<SpecStreamEvent>, em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
             ans_ok(c0, h, es, bt, em, hd) ==> #[trigger] ans_ok(c1, h, es, bt, em, hd),
+        forall|em: Emitted, bt: Seq<SpecStreamEvent>, ex: Option<u64>|
+            h3s_tx_all(c0, h, es, p, em, bt, ex) ==> #[trigger] h3s_tx_all(c1, h, es, p, em, bt, ex),
         // The resets on record (`crate::h3s_resets`).
         resets_ok(c0) && c1.v_out_log() == c0.v_out_log() && (c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open) ==> resets_ok(c1),
 {
     if resets_ok(c0) && c1.v_out_log() == c0.v_out_log() && (c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open) {
         lemma_resets_kept(c0, c1);
     }
-    crate::h3s_tx::lemma_tx_same(c0, c1, h, es, p);
     crate::h3s_ans::lemma_ans_same(c0, c1, es);
     assert forall|bt: Seq<SpecStreamEvent>, em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
         ans_ok(c0, h, es, bt, em, hd) implies #[trigger] ans_ok(c1, h, es, bt, em, hd) by {
         crate::h3s_ans::lemma_ans_keep(c0, es, c1, es, h, bt, em, hd);
     }
+    crate::h3s_tx::lemma_tx_same(c0, c1, h, es, p);
     assert forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
         h3s_rel_all(c0, h, es, p, bt, ex) implies #[trigger] h3s_rel_all(c1, h, es, p, bt, ex) by {
         crate::h3s_relall::lemma_ra_same(c0, c1, h, es, p, bt, ex);
@@ -588,7 +588,7 @@ pub proof fn lemma_g_clear(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
         h3s_es_inv(c1, h, es),
         h3s_pend_ok(c1, h, es, p),
         h3s_fin_ok(c1, h, es),
-        forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>| #[trigger] h3s_rel_all(c1, h, es, p, bt, ex),
+        h3s_rel_all(c0, h, es, p, Seq::empty(), None) ==> h3s_rel_all(c1, h, es, p, Seq::empty(), None),
         forall|em: Emitted, bt: Seq<SpecStreamEvent>, ex: Option<u64>|
             h3s_tx_all(c0, h, es, p, em, bt, ex) ==> #[trigger] h3s_tx_all(c1, h, es, p, em, bt, ex),
         forall|em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
@@ -599,16 +599,17 @@ pub proof fn lemma_g_clear(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
     if resets_ok(c0) && c1.v_out_log() == c0.v_out_log() && (c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open) {
         lemma_resets_kept(c0, c1);
     }
-    crate::h3s_tx::lemma_tx_clear(c0, c1, h, es, p);
     assert forall|em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
         ans_ok(c0, h, es, Seq::empty(), em, hd) implies #[trigger] ans_ok(c1, h, es, Seq::empty(), em, hd) by {
         crate::h3s_ans::lemma_ans_clear(c0, c1, h, es, em, hd);
     }
+    crate::h3s_tx::lemma_tx_clear(c0, c1, h, es, p);
     let e = event_views(c1.streams.events);
     assert(e =~= Seq::<SpecStreamEvent>::empty());
     assert forall|x: u64| #[trigger] rx_of(e, x) == Seq::<SpecStreamEvent>::empty() by {}
-    assert forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>| #[trigger] h3s_rel_all(c1, h, es, p, bt, ex) by {
-        reveal(h3s_rel_all);
+    reveal(h3s_own_all);
+    if h3s_rel_all(c0, h, es, p, Seq::empty(), None) {
+        crate::h3s_rxall::lemma_rx_clear(c0, c1, h, es);
     }
     if let Some(s) = es {
         assert forall|x: u64| #[trigger] h3s_suf_one(s, e, x) by {

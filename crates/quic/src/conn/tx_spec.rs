@@ -315,6 +315,35 @@ pub open spec fn acked_done(v: Option<SpecRecovery>) -> bool {
             && done_rec((#[trigger] v.backlog[i].records[j]).frames)
 }
 
+/// Record `j` of batch `i` is an `acked_done`.
+pub(super) proof fn lemma_acked_at(v: SpecRecovery, i: int, j: int)
+    requires
+        0 <= i < v.backlog.len(),
+        !v.backlog[i].lost,
+        v.backlog[i].next <= j < v.backlog[i].records.len(),
+        done_rec(v.backlog[i].records[j].frames),
+    ensures
+        acked_done(Some(v)),
+{
+    reveal(acked_done);
+}
+
+/// The batch and record of an `acked_done`.
+pub(super) proof fn lemma_acked_where(v: SpecRecovery) -> (r: (int, int))
+    requires
+        acked_done(Some(v)),
+    ensures
+        0 <= r.0 < v.backlog.len(),
+        !v.backlog[r.0].lost,
+        v.backlog[r.0].next <= r.1 < v.backlog[r.0].records.len(),
+        done_rec(v.backlog[r.0].records[r.1].frames),
+{
+    reveal(acked_done);
+    choose|i: int, j: int|
+        0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].next <= j < v.backlog[i].records.len()
+            && done_rec((#[trigger] v.backlog[i].records[j]).frames)
+}
+
 /// HANDSHAKE_DONE's state across some reports out of recovery `v`: as it was, a sent one lost (owed again), or one
 /// acknowledged by a record `v` held that carried it.
 pub open spec fn done_moved(v: Option<SpecRecovery>, o: HsDone, c: HsDone) -> bool {

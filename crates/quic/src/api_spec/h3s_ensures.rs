@@ -2,6 +2,8 @@
 //! tools/sc_rel.py from the old `H3Server`'s until the cutover deleted it; hand-maintained since (CUTOVER).
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use super::conn_rx::conn_rx_run;
 use super::conn_view::SpecConn;
 #[allow(unused_imports)]
 use super::conn_vocab::*;
@@ -155,6 +157,55 @@ pub open spec fn h3s_own_kept(o: SpecH3Server, n: SpecH3Server) -> bool {
     h3s_own_ok(o) ==> h3s_own_ok(n)
 }
 
+/// h3 fed any events only grows, and sends no GOAWAY.
+pub proof fn lemma_h3s_fed_grew(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH3)
+    requires
+        v_fed(h0, evs, h1),
+    ensures
+        h3s_h3_grew(h0, h1),
+        h1.v_goaways() == h0.v_goaways(),
+    decreases evs.len(),
+{
+    if evs.len() > 0 {
+        let (hm, o0, o1) = choose|hm: SpecH3, o0: Seq<Output>, o1: Seq<Output>|
+            #[trigger] v_one_call(hm, h1, evs.last(), o0, o1) && v_fed(h0, evs.drop_last(), hm);
+        lemma_h3s_fed_grew(h0, evs.drop_last(), hm);
+    }
+}
+
+/// One request stream over calls in which the application answered nothing: the bytes heard on it (`hd0` to `hd1`) only
+/// grow, and h3 wrote nothing on it, or, on a stream not written before, the whole answer those bytes ask h3 itself for
+/// (`own_answer`).
+pub open spec fn h3s_talk_one(em0: Seq<u8>, hd0: Seq<u8>, em1: Seq<u8>, hd1: Seq<u8>) -> bool {
+    &&& hd0.is_prefix_of(hd1)
+    &&& em1 == em0 || (em0.len() == 0 && own_answer(hd1, em1))
+}
+
+/// `h3s_talk_one` of every request stream; and on every stream, ours too, what was emitted stays.
+#[verifier::opaque]
+pub open spec fn h3s_talked(
+    em0: spec_fn(u64) -> Seq<u8>,
+    hd0: spec_fn(u64) -> Seq<u8>,
+    em1: spec_fn(u64) -> Seq<u8>,
+    hd1: spec_fn(u64) -> Seq<u8>,
+) -> bool {
+    &&& forall|x: u64| x % 4 == 0 ==> #[trigger] h3s_talk_one(em0(x), hd0(x), em1(x), hd1(x))
+    &&& h3s_em_grew(em0, em1)
+}
+
+/// What h3 emitted on each stream only grows.
+pub open spec fn h3s_em_grew(em0: spec_fn(u64) -> Seq<u8>, em1: spec_fn(u64) -> Seq<u8>) -> bool {
+    forall|x: u64| (#[trigger] em0(x)).is_prefix_of(em1(x))
+}
+
+/// Request `id`, held for the application, is the one its stream's bytes carry, and nothing was written on it yet.
+pub open spec fn h3s_answers(v: SpecH3Server, id: u64) -> bool {
+    &&& id % 4 == 0
+    &&& v.held.contains_key(id)
+    &&& v.v_emitted(id).len() == 0
+    &&& rfc_request_head(v.v_heard(id)) == Some(v.held[id])
+}
+
 /// `a`'s writes are what was emitted between `m0` and `m1`, on every stream.
 pub open spec fn h3s_em_step(m0: spec_fn(u64) -> Seq<u8>, a: Seq<SpecOutput>, m1: spec_fn(u64) -> Seq<u8>) -> bool {
     forall|j: u64| #[trigger] m1(j) == m0(j) + writes_on(a, j)
@@ -190,49 +241,6 @@ pub open spec fn h3s_pump_emits(old: SpecH3Server, new: SpecH3Server) -> bool {
     &&& !old.v_started_spec() && new.v_started_spec() ==> exists|hs: SpecH3, ms: spec_fn(u64) -> Seq<u8>, o: Seq<Output>|
         #[trigger] h3_step_start(old.h3, hs, Seq::empty(), o) && #[trigger] h3s_em_step(old.emitted, outs_view(o), ms)
             && h3s_fed_em(hs, ms, evs, new.h3, new.emitted)
-}
-
-/// h3 fed any events only grows, and sends no GOAWAY.
-pub proof fn lemma_h3s_fed_grew(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH3)
-    requires
-        v_fed(h0, evs, h1),
-    ensures
-        h3s_h3_grew(h0, h1),
-        h1.v_goaways() == h0.v_goaways(),
-    decreases evs.len(),
-{
-    if evs.len() > 0 {
-        let (hm, o0, o1) = choose|hm: SpecH3, o0: Seq<Output>, o1: Seq<Output>|
-            #[trigger] v_one_call(hm, h1, evs.last(), o0, o1) && v_fed(h0, evs.drop_last(), hm);
-        lemma_h3s_fed_grew(h0, evs.drop_last(), hm);
-    }
-}
-
-/// One request stream over calls in which the application answered nothing: the bytes heard on it (`hd0` to `hd1`) only
-/// grow, and h3 wrote nothing on it, or, on a stream not written before, the whole answer those bytes ask h3 itself for
-/// (`own_answer`).
-pub open spec fn h3s_talk_one(em0: Seq<u8>, hd0: Seq<u8>, em1: Seq<u8>, hd1: Seq<u8>) -> bool {
-    &&& hd0.is_prefix_of(hd1)
-    &&& em1 == em0 || (em0.len() == 0 && own_answer(hd1, em1))
-}
-
-/// `h3s_talk_one` of every request stream.
-#[verifier::opaque]
-pub open spec fn h3s_talked(
-    em0: spec_fn(u64) -> Seq<u8>,
-    hd0: spec_fn(u64) -> Seq<u8>,
-    em1: spec_fn(u64) -> Seq<u8>,
-    hd1: spec_fn(u64) -> Seq<u8>,
-) -> bool {
-    forall|x: u64| x % 4 == 0 ==> #[trigger] h3s_talk_one(em0(x), hd0(x), em1(x), hd1(x))
-}
-
-/// Request `id`, held for the application, is the one its stream's bytes carry, and nothing was written on it yet.
-pub open spec fn h3s_answers(v: SpecH3Server, id: u64) -> bool {
-    &&& id % 4 == 0
-    &&& v.held.contains_key(id)
-    &&& v.v_emitted(id).len() == 0
-    &&& rfc_request_head(v.v_heard(id)) == Some(v.held[id])
 }
 
 /// `H3Server::pump`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
@@ -281,6 +289,8 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     &&& new.v_conn_spec().paths == old.v_conn_spec().paths
     // What h3 wrote on its own is the answer the stream's bytes ask for.
     &&& h3s_talked(old.emitted, old.heard, new.emitted, new.heard)
+    // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
+    &&& conn_rx_run(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
 }
 
 /// `H3Server::on_datagram`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
@@ -329,6 +339,8 @@ pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server,
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
     &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
+    // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
+    &&& conn_rx_run(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
 }
 
 /// `H3Server::shutdown`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`

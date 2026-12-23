@@ -860,6 +860,8 @@ impl Streams {
             // QS-4: the frame's events extend its stream's receive history (RFC 9000 §3.2, §4.6).
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
             hist_step(*old(self), *final(self), iset![f@], None),
+            // Master clause A1: an accepted frame's piece is the next one its stream holds.
+            r.0 is Ok ==> rx_took(*old(self), *final(self), seq![f@]),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
@@ -907,6 +909,9 @@ impl Streams {
         };
         proof {
             lemma_frame_step(q0, *self, f@, e0, ev@, r.0);
+            if r.0 is Ok {
+                lemma_frame_took(q0, *self, f@, event_views(e0), event_views(ev@), r.0);
+            }
         }
         r
     }
@@ -1702,6 +1707,8 @@ impl Streams {
             // QS-4: as `on_frame`.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
             hist_step(*old(self), *final(self), iset![f@], None),
+            // Master clause A1: an accepted frame's piece is the next one its stream holds.
+            r is Ok ==> rx_took(*old(self), *final(self), seq![f@]),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
@@ -1744,6 +1751,9 @@ impl Streams {
         };
         proof {
             lemma_frame_step(q0, *self, f@, e0, ev@, r);
+            if r is Ok {
+                lemma_frame_took(q0, *self, f@, event_views(e0), event_views(ev@), r);
+            }
         }
         r
     }

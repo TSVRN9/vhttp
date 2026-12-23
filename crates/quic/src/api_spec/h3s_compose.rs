@@ -38,6 +38,8 @@ use h3::codes::{FRAME_GOAWAY, H3_REQUEST_CANCELLED};
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::conn_paths::conn_paths_kept;
+#[cfg(verus_keep_ghost)]
+use super::conn_rx::conn_rx_run;
 verus! {
 
 /// Only the connection moved: h3, the pending queue, the write history and the reset-id set are as they were. Every
@@ -159,10 +161,10 @@ pub open spec fn h3s_step_send_response(
     &&& conn_paths_kept(old.conn, new.conn)
     // No timer moves to a time `on_timeout` has passed (`shell::wake`).
     &&& new.conn.v_keeps_later(old.conn)
-    // The other requests stay as they were.
-    &&& h3s_app_call(old.h3, new.h3, id)
     // A GOAWAY sent stays sent.
     &&& h3s_h3_grew(old.h3, new.h3)
+    // The other requests stay as they were.
+    &&& h3s_app_call(old.h3, new.h3, id)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
@@ -251,16 +253,20 @@ pub open spec fn h3s_step_send_body(
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
     &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
+    // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
+    &&& conn_rx_run(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
     &&& new.reset_ids == old.reset_ids
+    // No send completes the handshake (RFC 9001 §4.1.2).
+    &&& new.conn.v_live(crate::payload::PacketKind::OneRtt) == old.conn.v_live(crate::payload::PacketKind::OneRtt)
     // Nothing reaches h3 from the peer.
     &&& new.heard == old.heard
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+    // A GOAWAY sent stays sent.
+    &&& h3s_h3_grew(old.h3, new.h3)
     // Every request waiting for the application still waits, and the other streams stay as they were.
     &&& new.held == old.held
     &&& h3s_app_call(old.h3, new.h3, id)
-    // A GOAWAY sent stays sent.
-    &&& h3s_h3_grew(old.h3, new.h3)
 }
 
 /// The GOAWAY frame naming request `id` (RFC 9114 §7.2.6).
@@ -277,17 +283,14 @@ pub open spec fn h3s_goaway_bytes(id: u64) -> Seq<u8> {
 pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
     &&& h3s_ensures_shutdown(old, new, a0, a1)
     &&& new.reset_ids == old.reset_ids
-    // A GOAWAY touches no request: only our control stream may have been written.
-    &&& new.held == old.held
-    &&& v_frame(old.h3, new.h3, None)
-    &&& new.h3.v_closed() == old.h3.v_closed()
-    &&& forall|j: u64| j != 3 ==> #[trigger] new.v_emitted(j) == old.v_emitted(j)
     // Nothing reaches h3 from the peer.
     &&& new.heard == old.heard
     &&& new.held == old.held
     &&& new.h3.v_closed() == old.h3.v_closed()
     &&& new.h3.v_highest_accepted() == old.h3.v_highest_accepted()
     &&& h3s_h3_grew(old.h3, new.h3)
+    // A GOAWAY touches no request.
+    &&& v_frame(old.h3, new.h3, None)
     &&& new.started ==> h3s_h3_told(new.h3)
     // What h3 wrote on our control stream was emitted there, nothing else.
     &&& h3s_own_kept(old, new)
@@ -296,6 +299,7 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
         &&& new.h3.v_goaways() == seq![id as u64]
         &&& new.v_emitted(3) == old.v_emitted(3) + h3s_goaway_bytes(id as u64)
     }
+    &&& old.v_emitted(3).is_prefix_of(new.v_emitted(3))
     // Nothing is written on any other stream.
     &&& forall|j: u64| j != 3 ==> #[trigger] new.v_emitted(j) == old.v_emitted(j)
     // The connection's frame.
@@ -307,6 +311,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
     &&& conn_no_revival(old.conn, new.conn)
     &&& crate::conn::conn_rx_ended(old.conn, new.conn)
+    // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
+    &&& conn_rx_run(old.conn, new.conn, Seq::empty())
     &&& conn_paths_kept(old.conn, new.conn)
 }
 

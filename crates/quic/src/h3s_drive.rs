@@ -262,12 +262,14 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         lemma_start_wf(c0, h0, h1, g.es@, p0, outs@);
         crate::h3s_pump::lemma_held_frame(h0, h1, crate::h3s_held::held_view(g.held));
         lemma_ra_h3(c0, h0, h1, g.es@, p0, Seq::empty(), None);
+        crate::h3s_rxall::lemma_rx_frame(c0, h0, h1, g.es@, Seq::empty());
         lemma_tx_ctrl(c0, h0, h1, g.es@, p0, e0);
         assert(outs_view(outs@)[0] == outs@[0]@);
     }
     g.started = true;
     g.emitted = Ghost(emitted_after(e0, outs_view(outs@)));
     proof {
+        lemma_ans_other_ids(c0, h0, h1, g.es@, Seq::empty(), e0, g.heard@, outs_view(outs@), 3);
         assert(outs_view(outs@) =~= seq![outs@[0]@]);
         assert forall|x: u64| #[trigger] g.emitted@(x) == em_add(e0, 3, outs@[0]@->StreamWrite_data)(x) by {
             lemma_em_out(e0, outs@[0]@, x);
@@ -278,7 +280,6 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     let ghost os = outs@;
     proof {
         assert(h3_step_start(h0, h1, Seq::empty(), os) && h3s_em_step(e0, outs_view(os), g.emitted@));
-        lemma_ans_other_ids(c0, h0, h1, g.es@, Seq::empty(), e0, g.heard@, outs_view(outs@), 3);
     }
     let mut outs = outs;
     let o = outs.replace(0, Output::CloseConnection { code: 0 });
@@ -387,7 +388,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             app_grew(Seq::empty(), app@),
             pump_kept(final(self).conn.view(), old(self).conn.view()),
             v_fed(old(self).h3.view(), event_views(old(self).conn.view().streams.events), final(self).h3.view()),
-            h3s_talked(old(self).emitted@, old(self).heard@, final(self).emitted@, final(self).heard@),
             h3s_fed_em(
                 old(self).h3.view(),
                 old(self).emitted@,
@@ -395,6 +395,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 final(self).h3.view(),
                 final(self).emitted@,
             ),
+            h3s_talked(old(self).emitted@, old(self).heard@, final(self).emitted@, final(self).heard@),
             exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
             old(b).n() - final(b).n() <= x_conn(old(self).conn.view().streams.events.len() as nat) + 7
                 * old(self).conn.view().streams.events.len() + 1 + 0x1_0000 * h3s_events_load(
@@ -484,9 +485,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c1 = self.conn.view();
         let ghost h1 = self.h3.view();
         let ghost p1 = self.pend.view();
-        let ghost m1 = self.emitted@;
         let ghost em1 = self.emitted@;
         let ghost hd1 = self.heard@;
+        let ghost m1 = self.emitted@;
         let ghost path1 = choose|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(v0.pending, p1, path);
         let ghost n1 = b.n();
         proof {

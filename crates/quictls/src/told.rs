@@ -165,7 +165,7 @@ proof fn lemma_told_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer,
         h3s_told_kept(old.h3s, new.h3s),
 {
     reveal(transmit_step);
-    let i = qs_initiate(old, now);
+    let i = qs_updated(old, now, p is Some);
     let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     lemma_told_aead(i, m, now);
     reveal(qs_tx_kp);

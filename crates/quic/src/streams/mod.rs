@@ -85,6 +85,10 @@ mod hist;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 pub use hist::*;
+mod took;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+pub use took::*;
 // The map's cost constants, for conn's budgets; spec items, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 pub use emap::*;
@@ -4350,7 +4354,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
             &&& rx_wt(r1.rfc()) <= rx_wt(r0.rfc())
             &&& r1.rfc().taken == r0.rfc().taken
             &&& r1.rfc().stop_ev == r0.rfc().stop_ev
-            &&& r1.rfc().ins == r0.rfc().ins
+            &&& rx_part_same(r0.rfc(), r1.rfc())
         }),
         !r.2,
         r.2 == eready(*final(e)),
@@ -5836,7 +5840,7 @@ proof fn lemma_poll_post(
     assert forall|j: u64| #[trigger] s.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev by {
         assert(s.rx_spec(j).state == s0.rx_spec(j).state);
     }
-    assert forall|j: u64| #[trigger] s.rx_spec(j).ins == s0.rx_spec(j).ins by {
+    assert forall|j: u64| rx_part_same(s0.rx_spec(j), #[trigger] s.rx_spec(j)) by {
         assert(s.rx_spec(j).state == s0.rx_spec(j).state);
     }
     lemma_hist_poll(s0, s, frames_view(out.skip(pre.len() as int)));
@@ -6386,7 +6390,7 @@ spec fn kept(s0: Streams, s: Streams) -> bool {
         s.rx_spec(j).state == s0.rx_spec(j).state && s.rx_spec(j).stopped == s0.rx_spec(
             j,
         ).stopped && s.rx_spec(j).events == s0.rx_spec(j).events && s.rx_spec(j).taken == s0.rx_spec(j).taken
-            && s.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev && s.rx_spec(j).ins == s0.rx_spec(j).ins
+            && s.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev && rx_part_same(s0.rx_spec(j), s.rx_spec(j))
 }
 
 /// The pieces in flight of an entry's sending part.
@@ -6485,7 +6489,7 @@ proof fn lemma_ctl(r0: RecvStream, r1: RecvStream, i: SpecRecvIn)
         credited(r1.rfc()) == credited(r0.rfc()),
         r1.rfc().taken == r0.rfc().taken,
         r1.rfc().stop_ev == r0.rfc().stop_ev,
-        r1.rfc().ins == r0.rfc().ins,
+        rx_part_same(r0.rfc(), r1.rfc()),
         recv_ready(r1.rfc()) == recv_ready(r0.rfc()),
         recv_pending(r1.rfc()) == recv_pending(r0.rfc()),
         (r1.trace() == r0.trace() || i is Credit) ==> r1.rfc().stopped == r0.rfc().stopped,
@@ -6677,7 +6681,7 @@ proof fn lemma_recv_op_post(
             &&& r.rfc().stopped == r0.rfc().stopped
             &&& r.rfc().taken == r0.rfc().taken
             &&& r.rfc().stop_ev == r0.rfc().stop_ev
-            &&& r.rfc().ins == r0.rfc().ins
+            &&& rx_part_same(r0.rfc(), r.rfc())
             &&& counted(r.rfc()) == counted(r0.rfc())
             &&& retired(r.rfc()) == retired(r0.rfc())
             &&& credited(r.rfc()) == credited(r0.rfc())
@@ -6800,7 +6804,7 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
         ne.recv matches Some(r) ==> (r.rfc().state == s1.entries@[i].recv->0.rfc().state
             && r.rfc().stopped == s1.entries@[i].recv->0.rfc().stopped && r.rfc().events
             == s1.entries@[i].recv->0.rfc().events && r.rfc().taken == s1.entries@[i].recv->0.rfc().taken
-            && r.rfc().stop_ev == s1.entries@[i].recv->0.rfc().stop_ev && r.rfc().ins == s1.entries@[i].recv->0.rfc().ins),
+            && r.rfc().stop_ev == s1.entries@[i].recv->0.rfc().stop_ev && rx_part_same(s1.entries@[i].recv->0.rfc(), r.rfc())),
         forall|k: int|
             0 <= k < s2.entries@.len() && k != i ==> #[trigger] s2.entries@[k] == s1.entries@[k],
         s2.entries@.len() == s1.entries@.len(),
@@ -6831,7 +6835,7 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
         s2.rx_spec(j).state == s0.rx_spec(j).state && s2.rx_spec(j).stopped == s0.rx_spec(
             j,
         ).stopped && s2.rx_spec(j).events == s0.rx_spec(j).events && s2.rx_spec(j).taken == s0.rx_spec(j).taken
-            && s2.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev && s2.rx_spec(j).ins == s0.rx_spec(j).ins by {
+            && s2.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev && rx_part_same(s0.rx_spec(j), s2.rx_spec(j)) by {
         assert(s1.rx_spec(j).state == s0.rx_spec(j).state);
         if j != ne.id {
             assert(s2.rx_trace(j) == s1.rx_trace(j));
@@ -7427,7 +7431,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
             &&& rx_wt(r1.rfc()) <= rx_wt(r0.rfc())
             &&& r1.rfc().taken == r0.rfc().taken
             &&& r1.rfc().stop_ev == r0.rfc().stop_ev
-            &&& r1.rfc().ins == r0.rfc().ins
+            &&& rx_part_same(r0.rfc(), r1.rfc())
         }),
         !r.1,
         r.1 == eready(*final(e)),

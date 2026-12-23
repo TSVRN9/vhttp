@@ -97,8 +97,8 @@ impl Connection {
         &&& out_packet_len(p) <= room + self.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3
         &&& ack_ok(p.frames, self.recv(k))
         &&& no_path_frames(p.frames)
-        &&& frames_written(self.streams, p.frames)
         &&& crypto_of(p.frames, k, self.tls_out@)
+        &&& frames_written(self.streams, p.frames)
     }
 
     /// Space `k`'s next packet number (RFC 9000 §12.3), `rs`'s store's.
@@ -936,8 +936,8 @@ impl Connection {
             final(self).now == old(self).now,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, 0, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
-            no_stream(frames_view(old(fs)@)) ==> frames_written(old(self).streams, frames_view(final(fs)@)),
             final(self).polled@ == old(self).polled@ + frames_view(final(fs)@).skip(old(fs)@.len() as int),
+            no_stream(frames_view(old(fs)@)) ==> frames_written(old(self).streams, frames_view(final(fs)@)),
             final(fs)@.len() == old(fs)@.len() ==> final(fs)@ == old(fs)@,
             pend_kept_but(old(self).pend@, final(self).pend@, PacketKind::OneRtt),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), old(self).pend@.o, final(self).pend@.o),

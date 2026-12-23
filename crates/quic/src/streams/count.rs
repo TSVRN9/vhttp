@@ -1215,6 +1215,7 @@ proof fn lemma_frame_hist(
     reveal(hist_sent);
     reveal(tops_kept);
     let src = iset![f];
+    assert(src.contains(f));
     assert forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, src) by {
         let w = s0.rx_window(x);
         let t0 = s0.rx_trace(x);
@@ -1371,7 +1372,7 @@ pub(super) open spec fn head_step(s0: Streams, s1: Streams, x: u64, ev0: Seq<Str
     &&& ev_appended(ev0, ev1)
     &&& s1.rx_spec(x).taken == s0.rx_spec(x).taken
     &&& s1.rx_spec(x).stop_ev == s0.rx_spec(x).stop_ev
-    &&& s1.rx_spec(x).ins == s0.rx_spec(x).ins
+    &&& rx_part_same(s0.rx_spec(x), s1.rx_spec(x))
 }
 
 /// `head_step` from the entry's receiving part before (`r0`) and after (`r1`) `deliver_entry`, if it has one.
@@ -1399,7 +1400,7 @@ pub(super) proof fn lemma_head_step(
             &&& r0.rfc().events.is_prefix_of(r1.rfc().events)
             &&& r1.rfc().taken == r0.rfc().taken
             &&& r1.rfc().stop_ev == r0.rfc().stop_ev
-            &&& r1.rfc().ins == r0.rfc().ins
+            &&& rx_part_same(r0.rfc(), r1.rfc())
         },
         has || (ev1 == ev0 && s1.rx_trace(x) == s0.rx_trace(x)),
     ensures
@@ -1508,7 +1509,7 @@ pub(super) proof fn lemma_stop_step(s0: Streams, s1: Streams, id: u64)
     lemma_stop_fresh_none(s0, s1, Seq::<SpecStreamEvent>::empty());
     lemma_peer_step_quiet(s0, s1, Seq::<SpecStreamEvent>::empty());
     lemma_ins_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop);
-    assert forall|j: u64| #[trigger] s1.rx_spec(j).ins == s0.rx_spec(j).ins by {
+    assert forall|j: u64| rx_part_same(s0.rx_spec(j), #[trigger] s1.rx_spec(j)) by {
         assert(s1.rx_window(j) == s0.rx_window(j));
     }
     lemma_hist_same(s0, s1, ISet::empty());

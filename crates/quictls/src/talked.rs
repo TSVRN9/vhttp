@@ -26,7 +26,7 @@ use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_on_timeo
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::h3s_ensures::{h3s_answers, h3s_own_kept, h3s_own_ok, h3s_talk_one, h3s_talked};
+use quic::api_spec::h3s_ensures::{h3s_answers, h3s_em_grew, h3s_own_kept, h3s_own_ok, h3s_talk_one, h3s_talked};
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::*;
@@ -176,7 +176,7 @@ proof fn lemma_quiet_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer
         h3s_quiet(old.h3s, new.h3s),
 {
     reveal(transmit_step);
-    let i = qs_initiate(old, now);
+    let i = qs_updated(old, now, p is Some);
     let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
@@ -430,6 +430,130 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
             h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)) by {
             assert(n.v_emitted(x) == o.v_emitted(x));
         }
+        lemma_shut_grows(o, n, Seq::empty(), e);
+    }
+}
+
+/// A GOAWAY only adds to our control stream.
+proof fn lemma_shut_grows(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+    requires
+        h3s_step_shutdown(o, n, a0, a1),
+    ensures
+        h3s_em_grew(o.emitted, n.emitted),
+{
+    reveal(h3s_step_shutdown);
+    assert forall|x: u64| (#[trigger] (o.emitted)(x)).is_prefix_of((n.emitted)(x)) by {
+        if x != 3 {
+            assert(n.v_emitted(x) == o.v_emitted(x));
+        }
+    }
+}
+
+/// What h3 emitted on each stream only grows, and a response, written whole, stays as it is.
+pub open spec fn spoke_on(o: SpecH3Server, n: SpecH3Server) -> bool {
+    &&& h3s_em_grew(o.emitted, n.emitted)
+    &&& forall|x: u64| x % 4 == 0 && (#[trigger] (o.emitted)(x)).len() > 0 ==> (n.emitted)(x) == (o.emitted)(x)
+}
+
+proof fn lemma_spoke_talked(o: SpecH3Server, n: SpecH3Server)
+    requires
+        h3s_talked(o.emitted, o.heard, n.emitted, n.heard),
+    ensures
+        spoke_on(o, n),
+{
+    reveal(h3s_talked);
+    assert forall|x: u64| x % 4 == 0 && (#[trigger] (o.emitted)(x)).len() > 0 implies (n.emitted)(x) == (o.emitted)(x) by {
+        assert(h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)));
+    }
+}
+
+/// The application's response is the first thing written on its stream.
+#[verifier::spinoff_prover]
+proof fn lemma_spoke_respond(old: SpecQuicServer, id: u64, resp: SpecResponse, fin: bool, new: SpecQuicServer, ev: Seq<AppEvent>,
+    r: Result<(), SendError>)
+    requires
+        respond_step(old, id, resp, fin, new, ev, r),
+    ensures
+        spoke_on(old.h3s, new.h3s),
+{
+    reveal(respond_step);
+    reveal(h3s_step_send_response);
+    let (o, n) = (old.h3s, new.h3s);
+    if r is Ok {
+        let a = choose|a: Seq<SpecOutput>| #[trigger] one_response_f(a, id, resp, fin) && forall|j: u64| #[trigger]
+            n.v_emitted(j) == o.v_emitted(j) + writes_on(a, j);
+        assert forall|x: u64| true implies (#[trigger] (o.emitted)(x)).is_prefix_of((n.emitted)(x)) && (x % 4 == 0 && (o.emitted)(x).len()
+            > 0 ==> (n.emitted)(x) == (o.emitted)(x)) by {
+            assert(n.v_emitted(x) == o.v_emitted(x) + writes_on(a, x));
+            quic::h3s_ans::lemma_cat_prefix(o.v_emitted(x), writes_on(a, x));
+            if x != id {
+                assert(a.drop_last() =~= Seq::<SpecOutput>::empty());
+                reveal_with_fuel(writes_on, 2);
+                assert(a.last() == a[0]);
+                assert(n.v_emitted(x) =~= o.v_emitted(x));
+            }
+        }
+    } else {
+        assert forall|x: u64| true implies (n.emitted)(x) == #[trigger] (o.emitted)(x) by {
+            assert(n.v_emitted(x) == o.v_emitted(x));
+        }
+    }
+}
+
+/// Every relation of a live connection only adds to what h3 emitted.
+pub proof fn lemma_spoke_step(old: SpecQuicServer, new: SpecQuicServer)
+    ensures
+        forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+            receive_step(old, d, path, now, r, new, ev) ==> spoke_on(old.h3s, new.h3s),
+        forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+            timeout_step(old, now, rand, new, ev) ==> spoke_on(old.h3s, new.h3s),
+        forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+            pump_step(old, now, r, new, ev, p) ==> spoke_on(old.h3s, new.h3s),
+        forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+            qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev) ==> spoke_on(old.h3s, new.h3s),
+        forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
+            transmit_step(old, now, new, p, o) ==> spoke_on(old.h3s, new.h3s),
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> spoke_on(old.h3s, new.h3s),
+        qs_retire_step(old, new) ==> spoke_on(old.h3s, new.h3s),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> spoke_on(old.h3s, new.h3s),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> spoke_on(old.h3s, new.h3s),
+        forall|id: u64, resp: SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>| #[trigger]
+            respond_step(old, id, resp, fin, new, ev, r) ==> spoke_on(old.h3s, new.h3s),
+{
+    let (o, n) = (old.h3s, new.h3s);
+    if h3s_talked(o.emitted, o.heard, n.emitted, n.heard) {
+        lemma_spoke_talked(o, n);
+    }
+    if n.emitted == o.emitted {
+        lemma_talked_refl(o.emitted, o.heard);
+        lemma_spoke_talked(o, SpecH3Server { heard: o.heard, ..n });
+    }
+    assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+        receive_step(old, d, path, now, r, new, ev) implies h3s_quiet(o, n) by {
+        lemma_quiet_receive(old, d, path, now, r, new, ev);
+    }
+    assert forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+        timeout_step(old, now, rand, new, ev) implies h3s_quiet(o, n) by {
+        lemma_quiet_timeout(old, now, rand, new, ev);
+    }
+    assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+        pump_step(old, now, r, new, ev, p) implies h3s_quiet(o, n) by {
+        reveal(pump_step);
+    }
+    assert forall|now: u64, p: Option<PathId>, x: Seq<u8>| #[trigger]
+        transmit_step(old, now, new, p, x) implies h3s_quiet(o, n) by {
+        lemma_quiet_transmit(old, now, new, p, x);
+    }
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies spoke_on(o, n) by {
+        lemma_shut_grows(o, n, Seq::empty(), e);
+        reveal(h3s_step_shutdown);
+        assert forall|x: u64| x % 4 == 0 implies (n.emitted)(x) == #[trigger] (o.emitted)(x) by {
+            assert(n.v_emitted(x) == o.v_emitted(x));
+        }
+    }
+    assert forall|id: u64, resp: SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, ev, r) implies spoke_on(o, n) by {
+        lemma_spoke_respond(old, id, resp, fin, new, ev, r);
     }
 }
 

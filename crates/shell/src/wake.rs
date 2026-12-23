@@ -13,6 +13,8 @@ use vstd::prelude::*;
 use crate::theorem::*;
 #[allow(unused_imports)]
 use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::units::{deadline_ok, timer_due};
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::SpecQuicServer;
 
@@ -27,7 +29,7 @@ use quic::datagram::SpecOutDatagram;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::trans::lemma_keeps_later_timers;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_kp::{qs_aead_close, qs_initiate, qs_kp_deadline, qs_next_timeout_kp, qs_tx_kp};
+use quictls::api_spec::qs_kp::{qs_aead_close, qs_updated, qs_kp_deadline, qs_next_timeout_kp, qs_tx_kp};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_phase_spec, lemma_unfold_v_timers_later};
 #[cfg(verus_keep_ghost)]
@@ -61,6 +63,16 @@ pub open spec fn armed(s: SpecServer, c: ConnId) -> bool {
 
 pub open spec fn timers_armed(s: SpecServer) -> bool {
     forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> armed(s, c)
+}
+
+/// The wait a turn began with from state `s` (`Ev::Clock`'s `slept`): it waited only with nothing backlogged and no timer
+/// due, and at most until the earliest timer.
+pub open spec fn slept_ok(s: SpecServer, slept: Option<Option<u64>>) -> bool {
+    slept matches Some(until) ==> {
+        &&& s.backlog.len() == 0
+        &&& !timer_due(s, s.last_now)
+        &&& deadline_ok(s, until)
+    }
 }
 
 /// Every timer but the ACKs' is later than `now`: the connection's and the key phase's (RFC 9001 §6.5's previous keys).
@@ -165,13 +177,13 @@ proof fn lemma_pto_pos(c: SpecConn)
 }
 
 /// A key update keeps the timers later: the previous keys' deadline is three PTOs from `now` (RFC 9001 §6.5).
-proof fn lemma_initiate_later(a: SpecQuicServer, now: u64)
+proof fn lemma_initiate_later(a: SpecQuicServer, now: u64, sends: bool)
     requires
         now < u64::MAX,
         a.v_conn_spec().v_pto_spec() > 0,
         ready(a, now),
     ensures
-        ready(qs_initiate(a, now), now),
+        ready(qs_updated(a, now, sends), now),
 {
 }
 
@@ -224,25 +236,25 @@ proof fn lemma_transmit_mid(a: SpecQuicServer, now: u64, b: SpecQuicServer, p: O
     requires
         transmit_step(a, now, b, p, out),
     ensures
-        qs_aead_close(qs_initiate(a, now), m, now),
+        qs_aead_close(qs_updated(a, now, p is Some), m, now),
         qs_tx_kp(m, now, b, p, out),
 {
     reveal(transmit_step);
-    choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_initiate(a, now), m, now) && qs_tx_kp(m, now, b, p, out)
+    choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(a, now, p is Some), m, now) && qs_tx_kp(m, now, b, p, out)
 }
 
 /// The key update and the close, both.
-proof fn lemma_open_later(a: SpecQuicServer, m: SpecQuicServer, now: u64)
+proof fn lemma_open_later(a: SpecQuicServer, m: SpecQuicServer, now: u64, sends: bool)
     requires
         now < u64::MAX,
         a.v_conn_spec().v_pto_spec() > 0,
         ready(a, now),
-        qs_aead_close(qs_initiate(a, now), m, now),
+        qs_aead_close(qs_updated(a, now, sends), m, now),
     ensures
         ready(m, now),
 {
-    lemma_initiate_later(a, now);
-    lemma_aead_close_later(qs_initiate(a, now), m, now);
+    lemma_initiate_later(a, now, sends);
+    lemma_aead_close_later(qs_updated(a, now, sends), m, now);
 }
 
 /// One transmit (`transmit_step`: a key update when due, then the AEAD limit's close when due, then the poll): the timers
@@ -259,7 +271,7 @@ pub proof fn lemma_transmit_later(a: SpecQuicServer, now: u64, b: SpecQuicServer
     lemma_poll_later(m, now, b, p, out);
     if now < u64::MAX && ready(a, now) {
         lemma_pto_pos(a.v_conn_spec());
-        lemma_open_later(a, m, now);
+        lemma_open_later(a, m, now, p is Some);
         lemma_seal_later(m, now, b, p, out);
     }
 }

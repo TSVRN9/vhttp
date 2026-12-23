@@ -68,7 +68,7 @@ use crate::api_spec::conn_view::SpecPns;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::sat::*;
 #[cfg(verus_keep_ghost)]
-use crate::api::recovery::{rec_init, sat_v1, sat_v2, sat_v3};
+use crate::api::recovery::{rec_init, sat_v1, sat_v1r, sat_v2, sat_v3};
 #[cfg(verus_keep_ghost)]
 use crate::frame::Frame;
 #[cfg(verus_keep_ghost)]
@@ -113,6 +113,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // whole load while it is open, and a completed open connection knows the peer's parameters and has its streams.
     &&& forall|k: PacketKind| !v.v_live(k) ==> #[trigger] v_crypto_drained(v, k)
     &&& v.v_live(PacketKind::OneRtt) ==> !v.v_live(PacketKind::Initial) && !v.v_live(PacketKind::Handshake)
+    // RFC 9001 §4.9.1: the first Handshake packet processed discarded the Initial space.
+    &&& v.v_live(PacketKind::Initial) ==> v.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty()
     &&& !v.v_live(PacketKind::Initial) ==> v.v_crypto_base_spec(PacketKind::Initial) == v.v_crypto_end_spec(
         PacketKind::Initial,
     )
@@ -1165,7 +1167,9 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
 /// local (scripts/ct-zarr.py).
 #[cfg(verus_keep_ghost)]
-pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
+pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r: Ghost<SatOpen>)
+    requires
+        old(bud).n() >= crate::ack_track::c_rp_add(),
     ensures
         conn_sat_open(r@),
 {
@@ -1303,8 +1307,13 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         ..zq
     };
     let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
+    // The datagram's packet is taken: its number recorded, its frame the stream's, a new burst allowance.
+    let mut rx1 = RecvPns::new(PacketKind::OneRtt);
+    rx1.on_packet_b(0, false, 0, Tracked(bud));
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },
+        spaces: SpecSpaces { recv_1: rx1, ..zy.spaces },
+        rs: Some(sat_v1r()),
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
         ..zy
     };

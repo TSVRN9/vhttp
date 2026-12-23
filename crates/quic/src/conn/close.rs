@@ -613,6 +613,7 @@ impl Connection {
             k is Handshake ==> final(self).live(PacketKind::Initial) == old(self).live(
                 PacketKind::Initial,
             ),
+            k is Initial ==> final(self).recv_h == old(self).recv_h,
             final(self).out_log() == old(self).out_log(),
             final(self).paths == old(self).paths,
             final(self).lc == old(self).lc,

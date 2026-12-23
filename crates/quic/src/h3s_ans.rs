@@ -9,11 +9,11 @@ use vstd::prelude::*;
 use crate::api_spec::conn_ended::*;
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::h3s_ensures::{h3s_talk_one, h3s_talked};
+use crate::api_spec::h3s_ensures::{h3s_em_grew, h3s_talk_one, h3s_talked};
 use crate::api_spec::h3s_view::SpecH3Server;
 use crate::conn::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::h3_server_api::{h3s_asked, h3s_held_at};
+use crate::h3_server_api::{h3s_asked, h3s_held_at, h3s_held_ok};
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
@@ -313,7 +313,7 @@ pub proof fn lemma_ans_accept(c0: SpecConn, c1: SpecConn, h: SpecH3, em: spec_fn
 /// `h3s_asked` from the held heads' invariant and the streams'.
 pub proof fn lemma_ans_asked(v: SpecH3Server, es: Option<Streams>)
     requires
-        h3s_held_at(v.h3, v.held, None),
+        h3s_held_ok(v),
         h3_inv(v.h3),
         ans_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard),
     ensures
@@ -389,14 +389,21 @@ pub open spec fn emitted_after(em: spec_fn(u64) -> Seq<u8>, o: Seq<SpecOutput>) 
     |x: u64| em(x) + writes_on(o, x)
 }
 
-/// What a batch of outputs left emitted, output by output, is `emitted_after`.
-pub proof fn lemma_em_whole(em: spec_fn(u64) -> Seq<u8>, o: Seq<SpecOutput>, em1: spec_fn(u64) -> Seq<u8>)
-    requires
-        crate::api_spec::h3s_ensures::h3s_em_step(em, o, em1),
+pub proof fn lemma_cat_prefix(a: Seq<u8>, b: Seq<u8>)
     ensures
-        em1 == emitted_after(em, o),
+        a.is_prefix_of(a + b),
 {
-    assert(em1 =~= emitted_after(em, o));
+    assert((a + b).take(a.len() as int) =~= a);
+}
+
+/// What was emitted stays when `o` is.
+proof fn lemma_emit_grows(em: spec_fn(u64) -> Seq<u8>, o: Seq<SpecOutput>)
+    ensures
+        h3s_em_grew(em, emitted_after(em, o)),
+{
+    assert forall|x: u64| (#[trigger] em(x)).is_prefix_of(emitted_after(em, o)(x)) by {
+        lemma_cat_prefix(em(x), writes_on(o, x));
+    }
 }
 
 /// An event a closed h3 (or one with no state for the stream) is not given: the batch loses it, `heard` gains it.
@@ -551,6 +558,7 @@ pub proof fn lemma_ans_data(
     lemma_tops_data(h0, h1, em, hd, id, data, fin, o1);
     reveal(ans_ok);
     reveal(h3s_talked);
+    lemma_emit_grows(em, o);
 }
 
 /// `lemma_ans_data` on the stream fed.
@@ -723,6 +731,7 @@ pub proof fn lemma_ans_reset(
     reveal(ans_ok);
     lemma_tops_reset(h0, h1, em, hd, id, code, o1);
     reveal(h3s_talked);
+    lemma_emit_grows(em, o);
     lemma_batch_terminal(es, rest, id);
     assert forall|x: u64| #![trigger ans_one(c, h1, es, rest.skip(1), em1(x), hd1(x), x)]
         #![trigger h3s_talk_one(em(x), hd(x), em1(x), hd1(x))]
@@ -784,6 +793,7 @@ pub proof fn lemma_ans_stop(
     reveal(ans_ok);
     lemma_tops_stop(h0, h1, em, hd, id, code, o1);
     reveal(h3s_talked);
+    lemma_emit_grows(em, o);
     assert forall|x: u64| #![trigger ans_one(c, h1, es, rest.skip(1), em1(x), hd1(x), x)]
         #![trigger h3s_talk_one(em(x), hd(x), em1(x), hd1(x))]
         x % 4 == 0 implies ans_one(c, h1, es, rest.skip(1), em1(x), hd1(x), x) && h3s_talk_one(em(x), hd(x), em1(x), hd1(x)) by {
@@ -1034,6 +1044,7 @@ pub proof fn lemma_ans_other_ids(
 {
     reveal(h3s_talked);
     let em1 = emitted_after(em, o);
+    lemma_emit_grows(em, o);
     assert forall|x: u64| x % 4 == 0 implies #[trigger] em1(x) == em(x) by {
         lemma_writes_other(o, id, x);
         assert(em(x) + writes_on(o, x) =~= em(x));
@@ -1067,6 +1078,10 @@ pub proof fn lemma_talked_trans(
         h3s_talked(em0, hd0, em2, hd2),
 {
     reveal(h3s_talked);
+    assert forall|x: u64| (#[trigger] em0(x)).is_prefix_of(em2(x)) by {
+        assert(em1(x).is_prefix_of(em2(x)));
+        assert(em2(x).take(em0(x).len() as int) =~= em1(x).take(em0(x).len() as int));
+    }
     assert forall|x: u64| x % 4 == 0 implies #[trigger] h3s_talk_one(em0(x), hd0(x), em2(x), hd2(x)) by {
         assert(h3s_talk_one(em0(x), hd0(x), em1(x), hd1(x)));
         assert(h3s_talk_one(em1(x), hd1(x), em2(x), hd2(x)));

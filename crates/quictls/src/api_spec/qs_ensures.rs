@@ -531,6 +531,8 @@ pub open spec fn qs_ensures_transmit(old: SpecQuicServer, new: SpecQuicServer, n
 /// `QuicServer::retire_closed`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
 /// cost. Stand-in for T12's `retire_closed_ensures` (the split's f_ensures replaces it with no change of meaning).
 pub open spec fn qs_ensures_retire_closed(old: SpecQuicServer, new: SpecQuicServer) -> bool {
+    // Nothing sent: only `transmit` adds to what the connection has sent.
+    &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& v_crypto_held_ok(new.v_conn_spec())
     &&& new.v_one_rtt_forgotten()
     // The shell calls it before each pump of a Closed connection: it never raises the measure, so the pumps

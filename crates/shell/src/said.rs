@@ -81,7 +81,7 @@ proof fn lemma_empty_short(status: u16)
 }
 
 /// What a connection of this server emitted fits its streams (RFC 9000 §4.5).
-proof fn lemma_conn_fits(cfg: SpecConfig, v: SpecH3Server)
+pub proof fn lemma_conn_fits(cfg: SpecConfig, v: SpecH3Server)
     requires
         conn_replied(cfg, v),
         h3s_held_ok(v),

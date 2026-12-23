@@ -228,6 +228,62 @@ impl Connection {
         }
     }
 
+    /// `on_cid_frame`'s RETIRE_CONNECTION_ID (split for the rlimit).
+    #[verifier::spinoff_prover]
+    fn on_retire_cid(&mut self, dcid: &[u8], seq: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(bud).n() >= c_frame(SpecFrame::RetireConnectionId(seq)),
+            old(self).wf(),
+            frame_wf(SpecFrame::RetireConnectionId(seq)),
+            dcid@.len() <= MAX_CID_LEN,
+        ensures
+            old(bud).n() - final(bud).n() <= c_frame(SpecFrame::RetireConnectionId(seq)),
+            // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            // RFC 9000 §10: it closes only with no path left to send on.
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            // Rule 5, both ways (RFC 9000 §5.1.1, §19.15, §19.16).
+            r matches Err(c) ==> allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, SpecFrame::RetireConnectionId(seq), c),
+            (exists|c: u64| #[trigger] allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, SpecFrame::RetireConnectionId(seq), c)) ==> r is Err,
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+    {
+        proof { reveal(parts::wf_parts); }
+        let ghost a0 = self.local_cids.active_spec();
+        match self.local_cids.on_retire(seq, dcid, Tracked(bud)) {
+        Err(c) => Err(c),
+        Ok(None) => Ok(()),
+        Ok(Some(c)) => {
+            let ghost l0 = self.cid_updates@;
+            tick(Tracked(bud), 1);
+            self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
+            proof {
+                reveal(parts::wf_cidq);
+                lemma_adds_push(l0, self.cid_updates@.last());
+                assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
+                assert(cids_only(self.cid_updates@));
+                assert(self.cid_updates@.last()->Remove_0@.len() == 8);
+                // N11: the retired CID put out of use.
+                let ghost i = choose|i: int| 0 <= i < a0.len() && (#[trigger] a0[i]).0 == seq && a0[i].1 == c
+                    && self.local_cids.active_spec() == a0.remove(i);
+                super::cid_route::lemma_route_retire(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
+                    self.ids@.odcid, a0, i, self.cid_updates@.last());
+            }
+            // §5.1.1 SHOULD replace.
+            self.issue_cids(rand, Tracked(bud));
+            Ok(())
+        },
+        }
+    }
+
     /// NEW_CONNECTION_ID or RETIRE_CONNECTION_ID, in a packet with this DCID.
     #[verifier::spinoff_prover]
     pub(super) fn on_cid_frame(&mut self, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
@@ -282,33 +338,7 @@ impl Connection {
                 }
                 Ok(())
             },
-            Frame::RetireConnectionId(s) => {
-                let ghost a0 = self.local_cids.active_spec();
-                match self.local_cids.on_retire(*s, dcid, Tracked(bud)) {
-                Err(c) => Err(c),
-                Ok(None) => Ok(()),
-                Ok(Some(c)) => {
-                    let ghost l0 = self.cid_updates@;
-                    tick(Tracked(bud), 1);
-                    self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
-                    proof {
-                        reveal(parts::wf_cidq);
-                        lemma_adds_push(l0, self.cid_updates@.last());
-                        assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
-                        assert(cids_only(self.cid_updates@));
-                        assert(self.cid_updates@.last()->Remove_0@.len() == 8);
-                        // N11: the retired CID put out of use.
-                        let ghost i = choose|i: int| 0 <= i < a0.len() && (#[trigger] a0[i]).0 == *s && a0[i].1 == c
-                            && self.local_cids.active_spec() == a0.remove(i);
-                        super::cid_route::lemma_route_retire(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
-                            self.ids@.odcid, a0, i, self.cid_updates@.last());
-                    }
-                    // §5.1.1 SHOULD replace.
-                    self.issue_cids(rand, Tracked(bud));
-                    Ok(())
-                },
-                }
-            },
+            Frame::RetireConnectionId(s) => self.on_retire_cid(dcid, *s, rand, Tracked(bud)),
             _ => Ok(()),
         }
     }
@@ -527,6 +557,8 @@ impl Connection {
             old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frame(f@) + old(self).open_debt(),
             Connection::rs_kept(*old(self), *final(self)),
             forall|src: ISet<SpecFrame>| src.contains(f@) ==> #[trigger] Connection::streams_rx(*old(self), *final(self), src),
+            // Master clause A1: the frame's piece is the next one its stream holds.
+            r is Ok ==> streams_took(old(self).streams, final(self).streams, seq![f@]),
             // H34F-R14: the events appended weigh at most the frame's load.
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
             // QC6-LIFT (CONN-ACK).

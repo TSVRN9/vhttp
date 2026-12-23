@@ -152,7 +152,7 @@ proof fn lemma_poll_post(s0: Streams, s2: Streams, e: SpecStreamEvent)
     ensures
         poll_step(s0, s2, e),
 {
-    assert forall|x: u64| #[trigger] s2.rx_spec(x).ins == s0.rx_spec(x).ins by {
+    assert forall|x: u64| rx_part_same(s0.rx_spec(x), #[trigger] s2.rx_spec(x)) by {
         assert(rx_same_but_take(s0.rx_spec(x), s2.rx_spec(x)));
     }
     lemma_hist_same(s0, s2, ISet::empty());

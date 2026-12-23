@@ -445,6 +445,7 @@ proof fn lemma_timer_end(v0: SpecServer, s1: SpecServer, cc: ConnId, now: u64, r
         timeout_step(v0.slots[cc].q, now, rs.conn, s1.slots[cc].q, ev),
         units_frame(v0, s1, Some(cc)),
         s1.slots[cc].started == v0.slots[cc].started,
+        s1.slots[cc].addrs == v0.slots[cc].addrs,
         s1.hist == v0.hist,
         s1.route == v0.route,
     ensures
@@ -482,6 +483,7 @@ proof fn lemma_pump_end(
         pump_step(v0.slots[cc].q, now, rs, s1.slots[cc].q, ev, prog),
         units_frame(v0, s1, Some(cc)),
         s1.slots[cc].started == v0.slots[cc].started,
+        s1.slots[cc].addrs == v0.slots[cc].addrs,
         s1.hist == v0.hist,
         s1.route == v0.route,
     ensures
@@ -506,6 +508,7 @@ pub open spec fn unit_end(old: SpecServer, r: UnitOut, new: SpecServer) -> bool 
     &&& tail_ok(r, new)
     &&& units_frame(old, new, Some(r.1@))
     &&& unit_frame(old, new, r.0)
+    &&& crate::dry::left_to(old, r.1@, r.0, new)
 }
 
 /// `part_step` on connection `q`: the GOAWAY, or the end.
@@ -1271,6 +1274,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
+            crate::dry::left_to(old(self).v@, r.1@, r.0, final(self).v@),
             old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
     {
         let ghost v0 = self.v@;
@@ -1346,6 +1350,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
+            crate::dry::left_to(old(self).v@, r.1@, r.0, final(self).v@),
             old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
     {
         let ghost v0 = self.v@;
@@ -1400,6 +1405,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
+            crate::dry::left_to(old(self).v@, r.1@, r.0, final(self).v@),
             old(b).n() - final(b).n() <= x_q(3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat)
                 + 2 * x_tm() + x_finish(),
     {

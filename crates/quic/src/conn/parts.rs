@@ -44,6 +44,8 @@ pub(crate) open spec fn wf_parts(
     // A live space's receive state was never discarded, so a packet it accepts is new to its history (§12.3).
     &&& live_i ==> recv_i.whole()
     &&& live_h ==> recv_h.whole()
+    // RFC 9001 §4.9.1: the first Handshake packet processed discarded the Initial space.
+    &&& live_i ==> recv_h.received_pns() == Set::<u64>::empty()
     &&& !(lc.phase_spec() is Closed) ==> recv_1.whole()
     &&& crate::crx::crx_ok(crx_i, crx_h, crx_1, live_i, live_h, complete, lc.phase_spec() is Open)
     &&& ctx_i.wf()

@@ -447,9 +447,9 @@ impl Connection {
             0 <= j < p.frames.len() ==> (#[trigger] p.frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|
                 #[trigger] ack_contains(a, pn) ==> self.recv(p.kind).seen().contains(pn))
         &&& forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone ==> self.complete
-        &&& frames_written(self.streams, p.frames)
         &&& self.live(p.kind)
         &&& crypto_of(p.frames, p.kind, self.tls_out@)
+        &&& frames_written(self.streams, p.frames)
     }
 
     /// `self` is `o` with the packets `s` built, not yet sent.
@@ -548,10 +548,10 @@ impl Connection {
             out_packet_wf(p, c.sent(p.kind).largest_acked_spec()),
             ack_ok(p.frames, c.recv(p.kind)),
             no_path_frames(p.frames),
-            frames_written(c.streams, p.frames),
-            writes_kept(c.streams, self.streams),
             crypto_of(p.frames, p.kind, c.tls_out@),
             self.tls_out == c.tls_out,
+            frames_written(c.streams, p.frames),
+            writes_kept(c.streams, self.streams),
             self.paths == c.paths,
             self.ids == c.ids,
             self.lc == c.lc,

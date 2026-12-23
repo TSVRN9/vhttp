@@ -43,9 +43,52 @@ pub open spec fn qsg_known_ok(c: SpecConn, t: SpecTls) -> bool {
     c.v_phase_spec() is Open && past_hello(t.hs.phase) ==> tp_known(c)
 }
 
-/// A step that neither reopens the connection nor loses the parameters or the streams of one still open.
+/// `qs_complete_ok` over its parts. As `qsg_known_ok`, not so while the events of TLS's last step are being applied.
+#[verifier::opaque]
+pub open spec fn qsg_done_ok(c: SpecConn, t: SpecTls) -> bool {
+    c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete)
+}
+
+/// A step that neither reopens the connection, nor loses the parameters or the streams of one still open, nor completes
+/// the handshake.
 pub open spec fn tp_kept(c: SpecConn, o: SpecConn) -> bool {
-    c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && (tp_known(o) ==> tp_known(c))
+    &&& c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && (tp_known(o) ==> tp_known(c))
+    &&& c.v_live(PacketKind::OneRtt) == o.v_live(PacketKind::OneRtt)
+}
+
+/// 1-RTT's space is live once the connection's `complete` is set, and only then.
+pub proof fn lemma_live_same(c: SpecConn, o: SpecConn)
+    requires
+        c.live.complete == o.live.complete,
+    ensures
+        c.v_live(PacketKind::OneRtt) == o.v_live(PacketKind::OneRtt),
+{
+    lemma_unfold_v_live(c, PacketKind::OneRtt);
+    lemma_unfold_v_live(o, PacketKind::OneRtt);
+}
+
+/// `v_done_step` of a step that leaves completion and HANDSHAKE_DONE alone.
+pub proof fn lemma_done_same(c: SpecConn, o: SpecConn)
+    requires
+        c.live.complete == o.live.complete,
+        c.hs.hs_done == o.hs.hs_done,
+    ensures
+        v_done_step(c, o),
+        c.v_live(PacketKind::OneRtt) == o.v_live(PacketKind::OneRtt),
+{
+    lemma_live_same(c, o);
+    lemma_unfold_v_done_state(c);
+    lemma_unfold_v_done_state(o);
+}
+
+/// `v_done_step` composes.
+pub proof fn lemma_done_trans(c: SpecConn, b: SpecConn, a: SpecConn)
+    requires
+        v_done_step(c, b),
+        v_done_step(b, a),
+    ensures
+        v_done_step(c, a),
+{
 }
 
 /// `tp_kept` from what the connection's steps state: the parameters unchanged, no streams lost while open.
@@ -53,9 +96,13 @@ pub proof fn lemma_tp_kept_of(c: SpecConn, o: SpecConn)
     requires
         c.hs.peer_tp == o.hs.peer_tp,
         conn_no_revival(o, c),
+        c.live.complete == o.live.complete || c.v_live(PacketKind::OneRtt) == o.v_live(PacketKind::OneRtt),
     ensures
         tp_kept(c, o),
 {
+    if c.live.complete == o.live.complete {
+        lemma_live_same(c, o);
+    }
     lemma_unfold_v_peer_tp_known_spec(c);
     lemma_unfold_v_peer_tp_known_spec(o);
     lemma_unfold_v_streams_known_spec(c);
@@ -67,10 +114,14 @@ pub proof fn lemma_tp_kept_same(c: SpecConn, o: SpecConn)
     requires
         c.hs.peer_tp == o.hs.peer_tp,
         c.streams.streams == o.streams.streams,
+        c.live.complete == o.live.complete || c.v_live(PacketKind::OneRtt) == o.v_live(PacketKind::OneRtt),
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
     ensures
         tp_kept(c, o),
 {
+    if c.live.complete == o.live.complete {
+        lemma_live_same(c, o);
+    }
     lemma_unfold_v_peer_tp_known_spec(c);
     lemma_unfold_v_peer_tp_known_spec(o);
     lemma_unfold_v_streams_known_spec(c);
@@ -219,9 +270,10 @@ pub open spec fn qsg_keys_ok(v: SpecQuicServer) -> bool {
 pub open spec fn qsg_core_ok(v: SpecQuicServer) -> bool {
     &&& qsg_batch_ok(v)
     &&& qsg_known_ok(v.h3s.conn, v.tls)
+    &&& qsg_done_ok(v.h3s.conn, v.tls)
 }
 
-/// `qsg_core_ok` less `qsg_known_ok`: what holds while the events of TLS's last step are being applied.
+/// `qsg_core_ok` less `qsg_known_ok` and `qsg_done_ok`: what holds while the events of TLS's last step are being applied.
 pub open spec fn qsg_batch_ok(v: SpecQuicServer) -> bool {
     &&& qsg_log_ok(v.log)
     &&& qsg_new_data_ok(v.log, v.tls)
@@ -409,6 +461,7 @@ pub proof fn lemma_core_kept(v0: SpecQuicServer, v1: SpecQuicServer)
 {
     lemma_batch_kept(v0, v1);
     reveal(qsg_known_ok);
+    reveal(qsg_done_ok);
 }
 
 /// A connection step that keeps the CRYPTO state (`v_crypto_kept`) keeps every part but the key slots; the new
@@ -576,6 +629,7 @@ pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n
     reveal(qsg_phase_ok);
     reveal(qsg_send_ok);
     reveal(qsg_known_ok);
+    reveal(qsg_done_ok);
     assert(c.v_crypto_base_spec(PacketKind::Initial) <= c.v_crypto_end_spec(PacketKind::Initial));
     assert(o.v_crypto_base_spec(PacketKind::Initial) <= o.v_crypto_end_spec(PacketKind::Initial));
     assert(v1.fed_i <= c.v_crypto_end_spec(PacketKind::Initial)) by {
@@ -746,6 +800,7 @@ pub proof fn lemma_kept_refl(c: SpecConn)
         c.v_crypto_kept(c),
         v_fed_kept(c, c),
 {
+    quic::api_spec::conn_rx::lemma_rx_run_refl(c);
     lemma_unfold_v_crypto_kept(c, c);
     lemma_unfold_v_crypto_kept_g(c, c, 0);
     lemma_unfold_v_crypto_kept_bg(c, c, None, 0);
@@ -754,6 +809,7 @@ pub proof fn lemma_kept_refl(c: SpecConn)
     lemma_unfold_v_crypto_base_spec(c, PacketKind::Handshake);
     lemma_unfold_v_crypto_base_spec(c, PacketKind::Initial);
     lemma_unfold_v_crypto_end_spec(c, PacketKind::Initial);
+    lemma_done_same(c, c);
     assert forall|p: nat| #[trigger] c.crypto.crx_i.received(p) implies c.crypto.crx_i.received(p) by {}
 }
 

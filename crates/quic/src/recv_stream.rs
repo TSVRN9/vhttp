@@ -967,6 +967,8 @@ pub proof fn lemma_ins_push(id: u64, window: u64, t: Seq<SpecRecvIn>, i: SpecRec
     ensures
         rfc_recv(id, window, t.push(i)).ins == rfc_recv(id, window, t).ins || (i matches SpecRecvIn::Data { off, data, .. }
             && rfc_recv(id, window, t.push(i)).ins == rfc_recv(id, window, t).ins.push((off, data))),
+        // Only a frame moves the final size.
+        !(i is Data) && !(i is Reset) ==> rfc_recv(id, window, t.push(i)).final_size == rfc_recv(id, window, t).final_size,
 {
     lemma_recv_push(id, window, t, i);
     let s = rfc_recv(id, window, t);

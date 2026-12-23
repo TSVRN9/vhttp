@@ -113,7 +113,7 @@ pub proof fn lemma_frame_set_add(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
 /// `poll_frames`'s step: nothing received or written, the frames `sf` sent (`tx_gained`).
 pub proof fn lemma_hist_poll(s0: Streams, s1: Streams, sf: Seq<SpecFrame>)
     requires
-        forall|x: u64| #[trigger] s1.rx_spec(x).ins == s0.rx_spec(x).ins,
+        rx_same(s0, s1),
         s1.tx_hist() == s0.tx_hist(),
         codes_kept(s0, s1),
         tops_moved(s0, s1, frame_set(sf)),
@@ -362,6 +362,18 @@ pub open spec fn hist_sent(s0: Streams, s1: Streams, src: ISet<SpecFrame>, w: Op
     &&& forall|x: u64| #[trigger] s1.wrote(x) == s0.wrote(x) + write_on(w, x)
     &&& w is None ==> s1.tx_hist() == s0.tx_hist()
     &&& codes_kept(s0, s1)
+    // An op given no frame leaves every receiving part's pieces, final size and state.
+    &&& src == ISet::<SpecFrame>::empty() ==> rx_same(s0, s1)
+}
+
+/// Every receiving part holds the same pieces with the same final size, in the same state but for a delivery of the last
+/// byte (RFC 9000 §3.2, "Data Recvd" to "Data Read").
+pub open spec fn rx_same(s0: Streams, s1: Streams) -> bool {
+    forall|x: u64| rx_part_same(s0.rx_spec(x), #[trigger] s1.rx_spec(x))
+}
+
+pub open spec fn rx_part_same(a: SpecRecv, b: SpecRecv) -> bool {
+    b.ins == a.ins && b.final_size == a.final_size && (b.state == a.state || (a.state is DataRecvd && b.state is DataRead))
 }
 
 /// `c`'s streams, if it has any, are `o`'s with nothing more written and none more reset.
@@ -498,14 +510,14 @@ pub open spec fn hist_quiet(s0: Streams, s1: Streams) -> bool {
 
 /// Fresh streams: nothing held, nothing written, nothing sent.
 pub open spec fn hist_fresh(s: Streams) -> bool {
-    &&& forall|x: u64| (#[trigger] s.rx_spec(x)).ins.len() == 0 && s.wrote(x).len() == 0
+    &&& forall|x: u64| (#[trigger] s.rx_spec(x)).ins.len() == 0 && s.rx_spec(x).final_size is None && s.wrote(x).len() == 0
     &&& tops_within(s)
 }
 
 /// The same pieces and the same writes: a quiet step.
 pub proof fn lemma_hist_same(s0: Streams, s1: Streams, src: ISet<SpecFrame>)
     requires
-        forall|x: u64| #[trigger] s1.rx_spec(x).ins == s0.rx_spec(x).ins,
+        rx_same(s0, s1),
         s1.tx_hist() == s0.tx_hist(),
         codes_kept(s0, s1),
         tops_kept(s0, s1),
@@ -631,6 +643,13 @@ pub proof fn lemma_sent_trans(
             }
         }
     }
+    if src == ISet::<SpecFrame>::empty() {
+        assert(src1 =~= src);
+        assert(src2 =~= src);
+        assert forall|x: u64| rx_part_same(s0.rx_spec(x), #[trigger] s2.rx_spec(x)) by {
+            assert(rx_part_same(s0.rx_spec(x), s1.rx_spec(x)));
+        }
+    }
     assert forall|x: u64| s0.reset_code(x) is Some implies #[trigger] s2.reset_code(x) == s0.reset_code(x) by {
         assert(s1.reset_code(x) == s0.reset_code(x));
     }
@@ -700,6 +719,9 @@ pub proof fn lemma_hist_more(s0: Streams, s1: Streams, a: ISet<SpecFrame>, b: IS
         hist_step(s0, s1, b, w),
 {
     reveal(hist_sent);
+    if b == ISet::<SpecFrame>::empty() {
+        assert(a =~= b);
+    }
     assert forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, b) by {
         let i1 = s1.rx_spec(x).ins;
         assert(ins_from(s0.rx_spec(x).ins, i1, x, a));

@@ -1,0 +1,576 @@
+//! The master theorem's statement: what the shipped server does, for every history it can reach. docs/master-theorem.md
+//! says which clause is proved, partial or missing.
+//!
+//! What a reader has to trust here: the history `Ev` (every datagram and time in and out), the configuration, and the RFCs'
+//! spec fns over bytes. `Life` is a witness, not a claim: one connection's account of the history, as the acts of its
+//! life in order. The theorem says that an account exists, and every act in it is checked against the bytes of the
+//! history and the RFCs, so nothing about the implementation's own state appears.
+//!
+//! This file holds the witness (`Act`, `Life`), what makes it an account of the history (`act_ok`, `life_ok`, `accounts`), and
+//! the statement (`master`). Each clause is a file: `http` (A), `opened`, `sent`, `recovery` and `limits` (B), `handshake` (C),
+//! `errors` (D), `progress` (E); F and G are at the end of this one. `acts` is the vocabulary they share.
+use vstd::prelude::*;
+
+pub mod acts;
+pub mod errors;
+pub mod handshake;
+pub mod http;
+pub mod limits;
+pub mod opened;
+pub mod progress;
+pub mod recovery;
+pub mod sent;
+
+#[allow(unused_imports)]
+pub use acts::*;
+#[allow(unused_imports)]
+pub use errors::*;
+#[allow(unused_imports)]
+pub use handshake::*;
+#[allow(unused_imports)]
+pub use http::*;
+#[allow(unused_imports)]
+pub use limits::*;
+#[allow(unused_imports)]
+pub use opened::*;
+#[allow(unused_imports)]
+pub use progress::*;
+#[allow(unused_imports)]
+pub use recovery::*;
+#[allow(unused_imports)]
+pub use sent::*;
+#[allow(unused_imports)]
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet};
+#[allow(unused_imports)]
+use quic::api_spec::p10a::Token;
+#[allow(unused_imports)]
+use quic::codes::*;
+#[allow(unused_imports)]
+use quic::datagram::{SpecOutPacket, SpecPlain};
+#[allow(unused_imports)]
+use quic::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use quic::header::rfc_header;
+#[allow(unused_imports)]
+use quic::header::SpecHeader;
+#[cfg(verus_keep_ghost)]
+use quic::protect::rfc_unprotect;
+#[cfg(verus_keep_ghost)]
+use quic::stateless::rfc_version_negotiation;
+#[cfg(verus_keep_ghost)]
+use quic::tp::rfc_transport_params;
+#[cfg(verus_keep_ghost)]
+use quictls::keys::rfc_initial_keys;
+#[allow(unused_imports)]
+use quic::payload::PacketKind;
+#[allow(unused_imports)]
+use tls::flight::Level;
+
+verus! {
+
+// =====================================================================================================================
+// The witness: a connection's life
+// =====================================================================================================================
+
+/// One thing a connection did. `at` and `rand` are positions in the history.
+pub enum Act {
+    /// A turn's clock read, `h[at]`: every one from the connection's birth to its end.
+    Tick { at: int },
+    /// The packet at offset `off` of the datagram `h[at]`, opened with key generation `gen`. `seen` acts had been done
+    /// when its datagram was taken up: packet numbers are decoded against the largest of those.
+    Opened { at: int, off: nat, gen: nat, seen: nat, p: SpecPlain },
+    /// Packet `p`, which opens and whose payload or header is a connection error `code` (RFC 9000 §12.4).
+    Refused { at: int, off: nat, gen: nat, seen: nat, p: SpecPlain, code: u64 },
+    /// TLS is handed `data`, the next CRYPTO bytes of `level`, with the random bytes of `h[rand]`.
+    Tls { level: Level, data: Seq<u8>, rand: int },
+    /// HTTP/3 has read stream `id` up to `n` bytes, and to its end if `fin`.
+    Read { id: u64, n: nat, fin: bool },
+    /// The response to the request on stream `id` is written: from here on it is what we have to send there.
+    Reply { id: u64 },
+    /// Packet `pn` of `k` is counted acknowledged; `grow`: the window may grow by it (RFC 9002 §7.8 forbids it when the
+    /// window was not in use).
+    Acked { k: PacketKind, pn: u64, grow: bool },
+    /// Packet `pn` of `k` is declared lost (RFC 9002 §6.1).
+    Lost { k: PacketKind, pn: u64 },
+    /// The probe timeout of `k` expired (RFC 9002 §6.2).
+    Pto { k: PacketKind },
+    /// Persistent congestion on the path to `to` (RFC 9002 §7.6).
+    Persist { to: Addr },
+    /// The datagram `h[at]`, with the key generation of each packet.
+    Sent { at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat> },
+    /// The datagram `h[at]` is the client's stateless reset (RFC 9000 §10.3.1).
+    Reset { at: int },
+    /// The connection's state is discarded (RFC 9000 §10).
+    Gone,
+}
+
+/// A connection: the Destination Connection ID of the client's first Initial, our transport parameters as TLS sends
+/// them, the whole content of every stream we send on, where each reset token was drawn, the address each draw of
+/// PATH_CHALLENGE data is for, and the acts in order.
+pub struct Life {
+    pub odcid: Seq<u8>,
+    pub tp: Seq<u8>,
+    pub out: Map<u64, Seq<u8>>,
+    pub tokens: Map<u64, (int, int)>,
+    pub chals: Map<(int, int), Addr>,
+    pub acts: Seq<Act>,
+}
+
+// =====================================================================================================================
+// The account of a history
+// =====================================================================================================================
+
+/// Act `x`, after `a`.
+pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    &&& a.len() == 0 ==> match x {
+        // RFC 9000 §7.2, §14.1: a connection begins with a client's Initial, in a datagram of at least 1200 bytes; it is the
+        // first packet of the datagram that opens (§12.2 has the others processed when one does not), and the datagram is
+        // that connection's alone (§8.1): its first packet has the same connection ID
+        Act::Opened { at, p, .. } => p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid),
+        Act::Refused { at, p, .. } => p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid),
+        _ => false,
+    }
+    &&& a.len() > 0 ==> !(a.last() is Gone)
+    &&& match x {
+        Act::Tick { at } => 0 <= at < h.len() && h[at] is Clock,
+        Act::Opened { at, off, gen, seen, p } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && opened_ok(h, cfg, l, a, at, off, gen, seen, p),
+        // one is enough: it ends the connection
+        Act::Refused { at, off, gen, seen, p, code } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && !ending(h, cfg, l, a)
+            && refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
+        Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand),
+        Act::Read { id, n, fin } => id % 2 == 0 && read_ok(h, a, id, n, fin),
+        Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && l.out.contains_key(id),
+        Act::Acked { k, pn, grow } => find_pkt(pkts(h, a), k, pn) is Some && !is_acked(a, k, pn) && ack_got(h, a, k, pn) && (grow
+            ==> window_used(h, cfg, l, a, k, pn)),
+        Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
+        Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && !shut_in(h, cfg, l, a),
+        Act::Persist { to } => exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && !persisted(h, a, to, j),
+        Act::Sent { at, ps, gens } => sent_allowed(h, cfg, l, a, at, ps, gens),
+        Act::Reset { at } => this_turns(h, a, at) && reset_ok(h, a, at),
+        Act::Gone => gone_ok(h, cfg, l, a),
+    }
+}
+
+/// The datagram `h[at]` came in the turn the connection is in, which after `a` its last clock read began, or its first
+/// datagram.
+pub open spec fn this_turns(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+    match last_tick(a) {
+        Some(t) => tick_of(h, at) == t,
+        None => forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: b, .. } ==> b == at),
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.7
+//# Received
+//# packets protected with 1-RTT keys MAY be stored and later decrypted
+//# and used once the handshake is complete.
+/// `p` is a 1-RTT packet of an earlier turn's datagram `h[at]`, kept until the handshake completed, which it did in this turn.
+pub open spec fn held_back(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p: SpecPlain) -> bool {
+    p.kind is OneRtt && !hs_complete(h, cfg, l, before_tick(a)) && (last_tick(a) matches Some(t) && at < t)
+}
+
+/// The acts of the turns before the one the connection is in.
+pub open spec fn before_tick(a: Seq<Act>) -> Seq<Act>
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        a
+    } else if a.last() is Tick {
+        a.drop_last()
+    } else {
+        before_tick(a.drop_last())
+    }
+}
+
+/// The history position an act takes from: each datagram belongs to one connection.
+pub open spec fn takes(x: Act, at: int) -> bool {
+    match x {
+        Act::Opened { at: b, .. } => b == at,
+        Act::Refused { at: b, .. } => b == at,
+        Act::Reset { at: b } => b == at,
+        Act::Sent { at: b, .. } => b == at,
+        _ => false,
+    }
+}
+
+/// The acts done before the clock read `h[at]`.
+pub open spec fn until_tick(l: Life, at: int) -> Option<Seq<Act>> {
+    if exists|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at }) {
+        Some(l.acts.take(choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at })))
+    } else {
+        None
+    }
+}
+
+/// The last clock read at or before `h[at]`.
+pub open spec fn tick_of(h: Seq<Ev>, at: int) -> int
+    decreases at,
+{
+    if at <= 0 {
+        0
+    } else if h[at] is Clock {
+        at
+    } else {
+        tick_of(h, at - 1)
+    }
+}
+
+/// One connection's account: every act is right after those before it, every clock read of its life is there, and at
+/// each of them the wait it ended was allowed.
+pub open spec fn life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    &&& l.acts.len() > 0
+    &&& tokens_ok(h, l)
+    &&& goaways_ok(h, l)
+    &&& forall|i: int| 0 <= i < l.acts.len() ==> act_ok(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
+    &&& forall|i: int, j: int| 0 <= i < j < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tick { at } ==> ((
+    #[trigger] l.acts[j]) matches Act::Tick { at: b } ==> at < b))
+    &&& forall|at: int| born(l) < at < h.len() && #[trigger] h[at] is Clock ==> until_tick(l, at) is Some || (before_gone(l) matches Some(b)
+        && b < at)
+    &&& forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at)
+        matches Some(a) ==> asleep_ok(h.take(at), cfg, l, a, until)))
+}
+
+/// The position of the datagram that began the connection.
+pub open spec fn born(l: Life) -> int {
+    match l.acts[0] {
+        Act::Opened { at, .. } => at,
+        Act::Refused { at, .. } => at,
+        _ => 0,
+    }
+}
+
+/// The lives not over when `h[at]` is received; of those, the ones whose handshake is not complete.
+pub open spec fn alive(h: Seq<Ev>, ls: Seq<Life>, at: int) -> Set<int> {
+    vstd::set_lib::set_int_range(0, ls.len() as int).filter(
+        |j: int| born(ls[j]) < at && !(before_gone(ls[j]) matches Some(a) && a < tick_of(h, at)),
+    )
+}
+
+/// The last clock read of a life that is over, or its first datagram if it saw none.
+pub open spec fn before_gone(l: Life) -> Option<int> {
+    if l.acts.len() > 0 && l.acts.last() is Gone {
+        match last_tick(l.acts) {
+            Some(t) => Some(t),
+            None => Some(born(l)),
+        }
+    } else {
+        None
+    }
+}
+
+pub open spec fn last_tick(a: Seq<Act>) -> Option<int>
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        None
+    } else {
+        match a.last() {
+            Act::Tick { at } => Some(at),
+            _ => last_tick(a.drop_last()),
+        }
+    }
+}
+
+/// The first clock read after `h[at]`, or the history's end.
+pub open spec fn next_clock(h: Seq<Ev>, at: int) -> int
+    decreases h.len() - at,
+{
+    if at + 1 >= h.len() || h[at + 1] is Clock {
+        at + 1
+    } else {
+        next_clock(h, at + 1)
+    }
+}
+
+/// The acts done by the end of the turn that received `h[at]`.
+pub open spec fn in_turn(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
+    match until_tick(l, next_clock(h, at)) {
+        Some(a) => a,
+        None => l.acts,
+    }
+}
+
+/// The datagram `h[at]` opens a connection: a client Initial that names no connection of ours and opens with the keys
+/// its connection ID gives.
+pub open spec fn opens_conn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    let d = ev_data(h[at]);
+    &&& d.len() >= MIN_INITIAL_DATAGRAM
+    &&& dcid_of(d) matches Some(c) && c.len() >= 8 && {
+        &&& forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, c)
+        &&& rfc_unprotect(d, seq![Some(rfc_initial_keys(c)), None, None], seq![None, None, None]) matches Ok((Some(p), _))
+            && p.kind is Initial
+    }
+}
+
+/// The unsupported-version datagram `h[at]` names no connection of ours.
+pub open spec fn names_none(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    rfc_header(ev_data(h[at]), quic::cid::LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { dcid, .. })
+        && forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, dcid)
+}
+
+/// The turns in which a connection that has something to do may be passed over for others.
+pub open spec fn stall_turns() -> nat {
+    1024
+}
+
+/// How many turns of its own a connection may take to meet `d`: each answers one request, and reads at least 4096 bytes, of
+/// what the client may have sent.
+pub open spec fn rounds(cfg: SpecConfig, d: Duty) -> nat {
+    match d {
+        Duty::Reply(_) => 1 + cfg.params@.initial_max_streams_bidi as nat,
+        Duty::Read(..) | Duty::Fin(_) | Duty::Tls(..) => 1 + cfg.params@.initial_max_data as nat / 4096,
+        _ => 1,
+    }
+}
+
+/// E: whatever the connection owes at the clock read `h[c[m]]` (it could not have slept until then), it does not owe at one of
+/// the next `stall_turns() * rounds(cfg, d)`, whatever the other connections do; turns whose random pool was no use do not
+/// count.
+pub open spec fn moves(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, d: Duty) -> bool {
+    let c = clocks(h);
+    let n = m + stall_turns() * rounds(cfg, d);
+    n < c.len() && owes_at(h, cfg, ls[j], c[m], d) && (forall|q: int| c[m] <= q < c[n] ==> !#[trigger] unlucky(h, ls, q)) ==> exists|k: int|
+        m < k <= n && !#[trigger] owes_at(h, cfg, ls[j], c[k], d)
+}
+
+/// The connection is there at the clock read `h[at]`, and owes `d`.
+pub open spec fn owes_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, d: Duty) -> bool {
+    until_tick(l, at) matches Some(a) && !(a.last() is Gone) && owes(h.take(at), cfg, l, a, Some(ev_now(h[at])), d)
+}
+
+/// The history has one clock: each read is the larger of the time read and the last one, and what a turn receives and
+/// sends has its turn's time.
+pub open spec fn clock_ok(h: Seq<Ev>, at: int) -> bool {
+    match h[at] {
+        Ev::Clock { read, now, .. } => {
+            let last = ev_now(h[tick_of(h, at - 1)]);
+            now == if read > last { read } else { last }
+        },
+        Ev::Recv { now, .. } | Ev::Sent { now, .. } => h[tick_of(h, at)] is Clock && now == ev_now(h[tick_of(h, at)]),
+        Ev::Start { .. } => at == 0,
+        _ => true,
+    }
+}
+
+/// T: every event of the history keeps to the one clock.
+pub open spec fn one_clock(h: Seq<Ev>) -> bool {
+    forall|at: int| 0 <= at < h.len() ==> #[trigger] clock_ok(h, at)
+}
+
+/// The reset tokens a connection gives its client, by sequence number: its transport parameters' (0), then
+/// NEW_CONNECTION_ID's.
+pub open spec fn token_given(h: Seq<Ev>, l: Life, seq: u64, x: Seq<u8>) -> bool {
+    ||| seq == 0 && (rfc_transport_params(l.tp, false) matches Ok(t) && t.stateless_reset_token == Some(x))
+    ||| exists|i: int| 0 <= i < frames_out(h, l.acts).len() && ((#[trigger] frames_out(h, l.acts)[i]).f matches SpecFrame::NewConnectionId {
+        seq: q,
+        reset_token,
+        ..
+    } && q == seq && reset_token == x)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
+//# The
+//# same stateless reset token MUST NOT be used for multiple connection
+//# IDs.
+/// Every reset token given is a draw of its own: `l.tokens` says which (the `Rand` event and the offset in it).
+pub open spec fn tokens_ok(h: Seq<Ev>, l: Life) -> bool {
+    &&& forall|seq: u64, x: Seq<u8>| #[trigger] token_given(h, l, seq, x) ==> l.tokens.contains_key(seq) && drawn_at(
+        h,
+        h.len() as int,
+        Use::Token,
+        x,
+        l.tokens[seq].0,
+        l.tokens[seq].1,
+    )
+    &&& forall|m: u64, n: u64| m != n && #[trigger] l.tokens.contains_key(m) && #[trigger] l.tokens.contains_key(n) ==> l.tokens[m]
+        != l.tokens[n]
+}
+
+/// No connection ID in use of one is an ID in use of the other while both live.
+pub open spec fn ids_apart(h: Seq<Ev>, cfg: SpecConfig, x: Life, y: Life) -> bool {
+    !(x.acts.last() is Gone) && !(y.acts.last() is Gone) ==> forall|c: Seq<u8>| #[trigger] in_use(h, cfg, x, x.acts, c) ==> !in_use(
+        h,
+        cfg,
+        y,
+        y.acts,
+        c,
+    )
+}
+
+/// The two connections never give TLS the same random draw, nor their clients the same reset token or challenge data.
+pub open spec fn rand_apart(x: Life, y: Life) -> bool {
+    &&& x.chals.dom().disjoint(y.chals.dom())
+    &&& forall|m: u64, n: u64| #[trigger] x.tokens.contains_key(m) && #[trigger] y.tokens.contains_key(n) ==> x.tokens[m] != y.tokens[n]
+    &&& forall|i: int, j: int| #![trigger x.acts[i], y.acts[j]]
+        0 <= i < x.acts.len() && 0 <= j < y.acts.len() ==> (x.acts[i] matches Act::Tls { rand: p, .. } ==> (y.acts[j] matches Act::Tls {
+            rand: q,
+            ..
+        } ==> p != q))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.1
+//# This value MUST NOT be equal to the Destination
+//# Connection ID field of the packet sent by the client.
+/// The datagram `h[at]` is the Retry (RFC 9000 §8.1.2, §17.2.5) to the client Initial `h[at - 1]`, which names no
+/// connection of ours and carries no token of ours: back to the address it came from, a new random connection ID, a
+/// token only that address can use, and no more bytes than came (§8.1).
+pub open spec fn retry_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    let d = ev_data(h[at - 1]);
+    let from = ev_peer(h[at - 1]);
+    let e = (retry_stamp(ev_now(h[at])) + retry_ttl_us()) as u64;
+    &&& at > 0 && h[at - 1] is Recv && ev_peer(h[at]) == from && ev_data(h[at]).len() <= d.len()
+    &&& d.len() >= MIN_INITIAL_DATAGRAM && token_in(h, cfg, at - 1) is NotOurs
+    &&& initial_of(d) matches Some((dcid, scid, _)) && {
+        &&& forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at - 1, dcid)
+        &&& exists|c: Seq<u8>| #[trigger] was_drawn(h, at, Use::Id, c) && c != dcid && ev_data(h[at])
+            == rfc_retry_packet(scid, c, retry_token(cfg.retry_key, e, from.b@, dcid), dcid)
+    }
+}
+
+/// Every datagram received was taken up: by the connection it names, by a new one if it opens one and the server has
+/// room (`MAX_CONNS`, `RETRY_THRESHOLD`; RFC 9000 §5.2.2 lets a server refuse) and it does not carry a token of ours that
+/// expired or was another address's (§8.1.2), or by a Retry. A server asked to stop takes no new one.
+pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    let from = ev_peer(h[at]);
+    ||| exists|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r)
+    ||| {
+        &&& forall|j: int| 0 <= j < ls.len() ==> (until_tick(#[trigger] ls[j], tick_of(h, at)) matches Some(a) ==> !known_addr(
+            h,
+            a,
+            from,
+        ) || {
+            let a1 = a.push(Act::Tick { at: tick_of(h, at) });
+            &&& all_opened(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
+            &&& errors_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
+            &&& reset_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
+        })
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+        //# The receiver of coalesced QUIC packets MUST
+        //# individually process each QUIC packet and separately acknowledge
+        //# them, as if they were received as the payload of different UDP
+        //# datagrams.
+        // the datagram a connection begins with: its other packets too
+        &&& forall|j: int| 0 <= j < ls.len() && ls[j].acts.len() > 0 && born(#[trigger] ls[j]) == at ==> {
+            &&& all_opened(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], at), at)
+            &&& errors_seen(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], at), at)
+        }
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-6.1
+        //# If the version selected by the client is not acceptable to the
+        //# server, the server responds with a Version Negotiation packet; see
+        //# Section 17.2.1.
+        &&& names_none(h, cfg, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
+            + 1] matches Ev::Sent { to, bytes, .. } && to == from && bytes == v))
+        &&& opens_conn(h, cfg, ls, at) ==> (exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at) || (at + 1 < h.len()
+            && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)) || stopped(h, at) || token_in(h, cfg, at) is Stale || alive(h, ls, at).len()
+            >= quic::route::MAX_CONNS || alive(h, ls, at).filter(
+            |j: int| !(until_tick(ls[j], tick_of(h, at)) matches Some(a) && hs_complete(h, cfg, ls[j], a)),
+        ).len() >= RETRY_THRESHOLD
+    }
+}
+
+/// Every datagram sent is some connection's, or answers a datagram of an unknown version (RFC 9000 §6.1), or is a Retry.
+/// A Stateless Reset, the third answer a server may give without a connection, is never sent.
+pub open spec fn sent_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    ||| exists|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && takes(ls[j].acts[i], at)
+    ||| at > 0 && h[at - 1] is Recv && ev_peer(h[at - 1]) == ev_peer(h[at]) && rfc_version_negotiation(ev_data(h[at - 1])) == Some(
+        ev_data(h[at]),
+    )
+    ||| retry_ok(h, cfg, ls, at)
+}
+
+/// The connections `ls` account for the whole history, and nothing in it is counted twice.
+pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    &&& h.len() > 0 && h[0] == (Ev::Start { cfg })
+    &&& forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int, k: int, i: int, m: int, at: int| #![trigger takes(ls[j].acts[i], at), takes(ls[k].acts[m], at)]
+        0 <= j < ls.len() && 0 <= k < ls.len() && 0 <= i < ls[j].acts.len() && 0 <= m < ls[k].acts.len() && takes(
+            ls[j].acts[i],
+            at,
+        ) && takes(ls[k].acts[m], at) ==> j == k
+    &&& one_clock(h)
+    &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> rand_apart(#[trigger] ls[j], #[trigger] ls[k]) && ids_apart(h, cfg, ls[j], ls[k])
+    &&& forall|j: int, m: int, d: Duty| 0 <= j < ls.len() && 0 <= m < clocks(h).len() ==> #[trigger] moves(h, cfg, ls, j, m, d)
+    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
+    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
+}
+
+// =====================================================================================================================
+// F and G. Memory and time
+// =====================================================================================================================
+
+/// What the server measures of itself after a turn: the bytes each connection holds, the bytes held in all, and the
+/// steps each turn so far took (one entry per clock read).
+pub struct Res {
+    pub conns: Seq<nat>,
+    pub mem: nat,
+    pub steps: Seq<nat>,
+}
+
+/// The most bytes one connection holds, and the server in all.
+pub open spec fn max_conn_bytes() -> nat {
+    mem_conn()
+}
+
+pub open spec fn mem_bounded(r: Res) -> bool {
+    &&& r.conns.len() <= quic::route::MAX_CONNS
+    &&& forall|i: int| 0 <= i < r.conns.len() ==> #[trigger] r.conns[i] <= max_conn_bytes()
+    &&& r.mem <= r.conns.fold_left(0nat, |s: nat, x: nat| s + x) + mem_tables()
+    &&& r.mem <= MEM_TOTAL()
+}
+
+/// The positions of the clock reads: turn `i` is `h` from the `i`-th to the next.
+pub open spec fn clocks(h: Seq<Ev>) -> Seq<int>
+    decreases h.len(),
+{
+    if h.len() == 0 {
+        Seq::empty()
+    } else if h.last() is Clock {
+        clocks(h.drop_last()).push(h.len() - 1)
+    } else {
+        clocks(h.drop_last())
+    }
+}
+
+pub open spec fn turn_of(h: Seq<Ev>, i: int) -> Seq<Ev> {
+    let c = clocks(h);
+    h.subrange(c[i], if i + 1 < c.len() { c[i + 1] } else { h.len() as int })
+}
+
+/// Every turn's steps are bounded by the bytes it received and sent. That a turn ends is `turn`'s termination.
+pub open spec fn cost_ok(h: Seq<Ev>, r: Res) -> bool {
+    &&& r.steps.len() == clocks(h).len()
+    &&& forall|i: int| 0 <= i < r.steps.len() ==> #[trigger] r.steps[i] <= x_turn(
+        recv_bytes(turn_of(h, i)),
+        sent_bytes(turn_of(h, i)),
+        n_max(),
+    )
+}
+
+// =====================================================================================================================
+// The master theorem's statement
+// =====================================================================================================================
+
+/// What the server guarantees of a history `h` under configuration `cfg`, with its own measurements `r`: the connections
+/// `ls` account for every datagram in and out by the RFCs' rules (A to E), within its memory (F) and time (G).
+pub open spec fn master(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res) -> bool {
+    &&& accounts(h, cfg, ls)
+    &&& mem_bounded(r)
+    &&& cost_ok(h, r)
+}
+
+/// A turn only adds to the account: `ls` becomes `ls2`.
+pub open spec fn grows(ls: Seq<Life>, ls2: Seq<Life>) -> bool {
+    &&& ls.len() <= ls2.len()
+    &&& forall|j: int| 0 <= j < ls.len() ==> life_grows(#[trigger] ls[j], ls2[j])
+}
+
+pub open spec fn life_grows(l: Life, m: Life) -> bool {
+    &&& l.odcid == m.odcid && l.tp == m.tp
+    &&& l.tokens.submap_of(m.tokens) && l.chals.submap_of(m.chals)
+    &&& l.acts.is_prefix_of(m.acts)
+    &&& forall|id: u64| #[trigger] l.out.contains_key(id) ==> m.out.contains_key(id) && l.out[id].is_prefix_of(m.out[id])
+}
+
+} // verus!
