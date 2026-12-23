@@ -113,7 +113,45 @@ proof fn lemma_dispatched(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: 
     }
 }
 
+/// Where a datagram unit drew: one draw, with nothing of the turn after it.
+#[verifier::spinoff_prover]
+proof fn lemma_datagram_draw(s: SpecServer, u: Unit)
+    requires
+        unit_turn(s, u),
+        u is Datagram,
+    ensures
+        one_draw(s.hist),
+{
+    let at = choose|at: (int, int)| #[trigger] drew_at(s.hist, u, at);
+    assert(turn_draw(s.hist, at.0) && work_free(s.hist, at.0));
+}
+
+/// What a datagram unit records: the datagram, then only datagrams sent, all at its time, the clock's.
+#[verifier::spinoff_prover]
+proof fn lemma_datagram_events(s: SpecServer, u: Unit, t: SpecServer)
+    requires
+        clocked(s),
+        unit_ok(s, u, t),
+        unit_turn(s, u),
+        t.hist.take(s.hist.len() as int) == s.hist,
+        t.hist.len() >= s.hist.len(),
+        u is Datagram,
+    ensures
+        u->Datagram_now == clock_after(s.hist),
+        t.last_now == u->Datagram_now,
+        forall|i: int| s.hist.len() <= i < t.hist.len() ==> (#[trigger] t.hist[i] matches Ev::Recv { now: x, .. } && x == u->Datagram_now && i
+            == s.hist.len()) || (t.hist[i] matches Ev::Sent { now: x, .. } && x == u->Datagram_now),
+{
+    let n = s.hist.len() as int;
+    if let Unit::Datagram { d, from, now, rnd } = u {
+        lemma_dispatched(s, d, from, now, rnd, t);
+        assert(t.hist.take(n + 1)[n] == t.hist[n]);
+        assert(t.hist[n] == Ev::Recv { now, from, bytes: d });
+    }
+}
+
 /// `lemma_clocked_step` for `Unit::Datagram`.
+#[verifier::spinoff_prover]
 proof fn lemma_clocked_datagram(s: SpecServer, u: Unit, t: SpecServer)
     requires
         clocked(s),
@@ -125,18 +163,9 @@ proof fn lemma_clocked_datagram(s: SpecServer, u: Unit, t: SpecServer)
     ensures
         clocked(t),
 {
-    let n = s.hist.len() as int;
-    assert forall|i: int| 0 <= i < n implies t.hist[i] == #[trigger] s.hist[i] by {
-        assert(t.hist.take(n)[i] == t.hist[i]);
-    }
-    if let Unit::Datagram { d, from, now, rnd } = u {
-        let at = choose|at: (int, int)| #[trigger] drew_at(s.hist, u, at);
-        assert(turn_draw(s.hist, at.0) && work_free(s.hist, at.0));
-        lemma_dispatched(s, d, from, now, rnd, t);
-        assert(t.hist.take(n + 1)[n] == t.hist[n]);
-        assert(t.hist[n] == Ev::Recv { now, from, bytes: d });
-        lemma_append(s.hist, t.hist, now);
-    }
+    lemma_datagram_draw(s, u);
+    lemma_datagram_events(s, u, t);
+    lemma_append(s.hist, t.hist, u->Datagram_now);
 }
 
 /// `lemma_clocked_step` for `Unit::Dropped`.

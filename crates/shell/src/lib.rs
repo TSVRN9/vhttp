@@ -95,6 +95,48 @@ pub open spec fn ended_below(s: theorem::SpecServer, c: u64) -> bool {
     forall|d: ConnId| d < c && #[trigger] s.slots.contains_key(d) ==> !theorem::conn_open(s.slots[d].q)
 }
 
+/// A turn keeps what the stop has come to.
+#[verifier::spinoff_prover]
+proof fn lemma_phase_kept(a: theorem::SpecServer, b: theorem::SpecServer, p: Phase)
+    requires
+        phase_ok(a, p),
+        theorem::told_kept(a, b),
+    ensures
+        phase_ok(b, p),
+{
+    reveal(theorem::told_kept);
+}
+
+/// The stop's step on slot `c` (`Server::part`) takes the phase one slot on.
+#[verifier::spinoff_prover]
+proof fn lemma_phase_part(a: theorem::SpecServer, b: theorem::SpecServer, c: u64, until: u64, end: bool)
+    requires
+        c < MAX_CONNS,
+        phase_ok(a, if end { Phase::End { c } } else { Phase::Tell { c, until } }),
+        theorem::told_kept(a, b) && b.stop,
+        b.slots.contains_key(c) ==> qs_told(b.slots[c].q) && (end ==> !theorem::conn_open(b.slots[c].q)),
+    ensures
+        phase_ok(b, if end { Phase::End { c: (c + 1) as u64 } } else { Phase::Tell { c: (c + 1) as u64, until } }),
+{
+    reveal(theorem::told_kept);
+}
+
+/// After a turn no two asides are in a row, nor will be after one more.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_apart(r0: fair::Run, r1: fair::Run, due: bool)
+    requires
+        fair::run_step(r0, r1, due),
+        fair::asides_apart(r0.ts),
+    ensures
+        fair::asides_apart(r1.ts),
+        forall|r2: fair::Run| #[trigger] fair::run_aside(r1, r2) ==> fair::asides_apart(r2.ts),
+{
+    fair::lemma_asides_apart(r0, r1, r1, due);
+    assert forall|r2: fair::Run| #[trigger] fair::run_aside(r1, r2) implies fair::asides_apart(r2.ts) by {
+        fair::lemma_asides_apart(r0, r1, r2, due);
+    }
+}
+
 /// The server's loop, verified (§5.2): a turn, then one step of the stop once the operator asked for it. Every client is
 /// told (RFC 9114 §5.2), what it asked before that is served until `DRAIN` has passed, the connections left are ended with
 /// H3_NO_ERROR, and the run ends: earlier when no connection is left. The caller closes the socket, so nothing answers
@@ -136,14 +178,12 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
         s = server::Server::turn(s, io);
         let ghost r1 = s.sched();
         proof {
-            reveal(theorem::told_kept);
+            lemma_phase_kept(v0, s.view(), p);
             if fair::asides_apart(s0.sched().ts) {
-                fair::lemma_asides_apart(r0, r1, r1, units::timer_due(v0, s.now_spec()));
-                assert forall|r2: fair::Run| #[trigger] fair::run_aside(r1, r2) implies fair::asides_apart(r2.ts) by {
-                    fair::lemma_asides_apart(r0, r1, r2, units::timer_due(v0, s.now_spec()));
-                }
+                lemma_turn_apart(r0, r1, units::timer_due(v0, s.now_spec()));
             }
         }
+        let ghost v1 = s.view();
         p = match p {
             Phase::Serve => if io.stopped() {
                 let now = s.now();
@@ -160,6 +200,9 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
             },
             Phase::Tell { c, until } => if c < MAX_CONNS as u64 {
                 s = server::Server::part(s, c, false, io);
+                proof {
+                    lemma_phase_part(v1, s.view(), c, until, false);
+                }
                 Phase::Tell { c: c + 1, until }
             } else if s.is_empty() {
                 return s;
@@ -177,6 +220,9 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
             },
             Phase::End { c } => if c < MAX_CONNS as u64 {
                 s = server::Server::part(s, c, true, io);
+                proof {
+                    lemma_phase_part(v1, s.view(), c, 0, true);
+                }
                 Phase::End { c: c + 1 }
             } else {
                 return s;
