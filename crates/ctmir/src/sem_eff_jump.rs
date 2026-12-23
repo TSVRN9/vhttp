@@ -13,6 +13,8 @@ use crate::sem_eff_ev::*;
 use crate::sem_eff_run::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_ty::int_val;
+#[cfg(verus_keep_ghost)]
+use crate::sem_heap::BShape;
 use vstd::prelude::*;
 
 verus! {
@@ -123,6 +125,46 @@ pub proof fn lemma_call_body(m: MirCrate, e: EEnv, c: Cfg, mem: Mem, fr: EFr, t:
     hide(new_locals);
     hide(muts_of);
     hide(set);
+}
+
+/// The locals of a call: what was there stays, and the new ones are on the stack.
+pub proof fn lemma_locals_new(m: MirCrate, e: EEnv, mem: Mem, b: Body, args: Seq<Seq<AB>>, n: nat)
+    ensures new_locals(m, e, mem, b, args, n) matches Ok((m1, _)) ==> m1.objs.len() == mem.objs.len() + n && m1.log == mem.log && m1.maps == mem.maps
+        && (forall|k: int| 0 <= k < mem.objs.len() ==> #[trigger] m1.objs[k] == mem.objs[k]) && forall|k: int| mem.objs.len() <= k < m1.objs.len() ==> (#[trigger] m1.objs[k]).kind is Stack,
+    decreases n,
+{
+    if n > 0 { lemma_locals_new(m, e, mem, b, args, (n - 1) as nat); }
+}
+
+/// Where they lie is all that they take from the environment.
+pub proof fn lemma_locals_env(m: MirCrate, e: EEnv, e2: EEnv, mem: Mem, b: Body, args: Seq<Seq<AB>>, n: nat)
+    requires forall|sh: Seq<BShape>, z: nat, al: nat| mem.objs.len() <= sh.len() < mem.objs.len() + n ==> #[trigger] (e.stack)(sh, z, al) == (e2.stack)(sh, z, al),
+    ensures new_locals(m, e, mem, b, args, n) == new_locals(m, e2, mem, b, args, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_locals_env(m, e, e2, mem, b, args, (n - 1) as nat);
+        lemma_locals_new(m, e, mem, b, args, (n - 1) as nat);
+    }
+}
+
+/// A call whose callee and arguments have a value.
+pub proof fn lemma_call_term(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr, k: TerminatorKind)
+    requires k is Call,
+    ensures term(m, e, c, b, mem, fr, k) == match (oper(m, e, b, mem, fr, k->Call_func), opers(m, e, b, mem, fr, k->Call_args@, k->Call_args@.len()), place(m, e, b, mem, fr, k->Call_destination)) {
+        (Ok(f), Ok(vs), Ok(d)) => match target_of(m, e, mem, f, vs) { Ok(g) => call(m, e, c, mem, fr, g, Some(d), match k->Call_target { Some(k) => Some(k as nat), None => None }), Err(r) => stop(c, r) },
+        (Err(r), _, _) => stop(c, r),
+        (_, Err(r), _) => stop(c, r),
+        (_, _, Err(r)) => stop(c, r),
+    },
+{
+    hide(call);
+    hide(ret);
+    hide(drop);
+    hide(place);
+    hide(oper);
+    hide(opers);
+    hide(target_of);
 }
 
 proof fn lemma_call_top(m: MirCrate, e: EEnv, c: Cfg, d: Cfg, mem: Mem, fr: EFr, t: Tgt, dest: Option<Pl>, next: Option<nat>)
