@@ -1,9 +1,9 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 75d8197..3ad891b 100644
+index 2584a8678..5a481b069 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -1055,6 +1055,7 @@ impl Connection {
-         }
+@@ -1102,6 +1102,7 @@ impl Connection {
+         self.rx_open = Ghost(true);
          proof { self.lemma_acks_grew(*old(self)); }
          self.idle.on_packet_processed(now);
 +        self.hs_dl = crate::lifecycle::sat_add(now, 10_000_000);
