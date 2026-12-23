@@ -104,3 +104,10 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 - A transmit step of the run either sends or makes that poll. It could do neither, which let a unit end before it began.
 - quic's half stays open and is not this area's: that a poll returns nothing only when a limit an RFC names holds the output back, or
   there is none, and that a limit which time lifts has a timer.
+
+## Decisions (merge with cl-httpgapsh's E5)
+
+- E5's second half, that an ended connection is dropped, was proved for a turn of one unit. In the two-half turn a slot could be dropped by
+  the timer's half and taken again by the work's, and "no more is left of it" would not carry over. It cannot: the timer's half drops no slot
+  (`dropped::half_left`).
+- Its bound counted turns with no timer due; it now counts turns that did their work (`fair::worked`), as this area's does.
