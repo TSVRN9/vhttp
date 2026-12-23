@@ -118,6 +118,16 @@ pub open spec fn sends_new(old: SpecServer, new: SpecServer, w: World, w2: World
             Act::Sent { at, ps, .. } ==> old.hist.len() <= at && exists|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, at, ps) && w2.who.contains_key(c)
             && w2.who[c] == j)
     &&& forall|j: int| w.ls.len() <= j < w2.ls.len() && unheard(#[trigger] w2.ls[j]) ==> w2.ls[j].acts.len() > 0 && unheard_born(old, new, w2.ls[j])
+    &&& forall|c: ConnId| #[trigger] w2.who.contains_key(c) ==> if w.who.contains_key(c) {
+        w2.who[c] == w.who[c]
+    } else {
+        begun_as(old, new, c, w2.ls[w2.who[c]])
+    }
+}
+
+/// Life `l` began in the step from `old` to `new`, which made the connection of slot `c`; it is `unheard` only if that logged no packet.
+pub open spec fn begun_as(old: SpecServer, new: SpecServer, c: ConnId, l: Life) -> bool {
+    l.acts.len() > 0 && born(l) == old.hist.len() && (unheard(l) ==> !begun(new.slots[c].q.log))
 }
 
 /// `ps` are the packets of the `m`th datagram connection `c` sent, none of `old`'s, and `at` is where in the history.
@@ -1226,15 +1236,151 @@ pub proof fn lemma_acts_logged(run: Seq<SpecServer>, k: int, w: World, w2: World
     }
 }
 
+/// The connection in slot `c` at view `k` is the one that the step from view `b` made.
+pub open spec fn made_at(run: Seq<SpecServer>, b: int, k: int, c: ConnId) -> bool {
+    &&& 0 <= b < k < run.len()
+    &&& !run[b].slots.contains_key(c)
+    &&& forall|i: int| b < i <= k ==> (#[trigger] run[i]).slots.contains_key(c)
+}
+
+/// The first `n` acts of life `l`.
+pub open spec fn upto(l: Life, n: int) -> Life {
+    Life { acts: l.acts.take(n), ..l }
+}
+
+/// Life `l` is that of the connection in slot `c` at view `k`, made by the step from view `b`: it began with that step's datagram, and its
+/// first acts have received, act for entry, all that the connection's log has at view `k`. Of a connection whose `accept` logged no
+/// packet that is not said, then or later.
+pub open spec fn conn_told(run: Seq<SpecServer>, h: Seq<Ev>, cfg: SpecConfig, l: Life, b: int, k: int, c: ConnId) -> bool {
+    let q = run[k].slots[c].q;
+    &&& made_at(run, b, k, c)
+    &&& l.acts.len() > 0 && born(l) == run[b].hist.len()
+    &&& begun(run[b + 1].slots[c].q.log) ==> l.tp == q.tls.tp && exists|n: int| 0 <= n <= l.acts.len() && #[trigger] told_by(h, cfg.chains, upto(l, n), q.log)
+}
+
+/// Every connection of views 0 to `m` has a life that received what it did. So no account leaves out what a connection logged.
+#[verifier::opaque]
+pub open spec fn conns_told(run: Seq<SpecServer>, m: int, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|k: int, c: ConnId| 0 <= k <= m && #[trigger] run[k].slots.contains_key(c) ==> exists|j: int, b: int|
+        0 <= j < ls.len() && #[trigger] conn_told(run, h, cfg, ls[j], b, k, c)
+}
+
+/// The step that made each connection there is at view `m` began the life it leads.
+#[verifier::opaque]
+pub open spec fn leads_told(run: Seq<SpecServer>, m: int, w: World) -> bool {
+    forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> exists|b: int| #[trigger] made_at(run, b, m, c) && begun_as(run[b], run[b + 1], c, w.ls[w.who[c]])
+}
+
+pub proof fn lemma_conns_boot(run: Seq<SpecServer>, w: World)
+    requires
+        first_view(run[0]),
+        w.who == Map::<ConnId, int>::empty(),
+    ensures
+        conns_told(run, 0, run[0].hist, run[0].cfg, w.ls),
+        leads_told(run, 0, w),
+{
+    reveal(conns_told);
+    reveal(leads_told);
+}
+
+/// One step of the run keeps `leads_told`.
+#[verifier::spinoff_prover]
+proof fn lemma_leads_next(run: Seq<SpecServer>, m: int, w: World, w2: World)
+    requires
+        0 <= m < run.len() - 1,
+        leads_told(run, m, w),
+        world_ok(run[m], w),
+        world_ok(run[m + 1], w2),
+        grows(w.ls, w2.ls),
+        sends_new(run[m], run[m + 1], w, w2),
+    ensures
+        leads_told(run, m + 1, w2),
+{
+    reveal(leads_told);
+    assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies exists|b: int| #[trigger]
+        made_at(run, b, m + 1, c) && begun_as(run[b], run[b + 1], c, w2.ls[w2.who[c]]) by {
+        assert(run[m + 1].slots.dom().contains(c));
+        if w.who.contains_key(c) {
+            let b = choose|b: int| #[trigger] made_at(run, b, m, c) && begun_as(run[b], run[b + 1], c, w.ls[w.who[c]]);
+            let (l, l2) = (w.ls[w.who[c]], w2.ls[w2.who[c]]);
+            assert(life_grows(l, l2));
+            assert(l.acts[0] == l2.acts[0]);
+            assert(made_at(run, b, m + 1, c));
+        } else {
+            assert(!run[m].slots.dom().contains(c));
+            assert(made_at(run, m, m + 1, c));
+        }
+    }
+}
+
+/// What a life is said to have received stays said of a longer one.
+proof fn lemma_conn_grows(run: Seq<SpecServer>, h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, l2: Life, b: int, k: int, c: ConnId)
+    requires
+        conn_told(run, h, cfg, l, b, k, c),
+        h.is_prefix_of(h2),
+        life_grows(l, l2),
+    ensures
+        conn_told(run, h2, cfg, l2, b, k, c),
+{
+    assert(l.acts[0] == l2.acts[0]);
+    let log = run[k].slots[c].q.log;
+    if begun(run[b + 1].slots[c].q.log) {
+        let n = choose|n: int| 0 <= n <= l.acts.len() && #[trigger] told_by(h, cfg.chains, upto(l, n), log);
+        assert(upto(l, n).acts =~= upto(l2, n).acts.take(n));
+        lemma_told_idle(h, h2, cfg.chains, upto(l, n), upto(l2, n), log);
+        assert(told_by(h2, cfg.chains, upto(l2, n), log));
+    }
+}
+
+/// One step of the run keeps `conns_told`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_conns_next(run: Seq<SpecServer>, m: int, w: World, w2: World)
+    requires
+        0 <= m < run.len() - 1,
+        conns_told(run, m, run[m].hist, run[m].cfg, w.ls),
+        leads_told(run, m, w),
+        world_ok(run[m], w),
+        sends_told(run[m + 1], w2),
+        run[m].hist.is_prefix_of(run[m + 1].hist),
+        run[m + 1].cfg == run[m].cfg,
+        grows(w.ls, w2.ls),
+        sends_new(run[m], run[m + 1], w, w2),
+    ensures
+        conns_told(run, m + 1, run[m + 1].hist, run[m + 1].cfg, w2.ls),
+        leads_told(run, m + 1, w2),
+{
+    lemma_leads_next(run, m, w, w2);
+    reveal(conns_told);
+    let (h, h2, cfg) = (run[m].hist, run[m + 1].hist, run[m].cfg);
+    assert forall|k: int, c: ConnId| 0 <= k <= m + 1 && #[trigger] run[k].slots.contains_key(c) implies exists|j: int, b: int|
+        0 <= j < w2.ls.len() && #[trigger] conn_told(run, h2, cfg, w2.ls[j], b, k, c) by {
+        if k <= m {
+            let (j, b) = choose|j: int, b: int| 0 <= j < w.ls.len() && #[trigger] conn_told(run, h, cfg, w.ls[j], b, k, c);
+            assert(life_grows(w.ls[j], w2.ls[j]));
+            lemma_conn_grows(run, h, h2, cfg, w.ls[j], w2.ls[j], b, k, c);
+        } else {
+            reveal(leads_told);
+            reveal(heard_ok);
+            assert(w2.who.dom().contains(c));
+            assert(w2.who.contains_key(c));
+            let l = w2.ls[w2.who[c]];
+            let b = choose|b: int| #[trigger] made_at(run, b, k, c) && begun_as(run[b], run[b + 1], c, l);
+            assert(upto(l, l.acts.len() as int).acts =~= l.acts);
+            assert(upto(l, l.acts.len() as int) == l);
+            assert(conn_told(run, h2, cfg, l, b, k, c));
+        }
+    }
+}
+
 /// What is proved of `accounts` so far: one clock, and lives that every clock read ticks and that own every datagram sent
 /// but the Version Negotiation packets and the Retries, each datagram one life's; every STREAM frame sent is a piece of
-/// what its life wrote on the stream (`wrote.rs`); and what they sent is what the connections of a run of the server did
-/// (`acts_logged`).
+/// what its life wrote on the stream (`wrote.rs`); and what they sent and received is what the connections of a run of the server did
+/// (`acts_logged`, `conns_told`).
 #[verifier::opaque]
 pub open spec fn accounted(h: Seq<Ev>, cfg: SpecConfig) -> bool {
     &&& one_clock(h)
     &&& exists|run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>| #[trigger]
-        server_ok_run(h, cfg, run, units) && #[trigger] lives_told(h, cfg, ls) && acts_logged(run, ls)
+        server_ok_run(h, cfg, run, units) && #[trigger] lives_told(h, cfg, ls) && acts_logged(run, ls) && conns_told(run, run.len() - 1, h, cfg, ls)
 }
 
 pub proof fn lemma_accounted(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)

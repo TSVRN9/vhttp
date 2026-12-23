@@ -81,7 +81,7 @@ pub open spec fn drew_tls(h: Seq<Ev>, r: int, rt: Seq<u8>) -> bool {
 
 /// The history a life read stays, and acts that received nothing change nothing.
 #[verifier::spinoff_prover]
-proof fn lemma_told_idle(h: Seq<Ev>, h2: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, m: Life, log: Seq<TlsCall>)
+pub proof fn lemma_told_idle(h: Seq<Ev>, h2: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, m: Life, log: Seq<TlsCall>)
     requires
         told_by(h, chains, l, log),
         h.is_prefix_of(h2),

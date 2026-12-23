@@ -538,6 +538,8 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         lives_at(run[k], taken_to(run, units, k), r),
         grows(r0.0.ls, r.0.ls),
         acts_logged(run, r0.0.ls) ==> acts_logged(run, r.0.ls),
+        conns_told(run, k0, run[k0].hist, run[k0].cfg, r0.0.ls) && leads_told(run, k0, r0.0) ==> conns_told(run, k, run[k].hist, run[k].cfg, r.0.ls)
+            && leads_told(run, k, r.0),
     decreases k,
 {
     hide(server_ok_run);
@@ -550,6 +552,10 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         lemma_grows_trans(r0.0.ls, r1.0.ls, r.0.ls);
         if acts_logged(run, r0.0.ls) {
             lemma_acts_logged(run, k - 1, r1.0, r.0);
+        }
+        if conns_told(run, k0, run[k0].hist, run[k0].cfg, r0.0.ls) && leads_told(run, k0, r0.0) {
+            lemma_run_unit(h, cfg, run, units, k - 1);
+            lemma_conns_next(run, k - 1, r1.0, r.0);
         }
         r
     }
@@ -863,12 +869,14 @@ pub proof fn lemma_wrote_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         forall|j: int| 0 <= j < w.ls.len() ==> toks_in(run.last().hist, #[trigger] w.ls[j]),
         tokens_apart(w.ls),
         acts_logged(run, w.ls),
+        conns_told(run, run.len() - 1, run.last().hist, run.last().cfg, w.ls),
 {
     let w0 = World { ls: Seq::empty(), who: Map::empty(), owner: Map::empty() };
     let ch0 = Chals { cnt: |j: int, p: PathId| 0nat, loc: |j: int, p: PathId, i: int| (0int, 0int) };
     let tk0 = Toks { cnt: |j: int| 0nat, loc: |j: int, n: int| (0int, 0int) };
     lemma_told_boot(run[0]);
     assert(acts_logged(run, w0.ls)) by { reveal(acts_logged) }
+    lemma_conns_boot(run, w0);
     let k = run.len() - 1;
     let r = lemma_wrote_from(h, cfg, run, units, 0, (w0, ch0, tk0), k);
     lemma_chals_apart(run.last(), r.0, r.1, taken_to(run, units, k));

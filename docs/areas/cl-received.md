@@ -10,6 +10,7 @@ Rows B1, C1, C2 and C4 of docs/master-theorem.md, and of A1 that the packets are
 | An `Installed` entry names secrets that TLS's run over the log gave (`gave`, in `may_follow`), so a key of the log is a key of the acts | `quictls/api_spec/qs_acts.rs` |
 | 2. A life has an act for every packet its connection took or refused and for every call of TLS, at the index of the datagram and of the draw in the history (`told_by`), kept by every unit (`heard_ok`) | `shell/heard.rs`, `heard_step.rs` |
 | Each is checked against the history's own bytes: `opened_heard`, `refused_heard` (`acts_heard`), in `lives_told`, so in `accounted`, which boot and every turn ensure | `shell/heard_fold.rs`, `outs.rs` |
+| No packet or call that a connection logged is left out: every connection of every view of the run has the life its first datagram began, told of all its log (`conns_told`, in `accounted`). Added in the landing: `acts_heard` is of the acts that are there, so an account that dropped every received act but the first, with any `tp` but the empty one, met it (`critic::master_rejects::lemma_hidden_packet_rejects`) | `shell/outs.rs` |
 
 `lemma_wf` ensures `acts_ok` as part of `qs_inv` (`link_ok`); it did before this area, and the table said it did not.
 
@@ -22,14 +23,14 @@ Rows B1, C1, C2 and C4 of docs/master-theorem.md, and of A1 that the packets are
 - **A key update that came too early is no `Refused` act** (KEY_UPDATE_ERROR, RFC 9001 §6.2): `rfc_unprotect` gives no error for that packet, so
   `refused_ok` would be false of it, and `master/errors.rs` justifies its close from the packet's bytes.
 - **The statement is not weakened.** `acts_heard` is `opened_ok` and `refused_ok` less `taken_rest`, a named predicate, and `lemma_heard_rest` proves that
-  the two together are the master's clauses.
+  the two together are exactly the master's clauses.
 - What quiche, quinn and ngtcp2 do was not looked up: nothing here changes what the server does.
 
 ## Left
 
 | Gap | What closes it |
 |---|---|
-| Lives of which only the first packet is told (`unheard`, pinned to the run by `unheard_in`): those whose `accept` logged no packet of the datagram | An ensures of quic's `conn_step_on_datagram` for the first datagram of a connection: one of its packets is taken (`took` has a true entry), or it closed for one of them |
+| Lives of which only the first packet is told, whatever the connection takes later (`unheard`, pinned to the run by `unheard_in`): those whose `accept` logged no packet of the datagram | An ensures of quic's `conn_step_on_datagram` for the first datagram of a connection: one of its packets is taken (`took` has a true entry), or it closed for one of them |
 | `taken_rest`: the packet went to an ID of ours | `v_dgram_in` (quic) has it of the packets taken, against `v_odcid_spec` and the IDs issued; the log must carry it, and the shell tie issued IDs to `l.tokens` |
 | `taken_rest`: an Initial's datagram has 1200 bytes, and its Source Connection ID is the first's | An ensures of quic's receive step over the packets taken; then a clause of `may_take` |
 | `taken_rest`: generations rise with the packet numbers (RFC 9001 §6.4) | `v_keys_ordered` (`lemma_wf`) has it of the connection; the log must carry it per entry |
