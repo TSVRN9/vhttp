@@ -22,6 +22,21 @@ today that the bytes h3 emitted are the bytes given to the stream. S3 restores i
 
 `stall_turns` and `moves` (E6) are outsdrop's since 2026-12-22.
 
+## Where it stopped (2026-12-23)
+
+Proved and ensured by `Server::boot` and `turn`: F, G, T1, and `accounted` (outs.rs): every datagram sent is one life's, a Version
+Negotiation or a Retry; what a life heard and wrote; its connection IDs, reset tokens and path challenges drawn before they are
+sent, each challenge and token by a draw of its own (T2, but for what docs/master-theorem.md lists). `master` itself is
+stated, not ensured: no theorem gives the lives' acts yet.
+
+Not finished, kept as patches in commit 45831e801 (docs/areas/cl-live-wip/, its README says what passes):
+- the merge of phase-cl-halfrtt (b3769a626). Joined with this branch it conflicts in quic's sat.rs, cid_log.rs, moved.rs, rx.rs and
+  tx_build.rs: `n9_from` takes the whole `rand` here, and both sides split the same fns.
+- the received side: each packet opened, by connection ID, key generation and packet number, tied to the log. Next after it:
+  heard.rs's `opens` gives all of `taken_ok`, then the simulation from `SpecServer` to `Life`.
+
+Open besides: A3, E3, H, the lift of E1 to E6 to `ls`, liveness (L2 to L5), and the rows above.
+
 ## The chain to join (safety)
 
 | # | Link | From | To |
