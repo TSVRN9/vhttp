@@ -24,7 +24,7 @@ pub open spec fn when(r: Run, n: nat) -> u64 {
         r.t1
     } else if n <= 7 {
         r.t2
-    } else if n <= 11 {
+    } else if n <= 13 {
         r.t3
     } else {
         r.t4
@@ -36,7 +36,7 @@ pub open spec fn tick_at(n: nat) -> Option<int> {
         None
     } else if n <= 7 {
         Some(5)
-    } else if n <= 11 {
+    } else if n <= 13 {
         Some(9)
     } else {
         Some(13)
@@ -58,7 +58,7 @@ pub open spec fn got(r: Run, n: nat) -> Seq<Fr> {
         g1
     } else if n <= 8 {
         g2
-    } else if n <= 12 {
+    } else if n <= 14 {
         g3
     } else {
         g3.push(fr(PacketKind::OneRtt, 1, r.t4, r, c_close(r).frames[0])).push(fr(PacketKind::OneRtt, 1, r.t4, r, c_close(r).frames[1]))
@@ -75,7 +75,7 @@ pub open spec fn sent(r: Run, n: nat) -> Seq<Fr> {
         Seq::empty()
     } else if n <= 6 {
         s1
-    } else if n <= 10 {
+    } else if n <= 12 {
         s2
     } else {
         s2.push(fr(PacketKind::OneRtt, 1, r.t3, r, o_resp(r).frames[0])).push(fr(PacketKind::OneRtt, 1, r.t3, r, o_resp(r).frames[1]))
@@ -90,7 +90,7 @@ pub open spec fn packets(r: Run, n: nat) -> Seq<Pkt> {
         Seq::empty()
     } else if n <= 6 {
         x1
-    } else if n <= 10 {
+    } else if n <= 12 {
         x2
     } else {
         x2.push(pkt_of(r.t3, r.from, o_resp(r)))
@@ -121,12 +121,13 @@ pub proof fn lemma_when(r: Run, n: nat)
     }
 }
 
-/// An act is one of the thirteen.
+/// An act is one of the fifteen.
 pub proof fn lemma_each(i: int)
     requires
-        0 <= i < 13,
+        0 <= i < 15,
     ensures
-        i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8 || i == 9 || i == 10 || i == 11 || i == 12,
+        i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8 || i == 9 || i == 10 || i == 11 || i == 12 || i
+            == 13 || i == 14,
 {
 }
 

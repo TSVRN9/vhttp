@@ -147,7 +147,16 @@ proof fn lemma_flight_le(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: 
 
 /// The acts after which something is sent.
 pub open spec fn sending(n: nat) -> bool {
-    n == 2 || n == 6 || n == 10
+    n == 2 || n == 6 || n == 12
+}
+
+/// The event of what is sent then.
+pub open spec fn out_at(n: nat) -> int {
+    if n == 12 {
+        12
+    } else {
+        n as int + 2
+    }
 }
 
 proof fn lemma_no_burst(r: Run, n: nat)
@@ -160,6 +169,12 @@ proof fn lemma_no_burst(r: Run, n: nat)
     let k = (n - 2) as nat;
     lemma_upto(r, m);
     lemma_upto(r, k);
+    if n == 12 {
+        lemma_upto(r, 9);
+        lemma_upto(r, 8);
+        assert(burst(hist(r), upto(r, 9), false) == 0 && burst(hist(r), upto(r, 9), true) == 0);
+        assert(burst(hist(r), upto(r, k), false) == 0 && burst(hist(r), upto(r, k), true) == 0);
+    }
     assert(burst(hist(r), upto(r, m), false) == 0 && burst(hist(r), upto(r, m), true) == 0);
 }
 
@@ -267,7 +282,7 @@ proof fn lemma_untold(s: Seq<Fr>, f: SpecFrame)
 pub open spec fn numbered(n: nat, q: SpecOutPacket) -> bool {
     &&& n == 2 ==> (q.kind is Initial || q.kind is Handshake) && q.pn == 0
     &&& n == 6 ==> q.kind is OneRtt && q.pn == 0
-    &&& n == 10 ==> q.kind is OneRtt && q.pn == 1
+    &&& n == 12 ==> q.kind is OneRtt && q.pn == 1
 }
 
 proof fn lemma_keyed(r: Run, n: nat, q: SpecOutPacket)
@@ -302,7 +317,7 @@ proof fn lemma_newer(r: Run, n: nat, q: SpecOutPacket)
 
 proof fn lemma_no_acked(r: Run, n: nat)
     requires
-        n <= 13,
+        n <= 15,
     ensures
         forall|i: int| 0 <= i < upto(r, n).len() ==> !((#[trigger] upto(r, n)[i]) is Acked),
 {
@@ -346,24 +361,28 @@ proof fn lemma_may_send(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
 /// The packet each datagram of ours acknowledges was opened in the same turn.
 proof fn lemma_acks(r: Run, n: nat)
     requires
-        n == 2 || n == 10,
+        n == 2 || n == 12,
         roomy_run(r),
         !r.short,
     ensures
         n == 2 ==> was_opened(upto(r, n), PacketKind::Initial, r.p.pn) && opened_time(hist(r), upto(r, n), PacketKind::Initial, r.p.pn) == when(r, n),
-        n == 10 ==> was_opened(upto(r, n), PacketKind::OneRtt, 0) && opened_time(hist(r), upto(r, n), PacketKind::OneRtt, 0) == when(r, n),
+        n == 12 ==> was_opened(upto(r, n), PacketKind::OneRtt, 0) && opened_time(hist(r), upto(r, n), PacketKind::OneRtt, 0) == when(r, n),
 {
-    let m = (n - 1) as nat;
-    let k = (n - 2) as nat;
-    lemma_upto(r, m);
-    lemma_upto(r, k);
-    lemma_when(r, m);
+    // the act that opened it
+    let k: nat = if n == 2 { 0 } else { 8 };
     let (q, pn) = if n == 2 { (PacketKind::Initial, r.p.pn) } else { (PacketKind::OneRtt, 0) };
-    assert(opened_time(hist(r), upto(r, m), q, pn) == when(r, m)) by {
-        assert(upto(r, m).last() == act(r, k as int));
+    let b = (k + 1) as nat;
+    lemma_upto(r, k);
+    lemma_when(r, b);
+    lemma_upto(r, b);
+    assert(opened_time(hist(r), upto(r, b), q, pn) == when(r, b)) by {
+        assert(upto(r, b).last() == act(r, k as int));
     }
-    assert(opened_time(hist(r), upto(r, n), q, pn) == when(r, m)) by {
-        assert(!(upto(r, n).last() is Opened));
+    if n == 12 {
+        lemma_upto(r, 10);
+        lemma_upto(r, 11);
+        assert(opened_time(hist(r), upto(r, 10), q, pn) == when(r, b));
+        assert(opened_time(hist(r), upto(r, 11), q, pn) == when(r, b));
     }
     assert(upto(r, n)[k as int] == act(r, k as int));
 }
@@ -481,10 +500,11 @@ proof fn lemma_response(r: Run)
     requires
         good_run(r),
     ensures
-        said(hist(r), r.cfg, life(r), upto(r, 10), 0),
+        said(hist(r), r.cfg, life(r), upto(r, 12), 0),
 {
     reveal(said);
-    lemma_read(r, 10);
+    lemma_read(r, 12);
+    assert(upto(r, 12)[11] == act(r, 11));
     reveal(http_good);
 }
 
@@ -622,7 +642,7 @@ proof fn lemma_control_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 proof fn lemma_limits_theirs(r: Run, n: nat)
     requires
         good_run(r),
-        2 <= n <= 13,
+        2 <= n <= 15,
     ensures
         their_tp(tls(hist(r), r.cfg, life(r), upto(r, n)).1) == r.tp,
 {
@@ -633,10 +653,10 @@ proof fn lemma_limits_theirs(r: Run, n: nat)
 /// What went before the STREAM frame of the one packet `q` sent after act `n`.
 proof fn lemma_second(r: Run, n: nat, q: SpecOutPacket)
     requires
-        n == 6 && q == o_done(r) || n == 10 && q == o_resp(r),
+        n == 6 && q == o_done(r) || n == 12 && q == o_resp(r),
     ensures
         n == 6 ==> sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1) == sent(r, 10).take(4),
-        n == 10 ==> sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1) == sent(r, 13).take(6),
+        n == 12 ==> sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1) == sent(r, 13).take(6),
 {
     reveal(sent_before);
     lemma_sent(r, n);
@@ -679,7 +699,7 @@ proof fn lemma_done_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
 proof fn lemma_second_frame(r: Run, n: nat, q: SpecOutPacket, id: u64, data: Seq<u8>)
     requires
         good_run(r),
-        n == 6 && q == o_done(r) && id == 3 && data == ctrl_preamble() || n == 10 && q == o_resp(r) && id == 0 && data == r.resp,
+        n == 6 && q == o_done(r) && id == 3 && data == ctrl_preamble() || n == 12 && q == o_resp(r) && id == 0 && data == r.resp,
     ensures
         frame_fine(
             hist(r),
@@ -726,14 +746,14 @@ proof fn lemma_frames_resp(r: Run)
     requires
         good_run(r),
     ensures
-        frames_fine(hist(r), r.cfg, life(r), upto(r, 10), when(r, 10), r.from, just(o_resp(r)), 0),
+        frames_fine(hist(r), r.cfg, life(r), upto(r, 12), when(r, 12), r.from, just(o_resp(r)), 0),
 {
-    let (h, a, ps) = (hist(r), upto(r, 10), just(o_resp(r)));
-    lemma_acks(r, 10);
-    lemma_when(r, 10);
-    lemma_ack_frame(h, r.cfg, life(r), a, sent_before(h, a, when(r, 10), r.from, ps, 0, 0), PacketKind::OneRtt, 1, r.from, 0);
-    lemma_second_frame(r, 10, o_resp(r), 0, r.resp);
-    lemma_few_frames(h, r.cfg, life(r), a, when(r, 10), r.from, ps, 0);
+    let (h, a, ps) = (hist(r), upto(r, 12), just(o_resp(r)));
+    lemma_acks(r, 12);
+    lemma_when(r, 12);
+    lemma_ack_frame(h, r.cfg, life(r), a, sent_before(h, a, when(r, 12), r.from, ps, 0, 0), PacketKind::OneRtt, 1, r.from, 0);
+    lemma_second_frame(r, 12, o_resp(r), 0, r.resp);
+    lemma_few_frames(h, r.cfg, life(r), a, when(r, 12), r.from, ps, 0);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -827,11 +847,11 @@ proof fn lemma_txs(r: Run)
         tx_of(hist(r), r.cfg, life(r), upto(r, 2), PacketKind::Initial, rfc_initial_keys(r.p.dcid).tx),
         tx_of(hist(r), r.cfg, life(r), upto(r, 2), PacketKind::Handshake, r.hk.tx),
         tx_of(hist(r), r.cfg, life(r), upto(r, 6), PacketKind::OneRtt, r.ak.tx),
-        tx_of(hist(r), r.cfg, life(r), upto(r, 10), PacketKind::OneRtt, r.ak.tx),
+        tx_of(hist(r), r.cfg, life(r), upto(r, 12), PacketKind::OneRtt, r.ak.tx),
 {
     lemma_keys(r, 2);
     lemma_keys(r, 6);
-    lemma_keys(r, 10);
+    lemma_keys(r, 12);
 }
 
 proof fn lemma_shut(r: Run)
@@ -855,7 +875,7 @@ proof fn lemma_wires(r: Run)
     ensures
         wired(hist(r), r.cfg, life(r), upto(r, 2), two(o_hello(r), o_flight(r)), Seq::empty().push(0nat).push(0nat), r.w1),
         wired(hist(r), r.cfg, life(r), upto(r, 6), just(o_done(r)), Seq::empty().push(0nat), r.w2),
-        wired(hist(r), r.cfg, life(r), upto(r, 10), just(o_resp(r)), Seq::empty().push(0nat), r.w3),
+        wired(hist(r), r.cfg, life(r), upto(r, 12), just(o_resp(r)), Seq::empty().push(0nat), r.w3),
         r.w1.len() == 1200 && r.w2.len() <= 1200 && r.w3.len() <= 1200,
 {
     let (h, l) = (hist(r), life(r));
@@ -870,11 +890,11 @@ proof fn lemma_wires(r: Run)
     lemma_none_first(r.w3);
     lemma_wire_none(h, r.cfg, l, upto(r, 2));
     lemma_wire_none(h, r.cfg, l, upto(r, 6));
-    lemma_wire_none(h, r.cfg, l, upto(r, 10));
+    lemma_wire_none(h, r.cfg, l, upto(r, 12));
     lemma_wire_step(h, r.cfg, l, upto(r, 2), e, g, Seq::empty(), o_hello(r), ik);
     lemma_wire_step(h, r.cfg, l, upto(r, 2), just(o_hello(r)), g.push(0), shut(o_hello(r), ik), o_flight(r), r.hk.tx);
     lemma_wire_step(h, r.cfg, l, upto(r, 6), e, g, Seq::empty(), o_done(r), r.ak.tx);
-    lemma_wire_step(h, r.cfg, l, upto(r, 10), e, g, Seq::empty(), o_resp(r), r.ak.tx);
+    lemma_wire_step(h, r.cfg, l, upto(r, 12), e, g, Seq::empty(), o_resp(r), r.ak.tx);
     lemma_len_g(o_hello(r), ik);
     lemma_len_g(o_flight(r), r.hk.tx);
     lemma_len_g(o_done(r), r.ak.tx);
@@ -886,9 +906,9 @@ proof fn lemma_past(r: Run, n: nat)
     requires
         sending(n),
     ensures
-        forall|i: int| 0 <= i < n ==> before(#[trigger] upto(r, n)[i], n as int + 2),
+        forall|i: int| 0 <= i < n ==> before(#[trigger] upto(r, n)[i], out_at(n)),
 {
-    assert forall|i: int| 0 <= i < n implies before(#[trigger] upto(r, n)[i], n as int + 2) by {
+    assert forall|i: int| 0 <= i < n implies before(#[trigger] upto(r, n)[i], out_at(n)) by {
         lemma_each(i);
         assert(upto(r, n)[i] == act(r, i));
     }
@@ -901,7 +921,7 @@ proof fn lemma_path_open(r: Run, n: nat)
         bytes_good(r),
         shapes_good(r),
     ensures
-        path_open(hist(r), r.cfg, life(r), upto(r, n), n as int + 2, r.from),
+        path_open(hist(r), r.cfg, life(r), upto(r, n), out_at(n), r.from),
 {
     lemma_event(r);
     lemma_path(r, n);
@@ -923,18 +943,18 @@ proof fn lemma_datagram(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
         good_run(r),
         bytes_good(r),
         shapes_good(r),
-        hist(r)[n as int + 2] == (Ev::Sent { now: when(r, n), to: r.from, bytes: w, ok: true }),
+        hist(r)[out_at(n)] == (Ev::Sent { now: when(r, n), to: r.from, bytes: w, ok: true }),
         wired(hist(r), r.cfg, life(r), upto(r, n), ps, gens, w),
         w.len() <= 1200,
         ps.len() > 0 && gens.len() == ps.len(),
         ps[0].kind is Initial ==> w.len() == 1200,
         forall|i: int| 0 < i < ps.len() ==> !((#[trigger] ps[i]).kind is Initial),
         fits(hist(r), r.cfg, life(r), upto(r, n), when(r, n), r.from, ps, gens),
-        forall|j: int| 0 <= j < ps.len() ==> fresh_fine(hist(r), life(r), n as int + 2, #[trigger] ps[j]),
+        forall|j: int| 0 <= j < ps.len() ==> fresh_fine(hist(r), life(r), out_at(n), #[trigger] ps[j]),
         pathless(ps),
         eliciting(ps[0].frames),
     ensures
-        sendable(hist(r), r.cfg, life(r), upto(r, n), n as int + 2, ps, gens),
+        sendable(hist(r), r.cfg, life(r), upto(r, n), out_at(n), ps, gens),
 {
     lemma_event(r);
     lemma_when(r, n);
@@ -943,7 +963,7 @@ proof fn lemma_datagram(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
     lemma_path_open(r, n);
     lemma_calm(r, n);
     lemma_still_open(r, n);
-    lemma_sent_from(hist(r), r.cfg, life(r), upto(r, n), n as int + 2, ps, gens);
+    lemma_sent_from(hist(r), r.cfg, life(r), upto(r, n), out_at(n), ps, gens);
 }
 
 proof fn lemma_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
@@ -1062,14 +1082,14 @@ proof fn lemma_fits_resp(r: Run)
         bytes_good(r),
         shapes_good(r),
     ensures
-        fits(hist(r), r.cfg, life(r), upto(r, 10), when(r, 10), r.from, act(r, 10)->Sent_ps, act(r, 10)->Sent_gens),
+        fits(hist(r), r.cfg, life(r), upto(r, 12), when(r, 12), r.from, act(r, 12)->Sent_ps, act(r, 12)->Sent_gens),
 {
-    let gens = act(r, 10)->Sent_gens;
-    let ps = act(r, 10)->Sent_ps;
+    let gens = act(r, 12)->Sent_gens;
+    let ps = act(r, 12)->Sent_ps;
     lemma_protectable(r);
     lemma_frames_resp(r);
-    lemma_may_send(r, 10, ps, gens, 0);
-    lemma_fits(hist(r), r.cfg, life(r), upto(r, 10), when(r, 10), r.from, ps, gens);
+    lemma_may_send(r, 12, ps, gens, 0);
+    lemma_fits(hist(r), r.cfg, life(r), upto(r, 12), when(r, 12), r.from, ps, gens);
 }
 
 proof fn lemma_sent_resp(r: Run)
@@ -1079,17 +1099,17 @@ proof fn lemma_sent_resp(r: Run)
         shapes_good(r),
         sends_good(r),
     ensures
-        act_fine(hist(r), r.cfg, life(r), upto(r, 10), act(r, 10)),
+        act_fine(hist(r), r.cfg, life(r), upto(r, 12), act(r, 12)),
 {
-    let gens = act(r, 10)->Sent_gens;
-    let ps = act(r, 10)->Sent_ps;
+    let gens = act(r, 12)->Sent_gens;
+    let ps = act(r, 12)->Sent_ps;
     lemma_event(r);
     lemma_wires(r);
     lemma_fresh(r);
     lemma_fits_resp(r);
     lemma_asks(ps[0].frames, 1);
-    lemma_datagram(r, 10, ps, gens, r.w3);
-    lemma_is_sent(r, 10);
+    lemma_datagram(r, 12, ps, gens, r.w3);
+    lemma_is_sent(r, 12);
 }
 
 pub proof fn lemma_sent_act(r: Run, n: nat)
@@ -1125,14 +1145,14 @@ proof fn lemma_sendable_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 proof fn lemma_is_sent(r: Run, n: nat)
     requires
         sending(n),
-        sendable(hist(r), r.cfg, life(r), upto(r, n), n as int + 2, act(r, n as int)->Sent_ps, act(r, n as int)->Sent_gens),
+        sendable(hist(r), r.cfg, life(r), upto(r, n), out_at(n), act(r, n as int)->Sent_ps, act(r, n as int)->Sent_gens),
     ensures
         act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
 {
     assert(!(upto(r, n).last() is Gone)) by {
         assert(upto(r, n)[n - 1] == act(r, n - 1));
     }
-    lemma_sendable_act(hist(r), r.cfg, life(r), upto(r, n), n as int + 2, act(r, n as int)->Sent_ps, act(r, n as int)->Sent_gens);
+    lemma_sendable_act(hist(r), r.cfg, life(r), upto(r, n), out_at(n), act(r, n as int)->Sent_ps, act(r, n as int)->Sent_gens);
 }
 
 proof fn lemma_high_zero(fs: Seq<Fr>, id: u64)

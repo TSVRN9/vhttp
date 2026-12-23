@@ -298,10 +298,11 @@ pub proof fn lemma_owed_whatever_size(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
         owed_reply(h, cfg, a, id) is Some,
-        !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id),
+        !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id) && !clogged(h, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
+    crate::critic::fixed::lemma_owing(h, cfg, l, a, until, Duty::Reply(id));
 }
 
 } // verus!

@@ -328,6 +328,28 @@ pub proof fn lemma_get(fin: bool)
     assert(rfc_req(b, Phase::AwaitHeaders, Seq::empty(), fin) == rfc_req(p.skip(8), ph, acc, fin));
 }
 
+/// The client's control stream so far, its type and an empty SETTINGS frame, is no error.
+pub proof fn lemma_ctrl_calm(t: h3::api_spec::h3_refused::RfcH3Trace, c: u64)
+    requires
+        t.uni[2] == c_ctrl(),
+        forall|id: u64| #[trigger] t.uni.contains_key(id) ==> id == 2,
+    ensures
+        !h3::api_spec::h3_refused::rfc_h3_close(t, 2, false, c),
+{
+    let b = c_ctrl();
+    let s = b.skip(1);
+    let st = h3::uni::ctrl_init();
+    assert(0u8 >> 6 == 0 && (0u8 & 0x3f) == 0 && 1u8 << 0u8 == 1) by (bit_vector);
+    assert(b.subrange(1, 1) =~= Seq::<u8>::empty());
+    assert(s =~= seq![0x04u8, 0x00]);
+    lemma_small_header(s);
+    assert(s.subrange(2, 2) =~= Seq::<u8>::empty());
+    assert(s.skip(2) =~= Seq::<u8>::empty());
+    assert(rfc_frame_header(Seq::<u8>::empty()) is None);
+    assert(h3::uni::rfc_control(Seq::<u8>::empty(), h3::uni::CtrlState { settings: true, max_push_id: None, goaway: None }, false).1 is None);
+    assert(h3::uni::rfc_control(s, st, false).1 is None);
+}
+
 /// The page is served to it by a server whose certificate names `a`.
 proof fn lemma_get_page(cfg: SpecConfig)
     requires

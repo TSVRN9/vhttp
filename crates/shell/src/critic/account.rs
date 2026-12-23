@@ -86,7 +86,11 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         id,
     ) {
         crate::critic::drops::lemma_cancelled_for_size(h, cfg, l, a, frames_out(h, a), p.pn, to, id, n.0);
-        if !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && owed_reply(h, cfg, a, id) is Some && !stream_stopped(h, a, id) && !answered(h, cfg, l, a, id) {
+        if !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && owed_reply(h, cfg, a, id) is Some && !stream_stopped(h, a, id) && !answered(h, cfg, l, a, id) && !clogged(
+            h,
+            l,
+            a,
+        ) {
             crate::critic::drops::lemma_owed_whatever_size(h, cfg, l, a, Some(n.0), id);
         }
     }

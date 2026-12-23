@@ -112,6 +112,8 @@ pub open spec fn peer_rx(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>) -> b
     &&& forall|x: u64| #[trigger] s1.is_removed(x) ==> s1.rx_ended(x)
     &&& forall|k: int| 0 <= k < n.len() ==> #[trigger] push_ok(s0, n[k])
     &&& forall|b: bool| #[trigger] s1.peer_limit(b) >= s0.peer_limit(b)
+    // Nor does the limit the peer gives our own streams (RFC 9000 §19.11).
+    &&& s1.ids_spec().local_uni_limit_spec() >= s0.ids_spec().local_uni_limit_spec()
 }
 
 /// QS-4b's send-side step, the history of how each sending part ended (RFC 9000 §3.1), with its cause:
@@ -228,11 +230,14 @@ pub(super) open spec fn qs4_kept(s0: Streams, s1: Streams) -> bool {
     &&& s1.released == s0.released
 }
 
-/// QS-4b (QS4-R3): our advertised `initial_max_streams_*` (the MAX_STREAMS windows) unchanged. Every op keeps them;
+/// QS-4b (QS4-R3): our advertised `initial_max_streams_*` (the MAX_STREAMS windows) unchanged, the peer's limit for our
+/// own streams not lowered. Every op keeps them;
 /// the connection's `wf` ties them to its transport parameters.
 pub open spec fn inits_kept(s0: Streams, s1: Streams) -> bool {
     &&& s1.init_max_streams(true) == s0.init_max_streams(true)
     &&& s1.init_max_streams(false) == s0.init_max_streams(false)
+    // RFC 9000 §19.11: a MAX_STREAMS that does not raise the peer's limit is ignored, so our own streams' never falls.
+    &&& s1.ids_spec().local_uni_limit_spec() >= s0.ids_spec().local_uni_limit_spec()
 }
 
 /// `qs4_kept` but the FIN records.
@@ -252,6 +257,7 @@ pub open spec fn send_kept(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>) ->
     &&& forall|x: u64| #[trigger] s0.send_reset(x) ==> s1.send_reset(x)
     &&& forall|x: u64| #[trigger] s1.send_reset(x) ==> s0.send_reset(x) || stop_in(n, x)
     &&& forall|b: bool| #[trigger] s1.peer_limit(b) >= s0.peer_limit(b)
+    &&& s1.ids_spec().local_uni_limit_spec() >= s0.ids_spec().local_uni_limit_spec()
 }
 
 impl Streams {

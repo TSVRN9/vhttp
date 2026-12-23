@@ -12,6 +12,8 @@ use vstd::slice::slice_subrange;
 
 use crate::compose::*;
 #[allow(unused_imports)]
+use crate::dry::*;
+#[allow(unused_imports)]
 use crate::fair::*;
 #[cfg(verus_keep_ghost)]
 use crate::io::rand_of;
@@ -113,6 +115,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         &&& cost_ok(self.u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: self.steps@ })
         &&& run_at(self.sched@, self.u.view(), self.dgrams_next)
         &&& woven(self.sched@, self.run@)
+        &&& all_dry(self.u.view())
         &&& self.held matches Some((len, _)) ==> len <= MAX_RECV
     }
 
@@ -263,6 +266,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     lemma_new_asks(s2, false);
                     lemma_placed_new(s2, false);
                     lemma_rested(s2);
+                    lemma_dry_new(s2);
                     lemma_woven_new(s2, false, run0, units0);
                     lemma_tally_boot(Ev::Start { cfg: s0.cfg }, e, pool0);
                 }
@@ -313,6 +317,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             timers_armed(r.view()),
             // `crate::requests`: once the backlog is empty, no request is owed an answer
             rested(r.view()),
+            // `crate::dry`: it began, and ends, with every connection polled until it had nothing to send
+            all_dry(s.view()) && all_dry(r.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
             // a turn waits only with no timer due and nothing backlogged, and no later than the earliest timer
             r.hist()[s.hist().len() as int] matches Ev::Clock { slept, .. } && slept_ok(s.view(), slept),
@@ -341,96 +347,31 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_explained_held(v0, run@, units@);
             lemma_rested(v0);
         }
-        let Tracked(mut b) = mint(Ghost(X_TURN()));
         // the wait comes first: the only `recv`, before the clock is read
         let (held, Ghost(slept), Ghost(ask)) = wait_turn(&u, last_now, held, dgrams_next, &mut rx, io);
-        let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(
+        let (now, held, dgrams_next2, Ghost(run4), Ghost(units4), Ghost(last), Ghost(used)) = turn_work(
             &mut u,
             last_now,
-            io,
-            Ghost(slept),
-            run,
-            units,
-        );
-        let ghost v2 = u.view();
-        assert(clock_read(v2.hist)) by {
-            assert(v2.hist[v0.hist.len() as int] is Clock);
-        }
-        let ghost p0 = pool@;
-        proof {
-            lemma_due_same(v0, v2, last_now, now);
-        }
-        let (touched, held, Ghost(run3), Ghost(units3), Ghost(din), dgrams_next2, Ghost(last)) = one_unit(
-            &mut u,
-            now,
-            &mut pool,
             &rx,
             held,
             dgrams_next,
-            Ghost(ask),
+            (Ghost(ask), Ghost(slept)),
             io,
-            Ghost(run2),
-            Ghost(units2),
-            Tracked(&mut b),
-        );
-        // the turn's randomness is done with (tr-43)
-        wipe579(&mut pool);
-        assert(pool@ == zeroed(579));
-        let ghost v3 = u.view();
-        let ghost b3 = b.n();
-        proof {
-            u.lemma_wf();
-            lemma_transmit_budget(v0, v3, din, b3);
-            assert(clock_read(v3.hist)) by {
-                assert(v3.hist.take(v3.hist.len() as int) =~= v3.hist);
-                lemma_turn_prefix(v0.hist, v2.hist, v3.hist, v3.hist, din, e1, e2);
-                assert(v3.hist[v0.hist.len() as int] is Clock);
-            }
-        }
-        let (Ghost(run4), Ghost(units4), Ghost(tout)) = transmit_touched(
-            &mut u,
-            touched,
-            now,
-            io,
-            Ghost(run3),
-            Ghost(units3),
-            Tracked(&mut b),
+            run,
+            units,
         );
         let ghost v4 = u.view();
-        let ghost used: nat = if X_TURN() >= b.n() {
-            (X_TURN() - b.n()) as nat
-        } else {
-            0
-        };
         proof {
             u.lemma_wf();
-            lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, tout, e1, e2, b3, b.n());
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
-            lemma_accounted(v4, run4, units4);
-            lemma_x_turn_size(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size);
-            let r0 = Res { conns: Seq::empty(), mem: 0, steps: steps@ };
-            lemma_cost_turn(v0.hist, v4.hist, v0.last_now, r0, Res { steps: steps@.push(used), ..r0 }, used);
-            lemma_mem_bounded(v4, u.mem_len(), u.tables_mem(), steps@.push(used));
-            lemma_told_trans(v0, v2, v3);
-            lemma_told_trans(v0, v3, v4);
-            lemma_explained_held(v4, run4, units4);
-            lemma_rested(v4);
-            if now < u64::MAX && timer_due(v0, now) {
-                assert(e2 == (Ev::Rand { bytes: p0 }));
-                lemma_turn_woke(v0, v2, v3, v4, din, e1, e2, now, touched);
-            }
+            lemma_turn_books(v0, v4, run4, units4, steps@, used, u.mem_len(), u.tables_mem());
         }
         let ghost mut sched2 = sched@;
         proof {
-            lemma_turn_tied(v0, v2, v3, v4, e1, e2, now, p0, last, touched);
             sched2 = lemma_sched_push(sched@, v0, dgrams_next, last, v4, dgrams_next2);
-            lemma_extends_trans(run@, run2, run3);
-            lemma_extends_trans(run@, run3, run4);
             lemma_woven_push(sched@, sched2, run@, run4, units4, v4);
             if placed(sched@) && tallies(old(io).seen(), v0.hist, s.held_spec()) {
-                reveal(run_step);
-                reveal(tallies);
-                lemma_placed_push(sched@, sched2, v0, dgrams_next);
+                lemma_turn_placed(sched@, sched2, timer_due(v0, now), v0, dgrams_next, old(io).seen(), s.held_spec());
             }
         }
         Server { u, cfg, last_now: now, dgrams_next: dgrams_next2, sched: Ghost(sched2), used: Ghost(used), steps: Ghost(steps@.push(used)), run: Ghost(run4), units: Ghost(units4), rx, held }
@@ -510,6 +451,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             sched2 = lemma_sched_aside(sched@, v0, dgrams_next, v0.backlog, v1);
             lemma_extends_push(run@, v1);
             lemma_explained_held(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
+            lemma_dry_later(v0, v1);
             lemma_rested(v1);
             lemma_woven_push(sched@, sched2, run@, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }), v1);
             if placed(sched@) {
@@ -562,6 +504,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             timers_armed(r.view()),
             // `crate::requests`: once the backlog is empty, no request is owed an answer; and this step does not wait
             rested(r.view()),
+            all_dry(r.view()),
             // `crate::fair`: no turn; the backlog only grows, so who waits in it waits no longer for this
             run_aside(s.sched(), r.sched()),
             run_at(r.sched(), r.view(), r.next_spec()),
@@ -636,6 +579,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_turn_preserves(v0, v2, v3, v4, run4, units4, 0, tout, e1, e2, b3, b.n());
             lemma_explained_server_ok(v4, run4, units4);
             lemma_explained_held(v4, run4, units4);
+            lemma_dry_turn(v0, v2, t, v3, v4);
             lemma_rested(v4);
             lemma_accounted(v4, run4, units4);
             lemma_x_turn_size(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size);
@@ -672,6 +616,97 @@ fn retry_key_of(pool: &[u8; RAND_POOL]) -> (k: [u8; 32])
     }
     assert(k@ =~= pool@.subrange(16, 48));
     k
+}
+
+/// The turn's clock read is in the history after its unit.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_clock(h0: Seq<Ev>, h2: Seq<Ev>, h3: Seq<Ev>, din: nat, e1: Ev, e2: Ev)
+    requires
+        h2 == h0.push(e1).push(e2),
+        e1 is Clock,
+        unit_hist(h2, h3, din),
+    ensures
+        clock_read(h3),
+{
+    assert(h3.take(h3.len() as int) =~= h3);
+    lemma_turn_prefix(h0, h2, h3, h3, din, e1, e2);
+    assert(h3[h0.len() as int] is Clock);
+}
+
+/// The turn's ask came after the clock reads of the turns before.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_placed(r: Run, q: Run, due: bool, v0: SpecServer, an: bool, seen: Seen, w: Seq<Came>)
+    requires
+        run_at(r, v0, an),
+        placed(r),
+        run_step(r, q, due),
+        tallies(seen, v0.hist, w),
+        q.ts.last().ask matches Some(a) ==> a.after == seen.reads.len(),
+    ensures
+        placed(q),
+{
+    reveal(run_step);
+    reveal(tallies);
+    lemma_placed_push(r, q, v0, an);
+}
+
+/// The master statement's T, F and G at the end of a turn, and `crate::requests`' answer to an empty backlog.
+proof fn lemma_turn_books(
+    v0: SpecServer,
+    v4: SpecServer,
+    run4: Seq<SpecServer>,
+    units4: Seq<Unit>,
+    steps: Seq<nat>,
+    used: nat,
+    mem: nat,
+    tables: nat,
+)
+    requires
+        explained(v4, run4, units4),
+        units_inv(v4),
+        cost_ok(v0.hist, Res { conns: Seq::empty(), mem: 0, steps }),
+        turn_events_ok(v0.hist, v4.hist, v0.last_now),
+        v0.size <= n_max(),
+        used <= x_turn(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
+        crate::theorem::mem_ok(v4),
+        v4.slots.dom().finite(),
+        mem == slots_mem(v4.slots) + tables,
+        tables <= mem_tables(),
+        mem <= MEM_TOTAL(),
+    ensures
+        accounted(v4.hist, v4.cfg),
+        cost_ok(v4.hist, Res { conns: Seq::empty(), mem: 0, steps: steps.push(used) }),
+        mem_bounded(Res { conns: slot_bytes(v4.slots), mem, steps: steps.push(used) }),
+        rested(v4),
+{
+    lemma_accounted(v4, run4, units4);
+    lemma_x_turn_size(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size);
+    let r0 = Res { conns: Seq::empty(), mem: 0, steps };
+    lemma_cost_turn(v0.hist, v4.hist, v0.last_now, r0, Res { steps: steps.push(used), ..r0 }, used);
+    lemma_mem_bounded(v4, mem, tables, steps.push(used));
+    lemma_explained_held(v4, run4, units4);
+    lemma_rested(v4);
+}
+
+/// Who was told or ended stays so over a turn, and every connection ends it with nothing to send.
+proof fn lemma_turn_kept(v0: SpecServer, v2: SpecServer, touched: Option<ConnId>, v3: SpecServer, v4: SpecServer)
+    requires
+        told_kept(v0, v2),
+        told_kept(v2, v3),
+        told_kept(v3, v4),
+        all_dry(v0),
+        v2.slots == v0.slots,
+        v0.last_now <= v2.last_now,
+        others_kept(v2, touched, v3),
+        v3.last_now == v2.last_now,
+        drained(v3, touched, v4),
+    ensures
+        told_kept(v0, v4),
+        all_dry(v4),
+{
+    lemma_told_trans(v0, v2, v3);
+    lemma_told_trans(v0, v3, v4);
+    lemma_dry_turn(v0, v2, touched, v3, v4);
 }
 
 /// `turn_events_ok` extends the history.
@@ -982,6 +1017,7 @@ fn part_unit<'a, U: Units<'a>>(
         )),
         final(u).view().size <= old(u).view().size + size_step(),
         old(b).n() - final(b).n() <= x_datagram(0, old(u).view().size),
+        others_kept(old(u).view(), r.0, final(u).view()),
         r.0 matches Some(t) ==> final(u).view().slots.contains_key(t),
         final(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, final(u).view().size),
 {
@@ -996,6 +1032,7 @@ fn part_unit<'a, U: Units<'a>>(
     let ghost mut u3 = Seq::<Unit>::empty();
     proof {
         u.lemma_wf();
+        lemma_others_kept(v0, tc, t, v3);
         let (x, z) = lemma_part_run(v0, run@, units@, c, end, now, tc, vs);
         r3 = x;
         u3 = z;
@@ -1202,6 +1239,7 @@ fn timer_step<'a, U: Units<'a>>(
         r.3@.mid == final(u).view().backlog,
         r.3@.ask == ask@,
         unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
+        others_kept(old(u).view(), r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, 0),
         old(b).n() - final(b).n() <= x_datagram(0, old(u).view().size),
 {
@@ -1221,6 +1259,7 @@ fn timer_step<'a, U: Units<'a>>(
     }
     let ghost tn = turn_of_unit(Src::Timer, true, tc, v3.backlog, ask@);
     proof {
+        lemma_others_kept(v2, tc, c, v3);
         lemma_unit_fair(v2.backlog, dgrams_next@, true, false, ask@, Src::Timer, true, tc, v3.backlog);
         lemma_unit_tied(v2, now, p0, rand_of(pool@), Src::Timer, true, (c, Ghost(tc), Ghost(vs)), v3, ask@);
     }
@@ -1264,6 +1303,7 @@ fn backlog_step<'a, U: Units<'a>>(
         r.3@.mid == final(u).view().backlog,
         r.3@.ask == ask@,
         unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
+        others_kept(old(u).view(), r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, 0),
         old(b).n() - final(b).n() <= x_datagram(0, old(u).view().size),
 {
@@ -1284,6 +1324,7 @@ fn backlog_step<'a, U: Units<'a>>(
     let ghost ran = head_pumped(v2, now, rand_of(pool@), tc, vs[0]) && ring_popped(v2.backlog, v3.backlog, tc);
     let ghost tn = turn_of_unit(Src::Backlog, ran, tc, v3.backlog, ask@);
     proof {
+        lemma_others_kept(v2, tc, c, v3);
         lemma_unit_fair(v2.backlog, dgrams_next@, false, held, ask@, Src::Backlog, ran, tc, v3.backlog);
         lemma_unit_tied(v2, now, p0, rand_of(pool@), Src::Backlog, ran, (c, Ghost(tc), Ghost(vs)), v3, ask@);
     }
@@ -1335,6 +1376,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         r.3@.mid == final(u).view().backlog,
         r.3@.ask == ask@,
         unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
+        others_kept(old(u).view(), r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, len as nat),
         old(b).n() - final(b).n() <= x_datagram(len as nat, old(u).view().size),
 {
@@ -1359,6 +1401,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
     }
     let ghost tn = turn_of_unit(Src::Datagram, true, tc, v3.backlog, ask@);
     proof {
+        lemma_others_kept(v2, tc, t, v3);
         lemma_unit_fair(v2.backlog, dgrams_next@, false, true, ask@, Src::Datagram, true, tc, v3.backlog);
         assert(unit_tied(v2, now, p0, tn, t, v3)) by {
             reveal(unit_tied);
@@ -1433,6 +1476,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         r.6@.mid == final(u).view().backlog,
         r.6@.ask == ask,
         unit_tied(old(u).view(), now, old(pool)@, r.6@, r.0, final(u).view()),
+        others_kept(old(u).view(), r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, r.4@),
         r.4@ <= MAX_RECV,
         told_kept(old(u).view(), final(u).view()),
@@ -1485,6 +1529,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         None => {
             let ghost tn = turn_of_unit(Src::Nothing, true, 0, v2.backlog, ask);
             proof {
+                lemma_others_same(v2, v2);
                 lemma_told_refl(v2);
                 lemma_extends_push(run@, v2);
                 lemma_grew_same(v2.backlog);
@@ -1494,6 +1539,118 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
             (None, None, run, units, Ghost(0), dgrams_next, Ghost(tn))
         },
     }
+}
+
+/// A turn after its wait: the clock and the pool recorded, one unit of work, and the sends of the slot it touched. What it
+/// ensures is over the turn as a whole. `r.0`: its clock; `r.1`: what stays held; `r.2`: whose turn is next; `r.5`: the turn;
+/// `r.6`: what it spent.
+#[verifier::spinoff_prover]
+fn turn_work<'a, U: Units<'a>, I: Io>(
+    u: &mut U,
+    last_now: u64,
+    rx: &[u8; MAX_RECV],
+    held: Option<(usize, Addr)>,
+    dgrams_next: bool,
+    asked: (Ghost<Option<Ask>>, Ghost<Option<Option<u64>>>),
+    io: &mut I,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+) -> (r: (u64, Option<(usize, Addr)>, bool, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Turn>, Ghost<nat>))
+    requires
+        old(u).wf(),
+        last_now == old(u).view().last_now,
+        explained(old(u).view(), run@, units@),
+        all_dry(old(u).view()),
+        held matches Some((len, _)) ==> len <= MAX_RECV,
+        !timer_due(old(u).view(), last_now) && (dgrams_next || old(u).view().backlog.len() == 0) ==> held is Some
+            || nothing_came(asked.0@),
+    ensures
+        kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
+        tallies(old(io).seen(), old(u).view().hist, waiting(held, rx@)) ==> tallies(
+            final(io).seen(),
+            final(u).view().hist,
+            waiting(r.1, rx@),
+        ),
+        final(u).wf(),
+        explained(final(u).view(), r.3@, r.4@),
+        extends(run@, r.3@),
+        final(u).view().cfg == old(u).view().cfg,
+        final(u).view().last_now == r.0,
+        r.1 matches Some((len, _)) ==> len <= MAX_RECV,
+        server_ok(final(u).view().hist, final(u).view().cfg),
+        turn_events_ok(old(u).view().hist, final(u).view().hist, last_now),
+        final(u).view().hist[old(u).view().hist.len() as int] matches Ev::Clock { slept, .. } && slept == asked.1@,
+        turn_tied(old(u).view(), final(u).view(), r.5@),
+        turn_fair(old(u).view().backlog, dgrams_next, timer_due(old(u).view(), r.0), r.5@, r.5@.mid, r.2),
+        ring_grew(r.5@.mid, final(u).view().backlog),
+        r.5@.ask == asked.0@,
+        r.0 < u64::MAX && timer_due(old(u).view(), r.0) ==> woke_ok(old(u).view(), final(u).view()),
+        told_kept(old(u).view(), final(u).view()),
+        all_dry(final(u).view()),
+        r.6@ <= x_turn(
+            turn_in(old(u).view().hist, final(u).view().hist),
+            turn_out(old(u).view().hist, final(u).view().hist),
+            old(u).view().size,
+        ),
+        r.6@ <= X_TURN(),
+{
+    let ghost v0 = u.view();
+    proof {
+        u.lemma_wf();
+    }
+    let Tracked(mut b) = mint(Ghost(X_TURN()));
+    let (Ghost(ask), slept) = asked;
+    let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(u, last_now, io, slept, run, units);
+    let ghost v2 = u.view();
+    assert(clock_read(v2.hist)) by {
+        assert(v2.hist[v0.hist.len() as int] is Clock);
+    }
+    let ghost p0 = pool@;
+    proof {
+        lemma_due_same(v0, v2, last_now, now);
+    }
+    let (touched, held, Ghost(run3), Ghost(units3), Ghost(din), dgrams_next2, Ghost(last)) = one_unit(
+        u,
+        now,
+        &mut pool,
+        rx,
+        held,
+        dgrams_next,
+        Ghost(ask),
+        io,
+        Ghost(run2),
+        Ghost(units2),
+        Tracked(&mut b),
+    );
+    // the turn's randomness is done with (tr-43)
+    wipe579(&mut pool);
+    assert(pool@ == zeroed(579));
+    let ghost v3 = u.view();
+    let ghost b3 = b.n();
+    proof {
+        u.lemma_wf();
+        lemma_transmit_budget(v0, v3, din, b3);
+        lemma_turn_clock(v0.hist, v2.hist, v3.hist, din, e1, e2);
+    }
+    let (Ghost(run4), Ghost(units4), Ghost(tout)) = transmit_touched(u, touched, now, io, Ghost(run3), Ghost(units3), Tracked(&mut b));
+    let ghost v4 = u.view();
+    let ghost used: nat = if X_TURN() >= b.n() {
+        (X_TURN() - b.n()) as nat
+    } else {
+        0
+    };
+    proof {
+        lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, tout, e1, e2, b3, b.n());
+        lemma_turn_kept(v0, v2, touched, v3, v4);
+        if now < u64::MAX && timer_due(v0, now) {
+            lemma_turn_woke(v0, v2, v3, v4, din, e1, e2, now, touched);
+        }
+        lemma_turn_tied(v0, v2, v3, v4, e1, e2, now, p0, last, touched);
+        lemma_extends_trans(run@, run2, run3);
+        lemma_extends_trans(run@, run3, run4);
+    }
+    (now, held, dgrams_next2, Ghost(run4), Ghost(units4), Ghost(last), Ghost(used))
 }
 
 /// `transmit` on the slot the unit touched, if any.
@@ -1533,6 +1690,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         r.2@ == sent_bytes(
             final(u).view().hist.subrange(old(u).view().hist.len() as int, final(u).view().hist.len() as int),
         ),
+        drained(old(u).view(), touched, final(u).view()),
         touched matches Some(c) ==> sent_later(old(u).view(), c, now, final(u).view()),
         told_kept(old(u).view(), final(u).view()),
         ring_grew(old(u).view().backlog, final(u).view().backlog),
@@ -1545,6 +1703,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
     let ghost v3 = u.view();
     proof {
         u.lemma_wf();
+        reveal(drained);
     }
     match touched {
         Some(slot) => {

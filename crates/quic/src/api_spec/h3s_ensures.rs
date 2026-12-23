@@ -82,6 +82,9 @@ pub open spec fn v_one_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<
     // A closed h3 processes nothing (RFC 9114 gives no obligation after close).
     &&& h0.v_closed() ==> h1 == h0
     &&& h3s_h3_grew(h0, h1)
+    // Only `shutdown` sends a GOAWAY.
+    &&& h1.v_goaways() == h0.v_goaways()
+    &&& h3s_own_writes(added(o0, o1))
     &&& match e {
         SpecStreamEvent::Data { id, data, fin } => {
             &&& v_step(h0, h1, o0, o1)
@@ -123,12 +126,44 @@ pub open spec fn v_fed(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH3) -> boo
     }
 }
 
-/// h3 fed any events only grows.
+/// Every write of `o` is on a request stream or on our control stream: the server opens no other (RFC 9114 §6.2, RFC 9204
+/// §4.2).
+pub open spec fn h3s_own_writes(o: Seq<SpecOutput>) -> bool {
+    forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite ==> o[i]->StreamWrite_stream_id % 4 == 0
+        || o[i]->StreamWrite_stream_id == 3
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
+//# Each side MUST initiate a single control stream at the beginning of
+//# the connection and send its SETTINGS frame as the first frame on this
+//# stream.
+/// The streams that carry no response, with `em` the bytes h3 emitted on each stream: our control stream holds exactly what
+/// h3 says it wrote there (its form is `h3::api::h3_ctrl_ok`: SETTINGS, then GOAWAY frames only), and no other holds
+/// anything.
+#[verifier::opaque]
+pub open spec fn h3s_own_at(h: SpecH3, em: spec_fn(u64) -> Seq<u8>) -> bool {
+    &&& em(3) == h.v_ctrl_bytes()
+    &&& forall|x: u64| x % 4 != 0 && x != 3 ==> (#[trigger] em(x)).len() == 0
+}
+
+/// `h3s_own_at` of the glue, and once h3 started its SETTINGS are among those bytes: it starts by writing them.
+pub open spec fn h3s_own_ok(v: SpecH3Server) -> bool {
+    &&& h3s_own_at(v.h3, v.emitted)
+    &&& v.started ==> v.h3.v_ctrl_bytes().len() > 0
+}
+
+/// A step keeps `h3s_own_ok`.
+pub open spec fn h3s_own_kept(o: SpecH3Server, n: SpecH3Server) -> bool {
+    h3s_own_ok(o) ==> h3s_own_ok(n)
+}
+
+/// h3 fed any events only grows, and sends no GOAWAY.
 pub proof fn lemma_h3s_fed_grew(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH3)
     requires
         v_fed(h0, evs, h1),
     ensures
         h3s_h3_grew(h0, h1),
+        h1.v_goaways() == h0.v_goaways(),
     decreases evs.len(),
 {
     if evs.len() > 0 {
@@ -146,7 +181,7 @@ pub open spec fn h3s_talk_one(em0: Seq<u8>, hd0: Seq<u8>, em1: Seq<u8>, hd1: Seq
     &&& em1 == em0 || (em0.len() == 0 && own_answer(hd1, em1))
 }
 
-/// `h3s_talk_one` of every request stream.
+/// `h3s_talk_one` of every request stream; and on every stream, ours too, what was emitted stays.
 #[verifier::opaque]
 pub open spec fn h3s_talked(
     em0: spec_fn(u64) -> Seq<u8>,
@@ -154,7 +189,13 @@ pub open spec fn h3s_talked(
     em1: spec_fn(u64) -> Seq<u8>,
     hd1: spec_fn(u64) -> Seq<u8>,
 ) -> bool {
-    forall|x: u64| x % 4 == 0 ==> #[trigger] h3s_talk_one(em0(x), hd0(x), em1(x), hd1(x))
+    &&& forall|x: u64| x % 4 == 0 ==> #[trigger] h3s_talk_one(em0(x), hd0(x), em1(x), hd1(x))
+    &&& h3s_em_grew(em0, em1)
+}
+
+/// What h3 emitted on each stream only grows.
+pub open spec fn h3s_em_grew(em0: spec_fn(u64) -> Seq<u8>, em1: spec_fn(u64) -> Seq<u8>) -> bool {
+    forall|x: u64| (#[trigger] em0(x)).is_prefix_of(em1(x))
 }
 
 /// Request `id`, held for the application, is the one its stream's bytes carry, and nothing was written on it yet.

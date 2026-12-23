@@ -216,11 +216,15 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& h3_head_ok(self.h3.view())
         // Once started, our control stream has its preamble (so `shutdown` writes only a GOAWAY on it).
         &&& self.started ==> h3_quiet(self.h3.view(), 3)
+        // And the peer lets us open it.
+        &&& self.started ==> ctrl_ready(self.es@)
         // Ruling H34F5-R3: the queue's sizes.
         &&& self.goaways <= 2
         &&& h3s_qsize(self.pend.view(), self.goaways as nat)
         // A counted GOAWAY was sent, unless h3 closed or no request ID was left.
         &&& self.goaways >= 1 ==> h3s_h3_told(self.h3.view())
+        // The count covers every GOAWAY sent, so our control stream stays short.
+        &&& self.h3.view().v_goaways().len() <= self.goaways
         // C34 (ruling COORD-R6): the held heads, and no request lost between h3 and the application.
         &&& held_wf(self.held)
         &&& h3s_held_at(self.h3.view(), held_view(self.held), ex)
@@ -243,6 +247,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     {
         self.conn.lemma_wf();
         self.h3.lemma_wf();
+        crate::h3s_ans::lemma_ans_tops(self.view(), self.es@);
         lemma_h3s_mem_parts();
         lemma_held_max(self.held);
         crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);

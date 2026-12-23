@@ -303,11 +303,46 @@ pub proof fn lemma_refused_ended(s: Streams, id: u64, n: nat)
     }
 }
 
-/// A request stream that takes a write was not reset.
+/// A write our own first stream refuses, the peer allowing one: the stream ended, or `n` more bytes would pass the largest
+/// stream offset.
+pub proof fn lemma_own_refused(s: Streams, n: nat)
+    requires
+        s.wf(),
+        s.ids_spec().local_uni_limit_spec() > 0,
+        !(match s.tx_part(3) {
+            Some(p) => write_ok(p, n),
+            None => s.uni_openable(3) && n <= VARINT_MAX,
+        }),
+    ensures
+        s.send_ended(3) || s.wrote(3).len() + n > VARINT_MAX,
+{
+    reveal(wf_limits);
+    reveal(wf_entries);
+    reveal(wf_fins);
+    reveal(wf_wrote);
+    let a = s.entries@;
+    s.ids.lemma_wf();
+    s.ids.local_uni_spec().lemma_wf();
+    if has_id(a, 3) {
+        let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == 3;
+        lemma_part_at(s, k);
+        assert(entry_ok(a[k], s.rx_bidi, s.rx_uni));
+        let p = a[k].send->0;
+        p.lemma_wf();
+        assert(wrote_ok(a[k], s.fins@));
+        if fin_of(a[k]) {
+            assert(ended_rec(s.fins@.fins, s.resets@, 3));
+        }
+    } else if s.ids.local_uni_created_spec(3) {
+        assert(s.fins@.wrote.contains_key(3));
+        assert(ended_rec(s.fins@.fins, s.resets@, 3));
+    }
+}
+
+/// A stream that takes a write was not reset.
 pub proof fn lemma_written_open(s: Streams, id: u64, n: nat)
     requires
         s.wf(),
-        id % 4 == 0,
         match s.tx_part(id) {
             Some(p) => write_ok(p, n),
             None => s.uni_openable(id) && n <= VARINT_MAX,
@@ -317,11 +352,17 @@ pub proof fn lemma_written_open(s: Streams, id: u64, n: nat)
 {
     reveal(wf_entries);
     let a = s.entries@;
-    assert(has_id(a, id));
-    let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == id;
-    lemma_part_at(s, k);
-    assert(entry_ok(a[k], s.rx_bidi, s.rx_uni));
-    a[k].send->0.lemma_wf();
+    if has_id(a, id) && s.tx_part(id) is Some {
+        let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == id;
+        lemma_part_at(s, k);
+        assert(entry_ok(a[k], s.rx_bidi, s.rx_uni));
+        a[k].send->0.lemma_wf();
+    } else {
+        // Opened by this write: only a stream already created has a reset recorded.
+        reveal(wf_limits);
+        s.ids.lemma_wf();
+        assert(!created(s.ids, id));
+    }
 }
 
 /// After our reset of a request stream (`conn_reset_queued`: RESET_STREAM pending from any state that may still send),

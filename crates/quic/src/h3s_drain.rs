@@ -71,6 +71,8 @@ proof fn lemma_closed_wf<C: ConnApi, H: H3Api>(g0: H3ServerG<C, H>, g1: H3Server
         g0.started,
         g1.h3.wf(),
         g1.h3.view().v_closed(),
+        g1.h3.view().v_goaways() == g0.h3.view().v_goaways(),
+        g1.h3.view().v_highest_accepted() == g0.h3.view().v_highest_accepted(),
         !(g0.conn.view().v_phase_spec() is Open),
         g1 == (H3ServerG { h3: g1.h3, h3_closed: true, ..g0 }),
     ensures
@@ -94,6 +96,7 @@ proof fn lemma_closed_wf<C: ConnApi, H: H3Api>(g0: H3ServerG<C, H>, g1: H3Server
     }
     assert(g1.ans_at(Seq::empty())) by {
         reveal(crate::h3s_ans::ans_ok);
+        crate::h3s_tops::lemma_tops_closed(g0.h3.view(), h, g1.emitted@, g1.heard@);
         assert forall|x: u64| x % 4 == 0 implies #[trigger] crate::h3s_ans::ans_one(
             c, h, es, Seq::empty(), g1.emitted@(x), g1.heard@(x), x,
         ) by {

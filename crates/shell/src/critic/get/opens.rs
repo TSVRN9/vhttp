@@ -238,7 +238,7 @@ pub proof fn lemma_first_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, d:
 
 pub proof fn lemma_gens(r: Run, n: nat)
     requires
-        n <= 13,
+        n <= 15,
     ensures
         gen_got(upto(r, n)) == 0,
         gen_sent(upto(r, n)) == 0,
@@ -254,12 +254,12 @@ pub proof fn lemma_gens(r: Run, n: nat)
 
 pub proof fn lemma_largest(r: Run, n: nat)
     requires
-        n <= 13,
+        n <= 15,
         r.p.kind is Initial,
     ensures
         largest_opened(upto(r, n), PacketKind::Initial) == if n == 0 { None } else { Some(r.p.pn) },
         largest_opened(upto(r, n), PacketKind::Handshake) == if n <= 4 { None } else { Some(0u64) },
-        largest_opened(upto(r, n), PacketKind::OneRtt) == if n <= 8 { None } else if n <= 12 { Some(0u64) } else { Some(1u64) },
+        largest_opened(upto(r, n), PacketKind::OneRtt) == if n <= 8 { None } else if n <= 14 { Some(0u64) } else { Some(1u64) },
     decreases n,
 {
     if n > 0 {
@@ -287,7 +287,7 @@ pub proof fn lemma_turns(r: Run)
 
 /// The acts that open a packet after the first.
 pub open spec fn opening(i: nat) -> bool {
-    i == 4 || i == 8 || i == 12
+    i == 4 || i == 8 || i == 14
 }
 
 pub open spec fn from_client(r: Run, i: nat) -> SpecPlain {
@@ -406,7 +406,7 @@ pub proof fn lemma_first_open(r: Run)
 pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
     requires
         opening(i),
-        i < b <= 13,
+        i < b <= 15,
         good_run(r),
         bytes_good(r),
     ensures
@@ -433,7 +433,7 @@ pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
 /// Packet numbers so far are small.
 proof fn lemma_first_small(r: Run, n: nat)
     requires
-        n <= 13,
+        n <= 15,
         r.p.kind is Initial,
         r.p.pn < 10,
     ensures
@@ -504,9 +504,38 @@ pub proof fn lemma_read_act(r: Run)
     reveal(act_fine);
 }
 
+pub proof fn lemma_read_ctrl_act(r: Run)
+    requires
+        good_run(r),
+    ensures
+        act_fine(hist(r), r.cfg, life(r), upto(r, 10), act(r, 10)),
+{
+    lemma_ctrl_bytes(r, 10);
+    lemma_read(r, 10);
+    assert(upto(r, 10).last() == act(r, 9));
+    reveal(act_fine);
+}
+
+pub proof fn lemma_reply_act(r: Run)
+    requires
+        good_run(r),
+    ensures
+        act_fine(hist(r), r.cfg, life(r), upto(r, 11), act(r, 11)),
+{
+    lemma_read(r, 11);
+    assert(upto(r, 11).last() == act(r, 10));
+    assert(owed_reply(hist(r), r.cfg, upto(r, 11), 0) is Some) by {
+        reveal(http_good);
+    }
+    assert forall|i: int| 0 <= i < 11 implies #[trigger] upto(r, 11)[i] != (Act::Reply { id: 0 }) by {
+        lemma_each(i);
+    }
+    reveal(act_fine);
+}
+
 pub proof fn lemma_tick_act(r: Run, n: nat)
     requires
-        n == 3 || n == 7 || n == 11,
+        n == 3 || n == 7 || n == 13,
         !r.short,
     ensures
         act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),

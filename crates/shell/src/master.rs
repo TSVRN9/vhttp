@@ -87,6 +87,8 @@ pub enum Act {
     Tls { level: Level, data: Seq<u8>, rand: int },
     /// HTTP/3 has read stream `id` up to `n` bytes, and to its end if `fin`.
     Read { id: u64, n: nat, fin: bool },
+    /// The response to the request on stream `id` is written: from here on it is what we have to send there.
+    Reply { id: u64 },
     /// Packet `pn` of `k` is counted acknowledged; `grow`: the window may grow by it (RFC 9002 §7.8 forbids it when the
     /// window was not in use).
     Acked { k: PacketKind, pn: u64, grow: bool },
@@ -139,6 +141,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
             && refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
         Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand),
         Act::Read { id, n, fin } => id % 2 == 0 && read_ok(h, a, id, n, fin),
+        Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && l.out.contains_key(id),
         Act::Acked { k, pn, grow } => find_pkt(pkts(h, a), k, pn) is Some && !is_acked(a, k, pn) && ack_got(h, a, k, pn) && (grow
             ==> window_used(h, cfg, l, a, k, pn)),
         Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
@@ -312,14 +315,29 @@ pub open spec fn stall_turns() -> nat {
     1024
 }
 
-/// E: a connection with something to do at the clock read `h[c[m]]` (it could not have slept until then) does something
-/// within `stall_turns()` turns, whatever the other connections do; turns whose random pool was no use do not count.
-pub open spec fn moves(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int) -> bool {
+/// How many turns of its own a connection may take to meet `d`: each answers one request, and reads at least 4096 bytes, of
+/// what the client may have sent.
+pub open spec fn rounds(cfg: SpecConfig, d: Duty) -> nat {
+    match d {
+        Duty::Reply(_) => 1 + cfg.params@.initial_max_streams_bidi as nat,
+        Duty::Read(..) | Duty::Fin(_) | Duty::Tls(..) => 1 + cfg.params@.initial_max_data as nat / 4096,
+        _ => 1,
+    }
+}
+
+/// E: whatever the connection owes at the clock read `h[c[m]]` (it could not have slept until then), it does not owe at one of
+/// the next `stall_turns() * rounds(cfg, d)`, whatever the other connections do; turns whose random pool was no use do not
+/// count.
+pub open spec fn moves(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, d: Duty) -> bool {
     let c = clocks(h);
-    let n = m + stall_turns();
-    (until_tick(ls[j], c[m]) matches Some(a) && !(a.last() is Gone) && !asleep_ok(h.take(c[m]), cfg, ls[j], a, Some(ev_now(h[c[m]])))
-        && forall|q: int| c[m] <= q < c[n] ==> !#[trigger] unlucky(h, ls, q)) ==> exists|i: int|
-        until_tick(ls[j], c[m])->0.len() <= i < in_turn(h, ls[j], c[n]).len() && !((#[trigger] ls[j].acts[i]) is Tick)
+    let n = m + stall_turns() * rounds(cfg, d);
+    n < c.len() && owes_at(h, cfg, ls[j], c[m], d) && (forall|q: int| c[m] <= q < c[n] ==> !#[trigger] unlucky(h, ls, q)) ==> exists|k: int|
+        m < k <= n && !#[trigger] owes_at(h, cfg, ls[j], c[k], d)
+}
+
+/// The connection is there at the clock read `h[at]`, and owes `d`.
+pub open spec fn owes_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, d: Duty) -> bool {
+    until_tick(l, at) matches Some(a) && !(a.last() is Gone) && owes(h.take(at), cfg, l, a, Some(ev_now(h[at])), d)
 }
 
 /// The history has one clock: each read is the larger of the time read and the last one, and what a turn receives and
@@ -473,7 +491,7 @@ pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
         ) && takes(ls[k].acts[m], at) ==> j == k
     &&& one_clock(h)
     &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> rand_apart(#[trigger] ls[j], #[trigger] ls[k]) && ids_apart(h, cfg, ls[j], ls[k])
-    &&& forall|j: int, m: int| 0 <= j < ls.len() && 0 <= m && m + stall_turns() < clocks(h).len() ==> #[trigger] moves(h, cfg, ls, j, m)
+    &&& forall|j: int, m: int, d: Duty| 0 <= j < ls.len() && 0 <= m < clocks(h).len() ==> #[trigger] moves(h, cfg, ls, j, m, d)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
 }

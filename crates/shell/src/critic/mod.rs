@@ -102,10 +102,7 @@ pub proof fn lemma_open_findings(
         == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) {
         get::built::lemma_good_get_page(r);
     }
-    if busy::never_idle(h) && busy::ignored(h, cfg, w.0, c) && forall|m: int|
-        0 <= m && m + crate::master::stall_turns() < crate::master::clocks(h).len() ==> #[trigger] busy::hears(h, w.0, m) {
-        busy::lemma_never_answered(h, cfg, Seq::empty().push(w.0), 0, c);
-    }
+    busy::lemma_busy_findings(h, cfg, w.0, w.2.0, crate::master::Duty::Reply(c), d, from);
     if crate::master::tick_of(h, w.2.0) < w.2.1 < w.2.0 && busy::used_later(h, Seq::empty().push(w.0), w.2.1) {
         busy::lemma_excused_later(h, cfg, Seq::empty().push(w.0), w.2.0, w.2.1);
     }

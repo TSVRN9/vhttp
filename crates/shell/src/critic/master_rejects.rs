@@ -256,10 +256,12 @@ pub proof fn lemma_sleeps_on_request_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         !stream_stopped(h, a, id),
         !reset_by(frames_in(h, a), id),
         !answered(h, cfg, l, a, id),
+        !clogged(h, l, a),
         !no_path(h, cfg, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
+    crate::critic::fixed::lemma_owing(h, cfg, l, a, until, Duty::Reply(id));
 }
 
 /// The server sleeps past a time at which it must act.
@@ -270,6 +272,7 @@ pub proof fn lemma_oversleeps_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
+    crate::critic::fixed::lemma_owing(h, cfg, l, a, until, Duty::Wake(t));
 }
 
 } // verus!

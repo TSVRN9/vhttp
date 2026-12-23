@@ -62,6 +62,15 @@ pub proof fn lemma_idle_act_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 {
 }
 
+/// A server that waits owes nothing.
+pub proof fn lemma_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+    requires
+        owes(h, cfg, l, a, until, d),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+}
+
 /// MM-4: the probe timeout expired and the server sleeps without a probe.
 pub proof fn lemma_no_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, until: Option<u64>)
     requires
@@ -74,7 +83,7 @@ pub proof fn lemma_no_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    assert(owes_probe(a, k));
+    lemma_owing(h, cfg, l, a, until, Duty::Probe(k));
 }
 
 /// MM-6: a violation is met by silence.
@@ -88,6 +97,7 @@ pub proof fn lemma_silent_violation_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
+    lemma_owing(h, cfg, l, a, until, Duty::Close);
 }
 
 /// MM-6: a packet that opens to a connection error is passed over.
@@ -172,6 +182,7 @@ pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
+    lemma_owing(h, cfg, l, a, until, Duty::Reset(id));
 }
 
 /// MM-11, which was too strict: the server may drop a handshake not complete by its deadline.
@@ -215,6 +226,7 @@ pub proof fn lemma_no_settings_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
+    lemma_owing(h, cfg, l, a, until, Duty::Control);
 }
 
 /// MM-16: a client that a NAT gave a new address, with one ID of ours before and after and the first of its own, is reached at

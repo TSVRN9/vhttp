@@ -60,7 +60,7 @@ Read, not yet lemmas:
   `sat_qs_receive` holds no key), so a contradiction in the accepting branch would go unseen by the proof. What says it
   can be met is the shipped server run by rustls in `respond_g.rs`: a run, not a proof.
 
-## Findings against `master::master` (statement at a2735a52; `turn` ensures its clauses T1, F and G)
+## Findings against `master::master` (statement at b6a5faba; `turn` ensures its clauses T1, F and G)
 
 Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `stuck.rs`, `busy.rs`, `drops.rs`):
 
@@ -70,7 +70,6 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-60 | What is left of it: the client probes from a second address and left us no ID to send there. The answer may not go, and the server may not wait while it owes one, if its own path has room. (The client's move without an ID is fixed: `mute`.) | `stuck::lemma_no_wait_probed`, `lemma_no_answer` | 9000 §9.5 |
 | MM-62 | Verus knows nothing of what a literal `b"GET"` holds, so nothing proved said that a request h3 decodes is one the handler serves. Fixed for the handler (`handler::lemma_methods`, by arrays of characters). Open for `H3_ALPN` (quic/conn) and the `LABEL_*` of quictls/keys.rs: readable, but no proof can compare them with RFC 9001 A.1's bytes. | `handler::lemma_methods` | - |
 | MM-63 | Ours does not meet it: it keeps four PATH_RESPONSEs for an address (`MAX_RESPONSES`) and drops the fifth challenge of a turn, while the statement, as the RFC, has every one answered. quiche keeps a few too. | `stuck::lemma_no_wait_probed` | 9000 §8.2.2 |
-| MM-64 | A server that never waits need not answer: `asleep_ok` binds only a wait, and `moves` is content with any act, so with opening the client's next PING. A whole request may be ignored for ever; so may a due ACK, probe, close or idle end. | `busy::lemma_never_answered` | 9114 §4.1 |
 | MM-65 | A connection that a refused packet begins has no address: `current_path` is `arbitrary()`, so its close may go there and to no client, and the statement never asks for the close. | `acts::lemma_refused_birth_close` | 9000 §11.1 |
 | MM-66 | A turn whose pool held too few IDs not yet in use is excused from its datagram (`unlucky`), but "in use" is looked up in the acts of the whole history: a server that leaves a datagram unread and issues thirteen of that turn's draws later is excused. | `busy::lemma_excused_later` | 9000 §5.2 |
 | MM-67 | Too strict: a server that opens a packet under old keys, numbered above one under newer keys, MUST close with KEY_UPDATE_ERROR; no clause of `broken` or `may_close` gives that code there once the newest update is acknowledged. By reading, §6.2's MAY for an ACK of a newer-keyed packet under old keys is missing too. Ours does neither. | `drops::lemma_old_keys_close` | 9001 §6.4 |
@@ -80,6 +79,8 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-71 | The client's control stream and QPACK streams may fill their window and never get more: `owes_credit` asks for MAX_STREAM_DATA on request streams alone. Ours gives it on every stream (`poll_credits`). | `drops::lemma_uni_credit_never` | 9000 §4.2 |
 | MM-72 | The transport parameters are the configuration's, and nothing is asked of those: with fewer than three unidirectional streams, or none, no client can speak HTTP/3 and the statement holds. Boot asks for three (`local_tp_ok`). | `drops::lemma_no_uni_streams` | 9114 §6.2 |
 | MM-73 | Too strict, and **ours does not meet it**: to a client whose SETTINGS_MAX_FIELD_SECTION_SIZE is smaller than the response's header section ours sends no response but RESET_STREAM and STOP_SENDING with H3_REQUEST_CANCELLED (quic test `response_over_peer_limit_cancels_request`). `frame_ok` refuses the reset, and `asleep_ok` owes the response. | `drops::lemma_cancelled_for_size`, `lemma_owed_whatever_size` | 9114 §4.2.2 |
+| MM-74 | `moves` is met by one clock read, of the 1024 (times `rounds`) after the debt, at which the duty is not owed, and what cannot go at that moment is not owed. So a server may leave request 0 unanswered for ever while the client makes others: one of their responses half sent (`clogged`) once in each stretch is enough. HANDSHAKE_DONE, resets, retirements, credit, path answers and lost stream bytes may be kept for ever by a server that fills the window with other data once in each. `asleep_ok` has the same exception, so a sleep at that moment is allowed too. A way out: count the clock reads at which the duty is owed, not the stretch, and allow at most the bound of them until it is met. | `busy::lemma_excused_by_others` | 9114 §4.1, 9001 §4.1.2 |
+| MM-75 | Too strict: a duty that comes back is one duty. A client that sends the same PATH_CHALLENGE data in every packet is answered each time one turn later, and after 1024 busy turns the server is refused, for the count is never even at a clock read; by reading the same goes for `Credit` (spent as fast as it is given) and `Probe`. A client can do this to any server. The index should say which: the n-th answer to `x`, credit past byte n, the n-th probe. | `busy::lemma_answered_late_refused` | 9000 §8.2.1, §8.2.2 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it.
@@ -104,6 +105,8 @@ MM-45, MM-47 and MM-51 (`drops`), MM-48 (`acts`), MM-50 (`timers`), MM-52 to MM-
 
 Closed by 23985400: MM-49 (a 1-RTT packet kept until the handshake completes, `held_back`; `acts::lemma_kept_packet_lost_rejects`, and
 `lemma_kept_too_long_rejects` for the limit).
+
+Closed by b6a5faba (live): MM-64 (a server never idle owes no answer; `busy::lemma_never_answered_rejects`), but see MM-74.
 
 Rows marked proved, by reading (2026-12-22): T1 has no gap I found (the wait comes before the clock read, and all of a turn has
 its read's time). F is as MM-10 says. G leaves out the work of `wait`, `observe`, `wipe579` and `boot`, which take no meter.
@@ -131,7 +134,7 @@ Against `master::accounts` (`critic/master_runs.rs`), whatever account is offere
 | Boot, clock, pool, the client Initial of RFC 9001 Appendix A.2 (its packet, keys and size; any 241 bytes of CRYPTO data) | accepted, with the connection it begins | `hello::lemma_good_first_packet` |
 | That run with CRYPTO data that begins no ClientHello, and the server's answer: one Initial with the alert 0x10a in a CONNECTION_CLOSE, its IDs and reset token drawn from the pool | accepted | `alert::lemma_good_alert` |
 | That run, then the closing period of 3,072,000 µs (three probe timeouts, no round trip measured yet) slept through and the state dropped: a connection from birth to end | accepted | `goodbye::lemma_good_end` |
-| A whole connection (`critic/get/`): Appendix A.2's Initial, the server's flight in 1200 bytes, the client's Finished, HANDSHAKE_DONE with the SETTINGS, one GET, its response, a sleep of up to 1 ms, the client's close with H3_NO_ERROR; 16 events, 13 acts, every datagram the protection of its packets | accepted | `get::built::lemma_good_get_wire`, `get::built::lemma_good_get_page` |
+| A whole connection (`critic/get/`): Appendix A.2's Initial, the server's flight in 1200 bytes, the client's Finished, HANDSHAKE_DONE with the SETTINGS, the client's control stream and one GET, its response, a sleep of up to 1 ms, the client's close with H3_NO_ERROR; 16 events, 15 acts, every datagram the protection of its packets | accepted | `get::built::lemma_good_get_wire`, `get::built::lemma_good_get_page` |
 | A datagram sent before any of 1200 bytes came, and no Version Negotiation answer | rejected | `lemma_master_unprompted_send_rejects` |
 | A clock that runs back | rejected | `lemma_master_clock_back_rejects` |
 | A datagram whose time is not its turn's | rejected | `lemma_master_free_time_rejects` |

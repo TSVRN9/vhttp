@@ -130,13 +130,21 @@ pub open spec fn c_fin(r: Run) -> SpecOutPacket {
     packet(PacketKind::Handshake, our_cid(r), Seq::empty(), 0, seq![one(0), SpecFrame::Crypto { offset: 0, data: r.fin }], 0)
 }
 
+/// The client's control stream: its type, and a SETTINGS frame that sets nothing (RFC 9114 §6.2.1, §7.2.4).
+pub open spec fn c_ctrl() -> Seq<u8> {
+    seq![0x00u8, 0x04, 0x00]
+}
+
 pub open spec fn c_get(r: Run) -> SpecOutPacket {
     packet(
         PacketKind::OneRtt,
         our_cid(r),
         Seq::empty(),
         0,
-        seq![SpecFrame::Ping, SpecFrame::Stream { stream_id: 0, offset: 0, data: r.req, fin: true }],
+        seq![
+            SpecFrame::Stream { stream_id: 2, offset: 0, data: c_ctrl(), fin: false },
+            SpecFrame::Stream { stream_id: 0, offset: 0, data: r.req, fin: true },
+        ],
         0,
     )
 }
@@ -208,7 +216,7 @@ pub open spec fn cut(r: Run) -> Run {
 
 /// The history has what the first `n` acts are about.
 pub open spec fn within(r: Run, n: nat) -> bool {
-    n <= 13 && (r.short ==> n <= 11)
+    n <= 15 && (r.short ==> n <= 13)
 }
 
 /// How long the server sleeps at most once the response is out: a millisecond, which no timer of RFC 9002 §6 is shorter than.
@@ -247,11 +255,15 @@ pub open spec fn act(r: Run, i: int) -> Act {
     } else if i == 9 {
         Act::Read { id: 0, n: r.req.len(), fin: true }
     } else if i == 10 {
-        Act::Sent { at: 12, ps: just(o_resp(r)), gens: Seq::empty().push(0) }
+        Act::Read { id: 2, n: 3, fin: false }
     } else if i == 11 {
+        Act::Reply { id: 0 }
+    } else if i == 12 {
+        Act::Sent { at: 12, ps: just(o_resp(r)), gens: Seq::empty().push(0) }
+    } else if i == 13 {
         Act::Tick { at: 13 }
     } else {
-        Act::Opened { at: 15, off: 0, gen: 0, seen: 12, p: plain(c_close(r)) }
+        Act::Opened { at: 15, off: 0, gen: 0, seen: 14, p: plain(c_close(r)) }
     }
 }
 
@@ -267,7 +279,7 @@ pub open spec fn life(r: Run) -> Life {
         out: Map::empty().insert(0, r.resp).insert(3, ctrl_preamble()),
         tokens: Map::empty().insert(0, (2, 8)),
         chals: Map::empty(),
-        acts: upto(r, 13),
+        acts: upto(r, 15),
     }
 }
 
@@ -276,11 +288,11 @@ pub proof fn lemma_upto(r: Run, n: nat)
         upto(r, n + 1).len() == n + 1,
         upto(r, n + 1).last() == act(r, n as int),
         upto(r, n + 1).drop_last() == upto(r, n),
-        n <= 13 ==> life(r).acts.take(n as int) == upto(r, n),
+        n <= 15 ==> life(r).acts.take(n as int) == upto(r, n),
 {
     assert(upto(r, n + 1).drop_last() =~= upto(r, n));
-    if n <= 13 {
-        assert(upto(r, 13).take(n as int) =~= upto(r, n));
+    if n <= 15 {
+        assert(upto(r, 15).take(n as int) =~= upto(r, n));
     }
 }
 
@@ -363,9 +375,10 @@ pub open spec fn roomy_run(r: Run) -> bool {
     &&& ctrl_preamble().len() + r.resp.len() <= r.tp.initial_max_data
     // ours
     &&& ours_wf(r)
-    &&& r.cfg.params@.initial_max_streams_bidi >= 2
+    &&& r.cfg.params@.initial_max_streams_bidi >= 2 && r.cfg.params@.initial_max_streams_uni >= 1
     &&& r.req.len() <= r.cfg.params@.initial_max_stream_data_bidi_remote
-    &&& r.req.len() < r.cfg.params@.initial_max_data
+    &&& c_ctrl().len() <= r.cfg.params@.initial_max_stream_data_uni
+    &&& c_ctrl().len() + r.req.len() < r.cfg.params@.initial_max_data
 }
 
 /// The request is one the server answers with `resp`.
