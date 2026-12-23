@@ -35,6 +35,19 @@ verus! {
 /// `ch` with the number `h` for a read at `p` in `mem`, if it has none.
 pub open spec fn with_num(ch: Ch, mem: Mem, p: PV, h: Seq<u8>) -> Ch { if ch.nu.contains_key((mem, p)) { ch } else { Ch { nu: ch.nu.insert((mem, p), h), ..ch } } }
 
+/// Every environment that agrees with the choices has the number that they settle.
+pub proof fn lemma_num_is(w: Side, ch: Ch, mem: Mem, p: PV)
+    requires ch.nu.contains_key((mem, p)),
+    ensures forall|e: EEnv| #[trigger] under(w, e, ch) ==> (e.num matches Some(f) && f(mem, p) == ch.nu[(mem, p)]),
+{
+    assert forall|e: EEnv| #[trigger] under(w, e, ch) implies (e.num matches Some(f) && f(mem, p) == ch.nu[(mem, p)]) by {
+        let (c2, f) = choose|c2: Ch, f: Nums| ch_le(ch, c2) && #[trigger] agrees(f, c2) && e == spot(w.fx, c2, f);
+        assert(ch.nu.dom().contains((mem, p)) && ch.nu.submap_of(c2.nu));
+        assert(c2.nu.dom().contains((mem, p)) && c2.nu[(mem, p)] == ch.nu[(mem, p)]);
+        assert(f(mem, p) == c2.nu[(mem, p)]);
+    }
+}
+
 pub proof fn lemma_with_num(w: Side, ch: Ch, mem: Mem, p: PV, h: Seq<u8>)
     ensures ({
         let c1 = with_num(ch, mem, p, h);
@@ -42,15 +55,8 @@ pub proof fn lemma_with_num(w: Side, ch: Ch, mem: Mem, p: PV, h: Seq<u8>)
         &&& forall|e: EEnv| #[trigger] under(w, e, c1) ==> (e.num matches Some(f) && f(mem, p) == c1.nu[(mem, p)])
     }),
 {
-    let c1 = with_num(ch, mem, p, h);
     lemma_ch_refl(ch);
-    assert forall|e: EEnv| #[trigger] under(w, e, c1) implies (e.num matches Some(f) && f(mem, p) == c1.nu[(mem, p)]) by {
-        let (c2, f) = choose|c2: Ch, f: Nums| ch_le(c1, c2) && #[trigger] agrees(f, c2) && e == spot(w.fx, c2, f);
-        assert(c1.nu.contains_key((mem, p)));
-        assert(c1.nu.dom().contains((mem, p)) && c1.nu.submap_of(c2.nu));
-        assert(c2.nu.dom().contains((mem, p)) && c2.nu[(mem, p)] == c1.nu[(mem, p)]);
-        assert(f(mem, p) == c2.nu[(mem, p)]);
-    }
+    lemma_num_is(w, with_num(ch, mem, p, h), mem, p);
 }
 
 /// The relation with one number more.
@@ -126,7 +132,7 @@ pub proof fn thm_settle_seen(w: Side, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: P
         mir_ok(ns, st, b, v, p), mem_rep(v.kn, v.mem, v.l, s), obs_ok(v, ns, b.q, st.obs@), ptr_rep(v.kn, v.mem, v.l, x, a as nat), target(v.mem, x, n) is Some,
         s.mem == lmem(ns, b.q, st.log@),
     ensures
-        ch_le(p.ch, ch1), mir_ok(ns, st, b, v, Pt { ch: ch1, ..p }),
+        ch_le(p.ch, ch1), mir_ok(ns, st, b, v, Pt { ch: ch1, ..p }), ch1.nu.contains_key((v.mem, x)),
         forall|e: EEnv| #[trigger] under(w, e, ch1) ==> (e.num matches Some(f) && shows(f, v.mem, x, s, a, n)),
 {
     hide(mir_ok);
@@ -157,7 +163,7 @@ pub proof fn thm_settle_own(w: Side, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt
         mir_ok(ns, st, b, v, p), obs_ok(v, ns, b.q, st.obs@), pk_ok(v, ns, b.q, PK::Own { ob, off }, x), target(v.mem, x, 0) is Some,
         forall|k: nat, a: nat| #[trigger] v.kn.copy.contains((k, a)) ==> frozen(v.mem, k),
     ensures
-        ch_le(p.ch, ch1), mir_ok(ns, st, b, v, Pt { ch: ch1, ..p }),
+        ch_le(p.ch, ch1), mir_ok(ns, st, b, v, Pt { ch: ch1, ..p }), ch1.nu.contains_key((v.mem, x)),
         forall|e: EEnv| #[trigger] under(w, e, ch1)
             ==> (e.num matches Some(f) && shows_own(f, v.mem, x, ns, b.q, st.obs@[ob as int].cs@, v.mem.objs[v.ob[ob as int] as int].bytes, val(ns, b.q, off) as nat)),
 {
