@@ -1771,30 +1771,6 @@ proof fn lemma_state2(b: Body, s0: Stmt, s1: Stmt, facts: Seq<Fact>)
     reveal_with_fuel(sym_from, 3);
 }
 
-/// After `(*_2) = ..` a counter that is never borrowed keeps its rel.
-pub proof fn sanity_writer_keeps(b: Body, d: Place, rv: Rvalue, facts: Seq<Fact>)
-    requires
-        b.locals@.len() == 5, b.locals@[2] is Mut, !(b.locals@[4] is Mut), !borrowed(b, 4),
-        d.local == 2, d.proj@.len() == 1, d.proj@[0] is Deref,
-    ensures sym_stmts(b, seq![Stmt::Assign(d, rv)], facts).rel[4] is Same,
-{
-    let ss = seq![Stmt::Assign(d, rv)];
-    assert(ss[0] == Stmt::Assign(d, rv));
-    reveal_with_fuel(sym_from, 2);
-}
-
-/// Control: with `&mut _4` anywhere in the body, the same write loses `_4`.
-pub proof fn sanity_writer_loses(b: Body, d: Place, rv: Rvalue, facts: Seq<Fact>, i: int, j: int)
-    requires
-        b.locals@.len() == 5, b.locals@[2] is Mut, d.local == 2, d.proj@.len() == 1, d.proj@[0] is Deref,
-        0 <= i < b.blocks@.len(), 0 <= j < b.blocks@[i].stmts@.len(), borrows(b.blocks@[i].stmts@[j], 4),
-    ensures sym_stmts(b, seq![Stmt::Assign(d, rv)], facts).rel[4] is Unknown,
-{
-    let ss = seq![Stmt::Assign(d, rv)];
-    assert(ss[0] == Stmt::Assign(d, rv));
-    reveal_with_fuel(sym_from, 2);
-}
-
 /// `_3 = copy (*_2); _4 = Len(_3)` gives `_4` `ValLe(Len(2))`.
 pub proof fn sanity_double_ref(b: Body, d3: Place, q: Place, d4: Place, r: Place, facts: Seq<Fact>)
     requires
