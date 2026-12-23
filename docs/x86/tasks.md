@@ -156,3 +156,10 @@ contract. The list is that of `docs/x86/inventory.md` §6.
 | `sigaction`, `sigaltstack`, `signal`, `mprotect`, `pause`, `pthread_*`, `gettid`, `__cxa_thread_atexit_impl`, `__errno_location` | gone with std: one thread, no handler, a checked stack bound |
 | `_Unwind_*`, `dl_iterate_phdr` | gone with `panic = "abort"` |
 | `dup`, `fcntl`, `lseek64`, `stat64`, `statx`, `readlink`, `realpath`, `getcwd`, `getenv`, `writev`, `__xpg_strerror_r` | gone with std's files, environment and backtraces |
+
+## Where the work stopped (2026-12-23)
+
+- All five x86 branches are merged into `phase-x86-lead`; the next piece is the walk (`calls.md` §2.4a).
+- The x86 crate does not verify as a whole beside anything else on 16 GB: run its modules in batches.
+- `MAX_UNCALLED` is 247, above the 230 it started from: 19 of the lines are inputs of the walk.
+- Not run at the last head: five seeds of x86 and ctmir (one seed only), the rt crate, ct-check, ct-binary.

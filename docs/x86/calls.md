@@ -150,7 +150,20 @@ over fresh variables for the registers that a callee may change and for the part
 - `mir_sets(w, ns, facts, st0, d, cs, st1)`, owed by the rule for a write: the bytes `cs` written to the place `d` lead from `st0` to `st1`, or the write is undefined.
 - `thm_seg_ret`: with both, for every site that calls the function, `seg` holds before RET.
 
-Open: the walk.
+### 2.4a What the walk starts from
+
+**Open: the walk**, one function that goes from a cut to the next ones and ends in `ef_seg::seg` for each; then the cut table for the shipped file, and the gate that runs both. Everything it calls is there:
+
+| For | Check | Claim |
+|---|---|---|
+| a block of MIR | `ef_block::block_x`, over any `Reads` | `mir_goes`; refused: `CopyNonOverlapping` (3 uses in the shipped MIR), `SetDiscriminant` and `CopyForDeref` (none) |
+| a drop | `ef_drop::end_drop` | nothing, or the glue's activation. Every glue in the file (299) takes a `&mut T`: null or misaligned, the call is undefined |
+| a block with which the piece returns | `ef_block::ret_block_x`, `ef_exit::gives_x`, `ef_after::after` | `mir_rets`, `gives`, the caller's state after it |
+| places | `ef_path::place_x` | `place_goes`. Nobody has implemented `Reads` with it and the read of a place (`ef_take`) |
+| an arrival, a call, a leaf | `ef_arrive::joins_x`, `ef_enter::calls_x`, `ef_seg_leaf::leaf_x` | the next cut, the callee's, the cut after the leaf |
+| the machine's steps | `ef_seg::thm_seg_mach` | with `thm_seg_mir`, `seg` from what follows |
+
+Also owed: `twins` at the first relation (all copies of a read-only constant have the same bytes), and `sends_plain` for the system calls that send.
 
 ### 2.5 The leaves
 
@@ -211,6 +224,6 @@ Open: a length that is not constant (65 of the 212 calls of `memcpy`), which nee
 | A caller of a row with `&mut` parameters | done (`tv_back`), for pointees of a size the shape gives; `&mut [T]` is refused |
 | Calls of `memcpy`, `memmove`, `memset` | done (`tv_memcall`, `tv_words`) for a constant length up to 4096, and for `memset` a constant byte; no shipped function is accepted by it alone, since those that call them are refused before (89 of 111 at the signature) |
 | Tail jumps: a JMP to a row's address with the stack as at entry | open |
-| Eff rows, stages E1 to E7 above | E0, E1, E2, E5, E7, E8 proved; E3, E4, E6 under way |
+| Eff rows, stages E1 to E7 above | E0 to E5, E7, E8 proved but for what §2.4a names; E6 is the walk, open |
 | The producer of cuts for loops, unverified | done for `fn_refines` rows with one cut per loop, calls in the loop included (`tests/cuts/mod.rs`); 49 loops are left. The eff side needs its own |
 | `main_refines` from the table | with E1 |
