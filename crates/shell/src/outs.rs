@@ -1323,16 +1323,22 @@ pub open spec fn accounted(h: Seq<Ev>, cfg: SpecConfig) -> bool {
         server_ok_run(h, cfg, run, units) && #[trigger] lives_told(h, cfg, ls) && acts_logged(run, ls)
 }
 
-pub proof fn lemma_accounted(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
+/// The lives `r` that the server keeps account for its history.
+pub proof fn lemma_accounted(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, r: crate::wrote::Led)
     requires
         crate::compose::explained(v, run, units),
+        crate::wrote::lives_at(v, 3 * v.hist.len() as int, r),
+        acts_logged(run, r.0.ls),
     ensures
+        server_ok_run(v.hist, v.cfg, run, units),
+        lives_told(v.hist, v.cfg, r.0.ls),
         accounted(v.hist, v.cfg),
 {
     reveal(accounted);
     crate::master_proof::lemma_one_clock(v, run, units);
     reveal(crate::compose::explained);
-    let w = crate::wrote::lemma_wrote_run(v.hist, v.cfg, run, units);
+    let w = r.0;
+    crate::wrote::lemma_lives_apart(v, 3 * v.hist.len() as int, r);
     lemma_world_accounts(v, w);
     assert forall|j: int| 0 <= j < w.ls.len() implies all_fresh(v.hist, #[trigger] w.ls[j]) by {
         lemma_all_fresh(v.hist, w.ls[j]);

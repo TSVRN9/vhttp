@@ -151,7 +151,7 @@ Each is a question for its area: change the code, or show that the RFC allows it
 | MC-4 every Initial refused | `opens_conn`: one that opens is accepted unless `MAX_CONNS` or `RETRY_THRESHOLD` is reached |
 | MC-5 invented peer addresses | `sent_allowed`: only an address this connection received from; only probes elsewhere than the newest path |
 | MC-7 the size of the cost bound | `x_turn` is as it was; costcid and costtls lower its constants |
-| MC-8 a new run each turn | not closed yet: in the finished theorem `ls` is the server's own ghost, and `grows`. Today `server_ok` and `accounted` each choose their run and their lives anew at every turn |
+| MC-8 a new run each turn | the run and the lives are the server's own ghost (`Server::story`), and each call's are the last one's and more (`goes_on`, with `grows`; shell/story.rs). Of the lives it has what `accounted` has; the finished theorem asks `accounts` of them |
 | MC-9 constant randomness | `fresh_ok`, `tls_rand`, `rand_apart` |
 | MC-10 any response | `reply` |
 | MC-11 memory and cost beside the statement | `mem_bounded` and `cost_ok` are conjuncts of `master` |

@@ -20,6 +20,7 @@ pub mod flushed;
 pub mod handler;
 pub mod fed;
 pub mod tp_ids;
+pub mod story;
 pub mod heard;
 pub mod heard_fold;
 pub mod heard_step;

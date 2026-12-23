@@ -13,6 +13,7 @@ Rows B1, C1, C2 and C4 of docs/master-theorem.md, and of A1 that the packets are
 | Each packet came in the turn that took it, or was held back; each draw is a turn's; the first act is an Initial, in a datagram that names `l.odcid` (`all_came`) | `shell/came.rs`, `quictls/api_spec/qs_late.rs` |
 | 3. Each call of TLS got bytes, at a level TLS had not left (`!level_over`), and at Initial and Handshake the next of that level's CRYPTO bytes that the packets before it carried (`tls_ok`): `tls_heard`, in `acts_heard` | `shell/fed.rs`, `quictls/api_spec/qs_fed.rs` |
 | 3. C4: the parameters TLS sends name the ID of the datagram that began the life, and after a Retry the ID its token carries and the ID the Retry gave (`ids_told`, in `all_came`; the server's own parameters name none: `params_plain`, ensured by boot and each turn) | `shell/tp_ids.rs`, `quictls/api_spec/qs_tp.rs` |
+| 4. MC-8: the server keeps its run and its lives (`Server::story`); boot, `turn`, `part` and `stop` ensure that this account explains the history (`accounted_by`) and goes on with the last one (`goes_on`: the run and units extended, the lives `grows`) | `shell/story.rs`, `server.rs`, `wrote.rs` (`lemma_wrote_from`) |
 
 `lemma_wf` ensures `acts_ok` as part of `qs_inv` (`link_ok`); it did before this area, and the table said it did not.
 
@@ -26,6 +27,8 @@ Rows B1, C1, C2 and C4 of docs/master-theorem.md, and of A1 that the packets are
   `refused_ok` would be false of it, and `master/errors.rs` justifies its close from the packet's bytes.
 - **The statement is not weakened.** `acts_heard` is `opened_ok` and `refused_ok` less `taken_rest`, a named predicate, and `lemma_heard_rest` proves that
   the two together are the master's clauses.
+- **The lives are a ghost field of `Server`, not a function of its run.** `parts_of` chooses where each unit drew, for a whole run at once, so a longer run may
+  choose anew. Kept lives need only that every earlier draw is before the turn's clock read, and every later one after it (`draws_from`).
 - What quiche, quinn and ngtcp2 do was not looked up: nothing here changes what the server does.
 
 ## Left
@@ -39,5 +42,5 @@ Rows B1, C1, C2 and C4 of docs/master-theorem.md, and of A1 that the packets are
 | `act_ok` beside them: not `ending` | quic's `conn_step_on_datagram` should ensure that it takes no packet, and closes for none, unless the connection was `Open` with no packet of the peer's that closes it taken before (`frames_in`'s CONNECTION_CLOSE, a reset) |
 | The first act's packet names `l.odcid` itself (its datagram's first header does, and for an `unheard` life the packet does) | The same ensures as for the `unheard` lives: that `accept`'s `rx.packets[0]`, whose `p.dcid == dcid` `accept_mid` has, is the first one taken |
 | 3. `tls_ok` at 1-RTT: that the bytes are the next of the stream. (TLS refuses any, so such a call is the last.) | `arrived_ok` (quictls, qs_tls.rs) for OneRtt: while open, `v_crypto_base_spec(OneRtt)` is what was fed at OneRtt; then `next_ok` without its exception |
-| 3. C4: the rest of `tp_ok`: that the other parameters are the configuration's, and initial_source_connection_id the ID we send from | quic's `conn_accept_tp` drops them. It should ensure what `fill_local_tp` does: `c.hs.local_tp@` is `tp@` but for the four IDs and tokens, with `initial_source_connection_id == Some(rand.subrange(0, 8))`; then one clause of `ids_told`, and the source ID of what is sent (area cl-sent) |
-| 4. MC-8: the list extends the last turn's | `lemma_wrote_from` already gives `grows` along one run; `Server` must keep the run and the lives as a ghost. Waits for 3 |
+| 3. C4: the rest of `tp_ok`: that the other parameters are the configuration's, and initial_source_connection_id the ID we send from | quic's `conn_accept_tp` drops them. It should ensure what `fill_local_tp` does: `c.hs.local_tp@` is `tp@` but for the four IDs and tokens, with `initial_source_connection_id == Some(rand.subrange(0, 8))`; then one clause of `ids_told`, and the source ID of what is sent (the sent half) |
+| 4. MC-8: `life_ok` of the account, and `lives_apart` | `accounted_by` has `lives_told`, the clauses proved so far. The finished theorem asks `accounts` of the same `Server::story` |

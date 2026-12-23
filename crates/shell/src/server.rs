@@ -22,7 +22,11 @@ use loader::load::LoadErr;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::master::{cost_ok, key_drawn, mem_bounded, params_ok};
 #[cfg(verus_keep_ghost)]
-use crate::outs::{accounted, lemma_accounted};
+use crate::outs::accounted;
+#[cfg(verus_keep_ghost)]
+use crate::story::*;
+#[allow(unused_imports)]
+use crate::wrote::Led;
 #[cfg(verus_keep_ghost)]
 use crate::tp_ids::params_plain;
 #[allow(unused_imports)]
@@ -88,6 +92,8 @@ pub struct Server<'a, U: Units<'a>> {
     /// The run explaining the history (`server_ok`'s witness), ending at the current view (`compose::explained`).
     run: Ghost<Seq<SpecServer>>,
     units: Ghost<Seq<Unit>>,
+    /// The lives of its connections (`story`), and where each drew what it sent (`story::led_ok`).
+    led: Ghost<Led>,
     /// `recv`'s buffer, allocated once at boot (the server-wide tables of T7).
     rx: Box<[u8; MAX_RECV]>,
     /// A datagram received and not yet dispatched (its bytes are `rx[..len]`): `turn` waits for input before it reads
@@ -126,6 +132,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         &&& self.u.wf()
         &&& self.last_now == self.u.view().last_now
         &&& explained(self.u.view(), self.run@, self.units@)
+        &&& led_ok(self.u.view(), self.run@, self.led@)
         &&& cost_ok(self.u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: self.steps@ })
         &&& run_at(self.sched@, self.u.view(), self.dgrams_next)
         &&& self.timer_at == slot_at(self.sched@.ts)
@@ -178,6 +185,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         self.dgrams_next
     }
 
+    /// The run and the lives so far: the server's own account, which each turn goes on with.
+    pub closed spec fn story(&self) -> Story {
+        Story { run: self.run@, units: self.units@, ls: self.led@.0.ls }
+    }
+
     /// The turns so far, as the schedule sees them (`fair::run_fair`).
     pub closed spec fn sched(&self) -> Run {
         self.sched@
@@ -215,6 +227,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& s.last_used() == 0
                 // T, F and G of the master statement (`crate::master`)
                 &&& accounted(s.hist(), s.cfg_spec())
+                &&& accounted_by(s.hist(), s.cfg_spec(), s.story())
                 &&& mem_bounded(s.res())
                 &&& params_ok(s.cfg_spec()) && params_plain(s.cfg_spec())
                 &&& key_drawn(s.hist(), s.cfg_spec())
@@ -271,6 +284,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 let ghost s2 = u.view();
                 let ghost run0 = seq![s0, s1, s2];
                 let ghost units0 = seq![Unit::Observe { e }, Unit::Observe { e: e2 }];
+                let ghost led0: Led;
                 proof {
                     u.lemma_wf();
                     lemma_explained_boot(s0, e, s1);
@@ -278,7 +292,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     assert(seq![s0, s1].push(s2) =~= run0);
                     assert(seq![Unit::Observe { e }].push(Unit::Observe { e: e2 }) =~= units0);
                     lemma_explained_server_ok(s2, run0, units0);
-                    lemma_accounted(s2, run0, units0);
+                    led0 = lemma_story_boot(s2, run0, units0);
+                    lemma_story_told(s2, run0, units0, led0);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
                     lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty() });
                     lemma_mem_bounded(s2, u.mem_len(), u.tables_mem(), Seq::empty());
@@ -305,6 +320,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                         steps: Ghost(Seq::empty()),
                         run: Ghost(run0),
                         units: Ghost(units0),
+                        led: Ghost(led0),
                         rx: Box::new([0u8; MAX_RECV]),
                         held: None,
                     },
@@ -336,6 +352,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.last_used() <= X_TURN(),
             // T, F and G of the master statement (`crate::master`), for every turn so far
             accounted(r.hist(), r.cfg_spec()),
+            // by an account that goes on with the last one's (`crate::story`)
+            accounted_by(r.hist(), r.cfg_spec(), r.story()) && goes_on(s.story(), r.story()),
             mem_bounded(r.res()),
             params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
@@ -368,7 +386,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             use_type_invariant(&s);
         }
-        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used: _, steps, run, units, mut rx, held } = s;
+        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used: _, steps, run, units, led: _, mut rx, held } = s;
         let ghost v0 = u.view();
         proof {
             u.lemma_wf();
@@ -455,6 +473,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             held matches Some((len, _)) ==> len <= MAX_RECV,
             // the run through the turn's two halves
             ran(s.run@, s.units@, run2, units2, None) && ran(run2, units2, runt, unitst, None),
+            clocked_first(s.units@, units2),
             ran(runt, unitst, run4, units4, Some(last)),
             explained(u.view(), run4, units4),
             flushed(run4, units4, run4.len() - 1),
@@ -495,6 +514,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
             accounted(r.hist(), r.cfg_spec()),
+            // by an account that goes on with the last one's (`crate::story`)
+            accounted_by(r.hist(), r.cfg_spec(), r.story()) && goes_on(s.story(), r.story()),
             mem_bounded(r.res()),
             params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
@@ -522,7 +543,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     {
         let ghost (v0, v4) = (s.view(), u.view());
         let ghost mut sched2 = s.sched@;
+        let ghost mut led4 = s.led@;
         proof {
+            led4 = lemma_story_turn(v0, s.run@, s.units@, s.led@, run2, units2, runt, unitst, v4, run4, units4, None, None, Some(last));
+            lemma_story_told(v4, run4, units4, led4);
             u.lemma_wf();
             s.u.lemma_wf();
             lemma_slot_push(s.sched@.ts, last);
@@ -537,7 +561,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         } else {
             timer_at + 1
         };
-        Self::seated(u, cfg, now, dgrams_next2, timer_at2, Ghost(sched2), Ghost(used), Ghost(s.steps@.push(used)), Ghost(run4), Ghost(units4), rx, held)
+        Self::seated(u, cfg, now, dgrams_next2, timer_at2, Ghost(sched2), Ghost(used), Ghost(s.steps@.push(used)), Ghost(run4), Ghost(units4), Ghost(led4), rx, held)
     }
 
     /// The server of these parts: the type invariant, proved apart from what a turn says of them.
@@ -553,6 +577,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         steps: Ghost<Seq<nat>>,
         run: Ghost<Seq<SpecServer>>,
         units: Ghost<Seq<Unit>>,
+        led: Ghost<Led>,
         rx: Box<[u8; MAX_RECV]>,
         held: Option<(usize, Addr)>,
     ) -> (r: Self)
@@ -560,6 +585,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             u.wf(),
             now == u.view().last_now,
             explained(u.view(), run@, units@),
+            led_ok(u.view(), run@, led@),
             cost_ok(u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: steps@ }),
             run_at(sched@, u.view(), dgrams_next),
             timer_at == slot_at(sched@.ts),
@@ -574,10 +600,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.res() == (Res { conns: slot_bytes(u.view().slots), mem: u.mem_len(), steps: steps@ }),
             r.last_used() == used@,
             r.sched() == sched@,
+            r.story() == (Story { run: run@, units: units@, ls: led@.0.ls }),
             r.next_spec() == dgrams_next,
             r.held_spec() == waiting(held, rx@),
     {
-        Server { u, cfg, last_now: now, dgrams_next, timer_at, sched, used, steps, run, units, rx, held }
+        Server { u, cfg, last_now: now, dgrams_next, timer_at, sched, used, steps, run, units, led, rx, held }
     }
 
     /// The last turn's clock.
@@ -629,6 +656,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.mem_len() <= MEM_TOTAL(),
             // T, F and G of the master statement
             accounted(r.hist(), r.cfg_spec()),
+            // by an account that goes on with the last one's (`crate::story`)
+            accounted_by(r.hist(), r.cfg_spec(), r.story()) && goes_on(s.story(), r.story()),
             mem_bounded(r.res()),
             cost_ok(r.hist(), r.res()),
             key_drawn(r.hist(), r.cfg_spec()),
@@ -644,11 +673,12 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             use_type_invariant(&s);
         }
-        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used, steps, run, units, rx, held } = s;
+        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used, steps, run, units, led, rx, held } = s;
         let ghost v0 = u.view();
         u.stop();
         let ghost v1 = u.view();
         let ghost mut sched2 = sched@;
+        let ghost mut led2 = led@;
         proof {
             u.lemma_wf();
             lemma_unit_preserves_observe(v0, run@, units@, Ev::Stop, v1);
@@ -679,7 +709,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 lemma_tally_seen(a, v0.hist, Ev::Stop, a);
             }
             lemma_explained_server_ok(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
-            lemma_accounted(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
+            led2 = lemma_story_on(v0, run@, units@, led@, v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
+            lemma_story_told(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }), led2);
             lemma_cost_quiet(v0.hist, Ev::Stop, Res { conns: Seq::empty(), mem: 0, steps: steps@ });
             lemma_mem_bounded(v1, u.mem_len(), u.tables_mem(), steps@);
         }
@@ -694,6 +725,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             steps,
             run: Ghost(run@.push(v1)),
             units: Ghost(units@.push(Unit::Observe { e: Ev::Stop })),
+            led: Ghost(led2),
             rx,
             held,
         }
@@ -720,6 +752,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.last_used() <= X_TURN(),
             // T, F and G of the master statement
             accounted(r.hist(), r.cfg_spec()),
+            // by an account that goes on with the last one's (`crate::story`)
+            accounted_by(r.hist(), r.cfg_spec(), r.story()) && goes_on(s.story(), r.story()),
             mem_bounded(r.res()),
             cost_ok(r.hist(), r.res()),
             key_drawn(r.hist(), r.cfg_spec()),
@@ -738,7 +772,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             use_type_invariant(&s);
         }
-        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used: _, steps, run, units, rx, held } = s;
+        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used: _, steps, run, units, led, rx, held } = s;
         let ghost v0 = u.view();
         proof {
             u.lemma_wf();
@@ -760,10 +794,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 lemma_ran_idle(run@, units@, run@, units@, aside());
                 lemma_part_quiet_same(v0.hist, v0.last_now);
                 sched2 = lemma_sched_part(sched@, run@, units@, run@, units@, run@, units@, v0, dgrams_next, v0.backlog, v0);
-                lemma_accounted(v0, run@, units@);
+                lemma_story_told(v0, run@, units@, led@);
+                lemma_goes_refl(s.story());
                 lemma_mem_bounded(v0, u.mem_len(), u.tables_mem(), steps@);
             }
-            return Server { u, cfg, last_now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(0), steps, run, units, rx, held };
+            return Server { u, cfg, last_now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(0), steps, run, units, led, rx, held };
         }
         let (now, Ghost(run2), Ghost(units2), Ghost(run3), Ghost(units3), Ghost(run4), Ghost(units4), Ghost(mid), Ghost(used)) = part_work(
             &mut u,
@@ -775,14 +810,19 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             units,
         );
         let ghost v4 = u.view();
+        let ghost mut led4 = led@;
         proof {
             u.lemma_wf();
+            lemma_ran_prefix(run@, units@, run3, units3, Some(aside()));
+            lemma_ran_prefix(run3, units3, run4, units4, None);
+            led4 = lemma_story_on(v0, run@, units@, led@, v4, run4, units4);
+            lemma_story_told(v4, run4, units4, led4);
             lemma_turn_books(v0, v4, run4, units4, steps@, used, u.mem_len(), u.tables_mem());
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
             lemma_key_kept(v0.hist, v4.hist, v0.cfg);
             sched2 = lemma_sched_part(sched@, run@, units@, run3, units3, run4, units4, v0, dgrams_next, mid, v4);
         }
-        Server { u, cfg, last_now: now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(used), steps: Ghost(steps@.push(used)), run: Ghost(run4), units: Ghost(units4), rx, held }
+        Server { u, cfg, last_now: now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(used), steps: Ghost(steps@.push(used)), run: Ghost(run4), units: Ghost(units4), led: Ghost(led4), rx, held }
     }
 
 }
@@ -852,6 +892,7 @@ fn part_work<'a, U: Units<'a>, I: Io>(
         final(u).view().cfg == old(u).view().cfg,
         explained(final(u).view(), r.5@, r.6@),
         ran(run@, units@, r.3@, r.4@, Some(aside())) && ran(r.3@, r.4@, r.5@, r.6@, None),
+        clocked_first(units@, r.6@),
         flushed(r.5@, r.6@, r.5@.len() - 1),
         told_kept(old(u).view(), final(u).view()),
         ended_ok(old(u).view(), final(u).view()),
@@ -902,6 +943,8 @@ fn part_work<'a, U: Units<'a>, I: Io>(
         lemma_told_slot(v3, v4, c);
         lemma_part_kept(v0, v3, v4, now, t);
         lemma_ran_trans(run@, units@, run2, units2, r3, u3, None, Some(aside()));
+        lemma_clocked_on(units@, run2, units2, r3, u3, Some(aside()));
+        lemma_clocked_on(units@, r3, u3, run4, units4, None);
         assert(others_kept(v0, t, v3)) by {
             reveal(others_kept);
         }
@@ -1053,12 +1096,10 @@ proof fn lemma_turn_books(
         tables <= mem_tables(),
         mem <= MEM_TOTAL(),
     ensures
-        accounted(v4.hist, v4.cfg),
         cost_ok(v4.hist, Res { conns: Seq::empty(), mem: 0, steps: steps.push(used) }),
         mem_bounded(Res { conns: slot_bytes(v4.slots), mem, steps: steps.push(used) }),
         rested(v4),
 {
-    lemma_accounted(v4, run4, units4);
     lemma_x_turn_size(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size);
     let r0 = Res { conns: Seq::empty(), mem: 0, steps };
     lemma_cost_turn(v0.hist, v4.hist, v0.last_now, r0, Res { steps: steps.push(used), ..r0 }, used);
@@ -1098,7 +1139,6 @@ proof fn lemma_turn_kept(
         v4.hist.take(v0.hist.len() as int) == v0.hist,
         key_drawn(v4.hist, v0.cfg),
         ended_ok(v0, v4),
-        accounted(v4.hist, v4.cfg),
         cost_ok(v4.hist, Res { conns: Seq::empty(), mem: 0, steps: steps.push(used) }),
         mem_bounded(Res { conns: slot_bytes(v4.slots), mem, steps: steps.push(used) }),
         rested(v4),
@@ -1481,6 +1521,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
         final(u).wf(),
         explained(final(u).view(), r.3@, r.4@),
         ran(run@, units@, r.3@, r.4@, None),
+        clocked_first(units@, r.4@),
         r.5@ matches Ev::Clock { read, now, slept: w } && w == slept@ && now == r.0 && now == if read > last_now {
             read
         } else {

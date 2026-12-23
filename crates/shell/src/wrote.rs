@@ -499,45 +499,72 @@ proof fn lemma_lives_head(s: SpecServer, b: int, r: Led)
 {
 }
 
+/// The rank below which the units before `k` drew, those before `k0` below `b0`.
+pub open spec fn bound(run: Seq<SpecServer>, units: Seq<Unit>, k0: int, b0: int, k: int) -> int
+    decreases k,
+{
+    if k <= k0 || k <= 0 {
+        b0
+    } else if draws(units[k - 1]) {
+        rank(parts_of(run, units)[k - 1]) + 1
+    } else {
+        bound(run, units, k0, b0, k - 1)
+    }
+}
+
+/// The units from `k0` on draw at rank `b0` or later.
+pub open spec fn draws_from(run: Seq<SpecServer>, units: Seq<Unit>, k0: int, b0: int) -> bool {
+    forall|k: int| k0 <= k < units.len() && draws(#[trigger] units[k]) ==> b0 <= rank(parts_of(run, units)[k])
+}
+
+proof fn lemma_bound(run: Seq<SpecServer>, units: Seq<Unit>, k0: int, b0: int, k: int)
+    requires
+        0 <= k0 <= k,
+    ensures
+        bound(run, units, k0, b0, k) == b0 || bound(run, units, k0, b0, k) == taken_to(run, units, k),
+    decreases k,
+{
+    if k > k0 && !draws(units[k - 1]) {
+        lemma_bound(run, units, k0, b0, k - 1);
+    }
+}
+
 /// One step of `lemma_wrote_from` (split for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_wrote_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, r1: Led) -> (r: Led)
+proof fn lemma_wrote_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, b0: int, k: int, r1: Led) -> (r: Led)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= k < units.len(),
-        lives_at(run[k], taken_to(run, units, k), r1),
+        0 <= k0 <= k < units.len(),
+        draws_from(run, units, k0, b0),
+        lives_at(run[k], bound(run, units, k0, b0, k), r1),
     ensures
-        lives_at(run[k + 1], taken_to(run, units, k + 1), r),
+        lives_at(run[k + 1], bound(run, units, k0, b0, k + 1), r),
         grows(r1.0.ls, r.0.ls),
         sends_new(run[k], run[k + 1], r1.0, r.0),
 {
     hide(server_ok_run);
-    lemma_lives_head(run[k], taken_to(run, units, k), r1);
+    let b = bound(run, units, k0, b0, k);
+    lemma_lives_head(run[k], b, r1);
     lemma_run_unit(h, cfg, run, units, k);
+    lemma_bound(run, units, k0, b0, k);
     lemma_said_step(h, cfg, run, units, k, r1.0);
-    lemma_wrote_unit(
-        run[k],
-        units[k],
-        run[k + 1],
-        taken_to(run, units, k),
-        taken_to(run, units, k + 1),
-        parts_of(run, units)[k],
-        r1,
-    )
+    lemma_wrote_unit(run[k], units[k], run[k + 1], b, bound(run, units, k0, b0, k + 1), parts_of(run, units)[k], r1)
 }
 
-/// The lives of a run at view `k`, from those at an earlier view `k0`: they only grow.
+/// The lives of a run at view `k`, from those at an earlier view `k0`, whose units drew before rank `b0`: they only grow.
 #[verifier::spinoff_prover]
-pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, r0: Led, k: int) -> (r: Led)
+pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, b0: int, r0: Led, k: int) -> (r: Led)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k0 <= k < run.len(),
         k <= units.len(),
-        lives_at(run[k0], taken_to(run, units, k0), r0),
+        draws_from(run, units, k0, b0),
+        lives_at(run[k0], b0, r0),
+        acts_logged(run, r0.0.ls),
     ensures
-        lives_at(run[k], taken_to(run, units, k), r),
+        lives_at(run[k], bound(run, units, k0, b0, k), r),
         grows(r0.0.ls, r.0.ls),
-        acts_logged(run, r0.0.ls) ==> acts_logged(run, r.0.ls),
+        acts_logged(run, r.0.ls),
     decreases k,
 {
     hide(server_ok_run);
@@ -545,12 +572,10 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         lemma_grows_refl(r0.0.ls);
         r0
     } else {
-        let r1 = lemma_wrote_from(h, cfg, run, units, k0, r0, k - 1);
-        let r = lemma_wrote_next(h, cfg, run, units, k - 1, r1);
+        let r1 = lemma_wrote_from(h, cfg, run, units, k0, b0, r0, k - 1);
+        let r = lemma_wrote_next(h, cfg, run, units, k0, b0, k - 1, r1);
         lemma_grows_trans(r0.0.ls, r1.0.ls, r.0.ls);
-        if acts_logged(run, r0.0.ls) {
-            lemma_acts_logged(run, k - 1, r1.0, r.0);
-        }
+        lemma_acts_logged(run, k - 1, r1.0, r.0);
         r
     }
 }
@@ -851,18 +876,12 @@ proof fn lemma_drawn_acts(h: Seq<Ev>, l: Life, m: Life)
 }
 
 /// The lives of a run from its start.
-pub proof fn lemma_wrote_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>) -> (w: World)
+pub proof fn lemma_wrote_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>) -> (r: Led)
     requires
         server_ok_run(h, cfg, run, units),
     ensures
-        sends_told(run.last(), w),
-        wrote(run.last(), w),
-        all_drawn(run.last().hist, w.ls),
-        all_challenged(run.last().hist, w.ls),
-        chals_apart(w.ls),
-        forall|j: int| 0 <= j < w.ls.len() ==> toks_in(run.last().hist, #[trigger] w.ls[j]),
-        tokens_apart(w.ls),
-        acts_logged(run, w.ls),
+        lives_at(run.last(), 3 * run.last().hist.len() as int, r),
+        acts_logged(run, r.0.ls),
 {
     let w0 = World { ls: Seq::empty(), who: Map::empty(), owner: Map::empty() };
     let ch0 = Chals { cnt: |j: int, p: PathId| 0nat, loc: |j: int, p: PathId, i: int| (0int, 0int) };
@@ -870,10 +889,62 @@ pub proof fn lemma_wrote_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_told_boot(run[0]);
     assert(acts_logged(run, w0.ls)) by { reveal(acts_logged) }
     let k = run.len() - 1;
-    let r = lemma_wrote_from(h, cfg, run, units, 0, (w0, ch0, tk0), k);
-    lemma_chals_apart(run.last(), r.0, r.1, taken_to(run, units, k));
-    lemma_tokens_apart(run.last(), r.0, r.2, taken_to(run, units, k));
-    r.0
+    assert forall|i: int| 0 <= i < units.len() && draws(#[trigger] units[i]) implies 0 <= rank(parts_of(run, units)[i]) by {
+        lemma_taken_to(run, units, i);
+        lemma_taken_some(run, units, i);
+    }
+    let r = lemma_wrote_from(h, cfg, run, units, 0, 0, (w0, ch0, tk0), k);
+    lemma_lives_late(run.last(), bound(run, units, 0, 0, k), r);
+    r
+}
+
+proof fn lemma_taken_some(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        draws_once(run, units),
+        0 <= k <= units.len(),
+    ensures
+        0 <= taken_to(run, units, k),
+    decreases k,
+{
+    if k > 0 {
+        lemma_taken_some(run, units, k - 1);
+        lemma_taken_to(run, units, k - 1);
+    }
+}
+
+/// What was drawn before rank `b` was drawn before the end of the history.
+#[verifier::spinoff_prover]
+pub proof fn lemma_lives_late(s: SpecServer, b: int, r: Led)
+    requires
+        lives_at(s, b, r),
+    ensures
+        lives_at(s, 3 * s.hist.len() as int, r),
+{
+    let c = 3 * s.hist.len() as int;
+    assert(chals_told(s, r.0, r.1, c)) by {
+        assert(places_apart(r.1, r.0.ls.len() as int, c));
+    }
+    assert(toks_told(s, r.0, r.2, c)) by {
+        assert(toks_apart(r.2, r.0.ls.len() as int, c));
+    }
+}
+
+/// What `accounted` asks of the lives that the draws tell apart.
+#[verifier::spinoff_prover]
+pub proof fn lemma_lives_apart(s: SpecServer, b: int, r: Led)
+    requires
+        lives_at(s, b, r),
+    ensures
+        sends_told(s, r.0),
+        wrote(s, r.0),
+        all_drawn(s.hist, r.0.ls),
+        all_challenged(s.hist, r.0.ls),
+        chals_apart(r.0.ls),
+        forall|j: int| 0 <= j < r.0.ls.len() ==> toks_in(s.hist, #[trigger] r.0.ls[j]),
+        tokens_apart(r.0.ls),
+{
+    lemma_chals_apart(s, r.0, r.1, b);
+    lemma_tokens_apart(s, r.0, r.2, b);
 }
 
 } // verus!
