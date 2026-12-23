@@ -75,6 +75,7 @@ proof fn lemma_negotiate_accepted(body: Seq<u8>, ch: SpecClientHello, cfg: Seq<S
 //# quic_transport_parameters extension MUST close the connection with an
 //# error of type 0x016d (equivalent to a fatal TLS missing_extension
 //# alert, see Section 4.8).
+// scope: Endpoints MUST send the quic_transport_parameters extension;: what is sent is EncryptedExtensions' own spec; this is about a ClientHello received.
 /// No ClientHello gets by without TLS 1.3 or without transport parameters: one that does not offer TLS 1.3 has the alert
 /// protocol_version (RFC 8446 §4.2.1, §D.2), or decode_error where its supported_versions does not parse (§6), whatever
 /// else it holds or lacks; one that offers it without the parameters has missing_extension.

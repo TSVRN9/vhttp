@@ -254,6 +254,7 @@ pub open spec fn v_ended_at(c: SpecConn, k: PacketKind, ended: bool, n: nat) -> 
 //# provides keys for a higher encryption level, if there is data from
 //# a previous encryption level that TLS has not consumed, this MUST
 //# be treated as a connection error of type PROTOCOL_VIOLATION.
+// scope: When an endpoint receives a QUIC packet containing a CRYPTO frame from the network: the bytes that ever arrived came in such frames.
 /// TLS has not failed (RFC 9001 §4.8: an alert closes the connection); no level it has left has a byte unread, in what
 /// it was handed (`rfc_levels_read`) or in what arrived (`v_ended_at`: Initial ends with the Handshake keys, Handshake
 /// with the client's Finished); and the connection took every handshake byte TLS sent (what it still owes the peer it sends and resends, §4). It takes the
@@ -284,6 +285,7 @@ pub open spec fn v_tls_failed(v: SpecQuicServer) -> bool {
 //# a server MUST discard Initial keys when it first
 //# successfully processes a Handshake packet.  Endpoints MUST NOT send
 //# Initial packets after this point.
+// scope: Thus, a client MUST discard Initial keys when it first sends a Handshake packet and: the client's half; this is the server.
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2
 //# An endpoint MUST discard its Handshake keys when the TLS handshake is
 //# confirmed (Section 4.1.2).

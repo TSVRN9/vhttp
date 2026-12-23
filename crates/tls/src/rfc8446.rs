@@ -192,6 +192,7 @@ pub open spec fn rfc_hello_refused(cfg: Seq<SpecCertChain>, body: Seq<u8>, after
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
 //# In that case, the client MUST send the same
 //# ClientHello without modification, except as follows:
+// scope: In that case: `f2` answers the HelloRetryRequest that `f1` was answered with.
 /// The second ClientHello `f2` changes something of the first that §4.1.2 does not except. (A changed legacy_version is
 /// let through: the field is not used, and the RFC asks no server to check it.)
 pub open spec fn rfc_second_hello_changed(f1: SpecChFields, f2: SpecChFields) -> bool {
@@ -626,6 +627,7 @@ pub open spec fn rfc_hellos_len(rx: Seq<u8>) -> nat {
 //# provides keys for a higher encryption level, if there is data from
 //# a previous encryption level that TLS has not consumed, this MUST
 //# be treated as a connection error of type PROTOCOL_VIOLATION.
+// scope: When an endpoint receives a QUIC packet containing a CRYPTO frame from the network: the bytes TLS was given came in such frames.
 /// Every level that has ended ended with its last message: no byte came after the ClientHello the flight answers, nor after
 /// the client's Finished. QUIC has no records: an open connection stands for the check (`quictls`), and RFC 9001 gives the
 /// error its code.

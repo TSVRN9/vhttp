@@ -218,8 +218,6 @@ proof fn lemma_tail_later(kp: Option<SpecKeyPhase>, l: Seq<TlsCall>, refed: bool
 {
     hide(kp_later);
     hide(qs_kp_glue);
-    hide(h3s_step_refeed_kp);
-    hide(installed);
     assert(kp_later(kp, l, s3c.kp, s3c.log)) by {
         lemma_tail_refeed(kp, l, refed, d, path, now, rr, s2, s2b, s3, s3c, new);
     }
@@ -403,12 +401,30 @@ proof fn lemma_keyed_grown(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>
         kp_grown(Some(k), Some(protect_keyed_kp(ps, keys, k).1)),
     decreases ps.len(),
 {
+    hide(kp_grown);
+    if ps.len() == 0 {
+        lemma_grown_refl(k);
+    }
     if ps.len() > 0 {
         lemma_keyed_grown(ps.drop_last(), keys, k);
         let m = protect_keyed_kp(ps.drop_last(), keys, k).1;
-        assert(m.tx.is_prefix_of(kp_tx_next(m, ps.last()).tx));
-        lemma_prefix_trans(k.tx, m.tx, kp_tx_next(m, ps.last()).tx);
+        lemma_seal_grown(m, ps.last());
+        lemma_grown_via(Some(k), Some(m), Some(kp_tx_next(m, ps.last())));
     }
+}
+
+proof fn lemma_grown_refl(k: SpecKeyPhase)
+    ensures
+        kp_grown(Some(k), Some(k)),
+{
+}
+
+/// One packet sealed.
+proof fn lemma_seal_grown(m: SpecKeyPhase, p: SpecOutPacket)
+    ensures
+        kp_grown(Some(m), Some(kp_tx_next(m, p))),
+{
+    assert(m.tx.is_prefix_of(kp_tx_next(m, p).tx));
 }
 
 /// `transmit`'s seals.
@@ -451,7 +467,6 @@ proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Opt
         qs_tx_kp(m, now, new, p, o),
 {
     hide(qs_initiate);
-    hide(quic::api_spec::p4d_pipe::pn_inv);
     reveal(transmit_step);
     let i = qs_initiate(old, now);
     let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
@@ -469,7 +484,6 @@ proof fn lemma_tx_kept(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Op
         old.kp is None ==> new.kp is None,
         new.log == old.log,
 {
-    hide(transmit_step);
     hide(qs_initiate);
     hide(kp_grown);
     let m = lemma_tx_mid(old, now, new, p, o);
@@ -486,7 +500,6 @@ proof fn lemma_transmit_carried(old: SpecQuicServer, now: u64, new: SpecQuicServ
     ensures
         key_carried(old, new),
 {
-    hide(transmit_step);
     hide(kp_grown);
     crate::cids::lemma_issues_transmit(old, now, new, p, o);
     lemma_tx_kept(old, now, new, p, o);

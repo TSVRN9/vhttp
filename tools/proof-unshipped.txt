@@ -180,6 +180,7 @@ quic::lemma_sat_open_app
 quic::lemma_sat_open_at
 quic::lemma_sat_open_close
 quic::lemma_sat_open_dgram
+quic::lemma_sat_open_done
 quic::lemma_sat_open_frame
 quic::lemma_sat_open_hs
 quic::lemma_sat_open_inv
@@ -191,7 +192,9 @@ quic::lemma_sat_open_send
 quic::lemma_sat_open_timers
 quic::lemma_sat_open_trace
 quic::lemma_sat_open_tx
+quic::lemma_sat_open_writes
 quic::lemma_sat_pn
+quic::lemma_sat_rec_done
 quic::lemma_sat_rec_amended
 quic::lemma_sat_rec_chain
 quic::lemma_sat_rec_full
