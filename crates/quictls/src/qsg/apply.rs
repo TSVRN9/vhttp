@@ -56,6 +56,8 @@ use quic::conn::reason_cap;
 #[cfg(verus_keep_ghost)]
 use quic::conn::conn_rec_kept;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_on::lemma_on_kept;
+#[cfg(verus_keep_ghost)]
 use tls::server::spec_rank;
 
 verus! {
@@ -77,11 +79,13 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
         conn_rx_run(o, c, Seq::empty()),
+        c.paths.paths == o.paths.paths,
         v_done_step(c, o),
     ensures
         v_fed_kept(c, o),
 {
     lemma_kept_elim(c, o);
+    lemma_on_kept(o, c);
     reveal(conn_rec_kept);
 }
 
@@ -96,11 +100,13 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
         conn_rx_run(o, c, Seq::empty()),
+        c.paths.paths == o.paths.paths,
         v_done_step(c, o),
     ensures
         v_fed_kept(c, o),
 {
     lemma_sent_elim(c, o);
+    lemma_on_kept(o, c);
     reveal(conn_rec_kept);
 }
 
@@ -114,11 +120,13 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
         conn_rx_run(o, c, Seq::empty()),
+        c.paths.paths == o.paths.paths,
         v_done_step(c, o),
     ensures
         v_fed_kept(c, o),
 {
     lemma_base_elim(c, o);
+    lemma_on_kept(o, c);
     reveal(conn_rec_kept);
 }
 

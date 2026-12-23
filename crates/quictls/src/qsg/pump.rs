@@ -547,6 +547,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     v3: SpecQuicServer, v4: SpecQuicServer, drained: bool, refed: bool, was: bool, now: u64, r: SpecRand,
     ev: Seq<AppEvent>)
     requires
+        v0.h3s.conn.rs is Some,
         drain_post(v0, va, drained),
         step_post(va, v1),
         crypto_post(v1, v2),
@@ -583,6 +584,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     }
     lemma_pump_kp(v0, v2, v3, v4, was, now, r);
     super::sends::lemma_pump_sent(v0, va, v1, v2, v3, v4, drained, now, r, ev);
+    super::recs::lemma_pump_recs(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     reveal(pump_step);
 }
 
@@ -1122,6 +1124,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         hide(qs_ensures_settle);
         let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            quic::api_spec::conn_on::lemma_has_rec(v0.h3s.conn);
+        }
         let (drained, was, gs) = self.pump_front(now, r, Tracked(b));
         let ghost v2 = self.view();
         let refed = self.pump_refeed(was, now, r, Tracked(b));

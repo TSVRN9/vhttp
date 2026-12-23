@@ -22,6 +22,8 @@ use quic::api_spec::conn_paths::{conn_paths, conn_paths_kept};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_rx::conn_rx_run;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_on::conn_on;
+#[cfg(verus_keep_ghost)]
 use h3::api::{h3_droppable, h3_load};
 #[cfg(verus_keep_ghost)]
 use h3::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
@@ -190,6 +192,8 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& v_done_step(c, o)
     // Master clause A1: no frame received, and what was read of each stream is still read (qsg/reads.rs).
     &&& conn_rx_run(o, c, Seq::empty())
+    // RFC 9002, RFC 9000 §8: the histories of loss recovery and of the paths go on, and nothing is sent.
+    &&& conn_on(o, c)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.7

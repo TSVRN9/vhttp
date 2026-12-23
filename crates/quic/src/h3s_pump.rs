@@ -22,6 +22,8 @@ use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_close_spec;
 use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{conn_no_revival, conn_rec_kept, conn_rx_ended};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_on::{conn_on, lemma_on_kept};
 use crate::payload::PacketKind;
 use crate::recv_stream::{StreamEvent, SpecStreamEvent};
 use crate::api::conn::ConnApi;
@@ -173,6 +175,16 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
     lemma_keeps_later_crypto_kept(c1, c0);
     lemma_keeps_later_live_drained(c1, c0);
     reveal(pump_tp_kept);
+}
+
+pub proof fn lemma_pump_on(c1: SpecConn, c0: SpecConn)
+    requires
+        pump_kept(c1, c0),
+    ensures
+        conn_on(c0, c1),
+{
+    reveal(pump_tp_kept);
+    lemma_on_kept(c0, c1);
 }
 
 pub proof fn lemma_pump_kept_write(c0: SpecConn, c1: SpecConn, id: u64, d: Seq<u8>, fin: bool, r: Result<usize, ()>)

@@ -300,6 +300,8 @@ pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server,
     &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
     // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
     &&& conn_rx_run(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
+    // The histories go on, and nothing is sent (api_spec/conn_on.rs).
+    &&& crate::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
 }
 
 /// `H3Server::shutdown`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
@@ -308,6 +310,8 @@ pub open spec fn h3s_ensures_shutdown(old: SpecH3Server, new: SpecH3Server, a0: 
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& new.v_started_spec() == old.v_started_spec()
     &&& app_grew(a0, a1)
+    // The histories go on, and nothing is sent (api_spec/conn_on.rs).
+    &&& crate::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
 }
 
 } // verus!

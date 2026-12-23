@@ -1,0 +1,319 @@
+//! RFC 9002 and RFC 9000 §8 across the server's calls (master clauses B6 to B8, B10): each call but `transmit` goes on with
+//! the histories of loss recovery and of the paths and sends nothing (`conn_on`), and `transmit` is that, then one poll of
+//! the connection. So over a run the history is one history, its packets sent those of the datagrams returned.
+use vstd::prelude::*;
+
+#[allow(unused_imports)]
+use crate::api_spec::qs_ensures::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_kp::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_step::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_view::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
+#[cfg(verus_keep_ghost)]
+use h3::message::SpecResponse;
+#[allow(unused_imports)]
+use quic::aead::SpecKeyPair;
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_on::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::*;
+#[allow(unused_imports)]
+use quic::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::*;
+#[allow(unused_imports)]
+use quic::api_spec::h3s_view::SpecH3Server;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_datagram_step;
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_accept_ld;
+#[allow(unused_imports)]
+use quic::datagram::{PathId, SpecOutDatagram};
+#[allow(unused_imports)]
+use quic::h3_server_api::SendError;
+#[allow(unused_imports)]
+use quic::h3s_event::AppEvent;
+#[allow(unused_imports)]
+use quic::payload::PacketKind;
+#[allow(unused_imports)]
+use quic::route::CidUpdate;
+#[allow(unused_imports)]
+use quic::tp::TransportParams;
+#[allow(unused_imports)]
+use tls::flight::Level;
+
+verus! {
+
+/// The histories go on from `a` to `b`, and nothing is sent.
+pub open spec fn recs_on(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    conn_on(a.h3s.conn, b.h3s.conn)
+}
+
+/// `settle`: h3's pump, then at most `crypto_drop` on a connection not open.
+proof fn lemma_recs_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+    requires
+        qs_ensures_settle(o, n, a0, a1),
+    ensures
+        recs_on(o, n),
+{
+    reveal(h3s_step_pump);
+    let m = choose|m: SpecH3Server| #[trigger] h3s_step_pump(o.h3s, m, a0, a1) && quic::h3_server_api::h3s_start_ok(o.h3s, m)
+        && (n.h3s == m || !(m.conn.v_phase_spec() is Open) && conn_step_crypto_drop(m.conn, n.h3s.conn) && h3s_conn_only(m, n.h3s));
+    lemma_on_kept(o.h3s.conn, m.conn);
+    if n.h3s != m {
+        lemma_on_kept(m.conn, n.h3s.conn);
+        lemma_on_trans(o.h3s.conn, m.conn, n.h3s.conn);
+    }
+}
+
+/// AEAD_LIMIT_REACHED's check: nothing, or a close.
+proof fn lemma_recs_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
+    requires
+        qs_aead_close(o, n, now),
+    ensures
+        recs_on(o, n),
+{
+    if n == o {
+        lemma_on_refl(o.h3s.conn);
+    } else {
+        lemma_on_kept(o.h3s.conn, n.h3s.conn);
+    }
+}
+
+proof fn lemma_recs_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecQuicServer)
+    requires
+        o.h3s.conn.rs is Some,
+        h3s_step_refeed_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, n.h3s, n.kp, n.failed_lh),
+    ensures
+        recs_on(o, n),
+{
+    reveal(h3s_step_refeed_kp);
+    let (c0, c1) = (o.h3s.conn, n.h3s.conn);
+    let rx = rx_of_kp(c0, seq![None, None, o.keys[2]], o.kp, o.failed_lh, qs_nn(o), d, now).0;
+    if c1 == c0 {
+        lemma_on_refl(c0);
+    } else {
+        lemma_on_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
+    }
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_recs_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        old.h3s.conn.rs is Some,
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        recs_on(old, new),
+{
+    reveal(receive_step);
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    let (c0, c1, c2) = (old.h3s.conn, s1.h3s.conn, s2.h3s.conn);
+    assert(conn_on(c0, c1)) by {
+        reveal(h3s_step_receive_kp);
+        let rx = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
+        lemma_on_pipe(c0, rx, d, path, now, r.conn, c1);
+    }
+    lemma_on_trans(c0, c1, c2);
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        lemma_on_some(c0, c2);
+        lemma_recs_refeed(s2, d, path, now, r.refeed, s2b);
+        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
+        lemma_on_trans(c0, c2, s2b.h3s.conn);
+        lemma_on_trans(c0, s2b.h3s.conn, s3.h3s.conn);
+    }
+    lemma_recs_aead(s3, s3c, now);
+    lemma_recs_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
+    lemma_on_trans(c0, s3.h3s.conn, s3c.h3s.conn);
+    lemma_on_trans(c0, s3c.h3s.conn, new.h3s.conn);
+}
+
+/// `transmit`: the histories go on to some `m` with nothing sent, then the connection is polled once, for datagram `dg`.
+pub open spec fn recs_polled(old: SpecQuicServer, m: SpecConn, new: SpecQuicServer, now: u64, dg: Option<SpecOutDatagram>) -> bool {
+    conn_on(old.h3s.conn, m) && conn_step_poll_transmit(m, new.h3s.conn, now, dg)
+}
+
+pub proof fn lemma_recs_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>) -> (r: (SpecConn,
+    Option<SpecOutDatagram>))
+    requires
+        transmit_step(old, now, new, p, out),
+    ensures
+        recs_polled(old, r.0, new, now, r.1),
+        p is Some <==> r.1 is Some,
+        r.1 matches Some(x) ==> p == Some(x.path),
+{
+    reveal(transmit_step);
+    let i = qs_initiate(old, now);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    lemma_recs_aead(i, m, now);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+    (m.h3s.conn, dg)
+}
+
+pub proof fn lemma_recs_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+    ensures
+        recs_on(old, new),
+{
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand) && h3s_conn_only(old.h3s, m)
+        && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+    lemma_on_timeout(old.h3s.conn, m.conn, now, rand);
+    lemma_on_kept(m.conn, new.h3s.conn);
+    lemma_on_trans(old.h3s.conn, m.conn, new.h3s.conn);
+}
+
+/// The stash's refeed in a pump.
+#[verifier::spinoff_prover]
+proof fn lemma_recs_stash(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand)
+    requires
+        v2.h3s.conn.rs is Some,
+        pump_refeed(v2, v3, now, r),
+    ensures
+        recs_on(v2, v3),
+{
+    reveal(pump_refeed);
+    if v3 == (SpecQuicServer { stash: v3.stash, ..v2 }) {
+        lemma_on_refl(v2.h3s.conn);
+    } else {
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        lemma_recs_refeed(v2, d, p, now, r.refeed, s2b);
+        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, d.len(), ok, w, wb);
+        lemma_recs_aead(s3, v3, now);
+        lemma_on_trans(v2.h3s.conn, s2b.h3s.conn, s3.h3s.conn);
+        lemma_on_trans(v2.h3s.conn, s3.h3s.conn, v3.h3s.conn);
+    }
+}
+
+/// A pump's steps (`pump_step`'s clause).
+#[verifier::spinoff_prover]
+pub proof fn lemma_pump_recs(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer,
+    v4: SpecQuicServer, drained: bool, now: u64, r: SpecRand, ev: Seq<AppEvent>)
+    requires
+        v0.h3s.conn.rs is Some,
+        super::pump::drain_post(v0, va, drained),
+        super::pump::step_post(va, v1),
+        pump_feed(v1, v2, now, r),
+        pump_refeed(v2, v3, now, r),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+    ensures
+        recs_on(v0, v4),
+{
+    let (c0, c1, c2) = (v0.h3s.conn, v1.h3s.conn, v2.h3s.conn);
+    assert(conn_on(c0, c1)) by {
+        reveal(super::pump::drain_post);
+        reveal(super::pump::step_post);
+        lemma_on_backlog(c0, c1);
+    }
+    assert(conn_on(c1, c2)) by {
+        reveal(pump_feed);
+        lemma_on_refl(c1);
+    }
+    lemma_on_trans(c0, c1, c2);
+    lemma_on_some(c0, c2);
+    lemma_recs_stash(v2, v3, now, r);
+    lemma_recs_settle(v3, v4, Seq::empty(), ev);
+    lemma_on_trans(c0, c2, v3.h3s.conn);
+    lemma_on_trans(c0, v3.h3s.conn, v4.h3s.conn);
+}
+
+pub proof fn lemma_recs_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+    requires
+        pump_step(old, now, r, new, ev, prog),
+    ensures
+        recs_on(old, new),
+{
+    reveal(pump_step);
+}
+
+pub proof fn lemma_recs_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_reset_step(old, tail, now, new, ev),
+    ensures
+        recs_on(old, new),
+{
+    reveal(qs_reset_step);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+    lemma_on_kept(old.h3s.conn, m.conn);
+    lemma_on_kept(m.conn, new.h3s.conn);
+    lemma_on_trans(old.h3s.conn, m.conn, new.h3s.conn);
+}
+
+/// The shell's own calls (`poll_cid_updates`, `retire`, `send_response`, `send_body`; a stopping server's `goaway`, `end`).
+pub proof fn lemma_recs_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq<CidUpdate>, id: u64, resp: SpecResponse, data: Seq<u8>,
+    fin: bool, ev: Seq<AppEvent>, rr: Result<(), SendError>, rb: Result<usize, SendError>, now: u64)
+    ensures
+        qs_poll_cids_step(old, new, out) ==> recs_on(old, new),
+        qs_retire_step(old, new) ==> recs_on(old, new),
+        respond_step(old, id, resp, fin, new, ev, rr) ==> recs_on(old, new),
+        send_body_step(old, id, data, fin, new, ev, rb) ==> recs_on(old, new),
+        qs_goaway_step(old, new, ev) ==> recs_on(old, new),
+        qs_end_step(old, new, now) ==> recs_on(old, new),
+{
+    reveal(respond_step);
+    reveal(send_body_step);
+    reveal(h3s_step_send_response);
+    reveal(h3s_step_send_body);
+    reveal(h3s_step_shutdown);
+    if qs_poll_cids_step(old, new, out) || qs_end_step(old, new, now) {
+        lemma_on_kept(old.h3s.conn, new.h3s.conn);
+    }
+}
+
+/// `accept`: the histories go on from the accepted connection's, whose recovery took no step yet (`conn_accept_ld`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_recs_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
+    -> (c0: SpecConn)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(q), ev),
+    ensures
+        conn_accept_ld(Some(c0), path),
+        conn_on(c0, q.h3s.conn),
+{
+    reveal(accepted_ok);
+    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
+    reveal(accept_mid_kp);
+    let c0 = lemma_recs_first(d, path, now, r.conn, tp, k, c);
+    lemma_recs_settle(s2, q, Seq::empty(), ev);
+    lemma_on_trans(c0, c, s2.h3s.conn);
+    lemma_on_trans(c0, s2.h3s.conn, q.h3s.conn);
+    c0
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_recs_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
+    -> (c0: SpecConn)
+    requires
+        accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
+    ensures
+        conn_accept_ld(Some(c0), path),
+        conn_on(c0, c),
+{
+    reveal(accept_datagram_step);
+    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
+    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
+    lemma_on_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    c0
+}
+
+} // verus!

@@ -832,11 +832,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             proof {
                 lemma_crypto_kept_trans(self.s.view().conn, c1, v0.h3s.conn);
                 quic::conn::lemma_cids_by_trans(v0.h3s.conn, c1, self.s.view().conn, Seq::empty());
+                quic::api_spec::conn_on::lemma_on_kept(v0.h3s.conn, c1);
+                quic::api_spec::conn_on::lemma_on_kept(c1, self.s.view().conn);
+                quic::api_spec::conn_on::lemma_on_trans(v0.h3s.conn, c1, self.s.view().conn);
             }
         } else {
             proof {
                 lemma_keeps_later_refl(v0.h3s.conn);
                 lemma_keeps_later_crypto_kept(v0.h3s.conn, v0.h3s.conn);
+                quic::api_spec::conn_on::lemma_on_refl(v0.h3s.conn);
             }
         }
         let ghost c2 = self.s.view().conn;

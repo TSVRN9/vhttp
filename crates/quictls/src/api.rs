@@ -119,6 +119,8 @@ pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> boo
     &&& qs_ensures_retire_closed(old, new)
     &&& qs_h3s_only(old, new)
     &&& h3s_conn_only(old.h3s, new.h3s)
+    // The histories go on, and nothing is sent.
+    &&& quic::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
     // N7 (COORD-R3): the paths kept.
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
@@ -765,6 +767,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         pump_step(q, now, r, q, Seq::empty(), (0, 0, 1)),
 {
     let q = sat_qs_inv(c, t);
+    quic::api_spec::conn_on::lemma_on_refl(c);
     reveal(pump_step);
     quic::h3s_ans::lemma_talked_refl(q.h3s.emitted, q.h3s.heard);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
@@ -836,6 +839,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     assert(qs_aead_close(s1, s1, now));
     crate::qsg::inv::lemma_done_same(c1, c1);
     quic::api_spec::conn_rx::lemma_rx_run_refl(c1);
+    quic::api_spec::conn_on::lemma_on_refl(c1);
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(receive_step);
     (old, new)
@@ -912,6 +916,7 @@ pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
         qs_inv(r),
         qs_retire_step(r, r),
 {
+    quic::api_spec::conn_on::lemma_on_refl(c);
     sat_qs_inv(c, t)
 }
 
