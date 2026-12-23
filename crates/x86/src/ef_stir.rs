@@ -14,7 +14,7 @@ use crate::ef_wrote::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_leaf::lemma_seen_tight;
 #[cfg(verus_keep_ghost)]
-use crate::whole::mem_apart;
+use crate::ef_one::lone;
 #[cfg(verus_keep_ghost)]
 use crate::ef_out::*;
 #[cfg(verus_keep_ghost)]
@@ -290,12 +290,12 @@ pub open spec fn writables(mem: Mem, l: Lie) -> spec_fn(int) -> bool {
 /// **The kernel's writes**, to seen objects.
 #[verifier::spinoff_prover]
 pub proof fn thm_stir_outs(kn: Known, mem: Mem, l: Lie, c: MState, d: MState, outs: Seq<(nat, nat)>, ms: Seq<u64>)
-    requires mem_rep(kn, mem, l, c), mem_apart(mem), outs_ok(kn, mem, l, outs, ms), only_outs(c, d, outs, ms),
+    requires mem_rep(kn, mem, l, c), lone(mem), outs_ok(kn, mem, l, outs, ms), only_outs(c, d, outs, ms),
     ensures stirs(kn.recs, l.heap, writables(mem, l), c, d), !some_out(outs, outs.len()) ==> d.mem == c.mem,
 {
     hide(outs_ok);
     hide(mem_rep);
-    hide(mem_apart);
+    hide(lone);
     let (hp, w) = (kn.recs, writables(mem, l));
     assert forall|x: u64| c.mem.dom().contains(x) && #[trigger] d.mem[x] != c.mem[x] implies c.wr.contains(x) && w(x as int) && (l.heap ==> !own(c, hp, x as int)) by {
         let k = choose|k: int| 0 <= k < outs.len() && ms[k] <= x < ms[k] + (#[trigger] outs[k]).1;

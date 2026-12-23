@@ -50,7 +50,7 @@ use crate::step::{env_ok, run};
 #[cfg(verus_keep_ghost)]
 use crate::sys::*;
 #[cfg(verus_keep_ghost)]
-use crate::whole::mem_apart;
+use crate::ef_one::lone;
 #[cfg(verus_keep_ghost)]
 use ctmir::mir::Ty;
 #[cfg(verus_keep_ghost)]
@@ -102,7 +102,7 @@ proof fn lemma_leads_as(z: Fix, y: Fix, s: MState, k: nat, t: MState, tr: Seq<Le
 /// The kernel does not write over the return address: its buffers are objects, which the frame is none of.
 #[verifier::spinoff_prover]
 proof fn lemma_ra_kept(kn: Known, mem: Mem, l: Lie, nr: nat, s: MState, c: MState, sc: es::SCall)
-    requires mem_rep(kn, mem, l, c), sent_ok(kn, mem, l, nr, c, sc), clear(kn, mem, l, s, ra(s)), mem_apart(mem), s.gpr[4] + 8 <= u64::MAX,
+    requires mem_rep(kn, mem, l, c), sent_ok(kn, mem, l, nr, c, sc), clear(kn, mem, l, s, ra(s)), lone(mem), s.gpr[4] + 8 <= u64::MAX,
     ensures forall|k: int| 0 <= k < 8 ==> !in_outputs(c, #[trigger] wrap(s.gpr[4] + k)),
 {
     hide(in_outputs);
@@ -126,23 +126,12 @@ proof fn lemma_ra_kept(kn: Known, mem: Mem, l: Lie, nr: nat, s: MState, c: MStat
 #[verifier::spinoff_prover]
 proof fn lemma_reshaped_ptrs(kn: Known, mem: Mem, l: Lie, mem2: Mem)
     requires reshaped(mem, mem2),
-    ensures ptrs_stay(kn, mem, l, mem2, l), mem_apart(mem) ==> mem_apart(mem2),
+    ensures ptrs_stay(kn, mem, l, mem2, l), lone(mem) ==> lone(mem2),
 {
     assert forall|p: PV, y: nat| #[trigger] ptr_rep(kn, mem, l, p, y) implies ptr_rep(kn, mem2, l, p, y) by {
         if let Some(ctmir::sem_eff::Prov::Obj { id, .. }) = p.prov { assert(mem2.objs[id as int].addr == mem.objs[id as int].addr); assert(frozen(mem2, id) == frozen(mem, id)); }
     }
-    if mem_apart(mem) {
-        let off = |m: Mem, k: int| Mem { objs: m.objs.update(k, ctmir::sem_eff::Obj { live: false, ..m.objs[k] }), ..m };
-        assert forall|k: int| 0 <= k < mem2.objs.len() && (#[trigger] mem2.objs[k]).live implies room(off(mem2, k), mem2.objs[k].addr, mem2.objs[k].size, mem2.objs[k].align) by {
-            let o = mem2.objs[k];
-            assert(mem.objs[k].live);
-            assert(room(off(mem, k), o.addr, o.size, o.align));
-            assert forall|j: int| 0 <= j < off(mem2, k).objs.len() implies {
-                let (x, y) = (#[trigger] off(mem2, k).objs[j], off(mem, k).objs[j]);
-                x.live == y.live && x.addr == y.addr && x.size == y.size
-            } by { assert(mem2.objs[j].addr == mem.objs[j].addr); }
-        }
-    }
+    if lone(mem) { crate::ef_one::lemma_lone_kept(mem, mem2, mem.objs.len()); }
 }
 
 /// The placement with the answer to one more `mmap`.
@@ -150,12 +139,12 @@ pub open spec fn ch_mp(ch: Ch, x: nat) -> Ch { Ch { mp: ch.mp.push(x), ..ch } }
 
 /// What a system call leaves: the relation, the caller's registers, the kernel's answer as the result.
 pub open spec fn answered_at(kn: Known, l: Lie, top: int, a: Mid, b: Mid, bs: Seq<AB>) -> bool {
-    tied(kn, l, top, b) && ptrs_stay(kn, a.mem, l, b.mem, l) && mem_apart(b.mem) && sysv_ret(a.s, b.s) && bs == enc(b.s.gpr[0] as nat, 8, None)
+    tied(kn, l, top, b) && ptrs_stay(kn, a.mem, l, b.mem, l) && lone(b.mem) && sysv_ret(a.s, b.s) && bs == enc(b.s.gpr[0] as nat, 8, None)
 }
 
 /// What the wrapper is entered with: the memories related, the arguments MIR's, the return address no part of an object.
 pub open spec fn enters_sys(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, kn: Known, l: Lie, top: int, nr: nat, v: Seq<nat>, t: Tgt) -> bool {
-    &&& at_asm(img, w, lay, sym, sys6_code(), a.s) && tied(kn, l, top, a) && mem_apart(a.mem) && clear(kn, a.mem, l, a.s, ra(a.s))
+    &&& at_asm(img, w, lay, sym, sys6_code(), a.s) && tied(kn, l, top, a) && lone(a.mem) && clear(kn, a.mem, l, a.s, ra(a.s))
     &&& args_ok(kn, a.mem, l, nr, v, sys6_call(a.s)) && asked(t.vs, nr, v)
 }
 
@@ -265,7 +254,7 @@ proof fn lemma_sys_goes(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, kn: 
     hide(mem_rep);
     hide(whole_objs);
     hide(low);
-    hide(mem_apart);
+    hide(lone);
     hide(args_ok);
     hide(at_asm);
     hide(clear);
@@ -313,7 +302,7 @@ proof fn lemma_sys_served(w: Side, a: Mid, b: Mid, h: How, t: Tgt, rt: Ty, nr: n
 #[verifier::spinoff_prover]
 proof fn lemma_sys_after(kn: Known, l: Lie, top: int, a: Mid, nr: nat, v: Seq<nat>, vs: Seq<EV>, c: MState, d: MState, g: MState, e: EEnv) -> (b: Mid)
     requires
-        tied(kn, l, top, a), mem_apart(a.mem), args_ok(kn, a.mem, l, nr, v, c), asked(vs, nr, v), es::scall(a.mem, nr, v) is Some, nr != es::nr_mmap(), nr != es::nr_exit(),
+        tied(kn, l, top, a), lone(a.mem), args_ok(kn, a.mem, l, nr, v, c), asked(vs, nr, v), es::scall(a.mem, nr, v) is Some, nr != es::nr_mmap(), nr != es::nr_exit(),
         es::named(a.mem, nr, v, vs), sys_post(c, d), (e.io)(a.io, call_of(a.mem, nr, v)) == ret_of(c, d), mem_rep(kn, a.mem, l, c), g == after_ret(d), sysv_ret(a.s, g), state_ok(g),
         c.mem == a.s.mem, c.wr == a.s.wr,
     ensures
@@ -325,7 +314,7 @@ proof fn lemma_sys_after(kn: Known, l: Lie, top: int, a: Mid, nr: nat, v: Seq<na
     hide(mem_rep);
     hide(whole_objs);
     hide(low);
-    hide(mem_apart);
+    hide(lone);
     hide(args_ok);
     hide(ptrs_stay);
     hide(es::scall);
@@ -352,7 +341,7 @@ proof fn lemma_piece_sys(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, kn:
         served(w, a, t, Leaf::Syscall, rt, r.0, r.1, r.2) && answered_at(kn, l, top, a, r.0, r.1) && r.0.ch == a.ch && stirred(kn, l, a.mem, r.0.mem, a.s, r.0.s),
 {
     hide(stirred);
-    hide(mem_apart);
+    hide(lone);
     hide(args_ok);
     hide(at_asm);
     hide(clear);
@@ -389,7 +378,7 @@ pub proof fn thm_piece_sys(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, k
         },
 {
     hide(stirred);
-    hide(mem_apart);
+    hide(lone);
     hide(args_ok);
     hide(at_asm);
     hide(clear);
@@ -471,15 +460,15 @@ pub open spec fn bad_map(v: Seq<nat>) -> bool { v[0] != 0 || v[2] != 3 || v[3] !
 /// The defined case.
 #[verifier::spinoff_prover]
 proof fn lemma_piece_mmap(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, kn: Known, l: Lie, top: int, v: Seq<nat>, t: Tgt, rt: Ty) -> (r: (Mid, Seq<AB>, How))
-    requires enters_sys(img, w, lay, sym, a, kn, l, top, es::nr_mmap(), v, t), maps_low(a.mem), !bad_map(v),
+    requires enters_sys(img, w, lay, sym, a, kn, l, top, es::nr_mmap(), v, t), !bad_map(v),
     ensures
-        served(w, a, t, Leaf::Syscall, rt, r.0, r.1, r.2), answered_at(kn, l, top, a, r.0, r.1), maps_low(r.0.mem), r.0.io == a.io, r.0.ch == ch_mp(a.ch, r.0.s.gpr[0] as nat), stirred(kn, l, a.mem, r.0.mem, a.s, r.0.s),
+        served(w, a, t, Leaf::Syscall, rt, r.0, r.1, r.2), answered_at(kn, l, top, a, r.0, r.1), r.0.io == a.io, r.0.ch == ch_mp(a.ch, r.0.s.gpr[0] as nat), stirred(kn, l, a.mem, r.0.mem, a.s, r.0.s),
 {
     hide(stirred);
     hide(mem_rep);
     hide(whole_objs);
     hide(low);
-    hide(mem_apart);
+    hide(lone);
     hide(args_ok);
     hide(at_asm);
     hide(ptrs_stay);
@@ -511,16 +500,16 @@ proof fn lemma_piece_mmap(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, kn
 /// **`mmap`**: undefined, or both sides have the mapping where the kernel put it, and no exchange is made.
 #[verifier::spinoff_prover]
 pub proof fn thm_piece_mmap(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, kn: Known, l: Lie, top: int, v: Seq<nat>, t: Tgt, rt: Ty) -> (r: Option<(Mid, Seq<AB>, How)>)
-    requires enters_sys(img, w, lay, sym, a, kn, l, top, es::nr_mmap(), v, t), maps_low(a.mem),
+    requires enters_sys(img, w, lay, sym, a, kn, l, top, es::nr_mmap(), v, t),
     ensures
         match r {
             None => undefined_sys(w, a, t, rt),
-            Some((b, bs, h)) => served(w, a, t, Leaf::Syscall, rt, b, bs, h) && answered_at(kn, l, top, a, b, bs) && maps_low(b.mem) && b.io == a.io && b.ch == ch_mp(a.ch, b.s.gpr[0] as nat)
+            Some((b, bs, h)) => served(w, a, t, Leaf::Syscall, rt, b, bs, h) && answered_at(kn, l, top, a, b, bs) && b.io == a.io && b.ch == ch_mp(a.ch, b.s.gpr[0] as nat)
                 && stirred(kn, l, a.mem, b.mem, a.s, b.s),
         },
 {
     hide(stirred);
-    hide(mem_apart);
+    hide(lone);
     hide(args_ok);
     hide(at_asm);
     hide(clear);
@@ -528,7 +517,6 @@ pub proof fn thm_piece_mmap(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, 
     hide(answered_at);
     hide(undefined_sys);
     hide(num_arg);
-    hide(maps_low);
     if bad_map(v) {
         lemma_map_undefined(w, a, t, rt, v);
         None
@@ -578,7 +566,7 @@ proof fn lemma_map_pre(kn: Known, mem: Mem, l: Lie, v: Seq<nat>, c: MState)
 #[verifier::spinoff_prover]
 proof fn lemma_mapped_ptrs(kn: Known, mem: Mem, l: Lie, n: nat, r: nat, top: int)
     ensures
-        ptrs_stay(kn, mem, l, with_map(mem, n, r), l), mem_apart(mem) ==> mem_apart(with_map(mem, n, r)), whole_objs(mem) ==> whole_objs(with_map(mem, n, r)),
+        ptrs_stay(kn, mem, l, with_map(mem, n, r), l), lone(mem) ==> lone(with_map(mem, n, r)), whole_objs(mem) ==> whole_objs(with_map(mem, n, r)),
         low(mem, l, top) ==> low(with_map(mem, n, r), l, top),
 {
     let mem2 = with_map(mem, n, r);
@@ -586,6 +574,7 @@ proof fn lemma_mapped_ptrs(kn: Known, mem: Mem, l: Lie, n: nat, r: nat, top: int
     assert forall|p: PV, y: nat| #[trigger] ptr_rep(kn, mem, l, p, y) implies ptr_rep(kn, mem2, l, p, y) by {
         if let Some(ctmir::sem_eff::Prov::Obj { id, .. }) = p.prov { assert(frozen(mem2, id) == frozen(mem, id)); }
     }
+    if lone(mem) { crate::ef_one::lemma_lone_kept(mem, mem2, mem.objs.len()); }
     assert forall|k: nat| #[trigger] is_block(mem2, l, k) == is_block(mem, l, k) by {}
 }
 

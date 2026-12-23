@@ -4,8 +4,6 @@
 //! may yet have to write it there: so the cut after a return (`Rets::r`) may begin with writes of MIR's.
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
-use crate::abi::ctx_of;
-#[cfg(verus_keep_ghost)]
 use crate::abi_pass::byte_of;
 use crate::ef_act::*;
 use crate::ef_cut::*;
@@ -920,18 +918,6 @@ proof fn lemma_heap_to(we: We, kn: Known, mem: Mem, l: Lie, s: MState, s2: MStat
     lemma_own_same(s, s2, kn.recs);
 }
 
-/// The image is still in place.
-proof fn lemma_image_to(we: We, b: Bk, b2: Bk)
-    requires
-        loaded(we.img, b.lay.base, b.s0), b.z.ctx == ctx_of(we.img, b.lay), b2.lay.base == b.lay.base, b2.lay.fs == b.lay.fs, b2.z.ctx == b.z.ctx, b2.s0.mem.dom() == b.s0.mem.dom(),
-        b2.s0.wr == b.s0.wr, forall|x: u64| !b.s0.wr.contains(x) ==> #[trigger] b2.s0.mem[x] == b.s0.mem[x],
-    ensures loaded(we.img, b2.lay.base, b2.s0), b2.z.ctx == ctx_of(we.img, b2.lay),
-{
-    hide(crate::elf::stays_w);
-    hide(crate::elf::rel_byte);
-    hide(crate::elf::file_byte);
-}
-
 /// The caller's own stack and area.
 proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
     requires gone(t, we, f, b, v1, acts, stk, s), b.z.rsp0 + 8 <= u64::MAX, b.z.ctx.fs == b.lay.fs,
@@ -942,6 +928,7 @@ proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
     lemma_last_ok(t, we, f, b, v1, acts, stk, s);
     lemma_gone_foot(t, we, f, b, v1, acts, stk, s);
     lemma_deep_to(t, we, f, b, v1, acts, stk, s);
+    crate::ef_one::lemma_lone_calm(b, v1, b.f);
     lemma_put_to(t, we, f, b, v1, acts, stk, s, ex_of(t.funs[c.to as int].res@, s, tv(t, a, c.area)));
     lemma_virt_to(b.kn, v1.mem, v1.l, s, b2.s0);
     assert(b2.q.vars[V_GPR + 7] == a.vs[V_GPR + 7]) by { reveal(act_ok); }
@@ -952,8 +939,8 @@ proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
         assert(stk[i].locs[x] < a.from);
     }
     if b.l0.heap { lemma_heap_to(we, b.kn, v1.mem, v1.l, s, b2.s0); }
-    assert(b.lay.base == a.lay.base && b.lay.fs == a.lay.fs) by { reveal(link); }
-    lemma_image_to(we, b, b2);
+    assert(a.lay.base == b.lay.base && a.lay.fs == b.lay.fs) by { reveal(link); }
+    crate::tv_callee::lemma_loaded_same(we.img, b.lay.base, s, b2.s0);
 }
 
 proof fn lemma_gone_base(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
@@ -1010,7 +997,7 @@ proof fn lemma_unwritten(t: Tab, we: We, f: nat, b: Bk, mm: Map<u64, u8>)
     ensures forall|x: u64| !b.s0.wr.contains(x) ==> #[trigger] mm[x] == b.s0.mem[x],
 {
     reveal(stands);
-    assert forall|x: u64| !b.s0.wr.contains(x) implies #[trigger] mm[x] == b.s0.mem[x] by { if own(b.lay, x) { assert(we.floor <= x < we.top); } assert(!xset(b.q.gs, b.s0, x)); }
+    assert forall|x: u64| !b.s0.wr.contains(x) implies #[trigger] mm[x] == b.s0.mem[x] by { if own(b.lay, x) { assert(we.floor <= x < we.top); } }
 }
 
 proof fn lemma_some_wait(t: Tab, we: We, f: nat, b: Bk, acts: Seq<Act>, stk: Seq<EFr>)
@@ -1036,7 +1023,6 @@ proof fn lemma_gone(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<F
     lemma_mem_next(t, we, w, f, ns, facts, m, st, b, v, p, p.s);
     lemma_left(ns, st, b, v, p);
     lemma_wrote(t, we, w, f, ns, facts, m, st, b, v, p);
-    assert(same_off(b.q.gs, b.q.may, b.lay, b.s0, p.s.mem));
     lemma_unwritten(t, we, f, b, p.s.mem);
     lemma_reach_up(b, v1);
     crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
