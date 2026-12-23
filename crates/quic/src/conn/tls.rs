@@ -9,7 +9,7 @@ use crate::api_spec::conn_step::{frame_backlog_step, frame_crypto_read, frame_cr
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 impl Connection {
 
@@ -328,6 +328,7 @@ impl Connection {
         ensures
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_peer_params(old(self).view_spec(), final(self).view_spec()),
@@ -371,7 +372,9 @@ impl Connection {
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            final(self).phase_spec() is Open ==> final(self).now == old(self).now,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, peer_tp: final(self).peer_tp, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -399,15 +402,11 @@ impl Connection {
             Connection::streams_opened(*old(self), *final(self)),
             !(old(self).phase_spec() is Open) ==> final(self).streams == old(self).streams,
     {
-        if now > self.now {
-            proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
-            self.now = now;
-        }
         if !matches!(self.lc.phase(), Phase::Open) || self.peer_tp.is_some() {
             return;
         }
         if let Err(c) = self.ids.check_peer_tp(tp) {
-            self.close_internal(c);
+            self.close_at(c, now);
             return;
         }
         proof {
@@ -436,6 +435,7 @@ impl Connection {
         ensures
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_tls_alert(old(self).view_spec(), final(self).view_spec()),
@@ -469,6 +469,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            final(self).now == crate::api_spec::ld_run::clamped(now, old(self).now),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -482,10 +483,7 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             final(self).streams is None,
     {
-        if now > self.now {
-            self.now = now;
-        }
-        self.close_internal(CRYPTO_ERROR_BASE + alert as u64);
+        self.close_at(CRYPTO_ERROR_BASE + alert as u64, now);
     }
 
     /// Issues CIDs up to the peer's limit, trying each CID slice of `rand` once.
@@ -511,6 +509,7 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             final(self).crypto_same(*old(self)),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
@@ -534,6 +533,7 @@ impl Connection {
                 *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, ..*old(self) }),
                 i <= 4,
                 issued_from(old(self).issued_g@, self.issued_g@, rand_cids(rand@)),
+                self.local_cids.reset_key_spec() == old(self).local_cids.reset_key_spec(),
                 self.wf(),
                 self.out_log() == old(self).out_log(),
                 self.frames_kept(*old(self)),
@@ -550,28 +550,26 @@ impl Connection {
             let s = slice_subrange(rand.as_slice(), 24 * i, 24 * i + 24);
             let ghost l0 = self.cid_updates@;
             let ghost g0 = self.issued_g@;
-            let ghost a0 = self.local_cids.active_spec();
-            proof { self.local_cids.lemma_draws_some(); }
+            proof { self.local_cids.lemma_wf(); }
             if self.local_cids.issue(s, limit, Tracked(bud)) {
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
-                let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 24);
+                let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {
                     assert(cids_only(self.cid_updates@));
                     assert(self.issued_g@[0] == g0[0]);
                     assert(self.cid_updates@.last()->Add_0@.len() == 8);
-                    assert(s@.subrange(0, 24) =~= x);
-                    assert(s@.subrange(0, 8) =~= x.subrange(0, 8));
+                    assert(s@.subrange(0, 8) =~= x);
                     assert(rand_cids(rand@).contains(x)) by {
                         assert(rand_cids(rand@)[i as int] == x);
                     }
                     lemma_adds_push(l0, self.cid_updates@.last());
                     assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
-                    assert(cids_of(self.issued_g@).subrange(self.add_mark@ as int, self.issued_g@.len() as int)
-                        =~= cids_of(g0).subrange(self.add_mark@ as int, g0.len() as int).push(x.subrange(0, 8)));
+                    assert(self.issued_g@.subrange(self.add_mark@ as int, self.issued_g@.len() as int)
+                        =~= g0.subrange(self.add_mark@ as int, g0.len() as int).push(x));
                     // N11: the new CID put in use.
                     super::cid_route::lemma_route_issue(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
-                        self.ids@.odcid, a0, self.local_cids.active_spec(), self.cid_updates@.last());
+                        self.ids@.odcid, g0, self.issued_g@, self.cid_updates@.last());
                 }
             }
             i += 1;
@@ -594,6 +592,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_ld_closed(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             // N9: no CID issued.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), Seq::empty()),
@@ -602,7 +601,7 @@ impl Connection {
         let r_rk = {
             self.discard_closed_body_b(Tracked(bud))
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); o_rk.lemma_cids_inv(); self.lemma_cids_inv(); super::bridge::lemma_bridge_out_log(); Connection::lemma_crypto_step(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); super::bridge::lemma_bridge_phase_spec(); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); o_rk.lemma_cids_inv(); self.lemma_cids_inv(); super::bridge::lemma_bridge_out_log(); Connection::lemma_crypto_step(o_rk, *self); }
         r_rk
     }
 
@@ -622,6 +621,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -659,6 +659,7 @@ impl Connection {
             final(self).rec_measure_spec() <= old(self).rec_measure_spec(),
             old(self).rec_backlog_spec() ==> final(self).rec_measure_spec() < old(self).rec_measure_spec(),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_ld_pumped(old(self).view_spec(), final(self).view_spec()),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
     {
@@ -671,7 +672,12 @@ impl Connection {
                 Connection::lemma_rec_step_w(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
+        proof {
+            lemma_rs_kept_view(o_rk, *self);
+            super::rec_view::lemma_ld_pumped(o_rk, *self);
+            Connection::lemma_retired_same(o_rk, *self);
+            Connection::lemma_rx_ended_kept(o_rk, *self);
+        }
         r_rk
     }
 
@@ -686,6 +692,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -721,6 +728,7 @@ impl Connection {
             }),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_ld_completed(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             // CONN-IF (G1): the streams kept, or closed with no event (`conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
@@ -786,6 +794,7 @@ impl Connection {
             old(self).phase_spec() is Closed && old(self).closed_retired() ==> final(self).cid_updates == old(self).cid_updates,
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             Connection::rs_kept(*old(self), *final(self)),
+            if old(self).phase_spec() is Closed { ld_emptied(old(self).rs.ld(), final(self).rs.ld(), old(self).live_i, old(self).live_h) } else { final(self).rs == old(self).rs },
             Connection::pns_kept(*final(self), *old(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -797,6 +806,7 @@ impl Connection {
         let ghost s1 = *self;
         self.discard_b(PacketKind::Handshake, Tracked(bud));
         let ghost s2 = *self;
+        proof { assert(ld_drops(s0.rs.ld(), s1.rs.ld(), PacketKind::Initial, s0.live_i) && ld_drops(s1.rs.ld(), s2.rs.ld(), PacketKind::Handshake, s0.live_h)); }
         tick(Tracked(bud), (crate::streams::EV_CAP + 1) as u64);
         self.retire_one_rtt();
         proof {
@@ -843,6 +853,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 3 * (crate::avl::c_join2() * 127 + 1),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -919,6 +930,7 @@ impl Connection {
             // The cost: linear in the bytes it may take (`CryptoStream::read`).
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         if !matches!(self.lc.phase(), Phase::Open) {
             proof {
@@ -1018,6 +1030,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             final(self).same_streams(*old(self)),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         hide(crypto_read_bytes);
         proof {
@@ -1052,6 +1065,8 @@ impl Connection {
                 rs: final(self).rs,
                 ..*old(self)
             }),
+            final(self).local_cids.reset_key_spec() == old(self).local_cids.reset_key_spec(),
+            final(self).local_cids.ever_spec() == old(self).local_cids.ever_spec(),
             done_kept(old(self).hs_done, final(self).hs_done),
             final(self).peer_cids.entries() == old(self).peer_cids.entries(),
             final(self).hs_done == done_report(old(self).hs_done, crate::api::recovery::pump_report(old(self).rs.view())),
@@ -1082,6 +1097,7 @@ impl Connection {
             Connection::streams_delivered(*old(self), *final(self)),
             old(self).streams is None ==> final(self).streams is None && final(self).events == old(self).events,
             Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
+            crate::api_spec::ld_heard::pumped(old(self).rs.ld(), final(self).rs.ld(), old(self).peer_mad_spec(), old(self).phase_spec() is Closed),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
@@ -1098,6 +1114,9 @@ impl Connection {
         }
         self.pump_rec_b(Tracked(bud));
         let ghost c3 = *self;
+        proof {
+            assert(c2.rs == c0.rs && c2.peer_mad_spec() == c0.peer_mad_spec());
+        }
         // N8: a Closed connection's 1-RTT records move to the teardown (`retire_rs_one_rtt_b`).
         self.retire_rs_one_rtt_b(Tracked(bud));
         proof {
@@ -1141,6 +1160,7 @@ impl Connection {
             // QS-G (G9): the events queued weigh at most the pump's budget plus one.
             Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -1201,6 +1221,7 @@ impl Connection {
             final(self).events == old(self).events,
             final(self).rs == old(self).rs,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         let ghost c0 = *self;
         if self.crx_i.has_td() || self.crx_h.has_td() || self.crx_1.has_td() {
@@ -1254,6 +1275,7 @@ impl Connection {
             final(self).events == old(self).events,
             final(self).rs == old(self).rs,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -1290,6 +1312,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         proof { reveal(parts::wf_parts); }
         if self.ctx_i.has_td() {
@@ -1321,6 +1344,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1355,6 +1379,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1389,6 +1414,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         let empty = match &self.dead {
             Some(d) => d.is_empty(),
@@ -1421,6 +1447,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         proof { reveal(parts::wf_ev); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost c0 = *self;
@@ -1458,6 +1485,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         proof { reveal(parts::wf_ev); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1492,6 +1520,7 @@ impl Connection {
                 0
             }),
         ensures
+            final(self).phase_spec() is Open ==> final(self).now == old(self).now,
             // The frame (G2): `complete_checked_b`'s.
             *final(self) == (Connection {
                 now: final(self).now,
@@ -1547,14 +1576,12 @@ impl Connection {
                 0
             }),
             Connection::rs_kept(*old(self), *final(self)),
+            if final(self).complete && !old(self).complete { ld_emptied(old(self).rs.ld(), final(self).rs.ld(), old(self).live_i, old(self).live_h) } else { final(self).rs == old(self).rs },
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_op(*old(self), *final(self), rand@),
             Connection::pns_kept(*final(self), *old(self)),
     {
         proof { reveal(parts::wf_parts); }
-        if now > self.now {
-            self.now = now;
-        }
         self.chal_used = 0;
         if !matches!(self.lc.phase(), Phase::Open) || self.complete {
             proof {
@@ -1564,7 +1591,7 @@ impl Connection {
             return;
         }
         let ghost m = *self;
-        self.complete_checked_b(alpn, rand, Ghost(*old(self)), Tracked(bud));
+        self.complete_checked_b(alpn, now, rand, Ghost(*old(self)), Tracked(bud));
         proof { Connection::lemma_pns_trans(*old(self), m, *self); }
     }
 
@@ -1575,7 +1602,7 @@ impl Connection {
     //# protocol is not negotiated.
     /// `on_handshake_complete_body_b` past its phase check (split as `complete_checked`).
     #[verifier::spinoff_prover]
-    fn complete_checked_b(&mut self, alpn: &[u8], rand: &[u8; RAND_LEN], Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
+    fn complete_checked_b(&mut self, alpn: &[u8], now: u64, rand: &[u8; RAND_LEN], Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
         requires
             o.wf(),
             o.settled(),
@@ -1590,6 +1617,7 @@ impl Connection {
                 0
             }),
         ensures
+            final(self).phase_spec() is Open ==> final(self).now == old(self).now,
             // The frame (G2): `complete_open_b`'s or a close's fields, and the stamp.
             *final(self) == (Connection {
                 now: final(self).now,
@@ -1643,6 +1671,7 @@ impl Connection {
                 0
             }),
             Connection::rs_kept(o, *final(self)),
+            if final(self).complete && !o.complete { ld_emptied(o.rs.ld(), final(self).rs.ld(), o.live_i, o.live_h) } else { final(self).rs == o.rs },
             Connection::pns_kept(*final(self), *old(self)),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
@@ -1650,13 +1679,13 @@ impl Connection {
         proof { reveal(parts::wf_parts); }
         // ALPN first: §8.1's close is owed whatever else is wrong.
         if let Err(c) = check_alpn(alpn) {
-            self.close_internal(c);
+            self.close_at(c, now);
             return;
         }
         // `streams.is_none()` is unreachable (`on_peer_params` sets both); `wf`'s `complete` clause
         // needs it, and it costs less than one more conjunct.
         if self.peer_tp.is_none() || self.streams.is_none() {
-            self.close_internal(INTERNAL_ERROR);
+            self.close_at(INTERNAL_ERROR, now);
             return;
         }
         let ghost sm = *self;
@@ -1717,6 +1746,7 @@ impl Connection {
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
             old(bud).n() - final(bud).n() <= c_complete(),
             Connection::rs_kept(*old(self), *final(self)),
+            ld_emptied(old(self).rs.ld(), final(self).rs.ld(), old(self).live_i, old(self).live_h),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
             Connection::pns_kept(*final(self), *old(self)),
@@ -1727,6 +1757,7 @@ impl Connection {
         let ghost s1 = *self;
         self.discard_b(PacketKind::Handshake, Tracked(bud));
         let ghost s2 = *self;
+        proof { assert(ld_drops(s0.rs.ld(), s1.rs.ld(), PacketKind::Initial, s0.live_i) && ld_drops(s1.rs.ld(), s2.rs.ld(), PacketKind::Handshake, s0.live_h)); }
         proof {
             reveal(crate::crx::crx_ok);
         }
@@ -1804,6 +1835,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -1861,6 +1893,7 @@ impl Connection {
             final(self).hs_known_same(*old(self)),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         proof {
             reveal(parts::wf_pieces);
@@ -1941,12 +1974,14 @@ impl Connection {
             final(self).ctx_i.max_spec() == old(self).ctx_i.max_spec() && final(self).ctx_h.max_spec() == old(self).ctx_h.max_spec(),
             ctx_free(old(self).ctx_i) ==> ctx_free(final(self).ctx_i),
             ctx_free(old(self).ctx_h) ==> ctx_free(final(self).ctx_h),
-            old(self).tls_out@ == (SpecTlsOut { i: old(self).ctx_i.all_written(), h: old(self).ctx_h.all_written() })
-                ==> final(self).tls_out@ == (SpecTlsOut { i: final(self).ctx_i.all_written(), h: final(self).ctx_h.all_written() }),
+            old(self).tls_out@.i == old(self).ctx_i.all_written() && old(self).tls_out@.h == old(self).ctx_h.all_written()
+                ==> final(self).tls_out@ == (SpecTlsOut { i: final(self).ctx_i.all_written(), h: final(self).ctx_h.all_written(),
+                    ..old(self).tls_out@ }),
             final(self).ctx_i.all_written().len() + final(self).ctx_h.all_written().len()
                 <= old(self).ctx_i.all_written().len() + old(self).ctx_h.all_written().len() + data@.len(),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         proof {
             self.ctx_i.lemma_wf();
@@ -2010,6 +2045,7 @@ impl Connection {
             final(self).ctx_i.all_written() == old(self).ctx_i.all_written(),
             final(self).ctx_h.all_written() == old(self).ctx_h.all_written(),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         // Every write is a flush point: a TLS message goes at the next transmission (D10 (c)).
         match level {

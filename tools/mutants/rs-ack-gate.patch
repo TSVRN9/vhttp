@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/rec_ack.rs b/crates/quic/src/conn/rec_ack.rs
-index a88c1b1f4..6cd624cd3 100644
+index ae52ece86..8bab15e2f 100644
 --- a/crates/quic/src/conn/rec_ack.rs
 +++ b/crates/quic/src/conn/rec_ack.rs
-@@ -175,7 +175,7 @@ pub fn rs_on_ack(
+@@ -194,7 +194,7 @@ pub fn rs_on_ack(
      //# if (newly_acked_packets.empty()):
      //#   return
      // CIMPL-R2: nothing newly acknowledged, so no sample, no backoff reset and no loss pass.
 -    if !moved {
 +    if false {
-         proof {
-             lemma_rtt_same(o.view(), r.view(), o.store(k).ents(), a.largest);
-             lemma_step_of(o.view(), r2.view(), r.view(), k, a@, now, tp, cnt);
+         proof { lemma_on_ack_still(o, r1, r2, k, a@, now, active, tp); }
+         return res;
+     }

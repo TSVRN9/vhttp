@@ -157,6 +157,8 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-devfast | `scripts/dev.sh`: a development proof check on a cut copy of the crate (no gate calls it) | merged | 12 | 7448d372 |
 | cl-tlsland | TLS's record tied to the connection's keys and CRYPTO bytes, half-RTT data and SETTINGS before the handshake completes, RFC 8446 alerts with their scope (holds phase-cl-halfrtt and phase-cl-tls8446) | merged | 7 | c0e39236 |
 | cl-theorem | the master theorem's statement (`shell::master`) with its critic; its memory, time, clock and Retry key clauses and part of its account ensured by `Server::boot` and `turn`, the rest listed clause by clause in docs/master-theorem.md; `:scheme` and `:authority` checked against RFC 3986 | merged | 7 | 969799fc |
+| cl-ptoloss2 | loss recovery and paths as histories over a connection's whole life (`theorem_conn_life`; the shell's `acts_rec`), Stateless Resets with tokens made by a static key drawn at boot, no send past the window while lost packets wait (dq-gate-persist) | merged | cl-ptoloss | 04548d8c |
+| cl-ptoland | cl-ptoloss2 joined with the drawn connection IDs of cl-live and the received half of cl-received; the path a client left is always challenged (RFC 9000 §9.3.3; mm-left-path stays open for the lives) | merged | cl-ptoloss2 | 5cefdaff |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

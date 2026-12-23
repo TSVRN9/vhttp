@@ -23,11 +23,13 @@ use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_view::*;
 use crate::glue::{Rand, TlsCall};
 #[cfg(verus_keep_ghost)]  // N9 and N11 (SCT-R10): the shell's `QsNeeds::lemma_issues` and `lemma_routed`, one call each
-pub use crate::cids::{lemma_hs_dl, lemma_hs_timeout, lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
+pub use crate::cids::{lemma_accept_kept, lemma_hs_timeout, lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
 #[cfg(verus_keep_ghost)]  // the handshake deadline
-pub use crate::cids::{hs_dl_kept, hs_open};
+pub use crate::cids::{accept_kept, hs_open};
 #[cfg(verus_keep_ghost)]
 pub use crate::keys_run::{key_carried, key_moved, kp_grown, kp_installed, lemma_accept_installed, lemma_key_step};
+#[cfg(verus_keep_ghost)]  // the reset tokens
+pub use crate::cids::{lemma_issued_routed, lemma_issued_token, lemma_sent_token, qs_issued, qs_reset_key, qs_resets_with, tp_token};
 #[cfg(verus_keep_ghost)]  // why a connection ended in silence
 pub use crate::closing::{conn_ended, end_ground, end_ok, lemma_accept_end, lemma_end_ground, lemma_end_transmit, timer_ground};
 #[cfg(verus_keep_ghost)]  // the graceful shutdown (RFC 9114 §5.2)
@@ -126,6 +128,8 @@ pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> boo
     &&& qs_ensures_retire_closed(old, new)
     &&& qs_h3s_only(old, new)
     &&& h3s_conn_only(old.h3s, new.h3s)
+    // The histories go on, and nothing is sent.
+    &&& quic::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
     // N7 (COORD-R3): the paths kept.
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
@@ -813,11 +817,17 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
 {
     reveal(qs_left_kept);
     let q = sat_qs_inv(c, t);
+    quic::api_spec::conn_on::lemma_on_refl(c);
     reveal(pump_step);
     lemma_ext_refl(q.log);
     crate::api_spec::qs_acts::lemma_no_rx_refl(q.log);
     crate::qsg::kp::lemma_frames_refl(c);
     tls::rfc8446_run::lemma_fed_none(t, r.tls);
+    crate::api_spec::qs_heard::lemma_by_refl(q.log, crate::api_spec::qs_heard::stashed(q), r.tls);
+    assert(crate::api_spec::qs_acts::acts_ok(q.tls.cfg, q.tls.tp, q.log));
+    assert(crate::api_spec::qs_late::late(q.tls.cfg, q.tls.tp, q.log, q.log)) by {
+        reveal(crate::api_spec::qs_late::late);
+    }
     quic::h3s_ans::lemma_talked_refl(q.h3s.emitted, q.h3s.heard);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     assert(pump_chals(q, now, r, q, q, q)) by {
@@ -894,6 +904,10 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     crate::qsg::logrx::lemma_logged_refl(old, s1, d);
     crate::qsg::kp::lemma_frames_refl(c1);
     tls::rfc8446_run::lemma_fed_none(t, r.tls);
+    quic::api_spec::conn_on::lemma_on_refl(c1);
+    crate::api_spec::qs_heard::lemma_by_refl(old.log, Some(d), r.tls);
+    crate::api_spec::qs_heard::lemma_by_refl(old.log, None, r.tls);
+    assert(crate::api_spec::qs_acts::acts_ok(old.tls.cfg, old.tls.tp, old.log));
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(receive_step);
     (old, new)
@@ -989,6 +1003,7 @@ pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
         qs_inv(r),
         qs_retire_step(r, r),
 {
+    quic::api_spec::conn_on::lemma_on_refl(c);
     sat_qs_inv(c, t)
 }
 

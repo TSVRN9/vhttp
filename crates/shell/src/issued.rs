@@ -1,7 +1,7 @@
-//! Every stateless reset token a run gives out is a random draw that no other token takes, in the same connection or in
-//! another (master clause B, `tokens_ok`, `rand_apart`; RFC 9000 §10.3.2). `Toks` says where in the history the token of each
-//! connection ID was drawn: two IDs of one unit are different draws since a connection's IDs differ, and no two units take the
-//! same pool (`draws.rs`).
+//! Every connection ID a run gives out was made of a place in a random draw that no other ID has, in the same connection or in
+//! another (master clause B, `ids_drawn_for`, `rand_apart`). `IdPlaces` says which place the ID of each number has: two IDs of one
+//! unit have different ones since a connection's IDs differ, and no two units take the same pool (`draws.rs`). Its reset token is
+//! the static key's (`theorem::tokens_sent`), so no two IDs of a run share one unless HMAC makes them equal.
 #![allow(unused_imports)]
 use vstd::imap::*;
 use vstd::prelude::*;
@@ -22,7 +22,7 @@ use crate::theorem::*;
 use crate::wrote::*;
 use quic::conn::RAND_LEN;
 #[cfg(verus_keep_ghost)]
-use quic::conn::{cids_of, packet_drawn, rand_cids};
+use quic::conn::{packet_drawn, rand_cids};
 use quic::datagram::{PathId, SpecOutPacket};
 use quic::frame::SpecFrame;
 use quic::h3s_event::AppEvent;
@@ -43,53 +43,48 @@ use quictls::drawn::{draws_of, lemma_drew, lemma_drew_none};
 
 verus! {
 
-/// For each life, by its index: how many connection IDs it issued, and where the token of each was drawn, as the event of the
+/// For each life, by its index: how many connection IDs it issued, and the place each has in the draws, as the event of the
 /// history and the offset in it.
-pub ghost struct Toks {
+pub ghost struct IdPlaces {
     pub cnt: spec_fn(int) -> nat,
     pub loc: spec_fn(int, int) -> (int, int),
 }
 
-pub open spec fn issued(tk: Toks, j: int, n: int) -> bool {
+pub open spec fn issued(tk: IdPlaces, j: int, n: int) -> bool {
     0 <= n < (tk.cnt)(j)
 }
 
-/// The draw of each token of life `j`, by the sequence number of its connection ID.
-pub open spec fn given_of(tk: Toks, j: int) -> IMap<u64, (int, int)> {
+/// The place of each connection ID of life `j`, by its sequence number.
+pub open spec fn given_of(tk: IdPlaces, j: int) -> IMap<u64, (int, int)> {
     IMap::new(|n: u64| issued(tk, j, n as int), |n: u64| (tk.loc)(j, n as int))
 }
 
-/// No two tokens of the first `m` lives were drawn at one place, and each was before rank `bound`.
-pub open spec fn toks_apart(tk: Toks, m: int, bound: int) -> bool {
+/// No two connection IDs of the first `m` lives have one place, and each is before rank `bound`.
+pub open spec fn id_places_apart(tk: IdPlaces, m: int, bound: int) -> bool {
     &&& forall|j: int, n: int| 0 <= j < m && #[trigger] issued(tk, j, n) ==> 0 <= (tk.loc)(j, n).0 && rank_of((tk.loc)(j, n)) < bound
     &&& forall|j: int, n: int, k: int, i: int|
         0 <= j < m && 0 <= k < m && #[trigger] issued(tk, j, n) && #[trigger] issued(tk, k, i) && (tk.loc)(j, n) == (tk.loc)(k, i) ==> j == k && n
             == i
 }
 
-/// The token of draw `x` was drawn at `at`.
-pub open spec fn tok_at(h: Seq<Ev>, x: Seq<u8>, at: (int, int)) -> bool {
-    x.len() == 24 && drawn_at(h, h.len() as int, Use::Token, x.subrange(8, 24), at.0, at.1)
-}
-
-/// Life `j` issued the draws `g`, each token drawn where `tk` says.
+/// Life `j` issued the connection IDs `g`, each made where `tk` says.
 #[verifier::opaque]
-pub open spec fn conn_tokens(h: Seq<Ev>, tk: Toks, j: int, g: Seq<Seq<u8>>) -> bool {
+pub open spec fn conn_ids(h: Seq<Ev>, tk: IdPlaces, j: int, g: Seq<Seq<u8>>) -> bool {
     &&& (tk.cnt)(j) == g.len()
-    &&& forall|n: int| #[trigger] issued(tk, j, n) ==> tok_at(h, g[n], (tk.loc)(j, n))
+    &&& forall|n: int| #[trigger] issued(tk, j, n) ==> id_made_at(h, g[n], (tk.loc)(j, n))
 }
 
 pub open spec fn ids_differ(q: SpecQuicServer) -> bool {
-    cids_of(draws_of(q)).no_duplicates()
+    draws_of(q).no_duplicates()
 }
 
-pub open spec fn toks_told(s: SpecServer, w: World, tk: Toks, bound: int) -> bool {
+pub open spec fn id_places_told(s: SpecServer, w: World, tk: IdPlaces, bound: int) -> bool {
     &&& 0 <= bound <= 3 * s.hist.len()
-    &&& toks_apart(tk, w.ls.len() as int, bound)
-    &&& forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> conn_tokens(s.hist, tk, w.who[c], draws_of(s.slots[c].q)) && ids_differ(
+    &&& id_places_apart(tk, w.ls.len() as int, bound)
+    &&& forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> conn_ids(s.hist, tk, w.who[c], draws_of(s.slots[c].q)) && ids_differ(
         s.slots[c].q,
     )
-    &&& forall|j: int| 0 <= j < w.ls.len() ==> (#[trigger] w.ls[j]).tokens == given_of(tk, j)
+    &&& forall|j: int| 0 <= j < w.ls.len() ==> (#[trigger] w.ls[j]).ids == given_of(tk, j)
 }
 
 // =====================================================================================================================
@@ -105,14 +100,14 @@ pub open spec fn had(old: SpecServer, d: ConnId) -> Seq<Seq<u8>> {
     }
 }
 
-/// `g` is what slot `d` had issued, and new draws, each token at an offset of its own in the part `off.1` of the
+/// `g` is what slot `d` had issued, and new IDs, each at an offset of its own in the part `off.1` of the
 /// draws in `old`'s history.
 #[verifier::opaque]
 pub open spec fn issued_more(old: SpecServer, d: ConnId, g: Seq<Seq<u8>>, off: (spec_fn(int) -> int, (int, int))) -> bool {
     let g0 = had(old, d);
     &&& g0.len() <= g.len()
     &&& forall|n: int| 0 <= n < g0.len() ==> #[trigger] g[n] == g0[n]
-    &&& forall|n: int| g0.len() <= n < g.len() ==> tok_at(old.hist, #[trigger] g[n], (off.1.0, (off.0)(n))) && rank_of(
+    &&& forall|n: int| g0.len() <= n < g.len() ==> id_made_at(old.hist, #[trigger] g[n], (off.1.0, (off.0)(n))) && rank_of(
         (off.1.0, (off.0)(n)),
     ) == rank(off.1)
     &&& forall|n: int, m: int| #![trigger g[n], g[m]] g0.len() <= n < g.len() && g0.len() <= m < g.len() && (off.0)(n) == (off.0)(m) ==> n == m
@@ -131,31 +126,11 @@ pub open spec fn unit_issued(old: SpecServer, new: SpecServer, c: Option<ConnId>
     }
 }
 
-/// The token of range `j` of a pool the turn drew was drawn, whatever IDs were redrawn.
-#[verifier::spinoff_prover]
-proof fn lemma_range_token(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>, p2: Seq<u8>, j: int)
-    requires
-        h.len() > 0 && h[0] is Start,
-        half_at(h, q, first, p),
-        drawn_pool(p2, p),
-        0 <= j < 12,
-    ensures
-        tok_at(h, p2.subrange(range_off(j), range_off(j) + 24), (q, half_off(first) + range_off(j) + 8)),
-{
-    let o = range_off(j);
-    lemma_token_kept(p2, p, j);
-    lemma_half(h, q, first, p);
-    let x = p2.subrange(o, o + 24);
-    assert(x.subrange(8, 24) =~= p2.subrange(o + 8, o + 24));
-    assert(p.subrange(o + 8, o + 24) == ev_rand(h[q]).subrange(half_off(first) + (o + 8), half_off(first) + (o + 24)));
-    assert(pool_spot(Use::Token, o + 8));
-}
-
-/// The draws `ks` have their tokens in part `at` of the draws, in the order of the ranges from offset `base` on.
+/// The IDs `ks` have their places in part `at` of the draws, in the order of the ranges from offset `base` on.
 pub open spec fn keys_at(h: Seq<Ev>, ks: Seq<Seq<u8>>, base: int, at: (int, int)) -> bool {
     &&& ks.len() <= 12
-    &&& forall|j: int| 0 <= j < ks.len() ==> tok_at(h, #[trigger] ks[j], (at.0, base + range_off(j) + 8)) && rank_of(
-        (at.0, base + range_off(j) + 8),
+    &&& forall|j: int| 0 <= j < ks.len() ==> id_made_at(h, #[trigger] ks[j], (at.0, base + range_off(j))) && rank_of(
+        (at.0, base + range_off(j)),
     ) == rank(at)
 }
 
@@ -172,10 +147,10 @@ proof fn lemma_work_keys(h: Seq<Ev>, rnd: SpecRand, at: (int, int))
     let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(h, at.0, false, p) && #[trigger] drawn_pool(p2, p) && rnd == rand_of(p2);
     let ks = qs_rand_cids(rnd);
     lemma_work_cid(p2, 0);
-    assert forall|j: int| 0 <= j < ks.len() implies tok_at(h, #[trigger] ks[j], (at.0, RAND_POOL + range_off(j) + 8)) && rank_of(
-        (at.0, RAND_POOL + range_off(j) + 8),
+    assert forall|j: int| 0 <= j < ks.len() implies id_made_at(h, #[trigger] ks[j], (at.0, RAND_POOL + range_off(j))) && rank_of(
+        (at.0, RAND_POOL + range_off(j)),
     ) == rank(at) by {
-        lemma_range_token(h, at.0, false, p, p2, j);
+        lemma_range_drawn(h, at.0, false, p, p2, j);
         lemma_work_cid(p2, j);
     }
 }
@@ -196,11 +171,11 @@ proof fn lemma_timer_keys(h: Seq<Ev>, conn: Seq<u8>, at: (int, int))
     let ks = rand_cids(conn);
     lemma_timer_cid(p2, again, 0);
     assert(RAND_LEN == 129 && RAND_POOL == 579);
-    assert forall|j: int| 0 <= j < ks.len() implies tok_at(h, #[trigger] ks[j], (at.0, o + range_off(j) + 8)) && rank_of(
-        (at.0, o + range_off(j) + 8),
+    assert forall|j: int| 0 <= j < ks.len() implies id_made_at(h, #[trigger] ks[j], (at.0, o + range_off(j))) && rank_of(
+        (at.0, o + range_off(j)),
     ) == rank(at) by {
         let r = if again { j + 4 } else { j };
-        lemma_range_token(h, at.0, true, p, p2, r);
+        lemma_range_drawn(h, at.0, true, p, p2, r);
         lemma_timer_cid(p2, again, j);
         assert(range_off(r) == o + range_off(j));
     }
@@ -223,13 +198,13 @@ proof fn lemma_issued_more(old: SpecServer, d: ConnId, q: SpecQuicServer, ks: Se
     reveal(issued_more);
     let (g0, g) = (had(old, d), draws_of(q));
     let which = |n: int| choose|j: int| 0 <= j < ks.len() && #[trigger] ks[j] == g[n];
-    let place = |n: int| base + range_off(which(n)) + 8;
+    let place = |n: int| base + range_off(which(n));
     assert forall|n: int| g0.len() <= n < g.len() implies 0 <= which(n) < ks.len() && ks[which(n)] == #[trigger] g[n] by {
         assert(ks.contains(g[n]));
         let j = choose|j: int| 0 <= j < ks.len() && ks[j] == g[n];
         assert(0 <= j < ks.len() && ks[j] == g[n]);
     }
-    assert forall|n: int| g0.len() <= n < g.len() implies tok_at(old.hist, #[trigger] g[n], (at.0, place(n))) && rank_of((at.0, place(n)))
+    assert forall|n: int| g0.len() <= n < g.len() implies id_made_at(old.hist, #[trigger] g[n], (at.0, place(n))) && rank_of((at.0, place(n)))
         == rank(at) by {
         assert(ks[which(n)] == g[n]);
     }
@@ -239,8 +214,7 @@ proof fn lemma_issued_more(old: SpecServer, d: ConnId, q: SpecQuicServer, ks: Se
         let (a, b) = (which(n), which(m));
         assert(RAND_LEN == 129);
         assert(a == b);
-        assert(cids_of(g)[n] == g[n].subrange(0, 8) && cids_of(g)[m] == g[m].subrange(0, 8));
-        assert(cids_of(g)[n] == cids_of(g)[m]);
+        assert(g[n] == g[m]);
     }
     (place, at)
 }
@@ -319,11 +293,13 @@ proof fn lemma_datagram_issued(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
             (Some(c), lemma_slot_issued(old, new, c, Seq::empty(), 0, at))
         },
         SpecRoute::NewInitial if accepted(old, d, from, now, rnd, new) => {
+            let kr = rand_keyed(rnd, old.cfg.reset_key);
+            lemma_keyed_ids(rnd, old.cfg.reset_key);
             let (c, tp, ev) = choose|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
-                new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(d, 0, now, rnd, tp, Some(new.slots[c].q), ev)
+                new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(d, 0, now, kr, tp, Some(new.slots[c].q), ev)
                     && units_frame(old, new, Some(c));
             let q = new.slots[c].q;
-            lemma_accept_state(d, 0, now, rnd, tp, q, ev);
+            lemma_accept_state(d, 0, now, kr, tp, q, ev);
             let off = lemma_issued_more(old, c, q, qs_rand_cids(rnd), RAND_POOL as int, at);
             lemma_only_issued(old, new, c, true, off);
             (Some(c), off)
@@ -405,16 +381,16 @@ proof fn lemma_sent_issues(old: SpecServer, slot: ConnId, now: u64, new: SpecSer
 // The places, one unit on
 // =====================================================================================================================
 
-pub open spec fn issued_on(old: SpecServer, new: SpecServer, w: World, w2: World, tk: Toks, off: (spec_fn(int) -> int, (int, int))) -> Toks {
-    Toks {
+pub open spec fn issued_on(old: SpecServer, new: SpecServer, w: World, w2: World, tk: IdPlaces, off: (spec_fn(int) -> int, (int, int))) -> IdPlaces {
+    IdPlaces {
         cnt: |j: int| if led(w2, j) { draws_of(new.slots[leader(w2, j)].q).len() } else { (tk.cnt)(j) },
         loc: |j: int, n: int| if j < w.ls.len() && issued(tk, j, n) { (tk.loc)(j, n) } else { (off.1.0, (off.0)(n)) },
     }
 }
 
-/// The unit `lemma_toks_step` is about.
-pub open spec fn toks_on(old: SpecServer, new: SpecServer, w: World, w2: World, tk: Toks, b: int, c: Option<ConnId>, off: (spec_fn(int) -> int, (int, int))) -> bool {
-    &&& toks_told(old, w, tk, b)
+/// The unit `lemma_id_places_step` is about.
+pub open spec fn id_places_on(old: SpecServer, new: SpecServer, w: World, w2: World, tk: IdPlaces, b: int, c: Option<ConnId>, off: (spec_fn(int) -> int, (int, int))) -> bool {
+    &&& id_places_told(old, w, tk, b)
     &&& world_ok(old, w) && world_ok(new, w2)
     &&& carried(w, w2) && w.ls.len() <= w2.ls.len()
     &&& old.hist.is_prefix_of(new.hist)
@@ -423,9 +399,9 @@ pub open spec fn toks_on(old: SpecServer, new: SpecServer, w: World, w2: World, 
 }
 
 /// What a led life had, by its slot.
-proof fn lemma_had(old: SpecServer, new: SpecServer, w: World, w2: World, tk: Toks, b: int, c: Option<ConnId>, off: (spec_fn(int) -> int, (int, int)), d: ConnId)
+proof fn lemma_had(old: SpecServer, new: SpecServer, w: World, w2: World, tk: IdPlaces, b: int, c: Option<ConnId>, off: (spec_fn(int) -> int, (int, int)), d: ConnId)
     requires
-        toks_on(old, new, w, w2, tk, b, c, off),
+        id_places_on(old, new, w, w2, tk, b, c, off),
         w2.who.contains_key(d),
     ensures
         new.slots.contains_key(d),
@@ -436,19 +412,19 @@ proof fn lemma_had(old: SpecServer, new: SpecServer, w: World, w2: World, tk: To
         c != Some(d) ==> draws_of(new.slots[d].q) == had(old, d),
 {
     lemma_leader(new, w2, d);
-    reveal(conn_tokens);
+    reveal(conn_ids);
     reveal(issued_more);
     assert(w.who.dom().contains(d) <==> old.slots.dom().contains(d));
     if w.who.contains_key(d) {
-        assert(conn_tokens(old.hist, tk, w.who[d], draws_of(old.slots[d].q)));
+        assert(conn_ids(old.hist, tk, w.who[d], draws_of(old.slots[d].q)));
     }
 }
 
-/// A token of the lives after the unit: one there was, or a new one of slot `c`.
+/// A connection ID of the lives after the unit: one there was, or a new one of slot `c`.
 #[verifier::spinoff_prover]
-proof fn lemma_issued(old: SpecServer, new: SpecServer, w: World, w2: World, tk: Toks, b: int, c: Option<ConnId>, off: (spec_fn(int) -> int, (int, int)), j: int, n: int)
+proof fn lemma_issued(old: SpecServer, new: SpecServer, w: World, w2: World, tk: IdPlaces, b: int, c: Option<ConnId>, off: (spec_fn(int) -> int, (int, int)), j: int, n: int)
     requires
-        toks_on(old, new, w, w2, tk, b, c, off),
+        id_places_on(old, new, w, w2, tk, b, c, off),
         0 <= j < w2.ls.len(),
     ensures
         ({
@@ -477,13 +453,13 @@ proof fn lemma_issued(old: SpecServer, new: SpecServer, w: World, w2: World, tk:
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_toks_apart(old: SpecServer, new: SpecServer, w: World, w2: World, tk: Toks, b: int, c: Option<ConnId>, off: (spec_fn(int) -> int, (int, int)), b2: int)
+proof fn lemma_id_places_apart(old: SpecServer, new: SpecServer, w: World, w2: World, tk: IdPlaces, b: int, c: Option<ConnId>, off: (spec_fn(int) -> int, (int, int)), b2: int)
     requires
-        toks_on(old, new, w, w2, tk, b, c, off),
+        id_places_on(old, new, w, w2, tk, b, c, off),
         b <= b2,
         c is Some ==> rank(off.1) < b2,
     ensures
-        toks_apart(issued_on(old, new, w, w2, tk, off), w2.ls.len() as int, b2),
+        id_places_apart(issued_on(old, new, w, w2, tk, off), w2.ls.len() as int, b2),
 {
     let tk2 = issued_on(old, new, w, w2, tk, off);
     let m = w2.ls.len() as int;
@@ -509,12 +485,12 @@ proof fn lemma_toks_apart(old: SpecServer, new: SpecServer, w: World, w2: World,
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_toks_slot(old: SpecServer, new: SpecServer, w: World, w2: World, tk: Toks, b: int, c: Option<ConnId>, off: (spec_fn(int) -> int, (int, int)), d: ConnId)
+proof fn lemma_id_places_slot(old: SpecServer, new: SpecServer, w: World, w2: World, tk: IdPlaces, b: int, c: Option<ConnId>, off: (spec_fn(int) -> int, (int, int)), d: ConnId)
     requires
-        toks_on(old, new, w, w2, tk, b, c, off),
+        id_places_on(old, new, w, w2, tk, b, c, off),
         w2.who.contains_key(d),
     ensures
-        conn_tokens(new.hist, issued_on(old, new, w, w2, tk, off), w2.who[d], draws_of(new.slots[d].q)),
+        conn_ids(new.hist, issued_on(old, new, w, w2, tk, off), w2.who[d], draws_of(new.slots[d].q)),
         ids_differ(new.slots[d].q),
 {
     let tk2 = issued_on(old, new, w, w2, tk, off);
@@ -524,49 +500,47 @@ proof fn lemma_toks_slot(old: SpecServer, new: SpecServer, w: World, w2: World, 
     if w.who.contains_key(d) {
         assert(ids_differ(old.slots[d].q));
     }
-    reveal(conn_tokens);
+    reveal(conn_ids);
     reveal(issued_more);
-    assert forall|n: int| #[trigger] issued(tk2, j, n) implies tok_at(new.hist, g[n], (tk2.loc)(j, n)) by {
+    assert forall|n: int| #[trigger] issued(tk2, j, n) implies id_made_at(new.hist, g[n], (tk2.loc)(j, n)) by {
         lemma_issued(old, new, w, w2, tk, b, c, off, j, n);
         let at = (tk2.loc)(j, n);
         if j < w.ls.len() && issued(tk, j, n) {
-            assert(conn_tokens(old.hist, tk, w.who[d], draws_of(old.slots[d].q)));
+            assert(conn_ids(old.hist, tk, w.who[d], draws_of(old.slots[d].q)));
             assert(g[n] == had(old, d)[n]);
         } else {
             assert(issued_more(old, d, g, off));
         }
-        assert(tok_at(old.hist, g[n], at));
-        lemma_tick_prefix(old.hist, new.hist, at.0);
-        assert(new.hist.take(old.hist.len() as int)[at.0] == new.hist[at.0]);
+        lemma_made_later(old.hist, new.hist, g[n], at);
     }
 }
 
-/// One unit: the places of the tokens after it.
+/// One unit: the places of the IDs after it.
 #[verifier::spinoff_prover]
-pub proof fn lemma_toks_step(old: SpecServer, new: SpecServer, w: World, w2: World, tk: Toks, b: int, c: Option<ConnId>, off: (spec_fn(int) -> int, (int, int)), b2: int)
-    -> (tk2: Toks)
+pub proof fn lemma_id_places_step(old: SpecServer, new: SpecServer, w: World, w2: World, tk: IdPlaces, b: int, c: Option<ConnId>, off: (spec_fn(int) -> int, (int, int)), b2: int)
+    -> (tk2: IdPlaces)
     requires
-        toks_on(old, new, w, w2, tk, b, c, off),
+        id_places_on(old, new, w, w2, tk, b, c, off),
         b <= b2 <= 3 * new.hist.len(),
         c is Some ==> rank(off.1) < b2,
     ensures
-        toks_apart(tk2, w2.ls.len() as int, b2),
-        forall|d: ConnId| #[trigger] w2.who.contains_key(d) ==> conn_tokens(new.hist, tk2, w2.who[d], draws_of(new.slots[d].q)) && ids_differ(
+        id_places_apart(tk2, w2.ls.len() as int, b2),
+        forall|d: ConnId| #[trigger] w2.who.contains_key(d) ==> conn_ids(new.hist, tk2, w2.who[d], draws_of(new.slots[d].q)) && ids_differ(
             new.slots[d].q,
         ),
-        forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).tokens.submap_of(given_of(tk2, j)),
+        forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).ids.submap_of(given_of(tk2, j)),
 {
     let tk2 = issued_on(old, new, w, w2, tk, off);
-    lemma_toks_apart(old, new, w, w2, tk, b, c, off, b2);
-    assert forall|d: ConnId| #[trigger] w2.who.contains_key(d) implies conn_tokens(new.hist, tk2, w2.who[d], draws_of(new.slots[d].q))
+    lemma_id_places_apart(old, new, w, w2, tk, b, c, off, b2);
+    assert forall|d: ConnId| #[trigger] w2.who.contains_key(d) implies conn_ids(new.hist, tk2, w2.who[d], draws_of(new.slots[d].q))
         && ids_differ(new.slots[d].q) by {
-        lemma_toks_slot(old, new, w, w2, tk, b, c, off, d);
+        lemma_id_places_slot(old, new, w, w2, tk, b, c, off, d);
     }
-    assert forall|j: int| 0 <= j < w2.ls.len() implies (#[trigger] w2.ls[j]).tokens.submap_of(given_of(tk2, j)) by {
+    assert forall|j: int| 0 <= j < w2.ls.len() implies (#[trigger] w2.ls[j]).ids.submap_of(given_of(tk2, j)) by {
         let g = given_of(tk2, j);
-        assert forall|n: u64| #[trigger] w2.ls[j].tokens.dom().contains(n) implies g.dom().contains(n) && w2.ls[j].tokens[n] == g[n] by {
+        assert forall|n: u64| #[trigger] w2.ls[j].ids.dom().contains(n) implies g.dom().contains(n) && w2.ls[j].ids[n] == g[n] by {
             assert(j < w.ls.len());
-            assert(w.ls[j].tokens == given_of(tk, j));
+            assert(w.ls[j].ids == given_of(tk, j));
             lemma_issued(old, new, w, w2, tk, b, c, off, j, n as int);
         }
     }
@@ -577,50 +551,50 @@ pub proof fn lemma_toks_step(old: SpecServer, new: SpecServer, w: World, w2: Wor
 // What the lives sent
 // =====================================================================================================================
 
-/// The tokens packet `p` gives are the draws `l.tokens` has for them.
-pub open spec fn toks_fresh(h: Seq<Ev>, l: Life, p: SpecOutPacket) -> bool {
+/// The connection IDs packet `p` gives were made where `l.ids` says.
+pub open spec fn ids_placed_in(h: Seq<Ev>, l: Life, p: SpecOutPacket) -> bool {
     forall|i: int|
-        0 <= i < p.frames.len() ==> (#[trigger] p.frames[i] matches SpecFrame::NewConnectionId { seq, reset_token, .. } ==> l.tokens.dom().contains(
+        0 <= i < p.frames.len() ==> (#[trigger] p.frames[i] matches SpecFrame::NewConnectionId { seq, cid, .. } ==> l.ids.dom().contains(
             seq,
-        ) && drawn_at(h, h.len() as int, Use::Token, reset_token, l.tokens[seq].0, l.tokens[seq].1))
+        ) && id_made_at(h, cid, l.ids[seq]))
 }
 
-pub open spec fn toks_in(h: Seq<Ev>, l: Life) -> bool {
+pub open spec fn ids_placed(h: Seq<Ev>, l: Life) -> bool {
     forall|i: int|
         0 <= i < l.acts.len() ==> (#[trigger] l.acts[i] matches Act::Sent { ps, .. } ==> forall|k: int|
-            0 <= k < ps.len() ==> toks_fresh(h, l, #[trigger] ps[k]))
+            0 <= k < ps.len() ==> ids_placed_in(h, l, #[trigger] ps[k]))
 }
 
-/// No draw is the token of two connection IDs, of one life or of two (`tokens_ok`, `rand_apart`).
-pub open spec fn tokens_apart(ls: Seq<Life>) -> bool {
-    forall|j: int, k: int, m: u64, n: u64| #![trigger ls[j].tokens.dom().contains(m), ls[k].tokens.dom().contains(n)]
-        0 <= j < ls.len() && 0 <= k < ls.len() && ls[j].tokens.dom().contains(m) && ls[k].tokens.dom().contains(n) && (j != k || m != n)
-            ==> ls[j].tokens[m] != ls[k].tokens[n]
+/// No place of a draw is two connection IDs', of one life or of two (`ids_drawn_for`, `rand_apart`).
+pub open spec fn ranges_apart(ls: Seq<Life>) -> bool {
+    forall|j: int, k: int, m: u64, n: u64| #![trigger ls[j].ids.dom().contains(m), ls[k].ids.dom().contains(n)]
+        0 <= j < ls.len() && 0 <= k < ls.len() && ls[j].ids.dom().contains(m) && ls[k].ids.dom().contains(n) && (j != k || m != n)
+            ==> ls[j].ids[m] != ls[k].ids[n]
 }
 
-pub proof fn lemma_tokens_apart(s: SpecServer, w: World, tk: Toks, b: int)
+pub proof fn lemma_ranges_apart(s: SpecServer, w: World, tk: IdPlaces, b: int)
     requires
-        toks_told(s, w, tk, b),
+        id_places_told(s, w, tk, b),
     ensures
-        tokens_apart(w.ls),
+        ranges_apart(w.ls),
 {
     let ls = w.ls;
-    assert forall|j: int, k: int, m: u64, n: u64| #![trigger ls[j].tokens.dom().contains(m), ls[k].tokens.dom().contains(n)]
-        0 <= j < ls.len() && 0 <= k < ls.len() && ls[j].tokens.dom().contains(m) && ls[k].tokens.dom().contains(n) && (j != k || m != n) implies ls[j].tokens[m]
-        != ls[k].tokens[n] by {
-        assert(ls[j].tokens == given_of(tk, j) && ls[k].tokens == given_of(tk, k));
+    assert forall|j: int, k: int, m: u64, n: u64| #![trigger ls[j].ids.dom().contains(m), ls[k].ids.dom().contains(n)]
+        0 <= j < ls.len() && 0 <= k < ls.len() && ls[j].ids.dom().contains(m) && ls[k].ids.dom().contains(n) && (j != k || m != n) implies ls[j].ids[m]
+        != ls[k].ids[n] by {
+        assert(ls[j].ids == given_of(tk, j) && ls[k].ids == given_of(tk, k));
         assert(issued(tk, j, m as int) && issued(tk, k, n as int));
     }
 }
 
-/// The lives after one unit: every token they sent is a draw of `l.tokens`.
+/// The lives after one unit: every connection ID they sent has its place in `l.ids`.
 #[verifier::spinoff_prover]
-pub proof fn lemma_unit_toks(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, f: World, tk: Toks, b: int)
+pub proof fn lemma_unit_id_places(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, f: World, tk: IdPlaces, b: int)
     requires
         slots_drawn(old),
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
-        forall|j: int| 0 <= j < w.ls.len() ==> toks_in(old.hist, #[trigger] w.ls[j]),
+        forall|j: int| 0 <= j < w.ls.len() ==> ids_placed(old.hist, #[trigger] w.ls[j]),
         world_ok(new, f),
         grows(w.ls, f.ls),
         f.who == w2.who,
@@ -628,27 +602,27 @@ pub proof fn lemma_unit_toks(old: SpecServer, u: Unit, new: SpecServer, w: World
         forall|j: int| 0 <= j < f.ls.len() ==> (#[trigger] f.ls[j]).acts == w2.ls[j].acts,
         sends_new(old, new, w, w2),
         u is Transmit || logs_same(old, new),
-        toks_told(new, f, tk, b),
+        id_places_told(new, f, tk, b),
     ensures
-        forall|j: int| 0 <= j < f.ls.len() ==> toks_in(new.hist, #[trigger] f.ls[j]),
+        forall|j: int| 0 <= j < f.ls.len() ==> ids_placed(new.hist, #[trigger] f.ls[j]),
 {
-    assert forall|j: int| 0 <= j < f.ls.len() implies toks_in(new.hist, #[trigger] f.ls[j]) by {
+    assert forall|j: int| 0 <= j < f.ls.len() implies ids_placed(new.hist, #[trigger] f.ls[j]) by {
         assert(f.ls[j].acts == w2.ls[j].acts);
         assert forall|i: int| 0 <= i < f.ls[j].acts.len() implies (#[trigger] f.ls[j].acts[i] matches Act::Sent { ps, .. } ==> forall|k: int|
-            0 <= k < ps.len() ==> toks_fresh(new.hist, f.ls[j], #[trigger] ps[k])) by {
+            0 <= k < ps.len() ==> ids_placed_in(new.hist, f.ls[j], #[trigger] ps[k])) by {
             if let Act::Sent { at, ps, .. } = f.ls[j].acts[i] {
                 assert(w2.ls[j].acts[i] == f.ls[j].acts[i]);
-                assert forall|k: int| 0 <= k < ps.len() implies toks_fresh(new.hist, f.ls[j], #[trigger] ps[k]) by {
+                assert forall|k: int| 0 <= k < ps.len() implies ids_placed_in(new.hist, f.ls[j], #[trigger] ps[k]) by {
                     if j < w.ls.len() && i < w.ls[j].acts.len() {
                         assert(life_grows(w.ls[j], f.ls[j]));
                         assert(w.ls[j].acts[i] == f.ls[j].acts.take(w.ls[j].acts.len() as int)[i]);
-                        assert(toks_in(old.hist, w.ls[j]));
-                        lemma_toks_later(old.hist, new.hist, w.ls[j], f.ls[j], ps[k]);
+                        assert(ids_placed(old.hist, w.ls[j]));
+                        lemma_id_places_later(old.hist, new.hist, w.ls[j], f.ls[j], ps[k]);
                     } else {
                         let (c, m) = choose|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, at, ps) && w2.who.contains_key(c) && w2.who[c]
                             == j;
                         assert(logged_since(old, new, c, m, at, ps));
-                        lemma_transmit_toks(old, u, new, f, tk, b, c, m, k);
+                        lemma_transmit_ids(old, u, new, f, tk, b, c, m, k);
                     }
                 }
             }
@@ -656,31 +630,43 @@ pub proof fn lemma_unit_toks(old: SpecServer, u: Unit, new: SpecServer, w: World
     }
 }
 
-/// A packet sent before, over a longer history and a life with more tokens.
-proof fn lemma_toks_later(h: Seq<Ev>, h2: Seq<Ev>, l: Life, m: Life, p: SpecOutPacket)
+/// An ID made in `h` was made in a longer history.
+proof fn lemma_made_later(h: Seq<Ev>, h2: Seq<Ev>, c: Seq<u8>, x: (int, int))
     requires
-        toks_fresh(h, l, p),
+        id_made_at(h, c, x),
         h.is_prefix_of(h2),
-        l.tokens.submap_of(m.tokens),
     ensures
-        toks_fresh(h2, m, p),
+        id_made_at(h2, c, x),
 {
-    assert forall|i: int| 0 <= i < p.frames.len() implies (#[trigger] p.frames[i] matches SpecFrame::NewConnectionId { seq, reset_token, .. }
-        ==> m.tokens.dom().contains(seq) && drawn_at(h2, h2.len() as int, Use::Token, reset_token, m.tokens[seq].0, m.tokens[seq].1)) by {
-        if let SpecFrame::NewConnectionId { seq, reset_token, .. } = p.frames[i] {
-            assert(l.tokens.dom().contains(seq));
-            assert(l.tokens.contains_pair(seq, l.tokens[seq]));
-            assert(m.tokens.contains_pair(seq, l.tokens[seq]));
-            let q = l.tokens[seq].0;
-            lemma_tick_prefix(h, h2, q);
-            assert(h2.take(h.len() as int)[q] == h2[q]);
+    let o = choose|o: int| #[trigger] drawn_at(h, h.len() as int, Use::Id, c, x.0, o);
+    lemma_tick_prefix(h, h2, x.0);
+    assert(h2.take(h.len() as int)[x.0] == h2[x.0]);
+    assert(drawn_at(h2, h2.len() as int, Use::Id, c, x.0, o));
+}
+
+/// A packet sent before, over a longer history and a life with more IDs.
+proof fn lemma_id_places_later(h: Seq<Ev>, h2: Seq<Ev>, l: Life, m: Life, p: SpecOutPacket)
+    requires
+        ids_placed_in(h, l, p),
+        h.is_prefix_of(h2),
+        l.ids.submap_of(m.ids),
+    ensures
+        ids_placed_in(h2, m, p),
+{
+    assert forall|i: int| 0 <= i < p.frames.len() implies (#[trigger] p.frames[i] matches SpecFrame::NewConnectionId { seq, cid, .. }
+        ==> m.ids.dom().contains(seq) && id_made_at(h2, cid, m.ids[seq])) by {
+        if let SpecFrame::NewConnectionId { seq, cid, .. } = p.frames[i] {
+            assert(l.ids.dom().contains(seq));
+            assert(l.ids.contains_pair(seq, l.ids[seq]));
+            assert(m.ids.contains_pair(seq, l.ids[seq]));
+            lemma_made_later(h, h2, cid, l.ids[seq]);
         }
     }
 }
 
 /// A packet a transmit unit sent.
 #[verifier::spinoff_prover]
-proof fn lemma_transmit_toks(old: SpecServer, u: Unit, new: SpecServer, f: World, tk: Toks, b: int, c: ConnId, m: int, k: int)
+proof fn lemma_transmit_ids(old: SpecServer, u: Unit, new: SpecServer, f: World, tk: IdPlaces, b: int, c: ConnId, m: int, k: int)
     requires
         slots_drawn(old),
         unit_ok(old, u, new),
@@ -691,9 +677,9 @@ proof fn lemma_transmit_toks(old: SpecServer, u: Unit, new: SpecServer, f: World
         0 <= k < sent_log(new.slots[c].q)[m].len(),
         world_ok(new, f),
         f.who.contains_key(c),
-        toks_told(new, f, tk, b),
+        id_places_told(new, f, tk, b),
     ensures
-        toks_fresh(new.hist, f.ls[f.who[c]], sent_log(new.slots[c].q)[m][k]),
+        ids_placed_in(new.hist, f.ls[f.who[c]], sent_log(new.slots[c].q)[m][k]),
 {
     if let Unit::Transmit { slot, now } = u {
         assert(units_frame(old, new, Some(slot)));
@@ -703,16 +689,15 @@ proof fn lemma_transmit_toks(old: SpecServer, u: Unit, new: SpecServer, f: World
         let (p, j, g) = (sent_log(new.slots[c].q)[m][k], f.who[c], draws_of(new.slots[c].q));
         let l = f.ls[j];
         assert(packet_drawn(g, p));
-        assert(conn_tokens(new.hist, tk, j, g));
-        assert(l.tokens == given_of(tk, j));
-        reveal(conn_tokens);
-        assert forall|i: int| 0 <= i < p.frames.len() implies (#[trigger] p.frames[i] matches SpecFrame::NewConnectionId { seq, reset_token, .. }
-            ==> l.tokens.dom().contains(seq) && drawn_at(new.hist, new.hist.len() as int, Use::Token, reset_token, l.tokens[seq].0, l.tokens[seq].1)) by {
-            if let SpecFrame::NewConnectionId { seq, cid, reset_token, .. } = p.frames[i] {
+        assert(conn_ids(new.hist, tk, j, g));
+        assert(l.ids == given_of(tk, j));
+        reveal(conn_ids);
+        assert forall|i: int| 0 <= i < p.frames.len() implies (#[trigger] p.frames[i] matches SpecFrame::NewConnectionId { seq, cid, .. }
+            ==> l.ids.dom().contains(seq) && id_made_at(new.hist, cid, l.ids[seq])) by {
+            if let SpecFrame::NewConnectionId { seq, cid, .. } = p.frames[i] {
                 assert(quic::conn::frame_drawn(g, p.frames[i]));
                 assert(issued(tk, j, seq as int));
-                assert(tok_at(new.hist, g[seq as int], (tk.loc)(j, seq as int)));
-                assert(g[seq as int].subrange(8, 24) =~= reset_token);
+                assert(id_made_at(new.hist, g[seq as int], (tk.loc)(j, seq as int)));
             }
         }
     }

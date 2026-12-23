@@ -11,6 +11,7 @@ use crate::api_spec::qs_acts::*;
 use crate::api_spec::qs_gen::*;
 use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
+use crate::api_spec::qs_late::*;
 use crate::api_spec::qs_link::*;
 use crate::api_spec::qs_taken::*;
 use crate::api_spec::qs_tls::*;
@@ -84,7 +85,7 @@ pub proof fn lemma_quiet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
         let b = n.log.drop_last();
         let m = SpecQuicServer { log: b, ..o };
         assert(rx_ext(o.log, b, d)) by {
-            assert forall|i: int| o.log.len() <= i < b.len() implies rx_from(#[trigger] b[i], d) by {
+            assert forall|i: int| o.log.len() <= i < b.len() implies rx_from(#[trigger] b[i], d) && seen_from(b[i], o.log.len()) by {
                 assert(b[i] == n.log[i]);
             }
         }
@@ -109,6 +110,31 @@ proof fn lemma_rx_took(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps:
         ==> c1.v_dgram_took(c0, path, ps, took))
 }
 
+/// `ks` are 1-RTT keys, and no other's.
+pub open spec fn app_alone(ks: Seq<Option<SpecKeyPair>>) -> bool {
+    ks[0] is None && ks[1] is None
+}
+
+/// The entries of 1-RTT packets.
+proof fn lemma_run_app(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> ps[i].kind is OneRtt,
+    ensures
+        only_app(a, got_run(cfg, tp, a, d, ps, took)),
+        got_run(cfg, tp, a, d, ps, took).len() >= a.len(),
+    decreases took.len(),
+{
+    reveal(only_app);
+    if took.len() > 0 {
+        let t = took.drop_last();
+        assert forall|i: int| 0 <= i < t.len() && #[trigger] t[i] implies ps[i].kind is OneRtt by {
+            assert(took[i]);
+        }
+        lemma_run_app(cfg, tp, a, d, ps, t);
+        assert(took.last() == took[took.len() - 1]);
+    }
+}
+
 /// The packets processed, entered.
 #[verifier::spinoff_prover]
 proof fn lemma_enter_gots(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
@@ -126,6 +152,7 @@ proof fn lemma_enter_gots(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         gots_of(v.log, b, d),
         forall|k: PacketKind, pn: u64| #[trigger] was_got(b, k, pn) <==> was_got(v.log, k, pn) || took_pn(ps, took, k, pn),
         forall|k: PacketKind| #[trigger] got_crypto(b, k) == got_crypto(v.log, k) + taken_crypto(ps, took, k),
+        app_alone(ks) ==> only_app(v.log, b),
 {
     let c0 = v.h3s.conn;
     lemma_unfold_v_dgram_in(c1, c0, ps, took, e);
@@ -140,6 +167,14 @@ proof fn lemma_enter_gots(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         lemma_takes(v, ks, d, ps[i]);
     }
     lemma_took_run(v.tls.cfg, v.tls.tp, v.log, d, ps, took);
+    if app_alone(ks) {
+        assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] implies ps[i].kind is OneRtt by {
+            assert(opened_in(d, ks, v.kp, largest3(c0), ps[i])) by {
+                reveal(walk_ok);
+            }
+        }
+        lemma_run_app(v.tls.cfg, v.tls.tp, v.log, d, ps, took);
+    }
     got_run(v.tls.cfg, v.tls.tp, v.log, d, ps, took)
 }
 
@@ -157,6 +192,7 @@ proof fn lemma_rx_push(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, e: TlsCall)
     requires
         rx_ext(a, b, d),
         rx_from(e, d),
+        seen_from(e, a.len()),
     ensures
         rx_ext(a, b.push(e), d),
 {
@@ -164,7 +200,7 @@ proof fn lemma_rx_push(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, e: TlsCall)
     lemma_ext_push(b, e);
     lemma_ext_trans(a, b, b.push(e));
     let c = b.push(e);
-    assert forall|i: int| a.len() <= i < c.len() implies rx_from(#[trigger] c[i], d) by {
+    assert forall|i: int| a.len() <= i < c.len() implies rx_from(#[trigger] c[i], d) && seen_from(c[i], a.len()) by {
         if i < b.len() {
             assert(c[i] == b[i]);
         }
@@ -261,6 +297,7 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         rx_ext(v.log, b, d),
         taken_same(c1, b),
         reason_in(v.h3s.conn.v_out_log(), v.log, b, code),
+        app_alone(ks) && only_app(v.log, g) ==> only_app(v.log, b),
 {
     hide(rx_from);
     let (cfg, tp, a, c0) = (v.tls.cfg, v.tls.tp, v.log, v.h3s.conn);
@@ -278,7 +315,7 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
     }
     lemma_bad_later(cfg, tp, a, g, d, code, h);
     let x = bad_entry(cfg, tp, a, d, code, h);
-    assert(rx_from(x, d)) by {
+    assert(rx_from(x, d) && seen_from(x, a.len())) by {
         reveal(rx_from);
     }
     lemma_acts_push(cfg, tp, g, x);
@@ -292,6 +329,11 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         reveal(log_ext);
     }
     assert(closes_for(c0.v_out_log(), b[g.len() as int], code));
+    if app_alone(ks) && only_app(a, g) {
+        reveal(only_app);
+        assert(h.kind is OneRtt);
+        assert forall|i: int| a.len() <= i < g.len() implies g[i] == #[trigger] b[i] by {}
+    }
     b
 }
 
@@ -312,6 +354,7 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         rx_ext(v.log, b, d),
         taken_same(c1, b),
         c1.v_phase_spec() is Closing ==> (c1.v_close_spec() matches Some((app, c, _)) && !app && reason_in(v.h3s.conn.v_out_log(), v.log, b, c)),
+        app_alone(ks) ==> only_app(v.log, b),
 {
     hide(conn_step_on_datagram);
     hide(got_run);
@@ -375,6 +418,7 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
         conn_step_on_datagram(v.h3s.conn, c1, path, len, ps, e, now, rand),
     ensures
         logs(v, c1, b, d),
+        app_alone(ks) ==> only_app(v.log, b),
 {
     hide(conn_step_on_datagram);
     hide(qsg_core_ok);
@@ -392,6 +436,7 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
             lemma_kept_told(c1, v.h3s.conn, None, g);
         }
         lemma_logs_none(v, c1, d);
+        lemma_app_refl(v.log);
         v.log
     }
 }
@@ -509,12 +554,14 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
         h3s_step_refeed_kp(v.h3s, v.keys, v.kp, v.failed_lh, nn, d, path, now, rand, m.h3s, m.kp, m.failed_lh),
     ensures
         logs(v, m.h3s.conn, b, d),
+        only_app(v.log, b),
 {
     hide(conn_step_on_datagram);
     hide(qsg_core_ok);
     let (c0, n) = (v.h3s.conn, m.h3s.conn);
     if n == c0 {
         lemma_logs_none(v, n, d);
+        lemma_app_refl(v.log);
         v.log
     } else {
         let (ps, e) = lemma_refeed_walk(v, nn, d, path, now, rand, m);

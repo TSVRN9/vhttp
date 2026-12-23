@@ -3,6 +3,10 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::heard::*;
+#[cfg(verus_keep_ghost)]
+use crate::heard_fold::{lemma_norm_len, lemma_norm_take};
+#[cfg(verus_keep_ghost)]
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
@@ -14,6 +18,10 @@ use quic::datagram::{SpecOutPacket, SpecPlain};
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quictls::glue::TlsCall;
+#[cfg(verus_keep_ghost)]
+use tls::config::SpecCertChain;
 
 verus! {
 
@@ -71,6 +79,33 @@ pub proof fn lemma_replay_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     ensures
         !opened_ok(h, cfg, l, a, at, off, gen, seen, p),
 {
+}
+
+/// A packet that is all `acts_heard` asks, but went to an ID not ours, came in a small datagram or under keys too old (`taken_rest`).
+pub proof fn lemma_taken_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain, code: u64)
+    requires
+        !taken_rest(h, l, a, at, gen, p),
+    ensures
+        !opened_ok(h, cfg, l, a, at, off, gen, seen, p),
+        !refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
+{
+    lemma_heard_rest(h, cfg, l, a, at, off, gen, seen, p, code);
+}
+
+/// A life with fewer packets and calls of TLS than its connection logged is no account of it, up to any act (`conn_told`).
+pub proof fn lemma_hidden_packet_rejects(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, log: Seq<TlsCall>, n: int)
+    requires
+        0 <= n <= l.acts.len(),
+        count(raw(h, l.acts)) < count(log),
+    ensures
+        !told_by(h, chains, crate::outs::upto(l, n), log),
+{
+    reveal(told_by);
+    let x = raw(h, l.acts);
+    assert(raw(h, l.acts.take(n)) =~= x.take(n));
+    lemma_norm_take(x, n);
+    lemma_norm_len(x.take(n));
+    lemma_norm_len(log);
 }
 
 /// A packet number is used twice in a space (RFC 9000 §12.3), so a nonce is (RFC 9001 §5.3): what MC-19 allowed.

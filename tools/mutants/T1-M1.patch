@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index f3691ffe5..c828acf7a 100644
+index 96dcc1473..8f6a6435d 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -485,7 +485,7 @@ impl Connection {
-         if now > self.now {
-             self.now = now;
-         }
--        self.close_internal(CRYPTO_ERROR_BASE + alert as u64);
-+        self.close_internal(alert as u64);
+@@ -483,7 +483,7 @@ impl Connection {
+             final(self).crypto_kept(*old(self)),
+             final(self).streams is None,
+     {
+-        self.close_at(CRYPTO_ERROR_BASE + alert as u64, now);
++        self.close_at(alert as u64, now);
      }
  
      /// Issues CIDs up to the peer's limit, trying each CID slice of `rand` once.

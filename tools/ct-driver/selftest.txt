@@ -160,6 +160,11 @@ quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403
 # ct_eq_token test in crates/quic/src/route/mod.rs
 quic::route::ct_eq_token 00112233445566778899aabbccddeeff 00112233445566778899aabbccddeeff => true
 quic::route::ct_eq_token 00112233445566778899aabbccddeeff 00112233445566778899aabbccddeefe => false
+# the reset token of a connection ID and the resets that carry it: a 22-byte short header datagram gets 21 bytes, a long
+# header none (reset_answer, reset_not_sent in crates/quic/tests/stateless.rs)
+quic::stateless::reset_token 000102030405060708090a0b0c0d0e0f c102030405060708 => (32f8460da52a20fb475c4a4aa27ac979,())
+quic::stateless::ResetKey::answer #0(000102030405060708090a0b0c0d0e0f) 55c10203040506070855555555555555555555555555 a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9ba => (Some(60a1a2a3a432f8460da52a20fb475c4a4aa27ac979),())
+quic::stateless::ResetKey::answer #0(000102030405060708090a0b0c0d0e0f) c0c10203040506070855555555555555555555555555 a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9ba => (None,())
 # mac_eq (private): equal, last byte and first byte one bit different, by hand from its ensures r == (a@ == b@), and the
 # mac_eq test in crates/quic/src/admission.rs
 quic::admission::mac_eq 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f => true

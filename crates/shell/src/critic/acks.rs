@@ -37,7 +37,7 @@ pub proof fn lemma_ack_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 pub proof fn lemma_padding_past_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         ps.len() > 0 && ps[0].padding > 0,
-        flight_bytes(h, cfg, l, a, ev_peer(h[at])) + ev_data(h[at]).len() > cc(h, a, ev_peer(h[at])).cwnd,
+        flight_bytes(h, cfg, l, a, ev_peer(h[at])) + ps_flight(ps) > cc(h, a, ev_peer(h[at])).cwnd,
         probes(h, a) == 0,
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),

@@ -62,6 +62,7 @@ quic::sat_H3ServerApi	satisfiability witness (design §7.3) for H3ServerApi's re
 quic::sat_RouteApi	satisfiability witness (design §7.3) for RouteApi's relations: nothing calls a witness
 quic::theorem_recv_frame_order_free	theorem for review (RFC 9000 §2.2): what a stream receives does not depend on the order or duplication of its frames, deliveries included; the only statement of it for the frame path
 quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for STREAM-only traces, where "Data Recvd" alone is order-free too (false once deliveries interleave)
+quic::theorem_conn_life	theorem for review (RFC 9000 s8, s12.3; RFC 9002 s2, s5, s6, s7): every connection's loss recovery and paths kept to the RFCs over its whole life; it applies ld_thm's, ld_fold's, ld_heard's and path_run's theorems to conn_inv, and nothing composes with it
 quic::lemma_crypto_allowed_err_held	rule 5 witness (CMEM-R2b): a refusal the held_after disjunct of crypto_allowed_err allows is reachable; no caller by design
 quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
 quic::api::p10a::AdmissionApi::lemma_wf	the interface's fact for its client, which is not there yet: the Retry key is 32 bytes; the shell's fill (10a) is its first caller
@@ -69,7 +70,6 @@ quic::admission::<RetryKey as AdmissionApi>::lemma_wf	the implementation of Admi
 quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
 quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
 quictls::lemma_close_dgram	theorem for review (rule 6, RFC 9000 §10.2.3): every datagram transmit returns while Closing is the recorded close, sealed; the QuicServerApi-level claim, no caller by design
-quictls::lemma_close_kept	theorem for review (rule 6, RFC 9000 §10.2): no QuicServerApi call reopens a connection or changes its recorded close; with lemma_close_dgram, no caller by design
 shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
 shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable from every budget its requires admits (design s7.3), no caller by design
 shell::sat_Units	spec sanity witness: Units' methods are satisfiable (design s7.3; timer and pump from QuicServerApi's slot steps), no caller by design

@@ -1120,6 +1120,67 @@ pub proof fn lemma_woven_new(v: SpecServer, next: bool, run: Seq<SpecServer>, un
     assert(woven_at(run_new(v, next), run, units, seq![run.len() - 1]));
 }
 
+/// The stretches of a schedule's turns, and the new one's.
+#[verifier::spinoff_prover]
+proof fn lemma_woven_stretch(r: Run, q: Run, run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, t: Turn, at0: Seq<int>)
+    requires
+        woven_at(r, run0, units0, at0),
+        ran(run0, units0, run, units, Some(t)),
+        q.ts == r.ts.push(t),
+    ensures
+        ({
+            let at = at0.push(run.len() - 1);
+            forall|k: int| 0 <= k < q.ts.len() ==> stretch(run, units, at[k], at[k + 1], Some(#[trigger] q.ts[k]))
+        }),
+{
+    reveal(ran);
+    let at = at0.push(run.len() - 1);
+    assert forall|i: int| 0 <= i < run0.len() implies #[trigger] run[i] == run0[i] by {
+        assert(run.take(run0.len() as int)[i] == run[i]);
+    }
+    assert forall|i: int| 0 <= i < units0.len() implies #[trigger] units[i] == units0[i] by {
+        assert(units.take(units0.len() as int)[i] == units[i]);
+    }
+    assert forall|k: int| 0 <= k < q.ts.len() implies stretch(run, units, at[k], at[k + 1], Some(#[trigger] q.ts[k])) by {
+        if k < r.ts.len() {
+            assert(q.ts[k] == r.ts[k]);
+            assert(at[k] == at0[k] && at[k + 1] == at0[k + 1] && at0[k + 1] <= at0[at0.len() - 1]);
+            lemma_stretch_same(run0, units0, run, units, at[k], at[k + 1], Some(r.ts[k]));
+        } else {
+            assert(at[k] == run0.len() - 1);
+        }
+    }
+}
+
+/// No output is left behind at the views of a schedule, in a longer run.
+#[verifier::spinoff_prover]
+proof fn lemma_woven_flushed(r: Run, run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, at0: Seq<int>)
+    requires
+        woven_at(r, run0, units0, at0),
+        run0.len() == units0.len() + 1 && run.len() == units.len() + 1 && run0.len() <= run.len(),
+        run.take(run0.len() as int) == run0 && units.take(units0.len() as int) == units0,
+        flushed(run, units, run.len() - 1),
+    ensures
+        ({
+            let at = at0.push(run.len() - 1);
+            forall|k: int| 0 <= k < at.len() ==> flushed(run, units, #[trigger] at[k])
+        }),
+{
+    let at = at0.push(run.len() - 1);
+    assert forall|i: int| 0 <= i < run0.len() implies #[trigger] run[i] == run0[i] by {
+        assert(run.take(run0.len() as int)[i] == run[i]);
+    }
+    assert forall|i: int| 0 <= i < units0.len() implies #[trigger] units[i] == units0[i] by {
+        assert(units.take(units0.len() as int)[i] == units[i]);
+    }
+    assert forall|k: int| 0 <= k < at.len() implies flushed(run, units, #[trigger] at[k]) by {
+        if k < at0.len() {
+            assert(at[k] == at0[k]);
+            lemma_flushed_prefix(run0, units0, run, units, at0[k]);
+        }
+    }
+}
+
 /// One more step of the schedule, over a longer run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_woven_push(
@@ -1161,21 +1222,8 @@ pub proof fn lemma_woven_push(
             assert(at[k] == at0[k]);
         }
     }
-    assert forall|k: int| 0 <= k < q.ts.len() implies stretch(run, units, at[k], at[k + 1], Some(#[trigger] q.ts[k])) by {
-        if k < r.ts.len() {
-            assert(q.ts[k] == r.ts[k]);
-            assert(at[k] == at0[k] && at[k + 1] == at0[k + 1] && at0[k + 1] <= at0[at0.len() - 1]);
-            lemma_stretch_same(run0, units0, run, units, at[k], at[k + 1], Some(r.ts[k]));
-        } else {
-            assert(at[k] == run0.len() - 1);
-        }
-    }
-    assert forall|k: int| 0 <= k < at.len() implies flushed(run, units, #[trigger] at[k]) by {
-        if k < at0.len() {
-            assert(at[k] == at0[k]);
-            lemma_flushed_prefix(run0, units0, run, units, at0[k]);
-        }
-    }
+    lemma_woven_stretch(r, q, run0, units0, run, units, t, at0);
+    lemma_woven_flushed(r, run0, units0, run, units, at0);
     assert(woven_at(q, run, units, at));
 }
 

@@ -555,6 +555,53 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.transmit_run(now, Tracked(b))
     }
 
+    /// `on_timeout`'s last step: the key phase's timer (RFC 9001 §6.5).
+    fn kp_timeout(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= quic::api::cost::x_conn(0),
+        ensures
+            final(self).wf(),
+            final(self).view() == (SpecQuicServer { kp: final(self).view().kp, ..old(self).view() }),
+            final(self).view().kp == (if old(self).view().kp is Some {
+                Some(kp_timeout_next(old(self).view().kp->Some_0, now))
+            } else {
+                None
+            }),
+            quic::conn::later(qs_kp_deadline(final(self).view()), now),
+            old(b).n() - final(b).n() <= quic::api::cost::x_conn(0),
+    {
+        let ghost v1 = self.view();
+        proof {
+            self.s.lemma_wf();
+        }
+        match self.kp.take() {
+            Some(mut k) => {
+                let ghost k0 = k.view();
+                proof {
+                    k.lemma_wf();
+                }
+                k.on_timeout(now, Tracked(b));
+                proof {
+                    k.lemma_wf();
+                    lemma_kp_timeout_next(k0, k.view(), now);
+                }
+                self.kp = Some(k);
+            },
+            None => {},
+        }
+        proof {
+            self.s.lemma_wf();
+            let v = self.view();
+            lemma_gen_moved(v1.log, v1.kp, v.kp, v1.sec);
+            lemma_slots_sent(v1, v);
+            lemma_logged_same(v1.h3s.conn.v_out_log(), v1.kp, v.kp);
+            assert(kp_pre(v));
+            lemma_kp_inv_of(v);
+            lemma_ended_same(v, v1);
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
         AppEvent,
@@ -579,33 +626,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_timeout_kept(v0.h3s, self.view().h3s, now, rand@, Seq::empty(), ev@);
         }
         self.settle_keys(Ghost(v0), Tracked(b));
-        let ghost v1 = self.view();
-        match self.kp.take() {
-            Some(mut k) => {
-                let ghost k0 = k.view();
-                proof {
-                    k.lemma_wf();
-                }
-                k.on_timeout(now, Tracked(b));
-                proof {
-                    k.lemma_wf();
-                    lemma_kp_timeout_next(k0, k.view(), now);
-                }
-                self.kp = Some(k);
-            },
-            None => {},
-        }
+        self.kp_timeout(now, Tracked(b));
         proof {
             self.s.lemma_wf();
-            let v = self.view();
-            assert(qs_kp_timeout(v0, v, now));
-            lemma_gen_moved(v1.log, v1.kp, v.kp, v1.sec);
-            lemma_slots_sent(v1, v);
-            lemma_logged_same(v1.h3s.conn.v_out_log(), v1.kp, v.kp);
-            assert(kp_pre(v));
-            lemma_kp_inv_of(v);
-            lemma_ended_same(v, v1);
-            lemma_timeout_composes(v0, now, rand@, v, ev@);
+            assert(qs_kp_timeout(v0, self.view(), now));
+            lemma_timeout_composes(v0, now, rand@, self.view(), ev@);
         }
         ev
     }
@@ -1038,12 +1063,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(c1);
                     crate::ended::lemma_swept_same(v0, SpecQuicServer { h3s: self.s.view(), ..v0 });
                 }
+                quic::api_spec::conn_on::lemma_on_kept(v0.h3s.conn, c1);
+                quic::api_spec::conn_on::lemma_on_kept(c1, self.s.view().conn);
+                quic::api_spec::conn_on::lemma_on_trans(v0.h3s.conn, c1, self.s.view().conn);
             }
         } else {
             proof {
                 lemma_keeps_later_refl(v0.h3s.conn);
                 lemma_keeps_later_crypto_kept(v0.h3s.conn, v0.h3s.conn);
                 assert(qs_ensures_retire_closed(v0, v0));
+                quic::api_spec::conn_on::lemma_on_refl(v0.h3s.conn);
             }
             return;
         }

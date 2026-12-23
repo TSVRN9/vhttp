@@ -67,6 +67,39 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 44. **An exec fn's end in its own fn, the old state passed as a ghost.** When: `assume(false)` (move 29) shows no one statement dear but a long `ensures`, each clause adding
     its part. Move: a private fn for what follows the last effect, that takes `Ghost(s): Ghost<Self>` and has the same clauses word for word, its `requires` the invariant of `s` and
     the last callees' ensures. `shell::server::Server::turn` 7.7M (seed 3) to 1.9M, its end `turned` 2.0M (seed 0); `spinoff_prover` alone had made it 7.4M from 6.3M.
+45. **Two logs of one run: compare what both keep, and move the clauses over once.** When: a statement folds over its own list (acts) and the code's invariant folds over another
+    (a log), with entries the other lacks. Move: a `norm` that drops those and blanks the fields no fold reads; prove each fold blind to it, by induction, once; then carry one opaque
+    equation (`norm(raw(acts)) == norm(log)`) through the steps, never the clauses. `shell::heard_fold`, `heard_step::told_by`. A lemma that ran out there (`lemma_keys`, 98% of
+    the cap in dev, seed 0) needed one lemma per arm of its `match`, the folds out of sight: 14%.
+46. **Measured again: take the hides out before splitting (moves 14, 24).** `shell::story::lemma_story_on` 98% of the cap in dev with three hides and two `reveal`s, 3% with one hide;
+    `lemma_after` 75% to 43% with none; `quictls::pump_run` 92% to 75%. The other way: `shell::heard_step::lemma_key_initial` ran out until the three key derivations were hidden (seed 0).
+47. **A ghost kept across calls, not chosen again.** When: each call proves an `exists` anew, and the next must extend the last one's witness. A witness built on a `choose` over the whole run
+    changes when the run grows. Move: keep the witness in the struct under one `#[verifier::opaque]` fact in the type invariant, and restate the step lemma from any start
+    (`shell::wrote::lemma_wrote_from`, `bound`). It cost the exec fns of `shell::server` nothing (`Server::part` 64% in dev, seed 0).
+
+10. **An opaque history relation with its own broadcast group.** When: a ghost history must be shown to go on through dozens of
+    frames. Move: one opaque relation (`ld_sent(o, n)`, `ld_quiet(o, n)`, crates/quic/src/api_spec/ld_run.rs) named in each frame,
+    with `broadcast` refl and chain lemmas and one from the leaf step, grouped (`group_ld_grew`). Frames then compose by themselves.
+    Pitfall: `broadcast use` at the top of a module is paid by every fn in it. In conn/tx_build.rs moving it into the seven fns that
+    need it took `add_spaces_b` from 98% to 77% of the cap and `data_datagram_b` from 90% to 79% (dev.sh, seed 0 only).
+11. **Take the last step out of `&self`.** When: an exec fn requires `self.wf()` only to call one method, then works on local values.
+    Move: the work on the locals goes to a free fn that takes the facts it needs as ghost arguments. `ping_start`
+    (conn/tx_probe.rs) was over 8M in any order; with `place_ping` out of it both are under 25% (dev.sh, seed 0 only).
+45. **Let-bind the witness of an `exists` over a pair or a tuple.** `assert(exists..)` on `made_at(h, c, l.ids[i])` failed until the pair had a name:
+    `let w: (int, int) = ..; assert(l.ids[0] == w); assert(made_at(h, c, w));` (`shell::critic::get::whole`).
+46. **One opaque premise, split by the goal's halves.** When: many tiny lemmas show `owes(.., D)` from the same five facts, and the goal is `debt && able`. Move: those
+    facts in one opaque spec (`critic::debt::free`), one lemma for each half, a third that joins them; the tiny lemmas call that. 112% of 8M to under 49% (dev.sh, seed 0).
+47. **A closure in a lemma must be the callee's text.** `filter(|x| ..)` over let-bound values is another function to Z3 than the same filter inside a spec fn. Move: a
+    generic lemma whose arguments are the values, so that both sides hold one closure (`critic::get::asleep::lemma_kept`).
+48. **After an exec call, `requires` with a `forall` or a map equality are what costs.** When: `assume(false)` before and after a lemma call shows the call itself dear. Move: prove
+    those facts before the exec call, over ghosts it cannot touch, and give the lemma the record they are about in place of the whole state. `UnitsG::deliver` 9.2M in the
+    whole crate; in dev 77% of 8M, 69% with the callee's `requires` scoped in one `assert .. by`, 52% with this. One `hide` more gained nothing.
+49. **When premises are cheap apart and dear together, let the callee hand them over closed.** When: `assume(false)` after each `requires` of a lemma alone shows 1% each and the
+    call 30%. Move: one `#[verifier::opaque]` spec fn of them, ensured by the exec callee that makes them and required by the lemma. `quic::Connection::commit_record_b` 64% to 53% in dev
+    (7.0M on seed 3 before). What failed first: the lemma calls scoped in an `assert .. by` 67%, `spinoff_prover` no change, the premises asserted one by one 84%.
+50. **After a join, look for what each side put first in a body.** Two parents that each added a cheap fact to one fn leave both in scope. `quictls::pump_run` 7.13M to 5.49M (seed 0,
+    whole crate) with one parent's `lemma_wf` call scoped in an `assert .. by`. And a fn that passed on both sides can run out on one seed in the join alone (`shell::outs::lemma_told_sent`,
+    seed 2; `critic::random::lemma_clocked_datagram`, 8.43M on seed 4 only): seed 0 of the joined crate says nothing of them.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

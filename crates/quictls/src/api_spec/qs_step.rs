@@ -6,8 +6,14 @@
 //! Named gap (a fill, not stated here): `accepted_ok`'s Retry clauses (§9.11, SH-9/QT).
 use vstd::prelude::*;
 
+#[allow(unused_imports)]
+use super::qs_acts::*;
 use super::qs_ensures::*;
+use super::qs_heard::*;
 use super::qs_kp::*;
+use super::qs_late::*;
+#[allow(unused_imports)]
+use super::qs_taken::*;
 use super::qs_view::*;
 use h3::message::SpecResponse;
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
@@ -35,6 +41,8 @@ use quic::h3_server_api::SendError;
 use quic::h3_server_api::h3s_held_ok;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::tp::{rfc_transport_params, SpecTp};
 use quic::tp::TransportParams;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::tp::spec_server_tp_bytes;
@@ -109,6 +117,9 @@ pub open spec fn receive_step(
         #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)
     // TLS moved by reading CRYPTO bytes alone.
     &&& tls_fed_by(old.tls, new.tls, r.tls)
+    // The log stays one the RFC allows: its new packets are `d`'s, its new calls of TLS drew `r.tls`.
+    &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
+    &&& log_by(old.log, new.log, Some(d), r.tls)
     &&& h3s_held_ok(new.h3s)
 }
 
@@ -129,9 +140,11 @@ pub open spec fn transmit_step(
     &&& quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec())
 }
 
-/// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, nothing fed, no stash, no log.
+/// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, its transport parameters the
+/// connection's own as a client reads them, nothing fed, no stash, no log.
 pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& s.v_conn_spec() == c
+    &&& rfc_transport_params(s.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@)
     &&& s.level is Initial
     &&& s.init_end == 0
     &&& s.fed_i == 0
@@ -141,6 +154,8 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& forall|i: int| 0 <= i < s.log.len() ==> !crate::api_spec::qs_acts::is_tls(#[trigger] s.log[i])
     // TLS is at its start with the transport parameters this server sends (RFC 9001 §8.2).
     &&& tls_start(s.tls, s.tls.cfg, spec_server_tp_bytes(c.hs.local_tp@))
+    // and RFC 9000 §18 reads them back
+    &&& quic::tp::rfc_transport_params(spec_server_tp_bytes(c.hs.local_tp@), false) == Ok::<quic::tp::SpecTp, u64>(c.hs.local_tp@)
     // Nothing heard on any stream, nothing written, h3 new.
     &&& quic::h3_server_api::h3s_fresh(s.h3s)
     &&& forall|j: u64| #[trigger] s.h3s.v_heard(j) == Seq::<u8>::empty()
@@ -177,6 +192,46 @@ pub proof fn lemma_receive_tls(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
         lemma_feed_tls(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
         lemma_fed_trans(old.tls, s2.tls, s3.tls, r.tls);
     }
+}
+
+/// `receive_step`'s clauses on the log, from its intermediate states.
+#[verifier::spinoff_prover]
+pub proof fn lemma_receive_heard(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+    s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        log_by(old.log, new.log, Some(d), r.tls),
+        acts_ok(new.tls.cfg, new.tls.tp, new.log),
+{
+    reveal(rx_logged);
+    lemma_rx_by(old.log, s1.log, d, r.tls);
+    lemma_by_trans(old.log, s1.log, s2.log, Some(d), r.tls);
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        lemma_rx_by(s2.log, s2b.log, d, r.tls);
+        lemma_by_trans(s2.log, s2b.log, s3.log, Some(d), r.tls);
+        lemma_by_trans(old.log, s2.log, s3.log, Some(d), r.tls);
+    }
+}
+
+/// `accepted_ok`'s clauses on the log, from its intermediate states.
+#[verifier::spinoff_prover]
+pub proof fn lemma_accept_heard(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer,
+    ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
+    requires
+        accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2),
+    ensures
+        born_by(q.log, d, r.tls),
+        acts_ok(q.tls.cfg, q.tls.tp, q.log),
+{
+    reveal(accept_mid_kp);
+    reveal(accept_keys_ok);
+    reveal(born_logged);
+    reveal(born_by);
+    let a = seq![crate::glue::TlsCall::Born { odcid: crate::cids::initial_od(d)->Some_0 }];
+    lemma_rx_by(a, s1.log, d, r.tls);
+    lemma_by_trans(a, s1.log, s2.log, Some(d), r.tls);
 }
 
 /// `t` is where the datagram that opens a connection leaves TLS: from its start, with the transport parameters `t.tp`
@@ -232,6 +287,8 @@ pub open spec fn accepted_ok(
     &&& res matches Some(q) ==> exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2)
     &&& res matches Some(q) ==> tls_accepted(q.tls, r.tls)
+    // The log is one the RFC allows, from the client's first Initial on (`born_by`).
+    &&& res matches Some(q) ==> acts_ok(q.tls.cfg, q.tls.tp, q.log) && born_by(q.log, d, r.tls)
     // Refused only for a reason of `allowed_accept_err`.
     &&& res is None ==> allowed_accept_err(d, tp, accept_keys(d))
     // C34 (ruling COORD-R6): nothing owed yet is lost.
@@ -306,6 +363,8 @@ pub open spec fn pump_refed(v2: SpecQuicServer, s3: SpecQuicServer, now: u64, r:
     &&& s2b.sec == sec_after(v2.kp, s2b.kp, v2.sec)
     &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, stash: None, ..v2 })
     &&& crate::api_spec::qs_taken::rx_logged(v2, s2b, d)
+    // under the 1-RTT keys alone
+    &&& only_app(v2.log, s2b.log)
     &&& qs_kp_glue(s2b, s3)
     &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
         qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, d.len(), ok, w, wb)
@@ -352,6 +411,8 @@ pub open spec fn pump_step(
     &&& qs_ensures_pump_backlog(old, new, now, r, Seq::empty(), ev, prog)
     // Nothing sent: only `transmit` adds to what the connection has sent.
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
+    &&& quic::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_on::ran_to(old.v_conn_spec(), new.v_conn_spec(), now)
     // N6: one pump's events (`settle`).
     &&& ev.len() <= qs_ev_cap()
     // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).
@@ -363,6 +424,13 @@ pub open spec fn pump_step(
         #[trigger] pump_mid(old, now, r, new, ev, v1, v2, v3)
     // TLS moved by reading CRYPTO bytes alone.
     &&& tls_fed_by(old.tls, new.tls, r.tls)
+    // The log stays one the RFC allows: its new packets are the stash's, its new calls of TLS drew `r.tls`.
+    &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
+    &&& log_by(old.log, new.log, stashed(old), r.tls)
+    // They are 1-RTT packets, taken as the handshake completed in this call (RFC 9001 §5.7).
+    &&& late(old.tls.cfg, old.tls.tp, old.log, new.log)
+    // No datagram is kept but the one kept before.
+    &&& new.stash == old.stash || new.stash is None
     // Open never comes back.
     &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.

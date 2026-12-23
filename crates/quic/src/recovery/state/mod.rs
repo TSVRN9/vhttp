@@ -474,22 +474,8 @@ impl Recovery {
         let c = self.slots[i].cc.cwnd();
         let bif = self.slots[i].cc.bif();
         let lp = self.lost_n[0] > 0 || self.lost_n[1] > 0 || self.lost_n[2] > 0;
-        let gate = if lp {
-            let h = if c / 2 >= MIN_CWND {
-                c / 2
-            } else {
-                MIN_CWND
-            };
-            if c <= h {
-                c
-            } else {
-                h
-            }
-        } else {
-            c
-        };
-        let w = if gate >= bif {
-            gate - bif
+        let w = if !lp && c >= bif {
+            c - bif
         } else {
             0
         };

@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 impl Connection {
 
@@ -15,7 +15,9 @@ impl Connection {
         ensures
             *final(self) == (Connection { streams: final(self).streams, events: final(self).events, ..*old(self) }),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             final(self).wf(),
             final(self).settled(),
@@ -190,7 +192,7 @@ impl Connection {
                 assert(o.wf_cidq());
                 o.local_cids.lemma_wf();
                 lemma_route_poll_conn(o.routed_g@, o.dirty_g@ == 0, updates, o.live_i, o.ids@.odcid,
-                    o.local_cids.active_spec());
+                    o.issued_g@);
             }
             self.lemma_keeps_streams(o);
         }

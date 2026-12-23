@@ -22,6 +22,12 @@ pub proof fn lemma_validation_resets_nothing_rejects(h: Seq<Ev>, cfg: SpecConfig
         rtt(h, cfg, l, a.push(x), to) == rtt_init(),
 {
     assert(a.push(x).drop_last() =~= a);
+    let fs = x->Opened_p.frames;
+    assert(fs.take(fs.len() as int) =~= fs);
+    assert(cut_to(x, fs.len() as int) == x);
+    assert(confirms(h, a.push(x), to));
+    assert(a.push(cut_to(x, fs.len() as int)) == a.push(x));
+    assert(rtt_acked(h, cfg, l, a, x, fs.len() as int, to) == rtt_init());
 }
 
 /// MM-36 (fixed), which was too strict: the loss of a packet that only probes a path leaves the window.
@@ -29,10 +35,11 @@ pub proof fn lemma_probe_loss_counts_rejects(h: Seq<Ev>, a: Seq<Act>, to: Addr, 
     requires
         find_pkt(pkts(h, a), y.k, y.pn) == Some(y),
         y.probe,
+        !is_acked(a, y.k, y.pn),
     ensures
-        cc(h, a.push(Act::Lost { k: y.k, pn: y.pn }), to).cwnd == cc(h, a, to).cwnd,
+        cc(h, a.push(Act::Counted { k: y.k, pn: y.pn, grow: false }), to).cwnd == cc(h, a, to).cwnd,
 {
-    let x = Act::Lost { k: y.k, pn: y.pn };
+    let x = Act::Counted { k: y.k, pn: y.pn, grow: false };
     assert(a.push(x).drop_last() =~= a);
 }
 

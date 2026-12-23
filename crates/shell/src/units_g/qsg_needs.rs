@@ -1,7 +1,7 @@
 //! `QsNeeds` at the shipped `QuicServerG` (CUTOVER): each item is one call into quictls's proof of it. N7 (rulings
 //! COORD-R3, COORD-R3b): `qs_paths` is quictls's (`api_spec/qs_view.rs`, the connection's paths and the stash's).
 //! N9: `quictls::api::lemma_issues`. N11 (ruling COORD-R5): `cid_routed`/`cid_clean` are quictls's `qs_routed`/
-//! `qs_clean` (the connection's `routed_g` and `dirty_g`, quic::conn::cid_route), `quictls::api::lemma_routed`.
+//! `qs_clean` (the connection's `routed_g` and `dirty_g`, quic::conn::cid_route), `quictls::api::lemma_routed`. N12: `quictls::api::lemma_issued_routed`.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -240,6 +240,10 @@ impl<'a> QsNeeds<'a> for Shipped<'a> {
         o: Seq<u8>,
     ) {
         quictls::api::lemma_routed(old, new, out, d, path, now, r, rand, ev, prog, tp, p, o);
+    }
+
+    proof fn lemma_issued_routed(v: SpecQuicServer, key: Seq<u8>, x: Seq<u8>) {
+        quictls::api::lemma_issued_routed(v, key, x);
     }
 }
 

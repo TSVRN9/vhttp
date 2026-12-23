@@ -52,7 +52,22 @@ pub open spec fn bytes_to(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> nat
 pub open spec fn validated(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
     ||| exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
         && ev_peer(h[at]) == to)
-    ||| exists|i: int, j: int| #![trigger frames_out(h, a)[i], frames_in(h, a)[j]]
+    ||| answered_in(h, since_drop(a, to), to)
+}
+
+/// The acts since the path to `to` was last forgotten: a challenge sent before that is forgotten too.
+pub open spec fn since_drop(a: Seq<Act>, to: Addr) -> Seq<Act>
+    decreases a.len(),
+{
+    if a.len() == 0 || a.last() == (Act::Dropped { to }) {
+        Seq::empty()
+    } else {
+        since_drop(a.drop_last(), to).push(a.last())
+    }
+}
+
+pub open spec fn answered_in(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
+    exists|i: int, j: int| #![trigger frames_out(h, a)[i], frames_in(h, a)[j]]
         0 <= i < frames_out(h, a).len() && 0 <= j < frames_in(h, a).len() && frames_out(h, a)[i].peer == to && (frames_out(h, a)[i].f matches
             SpecFrame::PathChallenge(x) && frames_in(h, a)[j].f == SpecFrame::PathResponse(x))
 }

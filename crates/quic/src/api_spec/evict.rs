@@ -189,6 +189,7 @@ pub open spec fn conn_evicts(old: SpecConn, new: SpecConn, v: PathId) -> bool {
         paths: super::conn_view::SpecPaths { paths: p1, ..old.paths },
         cids: super::conn_view::SpecCids { peer_cids: new.cids.peer_cids, ..old.cids },
         rs: new.rs,
+        ld: new.ld,
         ..old
     })
 }

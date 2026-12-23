@@ -5,6 +5,8 @@ use super::*;
 
 verus! {
 
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
+
 impl Connection {
     /// `discard_b`: a non-1-RTT space's own state, the CID update queue and the recoveries.
     #[verifier::opaque]
@@ -83,8 +85,7 @@ impl Connection {
     /// `poll_transmit_b`'s frame (G2): the fields a send never writes (ConnApi's `frame_poll_transmit`).
     #[verifier::opaque]
     pub(super) open(super) spec fn tx_frame(o: Connection, c: Connection) -> bool {
-        // the clock does not go back
-        &&& o.now <= c.now
+        &&& c.now == o.now
         &&& c.hs_path == o.hs_path
         &&& c.ids == o.ids
         &&& c.local_tp == o.local_tp
@@ -112,11 +113,13 @@ impl Connection {
         &&& Connection::left_kept(o, c)
         &&& Connection::done_tx(o, c)
         &&& c.tls_out == o.tls_out
+        // RFC 9002: loss recovery's history only goes on.
+        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
         // RFC 9001 §4.9.1: a send processes no Handshake packet (`initial_done`).
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
     }
 
-    /// What `tx_frame` keeps of the levels: TLS's bytes, and what `live` and `tx_live` read.
+    /// What `tx_frame` keeps of the levels: TLS's bytes, the CIDs issued, and what `live` and `tx_live` read.
     pub(super) proof fn lemma_tx_levels(o: Connection, c: Connection)
         requires
             Connection::tx_frame(o, c),
@@ -163,6 +166,13 @@ impl Connection {
     /// `on_datagram_b`'s frame (G2): the fields a datagram never writes (ConnApi's `frame_on_datagram`).
     #[verifier::opaque]
     pub(super) open(super) spec fn dgram_frame(o: Connection, c: Connection) -> bool {
+        &&& Connection::dgram_out(o, c)
+        // RFC 9000 §9.3: the packets draw at most two of the turn's four challenges; `ask_moved` has the others.
+        &&& o.chal_used <= 2 ==> c.chal_used <= 2
+    }
+
+    /// `dgram_frame` of the whole datagram, `ask_moved` included.
+    pub(super) open(super) spec fn dgram_out(o: Connection, c: Connection) -> bool {
         &&& c.hs_path == o.hs_path
         &&& c.ids == o.ids
         &&& c.local_tp == o.local_tp

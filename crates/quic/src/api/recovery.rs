@@ -454,15 +454,11 @@ pub open spec fn lost_pending(v: SpecRecovery) -> bool {
         ]
 }
 
-/// D9: the window a non-probe packet is gated on: `cwnd`, or what a recovery entry would leave while a lost record
-/// waits in the backlog, so deferring the declaration never lets more out than declaring at once.
+/// D9: the window a non-probe packet is gated on: `cwnd`, and nothing while a lost record waits in the backlog. Until it is
+/// declared the window it leaves is not known (persistent congestion takes it to the minimum, §7.6.2), so a send waits for the
+/// few pump steps rather than go by a window that the loss has already ended.
 pub open spec fn cwnd_gate(v: SpecRecovery, q: PathId) -> u64 {
-    let c = v.cc[q].cwnd;
-    if lost_pending(v) {
-        min64(c, max64((c / 2) as u64, MIN_CWND))
-    } else {
-        c
-    }
+    if lost_pending(v) { 0 } else { v.cc[q].cwnd }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7

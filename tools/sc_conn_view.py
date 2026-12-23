@@ -51,7 +51,8 @@ VIRTUAL = {'sent_i': 'pns_of(self.rs.store(PacketKind::Initial))',
 # `conn_has_backlog` and `backlog_step`'s clause see its backlog. Not in DOMAIN, so no vocabulary body may read it (the
 # transcription would mistype it) and no frame names it: frames come from the old chain's bodies, which do not reach
 # every `rs` write of the budgeted chain (sends, ACKs, the pump), so a frame clause on it would be a false promise.
-EXTRA_VIEW = {'rs': 'Some(self.rs.view())'}
+# `ld`, its whole history, likewise: `conn_rec_kept` and the send's relation say it only goes on.
+EXTRA_VIEW = {'rs': 'Some(self.rs.view())', 'ld': 'self.rs.ld()'}
 # Per op, the fields its body may write: the frame is every other field (`frame_of`). QC-6b froze these when it deleted
 # the pre-cutover chain, whose bodies they were read from (`writes`, plus CONN-IF's QC6A2-R10: `backlog_step` pumps the
 # recovery backlog, whose acknowledged and lost HANDSHAKE_DONE, NEW_CONNECTION_ID and RETIRE_CONNECTION_ID frames update
@@ -78,6 +79,11 @@ FRAME_WRITES = {
     'stream_stop_sending': {'streams'},
     'stream_write': {'streams'},
 }
+# Per op, what it keeps of a field it writes, by accessor: these move the connection IDs' bookkeeping in `local_cids` (one
+# retired, pending again or sent) but neither issue one nor move the reset tokens' key (RFC 9000 §10.3.2). The ops that may
+# issue say it by `conn_cids_by`.
+KEPT_CIDS = ('cids.local_cids.reset_key_spec()', 'cids.local_cids.ever_spec()')
+FRAME_KEPT = {op: KEPT_CIDS for op in ('backlog_step', 'discard_closed', 'poll_transmit')}
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
@@ -89,7 +95,7 @@ VIEW_ARGS = {
     'count_ch': [('s: Seq<Frame>', 's: Seq<SpecFrame>')],
 }
 SKIP = {'frame_refused', 'wf', 'settled', 'wf_parts', 'wf_streams', 'wf_amp', 'wf_pn', 'wf_log_paths', 'wf_dcids', 'wf_pieces',
-        'pieces_with', 'pend_empty', 'rs_view'}
+        'pieces_with', 'pend_empty', 'rs_view', 'ld_run', 'rec_st'}
 # QC6-CUT4 (ruling QC6CUT4-R1): `rs_view()`, `rs` by its view, is EXTRA_VIEW's `rs` itself: a body reads the budgeted
 # chain's recovery only through it (the liveness clause's timers), and the transcription reads the view's field.
 RS_VIEW = re.compile(r'\.rs_view\(\)')
@@ -234,7 +240,7 @@ TEXT = [
     ('crate::protect::plains_view(packets@)', 'packets'), ('crate::protect::error_view(error)', 'error'), ('packets@', 'packets'), (', &h)', ', h)'),
     ('first.dcid@', 'first.dcid'), ('first.scid@', 'first.scid'), ('data@', 'data'), ('alpn@', 'alpn'),
     ('reason@', 'reason'), ('tail@', 'tail'), ('old_out@', 'old_out'), ('new_out@', 'new_out'), ('(d@', '(d'),
-    (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'), ('rand@', 'rand'),
+    (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'), ('.ld_run()', '.ld'), ('rand@', 'rand'),
 ]
 # Conjuncts the trait states apart: `wf`/`settled` (ConnApi::wf), an output container's own invariants, the cost
 # (x_conn_<op>, Task 20: every conjunct reading the old `Ghost<nat>` work count `r@`).
@@ -285,7 +291,7 @@ STREAMS_STEP['poll_stream_events'] = ['conn_poll_step(old, new)']
 # CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs), ensured by the op's pub fns like STREAMS_STEP.
 # With it E5 (conn/stream_count.rs): the op ends no connection in silence but on its ground (`conn_rx_ended`). Of
 # on_timeout only its first part, as its ground is its own (`v_timed_out`).
-REC_STEP = {'backlog_step': ['conn_rec_step(old, new)']}
+REC_STEP = {'backlog_step': ['conn_rec_step(old, new)', 'conn_ld_pumped(old, new)']}
 # CONN-IF (QC6CUT2-R3): every other op that does not send leaves the recovery's weight no higher (a pump step, an ACK's
 # or a loss's batching and a discard each keep or lower it; `api::recovery::rec_weight`). `rs` is in no frame: the
 # budgeted chain writes it in sends, ACKs, the pump and discards, so only this relation speaks of it.
@@ -294,18 +300,28 @@ for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_tear
             'poll_cid_updates', 'poll_stream_events', 'stream_release', 'stream_reset', 'stream_stop_sending',
             'stream_write'):
     REC_STEP[_op] = ['conn_rec_kept(old, new)']
+# An op with no work of loss recovery takes no step of it; the one that completes the handshake gives up two spaces.
+for _op in REC_STEP:
+    if _op not in ('backlog_step', 'on_datagram', 'on_timeout', 'on_handshake_complete', 'discard_closed'):
+        REC_STEP[_op] += ['conn_rec_same(old, new)']
+REC_STEP['on_handshake_complete'] += ['conn_ld_completed(old, new)']
+REC_STEP['discard_closed'] += ['conn_ld_closed(old, new)']
+# RFC 9002: the timer takes the steps A.9 names and no other, and a send's history goes on too.
+REC_STEP['on_timeout'] += ['conn_ld_timed(old, new)']
 # RFC 9000 §10: a connection an op ended silently had its ground (conn/stream_count.rs: nowhere to send, or no packet
 # number to send under). `on_timeout`'s are its own ensures (`v_timed_out`), but for
 # its first part.
 ENDED_STEP = {_op: ['conn_rx_ended(old, new)'] for _op in REC_STEP if _op != 'on_timeout'}
 ENDED_STEP['poll_transmit'] = ['conn_tx_ended(old, new)']
 ENDED_STEP['on_timeout'] = ['conn_ended_less(old, new)']
+REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
-    'accept': ['conn_accept_paths(r, path)', 'conn_accept_chals(r)', 'conn_accept_tp(r, first.dcid, local_tp)'],
-    'on_datagram': ['conn_paths_within(old, new, path)', 'conn_chals_drawn(old, new, rand)'],
-    'on_timeout': ['conn_paths_kept(old, new)'],
-    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_sent_held(old, r)', 'conn_limited(new, r)'],
+    'accept': ['conn_accept_paths(r, path)', 'conn_accept_chals(r)', 'conn_accept_tp(r, first.dcid, local_tp)', 'conn_accept_ld(r, path, now)'],
+    'on_datagram': ['conn_paths_within(old, new, path)', 'conn_chals_drawn(old, new, rand)', 'conn_moved_asked(old, new)'],
+    'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)'],
+    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'conn_sent_held(old, r)',
+                      'conn_limited(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)'],
 }
 # RFC 9001 §4.9 (api_spec/crypto_log.rs): which ops end the handshake or process a Handshake packet, so that the CRYPTO
 # bytes TLS writes find their space live. Every other op's frame keeps `live.complete` and `recv_h`.
@@ -492,6 +508,7 @@ def frame_of(op, w):
             cl.append('    &&& new.%s == old.%s' % (d, d))
         else:
             cl.extend('    &&& new.%s.%s == old.%s.%s' % (d, f, d, f) for f in fs if f not in w)
+    cl.extend('    &&& new.%s == old.%s' % (k, k) for k in FRAME_KEPT.get(op, ()))
     body = '\n'.join(cl) if cl else '    true'
     return ('/// `%s` writes none of these (tools/sc_conn_view.py, from its body; ConnApi\'s fill proves it).\n'
             'pub open spec fn frame_%s(old: SpecConn, new: SpecConn) -> bool {\n%s\n}\n' % (op, op, body))

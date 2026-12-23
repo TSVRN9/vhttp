@@ -238,7 +238,7 @@ pub proof fn lemma_first_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, d:
 
 pub proof fn lemma_gens(r: Run, n: nat)
     requires
-        n <= 16,
+        n <= 17,
     ensures
         gen_got(upto(r, n)) == 0,
         gen_sent(upto(r, n)) == 0,
@@ -254,12 +254,12 @@ pub proof fn lemma_gens(r: Run, n: nat)
 
 pub proof fn lemma_largest(r: Run, n: nat)
     requires
-        n <= 16,
+        n <= 17,
         r.p.kind is Initial,
     ensures
         largest_opened(upto(r, n), PacketKind::Initial) == if n == 0 { None } else { Some(r.p.pn) },
         largest_opened(upto(r, n), PacketKind::Handshake) == if n <= 4 { None } else { Some(0u64) },
-        largest_opened(upto(r, n), PacketKind::OneRtt) == if n <= 8 { None } else if n <= 15 { Some(0u64) } else { Some(1u64) },
+        largest_opened(upto(r, n), PacketKind::OneRtt) == if n <= 8 { None } else if n <= 16 { Some(0u64) } else { Some(1u64) },
     decreases n,
 {
     if n > 0 {
@@ -287,7 +287,7 @@ pub proof fn lemma_turns(r: Run)
 
 /// The acts that open a packet after the first.
 pub open spec fn opening(i: nat) -> bool {
-    i == 4 || i == 8 || i == 15
+    i == 4 || i == 8 || i == 16
 }
 
 pub open spec fn from_client(r: Run, i: nat) -> SpecPlain {
@@ -354,7 +354,7 @@ proof fn lemma_take_new(r: Run, i: nat)
 }
 
 /// The ID was drawn for the connection, with its first reset token.
-proof fn lemma_issued_first(r: Run)
+pub proof fn lemma_issued_first(r: Run)
     requires
         good_run(r),
     ensures
@@ -364,8 +364,8 @@ proof fn lemma_issued_first(r: Run)
     lemma_event(r);
     lemma_turns(r);
     assert(cand_off(0) == 0);
-    assert(l.tokens.contains_key(0) && l.tokens[0] == (2int, crate::io::RAND_POOL + 8));
-    crate::critic::hello::lemma_drawn_two(hist(r), hist(r).len() as int, Use::Id, r.pool1, l.tokens[0].0, 0);
+    assert(l.ids.contains_key(0) && l.ids[0] == (2int, crate::io::RAND_POOL as int));
+    crate::critic::hello::lemma_drawn_two(hist(r), hist(r).len() as int, Use::Id, r.pool1, l.ids[0].0, 0);
 }
 
 /// It may be taken.
@@ -417,6 +417,7 @@ pub proof fn lemma_open_act(r: Run, i: nat)
         assert(a[i - 1] == act(r, i - 1));
     }
     lemma_opened_fine(hist(r), r.cfg, life(r), a, place(i), 0, 0, i, p, ev_data(hist(r)[place(i)]).len());
+    crate::critic::get::settles::lemma_settled(r, i);
     lemma_opened_act(hist(r), r.cfg, life(r), a, place(i), 0, 0, i, p);
 }
 
@@ -437,7 +438,7 @@ pub proof fn lemma_first_open(r: Run)
 pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
     requires
         opening(i),
-        i < b <= 16,
+        i < b <= 17,
         good_run(r),
         bytes_good(r),
     ensures
@@ -464,7 +465,7 @@ pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
 /// Packet numbers so far are small.
 proof fn lemma_first_small(r: Run, n: nat)
     requires
-        n <= 16,
+        n <= 17,
         r.p.kind is Initial,
         r.p.pn < 10,
     ensures
@@ -507,6 +508,7 @@ proof fn lemma_fed(r: Run, n: nat)
     }
 }
 
+#[verifier::spinoff_prover]
 pub proof fn lemma_tls_act(r: Run, n: nat)
     requires
         n == 1 || n == 5,
@@ -558,28 +560,6 @@ pub proof fn lemma_read_ctrl_act(r: Run)
     reveal(act_fine);
 }
 
-/// The client's ACK of HANDSHAKE_DONE is counted.
-pub proof fn lemma_acked_act(r: Run)
-    requires
-        good_run(r),
-    ensures
-        act_fine(hist(r), r.cfg, life(r), upto(r, 12), act(r, 12)),
-{
-    let a = upto(r, 12);
-    lemma_got(r, 12);
-    lemma_packets(r, 12);
-    lemma_opened(r, 12);
-    lemma_one(0);
-    let g = got(r, 12);
-    assert(g[5].f == one(0) && g[5].k is OneRtt);
-    assert(ack_got(hist(r), a, PacketKind::OneRtt, 0));
-    let xs = packets(r, 12);
-    assert(xs.last() == pkt_of(r.t2, r.from, o_done(r)));
-    assert(find_pkt(xs, PacketKind::OneRtt, 0) is Some);
-    assert(a.last() == act(r, 11));
-    reveal(act_fine);
-}
-
 pub proof fn lemma_reply_act(r: Run)
     requires
         good_run(r),
@@ -599,12 +579,13 @@ pub proof fn lemma_reply_act(r: Run)
 
 pub proof fn lemma_tick_act(r: Run, n: nat)
     requires
-        n == 3 || n == 7 || n == 14,
-        !r.short,
+        n == 3 || n == 7 || n == 15,
+        good_run(r),
     ensures
         act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
 {
     lemma_event(r);
+    crate::critic::get::settles::lemma_settled(r, n);
     assert(upto(r, n).last() == act(r, n - 1));
     reveal(act_fine);
 }

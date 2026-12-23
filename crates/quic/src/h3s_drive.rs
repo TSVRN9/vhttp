@@ -516,6 +516,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let c4 = self.conn.view();
             lemma_pump_kept_trans(c4, c3, c0);
             lemma_pump_kept_ensures(c4, c0);
+            lemma_pump_on(c4, c0);
             lemma_unfold_v_events_spec(c4);
             lemma_unfold_v_events_spec(c3);
             lemma_unfold_v_events_spec(c0);

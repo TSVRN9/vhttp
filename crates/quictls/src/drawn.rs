@@ -1,4 +1,4 @@
-//! The connection IDs a server issues and their reset tokens, down to the datagrams it sends: no call changes one issued,
+//! The connection IDs a server issues, down to the datagrams it sends: no call changes one issued,
 //! each new one is a draw of the call's random input (`drew`, crate::cids), and `transmit` puts them, and no others, in its
 //! NEW_CONNECTION_ID frames and its long headers (`quic::conn::packet_drawn`).
 #![allow(unused_imports)]  // the lemmas are erased in a plain build
@@ -24,12 +24,12 @@ use quic::tp::TransportParams;
 
 verus! {
 
-/// What the connection drew for each connection ID it issued, by sequence number: the ID, then its reset token.
+/// The connection IDs it issued as they were drawn, by sequence number.
 pub open spec fn draws_of(q: SpecQuicServer) -> Seq<Seq<u8>> {
     q.h3s.conn.cids.issued_g
 }
 
-/// `transmit`'s datagram carries only connection IDs and tokens drawn before the call, which draws none.
+/// `transmit`'s datagram carries only connection IDs drawn before the call, which draws none.
 #[verifier::spinoff_prover]
 pub proof fn lemma_transmit_drawn(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: PathId, out: Seq<u8>)
     requires
@@ -84,7 +84,7 @@ pub proof fn lemma_drew(old: SpecQuicServer, new: SpecQuicServer, d: Seq<u8>, pa
     }
     if pump_step(old, now, r, new, ev, prog) {
         reveal(pump_step);
-        lemma_issues_of(old, new, qs_rand_cids(r), quic::conn::cids_of(qs_rand_cids(r)));
+        lemma_issues_of(old, new, qs_rand_cids(r), qs_rand_cids(r));
     }
     if qs_reset_step(old, d, now, new, ev) {
         lemma_issues_reset(old, d, now, new, ev);

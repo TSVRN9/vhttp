@@ -7,6 +7,8 @@ use crate::api_spec::qs_kp::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_taken::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_late::only_app;
+#[cfg(verus_keep_ghost)]
 use super::logrx::*;
 #[allow(unused_imports)]
 use quic::api::p4d::H3sKpApi;
@@ -114,6 +116,7 @@ pub open spec fn refeed_post(
     &&& s2b.sec == sec_after(v0.kp, s2b.kp, v0.sec)
     &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..v0 })
     &&& rx_logged(v0, s2b, d)
+    &&& only_app(v0.log, s2b.log)
     &&& kp_ok(v)
     &&& qs_kp_glue(s2b, v)
     &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
@@ -253,6 +256,7 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
     assert(SpecQuicServer { stash: v.stash, ..v3c } == v4);
     assert(receive_mid_kp(v0, d, path, now, r, v, ev, s1, s2, s2b, v3, v3c));
     lemma_receive_tls(v0, d, path, now, r, v, ev, s1, s2, s2b, v3, v3c);
+    lemma_receive_heard(v0, d, path, now, r, v, ev, s1, s2, s2b, v3, v3c);
 }
 
 /// `receive_tls`'s charge: the completion getter twice, the pipeline, TLS's step and the refeed.
@@ -552,6 +556,7 @@ proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
         s2b.sec == sec_after(v0.kp, s2b.kp, v0.sec),
         s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..v0 }),
         rx_logged(v0, s2b, d),
+        only_app(v0.log, s2b.log),
         kp_ok(s2b),
         kp_step(s2b, v),
         ended_ok(v0) ==> ended_ok(v),
@@ -590,6 +595,7 @@ pub open spec fn refed(v0: SpecQuicServer, s: SpecQuicServer, d: Seq<u8>, path: 
     &&& qsg_core_ok(s)
     &&& kp_ok(s)
     &&& rx_logged(v0, s, d)
+    &&& only_app(v0.log, s.log)
 }
 
 /// The refeed's pipeline step from `v0` to `m`, taken with the next pair `nv`: the glue's state with the log it leaves.
@@ -615,6 +621,7 @@ proof fn lemma_refeed_logged(v0: SpecQuicServer, m: SpecQuicServer, nv: quic::ae
             let s = SpecQuicServer { log: l, ..m };
             qsg_core_ok(s) && kp_ok(s) && rx_logged(v0, s, d)
         }),
+        only_app(v0.log, l),
 {
     let (c0, cb) = (v0.h3s.conn, m.h3s.conn);
     if v0.kp is None {
@@ -708,6 +715,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 ..old(self).view()
             }),
             rx_logged(old(self).view(), final(self).view(), d@),
+            only_app(old(self).view().log, final(self).view().log),
             h3s_step_refeed_kp(old(self).view().h3s, old(self).view().keys, old(self).view().kp, old(self).view().failed_lh,
                 qs_nn(old(self).view()), d@, path, now, r.refeed@, final(self).view().h3s, final(self).view().kp,
                 final(self).view().failed_lh),

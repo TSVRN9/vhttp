@@ -58,7 +58,7 @@ pub proof fn lemma_refused_unasked(s: SpecServer, d: Seq<u8>, from: Addr, now: u
         dispatch_ok(s, d, from, now, r, SpecServer { hist: s.hist.push(Ev::Recv { now, from, bytes: d }), ..s }),
 {
     let tp = choose|tp: TransportParams| #[trigger] tp_for(tp, s.cfg.params, None) && local_tp_ok(tp@) && allowed_accept_err(d, tp, accept_keys(d));
-    assert(accepted_ok(d, 0, now, r, tp, None, Seq::empty())) by {
+    assert(accepted_ok(d, 0, now, rand_keyed(r, s.cfg.reset_key), tp, None, Seq::empty())) by {
         reveal(accepted_ok);
     }
     if initial_adm(s, d, from, now) is New {

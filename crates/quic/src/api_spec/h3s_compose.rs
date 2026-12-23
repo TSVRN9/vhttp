@@ -249,6 +249,8 @@ pub open spec fn h3s_step_send_body(
     &&& new.v_conn_spec().cids == old.v_conn_spec().cids
     // The handshake deadline stays accept's.
     &&& new.v_conn_spec().hs.hs_dl == old.v_conn_spec().hs.hs_dl
+    // No datagram goes out here, and our transport parameters are accept's (`quic::conn::tokens_kept`).
+    &&& crate::conn::sent_same(old.v_conn_spec(), new.v_conn_spec())
     // The peer's transport parameters stay, and the stream table goes only when the connection leaves Open.
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
     &&& crate::api_spec::crypto_log::hs_same(old.v_conn_spec(), new.v_conn_spec())
@@ -268,6 +270,9 @@ pub open spec fn h3s_step_send_body(
     // Every request waiting for the application still waits, and the other streams stay as they were.
     &&& new.held == old.held
     &&& h3s_app_call(old.h3, new.h3, id)
+    // The histories go on, and nothing is sent (api_spec/conn_on.rs).
+    &&& crate::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
+    &&& new.v_conn_spec().now == old.v_conn_spec().now
 }
 
 /// The GOAWAY frame naming request `id` (RFC 9114 §7.2.6).
@@ -309,6 +314,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& v_drained_kept(new.conn, old.conn)
     &&& new.conn.cids == old.conn.cids
     &&& new.conn.hs.hs_dl == old.conn.hs.hs_dl
+    // No datagram goes out here, and our transport parameters are accept's (`quic::conn::tokens_kept`).
+    &&& crate::conn::sent_same(old.conn, new.conn)
     &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
     &&& crate::api_spec::crypto_log::hs_same(old.conn, new.conn)
     &&& conn_no_revival(old.conn, new.conn)

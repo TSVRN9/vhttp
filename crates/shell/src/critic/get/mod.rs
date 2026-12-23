@@ -3,7 +3,7 @@
 //! the history, whatever the keys, the certificate and the answer are.
 //!
 //! `run` writes the history and the connection's account out, `folds` is what the statement's folds make of it, `sends` and
-//! `opens` are the acts, `asleep` the sleep, `whole` the account, and `built` makes every datagram the protection of its packets.
+//! `opens` are the acts, `settles` what the ACKs decide, `asleep` the sleep, `whole` the account, and `built` makes every datagram the protection of its packets.
 pub mod asleep;
 pub mod built;
 pub mod bytes;
@@ -14,5 +14,6 @@ pub mod opens;
 pub mod probe;
 pub mod run;
 pub mod sends;
+pub mod settles;
 pub mod state;
 pub mod whole;
