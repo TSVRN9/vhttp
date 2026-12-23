@@ -15,6 +15,8 @@ use crate::sim_entry::wt_args;
 #[cfg(verus_keep_ghost)]
 use crate::typed::*;
 #[cfg(verus_keep_ghost)]
+use crate::typed_loc::*;
+#[cfg(verus_keep_ghost)]
 use crate::ub::*;
 #[cfg(verus_keep_ghost)]
 use ctcore::sem::{get, read_at, Frame, Val, PE};
@@ -111,11 +113,33 @@ pub open spec fn mentions(f: Fact, x: usize) -> bool {
     }
 }
 
-/// A write of a local a fact does not mention keeps the fact.
-pub proof fn lemma_keep(m: MirCrate, f: Fact, f1: Frame, f2: Frame, x: usize)
-    requires says(m, f, f1), !mentions(f, x), same_but(f1, f2, x as nat),
+/// A local that a write of local `x` (if any), and of the lent locals if `mu`, may change.
+pub open spec fn hit(b: Body, x: Option<usize>, mu: bool, k: int) -> bool { x == Some(k as usize) || (mu && lent(b, k as nat)) }
+
+/// Of the locals, only those `hit` differ.
+pub open spec fn rest_same(b: Body, x: Option<usize>, mu: bool, f1: Frame, f2: Frame) -> bool {
+    f1.locals.len() == f2.locals.len() && forall|k: int| 0 <= k < f1.locals.len() && k <= usize::MAX && !hit(b, x, mu, k) ==> #[trigger] f2.locals[k] == f1.locals[k]
+}
+
+/// `f` speaks of a local that is hit.
+pub open spec fn hits(b: Body, f: Fact, x: Option<usize>, mu: bool) -> bool { exists|k: usize| #[trigger] mentions(f, k) && k < b.locals@.len() && hit(b, x, mu, k as int) }
+
+/// A write that hits no local a fact mentions keeps the fact.
+pub proof fn lemma_keep(m: MirCrate, b: Body, f: Fact, f1: Frame, f2: Frame, x: Option<usize>, mu: bool)
+    requires says(m, f, f1), !hits(b, f, x, mu), rest_same(b, x, mu, f1, f2), f1.locals.len() == b.locals@.len(),
     ensures says(m, f, f2),
 {
+    assert forall|k: usize| #[trigger] mentions(f, k) && k < f1.locals.len() implies f2.locals[k as int] == f1.locals[k as int] by {}
+    let on = |a: Atom| match a { Atom::L(k) => mentions(f, k), _ => true };
+    match f {
+        Fact::Var { l, .. } => assert(mentions(f, l)),
+        Fact::Len { n, l, .. } => assert(mentions(f, l) && mentions(f, n)),
+        Fact::Dis { d, l, .. } => assert(mentions(f, l) && mentions(f, d)),
+        Fact::CLt { c, i, n } => assert(mentions(f, c) && on(i) && on(n)),
+        Fact::CZ { c, x } => assert(mentions(f, c) && mentions(f, x)),
+        Fact::Lt { i, n } => assert(on(i) && on(n)),
+        Fact::Nz { x } => assert(mentions(f, x)),
+    }
 }
 
 /// A fact reads the locals only.
@@ -237,8 +261,8 @@ pub proof fn lemma_walk_push(v: Val, path: Seq<St>, s: St, n: nat)
 
 /// Rvalue `rv` is not UB where `fs` holds.
 pub open spec fn rv_g(m: MirCrate, b: Body, fs: Seq<Fact>, rv: Rvalue) -> bool {
-    forall|fr: Frame, ini: Set<nat>, t: Ty| #![trigger fr_ok(m, b, fr, ini), rv_t(m, b, ini, rv, t)]
-        fr_ok(m, b, fr, ini) && rv_t(m, b, ini, rv, t) && rv_ok(m, b, rv) && holds(m, fs, fr) ==> !rv_ub(m, b, fr, rv)
+    forall|fr: Frame, ini: Set<nat>, t: Ty| #![trigger fr_ok(m, b, fr, ini), arv_t(m, b, ini, rv, t)]
+        fr_ok(m, b, fr, ini) && arv_t(m, b, ini, rv, t) && rv_ok(m, b, rv) && holds(m, fs, fr) ==> !rv_ub(m, b, fr, rv)
 }
 
 /// Statement `s` is not UB where `f0` holds, and leaves `f1`.
@@ -304,7 +328,7 @@ pub open spec fn term_g(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t:
 
 /// `term_g` at one frame. A call with no return target is refused.
 pub open spec fn term_at(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, es: Seq<Edge>, fr: Frame) -> bool {
-    !own_ub(fr, t) && !(t matches TerminatorKind::Call { target: None, .. }) && forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(x, f2, _, _) && moved(t, fr, f2))
+    !own_ub(fr, t) && !(t matches TerminatorKind::Call { target: None, .. }) && forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(x, f2, _, _) && moved(m, b, t, fr, f2))
         ==> goes(m, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1)
 }
 
@@ -382,17 +406,6 @@ proof fn lemma_entry_ub(c: Cx, j: nat, vs: Seq<Val>, sl: Seq<Val>, f: nat)
     reveal(uih);
 }
 
-/// Arguments of a callee's parameter types, none a `&mut`, fit it.
-proof fn lemma_fit(m: MirCrate, cb: Body, fr: Frame, vs: Seq<Val>)
-    requires forall|k: int| 0 <= k < vs.len() ==> vt(m, cb.locals@[k + 1].ty, #[trigger] vs[k]) && !is_mut_ref(m, #[trigger] cb.locals@[k + 1].ty),
-    ensures forall|k: int| 0 <= k < vs.len() ==> #[trigger] arg_fit(m, cb, vs, call_slots(m, cb, fr, vs), k), call_slots(m, cb, fr, vs).len() == vs.len(),
-{
-    hide(vt);
-    hide(is_mut_ref);
-    let sl = call_slots(m, cb, fr, vs);
-    assert forall|k: int| 0 <= k < vs.len() implies #[trigger] arg_fit(m, cb, vs, sl, k) by { let v = vs[k]; let t = cb.locals@[k + 1].ty; }
-}
-
 proof fn lemma_call_ub(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: Seq<Val>, fr: Frame, fuel: nat)
     requires fuel > 0, !run_ub(m, pol, j, mir_entry(m, j, vs, call_slots(m, cb, fr, vs)), (fuel - 1) as nat),
     ensures !call_ub(m, pol, j, cb, vs, fr, fuel),
@@ -404,10 +417,10 @@ proof fn lemma_call_ub(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: Seq<V
 
 /// The arguments of a typed call of a body are its parameters' types.
 proof fn lemma_call_args(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, func: Operand, args: Seq<Operand>, dest: Place, fr: Frame)
-    requires call_ok(m, pol, b, func, args, dest), call_t(m, pol, b, ini, func, args, dest), fr_ok(m, b, fr, ini), !ops_ub(fr, args),
+    requires call_ok(m, pol, b, func, args, dest), call_t(m, pol, b, ini, func, args, dest), fr_ok(m, b, fr, ini), !ops_ub(fr, args), !place_ub(fr, dest),
         callee_of(m, func) matches Some((j, g)) && !is_leaf(m, pol, m.insts@[j as int].key@, g),
     ensures inst_body(m, callee_of(m, func)->Some_0.0) matches Some(cb) && cb.arg_count < cb.locals@.len() && (eval_ops(m, fr, args, args.len()) matches Some((vs, _, _))
-        && vs.len() == cb.arg_count && forall|k: int| 0 <= k < vs.len() ==> vt(m, cb.locals@[k + 1].ty, #[trigger] vs[k])),
+        && vs.len() == cb.arg_count && forall|k: int| 0 <= k < vs.len() ==> varg(m, b, fr, cb.locals@[k + 1].ty, #[trigger] vs[k])),
 {
     hide(fr_ok);
     hide(call_ok);
@@ -415,26 +428,27 @@ proof fn lemma_call_args(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, f
     hide(callee_of);
     hide(eval_ops);
     hide(is_leaf);
-    hide(vt);
+    hide(varg);
     hide(ops_ub);
     hide(op_tys);
     hide(leaf_ok);
     hide(leaf_t);
     hide(eval_place);
+    hide(place_ub);
     hide(inst_body);
     hide(place_ty);
-    hide(dest_t);
+    hide(cdest_t);
     lemma_call_parts(m, pol, b, ini, func, args, dest, fr);
     let cb = inst_body(m, callee_of(m, func)->Some_0.0)->Some_0;
     let vs = eval_ops(m, fr, args, args.len())->Some_0.0;
     let ts = op_tys(m, b, ini, args);
-    assert forall|k: int| 0 <= k < vs.len() implies vt(m, cb.locals@[k + 1].ty, #[trigger] vs[k]) by { assert(ts[k] == cb.locals@[k + 1].ty); }
+    assert forall|k: int| 0 <= k < vs.len() implies varg(m, b, fr, cb.locals@[k + 1].ty, #[trigger] vs[k]) by { assert(ts[k] == cb.locals@[k + 1].ty); }
 }
 
 /// A guarded call's callee meets no UB.
 proof fn lemma_call_g(c: Cx, b: Body, ini: Set<nat>, func: Operand, args: Seq<Operand>, dest: Place, fr: Frame, fuel: nat)
     requires fuel > 0, cx_ok(c), uih(c, (fuel - 1) as nat), call_ok(c.m, c.pol, b, func, args, dest), call_t(c.m, c.pol, b, ini, func, args, dest),
-        fr_ok(c.m, b, fr, ini), !ops_ub(fr, args), callee_of(c.m, func) matches Some((j, g)) && !is_leaf(c.m, c.pol, c.m.insts@[j as int].key@, g) && c.s.contains(j),
+        fr_ok(c.m, b, fr, ini), !ops_ub(fr, args), !place_ub(fr, dest), callee_of(c.m, func) matches Some((j, g)) && !is_leaf(c.m, c.pol, c.m.insts@[j as int].key@, g) && c.s.contains(j),
     ensures !call_ub(c.m, c.pol, callee_of(c.m, func)->Some_0.0, inst_body(c.m, callee_of(c.m, func)->Some_0.0)->Some_0,
         eval_ops(c.m, fr, args, args.len())->Some_0.0, fr, fuel),
 {
@@ -449,10 +463,10 @@ proof fn lemma_call_g(c: Cx, b: Body, ini: Set<nat>, func: Operand, args: Seq<Op
     hide(run_ub);
     hide(call_ub);
     hide(mir_entry);
-    hide(vt);
+    hide(varg);
     hide(ops_ub);
+    hide(place_ub);
     hide(inst_body);
-    hide(is_mut_ref);
     hide(args_ok);
     hide(arg_fit);
     hide(call_slots);
@@ -460,9 +474,8 @@ proof fn lemma_call_g(c: Cx, b: Body, ini: Set<nat>, func: Operand, args: Seq<Op
     let j = callee_of(c.m, func)->Some_0.0;
     let cb = inst_body(c.m, j)->Some_0;
     let vs = eval_ops(c.m, fr, args, args.len())->Some_0.0;
-    lemma_args_ok(c.m, cb, fr, vs);
-    assert forall|k: int| 0 <= k < vs.len() implies vt(c.m, cb.locals@[k + 1].ty, #[trigger] vs[k]) && !is_mut_ref(c.m, #[trigger] cb.locals@[k + 1].ty) by {}
-    lemma_fit(c.m, cb, fr, vs);
+    lemma_args_ok(c.m, b, cb, fr, vs);
+    assert(call_slots(c.m, cb, fr, vs).len() == vs.len()) by { reveal(call_slots); }
     lemma_entry_ub(c, j, vs, call_slots(c.m, cb, fr, vs), (fuel - 1) as nat);
     lemma_call_ub(c.m, c.pol, j, cb, vs, fr, fuel);
 }
@@ -642,7 +655,7 @@ proof fn lemma_guarded_block(c: Cx, j: nat, bb: nat)
 
 /// A jump of a checked terminator goes to a checked block whose facts hold.
 proof fn lemma_jump(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, es: Seq<Edge>, rg: Set<nat>, at: spec_fn(nat) -> Seq<Fact>, f1: Frame, fuel: nat, x: nat, f2: Frame)
-    requires term_at(m, pol, b, t, es, f1), edges_in(m, es, rg, at), step_term(m, pol, b, t, f1, fuel) matches Step::Jump(y, g, _, _) && y == x && g == f2, moved(t, f1, f2),
+    requires term_at(m, pol, b, t, es, f1), edges_in(m, es, rg, at), step_term(m, pol, b, t, f1, fuel) matches Step::Jump(y, g, _, _) && y == x && g == f2, moved(m, b, t, f1, f2),
     ensures rg.contains(x), holds(m, at(x), f2),
 {
     hide(holds);
@@ -668,7 +681,7 @@ proof fn lemma_uih_at(c: Cx, j: nat, bb: nat, fr: Frame, f: nat)
 /// The rest of the run, after a jump, meets no UB.
 proof fn lemma_rest(c: Cx, j: nat, t: TerminatorKind, es: Seq<Edge>, out: Set<nat>, f1: Frame, fuel: nat, x: nat, f2: Frame)
     requires fuel > 0, uih(c, (fuel - 1) as nat), c.s.contains(j), term_at(c.m, c.pol, inst_body(c.m, j)->Some_0, t, es, f1), edges_in(c.m, es, (c.rg)(j), (c.fa)(j)),
-        succs_ini(t, out, (c.at)(j)), succs_in(t, (c.rs)(j)), fr_ok(c.m, inst_body(c.m, j)->Some_0, f2, out), moved(t, f1, f2),
+        succs_ini(t, out, (c.at)(j)), succs_in(t, (c.rs)(j)), fr_ok(c.m, inst_body(c.m, j)->Some_0, f2, out), moved(c.m, inst_body(c.m, j)->Some_0, t, f1, f2),
         step_term(c.m, c.pol, inst_body(c.m, j)->Some_0, t, f1, fuel) matches Step::Jump(y, g, _, _) && y == x && g == f2,
     ensures !block_ub(c.m, c.pol, inst_body(c.m, j)->Some_0, x, f2, (fuel - 1) as nat),
 {
