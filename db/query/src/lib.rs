@@ -23,6 +23,7 @@ pub mod fold;
 pub mod gather;
 pub mod grammar;
 pub mod index;
+pub mod inplace;
 pub mod ixscan;
 pub mod layout;
 pub mod join;

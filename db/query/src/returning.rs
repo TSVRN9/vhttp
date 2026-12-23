@@ -14,6 +14,7 @@ use crate::each::*;
 use crate::entries::*;
 use crate::eval::*;
 use crate::exec::*;
+use crate::inplace::*;
 #[cfg(verus_only)]
 use crate::layout::*;
 use crate::map::*;
@@ -648,6 +649,7 @@ fn back_update<M: OrderedMap>(
         reveal(returning_cost);
     }
     let look = !keeps_key_exec(&sc, &out);
+    let still = quiet_exec(&sc, &out);
     let tabs = one_tab(head_exec(true, table), sc, Ghost(n), Ghost(db));
     let r = pick(m, &tabs, pred, out, Ghost(db));
     let ghost b2 = m.work();
@@ -677,7 +679,7 @@ fn back_update<M: OrderedMap>(
         lemma_raised(b1, b2, m.work(), collect_cost(pick_stage(p, o, db[n].schema.cols.len()), seq![db[n]]), 2 * new@.len(), new@.len());
     }
     let ghost k = back@.len();
-    let r = finish_update(m, table, tabs, new, old, look, Ghost(p), Ghost(o), Ghost(raised(b0, k)), Ghost(db));
+    let r = finish_update(m, table, tabs, new, old, look, still, Ghost(p), Ghost(o), Ghost(raised(b0, k)), Ghost(db));
     answer(m, r, ns, back, Ghost(b0), Ghost(cost_one(s, args, db)), Ghost(m0), Ghost(sem_one(s, args, db)), Ghost(db))
 }
 
@@ -846,7 +848,7 @@ proof fn lemma_each_touched(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<S
                 Ok((new, gone)) => {
                     &&& touched(s, args, db) == Ok::<Seq<SRow>, SqlErr>(if sets is Some { new } else { gone })
                     &&& sem_one(s, args, db) == out_count(checked(swapped_rows(db, n, gone, if sets is Some { new } else { Seq::empty() })))
-                    &&& each_ends(n, sets, wher, args, db) == swap_ends(c, db, n, new, gone, sets is Some, looks(t, n, sets, wher, args, db))
+                    &&& each_ends(n, sets, wher, args, db) == swap_ends(c, db, n, new, gone, outs(t, n, sets, wher, args, db), sets is Some, looks(t, n, sets, wher, args, db))
                     &&& no_more(read_all(c, gone.len()), each_ends(n, sets, wher, args, db))
                 },
             }
@@ -901,7 +903,7 @@ fn back_each<M: OrderedMap>(
     }
     let r = changes_exec(m, table, &sc, sets, wher, args, Ghost(db));
     let ghost b2 = m.work();
-    let (new, gone, look) = match r {
+    let (new, gone, look, still) = match r {
         Ok(x) => x,
         Err(e) => {
             proof {
@@ -947,7 +949,7 @@ fn back_each<M: OrderedMap>(
         assert(rows(back@).len() == back@.len());
         lemma_raised(b1, b2, m.work(), c, 2 * k, k);
     }
-    let r = swap_exec(m, table, &sc, new, gone, update, look, Ghost(raised(b1, k)), Ghost(c), Ghost(db));
+    let r = swap_exec(m, table, &sc, new, gone, update, look, still, Ghost(outs(db[n], n, osets(sets), w, args@, db)), Ghost(raised(b1, k)), Ghost(c), Ghost(db));
     proof {
         reveal(returning_cost);
     }

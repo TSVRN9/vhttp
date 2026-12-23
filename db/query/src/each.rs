@@ -12,6 +12,8 @@ use crate::dml::*;
 use crate::entries::*;
 use crate::eval::*;
 use crate::exec::*;
+use crate::inplace::*;
+#[cfg(verus_only)]
 use crate::layout::*;
 use crate::map::*;
 use crate::meter::*;
@@ -24,8 +26,10 @@ use crate::scan::*;
 use crate::schema::*;
 use crate::sem::*;
 use crate::sort::*;
+#[cfg(verus_only)]
 use crate::stage::*;
 use crate::store::*;
+#[cfg(verus_only)]
 use crate::sub::*;
 use crate::val::*;
 use crate::values::*;
@@ -241,9 +245,19 @@ pub open spec fn looks(t: STable, name: Name, sets: Option<Seq<SSetItem>>, wher:
     }
 }
 
+/// What an UPDATE makes of a row.
+#[verifier::opaque]
+pub open spec fn outs(t: STable, name: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, db: SDb) -> Seq<SRExpr> {
+    match each_bound(t, name, sets, wher, args, db) {
+        Err(_) => Seq::empty(),
+        Ok((w, out)) => out,
+    }
+}
+
 /// The rows of an UPDATE or DELETE: what comes in, and what goes.
 #[verifier::opaque]
-pub open spec fn swap_ok(t: STable, new: Seq<SRow>, gone: Seq<SRow>, update: bool, look: bool) -> bool {
+pub open spec fn swap_ok(t: STable, new: Seq<SRow>, gone: Seq<SRow>, out: Seq<SRExpr>, update: bool, look: bool) -> bool {
+    &&& update ==> out.len() == t.schema.cols.len() && all_made(out, gone, new)
     &&& new.len() == gone.len()
     &&& as_wide(new, if update { t.schema.cols.len() } else { 0 })
     &&& as_wide(gone, t.schema.cols.len())
@@ -269,7 +283,14 @@ proof fn lemma_swap_ok(t: STable, name: Name, sets: Option<Seq<SSetItem>>, wher:
         table_wf(t),
         schema_wf(t.schema),
     ensures
-        each_changes(t, name, sets, wher, args, db) matches Ok((new, gone)) ==> swap_ok(t, new, gone, sets is Some, looks(t, name, sets, wher, args, db)),
+        each_changes(t, name, sets, wher, args, db) matches Ok((new, gone)) ==> swap_ok(
+            t,
+            new,
+            gone,
+            outs(t, name, sets, wher, args, db),
+            sets is Some,
+            looks(t, name, sets, wher, args, db),
+        ),
 {
     hide(each_rows);
     hide(bind_cols);
@@ -279,6 +300,7 @@ proof fn lemma_swap_ok(t: STable, name: Name, sets: Option<Seq<SSetItem>>, wher:
     hide(within);
     reveal(each_changes);
     reveal(each_bound);
+    reveal(outs);
     reveal(looks);
     reveal(swap_ok);
     let sc = scope_of(name, t.schema.cols);
@@ -288,6 +310,13 @@ proof fn lemma_swap_ok(t: STable, name: Name, sets: Option<Seq<SSetItem>>, wher:
         lemma_change_rows(name, n, w, out, sc, args, db);
         if let Ok(b) = each_rows(change_query(name, n, w, out), sc, args, db) {
             let (new, gone) = (heads(b, out.len()), tails(b, out.len()));
+            if sets is Some {
+                assert forall|i: int| 0 <= i < new.len() implies made(out, gone[i], #[trigger] new[i]) by {
+                    assert forall|c: usize| c < out.len() && #[trigger] out[c as int] == RExpr::<Seq<u8>, Seq<SVal>>::Col(c) implies new[i][c as int] == gone[i][c as int] by {
+                        assert(b[i][c as int] == b[i][out.len() + c]);
+                    }
+                }
+            }
             if sets is Some && keeps_key(t.schema, out) {
                 assert forall|i: int| 0 <= i < new.len() implies key_of(t.schema, #[trigger] new[i]) == key_of(t.schema, gone[i]) by {
                     assert forall|k: int| 0 <= k < t.schema.pk.len() implies new[i][#[trigger] t.schema.pk[k] as int] == gone[i][t.schema.pk[k] as int] by {
@@ -334,7 +363,7 @@ fn each_bound_exec<'a, M: OrderedMap>(
     wher: &Option<PExpr>,
     args: Args<'a>,
     Ghost(db): Ghost<SDb>,
-) -> (r: Result<(Query<'a>, usize, Vec<ScopeCol>, bool), DbErr<M::Error>>)
+) -> (r: Result<(Query<'a>, usize, Vec<ScopeCol>, bool, bool), DbErr<M::Error>>)
     requires
         ready(*old(m), db),
         at_table(db, table@, sc@, head(true, table@)),
@@ -345,11 +374,12 @@ fn each_bound_exec<'a, M: OrderedMap>(
             let t = db[table@];
             let want = each_bound(t, table@, osets(sets), oev(*wher), args@, db);
             match r {
-                Ok((b, k, scope, look)) => {
+                Ok((b, k, scope, look, still)) => {
                     &&& same_db(*old(m), *final(m), db)
                     &&& want matches Ok((w, out)) && b@ == change_query(table@, sc@.cols.len(), w, out) && k == out.len()
                     &&& scopev(scope@) == scope_of(table@, sc@.cols)
                     &&& look == looks(t, table@, osets(sets), oev(*wher), args@, db)
+                    &&& still == (sets is Some && quiet(t.schema, outs(t, table@, osets(sets), oev(*wher), args@, db)))
                     &&& b.desc@.len() == 0
                 },
                 Err(DbErr::Sql(e)) => same_db(*old(m), *final(m), db) && want == Err::<(SRExpr, Seq<SRExpr>), SqlErr>(e),
@@ -364,6 +394,7 @@ fn each_bound_exec<'a, M: OrderedMap>(
     proof {
         reveal(each_bound);
         reveal(change_query);
+        reveal(outs);
         reveal(looks);
     }
     let ghost n = table@;
@@ -387,6 +418,7 @@ fn each_bound_exec<'a, M: OrderedMap>(
         Err(e) => return Err(DbErr::Sql(e)),
     };
     let look = !update || !keeps_key_exec(sc, &out);
+    let still = update && quiet_exec(sc, &out);
     let mut fresh: Vec<XExpr> = Vec::new();
     if update {
         fresh = out;
@@ -421,7 +453,7 @@ fn each_bound_exec<'a, M: OrderedMap>(
         assert(b@.tys =~= q.tys);
         assert(b@.names =~= q.names);
     }
-    Ok((b, k, scope, look))
+    Ok((b, k, scope, look, still))
 }
 
 /// The rows cut after `k` values: they are twice in memory.
@@ -478,7 +510,7 @@ pub fn changes_exec<M: OrderedMap>(
     wher: &Option<PExpr>,
     args: Args,
     Ghost(db): Ghost<SDb>,
-) -> (r: Result<(Pile<Row>, Pile<Row>, bool), DbErr<M::Error>>)
+) -> (r: Result<(Pile<Row>, Pile<Row>, bool, bool), DbErr<M::Error>>)
     requires
         ready(*old(m), db),
         at_table(db, table@, sc@, head(true, table@)),
@@ -494,11 +526,12 @@ pub fn changes_exec<M: OrderedMap>(
         ({
             let want = each_changes(db[table@], table@, osets(sets), oev(*wher), args@, db);
             match r {
-                Ok((new, gone, look)) => {
+                Ok((new, gone, look, still)) => {
                     &&& same_db(*old(m), *final(m), db)
                     &&& want == Ok::<(Seq<SRow>, Seq<SRow>), SqlErr>((rows(new@), rows(gone@)))
                     &&& look == looks(db[table@], table@, osets(sets), oev(*wher), args@, db)
-                    &&& swap_ok(db[table@], rows(new@), rows(gone@), sets is Some, look)
+                    &&& still == (sets is Some && quiet(db[table@].schema, outs(db[table@], table@, osets(sets), oev(*wher), args@, db)))
+                    &&& swap_ok(db[table@], rows(new@), rows(gone@), outs(db[table@], table@, osets(sets), oev(*wher), args@, db), sets is Some, look)
                 },
                 Err(DbErr::Sql(e)) => same_db(*old(m), *final(m), db) && want == Err::<(Seq<SRow>, Seq<SRow>), SqlErr>(e),
                 Err(DbErr::Store(_)) => broken(*final(m)),
@@ -523,7 +556,7 @@ pub fn changes_exec<M: OrderedMap>(
         lemma_swap_ok(t, n, osets(sets), oev(*wher), args@, db);
     }
     let width = sc.cols.len();
-    let (b, k, scope, look) = match each_bound_exec(m, table, sc, sets, wher, args, Ghost(db)) {
+    let (b, k, scope, look, still) = match each_bound_exec(m, table, sc, sets, wher, args, Ghost(db)) {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
@@ -544,16 +577,16 @@ pub fn changes_exec<M: OrderedMap>(
         assert(beside_own(bs, out, width as nat));
     }
     let (new, gone) = apart(m, both, k, width);
-    Ok((new, gone, look))
+    Ok((new, gone, look, still))
 }
 
 /// What it costs in all, once the rows are known at a cost of `c`.
 #[verifier::opaque]
-pub open spec fn swap_ends(c: Cost, db: SDb, n: Name, new: Seq<SRow>, gone: Seq<SRow>, update: bool, look: bool) -> Cost {
+pub open spec fn swap_ends(c: Cost, db: SDb, n: Name, new: Seq<SRow>, gone: Seq<SRow>, out: Seq<SRExpr>, update: bool, look: bool) -> Cost {
     let k = gone.len();
     let come = if update { new } else { Seq::empty() };
     ended(
-        Cost { peak: c.peak + 2 * k, ..then(c, swap_cost(k, db[n].schema.idx.len(), update)) },
+        Cost { peak: c.peak + 2 * k, ..then(c, swap_cost(db[n].schema, out, k, update)) },
         swapped_rows(db, n, gone, come),
         n,
         2 * k,
@@ -564,22 +597,21 @@ pub open spec fn swap_ends(c: Cost, db: SDb, n: Name, new: Seq<SRow>, gone: Seq<
 }
 
 /// The rows were had for `c` (`b1`), and replaced (`b2`).
-proof fn lemma_swap_bill(b0: Work, b1: Work, b2: Work, c: Cost, k: nat, x: nat, update: bool, ok: bool)
+proof fn lemma_swap_bill(b0: Work, b1: Work, b2: Work, c: Cost, k: nat, sc: SSchema, out: Seq<SRExpr>, update: bool, ok: bool)
     requires
         spent(b0, b1, c, 2 * k, true),
-        update ==> spent(b1, b2, Cost { reads: k + 2 * (k * x) + 3 * (k * x), writes: 2 * ((k + k) * (1 + x)), ..free_of_charge() }, 0, ok),
-        !update ==> spent(b1, b2, Cost { reads: k * x, writes: k * (1 + x), ..free_of_charge() }, 0, ok),
+        spent(b1, b2, swap_cost(sc, out, k, update), 0, ok),
     ensures
         ok ==> b2.held >= 2 * k && spent(
             b0,
             Work { held: (b2.held - 2 * k) as nat, ..b2 },
-            Cost { peak: c.peak + 2 * k, ..then(c, swap_cost(k, x, update)) },
+            Cost { peak: c.peak + 2 * k, ..then(c, swap_cost(sc, out, k, update)) },
             0,
             true,
         ),
-        spent(b0, b2, Cost { peak: c.peak + 2 * k, ..then(c, swap_cost(k, x, update)) }, 0, false),
+        spent(b0, b2, Cost { peak: c.peak + 2 * k, ..then(c, swap_cost(sc, out, k, update)) }, 0, false),
 {
-    assert(2 * ((k + k) * (1 + x)) == 4 * (k * (1 + x))) by (nonlinear_arith);
+    hide(quiet);
 }
 
 /// Then the end was settled for `e`.
@@ -604,6 +636,8 @@ pub fn swap_exec<M: OrderedMap>(
     gone: Pile<Row>,
     update: bool,
     look: bool,
+    still: bool,
+    Ghost(out): Ghost<Seq<SRExpr>>,
     Ghost(b0): Ghost<Work>,
     Ghost(c): Ghost<Cost>,
     Ghost(db): Ghost<SDb>,
@@ -612,18 +646,21 @@ pub fn swap_exec<M: OrderedMap>(
         ready(*old(m), db),
         tied(db),
         at_table(db, table@, sc@, head(true, table@)),
-        swap_ok(db[table@], rows(new@), rows(gone@), update, look),
+        swap_ok(db[table@], rows(new@), rows(gone@), out, update, look),
+        still == (update && quiet(sc@, out)),
         spent(b0, old(m).work(), c, 2 * new@.len(), true),
     ensures
         final(m).base() == old(m).base(),
         ran(*old(m), *final(m), db, out_count(checked(swapped_rows(db, table@, rows(gone@), if update { rows(new@) } else { Seq::empty() }))), r),
-        paid(b0, final(m).work(), swap_ends(c, db, table@, rows(new@), rows(gone@), update, look), r),
+        paid(b0, final(m).work(), swap_ends(c, db, table@, rows(new@), rows(gone@), out, update, look), r),
 {
     hide(schema_wf);
     hide(table_wf);
     hide(insert_all);
     hide(within);
     hide(swap_cost);
+    hide(put_cost);
+    hide(quiet);
     hide(key_of);
     proof {
         reveal(swap_ok);
@@ -657,7 +694,7 @@ pub fn swap_exec<M: OrderedMap>(
         }
     }
     let r = if update {
-        replace_rows(m, &hd, sc, gone.all(), new.all(), Ghost(base), Ghost(n), Ghost(db))
+        become_new(m, &hd, sc, gone.all(), new.all(), still, Ghost(out), Ghost(base), Ghost(n), Ghost(db))
     } else {
         proof {
             assert(insert_all(sc@, base, Seq::empty()) == Ok::<Seq<SRow>, SqlErr>(base)) by {
@@ -670,9 +707,13 @@ pub fn swap_exec<M: OrderedMap>(
         }
     };
     let ghost b2 = m.work();
-    let ghost a = Cost { peak: c.peak + 2 * k, ..then(c, swap_cost(k, sc@.idx.len(), update)) };
+    let ghost a = Cost { peak: c.peak + 2 * k, ..then(c, swap_cost(sc@, out, k, update)) };
     proof {
-        lemma_swap_bill(b0, b1, b2, c, k, sc@.idx.len(), update, !(r matches Err(DbErr::Store(_))));
+        assert(new@.len() == k);
+        assert(swap_cost(sc@, out, k, update) == if update { put_cost(sc@, out, k) } else { move_cost(sc@, k) }) by {
+            reveal(swap_cost);
+        }
+        lemma_swap_bill(b0, b1, b2, c, k, sc@, out, update, !(r matches Err(DbErr::Store(_))));
     }
     let empty = nothing();
     assert(rows(empty@) =~= Seq::empty());
@@ -767,7 +808,7 @@ pub proof fn lemma_each_known(n: Name, sets: Option<Seq<SSetItem>>, wher: Option
                 Err(e) => each_sem(n, sets, wher, args, db) == Err::<(SDb, nat), SqlErr>(e) && each_ends(n, sets, wher, args, db) == c,
                 Ok((new, gone)) => {
                     &&& each_sem(n, sets, wher, args, db) == swapped_rows(db, n, gone, coming(sets, new))
-                    &&& each_ends(n, sets, wher, args, db) == swap_ends(c, db, n, new, gone, sets is Some, looks(t, n, sets, wher, args, db))
+                    &&& each_ends(n, sets, wher, args, db) == swap_ends(c, db, n, new, gone, outs(t, n, sets, wher, args, db), sets is Some, looks(t, n, sets, wher, args, db))
                     &&& no_more(read_all(c, gone.len()), each_ends(n, sets, wher, args, db))
                 },
             }
@@ -782,6 +823,7 @@ pub proof fn lemma_each_known(n: Name, sets: Option<Seq<SSetItem>>, wher: Option
     reveal(found_cost);
     reveal(swap_ends);
     reveal(swapped_rows);
+    reveal(outs);
     reveal(looks);
     reveal(each_sem);
     reveal(each_ends);
@@ -826,11 +868,11 @@ pub fn exec_each<M: OrderedMap>(
         Err(e) => return Err(e),
     };
     let ghost b1 = m.work();
-    let (new, gone, look) = match changes_exec(m, table, &sc, sets, wher, args, Ghost(db)) {
+    let (new, gone, look, still) = match changes_exec(m, table, &sc, sets, wher, args, Ghost(db)) {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
-    swap_exec(m, table, &sc, new, gone, sets.is_some(), look, Ghost(b1), Ghost(found_cost(db[n], n, osets(sets), w, args@, db)), Ghost(db))
+    swap_exec(m, table, &sc, new, gone, sets.is_some(), look, still, Ghost(outs(db[n], n, osets(sets), w, args@, db)), Ghost(b1), Ghost(found_cost(db[n], n, osets(sets), w, args@, db)), Ghost(db))
 }
 
 } // verus!

@@ -24,7 +24,7 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | 17 | `INTERSECT`, `EXCEPT`, `JOIN .. USING`, IN on two columns | |
 | 18 | prepared statements | parsing is 0.5 to 1.7 us of the 4.5 to 21 us that a small statement takes without a file under it (2026-12-23), so this saves a tenth, for a new call in five layers. `$1` is there without it |
 
-Later, seen by `phase-db-engine`: an UPDATE writes all index entries of a row again though no indexed column changed (3.9 times SQLite's bytes).
+An UPDATE writes in place what it can (`inplace.rs`). Left: one that changes a UNIQUE column, or the key, still rewrites the entries of all indexes.
 
 The rlimit: a `hide(f)` is not free. Each one is a disjunct in the axiom that says which functions are transparent, and the solver decides it
 for every function in reach: 13 of them cost 9.8M in a function with an empty body, 0.01M without. So hide only what the proof drowns in, never by

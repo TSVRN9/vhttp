@@ -8,7 +8,7 @@ use std::path::Path;
 const DATA: [&str; 5] = ["Vec<Row>", "Vec<Vec<Value>>", "Vec<(Vec<u8>, Vec<u8>)>", "Vec<Pile<", "Vec<(Row"];
 
 /// Owned lists of them that are not piles: the file, what the line starts with, why.
-const LISTED: [(&str, &str, &str); 10] = [
+const LISTED: [(&str, &str, &str); 13] = [
     ("exec.rs", "Rows(Vec<Vec<u8>>, Vec<Row>),", "the result, the caller's: `Pile::hand_over`, still counted at the end"),
     ("exec.rs", "Returned(Vec<Vec<u8>>, Vec<Row>),", "the result, the caller's: `Pile::hand_over`, still counted at the end"),
     ("pile.rs", "", "the pile itself"),
@@ -19,6 +19,9 @@ const LISTED: [(&str, &str, &str); 10] = [
     ("refmap.rs", "", "a map for the tests, not part of a statement"),
     ("entries.rs", "pub fn row_spots_exec(", "the entries of one row, one for each index"),
     ("entries.rs", "let mut out: Vec<(Vec<u8>, Vec<u8>)>", "the same"),
+    ("inplace.rs", "Vec<(Vec<u8>, Vec<u8>)>,", "the same"),
+    ("inplace.rs", "let mut x: Vec<(Vec<u8>, Vec<u8>)>", "the same"),
+    ("inplace.rs", "let mut y: Vec<(Vec<u8>, Vec<u8>)>", "the same"),
 ];
 
 /// Places where a `Vec` is made without its type on the line: the file and what the line starts with.

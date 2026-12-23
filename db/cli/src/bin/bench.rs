@@ -36,7 +36,7 @@ impl Engine for Ours {
         match self.0.run(s.as_bytes()) {
             Ok(Out::Done) => 0,
             Ok(Out::Count(n)) => n,
-            Ok(Out::Rows(_, r)) => r.len() as u64,
+            Ok(Out::Rows(_, r) | Out::Returned(_, r)) => r.len() as u64,
             Err(e) => panic!("{}: {s}", db_cli::shell::why(&e)),
         }
     }

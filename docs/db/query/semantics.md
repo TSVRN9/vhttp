@@ -90,8 +90,11 @@ map only.
 
 ## Indexes
 
-- **Upkeep** (`entries.rs`, `store::put_row`, `del_row`). A row goes in or out together with its entries. UPDATE takes the changed rows out
-  and puts the new ones in, so it rewrites their entries in all indexes, also those whose columns did not change.
+- **Upkeep** (`entries.rs`, `store::put_row`, `del_row`). A row goes in or out together with its entries.
+- **UPDATE in place** (`inplace.rs`). An UPDATE (and DO UPDATE) whose SET leaves the primary key and the columns of the UNIQUE indexes alone (`cost::quiet`)
+  can make no two rows clash. It checks all new rows against the schema first, and then writes each over the old one, and of the index entries only those
+  that differ: nothing is searched for, and nothing has to be undone. Whether it does is read off the statement, so the bound says it. Any other UPDATE
+  takes the changed rows out and puts the new ones in, with all their entries; on a late error it does that backwards.
 - **CREATE INDEX** (`index.rs`) reads the table, holds all new keys in memory, then writes them. DROP INDEX the same.
 - **Scan** (`ixscan.rs`). It reads the entries in range, sorts their primary keys and fetches the rows in that order: PostgreSQL's
   bitmap scan. So rows come in primary-key order whatever they are found by, which the meaning fixes (for LIMIT, and for which error
@@ -210,7 +213,8 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | foreign keys, at the end of INSERT, UPDATE and DELETE: for each row put in | 1 for each foreign key of the table | | | |
 | for each row taken out whose key did not come back | 1 for each table that refers to this one, once, and a scan of it for the rows with that key | | the scans' | the scan's |
 | SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups, `4h` with a `(DISTINCT x)` |
-| UPDATE | `1 + scan + h + 5hk` | `4h(1 + k)` | the scan's | the scan's and `2h` |
+| UPDATE that leaves the primary key and UNIQUE columns alone, `c` indexes having a column that SET names | `1 + scan + 2hc` | `h(1 + 2c)` | the scan's | the scan's and `2h` |
+| any other UPDATE | `1 + scan + h + 5hk` | `4h(1 + k)` | the scan's | the scan's and `2h` |
 | DELETE | `1 + scan + hk` | `h(1 + k)` | the scan's | the scan's and `2h` |
 | UPDATE and DELETE with a subquery for each row | the SELECT of the rows in place of the scan | as above | the SELECT's | the SELECT's and `2h` |
 | RETURNING, for `r` rows changed | | | | `r` more |

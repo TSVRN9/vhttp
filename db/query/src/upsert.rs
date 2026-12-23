@@ -14,6 +14,7 @@ use crate::dml::*;
 #[cfg(verus_only)]
 use crate::entries::*;
 use crate::exec::*;
+use crate::inplace::*;
 #[cfg(verus_only)]
 use crate::layout::*;
 use crate::map::*;
@@ -408,6 +409,7 @@ fn swap_rows<M: OrderedMap>(m: &mut Meter<M>, tabs: &Vec<Tab>, pred: XExpr, out:
     let ghost t = db[n];
     let ghost sc = t.schema;
     let ghost b1 = m.work();
+    let still = quiet_exec(&tabs[0].schema, &out);
     let r = pick(m, tabs, pred, out, Ghost(db));
     let ghost b2 = m.work();
     // the bills are for a statement that first read its schema
@@ -427,8 +429,10 @@ fn swap_rows<M: OrderedMap>(m: &mut Meter<M>, tabs: &Vec<Tab>, pred: XExpr, out:
         assert(t == tbl(sc, t.rows));
         lemma_split(sc, t.rows, p);
         assert(rows(new@).len() == new@.len());
+        lemma_rows_wide(t);
+        lemma_picked_made(p, o, t.rows);
     }
-    let r = replace_rows(m, &tabs[0].head, &tabs[0].schema, gone.all(), new.all(), Ghost(base), Ghost(n), Ghost(db));
+    let r = become_new(m, &tabs[0].head, &tabs[0].schema, gone.all(), new.all(), still, Ghost(o), Ghost(base), Ghost(n), Ghost(db));
     let ghost b3 = m.work();
     proof {
         lemma_update_bill(b1, c1, c2, Work { reads: b3.reads + 1, ..b3 }, t, p, o, new@.len(), !(r matches Err(DbErr::Store(_))));
@@ -1128,6 +1132,67 @@ spec fn so_far(
     )
 }
 
+/// One more row is done, which `up_one` did (`b1` to `b2`) and `note` noted (`b3`).
+#[verifier::spinoff_prover]
+proof fn lemma_round_done(
+    sc: SSchema,
+    base: Seq<SRow>,
+    n: Name,
+    w: Seq<SRow>,
+    act: SOnAct,
+    cs: Option<Seq<usize>>,
+    args: SArgs,
+    b0: Work,
+    b1: Work,
+    b2: Work,
+    b3: Work,
+    log: Seq<Done>,
+    st: Seq<Seq<SRow>>,
+    i: int,
+    count: nat,
+    d: Done,
+    rs: Seq<SRow>,
+    k: nat,
+)
+    requires
+        so_far(sc, base, n, w, act, cs, args, b0, b1, log, st, i, count),
+        i < w.len(),
+        w[i].len() == sc.cols.len(),
+        up_step(tbl(sc, st.last()), n, w[i], act, cs, args) == Ok::<(Seq<SRow>, nat), SqlErr>((rs, k)),
+        did(sc, st.last(), rs, w[i], d),
+        gone_of(d) == step_gone(tbl(sc, st.last()), n, w[i], act, cs, args),
+        put_by(d) == step_put(tbl(sc, st.last()), n, w[i], act, cs, args),
+        wrote_of(d, w[i]) == step_wrote(tbl(sc, st.last()), n, w[i], act, cs, args),
+        1 + held_by(d) == up_kept(tbl(sc, st.last()), n, w[i], act, cs, args),
+        spent(b1, b2, up_step_cost(tbl(sc, st.last()), n, w[i], act, cs, args), held_by(d), true),
+        b3 == (Work { held: b2.held + 1, peak: most(b2.peak, b2.held + 1), ..b2 }),
+    ensures
+        so_far(sc, base, n, w, act, cs, args, b0, b3, log.push(d), st.push(rs), i + 1, count + if k > 0 { 1nat } else { 0nat }),
+{
+    hide(did);
+    hide(chain);
+    hide(places);
+    hide(up_step);
+    hide(up_step_cost);
+    hide(up_kept);
+    hide(table_wf);
+    let g = sc.idx.len();
+    let cur = st.last();
+    let total = up_cost(tbl(sc, base), n, w, act, cs, args);
+    let y = up_cost(tbl(sc, cur), n, w.skip(i), act, cs, args);
+    let c = up_step_cost(tbl(sc, cur), n, w[i], act, cs, args);
+    let s = st.push(rs);
+    lemma_up_next(tbl(sc, cur), n, w, i, act, cs, args);
+    lemma_up_step_wf(tbl(sc, cur), n, w[i], act, cs, args);
+    lemma_chain_push(sc, st, w, log, rs, d);
+    assert(s.last() == rs);
+    assert(s[0] == st[0]);
+    lemma_moves_next(tbl(sc, cur), n, w, i, act, cs, args, log, d);
+    lemma_wrote_next(tbl(sc, cur), n, w, i, act, cs, args, log, d);
+    let z = up_cost(tbl(sc, rs), n, w.skip(i + 1), act, cs, args);
+    lemma_bill_next(b0, b1, b2, b3, total, y, c, z, places(log), 1 + held_by(d), g);
+}
+
 /// The next row. True: it wrote.
 #[verifier::spinoff_prover]
 fn up_round<M: OrderedMap>(
@@ -1242,20 +1307,15 @@ fn up_round<M: OrderedMap>(
         },
         Ok((d, b)) => {
             let ghost was = log@;
-            let ghost h = 1 + held_by(d);
-            let ghost rs = (up_step(tbl(sc@, cur), n, w[i as int], act, cv, av)->Ok_0).0;
+            let ghost (rs, k) = up_step(tbl(sc@, cur), n, w[i as int], act, cv, av)->Ok_0;
             let ghost m1 = *m;
             note(m, log, d);
             let ghost s = st.push(rs);
             proof {
-                lemma_chain_push(sc@, st, w, was, rs, d);
                 assert(s.last() == rs);
-                assert(s[0] == st[0]);
-                lemma_moves_next(tbl(sc@, cur), n, w, i as int, act, cv, av, was, d);
-                lemma_wrote_next(tbl(sc@, cur), n, w, i as int, act, cv, av, was, d);
                 lemma_ready_same(m1, *m, with_rows(db, n, rs));
-                let d = up_cost(tbl(sc@, rs), n, w.skip(i + 1), act, cv, av);
-                lemma_bill_next(b0, b1, m1.work(), m.work(), total, y, c, d, h0, h, g);
+                assert(w[i as int].len() == sc@.cols.len());
+                lemma_round_done(sc@, db[n].rows, n, w, act, cv, av, b0, b1, m1.work(), m.work(), was, st, i as int, count, d, rs, k);
             }
             Ok((b, Ghost(s)))
         },

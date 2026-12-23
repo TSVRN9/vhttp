@@ -16,6 +16,7 @@ use crate::each::*;
 use crate::entries::*;
 use crate::eval::*;
 use crate::index::*;
+use crate::inplace::*;
 #[cfg(verus_only)]
 use crate::layout::*;
 #[cfg(verus_only)]
@@ -1119,6 +1120,7 @@ fn run_update<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: Schema, pred
     let ghost b1 = m.work();
     let ghost view0 = m.view();
     let look = !keeps_key_exec(&sc, &out);
+    let still = quiet_exec(&sc, &out);
     let tabs = one_tab(head_exec(true, table), sc, Ghost(n), Ghost(db));
     let r = pick(m, &tabs, pred, out, Ghost(db));
     let ghost b2 = m.work();
@@ -1131,7 +1133,18 @@ fn run_update<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: Schema, pred
         Ok(x) => x,
         Err(e) => return Err(e),
     };
-    finish_update(m, table, tabs, new, old, look, Ghost(p), Ghost(o), Ghost(b0), Ghost(db))
+    finish_update(m, table, tabs, new, old, look, still, Ghost(p), Ghost(o), Ghost(b0), Ghost(db))
+}
+
+pub proof fn lemma_rows_wide(t: STable)
+    requires
+        table_wf(t),
+    ensures
+        forall|i: int| 0 <= i < t.rows.len() ==> (#[trigger] t.rows[i]).len() == t.schema.cols.len(),
+{
+    assert forall|i: int| 0 <= i < t.rows.len() implies (#[trigger] t.rows[i]).len() == t.schema.cols.len() by {
+        assert(row_ok(t.schema, t.rows[i]));
+    }
 }
 
 /// The rows `gone` of the table become `new`: what is left of an UPDATE that began with the bill `b0`, once they are known.
@@ -1143,6 +1156,7 @@ pub fn finish_update<M: OrderedMap>(
     new: Pile<Row>,
     gone: Pile<Row>,
     look: bool,
+    still: bool,
     Ghost(p): Ghost<SRExpr>,
     Ghost(o): Ghost<Seq<SRExpr>>,
     Ghost(b0): Ghost<Work>,
@@ -1155,6 +1169,7 @@ pub fn finish_update<M: OrderedMap>(
         at_table(db, table@, tabs@[0].schema@, tabs@[0].head@),
         tied(db),
         look == !keeps_key(db[table@].schema, o),
+        still == quiet(db[table@].schema, o),
         o.len() == db[table@].schema.cols.len(),
         picked(db[table@], p, o, new@, gone@),
         spent(
@@ -1190,8 +1205,10 @@ pub fn finish_update<M: OrderedMap>(
     proof {
         lemma_table_at(db, n);
         lemma_split(sc@, db[n].rows, p);
+        lemma_rows_wide(db[n]);
+        lemma_picked_made(p, o, db[n].rows);
     }
-    let r = replace_rows(m, &tabs[0].head, &tabs[0].schema, gone.all(), new.all(), Ghost(kept(p, db[n].rows)), Ghost(n), Ghost(db));
+    let r = become_new(m, &tabs[0].head, &tabs[0].schema, gone.all(), new.all(), still, Ghost(o), Ghost(kept(p, db[n].rows)), Ghost(n), Ghost(db));
     proof {
         lemma_update_bill(b0, b1, b2, m.work(), db[n], p, o, new@.len(), !(r matches Err(DbErr::Store(_))));
     }

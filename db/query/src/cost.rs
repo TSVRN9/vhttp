@@ -462,13 +462,12 @@ pub open spec fn pick_stage(pred: SRExpr, out: Seq<SRExpr>, n: nat) -> SStage {
     SStage { pred, out: out + Seq::new(n, |i: int| RExpr::Col(i as usize)), cap: None }
 }
 
-/// An UPDATE that changes `n` rows takes them out and puts the new ones in; on a wrong one it does the same backwards.
+/// An UPDATE has the old and the new rows in memory, and then replaces them.
 pub open spec fn update_cost(t: STable, pred: SRExpr, out: Seq<SRExpr>) -> Cost {
     let st = pick_stage(pred, out, t.schema.cols.len());
     let c = collect_cost(st, seq![t]);
-    let n = given(st, seq![t]);
-    let k = t.schema.idx.len();
-    Cost { reads: c.reads + n + 5 * (n * k), writes: 4 * (n * (1 + k)), peak: c.peak + 2 * kept_of(st, seq![t]), ..c }
+    let d = put_cost(t.schema, out, given(st, seq![t]));
+    Cost { reads: c.reads + d.reads, writes: d.writes, peak: c.peak + 2 * kept_of(st, seq![t]), ..c }
 }
 
 pub open spec fn delete_cost(t: STable, pred: SRExpr) -> Cost {
@@ -561,6 +560,48 @@ pub open spec fn ended(c: Cost, r: Res<(SDb, nat)>, n: Name, held: nat, new: nat
 /// The new rows have the keys that the old ones had.
 pub open spec fn keeps_key(sc: SSchema, out: Seq<SRExpr>) -> bool {
     forall|k: int| 0 <= k < sc.pk.len() ==> out[#[trigger] sc.pk[k] as int] == RExpr::<Seq<u8>, Seq<SVal>>::Col(sc.pk[k])
+}
+
+/// An UPDATE that makes `out` of a row leaves these columns alone.
+pub open spec fn stays(cols: Seq<usize>, out: Seq<SRExpr>) -> bool {
+    forall|k: int| 0 <= k < cols.len() ==> out[#[trigger] cols[k] as int] == RExpr::<Seq<u8>, Seq<SVal>>::Col(cols[k])
+}
+
+/// How many of the indexes have a column that changes.
+pub open spec fn shifted(idx: Seq<SIndex>, out: Seq<SRExpr>) -> nat
+    decreases idx.len(),
+{
+    if idx.len() == 0 {
+        0
+    } else {
+        shifted(idx.drop_last(), out) + if stays(idx.last().cols, out) {
+            0nat
+        } else {
+            1
+        }
+    }
+}
+
+/// The primary key and the columns of the UNIQUE indexes stay, so no new row can clash, and each is written where it is.
+pub open spec fn quiet(sc: SSchema, out: Seq<SRExpr>) -> bool {
+    stays(sc.pk, out) && forall|k: int| 0 <= k < sc.idx.len() ==> (#[trigger] sc.idx[k]).uniq ==> stays(sc.idx[k].cols, out)
+}
+
+/// `n` rows written where they are: each once, and out of and into each index with a changed column.
+pub open spec fn in_place_cost(sc: SSchema, out: Seq<SRExpr>, n: nat) -> Cost {
+    let k = shifted(sc.idx, out);
+    Cost { reads: 2 * (n * k), writes: n + 2 * (n * k), ..free_of_charge() }
+}
+
+/// `n` rows replaced by what `out` makes of them. Unless all can be written where they are, the old ones go and the new ones are put in; on a
+/// wrong one the same is done backwards.
+pub open spec fn put_cost(sc: SSchema, out: Seq<SRExpr>, n: nat) -> Cost {
+    if quiet(sc, out) {
+        in_place_cost(sc, out, n)
+    } else {
+        let k = sc.idx.len();
+        Cost { reads: n + 5 * (n * k), writes: 4 * (n * (1 + k)), ..free_of_charge() }
+    }
 }
 
 /// The rows that an UPDATE takes out, unless their keys stay.
@@ -864,7 +905,7 @@ pub proof fn lemma_update_bill(b0: Work, b1: Work, b2: Work, b3: Work, t: STable
             let st = pick_stage(pred, out, t.schema.cols.len());
             n == given(st, seq![t]) && spent(b1, b2, collect_cost(st, seq![t]), 2 * n, true) && kept_of(st, seq![t]) == n
         }),
-        spent(b2, b3, Cost { reads: n + 5 * (n * t.schema.idx.len()), writes: 2 * ((n + n) * (1 + t.schema.idx.len())), ..free_of_charge() }, 0, ok),
+        spent(b2, b3, put_cost(t.schema, out, n), 0, ok),
     ensures
         ok ==> b3.held >= 2 * n && spent(b0, Work { held: (b3.held - 2 * n) as nat, ..b3 }, after(1, update_cost(t, pred, out)), 0, true),
         spent(b0, b3, after(1, update_cost(t, pred, out)), 0, false),
@@ -872,12 +913,11 @@ pub proof fn lemma_update_bill(b0: Work, b1: Work, b2: Work, b3: Work, t: STable
     hide(given);
     hide(kept_of);
     hide(scan_cost);
+    hide(quiet);
     let st = pick_stage(pred, out, t.schema.cols.len());
     assert(collect_cost(st, seq![t]).writes == 0) by {
         lemma_scan_most(st, Ok(Seq::empty()), Seq::empty(), seq![t]);
     }
-    let e = 1 + t.schema.idx.len();
-    assert(2 * ((n + n) * e) == 4 * (n * e)) by (nonlinear_arith);
 }
 
 pub proof fn lemma_delete_bill(b0: Work, b1: Work, b2: Work, b3: Work, t: STable, pred: SRExpr, n: nat, ok: bool)

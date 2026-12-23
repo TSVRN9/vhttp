@@ -232,7 +232,7 @@ pub open spec fn rows_spots(n: Name, sc: SSchema, x: SIndex, rs: Seq<SRow>) -> S
     rs.map_values(|r: SRow| ix_spot(n, sc, x, r))
 }
 
-proof fn lemma_row_spots(n: Name, sc: SSchema, r: SRow, db: SDb)
+pub proof fn lemma_row_spots(n: Name, sc: SSchema, r: SRow, db: SDb)
     ensures
         forall|b: Spot| #[trigger] row_spots(n, sc, r).contains(b) <==> exists|x: SIndex| #[trigger]
             sc.idx.contains(x) && b == ix_spot(n, sc, x, r),
@@ -321,7 +321,7 @@ proof fn lemma_with_row(sc: SSchema, rs: Seq<SRow>, r: SRow)
 }
 
 /// With the row `r` the indexes hold its entries too, and no more.
-proof fn lemma_known_row(db: SDb, n: Name, r: SRow)
+pub proof fn lemma_known_row(db: SDb, n: Name, r: SRow)
     requires
         db_wf(db),
         db.dom().contains(n),

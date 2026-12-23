@@ -728,7 +728,6 @@ pub open spec fn val_cost(s: SSub, params: Seq<SVal>, outer: Seq<SLevel>, db: SD
 pub open spec fn each_ends(table: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, db: SDb) -> Cost {
     let t = db[table];
     let sc = scope_of(table, t.schema.cols);
-    let k = t.schema.idx.len();
     after(
         wait_reads(args.subs),
         match each_bound(t, table, sets, wher, args, db) {
@@ -740,7 +739,7 @@ pub open spec fn each_ends(table: Name, sets: Option<Seq<SSetItem>>, wher: Optio
                     Ok((new, gone)) => {
                         let n = gone.len();
                         ended(
-                            Cost { peak: c.peak + 2 * n, ..then(c, swap_cost(n, k, sets is Some)) },
+                            Cost { peak: c.peak + 2 * n, ..then(c, swap_cost(t.schema, out, n, sets is Some)) },
                             swapped_rows(db, table, gone, coming(sets, new)),
                             table,
                             2 * n,
@@ -759,12 +758,12 @@ pub open spec fn each_ends(table: Name, sets: Option<Seq<SSetItem>>, wher: Optio
     )
 }
 
-/// `n` rows of a table with `k` indexes replaced, or taken out. On a wrong new row the same is done backwards.
-pub open spec fn swap_cost(n: nat, k: nat, update: bool) -> Cost {
+/// `n` rows of a table replaced by what `out` makes of them, or taken out.
+pub open spec fn swap_cost(sc: SSchema, out: Seq<SRExpr>, n: nat, update: bool) -> Cost {
     if update {
-        Cost { reads: n + 5 * (n * k), writes: 4 * (n * (1 + k)), ..free_of_charge() }
+        put_cost(sc, out, n)
     } else {
-        Cost { reads: n * k, writes: n * (1 + k), ..free_of_charge() }
+        move_cost(sc, n)
     }
 }
 
