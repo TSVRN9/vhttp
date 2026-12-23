@@ -42,7 +42,7 @@ branch is all of them: phase-cl-incr's split proofs, phase-cl-mastercheck (c2184
 ## Open
 
 `accounts` as a whole: the lives have no acts for what was received. See the table in docs/master-theorem.md, and docs/carryovers.tsv for the
-`mm-*` rows. `crates/shell/src/dry.rs` is an empty module (`flushed.rs` has its claim) and can go.
+`mm-*` rows.
 
 ## State
 

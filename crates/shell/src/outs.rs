@@ -825,13 +825,48 @@ pub open spec fn lives_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool 
     &&& crate::tokens::tokens_apart(ls)
 }
 
+/// The packets of every datagram the lives sent are those a connection of the run logged in the step that sent it, so they are the
+/// ones `transmit_step` sealed into the bytes of that event (`sent_at`), not an account made up beside them.
+#[verifier::opaque]
+pub open spec fn acts_logged(run: Seq<SpecServer>, ls: Seq<Life>) -> bool {
+    forall|j: int, i: int| #![trigger ls[j].acts[i]]
+        0 <= j < ls.len() && 0 <= i < ls[j].acts.len() ==> (ls[j].acts[i] matches Act::Sent { at, ps, .. } ==> logged_in(run, at, ps))
+}
+
+pub open spec fn logged_in(run: Seq<SpecServer>, at: int, ps: Seq<SpecOutPacket>) -> bool {
+    exists|k: int, c: ConnId, m: int| 0 <= k < run.len() - 1 && #[trigger] logged_since(run[k], run[k + 1], c, m, at, ps)
+}
+
+/// One step of the run keeps `acts_logged`: the acts there were stay, and the new ones are what the step logged.
+#[verifier::spinoff_prover]
+pub proof fn lemma_acts_logged(run: Seq<SpecServer>, k: int, w: World, w2: World)
+    requires
+        0 <= k < run.len() - 1,
+        acts_logged(run, w.ls),
+        grows(w.ls, w2.ls),
+        sends_new(run[k], run[k + 1], w, w2),
+    ensures
+        acts_logged(run, w2.ls),
+{
+    reveal(acts_logged);
+    assert forall|j: int, i: int| #![trigger w2.ls[j].acts[i]] 0 <= j < w2.ls.len() && 0 <= i < w2.ls[j].acts.len() implies (w2.ls[j].acts[i] matches
+        Act::Sent { at, ps, .. } ==> logged_in(run, at, ps)) by {
+        if j < w.ls.len() && i < w.ls[j].acts.len() {
+            assert(life_grows(w.ls[j], w2.ls[j]));
+            assert(w2.ls[j].acts[i] == w.ls[j].acts[i]);
+        }
+    }
+}
+
 /// What is proved of `accounts` so far: one clock, and lives that every clock read ticks and that own every datagram sent
-/// but the Version Negotiation packets and the Retries, each datagram one life's; and every STREAM frame sent is a piece of
-/// what its life wrote on the stream (`wrote.rs`).
+/// but the Version Negotiation packets and the Retries, each datagram one life's; every STREAM frame sent is a piece of
+/// what its life wrote on the stream (`wrote.rs`); and what they sent is what the connections of a run of the server did
+/// (`acts_logged`).
 #[verifier::opaque]
 pub open spec fn accounted(h: Seq<Ev>, cfg: SpecConfig) -> bool {
     &&& one_clock(h)
-    &&& exists|ls: Seq<Life>| #[trigger] lives_told(h, cfg, ls)
+    &&& exists|run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>| #[trigger]
+        server_ok_run(h, cfg, run, units) && #[trigger] lives_told(h, cfg, ls) && acts_logged(run, ls)
 }
 
 pub proof fn lemma_accounted(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)

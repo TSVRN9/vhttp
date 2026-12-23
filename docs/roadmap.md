@@ -155,6 +155,8 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-outsdrop2 | the backlog and the datagrams take turns, and the server waits for a datagram only with nothing to do, both up to `served` over the call log; clause E6 is partial: no bound per connection, and a timer may be due every turn | merged | 9b4 | 21b6f55c |
 | cl-taintsem | noninterference theorem for the taint check over a MIR subset, on the evaluator's own runs; the shipped Drop rule tightened (sc-ct-taint-sem stays open) | merged | 8 | 81c6acc5 |
 | cl-devfast | `scripts/dev.sh`: a development proof check on a cut copy of the crate (no gate calls it) | merged | 12 | 7448d372 |
+| cl-tlsland | TLS's record tied to the connection's keys and CRYPTO bytes, half-RTT data and SETTINGS before the handshake completes, RFC 8446 alerts with their scope (holds phase-cl-halfrtt and phase-cl-tls8446) | merged | 7 | c0e39236 |
+| cl-theorem | the master theorem's statement (`shell::master`) with its critic; its memory, time, clock and Retry key clauses and part of its account ensured by `Server::boot` and `turn`, the rest listed clause by clause in docs/master-theorem.md; `:scheme` and `:authority` checked against RFC 3986 | merged | 7 | 969799fc |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

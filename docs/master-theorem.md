@@ -6,7 +6,8 @@
 
 `h` is the history (every datagram in and out, every clock read, every random draw), `cfg` the configuration, `r` the
 server's own measurements (bytes held, steps per turn). `ls` is a list of connections, each with the acts of its life in
-order; `Server` keeps it as a ghost, and a turn only adds to it (`grows`). The list is a witness. It claims nothing:
+order. In the finished theorem `Server` keeps it as a ghost and a turn only adds to it (`grows`); today each turn's ensures only
+says that such a list exists, and not that it extends the last turn's. The list is a witness. It claims nothing:
 `accounts` checks every act against the history's bytes with the RFCs' spec fns, and checks that every datagram in the
 history is accounted for.
 
@@ -17,9 +18,11 @@ ensured on its own before the rest is.
 Ensured today by `boot` and by every turn: all of `master` but `accounts`: `params_ok`, `key_drawn`, `mem_bounded`, `cost_ok`; and
 `accounted` (shell/outs.rs), which is what is proved of `accounts` so far: `one_clock`, and lives that every clock read ticks until they
 are over and that own every datagram sent but the Version Negotiation packets and the Retries, each datagram one life's. Their
-`Sent` acts are, packet by packet, what the connection has sent (`v_out_log`); `out` is what HTTP/3 gave each connection's
+`Sent` acts are, packet by packet, what a connection of a run of the server (`server_ok_run`) logged in the step that sent the
+datagram (`acts_logged`); `out` is what HTTP/3 gave each connection's
 streams, of which every STREAM frame sent is a piece (shell/wrote.rs: `said_all`, `out_formed`); and their connection IDs, reset
-tokens and path challenges were drawn (T2). They have as yet no act but the first packet, the clock reads, the sends and the end.
+tokens and path challenges were drawn (T2). They have as yet no act but the first packet, the clock reads, the sends and the end. Not tied to the history yet: the first
+packet's content and the ID the client first chose (`Opened`, `odcid`), so nothing here says that a life began with a real Initial.
 
 ## Reading it
 
@@ -146,7 +149,7 @@ Each is a question for its area: change the code, or show that the RFC allows it
 | MC-4 every Initial refused | `opens_conn`: one that opens is accepted unless `MAX_CONNS` or `RETRY_THRESHOLD` is reached |
 | MC-5 invented peer addresses | `sent_allowed`: only an address this connection received from; only probes elsewhere than the newest path |
 | MC-7 the size of the cost bound | `x_turn` is as it was; costcid and costtls lower its constants |
-| MC-8 a new run each turn | `ls` is the server's own ghost, and `grows` |
+| MC-8 a new run each turn | not closed yet: in the finished theorem `ls` is the server's own ghost, and `grows`. Today `server_ok` and `accounted` each choose their run and their lives anew at every turn |
 | MC-9 constant randomness | `fresh_ok`, `tls_rand`, `rand_apart` |
 | MC-10 any response | `reply` |
 | MC-11 memory and cost beside the statement | `mem_bounded` and `cost_ok` are conjuncts of `master` |

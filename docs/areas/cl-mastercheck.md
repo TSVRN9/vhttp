@@ -43,7 +43,7 @@ Read, not yet lemmas:
 - MC-8: `server_ok` hides its run in an existential, chosen anew at each turn: nothing says a later turn's run extends an
   earlier one's, and `timers_armed`, `woke_ok`, `mem_len` speak of the closed `Server::view`, not of that run.
 - MC-11: memory (`MEM_TOTAL`) and cost are `turn`'s ensures and not `server_ok`'s; `MEM_TOTAL` is
-  102 * 25.4 MB + 16 MB, about 2.6 GB.
+  1,416,241,152 bytes (102 connections of at most 13,774,848, and the rest of the server).
 - MC-21, HTTP: received STREAM bytes are tied to the events by
   size only; an h3 error need not close, nor with the right code; no SETTINGS is ever owed (RFC 9114 §6.2.1);
   `valid_response_f` allows upper-case names, a final 1xx and content in answer to HEAD (RFC 9114 §4.2, RFC 9110 §9.3.2).
