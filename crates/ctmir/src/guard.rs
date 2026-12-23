@@ -503,9 +503,9 @@ proof fn lemma_call_join(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKin
     hide(call_slots);
 }
 
-/// A terminator that is no call meets no UB of its own: a typed drop runs no glue.
-proof fn lemma_other_ub(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, t: TerminatorKind, fr: Frame, fuel: nat)
-    requires !(t is Call), term_t(m, pol, b, ini, t), !own_ub(fr, t),
+/// A terminator that runs no body meets no UB of its own.
+proof fn lemma_other_ub(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, fr: Frame, fuel: nat)
+    requires !(t is Call), t matches TerminatorKind::Drop { place, .. } ==> !runs_glue(m, b, place), !own_ub(fr, t),
     ensures !term_ub(m, pol, b, t, fr, fuel),
 {
     hide(op_ub);
@@ -517,6 +517,44 @@ proof fn lemma_other_ub(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, t:
     hide(glue_of);
     hide(eval_place);
     hide(is_mut_ref);
+}
+
+/// A guarded drop's glue meets no UB.
+proof fn lemma_glue_g(c: Cx, b: Body, ini: Set<nat>, t: TerminatorKind, place: Place, fr: Frame, fuel: nat)
+    requires fuel > 0, cx_ok(c), uih(c, (fuel - 1) as nat), callees_in(c.m, c.pol, b, t, c.s), t matches TerminatorKind::Drop { place: p, .. } && p == place,
+        runs_glue(c.m, b, place), glue_t(c.m, b, ini, place), fr_ok(c.m, b, fr, ini), !place_ub(fr, place),
+    ensures !term_ub(c.m, c.pol, b, t, fr, fuel),
+{
+    hide(cx_ok);
+    hide(uih);
+    hide(fr_ok);
+    hide(place_ub);
+    hide(eval_place);
+    hide(place_ty);
+    hide(drop_row);
+    hide(vec_int);
+    hide(glue_of);
+    hide(inst_body);
+    hide(varg);
+    hide(step_term);
+    hide(term_ub);
+    hide(call_ub);
+    hide(run_ub);
+    hide(mir_entry);
+    hide(args_ok);
+    hide(arg_fit);
+    hide(call_slots);
+    hide(borrow_t);
+    lemma_glue_arg(c.m, b, ini, place, fr);
+    let l = eval_place(fr, place)->Some_0.0->At_0;
+    let (j, gb) = glue_of(c.m, drop_row(c.m, place_ty(c.m, b, place)->Some_0)->Some_0.glue)->Some_0;
+    let vs = seq![Val::Mut(l)];
+    lemma_glue_open(c.m, c.pol, b, t, place, l, fr, fuel);
+    assert(gb.locals@[0int + 1].ty == gb.locals@[1].ty);
+    lemma_args_ok(c.m, b, gb, fr, vs);
+    assert(call_slots(c.m, gb, fr, vs).len() == vs.len()) by { reveal(call_slots); }
+    lemma_entry_ub(c, j, vs, call_slots(c.m, gb, fr, vs), (fuel - 1) as nat);
+    lemma_call_ub(c.m, c.pol, j, gb, vs, fr, fuel);
 }
 
 /// A guarded terminator meets no UB, in its callee either.
@@ -551,7 +589,8 @@ proof fn lemma_term_ub(c: Cx, b: Body, ini: Set<nat>, t: TerminatorKind, es: Seq
         }
         lemma_call_join(c.m, c.pol, b, t, fr, fuel);
     } else {
-        lemma_other_ub(c.m, c.pol, b, ini, t, fr, fuel);
+        if let TerminatorKind::Drop { place, .. } = t { if runs_glue(c.m, b, place) { lemma_glue_g(c, b, ini, t, place, fr, fuel); return; } }
+        lemma_other_ub(c.m, c.pol, b, t, fr, fuel);
     }
 }
 

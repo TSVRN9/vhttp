@@ -545,6 +545,9 @@ pub open spec fn lent_to(b: Body, x: int, k: int, n: nat) -> bool {
     exists|i: int, j: int| 0 <= i < b.blocks@.len() && 0 <= j < b.blocks@[i].statements@.len() && (i < x || (i == x && j < k)) && lends(#[trigger] b.blocks@[i].statements@[j], n)
 }
 
+/// The terminator of one of the first `x` blocks drops `n`.
+pub open spec fn freed_to(b: Body, x: int, n: nat) -> bool { exists|i: int| 0 <= i < b.blocks@.len() && i < x && frees((#[trigger] b.blocks@[i]).terminator.kind, n) }
+
 /// The locals lent `&mut`.
 pub fn x_lent(b: &Body) -> (lb: Vec<bool>)
     ensures lent_is(*b, lb@),
@@ -559,14 +562,14 @@ pub fn x_lent(b: &Body) -> (lb: Vec<bool>)
     }
     let mut x: usize = 0;
     while x < b.blocks.len()
-        invariant x <= b.blocks@.len(), lb@.len() == b.locals@.len(), forall|n: int| 0 <= n < lb@.len() ==> #[trigger] lb@[n] == lent_to(*b, x as int, 0, n as nat),
+        invariant x <= b.blocks@.len(), lb@.len() == b.locals@.len(), forall|n: int| 0 <= n < lb@.len() ==> #[trigger] lb@[n] == (lent_to(*b, x as int, 0, n as nat) || freed_to(*b, x as int, n as nat)),
         decreases b.blocks.len() - x,
     {
         let ss = &b.blocks[x].statements;
         let mut k: usize = 0;
         while k < ss.len()
             invariant k <= ss@.len(), x < b.blocks@.len(), *ss == b.blocks@[x as int].statements, lb@.len() == b.locals@.len(),
-                forall|n: int| 0 <= n < lb@.len() ==> #[trigger] lb@[n] == lent_to(*b, x as int, k as int, n as nat),
+                forall|n: int| 0 <= n < lb@.len() ==> #[trigger] lb@[n] == (lent_to(*b, x as int, k as int, n as nat) || freed_to(*b, x as int, n as nat)),
             decreases ss.len() - k,
         {
             let ghost o = lb@;
@@ -574,9 +577,9 @@ pub fn x_lent(b: &Body) -> (lb: Vec<bool>)
                 if !(p.projection.len() > 0 && matches!(p.projection[0], ProjectionElem::Deref)) && p.local < lb.len() { lb.set(p.local, true); }
             }
             proof {
-                assert forall|n: int| 0 <= n < lb@.len() implies #[trigger] lb@[n] == lent_to(*b, x as int, k + 1, n as nat) by {
+                assert forall|n: int| 0 <= n < lb@.len() implies #[trigger] lb@[n] == (lent_to(*b, x as int, k + 1, n as nat) || freed_to(*b, x as int, n as nat)) by {
                     assert(lb@[n] == (o[n] || lends(ss@[k as int], n as nat))) by { reveal(lends); }
-                    if o[n] {
+                    if freed_to(*b, x as int, n as nat) {} else if o[n] {
                         let (i, j) = choose|i: int, j: int| 0 <= i < b.blocks@.len() && 0 <= j < b.blocks@[i].statements@.len() && (i < x || (i == x && j < k)) && lends(#[trigger] b.blocks@[i].statements@[j], n as nat);
                         assert(lends(b.blocks@[i].statements@[j], n as nat));
                     } else if lends(ss@[k as int], n as nat) { assert(lends(b.blocks@[x as int].statements@[k as int], n as nat)); }
@@ -584,12 +587,23 @@ pub fn x_lent(b: &Body) -> (lb: Vec<bool>)
             }
             k += 1;
         }
+        let ghost o = lb@;
+        if let TerminatorKind::Drop { place: p, .. } = &b.blocks[x].terminator.kind {
+            if !(p.projection.len() > 0 && matches!(p.projection[0], ProjectionElem::Deref)) && p.local < lb.len() { lb.set(p.local, true); }
+        }
         proof {
-            assert forall|n: int| 0 <= n < lb@.len() implies #[trigger] lb@[n] == lent_to(*b, x + 1, 0, n as nat) by { assert(lb@[n] == lent_to(*b, x as int, k as int, n as nat)); }
+            assert forall|n: int| 0 <= n < lb@.len() implies #[trigger] lb@[n] == (lent_to(*b, x + 1, 0, n as nat) || freed_to(*b, x + 1, n as nat)) by {
+                assert(o[n] == (lent_to(*b, x as int, k as int, n as nat) || freed_to(*b, x as int, n as nat)));
+                let y = b.blocks@[x as int];
+                assert(lb@[n] == (o[n] || frees(y.terminator.kind, n as nat)));
+                assert(freed_to(*b, x + 1, n as nat) == (freed_to(*b, x as int, n as nat) || frees(y.terminator.kind, n as nat))) by {
+                    if frees(y.terminator.kind, n as nat) { assert(frees(b.blocks@[x as int].terminator.kind, n as nat)); }
+                }
+            }
         }
         x += 1;
     }
-    proof { assert forall|k: nat| #[trigger] marks(lb@).contains(k) == (k < b.locals@.len() && lent(*b, k)) by { lemma_marks(lb@, k); if k < lb@.len() { assert(lb@[k as int] == lent_to(*b, x as int, 0, k)); } } }
+    proof { assert forall|k: nat| #[trigger] marks(lb@).contains(k) == (k < b.locals@.len() && lent(*b, k)) by { lemma_marks(lb@, k); if k < lb@.len() { assert(lb@[k as int] == (lent_to(*b, x as int, 0, k) || freed_to(*b, x as int, k))); } } }
     lb
 }
 
@@ -702,22 +716,52 @@ fn x_call_t(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, ini: &Vec<bool>, fu
     x_callee_t(m, tb, pol, j, g, &ts, t)
 }
 
-fn x_drop_t(m: &MirCrate, tb: &Tabs, b: &Body, ini: &Vec<bool>, p: &Place) -> (r: bool)
+/// Whether a drop of `p` runs glue, if `p` has a type with a row.
+pub fn x_runs_glue(m: &MirCrate, tb: &Tabs, b: &Body, p: &Place) -> (r: Option<bool>)
     requires tabs_ok(*m, *tb),
-    ensures r ==> (p.projection@.len() == 0 || (direct(*m, *b, *p) && place_t(*m, *b, marks(ini@), *p) is Some)) && (place_ty(*m, *b, *p) matches Some(ty) && drop_row(*m, ty) matches Some(d) && (d.empty || vec_int(*m, ty))),
+    ensures r matches Some(g) ==> g == runs_glue(*m, *b, *p) && (place_ty(*m, *b, *p) matches Some(ty) && drop_row(*m, ty) is Some),
+{
+    let ty = t_place_ty(m, tb, b, p)?;
+    let d = t_drop_row(m, tb, ty)?;
+    if d.empty { return Some(false); }
+    let v = match t_vec_elem(m, tb, ty) { Some(e) => match t_int_ty(m, tb, e) { Some(it) => !matches!(it, CTy::Bool), None => false }, None => false };
+    Some(!v)
+}
+
+fn x_glue_t(m: &MirCrate, tb: &Tabs, b: &Body, lb: &Vec<bool>, ini: &Vec<bool>, p: &Place) -> (r: bool)
+    requires tabs_ok(*m, *tb), lent_is(*b, lb@),
+    ensures r ==> glue_t(*m, *b, marks(ini@), *p),
 {
     hide(place_t);
-    if p.projection.len() != 0 && !(p.local < b.locals.len() && x_direct(m, tb, b, p) && x_place_t(m, tb, b, ini, p).is_some()) { return false; }
+    hide(steady);
+    hide(lent);
     let ty = match t_place_ty(m, tb, b, p) { Some(t) => t, None => return false };
-    match t_drop_row(m, tb, ty) {
-        Some(d) => d.empty || match t_vec_elem(m, tb, ty) { Some(e) => match t_int_ty(m, tb, e) { Some(it) => !matches!(it, CTy::Bool), None => false }, None => false },
+    let d = match t_drop_row(m, tb, ty) { Some(d) => d, None => return false };
+    let j = match t_inst_idx(m, tb, d.glue) { Some(j) => j, None => return false };
+    let gb = match t_inst_body(m, tb, j) { Some(gb) => gb, None => return false };
+    if gb.arg_count != 1 || gb.locals.len() < 2 || p.local >= b.locals.len() || !x_steady(m, tb, b, ini, p) { return false; }
+    let q = match x_pte(m, tb, gb.locals[1].ty) { Some(q) => q, None => return false };
+    let ok = (p.projection.len() > 0 && matches!(p.projection[0], ProjectionElem::Deref)) || x_ini(lb, p.local);
+    ok && match x_place_t(m, tb, b, ini, p) { Some(u) => u == q, None => false }
+}
+
+fn x_drop_t(m: &MirCrate, tb: &Tabs, b: &Body, lb: &Vec<bool>, ini: &Vec<bool>, p: &Place) -> (r: bool)
+    requires tabs_ok(*m, *tb), lent_is(*b, lb@),
+    ensures r ==> drop_t(*m, *b, marks(ini@), *p),
+{
+    hide(place_t);
+    hide(glue_t);
+    hide(runs_glue);
+    match x_runs_glue(m, tb, b, p) {
+        Some(true) => x_glue_t(m, tb, b, lb, ini, p),
+        Some(false) => p.projection.len() == 0 || (p.local < b.locals.len() && x_direct(m, tb, b, p) && x_place_t(m, tb, b, ini, p).is_some()),
         None => false,
     }
 }
 
 /// A call with no return target is refused: no body `lower` takes has one in a reached block.
-fn x_term_t(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, ini: &Vec<bool>, t: &TerminatorKind) -> (r: bool)
-    requires tabs_ok(*m, *tb), b.locals@.len() > 0,
+fn x_term_t(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, lb: &Vec<bool>, ini: &Vec<bool>, t: &TerminatorKind) -> (r: bool)
+    requires tabs_ok(*m, *tb), lent_is(*b, lb@), b.locals@.len() > 0,
     ensures r ==> term_t(*m, cpol(*pol), *b, marks(ini@), *t),
 {
     hide(op_t);
@@ -726,7 +770,7 @@ fn x_term_t(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, ini: &Vec<bool>, t:
         TerminatorKind::Return => x_ini(ini, 0) && !t_is_mut_ref(m, tb, b.locals[0].ty),
         TerminatorKind::SwitchInt { discr, .. } => x_op_t(m, tb, b, ini, discr).is_some(),
         TerminatorKind::Assert { cond, .. } => match x_op_t(m, tb, b, ini, cond) { Some(u) => x_is_int(m, tb, u, &CTy::Bool), None => false },
-        TerminatorKind::Drop { place, .. } => x_drop_t(m, tb, b, ini, place),
+        TerminatorKind::Drop { place, .. } => x_drop_t(m, tb, b, lb, ini, place),
         TerminatorKind::Call { func, args, destination, target, .. } => target.is_some() && x_call_t(m, tb, pol, b, ini, func, args, destination),
         _ => true,
     }
@@ -860,7 +904,7 @@ fn x_block_t(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, lb: &Vec<bool>, bl
     hide(ini_after);
     let mut out = match x_stmts_t(m, tb, b, lb, &blk.statements, ini) { Some(o) => o, None => return false };
     let t = &blk.terminator.kind;
-    if !x_term_t(m, tb, pol, b, &out, t) { return false; }
+    if !x_term_t(m, tb, pol, b, lb, &out, t) { return false; }
     if let TerminatorKind::Call { destination, .. } = t {
         if destination.local >= out.len() { return false; }
         x_put(&mut out, destination);

@@ -219,9 +219,13 @@ pub open spec fn lends(s: Statement, n: nat) -> bool {
 
 pub open spec fn starts_deref(p: Place) -> bool { p.projection@.len() > 0 && p.projection@[0] is Deref }
 
-/// Some statement of `b` takes `&mut` of local `n` or a part of it.
+/// `t` drops local `n` or a part of it: what frees it is given its `&mut`.
+pub open spec fn frees(t: TerminatorKind, n: nat) -> bool { t matches TerminatorKind::Drop { place, .. } && place.local as nat == n && !starts_deref(place) }
+
+/// Some statement of `b` takes `&mut` of local `n` or a part of it, or some block drops one.
 pub open spec fn lent(b: Body, n: nat) -> bool {
-    exists|x: int, k: int| 0 <= x < b.blocks@.len() && 0 <= k < b.blocks@[x].statements@.len() && lends(#[trigger] b.blocks@[x].statements@[k], n)
+    (exists|x: int, k: int| 0 <= x < b.blocks@.len() && 0 <= k < b.blocks@[x].statements@.len() && lends(#[trigger] b.blocks@[x].statements@[k], n))
+        || exists|x: int| 0 <= x < b.blocks@.len() && frees((#[trigger] b.blocks@[x]).terminator.kind, n)
 }
 
 /// What a `&mut` type points to.

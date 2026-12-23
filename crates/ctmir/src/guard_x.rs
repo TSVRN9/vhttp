@@ -1534,12 +1534,12 @@ proof fn lemma_assert(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: T
     }
 }
 
-/// `Goto` and `Drop` change nothing; `Return` and `Abort` make no jump.
+/// `Goto` and a `Drop` without glue change nothing; `Return` and `Abort` make no jump.
 proof fn lemma_plain(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: TerminatorKind, es: Seq<Edge>)
     requires match t {
         TerminatorKind::Return | TerminatorKind::Abort => true,
         TerminatorKind::Goto { target } => es.len() == 1 && es[0].0 == target && gives(fs, es[0].1@),
-        TerminatorKind::Drop { place, target, .. } => es.len() == 1 && es[0].0 == target && gives(fs, es[0].1@) && place_g(m, b, fs, place),
+        TerminatorKind::Drop { place, target, .. } => es.len() == 1 && es[0].0 == target && gives(fs, es[0].1@) && place_g(m, b, fs, place) && !runs_glue(m, b, place),
         _ => false,
     },
     ensures term_g(m, pol, b, fs, t, es),
@@ -1560,6 +1560,65 @@ proof fn lemma_plain(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: Te
         assert forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(z, f2, _, _) && moved(m, b, t, fr, f2))
             implies goes(m, b, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1) by {
             assert(edge_to(m, b, es[0], es[0].0 as nat, fr));
+        }
+    }
+}
+
+proof fn lemma_drop_to(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, fr: Frame, fuel: nat)
+    ensures t matches TerminatorKind::Drop { target, .. } ==> (step_term(m, pol, b, t, fr, fuel) matches Step::Jump(x, _, _, _) ==> x == target),
+{
+    hide(body_call);
+    hide(eval_place);
+    hide(place_ty);
+    hide(drop_row);
+    hide(vec_int);
+    hide(glue_of);
+}
+
+/// A typed drop of a guarded place finds it.
+proof fn lemma_drop_g(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: TerminatorKind, p: Place, fr: Frame, ini: Set<nat>)
+    requires t matches TerminatorKind::Drop { place, .. } && place == p, place_g(m, b, fs, p), runs_glue(m, b, p), fr_ok(m, b, fr, ini), term_t(m, pol, b, ini, t), holds(m, b, fs, fr),
+    ensures !place_ub(fr, p),
+{
+    hide(fr_ok);
+    hide(holds);
+    hide(place_t);
+    hide(runs_glue);
+    hide(glue_of);
+    hide(drop_row);
+    hide(place_ty);
+    hide(place_ub);
+    hide(steady_at);
+    if p.projection@.len() > 0 { assert(at_place(m, b, fs, p, fr, ini, 0)); } else { reveal(place_ub); }
+}
+
+/// A drop that runs glue changes lent locals only.
+proof fn lemma_glue_term(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: TerminatorKind, es: Seq<Edge>)
+    requires t matches TerminatorKind::Drop { place, target, .. } && es.len() == 1 && es[0].0 == target && survive(b, fs, es[0].1@, None, true) && place_g(m, b, fs, place)
+        && runs_glue(m, b, place),
+    ensures term_g(m, pol, b, fs, t, es),
+{
+    hide(fr_ok);
+    hide(holds);
+    hide(place_ub);
+    hide(place_g);
+    hide(runs_glue);
+    hide(rest_same);
+    hide(term_t);
+    hide(term_ok);
+    hide(step_term);
+    if let TerminatorKind::Drop { place, target, .. } = t {
+        assert forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), term_t(m, pol, b, ini, t)]
+            fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, b, fs, fr) implies term_at(m, pol, b, t, es, fr) by {
+            lemma_drop_g(m, pol, b, fs, t, place, fr, ini);
+            assert(fr.locals.len() == b.locals@.len()) by { reveal(fr_ok); }
+            assert forall|fuel: nat| (#[trigger] step_term(m, pol, b, t, fr, fuel) matches Step::Jump(z, f2, _, _) && moved(m, b, t, fr, f2))
+                implies goes(m, b, es, step_term(m, pol, b, t, fr, fuel)->Jump_0, step_term(m, pol, b, t, fr, fuel)->Jump_1) by {
+                let f2 = step_term(m, pol, b, t, fr, fuel)->Jump_1;
+                lemma_drop_to(m, pol, b, t, fr, fuel);
+                assert(rest_same(b, None, true, fr, f2)) by { reveal(rest_same); }
+                assert(edge_to(m, b, es[0], target as nat, f2));
+            }
         }
     }
 }
@@ -1673,8 +1732,14 @@ fn x_term(m: &MirCrate, tb: &Tabs, Ghost(pol): Ghost<CallPolicy>, b: &Body, lb: 
             proof { lemma_plain(*m, pol, *b, fs@, *t, es@); }
             Some(es)
         },
-        TerminatorKind::Goto { target } | TerminatorKind::Drop { target, .. } => {
-            if let TerminatorKind::Drop { place, .. } = t { if !x_place_g(m, tb, b, fs, place) { return None; } }
+        TerminatorKind::Drop { place, target, .. } => {
+            if !x_place_g(m, tb, b, fs, place) { return None; }
+            let glue = x_runs_glue(m, tb, b, place)?;
+            let es = one(*target, if glue { kill(Ghost(*b), lb, fs, None, true) } else { fs_copy(fs) });
+            proof { if glue { lemma_glue_term(*m, pol, *b, fs@, *t, es@); } else { lemma_plain(*m, pol, *b, fs@, *t, es@); } }
+            Some(es)
+        },
+        TerminatorKind::Goto { target } => {
             let es = one(*target, fs_copy(fs));
             proof { lemma_plain(*m, pol, *b, fs@, *t, es@); }
             Some(es)

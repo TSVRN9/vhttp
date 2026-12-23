@@ -340,14 +340,33 @@ pub open spec fn diverge_t(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>,
     else { dest.projection@.len() == 0 && call_t(m, pol, b, ini, func, args, dest) && (dest_t(m, b, ini, dest) matches Some(t) && rigid(m, t) matches Some(RigidTy::Never)) }
 }
 
+/// A drop of `p` runs a glue body.
+pub open spec fn runs_glue(m: MirCrate, b: Body, p: Place) -> bool {
+    place_ty(m, b, p) matches Some(ty) && drop_row(m, ty) matches Some(d) && !(d.empty || vec_int(m, ty))
+}
+
+/// A drop that runs no glue; the place may be uninitialized (a drop flag guards it).
+pub open spec fn free_t(m: MirCrate, b: Body, ini: Set<nat>, p: Place) -> bool {
+    (p.projection@.len() == 0 || (direct(m, b, p) && place_t(m, b, ini, p) is Some)) && (place_ty(m, b, p) matches Some(ty) && drop_row(m, ty) is Some) && !runs_glue(m, b, p)
+}
+
+/// A drop that runs glue, as a call of the glue body with the `&mut` of an initialized place.
+pub open spec fn glue_t(m: MirCrate, b: Body, ini: Set<nat>, p: Place) -> bool {
+    place_ty(m, b, p) matches Some(ty) && drop_row(m, ty) matches Some(d) && glue_of(m, d.glue) matches Some((_, gb)) && gb.arg_count == 1
+        && gb.locals@.len() > 1 && (starts_deref(p) || lent(b, p.local as nat)) && borrow_t(m, b, ini, p, gb.locals@[1].ty)
+}
+
+/// `&mut p` is a `t`, and leads to `p` whatever is written in between.
+pub open spec fn borrow_t(m: MirCrate, b: Body, ini: Set<nat>, p: Place, t: Ty) -> bool { is_mut_ref(m, t) && place_t(m, b, ini, p) == Some(pte(m, t)) && steady(m, b, ini, p) }
+
+pub open spec fn drop_t(m: MirCrate, b: Body, ini: Set<nat>, p: Place) -> bool { if runs_glue(m, b, p) { glue_t(m, b, ini, p) } else { free_t(m, b, ini, p) } }
+
 pub open spec fn term_t(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, t: TerminatorKind) -> bool {
     match t {
         TerminatorKind::Return => ini.contains(0) && !is_mut_ref(m, b.locals@[0].ty),
         TerminatorKind::SwitchInt { discr, .. } => op_t(m, b, ini, discr) is Some,
         TerminatorKind::Assert { cond, .. } => op_t(m, b, ini, cond) matches Some(t) && int_ty(m, t) == Some(CTy::Bool),
-        // a drop that runs no glue; the place may be uninitialized (a drop flag guards it)
-        TerminatorKind::Drop { place, .. } => (place.projection@.len() == 0 || (direct(m, b, place) && place_t(m, b, ini, place) is Some)) && (place_ty(m, b, place) matches Some(ty)
-            && drop_row(m, ty) matches Some(d) && (d.empty || vec_int(m, ty))),
+        TerminatorKind::Drop { place, .. } => drop_t(m, b, ini, place),
         TerminatorKind::Call { func, args, destination, target, .. } =>
             if target is None { diverge_t(m, pol, b, ini, func, args@, destination) } else { call_t(m, pol, b, ini, func, args@, destination) },
         _ => true,
@@ -2020,9 +2039,11 @@ proof fn lemma_bc_done(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: Seq<V
 
 // ------------------------------------------------------------------ runs
 
-/// What a jump does to a slice behind a parameter (it keeps its length) and to the locals: a call may change its destination and lent locals (`call_moves`), nothing else any.
+/// What a jump does to a slice behind a parameter (it keeps its length) and to the locals: a call may change its destination and lent
+/// locals (`call_moves`), a drop that runs glue lent ones, nothing else any.
 pub open spec fn moved(m: MirCrate, b: Body, t: TerminatorKind, f1: Frame, f2: Frame) -> bool {
-    slens(m, b, f1, f2) && match t { TerminatorKind::Call { args, destination, .. } => call_moves(m, b, args@, destination, f1, f2), _ => f2 == f1 }
+    slens(m, b, f1, f2) && match t { TerminatorKind::Call { args, destination, .. } => call_moves(m, b, args@, destination, f1, f2),
+        TerminatorKind::Drop { place, .. } => if runs_glue(m, b, place) { stays(b, f1, f2, true) } else { f2 == f1 }, _ => f2 == f1 }
 }
 
 /// The place a typed drop names is a location.
@@ -2060,10 +2081,10 @@ proof fn lemma_step_call(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKin
     hide(return_to);
 }
 
-/// `lemma_term` of a drop: a typed one runs no glue.
+/// `lemma_term` of a drop that runs no glue.
 #[verifier::spinoff_prover]
-proof fn lemma_term_drop(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, t: TerminatorKind, fr: Frame, fuel: nat)
-    requires t is Drop, term_t(m, pol, b, ini, t), fr_ok(m, b, fr, ini), !term_ub(m, pol, b, t, fr, fuel),
+proof fn lemma_term_free(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, t: TerminatorKind, fr: Frame, fuel: nat)
+    requires t matches TerminatorKind::Drop { place, .. } && free_t(m, b, ini, place), fr_ok(m, b, fr, ini), !term_ub(m, pol, b, t, fr, fuel),
     ensures step_term(m, pol, b, t, fr, fuel) matches Step::Jump(_, f2, _, _) && f2 == fr,
 {
     hide(fr_ok);
@@ -2079,6 +2100,132 @@ proof fn lemma_term_drop(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, t
     if let TerminatorKind::Drop { place, .. } = t {
         assert(!place_ub(fr, place));
         lemma_drop_at(m, b, fr, ini, place);
+    }
+}
+
+/// A drop that runs glue, unfolded.
+#[verifier::spinoff_prover]
+pub proof fn lemma_glue_open(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, place: Place, l: Loc, fr: Frame, fuel: nat)
+    requires t matches TerminatorKind::Drop { place: p, .. } && p == place, runs_glue(m, b, place), eval_place(fr, place) matches Some((PRes::At(q), _)) && q == l,
+        glue_of(m, drop_row(m, place_ty(m, b, place)->Some_0)->Some_0.glue) is Some,
+    ensures ({
+        let (j, gb) = glue_of(m, drop_row(m, place_ty(m, b, place)->Some_0)->Some_0.glue)->Some_0;
+        &&& match body_call(m, pol, j, gb, seq![Val::Mut(l)], fr, fuel) {
+            Ok((_, g, _, _)) => step_term(m, pol, b, t, fr, fuel) matches Step::Jump(_, f2, _, _) && f2 == g,
+            Err(o) => step_term(m, pol, b, t, fr, fuel) == Step::Stop(o),
+        }
+        &&& term_ub(m, pol, b, t, fr, fuel) == (place_ub(fr, place) || call_ub(m, pol, j, gb, seq![Val::Mut(l)], fr, fuel))
+    }),
+{
+    hide(place_ub);
+    hide(eval_place);
+    hide(place_ty);
+    hide(drop_row);
+    hide(vec_int);
+    hide(glue_of);
+    hide(mir_entry);
+    hide(args_ok);
+    hide(call_slots);
+    hide(return_to);
+    hide(inst_body);
+    hide(eval_op);
+    hide(op_ub);
+    hide(ops_ub);
+    hide(eval_ops);
+    hide(callee_of);
+    hide(is_leaf);
+    if let TerminatorKind::Drop { place: p, target, .. } = t {
+        let r = drop_step(m, pol, b, p, target as nat, fr, fuel);
+        assert(step_term(m, pol, b, t, fr, fuel) == r);
+        let (j, gb) = glue_of(m, drop_row(m, place_ty(m, b, place)->Some_0)->Some_0.glue)->Some_0;
+        let c = body_call(m, pol, j, gb, seq![Val::Mut(l)], fr, fuel);
+        assert(drop_row(m, place_ty(m, b, place)->Some_0) is Some && !drop_row(m, place_ty(m, b, place)->Some_0)->Some_0.empty && !vec_int(m, place_ty(m, b, place)->Some_0));
+        match c { Ok((_, g, _, _)) => assert(r matches Step::Jump(_, f2, _, _) && f2 == g), Err(o) => assert(r == Step::Stop(o)) }
+        assert(term_ub(m, pol, b, t, fr, fuel) == (place_ub(fr, place) || call_ub(m, pol, j, gb, seq![Val::Mut(l)], fr, fuel)));
+    }
+}
+
+/// The glue a typed drop runs is a body whose one parameter is the `&mut` of the place, which is a location.
+pub proof fn lemma_glue_arg(m: MirCrate, b: Body, ini: Set<nat>, p: Place, fr: Frame)
+    requires runs_glue(m, b, p), glue_t(m, b, ini, p), fr_ok(m, b, fr, ini), !place_ub(fr, p),
+    ensures eval_place(fr, p) matches Some((PRes::At(l), _)) && glue_of(m, drop_row(m, place_ty(m, b, p)->Some_0)->Some_0.glue) matches Some((j, gb))
+        && inst_body(m, j) == Some(gb) && gb.arg_count == 1 && gb.locals@.len() > 1 && varg(m, b, fr, gb.locals@[1].ty, Val::Mut(l)),
+{
+    hide(fr_ok);
+    hide(place_ub);
+    hide(eval_place);
+    hide(place_ty);
+    hide(drop_row);
+    hide(vec_int);
+    hide(place_t);
+    hide(steady);
+    hide(lent);
+    hide(mut_ok);
+    hide(inst_body);
+    let gb = glue_of(m, drop_row(m, place_ty(m, b, p)->Some_0)->Some_0.glue)->Some_0.1;
+    lemma_borrow(m, b, fr, ini, p, gb.locals@[1].ty);
+}
+
+/// `lemma_term` of a drop that runs glue.
+#[verifier::spinoff_prover]
+proof fn lemma_term_glue(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>,
+    b: Body, ini: Set<nat>, t: TerminatorKind, fr: Frame, fuel: nat)
+    requires fuel > 0, tih(m, pol, s, rs, at, (fuel - 1) as nat), typed(m, pol, s, rs, at), callees_in(m, pol, b, t, s),
+        t matches TerminatorKind::Drop { place, .. } && runs_glue(m, b, place) && glue_t(m, b, ini, place), fr_ok(m, b, fr, ini), !term_ub(m, pol, b, t, fr, fuel),
+    ensures match step_term(m, pol, b, t, fr, fuel) { Step::Jump(_, f2, _, _) => steps_to(m, b, fr, f2, ini) && stays(b, fr, f2, true), Step::Stop(o) => !(o is Stuck) && !(o is Done) },
+{
+    hide(typed);
+    hide(tih);
+    hide(fr_ok);
+    hide(place_ub);
+    hide(eval_place);
+    hide(place_ty);
+    hide(drop_row);
+    hide(vec_int);
+    hide(glue_of);
+    hide(inst_body);
+    hide(varg);
+    hide(step_term);
+    hide(term_ub);
+    hide(body_call);
+    hide(call_ub);
+    hide(steps_to);
+    hide(borrow_t);
+    hide(mut_sig);
+    if let TerminatorKind::Drop { place, .. } = t {
+        assert(!place_ub(fr, place)) by { reveal(term_ub); }
+        lemma_glue_arg(m, b, ini, place, fr);
+        let l = eval_place(fr, place)->Some_0.0->At_0;
+        let (j, gb) = glue_of(m, drop_row(m, place_ty(m, b, place)->Some_0)->Some_0.glue)->Some_0;
+        let vs = seq![Val::Mut(l)];
+        lemma_glue_open(m, pol, b, t, place, l, fr, fuel);
+        assert(gb.locals@[0int + 1].ty == gb.locals@[1].ty);
+        lemma_body(m, pol, s, rs, at, b, ini, j, gb, vs, fr, fuel);
+        lemma_bc_done(m, pol, j, gb, vs, fr, fuel);
+    }
+}
+
+/// `lemma_term` of a drop.
+proof fn lemma_term_drop(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>,
+    b: Body, ini: Set<nat>, t: TerminatorKind, fr: Frame, fuel: nat)
+    requires fuel > 0, tih(m, pol, s, rs, at, (fuel - 1) as nat), typed(m, pol, s, rs, at), callees_in(m, pol, b, t, s),
+        t is Drop, term_t(m, pol, b, ini, t), fr_ok(m, b, fr, ini), !term_ub(m, pol, b, t, fr, fuel),
+    ensures match step_term(m, pol, b, t, fr, fuel) { Step::Jump(_, f2, _, _) => fr_ok(m, b, f2, ini) && slens(m, b, fr, f2) && moved(m, b, t, fr, f2), Step::Stop(o) => out_ok(m, b, fr, o) },
+{
+    hide(typed);
+    hide(tih);
+    hide(fr_ok);
+    hide(callees_in);
+    hide(step_term);
+    hide(term_ub);
+    hide(runs_glue);
+    hide(glue_t);
+    hide(free_t);
+    hide(stays);
+    hide(slens);
+    assert(slens(m, b, fr, fr)) by { reveal(slens); }
+    if let TerminatorKind::Drop { place, .. } = t {
+        if runs_glue(m, b, place) { lemma_term_glue(m, pol, s, rs, at, b, ini, t, fr, fuel); } else { lemma_term_free(m, pol, b, ini, t, fr, fuel); }
     }
 }
 
@@ -2165,9 +2312,11 @@ pub proof fn lemma_term(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(n
     hide(succs_ini);
     hide(place_t);
     hide(direct);
+    hide(drop_t);
+    hide(runs_glue);
     assert(slens(m, b, fr, fr)) by { reveal(slens); }
     if t is Call { lemma_term_call(m, pol, s, rs, at, b, ini, t, fr, fuel); return; }
-    if t is Drop { lemma_term_drop(m, pol, b, ini, t, fr, fuel); return; }
+    if t is Drop { lemma_term_drop(m, pol, s, rs, at, b, ini, t, fr, fuel); return; }
     match t {
         TerminatorKind::SwitchInt { discr, .. } => { lemma_op(m, b, fr, ini, discr); lemma_int_val(m, op_t(m, b, ini, discr)->Some_0, eval_op(m, fr, discr)->Some_0.0); },
         TerminatorKind::Assert { cond, .. } => {

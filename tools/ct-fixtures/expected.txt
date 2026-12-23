@@ -1,3 +1,4 @@
+ok ct_fixtures::fx::neg_drop_user_impl
 ok ct_fixtures::fx::pos_bare_public
 ok ct_fixtures::fx::pos_call_chain
 ok ct_fixtures::fx::pos_const_direct_tag
@@ -36,7 +37,6 @@ reject ct_fixtures::fx::neg_const_signed_tag Unsupported
 reject ct_fixtures::fx::neg_context_mut_raised SecretSwitch
 reject ct_fixtures::fx::neg_context_secret_branch SecretSwitch
 reject ct_fixtures::fx::neg_drop_non_vec Unresolved,Unsupported
-reject ct_fixtures::fx::neg_drop_user_impl MirNotTyped
 reject ct_fixtures::fx::neg_duplicate_param_name Attr
 reject ct_fixtures::fx::neg_dyn Unsupported
 reject ct_fixtures::fx::neg_enum_discriminant Unsupported
@@ -67,5 +67,5 @@ reject ct_fixtures::fx::neg_unknown_param_name Attr
 reject ct_fixtures::fx::neg_unresolved_callee Unresolved
 reject ct_fixtures::fx::pos_box MirNotTyped
 reject ct_fixtures::fx::pos_box_write MirNotTyped
-reject ct_fixtures::fx::pos_drop_bounded MirNotTyped
+reject ct_fixtures::fx::pos_drop_bounded MirUnguarded
 reject ct_fixtures::fx::pos_drop_secret_option ArgLabel,MutLabel
