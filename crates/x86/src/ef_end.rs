@@ -514,7 +514,7 @@ pub proof fn thm_st_hint(w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<F
         reveal(oper_goes);
         let (ch1, r) = choose|ch1: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, d, a1.ns@, f1, st, sv, b, v, p, ch1, o);
         lemma_same_at(n0, st, b, v, p);
-        lemma_assume_at(w, bd, d, st, a1, f1, sv, a2, t, b, v, p, ch1, r);
+        lemma_hint_at(w, bd, d, st, a1, f1, sv, a2, t, b, v, p, ch1, r);
     }
     reveal(stmt_goes);
 }
@@ -527,7 +527,7 @@ proof fn lemma_fact_more(n: Seq<Node>, q: Rho, fs: Seq<Fact>, f: Fact)
     assert forall|i: int| 0 <= i < g.len() implies val(n, q, (#[trigger] g[i]).t) == g[i].v by { if i < fs.len() { assert(g[i] == fs[i]); } }
 }
 
-proof fn lemma_assume_at(w: Side, bd: Body, d: Operand, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, a2: Arena, t: usize, b: Bk, v: Vw, p: Pt, ch1: Ch, r: Result<EV, Er>)
+proof fn lemma_hint_at(w: Side, bd: Body, d: Operand, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, a2: Arena, t: usize, b: Bk, v: Vw, p: Pt, ch1: Ch, r: Result<EV, Er>)
     requires
         ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), oper_at(w, bd, d, a1.ns@, f1, st, sv, b, v, p, ch1, r), int_is(a1.ns@, a2.ns@, sv, t),
         forall|ch: Ch| #[trigger] amid(p, ch, p.c.mem, p.c.stk.last()) == (Pt { ch, ..p }),

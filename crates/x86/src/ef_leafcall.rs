@@ -195,8 +195,7 @@ proof fn lemma_dest(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, ns: Seq<Node>, 
     let (q3, q1, v1) = (q_after(vars_at(ns, b.q, ids), words(p1.s)), b_left(t, c0, b0, v0, l1, p1).q, v_left(v0, l1, p1));
     assert(pl_same(n1, q3, d1, ns, b.q, d, ps)) by { reveal(dest_to); reveal(mir_ok); }
     assert(vals_same(n1, q1, q3)) by { assert forall|i: usize| #[trigger] val(n1, q1, i) == val(n1, q3, i) by { lemma_plain(n1, q1, q3, i); } }
-    lemma_sane(t, we, w, c0.f as nat, ns, m, b, pm);
-    assert(ps.len() == c0.st.obs@.len() && picks(ps, st.obs@.len())) by { reveal(joins); }
+    assert(ps.len() == c0.st.obs@.len() && picks(ps, st.obs@.len())) by { reveal(joins); lemma_sane(t, we, w, c0.f as nat, ns, m, b, pm); }
     lemma_pl_next(v, ps, n1, q1, q3, d1, ns, b.q, d, pl);
     lemma_left_objs(we, need, v.l, pm, l1, p1);
     assert(we.kn == v.kn) by { reveal(begun); }

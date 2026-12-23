@@ -83,14 +83,13 @@ pub proof fn lemma_grown(ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, v2: Vw, p
     let n = v.mem.objs.len();
     lemma_at_old(cx_of(b, v), ns, b.q, st, p.c);
     assert forall|k: nat| #[trigger] seen(v2.mem, v2.l, k) implies k < n && seen(v.mem, v.l, k) && v2.mem.objs[k as int].wr == v.mem.objs[k as int].wr by { assert((v.l.at)(k) is Some); }
+    lemma_older_new(v.mem, v2.mem);
     assert(told(v2, ch1.nu, crate::tv_mem::lmem(ns, b.q, r.log@))) by {
-        lemma_older_new(v.mem, v2.mem);
         if v2.mem != v.mem { lemma_new(p.ch.nu, v.mem, v2.mem); }
         assert forall|k: int| 0 <= k < v.mem.objs.len() && k < v2.mem.objs.len() implies (#[trigger] v2.mem.objs[k]).size == v.mem.objs[k].size by { assert(same_shape(v.mem.objs[k], v2.mem.objs[k])); }
         let s1 = virt(cx_of(b, v), ns, b.q, st.log@);
         crate::ef_told::lemma_twins(v.kn, v.mem, v.l, s1, v2.mem, s1);
     }
-    lemma_older_new(v.mem, v2.mem);
     if v2.mem != v.mem { lemma_new(p.ch.nu, v.mem, v2.mem); crate::ef_told::lemma_own_new(v2, ch1.nu, ns, b.q, r.obs@); } else { reveal(obs_less); crate::ef_told::lemma_own_less(v, v2, ch1.nu, ns, b.q, st.obs@, r.obs@); }
     assert(calm(b, v2)) by { lemma_grown_calm(b, v, v2); }
     assert(reach(b, v2)) by {
@@ -252,6 +251,11 @@ proof fn lemma_dead_at(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt,
     requires died(st, r, n), mir_ok(ns, st, b, v, p), facts_ok(ns, b.q, f0),
     ensures exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, did(w, bd, p, StatementKind::StorageDead(n)), ns, f0, r, b, p, ch1, v1, o),
 {
+    hide(mir_ok);
+    hide(st_ok);
+    hide(laid);
+    hide(crate::ef_place::sized);
+    hide(crate::ef_term::kept);
     lemma_unloc_less(st.frs@.last().locs@[n as int], st.obs@, r.obs@);
     lemma_not_rest(ns, st, b, v, p, n as int);
     lemma_have(ns, st, b, v, p);

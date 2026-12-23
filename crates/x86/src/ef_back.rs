@@ -222,8 +222,7 @@ proof fn lemma_ret_pair(
     assert(mac_ok(w, g, ns, m2, b, pe)) by { reveal(mac_ok); }
     lemma_gives_pc(t, f, ns, y.facts@, m1, y.st, cs, m2.pc);
     lemma_sane(t, we, w, f, ns, m2, b, pe);
-    assert(m2.hs@ == t.funs[f as int].hs@ && logs(ns, b.q, m2.log@, y.st.log@, but(t.funs[f as int]))) by { reveal(gives); assert(b.q.vars.len() >= V_CUT); }
-    assert(pe.c.stk.last() == fr);
+    assert(m2.hs@ == t.funs[f as int].hs@ && logs(ns, b.q, m2.log@, y.st.log@, but(t.funs[f as int]))) by { reveal(gives); }
     assert(done(t, we, w, f, ns, y.facts@, m2, y.st, cs, bs, b, v1, pe));
     lemma_in_caller(t, we, w, f, rt, inv, ns, y, cs, ty, m2, b, p, ch1, v1, mem, fr, bs, h);
 }
