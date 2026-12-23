@@ -141,29 +141,52 @@ pub proof fn lemma_turns(t: Tab, c0: Stop, c1: Stop, k: u64, need: u64, q: Rho, 
     let _ = q_after(q, ws);
 }
 
+/// `rsp` at the routine's entry, and what the pair there gives.
+proof fn lemma_known_at(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt)
+    requires at(t, we, w, c0, b, v, p), fresh(b, v, p), shapes(t.funs[c0.f as int], c0, c1, k, need), val(c0.a.ns@, b.q, c0.m.g@[4]) == wrap(b.q.vars[V_RSP as int] - k),
+    ensures
+        footing(t, we, c0.f as nat, b), p.s.gpr[4] == b.lay.rsp - k, pinv(b.q, b.lay, b.s0), may_ok(b.q.may, b.lay, b.s0), holes_ok(t.funs[c0.f as int].hs@, b.q.may, b.lay),
+        le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret, p.s.mem == b.s0.mem, p.s.wr == b.s0.wr,
+{
+    assert(footing(t, we, c0.f as nat, b)) by { reveal(begun); }
+    assert(k <= b.lay.stk <= b.lay.rsp) by { reveal(stands); }
+    assert(b.q.vars[V_RSP as int] == b.lay.rsp);
+    assert(p.s.gpr[4] == val(c0.a.ns@, b.q, c0.m.g@[4]));
+}
+
+proof fn lemma_known_mir(t: Tab, we: We, w: Side, c0: Stop, b: Bk, v: Vw, p: Pt)
+    requires at(t, we, w, c0, b, v, p), fresh(b, v, p),
+    ensures v.mem == b.mem0, v.l == b.l0, v.kn == b.kn, b.q.vars.len() == V_CUT + c0.nv, reach(b, v), calm(b, v), facts_ok(c0.a.ns@, b.q, c0.facts@),
+{
+}
+
+proof fn lemma_known_stir(we: We, need: u64, l: Lie, p: Pt, l1: Lie, p1: Pt, s: MState, s1: MState, kn: crate::eff_abi::Known, mem: Mem)
+    requires left(we, need, l, p, l1, p1), mem_rep(kn, mem, l, s), kn == we.kn, p.s.mem == s.mem, p.s.wr == s.wr, s1.mem == p1.s.mem, s1.wr == p1.s.wr,
+    ensures stirs(kn.recs, true, may_stir(p.s.gpr[4], need, p.c.mem, l), s, s1), stays(p.c.mem, l, p1.c.mem, l1), l.heap,
+{
+    reveal(left);
+    let (hp, d) = (kn.recs, may_stir(p.s.gpr[4], need, p.c.mem, l));
+    assert(crate::alloc_rep::heap_ok(p1.s, hp)) by { reveal(stirs); }
+    lemma_stir_between(hp, d, s, p.s, p1.s, s1);
+}
+
 proof fn lemma_known(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
     requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1),
     ensures known(t, we, c0, c1, k, need, b, v, p, l1, p1),
 {
-    hide(mem_rep);
-    hide(obs_ok);
-    hide(mark_ok);
-    hide(stays);
+    hide(at);
     hide(turns);
     hide(shapes);
-    hide(crate::alloc_rep::heap_ok);
-    reveal(stands);
-    reveal(left);
-    assert(footing(t, we, c0.f as nat, b)) by { reveal(begun); }
+    hide(footing);
+    hide(reach);
+    hide(calm);
+    hide(mem_rep);
+    lemma_known_mir(t, we, w, c0, b, v, p);
     lemma_turns(t, c0, c1, k, need, b.q, words(p1.s));
-    assert(b.q.vars[V_RSP as int] == b.lay.rsp && k <= b.lay.stk <= b.lay.rsp && c0.m.hs@ == t.funs[c0.f as int].hs@) by { reveal(shapes); }
-    assert(p.s.gpr[4] == val(c0.a.ns@, b.q, c0.m.g@[4]));
     assert(val(c0.a.ns@, b.q, c0.m.g@[4]) == wrap(b.q.vars[V_RSP as int] - k)) by { reveal(turns); }
-    let (hp, d, s1) = (b.kn.recs, may_stir(p.s.gpr[4], need, b.mem0, b.l0), b_left(t, c0, b, v, l1, p1).s0);
-    assert(crate::alloc_rep::heap_ok(b.s0, hp)) by { reveal(mem_rep); }
-    assert(crate::alloc_rep::heap_ok(p1.s, hp)) by { reveal(stirs); }
-    lemma_stir_between(hp, d, b.s0, p.s, p1.s, s1);
-    assert(le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret && p.s.mem == b.s0.mem);
+    lemma_known_at(t, we, w, c0, c1, k, need, b, v, p);
+    assert(mem_rep(b.kn, b.mem0, b.l0, b.s0) && b.kn == we.kn) by { reveal(footing); }
+    lemma_known_stir(we, need, v.l, p, l1, p1, b.s0, b_left(t, c0, b, v, l1, p1).s0, b.kn, b.mem0);
 }
 
 /// `stirs` between states with other registers.
@@ -414,8 +437,7 @@ proof fn lemma_may_one(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b:
             assert(p1.s.mem.dom().contains(x) && p1.s.wr.contains(x)) by { lemma_there(b.kn, m1, l1, p1.s, j, x); }
         }
     } else if b.lent.contains(x) || in_hole(hs, b.lay, x) {
-        if b.lent.contains(x) { assert(b.q.may.contains((x, true))); } else { assert(b.q.may.contains((x, true))); }
-        assert(b.q.may.contains((x, false)));
+        if b.lent.contains(x) { assert(b.q.may.contains((x, true)) && b.q.may.contains((x, false))); } else { assert(in_hole(hs, b.lay, x)); assert(b.q.may.contains((x, true)) && b.q.may.contains((x, false))); }
     } else {
         let (j, a) = choose|j: nat, a: nat| #[trigger] on_copy(b.kn, m1, j, a, x);
         lemma_there_ro(b.kn, m1, l1, p1.s, j, a, x);
