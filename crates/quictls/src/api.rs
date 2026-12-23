@@ -80,6 +80,8 @@ pub open spec fn qs_inv(v: SpecQuicServer) -> bool {
     &&& v_crypto_held_ok(v.v_conn_spec())
     &&& v.keys.len() == 3
     &&& h3s_inv(v.h3s)
+    // h3's tables are within the transport's stream credit (`H3Api`'s own invariant).
+    &&& h3::api::h3_load_ok(v.h3s.h3)
     &&& qs_kp_inv(v)
 }
 
@@ -738,6 +740,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         qs_inv(q),
         pump_step(q, now, r, q, Seq::empty(), (0, 0, 1)),
 {
+    reveal(qs_left_kept);
     let q = sat_qs_inv(c, t);
     reveal(pump_step);
     quic::h3s_ans::lemma_talked_refl(q.h3s.emitted, q.h3s.heard);
@@ -845,6 +848,7 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         qs_ensures_on_reset_candidate(r.0, r.1, tail, now, Seq::empty(), Seq::empty()),
         qs_reset_step(r.0, tail, now, r.1, Seq::empty()),
 {
+    reveal(qs_left_kept);
     let q = sat_qs_inv(c, t);
     let q1 = sat_qs_inv(c1, t);
     let m = sat_h3s_pump(c1);

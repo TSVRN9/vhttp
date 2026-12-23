@@ -113,6 +113,9 @@ mod poll;
 // QS-4: the connection's half of h3's stream-count fact (ruling L-H3S-R3).
 mod stream_count;
 mod ev;
+mod ended;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+pub use ended::*;
 #[allow(unused_imports)]
 pub use stream_count::*;
 mod timers;
@@ -2227,6 +2230,8 @@ impl Connection {
         // received history kept (`retire_one_rtt`).
         &&& old.phase_spec() is Closed ==> new.streams_view() is None && new.events_spec().len() == 0
             && new.recv(PacketKind::OneRtt).range_count() == 0
+        // One already retired has no CID left to take out of use.
+        &&& old.phase_spec() is Closed && old.closed_retired() ==> new.updates_spec() == old.updates_spec()
         &&& r@ <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()) + c_one_rtt_retire()
     }
 
@@ -2586,6 +2591,8 @@ impl Connection {
         // received history kept (`retire_one_rtt`).
         &&& old.phase_spec() is Closed ==> new.streams_view() is None && new.events_spec().len() == 0
             && new.recv(PacketKind::OneRtt).range_count() == 0
+        // One already retired has no CID left to take out of use.
+        &&& old.phase_spec() is Closed && old.closed_retired() ==> new.updates_spec() == old.updates_spec()
     }
 
 

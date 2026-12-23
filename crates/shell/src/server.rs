@@ -50,6 +50,8 @@ use crate::wire::*;
 pub use tls::config::ServerConfig;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::dropped::{ended_dropped, ended_ok, half_left, left_kept, lemma_ended_ok, lemma_half_left_on, none_new, pump_less, slots_sound};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::kept;
 
 verus! {
@@ -315,6 +317,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             run_at(r.sched(), r.view(), r.next_spec()),
             sched_real(r.sched(), r.view()),
             backlog_served(r.sched()),
+            // `crate::dropped`: a connection that has ended is dropped
+            ended_dropped(r.sched()),
             socket_asked(r.sched()),
             // a stopping server: no new connection, and who was told or ended stays so
             told_kept(s.view(), r.view()),
@@ -375,6 +379,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_slot_push(sched@.ts, last);
             lemma_explained_held(v4, run4, units4);
             lemma_rested(v4);
+            assert(ended_ok(v0, v4)) by {
+                reveal(told_kept);
+                lemma_ended_ok(v0, v4);
+            }
             sched2 = lemma_sched_turn(
                 sched@, run@, run2, runt, run4, units@, units2, unitst, units4, v0, v2, vt, v4, e1, e2, now, p0, q0, last, dgrams_next, dgrams_next2,
             );
@@ -441,6 +449,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             run_at(r.sched(), r.view(), r.next_spec()),
             sched_real(r.sched(), r.view()),
             backlog_served(r.sched()),
+            // `crate::dropped`: a connection that has ended is dropped
+            ended_dropped(r.sched()),
             socket_asked(r.sched()),
     {
         proof {
@@ -456,6 +466,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_unit_preserves_observe(v0, run@, units@, Ev::Stop, v1);
             lemma_grew_same(v0.backlog);
             assert(v1.hist.take(v0.hist.len() as int) =~= v0.hist);
+            assert(ended_ok(v0, v1)) by {
+                reveal(told_kept);
+                lemma_ended_ok(v0, v1);
+            }
             sched2 = lemma_sched_aside(sched@, v0, dgrams_next, v0.backlog, v1);
             assert(sched2.ts.last().src is Aside) by {
                 reveal(run_aside);
@@ -519,6 +533,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             run_at(r.sched(), r.view(), r.next_spec()),
             sched_real(r.sched(), r.view()),
             backlog_served(r.sched()),
+            // `crate::dropped`: a connection that has ended is dropped
+            ended_dropped(r.sched()),
             socket_asked(r.sched()),
     {
         proof {
@@ -530,6 +546,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             u.lemma_wf();
             assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
             lemma_told_refl(v0);
+            assert(ended_ok(v0, v0)) by {
+                reveal(told_kept);
+                lemma_ended_ok(v0, v0);
+            }
             lemma_explained_server_ok(v0, run@, units@);
             lemma_explained_held(v0, run@, units@);
             lemma_rested(v0);
@@ -559,7 +579,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let ghost v4 = u.view();
         proof {
             u.lemma_wf();
-            lemma_told_trans(v0, v3, v4);
+            lemma_part_kept(v0, v3, v4, last_now, t);
             lemma_explained_held(v4, run4, units4);
             lemma_rested(v4);
             lemma_part_flushed((v0, v3, v4), run@, units@, r3, u3, run4, units4, t, last_now);
@@ -676,6 +696,27 @@ proof fn lemma_turn_woke(v0: SpecServer, v2: SpecServer, v4: SpecServer, e1: Ev,
     } else if let Some(c) = served {
         assert(timer_served(v0, v4, c));
     }
+}
+
+/// What `Server::part` keeps of the connections told and of those ended: its unit goes to `v3`, and its transmit to `v4` adds none.
+proof fn lemma_part_kept(v0: SpecServer, v3: SpecServer, v4: SpecServer, now: u64, touched: Option<ConnId>)
+    requires
+        told_kept(v0, v3),
+        told_kept(v3, v4),
+        match touched {
+            Some(c) => sent_ok(v3, c, now, v4),
+            None => v4 == v3,
+        },
+        units_inv(v4),
+        slots_sound(v4),
+    ensures
+        told_kept(v0, v4),
+        ended_ok(v0, v4),
+{
+    assert(none_new(v3, v4));
+    lemma_told_trans(v0, v3, v4);
+    reveal(told_kept);
+    lemma_ended_ok(v0, v4);
 }
 
 /// A draw's first pool is `starved` exactly when the draw is, read as one pool: every candidate lies in the first.
@@ -1204,7 +1245,7 @@ fn backlog_step<'a, U: Units<'a>>(
         v2,
         Unit::Pump { now, rnd: rand_of(pool@) },
         vs[0],
-    ) && tail_served(tc, vs);
+    ) && tail_served(tc, vs) && pump_less(v2, v3, tc);
     let ghost tn = turn_of_unit(Src::Backlog, pumped, tc, v2.backlog, v3.backlog, ask@);
     let ghost mut rt = Seq::<SpecServer>::empty();
     let ghost mut ut = Seq::<Unit>::empty();
@@ -1673,6 +1714,7 @@ fn first_half<'a, U: Units<'a>, I: Io>(
         final(u).view().last_now == now,
         final(u).view().size <= old(u).view().size + 2 * size_step(),
         timer_half(old(u).view(), final(u).view()),
+        half_left(old(u).view(), final(u).view()),
         r.4@ == sent_since(old(u).view(), final(u).view()),
         ring_kept(old(u).view().backlog, final(u).view().backlog),
         cids_after(old(u).view().route, final(u).view().route, old(pool)@),
@@ -1706,6 +1748,7 @@ fn first_half<'a, U: Units<'a>, I: Io>(
                 reveal(timer_half);
             }
             lemma_told_refl(v2);
+            lemma_half_left_on(v2, v2, v2, None, now);
             lemma_ran_refl(v2, run@, units@);
             reveal(ring_kept);
             assert(v2.backlog.take(v2.backlog.len() as int) =~= v2.backlog);
@@ -1726,6 +1769,7 @@ fn first_half<'a, U: Units<'a>, I: Io>(
         u.lemma_wf();
         lemma_first_end(v2, now, (t, Ghost(tc), Ghost(vs)), v3, v4, out);
         lemma_told_trans(v2, v3, v4);
+        lemma_half_left_on(v2, v3, v4, t, now);
         lemma_ran_trans(run@, units@, rt, ut, run4, units4, None, None);
         if flushed(run@, units@, run@.len() - 1) {
             lemma_others_frame(v2, t, v3);
@@ -1964,6 +2008,7 @@ proof fn lemma_steps_kept(
         told_kept(v3, vm) && told_kept(vm, v4),
         ran(run, units, runm, unitsm, None) && ran(runm, unitsm, run4, units4, None),
         ring_kept(v3.backlog, vm.backlog) && ring_grew(vm.backlog, v4.backlog),
+        none_new(vm, v4),
     ensures
         told_kept(v3, v4),
         ran(run, units, run4, units4, None),
@@ -2113,6 +2158,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
         half_hist(vt.hist, final(u).view().hist, din),
         work_tied(vt, final(u).view(), now, q0, tn, timer_due(v2, now)),
         others_kept(vt, touched, final(u).view()),
+        none_new(old(u).view(), final(u).view()),
         touched matches Some(c) ==> r.1@.len() > 0 && spent_at(r.0@, r.1@, r.1@.len() - 1, c),
         now < u64::MAX ==> (served matches Some(c) ==> (timer_quiet(vt, c, now) ==> !slot_due(final(u).view(), c, now))),
         x_datagram(din, vt.size) + (old(b).n() - final(b).n()) <= work_cost(
@@ -2144,6 +2190,12 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     let (Ghost(run4), Ghost(units4), Ghost(out)) = transmit_touched(u, touched, now, io, Ghost(runm), Ghost(unitsm), Tracked(b));
     let ghost v4 = u.view();
     proof {
+        u.lemma_wf();
+        assert(none_new(vm, v4) && none_new(v3, v4));
+        lemma_steps_kept(v3, vm, v4, run@, units@, runm, unitsm, run4, units4);
+        assert(left_kept(v3, v4)) by {
+            reveal(told_kept);
+        }
         lemma_work_tied(vt, v3, vm, v4, now, q0, tn, touched, timer_due(v2, now), again);
         lemma_half_hist(vt.hist, v3.hist, v4.hist, din);
         lemma_work_quiet(vt, v3, vm, v4, now, touched, served, again);
@@ -2151,7 +2203,6 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
             reveal(timer_kept);
         }
         lemma_others_sent(vt, v3, vm, v4, touched, now);
-        lemma_steps_kept(v3, vm, v4, run@, units@, runm, unitsm, run4, units4);
         lemma_work_cost(timer_due(v2, now), again, vt.size, v3.size, vm.size, din, out, sent_since(vt, v4));
     }
     (Ghost(run4), Ghost(units4))
@@ -2348,6 +2399,7 @@ fn halves<'a, U: Units<'a>, I: Io>(
         final(u).view().last_now == now,
         r.4@.ask == ask,
         timer_half(old(u).view(), r.5@),
+        half_left(old(u).view(), r.5@),
         cids_after(v0.route, r.5@.route, old(pool)@),
         if r.4@.src is Timer {
             final(u).view() == r.5@ && r.4@.pumped is None && !r.4@.starved && pools_clash(old(pool)@, old(more)@)
@@ -2406,6 +2458,9 @@ fn halves<'a, U: Units<'a>, I: Io>(
     proof {
         lemma_turn_done(v0, v2, vt, v4, run4, units4, now, din, out1, out2, e1, e2, bt, b.n(), used);
         lemma_told_trans(v0, v2, vt);
+        assert(none_new(vt, v0)) by {
+            reveal(half_left);
+        }
         lemma_told_trans(v0, vt, v4);
         if now < u64::MAX && timer_due(v0, now) {
             lemma_turn_woke(v0, v2, v4, e1, now, p0, q0, served, at);

@@ -35,6 +35,8 @@ use loader::load::load;
 use loader::load::LoadErr;
 #[allow(unused_imports)]
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
+use crate::dropped::{lemma_pump_less, lemma_tail_left, pump_less, slot_sound, slots_sound, tail_left};
 use crate::timers::TimerIndex;
 #[cfg(verus_keep_ghost)]
 use crate::timers::kle;
@@ -652,9 +654,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             pumped ==> ring_popped(a.v@.backlog, final(self).v@.backlog, c as u64),
             !pumped ==> ring_grew(a.v@.backlog, final(self).v@.backlog),
             pumped ==> tail_served(c as u64, r.2@),
+            r.0 is None ==> !final(self).v@.slots.contains_key(c as u64),
             pumped && r.0 is Some ==> final(self).v@.slots.contains_key(c as u64) && !drained(
                 final(self).v@.slots[c as u64].q,
             ),
+            // no more is left of an ended connection, and it is retired and swept (`dropped`)
+            r.0 is Some ==> {
+                let q = final(self).v@.slots[c as u64].q;
+                tail_left(g.q.view(), q) && slot_sound(q)
+            },
             forall|t: u64|
                 t < u64::MAX && r.0 is Some && #[trigger] woken(g.q.view(), t)
                     ==> ready(final(self).v@.slots[c as u64].q, t),
@@ -686,9 +694,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             g.q.lemma_wf();
             lemma_q_le(0, 0, g.q.mem_len());
         }
+        assert(slot_sound(g.q.view())) by {
+            reveal(slot_sound);
+        }
         let kept = !pumped || !droppable(&g.q, Tracked(b));
         proof {
             lemma_chain_hs(a.names@, qs, ts, cc);
+            lemma_tail_left(a.names@, qs, ts, cc);
         }
         let ghost q1 = qs[0];
         let ghost t1 = ts.last();
@@ -1468,6 +1480,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             timer_left(old(self).v@, now, r, final(self).v@),
             cids_drawn(old(self).v@.route, final(self).v@.route, rnd@, N_RANGES as int),
             ring_popped(old(self).v@.backlog, final(self).v@.backlog, r.1@),
+            pump_less(old(self).v@, final(self).v@, r.1@),
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
@@ -1513,7 +1526,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 g.q.mem_len(),
             );
         }
+        assert(slot_sound(q0)) by {
+            reveal(slot_sound);
+        }
         let (ev, Ghost(prog)) = g.q.pump_backlog(now, &rr, Tracked(b));
+        let ghost q1 = g.q.view();
         let ghost ks = rand_ranges(rand_of(rnd@));
         proof {
             assert(pump_step(q0, now, qs_rand(rr), g.q.view(), ev@, prog));
@@ -1533,6 +1550,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_pump_end(v0, s1, cc, now, rand_of(rnd@), ev@, prog);
             lemma_cids_drawn(v0.route, self.v@.route, rnd@, N_RANGES as int);
             lemma_head_pumped(v0, s1, cc, now, rand_of(rnd@), ev@, prog);
+            lemma_pump_less(v0, q1, self.v@, cc, now, rand_of(rnd@), ev@, prog);
         }
         r
     }
@@ -1569,6 +1587,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         crate::cost::lemma_mem_sum(self.v@, 0);
         assert(self.slots@.len() == MAX_CONNS);
         crate::cost::theorem_mem_shipped(self.v@, self.tables_mem_spec());
+        self.backlog.lemma_unique();
+        reveal(slots_sound);
+        assert forall|c: ConnId| #[trigger] self.v@.slots.contains_key(c) implies slot_sound(self.v@.slots[c].q) by {
+            assert(slot_ok(self.slots@[c as int]->Some_0, self.v@.slots[c]));
+            self.slots@[c as int]->Some_0.q.lemma_wf();
+            reveal(slot_sound);
+        }
     }
 
     fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], rkey: &[u8; 32], cfg: &'a mut Option<ServerConfig>) -> (r: Result<

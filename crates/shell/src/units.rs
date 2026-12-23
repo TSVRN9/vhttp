@@ -61,6 +61,10 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 use crate::wire::sent_of;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::dropped::{pump_less, slot_sound, slots_sound};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::api::conn_ended;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::kept;
 
 verus! {
@@ -257,6 +261,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             self.wf(),
         ensures
             units_inv(self.view()),
+            // each connection keeps its own invariants (`dropped`)
+            slots_sound(self.view()),
             self.hist() == self.view().hist,
             self.size() == self.view().size,
             self.mem_len() <= MEM_TOTAL(),
@@ -486,6 +492,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             r.0 matches Some(c) ==> c == r.1@,
             head_pumped(old(self).view(), now, rand_of(final(rnd)@), r.1@, r.2@[0]) && ring_popped(old(self).view().backlog, final(self).view().backlog, r.1@)
                 && unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(final(rnd)@) }, r.2@[0]) && tail_served(r.1@, r.2@)
+                && pump_less(old(self).view(), final(self).view(), r.1@)
                 || final(self).view() == old(self).view() && r.0 is None && starved(old(rnd)@, old(self).view().route, None)
                 && unit_ok(old(self).view(), Unit::Deferred { pool: old(rnd)@ }, r.2@[0]),
             timer_left(old(self).view(), now, r, final(self).view()),
@@ -567,7 +574,8 @@ pub open spec fn sat_hs(q: SpecQuicServer) -> SpecQuicServer {
 /// ensures; and for `record`, `on_datagram`, `deadline` and `has_backlog`, an input and a result meeting
 /// the ensures (the cost clauses by spending nothing). `on_timer`, `pump` and `transmit` are met by every slot step of
 /// the view `t`'s connection (`sat_Units_timer`, `sat_Units_pump`, `sat_Units_transmit`), whose satisfiability is `QuicServerApi`'s witness
-/// (`sat_QuicServerApi`).
+/// (`sat_QuicServerApi`). `slots_sound` is each connection's own invariant (`QuicServerApi::lemma_wf`), so with a slot it
+/// is met where that connection meets it; `pump_less` binds only a pump of an ended connection.
 #[allow(non_snake_case)]
 pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Addr, q: SpecQuicServer, c: ConnId)
     ensures
@@ -598,6 +606,9 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
             }
             &&& deadline_ok(s0, None) && deadline_ok(t, Some(5)) && timer_due(t, 5)
             &&& t.backlog.len() > 0
+            &&& slots_sound(s0) && slots_sound(s1) && slots_sound(s2)
+            &&& forall|q1: SpecQuicServer| #[trigger] slot_sound(q1) ==> slots_sound(sat_moved(t, c, q1))
+            &&& forall|q1: SpecQuicServer| !conn_ended(sat_hs(q)) ==> #[trigger] pump_less(t, sat_moved(t, c, q1), c)
             &&& slot_tail(c, seq![t]) && seq![t].last() == t
             &&& forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
                 timeout_step(sat_hs(q), 5, rand_of(rnd).conn, q1, ev) ==> {
@@ -650,6 +661,15 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(admitted_ok(s0, s2));
     assert(unit_frame(s0, s2, None));
     assert(units_inv(s2));
+    assert(slots_sound(s0) && slots_sound(s1) && slots_sound(s2)) by {
+        reveal(slots_sound);
+    }
+    assert forall|q1: SpecQuicServer| #[trigger] slot_sound(q1) implies slots_sound(sat_moved(t, c, q1)) by {
+        reveal(slots_sound);
+    }
+    assert forall|q1: SpecQuicServer| !conn_ended(q) implies #[trigger] pump_less(t, sat_moved(t, c, q1), c) by {
+        reveal(pump_less);
+    }
     assert(mem_ok(t));
     assert(t.backlog[0] == c);
     assert(t.backlog.contains(c));
