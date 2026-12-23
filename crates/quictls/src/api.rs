@@ -964,6 +964,8 @@ proof fn sat_qs_forward(c: SpecConn, c2: SpecConn, t: SpecTls) -> (r: SpecQuicSe
         sat_tls_ok(c, t),
         v_crypto_held_ok(c2),
         sat_tls_ok(c2, t),
+        h3s_silent(c),
+        h3s_silent(c2),
     ensures
         r.h3s.conn == c2,
         h3s_conn_only(h3s_around(c), r.h3s),
@@ -972,7 +974,7 @@ proof fn sat_qs_forward(c: SpecConn, c2: SpecConn, t: SpecTls) -> (r: SpecQuicSe
 {
     let q = sat_qs_inv(c, t);
     sat_qs_inv(c2, t);
-    SpecQuicServer { h3s: sat_h3s_forward(q.h3s, c2), ..q }
+    SpecQuicServer { h3s: sat_h3s_forward(c, c2), ..q }
 }
 
 /// `retire` on a connection that is not Closed, or already retired: nothing moves.

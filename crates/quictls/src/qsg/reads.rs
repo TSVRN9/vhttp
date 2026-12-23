@@ -95,7 +95,7 @@ pub proof fn lemma_none_frames()
     ensures
         took_none().frames() == Seq::<SpecFrame>::empty(),
 {
-    quic::conn::lemma_taken_none(Seq::empty(), Seq::empty());
+    assert(took_none().frames() =~= Seq::<SpecFrame>::empty());
 }
 
 /// `settle` takes no frame: h3's pump, then at most `crypto_drop` on a connection not open.

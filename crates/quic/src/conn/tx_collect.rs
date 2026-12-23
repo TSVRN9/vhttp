@@ -42,6 +42,38 @@ proof fn lemma_polled_written(o: Option<Streams>, a: Seq<Frame>, b: Seq<Frame>)
     }
 }
 
+/// What was polled for a 1-RTT packet, a HANDSHAKE_DONE at `base` and then the streams' frames past `mid`, is in the
+/// packet's tail, and so is every stream frame there (`in_tail`).
+#[verifier::spinoff_prover]
+proof fn lemma_others_polled(q: Seq<SpecFrame>, mid: Seq<SpecFrame>, v: Seq<SpecFrame>, base: int, p: Seq<SpecFrame>)
+    requires
+        0 <= base <= mid.len(),
+        extends(mid, v),
+        no_stream(mid),
+        forall|i: int| 0 <= i < q.len() ==> base < mid.len() && #[trigger] q[i] == mid[base],
+        p == q + v.skip(mid.len() as int),
+    ensures
+        in_tail(p, v, base),
+{
+    let t = v.skip(mid.len() as int);
+    assert forall|j: int| base <= j < mid.len() implies !tx_data(#[trigger] v[j]) by {
+        assert(v[j] == mid[j]);
+    }
+    lemma_in_tail(v, mid.len() as int, base);
+    assert forall|i: int| 0 <= i < p.len() implies frame_from(v, #[trigger] p[i], base) by {
+        if i < q.len() {
+            assert(p[i] == q[i]);
+            assert(v[base] == mid[base]);
+        } else {
+            assert(p[i] == t[i - q.len()]);
+        }
+    }
+    assert forall|j: int| base <= j < v.len() && tx_data(#[trigger] v[j]) implies p.contains(v[j]) by {
+        let i = choose|i: int| 0 <= i < t.len() && t[i] == v[j];
+        assert(p[q.len() + i] == v[j]);
+    }
+}
+
 /// The frames polled from the streams join `q`, which held none of theirs.
 #[verifier::spinoff_prover]
 proof fn lemma_polled_joined(q: Seq<SpecFrame>, a: Seq<Frame>, b: Seq<Frame>, st: Option<Streams>, p: Seq<SpecFrame>)
@@ -1245,23 +1277,7 @@ impl Connection {
                 self.stream_frames_b(left, fs, Ghost(base), Ghost(room), Tracked(bud));
                 proof {
                     Connection::lemma_stx_trans(*old(self), c1, *self);
-                    assert forall|j: int| base <= j < mid.len() implies !tx_data(#[trigger] frames_view(fs@)[j]) by {
-                        assert(frames_view(fs@)[j] == frames_view(mid)[j]);
-                    }
-                    lemma_in_tail(frames_view(fs@), mid.len() as int, base);
-                    let (v, t) = (frames_view(fs@), frames_view(fs@).skip(mid.len() as int));
-                    assert forall|i: int| 0 <= i < self.polled@.len() implies frame_from(v, #[trigger] self.polled@[i], base) by {
-                        if i < c1.polled@.len() {
-                            assert(v[base] == frames_view(mid)[base]);
-                            assert(self.polled@[i] == v[base]);
-                        } else {
-                            assert(self.polled@[i] == t[i - c1.polled@.len()]);
-                        }
-                    }
-                    assert forall|j: int| base <= j < v.len() && tx_data(#[trigger] v[j]) implies self.polled@.contains(v[j]) by {
-                        let i = choose|i: int| 0 <= i < t.len() && t[i] == v[j];
-                        assert(self.polled@[c1.polled@.len() + i] == v[j]);
-                    }
+                    lemma_others_polled(c1.polled@, frames_view(mid), frames_view(fs@), base, self.polled@);
                     assert(fs@.len() == n ==> fs@ == mid);
                     lemma_tracks_trans(f0, frames_view(mid), frames_view(fs@), old(self).pend@.o, old(self).pend@.o, self.pend@.o);
                 }
