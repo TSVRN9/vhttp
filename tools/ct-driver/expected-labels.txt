@@ -1,3 +1,4 @@
+checked byteq::budget::tick secret= ret=p
 checked byteq::wipe::wipe128 secret=a ret=p
 checked byteq::wipe::wipe16 secret=a ret=p
 checked byteq::wipe::wipe176 secret=a ret=p
@@ -114,6 +115,7 @@ checked crypto::sha256::schedule secret=src ret=s
 checked crypto::sha256::sha256 secret=msg ret=s
 checked crypto::sha256::sha256_block secret=h,block ret=p
 checked crypto::sha256::sha256_cat secret=prefix,msg ret=s
+checked crypto::sha256::sha256_tail secret=h,msg ret=p
 checked crypto::sha256::sha256_work secret=msg ret=s
 checked crypto::sha256::ssig0_exec secret=x ret=s
 checked crypto::sha256::ssig1_exec secret=x ret=s
@@ -125,3 +127,4 @@ checked crypto::siphash::sip_round_exec secret=s ret=s
 checked crypto::siphash::siphash24_16 secret=key,m ret=s
 checked crypto::siphash::token_key secret=key,t ret=s
 checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
+checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p

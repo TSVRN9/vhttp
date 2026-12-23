@@ -1,12 +1,9 @@
 # <run> checked <fn> secret=.. ret=..: the `checked` lines of each glue run of scripts/ct-check.sh (tls, quictls, quic, shell), pinned exactly as tools/ct-driver/expected-labels.txt pins crypto's.
-tls checked byteq::wipe::wipe128 secret=a ret=p
+tls checked byteq::budget::tick secret= ret=p
 tls checked byteq::wipe::wipe32 secret=a ret=p
 tls checked byteq::wipe::wipe64 secret=a ret=p
-tls checked byteq::wipe::wipe_prefix secret=v ret=p
 tls checked byteq::wipe::wipe_u32x64 secret=a ret=p
 tls checked byteq::wipe::wipe_u32x8 secret=a ret=p
-tls checked crypto::bytes::copy_at secret=dst,src ret=p
-tls checked crypto::hmac::hmac_sha256_core secret=key,msg ret=s
 tls checked crypto::sha256::add32_exec secret=a,b ret=s
 tls checked crypto::sha256::bsig0_exec secret=x ret=s
 tls checked crypto::sha256::bsig1_exec secret=x ret=s
@@ -15,11 +12,8 @@ tls checked crypto::sha256::compress secret=h,src ret=p
 tls checked crypto::sha256::maj_exec secret=x,y,z ret=s
 tls checked crypto::sha256::schedule secret=src ret=s
 tls checked crypto::sha256::sha256_block secret=h,block ret=p
-tls checked crypto::sha256::sha256_cat secret=prefix,msg ret=s
-tls checked crypto::sha256::sha256_work secret=msg ret=s
 tls checked crypto::sha256::ssig0_exec secret=x ret=s
 tls checked crypto::sha256::ssig1_exec secret=x ret=s
-tls checked crypto::sha256::words_be secret=h ret=s
 tls checked tls::hkdf_label::derive_secret secret=secret,transcript_hash ret=s
 tls checked tls::hs_exec::ct_eq32 secret=a,b ret=s
 tls checked tls::label_block::extract_1 secret=salt,ikm ret=s
@@ -40,6 +34,7 @@ tls checked tls::schedule::zeros secret= ret=p
 tls checked tls::transcript::put_len secret=b ret=p
 tls checked tls::transcript::words_be secret=h ret=s
 tls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
+tls checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p
 quictls checked byteq::budget::tick secret= ret=p
 quictls checked byteq::wipe::wipe32 secret=a ret=p
 quictls checked byteq::wipe::wipe64 secret=a ret=p
@@ -77,6 +72,11 @@ quictls checked tls::transcript::put_len secret=b ret=p
 quictls checked tls::transcript::words_be secret=h ret=s
 quictls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
 quictls checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p
+quic checked byteq::budget::tick secret= ret=p
+quic checked byteq::list::copied secret= ret=p
+quic checked byteq::paid::Room::new secret= ret=p
+quic checked byteq::paid::bytes secret=w ret=s
+quic checked byteq::paid::push_ct secret=w,x ret=p
 quic checked byteq::wipe::wipe16 secret=a ret=p
 quic checked byteq::wipe::wipe176 secret=a ret=p
 quic checked crypto::aes::add_round_key_exec secret=s,rk ret=s
@@ -103,11 +103,15 @@ quic checked crypto::gcm_sel::aes128_gcm_seal_sel secret=key,nonce,w,d ret=s
 quic checked crypto::gcm_sel::eq_mask8 secret=x ret=s
 quic checked crypto::gcm_sel::keep_sel secret=y,m ret=s
 quic checked crypto::gcm_sel::masks secret=d ret=s
+quic checked crypto::gcm_sel::open_tag_sel secret=rk,nonce,w,m ret=s
+quic checked crypto::gcm_sel::out_sel secret=w,ys,t,m ret=s
+quic checked crypto::gcm_sel::seal_tag_sel secret=rk,nonce,w,ys,m ret=s
 quic checked crypto::gcm_sel::sel4 secret=m,a0,a1,a2,a3 ret=s
 quic checked crypto::gcm_sel::sel_block secret=m,t0,t1,t2,t3 ret=s
 quic checked crypto::gcm_sel::shift_sel secret=w,m ret=s
 quic checked quic::admission::mac_eq secret=a,b ret=s
 quic checked quic::aead::nonce secret=iv,pn ret=s
+quic checked quic::cid::ct_dif4 secret=a,b ret=s
 quic checked quic::cid::ct_eq16_at secret=a,b ret=s
 quic checked quic::cid::reset_scan secret=toks,live,tail ret=s
 quic checked quic::hp::apply_hp secret=buf,hp ret=p
@@ -125,6 +129,8 @@ quic checked quic::pn::pick4 secret=n,a,b,c,d ret=s
 quic checked quic::pn::pn_fits secret=full,acked,la ret=s
 quic checked quic::pn::read_pn_masked secret=b,pn_len ret=s
 quic checked quic::route::ct_eq_token secret=a,b ret=s
+quic checked vest_lib::prelude::Tracked::assume_new_fallback secret= ret=p
+loader checked byteq::budget::tick secret= ret=p
 loader checked byteq::wipe::wipe_prefix secret=v ret=p
 loader checked crypto::bignum::addmul secret=t,a,b ret=p
 loader checked crypto::bignum::cond_sub secret=t,m ret=s
@@ -199,3 +205,4 @@ loader checked loader::load::pratt::prod_eq secret=fs,t ret=s
 loader checked loader::load::rsakey::congruent secret=x,y,k,m ret=s
 loader checked loader::load::rsakey::rsa_arith_ok secret=d,p,q,kp,kq ret=s
 loader checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
+loader checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p
