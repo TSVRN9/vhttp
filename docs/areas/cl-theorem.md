@@ -43,3 +43,8 @@ branch is all of them: phase-cl-incr's split proofs, phase-cl-mastercheck (c2184
 
 `accounts` as a whole: the lives have no acts for what was received. See the table in docs/master-theorem.md, and docs/carryovers.tsv for the
 `mm-*` rows. `crates/shell/src/dry.rs` is an empty module (`flushed.rs` has its claim) and can go.
+
+## State
+
+Offered whole: the last commit's body lists every requires added, every ensures changed and what stands for each fn gone. Left to the merge: docs/roadmap.md's phase for
+phase-cl-tlsland, and the rfc-quantity digests, which the reviewer renews.
