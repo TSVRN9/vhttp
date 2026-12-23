@@ -255,12 +255,34 @@ pub open spec fn y_con(c: ColCon) -> Seq<STok> {
     }
 }
 
+pub open spec fn w_cascade() -> Name {
+    b"cascade"@
+}
+
+pub open spec fn w_no() -> Name {
+    b"no"@
+}
+
+pub open spec fn w_action() -> Name {
+    b"action"@
+}
+
+pub open spec fn y_ondel(a: Option<FkAct>) -> Seq<STok> {
+    match a {
+        None => Seq::empty(),
+        Some(FkAct::Keep) => seq![Tok::K(K::On), Tok::K(K::Delete), Tok::Id(w_no()), Tok::Id(w_action())],
+        Some(FkAct::Cascade) => seq![Tok::K(K::On), Tok::K(K::Delete), Tok::Id(w_cascade())],
+        Some(FkAct::SetNull) => seq![Tok::K(K::On), Tok::K(K::Delete), Tok::K(K::Set), Tok::K(K::Null)],
+    }
+}
+
+/// `REFERENCES t [(a, ..)] [ON DELETE NO ACTION | CASCADE | SET NULL]`
 pub open spec fn y_fk(f: SFk) -> Seq<STok> {
-    seq![Tok::K(K::References), Tok::Id(f.table)] + (if f.cols.len() == 0 {
+    seq![Tok::K(K::References), Tok::Id(f.table)] + ((if f.cols.len() == 0 {
         Seq::empty()
     } else {
         y_names(f.cols)
-    })
+    }) + y_ondel(f.act))
 }
 
 pub open spec fn y_colitem(c: SColItem) -> Seq<STok> {

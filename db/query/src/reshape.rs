@@ -538,7 +538,7 @@ pub fn copy_schema(sc: &Schema) -> (r: Schema)
         decreases sc.links@.len() - links@.len(),
     {
         let l = &sc.links[links.len()];
-        links.push(Link { table: copy_bytes(l.table.as_slice()), cols: copy_cols(&l.cols) });
+        links.push(Link { table: copy_bytes(l.table.as_slice()), cols: copy_cols(&l.cols), act: l.act });
     }
     let r = Schema { cols, pk: copy_cols(&sc.pk), idx, checks, links, kids: copy_names(&sc.kids) };
     assert(r@.cols =~= sc@.cols);

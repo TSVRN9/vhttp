@@ -30,6 +30,11 @@ use crate::sort::*;
 use crate::stage::*;
 use crate::store::*;
 #[cfg(verus_only)]
+use crate::fall::SGone;
+use crate::sweep::settle_gone;
+#[cfg(verus_only)]
+use crate::toll::leave_cost;
+#[cfg(verus_only)]
 use crate::sub::*;
 use crate::val::*;
 use crate::values::*;
@@ -584,16 +589,12 @@ pub fn changes_exec<M: OrderedMap>(
 #[verifier::opaque]
 pub open spec fn swap_ends(c: Cost, db: SDb, n: Name, new: Seq<SRow>, gone: Seq<SRow>, out: Seq<SRExpr>, update: bool, look: bool) -> Cost {
     let k = gone.len();
-    let come = if update { new } else { Seq::empty() };
-    ended(
-        Cost { peak: c.peak + 2 * k, ..then(c, swap_cost(db[n].schema, out, k, update)) },
-        swapped_rows(db, n, gone, come),
-        n,
-        2 * k,
-        come.len(),
-        if look { gone } else { Seq::empty() },
-        k,
-    )
+    let a = Cost { peak: c.peak + 2 * k, ..then(c, swap_cost(db[n].schema, out, k, update)) };
+    if update {
+        ended(a, swapped_rows(db, n, gone, new), n, 2 * k, new.len(), if look { gone } else { Seq::empty() }, k)
+    } else {
+        ended_gone(a, swapped_rows(db, n, gone, Seq::empty()), n, 2 * k, gone)
+    }
 }
 
 /// The rows were had for `c` (`b1`), and replaced (`b2`).
@@ -651,7 +652,7 @@ pub fn swap_exec<M: OrderedMap>(
         spent(b0, old(m).work(), c, 2 * new@.len(), true),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, out_count(checked(swapped_rows(db, table@, rows(gone@), if update { rows(new@) } else { Seq::empty() }))), r),
+        ran(*old(m), *final(m), db, out_count(ended_as(update, swapped_rows(db, table@, rows(gone@), if update { rows(new@) } else { Seq::empty() }))), r),
         paid(b0, final(m).work(), swap_ends(c, db, table@, rows(new@), rows(gone@), out, update, look), r),
 {
     hide(schema_wf);
@@ -669,6 +670,7 @@ pub fn swap_exec<M: OrderedMap>(
     }
     proof {
         reveal(ended);
+        reveal(ended_gone);
     }
     let ghost n = table@;
     let ghost t = db[n];
@@ -715,35 +717,43 @@ pub fn swap_exec<M: OrderedMap>(
         }
         lemma_swap_bill(b0, b1, b2, c, k, sc@, out, update, !(r matches Err(DbErr::Store(_))));
     }
-    let empty = nothing();
-    assert(rows(empty@) =~= Seq::empty());
+    let count = gone.len();
     let r = match r {
-        Ok(_) => {
+        Ok(_) => if update {
             proof {
                 if !look {
                     lemma_keys_move(sc@, t.rows, base, rows(gone@), rows(new@), insert_all(sc@, base, rows(new@))->Ok_0);
                 }
             }
-            let coming = if update {
-                new.all()
-            } else {
-                &empty
-            };
-            let r = settle(m, &hd, sc, table, coming, gone.all(), look, Ghost(db), Ghost(base));
+            let r = settle(m, &hd, sc, table, new.all(), gone.all(), look, Ghost(db), Ghost(base));
             proof {
                 let d = with_rows(db, n, insert_all(sc@, base, come)->Ok_0);
                 let e = settle_cost(d, n, come.len(), if look { rows(gone@) } else { Seq::empty() }, k);
                 lemma_swap_ended(b0, b2, m.work(), a, e, k, !(r matches Err(DbErr::Store(_))));
             }
+            if let Err(DbErr::Store(e)) = r {
+                return Err(DbErr::Store(e));
+            }
+            m.give(gone.free());
+            r
+        } else {
+            let r = settle_gone(m, hd, copy_schema(sc), table, gone, Ghost(db));
+            proof {
+                let e = leave_cost(with_rows(db, n, base), n, rows(gone@));
+                let w = m.work();
+                lemma_swap_ended(b0, b2, Work { held: w.held + k, ..w }, a, e, k, !(r matches Err(DbErr::Store(_))));
+            }
+            if let Err(DbErr::Store(e)) = r {
+                return Err(DbErr::Store(e));
+            }
             r
         },
-        Err(e) => Err(e),
+        Err(DbErr::Store(e)) => return Err(DbErr::Store(e)),
+        Err(e) => {
+            m.give(gone.free());
+            Err(e)
+        },
     };
-    let count = gone.len();
-    if let Err(DbErr::Store(e)) = r {
-        return Err(DbErr::Store(e));
-    }
-    m.give(gone.free());
     m.give(new.free());
     match r {
         Err(e) => {
@@ -765,6 +775,7 @@ pub open spec fn read_all(c: Cost, n: nat) -> Cost {
 pub proof fn lemma_each_wf(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, db: SDb)
     requires
         db_wf(db),
+        sets is None ==> tied(db),
         any_waits(args.subs),
     ensures
         sem_one(change_stmt(n, sets, wher), args, db) matches Ok(w) ==> db_wf(w.0),
@@ -792,6 +803,10 @@ pub proof fn lemma_each_wf(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<SE
             lemma_insert_all_wf(t.schema, base, coming(sets, new));
             if let Ok(rs) = insert_all(t.schema, base, coming(sets, new)) {
                 lemma_db_insert(db, n, tbl(t.schema, rs));
+                if sets is None {
+                    crate::ties::lemma_kin_rows(db, n, rs);
+                    crate::fall::lemma_cut_tied(with_rows(db, n, rs));
+                }
             }
         }
     }
@@ -828,6 +843,7 @@ pub proof fn lemma_each_known(n: Name, sets: Option<Seq<SSetItem>>, wher: Option
     reveal(each_sem);
     reveal(each_ends);
     reveal(ended);
+    reveal(ended_gone);
 }
 
 /// `UPDATE`, or without `sets` `DELETE`, when a subquery waits.

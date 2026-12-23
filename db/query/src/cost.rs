@@ -557,6 +557,18 @@ pub open spec fn ended(c: Cost, r: Res<(SDb, nat)>, n: Name, held: nat, new: nat
     }
 }
 
+/// The same of a DELETE (`sweep::settle_gone`), which took the rows `gone` out of `n`.
+#[verifier::opaque]
+pub open spec fn ended_gone(c: Cost, r: Res<(SDb, nat)>, n: Name, held: nat, gone: Seq<SRow>) -> Cost {
+    match r {
+        Err(_) => c,
+        Ok((d, _)) => {
+            let e = crate::toll::leave_cost(d, n, gone);
+            then(c, Cost { peak: held + e.peak, ..e })
+        },
+    }
+}
+
 /// The new rows have the keys that the old ones had.
 pub open spec fn keeps_key(sc: SSchema, out: Seq<SRExpr>) -> bool {
     forall|k: int| 0 <= k < sc.pk.len() ==> out[#[trigger] sc.pk[k] as int] == RExpr::<Seq<u8>, Seq<SVal>>::Col(sc.pk[k])
@@ -639,7 +651,7 @@ pub open spec fn update_ends(t: STable, table: Name, pred: SRExpr, out: Seq<SREx
 #[verifier::opaque]
 pub open spec fn delete_ends(t: STable, table: Name, pred: SRExpr, db: SDb) -> Cost {
     let n = hits(pred, t.rows).len();
-    ended(delete_cost(t, pred), deleted(db, table, pred), table, 2 * n, 0, hits(pred, t.rows), n)
+    ended_gone(delete_cost(t, pred), deleted(db, table, pred), table, 2 * n, hits(pred, t.rows))
 }
 
 /// `sem::update_sem`, once it is bound.

@@ -38,6 +38,9 @@ use crate::sem::*;
 use crate::sub::*;
 use crate::sort::*;
 use crate::store::*;
+use crate::sweep::settle_gone;
+#[cfg(verus_only)]
+use crate::toll::leave_cost;
 use crate::uniq::*;
 use crate::val::*;
 use crate::values::*;
@@ -1336,7 +1339,7 @@ fn run_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: Schema, pred
             *old(m),
             *final(m),
             db,
-            out_count(checked(deleted(db, table@, rv(pred)))),
+            out_count(settled(deleted(db, table@, rv(pred)))),
             r,
         ),
         paid(b0, final(m).work(), after(1, delete_ends(db[table@], table@, rv(pred), db)), r),
@@ -1349,7 +1352,7 @@ fn run_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: Schema, pred
     hide(hits);
     hide(kept);
     proof {
-        reveal(ended);
+        reveal(ended_gone);
         reveal(delete_ends);
     }
     let ghost n = table@;
@@ -1371,6 +1374,25 @@ fn run_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: Schema, pred
         Err(e) => return Err(e),
     };
     finish_delete(m, table, tabs, new, old, Ghost(p), Ghost(b0), Ghost(db))
+}
+
+/// The two ways to say which rows go.
+pub proof fn lemma_kept_hits(p: SRExpr, rs: Seq<SRow>)
+    ensures
+        kept(p, rs) == without_rows(rs, hits(p, rs)),
+        crate::change::within(hits(p, rs), rs),
+{
+    reveal(without_rows);
+    let f = |r: SRow| is_hit(p, r);
+    let h = hits(p, rs);
+    crate::returning::lemma_hits_filter(p, rs);
+    crate::fall::lemma_filter_within(rs, f);
+    let a = |r: SRow| !is_hit(p, r);
+    let b = |r: SRow| !h.contains(r);
+    assert forall|i: int| 0 <= i < rs.len() implies a(#[trigger] rs[i]) == b(rs[i]) by {
+        crate::fall::lemma_filter_has(rs, f, rs[i]);
+    }
+    crate::fall::lemma_filter_same(rs, a, b);
 }
 
 /// The same of a DELETE: the rows `gone` go. `new` is as many rows of nothing.
@@ -1401,7 +1423,7 @@ pub fn finish_delete<M: OrderedMap>(
         ),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, out_count(checked(deleted(db, table@, p))), r),
+        ran(*old(m), *final(m), db, out_count(settled(deleted(db, table@, p))), r),
         paid(b0, final(m).work(), after(1, delete_ends(db[table@], table@, p, db)), r),
 {
     hide(delete_cost);
@@ -1412,7 +1434,7 @@ pub fn finish_delete<M: OrderedMap>(
     hide(hits);
     hide(kept);
     proof {
-        reveal(ended);
+        reveal(ended_gone);
         reveal(delete_ends);
     }
     let ghost n = table@;
@@ -1423,6 +1445,7 @@ pub fn finish_delete<M: OrderedMap>(
     proof {
         lemma_table_at(db, n);
         lemma_split(sc@, db[n].rows, p);
+        lemma_kept_hits(p, db[n].rows);
     }
     let r = remove_rows(m, &tabs[0].head, &tabs[0].schema, gone.all(), Ghost(kept(p, db[n].rows)), Ghost(n), Ghost(db));
     proof {
@@ -1432,16 +1455,24 @@ pub fn finish_delete<M: OrderedMap>(
         return Err(DbErr::Store(e));
     }
     let ghost b3 = m.work();
-    let empty = nothing();
+    let count = gone.len();
+    let mut tabs = tabs;
+    let Tab { name: _, head, schema } = match tabs.pop() {
+        Some(x) => x,
+        None => {
+            assert(false);
+            return Err(DbErr::Sql(SqlErr::NoSuchTable));
+        },
+    };
+    let r = settle_gone(m, head, schema, table, gone, Ghost(db));
+    let ghost b4 = Work { held: (m.work().held + count) as nat, ..m.work() };
     proof {
-        assert(rows(empty@) =~= Seq::empty());
+        let d = with_rows(db, n, kept(p, db[n].rows));
+        lemma_ended(b0, b3, b4, delete_cost(db[n], p), leave_cost(d, n, hits(p, db[n].rows)), 2 * count as nat, !(r matches Err(DbErr::Store(_))));
     }
-    let r = settle(m, &tabs[0].head, &tabs[0].schema, table, &empty, gone.all(), true, Ghost(db), Ghost(kept(p, db[n].rows)));
     if let Err(DbErr::Store(e)) = r {
         return Err(DbErr::Store(e));
     }
-    let count = gone.len();
-    m.give(gone.free());
     m.give(new.free());
     match r {
         Err(e) => {
@@ -2004,6 +2035,7 @@ proof fn lemma_insert_wf(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, ar
 proof fn lemma_delete_wf(table: Name, wher: Option<SExpr>, args: SArgs, db: SDb)
     requires
         db_wf(db),
+        tied(db),
     ensures
         sem_one(SStmt::Delete { table, wher }, args, db) matches Ok(w) ==> db_wf(w.0),
 {
@@ -2022,6 +2054,9 @@ proof fn lemma_delete_wf(table: Name, wher: Option<SExpr>, args: SArgs, db: SDb)
         if let Ok(w) = bind_cond(wher, cx, Seq::empty()) {
             lemma_split(t.schema, t.rows, w.e);
             lemma_db_insert(db, table, tbl(t.schema, kept(w.e, t.rows)));
+            let d = with_rows(db, table, kept(w.e, t.rows));
+            crate::ties::lemma_kin_rows(db, table, kept(w.e, t.rows));
+            crate::fall::lemma_cut_tied(d);
         }
     }
 }

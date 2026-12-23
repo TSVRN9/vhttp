@@ -2,6 +2,8 @@
 //! are closed so that the proofs above this do not carry the layout of rows.
 use crate::script::*;
 use crate::text::*;
+#[cfg(verus_only)]
+use db_query::ast::FkAct;
 use db_query::ast::Name;
 use db_query::ast::SStmt;
 use db_query::checks::{lemma_checks_first, lemma_wf_up};
@@ -578,6 +580,105 @@ proof fn lemma_tail_first(sc: SSchema)
     }
 }
 
+/// Where both have what a foreign key does on DELETE, and then no number.
+proof fn lemma_act_row(a: FkAct, b: FkAct, x: SRow, y: SRow, at: int, u: SRow, v: SRow)
+    requires
+        x == y,
+        0 <= at <= x.len(),
+        x.skip(at) == act_row(a) + u,
+        y.skip(at) == act_row(b) + v,
+        u.len() > 0 ==> !(u[0] is Int),
+        v.len() > 0 ==> !(v[0] is Int),
+    ensures
+        a == b,
+{
+    let s = x.skip(at);
+    if a is Keep {
+        assert(s =~= u);
+    } else {
+        assert(s[0] == act_row(a)[0]);
+    }
+    if b is Keep {
+        assert(s =~= v);
+    } else {
+        assert(s[0] == act_row(b)[0]);
+    }
+}
+
+/// What is behind the columns of a foreign key.
+proof fn lemma_link_rest(l: SLink, more: SRow, u: SRow)
+    ensures
+        ((link_row(l) + more) + u).skip(3 + l.cols.len() as int) == act_row(l.act) + (more + u),
+{
+    let head = seq![Val::Bool(false), Val::Text(l.table), Val::Int(l.cols.len() as i64)] + l.cols.map_values(|c: usize| Val::<Seq<u8>>::Int(c as i64));
+    assert(link_row(l) == head + act_row(l.act));
+    assert(((link_row(l) + more) + u).skip(3 + l.cols.len() as int) =~= act_row(l.act) + (more + u));
+}
+
+/// The next foreign key, or what is behind them, starts with no number.
+proof fn lemma_first_null(s: Seq<SLink>, u: SRow)
+    requires
+        u.len() > 0 ==> u[0] is Null,
+    ensures
+        (links_row(s) + u).len() > 0 ==> !((links_row(s) + u)[0] is Int),
+{
+    if s.len() > 0 {
+        assert((links_row(s) + u)[0] == link_row(s[0])[0]);
+    } else {
+        assert(links_row(s) + u =~= u);
+    }
+}
+
+proof fn lemma_link_row(l: SLink)
+    ensures
+        link_row(l).len() >= 3 + l.cols.len(),
+        link_row(l)[0] == Val::<Seq<u8>>::Bool(false),
+{
+}
+
+proof fn lemma_rest_wf(a: Seq<SLink>, n: nat)
+    requires
+        links_wf(a, n),
+        a.len() > 0,
+    ensures
+        links_wf(a.skip(1), n),
+{
+    let s = a.skip(1);
+    assert forall|i: int| 0 <= i < s.len() implies 0 < (#[trigger] s[i]).cols.len() <= MAX_COLS by {
+        assert(s[i] == a[i + 1]);
+    }
+    assert forall|i: int, k: int| 0 <= i < s.len() && 0 <= k < s[i].cols.len() implies #[trigger] s[i].cols[k] < n by {
+        assert(a[i + 1].cols[k] < n);
+    }
+}
+
+/// The table and the columns of the first one can be read off.
+proof fn lemma_same_link(a: SLink, b: SLink, s: SRow, t: SRow, u: SRow, v: SRow, n: nat)
+    requires
+        (link_row(a) + s) + u == (link_row(b) + t) + v,
+        n <= MAX_COLS,
+        a.cols.len() <= MAX_COLS,
+        b.cols.len() <= MAX_COLS,
+        forall|k: int| 0 <= k < a.cols.len() ==> #[trigger] a.cols[k] < n,
+        forall|k: int| 0 <= k < b.cols.len() ==> #[trigger] b.cols[k] < n,
+    ensures
+        a.table == b.table,
+        a.cols == b.cols,
+{
+    let (x, y) = ((link_row(a) + s) + u, (link_row(b) + t) + v);
+    let (p, q) = (link_row(a), link_row(b));
+    let (c, d) = (a.cols, b.cols);
+    assert(x[1] == p[1] && y[1] == q[1]);
+    assert(x[2] == p[2] && y[2] == q[2]);
+    assert(c.len() == d.len());
+    assert forall|i: int| 0 <= i < c.len() implies #[trigger] c[i] == d[i] by {
+        assert(x[3 + i] == p[3 + i] && y[3 + i] == q[3 + i]);
+        assert(p[3 + i] == Val::<Seq<u8>>::Int(c[i] as i64));
+        assert(q[3 + i] == Val::<Seq<u8>>::Int(d[i] as i64));
+    }
+    assert(c =~= d);
+}
+
 /// So do the foreign keys, whatever comes after them.
 #[verifier::spinoff_prover]
 proof fn lemma_links_row(a: Seq<SLink>, b: Seq<SLink>, u: SRow, v: SRow, n: nat)
@@ -593,49 +694,39 @@ proof fn lemma_links_row(a: Seq<SLink>, b: Seq<SLink>, u: SRow, v: SRow, n: nat)
         u == v,
     decreases a.len(),
 {
+    hide(link_row);
+    hide(act_row);
     let (x, y) = (links_row(a) + u, links_row(b) + v);
+    if a.len() > 0 {
+        lemma_link_row(a[0]);
+        assert(x[0] == link_row(a[0])[0]);
+    }
+    if b.len() > 0 {
+        lemma_link_row(b[0]);
+        assert(y[0] == link_row(b[0])[0]);
+    }
+    if a.len() == 0 {
+        assert(x =~= u);
+    }
+    if b.len() == 0 {
+        assert(y =~= v);
+    }
     if a.len() == 0 || b.len() == 0 {
-        if a.len() > 0 {
-            assert(x[0] == link_row(a[0])[0]);
-            assert(y =~= v);
-        }
-        if b.len() > 0 {
-            assert(y[0] == link_row(b[0])[0]);
-            assert(x =~= u);
-        }
         assert(a =~= b);
-        assert(x =~= u && y =~= v);
     } else {
-        let (p, q) = (link_row(a[0]), link_row(b[0]));
-        let (c, d) = (a[0].cols, b[0].cols);
-        assert(x[1] == p[1] && y[1] == q[1]);
-        assert(x[2] == p[2] && y[2] == q[2]);
-        assert(c.len() <= MAX_COLS && d.len() <= MAX_COLS);
-        assert(c.len() == d.len());
-        assert forall|i: int| 0 <= i < c.len() implies #[trigger] c[i] == d[i] by {
-            assert(x[3 + i] == p[3 + i] && y[3 + i] == q[3 + i]);
-            assert(p[3 + i] == Val::<Seq<u8>>::Int(c[i] as i64));
-            assert(q[3 + i] == Val::<Seq<u8>>::Int(d[i] as i64));
-            assert(a[0].cols[i] < n && b[0].cols[i] < n);
-        }
-        assert(c =~= d);
         let (s, t) = (a.skip(1), b.skip(1));
+        lemma_same_link(a[0], b[0], links_row(s), links_row(t), u, v, n);
+        lemma_link_rest(a[0], links_row(s), u);
+        lemma_link_rest(b[0], links_row(t), v);
+        lemma_first_null(s, u);
+        lemma_first_null(t, v);
+        lemma_act_row(a[0].act, b[0].act, x, y, 3 + a[0].cols.len() as int, links_row(s) + u, links_row(t) + v);
+        let p = link_row(a[0]);
+        assert(a[0] == b[0]);
         assert(x.skip(p.len() as int) =~= links_row(s) + u);
-        assert(y.skip(q.len() as int) =~= links_row(t) + v);
-        assert(links_wf(s, n) && links_wf(t, n)) by {
-            assert forall|i: int| 0 <= i < s.len() implies 0 < (#[trigger] s[i]).cols.len() <= MAX_COLS by {
-                assert(s[i] == a[i + 1]);
-            }
-            assert forall|i: int, k: int| 0 <= i < s.len() && 0 <= k < s[i].cols.len() implies #[trigger] s[i].cols[k] < n by {
-                assert(a[i + 1].cols[k] < n);
-            }
-            assert forall|i: int| 0 <= i < t.len() implies 0 < (#[trigger] t[i]).cols.len() <= MAX_COLS by {
-                assert(t[i] == b[i + 1]);
-            }
-            assert forall|i: int, k: int| 0 <= i < t.len() && 0 <= k < t[i].cols.len() implies #[trigger] t[i].cols[k] < n by {
-                assert(b[i + 1].cols[k] < n);
-            }
-        }
+        assert(y.skip(p.len() as int) =~= links_row(t) + v);
+        lemma_rest_wf(a, n);
+        lemma_rest_wf(b, n);
         lemma_links_row(s, t, u, v, n);
         assert(a =~= seq![a[0]] + s);
         assert(b =~= seq![b[0]] + t);

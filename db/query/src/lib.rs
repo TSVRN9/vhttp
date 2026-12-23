@@ -18,6 +18,7 @@ pub mod dml;
 pub mod each;
 pub mod entries;
 pub mod eval;
+pub mod fall;
 pub mod exec;
 pub mod fold;
 pub mod gather;
@@ -56,6 +57,9 @@ pub mod stage;
 #[cfg(verus_only)]
 pub mod stay;
 pub mod store;
+pub mod sweep;
+#[cfg(verus_only)]
+pub mod toll;
 pub mod sub;
 pub mod syn;
 pub mod text;

@@ -1176,6 +1176,14 @@ proof fn lemma_round_done(
     hide(up_step_cost);
     hide(up_kept);
     hide(table_wf);
+    hide(step_gone);
+    hide(step_put);
+    hide(step_wrote);
+    hide(held_by);
+    hide(gone_of);
+    hide(put_by);
+    hide(wrote_of);
+    hide(on_bill);
     let g = sc.idx.len();
     let cur = st.last();
     let total = up_cost(tbl(sc, base), n, w, act, cs, args);

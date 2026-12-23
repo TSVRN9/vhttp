@@ -72,7 +72,7 @@ proof fn lemma_every(out: Seq<SRExpr>, rs: Seq<SRow>)
     }
 }
 
-proof fn lemma_hits_filter(p: SRExpr, rs: Seq<SRow>)
+pub proof fn lemma_hits_filter(p: SRExpr, rs: Seq<SRow>)
     ensures
         rs.filter(|r: SRow| is_hit(p, r)) == hits(p, rs),
     decreases rs.len(),
@@ -519,7 +519,7 @@ proof fn lemma_delete_known(table: Name, wher: Option<SExpr>, args: SArgs, db: S
                         Err(e) => Err::<Seq<SRow>, SqlErr>(e),
                         Ok(_) => Ok(hits(w.e, t.rows)),
                     }
-                    &&& sem_one(s, args, db) == out_count(checked(deleted(db, table, w.e)))
+                    &&& sem_one(s, args, db) == out_count(settled(deleted(db, table, w.e)))
                     &&& cost_one(s, args, db) == after(1, delete_ends(t, table, w.e, db))
                     &&& no_more(delete_cost(t, w.e), delete_ends(t, table, w.e, db))
                 },
@@ -538,7 +538,7 @@ proof fn lemma_delete_known(table: Name, wher: Option<SExpr>, args: SArgs, db: S
         lemma_hits_filter(w.e, t.rows);
     }
     reveal(delete_ends);
-    reveal(ended);
+    reveal(ended_gone);
 }
 
 /// What was read for an UPDATE or DELETE costs no more than all of it, whose rows are `n`.
@@ -708,7 +708,7 @@ fn delete_back<M: OrderedMap>(
         tied(db),
         picked(db[table@], p, Seq::empty(), new@, gone@),
         touched(s, args, db) == Ok::<Seq<SRow>, SqlErr>(rows(gone@)),
-        sem_one(s, args, db) == out_count(checked(deleted(db, table@, p))),
+        sem_one(s, args, db) == out_count(settled(deleted(db, table@, p))),
         cost_one(s, args, db) == after(1, delete_ends(db[table@], table@, p, db)),
         collect(st, rows(gone@)) == Ok::<Seq<SRow>, SqlErr>(rows(back@)),
         back@.len() == new@.len(),
@@ -764,7 +764,7 @@ fn back_delete<M: OrderedMap>(
                 Err(e) => Err::<Seq<SRow>, SqlErr>(e),
                 Ok(_) => Ok(hits(rv(pred), t.rows)),
             }
-            &&& sem_one(s, args, db) == out_count(checked(deleted(db, table@, rv(pred))))
+            &&& sem_one(s, args, db) == out_count(settled(deleted(db, table@, rv(pred))))
             &&& cost_one(s, args, db) == after(1, delete_ends(t, table@, rv(pred), db))
             &&& no_more(delete_cost(t, rv(pred)), delete_ends(t, table@, rv(pred), db))
         }),
@@ -847,7 +847,7 @@ proof fn lemma_each_touched(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<S
                 Err(e) => touched(s, args, db) == Err::<Seq<SRow>, SqlErr>(e) && each_ends(n, sets, wher, args, db) == c,
                 Ok((new, gone)) => {
                     &&& touched(s, args, db) == Ok::<Seq<SRow>, SqlErr>(if sets is Some { new } else { gone })
-                    &&& sem_one(s, args, db) == out_count(checked(swapped_rows(db, n, gone, if sets is Some { new } else { Seq::empty() })))
+                    &&& sem_one(s, args, db) == out_count(ended_as(sets is Some, swapped_rows(db, n, gone, if sets is Some { new } else { Seq::empty() })))
                     &&& each_ends(n, sets, wher, args, db) == swap_ends(c, db, n, new, gone, outs(t, n, sets, wher, args, db), sets is Some, looks(t, n, sets, wher, args, db))
                     &&& no_more(read_all(c, gone.len()), each_ends(n, sets, wher, args, db))
                 },

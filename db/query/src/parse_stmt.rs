@@ -240,15 +240,134 @@ impl CatSyn for ColCon {
     }
 }
 
+/// What comes after a foreign key's columns.
+pub open spec fn p_ondel(s: Seq<STok>) -> Option<(Option<FkAct>, Seq<STok>)> {
+    if !starts(s, K::On) {
+        Some((None, s))
+    } else if s.len() > 3 && s.take(4) == y_ondel(Some(FkAct::Keep)) {
+        Some((Some(FkAct::Keep), s.skip(4)))
+    } else if s.len() > 3 && s.take(4) == y_ondel(Some(FkAct::SetNull)) {
+        Some((Some(FkAct::SetNull), s.skip(4)))
+    } else if s.len() > 2 && s.take(3) == y_ondel(Some(FkAct::Cascade)) {
+        Some((Some(FkAct::Cascade), s.skip(3)))
+    } else {
+        None
+    }
+}
+
+proof fn lemma_ondel_sound(s: Seq<STok>)
+    ensures
+        p_ondel(s) matches Some((a, r)) ==> s == y_ondel(a) + r,
+{
+    if let Some((a, r)) = p_ondel(s) {
+        assert(s =~= y_ondel(a) + r);
+    }
+}
+
+proof fn lemma_ondel_complete(a: Option<FkAct>, r: Seq<STok>)
+    requires
+        !starts(r, K::On),
+    ensures
+        p_ondel(y_ondel(a) + r) == Some((a, r)),
+{
+    let s = y_ondel(a) + r;
+    if let Some(x) = a {
+        let y = y_ondel(a);
+        assert(s[0] == y[0]);
+        assert(s.take(y.len() as int) =~= y);
+        assert(s.skip(y.len() as int) =~= r);
+        if x is Cascade {
+            assert(s[2] == Tok::Id(w_cascade()));
+            lemma_words();
+            if s.len() > 3 {
+                assert(s.take(4)[2] == s[2]);
+                assert(y_ondel(Some(FkAct::Keep))[2] == Tok::Id(w_no()));
+                assert(y_ondel(Some(FkAct::SetNull))[2] == Tok::<Name>::K(K::Set));
+            }
+        } else if x is SetNull {
+            assert(y_ondel(Some(FkAct::Keep))[2] == Tok::Id(w_no()));
+            assert(y[2] == Tok::<Name>::K(K::Set));
+        }
+    } else {
+        assert(s =~= r);
+    }
+}
+
+proof fn lemma_words()
+    ensures
+        w_cascade() != w_no(),
+{
+    reveal_strlit("cascade");
+    reveal_strlit("no");
+    assert(w_cascade().len() == 7);
+    assert(w_no().len() == 2);
+}
+
+fn parse_ondel(t: &Vec<Token>, i: usize) -> (r: Option<(Option<FkAct>, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((a, j)) => i <= j <= t@.len() && p_ondel(rest(t@, i as int)) == Some((a, rest(t@, j as int))),
+            None => p_ondel(rest(t@, i as int)) is None,
+        },
+{
+    let ghost s = rest(t@, i as int);
+    if !at(t, i, K::On) {
+        return Some((None, i));
+    }
+    let n = t.len() - i;
+    proof {
+        assert forall|k: int| 0 <= k < n implies s[k] == t@[i + k]@ by {
+        }
+        assert forall|a: FkAct| #![trigger y_ondel(Some(a))] n > 3 && s.take(4) == y_ondel(Some(a)) implies s[1] == y_ondel(Some(a))[1] && s[2] == y_ondel(Some(a))[2] && s[3] == y_ondel(Some(a))[3] by {
+            assert(s.take(4)[1] == s[1] && s.take(4)[2] == s[2] && s.take(4)[3] == s[3]);
+        }
+        if n > 2 && s.take(3) == y_ondel(Some(FkAct::Cascade)) {
+            assert(s.take(3)[1] == s[1] && s.take(3)[2] == s[2]);
+        }
+    }
+    if !at(t, i + 1, K::Delete) {
+        return None;
+    }
+    if word_at(t, i + 2, b"cascade") {
+        proof {
+            lemma_words();
+            assert(s.take(3) =~= y_ondel(Some(FkAct::Cascade)));
+            assert(s.skip(3) == rest(t@, i + 3));
+        }
+        return Some((Some(FkAct::Cascade), i + 3));
+    }
+    if at(t, i + 2, K::Set) && at(t, i + 3, K::Null) {
+        assert(s.take(4) =~= y_ondel(Some(FkAct::SetNull)));
+        assert(s.skip(4) == rest(t@, i + 4));
+        return Some((Some(FkAct::SetNull), i + 4));
+    }
+    if word_at(t, i + 2, b"no") && word_at(t, i + 3, b"action") {
+        assert(s.take(4) =~= y_ondel(Some(FkAct::Keep)));
+        assert(s.skip(4) == rest(t@, i + 4));
+        return Some((Some(FkAct::Keep), i + 4));
+    }
+    None
+}
+
+/// The names of the columns, or none.
+pub open spec fn p_fkcols(s: Seq<STok>) -> Option<(Seq<Name>, Seq<STok>)> {
+    if starts(s, K::LParen) {
+        p_paren::<Vec<u8>>(s)
+    } else {
+        Some((Seq::empty(), s))
+    }
+}
+
 pub open spec fn p_fk(s: Seq<STok>) -> Option<(SFk, Seq<STok>)> {
     if starts(s, K::References) && s.len() > 1 && s[1] is Id {
-        if starts(s.skip(2), K::LParen) {
-            match p_paren::<Vec<u8>>(s.skip(2)) {
-                Some((cols, r)) => Some((SFk { table: s[1]->Id_0, cols }, r)),
+        match p_fkcols(s.skip(2)) {
+            Some((cols, r)) => match p_ondel(r) {
+                Some((act, u)) => Some((SFk { table: s[1]->Id_0, cols, act }, u)),
                 None => None,
-            }
-        } else {
-            Some((SFk { table: s[1]->Id_0, cols: Seq::empty() }, s.skip(2)))
+            },
+            None => None,
         }
     } else {
         None
@@ -275,62 +394,84 @@ impl Syn for Fk {
     }
 
     open spec fn ext(t: STok) -> bool {
-        t == Tok::<Name>::K(K::LParen)
+        t == Tok::<Name>::K(K::LParen) || t == Tok::<Name>::K(K::On)
     }
 
     proof fn sound(s: Seq<STok>) {
         hide(p_paren);
+        hide(p_ondel);
+        hide(y_ondel);
         if let Some((v, r)) = p_fk(s) {
             let g = seq![s[0], s[1]];
-            assert(s =~= g + s.skip(2));
-            if starts(s.skip(2), K::LParen) {
-                lemma_paren_sound::<Vec<u8>>(s.skip(2), |n: Name| y_name(n));
-                lemma_assoc(g, y_names(v.cols), r);
+            let u = s.skip(2);
+            let w = (p_fkcols(u)->0).1;
+            let c = if v.cols.len() == 0 { Seq::empty() } else { y_names(v.cols) };
+            assert(s =~= g + u);
+            lemma_ondel_sound(w);
+            if starts(u, K::LParen) {
+                lemma_paren_sound::<Vec<u8>>(u, |n: Name| y_name(n));
             } else {
-                assert(y_fk(v) =~= g);
+                assert(u =~= c + u);
             }
+            assert(u == c + w);
+            lemma_assoc(c, y_ondel(v.act), r);
+            lemma_assoc(g, c + y_ondel(v.act), r);
         }
     }
 
     proof fn complete(v: SFk, r: Seq<STok>) {
         hide(p_paren);
+        hide(p_ondel);
         let s = y_fk(v) + r;
+        let d = y_ondel(v.act);
         assert(s[0] == y_fk(v)[0] && s[1] == y_fk(v)[1]);
+        lemma_ondel_complete(v.act, r);
+        assert(!starts(d + r, K::LParen)) by {
+            if d.len() > 0 {
+                assert((d + r)[0] == d[0]);
+            } else {
+                assert(d + r =~= r);
+            }
+        }
         if v.cols.len() == 0 {
-            assert(s.skip(2) =~= r);
+            assert(s.skip(2) =~= d + r);
             assert(v.cols =~= Seq::empty());
         } else {
-            assert(s.skip(2) =~= y_names(v.cols) + r);
-            lemma_paren_complete::<Vec<u8>>(v.cols, r, |n: Name| y_name(n));
+            assert(s.skip(2) =~= y_names(v.cols) + (d + r));
+            lemma_paren_complete::<Vec<u8>>(v.cols, d + r, |n: Name| y_name(n));
             assert(s.skip(2)[0] == y_names(v.cols)[0]);
         }
     }
 
     fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
         hide(p_paren);
+        hide(p_ondel);
         if !at(t, i, K::References) || t.len() - i < 2 {
             return None;
         }
         let ghost s = rest(t@, i as int);
         assert(s[1] == t@[i + 1]@);
         assert(s.skip(2) == rest(t@, i + 2));
-        if let Tok::Id(n) = &t[i + 1] {
-            let table = copy_bytes(n.as_slice());
-            if at(t, i + 2, K::LParen) {
-                match parse_paren::<Vec<u8>>(t, i + 2) {
-                    Some((cols, j)) => {
-                        assert(vws(cols@) =~= names(cols@));
-                        Some((Fk { table, cols }, j))
-                    },
-                    None => None,
-                }
-            } else {
-                let cols: Vec<Vec<u8>> = Vec::new();
-                assert(names(cols@) =~= Seq::empty());
-                Some((Fk { table, cols }, i + 2))
+        let table = match &t[i + 1] {
+            Tok::Id(n) => copy_bytes(n.as_slice()),
+            _ => return None,
+        };
+        let (cols, j) = if at(t, i + 2, K::LParen) {
+            match parse_paren::<Vec<u8>>(t, i + 2) {
+                Some((cols, j)) => {
+                    assert(vws(cols@) =~= names(cols@));
+                    (cols, j)
+                },
+                None => return None,
             }
         } else {
-            None
+            let cols: Vec<Vec<u8>> = Vec::new();
+            assert(names(cols@) =~= Seq::empty());
+            (cols, i + 2)
+        };
+        match parse_ondel(t, j) {
+            Some((act, q)) => Some((Fk { table, cols, act }, q)),
+            None => None,
         }
     }
 }
@@ -442,7 +583,7 @@ impl Syn for ColItem {
     }
 
     open spec fn ext(t: STok) -> bool {
-        t == Tok::<Name>::K(K::LParen)
+        t == Tok::<Name>::K(K::LParen) || t == Tok::<Name>::K(K::On)
     }
 
     proof fn sound(s: Seq<STok>) {
@@ -1653,7 +1794,7 @@ impl Syn for TabCon {
     }
 
     open spec fn ext(t: STok) -> bool {
-        t == Tok::<Name>::K(K::LParen)
+        t == Tok::<Name>::K(K::LParen) || t == Tok::<Name>::K(K::On)
     }
 
     proof fn sound(s: Seq<STok>) {
@@ -3563,7 +3704,7 @@ proof fn lemma_coldef_first(c: SColDef)
 
 proof fn lemma_alter_complete(table: Name, word: bool, col: SColDef, z: Seq<STok>)
     requires
-        fol(z, 9),
+        fol(z, 10),
         wf_coldef(col),
     ensures
         p_alters(y_stmt(SStmt::AddColumn { table, word, col }) + z) == Some((SStmt::AddColumn { table, word, col }, z)),

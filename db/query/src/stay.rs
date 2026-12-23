@@ -165,6 +165,23 @@ proof fn lemma_tied_checked(db: SDb, n: Name, r: Res<(SDb, nat)>)
     }
 }
 
+/// The same after a DELETE.
+proof fn lemma_tied_settled(db: SDb, n: Name, r: Res<(SDb, nat)>)
+    requires
+        tied(db),
+        db.dom().contains(n),
+        r matches Ok(w) ==> exists|rs: Seq<SRow>| w.0 == #[trigger] with_rows(db, n, rs),
+    ensures
+        settled(r) matches Ok(w) ==> tied(w.0),
+{
+    if let Ok(w) = r {
+        let rs = choose|rs: Seq<SRow>| w.0 == #[trigger] with_rows(db, n, rs);
+        lemma_kin_rows(db, n, rs);
+        crate::fall::lemma_cut_kin(w.0);
+        reveal(tied);
+    }
+}
+
 /// ALTER TABLE .. ADD COLUMN.
 proof fn lemma_shape_more(t: STable, c: SCol)
     requires
@@ -429,7 +446,11 @@ proof fn lemma_each_tied(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExp
     lemma_sem_each(n, sets, wher, args, db);
     reveal(each_sem);
     if db.dom().contains(n) {
-        lemma_tied_checked(db, n, each_sem(n, sets, wher, args, db));
+        if sets is Some {
+            lemma_tied_checked(db, n, each_sem(n, sets, wher, args, db));
+        } else {
+            lemma_tied_settled(db, n, each_sem(n, sets, wher, args, db));
+        }
     }
 }
 
@@ -467,7 +488,7 @@ proof fn lemma_delete_tied(table: Name, wher: Option<SExpr>, args: SArgs, db: SD
     if db.dom().contains(table) {
         let cx = Cx { scope: scope_of(table, db[table].schema.cols), args, group: None, cols: Seq::empty() };
         if let Ok(w) = bind_cond(wher, cx, Seq::empty()) {
-            lemma_tied_checked(db, table, deleted(db, table, w.e));
+            lemma_tied_settled(db, table, deleted(db, table, w.e));
         }
     }
 }

@@ -51,7 +51,7 @@ fn push_link(v: &mut Vec<Value>, x: &Link)
         invariant
             i <= x.cols@.len(),
             w == link_row(x@),
-            w.len() == 3 + x.cols@.len(),
+            w.len() == 3 + x.cols@.len() + act_row(x.act).len(),
             vals(v@) == o + w.take(3 + i),
         decreases x.cols@.len() - i,
     {
@@ -60,7 +60,15 @@ fn push_link(v: &mut Vec<Value>, x: &Link)
         assert(vals(v@) =~= o + w.take(4 + i));
         i += 1;
     }
-    assert(w.take(3 + i) =~= w);
+    let ghost a = act_row(x.act);
+    let ghost q = 3 + i as int;
+    assert(w =~= w.take(q) + a);
+    match x.act {
+        FkAct::Keep => {},
+        FkAct::Cascade => push_val_of(v, Val::Int(1)),
+        FkAct::SetNull => push_val_of(v, Val::Int(2)),
+    }
+    assert(vals(v@) =~= o + w);
 }
 
 pub fn push_links(v: &mut Vec<Value>, ls: &Vec<Link>)
@@ -146,22 +154,59 @@ fn text_at(v: &Vec<Value>, p: usize, Ghost(n): Ghost<Name>, Ghost(z): Ghost<SRow
     }
 }
 
+fn decode_act(v: &Vec<Value>, p: usize, Ghost(a): Ghost<FkAct>, Ghost(z): Ghost<SRow>) -> (r: (FkAct, usize))
+    requires
+        p <= v@.len(),
+        vals(v@).skip(p as int) == act_row(a) + z,
+        z.len() > 0 ==> !(z[0] is Int),
+    ensures
+        r.0 == a,
+        p <= r.1 <= v@.len(),
+        vals(v@).skip(r.1 as int) == z,
+{
+    let ghost s = vals(v@).skip(p as int);
+    if p < v.len() {
+        assert(s[0] == v@[p as int]@);
+        if let Val::Int(n) = &v[p] {
+            assert(a !is Keep) by {
+                if a is Keep {
+                    assert(s =~= z);
+                }
+            }
+            assert(s[0] == act_row(a)[0]);
+            assert(vals(v@).skip(p + 1) =~= s.skip(1));
+            assert(s.skip(1) =~= z);
+            return (if *n == 1 { FkAct::Cascade } else { FkAct::SetNull }, p + 1);
+        }
+    }
+    assert(a is Keep) by {
+        if a !is Keep {
+            assert(s[0] == act_row(a)[0]);
+        }
+    }
+    assert(s =~= z);
+    (FkAct::Keep, p)
+}
+
 fn decode_link(v: &Vec<Value>, p: usize, Ghost(x): Ghost<SLink>, Ghost(z): Ghost<SRow>) -> (r: (Link, usize))
     requires
         p <= v@.len(),
         vals(v@).skip(p as int) == link_row(x) + z,
         x.cols.len() <= MAX_COLS,
         forall|k: int| 0 <= k < x.cols.len() ==> #[trigger] x.cols[k] < MAX_COLS,
+        z.len() > 0 ==> !(z[0] is Int),
     ensures
         r.0@ == x,
         p < r.1 <= v@.len(),
         vals(v@).skip(r.1 as int) == z,
 {
     let ghost w = vals(v@);
+    let ghost y = z;
+    let ghost z = act_row(x.act) + y;
     let ghost cs = x.cols.map_values(|c: usize| Val::<Seq<u8>>::Int(c as i64));
     let ghost n = Val::<Seq<u8>>::Int(x.cols.len() as i64);
     let _len = v.len();
-    assert(w.skip(p as int).len() == link_row(x).len() + z.len());
+    assert(w.skip(p as int).len() == link_row(x).len() + y.len());
     assert(w.skip(p + 1) =~= w.skip(p as int).skip(1));
     assert(w.skip(p + 1) =~= seq![Val::<Seq<u8>>::Text(x.table)] + (seq![n] + (cs + z)));
     let table = text_at(v, p + 1, Ghost(x.table), Ghost(seq![n] + (cs + z)));
@@ -189,7 +234,8 @@ fn decode_link(v: &Vec<Value>, p: usize, Ghost(x): Ghost<SLink>, Ghost(z): Ghost
     }
     assert(cols@ =~= x.cols);
     assert(cs.skip(n as int) + z =~= z);
-    (Link { table, cols }, q)
+    let (act, q) = decode_act(v, q, Ghost(x.act), Ghost(y));
+    (Link { table, cols, act }, q)
 }
 
 /// The foreign keys, from the value `p` on.
@@ -197,7 +243,7 @@ pub fn decode_links(v: &Vec<Value>, p: usize, Ghost(ls): Ghost<Seq<SLink>>, Ghos
     requires
         p <= v@.len(),
         vals(v@).skip(p as int) == links_row(ls) + z,
-        z.len() > 0 ==> !(z[0] is Bool),
+        z.len() > 0 ==> z[0] is Null,
         links_wf(ls, n),
         n <= MAX_COLS,
     ensures
@@ -213,7 +259,7 @@ pub fn decode_links(v: &Vec<Value>, p: usize, Ghost(ls): Ghost<Seq<SLink>>, Ghos
     assert(ls.skip(0) =~= ls);
     while p < v.len() && matches!(&v[p], Val::Bool(_))
         invariant
-            z.len() > 0 ==> !(z[0] is Bool),
+            z.len() > 0 ==> z[0] is Null,
             p <= v@.len(),
             w == vals(v@),
             links_wf(ls, n),
@@ -236,6 +282,12 @@ pub fn decode_links(v: &Vec<Value>, p: usize, Ghost(ls): Ghost<Seq<SLink>>, Ghos
         assert(s.len() == 0 ==> t =~= z);
         assert(s[0] == x);
         assert(s.skip(1) =~= ls.skip(out@.len() + 1int));
+        proof {
+            let u = links_row(s.skip(1));
+            lemma_links_first(s.skip(1));
+            assert(u.len() > 0 ==> (u + z)[0] == u[0]);
+            assert(u.len() == 0 ==> u + z =~= z);
+        }
         let (y, q) = decode_link(v, p, Ghost(x), Ghost(links_row(s.skip(1)) + z));
         out.push(y);
         p = q;
@@ -456,10 +508,10 @@ pub fn less_links_exec(ls: &Vec<Link>, p: usize) -> (r: Vec<Link>)
         invariant
             i <= ls@.len(),
             out@.len() == i,
-            forall|j: int| 0 <= j < i ==> (#[trigger] out@[j])@ == (SLink { table: ls@[j].table@, cols: less_col(ls@[j].cols@, p as int) }),
+            forall|j: int| 0 <= j < i ==> (#[trigger] out@[j])@ == (SLink { table: ls@[j].table@, cols: less_col(ls@[j].cols@, p as int), act: ls@[j].act }),
         decreases ls@.len() - i,
     {
-        out.push(Link { table: copy_bytes(ls[i].table.as_slice()), cols: less_col_exec(&ls[i].cols, p) });
+        out.push(Link { table: copy_bytes(ls[i].table.as_slice()), cols: less_col_exec(&ls[i].cols, p), act: ls[i].act });
         i += 1;
     }
     assert(linksv(out@) =~= less_links(linksv(ls@), p as int));

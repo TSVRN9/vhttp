@@ -738,19 +738,18 @@ pub open spec fn each_ends(table: Name, sets: Option<Seq<SSetItem>>, wher: Optio
                     Err(_) => c,
                     Ok((new, gone)) => {
                         let n = gone.len();
-                        ended(
-                            Cost { peak: c.peak + 2 * n, ..then(c, swap_cost(t.schema, out, n, sets is Some)) },
-                            swapped_rows(db, table, gone, coming(sets, new)),
-                            table,
-                            2 * n,
-                            coming(sets, new).len(),
-                            if sets is Some && keeps_key(t.schema, out) {
+                        let a = Cost { peak: c.peak + 2 * n, ..then(c, swap_cost(t.schema, out, n, sets is Some)) };
+                        let r = swapped_rows(db, table, gone, coming(sets, new));
+                        if sets is Some {
+                            let look = if keeps_key(t.schema, out) {
                                 Seq::empty()
                             } else {
                                 gone
-                            },
-                            n,
-                        )
+                            };
+                            ended(a, r, table, 2 * n, new.len(), look, n)
+                        } else {
+                            ended_gone(a, r, table, 2 * n, gone)
+                        }
                     },
                 }
             },

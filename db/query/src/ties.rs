@@ -131,6 +131,34 @@ pub proof fn lemma_tied_insert(db: SDb, n: Name, t: STable)
     lemma_same_shapes(db, d);
 }
 
+/// The tables belong together whatever their rows are.
+pub proof fn lemma_kin_rows(db: SDb, n: Name, rows: Seq<SRow>)
+    requires
+        tied(db),
+        db.dom().contains(n),
+    ensures
+        kin(with_rows(db, n, rows)),
+{
+    reveal(tied);
+    let d = with_rows(db, n, rows);
+    assert(d.dom() =~= db.dom());
+    assert forall|x: Name, k: int| #[trigger] link_at(d, x, k) implies {
+        let l = d[x].schema.links[k];
+        d.dom().contains(l.table) && link_fits(l, d[x].schema, d[l.table].schema) && d[l.table].schema.kids.contains(x)
+    } by {
+        assert(link_at(db, x, k));
+    }
+    assert forall|p: Name, j: int| d.dom().contains(p) && 0 <= j < d[p].schema.kids.len() implies d.dom().contains(
+        #[trigger] d[p].schema.kids[j],
+    ) && links_to(d[d[p].schema.kids[j]].schema, p) by {
+        assert(db.dom().contains(p));
+        assert(db.dom().contains(db[p].schema.kids[j]));
+    }
+    assert forall|p: Name| #[trigger] d.dom().contains(p) implies d[p].schema.kids.no_duplicates() by {
+        assert(db.dom().contains(p));
+    }
+}
+
 /// The rows of one table changed, and the statement found that no row is without its parents.
 pub proof fn lemma_tied_rows(db: SDb, n: Name, rows: Seq<SRow>)
     requires
@@ -146,23 +174,7 @@ pub proof fn lemma_tied_rows(db: SDb, n: Name, rows: Seq<SRow>)
     assert(d.dom() =~= db.dom());
     assert forall|x: Name, k: int| #[trigger] link_at(d, x, k) implies link_at(db, x, k) by {
     }
-    assert(kin(d)) by {
-        assert forall|x: Name, k: int| #[trigger] link_at(d, x, k) implies {
-            let l = d[x].schema.links[k];
-            d.dom().contains(l.table) && link_fits(l, d[x].schema, d[l.table].schema) && d[l.table].schema.kids.contains(x)
-        } by {
-            assert(link_at(db, x, k));
-        }
-        assert forall|p: Name, j: int| d.dom().contains(p) && 0 <= j < d[p].schema.kids.len() implies d.dom().contains(
-            #[trigger] d[p].schema.kids[j],
-        ) && links_to(d[d[p].schema.kids[j]].schema, p) by {
-            assert(db.dom().contains(p));
-            assert(db.dom().contains(db[p].schema.kids[j]));
-        }
-        assert forall|p: Name| #[trigger] d.dom().contains(p) implies d[p].schema.kids.no_duplicates() by {
-            assert(db.dom().contains(p));
-        }
-    }
+    lemma_kin_rows(db, n, rows);
 }
 
 // ==== CREATE TABLE ====

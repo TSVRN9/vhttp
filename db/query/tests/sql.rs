@@ -795,6 +795,42 @@ fn foreign_keys() {
 }
 
 #[test]
+fn on_delete_cascade() {
+    let mut db = Db::new(&[]);
+    db.rows("CREATE TABLE p (id INT PRIMARY KEY)");
+    db.rows("CREATE TABLE c (id INT PRIMARY KEY, p INT REFERENCES p ON DELETE CASCADE, up INT REFERENCES c (id) ON DELETE CASCADE)");
+    db.rows("CREATE INDEX c_up ON c (up)");
+    db.rows("CREATE TABLE g (id INT PRIMARY KEY, c INT REFERENCES c ON DELETE CASCADE)");
+    db.rows("CREATE TABLE k (id INT PRIMARY KEY, g INT REFERENCES g ON DELETE NO ACTION)");
+    db.rows("INSERT INTO p VALUES (1), (2), (3)");
+    // 11 and 12 name each other, 13 hangs on 12, 14 on itself
+    db.rows("INSERT INTO c VALUES (11, 1, 12), (12, NULL, 11), (13, 2, 12), (14, 2, 14), (15, 3, NULL)");
+    db.rows("INSERT INTO g VALUES (21, 13), (22, 14), (23, 15), (24, NULL)");
+    // all goes that hangs on row 1; the count and RETURNING are of the rows deleted
+    db.rows("INSERT INTO k VALUES (31, 21)");
+    assert_eq!(db.err("DELETE FROM p WHERE id = 1"), "foreign key");
+    assert_eq!(db.rows("SELECT COUNT(*) FROM c"), "5");
+    assert_eq!(db.rows("SELECT id FROM c WHERE up = 12 ORDER BY id"), "11;13");
+    db.rows("DELETE FROM k");
+    assert_eq!(db.rows("DELETE FROM p WHERE id = 1 RETURNING id"), "1");
+    assert_eq!(db.rows("SELECT id FROM c ORDER BY id"), "14;15");
+    assert_eq!(db.rows("SELECT id FROM c WHERE up = 12"), "");
+    assert_eq!(db.rows("SELECT id FROM g ORDER BY id"), "22;23;24");
+    // with a subquery that waits
+    assert_eq!(db.rows("DELETE FROM p WHERE EXISTS (SELECT 1 FROM c WHERE c.p = p.id AND c.up = c.id)"), "1");
+    assert_eq!(db.rows("SELECT id FROM g ORDER BY id"), "23;24");
+    // only DELETE does it
+    assert_eq!(db.err("UPDATE p SET id = 9 WHERE id = 3"), "foreign key");
+    assert_eq!(db.rows("DELETE FROM p"), "1");
+    assert_eq!(db.rows("SELECT id FROM c"), "");
+    assert_eq!(db.rows("SELECT id FROM g"), "24");
+    for act in ["SET NULL", "SET DEFAULT", "RESTRICT"] {
+        assert_eq!(db.err(&format!("CREATE TABLE e (id INT PRIMARY KEY, x INT REFERENCES p ON DELETE {act})")), "syntax");
+    }
+    assert_eq!(db.err("CREATE TABLE e (id INT PRIMARY KEY, x INT REFERENCES p ON UPDATE CASCADE)"), "syntax");
+}
+
+#[test]
 fn foreign_keys_of_several_columns() {
     let mut db = Db::new(&[]);
     db.rows("CREATE TABLE p (a INT, b TEXT, PRIMARY KEY (b, a))");

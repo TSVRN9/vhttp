@@ -93,7 +93,7 @@ proof fn lemma_last_same(v: SRow, k: SRow)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_at_key(cs: Seq<usize>, r: SRow, k: SRow)
+pub proof fn lemma_at_key(cs: Seq<usize>, r: SRow, k: SRow)
     requires
         like_key(cs, r, k),
     ensures
@@ -136,7 +136,7 @@ proof fn lemma_at_key_same(cs: Seq<usize>, a: SRow, b: SRow)
     }
 }
 
-proof fn lemma_kid_stage(cs: Seq<usize>, rs: Seq<SRow>, k: SRow)
+pub proof fn lemma_kid_stage(cs: Seq<usize>, rs: Seq<SRow>, k: SRow)
     requires
         forall|i: int| 0 <= i < rs.len() ==> like_key(cs, #[trigger] rs[i], k),
     ensures
@@ -184,7 +184,7 @@ pub proof fn lemma_cell(cols: Seq<SCol>, r: SRow, c: int)
 }
 
 /// The key of a row of `p` can be compared with a foreign key to `p`.
-proof fn lemma_like(l: SLink, sc: SSchema, p: SSchema, r: SRow, g: SRow)
+pub proof fn lemma_like(l: SLink, sc: SSchema, p: SSchema, r: SRow, g: SRow)
     requires
         schema_wf(sc),
         schema_wf(p),
@@ -208,7 +208,7 @@ proof fn lemma_like(l: SLink, sc: SSchema, p: SSchema, r: SRow, g: SRow)
     }
 }
 
-fn at_key_exec<'a>(cs: &Vec<usize>, k: &Vec<Value>) -> (e: XExpr<'a>)
+pub fn at_key_exec<'a>(cs: &Vec<usize>, k: &Vec<Value>) -> (e: XExpr<'a>)
     requires
         cs@.len() == k@.len(),
     ensures
@@ -606,7 +606,7 @@ fn needed_exec<M: OrderedMap>(
 }
 
 /// The schemas of the tables `ns`.
-fn load_kids<M: OrderedMap>(m: &mut Meter<M>, ns: &Vec<Vec<u8>>, Ghost(db): Ghost<SDb>) -> (r: Result<Vec<Vec<Tab>>, M::Error>)
+pub fn load_kids<M: OrderedMap>(m: &mut Meter<M>, ns: &Vec<Vec<u8>>, Ghost(db): Ghost<SDb>) -> (r: Result<Vec<Vec<Tab>>, M::Error>)
     requires
         ready(*old(m), db),
         db_wf(db),
@@ -666,7 +666,7 @@ pub open spec fn none_needed(db: SDb, p: Name, gone: Seq<SRow>) -> bool {
 }
 
 /// The columns `cs` of a row.
-fn key_vals(cs: &Vec<usize>, r: &Row) -> (k: Vec<Value>)
+pub fn key_vals(cs: &Vec<usize>, r: &Row) -> (k: Vec<Value>)
     requires
         forall|j: int| 0 <= j < cs@.len() ==> #[trigger] cs@[j] < r@.len(),
     ensures
@@ -691,7 +691,7 @@ fn key_vals(cs: &Vec<usize>, r: &Row) -> (k: Vec<Value>)
 }
 
 #[verifier::spinoff_prover]
-fn none_needed_exec<M: OrderedMap>(
+pub fn none_needed_exec<M: OrderedMap>(
     m: &mut Meter<M>,
     hd: &Vec<u8>,
     sc: &Schema,
@@ -980,7 +980,7 @@ pub open spec fn moved(sc: SSchema, was: Seq<SRow>, now: Seq<SRow>, new: Seq<SRo
 }
 
 /// A key of a table has no NULL.
-proof fn lemma_key_full(sc: SSchema, r: SRow)
+pub proof fn lemma_key_full(sc: SSchema, r: SRow)
     requires
         schema_wf(sc),
         row_ok(sc, r),

@@ -1206,6 +1206,92 @@ proof fn lemma_as_kept(pred: SRExpr, ss: Seq<SSchema>, o: Seq<int>, ps: Seq<SRow
     assert(as_kept(ss, o, v) =~= keyed(ss, w));
 }
 
+/// Of rows that differ in the other order, the stage keeps rows that differ.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_once(pred: SRExpr, ts: Seq<STable>, o: Seq<int>, pb: Seq<SRow>)
+    requires
+        tables_ok(ts),
+        is_order(o, ts.len()),
+        pb == passed(turned_stage(pred, schemas_of(ts), o).pred, all_rows(perm(ts, o))),
+        pb.no_duplicates(),
+    ensures
+        pb.map_values(|v: SRow| as_kept(schemas_of(ts), o, v)).no_duplicates(),
+{
+    hide(passed);
+    hide(turned_stage);
+    hide(as_kept);
+    let ss = schemas_of(ts);
+    let b = all_rows(perm(ts, o));
+    let q = turned_stage(pred, ss, o);
+    let rs = pb.map_values(|v: SRow| as_kept(ss, o, v));
+    lemma_perm_tables(ts, o);
+    assert forall|i: int, j: int| 0 <= i < rs.len() && 0 <= j < rs.len() && i != j implies rs[i] != rs[j] by {
+        let x = lemma_passed_from(q.pred, b, i);
+        let y = lemma_passed_from(q.pred, b, j);
+        let (ps, _) = lemma_back(ts, o, x);
+        let (qs, _) = lemma_back(ts, o, y);
+        lemma_as_kept(pred, ss, o, ps);
+        lemma_as_kept(pred, ss, o, qs);
+        if rs[i] == rs[j] {
+            let n = lead_cols(ss, 0).len() as int;
+            assert(keyed(ss, glue(ps)).skip(n) =~= glue(ps));
+            assert(keyed(ss, glue(qs)).skip(n) =~= glue(qs));
+            lemma_glue_same(ps, qs, ss);
+            assert(pb[i] == pb[j]);
+        }
+    }
+}
+
+/// The rows that pass are the same in both orders.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_same(pred: SRExpr, ts: Seq<STable>, o: Seq<int>)
+    requires
+        tables_ok(ts),
+        is_order(o, ts.len()),
+    ensures
+        ({
+            let ss = schemas_of(ts);
+            let rs = passed(turned_stage(pred, ss, o).pred, all_rows(perm(ts, o))).map_values(|v: SRow| as_kept(ss, o, v));
+            let all = passed(pred, all_rows(ts)).map_values(|w: SRow| keyed(ss, w));
+            forall|x: SRow| #[trigger] rs.contains(x) <==> all.contains(x)
+        }),
+{
+    hide(passed);
+    hide(turned_stage);
+    hide(as_kept);
+    hide(keyed);
+    let ss = schemas_of(ts);
+    let (a, b) = (all_rows(ts), all_rows(perm(ts, o)));
+    let q = turned_stage(pred, ss, o);
+    let pb = passed(q.pred, b);
+    let pa = passed(pred, a);
+    let rs = pb.map_values(|v: SRow| as_kept(ss, o, v));
+    let all = pa.map_values(|w: SRow| keyed(ss, w));
+    lemma_perm_tables(ts, o);
+    assert forall|x: SRow| #[trigger] rs.contains(x) <==> all.contains(x) by {
+        if rs.contains(x) {
+            let i = choose|i: int| 0 <= i < rs.len() && rs[i] == x;
+            let k = lemma_passed_from(q.pred, b, i);
+            let (ps, l) = lemma_back(ts, o, k);
+            lemma_as_kept(pred, ss, o, ps);
+            lemma_turned_stage(pred, ss, o, ps);
+            lemma_passed_has(pred, a, l);
+            let h = choose|h: int| 0 <= h < pa.len() && pa[h] == a[l];
+            assert(all[h] == x);
+        }
+        if all.contains(x) {
+            let h = choose|h: int| 0 <= h < all.len() && all[h] == x;
+            let l = lemma_passed_from(pred, a, h);
+            let (ps, k) = lemma_forth(ts, o, l);
+            lemma_as_kept(pred, ss, o, ps);
+            lemma_turned_stage(pred, ss, o, ps);
+            lemma_passed_has(q.pred, b, k);
+            let i = choose|i: int| 0 <= i < pb.len() && pb[i] == b[k];
+            assert(rs[i] == x);
+        }
+    }
+}
+
 /// If the stage in the other order fails on no row, the rows it gives, sorted by the first columns, are the rows as written that pass,
 /// each behind its keys.
 pub proof fn lemma_reordered(pred: SRExpr, ts: Seq<STable>, o: Seq<int>, rs: Seq<SRow>, d: Seq<bool>)
@@ -1245,45 +1331,8 @@ pub proof fn lemma_reordered(pred: SRExpr, ts: Seq<STable>, o: Seq<int>, rs: Seq
     lemma_passed_up(q.pred, lead_cols(schemas_of(tp), 0), b);
     lemma_up_once(lead_cols(schemas_of(tp), 0), pb);
     let all = pa.map_values(|w: SRow| keyed(ss, w));
-    assert(rs.no_duplicates()) by {
-        assert forall|i: int, j: int| 0 <= i < rs.len() && 0 <= j < rs.len() && i != j implies rs[i] != rs[j] by {
-            let x = lemma_passed_from(q.pred, b, i);
-            let y = lemma_passed_from(q.pred, b, j);
-            let (ps, _) = lemma_back(ts, o, x);
-            let (qs, _) = lemma_back(ts, o, y);
-            lemma_as_kept(pred, ss, o, ps);
-            lemma_as_kept(pred, ss, o, qs);
-            if rs[i] == rs[j] {
-                let n = lead_cols(ss, 0).len() as int;
-                assert(keyed(ss, glue(ps)).skip(n) =~= glue(ps));
-                assert(keyed(ss, glue(qs)).skip(n) =~= glue(qs));
-                lemma_glue_same(ps, qs, ss);
-                assert(pb[i] == pb[j]);
-            }
-        }
-    }
-    assert forall|x: SRow| #[trigger] rs.contains(x) <==> all.contains(x) by {
-        if rs.contains(x) {
-            let i = choose|i: int| 0 <= i < rs.len() && rs[i] == x;
-            let k = lemma_passed_from(q.pred, b, i);
-            let (ps, l) = lemma_back(ts, o, k);
-            lemma_as_kept(pred, ss, o, ps);
-            lemma_turned_stage(pred, ss, o, ps);
-            lemma_passed_has(pred, a, l);
-            let h = choose|h: int| 0 <= h < pa.len() && pa[h] == a[l];
-            assert(all[h] == x);
-        }
-        if all.contains(x) {
-            let h = choose|h: int| 0 <= h < all.len() && all[h] == x;
-            let l = lemma_passed_from(pred, a, h);
-            let (ps, k) = lemma_forth(ts, o, l);
-            lemma_as_kept(pred, ss, o, ps);
-            lemma_turned_stage(pred, ss, o, ps);
-            lemma_passed_has(q.pred, b, k);
-            let i = choose|i: int| 0 <= i < pb.len() && pb[i] == b[k];
-            assert(rs[i] == x);
-        }
-    }
+    lemma_kept_once(pred, ts, o, pb);
+    lemma_kept_same(pred, ts, o);
     lemma_sorted_back(ss, rs, pa, d);
 }
 

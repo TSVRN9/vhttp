@@ -12,14 +12,14 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | 5 | `SUM(DISTINCT)`, `AVG` | done |
 | 6 | `RIGHT` and `FULL JOIN` | done |
 | 7 | `ALTER TABLE .. RENAME`, `DROP COLUMN` | done |
-| 8 | `CHECK`, foreign keys: a new form of the schema's row, not a new version | done, without `ON DELETE` actions |
+| 8 | `CHECK`, foreign keys: a new form of the schema's row, not a new version | done |
 | 9 | the planner: IN and OR by the primary key and by indexes (`ways.rs`); the order of joins (`order.rs`) | done |
 | 10 | `IF [NOT] EXISTS` | done |
 | 11 | `RETURNING` | done |
 | 12 | `\|\|`, `SUBSTR`, `REPLACE`, `TRIM`, `NULLIF`, `CAST` | done |
 | 13 | correlated subqueries in UPDATE and DELETE: their rows come from a SELECT of the new and the old values (`each.rs`) | done; IN and ON are left |
 | 14 | errors that name the table, the column and the place in the text | |
-| 15 | `ON DELETE CASCADE` and `SET NULL` | |
+| 15 | `ON DELETE CASCADE` and `SET NULL` | CASCADE done; `SET NULL` is parsed and refused. Plan for it: after `cut_down`, the columns of each such foreign key without its parent become NULL, all of a row at once; a row that breaks NOT NULL, CHECK or its key then is `ForeignKey` |
 | 16 | `EXPLAIN` | |
 | 17 | `INTERSECT`, `EXCEPT`, `JOIN .. USING`, IN on two columns | |
 | 18 | prepared statements | parsing is 0.5 to 1.7 us of the 4.5 to 21 us that a small statement takes without a file under it (2026-12-23), so this saves a tenth, for a new call in five layers. `$1` is there without it |

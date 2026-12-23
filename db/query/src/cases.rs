@@ -102,7 +102,7 @@ pub proof fn lemma_sem_each(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<S
     requires
         any_waits(args.subs),
     ensures
-        sem_one(change_stmt(n, sets, wher), args, db) == out_count(checked(each_sem(n, sets, wher, args, db))),
+        sem_one(change_stmt(n, sets, wher), args, db) == out_count(ended_as(sets is Some, each_sem(n, sets, wher, args, db))),
 {
     hide(make_schema);
     hide(insert_all);
@@ -121,7 +121,7 @@ pub proof fn lemma_sem_delete(n: Name, wher: Option<SExpr>, args: SArgs, db: SDb
         } else {
             match bind_cond(wher, Cx { scope: scope_of(n, db[n].schema.cols), args, group: None, cols: Seq::empty() }, Seq::empty()) {
                 Err(e) => Err(e),
-                Ok(w) => out_count(checked(crate::cost::deleted(db, n, w.e))),
+                Ok(w) => out_count(settled(crate::cost::deleted(db, n, w.e))),
             }
         },
 {

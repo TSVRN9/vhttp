@@ -75,6 +75,7 @@ fn fit_link(sc: &Schema, name: &Vec<u8>, ns: &Vec<&Vec<u8>>, f: &Fk, p: &Schema,
     requires
         schema_wf(sc@),
         schema_wf(p@),
+        !(act_of(f@.act) is SetNull),
         f@.table == name@ || db.dom().contains(f@.table),
         p@.cols == (if f@.table == name@ { sc@ } else { db[f@.table].schema }).cols,
         p@.pk == (if f@.table == name@ { sc@ } else { db[f@.table].schema }).pk,
@@ -143,12 +144,16 @@ fn fit_link(sc: &Schema, name: &Vec<u8>, ns: &Vec<&Vec<u8>>, f: &Fk, p: &Schema,
         cols.push(cs[at]);
         i += 1;
     }
-    let ghost l = SLink { table: f@.table, cols: Seq::new(p@.pk.len(), |k: int| cs@[pos_of(ps@, p@.pk[k])]) };
+    let ghost l = SLink { table: f@.table, cols: Seq::new(p@.pk.len(), |k: int| cs@[pos_of(ps@, p@.pk[k])]), act: act_of(f@.act) };
     assert(l.cols =~= cols@);
     let ghost q = if f@.table == name@ { sc@ } else { db[f@.table].schema };
     assert(link_fits(l, sc@, p@) == link_fits(l, sc@, q));
     if link_fits_exec(&cols, sc, p, Ghost(l)) {
-        Ok(Link { table: copy_bytes(f.table.as_slice()), cols })
+        let act = match f.act {
+            Some(x) => x,
+            None => FkAct::Keep,
+        };
+        Ok(Link { table: copy_bytes(f.table.as_slice()), cols, act })
     } else {
         Err(SqlErr::WrongType)
     }
@@ -172,6 +177,9 @@ fn one_link<M: OrderedMap>(m: &mut Meter<M>, sc: &Schema, name: &Vec<u8>, ns: &V
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
+    if let Some(FkAct::SetNull) = f.act {
+        return Err(DbErr::Sql(SqlErr::Syntax));
+    }
     let l = if same(f.table.as_slice(), name.as_slice()) {
         fit_link(sc, name, ns, f, sc, Ghost(db))
     } else {

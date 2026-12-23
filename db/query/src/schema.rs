@@ -56,13 +56,14 @@ pub open spec fn cexprs(s: Seq<CExpr>) -> Seq<SRExpr> {
 pub struct Link {
     pub table: Vec<u8>,
     pub cols: Vec<usize>,
+    pub act: FkAct,
 }
 
 impl View for Link {
     type V = SLink;
 
     open spec fn view(&self) -> SLink {
-        SLink { table: self.table@, cols: self.cols@ }
+        SLink { table: self.table@, cols: self.cols@, act: self.act }
     }
 }
 

@@ -95,6 +95,7 @@ pub ghost struct SIndex {
 pub ghost struct SLink {
     pub table: Name,
     pub cols: Seq<usize>,
+    pub act: FkAct,
 }
 
 pub ghost struct SSchema {
@@ -3178,6 +3179,52 @@ pub open spec fn tied(db: SDb) -> bool {
     kin(db) && refs_ok(db)
 }
 
+// ON DELETE CASCADE
+
+/// After at most `k` rounds the row `r` of `n` goes: one of its foreign keys with CASCADE names a row that is not there, or that goes before it.
+pub open spec fn falls(db: SDb, n: Name, r: SRow, k: nat) -> bool
+    decreases k,
+{
+    k > 0 && exists|i: int| #[trigger]
+        link_at(db, n, i) && {
+            let l = db[n].schema.links[i];
+            let p = db[l.table];
+            &&& l.act is Cascade
+            &&& !has_null(link_key(l, r))
+            &&& forall|j: int|
+                0 <= j < p.rows.len() && key_of(p.schema, #[trigger] p.rows[j]) == link_key(l, r) ==> falls(db, l.table, p.rows[j], (k - 1) as nat)
+        }
+}
+
+pub open spec fn doomed(db: SDb, n: Name, r: SRow) -> bool {
+    exists|k: nat| #[trigger] falls(db, n, r, k)
+}
+
+/// The rows that a DELETE leaves, when its own have gone: all but those that go with their parents.
+#[verifier::opaque]
+pub open spec fn cut_down(db: SDb) -> SDb {
+    Map::new(db.dom(), |n: Name| STable { schema: db[n].schema, rows: db[n].rows.filter(|r: SRow| !doomed(db, n, r)) })
+}
+
+/// The end of a DELETE: first CASCADE, then the check. How many rows it says are its own.
+pub open spec fn settled(r: Res<(SDb, nat)>) -> Res<(SDb, nat)> {
+    checked(
+        match r {
+            Err(e) => Err(e),
+            Ok((d, n)) => Ok((cut_down(d), n)),
+        },
+    )
+}
+
+/// The end of an UPDATE, or of a DELETE.
+pub open spec fn ended_as(update: bool, r: Res<(SDb, nat)>) -> Res<(SDb, nat)> {
+    if update {
+        checked(r)
+    } else {
+        settled(r)
+    }
+}
+
 /// A foreign key is checked at the end of the statement, as the standard's NO ACTION.
 pub open spec fn checked(r: Res<(SDb, nat)>) -> Res<(SDb, nat)> {
     match r {
@@ -3244,10 +3291,20 @@ pub open spec fn parent_cols(p: SSchema, f: SFk) -> Res<Seq<usize>> {
     }
 }
 
+/// Without ON DELETE it is as with NO ACTION.
+pub open spec fn act_of(a: Option<FkAct>) -> FkAct {
+    match a {
+        Some(x) => x,
+        None => FkAct::Keep,
+    }
+}
+
 /// The foreign key `f` over the columns `ns` of the new table `name`, which it can name itself. It names the primary key of the other table,
-/// in any order.
+/// in any order. There is no ON DELETE SET NULL yet.
 pub open spec fn make_link(sc: SSchema, name: Name, ns: Seq<Name>, f: SFk, db: SDb) -> Res<SLink> {
-    if f.table != name && !db.dom().contains(f.table) {
+    if act_of(f.act) is SetNull {
+        Err(SqlErr::Syntax)
+    } else if f.table != name && !db.dom().contains(f.table) {
         Err(SqlErr::NoSuchTable)
     } else {
         let p = if f.table == name {
@@ -3264,7 +3321,7 @@ pub open spec fn make_link(sc: SSchema, name: Name, ns: Seq<Name>, f: SFk, db: S
                 } else if cs.len() != ps.len() {
                     Err(SqlErr::WrongCount)
                 } else {
-                    let l = SLink { table: f.table, cols: Seq::new(p.pk.len(), |k: int| cs[pos_of(ps, p.pk[k])]) };
+                    let l = SLink { table: f.table, cols: Seq::new(p.pk.len(), |k: int| cs[pos_of(ps, p.pk[k])]), act: act_of(f.act) };
                     if link_fits(l, sc, p) {
                         Ok(l)
                     } else {
@@ -3555,7 +3612,7 @@ pub open spec fn linked(ls: Seq<SLink>, p: usize) -> bool {
 }
 
 pub open spec fn less_links(ls: Seq<SLink>, p: int) -> Seq<SLink> {
-    ls.map_values(|l: SLink| SLink { table: l.table, cols: less_col(l.cols, p) })
+    ls.map_values(|l: SLink| SLink { table: l.table, cols: less_col(l.cols, p), act: l.act })
 }
 
 pub open spec fn less_cols(t: STable, p: int) -> STable {
@@ -3929,7 +3986,7 @@ pub open spec fn sem_one(s: SStmt, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
             ),
         ),
         SStmt::Delete { table, wher } => out_count(
-            checked(
+            settled(
                 if any_waits(args.subs) {
                     each_sem(table, None, wher, args, db)
                 } else {

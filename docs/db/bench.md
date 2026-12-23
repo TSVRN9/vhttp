@@ -34,7 +34,10 @@ SQLite's alone, and between 0.6 and 1.4 times beside writers.
    `engine.md`, "One flush a commit", has a way without a new premise, and what it gives up. Sessions that commit together, or `run_lazy` and one `sync`, share the two.
 2. **A row of a scan** costs 0.3 us, about 4300 instructions in many small parts, a quarter of them allocation: decoding it, evaluating, copying its values out. SQLite looks only at the columns asked for.
 3. **Opening** costs what the log holds: it writes the log's records anew once. A smaller log opens faster. `Sql::open_checked` and `dbsh --check` read and rewrite every page in use.
-4. **An UPDATE of a row deletes and inserts it**, with all its index entries also when no indexed column changed (`query/semantics.md`, "Upkeep").
+4. **An UPDATE that changes the key or a UNIQUE column** takes the row out and puts it in again, with its entries in all indexes. Any other writes
+   the row and the changed entries in place, since 2026-12-23; the tables below are from before that. In KiB at 20000 rows (measured beside other
+   work, so no times): one UPDATE by key 22 to 19 (one flush 15 to 10; SQLite, WAL, 5.9), 100 in one transaction 550 to 208 (one flush 785 to
+   339; SQLite, WAL, 534).
 5. **One writer beside readers that never pause** waits for them: a commit is alone twice, and each time waits until the reads at the store are done. With as many busy threads as processors that is the scheduler's time: 3042 commits a second
    beside 4 such readers, 5258 alone; if a flush takes a millisecond, 246 and 399.
 

@@ -176,22 +176,35 @@ pub enum SColItem {
     Refs(SFk),
 }
 
-/// `REFERENCES table [(a, ..)]`; no columns are those of its primary key.
+/// What a DELETE does with the rows whose parent it takes away.
+#[derive(PartialEq, Eq, Structural, Clone, Copy)]
+pub enum FkAct {
+    /// It fails, if they are there when it is done.
+    Keep,
+    /// They go too.
+    Cascade,
+    /// They have a parent no more.
+    SetNull,
+}
+
+/// `REFERENCES table [(a, ..)] [ON DELETE ..]`; no columns are those of its primary key.
 pub struct Fk {
     pub table: Vec<u8>,
     pub cols: Vec<Vec<u8>>,
+    pub act: Option<FkAct>,
 }
 
 pub struct SFk {
     pub table: Name,
     pub cols: Seq<Name>,
+    pub act: Option<FkAct>,
 }
 
 impl View for Fk {
     type V = SFk;
 
     open spec fn view(&self) -> SFk {
-        SFk { table: self.table@, cols: names(self.cols@) }
+        SFk { table: self.table@, cols: names(self.cols@), act: self.act }
     }
 }
 

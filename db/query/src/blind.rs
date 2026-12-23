@@ -511,6 +511,145 @@ proof fn lemma_blind_has_key(a: SSchema, b: SSchema, rs: Seq<SRow>, k: SRow)
     }
 }
 
+/// The same rows go by CASCADE.
+proof fn lemma_blind_falls(a: SDb, b: SDb, n: Name, r: SRow, k: nat)
+    requires
+        alike(a, b),
+        whole(a),
+        a.dom().contains(n),
+        falls(a, n, r, k),
+    ensures
+        falls(b, n, r, k),
+    decreases k,
+{
+    let i = choose|i: int| #[trigger]
+        link_at(a, n, i) && {
+            let l = a[n].schema.links[i];
+            let p = a[l.table];
+            &&& l.act is Cascade
+            &&& !has_null(link_key(l, r))
+            &&& forall|j: int|
+                0 <= j < p.rows.len() && key_of(p.schema, #[trigger] p.rows[j]) == link_key(l, r) ==> falls(a, l.table, p.rows[j], (k - 1) as nat)
+        };
+    let l = a[n].schema.links[i];
+    let (p, q) = (a[l.table], b[l.table]);
+    assert(a.dom().contains(l.table));
+    assert(link_at(b, n, i));
+    assert(p.rows == q.rows && p.schema.pk == q.schema.pk);
+    assert forall|j: int| 0 <= j < q.rows.len() && key_of(q.schema, #[trigger] q.rows[j]) == link_key(l, r) implies falls(b, l.table, q.rows[j], (k - 1) as nat) by {
+        assert(key_of(p.schema, p.rows[j]) == link_key(l, r));
+        lemma_blind_falls(a, b, l.table, p.rows[j], (k - 1) as nat);
+    }
+}
+
+proof fn lemma_alike_back(a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        alike(b, a),
+        whole(a) ==> whole(b),
+{
+    assert forall|m: Name| #[trigger] b.dom().contains(m) implies b[m].rows == a[m].rows && alike_schemas(b[m].schema, a[m].schema) by {
+        assert(a.dom().contains(m));
+    }
+    if whole(a) {
+        assert forall|m: Name, k: int| #[trigger] link_at(b, m, k) implies b.dom().contains(b[m].schema.links[k].table) by {
+            assert(a.dom().contains(m));
+            assert(link_at(a, m, k));
+        }
+    }
+}
+
+proof fn lemma_blind_cut(a: SDb, b: SDb)
+    requires
+        alike(a, b),
+        whole(a),
+    ensures
+        alike(cut_down(a), cut_down(b)),
+        whole(cut_down(a)),
+{
+    hide(falls);
+    reveal(cut_down);
+    let (c, d) = (cut_down(a), cut_down(b));
+    lemma_alike_back(a, b);
+    assert forall|n: Name| #[trigger] c.dom().contains(n) implies c[n].rows == d[n].rows && alike_schemas(c[n].schema, d[n].schema) by {
+        assert(a.dom().contains(n));
+        let f = |r: SRow| !doomed(a, n, r);
+        let g = |r: SRow| !doomed(b, n, r);
+        assert forall|i: int| 0 <= i < a[n].rows.len() implies f(#[trigger] a[n].rows[i]) == g(a[n].rows[i]) by {
+            let r = a[n].rows[i];
+            if doomed(a, n, r) {
+                let k = choose|k: nat| #[trigger] falls(a, n, r, k);
+                lemma_blind_falls(a, b, n, r, k);
+            }
+            if doomed(b, n, r) {
+                let k = choose|k: nat| #[trigger] falls(b, n, r, k);
+                lemma_blind_falls(b, a, n, r, k);
+            }
+        }
+        crate::fall::lemma_filter_same(a[n].rows, f, g);
+    }
+    assert(whole(c)) by {
+        assert forall|m: Name, k: int| #[trigger] link_at(c, m, k) implies c.dom().contains(c[m].schema.links[k].table) by {
+            assert(link_at(a, m, k));
+        }
+    }
+}
+
+/// The check at the end of a statement.
+proof fn lemma_blind_ok(x: Res<(SDb, nat)>, y: Res<(SDb, nat)>)
+    requires
+        alike_ends(out_count(x), out_count(y)),
+        x matches Ok(v) ==> whole(v.0),
+    ensures
+        alike_ends(out_count(checked(x)), out_count(checked(y))),
+{
+    if let Ok(v) = x {
+        let w = y->Ok_0;
+        lemma_alike_back(v.0, w.0);
+        if refs_ok(v.0) {
+            lemma_blind_refs(v.0, w.0);
+        }
+        if refs_ok(w.0) {
+            lemma_blind_refs(w.0, v.0);
+        }
+    }
+}
+
+/// The end of a DELETE of rows of `n`.
+#[verifier::spinoff_prover]
+proof fn lemma_blind_settled(x: Res<(SDb, nat)>, y: Res<(SDb, nat)>, a: SDb, b: SDb, n: Name)
+    requires
+        alike(a, b),
+        tied(a),
+        a.dom().contains(n),
+        alike_ends(out_count(x), out_count(y)),
+        x matches Ok(v) ==> exists|rs: Seq<SRow>| v.0 == #[trigger] with_rows(a, n, rs),
+    ensures
+        alike_ends(out_count(settled(x)), out_count(settled(y))),
+{
+    if let (Ok(v), Ok(w)) = (x, y) {
+        let rs = choose|rs: Seq<SRow>| v.0 == #[trigger] with_rows(a, n, rs);
+        lemma_whole_rows(a, n, rs);
+        lemma_blind_cut(v.0, w.0);
+        lemma_blind_ok(Ok((cut_down(v.0), v.1)), Ok((cut_down(w.0), w.1)));
+    }
+}
+
+proof fn lemma_whole_rows(a: SDb, n: Name, rs: Seq<SRow>)
+    requires
+        tied(a),
+        a.dom().contains(n),
+    ensures
+        whole(with_rows(a, n, rs)),
+{
+    reveal(tied);
+    let v = with_rows(a, n, rs);
+    assert forall|m: Name, k: int| #[trigger] link_at(v, m, k) implies v.dom().contains(v[m].schema.links[k].table) by {
+        assert(link_at(a, m, k));
+    }
+}
+
 /// The check at the end of a statement on the rows of `n`.
 #[verifier::spinoff_prover]
 proof fn lemma_blind_checked(x: Res<(SDb, nat)>, y: Res<(SDb, nat)>, a: SDb, b: SDb, n: Name)
@@ -524,33 +663,10 @@ proof fn lemma_blind_checked(x: Res<(SDb, nat)>, y: Res<(SDb, nat)>, a: SDb, b: 
         alike_ends(out_count(checked(x)), out_count(checked(y))),
 {
     if let Ok(v) = x {
-        let w = y->Ok_0;
         let rs = choose|rs: Seq<SRow>| v.0 == #[trigger] with_rows(a, n, rs);
-        assert(whole(v.0)) by {
-            reveal(tied);
-            assert forall|m: Name, k: int| #[trigger] link_at(v.0, m, k) implies v.0.dom().contains(v.0[m].schema.links[k].table) by {
-                assert(link_at(a, m, k));
-            }
-        }
-        assert(alike(v.0, w.0));
-        assert(whole(w.0)) by {
-            assert forall|m: Name, k: int| #[trigger] link_at(w.0, m, k) implies w.0.dom().contains(w.0[m].schema.links[k].table) by {
-                assert(v.0.dom().contains(m));
-                assert(link_at(v.0, m, k));
-            }
-        }
-        assert(alike(w.0, v.0)) by {
-            assert forall|m: Name| #[trigger] w.0.dom().contains(m) implies w.0[m].rows == v.0[m].rows && alike_schemas(w.0[m].schema, v.0[m].schema) by {
-                assert(v.0.dom().contains(m));
-            }
-        }
-        if refs_ok(v.0) {
-            lemma_blind_refs(v.0, w.0);
-        }
-        if refs_ok(w.0) {
-            lemma_blind_refs(w.0, v.0);
-        }
+        lemma_whole_rows(a, n, rs);
     }
+    lemma_blind_ok(x, y);
 }
 
 proof fn lemma_alike_insert(a: SDb, b: SDb, n: Name, t: STable)
@@ -901,7 +1017,11 @@ proof fn lemma_blind_each(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<SEx
         if let Ok((new, gone)) = each_changes(a[n], n, sets, wher, args, a) {
             lemma_blind_insert_all(a[n].schema, b[n].schema, without_rows(a[n].rows, gone), coming(sets, new));
         }
-        lemma_blind_checked(each_sem(n, sets, wher, args, a), each_sem(n, sets, wher, args, b), a, b, n);
+        if sets is Some {
+            lemma_blind_checked(each_sem(n, sets, wher, args, a), each_sem(n, sets, wher, args, b), a, b, n);
+        } else {
+            lemma_blind_settled(each_sem(n, sets, wher, args, a), each_sem(n, sets, wher, args, b), a, b, n);
+        }
     }
 }
 
@@ -1245,7 +1365,7 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
             if a.dom().contains(table) {
                 let cx = Cx { scope: scope_of(table, a[table].schema.cols), args, group: None, cols: Seq::empty() };
                 if let Ok(w) = bind_cond(wher, cx, Seq::empty()) {
-                    lemma_blind_checked(crate::cost::deleted(a, table, w.e), crate::cost::deleted(b, table, w.e), a, b, table);
+                    lemma_blind_settled(crate::cost::deleted(a, table, w.e), crate::cost::deleted(b, table, w.e), a, b, table);
                 }
             }
         },

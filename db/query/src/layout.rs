@@ -201,8 +201,18 @@ pub open spec fn checks_row(cs: Seq<SRExpr>) -> SRow
     }
 }
 
+/// What it does on DELETE. NO ACTION is not written, as before there was another.
+pub open spec fn act_row(a: FkAct) -> SRow {
+    match a {
+        FkAct::Keep => Seq::empty(),
+        FkAct::Cascade => seq![Val::Int(1)],
+        FkAct::SetNull => seq![Val::Int(2)],
+    }
+}
+
 pub open spec fn link_row(l: SLink) -> SRow {
-    seq![Val::Bool(false), Val::Text(l.table), Val::Int(l.cols.len() as i64)] + l.cols.map_values(|c: usize| Val::<Seq<u8>>::Int(c as i64))
+    (seq![Val::Bool(false), Val::Text(l.table), Val::Int(l.cols.len() as i64)] + l.cols.map_values(|c: usize| Val::<Seq<u8>>::Int(c as i64)))
+        + act_row(l.act)
 }
 
 pub open spec fn links_row(ls: Seq<SLink>) -> SRow

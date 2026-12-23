@@ -328,7 +328,7 @@ def back(sql):
     if not m or rnd.random() < 0.6:
         return sql, True
     t = m[1]
-    cols = {**COLS, "w": ["a"], "x": ["a"], "par": ["a", "b"], "two": ["a", "b"], "kid": ["a", "p", "k"], "far": ["a", "x"]}[t]
+    cols = {**COLS, "w": ["a"], "x": ["a"], "par": ["a", "b"], "two": ["a", "b"], "kid": ["a", "p", "k"], "low": ["a", "p", "k"], "far": ["a", "x"]}[t]
     n = [c for c in cols if c != "c"]
     e = lambda: rnd.choice([rnd.choice(cols), f"{t}.a", num(n, 1) + " AS k"])
     if t in "tuv" and rnd.random() < 0.1:
@@ -394,9 +394,10 @@ setup = [
     "CREATE INDEX w_c ON w (c)",
     "CREATE TABLE par (a INT NOT NULL PRIMARY KEY, b INT)",
     "CREATE TABLE two (a INT NOT NULL, c TEXT NOT NULL, b INT, PRIMARY KEY (c, a))",
-    "CREATE TABLE kid (a INT NOT NULL PRIMARY KEY, p INT REFERENCES par, k INT REFERENCES kid (a))",
+    "CREATE TABLE kid (a INT NOT NULL PRIMARY KEY, p INT REFERENCES par, k INT REFERENCES kid (a) ON DELETE CASCADE)",
     "CREATE TABLE far (a INT NOT NULL PRIMARY KEY REFERENCES par (a), x INT, y TEXT, FOREIGN KEY (x, y) REFERENCES two (a, c))",
     "CREATE INDEX kid_p ON kid (p)",
+    "CREATE TABLE low (a INT NOT NULL PRIMARY KEY, p INT REFERENCES par ON DELETE CASCADE, k INT REFERENCES kid ON DELETE CASCADE)",
 ]
 
 
@@ -428,8 +429,8 @@ def family():
     n = lambda: str(rnd.randrange(8))
     z = lambda: rnd.choice(["NULL", n(), n(), n()])
     c = lambda: rnd.choice(["'a'", "'b'"])
-    t = rnd.choice(["par", "two", "kid", "kid", "far"])
-    row = {"par": lambda: f"({n()}, {z()})", "two": lambda: f"({n()}, {c()}, {z()})", "kid": lambda: f"({n()}, {z()}, {z()})",
+    t = rnd.choice(["par", "two", "kid", "kid", "low", "far"])
+    row = {"par": lambda: f"({n()}, {z()})", "two": lambda: f"({n()}, {c()}, {z()})", "kid": lambda: f"({n()}, {z()}, {z()})", "low": lambda: f"({n()}, {z()}, {z()})",
            "far": lambda: f"({n()}, {z()}, {rnd.choice([c(), c(), 'NULL'])})"}[t]
     r = rnd.random()
     if r < 0.3:
@@ -438,14 +439,14 @@ def family():
         return f"INSERT INTO kid (a, p, k) SELECT a + {n()}, {rnd.choice(['a', 'b'])}, {rnd.choice(['NULL', 'b', 'a'])} FROM par WHERE a > {n()}", True
     if r < 0.5:
         at = "(a, c)" if t == "two" else "(a)"
-        own = {"par": "b", "two": "b", "kid": "p", "far": "x"}[t]
+        own = {"par": "b", "two": "b", "kid": "p", "low": "p", "far": "x"}[t]
         sets = rnd.choice([f"{own} = excluded.{own}", f"{own} = {z()}", f"a = {n()}", f"a = excluded.a + 1, {own} = {z()}"])
         return f"INSERT INTO {t} VALUES {', '.join(row() for _ in range(rnd.randrange(1, 5)))} ON CONFLICT {at} DO {rnd.choice(['NOTHING', 'UPDATE SET ' + sets, 'UPDATE SET ' + sets])}", True
     if r < 0.65:
         at = f" AND c = {c()}" if t == "two" else ""
         return f"UPDATE {t} SET a = {n()} WHERE a = {n()}{at}", True
     if r < 0.8:
-        s = {"par": f"b = {z()}", "two": f"b = a", "kid": rnd.choice([f"p = {z()}", f"k = {z()}", "k = a", "p = k", "k = NULL"]), "far": rnd.choice([f"x = {z()}", f"y = {c()}", "x = a"])}[t]
+        s = {"par": f"b = {z()}", "two": f"b = a", "kid": rnd.choice([f"p = {z()}", f"k = {z()}", "k = a", "p = k", "k = NULL"]), "low": rnd.choice([f"p = {z()}", f"k = {z()}", "k = p"]), "far": rnd.choice([f"x = {z()}", f"y = {c()}", "x = a"])}[t]
         return f"UPDATE {t} SET {s} WHERE a {rnd.choice(['=', '<', '>'])} {n()}", True
     if r < 0.93:
         return f"DELETE FROM {t} WHERE a {rnd.choice(['=', '=', '<', '>', '<>'])} {n()}", True
@@ -479,9 +480,22 @@ class Answer:
         return self.rows
 
 
+def own_rows(sql):
+    """SQLite deletes row by row, and does not count one that an earlier one took with it by CASCADE. We, as PostgreSQL, count all that the
+    condition names: so they are read first."""
+    where, _, items = sql.removeprefix("DELETE FROM kid").partition(" RETURNING ")
+    named = Answer(db.execute(f"SELECT {items or '*'} FROM kid{where}"))
+    db.execute(sql).fetchall()
+    if not items:
+        named.description, named.rowcount = None, len(named.rows)
+    return named
+
+
 def run(sql):
     """SQLite checks UNIQUE row by row within an UPDATE, we at its end: so there the UNIQUE indexes are off during it."""
     sql = re.sub("AVG\\((.*?)⟦(.*?)⟧\\)", r"(SUM(\1\2) / COUNT(\1\2))", sql)
+    if sql.startswith("DELETE FROM kid"):
+        return own_rows(sql)
     uniq = db.execute("SELECT name, sql FROM sqlite_master WHERE sql LIKE 'CREATE UNIQUE%'").fetchall()
     if not sql.startswith("UPDATE") or not uniq:
         return Answer(db.execute(sql))

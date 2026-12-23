@@ -568,25 +568,44 @@ fn bind_cast_exec<'a>(x: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) -> (
     Err(SqlErr::Syntax)
 }
 
-/// `bind_args` of three arguments.
+/// The answer of `bind_args` for three arguments.
+spec fn three(f: Fun3, a: SExpr, b: SExpr, c: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound> {
+    if f is NullIf {
+        Err(SqlErr::Syntax)
+    } else {
+        match bind(a, cx, aggs) {
+            Err(e) => Err(e),
+            Ok(a) => match bind(b, cx, a.aggs) {
+                Err(e) => Err(e),
+                Ok(b) => match bind(c, cx, b.aggs) {
+                    Err(e) => Err(e),
+                    Ok(c) => b_fun3(f, a, b, c),
+                },
+            },
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_three(f: Fun3, a: SExpr, b: SExpr, c: SExpr, cx: Cx, aggs: Seq<SAgg>)
     ensures
-        bind_args(f, Expr::Bin(BinOp::Comma, Box::new(Expr::Bin(BinOp::Comma, Box::new(a), Box::new(b))), Box::new(c)), cx, aggs) == if f is NullIf {
-            Err::<Bound, SqlErr>(SqlErr::Syntax)
-        } else {
-            match bind(a, cx, aggs) {
-                Err(e) => Err(e),
-                Ok(a) => match bind(b, cx, a.aggs) {
-                    Err(e) => Err(e),
-                    Ok(b) => match bind(c, cx, b.aggs) {
-                        Err(e) => Err(e),
-                        Ok(c) => b_fun3(f, a, b, c),
-                    },
-                },
-            }
-        },
+        bind_args(f, Expr::Bin(BinOp::Comma, Box::new(Expr::Bin(BinOp::Comma, Box::new(a), Box::new(b))), Box::new(c)), cx, aggs) == three(f, a, b, c, cx, aggs),
 {
+    hide(b_bin);
+    hide(b_sub);
+    hide(b_lit);
+    hide(b_outer);
+    hide(b_not);
+    hide(b_among);
+    hide(resolve);
+    hide(repeats);
+    hide(fits);
     hide(b_fun3);
+    hide(may_lack);
+    let l = Expr::<Seq<u8>>::Bin(BinOp::Comma, Box::new(a), Box::new(b));
+    let x = Expr::<Seq<u8>>::Bin(BinOp::Comma, Box::new(l), Box::new(c));
+    assert(x is Bin && x->Bin_0 is Comma && *x->Bin_1 == l && *x->Bin_2 == c);
+    assert(l is Bin && l->Bin_0 is Comma && *l->Bin_1 == a && *l->Bin_2 == b);
 }
 
 /// Of two.
