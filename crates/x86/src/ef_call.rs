@@ -106,7 +106,7 @@ pub open spec fn sizes(t: Tab, c: Stop, x: Ent, m: MS, st: SSt) -> bool {
 /// **What the check of a call shows**: the node is the site of the call and the callee's entry.
 #[verifier::opaque]
 pub open spec fn calls(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt) -> bool {
-    sizes(t, c, x, m, st) && forall|q: Rho| q.vars.len() >= V_CUT && #[trigger] facts_ok(ns, q, facts) ==> parts(t, c, x, ns, q, m, st)
+    sizes(t, c, x, m, st) && forall|q: Rho| sane(t.funs[t.sites[x.t as int].f as int], q) && #[trigger] facts_ok(ns, q, facts) ==> parts(t, c, x, ns, q, m, st)
 }
 
 // ---- the new pair ----
@@ -148,7 +148,7 @@ pub open spec fn enters_x(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS,
 }
 
 proof fn lemma_known(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, q: Rho)
-    requires calls(t, c, x, ns, facts, m, st), q.vars.len() >= V_CUT, facts_ok(ns, q, facts),
+    requires calls(t, c, x, ns, facts, m, st), sane(t.funs[t.sites[x.t as int].f as int], q), facts_ok(ns, q, facts),
     ensures sizes(t, c, x, m, st), parts(t, c, x, ns, q, m, st),
 {
     reveal(calls);
@@ -165,6 +165,7 @@ proof fn lemma_unfold(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, f
     ensures enters_x(t, we, c, x, ns, m, st, b, v, p),
 {
     assert(footing(t, we, t.sites[x.t as int].f as nat, b)) by { reveal(begun); }
+    lemma_sane(t, we, w, t.sites[x.t as int].f as nat, ns, m, b, p);
     lemma_known(t, c, x, ns, facts, m, st, b.q);
     assert(b.lay.stk == t.funs[t.sites[x.t as int].f as int].g.stk && we.floor + x.d + t.funs[c.f as int].g.stk <= b.lay.rsp && b.lay.rsp + 8 <= we.top) by { reveal(stands); reveal(sizes); }
     assert(b.q.vars[V_RSP as int] == b.lay.rsp && b.lay.stk <= b.lay.rsp);
@@ -203,6 +204,19 @@ proof fn lemma_area_parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt
 {
 }
 
+/// The area lent to the caller lies above its return address.
+proof fn lemma_area_top(t: Tab, we: We, f: nat, b: Bk)
+    requires footing(t, we, f, b),
+    ensures ({
+        let u = t.funs[f as int];
+        &&& b.lay.stk == u.g.stk && b.lay.stk <= b.lay.rsp && b.lay.rsp + 8 <= u64::MAX && b.sees == u.sees && (u.area matches Some(n) ==> b.q.vars[V_GPR + 7] + n <= u64::MAX)
+        &&& forall|x: u64| #[trigger] b.lent.contains(x) <==> (u.area matches Some(n) && b.q.vars[V_GPR + 7] <= x < b.q.vars[V_GPR + 7] + n)
+        &&& forall|x: u64| #[trigger] b.lent.contains(x) ==> x >= b.lay.rsp + 8
+    }),
+{
+    reveal(stands);
+}
+
 /// The bytes lent: where the check says.
 proof fn lemma_area(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires enters_x(t, we, c, x, ns, m, st, b, v, p),
@@ -213,8 +227,22 @@ proof fn lemma_area(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: S
         &&& t.funs[c.f as int].area matches Some(k) ==> tv(t, a, site(t, a).area) == ar && area_right(fun(t, a), x, b, ar, k)
     }),
 {
+    let vs = next_vars(ns, b.q, x.ids@);
+    lemma_area_vals(t, we, c, x, ns, m, st, b);
+    assert(vars_at(ns, b.q, x.ids@) == q_of(vs));
+}
+
+proof fn lemma_area_vals(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk)
+    requires
+        sizes(t, c, x, m, st), parts(t, c, x, ns, b.q, m, st), footing(t, we, t.sites[x.t as int].f as nat, b), val(ns, b.q, m.g@[4]) == b.lay.rsp - x.d, b.q.vars[V_RSP as int] == b.lay.rsp,
+    ensures ({
+        let (s, u, ar) = (t.sites[x.t as int], t.funs[t.sites[x.t as int].f as int], val(ns, b.q, m.g@[7]));
+        &&& val(s.a.ns@, vars_at(ns, b.q, x.ids@), s.m.g@[4]) == b.lay.rsp - x.d + 8 && c.f == s.to
+        &&& t.funs[c.f as int].area matches Some(k) ==> val(s.a.ns@, vars_at(ns, b.q, x.ids@), s.area) == ar && area_right(u, x, b, ar, k)
+    }),
+{
     lemma_area_parts(t, c, x, ns, m, st, b.q);
-    reveal(stands);
+    lemma_area_top(t, we, t.sites[x.t as int].f as nat, b);
     if let Some(k) = t.funs[c.f as int].area { lemma_area_in(t.funs[t.sites[x.t as int].f as int], x, b, val(ns, b.q, m.g@[7]), k); }
 }
 

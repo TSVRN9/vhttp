@@ -198,7 +198,7 @@ proof fn lemma_gives_pc(t: Tab, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, 
 {
     reveal(gives);
     let m2 = to_pc(m, pc);
-    assert forall|q: Rho| q.vars.len() >= V_CUT && #[trigger] facts_ok(ns, q, facts) implies regs(ns, q, m2) == regs(ns, q, m) by { assert(regs(ns, q, m2) =~= regs(ns, q, m)); }
+    assert forall|q: Rho| sane(t.funs[f as int], q) && #[trigger] facts_ok(ns, q, facts) implies regs(ns, q, m2) == regs(ns, q, m) by { assert(regs(ns, q, m2) =~= regs(ns, q, m)); }
 }
 
 /// The pair right after RET.
@@ -221,7 +221,8 @@ proof fn lemma_ret_pair(
     lemma_mac_ext(w, g, a1, a2, m2, b, p);
     assert(mac_ok(w, g, ns, m2, b, pe)) by { reveal(mac_ok); }
     lemma_gives_pc(t, f, ns, y.facts@, m1, y.st, cs, m2.pc);
-    assert(m2.hs@ == t.funs[f as int].hs@ && logs(ns, b.q, m2.log@, y.st.log@, but(t.funs[f as int]))) by { reveal(gives); assert(b.q.vars.len() >= V_CUT); }
+    lemma_sane(t, we, w, f, ns, m2, b, pe);
+    assert(m2.hs@ == t.funs[f as int].hs@ && logs(ns, b.q, m2.log@, y.st.log@, but(t.funs[f as int]))) by { reveal(gives); }
     assert(done(t, we, w, f, ns, y.facts@, m2, y.st, cs, bs, b, v1, pe));
     lemma_in_caller(t, we, w, f, rt, inv, ns, y, cs, ty, m2, b, p, ch1, v1, mem, fr, bs, h);
 }

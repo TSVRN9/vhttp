@@ -126,7 +126,7 @@ pub open spec fn gives(t: Tab, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, s
     let u = t.funs[f as int];
     &&& f < t.funs.len() && !u.never && m.hs@ == u.hs@ && m.g@.len() == 16 && st.frs@.len() == 1 && cs.len() == u.res@.len()
     &&& forall|i: int| 0 <= i < cs.len() ==> ((#[trigger] u.res@[i]).at matches Rl::Area(o) ==> u.area matches Some(n) && o + u.res@[i].n <= n)
-    &&& forall|q: Rho| q.vars.len() >= V_CUT && #[trigger] facts_ok(ns, q, facts) ==> {
+    &&& forall|q: Rho| sane(u, q) && #[trigger] facts_ok(ns, q, facts) ==> {
         &&& logs(ns, q, m.log@, st.log@, but(u)) && (u.area is Some ==> val(ns, q, m.g@[0]) == q.vars[V_GPR + 7])
         &&& forall|r: int| 0 <= r < 16 && saved(r) ==> val(ns, q, #[trigger] m.g@[r]) == q.vars[V_GPR + r]
         &&& forall|i: int| 0 <= i < cs.len() ==> part_is(u.res@[i], part_at(u.res@[i], regs(ns, q, m), lmem(ns, q, m.log@), q.vars[V_GPR + 7]), #[trigger] cs[i], ns, q)
@@ -963,6 +963,7 @@ proof fn lemma_regs_kept(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: 
         p.s.mem.dom() == b.s0.mem.dom() && p.s.wr == b.s0.wr && may_ok(b.q.may, b.lay, b.s0),
 {
     reveal(gives);
+    lemma_sane(t, we, w, f, ns, m, b, p);
     assert(facts_ok(ns, b.q, facts) && b.q.vars.len() >= V_CUT);
     assert forall|r: int| 0 <= r < 16 && (saved(r) || r == 4) implies #[trigger] p.s.gpr[r] == tv(t, a, site(t, a).m.g@[r]) by {
         reveal(link);
@@ -1031,6 +1032,7 @@ proof fn lemma_ex(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fac
     let ar = tv(t, a, c.area);
     let ex = ex_of(u2.res@, p.s, ar);
     reveal(gives);
+    lemma_sane(t, we, w, f, ns, m, b, p);
     assert(facts_ok(ns, b.q, facts) && b.q.vars.len() >= V_CUT);
     assert(c.to == f && (u2.area is Some ==> b.q.vars[V_GPR + 7] == ar)) by { reveal(link); }
     assert(regs(ns, b.q, m) =~= p.s.gpr) by { assert forall|i: int| 0 <= i < 16 implies p.s.gpr[i] == val(ns, b.q, m.g@[i]) by {} }
