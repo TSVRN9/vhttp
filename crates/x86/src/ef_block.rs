@@ -35,6 +35,7 @@ use ctmir::json::Json;
 use ctmir::mir::{BasicBlock, Body, NonDivergingIntrinsic, Operand, Place, Rvalue, Statement, StatementKind, TerminatorKind, Ty};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::*;
+#[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_idem::fit;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
