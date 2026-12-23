@@ -625,7 +625,7 @@ pub open spec fn cfg_cand(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> Seq<SpecCe
 /// `load`'s work on the operator's arguments and files: linear in their octets (each parser's linear constant, the
 /// copies and the key's wipes), the RSA key's checks at `c_key` of the key file's octets, and `build_config` of the chain it builds.
 pub open spec fn c_load(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> nat {
-    12 * args.len() + 6 * tot(args) + 4 + 43 * tot(files) + 30 + c_key(2 * tot(files)) + 874 * tot(files) + 1
+    12 * args.len() + 6 * tot(args) + 4 + 43 * tot(files) + 30 + c_key(2 * tot(files)) + 875 * tot(files) + 2
         + c_build_config(cfg_cand(args, files))
 }
 
@@ -1746,7 +1746,7 @@ proof fn lemma_c_load_end(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat, 
         n <= tot(sf),
         t <= tot(sf),
     ensures
-        c_load(sa, sf) - c_pre(sa, sf, fc, fk) >= 710 * n + 164 * t + 1 + c_build_config(cfg_cand(sa, sf)) + 2 * fk,
+        c_load(sa, sf) - c_pre(sa, sf, fc, fk) >= 711 * n + 164 * t + 2 + c_build_config(cfg_cand(sa, sf)) + 2 * fk,
         c_load(sa, sf) - c_pre(sa, sf, fc, fk) >= 711 * n + 145 * t + 2 * fk,
 {
 }
@@ -2034,6 +2034,23 @@ fn key_drop(mut key: SigningKey, Tracked(bu): Tracked<&mut Budget>)
     assert(key matches SigningKey::EcdsaP256(d) ==> d@ == zeroed(32));
 }
 
+/// The one chain of a refused configuration, let go: its key wiped, its certificates freed.
+fn chains_drop(cs: Vec<CertChain>, Tracked(bu): Tracked<&mut Budget>)
+    requires
+        cs@.len() == 1,
+        old(bu).n() >= 1 + cs@[0].der@.len() + cs@[0].key.octets(),
+    ensures
+        0 <= old(bu).n() - final(bu).n() <= 1 + cs@[0].der@.len() + cs@[0].key.octets(),
+{
+    let mut cs = cs;
+    tick(Tracked(bu), 1);
+    if let Some(c) = cs.pop() {
+        let CertChain { der, chain_schemes: _, key } = c;
+        key_drop(key, Tracked(bu));
+        free_chain(der, Tracked(bu));
+    }
+}
+
 /// `load`'s last part, from the checked key on: the chain's checks and the configuration, from what `c_pre` leaves.
 #[verifier::spinoff_prover]
 fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: Vec<Vec<u8>>, key: SigningKey, pk: PubKey, Ghost(kdv): Ghost<Seq<u8>>, Ghost(kcv): Ghost<Option<Seq<u8>>>, Tracked(bu): Tracked<&mut Budget>) -> (r: Result<Loaded, LoadErr>)
@@ -2130,13 +2147,20 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         assert(cfg_cand(sa, sf) == seq![ccv]);
     }
     match build_config(v, Tracked(bu)) {
-        None => Err(LoadErr::ChainSize),
-        Some(cfg) => {
+        Err(cs) => {
+            chains_drop(cs, Tracked(bu));
+            Err(LoadErr::ChainSize)
+        },
+        Ok(cfg) => {
             proof {
                 assert(cfg@ =~= seq![ccv]);
             }
             match nm {
-                None => Err(LoadErr::CertName),
+                None => {
+                    let cs = cfg.into_chains();
+                    chains_drop(cs, Tracked(bu));
+                    Err(LoadErr::CertName)
+                },
                 Some(names) => {
                     proof {
                         lemma_config_wf(sa, sf);
