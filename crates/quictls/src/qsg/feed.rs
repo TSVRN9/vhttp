@@ -59,6 +59,10 @@ use crate::api_spec::qs_ensures::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::qs_rand;
 use crate::glue::{Rand, TlsCall};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::tls_stop::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_hs_known_same;
 use quic::codes::INTERNAL_ERROR;
 use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use crate::api_spec::qs_view::SpecRand;
@@ -275,6 +279,7 @@ pub open spec fn feed_tls_post(
     &&& kp_step(v0, v)
     &&& v_fed_kept(v.h3s.conn, v0.h3s.conn)
     &&& ended_ok(v0) ==> ended_ok(v)
+    &&& h3s_conn_only(v0.h3s, v.h3s)
     &&& v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
     &&& v.tls == tls_next(v0.tls, l, data, rt)
     &&& log_by(v0.log, v.log, None, rt)
@@ -289,6 +294,30 @@ pub open spec fn feed_tls_post(
     // Rule 6: every TLS failure closes so (RFC 9001 §4.8, RFC 8446 §6.2).
     &&& spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 matches Err(e) ==> !ok
         && v.h3s.conn.v_close_spec() == Some((false, v_report_code(e), Seq::<u8>::empty()))
+    &&& tls_exact(v0, v, l, data, rt, ok)
+}
+
+/// `batch_stop` does not read the log.
+pub proof fn lemma_bytes_stop_ok(w: SpecQuicServer, v1: SpecQuicServer, l: Level, data: Seq<u8>, rand: Seq<u8>, dv: Seq<SpecTlsEvent>)
+    requires
+        spec_on_crypto(w.tls.cfg, w.tls.tp, w.tls.hs, l, data, rand).1 == Ok::<Seq<SpecTlsEvent>, u64>(dv),
+        v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..w }),
+        v1.tls == tls_next(w.tls, l, data, rand),
+    ensures
+        bytes_stop(w, l, data, rand) == batch_stop(v1, dv),
+{
+    lemma_kept_refl(w.h3s.conn);
+    lemma_read_same_refl(w.h3s.conn);
+    lemma_batch_stop_same(with_hs(w, v1.tls.hs), v1, dv);
+}
+
+/// A connection's read history is its own.
+proof fn lemma_read_same_refl(c: SpecConn)
+    ensures
+        c.v_read_same(c),
+{
+    lemma_unfold_v_read_same(c, c);
+    lemma_unfold_v_hs_known_same(c, c);
 }
 
 /// `allowed_qs_feed_err`'s TLS branch: TLS's own alert.
@@ -336,6 +365,7 @@ pub proof fn lemma_read_feed(o: SpecConn, c: SpecConn, k: PacketKind, max: u64, 
         conn_inv(o),
         conn_inv(c),
     ensures
+        o.v_phase_spec() is Open ==> out.len() == v_crypto_read_len(o, k, max),
         v_fed_kept(c, o),
         c.v_phase_spec() is Open && o.v_crypto_contiguous_spec(k) <= o.v_crypto_base_spec(k) + max
             ==> v_crypto_drained(c, k),
@@ -388,12 +418,14 @@ pub proof fn lemma_read_told(v0: SpecQuicServer, w: SpecQuicServer, l: Level, ma
 pub open spec fn feed_read_post(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: nat, data: Seq<u8>) -> bool {
     &&& w == (SpecQuicServer { h3s: h3s_moved(v0.h3s, w.h3s), fed_i: w.fed_i, fed_h: w.fed_h, ..v0 })
     &&& w.v_fed_spec(l) == v0.v_fed_spec(l) + (if l is OneRtt { 0 } else { data.len() })
+    &&& read_exact(v0, w, l, max, data)
     &&& data.len() <= max
     &&& data == v_crypto_read_bytes(v0.h3s.conn, level_kind(l), data.len())
     &&& w.h3s.conn.v_phase_spec() == v0.h3s.conn.v_phase_spec()
     &&& w.h3s.conn.v_read_same(v0.h3s.conn)
     &&& w.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
     &&& v_fed_kept(w.h3s.conn, v0.h3s.conn)
+    &&& h3s_conn_only(v0.h3s, w.h3s)
     &&& w.h3s.conn.v_phase_spec() is Open && v0.h3s.conn.v_crypto_contiguous_spec(level_kind(l))
         <= v0.h3s.conn.v_crypto_base_spec(level_kind(l)) + max ==> v_crypto_drained(w.h3s.conn, level_kind(l))
     &&& v0.h3s.conn.v_phase_spec() is Open ==> w.h3s.conn.v_crypto_backlog() + v_crypto_read_len(
@@ -448,6 +480,7 @@ pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, n
             ..v0
         }),
 {
+    reveal(read_exact);
     reveal(feed_read_post);
     lemma_kp_same(v0, w);
     lemma_by_refl(v0.log, None, r.tls);
@@ -470,6 +503,7 @@ pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicS
         feed_tls_post(w, v, l, data, r.tls, was, ok),
         cids_kept(v0.h3s.conn, w.h3s.conn),
         conn_cids_by(w.h3s.conn, v.h3s.conn, qs_rand_cids(r)),
+        data.len() > 0,
     ensures
         qs_ensures_feed(v0, v, l, now, r, was, max, ok, w, data),
         kp_step(v0, v),
@@ -490,11 +524,13 @@ pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicS
         }),
 {
     hide(tls_next);
+    hide(feed_exact);
     lemma_next_cfg(w.tls, l, data, r.tls);
     reveal(feed_read_post);
     reveal(feed_tls_post);
     lemma_kp_same(v0, w);
     lemma_kp_step_trans(v0, w, v);
+    lemma_feed_exact(v0, w, v, l, r.tls, max, data, ok);
     lemma_fed_kept_trans(v.h3s.conn, w.h3s.conn, v0.h3s.conn);
     lemma_cids_by_trans(v0.h3s.conn, w.h3s.conn, v.h3s.conn, qs_rand_cids(r));
 }
@@ -573,6 +609,9 @@ proof fn lemma_fed_applied(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicSe
         !ok ==> v.h3s.conn.v_phase_spec() is Closing && (v.h3s.conn.v_close_spec() matches Some((false, code, why)) && why
             == Seq::<u8>::empty() && allowed_qs_apply_err(v1, dv, code)),
         ok ==> !allowed_qs_key_changes_err(v1, dv),
+        h3s_conn_only(v1.h3s, v.h3s),
+        stopped(v.h3s.conn, batch_stop(v1, dv)),
+        ok == (batch_stop(v1, dv) is None),
         qsg_batch_ok(v1),
         v0.h3s.conn.v_phase_spec() is Open,
         !(v0.tls.wire.out is Alert),
@@ -596,6 +635,10 @@ proof fn lemma_fed_applied(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicSe
     }
     if !ok {
         reveal(ended_ok);
+    }
+    assert(tls_exact(v0, v, l, data, rt, ok)) by {
+        reveal(tls_exact);
+        lemma_bytes_stop_ok(v0, v1, l, data, rt, dv);
     }
     reveal(feed_tls_post);
 }
@@ -896,6 +939,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ),
             h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().v_fed_spec(l) == old(self).view().v_fed_spec(l) + (if l is OneRtt { 0 } else { r@.len() }),
+            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..with_fed(old(self).view(), l, r@.len()) }),
             told_upto(final(self).view(), l, r@, answers(final(self).view().log).len() as int),
             qsg_owed_ok(final(self).view(), l, r@),
             r.wf(),
@@ -1029,6 +1073,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }),
             qsg_core_ok(final(self).view()),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             !(final(self).view().h3s.conn.v_phase_spec() is Open),
             old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_phase_spec() is Closing,
@@ -1112,6 +1157,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kp_step_trans(v0, v1, self.view());
             lemma_feed_refusal_err(v0, self.view().tls.hs, l, data, rt, code);
             reveal(ended_ok);
+            assert(tls_exact(v0, self.view(), l, data, rt, false)) by { reveal(tls_exact); }
             reveal(feed_tls_post);
         }
     }
@@ -1273,6 +1319,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             if data@.len() == 0 {
                 lemma_rx_none(w.h3s.conn, w.tls.wire, l, data@, w.fed_i, w.fed_h);
                 lemma_gap_none(w, l, data@, answers(w.log).len() as int);
+            }
+            assert(read_exact(v0, w, l, max as nat, data@)) by {
+                reveal(read_exact);
+                assert(max as nat as u64 == max as u64);
+                assert(w.v_conn_spec().v_read_same(v0.v_conn_spec()));
+                assert(data@ == v_crypto_read_bytes(v0.v_conn_spec(), level_kind(l), data@.len()));
+                assert(w == (SpecQuicServer { h3s: w.h3s, ..with_fed(v0, l, data@.len()) }));
             }
             assert(feed_read_post(v0, w, l, max as nat, data@)) by {
                 reveal(feed_read_post);

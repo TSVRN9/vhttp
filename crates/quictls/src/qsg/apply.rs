@@ -14,6 +14,8 @@ use crate::api_spec::qs_held::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_link::*;
 use crate::api_spec::qs_kp::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::h3s_conn_only;
 #[allow(unused_imports)]
 use quic::api_spec::p4d::*;
 use quic::key_phase::KeyPhase;
@@ -311,6 +313,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_live(PacketKind::OneRtt) == old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
+            h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_phase_spec() is Closing
                 && final(self).view().h3s.conn.v_close_spec() == Some((false, code, Seq::<u8>::empty())),
@@ -373,6 +376,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 data@,
             ),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             final(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) == old(self).view().h3s.conn.v_crypto_end_spec(
                 PacketKind::Initial,
@@ -444,6 +448,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_batch_ok(final(self).view()),
             final(self).view().h3s.conn.v_crypto_kept_base(old(self).view().h3s.conn),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             ok ==> final(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
                 == old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial),
@@ -755,6 +760,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_batch_ok(final(self).view()),
             final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             final(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) == old(self).view().h3s.conn.v_crypto_end_spec(
                 PacketKind::Initial,

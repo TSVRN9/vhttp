@@ -103,9 +103,9 @@ pub proof fn lemma_reset_swaps_keys(
     let (q, r) = (s.slots[c].q, t.slots[c].q);
     let r2 = rekeyed(r, q, keys);
     let tail = d.subrange(d.len() - 16, d.len() as int);
-    let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q, r, tail, now, Seq::empty(), ev)
-        && qs_reset_step(q, tail, now, r, ev);
+    let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(q, tail, now, r, ev);
     assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q, r2, tail, now, Seq::empty(), ev)) by {
+        reveal(qs_reset_step);
         reveal(quictls::api_spec::qs_ensures::qs_left_kept);
     }
     assert(qs_reset_step(q, tail, now, r2, ev)) by {

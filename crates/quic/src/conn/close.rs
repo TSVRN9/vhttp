@@ -297,7 +297,7 @@ impl Connection {
             // QS-4b (G1): the streams close with no event (RFC 9000 §10; `conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
-            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -683,6 +683,7 @@ impl Connection {
                 old(self).rs_view()->0, final(self).rs_view()->0, k, old(self).rs.store(k).ents().len()),
             old(self).live(k) ==> crate::api_spec::ld_heard::did_one(old(self).ld_run(), final(self).ld_run(), crate::api_spec::ld_run::LdAct::Discard { k }),
             Connection::pns_kept(*final(self), *old(self)),
+            k is Initial ==> final(self).crx_h == old(self).crx_h,
             !old(self).live(k) ==> *final(self) == *old(self),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); reveal(Connection::moved_discard); }

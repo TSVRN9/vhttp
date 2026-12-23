@@ -9,19 +9,9 @@ use crate::api_spec::conn_step::*;
 use crate::datagram::*;
 use crate::frame::*;
 use crate::payload::{spec_frames_bytes, PacketKind};
-use crate::lifecycle::{Lifecycle, Phase};
+use crate::lifecycle::Phase;
 
 verus! {
-
-/// `c` with another lifecycle: its phase, its close and its deadline.
-pub open spec fn relived(c: SpecConn, lc: Lifecycle) -> SpecConn {
-    SpecConn { lc: SpecLifecycle { lc, ..c.lc }, ..c }
-}
-
-/// `c` with other 1-RTT packet numbers sent.
-pub open spec fn renumbered(c: SpecConn, sent_1: SpecPns) -> SpecConn {
-    SpecConn { spaces: SpecSpaces { sent_1, ..c.spaces }, ..c }
-}
 
 /// MC-18 (fixed): `poll_transmit` closes a connection that could still number its packets, and tells nobody (RFC 9000 §10:
 /// idle timeout, immediate close and stateless reset are the ways a connection ends).
@@ -35,47 +25,10 @@ pub proof fn lemma_poll_closes_silently_rejects(old: SpecConn, new: SpecConn, no
 {
 }
 
-/// `n`, which differs from `m` in its lifecycle and its 1-RTT send numbers only, asks the recovery for the same events.
-proof fn lemma_same_req(old: SpecConn, m: SpecConn, n: SpecConn, path: PathId)
-    requires
-        m.spaces.recv_i == n.spaces.recv_i,
-        m.spaces.recv_h == n.spaces.recv_h,
-        m.spaces.recv_1 == n.spaces.recv_1,
-        m.paths == n.paths,
-        m.live == n.live,
-    ensures
-        m.v_rx_rec_req(old, path) == n.v_rx_rec_req(old, path),
-{
-    let (a, b) = (m.v_rx_rec_req(old, path), n.v_rx_rec_req(old, path));
-    assert forall|k: PacketKind| m.v_recv(k) == n.v_recv(k) by {}
-    assert(a.recorded =~= b.recorded);
-    assert(a.validated =~= b.validated);
-}
-
-/// Which packets a datagram's step processed does not read the send numbers.
-proof fn lemma_same_took(old: SpecConn, m: SpecConn, n: SpecConn, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>)
-    requires
-        m.v_dgram_took(old, path, ps, took),
-        m.spaces.recv_i == n.spaces.recv_i,
-        m.spaces.recv_h == n.spaces.recv_h,
-        m.spaces.recv_1 == n.spaces.recv_1,
-        m.paths == n.paths,
-        m.streams == n.streams,
-    ensures
-        n.v_dgram_took(old, path, ps, took),
-{
-    reveal(SpecConn::v_dgram_took);
-    assert forall|k: PacketKind| #[trigger] n.v_recv(k) == m.v_recv(k) by {}
-    assert forall|k: PacketKind, pn: u64| #[trigger] n.v_recv(k).received_pns().contains(pn) <==> old.v_recv(k).received_pns().contains(pn)
-        || took_pn(ps, took, k, pn) by {
-        assert(m.v_recv(k).received_pns().contains(pn) == n.v_recv(k).received_pns().contains(pn));
-    }
-}
-
-/// MC-19: any datagram may set the next 1-RTT packet number to any value, one already used among them (RFC 9000 §12.3:
-/// "A QUIC endpoint MUST NOT reuse a packet number within the same packet number space in one connection"; under RFC
-/// 9001 §5.3 that reuses the AEAD nonce): `spaces` is in no frame.
-pub proof fn lemma_datagram_rewinds_numbers(
+/// MC-19 (fixed): a datagram sets a next packet number to another value, one already used among them (RFC 9000 §12.3: "A
+/// QUIC endpoint MUST NOT reuse a packet number within the same packet number space in one connection"; under RFC 9001
+/// §5.3 that reuses the AEAD nonce). In every phase, as a CONNECTION_CLOSE takes a number too.
+pub proof fn lemma_datagram_renumbers_rejects(
     old: SpecConn,
     new: SpecConn,
     path: PathId,
@@ -84,49 +37,20 @@ pub proof fn lemma_datagram_rewinds_numbers(
     error: Option<(u64, SpecPlain)>,
     now: u64,
     rand: Seq<u8>,
-    sent_1: SpecPns,
+    k: PacketKind,
 )
     requires
-        conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
+        new.v_sent(k).next_pn_spec() != old.v_sent(k).next_pn_spec(),
     ensures
-        conn_step_on_datagram(old, renumbered(new, sent_1), path, len, packets, error, now, rand),
-        renumbered(new, sent_1).v_sent(PacketKind::OneRtt) == sent_1,
+        !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
 {
-    let c2 = renumbered(new, sent_1);
-    lemma_same_req(old, new, c2, path);
     reveal(crate::conn::conn_rec_kept);
-    assert forall|k: PacketKind| #[trigger] c2.v_crypto_held(k) == new.v_crypto_held(k) by {}
-    assert(new.v_closed_retired() ==> c2.v_closed_retired());
-    let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_in(old, packets, took, error) && (
-        new.v_phase_spec() is Open ==> new.v_dgram_took(old, path, packets, took));
-    lemma_same_in(old, new, c2, packets, took, error);
-    if new.v_phase_spec() is Open {
-        lemma_same_took(old, new, c2, path, packets, took);
-    }
 }
 
-/// Why a datagram was taken in, and its CRYPTO bytes, do not read the send numbers.
-proof fn lemma_same_in(old: SpecConn, m: SpecConn, n: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>)
-    requires
-        m.v_dgram_in(old, ps, took, e),
-        m.v_crypto_came(old, ps),
-        m.lc == n.lc,
-        m.cids == n.cids,
-        m.crypto == n.crypto,
-    ensures
-        n.v_dgram_in(old, ps, took, e),
-        n.v_crypto_came(old, ps),
-{
-    reveal(SpecConn::v_dgram_in);
-    assert forall|k: PacketKind| #[trigger] n.v_crypto_frames(k) == m.v_crypto_frames(k) by {}
-    if let Some((_, h)) = e {
-        assert(n.v_refused_new(old, ps, took, h) == m.v_refused_new(old, ps, took, h));
-    }
-}
-
-/// MC-20: any datagram with a packet that authenticated may drain an open connection. (Not end it without a word:
-/// `conn_rx_ended`; nor close it with a code no packet earned: `lemma_datagram_closes_ungrounded_rejects`.)
-pub proof fn lemma_datagram_drains(
+/// MC-20 (fixed): a datagram drains an open connection though no packet of it has a CONNECTION_CLOSE (RFC 9000 §10.2.2:
+/// "The draining state is entered once an endpoint receives a CONNECTION_CLOSE frame"). A connection ID frame can end it
+/// too, for want of one to use, but Closed (`conn_rx_ended`).
+pub proof fn lemma_datagram_drains_rejects(
     old: SpecConn,
     new: SpecConn,
     path: PathId,
@@ -135,27 +59,74 @@ pub proof fn lemma_datagram_drains(
     error: Option<(u64, SpecPlain)>,
     now: u64,
     rand: Seq<u8>,
-    lc: Lifecycle,
 )
     requires
-        conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
-        packets.len() > 0,
         old.v_phase_spec() is Open,
-        lc.phase_spec() is Draining,
+        new.v_phase_spec() is Draining,
+        forall|i: int, j: int| 0 <= i < packets.len() && 0 <= j < packets[i].frames.len() ==> !((#[trigger] packets[i].frames[j]) is ConnectionClose)
+            && !(packets[i].frames[j] is NewConnectionId),
     ensures
-        conn_step_on_datagram(old, relived(new, lc), path, len, packets, error, now, rand),
+        !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
 {
-    let c2 = relived(new, lc);
-    lemma_same_req(old, new, c2, path);
-    reveal(crate::conn::conn_rec_kept);
-    let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_in(old, packets, took, error);
-    assert forall|k: PacketKind| #[trigger] c2.v_crypto_frames(k) == new.v_crypto_frames(k) by {}
-    assert(c2.v_dgram_in(old, packets, took, error)) by {
-        reveal(SpecConn::v_dgram_in);
+    if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
+        reveal(crate::conn::conn_frames_judged);
+        if packets.len() > 0 {
+            let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| crate::conn::conn_counted(old, path, len, v0)
+                && #[trigger] crate::conn::packets_from(v0, path, len, packets, n, v, new, error);
+            reveal(crate::conn::packet_stops);
+            reveal(crate::conn::frames_end);
+            assert(n < packets.len());
+            let p = packets[n];
+            let (i, m) = choose|i: int, m: crate::conn::RxQ| #[trigger] crate::conn::frame_ends(crate::conn::rxq_of(v), p.kind, p.dcid, p.frames, i, m, None);
+            assert(!(packets[n].frames[i] is ConnectionClose));
+        }
     }
 }
 
-/// The half of MC-20 that is fixed: a datagram closes an open connection with a code that neither a packet taken nor the
+/// A datagram's packet processed after the one with the peer's CONNECTION_CLOSE, or that one with the connection left open:
+/// refused (`conn_ends_last`).
+pub proof fn lemma_datagram_after_close_rejects(
+    old: SpecConn,
+    new: SpecConn,
+    path: PathId,
+    len: usize,
+    packets: Seq<SpecPlain>,
+    error: Option<(u64, SpecPlain)>,
+    now: u64,
+    rand: Seq<u8>,
+    i: int,
+)
+    requires
+        old.rx_log.len() <= i < new.rx_log.len(),
+        crate::rfc_conn::pkt_closes(new.rx_log[i]),
+        i < new.rx_log.len() - 1 || new.v_phase_spec() is Open,
+    ensures
+        !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
+{
+    reveal(crate::rfc_conn::conn_ends_last);
+}
+
+/// A packet processed by a connection that had ended: refused.
+pub proof fn lemma_datagram_when_ended_rejects(
+    old: SpecConn,
+    new: SpecConn,
+    path: PathId,
+    len: usize,
+    packets: Seq<SpecPlain>,
+    error: Option<(u64, SpecPlain)>,
+    now: u64,
+    rand: Seq<u8>,
+)
+    requires
+        !(old.v_phase_spec() is Open),
+        new.rx_log != old.rx_log,
+    ensures
+        !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
+{
+    reveal(crate::rfc_conn::conn_ends_last);
+}
+
+/// MC-20's other half (fixed): a datagram closes an open connection with a code that neither a packet taken nor the
 /// error handed over is the ground of (RFC 9000 §10.2, `v_closed_for`).
 pub proof fn lemma_datagram_closes_ungrounded_rejects(
     old: SpecConn,

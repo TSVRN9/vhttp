@@ -2635,6 +2635,22 @@ impl Streams {
         }
     }
 
+    /// A stream of ours with a sending part is created.
+    pub proof fn lemma_tx_part_made(&self, id: u64)
+        requires
+            self.wf(),
+            self.tx_part(id) is Some,
+            id % 4 == 3,
+        ensures
+            id / 4 < self.ids_spec().local_uni_spec().used_spec(),
+    {
+        reveal(wf_limits);
+        reveal(wf_entries);
+        self.ids.lemma_wf();
+        let k = choose|k: int| 0 <= k < self.entries@.len() && (#[trigger] self.entries@[k]).id == id;
+        assert(created(self.ids, self.entries@[k].id));
+    }
+
     /// The RESET_STREAM `(code, final size)` pending for stream `id`'s sending part, if any (RFC 9000 §19.4):
     /// `poll_frames` sends it, and a loss pends it again.
     pub open spec fn reset_pending(&self, id: u64) -> Option<(u64, u64)> {
@@ -3056,6 +3072,8 @@ impl Streams {
             r.conn_send_spec().max_spec() == peer.initial_max_data,
             r.rx_window(0) == local.initial_max_stream_data_bidi_remote,
             r.rx_window(2) == local.initial_max_stream_data_uni,
+            // §4.1: each stream's first limit is what our transport parameters advertise for its type.
+            forall|j: u64| #[trigger] r.rx_window(j) == (if j % 4 == 0 { local.initial_max_stream_data_bidi_remote } else { local.initial_max_stream_data_uni }),
             forall|id: u64| #[trigger] r.rx_trace(id) == Seq::<SpecRecvIn>::empty(),
             forall|id: u64| !#[trigger] r.is_removed(id),
             // QS-4: no receive history yet (`streams_fresh`, conn/stream_count.rs).
@@ -4372,6 +4390,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
             &&& r1.rfc().taken == r0.rfc().taken
             &&& r1.rfc().stop_ev == r0.rfc().stop_ev
             &&& rx_part_kept(r0.rfc(), r1.rfc())
+            &&& rx_judges_same(r0.rfc(), r1.rfc())
         }),
         !r.2,
         r.2 == eready(*final(e)),
@@ -6785,7 +6804,7 @@ proof fn lemma_recv_op_credit(
         credit_tx(s0, s2, n, o),
 {
     reveal(wf_entries);
-    assert forall|j: u64| j != ne.id || !credit implies #[trigger] s2.rx_spec(j).limit == s1.rx_spec(j).limit by {
+    assert forall|j: u64| j != ne.id || !credit implies #[trigger] s2.rx_spec(j) == s1.rx_spec(j) by {
         assert(s2.rx_trace(j) == s1.rx_trace(j) && s2.rx_window(j) == s1.rx_window(j));
     }
     if credit {
@@ -6813,9 +6832,9 @@ proof fn lemma_same_rx_limits(s1: Streams, s2: Streams, id: u64)
         s2.rx_spec(id) == s1.rx_spec(id),
         forall|j: u64| j != id ==> #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
     ensures
-        forall|j: u64| #[trigger] s2.rx_spec(j).limit == s1.rx_spec(j).limit,
+        forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j),
 {
-    assert forall|j: u64| #[trigger] s2.rx_spec(j).limit == s1.rx_spec(j).limit by {
+    assert forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j) by {
         if j != id {
             assert(s2.rx_trace(j) == s1.rx_trace(j) && s2.rx_window(j) == s1.rx_window(j));
         }
@@ -7225,6 +7244,11 @@ proof fn lemma_release(s0: Streams, s1: Streams, i: int, ne: Entry)
 
 }
 
+/// The peer's streams opened and the credit given it stand.
+pub(super) open spec fn peer_side_kept(a: StreamIds, b: StreamIds) -> bool {
+    forall|x: bool| #[trigger] b.peer_opened_spec(x) == a.peer_opened_spec(x) && b.peer_credit_spec(x) == a.peer_credit_spec(x)
+}
+
 /// Opening our next unidirectional stream `e` preserves the invariant.
 #[verifier::spinoff_prover]
 proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
@@ -7237,11 +7261,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
         s1.ids.local_uni_spec().used_spec() == e.id / 4 + 1,
         s0.ids.local_uni_spec().used_spec() == e.id / 4,
         forall|x: u64| #[trigger] s0.ids.local_uni_created_spec(x) ==> s1.ids.local_uni_created_spec(x),
-        forall|b: bool|
-            {
-                &&& #[trigger] s1.ids.peer_opened_spec(b) == s0.ids.peer_opened_spec(b)
-                &&& s1.ids.peer_credit_spec(b) == s0.ids.peer_credit_spec(b)
-            },
+        peer_side_kept(s0.ids, s1.ids),
         e.recv is None,
         !e.queued,
         !e.released,
@@ -7470,6 +7490,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
             &&& r1.rfc().taken == r0.rfc().taken
             &&& r1.rfc().stop_ev == r0.rfc().stop_ev
             &&& rx_part_kept(r0.rfc(), r1.rfc())
+            &&& rx_judges_same(r0.rfc(), r1.rfc())
         }),
         !r.1,
         r.1 == eready(*final(e)),

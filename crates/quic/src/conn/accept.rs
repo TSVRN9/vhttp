@@ -118,6 +118,10 @@ impl Connection {
             r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_frames(k) == Seq::<(nat, Seq<u8>)>::empty(),
             r matches Some(c) ==> c.phase_spec() is Open,
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.recv(k)).received_pns() == Set::<u64>::empty() && c.recv(k).largest_spec() is None,
+            r matches Some(c) ==> c.rx_log@.len() == 0,
+            // Each side has given its handshake connection ID and no other (RFC 9000 §5.1.1).
+            r matches Some(c) ==> crate::rfc_conn::conn_cids_fresh(c.view_spec()),
+            r matches Some(c) ==> crate::rfc_conn::levels_fresh(rxq_of(c.view_spec())),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(parts::wf_epoch); }
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
@@ -187,6 +191,7 @@ impl Connection {
             spin: false,
             chal_used: 0,
             out_log: Ghost(Seq::empty()),
+            rx_log: Ghost(Seq::empty()),
             polled: Ghost(Seq::empty()),
             tls_out: Ghost(SpecTlsOut::none(local_cids.reset_key_spec())),
             rs,
@@ -278,8 +283,13 @@ impl Connection {
             conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
             conn_accept_chals(match r { Some(c) => Some(c.view_spec()), None => None }),
             crate::api_spec::crypto_log::hs_fresh(match r { Some(c) => Some(c.view_spec()), None => None }),
+            // Open: its first datagram's packets are processed like any other's.
+            r matches Some(c) ==> c.view_spec().v_phase_spec() is Open,
+            // Nothing received or sent yet (rfc_conn.rs).
+            r matches Some(c) ==> c.view_spec().rx_log.len() == 0 && crate::rfc_conn::conn_tied(c.view_spec()),
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
             conn_accept_ld(match r { Some(c) => Some(c.view_spec()), None => None }, path, now),
+            conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }),
     {
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp, Tracked(bud));
         match r {
@@ -287,6 +297,11 @@ impl Connection {
                 tick(Tracked(bud), 2);
                 proof {
                     super::bridge::lemma_bridge_phase_spec();
+                    super::bridge::lemma_bridge_sent();
+                    assert forall|k: PacketKind| #[trigger] r.view_spec().v_sent(k).next_pn_spec() == 0 by {
+                        assert(r.sent(k).next_pn_spec() == 0);
+                    }
+                    crate::rfc_conn::lemma_new_tied(r.view_spec());
                     crate::api::recovery::lemma_burst_open(r.rs.view());
                     assert forall|q: PathId| #[trigger] r.paths.has(q) == (q == path) by {
                         assert(r.paths.ids() == seq![path]);

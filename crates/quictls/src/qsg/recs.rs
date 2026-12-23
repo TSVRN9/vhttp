@@ -387,7 +387,7 @@ pub proof fn lemma_rec_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
     if old.h3s.conn.v_phase_spec() is Open {
         lemma_recs_receive(old, d, path, now, r, new, ev);
     } else {
-        crate::closing::lemma_close_kept(old, new, Seq::empty(), d, path, now, r, Seq::empty(), ev, (0, 0, 0), None, Seq::empty());
+        crate::closing::lemma_close_kept(old, new);
     }
 }
 
@@ -416,7 +416,7 @@ pub proof fn lemma_rec_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServ
         p is None && new.h3s.conn.v_phase_spec() is Open ==> sents(new.h3s.conn.ld.steps) == sents(old.h3s.conn.ld.steps),
 {
     hide(conn_step_poll_transmit);
-    crate::closing::lemma_close_kept(old, new, Seq::empty(), Seq::empty(), 0, now, arbitrary(), Seq::empty(), Seq::empty(), (0, 0, 0), p, out);
+    crate::closing::lemma_close_kept(old, new);
     let (m, dg) = lemma_recs_transmit(old, now, new, p, out);
     let c = new.h3s.conn;
     lemma_polled_last(m, c, now, dg);

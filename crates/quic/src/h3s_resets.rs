@@ -562,6 +562,53 @@ pub proof fn lemma_resets_poll(c0: SpecConn, c1: SpecConn, out: Seq<StreamEvent>
     lemma_resets_kept(c0, c1);
 }
 
+/// Every frame polled is in the datagram (`polled_placed`).
+proof fn lemma_placed_in(p: Seq<SpecFrame>, d: SpecOutDatagram, i: int)
+    requires
+        crate::conn::polled_placed(p, d),
+        0 <= i < p.len(),
+    ensures
+        carries(d, p[i]),
+{
+    let m = d.packets.len() - 1;
+    let sf = d.packets[m].frames;
+    let q = crate::conn::polled_streams(p);
+    let n = sf.len() - q.len();
+    if p[0] is HandshakeDone && i == 0 {
+        let j = choose|j: int| 0 <= j < sf.len() && #[trigger] sf[j] == SpecFrame::HandshakeDone;
+        assert(d.packets[m].frames[j] == p[i]);
+    } else {
+        let j = if p[0] is HandshakeDone { i - 1 } else { i };
+        assert(q[j] == p[i]);
+        assert(sf.skip(n)[j] == sf[n + j]);
+        assert(d.packets[m].frames[n + j] == p[i]);
+    }
+}
+
+/// Every stream frame of the datagram was polled (`polled_placed`).
+proof fn lemma_placed_from(p: Seq<SpecFrame>, d: SpecOutDatagram, f: SpecFrame)
+    requires
+        crate::conn::polled_placed(p, d),
+        carries(d, f),
+        tx_data(f),
+    ensures
+        p.contains(f),
+{
+    let (m, j) = choose|m: int, j: int|
+        0 <= m < d.packets.len() && 0 <= j < d.packets[m].frames.len() && #[trigger] d.packets[m].frames[j] == f;
+    let sf = d.packets[m].frames;
+    let q = crate::conn::polled_streams(p);
+    if m == d.packets.len() - 1 {
+        let n = sf.len() - q.len();
+        assert(j >= n);
+        assert(sf.skip(n)[j - n] == sf[j]);
+        assert(q[j - n] == f);
+        assert(p[if p[0] is HandshakeDone { j - n + 1 } else { j - n }] == f);
+    } else {
+        assert(crate::conn::plain_frames(d.packets[m].frames));
+    }
+}
+
 /// A send: one datagram (`log_said`), or none.
 pub proof fn lemma_resets_sent(c0: SpecConn, c1: SpecConn, now: u64, r: Option<SpecOutDatagram>)
     requires
@@ -584,10 +631,10 @@ pub proof fn lemma_resets_sent(c0: SpecConn, c1: SpecConn, now: u64, r: Option<S
             let out = frame_set(p);
             assert forall|f: SpecFrame| #[trigger] out.contains(f) implies carries(d, f) by {
                 let i = choose|i: int| 0 <= i < p.len() && p[i] == f;
-                assert(crate::conn::frame_in_datagram(d, p[i]));
+                lemma_placed_in(p, d, i);
             }
             assert forall|f: SpecFrame| #[trigger] carries(d, f) && tx_data(f) implies out.contains(f) && frame_held(c1.streams.streams, f) by {
-                assert(p.contains(f));
+                lemma_placed_from(p, d, f);
                 let i = choose|i: int| 0 <= i < p.len() && p[i] == f;
                 assert(frame_held(c1.v_streams_view(), p[i]));
             }

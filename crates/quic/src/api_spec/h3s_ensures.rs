@@ -108,9 +108,8 @@ pub open spec fn h3s_h3_told(h: SpecH3) -> bool {
     h.v_closed() || h.v_goaways().len() >= 1 || h3s_ids_spent(h)
 }
 
-/// `h0` to `h1` and `o0` to `o1` meet the ensures of this event's h3 method. Where h3's ensures say
-/// nothing more than `step` and `frame` (a Reset on a stream id ending in 1 or 3, or a StopSending on
-/// a stream that already can't be answered), a skipped call would also meet them.
+/// `h0` to `h1` and `o0` to `o1` meet the ensures of this event's h3 method: every output is fixed by the event and `h0`. A
+/// skipped call also meets them for a StopSending on a stream that already can't be answered.
 pub open spec fn v_one_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<Output>, o1: Seq<Output>) -> bool {
     // A closed h3 processes nothing (RFC 9114 gives no obligation after close).
     &&& h0.v_closed() ==> h1 == h0
@@ -137,12 +136,16 @@ pub open spec fn v_one_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<
             &&& !h0.v_closed() && id % 4 == 2 && !(h0.v_uni_known(id) && critical(
                 h3::uni::kind_of_bytes(h0.v_uni_hist(id).0),
             )) ==> added(o0, o1) == Seq::<SpecOutput>::empty() && !h1.v_closed() && !h1.v_uni_known(id)
+            // A stream of ours, which has no RESET_STREAM to receive (RFC 9000 §19.4): h3 says nothing.
+            &&& !h0.v_closed() && id % 4 != 0 && id % 4 != 2 ==> added(o0, o1) == Seq::<SpecOutput>::empty() && !h1.v_closed()
         },
         SpecStreamEvent::StopSending { id, .. } => {
             &&& v_step(h0, h1, o0, o1)
             &&& v_frame(h0, h1, Some(id))
             &&& !h0.v_closed() ==> !h1.v_req_respondable(id)
             &&& !h0.v_closed() && id == 3 ==> added(o0, o1) == seq![SpecOutput::CloseConnection { code: H3_CLOSED_CRITICAL_STREAM }]
+            // Any other: the transport has reset our part (RFC 9000 §3.5), h3 says nothing.
+            &&& !h0.v_closed() && id != 3 ==> added(o0, o1) == Seq::<SpecOutput>::empty() && !h1.v_closed()
         },
     }
 }

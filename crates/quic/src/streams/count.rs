@@ -162,6 +162,8 @@ pub open spec fn release_step(s0: Streams, s1: Streams, id: u64) -> bool {
     &&& forall|x: u64| #[trigger] s1.is_removed(x) ==> s0.is_removed(x) || x == id
     &&& forall|x: u64| #[trigger] s1.is_released(x) == (s0.is_released(x) || (x == id && (id % 4 == 0 || id % 4 == 2)
         && s0.rx_live(id)))
+    &&& rx_judges_kept(s0, s1)
+    &&& local_uni_kept(s0, s1)
     &&& send_step(s0, s1, Seq::<SpecStreamEvent>::empty(), None, None)
     &&& peer_limits_kept(s0, s1)
     &&& inits_kept(s0, s1)
@@ -180,6 +182,7 @@ pub(super) proof fn lemma_release_post(s0: Streams, s2: Streams, id: u64)
         s0.wf(),
         s2.wf(),
         qs4_rx_kept(s0, s2),
+        local_uni_kept(s0, s2),
         s2.fins == s0.fins,
         s2.resets == s0.resets,
         s2.failed == s0.failed,
@@ -228,9 +231,37 @@ pub open spec fn peer_limits_kept(s0: Streams, s1: Streams) -> bool {
 /// What every internal `&mut` fn on the frame, delivery, ACK and application paths keeps, for `peer_step`: the receive
 /// windows (`rx_spec`'s), the peer limits and the FIN records (QS-4b; `write_at`/`write_new` alone add one).
 pub(super) open spec fn qs4_kept(s0: Streams, s1: Streams) -> bool {
+    &&& local_uni_kept(s0, s1)
     &&& qs4_rx_kept(s0, s1)
     &&& s1.fins == s0.fins
     &&& s1.released == s0.released
+}
+
+/// The streams of ours created (§19.4 to §19.13: a frame for one not created is an error): every op but `open_uni`
+/// keeps them.
+pub open spec fn local_uni_kept(s0: Streams, s1: Streams) -> bool {
+    s1.ids_spec().local_uni_spec().used_spec() == s0.ids_spec().local_uni_spec().used_spec()
+}
+
+/// None of ours created is lost.
+pub open spec fn local_uni_grew(s0: Streams, s1: Streams) -> bool {
+    s0.ids_spec().local_uni_spec().used_spec() <= s1.ids_spec().local_uni_spec().used_spec()
+}
+
+/// What a received frame is judged by stands: the limits enforced, what each stream received, and the streams of ours
+/// created, of which a `write` may add one. Every op but a received frame and `poll_frames`.
+pub open spec fn judges_kept(s0: Streams, s1: Streams) -> bool {
+    peer_limits_kept(s0, s1) && rx_judges_kept(s0, s1) && local_uni_grew(s0, s1)
+}
+
+/// What a receiving part's frames are judged by (§4.1, §4.5): its largest offset, final size and limit.
+pub open spec fn rx_judges_same(a: SpecRecv, b: SpecRecv) -> bool {
+    b.high == a.high && b.final_size == a.final_size && b.limit == a.limit
+}
+
+/// No stream received anything and no stream's limit moved: every op but a received frame and `poll_frames`.
+pub open spec fn rx_judges_kept(s0: Streams, s1: Streams) -> bool {
+    forall|x: u64| rx_judges_same(s0.rx_spec(x), #[trigger] s1.rx_spec(x))
 }
 
 /// QS-4b (QS4-R3): our advertised `initial_max_streams_*` (the MAX_STREAMS windows) unchanged, the peer's limit for our
@@ -241,6 +272,8 @@ pub open spec fn inits_kept(s0: Streams, s1: Streams) -> bool {
     &&& s1.init_max_streams(false) == s0.init_max_streams(false)
     // RFC 9000 §19.11: a MAX_STREAMS that does not raise the peer's limit is ignored, so our own streams' never falls.
     &&& s1.ids_spec().local_uni_limit_spec() >= s0.ids_spec().local_uni_limit_spec()
+    // T4: the initial stream windows we advertised (§4.1), which a stream's limit starts from.
+    &&& forall|j: u64| #[trigger] s1.rx_window(j) == s0.rx_window(j)
 }
 
 /// `qs4_kept` but the FIN records.
@@ -1380,6 +1413,7 @@ pub(super) open spec fn head_step(s0: Streams, s1: Streams, x: u64, ev0: Seq<Str
     &&& s1.rx_spec(x).taken == s0.rx_spec(x).taken
     &&& s1.rx_spec(x).stop_ev == s0.rx_spec(x).stop_ev
     &&& rx_part_kept(s0.rx_spec(x), s1.rx_spec(x))
+    &&& rx_judges_same(s0.rx_spec(x), s1.rx_spec(x))
 }
 
 /// `head_step` from the entry's receiving part before (`r0`) and after (`r1`) `deliver_entry`, if it has one.
@@ -1408,6 +1442,7 @@ pub(super) proof fn lemma_head_step(
             &&& r1.rfc().taken == r0.rfc().taken
             &&& r1.rfc().stop_ev == r0.rfc().stop_ev
             &&& rx_part_kept(r0.rfc(), r1.rfc())
+            &&& rx_judges_same(r0.rfc(), r1.rfc())
         },
         has || (ev1 == ev0 && s1.rx_trace(x) == s0.rx_trace(x)),
     ensures
@@ -1442,12 +1477,17 @@ pub(super) proof fn lemma_deliver_step(s0: Streams, s2: Streams, s1: Streams, x:
         peer_step(s0, s1, ev_pushed(ev0, ev1)),
         peer_limits_kept(s0, s1),
         hist_quiet(s0, s1),
+        rx_judges_kept(s0, s1),
+        local_uni_kept(s0, s1),
 {
     lemma_rx_same(s2, s1);
     lemma_hist_same(s0, s1, ISet::empty());
     lemma_records_same(s0, s1, ev_pushed(ev0, ev1));
     assert forall|j: u64| #[trigger] s1.rx_spec(j).taken == s0.rx_spec(j).taken && s1.rx_spec(j).stop_ev
         == s0.rx_spec(j).stop_ev by {
+        assert(s1.rx_spec(j) == s2.rx_spec(j));
+    }
+    assert forall|j: u64| rx_judges_same(s0.rx_spec(j), #[trigger] s1.rx_spec(j)) by {
         assert(s1.rx_spec(j) == s2.rx_spec(j));
     }
     lemma_peer_step_one(s0, s1, x, ev_pushed(ev0, ev1));
@@ -1526,14 +1566,11 @@ pub(super) proof fn lemma_stop_step(s0: Streams, s1: Streams, id: u64, code: u64
 /// `peer_quiet` of `stop_sending`, which may stop reading stream `id`.
 #[verifier::opaque]
 pub open spec fn peer_stopped(s0: Streams, s1: Streams, id: u64) -> bool {
-    peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()) && peer_limits_kept(s0, s1) && hist_by(
-        s0,
-        s1,
-        ISet::empty(),
-        None,
-        ISet::empty(),
-        Some(id),
-    )
+    &&& peer_step(s0, s1, Seq::<SpecStreamEvent>::empty())
+    &&& peer_limits_kept(s0, s1)
+    &&& rx_judges_kept(s0, s1)
+    &&& local_uni_kept(s0, s1)
+    &&& hist_by(s0, s1, ISet::empty(), None, ISet::empty(), Some(id))
 }
 
 pub proof fn lemma_peer_stopped(s0: Streams, s1: Streams, id: u64)
@@ -1542,6 +1579,8 @@ pub proof fn lemma_peer_stopped(s0: Streams, s1: Streams, id: u64)
     ensures
         peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
         peer_limits_kept(s0, s1),
+        rx_judges_kept(s0, s1),
+        local_uni_kept(s0, s1),
         hist_by(s0, s1, ISet::empty(), None, ISet::empty(), Some(id)),
 {
     reveal(peer_stopped);
@@ -1551,7 +1590,11 @@ pub proof fn lemma_peer_stopped(s0: Streams, s1: Streams, id: u64)
 /// callers' contexts stay small; `lemma_peer_quiet` opens it.
 #[verifier::opaque]
 pub open spec fn peer_quiet(s0: Streams, s1: Streams) -> bool {
-    peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()) && peer_limits_kept(s0, s1) && hist_quiet(s0, s1)
+    &&& peer_step(s0, s1, Seq::<SpecStreamEvent>::empty())
+    &&& peer_limits_kept(s0, s1)
+    &&& rx_judges_kept(s0, s1)
+    &&& local_uni_kept(s0, s1)
+    &&& hist_quiet(s0, s1)
 }
 
 pub proof fn lemma_peer_quiet(s0: Streams, s1: Streams)
@@ -1561,6 +1604,8 @@ pub proof fn lemma_peer_quiet(s0: Streams, s1: Streams)
         peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
         peer_limits_kept(s0, s1),
         hist_quiet(s0, s1),
+        rx_judges_kept(s0, s1),
+        local_uni_kept(s0, s1),
 {
     reveal(peer_quiet);
 }
@@ -1570,7 +1615,11 @@ pub proof fn lemma_peer_quiet(s0: Streams, s1: Streams)
 /// (`lemma_peer_app` opens it).
 #[verifier::opaque]
 pub open spec fn peer_app(s0: Streams, s1: Streams, fin: Option<u64>, rst: Option<u64>, w: Option<(u64, Seq<u8>)>) -> bool {
-    peer_step_by(s0, s1, Seq::<SpecStreamEvent>::empty(), fin, rst) && peer_limits_kept(s0, s1) && hist_step(s0, s1, ISet::empty(), w)
+    &&& peer_step_by(s0, s1, Seq::<SpecStreamEvent>::empty(), fin, rst)
+    &&& peer_limits_kept(s0, s1)
+    &&& rx_judges_kept(s0, s1)
+    &&& local_uni_grew(s0, s1)
+    &&& hist_step(s0, s1, ISet::empty(), w)
 }
 
 pub proof fn lemma_peer_app(s0: Streams, s1: Streams, fin: Option<u64>, rst: Option<u64>, w: Option<(u64, Seq<u8>)>)
@@ -1580,6 +1629,8 @@ pub proof fn lemma_peer_app(s0: Streams, s1: Streams, fin: Option<u64>, rst: Opt
         peer_step_by(s0, s1, Seq::<SpecStreamEvent>::empty(), fin, rst),
         peer_limits_kept(s0, s1),
         hist_step(s0, s1, ISet::empty(), w),
+        rx_judges_kept(s0, s1),
+        local_uni_grew(s0, s1),
 {
     reveal(peer_app);
 }
@@ -1619,6 +1670,7 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
     requires
         s1.wf(),
         qs4_rx_kept(s0, s1),
+        local_uni_grew(s0, s1),
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
         s0.fins@.fins.subset_of(s1.fins@.fins),

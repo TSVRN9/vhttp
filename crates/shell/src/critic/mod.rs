@@ -59,7 +59,7 @@ use quic::api_spec::conn_vocab::critic as conn;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::SpecPlain;
 #[cfg(verus_keep_ghost)]
-use quic::lifecycle::Lifecycle;
+use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::route::SpecRoute;
 #[cfg(verus_keep_ghost)]
@@ -93,7 +93,7 @@ pub proof fn lemma_open_findings(
     t: SpecServer,
     c: ConnId,
     x: (u64, PathId, SpecQuicServer, Seq<AppEvent>, SpecKeyPair),
-    y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, Lifecycle),
+    y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, PacketKind),
     w: (Life, Seq<Act>, (int, int), (u64, u64), SpecOutPacket, Life),
     r: get::run::Run,
 ) {
@@ -106,7 +106,7 @@ pub proof fn lemma_open_findings(
     }
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
     lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, x.4);
-    lemma_open_conn_findings(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);
+    lemma_conn_findings_refused(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);
     if silent::mute(h, cfg) && silent::asks_nothing(h, route_empty()) {
         silent::lemma_silent_deaf(h, cfg);
         if d.len() <= MAX_RECV && g.len() > 0 && silent::drew(g, 0) && !(route_spec(route_empty(), d) is VersionNegotiation) && quic::stateless::rfc_reset_dcid(d) is None && frames::refusable(
@@ -178,8 +178,8 @@ proof fn lemma_open_slot_findings(
     }
 }
 
-/// `lemma_open_findings` for the connection's relations (MC-19, MC-20).
-proof fn lemma_open_conn_findings(
+/// MC-19, MC-20 and what comes after the end, which a datagram's step refuses.
+proof fn lemma_conn_findings_refused(
     old: SpecConn,
     new: SpecConn,
     path: PathId,
@@ -188,13 +188,22 @@ proof fn lemma_open_conn_findings(
     error: Option<(u64, SpecPlain)>,
     now: u64,
     rand: Seq<u8>,
-    lc: Lifecycle,
+    k: PacketKind,
 ) {
-    if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
-        conn::lemma_datagram_rewinds_numbers(old, new, path, len, packets, error, now, rand, old.spaces.sent_1);
-        if packets.len() > 0 && old.v_phase_spec() is Open && lc.phase_spec() is Draining {
-            conn::lemma_datagram_drains(old, new, path, len, packets, error, now, rand, lc);
-        }
+    if new.v_sent(k).next_pn_spec() != old.v_sent(k).next_pn_spec() {
+        conn::lemma_datagram_renumbers_rejects(old, new, path, len, packets, error, now, rand, k);
+    }
+    if old.v_phase_spec() is Open && new.v_phase_spec() is Draining && (forall|i: int, j: int|
+        0 <= i < packets.len() && 0 <= j < packets[i].frames.len() ==> !((#[trigger] packets[i].frames[j]) is ConnectionClose)
+            && !(packets[i].frames[j] is NewConnectionId)) {
+        conn::lemma_datagram_drains_rejects(old, new, path, len, packets, error, now, rand);
+    }
+    let i = choose|i: int| old.rx_log.len() <= i < new.rx_log.len() && #[trigger] quic::rfc_conn::pkt_closes(new.rx_log[i]);
+    if old.rx_log.len() <= i < new.rx_log.len() - 1 && quic::rfc_conn::pkt_closes(new.rx_log[i]) {
+        conn::lemma_datagram_after_close_rejects(old, new, path, len, packets, error, now, rand, i);
+    }
+    if !(old.v_phase_spec() is Open) && new.rx_log != old.rx_log {
+        conn::lemma_datagram_when_ended_rejects(old, new, path, len, packets, error, now, rand);
     }
 }
 

@@ -952,6 +952,27 @@ pub proof fn lemma_unfold_v_mtu_failed_at(this: SpecConn, q: PathId)
 {
 }
 
+/// `v_no_pn`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_no_pn(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_no_pn(k) == ({
+            this.v_sent(k).next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(this.v_sent(k).next_pn_spec(), this.v_sent(k).largest_acked_spec(), 4)
+        }),
+{
+    reveal(SpecConn::v_no_pn);
+}
+
+/// `v_no_pn_for`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_no_pn_for(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_no_pn_for(o) == ({
+            exists|k: PacketKind| (o.v_tx_live(k) || this.v_tx_live(k)) && #[trigger] o.v_no_pn(k)
+        }),
+{
+}
+
 /// `v_now_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_now_spec(this: SpecConn)
@@ -1456,6 +1477,20 @@ pub proof fn lemma_unfold_v_rx_rec_req(this: SpecConn, old: SpecConn, path: Path
 {
 }
 
+/// `v_send_ends`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_send_ends(this: SpecConn, o: SpecConn, sent: bool)
+    ensures
+        this.v_send_ends(o, sent) == ({
+            if this.v_phase_spec() is Open {
+                sent || this.v_tx_pns_same(o)
+            } else {
+                !sent && this.v_phase_spec() is Closed && this.v_no_pn_for(o)
+            }
+        }),
+{
+}
+
 /// `v_send_room_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_send_room_spec(this: SpecConn, id: u64)
@@ -1582,6 +1617,7 @@ pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
                 && now >= o.lc.lc.deadline_spec()->0 ==> this.lc.lc.phase_spec() is Closed
             &&& this.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
                 && crate::api_spec::p10a::fallback_target(this.paths.paths.hist_spec(), this.paths.paths) == Some(this.paths.paths.active_spec())
+            &&& this.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing
             &&& this.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(this.now) || (
                 expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
                 && crate::api_spec::p10a::no_fallback(this.paths.paths, this.cids.peer_cids.entries()))
@@ -1728,6 +1764,16 @@ pub proof fn lemma_unfold_v_tx_open(this: SpecConn)
     ensures
         this.v_tx_open() == ({
             this.live.complete || !(this.hs.hs_done is No)
+        }),
+{
+}
+
+/// `v_tx_pns_same`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_tx_pns_same(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_tx_pns_same(o) == ({
+            forall|k: PacketKind| #[trigger] this.v_sent(k).next_pn_spec() == o.v_sent(k).next_pn_spec()
         }),
 {
 }
@@ -1884,6 +1930,7 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
                 0 <= i < d.packets.len() ==> o.v_sent((#[trigger] d.packets[i]).kind).next_pn_spec()
                     <= d.packets[i].pn
             &&& forall|k: PacketKind| #[trigger] pns_ok(packets_pns(d.packets, k), c.v_sent(k).next_pn_spec())
+            &&& forall|k: PacketKind| pns_built(#[trigger] packets_pns(d.packets, k), o.v_sent(k).next_pn_spec(), c.v_sent(k).next_pn_spec())
             &&& forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (
                 #[trigger] d.packets[i].frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|

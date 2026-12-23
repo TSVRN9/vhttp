@@ -486,9 +486,9 @@ pub open spec fn conn_accept_cids(first: SpecPlain, rand: Seq<u8>, c: SpecConn) 
     &&& c.v_phase_spec() is Open
 }
 
-/// The first connection ID (the witnesses': the empty one) issued and polled, none waiting.
-pub open spec fn n9_empty(v: SpecConn) -> bool {
-    &&& v.cids.issued_g == seq![Seq::<u8>::empty()]
+/// The handshake connection ID alone issued, and its `Add` polled (the satisfiability witnesses').
+pub open spec fn n9_polled(v: SpecConn) -> bool {
+    &&& v.cids.issued_g.len() == 1
     &&& v.cids.add_mark == 1
     &&& v.cids.od_add.len() == 0
     &&& v.cids.routed_g == Set::<Seq<u8>>::empty()
@@ -497,11 +497,11 @@ pub open spec fn n9_empty(v: SpecConn) -> bool {
     &&& v.tls_out.key == v.cids.local_cids.reset_key_spec()
 }
 
-/// N9's invariant on such a view.
-pub proof fn lemma_cids_inv_empty(v: SpecConn)
+/// N9's invariant on such a view with no update waiting.
+pub proof fn lemma_cids_inv_polled(v: SpecConn)
     requires
         v.cids.cid_updates.len() == 0,
-        n9_empty(v),
+        n9_polled(v),
     ensures
         v_cids_inv(v),
 {
@@ -623,6 +623,12 @@ pub proof fn lemma_cids_by_log(a: SpecConn, b: SpecConn, ks: Seq<Seq<u8>>)
 }
 
 impl Connection {
+    /// `conn_ids_kept` of the connection.
+    pub(super) open(super) spec fn ids_kept(o: Connection, c: Connection) -> bool {
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
+        &&& peer_ids_same(o.peer_cids, c.peer_cids)
+    }
+
     /// N9: the CIDs issued, in order.
     pub open(super) spec fn issued_g_spec(&self) -> Seq<Seq<u8>> {
         self.issued_g@
@@ -640,6 +646,18 @@ impl Connection {
 
     /// N9's ghost fields kept: no CID issued, none polled; and the handshake deadline.
     pub(super) open(super) spec fn n9_kept(o: Connection, c: Connection) -> bool {
+        &&& Connection::n9_tx(o, c)
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
+    }
+
+    /// `n9_kept` of a send, which may send a NEW_CONNECTION_ID.
+    pub(super) open(super) spec fn n9_tx(o: Connection, c: Connection) -> bool {
+        &&& Connection::n9_marks(o, c)
+        &&& peer_ids_same(o.peer_cids, c.peer_cids)
+    }
+
+    /// N9's ghost fields alone.
+    pub(super) open(super) spec fn n9_marks(o: Connection, c: Connection) -> bool {
         &&& c.issued_g == o.issued_g
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
@@ -662,6 +680,7 @@ impl Connection {
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
         &&& c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec()
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
     }
 
     /// `n9_from` over a call that starts its count of challenge slices afresh.
@@ -746,6 +765,36 @@ impl Connection {
         if chals_same(c0.paths, c1.paths) && c1.chal_used == 0 {
             lemma_chals_kept(c0.paths, c1.paths, rand, 0);
         }
+    }
+
+    /// `conn_ids_kept` from the fields.
+    pub(super) proof fn lemma_ids_fields(c0: Connection, c1: Connection, ks: Seq<Seq<u8>>)
+        requires
+            c0.wf(),
+            c1.wf(),
+            issued_from(c0.issued_g@, c1.issued_g@, ks),
+            c1.local_cids.sent_spec() == c0.local_cids.sent_spec(),
+            peer_ids_same(c0.peer_cids, c1.peer_cids),
+        ensures
+            conn_ids_kept(c0.view_spec(), c1.view_spec()),
+    {
+        c0.lemma_rx_ok();
+    }
+
+    /// `wf` of both records of connection IDs and of the CRYPTO streams, over the view.
+    pub proof fn lemma_rx_ok(&self)
+        requires
+            self.wf(),
+        ensures
+            conn_cids_ok(self.view_spec()),
+            conn_crx_ok(self.view_spec()),
+            // Completion discarded both handshake levels (RFC 9001 §4.9).
+            self.view_spec().live.complete ==> !self.view_spec().live.live_i && !self.view_spec().live.live_h,
+    {
+        reveal(crate::crx::crx_ok);
+        reveal(parts::wf_parts);
+        reveal(parts::wf_cidq);
+        self.local_cids.lemma_wf();
     }
 
     /// `wf` gives N9's view invariant.

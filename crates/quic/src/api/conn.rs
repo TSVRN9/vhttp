@@ -160,6 +160,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_burst_live()
     // RFC 9000 §10.2: an ended connection has nothing left to free exactly when no pump has work on it.
     &&& crate::conn::conn_left_ok(v)
+    // RFC 9000 §4, §13.1: the next frame is judged by the packets received and sent (rfc_conn.rs).
+    &&& crate::rfc_conn::conn_tied(v)
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
@@ -203,6 +205,7 @@ pub open spec fn frame_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams == old.streams
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -337,6 +340,8 @@ pub trait ConnApi: Sized {
             },
             // N9 (SCT-R10, conn/cid_log.rs).
             r matches Some(c) ==> crate::conn::conn_accept_cids(first@, rand@, c.view()),
+            // Open: its first datagram's packets are processed like any other's.
+            r matches Some(c) ==> c.view().v_phase_spec() is Open,
             old(b).n() - final(b).n() <= x_conn(datagram_len as nat),
     ;
 
@@ -949,13 +954,14 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
             peer_cids,
             cid_updates: Seq::empty(),
             tokens_registered: Seq::empty(),
-            issued_g: seq![Seq::<u8>::empty()],
+            issued_g: local_cids.issued(),
             add_mark: 1,
             od_add: Seq::empty(),
             routed_g: Set::empty(),
             dirty_g: 1,
         },
         out_log: Seq::empty(),
+        rx_log: Seq::empty(),
         polled: Seq::empty(),
         tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(local_cids.reset_key_spec()),
         rs: Some(rec_init(0)),
@@ -1001,11 +1007,11 @@ pub open spec fn sat_ping() -> SpecOutDatagram {
             SpecOutPacket {
                 kind: PacketKind::Initial,
                 dcid: Seq::empty(),
-                scid: Seq::empty(),
+                scid: Seq::new(8, |_i: int| 0u8),
                 pn: 0,
                 pn_len: 4,
                 frames: seq![SpecFrame::Ping],
-                padding: 1169,
+                padding: 1161,
                 spin: false,
             },
         ],
@@ -1168,6 +1174,9 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
     // The streams `on_peer_params` installs, then the trace's stream ops.
     let mut s = Streams::new(tp, tp_peer);
     let ghost s0 = s;
+    proof {
+        crate::rfc_close::lemma_tied_new(tp@, s0);
+    }
     let mut data: Vec<u8> = Vec::new();
     data.push(7u8);
     proof {
@@ -1239,9 +1248,13 @@ proof fn lemma_sat_budget()
     reveal_with_fuel(crate::amp::recv_sum, 2);
     reveal_with_fuel(crate::amp::sent_sum, 2);
     reveal_with_fuel(crate::amp::validated_in, 2);
+    assert(t1.last() == crate::amp::AmpEv::Recv(400));
+    assert(!crate::amp::validated_in(t1));
+    assert(!crate::amp::validated_in(t2));
     assert(t2.last() is Sent && t3.last() == crate::amp::AmpEv::Recv(1200));
     assert(crate::amp::recv_sum(t1) == 400 && crate::amp::sent_sum(t1) == 0);
     assert(crate::amp::recv_sum(t2) == 400 && crate::amp::sent_sum(t2) == 1200);
+    assert(crate::amp::recv_sum(t3) == 1600 && crate::amp::sent_sum(t3) == 1200);
 }
 
 /// `ConnApi`'s Open witness (SAT-OPEN; §7.3, as `sat_ConnApi`): the trace `SatOpen` names, built by the components'
@@ -1321,7 +1334,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         max_ack_delay: 25,
         disable_active_migration: true,
         active_connection_id_limit: 2,
-        initial_source_connection_id: Some(Vec::new()),
+        initial_source_connection_id: Some(slice_to_vec(&dcid)),
         retry_source_connection_id: Some(slice_to_vec(&dcid)),
     };
     let tp_peer = TransportParams {
@@ -1373,13 +1386,14 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
             peer_cids,
             cid_updates: Seq::empty(),
             tokens_registered: Seq::empty(),
-            issued_g: seq![Seq::<u8>::empty()],
+            issued_g: local_cids.issued(),
             add_mark: 1,
             od_add: Seq::empty(),
             routed_g: Set::empty(),
             dirty_g: 1,
         },
         out_log: Seq::empty(),
+        rx_log: Seq::empty(),
         polled: Seq::empty(),
         tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(local_cids.reset_key_spec()),
         rs: Some(rec_init(0)),
@@ -1407,6 +1421,14 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         ld: sat_ld2(),
         ..zy
     };
+    let ghost pkt = SpecPlain {
+        kind: PacketKind::OneRtt,
+        dcid: Seq::new(8, |_i: int| 0u8),
+        scid: Seq::empty(),
+        token: Seq::empty(),
+        pn: 0,
+        frames: seq![sat_frame()],
+    };
     // The datagram's packet is taken: its number recorded, its frame the stream's, a new burst allowance.
     let mut rx1 = RecvPns::new(PacketKind::OneRtt);
     rx1.on_packet_b(0, false, 0, Tracked(bud));
@@ -1415,6 +1437,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         spaces: SpecSpaces { recv_1: rx1, ..zo.spaces },
         ld: sat_ldb(),
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
+        rx_log: zo.rx_log.push(crate::api_spec::conn_view::RxPkt { path: 0, now: 0, sent: zo.out_log.len(), p: pkt }),
         ..zo
     };
     let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, ..zs };
@@ -1430,14 +1453,6 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
     let ghost zu = SpecConn { streams: SpecStreams { streams: Some(s6), ..zt.streams }, ..zt };
     let ghost zc = SpecConn { lc: SpecLifecycle { lc: lcl, ..zu.lc }, ..zu };
     let ghost za = SpecConn { lc: SpecLifecycle { lc: la, ..zu.lc }, ..zu };
-    let ghost pkt = SpecPlain {
-        kind: PacketKind::OneRtt,
-        dcid: zo.hs.ids@.odcid,
-        scid: Seq::empty(),
-        token: Seq::empty(),
-        pn: 0,
-        frames: seq![sat_frame()],
-    };
     let ghost w = SatOpen { zp, zq, zo, zd, zy, zx, zs, zr, ze, zb, zw, zt, zu, zc, za, tp, tp_peer, pkt };
     proof {
         local_cids.lemma_wf();
@@ -1445,7 +1460,15 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         crx_h.lemma_wf();
         crx_1.lemma_wf();
         crate::api::recovery::sat_RecoveryApi();
+        assert(local_cids.active_spec()[0].1@ =~= pkt.dcid);
         assert(reason@.take(0) =~= Seq::<u8>::empty());
+        assert(crate::rfc_conn::conn_cids_fresh(zp)) by {
+            assert(tp@.initial_source_connection_id->0 =~= local_cids.issued()[0]);
+        }
+        assert(crate::rfc_conn::levels_fresh(crate::conn::rxq_of(zp)));
+        assert(pkt.dcid =~= zo.hs.ids@.odcid);
+        assert(local_cids.issued()[0] =~= pkt.dcid);
+        assert(local_cids.issued()[0] =~= sat_ping().packets[0].scid);
         assert(sat_open_zp(w));
         assert(sat_open_views(w, p));
         assert(sat_open_streams(w, p));

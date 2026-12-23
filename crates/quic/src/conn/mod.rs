@@ -48,6 +48,8 @@ use crate::pn::*;
 use crate::recovery::*;
 use crate::recovery::spaces::RecSpaces;
 #[allow(unused_imports)]
+use crate::api_spec::conn_view::RxPkt;
+#[allow(unused_imports)]
 use crate::api_spec::conn_view::SpecPns;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::conn_view::pns_of;
@@ -79,6 +81,8 @@ mod log;
 mod rfcq;
 #[allow(unused_imports)]
 pub use rfcq::*;
+mod frame_stop;
+pub use frame_stop::*;
 mod cid_log;
 mod cid_route;
 #[allow(unused_imports)]
@@ -374,6 +378,9 @@ pub struct Connection {
     /// Only `wf` and `out_log()` read it, which a plain `cargo build` erases.
     #[allow(dead_code)]
     out_log: Ghost<Seq<SpecOutDatagram>>,
+    /// Every packet processed (`SpecConn::rx_log`), written by `on_datagram_b` only.
+    #[allow(dead_code)]
+    rx_log: Ghost<Seq<RxPkt>>,
     /// The frames the latest `poll_transmit` took from `Streams::poll_frames` (P8).
     #[allow(dead_code)]
     polled: Ghost<Seq<SpecFrame>>,
@@ -440,6 +447,39 @@ impl Connection {
             PacketKind::Initial => pns_of(self.rs.store(PacketKind::Initial)),
             PacketKind::Handshake => pns_of(self.rs.store(PacketKind::Handshake)),
             PacketKind::OneRtt => pns_of(self.rs.store(PacketKind::OneRtt)),
+        }
+    }
+
+    /// Space `k` can number no packet more: its numbers are used up (`pn_end`), or four bytes no longer tell the next one
+    /// from those the peer has not acknowledged (§17.1).
+    #[verifier::opaque]
+    pub open spec fn no_pn(&self, k: PacketKind) -> bool {
+        self.sent(k).next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), 4)
+    }
+
+    /// Some space in use can number no packet more.
+    pub open spec fn no_pn_left(&self) -> bool {
+        exists|k: PacketKind| #[trigger] self.tx_live(k) && self.no_pn(k)
+    }
+
+    /// Some space in use, in `o` or by the end of the call (which may open the 1-RTT one, conn/half_rtt.rs), could
+    /// number no packet more in `o`.
+    pub open spec fn no_pn_for(&self, o: Connection) -> bool {
+        exists|k: PacketKind| (o.tx_live(k) || self.tx_live(k)) && #[trigger] o.no_pn(k)
+    }
+
+    /// The spaces took no packet number since `o`.
+    pub open spec fn tx_pns_same(&self, o: Connection) -> bool {
+        forall|k: PacketKind| #[trigger] self.sent(k).next_pn_spec() == o.sent(k).next_pn_spec()
+    }
+
+    /// `self` after `poll_transmit` on the open connection `o`, `sent` if it returned a datagram: open, with packet
+    /// numbers taken only for a datagram, or closed because none is left.
+    pub open spec fn send_ends(&self, o: Connection, sent: bool) -> bool {
+        if self.phase_spec() is Open {
+            sent || self.tx_pns_same(o)
+        } else {
+            !sent && self.phase_spec() is Closed && self.no_pn_for(o)
         }
     }
 
@@ -2241,6 +2281,8 @@ impl Connection {
         &&& r matches Some(d) ==> path_expanded(d@, old.budget_at(d@.path))
         // P14.
         &&& r matches Some(d) ==> new.dcid_unshared(d@)
+        // MC-18: a connection with nothing to send stays open, but for want of a packet number.
+        &&& old.phase_spec() is Open ==> new.send_ends(old, r is Some)
         // §12.3; below 1-RTT the end is the AEAD's confidentiality limit (RFC 9001 §6.6, `pn_end`).
         &&& old.phase_spec() is Open ==> forall|k: PacketKind|
             #[trigger] old.live(k) && old.sent(k).next_pn_spec() == pn_end(k) ==> r is None

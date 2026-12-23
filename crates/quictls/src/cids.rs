@@ -515,6 +515,7 @@ pub proof fn lemma_issues_goaway(old: SpecQuicServer, new: SpecQuicServer, ev: S
         drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
+        conn_close_kept(old.h3s.conn, new.h3s.conn),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
     reveal(h3s_step_shutdown);
@@ -530,6 +531,7 @@ pub proof fn lemma_issues_end(old: SpecQuicServer, new: SpecQuicServer, now: u64
         drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
+        conn_close_kept(old.h3s.conn, new.h3s.conn),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());

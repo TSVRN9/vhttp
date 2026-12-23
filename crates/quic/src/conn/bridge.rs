@@ -31,6 +31,7 @@ impl Connection {
             streams: SpecStreams { streams: self.streams, dead: self.dead, events: self.events@ },
             cids: SpecCids { local_cids: self.local_cids, peer_cids: self.peer_cids, cid_updates: self.cid_updates@, tokens_registered: self.tokens_registered@, issued_g: self.issued_g@, add_mark: self.add_mark@, od_add: self.od_add@, routed_g: self.routed_g@, dirty_g: self.dirty_g@ },
             out_log: self.out_log@,
+            rx_log: self.rx_log@,
             polled: self.polled@,
             tls_out: self.tls_out@,
             rs: Some(self.rs.view()),
@@ -1330,6 +1331,56 @@ pub(super) proof fn lemma_bridge_n_path_frames()
     }
 }
 
+/// `v_sent` is `sent` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_sent()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_sent(k)] #![trigger cn.sent(k)] cn.view_spec().v_sent(k) == cn.sent(k),
+{
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_sent(k)] #![trigger cn.sent(k)] cn.view_spec().v_sent(k) == cn.sent(k) by {
+        lemma_unfold_v_sent(cn.view_spec(), k);
+    }
+}
+
+/// `v_no_pn` is `no_pn` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_no_pn()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_no_pn(k)] #![trigger cn.no_pn(k)] cn.view_spec().v_no_pn(k) == cn.no_pn(k),
+{
+    lemma_bridge_sent();
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_no_pn(k)] #![trigger cn.no_pn(k)] cn.view_spec().v_no_pn(k) == cn.no_pn(k) by {
+        reveal(Connection::no_pn);
+        lemma_unfold_v_no_pn(cn.view_spec(), k);
+    }
+}
+
+/// `v_tx_live` is `tx_live` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_tx_live()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_tx_live(k)] #![trigger cn.tx_live(k)] cn.view_spec().v_tx_live(k) == cn.tx_live(k),
+{
+    lemma_bridge_tx_open();
+    lemma_bridge_live();
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_tx_live(k)] #![trigger cn.tx_live(k)] cn.view_spec().v_tx_live(k) == cn.tx_live(k) by {
+        lemma_unfold_v_tx_live(cn.view_spec(), k);
+    }
+}
+
+/// `v_no_pn_for` is `no_pn_for` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_no_pn_for()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_no_pn_for(o.view_spec())] #![trigger cn.no_pn_for(o)] cn.view_spec().v_no_pn_for(o.view_spec()) == cn.no_pn_for(o),
+{
+    lemma_bridge_tx_live();
+    lemma_bridge_no_pn();
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_no_pn_for(o.view_spec())] #![trigger cn.no_pn_for(o)] cn.view_spec().v_no_pn_for(o.view_spec()) == cn.no_pn_for(o) by {
+        lemma_unfold_v_no_pn_for(cn.view_spec(), o.view_spec());
+    }
+}
+
 /// `v_owed_clear` is `owed_clear` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_owed_clear()
@@ -1431,17 +1482,6 @@ pub(super) proof fn lemma_bridge_polled()
 {
     assert forall|cn: Connection| #![trigger cn.view_spec().v_polled()] #![trigger cn.polled()] cn.view_spec().v_polled() == cn.polled() by {
         lemma_unfold_v_polled(cn.view_spec());
-    }
-}
-
-/// `v_sent` is `sent` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_sent()
-    ensures
-        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_sent(k)] #![trigger cn.sent(k)] cn.view_spec().v_sent(k) == cn.sent(k),
-{
-    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_sent(k)] #![trigger cn.sent(k)] cn.view_spec().v_sent(k) == cn.sent(k) by {
-        lemma_unfold_v_sent(cn.view_spec(), k);
     }
 }
 
@@ -1612,6 +1652,32 @@ pub(super) proof fn lemma_bridge_same_dcid()
     }
 }
 
+/// `v_tx_pns_same` is `tx_pns_same` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_tx_pns_same()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_tx_pns_same(o.view_spec())] #![trigger cn.tx_pns_same(o)] cn.view_spec().v_tx_pns_same(o.view_spec()) == cn.tx_pns_same(o),
+{
+    lemma_bridge_sent();
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_tx_pns_same(o.view_spec())] #![trigger cn.tx_pns_same(o)] cn.view_spec().v_tx_pns_same(o.view_spec()) == cn.tx_pns_same(o) by {
+        lemma_unfold_v_tx_pns_same(cn.view_spec(), o.view_spec());
+    }
+}
+
+/// `v_send_ends` is `send_ends` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_send_ends()
+    ensures
+        forall|cn: Connection, o: Connection, sent: bool| #![trigger cn.view_spec().v_send_ends(o.view_spec(), sent)] #![trigger cn.send_ends(o, sent)] cn.view_spec().v_send_ends(o.view_spec(), sent) == cn.send_ends(o, sent),
+{
+    lemma_bridge_phase_spec();
+    lemma_bridge_tx_pns_same();
+    lemma_bridge_no_pn_for();
+    assert forall|cn: Connection, o: Connection, sent: bool| #![trigger cn.view_spec().v_send_ends(o.view_spec(), sent)] #![trigger cn.send_ends(o, sent)] cn.view_spec().v_send_ends(o.view_spec(), sent) == cn.send_ends(o, sent) by {
+        lemma_unfold_v_send_ends(cn.view_spec(), o.view_spec(), sent);
+    }
+}
+
 /// `v_send_room_spec` is `send_room_spec` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_send_room_spec()
@@ -1738,19 +1804,6 @@ pub(super) proof fn lemma_bridge_tp_by()
     }
 }
 
-/// `v_tx_live` is `tx_live` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_tx_live()
-    ensures
-        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_tx_live(k)] #![trigger cn.tx_live(k)] cn.view_spec().v_tx_live(k) == cn.tx_live(k),
-{
-    lemma_bridge_tx_open();
-    lemma_bridge_live();
-    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_tx_live(k)] #![trigger cn.tx_live(k)] cn.view_spec().v_tx_live(k) == cn.tx_live(k) by {
-        lemma_unfold_v_tx_live(cn.view_spec(), k);
-    }
-}
-
 /// `v_transmit_ok` is `transmit_ok` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_transmit_ok()
@@ -1790,6 +1843,7 @@ pub(super) proof fn lemma_step_accept(first: &PlainPacket, datagram_len: usize, 
         conn_accept_chals(match r { Some(c) => Some(c.view_spec()), None => None }),
         conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
         conn_accept_ld(match r { Some(c) => Some(c.view_spec()), None => None }, path, now),
+        conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }),
         crate::api_spec::crypto_log::hs_fresh(match r { Some(c) => Some(c.view_spec()), None => None }),
     ensures
         conn_step_accept(first@, datagram_len, path, now, rand@, *local_tp, match r { Some(c) => Some(c.view_spec()), None => None }),
@@ -1820,7 +1874,7 @@ pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r:
         frame_backlog_step(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
-        conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_judges_kept(old.view_spec(), new.view_spec()),
         h3s_events_load(ev_pushed(old.view_spec().streams.events, new.view_spec().streams.events)) <= crate::conn::B_PUMP as nat + 1,
         conn_rec_step(old.view_spec(), new.view_spec()),
         conn_ld_pumped(old.view_spec(), new.view_spec()),
@@ -1857,7 +1911,7 @@ pub(super) proof fn lemma_step_close(old: Connection, new: Connection, code: u64
         frame_close(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
-        conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_judges_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
@@ -2010,6 +2064,12 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         conn_chals_drawn(old.view_spec(), new.view_spec(), rand@),
         conn_moved_asked(old.view_spec(), new.view_spec()),
         crate::api_spec::crypto_log::hs_moved_by(old.view_spec(), new.view_spec(), crate::protect::plains_view(packets@)),
+        crate::conn::conn_close_refused(old.view_spec(), new.view_spec(), crate::protect::plains_view(packets@), crate::conn::error_code_v(crate::protect::error_view(error))),
+        crate::conn::conn_error_ends(new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
+        crate::conn::conn_frames_judged(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
+        crate::rfc_conn::conn_rx_logged(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
+        crate::rfc_conn::conn_frames_lawful(old.view_spec(), new.view_spec(), crate::conn::error_code_v(crate::protect::error_view(error))),
+        crate::rfc_conn::conn_ends_last(old.view_spec(), new.view_spec()),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),
@@ -2038,7 +2098,7 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
         frame_on_handshake_complete(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
-        conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_judges_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_ld_completed(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
@@ -2068,7 +2128,7 @@ pub(super) proof fn lemma_step_on_peer_params(old: Connection, new: Connection, 
         frame_on_peer_params(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
-        conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_judges_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
@@ -2097,7 +2157,7 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
         frame_on_reset_candidate(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
-        conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_judges_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
@@ -2122,6 +2182,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
         frame_on_timeout(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
+        conn_judges_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_ld_timed(old.view_spec(), new.view_spec()),
         conn_ended_less(old.view_spec(), new.view_spec()),
@@ -2149,7 +2210,7 @@ pub(super) proof fn lemma_step_on_tls_alert(old: Connection, new: Connection, al
         frame_on_tls_alert(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
-        conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_judges_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
@@ -2215,6 +2276,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_hist_sent(old.view_spec(), new.view_spec(), ISet::empty(), None, frame_set(new.view_spec().v_polled())),
         frames_held(new.view_spec().v_streams_view(), new.view_spec().v_polled()),
+        conn_credits_sent(old.view_spec(), new.view_spec()),
         conn_ld_sent(old.view_spec(), new.view_spec()),
         conn_tx_ended(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
@@ -2240,6 +2302,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_challenges_recorded();
     lemma_bridge_budget_at();
     lemma_bridge_dcid_unshared();
+    lemma_bridge_send_ends();
     lemma_bridge_live();
     lemma_bridge_sent();
     lemma_bridge_timers_later();
@@ -2265,7 +2328,7 @@ pub(super) proof fn lemma_step_stream_release(old: Connection, new: Connection, 
         Connection::stream_release_ensures(old, new, id),
         frame_stream_release(old.view_spec(), new.view_spec()),
         conn_release_step(old.view_spec(), new.view_spec(), id),
-        conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_judges_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
@@ -2285,7 +2348,7 @@ pub(super) proof fn lemma_step_stream_reset(old: Connection, new: Connection, id
         frame_stream_reset(old.view_spec(), new.view_spec()),
         conn_peer_step_by(old.view_spec(), new.view_spec(), None, Some(id)),
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
-        conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_judges_kept(old.view_spec(), new.view_spec()),
         conn_reset_queued(old.view_spec(), new.view_spec(), id, code),
         conn_reset_recorded(old.view_spec(), new.view_spec(), id, code),
         conn_rec_kept(old.view_spec(), new.view_spec()),
@@ -2307,7 +2370,7 @@ pub(super) proof fn lemma_step_stream_stop_sending(old: Connection, new: Connect
         frame_stream_stop_sending(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_hist_by(old.view_spec(), new.view_spec(), ISet::empty(), None, ISet::empty(), Some(id)),
-        conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_judges_kept(old.view_spec(), new.view_spec()),
         conn_stop_recorded(old.view_spec(), new.view_spec(), id, code),
         conn_stop_queued(old.view_spec(), new.view_spec(), id, code),
         conn_stop_kept(old.view_spec(), new.view_spec(), id),
@@ -2331,7 +2394,7 @@ pub(super) proof fn lemma_step_stream_write(old: Connection, new: Connection, id
         conn_peer_step_by(old.view_spec(), new.view_spec(), write_fin(id, data@.len(), fin, r), None),
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), write_of(id, data@, r)),
         write_open(old.view_spec().streams.streams, id, data@.len(), fin, r),
-        conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_judges_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
