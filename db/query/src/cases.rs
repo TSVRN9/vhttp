@@ -69,6 +69,8 @@ pub proof fn lemma_sem_upsert(src: SStmt, on: SOn, args: SArgs, db: SDb)
 }
 
 pub proof fn lemma_sem_update(n: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, db: SDb)
+    requires
+        !any_waits(args.subs),
     ensures
         sem_one(SStmt::Update { table: n, sets, wher }, args, db) == if !db.dom().contains(n) {
             Err(SqlErr::NoSuchTable)
@@ -88,7 +90,31 @@ pub proof fn lemma_sem_update(n: Name, sets: Seq<SSetItem>, wher: Option<SExpr>,
     hide(with_rows);
 }
 
+/// The UPDATE, or without `sets` the DELETE.
+pub open spec fn change_stmt(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>) -> SStmt {
+    match sets {
+        Some(sets) => SStmt::Update { table: n, sets, wher },
+        None => SStmt::Delete { table: n, wher },
+    }
+}
+
+pub proof fn lemma_sem_each(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, db: SDb)
+    requires
+        any_waits(args.subs),
+    ensures
+        sem_one(change_stmt(n, sets, wher), args, db) == out_count(checked(each_sem(n, sets, wher, args, db))),
+{
+    hide(make_schema);
+    hide(insert_all);
+    hide(comp_rows);
+    hide(bind_update);
+    hide(collect);
+    hide(with_rows);
+}
+
 pub proof fn lemma_sem_delete(n: Name, wher: Option<SExpr>, args: SArgs, db: SDb)
+    requires
+        !any_waits(args.subs),
     ensures
         sem_one(SStmt::Delete { table: n, wher }, args, db) == if !db.dom().contains(n) {
             Err(SqlErr::NoSuchTable)
@@ -126,6 +152,92 @@ pub proof fn lemma_sem_select(q: SComp, args: SArgs, db: SDb)
     hide(bind_cond);
     hide(collect);
     hide(with_rows);
+}
+
+pub proof fn lemma_touched_put(s: SStmt, args: SArgs, db: SDb)
+    requires
+        s is Insert || s is InsertSelect,
+    ensures
+        touched(s, args, db) == proposed(s, args, db),
+{
+    hide(bind_cond);
+    hide(bind_update);
+    hide(collect);
+    reveal(touched);
+}
+
+pub proof fn lemma_touched_upsert(src: SStmt, on: SOn, args: SArgs, db: SDb)
+    ensures
+        ({
+            let n = into_table(src);
+            touched(SStmt::Upsert { src: Box::new(src), on }, args, db) == match bind_on(db[n], n, on, args) {
+                Err(e) => Err(e),
+                Ok(cs) => match proposed(src, args, db) {
+                    Err(e) => Err(e),
+                    Ok(new) => match up_all(db[n], n, new, on.act, cs, args) {
+                        Err(e) => Err(e),
+                        Ok(_) => Ok(up_wrote(db[n], n, new, on.act, cs, args)),
+                    },
+                },
+            }
+        }),
+{
+    hide(bind_cond);
+    hide(bind_update);
+    hide(collect);
+    reveal(touched);
+}
+
+pub proof fn lemma_touched_update(n: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, db: SDb)
+    requires
+        !any_waits(args.subs),
+    ensures
+        touched(SStmt::Update { table: n, sets, wher }, args, db) == match bind_update(db[n], n, sets, wher, args) {
+            Err(e) => Err(e),
+            Ok((pred, out)) => collect(SStage { pred, out, cap: None }, db[n].rows),
+        },
+{
+    hide(bind_cond);
+    hide(bind_update);
+    hide(collect);
+    reveal(touched);
+}
+
+pub proof fn lemma_touched_delete(n: Name, wher: Option<SExpr>, args: SArgs, db: SDb)
+    requires
+        !any_waits(args.subs),
+    ensures
+        touched(SStmt::Delete { table: n, wher }, args, db) == match bind_cond(
+            wher,
+            Cx { scope: scope_of(n, db[n].schema.cols), args, group: None, cols: Seq::empty() },
+            Seq::empty(),
+        ) {
+            Err(e) => Err(e),
+            Ok(w) => match collect(SStage { pred: w.e, out: Seq::empty(), cap: None }, db[n].rows) {
+                Err(e) => Err(e),
+                Ok(_) => Ok(db[n].rows.filter(|r: SRow| is_hit(w.e, r))),
+            },
+        },
+{
+    hide(bind_cond);
+    hide(bind_update);
+    hide(collect);
+    reveal(touched);
+}
+
+pub proof fn lemma_touched_each(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, db: SDb)
+    requires
+        any_waits(args.subs),
+    ensures
+        touched(change_stmt(n, sets, wher), args, db) == match each_changes(db[n], n, sets, wher, args, db) {
+            Err(e) => Err(e),
+            Ok((new, gone)) => Ok(if sets is Some { new } else { gone }),
+        },
+{
+    hide(bind_cond);
+    hide(bind_update);
+    hide(collect);
+    reveal(touched);
 }
 
 pub proof fn lemma_sem_txn(args: SArgs, db: SDb)

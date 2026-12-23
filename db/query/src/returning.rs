@@ -9,6 +9,7 @@ use crate::change::*;
 #[cfg(verus_only)]
 use crate::cost::*;
 use crate::dml::*;
+use crate::each::*;
 #[cfg(verus_only)]
 use crate::entries::*;
 use crate::eval::*;
@@ -17,7 +18,6 @@ use crate::exec::*;
 use crate::layout::*;
 use crate::map::*;
 use crate::meter::*;
-#[cfg(verus_only)]
 use crate::nest::*;
 use crate::pile::*;
 use crate::query::*;
@@ -30,6 +30,8 @@ use crate::sem::*;
 use crate::sort::*;
 use crate::stage::*;
 use crate::store::*;
+#[cfg(verus_only)]
+use crate::sub::*;
 use crate::upsert::*;
 use crate::val::*;
 use crate::values::*;
@@ -54,10 +56,6 @@ pub open spec fn with_answer(r: Res<(SDb, SOut)>, ns: Seq<Name>, out: Seq<SRow>)
         Err(e) => Err(e),
         Ok((d, _)) => Ok((d, SOut::Returned(ns, out))),
     }
-}
-
-pub open spec fn no_more(a: Cost, b: Cost) -> bool {
-    a.reads <= b.reads && a.writes <= b.writes && a.cmps <= b.cmps && a.peak <= b.peak
 }
 
 /// Every row is given back.
@@ -157,6 +155,7 @@ proof fn lemma_insert_known(s: SStmt, args: SArgs, db: SDb)
 {
     hide(sem_one);
     hide(insert_all);
+    lemma_touched_put(s, args, db);
     reveal(proposed);
     reveal(proposed_cost);
     match s {
@@ -187,7 +186,6 @@ proof fn lemma_no_rows(b0: Work, b1: Work, s: SStmt, args: SArgs, db: SDb, ok: b
     ensures
         spent(b0, b1, returning_cost(s, args, db), 0, ok),
 {
-    hide(touched);
     hide(insert_cost);
     hide(checked);
     hide(inserted);
@@ -229,7 +227,6 @@ proof fn lemma_not_given(b0: Work, b1: Work, b2: Work, s: SStmt, args: SArgs, db
         b2.held >= n,
         spent(b0, Work { held: (b2.held - n) as nat, ..b2 }, returning_cost(s, args, db), 0, true),
 {
-    hide(touched);
     hide(insert_cost);
     hide(checked);
     hide(inserted);
@@ -248,7 +245,6 @@ proof fn lemma_insert_touches(s: SStmt, args: SArgs, db: SDb)
         touched(s, args, db) == proposed(s, args, db),
         proposed(s, args, db) matches Err(e) ==> sem_one(s, args, db) == Err::<(SDb, SOut), SqlErr>(e),
 {
-    hide(touched);
     hide(checked);
     hide(inserted);
     hide(sem_one);
@@ -292,7 +288,6 @@ fn back_put<M: OrderedMap>(
         ran(*old(m), *final(m), db, once_bound(s, st, names(ns@), args, db), r),
         paid(b0, final(m).work(), returning_cost(s, args, db), r),
 {
-    hide(touched);
     hide(schema_wf);
     hide(table_wf);
     hide(insert_cost);
@@ -341,7 +336,6 @@ fn back_insert<M: OrderedMap>(
         ran(*old(m), *final(m), db, once_bound(q@, st@, names(ns@), args@, db), r),
         paid(b0, final(m).work(), returning_cost(q@, args@, db), r),
 {
-    hide(touched);
     hide(schema_wf);
     hide(bind_update);
     hide(sem_one);
@@ -413,6 +407,7 @@ proof fn lemma_upsert_known(src: SStmt, on: SOn, args: SArgs, db: SDb)
     hide(sem_one);
     hide(checked);
     let n = into_table(src);
+    lemma_touched_upsert(src, on, args, db);
     lemma_sem_upsert(src, on, args, db);
     lemma_cost_upsert(src, on, args, db);
     lemma_not_bound(src, on, args, db);
@@ -450,7 +445,6 @@ fn back_upsert<M: OrderedMap>(
 {
     hide(sem_one);
     hide(collect);
-    hide(touched);
     hide(schema_wf);
     hide(table_wf);
     let ghost sv = src@;
@@ -481,6 +475,7 @@ fn back_upsert<M: OrderedMap>(
 /// What an UPDATE does and costs, once it is bound.
 proof fn lemma_update_known(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, db: SDb)
     requires
+        !any_waits(args.subs),
         db.dom().contains(table),
     ensures
         ({
@@ -501,6 +496,7 @@ proof fn lemma_update_known(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr
     hide(bind_update);
     hide(collect);
     hide(update_cost);
+    lemma_touched_update(table, sets, wher, args, db);
     lemma_sem_update(table, sets, wher, args, db);
     lemma_cost_update(table, sets, wher, args, db);
     reveal(update_ends);
@@ -509,6 +505,7 @@ proof fn lemma_update_known(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr
 
 proof fn lemma_delete_known(table: Name, wher: Option<SExpr>, args: SArgs, db: SDb)
     requires
+        !any_waits(args.subs),
         db.dom().contains(table),
     ensures
         ({
@@ -533,6 +530,7 @@ proof fn lemma_delete_known(table: Name, wher: Option<SExpr>, args: SArgs, db: S
     hide(collect);
     hide(delete_cost);
     let t = db[table];
+    lemma_touched_delete(table, wher, args, db);
     lemma_sem_delete(table, wher, args, db);
     lemma_cost_delete(table, wher, args, db);
     if let Ok(w) = bind_cond(wher, Cx { scope: scope_of(table, t.schema.cols), args, group: None, cols: Seq::empty() }, Seq::empty()) {
@@ -576,7 +574,6 @@ proof fn lemma_back_costs(b0: Work, b2: Work, s: SStmt, args: SArgs, db: SDb, c:
     ensures
         spent(b0, b2, returning_cost(s, args, db), 0, ok),
 {
-    hide(touched);
     reveal(returning_cost);
 }
 
@@ -594,7 +591,6 @@ proof fn lemma_none_back(b0: Work, b2: Work, b3: Work, s: SStmt, args: SArgs, db
     ensures
         spent(b0, Work { held: b0.held, ..b3 }, returning_cost(s, args, db), 0, true),
 {
-    hide(touched);
     reveal(returning_cost);
 }
 
@@ -636,7 +632,6 @@ fn back_update<M: OrderedMap>(
     hide(checked);
     hide(updated);
     hide(sem_one);
-    hide(touched);
     hide(schema_wf);
     hide(update_cost);
     hide(collect_cost);
@@ -730,7 +725,6 @@ fn delete_back<M: OrderedMap>(
     hide(checked);
     hide(deleted);
     hide(sem_one);
-    hide(touched);
     hide(schema_wf);
     hide(collect_cost);
     hide(given);
@@ -786,7 +780,6 @@ fn back_delete<M: OrderedMap>(
     hide(checked);
     hide(deleted);
     hide(sem_one);
-    hide(touched);
     hide(schema_wf);
     hide(delete_cost);
     hide(update_cost);
@@ -837,6 +830,130 @@ fn back_delete<M: OrderedMap>(
     delete_back(m, table, tabs, new, old, back, ns, Ghost(p), Ghost(s), Ghost(st@), Ghost(args), Ghost(b0), Ghost(db))
 }
 
+/// What an UPDATE or DELETE with a subquery that waits does and costs, with the rows that change.
+proof fn lemma_each_touched(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, db: SDb)
+    requires
+        db.dom().contains(n),
+        any_waits(args.subs),
+    ensures
+        ({
+            let s = change_stmt(n, sets, wher);
+            let t = db[n];
+            let c = found_cost(t, n, sets, wher, args, db);
+            &&& cost_one(s, args, db) == after(1, each_ends(n, sets, wher, args, db))
+            &&& match each_changes(t, n, sets, wher, args, db) {
+                Err(e) => touched(s, args, db) == Err::<Seq<SRow>, SqlErr>(e) && each_ends(n, sets, wher, args, db) == c,
+                Ok((new, gone)) => {
+                    &&& touched(s, args, db) == Ok::<Seq<SRow>, SqlErr>(if sets is Some { new } else { gone })
+                    &&& sem_one(s, args, db) == out_count(checked(swapped_rows(db, n, gone, if sets is Some { new } else { Seq::empty() })))
+                    &&& each_ends(n, sets, wher, args, db) == swap_ends(c, db, n, new, gone, sets is Some, looks(t, n, sets, wher, args, db))
+                    &&& no_more(read_all(c, gone.len()), each_ends(n, sets, wher, args, db))
+                },
+            }
+        }),
+{
+    hide(sem_one);
+    lemma_touched_each(n, sets, wher, args, db);
+    lemma_sem_each(n, sets, wher, args, db);
+    lemma_cost_each(n, sets, wher, args, db);
+    lemma_each_known(n, sets, wher, args, db);
+}
+
+/// UPDATE or DELETE with a subquery that waits: the new rows, or those that go, are given back.
+#[verifier::spinoff_prover]
+fn back_each<M: OrderedMap>(
+    m: &mut Meter<M>,
+    table: &Vec<u8>,
+    sc: Schema,
+    sets: Option<&Vec<SetItem>>,
+    wher: &Option<PExpr>,
+    st: &Stage,
+    ns: Vec<Vec<u8>>,
+    args: Args,
+    Ghost(b0): Ghost<Work>,
+    Ghost(db): Ghost<SDb>,
+) -> (r: Result<Out, DbErr<M::Error>>)
+    requires
+        any_waits(args@.subs),
+        st@.pred == always(),
+        st@.cap is None,
+        ready(*old(m), db),
+        tied(db),
+        at_table(db, table@, sc@, head(true, table@)),
+        old(m).work() == (Work { reads: b0.reads + 1, ..b0 }),
+    ensures
+        final(m).base() == old(m).base(),
+        ran(*old(m), *final(m), db, once_bound(change_stmt(table@, osets(sets), oev(*wher)), st@, names(ns@), args@, db), r),
+        paid(b0, final(m).work(), returning_cost(change_stmt(table@, osets(sets), oev(*wher)), args@, db), r),
+{
+    hide(sem_one);
+    hide(collect);
+    hide(schema_wf);
+    let ghost m0 = *m;
+    let ghost n = table@;
+    let ghost w = oev(*wher);
+    let ghost s = change_stmt(n, osets(sets), w);
+    let ghost b1 = m.work();
+    let ghost c = found_cost(db[n], n, osets(sets), w, args@, db);
+    let ghost d = each_ends(n, osets(sets), w, args@, db);
+    proof {
+        lemma_each_touched(n, osets(sets), w, args@, db);
+    }
+    let r = changes_exec(m, table, &sc, sets, wher, args, Ghost(db));
+    let ghost b2 = m.work();
+    let (new, gone, look) = match r {
+        Ok(x) => x,
+        Err(e) => {
+            proof {
+                assert(no_more(c, d));
+                lemma_back_costs(b0, b2, s, args@, db, c, d, e is Sql);
+            }
+            return Err(e);
+        },
+    };
+    let ghost k = new@.len();
+    proof {
+        assert(k == gone@.len()) by {
+            reveal(swap_ok);
+            assert(rows(new@).len() == k);
+        }
+        assert(rows(gone@).len() == gone@.len());
+    }
+    let update = sets.is_some();
+    let ghost src = if update { rows(new@) } else { rows(gone@) };
+    let back = match collect_exec(
+        m,
+        st,
+        if update {
+            new.all()
+        } else {
+            gone.all()
+        },
+    ) {
+        Err(e) => {
+            let ghost b3 = m.work();
+            m.give(gone.free());
+            m.give(new.free());
+            proof {
+                lemma_none_back(b0, b2, b3, s, args@, db, read_all(c, k), d, k);
+            }
+            return Err(DbErr::Sql(e));
+        },
+        Ok(x) => x,
+    };
+    proof {
+        lemma_every(st@.out, src);
+        assert(st@ == SStage { pred: always(), out: st@.out, cap: None });
+        assert(rows(back@).len() == back@.len());
+        lemma_raised(b1, b2, m.work(), c, 2 * k, k);
+    }
+    let r = swap_exec(m, table, &sc, new, gone, update, look, Ghost(raised(b1, k)), Ghost(c), Ghost(db));
+    proof {
+        reveal(returning_cost);
+    }
+    answer(m, r, ns, back, Ghost(b0), Ghost(cost_one(s, args@, db)), Ghost(m0), Ghost(sem_one(s, args@, db)), Ghost(db))
+}
+
 /// The schema at least is read.
 proof fn lemma_one_read(s: SStmt, args: SArgs, db: SDb)
     requires
@@ -848,8 +965,16 @@ proof fn lemma_one_read(s: SStmt, args: SArgs, db: SDb)
         SStmt::Insert { table, cols, rows } => lemma_cost_insert(table, cols, rows, args, db),
         SStmt::InsertSelect { table, cols, q } => lemma_cost_insert_select(table, cols, q, args, db),
         SStmt::Upsert { src, on } => lemma_cost_upsert(*src, on, args, db),
-        SStmt::Update { table, sets, wher } => lemma_cost_update(table, sets, wher, args, db),
-        SStmt::Delete { table, wher } => lemma_cost_delete(table, wher, args, db),
+        SStmt::Update { table, sets, wher } => if any_waits(args.subs) {
+            lemma_cost_each(table, Some(sets), wher, args, db)
+        } else {
+            lemma_cost_update(table, sets, wher, args, db)
+        },
+        SStmt::Delete { table, wher } => if any_waits(args.subs) {
+            lemma_cost_each(table, None, wher, args, db)
+        } else {
+            lemma_cost_delete(table, wher, args, db)
+        },
         _ => {},
     }
 }
@@ -894,7 +1019,6 @@ fn back_bound<M: OrderedMap>(
         paid(b0, final(m).work(), returning_cost(q@, args@, db), r),
 {
     hide(sem_one);
-    hide(touched);
     hide(bind_update);
     hide(bind_cond);
     hide(collect);
@@ -905,6 +1029,9 @@ fn back_bound<M: OrderedMap>(
     }
     match q {
         Stmt::Update { table: _, sets, wher } => {
+            if any_waits_exec(args.subs) {
+                return back_each(m, table, sc, Some(sets), wher, st, ns, args, Ghost(b0), Ghost(db));
+            }
             proof {
                 lemma_update_known(table@, setsv(sets@), oev(*wher), args@, db);
             }
@@ -915,6 +1042,9 @@ fn back_bound<M: OrderedMap>(
             back_update(m, table, sc, pred, out, st, ns, Ghost(q@), Ghost(args@), Ghost(b0), Ghost(db))
         },
         Stmt::Delete { table: _, wher } => {
+            if any_waits_exec(args.subs) {
+                return back_each(m, table, sc, None, wher, st, ns, args, Ghost(b0), Ghost(db));
+            }
             proof {
                 lemma_delete_known(table@, oev(*wher), args@, db);
             }
@@ -948,7 +1078,6 @@ pub fn exec_returning<M: OrderedMap>(m: &mut Meter<M>, q: &Box<Stmt>, items: &Ve
         paid(old(m).work(), final(m).work(), returning_cost(stmtv(**q), args@, db), r),
 {
     hide(sem_one);
-    hide(touched);
     hide(collect);
     hide(bind_back);
     let ghost s = stmtv(**q);

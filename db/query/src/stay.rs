@@ -5,6 +5,7 @@ use crate::cost::*;
 use crate::exec::*;
 use crate::layout::*;
 use crate::sem::*;
+use crate::sub::*;
 use crate::ties::*;
 use crate::val::*;
 use vstd::prelude::*;
@@ -414,6 +415,24 @@ proof fn lemma_upsert_tied(src: Box<SStmt>, on: SOn, args: SArgs, db: SDb)
     }
 }
 
+proof fn lemma_each_tied(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, db: SDb)
+    requires
+        db_wf(db),
+        tied(db),
+        any_waits(args.subs),
+    ensures
+        sem_one(change_stmt(n, sets, wher), args, db) matches Ok(w) ==> tied(w.0),
+{
+    hide(sem_one);
+    hide(insert_all);
+    reveal(swapped_rows);
+    lemma_sem_each(n, sets, wher, args, db);
+    reveal(each_sem);
+    if db.dom().contains(n) {
+        lemma_tied_checked(db, n, each_sem(n, sets, wher, args, db));
+    }
+}
+
 proof fn lemma_update_tied(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, db: SDb)
     requires
         db_wf(db),
@@ -421,6 +440,10 @@ proof fn lemma_update_tied(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>
     ensures
         sem_one(SStmt::Update { table, sets, wher }, args, db) matches Ok(w) ==> tied(w.0),
 {
+    if any_waits(args.subs) {
+        lemma_each_tied(table, Some(sets), wher, args, db);
+        return;
+    }
     lemma_sem_update(table, sets, wher, args, db);
     if db.dom().contains(table) {
         if let Ok((pred, out)) = bind_update(db[table], table, sets, wher, args) {
@@ -436,6 +459,10 @@ proof fn lemma_delete_tied(table: Name, wher: Option<SExpr>, args: SArgs, db: SD
     ensures
         sem_one(SStmt::Delete { table, wher }, args, db) matches Ok(w) ==> tied(w.0),
 {
+    if any_waits(args.subs) {
+        lemma_each_tied(table, None, wher, args, db);
+        return;
+    }
     lemma_sem_delete(table, wher, args, db);
     if db.dom().contains(table) {
         let cx = Cx { scope: scope_of(table, db[table].schema.cols), args, group: None, cols: Seq::empty() };

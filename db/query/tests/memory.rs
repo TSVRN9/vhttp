@@ -22,12 +22,16 @@ const LISTED: [(&str, &str, &str); 10] = [
 ];
 
 /// Places where a `Vec` is made without its type on the line: the file and what the line starts with.
-const UNTYPED: [(&str, &str, &str); 11] = [
+const UNTYPED: [(&str, &str, &str); 15] = [
     ("pile.rs", "", "the pile itself"),
     ("refmap.rs", "", "a map for the tests"),
     ("bind.rs", "let r = From { tables: Vec::new()", "the tables of FROM"),
     ("bind.rs", "let mut l = OutList {", "the SELECT list"),
     ("query.rs", "Ending { group: None, last: Stage {", "the SELECT list"),
+    ("each.rs", "steps: Vec::new(),", "no other table"),
+    ("each.rs", "desc: Vec::new(),", "no ORDER BY"),
+    ("each.rs", "tys: Vec::new(),", "no types: nobody asks"),
+    ("each.rs", "names: Vec::new(),", "the same"),
     ("query.rs", "let y = x.split_off(k);", "a part of one row"),
     ("cursor.rs", "let r = Cursor {", "one batch"),
     ("ixscan.rs", "Ok(Vec::new())", "the bytes of an entry"),

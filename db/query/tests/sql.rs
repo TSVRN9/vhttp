@@ -567,7 +567,6 @@ fn subqueries_that_are_refused() {
     assert_eq!(db.err("SELECT id FROM t x WHERE id IN (SELECT id FROM t y WHERE y.n = x.n)"), "column");
     assert_eq!(db.err("SELECT x.id FROM t x JOIN t z ON EXISTS (SELECT * FROM t y WHERE y.n = x.n)"), "column");
     assert_eq!(db.err("SELECT n, (SELECT 1 FROM t y WHERE y.n = x.n) FROM t x GROUP BY n"), "not grouped");
-    assert_eq!(db.err("DELETE FROM t WHERE EXISTS (SELECT * FROM t y WHERE y.id = t.n)"), "column");
     assert_eq!(db.err("SELECT id FROM t WHERE EXISTS (SELECT nope FROM t)"), "column");
     // an aggregate of the query around it
     assert_eq!(db.err("SELECT (SELECT MAX(x.n) FROM t y) FROM t x"), "not grouped");
@@ -601,6 +600,25 @@ fn correlated_subqueries() {
     // two rows where a value should be, for one of the rows; another conjunct leaves that out
     assert_eq!(db.err("SELECT (SELECT id FROM u WHERE u.t = t.id) FROM t"), "count");
     assert_eq!(db.rows("SELECT (SELECT id FROM u WHERE u.t = t.id) FROM t WHERE id <> 2"), "3;null");
+}
+
+#[test]
+fn correlated_subqueries_in_changes() {
+    let mut db = Db::new(T);
+    for s in ["CREATE TABLE u (id INT PRIMARY KEY, t INT, s TEXT)", "INSERT INTO u VALUES (1, 2, 'a'), (2, 2, 'b'), (3, 1, 'c'), (4, 9, 'd')"] {
+        db.rows(s);
+    }
+    assert_eq!(db.rows("UPDATE t SET n = (SELECT COUNT(*) FROM u WHERE u.t = t.id) WHERE EXISTS (SELECT * FROM u WHERE u.t = t.id) RETURNING id, n"), "1,1;2,2");
+    assert_eq!(db.rows("SELECT * FROM t"), "1,1;2,2;3,null");
+    // keys move, and each subquery sees the table as it was
+    assert_eq!(db.err("UPDATE t SET id = id + (SELECT COUNT(*) FROM t y WHERE y.id >= t.id)"), "unique");
+    assert_eq!(db.rows("UPDATE t SET id = id + (SELECT COUNT(*) FROM t y WHERE y.id <= t.id)"), "3");
+    assert_eq!(db.rows("SELECT * FROM t"), "2,1;4,2;6,null");
+    assert_eq!(db.rows("DELETE FROM u WHERE NOT EXISTS (SELECT * FROM t WHERE t.id = u.id) RETURNING *"), "1,2,a;3,1,c");
+    assert_eq!(db.rows("DELETE FROM t WHERE 1 = (SELECT COUNT(*) FROM u WHERE u.id = t.id)"), "2");
+    assert_eq!(db.err("DELETE FROM u WHERE (SELECT id FROM t WHERE q = u.id) = 1"), "column");
+    assert_eq!(db.err("DELETE FROM x WHERE (SELECT id FROM t WHERE t.id = x.id) = 1"), "table");
+    assert_eq!(db.err("UPDATE u SET s = (SELECT n FROM t WHERE t.id = u.id)"), "type");
 }
 
 #[test]

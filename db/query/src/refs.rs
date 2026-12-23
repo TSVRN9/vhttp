@@ -1481,7 +1481,7 @@ pub fn keeps_key_exec(sc: &Schema, out: &Vec<XExpr>) -> (r: bool)
     true
 }
 
-proof fn lemma_eval_all_at(es: Seq<SRExpr>, row: SRow, k: int)
+pub proof fn lemma_eval_all_at(es: Seq<SRExpr>, row: SRow, k: int)
     requires
         eval_all(es, row) is Ok,
         0 <= k < es.len(),
@@ -1518,6 +1518,49 @@ proof fn lemma_new_of(pred: SRExpr, out: Seq<SRExpr>, rs: Seq<SRow>, r: SRow) ->
     } else {
         lemma_push_has(h, rs.last(), r);
         collect(q, rs)->Ok_0.len() - 1
+    }
+}
+
+/// The rows `gone` were replaced one by one with rows that have their keys.
+#[verifier::spinoff_prover]
+pub proof fn lemma_keys_move(sc: SSchema, rs: Seq<SRow>, base: Seq<SRow>, gone: Seq<SRow>, new: Seq<SRow>, now: Seq<SRow>)
+    requires
+        table_wf(tbl(sc, base)),
+        fresh(sc, base, gone),
+        grow(sc, base, gone) == rs,
+        new.len() == gone.len(),
+        forall|i: int| 0 <= i < new.len() ==> (#[trigger] new[i]).len() == sc.cols.len(),
+        forall|i: int| 0 <= i < new.len() ==> key_of(sc, #[trigger] new[i]) == key_of(sc, gone[i]),
+        insert_all(sc, base, new) == Ok::<Seq<SRow>, SqlErr>(now),
+    ensures
+        forall|i: int| 0 <= i < rs.len() ==> has_key(sc, now, key_of(sc, #[trigger] rs[i])),
+{
+    hide(table_wf);
+    hide(has_key);
+    hide(grow);
+    hide(fresh);
+    hide(key_of);
+    assert(new.take(0) =~= Seq::empty());
+    assert(new.skip(0) =~= new);
+    assert(fresh(sc, base, new.take(0)) && grow(sc, base, new.take(0)) == base) by {
+        reveal(fresh);
+        reveal(grow);
+    }
+    lemma_insert_all_grow(sc, base, new, 0);
+    assert forall|i: int| 0 <= i < rs.len() implies has_key(sc, now, key_of(sc, #[trigger] rs[i])) by {
+        let r = rs[i];
+        assert(rs.contains(r));
+        lemma_grow_has(sc, base, gone, r);
+        if base.contains(r) {
+            lemma_grow_has(sc, base, new, r);
+            lemma_has_key_of(sc, now, r);
+        } else {
+            let j = choose|j: int| 0 <= j < gone.len() && gone[j] == r;
+            let u = new[j];
+            assert(new.contains(u));
+            lemma_grow_has(sc, base, new, u);
+            lemma_has_key_of(sc, now, u);
+        }
     }
 }
 

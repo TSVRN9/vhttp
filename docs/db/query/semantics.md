@@ -39,7 +39,7 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | `\|\|` takes two texts; a number needs a CAST. It binds as `+` does, which nothing can show, for there is no operator that takes a text and gives a number | the types stay strict; SQLite and PostgreSQL turn the number into a text |
 | `CAST` goes from any type to any (`sem::to_text`, `to_int`, `to_bool`). A text that is no integer, or none of `true t 1 false f 0`, is `SqlErr::BadText`; spaces around are passed over. `CAST` is no keyword: `x AS type` is a pair that only it takes | PostgreSQL; SQLite makes 0 of a text that is no number |
 | `SUBSTR` counts characters from 1, and places before the first count too, so `SUBSTR(t, -1, 3)` is the first character; a length below 0 is `OutOfRange` | PostgreSQL and the standard; in SQLite a negative place counts from the end |
-| `TRIM` takes off spaces only. `REPLACE` of the empty text changes nothing | PostgreSQL and SQLite |
+| `TRIM` takes off spaces only. `REPLACE` of the empty text changes nothing, and with a NULL gives NULL | PostgreSQL; SQLite too, but there `REPLACE(x, '', NULL)` is `x` |
 | A text made by `\|\|` or `REPLACE` has at most `sem::MAX_TEXT` bytes (1 GiB, as a row in the store), else `OutOfRange` | some bound has to be there: five nested REPLACE make a text of `n` bytes into one of `n^6` |
 | Index names are the table's own, so `DROP INDEX` names the table | MySQL and SQL Server; no second name space, and a table's schema holds all about it |
 | Only `CREATE INDEX` and `DROP INDEX` look at the indexes, but for what is UNIQUE | `blind::lemma_indexes_do_not_show`: on databases with the same rows and the same UNIQUE columns, whatever other indexes they have, any other statement has the same result, errors and row order included |
@@ -156,6 +156,8 @@ nothing, and none is read but the one that ends the range. Sorting, grouping, an
   its value behind the row in a hidden column (`sub::each_rows`). It is run for the rows that FROM gives and that meet the conjuncts of WHERE
   without such a subquery (`sub::before`), so `WHERE id = 7 AND EXISTS (..)` runs it once. A name means the nearest query that has the column, to any
   depth. Types are checked with NULL in place of the row (`sub::hidden_cols`), so whether a statement is refused does not depend on the rows.
+  UPDATE and DELETE find their rows by such a SELECT (`sub::change_query`: the new values, and the row as it is) before anything is written, so a subquery
+  sees the table as it was; SQLite runs those of SET between its writes, so there one that reads the table itself sees some rows changed.
   An aggregate of which all columns are of a query around it is refused (`NotGrouped`): in the standard it is an aggregate of that query.
 - A value is NULL without a row, and an error with two (PostgreSQL; SQLite takes the first). `x IN` an empty list is FALSE even for NULL, and
   otherwise the three values of SQL (`sem::among`).
@@ -210,6 +212,7 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups, `4h` with a `(DISTINCT x)` |
 | UPDATE | `1 + scan + h + 5hk` | `4h(1 + k)` | the scan's | the scan's and `2h` |
 | DELETE | `1 + scan + hk` | `h(1 + k)` | the scan's | the scan's and `2h` |
+| UPDATE and DELETE with a subquery for each row | the SELECT of the rows in place of the scan | as above | the SELECT's | the SELECT's and `2h` |
 | RETURNING, for `r` rows changed | | | | `r` more |
 
 - **`e` is `w`** when the bounds take at most 232 bytes (`reach::lemma_reached`). Longer bounds are cut, and then the entries that agree with
@@ -250,7 +253,7 @@ which is quadratic in the number of columns (at most 1000) and tables (at most 6
 
 The most used first:
 
-1. **Correlated subqueries** in `IN`, in `ON`, over the rows of a GROUP BY, and in INSERT, UPDATE and DELETE (`NoSuchColumn`, `NotGrouped`). `x IN (SELECT
+1. **Correlated subqueries** in `IN`, in `ON`, over the rows of a GROUP BY, and in INSERT and RETURNING (`NoSuchColumn`, `NotGrouped`). `x IN (SELECT
    y ..)` can be written `EXISTS (SELECT * .. AND y = x)`. Also not one in a SELECT of a UNION that names a column of that SELECT; a UNION can itself be a
    correlated subquery.
 2. **`INTERSECT` and `EXCEPT`**.

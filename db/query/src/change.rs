@@ -13,6 +13,8 @@ use crate::schema::*;
 use crate::sem::*;
 use crate::sort::*;
 use crate::store::*;
+#[cfg(verus_only)]
+use crate::sub::*;
 use crate::uniq::*;
 use crate::val::*;
 #[cfg(verus_only)]
@@ -304,6 +306,186 @@ pub proof fn lemma_split(sc: SSchema, rs: Seq<SRow>, pred: SRExpr)
                     assert(d[i] == rs[i]);
                 }
             }
+        }
+    }
+}
+
+/// Taking out rows that are there and putting them back gives the table again.
+pub proof fn lemma_split_rows(sc: SSchema, rs: Seq<SRow>, gone: Seq<SRow>)
+    requires
+        table_wf(tbl(sc, rs)),
+        within(gone, rs),
+    ensures
+        table_wf(tbl(sc, without_rows(rs, gone))),
+        fresh(sc, without_rows(rs, gone), gone),
+        grow(sc, without_rows(rs, gone), gone) == rs,
+        rows_in(without_rows(rs, gone), rs),
+        rows_in(gone, rs),
+        forall|x: SRow| #[trigger] all_below(sc, rs, x) ==> all_below(sc, without_rows(rs, gone), x) && all_below(sc, gone, x),
+    decreases rs.len(),
+{
+    hide(table_wf);
+    hide(row_ok);
+    reveal(without_rows);
+    let base = without_rows(rs, gone);
+    lemma_within_in(gone, rs);
+    assert(rows_in(base, rs)) by {
+        assert forall|i: int| 0 <= i < base.len() implies rs.contains(#[trigger] base[i]) by {
+            rs.lemma_filter_contains_rev(|r: SRow| !gone.contains(r), base[i]);
+        }
+    }
+    if rs.len() == 0 {
+        reveal(Seq::filter);
+        assert(base =~= rs);
+        assert(gone =~= rs);
+    } else {
+        let d = rs.drop_last();
+        let l = rs.last();
+        assert(l == rs[rs.len() - 1]);
+        assert(d.push(l) =~= rs);
+        lemma_wf_part(sc, rs);
+        assert(all_below(sc, d, l));
+        assert(row_ok(sc, l)) by {
+            reveal(table_wf);
+        }
+        assert(!d.contains(l)) by {
+            if d.contains(l) {
+                let j = choose|j: int| 0 <= j < d.len() && d[j] == l;
+                assert(row_lt(key_of(sc, d[j]), key_of(sc, l)));
+                lemma_row_eq(key_of(sc, l), key_of(sc, l));
+            }
+        }
+        if gone.len() > 0 && gone.last() == l && within(gone.drop_last(), d) {
+            let g = gone.drop_last();
+            lemma_split_rows(sc, d, g);
+            assert(without_rows(d, g) == base) by {
+                assert forall|x: SRow| d.contains(x) implies g.contains(x) == #[trigger] gone.contains(x) by {
+                    if gone.contains(x) {
+                        let i = choose|i: int| 0 <= i < gone.len() && gone[i] == x;
+                        assert(i < g.len());
+                        assert(g[i] == x);
+                    }
+                    if g.contains(x) {
+                        let i = choose|i: int| 0 <= i < g.len() && g[i] == x;
+                        assert(gone[i] == x);
+                    }
+                }
+                lemma_without_same(d, g, gone);
+                assert(gone.contains(l)) by {
+                    assert(gone[gone.len() - 1] == l);
+                }
+                reveal(Seq::filter);
+            }
+            lemma_push_wf(sc, d, l);
+        } else {
+            lemma_split_rows(sc, d, gone);
+            let f = without_rows(d, gone);
+            assert(!gone.contains(l)) by {
+                lemma_within_in(gone, d);
+                if gone.contains(l) {
+                    let i = choose|i: int| 0 <= i < gone.len() && gone[i] == l;
+                    assert(d.contains(gone[i]));
+                }
+            }
+            assert(base == f.push(l)) by {
+                reveal(Seq::filter);
+            }
+            lemma_free_in(sc, f, d, l);
+            lemma_free_in(sc, gone, d, l);
+            lemma_push_wf(sc, d, l);
+            lemma_push_wf(sc, f, l);
+            lemma_grow_push(sc, f, gone, l);
+        }
+        assert forall|x: SRow| #[trigger] all_below(sc, rs, x) implies all_below(sc, base, x) && all_below(sc, gone, x) by {
+            assert forall|i: int| 0 <= i < base.len() implies row_lt(key_of(sc, #[trigger] base[i]), key_of(sc, x)) by {
+                assert(rs.contains(base[i]));
+                let j = choose|j: int| 0 <= j < rs.len() && rs[j] == base[i];
+                assert(row_lt(key_of(sc, rs[j]), key_of(sc, x)));
+            }
+            assert forall|i: int| 0 <= i < gone.len() implies row_lt(key_of(sc, #[trigger] gone[i]), key_of(sc, x)) by {
+                assert(rs.contains(gone[i]));
+                let j = choose|j: int| 0 <= j < rs.len() && rs[j] == gone[i];
+                assert(row_lt(key_of(sc, rs[j]), key_of(sc, x)));
+            }
+        }
+    }
+}
+
+proof fn lemma_without_same(rs: Seq<SRow>, a: Seq<SRow>, b: Seq<SRow>)
+    requires
+        forall|x: SRow| rs.contains(x) ==> a.contains(x) == #[trigger] b.contains(x),
+    ensures
+        without_rows(rs, a) == without_rows(rs, b),
+    decreases rs.len(),
+{
+    reveal(without_rows);
+    reveal(Seq::filter);
+    if rs.len() > 0 {
+        let d = rs.drop_last();
+        assert forall|x: SRow| d.contains(x) implies a.contains(x) == #[trigger] b.contains(x) by {
+            let i = choose|i: int| 0 <= i < d.len() && d[i] == x;
+            assert(rs[i] == x);
+        }
+        lemma_without_same(d, a, b);
+        assert(rs.contains(rs.last())) by {
+            assert(rs[rs.len() - 1] == rs.last());
+        }
+        assert(a.contains(rs.last()) == b.contains(rs.last()));
+    }
+}
+
+/// `s` is what is left of `rs` when some of its rows are left out.
+pub open spec fn within(s: Seq<SRow>, rs: Seq<SRow>) -> bool
+    decreases rs.len(),
+{
+    s.len() == 0 || rs.len() > 0 && (within(s, rs.drop_last()) || s.last() == rs.last() && within(s.drop_last(), rs.drop_last()))
+}
+
+pub proof fn lemma_within_in(s: Seq<SRow>, rs: Seq<SRow>)
+    requires
+        within(s, rs),
+    ensures
+        rows_in(s, rs),
+        s.len() <= rs.len(),
+    decreases rs.len(),
+{
+    if s.len() > 0 {
+        let d = rs.drop_last();
+        let t = if within(s, d) {
+            s
+        } else {
+            s.drop_last()
+        };
+        lemma_within_in(t, d);
+        assert forall|i: int| 0 <= i < s.len() implies rs.contains(#[trigger] s[i]) by {
+            if i < t.len() {
+                assert(d.contains(t[i]));
+                let j = choose|j: int| 0 <= j < d.len() && d[j] == t[i];
+                assert(rs[j] == s[i]);
+            } else {
+                assert(rs[rs.len() - 1] == s[i]);
+            }
+        }
+    }
+}
+
+pub proof fn lemma_within_trans(a: Seq<SRow>, b: Seq<SRow>, c: Seq<SRow>)
+    requires
+        within(a, b),
+        within(b, c),
+    ensures
+        within(a, c),
+    decreases c.len(),
+{
+    if a.len() > 0 {
+        assert(b.len() > 0);
+        let d = c.drop_last();
+        if within(b, d) {
+            lemma_within_trans(a, b, d);
+        } else if within(a, b.drop_last()) {
+            lemma_within_trans(a, b.drop_last(), d);
+        } else {
+            lemma_within_trans(a.drop_last(), b.drop_last(), d);
         }
     }
 }

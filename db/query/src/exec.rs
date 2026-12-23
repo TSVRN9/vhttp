@@ -11,6 +11,7 @@ use crate::change::*;
 #[cfg(verus_only)]
 use crate::cost::*;
 use crate::dml::*;
+use crate::each::*;
 #[cfg(verus_only)]
 use crate::entries::*;
 use crate::eval::*;
@@ -991,7 +992,7 @@ pub fn one_tab(hd: Vec<u8>, sc: Schema, Ghost(n): Ghost<Name>, Ghost(db): Ghost<
     t
 }
 
-/// Replaces the rows `gone`, which `pred` picked, by the rows `new`.
+/// Replaces the rows `gone` by the rows `new`; those of `base` stay.
 #[verifier::spinoff_prover]
 pub fn replace_rows<M: OrderedMap>(
     m: &mut Meter<M>,
@@ -999,14 +1000,16 @@ pub fn replace_rows<M: OrderedMap>(
     sc: &Schema,
     gone: &Vec<Row>,
     new: &Vec<Row>,
-    Ghost(pred): Ghost<SRExpr>,
+    Ghost(base): Ghost<Seq<SRow>>,
     Ghost(n): Ghost<Name>,
     Ghost(db): Ghost<SDb>,
 ) -> (r: Result<(), DbErr<M::Error>>)
     requires
         ready(*old(m), db),
         at_table(db, n, sc@, hd@),
-        rows(gone@) == hits(pred, db[n].rows),
+        table_wf(tbl(sc@, base)),
+        fresh(sc@, base, rows(gone@)),
+        grow(sc@, base, rows(gone@)) == db[n].rows,
         wide(gone@, sc@.cols.len()),
         wide(new@, sc@.cols.len()),
     ensures
@@ -1025,26 +1028,22 @@ pub fn replace_rows<M: OrderedMap>(
         // every search is for a clash of a new row, and ends with the entries that have its columns
         probed(old(m).asks(), final(m).asks(), n, sc@, sc@.idx.len() as int, rows(new@)),
         match r {
-            Ok(_) => insert_all(sc@, kept(pred, db[n].rows), rows(new@)) matches Ok(rs) && ready(*final(m), with_rows(db, n, rs)),
-            Err(DbErr::Sql(e)) => insert_all(sc@, kept(pred, db[n].rows), rows(new@)) == Err::<Seq<SRow>, SqlErr>(e) && ready(
+            Ok(_) => insert_all(sc@, base, rows(new@)) matches Ok(rs) && ready(*final(m), with_rows(db, n, rs)),
+            Err(DbErr::Sql(e)) => insert_all(sc@, base, rows(new@)) == Err::<Seq<SRow>, SqlErr>(e) && ready(
                 *final(m),
                 db,
             ) && final(m).view() == old(m).view(),
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(hits);
     let ghost view0 = m.view();
     let ghost e = 1 + sc@.idx.len();
     assert((gone@.len() + new@.len()) * e == gone@.len() * e + new@.len() * e) by (nonlinear_arith);
     assert(gone@.len() * e >= 0 && new@.len() * e >= 0) by (nonlinear_arith);
     let ghost g = sc@.idx.len();
     assert(gone@.len() * g >= 0 && new@.len() * g >= 0) by (nonlinear_arith);
-    let ghost rs = db[n].rows;
-    let ghost base = kept(pred, rs);
     proof {
         lemma_at_table(*m, db, n);
-        lemma_split(sc@, rs, pred);
         assert(rows(gone@).take(gone@.len() as int) =~= rows(gone@));
     }
     if let Err(e) = del_rows(m, hd, sc, gone, gone.len(), Ghost(n), Ghost(db), Ghost(base)) {
@@ -1188,7 +1187,11 @@ pub fn finish_update<M: OrderedMap>(
     let ghost b1 = Work { reads: b0.reads + 1, ..b0 };
     let ghost b2 = m.work();
     let ghost view0 = m.view();
-    let r = replace_rows(m, &tabs[0].head, &tabs[0].schema, gone.all(), new.all(), Ghost(p), Ghost(n), Ghost(db));
+    proof {
+        lemma_table_at(db, n);
+        lemma_split(sc@, db[n].rows, p);
+    }
+    let r = replace_rows(m, &tabs[0].head, &tabs[0].schema, gone.all(), new.all(), Ghost(kept(p, db[n].rows)), Ghost(n), Ghost(db));
     proof {
         lemma_update_bill(b0, b1, b2, m.work(), db[n], p, o, new@.len(), !(r matches Err(DbErr::Store(_))));
     }
@@ -1196,8 +1199,6 @@ pub fn finish_update<M: OrderedMap>(
     let r = match r {
         Ok(_) => {
             proof {
-                lemma_table_at(db, n);
-                lemma_split(sc@, db[n].rows, p);
                 if !look {
                     lemma_keys_stay(sc@, db[n].rows, p, o, insert_all(sc@, kept(p, db[n].rows), rows(new@))->Ok_0);
                 }
@@ -1249,6 +1250,9 @@ fn exec_update<M: OrderedMap>(
 {
     hide(sem_one);
     hide(bind_update);
+    if any_waits_exec(args.subs) {
+        return exec_each(m, table, Some(sets), wher, args, Ghost(db));
+    }
     let ghost n = table@;
     let ghost b0 = m.work();
     proof {
@@ -1266,38 +1270,37 @@ fn exec_update<M: OrderedMap>(
     run_update(m, table, sc, pred, out, Ghost(b0), Ghost(db))
 }
 
-/// Takes out the rows `gone`, which `pred` picked.
+/// Takes out the rows `gone`; those of `base` stay.
 #[verifier::spinoff_prover]
 pub fn remove_rows<M: OrderedMap>(
     m: &mut Meter<M>,
     hd: &Vec<u8>,
     sc: &Schema,
     gone: &Vec<Row>,
-    Ghost(pred): Ghost<SRExpr>,
+    Ghost(base): Ghost<Seq<SRow>>,
     Ghost(n): Ghost<Name>,
     Ghost(db): Ghost<SDb>,
 ) -> (r: Result<(), M::Error>)
     requires
         ready(*old(m), db),
         at_table(db, n, sc@, hd@),
-        rows(gone@) == hits(pred, db[n].rows),
+        table_wf(tbl(sc@, base)),
+        fresh(sc@, base, rows(gone@)),
+        grow(sc@, base, rows(gone@)) == db[n].rows,
         wide(gone@, sc@.cols.len()),
     ensures
         spent(old(m).work(), final(m).work(), move_cost(sc@, gone@.len()), 0, r is Ok),
         final(m).base() == old(m).base(),
         match r {
-            Ok(_) => ready(*final(m), with_rows(db, n, kept(pred, db[n].rows))),
+            Ok(_) => ready(*final(m), with_rows(db, n, base)),
             Err(_) => broken(*final(m)),
         },
 {
-    hide(hits);
-    hide(kept);
     proof {
         lemma_at_table(*m, db, n);
-        lemma_split(sc@, db[n].rows, pred);
         assert(rows(gone@).take(gone@.len() as int) =~= rows(gone@));
     }
-    del_rows(m, hd, sc, gone, gone.len(), Ghost(n), Ghost(db), Ghost(kept(pred, db[n].rows)))
+    del_rows(m, hd, sc, gone, gone.len(), Ghost(n), Ghost(db), Ghost(base))
 }
 
 /// DELETE once its condition is bound. `b0`: before the schema was read.
@@ -1400,7 +1403,11 @@ pub fn finish_delete<M: OrderedMap>(
     let ghost b1 = Work { reads: b0.reads + 1, ..b0 };
     let ghost b2 = m.work();
     let ghost view0 = m.view();
-    let r = remove_rows(m, &tabs[0].head, &tabs[0].schema, gone.all(), Ghost(p), Ghost(n), Ghost(db));
+    proof {
+        lemma_table_at(db, n);
+        lemma_split(sc@, db[n].rows, p);
+    }
+    let r = remove_rows(m, &tabs[0].head, &tabs[0].schema, gone.all(), Ghost(kept(p, db[n].rows)), Ghost(n), Ghost(db));
     proof {
         lemma_delete_bill(b0, b1, b2, m.work(), db[n], p, gone@.len(), r is Ok);
     }
@@ -1410,8 +1417,6 @@ pub fn finish_delete<M: OrderedMap>(
     let ghost b3 = m.work();
     let empty = nothing();
     proof {
-        lemma_table_at(db, n);
-        lemma_split(sc@, db[n].rows, p);
         assert(rows(empty@) =~= Seq::empty());
     }
     let r = settle(m, &tabs[0].head, &tabs[0].schema, table, &empty, gone.all(), true, Ghost(db), Ghost(kept(p, db[n].rows)));
@@ -1447,6 +1452,9 @@ fn exec_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, wher: &Option<P
 {
     hide(sem_one);
     hide(bind_cond);
+    if any_waits_exec(args.subs) {
+        return exec_each(m, table, None, wher, args, Ghost(db));
+    }
     let ghost n = table@;
     let ghost b0 = m.work();
     proof {
@@ -1760,6 +1768,10 @@ proof fn lemma_sem_update_wf(table: Name, sets: Seq<SSetItem>, wher: Option<SExp
     hide(table_wf);
     hide(insert_all);
     lemma_wf_at(db);
+    if any_waits(args.subs) {
+        lemma_each_wf(table, Some(sets), wher, args, db);
+        return;
+    }
     lemma_sem_update(table, sets, wher, args, db);
     if db.dom().contains(table) {
         let t = db[table];
@@ -1982,6 +1994,10 @@ proof fn lemma_delete_wf(table: Name, wher: Option<SExpr>, args: SArgs, db: SDb)
     hide(table_wf);
     hide(bind_cond);
     lemma_wf_at(db);
+    if any_waits(args.subs) {
+        lemma_each_wf(table, None, wher, args, db);
+        return;
+    }
     lemma_sem_delete(table, wher, args, db);
     if db.dom().contains(table) {
         let t = db[table];

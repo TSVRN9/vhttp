@@ -15,6 +15,7 @@ pub mod codec;
 pub mod cost;
 pub mod cursor;
 pub mod dml;
+pub mod each;
 pub mod entries;
 pub mod eval;
 pub mod exec;

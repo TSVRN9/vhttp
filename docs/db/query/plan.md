@@ -6,7 +6,7 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | # | piece | state |
 |---|---|---|
 | 1 | subqueries as values, in IN and in EXISTS | done |
-| 2 | correlated subqueries: a subquery that does not bind alone waits, and the query around it runs it once per row, into a hidden column | done but for IN, ON, GROUP BY rows, UPDATE, DELETE |
+| 2 | correlated subqueries: a subquery that does not bind alone waits, and the query around it runs it once per row, into a hidden column | done but for IN, ON, GROUP BY rows |
 | 3 | `INSERT .. SELECT`; `ON CONFLICT DO NOTHING` and `DO UPDATE` | done |
 | 4 | `UNION`, `UNION ALL` | done, but for correlated subqueries inside its SELECTs |
 | 5 | `SUM(DISTINCT)`, `AVG` | done |
@@ -17,7 +17,7 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | 10 | `IF [NOT] EXISTS` | done |
 | 11 | `RETURNING` | done |
 | 12 | `\|\|`, `SUBSTR`, `REPLACE`, `TRIM`, `NULLIF`, `CAST` | done |
-| 13 | correlated subqueries in UPDATE and DELETE; in IN and ON | |
+| 13 | correlated subqueries in UPDATE and DELETE: their rows come from a SELECT of the new and the old values (`each.rs`) | done; IN and ON are left |
 | 14 | errors that name the table, the column and the place in the text | |
 | 15 | `ON DELETE CASCADE` and `SET NULL` | |
 | 16 | `EXPLAIN` | |

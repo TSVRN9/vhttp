@@ -707,12 +707,17 @@ proof fn lemma_blind_touched(q: SStmt, args: SArgs, a: SDb, b: SDb)
     hide(bind_comp);
     hide(bind_update);
     reveal(proposed);
+    reveal(touched);
     let n = changed_table(q);
     let (s, t) = (a[n], b[n]);
     assert(a.dom().contains(n) <==> b.dom().contains(n));
     match q {
         SStmt::Update { table, sets, wher } => {
             lemma_blind_bind_update(s, t, table, sets, wher, args);
+            lemma_blind_changes(table, Some(sets), wher, args, a, b);
+        },
+        SStmt::Delete { table, wher } => {
+            lemma_blind_changes(table, None, wher, args, a, b);
         },
         SStmt::Insert { table, cols, rows } => {
             assert(plan_insert(s, table, cols, rows, args) == plan_insert(t, table, cols, rows, args)) by {
@@ -750,7 +755,6 @@ proof fn lemma_blind_main(q: SStmt, args: SArgs, a: SDb, b: SDb)
         alike_ends(sem_main(q, args, a), sem_main(q, args, b)),
 {
     hide(sem_one);
-    hide(touched);
     if let SStmt::Returning { stmt: main, items } = q {
         reveal(returning_sem);
         assert(a.dom().contains(changed_table(*main)) <==> b.dom().contains(changed_table(*main)));
@@ -817,6 +821,87 @@ proof fn lemma_blind_unique_cols(a: SSchema, b: SSchema, cs: Seq<usize>)
         assert(uniq_on(b.idx, x.cols));
         let j = choose|j: int| 0 <= j < b.idx.len() && (#[trigger] b.idx[j]).uniq && b.idx[j].cols == x.cols;
         assert(same_cols(cs, b.idx[j].cols));
+    }
+}
+
+proof fn lemma_blind_bind_change(s: STable, t: STable, name: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, cols: Seq<Hidden>)
+    requires
+        s.schema.cols == t.schema.cols,
+    ensures
+        bind_change(s, name, sets, wher, args, cols) == bind_change(t, name, sets, wher, args, cols),
+{
+    hide(bind_cols);
+    hide(bind_vals);
+    hide(bind_cond);
+}
+
+/// The rows that an UPDATE or DELETE with a subquery that waits changes.
+proof fn lemma_blind_changes(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+        a.dom().contains(n),
+    ensures
+        each_changes(a[n], n, sets, wher, args, a) == each_changes(b[n], n, sets, wher, args, b),
+{
+    hide(hidden_cols);
+    hide(bind_change);
+    hide(each_rows);
+    hide(first_rows);
+    hide(run_query);
+    hide(widen);
+    hide(after_widen);
+    hide(before);
+    reveal(each_changes);
+    reveal(each_bound);
+    reveal(change_query);
+    let (s, t) = (a[n], b[n]);
+    assert(s.schema.cols == t.schema.cols);
+    let sc = scope_of(n, s.schema.cols);
+    lemma_blind_hidden(args.subs, args.params, args.outer.push(level(sc, nulls(sc.len()))), sc.len(), a, b);
+    if let Ok(cols) = hidden_cols(args.subs, args.params, args.outer.push(level(sc, nulls(sc.len()))), sc.len(), a) {
+        let xs = match sets {
+            Some(s) => s,
+            None => Seq::empty(),
+        };
+        lemma_blind_bind_change(s, t, n, xs, wher, args, cols);
+    }
+    if let Ok((w, out)) = each_bound(s, n, sets, wher, args, a) {
+        let q = change_query(n, s.schema.cols.len(), w, out);
+        let f = before(q, sc.len());
+        assert(f.tables == seq![n] && f.steps.len() == 0) by {
+            reveal(before);
+        }
+        lemma_each_rows(q, sc, args, a);
+        lemma_each_rows(q, sc, args, b);
+        lemma_blind_run(f, a, b);
+        if let Ok(ws) = first_rows(f, a) {
+            lemma_blind_widen(ws, args, sc, a, b);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_each(n: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+        tied(a),
+        any_waits(args.subs),
+    ensures
+        alike_ends(sem_one(change_stmt(n, sets, wher), args, a), sem_one(change_stmt(n, sets, wher), args, b)),
+{
+    hide(sem_one);
+    hide(insert_all);
+    reveal(swapped_rows);
+    lemma_sem_each(n, sets, wher, args, a);
+    lemma_sem_each(n, sets, wher, args, b);
+    assert(a.dom().contains(n) <==> b.dom().contains(n));
+    reveal(each_sem);
+    if a.dom().contains(n) {
+        lemma_blind_changes(n, sets, wher, args, a, b);
+        if let Ok((new, gone)) = each_changes(a[n], n, sets, wher, args, a) {
+            lemma_blind_insert_all(a[n].schema, b[n].schema, without_rows(a[n].rows, gone), coming(sets, new));
+        }
+        lemma_blind_checked(each_sem(n, sets, wher, args, a), each_sem(n, sets, wher, args, b), a, b, n);
     }
 }
 
@@ -1129,6 +1214,10 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
             lemma_blind_comp_rows(s, None, args, a, b);
         },
         SStmt::Update { table, sets, wher } => {
+            if any_waits(args.subs) {
+                lemma_blind_each(table, Some(sets), wher, args, a, b);
+                return;
+            }
             lemma_sem_update(table, sets, wher, args, a);
             lemma_sem_update(table, sets, wher, args, b);
             assert(a.dom().contains(table) <==> b.dom().contains(table));
@@ -1146,6 +1235,10 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
             }
         },
         SStmt::Delete { table, wher } => {
+            if any_waits(args.subs) {
+                lemma_blind_each(table, None, wher, args, a, b);
+                return;
+            }
             lemma_sem_delete(table, wher, args, a);
             lemma_sem_delete(table, wher, args, b);
             assert(a.dom().contains(table) <==> b.dom().contains(table));

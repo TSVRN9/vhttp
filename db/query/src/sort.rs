@@ -660,7 +660,7 @@ proof fn lemma_merge_join(a: Seq<SRow>, b: Seq<SRow>, d: Seq<bool>)
 }
 
 /// Without a key all rows are equal, and stay where they are.
-proof fn lemma_sort_no_key(s: Seq<SRow>, d: Seq<bool>)
+pub proof fn lemma_sort_no_key(s: Seq<SRow>, d: Seq<bool>)
     requires
         d.len() == 0,
     ensures

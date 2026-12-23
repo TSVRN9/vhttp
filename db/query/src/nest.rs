@@ -67,7 +67,7 @@ pub fn nulls_exec(n: usize) -> (r: Row)
     r
 }
 
-fn any_waits_exec(subs: &Vec<Sub>) -> (r: bool)
+pub fn any_waits_exec(subs: &Vec<Sub>) -> (r: bool)
     ensures
         r == any_waits(subsv(subs@)),
 {
@@ -198,7 +198,7 @@ fn hidden_col_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Sub, params: &Vec<Value>
 }
 
 /// `sub::hidden_cols`, for a query with the columns `scope` in the rows `up`.
-fn hidden_exec<M: OrderedMap>(m: &mut Meter<M>, subs: &Vec<Sub>, params: &Vec<Value>, up: Option<&Outer>, scope: &Vec<ScopeCol>, Ghost(db): Ghost<SDb>) -> (r:
+pub fn hidden_exec<M: OrderedMap>(m: &mut Meter<M>, subs: &Vec<Sub>, params: &Vec<Value>, up: Option<&Outer>, scope: &Vec<ScopeCol>, Ghost(db): Ghost<SDb>) -> (r:
     Result<Vec<Hidden>, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
@@ -687,7 +687,7 @@ proof fn lemma_each_fails(q: SQuery, sc: Scope, args: SArgs, db: SDb, w0: Work, 
 
 /// `sub::each_rows`
 #[verifier::spinoff_prover]
-fn each_exec<M: OrderedMap>(m: &mut Meter<M>, x: Ready, args: Args, Ghost(db): Ghost<SDb>) -> (r: Result<
+pub fn each_exec<M: OrderedMap>(m: &mut Meter<M>, x: Ready, args: Args, Ghost(db): Ghost<SDb>) -> (r: Result<
     (Vec<Vec<u8>>, Pile<Row>),
     DbErr<M::Error>,
 >)

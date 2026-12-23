@@ -39,16 +39,16 @@ def one_value(depth):
     return f"(SELECT {num(ints, 1)} {f} ORDER BY a LIMIT 1)"
 
 
-def linked(cols, depth):
+def linked(cols, depth, tables="tuv"):
     """FROM and WHERE of a subquery that uses the columns `cols` around it, all with their table's name."""
-    t = rnd.choice("tuv")
+    t = rnd.choice(tables)
     inner = [f"i{depth}.{c}" for c in COLS[t] if c != "c"]
     more = f" AND {cond(inner + cols, [f'i{depth}.c'] if 'c' in COLS[t] else [], max(depth, 0))}" if rnd.random() < 0.4 else ""
     return f"FROM {t} i{depth} WHERE {rnd.choice(inner)} {rnd.choice(['=', '=', '=', '<'])} {rnd.choice(cols)}{more}", inner
 
 
-def one_linked(cols, depth):
-    f, inner = linked(cols, depth)
+def one_linked(cols, depth, tables="tuv"):
+    f, inner = linked(cols, depth, tables)
     if rnd.random() < 0.6:
         return f"(SELECT {rnd.choice(['MAX', 'MIN', 'SUM', 'COUNT'])}({rnd.choice(inner)}{rnd.choice(['', ' + ' + rnd.choice(cols)])}) {f})" if rnd.random() < 0.9 else f"(SELECT COUNT(*) {f})"
     return f"(SELECT {num(inner + cols, 1)} {f} ORDER BY i{depth}.a LIMIT 1)"
@@ -122,7 +122,7 @@ def word(texts, cols, depth=2):
     n = rnd.choice(["0", "1", "2", "1 + 1", "3"])
     return rnd.choice([
         f"({a} || {b})", f"({a} || {b} || {c})", f"SUBSTR({a}, {n})", f"SUBSTR({a}, {n}, {rnd.randrange(4)})", f"SUBSTR({a}, {n}, LENGTH({b}))",
-        f"REPLACE({a}, {b}, {c})", f"REPLACE({a}, '{rnd.choice('abB')}', {c})", f"TRIM({a})", f"LTRIM({a})", f"RTRIM({a})", f"UPPER({a})",
+        f"REPLACE({a}, {b}, COALESCE({c}, 'b'))", f"REPLACE({a}, '{rnd.choice('abB')}', {c})", f"TRIM({a})", f"LTRIM({a})", f"RTRIM({a})", f"UPPER({a})",
         f"NULLIF({a}, {b})", f"COALESCE({a}, {b})", f"CAST({rnd.choice(cols) if cols else 12} AS TEXT)",
     ])
 
@@ -336,7 +336,23 @@ def back(sql):
     return f"{sql} RETURNING " + ("*" if rnd.random() < 0.3 else ", ".join(e() for _ in range(rnd.randrange(1, 4)))), False
 
 
+def change_per_row():
+    """UPDATE or DELETE with subqueries that are run for each row. SQLite runs those of SET between its writes, so there they read other tables."""
+    t = rnd.choice("tuv")
+    cols = [f"{t}.{c}" for c in COLS[t] if c != "c"]
+    test = f"{rnd.choice(['', 'NOT '])}EXISTS (SELECT * {linked(cols, 1)[0]})" if rnd.random() < 0.5 else f"{one_linked(cols, 1)} {rnd.choice(['=', '<', '>='])} {num(cols, 1)}"
+    also = f"{cond(cols, [], 1)} {rnd.choice(['AND', 'AND', 'AND', 'OR'])} " if rnd.random() < 0.6 else ""
+    if rnd.random() < 0.35:
+        return f"DELETE FROM {t} WHERE {also}{test}"
+    c = [c for c in COLS[t] if c not in "ac"]
+    sets = f"{rnd.choice(c)} = {one_linked(cols, 1, 'tuv'.replace(t, ''))}"
+    w = rnd.choice(["", f" WHERE {also}{test}", f" WHERE {cond(cols, [], 1)}"])
+    return f"UPDATE {t} SET {sets}{w}"
+
+
 def change():
+    if rnd.random() < 0.15:
+        return change_per_row()
     if rnd.random() < 0.1:
         return index()
     if rnd.random() < 0.2:

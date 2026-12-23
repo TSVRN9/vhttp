@@ -643,18 +643,26 @@ pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
             db,
             table,
             |t: STable|
-                match bind_update(t, table, sets, wher, args) {
-                    Ok((pred, out)) => update_ends(t, table, pred, out, db),
-                    Err(_) => free_of_charge(),
+                if any_waits(args.subs) {
+                    each_ends(table, Some(sets), wher, args, db)
+                } else {
+                    match bind_update(t, table, sets, wher, args) {
+                        Ok((pred, out)) => update_ends(t, table, pred, out, db),
+                        Err(_) => free_of_charge(),
+                    }
                 },
         ),
         SStmt::Delete { table, wher } => on_table(
             db,
             table,
             |t: STable|
-                match bind_cond(wher, Cx { scope: scope_of(table, t.schema.cols), args, group: None, cols: Seq::empty() }, Seq::empty()) {
-                    Ok(w) => delete_ends(t, table, w.e, db),
-                    Err(_) => free_of_charge(),
+                if any_waits(args.subs) {
+                    each_ends(table, None, wher, args, db)
+                } else {
+                    match bind_cond(wher, Cx { scope: scope_of(table, t.schema.cols), args, group: None, cols: Seq::empty() }, Seq::empty()) {
+                        Ok(w) => delete_ends(t, table, w.e, db),
+                        Err(_) => free_of_charge(),
+                    }
                 },
         ),
         SStmt::Begin | SStmt::Commit | SStmt::Rollback | SStmt::With { .. } | SStmt::IfNeeded { .. } | SStmt::Returning { .. } => free_of_charge(),
@@ -782,6 +790,8 @@ pub proof fn lemma_cost_select(q: SComp, args: SArgs, db: SDb)
 }
 
 pub proof fn lemma_cost_update(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, db: SDb)
+    requires
+        !any_waits(args.subs),
     ensures
         cost_one(SStmt::Update { table, sets, wher }, args, db) == after(
             1,
@@ -799,7 +809,27 @@ pub proof fn lemma_cost_update(table: Name, sets: Seq<SSetItem>, wher: Option<SE
     reveal(cost_one);
 }
 
+pub proof fn lemma_cost_each(table: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, db: SDb)
+    requires
+        any_waits(args.subs),
+    ensures
+        cost_one(crate::cases::change_stmt(table, sets, wher), args, db) == after(
+            1,
+            if db.dom().contains(table) {
+                each_ends(table, sets, wher, args, db)
+            } else {
+                free_of_charge()
+            },
+        ),
+{
+    hide(bind_update);
+    hide(bind_cond);
+    reveal(cost_one);
+}
+
 pub proof fn lemma_cost_delete(table: Name, wher: Option<SExpr>, args: SArgs, db: SDb)
+    requires
+        !any_waits(args.subs),
     ensures
         cost_one(SStmt::Delete { table, wher }, args, db) == after(
             1,

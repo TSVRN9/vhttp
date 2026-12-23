@@ -860,7 +860,7 @@ fn reverse(v: Pile<Row>) -> (r: Pile<Row>)
 }
 
 /// Cuts each row after its first `k` values.
-fn unzip(both: Pile<Row>, k: usize, Ghost(n): Ghost<nat>, Tracked(p): Tracked<&mut Room>) -> (r: (Pile<Row>, Pile<Row>))
+pub fn unzip(both: Pile<Row>, k: usize, Ghost(n): Ghost<nat>, Tracked(p): Tracked<&mut Room>) -> (r: (Pile<Row>, Pile<Row>))
     requires
         old(p).n() >= both@.len(),
         wide(both@, k as nat + n),

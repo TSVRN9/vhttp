@@ -345,6 +345,117 @@ pub open spec fn sub_val(s: SSub, params: Seq<SVal>, outer: Seq<SLevel>, db: SDb
     }
 }
 
+// UPDATE and DELETE with a subquery that waits. Which rows change and what they become is asked as a SELECT would be: the new
+// row and the old one, for the rows that WHERE leaves.
+
+/// That SELECT over the table `name` with `n` columns: `w` and `out` may read the hidden columns.
+#[verifier::opaque]
+pub open spec fn change_query(name: Name, n: nat, w: SRExpr, out: Seq<SRExpr>) -> SQuery {
+    SQuery {
+        tables: seq![name],
+        base: n as usize,
+        on: always(),
+        steps: Seq::empty(),
+        pred: w,
+        group: None,
+        having: always(),
+        out: out + own_cols(n),
+        desc: Seq::empty(),
+        tys: Seq::empty(),
+        names: Seq::empty(),
+        distinct: false,
+        win: SWindow { skip: 0, take: None },
+    }
+}
+
+/// It bound. `sets` is `None` for DELETE, which has no new rows.
+#[verifier::opaque]
+pub open spec fn each_bound(t: STable, name: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, db: SDb) -> Res<
+    (SRExpr, Seq<SRExpr>),
+> {
+    let sc = scope_of(name, t.schema.cols);
+    match hidden_cols(args.subs, args.params, args.outer.push(level(sc, nulls(sc.len()))), sc.len(), db) {
+        Err(e) => Err(e),
+        Ok(cols) => match bind_change(
+            t,
+            name,
+            match sets {
+                Some(s) => s,
+                None => Seq::empty(),
+            },
+            wher,
+            args,
+            cols,
+        ) {
+            Err(e) => Err(e),
+            Ok((w, out)) => Ok((w, if sets is Some { out } else { Seq::empty() })),
+        },
+    }
+}
+
+pub open spec fn heads(rs: Seq<SRow>, k: nat) -> Seq<SRow> {
+    rs.map_values(|r: SRow| r.take(k as int))
+}
+
+pub open spec fn tails(rs: Seq<SRow>, k: nat) -> Seq<SRow> {
+    rs.map_values(|r: SRow| r.skip(k as int))
+}
+
+/// The new rows, which for DELETE have no columns, and the rows that they replace.
+#[verifier::opaque]
+pub open spec fn each_changes(t: STable, name: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, db: SDb) -> Res<
+    (Seq<SRow>, Seq<SRow>),
+> {
+    match each_bound(t, name, sets, wher, args, db) {
+        Err(e) => Err(e),
+        Ok((w, out)) => match each_rows(
+            change_query(name, t.schema.cols.len(), w, out),
+            scope_of(name, t.schema.cols),
+            args,
+            db,
+        ) {
+            Err(e) => Err(e),
+            Ok(both) => Ok((heads(both, out.len()), tails(both, out.len()))),
+        },
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn without_rows(rs: Seq<SRow>, gone: Seq<SRow>) -> Seq<SRow> {
+    rs.filter(|r: SRow| !gone.contains(r))
+}
+
+/// The rows `gone` leave the table `n` together, then those of `new` come in; how many it were.
+#[verifier::opaque]
+pub open spec fn swapped_rows(db: SDb, n: Name, gone: Seq<SRow>, new: Seq<SRow>) -> Res<(SDb, nat)> {
+    match insert_all(db[n].schema, without_rows(db[n].rows, gone), new) {
+        Err(e) => Err(e),
+        Ok(rs) => Ok((with_rows(db, n, rs), gone.len())),
+    }
+}
+
+/// What comes in: nothing for DELETE.
+pub open spec fn coming(sets: Option<Seq<SSetItem>>, new: Seq<SRow>) -> Seq<SRow> {
+    if sets is Some {
+        new
+    } else {
+        Seq::empty()
+    }
+}
+
+/// UPDATE and DELETE, with the number of rows.
+#[verifier::opaque]
+pub open spec fn each_sem(table: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, db: SDb) -> Res<(SDb, nat)> {
+    if !db.dom().contains(table) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        match each_changes(db[table], table, sets, wher, args, db) {
+            Err(e) => Err(e),
+            Ok((new, gone)) => swapped_rows(db, table, gone, coming(sets, new)),
+        }
+    }
+}
+
 /// The value of a subquery that gave `rs`.
 pub open spec fn one_val(of: Use, rs: Seq<SRow>) -> Res<SVal> {
     if of is Exists {
@@ -608,6 +719,52 @@ pub open spec fn val_cost(s: SSub, params: Seq<SVal>, outer: Seq<SLevel>, db: SD
             let c = comp_cost(q, Some(of), args, db);
             Cost { peak: rows_given(comp_rows(q, Some(of), args, db)) + c.peak, ..c }
         },
+    }
+}
+
+/// UPDATE and DELETE with a subquery that waits, once the schema is read: the subqueries are bound, the SELECT for the rows runs, and
+/// then it costs what it does without them. The old and the new rows are in memory together.
+#[verifier::opaque]
+pub open spec fn each_ends(table: Name, sets: Option<Seq<SSetItem>>, wher: Option<SExpr>, args: SArgs, db: SDb) -> Cost {
+    let t = db[table];
+    let sc = scope_of(table, t.schema.cols);
+    let k = t.schema.idx.len();
+    after(
+        wait_reads(args.subs),
+        match each_bound(t, table, sets, wher, args, db) {
+            Err(_) => free_of_charge(),
+            Ok((w, out)) => {
+                let c = each_cost(change_query(table, sc.len(), w, out), sc, args, db);
+                match each_changes(t, table, sets, wher, args, db) {
+                    Err(_) => c,
+                    Ok((new, gone)) => {
+                        let n = gone.len();
+                        ended(
+                            Cost { peak: c.peak + 2 * n, ..then(c, swap_cost(n, k, sets is Some)) },
+                            swapped_rows(db, table, gone, coming(sets, new)),
+                            table,
+                            2 * n,
+                            coming(sets, new).len(),
+                            if sets is Some && keeps_key(t.schema, out) {
+                                Seq::empty()
+                            } else {
+                                gone
+                            },
+                            n,
+                        )
+                    },
+                }
+            },
+        },
+    )
+}
+
+/// `n` rows of a table with `k` indexes replaced, or taken out. On a wrong new row the same is done backwards.
+pub open spec fn swap_cost(n: nat, k: nat, update: bool) -> Cost {
+    if update {
+        Cost { reads: n + 5 * (n * k), writes: 4 * (n * (1 + k)), ..free_of_charge() }
+    } else {
+        Cost { reads: n * k, writes: n * (1 + k), ..free_of_charge() }
     }
 }
 

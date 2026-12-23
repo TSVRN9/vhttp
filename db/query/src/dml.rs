@@ -513,6 +513,31 @@ pub fn bind_update_exec<'a>(sc: &Schema, name: &Vec<u8>, sets: &Vec<SetItem>, wh
             Err(e) => bind_update(t, name@, setsv(sets@), oev(*wher), args@) == Err::<(SRExpr, Seq<SRExpr>), SqlErr>(e),
         },
 {
+    bind_change_exec(sc, name, sets, wher, args, None, Ghost(t))
+}
+
+/// The hidden columns, if any.
+pub open spec fn hiddenv(cols: Option<&Vec<Hidden>>) -> Seq<Hidden> {
+    match cols {
+        Some(c) => c@,
+        None => Seq::empty(),
+    }
+}
+
+/// `sem::bind_change`
+pub fn bind_change_exec<'a>(sc: &Schema, name: &Vec<u8>, sets: &Vec<SetItem>, wher: &Option<PExpr>, args: Args<'a>, cols: Option<&Vec<Hidden>>, Ghost(t): Ghost<
+    STable,
+>) -> (r: Result<(XExpr<'a>, Vec<XExpr<'a>>), SqlErr>)
+    requires
+        t.schema == sc@,
+    ensures
+        match r {
+            Ok((p, out)) => bind_change(t, name@, setsv(sets@), oev(*wher), args@, hiddenv(cols)) == Ok::<(SRExpr, Seq<SRExpr>), SqlErr>(
+                (rv(p), rvs(out@)),
+            ) && out@.len() == sc@.cols.len(),
+            Err(e) => bind_change(t, name@, setsv(sets@), oev(*wher), args@, hiddenv(cols)) == Err::<(SRExpr, Seq<SRExpr>), SqlErr>(e),
+        },
+{
     let mut scope: Vec<ScopeCol> = Vec::new();
     push_scope(&mut scope, name, &sc.cols);
     assert(scopev(scope@) =~= scope_of(name@, colsv(sc.cols@)));
@@ -535,7 +560,7 @@ pub fn bind_update_exec<'a>(sc: &Schema, name: &Vec<u8>, sets: &Vec<SetItem>, wh
     }
     assert(rnames(ns@) =~= setsv(sets@).map_values(|s: SSetItem| s.name));
     assert(rexprs(es@) =~= setsv(sets@).map_values(|s: SSetItem| s.e));
-    let env = Env { scope: &scope, args, group: None, cols: None };
+    let env = Env { scope: &scope, args, group: None, cols };
     let cs = bind_cols_exec(&scope, &ns)?;
     let vs = bind_vals_exec(&es, &cs, &sc.cols, &env)?;
     let p = bind_plain(wher, &env)?;

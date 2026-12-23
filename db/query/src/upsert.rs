@@ -428,7 +428,7 @@ fn swap_rows<M: OrderedMap>(m: &mut Meter<M>, tabs: &Vec<Tab>, pred: XExpr, out:
         lemma_split(sc, t.rows, p);
         assert(rows(new@).len() == new@.len());
     }
-    let r = replace_rows(m, &tabs[0].head, &tabs[0].schema, gone.all(), new.all(), Ghost(p), Ghost(n), Ghost(db));
+    let r = replace_rows(m, &tabs[0].head, &tabs[0].schema, gone.all(), new.all(), Ghost(base), Ghost(n), Ghost(db));
     let ghost b3 = m.work();
     proof {
         lemma_update_bill(b1, c1, c2, Work { reads: b3.reads + 1, ..b3 }, t, p, o, new@.len(), !(r matches Err(DbErr::Store(_))));

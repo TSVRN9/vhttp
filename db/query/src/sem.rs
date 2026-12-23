@@ -2788,8 +2788,15 @@ pub open spec fn run_update(t: STable, pred: SRExpr, out: Seq<SRExpr>) -> Res<(S
 pub open spec fn bind_update(t: STable, name: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs) -> Res<
     (SRExpr, Seq<SRExpr>),
 > {
+    bind_change(t, name, sets, wher, args, Seq::empty())
+}
+
+/// The same when the values of the subqueries that wait are in the columns `cols` of the row.
+pub open spec fn bind_change(t: STable, name: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, cols: Seq<Hidden>) -> Res<
+    (SRExpr, Seq<SRExpr>),
+> {
     let tc = t.schema.cols;
-    let cx = Cx { scope: scope_of(name, tc), args, group: None, cols: Seq::empty() };
+    let cx = Cx { scope: scope_of(name, tc), args, group: None, cols };
     match bind_cols(cx.scope, sets.map_values(|s: SSetItem| s.name)) {
         Err(e) => Err(e),
         Ok(cs) => match bind_vals(sets.map_values(|s: SSetItem| s.e), cs, tc, cx) {
@@ -3912,8 +3919,24 @@ pub open spec fn sem_one(s: SStmt, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
             Err(e) => Err(e),
             Ok((names, rs)) => Ok((db, SOut::Rows(names, rs))),
         },
-        SStmt::Update { table, sets, wher } => out_count(checked(update_sem(table, sets, wher, args, db))),
-        SStmt::Delete { table, wher } => out_count(checked(delete_sem(table, wher, args, db))),
+        SStmt::Update { table, sets, wher } => out_count(
+            checked(
+                if any_waits(args.subs) {
+                    each_sem(table, Some(sets), wher, args, db)
+                } else {
+                    update_sem(table, sets, wher, args, db)
+                },
+            ),
+        ),
+        SStmt::Delete { table, wher } => out_count(
+            checked(
+                if any_waits(args.subs) {
+                    each_sem(table, None, wher, args, db)
+                } else {
+                    delete_sem(table, wher, args, db)
+                },
+            ),
+        ),
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => Err(SqlErr::TxnControl),
         SStmt::With { .. } | SStmt::IfNeeded { .. } | SStmt::Returning { .. } => Err(SqlErr::Syntax),
     }
@@ -3932,14 +3955,25 @@ pub open spec fn changed_table(s: SStmt) -> Name {
 }
 
 /// The rows that a statement puts into its table; those that DELETE takes out.
+#[verifier::opaque]
 pub open spec fn touched(s: SStmt, args: SArgs, db: SDb) -> Res<Seq<SRow>> {
     let t = db[changed_table(s)];
     match s {
-        SStmt::Update { table, sets, wher } => match bind_update(t, table, sets, wher, args) {
+        SStmt::Update { table, sets, wher } => if any_waits(args.subs) {
+            match each_changes(t, table, Some(sets), wher, args, db) {
+                Err(e) => Err(e),
+                Ok((new, gone)) => Ok(new),
+            }
+        } else { match bind_update(t, table, sets, wher, args) {
             Err(e) => Err(e),
             Ok((pred, out)) => collect(SStage { pred, out, cap: None }, t.rows),
-        },
-        SStmt::Delete { table, wher } => match bind_cond(
+        } },
+        SStmt::Delete { table, wher } => if any_waits(args.subs) {
+            match each_changes(t, table, None, wher, args, db) {
+                Err(e) => Err(e),
+                Ok((new, gone)) => Ok(gone),
+            }
+        } else { match bind_cond(
             wher,
             Cx { scope: scope_of(table, t.schema.cols), args, group: None, cols: Seq::empty() },
             Seq::empty(),
@@ -3949,7 +3983,7 @@ pub open spec fn touched(s: SStmt, args: SArgs, db: SDb) -> Res<Seq<SRow>> {
                 Err(e) => Err(e),
                 Ok(_) => Ok(t.rows.filter(|r: SRow| is_hit(w.e, r))),
             },
-        },
+        } },
         SStmt::Upsert { src, on } => match bind_on(t, into_table(*src), on, args) {
             Err(e) => Err(e),
             Ok(cs) => match proposed(*src, args, db) {
