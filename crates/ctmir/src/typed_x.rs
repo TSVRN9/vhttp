@@ -662,6 +662,24 @@ fn x_std_t(m: &MirCrate, tb: &Tabs, f: &StdFn, ts: &Vec<Ty>, t: Ty) -> (r: bool)
     }
 }
 
+/// The callee's own part of `call_t`: its rules on arguments of types `ts`, for a result of type `t`.
+fn x_callee_t(m: &MirCrate, tb: &Tabs, pol: &Policy, j: usize, g: &GenericArgs, ts: &Vec<Ty>, t: Ty) -> (r: bool)
+    requires tabs_ok(*m, *tb), j < m.insts@.len(),
+    ensures r ==> if is_leaf(*m, cpol(*pol), m.insts@[j as int].key@, *g) { leaf_t(*m, cpol(*pol), m.insts@[j as int].key@, *g, ts@, t) }
+        else { inst_body(*m, j as nat) matches Some(cb) && cb.locals@.len() > 0 && cb.locals@[0].ty == t },
+{
+    hide(std_t);
+    hide(unit_ok);
+    let key = m.insts[j].key.as_slice();
+    proof { lemma_set_of(pol.declassify@, key@); lemma_set_of(pol.ghost_unit@, key@); }
+    if has_exec(&pol.declassify, key) { ts.len() == 1 && ts[0] == t && !t_is_mut_ref(m, tb, t) }
+    else if has_exec(&pol.ghost_unit, key) { x_unit_ok(m, tb, t) }
+    else { match x_std_model(m, key, g) {
+        Some(f) => x_std_t(m, tb, &f, ts, t),
+        None => match t_inst_body(m, tb, j) { Some(cb) => cb.locals.len() > 0 && cb.locals[0].ty == t, None => false },
+    } }
+}
+
 /// `call_t`.
 fn x_call_t(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, ini: &Vec<bool>, func: &Operand, args: &Vec<Operand>, dest: &Place) -> (r: bool)
     requires tabs_ok(*m, *tb),
@@ -669,22 +687,17 @@ fn x_call_t(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, ini: &Vec<bool>, fu
 {
     hide(aop_t);
     hide(steady);
-    hide(std_t);
     hide(dest_t);
     hide(callee_of);
-    hide(unit_ok);
+    hide(is_leaf);
+    hide(leaf_t);
+    hide(inst_body);
+    hide(tabs_ok);
     if dest.local >= b.locals.len() || !(dest.projection.len() == 0 || x_steady(m, tb, b, ini, dest)) { return false; }
     let ts = match x_aop_tys(m, tb, b, ini, args) { Some(ts) => ts, None => return false };
     let t = match x_dest_t(m, tb, b, ini, dest) { Some(t) => t, None => return false };
     let (j, g) = match t_callee_of(m, tb, func) { Some(x) => x, None => return false };
-    let key = m.insts[j].key.as_slice();
-    proof { lemma_set_of(pol.declassify@, key@); lemma_set_of(pol.ghost_unit@, key@); }
-    if has_exec(&pol.declassify, key) { ts.len() == 1 && ts[0] == t && !t_is_mut_ref(m, tb, t) }
-    else if has_exec(&pol.ghost_unit, key) { x_unit_ok(m, tb, t) }
-    else { match x_std_model(m, key, g) {
-        Some(f) => x_std_t(m, tb, &f, &ts, t),
-        None => match t_inst_body(m, tb, j) { Some(cb) => cb.locals.len() > 0 && cb.locals[0].ty == t, None => false },
-    } }
+    x_callee_t(m, tb, pol, j, g, &ts, t)
 }
 
 fn x_drop_t(m: &MirCrate, tb: &Tabs, b: &Body, ini: &Vec<bool>, p: &Place) -> (r: bool)
@@ -793,6 +806,7 @@ fn x_stmt_t(m: &MirCrate, tb: &Tabs, b: &Body, lb: &Vec<bool>, s: &Statement, ou
     hide(marks);
     hide(tabs_ok);
     if let StatementKind::Assign(p, rv) = &s.kind {
+        if p.local >= b.locals.len() { return false; }
         if x_mut_dest(m, tb, b, p) { if !x_mrv_t(m, tb, b, lb, out, rv, b.locals[p.local].ty) { return false; } }
         else {
             let t = match x_dest_t(m, tb, b, out, p) { Some(t) => t, None => return false };
@@ -828,6 +842,7 @@ fn x_stmts_t(m: &MirCrate, tb: &Tabs, b: &Body, lb: &Vec<bool>, ss: &Vec<Stateme
     Some(out)
 }
 
+#[verifier::spinoff_prover]
 fn x_block_t(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, lb: &Vec<bool>, blk: &BasicBlock, r: &Vec<bool>, ats: &Vec<Vec<bool>>, ini: &Vec<bool>) -> (ok: bool)
     requires tabs_ok(*m, *tb), lent_is(*b, lb@), ini@.len() == b.locals@.len(), b.locals@.len() > 0,
     ensures ok ==> block_t(*m, cpol(*pol), *b, *blk, marks(ini@), at_of(ats@)) && succs_in(blk.terminator.kind, marks(r@)),
