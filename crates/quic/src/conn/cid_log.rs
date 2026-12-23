@@ -24,9 +24,14 @@ pub open spec fn adds_of(l: Seq<CidUpdate>) -> Seq<Seq<u8>>
     }
 }
 
-/// The CIDs `issue_cids` can draw from `rand`: the first 8 bytes of each of its four 24-byte slices.
+/// What `issue_cids` can draw from `rand`: its four 24-byte slices, each a CID and the reset token of it.
 pub open spec fn rand_cids(rand: Seq<u8>) -> Seq<Seq<u8>> {
-    Seq::new(4, |m: int| rand.subrange(24 * m, 24 * m + 8))
+    Seq::new(4, |m: int| rand.subrange(24 * m, 24 * m + 24))
+}
+
+/// The CIDs of the draws `g`: the first 8 bytes of each.
+pub open spec fn cids_of(g: Seq<Seq<u8>>) -> Seq<Seq<u8>> {
+    g.map_values(|x: Seq<u8>| x.subrange(0, 8))
 }
 
 /// `i1` extends `i0` by CIDs of `ks` only.
@@ -55,11 +60,11 @@ pub open spec fn conn_issued_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> b
 /// unpolled, then the issued CIDs a poll has not taken; the issued CIDs are distinct.
 pub open spec fn v_cids_inv(v: SpecConn) -> bool {
     &&& v.cids.add_mark <= v.cids.issued_g.len()
-    &&& adds_of(v.cids.cid_updates) == v.cids.od_add + v.cids.issued_g.subrange(
+    &&& adds_of(v.cids.cid_updates) == v.cids.od_add + cids_of(v.cids.issued_g).subrange(
         v.cids.add_mark as int,
         v.cids.issued_g.len() as int,
     )
-    &&& v.cids.issued_g.no_duplicates()
+    &&& cids_of(v.cids.issued_g).no_duplicates()
 }
 
 /// `issued_from` composes.
@@ -198,7 +203,7 @@ pub proof fn lemma_adds_exists(l: Seq<CidUpdate>, a: int)
 /// N9 at `accept` (ConnApi::accept, apart from `conn_step_accept`, whose witness keeps no log): the one CID issued is
 /// the draw's first; none polled; the client's original DCID's `Add` waits.
 pub open spec fn conn_accept_cids(first: SpecPlain, rand: Seq<u8>, c: SpecConn) -> bool {
-    &&& c.cids.issued_g == seq![rand.subrange(0, 8)]
+    &&& c.cids.issued_g == seq![rand.subrange(0, 24)]
     &&& c.cids.add_mark == 0
     &&& c.cids.od_add == seq![first.dcid]
     // N11: nothing routed yet, the log fresh so far.
@@ -225,7 +230,7 @@ pub proof fn lemma_cids_inv_empty(v: SpecConn)
     ensures
         v_cids_inv(v),
 {
-    assert(v.cids.od_add + v.cids.issued_g.subrange(0, 0) =~= Seq::<Seq<u8>>::empty());
+    assert(v.cids.od_add + cids_of(v.cids.issued_g).subrange(0, 0) =~= Seq::<Seq<u8>>::empty());
     assert(adds_of(v.cids.cid_updates) =~= Seq::<Seq<u8>>::empty());
 }
 
@@ -316,27 +321,31 @@ pub proof fn lemma_cids_by_log(a: SpecConn, b: SpecConn, ks: Seq<Seq<u8>>)
     requires
         conn_cids_ran(a, b, ks),
     ensures
-        log_issues(a.cids.cid_updates, b.cids.cid_updates, ks),
+        log_issues(a.cids.cid_updates, b.cids.cid_updates, cids_of(ks)),
 {
     let l0 = a.cids.cid_updates;
     let l1 = b.cids.cid_updates;
     if forall|i: int| 0 <= i < l0.len() ==> !((#[trigger] l0[i]) is Add) {
         if conn_issued_by(a, b, ks) {
             lemma_adds_none(l0);
-            let g0 = a.cids.issued_g;
-            let g1 = b.cids.issued_g;
+            let g0 = cids_of(a.cids.issued_g);
+            let g1 = cids_of(b.cids.issued_g);
             let m = a.cids.add_mark as int;
             assert(a.cids.od_add.len() == 0 && g0.subrange(m, g0.len() as int).len() == 0);
             assert(a.cids.od_add + g1.subrange(m, g1.len() as int) =~= g1.subrange(m, g1.len() as int));
             let t = adds_of(l1);
             assert(t =~= g1.subrange(m, g1.len() as int));
-            assert forall|x: int| 0 <= x < t.len() implies ks.contains(#[trigger] t[x]) by {
+            assert forall|x: int| 0 <= x < t.len() implies cids_of(ks).contains(#[trigger] t[x]) by {
+                let d = b.cids.issued_g[m + x];
                 assert(t[x] == g1[m + x]);
+                assert(ks.contains(d));
+                let i = choose|i: int| 0 <= i < ks.len() && ks[i] == d;
+                assert(cids_of(ks)[i] == t[x]);
             }
             assert forall|x: int, y: int| 0 <= x < t.len() && 0 <= y < t.len() && x != y implies t[x] != t[y] by {
                 assert(t[x] == g1[m + x] && t[y] == g1[m + y]);
             }
-            lemma_adds_in(l1, ks);
+            lemma_adds_in(l1, cids_of(ks));
         }
     }
 }
@@ -417,7 +426,12 @@ impl Connection {
         reveal(parts::wf_parts);
         reveal(parts::wf_cidq);
         self.local_cids.lemma_wf();
-        let g = self.issued_g@;
+        let g = cids_of(self.issued_g@);
+        assert forall|i: int| 0 <= i < g.len() implies #[trigger] g[i] == self.local_cids.issued()[i] by {
+            let e = self.local_cids.ever_spec()[i];
+            assert(self.local_cids.draws()[i] == e.0@ + e.1@);
+            assert((e.0@ + e.1@).subrange(0, 8) =~= e.0@);
+        }
         assert forall|i: int, j: int| 0 <= i < g.len() && 0 <= j < g.len() && i != j implies g[i] != g[j] by {
             if i < j {
                 assert(self.local_cids.issued()[i] != self.local_cids.issued()[j]);
