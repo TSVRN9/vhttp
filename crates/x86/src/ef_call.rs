@@ -108,7 +108,7 @@ pub open spec fn sizes(t: Tab, c: Stop, x: Ent, m: MS, st: SSt) -> bool {
 /// **What the check of a call shows**: the node is the site of the call and the callee's entry.
 #[verifier::opaque]
 pub open spec fn calls(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt) -> bool {
-    sizes(t, c, x, m, st) && forall|q: Rho| q.vars.len() >= V_CUT && #[trigger] facts_ok(ns, q, facts) ==> parts(t, c, x, ns, q, m, st)
+    sizes(t, c, x, m, st) && forall|q: Rho| sane(t.funs[t.sites[x.t as int].f as int], q) && #[trigger] facts_ok(ns, q, facts) ==> parts(t, c, x, ns, q, m, st)
 }
 
 // ---- the new pair ----
@@ -150,7 +150,7 @@ pub open spec fn enters_x(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS,
 }
 
 proof fn lemma_known(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, q: Rho)
-    requires calls(t, c, x, ns, facts, m, st), q.vars.len() >= V_CUT, facts_ok(ns, q, facts),
+    requires calls(t, c, x, ns, facts, m, st), sane(t.funs[t.sites[x.t as int].f as int], q), facts_ok(ns, q, facts),
     ensures sizes(t, c, x, m, st), parts(t, c, x, ns, q, m, st),
 {
     reveal(calls);
@@ -167,6 +167,7 @@ proof fn lemma_unfold(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, f
     ensures enters_x(t, we, c, x, ns, m, st, b, v, p),
 {
     assert(footing(t, we, t.sites[x.t as int].f as nat, b)) by { reveal(begun); }
+    lemma_sane(t, we, w, t.sites[x.t as int].f as nat, ns, m, b, p);
     lemma_known(t, c, x, ns, facts, m, st, b.q);
     assert(b.lay.stk == t.funs[t.sites[x.t as int].f as int].g.stk && we.floor + x.d + t.funs[c.f as int].g.stk <= b.lay.rsp && b.lay.rsp + 8 <= we.top) by { reveal(stands); reveal(sizes); }
     assert(b.q.vars[V_RSP as int] == b.lay.rsp && b.lay.stk <= b.lay.rsp);

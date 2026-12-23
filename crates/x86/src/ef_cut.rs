@@ -231,12 +231,26 @@ pub open spec fn logs(ns: Seq<Node>, q: Rho, m: Seq<Wr>, st: Seq<Wr>, but: Optio
 /// The valuation of the variables at the cut.
 pub open spec fn vars_at(ns: Seq<Node>, q: Rho, ids: Seq<usize>) -> Rho { q_of(next_vars(ns, q, ids)) }
 
+/// A valuation that a piece in the code of `u` may have: that of a machine state (`pin`), without regions, and an area lent that does not wrap.
+pub open spec fn sane(u: Fun, q: Rho) -> bool {
+    q.vars.len() >= V_CUT && q.gs.len() == 0 && (exists|lay: Layout, s0: MState| #[trigger] pin(q, lay, s0)) && (u.area matches Some(n) ==> q.vars[V_GPR + 7] + n <= u64::MAX)
+}
+
+pub proof fn lemma_sane(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, m: MS, b: Bk, p: Pt)
+    requires begun(t, we, f, b), mac_ok(w, t.funs[f as int].g, ns, m, b, p),
+    ensures sane(t.funs[f as int], b.q),
+{
+    reveal(begun);
+    reveal(stands);
+    assert(pin(b.q, b.lay, b.s0));
+}
+
 /// **What the check of an arrival shows**: the node is the cut, its variables the terms `ids`, its private objects the node's `ps`.
 #[verifier::opaque]
 pub open spec fn joins(t: Tab, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>) -> bool {
     let u = t.funs[c.f as int];
     &&& c.f < t.funs.len() && plain(c.a.ns@) && ids.len() == c.nv && c.m.hs@ == u.hs@
-    &&& forall|q: Rho| q.vars.len() >= V_CUT && #[trigger] facts_ok(ns, q, facts) ==> {
+    &&& forall|q: Rho| sane(u, q) && #[trigger] facts_ok(ns, q, facts) ==> {
         let q2 = vars_at(ns, q, ids);
         &&& m_same(c.a.ns@, q2, c.m, ns, q, m) && st_same(c.a.ns@, q2, c.st, ns, q, st, ps) && facts_ok(c.a.ns@, q2, c.facts@)
         &&& logs(ns, q, m.log@, st.log@, but(u))
@@ -292,6 +306,7 @@ proof fn lemma_mac_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p),
     ensures mac_ok(w, t.funs[c.f as int].g, c.a.ns@, c.m, next(t, c, ns, ids, b, v, p), p), wrote(b, p.s.mem),
 {
+    lemma_sane(t, we, w, c.f as nat, ns, m, b, p);
     reveal(joins);
     reveal(begun);
     let (b2, hs, cs) = (next(t, c, ns, ids, b, v, p), t.funs[c.f as int].hs@, c.a.ns@);
@@ -326,6 +341,7 @@ proof fn lemma_ended(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq
     requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p),
     ensures ended(t, we, w, c.f as nat, ns, facts, m, st, b, v, p),
 {
+    lemma_sane(t, we, w, c.f as nat, ns, m, b, p);
     reveal(joins);
     reveal(begun);
     assert(b.q.vars.len() >= V_CUT && facts_ok(ns, b.q, facts));
@@ -471,7 +487,7 @@ proof fn lemma_mir_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     ensures mir_ok(c.a.ns@, c.st, next(t, c, ns, ids, b, v, p), v_next(v, ps), p), facts_ok(c.a.ns@, next(t, c, ns, ids, b, v, p).q, c.facts@),
 {
     let (b2, v2, cs, q3) = (next(t, c, ns, ids, b, v, p), v_next(v, ps), c.a.ns@, vars_at(ns, b.q, ids));
-    assert(plain(cs) && st_same(cs, q3, c.st, ns, b.q, st, ps) && facts_ok(cs, q3, c.facts@)) by { reveal(joins); assert(facts_ok(ns, b.q, facts)); assert(b.q.vars.len() >= V_CUT); }
+    assert(plain(cs) && st_same(cs, q3, c.st, ns, b.q, st, ps) && facts_ok(cs, q3, c.facts@)) by { reveal(joins); assert(facts_ok(ns, b.q, facts)); lemma_sane(t, we, w, c.f as nat, ns, m, b, p); }
     assert(vals_same(cs, b2.q, q3)) by { assert forall|i: usize| #[trigger] val(cs, b2.q, i) == val(cs, q3, i) by { lemma_plain(cs, b2.q, q3, i); } }
     lemma_ended(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     lemma_mem_next(t, we, w, c.f as nat, ns, facts, m, st, b, v, p, b2.s0);
