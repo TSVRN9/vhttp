@@ -7,7 +7,7 @@ use vstd::prelude::*;
 
 use super::qs_view::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use super::tls_stop::{feed_exact, feed_stop, stopped, tls_stop};
+use super::tls_stop::{feed_exact, feed_stop, first_level, stopped, tls_stop};
 use crate::glue::TlsCall;
 #[allow(unused_imports)]
 use crate::glue::MAX_FEED;
@@ -388,11 +388,11 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
     &&& !(old.v_level_spec() is Initial) && old.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) > old.init_end
         && old.v_conn_spec().v_phase_spec() is Open ==> rfc_crypto_late(initial_trace(old))
     // QSG-G7: any other stop is one feed's refusal (`qs_ensures_feed` with `ok` false carries its code and acceptance):
-    // the feed from `old`, or the Handshake feed after an Initial feed from `old` that went on.
+    // the feed from `old` at the level TLS reads, or the Handshake feed after an Initial feed from `old` that went on.
     &&& old.v_conn_spec().v_phase_spec() is Open && !(new.v_conn_spec().v_phase_spec() is Open) && !(!(old.v_level_spec() is Initial) && old.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) > old.init_end)
         ==> exists|m: SpecQuicServer, n: SpecQuicServer, l: Level, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(m, n, l, now, r,
         old.v_conn_spec().v_live(PacketKind::OneRtt), max, false, w, wb) && m.v_conn_spec().v_phase_spec() is Open && n.h3s == new.h3s
-        && n.tls == new.tls && (m == old || l is Handshake && exists|wi: SpecQuicServer, bi: Seq<u8>| #[trigger] qs_ensures_feed(old, m,
+        && n.tls == new.tls && (m == old && l == first_level(old, old.v_conn_spec().v_live(PacketKind::OneRtt)) || l is Handshake && exists|wi: SpecQuicServer, bi: Seq<u8>| #[trigger] qs_ensures_feed(old, m,
         Level::Initial, now, r, false, max, true, wi, bi))
     // S4 (tls_stop.rs): what TLS refuses closes with its code; a step at the Initial level then feeds Handshake's.
     &&& old.v_conn_spec().v_phase_spec() is Open ==> stopped(new.v_conn_spec(), tls_stop(old, max, r.tls))

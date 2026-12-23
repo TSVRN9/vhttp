@@ -16,7 +16,7 @@ use crate::api_spec::qs_refused::{initial_trace, rfc_crypto_late};
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::tls_stop::{feed_stop, initial_superseded};
+use crate::api_spec::tls_stop::{feed_stop, first_level, initial_superseded};
 #[cfg(verus_keep_ghost)]  // the lemmas are erased in a plain build
 use crate::cids::{lemma_refeed_cids, lemma_settle_cids};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -41,10 +41,10 @@ use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, h3s_step_refeed_kp, rx_of_kp};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::{accept_datagram_step, pipe_mid};
+use quic::api_spec::pipe_step::{accept_datagram_step, accept_mid, pipe_mid};
 use quic::codes::{AEAD_LIMIT_REACHED, PROTOCOL_VIOLATION};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::conn::{conn_close_kept, error_code_v};
+use quic::conn::conn_close_kept;
 use quic::datagram::{PathId, SpecOutDatagram};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::{allowed_h3s_start_err, h3s_peer_uni};
@@ -54,7 +54,7 @@ use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::protect::SpecRx;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::rfc_conn::{conn_frames_lawful, rx_step_ok};
+use quic::rfc_conn::conn_rx_logged;
 use quic::route::CidUpdate;
 use quic::tp::TransportParams;
 use tls::flight::Level;
@@ -70,25 +70,28 @@ pub open spec fn closing_with(n: SpecConn, app: bool, code: u64) -> bool {
     n.v_phase_spec() is Closing && n.v_close_spec() == Some((app, code, Seq::<u8>::empty()))
 }
 
-/// The datagram opened as `rx` gives `code`: a packet of it is in error with that code (RFC 9000 §12.4, `rx.error`), or a
-/// frame of its packets, the last one processed, breaks a rule an RFC gives that code for (`frame_may`, in `rx_step_ok`:
-/// over the packets received and the datagrams sent).
-pub open spec fn rx_why(c: SpecConn, rx: SpecRx, code: u64) -> bool {
-    ||| error_code_v(rx.error) == Some(code)
-    ||| exists|c1: SpecConn, j: int| #[trigger] rx_step_ok(c, c1, error_code_v(rx.error), Some(j)) && closing_with(c1, false, code)
+/// Connection `c`, open, given the datagram opened as `rx`, closes with `code` (to `c1`): `c1`'s log is `c`'s and the
+/// packets of `rx` it processed (`conn_rx_logged`), in order up to the first that ends the connection. Either a frame of
+/// that packet breaks a rule an RFC gives `code` for, over the packets received and the datagrams sent (`frame_may`, in
+/// `conn_frames_lawful`), or every packet was fine and the one in error after them has `code`, and is one to process
+/// (`err_taken`, in `conn_frames_judged`).
+pub open spec fn rx_why(c: SpecConn, rx: SpecRx, path: PathId, len: usize, now: u64, code: u64) -> bool {
+    c.v_phase_spec() is Open && exists|c1: SpecConn| #[trigger] conn_rx_logged(c, c1, path, len, now, rx.packets, rx.error)
+        && error_stops(c, c1, rx, path, len) && closing_with(c1, false, code)
 }
 
 /// TLS's step on `s` gives `code`: data at a level TLS had left (RFC 9001 §4.1.3), or what TLS, given the next CRYPTO bytes
-/// of a level, refuses (`feed_stop`: its alert, a key change over unread bytes, bad transport parameters), after an
-/// Initial feed that went on if there was one.
+/// of the level it reads, refuses (`feed_stop`: its alert, a key change over unread bytes, bad transport parameters); after
+/// an Initial feed that went on, the Handshake level's.
 pub open spec fn tls_why(s: SpecQuicServer, now: u64, r: SpecRand, max: nat, code: u64) -> bool {
     ||| code == PROTOCOL_VIOLATION && initial_superseded(s) && rfc_crypto_late(initial_trace(s))
-    ||| feed_why(s, r, max, code)
-    ||| exists|m: SpecQuicServer| #[trigger] initial_fed(s, m, now, r, max) && feed_why(m, r, max, code)
+    ||| feed_why(s, first_level(s, s.v_conn_spec().v_live(PacketKind::OneRtt)), r, max, code)
+    ||| exists|m: SpecQuicServer| #[trigger] initial_fed(s, m, now, r, max) && feed_why(m, Level::Handshake, r, max, code)
 }
 
-pub open spec fn feed_why(s: SpecQuicServer, r: SpecRand, max: nat, code: u64) -> bool {
-    exists|l: Level| #[trigger] feed_stop(s, l, max, r.tls) == Some(code)
+/// TLS refuses with `code` the next bytes, at most `max`, that `s` holds of level `l`.
+pub open spec fn feed_why(s: SpecQuicServer, l: Level, r: SpecRand, max: nat, code: u64) -> bool {
+    feed_stop(s, l, max, r.tls) == Some(code)
 }
 
 /// RFC 9001 §6.6's limits are reached on `s`.
@@ -120,16 +123,16 @@ pub open spec fn refeed_rx(s: SpecQuicServer, d: Seq<u8>, now: u64) -> SpecRx {
 
 /// The code `(app, code)` of a close made by a `receive`, whose states between its steps these are (`receive_mid_kp`).
 pub open spec fn receive_why_at(
-    old: SpecQuicServer, d: Seq<u8>, now: u64, r: SpecRand, new: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer,
+    old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer,
     s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer, app: bool, code: u64,
 ) -> bool {
     if app {
         h3_why(s3c.h3s, new.h3s, code)
     } else {
-        ||| rx_why(old.h3s.conn, received_rx(old, d, now), code)
+        ||| rx_why(old.h3s.conn, received_rx(old, d, now), path, d.len() as usize, now, code)
         ||| tls_why(s1, now, r, feed_max(d), code)
-        ||| refeeds(old, s2) && rx_why(s2.h3s.conn, refeed_rx(s2, d, now), code)
-        ||| refeeds(old, s2) && feed_why(s2b, r, feed_max(d), code)
+        ||| refeeds(old, s2) && rx_why(s2.h3s.conn, refeed_rx(s2, d, now), path, 0, now, code)
+        ||| refeeds(old, s2) && feed_why(s2b, Level::OneRtt, r, feed_max(d), code)
         ||| aead_why(s3, now, code)
     }
 }
@@ -139,7 +142,7 @@ pub open spec fn receive_why(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
     old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Closing ==> exists|ev: Seq<AppEvent>,
         s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer, app: bool,
         code: u64| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c) && closing_with(
-        new.h3s.conn, app, code) && #[trigger] receive_why_at(old, d, now, r, new, s1, s2, s2b, s3, s3c, app, code)
+        new.h3s.conn, app, code) && #[trigger] receive_why_at(old, d, path, now, r, new, s1, s2, s2b, s3, s3c, app, code)
 }
 
 /// D1 at `accept`: the new connection `q` came out Closing.
@@ -147,17 +150,18 @@ pub open spec fn accept_why(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
     q.h3s.conn.v_phase_spec() is Closing ==> exists|ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c0: SpecConn, c: SpecConn,
         s1: SpecQuicServer, s2: SpecQuicServer, app: bool, code: u64| #[trigger]
         accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2) && closing_with(q.h3s.conn, app, code) && #[trigger]
-        accept_why_at(d, now, r, q, k, c0, s1, s2, app, code)
+        accept_why_at(d, path, now, r, tp, q, k, c0, c, s1, s2, app, code)
 }
 
 pub open spec fn accept_why_at(
-    d: Seq<u8>, now: u64, r: SpecRand, q: SpecQuicServer, k: Seq<Option<SpecKeyPair>>, c0: SpecConn, s1: SpecQuicServer,
-    s2: SpecQuicServer, app: bool, code: u64,
+    d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, k: Seq<Option<SpecKeyPair>>,
+    c0: SpecConn, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer, app: bool, code: u64,
 ) -> bool {
     if app {
         h3_why(s2.h3s, q.h3s, code)
     } else {
-        ||| c0.v_phase_spec() is Open && c0.rx_log.len() == 0 && rx_why(c0, accepted_rx(d, k), code)
+        // `c0`, the connection as the client's first Initial opened it
+        ||| accept_mid(d, path, now, r.conn, tp, k, c0, c) && rx_why(c0, accepted_rx(d, k), path, d.len() as usize, now, code)
         ||| tls_why(s1, now, r, d.len(), code)
     }
 }
@@ -177,25 +181,33 @@ pub open spec fn pump_why_at(
     if app {
         h3_why(v3.h3s, new.h3s, code)
     } else {
-        ||| feed_why(v1, r, quic::conn::B_PUMP as nat, code)
+        ||| exists|l: Level| pump_level(v1, l) && #[trigger] feed_why(v1, l, r, quic::conn::B_PUMP as nat, code)
         // the datagram stashed until TLS completed
         ||| exists|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
-            pump_refed(v2, s3, now, r, d, p, s2b) && stash_why(v2, d, now, r, s2b, s3, code)
+            pump_refed(v2, s3, now, r, d, p, s2b) && stash_why(v2, d, p, now, r, s2b, s3, code)
     }
 }
 
 pub open spec fn stash_why(
-    v2: SpecQuicServer, d: Seq<u8>, now: u64, r: SpecRand, s2b: SpecQuicServer, s3: SpecQuicServer, code: u64,
+    v2: SpecQuicServer, d: Seq<u8>, p: PathId, now: u64, r: SpecRand, s2b: SpecQuicServer, s3: SpecQuicServer, code: u64,
 ) -> bool {
-    ||| rx_why(v2.h3s.conn, refeed_rx(v2, d, now), code)
-    ||| feed_why(s2b, r, d.len(), code)
+    ||| rx_why(v2.h3s.conn, refeed_rx(v2, d, now), p, 0, now, code)
+    ||| feed_why(s2b, Level::OneRtt, r, d.len(), code)
     ||| aead_why(s3, now, code)
 }
 
-/// D1 at a call whose only close is h3's pump's, from `m`: `old` with the connection's own step made.
-pub open spec fn pumped_why(old: SpecQuicServer, new: SpecQuicServer) -> bool {
+/// D1 at `on_timeout`: the only close is h3's pump's, from `m`, `old` with the connection's own step on its deadlines made.
+pub open spec fn timeout_why(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer) -> bool {
     old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Closing ==> exists|m: SpecH3Server, code: u64|
-        h3s_conn_only(old.h3s, m) && closing_with(new.h3s.conn, true, code) && #[trigger] h3_why(m, new.h3s, code)
+        conn_step_on_timeout(old.h3s.conn, m.conn, now, rand) && h3s_conn_only(old.h3s, m) && closing_with(
+            new.h3s.conn, true, code) && #[trigger] h3_why(m, new.h3s, code)
+}
+
+/// D1 at `on_reset_candidate`: the same, `m` with the connection's own step on the datagram's last 16 bytes made.
+pub open spec fn reset_why(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer) -> bool {
+    old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Closing ==> exists|m: SpecH3Server, code: u64|
+        conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now) && h3s_conn_only(old.h3s, m) && closing_with(
+            new.h3s.conn, true, code) && #[trigger] h3_why(m, new.h3s, code)
 }
 
 /// D1 at `transmit`: the call closes only for the AEAD's limits, after a key update that is due.
@@ -227,32 +239,25 @@ proof fn lemma_pipe_why(c0: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, now:
         c2.v_phase_spec() is Closing,
     ensures
         closing_with(c2, false, code),
-        rx_why(c0, rx, code),
+        rx_why(c0, rx, path, d.len() as usize, now, code),
 {
     assert(conn_close_kept(c1, c2));
-    let err = error_code_v(rx.error);
     assert(error_stops(c0, c1, rx, path, d.len() as usize));
-    lemma_rx_why(c0, c1, rx, path, d.len() as usize)
+    lemma_rx_why(c0, c1, rx, path, d.len() as usize, now)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_rx_why(c0: SpecConn, c1: SpecConn, rx: SpecRx, path: PathId, len: usize) -> (code: u64)
+proof fn lemma_rx_why(c0: SpecConn, c1: SpecConn, rx: SpecRx, path: PathId, len: usize, now: u64) -> (code: u64)
     requires
+        conn_rx_logged(c0, c1, path, len, now, rx.packets, rx.error),
         error_stops(c0, c1, rx, path, len),
         c0.v_phase_spec() is Open,
         c1.v_phase_spec() is Closing,
     ensures
         closing_with(c1, false, code),
-        rx_why(c0, rx, code),
+        rx_why(c0, rx, path, len, now, code),
 {
-    reveal(conn_frames_lawful);
-    let err = error_code_v(rx.error);
-    let j = choose|j: Option<int>| #[trigger] rx_step_ok(c0, c1, err, j);
-    let code = (c1.v_close_spec()->0).1;
-    if j is Some {
-        assert(rx_step_ok(c0, c1, err, Some(j->0)));
-    }
-    code
+    (c1.v_close_spec()->0).1
 }
 
 /// One TLS feed.
@@ -264,7 +269,7 @@ proof fn lemma_feed_why(o: SpecQuicServer, n: SpecQuicServer, l: Level, now: u64
         n.h3s.conn.v_phase_spec() is Closing,
     ensures
         closing_with(n.h3s.conn, false, code),
-        feed_why(o, r, max, code),
+        feed_why(o, l, r, max, code),
 {
     assert(!ok);
     let s = feed_stop(o, l, max, r.tls);
@@ -289,10 +294,10 @@ proof fn lemma_tls_why(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRa
         let was = o.v_conn_spec().v_live(PacketKind::OneRtt);
         let (m, x, l, w, wb) = choose|m: SpecQuicServer, x: SpecQuicServer, l: Level, w: SpecQuicServer, wb: Seq<u8>|
             #[trigger] qs_ensures_feed(m, x, l, now, r, was, max, false, w, wb) && m.v_conn_spec().v_phase_spec() is Open
-            && x.h3s == n.h3s && x.tls == n.tls && (m == o || l is Handshake && exists|wi: SpecQuicServer, bi: Seq<u8>|
+            && x.h3s == n.h3s && x.tls == n.tls && (m == o && l == first_level(o, was) || l is Handshake && exists|wi: SpecQuicServer, bi: Seq<u8>|
             #[trigger] qs_ensures_feed(o, m, Level::Initial, now, r, false, max, true, wi, bi));
         let code = lemma_feed_why(m, x, l, now, r, was, max, false, w, wb);
-        if m != o {
+        if !(m == o && l == first_level(o, was)) {
             assert(initial_fed(o, m, now, r, max));
         }
         code
@@ -357,10 +362,10 @@ proof fn lemma_refeed_why(s: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
         b.h3s.conn.v_phase_spec() is Closing,
     ensures
         closing_with(b.h3s.conn, false, code),
-        rx_why(s.h3s.conn, refeed_rx(s, d, now), code),
+        rx_why(s.h3s.conn, refeed_rx(s, d, now), path, 0, now, code),
 {
     reveal(h3s_step_refeed_kp);
-    lemma_rx_why(s.h3s.conn, b.h3s.conn, refeed_rx(s, d, now), path, 0)
+    lemma_rx_why(s.h3s.conn, b.h3s.conn, refeed_rx(s, d, now), path, 0, now)
 }
 
 // =====================================================================================================================
@@ -382,7 +387,7 @@ pub proof fn lemma_receive_why(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
             reveal(receive_step);
         }
         let (app, code) = lemma_receive_mid_why(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-        assert(receive_why_at(old, d, now, r, new, s1, s2, s2b, s3, s3c, app, code));
+        assert(receive_why_at(old, d, path, now, r, new, s1, s2, s2b, s3, s3c, app, code));
     }
 }
 
@@ -397,7 +402,7 @@ proof fn lemma_receive_mid_why(
         new.h3s.conn.v_phase_spec() is Closing,
     ensures
         closing_with(new.h3s.conn, res.0, res.1),
-        receive_why_at(old, d, now, r, new, s1, s2, s2b, s3, s3c, res.0, res.1),
+        receive_why_at(old, d, path, now, r, new, s1, s2, s2b, s3, s3c, res.0, res.1),
 {
     lemma_after_pipe(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     let n = new.h3s.conn;
@@ -444,7 +449,7 @@ pub proof fn lemma_accept_why(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
             reveal(accepted_ok);
         }
         let (c0, app, code) = lemma_accept_mid_why(d, path, now, r, tp, q, ev, k, c, s1, s2);
-        assert(accept_why_at(d, now, r, q, k, c0, s1, s2, app, code));
+        assert(accept_why_at(d, path, now, r, tp, q, k, c0, c, s1, s2, app, code));
     }
 }
 
@@ -458,14 +463,13 @@ proof fn lemma_accept_first_why(
         c.v_phase_spec() is Closing,
     ensures
         closing_with(c, false, res.1),
-        res.0.v_phase_spec() is Open,
-        res.0.rx_log.len() == 0,
-        rx_why(res.0, accepted_rx(d, k), res.1),
+        accept_mid(d, path, now, rand, tp, k, res.0, c),
+        rx_why(res.0, accepted_rx(d, k), path, d.len() as usize, now, res.1),
 {
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
+    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, k, c0, c);
     assert(error_stops(c0, c, accepted_rx(d, k), path, d.len() as usize));
-    (c0, lemma_rx_why(c0, c, accepted_rx(d, k), path, d.len() as usize))
+    (c0, lemma_rx_why(c0, c, accepted_rx(d, k), path, d.len() as usize, now))
 }
 
 #[verifier::spinoff_prover]
@@ -478,7 +482,7 @@ proof fn lemma_accept_mid_why(
         q.h3s.conn.v_phase_spec() is Closing,
     ensures
         closing_with(q.h3s.conn, res.1, res.2),
-        accept_why_at(d, now, r, q, k, res.0, s1, s2, res.1, res.2),
+        accept_why_at(d, path, now, r, tp, q, k, res.0, c, s1, s2, res.1, res.2),
 {
     reveal(accept_mid_kp);
     lemma_settle_cids(s2, q, Seq::empty(), ev);
@@ -536,8 +540,10 @@ proof fn lemma_pump_mid_why(
         reveal(pump_feed);
         let was = v1.v_conn_spec().v_live(PacketKind::OneRtt);
         let (l, ok, w, wb) = choose|l: Level, ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(
-            v1, v2, l, now, r, was, quic::conn::B_PUMP as nat, ok, w, wb);
-        (false, lemma_feed_why(v1, v2, l, now, r, was, quic::conn::B_PUMP as nat, ok, w, wb))
+            v1, v2, l, now, r, was, quic::conn::B_PUMP as nat, ok, w, wb) && pump_level(v1, l);
+        let code = lemma_feed_why(v1, v2, l, now, r, was, quic::conn::B_PUMP as nat, ok, w, wb);
+        assert(feed_why(v1, l, r, quic::conn::B_PUMP as nat, code));
+        (false, code)
     }
 }
 
@@ -568,7 +574,7 @@ proof fn lemma_stash_why(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: Sp
     ensures
         closing_with(v3.h3s.conn, false, code),
         exists|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
-            pump_refed(v2, s3, now, r, d, p, s2b) && stash_why(v2, d, now, r, s2b, s3, code),
+            pump_refed(v2, s3, now, r, d, p, s2b) && stash_why(v2, d, p, now, r, s2b, s3, code),
 {
     reveal(pump_refeed);
     let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer|
@@ -586,7 +592,7 @@ proof fn lemma_stash_why(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: Sp
             lemma_refeed_why(v2, d, p, now, r.refeed, s2b)
         }
     };
-    assert(stash_why(v2, d, now, r, s2b, s3, code));
+    assert(stash_why(v2, d, p, now, r, s2b, s3, code));
     code
 }
 
@@ -596,7 +602,7 @@ pub proof fn lemma_timeout_why(old: SpecQuicServer, now: u64, rand: Seq<u8>, new
     requires
         timeout_step(old, now, rand, new, ev),
     ensures
-        pumped_why(old, new),
+        timeout_why(old, now, rand, new),
 {
     reveal(timeout_step);
     reveal(h3s_step_on_timeout);
@@ -606,27 +612,26 @@ pub proof fn lemma_timeout_why(old: SpecQuicServer, now: u64, rand: Seq<u8>, new
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_timed_out(m.conn, old.h3s.conn, now);
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(m.conn);
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(old.h3s.conn);
-        lemma_pumped(old, m, new, ev);
+        let code = lemma_pumped(m, new, ev);
     }
 }
 
 /// h3's pump alone, from `m`.
 #[verifier::spinoff_prover]
-proof fn lemma_pumped(old: SpecQuicServer, m: SpecH3Server, new: SpecQuicServer, ev: Seq<AppEvent>)
+proof fn lemma_pumped(m: SpecH3Server, new: SpecQuicServer, ev: Seq<AppEvent>) -> (code: u64)
     requires
-        h3s_conn_only(old.h3s, m),
         h3s_step_pump(m, new.h3s, Seq::empty(), ev),
         !(m.conn.v_phase_spec() is Closing),
         new.h3s.conn.v_phase_spec() is Closing,
     ensures
-        pumped_why(old, new),
+        closing_with(new.h3s.conn, true, code),
+        h3_why(m, new.h3s, code),
 {
     lemma_pump_h3_closes(m, new.h3s, Seq::empty(), ev);
     assert(conn_close_kept(m.conn, new.h3s.conn)) by {
         reveal(h3s_step_pump);
     }
-    let code = lemma_h3_why(m, new.h3s);
-    assert(h3_why(m, new.h3s, code));
+    lemma_h3_why(m, new.h3s)
 }
 
 /// `on_reset_candidate`: a Stateless Reset drains the connection, so a close is h3's pump's.
@@ -635,13 +640,13 @@ pub proof fn lemma_reset_why(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: 
     requires
         qs_reset_step(old, tail, now, new, ev),
     ensures
-        pumped_why(old, new),
+        reset_why(old, tail, now, new),
 {
     reveal(qs_reset_step);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
     if old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Closing {
-        lemma_pumped(old, m, new, ev);
+        let code = lemma_pumped(m, new, ev);
     }
 }
 

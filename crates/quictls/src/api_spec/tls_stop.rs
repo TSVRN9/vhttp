@@ -111,6 +111,11 @@ pub open spec fn feed_exact(old: SpecQuicServer, new: SpecQuicServer, l: Level, 
     }
 }
 
+/// The level TLS's step reads first: 1-RTT's once the handshake is complete, else the one TLS is at.
+pub open spec fn first_level(s: SpecQuicServer, was: bool) -> Level {
+    if was { Level::OneRtt } else { s.level }
+}
+
 /// The close of the first feed of TLS's step on `s`: 1-RTT's once the handshake is complete (`was`), else the one at
 /// the level TLS reads.
 pub open spec fn first_feed_stop(s: SpecQuicServer, was: bool, max: nat, rt: Seq<u8>) -> Option<u64> {

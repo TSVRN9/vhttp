@@ -1,7 +1,8 @@
 //! D1 over the run (docs/master-theorem.md; a conjunct of `closes_ok`): every unit that left a connection Closing, which was
 //! not Closing before it, recorded a code the RFCs give for what the unit did (`closed_by`; the reasons are quictls
-//! closing_why.rs's). So the server ends no connection with CONNECTION_CLOSE for a reason of its own but H3_NO_ERROR, when
-//! asked to stop. Connections that end with no CONNECTION_CLOSE are ended.rs's.
+//! closing_why.rs's). The server's own reasons are among them: H3_NO_ERROR when asked to stop, a TLS internal_error when it
+//! cannot sign, the AEAD's limits. A connection that recorded a close and had left Closing by the unit's end (a stateless
+//! reset after it) sends no CONNECTION_CLOSE and needs no reason. Connections that end with no CONNECTION_CLOSE are ended.rs's.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -21,7 +22,7 @@ use quictls::closing::lemma_close_kept;
 #[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
 use quictls::closing_why::{
     accept_why, end_why, lemma_accept_why, lemma_end_why, lemma_no_close, lemma_pump_why, lemma_receive_why, lemma_reset_why,
-    lemma_timeout_why, lemma_transmit_why, pump_why, pumped_why, receive_why, transmit_why,
+    lemma_timeout_why, lemma_transmit_why, pump_why, receive_why, reset_why, timeout_why, transmit_why,
 };
 
 verus! {
@@ -47,7 +48,7 @@ pub open spec fn closed_by_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now
             SpecRoute::Existing(r) => r == c && exists|path: PathId| #[trigger]
                 receive_why(old.slots[c].q, d, path, now, rnd, q) && path_of(old.slots[c], from, path, new.slots[c]),
             // of the datagram nothing but its last 16 bytes was read: h3 was pumped after it
-            SpecRoute::Reset(r) => r == c && pumped_why(old.slots[c].q, q),
+            SpecRoute::Reset(r) => r == c && reset_why(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, q),
             _ => false,
         }
     } else {
@@ -61,7 +62,7 @@ pub open spec fn closed_by(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     let (a, b) = (old.slots[c].q, new.slots[c].q);
     match u {
         Unit::Datagram { d, from, now, rnd } => closed_by_datagram(old, d, from, now, rnd, new, c),
-        Unit::Timer { .. } => old.slots.contains_key(c) && conn_open(a) && pumped_why(a, b),
+        Unit::Timer { now, rnd } => old.slots.contains_key(c) && conn_open(a) && timeout_why(a, now, rnd.conn, b),
         Unit::Pump { now, rnd } => old.slots.contains_key(c) && conn_open(a) && pump_why(a, now, rnd, b),
         Unit::Transmit { slot, now } => c == slot && closed_in_send(old, slot, now, new),
         Unit::Part { c: p, .. } => c == p && old.stop && conn_open(a) && end_why(a, b),

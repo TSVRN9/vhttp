@@ -100,13 +100,13 @@ pub proof fn lemma_held_levels(c: SpecConn)
     }
 }
 
-/// G7 over the feeds from `v0`: a stop is one feed's refusal, the feed from `v0` or the Handshake feed after an
+/// G7 over the feeds from `v0`: a stop is one feed's refusal, the feed from `v0` at the level TLS reads or the Handshake feed after an
 /// Initial feed from `v0` that went on.
 #[verifier::opaque]
 pub open spec fn feed_stop_ok(v0: SpecQuicServer, v: SpecQuicServer, now: u64, r: SpecRand, max: nat, was: bool) -> bool {
     v0.h3s.conn.v_phase_spec() is Open && !(v.h3s.conn.v_phase_spec() is Open) ==> exists|m: SpecQuicServer,
         n: SpecQuicServer, l: Level, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(m, n, l, now, r, was, max,
-        false, w, wb) && m.h3s.conn.v_phase_spec() is Open && n.h3s == v.h3s && n.tls == v.tls && (m == v0 || l is Handshake
+        false, w, wb) && m.h3s.conn.v_phase_spec() is Open && n.h3s == v.h3s && n.tls == v.tls && (m == v0 && l == first_level(v0, was) || l is Handshake
         && exists|wi: SpecQuicServer, bi: Seq<u8>| #[trigger] qs_ensures_feed(v0, m, Level::Initial, now, r, false, max,
         true, wi, bi))
 }
@@ -152,6 +152,8 @@ pub proof fn lemma_hs_stop(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicSe
         !fed_i ==> v1 == v0 && ok1,
         fed_h ==> ok1 && qs_ensures_feed(v1, v, Level::Handshake, now, r, false, max, o2, w2.0, w2.1),
         !fed_h ==> v == v1,
+        fed_i ==> v0.level is Initial,
+        fed_h && !fed_i ==> v0.level is Handshake,
     ensures
         feed_stop_ok(v0, v, now, r, max, false),
 {
