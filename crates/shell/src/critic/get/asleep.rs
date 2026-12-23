@@ -3,6 +3,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::critic::fixed::in_debt;
+#[cfg(verus_keep_ghost)]
 use crate::critic::alert::{b_tp, lemma_one_chunk};
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::calm::*;
@@ -237,25 +239,51 @@ proof fn lemma_not_idle(r: Run, t: int)
     lemma_idle_late(hist(r), r.cfg, life(r), upto(r, 14), t);
 }
 
-proof fn lemma_wakes(r: Run)
+/// `u` is no later than the two timers that run once the response is out: its probe timeout and the idle timeout.
+pub open spec fn in_time(r: Run, u: u64) -> bool {
+    &&& pto_at(hist(r), r.cfg, life(r), upto(r, 14), PacketKind::OneRtt) matches Some(t) ==> u <= t
+    &&& idle_at(hist(r), r.cfg, life(r), upto(r, 14), true) matches Some(t) ==> u <= t
+}
+
+/// A millisecond is.
+proof fn lemma_nap_in_time(r: Run)
     requires
         calm_run(r),
         r.short,
     ensures
-        forall|t: int| #[trigger] due_at(hist(r), r.cfg, life(r), upto(r, 14), t) ==> nap(r) <= t,
+        in_time(r, nap(r)),
+{
+    if let Some(t) = pto_at(hist(r), r.cfg, life(r), upto(r, 14), PacketKind::OneRtt) {
+        lemma_no_pto(r, PacketKind::OneRtt, t);
+    }
+    if let Some(t) = idle_at(hist(r), r.cfg, life(r), upto(r, 14), true) {
+        lemma_not_idle(r, t);
+    }
+}
+
+/// No other timer runs.
+proof fn lemma_wakes(r: Run, u: u64)
+    requires
+        calm_run(r),
+        r.short,
+        in_time(r, u),
+    ensures
+        forall|t: int| #[trigger] due_at(hist(r), r.cfg, life(r), upto(r, 14), t) ==> u <= t,
 {
     let (h, l, a) = (hist(r), life(r), upto(r, 14));
     lemma_calm(r, 14);
-    assert forall|t: int| #[trigger] due_at(h, r.cfg, l, a, t) implies nap(r) <= t by {
+    assert forall|t: int| #[trigger] due_at(h, r.cfg, l, a, t) implies u <= t by {
         lemma_no_loss(r, t);
         if idle_at(h, r.cfg, l, a, true) == Some(t) {
-            lemma_not_idle(r, t);
         } else if exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, r.cfg, l, a, i) {
             let i = choose|i: int| 0 <= i < a.len() && #[trigger] unacked(h, r.cfg, l, a, i);
             lemma_no_ack_owed(r, i);
         } else {
             let k = choose|k: PacketKind| #[trigger] pto_at(h, r.cfg, l, a, k) == Some(t);
-            lemma_no_pto(r, k, t);
+            if !(k is OneRtt) {
+                lemma_discarded(r, 14);
+                lemma_none_left(h, r.cfg, l, a, pkts(h, a), k);
+            }
         }
     }
 }
@@ -778,6 +806,56 @@ proof fn lemma_all_out(r: Run)
     }
 }
 
+/// No timer, and no close.
+proof fn lemma_no_wake(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u64, d: Duty)
+    requires
+        forall|t: int| #[trigger] due_at(h, cfg, l, a, t) ==> u <= t,
+        !must_close(h, cfg, l, a),
+        d is Wake || d is Close,
+    ensures
+        !in_debt(h, cfg, l, a, Some(u), d),
+{
+    reveal(in_debt);
+}
+
+/// Nothing received is unused.
+proof fn lemma_no_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u64, d: Duty)
+    requires
+        used(h, cfg, l, a),
+        d is Tls || d is Read || d is Fin || d is Settle || d is Persist || d is Reply || d is Control || d is Probe,
+    ensures
+        !in_debt(h, cfg, l, a, Some(u), d),
+{
+    reveal(in_debt);
+    reveal(used);
+}
+
+/// Nothing is kept.
+proof fn lemma_no_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u64, d: Duty)
+    requires
+        all_out(h, cfg, l, a),
+        d is Stream || d is Crypto || d is Done || d is Challenge || d is Reset || d is Retire || d is Credit || d is Echo,
+    ensures
+        !in_debt(h, cfg, l, a, Some(u), d),
+{
+    reveal(in_debt);
+    reveal(all_out);
+}
+
+/// `asleep_ok` from `in_debt`.
+proof fn lemma_no_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u64)
+    requires
+        forall|d: Duty| !#[trigger] in_debt(h, cfg, l, a, Some(u), d),
+    ensures
+        sleeps_ok(h, cfg, l, a, Some(u)),
+{
+    reveal(sleeps_ok);
+    assert forall|d: Duty| !#[trigger] owes(h, cfg, l, a, Some(u), d) by {
+        assert(!in_debt(h, cfg, l, a, Some(u), d));
+        reveal(in_debt);
+    }
+}
+
 /// `asleep_ok` from its clauses.
 proof fn lemma_sleeps_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u64)
     requires
@@ -788,9 +866,16 @@ proof fn lemma_sleeps_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u
     ensures
         sleeps_ok(h, cfg, l, a, Some(u)),
 {
-    reveal(used);
-    reveal(all_out);
-    reveal(sleeps_ok);
+    assert forall|d: Duty| !#[trigger] in_debt(h, cfg, l, a, Some(u), d) by {
+        if d is Wake || d is Close {
+            lemma_no_wake(h, cfg, l, a, u, d);
+        } else if d is Tls || d is Read || d is Fin || d is Settle || d is Persist || d is Reply || d is Control || d is Probe {
+            lemma_no_unused(h, cfg, l, a, u, d);
+        } else {
+            lemma_no_kept(h, cfg, l, a, u, d);
+        }
+    }
+    lemma_no_debt(h, cfg, l, a, u);
 }
 
 /// Once the response is out the server may wait for a datagram.
@@ -801,13 +886,27 @@ pub proof fn lemma_asleep(r: Run)
     ensures
         sleeps_ok(hist(r).take(13), r.cfg, life(r), upto(r, 14), Some(nap(r))),
 {
+    lemma_cut(r);
+    lemma_nap_in_time(cut(r));
+    lemma_asleep_until(r, nap(r));
+}
+
+/// It may wait up to the very time its probe timeout or its idle timeout expires, and no clause wants it up before.
+pub proof fn lemma_asleep_until(r: Run, u: u64)
+    requires
+        calm_run(r),
+        !r.short,
+        in_time(cut(r), u),
+    ensures
+        sleeps_ok(hist(r).take(13), r.cfg, life(r), upto(r, 14), Some(u)),
+{
     let q = cut(r);
     lemma_cut(r);
-    lemma_wakes(q);
+    lemma_wakes(q, u);
     lemma_calm(q, 14);
     lemma_used(q);
     lemma_all_out(q);
-    lemma_sleeps_is(hist(q), q.cfg, life(q), upto(q, 14), nap(q));
+    lemma_sleeps_is(hist(q), q.cfg, life(q), upto(q, 14), u);
 }
 
 /// The cut run is the same run as far as it goes.
