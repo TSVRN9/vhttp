@@ -96,7 +96,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_frame.rs`, `ef_term.rs`, `ef_callee.rs` | proved on memory (`thm_call`, `thm_ret`, `thm_live`, `thm_dead`; `thm_laid`: all else keeps the layout, which the start has, `ef_begin::thm_first_laid`) and on terms: after a call, a return, `StorageLive`, `StorageDead` or a jump the symbolic state is that of MIR's configuration (`thm_called`, `thm_popped`, `thm_alive`, `thm_dead_st`, `thm_jumped`), and values and places mean what they did (`kept`). The callee of a named function with its untupled arguments (`target`), the glue a drop calls (`drop_to`), the sizes of the locals (`sizes`). `Goto`, `SwitchInt` and `Assert` are ways with the facts that lead there (`ef_branch.rs`: `thm_switch`, `thm_assert`). Open: the copy of each argument at its parameter's type and the write of the result (E3: `ef_norm.rs`, `set`); calls through a vtable or a function pointer; `spread_arg`; intrinsics |
 | E5 permission facts in the machine's steps, and frame bytes that others may reach | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs`, `tv_words.rs` | proved for permissions of constant length; `tests/tv_can.rs`. Refused: a load after a write that may meet it, and a length that is a term |
 | E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_go.rs`, `ef_seg.rs`, .. | x86-tvcall. `ef_go.rs` is proved: `goal`, what is left to show from a pair, and its rules from the end of a piece backwards (machine steps, a step of MIR, undefined, a panic, the related pair; `lemma_closed` gives `theorem_main` its premise). `ef_seg.rs`, the same on terms (§2.3), is proved. `ef_act.rs`, `ef_cut.rs`: the relation at a cut with the activations that wait (§2.4), what a piece leaves of them, and arrival, are proved. `ef_call.rs`: a call puts the caller into the chain (`thm_enter`). `ef_ret.rs`, `ef_back.rs`: a return takes it out (`thm_back`, `thm_seg_ret`). Open: the walk itself |
-| E7 leaves: the allocator, `sys6`, exit (§2.5) | `ef_leaf.rs`, `ef_sys.rs`, `ef_out.rs`, `rt_mid.rs`, `rt_re.rs`, `rt_al.rs`, `ef_re.rs`, `ef_al.rs`, `ef_piece.rs`, `ef_piece_heap.rs`, `ef_piece_sys.rs`; on terms: `ef_left.rs`, `ef_older.rs`, `ef_put.rs`, `ef_toleaf.rs`, `ef_leafcall.rs`, `ef_one.rs`, `ef_stand.rs`, `ef_leaves.rs`, `ef_leaves_sys.rs`, `ef_ending.rs`, `ef_args.rs`, `ef_routine.rs`; the checks: `ef_left_x.rs`, `ef_dest_x.rs`, `ef_routine_x.rs` | x86-tvdiv. Proved, each from the call to the return with MIR's step: `__rust_alloc`, `__rust_alloc_zeroed`, `__rust_dealloc`, `__rust_realloc`, every system call that returns, `mmap`, and `exit`, which ends both runs. No caller yet: the walk of E6 is to apply them |
+| E7 leaves: the allocator, `sys6`, exit (§2.5) | `ef_leaf.rs`, `ef_sys.rs`, `ef_out.rs`, `rt_mid.rs`, `rt_re.rs`, `rt_al.rs`, `ef_re.rs`, `ef_al.rs`, `ef_piece.rs`, `ef_piece_heap.rs`, `ef_piece_sys.rs`; on terms: `ef_left.rs`, `ef_older.rs`, `ef_put.rs`, `ef_toleaf.rs`, `ef_leafcall.rs`, `ef_one.rs`, `ef_stand.rs`, `ef_leaves.rs`, `ef_leaves_sys.rs`, `ef_ending.rs`, `ef_args.rs`, `ef_routine.rs`; the checks: `ef_left_x.rs`, `ef_dest_x.rs`, `ef_routine_x.rs`, `ef_seg_leaf.rs` | x86-tvdiv. Proved, each from the call to the return with MIR's step: `__rust_alloc`, `__rust_alloc_zeroed`, `__rust_dealloc`, `__rust_realloc`, every system call that returns, `mmap`, and `exit`, which ends both runs. No caller yet: the walk of E6 is to apply them |
 | E8 after a panic: `check_dies` runs the panic code of the image on known, `rsp`-relative and unknown words, both sides of a branch it cannot decide; what it passes is `panics`: a piece that leads to such an entry shows `dies`. `rust_begin_unwind` first, whose pass ends the runs of the others | `ef_die_fx.rs`, `ef_die.rs` | proved; passes on the shipped file from 12 entries (`tests/image.rs`) |
 
 ### 2.2 The inside of a piece
@@ -165,7 +165,7 @@ the machine goes from `a` to `b` in `h`, and under every environment that follow
 | `thm_piece_exit` | `rt_exit` | `ending` with `EOut::Exit` |
 | `thm_leaf_piece`, `thm_leaf_ub` | a block that comes to the call (`comes_to`) | from `served` the `piece` of `ef_sim`; from an undefined leaf its `ending` |
 
-**From terms to `goal`** (`ef_routine_x::thm_routine`). A block of MIR that calls a leaf, the machine at the routine's first instruction, has `goal`. What has to hold of the terms, and what decides it:
+**From terms to `goal`** (`ef_seg_leaf::thm_seg_leaf`, on `ef_routine_x::thm_routine`). A block of MIR that calls a leaf, the machine at the routine's first instruction, has `ef_seg::seg`, the statement that the walk composes. What has to hold of the terms, and what decides it:
 
 | Hypothesis | Says | Decided by |
 |---|---|---|
@@ -174,8 +174,12 @@ the machine goes from `a` to `b` in `h`, and under every environment that follow
 | `comes_back` | the cut after the return, over the variables of the cut at the entry and nine new ones | `ef_left_x::comes_back_x` |
 | `dest_to` | the place of the result, on the terms of that cut | `ef_dest_x::dest_x` |
 | `lands` | the result written, MIR in its next block, and the next cut joined | `ef_dest_x::lands_x` |
-| `calls_leaf` in `near` | the step of MIR up to the call | nothing yet: the producer is E4's. An 8-byte argument must have one provenance (`whole_args`) |
-| `sent_plain` | no byte sent to the kernel is part of a pointer | nothing yet |
+| `joins` | the node at the call is the cut at the entry | `ef_arrive::joins_x` |
+| `stmts_go`, `leaf_goes` | the step of MIR up to the call | nothing yet: the producer is E4's. An 8-byte argument must have one provenance (`whole_args`) |
+| `sends_plain` | no byte sent to the kernel is part of a pointer | nothing yet |
+| `way`, the rest | the result's place is a private object of the function, or the result has no bytes; its size is that of the type | nothing yet: a comparison |
+| `exits` | the instance called for `rt_exit` is not one that panics | nothing yet: a look at `insts` |
+| `we.heap`, `recs`, `env_ok` | the heap is set up, and its table where the image has it | hypotheses on where the simulation begins |
 
 No function calls these checks yet: the walk of E6 has to. A call of a routine by a jump instead of CALL is refused.
 
