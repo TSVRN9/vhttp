@@ -98,8 +98,8 @@ pub open spec fn v_cids_inv(v: SpecConn) -> bool {
 /// a CID the table does not route is no live connection's. The key is the one
 /// the datagrams sent are checked against: each NEW_CONNECTION_ID frame carries its CID's token (`log_crypto`).
 pub open spec fn reset_inv(v: SpecConn) -> bool {
-    &&& tokens_of_key(v.cids.local_cids.key_spec(), v.cids.local_cids.ever_spec())
-    &&& v.tls_out.key == v.cids.local_cids.key_spec()
+    &&& tokens_of_key(v.cids.local_cids.reset_key_spec(), v.cids.local_cids.ever_spec())
+    &&& v.tls_out.key == v.cids.local_cids.reset_key_spec()
     &&& v.cids.dirty_g == 0 && log_fresh(v.cids.routed_g, v.cids.cid_updates) ==> {
         &&& v.cids.issued_g == v.cids.local_cids.issued()
         &&& forall|i: int|
@@ -112,7 +112,7 @@ pub open spec fn reset_inv(v: SpecConn) -> bool {
 /// What every connection call keeps of the reset tokens: the static key, our transport parameters (the first CID's token
 /// among them), and that every datagram sent gave its CIDs their tokens (`log_crypto`).
 pub open spec fn tokens_kept(o: SpecConn, n: SpecConn) -> bool {
-    &&& n.cids.local_cids.key_spec() == o.cids.local_cids.key_spec()
+    &&& n.cids.local_cids.reset_key_spec() == o.cids.local_cids.reset_key_spec()
     &&& n.hs.local_tp == o.hs.local_tp
     &&& n.tls_out.key == o.tls_out.key
     &&& log_crypto(o.out_log, o.tls_out) ==> log_crypto(n.out_log, n.tls_out)
@@ -478,7 +478,7 @@ pub open spec fn conn_accept_cids(first: SpecPlain, rand: Seq<u8>, c: SpecConn) 
     &&& c.cids.dirty_g == 0
     // Its reset tokens' static key is the caller's, and the transport parameter's token is made with it, for the
     // connection ID the parameters name as ours.
-    &&& c.cids.local_cids.key_spec() == rand.subrange(8, 24)
+    &&& c.cids.local_cids.reset_key_spec() == rand.subrange(8, 24)
     &&& c.tls_out.key == rand.subrange(8, 24)
     &&& c.hs.local_tp@.initial_source_connection_id == Some(rand.subrange(0, 8))
     &&& c.hs.local_tp@.stateless_reset_token == Some(rfc_reset_token(rand.subrange(8, 24), rand.subrange(0, 8)))
@@ -493,8 +493,8 @@ pub open spec fn n9_empty(v: SpecConn) -> bool {
     &&& v.cids.od_add.len() == 0
     &&& v.cids.routed_g == Set::<Seq<u8>>::empty()
     &&& v.cids.dirty_g > 0
-    &&& tokens_of_key(v.cids.local_cids.key_spec(), v.cids.local_cids.ever_spec())
-    &&& v.tls_out.key == v.cids.local_cids.key_spec()
+    &&& tokens_of_key(v.cids.local_cids.reset_key_spec(), v.cids.local_cids.ever_spec())
+    &&& v.tls_out.key == v.cids.local_cids.reset_key_spec()
 }
 
 /// N9's invariant on such a view.
@@ -648,7 +648,7 @@ impl Connection {
         &&& c.hs_dl == o.hs_dl
         &&& chals_same(o.paths, c.paths)
         &&& c.chal_used == o.chal_used
-        &&& c.local_cids.key_spec() == o.local_cids.key_spec()
+        &&& c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec()
         &&& c.local_cids.ever_spec() == o.local_cids.ever_spec()
     }
 
@@ -661,7 +661,7 @@ impl Connection {
         &&& c.routed_g == o.routed_g
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
-        &&& c.local_cids.key_spec() == o.local_cids.key_spec()
+        &&& c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec()
     }
 
     /// `n9_from` over a call that starts its count of challenge slices afresh.

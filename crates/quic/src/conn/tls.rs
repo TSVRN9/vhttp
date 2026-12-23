@@ -533,7 +533,7 @@ impl Connection {
                 *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, ..*old(self) }),
                 i <= 4,
                 issued_from(old(self).issued_g@, self.issued_g@, rand_cids(rand@)),
-                self.local_cids.key_spec() == old(self).local_cids.key_spec(),
+                self.local_cids.reset_key_spec() == old(self).local_cids.reset_key_spec(),
                 self.wf(),
                 self.out_log() == old(self).out_log(),
                 self.frames_kept(*old(self)),
@@ -1065,7 +1065,7 @@ impl Connection {
                 rs: final(self).rs,
                 ..*old(self)
             }),
-            final(self).local_cids.key_spec() == old(self).local_cids.key_spec(),
+            final(self).local_cids.reset_key_spec() == old(self).local_cids.reset_key_spec(),
             final(self).local_cids.ever_spec() == old(self).local_cids.ever_spec(),
             done_kept(old(self).hs_done, final(self).hs_done),
             final(self).peer_cids.entries() == old(self).peer_cids.entries(),

@@ -76,6 +76,15 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 11. **Take the last step out of `&self`.** When: an exec fn requires `self.wf()` only to call one method, then works on local values.
     Move: the work on the locals goes to a free fn that takes the facts it needs as ghost arguments. `ping_start`
     (conn/tx_probe.rs) was over 8M in any order; with `place_ping` out of it both are under 25% (dev.sh, seed 0 only).
+45. **Let-bind the witness of an `exists` over a pair or a tuple.** `assert(exists..)` on `made_at(h, c, l.ids[i])` failed until the pair had a name:
+    `let w: (int, int) = ..; assert(l.ids[0] == w); assert(made_at(h, c, w));` (`shell::critic::get::whole`).
+46. **One opaque premise, split by the goal's halves.** When: many tiny lemmas show `owes(.., D)` from the same five facts, and the goal is `debt && able`. Move: those
+    facts in one opaque spec (`critic::debt::free`), one lemma for each half, a third that joins them; the tiny lemmas call that. 112% of 8M to under 49% (dev.sh, seed 0).
+47. **A closure in a lemma must be the callee's text.** `filter(|x| ..)` over let-bound values is another function to Z3 than the same filter inside a spec fn. Move: a
+    generic lemma whose arguments are the values, so that both sides hold one closure (`critic::get::asleep::lemma_kept`).
+48. **After an exec call, `requires` with a `forall` or a map equality are what costs.** When: `assume(false)` before and after a lemma call shows the call itself dear. Move: prove
+    those facts before the exec call, over ghosts it cannot touch, and give the lemma the record they are about in place of the whole state. `UnitsG::deliver` 9.2M in the
+    whole crate; in dev 77% of 8M, 69% with the callee's `requires` scoped in one `assert .. by`, 52% with this. One `hide` more gained nothing.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

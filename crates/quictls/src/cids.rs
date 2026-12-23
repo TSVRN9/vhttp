@@ -550,7 +550,7 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         c0.cids.routed_g == Set::<Seq<u8>>::empty(),
         c0.cids.dirty_g == 0,
         c0.hs.hs_dl == hs_deadline(now),
-        c0.cids.local_cids.key_spec() == rand.subrange(8, 24),
+        c0.cids.local_cids.reset_key_spec() == rand.subrange(8, 24),
         tp_token(c0.hs.local_tp@, rand.subrange(8, 24)),
         conn_issued_by(c0, c, rand_cids(rand)),
         c0.v_out_log() == Seq::<quic::datagram::SpecOutDatagram>::empty(),
@@ -559,7 +559,7 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         quic::conn::conn_rx_ended(c0, c),
         c0.v_phase_spec() is Open,
         log_crypto(c0.out_log, c0.tls_out),
-        c0.tls_out.key == c0.cids.local_cids.key_spec(),
+        c0.tls_out.key == c0.cids.local_cids.reset_key_spec(),
 {
     hide(quic::protect::rfc_open_datagram);
     reveal(accept_datagram_step);
@@ -805,7 +805,7 @@ pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
 
 /// The static key the connection makes its reset tokens with (`quic::stateless`).
 pub open spec fn qs_reset_key(v: SpecQuicServer) -> Seq<u8> {
-    v.v_conn_spec().cids.local_cids.key_spec()
+    v.v_conn_spec().cids.local_cids.reset_key_spec()
 }
 
 /// The connection IDs the connection has issued to its client, retired ones too.

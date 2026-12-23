@@ -268,7 +268,7 @@ impl LocalCids {
     }
 
     /// The static key its reset tokens are made with.
-    pub closed spec fn key_spec(&self) -> Seq<u8> {
+    pub closed spec fn reset_key_spec(&self) -> Seq<u8> {
         self.key@
     }
 
@@ -300,10 +300,10 @@ impl LocalCids {
         ensures
             self.issued().len() == self.next_seq_spec(),
             // The token issued for a CID is the one a reset for it carries (stateless.rs).
-            tokens_of_key(self.key_spec(), self.ever_spec()),
+            tokens_of_key(self.reset_key_spec(), self.ever_spec()),
             forall|i: int|
                 0 <= i < self.active_spec().len() ==> (#[trigger] self.active_spec()[i]).2@ == rfc_reset_token(
-                    self.key_spec(),
+                    self.reset_key_spec(),
                     self.active_spec()[i].1@,
                 ),
             self.next_seq_spec() <= ISSUE_CAP_LIFETIME,
@@ -330,7 +330,7 @@ impl LocalCids {
     {
         reveal(tokens_of_key);
         assert forall|i: int| 0 <= i < self.active_spec().len() implies (#[trigger] self.active_spec()[i]).2@
-            == rfc_reset_token(self.key_spec(), self.active_spec()[i].1@) by {
+            == rfc_reset_token(self.reset_key_spec(), self.active_spec()[i].1@) by {
             assert(self.ever@[self.active@[i].0 as int] == (self.active@[i].1, self.active@[i].2));
         }
         assert forall|i: int, j: int| 0 <= i < j < self.issued().len() implies #[trigger] self.issued()[i]
@@ -359,7 +359,7 @@ impl LocalCids {
             ({
                 let r = o.0;
                 &&& r.wf()
-                &&& r.key_spec() == key@
+                &&& r.reset_key_spec() == key@
                 &&& r.active_spec() == seq![(0u64, cid0, o.1)]
                 &&& r.issued() == seq![cid0@]
                 &&& r.next_seq_spec() == 1
@@ -516,15 +516,15 @@ impl LocalCids {
                 < ISSUE_CAP_ACTIVE && old(self).ever_spec().len() < ISSUE_CAP_LIFETIME
                 && !ever_has_cid(old(self).ever_spec(), rand@.subrange(0, 8)) && !ever_has_token(
                 old(self).ever_spec(),
-                rfc_reset_token(old(self).key_spec(), rand@.subrange(0, 8)),
+                rfc_reset_token(old(self).reset_key_spec(), rand@.subrange(0, 8)),
             )),
-            final(self).key_spec() == old(self).key_spec(),
+            final(self).reset_key_spec() == old(self).reset_key_spec(),
             r ==> {
                 &&& final(self).active_spec().len() == old(self).active_spec().len() + 1
                 &&& final(self).active_spec().drop_last() == old(self).active_spec()
                 &&& final(self).active_spec().last().0 == old(self).next_seq_spec()
                 &&& final(self).active_spec().last().1@ == rand@.subrange(0, 8)
-                &&& final(self).active_spec().last().2@ == rfc_reset_token(old(self).key_spec(), rand@.subrange(0, 8))
+                &&& final(self).active_spec().last().2@ == rfc_reset_token(old(self).reset_key_spec(), rand@.subrange(0, 8))
                 &&& final(self).issued() == old(self).issued().push(rand@.subrange(0, 8))
                 &&& final(self).next_seq_spec() == old(self).next_seq_spec() + 1
                 &&& final(self).pending_spec() == old(self).pending_spec().push(
@@ -680,7 +680,7 @@ impl LocalCids {
                 }
             },
             final(self).active_spec() == old(self).active_spec(),
-            final(self).key_spec() == old(self).key_spec(),
+            final(self).reset_key_spec() == old(self).reset_key_spec(),
             final(self).ever_spec() == old(self).ever_spec(),
             final(self).next_seq_spec() == old(self).next_seq_spec(),
     {
@@ -728,7 +728,7 @@ impl LocalCids {
                 old(self).pending_spec()
             },
             final(self).active_spec() == old(self).active_spec(),
-            final(self).key_spec() == old(self).key_spec(),
+            final(self).reset_key_spec() == old(self).reset_key_spec(),
             final(self).ever_spec() == old(self).ever_spec(),
             final(self).next_seq_spec() == old(self).next_seq_spec(),
             final(self).max_sent_spec() == old(self).max_sent_spec(),
@@ -817,7 +817,7 @@ impl LocalCids {
             r is Ok ==> !local_has_seq(final(self).active_spec(), seq),
             r is Ok ==> forall|x: u64|
                 #[trigger] final(self).pending_spec().contains(x) <==> old(self).pending_spec().contains(x) && x != seq,
-            final(self).key_spec() == old(self).key_spec(),
+            final(self).reset_key_spec() == old(self).reset_key_spec(),
             final(self).ever_spec() == old(self).ever_spec(),
             final(self).next_seq_spec() == old(self).next_seq_spec(),
             final(self).max_sent_spec() == old(self).max_sent_spec(),

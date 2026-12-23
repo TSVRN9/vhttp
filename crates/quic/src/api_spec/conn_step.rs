@@ -151,7 +151,7 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
-    &&& new.cids.local_cids.key_spec() == old.cids.local_cids.key_spec()
+    &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
 
@@ -400,7 +400,7 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
-    &&& new.cids.local_cids.key_spec() == old.cids.local_cids.key_spec()
+    &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
 
@@ -951,7 +951,7 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.tls_out == old.tls_out
-    &&& new.cids.local_cids.key_spec() == old.cids.local_cids.key_spec()
+    &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
 

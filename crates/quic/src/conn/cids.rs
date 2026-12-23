@@ -2588,7 +2588,7 @@ impl Connection {
             c.local_cids.wf(),
             c.local_cids.active_spec() == o.local_cids.active_spec(),
             c.local_cids.ever_spec() == o.local_cids.ever_spec(),
-            c.local_cids.key_spec() == o.local_cids.key_spec(),
+            c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec(),
             c.local_cids.next_seq_spec() == o.local_cids.next_seq_spec(),
             c.local_cids.max_sent_spec() == o.local_cids.max_sent_spec(),
         ensures
@@ -2714,7 +2714,7 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn rec_kept(o: Connection, c: Connection) -> bool {
         &&& done_kept(o.hs_done, c.hs_done)
-        &&& c.local_cids.key_spec() == o.local_cids.key_spec()
+        &&& c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec()
         &&& c.local_cids.ever_spec() == o.local_cids.ever_spec()
         // An acknowledged or lost RETIRE_CONNECTION_ID touches the retirements alone.
         &&& c.peer_cids.entries() == o.peer_cids.entries()
