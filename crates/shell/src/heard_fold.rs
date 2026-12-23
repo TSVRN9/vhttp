@@ -113,24 +113,6 @@ proof fn lemma_norm_at(x: Seq<TlsCall>, n: nat) -> (m: int)
     }
 }
 
-/// A prefix with `n` kept entries, between two others.
-pub proof fn lemma_count_mid(x: Seq<TlsCall>, lo: int, hi: int, n: nat) -> (s: int)
-    requires
-        0 <= lo <= hi <= x.len(),
-        count(x.take(lo)) <= n <= count(x.take(hi)),
-    ensures
-        lo <= s <= hi,
-        count(x.take(s)) == n,
-    decreases hi,
-{
-    if lo == hi || count(x.take(hi)) == n {
-        hi
-    } else {
-        assert(x.take(hi).drop_last() =~= x.take(hi - 1));
-        lemma_count_mid(x, lo, hi - 1, n)
-    }
-}
-
 /// The entry of `y` that entry `i` of `x` is, when both keep the same.
 proof fn lemma_twin(x: Seq<TlsCall>, y: Seq<TlsCall>, i: int) -> (m: int)
     requires

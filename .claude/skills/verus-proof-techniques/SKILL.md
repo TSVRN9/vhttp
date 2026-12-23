@@ -118,6 +118,11 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 56. **The `choose` of a step in the middle of a chain goes with that step.** `lemma_paths_receive`, whose optional refeed opened two big relations in one
     branch: 11.62M to 1.69M with the branch in `lemma_paths_receive_refeed`. Module runs, seed 0.
 
+51. **Say a ghost record by equality.** When: a witness is described by a growing list of facts, and a review keeps finding a wrong one that meets them. Move: a step spec fn and its fold
+    over the run; each lemma of the induction that builds the next witness also ensures `w2 == step(old, u, new, w)`; the fold itself never enters the proofs. A `choose` in the step may read
+    only what is before it: take the least candidate, not one for the whole run (`shell::exact::place_of`). Make the step fn `opaque`: `shell::wrote::lemma_wrote_from` took 110% of the cap with it
+    open and hidden there, under 24% opaque (dev, seed 0). And bundle what the induction carries under one opaque name: `shell::story::lemma_story_on` 150% to under 23% with `led_at`.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.

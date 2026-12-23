@@ -799,6 +799,7 @@ pub proof fn lemma_challenged_step(old: SpecServer, new: SpecServer, w: World, w
     ensures
         chals_told(new, filled(new, w2, ch2, tk), ch2, b2),
         forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).chals.submap_of(fill_one(new, w2, ch2, tk, j).chals),
+        ch2 == placed_on(old, new, w, w2, ch, mid),
 {
     let ch2 = placed_on(old, new, w, w2, ch, mid);
     let f = filled(new, w2, ch2, tk);

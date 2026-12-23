@@ -522,6 +522,7 @@ pub proof fn lemma_id_places_step(old: SpecServer, new: SpecServer, w: World, w2
             new.slots[d].q,
         ),
         forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).ids.submap_of(given_of(tk2, j)),
+        tk2 == issued_on(old, new, w, w2, tk, off),
 {
     let tk2 = issued_on(old, new, w, w2, tk, off);
     lemma_id_places_apart(old, new, w, w2, tk, b, c, off, b2);

@@ -4,6 +4,7 @@
 use vstd::prelude::*;
 
 use crate::came::*;
+use crate::exact::*;
 use crate::heard::*;
 use crate::heard_fold::*;
 use crate::lives::*;
@@ -139,7 +140,7 @@ proof fn lemma_seen_le(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, 
 }
 
 /// The act that entry `e` is, of the datagram `h[at]` or with the draw `h[r]`, its datagram taken up after `s` acts.
-spec fn act_of(e: TlsCall, at: int, r: int, s: nat) -> Act {
+pub open spec fn act_of(e: TlsCall, at: int, r: int, s: nat) -> Act {
     match e {
         TlsCall::Got { off, gen, p, .. } => Act::Opened { at, off, gen, seen: s, p },
         TlsCall::Bad { off, gen, code, p, .. } => Act::Refused { at, off, gen, seen: s, p, code },
@@ -173,9 +174,10 @@ pub open spec fn step_acts(log: Seq<TlsCall>, n: int, r: int, xs: Seq<Act>) -> b
 /// The act of one more entry `e`, that the logs keep.
 #[verifier::spinoff_prover]
 proof fn lemma_grow_one(h: Seq<Ev>, a0: Seq<Act>, ys: Seq<Act>, log0: Seq<TlsCall>, y: Seq<TlsCall>, e: TlsCall, d: Option<Seq<u8>>, rt: Seq<u8>,
-    at: int, r: int) -> (x: Act)
+    at: int, r: int, log: Seq<TlsCall>) -> (x: Act)
     requires
         log0.is_prefix_of(y),
+        y.is_prefix_of(log),
         norm(raw(h, a0)) == norm(log0),
         norm(raw(h, a0 + ys)) == norm(y),
         acts_in(h, a0 + ys),
@@ -193,13 +195,16 @@ proof fn lemma_grow_one(h: Seq<Ev>, a0: Seq<Act>, ys: Seq<Act>, log0: Seq<TlsCal
         x matches Act::Tls { rand, .. } ==> rand == r,
         x is Tls || is_entry(e, x),
         d is None ==> x is Tls,
+        x == act_of(e, at, r, seen_acts(log, log0.len() as int, e, a0.len())),
 {
     let b = a0 + ys;
     let s = if e is Fed {
         0
     } else {
         let t = if e is Got { e->Got_seen } else { e->Bad_seen };
-        lemma_seen_at(h, a0, ys, log0, y, t)
+        assert(log.take(t as int) =~= y.take(t as int));
+        assert(log.take(log0.len() as int) =~= log0);
+        lemma_seen_at(h, a0, ys, log0, y, t, at)
     };
     let x = act_of(e, at, r, s as nat);
     lemma_norm_push(y, e);
@@ -229,6 +234,7 @@ proof fn lemma_grow(h: Seq<Ev>, a0: Seq<Act>, log0: Seq<TlsCall>, log: Seq<TlsCa
         rx_acts(xs, at),
         step_acts(log, log0.len() as int, r, xs),
         d is None ==> forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Tls,
+        xs == log_acts(log, log0.len() as int, n, at, r, a0.len()),
     decreases n,
 {
     reveal(log_by);
@@ -246,7 +252,7 @@ proof fn lemma_grow(h: Seq<Ev>, a0: Seq<Act>, log0: Seq<TlsCall>, log: Seq<TlsCa
         if !kept(e) {
             ys
         } else {
-            let x = lemma_grow_one(h, a0, ys, log0, y, e, d, rt, at, r);
+            let x = lemma_grow_one(h, a0, ys, log0, y, e, d, rt, at, r, log);
             let xs = ys.push(x);
             assert(a0 + xs =~= b.push(x));
             assert(rx_acts(xs, at)) by {
@@ -263,13 +269,16 @@ proof fn lemma_grow(h: Seq<Ev>, a0: Seq<Act>, log0: Seq<TlsCall>, log: Seq<TlsCa
 }
 
 /// How many acts there were when the datagram taken up at entry `t` was.
-proof fn lemma_seen_at(h: Seq<Ev>, a0: Seq<Act>, ys: Seq<Act>, log0: Seq<TlsCall>, y: Seq<TlsCall>, t: nat) -> (s: int)
+proof fn lemma_seen_at(h: Seq<Ev>, a0: Seq<Act>, ys: Seq<Act>, log0: Seq<TlsCall>, y: Seq<TlsCall>, t: nat, at: int) -> (s: int)
     requires
         log0.is_prefix_of(y),
         log0.len() <= t <= y.len(),
         norm(raw(h, a0)) == norm(log0),
         norm(raw(h, a0 + ys)) == norm(y),
+        acts_in(h, a0 + ys),
+        rx_acts(ys, at),
     ensures
+        s == a0.len() + count(y.take(t as int)) - count(log0),
         a0.len() <= s <= a0.len() + ys.len(),
         count(raw(h, a0 + ys).take(s)) == count(y.take(t as int)),
 {
@@ -285,7 +294,42 @@ proof fn lemma_seen_at(h: Seq<Ev>, a0: Seq<Act>, ys: Seq<Act>, log0: Seq<TlsCall
     let z = y.take(t as int);
     assert(z.take(log0.len() as int) =~= log0);
     lemma_norm_take(z, log0.len() as int);
-    lemma_count_mid(x, lo, hi, count(z))
+    lemma_all_kept(h, a0, ys, at);
+    lemma_count_kept(x, lo, hi);
+    let s = a0.len() + count(z) - count(log0);
+    lemma_count_kept(x, lo, s);
+    s
+}
+
+/// Every act of a step is an entry the logs keep.
+proof fn lemma_all_kept(h: Seq<Ev>, a0: Seq<Act>, ys: Seq<Act>, at: int)
+    requires
+        acts_in(h, a0 + ys),
+        rx_acts(ys, at),
+    ensures
+        forall|k: int| a0.len() <= k < a0.len() + ys.len() ==> kept(#[trigger] raw(h, a0 + ys)[k]),
+{
+    reveal(acts_in);
+    let b = a0 + ys;
+    assert forall|k: int| a0.len() <= k < b.len() implies kept(#[trigger] raw(h, b)[k]) by {
+        assert(b[k] == ys[k - a0.len()]);
+    }
+}
+
+/// Entries that are all kept count one each.
+proof fn lemma_count_kept(x: Seq<TlsCall>, lo: int, s: int)
+    requires
+        0 <= lo <= s <= x.len(),
+        forall|k: int| lo <= k < s ==> kept(#[trigger] x[k]),
+    ensures
+        count(x.take(s)) == count(x.take(lo)) + s - lo,
+    decreases s,
+{
+    if lo < s {
+        lemma_count_kept(x, lo, s - 1);
+        assert(x.take(s).drop_last() =~= x.take(s - 1));
+        assert(x.take(s).last() == x[s - 1]);
+    }
 }
 
 proof fn lemma_in_push(h: Seq<Ev>, a0: Seq<Act>, ys: Seq<Act>, x: Act, at: int)
@@ -348,6 +392,7 @@ pub proof fn lemma_told_more(h: Seq<Ev>, h2: Seq<Ev>, chains: Seq<SpecCertChain>
         rx_acts(xs, at),
         step_acts(log, log0.len() as int, r, xs),
         d is None ==> forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Tls,
+        xs == log_acts(log, log0.len() as int, log.len() as int, at, r, l.acts.len()),
 {
     lemma_told_idle(h, h2, chains, l, l, log0);
     reveal(told_by);
@@ -403,6 +448,8 @@ pub proof fn lemma_told_first(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8
         forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tls { rand, .. } ==> rand == r),
         l.acts.len() > 0,
         l.acts[0] is Opened || l.acts[0] is Refused,
+        l.odcid == quictls::cids::initial_od(ev_data(h[at]))->0,
+        l.acts == log_acts(log, 1, log.len() as int, at, r, 0),
 {
     reveal(born_by);
     let d = ev_data(h[at]);
@@ -691,6 +738,7 @@ pub proof fn lemma_heard_acts(old: SpecServer, new: SpecServer, w: World, c: Con
         d is None ==> forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Tls,
         step_acts(new.slots[c].q.log, old.slots[c].q.log.len() as int, r, xs),
         forall|i: int| 0 <= i < xs.len() ==> taken_now(old.hist, old.cfg, w.ls[w.who[c]], at, #[trigger] xs[i]),
+        xs == heard_more(w.ls[w.who[c]], old.slots[c].q.log, new.slots[c].q.log, at, r),
 {
     reveal(heard_ok);
     let l = w.ls[w.who[c]];

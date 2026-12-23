@@ -6,8 +6,7 @@
 
 `h` is the history (every datagram in and out, every clock read, every random draw), `cfg` the configuration, `r` the
 server's own measurements (bytes held, steps per turn). `ls` is a list of connections, each with the acts of its life in
-order. In the finished theorem `Server` keeps it as a ghost and a turn only adds to it (`grows`); today each turn's ensures only
-says that such a list exists, and not that it extends the last turn's. The list is a witness. It claims nothing:
+order. `Server` keeps it as a ghost and a turn only adds to it (`goes_on`, MC-8). The list is a witness. It claims nothing:
 `accounts` checks every act against the history's bytes with the RFCs' spec fns, and checks that every datagram in the
 history is accounted for.
 
@@ -28,15 +27,20 @@ that its first datagram began, which has, in order, one act for each packet the 
 (`conns_told`), at the index of its datagram, or of its draw, in the history. Each packet is checked against the history's bytes (`acts_heard`,
 shell/heard.rs): B1's row says which clauses of `opened_ok` that leaves out. Of a call of TLS it is checked only that its draw is in the history.
 
+The lives are the run's by equality: `lives_are` (shell/exact.rs) says that they are the value of one spec fn of the run's views and units, so an account with an act, a
+life or an entry of `out`, `ids` or `chals` left out, doubled, moved or invented is refused (`critic/exact.rs`). `accounted` says so of some run that explains the history, `accounted_by` of the server's own, which ends at its state.
+
 What this does not say:
 
 - A connection whose `accept` logged no packet of its first datagram (`unheard`) may have the first packet alone as its account: whatever it
   takes later need not be said. Such a life is one that a step of the run began (`unheard_in`). That ours has none is not proved.
 - A packet that opens and that the connection dropped, so did not log, is in no act, and nothing says that it was dropped (`received_ok`, E4).
 - A key update that came too early closes the connection and has no act.
-- The acknowledgments and losses in a life's recovery history are not matched with the packets the life received: `acts_rec` alone would hold
-  of a history with acknowledgments nobody sent, so of a server that sends past its window. What a step did to an open connection's history is
-  said by the run (`server_ok_run`), not by the acts. The `addrs` of `acts_rec` may give two paths one address (`mm-rec-acts`).
+- The acknowledgments and losses in a life's recovery history are not matched with the packets the life received. The history is the connection's
+  own as of its last open state, or its last datagram that was no close (`recovered`, shell/recovered.rs), so none is made up beside the run; but that each acknowledgment in it is of a packet with an `Opened` act needs
+  quic to say that a packet it dropped acknowledges nothing (`mm-rec-acts`). Two paths of a connection may have one address.
+- The lives name some things by a choice among equals: which of two equal places of a draw, the states inside the transmit unit that ended with the connection not open, and the
+  first packet of an `unheard` life (`cl-exact`).
 
 ## Reading it
 
