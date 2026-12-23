@@ -33,3 +33,9 @@ The gate asks for 11 roots again. The diff is over all the fns each digest cover
 | `quictls::api_spec::qs_ensures::allowed_qs_tp_err` | Only `conn_step_accept`, which says more of a fresh connection (nothing written or received, Open, `hs_fresh`) |
 | `quictls::api_spec::qs_ensures::allowed_qs_superseded_err`, `allowed_qs_key_changes_err` | Only the pinned invariant `qsg_core_ok` and its parts (it now ties the state to TLS's record, `told_*`, `qsg_calls_ok`, `qsg_done_ok`), and for the second the contracts of `feed_tls` and `feed_read` |
 | `quic::crypto_stream::crypto_allowed_err` | Only the ensures of `retire`, `on_crypto` and `on_crypto_c`, which say more (`history`, `arrived`) |
+
+## State
+
+Done: the merge holds integration at 42a451568, every fn of tls, quictls, quic and shell is under 7,000,000 on five seeds, and ct-check passes. The commit
+with the `Ready:` line lists the contracts that changed and what has not run. Open for the reviewer: the 11 digests above, and one CT row of TRUSTED.md
+whose text is wider (halfrtt's `quic::pkt_ct` roots). Next to this work, phase-cl-theorem changes the same crates; it was not merged here.
