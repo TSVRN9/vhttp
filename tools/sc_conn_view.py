@@ -82,7 +82,7 @@ FRAME_WRITES = {
 # Per op, what it keeps of a field it writes, by accessor: these move the connection IDs' bookkeeping in `local_cids` (one
 # retired, pending again or sent) but neither issue one nor move the reset tokens' key (RFC 9000 §10.3.2). The ops that may
 # issue say it by `conn_cids_by`.
-KEPT_CIDS = ('cids.local_cids.key_spec()', 'cids.local_cids.ever_spec()')
+KEPT_CIDS = ('cids.local_cids.reset_key_spec()', 'cids.local_cids.ever_spec()')
 FRAME_KEPT = {op: KEPT_CIDS for op in ('backlog_step', 'discard_closed', 'poll_transmit')}
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()

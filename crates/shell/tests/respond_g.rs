@@ -1189,7 +1189,7 @@ fn unknown_connection_gets_a_reset() {
     let mut r = Rig::new();
     let mut pool = [0u8; RAND_POOL];
     r.io.draws = 0;
-    r.io.random(&mut pool);
+    r.io.random(&mut pool, &mut [0u8; RAND_POOL]);
     let cid = [0x77u8; 8];
     let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &pool[48..64]);
     let mac = ring::hmac::sign(&key, &cid);
