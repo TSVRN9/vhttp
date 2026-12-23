@@ -22,7 +22,7 @@ use crate::io::{Io, RAND_POOL};
 use loader::load::{allowed_load_err, config_of};
 use loader::load::LoadErr;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::master::{cost_ok, mem_bounded};
+use crate::master::{cost_ok, mem_bounded, params_ok};
 #[cfg(verus_keep_ghost)]
 use crate::outs::{accounted, lemma_accounted};
 #[allow(unused_imports)]
@@ -202,6 +202,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 // T, F and G of the master statement (`crate::master`)
                 &&& accounted(s.hist(), s.cfg_spec())
                 &&& mem_bounded(s.res())
+                &&& params_ok(s.cfg_spec())
                 &&& cost_ok(s.hist(), s.res())
                 &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
@@ -313,6 +314,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // T, F and G of the master statement (`crate::master`), for every turn so far
             accounted(r.hist(), r.cfg_spec()),
             mem_bounded(r.res()),
+            params_ok(r.cfg_spec()),
             cost_ok(r.hist(), r.res()),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.

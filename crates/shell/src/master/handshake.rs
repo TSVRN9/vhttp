@@ -186,6 +186,45 @@ pub open spec fn discarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k:
     }
 }
 
+/// TLS has left level `lv`: it gave the keys of a higher one, and waits for no more bytes there.
+pub open spec fn level_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, lv: Level) -> bool {
+    match lv {
+        Level::Initial => secrets(tls(h, cfg, l, a).1, Level::Handshake) is Some,
+        Level::Handshake => hs_complete(h, cfg, l, a),
+        Level::OneRtt => false,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
+//# *  If the packet is from a previously installed encryption level, it
+//# MUST NOT contain data that extends past the end of previously
+//# received data in that flow.  Implementations MUST treat any
+//# violations of this requirement as a connection error of type
+//# PROTOCOL_VIOLATION.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
+//# When TLS
+//# provides keys for a higher encryption level, if there is data from
+//# a previous encryption level that TLS has not consumed, this MUST
+//# be treated as a connection error of type PROTOCOL_VIOLATION.
+/// The client sent CRYPTO bytes at a level TLS has left, and TLS did not consume them: it holds them unread, or they lie past
+/// what it was handed.
+pub open spec fn left_behind(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    let s = tls(h, cfg, l, a).0;
+    ||| level_over(h, cfg, l, a, Level::Initial) && (s.initial.len() > 0 || crypto_past(h, a, PacketKind::Initial, tls_fed(a, Level::Initial)))
+    ||| level_over(h, cfg, l, a, Level::Handshake) && (s.handshake.len() > 0 || crypto_past(
+        h,
+        a,
+        PacketKind::Handshake,
+        tls_fed(a, Level::Handshake),
+    ))
+}
+
+/// Some CRYPTO byte of `k` at offset `n` or later was received.
+pub open spec fn crypto_past(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, n: nat) -> bool {
+    let xs = crypto_chunks(frames_in(h, a), k);
+    exists|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).1.len() > 0 && xs[i].0 + xs[i].1.len() > n
+}
+
 /// How many CRYPTO bytes of `lv` TLS has been handed.
 pub open spec fn tls_fed(a: Seq<Act>, lv: Level) -> nat
     decreases a.len(),

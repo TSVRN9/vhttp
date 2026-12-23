@@ -199,6 +199,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             // every slot's timer is its connection's next timeout
             timers_armed(self.view()),
             forall|c: ConnId| #[trigger] self.view().slots.contains_key(c) ==> c < MAX_CONNS,
+            // the configuration lets a client speak HTTP/3 (`crate::master`)
+            crate::master::params_ok(self.view().cfg),
     ;
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,

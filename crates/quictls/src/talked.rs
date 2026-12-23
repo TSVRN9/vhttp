@@ -264,8 +264,27 @@ proof fn lemma_own_stays(o: SpecH3Server, n: SpecH3Server)
 {
 }
 
+/// `said` of stream `x` over a step in which the application answers nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_answered_one(ans: spec_fn(SpecRequest) -> SpecResponse, o: SpecH3Server, n: SpecH3Server, x: u64)
+    requires
+        x % 4 == 0,
+        said(ans, o.v_heard(x), o.v_emitted(x)),
+        h3s_talked(o.emitted, o.heard, n.emitted, n.heard),
+    ensures
+        said(ans, n.v_heard(x), n.v_emitted(x)),
+{
+    hide(said);
+    hide(h3s_talk_one);
+    hide(h3s_em_grew);
+    reveal(h3s_talked);
+    assert(h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)));
+    lemma_said_stays(ans, o.v_emitted(x), o.v_heard(x), n.v_emitted(x), n.v_heard(x));
+}
+
 /// A step in which the application answers nothing keeps `answered`: the bytes heard only grow, so the answer they ask
 /// for stays, and h3 writes nothing, or its own answer.
+#[verifier::spinoff_prover]
 proof fn lemma_answered_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: SpecH3Server, n: SpecH3Server)
     requires
         answered(ans, o),
@@ -275,17 +294,13 @@ proof fn lemma_answered_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: Spec
         answered(ans, n),
 {
     hide(said);
-    hide(h3s_talk_one);
     hide(h3s_own_ok);
     hide(h3s_own_kept);
-    hide(h3s_em_grew);
     reveal(answered);
-    reveal(h3s_talked);
     lemma_own_stays(o, n);
     assert forall|x: u64| x % 4 == 0 implies #[trigger] said(ans, n.v_heard(x), n.v_emitted(x)) by {
         assert(said(ans, o.v_heard(x), o.v_emitted(x)));
-        assert(h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)));
-        lemma_said_stays(ans, o.v_emitted(x), o.v_heard(x), n.v_emitted(x), n.v_heard(x));
+        lemma_answered_one(ans, o, n, x);
     }
 }
 

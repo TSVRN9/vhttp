@@ -38,6 +38,17 @@ pub open spec fn ours(h: Seq<Ev>, l: Life, a: Seq<Act>, c: Seq<u8>) -> bool {
     } && cid == c)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.2
+//# If
+//# the packet has a non-zero-length Destination Connection ID
+//# corresponding to an existing connection, QUIC processes that packet
+//# accordingly.
+/// `c` is an ID connection `l` drew for itself: in one draw with a reset token of its (`l.tokens`), whether or not the client
+/// was told of it yet.
+pub open spec fn issued_id(h: Seq<Ev>, l: Life, c: Seq<u8>) -> bool {
+    exists|n: u64, o: int| l.tokens.contains_key(n) && #[trigger] drawn_at(h, h.len() as int, Use::Id, c, l.tokens[n].0, o)
+}
+
 /// `c` is an ID of ours the client may still use after `a`: its first choice until the Initial keys go, and the others
 /// until it retires them.
 pub open spec fn in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: Seq<u8>) -> bool {
@@ -148,7 +159,7 @@ pub open spec fn taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     &&& packet_at(ev_data(h[at]), off)
     &&& seen <= a.len()
     &&& forall|i: int| seen <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: b, .. } ==> b == at)
-    &&& ours(h, l, a, p.dcid)
+    &&& p.dcid == l.odcid || issued_id(h, l, p.dcid)
     &&& !discarded(h, cfg, l, a.take(seen as int), p.kind)
     &&& !was_opened(a, p.kind, p.pn)
     //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1

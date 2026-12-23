@@ -1270,6 +1270,7 @@ impl Connection {
                     pto0,
                 ),
             Connection::rs_kept(*old(self), *final(self)),
+            chals_same(old(self).paths, final(self).paths),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s = *self;
@@ -1280,6 +1281,7 @@ impl Connection {
                 self.wf(),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
+                chals_same(s.paths, self.paths),
                 self.paths.active_spec() == a,
                 a == s.paths.active_spec(),
                 !active_failed ==> self.paths.path(a) == s.paths.path(a),
@@ -1288,6 +1290,7 @@ impl Connection {
                 self.wf(),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
+                chals_same(s.paths, self.paths),
                 self.paths.active_spec() == a,
                 active_failed == expired(s.paths.path(a), now, pto0),
                 forall|q: PathId|
@@ -1315,6 +1318,7 @@ impl Connection {
                 Some(f) => {
                     proof {
                         self.lemma_path_edit(s1, f);
+                        super::tx_spec::lemma_kept_chals(s1.paths, self.paths, f);
                         self.lemma_dcids_same(s1, f);
                         assert(s1.paths.has(s1.hs_path));
                     }
@@ -1410,6 +1414,7 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
             Connection::rs_kept(*old(self), *final(self)),
+            chals_same(old(self).paths, final(self).paths),
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1488,6 +1493,7 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
             Connection::rs_kept(*old(self), *final(self)),
+            chals_same(old(self).paths, final(self).paths),
     {
         // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
         hide(Connection::peer_used_kept);
@@ -1519,6 +1525,10 @@ impl Connection {
         proof {
             self.paths.lemma_fallback();
             self.lemma_active_set(s1, v);
+            assert forall|q: PathId| #[trigger] self.paths.chals(q) == s1.paths.chals(q) by {
+                assert(self.paths.ever(q) == s1.paths.ever(q));
+                assert(self.paths.path(q) == s1.paths.path(q));
+            }
         }
     }
 
@@ -2443,6 +2453,7 @@ impl Connection {
             self.timeout_open_b(t, rand, pto0, Ghost(s2), Tracked(bud));
             proof {
                 Connection::lemma_rs_kept_trans(o, s5, *self);
+                Connection::lemma_n9_trans(o, s5, *self, rand@);
                 Connection::lemma_opened_after(o, s5, *self, now);
                 self.lemma_timers_weaken(t, now);
             }

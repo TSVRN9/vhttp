@@ -350,6 +350,7 @@ impl Connection {
         proof {
             assert(frames_view(fs@) =~= path_frames_of(s0.paths.path(q)));
             lemma_kept_steps(s0.paths, p1, self.paths, q);
+            lemma_kept_chals(s0.paths, self.paths, q);
             assert(self.paths.ids() == s0.paths.ids() && self.paths.retired_spec() == s0.paths.retired_spec()) by {
                 reveal(kept);
             }
@@ -1087,8 +1088,8 @@ impl Connection {
             Connection::lemma_close_tx_view(*old(self), m, r);
             assert(self.paths.ids() == old(self).paths.ids());
             if r is Some {
-                old(self).lemma_chals_sent(r->Some_0@);
                 Connection::lemma_sent_held(*old(self), *self, r->Some_0@);
+                old(self).lemma_chals_sent(r->Some_0@);
             }
         }
         r

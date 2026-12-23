@@ -90,6 +90,17 @@ proof fn lemma_sub<K, V>(a: Map<K, V>, b: Map<K, V>, k: K)
     assert(a.dom().contains(k) ==> b.dom().contains(k) && a[k] == b[k]);
 }
 
+proof fn lemma_isub<K, V>(a: vstd::imap::IMap<K, V>, b: vstd::imap::IMap<K, V>, k: K)
+    requires
+        a.submap_of(b),
+        a.contains_key(k),
+    ensures
+        b.contains_key(k),
+        a[k] == b[k],
+{
+    assert(a.dom().contains(k) ==> b.dom().contains(k) && a[k] == b[k]);
+}
+
 pub proof fn lemma_grows_refl(ls: Seq<Life>)
     ensures
         grows(ls, ls),
@@ -113,10 +124,12 @@ pub proof fn lemma_grows_trans(a: Seq<Life>, b: Seq<Life>, c: Seq<Life>)
             }
         }
         assert forall|m: u64| #[trigger] a[j].tokens.dom().contains(m) implies c[j].tokens.contains_key(m) && a[j].tokens[m] == c[j].tokens[m] by {
-            assert(b[j].tokens.dom().contains(m) && a[j].tokens[m] == b[j].tokens[m]);
+            lemma_isub(a[j].tokens, b[j].tokens, m);
+            lemma_isub(b[j].tokens, c[j].tokens, m);
         }
         assert forall|m: (int, int)| #[trigger] a[j].chals.dom().contains(m) implies c[j].chals.contains_key(m) && a[j].chals[m] == c[j].chals[m] by {
-            assert(b[j].chals.dom().contains(m) && a[j].chals[m] == b[j].chals[m]);
+            lemma_isub(a[j].chals, b[j].chals, m);
+            lemma_isub(b[j].chals, c[j].chals, m);
         }
         assert forall|id: u64| #[trigger] a[j].out.contains_key(id) implies c[j].out.contains_key(id) && a[j].out[id].is_prefix_of(c[j].out[id]) by {
             assert(b[j].out.contains_key(id));

@@ -460,6 +460,7 @@ impl Connection {
             ok && !old(self).paths.has(path) ==> crate::api_spec::evict::rec_path_in(
                 old(self).rs_view()->0, final(self).rs_view()->0, path),
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
+            chals_same(old(self).paths, final(self).paths),
     {
         proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -474,6 +475,9 @@ impl Connection {
                 if i < s0.paths.ids().len() {
                     assert(s0.paths.ids()[i] == q);
                 }
+            }
+            assert forall|q: PathId| #[trigger] s1.paths.chals(q) == s0.paths.chals(q) by {
+                assert(s1.paths.ever(q) == (s0.paths.ever(q) || q == path));
             }
         }
         {
@@ -1211,6 +1215,7 @@ impl Connection {
             }
             Connection::lemma_rx_trans(*old(self), sc, *self, packets_frames(crate::protect::plains_view(packets@)));
             Connection::lemma_dgram_post(*old(self), sc, *self, path, datagram_len as nat, known, g);
+            Connection::lemma_n9_trans(Connection { chal_used: 0, ..*old(self) }, sc, *self, rand@);
             assert(Connection::dgram_frame(*old(self), sc)) by { reveal(Connection::dgram_frame); }
             Connection::lemma_dgram_frame_trans(*old(self), sc, *self);
         }
@@ -1447,6 +1452,7 @@ impl Connection {
             let ghost b4 = *self;
             self.close_on_error(path, datagram_len, first.as_slice(), known, code, &h, Ghost(cx), Tracked(bud));
             proof {
+                Connection::lemma_n9_trans(s1, b4, *self, rand@);
                 let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_add_work(b4, *self, e, cx);
                 if self.phase_spec() is Closing {
                     lemma_datagram_refused(s1.out_log(), cx.packets, Some(code), 0, code);
@@ -1754,6 +1760,7 @@ impl Connection {
             let r = self.on_packet_b(path, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
             let ghost e1 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_packet_work(b2, *self, e, cx, i);
             proof {
+                Connection::lemma_n9_trans(*old(self), b2, *self, rand@);
                 Connection::lemma_paths_within_ids(*old(self), b2, *self, path);
                 Connection::lemma_one_cat(*old(self), b2, *self, e_add, e1, cx, i);
                 Connection::lemma_dgram_frame_trans(*old(self), b2, *self);
@@ -1766,6 +1773,7 @@ impl Connection {
                 let ghost b3 = *self;
                 self.close_internal(c);
                 proof {
+                    Connection::lemma_n9_trans(*old(self), b3, *self, rand@);
                     assert(Connection::dgram_frame(b3, *self)) by { reveal(Connection::dgram_frame); }
                     Connection::lemma_paths_within_ids(*old(self), b3, *self, path);
                     Connection::lemma_dgram_frame_trans(*old(self), b3, *self);
@@ -1953,6 +1961,7 @@ impl Connection {
                 reveal(parts::wf_parts);
             }
             Connection::lemma_quiet_streams(s1, *self, SpecFrame::Ping);
+            Connection::lemma_n9_trans(*old(self), s1, *self, rand@);
             Connection::lemma_packet_took(*old(self), s1, *self, path, cx.packets[i]);
         }
         Ok(())
@@ -2091,6 +2100,9 @@ impl Connection {
         let ghost s2 = *self;
         proof {
             s2.lemma_grew_trans(s1, *old(self));
+            Connection::lemma_n9_trans(*old(self), s00, s01, rand@);
+            Connection::lemma_n9_trans(*old(self), s01, s1, rand@);
+            Connection::lemma_n9_trans(*old(self), s1, s2, rand@);
             Connection::lemma_crypto_kept_g_trans(*old(self), s1, s2, 0, 0);
             Connection::lemma_fixed_frame(s1, s2);
             Connection::lemma_dgram_frame_trans(*old(self), s1, s2);
@@ -2113,6 +2125,7 @@ impl Connection {
                     self.lemma_grew_trans(s2, *old(self));
                     Connection::lemma_crypto_kept_g_trans(*old(self), s2, *self, 0, 0);
                     Connection::lemma_quiet_took(s2, *self, path, SpecFrame::Ping);
+                    Connection::lemma_n9_trans(*old(self), s2, *self, rand@);
                     lemma_took_cat(old(self).paths, s2.paths, self.paths, old(self).hs_path, path, Seq::empty(), Seq::empty());
                     assert forall|j: PacketKind| #[trigger] self.recv(j) == s2.recv(j) by {}
                 }
